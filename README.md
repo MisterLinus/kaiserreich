@@ -13,6 +13,8 @@ Stand: Phase 1 „Gerüst", Schritt 3 (Designsystem). Arbeitsbereiche lassen sic
 | `src-tauri/` | Dünne Fensterhülle (Tauri 2). Reicht Anfragen der Oberfläche an den Kern weiter. |
 | `src/` | Oberfläche (Svelte 5, TypeScript). Spricht nur über `src/lib/kern.ts` mit dem Kern. |
 | `src/design/` | Designsystem: `design.css` ist die eine Stelle für Farben, Schriften und Abstände; daneben die Grundbausteine. |
+| `src/rahmen/` | Rahmen der App: eigene Fensterleiste, Seitenleiste, Tabs und der Teiler der geteilten Ansicht. |
+| `src/seiten/` | Die Seiten, die in einem Tab stehen können (Start, Einstellungen, Arbeitsbereich). |
 | `tests/` | Übergreifende Prüfungen, z. B. einheitliche Versionsnummer. |
 | `docs/datenformat.md` | Beschreibung des Datenformats: Ordneraufbau, Kennungen, Artikelformat. |
 | `assets/logo/` | Quelle des App-Symbols. |
