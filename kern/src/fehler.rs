@@ -47,6 +47,21 @@ pub enum Fehler {
     #[error("Der Speicherplatz {0} ist leer oder es gibt ihn nicht.")]
     SpeicherplatzFehlt(u8),
 
+    #[error("Das Archiv {pfad} ist nicht lesbar: {grund}")]
+    Archiv { pfad: PathBuf, grund: String },
+
+    #[error("Diese Sicherung gibt es nicht (mehr).")]
+    SicherungFehlt,
+
+    #[error("Es gibt noch nichts zu sichern, weil der Datenordner noch leer ist.")]
+    NichtsZuSichern,
+
+    #[error("Diesen Eintrag gibt es im Papierkorb nicht (mehr).")]
+    PapierkorbFehlt,
+
+    #[error("Diese Datei gehört nicht zu den Dateien, die sich hier löschen lassen.")]
+    NichtLoeschbar,
+
     #[error("Diesen Arbeitsbereich gibt es nicht (mehr).")]
     BereichFehlt,
 
@@ -86,6 +101,11 @@ impl Fehler {
             Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
+            Fehler::Archiv { .. } => "archiv",
+            Fehler::SicherungFehlt => "sicherung_fehlt",
+            Fehler::NichtsZuSichern => "nichts_zu_sichern",
+            Fehler::PapierkorbFehlt => "papierkorb_fehlt",
+            Fehler::NichtLoeschbar => "nicht_loeschbar",
             Fehler::SpeicherplatzFehlt(_) => "speicherplatz_fehlt",
             Fehler::DatenortFest { .. } => "datenort_fest",
             Fehler::Fenster { .. } => "fenster",

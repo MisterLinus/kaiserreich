@@ -40,6 +40,15 @@ const DATENORDNER_DATEI: &str = "kaiserreich.toml";
 const ARBEITSBEREICH_DATEI: &str = "arbeitsbereich.toml";
 const UNTERORDNER: &[&str] = &["artikel", "medien", "papierkorb", crate::hauptmenue::MENUE_ORDNER];
 
+/// Was beim Ändern eines Arbeitsbereichs herauskam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aenderung {
+    pub bereich: Arbeitsbereich,
+    /// Gesetzt, wenn der Ordner seinen alten Namen behalten musste, etwa weil
+    /// Windows ihn gerade sperrt. Enthält den Grund.
+    pub ordner_blieb: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Ortsart {
@@ -205,6 +214,36 @@ impl Arbeitsbereich {
     pub fn artikel_ordner(&self) -> PathBuf {
         self.ordner.join("artikel")
     }
+
+    /// Name des Ordners auf der Platte.
+    pub fn ordnername(&self) -> String {
+        self.ordner.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// Ob der Ordner so heißt, wie es zum Namen des Bereichs passt. Ein
+    /// angehängtes „ (2)“ zählt als passend, weil es nur Doppelte trennt.
+    pub fn ordner_passt(&self) -> bool {
+        let soll = vergleichsform(&dateiname(&self.angaben.name));
+        let ist = vergleichsform(&self.ordnername());
+        ist == soll
+            || ist.strip_prefix(&soll).and_then(|rest| rest.strip_prefix(" (")).and_then(|rest| rest.strip_suffix(')')).is_some_and(|nr| {
+                !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit())
+            })
+    }
+
+    /// Gibt dem Ordner den Namen, der zum Bereich passt.
+    fn gleiche_ordner_an(&mut self) -> Ergebnis<()> {
+        if self.ordner_passt() {
+            return Ok(());
+        }
+        let Some(eltern) = self.ordner.parent().map(Path::to_path_buf) else {
+            return Ok(());
+        };
+        let ziel = freier_pfad(&eltern, &dateiname(&self.angaben.name), "");
+        fs::rename(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
+        self.ordner = ziel;
+        Ok(())
+    }
 }
 
 /// Ein Unterordner des Datenordners, der ein Arbeitsbereich ist oder sein
@@ -271,14 +310,25 @@ impl Datenordner {
     }
 
     /// Ändert Name, Art und Einstellungen eines Arbeitsbereichs. Der Ordner
-    /// behält seinen Namen; die App findet den Bereich über seine Kennung.
-    pub fn aendere_arbeitsbereich(&self, id: &str, name: &str, art: Art, einstellungen: Bereichseinstellungen) -> Ergebnis<Arbeitsbereich> {
+    /// bekommt den neuen Namen gleich mit. Klappt das nicht, bleibt die
+    /// Änderung trotzdem bestehen: Die App findet den Bereich über seine
+    /// Kennung, und der nächste Versuch holt das Umbenennen nach.
+    pub fn aendere_arbeitsbereich(&self, id: &str, name: &str, art: Art, einstellungen: Bereichseinstellungen) -> Ergebnis<Aenderung> {
         let mut bereich = self.arbeitsbereich(id)?;
         bereich.angaben.name = self.pruefe_namen(name, Some(&bereich.angaben.id))?;
         bereich.angaben.art = art;
         bereich.angaben.einstellungen = einstellungen;
         bereich.speichere()?;
-        Ok(bereich)
+        let ordner_blieb = bereich.gleiche_ordner_an().err().map(|e| e.to_string());
+        Ok(Aenderung { bereich, ordner_blieb })
+    }
+
+    /// Die Kennung dieses Datenordners aus seiner Erkennungsdatei. Fehlt
+    /// die Datei, gibt es den Datenordner noch nicht.
+    pub fn kennung(&self) -> Option<String> {
+        let text = ablage::lies_text(&self.wurzel.join(DATENORDNER_DATEI)).ok()?;
+        let tabelle: toml::Table = toml::from_str(&text).ok()?;
+        tabelle.get("id").and_then(|v| v.as_str()).map(str::to_string)
     }
 
     /// Legt einen leeren Arbeitsbereich an, bei Bedarf samt Datenordner.
@@ -418,8 +468,12 @@ mod tests {
         neu.menue_hintergruende = false;
 
         let geaendert = daten.aendere_arbeitsbereich(&id, "  Welt   des Reichs ", Art::Schreibprojekt, neu.clone()).unwrap();
+        assert_eq!(geaendert.ordner_blieb, None);
+        let geaendert = geaendert.bereich;
         assert_eq!(geaendert.angaben.name, "Welt des Reichs");
-        assert_eq!(geaendert.ordner, welt.ordner, "der Ordner behält seinen Namen");
+        assert_eq!(geaendert.ordner, tmp.path().join("Welt des Reichs"), "der Ordner heißt jetzt wie der Bereich");
+        assert!(!welt.ordner.exists());
+        let datei = geaendert.ordner.join(ARBEITSBEREICH_DATEI);
         let gelesen = daten.arbeitsbereich(&id).unwrap();
         assert_eq!((gelesen.angaben.art, gelesen.angaben.einstellungen.menue_hintergruende), (Art::Schreibprojekt, false));
         assert!(ablage::lies_text(&datei).unwrap().contains("standard = \"reich\""));
@@ -429,6 +483,36 @@ mod tests {
         assert!(matches!(daten.aendere_arbeitsbereich(&id, "ashes of crime", Art::Welt, neu.clone()), Err(Fehler::NameVergeben(_))));
         assert!(matches!(daten.aendere_arbeitsbereich(&id, "  ", Art::Welt, neu.clone()), Err(Fehler::NameLeer)));
         assert!(matches!(daten.aendere_arbeitsbereich("gibtesnicht", "X", Art::Welt, neu), Err(Fehler::BereichFehlt)));
+    }
+
+    #[test]
+    fn ordner_zieht_beim_umbenennen_mit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let a = daten.lege_arbeitsbereich_an("Nord/Süd", Art::Kampagne).unwrap();
+        let b = daten.lege_arbeitsbereich_an("Nord-Süd", Art::Kampagne).unwrap();
+        assert!(a.ordner_passt() && b.ordner_passt(), "auch „Nord-Süd (2)“ passt");
+        let e = Bereichseinstellungen::default();
+
+        let gross = daten.aendere_arbeitsbereich(&b.angaben.id.to_string(), "NORD-SÜD (Winter)", Art::Kampagne, e.clone()).unwrap();
+        assert_eq!(gross.bereich.ordnername(), "NORD-SÜD (Winter)");
+
+        // Im Explorer umbenannt: Die App findet den Bereich über die Kennung
+        // und gleicht den Ordner beim nächsten Speichern wieder an.
+        let fremd = tmp.path().join("Ganz anders");
+        fs::rename(&a.ordner, &fremd).unwrap();
+        let gefunden = daten.arbeitsbereich(&a.angaben.id.to_string()).unwrap();
+        assert_eq!(gefunden.ordner, fremd);
+        assert!(!gefunden.ordner_passt());
+        let wieder = daten.aendere_arbeitsbereich(&a.angaben.id.to_string(), "Nord/Süd", Art::Kampagne, e.clone()).unwrap();
+        assert_eq!(wieder.bereich.ordnername(), "Nord-Süd");
+
+        // Ist der Zielname schon vergeben, bekommt der Ordner eine Nummer.
+        fs::create_dir(tmp.path().join("Belegt")).unwrap();
+        let belegt = daten.aendere_arbeitsbereich(&a.angaben.id.to_string(), "Belegt", Art::Kampagne, e).unwrap();
+        assert_eq!(belegt.bereich.ordnername(), "Belegt (2)");
+        assert!(belegt.bereich.ordner_passt());
+        assert!(daten.kennung().is_some());
     }
 
     #[test]

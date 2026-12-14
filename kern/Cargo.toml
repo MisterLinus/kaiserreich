@@ -15,6 +15,7 @@ getrandom = "0.4"
 jiff = { version = "1", features = ["serde"] }
 unicode-normalization = "0.1"
 dirs = "7"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"

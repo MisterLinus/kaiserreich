@@ -1,0 +1,261 @@
+//! Dateien einsammeln, in ein Zip-Archiv packen und wieder auspacken.
+//!
+//! Darauf bauen die Sicherungen und die Speicherplätze der Arbeitsbereiche
+//! auf. Ein Archiv enthält nur Textdateien (Einstellungen, Artikel und
+//! Ähnliches). Bilder, Musik und Videos sind groß und ändern sich selten;
+//! sie werden nicht bei jedem Mal neu verpackt, sondern getrennt behandelt.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::ablage;
+use crate::fehler::{Ergebnis, Fehler};
+
+const TEXT_ENDUNGEN: &[&str] = &["toml", "md", "txt", "json", "yaml", "yml", "csv"];
+
+/// Eine Datei unterhalb eines Grundordners.
+#[derive(Debug, Clone)]
+pub struct Datei {
+    /// Pfad ab dem Grundordner, mit `/` getrennt.
+    pub rel: String,
+    pub pfad: PathBuf,
+    pub groesse: u64,
+    pub geaendert: Option<SystemTime>,
+}
+
+impl Datei {
+    /// Ob die Datei ins Archiv gehört (Text) oder zu den Medien zählt.
+    pub fn ist_text(&self) -> bool {
+        ist_text(&self.rel)
+    }
+}
+
+pub fn ist_text(rel: &str) -> bool {
+    Path::new(rel).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| TEXT_ENDUNGEN.contains(&e.as_str()))
+}
+
+/// Hilfsdateien vom Schreiben und der Zwischenspeicher der Fenster gehören
+/// in kein Archiv.
+fn ist_hilfsdatei(name: &str) -> bool {
+    name == ".app" || (name.starts_with('.') && name.ends_with(".tmp"))
+}
+
+/// Alle Dateien unterhalb von `basis`, nach Pfad sortiert. `auslassen`
+/// bekommt den Pfad ab `basis` und entscheidet, was samt Inhalt wegbleibt.
+pub fn sammle(basis: &Path, auslassen: &dyn Fn(&str) -> bool) -> Ergebnis<Vec<Datei>> {
+    let mut liste = Vec::new();
+    if basis.is_dir() {
+        sammle_in(basis, "", auslassen, &mut liste)?;
+    }
+    liste.sort_by(|a, b| a.rel.cmp(&b.rel));
+    Ok(liste)
+}
+
+fn sammle_in(ordner: &Path, vorsatz: &str, auslassen: &dyn Fn(&str) -> bool, liste: &mut Vec<Datei>) -> Ergebnis<()> {
+    for eintrag in fs::read_dir(ordner).map_err(Fehler::datei(ordner))?.flatten() {
+        let name = eintrag.file_name().to_string_lossy().into_owned();
+        let rel = if vorsatz.is_empty() { name.clone() } else { format!("{vorsatz}/{name}") };
+        if ist_hilfsdatei(&name) || auslassen(&rel) {
+            continue;
+        }
+        let pfad = eintrag.path();
+        let Ok(angaben) = eintrag.metadata() else { continue };
+        if angaben.is_dir() {
+            sammle_in(&pfad, &rel, auslassen, liste)?;
+        } else if angaben.is_file() {
+            liste.push(Datei { rel, pfad, groesse: angaben.len(), geaendert: angaben.modified().ok() });
+        }
+    }
+    Ok(())
+}
+
+fn archivfehler(pfad: &Path) -> impl Fn(zip::result::ZipError) -> Fehler + '_ {
+    move |e| Fehler::Archiv { pfad: pfad.to_path_buf(), grund: e.to_string() }
+}
+
+/// Schreibt ein Archiv mit den gegebenen Dateien und einigen Beigaben, die
+/// nur im Archiv stehen (etwa der Beleg einer Sicherung). Das Archiv
+/// entsteht unter einem Hilfsnamen und bekommt erst am Ende seinen Namen.
+pub fn packe(ziel: &Path, dateien: &[Datei], beigaben: &[(&str, &[u8])]) -> Ergebnis<()> {
+    let ordner = ziel.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+    let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let hilfsdatei = ordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
+    let schreiben = || -> Ergebnis<()> {
+        let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+        let mut zip = ZipWriter::new(datei);
+        let art = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, inhalt) in beigaben {
+            zip.start_file(*name, art).map_err(archivfehler(ziel))?;
+            zip.write_all(inhalt).map_err(Fehler::datei(ziel))?;
+        }
+        for d in dateien {
+            let inhalt = fs::read(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
+            zip.start_file(d.rel.as_str(), art).map_err(archivfehler(ziel))?;
+            zip.write_all(&inhalt).map_err(Fehler::datei(ziel))?;
+        }
+        let datei = zip.finish().map_err(archivfehler(ziel))?;
+        datei.sync_all().map_err(Fehler::datei(ziel))?;
+        drop(datei);
+        fs::rename(&hilfsdatei, ziel).map_err(Fehler::datei(ziel))
+    };
+    schreiben().inspect_err(|_| {
+        let _ = fs::remove_file(&hilfsdatei);
+    })
+}
+
+fn oeffne(archiv: &Path) -> Ergebnis<ZipArchive<fs::File>> {
+    let datei = fs::File::open(archiv).map_err(Fehler::datei(archiv))?;
+    ZipArchive::new(datei).map_err(archivfehler(archiv))
+}
+
+/// Liest das ganze Archiv einmal durch. Dabei prüft es die Prüfsummen jeder
+/// Datei. Liefert die Namen aller enthaltenen Dateien.
+pub fn pruefe(archiv: &Path) -> Ergebnis<Vec<String>> {
+    let mut zip = oeffne(archiv)?;
+    let mut namen = Vec::new();
+    for i in 0..zip.len() {
+        let mut eintrag = zip.by_index(i).map_err(archivfehler(archiv))?;
+        if eintrag.is_dir() {
+            continue;
+        }
+        std::io::copy(&mut eintrag, &mut std::io::sink())
+            .map_err(|e| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: format!("„{}“ ist beschädigt ({e})", eintrag.name()) })?;
+        namen.push(eintrag.name().to_string());
+    }
+    Ok(namen)
+}
+
+/// Liest eine einzelne Datei aus dem Archiv. Fehlt sie, kommt nichts zurück.
+pub fn lies_eintrag(archiv: &Path, name: &str) -> Ergebnis<Option<Vec<u8>>> {
+    let mut zip = oeffne(archiv)?;
+    let mut eintrag = match zip.by_name(name) {
+        Ok(e) => e,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(archivfehler(archiv)(e)),
+    };
+    let mut inhalt = Vec::new();
+    eintrag.read_to_end(&mut inhalt).map_err(|e| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: e.to_string() })?;
+    Ok(Some(inhalt))
+}
+
+/// Packt das Archiv nach `ziel` aus und ersetzt dort gleichnamige Dateien.
+/// Namen in `ausser` bleiben im Archiv. Einträge, die aus `ziel` hinaus
+/// zeigen, werden übergangen. Liefert die Pfade der ausgepackten Dateien.
+pub fn entpacke(archiv: &Path, ziel: &Path, ausser: &[&str]) -> Ergebnis<Vec<String>> {
+    let mut zip = oeffne(archiv)?;
+    let mut namen = Vec::new();
+    for i in 0..zip.len() {
+        let mut eintrag = zip.by_index(i).map_err(archivfehler(archiv))?;
+        if eintrag.is_dir() || ausser.contains(&eintrag.name()) {
+            continue;
+        }
+        let Some(rel) = eintrag.enclosed_name() else { continue };
+        let mut inhalt = Vec::new();
+        eintrag.read_to_end(&mut inhalt).map_err(|e| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: e.to_string() })?;
+        ablage::schreibe_atomar(&ziel.join(&rel), &inhalt)?;
+        namen.push(eintrag.name().to_string());
+    }
+    Ok(namen)
+}
+
+/// Kurzer Fingerabdruck über Namen und Inhalt der Dateien. Zwei gleiche
+/// Stände ergeben denselben Wert. Dient nur dem Vergleich, nicht dem Schutz.
+pub fn fingerabdruck(dateien: &[Datei]) -> Ergebnis<String> {
+    let mut wert: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut nimm = |bytes: &[u8]| {
+        for b in bytes {
+            wert ^= u64::from(*b);
+            wert = wert.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for d in dateien {
+        nimm(d.rel.as_bytes());
+        nimm(&[0]);
+        nimm(&fs::read(&d.pfad).map_err(Fehler::datei(&d.pfad))?);
+        nimm(&[0xff]);
+    }
+    Ok(format!("{wert:016x}"))
+}
+
+/// Kopiert eine Datei so, dass am Ziel nie eine halbe Datei liegt.
+pub fn kopiere(quelle: &Path, ziel: &Path) -> Ergebnis<()> {
+    let ordner = ziel.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+    let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let hilfsdatei = ordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
+    fs::copy(quelle, &hilfsdatei).and_then(|_| fs::rename(&hilfsdatei, ziel)).map_err(|quelle| {
+        let _ = fs::remove_file(&hilfsdatei);
+        Fehler::Datei { pfad: ziel.to_path_buf(), quelle }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packen_pruefen_und_auspacken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let quelle = tmp.path().join("quelle");
+        fs::create_dir_all(quelle.join("artikel/Größe")).unwrap();
+        fs::create_dir_all(quelle.join(".app/fenster")).unwrap();
+        fs::create_dir_all(quelle.join("geheim")).unwrap();
+        fs::write(quelle.join("einstellungen.toml"), "a = 1").unwrap();
+        fs::write(quelle.join("artikel/Größe/Ödland.md"), "äöü").unwrap();
+        fs::write(quelle.join("artikel/karte.png"), [0u8, 1, 2]).unwrap();
+        fs::write(quelle.join(".app/fenster/cache.txt"), "x").unwrap();
+        fs::write(quelle.join(".halb.toml.abc.tmp"), "x").unwrap();
+        fs::write(quelle.join("geheim/x.md"), "x").unwrap();
+
+        let alle = sammle(&quelle, &|rel| rel == "geheim").unwrap();
+        let namen: Vec<&str> = alle.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(namen, ["artikel/Größe/Ödland.md", "artikel/karte.png", "einstellungen.toml"]);
+        let texte: Vec<Datei> = alle.into_iter().filter(Datei::ist_text).collect();
+        assert_eq!(texte.len(), 2);
+
+        let archiv = tmp.path().join("ziel").join("stand.zip");
+        packe(&archiv, &texte, &[("beleg.toml", b"x = 1")]).unwrap();
+        assert_eq!(fs::read_dir(archiv.parent().unwrap()).unwrap().count(), 1, "keine Hilfsdatei bleibt zurück");
+        assert_eq!(pruefe(&archiv).unwrap().len(), 3);
+        assert_eq!(lies_eintrag(&archiv, "beleg.toml").unwrap().as_deref(), Some(b"x = 1".as_slice()));
+        assert_eq!(lies_eintrag(&archiv, "fehlt.toml").unwrap(), None);
+
+        let ziel = tmp.path().join("neu");
+        fs::create_dir_all(ziel.join("artikel/Größe")).unwrap();
+        fs::write(ziel.join("artikel/Größe/Ödland.md"), "alt").unwrap();
+        let ausgepackt = entpacke(&archiv, &ziel, &["beleg.toml"]).unwrap();
+        assert_eq!(ausgepackt.len(), 2);
+        assert_eq!(fs::read_to_string(ziel.join("artikel/Größe/Ödland.md")).unwrap(), "äöü");
+        assert!(!ziel.join("beleg.toml").exists());
+
+        let vorher = fingerabdruck(&texte).unwrap();
+        assert_eq!(vorher, fingerabdruck(&texte).unwrap());
+        fs::write(quelle.join("einstellungen.toml"), "a = 2").unwrap();
+        assert_ne!(vorher, fingerabdruck(&texte).unwrap());
+    }
+
+    #[test]
+    fn beschaedigtes_archiv_wird_erkannt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let datei = tmp.path().join("a.md");
+        fs::write(&datei, "Inhalt ".repeat(200)).unwrap();
+        let archiv = tmp.path().join("stand.zip");
+        packe(&archiv, &sammle(tmp.path(), &|_| false).unwrap(), &[]).unwrap();
+        assert!(pruefe(&archiv).is_ok());
+
+        let mut bytes = fs::read(&archiv).unwrap();
+        let mitte = bytes.len() / 3;
+        bytes[mitte] ^= 0xff;
+        bytes[mitte + 1] ^= 0xff;
+        fs::write(&archiv, &bytes).unwrap();
+        assert!(matches!(pruefe(&archiv), Err(Fehler::Archiv { .. })));
+        fs::write(&archiv, b"kein zip").unwrap();
+        assert!(matches!(pruefe(&archiv), Err(Fehler::Archiv { .. })));
+    }
+}

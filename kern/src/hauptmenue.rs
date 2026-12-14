@@ -89,11 +89,11 @@ pub struct Menuehintergrund {
     pub art: Medienart,
 }
 
-fn endung(pfad: &Path) -> String {
+pub(crate) fn endung(pfad: &Path) -> String {
     pfad.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-fn medienart(pfad: &Path) -> Option<Medienart> {
+pub(crate) fn medienart(pfad: &Path) -> Option<Medienart> {
     let endung = endung(pfad);
     if BILD_ENDUNGEN.contains(&endung.as_str()) {
         Some(Medienart::Bild)
@@ -105,7 +105,7 @@ fn medienart(pfad: &Path) -> Option<Medienart> {
 }
 
 /// Die Dateien eines Ordners, nach Namen sortiert. Fehlt er, ist die Liste leer.
-fn dateien(ordner: &Path) -> Vec<PathBuf> {
+pub(crate) fn dateien(ordner: &Path) -> Vec<PathBuf> {
     let mut liste: Vec<PathBuf> =
         fs::read_dir(ordner).map(|e| e.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()).unwrap_or_default();
     liste.sort_by_key(|p| vergleichsform(&p.file_name().unwrap_or_default().to_string_lossy()));

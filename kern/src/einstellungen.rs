@@ -4,7 +4,7 @@
 //! dem Stick mit. Eigene Einstellungen je Arbeitsbereich kommen später dazu
 //! und überlagern dann diese hier.
 //!
-//! Enthalten: [`Allgemein`] (Einrichtung, Sprache), das [`Aussehen`], das
+//! Enthalten: [`Allgemein`] (Einrichtung), Sicherung, Bildschirmschoner, das [`Aussehen`], das
 //! [`Fenster`], das Hauptmenü und die eigenen Tastenkürzel. Eigene Hintergrundbilder werden in den Ordner
 //! `hintergruende` des Datenordners kopiert.
 
@@ -20,6 +20,8 @@ use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::{self, FORMATVERSION};
 use crate::hauptmenue::Hauptmenue;
+use crate::schoner::Bildschirmschoner;
+use crate::sicherung::Sicherungseinstellung;
 
 const DATEI: &str = "einstellungen.toml";
 pub const HINTERGRUND_ORDNER: &str = "hintergruende";
@@ -214,34 +216,26 @@ impl Fenster {
     }
 }
 
-fn standard_sprache() -> String {
-    "de".to_string()
-}
-
 /// Abschnitt allgemein der Einstellungen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Allgemein {
     /// Wahr, sobald der Einrichtungsassistent einmal durchlaufen ist.
     #[serde(default)]
     pub eingerichtet: bool,
-    /// Sprache der Oberfläche. Bisher gibt es nur Deutsch.
-    #[serde(default = "standard_sprache")]
-    pub sprache: String,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, sprache: standard_sprache(), weitere: toml::Table::new() }
+        Self { eingerichtet: false, weitere: toml::Table::new() }
     }
 }
 
 impl Allgemein {
     pub fn bereinigt(mut self) -> Self {
-        if self.sprache != "de" {
-            self.sprache = standard_sprache();
-        }
+        // Die Einstellung „Sprache“ gab es bis Schritt 6. Sie ist entfallen.
+        self.weitere.remove("sprache");
         self
     }
 }
@@ -270,6 +264,10 @@ pub struct Einstellungen {
     pub fenster: Fenster,
     #[serde(default)]
     pub hauptmenue: Hauptmenue,
+    #[serde(default)]
+    pub sicherung: Sicherungseinstellung,
+    #[serde(default)]
+    pub bildschirmschoner: Bildschirmschoner,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
@@ -285,6 +283,8 @@ impl Default for Einstellungen {
             aussehen: Aussehen::default(),
             fenster: Fenster::default(),
             hauptmenue: Hauptmenue::default(),
+            sicherung: Sicherungseinstellung::default(),
+            bildschirmschoner: Bildschirmschoner::default(),
             tastenkuerzel: Tastenkuerzel::new(),
             weitere: toml::Table::new(),
         }
@@ -298,6 +298,8 @@ impl Einstellungen {
         self.aussehen = self.aussehen.bereinigt();
         self.fenster = self.fenster.bereinigt();
         self.hauptmenue = self.hauptmenue.bereinigt();
+        self.sicherung = self.sicherung.bereinigt();
+        self.bildschirmschoner = self.bildschirmschoner.bereinigt();
         self.tastenkuerzel = bereinige_tastenkuerzel(self.tastenkuerzel);
         self
     }
@@ -488,8 +490,10 @@ mod tests {
 
         fs::write(tmp.path().join(DATEI), "formatversion = 1\n[allgemein]\nsprache = \"xx\"\nneu = 1\n").unwrap();
         let gelesen = daten.lies_einstellungen().unwrap();
-        assert_eq!(gelesen.allgemein.sprache, "de");
+        assert!(!gelesen.allgemein.weitere.contains_key("sprache"), "die entfallene Einstellung verschwindet");
         assert_eq!(gelesen.allgemein.weitere.get("neu").and_then(|v| v.as_integer()), Some(1));
+        assert_eq!((gelesen.sicherung.beim_start, gelesen.sicherung.behalten), (true, 30));
+        assert_eq!((gelesen.bildschirmschoner.an, gelesen.bildschirmschoner.minuten), (true, 15));
     }
 
     #[test]

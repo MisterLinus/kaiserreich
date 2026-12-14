@@ -5,8 +5,9 @@
 //! Sie liegen als `einstellungsprofile/platz-1.toml` bis `platz-5.toml` im
 //! Datenordner und reisen damit auf dem Stick mit.
 //!
-//! Ein Speicherplatz enthält Aussehen, Hauptmenü, Tastenkürzel und die
-//! Darstellung des Fensters. Platz und Größe der Fenster gehören zum
+//! Ein Speicherplatz enthält Aussehen, Hauptmenü, Bildschirmschoner,
+//! Tastenkürzel und die Darstellung des Fensters. Die Einstellungen der
+//! Sicherung bleiben beim Laden, wie sie sind. Platz und Größe der Fenster gehören zum
 //! jeweiligen PC und bleiben beim Laden, wie sie sind.
 
 use std::fs;
@@ -107,6 +108,8 @@ impl Datenordner {
         neu.fenster.maximiert = bisher.fenster.maximiert;
         neu.fenster.x = bisher.fenster.x;
         neu.fenster.y = bisher.fenster.y;
+        // Wohin und wann gesichert wird, soll kein Speicherplatz verstellen.
+        neu.sicherung = bisher.sicherung;
         self.speichere_einstellungen(&neu)?;
         Ok(neu)
     }

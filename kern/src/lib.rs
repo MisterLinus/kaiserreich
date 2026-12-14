@@ -14,6 +14,10 @@
 //!   dazu die zuletzt offenen Tabs
 //! * [`fensterplatz`]: wo Fenster zuletzt standen
 //! * [`profile`]: bis zu fünf Speicherplätze für Einstellungen
+//! * [`papierkorb`]: Gelöschtes aufbewahren und zurückholen
+//! * [`sicherung`], [`archiv`]: Sicherungen in einen zweiten Ordner
+//! * [`staende`]: bis zu fünf Speicherplätze je Arbeitsbereich
+//! * [`schoner`]: der Bildschirmschoner und seine eigenen Bilder
 //! * [`kennung`]: feste IDs für Artikel und Absätze
 //! * [`artikel`]: das Artikelformat mit Kopfbereich und Absätzen
 //! * [`sicht`]: Geheimnisstufen und wer was sehen darf
@@ -22,6 +26,7 @@
 //! * [`ablage`], [`dateiname`]: sicheres Schreiben und erlaubte Dateinamen
 
 pub mod ablage;
+pub mod archiv;
 pub mod artikel;
 pub mod dateiname;
 pub mod datenordner;
@@ -31,8 +36,12 @@ pub mod fensterplatz;
 pub mod format;
 pub mod hauptmenue;
 pub mod kennung;
+pub mod papierkorb;
 pub mod profile;
+pub mod schoner;
+pub mod sicherung;
 pub mod sicht;
+pub mod staende;
 pub mod zeit;
 
 use serde::Serialize;
