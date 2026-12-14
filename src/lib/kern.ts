@@ -18,11 +18,20 @@ export interface Datenort {
 
 export type Art = "welt" | "kampagne" | "schreibprojekt";
 
+/** Einstellungen, die nur für einen Arbeitsbereich gelten. */
+export interface Bereichseinstellungen {
+  /** Ob das Hauptmenü die Hintergründe dieses Bereichs zeigt. */
+  menue_hintergruende: boolean;
+  [weitere: string]: unknown;
+}
+
 export interface Arbeitsbereich {
   id: string | null;
   name: string;
   art: Art | null;
   ordner: string;
+  /** Eigene Einstellungen dieses Arbeitsbereichs. */
+  einstellungen: Bereichseinstellungen | null;
   /** Gesetzt, wenn der Bereich beschädigt oder zu neu für diese App ist. */
   problem: string | null;
 }
@@ -46,6 +55,42 @@ export const ladeDatenort = () => invoke<Datenort>("datenort");
 export const ladeArbeitsbereiche = () => invoke<Arbeitsbereich[]>("arbeitsbereiche");
 export const legeArbeitsbereichAn = (name: string, art: Art) =>
   invoke<Arbeitsbereich>("arbeitsbereich_anlegen", { name, art });
+export const aendereArbeitsbereich = (id: string, name: string, art: Art, einstellungen: Bereichseinstellungen) =>
+  invoke<Arbeitsbereich>("arbeitsbereich_aendern", { id, name, art, einstellungen });
+/** Öffnet den Ordnerdialog. Liefert null, wenn der Nutzer abbricht. */
+export const waehleDatenordner = () => invoke<Datenort | null>("datenordner_waehlen");
+/** Zurück zum Standardordner in den Dokumenten. */
+export const nimmStandardordner = () => invoke<Datenort>("datenordner_standard");
+
+// ---------- Allgemeines ----------
+
+export interface Allgemein {
+  /** Wahr, sobald der Einrichtungsassistent einmal durchlaufen ist. */
+  eingerichtet: boolean;
+  sprache: string;
+  [weitere: string]: unknown;
+}
+
+export const schliesseEinrichtungAb = () => invoke<Allgemein>("einrichtung_abschliessen");
+
+// ---------- Speicherplätze für Einstellungen ----------
+
+export interface Speicherplatz {
+  /** 1 bis 5 */
+  platz: number;
+  /** Fehlt, wenn der Platz leer ist. */
+  name: string | null;
+  gespeichert: string | null;
+  /** Gesetzt, wenn die Datei des Platzes nicht lesbar ist. */
+  problem: string | null;
+}
+
+export const ladeSpeicherplaetze = () => invoke<Speicherplatz[]>("speicherplaetze");
+export const speichereAufPlatz = (platz: number, name: string) =>
+  invoke<Speicherplatz[]>("speicherplatz_speichern", { platz, name });
+export const leerePlatz = (platz: number) => invoke<Speicherplatz[]>("speicherplatz_leeren", { platz });
+/** Lädt einen Speicherplatz. Alle Fenster erfahren den neuen Stand über Nachrichten. */
+export const ladeVonPlatz = (platz: number) => invoke<void>("speicherplatz_laden", { platz });
 
 // ---------- Aussehen ----------
 
@@ -96,6 +141,8 @@ export interface Fensterangaben {
   maximiert: boolean;
   /** Ob die Seitenleiste ausgeklappt ist. */
   seitenleiste: boolean;
+  /** Ob gelöste Fenster beim nächsten Start wieder aufgehen. */
+  geloeste_merken: boolean;
   [weitere: string]: unknown;
 }
 
@@ -106,8 +153,9 @@ export interface Bedienung {
   /** Name dieses Fensters, um eigene Nachrichten zu erkennen. */
   fenstername: string;
   hauptfenster: boolean;
-  /** Seite, mit der ein gelöstes Fenster beginnt. */
-  seite: string | null;
+  /** Tabs, mit denen ein gelöstes Fenster beginnt. */
+  tabs: Sitzung | null;
+  allgemein: Allgemein;
   fenster: Fensterangaben;
   tastenkuerzel: Tastenkuerzel;
 }
@@ -117,9 +165,21 @@ export type Fensteraktion = "minimieren" | "maximieren" | "schliessen";
 export const ladeBedienung = () => invoke<Bedienung>("bedienung");
 export const setzeFenstermodus = (modus: Fenstermodus) => invoke<Fenstermodus>("fenstermodus_setzen", { modus });
 export const fensterAktion = (aktion: Fensteraktion) => invoke<void>("fenster_aktion", { aktion });
+/** Wohin ein gelöster Tab gewandert ist: in ein neues Fenster oder in ein
+    anderes Fenster der App, über dem er losgelassen wurde. */
+export type Tabziel = "neu" | "fenster";
 /** Öffnet eine Seite in einem eigenen Fenster. */
 export const loeseFenster = (seite: string, ort?: { x: number; y: number }) =>
-  invoke<void>("fenster_loesen", { seite, x: ort?.x ?? null, y: ort?.y ?? null });
+  invoke<Tabziel>("fenster_loesen", { seite, x: ort?.x ?? null, y: ort?.y ?? null });
+/** Öffnet die gelösten Fenster vom letzten Mal wieder und liefert ihre Zahl. */
+export const stelleFensterWiederHer = () => invoke<number>("fenster_wiederherstellen");
+export const merkeGeloesteFenster = (geloeste: boolean) => invoke<boolean>("fenster_merken", { geloeste });
+/** Ein Tab, den ein anderes Fenster herübergibt. */
+export interface Tabgabe {
+  /** Name des Fensters, das den Tab bekommt. */
+  an: string;
+  seite: string;
+}
 /** Gibt die Tabs eines gelösten Fensters ans Hauptfenster zurück und schließt es. */
 export const dockeFensterAn = (seiten: string[]) => invoke<void>("fenster_andocken", { seiten });
 export const speichereTastenkuerzel = (kuerzel: Tastenkuerzel) =>
@@ -181,7 +241,7 @@ export interface Nachricht<T> {
 
 /** Hört auf Nachrichten anderer Fenster. Liefert eine Funktion zum Abmelden. */
 export function hoere<T>(
-  ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche" | "andocken" | "fenstermodus" | "hauptmenue",
+  ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche" | "andocken" | "fenstermodus" | "hauptmenue" | "tabgabe" | "bedienung",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));

@@ -18,7 +18,13 @@ import {
   ladeHauptmenue,
   ladeSitzung,
   loeseFenster,
+  merkeGeloesteFenster,
   merkeSeitenleiste,
+  nimmStandardordner,
+  schliesseEinrichtungAb,
+  fensterAktion,
+  stelleFensterWiederHer,
+  waehleDatenordner,
   setzeFenstermodus,
   speichereHauptmenue,
   speichereSitzung,
@@ -27,10 +33,12 @@ import {
   type Arbeitsbereich,
   type AussehenAntwort,
   type Datenort,
+  type Fensterangaben,
   type Fenstermodus,
   type MenueAntwort,
   type Menueeinstellung,
   type Sitzung,
+  type Tabgabe,
   type Tastenkuerzel,
 } from "./kern";
 
@@ -66,6 +74,12 @@ export class Zustand {
   sitzung = $state<Sitzung | null>(null);
   /** Wahr, sobald in diesem Lauf der App die Arbeitsfläche betreten wurde. */
   begonnen = $state(false);
+  /** Ob gelöste Fenster beim nächsten Start wieder aufgehen. */
+  geloesteMerken = $state(true);
+  /** Wahr, solange der Einrichtungsassistent zu sehen ist. */
+  einrichtung = $state(false);
+  /** Wahr, wenn der Assistent zum ersten Mal läuft. */
+  ersteinrichtung = $state(false);
   #vorVollbild: Fenstermodus = "fenster";
   #abmelden: (() => void)[] = [];
 
@@ -91,9 +105,15 @@ export class Zustand {
       this.modus = bedienung.fenster.modus;
       this.seitenleiste = bedienung.fenster.seitenleiste;
       this.kuerzel = bedienung.tastenkuerzel;
-      if (bedienung.seite) this.flaeche = new Arbeitsflaeche(bedienung.seite);
+      this.geloesteMerken = bedienung.fenster.geloeste_merken;
+      if (bedienung.tabs) this.flaeche = Arbeitsflaeche.aus(bedienung.tabs);
       if (bedienung.hauptfenster) {
         this.sitzung = await ladeSitzung().catch(() => null);
+        // Beim allerersten Start führt der Assistent durch die Einrichtung.
+        if (!bedienung.allgemein.eingerichtet) {
+          this.einrichtung = true;
+          this.ersteinrichtung = true;
+        }
       } else {
         // Gelöste Fenster zeigen gleich ihre Seite, kein Hauptmenü.
         this.ansicht = "arbeit";
@@ -129,6 +149,19 @@ export class Zustand {
         if (!this.hauptfenster) return;
         this.betrete();
         for (const seite of n.inhalt) this.flaeche.oeffne(seite);
+      }),
+      // Ein Speicherplatz wurde geladen: Darstellung des Fensters und Schalter.
+      hoere<Fensterangaben>("bedienung", (n) => {
+        this.geloesteMerken = n.inhalt.geloeste_merken;
+        if (!this.hauptfenster) return;
+        this.modus = n.inhalt.modus;
+        this.seitenleiste = n.inhalt.seitenleiste;
+      }),
+      // Ein Tab wurde aus einem anderen Fenster über diesem losgelassen.
+      hoere<Tabgabe>("tabgabe", (n) => {
+        if (n.inhalt.an !== this.fenstername) return;
+        this.betrete();
+        this.flaeche.oeffne(n.inhalt.seite);
       }),
       hoere<MenueAntwort>("hauptmenue", (n) => {
         if (fremd(n.von)) this.menue = n.inhalt;
@@ -195,16 +228,50 @@ export class Zustand {
       const tab = nr ?? this.flaeche.aktiverTab(bereich).nr;
       const seite = this.flaeche.bereiche[bereich]?.tabs.find((t) => t.nr === tab)?.seite;
       if (!seite) return;
+      const letzter = this.flaeche.alleSeiten.length === 1;
       await loeseFenster(seite, ort);
-      // Erst entfernen, wenn das neue Fenster wirklich da ist.
+      // Erst entfernen, wenn der Tab wirklich woanders angekommen ist.
       this.flaeche.entnimm(bereich, tab);
+      // Ein gelöstes Fenster ohne Tabs hat nichts mehr zu zeigen.
+      if (letzter && !this.hauptfenster) await fensterAktion("schliessen");
     });
+  }
+
+  setzeGeloesteMerken(an: boolean) {
+    return this.#versuche(async () => {
+      this.geloesteMerken = await merkeGeloesteFenster(an);
+    });
+  }
+
+  /** Beendet den Einrichtungsassistenten und merkt, dass er durchlaufen ist. */
+  async beendeEinrichtung() {
+    this.einrichtung = false;
+    this.ersteinrichtung = false;
+    await this.#versuche(async () => void (await schliesseEinrichtungAb()));
+  }
+
+  /** Stellt die App auf einen anderen Datenordner um und beginnt dort frisch.
+      Liefert false, wenn der Nutzer den Dialog abbricht. */
+  async wechsleDatenordner(wie: "waehlen" | "standard"): Promise<boolean> {
+    const neu = wie === "waehlen" ? await waehleDatenordner() : await nimmStandardordner();
+    if (!neu) return false;
+    this.beende();
+    this.flaeche = new Arbeitsflaeche();
+    this.sitzung = null;
+    this.begonnen = false;
+    if (this.hauptfenster) this.ansicht = "menue";
+    await this.lade();
+    return true;
   }
 
   /** Wechselt vom Hauptmenü auf die Arbeitsfläche. Beim ersten Mal kommen
       die Tabs vom letzten Mal zurück. */
   betrete() {
-    if (!this.begonnen && this.sitzung) this.flaeche = Arbeitsflaeche.aus(this.sitzung);
+    if (!this.begonnen && this.hauptfenster) {
+      if (this.sitzung) this.flaeche = Arbeitsflaeche.aus(this.sitzung);
+      // Auch die gelösten Fenster vom letzten Mal kommen zurück.
+      Promise.resolve(stelleFensterWiederHer()).catch(() => {});
+    }
     this.begonnen = true;
     this.ansicht = "arbeit";
   }
@@ -232,7 +299,7 @@ export class Zustand {
 
   /** Merkt sich die offenen Tabs für das nächste Mal. */
   sichereSitzung() {
-    if (!this.hauptfenster || !this.begonnen) return Promise.resolve();
+    if (!this.begonnen) return Promise.resolve();
     return speichereSitzung(this.flaeche.abbild()).catch(() => {});
   }
 

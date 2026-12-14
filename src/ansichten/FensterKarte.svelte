@@ -1,6 +1,5 @@
 <script lang="ts">
   import Auswahl from "../design/Auswahl.svelte";
-  import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Schalter from "../design/Schalter.svelte";
   import type { Fenstermodus } from "../lib/kern";
@@ -37,7 +36,13 @@
     <p class="leise klein">In diesem gelösten Fenster gilt die Wahl nur, bis du es schließt.</p>
   {/if}
   <Schalter beschriftung="Seitenleiste anzeigen" an={z.seitenleiste} onchange={() => z.schalteSeitenleiste()} />
-  {#if z.meldung}
-    <Hinweis art="fehler">{z.meldung}</Hinweis>
-  {/if}
+  <Schalter
+    beschriftung="Gelöste Fenster beim nächsten Start wieder öffnen"
+    an={z.geloesteMerken}
+    onchange={(an) => z.setzeGeloesteMerken(an)}
+  />
+  <p class="leise">
+    Die App merkt sich, auf welchem Bildschirm und an welcher Stelle ihre Fenster standen. Ist ein Bildschirm beim nächsten Start
+    nicht angeschlossen, erscheinen die Fenster auf dem Hauptbildschirm.
+  </p>
 </Karte>

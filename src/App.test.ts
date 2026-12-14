@@ -17,6 +17,17 @@ vi.mock("./lib/kern", async (original) => ({
   speichereTastenkuerzel: vi.fn(),
   merkeSeitenleiste: vi.fn(),
   hoere: vi.fn(),
+  speichereAussehen: vi.fn(),
+  stelleFensterWiederHer: vi.fn(),
+  merkeGeloesteFenster: vi.fn(),
+  schliesseEinrichtungAb: vi.fn(),
+  waehleDatenordner: vi.fn(),
+  nimmStandardordner: vi.fn(),
+  aendereArbeitsbereich: vi.fn(),
+  ladeSpeicherplaetze: vi.fn(),
+  speichereAufPlatz: vi.fn(),
+  leerePlatz: vi.fn(),
+  ladeVonPlatz: vi.fn(),
   ladeHauptmenue: vi.fn(),
   speichereHauptmenue: vi.fn(),
   fuegeMenueHintergruendeHinzu: vi.fn(),
@@ -27,6 +38,18 @@ vi.mock("./lib/kern", async (original) => ({
 
 import App from "./App.svelte";
 import {
+  aendereArbeitsbereich,
+  speichereAussehen,
+  ladeSpeicherplaetze,
+  ladeVonPlatz,
+  leerePlatz,
+  merkeGeloesteFenster,
+  nimmStandardordner,
+  schliesseEinrichtungAb,
+  speichereAufPlatz,
+  stelleFensterWiederHer,
+  waehleDatenordner,
+  type Speicherplatz,
   dateiUrl,
   dockeFensterAn,
   fuegeMenueHintergruendeHinzu,
@@ -54,14 +77,29 @@ import {
   type Nachricht,
 } from "./lib/kern";
 
-const welt: Arbeitsbereich = { id: "abcdefgh12345", name: "World of Empire", art: "welt", ordner: "World of Empire", problem: null };
+const welt: Arbeitsbereich = { id: "abcdefgh12345", name: "World of Empire", art: "welt", ordner: "World of Empire", einstellungen: { menue_hintergruende: true }, problem: null };
 const standard: Aussehen = { design: "system", hintergrund_staerke: 35, schrift: "standard", schriftgrad: 100, sparmodus: false };
 const bedienung: Bedienung = {
   fenstername: "main",
   hauptfenster: true,
-  seite: null,
-  fenster: { modus: "fenster", breite: 1280, hoehe: 800, maximiert: false, seitenleiste: true },
+  tabs: null,
+  allgemein: { eingerichtet: true, sprache: "de" },
+  fenster: { modus: "fenster", breite: 1280, hoehe: 800, maximiert: false, seitenleiste: true, geloeste_merken: true },
   tastenkuerzel: {},
+};
+
+const plaetze: Speicherplatz[] = [1, 2, 3, 4, 5].map((platz) => ({ platz, name: null, gespeichert: null, problem: null }));
+
+/** Wechselt in den Einstellungen die Kategorie. */
+async function kategorie(name: string) {
+  await fireEvent.click(within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" })).getByRole("button", { name }));
+}
+
+const geloestesFenster: Bedienung = {
+  ...bedienung,
+  fenstername: "fenster-1",
+  hauptfenster: false,
+  tabs: { formatversion: 1, bereiche: [{ tabs: ["einstellungen"], aktiv: 0 }], fokus: 0, anteil: 50 },
 };
 
 const menue: MenueAntwort = {
@@ -106,7 +144,11 @@ beforeEach(() => {
   vi.mocked(hoere).mockResolvedValue(() => {});
   vi.mocked(setzeFenstermodus).mockImplementation(async (modus) => modus);
   vi.mocked(fensterAktion).mockResolvedValue();
-  vi.mocked(loeseFenster).mockResolvedValue();
+  vi.mocked(loeseFenster).mockResolvedValue("neu");
+  vi.mocked(stelleFensterWiederHer).mockResolvedValue(0);
+  vi.mocked(merkeGeloesteFenster).mockImplementation(async (an) => an);
+  vi.mocked(schliesseEinrichtungAb).mockResolvedValue({ eingerichtet: true, sprache: "de" });
+  vi.mocked(ladeSpeicherplaetze).mockResolvedValue(plaetze);
   vi.mocked(dockeFensterAn).mockResolvedValue();
   vi.mocked(merkeSeitenleiste).mockResolvedValue();
   vi.mocked(speichereTastenkuerzel).mockImplementation(async (k) => k);
@@ -150,7 +192,7 @@ describe("Startseite", () => {
   it("listet Arbeitsbereiche und zeigt beschädigte mit Hinweis in Worten", async () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([
       welt,
-      { id: null, name: "Kaputt", art: null, ordner: "Kaputt", problem: "Die Einstellungsdatei ist nicht lesbar." },
+      { id: null, name: "Kaputt", art: null, ordner: "Kaputt", einstellungen: null, problem: "Die Einstellungsdatei ist nicht lesbar." },
     ]);
     await bereit();
     const seite = within(screen.getByRole("tabpanel"));
@@ -229,7 +271,7 @@ describe("Hauptmenü", () => {
   it("öffnet die Einstellungen und schließt die App", async () => {
     render(App);
     await fireEvent.click(await screen.findByRole("button", { name: "Einstellungen" }));
-    expect(flaeche().getByRole("heading", { name: "Aussehen" })).toBeTruthy();
+    expect(flaeche().getByRole("heading", { name: "Allgemeines" })).toBeTruthy();
 
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Hauptmenü" }));
     await fireEvent.click(screen.getByRole("button", { name: "App schließen" }));
@@ -340,6 +382,7 @@ describe("Hauptmenü", () => {
     vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder });
     await bereit();
     await druecke(",", { ctrlKey: true });
+    await kategorie("Hauptmenü");
     expect(screen.getByTestId("menue-hintergruende").textContent).toContain("2 Hintergründe");
     await fireEvent.change(screen.getByLabelText("Wechsel alle"), { target: { value: "30" } });
     expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30 });
@@ -364,13 +407,413 @@ describe("Hauptmenü", () => {
   });
 });
 
+describe("Einstellungen in Kategorien", () => {
+  const inhalt = () => flaeche().getAllByRole("heading", { level: 2 }).map((h) => h.textContent?.trim());
+
+  it("ordnet alles in Kategorien und zeigt immer nur eine", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual([
+      "Allgemeines",
+      "Darstellung",
+      "Performance",
+      "Hauptmenü",
+      "Fenster",
+      "Hotkeys",
+      "Daten",
+      "Speicherplätze",
+      "Sonstiges",
+    ]);
+    expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
+    expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einstellungen je Arbeitsbereich"]);
+
+    const erwartet: [string, string[]][] = [
+      ["Darstellung", ["Aussehen"]],
+      ["Performance", ["Leistung"]],
+      ["Hauptmenü", ["Hauptmenü"]],
+      ["Fenster", ["Fenster"]],
+      ["Hotkeys", ["Tastenkürzel"]],
+      ["Daten", ["Datenordner"]],
+      ["Speicherplätze", ["Speicherplätze für Einstellungen"]],
+      ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
+    ];
+    for (const [name, karten] of erwartet) {
+      await kategorie(name);
+      expect(inhalt(), name).toEqual(["Einstellungen", ...karten]);
+    }
+    expect(nav.getByRole("button", { name: "Sonstiges" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("trennt Darstellung und Performance, beide speichern dasselbe Aussehen", async () => {
+    vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Darstellung");
+    expect(screen.queryByLabelText(/Sparmodus/)).toBeNull();
+    await fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "125" } });
+    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125 }));
+
+    await kategorie("Performance");
+    expect(screen.queryByLabelText("Schriftgröße")).toBeNull();
+    await fireEvent.click(screen.getByLabelText(/Sparmodus/));
+    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125, sparmodus: true }));
+  });
+
+  it("wandert mit den Pfeiltasten durch die Kategorien", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    const nav = screen.getByRole("navigation", { name: "Kategorien der Einstellungen" });
+    await fireEvent.keyDown(nav, { key: "ArrowLeft" });
+    expect(inhalt()).toContain("Über Kaiserreich");
+    await fireEvent.keyDown(nav, { key: "ArrowRight" });
+    await fireEvent.keyDown(nav, { key: "ArrowRight" });
+    expect(inhalt()).toEqual(["Einstellungen", "Aussehen"]);
+  });
+
+  it("führt von den allgemeinen Einstellungen zu denen eines Arbeitsbereichs", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await fireEvent.click(flaeche().getByRole("button", { name: "World of Empire" }));
+    expect(screen.getByRole("heading", { name: "Einstellungen dieses Arbeitsbereichs" })).toBeTruthy();
+  });
+
+  it("ändert Name, Art und den Schalter eines Arbeitsbereichs", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(aendereArbeitsbereich).mockResolvedValue(welt);
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Wiki" }));
+    const speichern = screen.getByRole("button", { name: "Speichern" }) as HTMLButtonElement;
+    expect(speichern.disabled, "ohne Änderung gibt es nichts zu speichern").toBe(true);
+
+    await fireEvent.input(screen.getByLabelText("Name des Arbeitsbereichs"), { target: { value: "Welt des Reichs" } });
+    await fireEvent.change(screen.getByLabelText("Art des Arbeitsbereichs"), { target: { value: "kampagne" } });
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([{ ...welt, name: "Welt des Reichs", art: "kampagne" }]);
+    await fireEvent.click(speichern);
+    expect(aendereArbeitsbereich).toHaveBeenCalledWith("abcdefgh12345", "Welt des Reichs", "kampagne", { menue_hintergruende: true });
+    expect(await screen.findByText("Name und Art sind gespeichert.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Welt des Reichs", level: 2 })).toBeTruthy();
+    expect(tabs()).toContain("Welt des Reichs");
+
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([
+      { ...welt, name: "Welt des Reichs", art: "kampagne", einstellungen: { menue_hintergruende: false } },
+    ]);
+    await fireEvent.click(screen.getByLabelText(/Hintergründe dieses Arbeitsbereichs im Hauptmenü zeigen/));
+    await waitFor(() =>
+      expect(aendereArbeitsbereich).toHaveBeenLastCalledWith("abcdefgh12345", "Welt des Reichs", "kampagne", { menue_hintergruende: false }),
+    );
+    await waitFor(() => expect(screen.getByTestId("bereich-hintergruende").textContent).toContain("abgeschaltet"));
+
+    vi.mocked(aendereArbeitsbereich).mockRejectedValue({ art: "name_vergeben", meldung: "Es gibt bereits einen Arbeitsbereich mit dem Namen „X“." });
+    await fireEvent.input(screen.getByLabelText("Name des Arbeitsbereichs"), { target: { value: "X" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByText(/Es gibt bereits einen Arbeitsbereich/)).toBeTruthy();
+  });
+
+  it("wechselt den Datenordner und beginnt dort frisch", async () => {
+    vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Daten");
+    expect(screen.queryByRole("button", { name: "Zurück zum Standardordner" }), "im Standardordner unnötig").toBeNull();
+
+    vi.mocked(waehleDatenordner).mockResolvedValue(null);
+    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    await waitFor(() => expect(waehleDatenordner).toHaveBeenCalledTimes(1));
+    expect(ladeDatenort, "abgebrochen: alles bleibt").toHaveBeenCalledTimes(1);
+    expect(tabs()).toEqual(["Einstellungen"]);
+
+    const neu = { pfad: "D:\\Welten", art: "gewaehlt" as const };
+    vi.mocked(waehleDatenordner).mockResolvedValue(neu);
+    vi.mocked(ladeDatenort).mockResolvedValue(neu);
+    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
+    expect(tabs(), "die Tabs des alten Ordners sind fort").toEqual(["Übersicht"]);
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Daten");
+    expect(screen.getByTestId("datenort").textContent).toBe("D:\\Welten");
+
+    vi.mocked(nimmStandardordner).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
+    await fireEvent.click(screen.getByRole("button", { name: "Zurück zum Standardordner" }));
+    await waitFor(() => expect(nimmStandardordner).toHaveBeenCalled());
+  });
+
+  it("lässt den Datenordner im Stick-Modus fest und meldet, wenn der Wechsel scheitert", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Daten");
+    expect(screen.queryByRole("button", { name: "Anderen Ordner wählen …" })).toBeNull();
+    expect(screen.getByText(/Dieser Ort ist fest/)).toBeTruthy();
+  });
+
+  it("meldet, wenn sich der gewählte Ordner nicht nutzen lässt", async () => {
+    vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Daten", art: "gewaehlt" });
+    vi.mocked(waehleDatenordner).mockRejectedValue({ art: "format_zu_neu", meldung: "Dieser Ordner stammt von einer neueren Version." });
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Daten");
+    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    expect(await screen.findByText(/neueren Version/)).toBeTruthy();
+    expect(screen.getByTestId("datenort").textContent).toBe("C:\\Daten");
+  });
+
+  it("schaltet ab, dass gelöste Fenster wiederkommen", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Fenster");
+    const schalter = screen.getByLabelText(/Gelöste Fenster beim nächsten Start wieder öffnen/) as HTMLInputElement;
+    expect(schalter.checked).toBe(true);
+    await fireEvent.click(schalter);
+    expect(merkeGeloesteFenster).toHaveBeenCalledWith(false);
+    await waitFor(() => expect((screen.getByLabelText(/Gelöste Fenster beim nächsten Start/) as HTMLInputElement).checked).toBe(false));
+  });
+});
+
+describe("Speicherplätze für Einstellungen", () => {
+  const belegt: Speicherplatz[] = plaetze.map((p) =>
+    p.platz === 2 ? { ...p, name: "Spielabend", gespeichert: "2026-12-14T12:00:00Z" } : p,
+  );
+  async function oeffne() {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Speicherplätze");
+    await screen.findByTestId("speicherplatz-5");
+  }
+  const platz = (nr: number) => within(screen.getByTestId(`speicherplatz-${nr}`));
+
+  it("zeigt fünf Plätze und legt den jetzigen Stand unter einem Namen ab", async () => {
+    vi.mocked(speichereAufPlatz).mockResolvedValue(belegt);
+    await oeffne();
+    expect(screen.getAllByText(/^\d\. Leer$/)).toHaveLength(5);
+    expect(platz(1).queryByRole("button", { name: "Laden" }), "ein leerer Platz lässt sich nicht laden").toBeNull();
+
+    await fireEvent.input(platz(2).getByLabelText("Name für Platz 2"), { target: { value: "Spielabend" } });
+    await fireEvent.click(platz(2).getByRole("button", { name: "Hier speichern" }));
+    expect(speichereAufPlatz).toHaveBeenCalledWith(2, "Spielabend");
+    expect(await platz(2).findByText("2. Spielabend")).toBeTruthy();
+    expect(platz(2).getByText(/gespeichert am 14\.12\.2026/)).toBeTruthy();
+    expect(screen.getByText("Die jetzigen Einstellungen liegen auf Speicherplatz 2.")).toBeTruthy();
+  });
+
+  it("lädt einen Platz", async () => {
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(belegt);
+    vi.mocked(ladeVonPlatz).mockResolvedValue();
+    await oeffne();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    expect(ladeVonPlatz).toHaveBeenCalledWith(2);
+    expect(await screen.findByText("„Spielabend“ ist geladen.")).toBeTruthy();
+  });
+
+  it("ersetzt und leert einen belegten Platz erst nach Rückfrage", async () => {
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(belegt);
+    vi.mocked(speichereAufPlatz).mockResolvedValue(belegt);
+    vi.mocked(leerePlatz).mockResolvedValue(plaetze);
+    await oeffne();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Mit jetzigem Stand ersetzen" }));
+    expect(speichereAufPlatz).not.toHaveBeenCalled();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Abbrechen" }));
+    expect(platz(2).queryByRole("button", { name: "Wirklich ersetzen" })).toBeNull();
+
+    await fireEvent.click(platz(2).getByRole("button", { name: "Mit jetzigem Stand ersetzen" }));
+    await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich ersetzen" }));
+    expect(speichereAufPlatz, "ohne neuen Namen bleibt der alte").toHaveBeenCalledWith(2, "Spielabend");
+
+    await waitFor(() => expect(platz(2).getByRole("button", { name: "Leeren" })).toBeTruthy());
+    await fireEvent.click(platz(2).getByRole("button", { name: "Leeren" }));
+    expect(leerePlatz).not.toHaveBeenCalled();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich leeren" }));
+    expect(leerePlatz).toHaveBeenCalledWith(2);
+    expect(await platz(2).findByText("2. Leer")).toBeTruthy();
+  });
+
+  it("meldet einen unlesbaren Platz und einen Fehler beim Laden", async () => {
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(
+      belegt.map((p) => (p.platz === 3 ? { ...p, problem: "Die Einstellungsdatei ist nicht lesbar." } : p)),
+    );
+    vi.mocked(ladeVonPlatz).mockRejectedValue({ art: "speicherplatz_fehlt", meldung: "Der Speicherplatz 2 ist leer oder es gibt ihn nicht." });
+    await oeffne();
+    expect(platz(3).getByText("3. Nicht lesbar")).toBeTruthy();
+    expect(platz(3).getByRole("button", { name: "Leeren" })).toBeTruthy();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    expect(await screen.findByText(/ist leer oder es gibt ihn nicht/)).toBeTruthy();
+  });
+
+  it("übernimmt nach dem Laden die Darstellung des Fensters", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Fenster");
+    empfaenger<unknown>("bedienung")({ von: "app", inhalt: { ...bedienung.fenster, modus: "vollbild", seitenleiste: false, geloeste_merken: false } });
+    await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("vollbild"));
+    expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
+    expect((screen.getByLabelText(/Gelöste Fenster beim nächsten Start/) as HTMLInputElement).checked).toBe(false);
+  });
+});
+
+describe("Einrichtungsassistent", () => {
+  const neu = { ...bedienung, allgemein: { eingerichtet: false, sprache: "de" } };
+  const schritt = () => screen.getByTestId("einrichtung-schritt").textContent;
+  const assistent = () => within(screen.getByRole("dialog", { name: "Kaiserreich einrichten" }));
+
+  it("erscheint beim ersten Start und führt durch alle Schritte", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(neu);
+    vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
+    vi.mocked(legeArbeitsbereichAn).mockResolvedValue(welt);
+    render(App);
+    await screen.findByRole("dialog", { name: "Kaiserreich einrichten" });
+    expect(schritt()).toBe("Schritt 1 von 5: Willkommen");
+    expect(assistent().queryByRole("button", { name: "Zurück" })).toBeNull();
+
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Schritt 2 von 5: Datenordner");
+    expect(assistent().getByTestId("datenort").textContent).toBe("C:\\Users\\l\\Documents\\Kaiserreich");
+    expect(assistent().getByRole("button", { name: "Anderen Ordner wählen …" })).toBeTruthy();
+
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Schritt 3 von 5: Aussehen");
+    expect(assistent().getByLabelText("Design")).toBeTruthy();
+    expect(assistent().getByLabelText(/Sparmodus/)).toBeTruthy();
+
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Schritt 4 von 5: Erster Arbeitsbereich");
+    await fireEvent.input(assistent().getByLabelText("Name"), { target: { value: "World of Empire" } });
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await fireEvent.click(assistent().getByRole("button", { name: "Anlegen" }));
+    expect(legeArbeitsbereichAn).toHaveBeenCalledWith("World of Empire", "welt");
+    expect(await assistent().findByText("„World of Empire“ ist angelegt.")).toBeTruthy();
+    expect(assistent().getByTestId("einrichtung-bereiche").textContent).toContain("World of Empire");
+
+    await fireEvent.click(assistent().getByRole("button", { name: "Zurück" }));
+    expect(schritt()).toBe("Schritt 3 von 5: Aussehen");
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Schritt 5 von 5: Fertig");
+    expect(assistent().queryByRole("button", { name: "Einrichtung überspringen" })).toBeNull();
+    expect(schliesseEinrichtungAb).not.toHaveBeenCalled();
+
+    await fireEvent.click(assistent().getByRole("button", { name: "Fertig" }));
+    expect(schliesseEinrichtungAb).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+  });
+
+  it("lässt sich überspringen und hält währenddessen die Tastenkürzel an", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(neu);
+    render(App);
+    await screen.findByRole("dialog");
+    await druecke(",", { ctrlKey: true });
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    await fireEvent.click(assistent().getByRole("button", { name: "Einrichtung überspringen" }));
+    expect(schliesseEinrichtungAb).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("schließt mit Esc", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(neu);
+    render(App);
+    await fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    expect(schliesseEinrichtungAb).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("bleibt nach der Einrichtung fort und lässt sich aus den Einstellungen erneut starten", async () => {
+    await bereit();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await druecke(",", { ctrlKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Einrichtungsassistent erneut starten" }));
+    expect(schritt()).toBe("Schritt 1 von 5: Willkommen");
+    expect(assistent().getByRole("button", { name: "Schließen" })).toBeTruthy();
+  });
+
+  it("erscheint nicht in gelösten Fenstern", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...geloestesFenster, allgemein: neu.allgemein });
+    render(App);
+    await screen.findByRole("heading", { name: "Allgemeines" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Einrichtungsassistent erneut starten" })).toBeNull();
+  });
+});
+
+describe("Fenster über einen Neustart hinweg", () => {
+  it("holt beim ersten Betreten die gelösten Fenster vom letzten Mal zurück, genau einmal", async () => {
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    expect(stelleFensterWiederHer, "im Hauptmenü noch nicht").not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
+    expect(stelleFensterWiederHer).toHaveBeenCalledTimes(1);
+    await druecke("H", { ctrlKey: true, shiftKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
+    expect(stelleFensterWiederHer).toHaveBeenCalledTimes(1);
+  });
+
+  it("beginnt als gelöstes Fenster mit allen Tabs von zuletzt und merkt sich Änderungen", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue({
+      ...geloestesFenster,
+      tabs: { formatversion: 1, bereiche: [{ tabs: ["start"], aktiv: 0 }, { tabs: ["einstellungen", "start"], aktiv: 0 }], fokus: 1, anteil: 30 },
+    });
+    render(App);
+    await screen.findByRole("heading", { name: "Allgemeines" });
+    expect(tabs()).toEqual(["Übersicht", "Einstellungen", "Übersicht"]);
+    expect(stelleFensterWiederHer, "das ist Sache des Hauptfensters").not.toHaveBeenCalled();
+    await druecke("w", { ctrlKey: true });
+    await waitFor(() =>
+      expect(speichereSitzung).toHaveBeenLastCalledWith({
+        formatversion: 1,
+        bereiche: [{ tabs: ["start"], aktiv: 0 }, { tabs: ["start"], aktiv: 0 }],
+        fokus: 1,
+        anteil: 30,
+      }),
+    );
+  });
+
+  it("nimmt einen Tab auf, der aus einem anderen Fenster herübergezogen wurde", async () => {
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    empfaenger<unknown>("tabgabe")({ von: "fenster-2", inhalt: { an: "fenster-7", seite: "einstellungen" } });
+    await Promise.resolve();
+    expect(screen.queryAllByRole("tab"), "die Gabe galt einem anderen Fenster").toHaveLength(0);
+
+    empfaenger<unknown>("tabgabe")({ von: "fenster-2", inhalt: { an: "main", seite: "einstellungen" } });
+    await waitFor(() => expect(tabs()).toEqual(["Übersicht", "Einstellungen"]));
+    expect(screen.getByRole("tab", { name: "Einstellungen" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("behält sein Fenster, wenn der gezogene Tab in einem anderen Fenster landet", async () => {
+    vi.mocked(loeseFenster).mockResolvedValue("fenster");
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
+    const tab = screen.getByRole("tab", { name: "Einstellungen" });
+    await fireEvent.pointerDown(tab, { button: 0, clientX: 300, clientY: 20 });
+    await fireEvent.pointerMove(tab, { clientX: 300, clientY: -40 });
+    await fireEvent.pointerUp(tab, { clientX: 300, clientY: -40, screenX: 2500, screenY: 300 });
+    await waitFor(() => expect(tabs()).toEqual(["Übersicht"]));
+    expect(fensterAktion, "das Hauptfenster bleibt offen").not.toHaveBeenCalled();
+  });
+
+  it("schließt ein gelöstes Fenster, sobald sein letzter Tab hinausgezogen wurde", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
+    vi.mocked(loeseFenster).mockResolvedValue("fenster");
+    render(App);
+    await screen.findByRole("heading", { name: "Allgemeines" });
+    const tab = screen.getByRole("tab", { name: "Einstellungen" });
+    await fireEvent.pointerDown(tab, { button: 0, clientX: 300, clientY: 20 });
+    await fireEvent.pointerMove(tab, { clientX: 300, clientY: -40 });
+    await fireEvent.pointerUp(tab, { clientX: 300, clientY: -40, screenX: 200, screenY: 300 });
+    await waitFor(() => expect(fensterAktion).toHaveBeenCalledWith("schliessen"));
+  });
+});
+
 describe("Seitenleiste und Tabs", () => {
   it("führt über die Seitenleiste zu den Einstellungen und zurück", async () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
+    await kategorie("Daten");
     expect(screen.getByTestId("datenort").textContent).toBe("E:\\Kaiserreich-Daten");
     expect(screen.getByText(/Stick-Modus/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Aussehen" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Datenordner" })).toBeTruthy();
     expect(flaeche().queryByRole("heading", { name: "Arbeitsbereiche" })).toBeNull();
     expect(tabs(), "ein Klick bleibt im selben Tab").toEqual(["Einstellungen"]);
     expect(seitenleiste().getByRole("button", { name: "Einstellungen" }).getAttribute("aria-current")).toBe("page");
@@ -389,7 +832,7 @@ describe("Seitenleiste und Tabs", () => {
 
     await fireEvent.click(screen.getByRole("tab", { name: "Übersicht" }));
     expect(flaeche().getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Aussehen" }), "verdeckte Tabs sind nicht zu sehen").toBeNull();
+    expect(screen.queryByRole("heading", { name: "Allgemeines" }), "verdeckte Tabs sind nicht zu sehen").toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Tab „Einstellungen“ schließen" }));
     expect(tabs()).toEqual(["Übersicht"]);
@@ -449,11 +892,11 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await druecke("S", { ctrlKey: true, shiftKey: true });
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
     expect(within(screen.getByTestId("bereich-0")).getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
-    expect(within(screen.getByTestId("bereich-1")).getByRole("heading", { name: "Aussehen" })).toBeTruthy();
+    expect(within(screen.getByTestId("bereich-1")).getByRole("heading", { name: "Allgemeines" })).toBeTruthy();
 
     await druecke("F6");
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
-    expect(within(screen.getByTestId("bereich-0")).getByRole("heading", { name: "Aussehen" }), "F6 wechselt die Hälfte").toBeTruthy();
+    expect(within(screen.getByTestId("bereich-0")).getByRole("heading", { name: "Allgemeines" }), "F6 wechselt die Hälfte").toBeTruthy();
   });
 
   it("löst einen Tab in ein eigenes Fenster", async () => {
@@ -474,10 +917,11 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
   });
 
   it("beginnt als gelöstes Fenster mit der mitgegebenen Seite", async () => {
-    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenstername: "fenster-1", hauptfenster: false, seite: "einstellungen" });
+    vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
     render(App);
-    expect(await screen.findByRole("heading", { name: "Aussehen" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Allgemeines" })).toBeTruthy();
     expect(tabs()).toEqual(["Einstellungen"]);
+    await kategorie("Fenster");
     expect(screen.getByText(/gelösten Fenster gilt die Wahl nur/)).toBeTruthy();
   });
 
@@ -508,9 +952,9 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
   });
 
   it("dockt ein gelöstes Fenster mit allen Tabs wieder an", async () => {
-    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenstername: "fenster-1", hauptfenster: false, seite: "einstellungen" });
+    vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
     render(App);
-    await screen.findByRole("heading", { name: "Aussehen" });
+    await screen.findByRole("heading", { name: "Allgemeines" });
     await druecke("t", { ctrlKey: true });
     await fireEvent.click(screen.getByRole("button", { name: "Andocken" }));
     expect(dockeFensterAn).toHaveBeenCalledWith(["einstellungen", "start"]);
@@ -565,6 +1009,7 @@ describe("Fenster und Tasten", () => {
     vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenster: { ...bedienung.fenster, modus: "randlos" } });
     await bereit();
     await druecke(",", { ctrlKey: true });
+    await kategorie("Fenster");
     expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("randlos");
     empfaenger<string>("fenstermodus")({ von: "app", inhalt: "fenster" });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("fenster"));
@@ -573,6 +1018,7 @@ describe("Fenster und Tasten", () => {
   it("stellt den Fenstermodus in den Einstellungen um", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
+    await kategorie("Fenster");
     await fireEvent.change(screen.getByLabelText("Darstellung"), { target: { value: "randlos" } });
     expect(setzeFenstermodus).toHaveBeenCalledWith("randlos");
     expect(await screen.findByText(/Taskleiste von Windows bleibt sichtbar/)).toBeTruthy();
@@ -607,7 +1053,7 @@ describe("Fenster und Tasten", () => {
     });
     await bereit();
     await druecke("F2");
-    expect(screen.getByRole("heading", { name: "Aussehen" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Allgemeines" })).toBeTruthy();
     await druecke("F3");
     expect(screen.getByRole("heading", { name: "World of Empire", level: 2 })).toBeTruthy();
     await druecke("t", { ctrlKey: true });
@@ -625,6 +1071,7 @@ describe("Fenster und Tasten", () => {
   it("nimmt eine neue Taste auf, weist Unpassendes ab und speichert", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
+    await kategorie("Hotkeys");
     await fireEvent.click(screen.getByRole("button", { name: "Taste für „Neuer Tab“ ändern" }));
     expect(screen.getByRole("status").textContent).toContain("Drücke jetzt");
 
@@ -650,6 +1097,7 @@ describe("Fenster und Tasten", () => {
   it("bricht die Aufnahme mit Esc ab und entfernt Tasten", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
+    await kategorie("Hotkeys");
     await fireEvent.click(screen.getByRole("button", { name: "Taste für „Vollbild ein oder aus“ ändern" }));
     await druecke("Escape");
     expect(screen.queryByRole("status")).toBeNull();

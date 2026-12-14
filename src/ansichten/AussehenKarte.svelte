@@ -18,7 +18,12 @@
 
   // `stand` meldet den jeweils gespeicherten Stand nach außen, damit die
   // Karte beim nächsten Öffnen dort weitermacht.
-  let { start, stand = $bindable() }: { start: AussehenAntwort; stand?: AussehenAntwort | null } = $props();
+  // `teil` wählt, was die Karte zeigt: die Darstellung, die Leistung oder beides.
+  let {
+    start,
+    stand = $bindable(),
+    teil = "alles",
+  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; teil?: "alles" | "darstellung" | "leistung" } = $props();
 
   // svelte-ignore state_referenced_locally
   let antwort = $state(start);
@@ -85,7 +90,8 @@
   }
 </script>
 
-<Karte titel="Aussehen">
+<Karte titel={teil === "leistung" ? "Leistung" : "Aussehen"}>
+  {#if teil !== "leistung"}
   <div class="reihe">
     <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
     <Auswahl beschriftung="Schrift" bind:wert={aussehen.schrift} moeglichkeiten={SCHRIFTEN} onchange={speichere} />
@@ -122,7 +128,16 @@
     <p class="leise klein" data-testid="hintergrundname">Aktuelles Bild: {aussehen.hintergrund}</p>
   {/if}
 
-  <Schalter beschriftung="Sparmodus (keine Bewegung)" bind:an={aussehen.sparmodus} onchange={speichere} />
+  {/if}
+  {#if teil !== "darstellung"}
+    <Schalter beschriftung="Sparmodus (keine Bewegung)" bind:an={aussehen.sparmodus} onchange={speichere} />
+    {#if teil === "leistung"}
+      <p class="leise">
+        Der Sparmodus schaltet Übergänge und Bewegung ab. Das Hauptmenü zeigt dann ein ruhiges Bild, statt zu wechseln, und Videos
+        im Hintergrund bleiben stehen. Das schont schwächere Rechner und den Akku.
+      </p>
+    {/if}
+  {/if}
 
   {#if fehler}
     <Hinweis art="fehler">{fehler}</Hinweis>

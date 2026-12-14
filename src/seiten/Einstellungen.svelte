@@ -1,38 +1,147 @@
 <script lang="ts">
-  // Die Einstellungen. Der volle Umfang mit Einrichtungsassistent folgt in
-  // Schritt 6; bis dahin stehen hier die Karten, die es schon gibt.
+  // Die allgemeinen Einstellungen der App, nach Kategorien geordnet. Was nur
+  // einen Arbeitsbereich betrifft, steht auf dessen eigener Seite.
+  import AllgemeinKarte from "../ansichten/AllgemeinKarte.svelte";
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import BausteineKarte from "../ansichten/BausteineKarte.svelte";
+  import DatenKarte from "../ansichten/DatenKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
+  import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import Karte from "../design/Karte.svelte";
-  import type { Ortsart } from "../lib/kern";
+  import Knopf from "../design/Knopf.svelte";
+  import { bereichsseite } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
-  const ORTSARTEN: Record<Ortsart, string> = {
-    stick: "Stick-Modus: Die Daten liegen neben der App.",
-    gewaehlt: "Selbst gewählter Ordner",
-    standard: "Standardordner in deinen Dokumenten",
-    vorgabe: "Testordner",
-  };
+
+  // Neue Kategorien kommen hier dazu, etwa „Sicherheit“ in Schritt 7 und 8.
+  const KATEGORIEN = [
+    { id: "allgemeines", name: "Allgemeines" },
+    { id: "darstellung", name: "Darstellung" },
+    { id: "leistung", name: "Performance" },
+    { id: "hauptmenue", name: "Hauptmenü" },
+    { id: "fenster", name: "Fenster" },
+    { id: "tasten", name: "Hotkeys" },
+    { id: "daten", name: "Daten" },
+    { id: "speicher", name: "Speicherplätze" },
+    { id: "sonstiges", name: "Sonstiges" },
+  ] as const;
+  type Kategorie = (typeof KATEGORIEN)[number]["id"];
+
+  let gewaehlt = $state<Kategorie>("allgemeines");
+
+  /** Pfeiltasten wandern durch die Kategorien. */
+  function taste(ereignis: KeyboardEvent) {
+    const vor = ereignis.key === "ArrowRight" || ereignis.key === "ArrowDown";
+    const zurueck = ereignis.key === "ArrowLeft" || ereignis.key === "ArrowUp";
+    if (!vor && !zurueck) return;
+    ereignis.preventDefault();
+    const stelle = KATEGORIEN.findIndex((k) => k.id === gewaehlt);
+    gewaehlt = KATEGORIEN[(stelle + (vor ? 1 : -1) + KATEGORIEN.length) % KATEGORIEN.length].id;
+    (ereignis.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-kategorie="${gewaehlt}"]`)?.focus();
+  }
 </script>
 
 <h2>Einstellungen</h2>
-{#if z.aussehen}
-  <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
-  {#key z.aussehenFremd}
-    <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} />
-  {/key}
-{/if}
-<FensterKarte />
-<MenueKarte />
-<TastenKarte />
-{#if z.ort}
-  <Karte titel="Datenordner">
-    <p data-testid="datenort"><code>{z.ort.pfad}</code></p>
-    <p class="leise">{ORTSARTEN[z.ort.art]}</p>
-  </Karte>
-{/if}
-<BausteineKarte />
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<nav class="kategorien" aria-label="Kategorien der Einstellungen" onkeydown={taste}>
+  {#each KATEGORIEN as kategorie (kategorie.id)}
+    <button
+      type="button"
+      data-kategorie={kategorie.id}
+      aria-current={gewaehlt === kategorie.id ? "page" : undefined}
+      onclick={() => (gewaehlt = kategorie.id)}
+    >
+      {kategorie.name}
+    </button>
+  {/each}
+</nav>
+
+<div class="inhalt">
+  {#if gewaehlt === "allgemeines"}
+    <AllgemeinKarte />
+    <Karte titel="Einstellungen je Arbeitsbereich">
+      {#if z.bereiche.some((b) => b.id)}
+        <p class="leise">Name, Art und eigene Einstellungen eines Arbeitsbereichs stehen auf seiner Seite.</p>
+        <div class="reihe">
+          {#each z.bereiche as bereich (bereich.ordner)}
+            {@const seite = bereichsseite(bereich)}
+            {#if seite}
+              <Knopf art="still" onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
+            {/if}
+          {/each}
+        </div>
+      {:else}
+        <p class="leise">Sobald du einen Arbeitsbereich angelegt hast, findest du seine eigenen Einstellungen auf seiner Seite.</p>
+      {/if}
+    </Karte>
+  {:else if gewaehlt === "darstellung" || gewaehlt === "leistung"}
+    {#if z.aussehen}
+      <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
+      {#key `${z.aussehenFremd} ${gewaehlt}`}
+        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={gewaehlt} />
+      {/key}
+    {/if}
+  {:else if gewaehlt === "hauptmenue"}
+    <MenueKarte />
+  {:else if gewaehlt === "fenster"}
+    <FensterKarte />
+  {:else if gewaehlt === "tasten"}
+    <TastenKarte />
+  {:else if gewaehlt === "daten"}
+    <DatenKarte />
+  {:else if gewaehlt === "speicher"}
+    <SpeicherKarte />
+  {:else}
+    <Karte titel="Über Kaiserreich">
+      {#if z.info}
+        <p>{z.info.name}, Version {z.info.version}</p>
+        <p class="leise klein">Datenformat {z.info.formatversion}</p>
+      {/if}
+    </Karte>
+    <BausteineKarte />
+  {/if}
+</div>
+
+<style>
+  .kategorien {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+  }
+  .kategorien button {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-4);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-1);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    transition:
+      background var(--tempo),
+      border-color var(--tempo);
+  }
+  .kategorien button:hover {
+    border-color: var(--akzent);
+  }
+  .kategorien button[aria-current="page"] {
+    background: var(--verlauf-akzent);
+    border-color: transparent;
+    color: var(--auf-akzent);
+    font-weight: 600;
+  }
+  .inhalt {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-5);
+  }
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+  }
+</style>

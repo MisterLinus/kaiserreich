@@ -2,6 +2,8 @@
   // Der Rahmen der App: Fensterleiste oben, Seitenleiste links, daneben die
   // Arbeitsfläche mit Tabs und, wenn geteilt, zwei Hälften.
   import Hinweis from "./design/Hinweis.svelte";
+  import Knopf from "./design/Knopf.svelte";
+  import Einrichtung from "./rahmen/Einrichtung.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
@@ -26,7 +28,7 @@
 
   // Merkt sich kurz nach jeder Änderung, welche Tabs offen sind.
   $effect(() => {
-    if (!z.hauptfenster || !z.begonnen) return;
+    if (!z.begonnen) return;
     JSON.stringify(f.abbild());
     const warten = setTimeout(() => z.sichereSitzung(), 300);
     return () => clearTimeout(warten);
@@ -40,7 +42,8 @@
   );
 
   function taste(ereignis: KeyboardEvent) {
-    if (z.nimmtTasteAuf || !z.bereit) return;
+    // Solange der Einrichtungsassistent offen ist, ruhen die Tastenkürzel.
+    if (z.nimmtTasteAuf || !z.bereit || z.einrichtung) return;
     const gedrueckt = tasteAus(ereignis);
     if (!gedrueckt) return;
     const befehl = tasten.get(gedrueckt);
@@ -71,6 +74,13 @@
   {:else}
     {#if z.ansicht === "menue"}
       <Hauptmenue />
+    {/if}
+    {#if z.meldung}
+      <!-- Was gerade nicht geklappt hat, steht für alle Seiten an einer Stelle. -->
+      <div class="meldungsleiste">
+        <Hinweis art="fehler">{z.meldung}</Hinweis>
+        <Knopf art="still" onclick={() => (z.meldung = null)}>Schließen</Knopf>
+      </div>
     {/if}
     <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
     <div class="mitte" hidden={z.ansicht === "menue"}>
@@ -103,11 +113,15 @@
         {/each}
       </main>
     </div>
+    {#if z.einrichtung}
+      <Einrichtung />
+    {/if}
   {/if}
 </div>
 
 <style>
   .rahmen {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -115,6 +129,18 @@
   }
   .meldung {
     padding: var(--abstand-6) var(--abstand-5);
+  }
+  .meldungsleiste {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-3);
+    padding: var(--abstand-2) var(--abstand-4);
+    border-bottom: var(--rahmen) solid var(--rand);
+    background: var(--flaeche-1);
+  }
+  .meldungsleiste :global(.hinweis) {
+    flex: 1;
+    margin: 0;
   }
   .mitte {
     display: flex;

@@ -1,7 +1,6 @@
 <script lang="ts">
   // Einstellungen des Hauptmenüs: Wechsel der Hintergründe und die Musik.
   import Auswahl from "../design/Auswahl.svelte";
-  import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Schalter from "../design/Schalter.svelte";
   import type { Menueeinstellung } from "../lib/kern";
@@ -51,8 +50,5 @@
     <p class="klein"><code>{z.menue.musik_ordner}</code></p>
   {:else}
     <p class="leise">Die Einstellungen des Hauptmenüs ließen sich nicht laden.</p>
-  {/if}
-  {#if z.meldung}
-    <Hinweis art="fehler">{z.meldung}</Hinweis>
   {/if}
 </Karte>
