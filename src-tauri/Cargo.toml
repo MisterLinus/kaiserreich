@@ -1,0 +1,20 @@
+[package]
+name = "kaiserreich"
+description = "Kaiserreich – lokale Wiki-App für Pen-&-Paper-Welten"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[lib]
+# Der Zusatz `_lib` verhindert unter Windows einen Namenskonflikt mit der .exe.
+name = "kaiserreich_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+kaiserreich-kern = { path = "../kern" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
