@@ -1,0 +1,12 @@
+[package]
+name = "kaiserreich-kern"
+description = "Kern von Kaiserreich: gesamte Fachlogik, unabhängig von Fenster und Oberfläche"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
