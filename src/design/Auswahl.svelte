@@ -1,0 +1,40 @@
+<script lang="ts" generics="W extends string | number">
+  import type { HTMLSelectAttributes } from "svelte/elements";
+
+  type Props = Omit<HTMLSelectAttributes, "value"> & {
+    beschriftung: string;
+    wert: W;
+    moeglichkeiten: { wert: W; anzeige: string }[];
+  };
+  let { beschriftung, wert = $bindable(), moeglichkeiten, ...rest }: Props = $props();
+</script>
+
+<label class="feld">
+  <span>{beschriftung}</span>
+  <select bind:value={wert} {...rest}>
+    {#each moeglichkeiten as m (m.wert)}
+      <option value={m.wert}>{m.anzeige}</option>
+    {/each}
+  </select>
+</label>
+
+<style>
+  .feld {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  select {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-normal);
+    cursor: pointer;
+  }
+</style>

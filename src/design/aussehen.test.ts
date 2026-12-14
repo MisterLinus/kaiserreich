@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import type { Aussehen } from "../lib/kern";
+import { wendeAussehenAn } from "./aussehen";
+
+const standard: Aussehen = { design: "system", hintergrund_staerke: 35, schrift: "standard", schriftgrad: 100, sparmodus: false };
+
+describe("Aussehen anwenden", () => {
+  it("setzt bei den Vorgaben nur die Stellschrauben", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn(standard, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({});
+    expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("");
+    expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1");
+    expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe("");
+    expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("0.35");
+  });
+
+  it("überträgt alle Einstellungen", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn(
+      { design: "hell", fensterfarbe: "#3a5f8c", hintergrund: "Palast.png", hintergrund_staerke: 80, schrift: "serife", schriftgrad: 150, sparmodus: true },
+      "http://asset.localhost/E%3A%5CDaten%5CPalast.png",
+      wurzel,
+    );
+    expect(wurzel.dataset.design).toBe("hell");
+    expect(wurzel.dataset.schrift).toBe("serife");
+    expect(wurzel.dataset.sparmodus).toBe("");
+    expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("#3a5f8c");
+    expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1.5");
+    expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe('url("http://asset.localhost/E%3A%5CDaten%5CPalast.png")');
+    expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("0.8");
+  });
+
+  it("nimmt alles wieder zurück", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn({ ...standard, design: "dunkel", fensterfarbe: "#112233", sparmodus: true }, "http://asset.localhost/x.png", wurzel);
+    wendeAussehenAn(standard, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({});
+    expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("");
+    expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe("");
+  });
+
+  it("hält Grenzen ein und lässt sich nicht aus der Adresse ausbrechen", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn({ ...standard, schriftgrad: 40, hintergrund_staerke: 900 }, 'http://asset.localhost/a") ; color: red; x("', wurzel);
+    expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1");
+    expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("1");
+    expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe('url("http://asset.localhost/a%22) ; color: red; x(%22")');
+  });
+});

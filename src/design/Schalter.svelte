@@ -1,0 +1,66 @@
+<script lang="ts">
+  type Props = {
+    beschriftung: string;
+    an?: boolean;
+    onchange?: (an: boolean) => void;
+  };
+  let { beschriftung, an = $bindable(false), onchange }: Props = $props();
+</script>
+
+<label class="schalter">
+  <input type="checkbox" role="switch" bind:checked={an} onchange={() => onchange?.(an)} />
+  <span class="bahn" aria-hidden="true"></span>
+  <span>{beschriftung}</span>
+  <!-- Zustand in Worten, nicht nur in Farbe. -->
+  <span class="leise klein">{an ? "an" : "aus"}</span>
+</label>
+
+<style>
+  .schalter {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-3);
+    min-height: var(--ziel);
+    cursor: pointer;
+  }
+  input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  .bahn {
+    position: relative;
+    flex: none;
+    width: 2.75rem;
+    height: 1.5rem;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-3);
+    transition: background var(--tempo);
+  }
+  .bahn::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0.15rem;
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: var(--ecke-rund);
+    background: var(--text);
+    transform: translateY(-50%);
+    transition: left var(--tempo);
+  }
+  input:checked + .bahn {
+    background: var(--akzent);
+    border-color: transparent;
+  }
+  input:checked + .bahn::after {
+    left: calc(100% - 1.25rem);
+    background: var(--auf-akzent);
+  }
+  input:focus-visible + .bahn {
+    outline: var(--fokusbreite) solid var(--fokus);
+    outline-offset: 2px;
+  }
+</style>
