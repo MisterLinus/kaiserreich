@@ -592,7 +592,7 @@ fn schoner_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Bildschirm
     let bilder = daten.schoner_bilder();
     SchonerAntwort {
         einstellung,
-        eigene: bilder.into_iter().map(|(pfad, art)| Hintergrund { bereich: String::new(), pfad: pfad.to_string_lossy().into_owned(), art }).collect(),
+        eigene: bilder.into_iter().map(|(pfad, art)| Hintergrund::neu(String::new(), &pfad, art)).collect(),
     }
 }
 
@@ -1173,6 +1173,26 @@ struct Hintergrund {
     bereich: String,
     pfad: String,
     art: Medienart,
+    /// Die bewegten Effekte zu diesem Bild, falls es welche gibt.
+    effekte: Vec<kaiserreich_kern::effekte::Effekt>,
+}
+
+impl Hintergrund {
+    fn neu(bereich: String, pfad: &std::path::Path, art: Medienart) -> Self {
+        Self { bereich, pfad: pfad.to_string_lossy().into_owned(), art, effekte: kaiserreich_kern::effekte::lies(pfad) }
+    }
+}
+
+/// Speichert die Effekte zu einem Hintergrundbild und sagt allen Fenstern Bescheid.
+#[tauri::command]
+fn effekte_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String, effekte: Vec<kaiserreich_kern::effekte::Effekt>) -> Result<Vec<kaiserreich_kern::effekte::Effekt>, Fehler> {
+    let daten = zustand.datenordner()?;
+    let gespeichert = {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.speichere_effekte(std::path::Path::new(&pfad), effekte)?
+    };
+    melde_menue(fenster.app_handle(), &daten);
+    Ok(gespeichert)
 }
 
 /// Alles, was das Hauptmenü zum Anzeigen braucht.
@@ -1193,7 +1213,7 @@ fn menue_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Hauptmenue) 
     let musik = daten.menue_musik();
     MenueAntwort {
         einstellung,
-        hintergruende: hintergruende.into_iter().map(|h| Hintergrund { bereich: h.bereich, pfad: text(&h.pfad), art: h.art }).collect(),
+        hintergruende: hintergruende.into_iter().map(|h| Hintergrund::neu(h.bereich, &h.pfad, h.art)).collect(),
         musik: musik.iter().map(|p| text(p)).collect(),
         musik_ordner: text(&daten.menue_musik_ordner()),
     }
@@ -1518,6 +1538,7 @@ pub fn run() {
             hauptmenue,
             hauptmenue_speichern,
             menue_hintergruende_hinzufuegen,
+            effekte_speichern,
             sitzung,
             sitzung_speichern
         ])
