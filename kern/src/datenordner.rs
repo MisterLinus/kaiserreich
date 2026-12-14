@@ -37,8 +37,8 @@ pub const STICK_ORDNER: &str = "Kaiserreich-Daten";
 /// Umgebungsvariable, die den Datenordner für Entwicklung und Tests festlegt.
 pub const UMGEBUNGSVARIABLE: &str = "KAISERREICH_DATEN";
 const DATENORDNER_DATEI: &str = "kaiserreich.toml";
-const ARBEITSBEREICH_DATEI: &str = "arbeitsbereich.toml";
-const UNTERORDNER: &[&str] = &["artikel", "medien", "papierkorb", crate::hauptmenue::MENUE_ORDNER];
+pub(crate) const ARBEITSBEREICH_DATEI: &str = "arbeitsbereich.toml";
+const UNTERORDNER: &[&str] = &["artikel", "medien", "papierkorb"];
 
 /// Was beim Ändern eines Arbeitsbereichs herauskam.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,7 +172,8 @@ fn wahr() -> bool {
 /// seiner arbeitsbereich.toml und reisen mit ihm mit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bereichseinstellungen {
-    /// Ob das Hauptmenü die Hintergründe dieses Bereichs zeigt.
+    /// Aus der Zeit, als Hintergründe zu einem Bereich gehörten: Beim Umzug
+    /// in den gemeinsamen Ordner sind sie aus, wenn hier falsch steht.
     #[serde(default = "wahr")]
     pub menue_hintergruende: bool,
     #[serde(flatten)]

@@ -234,15 +234,15 @@ impl Datenordner {
         self.eigener_papierkorb().wirf_weg(&bereich.ordner, Art::Arbeitsbereich, &bereich.angaben.name)
     }
 
-    /// Verschiebt einen Hintergrund des Hauptmenüs in den Papierkorb seines
-    /// Arbeitsbereichs. Andere Dateien lassen sich hierüber nicht löschen.
+    /// Verschiebt einen Hintergrund des Hauptmenüs in den Papierkorb des
+    /// Datenordners. Andere Dateien lassen sich hierüber nicht löschen. Seine
+    /// Effektdatei bleibt liegen, damit er sie beim Zurückholen wieder hat.
     pub fn loesche_menue_hintergrund(&self, pfad: &Path) -> Ergebnis<String> {
-        let bereich = self.bereiche()?.into_iter().find(|b| pfad.parent() == Some(b.menue_ordner().as_path())).ok_or(Fehler::NichtLoeschbar)?;
-        if !pfad.is_file() {
+        let bekannt = pfad.parent() == Some(self.menue_ordner().as_path()) && crate::hauptmenue::medienart(pfad).is_some();
+        if !bekannt || !pfad.is_file() {
             return Err(Fehler::NichtLoeschbar);
         }
-        let name = pfad.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        bereich.papierkorb().wirf_weg(pfad, Art::Hintergrund, &name)
+        self.wirf_weg(pfad, Art::Hintergrund)
     }
 
     /// Wirft eine Datei des Datenordners weg, die zu keinem Bereich gehört.
@@ -325,23 +325,25 @@ mod tests {
     }
 
     #[test]
-    fn hintergrund_loeschen_geht_in_den_papierkorb_des_bereichs() {
+    fn hintergrund_loeschen_geht_in_den_papierkorb_des_datenordners() {
         let tmp = tempfile::tempdir().unwrap();
         let daten = Datenordner::neu(tmp.path());
         let welt = daten.lege_arbeitsbereich_an("Welt", Bereichsart::Welt).unwrap();
-        let bild = welt.menue_ordner().join("Burg.png");
-        fs::write(&bild, b"bild").unwrap();
+        let quelle = tmp.path().join("Burg.png");
+        fs::write(&quelle, b"bild").unwrap();
+        let bild = daten.uebernimm_menue_hintergrund(&quelle, "").unwrap();
         let fremd = welt.artikel_ordner().join("Kaiser.md");
         fs::write(&fremd, "x").unwrap();
         assert!(matches!(daten.loesche_menue_hintergrund(&fremd), Err(Fehler::NichtLoeschbar)));
         assert!(matches!(daten.loesche_menue_hintergrund(&tmp.path().join("gibt es nicht.png")), Err(Fehler::NichtLoeschbar)));
+        assert!(matches!(daten.loesche_menue_hintergrund(&daten.menue_ordner().join("hintergruende.toml")), Err(Fehler::NichtLoeschbar)));
 
         let id = daten.loesche_menue_hintergrund(&bild).unwrap();
         assert!(!bild.exists());
-        assert!(welt.menue_hintergruende().is_empty());
+        assert!(daten.alle_menue_hintergruende().is_empty());
         let liste = daten.papierkorb().unwrap();
-        assert_eq!((liste[0].art, liste[0].bereich.as_deref(), liste[0].herkunft.as_str()), (Art::Hintergrund, Some("Welt"), "hauptmenue/Burg.png"));
-        assert!(welt.ordner.join(ORDNER).join(&id).is_dir(), "der Eintrag reist mit dem Bereich");
+        assert_eq!((liste[0].art, liste[0].bereich.as_deref(), liste[0].herkunft.as_str()), (Art::Hintergrund, None, "hauptmenue/Burg.png"));
+        assert!(daten.wurzel.join(ORDNER).join(&id).is_dir());
 
         // Der Platz ist inzwischen wieder belegt.
         fs::write(&bild, b"neues bild").unwrap();
@@ -357,8 +359,9 @@ mod tests {
         let daten = Datenordner::neu(tmp.path());
         let a = daten.lege_arbeitsbereich_an("A", Bereichsart::Welt).unwrap();
         let b = daten.lege_arbeitsbereich_an("B", Bereichsart::Welt).unwrap();
-        fs::write(b.menue_ordner().join("x.png"), b"x").unwrap();
-        daten.loesche_menue_hintergrund(&b.menue_ordner().join("x.png")).unwrap();
+        fs::write(tmp.path().join("x.png"), b"x").unwrap();
+        let bild = daten.uebernimm_menue_hintergrund(&tmp.path().join("x.png"), "").unwrap();
+        daten.loesche_menue_hintergrund(&bild).unwrap();
         let weg = daten.loesche_arbeitsbereich(&a.angaben.id.to_string()).unwrap();
         assert_eq!(daten.papierkorb().unwrap().len(), 2);
 

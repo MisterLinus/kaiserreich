@@ -824,8 +824,8 @@ mod tests {
         daten.schliesse_auf(&anmeldung);
         let welt = daten.lege_arbeitsbereich_an("World of Empire", Art::Welt).unwrap();
         let artikel = welt.artikel_ordner().join("Kaiser.md");
-        let bild = welt.menue_ordner().join("burg.png");
-        fs::create_dir_all(welt.menue_ordner()).unwrap();
+        let bild = welt.ordner.join("medien").join("burg.png");
+        fs::create_dir_all(bild.parent().unwrap()).unwrap();
         fs::write(&artikel, "Der Kaiser ist ein Hochstapler.").unwrap();
         fs::write(&bild, vec![7u8; 150_000]).unwrap();
         daten.speichere_einstellungen(&Default::default()).unwrap();
@@ -849,7 +849,7 @@ mod tests {
         assert!(krypto::datei_ist_verschluesselt(&neu.ordner.join("arbeitsbereich.toml")));
         let fremd = tmp.path().join("karte.png");
         fs::write(&fremd, b"karte").unwrap();
-        let kopie = welt.uebernimm_menue_hintergrund(&fremd).unwrap();
+        let kopie = daten.uebernimm_menue_hintergrund(&fremd, "").unwrap();
         assert!(krypto::datei_ist_verschluesselt(&kopie));
         assert_eq!(ablage::lies_bytes(&kopie).unwrap(), b"karte");
 

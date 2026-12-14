@@ -1,13 +1,21 @@
-//! Was das Hauptmenü braucht: seine Einstellungen, die Hintergründe je
-//! Arbeitsbereich, die Menümusik und die zuletzt offenen Tabs für „Weiter“.
+//! Was das Hauptmenü braucht: seine Einstellungen, die Hintergründe, die
+//! Menümusik und die zuletzt offenen Tabs für „Weiter“.
 //!
+//! Die Hintergründe gehören keinem Arbeitsbereich, sondern dem Datenordner.
 //! Ablage im Datenordner:
 //!
 //! ```text
-//! <Arbeitsbereich>/hauptmenue/   Bilder und Videos, die das Menü zeigt
+//! hauptmenue/                    Bilder und Videos, die das Menü zeigt
+//!   hintergruende.toml           Reihenfolge, an oder aus, Markierung
+//!   <Bild>.effekte.toml          bewegte Effekte zu einem Bild
 //! musik/hauptmenue/              Musikstücke für das Menü
 //! sitzung.toml                   zuletzt offene Tabs
 //! ```
+//!
+//! Bis Ende 2026 lagen die Hintergründe je Arbeitsbereich in
+//! `<Arbeitsbereich>/hauptmenue/`. Solche Dateien zieht die App beim ersten
+//! Lesen von selbst in den gemeinsamen Ordner um; der Name des Bereichs wird
+//! ihre Markierung.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +29,11 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::format::FORMATVERSION;
 
 pub const MENUE_ORDNER: &str = "hauptmenue";
+/// Ausweichname, falls ein Arbeitsbereich schon den Ordner „hauptmenue“ belegt.
+const MENUE_ORDNER_AUSWEICH: &str = "hauptmenue-hintergruende";
+const LISTE_DATEI: &str = "hintergruende.toml";
+/// So lang darf eine Markierung höchstens sein.
+pub const MARKIERUNG_MAX: usize = 60;
 const MUSIK_ORDNER: [&str; 2] = ["musik", "hauptmenue"];
 const SITZUNG_DATEI: &str = "sitzung.toml";
 
@@ -58,20 +71,37 @@ pub struct Hauptmenue {
     /// Ob bewegte Effekte über den Hintergründen laufen.
     #[serde(default = "wahr")]
     pub effekte: bool,
+    /// Zeigt nur Hintergründe mit dieser Markierung. Leer: alle.
+    #[serde(default)]
+    pub markierung: String,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Hauptmenue {
     fn default() -> Self {
-        Self { wechsel: true, takt: standard_takt(), musik: true, lautstaerke: standard_lautstaerke(), effekte: true, weitere: toml::Table::new() }
+        Self {
+            wechsel: true,
+            takt: standard_takt(),
+            musik: true,
+            lautstaerke: standard_lautstaerke(),
+            effekte: true,
+            markierung: String::new(),
+            weitere: toml::Table::new(),
+        }
     }
+}
+
+/// Eine Markierung ohne überflüssige Leerzeichen und nicht zu lang.
+pub fn markierung(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MARKIERUNG_MAX).collect()
 }
 
 impl Hauptmenue {
     pub fn bereinigt(mut self) -> Self {
         self.takt = self.takt.clamp(TAKT_MIN, TAKT_MAX);
         self.lautstaerke = self.lautstaerke.min(100);
+        self.markierung = markierung(&self.markierung);
         self
     }
 }
@@ -86,10 +116,40 @@ pub enum Medienart {
 /// Ein Hintergrund des Hauptmenüs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menuehintergrund {
-    /// Name des Arbeitsbereichs, zu dem er gehört.
-    pub bereich: String,
     pub pfad: PathBuf,
     pub art: Medienart,
+    /// Ausgeschaltete Hintergründe bleiben in der Liste, das Menü zeigt sie nicht.
+    pub an: bool,
+    /// Frei gewählt, etwa der Name einer Kampagne. Leer: keine.
+    pub markierung: String,
+}
+
+/// Ein Hintergrund in der Liste: Reihenfolge, an oder aus, Markierung.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Listeneintrag {
+    /// Dateiname im Ordner der Hintergründe.
+    pub datei: String,
+    #[serde(default = "wahr")]
+    pub an: bool,
+    #[serde(default)]
+    pub markierung: String,
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Listeneintrag {
+    pub fn neu(datei: &str, an: bool, markierung: &str) -> Self {
+        Self { datei: datei.to_string(), an, markierung: self::markierung(markierung), weitere: toml::Table::new() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Liste {
+    formatversion: u32,
+    #[serde(default, rename = "hintergrund")]
+    eintraege: Vec<Listeneintrag>,
+    #[serde(flatten)]
+    weitere: toml::Table,
 }
 
 pub(crate) fn endung(pfad: &Path) -> String {
@@ -116,32 +176,10 @@ pub(crate) fn dateien(ordner: &Path) -> Vec<PathBuf> {
 }
 
 impl Arbeitsbereich {
-    /// Der Ordner mit den Hintergründen dieses Bereichs für das Hauptmenü.
+    /// Wo dieser Bereich früher eigene Hintergründe hatte. Die App liest
+    /// den Ordner nur noch, um sie in den gemeinsamen Ordner umzuziehen.
     pub fn menue_ordner(&self) -> PathBuf {
         self.ordner.join(MENUE_ORDNER)
-    }
-
-    pub fn menue_hintergruende(&self) -> Vec<Menuehintergrund> {
-        dateien(&self.menue_ordner())
-            .into_iter()
-            .filter_map(|pfad| medienart(&pfad).map(|art| Menuehintergrund { bereich: self.angaben.name.clone(), pfad, art }))
-            .collect()
-    }
-
-    /// Kopiert ein Bild oder Video in den Menü-Ordner dieses Bereichs. Die
-    /// Ursprungsdatei bleibt unberührt.
-    pub fn uebernimm_menue_hintergrund(&self, quelle: &Path) -> Ergebnis<PathBuf> {
-        if !quelle.is_file() || medienart(quelle).is_none() {
-            return Err(Fehler::KeinBild(quelle.to_path_buf()));
-        }
-        let ordner = self.menue_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
-        let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
-        crate::ablage::uebernimm(quelle, &ziel, crate::ablage::Zustand::WieAmPlatz)?;
-        // Liegt neben dem Bild eine Effektdatei, kommt sie mit.
-        crate::effekte::uebernimm(quelle, &ziel);
-        Ok(ziel)
     }
 }
 
@@ -275,16 +313,146 @@ impl Sitzung {
 }
 
 impl Datenordner {
-    /// Alle Hintergründe für das Hauptmenü, Bereich für Bereich. Bereiche,
-    /// die das in ihren Einstellungen abgeschaltet haben, bleiben außen vor.
-    pub fn menue_hintergruende(&self) -> Ergebnis<Vec<Menuehintergrund>> {
-        Ok(self
-            .arbeitsbereiche()?
-            .into_iter()
-            .filter_map(|e| e.ergebnis.ok())
-            .filter(|b| b.angaben.einstellungen.menue_hintergruende)
-            .flat_map(|b| b.menue_hintergruende())
-            .collect())
+    /// Der Ordner mit den Hintergründen des Hauptmenüs. Heißt ausnahmsweise
+    /// ein Arbeitsbereich „hauptmenue“, weicht die App auf einen anderen
+    /// Namen aus, damit sich beides nicht in die Quere kommt.
+    pub fn menue_ordner(&self) -> PathBuf {
+        let ordner = self.wurzel.join(MENUE_ORDNER);
+        if ordner.join(crate::datenordner::ARBEITSBEREICH_DATEI).is_file() { self.wurzel.join(MENUE_ORDNER_AUSWEICH) } else { ordner }
+    }
+
+    fn lies_liste(&self) -> Vec<Listeneintrag> {
+        let Ok(text) = ablage::lies_text(&self.menue_ordner().join(LISTE_DATEI)) else { return Vec::new() };
+        match toml::from_str::<Liste>(&text) {
+            Ok(liste) if liste.formatversion <= FORMATVERSION => liste.eintraege,
+            _ => Vec::new(),
+        }
+    }
+
+    fn schreibe_liste(&self, eintraege: &[Listeneintrag]) -> Ergebnis<()> {
+        self.stelle_wurzel_sicher()?;
+        let ordner = self.menue_ordner();
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let liste = Liste { formatversion: FORMATVERSION, eintraege: eintraege.to_vec(), weitere: toml::Table::new() };
+        let text = toml::to_string(&liste).expect("Eine Liste ist immer schreibbar");
+        ablage::schreibe_atomar(&ordner.join(LISTE_DATEI), text.as_bytes())
+    }
+
+    /// Alle Hintergründe in ihrer Reihenfolge, auch die ausgeschalteten.
+    /// Dateien, die jemand von Hand in den Ordner gelegt hat, stehen hinten
+    /// und sind an. Alte Hintergründe aus den Arbeitsbereichen ziehen dabei
+    /// einmalig um.
+    pub fn alle_menue_hintergruende(&self) -> Vec<Menuehintergrund> {
+        let _ = self.ziehe_alte_hintergruende_um();
+        let mut dateien: Vec<PathBuf> = dateien(&self.menue_ordner()).into_iter().filter(|p| medienart(p).is_some()).collect();
+        let mut liste = Vec::new();
+        for eintrag in self.lies_liste() {
+            let gesucht = vergleichsform(&eintrag.datei);
+            if let Some(stelle) = dateien.iter().position(|p| vergleichsform(&p.file_name().unwrap_or_default().to_string_lossy()) == gesucht) {
+                let pfad = dateien.remove(stelle);
+                let art = medienart(&pfad).expect("oben gefiltert");
+                liste.push(Menuehintergrund { pfad, art, an: eintrag.an, markierung: markierung(&eintrag.markierung) });
+            }
+        }
+        liste.extend(dateien.into_iter().map(|pfad| {
+            let art = medienart(&pfad).expect("oben gefiltert");
+            Menuehintergrund { pfad, art, an: true, markierung: String::new() }
+        }));
+        liste
+    }
+
+    /// Die Hintergründe, die das Hauptmenü zeigt: eingeschaltet und, wenn
+    /// eine Markierung gewählt ist, nur die mit dieser Markierung.
+    pub fn menue_hintergruende(&self, nur_markierung: &str) -> Vec<Menuehintergrund> {
+        let filter = vergleichsform(&markierung(nur_markierung));
+        self.alle_menue_hintergruende().into_iter().filter(|h| h.an && (filter.is_empty() || vergleichsform(&h.markierung) == filter)).collect()
+    }
+
+    /// Kopiert ein Bild oder Video in den Ordner der Hintergründe und hängt
+    /// es hinten an. Die Ursprungsdatei bleibt unberührt; eine Effektdatei
+    /// daneben kommt mit.
+    pub fn uebernimm_menue_hintergrund(&self, quelle: &Path, markierung: &str) -> Ergebnis<PathBuf> {
+        if !quelle.is_file() || medienart(quelle).is_none() {
+            return Err(Fehler::KeinBild(quelle.to_path_buf()));
+        }
+        self.stelle_wurzel_sicher()?;
+        let ordner = self.menue_ordner();
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
+        ablage::uebernimm(quelle, &ziel, ablage::Zustand::WieAmPlatz)?;
+        crate::effekte::uebernimm(quelle, &ziel);
+        let mut liste = self.liste_wie_gezeigt();
+        let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        liste.retain(|e| vergleichsform(&e.datei) != vergleichsform(&name));
+        liste.push(Listeneintrag::neu(&name, true, markierung));
+        self.schreibe_liste(&liste)?;
+        Ok(ziel)
+    }
+
+    /// Die Liste so, wie sie gerade gilt, samt Dateien ohne Eintrag.
+    fn liste_wie_gezeigt(&self) -> Vec<Listeneintrag> {
+        self.alle_menue_hintergruende()
+            .iter()
+            .map(|h| Listeneintrag::neu(&h.pfad.file_name().unwrap_or_default().to_string_lossy(), h.an, &h.markierung))
+            .collect()
+    }
+
+    /// Übernimmt eine neue Reihenfolge, an und aus und die Markierungen.
+    /// Einträge ohne Datei fallen weg; Dateien, die in der neuen Liste
+    /// fehlen, bleiben hinten stehen.
+    pub fn ordne_menue_hintergruende(&self, neu: Vec<Listeneintrag>) -> Ergebnis<Vec<Menuehintergrund>> {
+        let vorhanden = self.liste_wie_gezeigt();
+        let mut liste: Vec<Listeneintrag> = Vec::new();
+        for eintrag in neu {
+            let gesucht = vergleichsform(&eintrag.datei);
+            let Some(alt) = vorhanden.iter().find(|v| vergleichsform(&v.datei) == gesucht) else { continue };
+            if liste.iter().any(|e| vergleichsform(&e.datei) == gesucht) {
+                continue;
+            }
+            liste.push(Listeneintrag { datei: alt.datei.clone(), an: eintrag.an, markierung: markierung(&eintrag.markierung), weitere: eintrag.weitere });
+        }
+        for alt in vorhanden {
+            if !liste.iter().any(|e| vergleichsform(&e.datei) == vergleichsform(&alt.datei)) {
+                liste.push(alt);
+            }
+        }
+        self.schreibe_liste(&liste)?;
+        Ok(self.alle_menue_hintergruende())
+    }
+
+    /// Zieht Hintergründe, die noch in einem Arbeitsbereich liegen, in den
+    /// gemeinsamen Ordner um. Der Name des Bereichs wird ihre Markierung;
+    /// hatte der Bereich seine Hintergründe abgeschaltet, sind sie aus.
+    /// Liefert, wie viele umgezogen sind.
+    fn ziehe_alte_hintergruende_um(&self) -> Ergebnis<usize> {
+        let mut neu = Vec::new();
+        for bereich in self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()) {
+            let alt = bereich.menue_ordner();
+            for pfad in dateien(&alt).into_iter().filter(|p| medienart(p).is_some()) {
+                let ordner = self.menue_ordner();
+                fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+                let stamm = pfad.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let ziel = freier_pfad(&ordner, &stamm, &endung(&pfad));
+                fs::rename(&pfad, &ziel).map_err(Fehler::datei(&pfad))?;
+                let effekte = crate::effekte::datei_zu(&pfad);
+                if effekte.is_file() {
+                    let _ = fs::rename(&effekte, crate::effekte::datei_zu(&ziel));
+                }
+                let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                neu.push(Listeneintrag::neu(&name, bereich.angaben.einstellungen.menue_hintergruende, &bereich.angaben.name));
+            }
+            // Ein leer gewordener Ordner verschwindet; liegt noch etwas darin, bleibt er.
+            let _ = fs::remove_dir(&alt);
+        }
+        if neu.is_empty() {
+            return Ok(0);
+        }
+        let mut liste = self.lies_liste();
+        let anzahl = neu.len();
+        liste.extend(neu);
+        self.schreibe_liste(&liste)?;
+        Ok(anzahl)
     }
 
     pub fn menue_musik_ordner(&self) -> PathBuf {
@@ -320,69 +488,106 @@ mod tests {
     use crate::datenordner::Art;
 
     #[test]
-    fn hintergruende_je_bereich_in_fester_reihenfolge() {
+    fn hintergruende_gehoeren_dem_datenordner_und_haben_eine_reihenfolge() {
         let tmp = tempfile::tempdir().unwrap();
-        let daten = Datenordner::neu(tmp.path());
-        assert!(daten.menue_hintergruende().unwrap().is_empty());
+        let daten = Datenordner::neu(tmp.path().join("daten"));
+        assert!(daten.alle_menue_hintergruende().is_empty());
+        let quelle = |name: &str| {
+            let p = tmp.path().join(name);
+            fs::write(&p, name.as_bytes()).unwrap();
+            p
+        };
+        let burg = daten.uebernimm_menue_hintergrund(&quelle("Burg.png"), "").unwrap();
+        let lager = daten.uebernimm_menue_hintergrund(&quelle("Lager.jpg"), "  Born to   be a Hero ").unwrap();
+        let film = daten.uebernimm_menue_hintergrund(&quelle("Sturm.webm"), "").unwrap();
+        assert_eq!(burg.parent().unwrap(), daten.wurzel.join("hauptmenue"));
+        // Von Hand hineingelegt: steht hinten und ist an.
+        fs::write(daten.menue_ordner().join("Abend.png"), b"x").unwrap();
+        fs::write(daten.menue_ordner().join("notiz.txt"), b"x").unwrap();
+        let namen = |liste: &[Menuehintergrund]| liste.iter().map(|h| h.pfad.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let alle = daten.alle_menue_hintergruende();
+        assert_eq!(namen(&alle), ["Burg.png", "Lager.jpg", "Sturm.webm", "Abend.png"]);
+        assert_eq!((alle[1].markierung.as_str(), alle[2].art), ("Born to be a Hero", Medienart::Video));
 
-        let welt = daten.lege_arbeitsbereich_an("World of Empire", Art::Welt).unwrap();
-        let kampagne = daten.lege_arbeitsbereich_an("Ashes of Crime", Art::Kampagne).unwrap();
-        assert!(welt.menue_ordner().is_dir(), "der Ordner entsteht mit dem Arbeitsbereich");
-        for name in ["b.JPG", "a.png", "notiz.txt", "film.webm"] {
-            fs::write(welt.menue_ordner().join(name), b"x").unwrap();
-        }
-        fs::write(kampagne.menue_ordner().join("stadt.webp"), b"x").unwrap();
-        fs::create_dir(kampagne.menue_ordner().join("unterordner.png")).unwrap();
+        // Neu ordnen, eines ausschalten, eine Markierung setzen; Unbekanntes fällt weg.
+        let neu = vec![
+            Listeneintrag::neu("Sturm.webm", true, "Dauersturm"),
+            Listeneintrag::neu("burg.PNG", false, ""),
+            Listeneintrag::neu("../gibt es nicht.png", true, ""),
+            Listeneintrag::neu("Sturm.webm", false, "doppelt"),
+        ];
+        let alle = daten.ordne_menue_hintergruende(neu).unwrap();
+        assert_eq!(namen(&alle), ["Sturm.webm", "Burg.png", "Lager.jpg", "Abend.png"]);
+        assert_eq!((alle[0].markierung.as_str(), alle[0].an, alle[1].an), ("Dauersturm", true, false));
 
-        let alle = daten.menue_hintergruende().unwrap();
-        let kurz: Vec<_> =
-            alle.iter().map(|h| (h.bereich.as_str(), h.pfad.file_name().unwrap().to_str().unwrap(), h.art)).collect();
-        assert_eq!(
-            kurz,
-            [
-                ("Ashes of Crime", "stadt.webp", Medienart::Bild),
-                ("World of Empire", "a.png", Medienart::Bild),
-                ("World of Empire", "b.JPG", Medienart::Bild),
-                ("World of Empire", "film.webm", Medienart::Video),
-            ]
-        );
+        // Das Menü zeigt nur, was an ist, auf Wunsch nur eine Markierung.
+        assert_eq!(namen(&daten.menue_hintergruende("")), ["Sturm.webm", "Lager.jpg", "Abend.png"]);
+        assert_eq!(namen(&daten.menue_hintergruende("born TO be a hero")), ["Lager.jpg"]);
+        assert!(daten.menue_hintergruende("Gibt es nicht").is_empty());
+        assert!(film.is_file() && lager.is_file());
     }
 
     #[test]
-    fn uebernimmt_bilder_ohne_etwas_zu_ueberschreiben() {
+    fn alte_hintergruende_ziehen_aus_den_arbeitsbereichen_um() {
         let tmp = tempfile::tempdir().unwrap();
-        let daten = Datenordner::neu(tmp.path().join("daten"));
-        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
-        let quelle = tmp.path().join("Burg Nacht.PNG");
-        fs::write(&quelle, b"eins").unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let welt = daten.lege_arbeitsbereich_an("World of Empire", Art::Welt).unwrap();
+        let kampagne = daten.lege_arbeitsbereich_an("Ashes of Crime", Art::Kampagne).unwrap();
+        assert!(!welt.menue_ordner().exists(), "neue Bereiche bekommen keinen eigenen Ordner mehr");
+        for (bereich, namen) in [(&welt, &["b.JPG", "a.png", "notiz.txt"][..]), (&kampagne, &["a.png"][..])] {
+            fs::create_dir_all(bereich.menue_ordner()).unwrap();
+            for name in namen {
+                fs::write(bereich.menue_ordner().join(name), name.as_bytes()).unwrap();
+            }
+        }
+        fs::write(crate::effekte::datei_zu(&welt.menue_ordner().join("a.png")), "formatversion = 1").unwrap();
+        let mut e = kampagne.angaben.einstellungen.clone();
+        e.menue_hintergruende = false;
+        daten.aendere_arbeitsbereich(&kampagne.angaben.id.to_string(), "Ashes of Crime", Art::Kampagne, e).unwrap();
 
-        let erstes = welt.uebernimm_menue_hintergrund(&quelle).unwrap();
-        let zweites = welt.uebernimm_menue_hintergrund(&quelle).unwrap();
-        assert_ne!(erstes, zweites);
-        assert_eq!(erstes.parent().unwrap(), welt.menue_ordner());
-        assert_eq!(endung(&erstes), "png");
-        assert_eq!(welt.menue_hintergruende().len(), 2);
-        assert!(quelle.is_file());
+        let alle = daten.alle_menue_hintergruende();
+        let kurz: Vec<_> = alle.iter().map(|h| (h.pfad.file_name().unwrap().to_str().unwrap(), h.markierung.as_str(), h.an)).collect();
+        assert_eq!(kurz, [("a.png", "Ashes of Crime", false), ("a (2).png", "World of Empire", true), ("b.jpg", "World of Empire", true)]);
+        assert_eq!(fs::read(&alle[1].pfad).unwrap(), b"a.png");
+        assert!(crate::effekte::datei_zu(&alle[1].pfad).is_file(), "die Effektdatei zieht mit");
+        assert!(!kampagne.menue_ordner().exists(), "der leere Ordner ist weg");
+        assert!(welt.menue_ordner().join("notiz.txt").is_file(), "Fremdes bleibt, wo es war");
+        // Ein zweites Lesen zieht nichts doppelt um.
+        assert_eq!(daten.alle_menue_hintergruende().len(), 3);
+    }
 
-        let text = tmp.path().join("liste.txt");
-        fs::write(&text, b"x").unwrap();
-        assert!(matches!(welt.uebernimm_menue_hintergrund(&text), Err(Fehler::KeinBild(_))));
+    #[test]
+    fn ein_bereich_namens_hauptmenue_stoert_nicht() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let bereich = daten.lege_arbeitsbereich_an("hauptmenue", Art::Welt).unwrap();
+        assert_eq!(bereich.ordner, daten.wurzel.join("hauptmenue"));
+        let quelle = tmp.path().join("x.png");
+        fs::write(&quelle, b"x").unwrap();
+        let bild = daten.uebernimm_menue_hintergrund(&quelle, "").unwrap();
+        assert_eq!(bild.parent().unwrap(), daten.wurzel.join("hauptmenue-hintergruende"));
+        assert_eq!(daten.alle_menue_hintergruende().len(), 1);
     }
 
     #[test]
     fn effekte_kommen_mit_dem_bild_und_lassen_sich_nur_dort_speichern() {
         let tmp = tempfile::tempdir().unwrap();
         let daten = Datenordner::neu(tmp.path().join("daten"));
-        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
         let quelle = tmp.path().join("Lager.png");
         fs::write(&quelle, b"bild").unwrap();
         fs::write(tmp.path().join("Lager.png.effekte.toml"), "formatversion = 1\n[[effekt]]\nart = \"glut\"\nx = 84\ny = 84\nbreite = 9\nhoehe = 10\n").unwrap();
 
-        let bild = welt.uebernimm_menue_hintergrund(&quelle).unwrap();
+        let bild = daten.uebernimm_menue_hintergrund(&quelle, "").unwrap();
         let effekte = crate::effekte::lies(&bild);
         assert_eq!((effekte.len(), effekte[0].art), (1, crate::effekte::Art::Glut));
-        // Die Effektdatei ist kein Hintergrund.
-        assert_eq!(welt.menue_hintergruende().len(), 1);
+        // Weder die Effektdatei noch die Liste sind ein Hintergrund.
+        assert_eq!(daten.alle_menue_hintergruende().len(), 1);
+        let zweites = daten.uebernimm_menue_hintergrund(&quelle, "").unwrap();
+        assert_eq!(zweites.file_name().unwrap(), "Lager (2).png", "nichts wird überschrieben");
+        assert!(quelle.is_file());
+        let text = tmp.path().join("liste.txt");
+        fs::write(&text, b"x").unwrap();
+        assert!(matches!(daten.uebernimm_menue_hintergrund(&text, ""), Err(Fehler::KeinBild(_))));
 
         let mut neu = effekte.clone();
         neu[0].x = 86.5;
@@ -394,7 +599,7 @@ mod tests {
 
         // Alte Einstellungsdateien ohne den Schalter lassen die Effekte an.
         let alt: Hauptmenue = toml::from_str("wechsel = true").unwrap();
-        assert!(alt.effekte);
+        assert!(alt.effekte && alt.markierung.is_empty());
     }
 
     #[test]

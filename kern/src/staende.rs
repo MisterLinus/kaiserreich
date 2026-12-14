@@ -164,8 +164,9 @@ mod tests {
         let mut e = welt.angaben.einstellungen.clone();
         e.menue_hintergruende = false;
         let umbenannt = daten.aendere_arbeitsbereich(&id, "Neue Welt", Art::Kampagne, e).unwrap().bereich;
-        fs::write(umbenannt.menue_ordner().join("x.png"), b"x").unwrap();
-        daten.loesche_menue_hintergrund(&umbenannt.menue_ordner().join("x.png")).unwrap();
+        fs::create_dir_all(daten.menue_ordner()).unwrap();
+        fs::write(daten.menue_ordner().join("x.png"), b"x").unwrap();
+        daten.loesche_menue_hintergrund(&daten.menue_ordner().join("x.png")).unwrap();
 
         let geladen = umbenannt.lade_von_platz(2).unwrap();
         assert_eq!(geladen.angaben.name, "Neue Welt", "der Name bleibt, damit er zum Ordner passt");

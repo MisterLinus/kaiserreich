@@ -95,7 +95,7 @@ impl Datenordner {
     /// Speichert die Effekte zu einem Hintergrund des Hauptmenüs oder einem
     /// eigenen Bild des Bildschirmschoners. Andere Dateien bekommen keine.
     pub fn speichere_effekte(&self, bild: &Path, effekte: Vec<crate::effekte::Effekt>) -> Ergebnis<Vec<crate::effekte::Effekt>> {
-        let bekannt = self.schoner_bilder().iter().any(|(p, _)| p == bild) || self.bereiche()?.iter().flat_map(|b| b.menue_hintergruende()).any(|h| h.pfad == bild);
+        let bekannt = self.schoner_bilder().iter().any(|(p, _)| p == bild) || self.alle_menue_hintergruende().iter().any(|h| h.pfad == bild);
         if !bekannt {
             return Err(Fehler::KeinHintergrund);
         }
