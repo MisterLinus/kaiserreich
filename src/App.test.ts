@@ -7,18 +7,31 @@ vi.mock("./lib/kern", async (original) => ({
   ladeDatenort: vi.fn(),
   ladeArbeitsbereiche: vi.fn(),
   legeArbeitsbereichAn: vi.fn(),
+  ladeAussehen: vi.fn(),
+  hintergrundUrl: vi.fn(() => null),
 }));
 
 import App from "./App.svelte";
-import { ladeAppInfo, ladeArbeitsbereiche, ladeDatenort, legeArbeitsbereichAn, type Arbeitsbereich } from "./lib/kern";
+import {
+  ladeAppInfo,
+  ladeArbeitsbereiche,
+  ladeAussehen,
+  ladeDatenort,
+  legeArbeitsbereichAn,
+  type Arbeitsbereich,
+  type Aussehen,
+} from "./lib/kern";
 
 const welt: Arbeitsbereich = { id: "abcdefgh12345", name: "World of Empire", art: "welt", ordner: "World of Empire", problem: null };
+const standard: Aussehen = { design: "system", hintergrund_staerke: 35, schrift: "standard", schriftgrad: 100, sparmodus: false };
 
 beforeEach(() => {
   vi.resetAllMocks();
+  document.documentElement.removeAttribute("data-design");
   vi.mocked(ladeAppInfo).mockResolvedValue({ name: "Kaiserreich", version: "9.9.9", formatversion: 1 });
   vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "E:\\Kaiserreich-Daten", art: "stick" });
   vi.mocked(ladeArbeitsbereiche).mockResolvedValue([]);
+  vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: standard, hintergrund_pfad: null, warnung: null });
 });
 
 describe("Startseite", () => {
@@ -30,13 +43,22 @@ describe("Startseite", () => {
     expect(screen.getByText(/Noch keiner vorhanden/)).toBeTruthy();
   });
 
+  it("erscheint im gespeicherten Design", async () => {
+    vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: { ...standard, design: "hell" }, hintergrund_pfad: null, warnung: null });
+    render(App);
+    await screen.findByRole("heading", { name: "Aussehen" });
+    expect(document.documentElement.dataset.design).toBe("hell");
+  });
+
   it("meldet verständlich, wenn der Kern nicht antwortet", async () => {
     vi.mocked(ladeDatenort).mockRejectedValue({ art: "kein_datenort", meldung: "Es ließ sich kein Datenordner bestimmen." });
     render(App);
-    expect((await screen.findByRole("alert")).textContent).toContain("kein Datenordner");
+    const meldung = await screen.findByRole("alert");
+    expect(meldung.textContent).toContain("kein Datenordner");
+    expect(meldung.textContent).toContain("Fehler:");
   });
 
-  it("listet Arbeitsbereiche und zeigt beschädigte mit Hinweis", async () => {
+  it("listet Arbeitsbereiche und zeigt beschädigte mit Hinweis in Worten", async () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([
       welt,
       { id: null, name: "Kaputt", art: null, ordner: "Kaputt", problem: "Die Einstellungsdatei ist nicht lesbar." },
@@ -44,7 +66,7 @@ describe("Startseite", () => {
     render(App);
     expect(await screen.findByText("World of Empire")).toBeTruthy();
     expect(screen.getByText("Welt", { selector: ".marke" })).toBeTruthy();
-    expect(screen.getByRole("note").textContent).toContain("nicht lesbar");
+    expect(screen.getByText(/Einstellungsdatei ist nicht lesbar/).textContent).toContain("Achtung:");
   });
 
   it("legt einen Arbeitsbereich an und zeigt ihn danach", async () => {

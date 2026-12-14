@@ -1,13 +1,24 @@
 <script lang="ts">
+  import AussehenKarte from "./ansichten/AussehenKarte.svelte";
+  import BausteineKarte from "./ansichten/BausteineKarte.svelte";
+  import Auswahl from "./design/Auswahl.svelte";
+  import Hinweis from "./design/Hinweis.svelte";
+  import Karte from "./design/Karte.svelte";
+  import Knopf from "./design/Knopf.svelte";
+  import Textfeld from "./design/Textfeld.svelte";
+  import { wendeAussehenAn } from "./design/aussehen";
   import {
     fehlertext,
+    hintergrundUrl,
     ladeAppInfo,
     ladeArbeitsbereiche,
+    ladeAussehen,
     ladeDatenort,
     legeArbeitsbereichAn,
     type AppInfo,
     type Arbeitsbereich,
     type Art,
+    type AussehenAntwort,
     type Datenort,
     type Ortsart,
   } from "./lib/kern";
@@ -18,15 +29,17 @@
     standard: "Standardordner in deinen Dokumenten",
     vorgabe: "Testordner",
   };
-  const ARTEN: Record<Art, string> = {
-    welt: "Welt",
-    kampagne: "Kampagne",
-    schreibprojekt: "Schreibprojekt",
-  };
+  const ARTEN: { wert: Art; anzeige: string }[] = [
+    { wert: "welt", anzeige: "Welt" },
+    { wert: "kampagne", anzeige: "Kampagne" },
+    { wert: "schreibprojekt", anzeige: "Schreibprojekt" },
+  ];
+  const artName = (art: Art) => ARTEN.find((a) => a.wert === art)?.anzeige ?? art;
 
   let info = $state<AppInfo | null>(null);
   let ort = $state<Datenort | null>(null);
   let bereiche = $state<Arbeitsbereich[]>([]);
+  let aussehen = $state<AussehenAntwort | null>(null);
   let fehler = $state<string | null>(null);
 
   let name = $state("");
@@ -35,6 +48,13 @@
   let formularfehler = $state<string | null>(null);
 
   $effect(() => {
+    // Das Aussehen zuerst, damit die App gleich im richtigen Design erscheint.
+    ladeAussehen()
+      .then((a) => {
+        wendeAussehenAn(a.aussehen, hintergrundUrl(a));
+        aussehen = a;
+      })
+      .catch(() => {});
     Promise.all([ladeAppInfo(), ladeDatenort(), ladeArbeitsbereiche()])
       .then(([i, o, b]) => {
         info = i;
@@ -60,7 +80,7 @@
   }
 </script>
 
-<main>
+<main id="top">
   <header>
     <img src="/logo.png" alt="Kaiserreich-Logo" width="96" height="96" />
     <div>
@@ -72,170 +92,100 @@
   </header>
 
   {#if fehler}
-    <p role="alert">Der Kern antwortet nicht: {fehler}</p>
+    <Hinweis art="fehler">Der Kern antwortet nicht: {fehler}</Hinweis>
   {:else if !info || !ort}
     <p class="leise">Lade …</p>
   {:else}
-    <section aria-labelledby="ort-titel">
-      <h2 id="ort-titel">Datenordner</h2>
+    <Karte titel="Datenordner">
       <p data-testid="datenort"><code>{ort.pfad}</code></p>
       <p class="leise">{ORTSARTEN[ort.art]}</p>
-    </section>
+    </Karte>
 
-    <section aria-labelledby="bereiche-titel">
-      <h2 id="bereiche-titel">Arbeitsbereiche</h2>
+    <Karte titel="Arbeitsbereiche">
       {#if bereiche.length === 0}
         <p class="leise">Noch keiner vorhanden. Lege unten den ersten an.</p>
       {:else}
         <ul>
           {#each bereiche as bereich (bereich.ordner)}
-            <li class:defekt={bereich.problem}>
+            <li>
               <strong>{bereich.name}</strong>
-              {#if bereich.art}<span class="marke">{ARTEN[bereich.art]}</span>{/if}
-              <span class="leise">Ordner „{bereich.ordner}“</span>
-              {#if bereich.problem}<p role="note">{bereich.problem}</p>{/if}
+              {#if bereich.art}<span class="marke">{artName(bereich.art)}</span>{/if}
+              <span class="leise klein">Ordner „{bereich.ordner}“</span>
+              {#if bereich.problem}
+                <div class="voll"><Hinweis art="warnung">{bereich.problem}</Hinweis></div>
+              {/if}
             </li>
           {/each}
         </ul>
       {/if}
 
       <form onsubmit={anlegen}>
-        <label>
-          Name
-          <input bind:value={name} placeholder="z. B. World of Empire" maxlength="100" required />
-        </label>
-        <label>
-          Art
-          <select bind:value={art}>
-            {#each Object.entries(ARTEN) as [wert, anzeige] (wert)}
-              <option value={wert}>{anzeige}</option>
-            {/each}
-          </select>
-        </label>
-        <button type="submit" disabled={beschaeftigt || name.trim() === ""}>Arbeitsbereich anlegen</button>
+        <div class="breit">
+          <Textfeld beschriftung="Name" bind:wert={name} placeholder="z. B. World of Empire" maxlength={100} required />
+        </div>
+        <Auswahl beschriftung="Art" bind:wert={art} moeglichkeiten={ARTEN} />
+        <Knopf art="haupt" type="submit" disabled={beschaeftigt || name.trim() === ""}>Arbeitsbereich anlegen</Knopf>
       </form>
       {#if formularfehler}
-        <p role="alert">{formularfehler}</p>
+        <Hinweis art="fehler">{formularfehler}</Hinweis>
       {/if}
-    </section>
+    </Karte>
+
+    {#if aussehen}
+      <AussehenKarte start={aussehen} />
+    {/if}
+    <BausteineKarte />
   {/if}
 </main>
 
 <style>
   main {
-    max-width: 44rem;
+    max-width: var(--lesebreite);
     margin: 0 auto;
-    padding: 2rem 1.5rem;
+    padding: var(--abstand-6) var(--abstand-5);
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
+    gap: var(--abstand-5);
   }
   header {
     display: flex;
     align-items: center;
-    gap: 1rem;
-  }
-  h1 {
-    margin: 0;
-    font-family: Georgia, "Times New Roman", serif;
-    font-size: 2.25rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: #d9b44a;
-  }
-  h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.1rem;
-    color: #d9b44a;
-  }
-  p {
-    margin: 0.25rem 0;
-  }
-  section {
-    padding: 1rem 1.25rem;
-    border: 1px solid #3a322a;
-    border-radius: 0.5rem;
-    background: #1b1714;
-  }
-  code {
-    font-family: Consolas, monospace;
-    word-break: break-all;
+    gap: var(--abstand-4);
   }
   ul {
     list-style: none;
-    margin: 0 0 1rem;
+    margin: 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: var(--abstand-2);
   }
   li {
-    padding: 0.6rem 0.8rem;
-    border-radius: 0.4rem;
-    background: #241f1a;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.6rem;
+    gap: var(--abstand-2) var(--abstand-3);
+    padding: var(--abstand-3) var(--abstand-4);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-2);
   }
-  li.defekt {
-    outline: 1px solid #a8452f;
-  }
-  li p {
+  .voll {
     flex-basis: 100%;
-    color: #e79a86;
   }
   .marke {
-    padding: 0.05rem 0.5rem;
-    border-radius: 1rem;
-    background: #3a322a;
-    font-size: 0.85rem;
+    padding: 0 var(--abstand-2);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-3);
+    font-size: var(--text-klein);
+    white-space: nowrap;
   }
   form {
     display: flex;
     flex-wrap: wrap;
     align-items: end;
-    gap: 0.75rem;
+    gap: var(--abstand-3);
   }
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.9rem;
-  }
-  label:first-child {
+  .breit {
     flex: 1 1 14rem;
-  }
-  input,
-  select,
-  button {
-    font: inherit;
-    min-height: 2.5rem;
-    padding: 0 0.75rem;
-    border-radius: 0.4rem;
-    border: 1px solid #4a4036;
-    background: #14110f;
-    color: inherit;
-  }
-  button {
-    background: #d9b44a;
-    border-color: #d9b44a;
-    color: #14110f;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  :is(input, select, button):focus-visible {
-    outline: 2px solid #f0d27a;
-    outline-offset: 2px;
-  }
-  [role="alert"] {
-    color: #e79a86;
-  }
-  .leise {
-    opacity: 0.7;
   }
 </style>

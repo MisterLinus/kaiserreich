@@ -17,6 +17,8 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
 ```
 <Datenordner>/
   kaiserreich.toml            Erkennungsdatei des Datenordners
+  einstellungen.toml          allgemeine Einstellungen, bisher das Aussehen
+  hintergruende/              eigene Hintergrundbilder der App
   World of Empire/            ein Arbeitsbereich (Welt, Kampagne, Schreibprojekt)
     arbeitsbereich.toml       Name, Art, Kennung, Formatversion
     artikel/                  alle Artikel als Markdown-Dateien, Unterordner frei

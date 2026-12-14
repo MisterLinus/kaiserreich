@@ -3,7 +3,7 @@
 Lokale Wiki-App für Pen-&-Paper-Welten. Läuft als einzelne Windows-Anwendung
 vom USB-Stick, ohne Konto und ohne Internetzwang.
 
-Stand: Phase 1 „Gerüst", Schritt 2 (Datenfundament). Arbeitsbereiche lassen sich anlegen, das Wiki selbst ist noch leer.
+Stand: Phase 1 „Gerüst", Schritt 3 (Designsystem). Arbeitsbereiche lassen sich anlegen, das Aussehen ist einstellbar, das Wiki selbst ist noch leer.
 
 ## Aufbau
 
@@ -12,6 +12,7 @@ Stand: Phase 1 „Gerüst", Schritt 2 (Datenfundament). Arbeitsbereiche lassen s
 | `kern/` | Rust-Kern mit der gesamten Fachlogik. Weiß nichts von Fenstern, ist voll testbar. |
 | `src-tauri/` | Dünne Fensterhülle (Tauri 2). Reicht Anfragen der Oberfläche an den Kern weiter. |
 | `src/` | Oberfläche (Svelte 5, TypeScript). Spricht nur über `src/lib/kern.ts` mit dem Kern. |
+| `src/design/` | Designsystem: `design.css` ist die eine Stelle für Farben, Schriften und Abstände; daneben die Grundbausteine. |
 | `tests/` | Übergreifende Prüfungen, z. B. einheitliche Versionsnummer. |
 | `docs/datenformat.md` | Beschreibung des Datenformats: Ordneraufbau, Kennungen, Artikelformat. |
 | `assets/logo/` | Quelle des App-Symbols. |
