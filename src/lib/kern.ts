@@ -2,6 +2,8 @@
 // Alle Aufrufe laufen über diese Datei, damit sie in Tests ersetzbar bleiben.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { Effekt } from "./effekte";
+
 
 export interface AppInfo {
   name: string;
@@ -298,6 +300,8 @@ export interface Schonereinstellung {
   /** Minuten ohne Maus und Tastatur, 1 bis 240. */
   minuten: number;
   quelle: "hauptmenue" | "eigene";
+  /** Ob bewegte Effekte über den Bildern laufen. */
+  effekte?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -418,6 +422,8 @@ export interface Menueeinstellung {
   musik: boolean;
   /** 0 bis 100 */
   lautstaerke: number;
+  /** Ob bewegte Effekte über den Hintergründen laufen. */
+  effekte?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -426,6 +432,8 @@ export interface Menuehintergrund {
   bereich: string;
   pfad: string;
   art: "bild" | "video";
+  /** Die bewegten Effekte zu diesem Bild, aus der Effektdatei daneben. */
+  effekte?: Effekt[];
 }
 
 export interface MenueAntwort {
@@ -450,6 +458,8 @@ export const speichereHauptmenue = (einstellung: Menueeinstellung) =>
 /** Öffnet den Dateidialog und liefert, wie viele Hintergründe dazugekommen sind. */
 export const fuegeMenueHintergruendeHinzu = (bereich: string) =>
   invoke<number>("menue_hintergruende_hinzufuegen", { bereich });
+/** Speichert die Effekte zu einem Hintergrundbild. Liefert, was nun in der Datei steht. */
+export const speichereEffekte = (pfad: string, effekte: Effekt[]) => invoke<Effekt[]>("effekte_speichern", { pfad, effekte });
 export const ladeSitzung = () => invoke<Sitzung | null>("sitzung");
 export const speichereSitzung = (sitzung: Sitzung) => invoke<void>("sitzung_speichern", { sitzung });
 let medienrunde = 0;

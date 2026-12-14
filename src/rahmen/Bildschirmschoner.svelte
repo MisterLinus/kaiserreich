@@ -3,6 +3,7 @@
   // legt er sich über das Fenster und zeigt Bilder im Wechsel, ohne Ton.
   // Die erste Bewegung oder Taste beendet ihn.
   import { fade } from "svelte/transition";
+  import Effektbild from "../design/Effektbild.svelte";
   import { dateiUrl } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -69,7 +70,7 @@
           {#if bild.art === "video"}
             <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
           {:else}
-            <img src={dateiUrl(bild.pfad)} alt="" />
+            <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} bewegt={!sparmodus && e?.effekte !== false} />
           {/if}
         </div>
       {/key}

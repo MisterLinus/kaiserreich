@@ -48,6 +48,70 @@ Benennt man einen Arbeitsbereich in der App um, zieht sein Ordner mit. Klappt
 das einmal nicht, etwa weil Windows eine Datei darin festhält, bleibt der alte
 Ordnername stehen und die App weist darauf hin.
 
+## Effekte über einem Hintergrundbild
+
+Zu jedem Bild im Ordner `hauptmenue` eines Arbeitsbereichs und im Ordner
+`bildschirmschoner` kann eine Effektdatei gehören. Sie liegt neben dem Bild
+und heißt wie das Bild mit dem Zusatz `.effekte.toml`, zum Beispiel
+`Nachtlager.png.effekte.toml`. Die App legt die Effekte live über das Bild;
+das Bild selbst bleibt unverändert. Videos bekommen keine Effekte.
+
+```toml
+formatversion = 1
+
+[[effekt]]
+name = "Bodennebel"
+art = "nebel"
+x = 0.0          # linke obere Ecke des Feldes, in Prozent des Bildes
+y = 62.0
+breite = 45.0    # Größe des Feldes, in Prozent des Bildes
+hoehe = 38.0
+staerke = 0.18   # 0 bis 1
+dauer = 60.0     # Sekunden für einen Durchlauf
+alle = 0.0       # Sekunden zwischen zwei Ereignissen, 0 = läuft dauernd
+streuung = 0.0   # so viele Sekunden früher oder später darf es kommen
+anzahl = 0       # Teilchen, Funken, Lichter; 0 = die App wählt
+farbe = "#7fb8b0"
+an = true
+```
+
+Alle Orte stehen in Prozent des Bildes und passen deshalb bei jeder
+Auflösung. Die Arten:
+
+| `art` | Was man sieht |
+| --- | --- |
+| `nebel` | Schwaden ziehen nach rechts |
+| `staub` | feine Teilchen treiben aufwärts |
+| `puls` | ein Licht wird heller und dunkler |
+| `glut` | Glimmen, dazu alle `alle` Sekunden `anzahl` Funken |
+| `rauch` | Rauch steigt auf |
+| `magie` | eine Lichtkugel baut sich auf und vergeht |
+| `schatten` | dunkle Schatten treiben im Feld |
+| `schimmer` | ein Glanz läuft eine Strecke entlang |
+| `lichter` | kleine Lichter blinzeln einzeln, alle `alle` Sekunden gemeinsam |
+| `blitz` | Blitz mit Nachglühen |
+| `baender` | helle Bänder fließen durchs Feld |
+| `wellen` | Lichter auf dem Wasser, alle `alle` Sekunden ein Ring |
+| `bahn` | ein einzelnes Ding treibt durchs Bild, etwa eine Feder |
+| `glanz` | kurzes Aufblitzen, bei `anzahl = 1` genau in der Mitte des Feldes |
+
+`schimmer` und `bahn` haben statt eines Feldes eine Strecke: Sie beginnt bei
+`x`, `y` und endet bei `zu_x`, `zu_y`; `breite` ist dann die Größe des
+Dings. Eine Bahn darf knapp außerhalb des Bildes beginnen und enden (-20 bis
+120).
+
+Je Bild sind höchstens 40 Effekte möglich. Werte außerhalb ihrer Grenzen
+rückt die App beim Lesen zurecht. Ist die Datei nicht lesbar oder kennt sie
+eine Art nicht, zeigt die App das Bild ohne Effekte. Beim Hinzufügen eines
+Bildes kommt eine Effektdatei mit, die neben der Ursprungsdatei liegt
+(`Bild.png.effekte.toml` oder `Bild.effekte.toml`). Wird ein Bild
+gelöscht, bleibt seine Effektdatei liegen, damit es beim Zurückholen aus dem
+Papierkorb seine Effekte wieder hat.
+
+In den Einstellungen gibt es je einen Schalter für das Hauptmenü
+(`[hauptmenue] effekte`) und den Bildschirmschoner
+(`[bildschirmschoner] effekte`). Im Sparmodus ruhen die Effekte immer.
+
 ## Papierkorb
 
 Löschen verschiebt nur. Jeder Papierkorb sieht so aus:

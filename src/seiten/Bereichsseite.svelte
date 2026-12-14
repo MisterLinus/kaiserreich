@@ -8,6 +8,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import Textfeld from "../design/Textfeld.svelte";
+  import EffektEditor from "../ansichten/EffektEditor.svelte";
   import { fehlertext, fuegeMenueHintergruendeHinzu, type Art } from "../lib/kern";
   import { bereichVon, GESICHERTES } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -23,6 +24,9 @@
   const eigene = $derived(z.menue?.hintergruende.filter((h) => h.bereich === bereich?.name) ?? []);
   const anzahl = $derived(eigene.length);
   const dateiname = (pfad: string) => pfad.split(/[\\/]/).pop() ?? pfad;
+  /** Das Bild, dessen Effekte gerade eingerichtet werden. */
+  let effektbild = $state<string | null>(null);
+  const bearbeitet = $derived(eigene.find((h) => h.pfad === effektbild) ?? null);
   let ordnerhinweis = $state<string | null>(null);
   let fragtLoeschen = $state(false);
   const zeigtHintergruende = $derived(bereich?.einstellungen?.menue_hintergruende ?? true);
@@ -144,14 +148,24 @@
         {#each eigene as h (h.pfad)}
           <li>
             <span>{dateiname(h.pfad)}</span>
-            <Knopf art="still" aria-label={`${dateiname(h.pfad)} entfernen`} onclick={() => entferne(h.pfad)}>Entfernen</Knopf>
+            <span class="knoepfe">
+              {#if h.art === "bild"}
+                <Knopf art="still" aria-label={`Effekte für ${dateiname(h.pfad)} einrichten`} onclick={() => (effektbild = h.pfad)}>
+                  {(h.effekte?.length ?? 0) > 0 ? `Effekte (${h.effekte?.length})` : "Effekte …"}
+                </Knopf>
+              {/if}
+              <Knopf art="still" aria-label={`${dateiname(h.pfad)} entfernen`} onclick={() => entferne(h.pfad)}>Entfernen</Knopf>
+            </span>
           </li>
         {/each}
       </ul>
     {/if}
+    {#if bearbeitet}
+      <EffektEditor bild={bearbeitet} onschliessen={() => (effektbild = null)} />
+    {/if}
     <p class="leise">
       Bilder und Videos werden in den Unterordner „hauptmenue“ dieses Arbeitsbereichs kopiert; die Ursprungsdateien bleiben, wo sie sind.
-      Entferntes liegt im Papierkorb.
+      Liegt neben einem Bild eine Effektdatei (Bildname mit dem Zusatz „.effekte.toml“), kommt sie mit. Entferntes liegt im Papierkorb.
     </p>
     <div><Knopf onclick={hinzufuegen}>Bilder oder Videos hinzufügen …</Knopf></div>
     {#if meldung}
@@ -208,5 +222,9 @@
     border-radius: var(--ecke-1);
     background: var(--flaeche-2);
     overflow-wrap: anywhere;
+  }
+  .knoepfe {
+    display: flex;
+    gap: var(--abstand-2);
   }
 </style>

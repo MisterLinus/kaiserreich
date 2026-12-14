@@ -5,6 +5,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
+  import EffektEditor from "./EffektEditor.svelte";
   import { fehlertext, fuegeSchonerBilderHinzu, type Schonereinstellung } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -20,6 +21,9 @@
   const mitWert = (wert: number) =>
     MINUTEN.some((m) => m.wert === wert) ? MINUTEN : [...MINUTEN, { wert, anzeige: `${wert} Minuten` }].sort((a, b) => a.wert - b.wert);
 
+  /** Das Bild, dessen Effekte gerade eingerichtet werden. */
+  let effektbild = $state<string | null>(null);
+  const bearbeitet = $derived(eigene.find((b) => b.pfad === effektbild) ?? null);
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
   const aendere = (neu: Partial<Schonereinstellung>) => e && z.speichereSchoner({ ...e, ...neu });
   const dateiname = (pfad: string) => pfad.split(/[\\/]/).pop() ?? pfad;
@@ -64,6 +68,7 @@
       moeglichkeiten={QUELLEN}
       onchange={(ereignis) => aendere({ quelle: ereignis.currentTarget.value as Schonereinstellung["quelle"] })}
     />
+    <Schalter beschriftung="Bewegte Effekte im Bildschirmschoner" an={e.effekte !== false} onchange={(an) => aendere({ effekte: an })} />
     {#if e.quelle === "eigene" && eigene.length === 0}
       <p class="leise klein">Solange du keine eigenen Bilder hinterlegt hast, zeigt er die Hintergründe des Hauptmenüs.</p>
     {/if}
@@ -76,10 +81,20 @@
         {#each eigene as bild (bild.pfad)}
           <li>
             <span>{dateiname(bild.pfad)}</span>
-            <Knopf art="still" aria-label={`${dateiname(bild.pfad)} entfernen`} onclick={() => entferne(bild.pfad)}>Entfernen</Knopf>
+            <span class="knoepfe">
+              {#if bild.art === "bild"}
+                <Knopf art="still" aria-label={`Effekte für ${dateiname(bild.pfad)} einrichten`} onclick={() => (effektbild = bild.pfad)}>
+                  {(bild.effekte?.length ?? 0) > 0 ? `Effekte (${bild.effekte?.length})` : "Effekte …"}
+                </Knopf>
+              {/if}
+              <Knopf art="still" aria-label={`${dateiname(bild.pfad)} entfernen`} onclick={() => entferne(bild.pfad)}>Entfernen</Knopf>
+            </span>
           </li>
         {/each}
       </ul>
+    {/if}
+    {#if bearbeitet}
+      <EffektEditor bild={bearbeitet} onschliessen={() => (effektbild = null)} />
     {/if}
     <p class="leise klein">Bilder und Videos werden in den Ordner „bildschirmschoner“ des Datenordners kopiert; die Ursprungsdateien bleiben, wo sie sind.</p>
     <div class="reihe">
@@ -120,6 +135,10 @@
   .reihe {
     display: flex;
     flex-wrap: wrap;
+    gap: var(--abstand-2);
+  }
+  .knoepfe {
+    display: flex;
     gap: var(--abstand-2);
   }
 </style>

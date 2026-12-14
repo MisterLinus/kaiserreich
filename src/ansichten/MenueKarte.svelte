@@ -33,6 +33,11 @@
         : `${z.menue.hintergruende.length} ${z.menue.hintergruende.length === 1 ? "Hintergrund" : "Hintergründe"} aus deinen Arbeitsbereichen.`}
       Im Sparmodus bleibt es bei einem ruhigen Bild.
     </p>
+    <Schalter beschriftung="Bewegte Effekte über den Hintergründen" an={e.effekte !== false} onchange={(an) => aendere({ effekte: an })} />
+    <p class="leise klein">
+      Nebel, Funken, Blitze und Ähnliches, die über einem Bild laufen. Du richtest sie auf der Seite eines Arbeitsbereichs je Bild ein. Im
+      Sparmodus ruhen sie immer.
+    </p>
 
     <Schalter beschriftung="Musik im Hauptmenü" an={e.musik} onchange={(an) => aendere({ musik: an })} />
     <Auswahl

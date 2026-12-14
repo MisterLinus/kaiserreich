@@ -6,6 +6,7 @@ import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, START } from "./seiten";
 import { Verlauf } from "./verlauf.svelte";
+import type { Effekt } from "./effekte";
 import {
   aendereArbeitsbereich,
   holeAusPapierkorb,
@@ -42,6 +43,7 @@ import {
   stelleFensterWiederHer,
   waehleDatenordner,
   setzeFenstermodus,
+  speichereEffekte,
   speichereHauptmenue,
   speichereSitzung,
   speichereTastenkuerzel,
@@ -652,6 +654,14 @@ export class Zustand {
 
   async ladeMenue() {
     this.menue = await ladeHauptmenue();
+  }
+
+  /** Speichert die Effekte eines Hintergrundbildes und lädt die Bilder neu. */
+  async speichereEffekte(pfad: string, effekte: Effekt[]) {
+    const gespeichert = await speichereEffekte(pfad, effekte);
+    this.menue = await ladeHauptmenue().catch(() => this.menue);
+    this.schoner = await Promise.resolve(ladeSchoner()).catch(() => this.schoner);
+    return gespeichert;
   }
 
   speichereMenue(einstellung: Menueeinstellung) {

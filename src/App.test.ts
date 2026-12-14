@@ -34,6 +34,7 @@ vi.mock("./lib/kern", async (original) => ({
   loescheEndgueltig: vi.fn(),
   leerePapierkorb: vi.fn(),
   loescheMenueHintergrund: vi.fn(),
+  speichereEffekte: vi.fn(),
   ladeSicherung: vi.fn(),
   sichereJetzt: vi.fn(),
   stelleSicherungEin: vi.fn(),
@@ -141,6 +142,7 @@ import {
   loescheEndgueltig,
   leerePapierkorb,
   loescheMenueHintergrund,
+  speichereEffekte,
   ladeSicherung,
   sichereJetzt,
   stelleSicherungEin,
@@ -251,6 +253,9 @@ const menue: MenueAntwort = {
   musik: [],
   musik_ordner: "E:\\Kaiserreich-Daten\\musik\\hauptmenue",
 };
+
+// Der Probe-Browser der Tests kann nicht zeichnen: Die Effekte bekommen keinen Stift.
+HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
 
 // Der Probe-Browser der Tests kennt weder Überblendungen noch Tonwiedergabe.
 Element.prototype.animate = function () {
@@ -494,6 +499,33 @@ describe("Hauptmenü", () => {
     }
   });
 
+  it("legt Effekte über das Bild, außer im Sparmodus oder wenn sie abgeschaltet sind", async () => {
+    const nebel = { name: "Bodennebel", art: "nebel" as const, an: true, x: 0, y: 62, breite: 45, hoehe: 38, staerke: 0.2, dauer: 60, alle: 0, streuung: 0, anzahl: 0, farbe: "#7fb8b0" };
+    const mitEffekt = { ...menue, hintergruende: [{ ...bilder[0], effekte: [nebel] }] };
+    const zeigtEffekte = async () => {
+      const { unmount } = render(App);
+      await screen.findByTestId("hintergrund-von");
+      await fireEvent.load(document.querySelector(".schicht img")!);
+      const da = !!document.querySelector(".schicht [data-testid=effekte]");
+      unmount();
+      return da;
+    };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitEffekt);
+    expect(await zeigtEffekte()).toBe(true);
+
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...mitEffekt, einstellung: { ...menue.einstellung, effekte: false } });
+    expect(await zeigtEffekte()).toBe(false);
+
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitEffekt);
+    vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: { ...standard, sparmodus: true }, hintergrund_pfad: null, warnung: null });
+    expect(await zeigtEffekte()).toBe(false);
+
+    // Ein Bild ohne Effektdatei bleibt, wie es war.
+    vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: standard, hintergrund_pfad: null, warnung: null });
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: [bilder[0]] });
+    expect(await zeigtEffekte()).toBe(false);
+  });
+
   it("bleibt im Sparmodus und bei ausgeschaltetem Wechsel bei einem ruhigen Bild", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -549,6 +581,8 @@ describe("Hauptmenü", () => {
     await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30, lautstaerke: 70 }));
     await fireEvent.click(screen.getByLabelText(/Hintergründe wechseln/));
     await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30, lautstaerke: 70, wechsel: false }));
+    await fireEvent.click(screen.getByLabelText(/Bewegte Effekte über den Hintergründen/));
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith(expect.objectContaining({ effekte: false })));
   });
 
   it("fügt einem Arbeitsbereich Hintergründe für das Hauptmenü hinzu", async () => {
@@ -1383,6 +1417,49 @@ describe("Papierkorb und Rückgängig", () => {
     await waitFor(() => expect(loescheMenueHintergrund).toHaveBeenCalledWith("E:\\D\\World of Empire\\hauptmenue\\Burg.png"));
     await waitFor(() => expect(screen.getByText("„Burg.png“ liegt jetzt im Papierkorb.")).toBeTruthy());
     expect(screen.queryByTestId("bereich-hintergrundliste")).toBeNull();
+  });
+
+  it("richtet die Effekte eines Hintergrunds ein und schiebt ihr Feld mit den Pfeiltasten", async () => {
+    const pfad = "E:\\D\\World of Empire\\hauptmenue\\Burg.png";
+    const nebel = { name: "Bodennebel", art: "nebel" as const, an: true, x: 10, y: 62, breite: 45, hoehe: 30, staerke: 0.2, dauer: 60, alle: 0, streuung: 0, anzahl: 0, farbe: "#7fb8b0" };
+    const mitBild = { ...menue, hintergruende: [{ bereich: "World of Empire", pfad, art: "bild" as const, effekte: [nebel] }] };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitBild);
+    vi.mocked(speichereEffekte).mockImplementation(async (_pfad, effekte) => effekte);
+    await aufBereichsseite();
+    const liste = within(await screen.findByTestId("bereich-hintergrundliste"));
+    expect(screen.queryByTestId("effekt-editor")).toBeNull();
+    await fireEvent.click(liste.getByRole("button", { name: "Effekte für Burg.png einrichten" }));
+    const editor = within(await screen.findByTestId("effekt-editor"));
+    expect(editor.getByTestId("effekt-liste").textContent).toContain("Bodennebel");
+    expect(editor.getByRole("button", { name: "Speichern" })).toHaveProperty("disabled", true);
+
+    // Pfeil nach rechts schiebt um ein halbes Prozent, mit Umschalt wächst das Feld.
+    const feld = editor.getByTestId("effekt-feld");
+    expect(feld.style.left).toBe("10%");
+    await fireEvent.keyDown(feld, { key: "ArrowRight" });
+    await fireEvent.keyDown(feld, { key: "ArrowUp" });
+    await fireEvent.keyDown(feld, { key: "ArrowDown", shiftKey: true });
+    expect([feld.style.left, feld.style.top, feld.style.height]).toEqual(["10.5%", "61.5%", "30.5%"]);
+
+    // Ein zweiter Effekt kommt dazu: eine Strecke mit Anfang und Ende.
+    await fireEvent.change(editor.getByTestId("effekt-neue-art"), { target: { value: "bahn" } });
+    await fireEvent.click(editor.getByRole("button", { name: "Hinzufügen" }));
+    expect(editor.getByTestId("effekt-anfang")).toBeTruthy();
+    expect(editor.getByTestId("effekt-ende").style.left).toBe("60%");
+    await fireEvent.keyDown(editor.getByTestId("effekt-ende"), { key: "ArrowLeft" });
+    expect(editor.getByTestId("effekt-ende").style.left).toBe("59.5%");
+
+    await fireEvent.click(editor.getByRole("button", { name: "Speichern" }));
+    await waitFor(() => expect(speichereEffekte).toHaveBeenCalledTimes(1));
+    const [ziel, gespeichert] = vi.mocked(speichereEffekte).mock.calls[0];
+    expect(ziel).toBe(pfad);
+    expect(gespeichert).toHaveLength(2);
+    expect(gespeichert[0]).toMatchObject({ name: "Bodennebel", x: 10.5, y: 61.5, hoehe: 30.5 });
+    expect(gespeichert[1]).toMatchObject({ art: "bahn", zu_x: 59.5, zu_y: 60 });
+    await waitFor(() => expect(screen.getByText("Die Effekte sind gespeichert.")).toBeTruthy());
+
+    await fireEvent.click(editor.getByRole("button", { name: "Schließen" }));
+    expect(screen.queryByTestId("effekt-editor")).toBeNull();
   });
 
   it("zeigt den Papierkorb, stellt wieder her und löscht endgültig nur nach Rückfrage", async () => {

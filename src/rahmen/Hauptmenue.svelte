@@ -3,6 +3,7 @@
   // und dahinter die Hintergründe der Arbeitsbereiche, die sich abwechseln.
   // Im Sparmodus bleibt es bei einem ruhigen Bild.
   import { fade } from "svelte/transition";
+  import Effektbild from "../design/Effektbild.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { dateiUrl, fensterAktion } from "../lib/kern";
   import { menuepunkte, type Menuepunkt, type Rolle } from "../lib/menue";
@@ -18,6 +19,9 @@
   const einstellung = $derived(z.menue?.einstellung);
   const hintergruende = $derived(z.menue?.hintergruende ?? []);
   const sparmodus = $derived(z.aussehen?.aussehen.sparmodus ?? false);
+  // Effekte ruhen im Sparmodus, wenn sie abgeschaltet sind, und solange
+  // der Bildschirmschoner das Menü verdeckt.
+  const bewegt = $derived(!sparmodus && einstellung?.effekte !== false && !z.schonerAktiv);
   const wechselt = $derived(!!einstellung?.wechsel && !sparmodus && hintergruende.length > 1);
 
   let stelle = $state(0);
@@ -83,7 +87,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="menue" class:ruhig={sparmodus} style:--takt={`${Math.max(3, einstellung?.takt ?? 10)}s`} onpointerdown={() => !laeuft && spiele()}>
+<main class="menue" class:ruhig={sparmodus} onpointerdown={() => !laeuft && spiele()}>
   <div class="hintergrund" aria-hidden="true">
     {#if bild}
       {#key bild.pfad}
@@ -91,7 +95,7 @@
           {#if bild.art === "video"}
             <video src={dateiUrl(bild.pfad)} autoplay={!sparmodus} muted loop playsinline></video>
           {:else}
-            <img src={dateiUrl(bild.pfad)} alt="" />
+            <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} bewegt={bewegt} fahrt={sparmodus ? 0 : Math.max(3, einstellung?.takt ?? 10) + 3} />
           {/if}
         </div>
       {/key}
@@ -163,8 +167,6 @@
 
 <style>
   .menue {
-    /* Sekunden bis zum nächsten Hintergrund; der Wert kommt aus den Einstellungen. */
-    --takt: 10s;
     position: relative;
     flex: 1;
     min-height: 0;
@@ -183,30 +185,12 @@
   .hintergrund {
     z-index: -2;
   }
+  /* Bilder bringen ihr sanftes Heranfahren und ihre Effekte selbst mit. */
   .schicht img,
   .schicht video {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    /* Sanftes Heranfahren, solange das Bild steht. */
-    animation: heranfahren calc(var(--takt) + 3s) ease-out both;
-  }
-  .ruhig .schicht img,
-  .schicht video {
-    animation: none;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .schicht img {
-      animation: none;
-    }
-  }
-  @keyframes heranfahren {
-    from {
-      transform: scale(1);
-    }
-    to {
-      transform: scale(1.06);
-    }
   }
   /* Ohne eigene Hintergründe: ein ruhiger Verlauf mit dem Wappen. */
   .ersatz {
@@ -220,7 +204,6 @@
     margin-left: 35%;
     object-fit: contain;
     opacity: 0.16;
-    animation: none;
   }
   /* Der Schleier hält Knöpfe und Schrift vor jedem Bild lesbar. */
   .schleier {
