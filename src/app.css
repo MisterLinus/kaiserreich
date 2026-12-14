@@ -1,0 +1,16 @@
+/* Vorläufige Grundfarben. Das richtige Designsystem (Hell/Dunkel, Schriften,
+   eigene Hintergründe) kommt in Schritt 3 und ersetzt diese Datei. */
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 16px;
+  background: #14110f;
+  color: #ece4d6;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
