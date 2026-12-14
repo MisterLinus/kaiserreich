@@ -1,0 +1,30 @@
+# Kaiserreich
+
+Lokale Wiki-App für Pen-&-Paper-Welten. Läuft als einzelne Windows-Anwendung
+vom USB-Stick, ohne Konto und ohne Internetzwang.
+
+Stand: Phase 1 „Gerüst", Schritt 1 (Grundgerüst). Das Wiki selbst ist noch leer.
+
+## Aufbau
+
+| Ordner | Inhalt |
+| --- | --- |
+| `kern/` | Rust-Kern mit der gesamten Fachlogik. Weiß nichts von Fenstern, ist voll testbar. |
+| `src-tauri/` | Dünne Fensterhülle (Tauri 2). Reicht Anfragen der Oberfläche an den Kern weiter. |
+| `src/` | Oberfläche (Svelte 5, TypeScript). Spricht nur über `src/lib/kern.ts` mit dem Kern. |
+| `tests/` | Übergreifende Prüfungen, z. B. einheitliche Versionsnummer. |
+| `assets/logo/` | Quelle des App-Symbols. |
+
+Weltdaten liegen nie in diesem Repository.
+
+## Befehle
+
+```
+npm install          Abhängigkeiten holen
+npm run tauri dev    App im Entwicklungsmodus starten
+npm run test:alles   Alle Prüfungen (Typen, Oberfläche, Rust-Kern)
+npm run tauri build -- --no-bundle   Fertige .exe bauen (target/release/kaiserreich.exe)
+```
+
+Die Versionsnummer steht an zwei Stellen und muss gleich sein: `package.json`
+und `[workspace.package]` in `Cargo.toml`. Ein Test wacht darüber.

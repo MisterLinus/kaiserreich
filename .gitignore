@@ -1,0 +1,26 @@
+# Abhängigkeiten und Bauergebnisse
+node_modules/
+/dist/
+/target/
+*.log
+.DS_Store
+Thumbs.db
+
+# Geheimes und Lokales
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# WELTDATEN GEHÖREN NIEMALS INS REPOSITORY.
+# Die App liegt hier, die Welt liegt auf dem Stick bzw. außerhalb dieses Ordners.
+/Daten/
+/daten/
+/Arbeitsbereiche/
+/arbeitsbereiche/
+/Sicherungen/
+/sicherungen/
+world-of-empire*/
+*kanka*export*/
+*.kaiserreich
