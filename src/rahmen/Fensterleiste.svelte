@@ -11,23 +11,31 @@
   const z = holeZustand();
 
   const versteckt = $derived(z.modus === "vollbild");
-  const aktion = (art: Fensteraktion) => fensterAktion(art).catch(() => {});
+  // Vor dem Schließen noch festhalten, welche Tabs offen sind.
+  const aktion = async (art: Fensteraktion) => {
+    if (art === "schliessen") await z.sichereSitzung();
+    fensterAktion(art).catch(() => {});
+  };
 </script>
 
 {#if versteckt}
   <div class="rand" aria-hidden="true"></div>
 {/if}
 <header class="leiste" class:versteckt data-tauri-drag-region={versteckt ? undefined : ""}>
-  <button
-    type="button"
-    class="knopf"
-    aria-label={z.seitenleiste ? "Seitenleiste ausblenden" : "Seitenleiste einblenden"}
-    aria-pressed={z.seitenleiste}
-    title="Seitenleiste"
-    onclick={() => z.schalteSeitenleiste()}
-  >
-    <Zeichen name="menue" />
-  </button>
+  {#if z.ansicht === "arbeit"}
+    <button
+      type="button"
+      class="knopf"
+      aria-label={z.seitenleiste ? "Seitenleiste ausblenden" : "Seitenleiste einblenden"}
+      aria-pressed={z.seitenleiste}
+      title="Seitenleiste"
+      onclick={() => z.schalteSeitenleiste()}
+    >
+      <Zeichen name="menue" />
+    </button>
+  {:else}
+    <span class="luecke" data-tauri-drag-region={versteckt ? undefined : ""}></span>
+  {/if}
   <img src="/logo.png" alt="" width="20" height="20" data-tauri-drag-region={versteckt ? undefined : ""} />
   <span class="titel" data-testid="fenstertitel" data-tauri-drag-region={versteckt ? undefined : ""}>{titel}</span>
 
@@ -87,6 +95,9 @@
   .leiste.versteckt:hover,
   .leiste.versteckt:focus-within {
     transform: none;
+  }
+  .luecke {
+    width: var(--abstand-2);
   }
   img {
     align-self: center;

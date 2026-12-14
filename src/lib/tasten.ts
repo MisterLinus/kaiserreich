@@ -25,6 +25,7 @@ export const BEFEHLE: Befehl[] = [
   { id: "ansicht.teilen", name: "Ansicht teilen oder zusammenführen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+S" },
   { id: "ansicht.wechseln", name: "In die andere Hälfte wechseln", gruppe: "Ansicht", vorgabe: "F6" },
   { id: "ansicht.seitenleiste", name: "Seitenleiste ein- oder ausblenden", gruppe: "Ansicht", vorgabe: "Strg+B" },
+  { id: "ansicht.hauptmenue", name: "Hauptmenü zeigen oder verlassen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+H" },
   { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
 ];
 

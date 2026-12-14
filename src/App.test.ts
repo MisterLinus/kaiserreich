@@ -17,11 +17,24 @@ vi.mock("./lib/kern", async (original) => ({
   speichereTastenkuerzel: vi.fn(),
   merkeSeitenleiste: vi.fn(),
   hoere: vi.fn(),
+  ladeHauptmenue: vi.fn(),
+  speichereHauptmenue: vi.fn(),
+  fuegeMenueHintergruendeHinzu: vi.fn(),
+  ladeSitzung: vi.fn(),
+  speichereSitzung: vi.fn(),
+  dateiUrl: vi.fn((pfad: string) => `asset://${pfad}`),
 }));
 
 import App from "./App.svelte";
 import {
+  dateiUrl,
   dockeFensterAn,
+  fuegeMenueHintergruendeHinzu,
+  ladeHauptmenue,
+  ladeSitzung,
+  speichereHauptmenue,
+  speichereSitzung,
+  type MenueAntwort,
   fensterAktion,
   hoere,
   ladeAppInfo,
@@ -51,8 +64,39 @@ const bedienung: Bedienung = {
   tastenkuerzel: {},
 };
 
+const menue: MenueAntwort = {
+  einstellung: { wechsel: true, takt: 10, musik: true, lautstaerke: 40 },
+  hintergruende: [],
+  musik: [],
+  musik_ordner: "E:\\Kaiserreich-Daten\\musik\\hauptmenue",
+};
+
+// Der Probe-Browser der Tests kennt weder Überblendungen noch Tonwiedergabe.
+Element.prototype.animate = function () {
+  const lauf = { cancel() {}, currentTime: 0, finished: Promise.resolve() } as unknown as Animation;
+  let fertig: Animation["onfinish"] = null;
+  Object.defineProperty(lauf, "onfinish", {
+    get: () => fertig,
+    set: (wenn: Animation["onfinish"]) => {
+      fertig = wenn;
+      queueMicrotask(() => wenn?.call(lauf, new Event("finish") as AnimationPlaybackEvent));
+    },
+  });
+  return lauf;
+};
+const spiele = vi.fn(async () => {});
+HTMLMediaElement.prototype.play = spiele;
+HTMLMediaElement.prototype.pause = vi.fn();
+
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(dateiUrl).mockImplementation((pfad) => `asset://${pfad}`);
+  vi.mocked(ladeHauptmenue).mockResolvedValue(menue);
+  vi.mocked(speichereHauptmenue).mockImplementation(async (einstellung) => ({ ...menue, einstellung }));
+  vi.mocked(fuegeMenueHintergruendeHinzu).mockResolvedValue(0);
+  vi.mocked(ladeSitzung).mockResolvedValue(null);
+  vi.mocked(speichereSitzung).mockResolvedValue();
+  spiele.mockResolvedValue();
   document.documentElement.removeAttribute("data-design");
   vi.mocked(ladeAppInfo).mockResolvedValue({ name: "Kaiserreich", version: "9.9.9", formatversion: 1 });
   vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "E:\\Kaiserreich-Daten", art: "stick" });
@@ -74,18 +118,18 @@ const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent?.trim());
 /** Liefert, was das Hauptfenster auf eine Nachricht hin tut. */
 const empfaenger = <T>(ereignis: string) => vi.mocked(hoere).mock.calls.find((c) => c[0] === ereignis)![1] as (n: Nachricht<T>) => void;
 const druecke = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...extra });
+/** Startet die App und geht vom Hauptmenü auf die Arbeitsfläche. */
 async function bereit() {
   render(App);
-  await screen.findByTestId("version");
+  await fireEvent.click(await screen.findByRole("button", { name: /^Weiter/ }));
 }
 
 describe("Startseite", () => {
   it("zeigt Version und Arbeitsbereiche, aber keinen Datenordner", async () => {
     await bereit();
-    expect(screen.getByTestId("version").textContent).toBe("Version 9.9.9");
     expect(screen.getByText(/Noch keiner vorhanden. Lege/)).toBeTruthy();
     expect(screen.queryByTestId("datenort"), "der Datenordner steht nicht auf der Startseite").toBeNull();
-    expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Start");
+    expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Übersicht");
   });
 
   it("erscheint im gespeicherten Design", async () => {
@@ -145,6 +189,181 @@ describe("Startseite", () => {
   });
 });
 
+describe("Hauptmenü", () => {
+  const knoepfe = () => within(screen.getByRole("navigation", { name: "Hauptmenü" })).getAllByRole("button").map((k) => k.textContent?.trim());
+  const sitzung = { formatversion: 1, bereiche: [{ tabs: ["start", "einstellungen"], aktiv: 1 }], fokus: 0, anteil: 50 };
+  const bilder = [
+    { bereich: "World of Empire", pfad: "E:\\d\\World of Empire\\hauptmenue\\burg.png", art: "bild" as const },
+    { bereich: "Ashes of Crime", pfad: "E:\\d\\Ashes of Crime\\hauptmenue\\stadt.webm", art: "video" as const },
+  ];
+
+  it("ist das Erste, was die App zeigt, mit Logo, Version und großen Knöpfen", async () => {
+    render(App);
+    expect((await screen.findByTestId("version")).textContent).toBe("Version 9.9.9");
+    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Einstellungen", "App schließen"]);
+    expect(screen.getByRole("img", { name: "Kaiserreich-Logo" })).toBeTruthy();
+    expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Hauptmenü");
+    expect(screen.queryAllByRole("tab"), "Tabs und Seitenleiste ruhen dahinter").toHaveLength(0);
+    expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Seitenleiste/ })).toBeNull();
+  });
+
+  it("stellt mit „Weiter“ die Tabs vom letzten Mal wieder her", async () => {
+    vi.mocked(ladeSitzung).mockResolvedValue(sitzung);
+    render(App);
+    expect((await screen.findByRole("button", { name: /^Weiter/ })).textContent).toContain("Zuletzt: Einstellungen");
+    await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
+    expect(tabs()).toEqual(["Übersicht", "Einstellungen"]);
+    expect(screen.getByRole("tab", { name: "Einstellungen" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("führt mit „Wiki“ zur einzigen Welt, sonst zur Übersicht", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(ladeSitzung).mockResolvedValue(sitzung);
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Wiki" }));
+    expect(tabs(), "die Tabs vom letzten Mal bleiben, die Welt kommt dazu").toEqual(["Übersicht", "Einstellungen", "World of Empire"]);
+    expect(screen.getByRole("heading", { name: "World of Empire", level: 2 })).toBeTruthy();
+  });
+
+  it("öffnet die Einstellungen und schließt die App", async () => {
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Einstellungen" }));
+    expect(flaeche().getByRole("heading", { name: "Aussehen" })).toBeTruthy();
+
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Hauptmenü" }));
+    await fireEvent.click(screen.getByRole("button", { name: "App schließen" }));
+    await waitFor(() => expect(fensterAktion).toHaveBeenCalledWith("schliessen"));
+    expect(speichereSitzung, "vorher werden die offenen Tabs gemerkt").toHaveBeenCalled();
+  });
+
+  it("kehrt per Taste zurück und behält dabei, was offen war", async () => {
+    await bereit();
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Entwurf" } });
+    await druecke("H", { ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Weiter/ }).textContent).toContain("Zuletzt: Übersicht");
+
+    await druecke("t", { ctrlKey: true });
+    await druecke("H", { ctrlKey: true, shiftKey: true });
+    expect(tabs(), "im Hauptmenü ruhen die Tab-Tasten").toEqual(["Übersicht"]);
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Entwurf");
+  });
+
+  it("öffnet aus dem Hauptmenü heraus Seiten per eigener Taste", async () => {
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    await druecke(",", { ctrlKey: true });
+    expect(tabs()).toEqual(["Übersicht", "Einstellungen"]);
+  });
+
+  it("merkt sich die offenen Tabs kurz nach jeder Änderung", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await waitFor(() =>
+      expect(speichereSitzung).toHaveBeenLastCalledWith({ formatversion: 1, bereiche: [{ tabs: ["einstellungen"], aktiv: 0 }], fokus: 0, anteil: 50 }),
+    );
+  });
+
+  it("zeigt ohne eigene Hintergründe das Wappen und nennt den fehlenden Soundtrack", async () => {
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    expect(document.querySelector(".schicht.ersatz")).toBeTruthy();
+    expect(screen.queryByTestId("hintergrund-von")).toBeNull();
+    expect(screen.getByTestId("musikstand").textContent).toContain("Noch keine Menümusik");
+    expect(screen.getByTestId("musikstand").title).toContain("musik\\hauptmenue");
+  });
+
+  it("wechselt im eingestellten Takt zwischen den Hintergründen der Arbeitsbereiche", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, einstellung: { ...menue.einstellung, takt: 5 }, hintergruende: bilder });
+      render(App);
+      expect((await screen.findByTestId("hintergrund-von")).textContent).toBe("World of Empire");
+      expect(document.querySelector(".schicht img")?.getAttribute("src")).toBe(`asset://${bilder[0].pfad}`);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(screen.getByTestId("hintergrund-von").textContent).toBe("World of Empire");
+      await vi.advanceTimersByTimeAsync(1500);
+      await waitFor(() => expect(screen.getByTestId("hintergrund-von").textContent).toBe("Ashes of Crime"));
+      await waitFor(() => expect(document.querySelector(".schicht video")?.getAttribute("src")).toBe(`asset://${bilder[1].pfad}`));
+      await vi.advanceTimersByTimeAsync(5200);
+      await waitFor(() => expect(screen.getByTestId("hintergrund-von").textContent).toBe("World of Empire"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bleibt im Sparmodus und bei ausgeschaltetem Wechsel bei einem ruhigen Bild", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, einstellung: { ...menue.einstellung, takt: 3 }, hintergruende: bilder });
+      vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: { ...standard, sparmodus: true }, hintergrund_pfad: null, warnung: null });
+      const { unmount } = render(App);
+      await screen.findByTestId("hintergrund-von");
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(screen.getByTestId("hintergrund-von").textContent).toBe("World of Empire");
+      unmount();
+
+      vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: standard, hintergrund_pfad: null, warnung: null });
+      vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, einstellung: { ...menue.einstellung, takt: 3, wechsel: false }, hintergruende: bilder });
+      render(App);
+      await screen.findByTestId("hintergrund-von");
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(screen.getByTestId("hintergrund-von").textContent).toBe("World of Empire");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("spielt hinterlegte Musik in der eingestellten Lautstärke und lässt sie abschalten", async () => {
+    const mitMusik = { ...menue, musik: ["E:\\d\\musik\\hauptmenue\\thema.mp3"] };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitMusik);
+    vi.mocked(speichereHauptmenue).mockImplementation(async (einstellung) => ({ ...mitMusik, einstellung }));
+    render(App);
+    const knopf = await screen.findByRole("button", { name: "Musik an" });
+    expect(knopf.getAttribute("aria-pressed")).toBe("true");
+    const spieler = document.querySelector("audio")!;
+    expect(spieler.getAttribute("src")).toBe("asset://E:\\d\\musik\\hauptmenue\\thema.mp3");
+    expect(spieler.loop, "ein einzelnes Stück läuft in Schleife").toBe(true);
+    await waitFor(() => expect(spiele).toHaveBeenCalled());
+    expect(spieler.volume).toBeCloseTo(0.4);
+    await fireEvent.playing(spieler);
+    expect(screen.getByTestId("musikstand").textContent).toContain("läuft");
+
+    await fireEvent.click(knopf);
+    expect(speichereHauptmenue).toHaveBeenCalledWith({ ...menue.einstellung, musik: false });
+    expect(await screen.findByRole("button", { name: "Musik aus" })).toBeTruthy();
+    await waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled());
+  });
+
+  it("stellt Takt und Lautstärke in den Einstellungen ein", async () => {
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder });
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    expect(screen.getByTestId("menue-hintergruende").textContent).toContain("2 Hintergründe");
+    await fireEvent.change(screen.getByLabelText("Wechsel alle"), { target: { value: "30" } });
+    expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30 });
+    await fireEvent.change(screen.getByLabelText("Lautstärke"), { target: { value: "70" } });
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30, lautstaerke: 70 }));
+    await fireEvent.click(screen.getByLabelText(/Hintergründe wechseln/));
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30, lautstaerke: 70, wechsel: false }));
+  });
+
+  it("fügt einem Arbeitsbereich Hintergründe für das Hauptmenü hinzu", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Wiki" }));
+    expect(screen.getByTestId("bereich-hintergruende").textContent).toContain("noch keine eigenen");
+
+    vi.mocked(fuegeMenueHintergruendeHinzu).mockResolvedValue(1);
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder });
+    await fireEvent.click(screen.getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
+    expect(fuegeMenueHintergruendeHinzu).toHaveBeenCalledWith("abcdefgh12345");
+    expect(await screen.findByText("Ein Hintergrund ist dazugekommen.")).toBeTruthy();
+    expect(screen.getByTestId("bereich-hintergruende").textContent).toContain("Ein Hintergrund dieses Arbeitsbereichs");
+  });
+});
+
 describe("Seitenleiste und Tabs", () => {
   it("führt über die Seitenleiste zu den Einstellungen und zurück", async () => {
     await bereit();
@@ -157,7 +376,7 @@ describe("Seitenleiste und Tabs", () => {
     expect(seitenleiste().getByRole("button", { name: "Einstellungen" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Einstellungen");
 
-    await fireEvent.click(seitenleiste().getByRole("button", { name: "Start" }));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Übersicht" }));
     expect(flaeche().getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
     expect(screen.queryByTestId("datenort")).toBeNull();
   });
@@ -165,15 +384,15 @@ describe("Seitenleiste und Tabs", () => {
   it("öffnet mit Strg+Klick einen neuen Tab und wechselt zwischen Tabs", async () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
-    expect(tabs()).toEqual(["Start", "Einstellungen"]);
+    expect(tabs()).toEqual(["Übersicht", "Einstellungen"]);
     expect(screen.getByRole("tab", { name: "Einstellungen" }).getAttribute("aria-selected")).toBe("true");
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Start" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Übersicht" }));
     expect(flaeche().getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Aussehen" }), "verdeckte Tabs sind nicht zu sehen").toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Tab „Einstellungen“ schließen" }));
-    expect(tabs()).toEqual(["Start"]);
+    expect(tabs()).toEqual(["Übersicht"]);
   });
 
   it("öffnet einen Arbeitsbereich als eigene Seite", async () => {
@@ -222,7 +441,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
 
     await fireEvent.click(within(screen.getByTestId("bereich-1")).getByRole("button", { name: "Ansicht zusammenführen" }));
     expect(screen.queryByTestId("bereich-1")).toBeNull();
-    expect(tabs()).toEqual(["Start", "Start"]);
+    expect(tabs()).toEqual(["Übersicht", "Übersicht"]);
   });
 
   it("zeigt in jeder Hälfte eine andere Seite", async () => {
@@ -242,7 +461,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
     await fireEvent.click(screen.getByRole("button", { name: "Tab in ein eigenes Fenster lösen" }));
     expect(loeseFenster).toHaveBeenCalledWith("einstellungen", undefined);
-    await waitFor(() => expect(tabs()).toEqual(["Start"]));
+    await waitFor(() => expect(tabs()).toEqual(["Übersicht"]));
   });
 
   it("behält den Tab, wenn sich das Fenster nicht öffnen lässt", async () => {
@@ -275,17 +494,17 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await fireEvent.pointerMove(tab, { clientX: 300, clientY: -40 });
     await fireEvent.pointerUp(tab, { clientX: 300, clientY: -40, screenX: 900, screenY: 150 });
     expect(loeseFenster).toHaveBeenCalledWith("einstellungen", { x: 900, y: 150 });
-    await waitFor(() => expect(tabs()).toEqual(["Start"]));
+    await waitFor(() => expect(tabs()).toEqual(["Übersicht"]));
   });
 
   it("rückt Tabs mit der Tastatur nach links und rechts", async () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
     await druecke("PageUp", { ctrlKey: true, shiftKey: true });
-    expect(tabs()).toEqual(["Einstellungen", "Start"]);
+    expect(tabs()).toEqual(["Einstellungen", "Übersicht"]);
     await druecke("PageUp", { ctrlKey: true, shiftKey: true });
     await druecke("PageDown", { ctrlKey: true, shiftKey: true });
-    expect(tabs()).toEqual(["Start", "Einstellungen"]);
+    expect(tabs()).toEqual(["Übersicht", "Einstellungen"]);
   });
 
   it("dockt ein gelöstes Fenster mit allen Tabs wieder an", async () => {
@@ -301,7 +520,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await bereit();
     expect(screen.queryByRole("button", { name: "Andocken" })).toBeNull();
     empfaenger<string[]>("andocken")({ von: "fenster-1", inhalt: ["einstellungen"] });
-    await waitFor(() => expect(tabs()).toEqual(["Start", "Einstellungen"]));
+    await waitFor(() => expect(tabs()).toEqual(["Übersicht", "Einstellungen"]));
     await druecke("D", { ctrlKey: true, shiftKey: true });
     expect(dockeFensterAn).not.toHaveBeenCalled();
   });
@@ -377,7 +596,7 @@ describe("Fenster und Tasten", () => {
     expect(await druecke("F5"), "der eingebaute Browser lädt dabei nicht neu").toBe(false);
     expect(await flaeche().findByText("Ordner „World of Empire“")).toBeTruthy();
     expect((screen.getByLabelText("Name") as HTMLInputElement).value, "die Seite beginnt frisch").toBe("");
-    expect(tabs()).toEqual(["Start"]);
+    expect(tabs()).toEqual(["Übersicht"]);
   });
 
   it("öffnet Seiten mit selbst vergebenen F-Tasten", async () => {

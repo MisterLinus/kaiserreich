@@ -123,6 +123,40 @@ describe("Arbeitsfläche", () => {
     expect(f.aktiverTab().stand).toBe(1);
   });
 
+  it("merkt sich, was offen ist, und stellt es wieder her", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.teile();
+    f.oeffne("c", 1);
+    f.waehle(0, f.bereiche[0].tabs[0].nr);
+    f.setzeAnteil(35);
+    const bild = f.abbild();
+    expect(bild).toEqual({
+      formatversion: 1,
+      bereiche: [{ tabs: ["a"], aktiv: 0 }, { tabs: ["b", "c"], aktiv: 1 }],
+      fokus: 0,
+      anteil: 35,
+    });
+    const neu = Arbeitsflaeche.aus(bild);
+    expect(neu.abbild()).toEqual(bild);
+    neu.oeffne("d");
+    expect(new Set(neu.bereiche.flatMap((b) => b.tabs.map((t) => t.nr))).size, "jede Tab-Nummer ist einmalig").toBe(4);
+
+    expect(seiten(Arbeitsflaeche.aus({ formatversion: 1, bereiche: [], fokus: 3, anteil: 50 }))).toEqual([["start"]]);
+    expect(Arbeitsflaeche.aus({ formatversion: 1, bereiche: [{ tabs: ["a"], aktiv: 9 }], fokus: 5, anteil: 50 }).aktiveSeite).toBe("a");
+  });
+
+  it("holt eine offene Seite nach vorn, statt sie doppelt zu öffnen", () => {
+    const f = new Arbeitsflaeche("a");
+    f.teile();
+    f.zeige("b");
+    f.wechsle();
+    f.bringe("b");
+    expect(f.fokus).toBe(1);
+    f.bringe("c");
+    expect(seiten(f)).toEqual([["a"], ["b", "c"]]);
+  });
+
   it("hält den Teiler in Grenzen", () => {
     const f = new Arbeitsflaeche();
     f.setzeAnteil(3);

@@ -3,6 +3,7 @@
   // Arbeitsfläche mit Tabs und, wenn geteilt, zwei Hälften.
   import Hinweis from "./design/Hinweis.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
+  import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
@@ -19,7 +20,17 @@
     return () => z.beende();
   });
 
-  const titel = $derived(z.bereit ? `Kaiserreich – ${seitentitel(f.aktiveSeite, z.bereiche)}` : "Kaiserreich");
+  const titel = $derived(
+    !z.bereit ? "Kaiserreich" : `Kaiserreich – ${z.ansicht === "menue" ? "Hauptmenü" : seitentitel(f.aktiveSeite, z.bereiche)}`,
+  );
+
+  // Merkt sich kurz nach jeder Änderung, welche Tabs offen sind.
+  $effect(() => {
+    if (!z.hauptfenster || !z.begonnen) return;
+    JSON.stringify(f.abbild());
+    const warten = setTimeout(() => z.sichereSitzung(), 300);
+    return () => clearTimeout(warten);
+  });
   $effect(() => {
     document.title = titel;
   });
@@ -58,7 +69,11 @@
   {:else if !z.bereit}
     <main class="meldung"><p class="leise">Lade …</p></main>
   {:else}
-    <div class="mitte">
+    {#if z.ansicht === "menue"}
+      <Hauptmenue />
+    {/if}
+    <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
+    <div class="mitte" hidden={z.ansicht === "menue"}>
       {#if z.seitenleiste}
         <Seitenleiste />
       {/if}
@@ -105,6 +120,9 @@
     display: flex;
     flex: 1;
     min-height: 0;
+  }
+  .mitte[hidden] {
+    display: none;
   }
   .flaeche {
     display: flex;

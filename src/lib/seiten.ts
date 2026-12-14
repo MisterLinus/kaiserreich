@@ -16,7 +16,7 @@ export function bereichVon(seite: string, bereiche: Arbeitsbereich[]): Arbeitsbe
 
 /** Überschrift einer Seite, wie sie im Tab und in der Fensterleiste steht. */
 export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
-  if (seite === START) return "Start";
+  if (seite === START) return "Übersicht";
   if (seite === EINSTELLUNGEN) return "Einstellungen";
   if (seite.startsWith("bereich:")) return bereichVon(seite, bereiche)?.name ?? "Unbekannter Arbeitsbereich";
   return "Unbekannte Seite";
@@ -25,7 +25,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
 /** Alle Seiten, die man derzeit direkt ansteuern kann. */
 export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: string }[] {
   return [
-    { seite: START, titel: "Start" },
+    { seite: START, titel: "Übersicht" },
     { seite: EINSTELLUNGEN, titel: "Einstellungen" },
     ...bereiche.flatMap((b) => {
       const seite = bereichsseite(b);

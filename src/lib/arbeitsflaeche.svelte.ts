@@ -1,6 +1,7 @@
 // Die Arbeitsfläche eines Fensters: ein oder zwei Bereiche nebeneinander,
 // jeder mit eigenen Tabs. Hier steht nur das Modell; gezeichnet wird es in
 // App.svelte und den Bausteinen unter src/rahmen.
+import type { Sitzung } from "./kern";
 
 export interface Tab {
   /** Laufende Nummer, eindeutig innerhalb des Fensters. */
@@ -201,6 +202,43 @@ export class Arbeitsflaeche {
   /** Alle offenen Seiten, links vor rechts. */
   get alleSeiten(): string[] {
     return this.bereiche.flatMap((b) => b.tabs.map((t) => t.seite));
+  }
+
+  /** Holt eine Seite nach vorn: Ist sie irgendwo offen, wird dorthin
+      gewechselt, sonst entsteht ein neuer Tab. */
+  bringe(seite: string) {
+    for (const [index, b] of this.bereiche.entries()) {
+      const offen = b.tabs.find((t) => t.seite === seite);
+      if (offen) return this.waehle(index, offen.nr);
+    }
+    this.oeffne(seite);
+  }
+
+  /** Was gerade offen ist, zum Merken für das nächste Mal. */
+  abbild(): Sitzung {
+    return {
+      formatversion: 1,
+      bereiche: this.bereiche.map((b) => ({
+        tabs: b.tabs.map((t) => t.seite),
+        aktiv: Math.max(0, b.tabs.findIndex((t) => t.nr === b.aktiv)),
+      })),
+      fokus: this.fokus,
+      anteil: this.anteil,
+    };
+  }
+
+  /** Stellt eine gemerkte Sitzung wieder her. */
+  static aus(sitzung: Sitzung): Arbeitsflaeche {
+    const f = new Arbeitsflaeche();
+    const bereiche = sitzung.bereiche.filter((b) => b.tabs.length > 0).slice(0, 2);
+    if (bereiche.length === 0) return f;
+    f.bereiche = bereiche.map((b) => {
+      const tabs = b.tabs.map((seite) => f.#neuerTab(seite));
+      return { tabs, aktiv: (tabs[b.aktiv] ?? tabs[0]).nr };
+    });
+    f.fokus = Math.min(Math.max(0, sitzung.fokus), bereiche.length - 1);
+    f.setzeAnteil(sitzung.anteil);
+    return f;
   }
 
   /** Setzt den Fokus in den anderen Bereich. */

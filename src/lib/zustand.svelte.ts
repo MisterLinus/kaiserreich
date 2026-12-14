@@ -4,6 +4,7 @@
 import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
+import { bereichsseite, START } from "./seiten";
 import {
   dockeFensterAn,
   fehlertext,
@@ -14,15 +15,22 @@ import {
   ladeAussehen,
   ladeBedienung,
   ladeDatenort,
+  ladeHauptmenue,
+  ladeSitzung,
   loeseFenster,
   merkeSeitenleiste,
   setzeFenstermodus,
+  speichereHauptmenue,
+  speichereSitzung,
   speichereTastenkuerzel,
   type AppInfo,
   type Arbeitsbereich,
   type AussehenAntwort,
   type Datenort,
   type Fenstermodus,
+  type MenueAntwort,
+  type Menueeinstellung,
+  type Sitzung,
   type Tastenkuerzel,
 } from "./kern";
 
@@ -49,6 +57,15 @@ export class Zustand {
   nimmtTasteAuf = $state(false);
 
   flaeche = $state(new Arbeitsflaeche());
+
+  /** Ob gerade das Hauptmenü oder die Arbeitsfläche zu sehen ist. */
+  ansicht = $state<"menue" | "arbeit">("menue");
+  /** Hintergründe, Musik und Einstellungen des Hauptmenüs. */
+  menue = $state<MenueAntwort | null>(null);
+  /** Was beim letzten Mal offen war. „Weiter“ stellt es wieder her. */
+  sitzung = $state<Sitzung | null>(null);
+  /** Wahr, sobald in diesem Lauf der App die Arbeitsfläche betreten wurde. */
+  begonnen = $state(false);
   #vorVollbild: Fenstermodus = "fenster";
   #abmelden: (() => void)[] = [];
 
@@ -75,6 +92,14 @@ export class Zustand {
       this.seitenleiste = bedienung.fenster.seitenleiste;
       this.kuerzel = bedienung.tastenkuerzel;
       if (bedienung.seite) this.flaeche = new Arbeitsflaeche(bedienung.seite);
+      if (bedienung.hauptfenster) {
+        this.sitzung = await ladeSitzung().catch(() => null);
+      } else {
+        // Gelöste Fenster zeigen gleich ihre Seite, kein Hauptmenü.
+        this.ansicht = "arbeit";
+        this.begonnen = true;
+      }
+      this.menue = await ladeHauptmenue().catch(() => null);
       this.info = info;
       this.ort = ort;
     } catch (e) {
@@ -102,7 +127,11 @@ export class Zustand {
       // Ein gelöstes Fenster gibt seine Tabs ans Hauptfenster zurück.
       hoere<string[]>("andocken", (n) => {
         if (!this.hauptfenster) return;
+        this.betrete();
         for (const seite of n.inhalt) this.flaeche.oeffne(seite);
+      }),
+      hoere<MenueAntwort>("hauptmenue", (n) => {
+        if (fremd(n.von)) this.menue = n.inhalt;
       }),
       // Das Hauptfenster wurde in „Randlos“ verkleinert und ist nun ein Fenster.
       hoere<Fenstermodus>("fenstermodus", (n) => {
@@ -172,6 +201,51 @@ export class Zustand {
     });
   }
 
+  /** Wechselt vom Hauptmenü auf die Arbeitsfläche. Beim ersten Mal kommen
+      die Tabs vom letzten Mal zurück. */
+  betrete() {
+    if (!this.begonnen && this.sitzung) this.flaeche = Arbeitsflaeche.aus(this.sitzung);
+    this.begonnen = true;
+    this.ansicht = "arbeit";
+  }
+
+  /** „Weiter“ im Hauptmenü. */
+  weiter() {
+    this.betrete();
+  }
+
+  /** „Wiki“ im Hauptmenü: zur einzigen Welt, sonst zur Übersicht. */
+  oeffneWiki() {
+    const welten = this.bereiche.filter((b) => b.art === "welt" && b.id);
+    this.oeffneSeite((welten.length === 1 && bereichsseite(welten[0])) || START);
+  }
+
+  /** Betritt die Arbeitsfläche und holt eine Seite nach vorn. */
+  oeffneSeite(seite: string) {
+    this.betrete();
+    this.flaeche.bringe(seite);
+  }
+
+  zumMenue() {
+    if (this.hauptfenster) this.ansicht = "menue";
+  }
+
+  /** Merkt sich die offenen Tabs für das nächste Mal. */
+  sichereSitzung() {
+    if (!this.hauptfenster || !this.begonnen) return Promise.resolve();
+    return speichereSitzung(this.flaeche.abbild()).catch(() => {});
+  }
+
+  async ladeMenue() {
+    this.menue = await ladeHauptmenue();
+  }
+
+  speichereMenue(einstellung: Menueeinstellung) {
+    return this.#versuche(async () => {
+      this.menue = await speichereHauptmenue(einstellung);
+    });
+  }
+
   /** Gibt alle Tabs dieses gelösten Fensters ans Hauptfenster zurück. */
   dockeAn() {
     if (this.hauptfenster) return Promise.resolve();
@@ -190,7 +264,14 @@ export class Zustand {
   /** Führt einen Befehl aus, etwa nach einem Tastenkürzel. */
   fuehreAus(befehl: string) {
     const f = this.flaeche;
-    if (befehl.startsWith("seite:")) return f.zeige(befehl.slice("seite:".length));
+    if (befehl === "ansicht.vollbild") return void this.schalteVollbild();
+    if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
+    if (befehl.startsWith("seite:")) {
+      const seite = befehl.slice("seite:".length);
+      return this.ansicht === "menue" ? this.oeffneSeite(seite) : f.zeige(seite);
+    }
+    // Im Hauptmenü ruhen die Befehle für Tabs und Hälften.
+    if (this.ansicht === "menue") return;
     switch (befehl) {
       case "tab.neu":
         return f.oeffne();
@@ -218,8 +299,6 @@ export class Zustand {
         return f.wechsle();
       case "ansicht.seitenleiste":
         return void this.schalteSeitenleiste();
-      case "ansicht.vollbild":
-        return void this.schalteVollbild();
     }
   }
 }

@@ -126,6 +126,53 @@ export const speichereTastenkuerzel = (kuerzel: Tastenkuerzel) =>
   invoke<Tastenkuerzel>("tastenkuerzel_speichern", { kuerzel });
 export const merkeSeitenleiste = (offen: boolean) => invoke<void>("seitenleiste_merken", { offen });
 
+// ---------- Hauptmenü ----------
+
+export interface Menueeinstellung {
+  /** Ob die Hintergründe wechseln. */
+  wechsel: boolean;
+  /** Sekunden bis zum nächsten Hintergrund, 3 bis 600. */
+  takt: number;
+  musik: boolean;
+  /** 0 bis 100 */
+  lautstaerke: number;
+  [weitere: string]: unknown;
+}
+
+export interface Menuehintergrund {
+  /** Name des Arbeitsbereichs, zu dem der Hintergrund gehört. */
+  bereich: string;
+  pfad: string;
+  art: "bild" | "video";
+}
+
+export interface MenueAntwort {
+  einstellung: Menueeinstellung;
+  hintergruende: Menuehintergrund[];
+  /** Musikstücke aus dem Ordner musik/hauptmenue des Datenordners. */
+  musik: string[];
+  musik_ordner: string;
+}
+
+/** Die zuletzt offenen Tabs, für „Weiter“ im Hauptmenü. */
+export interface Sitzung {
+  formatversion: number;
+  bereiche: { tabs: string[]; aktiv: number }[];
+  fokus: number;
+  anteil: number;
+}
+
+export const ladeHauptmenue = () => invoke<MenueAntwort>("hauptmenue");
+export const speichereHauptmenue = (einstellung: Menueeinstellung) =>
+  invoke<MenueAntwort>("hauptmenue_speichern", { einstellung });
+/** Öffnet den Dateidialog und liefert, wie viele Hintergründe dazugekommen sind. */
+export const fuegeMenueHintergruendeHinzu = (bereich: string) =>
+  invoke<number>("menue_hintergruende_hinzufuegen", { bereich });
+export const ladeSitzung = () => invoke<Sitzung | null>("sitzung");
+export const speichereSitzung = (sitzung: Sitzung) => invoke<void>("sitzung_speichern", { sitzung });
+/** Adresse, unter der das Fenster eine freigegebene Datei laden darf. */
+export const dateiUrl = (pfad: string) => convertFileSrc(pfad);
+
 /** Nachricht eines Fensters an alle Fenster der App. */
 export interface Nachricht<T> {
   von: string;
@@ -134,7 +181,7 @@ export interface Nachricht<T> {
 
 /** Hört auf Nachrichten anderer Fenster. Liefert eine Funktion zum Abmelden. */
 export function hoere<T>(
-  ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche" | "andocken" | "fenstermodus",
+  ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche" | "andocken" | "fenstermodus" | "hauptmenue",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));

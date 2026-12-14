@@ -36,7 +36,8 @@
 <nav aria-label="Seitenleiste">
   <h2>Allgemein</h2>
   <ul>
-    {@render eintrag(START, "Start", "")}
+    <li><button type="button" onclick={() => z.zumMenue()}><span class="name">Hauptmenü</span></button></li>
+    {@render eintrag(START, "Übersicht", "")}
     {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
   </ul>
 

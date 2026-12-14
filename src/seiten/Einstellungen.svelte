@@ -4,6 +4,7 @@
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
+  import MenueKarte from "../ansichten/MenueKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import type { Ortsart } from "../lib/kern";
@@ -26,6 +27,7 @@
   {/key}
 {/if}
 <FensterKarte />
+<MenueKarte />
 <TastenKarte />
 {#if z.ort}
   <Karte titel="Datenordner">

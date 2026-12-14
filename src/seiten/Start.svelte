@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Die Startseite: Logo, Version und die Arbeitsbereiche. Das richtige
-  // Hauptmenü folgt in Schritt 5.
+  // Die Übersicht: alle Arbeitsbereiche und das Anlegen neuer.
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
@@ -39,15 +38,7 @@
   }
 </script>
 
-<header>
-  <img src="/logo.png" alt="Kaiserreich-Logo" width="96" height="96" />
-  <div>
-    <h1>{z.info?.name ?? "Kaiserreich"}</h1>
-    {#if z.info}
-      <p class="leise" data-testid="version">Version {z.info.version}</p>
-    {/if}
-  </div>
-</header>
+<h2>Übersicht</h2>
 
 <Karte titel="Arbeitsbereiche">
   {#if z.bereiche.length === 0}
@@ -84,12 +75,6 @@
 </Karte>
 
 <style>
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--abstand-4);
-  }
   ul {
     list-style: none;
     margin: 0;
