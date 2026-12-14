@@ -1,7 +1,9 @@
 <script lang="ts">
   // Zeigt zu einem Seitennamen die passende Seite.
   import Hinweis from "../design/Hinweis.svelte";
-  import { EINSTELLUNGEN, START } from "../lib/seiten";
+  import { EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
+  import Gesichertes from "./Gesichertes.svelte";
+  import Papierkorb from "./Papierkorb.svelte";
   import Bereichsseite from "./Bereichsseite.svelte";
   import Einstellungen from "./Einstellungen.svelte";
   import Start from "./Start.svelte";
@@ -14,6 +16,10 @@
     <Start />
   {:else if seite === EINSTELLUNGEN}
     <Einstellungen />
+  {:else if seite === GESICHERTES}
+    <Gesichertes />
+  {:else if seite === PAPIERKORB}
+    <Papierkorb />
   {:else if seite.startsWith("bereich:")}
     <Bereichsseite {seite} />
   {:else}

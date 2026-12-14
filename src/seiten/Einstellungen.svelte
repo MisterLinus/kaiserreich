@@ -7,6 +7,8 @@
   import DatenKarte from "../ansichten/DatenKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
+  import SchonerKarte from "../ansichten/SchonerKarte.svelte";
+  import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import Karte from "../design/Karte.svelte";
@@ -16,15 +18,17 @@
 
   const z = holeZustand();
 
-  // Neue Kategorien kommen hier dazu, etwa „Sicherheit“ in Schritt 7 und 8.
+  // Neue Kategorien kommen hier dazu, etwa der Admin-Schutz in Schritt 8.
   const KATEGORIEN = [
     { id: "allgemeines", name: "Allgemeines" },
     { id: "darstellung", name: "Darstellung" },
     { id: "leistung", name: "Performance" },
     { id: "hauptmenue", name: "Hauptmenü" },
+    { id: "schoner", name: "Bildschirmschoner" },
     { id: "fenster", name: "Fenster" },
     { id: "tasten", name: "Hotkeys" },
     { id: "daten", name: "Daten" },
+    { id: "sicherung", name: "Sicherung" },
     { id: "speicher", name: "Speicherplätze" },
     { id: "sonstiges", name: "Sonstiges" },
   ] as const;
@@ -93,8 +97,16 @@
     <TastenKarte />
   {:else if gewaehlt === "daten"}
     <DatenKarte />
+  {:else if gewaehlt === "schoner"}
+    <SchonerKarte />
+  {:else if gewaehlt === "sicherung"}
+    <SicherungKarte teil="einstellungen" />
   {:else if gewaehlt === "speicher"}
     <SpeicherKarte />
+    <Karte titel="Speicherplätze je Arbeitsbereich">
+      <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>
+      <div><Knopf art="still" onclick={() => z.flaeche.zeige("gesichertes")}>Zu „Gesichertes“</Knopf></div>
+    </Karte>
   {:else}
     <Karte titel="Über Kaiserreich">
       {#if z.info}

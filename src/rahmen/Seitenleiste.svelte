@@ -2,7 +2,7 @@
   // Die Seitenleiste führt zu den Seiten der App. Ein Klick zeigt die Seite
   // im aktuellen Tab; mit Strg oder der mittleren Maustaste entsteht ein
   // neuer Tab. Die Kategorien des Wikis kommen hier dazu, sobald es sie gibt.
-  import { bereichsseite, EINSTELLUNGEN, START } from "../lib/seiten";
+  import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -39,6 +39,8 @@
     <li><button type="button" onclick={() => z.zumMenue()}><span class="name">Hauptmenü</span></button></li>
     {@render eintrag(START, "Übersicht", "")}
     {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
+    {@render eintrag(GESICHERTES, "Gesichertes", "")}
+    {@render eintrag(PAPIERKORB, "Papierkorb", "")}
   </ul>
 
   <h2>Arbeitsbereiche</h2>

@@ -3,6 +3,7 @@
   // und dahinter die Hintergründe der Arbeitsbereiche, die sich abwechseln.
   // Im Sparmodus bleibt es bei einem ruhigen Bild.
   import { fade } from "svelte/transition";
+  import Zeichen from "../design/Zeichen.svelte";
   import { dateiUrl, fensterAktion } from "../lib/kern";
   import { menuepunkte, type Menuepunkt, type Rolle } from "../lib/menue";
   import { seitentitel } from "../lib/seiten";
@@ -59,7 +60,8 @@
   function spiele() {
     if (!spieler) return;
     spieler.volume = Math.min(100, Math.max(0, einstellung?.lautstaerke ?? 40)) / 100;
-    if (einstellung?.musik) {
+    // Der Bildschirmschoner läuft ohne Ton.
+    if (einstellung?.musik && !z.schonerAktiv) {
       // Verweigert der eingebaute Browser den Start ohne Klick, beginnt die
       // Musik mit dem ersten Klick ins Menü.
       Promise.resolve(spieler.play?.()).catch(() => {});
@@ -69,7 +71,7 @@
   }
 
   $effect(() => {
-    void [einstellung?.musik, einstellung?.lautstaerke, stueck, spieler];
+    void [einstellung?.musik, einstellung?.lautstaerke, stueck, spieler, z.schonerAktiv];
     spiele();
   });
 
@@ -107,6 +109,10 @@
         <p class="leise klein" data-testid="version">Version {z.info.version}</p>
       {/if}
     </div>
+    <!-- Die Schatztruhe führt zu allem, was gesichert ist. -->
+    <button type="button" class="truhe" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
+      <Zeichen name="truhe" /> <span>Gesichertes</span>
+    </button>
   </header>
 
   <nav aria-label="Hauptmenü">
@@ -231,6 +237,30 @@
   }
   .ecke h1 {
     font-size: var(--text-titel);
+  }
+  .truhe {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-2);
+    margin-left: auto;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-4);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: color-mix(in oklab, var(--flaeche-1) 82%, transparent);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    box-shadow: var(--schatten-1);
+    transition: border-color var(--tempo);
+  }
+  .truhe:hover {
+    border-color: var(--akzent);
+  }
+  .truhe :global(svg) {
+    width: 1.5rem;
+    height: 1.5rem;
+    color: var(--akzent);
   }
   nav {
     align-self: center;

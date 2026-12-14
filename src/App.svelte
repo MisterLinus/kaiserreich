@@ -4,6 +4,7 @@
   import Hinweis from "./design/Hinweis.svelte";
   import Knopf from "./design/Knopf.svelte";
   import Einrichtung from "./rahmen/Einrichtung.svelte";
+  import Bildschirmschoner from "./rahmen/Bildschirmschoner.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
@@ -44,9 +45,20 @@
   function taste(ereignis: KeyboardEvent) {
     // Solange der Einrichtungsassistent offen ist, ruhen die Tastenkürzel.
     if (z.nimmtTasteAuf || !z.bereit || z.einrichtung) return;
+    // Die erste Taste beendet nur den Bildschirmschoner und tut sonst nichts.
+    if (z.schonerAktiv) {
+      z.schonerAktiv = false;
+      ereignis.preventDefault();
+      ereignis.stopPropagation();
+      return;
+    }
     const gedrueckt = tasteAus(ereignis);
     if (!gedrueckt) return;
-    const befehl = tasten.get(gedrueckt);
+    let befehl = tasten.get(gedrueckt);
+    if (!befehl && gedrueckt === "Strg+Umschalt+Z") befehl = "bearbeiten.wieder";
+    // In Textfeldern gehören Rückgängig und Wiederholen dem Schreiben.
+    const schreibt = !!(ereignis.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable]");
+    if (schreibt && (befehl === "bearbeiten.zurueck" || befehl === "bearbeiten.wieder")) return;
     if (befehl) {
       ereignis.preventDefault();
       if (!ereignis.repeat) z.fuehreAus(befehl);
@@ -80,6 +92,16 @@
       <div class="meldungsleiste">
         <Hinweis art="fehler">{z.meldung}</Hinweis>
         <Knopf art="still" onclick={() => (z.meldung = null)}>Schließen</Knopf>
+      </div>
+    {/if}
+    {#if z.notiz}
+      <!-- Schwebt unten, damit beim Erscheinen nichts verrutscht. -->
+      <div class="meldungsleiste notiz" data-testid="notiz">
+        <Hinweis art="erfolg">{z.notiz}</Hinweis>
+        {#if z.verlauf.naechsterZurueck && !z.notiz.startsWith("Rückgängig")}
+          <Knopf art="still" onclick={() => z.zurueck()}>Rückgängig</Knopf>
+        {/if}
+        <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
       </div>
     {/if}
     <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
@@ -116,6 +138,7 @@
     {#if z.einrichtung}
       <Einrichtung />
     {/if}
+    <Bildschirmschoner />
   {/if}
 </div>
 
@@ -137,6 +160,17 @@
     padding: var(--abstand-2) var(--abstand-4);
     border-bottom: var(--rahmen) solid var(--rand);
     background: var(--flaeche-1);
+  }
+  .notiz {
+    position: fixed;
+    left: 50%;
+    bottom: var(--abstand-5);
+    transform: translateX(-50%);
+    z-index: 30;
+    width: min(46rem, calc(100vw - 2 * var(--abstand-5)));
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    box-shadow: var(--schatten-2);
   }
   .meldungsleiste :global(.hinweis) {
     flex: 1;

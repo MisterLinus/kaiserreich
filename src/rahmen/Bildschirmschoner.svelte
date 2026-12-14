@@ -1,0 +1,111 @@
+<script lang="ts">
+  // Der Bildschirmschoner: Rührt sich eine Weile weder Maus noch Tastatur,
+  // legt er sich über das Fenster und zeigt Bilder im Wechsel, ohne Ton.
+  // Die erste Bewegung oder Taste beendet ihn.
+  import { fade } from "svelte/transition";
+  import { dateiUrl } from "../lib/kern";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  const z = holeZustand();
+  const e = $derived(z.schoner?.einstellung);
+  const sparmodus = $derived(z.aussehen?.aussehen.sparmodus ?? false);
+
+  // Eigene Bilder, wenn gewünscht und vorhanden, sonst die des Hauptmenüs.
+  const bilder = $derived.by(() => {
+    const eigene = z.schoner?.eigene ?? [];
+    const menue = z.menue?.hintergruende ?? [];
+    return e?.quelle === "eigene" && eigene.length > 0 ? eigene : menue.length > 0 ? menue : eigene;
+  });
+  const takt = $derived(Math.max(3, z.menue?.einstellung.takt ?? 10) * 1000);
+
+  let stelle = $state(0);
+  const bild = $derived(bilder.length > 0 ? bilder[stelle % bilder.length] : null);
+  /** Kurz nach dem Erscheinen zählt eine Bewegung noch nicht, damit der
+      Klick auf „Jetzt ansehen“ ihn nicht gleich wieder beendet. */
+  let erschienen = 0;
+
+  // Die Uhr läuft, solange der Schoner eingeschaltet und nicht zu sehen ist.
+  let uhr: ReturnType<typeof setTimeout> | null = null;
+  function stelleUhr() {
+    if (uhr) clearTimeout(uhr);
+    uhr = null;
+    if (!e?.an || z.schonerAktiv || !z.bereit || z.einrichtung) return;
+    uhr = setTimeout(() => (z.schonerAktiv = true), Math.max(1, e.minuten) * 60_000);
+  }
+
+  $effect(() => {
+    void [e?.an, e?.minuten, z.schonerAktiv, z.bereit, z.einrichtung];
+    stelleUhr();
+    return () => {
+      if (uhr) clearTimeout(uhr);
+    };
+  });
+
+  $effect(() => {
+    if (!z.schonerAktiv) return;
+    erschienen = Date.now();
+    stelle = 0;
+    if (bilder.length < 2) return;
+    const wechsel = setInterval(() => (stelle = (stelle + 1) % bilder.length), takt);
+    return () => clearInterval(wechsel);
+  });
+
+  function regung() {
+    if (z.schonerAktiv) {
+      if (Date.now() - erschienen > 600) z.schonerAktiv = false;
+    } else {
+      stelleUhr();
+    }
+  }
+</script>
+
+<svelte:window onpointermove={regung} onpointerdown={regung} onwheel={regung} onkeydown={regung} ontouchstart={regung} />
+
+{#if z.schonerAktiv}
+  <div class="schoner" data-testid="bildschirmschoner" role="img" aria-label="Bildschirmschoner. Eine Taste oder Mausbewegung beendet ihn." transition:fade={{ duration: sparmodus ? 0 : 800 }}>
+    {#if bild}
+      {#key bild.pfad}
+        <div class="schicht" transition:fade={{ duration: sparmodus ? 0 : 1500 }}>
+          {#if bild.art === "video"}
+            <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
+          {:else}
+            <img src={dateiUrl(bild.pfad)} alt="" />
+          {/if}
+        </div>
+      {/key}
+    {:else}
+      <div class="schicht ersatz"><img src="/logo.png" alt="" /></div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .schoner {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: var(--flaeche-0);
+    cursor: none;
+  }
+  .schicht {
+    position: absolute;
+    inset: 0;
+  }
+  .schicht img,
+  .schicht video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .ersatz {
+    display: grid;
+    place-items: center;
+    background: radial-gradient(ellipse at center, var(--flaeche-3), var(--flaeche-0) 70%);
+  }
+  .ersatz img {
+    width: min(50vh, 50vw);
+    height: auto;
+    object-fit: contain;
+    opacity: 0.25;
+  }
+</style>

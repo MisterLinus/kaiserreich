@@ -5,7 +5,23 @@ import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, START } from "./seiten";
+import { Verlauf } from "./verlauf.svelte";
 import {
+  aendereArbeitsbereich,
+  holeAusPapierkorb,
+  ladeSchoner,
+  ladeSicherung,
+  legeArbeitsbereichAn,
+  loescheArbeitsbereich,
+  loescheMenueHintergrund,
+  loescheSchonerBild,
+  sichereJetzt,
+  speichereSchoner,
+  type Art,
+  type Bereichseinstellungen,
+  type SchonerAntwort,
+  type Schonereinstellung,
+  type Sicherungsstand,
   dockeFensterAn,
   fehlertext,
   hintergrundUrl,
@@ -53,6 +69,17 @@ export class Zustand {
   fehler = $state<string | null>(null);
   /** Kurze Meldung über etwas, das gerade nicht geklappt hat. */
   meldung = $state<string | null>(null);
+  /** Kurze Nachricht über etwas, das geklappt hat, etwa „Rückgängig: …“. */
+  notiz = $state<string | null>(null);
+  /** Rückgängig und Wiederholen für dieses Fenster. */
+  verlauf = new Verlauf();
+  /** Einstellungen und eigene Bilder des Bildschirmschoners. */
+  schoner = $state<SchonerAntwort | null>(null);
+  /** Wahr, solange der Bildschirmschoner zu sehen ist. */
+  schonerAktiv = $state(false);
+  /** Zählt hoch, wenn sich Sicherungen, Speicherplätze oder der Papierkorb geändert haben. */
+  gesichertesStand = $state(0);
+  #notizUhr: ReturnType<typeof setTimeout> | null = null;
 
   fenstername = $state("main");
   hauptfenster = $state(true);
@@ -120,6 +147,13 @@ export class Zustand {
         this.begonnen = true;
       }
       this.menue = await ladeHauptmenue().catch(() => null);
+      this.schoner = await Promise.resolve(ladeSchoner()).catch(() => null);
+      if (bedienung.hauptfenster) {
+        // Hat die letzte Sicherung nicht geklappt, soll das nicht untergehen.
+        Promise.resolve(ladeSicherung())
+          .then((stand) => this.#pruefeSicherung(stand))
+          .catch(() => {});
+      }
       this.info = info;
       this.ort = ort;
     } catch (e) {
@@ -166,6 +200,19 @@ export class Zustand {
       hoere<MenueAntwort>("hauptmenue", (n) => {
         if (fremd(n.von)) this.menue = n.inhalt;
       }),
+      hoere<SchonerAntwort>("schoner", (n) => {
+        if (fremd(n.von)) this.schoner = n.inhalt;
+      }),
+      hoere<Sicherungsstand>("sicherung", (n) => {
+        this.gesichertesStand++;
+        if (this.hauptfenster) this.#pruefeSicherung(n.inhalt);
+      }),
+      hoere<null>("papierkorb", () => void this.gesichertesStand++),
+      hoere<null>("bereichsplaetze", () => void this.gesichertesStand++),
+      // Anderer Datenordner oder zurückgespielte Sicherung: alles neu laden.
+      hoere<null>("datenwechsel", () => {
+        if (this.hauptfenster) void this.#beginneFrisch();
+      }),
       // Das Hauptfenster wurde in „Randlos“ verkleinert und ist nun ein Fenster.
       hoere<Fenstermodus>("fenstermodus", (n) => {
         if (this.hauptfenster) this.modus = n.inhalt;
@@ -189,6 +236,162 @@ export class Zustand {
 
   async ladeBereiche() {
     this.bereiche = await ladeArbeitsbereiche();
+  }
+
+  #pruefeSicherung(stand: Sicherungsstand) {
+    if (stand.problem) this.meldung = `Die letzte Sicherung hat nicht geklappt: ${stand.problem}`;
+  }
+
+  /** Zeigt kurz eine Nachricht über etwas, das geklappt hat. */
+  melde(text: string) {
+    this.notiz = text;
+    if (this.#notizUhr) clearTimeout(this.#notizUhr);
+    this.#notizUhr = setTimeout(() => (this.notiz = null), 8000);
+  }
+
+  /** Lädt nach einem großen Wechsel der Daten alles neu und zeigt das Hauptmenü. */
+  async #beginneFrisch() {
+    this.beende();
+    this.verlauf.leere();
+    this.flaeche = new Arbeitsflaeche();
+    this.sitzung = null;
+    this.begonnen = false;
+    if (this.hauptfenster) this.ansicht = "menue";
+    await this.lade();
+  }
+
+  // ---------- Rückgängig ----------
+
+  async zurueck() {
+    try {
+      const schritt = await this.verlauf.zurueck();
+      if (schritt) this.melde(`Rückgängig gemacht: ${schritt.name}`);
+    } catch (e) {
+      this.meldung = `Das ließ sich nicht rückgängig machen: ${fehlertext(e)}`;
+    }
+  }
+
+  async wiederhole() {
+    try {
+      const schritt = await this.verlauf.wieder();
+      if (schritt) this.melde(`Wiederholt: ${schritt.name}`);
+    } catch (e) {
+      this.meldung = `Das ließ sich nicht wiederholen: ${fehlertext(e)}`;
+    }
+  }
+
+  async #nachBereichen() {
+    await this.ladeBereiche();
+    this.menue = await ladeHauptmenue().catch(() => this.menue);
+  }
+
+  /** Legt einen Arbeitsbereich an. Rückgängig legt ihn in den Papierkorb. */
+  async legeBereichAn(name: string, art: Art) {
+    const neu = await legeArbeitsbereichAn(name, art);
+    await this.ladeBereiche();
+    let eintrag = "";
+    if (neu.id) {
+      const id = neu.id;
+      this.verlauf.merke({
+        name: `Arbeitsbereich „${neu.name}“ angelegt`,
+        zurueck: async () => {
+          eintrag = await loescheArbeitsbereich(id);
+          await this.#nachBereichen();
+        },
+        wieder: async () => {
+          await holeAusPapierkorb(eintrag);
+          await this.#nachBereichen();
+        },
+      });
+    }
+    return neu;
+  }
+
+  /** Ändert Name, Art und Einstellungen eines Arbeitsbereichs. */
+  async aendereBereich(bereich: Arbeitsbereich, name: string, art: Art, einstellungen: Bereichseinstellungen) {
+    if (!bereich.id || !bereich.art || !bereich.einstellungen) return null;
+    const id = bereich.id;
+    const vorher = { name: bereich.name, art: bereich.art, einstellungen: bereich.einstellungen };
+    const neu = await aendereArbeitsbereich(id, name, art, einstellungen);
+    await this.#nachBereichen();
+    this.verlauf.merke({
+      name: `Arbeitsbereich „${neu.name}“ geändert`,
+      zurueck: async () => {
+        await aendereArbeitsbereich(id, vorher.name, vorher.art, vorher.einstellungen);
+        await this.#nachBereichen();
+      },
+      wieder: async () => {
+        await aendereArbeitsbereich(id, name, art, einstellungen);
+        await this.#nachBereichen();
+      },
+    });
+    return neu;
+  }
+
+  /** Verschiebt einen Arbeitsbereich in den Papierkorb. */
+  async loescheBereich(bereich: Arbeitsbereich) {
+    if (!bereich.id) return;
+    const id = bereich.id;
+    let eintrag = await loescheArbeitsbereich(id);
+    await this.#nachBereichen();
+    this.verlauf.merke({
+      name: `Arbeitsbereich „${bereich.name}“ gelöscht`,
+      zurueck: async () => {
+        await holeAusPapierkorb(eintrag);
+        await this.#nachBereichen();
+      },
+      wieder: async () => {
+        eintrag = await loescheArbeitsbereich(id);
+        await this.#nachBereichen();
+      },
+    });
+    this.melde(`„${bereich.name}“ liegt jetzt im Papierkorb.`);
+  }
+
+  /** Verschiebt einen Hintergrund des Hauptmenüs oder ein Bild des
+      Bildschirmschoners in den Papierkorb. */
+  async loescheBild(pfad: string, wovon: "hauptmenue" | "schoner") {
+    const loesche = wovon === "hauptmenue" ? loescheMenueHintergrund : loescheSchonerBild;
+    const nachher = async () => {
+      this.menue = await ladeHauptmenue().catch(() => this.menue);
+      this.schoner = await Promise.resolve(ladeSchoner()).catch(() => this.schoner);
+    };
+    let eintrag = await loesche(pfad);
+    await nachher();
+    const datei = pfad.split(/[\\/]/).pop() ?? pfad;
+    this.verlauf.merke({
+      name: `Bild „${datei}“ entfernt`,
+      zurueck: async () => {
+        await holeAusPapierkorb(eintrag);
+        await nachher();
+      },
+      wieder: async () => {
+        eintrag = await loesche(pfad);
+        await nachher();
+      },
+    });
+  }
+
+  /** „Jetzt sichern“. */
+  async sichere() {
+    try {
+      const stand = await sichereJetzt();
+      this.gesichertesStand++;
+      this.meldung = null;
+      this.melde(`Gesichert nach ${stand.ordner}`);
+    } catch (e) {
+      this.meldung = fehlertext(e);
+    }
+  }
+
+  speichereSchoner(einstellung: Schonereinstellung) {
+    return this.#versuche(async () => {
+      this.schoner = await speichereSchoner(einstellung);
+    });
+  }
+
+  async ladeSchoner() {
+    this.schoner = await ladeSchoner();
   }
 
   async #versuche(tat: () => Promise<void>) {
@@ -255,12 +458,7 @@ export class Zustand {
   async wechsleDatenordner(wie: "waehlen" | "standard"): Promise<boolean> {
     const neu = wie === "waehlen" ? await waehleDatenordner() : await nimmStandardordner();
     if (!neu) return false;
-    this.beende();
-    this.flaeche = new Arbeitsflaeche();
-    this.sitzung = null;
-    this.begonnen = false;
-    if (this.hauptfenster) this.ansicht = "menue";
-    await this.lade();
+    await this.#beginneFrisch();
     return true;
   }
 
@@ -332,6 +530,9 @@ export class Zustand {
   fuehreAus(befehl: string) {
     const f = this.flaeche;
     if (befehl === "ansicht.vollbild") return void this.schalteVollbild();
+    if (befehl === "bearbeiten.zurueck") return void this.zurueck();
+    if (befehl === "bearbeiten.wieder") return void this.wiederhole();
+    if (befehl === "bearbeiten.sichern") return void this.sichere();
     if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
     if (befehl.startsWith("seite:")) {
       const seite = befehl.slice("seite:".length);

@@ -5,7 +5,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Textfeld from "../design/Textfeld.svelte";
-  import { fehlertext, legeArbeitsbereichAn, type Art } from "../lib/kern";
+  import { fehlertext, type Art } from "../lib/kern";
   import { bereichsseite } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -27,9 +27,8 @@
     formularfehler = null;
     beschaeftigt = true;
     try {
-      await legeArbeitsbereichAn(name, art);
+      await z.legeBereichAn(name, art);
       name = "";
-      await z.ladeBereiche();
     } catch (e) {
       formularfehler = fehlertext(e);
     } finally {

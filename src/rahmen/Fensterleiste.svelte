@@ -40,6 +40,31 @@
   <span class="titel" data-testid="fenstertitel" data-tauri-drag-region={versteckt ? undefined : ""}>{titel}</span>
 
   <div class="fensterknoepfe">
+    {#if z.bereit}
+      <button
+        type="button"
+        class="knopf"
+        aria-label="Rückgängig"
+        title={z.verlauf.naechsterZurueck ? `Rückgängig: ${z.verlauf.naechsterZurueck.name}` : "Nichts zum Rückgängigmachen"}
+        disabled={!z.verlauf.naechsterZurueck || z.verlauf.arbeitet}
+        onclick={() => z.zurueck()}
+      >
+        <Zeichen name="zurueck" />
+      </button>
+      <button
+        type="button"
+        class="knopf"
+        aria-label="Wiederholen"
+        title={z.verlauf.naechsterWieder ? `Wiederholen: ${z.verlauf.naechsterWieder.name}` : "Nichts zum Wiederholen"}
+        disabled={!z.verlauf.naechsterWieder || z.verlauf.arbeitet}
+        onclick={() => z.wiederhole()}
+      >
+        <Zeichen name="wieder" />
+      </button>
+      <button type="button" class="knopf" aria-label="Jetzt sichern" title="Jetzt sichern" onclick={() => z.sichere()}>
+        <Zeichen name="sichern" />
+      </button>
+    {/if}
     {#if !z.hauptfenster}
       <button type="button" class="knopf breit" title="Alle Tabs zurück ins Hauptfenster" onclick={() => z.dockeAn()}>
         <Zeichen name="andocken" /> <span>Andocken</span>
@@ -116,6 +141,10 @@
   .fensterknoepfe {
     display: flex;
     margin-left: auto;
+  }
+  .knopf:disabled {
+    opacity: 0.35;
+    cursor: default;
   }
   .knopf {
     display: inline-flex;

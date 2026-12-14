@@ -28,6 +28,27 @@ vi.mock("./lib/kern", async (original) => ({
   speichereAufPlatz: vi.fn(),
   leerePlatz: vi.fn(),
   ladeVonPlatz: vi.fn(),
+  loescheArbeitsbereich: vi.fn(),
+  ladePapierkorb: vi.fn(),
+  holeAusPapierkorb: vi.fn(),
+  loescheEndgueltig: vi.fn(),
+  leerePapierkorb: vi.fn(),
+  loescheMenueHintergrund: vi.fn(),
+  ladeSicherung: vi.fn(),
+  sichereJetzt: vi.fn(),
+  stelleSicherungEin: vi.fn(),
+  waehleSicherungsordner: vi.fn(),
+  nimmStandardSicherungsordner: vi.fn(),
+  loescheSicherung: vi.fn(),
+  spieleSicherungZurueck: vi.fn(),
+  ladeBereichsplaetze: vi.fn(),
+  speichereBereichAufPlatz: vi.fn(),
+  leereBereichsplatz: vi.fn(),
+  ladeBereichVonPlatz: vi.fn(),
+  ladeSchoner: vi.fn(),
+  speichereSchoner: vi.fn(),
+  fuegeSchonerBilderHinzu: vi.fn(),
+  loescheSchonerBild: vi.fn(),
   ladeHauptmenue: vi.fn(),
   speichereHauptmenue: vi.fn(),
   fuegeMenueHintergruendeHinzu: vi.fn(),
@@ -38,6 +59,31 @@ vi.mock("./lib/kern", async (original) => ({
 
 import App from "./App.svelte";
 import {
+  loescheArbeitsbereich,
+  ladePapierkorb,
+  holeAusPapierkorb,
+  loescheEndgueltig,
+  leerePapierkorb,
+  loescheMenueHintergrund,
+  ladeSicherung,
+  sichereJetzt,
+  stelleSicherungEin,
+  waehleSicherungsordner,
+  nimmStandardSicherungsordner,
+  loescheSicherung,
+  spieleSicherungZurueck,
+  ladeBereichsplaetze,
+  speichereBereichAufPlatz,
+  leereBereichsplatz,
+  ladeBereichVonPlatz,
+  ladeSchoner,
+  speichereSchoner,
+  fuegeSchonerBilderHinzu,
+  loescheSchonerBild,
+  type Bereichsplaetze,
+  type Papierkorbeintrag,
+  type SchonerAntwort,
+  type Sicherungsstand,
   aendereArbeitsbereich,
   speichereAussehen,
   ladeSpeicherplaetze,
@@ -83,7 +129,7 @@ const bedienung: Bedienung = {
   fenstername: "main",
   hauptfenster: true,
   tabs: null,
-  allgemein: { eingerichtet: true, sprache: "de" },
+  allgemein: { eingerichtet: true },
   fenster: { modus: "fenster", breite: 1280, hoehe: 800, maximiert: false, seitenleiste: true, geloeste_merken: true },
   tastenkuerzel: {},
 };
@@ -101,6 +147,16 @@ const geloestesFenster: Bedienung = {
   hauptfenster: false,
   tabs: { formatversion: 1, bereiche: [{ tabs: ["einstellungen"], aktiv: 0 }], fokus: 0, anteil: 50 },
 };
+
+const sicherungsstand: Sicherungsstand = {
+  einstellung: { beim_start: true, beim_schliessen: true, behalten: 30 },
+  ordner: "E:\\Kaiserreich-Sicherungen",
+  standard: true,
+  sicherungen: [],
+  problem: null,
+};
+const schoner: SchonerAntwort = { einstellung: { an: true, minuten: 15, quelle: "hauptmenue" }, eigene: [] };
+const bereichsplaetze: Bereichsplaetze[] = [{ id: "abcdefgh12345", name: "World of Empire", plaetze }];
 
 const menue: MenueAntwort = {
   einstellung: { wechsel: true, takt: 10, musik: true, lautstaerke: 40 },
@@ -147,8 +203,13 @@ beforeEach(() => {
   vi.mocked(loeseFenster).mockResolvedValue("neu");
   vi.mocked(stelleFensterWiederHer).mockResolvedValue(0);
   vi.mocked(merkeGeloesteFenster).mockImplementation(async (an) => an);
-  vi.mocked(schliesseEinrichtungAb).mockResolvedValue({ eingerichtet: true, sprache: "de" });
+  vi.mocked(schliesseEinrichtungAb).mockResolvedValue({ eingerichtet: true });
   vi.mocked(ladeSpeicherplaetze).mockResolvedValue(plaetze);
+  vi.mocked(ladePapierkorb).mockResolvedValue([]);
+  vi.mocked(ladeSicherung).mockResolvedValue(sicherungsstand);
+  vi.mocked(ladeBereichsplaetze).mockResolvedValue(bereichsplaetze);
+  vi.mocked(ladeSchoner).mockResolvedValue(schoner);
+  vi.mocked(speichereSchoner).mockImplementation(async (einstellung) => ({ ...schoner, einstellung }));
   vi.mocked(dockeFensterAn).mockResolvedValue();
   vi.mocked(merkeSeitenleiste).mockResolvedValue();
   vi.mocked(speichereTastenkuerzel).mockImplementation(async (k) => k);
@@ -159,6 +220,8 @@ const flaeche = () => within(screen.getByRole("main"));
 const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent?.trim());
 /** Liefert, was das Hauptfenster auf eine Nachricht hin tut. */
 const empfaenger = <T>(ereignis: string) => vi.mocked(hoere).mock.calls.find((c) => c[0] === ereignis)![1] as (n: Nachricht<T>) => void;
+/** Der Rückgängig-Knopf in der Fensterleiste. */
+const rueckKnopf = () => screen.getByTitle(/^(Rückgängig: |Nichts zum Rückgängigmachen)/);
 const druecke = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...extra });
 /** Startet die App und geht vom Hauptmenü auf die Arbeitsfläche. */
 async function bereit() {
@@ -420,12 +483,15 @@ describe("Einstellungen in Kategorien", () => {
       "Darstellung",
       "Performance",
       "Hauptmenü",
+      "Bildschirmschoner",
       "Fenster",
       "Hotkeys",
       "Daten",
+      "Sicherung",
       "Speicherplätze",
       "Sonstiges",
     ]);
+    expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
     expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einstellungen je Arbeitsbereich"]);
 
@@ -436,7 +502,7 @@ describe("Einstellungen in Kategorien", () => {
       ["Fenster", ["Fenster"]],
       ["Hotkeys", ["Tastenkürzel"]],
       ["Daten", ["Datenordner"]],
-      ["Speicherplätze", ["Speicherplätze für Einstellungen"]],
+      ["Speicherplätze", ["Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
       ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
     ];
     for (const [name, karten] of erwartet) {
@@ -654,7 +720,7 @@ describe("Speicherplätze für Einstellungen", () => {
 });
 
 describe("Einrichtungsassistent", () => {
-  const neu = { ...bedienung, allgemein: { eingerichtet: false, sprache: "de" } };
+  const neu = { ...bedienung, allgemein: { eingerichtet: false } };
   const schritt = () => screen.getByTestId("einrichtung-schritt").textContent;
   const assistent = () => within(screen.getByRole("dialog", { name: "Kaiserreich einrichten" }));
 
@@ -1104,5 +1170,335 @@ describe("Fenster und Tasten", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Taste für „Vollbild ein oder aus“ entfernen" }));
     expect(speichereTastenkuerzel).toHaveBeenCalledWith({ "ansicht.vollbild": "" });
     await waitFor(() => expect(within(screen.getByTestId("kuerzel-ansicht.vollbild")).getByText("keine Taste")).toBeTruthy());
+  });
+});
+
+describe("Papierkorb und Rückgängig", () => {
+  const korb: Papierkorbeintrag[] = [
+    { id: "eintrag1", art: "arbeitsbereich", name: "Alte Welt", herkunft: "Alte Welt", geloescht: "2026-12-14T10:00:00Z", bereich: null, problem: null },
+    { id: "eintrag2", art: "hintergrund", name: "Burg.png", herkunft: "hauptmenue/Burg.png", geloescht: "2026-12-13T10:00:00Z", bereich: "World of Empire", problem: null },
+  ];
+
+  async function aufBereichsseite() {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: /World of Empire/ }));
+  }
+
+  it("legt einen Arbeitsbereich erst nach Rückfrage in den Papierkorb und holt ihn mit Strg+Z zurück", async () => {
+    vi.mocked(loescheArbeitsbereich).mockResolvedValueOnce("eintrag1").mockResolvedValueOnce("eintrag9");
+    vi.mocked(holeAusPapierkorb).mockResolvedValue([]);
+    await aufBereichsseite();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Arbeitsbereich löschen" }));
+    expect(loescheArbeitsbereich, "der erste Klick fragt nur nach").not.toHaveBeenCalled();
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Wirklich in den Papierkorb legen" }));
+    await waitFor(() => expect(loescheArbeitsbereich).toHaveBeenCalledWith("abcdefgh12345"));
+    await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("liegt jetzt im Papierkorb"));
+    expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Übersicht");
+    expect(rueckKnopf().getAttribute("title")).toContain("World of Empire");
+
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await druecke("z", { ctrlKey: true });
+    await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("eintrag1"));
+    await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Rückgängig gemacht: Arbeitsbereich „World of Empire“ gelöscht"));
+    await waitFor(() => expect(seitenleiste().getByRole("button", { name: /World of Empire/ })).toBeTruthy());
+
+    // Wiederholen löscht erneut; danach holt Rückgängig den neuen Eintrag zurück.
+    await druecke("y", { ctrlKey: true });
+    await waitFor(() => expect(loescheArbeitsbereich).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(rueckKnopf().hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(rueckKnopf());
+    await waitFor(() => expect(holeAusPapierkorb).toHaveBeenLastCalledWith("eintrag9"));
+  });
+
+  it("lässt Strg+Z in Textfeldern beim Schreiben", async () => {
+    vi.mocked(legeArbeitsbereichAn).mockResolvedValue(welt);
+    vi.mocked(loescheArbeitsbereich).mockResolvedValue("eintrag1");
+    await bereit();
+    const feld = screen.getByLabelText("Name");
+    await fireEvent.input(feld, { target: { value: "World of Empire" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Arbeitsbereich anlegen" }));
+    await waitFor(() => expect(legeArbeitsbereichAn).toHaveBeenCalled());
+    await waitFor(() => expect(rueckKnopf().hasAttribute("disabled")).toBe(false));
+
+    await fireEvent.keyDown(feld, { key: "z", ctrlKey: true });
+    expect(loescheArbeitsbereich, "im Textfeld gilt Strg+Z dem Text").not.toHaveBeenCalled();
+    await druecke("z", { ctrlKey: true });
+    await waitFor(() => expect(loescheArbeitsbereich, "sonst nimmt es das Anlegen zurück").toHaveBeenCalledWith("abcdefgh12345"));
+  });
+
+  it("macht das Umbenennen rückgängig und weist auf einen alten Ordnernamen hin", async () => {
+    const umbenannt = { ...welt, name: "Neue Welt", ordner_passt: false, ordner_hinweis: "Zugriff verweigert" };
+    vi.mocked(aendereArbeitsbereich).mockResolvedValue(umbenannt);
+    await aufBereichsseite();
+    expect(screen.getByText("Der Ordner des Arbeitsbereichs wird gleich mit umbenannt.")).toBeTruthy();
+    await fireEvent.input(screen.getByLabelText("Name des Arbeitsbereichs"), { target: { value: "Neue Welt" } });
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([umbenannt]);
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await waitFor(() => expect(aendereArbeitsbereich).toHaveBeenCalledWith("abcdefgh12345", "Neue Welt", "welt", { menue_hintergruende: true }));
+    await waitFor(() => expect(screen.getByText(/Der Ordner trägt noch den alten Namen „World of Empire“/).textContent).toContain("Zugriff verweigert"));
+    expect(screen.getByRole("button", { name: "Ordner jetzt umbenennen" })).toBeTruthy();
+
+    await fireEvent.click(rueckKnopf());
+    await waitFor(() => expect(aendereArbeitsbereich).toHaveBeenLastCalledWith("abcdefgh12345", "World of Empire", "welt", { menue_hintergruende: true }));
+  });
+
+  it("entfernt Hintergründe in den Papierkorb", async () => {
+    const mitBild = { ...menue, hintergruende: [{ bereich: "World of Empire", pfad: "E:\\D\\World of Empire\\hauptmenue\\Burg.png", art: "bild" as const }] };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitBild);
+    vi.mocked(loescheMenueHintergrund).mockResolvedValue("eintrag2");
+    await aufBereichsseite();
+    const liste = within(await screen.findByTestId("bereich-hintergrundliste"));
+    vi.mocked(ladeHauptmenue).mockResolvedValue(menue);
+    await fireEvent.click(liste.getByRole("button", { name: "Burg.png entfernen" }));
+    await waitFor(() => expect(loescheMenueHintergrund).toHaveBeenCalledWith("E:\\D\\World of Empire\\hauptmenue\\Burg.png"));
+    await waitFor(() => expect(screen.getByText("„Burg.png“ liegt jetzt im Papierkorb.")).toBeTruthy());
+    expect(screen.queryByTestId("bereich-hintergrundliste")).toBeNull();
+  });
+
+  it("zeigt den Papierkorb, stellt wieder her und löscht endgültig nur nach Rückfrage", async () => {
+    vi.mocked(ladePapierkorb).mockResolvedValue(korb);
+    vi.mocked(holeAusPapierkorb).mockResolvedValue([korb[1]]);
+    vi.mocked(loescheEndgueltig).mockResolvedValue([]);
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Papierkorb" }));
+    const eintraege = await screen.findAllByTestId("papierkorb-eintrag");
+    expect(eintraege).toHaveLength(2);
+    expect(eintraege[0].textContent).toContain("Alte Welt");
+    expect(eintraege[0].textContent).toContain("Arbeitsbereich");
+    expect(eintraege[1].textContent).toContain("aus „World of Empire“");
+    expect(screen.getByText(/leert sich nie von selbst/)).toBeTruthy();
+
+    vi.mocked(ladePapierkorb).mockResolvedValue([korb[1]]);
+    await fireEvent.click(within(eintraege[0]).getByRole("button", { name: "Wiederherstellen" }));
+    await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("eintrag1"));
+    await waitFor(() => expect(screen.getAllByTestId("papierkorb-eintrag")).toHaveLength(1));
+    expect(await screen.findByText("„Alte Welt“ ist wieder da.")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Endgültig löschen" }));
+    expect(loescheEndgueltig).not.toHaveBeenCalled();
+    vi.mocked(ladePapierkorb).mockResolvedValue([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Wirklich endgültig löschen" }));
+    await waitFor(() => expect(loescheEndgueltig).toHaveBeenCalledWith("eintrag2"));
+    expect(await screen.findByTestId("papierkorb-leer")).toBeTruthy();
+  });
+
+  it("leert den Papierkorb nur nach Rückfrage", async () => {
+    vi.mocked(ladePapierkorb).mockResolvedValue(korb);
+    vi.mocked(leerePapierkorb).mockResolvedValue([]);
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Papierkorb" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Papierkorb leeren" }));
+    expect(leerePapierkorb).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Papierkorb leeren" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Wirklich alles endgültig löschen" }));
+    await waitFor(() => expect(leerePapierkorb).toHaveBeenCalled());
+  });
+});
+
+describe("Gesichertes und Sicherung", () => {
+  const mitSicherungen: Sicherungsstand = {
+    ...sicherungsstand,
+    sicherungen: [
+      { datei: "sicherung-20261214-150322-hand.zip", erstellt: "2026-12-14T14:03:22Z", anlass: "hand", groesse: 4096, texte: 12, medien: 3, problem: null },
+      { datei: "sicherung-20261213-090000-start.zip", erstellt: null, anlass: null, groesse: 10, texte: 0, medien: 0, problem: "Das Archiv ist nicht lesbar." },
+    ],
+  };
+
+  it("führt über die Schatztruhe im Hauptmenü zu Sicherungen und Speicherplätzen", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(ladeSicherung).mockResolvedValue(mitSicherungen);
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Gesichertes" }));
+    expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Gesichertes");
+    const sicherungen = await screen.findAllByTestId("sicherung");
+    expect(sicherungen).toHaveLength(2);
+    expect(sicherungen[0].textContent).toContain("von Hand");
+    expect(sicherungen[0].textContent).toContain("12 Textdateien, 3 Bilder und Medien, 4 KB");
+    expect(sicherungen[1].textContent).toContain("Das Archiv ist nicht lesbar.");
+    expect(within(sicherungen[1]).queryByRole("button", { name: "Zurückspielen" }), "eine kaputte Sicherung lässt sich nicht zurückspielen").toBeNull();
+    expect(screen.getByText("E:\\Kaiserreich-Sicherungen")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Speicherplätze für Einstellungen" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Speicherplätze von „World of Empire“" })).toBeTruthy();
+  });
+
+  it("sichert auf Knopfdruck und spielt nur nach Rückfrage zurück", async () => {
+    vi.mocked(ladeSicherung).mockResolvedValue(sicherungsstand);
+    vi.mocked(sichereJetzt).mockResolvedValue(mitSicherungen);
+    vi.mocked(spieleSicherungZurueck).mockResolvedValue();
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Gesichertes" }));
+    expect(await screen.findByTestId("keine-sicherungen")).toBeTruthy();
+    await fireEvent.click(flaeche().getByRole("button", { name: "Jetzt sichern" }));
+    await waitFor(() => expect(screen.getAllByTestId("sicherung")).toHaveLength(2));
+    expect(screen.getByText("Die Sicherung ist angelegt und geprüft.")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Zurückspielen" }));
+    expect(spieleSicherungZurueck).not.toHaveBeenCalled();
+    expect(screen.getByText(/Alle Texte und Einstellungen werden auf diesen Stand gebracht/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Wirklich zurückspielen" }));
+    await waitFor(() => expect(spieleSicherungZurueck).toHaveBeenCalledWith("sicherung-20261214-150322-hand.zip"));
+  });
+
+  it("beginnt frisch im Hauptmenü, wenn eine Sicherung zurückgespielt wurde", async () => {
+    await bereit();
+    await druecke("t", { ctrlKey: true });
+    expect(tabs()).toHaveLength(2);
+    empfaenger<null>("datenwechsel")({ von: "app", inhalt: null });
+    expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
+    expect(tabs(), "die alten Tabs gehören zum alten Stand").toEqual(["Übersicht"]);
+  });
+
+  it("sichert über den Knopf in der Fensterleiste und meldet Fehlschläge", async () => {
+    vi.mocked(sichereJetzt).mockResolvedValueOnce(mitSicherungen).mockRejectedValueOnce({ art: "datei", meldung: "Der Sicherungsordner ist nicht erreichbar." });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt sichern" }));
+    await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Gesichert nach E:\\Kaiserreich-Sicherungen"));
+    await druecke("B", { ctrlKey: true, shiftKey: true });
+    expect((await screen.findByRole("alert")).textContent).toContain("nicht erreichbar");
+  });
+
+  it("meldet beim Start, wenn die letzte Sicherung nicht geklappt hat", async () => {
+    vi.mocked(ladeSicherung).mockResolvedValue({ ...sicherungsstand, problem: "Der Ordner fehlt." });
+    render(App);
+    expect((await screen.findByRole("alert")).textContent).toContain("Die letzte Sicherung hat nicht geklappt: Der Ordner fehlt.");
+  });
+
+  it("stellt ein, wann gesichert wird, wie viel bleibt und wohin", async () => {
+    vi.mocked(stelleSicherungEin).mockImplementation(async (einstellung) => ({ ...sicherungsstand, einstellung }));
+    vi.mocked(waehleSicherungsordner).mockResolvedValue({ ...sicherungsstand, ordner: "D:\\Sicher", standard: false });
+    vi.mocked(nimmStandardSicherungsordner).mockResolvedValue(sicherungsstand);
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Sicherung");
+    await fireEvent.click(await screen.findByRole("switch", { name: /Beim Schließen sichern/ }));
+    await waitFor(() => expect(stelleSicherungEin).toHaveBeenCalledWith({ beim_start: true, beim_schliessen: false, behalten: 30 }));
+    await fireEvent.change(screen.getByLabelText("So viele Sicherungen bleiben"), { target: { value: "50" } });
+    await waitFor(() => expect(stelleSicherungEin).toHaveBeenLastCalledWith({ beim_start: true, beim_schliessen: false, behalten: 50 }));
+
+    expect(screen.queryByRole("button", { name: "Zurück zum Standardordner" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    await waitFor(() => expect(screen.getByTestId("sicherungsordner").textContent).toBe("D:\\Sicher"));
+    await fireEvent.click(screen.getByRole("button", { name: "Zurück zum Standardordner" }));
+    await waitFor(() => expect(screen.getByTestId("sicherungsordner").textContent).toBe("E:\\Kaiserreich-Sicherungen"));
+  });
+
+  it("legt den Stand eines Arbeitsbereichs auf einen Speicherplatz und lädt ihn", async () => {
+    const belegt: Bereichsplaetze[] = [
+      { ...bereichsplaetze[0], plaetze: plaetze.map((p) => (p.platz === 1 ? { ...p, name: "Vor dem Umbau", gespeichert: "2026-12-14T10:00:00Z" } : p)) },
+    ];
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(speichereBereichAufPlatz).mockResolvedValue(belegt);
+    vi.mocked(ladeBereichVonPlatz).mockResolvedValue();
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Gesichertes" }));
+    const platz = within(await screen.findByTestId("bereichsplatz-abcdefgh12345-1"));
+    await fireEvent.input(platz.getByLabelText("Name für Platz 1 von World of Empire"), { target: { value: "Vor dem Umbau" } });
+    await fireEvent.click(platz.getByRole("button", { name: "Hier speichern" }));
+    await waitFor(() => expect(speichereBereichAufPlatz).toHaveBeenCalledWith("abcdefgh12345", 1, "Vor dem Umbau"));
+    expect(await screen.findByText("Der jetzige Stand von „World of Empire“ liegt auf Speicherplatz 1.")).toBeTruthy();
+    await fireEvent.click(await platz.findByRole("button", { name: "Laden" }));
+    await waitFor(() => expect(ladeBereichVonPlatz).toHaveBeenCalledWith("abcdefgh12345", 1));
+    expect(speichereAufPlatz, "die Speicherplätze der Einstellungen bleiben unberührt").not.toHaveBeenCalled();
+  });
+});
+
+describe("Bildschirmschoner", () => {
+  const uhren = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+
+  it("erscheint nach der eingestellten Zeit ohne Regung und endet mit der ersten Taste", async () => {
+    const mitBildern = {
+      ...menue,
+      hintergruende: [
+        { bereich: "Welt", pfad: "E:\\a.png", art: "bild" as const },
+        { bereich: "Welt", pfad: "E:\\b.png", art: "bild" as const },
+      ],
+    };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitBildern);
+    await bereit();
+    uhren();
+    try {
+      // Eine Regung stellt die Uhr neu.
+      await fireEvent.pointerMove(window);
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+      expect(screen.queryByTestId("bildschirmschoner")).toBeNull();
+      await fireEvent.pointerMove(window);
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+      expect(screen.queryByTestId("bildschirmschoner"), "die Bewegung hat die Uhr neu gestellt").toBeNull();
+      await vi.advanceTimersByTimeAsync(61_000);
+      const schirm = screen.getByTestId("bildschirmschoner");
+      expect(schirm.querySelector("img")?.getAttribute("src")).toBe("asset://E:\\a.png");
+      expect(schirm.querySelector("audio"), "ohne Ton").toBeNull();
+
+      // Die Bilder wechseln im Takt des Hauptmenüs.
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect([...screen.getByTestId("bildschirmschoner").querySelectorAll("img")].some((b) => b.getAttribute("src") === "asset://E:\\b.png")).toBe(true);
+
+      // Die erste Taste beendet ihn nur und löst keinen Befehl aus.
+      await druecke("t", { ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(screen.queryByTestId("bildschirmschoner")).toBeNull();
+      expect(tabs()).toEqual(["Übersicht"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bleibt aus, wenn er abgeschaltet ist", async () => {
+    vi.mocked(ladeSchoner).mockResolvedValue({ ...schoner, einstellung: { ...schoner.einstellung, an: false } });
+    await bereit();
+    uhren();
+    try {
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(screen.queryByTestId("bildschirmschoner")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lässt Dauer und Quelle einstellen, eigene Bilder verwalten und ansehen", async () => {
+    const mitEigenen: SchonerAntwort = { ...schoner, eigene: [{ bereich: "", pfad: "E:\\D\\bildschirmschoner\\Nacht.jpg", art: "bild" }] };
+    vi.mocked(fuegeSchonerBilderHinzu).mockResolvedValue(mitEigenen);
+    vi.mocked(loescheSchonerBild).mockResolvedValue("eintrag3");
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Bildschirmschoner");
+    expect((screen.getByLabelText("Erscheint nach") as HTMLSelectElement).value).toBe("15");
+    await fireEvent.change(screen.getByLabelText("Erscheint nach"), { target: { value: "5" } });
+    await waitFor(() => expect(speichereSchoner).toHaveBeenCalledWith({ an: true, minuten: 5, quelle: "hauptmenue" }));
+    await fireEvent.change(screen.getByLabelText("Zeigt"), { target: { value: "eigene" } });
+    await waitFor(() => expect(speichereSchoner).toHaveBeenLastCalledWith({ an: true, minuten: 5, quelle: "eigene" }));
+    expect(await screen.findByText(/Solange du keine eigenen Bilder hinterlegt hast/)).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
+    expect(await screen.findByText("Ein Bild ist dazugekommen.")).toBeTruthy();
+    vi.mocked(ladeSchoner).mockResolvedValue(schoner);
+    await fireEvent.click(screen.getByRole("button", { name: "Nacht.jpg entfernen" }));
+    await waitFor(() => expect(loescheSchonerBild).toHaveBeenCalledWith("E:\\D\\bildschirmschoner\\Nacht.jpg"));
+    expect(await screen.findByText("„Nacht.jpg“ liegt jetzt im Papierkorb.")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt ansehen" }));
+    expect(await screen.findByTestId("bildschirmschoner")).toBeTruthy();
+  });
+
+  it("hält im Hauptmenü die Musik an, solange er läuft", async () => {
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, musik: ["E:\\musik\\a.mp3"] });
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    uhren();
+    try {
+      // Eine Regung stellt die Uhr, ab jetzt läuft die Probezeit.
+      await fireEvent.pointerMove(window);
+      vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 500);
+      expect(screen.getByTestId("bildschirmschoner")).toBeTruthy();
+      expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

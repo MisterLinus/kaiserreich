@@ -12,7 +12,7 @@
   const z = holeZustand();
   const befehle = $derived([...BEFEHLE, ...alleSeiten(z.bereiche).map((s) => seitenbefehl(s.seite, s.titel))]);
   const gruppen = $derived(
-    (["Tabs", "Ansicht", "Seiten"] as const).map((name) => ({ name, befehle: befehle.filter((b) => b.gruppe === name) })),
+    (["Bearbeiten", "Tabs", "Ansicht", "Seiten"] as const).map((name) => ({ name, befehle: befehle.filter((b) => b.gruppe === name) })),
   );
 
   /** Der Befehl, der gerade auf einen Tastendruck wartet. */

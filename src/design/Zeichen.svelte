@@ -14,6 +14,11 @@
     loesen: "M6.5 3.5h-3v9h9v-3M9 2.5h4.5V7M13.5 2.5L7.5 8.5",
     andocken: "M9.5 3.5h3v9h-9v-3M7 2.5H2.5V7M2.5 2.5l6 6",
     fenster: "M3.5 5.5h7v7h-7zM5.5 5.5v-2h7v7h-2",
+    zurueck: "M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8H6",
+    wieder: "M10.5 3l3 3-3 3M13.5 6h-7a4 4 0 0 0 0 8H10",
+    sichern: "M3 2.5h8l2.5 2.5v8.5H3zM5.5 2.5v3.5h5V2.5M5 13.5V9.5h6v4",
+    truhe: "M2 7.5h12v6H2zM2 7.5V6a3.5 3.5 0 0 1 3.5-3.5h5A3.5 3.5 0 0 1 14 6v1.5M6.8 7.5v2.2h2.4V7.5M5 2.6v4.9M11 2.6v4.9",
+    papierkorb: "M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.7 9h6.6l.7-9M6.7 7v4M9.3 7v4",
   } as const;
 
   let { name }: { name: keyof typeof PFADE } = $props();

@@ -8,8 +8,8 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import Textfeld from "../design/Textfeld.svelte";
-  import { aendereArbeitsbereich, fehlertext, fuegeMenueHintergruendeHinzu, type Art } from "../lib/kern";
-  import { bereichVon } from "../lib/seiten";
+  import { fehlertext, fuegeMenueHintergruendeHinzu, type Art } from "../lib/kern";
+  import { bereichVon, GESICHERTES } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { seite }: { seite: string } = $props();
@@ -20,7 +20,11 @@
     { wert: "schreibprojekt", anzeige: "Schreibprojekt" },
   ];
   const bereich = $derived(bereichVon(seite, z.bereiche));
-  const anzahl = $derived(z.menue?.hintergruende.filter((h) => h.bereich === bereich?.name).length ?? 0);
+  const eigene = $derived(z.menue?.hintergruende.filter((h) => h.bereich === bereich?.name) ?? []);
+  const anzahl = $derived(eigene.length);
+  const dateiname = (pfad: string) => pfad.split(/[\\/]/).pop() ?? pfad;
+  let ordnerhinweis = $state<string | null>(null);
+  let fragtLoeschen = $state(false);
   const zeigtHintergruende = $derived(bereich?.einstellungen?.menue_hintergruende ?? true);
 
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
@@ -38,10 +42,9 @@
   async function aendere(neu: { menue_hintergruende?: boolean }, erfolg: string) {
     if (!bereich?.id || !bereich.einstellungen) return;
     try {
-      await aendereArbeitsbereich(bereich.id, name, art, { ...bereich.einstellungen, ...neu });
-      await z.ladeBereiche();
-      await z.ladeMenue().catch(() => {});
-      einstellmeldung = { art: "erfolg", text: erfolg };
+      const geaendert = await z.aendereBereich(bereich, name, art, { ...bereich.einstellungen, ...neu });
+      ordnerhinweis = geaendert?.ordner_hinweis ?? null;
+      einstellmeldung = ordnerhinweis ? null : { art: "erfolg", text: erfolg };
     } catch (e) {
       einstellmeldung = { art: "fehler", text: fehlertext(e) };
     }
@@ -50,6 +53,31 @@
   function speichere(ereignis: SubmitEvent) {
     ereignis.preventDefault();
     aendere({}, "Name und Art sind gespeichert.");
+  }
+
+  async function entferne(pfad: string) {
+    try {
+      await z.loescheBild(pfad, "hauptmenue");
+      meldung = { art: "erfolg", text: `„${dateiname(pfad)}“ liegt jetzt im Papierkorb.` };
+    } catch (e) {
+      meldung = { art: "fehler", text: fehlertext(e) };
+    }
+  }
+
+  async function loesche() {
+    if (!bereich) return;
+    if (!fragtLoeschen) {
+      fragtLoeschen = true;
+      return;
+    }
+    fragtLoeschen = false;
+    try {
+      await z.loescheBereich(bereich);
+      // Der Tab des gelöschten Bereichs schließt sich.
+      z.flaeche.schliesse();
+    } catch (e) {
+      einstellmeldung = { art: "fehler", text: fehlertext(e) };
+    }
   }
 
   async function hinzufuegen() {
@@ -81,7 +109,15 @@
         <Auswahl beschriftung="Art des Arbeitsbereichs" bind:wert={art} moeglichkeiten={ARTEN} />
         <Knopf type="submit" disabled={!geaendert || name.trim() === ""}>Speichern</Knopf>
       </form>
-      <p class="leise klein">Der Ordner behält seinen Namen. Die App findet den Arbeitsbereich über seine Kennung.</p>
+      <p class="leise klein">Der Ordner des Arbeitsbereichs wird gleich mit umbenannt.</p>
+      {#if bereich.ordner_passt === false}
+        <Hinweis art="warnung">
+          Der Ordner trägt noch den alten Namen „{bereich.ordner}“.
+          {ordnerhinweis ? `Er ließ sich gerade nicht umbenennen: ${ordnerhinweis}` : ""}
+          Die App findet den Arbeitsbereich trotzdem, weil sie ihn an seiner Kennung erkennt.
+        </Hinweis>
+        <div><Knopf onclick={() => aendere({}, "Der Ordner heißt jetzt wie der Arbeitsbereich.")}>Ordner jetzt umbenennen</Knopf></div>
+      {/if}
       <Schalter
         beschriftung="Hintergründe dieses Arbeitsbereichs im Hauptmenü zeigen"
         an={zeigtHintergruende}
@@ -103,17 +139,41 @@
             ? "Ein Hintergrund dieses Arbeitsbereichs erscheint im Hauptmenü."
             : `${anzahl} Hintergründe dieses Arbeitsbereichs erscheinen im Hauptmenü.`}
     </p>
+    {#if eigene.length > 0}
+      <ul data-testid="bereich-hintergrundliste">
+        {#each eigene as h (h.pfad)}
+          <li>
+            <span>{dateiname(h.pfad)}</span>
+            <Knopf art="still" aria-label={`${dateiname(h.pfad)} entfernen`} onclick={() => entferne(h.pfad)}>Entfernen</Knopf>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     <p class="leise">
       Bilder und Videos werden in den Unterordner „hauptmenue“ dieses Arbeitsbereichs kopiert; die Ursprungsdateien bleiben, wo sie sind.
-      Zum Entfernen löschst du die Datei dort.
+      Entferntes liegt im Papierkorb.
     </p>
     <div><Knopf onclick={hinzufuegen}>Bilder oder Videos hinzufügen …</Knopf></div>
     {#if meldung}
       <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
     {/if}
   </Karte>
+
+  <Karte titel="Speichern und Löschen">
+    <p class="leise">Dieser Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie unter „Gesichertes“.</p>
+    <div><Knopf art="still" onclick={() => z.flaeche.zeige(GESICHERTES)}>Zu „Gesichertes“</Knopf></div>
+    <p class="leise">Ein gelöschter Arbeitsbereich liegt im Papierkorb und lässt sich von dort jederzeit zurückholen.</p>
+    <div class="reihe">
+      <Knopf art={fragtLoeschen ? "gefahr" : "neben"} onclick={loesche}>
+        {fragtLoeschen ? "Wirklich in den Papierkorb legen" : "Arbeitsbereich löschen"}
+      </Knopf>
+      {#if fragtLoeschen}
+        <Knopf art="still" onclick={() => (fragtLoeschen = false)}>Abbrechen</Knopf>
+      {/if}
+    </div>
+  </Karte>
 {:else}
-  <Hinweis art="warnung">Diesen Arbeitsbereich gibt es nicht (mehr).</Hinweis>
+  <Hinweis art="warnung">Diesen Arbeitsbereich gibt es nicht (mehr). Vielleicht liegt er im Papierkorb.</Hinweis>
 {/if}
 
 <style>
@@ -125,5 +185,28 @@
   }
   .breit {
     flex: 1 1 14rem;
+  }
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-3);
+    padding: 0 var(--abstand-3);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-2);
+    overflow-wrap: anywhere;
   }
 </style>

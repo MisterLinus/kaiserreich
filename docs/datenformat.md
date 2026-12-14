@@ -18,24 +18,86 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
 <Datenordner>/
   kaiserreich.toml            Erkennungsdatei des Datenordners
   einstellungen.toml          allgemeine Einstellungen: Allgemeines, Aussehen,
-                              Fenster, Hauptmenü, eigene Tastenkürzel
+                              Fenster, Hauptmenü, Sicherung, Bildschirmschoner,
+                              eigene Tastenkürzel
   einstellungsprofile/        bis zu fünf Speicherplätze für Einstellungen
                               (platz-1.toml bis platz-5.toml)
   sitzung.toml                zuletzt offene Tabs des Hauptfensters und die
                               gelösten Fenster mit Tabs und Platz
   hintergruende/              eigene Hintergrundbilder der App
   musik/hauptmenue/           Musik für das Hauptmenü
+  bildschirmschoner/          eigene Bilder und Videos des Bildschirmschoners
+  papierkorb/                 Gelöschtes, das zu keinem Arbeitsbereich gehört:
+                              ganze Arbeitsbereiche, Bilder des Bildschirmschoners
   World of Empire/            ein Arbeitsbereich (Welt, Kampagne, Schreibprojekt)
     arbeitsbereich.toml       Name, Art, Kennung, Formatversion und die
                               eigenen Einstellungen des Bereichs
     artikel/                  alle Artikel als Markdown-Dateien, Unterordner frei
     medien/                   Bilder, Musik, Videos
     hauptmenue/               Bilder und Videos, die das Hauptmenü zeigt
-    papierkorb/               Gelöschtes, wird nie automatisch geleert
+    speicherplaetze/          bis zu fünf Speicherplätze des Arbeitsbereichs
+                              (platz-1.zip bis platz-5.zip)
+    papierkorb/               Gelöschtes aus diesem Arbeitsbereich
 ```
 
 Ordner- und Dateinamen dienen nur dem Menschen. Die App findet alles über
 Kennungen. Umbenennen und Verschieben im Explorer bricht deshalb keinen Link.
+Benennt man einen Arbeitsbereich in der App um, zieht sein Ordner mit. Klappt
+das einmal nicht, etwa weil Windows eine Datei darin festhält, bleibt der alte
+Ordnername stehen und die App weist darauf hin.
+
+## Papierkorb
+
+Löschen verschiebt nur. Jeder Papierkorb sieht so aus:
+
+```
+papierkorb/
+  <Kennung des Eintrags>/
+    eintrag.toml              was es war, wie es hieß, wo es lag, wann gelöscht
+    inhalt/<Name>             das Gelöschte selbst, unverändert
+```
+
+Der Papierkorb leert sich nie von selbst. Wiederherstellen legt den Inhalt an
+seinen alten Platz zurück; ist der Name dort inzwischen vergeben, bekommt er
+einen Zusatz wie „ (2)“. Von Hand geht es genauso: den Inhalt aus `inhalt/`
+zurück an seinen Platz schieben.
+
+## Sicherungen
+
+Sicherungen liegen bewusst **außerhalb** des Datenordners, in einem zweiten
+Ordner. Ohne eigene Wahl ist das `Dokumente/Kaiserreich-Sicherungen`, im
+Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
+
+```
+<Sicherungsordner>/
+  daten-<Kennung des Datenordners>/
+    sicherung-20261214-150322-start.zip   Anlass: start, ende, hand oder vorher
+    medien/                               Spiegel aller Bilder, Musik, Videos
+```
+
+- Jedes Archiv enthält alle Textdateien des Datenordners (Einstellungen,
+  Arbeitsbereiche, Artikel, Papierkorb-Einträge) und einen Beleg
+  `sicherung.toml` mit Zeitpunkt, Anlass, Prüfsumme und der Liste der Medien.
+- Bilder, Musik und Videos liegen nur einmal im Ordner `medien/`. Dort wird
+  nur ergänzt und nie gelöscht.
+- Nach dem Schreiben liest die App das Archiv vollständig zurück und prüft es
+  (Selbsttest). Erst dann gilt die Sicherung als gelungen.
+- Beim Start und beim Schließen entsteht nur dann eine neue Sicherung, wenn
+  sich seit der letzten etwas geändert hat.
+- Es bleiben 30 Archive (einstellbar, 5 bis 200), ältere räumt die App weg.
+- Vor dem Zurückspielen sichert die App den jetzigen Stand mit dem Anlass
+  `vorher`.
+
+Ein Archiv ist eine gewöhnliche ZIP-Datei und lässt sich auch ohne die App
+öffnen.
+
+## Speicherplätze
+
+- **Einstellungen:** `einstellungsprofile/platz-N.toml`, eine Kopie der
+  Einstellungen samt Name und Zeitpunkt.
+- **Arbeitsbereich:** `<Arbeitsbereich>/speicherplaetze/platz-N.zip` mit allen
+  Textdateien des Arbeitsbereichs und einem Beleg `speicherplatz.toml`. Medien
+  sind nicht enthalten. Beim Laden behält der Arbeitsbereich Name und Kennung.
 
 ## Die zwei Grundpfeiler
 

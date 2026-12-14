@@ -32,6 +32,10 @@ export interface Arbeitsbereich {
   ordner: string;
   /** Eigene Einstellungen dieses Arbeitsbereichs. */
   einstellungen: Bereichseinstellungen | null;
+  /** Falsch, wenn der Ordner anders heißt, als es zum Namen passt. */
+  ordner_passt?: boolean;
+  /** Gesetzt, wenn sich der Ordner gerade nicht umbenennen ließ. */
+  ordner_hinweis?: string | null;
   /** Gesetzt, wenn der Bereich beschädigt oder zu neu für diese App ist. */
   problem: string | null;
 }
@@ -67,7 +71,6 @@ export const nimmStandardordner = () => invoke<Datenort>("datenordner_standard")
 export interface Allgemein {
   /** Wahr, sobald der Einrichtungsassistent einmal durchlaufen ist. */
   eingerichtet: boolean;
-  sprache: string;
   [weitere: string]: unknown;
 }
 
@@ -91,6 +94,114 @@ export const speichereAufPlatz = (platz: number, name: string) =>
 export const leerePlatz = (platz: number) => invoke<Speicherplatz[]>("speicherplatz_leeren", { platz });
 /** Lädt einen Speicherplatz. Alle Fenster erfahren den neuen Stand über Nachrichten. */
 export const ladeVonPlatz = (platz: number) => invoke<void>("speicherplatz_laden", { platz });
+
+// ---------- Papierkorb ----------
+
+export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "unbekannt";
+
+export interface Papierkorbeintrag {
+  id: string;
+  art: Papierkorbart;
+  name: string;
+  /** Wo das Gelöschte lag, als Pfad ab seinem Grundordner. */
+  herkunft: string;
+  geloescht: string | null;
+  /** Name des Arbeitsbereichs, aus dem der Eintrag stammt. */
+  bereich: string | null;
+  problem: string | null;
+}
+
+/** Verschiebt einen Arbeitsbereich in den Papierkorb und liefert die Kennung des Eintrags. */
+export const loescheArbeitsbereich = (id: string) => invoke<string>("arbeitsbereich_loeschen", { id });
+export const ladePapierkorb = () => invoke<Papierkorbeintrag[]>("papierkorb");
+export const holeAusPapierkorb = (id: string) => invoke<Papierkorbeintrag[]>("papierkorb_wiederherstellen", { id });
+/** Löscht endgültig. Das lässt sich nicht zurücknehmen. */
+export const loescheEndgueltig = (id: string) => invoke<Papierkorbeintrag[]>("papierkorb_loeschen", { id });
+export const leerePapierkorb = () => invoke<Papierkorbeintrag[]>("papierkorb_leeren");
+/** Verschiebt einen Hintergrund des Hauptmenüs in den Papierkorb und liefert die Kennung des Eintrags. */
+export const loescheMenueHintergrund = (pfad: string) => invoke<string>("menue_hintergrund_loeschen", { pfad });
+
+// ---------- Sicherung ----------
+
+export interface Sicherungseinstellung {
+  beim_start: boolean;
+  beim_schliessen: boolean;
+  /** So viele Sicherungen bleiben, 5 bis 200. */
+  behalten: number;
+  [weitere: string]: unknown;
+}
+
+export type Sicherungsanlass = "start" | "schliessen" | "hand" | "vorher";
+
+export interface Sicherung {
+  /** Dateiname des Archivs, zugleich sein Schlüssel. */
+  datei: string;
+  erstellt: string | null;
+  anlass: Sicherungsanlass | null;
+  /** Größe des Archivs in Byte. */
+  groesse: number;
+  texte: number;
+  medien: number;
+  problem: string | null;
+}
+
+export interface Sicherungsstand {
+  einstellung: Sicherungseinstellung;
+  /** Der Ordner, in den gesichert wird. */
+  ordner: string;
+  /** Wahr, wenn das der Standardordner ist. */
+  standard: boolean;
+  sicherungen: Sicherung[];
+  /** Gesetzt, wenn die letzte Sicherung nicht geklappt hat. */
+  problem: string | null;
+}
+
+export const ladeSicherung = () => invoke<Sicherungsstand>("sicherung");
+export const sichereJetzt = () => invoke<Sicherungsstand>("sicherung_jetzt");
+export const stelleSicherungEin = (einstellung: Sicherungseinstellung) => invoke<Sicherungsstand>("sicherung_einstellen", { einstellung });
+/** Öffnet den Ordnerdialog. Liefert null, wenn der Nutzer abbricht. */
+export const waehleSicherungsordner = () => invoke<Sicherungsstand | null>("sicherungsordner_waehlen");
+export const nimmStandardSicherungsordner = () => invoke<Sicherungsstand>("sicherungsordner_standard");
+export const loescheSicherung = (datei: string) => invoke<Sicherungsstand>("sicherung_loeschen", { datei });
+/** Spielt eine Sicherung zurück. Danach beginnt die App frisch. */
+export const spieleSicherungZurueck = (datei: string) => invoke<void>("sicherung_zurueckspielen", { datei });
+
+// ---------- Speicherplätze je Arbeitsbereich ----------
+
+export interface Bereichsplaetze {
+  id: string;
+  name: string;
+  plaetze: Speicherplatz[];
+}
+
+export const ladeBereichsplaetze = () => invoke<Bereichsplaetze[]>("bereichsplaetze");
+export const speichereBereichAufPlatz = (id: string, platz: number, name: string) =>
+  invoke<Bereichsplaetze[]>("bereichsplatz_speichern", { id, platz, name });
+export const leereBereichsplatz = (id: string, platz: number) => invoke<Bereichsplaetze[]>("bereichsplatz_leeren", { id, platz });
+export const ladeBereichVonPlatz = (id: string, platz: number) => invoke<void>("bereichsplatz_laden", { id, platz });
+
+// ---------- Bildschirmschoner ----------
+
+export interface Schonereinstellung {
+  an: boolean;
+  /** Minuten ohne Maus und Tastatur, 1 bis 240. */
+  minuten: number;
+  quelle: "hauptmenue" | "eigene";
+  [weitere: string]: unknown;
+}
+
+export interface SchonerAntwort {
+  einstellung: Schonereinstellung;
+  /** Die eigenen Bilder und Videos. */
+  eigene: Menuehintergrund[];
+}
+
+export const ladeSchoner = () => invoke<SchonerAntwort>("schoner");
+export const speichereSchoner = (einstellung: Schonereinstellung) => invoke<SchonerAntwort>("schoner_speichern", { einstellung });
+/** Öffnet den Dateidialog für eigene Bilder des Bildschirmschoners. */
+export const fuegeSchonerBilderHinzu = () => invoke<SchonerAntwort>("schoner_bilder_hinzufuegen");
+/** Verschiebt ein eigenes Bild in den Papierkorb und liefert die Kennung des Eintrags. */
+export const loescheSchonerBild = (pfad: string) => invoke<string>("schoner_bild_loeschen", { pfad });
 
 // ---------- Aussehen ----------
 
@@ -241,7 +352,20 @@ export interface Nachricht<T> {
 
 /** Hört auf Nachrichten anderer Fenster. Liefert eine Funktion zum Abmelden. */
 export function hoere<T>(
-  ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche" | "andocken" | "fenstermodus" | "hauptmenue" | "tabgabe" | "bedienung",
+  ereignis:
+    | "aussehen"
+    | "tastenkuerzel"
+    | "arbeitsbereiche"
+    | "andocken"
+    | "fenstermodus"
+    | "hauptmenue"
+    | "tabgabe"
+    | "bedienung"
+    | "papierkorb"
+    | "sicherung"
+    | "bereichsplaetze"
+    | "schoner"
+    | "datenwechsel",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
