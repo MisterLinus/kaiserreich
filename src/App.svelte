@@ -3,6 +3,7 @@
   // Arbeitsfläche mit Tabs und, wenn geteilt, zwei Hälften.
   import Hinweis from "./design/Hinweis.svelte";
   import Knopf from "./design/Knopf.svelte";
+  import Anmeldung from "./rahmen/Anmeldung.svelte";
   import Einrichtung from "./rahmen/Einrichtung.svelte";
   import Bildschirmschoner from "./rahmen/Bildschirmschoner.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
@@ -24,7 +25,11 @@
   });
 
   const titel = $derived(
-    !z.bereit ? "Kaiserreich" : `Kaiserreich – ${z.ansicht === "menue" ? "Hauptmenü" : seitentitel(f.aktiveSeite, z.bereiche)}`,
+    !z.bereit
+      ? "Kaiserreich"
+      : z.gesperrt
+        ? "Kaiserreich – Anmeldung"
+        : `Kaiserreich – ${z.ansicht === "menue" ? "Hauptmenü" : seitentitel(f.aktiveSeite, z.bereiche)}`,
   );
 
   // Merkt sich kurz nach jeder Änderung, welche Tabs offen sind.
@@ -44,7 +49,8 @@
 
   function taste(ereignis: KeyboardEvent) {
     // Solange der Einrichtungsassistent offen ist, ruhen die Tastenkürzel.
-    if (z.nimmtTasteAuf || !z.bereit || z.einrichtung) return;
+    // Gesperrt gibt es nur die Anmeldung.
+    if (z.nimmtTasteAuf || !z.bereit || z.einrichtung || z.gesperrt) return;
     // Die erste Taste beendet nur den Bildschirmschoner und tut sonst nichts.
     if (z.schonerAktiv) {
       z.schonerAktiv = false;
@@ -72,6 +78,11 @@
     const ziel = ereignis.target as HTMLElement | null;
     if (!ziel?.closest?.("input, textarea, [contenteditable]")) ereignis.preventDefault();
   }
+
+  /** Zeigt ein Tab eine andere Seite oder wird neu geladen, beginnt es wieder oben. */
+  function oben(feld: HTMLElement, _seite: string) {
+    return { update: () => void (feld.scrollTop = 0) };
+  }
 </script>
 
 <svelte:window onkeydowncapture={taste} oncontextmenu={kontextmenue} />
@@ -83,6 +94,8 @@
     <main class="meldung"><Hinweis art="fehler">Der Kern antwortet nicht: {z.fehler}</Hinweis></main>
   {:else if !z.bereit}
     <main class="meldung"><p class="leise">Lade …</p></main>
+  {:else if z.gesperrt}
+    <Anmeldung />
   {:else}
     {#if z.ansicht === "menue"}
       <Hauptmenue />
@@ -125,7 +138,7 @@
           >
             <Tableiste {index} />
             {#each bereich.tabs as tab (tab.nr)}
-              <div class="inhalt" role="tabpanel" aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv}>
+              <div class="inhalt" role="tabpanel" aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
                 {#key `${tab.seite} ${tab.stand}`}
                   <Seite seite={tab.seite} />
                 {/key}

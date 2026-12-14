@@ -153,7 +153,15 @@
         moeglichkeiten={mitWert(stand.einstellung.behalten)}
         onchange={(ereignis) => stelleEin({ behalten: Number(ereignis.currentTarget.value) })}
       />
-      <p class="leise klein">Ältere Sicherungen räumt die App von selbst weg. Bilder, Musik und Videos liegen nur einmal im Sicherungsordner und werden dort nie gelöscht.</p>
+      <p class="leise klein">
+        Ältere Sicherungen räumt die App von selbst weg. Bilder, Musik und Videos liegen nur einmal im Sicherungsordner. Was in keiner der
+        verbliebenen Sicherungen mehr vorkommt, räumt die App dort ebenfalls von selbst weg.
+      </p>
+      <Schalter beschriftung="Videos mitsichern" an={stand.einstellung.videos !== false} onchange={(an) => stelleEin({ videos: an })} />
+      <p class="leise klein">
+        Videos sind groß. Ausgeschaltet kommen sie nicht mehr in den Sicherungsordner, und schon gesicherte Videos verschwinden dort, sobald
+        keine der verbliebenen Sicherungen sie mehr nennt. In deinen Daten bleiben sie unberührt.
+      </p>
       <p class="klein">Ordner der Sicherungen: <code data-testid="sicherungsordner">{stand.ordner}</code></p>
       <p class="leise klein">
         {stand.standard ? "Das ist der Standardordner." : "Diesen Ordner hast du selbst gewählt."} Am sichersten ist ein Ordner auf einem anderen

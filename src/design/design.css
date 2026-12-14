@@ -154,6 +154,9 @@
   /* Weiche Verläufe. */
   --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
   --verlauf-akzent: linear-gradient(180deg, var(--akzent-stark), var(--akzent));
+  /* Ein QR-Code muss in jedem Design dunkel auf hell stehen, sonst liest ihn keine Kamera. */
+  --qr-hell: oklch(1 0 0);
+  --qr-dunkel: oklch(0 0 0);
   --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
 }
 

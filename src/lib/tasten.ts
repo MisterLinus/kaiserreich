@@ -15,6 +15,7 @@ export const BEFEHLE: Befehl[] = [
   { id: "bearbeiten.zurueck", name: "Rückgängig", gruppe: "Bearbeiten", vorgabe: "Strg+Z" },
   { id: "bearbeiten.wieder", name: "Wiederholen", gruppe: "Bearbeiten", vorgabe: "Strg+Y" },
   { id: "bearbeiten.sichern", name: "Jetzt sichern", gruppe: "Bearbeiten", vorgabe: "Strg+Umschalt+B" },
+  { id: "app.sperren", name: "App sperren", gruppe: "Bearbeiten", vorgabe: "Strg+L" },
   { id: "tab.neu", name: "Neuer Tab", gruppe: "Tabs", vorgabe: "Strg+T" },
   { id: "tab.schliessen", name: "Tab schließen", gruppe: "Tabs", vorgabe: "Strg+W" },
   { id: "tab.naechster", name: "Nächster Tab", gruppe: "Tabs", vorgabe: "Strg+Tab" },

@@ -4,54 +4,26 @@
   // überspringen; alles steht später auch in den Einstellungen.
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
-  import Auswahl from "../design/Auswahl.svelte";
-  import Hinweis from "../design/Hinweis.svelte";
+  import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import Textfeld from "../design/Textfeld.svelte";
-  import { fehlertext, legeArbeitsbereichAn, type Art } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
 
-  // Weitere Schritte kommen hier dazu: das Admin-Passwort mit Schritt 8,
-  // der Kanka-Import mit Phase 2.
+  // Arbeitsbereiche gehören nicht hierher: Sie sind Sache des Admins und
+  // werden auf der Übersicht angelegt. Der Kanka-Import kommt mit Phase 2 dazu.
   const SCHRITTE = [
     { id: "willkommen", titel: "Willkommen" },
     { id: "daten", titel: "Datenordner" },
     { id: "aussehen", titel: "Aussehen" },
-    { id: "bereich", titel: "Erster Arbeitsbereich" },
+    { id: "schutz", titel: "Admin-Passwort" },
     { id: "fertig", titel: "Fertig" },
   ] as const;
 
   let stelle = $state(0);
   const schritt = $derived(SCHRITTE[stelle]);
   const letzter = $derived(stelle === SCHRITTE.length - 1);
-
-  const ARTEN: { wert: Art; anzeige: string }[] = [
-    { wert: "welt", anzeige: "Welt" },
-    { wert: "kampagne", anzeige: "Kampagne" },
-    { wert: "schreibprojekt", anzeige: "Schreibprojekt" },
-  ];
-  let name = $state("");
-  let art = $state<Art>("welt");
-  let beschaeftigt = $state(false);
-  let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
-
-  async function anlegen(ereignis: SubmitEvent) {
-    ereignis.preventDefault();
-    beschaeftigt = true;
-    try {
-      const neu = await legeArbeitsbereichAn(name, art);
-      await z.ladeBereiche();
-      meldung = { art: "erfolg", text: `„${neu.name}“ ist angelegt.` };
-      name = "";
-    } catch (e) {
-      meldung = { art: "fehler", text: fehlertext(e) };
-    } finally {
-      beschaeftigt = false;
-    }
-  }
 
   let fenster = $state<HTMLElement | null>(null);
   // Mit jedem Schritt wandert der Fokus an den Anfang, auch für Vorleseprogramme.
@@ -97,32 +69,14 @@
             <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} />
           {/key}
         {/if}
-      {:else if schritt.id === "bereich"}
-        <Karte titel="Erster Arbeitsbereich">
-          <p class="leise">
-            Ein Arbeitsbereich ist eine Welt, eine Kampagne oder ein Schreibprojekt mit eigenem Ordner. Du kannst jederzeit weitere
-            anlegen.
-          </p>
-          {#if z.bereiche.length > 0}
-            <p data-testid="einrichtung-bereiche">Schon vorhanden: {z.bereiche.map((b) => b.name).join(", ")}</p>
-          {/if}
-          <form onsubmit={anlegen}>
-            <div class="breit">
-              <Textfeld beschriftung="Name" bind:wert={name} placeholder="z. B. World of Empire" maxlength={100} />
-            </div>
-            <Auswahl beschriftung="Art" bind:wert={art} moeglichkeiten={ARTEN} />
-            <Knopf type="submit" disabled={beschaeftigt || name.trim() === ""}>Anlegen</Knopf>
-          </form>
-          {#if meldung}
-            <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
-          {/if}
-        </Karte>
+      {:else if schritt.id === "schutz"}
+        <SchutzKarte kurz />
       {:else}
         <Karte titel="Alles bereit">
           <p>Kaiserreich ist eingerichtet. Im Hauptmenü geht es mit „Weiter“ los.</p>
           <p class="leise">
-            Später kommen hier zwei Schritte dazu: das Admin-Passwort, sobald der Admin-Schutz eingebaut ist, und der Import aus
-            Kanka zusammen mit dem Wiki.
+            Welten, Kampagnen und Schreibprojekte legst du auf der Übersicht an. Später kommt hier noch ein Schritt dazu: der Import
+            aus Kanka zusammen mit dem Wiki.
           </p>
         </Karte>
       {/if}
@@ -194,14 +148,5 @@
   }
   .platz {
     flex: 1;
-  }
-  form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--abstand-3);
-  }
-  .breit {
-    flex: 1 1 14rem;
   }
 </style>

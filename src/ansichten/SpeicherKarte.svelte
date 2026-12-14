@@ -51,7 +51,7 @@
   let namen = $state<Record<number, string>>({ 1: "", 2: "", 3: "", 4: "", 5: "" });
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
   /** Platz, bei dem gerade nachgefragt wird, und wofür. */
-  let frage = $state<{ platz: number; was: "ersetzen" | "leeren" } | null>(null);
+  let frage = $state<{ platz: number; was: "ersetzen" | "leeren" | "laden" } | null>(null);
   let beschaeftigt = $state(false);
 
   $effect(() => {
@@ -90,6 +90,15 @@
     }
     const name = namen[p.platz]?.trim() || p.name || "";
     tue(() => kern.speichere(p.platz, name), kern.gespeichert(p.platz)).then(() => (namen[p.platz] = ""));
+  }
+
+  function lade(p: Speicherplatz) {
+    // Die Rückfrage lässt sich in den Einstellungen unter „Speicherplätze“ abschalten.
+    if (z.rueckfrageLaden && !(frage?.platz === p.platz && frage.was === "laden")) {
+      frage = { platz: p.platz, was: "laden" };
+      return;
+    }
+    tue(() => kern.ladeVon(p.platz), `„${p.name}“ ist geladen.`);
   }
 
   function leere(p: Speicherplatz) {
@@ -134,7 +143,7 @@
             {fragtHier === "ersetzen" ? "Wirklich ersetzen" : p.name ? "Mit jetzigem Stand ersetzen" : "Hier speichern"}
           </Knopf>
           {#if p.name}
-            <Knopf art="haupt" onclick={() => tue(() => kern.ladeVon(p.platz), `„${p.name}“ ist geladen.`)} disabled={beschaeftigt}>Laden</Knopf>
+            <Knopf art="haupt" onclick={() => lade(p)} disabled={beschaeftigt}>{fragtHier === "laden" ? "Wirklich laden" : "Laden"}</Knopf>
           {/if}
           {#if p.name || p.problem}
             <Knopf art={fragtHier === "leeren" ? "gefahr" : "still"} onclick={() => leere(p)} disabled={beschaeftigt}>
@@ -145,6 +154,11 @@
             <Knopf art="still" onclick={() => (frage = null)}>Abbrechen</Knopf>
           {/if}
         </div>
+        {#if fragtHier === "laden"}
+          <p class="klein" role="status">
+            {bereich ? "Der jetzige Stand dieses Arbeitsbereichs wird ersetzt. Vorher sichert die App alles." : "Die jetzigen Einstellungen werden ersetzt."}
+          </p>
+        {/if}
       </li>
     {/each}
   </ol>

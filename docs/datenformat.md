@@ -22,6 +22,8 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
                               eigene Tastenkürzel
   einstellungsprofile/        bis zu fünf Speicherplätze für Einstellungen
                               (platz-1.toml bis platz-5.toml)
+  schutz.toml                 Admin-Schutz, nur vorhanden, wenn ein Admin-Passwort
+                              eingerichtet ist (siehe „Admin-Schutz“)
   sitzung.toml                zuletzt offene Tabs des Hauptfensters und die
                               gelösten Fenster mit Tabs und Platz
   hintergruende/              eigene Hintergrundbilder der App
@@ -78,8 +80,10 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
 - Jedes Archiv enthält alle Textdateien des Datenordners (Einstellungen,
   Arbeitsbereiche, Artikel, Papierkorb-Einträge) und einen Beleg
   `sicherung.toml` mit Zeitpunkt, Anlass, Prüfsumme und der Liste der Medien.
-- Bilder, Musik und Videos liegen nur einmal im Ordner `medien/`. Dort wird
-  nur ergänzt und nie gelöscht.
+- Bilder, Musik und Videos liegen im Unterordner `medien` nur einmal. Was
+  in keiner verbliebenen Sicherung mehr vorkommt, räumt die App dort von selbst
+  weg, ebenso halbe Kopien einer abgebrochenen Sicherung. Ist eine Sicherung
+  nicht lesbar, bleibt vorsichtshalber alles liegen.
 - Nach dem Schreiben liest die App das Archiv vollständig zurück und prüft es
   (Selbsttest). Erst dann gilt die Sicherung als gelungen.
 - Beim Start und beim Schließen entsteht nur dann eine neue Sicherung, wenn
@@ -87,9 +91,67 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
 - Es bleiben 30 Archive (einstellbar, 5 bis 200), ältere räumt die App weg.
 - Vor dem Zurückspielen sichert die App den jetzigen Stand mit dem Anlass
   `vorher`.
+- Mit `videos = false` unter `[sicherung]` bleiben Videos draußen.
+- `schutz.toml` wird mitgesichert, beim Zurückspielen aber nie überschrieben
+  oder gelöscht. Nur wenn der Datenordner keinen Admin-Schutz hat, kommt sie
+  aus der Sicherung zurück.
+- Gesichert wird, was auf der Platte liegt. Verschlüsselte Dateien bleiben in
+  der Sicherung verschlüsselt.
 
 Ein Archiv ist eine gewöhnliche ZIP-Datei und lässt sich auch ohne die App
 öffnen.
+
+## Komplett-Export
+
+Auf Knopfdruck packt die App den ganzen Datenordner in eine Datei
+`Kaiserreich-Export-JJJJMMTT-HHMMSS.zip` in einem Ordner nach Wahl. Enthalten
+ist alles außer `.app` (Zwischenspeicher der Fenster), früheren Exporten und
+dem Sicherungsordner, falls dieser im Datenordner liegt. Die Dateien stehen im
+Archiv so, wie sie auf der Platte liegen: verschlüsselte bleiben verschlüsselt,
+`schutz.toml` ist dabei. Entpackt ergibt das Archiv wieder einen vollständigen
+Datenordner. Zielordner, Zeitpunkt, Dauer und Umfang des letzten Exports stehen
+unter `[export]` in `einstellungen.toml`.
+
+## Admin-Schutz
+
+`schutz.toml` enthält, was zur Anmeldung nötig ist, aber kein Passwort und
+keinen Schlüssel im Klartext:
+
+- `formatversion`, `schluessel_id`, `verschluesselung` (an oder aus) und
+  `umstellung` (wahr, solange ein Umstellen noch nicht fertig ist),
+- die Kosten der Schlüsselableitung (Argon2id: Speicher, Durchläufe),
+- `[passwort]`: ein zufälliges Salz und der „Tresor“. Der Tresor ist der
+  Hauptschlüssel der Daten, verschlüsselt mit einem Schlüssel, der aus Passwort
+  und Salz abgeleitet wird. Ein falsches Passwort öffnet den Tresor nicht.
+- `[zweifaktor]` (nur mit Authenticator-App): das Geheimnis der App,
+  verschlüsselt mit dem Hauptschlüssel, und der zuletzt benutzte Zeitschritt,
+  damit derselbe Code nicht zweimal gilt. Verfahren: TOTP nach RFC 6238,
+  SHA-1, 6 Ziffern, 30 Sekunden.
+- `[[notfall]]`, zehnmal: je ein Salz und ein eigener Tresor mit demselben
+  Hauptschlüssel. Ein verbrauchter Code wird aus der Datei entfernt.
+
+Ohne diese Datei lassen sich verschlüsselte Daten nicht mehr öffnen.
+
+### Verschlüsselte Dateien
+
+Ist die Verschlüsselung an, liegt jede Datei des Datenordners verschlüsselt
+vor. Ausgenommen sind `kaiserreich.toml`, `schutz.toml`,
+`einstellungen.toml`, `sitzung.toml`, `einstellungsprofile/` und `.app/`.
+Datei- und Ordnernamen bleiben lesbar. Eine verschlüsselte Datei beginnt mit
+einem Kopf von 32 Byte:
+
+```
+KRVS 0x01     5 Byte   Erkennung und Version des Verfahrens
+Schlüssel-ID  8 Byte   zu welchem Hauptschlüssel die Datei gehört
+Nonce-Anfang 19 Byte   zufällig, je Datei neu
+```
+
+Danach folgt der Inhalt in Blöcken von 64 KiB, jeder für sich verschlüsselt
+und mit einer Prüfmarke von 16 Byte versehen (XChaCha20-Poly1305). Die Nonce
+eines Blocks besteht aus dem Nonce-Anfang, der Blocknummer und einer Marke für
+den letzten Block. So fällt auf, wenn Blöcke vertauscht, verändert oder am Ende
+abgeschnitten wurden, und Videos lassen sich ab einer beliebigen Stelle
+abspielen, ohne die ganze Datei zu entschlüsseln.
 
 ## Speicherplätze
 

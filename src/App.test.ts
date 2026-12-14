@@ -54,11 +54,47 @@ vi.mock("./lib/kern", async (original) => ({
   fuegeMenueHintergruendeHinzu: vi.fn(),
   ladeSitzung: vi.fn(),
   speichereSitzung: vi.fn(),
+  ladeSchutz: vi.fn(),
+  richteSchutzEin: vi.fn(),
+  meldeAn: vi.fn(),
+  setzePasswortZurueck: vi.fn(),
+  aenderePasswort: vi.fn(),
+  beginneZweifaktor: vi.fn(),
+  bestaetigeZweifaktor: vi.fn(),
+  entferneZweifaktor: vi.fn(),
+  erneuereNotfallcodes: vi.fn(),
+  setzeVerschluesselung: vi.fn(),
+  entferneSchutz: vi.fn(),
+  sperreApp: vi.fn(),
+  setzeRueckfrageLaden: vi.fn(),
+  ladeExport: vi.fn(),
+  waehleExportordner: vi.fn(),
+  starteExport: vi.fn(),
+  brecheExportAb: vi.fn(),
   dateiUrl: vi.fn((pfad: string) => `asset://${pfad}`),
 }));
 
 import App from "./App.svelte";
 import {
+  ladeSchutz,
+  richteSchutzEin,
+  meldeAn,
+  setzePasswortZurueck,
+  aenderePasswort,
+  beginneZweifaktor,
+  bestaetigeZweifaktor,
+  entferneZweifaktor,
+  erneuereNotfallcodes,
+  setzeVerschluesselung,
+  entferneSchutz,
+  sperreApp,
+  setzeRueckfrageLaden,
+  ladeExport,
+  waehleExportordner,
+  starteExport,
+  brecheExportAb,
+  type Exportstand,
+  type Schutz,
   loescheArbeitsbereich,
   ladePapierkorb,
   holeAusPapierkorb,
@@ -141,6 +177,11 @@ async function kategorie(name: string) {
   await fireEvent.click(within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" })).getByRole("button", { name }));
 }
 
+/** Wie kategorie, wartet aber erst, bis die Einstellungen da sind. */
+async function kategorieSpaeter(name: string) {
+  await fireEvent.click(within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" })).getByRole("button", { name }));
+}
+
 const geloestesFenster: Bedienung = {
   ...bedienung,
   fenstername: "fenster-1",
@@ -155,6 +196,10 @@ const sicherungsstand: Sicherungsstand = {
   sicherungen: [],
   problem: null,
 };
+const ohneSchutz: Schutz = { eingerichtet: false, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0, gesperrt: false, problem: null };
+const mitSchutz: Schutz = { ...ohneSchutz, eingerichtet: true, notfallcodes: 10 };
+const exportstand: Exportstand = { einstellung: {}, umfang: { dateien: 12, bytes: 5 * 1024 * 1024 }, laeuft: false };
+const zehnCodes = Array.from({ length: 10 }, (_, i) => `AAAA-BBBB-CCCC-${String(i + 1).padStart(4, "0")}`);
 const schoner: SchonerAntwort = { einstellung: { an: true, minuten: 15, quelle: "hauptmenue" }, eigene: [] };
 const bereichsplaetze: Bereichsplaetze[] = [{ id: "abcdefgh12345", name: "World of Empire", plaetze }];
 
@@ -209,6 +254,9 @@ beforeEach(() => {
   vi.mocked(ladeSicherung).mockResolvedValue(sicherungsstand);
   vi.mocked(ladeBereichsplaetze).mockResolvedValue(bereichsplaetze);
   vi.mocked(ladeSchoner).mockResolvedValue(schoner);
+  vi.mocked(ladeSchutz).mockResolvedValue(ohneSchutz);
+  vi.mocked(ladeExport).mockResolvedValue(exportstand);
+  vi.mocked(setzeRueckfrageLaden).mockImplementation(async (an) => ({ eingerichtet: true, rueckfrage_laden: an }));
   vi.mocked(speichereSchoner).mockImplementation(async (einstellung) => ({ ...schoner, einstellung }));
   vi.mocked(dockeFensterAn).mockResolvedValue();
   vi.mocked(merkeSeitenleiste).mockResolvedValue();
@@ -487,6 +535,7 @@ describe("Einstellungen in Kategorien", () => {
       "Fenster",
       "Hotkeys",
       "Daten",
+      "Sicherheit",
       "Sicherung",
       "Speicherplätze",
       "Sonstiges",
@@ -502,7 +551,8 @@ describe("Einstellungen in Kategorien", () => {
       ["Fenster", ["Fenster"]],
       ["Hotkeys", ["Tastenkürzel"]],
       ["Daten", ["Datenordner"]],
-      ["Speicherplätze", ["Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
+      ["Sicherheit", ["Admin-Passwort"]],
+      ["Speicherplätze", ["Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
       ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
     ];
     for (const [name, karten] of erwartet) {
@@ -670,8 +720,39 @@ describe("Speicherplätze für Einstellungen", () => {
     vi.mocked(ladeVonPlatz).mockResolvedValue();
     await oeffne();
     await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    expect(ladeVonPlatz, "geladen wird erst nach Rückfrage").not.toHaveBeenCalled();
+    expect(platz(2).getByText("Die jetzigen Einstellungen werden ersetzt.")).toBeTruthy();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Abbrechen" }));
+    expect(platz(2).queryByRole("button", { name: "Wirklich laden" })).toBeNull();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich laden" }));
     expect(ladeVonPlatz).toHaveBeenCalledWith(2);
     expect(await screen.findByText("„Spielabend“ ist geladen.")).toBeTruthy();
+  });
+
+  it("lädt ohne Rückfrage, wenn sie abgeschaltet ist, und lässt sie wieder einschalten", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, allgemein: { eingerichtet: true, rueckfrage_laden: false } });
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(belegt);
+    vi.mocked(ladeVonPlatz).mockResolvedValue();
+    await oeffne();
+    const schalter = screen.getByRole("switch", { name: /Vor dem Laden eines Speicherplatzes nachfragen/ }) as HTMLInputElement;
+    expect(schalter.checked).toBe(false);
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    expect(ladeVonPlatz).toHaveBeenCalledWith(2);
+
+    await fireEvent.click(schalter);
+    expect(setzeRueckfrageLaden).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(platz(2).getByRole("button", { name: "Laden" })).toBeTruthy());
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    expect(ladeVonPlatz, "mit Rückfrage bleibt es bei dem einen Mal").toHaveBeenCalledTimes(1);
+    expect(platz(2).getByRole("button", { name: "Wirklich laden" })).toBeTruthy();
+  });
+
+  it("übernimmt die Rückfrage, wenn ein anderes Fenster sie umstellt", async () => {
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(belegt);
+    await oeffne();
+    empfaenger<unknown>("allgemein")({ von: "fenster-1", inhalt: { eingerichtet: true, rueckfrage_laden: false } });
+    await waitFor(() => expect((screen.getByRole("switch", { name: /Vor dem Laden/ }) as HTMLInputElement).checked).toBe(false));
   });
 
   it("ersetzt und leert einen belegten Platz erst nach Rückfrage", async () => {
@@ -705,6 +786,7 @@ describe("Speicherplätze für Einstellungen", () => {
     expect(platz(3).getByText("3. Nicht lesbar")).toBeTruthy();
     expect(platz(3).getByRole("button", { name: "Leeren" })).toBeTruthy();
     await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich laden" }));
     expect(await screen.findByText(/ist leer oder es gibt ihn nicht/)).toBeTruthy();
   });
 
@@ -727,7 +809,7 @@ describe("Einrichtungsassistent", () => {
   it("erscheint beim ersten Start und führt durch alle Schritte", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue(neu);
     vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
-    vi.mocked(legeArbeitsbereichAn).mockResolvedValue(welt);
+    vi.mocked(richteSchutzEin).mockResolvedValue({ schutz: mitSchutz, codes: zehnCodes });
     render(App);
     await screen.findByRole("dialog", { name: "Kaiserreich einrichten" });
     expect(schritt()).toBe("Schritt 1 von 5: Willkommen");
@@ -744,13 +826,23 @@ describe("Einrichtungsassistent", () => {
     expect(assistent().getByLabelText(/Sparmodus/)).toBeTruthy();
 
     await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
-    expect(schritt()).toBe("Schritt 4 von 5: Erster Arbeitsbereich");
-    await fireEvent.input(assistent().getByLabelText("Name"), { target: { value: "World of Empire" } });
-    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
-    await fireEvent.click(assistent().getByRole("button", { name: "Anlegen" }));
-    expect(legeArbeitsbereichAn).toHaveBeenCalledWith("World of Empire", "welt");
-    expect(await assistent().findByText("„World of Empire“ ist angelegt.")).toBeTruthy();
-    expect(assistent().getByTestId("einrichtung-bereiche").textContent).toContain("World of Empire");
+    expect(schritt()).toBe("Schritt 4 von 5: Admin-Passwort");
+    expect(assistent().queryByLabelText("Name"), "Arbeitsbereiche legt der Assistent nicht mehr an").toBeNull();
+    const einrichten = assistent().getByRole("button", { name: "Admin-Passwort einrichten" }) as HTMLButtonElement;
+    await fireEvent.input(assistent().getByLabelText(/^Admin-Passwort \(/), { target: { value: "kurz" } });
+    await fireEvent.input(assistent().getByLabelText("Passwort wiederholen"), { target: { value: "kurz" } });
+    expect(einrichten.disabled, "unter acht Zeichen geht es nicht weiter").toBe(true);
+    await fireEvent.input(assistent().getByLabelText(/^Admin-Passwort \(/), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(assistent().getByLabelText("Passwort wiederholen"), { target: { value: "ein anderes Passwort" } });
+    expect(assistent().getByText("Die beiden Passwörter stimmen noch nicht überein.")).toBeTruthy();
+    expect(einrichten.disabled).toBe(true);
+    await fireEvent.input(assistent().getByLabelText("Passwort wiederholen"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(einrichten);
+    expect(richteSchutzEin).toHaveBeenCalledWith("ein langes Passwort");
+    const codes = within(await assistent().findByTestId("notfallcodes"));
+    expect(codes.getAllByRole("listitem")).toHaveLength(10);
+    expect(codes.getByText("AAAA-BBBB-CCCC-0001")).toBeTruthy();
+    expect(assistent().getByTestId("schutz-stand").textContent).toContain("eingerichtet");
 
     await fireEvent.click(assistent().getByRole("button", { name: "Zurück" }));
     expect(schritt()).toBe("Schritt 3 von 5: Aussehen");
@@ -1379,6 +1471,10 @@ describe("Gesichertes und Sicherung", () => {
     await waitFor(() => expect(stelleSicherungEin).toHaveBeenCalledWith({ beim_start: true, beim_schliessen: false, behalten: 30 }));
     await fireEvent.change(screen.getByLabelText("So viele Sicherungen bleiben"), { target: { value: "50" } });
     await waitFor(() => expect(stelleSicherungEin).toHaveBeenLastCalledWith({ beim_start: true, beim_schliessen: false, behalten: 50 }));
+    const videos = screen.getByRole("switch", { name: /Videos mitsichern/ }) as HTMLInputElement;
+    expect(videos.checked, "ab Werk werden Videos gesichert").toBe(true);
+    await fireEvent.click(videos);
+    await waitFor(() => expect(stelleSicherungEin).toHaveBeenLastCalledWith({ beim_start: true, beim_schliessen: false, behalten: 50, videos: false }));
 
     expect(screen.queryByRole("button", { name: "Zurück zum Standardordner" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
@@ -1402,6 +1498,9 @@ describe("Gesichertes und Sicherung", () => {
     await waitFor(() => expect(speichereBereichAufPlatz).toHaveBeenCalledWith("abcdefgh12345", 1, "Vor dem Umbau"));
     expect(await screen.findByText("Der jetzige Stand von „World of Empire“ liegt auf Speicherplatz 1.")).toBeTruthy();
     await fireEvent.click(await platz.findByRole("button", { name: "Laden" }));
+    expect(ladeBereichVonPlatz).not.toHaveBeenCalled();
+    expect(platz.getByText(/Der jetzige Stand dieses Arbeitsbereichs wird ersetzt/)).toBeTruthy();
+    await fireEvent.click(platz.getByRole("button", { name: "Wirklich laden" }));
     await waitFor(() => expect(ladeBereichVonPlatz).toHaveBeenCalledWith("abcdefgh12345", 1));
     expect(speichereAufPlatz, "die Speicherplätze der Einstellungen bleiben unberührt").not.toHaveBeenCalled();
   });
@@ -1500,5 +1599,356 @@ describe("Bildschirmschoner", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Admin-Schutz", () => {
+  const gesperrt: Schutz = { ...mitSchutz, gesperrt: true };
+  const feld = (name: string | RegExp) => screen.getByLabelText(name) as HTMLInputElement;
+  async function sicherheit() {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Sicherheit");
+  }
+  /** Gibt in der offenen Rückfrage das Passwort ein und bestätigt. */
+  async function bestaetige(knopf: string) {
+    await fireEvent.input(feld("Zur Bestätigung dein Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(screen.getByRole("button", { name: knopf }));
+  }
+
+  it("zeigt gesperrt nur die Anmeldung und holt nichts aus den Welten", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+    render(App);
+    expect(await screen.findByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeTruthy();
+    expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Anmeldung");
+    expect(ladeArbeitsbereiche, "gesperrt fragt das Fenster nicht nach Arbeitsbereichen").not.toHaveBeenCalled();
+    expect(ladeHauptmenue).not.toHaveBeenCalled();
+    expect(ladeSicherung).not.toHaveBeenCalled();
+    expect(screen.queryByRole("navigation", { name: "Hauptmenü" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Jetzt sichern" }), "die Leiste zeigt nur die Fensterknöpfe").toBeNull();
+    expect(screen.getByRole("button", { name: "Schließen" })).toBeTruthy();
+    expect(screen.queryByLabelText(/Code aus der Authenticator-App/), "ohne zweiten Faktor kein Feld für den Code").toBeNull();
+
+    // Tastenkürzel ruhen, solange gesperrt ist.
+    await druecke(",", { ctrlKey: true });
+    expect(screen.queryByRole("navigation", { name: "Kategorien der Einstellungen" })).toBeNull();
+
+    const anmelden = screen.getByRole("button", { name: "Anmelden" }) as HTMLButtonElement;
+    expect(anmelden.disabled).toBe(true);
+    vi.mocked(meldeAn).mockRejectedValue({ art: "falsches_passwort", meldung: "Das Passwort stimmt nicht." });
+    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "falsch" } });
+    await fireEvent.click(anmelden);
+    expect((await screen.findByRole("alert")).textContent).toContain("Das Passwort stimmt nicht.");
+    expect(feld("Admin-Passwort").value, "das falsche Passwort bleibt nicht stehen").toBe("");
+
+    vi.mocked(meldeAn).mockResolvedValue({ schutz: mitSchutz, notfallcode_benutzt: false });
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", null);
+    expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+    expect(ladeArbeitsbereiche).toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeNull();
+  });
+
+  it("nennt die Wartezeit nach zu vielen Fehlversuchen", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+    vi.mocked(meldeAn).mockRejectedValue({ art: "zu_viele_versuche", meldung: "Zu viele Fehlversuche. Bitte warte 30 Sekunden." });
+    render(App);
+    await fireEvent.input(await screen.findByLabelText("Admin-Passwort"), { target: { value: "geraten" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("warte 30 Sekunden");
+  });
+
+  it("verlangt mit zweitem Faktor einen Code und meldet einen verbrauchten Notfall-Code", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...gesperrt, zweifaktor: true });
+    vi.mocked(meldeAn).mockRejectedValueOnce({ art: "code_noetig", meldung: "Es fehlt der Code." });
+    render(App);
+    await fireEvent.input(await screen.findByLabelText("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Code aus deiner Authenticator-App");
+
+    vi.mocked(meldeAn).mockResolvedValue({ schutz: { ...mitSchutz, zweifaktor: true, notfallcodes: 9 }, notfallcode_benutzt: true });
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, zweifaktor: true, notfallcodes: 9 });
+    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld("Code aus der Authenticator-App"), { target: { value: " AAAA-BBBB-CCCC-0001 " } });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", "AAAA-BBBB-CCCC-0001");
+    expect(await screen.findByText(/Ein Notfall-Code wurde verbraucht. Es sind noch 9 übrig./)).toBeTruthy();
+  });
+
+  it("setzt mit einem Notfall-Code ein neues Passwort", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Passwort vergessen" }));
+    expect(screen.getByRole("heading", { name: "Passwort vergessen" })).toBeTruthy();
+    const setzen = screen.getByRole("button", { name: "Neues Passwort setzen" }) as HTMLButtonElement;
+    await fireEvent.input(feld("Notfall-Code"), { target: { value: "AAAA-BBBB-CCCC-0002" } });
+    await fireEvent.input(feld(/^Neues Passwort \(/), { target: { value: "ganz neues Passwort" } });
+    expect(setzen.disabled, "erst mit der Wiederholung geht es weiter").toBe(true);
+    await fireEvent.input(feld("Neues Passwort wiederholen"), { target: { value: "ganz neues Passwort" } });
+
+    vi.mocked(setzePasswortZurueck).mockResolvedValue({ schutz: { ...mitSchutz, notfallcodes: 9 }, notfallcode_benutzt: true });
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, notfallcodes: 9 });
+    await fireEvent.click(setzen);
+    expect(setzePasswortZurueck).toHaveBeenCalledWith("AAAA-BBBB-CCCC-0002", null, "ganz neues Passwort");
+    expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+
+    // Der Weg zurück zur Anmeldung.
+    vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+    empfaenger<null>("datenwechsel")({ von: "app", inhalt: null });
+    await fireEvent.click(await screen.findByRole("button", { name: "Passwort vergessen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Zurück zur Anmeldung" }));
+    expect(screen.getByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeTruthy();
+  });
+
+  it("sperrt über das Schloss und mit Strg+L, ohne Schutz gibt es nichts zu sperren", async () => {
+    await bereit();
+    expect(screen.queryByRole("button", { name: "App sperren" }), "ohne Admin-Passwort kein Schloss").toBeNull();
+    await druecke("l", { ctrlKey: true });
+    expect(await screen.findByText(/richte zuerst unter Einstellungen › Sicherheit ein Admin-Passwort ein/)).toBeTruthy();
+    expect(sperreApp).not.toHaveBeenCalled();
+  });
+
+  it("zeigt nach dem Sperren die Anmeldung", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    vi.mocked(sperreApp).mockImplementation(async () => {
+      vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+      return gesperrt;
+    });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "App sperren" }));
+    expect(await screen.findByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeTruthy();
+    expect(sperreApp).toHaveBeenCalledTimes(1);
+    expect(speichereSitzung, "vor dem Sperren merkt sich die App die offenen Tabs").toHaveBeenCalled();
+    expect(screen.queryByRole("main")?.textContent ?? "").not.toContain("Arbeitsbereiche");
+
+    vi.mocked(meldeAn).mockResolvedValue({ schutz: mitSchutz, notfallcode_benutzt: false });
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    await fireEvent.click(await screen.findByRole("button", { name: /^Weiter/ }));
+    vi.mocked(sperreApp).mockClear();
+    await druecke("l", { ctrlKey: true });
+    await waitFor(() => expect(sperreApp).toHaveBeenCalledTimes(1));
+  });
+
+  it("richtet in den Einstellungen das Passwort ein und zeigt die Notfall-Codes genau einmal", async () => {
+    vi.mocked(richteSchutzEin).mockResolvedValue({ schutz: mitSchutz, codes: zehnCodes });
+    const schreibe = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: schreibe }, configurable: true });
+    await sicherheit();
+    await fireEvent.input(feld(/^Admin-Passwort \(/), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld("Passwort wiederholen"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Admin-Passwort einrichten" }));
+    const codes = within(await screen.findByTestId("notfallcodes"));
+    expect(codes.getAllByRole("listitem")).toHaveLength(10);
+    await fireEvent.click(codes.getByRole("button", { name: "In die Zwischenablage kopieren" }));
+    expect(schreibe).toHaveBeenCalledWith(zehnCodes.join("\n"));
+    expect(await codes.findByRole("button", { name: "Kopiert" })).toBeTruthy();
+    await fireEvent.click(codes.getByRole("button", { name: "Ich habe sie notiert" }));
+    expect(screen.queryByTestId("notfallcodes")).toBeNull();
+
+    expect(screen.getByTestId("schutz-stand").textContent).toContain("mit dem Passwort");
+    expect(screen.getByTestId("notfallcodes-stand").textContent).toBe("Noch 10 Notfall-Codes sind gültig.");
+    expect(screen.getByTestId("verschluesselung-stand").textContent).toContain("Die Verschlüsselung ist aus.");
+    expect(screen.getByRole("button", { name: "App sperren" }), "jetzt gibt es das Schloss in der Leiste").toBeTruthy();
+  });
+
+  it("meldet, wenn das Einrichten scheitert", async () => {
+    vi.mocked(richteSchutzEin).mockRejectedValue({ art: "schutz_vorhanden", meldung: "Es gibt schon einen Admin-Schutz." });
+    await sicherheit();
+    await fireEvent.input(feld(/^Admin-Passwort \(/), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld("Passwort wiederholen"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Admin-Passwort einrichten" }));
+    expect(await screen.findByText(/Es gibt schon einen Admin-Schutz/)).toBeTruthy();
+  });
+
+  it("ändert das Passwort", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    vi.mocked(aenderePasswort).mockResolvedValue();
+    await sicherheit();
+    const aendern = screen.getByRole("button", { name: "Passwort ändern" }) as HTMLButtonElement;
+    await fireEvent.input(feld("Jetziges Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld(/^Neues Passwort \(/), { target: { value: "noch ein Passwort" } });
+    expect(aendern.disabled).toBe(true);
+    await fireEvent.input(feld("Neues Passwort wiederholen"), { target: { value: "noch ein Passwort" } });
+    await fireEvent.click(aendern);
+    expect(aenderePasswort).toHaveBeenCalledWith("ein langes Passwort", "noch ein Passwort");
+    expect(await screen.findByText("Das Passwort ist geändert.")).toBeTruthy();
+    expect(feld("Jetziges Passwort").value).toBe("");
+  });
+
+  it("richtet die Authenticator-App mit QR-Code ein und entfernt sie wieder", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    vi.mocked(beginneZweifaktor).mockResolvedValue({
+      geheimnis: "ABCD EFGH IJKL MNOP",
+      adresse: "otpauth://totp/Kaiserreich:Admin?secret=ABCDEFGHIJKLMNOP",
+      qr_breite: 3,
+      qr: [true, false, true, false, true, false, true, false, true],
+    });
+    vi.mocked(bestaetigeZweifaktor).mockResolvedValue({ ...mitSchutz, zweifaktor: true });
+    await sicherheit();
+    await fireEvent.click(screen.getByRole("button", { name: "Authenticator-App einrichten" }));
+    const qr = await screen.findByRole("img", { name: "QR-Code für die Authenticator-App" });
+    expect(qr.getAttribute("viewBox"), "ringsum bleibt ein heller Rand von vier Feldern").toBe("0 0 11 11");
+    expect(qr.querySelector("path")?.getAttribute("d")).toBe("M4 4h1v1h-1zM6 4h1v1h-1zM5 5h1v1h-1zM4 6h1v1h-1zM6 6h1v1h-1z");
+    expect(screen.getByTestId("geheimnis").textContent).toBe("ABCD EFGH IJKL MNOP");
+
+    const bestaetigen = screen.getByRole("button", { name: "Bestätigen" }) as HTMLButtonElement;
+    expect(bestaetigen.disabled).toBe(true);
+    await fireEvent.input(feld("Code aus der App"), { target: { value: "123456" } });
+    await fireEvent.click(bestaetigen);
+    expect(bestaetigeZweifaktor).toHaveBeenCalledWith("123456");
+    expect(await screen.findByText(/Die Anmeldung verlangt zusätzlich einen Code/)).toBeTruthy();
+    expect(screen.getByTestId("schutz-stand").textContent).toContain("mit Passwort und Code aus der Authenticator-App");
+
+    vi.mocked(entferneZweifaktor).mockResolvedValue(mitSchutz);
+    await fireEvent.click(screen.getByRole("button", { name: "Authenticator-App entfernen" }));
+    expect(entferneZweifaktor, "erst nach dem Passwort").not.toHaveBeenCalled();
+    await bestaetige("Entfernen");
+    expect(entferneZweifaktor).toHaveBeenCalledWith("ein langes Passwort");
+    expect(await screen.findByRole("button", { name: "Authenticator-App einrichten" })).toBeTruthy();
+  });
+
+  it("erzeugt neue Notfall-Codes nur mit Passwort", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, notfallcodes: 1 });
+    vi.mocked(erneuereNotfallcodes).mockRejectedValueOnce({ art: "falsches_passwort", meldung: "Das Passwort stimmt nicht." });
+    await sicherheit();
+    expect(screen.getByTestId("notfallcodes-stand").textContent).toBe("Noch 1 Notfall-Code ist gültig.");
+    await fireEvent.click(screen.getByRole("button", { name: "Neue Notfall-Codes erzeugen" }));
+    await bestaetige("Neue erzeugen");
+    expect(await screen.findByText(/Das Passwort stimmt nicht/)).toBeTruthy();
+    expect(screen.queryByTestId("notfallcodes")).toBeNull();
+
+    vi.mocked(erneuereNotfallcodes).mockResolvedValue(zehnCodes);
+    await bestaetige("Neue erzeugen");
+    expect(within(await screen.findByTestId("notfallcodes")).getAllByRole("listitem")).toHaveLength(10);
+    expect(screen.getByTestId("notfallcodes-stand").textContent).toBe("Noch 10 Notfall-Codes sind gültig.");
+  });
+
+  it("schaltet die Verschlüsselung mit Passwort ein und zeigt den Fortschritt", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    let fertig: (s: Schutz) => void = () => {};
+    vi.mocked(setzeVerschluesselung).mockImplementation(() => new Promise((r) => (fertig = r)));
+    await sicherheit();
+    await fireEvent.click(screen.getByRole("button", { name: "Verschlüsselung einschalten" }));
+    await bestaetige("Einschalten");
+    expect(setzeVerschluesselung).toHaveBeenCalledWith(true, "ein langes Passwort");
+    vi.mocked(hoere).mock.calls.filter((c) => c[0] === "verschluesselung").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt: { fertig: 40, gesamt: 100 } }));
+    const balken = (await screen.findByRole("progressbar", { name: "Fortschritt der Umstellung" })) as HTMLProgressElement;
+    await waitFor(() => expect(balken.value).toBe(40));
+
+    fertig({ ...mitSchutz, verschluesselung: true });
+    expect(await screen.findByText("Deine Daten sind jetzt verschlüsselt.")).toBeTruthy();
+    expect(screen.getByTestId("verschluesselung-stand").textContent).toContain("Die Verschlüsselung ist an.");
+    expect((screen.getByRole("button", { name: "Admin-Schutz entfernen" }) as HTMLButtonElement).disabled, "verschlüsselt lässt sich der Schutz nicht entfernen").toBe(true);
+    expect(screen.getByRole("button", { name: "Verschlüsselung ausschalten" })).toBeTruthy();
+  });
+
+  it("entfernt den Schutz nur mit Passwort", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    vi.mocked(entferneSchutz).mockResolvedValue(ohneSchutz);
+    await sicherheit();
+    await fireEvent.click(screen.getByRole("button", { name: "Admin-Schutz entfernen" }));
+    expect(entferneSchutz).not.toHaveBeenCalled();
+    await bestaetige("Wirklich entfernen");
+    expect(entferneSchutz).toHaveBeenCalledWith("ein langes Passwort");
+    expect(await screen.findByRole("button", { name: "Admin-Passwort einrichten" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "App sperren" })).toBeNull();
+  });
+
+  it("lässt den Schutz in gelösten Fenstern nur ansehen", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
+    render(App);
+    await kategorieSpaeter("Sicherheit");
+    expect(await screen.findByText("Den Admin-Schutz stellst du im Hauptfenster ein.")).toBeTruthy();
+  });
+});
+
+describe("Komplett-Export", () => {
+  const mitOrdner: Exportstand = { ...exportstand, einstellung: { ordner: "F:\\Export" } };
+  const melde = (inhalt: unknown) =>
+    vi.mocked(hoere).mock.calls.filter((c) => c[0] === "export").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt }));
+  async function oeffne() {
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Gesichertes" }));
+    await screen.findByTestId("export-umfang");
+  }
+
+  it("verlangt zuerst einen Zielordner und nennt Umfang und geschätzte Dauer", async () => {
+    vi.mocked(waehleExportordner).mockResolvedValueOnce(null).mockResolvedValue(mitOrdner);
+    await oeffne();
+    expect(screen.getByTestId("export-zuletzt").textContent).toBe("Bisher wurde noch nicht exportiert.");
+    expect(screen.getByTestId("export-umfang").textContent).toContain("12 Dateien, 5,0 MB");
+    expect(screen.getByTestId("export-umfang").textContent).toContain("Geschätzte Dauer: wenige Sekunden.");
+    const start = screen.getByRole("button", { name: "Jetzt exportieren" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Zielordner wählen …" }));
+    await waitFor(() => expect(waehleExportordner).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("export-ordner"), "abgebrochene Auswahl ändert nichts").toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Zielordner wählen …" }));
+    expect((await screen.findByTestId("export-ordner")).textContent).toBe("F:\\Export");
+    expect((screen.getByRole("button", { name: "Jetzt exportieren" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("zeigt Fortschritt und Restzeit, danach Datei und Datum", async () => {
+    vi.mocked(ladeExport).mockResolvedValue(mitOrdner);
+    vi.mocked(starteExport).mockResolvedValue();
+    await oeffne();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
+      await fireEvent.click(screen.getByRole("button", { name: "Jetzt exportieren" }));
+      expect(starteExport).toHaveBeenCalledTimes(1);
+      const balken = (await screen.findByRole("progressbar", { name: "Fortschritt des Exports" })) as HTMLProgressElement;
+      expect(screen.queryByRole("button", { name: "Jetzt exportieren" }), "während des Exports gibt es nur Abbrechen").toBeNull();
+
+      vi.setSystemTime(new Date("2026-12-14T12:00:10Z"));
+      melde({ fertig: 1024 * 1024, gesamt: 5 * 1024 * 1024, laeuft: true, datei: null, fehler: null, abgebrochen: false });
+      await waitFor(() => expect(balken.value).toBe(20));
+      expect(screen.getByTestId("export-lauf").textContent).toContain("20 %, 1,0 MB von 5,0 MB.");
+      expect(screen.getByTestId("export-lauf").textContent, "10 Sekunden für ein Fünftel, also noch 40").toContain("Noch etwa 40 Sekunden.");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    vi.mocked(ladeExport).mockResolvedValue({
+      ...mitOrdner,
+      einstellung: { ordner: "F:\\Export", zuletzt: "2026-12-14T12:00:50Z", dauer_sekunden: 50, umfang: 5 * 1024 * 1024 },
+      umfang: { dateien: 24, bytes: 10 * 1024 * 1024 },
+    });
+    melde({ fertig: 5, gesamt: 5, laeuft: false, datei: "F:\\Export\\Kaiserreich-Export-2026-12-14.zip", fehler: null, abgebrochen: false });
+    expect(await screen.findByText(/Der Export ist fertig: F:\\Export\\Kaiserreich-Export-2026-12-14.zip/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("export-zuletzt").textContent).toMatch(/^Letzter Export: 14\.12\.2026/));
+    expect(screen.getByTestId("export-umfang").textContent, "doppelter Umfang, doppelte Dauer").toContain("Geschätzte Dauer: etwa 2 Minuten.");
+    expect(screen.queryByRole("progressbar", { name: "Fortschritt des Exports" })).toBeNull();
+  });
+
+  it("bricht ab und meldet Fehler", async () => {
+    vi.mocked(ladeExport).mockResolvedValue({ ...mitOrdner, laeuft: true });
+    vi.mocked(brecheExportAb).mockResolvedValue();
+    await oeffne();
+    expect(screen.getByRole("progressbar", { name: "Fortschritt des Exports" }), "ein laufender Export ist auch nach dem Öffnen der Seite zu sehen").toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Export abbrechen" }));
+    expect(brecheExportAb).toHaveBeenCalledTimes(1);
+    vi.mocked(ladeExport).mockResolvedValue(mitOrdner);
+    melde({ fertig: 0, gesamt: 0, laeuft: false, datei: null, fehler: null, abgebrochen: true });
+    expect(await screen.findByText(/Der Export wurde abgebrochen/)).toBeTruthy();
+
+    vi.mocked(starteExport).mockRejectedValue({ art: "ein_ausgabe", meldung: "Der Ordner F:\\Export ist nicht erreichbar." });
+    await fireEvent.click(await screen.findByRole("button", { name: "Jetzt exportieren" }));
+    expect(await screen.findByText(/ist nicht erreichbar/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Jetzt exportieren" })).toBeTruthy();
+
+    melde({ fertig: 0, gesamt: 0, laeuft: false, datei: null, fehler: "Der Datenträger ist voll.", abgebrochen: false });
+    expect(await screen.findByText(/Der Datenträger ist voll/)).toBeTruthy();
+  });
+
+  it("sagt bei eingeschalteter Verschlüsselung, dass der Export verschlüsselt bleibt", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, verschluesselung: true });
+    await oeffne();
+    expect(screen.getByText(/Der Export enthält die Daten so, wie sie auf der Platte liegen, also verschlüsselt/)).toBeTruthy();
   });
 });

@@ -56,6 +56,14 @@ import {
   type Sitzung,
   type Tabgabe,
   type Tastenkuerzel,
+  ladeSchutz,
+  neueMedienrunde,
+  setzeRueckfrageLaden,
+  sperreApp,
+  type Allgemein,
+  type Anmeldeantwort,
+  type Bedienung,
+  type Schutz,
 } from "./kern";
 
 export class Zustand {
@@ -79,6 +87,12 @@ export class Zustand {
   schonerAktiv = $state(false);
   /** Zählt hoch, wenn sich Sicherungen, Speicherplätze oder der Papierkorb geändert haben. */
   gesichertesStand = $state(0);
+  /** Der Admin-Schutz: ob er eingerichtet ist und ob die App gerade gesperrt ist. */
+  schutz = $state<Schutz | null>(null);
+  /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. */
+  rueckfrageLaden = $state(true);
+  #frisch: Promise<void> | null = null;
+  #nochmal = false;
   #notizUhr: ReturnType<typeof setTimeout> | null = null;
 
   fenstername = $state("main");
@@ -114,12 +128,40 @@ export class Zustand {
     return this.info !== null && this.ort !== null;
   }
 
+  /** Wahr, solange ein Admin-Schutz eingerichtet und niemand angemeldet ist. */
+  get gesperrt(): boolean {
+    return this.schutz?.gesperrt === true;
+  }
+
+  #uebernimmBedienung(bedienung: Bedienung) {
+    this.fenstername = bedienung.fenstername;
+    this.hauptfenster = bedienung.hauptfenster;
+    this.modus = bedienung.fenster.modus;
+    this.seitenleiste = bedienung.fenster.seitenleiste;
+    this.kuerzel = bedienung.tastenkuerzel;
+    this.geloesteMerken = bedienung.fenster.geloeste_merken;
+    this.rueckfrageLaden = bedienung.allgemein.rueckfrage_laden !== false;
+  }
+
   async lade() {
     // Das Aussehen zuerst, damit die App gleich im richtigen Design erscheint.
     ladeAussehen()
       .then((a) => this.uebernimmAussehen(a))
       .catch(() => {});
     try {
+      this.schutz = (await ladeSchutz()) ?? null;
+      if (this.gesperrt) {
+        // Gesperrt gibt der Kern nichts aus den Welten heraus. Geladen wird
+        // nur, was das Fenster für die Anmeldung braucht.
+        const [info, ort, bedienung] = await Promise.all([ladeAppInfo(), ladeDatenort(), ladeBedienung()]);
+        this.#uebernimmBedienung(bedienung);
+        this.bereiche = [];
+        this.menue = null;
+        this.info = info;
+        this.ort = ort;
+        this.#hoereZu();
+        return;
+      }
       const [info, ort, bereiche, bedienung] = await Promise.all([
         ladeAppInfo(),
         ladeDatenort(),
@@ -127,12 +169,7 @@ export class Zustand {
         ladeBedienung(),
       ]);
       this.bereiche = bereiche;
-      this.fenstername = bedienung.fenstername;
-      this.hauptfenster = bedienung.hauptfenster;
-      this.modus = bedienung.fenster.modus;
-      this.seitenleiste = bedienung.fenster.seitenleiste;
-      this.kuerzel = bedienung.tastenkuerzel;
-      this.geloesteMerken = bedienung.fenster.geloeste_merken;
+      this.#uebernimmBedienung(bedienung);
       if (bedienung.tabs) this.flaeche = Arbeitsflaeche.aus(bedienung.tabs);
       if (bedienung.hauptfenster) {
         this.sitzung = await ladeSitzung().catch(() => null);
@@ -208,6 +245,13 @@ export class Zustand {
         if (this.hauptfenster) this.#pruefeSicherung(n.inhalt);
       }),
       hoere<null>("papierkorb", () => void this.gesichertesStand++),
+      hoere<Schutz>("schutz", (n) => {
+        // Sperren und Entsperren laufen über „datenwechsel“ und die Anmeldung selbst.
+        if (!this.gesperrt && !n.inhalt.gesperrt) this.schutz = n.inhalt;
+      }),
+      hoere<Allgemein>("allgemein", (n) => {
+        this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
+      }),
       hoere<null>("bereichsplaetze", () => void this.gesichertesStand++),
       // Anderer Datenordner oder zurückgespielte Sicherung: alles neu laden.
       hoere<null>("datenwechsel", () => {
@@ -250,14 +294,66 @@ export class Zustand {
   }
 
   /** Lädt nach einem großen Wechsel der Daten alles neu und zeigt das Hauptmenü. */
-  async #beginneFrisch() {
-    this.beende();
-    this.verlauf.leere();
-    this.flaeche = new Arbeitsflaeche();
-    this.sitzung = null;
-    this.begonnen = false;
-    if (this.hauptfenster) this.ansicht = "menue";
-    await this.lade();
+  #beginneFrisch(): Promise<void> {
+    // Kommt die Aufforderung, während schon neu geladen wird, folgt danach
+    // genau ein weiterer Durchgang, damit der letzte Stand sicher ankommt.
+    if (this.#frisch) {
+      this.#nochmal = true;
+      return this.#frisch;
+    }
+    this.#frisch = (async () => {
+      this.beende();
+      this.verlauf.leere();
+      this.flaeche = new Arbeitsflaeche();
+      this.sitzung = null;
+      this.begonnen = false;
+      this.einrichtung = false;
+      neueMedienrunde();
+      if (this.hauptfenster) this.ansicht = "menue";
+      await this.lade();
+      while (this.#nochmal) {
+        this.#nochmal = false;
+        this.beende();
+        await this.lade();
+      }
+    })().finally(() => (this.#frisch = null));
+    return this.#frisch;
+  }
+
+  // ---------- Admin-Schutz ----------
+
+  /** Nach gelungener Anmeldung: alles laden, was vorher gesperrt war. */
+  async nachAnmeldung(antwort: Anmeldeantwort) {
+    this.meldung = null;
+    await this.#beginneFrisch();
+    if (antwort.notfallcode_benutzt) {
+      const uebrig = antwort.schutz.notfallcodes;
+      this.melde(
+        uebrig > 0
+          ? `Ein Notfall-Code wurde verbraucht. Es sind noch ${uebrig} übrig.`
+          : "Dein letzter Notfall-Code ist verbraucht. Erzeuge unter Einstellungen › Sicherheit neue.",
+      );
+    }
+  }
+
+  /** Sperrt die App. Ohne Admin-Schutz gibt es nichts zu sperren. */
+  async sperre() {
+    if (!this.schutz?.eingerichtet) {
+      this.melde("Zum Sperren richte zuerst unter Einstellungen › Sicherheit ein Admin-Passwort ein.");
+      return;
+    }
+    await this.sichereSitzung();
+    await this.#versuche(async () => {
+      await sperreApp();
+      await this.#beginneFrisch();
+    });
+  }
+
+  setzeRueckfrageLaden(an: boolean) {
+    this.rueckfrageLaden = an;
+    return this.#versuche(async () => {
+      this.rueckfrageLaden = (await setzeRueckfrageLaden(an)).rueckfrage_laden !== false;
+    });
   }
 
   // ---------- Rückgängig ----------
@@ -533,6 +629,7 @@ export class Zustand {
     if (befehl === "bearbeiten.zurueck") return void this.zurueck();
     if (befehl === "bearbeiten.wieder") return void this.wiederhole();
     if (befehl === "bearbeiten.sichern") return void this.sichere();
+    if (befehl === "app.sperren") return void this.sperre();
     if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
     if (befehl.startsWith("seite:")) {
       const seite = befehl.slice("seite:".length);

@@ -71,10 +71,106 @@ export const nimmStandardordner = () => invoke<Datenort>("datenordner_standard")
 export interface Allgemein {
   /** Wahr, sobald der Einrichtungsassistent einmal durchlaufen ist. */
   eingerichtet: boolean;
+  /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. Fehlt die Angabe, fragt sie nach. */
+  rueckfrage_laden?: boolean;
   [weitere: string]: unknown;
 }
 
 export const schliesseEinrichtungAb = () => invoke<Allgemein>("einrichtung_abschliessen");
+export const setzeRueckfrageLaden = (an: boolean) => invoke<Allgemein>("rueckfrage_laden_setzen", { an });
+
+// ---------- Admin-Schutz ----------
+
+export interface Schutz {
+  eingerichtet: boolean;
+  /** Ob zur Anmeldung ein Code aus der Authenticator-App nötig ist. */
+  zweifaktor: boolean;
+  verschluesselung: boolean;
+  /** Wahr, wenn eine Umstellung der Verschlüsselung noch nicht fertig ist. */
+  umstellung: boolean;
+  /** So viele Notfall-Codes sind noch gültig. */
+  notfallcodes: number;
+  /** Wahr, wenn ein Schutz eingerichtet und niemand angemeldet ist. */
+  gesperrt: boolean;
+  /** Gesetzt, wenn die Schutzdatei nicht lesbar ist. */
+  problem: string | null;
+}
+
+export interface Anmeldeantwort {
+  schutz: Schutz;
+  /** Wahr, wenn dabei ein Notfall-Code verbraucht wurde. */
+  notfallcode_benutzt: boolean;
+}
+
+export interface Zweifaktorentwurf {
+  /** Das Geheimnis zum Abtippen, in Vierergruppen. */
+  geheimnis: string;
+  adresse: string;
+  /** Seitenlänge des QR-Codes in Feldern. */
+  qr_breite: number;
+  /** Die Felder zeilenweise, wahr heißt dunkel. */
+  qr: boolean[];
+}
+
+/** Fortschritt beim Umstellen der Verschlüsselung, in Byte. */
+export interface Umstellung {
+  fertig: number;
+  gesamt: number;
+}
+
+export const ladeSchutz = () => invoke<Schutz>("schutz_stand");
+/** Richtet den Admin-Schutz ein. Die Notfall-Codes sind nur dieses eine Mal zu sehen. */
+export const richteSchutzEin = (passwort: string) => invoke<{ schutz: Schutz; codes: string[] }>("schutz_einrichten", { passwort });
+export const meldeAn = (passwort: string, code: string | null) => invoke<Anmeldeantwort>("schutz_anmelden", { passwort, code });
+export const setzePasswortZurueck = (notfallcode: string, code: string | null, neues: string) =>
+  invoke<Anmeldeantwort>("schutz_passwort_vergessen", { notfallcode, code, neues });
+export const aenderePasswort = (altes: string, neues: string) => invoke<void>("schutz_passwort_aendern", { altes, neues });
+export const beginneZweifaktor = () => invoke<Zweifaktorentwurf>("schutz_zweifaktor_beginnen");
+export const bestaetigeZweifaktor = (code: string) => invoke<Schutz>("schutz_zweifaktor_bestaetigen", { code });
+export const entferneZweifaktor = (passwort: string) => invoke<Schutz>("schutz_zweifaktor_entfernen", { passwort });
+export const erneuereNotfallcodes = (passwort: string) => invoke<string[]>("schutz_notfallcodes_erneuern", { passwort });
+export const setzeVerschluesselung = (an: boolean, passwort: string) => invoke<Schutz>("schutz_verschluesselung", { an, passwort });
+export const entferneSchutz = (passwort: string) => invoke<Schutz>("schutz_entfernen", { passwort });
+/** Sperrt die App. Danach zeigt das Hauptfenster die Anmeldung. */
+export const sperreApp = () => invoke<Schutz>("sperren");
+
+// ---------- Komplett-Export ----------
+
+export interface Exporteinstellung {
+  /** Der zuletzt gewählte Zielordner. */
+  ordner?: string | null;
+  /** Wann zuletzt exportiert wurde. */
+  zuletzt?: string | null;
+  /** Wie lange der letzte Export gedauert hat. */
+  dauer_sekunden?: number | null;
+  /** Wie groß der Datenordner beim letzten Export war, in Byte. */
+  umfang?: number | null;
+  [weitere: string]: unknown;
+}
+
+export interface Exportstand {
+  einstellung: Exporteinstellung;
+  /** Wie viel ein Export jetzt umfassen würde. */
+  umfang: { dateien: number; bytes: number };
+  laeuft: boolean;
+}
+
+export interface Exportfortschritt {
+  fertig: number;
+  gesamt: number;
+  laeuft: boolean;
+  /** Gesetzt, sobald die Datei fertig ist. */
+  datei: string | null;
+  fehler: string | null;
+  abgebrochen: boolean;
+}
+
+export const ladeExport = () => invoke<Exportstand>("export_stand");
+/** Öffnet den Ordnerdialog. Liefert null, wenn der Nutzer abbricht. */
+export const waehleExportordner = () => invoke<Exportstand | null>("export_ordner_waehlen");
+/** Startet den Export. Der Fortschritt kommt über die Nachricht „export“. */
+export const starteExport = () => invoke<void>("export_starten");
+export const brecheExportAb = () => invoke<void>("export_abbrechen");
 
 // ---------- Speicherplätze für Einstellungen ----------
 
@@ -128,6 +224,8 @@ export interface Sicherungseinstellung {
   beim_schliessen: boolean;
   /** So viele Sicherungen bleiben, 5 bis 200. */
   behalten: number;
+  /** Ob Videos mitgesichert werden. Fehlt die Angabe, werden sie gesichert. */
+  videos?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -238,7 +336,7 @@ export const waehleHintergrund = () => invoke<AussehenAntwort | null>("hintergru
 
 /** Adresse, unter der das Fenster das Hintergrundbild laden darf. */
 export function hintergrundUrl(antwort: AussehenAntwort): string | null {
-  return antwort.hintergrund_pfad ? convertFileSrc(antwort.hintergrund_pfad) : null;
+  return antwort.hintergrund_pfad ? dateiUrl(antwort.hintergrund_pfad) : null;
 }
 
 // ---------- Fenster und Bedienung ----------
@@ -341,8 +439,12 @@ export const fuegeMenueHintergruendeHinzu = (bereich: string) =>
   invoke<number>("menue_hintergruende_hinzufuegen", { bereich });
 export const ladeSitzung = () => invoke<Sitzung | null>("sitzung");
 export const speichereSitzung = (sitzung: Sitzung) => invoke<void>("sitzung_speichern", { sitzung });
-/** Adresse, unter der das Fenster eine freigegebene Datei laden darf. */
-export const dateiUrl = (pfad: string) => convertFileSrc(pfad);
+let medienrunde = 0;
+/** Nach An- und Abmelden gelten neue Adressen, damit kein Bild von vorher hängen bleibt. */
+export const neueMedienrunde = () => void medienrunde++;
+/** Adresse, unter der das Fenster ein Bild, Video oder Musikstück aus dem
+    Datenordner laden darf. Der Kern entschlüsselt es dabei, falls nötig. */
+export const dateiUrl = (pfad: string) => `${convertFileSrc(pfad, "medien")}?r=${medienrunde}`;
 
 /** Nachricht eines Fensters an alle Fenster der App. */
 export interface Nachricht<T> {
@@ -365,6 +467,10 @@ export function hoere<T>(
     | "sicherung"
     | "bereichsplaetze"
     | "schoner"
+    | "schutz"
+    | "allgemein"
+    | "verschluesselung"
+    | "export"
     | "datenwechsel",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {

@@ -40,7 +40,7 @@
   <span class="titel" data-testid="fenstertitel" data-tauri-drag-region={versteckt ? undefined : ""}>{titel}</span>
 
   <div class="fensterknoepfe">
-    {#if z.bereit}
+    {#if z.bereit && !z.gesperrt}
       <button
         type="button"
         class="knopf"
@@ -64,6 +64,11 @@
       <button type="button" class="knopf" aria-label="Jetzt sichern" title="Jetzt sichern" onclick={() => z.sichere()}>
         <Zeichen name="sichern" />
       </button>
+      {#if z.schutz?.eingerichtet && z.hauptfenster}
+        <button type="button" class="knopf" aria-label="App sperren" title="App sperren" onclick={() => z.sperre()}>
+          <Zeichen name="schloss" />
+        </button>
+      {/if}
     {/if}
     {#if !z.hauptfenster}
       <button type="button" class="knopf breit" title="Alle Tabs zurück ins Hauptfenster" onclick={() => z.dockeAn()}>

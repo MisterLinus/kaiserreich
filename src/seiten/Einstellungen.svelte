@@ -8,6 +8,8 @@
   import FensterKarte from "../ansichten/FensterKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
   import SchonerKarte from "../ansichten/SchonerKarte.svelte";
+  import SchutzKarte from "../ansichten/SchutzKarte.svelte";
+  import Schalter from "../design/Schalter.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
@@ -18,7 +20,7 @@
 
   const z = holeZustand();
 
-  // Neue Kategorien kommen hier dazu, etwa der Admin-Schutz in Schritt 8.
+  // Neue Kategorien kommen hier dazu.
   const KATEGORIEN = [
     { id: "allgemeines", name: "Allgemeines" },
     { id: "darstellung", name: "Darstellung" },
@@ -28,6 +30,7 @@
     { id: "fenster", name: "Fenster" },
     { id: "tasten", name: "Hotkeys" },
     { id: "daten", name: "Daten" },
+    { id: "sicherheit", name: "Sicherheit" },
     { id: "sicherung", name: "Sicherung" },
     { id: "speicher", name: "Speicherplätze" },
     { id: "sonstiges", name: "Sonstiges" },
@@ -97,11 +100,17 @@
     <TastenKarte />
   {:else if gewaehlt === "daten"}
     <DatenKarte />
+  {:else if gewaehlt === "sicherheit"}
+    <SchutzKarte />
   {:else if gewaehlt === "schoner"}
     <SchonerKarte />
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />
   {:else if gewaehlt === "speicher"}
+    <Karte titel="Rückfrage vor dem Laden">
+      <Schalter beschriftung="Vor dem Laden eines Speicherplatzes nachfragen" an={z.rueckfrageLaden} onchange={(an) => z.setzeRueckfrageLaden(an)} />
+      <p class="leise klein">Gilt für die Speicherplätze der Einstellungen und für die der Arbeitsbereiche. Beim Laden wird der jetzige Stand ersetzt.</p>
+    </Karte>
     <SpeicherKarte />
     <Karte titel="Speicherplätze je Arbeitsbereich">
       <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>
