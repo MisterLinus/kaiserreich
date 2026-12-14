@@ -13,7 +13,8 @@ use kaiserreich_kern::schutz::{Anmeldung, Schutzstand, Zweifaktorentwurf};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-use crate::{Zustand, beginne_frisch, melde, schreibe_sitzung, sperre};
+use crate::berichtbefehle::halte_fest;
+use crate::{Zustand, beginne_frisch, geraet, melde, schreibe_sitzung, sperre};
 
 /// So viele Fehlversuche sind frei. Danach wächst die Wartezeit.
 const FREIE_VERSUCHE: u32 = 5;
@@ -31,16 +32,22 @@ pub(crate) struct Schutzantwort {
     gesperrt: bool,
     /// Gesetzt, wenn die Schutzdatei nicht lesbar ist.
     problem: Option<String>,
+    /// Ob dieses Gerät „Angemeldet bleiben“ kann.
+    merken_moeglich: bool,
+    /// Bis wann dieses Gerät angemeldet bleibt (Sekunden seit 1970).
+    merken_bis: Option<u64>,
 }
 
 pub(crate) fn schutzantwort(zustand: &Zustand) -> Schutzantwort {
     let angemeldet = sperre(&zustand.anmeldung).is_some();
     let ohne = |eingerichtet| Schutzstand { eingerichtet, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0 };
+    let merken_moeglich = geraet::moeglich(zustand);
+    let merken_bis = *sperre(&zustand.merken_bis);
     match zustand.datenordner_offen().and_then(|d| d.schutzstand()) {
-        Ok(stand) => Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, stand, problem: None },
-        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None },
+        Ok(stand) => Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && angemeldet), stand, problem: None, merken_moeglich },
+        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None },
         // Im Zweifel bleibt die App zu.
-        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()) },
+        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None },
     }
 }
 
@@ -139,12 +146,51 @@ pub(crate) async fn schutz_einrichten(app: AppHandle, zustand: State<'_, Zustand
     Ok(Einrichtantwort { schutz: antwort.schutz, codes })
 }
 
+/// Meldet an. Mit `merken` bleibt dieses Gerät danach 30 Tage angemeldet;
+/// ohne endet ein früheres „Angemeldet bleiben“ dieses Geräts.
 #[tauri::command]
-pub(crate) async fn schutz_anmelden(app: AppHandle, zustand: State<'_, Zustand>, passwort: String, code: Option<String>) -> Result<Anmeldeantwort, Fehler> {
+pub(crate) async fn schutz_anmelden(
+    app: AppHandle,
+    zustand: State<'_, Zustand>,
+    passwort: String,
+    code: Option<String>,
+    merken: Option<bool>,
+) -> Result<Anmeldeantwort, Fehler> {
     pruefe_wartezeit(&zustand)?;
     let daten = zustand.datenordner_offen()?;
     let anmeldung = zaehle(&zustand, daten.melde_an(&passwort, code.as_deref(), jetzt()))?;
+    if merken == Some(true) {
+        // Klappt das Merken nicht, gelingt die Anmeldung trotzdem.
+        if let Err(fehler) = geraet::merke(&zustand, &daten, &anmeldung) {
+            halte_fest(&zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "„Angemeldet bleiben“ ließ sich nicht einrichten.", &fehler.to_string());
+        }
+    } else {
+        geraet::vergiss(&zustand);
+    }
     uebernimm(&app, &zustand, &daten, anmeldung)
+}
+
+/// Meldet beim Start mit dem Merkzettel dieses Geräts an, falls er noch
+/// gilt. Eine unterbrochene Umstellung der Verschlüsselung wartet dagegen
+/// auf die gewöhnliche Anmeldung, die ihren Fortschritt zeigen kann.
+pub(crate) fn melde_gemerkt_an(zustand: &Zustand) {
+    let Some(anmeldung) = geraet::versuche(zustand) else { return };
+    if anmeldung.umstellung {
+        *sperre(&zustand.merken_bis) = None;
+        return;
+    }
+    if let Ok(daten) = zustand.datenordner_offen() {
+        daten.schliesse_auf(&anmeldung);
+        *sperre(&zustand.anmeldung) = Some(anmeldung);
+    }
+}
+
+/// Beendet „Angemeldet bleiben“ auf allen Geräten.
+#[tauri::command]
+pub(crate) fn schutz_merken_beenden(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Schutzantwort, Fehler> {
+    zustand.datenordner()?.vergiss_gemerkte()?;
+    geraet::vergiss(&zustand);
+    Ok(melde_schutz(&app, &zustand))
 }
 
 /// Passwort vergessen: Ein Notfall-Code setzt ein neues Passwort.
@@ -159,14 +205,19 @@ pub(crate) async fn schutz_passwort_vergessen(
     pruefe_wartezeit(&zustand)?;
     let daten = zustand.datenordner_offen()?;
     let anmeldung = zaehle(&zustand, daten.setze_passwort_zurueck(&notfallcode, code.as_deref(), &neues, jetzt()))?;
+    geraet::vergiss(&zustand);
     uebernimm(&app, &zustand, &daten, anmeldung)
 }
 
 #[tauri::command]
-pub(crate) async fn schutz_passwort_aendern(zustand: State<'_, Zustand>, altes: String, neues: String) -> Result<(), Fehler> {
+pub(crate) async fn schutz_passwort_aendern(app: AppHandle, zustand: State<'_, Zustand>, altes: String, neues: String) -> Result<(), Fehler> {
     pruefe_wartezeit(&zustand)?;
     let daten = zustand.datenordner()?;
-    zaehle(&zustand, daten.aendere_passwort(&altes, &neues))
+    zaehle(&zustand, daten.aendere_passwort(&altes, &neues))?;
+    // Mit dem neuen Passwort meldet sich jedes Gerät einmal neu an.
+    geraet::vergiss(&zustand);
+    melde_schutz(&app, &zustand);
+    Ok(())
 }
 
 /// Beginnt das Einrichten der Authenticator-App: liefert QR-Code und
@@ -185,11 +236,12 @@ pub(crate) async fn schutz_zweifaktor_bestaetigen(app: AppHandle, zustand: State
     let geheimnis = sperre(&zustand.zweifaktor_entwurf).clone().ok_or(Fehler::FalscherCode)?;
     daten.bestaetige_zweifaktor(&anmeldung.schluessel, &geheimnis, &code, jetzt())?;
     *sperre(&zustand.zweifaktor_entwurf) = None;
+    geraet::vergiss(&zustand);
     Ok(melde_schutz(&app, &zustand))
 }
 
 /// Prüft vor einem heiklen Schritt noch einmal das Passwort.
-fn mit_passwort(zustand: &Zustand, passwort: &str) -> Result<Datenordner, Fehler> {
+pub(crate) fn mit_passwort(zustand: &Zustand, passwort: &str) -> Result<Datenordner, Fehler> {
     pruefe_wartezeit(zustand)?;
     let daten = zustand.datenordner()?;
     zaehle(zustand, daten.pruefe_admin_passwort(passwort))?;
@@ -231,6 +283,7 @@ pub(crate) async fn schutz_verschluesselung(app: AppHandle, zustand: State<'_, Z
 #[tauri::command]
 pub(crate) async fn schutz_entfernen(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Schutzantwort, Fehler> {
     mit_passwort(&zustand, &passwort)?.entferne_schutz(&passwort)?;
+    geraet::vergiss(&zustand);
     vergiss_anmeldung(&zustand);
     Ok(melde_schutz(&app, &zustand))
 }
@@ -254,6 +307,8 @@ pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sch
         return Err(Fehler::SchutzFehlt);
     }
     schreibe_sitzung(&app, &zustand);
+    // Wer von Hand sperrt, will beim nächsten Mal nach dem Passwort gefragt werden.
+    geraet::vergiss(&zustand);
     vergiss_anmeldung(&zustand);
     beginne_frisch(&app, &zustand);
     Ok(schutzantwort(&zustand))

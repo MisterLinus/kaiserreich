@@ -1,0 +1,245 @@
+//! Befehle für Updates: nachsehen, laden, einspielen.
+//!
+//! Die Regeln (welche Version neuer ist, Prüfsumme, Austausch der .exe)
+//! stehen im Kern (`kern/src/update.rs`). Hier wird der Ablauf gesteuert:
+//! beim Start nachsehen, vor dem Einspielen sichern, danach neu starten.
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use kaiserreich_kern::fehlerbericht::Quelle as Fehlerquelle;
+use kaiserreich_kern::sicherung::Anlass;
+use kaiserreich_kern::update::{self, Angebot};
+use kaiserreich_kern::{APP_VERSION, Fehler};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+use crate::berichtbefehle::halte_fest;
+use crate::netz::{Github, adressen};
+use crate::{Zustand, melde, sicherungsstand, sperre};
+
+/// Was die Oberfläche über Updates weiß.
+#[derive(Clone, Default, Serialize)]
+pub(crate) struct Stand {
+    /// Die Version, die gerade läuft.
+    version: String,
+    /// Ob die App beim Start selbst nachsieht.
+    beim_start: bool,
+    /// Wann zuletzt nachgesehen wurde, in dieser Sitzung.
+    geprueft: Option<String>,
+    /// Eine neuere Version, falls es eine gibt.
+    angebot: Option<Angebot>,
+    /// Warum das letzte Nachsehen nicht geklappt hat.
+    fehler: Option<String>,
+    prueft: bool,
+    /// Wahr, solange ein Update geladen und eingespielt wird.
+    laeuft: bool,
+    /// Falsch, wenn sich diese Fassung der App nicht selbst austauschen kann.
+    moeglich: bool,
+    /// Wahr, wenn dieser Start der erste nach einem Update ist.
+    eingespielt: bool,
+}
+
+/// Fortschritt beim Einspielen.
+#[derive(Clone, Default, Serialize)]
+struct Lauf {
+    /// `sicherung`, `laden` oder `austausch`.
+    phase: &'static str,
+    fertig: u64,
+    gesamt: u64,
+    laeuft: bool,
+    fehler: Option<String>,
+    abgebrochen: bool,
+}
+
+fn exe() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+}
+
+fn stand(zustand: &Zustand) -> Stand {
+    let mut stand = sperre(&zustand.update).clone();
+    stand.version = APP_VERSION.to_string();
+    stand.beim_start = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).map(|e| e.updates.beim_start).unwrap_or(true);
+    stand.laeuft = zustand.update_laeuft.load(Ordering::Relaxed);
+    // Die Entwicklerfassung tauscht sich nicht selbst aus.
+    stand.moeglich = !cfg!(debug_assertions) && exe().is_some();
+    stand
+}
+
+fn melde_stand(app: &AppHandle, zustand: &Zustand) -> Stand {
+    let stand = stand(zustand);
+    melde(app, "update", "app", stand.clone());
+    stand
+}
+
+/// Räumt beim Start die Reste eines Updates weg und merkt sich, ob gerade
+/// eines eingespielt wurde. Die vorherige .exe lässt sich erst löschen,
+/// wenn die alte App ganz beendet ist; deshalb wird es ein paar Mal versucht.
+pub(crate) fn raeume_beim_start_auf(zustand: &Zustand) {
+    let Some(exe) = exe() else { return };
+    if !update::altplatz(&exe).is_file() {
+        update::raeume_auf(&exe);
+        return;
+    }
+    sperre(&zustand.update).eingespielt = true;
+    std::thread::spawn(move || {
+        for _ in 0..40 {
+            if update::raeume_auf(&exe) || !update::altplatz(&exe).exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// Fragt GitHub nach der neuesten Version und hält das Ergebnis fest.
+fn pruefe(app: &AppHandle, zustand: &Zustand) -> Stand {
+    {
+        let mut merk = sperre(&zustand.update);
+        if merk.prueft {
+            drop(merk);
+            return stand(zustand);
+        }
+        merk.prueft = true;
+    }
+    melde_stand(app, zustand);
+    let woher = adressen();
+    let ergebnis = update::suche(&Github::neu(&woher), APP_VERSION, &woher.dateien);
+    {
+        let mut merk = sperre(&zustand.update);
+        merk.prueft = false;
+        merk.geprueft = Some(kaiserreich_kern::nutzung::jetzt().to_string());
+        match ergebnis {
+            Ok(angebot) => {
+                merk.angebot = angebot;
+                merk.fehler = None;
+            }
+            Err(fehler) => {
+                // Kein Netz ist kein Fehler der App und kommt nicht in den Bericht.
+                if !matches!(fehler, Fehler::Netz { .. }) {
+                    halte_fest(zustand, Fehlerquelle::Kern, "Die Suche nach einem Update hat nicht geklappt.", &fehler.to_string());
+                }
+                merk.fehler = Some(fehler.to_string());
+            }
+        }
+    }
+    melde_stand(app, zustand)
+}
+
+/// Sieht beim Start nach einer neueren Version, falls das eingeschaltet ist.
+pub(crate) fn pruefe_beim_start(app: &AppHandle) {
+    let griff = app.clone();
+    std::thread::spawn(move || {
+        let zustand = griff.state::<Zustand>();
+        let an = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).map(|e| e.updates.beim_start).unwrap_or(true);
+        if an {
+            pruefe(&griff, &zustand);
+        }
+    });
+}
+
+#[tauri::command]
+pub(crate) fn update_stand(zustand: State<'_, Zustand>) -> Stand {
+    stand(&zustand)
+}
+
+/// „Jetzt nach Updates suchen“.
+#[tauri::command]
+pub(crate) async fn update_pruefen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Stand, Fehler> {
+    Ok(pruefe(&app, &zustand))
+}
+
+/// Schaltet die Suche beim Start ein oder aus.
+#[tauri::command]
+pub(crate) fn update_einstellen(app: AppHandle, zustand: State<'_, Zustand>, beim_start: bool) -> Result<Stand, Fehler> {
+    zustand.aendere(|e| e.updates.beim_start = beim_start)?;
+    Ok(melde_stand(&app, &zustand))
+}
+
+/// Die einzelnen Schritte eines Updates. Liefert die Adresse der .exe, die
+/// danach zu starten ist.
+fn spiele_ein(app: &AppHandle, zustand: &Zustand, angebot: &Angebot) -> Result<PathBuf, Fehler> {
+    let exe = exe().ok_or_else(|| Fehler::Update { grund: "Die App findet ihre eigene Datei nicht.".into() })?;
+    let schritt = |phase: &'static str, fertig: u64, gesamt: u64| melde(app, "updatelauf", "app", Lauf { phase, fertig, gesamt, laeuft: true, ..Default::default() });
+
+    // Vor jedem Update wird gesichert. Klappt das nicht, gibt es kein Update.
+    schritt("sicherung", 0, 0);
+    match crate::sichere(zustand, Anlass::Update) {
+        Ok(_) | Err(Fehler::KeinDatenort) => {}
+        Err(fehler) => return Err(Fehler::Update { grund: format!("Die Sicherung davor hat nicht geklappt, deshalb wurde nichts verändert. {fehler}") }),
+    }
+    if let Ok(stand) = sicherungsstand(zustand) {
+        melde(app, "sicherung", "app", stand);
+    }
+    if zustand.update_abbruch.load(Ordering::Relaxed) {
+        return Err(Fehler::Abgebrochen);
+    }
+
+    let woher = adressen();
+    let mut zuletzt = Instant::now() - Duration::from_secs(1);
+    let neu = update::lade(&Github::neu(&woher), angebot, &exe, &zustand.update_abbruch, &mut |fertig, gesamt| {
+        if fertig == gesamt || zuletzt.elapsed() >= Duration::from_millis(150) {
+            zuletzt = Instant::now();
+            schritt("laden", fertig, gesamt);
+        }
+    })?;
+
+    schritt("austausch", 0, 0);
+    update::tausche(&exe, &neu).inspect_err(|_| {
+        let _ = std::fs::remove_file(&neu);
+    })?;
+    Ok(exe)
+}
+
+/// Lädt die angebotene Version, spielt sie ein und startet die App neu. Der
+/// Befehl kehrt sofort zurück; der Fortschritt kommt über „updatelauf“.
+#[tauri::command]
+pub(crate) async fn update_einspielen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<(), Fehler> {
+    // Gesperrt wird nichts eingespielt.
+    match zustand.datenordner() {
+        Ok(_) | Err(Fehler::KeinDatenort) => {}
+        Err(fehler) => return Err(fehler),
+    }
+    if cfg!(debug_assertions) {
+        return Err(Fehler::Update { grund: "Die Entwicklerfassung tauscht sich nicht selbst aus.".into() });
+    }
+    let angebot = sperre(&zustand.update).angebot.clone().ok_or_else(|| Fehler::Update { grund: "Es liegt keine neuere Version vor.".into() })?;
+    if zustand.export_laeuft.load(Ordering::Relaxed) {
+        return Err(Fehler::ExportLaeuft);
+    }
+    if zustand.update_laeuft.swap(true, Ordering::Relaxed) {
+        return Err(Fehler::UpdateLaeuft);
+    }
+    zustand.update_abbruch.store(false, Ordering::Relaxed);
+    melde_stand(&app, &zustand);
+
+    let griff = app.clone();
+    std::thread::spawn(move || {
+        let zustand = griff.state::<Zustand>();
+        let ergebnis = spiele_ein(&griff, &zustand, &angebot);
+        match ergebnis {
+            Ok(exe) => {
+                melde(&griff, "updatelauf", "app", Lauf { phase: "austausch", laeuft: true, fertig: 1, gesamt: 1, ..Default::default() });
+                crate::starte_neu(&griff, &exe);
+            }
+            Err(fehler) => {
+                zustand.update_laeuft.store(false, Ordering::Relaxed);
+                let ende = if matches!(fehler, Fehler::Abgebrochen) {
+                    Lauf { abgebrochen: true, ..Default::default() }
+                } else {
+                    halte_fest(&zustand, Fehlerquelle::Kern, &format!("Das Update auf Version {} hat nicht geklappt.", angebot.version), &fehler.to_string());
+                    Lauf { fehler: Some(fehler.to_string()), ..Default::default() }
+                };
+                melde(&griff, "updatelauf", "app", ende);
+                melde_stand(&griff, &zustand);
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn update_abbrechen(zustand: State<'_, Zustand>) {
+    zustand.update_abbruch.store(true, Ordering::Relaxed);
+}

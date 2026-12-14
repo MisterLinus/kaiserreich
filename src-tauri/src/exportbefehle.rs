@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use kaiserreich_kern::Fehler;
-use kaiserreich_kern::export::{Exporteinstellung, Umfang};
+use kaiserreich_kern::export::{Exporteinstellung, Form, Umfang};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -59,11 +59,20 @@ pub(crate) async fn export_ordner_waehlen(app: AppHandle, zustand: State<'_, Zus
 }
 
 /// Startet den Export in den gewählten Ordner. Der Befehl kehrt sofort
-/// zurück; der Fortschritt kommt über die Nachricht „export“.
+/// zurück; der Fortschritt kommt über die Nachricht „export“. Mit
+/// `klartext` werden verschlüsselte Daten dafür entschlüsselt; das
+/// verlangt noch einmal das Passwort.
 #[tauri::command]
-pub(crate) async fn export_starten(app: AppHandle, zustand: State<'_, Zustand>) -> Result<(), Fehler> {
+pub(crate) async fn export_starten(app: AppHandle, zustand: State<'_, Zustand>, klartext: Option<bool>, passwort: Option<String>) -> Result<(), Fehler> {
     let daten = zustand.datenordner()?;
     let einstellungen = daten.lies_einstellungen()?;
+    // Offen exportieren ist nur eine Frage, wenn überhaupt verschlüsselt wird.
+    let verschluesselt = daten.schutzstand().map(|s| s.verschluesselung || s.umstellung).unwrap_or(false);
+    let offen = klartext.unwrap_or(false) && verschluesselt;
+    if offen {
+        crate::schutzbefehle::mit_passwort(&zustand, passwort.as_deref().unwrap_or_default())?;
+    }
+    let form = if offen { Form::Klartext } else { Form::WieGespeichert };
     let ziel = einstellungen.export.ordner.clone().ok_or_else(|| Fehler::Fenster { grund: "Bitte wähle zuerst einen Ordner für den Export.".into() })?;
     let basis = sicherungsbasis(&zustand, &einstellungen.sicherung)?;
     if zustand.export_laeuft.swap(true, Ordering::Relaxed) {
@@ -76,7 +85,7 @@ pub(crate) async fn export_starten(app: AppHandle, zustand: State<'_, Zustand>) 
         let zustand = griff.state::<Zustand>();
         let beginn = Instant::now();
         let mut zuletzt = Instant::now() - Duration::from_secs(1);
-        let ergebnis = daten.exportiere(&ziel, &[&basis], &zustand.export_abbruch, &mut |fertig, gesamt| {
+        let ergebnis = daten.exportiere_als(form, &ziel, &[&basis], &zustand.export_abbruch, &mut |fertig, gesamt| {
             if zuletzt.elapsed() >= Duration::from_millis(150) {
                 zuletzt = Instant::now();
                 melde(&griff, "export", "app", Fortschritt { fertig, gesamt, laeuft: true, ..Default::default() });
@@ -90,11 +99,17 @@ pub(crate) async fn export_starten(app: AppHandle, zustand: State<'_, Zustand>) 
                     e.export.zuletzt = Some(export.erstellt);
                     e.export.dauer_sekunden = Some(dauer);
                     e.export.umfang = Some(export.umfang);
+                    if verschluesselt {
+                        e.export.klartext = offen;
+                    }
                 });
                 Fortschritt { fertig: export.umfang, gesamt: export.umfang, datei: Some(export.datei.to_string_lossy().into_owned()), ..Default::default() }
             }
             Err(Fehler::Abgebrochen) => Fortschritt { abgebrochen: true, ..Default::default() },
-            Err(fehler) => Fortschritt { fehler: Some(fehler.to_string()), ..Default::default() },
+            Err(fehler) => {
+                crate::berichtbefehle::halte_fest(&zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "Der Komplett-Export hat nicht geklappt.", &fehler.to_string());
+                Fortschritt { fehler: Some(fehler.to_string()), ..Default::default() }
+            }
         };
         melde(&griff, "export", "app", ende);
     });

@@ -1,0 +1,153 @@
+//! Was nur auf diesem Gerät gilt: der Merkzettel für „Angemeldet bleiben“.
+//!
+//! Der Merkzettel enthält den Hauptschlüssel. Er liegt deshalb nie im
+//! Datenordner (der auf dem Stick mitreist), sondern beim Windows-Konto, und
+//! Windows verschlüsselt ihn so, dass nur dieses Konto auf diesem PC ihn
+//! wieder öffnen kann. Die Regeln, wann ein Merkzettel gilt, stehen im Kern
+//! (`kern/src/schutz.rs`).
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kaiserreich_kern::Fehler;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::schutz::Anmeldung;
+
+use crate::{Zustand, sperre};
+
+#[cfg(windows)]
+mod system {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
+
+    /// Bindet das Verschlossene an diesen Zweck.
+    const ZUSATZ: &[u8] = b"Kaiserreich/angemeldet-bleiben";
+
+    fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
+        CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr().cast_mut() }
+    }
+
+    /// Übernimmt, was Windows geliefert hat, und gibt dessen Speicher frei.
+    fn nimm(aus: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+        // Sicher, weil Windows bei Erfolg genau `cbData` Byte ab `pbData`
+        // bereitstellt und der Speicher danach mit LocalFree freizugeben ist.
+        unsafe {
+            let bytes = std::slice::from_raw_parts(aus.pbData, aus.cbData as usize).to_vec();
+            std::ptr::write_bytes(aus.pbData, 0, aus.cbData as usize);
+            LocalFree(aus.pbData.cast());
+            bytes
+        }
+    }
+
+    pub fn verschliesse(klar: &[u8]) -> Option<Vec<u8>> {
+        let (ein, zusatz) = (blob(klar), blob(ZUSATZ));
+        let mut aus = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        // Sicher, weil alle Zeiger auf gültige, für die Dauer des Aufrufs lebende Daten zeigen.
+        let ok = unsafe { CryptProtectData(&ein, std::ptr::null(), &zusatz, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut aus) };
+        (ok != 0 && !aus.pbData.is_null()).then(|| nimm(aus))
+    }
+
+    pub fn oeffne(verschlossen: &[u8]) -> Option<Vec<u8>> {
+        let (ein, zusatz) = (blob(verschlossen), blob(ZUSATZ));
+        let mut aus = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        // Sicher aus demselben Grund wie oben.
+        let ok = unsafe { CryptUnprotectData(&ein, std::ptr::null_mut(), &zusatz, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut aus) };
+        (ok != 0 && !aus.pbData.is_null()).then(|| nimm(aus))
+    }
+}
+
+#[cfg(not(windows))]
+mod system {
+    pub fn verschliesse(_klar: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    pub fn oeffne(_verschlossen: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// Ob dieses Gerät „Angemeldet bleiben“ kann.
+pub(crate) fn moeglich(zustand: &Zustand) -> bool {
+    cfg!(windows) && zustand.umgebung.merkdatei.is_some()
+}
+
+pub(crate) fn jetzt() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Wo der Merkzettel für diesen Datenordner liegt: beim Windows-Konto, je
+/// Datenordner eine Datei.
+fn merkdatei(zustand: &Zustand, daten: &Datenordner) -> Option<PathBuf> {
+    let ordner = zustand.umgebung.merkdatei.as_ref()?.parent()?.join("angemeldet");
+    let kennung = daten.kennung().filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric()))?;
+    Some(ordner.join(format!("{kennung}.bin")))
+}
+
+/// Stellt für diese Anmeldung einen Merkzettel aus und legt ihn ab.
+pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldung) -> Result<u64, Fehler> {
+    let geht_nicht = |grund: &str| Fehler::Fenster { grund: format!("„Angemeldet bleiben“ geht auf diesem Gerät nicht: {grund}") };
+    let datei = merkdatei(zustand, daten).ok_or_else(|| geht_nicht("Es gibt hier keinen Platz dafür."))?;
+    let (mut zettel, ablauf) = daten.merke_anmeldung(anmeldung, jetzt())?;
+    let verschlossen = system::verschliesse(&zettel);
+    zettel.fill(0);
+    let verschlossen = verschlossen.ok_or_else(|| geht_nicht("Windows konnte den Merkzettel nicht verschließen."))?;
+    if let Some(ordner) = datei.parent() {
+        std::fs::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
+    }
+    std::fs::write(&datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))?;
+    *sperre(&zustand.merken_bis) = Some(ablauf);
+    Ok(ablauf)
+}
+
+/// Wirft den Merkzettel dieses Geräts weg. Andere Geräte bleiben angemeldet.
+pub(crate) fn vergiss(zustand: &Zustand) {
+    if let Some(datei) = zustand.datenordner_offen().ok().and_then(|d| merkdatei(zustand, &d)) {
+        let _ = std::fs::remove_file(datei);
+    }
+    *sperre(&zustand.merken_bis) = None;
+}
+
+/// Versucht, mit dem Merkzettel dieses Geräts anzumelden. Gilt er nicht
+/// mehr, wird er weggeworfen.
+pub(crate) fn versuche(zustand: &Zustand) -> Option<Anmeldung> {
+    let daten = zustand.datenordner_offen().ok()?;
+    if !daten.ist_geschuetzt() {
+        return None;
+    }
+    let datei = merkdatei(zustand, &daten)?;
+    let verschlossen = std::fs::read(&datei).ok()?;
+    let ergebnis = system::oeffne(&verschlossen).and_then(|mut zettel| {
+        let ergebnis = daten.melde_an_gemerkt(&zettel, jetzt()).ok();
+        zettel.fill(0);
+        ergebnis
+    });
+    match ergebnis {
+        Some((anmeldung, bis)) => {
+            *sperre(&zustand.merken_bis) = Some(bis);
+            Some(anmeldung)
+        }
+        None => {
+            let _ = std::fs::remove_file(&datei);
+            None
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::system::{oeffne, verschliesse};
+
+    #[test]
+    fn windows_verschliesst_und_oeffnet_wieder() {
+        let klar = b"Hauptschluessel und Ablaufdatum".to_vec();
+        let verschlossen = verschliesse(&klar).expect("Windows verschließt");
+        assert_ne!(verschlossen, klar);
+        assert!(!verschlossen.windows(klar.len()).any(|f| f == klar.as_slice()), "der Klartext steckt nicht lesbar darin");
+        assert_eq!(oeffne(&verschlossen).unwrap(), klar);
+        let mut kaputt = verschlossen.clone();
+        let mitte = kaputt.len() / 2;
+        kaputt[mitte] ^= 0xff;
+        assert_eq!(oeffne(&kaputt), None, "Verändertes öffnet sich nicht");
+        assert_eq!(oeffne(b"gar kein Merkzettel"), None);
+    }
+}

@@ -10,6 +10,11 @@ authors.workspace = true
 name = "kaiserreich_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Nur zum Prüfen des Updates gegen einen Server auf dem eigenen PC. Die
+# gewöhnliche App wird ohne diesen Schalter gebaut.
+probequelle = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -19,3 +24,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde.workspace = true
 serde_json.workspace = true
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

@@ -8,9 +8,13 @@
 //! Bis dahin gibt [`Zustand::datenordner`] nichts heraus. Nur Einstellungen,
 //! Fensterplätze und die Anmeldung selbst gehen auch gesperrt.
 
+mod berichtbefehle;
 mod exportbefehle;
+mod geraet;
 mod medien;
+mod netz;
 mod schutzbefehle;
+mod updatebefehle;
 
 use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
@@ -83,6 +87,20 @@ struct Zustand {
     zweifaktor_entwurf: Mutex<Option<Vec<u8>>>,
     export_laeuft: AtomicBool,
     export_abbruch: AtomicBool,
+    /// Bis wann dieses Gerät angemeldet bleibt (Sekunden seit 1970).
+    merken_bis: Mutex<Option<u64>>,
+    /// Was über Updates bekannt ist.
+    update: Mutex<updatebefehle::Stand>,
+    update_laeuft: AtomicBool,
+    update_abbruch: AtomicBool,
+    /// Wann die App gestartet wurde. Daran hängt die Nutzungszeit der Sitzung.
+    sitzungsbeginn: kaiserreich_kern::nutzung::Zeitpunkt,
+    /// Bis wann die Nutzungszeit schon gezählt ist.
+    nutzung_uhr: Mutex<Instant>,
+    /// Welcher Arbeitsbereich in welchem Fenster gerade vorn ist.
+    nutzung_bereiche: Mutex<HashMap<String, String>>,
+    /// Wie viele Fehler die Oberfläche seit dem Start gemeldet hat.
+    fehler_gemeldet: AtomicU32,
 }
 
 impl Zustand {
@@ -207,7 +225,12 @@ fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result
     schreibe_sitzung(app, zustand);
     // Die Anmeldung gilt nur für den alten Ordner.
     schutzbefehle::vergiss_anmeldung(zustand);
+    berichtbefehle::zaehle_nutzung(zustand);
+    *sperre(&zustand.merken_bis) = None;
     *zustand.ort.write().unwrap_or_else(|e| e.into_inner()) = Some(neu.clone());
+    berichtbefehle::merke_ort(Some(neu.pfad.clone()));
+    // Bleibt dieses Gerät für den neuen Ordner angemeldet, öffnet er sich gleich.
+    schutzbefehle::melde_gemerkt_an(zustand);
     beginne_frisch(app, zustand);
     Ok(neu)
 }
@@ -399,6 +422,7 @@ fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
             let datei = problemdatei(&daten);
             let _ = std::fs::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
             let _ = std::fs::write(&datei, fehler.to_string());
+            daten.fehlerbericht().melde(kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Sicherung hat nicht geklappt.", &fehler.to_string());
             Err(fehler)
         }
     }
@@ -1240,8 +1264,31 @@ fn fensterdaten(ort: &Datenort) -> Option<std::path::PathBuf> {
     (ort.art == Ortsart::Stick).then(|| ort.pfad.join(".app").join("fenster"))
 }
 
+/// Was vor jedem Ende der App festgehalten wird: Fenstergröße, offene Tabs
+/// und die Nutzungszeit. Danach wird nichts mehr gemerkt.
+fn merke_vor_dem_ende(app: &AppHandle, zustand: &Zustand) {
+    if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
+        let _ = zustand.aendere(|e| erfasse_groesse(&haupt, &mut e.fenster));
+    }
+    schreibe_sitzung(app, zustand);
+    berichtbefehle::zaehle_nutzung(zustand);
+    zustand.endet.store(true, Ordering::Relaxed);
+    zustand.export_abbruch.store(true, Ordering::Relaxed);
+}
+
+/// Beendet die App und startet die .exe an dieser Stelle neu. Gebraucht
+/// nach einem Update. Gesichert wurde kurz davor schon.
+fn starte_neu(app: &AppHandle, exe: &std::path::Path) {
+    let zustand = app.state::<Zustand>();
+    merke_vor_dem_ende(app, &zustand);
+    drop(sperre(&zustand.sicherungssperre));
+    let _ = std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn();
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    berichtbefehle::richte_absturzmeldung_ein();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // Bilder, Videos und Musik aus dem Datenordner, bei Bedarf entschlüsselt.
@@ -1252,6 +1299,7 @@ pub fn run() {
         .setup(|app| {
             let umgebung = Umgebung::aus_system();
             let ort = bestimme_datenort(&umgebung).ok();
+            berichtbefehle::merke_ort(ort.as_ref().map(|o| o.pfad.clone()));
             let angaben = ort
                 .as_ref()
                 .and_then(|o| Datenordner::neu(&o.pfad).lies_einstellungen().ok())
@@ -1298,7 +1346,23 @@ pub fn run() {
                 zweifaktor_entwurf: Mutex::new(None),
                 export_laeuft: AtomicBool::new(false),
                 export_abbruch: AtomicBool::new(false),
+                merken_bis: Mutex::new(None),
+                update: Mutex::new(updatebefehle::Stand::default()),
+                update_laeuft: AtomicBool::new(false),
+                update_abbruch: AtomicBool::new(false),
+                sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
+                nutzung_uhr: Mutex::new(Instant::now()),
+                nutzung_bereiche: Mutex::new(HashMap::new()),
+                fehler_gemeldet: AtomicU32::new(0),
             });
+            {
+                let zustand = app.state::<Zustand>();
+                // Bleibt dieses Gerät angemeldet, ist die App offen, bevor das Fenster fragt.
+                schutzbefehle::melde_gemerkt_an(&zustand);
+                updatebefehle::raeume_beim_start_auf(&zustand);
+            }
+            berichtbefehle::miss_nutzung(app.handle());
+            updatebefehle::pruefe_beim_start(app.handle());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort da ist.
             let griff = app.handle().clone();
@@ -1321,20 +1385,22 @@ pub fn run() {
                 // für das nächste Mal merken.
                 WindowEvent::CloseRequested { .. } if fenster.label() == HAUPTFENSTER => {
                     let zustand = app.state::<Zustand>();
-                    if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
-                        let _ = zustand.aendere(|e| erfasse_groesse(&haupt, &mut e.fenster));
+                    // Läuft gerade ein Update, schließt es die App gleich selbst.
+                    if zustand.endet.load(Ordering::Relaxed) {
+                        return;
                     }
-                    schreibe_sitzung(app, &zustand);
-                    zustand.endet.store(true, Ordering::Relaxed);
-                    zustand.export_abbruch.store(true, Ordering::Relaxed);
+                    merke_vor_dem_ende(app, &zustand);
+                    // Die Fenster verschwinden sofort, alles Weitere läuft noch zu Ende.
+                    for offen in app.webview_windows().values() {
+                        let _ = offen.hide();
+                    }
                     let an = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_schliessen).unwrap_or(true);
                     if an {
-                        // Die Fenster verschwinden sofort, die Sicherung läuft noch zu Ende.
-                        for offen in app.webview_windows().values() {
-                            let _ = offen.hide();
-                        }
                         let _ = sichere(&zustand, Anlass::Schliessen);
                     }
+                    // Läuft noch eine Sicherung vom Start oder von Hand, endet die
+                    // App erst, wenn sie fertig ist. Sonst bliebe eine halbe zurück.
+                    drop(sperre(&zustand.sicherungssperre));
                 }
                 WindowEvent::Focused(true) => {
                     let zustand = app.state::<Zustand>();
@@ -1404,6 +1470,20 @@ pub fn run() {
             exportbefehle::export_ordner_waehlen,
             exportbefehle::export_starten,
             exportbefehle::export_abbrechen,
+            schutzbefehle::schutz_merken_beenden,
+            updatebefehle::update_stand,
+            updatebefehle::update_pruefen,
+            updatebefehle::update_einstellen,
+            updatebefehle::update_einspielen,
+            updatebefehle::update_abbrechen,
+            berichtbefehle::fehlerbericht,
+            berichtbefehle::fehler_melden,
+            berichtbefehle::fehlerbericht_gesehen,
+            berichtbefehle::fehlerbericht_leeren,
+            berichtbefehle::fehlerbericht_text,
+            berichtbefehle::fehlerbericht_speichern,
+            berichtbefehle::nutzung,
+            berichtbefehle::nutzung_bereich_setzen,
             speicherplaetze,
             speicherplatz_speichern,
             speicherplatz_leeren,
