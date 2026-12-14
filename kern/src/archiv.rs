@@ -41,7 +41,7 @@ pub fn ist_text(rel: &str) -> bool {
 
 /// Hilfsdateien vom Schreiben und der Zwischenspeicher der Fenster gehören
 /// in kein Archiv.
-fn ist_hilfsdatei(name: &str) -> bool {
+pub(crate) fn ist_hilfsdatei(name: &str) -> bool {
     name == ".app" || (name.starts_with('.') && name.ends_with(".tmp"))
 }
 
@@ -102,16 +102,55 @@ pub fn packe(ziel: &Path, dateien: &[Datei], beigaben: &[(&str, &[u8])]) -> Erge
         let datei = zip.finish().map_err(archivfehler(ziel))?;
         datei.sync_all().map_err(Fehler::datei(ziel))?;
         drop(datei);
-        fs::rename(&hilfsdatei, ziel).map_err(Fehler::datei(ziel))
+        stelle_fertig(&hilfsdatei, ziel)
     };
     schreiben().inspect_err(|_| {
         let _ = fs::remove_file(&hilfsdatei);
     })
 }
 
-fn oeffne(archiv: &Path) -> Ergebnis<ZipArchive<fs::File>> {
-    let datei = fs::File::open(archiv).map_err(Fehler::datei(archiv))?;
-    ZipArchive::new(datei).map_err(archivfehler(archiv))
+/// Gibt einem fertig geschriebenen Archiv seinen Namen. Liegt es an einem
+/// Platz, an dem verschlüsselt wird, wird es dabei als Ganzes verschlüsselt.
+fn stelle_fertig(hilfsdatei: &Path, ziel: &Path) -> Ergebnis<()> {
+    if crate::krypto::schreibschluessel(ziel).is_none() {
+        return fs::rename(hilfsdatei, ziel).map_err(Fehler::datei(ziel));
+    }
+    ablage::uebernimm(hilfsdatei, ziel, ablage::Zustand::WieAmPlatz)?;
+    fs::remove_file(hilfsdatei).map_err(Fehler::datei(hilfsdatei))
+}
+
+/// Ein Archiv zum Lesen: gewöhnlich direkt von der Platte. Nur ein Archiv,
+/// das als Ganzes verschlüsselt ist, wird dafür in den Speicher geholt.
+enum Quelle {
+    Datei(fs::File),
+    Speicher(std::io::Cursor<Vec<u8>>),
+}
+
+impl Read for Quelle {
+    fn read(&mut self, puffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Quelle::Datei(d) => d.read(puffer),
+            Quelle::Speicher(s) => s.read(puffer),
+        }
+    }
+}
+
+impl std::io::Seek for Quelle {
+    fn seek(&mut self, stelle: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Quelle::Datei(d) => d.seek(stelle),
+            Quelle::Speicher(s) => s.seek(stelle),
+        }
+    }
+}
+
+fn oeffne(archiv: &Path) -> Ergebnis<ZipArchive<Quelle>> {
+    let quelle = if crate::krypto::datei_ist_verschluesselt(archiv) {
+        Quelle::Speicher(std::io::Cursor::new(ablage::lies_bytes(archiv)?))
+    } else {
+        Quelle::Datei(fs::File::open(archiv).map_err(Fehler::datei(archiv))?)
+    };
+    ZipArchive::new(quelle).map_err(archivfehler(archiv))
 }
 
 /// Liest das ganze Archiv einmal durch. Dabei prüft es die Prüfsummen jeder
@@ -162,6 +201,11 @@ pub fn entpacke(archiv: &Path, ziel: &Path, ausser: &[&str]) -> Ergebnis<Vec<Str
         namen.push(eintrag.name().to_string());
     }
     Ok(namen)
+}
+
+/// Kurzer Prüfwert über beliebige Byte. Dient nur dem Vergleich.
+pub fn pruefwert(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |wert: u64, b| (wert ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// Kurzer Fingerabdruck über Namen und Inhalt der Dateien. Zwei gleiche

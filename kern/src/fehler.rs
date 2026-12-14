@@ -71,6 +71,45 @@ pub enum Fehler {
     #[error("Das Fenster ließ sich nicht öffnen: {grund}")]
     Fenster { grund: String },
 
+    #[error("Die App ist gesperrt. Bitte melde dich zuerst an.")]
+    Gesperrt,
+
+    #[error("Das Passwort stimmt nicht.")]
+    FalschesPasswort,
+
+    #[error("Bitte gib zusätzlich den Code aus deiner Authenticator-App oder einen Notfall-Code ein.")]
+    CodeNoetig,
+
+    #[error("Der Code stimmt nicht oder wurde schon benutzt.")]
+    FalscherCode,
+
+    #[error("Zu viele Fehlversuche. Bitte warte {sekunden} Sekunden.")]
+    ZuVieleVersuche { sekunden: u64 },
+
+    #[error("Das Passwort muss mindestens {0} Zeichen haben.")]
+    PasswortZuKurz(usize),
+
+    #[error("Für diesen Datenordner ist noch kein Admin-Schutz eingerichtet.")]
+    SchutzFehlt,
+
+    #[error("Für diesen Datenordner ist schon ein Admin-Schutz eingerichtet.")]
+    SchutzVorhanden,
+
+    #[error("Die Datei schutz.toml ist nicht lesbar: {0}")]
+    SchutzUnlesbar(String),
+
+    #[error("Schalte zuerst die Verschlüsselung aus. Erst dann lässt sich der Admin-Schutz entfernen.")]
+    NochVerschluesselt,
+
+    #[error("Die Datei {0} ist verschlüsselt und lässt sich mit dem jetzigen Schlüssel nicht öffnen. Sie stammt aus einem anderen Admin-Schutz oder ist beschädigt.")]
+    NichtEntschluesselbar(PathBuf),
+
+    #[error("Der Vorgang wurde abgebrochen.")]
+    Abgebrochen,
+
+    #[error("Es läuft bereits ein Export.")]
+    ExportLaeuft,
+
     #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
     Datei {
         pfad: PathBuf,
@@ -109,6 +148,19 @@ impl Fehler {
             Fehler::SpeicherplatzFehlt(_) => "speicherplatz_fehlt",
             Fehler::DatenortFest { .. } => "datenort_fest",
             Fehler::Fenster { .. } => "fenster",
+            Fehler::Gesperrt => "gesperrt",
+            Fehler::FalschesPasswort => "falsches_passwort",
+            Fehler::CodeNoetig => "code_noetig",
+            Fehler::FalscherCode => "falscher_code",
+            Fehler::ZuVieleVersuche { .. } => "zu_viele_versuche",
+            Fehler::PasswortZuKurz(_) => "passwort_zu_kurz",
+            Fehler::SchutzFehlt => "schutz_fehlt",
+            Fehler::SchutzVorhanden => "schutz_vorhanden",
+            Fehler::SchutzUnlesbar(_) => "schutz_unlesbar",
+            Fehler::NochVerschluesselt => "noch_verschluesselt",
+            Fehler::NichtEntschluesselbar(_) => "nicht_entschluesselbar",
+            Fehler::Abgebrochen => "abgebrochen",
+            Fehler::ExportLaeuft => "export_laeuft",
             Fehler::Datei { .. } => "datei",
         }
     }

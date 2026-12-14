@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ablage;
 use crate::dateiname::{dateiname, freier_pfad};
+use crate::export::Exporteinstellung;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::{self, FORMATVERSION};
@@ -222,13 +223,16 @@ pub struct Allgemein {
     /// Wahr, sobald der Einrichtungsassistent einmal durchlaufen ist.
     #[serde(default)]
     pub eingerichtet: bool,
+    /// Ob die App nachfragt, bevor sie einen Speicherplatz lädt.
+    #[serde(default = "wahr")]
+    pub rueckfrage_laden: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, weitere: toml::Table::new() }
     }
 }
 
@@ -268,6 +272,8 @@ pub struct Einstellungen {
     pub sicherung: Sicherungseinstellung,
     #[serde(default)]
     pub bildschirmschoner: Bildschirmschoner,
+    #[serde(default)]
+    pub export: Exporteinstellung,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
@@ -285,6 +291,7 @@ impl Default for Einstellungen {
             hauptmenue: Hauptmenue::default(),
             sicherung: Sicherungseinstellung::default(),
             bildschirmschoner: Bildschirmschoner::default(),
+            export: Exporteinstellung::default(),
             tastenkuerzel: Tastenkuerzel::new(),
             weitere: toml::Table::new(),
         }
@@ -300,6 +307,7 @@ impl Einstellungen {
         self.hauptmenue = self.hauptmenue.bereinigt();
         self.sicherung = self.sicherung.bereinigt();
         self.bildschirmschoner = self.bildschirmschoner.bereinigt();
+        self.export = self.export.bereinigt();
         self.tastenkuerzel = bereinige_tastenkuerzel(self.tastenkuerzel);
         self
     }
@@ -365,7 +373,7 @@ impl Datenordner {
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let endung = quelle.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung);
-        fs::copy(quelle, &ziel).map_err(Fehler::datei(&ziel))?;
+        ablage::uebernimm(quelle, &ziel, ablage::Zustand::WieAmPlatz)?;
         Ok(ziel.file_name().unwrap_or_default().to_string_lossy().into_owned())
     }
 

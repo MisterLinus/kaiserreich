@@ -84,7 +84,7 @@ impl Datenordner {
         fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
-        fs::copy(quelle, &ziel).map_err(Fehler::datei(&ziel))?;
+        crate::ablage::uebernimm(quelle, &ziel, crate::ablage::Zustand::WieAmPlatz)?;
         Ok(ziel)
     }
 

@@ -90,9 +90,86 @@ impl Betrachter {
     }
 }
 
+/// Die Teile der App. Wer einen Teil nicht öffnen darf, bekommt ihn im
+/// Menü gar nicht erst angeboten, und der Kern gibt nichts daraus heraus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Bereich {
+    Wiki,
+    /// Karte, Beziehungsnetz und Zeitstrahl.
+    Uebersichten,
+    Spieltisch,
+    Musik,
+    EigeneNotizen,
+    Novel,
+    Ablage,
+    Agent,
+    Bildwerkstatt,
+    Spielleiternotizen,
+    Widerspruchspruefung,
+    /// Arbeitsbereiche anlegen, ändern und löschen.
+    Arbeitsbereiche,
+    /// Sicherungen, Speicherplätze, Papierkorb und Export.
+    Sicherung,
+    /// Passwort, zweiter Faktor und Verschlüsselung.
+    Schutz,
+}
+
+impl Bereich {
+    pub const ALLE: [Bereich; 14] = [
+        Bereich::Wiki,
+        Bereich::Uebersichten,
+        Bereich::Spieltisch,
+        Bereich::Musik,
+        Bereich::EigeneNotizen,
+        Bereich::Novel,
+        Bereich::Ablage,
+        Bereich::Agent,
+        Bereich::Bildwerkstatt,
+        Bereich::Spielleiternotizen,
+        Bereich::Widerspruchspruefung,
+        Bereich::Arbeitsbereiche,
+        Bereich::Sicherung,
+        Bereich::Schutz,
+    ];
+
+    /// Bereiche, die nur die Spielleitung öffnet (Admin-Inhalte).
+    pub fn nur_spielleiter(self) -> bool {
+        !matches!(self, Bereich::Wiki | Bereich::Uebersichten | Bereich::Spieltisch | Bereich::Musik | Bereich::EigeneNotizen)
+    }
+}
+
+impl Betrachter {
+    /// Ob dieser Betrachter einen Teil der App überhaupt öffnen darf. Was
+    /// er darin sieht, entscheidet danach die Sicht der einzelnen Inhalte.
+    pub fn darf_oeffnen(&self, bereich: Bereich) -> bool {
+        match self {
+            Betrachter::Spielleiter => true,
+            Betrachter::Spieler { .. } => !bereich.nur_spielleiter(),
+            Betrachter::Zuschauer => !bereich.nur_spielleiter() && bereich != Bereich::EigeneNotizen,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_inhalte_oeffnet_nur_die_spielleitung() {
+        let spieler = Betrachter::Spieler { konto: k("annaanna"), gruppen: vec![] };
+        for bereich in Bereich::ALLE {
+            assert!(Betrachter::Spielleiter.darf_oeffnen(bereich));
+        }
+        for geheim in [Bereich::Novel, Bereich::Ablage, Bereich::Agent, Bereich::Bildwerkstatt, Bereich::Spielleiternotizen, Bereich::Widerspruchspruefung, Bereich::Arbeitsbereiche, Bereich::Sicherung, Bereich::Schutz] {
+            assert!(!spieler.darf_oeffnen(geheim) && !Betrachter::Zuschauer.darf_oeffnen(geheim), "{geheim:?}");
+        }
+        for offen in [Bereich::Wiki, Bereich::Uebersichten, Bereich::Spieltisch, Bereich::Musik] {
+            assert!(spieler.darf_oeffnen(offen) && Betrachter::Zuschauer.darf_oeffnen(offen), "{offen:?}");
+        }
+        assert!(spieler.darf_oeffnen(Bereich::EigeneNotizen) && !Betrachter::Zuschauer.darf_oeffnen(Bereich::EigeneNotizen));
+        assert_eq!(serde_json::to_string(&Bereich::EigeneNotizen).unwrap(), "\"eigene_notizen\"");
+    }
 
     fn k(s: &str) -> Kennung {
         Kennung::parse(s).unwrap()
