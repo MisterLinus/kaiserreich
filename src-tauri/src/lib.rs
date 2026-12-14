@@ -9,6 +9,7 @@
 //! Fensterplätze und die Anmeldung selbst gehen auch gesperrt.
 
 mod berichtbefehle;
+mod einspielbefehle;
 mod exportbefehle;
 mod geraet;
 mod medien;
@@ -93,6 +94,12 @@ struct Zustand {
     update: Mutex<updatebefehle::Stand>,
     update_laeuft: AtomicBool,
     update_abbruch: AtomicBool,
+    /// Die Datei, die der Nutzer zum Einspielen gewählt hat.
+    einspiel_datei: Mutex<Option<std::path::PathBuf>>,
+    einspielen_laeuft: AtomicBool,
+    einspielen_abbruch: AtomicBool,
+    /// Was das letzte Einspielen getan hat, bis die Oberfläche es gemeldet hat.
+    einspiel_ergebnis: Mutex<Option<einspielbefehle::Abschluss>>,
     /// Wann die App gestartet wurde. Daran hängt die Nutzungszeit der Sitzung.
     sitzungsbeginn: kaiserreich_kern::nutzung::Zeitpunkt,
     /// Bis wann die Nutzungszeit schon gezählt ist.
@@ -1350,6 +1357,10 @@ pub fn run() {
                 update: Mutex::new(updatebefehle::Stand::default()),
                 update_laeuft: AtomicBool::new(false),
                 update_abbruch: AtomicBool::new(false),
+                einspiel_datei: Mutex::new(None),
+                einspielen_laeuft: AtomicBool::new(false),
+                einspielen_abbruch: AtomicBool::new(false),
+                einspiel_ergebnis: Mutex::new(None),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
                 nutzung_bereiche: Mutex::new(HashMap::new()),
@@ -1470,6 +1481,10 @@ pub fn run() {
             exportbefehle::export_ordner_waehlen,
             exportbefehle::export_starten,
             exportbefehle::export_abbrechen,
+            einspielbefehle::einspielen_waehlen,
+            einspielbefehle::einspielen_starten,
+            einspielbefehle::einspielen_abbrechen,
+            einspielbefehle::einspielen_ergebnis,
             schutzbefehle::schutz_merken_beenden,
             updatebefehle::update_stand,
             updatebefehle::update_pruefen,

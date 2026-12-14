@@ -39,6 +39,43 @@ pub(crate) struct Stand {
     moeglich: bool,
     /// Wahr, wenn dieser Start der erste nach einem Update ist.
     eingespielt: bool,
+    /// Die Patch-Notes der Version, die gerade läuft, falls sie über ein
+    /// Update kam.
+    neuigkeiten: Option<Neuigkeiten>,
+}
+
+/// Die Patch-Notes einer eingespielten Version. Sie werden beim Update
+/// gemerkt, damit die App sie danach auch ohne Internet zeigen kann.
+#[derive(Clone, Default, Serialize, serde::Deserialize)]
+pub(crate) struct Neuigkeiten {
+    version: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    notizen: String,
+    #[serde(default)]
+    veroeffentlicht: Option<String>,
+}
+
+fn neuigkeitendatei(zustand: &Zustand) -> Option<PathBuf> {
+    zustand.datenordner_offen().ok().map(|d| d.wurzel.join(".app").join("neuigkeiten.json"))
+}
+
+/// Merkt sich die Patch-Notes der Version, die gleich eingespielt wird.
+fn merke_neuigkeiten(zustand: &Zustand, angebot: &Angebot) {
+    let Some(datei) = neuigkeitendatei(zustand) else { return };
+    let neu = Neuigkeiten { version: angebot.version.clone(), name: angebot.name.clone(), notizen: angebot.notizen.clone(), veroeffentlicht: angebot.veroeffentlicht.clone() };
+    if let (Some(ordner), Ok(text)) = (datei.parent(), serde_json::to_string_pretty(&neu)) {
+        let _ = std::fs::create_dir_all(ordner);
+        let _ = std::fs::write(&datei, text);
+    }
+}
+
+/// Die gemerkten Patch-Notes, sofern sie zur laufenden Version gehören.
+fn lies_neuigkeiten(zustand: &Zustand) -> Option<Neuigkeiten> {
+    let text = std::fs::read_to_string(neuigkeitendatei(zustand)?).ok()?;
+    let neu: Neuigkeiten = serde_json::from_str(&text).ok()?;
+    (neu.version == APP_VERSION && !neu.notizen.trim().is_empty()).then_some(neu)
 }
 
 /// Fortschritt beim Einspielen.
@@ -64,6 +101,7 @@ fn stand(zustand: &Zustand) -> Stand {
     stand.laeuft = zustand.update_laeuft.load(Ordering::Relaxed);
     // Die Entwicklerfassung tauscht sich nicht selbst aus.
     stand.moeglich = !cfg!(debug_assertions) && exe().is_some();
+    stand.neuigkeiten = lies_neuigkeiten(zustand);
     stand
 }
 
@@ -186,6 +224,7 @@ fn spiele_ein(app: &AppHandle, zustand: &Zustand, angebot: &Angebot) -> Result<P
     })?;
 
     schritt("austausch", 0, 0);
+    merke_neuigkeiten(zustand, angebot);
     update::tausche(&exe, &neu).inspect_err(|_| {
         let _ = std::fs::remove_file(&neu);
     })?;
@@ -207,6 +246,9 @@ pub(crate) async fn update_einspielen(app: AppHandle, zustand: State<'_, Zustand
     let angebot = sperre(&zustand.update).angebot.clone().ok_or_else(|| Fehler::Update { grund: "Es liegt keine neuere Version vor.".into() })?;
     if zustand.export_laeuft.load(Ordering::Relaxed) {
         return Err(Fehler::ExportLaeuft);
+    }
+    if zustand.einspielen_laeuft.load(Ordering::Relaxed) {
+        return Err(Fehler::EinspielenLaeuft);
     }
     if zustand.update_laeuft.swap(true, Ordering::Relaxed) {
         return Err(Fehler::UpdateLaeuft);
