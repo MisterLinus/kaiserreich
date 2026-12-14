@@ -592,7 +592,7 @@ fn schoner_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Bildschirm
     let bilder = daten.schoner_bilder();
     SchonerAntwort {
         einstellung,
-        eigene: bilder.into_iter().map(|(pfad, art)| Hintergrund::neu(String::new(), &pfad, art)).collect(),
+        eigene: bilder.into_iter().map(|(pfad, art)| Hintergrund::neu(&pfad, art, true, String::new())).collect(),
     }
 }
 
@@ -1169,17 +1169,23 @@ fn seitenleiste_merken(fenster: WebviewWindow, zustand: State<'_, Zustand>, offe
 
 #[derive(Clone, Serialize)]
 struct Hintergrund {
-    /// Name des Arbeitsbereichs, zu dem der Hintergrund gehört.
-    bereich: String,
     pfad: String,
     art: Medienart,
+    /// Ausgeschaltete Hintergründe zeigt das Menü nicht.
+    an: bool,
+    /// Frei gewählt, etwa der Name einer Kampagne. Leer: keine.
+    markierung: String,
     /// Die bewegten Effekte zu diesem Bild, falls es welche gibt.
     effekte: Vec<kaiserreich_kern::effekte::Effekt>,
 }
 
 impl Hintergrund {
-    fn neu(bereich: String, pfad: &std::path::Path, art: Medienart) -> Self {
-        Self { bereich, pfad: pfad.to_string_lossy().into_owned(), art, effekte: kaiserreich_kern::effekte::lies(pfad) }
+    fn neu(pfad: &std::path::Path, art: Medienart, an: bool, markierung: String) -> Self {
+        Self { pfad: pfad.to_string_lossy().into_owned(), art, an, markierung, effekte: kaiserreich_kern::effekte::lies(pfad) }
+    }
+
+    fn aus(h: kaiserreich_kern::hauptmenue::Menuehintergrund) -> Self {
+        Self::neu(&h.pfad, h.art, h.an, h.markierung)
     }
 }
 
@@ -1199,7 +1205,12 @@ fn effekte_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: 
 #[derive(Clone, Serialize)]
 struct MenueAntwort {
     einstellung: Hauptmenue,
+    /// Was das Menü zeigt: eingeschaltet und passend zur gewählten Markierung.
     hintergruende: Vec<Hintergrund>,
+    /// Alle Hintergründe in ihrer Reihenfolge, für die Verwaltung.
+    alle: Vec<Hintergrund>,
+    /// Wo die Hintergründe liegen.
+    ordner: String,
     /// Musikstücke aus dem Ordner musik/hauptmenue des Datenordners.
     musik: Vec<String>,
     /// Wo dieser Ordner liegt, damit man weiß, wohin die Musik gehört.
@@ -1209,11 +1220,16 @@ struct MenueAntwort {
 fn menue_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Hauptmenue) -> MenueAntwort {
     let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
     let _ = app;
-    let hintergruende = daten.menue_hintergruende().unwrap_or_default();
+    let alle: Vec<Hintergrund> = daten.alle_menue_hintergruende().into_iter().map(Hintergrund::aus).collect();
+    let filter = kaiserreich_kern::dateiname::vergleichsform(&kaiserreich_kern::hauptmenue::markierung(&einstellung.markierung));
+    let hintergruende =
+        alle.iter().filter(|h| h.an && (filter.is_empty() || kaiserreich_kern::dateiname::vergleichsform(&h.markierung) == filter)).cloned().collect();
     let musik = daten.menue_musik();
     MenueAntwort {
         einstellung,
-        hintergruende: hintergruende.into_iter().map(|h| Hintergrund::neu(h.bereich, &h.pfad, h.art)).collect(),
+        hintergruende,
+        alle,
+        ordner: text(&daten.menue_ordner()),
         musik: musik.iter().map(|p| text(p)).collect(),
         musik_ordner: text(&daten.menue_musik_ordner()),
     }
@@ -1236,17 +1252,12 @@ fn hauptmenue_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, ein
 }
 
 /// Lässt den Nutzer Bilder oder Videos wählen und kopiert sie in den
-/// Menü-Ordner des Arbeitsbereichs. Liefert, wie viele dazugekommen sind.
+/// Ordner der Hintergründe, mit der angegebenen Markierung. Liefert, wie
+/// viele dazugekommen sind.
 #[tauri::command]
-async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<'_, Zustand>, bereich: String) -> Result<usize, Fehler> {
+async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<'_, Zustand>, markierung: Option<String>) -> Result<usize, Fehler> {
     let app = fenster.app_handle();
     let daten = zustand.datenordner()?;
-    let ziel = daten
-        .arbeitsbereiche()?
-        .into_iter()
-        .filter_map(|e| e.ergebnis.ok())
-        .find(|b| b.angaben.id.to_string() == bereich)
-        .ok_or_else(|| Fehler::Fenster { grund: "Diesen Arbeitsbereich gibt es nicht (mehr).".into() })?;
     let wahl = app
         .dialog()
         .file()
@@ -1256,13 +1267,32 @@ async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<
         .unwrap_or_default();
     let mut anzahl = 0;
     for quelle in wahl.into_iter().filter_map(|w| w.into_path().ok()) {
-        ziel.uebernimm_menue_hintergrund(&quelle)?;
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.uebernimm_menue_hintergrund(&quelle, markierung.as_deref().unwrap_or_default())?;
         anzahl += 1;
     }
     if anzahl > 0 {
         melde_menue(app, &daten);
     }
     Ok(anzahl)
+}
+
+/// Übernimmt Reihenfolge, an und aus und die Markierungen der Hintergründe.
+#[tauri::command]
+fn menue_hintergruende_ordnen(
+    fenster: WebviewWindow,
+    zustand: State<'_, Zustand>,
+    liste: Vec<kaiserreich_kern::hauptmenue::Listeneintrag>,
+) -> Result<MenueAntwort, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.ordne_menue_hintergruende(liste)?;
+    }
+    melde_menue(app, &daten);
+    let einstellung = daten.lies_einstellungen().map(|e| e.hauptmenue).unwrap_or_default();
+    Ok(menue_antwort(app, &daten, einstellung))
 }
 
 /// Die zuletzt offenen Tabs, für „Weiter“ im Hauptmenü.
@@ -1538,6 +1568,7 @@ pub fn run() {
             hauptmenue,
             hauptmenue_speichern,
             menue_hintergruende_hinzufuegen,
+            menue_hintergruende_ordnen,
             effekte_speichern,
             sitzung,
             sitzung_speichern
