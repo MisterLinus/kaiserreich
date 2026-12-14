@@ -13,7 +13,11 @@ use kaiserreich_kern::datenordner::{
 use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Tastenkuerzel};
 use kaiserreich_kern::fensterplatz::{Rechteck, bildschirm_fuer, fenster_unter, sichtbarer_platz};
 use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, Sitzungsfenster, seite_gueltig};
+use kaiserreich_kern::papierkorb::Eintrag as Papierkorbeintrag;
 use kaiserreich_kern::profile::Speicherplatz;
+use kaiserreich_kern::schoner::Bildschirmschoner;
+use kaiserreich_kern::sicherung::{Anlass, Lauf, Sicherung, Sicherungseinstellung, standard_sicherungsordner};
+use kaiserreich_kern::staende::Bereichsplaetze;
 use kaiserreich_kern::{AppInfo, Fehler};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -62,6 +66,8 @@ struct Zustand {
     geloeste_merken: AtomicBool,
     /// Namen der Fenster, das zuletzt benutzte zuerst.
     reihenfolge: Mutex<Vec<String>>,
+    /// Sorgt dafür, dass immer nur eine Sicherung zugleich läuft.
+    sicherungssperre: Mutex<()>,
 }
 
 impl Zustand {
@@ -111,6 +117,10 @@ struct ArbeitsbereichZeile {
     ordner: String,
     /// Eigene Einstellungen dieses Arbeitsbereichs.
     einstellungen: Option<Bereichseinstellungen>,
+    /// Falsch, wenn der Ordner anders heißt, als es zum Namen passt.
+    ordner_passt: bool,
+    /// Gesetzt, wenn sich der Ordner gerade nicht umbenennen ließ.
+    ordner_hinweis: Option<String>,
     /// Gesetzt, wenn der Bereich beschädigt oder zu neu für diese App ist.
     problem: Option<String>,
 }
@@ -120,6 +130,8 @@ impl From<Eintrag> for ArbeitsbereichZeile {
         let ordnername = eintrag.ordner.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match eintrag.ergebnis {
             Ok(bereich) => Self {
+                ordner_passt: bereich.ordner_passt(),
+                ordner_hinweis: None,
                 id: Some(bereich.angaben.id.to_string()),
                 name: bereich.angaben.name,
                 art: Some(bereich.angaben.art),
@@ -133,6 +145,8 @@ impl From<Eintrag> for ArbeitsbereichZeile {
                 art: None,
                 ordner: ordnername,
                 einstellungen: None,
+                ordner_passt: true,
+                ordner_hinweis: None,
                 problem: Some(fehler.to_string()),
             },
         }
@@ -164,14 +178,7 @@ fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result
     }
     schreibe_sitzung(app, zustand);
     *zustand.ort.write().unwrap_or_else(|e| e.into_inner()) = Some(neu.clone());
-    *sperre(&zustand.haupt_sitzung) = None;
-    zustand.wiederhergestellt.store(false, Ordering::Relaxed);
-    let namen: Vec<String> = sperre(&zustand.geloest).drain().map(|(name, _)| name).collect();
-    for name in namen {
-        if let Some(fenster) = app.get_webview_window(&name) {
-            let _ = fenster.close();
-        }
-    }
+    beginne_frisch(app, zustand);
     Ok(neu)
 }
 
@@ -225,12 +232,353 @@ fn arbeitsbereich_aendern(
 ) -> Result<ArbeitsbereichZeile, Fehler> {
     let app = fenster.app_handle();
     let daten = zustand.datenordner()?;
-    let bereich = daten.aendere_arbeitsbereich(&id, &name, art, einstellungen)?;
+    let aenderung = daten.aendere_arbeitsbereich(&id, &name, art, einstellungen)?;
     melde(app, "arbeitsbereiche", fenster.label(), ());
-    // Name und Schalter des Bereichs wirken auch auf das Hauptmenü.
-    let einstellung = daten.lies_einstellungen().map(|e| e.hauptmenue).unwrap_or_default();
-    melde(app, "hauptmenue", "app", menue_antwort(app, &daten, einstellung));
-    Ok(Eintrag { ordner: bereich.ordner.clone(), ergebnis: Ok(bereich) }.into())
+    // Name, Ordner und Schalter des Bereichs wirken auch auf das Hauptmenü.
+    melde_menue(app, &daten);
+    let bereich = aenderung.bereich;
+    let mut zeile: ArbeitsbereichZeile = Eintrag { ordner: bereich.ordner.clone(), ergebnis: Ok(bereich) }.into();
+    zeile.ordner_hinweis = aenderung.ordner_blieb;
+    Ok(zeile)
+}
+
+/// Schickt allen Fenstern den frischen Stand des Hauptmenüs und des
+/// Bildschirmschoners, etwa nachdem Hintergründe dazukamen oder verschwanden.
+fn melde_menue(app: &AppHandle, daten: &Datenordner) {
+    let e = daten.lies_einstellungen().unwrap_or_default();
+    melde(app, "hauptmenue", "app", menue_antwort(app, daten, e.hauptmenue));
+    melde(app, "schoner", "app", schoner_antwort(app, daten, e.bildschirmschoner));
+}
+
+// ---------- Papierkorb ----------
+
+/// Verschiebt einen Arbeitsbereich in den Papierkorb. Liefert die Kennung
+/// des Eintrags, mit der er sich zurückholen lässt.
+#[tauri::command]
+fn arbeitsbereich_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<String, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let eintrag = daten.loesche_arbeitsbereich(&id)?;
+    melde(app, "arbeitsbereiche", fenster.label(), ());
+    melde(app, "papierkorb", fenster.label(), ());
+    melde_menue(app, &daten);
+    Ok(eintrag)
+}
+
+#[tauri::command]
+fn papierkorb(zustand: State<'_, Zustand>) -> Result<Vec<Papierkorbeintrag>, Fehler> {
+    zustand.datenordner()?.papierkorb()
+}
+
+fn nach_papierkorb(fenster: &WebviewWindow, daten: &Datenordner) -> Result<Vec<Papierkorbeintrag>, Fehler> {
+    let app = fenster.app_handle();
+    melde(app, "arbeitsbereiche", "app", ());
+    melde(app, "papierkorb", fenster.label(), ());
+    melde_menue(app, daten);
+    daten.papierkorb()
+}
+
+#[tauri::command]
+fn papierkorb_wiederherstellen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<Vec<Papierkorbeintrag>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.stelle_wieder_her(&id)?;
+    nach_papierkorb(&fenster, &daten)
+}
+
+/// Löscht einen Eintrag endgültig. Das lässt sich nicht zurücknehmen.
+#[tauri::command]
+fn papierkorb_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<Vec<Papierkorbeintrag>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.loesche_endgueltig(&id)?;
+    nach_papierkorb(&fenster, &daten)
+}
+
+#[tauri::command]
+fn papierkorb_leeren(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<Vec<Papierkorbeintrag>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.leere_papierkorb()?;
+    nach_papierkorb(&fenster, &daten)
+}
+
+/// Verschiebt einen Hintergrund des Hauptmenüs in den Papierkorb.
+#[tauri::command]
+fn menue_hintergrund_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<String, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let eintrag = daten.loesche_menue_hintergrund(std::path::Path::new(&pfad))?;
+    melde(app, "papierkorb", fenster.label(), ());
+    melde_menue(app, &daten);
+    Ok(eintrag)
+}
+
+// ---------- Sicherung ----------
+
+/// Alles, was die Oberfläche über die Sicherungen wissen muss.
+#[derive(Clone, Serialize)]
+struct Sicherungsstand {
+    einstellung: Sicherungseinstellung,
+    /// Der Ordner, in den gesichert wird.
+    ordner: String,
+    /// Wahr, wenn das der Standardordner ist und kein selbst gewählter.
+    standard: bool,
+    sicherungen: Vec<Sicherung>,
+    /// Gesetzt, wenn die letzte Sicherung nicht geklappt hat.
+    problem: Option<String>,
+}
+
+/// Wohin gesichert wird: in den gewählten Ordner, sonst in den Standardordner.
+fn sicherungsbasis(zustand: &Zustand, einstellung: &Sicherungseinstellung) -> Result<std::path::PathBuf, Fehler> {
+    let ort = zustand.ort().ok_or(Fehler::KeinDatenort)?;
+    Ok(einstellung.ordner.clone().unwrap_or_else(|| standard_sicherungsordner(&zustand.umgebung, &ort)))
+}
+
+/// Hier steht, warum die letzte Sicherung nicht geklappt hat. Die Datei
+/// überdauert das Schließen der App, damit der nächste Start davon erfährt.
+fn problemdatei(daten: &Datenordner) -> std::path::PathBuf {
+    daten.wurzel.join(".app").join("sicherung-problem.txt")
+}
+
+fn sicherungsstand(zustand: &Zustand) -> Result<Sicherungsstand, Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
+    let basis = sicherungsbasis(zustand, &einstellung)?;
+    Ok(Sicherungsstand {
+        standard: einstellung.ordner.is_none(),
+        sicherungen: daten.sicherungen(&basis),
+        ordner: basis.to_string_lossy().into_owned(),
+        problem: std::fs::read_to_string(problemdatei(&daten)).ok().filter(|t| !t.trim().is_empty()),
+        einstellung,
+    })
+}
+
+/// Legt eine Sicherung an und merkt sich, ob es geklappt hat. Gibt es noch
+/// nichts zu sichern, ist das kein Fehler.
+fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
+    let basis = sicherungsbasis(zustand, &einstellung)?;
+    let _sperre = sperre(&zustand.sicherungssperre);
+    match daten.sichere(&basis, anlass, einstellung.behalten) {
+        Ok(lauf) => {
+            let _ = std::fs::remove_file(problemdatei(&daten));
+            Ok(Some(lauf))
+        }
+        Err(Fehler::NichtsZuSichern) => Ok(None),
+        Err(fehler) => {
+            let datei = problemdatei(&daten);
+            let _ = std::fs::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
+            let _ = std::fs::write(&datei, fehler.to_string());
+            Err(fehler)
+        }
+    }
+}
+
+#[tauri::command]
+fn sicherung(zustand: State<'_, Zustand>) -> Result<Sicherungsstand, Fehler> {
+    sicherungsstand(&zustand)
+}
+
+/// „Jetzt sichern“.
+#[tauri::command]
+async fn sicherung_jetzt(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sicherungsstand, Fehler> {
+    let ergebnis = sichere(&zustand, Anlass::Hand);
+    let stand = sicherungsstand(&zustand)?;
+    melde(&app, "sicherung", "app", stand.clone());
+    match ergebnis {
+        Ok(Some(_)) => Ok(stand),
+        Ok(None) => Err(Fehler::NichtsZuSichern),
+        Err(fehler) => Err(fehler),
+    }
+}
+
+/// Speichert, wann gesichert wird und wie viele Sicherungen bleiben. Der
+/// Ordner ändert sich nur über die beiden Befehle darunter.
+#[tauri::command]
+fn sicherung_einstellen(app: AppHandle, zustand: State<'_, Zustand>, einstellung: Sicherungseinstellung) -> Result<Sicherungsstand, Fehler> {
+    zustand.aendere(|e| e.sicherung = Sicherungseinstellung { ordner: e.sicherung.ordner.clone(), ..einstellung })?;
+    let stand = sicherungsstand(&zustand)?;
+    melde(&app, "sicherung", "app", stand.clone());
+    Ok(stand)
+}
+
+/// Lässt den Nutzer einen Ordner für die Sicherungen wählen. Vorhandene
+/// Sicherungen bleiben im alten Ordner liegen.
+#[tauri::command]
+async fn sicherungsordner_waehlen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Option<Sicherungsstand>, Fehler> {
+    zustand.datenordner()?.lies_einstellungen()?;
+    let wahl = app.dialog().file().set_title("Ordner für die Sicherungen wählen").blocking_pick_folder();
+    let Some(wahl) = wahl.and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    zustand.aendere(|e| e.sicherung.ordner = Some(wahl))?;
+    let stand = sicherungsstand(&zustand)?;
+    melde(&app, "sicherung", "app", stand.clone());
+    Ok(Some(stand))
+}
+
+#[tauri::command]
+fn sicherungsordner_standard(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sicherungsstand, Fehler> {
+    zustand.aendere(|e| e.sicherung.ordner = None)?;
+    let stand = sicherungsstand(&zustand)?;
+    melde(&app, "sicherung", "app", stand.clone());
+    Ok(stand)
+}
+
+#[tauri::command]
+fn sicherung_loeschen(app: AppHandle, zustand: State<'_, Zustand>, datei: String) -> Result<Sicherungsstand, Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
+    daten.loesche_sicherung(&sicherungsbasis(&zustand, &einstellung)?, &datei)?;
+    let stand = sicherungsstand(&zustand)?;
+    melde(&app, "sicherung", "app", stand.clone());
+    Ok(stand)
+}
+
+/// Nach einem großen Wechsel der Daten (anderer Ordner, Sicherung
+/// zurückgespielt) beginnt die App frisch: Gelöste Fenster schließen, das
+/// Hauptfenster lädt alles neu.
+fn beginne_frisch(app: &AppHandle, zustand: &Zustand) {
+    *sperre(&zustand.haupt_sitzung) = None;
+    zustand.wiederhergestellt.store(false, Ordering::Relaxed);
+    let namen: Vec<String> = sperre(&zustand.geloest).drain().map(|(name, _)| name).collect();
+    for name in namen {
+        if let Some(fenster) = app.get_webview_window(&name) {
+            let _ = fenster.close();
+        }
+    }
+    if let (Ok(daten), Some(haupt)) = (zustand.datenordner(), app.get_webview_window(HAUPTFENSTER)) {
+        let neu = daten.lies_einstellungen().unwrap_or_default().fenster;
+        zustand.geloeste_merken.store(neu.geloeste_merken, Ordering::Relaxed);
+        let (bisher, _) = *sperre(&zustand.modus);
+        if bisher != neu.modus {
+            zustand.merke_modus(neu.modus);
+            wende_modus_an(&haupt, neu.modus, neu.maximiert);
+        }
+    }
+    melde(app, "datenwechsel", "app", ());
+}
+
+/// Spielt eine Sicherung zurück. Der jetzige Stand wird vorher selbst
+/// gesichert. Danach beginnt die App frisch.
+#[tauri::command]
+async fn sicherung_zurueckspielen(app: AppHandle, zustand: State<'_, Zustand>, datei: String) -> Result<(), Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
+    let basis = sicherungsbasis(&zustand, &einstellung)?;
+    {
+        let _sichern = sperre(&zustand.sicherungssperre);
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.spiele_sicherung_zurueck(&basis, &datei, einstellung.behalten)?;
+    }
+    beginne_frisch(&app, &zustand);
+    Ok(())
+}
+
+// ---------- Speicherplätze je Arbeitsbereich ----------
+
+#[tauri::command]
+fn bereichsplaetze(zustand: State<'_, Zustand>) -> Result<Vec<Bereichsplaetze>, Fehler> {
+    zustand.datenordner()?.bereichsplaetze()
+}
+
+#[tauri::command]
+fn bereichsplatz_speichern(app: AppHandle, zustand: State<'_, Zustand>, id: String, platz: u8, name: String) -> Result<Vec<Bereichsplaetze>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.arbeitsbereich(&id)?.speichere_auf_platz(platz, &name)?;
+    melde(&app, "bereichsplaetze", "app", ());
+    daten.bereichsplaetze()
+}
+
+#[tauri::command]
+fn bereichsplatz_leeren(app: AppHandle, zustand: State<'_, Zustand>, id: String, platz: u8) -> Result<Vec<Bereichsplaetze>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.arbeitsbereich(&id)?.leere_platz(platz)?;
+    melde(&app, "bereichsplaetze", "app", ());
+    daten.bereichsplaetze()
+}
+
+/// Lädt den Stand eines Arbeitsbereichs von einem Speicherplatz. Vorher
+/// wird alles gesichert, damit sich der Schritt zurücknehmen lässt.
+#[tauri::command]
+async fn bereichsplatz_laden(app: AppHandle, zustand: State<'_, Zustand>, id: String, platz: u8) -> Result<(), Fehler> {
+    let daten = zustand.datenordner()?;
+    let bereich = daten.arbeitsbereich(&id)?;
+    sichere(&zustand, Anlass::Vorher)?;
+    bereich.lade_von_platz(platz)?;
+    melde(&app, "arbeitsbereiche", "app", ());
+    melde(&app, "sicherung", "app", sicherungsstand(&zustand)?);
+    melde_menue(&app, &daten);
+    Ok(())
+}
+
+// ---------- Bildschirmschoner ----------
+
+/// Alles, was der Bildschirmschoner zum Anzeigen braucht.
+#[derive(Clone, Serialize)]
+struct SchonerAntwort {
+    einstellung: Bildschirmschoner,
+    /// Die eigenen Bilder und Videos aus dem Ordner bildschirmschoner.
+    eigene: Vec<Hintergrund>,
+}
+
+fn schoner_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Bildschirmschoner) -> SchonerAntwort {
+    let bilder = daten.schoner_bilder();
+    if !bilder.is_empty() {
+        let _ = app.asset_protocol_scope().allow_directory(daten.schoner_ordner(), false);
+    }
+    SchonerAntwort {
+        einstellung,
+        eigene: bilder.into_iter().map(|(pfad, art)| Hintergrund { bereich: String::new(), pfad: pfad.to_string_lossy().into_owned(), art }).collect(),
+    }
+}
+
+#[tauri::command]
+fn schoner(app: AppHandle, zustand: State<'_, Zustand>) -> Result<SchonerAntwort, Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.bildschirmschoner).unwrap_or_default();
+    Ok(schoner_antwort(&app, &daten, einstellung))
+}
+
+#[tauri::command]
+fn schoner_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, einstellung: Bildschirmschoner) -> Result<SchonerAntwort, Fehler> {
+    let app = fenster.app_handle();
+    let neu = zustand.aendere(|e| e.bildschirmschoner = einstellung)?.bildschirmschoner;
+    let antwort = schoner_antwort(app, &zustand.datenordner()?, neu);
+    melde(app, "schoner", fenster.label(), antwort.clone());
+    Ok(antwort)
+}
+
+/// Lässt den Nutzer eigene Bilder oder Videos für den Bildschirmschoner
+/// wählen und kopiert sie in den Datenordner.
+#[tauri::command]
+async fn schoner_bilder_hinzufuegen(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<SchonerAntwort, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let wahl = app
+        .dialog()
+        .file()
+        .set_title("Bilder für den Bildschirmschoner wählen")
+        .add_filter("Bilder und Videos", &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp", "mp4", "webm"])
+        .blocking_pick_files()
+        .unwrap_or_default();
+    for quelle in wahl.into_iter().filter_map(|w| w.into_path().ok()) {
+        daten.uebernimm_schoner_bild(&quelle)?;
+    }
+    let einstellung = daten.lies_einstellungen().map(|e| e.bildschirmschoner).unwrap_or_default();
+    let antwort = schoner_antwort(app, &daten, einstellung);
+    melde(app, "schoner", fenster.label(), antwort.clone());
+    Ok(antwort)
+}
+
+/// Verschiebt ein eigenes Bild des Bildschirmschoners in den Papierkorb.
+#[tauri::command]
+fn schoner_bild_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<String, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let eintrag = daten.loesche_schoner_bild(std::path::Path::new(&pfad))?;
+    melde(app, "papierkorb", fenster.label(), ());
+    melde_menue(app, &daten);
+    Ok(eintrag)
 }
 
 // ---------- Speicherplätze für Einstellungen ----------
@@ -831,8 +1179,7 @@ async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<
         anzahl += 1;
     }
     if anzahl > 0 {
-        let einstellung = daten.lies_einstellungen().map(|e| e.hauptmenue).unwrap_or_default();
-        melde(app, "hauptmenue", "app", menue_antwort(app, &daten, einstellung));
+        melde_menue(app, &daten);
     }
     Ok(anzahl)
 }
@@ -910,6 +1257,20 @@ pub fn run() {
                 endet: AtomicBool::new(false),
                 geloeste_merken: AtomicBool::new(angaben.geloeste_merken),
                 reihenfolge: Mutex::new(Vec::new()),
+                sicherungssperre: Mutex::new(()),
+            });
+
+            // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort da ist.
+            let griff = app.handle().clone();
+            std::thread::spawn(move || {
+                let zustand = griff.state::<Zustand>();
+                let an = zustand.datenordner().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_start).unwrap_or(true);
+                if an {
+                    let _ = sichere(&zustand, Anlass::Start);
+                    if let Ok(stand) = sicherungsstand(&zustand) {
+                        melde(&griff, "sicherung", "app", stand);
+                    }
+                }
             });
             Ok(())
         })
@@ -925,6 +1286,14 @@ pub fn run() {
                     }
                     schreibe_sitzung(app, &zustand);
                     zustand.endet.store(true, Ordering::Relaxed);
+                    let an = zustand.datenordner().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_schliessen).unwrap_or(true);
+                    if an {
+                        // Die Fenster verschwinden sofort, die Sicherung läuft noch zu Ende.
+                        for offen in app.webview_windows().values() {
+                            let _ = offen.hide();
+                        }
+                        let _ = sichere(&zustand, Anlass::Schliessen);
+                    }
                 }
                 WindowEvent::Focused(true) => {
                     let zustand = app.state::<Zustand>();
@@ -955,6 +1324,27 @@ pub fn run() {
             arbeitsbereiche,
             arbeitsbereich_anlegen,
             arbeitsbereich_aendern,
+            arbeitsbereich_loeschen,
+            papierkorb,
+            papierkorb_wiederherstellen,
+            papierkorb_loeschen,
+            papierkorb_leeren,
+            menue_hintergrund_loeschen,
+            sicherung,
+            sicherung_jetzt,
+            sicherung_einstellen,
+            sicherungsordner_waehlen,
+            sicherungsordner_standard,
+            sicherung_loeschen,
+            sicherung_zurueckspielen,
+            bereichsplaetze,
+            bereichsplatz_speichern,
+            bereichsplatz_leeren,
+            bereichsplatz_laden,
+            schoner,
+            schoner_speichern,
+            schoner_bilder_hinzufuegen,
+            schoner_bild_loeschen,
             einrichtung_abschliessen,
             speicherplaetze,
             speicherplatz_speichern,
