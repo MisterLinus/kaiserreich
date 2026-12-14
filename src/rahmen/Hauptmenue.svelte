@@ -1,6 +1,6 @@
 <script lang="ts">
   // Das Hauptmenü, mit dem die App beginnt: Logo in der Ecke, große Knöpfe
-  // und dahinter die Hintergründe der Arbeitsbereiche, die sich abwechseln.
+  // und dahinter die Hintergründe des Datenordners, die sich abwechseln.
   // Im Sparmodus bleibt es bei einem ruhigen Bild.
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
@@ -155,8 +155,8 @@
       {/if}
     </div>
     <div class="rechts leise klein">
-      {#if bild}
-        <span data-testid="hintergrund-von">{bild.bereich}</span>
+      {#if bild?.markierung}
+        <span data-testid="hintergrund-von">{bild.markierung}</span>
       {/if}
       {#if hauptmenueTaste}
         <span>{hauptmenueTaste} führt jederzeit hierher zurück</span>

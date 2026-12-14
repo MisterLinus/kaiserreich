@@ -27,16 +27,11 @@
       moeglichkeiten={mit(TAKTE, e.takt, "Sekunden")}
       onchange={(ereignis) => aendere({ takt: Number(ereignis.currentTarget.value) })}
     />
-    <p class="leise" data-testid="menue-hintergruende">
-      {z.menue.hintergruende.length === 0
-        ? "Noch keine eigenen Hintergründe. Du fügst sie auf der Seite eines Arbeitsbereichs hinzu."
-        : `${z.menue.hintergruende.length} ${z.menue.hintergruende.length === 1 ? "Hintergrund" : "Hintergründe"} aus deinen Arbeitsbereichen.`}
-      Im Sparmodus bleibt es bei einem ruhigen Bild.
-    </p>
+    <p class="leise">Im Sparmodus bleibt es bei einem ruhigen Bild. Die Hintergründe selbst verwaltest du weiter unten.</p>
     <Schalter beschriftung="Bewegte Effekte über den Hintergründen" an={e.effekte !== false} onchange={(an) => aendere({ effekte: an })} />
     <p class="leise klein">
-      Nebel, Funken, Blitze und Ähnliches, die über einem Bild laufen. Du richtest sie auf der Seite eines Arbeitsbereichs je Bild ein. Im
-      Sparmodus ruhen sie immer.
+      Nebel, Funken, Blitze und Ähnliches, die über einem Bild laufen. Du richtest sie weiter unten je Bild ein. Im Sparmodus ruhen sie
+      immer.
     </p>
 
     <Schalter beschriftung="Musik im Hauptmenü" an={e.musik} onchange={(an) => aendere({ musik: an })} />

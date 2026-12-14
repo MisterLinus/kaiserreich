@@ -53,6 +53,7 @@ vi.mock("./lib/kern", async (original) => ({
   ladeHauptmenue: vi.fn(),
   speichereHauptmenue: vi.fn(),
   fuegeMenueHintergruendeHinzu: vi.fn(),
+  ordneMenueHintergruende: vi.fn(),
   ladeSitzung: vi.fn(),
   speichereSitzung: vi.fn(),
   ladeSchutz: vi.fn(),
@@ -177,6 +178,7 @@ import {
   dateiUrl,
   dockeFensterAn,
   fuegeMenueHintergruendeHinzu,
+  ordneMenueHintergruende,
   ladeHauptmenue,
   ladeSitzung,
   speichereHauptmenue,
@@ -250,6 +252,8 @@ const bereichsplaetze: Bereichsplaetze[] = [{ id: "abcdefgh12345", name: "World 
 const menue: MenueAntwort = {
   einstellung: { wechsel: true, takt: 10, musik: true, lautstaerke: 40 },
   hintergruende: [],
+  alle: [],
+  ordner: "E:\\Kaiserreich-Daten\\hauptmenue",
   musik: [],
   musik_ordner: "E:\\Kaiserreich-Daten\\musik\\hauptmenue",
 };
@@ -399,8 +403,8 @@ describe("Hauptmenü", () => {
   const knoepfe = () => within(screen.getByRole("navigation", { name: "Hauptmenü" })).getAllByRole("button").map((k) => k.textContent?.trim());
   const sitzung = { formatversion: 1, bereiche: [{ tabs: ["start", "einstellungen"], aktiv: 1 }], fokus: 0, anteil: 50 };
   const bilder = [
-    { bereich: "World of Empire", pfad: "E:\\d\\World of Empire\\hauptmenue\\burg.png", art: "bild" as const },
-    { bereich: "Ashes of Crime", pfad: "E:\\d\\Ashes of Crime\\hauptmenue\\stadt.webm", art: "video" as const },
+    { pfad: "E:\\d\\hauptmenue\\burg.png", art: "bild" as const, an: true, markierung: "World of Empire" },
+    { pfad: "E:\\d\\hauptmenue\\stadt.webm", art: "video" as const, an: true, markierung: "Ashes of Crime" },
   ];
 
   it("ist das Erste, was die App zeigt, mit Logo, Version und großen Knöpfen", async () => {
@@ -480,7 +484,7 @@ describe("Hauptmenü", () => {
     expect(screen.getByTestId("musikstand").title).toContain("musik\\hauptmenue");
   });
 
-  it("wechselt im eingestellten Takt zwischen den Hintergründen der Arbeitsbereiche", async () => {
+  it("wechselt im eingestellten Takt zwischen den Hintergründen und nennt ihre Markierung", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, einstellung: { ...menue.einstellung, takt: 5 }, hintergruende: bilder });
@@ -501,7 +505,7 @@ describe("Hauptmenü", () => {
 
   it("legt Effekte über das Bild, außer im Sparmodus oder wenn sie abgeschaltet sind", async () => {
     const nebel = { name: "Bodennebel", art: "nebel" as const, an: true, x: 0, y: 62, breite: 45, hoehe: 38, staerke: 0.2, dauer: 60, alle: 0, streuung: 0, anzahl: 0, farbe: "#7fb8b0" };
-    const mitEffekt = { ...menue, hintergruende: [{ ...bilder[0], effekte: [nebel] }] };
+    const mitEffekt = { ...menue, hintergruende: [{ ...bilder[0], effekte: [nebel] }], alle: [] };
     const zeigtEffekte = async () => {
       const { unmount } = render(App);
       await screen.findByTestId("hintergrund-von");
@@ -570,11 +574,11 @@ describe("Hauptmenü", () => {
   });
 
   it("stellt Takt und Lautstärke in den Einstellungen ein", async () => {
-    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder });
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder, alle: bilder });
     await bereit();
     await druecke(",", { ctrlKey: true });
     await kategorie("Hauptmenü");
-    expect(screen.getByTestId("menue-hintergruende").textContent).toContain("2 Hintergründe");
+    expect(screen.getByTestId("menue-hintergruende").textContent).toContain("2 Hintergründe, davon erscheinen 2 im Hauptmenü");
     await fireEvent.change(screen.getByLabelText("Wechsel alle"), { target: { value: "30" } });
     expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30 });
     await fireEvent.change(screen.getByLabelText("Lautstärke"), { target: { value: "70" } });
@@ -585,18 +589,45 @@ describe("Hauptmenü", () => {
     await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith(expect.objectContaining({ effekte: false })));
   });
 
-  it("fügt einem Arbeitsbereich Hintergründe für das Hauptmenü hinzu", async () => {
+  it("verwaltet die Hintergründe unabhängig von den Arbeitsbereichen in den Einstellungen", async () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
-    render(App);
-    await fireEvent.click(await screen.findByRole("button", { name: "Wiki" }));
-    expect(screen.getByTestId("bereich-hintergruende").textContent).toContain("noch keine eigenen");
+    await bereit();
+    // Auf der Seite eines Arbeitsbereichs gibt es keine Hintergründe mehr.
+    await fireEvent.click(seitenleiste().getByRole("button", { name: /World of Empire/ }));
+    expect(screen.queryByText("Hintergründe im Hauptmenü")).toBeNull();
+    expect(screen.queryByLabelText(/Hintergründe dieses Arbeitsbereichs/)).toBeNull();
 
-    vi.mocked(fuegeMenueHintergruendeHinzu).mockResolvedValue(1);
-    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder });
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Hauptmenü");
+    expect(screen.getByTestId("menue-hintergruende").textContent).toContain("Noch keine Hintergründe");
+
+    vi.mocked(fuegeMenueHintergruendeHinzu).mockResolvedValue(2);
+    const drei = [...bilder, { pfad: "E:\\d\\hauptmenue\\lager.png", art: "bild" as const, an: false, markierung: "" }];
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder, alle: drei });
     await fireEvent.click(screen.getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
-    expect(fuegeMenueHintergruendeHinzu).toHaveBeenCalledWith("abcdefgh12345");
-    expect(await screen.findByText("Ein Hintergrund ist dazugekommen.")).toBeTruthy();
-    expect(screen.getByTestId("bereich-hintergruende").textContent).toContain("Ein Hintergrund dieses Arbeitsbereichs");
+    expect(fuegeMenueHintergruendeHinzu).toHaveBeenCalledWith(undefined);
+    expect(await screen.findByText("2 Hintergründe sind dazugekommen.")).toBeTruthy();
+    const liste = within(screen.getByTestId("hintergrundliste"));
+    expect(liste.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByTestId("menue-hintergruende").textContent).toContain("3 Hintergründe, davon erscheinen 2");
+
+    // Ordnen, an und aus, Markierung: jeweils die ganze Liste geht an den Kern.
+    vi.mocked(ordneMenueHintergruende).mockImplementation(async (neu) => ({ ...menue, hintergruende: bilder, alle: drei.map((h, i) => ({ ...h, ...neu[i], pfad: drei.find((x) => x.pfad.endsWith(neu[i].datei))!.pfad })) }));
+    await fireEvent.click(liste.getByRole("button", { name: "lager.png nach oben" }));
+    expect(ordneMenueHintergruende).toHaveBeenLastCalledWith([
+      { datei: "burg.png", an: true, markierung: "World of Empire" },
+      { datei: "lager.png", an: false, markierung: "" },
+      { datei: "stadt.webm", an: true, markierung: "Ashes of Crime" },
+    ]);
+    expect(liste.getByRole("button", { name: "burg.png nach oben" })).toHaveProperty("disabled", true);
+    await fireEvent.click(liste.getByLabelText("burg.png im Hauptmenü zeigen"));
+    await waitFor(() => expect(ordneMenueHintergruende).toHaveBeenLastCalledWith(expect.arrayContaining([{ datei: "burg.png", an: false, markierung: "World of Empire" }])));
+    await fireEvent.change(liste.getByLabelText("Markierung von stadt.webm"), { target: { value: "  Born to be a Hero " } });
+    await waitFor(() => expect(ordneMenueHintergruende).toHaveBeenLastCalledWith(expect.arrayContaining([{ datei: "stadt.webm", an: true, markierung: "Born to be a Hero" }])));
+
+    // Der Filter: das Menü zeigt nur eine Markierung.
+    await fireEvent.change(screen.getByLabelText("Das Hauptmenü zeigt"), { target: { value: "World of Empire" } });
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith(expect.objectContaining({ markierung: "World of Empire" })));
   });
 });
 
@@ -616,7 +647,7 @@ describe("Einstellungen in Kategorien", () => {
     const erwartet: [string, string[]][] = [
       ["Darstellung", ["Aussehen", "Fenster", "Bildschirmschoner"]],
       ["Performance", ["Leistung"]],
-      ["Hauptmenü", ["Hauptmenü"]],
+      ["Hauptmenü", ["Hauptmenü", "Hintergründe des Hauptmenüs"]],
       ["Hotkeys", ["Tastenkürzel"]],
       ["Sicherheit", ["Admin-Passwort"]],
       ["Sicherung", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
@@ -683,14 +714,6 @@ describe("Einstellungen in Kategorien", () => {
     expect(screen.getByRole("heading", { name: "Welt des Reichs", level: 2 })).toBeTruthy();
     expect(tabs()).toContain("Welt des Reichs");
 
-    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([
-      { ...welt, name: "Welt des Reichs", art: "kampagne", einstellungen: { menue_hintergruende: false } },
-    ]);
-    await fireEvent.click(screen.getByLabelText(/Hintergründe dieses Arbeitsbereichs im Hauptmenü zeigen/));
-    await waitFor(() =>
-      expect(aendereArbeitsbereich).toHaveBeenLastCalledWith("abcdefgh12345", "Welt des Reichs", "kampagne", { menue_hintergruende: false }),
-    );
-    await waitFor(() => expect(screen.getByTestId("bereich-hintergruende").textContent).toContain("abgeschaltet"));
 
     vi.mocked(aendereArbeitsbereich).mockRejectedValue({ art: "name_vergeben", meldung: "Es gibt bereits einen Arbeitsbereich mit dem Namen „X“." });
     await fireEvent.input(screen.getByLabelText("Name des Arbeitsbereichs"), { target: { value: "X" } });
@@ -1340,6 +1363,12 @@ describe("Papierkorb und Rückgängig", () => {
     { id: "eintrag2", art: "hintergrund", name: "Burg.png", herkunft: "hauptmenue/Burg.png", geloescht: "2026-12-13T10:00:00Z", bereich: "World of Empire", problem: null },
   ];
 
+  async function zuDenHintergruenden() {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Hauptmenü");
+  }
+
   async function aufBereichsseite() {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
     await bereit();
@@ -1407,26 +1436,26 @@ describe("Papierkorb und Rückgängig", () => {
   });
 
   it("entfernt Hintergründe in den Papierkorb", async () => {
-    const mitBild = { ...menue, hintergruende: [{ bereich: "World of Empire", pfad: "E:\\D\\World of Empire\\hauptmenue\\Burg.png", art: "bild" as const }] };
-    vi.mocked(ladeHauptmenue).mockResolvedValue(mitBild);
+    const burg = { pfad: "E:\\D\\hauptmenue\\Burg.png", art: "bild" as const, an: true, markierung: "" };
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: [burg], alle: [burg] });
     vi.mocked(loescheMenueHintergrund).mockResolvedValue("eintrag2");
-    await aufBereichsseite();
-    const liste = within(await screen.findByTestId("bereich-hintergrundliste"));
+    await zuDenHintergruenden();
+    const liste = within(await screen.findByTestId("hintergrundliste"));
     vi.mocked(ladeHauptmenue).mockResolvedValue(menue);
     await fireEvent.click(liste.getByRole("button", { name: "Burg.png entfernen" }));
-    await waitFor(() => expect(loescheMenueHintergrund).toHaveBeenCalledWith("E:\\D\\World of Empire\\hauptmenue\\Burg.png"));
+    await waitFor(() => expect(loescheMenueHintergrund).toHaveBeenCalledWith("E:\\D\\hauptmenue\\Burg.png"));
     await waitFor(() => expect(screen.getByText("„Burg.png“ liegt jetzt im Papierkorb.")).toBeTruthy());
-    expect(screen.queryByTestId("bereich-hintergrundliste")).toBeNull();
+    expect(screen.queryByTestId("hintergrundliste")).toBeNull();
   });
 
   it("richtet die Effekte eines Hintergrunds ein und schiebt ihr Feld mit den Pfeiltasten", async () => {
-    const pfad = "E:\\D\\World of Empire\\hauptmenue\\Burg.png";
+    const pfad = "E:\\D\\hauptmenue\\Burg.png";
     const nebel = { name: "Bodennebel", art: "nebel" as const, an: true, x: 10, y: 62, breite: 45, hoehe: 30, staerke: 0.2, dauer: 60, alle: 0, streuung: 0, anzahl: 0, farbe: "#7fb8b0" };
-    const mitBild = { ...menue, hintergruende: [{ bereich: "World of Empire", pfad, art: "bild" as const, effekte: [nebel] }] };
-    vi.mocked(ladeHauptmenue).mockResolvedValue(mitBild);
+    const burg = { pfad, art: "bild" as const, an: true, markierung: "", effekte: [nebel] };
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: [burg], alle: [burg] });
     vi.mocked(speichereEffekte).mockImplementation(async (_pfad, effekte) => effekte);
-    await aufBereichsseite();
-    const liste = within(await screen.findByTestId("bereich-hintergrundliste"));
+    await zuDenHintergruenden();
+    const liste = within(await screen.findByTestId("hintergrundliste"));
     expect(screen.queryByTestId("effekt-editor")).toBeNull();
     await fireEvent.click(liste.getByRole("button", { name: "Effekte für Burg.png einrichten" }));
     const editor = within(await screen.findByTestId("effekt-editor"));
@@ -1625,8 +1654,8 @@ describe("Bildschirmschoner", () => {
     const mitBildern = {
       ...menue,
       hintergruende: [
-        { bereich: "Welt", pfad: "E:\\a.png", art: "bild" as const },
-        { bereich: "Welt", pfad: "E:\\b.png", art: "bild" as const },
+        { pfad: "E:\\a.png", art: "bild" as const, an: true, markierung: "" },
+        { pfad: "E:\\b.png", art: "bild" as const, an: true, markierung: "" },
       ],
     };
     vi.mocked(ladeHauptmenue).mockResolvedValue(mitBildern);
@@ -1672,7 +1701,7 @@ describe("Bildschirmschoner", () => {
   });
 
   it("lässt Dauer und Quelle einstellen, eigene Bilder verwalten und ansehen", async () => {
-    const mitEigenen: SchonerAntwort = { ...schoner, eigene: [{ bereich: "", pfad: "E:\\D\\bildschirmschoner\\Nacht.jpg", art: "bild" }] };
+    const mitEigenen: SchonerAntwort = { ...schoner, eigene: [{ pfad: "E:\\D\\bildschirmschoner\\Nacht.jpg", art: "bild", an: true, markierung: "" }] };
     vi.mocked(fuegeSchonerBilderHinzu).mockResolvedValue(mitEigenen);
     vi.mocked(loescheSchonerBild).mockResolvedValue("eintrag3");
     await bereit();

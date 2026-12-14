@@ -44,6 +44,8 @@ import {
   waehleDatenordner,
   setzeFenstermodus,
   speichereEffekte,
+  ordneMenueHintergruende,
+  type Hintergrundeintrag,
   speichereHauptmenue,
   speichereSitzung,
   speichereTastenkuerzel,
@@ -654,6 +656,11 @@ export class Zustand {
 
   async ladeMenue() {
     this.menue = await ladeHauptmenue();
+  }
+
+  /** Ordnet die Hintergründe des Hauptmenüs neu. */
+  async ordneHintergruende(liste: Hintergrundeintrag[]) {
+    this.menue = await ordneMenueHintergruende(liste);
   }
 
   /** Speichert die Effekte eines Hintergrundbildes und lädt die Bilder neu. */

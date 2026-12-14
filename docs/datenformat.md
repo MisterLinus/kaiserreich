@@ -27,16 +27,19 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
   sitzung.toml                zuletzt offene Tabs des Hauptfensters und die
                               gelösten Fenster mit Tabs und Platz
   hintergruende/              eigene Hintergrundbilder der App
+  hauptmenue/                 Bilder und Videos, die das Hauptmenü zeigt, samt
+                              Effektdateien (siehe „Hintergründe des Hauptmenüs“)
+    hintergruende.toml        Reihenfolge, an oder aus, Markierung
   musik/hauptmenue/           Musik für das Hauptmenü
   bildschirmschoner/          eigene Bilder und Videos des Bildschirmschoners
   papierkorb/                 Gelöschtes, das zu keinem Arbeitsbereich gehört:
-                              ganze Arbeitsbereiche, Bilder des Bildschirmschoners
+                              ganze Arbeitsbereiche, Hintergründe des Hauptmenüs,
+                              Bilder des Bildschirmschoners
   World of Empire/            ein Arbeitsbereich (Welt, Kampagne, Schreibprojekt)
     arbeitsbereich.toml       Name, Art, Kennung, Formatversion und die
                               eigenen Einstellungen des Bereichs
     artikel/                  alle Artikel als Markdown-Dateien, Unterordner frei
     medien/                   Bilder, Musik, Videos
-    hauptmenue/               Bilder und Videos, die das Hauptmenü zeigt
     speicherplaetze/          bis zu fünf Speicherplätze des Arbeitsbereichs
                               (platz-1.zip bis platz-5.zip)
     papierkorb/               Gelöschtes aus diesem Arbeitsbereich
@@ -48,9 +51,40 @@ Benennt man einen Arbeitsbereich in der App um, zieht sein Ordner mit. Klappt
 das einmal nicht, etwa weil Windows eine Datei darin festhält, bleibt der alte
 Ordnername stehen und die App weist darauf hin.
 
+## Hintergründe des Hauptmenüs
+
+Die Hintergründe gehören keinem Arbeitsbereich, sondern dem ganzen
+Datenordner. Sie liegen im Ordner `hauptmenue` und werden unter
+Einstellungen > Hauptmenü verwaltet. Die Liste `hintergruende.toml` hält
+Reihenfolge, an oder aus und eine frei gewählte Markierung fest:
+
+```toml
+formatversion = 1
+
+[[hintergrund]]
+datei = "Born to be a Hero.png"
+an = true
+markierung = "Born to be a Hero"
+```
+
+Dateien, die jemand von Hand in den Ordner legt, stehen hinten und sind an.
+Einträge, deren Datei fehlt, werden übergangen. Der Abschnitt `[hauptmenue]`
+der Einstellungen kann mit `markierung = "…"` festlegen, dass das Menü nur
+Hintergründe mit dieser Markierung zeigt; leer heißt alle eingeschalteten.
+
+Heißt ein Arbeitsbereich ausgerechnet „hauptmenue“ und belegt den Ordner,
+weicht die App auf `hauptmenue-hintergruende` aus.
+
+Bis Ende 2026 lagen Hintergründe je Arbeitsbereich in
+`<Arbeitsbereich>/hauptmenue/`. Findet die App dort noch Bilder oder Videos,
+zieht sie sie samt Effektdatei in den gemeinsamen Ordner um. Der Name des
+Bereichs wird ihre Markierung; hatte der Bereich seine Hintergründe
+abgeschaltet (`menue_hintergruende = false` in `arbeitsbereich.toml`), sind sie
+danach aus. Andere Dateien in dem alten Ordner bleiben liegen.
+
 ## Effekte über einem Hintergrundbild
 
-Zu jedem Bild im Ordner `hauptmenue` eines Arbeitsbereichs und im Ordner
+Zu jedem Bild im Ordner `hauptmenue` des Datenordners und im Ordner
 `bildschirmschoner` kann eine Effektdatei gehören. Sie liegt neben dem Bild
 und heißt wie das Bild mit dem Zusatz `.effekte.toml`, zum Beispiel
 `Nachtlager.png.effekte.toml`. Die App legt die Effekte live über das Bild;

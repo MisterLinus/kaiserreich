@@ -7,6 +7,7 @@
   import DatenKarte from "../ansichten/DatenKarte.svelte";
   import FehlerberichtKarte from "../ansichten/FehlerberichtKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
+  import HintergrundKarte from "../ansichten/HintergrundKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
   import NutzungKarte from "../ansichten/NutzungKarte.svelte";
   import SchonerKarte from "../ansichten/SchonerKarte.svelte";
@@ -124,6 +125,7 @@
     {/if}
   {:else if gewaehlt === "hauptmenue"}
     <MenueKarte />
+    <HintergrundKarte />
   {:else if gewaehlt === "tasten"}
     <TastenKarte />
   {:else if gewaehlt === "sicherheit"}

@@ -22,7 +22,7 @@ export type Art = "welt" | "kampagne" | "schreibprojekt";
 
 /** Einstellungen, die nur für einen Arbeitsbereich gelten. */
 export interface Bereichseinstellungen {
-  /** Ob das Hauptmenü die Hintergründe dieses Bereichs zeigt. */
+  /** Aus der Zeit, als Hintergründe zu einem Bereich gehörten; nur noch für ihren Umzug. */
   menue_hintergruende: boolean;
   [weitere: string]: unknown;
 }
@@ -424,21 +424,30 @@ export interface Menueeinstellung {
   lautstaerke: number;
   /** Ob bewegte Effekte über den Hintergründen laufen. */
   effekte?: boolean;
+  /** Zeigt nur Hintergründe mit dieser Markierung. Leer: alle. */
+  markierung?: string;
   [weitere: string]: unknown;
 }
 
 export interface Menuehintergrund {
-  /** Name des Arbeitsbereichs, zu dem der Hintergrund gehört. */
-  bereich: string;
   pfad: string;
   art: "bild" | "video";
+  /** Ausgeschaltete Hintergründe zeigt das Menü nicht. */
+  an: boolean;
+  /** Frei gewählt, etwa der Name einer Kampagne. Leer: keine. */
+  markierung: string;
   /** Die bewegten Effekte zu diesem Bild, aus der Effektdatei daneben. */
   effekte?: Effekt[];
 }
 
 export interface MenueAntwort {
   einstellung: Menueeinstellung;
+  /** Was das Menü zeigt: eingeschaltet und passend zur gewählten Markierung. */
   hintergruende: Menuehintergrund[];
+  /** Alle Hintergründe in ihrer Reihenfolge, für die Verwaltung. */
+  alle: Menuehintergrund[];
+  /** Wo die Hintergründe liegen. */
+  ordner: string;
   /** Musikstücke aus dem Ordner musik/hauptmenue des Datenordners. */
   musik: string[];
   musik_ordner: string;
@@ -456,8 +465,16 @@ export const ladeHauptmenue = () => invoke<MenueAntwort>("hauptmenue");
 export const speichereHauptmenue = (einstellung: Menueeinstellung) =>
   invoke<MenueAntwort>("hauptmenue_speichern", { einstellung });
 /** Öffnet den Dateidialog und liefert, wie viele Hintergründe dazugekommen sind. */
-export const fuegeMenueHintergruendeHinzu = (bereich: string) =>
-  invoke<number>("menue_hintergruende_hinzufuegen", { bereich });
+export const fuegeMenueHintergruendeHinzu = (markierung?: string) =>
+  invoke<number>("menue_hintergruende_hinzufuegen", { markierung: markierung ?? null });
+/** Ein Hintergrund in der Liste: Reihenfolge, an oder aus, Markierung. */
+export interface Hintergrundeintrag {
+  datei: string;
+  an: boolean;
+  markierung: string;
+}
+/** Übernimmt Reihenfolge, an und aus und die Markierungen der Hintergründe. */
+export const ordneMenueHintergruende = (liste: Hintergrundeintrag[]) => invoke<MenueAntwort>("menue_hintergruende_ordnen", { liste });
 /** Speichert die Effekte zu einem Hintergrundbild. Liefert, was nun in der Datei steht. */
 export const speichereEffekte = (pfad: string, effekte: Effekt[]) => invoke<Effekt[]>("effekte_speichern", { pfad, effekte });
 export const ladeSitzung = () => invoke<Sitzung | null>("sitzung");
