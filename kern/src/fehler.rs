@@ -35,6 +35,12 @@ pub enum Fehler {
     #[error("Die Datei {0} ist kein gültiger Text (UTF-8).")]
     KeinUtf8(PathBuf),
 
+    #[error("„{0}“ ist keine gültige Farbe. Erwartet wird die Form #rrggbb, zum Beispiel #d9b44a.")]
+    UngueltigeFarbe(String),
+
+    #[error("Die Datei {0} ist kein Bild, das die App als Hintergrund verwenden kann (erlaubt: PNG, JPG, WEBP, AVIF, GIF, BMP).")]
+    KeinBild(PathBuf),
+
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
@@ -64,6 +70,8 @@ impl Fehler {
             Fehler::NameVergeben(_) => "name_vergeben",
             Fehler::EinstellungUnlesbar { .. } => "einstellung_unlesbar",
             Fehler::KeinUtf8(_) => "kein_utf8",
+            Fehler::UngueltigeFarbe(_) => "ungueltige_farbe",
+            Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::Datei { .. } => "datei",
         }

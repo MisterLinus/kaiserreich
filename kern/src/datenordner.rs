@@ -241,7 +241,7 @@ impl Datenordner {
     }
 
     /// Legt den Datenordner mit seiner Erkennungsdatei an, falls er fehlt.
-    fn stelle_wurzel_sicher(&self) -> Ergebnis<()> {
+    pub(crate) fn stelle_wurzel_sicher(&self) -> Ergebnis<()> {
         fs::create_dir_all(&self.wurzel).map_err(Fehler::datei(&self.wurzel))?;
         let datei = self.wurzel.join(DATENORDNER_DATEI);
         if datei.is_file() {

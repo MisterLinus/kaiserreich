@@ -1,0 +1,321 @@
+//! Allgemeine Einstellungen der App.
+//!
+//! Sie liegen als `einstellungen.toml` im Datenordner und reisen damit auf
+//! dem Stick mit. Eigene Einstellungen je Arbeitsbereich kommen später dazu
+//! und überlagern dann diese hier.
+//!
+//! Bisher enthalten: das [`Aussehen`]. Eigene Hintergrundbilder werden in den
+//! Ordner `hintergruende` des Datenordners kopiert.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::ablage;
+use crate::dateiname::{dateiname, freier_pfad};
+use crate::datenordner::Datenordner;
+use crate::fehler::{Ergebnis, Fehler};
+use crate::format::{self, FORMATVERSION};
+
+const DATEI: &str = "einstellungen.toml";
+pub const HINTERGRUND_ORDNER: &str = "hintergruende";
+const BILD_ENDUNGEN: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"];
+
+pub const SCHRIFTGRAD_MIN: u16 = 100;
+pub const SCHRIFTGRAD_MAX: u16 = 200;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Design {
+    /// Richtet sich nach der Einstellung von Windows.
+    #[default]
+    System,
+    Hell,
+    Dunkel,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Schrift {
+    #[default]
+    Standard,
+    Serife,
+    Breit,
+}
+
+/// Eine Farbe in der Form `#rrggbb`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Farbe(String);
+
+impl Farbe {
+    pub fn parse(text: &str) -> Ergebnis<Self> {
+        let klein = text.trim().to_ascii_lowercase();
+        let gueltig = klein.len() == 7 && klein.starts_with('#') && klein[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        if gueltig { Ok(Self(klein)) } else { Err(Fehler::UngueltigeFarbe(text.to_string())) }
+    }
+
+    pub fn als_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Farbe {
+    type Error = Fehler;
+    fn try_from(text: String) -> Ergebnis<Self> {
+        Self::parse(&text)
+    }
+}
+
+impl From<Farbe> for String {
+    fn from(farbe: Farbe) -> String {
+        farbe.0
+    }
+}
+
+fn standard_staerke() -> u8 {
+    35
+}
+
+fn standard_schriftgrad() -> u16 {
+    100
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Aussehen {
+    #[serde(default)]
+    pub design: Design,
+    /// Grundton aller Flächen. Fehlt sie, gilt der warme Standardton.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fensterfarbe: Option<Farbe>,
+    /// Dateiname eines Bildes im Ordner `hintergruende`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hintergrund: Option<String>,
+    /// Wie stark das Hintergrundbild durchscheint, 0 bis 100.
+    #[serde(default = "standard_staerke")]
+    pub hintergrund_staerke: u8,
+    #[serde(default)]
+    pub schrift: Schrift,
+    /// Schriftgröße in Prozent. 100 entspricht 16 Pixel Fließtext, kleiner
+    /// geht es nicht.
+    #[serde(default = "standard_schriftgrad")]
+    pub schriftgrad: u16,
+    /// Keine Bewegung und keine aufwendigen Effekte.
+    #[serde(default)]
+    pub sparmodus: bool,
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Default for Aussehen {
+    fn default() -> Self {
+        Self {
+            design: Design::default(),
+            fensterfarbe: None,
+            hintergrund: None,
+            hintergrund_staerke: standard_staerke(),
+            schrift: Schrift::default(),
+            schriftgrad: standard_schriftgrad(),
+            sparmodus: false,
+            weitere: toml::Table::new(),
+        }
+    }
+}
+
+impl Aussehen {
+    /// Bringt Werte in ihre erlaubten Grenzen.
+    pub fn bereinigt(mut self) -> Self {
+        self.hintergrund_staerke = self.hintergrund_staerke.min(100);
+        self.schriftgrad = self.schriftgrad.clamp(SCHRIFTGRAD_MIN, SCHRIFTGRAD_MAX);
+        self.hintergrund = self.hintergrund.filter(|name| ist_schlichter_dateiname(name));
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Einstellungen {
+    pub formatversion: u32,
+    #[serde(default)]
+    pub aussehen: Aussehen,
+    /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Default for Einstellungen {
+    fn default() -> Self {
+        Self { formatversion: FORMATVERSION, aussehen: Aussehen::default(), weitere: toml::Table::new() }
+    }
+}
+
+/// Ein Name ohne Ordneranteile. Schützt davor, dass eine veränderte
+/// Einstellungsdatei auf Dateien außerhalb des Hintergrund-Ordners zeigt.
+fn ist_schlichter_dateiname(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':'])
+}
+
+fn ist_bild(pfad: &Path) -> bool {
+    pfad.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| BILD_ENDUNGEN.contains(&e.as_str()))
+}
+
+impl Datenordner {
+    fn einstellungen_datei(&self) -> PathBuf {
+        self.wurzel.join(DATEI)
+    }
+
+    pub fn hintergrund_ordner(&self) -> PathBuf {
+        self.wurzel.join(HINTERGRUND_ORDNER)
+    }
+
+    /// Liest die Einstellungen. Gibt es noch keine, gelten die Vorgaben.
+    pub fn lies_einstellungen(&self) -> Ergebnis<Einstellungen> {
+        let datei = self.einstellungen_datei();
+        if !datei.is_file() {
+            return Ok(Einstellungen::default());
+        }
+        let unlesbar = |grund: String| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund };
+        let tabelle: toml::Table = toml::from_str(&ablage::lies_text(&datei)?).map_err(|e| unlesbar(e.to_string()))?;
+        let version = tabelle.get("formatversion").and_then(|v| v.as_integer()).and_then(|v| u32::try_from(v).ok()).unwrap_or(1);
+        format::pruefe_version(version)?;
+        let mut einstellungen: Einstellungen = tabelle.try_into().map_err(|e: toml::de::Error| unlesbar(e.to_string()))?;
+        einstellungen.aussehen = einstellungen.aussehen.bereinigt();
+        Ok(einstellungen)
+    }
+
+    pub fn speichere_einstellungen(&self, einstellungen: &Einstellungen) -> Ergebnis<()> {
+        self.stelle_wurzel_sicher()?;
+        let mut sauber = einstellungen.clone();
+        sauber.formatversion = FORMATVERSION;
+        sauber.aussehen = sauber.aussehen.bereinigt();
+        let text = toml::to_string(&sauber).expect("Einstellungen sind immer schreibbar");
+        ablage::schreibe_atomar(&self.einstellungen_datei(), text.as_bytes())
+    }
+
+    /// Kopiert ein Bild in den Hintergrund-Ordner und liefert seinen
+    /// Dateinamen dort. Die Ursprungsdatei bleibt unberührt.
+    pub fn uebernimm_hintergrund(&self, quelle: &Path) -> Ergebnis<String> {
+        if !quelle.is_file() || !ist_bild(quelle) {
+            return Err(Fehler::KeinBild(quelle.to_path_buf()));
+        }
+        self.stelle_wurzel_sicher()?;
+        let ordner = self.hintergrund_ordner();
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let endung = quelle.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung);
+        fs::copy(quelle, &ziel).map_err(Fehler::datei(&ziel))?;
+        Ok(ziel.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    /// Der volle Pfad eines Hintergrundbildes, falls es existiert.
+    pub fn hintergrund_pfad(&self, name: &str) -> Option<PathBuf> {
+        let pfad = self.hintergrund_ordner().join(name);
+        (ist_schlichter_dateiname(name) && ist_bild(&pfad) && pfad.is_file()).then_some(pfad)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ohne_datei_gelten_die_vorgaben_und_nichts_wird_angelegt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Kaiserreich"));
+        let e = daten.lies_einstellungen().unwrap();
+        assert_eq!(e, Einstellungen::default());
+        assert_eq!(e.aussehen.design, Design::System);
+        assert_eq!(e.aussehen.schriftgrad, 100);
+        assert!(!daten.wurzel.exists());
+    }
+
+    #[test]
+    fn speichern_und_lesen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut e = Einstellungen::default();
+        e.aussehen.design = Design::Hell;
+        e.aussehen.fensterfarbe = Some(Farbe::parse("#3A5F8C").unwrap());
+        e.aussehen.schrift = Schrift::Serife;
+        e.aussehen.schriftgrad = 125;
+        e.aussehen.sparmodus = true;
+        daten.speichere_einstellungen(&e).unwrap();
+        let gelesen = daten.lies_einstellungen().unwrap();
+        assert_eq!(gelesen, e);
+        assert_eq!(gelesen.aussehen.fensterfarbe.unwrap().als_str(), "#3a5f8c");
+        assert!(tmp.path().join("kaiserreich.toml").is_file(), "der Datenordner ist als solcher gekennzeichnet");
+    }
+
+    #[test]
+    fn werte_bleiben_in_ihren_grenzen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        fs::write(
+            tmp.path().join(DATEI),
+            "formatversion = 1\n[aussehen]\nschriftgrad = 40\nhintergrund_staerke = 250\nhintergrund = \"..\\\\..\\\\geheim.png\"\n",
+        )
+        .unwrap();
+        let a = daten.lies_einstellungen().unwrap().aussehen;
+        assert_eq!(a.schriftgrad, 100, "Fließtext wird nie kleiner als 16 Pixel");
+        assert_eq!(a.hintergrund_staerke, 100);
+        assert_eq!(a.hintergrund, None, "Pfade nach außerhalb werden verworfen");
+    }
+
+    #[test]
+    fn unbekanntes_bleibt_erhalten_und_kaputtes_wird_gemeldet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        fs::write(
+            tmp.path().join(DATEI),
+            "formatversion = 1\nsprache = \"de\"\n[aussehen]\ndesign = \"dunkel\"\nrabe = \"gold\"\n[musik]\nlautstaerke = 70\n",
+        )
+        .unwrap();
+        let e = daten.lies_einstellungen().unwrap();
+        assert_eq!(e.aussehen.design, Design::Dunkel);
+        daten.speichere_einstellungen(&e).unwrap();
+        let text = ablage::lies_text(&tmp.path().join(DATEI)).unwrap();
+        for erhalten in ["sprache", "rabe", "lautstaerke = 70"] {
+            assert!(text.contains(erhalten), "{erhalten} fehlt in:\n{text}");
+        }
+
+        fs::write(tmp.path().join(DATEI), "[aussehen]\ndesign = \"lila\"\n").unwrap();
+        assert!(matches!(daten.lies_einstellungen(), Err(Fehler::EinstellungUnlesbar { .. })));
+        fs::write(tmp.path().join(DATEI), "formatversion = 5\n").unwrap();
+        assert!(matches!(daten.lies_einstellungen(), Err(Fehler::FormatZuNeu { .. })));
+    }
+
+    #[test]
+    fn farben() {
+        assert!(Farbe::parse("#d9b44a").is_ok());
+        for falsch in ["", "d9b44a", "#d9b44", "#d9b44az", "rot", "#d9b44a80", "#ääääää"] {
+            assert!(Farbe::parse(falsch).is_err(), "{falsch}");
+        }
+    }
+
+    #[test]
+    fn eigener_hintergrund() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        let bild = tmp.path().join("Kaiserpalast: Abendröte.PNG");
+        let bild = tmp.path().join(dateiname(&bild.file_name().unwrap().to_string_lossy()));
+        fs::write(&bild, b"bild").unwrap();
+
+        let name = daten.uebernimm_hintergrund(&bild).unwrap();
+        assert_eq!(name, "Kaiserpalast, Abendröte.png");
+        assert_eq!(daten.uebernimm_hintergrund(&bild).unwrap(), "Kaiserpalast, Abendröte (2).png");
+        assert!(bild.is_file(), "das Original bleibt, wo es ist");
+        assert_eq!(daten.hintergrund_pfad(&name).unwrap(), daten.hintergrund_ordner().join(&name));
+        assert!(daten.arbeitsbereiche().unwrap().is_empty(), "der Hintergrund-Ordner ist kein Arbeitsbereich");
+
+        let text = tmp.path().join("notiz.txt");
+        fs::write(&text, "x").unwrap();
+        assert!(matches!(daten.uebernimm_hintergrund(&text), Err(Fehler::KeinBild(_))));
+        assert!(matches!(daten.uebernimm_hintergrund(&tmp.path().join("fehlt.png")), Err(Fehler::KeinBild(_))));
+        assert_eq!(daten.hintergrund_pfad("fehlt.png"), None);
+        assert_eq!(daten.hintergrund_pfad("../Kaiserpalast.png"), None);
+        assert_eq!(daten.hintergrund_pfad("..\\einstellungen.toml"), None);
+    }
+}
