@@ -5,14 +5,17 @@
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
+  import FehlerberichtKarte from "../ansichten/FehlerberichtKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
+  import NutzungKarte from "../ansichten/NutzungKarte.svelte";
   import SchonerKarte from "../ansichten/SchonerKarte.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import Schalter from "../design/Schalter.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
+  import UpdateKarte from "../ansichten/UpdateKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { bereichsseite } from "../lib/seiten";
@@ -33,11 +36,22 @@
     { id: "sicherheit", name: "Sicherheit" },
     { id: "sicherung", name: "Sicherung" },
     { id: "speicher", name: "Speicherplätze" },
+    { id: "updates", name: "Updates" },
+    { id: "nutzung", name: "Nutzungszeit" },
+    { id: "fehlerbericht", name: "Fehlerbericht" },
     { id: "sonstiges", name: "Sonstiges" },
   ] as const;
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
 
   let gewaehlt = $state<Kategorie>("allgemeines");
+
+  // Ein Hinweis kann die Einstellungen gleich in einer Kategorie öffnen.
+  $effect(() => {
+    const ziel = z.einstellungenZiel;
+    if (!ziel) return;
+    z.einstellungenZiel = null;
+    if (KATEGORIEN.some((k) => k.id === ziel)) gewaehlt = ziel as Kategorie;
+  });
 
   /** Pfeiltasten wandern durch die Kategorien. */
   function taste(ereignis: KeyboardEvent) {
@@ -106,6 +120,12 @@
     <SchonerKarte />
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />
+  {:else if gewaehlt === "updates"}
+    <UpdateKarte />
+  {:else if gewaehlt === "nutzung"}
+    <NutzungKarte />
+  {:else if gewaehlt === "fehlerbericht"}
+    <FehlerberichtKarte />
   {:else if gewaehlt === "speicher"}
     <Karte titel="Rückfrage vor dem Laden">
       <Schalter beschriftung="Vor dem Laden eines Speicherplatzes nachfragen" an={z.rueckfrageLaden} onchange={(an) => z.setzeRueckfrageLaden(an)} />

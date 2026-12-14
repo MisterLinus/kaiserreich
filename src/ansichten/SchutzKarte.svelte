@@ -8,6 +8,7 @@
   import Textfeld from "../design/Textfeld.svelte";
   import {
     aenderePasswort,
+    beendeAngemeldetBleiben,
     beginneZweifaktor,
     bestaetigeZweifaktor,
     entferneSchutz,
@@ -68,6 +69,10 @@
     });
     return pfad;
   });
+
+  const tagform = new Intl.DateTimeFormat("de-DE", { dateStyle: "long" });
+  /** Aus Sekunden seit 1970 wird ein Datum. */
+  const bis = (sekunden: number) => tagform.format(new Date(sekunden * 1000));
 
   async function tue(tat: () => Promise<Schutz | void>, erfolg: string) {
     beschaeftigt = true;
@@ -244,11 +249,32 @@
       Der Admin-Schutz ist eingerichtet. Die App öffnet sich erst nach der Anmeldung{schutz.zweifaktor ? " mit Passwort und Code aus der Authenticator-App" : " mit dem Passwort"}.
     </p>
     <div><Knopf onclick={() => z.sperre()}>Jetzt sperren</Knopf></div>
-    <p class="leise klein">Sperren geht auch mit Strg+L oder dem Schloss in der Fensterleiste. Nach dem Schließen der App ist sie immer gesperrt.</p>
+    <p class="leise klein">
+      Sperren geht auch mit Strg+L oder dem Schloss in der Fensterleiste. Nach dem Schließen der App ist sie gesperrt, außer dieses Gerät
+      bleibt angemeldet.
+    </p>
     {@render notfallcodes()}
     {#if meldung}
       <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
     {/if}
+  </Karte>
+
+  <Karte titel="Angemeldet bleiben">
+    {#if schutz.merken_bis}
+      <p data-testid="merken-stand">Dieses Gerät bleibt bis zum {bis(schutz.merken_bis)} angemeldet. Solange öffnet sich die App hier ohne Passwort.</p>
+      <div><Knopf onclick={() => tue(beendeAngemeldetBleiben, "„Angemeldet bleiben“ ist beendet. Beim nächsten Start fragt die App wieder nach dem Passwort.")} disabled={beschaeftigt}>Angemeldet bleiben beenden</Knopf></div>
+    {:else}
+      <p data-testid="merken-stand">Dieses Gerät bleibt nicht angemeldet. Die App fragt bei jedem Start nach dem Passwort.</p>
+    {/if}
+    <p class="leise klein">
+      {#if schutz.merken_moeglich}
+        Einschalten kannst du das bei der Anmeldung, mit dem Schalter „Auf diesem Gerät 30 Tage angemeldet bleiben“. Es gilt nur für diesen PC
+        und dein Windows-Konto. Steckst du den Stick an einen anderen PC, fragt die App dort nach dem Passwort. Sperren von Hand, ein neues
+        Passwort oder eine neue Authenticator-App beenden es. Der Knopf oben beendet es auf allen Geräten.
+      {:else}
+        Auf diesem Gerät lässt sich „Angemeldet bleiben“ nicht einrichten.
+      {/if}
+    </p>
   </Karte>
 
   <Karte titel="Passwort ändern">
@@ -336,6 +362,11 @@
       Entfernt Passwort, Authenticator-App und Notfall-Codes. Die App öffnet sich dann wieder ohne Anmeldung.
       {schutz.verschluesselung ? "Schalte dafür zuerst die Verschlüsselung aus." : ""}
     </p>
+    <Hinweis art="warnung" ruhig>
+      Sicherungen und Exporte, die verschlüsselt entstanden sind, gehören zu diesem Admin-Schutz. Richtest du später einen neuen ein, lassen
+      sie sich mit dem neuen Passwort nicht öffnen. Zurückspielen kannst du sie dann nur, solange kein neuer Schutz eingerichtet ist, und mit
+      dem Passwort von jetzt. Am sichersten legst du nach dem Entfernen gleich eine neue Sicherung an.
+    </Hinweis>
     <div>
       <Knopf art="still" onclick={() => frageNach("entfernen")} disabled={beschaeftigt || schutz.verschluesselung}>Admin-Schutz entfernen</Knopf>
     </div>

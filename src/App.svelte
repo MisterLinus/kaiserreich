@@ -12,6 +12,7 @@
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
+  import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { alleSeiten, seitentitel } from "./lib/seiten";
   import { BEFEHLE, belegung, GESPERRT, seitenbefehl, tasteAus } from "./lib/tasten";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
@@ -42,6 +43,44 @@
   $effect(() => {
     document.title = titel;
   });
+
+  // Für die Nutzungszeit: welcher Arbeitsbereich in diesem Fenster vorn ist.
+  const vorn = $derived(
+    z.bereit && !z.gesperrt && z.ansicht === "arbeit" && f.aktiveSeite.startsWith("bereich:") ? f.aktiveSeite.slice("bereich:".length) : null,
+  );
+  $effect(() => {
+    if (!z.bereit) return;
+    Promise.resolve(setzeNutzungsbereich(vorn)).catch(() => {});
+  });
+
+  // Fehler der Oberfläche landen im Fehlerbericht auf diesem Gerät.
+  $effect(() => {
+    let gemeldet = 0;
+    const halteFest = (meldung: string, details: string | null) => {
+      // Nie mehr als eine Handvoll je Fenster, damit ein Fehler in einer Schleife nichts überschwemmt.
+      if (gemeldet++ >= 50 || !meldung) return;
+      Promise.resolve(meldeFehler(meldung.slice(0, 2000), details?.slice(0, 8000) ?? null)).catch(() => {});
+    };
+    const beiFehler = (e: ErrorEvent) =>
+      halteFest(e.message || String(e.error ?? "Unbekannter Fehler"), (e.error as Error | undefined)?.stack ?? (e.filename ? `${e.filename}:${e.lineno}` : null));
+    const beiAbsage = (e: PromiseRejectionEvent) => {
+      const grund = e.reason as { meldung?: string; art?: string; message?: string; stack?: string } | string | undefined;
+      // Was der Kern ablehnt (falsches Passwort und Ähnliches), zeigt die Oberfläche selbst. Das ist kein Fehler der App.
+      if (typeof grund === "object" && grund !== null && "art" in grund) return;
+      halteFest(typeof grund === "object" && grund !== null ? (grund.message ?? String(grund)) : String(grund ?? "Unbekannter Fehler"), typeof grund === "object" ? (grund?.stack ?? null) : null);
+    };
+    window.addEventListener("error", beiFehler);
+    window.addEventListener("unhandledrejection", beiAbsage);
+    return () => {
+      window.removeEventListener("error", beiFehler);
+      window.removeEventListener("unhandledrejection", beiAbsage);
+    };
+  });
+
+  /** Ein Update ist da und der Hinweis dazu wurde noch nicht weggeklickt. */
+  const updateHinweis = $derived(
+    z.hauptfenster && !z.einrichtung && z.update?.angebot && !z.update.laeuft && z.updateSpaeter !== z.update.angebot.version ? z.update.angebot : null,
+  );
 
   const tasten = $derived(
     belegung([...BEFEHLE, ...alleSeiten(z.bereiche).map((s) => seitenbefehl(s.seite, s.titel))], z.kuerzel),
@@ -117,6 +156,36 @@
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
       </div>
     {/if}
+    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung)}
+      <!-- Benachrichtigungen stehen unten rechts und verdecken nichts Wichtiges. -->
+      <aside class="benachrichtigungen" aria-label="Benachrichtigungen">
+        {#if updateHinweis}
+          <div class="benachrichtigung" data-testid="update-hinweis" role="status">
+            <p><strong>Version {updateHinweis.version} ist da.</strong> Du nutzt Version {z.update?.version}.</p>
+            <div class="reihe">
+              <Knopf
+                art="haupt"
+                onclick={() => {
+                  // Wer nachsieht, braucht den Hinweis nicht mehr.
+                  z.updateSpaeter = updateHinweis.version;
+                  z.oeffneEinstellungen("updates");
+                }}>Ansehen</Knopf
+              >
+              <Knopf art="still" onclick={() => (z.updateSpaeter = updateHinweis.version)}>Später</Knopf>
+            </div>
+          </div>
+        {/if}
+        {#if z.absturzHinweis}
+          <div class="benachrichtigung" data-testid="absturz-hinweis" role="status">
+            <p><strong>Die App wurde beim letzten Mal unerwartet beendet.</strong> Einzelheiten stehen im Fehlerbericht.</p>
+            <div class="reihe">
+              <Knopf onclick={() => z.oeffneEinstellungen("fehlerbericht")}>Fehlerbericht ansehen</Knopf>
+              <Knopf art="still" onclick={() => (z.absturzHinweis = false)}>Schließen</Knopf>
+            </div>
+          </div>
+        {/if}
+      </aside>
+    {/if}
     <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
     <div class="mitte" hidden={z.ansicht === "menue"}>
       {#if z.seitenleiste}
@@ -184,6 +253,31 @@
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-2);
     box-shadow: var(--schatten-2);
+  }
+  .benachrichtigungen {
+    position: fixed;
+    right: var(--abstand-5);
+    bottom: var(--abstand-5);
+    z-index: 29;
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    width: min(24rem, calc(100vw - 2 * var(--abstand-5)));
+  }
+  .benachrichtigung {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    padding: var(--abstand-4);
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-2);
+    background: linear-gradient(var(--flaeche-1), var(--flaeche-1)), var(--flaeche-0);
+    box-shadow: var(--schatten-2);
+  }
+  .benachrichtigung .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
   }
   .meldungsleiste :global(.hinweis) {
     flex: 1;

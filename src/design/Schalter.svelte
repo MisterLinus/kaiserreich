@@ -12,7 +12,7 @@
   <span class="bahn" aria-hidden="true"></span>
   <span>{beschriftung}</span>
   <!-- Zustand in Worten, nicht nur in Farbe. -->
-  <span class="leise klein">{an ? "an" : "aus"}</span>
+  <span class="leise klein zustand">{an ? "an" : "aus"}</span>
 </label>
 
 <style>
@@ -22,6 +22,10 @@
     gap: var(--abstand-3);
     min-height: var(--ziel);
     cursor: pointer;
+  }
+  .zustand {
+    flex: none;
+    white-space: nowrap;
   }
   input {
     position: absolute;

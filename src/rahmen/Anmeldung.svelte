@@ -3,6 +3,7 @@
   // niemand angemeldet ist. Bis dahin gibt der Kern nichts aus den Welten heraus.
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Schalter from "../design/Schalter.svelte";
   import Textfeld from "../design/Textfeld.svelte";
   import { fehlertext, hoere, meldeAn, setzePasswortZurueck, type KernFehler, type Umstellung } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -16,6 +17,8 @@
   let notfallcode = $state("");
   let neues = $state("");
   let nochmal = $state("");
+  /** Ob dieses Gerät danach 30 Tage angemeldet bleibt. Ab Werk aus. */
+  let merken = $state(false);
   let fehler = $state<string | null>(null);
   let beschaeftigt = $state(false);
   /** Fortschritt, falls beim Anmelden eine unterbrochene Umstellung zu Ende geführt wird. */
@@ -45,7 +48,7 @@
     fehler = null;
     try {
       const zweiter = code.trim() === "" ? null : code.trim();
-      const antwort = weg === "passwort" ? await meldeAn(passwort, zweiter) : await setzePasswortZurueck(notfallcode.trim(), zweiter, neues);
+      const antwort = weg === "passwort" ? await meldeAn(passwort, zweiter, merken && z.schutz?.merken_moeglich === true) : await setzePasswortZurueck(notfallcode.trim(), zweiter, neues);
       await z.nachAnmeldung(antwort);
     } catch (e) {
       fehler = (e as KernFehler)?.art === "code_noetig" ? "Gib zusätzlich den Code aus deiner Authenticator-App ein." : fehlertext(e);
@@ -78,6 +81,16 @@
       {#if zweifaktor}
         <Textfeld beschriftung="Code aus der Authenticator-App" bind:wert={code} inputmode="numeric" autocomplete="one-time-code" maxlength={20} placeholder="6 Ziffern" />
         <p class="leise klein">Kein Zugriff auf die App? Trage hier stattdessen einen deiner Notfall-Codes ein.</p>
+      {/if}
+      {#if z.schutz?.merken_moeglich}
+        <Schalter beschriftung="Auf diesem Gerät 30 Tage angemeldet bleiben" bind:an={merken} />
+        {#if merken}
+          <p class="leise klein" data-testid="merken-hinweis">
+            In dieser Zeit öffnet sich die App auf diesem PC ohne Passwort{zweifaktor ? " und ohne Code" : ""}, für jeden, der an deinem
+            entsperrten Windows-Konto sitzt. Der Schlüssel dafür liegt bei deinem Windows-Konto, nicht auf dem Stick. Sperrst du die App von
+            Hand, endet das.
+          </p>
+        {/if}
       {/if}
     {:else}
       <p class="leise">

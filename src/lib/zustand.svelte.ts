@@ -4,7 +4,7 @@
 import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
-import { bereichsseite, START } from "./seiten";
+import { bereichsseite, EINSTELLUNGEN, START } from "./seiten";
 import { Verlauf } from "./verlauf.svelte";
 import {
   aendereArbeitsbereich,
@@ -57,6 +57,8 @@ import {
   type Tabgabe,
   type Tastenkuerzel,
   ladeSchutz,
+  ladeFehlerbericht,
+  ladeUpdate,
   neueMedienrunde,
   setzeRueckfrageLaden,
   sperreApp,
@@ -64,6 +66,7 @@ import {
   type Anmeldeantwort,
   type Bedienung,
   type Schutz,
+  type Updatestand,
 } from "./kern";
 
 export class Zustand {
@@ -91,6 +94,15 @@ export class Zustand {
   schutz = $state<Schutz | null>(null);
   /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. */
   rueckfrageLaden = $state(true);
+  /** Was über Updates bekannt ist. */
+  update = $state<Updatestand | null>(null);
+  /** Die Version, deren Hinweis für diesen Lauf weggeklickt wurde. */
+  updateSpaeter = $state<string | null>(null);
+  /** Wahr, wenn es seit dem letzten Blick in den Fehlerbericht einen Absturz gab. */
+  absturzHinweis = $state(false);
+  /** Die Kategorie, mit der die Einstellungen das nächste Mal aufgehen. */
+  einstellungenZiel = $state<string | null>(null);
+  #updateGemeldet = false;
   #frisch: Promise<void> | null = null;
   #nochmal = false;
   #notizUhr: ReturnType<typeof setTimeout> | null = null;
@@ -190,6 +202,12 @@ export class Zustand {
         Promise.resolve(ladeSicherung())
           .then((stand) => this.#pruefeSicherung(stand))
           .catch(() => {});
+        Promise.resolve(ladeUpdate())
+          .then((stand) => this.#uebernimmUpdate(stand))
+          .catch(() => {});
+        Promise.resolve(ladeFehlerbericht())
+          .then((stand) => (this.absturzHinweis = (stand?.neue_abstuerze ?? 0) > 0))
+          .catch(() => {});
       }
       this.info = info;
       this.ort = ort;
@@ -252,6 +270,7 @@ export class Zustand {
       hoere<Allgemein>("allgemein", (n) => {
         this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
       }),
+      hoere<Updatestand>("update", (n) => this.#uebernimmUpdate(n.inhalt)),
       hoere<null>("bereichsplaetze", () => void this.gesichertesStand++),
       // Anderer Datenordner oder zurückgespielte Sicherung: alles neu laden.
       hoere<null>("datenwechsel", () => {
@@ -280,6 +299,22 @@ export class Zustand {
 
   async ladeBereiche() {
     this.bereiche = await ladeArbeitsbereiche();
+  }
+
+  #uebernimmUpdate(stand: Updatestand | null | undefined) {
+    if (!stand) return;
+    this.update = stand;
+    // Nach einem Update sagt die App einmal, dass es geklappt hat.
+    if (stand.eingespielt && this.hauptfenster && !this.gesperrt && !this.#updateGemeldet) {
+      this.#updateGemeldet = true;
+      this.melde(`Kaiserreich wurde auf Version ${stand.version} aktualisiert.`);
+    }
+  }
+
+  /** Öffnet die Einstellungen gleich in einer bestimmten Kategorie. */
+  oeffneEinstellungen(kategorie: string) {
+    this.einstellungenZiel = kategorie;
+    this.oeffneSeite(EINSTELLUNGEN);
   }
 
   #pruefeSicherung(stand: Sicherungsstand) {

@@ -71,11 +71,42 @@ vi.mock("./lib/kern", async (original) => ({
   waehleExportordner: vi.fn(),
   starteExport: vi.fn(),
   brecheExportAb: vi.fn(),
+  beendeAngemeldetBleiben: vi.fn(),
+  ladeUpdate: vi.fn(),
+  pruefeUpdate: vi.fn(),
+  stelleUpdateEin: vi.fn(),
+  spieleUpdateEin: vi.fn(),
+  brecheUpdateAb: vi.fn(),
+  ladeFehlerbericht: vi.fn(),
+  meldeFehler: vi.fn(),
+  merkeFehlerberichtGesehen: vi.fn(),
+  leereFehlerbericht: vi.fn(),
+  ladeFehlerberichtText: vi.fn(),
+  speichereFehlerbericht: vi.fn(),
+  ladeNutzung: vi.fn(),
+  setzeNutzungsbereich: vi.fn(),
   dateiUrl: vi.fn((pfad: string) => `asset://${pfad}`),
 }));
 
 import App from "./App.svelte";
 import {
+  beendeAngemeldetBleiben,
+  ladeUpdate,
+  pruefeUpdate,
+  stelleUpdateEin,
+  spieleUpdateEin,
+  brecheUpdateAb,
+  ladeFehlerbericht,
+  meldeFehler,
+  merkeFehlerberichtGesehen,
+  leereFehlerbericht,
+  ladeFehlerberichtText,
+  speichereFehlerbericht,
+  ladeNutzung,
+  setzeNutzungsbereich,
+  type Fehlerberichtstand,
+  type Nutzungsstand,
+  type Updatestand,
   ladeSchutz,
   richteSchutzEin,
   meldeAn,
@@ -199,6 +230,8 @@ const sicherungsstand: Sicherungsstand = {
 const ohneSchutz: Schutz = { eingerichtet: false, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0, gesperrt: false, problem: null };
 const mitSchutz: Schutz = { ...ohneSchutz, eingerichtet: true, notfallcodes: 10 };
 const exportstand: Exportstand = { einstellung: {}, umfang: { dateien: 12, bytes: 5 * 1024 * 1024 }, laeuft: false };
+const keinUpdate: Updatestand = { version: "9.9.9", beim_start: true, geprueft: null, angebot: null, fehler: null, prueft: false, laeuft: false, moeglich: true, eingespielt: false };
+const leererBericht: Fehlerberichtstand = { eintraege: [], datei: "E:\\Kaiserreich-Daten\\.app\\fehlerbericht.jsonl", neue_abstuerze: 0 };
 const zehnCodes = Array.from({ length: 10 }, (_, i) => `AAAA-BBBB-CCCC-${String(i + 1).padStart(4, "0")}`);
 const schoner: SchonerAntwort = { einstellung: { an: true, minuten: 15, quelle: "hauptmenue" }, eigene: [] };
 const bereichsplaetze: Bereichsplaetze[] = [{ id: "abcdefgh12345", name: "World of Empire", plaetze }];
@@ -256,6 +289,11 @@ beforeEach(() => {
   vi.mocked(ladeSchoner).mockResolvedValue(schoner);
   vi.mocked(ladeSchutz).mockResolvedValue(ohneSchutz);
   vi.mocked(ladeExport).mockResolvedValue(exportstand);
+  vi.mocked(ladeUpdate).mockResolvedValue(keinUpdate);
+  vi.mocked(ladeFehlerbericht).mockResolvedValue(leererBericht);
+  vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue(leererBericht);
+  vi.mocked(setzeNutzungsbereich).mockResolvedValue();
+  vi.mocked(meldeFehler).mockResolvedValue();
   vi.mocked(setzeRueckfrageLaden).mockImplementation(async (an) => ({ eingerichtet: true, rueckfrage_laden: an }));
   vi.mocked(speichereSchoner).mockImplementation(async (einstellung) => ({ ...schoner, einstellung }));
   vi.mocked(dockeFensterAn).mockResolvedValue();
@@ -538,6 +576,9 @@ describe("Einstellungen in Kategorien", () => {
       "Sicherheit",
       "Sicherung",
       "Speicherplätze",
+      "Updates",
+      "Nutzungszeit",
+      "Fehlerbericht",
       "Sonstiges",
     ]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
@@ -1645,7 +1686,9 @@ describe("Admin-Schutz", () => {
     vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
     await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
-    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", null);
+    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", null, false);
+    expect(screen.queryByRole("switch", { name: /30 Tage angemeldet bleiben/ }), "wo das Gerät es nicht kann, fehlt der Schalter").toBeNull();
+    await waitFor(() => expect(ladeUpdate, "erst nach der Anmeldung wird nach Updates gefragt").toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
     expect(ladeArbeitsbereiche).toHaveBeenCalled();
     expect(screen.queryByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeNull();
@@ -1673,7 +1716,7 @@ describe("Admin-Schutz", () => {
     await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.input(feld("Code aus der Authenticator-App"), { target: { value: " AAAA-BBBB-CCCC-0001 " } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
-    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", "AAAA-BBBB-CCCC-0001");
+    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", "AAAA-BBBB-CCCC-0001", false);
     expect(await screen.findByText(/Ein Notfall-Code wurde verbraucht. Es sind noch 9 übrig./)).toBeTruthy();
   });
 
@@ -1948,7 +1991,404 @@ describe("Komplett-Export", () => {
 
   it("sagt bei eingeschalteter Verschlüsselung, dass der Export verschlüsselt bleibt", async () => {
     vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, verschluesselung: true });
+    vi.mocked(ladeExport).mockResolvedValue(mitOrdner);
+    vi.mocked(starteExport).mockResolvedValue();
     await oeffne();
     expect(screen.getByText(/Der Export enthält die Daten so, wie sie auf der Platte liegen, also verschlüsselt/)).toBeTruthy();
+    expect((screen.getByRole("switch", { name: /Unverschlüsselt exportieren/ }) as HTMLInputElement).checked, "ab Werk bleibt der Export verschlüsselt").toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt exportieren" }));
+    expect(starteExport).toHaveBeenLastCalledWith(false, null);
+  });
+
+  it("exportiert auf Wunsch unverschlüsselt, aber nur mit Passwort", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, verschluesselung: true });
+    vi.mocked(ladeExport).mockResolvedValue(mitOrdner);
+    vi.mocked(starteExport).mockRejectedValueOnce({ art: "falsches_passwort", meldung: "Das Passwort stimmt nicht." }).mockResolvedValue();
+    await oeffne();
+    await fireEvent.click(screen.getByRole("switch", { name: /Unverschlüsselt exportieren/ }));
+    expect(screen.getByText(/lässt sich ohne Kaiserreich und ohne Passwort öffnen/)).toBeTruthy();
+    expect(screen.queryByTestId("export-verschluesselt")).toBeNull();
+    const start = () => screen.getByRole("button", { name: "Jetzt exportieren" }) as HTMLButtonElement;
+    expect(start().disabled, "ohne Passwort geht es nicht los").toBe(true);
+
+    const feld = screen.getByLabelText("Admin-Passwort zur Bestätigung") as HTMLInputElement;
+    await fireEvent.input(feld, { target: { value: "falsch" } });
+    await fireEvent.click(start());
+    expect(starteExport).toHaveBeenLastCalledWith(true, "falsch");
+    expect(await screen.findByText(/Das Passwort stimmt nicht/)).toBeTruthy();
+
+    await fireEvent.input(feld, { target: { value: "ein langes Passwort" } });
+    await fireEvent.click(start());
+    expect(starteExport).toHaveBeenLastCalledWith(true, "ein langes Passwort");
+    expect(await screen.findByRole("progressbar", { name: "Fortschritt des Exports" })).toBeTruthy();
+  });
+
+  it("belegt die Wahl vom letzten Mal vor und bietet sie ohne Verschlüsselung gar nicht an", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, verschluesselung: true });
+    vi.mocked(ladeExport).mockResolvedValue({ ...mitOrdner, einstellung: { ordner: "F:\\Export", klartext: true } });
+    await oeffne();
+    expect((screen.getByRole("switch", { name: /Unverschlüsselt exportieren/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText("Admin-Passwort zur Bestätigung"), "das Passwort ist trotzdem jedes Mal nötig").toBeTruthy();
+  });
+
+  it("zeigt ohne Verschlüsselung keinen Schalter dafür", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    vi.mocked(ladeExport).mockResolvedValue({ ...mitOrdner, einstellung: { ordner: "F:\\Export", klartext: true } });
+    vi.mocked(starteExport).mockResolvedValue();
+    await oeffne();
+    expect(screen.queryByRole("switch", { name: /Unverschlüsselt exportieren/ })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt exportieren" }));
+    expect(starteExport).toHaveBeenLastCalledWith(false, null);
+  });
+});
+
+describe("Angemeldet bleiben", () => {
+  const gesperrt: Schutz = { ...mitSchutz, gesperrt: true, merken_moeglich: true, merken_bis: null };
+
+  it("bietet den Schalter bei der Anmeldung an und erklärt, was er bedeutet", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...gesperrt, zweifaktor: true });
+    vi.mocked(meldeAn).mockResolvedValue({ schutz: mitSchutz, notfallcode_benutzt: false });
+    render(App);
+    const schalter = (await screen.findByRole("switch", { name: /Auf diesem Gerät 30 Tage angemeldet bleiben/ })) as HTMLInputElement;
+    expect(schalter.checked, "ab Werk aus").toBe(false);
+    expect(screen.queryByTestId("merken-hinweis")).toBeNull();
+    await fireEvent.click(schalter);
+    const hinweis = screen.getByTestId("merken-hinweis").textContent ?? "";
+    expect(hinweis).toContain("ohne Passwort und ohne Code");
+    expect(hinweis).toContain("nicht auf dem Stick");
+
+    await fireEvent.input(screen.getByLabelText("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(screen.getByLabelText("Code aus der Authenticator-App"), { target: { value: "123456" } });
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, zweifaktor: true, merken_moeglich: true, merken_bis: 1_800_000_000 });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", "123456", true);
+    expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+  });
+
+  it("zeigt in den Einstellungen, bis wann das Gerät angemeldet bleibt, und beendet es auf Wunsch", async () => {
+    // 1 800 000 000 Sekunden nach 1970 ist der 15. Januar 2027.
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, merken_moeglich: true, merken_bis: 1_800_000_000 });
+    vi.mocked(beendeAngemeldetBleiben).mockResolvedValue({ ...mitSchutz, merken_moeglich: true, merken_bis: null });
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Sicherheit");
+    expect(screen.getByTestId("merken-stand").textContent).toContain("bis zum 15. Januar 2027 angemeldet");
+    await fireEvent.click(screen.getByRole("button", { name: "Angemeldet bleiben beenden" }));
+    await waitFor(() => expect(beendeAngemeldetBleiben).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("merken-stand").textContent).toContain("bleibt nicht angemeldet"));
+    expect(screen.queryByRole("button", { name: "Angemeldet bleiben beenden" })).toBeNull();
+    expect(screen.getByText(/Steckst du den Stick an einen anderen PC, fragt die App dort nach dem Passwort/)).toBeTruthy();
+  });
+
+  it("warnt beim Entfernen des Schutzes vor unlesbaren älteren Sicherungen", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Sicherheit");
+    expect(screen.getByText(/Sicherungen und Exporte, die verschlüsselt entstanden sind, gehören zu diesem Admin-Schutz/)).toBeTruthy();
+  });
+});
+
+describe("Updates", () => {
+  const angebot = { version: "10.0.0", name: "Winterausgabe", notizen: "- Neu: Wiki\n- Behoben: Kleinigkeiten", seite: "https://github.com/MisterLinus/kaiserreich/releases/tag/v10.0.0", groesse: 8 * 1024 * 1024, veroeffentlicht: "2026-12-20T10:00:00Z" };
+  const mitUpdate: Updatestand = { ...keinUpdate, geprueft: "2026-12-21T08:00:00Z", angebot };
+  const melde = (ereignis: string, inhalt: unknown) =>
+    vi.mocked(hoere).mock.calls.filter((c) => c[0] === ereignis).forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt }));
+  async function oeffne() {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Updates");
+  }
+
+  it("meldet eine neue Version unten rechts und lässt sich auf später vertagen", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue(mitUpdate);
+    render(App);
+    const hinweis = await screen.findByTestId("update-hinweis");
+    expect(hinweis.textContent).toContain("Version 10.0.0 ist da.");
+    expect(hinweis.textContent).toContain("Du nutzt Version 9.9.9.");
+    await fireEvent.click(within(hinweis).getByRole("button", { name: "Später" }));
+    expect(screen.queryByTestId("update-hinweis")).toBeNull();
+    // Dieselbe Version meldet sich in diesem Lauf nicht noch einmal, eine neuere schon.
+    melde("update", mitUpdate);
+    await Promise.resolve();
+    expect(screen.queryByTestId("update-hinweis")).toBeNull();
+    melde("update", { ...mitUpdate, angebot: { ...angebot, version: "10.0.1" } });
+    expect((await screen.findByTestId("update-hinweis")).textContent).toContain("Version 10.0.1 ist da.");
+  });
+
+  it("führt vom Hinweis zu den Einzelheiten und spielt das Update ein", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue(mitUpdate);
+    vi.mocked(spieleUpdateEin).mockResolvedValue();
+    vi.mocked(brecheUpdateAb).mockResolvedValue();
+    render(App);
+    await fireEvent.click(within(await screen.findByTestId("update-hinweis")).getByRole("button", { name: "Ansehen" }));
+    const nav = within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" }));
+    expect(nav.getByRole("button", { name: "Updates" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByTestId("update-hinweis"), "wer nachsieht, braucht den Hinweis nicht mehr").toBeNull();
+    expect(screen.getByTestId("update-version").textContent).toBe("Du nutzt Version 9.9.9.");
+    const karte = screen.getByTestId("update-angebot").textContent ?? "";
+    expect(karte).toContain("Version 10.0.0 ist da.");
+    expect(karte).toContain("Veröffentlicht am 20. Dezember 2026.");
+    expect(karte).toContain("Größe: 8,0 MB.");
+    expect(screen.getByTestId("update-notizen").textContent).toBe("- Neu: Wiki\n- Behoben: Kleinigkeiten");
+    expect(screen.getByText(/Die App sichert zuerst deine Daten/)).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
+    expect(spieleUpdateEin).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId("update-lauf")).textContent).toContain("Schritt 1 von 3: Deine Daten werden gesichert.");
+    expect(screen.queryByRole("button", { name: "Jetzt aktualisieren" })).toBeNull();
+    melde("updatelauf", { phase: "laden", fertig: 2 * 1024 * 1024, gesamt: 8 * 1024 * 1024, laeuft: true, fehler: null, abgebrochen: false });
+    await waitFor(() => expect(screen.getByTestId("update-lauf").textContent).toContain("Schritt 2 von 3: Die neue Version wird geladen und geprüft (25 %)."));
+    expect((screen.getByRole("progressbar", { name: "Fortschritt des Updates" }) as HTMLProgressElement).value).toBe(25);
+    await fireEvent.click(screen.getByRole("button", { name: "Update abbrechen" }));
+    expect(brecheUpdateAb).toHaveBeenCalledTimes(1);
+    melde("updatelauf", { phase: "austausch", fertig: 0, gesamt: 0, laeuft: true, fehler: null, abgebrochen: false });
+    await waitFor(() => expect(screen.getByTestId("update-lauf").textContent).toContain("Schritt 3 von 3"));
+    expect(screen.queryByRole("button", { name: "Update abbrechen" }), "beim Austausch gibt es kein Zurück mehr").toBeNull();
+  });
+
+  it("zeigt, warum ein Update nicht geklappt hat, und lässt es neu versuchen", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue(mitUpdate);
+    vi.mocked(spieleUpdateEin).mockResolvedValue();
+    await oeffne();
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
+    melde("updatelauf", { phase: "", fertig: 0, gesamt: 0, laeuft: false, fehler: "Das Update hat nicht geklappt: Die Prüfsumme der geladenen Datei stimmt nicht. Sie wurde verworfen.", abgebrochen: false });
+    expect(await screen.findByText(/Die Prüfsumme der geladenen Datei stimmt nicht/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Jetzt aktualisieren" })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
+    melde("updatelauf", { phase: "", fertig: 0, gesamt: 0, laeuft: false, fehler: null, abgebrochen: true });
+    expect(await screen.findByText(/Das Update wurde abgebrochen. Es wurde nichts verändert./)).toBeTruthy();
+
+    vi.mocked(spieleUpdateEin).mockRejectedValue({ art: "export_laeuft", meldung: "Es läuft bereits ein Export." });
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
+    expect(await screen.findByText(/Es läuft bereits ein Export/)).toBeTruthy();
+  });
+
+  it("sucht auf Knopfdruck und sagt, wenn alles aktuell ist oder GitHub nicht antwortet", async () => {
+    vi.mocked(pruefeUpdate)
+      .mockResolvedValueOnce({ ...keinUpdate, geprueft: "2026-12-21T08:00:00Z" })
+      .mockResolvedValueOnce({ ...keinUpdate, geprueft: "2026-12-21T08:05:00Z", fehler: "GitHub ist gerade nicht erreichbar: Es gibt keine Verbindung ins Internet." })
+      .mockResolvedValue(mitUpdate);
+    await oeffne();
+    expect(screen.queryByTestId("update-hinweis"), "ohne neue Version kein Hinweis").toBeNull();
+    expect(screen.getByTestId("update-geprueft").textContent?.trim()).toBe("Seit dem Start der App wurde noch nicht nachgesehen.");
+    const suche = () => screen.getByRole("button", { name: "Jetzt nach Updates suchen" });
+    await fireEvent.click(suche());
+    expect(await screen.findByText("Du hast die neueste Version.")).toBeTruthy();
+    expect(screen.getByTestId("update-geprueft").textContent).toMatch(/Zuletzt nachgesehen: 21\.12\.2026.* Es gibt keine neuere Version\./);
+
+    await fireEvent.click(suche());
+    expect(await screen.findByText(/GitHub ist gerade nicht erreichbar/)).toBeTruthy();
+    expect(screen.queryByText("Du hast die neueste Version.")).toBeNull();
+
+    await fireEvent.click(suche());
+    expect((await screen.findByTestId("update-angebot")).textContent).toContain("Version 10.0.0 ist da.");
+  });
+
+  it("schaltet die Suche beim Start ab und sagt, was dabei übertragen wird", async () => {
+    vi.mocked(stelleUpdateEin).mockImplementation(async (an) => ({ ...keinUpdate, beim_start: an }));
+    await oeffne();
+    const schalter = screen.getByRole("switch", { name: /Beim Start nach Updates suchen/ }) as HTMLInputElement;
+    expect(schalter.checked).toBe(true);
+    await fireEvent.click(schalter);
+    expect(stelleUpdateEin).toHaveBeenCalledWith(false);
+    await waitFor(() => expect((screen.getByRole("switch", { name: /Beim Start nach Updates suchen/ }) as HTMLInputElement).checked).toBe(false));
+    expect(screen.getByText(/Dabei wird nichts über dich oder deine Welten\s+übertragen/)).toBeTruthy();
+  });
+
+  it("sagt nach dem Neustart, dass das Update eingespielt ist", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue({ ...keinUpdate, eingespielt: true });
+    render(App);
+    expect((await screen.findByTestId("notiz")).textContent).toContain("Kaiserreich wurde auf Version 9.9.9 aktualisiert.");
+  });
+
+  it("bietet in einer Fassung, die sich nicht selbst austauscht, nur den Weg von Hand", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue({ ...mitUpdate, moeglich: false });
+    await oeffne();
+    expect(screen.getByText(/Diese Fassung der App tauscht sich nicht selbst aus/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Jetzt aktualisieren" })).toBeNull();
+  });
+
+  it("zeigt gesperrt keinen Hinweis", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, gesperrt: true });
+    vi.mocked(ladeUpdate).mockResolvedValue(mitUpdate);
+    render(App);
+    await screen.findByRole("heading", { name: "Kaiserreich ist gesperrt" });
+    expect(ladeUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("update-hinweis")).toBeNull();
+  });
+});
+
+describe("Fehlerbericht", () => {
+  const voll: Fehlerberichtstand = {
+    ...leererBericht,
+    eintraege: [
+      { zeit: "2026-12-14T17:30:00Z", version: "9.9.9", quelle: "absturz", meldung: "Die App ist abgestürzt: Index außerhalb", details: "Stelle: kern/src/archiv.rs:12\nFaden: main", anzahl: 1 },
+      { zeit: "2026-12-14T16:00:00Z", version: "9.9.9", quelle: "kern", meldung: "Die Sicherung hat nicht geklappt.", details: "Zugriff verweigert", anzahl: 3 },
+      { zeit: "2026-12-13T10:00:00Z", version: "9.9.8", quelle: "oberflaeche", meldung: "TypeError: x ist nicht definiert", anzahl: 1 },
+    ],
+  };
+  async function oeffne() {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Fehlerbericht");
+  }
+
+  it("ist leer, solange nichts schiefging, und sagt, dass nichts das Gerät verlässt", async () => {
+    await oeffne();
+    expect(await screen.findByTestId("bericht-leer")).toBeTruthy();
+    expect(screen.getByText(/Der Bericht bleibt auf diesem Gerät und geht nie von selbst ins Internet/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Als Textdatei speichern …" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("E:\\Kaiserreich-Daten\\.app\\fehlerbericht.jsonl")).toBeTruthy();
+    expect(merkeFehlerberichtGesehen).toHaveBeenCalled();
+  });
+
+  it("listet die Einträge mit Quelle, Zeit, Version und Einzelheiten", async () => {
+    vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue(voll);
+    await oeffne();
+    expect((await screen.findByTestId("bericht-anzahl")).textContent).toContain("3 Einträge");
+    const zeilen = within(screen.getByRole("list", { name: "Einträge des Fehlerberichts" })).getAllByRole("listitem");
+    expect(zeilen).toHaveLength(3);
+    expect(zeilen[0].textContent).toContain("Absturz");
+    expect(zeilen[0].textContent).toContain("Die App ist abgestürzt: Index außerhalb");
+    expect(zeilen[0].textContent).toContain("kern/src/archiv.rs:12");
+    expect(zeilen[1].textContent).toMatch(/Kern.*14\.12\.2026.*Version 9\.9\.9, 3 Mal/);
+    expect(zeilen[2].textContent).toContain("Oberfläche");
+    expect(within(zeilen[2]).queryByText("Einzelheiten"), "ohne Einzelheiten kein Aufklapper").toBeNull();
+  });
+
+  it("speichert, kopiert und leert erst nach Rückfrage", async () => {
+    vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue(voll);
+    vi.mocked(speichereFehlerbericht).mockResolvedValueOnce(null).mockResolvedValue("C:\\Users\\linus\\Desktop\\Kaiserreich-Fehlerbericht.txt");
+    vi.mocked(ladeFehlerberichtText).mockResolvedValue("Fehlerbericht von Kaiserreich 9.9.9\n…");
+    vi.mocked(leereFehlerbericht).mockResolvedValue(leererBericht);
+    const schreibe = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: schreibe }, configurable: true });
+    await oeffne();
+    await screen.findByTestId("bericht-anzahl");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Als Textdatei speichern …" }));
+    await waitFor(() => expect(speichereFehlerbericht).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Der Bericht liegt jetzt hier/), "abgebrochen: keine Meldung").toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Als Textdatei speichern …" }));
+    expect(await screen.findByText(/Der Bericht liegt jetzt hier: C:\\Users\\linus\\Desktop\\Kaiserreich-Fehlerbericht.txt/)).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "In die Zwischenablage kopieren" }));
+    await waitFor(() => expect(schreibe).toHaveBeenCalledWith("Fehlerbericht von Kaiserreich 9.9.9\n…"));
+    expect(await screen.findByText("Der Bericht liegt in der Zwischenablage.")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Bericht leeren" }));
+    expect(leereFehlerbericht).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(screen.queryByRole("button", { name: "Wirklich leeren" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Bericht leeren" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Wirklich leeren" }));
+    expect(await screen.findByTestId("bericht-leer")).toBeTruthy();
+    expect(leereFehlerbericht).toHaveBeenCalledTimes(1);
+  });
+
+  it("weist nach einem Absturz beim nächsten Start darauf hin", async () => {
+    vi.mocked(ladeFehlerbericht).mockResolvedValue({ ...voll, neue_abstuerze: 1 });
+    vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue(voll);
+    render(App);
+    const hinweis = await screen.findByTestId("absturz-hinweis");
+    expect(hinweis.textContent).toContain("Die App wurde beim letzten Mal unerwartet beendet.");
+    await fireEvent.click(within(hinweis).getByRole("button", { name: "Fehlerbericht ansehen" }));
+    const nav = within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" }));
+    expect(nav.getByRole("button", { name: "Fehlerbericht" }).getAttribute("aria-current")).toBe("page");
+    await waitFor(() => expect(screen.queryByTestId("absturz-hinweis"), "angesehen ist angesehen").toBeNull());
+    expect(merkeFehlerberichtGesehen).toHaveBeenCalled();
+  });
+
+  it("hält Fehler der Oberfläche fest, aber keine Absagen des Kerns", async () => {
+    await bereit();
+    const fehler = new Error("x ist nicht definiert");
+    window.dispatchEvent(new ErrorEvent("error", { message: "Uncaught Error: x ist nicht definiert", error: fehler }));
+    await waitFor(() => expect(meldeFehler).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(meldeFehler).mock.calls[0][0]).toBe("Uncaught Error: x ist nicht definiert");
+    expect(vi.mocked(meldeFehler).mock.calls[0][1]).toContain("x ist nicht definiert");
+
+    const absage = (grund: unknown) => {
+      const ereignis = new Event("unhandledrejection") as Event & { reason?: unknown };
+      ereignis.reason = grund;
+      window.dispatchEvent(ereignis);
+    };
+    absage({ art: "falsches_passwort", meldung: "Das Passwort stimmt nicht." });
+    absage(new TypeError("Laden fehlgeschlagen"));
+    await waitFor(() => expect(meldeFehler).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(meldeFehler).mock.calls[1][0]).toBe("Laden fehlgeschlagen");
+  });
+});
+
+describe("Nutzungszeit", () => {
+  const nutzung: Nutzungsstand = {
+    gesamt: 3 * 3600 + 12 * 60 + 5,
+    heute: 45 * 60,
+    sitzung: 30,
+    seit: "2026-12-01",
+    tage: [
+      { tag: "2026-12-14", sekunden: 45 * 60 },
+      { tag: "2026-12-13", sekunden: 90 * 60 },
+    ],
+    bereiche: [
+      { id: "abcdefgh12345", name: "World of Empire", sekunden: 2 * 3600 },
+      { id: "geloescht0001", name: null, sekunden: 600 },
+    ],
+    sitzungen: [{ beginn: "2026-12-14T17:00:00Z", sekunden: 30 }],
+  };
+
+  it("zeigt gesamt, heute, je Arbeitsbereich, je Tag und je Sitzung", async () => {
+    vi.mocked(ladeNutzung).mockResolvedValue(nutzung);
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Nutzungszeit");
+    expect((await screen.findByTestId("nutzung-gesamt")).textContent).toBe("3 Std. 12 Min.");
+    expect(screen.getByTestId("nutzung-heute").textContent).toBe("45 Min.");
+    expect(screen.getByTestId("nutzung-sitzung").textContent).toBe("unter 1 Min.");
+    expect(screen.getByText(/Gezählt wird seit .*01\.12\.2026/)).toBeTruthy();
+    const bereiche = within(screen.getByTestId("nutzung-bereiche")).getAllByRole("row").map((r) => r.textContent?.replace(/\s+/g, " ").trim());
+    expect(bereiche).toEqual(["World of Empire2 Std. 0 Min.", "Gelöschter Arbeitsbereich10 Min."]);
+    const tage = within(screen.getByTestId("nutzung-tage")).getAllByRole("row");
+    expect(tage[0].textContent).toMatch(/14\.12\.2026.*45 Min\./);
+    expect(tage[1].textContent).toMatch(/13\.12\.2026.*1 Std\. 30 Min\./);
+    expect(within(screen.getByTestId("nutzung-sitzungen")).getAllByRole("row")).toHaveLength(1);
+    expect(screen.getByText(/Leerlauf wird nicht abgezogen/)).toBeTruthy();
+
+    vi.mocked(ladeNutzung).mockResolvedValue({ ...nutzung, sitzung: 120 });
+    await fireEvent.click(screen.getByRole("button", { name: "Aktualisieren" }));
+    await waitFor(() => expect(screen.getByTestId("nutzung-sitzung").textContent).toBe("2 Min."));
+  });
+
+  it("meldet dem Kern, welcher Arbeitsbereich gerade vorn ist", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    await waitFor(() => expect(setzeNutzungsbereich).toHaveBeenLastCalledWith(null));
+    await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: /^World of Empire/ }));
+    await waitFor(() => expect(setzeNutzungsbereich).toHaveBeenLastCalledWith("abcdefgh12345"));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
+    await waitFor(() => expect(setzeNutzungsbereich).toHaveBeenLastCalledWith(null));
+  });
+});
+
+describe("Sicherungen eines früheren Admin-Schutzes", () => {
+  it("kennzeichnet sie und bietet kein Zurückspielen an", async () => {
+    vi.mocked(ladeSicherung).mockResolvedValue({
+      ...sicherungsstand,
+      sicherungen: [
+        { datei: "sicherung-20261220-100000-update.zip", erstellt: "2026-12-20T09:00:00Z", anlass: "update", groesse: 4096, texte: 12, medien: 3, problem: null, fremder_schutz: false },
+        { datei: "sicherung-20261214-150322-hand.zip", erstellt: "2026-12-14T14:03:22Z", anlass: "hand", groesse: 4096, texte: 12, medien: 3, problem: null, fremder_schutz: true },
+      ],
+    });
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Gesichertes" }));
+    const sicherungen = await screen.findAllByTestId("sicherung");
+    expect(sicherungen[0].textContent).toContain("vor einem Update");
+    expect(within(sicherungen[0]).getByRole("button", { name: "Zurückspielen" })).toBeTruthy();
+    expect(sicherungen[1].textContent).toContain("mit einem früheren Admin-Schutz verschlüsselt");
+    expect(within(sicherungen[1]).queryByRole("button", { name: "Zurückspielen" })).toBeNull();
+    expect(within(sicherungen[1]).getByRole("button", { name: "Löschen" }), "löschen lässt sie sich weiterhin").toBeTruthy();
   });
 });

@@ -94,6 +94,10 @@ export interface Schutz {
   gesperrt: boolean;
   /** Gesetzt, wenn die Schutzdatei nicht lesbar ist. */
   problem: string | null;
+  /** Ob dieses Gerät „Angemeldet bleiben“ kann. */
+  merken_moeglich?: boolean;
+  /** Bis wann dieses Gerät angemeldet bleibt, in Sekunden seit 1970. */
+  merken_bis?: number | null;
 }
 
 export interface Anmeldeantwort {
@@ -121,7 +125,11 @@ export interface Umstellung {
 export const ladeSchutz = () => invoke<Schutz>("schutz_stand");
 /** Richtet den Admin-Schutz ein. Die Notfall-Codes sind nur dieses eine Mal zu sehen. */
 export const richteSchutzEin = (passwort: string) => invoke<{ schutz: Schutz; codes: string[] }>("schutz_einrichten", { passwort });
-export const meldeAn = (passwort: string, code: string | null) => invoke<Anmeldeantwort>("schutz_anmelden", { passwort, code });
+/** Meldet an. Mit `merken` bleibt dieses Gerät danach 30 Tage angemeldet. */
+export const meldeAn = (passwort: string, code: string | null, merken = false) =>
+  invoke<Anmeldeantwort>("schutz_anmelden", { passwort, code, merken });
+/** Beendet „Angemeldet bleiben“ auf allen Geräten. */
+export const beendeAngemeldetBleiben = () => invoke<Schutz>("schutz_merken_beenden");
 export const setzePasswortZurueck = (notfallcode: string, code: string | null, neues: string) =>
   invoke<Anmeldeantwort>("schutz_passwort_vergessen", { notfallcode, code, neues });
 export const aenderePasswort = (altes: string, neues: string) => invoke<void>("schutz_passwort_aendern", { altes, neues });
@@ -145,6 +153,8 @@ export interface Exporteinstellung {
   dauer_sekunden?: number | null;
   /** Wie groß der Datenordner beim letzten Export war, in Byte. */
   umfang?: number | null;
+  /** Ob zuletzt unverschlüsselt exportiert wurde. */
+  klartext?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -169,7 +179,8 @@ export const ladeExport = () => invoke<Exportstand>("export_stand");
 /** Öffnet den Ordnerdialog. Liefert null, wenn der Nutzer abbricht. */
 export const waehleExportordner = () => invoke<Exportstand | null>("export_ordner_waehlen");
 /** Startet den Export. Der Fortschritt kommt über die Nachricht „export“. */
-export const starteExport = () => invoke<void>("export_starten");
+/** Mit `klartext` werden verschlüsselte Daten für den Export entschlüsselt. Das verlangt das Passwort. */
+export const starteExport = (klartext = false, passwort: string | null = null) => invoke<void>("export_starten", { klartext, passwort });
 export const brecheExportAb = () => invoke<void>("export_abbrechen");
 
 // ---------- Speicherplätze für Einstellungen ----------
@@ -229,7 +240,7 @@ export interface Sicherungseinstellung {
   [weitere: string]: unknown;
 }
 
-export type Sicherungsanlass = "start" | "schliessen" | "hand" | "vorher";
+export type Sicherungsanlass = "start" | "schliessen" | "hand" | "vorher" | "update";
 
 export interface Sicherung {
   /** Dateiname des Archivs, zugleich sein Schlüssel. */
@@ -241,6 +252,8 @@ export interface Sicherung {
   texte: number;
   medien: number;
   problem: string | null;
+  /** Wahr, wenn sie mit einem früheren Admin-Schutz verschlüsselt wurde. */
+  fremder_schutz?: boolean;
 }
 
 export interface Sicherungsstand {
@@ -446,6 +459,111 @@ export const neueMedienrunde = () => void medienrunde++;
     Datenordner laden darf. Der Kern entschlüsselt es dabei, falls nötig. */
 export const dateiUrl = (pfad: string) => `${convertFileSrc(pfad, "medien")}?r=${medienrunde}`;
 
+// ---------- Updates ----------
+
+/** Eine neuere Version, die sich einspielen lässt. */
+export interface Updateangebot {
+  version: string;
+  name: string;
+  /** Was sich geändert hat, als einfacher Text. */
+  notizen: string;
+  /** Die Seite der Version auf GitHub. */
+  seite: string;
+  /** Größe der .exe in Byte. */
+  groesse: number;
+  veroeffentlicht: string | null;
+}
+
+export interface Updatestand {
+  /** Die Version, die gerade läuft. */
+  version: string;
+  /** Ob die App beim Start selbst nachsieht. */
+  beim_start: boolean;
+  /** Wann zuletzt nachgesehen wurde, seit dem Start der App. */
+  geprueft: string | null;
+  angebot: Updateangebot | null;
+  /** Warum das letzte Nachsehen nicht geklappt hat. */
+  fehler: string | null;
+  prueft: boolean;
+  /** Wahr, solange ein Update geladen und eingespielt wird. */
+  laeuft: boolean;
+  /** Falsch, wenn sich diese Fassung der App nicht selbst austauschen kann. */
+  moeglich: boolean;
+  /** Wahr, wenn dieser Start der erste nach einem Update ist. */
+  eingespielt: boolean;
+}
+
+/** Fortschritt beim Einspielen eines Updates. */
+export interface Updatelauf {
+  phase: "sicherung" | "laden" | "austausch" | "";
+  fertig: number;
+  gesamt: number;
+  laeuft: boolean;
+  fehler: string | null;
+  abgebrochen: boolean;
+}
+
+export const ladeUpdate = () => invoke<Updatestand>("update_stand");
+/** Fragt GitHub nach der neuesten Version. */
+export const pruefeUpdate = () => invoke<Updatestand>("update_pruefen");
+export const stelleUpdateEin = (beimStart: boolean) => invoke<Updatestand>("update_einstellen", { beimStart });
+/** Sichert, lädt die neue Version, tauscht die .exe aus und startet neu. */
+export const spieleUpdateEin = () => invoke<void>("update_einspielen");
+export const brecheUpdateAb = () => invoke<void>("update_abbrechen");
+
+// ---------- Fehlerbericht ----------
+
+export type Fehlerquelle = "oberflaeche" | "kern" | "absturz";
+
+export interface Fehlereintrag {
+  zeit: string;
+  version: string;
+  quelle: Fehlerquelle;
+  meldung: string;
+  details?: string;
+  /** Wie oft derselbe Fehler direkt hintereinander auftrat. */
+  anzahl: number;
+}
+
+export interface Fehlerberichtstand {
+  /** Der neueste Eintrag zuerst. */
+  eintraege: Fehlereintrag[];
+  /** Wo die Datei des Berichts liegt. */
+  datei: string;
+  /** Abstürze, seit der Bericht zuletzt angesehen wurde. */
+  neue_abstuerze: number;
+}
+
+export const ladeFehlerbericht = () => invoke<Fehlerberichtstand>("fehlerbericht");
+/** Hält einen Fehler der Oberfläche im Bericht fest. Bleibt auf diesem Gerät. */
+export const meldeFehler = (meldung: string, details: string | null = null) => invoke<void>("fehler_melden", { meldung, details });
+export const merkeFehlerberichtGesehen = () => invoke<Fehlerberichtstand>("fehlerbericht_gesehen");
+export const leereFehlerbericht = () => invoke<Fehlerberichtstand>("fehlerbericht_leeren");
+export const ladeFehlerberichtText = () => invoke<string>("fehlerbericht_text");
+/** Öffnet den Speichern-Dialog. Liefert den Pfad oder null, wenn der Nutzer abbricht. */
+export const speichereFehlerbericht = () => invoke<string | null>("fehlerbericht_speichern");
+
+// ---------- Nutzungszeit ----------
+
+export interface Nutzungsstand {
+  /** Alle Angaben in Sekunden. */
+  gesamt: number;
+  heute: number;
+  /** Seit dem Start der App. */
+  sitzung: number;
+  /** Der erste Tag, für den etwas gezählt ist (JJJJ-MM-TT). */
+  seit: string | null;
+  /** Die letzten Tage mit Nutzung, der neueste zuerst. */
+  tage: { tag: string; sekunden: number }[];
+  bereiche: { id: string; name: string | null; sekunden: number }[];
+  /** Die letzten Sitzungen, die neueste zuerst. */
+  sitzungen: { beginn: string; sekunden: number }[];
+}
+
+export const ladeNutzung = () => invoke<Nutzungsstand>("nutzung");
+/** Meldet, welcher Arbeitsbereich in diesem Fenster gerade vorn ist. */
+export const setzeNutzungsbereich = (id: string | null) => invoke<void>("nutzung_bereich_setzen", { id });
+
 /** Nachricht eines Fensters an alle Fenster der App. */
 export interface Nachricht<T> {
   von: string;
@@ -471,6 +589,9 @@ export function hoere<T>(
     | "allgemein"
     | "verschluesselung"
     | "export"
+    | "update"
+    | "updatelauf"
+    | "fehlerbericht"
     | "datenwechsel",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {

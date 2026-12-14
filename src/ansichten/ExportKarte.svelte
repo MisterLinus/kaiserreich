@@ -4,6 +4,8 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Schalter from "../design/Schalter.svelte";
+  import Textfeld from "../design/Textfeld.svelte";
   import {
     brecheExportAb,
     fehlertext,
@@ -25,11 +27,21 @@
   /** Wann der laufende Export begonnen hat, in Millisekunden. */
   let beginn = 0;
   let rest = $state<number | null>(null);
+  /** Ob verschlüsselte Daten für den Export entschlüsselt werden. */
+  let offen = $state(false);
+  let passwort = $state("");
+  let vorbelegt = false;
+  const verschluesselt = $derived(z.schutz?.verschluesselung === true);
 
   const lade = () =>
     ladeExport()
       .then((s) => {
         stand = s;
+        // Die Wahl vom letzten Mal ist nur die Vorbelegung.
+        if (!vorbelegt) {
+          vorbelegt = true;
+          offen = s.einstellung.klartext === true;
+        }
         if (s.laeuft && !lauf) lauf = { fertig: 0, gesamt: s.umfang.bytes, laeuft: true, datei: null, fehler: null, abgebrochen: false };
       })
       .catch((e) => (meldung = { art: "fehler", text: fehlertext(e) }));
@@ -87,7 +99,9 @@
     rest = null;
     lauf = { fertig: 0, gesamt: stand?.umfang.bytes ?? 0, laeuft: true, datei: null, fehler: null, abgebrochen: false };
     try {
-      await starteExport();
+      const klar = offen && verschluesselt;
+      await starteExport(klar, klar ? passwort : null);
+      passwort = "";
     } catch (e) {
       lauf = null;
       beginn = 0;
@@ -152,12 +166,28 @@
       <div><Knopf art="still" onclick={() => brecheExportAb().catch(() => {})}>Export abbrechen</Knopf></div>
     {:else}
       <div class="reihe">
-        <Knopf art="haupt" onclick={starte} disabled={beschaeftigt || !stand.einstellung.ordner}>Jetzt exportieren</Knopf>
+        <Knopf art="haupt" onclick={starte} disabled={beschaeftigt || !stand.einstellung.ordner || (offen && verschluesselt && passwort === "")}>Jetzt exportieren</Knopf>
         <Knopf onclick={waehle} disabled={beschaeftigt}>{stand.einstellung.ordner ? "Anderen Ordner wählen …" : "Zielordner wählen …"}</Knopf>
       </div>
     {/if}
-    {#if z.schutz?.verschluesselung}
-      <p class="leise klein">Die Verschlüsselung ist an. Der Export enthält die Daten so, wie sie auf der Platte liegen, also verschlüsselt. Zum Öffnen braucht es Kaiserreich und dein Passwort.</p>
+    {#if verschluesselt}
+      <div class="wahl">
+        <Schalter beschriftung="Unverschlüsselt exportieren" bind:an={offen} />
+        {#if offen}
+          <Hinweis art="warnung" ruhig>
+            Der Export enthält dann alles im Klartext und lässt sich ohne Kaiserreich und ohne Passwort öffnen. Bewahre die Datei so auf, dass
+            sie niemand Fremdes bekommt. Im Datenordner bleibt alles verschlüsselt.
+          </Hinweis>
+          <div class="feld">
+            <Textfeld beschriftung="Admin-Passwort zur Bestätigung" type="password" bind:wert={passwort} autocomplete="current-password" />
+          </div>
+        {:else}
+          <p class="leise klein" data-testid="export-verschluesselt">
+            Der Export enthält die Daten so, wie sie auf der Platte liegen, also verschlüsselt. Zum Öffnen braucht es Kaiserreich und dein
+            Passwort.
+          </p>
+        {/if}
+      </div>
     {/if}
   {/if}
   {#if meldung}
@@ -182,5 +212,13 @@
   }
   code {
     overflow-wrap: anywhere;
+  }
+  .wahl {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+  }
+  .feld {
+    max-width: 26rem;
   }
 </style>

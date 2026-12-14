@@ -29,6 +29,7 @@
     schliessen: "beim Schließen",
     hand: "von Hand",
     vorher: "vor einer Wiederherstellung",
+    update: "vor einem Update",
   };
   const BEHALTEN = [10, 20, 30, 50, 100].map((wert) => ({ wert, anzeige: `${wert} Sicherungen` }));
 
@@ -101,8 +102,15 @@
               {#if s.problem}
                 <Hinweis art="warnung">{s.problem}</Hinweis>
               {/if}
+              {#if s.fremder_schutz}
+                <Hinweis art="warnung" ruhig>
+                  Diese Sicherung wurde mit einem früheren Admin-Schutz verschlüsselt. Mit dem jetzigen Passwort lässt sie sich nicht öffnen.
+                  Zurückspielen geht erst, wenn die Verschlüsselung aus und der jetzige Admin-Schutz entfernt ist. Dann gilt für sie wieder das
+                  Passwort von damals.
+                </Hinweis>
+              {/if}
               <div class="reihe">
-                {#if !s.problem}
+                {#if !s.problem && !s.fremder_schutz}
                   <Knopf
                     art={fragtHier === "zurueck" ? "gefahr" : "neben"}
                     onclick={() =>
