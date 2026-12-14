@@ -72,13 +72,14 @@
             class="bereich"
             style:flex-grow={f.geteilt ? (index === 0 ? f.anteil : 100 - f.anteil) : 1}
             data-testid={`bereich-${index}`}
+            data-bereich={index}
             onpointerdowncapture={() => (f.fokus = index)}
             onfocusin={() => (f.fokus = index)}
           >
             <Tableiste {index} />
             {#each bereich.tabs as tab (tab.nr)}
               <div class="inhalt" role="tabpanel" aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv}>
-                {#key tab.seite}
+                {#key `${tab.seite} ${tab.stand}`}
                   <Seite seite={tab.seite} />
                 {/key}
               </div>

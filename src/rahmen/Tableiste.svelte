@@ -1,6 +1,8 @@
 <script lang="ts">
   // Die Tabs eines Bereichs und rechts daneben die Knöpfe für neuen Tab,
-  // geteilte Ansicht und eigenes Fenster.
+  // geteilte Ansicht und eigenes Fenster. Tabs lassen sich mit Maus oder
+  // Finger ziehen: an eine andere Stelle, in die andere Hälfte oder aus dem
+  // Fenster heraus, wodurch ein eigenes Fenster entsteht.
   import Zeichen from "../design/Zeichen.svelte";
   import { seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
@@ -18,13 +20,76 @@
     const taste = b ? tasteFuer(b, z.kuerzel) : "";
     return taste ? `${text} (${taste})` : text;
   }
+
+  /** Der Tab, der gerade gezogen wird. */
+  let zug = $state<{ nr: number; x: number; y: number; laeuft: boolean; aussen: boolean } | null>(null);
+
+  /** Findet heraus, wohin der Tab an dieser Stelle des Fensters fallen würde. */
+  function zielBei(x: number, y: number): { bereich: number; stelle: number } | null {
+    const flaeche = document.elementFromPoint?.(x, y)?.closest<HTMLElement>("[data-bereich]");
+    if (!flaeche) return null;
+    const tabs = [...flaeche.querySelectorAll<HTMLElement>("[data-tab]")];
+    const leiste = tabs[0]?.parentElement?.getBoundingClientRect();
+    // Über dem Inhalt einer Hälfte losgelassen: hinten anfügen.
+    const stelle = leiste && y <= leiste.bottom ? tabs.filter((tab) => {
+      const r = tab.getBoundingClientRect();
+      return r.left + r.width / 2 < x;
+    }).length : tabs.length;
+    return { bereich: Number(flaeche.dataset.bereich), stelle };
+  }
+
+  function zugBeginnt(ereignis: PointerEvent, nr: number) {
+    if (ereignis.button !== 0) return;
+    zug = { nr, x: ereignis.clientX, y: ereignis.clientY, laeuft: false, aussen: false };
+    // Hält den Zug fest, auch wenn der Zeiger den Tab oder das Fenster verlässt.
+    try {
+      (ereignis.currentTarget as HTMLElement).setPointerCapture?.(ereignis.pointerId);
+    } catch {
+      // Ohne Festhalten endet der Zug schlimmstenfalls am Rand des Tabs.
+    }
+  }
+
+  function zugLaeuft(ereignis: PointerEvent) {
+    if (!zug) return;
+    const { clientX: x, clientY: y } = ereignis;
+    // Erst ab einem kleinen Weg gilt es als Ziehen, sonst bleibt es ein Klick.
+    if (!zug.laeuft && Math.hypot(x - zug.x, y - zug.y) < 8) return;
+    zug.laeuft = true;
+    zug.aussen = x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight;
+    z.tabzug = zug.aussen ? null : zielBei(x, y);
+  }
+
+  function zugEndet(ereignis: PointerEvent) {
+    const ende = zug;
+    const ziel = z.tabzug;
+    zug = null;
+    z.tabzug = null;
+    if (!ende?.laeuft) return;
+    if (ende.aussen) z.loese(index, ende.nr, { x: ereignis.screenX, y: ereignis.screenY });
+    else if (ziel) f.verschiebe(index, ende.nr, ziel.bereich, ziel.stelle);
+  }
+
+  function zugBricht() {
+    zug = null;
+    z.tabzug = null;
+  }
+
+  const fallstelle = $derived(z.tabzug?.bereich === index ? z.tabzug.stelle : -1);
 </script>
 
 <div class="leiste" class:fokus={f.geteilt && f.fokus === index}>
   <div class="tabs" role="tablist" aria-label={f.geteilt ? `Tabs ${seite}` : "Tabs"}>
-    {#each bereich.tabs as tab (tab.nr)}
+    {#each bereich.tabs as tab, stelle (tab.nr)}
       {@const titel = seitentitel(tab.seite, z.bereiche)}
-      <div class="tab" class:aktiv={tab.nr === bereich.aktiv} role="presentation">
+      <div
+        class="tab"
+        class:aktiv={tab.nr === bereich.aktiv}
+        class:zieht={zug?.laeuft && zug.nr === tab.nr}
+        class:davor={fallstelle === stelle}
+        class:danach={fallstelle === bereich.tabs.length && stelle === bereich.tabs.length - 1}
+        role="presentation"
+        data-tab={tab.nr}
+      >
         <button
           type="button"
           role="tab"
@@ -32,6 +97,10 @@
           aria-selected={tab.nr === bereich.aktiv}
           title={titel}
           onclick={() => f.waehle(index, tab.nr)}
+          onpointerdown={(e) => zugBeginnt(e, tab.nr)}
+          onpointermove={zugLaeuft}
+          onpointerup={zugEndet}
+          onpointercancel={zugBricht}
           onauxclick={(e) => e.button === 1 && f.schliesse(index, tab.nr)}
         >
           {titel}
@@ -110,6 +179,16 @@
     color: var(--text);
     box-shadow: inset 0 -2px 0 var(--akzent);
   }
+  .tab.zieht {
+    opacity: 0.5;
+  }
+  /* Zeigt, wo ein gezogener Tab landen würde. */
+  .tab.davor {
+    box-shadow: inset 3px 0 0 var(--akzent);
+  }
+  .tab.danach {
+    box-shadow: inset -3px 0 0 var(--akzent);
+  }
   button {
     display: inline-flex;
     align-items: center;
@@ -136,6 +215,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
     text-align: left;
+    touch-action: none;
   }
   .zu {
     flex: none;

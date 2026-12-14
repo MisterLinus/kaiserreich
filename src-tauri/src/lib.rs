@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
@@ -26,12 +27,19 @@ struct Zustand {
     /// Welche Seite ein gelöstes Fenster beim Öffnen zeigt.
     geloest: Mutex<HashMap<String, String>>,
     zaehler: AtomicU32,
+    /// Darstellung des Hauptfensters und wann sie zuletzt gewechselt wurde.
+    /// Gilt erst, sobald das Fenster geladen ist (siehe `bedienung`).
+    modus: Mutex<(Fenstermodus, Instant)>,
 }
 
 impl Zustand {
     fn datenordner(&self) -> Result<Datenordner, Fehler> {
         let ort = self.ort.as_ref().ok_or(Fehler::KeinDatenort)?;
         Ok(Datenordner::neu(&ort.pfad))
+    }
+
+    fn merke_modus(&self, modus: Fenstermodus) {
+        *self.modus.lock().unwrap_or_else(|e| e.into_inner()) = (modus, Instant::now());
     }
 
     /// Liest die Einstellungen, ändert sie und speichert sie wieder. Ist die
@@ -208,7 +216,9 @@ fn bedienung(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Bedienung {
     let einstellungen = zustand.datenordner().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
     let hauptfenster = fenster.label() == HAUPTFENSTER;
     let mut angaben = einstellungen.fenster;
-    if !hauptfenster {
+    if hauptfenster {
+        zustand.merke_modus(angaben.modus);
+    } else {
         // Gelöste Fenster beginnen immer als gewöhnliches Fenster.
         angaben.modus = Fenstermodus::Fenster;
     }
@@ -237,9 +247,9 @@ fn erfasse_groesse(fenster: &WebviewWindow, angaben: &mut Fenster) {
 }
 
 fn wende_modus_an(fenster: &WebviewWindow, modus: Fenstermodus, maximiert: bool) {
-    // In „Randlos“ gibt es keinen Rand zum Ziehen. So erreicht die Maus den
+    // Im Vollbild gibt es keinen Rand zum Ziehen. So erreicht die Maus den
     // oberen Bildschirmrand, an dem die Fensterleiste hervorkommt.
-    let _ = fenster.set_resizable(modus != Fenstermodus::Randlos);
+    let _ = fenster.set_resizable(modus != Fenstermodus::Vollbild);
     match modus {
         Fenstermodus::Fenster => {
             let _ = fenster.set_fullscreen(false);
@@ -268,6 +278,7 @@ fn fenstermodus_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, modu
         erfasse_groesse(&fenster, &mut e.fenster);
         e.fenster.modus = modus;
     })?;
+    zustand.merke_modus(modus);
     wende_modus_an(&fenster, modus, einstellungen.fenster.maximiert);
     Ok(modus)
 }
@@ -297,7 +308,7 @@ fn seite_gueltig(seite: &str) -> bool {
 
 /// Öffnet eine Seite in einem eigenen Fenster.
 #[tauri::command]
-async fn fenster_loesen(app: AppHandle, zustand: State<'_, Zustand>, seite: String) -> Result<(), Fehler> {
+async fn fenster_loesen(app: AppHandle, zustand: State<'_, Zustand>, seite: String, x: Option<f64>, y: Option<f64>) -> Result<(), Fehler> {
     if !seite_gueltig(&seite) {
         return Err(Fehler::Fenster { grund: format!("Die Seite „{seite}“ gibt es nicht.") });
     }
@@ -309,11 +320,55 @@ async fn fenster_loesen(app: AppHandle, zustand: State<'_, Zustand>, seite: Stri
         .min_inner_size(640.0, 480.0)
         .decorations(false)
         .shadow(true);
+    // Wurde der Tab herausgezogen, erscheint das Fenster dort, wo er losgelassen wurde.
+    if let (Some(x), Some(y)) = (x.filter(|x| x.is_finite()), y.filter(|y| y.is_finite())) {
+        bauer = bauer.position(x - 120.0, y - 20.0);
+    }
     if let Some(ordner) = zustand.ort.as_ref().and_then(fensterdaten) {
         bauer = bauer.data_directory(ordner);
     }
     bauer.build().map_err(|e| Fehler::Fenster { grund: e.to_string() })?;
     Ok(())
+}
+
+/// Gibt die Tabs eines gelösten Fensters an das Hauptfenster zurück und
+/// schließt das gelöste Fenster.
+#[tauri::command]
+fn fenster_andocken(fenster: WebviewWindow, seiten: Vec<String>) {
+    if fenster.label() == HAUPTFENSTER {
+        return;
+    }
+    let app = fenster.app_handle();
+    let seiten: Vec<String> = seiten.into_iter().filter(|s| seite_gueltig(s)).take(50).collect();
+    melde(app, "andocken", fenster.label(), seiten);
+    if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
+        let _ = haupt.unminimize();
+        let _ = haupt.set_focus();
+    }
+    let _ = fenster.close();
+}
+
+/// Wird das Hauptfenster in „Randlos“ verkleinert oder heruntergezogen, ist
+/// es ab da ein gewöhnliches Fenster. Das wird gemerkt und dem Fenster gemeldet.
+fn pruefe_randlos(app: &AppHandle) {
+    let (Some(zustand), Some(haupt)) = (app.try_state::<Zustand>(), app.get_webview_window(HAUPTFENSTER)) else {
+        return;
+    };
+    let (modus, seit) = *zustand.modus.lock().unwrap_or_else(|e| e.into_inner());
+    // Kurz nach einem Wechsel der Darstellung ist das Fenster noch in Bewegung.
+    if modus != Fenstermodus::Randlos || seit.elapsed() < Duration::from_millis(1200) {
+        return;
+    }
+    let ruht = |wert: tauri::Result<bool>| wert.unwrap_or(true);
+    if ruht(haupt.is_maximized()) || ruht(haupt.is_minimized()) || ruht(haupt.is_fullscreen()) {
+        return;
+    }
+    zustand.merke_modus(Fenstermodus::Fenster);
+    let _ = zustand.aendere(|e| {
+        e.fenster.modus = Fenstermodus::Fenster;
+        e.fenster.maximiert = false;
+    });
+    melde(app, "fenstermodus", "app", Fenstermodus::Fenster);
 }
 
 #[tauri::command]
@@ -358,11 +413,11 @@ pub fn run() {
                 bauer = bauer.data_directory(ordner);
             }
             let haupt = bauer.build()?;
-            if angaben.modus == Fenstermodus::Randlos {
+            if angaben.modus == Fenstermodus::Vollbild {
                 let _ = haupt.set_resizable(false);
             }
 
-            app.manage(Zustand { ort, schreibsperre: Mutex::new(()), geloest: Mutex::new(HashMap::new()), zaehler: AtomicU32::new(0) });
+            app.manage(Zustand { ort, schreibsperre: Mutex::new(()), geloest: Mutex::new(HashMap::new()), zaehler: AtomicU32::new(0), modus: Mutex::new((Fenstermodus::Fenster, Instant::now())) });
             Ok(())
         })
         .on_window_event(|fenster, ereignis| {
@@ -376,6 +431,7 @@ pub fn run() {
                 }
                 // Mit dem Hauptfenster endet die App, auch wenn noch gelöste Fenster offen sind.
                 WindowEvent::Destroyed if fenster.label() == HAUPTFENSTER => app.exit(0),
+                WindowEvent::Resized(_) if fenster.label() == HAUPTFENSTER => pruefe_randlos(app),
                 WindowEvent::Destroyed => {
                     app.state::<Zustand>().geloest.lock().unwrap_or_else(|e| e.into_inner()).remove(fenster.label());
                 }
@@ -394,6 +450,7 @@ pub fn run() {
             fenstermodus_setzen,
             fenster_aktion,
             fenster_loesen,
+            fenster_andocken,
             tastenkuerzel_speichern,
             seitenleiste_merken
         ])

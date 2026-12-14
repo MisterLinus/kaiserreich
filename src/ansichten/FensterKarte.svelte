@@ -15,7 +15,8 @@
   ];
   const ERKLAERUNG: Record<Fenstermodus, string> = {
     fenster: "Ein gewöhnliches Fenster. Größe und Platz bestimmst du selbst.",
-    randlos: "Füllt den Bildschirm, die Taskleiste von Windows bleibt sichtbar. Die Fensterleiste erscheint, wenn du den oberen Rand berührst.",
+    randlos:
+      "Füllt den Bildschirm, die Taskleiste von Windows bleibt sichtbar. Die Fensterleiste bleibt oben stehen. Verkleinerst du das Fenster oder ziehst es herunter, gilt wieder „Fenster“.",
     vollbild: "Füllt den ganzen Bildschirm. Die Fensterleiste erscheint, wenn du den oberen Rand berührst.",
   };
   const vollbildTaste = $derived(tasteFuer(BEFEHLE.find((b) => b.id === "ansicht.vollbild")!, z.kuerzel));

@@ -13,6 +13,7 @@ vi.mock("./lib/kern", async (original) => ({
   setzeFenstermodus: vi.fn(),
   fensterAktion: vi.fn(),
   loeseFenster: vi.fn(),
+  dockeFensterAn: vi.fn(),
   speichereTastenkuerzel: vi.fn(),
   merkeSeitenleiste: vi.fn(),
   hoere: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("./lib/kern", async (original) => ({
 
 import App from "./App.svelte";
 import {
+  dockeFensterAn,
   fensterAktion,
   hoere,
   ladeAppInfo,
@@ -61,6 +63,7 @@ beforeEach(() => {
   vi.mocked(setzeFenstermodus).mockImplementation(async (modus) => modus);
   vi.mocked(fensterAktion).mockResolvedValue();
   vi.mocked(loeseFenster).mockResolvedValue();
+  vi.mocked(dockeFensterAn).mockResolvedValue();
   vi.mocked(merkeSeitenleiste).mockResolvedValue();
   vi.mocked(speichereTastenkuerzel).mockImplementation(async (k) => k);
 });
@@ -68,6 +71,8 @@ beforeEach(() => {
 const seitenleiste = () => within(screen.getByRole("navigation", { name: "Seitenleiste" }));
 const flaeche = () => within(screen.getByRole("main"));
 const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent?.trim());
+/** Liefert, was das Hauptfenster auf eine Nachricht hin tut. */
+const empfaenger = <T>(ereignis: string) => vi.mocked(hoere).mock.calls.find((c) => c[0] === ereignis)![1] as (n: Nachricht<T>) => void;
 const druecke = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...extra });
 async function bereit() {
   render(App);
@@ -236,7 +241,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
     await fireEvent.click(screen.getByRole("button", { name: "Tab in ein eigenes Fenster lösen" }));
-    expect(loeseFenster).toHaveBeenCalledWith("einstellungen");
+    expect(loeseFenster).toHaveBeenCalledWith("einstellungen", undefined);
     await waitFor(() => expect(tabs()).toEqual(["Start"]));
   });
 
@@ -255,6 +260,50 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     expect(await screen.findByRole("heading", { name: "Aussehen" })).toBeTruthy();
     expect(tabs()).toEqual(["Einstellungen"]);
     expect(screen.getByText(/gelösten Fenster gilt die Wahl nur/)).toBeTruthy();
+  });
+
+  it("zieht einen Tab aus dem Fenster heraus und öffnet ihn dort als Fenster", async () => {
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
+    const tab = screen.getByRole("tab", { name: "Einstellungen" });
+    await fireEvent.pointerDown(tab, { button: 0, clientX: 300, clientY: 20 });
+    await fireEvent.pointerMove(tab, { clientX: 302, clientY: 21 });
+    await fireEvent.pointerUp(tab, { clientX: 302, clientY: 21 });
+    expect(loeseFenster, "ein kleiner Ruck ist noch kein Ziehen").not.toHaveBeenCalled();
+
+    await fireEvent.pointerDown(tab, { button: 0, clientX: 300, clientY: 20 });
+    await fireEvent.pointerMove(tab, { clientX: 300, clientY: -40 });
+    await fireEvent.pointerUp(tab, { clientX: 300, clientY: -40, screenX: 900, screenY: 150 });
+    expect(loeseFenster).toHaveBeenCalledWith("einstellungen", { x: 900, y: 150 });
+    await waitFor(() => expect(tabs()).toEqual(["Start"]));
+  });
+
+  it("rückt Tabs mit der Tastatur nach links und rechts", async () => {
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }), { ctrlKey: true });
+    await druecke("PageUp", { ctrlKey: true, shiftKey: true });
+    expect(tabs()).toEqual(["Einstellungen", "Start"]);
+    await druecke("PageUp", { ctrlKey: true, shiftKey: true });
+    await druecke("PageDown", { ctrlKey: true, shiftKey: true });
+    expect(tabs()).toEqual(["Start", "Einstellungen"]);
+  });
+
+  it("dockt ein gelöstes Fenster mit allen Tabs wieder an", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenstername: "fenster-1", hauptfenster: false, seite: "einstellungen" });
+    render(App);
+    await screen.findByRole("heading", { name: "Aussehen" });
+    await druecke("t", { ctrlKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Andocken" }));
+    expect(dockeFensterAn).toHaveBeenCalledWith(["einstellungen", "start"]);
+  });
+
+  it("nimmt im Hauptfenster angedockte Tabs auf und hat selbst keinen Andocken-Knopf", async () => {
+    await bereit();
+    expect(screen.queryByRole("button", { name: "Andocken" })).toBeNull();
+    empfaenger<string[]>("andocken")({ von: "fenster-1", inhalt: ["einstellungen"] });
+    await waitFor(() => expect(tabs()).toEqual(["Start", "Einstellungen"]));
+    await druecke("D", { ctrlKey: true, shiftKey: true });
+    expect(dockeFensterAn).not.toHaveBeenCalled();
   });
 
   it("übernimmt Änderungen aus anderen Fenstern, aber nicht die eigenen", async () => {
@@ -278,21 +327,28 @@ describe("Fenster und Tasten", () => {
     expect(vi.mocked(fensterAktion).mock.calls.map((c) => c[0])).toEqual(["minimieren", "maximieren", "schliessen"]);
   });
 
-  it("wechselt mit F11 ins Vollbild und zurück in den vorigen Modus", async () => {
+  it("behält in Randlos die Leiste und wechselt mit F11 ins Vollbild und zurück", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenster: { ...bedienung.fenster, modus: "randlos" } });
     await bereit();
-    expect(screen.getByRole("button", { name: "Als Fenster" }), "ohne Fenstermodus fehlt der Maximieren-Knopf").toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Maximieren oder verkleinern" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Maximieren oder verkleinern" }), "Randlos hat die volle Leiste").toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Als Fenster" })).toBeNull();
+    expect(screen.getByTestId("fenstertitel").hasAttribute("data-tauri-drag-region"), "an der Leiste lässt sich ziehen").toBe(true);
 
     await druecke("F11");
     expect(setzeFenstermodus).toHaveBeenLastCalledWith("vollbild");
-    await waitFor(() => expect(setzeFenstermodus).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
+    expect(await screen.findByRole("button", { name: "Als Fenster" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Maximieren oder verkleinern" })).toBeNull();
     await druecke("F11");
     await waitFor(() => expect(setzeFenstermodus).toHaveBeenLastCalledWith("randlos"));
+  });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Als Fenster" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Maximieren oder verkleinern" })).toBeTruthy());
+  it("gilt als Fenster, sobald es in Randlos verkleinert wurde", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenster: { ...bedienung.fenster, modus: "randlos" } });
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("randlos");
+    empfaenger<string>("fenstermodus")({ von: "app", inhalt: "fenster" });
+    await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("fenster"));
   });
 
   it("stellt den Fenstermodus in den Einstellungen um", async () => {
@@ -312,6 +368,16 @@ describe("Fenster und Tasten", () => {
     expect(screen.getAllByRole("tab")[0].getAttribute("aria-selected")).toBe("true");
     await druecke("w", { ctrlKey: true });
     expect(tabs()).toHaveLength(2);
+  });
+
+  it("lädt mit F5 den Tab neu und holt frische Daten", async () => {
+    await bereit();
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Entwurf" } });
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    expect(await druecke("F5"), "der eingebaute Browser lädt dabei nicht neu").toBe(false);
+    expect(await flaeche().findByText("Ordner „World of Empire“")).toBeTruthy();
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value, "die Seite beginnt frisch").toBe("");
+    expect(tabs()).toEqual(["Start"]);
   });
 
   it("öffnet Seiten mit selbst vergebenen F-Tasten", async () => {

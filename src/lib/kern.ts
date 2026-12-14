@@ -118,7 +118,10 @@ export const ladeBedienung = () => invoke<Bedienung>("bedienung");
 export const setzeFenstermodus = (modus: Fenstermodus) => invoke<Fenstermodus>("fenstermodus_setzen", { modus });
 export const fensterAktion = (aktion: Fensteraktion) => invoke<void>("fenster_aktion", { aktion });
 /** Öffnet eine Seite in einem eigenen Fenster. */
-export const loeseFenster = (seite: string) => invoke<void>("fenster_loesen", { seite });
+export const loeseFenster = (seite: string, ort?: { x: number; y: number }) =>
+  invoke<void>("fenster_loesen", { seite, x: ort?.x ?? null, y: ort?.y ?? null });
+/** Gibt die Tabs eines gelösten Fensters ans Hauptfenster zurück und schließt es. */
+export const dockeFensterAn = (seiten: string[]) => invoke<void>("fenster_andocken", { seiten });
 export const speichereTastenkuerzel = (kuerzel: Tastenkuerzel) =>
   invoke<Tastenkuerzel>("tastenkuerzel_speichern", { kuerzel });
 export const merkeSeitenleiste = (offen: boolean) => invoke<void>("seitenleiste_merken", { offen });
@@ -130,6 +133,9 @@ export interface Nachricht<T> {
 }
 
 /** Hört auf Nachrichten anderer Fenster. Liefert eine Funktion zum Abmelden. */
-export function hoere<T>(ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche", wenn: (nachricht: Nachricht<T>) => void) {
+export function hoere<T>(
+  ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche" | "andocken" | "fenstermodus",
+  wenn: (nachricht: Nachricht<T>) => void,
+) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
 }

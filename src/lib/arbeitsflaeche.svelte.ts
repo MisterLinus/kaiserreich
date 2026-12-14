@@ -7,6 +7,8 @@ export interface Tab {
   nr: number;
   /** Name der Seite, etwa "start" oder "bereich:abc…". */
   seite: string;
+  /** Zählt hoch, wenn der Tab neu geladen wird. */
+  stand: number;
 }
 
 export interface Bereich {
@@ -32,7 +34,7 @@ export class Arbeitsflaeche {
   }
 
   #neuerTab(seite: string): Tab {
-    return { nr: this.#naechste++, seite };
+    return { nr: this.#naechste++, seite, stand: 0 };
   }
 
   #neuerBereich(seite: string): Bereich {
@@ -157,6 +159,48 @@ export class Arbeitsflaeche {
     zielbereich.tabs.push(tab);
     zielbereich.aktiv = tab.nr;
     this.fokus = this.bereiche.indexOf(zielbereich);
+  }
+
+  /** Lädt die Seite eines Tabs neu. */
+  ladeNeu(bereich: number = this.fokus, nr: number = this.aktiverTab(bereich).nr) {
+    const tab = this.bereiche[bereich]?.tabs.find((t) => t.nr === nr);
+    if (tab) tab.stand++;
+  }
+
+  /** Setzt einen Tab an eine andere Stelle, im selben oder im anderen
+      Bereich. `stelle` zählt in der Reihe, wie sie vor dem Verschieben ist. */
+  verschiebe(von: number, nr: number, nach: number, stelle: number) {
+    const quelle = this.bereiche[von];
+    const ziel = this.bereiche[nach];
+    const alt = quelle?.tabs.findIndex((t) => t.nr === nr) ?? -1;
+    if (!quelle || !ziel || alt < 0) return;
+    if (von === nach) {
+      const [tab] = quelle.tabs.splice(alt, 1);
+      const neu = Math.max(0, Math.min(quelle.tabs.length, stelle > alt ? stelle - 1 : stelle));
+      quelle.tabs.splice(neu, 0, tab);
+      quelle.aktiv = nr;
+      this.fokus = von;
+      return;
+    }
+    const { seite, stand } = quelle.tabs[alt];
+    const tab: Tab = { nr: this.#naechste++, seite, stand };
+    ziel.tabs.splice(Math.max(0, Math.min(ziel.tabs.length, stelle)), 0, tab);
+    ziel.aktiv = tab.nr;
+    this.entnimm(von, nr);
+    this.fokus = this.bereiche.indexOf(ziel);
+  }
+
+  /** Rückt den aktiven Tab eine Stelle nach links (-1) oder rechts (1). */
+  ruecke(schritt: 1 | -1) {
+    const b = this.bereiche[this.fokus];
+    const alt = b.tabs.findIndex((t) => t.nr === b.aktiv);
+    const neu = alt + schritt;
+    if (neu >= 0 && neu < b.tabs.length) this.verschiebe(this.fokus, b.aktiv, this.fokus, schritt > 0 ? neu + 1 : neu);
+  }
+
+  /** Alle offenen Seiten, links vor rechts. */
+  get alleSeiten(): string[] {
+    return this.bereiche.flatMap((b) => b.tabs.map((t) => t.seite));
   }
 
   /** Setzt den Fokus in den anderen Bereich. */

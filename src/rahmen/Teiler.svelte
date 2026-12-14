@@ -36,7 +36,11 @@
   tabindex="0"
   onpointerdown={(e) => {
     zieht = true;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ohne Festhalten endet das Ziehen am Rand des Griffs.
+    }
     e.preventDefault();
   }}
   onpointermove={bewege}

@@ -82,6 +82,47 @@ describe("Arbeitsfläche", () => {
     expect(f.entnimm(0, 999)).toBeNull();
   });
 
+  it("setzt Tabs an eine andere Stelle derselben Reihe", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.oeffne("c");
+    const nr = (seite: string) => f.bereiche[0].tabs.find((t) => t.seite === seite)!.nr;
+    f.verschiebe(0, nr("a"), 0, 3);
+    expect(seiten(f)).toEqual([["b", "c", "a"]]);
+    expect(f.aktiveSeite).toBe("a");
+    f.verschiebe(0, nr("a"), 0, 0);
+    expect(seiten(f)).toEqual([["a", "b", "c"]]);
+    f.verschiebe(0, nr("b"), 0, 1);
+    f.verschiebe(0, nr("b"), 0, 2);
+    expect(seiten(f), "auf die eigene Stelle fallen ändert nichts").toEqual([["a", "b", "c"]]);
+    f.ruecke(1);
+    expect(seiten(f)).toEqual([["a", "c", "b"]]);
+    f.ruecke(1);
+    f.ruecke(-1);
+    f.ruecke(-1);
+    f.ruecke(-1);
+    expect(seiten(f), "am Rand ist Schluss").toEqual([["b", "a", "c"]]);
+  });
+
+  it("setzt Tabs gezielt in die andere Hälfte", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.teile();
+    f.oeffne("c", 1);
+    f.verschiebe(0, f.bereiche[0].tabs[0].nr, 1, 1);
+    expect(seiten(f), "die linke Hälfte wurde leer und verschwindet").toEqual([["b", "a", "c"]]);
+    expect(f.geteilt).toBe(false);
+    expect(f.fokus).toBe(0);
+    expect(f.aktiveSeite).toBe("a");
+    expect(f.alleSeiten).toEqual(["b", "a", "c"]);
+  });
+
+  it("zählt beim Neuladen den Stand des Tabs hoch", () => {
+    const f = new Arbeitsflaeche("a");
+    f.ladeNeu();
+    expect(f.aktiverTab().stand).toBe(1);
+  });
+
   it("hält den Teiler in Grenzen", () => {
     const f = new Arbeitsflaeche();
     f.setzeAnteil(3);

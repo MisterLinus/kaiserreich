@@ -12,6 +12,7 @@
     vereinen: "M2.5 3.5h11v9h-11z",
     hinueber: "M2.5 8h11M10 4.5L13.5 8 10 11.5M2.5 4.5L6 8l-3.5 3.5",
     loesen: "M6.5 3.5h-3v9h9v-3M9 2.5h4.5V7M13.5 2.5L7.5 8.5",
+    andocken: "M9.5 3.5h3v9h-9v-3M7 2.5H2.5V7M2.5 2.5l6 6",
     fenster: "M3.5 5.5h7v7h-7zM5.5 5.5v-2h7v7h-2",
   } as const;
 

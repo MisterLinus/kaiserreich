@@ -1,8 +1,8 @@
 <script lang="ts">
   // Die eigene Fensterleiste in Fensterfarbe. Sie ersetzt die Titelleiste
   // von Windows: An ihr zieht man das Fenster, rechts sitzen Minimieren,
-  // Maximieren und Schließen. In „Randlos“ und „Vollbild“ versteckt sie sich
-  // und kommt hervor, sobald man den oberen Bildschirmrand berührt.
+  // Maximieren und Schließen. Nur im Vollbild versteckt sie sich und kommt
+  // hervor, sobald man den oberen Bildschirmrand berührt.
   import Zeichen from "../design/Zeichen.svelte";
   import { fensterAktion, type Fensteraktion } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -10,7 +10,7 @@
   let { titel }: { titel: string } = $props();
   const z = holeZustand();
 
-  const versteckt = $derived(z.modus !== "fenster");
+  const versteckt = $derived(z.modus === "vollbild");
   const aktion = (art: Fensteraktion) => fensterAktion(art).catch(() => {});
 </script>
 
@@ -32,6 +32,11 @@
   <span class="titel" data-testid="fenstertitel" data-tauri-drag-region={versteckt ? undefined : ""}>{titel}</span>
 
   <div class="fensterknoepfe">
+    {#if !z.hauptfenster}
+      <button type="button" class="knopf breit" title="Alle Tabs zurück ins Hauptfenster" onclick={() => z.dockeAn()}>
+        <Zeichen name="andocken" /> <span>Andocken</span>
+      </button>
+    {/if}
     {#if versteckt}
       <button type="button" class="knopf breit" onclick={() => z.setzeModus("fenster")}>
         <Zeichen name="fenster" /> <span>Als Fenster</span>
@@ -74,7 +79,8 @@
   .rand {
     position: fixed;
     inset: 0 0 auto 0;
-    height: var(--abstand-3);
+    /* Schmal, damit die Tabs darunter bis fast ganz oben klickbar bleiben. */
+    height: 3px;
     z-index: 19;
   }
   .rand:hover + .leiste,
