@@ -4,9 +4,11 @@
 //! dem Stick mit. Eigene Einstellungen je Arbeitsbereich kommen später dazu
 //! und überlagern dann diese hier.
 //!
-//! Bisher enthalten: das [`Aussehen`]. Eigene Hintergrundbilder werden in den
-//! Ordner `hintergruende` des Datenordners kopiert.
+//! Bisher enthalten: das [`Aussehen`], das [`Fenster`] und die eigenen
+//! Tastenkürzel. Eigene Hintergrundbilder werden in den Ordner
+//! `hintergruende` des Datenordners kopiert.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -132,11 +134,95 @@ impl Aussehen {
     }
 }
 
+/// Wie das Hauptfenster erscheint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fenstermodus {
+    /// Gewöhnliches Fenster mit eigener Leiste, in der Größe veränderbar.
+    #[default]
+    Fenster,
+    /// Füllt den Bildschirm ohne Leiste, die Taskleiste bleibt sichtbar.
+    Randlos,
+    /// Füllt den ganzen Bildschirm.
+    Vollbild,
+}
+
+pub const FENSTER_MIN_BREITE: u32 = 800;
+pub const FENSTER_MIN_HOEHE: u32 = 600;
+
+fn standard_breite() -> u32 {
+    1280
+}
+
+fn standard_hoehe() -> u32 {
+    800
+}
+
+fn wahr() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fenster {
+    #[serde(default)]
+    pub modus: Fenstermodus,
+    /// Zuletzt genutzte Größe im Modus „Fenster“.
+    #[serde(default = "standard_breite")]
+    pub breite: u32,
+    #[serde(default = "standard_hoehe")]
+    pub hoehe: u32,
+    #[serde(default)]
+    pub maximiert: bool,
+    /// Ob die Seitenleiste ausgeklappt ist.
+    #[serde(default = "wahr")]
+    pub seitenleiste: bool,
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Default for Fenster {
+    fn default() -> Self {
+        Self {
+            modus: Fenstermodus::default(),
+            breite: standard_breite(),
+            hoehe: standard_hoehe(),
+            maximiert: false,
+            seitenleiste: true,
+            weitere: toml::Table::new(),
+        }
+    }
+}
+
+impl Fenster {
+    pub fn bereinigt(mut self) -> Self {
+        self.breite = self.breite.clamp(FENSTER_MIN_BREITE, 20_000);
+        self.hoehe = self.hoehe.clamp(FENSTER_MIN_HOEHE, 20_000);
+        self
+    }
+}
+
+/// Eigene Tastenkürzel: Name des Befehls → Taste, zum Beispiel
+/// `"tab.schliessen" = "Strg+W"`. Ein leerer Wert heißt „keine Taste“.
+/// Welche Befehle es gibt, weiß die Oberfläche; der Kern bewahrt nur auf.
+pub type Tastenkuerzel = BTreeMap<String, String>;
+
+fn bereinige_tastenkuerzel(kuerzel: Tastenkuerzel) -> Tastenkuerzel {
+    kuerzel
+        .into_iter()
+        .map(|(befehl, taste)| (befehl.trim().to_string(), taste.trim().to_string()))
+        .filter(|(befehl, taste)| !befehl.is_empty() && befehl.chars().count() <= 120 && taste.chars().count() <= 40)
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Einstellungen {
     pub formatversion: u32,
     #[serde(default)]
     pub aussehen: Aussehen,
+    #[serde(default)]
+    pub fenster: Fenster,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
     #[serde(flatten)]
     pub weitere: toml::Table,
@@ -144,7 +230,23 @@ pub struct Einstellungen {
 
 impl Default for Einstellungen {
     fn default() -> Self {
-        Self { formatversion: FORMATVERSION, aussehen: Aussehen::default(), weitere: toml::Table::new() }
+        Self {
+            formatversion: FORMATVERSION,
+            aussehen: Aussehen::default(),
+            fenster: Fenster::default(),
+            tastenkuerzel: Tastenkuerzel::new(),
+            weitere: toml::Table::new(),
+        }
+    }
+}
+
+impl Einstellungen {
+    /// Bringt alle Werte in ihre erlaubten Grenzen.
+    pub fn bereinigt(mut self) -> Self {
+        self.aussehen = self.aussehen.bereinigt();
+        self.fenster = self.fenster.bereinigt();
+        self.tastenkuerzel = bereinige_tastenkuerzel(self.tastenkuerzel);
+        self
     }
 }
 
@@ -179,16 +281,14 @@ impl Datenordner {
         let tabelle: toml::Table = toml::from_str(&ablage::lies_text(&datei)?).map_err(|e| unlesbar(e.to_string()))?;
         let version = tabelle.get("formatversion").and_then(|v| v.as_integer()).and_then(|v| u32::try_from(v).ok()).unwrap_or(1);
         format::pruefe_version(version)?;
-        let mut einstellungen: Einstellungen = tabelle.try_into().map_err(|e: toml::de::Error| unlesbar(e.to_string()))?;
-        einstellungen.aussehen = einstellungen.aussehen.bereinigt();
-        Ok(einstellungen)
+        let einstellungen: Einstellungen = tabelle.try_into().map_err(|e: toml::de::Error| unlesbar(e.to_string()))?;
+        Ok(einstellungen.bereinigt())
     }
 
     pub fn speichere_einstellungen(&self, einstellungen: &Einstellungen) -> Ergebnis<()> {
         self.stelle_wurzel_sicher()?;
-        let mut sauber = einstellungen.clone();
+        let mut sauber = einstellungen.clone().bereinigt();
         sauber.formatversion = FORMATVERSION;
-        sauber.aussehen = sauber.aussehen.bereinigt();
         let text = toml::to_string(&sauber).expect("Einstellungen sind immer schreibbar");
         ablage::schreibe_atomar(&self.einstellungen_datei(), text.as_bytes())
     }
@@ -284,6 +384,33 @@ mod tests {
         assert!(matches!(daten.lies_einstellungen(), Err(Fehler::EinstellungUnlesbar { .. })));
         fs::write(tmp.path().join(DATEI), "formatversion = 5\n").unwrap();
         assert!(matches!(daten.lies_einstellungen(), Err(Fehler::FormatZuNeu { .. })));
+    }
+
+    #[test]
+    fn fenster_und_tastenkuerzel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut e = Einstellungen::default();
+        assert_eq!(e.fenster.modus, Fenstermodus::Fenster);
+        assert!(e.fenster.seitenleiste);
+        e.fenster.modus = Fenstermodus::Randlos;
+        e.fenster.breite = 1600;
+        e.fenster.seitenleiste = false;
+        e.tastenkuerzel.insert("tab.schliessen".into(), "Strg+Q".into());
+        e.tastenkuerzel.insert("seite:einstellungen".into(), "F2".into());
+        e.tastenkuerzel.insert("fenster.vollbild".into(), "".into());
+        daten.speichere_einstellungen(&e).unwrap();
+        assert_eq!(daten.lies_einstellungen().unwrap(), e);
+
+        fs::write(
+            tmp.path().join(DATEI),
+            "formatversion = 1\n[fenster]\nbreite = 10\nhoehe = 99999\nmodus = \"vollbild\"\n[tastenkuerzel]\n\" tab.neu \" = \" Strg+N \"\n\"\" = \"F1\"\n",
+        )
+        .unwrap();
+        let gelesen = daten.lies_einstellungen().unwrap();
+        assert_eq!((gelesen.fenster.breite, gelesen.fenster.hoehe), (FENSTER_MIN_BREITE, 20_000));
+        assert_eq!(gelesen.fenster.modus, Fenstermodus::Vollbild);
+        assert_eq!(gelesen.tastenkuerzel, Tastenkuerzel::from([("tab.neu".to_string(), "Strg+N".to_string())]));
     }
 
     #[test]
