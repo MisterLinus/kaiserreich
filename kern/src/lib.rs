@@ -12,6 +12,8 @@
 //! * [`einstellungen`]: allgemeine Einstellungen, zuerst das Aussehen
 //! * [`hauptmenue`]: Hintergründe, Musik und Einstellungen des Hauptmenüs,
 //!   dazu die zuletzt offenen Tabs
+//! * [`fensterplatz`]: wo Fenster zuletzt standen
+//! * [`profile`]: bis zu fünf Speicherplätze für Einstellungen
 //! * [`kennung`]: feste IDs für Artikel und Absätze
 //! * [`artikel`]: das Artikelformat mit Kopfbereich und Absätzen
 //! * [`sicht`]: Geheimnisstufen und wer was sehen darf
@@ -25,9 +27,11 @@ pub mod dateiname;
 pub mod datenordner;
 pub mod einstellungen;
 pub mod fehler;
+pub mod fensterplatz;
 pub mod format;
 pub mod hauptmenue;
 pub mod kennung;
+pub mod profile;
 pub mod sicht;
 pub mod zeit;
 

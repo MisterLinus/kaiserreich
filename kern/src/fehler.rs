@@ -44,6 +44,15 @@ pub enum Fehler {
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
+    #[error("Der Speicherplatz {0} ist leer oder es gibt ihn nicht.")]
+    SpeicherplatzFehlt(u8),
+
+    #[error("Diesen Arbeitsbereich gibt es nicht (mehr).")]
+    BereichFehlt,
+
+    #[error("Der Datenordner lässt sich hier nicht ändern: {grund}")]
+    DatenortFest { grund: String },
+
     #[error("Das Fenster ließ sich nicht öffnen: {grund}")]
     Fenster { grund: String },
 
@@ -76,6 +85,9 @@ impl Fehler {
             Fehler::UngueltigeFarbe(_) => "ungueltige_farbe",
             Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeinDatenort => "kein_datenort",
+            Fehler::BereichFehlt => "bereich_fehlt",
+            Fehler::SpeicherplatzFehlt(_) => "speicherplatz_fehlt",
+            Fehler::DatenortFest { .. } => "datenort_fest",
             Fehler::Fenster { .. } => "fenster",
             Fehler::Datei { .. } => "datei",
         }

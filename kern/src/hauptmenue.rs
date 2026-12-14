@@ -166,6 +166,83 @@ pub struct Sitzung {
     /// Breite der linken Hälfte in Prozent.
     #[serde(default = "halb")]
     pub anteil: u8,
+    /// Die gelösten Fenster mit ihren Tabs und ihrem Platz.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fenster: Vec<Sitzungsfenster>,
+}
+
+/// Höchstens so viele gelöste Fenster merkt sich die App.
+pub const FENSTER_MAX: usize = 12;
+
+/// Ein gelöstes Fenster: was darin offen war und wo es stand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sitzungsfenster {
+    #[serde(default)]
+    pub bereiche: Vec<Sitzungsbereich>,
+    #[serde(default)]
+    pub fokus: usize,
+    #[serde(default = "halb")]
+    pub anteil: u8,
+    /// Linke obere Ecke in Bildschirmpunkten. Fehlt sie, wählt Windows den Platz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+    #[serde(default = "fensterbreite")]
+    pub breite: u32,
+    #[serde(default = "fensterhoehe")]
+    pub hoehe: u32,
+    #[serde(default)]
+    pub maximiert: bool,
+}
+
+fn fensterbreite() -> u32 {
+    1000
+}
+fn fensterhoehe() -> u32 {
+    700
+}
+
+impl Sitzungsfenster {
+    /// Ein frisch gelöstes Fenster mit einer einzigen Seite.
+    pub fn mit_seite(seite: &str) -> Self {
+        Self {
+            bereiche: vec![Sitzungsbereich { tabs: vec![seite.to_string()], aktiv: 0 }],
+            fokus: 0,
+            anteil: halb(),
+            x: None,
+            y: None,
+            breite: fensterbreite(),
+            hoehe: fensterhoehe(),
+            maximiert: false,
+        }
+    }
+
+    /// Die Tabs dieses Fensters in der Form, die auch das Hauptfenster nutzt.
+    pub fn tabs(&self) -> Sitzung {
+        Sitzung {
+            formatversion: FORMATVERSION,
+            bereiche: self.bereiche.clone(),
+            fokus: self.fokus,
+            anteil: self.anteil,
+            fenster: Vec::new(),
+        }
+    }
+
+    /// Übernimmt neue Tabs, der Platz bleibt.
+    pub fn mit_tabs(mut self, tabs: Sitzung) -> Self {
+        self.bereiche = tabs.bereiche;
+        self.fokus = tabs.fokus;
+        self.anteil = tabs.anteil;
+        self
+    }
+
+    fn bereinigt(mut self) -> Option<Self> {
+        let tabs = self.tabs().bereinigt()?;
+        self.breite = self.breite.clamp(640, 20_000);
+        self.hoehe = self.hoehe.clamp(480, 20_000);
+        Some(self.mit_tabs(tabs))
+    }
 }
 
 /// Namen von Seiten sind kurz und bestehen nur aus einfachen Zeichen.
@@ -187,14 +264,22 @@ impl Sitzung {
         self.bereiche.truncate(2);
         self.fokus = self.fokus.min(self.bereiche.len().saturating_sub(1));
         self.anteil = self.anteil.clamp(20, 80);
+        self.fenster = self.fenster.into_iter().filter_map(Sitzungsfenster::bereinigt).take(FENSTER_MAX).collect();
         (!self.bereiche.is_empty()).then_some(self)
     }
 }
 
 impl Datenordner {
-    /// Alle Hintergründe für das Hauptmenü, Bereich für Bereich.
+    /// Alle Hintergründe für das Hauptmenü, Bereich für Bereich. Bereiche,
+    /// die das in ihren Einstellungen abgeschaltet haben, bleiben außen vor.
     pub fn menue_hintergruende(&self) -> Ergebnis<Vec<Menuehintergrund>> {
-        Ok(self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).flat_map(|b| b.menue_hintergruende()).collect())
+        Ok(self
+            .arbeitsbereiche()?
+            .into_iter()
+            .filter_map(|e| e.ergebnis.ok())
+            .filter(|b| b.angaben.einstellungen.menue_hintergruende)
+            .flat_map(|b| b.menue_hintergruende())
+            .collect())
     }
 
     pub fn menue_musik_ordner(&self) -> PathBuf {
@@ -316,6 +401,10 @@ mod tests {
             ],
             fokus: 2,
             anteil: 95,
+            fenster: vec![
+                Sitzungsfenster { x: Some(-1500), y: Some(40), breite: 10, maximiert: true, ..Sitzungsfenster::mit_seite("einstellungen") },
+                Sitzungsfenster::mit_seite("Nicht Erlaubt"),
+            ],
         };
         daten.speichere_sitzung(&sitzung).unwrap();
         let gelesen = daten.lies_sitzung().unwrap();
@@ -327,13 +416,20 @@ mod tests {
             ]
         );
         assert_eq!((gelesen.fokus, gelesen.anteil), (1, 80));
+        assert_eq!(
+            gelesen.fenster,
+            [Sitzungsfenster { x: Some(-1500), y: Some(40), breite: 640, maximiert: true, ..Sitzungsfenster::mit_seite("einstellungen") }],
+            "gelöste Fenster behalten Tabs und Platz, leere fallen weg"
+        );
+        let alt: Sitzung = toml::from_str("formatversion = 1\n[[bereiche]]\ntabs = [\"start\"]\n").unwrap();
+        assert!(alt.fenster.is_empty(), "eine Sitzung ohne gelöste Fenster bleibt lesbar");
 
         fs::write(tmp.path().join(SITZUNG_DATEI), "kein toml [").unwrap();
         assert_eq!(daten.lies_sitzung(), None, "eine kaputte Datei stört den Start nicht");
         fs::write(tmp.path().join(SITZUNG_DATEI), "formatversion = 99\n[[bereiche]]\ntabs = [\"start\"]\n").unwrap();
         assert_eq!(daten.lies_sitzung(), None);
 
-        let leer = Sitzung { formatversion: 1, bereiche: vec![], fokus: 0, anteil: 50 };
+        let leer = Sitzung { formatversion: 1, bereiche: vec![], fokus: 0, anteil: 50, fenster: vec![] };
         daten.speichere_sitzung(&leer).unwrap();
         assert_eq!(daten.lies_sitzung(), None, "eine leere Sitzung überschreibt nichts");
     }

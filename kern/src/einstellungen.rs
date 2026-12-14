@@ -4,8 +4,8 @@
 //! dem Stick mit. Eigene Einstellungen je Arbeitsbereich kommen später dazu
 //! und überlagern dann diese hier.
 //!
-//! Bisher enthalten: das [`Aussehen`], das [`Fenster`] und die eigenen
-//! Tastenkürzel. Eigene Hintergrundbilder werden in den Ordner
+//! Enthalten: [`Allgemein`] (Einrichtung, Sprache), das [`Aussehen`], das
+//! [`Fenster`], das Hauptmenü und die eigenen Tastenkürzel. Eigene Hintergrundbilder werden in den Ordner
 //! `hintergruende` des Datenordners kopiert.
 
 use std::collections::BTreeMap;
@@ -177,6 +177,15 @@ pub struct Fenster {
     /// Ob die Seitenleiste ausgeklappt ist.
     #[serde(default = "wahr")]
     pub seitenleiste: bool,
+    /// Linke obere Ecke des Hauptfensters in Bildschirmpunkten. Daran
+    /// erkennt die App beim Start auch den Bildschirm von zuletzt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+    /// Ob gelöste Fenster beim nächsten Start wieder aufgehen.
+    #[serde(default = "wahr")]
+    pub geloeste_merken: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -189,6 +198,9 @@ impl Default for Fenster {
             hoehe: standard_hoehe(),
             maximiert: false,
             seitenleiste: true,
+            x: None,
+            y: None,
+            geloeste_merken: true,
             weitere: toml::Table::new(),
         }
     }
@@ -198,6 +210,38 @@ impl Fenster {
     pub fn bereinigt(mut self) -> Self {
         self.breite = self.breite.clamp(FENSTER_MIN_BREITE, 20_000);
         self.hoehe = self.hoehe.clamp(FENSTER_MIN_HOEHE, 20_000);
+        self
+    }
+}
+
+fn standard_sprache() -> String {
+    "de".to_string()
+}
+
+/// Abschnitt allgemein der Einstellungen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Allgemein {
+    /// Wahr, sobald der Einrichtungsassistent einmal durchlaufen ist.
+    #[serde(default)]
+    pub eingerichtet: bool,
+    /// Sprache der Oberfläche. Bisher gibt es nur Deutsch.
+    #[serde(default = "standard_sprache")]
+    pub sprache: String,
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Default for Allgemein {
+    fn default() -> Self {
+        Self { eingerichtet: false, sprache: standard_sprache(), weitere: toml::Table::new() }
+    }
+}
+
+impl Allgemein {
+    pub fn bereinigt(mut self) -> Self {
+        if self.sprache != "de" {
+            self.sprache = standard_sprache();
+        }
         self
     }
 }
@@ -219,6 +263,8 @@ fn bereinige_tastenkuerzel(kuerzel: Tastenkuerzel) -> Tastenkuerzel {
 pub struct Einstellungen {
     pub formatversion: u32,
     #[serde(default)]
+    pub allgemein: Allgemein,
+    #[serde(default)]
     pub aussehen: Aussehen,
     #[serde(default)]
     pub fenster: Fenster,
@@ -235,6 +281,7 @@ impl Default for Einstellungen {
     fn default() -> Self {
         Self {
             formatversion: FORMATVERSION,
+            allgemein: Allgemein::default(),
             aussehen: Aussehen::default(),
             fenster: Fenster::default(),
             hauptmenue: Hauptmenue::default(),
@@ -247,6 +294,7 @@ impl Default for Einstellungen {
 impl Einstellungen {
     /// Bringt alle Werte in ihre erlaubten Grenzen.
     pub fn bereinigt(mut self) -> Self {
+        self.allgemein = self.allgemein.bereinigt();
         self.aussehen = self.aussehen.bereinigt();
         self.fenster = self.fenster.bereinigt();
         self.hauptmenue = self.hauptmenue.bereinigt();
@@ -270,6 +318,11 @@ fn ist_bild(pfad: &Path) -> bool {
 impl Datenordner {
     fn einstellungen_datei(&self) -> PathBuf {
         self.wurzel.join(DATEI)
+    }
+
+    /// Ob in diesem Datenordner schon Einstellungen liegen.
+    pub fn hat_einstellungen(&self) -> bool {
+        self.einstellungen_datei().is_file()
     }
 
     pub fn hintergrund_ordner(&self) -> PathBuf {
@@ -416,6 +469,27 @@ mod tests {
         assert_eq!((gelesen.fenster.breite, gelesen.fenster.hoehe), (FENSTER_MIN_BREITE, 20_000));
         assert_eq!(gelesen.fenster.modus, Fenstermodus::Vollbild);
         assert_eq!(gelesen.tastenkuerzel, Tastenkuerzel::from([("tab.neu".to_string(), "Strg+N".to_string())]));
+    }
+
+    #[test]
+    fn fensterplatz_und_einrichtung() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut e = Einstellungen::default();
+        assert!(!e.allgemein.eingerichtet, "vor dem ersten Start ist nichts eingerichtet");
+        assert!(e.fenster.geloeste_merken);
+        assert_eq!((e.fenster.x, e.fenster.y), (None, None));
+        e.allgemein.eingerichtet = true;
+        e.fenster.x = Some(-1500);
+        e.fenster.y = Some(200);
+        e.fenster.geloeste_merken = false;
+        daten.speichere_einstellungen(&e).unwrap();
+        assert_eq!(daten.lies_einstellungen().unwrap(), e);
+
+        fs::write(tmp.path().join(DATEI), "formatversion = 1\n[allgemein]\nsprache = \"xx\"\nneu = 1\n").unwrap();
+        let gelesen = daten.lies_einstellungen().unwrap();
+        assert_eq!(gelesen.allgemein.sprache, "de");
+        assert_eq!(gelesen.allgemein.weitere.get("neu").and_then(|v| v.as_integer()), Some(1));
     }
 
     #[test]

@@ -105,6 +105,24 @@ pub fn bestimme_datenort(umgebung: &Umgebung) -> Ergebnis<Datenort> {
     Ok(Datenort { pfad: dokumente.join("Kaiserreich"), art: Ortsart::Standard })
 }
 
+/// Macht aus einem gewählten Ordner den Datenordner. Ist er leer oder
+/// schon ein Datenordner, wird er selbst genommen. Liegt bereits anderes
+/// darin, bekommt die App einen eigenen Unterordner und vermischt nichts.
+pub fn datenordner_in(wahl: &Path) -> PathBuf {
+    let ist_datenordner = wahl.join(DATENORDNER_DATEI).is_file();
+    let ist_leer = fs::read_dir(wahl).map(|mut inhalt| inhalt.next().is_none()).unwrap_or(true);
+    if ist_datenordner || ist_leer { wahl.to_path_buf() } else { wahl.join("Kaiserreich") }
+}
+
+/// Vergisst den selbst gewählten Datenordner. Ab dann gilt wieder der
+/// Standardordner in den Dokumenten.
+pub fn vergiss_datenort(merkdatei: &Path) -> Ergebnis<()> {
+    match fs::remove_file(merkdatei) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Fehler::datei(merkdatei)(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Merkt einen selbst gewählten Datenordner für den nächsten Start.
 pub fn merke_datenort(merkdatei: &Path, datenordner: &Path) -> Ergebnis<()> {
     let zettel = Merkzettel { datenordner: datenordner.to_path_buf() };
@@ -129,9 +147,33 @@ pub struct Angaben {
     pub name: String,
     pub art: Art,
     pub erstellt: Timestamp,
-    /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
+    /// Eigene Einstellungen dieses Arbeitsbereichs.
+    #[serde(default)]
+    pub einstellungen: Bereichseinstellungen,
+    /// Angaben, die diese App-Version nicht kennt. Bleiben erhalten.
     #[serde(flatten)]
     pub weitere: toml::Table,
+}
+
+fn wahr() -> bool {
+    true
+}
+
+/// Einstellungen, die nur für einen Arbeitsbereich gelten. Sie liegen in
+/// seiner arbeitsbereich.toml und reisen mit ihm mit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bereichseinstellungen {
+    /// Ob das Hauptmenü die Hintergründe dieses Bereichs zeigt.
+    #[serde(default = "wahr")]
+    pub menue_hintergruende: bool,
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Default for Bereichseinstellungen {
+    fn default() -> Self {
+        Self { menue_hintergruende: true, weitere: toml::Table::new() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,8 +246,8 @@ impl Datenordner {
         Ok(eintraege)
     }
 
-    /// Legt einen leeren Arbeitsbereich an, bei Bedarf samt Datenordner.
-    pub fn lege_arbeitsbereich_an(&self, name: &str, art: Art) -> Ergebnis<Arbeitsbereich> {
+    /// Bringt einen Namen in Form und prüft, dass kein anderer Bereich so heißt.
+    fn pruefe_namen(&self, name: &str, ausser: Option<&Kennung>) -> Ergebnis<String> {
         let name = vereinheitliche(&name.split_whitespace().collect::<Vec<_>>().join(" "));
         if name.is_empty() {
             return Err(Fehler::NameLeer);
@@ -214,10 +256,34 @@ impl Datenordner {
             .arbeitsbereiche()?
             .iter()
             .filter_map(|e| e.ergebnis.as_ref().ok())
+            .filter(|a| Some(&a.angaben.id) != ausser)
             .any(|a| vergleichsform(&a.angaben.name) == vergleichsform(&name));
-        if schon_da {
-            return Err(Fehler::NameVergeben(name));
-        }
+        if schon_da { Err(Fehler::NameVergeben(name)) } else { Ok(name) }
+    }
+
+    /// Der Arbeitsbereich mit dieser Kennung.
+    pub fn arbeitsbereich(&self, id: &str) -> Ergebnis<Arbeitsbereich> {
+        self.arbeitsbereiche()?
+            .into_iter()
+            .filter_map(|e| e.ergebnis.ok())
+            .find(|b| b.angaben.id.to_string() == id)
+            .ok_or(Fehler::BereichFehlt)
+    }
+
+    /// Ändert Name, Art und Einstellungen eines Arbeitsbereichs. Der Ordner
+    /// behält seinen Namen; die App findet den Bereich über seine Kennung.
+    pub fn aendere_arbeitsbereich(&self, id: &str, name: &str, art: Art, einstellungen: Bereichseinstellungen) -> Ergebnis<Arbeitsbereich> {
+        let mut bereich = self.arbeitsbereich(id)?;
+        bereich.angaben.name = self.pruefe_namen(name, Some(&bereich.angaben.id))?;
+        bereich.angaben.art = art;
+        bereich.angaben.einstellungen = einstellungen;
+        bereich.speichere()?;
+        Ok(bereich)
+    }
+
+    /// Legt einen leeren Arbeitsbereich an, bei Bedarf samt Datenordner.
+    pub fn lege_arbeitsbereich_an(&self, name: &str, art: Art) -> Ergebnis<Arbeitsbereich> {
+        let name = self.pruefe_namen(name, None)?;
 
         self.stelle_wurzel_sicher()?;
         let ordner = freier_pfad(&self.wurzel, &dateiname(&name), "");
@@ -233,6 +299,7 @@ impl Datenordner {
                 name,
                 art,
                 erstellt: jetzt(),
+                einstellungen: Bereichseinstellungen::default(),
                 weitere: toml::Table::new(),
             },
         };
@@ -302,6 +369,66 @@ mod tests {
 
         let mit_vorgabe = Umgebung { vorgabe: Some(tmp.path().join("test")), ..u };
         assert_eq!(bestimme_datenort(&mit_vorgabe).unwrap().art, Ortsart::Vorgabe);
+    }
+
+    #[test]
+    fn gewaehlter_ordner_wird_nicht_vermischt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let leer = tmp.path().join("leer");
+        fs::create_dir(&leer).unwrap();
+        assert_eq!(datenordner_in(&leer), leer);
+        assert_eq!(datenordner_in(&tmp.path().join("gibt es noch nicht")), tmp.path().join("gibt es noch nicht"));
+
+        let voll = tmp.path().join("Dokumente");
+        fs::create_dir(&voll).unwrap();
+        fs::write(voll.join("Steuer.pdf"), b"x").unwrap();
+        assert_eq!(datenordner_in(&voll), voll.join("Kaiserreich"), "Fremdes bleibt unberührt daneben");
+
+        let daten = Datenordner::neu(tmp.path().join("Welten"));
+        daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        assert_eq!(datenordner_in(&daten.wurzel), daten.wurzel, "ein vorhandener Datenordner wird übernommen");
+    }
+
+    #[test]
+    fn gewaehlten_ort_wieder_vergessen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let u = umgebung(tmp.path());
+        let merkdatei = u.merkdatei.as_ref().unwrap();
+        vergiss_datenort(merkdatei).unwrap();
+        merke_datenort(merkdatei, &tmp.path().join("Eigener")).unwrap();
+        assert_eq!(bestimme_datenort(&u).unwrap().art, Ortsart::Gewaehlt);
+        vergiss_datenort(merkdatei).unwrap();
+        assert_eq!(bestimme_datenort(&u).unwrap().art, Ortsart::Standard);
+    }
+
+    #[test]
+    fn arbeitsbereich_aendern() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let welt = daten.lege_arbeitsbereich_an("World of Empire", Art::Welt).unwrap();
+        daten.lege_arbeitsbereich_an("Ashes of Crime", Art::Kampagne).unwrap();
+        let id = welt.angaben.id.to_string();
+        assert!(welt.angaben.einstellungen.menue_hintergruende);
+
+        // Eine Angabe, die diese Version nicht kennt, bleibt beim Ändern erhalten.
+        let datei = welt.ordner.join(ARBEITSBEREICH_DATEI);
+        let text = ablage::lies_text(&datei).unwrap();
+        fs::write(&datei, format!("{text}\n[einstellungen.kalender]\nstandard = \"reich\"\n")).unwrap();
+        let mut neu = daten.arbeitsbereich(&id).unwrap().angaben.einstellungen;
+        neu.menue_hintergruende = false;
+
+        let geaendert = daten.aendere_arbeitsbereich(&id, "  Welt   des Reichs ", Art::Schreibprojekt, neu.clone()).unwrap();
+        assert_eq!(geaendert.angaben.name, "Welt des Reichs");
+        assert_eq!(geaendert.ordner, welt.ordner, "der Ordner behält seinen Namen");
+        let gelesen = daten.arbeitsbereich(&id).unwrap();
+        assert_eq!((gelesen.angaben.art, gelesen.angaben.einstellungen.menue_hintergruende), (Art::Schreibprojekt, false));
+        assert!(ablage::lies_text(&datei).unwrap().contains("standard = \"reich\""));
+        assert_eq!(gelesen.angaben.id, welt.angaben.id);
+
+        assert!(daten.aendere_arbeitsbereich(&id, "Welt des Reichs", Art::Welt, neu.clone()).is_ok(), "der eigene Name ist erlaubt");
+        assert!(matches!(daten.aendere_arbeitsbereich(&id, "ashes of crime", Art::Welt, neu.clone()), Err(Fehler::NameVergeben(_))));
+        assert!(matches!(daten.aendere_arbeitsbereich(&id, "  ", Art::Welt, neu.clone()), Err(Fehler::NameLeer)));
+        assert!(matches!(daten.aendere_arbeitsbereich("gibtesnicht", "X", Art::Welt, neu), Err(Fehler::BereichFehlt)));
     }
 
     #[test]
