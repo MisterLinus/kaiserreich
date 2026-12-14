@@ -1,0 +1,463 @@
+//! Einen Komplett-Export oder eine Sicherung aus einer Datei einspielen,
+//! etwa auf einem neuen Gerät.
+//!
+//! Ein **Export** ist ein vollständiger Datenordner in einer .zip-Datei.
+//! Eine **Sicherung** enthält alle Texte; ihre Bilder, Musik und Videos
+//! liegen daneben im Ordner `medien`. Wer eine Sicherung mitnimmt, nimmt am
+//! besten den ganzen Ordner `daten-…` mit.
+//!
+//! Vor dem Einspielen wird die Datei einmal ganz gelesen und geprüft, und
+//! der jetzige Stand wird gesichert. Danach entsprechen alle Texte der
+//! Datei. Bilder, Musik und Videos aus der Datei kommen dazu oder ersetzen
+//! gleichnamige; andere bleiben liegen.
+//!
+//! Der Admin-Schutz: Gibt es hier schon einen, bleibt er. Gibt es hier
+//! keinen und die Datei bringt einen mit, gilt danach das Passwort der
+//! Datei. Was zum Gerät gehört, bleibt: Sicherungsordner, Exportordner und
+//! die Maße des Fensters.
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use jiff::Timestamp;
+use serde::Serialize;
+
+use crate::archiv::{self, Datei};
+use crate::datenordner::Datenordner;
+use crate::fehler::{Ergebnis, Fehler};
+use crate::format;
+use crate::schutz;
+use crate::sicherung::{self, Anlass, Sicherungseinstellung};
+
+const ERKENNUNG: &str = "kaiserreich.toml";
+
+/// Was für eine Datei das ist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Art {
+    Export,
+    Sicherung,
+}
+
+/// Was die Oberfläche vor dem Einspielen zeigt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Vorschau {
+    /// Name der Datei.
+    pub datei: String,
+    pub art: Art,
+    pub erstellt: Option<Timestamp>,
+    /// Anzahl der Dateien im Archiv.
+    pub dateien: usize,
+    /// Größe aller Dateien im Archiv, ausgepackt, in Byte.
+    pub umfang: u64,
+    /// Wahr, wenn die Inhalte verschlüsselt sind.
+    pub verschluesselt: bool,
+    /// Wahr, wenn nach dem Einspielen der Admin-Schutz der Datei gilt.
+    pub bringt_schutz: bool,
+    /// Wahr, wenn die Datei zu einem anderen Admin-Schutz gehört als dem
+    /// hiesigen. Dann lässt sie sich nicht einspielen.
+    pub fremder_schutz: bool,
+    /// Bei einer Sicherung: so viele Bilder, Musikstücke und Videos gehören dazu.
+    pub medien: usize,
+    /// Bei einer Sicherung: so viele davon liegen nicht neben der Datei.
+    pub medien_fehlen: usize,
+    /// Wahr, wenn hier schon Daten liegen, die dabei ersetzt werden.
+    pub ersetzt_daten: bool,
+}
+
+/// Was ein Einspielen getan hat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Eingespielt {
+    pub art: Art,
+    /// So viele Dateien kamen aus dem Archiv.
+    pub dateien: usize,
+    /// So viele Bilder, Musikstücke und Videos kamen bei einer Sicherung aus dem Ordner daneben.
+    pub medien: usize,
+    pub medien_fehlen: usize,
+    /// Die Sicherung des Standes von vorher, falls es einen gab.
+    pub vorher: Option<PathBuf>,
+    /// Wahr, wenn jetzt der Admin-Schutz der Datei gilt und die App sperren muss.
+    pub gesperrt: bool,
+}
+
+/// Wo ein Einspielen gerade steht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Pruefen,
+    Sichern,
+    Entpacken,
+}
+
+fn harmlos(rel: &str) -> bool {
+    !rel.is_empty() && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+fn medienordner(archiv: &Path) -> PathBuf {
+    archiv.parent().unwrap_or(Path::new(".")).join(sicherung::MEDIEN)
+}
+
+/// Prüft die Formatversion der Erkennungsdatei aus dem Archiv.
+fn pruefe_erkennung(archiv: &Path) -> Ergebnis<()> {
+    let bytes = archiv::lies_eintrag(archiv, ERKENNUNG)?.ok_or(Fehler::KeinEinspielbares)?;
+    let tabelle: toml::Table = String::from_utf8(bytes).ok().and_then(|t| toml::from_str(&t).ok()).ok_or(Fehler::KeinEinspielbares)?;
+    match tabelle.get("formatversion").and_then(|v| v.as_integer()) {
+        Some(version) => format::pruefe_version(u32::try_from(version).unwrap_or(u32::MAX)),
+        None => Err(Fehler::KeinEinspielbares),
+    }
+}
+
+impl Datenordner {
+    /// Wahr, wenn hier schon Arbeitsbereiche oder andere Inhalte liegen. Ein
+    /// frisch angelegter Datenordner hat nur seine Kennung und Einstellungen.
+    fn hat_inhalt(&self) -> bool {
+        fs::read_dir(&self.wurzel).is_ok_and(|eintraege| {
+            eintraege.flatten().any(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+        })
+    }
+
+    /// Sieht in eine Datei hinein, ohne etwas zu ändern.
+    pub fn einspielvorschau(&self, archiv: &Path) -> Ergebnis<Vorschau> {
+        let eintraege = archiv::liste(archiv)?;
+        let hat = |name: &str| eintraege.iter().any(|e| e.name == name);
+        if !hat(ERKENNUNG) {
+            return Err(Fehler::KeinEinspielbares);
+        }
+        pruefe_erkennung(archiv)?;
+        let beleg = if hat(sicherung::BELEG) { Some(sicherung::lies_beleg(archiv)?) } else { None };
+        let damals = archiv::lies_eintrag(archiv, schutz::DATEI)?.and_then(|b| String::from_utf8(b).ok()).and_then(|t| schutz::schluessel_in(&t));
+        let neben = medienordner(archiv);
+        let (medien, medien_fehlen) = match &beleg {
+            Some(b) => (b.medien.len(), b.medien.iter().filter(|m| !harmlos(&m.pfad) || !neben.join(&m.pfad).is_file()).count()),
+            None => (0, 0),
+        };
+        let erstellt = match &beleg {
+            Some(b) => Some(b.erstellt),
+            None => fs::metadata(archiv).and_then(|m| m.modified()).ok().and_then(|z| Timestamp::try_from(z).ok()),
+        };
+        Ok(Vorschau {
+            datei: archiv.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            art: if beleg.is_some() { Art::Sicherung } else { Art::Export },
+            erstellt,
+            dateien: eintraege.iter().filter(|e| e.name != sicherung::BELEG).count(),
+            umfang: eintraege.iter().map(|e| e.groesse).sum(),
+            verschluesselt: matches!(damals, Some((_, true))),
+            bringt_schutz: damals.is_some() && !self.ist_geschuetzt(),
+            fremder_schutz: sicherung::hat_fremden_schutz(archiv, self.schluessel_kennung()),
+            medien,
+            medien_fehlen,
+            ersetzt_daten: self.hat_inhalt(),
+        })
+    }
+
+    /// Spielt einen Export oder eine Sicherung aus einer Datei ein. `basis`
+    /// ist der Sicherungsordner dieses Geräts: Dorthin wird der jetzige
+    /// Stand vorher gesichert. Abbrechen geht, solange noch geprüft wird;
+    /// danach läuft das Einspielen zu Ende. `melde` bekommt die Phase sowie
+    /// erledigte und gesamte Byte.
+    pub fn spiele_ein(
+        &self,
+        archiv: &Path,
+        basis: &Path,
+        regeln: &Sicherungseinstellung,
+        abbruch: &AtomicBool,
+        melde: &mut dyn FnMut(Phase, u64, u64),
+    ) -> Ergebnis<Eingespielt> {
+        let vorschau = self.einspielvorschau(archiv)?;
+        if vorschau.fremder_schutz {
+            return Err(Fehler::FremderSchutzDatei);
+        }
+        let beleg = if vorschau.art == Art::Sicherung { Some(sicherung::lies_beleg(archiv)?) } else { None };
+        let umfang = vorschau.umfang;
+
+        // Erst wenn sich die ganze Datei fehlerfrei lesen lässt, wird hier etwas angefasst.
+        let mut fertig = 0u64;
+        melde(Phase::Pruefen, 0, umfang);
+        let enthalten = archiv::pruefe_mit(archiv, abbruch, &mut |n| {
+            fertig += n;
+            melde(Phase::Pruefen, fertig.min(umfang), umfang);
+        })?;
+
+        melde(Phase::Sichern, 0, 0);
+        let war_geschuetzt = self.ist_geschuetzt();
+        let bisher = if self.wurzel.join(crate::einstellungen::DATEI).is_file() { self.lies_einstellungen().ok() } else { None };
+        let vorher = if self.kennung().is_some() && self.hat_inhalt() {
+            let mit_einer_mehr = Sicherungseinstellung { behalten: regeln.behalten.saturating_add(1), ..regeln.clone() };
+            match self.sichere(basis, Anlass::Vorher, &mit_einer_mehr) {
+                Ok(lauf) => lauf.neu.and_then(|s| self.sicherungsfach(basis).ok().map(|fach| fach.join(s.datei))),
+                Err(Fehler::NichtsZuSichern) => None,
+                Err(fehler) => return Err(fehler),
+            }
+        } else {
+            None
+        };
+
+        // Texte, die es in der Datei nicht gibt, gehören nicht zu ihrem Stand.
+        let bleibt = |rel: &str| rel == schutz::DATEI && war_geschuetzt;
+        for d in self.dateien_zum_sichern(basis)?.into_iter().filter(Datei::ist_text) {
+            if !enthalten.contains(&d.rel) && !bleibt(&d.rel) {
+                fs::remove_file(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
+            }
+        }
+        let mut fertig = 0u64;
+        melde(Phase::Entpacken, 0, umfang);
+        let ausgepackt = archiv::entpacke_strom(archiv, &self.wurzel, &|name| name != sicherung::BELEG && !bleibt(name), &mut |n| {
+            fertig += n;
+            melde(Phase::Entpacken, fertig.min(umfang), umfang);
+        })?;
+        melde(Phase::Entpacken, umfang, umfang);
+
+        // Die Medien einer Sicherung liegen neben ihr.
+        let (mut medien, mut medien_fehlen) = (0, 0);
+        if let Some(beleg) = &beleg {
+            let neben = medienordner(archiv);
+            for m in &beleg.medien {
+                let (hier, dort) = (self.wurzel.join(&m.pfad), neben.join(&m.pfad));
+                if harmlos(&m.pfad) && dort.is_file() {
+                    let gleich = fs::metadata(&hier).is_ok_and(|h| h.len() == m.groesse);
+                    if !gleich {
+                        archiv::kopiere(&dort, &hier)?;
+                    }
+                    medien += 1;
+                } else if !hier.is_file() {
+                    medien_fehlen += 1;
+                }
+            }
+        }
+
+        // Was zum Gerät gehört, kommt nicht aus der Datei.
+        if let Ok(mut neu) = self.lies_einstellungen() {
+            match bisher {
+                Some(bisher) => {
+                    neu.sicherung.ordner = bisher.sicherung.ordner;
+                    neu.export.ordner = bisher.export.ordner;
+                    neu.fenster = bisher.fenster;
+                }
+                None => {
+                    neu.sicherung.ordner = neu.sicherung.ordner.filter(|p| p.is_dir());
+                    neu.export.ordner = neu.export.ordner.filter(|p| p.is_dir());
+                }
+            }
+            self.speichere_einstellungen(&neu)?;
+        }
+
+        Ok(Eingespielt { art: vorschau.art, dateien: ausgepackt.len(), medien, medien_fehlen, vorher, gesperrt: !war_geschuetzt && self.ist_geschuetzt() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datenordner::Art as Bereichsart;
+    use crate::krypto;
+
+    fn nie() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    fn aufbau(name: &str) -> (tempfile::TempDir, Datenordner) {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join(name));
+        let welt = daten.lege_arbeitsbereich_an("Welt", Bereichsart::Welt).unwrap();
+        fs::write(welt.artikel_ordner().join("Kaiser.md"), "Der Kaiser. ".repeat(5000)).unwrap();
+        fs::create_dir_all(welt.ordner.join("medien")).unwrap();
+        fs::write(welt.ordner.join("medien").join("film.mp4"), vec![9u8; 700_000]).unwrap();
+        daten.speichere_einstellungen(&Default::default()).unwrap();
+        (tmp, daten)
+    }
+
+    fn export_von(daten: &Datenordner, ziel: &Path) -> PathBuf {
+        daten.exportiere(ziel, &[], &nie(), &mut |_, _| {}).unwrap().datei
+    }
+
+    fn ein(daten: &Datenordner, archiv: &Path, basis: &Path) -> Ergebnis<Eingespielt> {
+        daten.spiele_ein(archiv, basis, &Sicherungseinstellung::default(), &nie(), &mut |_, _, _| {})
+    }
+
+    #[test]
+    fn export_auf_neuem_geraet_ergibt_denselben_datenordner() {
+        let (tmp, alt) = aufbau("Alt");
+        let archiv = export_von(&alt, &tmp.path().join("Exporte"));
+        let neu = Datenordner::neu(tmp.path().join("Neu"));
+        let basis = tmp.path().join("Sicherungen");
+        // Ein frischer Datenordner hat schon Einstellungen, aber noch keinen Inhalt.
+        neu.speichere_einstellungen(&Default::default()).unwrap();
+
+        let vorschau = neu.einspielvorschau(&archiv).unwrap();
+        assert_eq!(vorschau.art, Art::Export);
+        assert!(!vorschau.ersetzt_daten && !vorschau.verschluesselt && !vorschau.bringt_schutz && !vorschau.fremder_schutz);
+        assert!(vorschau.umfang > 700_000 && vorschau.erstellt.is_some());
+
+        let mut phasen = Vec::new();
+        let ergebnis = neu.spiele_ein(&archiv, &basis, &Sicherungseinstellung::default(), &nie(), &mut |p, f, g| phasen.push((p, f, g))).unwrap();
+        assert_eq!((ergebnis.art, ergebnis.dateien, ergebnis.gesperrt), (Art::Export, vorschau.dateien, false));
+        assert!(ergebnis.vorher.is_none() && !basis.exists(), "wo nichts war, gibt es nichts zu sichern");
+        assert_eq!(neu.kennung(), alt.kennung(), "es ist derselbe Datenordner, nur woanders");
+        assert_eq!(fs::read_to_string(neu.wurzel.join("Welt/artikel/Kaiser.md")).unwrap(), "Der Kaiser. ".repeat(5000));
+        assert_eq!(fs::read(neu.wurzel.join("Welt/medien/film.mp4")).unwrap(), vec![9u8; 700_000]);
+        assert_eq!(phasen.first().map(|p| p.0), Some(Phase::Pruefen));
+        assert_eq!(phasen.last(), Some(&(Phase::Entpacken, vorschau.umfang, vorschau.umfang)));
+        let alle = fs::read_dir(neu.wurzel.join("Welt/medien")).unwrap().count();
+        assert_eq!(alle, 1, "keine Hilfsdatei bleibt zurück");
+    }
+
+    #[test]
+    fn vorhandene_daten_werden_vorher_gesichert_und_ersetzt() {
+        let (tmp, alt) = aufbau("Alt");
+        let archiv = export_von(&alt, &tmp.path().join("Exporte"));
+        let (_tmp2, hier) = aufbau("Hier");
+        let eigene = hier.lege_arbeitsbereich_an("Nur hier", Bereichsart::Kampagne).unwrap();
+        let notiz = eigene.artikel_ordner().join("Notiz.md");
+        let notiz_rel = notiz.strip_prefix(&hier.wurzel).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+        fs::write(&notiz, "bleibt in der Sicherung").unwrap();
+        fs::write(eigene.ordner.join("bild.png"), [1u8, 2, 3]).unwrap();
+        let basis = tmp.path().join("Sicherungen");
+        let ordner_hier = tmp.path().join("Mein Sicherungsordner");
+        let mut e = hier.lies_einstellungen().unwrap();
+        e.sicherung.ordner = Some(ordner_hier.clone());
+        hier.speichere_einstellungen(&e).unwrap();
+        let kennung_vorher = hier.kennung().unwrap();
+
+        assert!(hier.einspielvorschau(&archiv).unwrap().ersetzt_daten);
+        let ergebnis = ein(&hier, &archiv, &basis).unwrap();
+        let vorher = ergebnis.vorher.expect("der Stand von vorher ist gesichert");
+        assert!(vorher.is_file());
+        assert!(archiv::pruefe(&vorher).unwrap().contains(&notiz_rel));
+        assert!(!notiz.exists(), "Texte, die die Datei nicht kennt, sind weg");
+        assert!(eigene.ordner.join("bild.png").is_file(), "fremde Bilder bleiben liegen");
+        assert_eq!(hier.kennung(), alt.kennung());
+        assert_eq!(hier.lies_einstellungen().unwrap().sicherung.ordner, Some(ordner_hier), "der Sicherungsordner gehört zum Gerät");
+
+        // Der Stand von vorher lässt sich auf demselben Weg zurückholen.
+        let zurueck = ein(&hier, &vorher, &basis).unwrap();
+        assert_eq!(zurueck.art, Art::Sicherung);
+        assert_eq!(hier.kennung().unwrap(), kennung_vorher);
+        assert_eq!(fs::read_to_string(&notiz).unwrap(), "bleibt in der Sicherung");
+    }
+
+    #[test]
+    fn sicherung_bringt_ihre_medien_aus_dem_ordner_daneben_mit() {
+        let (tmp, alt) = aufbau("Alt");
+        let basis = tmp.path().join("Sicherungen");
+        let lauf = alt.sichere(&basis, Anlass::Hand, &Sicherungseinstellung::default()).unwrap();
+        let fach = alt.sicherungsfach(&basis).unwrap();
+        let archiv = fach.join(lauf.neu.unwrap().datei);
+        let neu = Datenordner::neu(tmp.path().join("Neu"));
+
+        let vorschau = neu.einspielvorschau(&archiv).unwrap();
+        assert_eq!((vorschau.art, vorschau.medien, vorschau.medien_fehlen), (Art::Sicherung, 1, 0));
+        let ergebnis = ein(&neu, &archiv, &tmp.path().join("Andere")).unwrap();
+        assert_eq!((ergebnis.medien, ergebnis.medien_fehlen), (1, 0));
+        assert_eq!(fs::read(neu.wurzel.join("Welt/medien/film.mp4")).unwrap(), vec![9u8; 700_000]);
+        assert!(!neu.wurzel.join(sicherung::BELEG).exists(), "der Beleg gehört nicht in den Datenordner");
+
+        // Wer nur die .zip-Datei mitnimmt, bekommt die Texte und erfährt, was fehlt.
+        let allein = tmp.path().join("Stick").join("sicherung.zip");
+        fs::create_dir_all(allein.parent().unwrap()).unwrap();
+        fs::copy(&archiv, &allein).unwrap();
+        let drittes = Datenordner::neu(tmp.path().join("Drittes"));
+        assert_eq!(drittes.einspielvorschau(&allein).unwrap().medien_fehlen, 1);
+        let ergebnis = ein(&drittes, &allein, &tmp.path().join("Andere")).unwrap();
+        assert_eq!((ergebnis.medien, ergebnis.medien_fehlen), (0, 1));
+        assert!(drittes.wurzel.join("Welt/artikel/Kaiser.md").is_file());
+    }
+
+    #[test]
+    fn verschluesselter_export_bringt_seinen_schutz_mit() {
+        let (tmp, alt) = aufbau("Alt");
+        let (anmeldung, _) = alt.richte_schutz_ein_mit("Rabe mit Krone 1252", krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        alt.schliesse_auf(&anmeldung);
+        alt.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let archiv = export_von(&alt, &tmp.path().join("Exporte"));
+        alt.schliesse_ab();
+
+        let neu = Datenordner::neu(tmp.path().join("Neu"));
+        let vorschau = neu.einspielvorschau(&archiv).unwrap();
+        assert!(vorschau.verschluesselt && vorschau.bringt_schutz && !vorschau.fremder_schutz);
+        let ergebnis = ein(&neu, &archiv, &tmp.path().join("Sicherungen")).unwrap();
+        assert!(ergebnis.gesperrt, "danach gilt das Passwort der Datei");
+        assert!(neu.ist_geschuetzt());
+        let artikel = neu.wurzel.join("Welt/artikel/Kaiser.md");
+        assert!(krypto::datei_ist_verschluesselt(&artikel), "ohne Anmeldung bleibt alles verschlossen");
+        assert_eq!(fs::read(&artikel).unwrap(), fs::read(alt.wurzel.join("Welt/artikel/Kaiser.md")).unwrap(), "Byte für Byte wie am alten Ort");
+    }
+
+    #[test]
+    fn fremder_schutz_wird_abgelehnt_und_eigener_bleibt() {
+        let (tmp, alt) = aufbau("Alt");
+        let (anmeldung, _) = alt.richte_schutz_ein_mit("Rabe mit Krone 1252", krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        alt.schliesse_auf(&anmeldung);
+        alt.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let verschluesselt = export_von(&alt, &tmp.path().join("Exporte"));
+        let offen = alt.exportiere_als(crate::export::Form::Klartext, &tmp.path().join("Offen"), &[], &nie(), &mut |_, _| {}).unwrap().datei;
+        alt.schliesse_ab();
+
+        let (_tmp2, hier) = aufbau("Hier");
+        let (hiesige, _) = hier.richte_schutz_ein_mit("Ganz anderes Passwort", krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        hier.schliesse_auf(&hiesige);
+        hier.setze_verschluesselung(&hiesige, true, &mut |_, _| {}).unwrap();
+        let basis = tmp.path().join("Sicherungen");
+        let schutz_vorher = fs::read(hier.wurzel.join(schutz::DATEI)).unwrap();
+
+        assert!(hier.einspielvorschau(&verschluesselt).unwrap().fremder_schutz);
+        assert!(matches!(ein(&hier, &verschluesselt, &basis), Err(Fehler::FremderSchutzDatei)));
+        assert!(!basis.exists(), "abgelehnt heißt: nichts angefasst");
+
+        // Ein offener Export geht hinein und wird hier gleich verschlüsselt.
+        let vorschau = hier.einspielvorschau(&offen).unwrap();
+        assert!(!vorschau.fremder_schutz && !vorschau.bringt_schutz);
+        let ergebnis = ein(&hier, &offen, &basis).unwrap();
+        assert!(!ergebnis.gesperrt);
+        assert_eq!(fs::read(hier.wurzel.join(schutz::DATEI)).unwrap(), schutz_vorher, "das Passwort von hier bleibt gültig");
+        let artikel = hier.wurzel.join("Welt/artikel/Kaiser.md");
+        assert!(krypto::datei_ist_verschluesselt(&artikel));
+        assert!(krypto::datei_ist_verschluesselt(&hier.wurzel.join("Welt/medien/film.mp4")));
+        assert_eq!(crate::ablage::lies_text(&artikel).unwrap(), "Der Kaiser. ".repeat(5000));
+        hier.schliesse_ab();
+    }
+
+    #[test]
+    fn fremde_und_kaputte_dateien_aendern_nichts() {
+        let (tmp, hier) = aufbau("Hier");
+        let basis = tmp.path().join("Sicherungen");
+        let irgendwas = tmp.path().join("urlaub.zip");
+        archiv::packe(&irgendwas, &[], &[("bild.txt", b"kein Kaiserreich")]).unwrap();
+        assert!(matches!(hier.einspielvorschau(&irgendwas), Err(Fehler::KeinEinspielbares)));
+        assert!(matches!(ein(&hier, &irgendwas, &basis), Err(Fehler::KeinEinspielbares)));
+
+        let kein_zip = tmp.path().join("text.zip");
+        fs::write(&kein_zip, "das ist kein Archiv").unwrap();
+        assert!(matches!(hier.einspielvorschau(&kein_zip), Err(Fehler::Archiv { .. })));
+
+        let zu_neu = tmp.path().join("zukunft.zip");
+        archiv::packe(&zu_neu, &[], &[(ERKENNUNG, b"formatversion = 99\nid = \"abc\"")]).unwrap();
+        assert!(matches!(hier.einspielvorschau(&zu_neu), Err(Fehler::FormatZuNeu { .. })));
+
+        // Abbrechen während der Prüfung lässt alles, wie es war.
+        let (tmp2, alt) = aufbau("Alt");
+        let archiv = export_von(&alt, &tmp2.path().join("Exporte"));
+        let abbruch = AtomicBool::new(false);
+        let ergebnis = hier.spiele_ein(&archiv, &basis, &Sicherungseinstellung::default(), &abbruch, &mut |_, fertig, _| {
+            if fertig > 0 {
+                abbruch.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        assert!(matches!(ergebnis, Err(Fehler::Abgebrochen)));
+        assert_ne!(hier.kennung(), alt.kennung());
+        assert!(!basis.exists(), "vor dem Ende der Prüfung wird nicht einmal gesichert");
+    }
+
+    #[test]
+    fn eintraege_die_hinaus_zeigen_werden_uebergangen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let boese = tmp.path().join("boese.zip");
+        archiv::packe(&boese, &[], &[(ERKENNUNG, b"formatversion = 1\nid = \"abc\""), ("../draussen.txt", b"x"), (".app/fenster.toml", b"x"), ("Welt/a.md", b"gut")]).unwrap();
+        let hier = Datenordner::neu(tmp.path().join("Daten").join("Hier"));
+        let ergebnis = ein(&hier, &boese, &tmp.path().join("Sicherungen")).unwrap();
+        assert_eq!(ergebnis.dateien, 2);
+        assert!(!tmp.path().join("Daten").join("draussen.txt").exists());
+        assert!(!hier.wurzel.join(".app").exists());
+        assert_eq!(fs::read_to_string(hier.wurzel.join("Welt/a.md")).unwrap(), "gut");
+    }
+}

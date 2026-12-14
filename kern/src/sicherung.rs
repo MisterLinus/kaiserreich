@@ -41,8 +41,8 @@ use crate::format::{self, FORMATVERSION};
 use crate::krypto::SchluesselId;
 
 pub const STANDARD_ORDNER: &str = "Kaiserreich-Sicherungen";
-const BELEG: &str = "sicherung.toml";
-const MEDIEN: &str = "medien";
+pub(crate) const BELEG: &str = "sicherung.toml";
+pub(crate) const MEDIEN: &str = "medien";
 const VORSATZ: &str = "sicherung-";
 /// Ändert sich bei jedem Lauf oder jeder Anmeldung und sagt nichts über
 /// die Daten aus. Löst für sich allein keine neue Sicherung aus.
@@ -169,23 +169,23 @@ impl Anlass {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Mediendatei {
-    pfad: String,
-    groesse: u64,
+pub(crate) struct Mediendatei {
+    pub(crate) pfad: String,
+    pub(crate) groesse: u64,
 }
 
 /// Liegt in jedem Archiv und beschreibt es.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Beleg {
+pub(crate) struct Beleg {
     formatversion: u32,
     datenordner: String,
-    erstellt: Timestamp,
+    pub(crate) erstellt: Timestamp,
     anlass: Anlass,
     app_version: String,
     fingerabdruck: String,
     texte: usize,
     #[serde(default)]
-    medien: Vec<Mediendatei>,
+    pub(crate) medien: Vec<Mediendatei>,
 }
 
 /// Eine Sicherung, wie sie die Oberfläche zeigt.
@@ -225,7 +225,7 @@ fn ist_archivname(name: &str) -> bool {
     name.starts_with(VORSATZ) && name.ends_with(".zip") && !name.contains(['/', '\\'])
 }
 
-fn lies_beleg(archiv: &Path) -> Ergebnis<Beleg> {
+pub(crate) fn lies_beleg(archiv: &Path) -> Ergebnis<Beleg> {
     let unlesbar = |grund: String| Fehler::Archiv { pfad: archiv.to_path_buf(), grund };
     let bytes = archiv::lies_eintrag(archiv, BELEG)?.ok_or_else(|| unlesbar("Der Beleg fehlt.".into()))?;
     let text = String::from_utf8(bytes).map_err(|_| unlesbar("Der Beleg ist kein Text.".into()))?;
@@ -237,7 +237,7 @@ fn lies_beleg(archiv: &Path) -> Ergebnis<Beleg> {
 /// Ob dieses Archiv mit einem anderen Schlüssel verschlüsselt wurde als
 /// dem, der jetzt gilt. Ohne jetzigen Schutz ist das nie so: Dann kommt der
 /// Schutz von damals beim Zurückspielen mit zurück.
-fn hat_fremden_schutz(archiv: &Path, jetzt: Option<SchluesselId>) -> bool {
+pub(crate) fn hat_fremden_schutz(archiv: &Path, jetzt: Option<SchluesselId>) -> bool {
     let Some(jetzt) = jetzt else { return false };
     let damals = archiv::lies_eintrag(archiv, crate::schutz::DATEI).ok().flatten().and_then(|b| String::from_utf8(b).ok()).and_then(|t| crate::schutz::schluessel_in(&t));
     matches!(damals, Some((id, true)) if id != jetzt)
@@ -288,7 +288,7 @@ fn rel_in(basis: &Path, pfad: &Path) -> Option<String> {
 
 impl Datenordner {
     /// Der Unterordner des Sicherungsordners für diesen Datenordner.
-    fn sicherungsfach(&self, basis: &Path) -> Ergebnis<PathBuf> {
+    pub(crate) fn sicherungsfach(&self, basis: &Path) -> Ergebnis<PathBuf> {
         let kennung = self.kennung().ok_or(Fehler::NichtsZuSichern)?;
         let sauber: String = kennung.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         if sauber.is_empty() {
@@ -299,7 +299,7 @@ impl Datenordner {
 
     /// Alle Dateien des Datenordners außer dem Sicherungsordner selbst,
     /// falls der darin liegt.
-    fn dateien_zum_sichern(&self, basis: &Path) -> Ergebnis<Vec<Datei>> {
+    pub(crate) fn dateien_zum_sichern(&self, basis: &Path) -> Ergebnis<Vec<Datei>> {
         let innen = rel_in(&self.wurzel, basis).filter(|rel| !rel.is_empty());
         archiv::sammle(&self.wurzel, &|rel| innen.as_deref() == Some(rel))
     }

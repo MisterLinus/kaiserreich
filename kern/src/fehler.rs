@@ -122,6 +122,15 @@ pub enum Fehler {
     #[error("Diese Sicherung wurde mit einem früheren Admin-Schutz verschlüsselt. Mit dem jetzigen Passwort lässt sie sich nicht öffnen. Um sie zurückzuspielen, schalte erst die Verschlüsselung aus und entferne den jetzigen Admin-Schutz. Danach gilt für diese Sicherung wieder das Passwort von damals.")]
     FremderSchutz,
 
+    #[error("Diese Datei ist weder ein Komplett-Export noch eine Sicherung von Kaiserreich.")]
+    KeinEinspielbares,
+
+    #[error("Diese Datei wurde mit einem anderen Admin-Schutz verschlüsselt als dem, der hier eingerichtet ist. Um sie einzuspielen, schalte hier zuerst die Verschlüsselung aus und entferne den Admin-Schutz. Danach gilt das Passwort der Datei.")]
+    FremderSchutzDatei,
+
+    #[error("Es wird gerade schon etwas eingespielt.")]
+    EinspielenLaeuft,
+
     #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
     Datei {
         pfad: PathBuf,
@@ -177,6 +186,9 @@ impl Fehler {
             Fehler::Netz { .. } => "netz",
             Fehler::UpdateLaeuft => "update_laeuft",
             Fehler::FremderSchutz => "fremder_schutz",
+            Fehler::KeinEinspielbares => "kein_einspielbares",
+            Fehler::FremderSchutzDatei => "fremder_schutz_datei",
+            Fehler::EinspielenLaeuft => "einspielen_laeuft",
             Fehler::Datei { .. } => "datei",
         }
     }

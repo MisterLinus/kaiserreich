@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::krypto;
 
-fn hilfsdatei_fuer(pfad: &Path) -> Ergebnis<PathBuf> {
+pub(crate) fn hilfsdatei_fuer(pfad: &Path) -> Ergebnis<PathBuf> {
     let ordner = pfad.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
     let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

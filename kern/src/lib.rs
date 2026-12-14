@@ -35,6 +35,7 @@ pub mod archiv;
 pub mod artikel;
 pub mod dateiname;
 pub mod datenordner;
+pub mod einspielen;
 pub mod einstellungen;
 pub mod export;
 pub mod fehler;

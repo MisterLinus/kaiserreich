@@ -170,6 +170,124 @@ pub fn pruefe(archiv: &Path) -> Ergebnis<Vec<String>> {
     Ok(namen)
 }
 
+/// Eine Datei in einem Archiv, ohne ihren Inhalt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Eintrag {
+    pub name: String,
+    /// Größe des Inhalts in Byte, ausgepackt.
+    pub groesse: u64,
+}
+
+/// Was im Archiv liegt, ohne die Inhalte zu lesen.
+pub fn liste(archiv: &Path) -> Ergebnis<Vec<Eintrag>> {
+    let mut zip = oeffne(archiv)?;
+    let mut eintraege = Vec::new();
+    for i in 0..zip.len() {
+        let eintrag = zip.by_index_raw(i).map_err(archivfehler(archiv))?;
+        if !eintrag.is_dir() {
+            eintraege.push(Eintrag { name: eintrag.name().to_string(), groesse: eintrag.size() });
+        }
+    }
+    Ok(eintraege)
+}
+
+/// Zählt mit, wie viel gelesen wurde, und hört auf, sobald abgebrochen wird.
+struct Zaehler<'a, R> {
+    quelle: R,
+    abbruch: Option<&'a std::sync::atomic::AtomicBool>,
+    melde: &'a mut dyn FnMut(u64),
+}
+
+impl<R: Read> Read for Zaehler<'_, R> {
+    fn read(&mut self, puffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.abbruch.is_some_and(|a| a.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(std::io::Error::other("abgebrochen"));
+        }
+        let gelesen = self.quelle.read(puffer)?;
+        (self.melde)(gelesen as u64);
+        Ok(gelesen)
+    }
+}
+
+/// Wie [`pruefe`], aber für große Archive: meldet jedes gelesene Stück und
+/// lässt sich abbrechen.
+pub fn pruefe_mit(archiv: &Path, abbruch: &std::sync::atomic::AtomicBool, melde: &mut dyn FnMut(u64)) -> Ergebnis<Vec<String>> {
+    let mut zip = oeffne(archiv)?;
+    let mut namen = Vec::new();
+    for i in 0..zip.len() {
+        let eintrag = zip.by_index(i).map_err(archivfehler(archiv))?;
+        if eintrag.is_dir() {
+            continue;
+        }
+        let name = eintrag.name().to_string();
+        let mut quelle = Zaehler { quelle: eintrag, abbruch: Some(abbruch), melde: &mut *melde };
+        let ergebnis = std::io::copy(&mut quelle, &mut std::io::sink());
+        if abbruch.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(Fehler::Abgebrochen);
+        }
+        ergebnis.map_err(|e| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: format!("„{name}“ ist beschädigt ({e})") })?;
+        namen.push(name);
+    }
+    Ok(namen)
+}
+
+/// Packt das Archiv nach `ziel` aus, ohne eine Datei ganz in den Speicher zu
+/// holen. Damit gehen auch große Videos. `nimm` entscheidet je Name, ob die
+/// Datei ausgepackt wird. Wo am Ziel verschlüsselt wird, werden offene
+/// Dateien beim Auspacken verschlüsselt; verschlüsselte bleiben, wie sie
+/// sind. Einträge, die aus `ziel` hinaus zeigen, und Hilfsdateien werden
+/// übergangen. Liefert die Namen der ausgepackten Dateien.
+pub fn entpacke_strom(archiv: &Path, ziel: &Path, nimm: &dyn Fn(&str) -> bool, melde: &mut dyn FnMut(u64)) -> Ergebnis<Vec<String>> {
+    let mut zip = oeffne(archiv)?;
+    let mut namen = Vec::new();
+    for i in 0..zip.len() {
+        let eintrag = zip.by_index(i).map_err(archivfehler(archiv))?;
+        if eintrag.is_dir() || !nimm(eintrag.name()) {
+            continue;
+        }
+        let Some(rel) = eintrag.enclosed_name() else { continue };
+        if rel.components().any(|c| ist_hilfsdatei(&c.as_os_str().to_string_lossy())) {
+            continue;
+        }
+        let name = eintrag.name().to_string();
+        let platz = ziel.join(&rel);
+        let hilfsdatei = ablage::hilfsdatei_fuer(&platz)?;
+        let lesefehler = |e: std::io::Error| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: format!("„{name}“ ließ sich nicht auspacken ({e})") };
+        let schreiben = || -> Ergebnis<()> {
+            let mut quelle = Zaehler { quelle: eintrag, abbruch: None, melde: &mut *melde };
+            // Die ersten Byte verraten, ob die Datei schon verschlüsselt ist.
+            let mut anfang = [0u8; 5];
+            let mut gelesen = 0;
+            while gelesen < anfang.len() {
+                match quelle.read(&mut anfang[gelesen..]).map_err(lesefehler)? {
+                    0 => break,
+                    n => gelesen += n,
+                }
+            }
+            let mut ganz = std::io::Cursor::new(anfang[..gelesen].to_vec()).chain(quelle);
+            let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+            let mut aus = std::io::BufWriter::with_capacity(256 * 1024, datei);
+            match crate::krypto::schreibschluessel(&platz) {
+                Some((id, schluessel)) if !crate::krypto::ist_verschluesselt(&anfang[..gelesen]) => {
+                    crate::krypto::verschluessle_strom(&schluessel, id, &mut ganz, &mut aus).map_err(lesefehler)?;
+                }
+                _ => {
+                    std::io::copy(&mut ganz, &mut aus).map_err(lesefehler)?;
+                }
+            }
+            let datei = aus.into_inner().map_err(|e| Fehler::Datei { pfad: platz.clone(), quelle: e.into_error() })?;
+            datei.sync_all().map_err(Fehler::datei(&platz))?;
+            drop(datei);
+            fs::rename(&hilfsdatei, &platz).map_err(Fehler::datei(&platz))
+        };
+        schreiben().inspect_err(|_| {
+            let _ = fs::remove_file(&hilfsdatei);
+        })?;
+        namen.push(name);
+    }
+    Ok(namen)
+}
+
 /// Liest eine einzelne Datei aus dem Archiv. Fehlt sie, kommt nichts zurück.
 pub fn lies_eintrag(archiv: &Path, name: &str) -> Ergebnis<Option<Vec<u8>>> {
     let mut zip = oeffne(archiv)?;

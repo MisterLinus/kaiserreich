@@ -25,7 +25,7 @@ use crate::hauptmenue::Hauptmenue;
 use crate::schoner::Bildschirmschoner;
 use crate::sicherung::Sicherungseinstellung;
 
-const DATEI: &str = "einstellungen.toml";
+pub(crate) const DATEI: &str = "einstellungen.toml";
 pub const HINTERGRUND_ORDNER: &str = "hintergruende";
 const BILD_ENDUNGEN: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"];
 
