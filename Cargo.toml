@@ -9,7 +9,7 @@ authors = ["MisterLinus"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 
 # Kleine, schnelle .exe für den Stick.
 [profile.release]

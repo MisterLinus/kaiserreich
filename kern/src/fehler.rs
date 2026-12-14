@@ -1,0 +1,82 @@
+//! Alle Fehler des Kerns an einer Stelle, mit Meldungen in verständlichem Deutsch.
+
+use std::path::PathBuf;
+
+use serde::Serialize;
+
+pub type Ergebnis<T> = Result<T, Fehler>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Fehler {
+    #[error("„{wert}“ ist keine gültige {was}.")]
+    UngueltigeKennung { was: &'static str, wert: String },
+
+    #[error("„{0}“ ist kein gültiges Weltdatum. Erwartet wird Jahr, Jahr-Monat oder Jahr-Monat-Tag, zum Beispiel 1215-07-34.")]
+    UngueltigesDatum(String),
+
+    #[error("Die Datei beginnt nicht mit einem Kopfbereich zwischen zwei Zeilen „---“.")]
+    KeinKopf,
+
+    #[error("Der Kopfbereich ist nicht lesbar: {0}")]
+    KopfUnlesbar(String),
+
+    #[error("Diese Daten haben Formatversion {gefunden}, die App kennt nur bis Version {bekannt}. Bitte die App aktualisieren. Es wurde nichts verändert.")]
+    FormatZuNeu { gefunden: u32, bekannt: u32 },
+
+    #[error("Der Name darf nicht leer sein.")]
+    NameLeer,
+
+    #[error("Es gibt bereits einen Arbeitsbereich mit dem Namen „{0}“.")]
+    NameVergeben(String),
+
+    #[error("Die Einstellungsdatei {pfad} ist nicht lesbar: {grund}")]
+    EinstellungUnlesbar { pfad: PathBuf, grund: String },
+
+    #[error("Die Datei {0} ist kein gültiger Text (UTF-8).")]
+    KeinUtf8(PathBuf),
+
+    #[error("Es ließ sich kein Datenordner bestimmen.")]
+    KeinDatenort,
+
+    #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
+    Datei {
+        pfad: PathBuf,
+        #[source]
+        quelle: std::io::Error,
+    },
+}
+
+impl Fehler {
+    pub(crate) fn datei(pfad: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Fehler {
+        let pfad = pfad.into();
+        move |quelle| Fehler::Datei { pfad, quelle }
+    }
+
+    /// Kurzer, stabiler Name der Fehlerart für die Oberfläche.
+    pub fn art(&self) -> &'static str {
+        match self {
+            Fehler::UngueltigeKennung { .. } => "ungueltige_kennung",
+            Fehler::UngueltigesDatum(_) => "ungueltiges_datum",
+            Fehler::KeinKopf => "kein_kopf",
+            Fehler::KopfUnlesbar(_) => "kopf_unlesbar",
+            Fehler::FormatZuNeu { .. } => "format_zu_neu",
+            Fehler::NameLeer => "name_leer",
+            Fehler::NameVergeben(_) => "name_vergeben",
+            Fehler::EinstellungUnlesbar { .. } => "einstellung_unlesbar",
+            Fehler::KeinUtf8(_) => "kein_utf8",
+            Fehler::KeinDatenort => "kein_datenort",
+            Fehler::Datei { .. } => "datei",
+        }
+    }
+}
+
+/// So kommt ein Fehler bei der Oberfläche an: `{ art, meldung }`.
+impl Serialize for Fehler {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = s.serialize_struct("Fehler", 2)?;
+        st.serialize_field("art", self.art())?;
+        st.serialize_field("meldung", &self.to_string())?;
+        st.end()
+    }
+}

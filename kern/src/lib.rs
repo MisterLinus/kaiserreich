@@ -4,8 +4,31 @@
 //! Der Kern weiß nichts von Fenstern oder der Oberfläche. Dadurch lässt er
 //! sich vollständig automatisch testen und später auch von anderen Hüllen
 //! (z. B. Spieltisch oder Kommandozeile) nutzen.
+//!
+//! Aufbau des Datenfundaments:
+//!
+//! * [`datenordner`]: wo die Daten liegen (Stick-Modus) und welche
+//!   Arbeitsbereiche es gibt
+//! * [`kennung`]: feste IDs für Artikel und Absätze
+//! * [`artikel`]: das Artikelformat mit Kopfbereich und Absätzen
+//! * [`sicht`]: Geheimnisstufen und wer was sehen darf
+//! * [`zeit`]: Daten und Zeiträume der Spielwelt
+//! * [`format`]: Formatversion und Anpassung älterer Daten
+//! * [`ablage`], [`dateiname`]: sicheres Schreiben und erlaubte Dateinamen
+
+pub mod ablage;
+pub mod artikel;
+pub mod dateiname;
+pub mod datenordner;
+pub mod fehler;
+pub mod format;
+pub mod kennung;
+pub mod sicht;
+pub mod zeit;
 
 use serde::Serialize;
+
+pub use fehler::{Ergebnis, Fehler};
 
 /// Anzeigename der App.
 pub const APP_NAME: &str = "Kaiserreich";
@@ -19,12 +42,14 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct AppInfo {
     pub name: String,
     pub version: String,
+    pub formatversion: u32,
 }
 
 pub fn app_info() -> AppInfo {
     AppInfo {
         name: APP_NAME.to_string(),
         version: APP_VERSION.to_string(),
+        formatversion: format::FORMATVERSION,
     }
 }
 
@@ -45,5 +70,6 @@ mod tests {
         let json = serde_json::to_value(app_info()).unwrap();
         assert_eq!(json["name"], "Kaiserreich");
         assert_eq!(json["version"], APP_VERSION);
+        assert_eq!(json["formatversion"], 1);
     }
 }
