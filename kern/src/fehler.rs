@@ -44,6 +44,9 @@ pub enum Fehler {
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
+    #[error("Das Fenster ließ sich nicht öffnen: {grund}")]
+    Fenster { grund: String },
+
     #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
     Datei {
         pfad: PathBuf,
@@ -73,6 +76,7 @@ impl Fehler {
             Fehler::UngueltigeFarbe(_) => "ungueltige_farbe",
             Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeinDatenort => "kein_datenort",
+            Fehler::Fenster { .. } => "fenster",
             Fehler::Datei { .. } => "datei",
         }
     }
