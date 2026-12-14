@@ -8,6 +8,7 @@
 
 use kaiserreich_kern::datenordner::{Art, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort};
 use kaiserreich_kern::einstellungen::{Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Tastenkuerzel};
+use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, seite_gueltig};
 use kaiserreich_kern::{AppInfo, Fehler};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -19,6 +20,12 @@ use tauri_plugin_dialog::DialogExt;
 
 /// Name des Hauptfensters. Gelöste Fenster heißen `fenster-1`, `fenster-2` …
 const HAUPTFENSTER: &str = "main";
+
+/// Schalter für den eingebauten Browser. Die ersten sind die üblichen von
+/// Tauri; der letzte erlaubt, dass die Menümusik ohne Klick beginnt. Alle
+/// Fenster müssen dieselben Schalter haben. Dieselbe Zeile steht in
+/// tauri.conf.json für das Hauptfenster.
+const BROWSER_SCHALTER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
 struct Zustand {
     ort: Option<Datenort>,
@@ -301,11 +308,6 @@ fn fenster_aktion(fenster: WebviewWindow, aktion: Fensteraktion) {
     };
 }
 
-/// Namen von Seiten sind kurz und bestehen nur aus einfachen Zeichen.
-fn seite_gueltig(seite: &str) -> bool {
-    (1..=80).contains(&seite.len()) && seite.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b":_-".contains(&b))
-}
-
 /// Öffnet eine Seite in einem eigenen Fenster.
 #[tauri::command]
 async fn fenster_loesen(app: AppHandle, zustand: State<'_, Zustand>, seite: String, x: Option<f64>, y: Option<f64>) -> Result<(), Fehler> {
@@ -319,7 +321,8 @@ async fn fenster_loesen(app: AppHandle, zustand: State<'_, Zustand>, seite: Stri
         .inner_size(1000.0, 700.0)
         .min_inner_size(640.0, 480.0)
         .decorations(false)
-        .shadow(true);
+        .shadow(true)
+        .additional_browser_args(BROWSER_SCHALTER);
     // Wurde der Tab herausgezogen, erscheint das Fenster dort, wo er losgelassen wurde.
     if let (Some(x), Some(y)) = (x.filter(|x| x.is_finite()), y.filter(|y| y.is_finite())) {
         bauer = bauer.position(x - 120.0, y - 20.0);
@@ -384,6 +387,108 @@ fn seitenleiste_merken(fenster: WebviewWindow, zustand: State<'_, Zustand>, offe
         zustand.aendere(|e| e.fenster.seitenleiste = offen)?;
     }
     Ok(())
+}
+
+// ---------- Hauptmenü ----------
+
+#[derive(Clone, Serialize)]
+struct Hintergrund {
+    /// Name des Arbeitsbereichs, zu dem der Hintergrund gehört.
+    bereich: String,
+    pfad: String,
+    art: Medienart,
+}
+
+/// Alles, was das Hauptmenü zum Anzeigen braucht.
+#[derive(Clone, Serialize)]
+struct MenueAntwort {
+    einstellung: Hauptmenue,
+    hintergruende: Vec<Hintergrund>,
+    /// Musikstücke aus dem Ordner musik/hauptmenue des Datenordners.
+    musik: Vec<String>,
+    /// Wo dieser Ordner liegt, damit man weiß, wohin die Musik gehört.
+    musik_ordner: String,
+}
+
+fn menue_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Hauptmenue) -> MenueAntwort {
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let hintergruende = daten.menue_hintergruende().unwrap_or_default();
+    // Das Fenster darf nur aus den Menü-Ordnern laden, sonst nichts.
+    let bereich = app.asset_protocol_scope();
+    for ordner in hintergruende.iter().filter_map(|h| h.pfad.parent()) {
+        let _ = bereich.allow_directory(ordner, false);
+    }
+    let musik = daten.menue_musik();
+    if !musik.is_empty() {
+        let _ = bereich.allow_directory(daten.menue_musik_ordner(), false);
+    }
+    MenueAntwort {
+        einstellung,
+        hintergruende: hintergruende.into_iter().map(|h| Hintergrund { bereich: h.bereich, pfad: text(&h.pfad), art: h.art }).collect(),
+        musik: musik.iter().map(|p| text(p)).collect(),
+        musik_ordner: text(&daten.menue_musik_ordner()),
+    }
+}
+
+#[tauri::command]
+fn hauptmenue(app: AppHandle, zustand: State<'_, Zustand>) -> Result<MenueAntwort, Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.hauptmenue).unwrap_or_default();
+    Ok(menue_antwort(&app, &daten, einstellung))
+}
+
+#[tauri::command]
+fn hauptmenue_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, einstellung: Hauptmenue) -> Result<MenueAntwort, Fehler> {
+    let app = fenster.app_handle();
+    let neu = zustand.aendere(|e| e.hauptmenue = einstellung)?.hauptmenue;
+    let antwort = menue_antwort(app, &zustand.datenordner()?, neu);
+    melde(app, "hauptmenue", fenster.label(), antwort.clone());
+    Ok(antwort)
+}
+
+/// Lässt den Nutzer Bilder oder Videos wählen und kopiert sie in den
+/// Menü-Ordner des Arbeitsbereichs. Liefert, wie viele dazugekommen sind.
+#[tauri::command]
+async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<'_, Zustand>, bereich: String) -> Result<usize, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let ziel = daten
+        .arbeitsbereiche()?
+        .into_iter()
+        .filter_map(|e| e.ergebnis.ok())
+        .find(|b| b.angaben.id.to_string() == bereich)
+        .ok_or_else(|| Fehler::Fenster { grund: "Diesen Arbeitsbereich gibt es nicht (mehr).".into() })?;
+    let wahl = app
+        .dialog()
+        .file()
+        .set_title("Hintergründe für das Hauptmenü wählen")
+        .add_filter("Bilder und Videos", &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp", "mp4", "webm"])
+        .blocking_pick_files()
+        .unwrap_or_default();
+    let mut anzahl = 0;
+    for quelle in wahl.into_iter().filter_map(|w| w.into_path().ok()) {
+        ziel.uebernimm_menue_hintergrund(&quelle)?;
+        anzahl += 1;
+    }
+    if anzahl > 0 {
+        let einstellung = daten.lies_einstellungen().map(|e| e.hauptmenue).unwrap_or_default();
+        melde(app, "hauptmenue", "app", menue_antwort(app, &daten, einstellung));
+    }
+    Ok(anzahl)
+}
+
+/// Die zuletzt offenen Tabs, für „Weiter“ im Hauptmenü.
+#[tauri::command]
+fn sitzung(zustand: State<'_, Zustand>) -> Option<Sitzung> {
+    zustand.datenordner().ok()?.lies_sitzung()
+}
+
+#[tauri::command]
+fn sitzung_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, sitzung: Sitzung) -> Result<(), Fehler> {
+    if fenster.label() != HAUPTFENSTER {
+        return Ok(());
+    }
+    zustand.datenordner()?.speichere_sitzung(&sitzung)
 }
 
 /// Im Stick-Modus bleibt auch der Zwischenspeicher der Fenster auf dem
@@ -452,7 +557,12 @@ pub fn run() {
             fenster_loesen,
             fenster_andocken,
             tastenkuerzel_speichern,
-            seitenleiste_merken
+            seitenleiste_merken,
+            hauptmenue,
+            hauptmenue_speichern,
+            menue_hintergruende_hinzufuegen,
+            sitzung,
+            sitzung_speichern
         ])
         .run(tauri::generate_context!())
         .expect("Kaiserreich konnte nicht gestartet werden");
@@ -460,7 +570,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::seite_gueltig;
+    use kaiserreich_kern::hauptmenue::seite_gueltig;
 
     #[test]
     fn seitennamen() {
