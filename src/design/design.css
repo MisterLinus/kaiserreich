@@ -60,6 +60,10 @@
 
   --tempo: 140ms;
   --lesebreite: 44rem;
+
+  /* Rahmen der App: Fensterleiste oben, Seitenleiste links. */
+  --leistenhoehe: 2.5rem;
+  --seitenleiste: 15rem;
 }
 @media (pointer: coarse) {
   :root {
@@ -118,6 +122,12 @@
   --text-leise: light-dark(
     oklch(from var(--fensterfarbe) 0.46 min(c, 0.025) h),
     oklch(from var(--fensterfarbe) 0.74 min(c, 0.025) h)
+  );
+
+  /* Die Fensterleiste zeigt die Fensterfarbe am deutlichsten. */
+  --leiste: light-dark(
+    oklch(from var(--fensterfarbe) 0.87 min(c, 0.07) h),
+    oklch(from var(--fensterfarbe) 0.25 min(c, 0.08) h)
   );
 
   /* Akzent: das Gold der Krone. Auf hellem Grund dunkler, damit es lesbar bleibt. */

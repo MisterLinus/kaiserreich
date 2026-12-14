@@ -1,6 +1,7 @@
 // Einzige Stelle, an der die Oberfläche mit dem Rust-Kern spricht.
 // Alle Aufrufe laufen über diese Datei, damit sie in Tests ersetzbar bleiben.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export interface AppInfo {
   name: string;
@@ -82,4 +83,53 @@ export const waehleHintergrund = () => invoke<AussehenAntwort | null>("hintergru
 /** Adresse, unter der das Fenster das Hintergrundbild laden darf. */
 export function hintergrundUrl(antwort: AussehenAntwort): string | null {
   return antwort.hintergrund_pfad ? convertFileSrc(antwort.hintergrund_pfad) : null;
+}
+
+// ---------- Fenster und Bedienung ----------
+
+export type Fenstermodus = "fenster" | "randlos" | "vollbild";
+
+export interface Fensterangaben {
+  modus: Fenstermodus;
+  breite: number;
+  hoehe: number;
+  maximiert: boolean;
+  /** Ob die Seitenleiste ausgeklappt ist. */
+  seitenleiste: boolean;
+  [weitere: string]: unknown;
+}
+
+/** Eigene Tastenkürzel: Name des Befehls → Taste. Leer heißt „keine Taste“. */
+export type Tastenkuerzel = Record<string, string>;
+
+export interface Bedienung {
+  /** Name dieses Fensters, um eigene Nachrichten zu erkennen. */
+  fenstername: string;
+  hauptfenster: boolean;
+  /** Seite, mit der ein gelöstes Fenster beginnt. */
+  seite: string | null;
+  fenster: Fensterangaben;
+  tastenkuerzel: Tastenkuerzel;
+}
+
+export type Fensteraktion = "minimieren" | "maximieren" | "schliessen";
+
+export const ladeBedienung = () => invoke<Bedienung>("bedienung");
+export const setzeFenstermodus = (modus: Fenstermodus) => invoke<Fenstermodus>("fenstermodus_setzen", { modus });
+export const fensterAktion = (aktion: Fensteraktion) => invoke<void>("fenster_aktion", { aktion });
+/** Öffnet eine Seite in einem eigenen Fenster. */
+export const loeseFenster = (seite: string) => invoke<void>("fenster_loesen", { seite });
+export const speichereTastenkuerzel = (kuerzel: Tastenkuerzel) =>
+  invoke<Tastenkuerzel>("tastenkuerzel_speichern", { kuerzel });
+export const merkeSeitenleiste = (offen: boolean) => invoke<void>("seitenleiste_merken", { offen });
+
+/** Nachricht eines Fensters an alle Fenster der App. */
+export interface Nachricht<T> {
+  von: string;
+  inhalt: T;
+}
+
+/** Hört auf Nachrichten anderer Fenster. Liefert eine Funktion zum Abmelden. */
+export function hoere<T>(ereignis: "aussehen" | "tastenkuerzel" | "arbeitsbereiche", wenn: (nachricht: Nachricht<T>) => void) {
+  return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
 }

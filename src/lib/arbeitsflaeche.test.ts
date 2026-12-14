@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
+
+const seiten = (f: Arbeitsflaeche) => f.bereiche.map((b) => b.tabs.map((t) => t.seite));
+
+describe("Arbeitsfläche", () => {
+  it("beginnt mit einem Tab und zeigt Seiten im aktiven Tab", () => {
+    const f = new Arbeitsflaeche();
+    expect(seiten(f)).toEqual([["start"]]);
+    f.zeige("einstellungen");
+    expect(seiten(f)).toEqual([["einstellungen"]]);
+  });
+
+  it("springt zu einem offenen Tab, statt die Seite doppelt zu öffnen", () => {
+    const f = new Arbeitsflaeche();
+    f.oeffne("einstellungen");
+    f.zeige("start");
+    expect(seiten(f)).toEqual([["start", "einstellungen"]]);
+    expect(f.aktiveSeite).toBe("start");
+  });
+
+  it("wechselt reihum durch die Tabs", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.oeffne("c");
+    f.weiter(1);
+    expect(f.aktiveSeite).toBe("a");
+    f.weiter(-1);
+    expect(f.aktiveSeite).toBe("c");
+  });
+
+  it("bleibt nie leer und wählt nach dem Schließen den Nachbarn", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.oeffne("c");
+    f.waehle(0, f.bereiche[0].tabs[1].nr);
+    f.schliesse();
+    expect(f.aktiveSeite).toBe("c");
+    f.schliesse();
+    f.schliesse();
+    expect(seiten(f)).toEqual([["start"]]);
+  });
+
+  it("teilt, schiebt Tabs hinüber und führt ohne Verlust zusammen", () => {
+    const f = new Arbeitsflaeche("a");
+    f.teile();
+    expect(seiten(f), "ein einzelner Tab steht danach auf beiden Seiten").toEqual([["a"], ["a"]]);
+    expect(f.fokus).toBe(1);
+    f.oeffne("b");
+    f.hinueber();
+    expect(seiten(f)).toEqual([["a", "b"], ["a"]]);
+    expect(f.fokus).toBe(0);
+    expect(f.aktiveSeite).toBe("b");
+    f.vereine();
+    expect(seiten(f)).toEqual([["a", "b", "a"]]);
+    expect(f.aktiveSeite).toBe("b");
+  });
+
+  it("nimmt beim Teilen den aktiven Tab mit nach rechts", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.teile();
+    expect(seiten(f)).toEqual([["a"], ["b"]]);
+  });
+
+  it("hebt die Teilung auf, wenn eine Hälfte leer wird", () => {
+    const f = new Arbeitsflaeche("a");
+    f.teile();
+    f.schliesse(1);
+    expect(f.geteilt).toBe(false);
+    expect(f.fokus).toBe(0);
+    f.teile();
+    f.hinueber(0);
+    expect(seiten(f)).toEqual([["a", "a"]]);
+  });
+
+  it("gibt beim Lösen die Seite zurück", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    expect(f.entnimm()).toBe("b");
+    expect(seiten(f)).toEqual([["a"]]);
+    expect(f.entnimm(0, 999)).toBeNull();
+  });
+
+  it("hält den Teiler in Grenzen", () => {
+    const f = new Arbeitsflaeche();
+    f.setzeAnteil(3);
+    expect(f.anteil).toBe(20);
+    f.setzeAnteil(99.4);
+    expect(f.anteil).toBe(80);
+    f.setzeAnteil(Number.NaN);
+    expect(f.anteil).toBe(80);
+  });
+});

@@ -1,0 +1,145 @@
+// Tastenkürzel: welche Befehle es gibt, wie eine gedrückte Taste heißt und
+// welche Taste welchen Befehl auslöst. Gespeichert werden nur Abweichungen
+// von den Vorgaben (siehe Tastenkuerzel in kern.ts).
+import type { Tastenkuerzel } from "./kern";
+
+export interface Befehl {
+  id: string;
+  name: string;
+  gruppe: "Tabs" | "Ansicht" | "Seiten";
+  /** Taste ab Werk. Leer heißt: keine. */
+  vorgabe: string;
+}
+
+export const BEFEHLE: Befehl[] = [
+  { id: "tab.neu", name: "Neuer Tab", gruppe: "Tabs", vorgabe: "Strg+T" },
+  { id: "tab.schliessen", name: "Tab schließen", gruppe: "Tabs", vorgabe: "Strg+W" },
+  { id: "tab.naechster", name: "Nächster Tab", gruppe: "Tabs", vorgabe: "Strg+Tab" },
+  { id: "tab.voriger", name: "Voriger Tab", gruppe: "Tabs", vorgabe: "Strg+Umschalt+Tab" },
+  { id: "tab.hinueber", name: "Tab in die andere Hälfte schieben", gruppe: "Tabs", vorgabe: "Strg+Umschalt+M" },
+  { id: "tab.loesen", name: "Tab in ein eigenes Fenster lösen", gruppe: "Tabs", vorgabe: "Strg+Umschalt+N" },
+  { id: "ansicht.teilen", name: "Ansicht teilen oder zusammenführen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+S" },
+  { id: "ansicht.wechseln", name: "In die andere Hälfte wechseln", gruppe: "Ansicht", vorgabe: "F6" },
+  { id: "ansicht.seitenleiste", name: "Seitenleiste ein- oder ausblenden", gruppe: "Ansicht", vorgabe: "Strg+B" },
+  { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
+];
+
+const SEITENVORGABEN: Record<string, string> = { einstellungen: "Strg+," };
+
+/** Der Befehl, der eine bestimmte Seite öffnet. Ihm kann jede Taste gegeben werden. */
+export function seitenbefehl(seite: string, titel: string): Befehl {
+  return { id: `seite:${seite}`, name: `Seite „${titel}“ öffnen`, gruppe: "Seiten", vorgabe: SEITENVORGABEN[seite] ?? "" };
+}
+
+const NAMEN: Record<string, string> = {
+  " ": "Leertaste",
+  "+": "Plus",
+  "-": "Minus",
+  Enter: "Eingabe",
+  Escape: "Esc",
+  Backspace: "Rück",
+  Delete: "Entf",
+  Insert: "Einfg",
+  Home: "Pos1",
+  End: "Ende",
+  PageUp: "Bild auf",
+  PageDown: "Bild ab",
+  ArrowLeft: "Links",
+  ArrowRight: "Rechts",
+  ArrowUp: "Hoch",
+  ArrowDown: "Runter",
+  Tab: "Tab",
+};
+
+type Tastendruck = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey">;
+
+/** Macht aus einem Tastendruck einen Namen wie "Strg+Umschalt+S". Liefert
+    null, solange nur Strg, Alt oder Umschalt gedrückt sind. */
+export function tasteAus(e: Tastendruck): string | null {
+  let name: string | undefined;
+  const ziffer = /^(?:Digit|Numpad)(\d)$/.exec(e.code ?? "");
+  if (ziffer) name = ziffer[1];
+  else if (/^F\d{1,2}$/.test(e.key)) name = e.key;
+  else if (e.key in NAMEN) name = NAMEN[e.key];
+  else if (e.key.length === 1) name = e.key.toUpperCase();
+  if (!name) return null;
+  return [e.ctrlKey && "Strg", e.altKey && "Alt", e.shiftKey && "Umschalt", name].filter(Boolean).join("+");
+}
+
+const SCHREIBTASTEN = new Set(["Strg+C", "Strg+V", "Strg+X", "Strg+A", "Strg+Z", "Strg+Y", "Strg+Umschalt+Z"]);
+
+/** Prüft, ob eine Taste als Kürzel taugt. Liefert den Grund, wenn nicht. */
+export function pruefeTaste(taste: string): string | null {
+  const teile = taste.split("+");
+  const strg = teile.includes("Strg");
+  const alt = teile.includes("Alt");
+  const fTaste = /^F\d{1,2}$/.test(teile[teile.length - 1]);
+  if (strg && alt) return "Strg und Alt zusammen gehen nicht, weil das auf deutschen Tastaturen AltGr ist.";
+  if (taste === "Alt+F4") return "Alt+F4 schließt unter Windows immer das Fenster.";
+  if (SCHREIBTASTEN.has(taste)) return `${taste} bleibt dem Schreiben vorbehalten (Kopieren, Einfügen, Rückgängig).`;
+  if (!strg && !alt && !fTaste) return "Bitte mit Strg oder Alt kombinieren oder eine F-Taste nehmen.";
+  return null;
+}
+
+/** Die Taste, die für einen Befehl gilt: die eigene, sonst die Vorgabe. */
+export function tasteFuer(befehl: Befehl, eigene: Tastenkuerzel): string {
+  return befehl.id in eigene ? eigene[befehl.id] : befehl.vorgabe;
+}
+
+/** Tabelle Taste → Befehl. Bei doppelter Belegung gewinnt der frühere Befehl. */
+export function belegung(befehle: Befehl[], eigene: Tastenkuerzel): Map<string, string> {
+  const tabelle = new Map<string, string>();
+  for (const befehl of befehle) {
+    const taste = tasteFuer(befehl, eigene);
+    if (taste && !tabelle.has(taste)) tabelle.set(taste, befehl.id);
+  }
+  return tabelle;
+}
+
+/** Der andere Befehl, der diese Taste schon hat. */
+export function belegtVon(taste: string, fuer: string, befehle: Befehl[], eigene: Tastenkuerzel): Befehl | null {
+  return befehle.find((b) => b.id !== fuer && tasteFuer(b, eigene) === taste) ?? null;
+}
+
+/** Trägt eine Taste ein. Entspricht sie der Vorgabe, wird der Eintrag entfernt. */
+export function mitTaste(eigene: Tastenkuerzel, befehl: Befehl, taste: string): Tastenkuerzel {
+  const neu = { ...eigene };
+  if (taste === befehl.vorgabe) delete neu[befehl.id];
+  else neu[befehl.id] = taste;
+  return neu;
+}
+
+/** Kürzel des eingebauten Browsers, die in der App nichts tun sollen
+    (neu laden, drucken, Seitensuche, Zoom und Ähnliches). */
+export const GESPERRT = new Set([
+  "F3",
+  "F5",
+  "F7",
+  "F12",
+  "Strg+F5",
+  "Umschalt+F5",
+  "Strg+R",
+  "Strg+Umschalt+R",
+  "Strg+P",
+  "Strg+Umschalt+P",
+  "Strg+F",
+  "Strg+G",
+  "Strg+Umschalt+G",
+  "Strg+J",
+  "Strg+U",
+  "Strg+S",
+  "Strg+O",
+  "Strg+N",
+  "Strg+H",
+  "Strg+D",
+  "Strg+E",
+  "Strg+L",
+  "Strg+Plus",
+  "Strg+Minus",
+  "Strg+0",
+  "Strg+Umschalt+I",
+  "Strg+Umschalt+J",
+  "Strg+Umschalt+C",
+  "Alt+Links",
+  "Alt+Rechts",
+]);
