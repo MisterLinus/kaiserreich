@@ -112,6 +112,13 @@ Archiv so, wie sie auf der Platte liegen: verschlüsselte bleiben verschlüsselt
 Datenordner. Zielordner, Zeitpunkt, Dauer und Umfang des letzten Exports stehen
 unter `[export]` in `einstellungen.toml`.
 
+Ist die Verschlüsselung an, lässt sich wahlweise **unverschlüsselt** exportieren.
+Das verlangt das Admin-Passwort. Die Datei heißt dann
+`Kaiserreich-Export-JJJJMMTT-HHMMSS-unverschluesselt.zip`, alle Inhalte stehen
+im Klartext darin und `schutz.toml` fehlt. Entpackt ergibt sie einen
+Datenordner ohne Admin-Schutz. Im Datenordner selbst ändert der Export nichts.
+Die letzte Wahl steht als `klartext` unter `[export]`.
+
 ## Admin-Schutz
 
 `schutz.toml` enthält, was zur Anmeldung nötig ist, aber kein Passwort und
@@ -130,7 +137,34 @@ keinen Schlüssel im Klartext:
 - `[[notfall]]`, zehnmal: je ein Salz und ein eigener Tresor mit demselben
   Hauptschlüssel. Ein verbrauchter Code wird aus der Datei entfernt.
 
+- `[merken]` (nur während „Angemeldet bleiben“ läuft): eine zufällige
+  `kennung` und ein `siegel`, das sie an den Hauptschlüssel bindet.
+
 Ohne diese Datei lassen sich verschlüsselte Daten nicht mehr öffnen.
+
+### Angemeldet bleiben
+
+Wer bei der Anmeldung „30 Tage angemeldet bleiben“ wählt, bekommt auf diesem
+PC einen Merkzettel: Hauptschlüssel, Kennung aus `[merken]` und Ablaufdatum.
+Der Merkzettel liegt **nicht** im Datenordner, sondern beim Windows-Konto unter
+`%APPDATA%\Kaiserreich\angemeldet\<Kennung des Datenordners>.bin`, verschlossen
+mit dem Datenschutz von Windows (DPAPI). Nur dasselbe Windows-Konto auf
+demselben PC kann ihn öffnen. Ein kopierter Stick oder Datenordner enthält ihn
+nicht. Beim Start gilt er nur, wenn das Datum nicht abgelaufen ist und die
+Kennung zu `schutz.toml` passt. Sperren von Hand löscht den Merkzettel dieses
+PCs. Ein neues Passwort, eine neue Authenticator-App, das Zurücksetzen mit
+Notfall-Code und der Knopf „Angemeldet bleiben beenden“ entfernen `[merken]`
+und machen damit die Merkzettel aller Geräte ungültig.
+
+### Sicherungen und Exporte eines früheren Schutzes
+
+Verschlüsselte Sicherungen und Exporte tragen die `schluessel_id` des Schutzes,
+unter dem sie entstanden sind, samt der `schutz.toml` von damals. Wird der
+Schutz entfernt und später neu eingerichtet, entsteht ein neuer Hauptschlüssel.
+Ältere verschlüsselte Sicherungen passen dann nicht mehr dazu. Die App
+kennzeichnet sie in der Liste und spielt sie nicht zurück, solange ein anderer
+Schutz eingerichtet ist. Ohne eingerichteten Schutz lassen sie sich
+zurückspielen. Danach gilt wieder das Passwort von damals.
 
 ### Verschlüsselte Dateien
 
@@ -152,6 +186,58 @@ eines Blocks besteht aus dem Nonce-Anfang, der Blocknummer und einer Marke für
 den letzten Block. So fällt auf, wenn Blöcke vertauscht, verändert oder am Ende
 abgeschnitten wurden, und Videos lassen sich ab einer beliebigen Stelle
 abspielen, ohne die ganze Datei zu entschlüsseln.
+
+## Nutzungszeit
+
+`nutzung.toml` im Datenordner hält fest, wie lange die App geöffnet war. Alle
+Zeiten sind Sekunden, Leerlauf wird nicht abgezogen.
+
+```toml
+formatversion = 1
+gesamt_sekunden = 11525
+
+[tage]
+"2026-12-14" = 2700
+
+[bereiche]
+abcdefgh12345 = 7200
+
+[[sitzungen]]
+beginn = "2026-12-14T17:00:00Z"
+sekunden = 1800
+```
+
+`tage` zählt nach der Uhr des Geräts, `bereiche` nach der Kennung des
+Arbeitsbereichs, der gerade vorn war. Eine Sitzung reicht vom Start der App bis
+zu ihrem Ende. Aufbewahrt werden die letzten 200 Sitzungen. Die App schreibt
+etwa einmal je Minute. Die Datei wird nie verschlüsselt, weil die App auch
+gesperrt weiterzählt. Sie ist in jeder Sicherung enthalten, löst aber allein
+keine neue Sicherung aus. Wird eine Sicherung zurückgespielt, gilt auch der
+Zählerstand von damals.
+
+## Fehlerbericht
+
+`.app/fehlerbericht.jsonl` enthält je Zeile einen Fehler als JSON:
+
+```json
+{"zeit":"2026-12-14T17:30:00Z","version":"0.1.0","quelle":"kern","meldung":"Die Sicherung hat nicht geklappt.","details":"…","anzahl":1}
+```
+
+`quelle` ist `oberflaeche`, `kern` oder `absturz`. Tritt derselbe Fehler direkt
+noch einmal auf, steigt nur `anzahl`. Aufbewahrt werden die letzten 300
+Einträge. Der Bericht bleibt auf dem Gerät und wird nie von selbst übertragen.
+Er ist nicht verschlüsselt und enthält Meldungen und Dateipfade, aber keine
+Inhalte von Artikeln. `.app/fehlerbericht-gesehen.txt` merkt sich, bis wohin
+der Bericht angesehen wurde. Weil er in `.app` liegt, ist er in keiner
+Sicherung und keinem Export.
+
+## Updates
+
+Unter `[updates]` in `einstellungen.toml` steht `beim_start` (ab Werk wahr):
+ob die App beim Start bei GitHub nachsieht. Sonst speichert ein Update nichts
+im Datenordner. Vor jedem Update entsteht eine Sicherung mit dem Kürzel
+`update` im Dateinamen. Wie eine neue Version veröffentlicht wird, steht in
+`docs/veroeffentlichen.md`.
 
 ## Speicherplätze
 

@@ -18,6 +18,11 @@
 //! * [`sicherung`], [`archiv`]: Sicherungen in einen zweiten Ordner
 //! * [`staende`]: bis zu fünf Speicherplätze je Arbeitsbereich
 //! * [`schoner`]: der Bildschirmschoner und seine eigenen Bilder
+//! * [`schutz`], [`krypto`]: Admin-Schutz und Verschlüsselung
+//! * [`export`]: der Komplett-Export als .zip
+//! * [`update`]: neuere Versionen finden, laden, prüfen, austauschen
+//! * [`fehlerbericht`]: was schiefging, lokal festgehalten
+//! * [`nutzung`]: wie lange die App geöffnet war
 //! * [`kennung`]: feste IDs für Artikel und Absätze
 //! * [`artikel`]: das Artikelformat mit Kopfbereich und Absätzen
 //! * [`sicht`]: Geheimnisstufen und wer was sehen darf
@@ -33,11 +38,13 @@ pub mod datenordner;
 pub mod einstellungen;
 pub mod export;
 pub mod fehler;
+pub mod fehlerbericht;
 pub mod fensterplatz;
 pub mod format;
 pub mod hauptmenue;
 pub mod kennung;
 pub mod krypto;
+pub mod nutzung;
 pub mod papierkorb;
 pub mod profile;
 pub mod schoner;
@@ -45,6 +52,7 @@ pub mod schutz;
 pub mod sicherung;
 pub mod sicht;
 pub mod staende;
+pub mod update;
 pub mod zeit;
 
 use serde::Serialize;

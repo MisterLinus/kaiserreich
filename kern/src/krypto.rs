@@ -195,7 +195,7 @@ pub fn ist_ausgenommen(rel: &Path) -> bool {
     if erster == ".app" || erster == "einstellungsprofile" {
         return true;
     }
-    teile.next().is_none() && ["kaiserreich.toml", "schutz.toml", "einstellungen.toml", "sitzung.toml"].contains(&erster.as_str())
+    teile.next().is_none() && ["kaiserreich.toml", "schutz.toml", "einstellungen.toml", "sitzung.toml", "nutzung.toml"].contains(&erster.as_str())
 }
 
 /// Der Schlüssel, mit dem eine Datei an diesem Platz zu schreiben ist.

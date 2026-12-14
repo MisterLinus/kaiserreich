@@ -110,6 +110,18 @@ pub enum Fehler {
     #[error("Es läuft bereits ein Export.")]
     ExportLaeuft,
 
+    #[error("Das Update hat nicht geklappt: {grund}")]
+    Update { grund: String },
+
+    #[error("GitHub ist gerade nicht erreichbar: {grund}")]
+    Netz { grund: String },
+
+    #[error("Es läuft bereits ein Update.")]
+    UpdateLaeuft,
+
+    #[error("Diese Sicherung wurde mit einem früheren Admin-Schutz verschlüsselt. Mit dem jetzigen Passwort lässt sie sich nicht öffnen. Um sie zurückzuspielen, schalte erst die Verschlüsselung aus und entferne den jetzigen Admin-Schutz. Danach gilt für diese Sicherung wieder das Passwort von damals.")]
+    FremderSchutz,
+
     #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
     Datei {
         pfad: PathBuf,
@@ -161,6 +173,10 @@ impl Fehler {
             Fehler::NichtEntschluesselbar(_) => "nicht_entschluesselbar",
             Fehler::Abgebrochen => "abgebrochen",
             Fehler::ExportLaeuft => "export_laeuft",
+            Fehler::Update { .. } => "update",
+            Fehler::Netz { .. } => "netz",
+            Fehler::UpdateLaeuft => "update_laeuft",
+            Fehler::FremderSchutz => "fremder_schutz",
             Fehler::Datei { .. } => "datei",
         }
     }

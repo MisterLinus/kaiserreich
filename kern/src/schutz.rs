@@ -19,6 +19,13 @@
 //! vergessen hat, setzt es mit einem Notfall-Code neu (und dem Code der
 //! Authenticator-App, falls eingerichtet).
 //!
+//! **Angemeldet bleiben:** Auf Wunsch stellt die App einen Merkzettel aus,
+//! mit dem sich dieses Gerät eine Weile ohne Passwort anmeldet. Er enthält
+//! den Hauptschlüssel und gehört deshalb nie in den Datenordner: Die Hülle
+//! legt ihn beim Windows-Konto ab, von Windows verschlüsselt. In
+//! `schutz.toml` steht nur eine Kennung dazu. Wechselt sie, gelten alle
+//! ausgestellten Merkzettel nicht mehr.
+//!
 //! Ehrliche Grenze: Der zweite Faktor schützt die Anmeldung in der App. Wer
 //! die Dateien in die Hand bekommt, steht nur vor der Verschlüsselung, und
 //! die ist so stark wie das Passwort und die Notfall-Codes.
@@ -51,6 +58,10 @@ const SCHRITT_SEKUNDEN: u64 = 30;
 const ZWECK_PASSWORT: &[u8] = b"kaiserreich/passwort";
 const ZWECK_NOTFALL: &[u8] = b"kaiserreich/notfall";
 const ZWECK_TOTP: &[u8] = b"kaiserreich/authenticator";
+const ZWECK_MERKEN: &[u8] = b"kaiserreich/merken";
+/// So lange gilt „Angemeldet bleiben“.
+pub const MERKEN_TAGE: u64 = 30;
+const TAG_SEKUNDEN: u64 = 24 * 60 * 60;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -116,6 +127,26 @@ struct Zweifaktor {
     letzter_schritt: u64,
 }
 
+/// Gehört zu „Angemeldet bleiben“. Nur Merkzettel mit dieser Kennung gelten.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Merken {
+    kennung: String,
+    /// Die Kennung, mit dem Hauptschlüssel versiegelt. Daran zeigt sich, ob
+    /// der Schlüssel eines Merkzettels der richtige ist.
+    siegel: String,
+}
+
+/// Der Merkzettel für „Angemeldet bleiben“. Er verlässt den Kern nur als
+/// Bytefolge, die die Hülle vom Betriebssystem verschlüsseln lässt.
+#[derive(Serialize, Deserialize)]
+struct Merkzettel {
+    formatversion: u32,
+    kennung: String,
+    schluessel: String,
+    ausgestellt: u64,
+    ablauf: u64,
+}
+
 /// Inhalt der Datei `schutz.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Akte {
@@ -134,6 +165,15 @@ struct Akte {
     zweifaktor: Option<Zweifaktor>,
     #[serde(default)]
     notfall: Vec<Fach>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merken: Option<Merken>,
+}
+
+/// Liest aus dem Text einer `schutz.toml`, etwa aus einer Sicherung, zu
+/// welchem Schlüssel sie gehört und ob damit verschlüsselt wurde.
+pub fn schluessel_in(text: &str) -> Option<(SchluesselId, bool)> {
+    let akte: Akte = toml::from_str(text).ok()?;
+    Some((akte.id().ok()?, akte.verschluesselung || akte.umstellung))
 }
 
 impl Akte {
@@ -306,6 +346,7 @@ impl Datenordner {
             passwort: Fach::neu(passwort.as_bytes(), kosten, &haupt, ZWECK_PASSWORT)?,
             zweifaktor: None,
             notfall,
+            merken: None,
         };
         self.schreibe_akte(&akte)?;
         Ok((Anmeldung { schluessel: haupt, id, verschluesselung: false, umstellung: false, notfallcode_benutzt: false }, codes))
@@ -369,6 +410,7 @@ impl Datenordner {
         let haupt = akte.passwort.oeffne(altes.as_bytes(), akte.kosten, ZWECK_PASSWORT).ok_or(Fehler::FalschesPasswort)?;
         pruefe_passwort(neues)?;
         akte.passwort = Fach::neu(neues.as_bytes(), akte.kosten, &haupt, ZWECK_PASSWORT)?;
+        akte.merken = None;
         self.schreibe_akte(&akte)
     }
 
@@ -395,6 +437,7 @@ impl Datenordner {
         pruefe_passwort(neues)?;
         akte.passwort = Fach::neu(neues.as_bytes(), akte.kosten, &haupt, ZWECK_PASSWORT)?;
         akte.notfall.remove(stelle);
+        akte.merken = None;
         self.schreibe_akte(&akte)?;
         Ok(Anmeldung { schluessel: haupt, id, verschluesselung: akte.verschluesselung, umstellung: akte.umstellung, notfallcode_benutzt: true })
     }
@@ -413,6 +456,8 @@ impl Datenordner {
         let mut akte = self.akte()?;
         let schritt = pruefe_totp(geheimnis, &saeubere(code), jetzt, 0).ok_or(Fehler::FalscherCode)?;
         akte.zweifaktor = Some(Zweifaktor { geheimnis: hex(&krypto::versiegle(haupt, geheimnis, ZWECK_TOTP)), letzter_schritt: schritt });
+        // Wer bisher ohne zweiten Faktor angemeldet blieb, meldet sich einmal neu an.
+        akte.merken = None;
         self.schreibe_akte(&akte)
     }
 
@@ -420,6 +465,67 @@ impl Datenordner {
         let mut akte = self.akte()?;
         akte.zweifaktor = None;
         self.schreibe_akte(&akte)
+    }
+
+    /// Zu welchem Schlüssel dieser Datenordner gehört, falls er geschützt ist.
+    pub fn schluessel_kennung(&self) -> Option<SchluesselId> {
+        self.lies_akte().ok().flatten().and_then(|a| a.id().ok())
+    }
+
+    /// Angemeldet bleiben: stellt einen Merkzettel aus, der [`MERKEN_TAGE`]
+    /// Tage gilt. Liefert ihn als Bytefolge und den Zeitpunkt, an dem er
+    /// abläuft (Sekunden seit 1970). Die Bytefolge enthält den
+    /// Hauptschlüssel und darf nur vom Betriebssystem verschlüsselt und
+    /// außerhalb des Datenordners abgelegt werden.
+    pub fn merke_anmeldung(&self, anmeldung: &Anmeldung, jetzt: u64) -> Ergebnis<(Vec<u8>, u64)> {
+        let mut akte = self.akte()?;
+        let gilt = |m: &Merken| aus_hex(&m.siegel).and_then(|s| krypto::entsiegle(&anmeldung.schluessel, &s, ZWECK_MERKEN)).is_some_and(|k| k == m.kennung.as_bytes());
+        let kennung = match &akte.merken {
+            Some(m) if gilt(m) => m.kennung.clone(),
+            _ => {
+                let kennung = hex(&krypto::zufall::<16>());
+                akte.merken = Some(Merken { siegel: hex(&krypto::versiegle(&anmeldung.schluessel, kennung.as_bytes(), ZWECK_MERKEN)), kennung: kennung.clone() });
+                self.schreibe_akte(&akte)?;
+                kennung
+            }
+        };
+        let ablauf = jetzt + MERKEN_TAGE * TAG_SEKUNDEN;
+        let zettel = Merkzettel { formatversion: FORMATVERSION, kennung, schluessel: hex(anmeldung.schluessel.bytes()), ausgestellt: jetzt, ablauf };
+        Ok((serde_json::to_vec(&zettel).expect("Ein Merkzettel ist immer schreibbar"), ablauf))
+    }
+
+    /// Meldet mit einem Merkzettel an, ohne Passwort und ohne zweiten
+    /// Faktor. Gilt der Zettel nicht (mehr), bleibt die App gesperrt.
+    /// Liefert auch, bis wann er gilt.
+    pub fn melde_an_gemerkt(&self, zettel: &[u8], jetzt: u64) -> Ergebnis<(Anmeldung, u64)> {
+        let akte = self.akte()?;
+        let id = akte.id()?;
+        let zettel: Merkzettel = serde_json::from_slice(zettel).map_err(|_| Fehler::Gesperrt)?;
+        let merken = akte.merken.as_ref().ok_or(Fehler::Gesperrt)?;
+        // Eine zurückgestellte Uhr verlängert nichts.
+        let zeit_passt = jetzt < zettel.ablauf && jetzt + TAG_SEKUNDEN >= zettel.ausgestellt && zettel.ablauf <= zettel.ausgestellt + MERKEN_TAGE * TAG_SEKUNDEN;
+        if zettel.formatversion > FORMATVERSION || !zeit_passt || !bool::from(zettel.kennung.as_bytes().ct_eq(merken.kennung.as_bytes())) {
+            return Err(Fehler::Gesperrt);
+        }
+        let mut bytes = aus_hex(&zettel.schluessel).ok_or(Fehler::Gesperrt)?;
+        let haupt = Schluessel::aus(&bytes);
+        bytes.zeroize();
+        let haupt = haupt.ok_or(Fehler::Gesperrt)?;
+        let passt = aus_hex(&merken.siegel).and_then(|s| krypto::entsiegle(&haupt, &s, ZWECK_MERKEN)).is_some_and(|k| k == merken.kennung.as_bytes());
+        if !passt {
+            return Err(Fehler::Gesperrt);
+        }
+        Ok((Anmeldung { schluessel: haupt, id, verschluesselung: akte.verschluesselung, umstellung: akte.umstellung, notfallcode_benutzt: false }, zettel.ablauf))
+    }
+
+    /// Beendet „Angemeldet bleiben“ auf allen Geräten: Kein ausgestellter
+    /// Merkzettel gilt danach noch.
+    pub fn vergiss_gemerkte(&self) -> Ergebnis<()> {
+        let mut akte = self.akte()?;
+        if akte.merken.take().is_some() {
+            self.schreibe_akte(&akte)?;
+        }
+        Ok(())
     }
 
     /// Ersetzt alle Notfall-Codes durch neue. Die alten gelten nicht mehr.
@@ -509,6 +615,75 @@ mod tests {
         let daten = Datenordner::neu(tmp.path().join("Daten"));
         let (anmeldung, codes) = daten.richte_schutz_ein_mit(PASSWORT, Kosten::PROBE, Kosten::PROBE).unwrap();
         (tmp, daten, anmeldung, codes)
+    }
+
+    #[test]
+    fn angemeldet_bleiben_gilt_dreissig_tage() {
+        let (_tmp, daten, anmeldung, _) = mit_schutz();
+        let (zettel, ablauf) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        assert_eq!(ablauf, JETZT + 30 * 24 * 3600);
+        assert!(!fs::read_to_string(daten.wurzel.join(DATEI)).unwrap().contains(&hex(anmeldung.schluessel.bytes())), "der Schlüssel steht nicht im Datenordner");
+
+        let (wieder, bis) = daten.melde_an_gemerkt(&zettel, JETZT + 29 * 24 * 3600).unwrap();
+        assert_eq!((wieder.schluessel.bytes(), wieder.id, bis), (anmeldung.schluessel.bytes(), anmeldung.id, ablauf));
+        assert!(matches!(daten.melde_an_gemerkt(&zettel, ablauf), Err(Fehler::Gesperrt)), "nach 30 Tagen ist Schluss");
+        assert!(matches!(daten.melde_an_gemerkt(&zettel, JETZT - 3 * 24 * 3600), Err(Fehler::Gesperrt)), "eine zurückgestellte Uhr hilft nicht");
+        assert!(matches!(daten.melde_an_gemerkt(b"Unsinn", JETZT), Err(Fehler::Gesperrt)));
+
+        // Ein zweites Gerät bekommt einen eigenen Zettel, der erste gilt weiter.
+        let (zweiter, _) = daten.merke_anmeldung(&anmeldung, JETZT + 100).unwrap();
+        assert!(daten.melde_an_gemerkt(&zettel, JETZT + 200).is_ok() && daten.melde_an_gemerkt(&zweiter, JETZT + 200).is_ok());
+    }
+
+    #[test]
+    fn angemeldet_bleiben_endet_mit_passwortwechsel_und_auf_wunsch() {
+        let (_tmp, daten, anmeldung, codes) = mit_schutz();
+        let (zettel, _) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        daten.vergiss_gemerkte().unwrap();
+        assert!(matches!(daten.melde_an_gemerkt(&zettel, JETZT + 10), Err(Fehler::Gesperrt)));
+        daten.vergiss_gemerkte().unwrap();
+
+        let (zettel, _) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        daten.aendere_passwort(PASSWORT, "Ein ganz neues Passwort").unwrap();
+        assert!(matches!(daten.melde_an_gemerkt(&zettel, JETZT + 10), Err(Fehler::Gesperrt)), "nach dem Passwortwechsel meldet sich jedes Gerät neu an");
+
+        let (zettel, _) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        daten.setze_passwort_zurueck(&codes[0], None, "Noch ein neues Passwort", JETZT).unwrap();
+        assert!(matches!(daten.melde_an_gemerkt(&zettel, JETZT + 10), Err(Fehler::Gesperrt)));
+
+        let (zettel, _) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        let (geheimnis, _) = daten.beginne_zweifaktor().unwrap();
+        daten.bestaetige_zweifaktor(&anmeldung.schluessel, &geheimnis, &app_code(&geheimnis, JETZT), JETZT).unwrap();
+        assert!(matches!(daten.melde_an_gemerkt(&zettel, JETZT + 10), Err(Fehler::Gesperrt)), "mit neuem zweiten Faktor ebenso");
+        // Danach überspringt ein neuer Zettel auch den zweiten Faktor.
+        let (zettel, _) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        assert!(daten.melde_an_gemerkt(&zettel, JETZT + 10).is_ok());
+    }
+
+    #[test]
+    fn merkzettel_eines_anderen_schutzes_gilt_nicht() {
+        let (_tmp, daten, anmeldung, _) = mit_schutz();
+        let (_tmp2, andere, fremde, _) = mit_schutz();
+        let (zettel, _) = daten.merke_anmeldung(&anmeldung, JETZT).unwrap();
+        andere.merke_anmeldung(&fremde, JETZT).unwrap();
+        assert!(matches!(andere.melde_an_gemerkt(&zettel, JETZT + 10), Err(Fehler::Gesperrt)));
+        // Auch nicht, wenn jemand die Kennung in die fremde Datei schreibt: Der Schlüssel passt nicht zum Siegel.
+        let text = fs::read_to_string(daten.wurzel.join(DATEI)).unwrap();
+        let kennung = text.lines().find_map(|z| z.strip_prefix("kennung = ")).unwrap().trim_matches('"').to_string();
+        let fremd = fs::read_to_string(andere.wurzel.join(DATEI)).unwrap();
+        let alt = fremd.lines().find_map(|z| z.strip_prefix("kennung = ")).unwrap().trim_matches('"').to_string();
+        fs::write(andere.wurzel.join(DATEI), fremd.replace(&alt, &kennung)).unwrap();
+        assert!(matches!(andere.melde_an_gemerkt(&zettel, JETZT + 10), Err(Fehler::Gesperrt)));
+    }
+
+    #[test]
+    fn schluessel_einer_schutzdatei_lesen() {
+        let (_tmp, daten, anmeldung, _) = mit_schutz();
+        let text = fs::read_to_string(daten.wurzel.join(DATEI)).unwrap();
+        assert_eq!(schluessel_in(&text), Some((anmeldung.id, false)));
+        assert_eq!(daten.schluessel_kennung(), Some(anmeldung.id));
+        assert_eq!(schluessel_in("kein toml ="), None);
+        assert_eq!(Datenordner::neu(daten.wurzel.join("leer")).schluessel_kennung(), None);
     }
 
     /// Der Code, den die Authenticator-App zu dieser Zeit zeigt.

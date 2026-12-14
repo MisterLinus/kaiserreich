@@ -38,6 +38,7 @@ use crate::dateiname::freier_pfad;
 use crate::datenordner::{Datenordner, Datenort, Ortsart, Umgebung};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::{self, FORMATVERSION};
+use crate::krypto::SchluesselId;
 
 pub const STANDARD_ORDNER: &str = "Kaiserreich-Sicherungen";
 const BELEG: &str = "sicherung.toml";
@@ -45,7 +46,7 @@ const MEDIEN: &str = "medien";
 const VORSATZ: &str = "sicherung-";
 /// Ändert sich bei jedem Lauf oder jeder Anmeldung und sagt nichts über
 /// die Daten aus. Löst für sich allein keine neue Sicherung aus.
-const FLUECHTIG: &[&str] = &["sitzung.toml", crate::schutz::DATEI];
+const FLUECHTIG: &[&str] = &["sitzung.toml", crate::schutz::DATEI, crate::nutzung::DATEI];
 const VIDEO_ENDUNGEN: &[&str] = &["mp4", "webm", "mkv", "mov", "avi", "m4v", "wmv", "mpg", "mpeg"];
 
 fn ist_video(rel: &str) -> bool {
@@ -146,6 +147,8 @@ pub enum Anlass {
     Hand,
     /// Der Stand unmittelbar, bevor etwas Älteres zurückgespielt wurde.
     Vorher,
+    /// Der Stand unmittelbar vor einem Update der App.
+    Update,
 }
 
 impl Anlass {
@@ -155,6 +158,7 @@ impl Anlass {
             Anlass::Schliessen => "ende",
             Anlass::Hand => "hand",
             Anlass::Vorher => "vorher",
+            Anlass::Update => "update",
         }
     }
 
@@ -197,6 +201,10 @@ pub struct Sicherung {
     pub medien: usize,
     /// Gesetzt, wenn das Archiv nicht lesbar ist.
     pub problem: Option<String>,
+    /// Wahr, wenn die Sicherung mit einem früheren Admin-Schutz
+    /// verschlüsselt wurde und sich mit dem jetzigen nicht öffnen lässt.
+    #[serde(default)]
+    pub fremder_schutz: bool,
 }
 
 /// Was ein Sicherungslauf getan hat.
@@ -226,12 +234,30 @@ fn lies_beleg(archiv: &Path) -> Ergebnis<Beleg> {
     Ok(beleg)
 }
 
-fn beschreibe(archiv: &Path) -> Sicherung {
+/// Ob dieses Archiv mit einem anderen Schlüssel verschlüsselt wurde als
+/// dem, der jetzt gilt. Ohne jetzigen Schutz ist das nie so: Dann kommt der
+/// Schutz von damals beim Zurückspielen mit zurück.
+fn hat_fremden_schutz(archiv: &Path, jetzt: Option<SchluesselId>) -> bool {
+    let Some(jetzt) = jetzt else { return false };
+    let damals = archiv::lies_eintrag(archiv, crate::schutz::DATEI).ok().flatten().and_then(|b| String::from_utf8(b).ok()).and_then(|t| crate::schutz::schluessel_in(&t));
+    matches!(damals, Some((id, true)) if id != jetzt)
+}
+
+fn beschreibe(archiv: &Path, schluessel: Option<SchluesselId>) -> Sicherung {
     let datei = archiv.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let groesse = fs::metadata(archiv).map(|m| m.len()).unwrap_or(0);
     match lies_beleg(archiv) {
-        Ok(b) => Sicherung { datei, erstellt: Some(b.erstellt), anlass: Some(b.anlass), groesse, texte: b.texte, medien: b.medien.len(), problem: None },
-        Err(fehler) => Sicherung { datei, erstellt: None, anlass: None, groesse, texte: 0, medien: 0, problem: Some(fehler.to_string()) },
+        Ok(b) => Sicherung {
+            datei,
+            erstellt: Some(b.erstellt),
+            anlass: Some(b.anlass),
+            groesse,
+            texte: b.texte,
+            medien: b.medien.len(),
+            problem: None,
+            fremder_schutz: hat_fremden_schutz(archiv, schluessel),
+        },
+        Err(fehler) => Sicherung { datei, erstellt: None, anlass: None, groesse, texte: 0, medien: 0, problem: Some(fehler.to_string()), fremder_schutz: false },
     }
 }
 
@@ -290,7 +316,8 @@ impl Datenordner {
 
     /// Die vorhandenen Sicherungen, die neueste zuerst.
     pub fn sicherungen(&self, basis: &Path) -> Vec<Sicherung> {
-        self.archive(basis).iter().map(|p| beschreibe(p)).collect()
+        let schluessel = self.schluessel_kennung();
+        self.archive(basis).iter().map(|p| beschreibe(p, schluessel)).collect()
     }
 
     /// Entfernt aus dem Ordner `medien` alles, was in keiner verbliebenen
@@ -383,7 +410,7 @@ impl Datenordner {
             }
         }
         let medien_entfernt = self.raeume_medien_auf(basis);
-        Ok(Lauf { neu: Some(beschreibe(&ziel)), medien_kopiert, entfernt, medien_entfernt })
+        Ok(Lauf { neu: Some(beschreibe(&ziel, self.schluessel_kennung())), medien_kopiert, entfernt, medien_entfernt })
     }
 
     fn archiv_namens(&self, basis: &Path, datei: &str) -> Ergebnis<PathBuf> {
@@ -399,6 +426,9 @@ impl Datenordner {
     pub fn spiele_sicherung_zurueck(&self, basis: &Path, datei: &str, regeln: &Sicherungseinstellung) -> Ergebnis<Option<Sicherung>> {
         let archiv_pfad = self.archiv_namens(basis, datei)?;
         let beleg = lies_beleg(&archiv_pfad)?;
+        if hat_fremden_schutz(&archiv_pfad, self.schluessel_kennung()) {
+            return Err(Fehler::FremderSchutz);
+        }
         let enthalten = archiv::pruefe(&archiv_pfad)?;
         // Eine Sicherung mehr behalten, damit die gewählte nicht gerade jetzt weggeräumt wird.
         let mit_einer_mehr = Sicherungseinstellung { behalten: regeln.behalten.saturating_add(1), ..regeln.clone() };
@@ -454,6 +484,71 @@ mod tests {
 
     use super::*;
     use crate::datenordner::Art;
+
+    #[test]
+    fn sicherung_eines_frueheren_schutzes_wird_erkannt_und_nicht_eingespielt() {
+        use crate::krypto::Kosten;
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        let basis = tmp.path().join("Sicherungen");
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let artikel = welt.artikel_ordner().join("Kaiser.md");
+        crate::ablage::schreibe_atomar(&artikel, b"Der Kaiser von damals").unwrap();
+
+        // Erster Schutz mit Verschlüsselung, dann eine Sicherung.
+        let (erste, _) = daten.richte_schutz_ein_mit("Passwort von damals", Kosten::PROBE, Kosten::PROBE).unwrap();
+        daten.schliesse_auf(&erste);
+        daten.setze_verschluesselung(&erste, true, &mut |_, _| {}).unwrap();
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        assert!(!alt.fremder_schutz, "mit dem Schutz von jetzt ist sie lesbar");
+
+        // Schutz entfernen und neu einrichten: ein neuer Schlüssel.
+        daten.setze_verschluesselung(&erste, false, &mut |_, _| {}).unwrap();
+        daten.entferne_schutz("Passwort von damals").unwrap();
+        assert!(!daten.sicherungen(&basis)[0].fremder_schutz, "ohne Schutz käme der von damals mit zurück");
+        let (zweite, _) = daten.richte_schutz_ein_mit("Passwort von heute", Kosten::PROBE, Kosten::PROBE).unwrap();
+        daten.schliesse_auf(&zweite);
+        crate::ablage::schreibe_atomar(&artikel, b"Der Kaiser von heute").unwrap();
+
+        let liste = daten.sicherungen(&basis);
+        assert!(liste.iter().find(|s| s.datei == alt.datei).unwrap().fremder_schutz);
+        assert!(matches!(daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)), Err(Fehler::FremderSchutz)));
+        assert_eq!(crate::ablage::lies_bytes(&artikel).unwrap(), b"Der Kaiser von heute", "nichts wurde angefasst");
+        assert_eq!(daten.sicherungen(&basis).len(), liste.len(), "auch keine Sicherung von vorher entsteht");
+
+        // Der beschriebene Weg: jetzigen Schutz entfernen, dann gilt das Passwort von damals.
+        daten.entferne_schutz("Passwort von heute").unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        let wieder = daten.melde_an("Passwort von damals", None, 1_800_000_000).unwrap();
+        daten.schliesse_auf(&wieder);
+        assert_eq!(crate::ablage::lies_bytes(&artikel).unwrap(), b"Der Kaiser von damals");
+        daten.schliesse_ab();
+    }
+
+    #[test]
+    fn sicherung_vor_einem_update_entsteht_immer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        let basis = tmp.path().join("Sicherungen");
+        daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        daten.sichere(&basis, Anlass::Start, &regeln(30)).unwrap().neu.unwrap();
+        let update = daten.sichere(&basis, Anlass::Update, &regeln(30)).unwrap().neu.expect("auch ohne Änderung");
+        assert_eq!(update.anlass, Some(Anlass::Update));
+        assert!(update.datei.ends_with("-update.zip"), "{}", update.datei);
+    }
+
+    #[test]
+    fn nutzungszeit_allein_loest_keine_sicherung_aus() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        let basis = tmp.path().join("Sicherungen");
+        daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        daten.sichere(&basis, Anlass::Start, &regeln(30)).unwrap().neu.unwrap();
+        daten.zaehle_nutzung("2026-12-14T18:00:00Z".parse().unwrap(), "2026-12-14", 60, None).unwrap();
+        assert!(daten.sichere(&basis, Anlass::Schliessen, &regeln(30)).unwrap().neu.is_none());
+        let hand = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        assert!(archiv::pruefe(&basis.join(format!("daten-{}", daten.kennung().unwrap())).join(&hand.datei)).unwrap().iter().any(|n| n == "nutzung.toml"), "gesichert wird sie trotzdem");
+    }
 
     fn regeln(behalten: u32) -> Sicherungseinstellung {
         Sicherungseinstellung { behalten, ..Default::default() }

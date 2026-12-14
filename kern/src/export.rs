@@ -53,6 +53,9 @@ pub struct Exporteinstellung {
     /// Wie groß der Datenordner beim letzten Export war, in Byte.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub umfang: Option<u64>,
+    /// Ob zuletzt unverschlüsselt exportiert wurde. Nur als Vorbelegung.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub klartext: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -74,6 +77,36 @@ pub struct Export {
     pub umfang: u64,
     /// Größe der .zip-Datei in Byte.
     pub groesse: u64,
+    /// Wahr, wenn verschlüsselte Dateien dafür entschlüsselt wurden.
+    pub klartext: bool,
+}
+
+/// Wie exportiert wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Alles so, wie es auf der Platte liegt.
+    WieGespeichert,
+    /// Verschlüsselte Dateien werden entschlüsselt, der Admin-Schutz bleibt
+    /// draußen. Der Export lässt sich dann ohne Kaiserreich öffnen.
+    Klartext,
+}
+
+/// Zählt mit, was aus einer Datei gelesen wird, und bricht auf Wunsch ab.
+struct Mitleser<'a, R> {
+    quelle: R,
+    abbruch: &'a AtomicBool,
+    gelesen: &'a mut dyn FnMut(u64),
+}
+
+impl<R: Read> Read for Mitleser<'_, R> {
+    fn read(&mut self, puffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.abbruch.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("abgebrochen"));
+        }
+        let anzahl = self.quelle.read(puffer)?;
+        (self.gelesen)(anzahl as u64);
+        Ok(anzahl)
+    }
 }
 
 /// Wie viel ein Export umfassen würde. Dient der Schätzung vorab.
@@ -99,14 +132,15 @@ fn rel_in(basis: &Path, pfad: &Path) -> Option<String> {
 }
 
 impl Datenordner {
-    fn dateien_zum_export(&self, auslassen: &[&Path]) -> Ergebnis<Vec<archiv::Datei>> {
+    fn dateien_zum_export(&self, auslassen: &[&Path], form: Form) -> Ergebnis<Vec<archiv::Datei>> {
         let innen: Vec<String> = auslassen.iter().filter_map(|p| rel_in(&self.wurzel, p)).collect();
-        archiv::sammle(&self.wurzel, &|rel| ist_export(rel) || innen.iter().any(|i| i == rel))
+        let ohne_schutz = form == Form::Klartext;
+        archiv::sammle(&self.wurzel, &|rel| ist_export(rel) || innen.iter().any(|i| i == rel) || (ohne_schutz && rel == crate::schutz::DATEI))
     }
 
     /// Wie viele Dateien und Byte ein Export jetzt umfassen würde.
     pub fn exportumfang(&self, auslassen: &[&Path]) -> Ergebnis<Umfang> {
-        let dateien = self.dateien_zum_export(auslassen)?;
+        let dateien = self.dateien_zum_export(auslassen, Form::WieGespeichert)?;
         Ok(Umfang { dateien: dateien.len(), bytes: dateien.iter().map(|d| d.groesse).sum() })
     }
 
@@ -116,7 +150,14 @@ impl Datenordner {
     /// Byte. Wird `abbruch` gesetzt, hört der Export auf und hinterlässt
     /// keine halbe Datei.
     pub fn exportiere(&self, zielordner: &Path, auslassen: &[&Path], abbruch: &AtomicBool, melde: &mut dyn FnMut(u64, u64)) -> Ergebnis<Export> {
-        let dateien = self.dateien_zum_export(auslassen)?;
+        self.exportiere_als(Form::WieGespeichert, zielordner, auslassen, abbruch, melde)
+    }
+
+    /// Wie [`Datenordner::exportiere`], aber mit Wahl der Form. Für
+    /// [`Form::Klartext`] muss die Spielleitung angemeldet sein, sonst
+    /// lassen sich verschlüsselte Dateien nicht öffnen.
+    pub fn exportiere_als(&self, form: Form, zielordner: &Path, auslassen: &[&Path], abbruch: &AtomicBool, melde: &mut dyn FnMut(u64, u64)) -> Ergebnis<Export> {
+        let dateien = self.dateien_zum_export(auslassen, form)?;
         if dateien.is_empty() {
             return Err(Fehler::NichtsZuSichern);
         }
@@ -124,7 +165,10 @@ impl Datenordner {
         fs::create_dir_all(zielordner).map_err(Fehler::datei(zielordner))?;
         let erstellt = jetzt();
         let stempel = erstellt.to_zoned_datetime(TimeZone::system()).strftime("%Y%m%d-%H%M%S").to_string();
-        let ziel = freier_pfad(zielordner, &format!("{VORSATZ}{stempel}"), "zip");
+        // Ein offener Export aus einem geschützten Ordner sagt das im Namen.
+        let klartext = form == Form::Klartext && self.ist_geschuetzt();
+        let zusatz = if klartext { "-unverschluesselt" } else { "" };
+        let ziel = freier_pfad(zielordner, &format!("{VORSATZ}{stempel}{zusatz}"), "zip");
         let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let hilfsdatei = zielordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
         let archivfehler = |e: zip::result::ZipError| Fehler::Archiv { pfad: ziel.clone(), grund: e.to_string() };
@@ -136,7 +180,28 @@ impl Datenordner {
             let mut fertig: u64 = 0;
             melde(0, umfang);
             for d in &dateien {
-                let dicht = ist_dicht(&d.rel) || krypto::datei_ist_verschluesselt(&d.pfad);
+                let verschluesselt = krypto::datei_ist_verschluesselt(&d.pfad);
+                if verschluesselt && form == Form::Klartext {
+                    let art = SimpleFileOptions::default()
+                        .compression_method(if ist_dicht(&d.rel) { CompressionMethod::Stored } else { CompressionMethod::Deflated })
+                        .large_file(d.groesse >= 0xffff_0000);
+                    zip.start_file(d.rel.as_str(), art).map_err(archivfehler)?;
+                    let vorher = fertig;
+                    let mut gelesen = |anzahl: u64| {
+                        fertig += anzahl;
+                        melde(fertig.min(umfang), umfang);
+                    };
+                    let datei = fs::File::open(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
+                    let mut quelle = Mitleser { quelle: std::io::BufReader::with_capacity(PUFFER, datei), abbruch, gelesen: &mut gelesen };
+                    let ergebnis = krypto::entschluessle_strom(&mut quelle, &mut zip, &d.pfad);
+                    if abbruch.load(Ordering::Relaxed) {
+                        return Err(Fehler::Abgebrochen);
+                    }
+                    ergebnis?;
+                    debug_assert!(fertig >= vorher);
+                    continue;
+                }
+                let dicht = ist_dicht(&d.rel) || verschluesselt;
                 let art = SimpleFileOptions::default()
                     .compression_method(if dicht { CompressionMethod::Stored } else { CompressionMethod::Deflated })
                     .large_file(d.groesse >= 0xffff_0000);
@@ -167,7 +232,7 @@ impl Datenordner {
         })?;
         melde(umfang, umfang);
         let groesse = fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0);
-        Ok(Export { datei: ziel, erstellt, dateien: dateien.len(), umfang, groesse })
+        Ok(Export { datei: ziel, erstellt, dateien: dateien.len(), umfang, groesse, klartext })
     }
 }
 
@@ -259,6 +324,54 @@ mod tests {
         let artikel = archiv::lies_eintrag(&export.datei, "Welt/artikel/Kaiser.md").unwrap().unwrap();
         assert!(krypto::ist_verschluesselt(&artikel));
         assert!(namen(&export.datei).iter().any(|n| n == "schutz.toml"), "der Schlüssel zum Öffnen reist mit");
+        assert!(!export.klartext);
         daten.schliesse_ab();
+    }
+
+    #[test]
+    fn export_im_klartext_oeffnet_sich_ohne_die_app() {
+        let (tmp, daten) = aufbau();
+        let (anmeldung, _) = daten.richte_schutz_ein_mit("Rabe mit Krone 1252", krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        daten.schliesse_auf(&anmeldung);
+        daten.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let umfang = daten.exportumfang(&[]).unwrap();
+        let mut verlauf = Vec::new();
+        let export = daten.exportiere_als(Form::Klartext, &tmp.path().join("Exporte"), &[], &AtomicBool::new(false), &mut |f, g| verlauf.push((f, g))).unwrap();
+
+        assert!(export.klartext);
+        assert!(export.datei.file_name().unwrap().to_string_lossy().ends_with("-unverschluesselt.zip"));
+        let inhalt = namen(&export.datei);
+        assert!(!inhalt.iter().any(|n| n == "schutz.toml"), "der Admin-Schutz bleibt draußen");
+        assert_eq!(export.dateien, umfang.dateien - 1);
+        let artikel = archiv::lies_eintrag(&export.datei, "Welt/artikel/Kaiser.md").unwrap().unwrap();
+        assert_eq!(String::from_utf8(artikel).unwrap(), "Der Kaiser. ".repeat(5000));
+        assert_eq!(archiv::lies_eintrag(&export.datei, "Welt/medien/film.mp4").unwrap().unwrap(), vec![9u8; 700_000]);
+        assert!(verlauf.windows(2).all(|p| p[0].0 <= p[1].0) && verlauf.last().map(|l| l.0 == l.1).unwrap_or(false));
+        assert!(krypto::datei_ist_verschluesselt(&daten.wurzel.join("Welt").join("artikel").join("Kaiser.md")), "im Datenordner bleibt alles verschlüsselt");
+
+        // Abbrechen geht auch mitten in einer verschlüsselten Datei.
+        let abbruch = AtomicBool::new(false);
+        let ziel = tmp.path().join("Abbruch");
+        let ergebnis = daten.exportiere_als(Form::Klartext, &ziel, &[], &abbruch, &mut |fertig, _| {
+            if fertig > 0 {
+                abbruch.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(matches!(ergebnis, Err(Fehler::Abgebrochen)));
+        assert_eq!(fs::read_dir(&ziel).unwrap().count(), 0);
+
+        // Gesperrt lässt sich nichts im Klartext herausgeben.
+        daten.schliesse_ab();
+        let gesperrt = daten.exportiere_als(Form::Klartext, &ziel, &[], &AtomicBool::new(false), &mut |_, _| {});
+        assert!(matches!(gesperrt, Err(Fehler::NichtEntschluesselbar(_))), "{gesperrt:?}");
+        assert_eq!(fs::read_dir(&ziel).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn klartext_ohne_schutz_ist_ein_gewoehnlicher_export() {
+        let (tmp, daten) = aufbau();
+        let export = daten.exportiere_als(Form::Klartext, &tmp.path().join("Exporte"), &[], &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        assert!(!export.klartext);
+        assert!(!export.datei.to_string_lossy().contains("unverschluesselt"));
     }
 }

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::ablage;
 use crate::dateiname::{dateiname, freier_pfad};
 use crate::export::Exporteinstellung;
+use crate::update::Updateeinstellung;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::{self, FORMATVERSION};
@@ -274,6 +275,8 @@ pub struct Einstellungen {
     pub bildschirmschoner: Bildschirmschoner,
     #[serde(default)]
     pub export: Exporteinstellung,
+    #[serde(default)]
+    pub updates: Updateeinstellung,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
@@ -292,6 +295,7 @@ impl Default for Einstellungen {
             sicherung: Sicherungseinstellung::default(),
             bildschirmschoner: Bildschirmschoner::default(),
             export: Exporteinstellung::default(),
+            updates: Updateeinstellung::default(),
             tastenkuerzel: Tastenkuerzel::new(),
             weitere: toml::Table::new(),
         }
