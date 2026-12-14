@@ -7,9 +7,11 @@
 //! jede Anfrage aus dem Fenster als Anfrage der Spielleitung.
 
 use kaiserreich_kern::datenordner::{Art, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort};
+use kaiserreich_kern::einstellungen::{Aussehen, Design};
 use kaiserreich_kern::{AppInfo, Fehler};
 use serde::Serialize;
-use tauri::{Manager, State, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, Theme, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 struct Zustand {
     ort: Option<Datenort>,
@@ -76,9 +78,76 @@ fn arbeitsbereich_anlegen(zustand: State<'_, Zustand>, name: String, art: Art) -
     Ok(Eintrag { ordner: bereich.ordner.clone(), ergebnis: Ok(bereich) }.into())
 }
 
+/// Das Aussehen samt allem, was die Oberfläche zum Anzeigen braucht.
+#[derive(Serialize)]
+struct AussehenAntwort {
+    aussehen: Aussehen,
+    hintergrund_pfad: Option<String>,
+    /// Gesetzt, wenn die Einstellungsdatei nicht lesbar war und Vorgaben gelten.
+    warnung: Option<String>,
+}
+
+fn antwort(app: &AppHandle, daten: &Datenordner, aussehen: Aussehen, warnung: Option<String>) -> AussehenAntwort {
+    let pfad = aussehen.hintergrund.as_deref().and_then(|name| daten.hintergrund_pfad(name));
+    if pfad.is_some() {
+        // Das Fenster darf nur Dateien aus dem Hintergrund-Ordner laden.
+        let _ = app.asset_protocol_scope().allow_directory(daten.hintergrund_ordner(), false);
+    }
+    // Die Titelleiste von Windows folgt dem gewählten Design.
+    if let Some(fenster) = app.get_webview_window("main") {
+        let _ = fenster.set_theme(match aussehen.design {
+            Design::System => None,
+            Design::Hell => Some(Theme::Light),
+            Design::Dunkel => Some(Theme::Dark),
+        });
+    }
+    AussehenAntwort { hintergrund_pfad: pfad.map(|p| p.to_string_lossy().into_owned()), aussehen, warnung }
+}
+
+#[tauri::command]
+fn aussehen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<AussehenAntwort, Fehler> {
+    let daten = zustand.datenordner()?;
+    Ok(match daten.lies_einstellungen() {
+        Ok(e) => antwort(&app, &daten, e.aussehen, None),
+        Err(fehler) => antwort(&app, &daten, Aussehen::default(), Some(fehler.to_string())),
+    })
+}
+
+/// Speichert das Aussehen. Ist die Einstellungsdatei unlesbar oder zu neu,
+/// wird sie nicht überschrieben, sondern der Fehler gemeldet.
+#[tauri::command]
+fn aussehen_speichern(app: AppHandle, zustand: State<'_, Zustand>, aussehen: Aussehen) -> Result<AussehenAntwort, Fehler> {
+    let daten = zustand.datenordner()?;
+    let mut einstellungen = daten.lies_einstellungen()?;
+    einstellungen.aussehen = aussehen.bereinigt();
+    daten.speichere_einstellungen(&einstellungen)?;
+    Ok(antwort(&app, &daten, einstellungen.aussehen, None))
+}
+
+/// Lässt den Nutzer ein Bild wählen, kopiert es in den Datenordner und
+/// setzt es als Hintergrund. Die Oberfläche nennt dabei nie selbst Pfade.
+#[tauri::command]
+async fn hintergrund_waehlen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Option<AussehenAntwort>, Fehler> {
+    let daten = zustand.datenordner()?;
+    let mut einstellungen = daten.lies_einstellungen()?;
+    let wahl = app
+        .dialog()
+        .file()
+        .set_title("Hintergrundbild wählen")
+        .add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"])
+        .blocking_pick_file();
+    let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    einstellungen.aussehen.hintergrund = Some(daten.uebernimm_hintergrund(&quelle)?);
+    daten.speichere_einstellungen(&einstellungen)?;
+    Ok(Some(antwort(&app, &daten, einstellungen.aussehen, None)))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let ort = bestimme_datenort(&Umgebung::aus_system()).ok();
 
@@ -94,7 +163,15 @@ pub fn run() {
             app.manage(Zustand { ort });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info, datenort, arbeitsbereiche, arbeitsbereich_anlegen])
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            datenort,
+            arbeitsbereiche,
+            arbeitsbereich_anlegen,
+            aussehen,
+            aussehen_speichern,
+            hintergrund_waehlen
+        ])
         .run(tauri::generate_context!())
         .expect("Kaiserreich konnte nicht gestartet werden");
 }
