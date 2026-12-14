@@ -47,6 +47,12 @@ pub enum Fehler {
     #[error("Der Speicherplatz {0} ist leer oder es gibt ihn nicht.")]
     SpeicherplatzFehlt(u8),
 
+    #[error("Die Effektdatei {pfad} ist nicht lesbar: {grund}")]
+    Effektdatei { pfad: PathBuf, grund: String },
+
+    #[error("Zu diesem Bild lassen sich keine Effekte speichern.")]
+    KeinHintergrund,
+
     #[error("Das Archiv {pfad} ist nicht lesbar: {grund}")]
     Archiv { pfad: PathBuf, grund: String },
 
@@ -162,6 +168,8 @@ impl Fehler {
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
             Fehler::Archiv { .. } => "archiv",
+            Fehler::Effektdatei { .. } => "effektdatei",
+            Fehler::KeinHintergrund => "kein_hintergrund",
             Fehler::SicherungFehlt => "sicherung_fehlt",
             Fehler::NichtsZuSichern => "nichts_zu_sichern",
             Fehler::PapierkorbFehlt => "papierkorb_fehlt",

@@ -204,7 +204,7 @@ impl Datenordner {
         Papierkorb::neu(&self.wurzel)
     }
 
-    fn bereiche(&self) -> Ergebnis<Vec<Arbeitsbereich>> {
+    pub(crate) fn bereiche(&self) -> Ergebnis<Vec<Arbeitsbereich>> {
         Ok(self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).collect())
     }
 

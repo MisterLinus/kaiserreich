@@ -55,13 +55,16 @@ pub struct Hauptmenue {
     /// 0 bis 100
     #[serde(default = "standard_lautstaerke")]
     pub lautstaerke: u8,
+    /// Ob bewegte Effekte über den Hintergründen laufen.
+    #[serde(default = "wahr")]
+    pub effekte: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Hauptmenue {
     fn default() -> Self {
-        Self { wechsel: true, takt: standard_takt(), musik: true, lautstaerke: standard_lautstaerke(), weitere: toml::Table::new() }
+        Self { wechsel: true, takt: standard_takt(), musik: true, lautstaerke: standard_lautstaerke(), effekte: true, weitere: toml::Table::new() }
     }
 }
 
@@ -136,6 +139,8 @@ impl Arbeitsbereich {
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
         crate::ablage::uebernimm(quelle, &ziel, crate::ablage::Zustand::WieAmPlatz)?;
+        // Liegt neben dem Bild eine Effektdatei, kommt sie mit.
+        crate::effekte::uebernimm(quelle, &ziel);
         Ok(ziel)
     }
 }
@@ -362,6 +367,34 @@ mod tests {
         let text = tmp.path().join("liste.txt");
         fs::write(&text, b"x").unwrap();
         assert!(matches!(welt.uebernimm_menue_hintergrund(&text), Err(Fehler::KeinBild(_))));
+    }
+
+    #[test]
+    fn effekte_kommen_mit_dem_bild_und_lassen_sich_nur_dort_speichern() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("daten"));
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let quelle = tmp.path().join("Lager.png");
+        fs::write(&quelle, b"bild").unwrap();
+        fs::write(tmp.path().join("Lager.png.effekte.toml"), "formatversion = 1\n[[effekt]]\nart = \"glut\"\nx = 84\ny = 84\nbreite = 9\nhoehe = 10\n").unwrap();
+
+        let bild = welt.uebernimm_menue_hintergrund(&quelle).unwrap();
+        let effekte = crate::effekte::lies(&bild);
+        assert_eq!((effekte.len(), effekte[0].art), (1, crate::effekte::Art::Glut));
+        // Die Effektdatei ist kein Hintergrund.
+        assert_eq!(welt.menue_hintergruende().len(), 1);
+
+        let mut neu = effekte.clone();
+        neu[0].x = 86.5;
+        let gespeichert = daten.speichere_effekte(&bild, neu).unwrap();
+        assert_eq!(crate::effekte::lies(&bild)[0].x, 86.5);
+        assert_eq!(gespeichert.len(), 1);
+        assert!(matches!(daten.speichere_effekte(&quelle, gespeichert), Err(Fehler::KeinHintergrund)));
+        assert!(!tmp.path().join("Lager.png.effekte.toml.effekte.toml").exists());
+
+        // Alte Einstellungsdateien ohne den Schalter lassen die Effekte an.
+        let alt: Hauptmenue = toml::from_str("wechsel = true").unwrap();
+        assert!(alt.effekte);
     }
 
     #[test]

@@ -46,13 +46,16 @@ pub struct Bildschirmschoner {
     pub minuten: u32,
     #[serde(default)]
     pub quelle: Quelle,
+    /// Ob bewegte Effekte über den Bildern laufen.
+    #[serde(default = "wahr")]
+    pub effekte: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Bildschirmschoner {
     fn default() -> Self {
-        Self { an: true, minuten: standard_minuten(), quelle: Quelle::default(), weitere: toml::Table::new() }
+        Self { an: true, minuten: standard_minuten(), quelle: Quelle::default(), effekte: true, weitere: toml::Table::new() }
     }
 }
 
@@ -85,7 +88,18 @@ impl Datenordner {
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
         crate::ablage::uebernimm(quelle, &ziel, crate::ablage::Zustand::WieAmPlatz)?;
+        crate::effekte::uebernimm(quelle, &ziel);
         Ok(ziel)
+    }
+
+    /// Speichert die Effekte zu einem Hintergrund des Hauptmenüs oder einem
+    /// eigenen Bild des Bildschirmschoners. Andere Dateien bekommen keine.
+    pub fn speichere_effekte(&self, bild: &Path, effekte: Vec<crate::effekte::Effekt>) -> Ergebnis<Vec<crate::effekte::Effekt>> {
+        let bekannt = self.schoner_bilder().iter().any(|(p, _)| p == bild) || self.bereiche()?.iter().flat_map(|b| b.menue_hintergruende()).any(|h| h.pfad == bild);
+        if !bekannt {
+            return Err(Fehler::KeinHintergrund);
+        }
+        crate::effekte::speichere(bild, effekte)
     }
 
     /// Verschiebt ein eigenes Bild des Bildschirmschoners in den Papierkorb.
