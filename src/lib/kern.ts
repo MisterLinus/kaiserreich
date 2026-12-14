@@ -59,7 +59,7 @@ export interface Aussehen {
   /** 0 bis 100 */
   hintergrund_staerke: number;
   schrift: Schrift;
-  /** Prozent, 100 bis 200 */
+  /** Prozent, 50 bis 200 */
   schriftgrad: number;
   sparmodus: boolean;
   /** Angaben, die diese Oberfläche nicht kennt, wandern unverändert zurück. */

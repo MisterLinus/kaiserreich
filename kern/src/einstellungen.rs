@@ -22,7 +22,7 @@ const DATEI: &str = "einstellungen.toml";
 pub const HINTERGRUND_ORDNER: &str = "hintergruende";
 const BILD_ENDUNGEN: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"];
 
-pub const SCHRIFTGRAD_MIN: u16 = 100;
+pub const SCHRIFTGRAD_MIN: u16 = 50;
 pub const SCHRIFTGRAD_MAX: u16 = 200;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,8 +97,7 @@ pub struct Aussehen {
     pub hintergrund_staerke: u8,
     #[serde(default)]
     pub schrift: Schrift,
-    /// Schriftgröße in Prozent. 100 entspricht 16 Pixel Fließtext, kleiner
-    /// geht es nicht.
+    /// Schriftgröße in Prozent, 50 bis 200. 100 entspricht 16 Pixel Fließtext.
     #[serde(default = "standard_schriftgrad")]
     pub schriftgrad: u16,
     /// Keine Bewegung und keine aufwendigen Effekte.
@@ -259,7 +258,7 @@ mod tests {
         )
         .unwrap();
         let a = daten.lies_einstellungen().unwrap().aussehen;
-        assert_eq!(a.schriftgrad, 100, "Fließtext wird nie kleiner als 16 Pixel");
+        assert_eq!(a.schriftgrad, 50, "kleiner als 50 % geht es nicht");
         assert_eq!(a.hintergrund_staerke, 100);
         assert_eq!(a.hintergrund, None, "Pfade nach außerhalb werden verworfen");
     }

@@ -23,7 +23,7 @@ export function wendeAussehenAn(aussehen: Aussehen, hintergrundUrl: string | nul
   }
 
   setze(wurzel, "--fensterfarbe", aussehen.fensterfarbe ?? null);
-  setze(wurzel, "--schriftgrad", String(Math.max(100, aussehen.schriftgrad) / 100));
+  setze(wurzel, "--schriftgrad", String(Math.min(200, Math.max(50, aussehen.schriftgrad)) / 100));
   setze(wurzel, "--hintergrundbild", hintergrundUrl ? `url("${hintergrundUrl.replace(/["\\\n]/g, encodeURIComponent)}")` : null);
   setze(wurzel, "--hintergrund-staerke", String(Math.min(100, Math.max(0, aussehen.hintergrund_staerke)) / 100));
 }

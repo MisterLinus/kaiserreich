@@ -47,6 +47,10 @@
   let beschaeftigt = $state(false);
   let formularfehler = $state<string | null>(null);
 
+  // Welche Ansicht gerade zu sehen ist. Die richtige Navigation mit
+  // Seitenleiste und Tabs folgt in Schritt 4.
+  let ansicht = $state<"start" | "einstellungen">("start");
+
   $effect(() => {
     // Das Aussehen zuerst, damit die App gleich im richtigen Design erscheint.
     ladeAussehen()
@@ -89,18 +93,32 @@
         <p class="leise" data-testid="version">Version {info.version}</p>
       {/if}
     </div>
+    {#if info && ort}
+      <div class="rechts">
+        {#if ansicht === "start"}
+          <Knopf onclick={() => (ansicht = "einstellungen")}>Einstellungen</Knopf>
+        {:else}
+          <Knopf onclick={() => (ansicht = "start")}>Zurück</Knopf>
+        {/if}
+      </div>
+    {/if}
   </header>
 
   {#if fehler}
     <Hinweis art="fehler">Der Kern antwortet nicht: {fehler}</Hinweis>
   {:else if !info || !ort}
     <p class="leise">Lade …</p>
-  {:else}
+  {:else if ansicht === "einstellungen"}
+    <h2>Einstellungen</h2>
+    {#if aussehen}
+      <AussehenKarte start={aussehen} bind:stand={aussehen} />
+    {/if}
     <Karte titel="Datenordner">
       <p data-testid="datenort"><code>{ort.pfad}</code></p>
       <p class="leise">{ORTSARTEN[ort.art]}</p>
     </Karte>
-
+    <BausteineKarte />
+  {:else}
     <Karte titel="Arbeitsbereiche">
       {#if bereiche.length === 0}
         <p class="leise">Noch keiner vorhanden. Lege unten den ersten an.</p>
@@ -130,11 +148,6 @@
         <Hinweis art="fehler">{formularfehler}</Hinweis>
       {/if}
     </Karte>
-
-    {#if aussehen}
-      <AussehenKarte start={aussehen} />
-    {/if}
-    <BausteineKarte />
   {/if}
 </main>
 
@@ -149,8 +162,12 @@
   }
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--abstand-4);
+  }
+  .rechts {
+    margin-left: auto;
   }
   ul {
     list-style: none;

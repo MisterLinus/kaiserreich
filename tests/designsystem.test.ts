@@ -51,7 +51,7 @@ describe("Designsystem", () => {
     expect(design).toMatch(/--ziel:\s*2\.75rem/);
     expect(design).toMatch(/@media \(pointer: coarse\)/);
     expect(design).toMatch(/overflow-x:\s*clip/);
-    expect(design).toMatch(/font-size:\s*calc\(100% \* max\(1, var\(--schriftgrad\)\)\)/);
+    expect(design).toMatch(/font-size:\s*calc\(100% \* clamp\(0\.5, var\(--schriftgrad\), 2\)\)/);
     expect(design).toMatch(/prefers-reduced-motion/);
     expect(design).toMatch(/color-scheme:\s*light dark/);
   });

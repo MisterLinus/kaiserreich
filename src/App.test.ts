@@ -35,18 +35,30 @@ beforeEach(() => {
 });
 
 describe("Startseite", () => {
-  it("zeigt Version, Datenordner und Stick-Modus", async () => {
+  it("zeigt Version und Arbeitsbereiche, aber keinen Datenordner", async () => {
     render(App);
     expect((await screen.findByTestId("version")).textContent).toBe("Version 9.9.9");
+    expect(screen.getByText(/Noch keiner vorhanden/)).toBeTruthy();
+    expect(screen.queryByTestId("datenort"), "der Datenordner steht nicht auf der Startseite").toBeNull();
+  });
+
+  it("zeigt Datenordner und Aussehen in den Einstellungen und führt zurück", async () => {
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Einstellungen" }));
     expect(screen.getByTestId("datenort").textContent).toBe("E:\\Kaiserreich-Daten");
     expect(screen.getByText(/Stick-Modus/)).toBeTruthy();
-    expect(screen.getByText(/Noch keiner vorhanden/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Aussehen" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Arbeitsbereiche" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Zurück" }));
+    expect(screen.getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
+    expect(screen.queryByTestId("datenort")).toBeNull();
   });
 
   it("erscheint im gespeicherten Design", async () => {
     vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: { ...standard, design: "hell" }, hintergrund_pfad: null, warnung: null });
     render(App);
-    await screen.findByRole("heading", { name: "Aussehen" });
+    await screen.findByRole("heading", { name: "Arbeitsbereiche" });
     expect(document.documentElement.dataset.design).toBe("hell");
   });
 

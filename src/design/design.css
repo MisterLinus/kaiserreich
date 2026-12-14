@@ -155,8 +155,9 @@
 }
 
 html {
-  /* 100 % sind 16 Pixel. Kleiner wird Fließtext nie. */
-  font-size: calc(100% * max(1, var(--schriftgrad)));
+  /* 100 % sind 16 Pixel, das ist die Vorgabe. Der Nutzer darf von 50 bis
+     200 % wählen. */
+  font-size: calc(100% * clamp(0.5, var(--schriftgrad), 2));
   -webkit-text-size-adjust: 100%;
 }
 

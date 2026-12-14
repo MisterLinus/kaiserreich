@@ -42,8 +42,8 @@ describe("Aussehen anwenden", () => {
 
   it("hält Grenzen ein und lässt sich nicht aus der Adresse ausbrechen", () => {
     const wurzel = document.createElement("div");
-    wendeAussehenAn({ ...standard, schriftgrad: 40, hintergrund_staerke: 900 }, 'http://asset.localhost/a") ; color: red; x("', wurzel);
-    expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1");
+    wendeAussehenAn({ ...standard, schriftgrad: 20, hintergrund_staerke: 900 }, 'http://asset.localhost/a") ; color: red; x("', wurzel);
+    expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("0.5");
     expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("1");
     expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe('url("http://asset.localhost/a%22) ; color: red; x(%22")');
   });

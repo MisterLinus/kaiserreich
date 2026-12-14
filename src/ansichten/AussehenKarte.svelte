@@ -16,7 +16,9 @@
     type Schrift,
   } from "../lib/kern";
 
-  let { start }: { start: AussehenAntwort } = $props();
+  // `stand` meldet den jeweils gespeicherten Stand nach außen, damit die
+  // Karte beim nächsten Öffnen dort weitermacht.
+  let { start, stand = $bindable() }: { start: AussehenAntwort; stand?: AussehenAntwort | null } = $props();
 
   // svelte-ignore state_referenced_locally
   let antwort = $state(start);
@@ -36,7 +38,7 @@
     { wert: "serife", anzeige: "Mit Serifen (Georgia)" },
     { wert: "breit", anzeige: "Breit (Verdana)" },
   ];
-  const GROESSEN = [100, 112, 125, 150, 175, 200].map((wert) => ({ wert, anzeige: `${wert} %` }));
+  const GROESSEN = [50, 62, 75, 87, 100, 112, 125, 150, 175, 200].map((wert) => ({ wert, anzeige: `${wert} %` }));
 
   /** Zeigt die Änderung sofort, ohne zu speichern (etwa beim Ziehen). */
   function zeige() {
@@ -47,6 +49,7 @@
     zeige();
     try {
       antwort = await speichereAussehen($state.snapshot(aussehen) as Aussehen);
+      stand = antwort;
       aussehen = { ...antwort.aussehen };
       fehler = null;
       zeige();
@@ -60,6 +63,7 @@
       const neu = await waehleHintergrund();
       if (neu) {
         antwort = neu;
+        stand = neu;
         aussehen = { ...neu.aussehen };
         fehler = null;
         zeige();

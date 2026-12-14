@@ -38,6 +38,13 @@ describe("Aussehen einstellen", () => {
     expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1.25");
   });
 
+  it("erlaubt kleine Schrift bis 50 %", async () => {
+    render(AussehenKarte, { start });
+    await fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "50" } });
+    expect(speichereAussehen).toHaveBeenCalledWith({ ...standard, schriftgrad: 50 });
+    expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("0.5");
+  });
+
   it("zeigt die Fensterfarbe beim Ziehen und speichert erst beim Loslassen", async () => {
     render(AussehenKarte, { start });
     const farbe = screen.getByLabelText("Fensterfarbe");
