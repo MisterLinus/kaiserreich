@@ -72,6 +72,10 @@ vi.mock("./lib/kern", async (original) => ({
   starteExport: vi.fn(),
   brecheExportAb: vi.fn(),
   beendeAngemeldetBleiben: vi.fn(),
+  waehleEinspieldatei: vi.fn(),
+  starteEinspielen: vi.fn(),
+  brecheEinspielenAb: vi.fn(),
+  holeEinspielergebnis: vi.fn(),
   ladeUpdate: vi.fn(),
   pruefeUpdate: vi.fn(),
   stelleUpdateEin: vi.fn(),
@@ -91,6 +95,11 @@ vi.mock("./lib/kern", async (original) => ({
 import App from "./App.svelte";
 import {
   beendeAngemeldetBleiben,
+  waehleEinspieldatei,
+  starteEinspielen,
+  brecheEinspielenAb,
+  holeEinspielergebnis,
+  type Einspielvorschau,
   ladeUpdate,
   pruefeUpdate,
   stelleUpdateEin,
@@ -290,6 +299,7 @@ beforeEach(() => {
   vi.mocked(ladeSchutz).mockResolvedValue(ohneSchutz);
   vi.mocked(ladeExport).mockResolvedValue(exportstand);
   vi.mocked(ladeUpdate).mockResolvedValue(keinUpdate);
+  vi.mocked(holeEinspielergebnis).mockResolvedValue(null);
   vi.mocked(ladeFehlerbericht).mockResolvedValue(leererBericht);
   vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue(leererBericht);
   vi.mocked(setzeNutzungsbereich).mockResolvedValue();
@@ -2089,6 +2099,144 @@ describe("Angemeldet bleiben", () => {
   });
 });
 
+describe("Patch-Notes nach einem Update", () => {
+  const neuigkeiten = { version: "9.9.9", name: "Winterausgabe", notizen: "## Neu\n- **Wiki**: Artikel anlegen\n\n## Behoben\n- Kleinigkeiten", veroeffentlicht: "2026-12-20T10:00:00Z" };
+
+  it("zeigt gegliedert, was in der laufenden Version neu ist, und weist nach dem Update darauf hin", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue({ ...keinUpdate, eingespielt: true, neuigkeiten });
+    await bereit();
+    expect((await screen.findByTestId("notiz")).textContent).toContain("Was neu ist, steht unter Einstellungen › Updates.");
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Updates");
+    const kasten = screen.getByTestId("update-neuigkeiten") as HTMLDetailsElement;
+    expect(kasten.open, "direkt nach dem Update ist der Kasten aufgeklappt").toBe(true);
+    expect(within(kasten).getByText("Neu in Version 9.9.9: Winterausgabe")).toBeTruthy();
+    const titel = within(kasten).getAllByRole("heading").map((t) => t.textContent);
+    expect(titel).toEqual(["Neu", "Behoben"]);
+    const punkte = within(kasten).getAllByRole("listitem");
+    expect(punkte.map((p) => p.textContent)).toEqual(["Wiki: Artikel anlegen", "Kleinigkeiten"]);
+    expect(punkte[0].querySelector("strong")?.textContent).toBe("Wiki");
+  });
+
+  it("bleibt später zugeklappt erreichbar", async () => {
+    vi.mocked(ladeUpdate).mockResolvedValue({ ...keinUpdate, neuigkeiten });
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Updates");
+    expect((screen.getByTestId("update-neuigkeiten") as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("fehlt, wenn die Version nicht über ein Update kam", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Updates");
+    expect(screen.queryByTestId("update-neuigkeiten")).toBeNull();
+  });
+});
+
+describe("Aus Datei einspielen", () => {
+  const exportdatei: Einspielvorschau = { datei: "Kaiserreich-Export-2026-12-14.zip", art: "export", erstellt: "2026-12-14T12:00:00Z", dateien: 24, umfang: 5 * 1024 * 1024, verschluesselt: false, bringt_schutz: false, fremder_schutz: false, medien: 0, medien_fehlen: 0, ersetzt_daten: true };
+  const melde = (inhalt: unknown) =>
+    vi.mocked(hoere).mock.calls.filter((c) => c[0] === "einspielen").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt }));
+  async function oeffne() {
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Gesichertes" }));
+    await screen.findByRole("button", { name: "Datei wählen …" });
+  }
+
+  it("zeigt erst, was in der Datei steckt, und fragt vor dem Ersetzen zweimal", async () => {
+    vi.mocked(waehleEinspieldatei).mockResolvedValueOnce(null).mockResolvedValue(exportdatei);
+    vi.mocked(starteEinspielen).mockResolvedValue();
+    vi.mocked(brecheEinspielenAb).mockResolvedValue();
+    await oeffne();
+    await fireEvent.click(screen.getByRole("button", { name: "Datei wählen …" }));
+    await waitFor(() => expect(waehleEinspieldatei).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("einspiel-vorschau"), "abgebrochene Auswahl ändert nichts").toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Datei wählen …" }));
+    const vorschau = (await screen.findByTestId("einspiel-vorschau")).textContent ?? "";
+    expect(vorschau).toContain("Komplett-Export vom 14.12.2026");
+    expect(vorschau).toContain("24 Dateien, 5,0 MB.");
+    expect(vorschau).toContain("Kaiserreich-Export-2026-12-14.zip");
+    expect(vorschau).toContain("Alle Texte und Einstellungen in diesem Datenordner werden durch den Stand der Datei ersetzt.");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt einspielen" }));
+    expect(starteEinspielen, "der erste Klick fragt nur nach").not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt einspielen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Wirklich einspielen" }));
+    expect(starteEinspielen).toHaveBeenCalledTimes(1);
+
+    expect((await screen.findByTestId("einspiel-lauf")).textContent).toContain("Schritt 1 von 3: Die Datei wird ganz gelesen und geprüft (0 %).");
+    melde({ phase: "pruefen", fertig: 1024 * 1024, gesamt: 4 * 1024 * 1024, laeuft: true, fehler: null, abgebrochen: false });
+    await waitFor(() => expect(screen.getByTestId("einspiel-lauf").textContent).toContain("(25 %)"));
+    await fireEvent.click(screen.getByRole("button", { name: "Einspielen abbrechen" }));
+    expect(brecheEinspielenAb).toHaveBeenCalledTimes(1);
+    melde({ phase: "sichern", fertig: 0, gesamt: 0, laeuft: true, fehler: null, abgebrochen: false });
+    await waitFor(() => expect(screen.getByTestId("einspiel-lauf").textContent).toContain("Schritt 2 von 3: Der jetzige Stand wird gesichert."));
+    expect(screen.queryByRole("button", { name: "Einspielen abbrechen" }), "nach der Prüfung gibt es kein Abbrechen mehr").toBeNull();
+    melde({ phase: "entpacken", fertig: 2, gesamt: 4, laeuft: true, fehler: null, abgebrochen: false });
+    await waitFor(() => expect(screen.getByTestId("einspiel-lauf").textContent).toContain("Schritt 3 von 3: Die Daten werden eingespielt (50 %)."));
+  });
+
+  it("meldet Abbruch und Fehler und lässt eine fremd verschlüsselte Datei nicht zu", async () => {
+    vi.mocked(waehleEinspieldatei).mockResolvedValue({ ...exportdatei, ersetzt_daten: false, bringt_schutz: true, verschluesselt: true });
+    vi.mocked(starteEinspielen).mockResolvedValue();
+    await oeffne();
+    await fireEvent.click(screen.getByRole("button", { name: "Datei wählen …" }));
+    expect((await screen.findByTestId("einspiel-vorschau")).textContent).toContain("Die Datei bringt ihren Admin-Schutz mit.");
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt einspielen" }));
+    expect(starteEinspielen, "wo nichts ersetzt wird, reicht ein Klick").toHaveBeenCalledTimes(1);
+    melde({ phase: "", fertig: 0, gesamt: 0, laeuft: false, fehler: null, abgebrochen: true });
+    expect(await screen.findByText("Das Einspielen wurde abgebrochen. Es wurde nichts verändert.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt einspielen" }));
+    melde({ phase: "", fertig: 0, gesamt: 0, laeuft: false, fehler: "„Welt/film.mp4“ ist beschädigt.", abgebrochen: false });
+    expect(await screen.findByText(/ist beschädigt/)).toBeTruthy();
+
+    vi.mocked(waehleEinspieldatei).mockResolvedValue({ ...exportdatei, fremder_schutz: true, verschluesselt: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Andere Datei wählen …" }));
+    await waitFor(() => expect(screen.getByTestId("einspiel-vorschau").textContent).toContain("mit einem anderen Admin-Schutz verschlüsselt"));
+    expect(screen.queryByRole("button", { name: "Jetzt einspielen" })).toBeNull();
+
+    vi.mocked(waehleEinspieldatei).mockRejectedValue({ art: "kein_einspielbares", meldung: "Diese Datei ist weder ein Komplett-Export noch eine Sicherung von Kaiserreich." });
+    await fireEvent.click(screen.getByRole("button", { name: "Andere Datei wählen …" }));
+    expect(await screen.findByText(/weder ein Komplett-Export noch eine Sicherung/)).toBeTruthy();
+    expect(screen.queryByTestId("einspiel-vorschau")).toBeNull();
+  });
+
+  it("sagt bei einer Sicherung, ob ihre Bilder und Videos mitkommen", async () => {
+    const sicherung: Einspielvorschau = { ...exportdatei, datei: "2026-12-14_12-00-00-hand.zip", art: "sicherung", medien: 12, medien_fehlen: 0 };
+    vi.mocked(waehleEinspieldatei).mockResolvedValueOnce(sicherung).mockResolvedValue({ ...sicherung, medien_fehlen: 5 });
+    await oeffne();
+    await fireEvent.click(screen.getByRole("button", { name: "Datei wählen …" }));
+    const text = (await screen.findByTestId("einspiel-vorschau")).textContent ?? "";
+    expect(text).toContain("Sicherung vom 14.12.2026");
+    expect(text).toContain("Die 12 Bilder, Musikstücke und Videos dazu liegen im Ordner „medien“ daneben und kommen mit.");
+    await fireEvent.click(screen.getByRole("button", { name: "Andere Datei wählen …" }));
+    await waitFor(() => expect(screen.getByTestId("einspiel-vorschau").textContent).toContain("5 davon liegen nicht neben der Datei"));
+  });
+
+  it("meldet nach dem Neubeginn einmal, was eingespielt wurde", async () => {
+    vi.mocked(holeEinspielergebnis).mockResolvedValueOnce({ art: "export", dateien: 24, medien: 0, medien_fehlen: 0, vorher: "F:\\Sicherungen\\daten-abc\\2026-12-14-vorher.zip" });
+    await bereit();
+    const notiz = (await screen.findByTestId("notiz")).textContent ?? "";
+    expect(notiz).toContain("Der Export ist eingespielt: 24 Dateien.");
+    expect(notiz).toContain("Der Stand von vorher liegt als Sicherung hier: F:\\Sicherungen\\daten-abc\\2026-12-14-vorher.zip");
+  });
+
+  it("steht auch im Einrichtungsassistenten beim Datenordner", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, allgemein: { eingerichtet: false } });
+    vi.mocked(waehleEinspieldatei).mockResolvedValue({ ...exportdatei, ersetzt_daten: false });
+    render(App);
+    const assistent = within(await screen.findByRole("dialog", { name: "Kaiserreich einrichten" }));
+    await fireEvent.click(assistent.getByRole("button", { name: "Weiter" }));
+    expect(assistent.getByText("Daten von einem anderen Gerät mitbringen")).toBeTruthy();
+    await fireEvent.click(assistent.getByRole("button", { name: "Datei wählen …" }));
+    expect((await assistent.findByTestId("einspiel-vorschau")).textContent).toContain("Komplett-Export");
+    expect(assistent.getByRole("button", { name: "Jetzt einspielen" })).toBeTruthy();
+  });
+});
+
 describe("Updates", () => {
   const angebot = { version: "10.0.0", name: "Winterausgabe", notizen: "- Neu: Wiki\n- Behoben: Kleinigkeiten", seite: "https://github.com/MisterLinus/kaiserreich/releases/tag/v10.0.0", groesse: 8 * 1024 * 1024, veroeffentlicht: "2026-12-20T10:00:00Z" };
   const mitUpdate: Updatestand = { ...keinUpdate, geprueft: "2026-12-21T08:00:00Z", angebot };
@@ -2130,7 +2278,8 @@ describe("Updates", () => {
     expect(karte).toContain("Version 10.0.0 ist da.");
     expect(karte).toContain("Veröffentlicht am 20. Dezember 2026.");
     expect(karte).toContain("Größe: 8,0 MB.");
-    expect(screen.getByTestId("update-notizen").textContent).toBe("- Neu: Wiki\n- Behoben: Kleinigkeiten");
+    const notizen = within(within(screen.getByTestId("update-angebot")).getByTestId("patchnotes"));
+    expect(notizen.getAllByRole("listitem").map((p) => p.textContent), "aus den Zeilen wird eine richtige Liste").toEqual(["Neu: Wiki", "Behoben: Kleinigkeiten"]);
     expect(screen.getByText(/Die App sichert zuerst deine Daten/)).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));

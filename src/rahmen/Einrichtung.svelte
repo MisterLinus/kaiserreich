@@ -4,6 +4,7 @@
   // überspringen; alles steht später auch in den Einstellungen.
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
+  import EinspielKarte from "../ansichten/EinspielKarte.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -63,6 +64,7 @@
       {:else if schritt.id === "daten"}
         <p>Hier liegen deine Welten, Kampagnen und Einstellungen. Es ist ein gewöhnlicher Ordner, den du selbst sichern und mitnehmen kannst.</p>
         <DatenKarte />
+        <EinspielKarte neu />
       {:else if schritt.id === "aussehen"}
         {#if z.aussehen}
           {#key z.aussehenFremd}
@@ -105,6 +107,8 @@
     inset: var(--leistenhoehe) 0 0 0;
     z-index: 20;
     display: grid;
+    /* Die Zeile darf nicht höher werden als das Fenster, sonst rutschen die Knöpfe unten hinaus. */
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
     padding: var(--abstand-4);
     background: var(--schleier);
@@ -136,6 +140,7 @@
     flex-direction: column;
     gap: var(--abstand-4);
     padding: var(--abstand-5);
+    min-height: 0;
     overflow-y: auto;
   }
   footer {

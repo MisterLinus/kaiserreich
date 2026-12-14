@@ -57,6 +57,7 @@ import {
   type Tabgabe,
   type Tastenkuerzel,
   ladeSchutz,
+  holeEinspielergebnis,
   ladeFehlerbericht,
   ladeUpdate,
   neueMedienrunde,
@@ -65,6 +66,7 @@ import {
   type Allgemein,
   type Anmeldeantwort,
   type Bedienung,
+  type Einspielergebnis,
   type Schutz,
   type Updatestand,
 } from "./kern";
@@ -208,6 +210,9 @@ export class Zustand {
         Promise.resolve(ladeFehlerbericht())
           .then((stand) => (this.absturzHinweis = (stand?.neue_abstuerze ?? 0) > 0))
           .catch(() => {});
+        Promise.resolve(holeEinspielergebnis())
+          .then((ergebnis) => this.#meldeEingespielt(ergebnis))
+          .catch(() => {});
       }
       this.info = info;
       this.ort = ort;
@@ -307,8 +312,21 @@ export class Zustand {
     // Nach einem Update sagt die App einmal, dass es geklappt hat.
     if (stand.eingespielt && this.hauptfenster && !this.gesperrt && !this.#updateGemeldet) {
       this.#updateGemeldet = true;
-      this.melde(`Kaiserreich wurde auf Version ${stand.version} aktualisiert.`);
+      this.melde(
+        stand.neuigkeiten
+          ? `Kaiserreich wurde auf Version ${stand.version} aktualisiert. Was neu ist, steht unter Einstellungen › Updates.`
+          : `Kaiserreich wurde auf Version ${stand.version} aktualisiert.`,
+      );
     }
+  }
+
+  /** Sagt einmal, was das Einspielen aus einer Datei getan hat. */
+  #meldeEingespielt(e: Einspielergebnis | null | undefined) {
+    if (!e) return;
+    const saetze = [`${e.art === "export" ? "Der Export" : "Die Sicherung"} ist eingespielt: ${e.dateien === 1 ? "1 Datei" : `${e.dateien} Dateien`}${e.medien > 0 ? ` und ${e.medien} Bilder, Musikstücke und Videos` : ""}.`];
+    if (e.medien_fehlen > 0) saetze.push(`${e.medien_fehlen} Bilder, Musikstücke oder Videos lagen nicht neben der Sicherung und fehlen.`);
+    if (e.vorher) saetze.push(`Der Stand von vorher liegt als Sicherung hier: ${e.vorher}`);
+    this.melde(saetze.join(" "));
   }
 
   /** Öffnet die Einstellungen gleich in einer bestimmten Kategorie. */

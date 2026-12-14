@@ -2,6 +2,7 @@
   // „Gesichertes“: alles an einer Stelle, was sich speichern und wieder
   // laden lässt. Die Sicherungen des ganzen Datenordners, die Speicherplätze
   // der Einstellungen und die Speicherplätze jedes Arbeitsbereichs.
+  import EinspielKarte from "../ansichten/EinspielKarte.svelte";
   import ExportKarte from "../ansichten/ExportKarte.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
@@ -18,6 +19,7 @@
 
 <SicherungKarte teil="liste" />
 <ExportKarte />
+<EinspielKarte />
 <SpeicherKarte />
 {#each bereiche as bereich (bereich.id)}
   <SpeicherKarte bereich={{ id: bereich.id!, name: bereich.name }} />

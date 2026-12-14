@@ -119,6 +119,47 @@ im Klartext darin und `schutz.toml` fehlt. Entpackt ergibt sie einen
 Datenordner ohne Admin-Schutz. Im Datenordner selbst ändert der Export nichts.
 Die letzte Wahl steht als `klartext` unter `[export]`.
 
+## Aus einer Datei einspielen
+
+Unter „Gesichertes“ und im Einrichtungsassistenten lässt sich eine
+.zip-Datei einspielen. Die App erkennt selbst, was sie vor sich hat:
+
+- Ein **Komplett-Export** enthält `kaiserreich.toml` in der obersten Ebene
+  und sonst den ganzen Datenordner.
+- Eine **Sicherung** enthält zusätzlich `sicherung.toml`. Ihre Bilder, Musik
+  und Videos stecken nicht in der .zip-Datei, sondern im Ordner `medien`
+  daneben. Wer eine Sicherung auf ein anderes Gerät mitnimmt, nimmt deshalb
+  den ganzen Ordner `daten-…` mit. Fehlt `medien`, kommen nur die Texte an,
+  und die App sagt vorher und nachher, wie viele Dateien fehlen.
+- Alles andere lehnt sie ab, ebenso Dateien mit einer neueren Formatversion.
+
+Der Ablauf:
+
+1. Die Datei wird einmal ganz gelesen und geprüft. Bis hierhin lässt sich
+   abbrechen, und es wurde nichts verändert.
+2. Liegen im Datenordner schon Daten, entsteht davon eine Sicherung mit dem
+   Anlass „vorher“. Sie liegt im Sicherungsordner unter der **bisherigen**
+   Kennung des Datenordners; die App nennt nach dem Einspielen ihren Ort.
+3. Texte und Einstellungen, die es in der Datei nicht gibt, werden entfernt,
+   dann wird ausgepackt. Bilder, Musik und Videos aus der Datei kommen dazu
+   oder ersetzen gleichnamige; andere bleiben liegen.
+
+Danach trägt der Datenordner die Kennung aus der Datei: Es ist derselbe
+Datenordner wie auf dem anderen Gerät. Was zum Gerät gehört, kommt nicht aus
+der Datei: Sicherungsordner, Exportordner und die Maße des Fensters.
+
+Der Admin-Schutz:
+
+- Hat dieser Datenordner keinen und die Datei bringt `schutz.toml` mit, gilt
+  danach der Schutz der Datei. Die App sperrt sich und verlangt das Passwort
+  von dort (und die Authenticator-App von dort, falls eingerichtet).
+- Hat dieser Datenordner schon einen, bleibt er. Offene Dateien werden beim
+  Auspacken mit dem hiesigen Schlüssel verschlüsselt, wenn hier die
+  Verschlüsselung eingeschaltet ist.
+- Ist die Datei mit einem anderen Schlüssel verschlüsselt als dem hiesigen,
+  wird sie abgelehnt. Dann hier zuerst Verschlüsselung und Admin-Schutz
+  entfernen oder am anderen Gerät unverschlüsselt exportieren.
+
 ## Admin-Schutz
 
 `schutz.toml` enthält, was zur Anmeldung nötig ist, aber kein Passwort und
@@ -238,6 +279,12 @@ ob die App beim Start bei GitHub nachsieht. Sonst speichert ein Update nichts
 im Datenordner. Vor jedem Update entsteht eine Sicherung mit dem Kürzel
 `update` im Dateinamen. Wie eine neue Version veröffentlicht wird, steht in
 `docs/veroeffentlichen.md`.
+
+Nach einem Update liegen die Patch-Notes der eingespielten Version unter
+`.app/neuigkeiten.json` (`version`, `name`, `notizen`,
+`veroeffentlicht`). Die App zeigt sie nur, solange `version` zur laufenden
+Version passt. Die Datei gehört wie alles unter `.app` nicht in Sicherungen
+und Exporte.
 
 ## Speicherplätze
 

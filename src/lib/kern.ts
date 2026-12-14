@@ -491,6 +491,8 @@ export interface Updatestand {
   moeglich: boolean;
   /** Wahr, wenn dieser Start der erste nach einem Update ist. */
   eingespielt: boolean;
+  /** Die Patch-Notes der laufenden Version, falls sie über ein Update kam. */
+  neuigkeiten?: { version: string; name: string; notizen: string; veroeffentlicht: string | null } | null;
 }
 
 /** Fortschritt beim Einspielen eines Updates. */
@@ -510,6 +512,55 @@ export const stelleUpdateEin = (beimStart: boolean) => invoke<Updatestand>("upda
 /** Sichert, lädt die neue Version, tauscht die .exe aus und startet neu. */
 export const spieleUpdateEin = () => invoke<void>("update_einspielen");
 export const brecheUpdateAb = () => invoke<void>("update_abbrechen");
+
+// ---------- Einspielen aus einer Datei ----------
+
+/** Was in einer Datei zum Einspielen steckt. */
+export interface Einspielvorschau {
+  datei: string;
+  art: "export" | "sicherung";
+  erstellt: string | null;
+  dateien: number;
+  /** Größe aller Dateien, ausgepackt, in Byte. */
+  umfang: number;
+  verschluesselt: boolean;
+  /** Wahr, wenn danach der Admin-Schutz der Datei gilt. */
+  bringt_schutz: boolean;
+  /** Wahr, wenn die Datei zu einem anderen Admin-Schutz gehört. Dann geht es nicht. */
+  fremder_schutz: boolean;
+  /** Bei einer Sicherung: Bilder, Musik und Videos, die dazugehören, und wie viele davon fehlen. */
+  medien: number;
+  medien_fehlen: number;
+  /** Wahr, wenn hier schon Daten liegen, die ersetzt werden. */
+  ersetzt_daten: boolean;
+}
+
+export interface Einspielfortschritt {
+  phase: "pruefen" | "sichern" | "entpacken" | "";
+  fertig: number;
+  gesamt: number;
+  laeuft: boolean;
+  fehler: string | null;
+  abgebrochen: boolean;
+}
+
+/** Was das letzte Einspielen getan hat. */
+export interface Einspielergebnis {
+  art: "export" | "sicherung";
+  dateien: number;
+  medien: number;
+  medien_fehlen: number;
+  /** Wo die Sicherung des Standes von vorher liegt. */
+  vorher: string | null;
+}
+
+/** Öffnet den Dateidialog. Liefert null, wenn der Nutzer abbricht. Ändert nichts. */
+export const waehleEinspieldatei = () => invoke<Einspielvorschau | null>("einspielen_waehlen");
+/** Spielt die gewählte Datei ein. Danach beginnt die App frisch. */
+export const starteEinspielen = () => invoke<void>("einspielen_starten");
+export const brecheEinspielenAb = () => invoke<void>("einspielen_abbrechen");
+/** Liefert einmal das Ergebnis des letzten Einspielens. */
+export const holeEinspielergebnis = () => invoke<Einspielergebnis | null>("einspielen_ergebnis");
 
 // ---------- Fehlerbericht ----------
 
@@ -591,6 +642,7 @@ export function hoere<T>(
     | "export"
     | "update"
     | "updatelauf"
+    | "einspielen"
     | "fehlerbericht"
     | "datenwechsel",
   wenn: (nachricht: Nachricht<T>) => void,

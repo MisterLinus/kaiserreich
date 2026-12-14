@@ -4,6 +4,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Patchnotes from "../design/Patchnotes.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { brecheUpdateAb, fehlertext, hoere, ladeUpdate, pruefeUpdate, spieleUpdateEin, stelleUpdateEin, type Updatelauf } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -113,7 +114,7 @@
         </p>
         {#if angebot.notizen}
           <p class="klein leise">Was sich ändert:</p>
-          <pre class="notizen" data-testid="update-notizen">{angebot.notizen}</pre>
+          <Patchnotes text={angebot.notizen} />
         {/if}
         {#if angebot.seite}
           <p class="klein leise">Mehr dazu: <code>{angebot.seite}</code></p>
@@ -154,6 +155,12 @@
       </p>
       <div><Knopf onclick={suche} disabled={beschaeftigt || stand.prueft}>{beschaeftigt || stand.prueft ? "Sehe nach …" : "Jetzt nach Updates suchen"}</Knopf></div>
     {/if}
+    {#if stand.neuigkeiten && !angebot}
+      <details class="neu" open={stand.eingespielt} data-testid="update-neuigkeiten">
+        <summary>Neu in Version {stand.neuigkeiten.version}{stand.neuigkeiten.name && stand.neuigkeiten.name !== stand.neuigkeiten.version ? ": " + stand.neuigkeiten.name : ""}</summary>
+        <Patchnotes text={stand.neuigkeiten.notizen} />
+      </details>
+    {/if}
     {#if stand.fehler && !meldung && !angebot}
       <Hinweis art="info" ruhig>Beim letzten Nachsehen kam keine Antwort: {stand.fehler}</Hinweis>
     {/if}
@@ -177,17 +184,15 @@
     border: var(--rahmen) solid var(--akzent);
     border-radius: var(--ecke-1);
   }
-  .notizen {
-    max-height: 14rem;
-    overflow: auto;
-    margin: 0;
-    padding: var(--abstand-3);
-    border-radius: var(--ecke-1);
-    background: var(--flaeche-1);
-    font: inherit;
-    font-size: var(--text-klein);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  .neu {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+  }
+  .neu summary {
+    cursor: pointer;
+    font-weight: 600;
+    margin-bottom: var(--abstand-2);
   }
   .reihe {
     display: flex;
