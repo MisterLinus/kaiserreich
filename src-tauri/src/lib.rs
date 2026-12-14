@@ -6,16 +6,23 @@
 //! Hinweis zu Rechten: Bis der Admin-Schutz eingebaut ist (Schritt 8), gilt
 //! jede Anfrage aus dem Fenster als Anfrage der Spielleitung.
 
-use kaiserreich_kern::datenordner::{Art, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort};
-use kaiserreich_kern::einstellungen::{Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Tastenkuerzel};
-use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, seite_gueltig};
+use kaiserreich_kern::datenordner::{
+    Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
+    vergiss_datenort,
+};
+use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Tastenkuerzel};
+use kaiserreich_kern::fensterplatz::{Rechteck, bildschirm_fuer, fenster_unter, sichtbarer_platz};
+use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, Sitzungsfenster, seite_gueltig};
+use kaiserreich_kern::profile::Speicherplatz;
 use kaiserreich_kern::{AppInfo, Fehler};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_dialog::DialogExt;
 
 /// Name des Hauptfensters. Gelöste Fenster heißen `fenster-1`, `fenster-2` …
@@ -27,26 +34,48 @@ const HAUPTFENSTER: &str = "main";
 /// tauri.conf.json für das Hauptfenster.
 const BROWSER_SCHALTER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
+/// Hält eine Sperre auch dann, wenn ein anderer Faden mit ihr abgestürzt ist.
+fn sperre<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Zustand {
-    ort: Option<Datenort>,
+    /// Woraus sich der Datenort ergibt (Stick, gemerkter Ordner, Dokumente).
+    umgebung: Umgebung,
+    /// Der Datenordner. Er lässt sich im Betrieb wechseln.
+    ort: RwLock<Option<Datenort>>,
     /// Verhindert, dass zwei Fenster die Einstellungen gleichzeitig schreiben.
     schreibsperre: Mutex<()>,
-    /// Welche Seite ein gelöstes Fenster beim Öffnen zeigt.
-    geloest: Mutex<HashMap<String, String>>,
+    /// Die gelösten Fenster: ihre Tabs und ihr zuletzt bekannter Platz.
+    geloest: Mutex<HashMap<String, Sitzungsfenster>>,
     zaehler: AtomicU32,
     /// Darstellung des Hauptfensters und wann sie zuletzt gewechselt wurde.
     /// Gilt erst, sobald das Fenster geladen ist (siehe `bedienung`).
     modus: Mutex<(Fenstermodus, Instant)>,
+    /// Die Tabs des Hauptfensters, wie es sie zuletzt gemeldet hat.
+    haupt_sitzung: Mutex<Option<Sitzung>>,
+    /// Wahr, sobald die gelösten Fenster vom letzten Mal wieder offen sind.
+    /// Bis dahin bleiben sie in der Sitzungsdatei unangetastet.
+    wiederhergestellt: AtomicBool,
+    /// Wahr, sobald das Hauptfenster schließt. Danach wird nichts mehr gemerkt.
+    endet: AtomicBool,
+    geloeste_merken: AtomicBool,
+    /// Namen der Fenster, das zuletzt benutzte zuerst.
+    reihenfolge: Mutex<Vec<String>>,
 }
 
 impl Zustand {
+    fn ort(&self) -> Option<Datenort> {
+        self.ort.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     fn datenordner(&self) -> Result<Datenordner, Fehler> {
-        let ort = self.ort.as_ref().ok_or(Fehler::KeinDatenort)?;
+        let ort = self.ort().ok_or(Fehler::KeinDatenort)?;
         Ok(Datenordner::neu(&ort.pfad))
     }
 
     fn merke_modus(&self, modus: Fenstermodus) {
-        *self.modus.lock().unwrap_or_else(|e| e.into_inner()) = (modus, Instant::now());
+        *sperre(&self.modus) = (modus, Instant::now());
     }
 
     /// Liest die Einstellungen, ändert sie und speichert sie wieder. Ist die
@@ -80,6 +109,8 @@ struct ArbeitsbereichZeile {
     name: String,
     art: Option<Art>,
     ordner: String,
+    /// Eigene Einstellungen dieses Arbeitsbereichs.
+    einstellungen: Option<Bereichseinstellungen>,
     /// Gesetzt, wenn der Bereich beschädigt oder zu neu für diese App ist.
     problem: Option<String>,
 }
@@ -93,6 +124,7 @@ impl From<Eintrag> for ArbeitsbereichZeile {
                 name: bereich.angaben.name,
                 art: Some(bereich.angaben.art),
                 ordner: ordnername,
+                einstellungen: Some(bereich.angaben.einstellungen),
                 problem: None,
             },
             Err(fehler) => Self {
@@ -100,6 +132,7 @@ impl From<Eintrag> for ArbeitsbereichZeile {
                 name: ordnername.clone(),
                 art: None,
                 ordner: ordnername,
+                einstellungen: None,
                 problem: Some(fehler.to_string()),
             },
         }
@@ -113,7 +146,146 @@ fn app_info() -> AppInfo {
 
 #[tauri::command]
 fn datenort(zustand: State<'_, Zustand>) -> Result<Datenort, Fehler> {
-    zustand.ort.clone().ok_or(Fehler::KeinDatenort)
+    zustand.ort().ok_or(Fehler::KeinDatenort)
+}
+
+/// Stellt die App auf einen anderen Datenordner um. Die Einstellungen
+/// kommen mit, falls dort noch keine liegen. Arbeitsbereiche werden nicht
+/// verschoben. Gelöste Fenster schließen, weil ihre Tabs zum alten Ordner
+/// gehören.
+fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result<Datenort, Fehler> {
+    let ziel = Datenordner::neu(&neu.pfad);
+    if ziel.hat_einstellungen() {
+        // Passt der Ordner nicht zu dieser App-Version, bleibt alles beim Alten.
+        ziel.lies_einstellungen()?;
+    } else {
+        let bisher = zustand.datenordner().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
+        ziel.speichere_einstellungen(&bisher)?;
+    }
+    schreibe_sitzung(app, zustand);
+    *zustand.ort.write().unwrap_or_else(|e| e.into_inner()) = Some(neu.clone());
+    *sperre(&zustand.haupt_sitzung) = None;
+    zustand.wiederhergestellt.store(false, Ordering::Relaxed);
+    let namen: Vec<String> = sperre(&zustand.geloest).drain().map(|(name, _)| name).collect();
+    for name in namen {
+        if let Some(fenster) = app.get_webview_window(&name) {
+            let _ = fenster.close();
+        }
+    }
+    Ok(neu)
+}
+
+fn pruefe_ort_aenderbar(zustand: &Zustand) -> Result<std::path::PathBuf, Fehler> {
+    let fest = |grund: &str| Fehler::DatenortFest { grund: grund.to_string() };
+    match zustand.ort().map(|o| o.art) {
+        Some(Ortsart::Stick) => Err(fest("Im Stick-Modus liegen die Daten immer neben der App.")),
+        Some(Ortsart::Vorgabe) => Err(fest("Für diesen Start ist ein Testordner fest vorgegeben.")),
+        _ => zustand.umgebung.merkdatei.clone().ok_or_else(|| fest("Auf diesem PC lässt sich die Wahl nicht merken.")),
+    }
+}
+
+/// Lässt den Nutzer einen anderen Datenordner wählen. Liefert nichts, wenn
+/// er abbricht.
+#[tauri::command]
+async fn datenordner_waehlen(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<Option<Datenort>, Fehler> {
+    let app = fenster.app_handle();
+    let merkdatei = pruefe_ort_aenderbar(&zustand)?;
+    let wahl = app.dialog().file().set_title("Datenordner für Kaiserreich wählen").blocking_pick_folder();
+    let Some(wahl) = wahl.and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    let neu = Datenort { pfad: datenordner_in(&wahl), art: Ortsart::Gewaehlt };
+    if zustand.ort().is_some_and(|o| o.pfad == neu.pfad) {
+        return Ok(None);
+    }
+    let neu = wechsle_datenort(app, &zustand, neu)?;
+    merke_datenort(&merkdatei, &neu.pfad)?;
+    Ok(Some(neu))
+}
+
+/// Zurück zum Standardordner in den Dokumenten.
+#[tauri::command]
+fn datenordner_standard(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Datenort, Fehler> {
+    let merkdatei = pruefe_ort_aenderbar(&zustand)?;
+    let standard = bestimme_datenort(&Umgebung { merkdatei: None, ..zustand.umgebung.clone() })?;
+    let neu = wechsle_datenort(&app, &zustand, standard)?;
+    vergiss_datenort(&merkdatei)?;
+    Ok(neu)
+}
+
+/// Ändert Name, Art und Einstellungen eines Arbeitsbereichs.
+#[tauri::command]
+fn arbeitsbereich_aendern(
+    fenster: WebviewWindow,
+    zustand: State<'_, Zustand>,
+    id: String,
+    name: String,
+    art: Art,
+    einstellungen: Bereichseinstellungen,
+) -> Result<ArbeitsbereichZeile, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let bereich = daten.aendere_arbeitsbereich(&id, &name, art, einstellungen)?;
+    melde(app, "arbeitsbereiche", fenster.label(), ());
+    // Name und Schalter des Bereichs wirken auch auf das Hauptmenü.
+    let einstellung = daten.lies_einstellungen().map(|e| e.hauptmenue).unwrap_or_default();
+    melde(app, "hauptmenue", "app", menue_antwort(app, &daten, einstellung));
+    Ok(Eintrag { ordner: bereich.ordner.clone(), ergebnis: Ok(bereich) }.into())
+}
+
+// ---------- Speicherplätze für Einstellungen ----------
+
+#[tauri::command]
+fn speicherplaetze(zustand: State<'_, Zustand>) -> Result<Vec<Speicherplatz>, Fehler> {
+    Ok(zustand.datenordner()?.speicherplaetze())
+}
+
+/// Legt die jetzigen Einstellungen auf einem Speicherplatz ab.
+#[tauri::command]
+fn speicherplatz_speichern(zustand: State<'_, Zustand>, platz: u8, name: String) -> Result<Vec<Speicherplatz>, Fehler> {
+    let daten = zustand.datenordner()?;
+    // Platz und Größe des Fensters stehen sonst erst beim Schließen in der Datei.
+    let _sperre = sperre(&zustand.schreibsperre);
+    daten.speichere_auf_platz(platz, &name)?;
+    Ok(daten.speicherplaetze())
+}
+
+#[tauri::command]
+fn speicherplatz_leeren(zustand: State<'_, Zustand>, platz: u8) -> Result<Vec<Speicherplatz>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.leere_platz(platz)?;
+    Ok(daten.speicherplaetze())
+}
+
+/// Lädt die Einstellungen eines Speicherplatzes und bringt alle Fenster auf
+/// den neuen Stand.
+#[tauri::command]
+fn speicherplatz_laden(fenster: WebviewWindow, zustand: State<'_, Zustand>, platz: u8) -> Result<(), Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let neu = {
+        let _sperre = sperre(&zustand.schreibsperre);
+        daten.lade_von_platz(platz)?
+    };
+    zustand.geloeste_merken.store(neu.fenster.geloeste_merken, Ordering::Relaxed);
+    if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
+        let (bisher, _) = *sperre(&zustand.modus);
+        if bisher != neu.fenster.modus {
+            zustand.merke_modus(neu.fenster.modus);
+            wende_modus_an(&haupt, neu.fenster.modus, neu.fenster.maximiert);
+        }
+    }
+    melde(app, "aussehen", "app", antwort(app, &daten, neu.aussehen, None));
+    melde(app, "hauptmenue", "app", menue_antwort(app, &daten, neu.hauptmenue));
+    melde(app, "tastenkuerzel", "app", neu.tastenkuerzel);
+    melde(app, "bedienung", "app", neu.fenster);
+    Ok(())
+}
+
+/// Hält fest, dass der Einrichtungsassistent durchlaufen ist.
+#[tauri::command]
+fn einrichtung_abschliessen(zustand: State<'_, Zustand>) -> Result<Allgemein, Fehler> {
+    Ok(zustand.aendere(|e| e.allgemein.eingerichtet = true)?.allgemein)
 }
 
 #[tauri::command]
@@ -212,8 +384,9 @@ struct Bedienung {
     /// Name dieses Fensters, um eigene Nachrichten zu erkennen.
     fenstername: String,
     hauptfenster: bool,
-    /// Seite, mit der ein gelöstes Fenster beginnt.
-    seite: Option<String>,
+    /// Tabs, mit denen ein gelöstes Fenster beginnt.
+    tabs: Option<Sitzung>,
+    allgemein: Allgemein,
     fenster: Fenster,
     tastenkuerzel: Tastenkuerzel,
 }
@@ -223,6 +396,7 @@ fn bedienung(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Bedienung {
     let einstellungen = zustand.datenordner().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
     let hauptfenster = fenster.label() == HAUPTFENSTER;
     let mut angaben = einstellungen.fenster;
+    zustand.geloeste_merken.store(angaben.geloeste_merken, Ordering::Relaxed);
     if hauptfenster {
         zustand.merke_modus(angaben.modus);
     } else {
@@ -232,14 +406,55 @@ fn bedienung(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Bedienung {
     Bedienung {
         fenstername: fenster.label().to_string(),
         hauptfenster,
-        seite: zustand.geloest.lock().unwrap_or_else(|e| e.into_inner()).get(fenster.label()).cloned(),
+        tabs: sperre(&zustand.geloest).get(fenster.label()).map(Sitzungsfenster::tabs),
+        allgemein: einstellungen.allgemein,
         fenster: angaben,
         tastenkuerzel: einstellungen.tastenkuerzel,
     }
 }
 
-/// Hält Größe und „maximiert“ fest, solange der Modus „Fenster“ gilt.
+/// Die Flächen aller angeschlossenen Bildschirme.
+fn bildschirme(fenster: &WebviewWindow) -> Vec<Rechteck> {
+    fenster
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| Rechteck { x: m.position().x, y: m.position().y, breite: m.size().width, hoehe: m.size().height })
+        .collect()
+}
+
+/// Die Fläche eines Fensters auf dem Bildschirm.
+fn flaeche_von(fenster: &WebviewWindow) -> Option<Rechteck> {
+    let (ort, groesse) = (fenster.outer_position().ok()?, fenster.outer_size().ok()?);
+    Some(Rechteck { x: ort.x, y: ort.y, breite: groesse.width, hoehe: groesse.height })
+}
+
+/// Hält fest, wo das Hauptfenster steht. Füllt es seinen Bildschirm, wird
+/// ein Platz mittig auf diesem Bildschirm gemerkt, damit es beim nächsten
+/// Start wieder dort erscheint.
+fn erfasse_platz(fenster: &WebviewWindow, angaben: &mut Fenster) {
+    if fenster.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let fuellt = angaben.modus != Fenstermodus::Fenster || fenster.is_maximized().unwrap_or(false);
+    let platz = if fuellt {
+        fenster.current_monitor().ok().flatten().map(|m| {
+            let flaeche = Rechteck { x: m.position().x, y: m.position().y, breite: m.size().width, hoehe: m.size().height };
+            let punkte = |wert: u32| (f64::from(wert) * m.scale_factor()).round() as u32;
+            flaeche.mittig(punkte(angaben.breite), punkte(angaben.hoehe))
+        })
+    } else {
+        fenster.outer_position().ok().map(|ort| (ort.x, ort.y))
+    };
+    if let Some((x, y)) = platz {
+        angaben.x = Some(x);
+        angaben.y = Some(y);
+    }
+}
+
+/// Hält Platz, Größe und „maximiert“ fest. Die Größe gilt nur im Modus „Fenster“.
 fn erfasse_groesse(fenster: &WebviewWindow, angaben: &mut Fenster) {
+    erfasse_platz(fenster, angaben);
     if angaben.modus != Fenstermodus::Fenster || fenster.is_minimized().unwrap_or(false) {
         return;
     }
@@ -308,30 +523,175 @@ fn fenster_aktion(fenster: WebviewWindow, aktion: Fensteraktion) {
     };
 }
 
-/// Öffnet eine Seite in einem eigenen Fenster.
-#[tauri::command]
-async fn fenster_loesen(app: AppHandle, zustand: State<'_, Zustand>, seite: String, x: Option<f64>, y: Option<f64>) -> Result<(), Fehler> {
-    if !seite_gueltig(&seite) {
-        return Err(Fehler::Fenster { grund: format!("Die Seite „{seite}“ gibt es nicht.") });
-    }
+/// Öffnet ein gelöstes Fenster mit den gegebenen Tabs. `zeiger` ist die
+/// Stelle, an der ein Tab losgelassen wurde; sonst gilt der gemerkte Platz,
+/// sofern sein Bildschirm noch da ist.
+fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, zeiger: Option<(f64, f64)>) -> Result<(), Fehler> {
     let name = format!("fenster-{}", zustand.zaehler.fetch_add(1, Ordering::Relaxed) + 1);
-    zustand.geloest.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), seite);
-    let mut bauer = WebviewWindowBuilder::new(&app, &name, WebviewUrl::App("index.html".into()))
+    let fehler = |e: tauri::Error| Fehler::Fenster { grund: e.to_string() };
+    let mut bauer = WebviewWindowBuilder::new(app, &name, WebviewUrl::App("index.html".into()))
         .title("Kaiserreich")
-        .inner_size(1000.0, 700.0)
+        .inner_size(f64::from(inhalt.breite), f64::from(inhalt.hoehe))
         .min_inner_size(640.0, 480.0)
         .decorations(false)
         .shadow(true)
+        .visible(false)
         .additional_browser_args(BROWSER_SCHALTER);
-    // Wurde der Tab herausgezogen, erscheint das Fenster dort, wo er losgelassen wurde.
-    if let (Some(x), Some(y)) = (x.filter(|x| x.is_finite()), y.filter(|y| y.is_finite())) {
+    if let Some((x, y)) = zeiger {
         bauer = bauer.position(x - 120.0, y - 20.0);
     }
-    if let Some(ordner) = zustand.ort.as_ref().and_then(fensterdaten) {
+    if let Some(ordner) = zustand.ort().as_ref().and_then(fensterdaten) {
         bauer = bauer.data_directory(ordner);
     }
-    bauer.build().map_err(|e| Fehler::Fenster { grund: e.to_string() })?;
+    sperre(&zustand.geloest).insert(name.clone(), inhalt.clone());
+    let fenster = bauer.build().map_err(|e| {
+        sperre(&zustand.geloest).remove(&name);
+        fehler(e)
+    })?;
+    if let (None, Some(x), Some(y)) = (zeiger, inhalt.x, inhalt.y) {
+        let gemerkt = Rechteck { x, y, breite: inhalt.breite, hoehe: inhalt.hoehe };
+        if let Some((x, y)) = sichtbarer_platz(&gemerkt, &bildschirme(&fenster)) {
+            let _ = fenster.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+    if inhalt.maximiert {
+        let _ = fenster.maximize();
+    }
+    let _ = fenster.show();
     Ok(())
+}
+
+/// Die gelösten Fenster, wie sie jetzt sind: Tabs aus ihrer letzten Meldung,
+/// Platz und Größe frisch abgelesen.
+fn aktuelle_fenster(app: &AppHandle, zustand: &Zustand) -> Vec<Sitzungsfenster> {
+    let mut geloest = sperre(&zustand.geloest);
+    let mut namen: Vec<String> = geloest.keys().cloned().collect();
+    let nummer = |name: &String| name.rsplit('-').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+    namen.sort_by_key(nummer);
+    let mut liste = Vec::new();
+    for name in namen {
+        let Some(eintrag) = geloest.get_mut(&name) else { continue };
+        if let Some(fenster) = app.get_webview_window(&name) {
+            if !fenster.is_minimized().unwrap_or(false) {
+                eintrag.maximiert = fenster.is_maximized().unwrap_or(false);
+                if !eintrag.maximiert {
+                    if let Ok(ort) = fenster.outer_position() {
+                        eintrag.x = Some(ort.x);
+                        eintrag.y = Some(ort.y);
+                    }
+                    if let (Ok(groesse), Ok(faktor)) = (fenster.inner_size(), fenster.scale_factor()) {
+                        let logisch = groesse.to_logical::<f64>(faktor);
+                        eintrag.breite = logisch.width.round() as u32;
+                        eintrag.hoehe = logisch.height.round() as u32;
+                    }
+                }
+            }
+        }
+        liste.push(eintrag.clone());
+    }
+    liste
+}
+
+/// Schreibt die Sitzung: die Tabs des Hauptfensters und die gelösten Fenster.
+/// Solange die Fenster vom letzten Mal noch nicht wieder offen sind, bleiben
+/// sie in der Datei, wie sie waren.
+fn schreibe_sitzung(app: &AppHandle, zustand: &Zustand) {
+    let Some(mut sitzung) = sperre(&zustand.haupt_sitzung).clone() else {
+        return;
+    };
+    let Ok(daten) = zustand.datenordner() else {
+        return;
+    };
+    sitzung.fenster = if !zustand.geloeste_merken.load(Ordering::Relaxed) {
+        Vec::new()
+    } else if zustand.wiederhergestellt.load(Ordering::Relaxed) {
+        aktuelle_fenster(app, zustand)
+    } else {
+        daten.lies_sitzung().map(|s| s.fenster).unwrap_or_default()
+    };
+    let _ = daten.speichere_sitzung(&sitzung);
+}
+
+/// Öffnet die gelösten Fenster vom letzten Mal wieder. Das Hauptfenster ruft
+/// das einmal auf, sobald die Arbeitsfläche betreten wird.
+#[tauri::command]
+async fn fenster_wiederherstellen(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<usize, Fehler> {
+    if fenster.label() != HAUPTFENSTER || zustand.wiederhergestellt.swap(true, Ordering::Relaxed) {
+        return Ok(0);
+    }
+    if !zustand.geloeste_merken.load(Ordering::Relaxed) {
+        return Ok(0);
+    }
+    let app = fenster.app_handle();
+    let gemerkt = zustand.datenordner()?.lies_sitzung().map(|s| s.fenster).unwrap_or_default();
+    let mut anzahl = 0;
+    for inhalt in gemerkt {
+        if oeffne_geloest(app, &zustand, inhalt, None).is_ok() {
+            anzahl += 1;
+        }
+    }
+    // Das Hauptfenster bleibt vorn.
+    let _ = fenster.set_focus();
+    Ok(anzahl)
+}
+
+/// Ob sich die App gelöste Fenster über einen Neustart merkt.
+#[tauri::command]
+fn fenster_merken(app: AppHandle, zustand: State<'_, Zustand>, geloeste: bool) -> Result<bool, Fehler> {
+    zustand.aendere(|e| e.fenster.geloeste_merken = geloeste)?;
+    zustand.geloeste_merken.store(geloeste, Ordering::Relaxed);
+    schreibe_sitzung(&app, &zustand);
+    Ok(geloeste)
+}
+
+/// Wohin ein Tab gewandert ist, der aus einem Fenster gezogen wurde.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Tabziel {
+    /// In ein neues, eigenes Fenster.
+    Neu,
+    /// In ein anderes Fenster der App, über dem er losgelassen wurde.
+    Fenster,
+}
+
+#[derive(Clone, Serialize)]
+struct Tabgabe {
+    /// Name des Fensters, das den Tab bekommt.
+    an: String,
+    seite: String,
+}
+
+/// Öffnet eine Seite in einem eigenen Fenster. Wurde der Tab über einem
+/// anderen Fenster der App losgelassen, wandert er stattdessen dorthin.
+#[tauri::command]
+async fn fenster_loesen(fenster: WebviewWindow, zustand: State<'_, Zustand>, seite: String, x: Option<f64>, y: Option<f64>) -> Result<Tabziel, Fehler> {
+    if !seite_gueltig(&seite) {
+        return Err(Fehler::Fenster { grund: format!("Die Seite „{seite}“ gibt es nicht.") });
+    }
+    let app = fenster.app_handle();
+    let zeiger = x.filter(|x| x.is_finite()).zip(y.filter(|y| y.is_finite()));
+    if let Some((x, y)) = zeiger {
+        // Die Oberfläche misst in Punkten ihres Bildschirms, Windows in Bildpunkten.
+        let faktor = fenster.scale_factor().unwrap_or(1.0);
+        let reihenfolge = sperre(&zustand.reihenfolge).clone();
+        let stelle = |name: &str| reihenfolge.iter().position(|n| n == name).unwrap_or(usize::MAX);
+        let mut andere: Vec<(String, Rechteck)> = app
+            .webview_windows()
+            .iter()
+            .filter(|(name, f)| name.as_str() != fenster.label() && !f.is_minimized().unwrap_or(false))
+            .filter_map(|(name, f)| flaeche_von(f).map(|flaeche| (name.clone(), flaeche)))
+            .collect();
+        andere.sort_by_key(|(name, _)| stelle(name));
+        if let Some(ziel) = fenster_unter((x * faktor).round() as i64, (y * faktor).round() as i64, &andere) {
+            melde(app, "tabgabe", fenster.label(), Tabgabe { an: ziel.to_string(), seite });
+            if let Some(zielfenster) = app.get_webview_window(ziel) {
+                let _ = zielfenster.set_focus();
+            }
+            return Ok(Tabziel::Fenster);
+        }
+    }
+    oeffne_geloest(app, &zustand, Sitzungsfenster::mit_seite(&seite), zeiger)?;
+    Ok(Tabziel::Neu)
 }
 
 /// Gibt die Tabs eines gelösten Fensters an das Hauptfenster zurück und
@@ -357,7 +717,7 @@ fn pruefe_randlos(app: &AppHandle) {
     let (Some(zustand), Some(haupt)) = (app.try_state::<Zustand>(), app.get_webview_window(HAUPTFENSTER)) else {
         return;
     };
-    let (modus, seit) = *zustand.modus.lock().unwrap_or_else(|e| e.into_inner());
+    let (modus, seit) = *sperre(&zustand.modus);
     // Kurz nach einem Wechsel der Darstellung ist das Fenster noch in Bewegung.
     if modus != Fenstermodus::Randlos || seit.elapsed() < Duration::from_millis(1200) {
         return;
@@ -485,10 +845,16 @@ fn sitzung(zustand: State<'_, Zustand>) -> Option<Sitzung> {
 
 #[tauri::command]
 fn sitzung_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, sitzung: Sitzung) -> Result<(), Fehler> {
-    if fenster.label() != HAUPTFENSTER {
+    let Some(sitzung) = sitzung.bereinigt() else {
         return Ok(());
+    };
+    if fenster.label() == HAUPTFENSTER {
+        *sperre(&zustand.haupt_sitzung) = Some(sitzung);
+    } else if let Some(eintrag) = sperre(&zustand.geloest).get_mut(fenster.label()) {
+        *eintrag = eintrag.clone().mit_tabs(sitzung);
     }
-    zustand.datenordner()?.speichere_sitzung(&sitzung)
+    schreibe_sitzung(fenster.app_handle(), &zustand);
+    Ok(())
 }
 
 /// Im Stick-Modus bleibt auch der Zwischenspeicher der Fenster auf dem
@@ -502,7 +868,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let ort = bestimme_datenort(&Umgebung::aus_system()).ok();
+            let umgebung = Umgebung::aus_system();
+            let ort = bestimme_datenort(&umgebung).ok();
             let angaben = ort
                 .as_ref()
                 .and_then(|o| Datenordner::neu(&o.pfad).lies_einstellungen().ok())
@@ -510,35 +877,72 @@ pub fn run() {
                 .unwrap_or_default();
 
             let fenster = app.config().app.windows.first().expect("Hauptfenster fehlt in tauri.conf.json").clone();
+            // Das Fenster entsteht unsichtbar, rückt auf seinen Bildschirm von
+            // zuletzt und zeigt sich erst dann.
             let mut bauer = WebviewWindowBuilder::from_config(app.handle(), &fenster)?
                 .inner_size(f64::from(angaben.breite), f64::from(angaben.hoehe))
-                .maximized(angaben.modus == Fenstermodus::Randlos || (angaben.modus == Fenstermodus::Fenster && angaben.maximiert))
-                .fullscreen(angaben.modus == Fenstermodus::Vollbild);
+                .visible(false);
             if let Some(ordner) = ort.as_ref().and_then(fensterdaten) {
                 bauer = bauer.data_directory(ordner);
             }
             let haupt = bauer.build()?;
-            if angaben.modus == Fenstermodus::Vollbild {
-                let _ = haupt.set_resizable(false);
+            if let (Some(x), Some(y)) = (angaben.x, angaben.y) {
+                // Ist der Bildschirm von zuletzt nicht mehr da, bleibt das Fenster
+                // mittig auf dem Hauptbildschirm.
+                let gemerkt = Rechteck { x, y, breite: angaben.breite, hoehe: angaben.hoehe };
+                if bildschirm_fuer(&gemerkt, &bildschirme(&haupt)).is_some() {
+                    let _ = haupt.set_position(PhysicalPosition::new(x, y));
+                }
             }
+            wende_modus_an(&haupt, angaben.modus, angaben.maximiert);
+            let _ = haupt.show();
+            let _ = haupt.set_focus();
 
-            app.manage(Zustand { ort, schreibsperre: Mutex::new(()), geloest: Mutex::new(HashMap::new()), zaehler: AtomicU32::new(0), modus: Mutex::new((Fenstermodus::Fenster, Instant::now())) });
+            app.manage(Zustand {
+                umgebung,
+                ort: RwLock::new(ort),
+                schreibsperre: Mutex::new(()),
+                geloest: Mutex::new(HashMap::new()),
+                zaehler: AtomicU32::new(0),
+                modus: Mutex::new((Fenstermodus::Fenster, Instant::now())),
+                haupt_sitzung: Mutex::new(None),
+                wiederhergestellt: AtomicBool::new(false),
+                endet: AtomicBool::new(false),
+                geloeste_merken: AtomicBool::new(angaben.geloeste_merken),
+                reihenfolge: Mutex::new(Vec::new()),
+            });
             Ok(())
         })
         .on_window_event(|fenster, ereignis| {
             let app = fenster.app_handle();
             match ereignis {
-                // Beim Schließen des Hauptfensters dessen Größe für das nächste Mal merken.
+                // Beim Schließen des Hauptfensters Platz und Größe aller Fenster
+                // für das nächste Mal merken.
                 WindowEvent::CloseRequested { .. } if fenster.label() == HAUPTFENSTER => {
+                    let zustand = app.state::<Zustand>();
                     if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
-                        let _ = app.state::<Zustand>().aendere(|e| erfasse_groesse(&haupt, &mut e.fenster));
+                        let _ = zustand.aendere(|e| erfasse_groesse(&haupt, &mut e.fenster));
                     }
+                    schreibe_sitzung(app, &zustand);
+                    zustand.endet.store(true, Ordering::Relaxed);
+                }
+                WindowEvent::Focused(true) => {
+                    let zustand = app.state::<Zustand>();
+                    let mut reihenfolge = sperre(&zustand.reihenfolge);
+                    reihenfolge.retain(|name| name != fenster.label());
+                    reihenfolge.insert(0, fenster.label().to_string());
                 }
                 // Mit dem Hauptfenster endet die App, auch wenn noch gelöste Fenster offen sind.
                 WindowEvent::Destroyed if fenster.label() == HAUPTFENSTER => app.exit(0),
                 WindowEvent::Resized(_) if fenster.label() == HAUPTFENSTER => pruefe_randlos(app),
                 WindowEvent::Destroyed => {
-                    app.state::<Zustand>().geloest.lock().unwrap_or_else(|e| e.into_inner()).remove(fenster.label());
+                    let zustand = app.state::<Zustand>();
+                    sperre(&zustand.reihenfolge).retain(|name| name != fenster.label());
+                    // Ein von Hand geschlossenes Fenster kommt beim nächsten Start
+                    // nicht wieder. Endet die ganze App, bleibt alles gemerkt.
+                    if !zustand.endet.load(Ordering::Relaxed) && sperre(&zustand.geloest).remove(fenster.label()).is_some() {
+                        schreibe_sitzung(app, &zustand);
+                    }
                 }
                 _ => {}
             }
@@ -546,8 +950,18 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             datenort,
+            datenordner_waehlen,
+            datenordner_standard,
             arbeitsbereiche,
             arbeitsbereich_anlegen,
+            arbeitsbereich_aendern,
+            einrichtung_abschliessen,
+            speicherplaetze,
+            speicherplatz_speichern,
+            speicherplatz_leeren,
+            speicherplatz_laden,
+            fenster_wiederherstellen,
+            fenster_merken,
             aussehen,
             aussehen_speichern,
             hintergrund_waehlen,
