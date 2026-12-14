@@ -574,37 +574,19 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual([
-      "Allgemeines",
-      "Darstellung",
-      "Performance",
-      "Hauptmenü",
-      "Bildschirmschoner",
-      "Fenster",
-      "Hotkeys",
-      "Daten",
-      "Sicherheit",
-      "Sicherung",
-      "Speicherplätze",
-      "Updates",
-      "Nutzungszeit",
-      "Fehlerbericht",
-      "Sonstiges",
-    ]);
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Sicherung", "Updates", "Nutzungszeit", "Sonstiges"]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
-    expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einstellungen je Arbeitsbereich"]);
+    expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Datenordner", "Einstellungen je Arbeitsbereich"]);
 
     const erwartet: [string, string[]][] = [
-      ["Darstellung", ["Aussehen"]],
+      ["Darstellung", ["Aussehen", "Fenster", "Bildschirmschoner"]],
       ["Performance", ["Leistung"]],
       ["Hauptmenü", ["Hauptmenü"]],
-      ["Fenster", ["Fenster"]],
       ["Hotkeys", ["Tastenkürzel"]],
-      ["Daten", ["Datenordner"]],
       ["Sicherheit", ["Admin-Passwort"]],
-      ["Speicherplätze", ["Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
-      ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
+      ["Sicherung", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
+      ["Sonstiges", ["Über Kaiserreich", "Fehlerbericht", "Bausteine des Designs"]],
     ];
     for (const [name, karten] of erwartet) {
       await kategorie(name);
@@ -637,7 +619,9 @@ describe("Einstellungen in Kategorien", () => {
     expect(inhalt()).toContain("Über Kaiserreich");
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
-    expect(inhalt()).toEqual(["Einstellungen", "Aussehen"]);
+    expect(inhalt(), "Fenster und Bildschirmschoner stehen jetzt unter Darstellung").toEqual(["Einstellungen", "Aussehen", "Fenster", "Bildschirmschoner"]);
+    await fireEvent.keyDown(nav, { key: "ArrowRight" });
+    expect(inhalt(), "unter Performance stehen sie nicht noch einmal").not.toContain("Fenster");
   });
 
   it("führt von den allgemeinen Einstellungen zu denen eines Arbeitsbereichs", async () => {
@@ -684,7 +668,7 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Daten");
+    await kategorie("Allgemeines");
     expect(screen.queryByRole("button", { name: "Zurück zum Standardordner" }), "im Standardordner unnötig").toBeNull();
 
     vi.mocked(waehleDatenordner).mockResolvedValue(null);
@@ -701,7 +685,7 @@ describe("Einstellungen in Kategorien", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
     expect(tabs(), "die Tabs des alten Ordners sind fort").toEqual(["Übersicht"]);
     await druecke(",", { ctrlKey: true });
-    await kategorie("Daten");
+    await kategorie("Allgemeines");
     expect(screen.getByTestId("datenort").textContent).toBe("D:\\Welten");
 
     vi.mocked(nimmStandardordner).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
@@ -712,7 +696,7 @@ describe("Einstellungen in Kategorien", () => {
   it("lässt den Datenordner im Stick-Modus fest und meldet, wenn der Wechsel scheitert", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Daten");
+    await kategorie("Allgemeines");
     expect(screen.queryByRole("button", { name: "Anderen Ordner wählen …" })).toBeNull();
     expect(screen.getByText(/Dieser Ort ist fest/)).toBeTruthy();
   });
@@ -722,7 +706,7 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(waehleDatenordner).mockRejectedValue({ art: "format_zu_neu", meldung: "Dieser Ordner stammt von einer neueren Version." });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Daten");
+    await kategorie("Allgemeines");
     await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
     expect(await screen.findByText(/neueren Version/)).toBeTruthy();
     expect(screen.getByTestId("datenort").textContent).toBe("C:\\Daten");
@@ -731,7 +715,7 @@ describe("Einstellungen in Kategorien", () => {
   it("schaltet ab, dass gelöste Fenster wiederkommen", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Fenster");
+    await kategorie("Darstellung");
     const schalter = screen.getByLabelText(/Gelöste Fenster beim nächsten Start wieder öffnen/) as HTMLInputElement;
     expect(schalter.checked).toBe(true);
     await fireEvent.click(schalter);
@@ -747,7 +731,7 @@ describe("Speicherplätze für Einstellungen", () => {
   async function oeffne() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Speicherplätze");
+    await kategorie("Sicherung");
     await screen.findByTestId("speicherplatz-5");
   }
   const platz = (nr: number) => within(screen.getByTestId(`speicherplatz-${nr}`));
@@ -844,7 +828,7 @@ describe("Speicherplätze für Einstellungen", () => {
   it("übernimmt nach dem Laden die Darstellung des Fensters", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Fenster");
+    await kategorie("Darstellung");
     empfaenger<unknown>("bedienung")({ von: "app", inhalt: { ...bedienung.fenster, modus: "vollbild", seitenleiste: false, geloeste_merken: false } });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("vollbild"));
     expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
@@ -1019,7 +1003,7 @@ describe("Seitenleiste und Tabs", () => {
   it("führt über die Seitenleiste zu den Einstellungen und zurück", async () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
-    await kategorie("Daten");
+    await kategorie("Allgemeines");
     expect(screen.getByTestId("datenort").textContent).toBe("E:\\Kaiserreich-Daten");
     expect(screen.getByText(/Stick-Modus/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Datenordner" })).toBeTruthy();
@@ -1130,7 +1114,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     render(App);
     expect(await screen.findByRole("heading", { name: "Allgemeines" })).toBeTruthy();
     expect(tabs()).toEqual(["Einstellungen"]);
-    await kategorie("Fenster");
+    await kategorie("Darstellung");
     expect(screen.getByText(/gelösten Fenster gilt die Wahl nur/)).toBeTruthy();
   });
 
@@ -1218,7 +1202,7 @@ describe("Fenster und Tasten", () => {
     vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenster: { ...bedienung.fenster, modus: "randlos" } });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Fenster");
+    await kategorie("Darstellung");
     expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("randlos");
     empfaenger<string>("fenstermodus")({ von: "app", inhalt: "fenster" });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("fenster"));
@@ -1227,7 +1211,7 @@ describe("Fenster und Tasten", () => {
   it("stellt den Fenstermodus in den Einstellungen um", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Fenster");
+    await kategorie("Darstellung");
     await fireEvent.change(screen.getByLabelText("Darstellung"), { target: { value: "randlos" } });
     expect(setzeFenstermodus).toHaveBeenCalledWith("randlos");
     expect(await screen.findByText(/Taskleiste von Windows bleibt sichtbar/)).toBeTruthy();
@@ -1616,7 +1600,7 @@ describe("Bildschirmschoner", () => {
     vi.mocked(loescheSchonerBild).mockResolvedValue("eintrag3");
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Bildschirmschoner");
+    await kategorie("Darstellung");
     expect((screen.getByLabelText("Erscheint nach") as HTMLSelectElement).value).toBe("15");
     await fireEvent.change(screen.getByLabelText("Erscheint nach"), { target: { value: "5" } });
     await waitFor(() => expect(speichereSchoner).toHaveBeenCalledWith({ an: true, minuten: 5, quelle: "hauptmenue" }));
@@ -2381,7 +2365,7 @@ describe("Fehlerbericht", () => {
   async function oeffne() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Fehlerbericht");
+    await kategorie("Sonstiges");
   }
 
   it("ist leer, solange nichts schiefging, und sagt, dass nichts das Gerät verlässt", async () => {
@@ -2445,7 +2429,8 @@ describe("Fehlerbericht", () => {
     expect(hinweis.textContent).toContain("Die App wurde beim letzten Mal unerwartet beendet.");
     await fireEvent.click(within(hinweis).getByRole("button", { name: "Fehlerbericht ansehen" }));
     const nav = within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getByRole("button", { name: "Fehlerbericht" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Sonstiges" }).getAttribute("aria-current"), "der Fehlerbericht steht unter Sonstiges").toBe("page");
+    expect(screen.getByRole("heading", { level: 2, name: "Fehlerbericht" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("absturz-hinweis"), "angesehen ist angesehen").toBeNull());
     expect(merkeFehlerberichtGesehen).toHaveBeenCalled();
   });

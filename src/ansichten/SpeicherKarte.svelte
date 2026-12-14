@@ -93,7 +93,7 @@
   }
 
   function lade(p: Speicherplatz) {
-    // Die Rückfrage lässt sich in den Einstellungen unter „Speicherplätze“ abschalten.
+    // Die Rückfrage lässt sich in den Einstellungen unter „Sicherung“ abschalten.
     if (z.rueckfrageLaden && !(frage?.platz === p.platz && frage.was === "laden")) {
       frage = { platz: p.platz, was: "laden" };
       return;

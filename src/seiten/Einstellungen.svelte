@@ -18,6 +18,7 @@
   import UpdateKarte from "../ansichten/UpdateKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import { tick } from "svelte";
   import { bereichsseite } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -29,19 +30,24 @@
     { id: "darstellung", name: "Darstellung" },
     { id: "leistung", name: "Performance" },
     { id: "hauptmenue", name: "Hauptmenü" },
-    { id: "schoner", name: "Bildschirmschoner" },
-    { id: "fenster", name: "Fenster" },
     { id: "tasten", name: "Hotkeys" },
-    { id: "daten", name: "Daten" },
     { id: "sicherheit", name: "Sicherheit" },
     { id: "sicherung", name: "Sicherung" },
-    { id: "speicher", name: "Speicherplätze" },
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
-    { id: "fehlerbericht", name: "Fehlerbericht" },
     { id: "sonstiges", name: "Sonstiges" },
   ] as const;
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
+
+  // Was früher eine eigene Kategorie war, steht jetzt als Abschnitt in einer anderen.
+  const ABSCHNITTE: Record<string, Kategorie> = {
+    daten: "allgemeines",
+    fenster: "darstellung",
+    schoner: "darstellung",
+    speicher: "sicherung",
+    fehlerbericht: "sonstiges",
+  };
+  let inhalt = $state<HTMLElement>();
 
   let gewaehlt = $state<Kategorie>("allgemeines");
 
@@ -51,6 +57,11 @@
     if (!ziel) return;
     z.einstellungenZiel = null;
     if (KATEGORIEN.some((k) => k.id === ziel)) gewaehlt = ziel as Kategorie;
+    else if (ABSCHNITTE[ziel]) {
+      gewaehlt = ABSCHNITTE[ziel];
+      // Erst wenn die Kategorie gezeichnet ist, lässt sich zum Abschnitt rollen.
+      tick().then(() => inhalt?.querySelector<HTMLElement>(`[data-abschnitt="${ziel}"]`)?.scrollIntoView?.({ block: "start" }));
+    }
   });
 
   /** Pfeiltasten wandern durch die Kategorien. */
@@ -81,9 +92,10 @@
   {/each}
 </nav>
 
-<div class="inhalt">
+<div class="inhalt" bind:this={inhalt}>
   {#if gewaehlt === "allgemeines"}
     <AllgemeinKarte />
+    <div class="abschnitt" data-abschnitt="daten"><DatenKarte /></div>
     <Karte titel="Einstellungen je Arbeitsbereich">
       {#if z.bereiche.some((b) => b.id)}
         <p class="leise">Name, Art und eigene Einstellungen eines Arbeitsbereichs stehen auf seiner Seite.</p>
@@ -106,27 +118,23 @@
         <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={gewaehlt} />
       {/key}
     {/if}
+    {#if gewaehlt === "darstellung"}
+      <div class="abschnitt" data-abschnitt="fenster"><FensterKarte /></div>
+      <div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>
+    {/if}
   {:else if gewaehlt === "hauptmenue"}
     <MenueKarte />
-  {:else if gewaehlt === "fenster"}
-    <FensterKarte />
   {:else if gewaehlt === "tasten"}
     <TastenKarte />
-  {:else if gewaehlt === "daten"}
-    <DatenKarte />
   {:else if gewaehlt === "sicherheit"}
     <SchutzKarte />
-  {:else if gewaehlt === "schoner"}
-    <SchonerKarte />
-  {:else if gewaehlt === "sicherung"}
-    <SicherungKarte teil="einstellungen" />
   {:else if gewaehlt === "updates"}
     <UpdateKarte />
   {:else if gewaehlt === "nutzung"}
     <NutzungKarte />
-  {:else if gewaehlt === "fehlerbericht"}
-    <FehlerberichtKarte />
-  {:else if gewaehlt === "speicher"}
+  {:else if gewaehlt === "sicherung"}
+    <SicherungKarte teil="einstellungen" />
+    <div class="abschnitt" data-abschnitt="speicher">
     <Karte titel="Rückfrage vor dem Laden">
       <Schalter beschriftung="Vor dem Laden eines Speicherplatzes nachfragen" an={z.rueckfrageLaden} onchange={(an) => z.setzeRueckfrageLaden(an)} />
       <p class="leise klein">Gilt für die Speicherplätze der Einstellungen und für die der Arbeitsbereiche. Beim Laden wird der jetzige Stand ersetzt.</p>
@@ -136,6 +144,7 @@
       <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>
       <div><Knopf art="still" onclick={() => z.flaeche.zeige("gesichertes")}>Zu „Gesichertes“</Knopf></div>
     </Karte>
+    </div>
   {:else}
     <Karte titel="Über Kaiserreich">
       {#if z.info}
@@ -143,6 +152,7 @@
         <p class="leise klein">Datenformat {z.info.formatversion}</p>
       {/if}
     </Karte>
+    <div class="abschnitt" data-abschnitt="fehlerbericht"><FehlerberichtKarte /></div>
     <BausteineKarte />
   {/if}
 </div>
@@ -175,7 +185,8 @@
     color: var(--auf-akzent);
     font-weight: 600;
   }
-  .inhalt {
+  .inhalt,
+  .abschnitt {
     display: flex;
     flex-direction: column;
     gap: var(--abstand-5);
