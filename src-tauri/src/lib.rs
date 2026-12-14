@@ -3,8 +3,14 @@
 //! Diese Schicht bleibt bewusst dünn: Sie öffnet das Fenster und reicht
 //! Anfragen der Oberfläche an den Kern weiter. Fachlogik gehört in `kern`.
 //!
-//! Hinweis zu Rechten: Bis der Admin-Schutz eingebaut ist (Schritt 8), gilt
-//! jede Anfrage aus dem Fenster als Anfrage der Spielleitung.
+//! Hinweis zu Rechten: Ist ein Admin-Schutz eingerichtet, gilt eine Anfrage
+//! aus dem Fenster erst nach der Anmeldung als Anfrage der Spielleitung.
+//! Bis dahin gibt [`Zustand::datenordner`] nichts heraus. Nur Einstellungen,
+//! Fensterplätze und die Anmeldung selbst gehen auch gesperrt.
+
+mod exportbefehle;
+mod medien;
+mod schutzbefehle;
 
 use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
@@ -16,6 +22,7 @@ use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, Sitzungsfenst
 use kaiserreich_kern::papierkorb::Eintrag as Papierkorbeintrag;
 use kaiserreich_kern::profile::Speicherplatz;
 use kaiserreich_kern::schoner::Bildschirmschoner;
+use kaiserreich_kern::schutz::Anmeldung;
 use kaiserreich_kern::sicherung::{Anlass, Lauf, Sicherung, Sicherungseinstellung, standard_sicherungsordner};
 use kaiserreich_kern::staende::Bereichsplaetze;
 use kaiserreich_kern::{AppInfo, Fehler};
@@ -68,6 +75,14 @@ struct Zustand {
     reihenfolge: Mutex<Vec<String>>,
     /// Sorgt dafür, dass immer nur eine Sicherung zugleich läuft.
     sicherungssperre: Mutex<()>,
+    /// Gesetzt, solange die Spielleitung angemeldet ist.
+    anmeldung: Mutex<Option<Anmeldung>>,
+    /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
+    fehlversuche: Mutex<(u32, Option<Instant>)>,
+    /// Das Geheimnis einer Authenticator-App, die gerade eingerichtet wird.
+    zweifaktor_entwurf: Mutex<Option<Vec<u8>>>,
+    export_laeuft: AtomicBool,
+    export_abbruch: AtomicBool,
 }
 
 impl Zustand {
@@ -75,9 +90,22 @@ impl Zustand {
         self.ort.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn datenordner(&self) -> Result<Datenordner, Fehler> {
+    /// Der Datenordner ohne Prüfung der Anmeldung. Nur für das, was auch
+    /// gesperrt gehen muss: Einstellungen, Fensterplätze, Sicherung beim
+    /// Start und Schließen und die Anmeldung selbst.
+    fn datenordner_offen(&self) -> Result<Datenordner, Fehler> {
         let ort = self.ort().ok_or(Fehler::KeinDatenort)?;
         Ok(Datenordner::neu(&ort.pfad))
+    }
+
+    /// Der Datenordner für alle Inhalte. Ist ein Admin-Schutz eingerichtet
+    /// und niemand angemeldet, gibt es ihn nicht.
+    fn datenordner(&self) -> Result<Datenordner, Fehler> {
+        let daten = self.datenordner_offen()?;
+        if daten.ist_geschuetzt() && sperre(&self.anmeldung).is_none() {
+            return Err(Fehler::Gesperrt);
+        }
+        Ok(daten)
     }
 
     fn merke_modus(&self, modus: Fenstermodus) {
@@ -87,7 +115,7 @@ impl Zustand {
     /// Liest die Einstellungen, ändert sie und speichert sie wieder. Ist die
     /// Datei unlesbar oder zu neu, wird sie nicht überschrieben.
     fn aendere(&self, aenderung: impl FnOnce(&mut Einstellungen)) -> Result<Einstellungen, Fehler> {
-        let daten = self.datenordner()?;
+        let daten = self.datenordner_offen()?;
         let _sperre = self.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
         let mut einstellungen = daten.lies_einstellungen()?;
         aenderung(&mut einstellungen);
@@ -173,10 +201,12 @@ fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result
         // Passt der Ordner nicht zu dieser App-Version, bleibt alles beim Alten.
         ziel.lies_einstellungen()?;
     } else {
-        let bisher = zustand.datenordner().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
+        let bisher = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
         ziel.speichere_einstellungen(&bisher)?;
     }
     schreibe_sitzung(app, zustand);
+    // Die Anmeldung gilt nur für den alten Ordner.
+    schutzbefehle::vergiss_anmeldung(zustand);
     *zustand.ort.write().unwrap_or_else(|e| e.into_inner()) = Some(neu.clone());
     beginne_frisch(app, zustand);
     Ok(neu)
@@ -339,7 +369,7 @@ fn problemdatei(daten: &Datenordner) -> std::path::PathBuf {
 }
 
 fn sicherungsstand(zustand: &Zustand) -> Result<Sicherungsstand, Fehler> {
-    let daten = zustand.datenordner()?;
+    let daten = zustand.datenordner_offen()?;
     let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
     let basis = sicherungsbasis(zustand, &einstellung)?;
     Ok(Sicherungsstand {
@@ -352,13 +382,14 @@ fn sicherungsstand(zustand: &Zustand) -> Result<Sicherungsstand, Fehler> {
 }
 
 /// Legt eine Sicherung an und merkt sich, ob es geklappt hat. Gibt es noch
-/// nichts zu sichern, ist das kein Fehler.
+/// nichts zu sichern, ist das kein Fehler. Das geht auch gesperrt, denn
+/// gesichert wird alles so, wie es auf der Platte liegt.
 fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
-    let daten = zustand.datenordner()?;
+    let daten = zustand.datenordner_offen()?;
     let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
     let basis = sicherungsbasis(zustand, &einstellung)?;
     let _sperre = sperre(&zustand.sicherungssperre);
-    match daten.sichere(&basis, anlass, einstellung.behalten) {
+    match daten.sichere(&basis, anlass, &einstellung) {
         Ok(lauf) => {
             let _ = std::fs::remove_file(problemdatei(&daten));
             Ok(Some(lauf))
@@ -375,12 +406,14 @@ fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
 
 #[tauri::command]
 fn sicherung(zustand: State<'_, Zustand>) -> Result<Sicherungsstand, Fehler> {
+    zustand.datenordner()?;
     sicherungsstand(&zustand)
 }
 
 /// „Jetzt sichern“.
 #[tauri::command]
 async fn sicherung_jetzt(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sicherungsstand, Fehler> {
+    zustand.datenordner()?;
     let ergebnis = sichere(&zustand, Anlass::Hand);
     let stand = sicherungsstand(&zustand)?;
     melde(&app, "sicherung", "app", stand.clone());
@@ -395,6 +428,7 @@ async fn sicherung_jetzt(app: AppHandle, zustand: State<'_, Zustand>) -> Result<
 /// Ordner ändert sich nur über die beiden Befehle darunter.
 #[tauri::command]
 fn sicherung_einstellen(app: AppHandle, zustand: State<'_, Zustand>, einstellung: Sicherungseinstellung) -> Result<Sicherungsstand, Fehler> {
+    zustand.datenordner()?;
     zustand.aendere(|e| e.sicherung = Sicherungseinstellung { ordner: e.sicherung.ordner.clone(), ..einstellung })?;
     let stand = sicherungsstand(&zustand)?;
     melde(&app, "sicherung", "app", stand.clone());
@@ -418,6 +452,7 @@ async fn sicherungsordner_waehlen(app: AppHandle, zustand: State<'_, Zustand>) -
 
 #[tauri::command]
 fn sicherungsordner_standard(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sicherungsstand, Fehler> {
+    zustand.datenordner()?;
     zustand.aendere(|e| e.sicherung.ordner = None)?;
     let stand = sicherungsstand(&zustand)?;
     melde(&app, "sicherung", "app", stand.clone());
@@ -446,7 +481,7 @@ fn beginne_frisch(app: &AppHandle, zustand: &Zustand) {
             let _ = fenster.close();
         }
     }
-    if let (Ok(daten), Some(haupt)) = (zustand.datenordner(), app.get_webview_window(HAUPTFENSTER)) {
+    if let (Ok(daten), Some(haupt)) = (zustand.datenordner_offen(), app.get_webview_window(HAUPTFENSTER)) {
         let neu = daten.lies_einstellungen().unwrap_or_default().fenster;
         zustand.geloeste_merken.store(neu.geloeste_merken, Ordering::Relaxed);
         let (bisher, _) = *sperre(&zustand.modus);
@@ -468,7 +503,7 @@ async fn sicherung_zurueckspielen(app: AppHandle, zustand: State<'_, Zustand>, d
     {
         let _sichern = sperre(&zustand.sicherungssperre);
         let _schreiben = sperre(&zustand.schreibsperre);
-        daten.spiele_sicherung_zurueck(&basis, &datei, einstellung.behalten)?;
+        daten.spiele_sicherung_zurueck(&basis, &datei, &einstellung)?;
     }
     beginne_frisch(&app, &zustand);
     Ok(())
@@ -522,10 +557,8 @@ struct SchonerAntwort {
 }
 
 fn schoner_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Bildschirmschoner) -> SchonerAntwort {
+    let _ = app;
     let bilder = daten.schoner_bilder();
-    if !bilder.is_empty() {
-        let _ = app.asset_protocol_scope().allow_directory(daten.schoner_ordner(), false);
-    }
     SchonerAntwort {
         einstellung,
         eigene: bilder.into_iter().map(|(pfad, art)| Hintergrund { bereich: String::new(), pfad: pfad.to_string_lossy().into_owned(), art }).collect(),
@@ -630,6 +663,14 @@ fn speicherplatz_laden(fenster: WebviewWindow, zustand: State<'_, Zustand>, plat
     Ok(())
 }
 
+/// Schaltet die Rückfrage vor dem Laden eines Speicherplatzes ein oder aus.
+#[tauri::command]
+fn rueckfrage_laden_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, an: bool) -> Result<Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| e.allgemein.rueckfrage_laden = an)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
 /// Hält fest, dass der Einrichtungsassistent durchlaufen ist.
 #[tauri::command]
 fn einrichtung_abschliessen(zustand: State<'_, Zustand>) -> Result<Allgemein, Fehler> {
@@ -664,10 +705,6 @@ struct AussehenAntwort {
 
 fn antwort(app: &AppHandle, daten: &Datenordner, aussehen: Aussehen, warnung: Option<String>) -> AussehenAntwort {
     let pfad = aussehen.hintergrund.as_deref().and_then(|name| daten.hintergrund_pfad(name));
-    if pfad.is_some() {
-        // Das Fenster darf nur Dateien aus dem Hintergrund-Ordner laden.
-        let _ = app.asset_protocol_scope().allow_directory(daten.hintergrund_ordner(), false);
-    }
     // Auch Windows erfährt das gewählte Design, etwa für Dialoge.
     let thema = match aussehen.design {
         Design::System => None,
@@ -682,7 +719,7 @@ fn antwort(app: &AppHandle, daten: &Datenordner, aussehen: Aussehen, warnung: Op
 
 #[tauri::command]
 fn aussehen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<AussehenAntwort, Fehler> {
-    let daten = zustand.datenordner()?;
+    let daten = zustand.datenordner_offen()?;
     Ok(match daten.lies_einstellungen() {
         Ok(e) => antwort(&app, &daten, e.aussehen, None),
         Err(fehler) => antwort(&app, &daten, Aussehen::default(), Some(fehler.to_string())),
@@ -695,7 +732,7 @@ fn aussehen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<AussehenAntwo
 fn aussehen_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, aussehen: Aussehen) -> Result<AussehenAntwort, Fehler> {
     let app = fenster.app_handle();
     let einstellungen = zustand.aendere(|e| e.aussehen = aussehen)?;
-    let neu = antwort(app, &zustand.datenordner()?, einstellungen.aussehen, None);
+    let neu = antwort(app, &zustand.datenordner_offen()?, einstellungen.aussehen, None);
     melde(app, "aussehen", fenster.label(), neu.clone());
     Ok(neu)
 }
@@ -741,7 +778,7 @@ struct Bedienung {
 
 #[tauri::command]
 fn bedienung(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Bedienung {
-    let einstellungen = zustand.datenordner().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
+    let einstellungen = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).unwrap_or_default();
     let hauptfenster = fenster.label() == HAUPTFENSTER;
     let mut angaben = einstellungen.fenster;
     zustand.geloeste_merken.store(angaben.geloeste_merken, Ordering::Relaxed);
@@ -947,7 +984,7 @@ fn schreibe_sitzung(app: &AppHandle, zustand: &Zustand) {
     let Some(mut sitzung) = sperre(&zustand.haupt_sitzung).clone() else {
         return;
     };
-    let Ok(daten) = zustand.datenordner() else {
+    let Ok(daten) = zustand.datenordner_offen() else {
         return;
     };
     sitzung.fenster = if !zustand.geloeste_merken.load(Ordering::Relaxed) {
@@ -1120,16 +1157,9 @@ struct MenueAntwort {
 
 fn menue_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Hauptmenue) -> MenueAntwort {
     let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let _ = app;
     let hintergruende = daten.menue_hintergruende().unwrap_or_default();
-    // Das Fenster darf nur aus den Menü-Ordnern laden, sonst nichts.
-    let bereich = app.asset_protocol_scope();
-    for ordner in hintergruende.iter().filter_map(|h| h.pfad.parent()) {
-        let _ = bereich.allow_directory(ordner, false);
-    }
     let musik = daten.menue_musik();
-    if !musik.is_empty() {
-        let _ = bereich.allow_directory(daten.menue_musik_ordner(), false);
-    }
     MenueAntwort {
         einstellung,
         hintergruende: hintergruende.into_iter().map(|h| Hintergrund { bereich: h.bereich, pfad: text(&h.pfad), art: h.art }).collect(),
@@ -1214,6 +1244,11 @@ fn fensterdaten(ort: &Datenort) -> Option<std::path::PathBuf> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Bilder, Videos und Musik aus dem Datenordner, bei Bedarf entschlüsselt.
+        .register_asynchronous_uri_scheme_protocol("medien", |umfeld, anfrage, antworter| {
+            let app = umfeld.app_handle().clone();
+            std::thread::spawn(move || antworter.respond(medien::beantworte(&app, &anfrage)));
+        })
         .setup(|app| {
             let umgebung = Umgebung::aus_system();
             let ort = bestimme_datenort(&umgebung).ok();
@@ -1258,13 +1293,18 @@ pub fn run() {
                 geloeste_merken: AtomicBool::new(angaben.geloeste_merken),
                 reihenfolge: Mutex::new(Vec::new()),
                 sicherungssperre: Mutex::new(()),
+                anmeldung: Mutex::new(None),
+                fehlversuche: Mutex::new((0, None)),
+                zweifaktor_entwurf: Mutex::new(None),
+                export_laeuft: AtomicBool::new(false),
+                export_abbruch: AtomicBool::new(false),
             });
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort da ist.
             let griff = app.handle().clone();
             std::thread::spawn(move || {
                 let zustand = griff.state::<Zustand>();
-                let an = zustand.datenordner().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_start).unwrap_or(true);
+                let an = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_start).unwrap_or(true);
                 if an {
                     let _ = sichere(&zustand, Anlass::Start);
                     if let Ok(stand) = sicherungsstand(&zustand) {
@@ -1286,7 +1326,8 @@ pub fn run() {
                     }
                     schreibe_sitzung(app, &zustand);
                     zustand.endet.store(true, Ordering::Relaxed);
-                    let an = zustand.datenordner().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_schliessen).unwrap_or(true);
+                    zustand.export_abbruch.store(true, Ordering::Relaxed);
+                    let an = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_schliessen).unwrap_or(true);
                     if an {
                         // Die Fenster verschwinden sofort, die Sicherung läuft noch zu Ende.
                         for offen in app.webview_windows().values() {
@@ -1346,6 +1387,23 @@ pub fn run() {
             schoner_bilder_hinzufuegen,
             schoner_bild_loeschen,
             einrichtung_abschliessen,
+            rueckfrage_laden_setzen,
+            schutzbefehle::schutz_stand,
+            schutzbefehle::schutz_einrichten,
+            schutzbefehle::schutz_anmelden,
+            schutzbefehle::schutz_passwort_vergessen,
+            schutzbefehle::schutz_passwort_aendern,
+            schutzbefehle::schutz_zweifaktor_beginnen,
+            schutzbefehle::schutz_zweifaktor_bestaetigen,
+            schutzbefehle::schutz_zweifaktor_entfernen,
+            schutzbefehle::schutz_notfallcodes_erneuern,
+            schutzbefehle::schutz_verschluesselung,
+            schutzbefehle::schutz_entfernen,
+            schutzbefehle::sperren,
+            exportbefehle::export_stand,
+            exportbefehle::export_ordner_waehlen,
+            exportbefehle::export_starten,
+            exportbefehle::export_abbrechen,
             speicherplaetze,
             speicherplatz_speichern,
             speicherplatz_leeren,

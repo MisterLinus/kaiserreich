@@ -1,0 +1,260 @@
+//! Befehle rund um den Admin-Schutz: einrichten, anmelden, sperren.
+//!
+//! Die Regeln selbst stehen im Kern (`kern/src/schutz.rs`). Hier wird nur
+//! festgehalten, ob gerade jemand angemeldet ist, und nach zu vielen
+//! Fehlversuchen eine Wartezeit verlangt.
+
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use kaiserreich_kern::Fehler;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::schutz::{Anmeldung, Schutzstand, Zweifaktorentwurf};
+use serde::Serialize;
+use tauri::{AppHandle, State};
+
+use crate::{Zustand, beginne_frisch, melde, schreibe_sitzung, sperre};
+
+/// So viele Fehlversuche sind frei. Danach wächst die Wartezeit.
+const FREIE_VERSUCHE: u32 = 5;
+
+fn jetzt() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Was die Oberfläche über den Schutz wissen muss.
+#[derive(Clone, Serialize)]
+pub(crate) struct Schutzantwort {
+    #[serde(flatten)]
+    stand: Schutzstand,
+    /// Wahr, wenn ein Schutz eingerichtet und niemand angemeldet ist.
+    gesperrt: bool,
+    /// Gesetzt, wenn die Schutzdatei nicht lesbar ist.
+    problem: Option<String>,
+}
+
+pub(crate) fn schutzantwort(zustand: &Zustand) -> Schutzantwort {
+    let angemeldet = sperre(&zustand.anmeldung).is_some();
+    let ohne = |eingerichtet| Schutzstand { eingerichtet, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0 };
+    match zustand.datenordner_offen().and_then(|d| d.schutzstand()) {
+        Ok(stand) => Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, stand, problem: None },
+        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None },
+        // Im Zweifel bleibt die App zu.
+        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()) },
+    }
+}
+
+fn melde_schutz(app: &AppHandle, zustand: &Zustand) -> Schutzantwort {
+    let antwort = schutzantwort(zustand);
+    melde(app, "schutz", "app", antwort.clone());
+    antwort
+}
+
+fn pruefe_wartezeit(zustand: &Zustand) -> Result<(), Fehler> {
+    let (anzahl, zuletzt) = *sperre(&zustand.fehlversuche);
+    if anzahl < FREIE_VERSUCHE {
+        return Ok(());
+    }
+    // 30 Sekunden, dann jeweils doppelt so lang, höchstens eine Viertelstunde.
+    let warten = Duration::from_secs((30u64 << (anzahl - FREIE_VERSUCHE).min(5)).min(900));
+    match zuletzt.map(|z| z.elapsed()) {
+        Some(vergangen) if vergangen < warten => Err(Fehler::ZuVieleVersuche { sekunden: (warten - vergangen).as_secs().max(1) }),
+        _ => Ok(()),
+    }
+}
+
+/// Zählt falsche Passwörter und Codes. Ein Erfolg setzt den Zähler zurück.
+fn zaehle<T>(zustand: &Zustand, ergebnis: Result<T, Fehler>) -> Result<T, Fehler> {
+    let mut versuche = sperre(&zustand.fehlversuche);
+    match &ergebnis {
+        Ok(_) => *versuche = (0, None),
+        Err(Fehler::FalschesPasswort | Fehler::FalscherCode) => *versuche = (versuche.0.saturating_add(1), Some(Instant::now())),
+        Err(_) => {}
+    }
+    ergebnis
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct Umstellung {
+    fertig: u64,
+    gesamt: u64,
+}
+
+/// Stellt alle Dateien auf verschlüsselt oder offen um und meldet dabei
+/// den Fortschritt. Währenddessen ruhen Speichern und Sichern.
+fn stelle_um(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldung, an: bool) -> Result<(), Fehler> {
+    let _sichern = sperre(&zustand.sicherungssperre);
+    let _schreiben = sperre(&zustand.schreibsperre);
+    let mut zuletzt = Instant::now() - Duration::from_secs(1);
+    daten.setze_verschluesselung(anmeldung, an, &mut |fertig, gesamt| {
+        if fertig == gesamt || zuletzt.elapsed() >= Duration::from_millis(120) {
+            zuletzt = Instant::now();
+            melde(app, "verschluesselung", "app", Umstellung { fertig, gesamt });
+        }
+    })
+}
+
+#[derive(Serialize)]
+pub(crate) struct Anmeldeantwort {
+    schutz: Schutzantwort,
+    /// Wahr, wenn dabei ein Notfall-Code verbraucht wurde.
+    notfallcode_benutzt: bool,
+}
+
+/// Hält eine gelungene Anmeldung fest und schließt die Daten auf. War eine
+/// Umstellung der Verschlüsselung unterbrochen, wird sie jetzt beendet.
+fn uebernimm(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: Anmeldung) -> Result<Anmeldeantwort, Fehler> {
+    daten.schliesse_auf(&anmeldung);
+    let notfallcode_benutzt = anmeldung.notfallcode_benutzt;
+    let (umstellung, an) = (anmeldung.umstellung, anmeldung.verschluesselung);
+    *sperre(&zustand.anmeldung) = Some(Anmeldung { umstellung: false, ..anmeldung.clone() });
+    if umstellung {
+        stelle_um(app, zustand, daten, &anmeldung, an)?;
+    }
+    Ok(Anmeldeantwort { schutz: melde_schutz(app, zustand), notfallcode_benutzt })
+}
+
+fn angemeldet(zustand: &Zustand) -> Result<Anmeldung, Fehler> {
+    sperre(&zustand.anmeldung).clone().ok_or(Fehler::Gesperrt)
+}
+
+#[tauri::command]
+pub(crate) fn schutz_stand(zustand: State<'_, Zustand>) -> Schutzantwort {
+    schutzantwort(&zustand)
+}
+
+#[derive(Serialize)]
+pub(crate) struct Einrichtantwort {
+    schutz: Schutzantwort,
+    /// Die Notfall-Codes. Sie sind nur dieses eine Mal zu sehen.
+    codes: Vec<String>,
+}
+
+/// Richtet den Admin-Schutz ein und meldet gleich an.
+#[tauri::command]
+pub(crate) async fn schutz_einrichten(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Einrichtantwort, Fehler> {
+    let daten = zustand.datenordner_offen()?;
+    let (anmeldung, codes) = daten.richte_schutz_ein(&passwort)?;
+    let antwort = uebernimm(&app, &zustand, &daten, anmeldung)?;
+    Ok(Einrichtantwort { schutz: antwort.schutz, codes })
+}
+
+#[tauri::command]
+pub(crate) async fn schutz_anmelden(app: AppHandle, zustand: State<'_, Zustand>, passwort: String, code: Option<String>) -> Result<Anmeldeantwort, Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let daten = zustand.datenordner_offen()?;
+    let anmeldung = zaehle(&zustand, daten.melde_an(&passwort, code.as_deref(), jetzt()))?;
+    uebernimm(&app, &zustand, &daten, anmeldung)
+}
+
+/// Passwort vergessen: Ein Notfall-Code setzt ein neues Passwort.
+#[tauri::command]
+pub(crate) async fn schutz_passwort_vergessen(
+    app: AppHandle,
+    zustand: State<'_, Zustand>,
+    notfallcode: String,
+    code: Option<String>,
+    neues: String,
+) -> Result<Anmeldeantwort, Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let daten = zustand.datenordner_offen()?;
+    let anmeldung = zaehle(&zustand, daten.setze_passwort_zurueck(&notfallcode, code.as_deref(), &neues, jetzt()))?;
+    uebernimm(&app, &zustand, &daten, anmeldung)
+}
+
+#[tauri::command]
+pub(crate) async fn schutz_passwort_aendern(zustand: State<'_, Zustand>, altes: String, neues: String) -> Result<(), Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let daten = zustand.datenordner()?;
+    zaehle(&zustand, daten.aendere_passwort(&altes, &neues))
+}
+
+/// Beginnt das Einrichten der Authenticator-App: liefert QR-Code und
+/// Geheimnis. Eingeschaltet wird sie erst mit dem ersten richtigen Code.
+#[tauri::command]
+pub(crate) async fn schutz_zweifaktor_beginnen(zustand: State<'_, Zustand>) -> Result<Zweifaktorentwurf, Fehler> {
+    let (geheimnis, entwurf) = zustand.datenordner()?.beginne_zweifaktor()?;
+    *sperre(&zustand.zweifaktor_entwurf) = Some(geheimnis);
+    Ok(entwurf)
+}
+
+#[tauri::command]
+pub(crate) async fn schutz_zweifaktor_bestaetigen(app: AppHandle, zustand: State<'_, Zustand>, code: String) -> Result<Schutzantwort, Fehler> {
+    let daten = zustand.datenordner()?;
+    let anmeldung = angemeldet(&zustand)?;
+    let geheimnis = sperre(&zustand.zweifaktor_entwurf).clone().ok_or(Fehler::FalscherCode)?;
+    daten.bestaetige_zweifaktor(&anmeldung.schluessel, &geheimnis, &code, jetzt())?;
+    *sperre(&zustand.zweifaktor_entwurf) = None;
+    Ok(melde_schutz(&app, &zustand))
+}
+
+/// Prüft vor einem heiklen Schritt noch einmal das Passwort.
+fn mit_passwort(zustand: &Zustand, passwort: &str) -> Result<Datenordner, Fehler> {
+    pruefe_wartezeit(zustand)?;
+    let daten = zustand.datenordner()?;
+    zaehle(zustand, daten.pruefe_admin_passwort(passwort))?;
+    Ok(daten)
+}
+
+#[tauri::command]
+pub(crate) async fn schutz_zweifaktor_entfernen(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Schutzantwort, Fehler> {
+    mit_passwort(&zustand, &passwort)?.entferne_zweifaktor()?;
+    Ok(melde_schutz(&app, &zustand))
+}
+
+/// Ersetzt alle Notfall-Codes durch neue und zeigt sie einmal.
+#[tauri::command]
+pub(crate) async fn schutz_notfallcodes_erneuern(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Vec<String>, Fehler> {
+    let daten = mit_passwort(&zustand, &passwort)?;
+    let codes = daten.erneuere_notfallcodes(&angemeldet(&zustand)?.schluessel)?;
+    melde_schutz(&app, &zustand);
+    Ok(codes)
+}
+
+/// Schaltet die Verschlüsselung der Daten ein oder aus.
+#[tauri::command]
+pub(crate) async fn schutz_verschluesselung(app: AppHandle, zustand: State<'_, Zustand>, an: bool, passwort: String) -> Result<Schutzantwort, Fehler> {
+    let daten = mit_passwort(&zustand, &passwort)?;
+    let anmeldung = angemeldet(&zustand)?;
+    if zustand.export_laeuft.load(Ordering::Relaxed) {
+        return Err(Fehler::ExportLaeuft);
+    }
+    let ergebnis = stelle_um(&app, &zustand, &daten, &anmeldung, an);
+    if let Some(gemerkt) = sperre(&zustand.anmeldung).as_mut() {
+        gemerkt.verschluesselung = an;
+    }
+    let antwort = melde_schutz(&app, &zustand);
+    ergebnis.map(|()| antwort)
+}
+
+/// Entfernt den Admin-Schutz. Geht nur, wenn nichts mehr verschlüsselt ist.
+#[tauri::command]
+pub(crate) async fn schutz_entfernen(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Schutzantwort, Fehler> {
+    mit_passwort(&zustand, &passwort)?.entferne_schutz(&passwort)?;
+    vergiss_anmeldung(&zustand);
+    Ok(melde_schutz(&app, &zustand))
+}
+
+/// Lässt Schlüssel und Anmeldung fallen, ohne Fenster anzufassen.
+pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
+    zustand.export_abbruch.store(true, Ordering::Relaxed);
+    if let Ok(daten) = zustand.datenordner_offen() {
+        daten.schliesse_ab();
+    }
+    *sperre(&zustand.anmeldung) = None;
+    *sperre(&zustand.zweifaktor_entwurf) = None;
+}
+
+/// Sperrt die App: Der Schlüssel wird vergessen, gelöste Fenster schließen,
+/// das Hauptfenster zeigt die Anmeldung.
+#[tauri::command]
+pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Schutzantwort, Fehler> {
+    let daten = zustand.datenordner_offen()?;
+    if !daten.ist_geschuetzt() {
+        return Err(Fehler::SchutzFehlt);
+    }
+    schreibe_sitzung(&app, &zustand);
+    vergiss_anmeldung(&zustand);
+    beginne_frisch(&app, &zustand);
+    Ok(schutzantwort(&zustand))
+}

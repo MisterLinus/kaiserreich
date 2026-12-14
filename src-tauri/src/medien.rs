@@ -1,0 +1,167 @@
+//! Liefert Bilder, Videos und Musik aus dem Datenordner an die Fenster.
+//!
+//! Die Oberfläche lädt Medien über Adressen wie
+//! `http://medien.localhost/<Pfad>`. Hier wird geprüft, ob die Datei im
+//! Datenordner liegt und ein Bild, Video oder Musikstück ist. Verschlüsselte
+//! Dateien werden beim Ausliefern entschlüsselt, auch stückweise, damit ein
+//! Video an jeder Stelle starten kann. Auf der Platte bleibt alles, wie es ist.
+
+use std::path::{Component, Path, PathBuf};
+
+use kaiserreich_kern::Fehler;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::krypto;
+use tauri::http::{Request, Response, StatusCode};
+use tauri::{AppHandle, Manager};
+
+use crate::{Zustand, sperre};
+
+/// So viel geht höchstens in eine Antwort auf eine Teilanfrage.
+const STUECK: u64 = 8 * 1024 * 1024;
+
+fn inhaltsart(pfad: &Path) -> Option<&'static str> {
+    let endung = pfad.extension()?.to_string_lossy().to_ascii_lowercase();
+    Some(match endung.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" => "audio/ogg",
+        "opus" => "audio/opus",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        _ => return None,
+    })
+}
+
+/// Macht aus `%C3%A4` wieder `ä`.
+fn entschluessle_adresse(text: &str) -> Option<String> {
+    let roh = text.as_bytes();
+    let mut aus = Vec::with_capacity(roh.len());
+    let mut i = 0;
+    while i < roh.len() {
+        if roh[i] == b'%' {
+            let wert = std::str::from_utf8(roh.get(i + 1..i + 3)?).ok()?;
+            aus.push(u8::from_str_radix(wert, 16).ok()?);
+            i += 3;
+        } else {
+            aus.push(roh[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(aus).ok()
+}
+
+/// Liest `bytes=100-199`, `bytes=100-` oder `bytes=-500`. Liefert Anfang und
+/// Länge innerhalb einer Datei mit `gesamt` Byte.
+fn teilbereich(kopf: &str, gesamt: u64) -> Option<(u64, u64)> {
+    let (von, bis) = kopf.trim().strip_prefix("bytes=")?.split(',').next()?.trim().split_once('-')?;
+    let (start, ende) = if von.is_empty() {
+        let letzte: u64 = bis.parse().ok()?;
+        (gesamt.saturating_sub(letzte), gesamt.checked_sub(1)?)
+    } else {
+        let start: u64 = von.parse().ok()?;
+        let ende = if bis.is_empty() { gesamt.checked_sub(1)? } else { bis.parse::<u64>().ok()?.min(gesamt.checked_sub(1)?) };
+        (start, ende)
+    };
+    (start <= ende).then(|| (start, (ende - start + 1).min(STUECK)))
+}
+
+/// Die Datei, die eine Adresse meint, sofern das Fenster sie laden darf.
+fn erlaubte_datei(app: &AppHandle, adresse: &str) -> Result<PathBuf, StatusCode> {
+    let zustand = app.state::<Zustand>();
+    let wurzel = zustand.ort().ok_or(StatusCode::NOT_FOUND)?.pfad;
+    let pfad = PathBuf::from(entschluessle_adresse(adresse.trim_start_matches('/')).ok_or(StatusCode::BAD_REQUEST)?);
+    let harmlos = pfad.is_absolute() && !pfad.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir));
+    let rel = pfad.strip_prefix(&wurzel).map_err(|_| StatusCode::FORBIDDEN)?;
+    if !harmlos || inhaltsart(&pfad).is_none() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    // Gesperrt gibt es nur den Hintergrund der App selbst, damit die
+    // Anmeldung so aussieht wie gewohnt. Aus den Welten kommt nichts.
+    let gesperrt = Datenordner::neu(&wurzel).ist_geschuetzt() && sperre(&zustand.anmeldung).is_none();
+    if gesperrt && !rel.starts_with("hintergruende") {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(pfad)
+}
+
+fn leer(status: StatusCode) -> Response<Vec<u8>> {
+    Response::builder().status(status).header("Cache-Control", "no-store").body(Vec::new()).expect("Eine leere Antwort ist immer gültig")
+}
+
+pub(crate) fn beantworte(app: &AppHandle, anfrage: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let pfad = match erlaubte_datei(app, anfrage.uri().path()) {
+        Ok(pfad) => pfad,
+        Err(status) => return leer(status),
+    };
+    let art = inhaltsart(&pfad).unwrap_or("application/octet-stream");
+    let bereich = anfrage.headers().get("range").and_then(|w| w.to_str().ok());
+    let gesamt = match krypto::inhaltsgroesse(&pfad) {
+        Ok(gesamt) => gesamt,
+        Err(Fehler::Datei { .. }) => return leer(StatusCode::NOT_FOUND),
+        Err(_) => return leer(StatusCode::FORBIDDEN),
+    };
+    let (start, laenge, teil) = match bereich {
+        None => (0, gesamt, false),
+        Some(kopf) => match teilbereich(kopf, gesamt) {
+            Some((start, laenge)) => (start, laenge, true),
+            None => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header("Content-Range", format!("bytes */{gesamt}"))
+                    .body(Vec::new())
+                    .expect("Eine leere Antwort ist immer gültig");
+            }
+        },
+    };
+    match krypto::lies_bereich(&pfad, start, laenge) {
+        Ok((inhalt, gesamt)) => {
+            let mut antwort = Response::builder()
+                .header("Content-Type", art)
+                .header("Accept-Ranges", "bytes")
+                // Entschlüsseltes soll nirgends zwischengespeichert werden.
+                .header("Cache-Control", "no-store")
+                .header("Access-Control-Allow-Origin", "*");
+            antwort = if teil {
+                let ende = start + (inhalt.len() as u64).max(1) - 1;
+                antwort.status(StatusCode::PARTIAL_CONTENT).header("Content-Range", format!("bytes {start}-{ende}/{gesamt}"))
+            } else {
+                antwort.status(StatusCode::OK)
+            };
+            antwort.body(inhalt).unwrap_or_else(|_| leer(StatusCode::INTERNAL_SERVER_ERROR))
+        }
+        Err(Fehler::Datei { .. }) => leer(StatusCode::NOT_FOUND),
+        Err(_) => leer(StatusCode::FORBIDDEN),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adressen_und_teilbereiche() {
+        assert_eq!(entschluessle_adresse("C%3A%5CDaten%5CK%C3%B6nig%20Bild.png").unwrap(), "C:\\Daten\\König Bild.png");
+        assert!(entschluessle_adresse("kaputt%2").is_none() && entschluessle_adresse("%zz").is_none());
+
+        assert_eq!(teilbereich("bytes=0-", 1000), Some((0, 1000)));
+        assert_eq!(teilbereich("bytes=100-199", 1000), Some((100, 100)));
+        assert_eq!(teilbereich("bytes=900-5000", 1000), Some((900, 100)));
+        assert_eq!(teilbereich("bytes=-200", 1000), Some((800, 200)));
+        assert_eq!(teilbereich("bytes=0-", 100 * 1024 * 1024), Some((0, STUECK)), "große Videos kommen stückweise");
+        for kaputt in ["bytes=1000-", "bytes=5-2", "seiten=1-2", "bytes=a-b", "bytes=0-"] {
+            let gesamt = if kaputt == "bytes=0-" { 0 } else { 1000 };
+            assert_eq!(teilbereich(kaputt, gesamt), None, "{kaputt}");
+        }
+        assert_eq!(inhaltsart(Path::new("a/Film.MP4")), Some("video/mp4"));
+        assert_eq!(inhaltsart(Path::new("a/geheim.md")), None, "Texte liefert dieser Weg nie aus");
+        assert_eq!(inhaltsart(Path::new("a/schutz.toml")), None);
+    }
+}
