@@ -38,7 +38,7 @@ pub const STICK_ORDNER: &str = "Kaiserreich-Daten";
 pub const UMGEBUNGSVARIABLE: &str = "KAISERREICH_DATEN";
 const DATENORDNER_DATEI: &str = "kaiserreich.toml";
 const ARBEITSBEREICH_DATEI: &str = "arbeitsbereich.toml";
-const UNTERORDNER: &[&str] = &["artikel", "medien", "papierkorb"];
+const UNTERORDNER: &[&str] = &["artikel", "medien", "papierkorb", crate::hauptmenue::MENUE_ORDNER];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

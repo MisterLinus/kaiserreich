@@ -17,12 +17,16 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
 ```
 <Datenordner>/
   kaiserreich.toml            Erkennungsdatei des Datenordners
-  einstellungen.toml          allgemeine Einstellungen, bisher das Aussehen
+  einstellungen.toml          allgemeine Einstellungen: Aussehen, Fenster,
+                              Hauptmenü, eigene Tastenkürzel
+  sitzung.toml                zuletzt offene Tabs, für „Weiter“ im Hauptmenü
   hintergruende/              eigene Hintergrundbilder der App
+  musik/hauptmenue/           Musik für das Hauptmenü
   World of Empire/            ein Arbeitsbereich (Welt, Kampagne, Schreibprojekt)
     arbeitsbereich.toml       Name, Art, Kennung, Formatversion
     artikel/                  alle Artikel als Markdown-Dateien, Unterordner frei
     medien/                   Bilder, Musik, Videos
+    hauptmenue/               Bilder und Videos, die das Hauptmenü zeigt
     papierkorb/               Gelöschtes, wird nie automatisch geleert
 ```
 

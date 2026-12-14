@@ -19,6 +19,7 @@ use crate::dateiname::{dateiname, freier_pfad};
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::{self, FORMATVERSION};
+use crate::hauptmenue::Hauptmenue;
 
 const DATEI: &str = "einstellungen.toml";
 pub const HINTERGRUND_ORDNER: &str = "hintergruende";
@@ -221,6 +222,8 @@ pub struct Einstellungen {
     pub aussehen: Aussehen,
     #[serde(default)]
     pub fenster: Fenster,
+    #[serde(default)]
+    pub hauptmenue: Hauptmenue,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
@@ -234,6 +237,7 @@ impl Default for Einstellungen {
             formatversion: FORMATVERSION,
             aussehen: Aussehen::default(),
             fenster: Fenster::default(),
+            hauptmenue: Hauptmenue::default(),
             tastenkuerzel: Tastenkuerzel::new(),
             weitere: toml::Table::new(),
         }
@@ -245,6 +249,7 @@ impl Einstellungen {
     pub fn bereinigt(mut self) -> Self {
         self.aussehen = self.aussehen.bereinigt();
         self.fenster = self.fenster.bereinigt();
+        self.hauptmenue = self.hauptmenue.bereinigt();
         self.tastenkuerzel = bereinige_tastenkuerzel(self.tastenkuerzel);
         self
     }
