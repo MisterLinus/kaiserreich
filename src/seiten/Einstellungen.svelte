@@ -187,11 +187,30 @@
     color: var(--auf-akzent);
     font-weight: 600;
   }
+  /* Die Einstellungen sind kompakter als der Rest der App, damit mehr auf
+     einen Bildschirm passt. Mit dem Finger bleiben die Flächen groß genug. */
+  .inhalt {
+    --abstand-5: 1rem;
+    --abstand-4: 0.75rem;
+    --abstand-3: 0.5rem;
+    --ziel: 2.25rem;
+    --text-titel: 1.2rem;
+  }
+  @media (pointer: coarse) {
+    .inhalt {
+      --ziel: 3rem;
+    }
+  }
+  /* Auswahlfelder und Regler müssen nicht über die ganze Breite reichen. */
+  .inhalt :global(.feld),
+  .inhalt :global(.regler) {
+    max-width: 32rem;
+  }
   .inhalt,
   .abschnitt {
     display: flex;
     flex-direction: column;
-    gap: var(--abstand-5);
+    gap: var(--abstand-4);
   }
   .reihe {
     display: flex;

@@ -581,7 +581,10 @@ describe("Hauptmenü", () => {
     expect(screen.getByTestId("menue-hintergruende").textContent).toContain("2 Hintergründe, davon erscheinen 2 im Hauptmenü");
     await fireEvent.change(screen.getByLabelText("Wechsel alle"), { target: { value: "30" } });
     expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30 });
-    await fireEvent.change(screen.getByLabelText("Lautstärke"), { target: { value: "70" } });
+    const regler = screen.getByRole("slider", { name: "Lautstärke" });
+    await fireEvent.input(regler, { target: { value: "70" } });
+    expect(screen.getByText("70 %")).toBeTruthy();
+    await fireEvent.change(regler, { target: { value: "70" } });
     await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30, lautstaerke: 70 }));
     await fireEvent.click(screen.getByLabelText(/Hintergründe wechseln/));
     await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30, lautstaerke: 70, wechsel: false }));

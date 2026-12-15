@@ -307,6 +307,7 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: clip;
+    scrollbar-gutter: stable;
   }
   .inhalt[hidden] {
     display: none;

@@ -2,6 +2,7 @@
   // Einstellungen des Hauptmenüs: Wechsel der Hintergründe und die Musik.
   import Auswahl from "../design/Auswahl.svelte";
   import Karte from "../design/Karte.svelte";
+  import Regler from "../design/Regler.svelte";
   import Schalter from "../design/Schalter.svelte";
   import type { Menueeinstellung } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -10,7 +11,6 @@
   const e = $derived(z.menue?.einstellung);
 
   const TAKTE = [5, 10, 15, 20, 30, 60, 120].map((wert) => ({ wert, anzeige: `${wert} Sekunden` }));
-  const LAUTSTAERKEN = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((wert) => ({ wert, anzeige: `${wert} %` }));
   /** Die Liste samt einem selbst eingetragenen Wert, falls er nicht darin steht. */
   const mit = (liste: { wert: number; anzeige: string }[], wert: number, einheit: string) =>
     liste.some((l) => l.wert === wert) ? liste : [...liste, { wert, anzeige: `${wert} ${einheit}` }].sort((a, b) => a.wert - b.wert);
@@ -35,12 +35,7 @@
     </p>
 
     <Schalter beschriftung="Musik im Hauptmenü" an={e.musik} onchange={(an) => aendere({ musik: an })} />
-    <Auswahl
-      beschriftung="Lautstärke"
-      wert={e.lautstaerke}
-      moeglichkeiten={mit(LAUTSTAERKEN, e.lautstaerke, "%")}
-      onchange={(ereignis) => aendere({ lautstaerke: Number(ereignis.currentTarget.value) })}
-    />
+    <Regler beschriftung="Lautstärke" wert={e.lautstaerke} einheit="%" onchange={(wert) => aendere({ lautstaerke: wert })} />
     <p class="leise">
       {z.menue.musik.length === 0
         ? "Noch keine Musik hinterlegt."

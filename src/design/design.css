@@ -64,6 +64,9 @@
   /* Rahmen der App: Fensterleiste oben, Seitenleiste links. */
   --leistenhoehe: 2.5rem;
   --seitenleiste: 15rem;
+
+  /* Breite der Scrollleisten, die man mit der Maus greifen kann. */
+  --scrollleiste: 0.875rem;
 }
 @media (pointer: coarse) {
   :root {
@@ -282,4 +285,26 @@ mark {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* Scrollleisten bleiben immer sichtbar, damit man sie mit der Maus greifen
+   kann; Mausrad und Wischen gehen weiter wie gewohnt. */
+::-webkit-scrollbar {
+  width: var(--scrollleiste);
+  height: var(--scrollleiste);
+}
+::-webkit-scrollbar-track {
+  background: var(--flaeche-0);
+}
+::-webkit-scrollbar-thumb {
+  min-height: 2.5rem;
+  border: 3px solid var(--flaeche-0);
+  border-radius: var(--ecke-rund);
+  background: var(--rand);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-leise);
+}
+::-webkit-scrollbar-corner {
+  background: var(--flaeche-0);
 }
