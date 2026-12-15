@@ -38,7 +38,10 @@ describe("Designsystem", () => {
     for (const datei of alleDateien(src)) {
       if (!/\.(svelte|css)$/.test(datei)) continue;
       const text = readFileSync(datei, "utf8");
-      const lokal = new Set([...text.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+      // Örtlich gesetzt: im Stil, als style:--name={…} oder mit setProperty("--name", …).
+      const lokal = new Set(
+        [...text.matchAll(/(--[a-z0-9-]+)\s*:|style:(--[a-z0-9-]+)=|setProperty\("(--[a-z0-9-]+)"/g)].map((m) => m[1] ?? m[2] ?? m[3]),
+      );
       for (const m of text.matchAll(/var\((--[a-z0-9-]+)/g)) {
         if (!definiert.has(m[1]) && !lokal.has(m[1])) fehlend.add(`${m[1]} in ${datei}`);
       }

@@ -39,9 +39,10 @@ pub const SCHRIFTGRAD_MAX: u16 = 200;
 #[serde(rename_all = "lowercase")]
 pub enum Design {
     /// Richtet sich nach der Einstellung von Windows.
-    #[default]
     System,
     Hell,
+    /// Ab Werk dunkel, wie im Entwurf für das Wiki entschieden (15.12.2026).
+    #[default]
     Dunkel,
 }
 
@@ -452,7 +453,7 @@ mod tests {
         let daten = Datenordner::neu(tmp.path().join("Kaiserreich"));
         let e = daten.lies_einstellungen().unwrap();
         assert_eq!(e, Einstellungen::default());
-        assert_eq!(e.aussehen.design, Design::System);
+        assert_eq!(e.aussehen.design, Design::Dunkel);
         assert_eq!(e.aussehen.schriftgrad, 100);
         assert!(!daten.wurzel.exists());
     }

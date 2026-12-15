@@ -92,6 +92,14 @@ vi.mock("./lib/kern", async (original) => ({
   ladeNutzung: vi.fn(),
   setzeNutzungsbereich: vi.fn(),
   dateiUrl: vi.fn((pfad: string) => `asset://${pfad}`),
+  ladeWikiuebersicht: vi.fn(),
+  ladeWikiliste: vi.fn(),
+  ladeArtikelansicht: vi.fn(),
+  ladeZuletzt: vi.fn(),
+  ladeZufall: vi.fn(),
+  ladeBilderliste: vi.fn(),
+  speichereWikieinstellungen: vi.fn(),
+  setzeBildmitte: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -176,6 +184,15 @@ import {
   waehleDatenordner,
   type Speicherplatz,
   dateiUrl,
+  ladeWikiuebersicht,
+  ladeWikiliste,
+  ladeArtikelansicht,
+  ladeZuletzt,
+  ladeZufall,
+  speichereWikieinstellungen,
+  type Uebersicht,
+  type Kurz,
+  type Ansicht,
   dockeFensterAn,
   fuegeMenueHintergruendeHinzu,
   ordneMenueHintergruende,
@@ -204,6 +221,7 @@ import {
 } from "./lib/kern";
 
 const welt: Arbeitsbereich = { id: "abcdefgh12345", name: "World of Empire", art: "welt", ordner: "World of Empire", einstellungen: { menue_hintergruende: true }, problem: null };
+const leeresWiki: Uebersicht = { kategorien: [], ohne_kategorie: 0, gesamt: 0, staende: [], unlesbar: 0, kalender: [], standardkalender: null };
 const standard: Aussehen = { design: "system", hintergrund_staerke: 35, schrift: "standard", schriftgrad: 100, sparmodus: false };
 const bedienung: Bedienung = {
   fenstername: "main",
@@ -282,6 +300,10 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(dateiUrl).mockImplementation((pfad) => `asset://${pfad}`);
   vi.mocked(ladeHauptmenue).mockResolvedValue(menue);
+  vi.mocked(ladeWikiuebersicht).mockResolvedValue(leeresWiki);
+  vi.mocked(ladeZuletzt).mockResolvedValue([]);
+  vi.mocked(ladeZufall).mockResolvedValue([]);
+  vi.mocked(speichereWikieinstellungen).mockImplementation(async (_id, e) => e);
   vi.mocked(speichereHauptmenue).mockImplementation(async (einstellung) => ({ ...menue, einstellung }));
   vi.mocked(fuegeMenueHintergruendeHinzu).mockResolvedValue(0);
   vi.mocked(ladeSitzung).mockResolvedValue(null);
@@ -719,7 +741,8 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     await fireEvent.click(flaeche().getByRole("button", { name: "World of Empire" }));
-    expect(screen.getByRole("heading", { name: "Einstellungen dieses Arbeitsbereichs" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Wiki-Einstellungen" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Name und Art" })).toBeTruthy();
   });
 
   it("ändert Name, Art und den Schalter eines Arbeitsbereichs", async () => {
@@ -727,6 +750,7 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(aendereArbeitsbereich).mockResolvedValue(welt);
     render(App);
     await fireEvent.click(await screen.findByRole("button", { name: "Wiki" }));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Wiki-Einstellungen" }));
     const speichern = screen.getByRole("button", { name: "Speichern" }) as HTMLButtonElement;
     expect(speichern.disabled, "ohne Änderung gibt es nichts zu speichern").toBe(true);
 
@@ -736,8 +760,8 @@ describe("Einstellungen in Kategorien", () => {
     await fireEvent.click(speichern);
     expect(aendereArbeitsbereich).toHaveBeenCalledWith("abcdefgh12345", "Welt des Reichs", "kampagne", { menue_hintergruende: true });
     expect(await screen.findByText("Name und Art sind gespeichert.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Welt des Reichs", level: 2 })).toBeTruthy();
-    expect(tabs()).toContain("Welt des Reichs");
+    expect(screen.getByText("Für den Arbeitsbereich „Welt des Reichs“. Änderungen gelten sofort.")).toBeTruthy();
+    expect(seitenleiste().getByRole("heading", { name: /Welt des Reichs/ })).toBeTruthy();
 
 
     vi.mocked(aendereArbeitsbereich).mockRejectedValue({ art: "name_vergeben", meldung: "Es gibt bereits einen Arbeitsbereich mit dem Namen „X“." });
@@ -1118,7 +1142,7 @@ describe("Seitenleiste und Tabs", () => {
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
     expect(screen.getByRole("heading", { name: "World of Empire", level: 2 })).toBeTruthy();
-    expect(screen.getByText(/bald hier lesen/)).toBeTruthy();
+    expect(await screen.findByText(/In diesem Arbeitsbereich steht noch kein Artikel/)).toBeTruthy();
     expect(tabs()).toEqual(["World of Empire"]);
   });
 
@@ -1398,6 +1422,7 @@ describe("Papierkorb und Rückgängig", () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: /World of Empire/ }));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Wiki-Einstellungen" }));
   }
 
   it("legt einen Arbeitsbereich erst nach Rückfrage in den Papierkorb und holt ihn mit Strg+Z zurück", async () => {
@@ -2639,6 +2664,12 @@ describe("Nutzungszeit", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
     await fireEvent.click(seitenleiste().getByRole("button", { name: /^World of Empire/ }));
     await waitFor(() => expect(setzeNutzungsbereich).toHaveBeenLastCalledWith("abcdefgh12345"));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Wiki-Einstellungen" }));
+    expect(setzeNutzungsbereich, "auch die Seiten des Wikis gehören zum Bereich").toHaveBeenLastCalledWith("abcdefgh12345");
+    // Im Arbeitsbereich ist „Allgemein“ zugeklappt; aufgeklappt bleibt es so gespeichert.
+    expect(seitenleiste().queryByRole("button", { name: "Einstellungen" })).toBeNull();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: /^Allgemein/ }));
+    await waitFor(() => expect(speichereWikieinstellungen).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ allgemein_offen: true })));
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
     await waitFor(() => expect(setzeNutzungsbereich).toHaveBeenLastCalledWith(null));
   });
@@ -2661,5 +2692,160 @@ describe("Sicherungen eines früheren Admin-Schutzes", () => {
     expect(sicherungen[1].textContent).toContain("mit einem früheren Admin-Schutz verschlüsselt");
     expect(within(sicherungen[1]).queryByRole("button", { name: "Zurückspielen" })).toBeNull();
     expect(within(sicherungen[1]).getByRole("button", { name: "Löschen" }), "löschen lässt sie sich weiterhin").toBeTruthy();
+  });
+});
+
+describe("Wiki lesen", () => {
+  const kurz = (kennung: string, titel: string, extra: Partial<Kurz> = {}): Kurz => ({
+    kennung,
+    titel,
+    typ: "lebewesen",
+    unter: "NPC",
+    bild: null,
+    bildmitte: null,
+    stand: "Altstand",
+    nur_spielleitung: false,
+    teils_geheim: false,
+    geaendert: "2026-12-01T10:00:00Z",
+    beginn: null,
+    ende: null,
+    untereintraege: 0,
+    ...extra,
+  });
+  const anna = kurz("anna00001", "Anna", { untereintraege: 1 });
+  const bert = kurz("bert00001", "Bert", { nur_spielleitung: true });
+  const wiki: Uebersicht = {
+    kategorien: [{ kennung: "lebewesen", name: "Lebewesen", anzahl: 2, ohne_unter: 0, ausgeblendet: false, unter: [{ name: "NPC", anzahl: 2 }] }],
+    ohne_kategorie: 0,
+    gesamt: 2,
+    staende: [{ name: "Altstand", anzahl: 2 }],
+    unlesbar: 0,
+    kalender: [],
+    standardkalender: null,
+  };
+  const ansicht = (k: Kurz, html: string): Ansicht => ({
+    kennung: k.kennung,
+    titel: k.titel,
+    typ: "lebewesen",
+    kategorie: "Lebewesen",
+    unter: "NPC",
+    stand: "Altstand",
+    nur_spielleitung: k.nur_spielleitung,
+    bild: null,
+    bildmitte: null,
+    kopfbild: null,
+    tags: ["Händlerin"],
+    pfad: [],
+    zeit: [{ art: "Geboren", text: "3. Tag des Frühlings 1201", kalender: null }],
+    felder: [
+      { kennung: "titel", name: "Titel", werte: [{ text: "Herrin der Mühle", verweis: null, fehlt: false, rolle: null, zeit: null, nur_spielleitung: false }] },
+      { kennung: "volk", name: "Volk", werte: [{ text: "Elfen", verweis: null, fehlt: true, rolle: null, zeit: null, nur_spielleitung: false }] },
+    ],
+    beziehungen: [],
+    absaetze: [
+      { id: "a1", html: `<h2 id="herkunft">Herkunft</h2>`, nur_spielleitung: false, ueberschrift: { ebene: 2, text: "Herkunft", anker: "herkunft" } },
+      { id: "a2", html, nur_spielleitung: false, ueberschrift: null },
+      { id: "a3", html: `<h2 id="geheimes">Geheimes</h2><p>Psst.</p>`, nur_spielleitung: true, ueberschrift: { ebene: 2, text: "Geheimes", anker: "geheimes" } },
+    ],
+    inhalt: [
+      { ebene: 2, text: "Herkunft", anker: "herkunft" },
+      { ebene: 2, text: "Geheimes", anker: "geheimes" },
+    ],
+    untereintraege: [],
+    karten: [],
+    erstellt: "2026-12-01T10:00:00Z",
+    geaendert: "2026-12-01T10:00:00Z",
+  });
+
+  beforeEach(() => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(ladeWikiuebersicht).mockResolvedValue(wiki);
+    vi.mocked(ladeZuletzt).mockResolvedValue([anna, bert]);
+    vi.mocked(ladeWikiliste).mockResolvedValue({
+      kacheln: [{ artikel: anna, gehoert_zu: null, kinder: [{ artikel: bert, gehoert_zu: null, kinder: [] }] }],
+      gesamt: 1,
+      artikel: 2,
+      seite: 1,
+      seiten: 1,
+    });
+    vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) =>
+      kennung === "anna00001"
+        ? ansicht(anna, `<p>Anna kennt <a class="verweis" href="#" data-artikel="bert00001">Bert</a> und <a class="verweis fehlt" href="#" data-artikel="weg000001">Niemand</a>.</p>`)
+        : ansicht(bert, "<p>Bert.</p>"),
+    );
+  });
+
+  it("zeigt die Startseite des Wikis mit Bestand, Liste und freien Plätzen", async () => {
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    expect(await flaeche().findByText(/2 Artikel in 1/)).toBeTruthy();
+    expect(flaeche().getByText(/Noch im Altstand: 2/)).toBeTruthy();
+    expect(flaeche().getAllByRole("button", { name: /Freier Platz/ }), "Plätze bleiben frei, bis jemand sie wählt").toHaveLength(5);
+    const liste = within(flaeche().getByRole("region", { name: "Kürzlich geändert" }));
+    expect(liste.getByRole("link", { name: "Anna" })).toBeTruthy();
+    expect(ladeZuletzt).toHaveBeenCalledWith("abcdefgh12345", 0, 50);
+    expect(ladeZufall).toHaveBeenCalledWith("abcdefgh12345");
+  });
+
+  it("führt über die Kategorie mit Untereinträgen zum Artikel und von dort weiter", async () => {
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+    expect(screen.getByRole("heading", { name: "Lebewesen", level: 2 })).toBeTruthy();
+    expect(await flaeche().findByRole("link", { name: /NPC\s*2/ })).toBeTruthy();
+    expect(ladeWikiliste).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ kategorie: "lebewesen", unter: null, sortierung: "name", seite: 1, je_seite: 15 }));
+    expect(tabs()).toEqual(["Lebewesen"]);
+
+    await fireEvent.click(await flaeche().findByRole("button", { name: "1 Untereintrag" }));
+    const band = within(flaeche().getByRole("region", { name: "Untereinträge von Anna" }));
+    expect(band.getByText("Nur Spielleitung")).toBeTruthy();
+
+    await fireEvent.click(flaeche().getAllByRole("link", { name: /Anna/ })[0]);
+    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+    expect(tabs()).toEqual(["Anna"]);
+    expect(screen.getByText("Herrin der Mühle"), "das Feld Titel steht als Untertitel da").toBeTruthy();
+    expect(screen.getByText("Inhalt · 2")).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Steckbrief" })).toBeTruthy();
+    expect(screen.getAllByText(/Nur (für die )?Spielleitung/).length).toBeGreaterThan(0);
+
+    await fireEvent.click(screen.getByRole("link", { name: "Niemand" }));
+    expect(ladeArtikelansicht, "ein fehlendes Ziel führt nirgends hin").toHaveBeenCalledTimes(1);
+    await fireEvent.click(screen.getByRole("link", { name: "Bert" }));
+    expect(await screen.findByRole("heading", { name: "Bert", level: 1 })).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toContain("Nur für die Spielleitung");
+    expect(screen.getByText(/Zuvor gelesen/).textContent, "der Besuchspfad").toContain("Anna");
+  });
+
+  it("klappt im Lesemodus Seitenleiste und Steckbrief ein und wieder aus", async () => {
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    await screen.findByRole("heading", { name: "Anna", level: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Lesemodus" }));
+    expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Steckbrief" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Inhalt" })).toBeNull();
+    expect(merkeSeitenleiste, "der Lesemodus ändert die gespeicherte Seitenleiste nicht").not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Lesemodus beenden" }));
+    expect(screen.getByRole("navigation", { name: "Seitenleiste" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Steckbrief" })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Steckbrief" }));
+    expect(screen.queryByRole("complementary", { name: "Steckbrief" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Steckbrief" }));
+  });
+
+  it("speichert einen Zufallsplatz mit eigener Überschrift", async () => {
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click(await flaeche().findAllByRole("button", { name: /Freier Platz/ }).then((k) => k[0]));
+    expect(screen.getByRole("heading", { name: "Wiki-Einstellungen" })).toBeTruthy();
+    const platz = within(screen.getByRole("group", { name: "Platz 1" }));
+    await fireEvent.change(platz.getByLabelText("Kategorie"), { target: { value: "lebewesen" } });
+    await waitFor(() => expect(speichereWikieinstellungen).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ zufall: [{ kategorie: "lebewesen", unter: null, frage: null }] })));
+    await fireEvent.change(platz.getByLabelText("Überschrift (frei)"), { target: { value: "Wer kommt heute vorbei?" } });
+    await waitFor(() =>
+      expect(speichereWikieinstellungen).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ zufall: [{ kategorie: "lebewesen", unter: null, frage: "Wer kommt heute vorbei?" }] })),
+    );
   });
 });

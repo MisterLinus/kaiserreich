@@ -55,6 +55,9 @@ pub struct Eintrag {
     /// Bei Karten: die Kanka-Nummer des Ortes, zu dem die Karte gehört.
     #[serde(skip)]
     pub karte_zu_ort: Option<u64>,
+    /// Der Kalender der Zeitangabe.
+    #[serde(skip)]
+    pub kalender: Option<Kennung>,
 }
 
 impl Eintrag {
@@ -89,6 +92,7 @@ impl Eintrag {
             datei,
             kanka: kanka_ordner.zip(kanka_nummer),
             karte_zu_ort,
+            kalender: k.zeit.as_ref().and_then(|z| z.kalender.clone()),
         }
     }
 }

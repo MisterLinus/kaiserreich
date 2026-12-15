@@ -43,6 +43,11 @@ wert = "Vergangenheit"                 # Wert im Feld status
 modul = "characters"
 von = "Bert"                           # Verweise auf diesen Eintrag …
 nach = "Bert der Zweite"               # … zeigen beim Import auf diesen
+
+[[umbenennung]]
+modul = "calendars"
+von = "Alter Kalender"                 # dieser Eintrag …
+nach = "Neuer Kalender"                # … heißt in der App so
 ```
 
 - **Aufbau.toml:** der Aufbau des Arbeitsbereichs (siehe `datenformat.md`).

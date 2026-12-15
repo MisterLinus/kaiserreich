@@ -529,11 +529,16 @@ schriftgrad = 100        # Schriftgröße der Artikel in Prozent, 50 bis 200
 je_seite = 15            # Kacheln je Seite: 15, 25, 50, 100, 200 oder 0 für alle
 sortierung = "name"      # name, name_absteigend, geaendert oder beginn
 ausgeblendet = []        # Kennungen der Kategorien, die in der Seitenleiste fehlen
-unterkategorien = true   # aus: alle Artikel stehen direkt in ihrer Kategorie
+unterkategorien = true   # aus: über den Kacheln steht kein Verzeichnis der Unter-Kategorien
+standardkalender = "kanka123"  # wahlweise; fehlt er, gilt der meistgenutzte Kalender
+initialen = true         # Zierbuchstabe am Anfang langer Artikel
+allgemein_offen = false  # „Allgemein“ in der Seitenleiste aufgeklappt
+offen = ["lebewesen"]    # aufgeklappte Kategorien in der Seitenleiste
 
 [[einstellungen.wiki.zufall]]   # bis zu fünf Quellen für das Dashboard
 kategorie = "lebewesen"
 unter = "NPC"                   # wahlweise
+frage = "Wer sitzt heute in der Taverne?"   # wahlweise eigene Überschrift, bis 80 Zeichen
 ```
 
 **Weltdaten** sind Jahr, Monat und Tag als Zahlen, weil die Welt eigene

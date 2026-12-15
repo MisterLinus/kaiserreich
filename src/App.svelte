@@ -15,6 +15,7 @@
   import Seite from "./seiten/Seite.svelte";
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { alleSeiten, seitentitel } from "./lib/seiten";
+  import { bereichDerSeite } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, seitenbefehl, tasteAus } from "./lib/tasten";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
@@ -47,7 +48,7 @@
 
   // Für die Nutzungszeit: welcher Arbeitsbereich in diesem Fenster vorn ist.
   const vorn = $derived(
-    z.bereit && !z.gesperrt && z.ansicht === "arbeit" && f.aktiveSeite.startsWith("bereich:") ? f.aktiveSeite.slice("bereich:".length) : null,
+    z.bereit && !z.gesperrt && z.ansicht === "arbeit" ? bereichDerSeite(f.aktiveSeite) : null,
   );
   $effect(() => {
     if (!z.bereit) return;

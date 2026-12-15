@@ -1594,6 +1594,8 @@ pub fn run() {
             wikibefehle::wiki_zuletzt,
             wikibefehle::wiki_zufall,
             wikibefehle::wiki_bildmitte,
+            wikibefehle::wiki_bilder,
+            wikibefehle::wiki_einstellungen_speichern,
             schutzbefehle::schutz_merken_beenden,
             updatebefehle::update_stand,
             updatebefehle::update_pruefen,

@@ -63,6 +63,16 @@ pub struct Zuordnung {
     pub status: Vec<Statusregel>,
     #[serde(default, rename = "umleitung")]
     pub umleitungen: Vec<Umleitung>,
+    #[serde(default, rename = "umbenennung")]
+    pub umbenennungen: Vec<Umbenennung>,
+}
+
+/// Der Eintrag „von“ bekommt beim Import den Titel „nach“.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Umbenennung {
+    pub modul: String,
+    pub von: String,
+    pub nach: String,
 }
 
 /// Verweise auf den Eintrag `von` zeigen beim Import auf den Eintrag `nach`.
@@ -112,6 +122,12 @@ impl Zuordnung {
 
     /// Die erste passende Regel, zuerst nach Name, dann nach Typ. Beides
     /// vergleicht sie ohne Groß- und Kleinschreibung.
+    /// Der neue Titel eines Eintrags, wenn die Zuordnung ihn umbenennt.
+    /// Verglichen wird ohne Groß- und Kleinschreibung.
+    pub fn neuer_titel(&self, modul: &str, name: &str) -> Option<&str> {
+        self.umbenennungen.iter().find(|u| u.modul == modul && u.von.trim().eq_ignore_ascii_case(name.trim())).map(|u| u.nach.trim()).filter(|n| !n.is_empty())
+    }
+
     pub fn fuer(&self, modul: &str, typ: Option<&str>, name: &str) -> Option<&Regel> {
         self.nach_name(modul, name).or_else(|| {
             let typ = typ.unwrap_or(OHNE_TYP).to_lowercase();

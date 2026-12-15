@@ -44,6 +44,9 @@ pub struct Zufallsquelle {
     pub kategorie: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unter: Option<String>,
+    /// Eigene Überschrift des Platzes, etwa „Wer ist heute zu Gast?“.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frage: Option<String>,
 }
 
 fn hundert() -> u16 {
@@ -76,11 +79,35 @@ pub struct Wikieinstellungen {
     /// Bis zu fünf Quellen für Zufallsartikel auf dem Dashboard.
     #[serde(default)]
     pub zufall: Vec<Zufallsquelle>,
+    /// Kennung des Kalenders, dessen Name an Daten nicht eigens dasteht.
+    /// Fehlt sie, gilt der Kalender, den die meisten Artikel nutzen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standardkalender: Option<String>,
+    /// Zierbuchstabe am Anfang langer Artikel.
+    #[serde(default = "wahr")]
+    pub initialen: bool,
+    /// Ob „Allgemein“ in der Seitenleiste aufgeklappt ist.
+    #[serde(default)]
+    pub allgemein_offen: bool,
+    /// Kennungen der Kategorien, die in der Seitenleiste aufgeklappt sind.
+    #[serde(default)]
+    pub offen: Vec<String>,
 }
 
 impl Default for Wikieinstellungen {
     fn default() -> Self {
-        Self { schriftgrad: 100, je_seite: 15, sortierung: Sortierung::Name, ausgeblendet: Vec::new(), unterkategorien: true, zufall: Vec::new() }
+        Self {
+            schriftgrad: 100,
+            je_seite: 15,
+            sortierung: Sortierung::Name,
+            ausgeblendet: Vec::new(),
+            unterkategorien: true,
+            zufall: Vec::new(),
+            standardkalender: None,
+            initialen: true,
+            allgemein_offen: false,
+            offen: Vec::new(),
+        }
     }
 }
 
@@ -96,6 +123,12 @@ impl Wikieinstellungen {
         self.zufall.truncate(5);
         self.ausgeblendet.sort();
         self.ausgeblendet.dedup();
+        self.offen.sort();
+        self.offen.dedup();
+        for q in &mut self.zufall {
+            q.frage = q.frage.take().map(|f| f.trim().chars().take(80).collect::<String>()).filter(|f| !f.is_empty());
+        }
+        self.standardkalender = self.standardkalender.take().filter(|k| !k.trim().is_empty());
         self
     }
 }
@@ -214,13 +247,57 @@ impl<'a> Wiki<'a> {
             });
         }
         let ohne_kategorie = je.values().map(|v| v.0).sum();
+        let mut je_stand: HashMap<String, usize> = HashMap::new();
+        for e in self.verzeichnis.eintraege() {
+            *je_stand.entry(e.stand.clone().unwrap_or_default()).or_default() += 1;
+        }
+        let mut staende: Vec<Unterinfo> = self.aufbau.staende.iter().map(|s| Unterinfo { name: s.clone(), anzahl: je_stand.remove(s).unwrap_or(0) }).collect();
+        let mut rest: Vec<_> = je_stand.into_iter().filter(|(s, _)| !s.is_empty()).collect();
+        rest.sort_by(|a, b| vergleich(&a.0, &b.0));
+        staende.extend(rest.into_iter().map(|(name, anzahl)| Unterinfo { name, anzahl }));
         Uebersicht {
             kategorien,
             ohne_kategorie,
             gesamt: self.verzeichnis.anzahl(),
-            staende: self.aufbau.staende.clone(),
+            staende,
             unlesbar: self.verzeichnis.unlesbar().len(),
+            kalender: self.kalenderliste(),
+            standardkalender: self.standardkalender(einst).map(|k| k.als_str().to_string()),
         }
+    }
+
+    /// Die Kalender, die Artikel in ihrer Zeitangabe nennen, der meistgenutzte zuerst.
+    pub fn kalenderliste(&self) -> Vec<Bezug> {
+        let mut zahl: HashMap<&Kennung, usize> = HashMap::new();
+        for e in self.verzeichnis.eintraege() {
+            if let Some(k) = &e.kalender {
+                *zahl.entry(k).or_default() += 1;
+            }
+        }
+        let mut liste: Vec<(&Kennung, usize)> = zahl.into_iter().collect();
+        liste.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        liste.into_iter().filter_map(|(k, _)| self.bezug(k)).collect()
+    }
+
+    /// Der gewählte Standardkalender, sonst der meistgenutzte.
+    pub fn standardkalender(&self, einst: &Wikieinstellungen) -> Option<Kennung> {
+        einst
+            .standardkalender
+            .as_deref()
+            .and_then(|k| Kennung::parse(k).ok())
+            .filter(|k| self.verzeichnis.finde(k).is_some())
+            .or_else(|| self.kalenderliste().first().and_then(|b| Kennung::parse(&b.kennung).ok()))
+    }
+
+    /// Alle Artikel mit Bild, nach Kategorie im Aufbau und Titel, für das Bildausschnitt-Werkzeug.
+    pub fn bilder(&self) -> Vec<Kurz> {
+        let mut alle: Vec<&Eintrag> = self.verzeichnis.eintraege().filter(|e| e.bild.as_deref().is_some_and(|b| !b.trim().is_empty())).collect();
+        alle.sort_by(|a, b| {
+            let (ka, ua, _) = self.rang(a);
+            let (kb, ub, _) = self.rang(b);
+            (ka, ua).cmp(&(kb, ub)).then_with(|| vergleich(&a.titel, &b.titel))
+        });
+        alle.into_iter().map(|e| self.kurz(e)).collect()
     }
 
     // ---------- Listen ----------
@@ -320,7 +397,7 @@ impl<'a> Wiki<'a> {
                 };
                 let gewaehlt = (!kandidaten.is_empty()).then(|| kandidaten[zufallszahl() % kandidaten.len()]);
                 let anriss = gewaehlt.map(|e| self.anriss(&e.kennung)).unwrap_or_default();
-                Zufallskarte { quelle, artikel: gewaehlt.map(|e| self.kurz(e)), anriss }
+                Zufallskarte { quelle, frage: q.frage.clone(), artikel: gewaehlt.map(|e| self.kurz(e)), anriss }
             })
             .collect()
     }
@@ -351,7 +428,8 @@ impl<'a> Wiki<'a> {
 
     // ---------- Artikelansicht ----------
 
-    pub fn ansicht(&self, kennung: &str) -> Ergebnis<Ansicht> {
+    pub fn ansicht(&self, kennung: &str, einst: &Wikieinstellungen) -> Ergebnis<Ansicht> {
+        let standard = self.standardkalender(einst);
         let kennung = Kennung::parse(kennung)?;
         let artikel = self.verzeichnis.lies(&kennung)?;
         let k = &artikel.kopf;
@@ -393,15 +471,17 @@ impl<'a> Wiki<'a> {
         }
 
         let kalender = |kennung: Option<&Kennung>| kennung.and_then(|k| self.kalender(k));
+        // Der Name des Kalenders steht nur da, wenn es nicht der Standardkalender ist.
+        let kalendername = |kennung: Option<&Kennung>, kal: Option<&Kalender>| kal.filter(|_| kennung != standard.as_ref()).map(|k| k.name.clone());
         let zeit = k.zeit.as_ref().map_or_else(Vec::new, |z| {
             let kal = kalender(z.kalender.as_ref());
             let (von, bis) = zeitwoerter(&k.typ);
             let mut zeilen = Vec::new();
             if let Some(v) = &z.von {
-                zeilen.push(Zeitzeile { art: von.into(), text: datum_in_worten(v, kal.as_ref()), kalender: kal.as_ref().map(|k| k.name.clone()) });
+                zeilen.push(Zeitzeile { art: von.into(), text: datum_in_worten(v, kal.as_ref()), kalender: kalendername(z.kalender.as_ref(), kal.as_ref()) });
             }
             if let Some(b) = &z.bis {
-                zeilen.push(Zeitzeile { art: bis.into(), text: datum_in_worten(b, kal.as_ref()), kalender: kal.as_ref().map(|k| k.name.clone()) });
+                zeilen.push(Zeitzeile { art: bis.into(), text: datum_in_worten(b, kal.as_ref()), kalender: kalendername(z.kalender.as_ref(), kal.as_ref()) });
             }
             zeilen
         });
@@ -629,8 +709,13 @@ pub struct Uebersicht {
     /// Artikel, deren Kategorie es im Aufbau nicht gibt.
     pub ohne_kategorie: usize,
     pub gesamt: usize,
-    pub staende: Vec<String>,
+    /// Die Stände mit der Zahl ihrer Artikel.
+    pub staende: Vec<Unterinfo>,
     pub unlesbar: usize,
+    /// Die Kalender, die Artikel nennen, der meistgenutzte zuerst.
+    pub kalender: Vec<Bezug>,
+    /// Der Kalender, dessen Name an Daten nicht eigens dasteht.
+    pub standardkalender: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -676,6 +761,8 @@ pub struct Liste {
 pub struct Zufallskarte {
     /// „Kategorie › Unter-Kategorie“.
     pub quelle: String,
+    /// Eigene Überschrift des Platzes, wenn gewählt.
+    pub frage: Option<String>,
     pub artikel: Option<Kurz>,
     /// Anfang des Textes als HTML.
     pub anriss: String,

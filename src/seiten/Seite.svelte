@@ -1,17 +1,25 @@
 <script lang="ts">
-  // Zeigt zu einem Seitennamen die passende Seite.
+  // Zeigt zu einem Seitennamen die passende Seite. Die Seiten des Wikis
+  // bekommen mehr Breite als die übrigen.
   import Hinweis from "../design/Hinweis.svelte";
   import { EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
-  import Gesichertes from "./Gesichertes.svelte";
-  import Papierkorb from "./Papierkorb.svelte";
-  import Bereichsseite from "./Bereichsseite.svelte";
+  import { leseWikiseite } from "../lib/wiki.svelte";
+  import Artikelseite from "./Artikelseite.svelte";
+  import Bildausschnitt from "./Bildausschnitt.svelte";
+  import Dashboard from "./Dashboard.svelte";
   import Einstellungen from "./Einstellungen.svelte";
+  import Gesichertes from "./Gesichertes.svelte";
+  import Kategorieseite from "./Kategorieseite.svelte";
+  import Papierkorb from "./Papierkorb.svelte";
   import Start from "./Start.svelte";
+  import Wikieinstellungen from "./Wikieinstellungen.svelte";
 
   let { seite }: { seite: string } = $props();
+  const wiki = $derived(leseWikiseite(seite));
+  const breite = $derived(seite.startsWith("bereich:") ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bildausschnitt" ? "breit" : "");
 </script>
 
-<div class="seite">
+<div class="seite {breite}">
   {#if seite === START}
     <Start />
   {:else if seite === EINSTELLUNGEN}
@@ -21,7 +29,15 @@
   {:else if seite === PAPIERKORB}
     <Papierkorb />
   {:else if seite.startsWith("bereich:")}
-    <Bereichsseite {seite} />
+    <Dashboard {seite} />
+  {:else if wiki?.art === "kategorie"}
+    <Kategorieseite bereich={wiki.bereich} kategorie={wiki.kategorie} unter={wiki.unter} />
+  {:else if wiki?.art === "artikel"}
+    <Artikelseite bereich={wiki.bereich} kennung={wiki.kennung} />
+  {:else if wiki?.art === "wikieinstellungen"}
+    <Wikieinstellungen bereich={wiki.bereich} />
+  {:else if wiki?.art === "bildausschnitt"}
+    <Bildausschnitt bereich={wiki.bereich} />
   {:else}
     <Hinweis art="warnung">Diese Seite gibt es nicht (mehr).</Hinweis>
   {/if}
@@ -35,5 +51,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-5);
+  }
+  .seite.breit {
+    max-width: 72rem;
+  }
+  .seite.foliant {
+    max-width: 104rem;
   }
 </style>

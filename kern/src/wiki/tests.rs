@@ -277,7 +277,7 @@ fn ring_aus_oberartikeln_verschluckt_nichts() {
     assert_eq!(l.artikel, 2);
     let gezeigt: usize = l.kacheln.iter().map(|k| 1 + k.kinder.len()).sum();
     assert_eq!(gezeigt, 2);
-    assert!(w.ansicht("ringaaaaa").is_ok());
+    assert!(w.ansicht("ringaaaaa", &Wikieinstellungen::default()).is_ok());
 }
 
 // ---------- Artikelansicht ----------
@@ -286,14 +286,20 @@ fn ring_aus_oberartikeln_verschluckt_nichts() {
 fn ansicht_eines_artikels() {
     let (_ort, v, aufbau) = welt();
     let w = Wiki::neu(&v, &aufbau, Path::new("M"));
-    let a = w.ansicht("berta0001").unwrap();
+    let a = w.ansicht("berta0001", &Wikieinstellungen::default()).unwrap();
     assert_eq!(a.kategorie.as_deref(), Some("Lebewesen"));
     assert_eq!(a.pfad.iter().map(|b| b.titel.as_str()).collect::<Vec<_>>(), ["Nordreich", "Eishafen"]);
     assert_eq!(
         a.zeit.iter().map(|z| (z.art.as_str(), z.text.as_str())).collect::<Vec<_>>(),
         [("Geboren", "3. Tauwind 200 v.d.g.K"), ("Gestorben", "1250 n.d.g.K")]
     );
-    assert_eq!(a.zeit[0].kalender.as_deref(), Some("Nordkalender"));
+    assert_eq!(a.zeit[0].kalender, None, "der meistgenutzte Kalender ist Standard und steht nicht eigens da");
+    let anders = Wikieinstellungen { standardkalender: Some("eisvolk01".into()), ..Default::default() };
+    assert_eq!(w.ansicht("berta0001", &anders).unwrap().zeit[0].kalender.as_deref(), Some("Nordkalender"));
+    let u = w.uebersicht(&Wikieinstellungen::default());
+    assert_eq!((u.standardkalender.as_deref(), u.kalender.len()), (Some("kalender1"), 1));
+    assert_eq!(u.staende.iter().map(|s| (s.name.as_str(), s.anzahl)).collect::<Vec<_>>(), [("Altstand", 10), ("Neu", 0)]);
+    assert_eq!(w.bilder().iter().map(|k| k.titel.as_str()).collect::<Vec<_>>(), ["Berta", "Karte des Nordens"]);
 
     // Leere Felder fehlen, Verweise sind aufgelöst, Rollen und Geheimes markiert.
     assert_eq!(a.felder.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Status", "Volk", "Mitgliedschaft"]);
@@ -312,10 +318,10 @@ fn ansicht_eines_artikels() {
     assert_eq!(a.untereintraege.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Lebewesen › NPC", "Lebewesen › Held"]);
 
     // Die Karte erscheint beim Ort, den Kanka bei ihr nennt.
-    let reich = w.ansicht("nordreich1").unwrap();
+    let reich = w.ansicht("nordreich1", &Wikieinstellungen::default()).unwrap();
     assert_eq!(reich.karten.iter().map(|k| k.titel.as_str()).collect::<Vec<_>>(), ["Karte des Nordens"]);
     assert_eq!(reich.untereintraege[0].eintraege[0].kinder[0].artikel.titel, "Altstadt", "tiefere Ebenen sind dabei");
-    assert!(matches!(w.ansicht("unbekannt1"), Err(Fehler::ArtikelFehlt(_))));
+    assert!(matches!(w.ansicht("unbekannt1", &Wikieinstellungen::default()), Err(Fehler::ArtikelFehlt(_))));
 }
 
 #[test]
@@ -342,20 +348,21 @@ fn dashboard() {
     assert_eq!(w.zuletzt(8, 50).len(), 2);
 
     let quellen = vec![
-        Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("NPC".into()) },
-        Zufallsquelle { kategorie: "voelker".into(), unter: None },
-        Zufallsquelle { kategorie: "welt".into(), unter: Some("Gibt es nicht".into()) },
+        Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("NPC".into()), frage: Some("Wer ist heute zu Gast?".into()) },
+        Zufallsquelle { kategorie: "voelker".into(), unter: None, frage: None },
+        Zufallsquelle { kategorie: "welt".into(), unter: Some("Gibt es nicht".into()), frage: None },
     ];
     let k = w.zufall(&quellen);
     assert_eq!(k.iter().map(|x| x.quelle.as_str()).collect::<Vec<_>>(), ["Lebewesen › NPC", "Völker", "Welt › Gibt es nicht"]);
     assert!(["Berta", "Kurt"].contains(&k[0].artikel.as_ref().unwrap().titel.as_str()));
     assert_eq!(k[1].anriss, "<p>Ein Volk.</p>");
     assert!(k[2].artikel.is_none());
+    assert_eq!(k[0].frage.as_deref(), Some("Wer ist heute zu Gast?"));
 }
 
 #[test]
 fn einstellungen_bleiben_in_grenzen_und_reisen_mit() {
-    let e = Wikieinstellungen { schriftgrad: 20, je_seite: 7, zufall: vec![Zufallsquelle { kategorie: "a".into(), unter: None }; 8], ..Default::default() }
+    let e = Wikieinstellungen { schriftgrad: 20, je_seite: 7, zufall: vec![Zufallsquelle { kategorie: "a".into(), unter: None, frage: None }; 8], ..Default::default() }
         .bereinigt();
     assert_eq!((e.schriftgrad, e.je_seite, e.zufall.len()), (50, 15, 5));
     assert_eq!(jahr_in_worten(-1), "1 v.d.g.K");
@@ -363,7 +370,7 @@ fn einstellungen_bleiben_in_grenzen_und_reisen_mit() {
 
     let mut b = crate::datenordner::Bereichseinstellungen::default();
     b.wiki.schriftgrad = 80;
-    b.wiki.zufall.push(Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("NPC".into()) });
+    b.wiki.zufall.push(Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("NPC".into()), frage: None });
     let text = toml::to_string(&b).unwrap();
     let zurueck: crate::datenordner::Bereichseinstellungen = toml::from_str(&text).unwrap();
     assert_eq!(zurueck, b);

@@ -1,8 +1,11 @@
 <script lang="ts">
   // Die Seitenleiste führt zu den Seiten der App. Ein Klick zeigt die Seite
   // im aktuellen Tab; mit Strg oder der mittleren Maustaste entsteht ein
-  // neuer Tab. Die Kategorien des Wikis kommen hier dazu, sobald es sie gibt.
+  // neuer Tab. Ist ein Arbeitsbereich vorn, stehen seine Kategorien hier.
+  // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
+  // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
+  import { aendereWiki, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -13,13 +16,38 @@
     return seite ? [{ seite, titel: b.name, zusatz: b.art ? ARTEN[b.art] : "" }] : [];
   }));
 
+  /** Der Arbeitsbereich der vorderen Seite. */
+  const bereich = $derived.by(() => {
+    const id = bereichDerSeite(z.flaeche.aktiveSeite);
+    return id ? (z.bereiche.find((b) => b.id === id) ?? null) : null;
+  });
+  const einst = $derived(wikieinstellungenVon(bereich));
+  const uebersicht = $derived(bereich?.id ? uebersichten[bereich.id] : undefined);
+  const kategorien = $derived(uebersicht?.kategorien.filter((k) => !k.ausgeblendet && k.anzahl > 0) ?? []);
+  const allgemeinOffen = $derived(!bereich || einst.allgemein_offen);
+
+  $effect(() => {
+    const id = bereich?.id;
+    if (id && !uebersichten[id]) ladeUebersicht(id).catch(() => {});
+  });
+
   function gehe(seite: string, ereignis: MouseEvent) {
     if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }
+
+  function schalteAllgemein() {
+    if (bereich) aendereWiki(bereich, { allgemein_offen: !einst.allgemein_offen });
+  }
+
+  function schalteKategorie(kennung: string) {
+    if (!bereich) return;
+    const offen = einst.offen.includes(kennung) ? einst.offen.filter((k) => k !== kennung) : [...einst.offen, kennung];
+    aendereWiki(bereich, { offen });
+  }
 </script>
 
-{#snippet eintrag(seite: string, titel: string, zusatz: string)}
+{#snippet eintrag(seite: string, titel: string, zusatz: string, bild?: string)}
   <li>
     <button
       type="button"
@@ -27,6 +55,7 @@
       onclick={(e) => gehe(seite, e)}
       onauxclick={(e) => e.button === 1 && gehe(seite, e)}
     >
+      {#if bild}<span class="symbol" style:--bild={`url("${bild}")`} aria-hidden="true"></span>{/if}
       <span class="name">{titel}</span>
       {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
     </button>
@@ -34,14 +63,63 @@
 {/snippet}
 
 <nav aria-label="Seitenleiste">
-  <h2>Allgemein</h2>
-  <ul>
-    <li><button type="button" onclick={() => z.zumMenue()}><span class="name">Hauptmenü</span></button></li>
-    {@render eintrag(START, "Übersicht", "")}
-    {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
-    {@render eintrag(GESICHERTES, "Gesichertes", "")}
-    {@render eintrag(PAPIERKORB, "Papierkorb", "")}
-  </ul>
+  {#if bereich}
+    <h2 class="klappbar">
+      <button type="button" class="pfeil-links" aria-expanded={allgemeinOffen} onclick={schalteAllgemein}>
+        <span class="name">Allgemein</span><span aria-hidden="true">{allgemeinOffen ? "▾" : "▸"}</span>
+      </button>
+    </h2>
+  {:else}
+    <h2>Allgemein</h2>
+  {/if}
+  {#if allgemeinOffen}
+    <ul>
+      <li><button type="button" onclick={() => z.zumMenue()}><span class="name">Hauptmenü</span></button></li>
+      {@render eintrag(START, "Übersicht", "")}
+      {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
+      {@render eintrag(GESICHERTES, "Gesichertes", "")}
+      {@render eintrag(PAPIERKORB, "Papierkorb", "")}
+    </ul>
+  {/if}
+
+  {#if bereich?.id}
+    {@const id = bereich.id}
+    <h2 class="bereichsname"><span class="unsichtbar">Wiki von </span>{bereich.name}</h2>
+    <ul aria-label="Wiki">
+      {@render eintrag(`bereich:${id}`, "Wiki-Start", "")}
+      {#each kategorien as k (k.kennung)}
+        {@const seite = kategorieseite(id, k.kennung)}
+        {@const offen = einst.offen.includes(k.kennung)}
+        {@const unter = k.unter.filter((u) => u.anzahl > 0)}
+        <li>
+          <div class="zeile">
+            <button
+              type="button"
+              aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined}
+              onclick={(e) => gehe(seite, e)}
+              onauxclick={(e) => e.button === 1 && gehe(seite, e)}
+            >
+              <span class="symbol" style:--bild={`url("${symbol(k.name)}")`} aria-hidden="true"></span>
+              <span class="name">{k.name}</span>
+            </button>
+            {#if unter.length > 0}
+              <button type="button" class="pfeil" aria-expanded={offen} aria-label={`Unter-Kategorien von ${k.name}`} onclick={() => schalteKategorie(k.kennung)}>
+                <span aria-hidden="true">▸</span>
+              </button>
+            {/if}
+          </div>
+          {#if offen && unter.length > 0}
+            <ul class="unter">
+              {#each unter as u (u.name)}
+                {@render eintrag(kategorieseite(id, k.kennung, u.name), u.name, "", symbol(k.name, u.name))}
+              {/each}
+            </ul>
+          {/if}
+        </li>
+      {/each}
+      {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "")}
+    </ul>
+  {/if}
 
   <h2>Arbeitsbereiche</h2>
   {#if offene.length === 0}
@@ -109,6 +187,62 @@
   .name {
     flex: 1;
     min-width: 0;
+  }
+  .symbol {
+    flex: none;
+    width: 1.15rem;
+    height: 1.15rem;
+    background: currentColor;
+    mask: var(--bild) center / contain no-repeat;
+    color: var(--akzent);
+  }
+  .zeile {
+    display: flex;
+    align-items: center;
+  }
+  .zeile > button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .pfeil {
+    flex: none;
+    width: var(--ziel);
+    justify-content: center;
+    padding: 0;
+    color: var(--text-leise);
+  }
+  .pfeil span {
+    display: inline-block;
+    transition: transform var(--tempo);
+  }
+  .pfeil[aria-expanded="true"] span {
+    transform: rotate(90deg);
+  }
+  .unter {
+    margin-left: var(--abstand-4);
+    border-left: var(--rahmen) solid var(--rand);
+  }
+  .unter button {
+    min-height: 2.25rem;
+    font-size: var(--text-klein);
+  }
+  h2.klappbar {
+    margin: var(--abstand-3) 0 var(--abstand-1);
+  }
+  h2.klappbar button {
+    min-height: 2rem;
+    padding: var(--abstand-1) var(--abstand-2);
+    font-size: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    color: inherit;
+  }
+  h2.bereichsname {
+    font-family: var(--schrift-titel);
+    font-size: var(--text-normal);
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
   }
   .zusatz {
     font-size: var(--text-klein);

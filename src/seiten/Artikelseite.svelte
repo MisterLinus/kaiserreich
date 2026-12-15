@@ -1,0 +1,866 @@
+<script lang="ts" module>
+  // Was der Leser umschaltet, gilt in diesem Fenster für alle Artikel.
+  const leser = $state({ inhalt: true, steckbrief: true, lesemodus: false, leisteVorher: true });
+  /** Ausschnitt jeder Karte, solange das Fenster offen ist. */
+  const kartenausschnitt = new Map<string, { zoom: number; x: number; y: number }>();
+</script>
+
+<script lang="ts">
+  // Die Leseansicht eines Artikels im Aufbau „Foliant“: links das
+  // nummerierte Inhaltsverzeichnis, in der Mitte der Text, rechts Bild und
+  // Steckbrief. Ist der Platz knapp, rutschen die Spalten untereinander.
+  // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
+  // der Text in die Breite geht.
+  import Kachel from "../ansichten/Kachel.svelte";
+  import Hinweis from "../design/Hinweis.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, type Ansicht, type Feldwert, type Knoten } from "../lib/kern";
+  import {
+    artikelseite,
+    besucht,
+    initiale,
+    kategorieseite,
+    merkeBesuch,
+    platzhalterbild,
+    schmuckteil,
+    standart,
+    wikieinstellungenVon,
+  } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  const z = holeZustand();
+  const einst = $derived(wikieinstellungenVon(z.bereiche.find((b) => b.id === bereich)));
+  const seite = $derived(artikelseite(bereich, kennung));
+
+  let a = $state<Ansicht | null>(null);
+  let fehler = $state<string | null>(null);
+  let textfeld = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    let aktuell = true;
+    Promise.resolve(ladeArtikelansicht(bereich, kennung))
+      .then((ansicht) => {
+        if (!aktuell || !ansicht) return;
+        a = ansicht;
+        fehler = null;
+        merkeBesuch(seite, ansicht.titel);
+      })
+      .catch((e) => aktuell && (fehler = fehlertext(e)));
+    return () => (aktuell = false);
+  });
+
+  /** Ein Feld „Titel“ steht als Untertitel unter dem Namen. */
+  const untertitel = $derived(a?.felder.find((f) => f.kennung === "titel")?.werte.map((w) => w.text).join(", ") ?? "");
+  const felder = $derived(a?.felder.filter((f) => f.kennung !== "titel" && f.werte.length > 0) ?? []);
+  const pfadBesuch = $derived(besucht.filter((b) => b.seite !== seite).slice(-4));
+  const steckbriefDa = $derived(leser.steckbrief && !leser.lesemodus);
+  const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
+  const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ) : null);
+  /** Nummern im Inhalt: 1., 2. für die oberste Ebene, a., b. darunter. */
+  const marken = $derived.by(() => {
+    const liste = a?.inhalt ?? [];
+    const oben = Math.min(...liste.map((u) => u.ebene));
+    let n = 0;
+    let unter = 0;
+    return liste.map((u) => {
+      if (u.ebene <= oben) {
+        n++;
+        unter = 0;
+        return `${n}.`;
+      }
+      return `${String.fromCharCode(97 + (unter++ % 26))}.`;
+    });
+  });
+  const textlaenge = $derived(a?.absaetze.reduce((n, x) => n + x.html.length, 0) ?? 0);
+
+  function gehe(ziel: string, ereignis: MouseEvent) {
+    if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(ziel);
+    else z.flaeche.zeige(ziel);
+  }
+
+  /** Verweise im Text führen zu Artikeln; Adressen nach draußen kommen in die Zwischenablage. */
+  function klickImText(ereignis: MouseEvent) {
+    const link = (ereignis.target as HTMLElement | null)?.closest?.("a");
+    if (!link) return;
+    if (link.dataset.artikel) {
+      ereignis.preventDefault();
+      if (link.classList.contains("fehlt")) {
+        z.melde("Diesen Artikel gibt es (noch) nicht.");
+        return;
+      }
+      gehe(artikelseite(bereich, link.dataset.artikel), ereignis);
+    } else if (link.dataset.extern) {
+      ereignis.preventDefault();
+      const adresse = link.getAttribute("href") ?? "";
+      navigator.clipboard?.writeText(adresse).then(
+        () => z.melde(`Die Adresse ist kopiert: ${adresse}`),
+        () => z.melde(`Adresse: ${adresse}`),
+      );
+    }
+  }
+
+  function springe(anker: string) {
+    textfeld?.querySelector(`#${CSS.escape(anker)}`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
+
+  function schalteLesemodus() {
+    if (!leser.lesemodus) {
+      leser.leisteVorher = z.seitenleiste;
+      z.seitenleiste = false;
+    } else {
+      z.seitenleiste = leser.leisteVorher;
+    }
+    leser.lesemodus = !leser.lesemodus;
+  }
+
+  /** Setzt den ersten Buchstaben des ersten längeren Absatzes als Zierbuchstaben. */
+  function zierbuchstabe(feld: HTMLElement, aktiv: boolean) {
+    const setze = (an: boolean) => {
+      feld.querySelector(".initiale")?.remove();
+      feld.querySelector(".mit-initiale")?.classList.remove("mit-initiale");
+      if (!an) return;
+      const absatz = feld.querySelector<HTMLParagraphElement>(".absatz > p");
+      const knoten = absatz?.firstChild;
+      if (!absatz || !knoten || knoten.nodeType !== Node.TEXT_NODE) return;
+      const z0 = initiale(knoten.textContent ?? "");
+      if (!z0) return;
+      const bild = document.createElement("span");
+      bild.className = "initiale";
+      bild.setAttribute("aria-hidden", "true");
+      bild.style.setProperty("--bild", `url("${z0.url}")`);
+      bild.style.setProperty("--verhaeltnis", String(z0.verhaeltnis));
+      absatz.classList.add("mit-initiale");
+      absatz.prepend(bild);
+    };
+    setze(aktiv);
+    return { update: (an: boolean) => setze(an) };
+  }
+
+  const wertText = (w: Feldwert) => [w.rolle, w.zeit].filter(Boolean).join(", ");
+
+  // ---------- Karten ----------
+  function karte(feld: HTMLElement, schluessel: string) {
+    const bild = feld.querySelector<HTMLElement>(".kartenbild")!;
+    const stand = kartenausschnitt.get(schluessel) ?? { zoom: 1, x: 0, y: 0 };
+    const zeige = () => {
+      bild.style.transform = `translate(${stand.x}px, ${stand.y}px) scale(${stand.zoom})`;
+      kartenausschnitt.set(schluessel, { ...stand });
+    };
+    const rad = (e: WheelEvent) => {
+      e.preventDefault();
+      const vorher = stand.zoom;
+      stand.zoom = Math.min(8, Math.max(1, stand.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      const r = feld.getBoundingClientRect();
+      const mx = e.clientX - r.left - stand.x;
+      const my = e.clientY - r.top - stand.y;
+      stand.x -= mx * (stand.zoom / vorher - 1);
+      stand.y -= my * (stand.zoom / vorher - 1);
+      if (stand.zoom === 1) stand.x = stand.y = 0;
+      zeige();
+    };
+    let zug: { x: number; y: number } | null = null;
+    const runter = (e: PointerEvent) => {
+      if ((e.target as HTMLElement).closest("button")) return;
+      zug = { x: e.clientX - stand.x, y: e.clientY - stand.y };
+      feld.setPointerCapture(e.pointerId);
+    };
+    const bewege = (e: PointerEvent) => {
+      if (!zug) return;
+      stand.x = e.clientX - zug.x;
+      stand.y = e.clientY - zug.y;
+      zeige();
+    };
+    const hoch = () => (zug = null);
+    const knopf = (e: Event) => {
+      const art = (e.target as HTMLElement).closest<HTMLElement>("[data-zoom]")?.dataset.zoom;
+      if (!art) return;
+      if (art === "zurueck") Object.assign(stand, { zoom: 1, x: 0, y: 0 });
+      else stand.zoom = Math.min(8, Math.max(1, stand.zoom * (art === "rein" ? 1.4 : 1 / 1.4)));
+      if (stand.zoom === 1) stand.x = stand.y = 0;
+      zeige();
+    };
+    feld.addEventListener("wheel", rad, { passive: false });
+    feld.addEventListener("pointerdown", runter);
+    feld.addEventListener("pointermove", bewege);
+    feld.addEventListener("pointerup", hoch);
+    feld.addEventListener("click", knopf);
+    zeige();
+    return {
+      destroy() {
+        feld.removeEventListener("wheel", rad);
+        feld.removeEventListener("pointerdown", runter);
+        feld.removeEventListener("pointermove", bewege);
+        feld.removeEventListener("pointerup", hoch);
+        feld.removeEventListener("click", knopf);
+      },
+    };
+  }
+</script>
+
+{#snippet verweis(ziel: { kennung: string; titel: string }, text?: string)}
+  {@const s = artikelseite(bereich, ziel.kennung)}
+  <a class="verweis" href="#{s}" onclick={(e) => (e.preventDefault(), gehe(s, e))} onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(s, e))}>{text ?? ziel.titel}</a>
+{/snippet}
+
+{#snippet baum(knoten: Knoten[])}
+  <ul class="baum">
+    {#each knoten as k (k.artikel.kennung)}
+      <li>
+        {@render verweis(k.artikel)}
+        {#if k.kinder.length > 0}{@render baum(k.kinder)}{/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
+{#if fehler}
+  <Hinweis art="fehler">{fehler}</Hinweis>
+{:else if !a}
+  <p class="leise">Lade …</p>
+{:else}
+  <div class="artikel" class:lesemodus={leser.lesemodus} style:--lesegrad={einst.schriftgrad / 100}>
+    <div class="kopfleiste">
+      <nav class="krumen" aria-label="Pfad">
+        <a href="#bereich:{bereich}" onclick={(e) => (e.preventDefault(), gehe(`bereich:${bereich}`, e))}>Wiki</a>
+        {#if a.kategorie}
+          <span aria-hidden="true">›</span>
+          <a href="#{kategorieseite(bereich, a.typ)}" onclick={(e) => (e.preventDefault(), gehe(kategorieseite(bereich, a!.typ), e))}>{a.kategorie}</a>
+        {/if}
+        {#if a.unter}
+          <span aria-hidden="true">›</span>
+          <a href="#{kategorieseite(bereich, a.typ, a.unter)}" onclick={(e) => (e.preventDefault(), gehe(kategorieseite(bereich, a!.typ, a!.unter), e))}>{a.unter}</a>
+        {/if}
+        {#each a.pfad as p (p.kennung)}
+          <span aria-hidden="true">›</span>
+          {@render verweis(p)}
+        {/each}
+      </nav>
+      <div class="schalter">
+        {#if !leser.lesemodus}
+          {#if a.inhalt.length > 1}
+            <Knopf art="still" aria-pressed={leser.inhalt} onclick={() => (leser.inhalt = !leser.inhalt)}>Inhalt</Knopf>
+          {/if}
+          <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => (leser.steckbrief = !leser.steckbrief)}>Steckbrief</Knopf>
+        {/if}
+        <Knopf art={leser.lesemodus ? "haupt" : "neben"} aria-pressed={leser.lesemodus} onclick={schalteLesemodus}>
+          {leser.lesemodus ? "Lesemodus beenden" : "Lesemodus"}
+        </Knopf>
+      </div>
+    </div>
+    {#if pfadBesuch.length > 0}
+      <p class="besucht">
+        Zuvor gelesen:
+        {#each pfadBesuch as b, i (b.seite)}
+          {#if i > 0}<span aria-hidden="true">{" · "}</span>{/if}
+          <a href="#{b.seite}" onclick={(e) => (e.preventDefault(), gehe(b.seite, e))}>{b.titel}</a>
+        {/each}
+      </p>
+    {/if}
+
+    {#if a.nur_spielleitung}
+      <div class="sl-streifen" role="note"><Zeichen name="schloss" /> Nur für die Spielleitung</div>
+    {/if}
+
+    <div class="spalten" class:ohne-inhalt={!inhaltDa} class:ohne-steckbrief={!steckbriefDa}>
+      {#if inhaltDa}
+        <nav class="inhalt" aria-label="Inhalt">
+          <h2>Inhalt · {a.inhalt.length}</h2>
+          <ol>
+            {#each a.inhalt as u, i (u.anker)}
+              <li class="ebene-{u.ebene}"><span class="nummer">{marken[i]}</span> <a href="#{u.anker}" onclick={(e) => (e.preventDefault(), springe(u.anker))}>{u.text}</a></li>
+            {/each}
+          </ol>
+        </nav>
+      {/if}
+
+      <article class="text" style:font-size="calc(var(--text-normal) * var(--lesegrad))">
+        <header class="titelkopf">
+          <h1>{a.titel}</h1>
+          {#if untertitel}<p class="untertitel">{untertitel}</p>{/if}
+          {#each a.zeit as zeile (zeile.art)}
+            <p class="zeit">
+              <span class="art">{zeile.art}</span>
+              {zeile.text}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}
+            </p>
+          {/each}
+          <span class="kapitelmarke" style:--bild={`url("${schmuckteil("kapitelmarke")}")`} aria-hidden="true"></span>
+        </header>
+
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600}>
+          {#each a.absaetze as x, i (x.id ?? i)}
+            <section class="absatz" class:geheim={x.nur_spielleitung}>
+              {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
+              {@html x.html}
+            </section>
+          {:else}
+            <div class="leer">
+              <span class="feder" style:--bild={`url("${schmuckteil("feder")}")`} aria-hidden="true"></span>
+              <p class="leise">Zu diesem Artikel steht noch kein Text da.</p>
+            </div>
+          {/each}
+        </div>
+
+        {#each a.untereintraege as g (g.name)}
+          <section class="untereintraege">
+            <h2>{g.name}</h2>
+            <div class="kleinraster">
+              {#each g.eintraege as k (k.artikel.kennung)}
+                <div>
+                  <Kachel {bereich} artikel={k.artikel} kategorie={g.name} klein />
+                  {#if k.kinder.length > 0}{@render baum(k.kinder)}{/if}
+                </div>
+              {/each}
+            </div>
+          </section>
+        {/each}
+
+        {#if a.karten.length > 0}
+          <section class="karten">
+            <span class="trennlinie" style:--bild={`url("${schmuckteil("trennlinie")}")`} aria-hidden="true"></span>
+            <h2>Karten</h2>
+            {#each a.karten as k (k.kennung)}
+              <figure>
+                {#if k.bild}
+                  <div class="kartenfeld" use:karte={`${seite}|${k.kennung}`}>
+                    <img class="kartenbild" src={dateiUrl(k.bild)} alt={`Karte: ${k.titel}`} draggable="false" />
+                    <div class="kartenknoepfe">
+                      <button type="button" data-zoom="rein" aria-label="Näher heran">+</button>
+                      <button type="button" data-zoom="raus" aria-label="Weiter weg">−</button>
+                      <button type="button" data-zoom="zurueck" aria-label="Ganze Karte">⤢</button>
+                    </div>
+                  </div>
+                {/if}
+                <figcaption>
+                  {@render verweis(k)}
+                  {#if k.nur_spielleitung}<span class="leise klein">{" · Nur Spielleitung"}</span>{/if}
+                </figcaption>
+              </figure>
+            {/each}
+          </section>
+        {/if}
+      </article>
+
+      {#if steckbriefDa}
+        <aside class="steckbrief" aria-label="Steckbrief">
+          <div class="portraet">
+            {#each ["lo", "ro", "lu", "ru"] as ecke (ecke)}
+              <span class="ecke {ecke}" style:--bild={`url("${schmuckteil("rahmen-ecke")}")`} aria-hidden="true"></span>
+            {/each}
+            {#if a.bild}
+              <img
+                src={dateiUrl(a.bild)}
+                alt={a.titel}
+                style:object-position={a.bildmitte ? `${a.bildmitte.x}% ${a.bildmitte.y}%` : "50% 30%"}
+              />
+            {:else if platz}
+              <span class="platzhalter" style:--bild={`url("${platz}")`} aria-hidden="true"></span>
+            {/if}
+          </div>
+          <h2>Steckbrief</h2>
+          <dl>
+            {#if a.stand}
+              <dt>Stand</dt>
+              <dd><span class="stand {standart(a.stand)}">{a.stand}</span></dd>
+            {/if}
+            {#each felder as f (f.kennung)}
+              <dt>{f.name}</dt>
+              <dd>
+                {#each f.werte as w, i (i)}
+                  <span class="wert" class:geheim={w.nur_spielleitung}>
+                    {#if w.verweis}{@render verweis(w.verweis, w.text)}{:else if w.fehlt}<span class="fehlt">{w.text}</span>{:else}{w.text}{/if}
+                    {#if wertText(w)}<span class="leise klein">{` (${wertText(w)})`}</span>{/if}
+                    {#if w.nur_spielleitung}<span class="sl-klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+                  </span>
+                {/each}
+              </dd>
+            {/each}
+            {#each a.beziehungen as b, i (i)}
+              <dt>{b.art}</dt>
+              <dd class:geheim={b.nur_spielleitung}>
+                {@render verweis(b.ziel)}
+                {#if b.name || b.zeit}<span class="leise klein">{` (${[b.name, b.zeit].filter(Boolean).join(", ")})`}</span>{/if}
+                {#if b.nur_spielleitung}<span class="sl-klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+              </dd>
+            {/each}
+          </dl>
+          {#if a.tags.length > 0}
+            <ul class="tags" aria-label="Schlagworte">
+              {#each a.tags as t (t)}<li>{t}</li>{/each}
+            </ul>
+          {/if}
+        </aside>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .artikel {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .kopfleiste {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-2);
+  }
+  .krumen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1) var(--abstand-2);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .krumen a,
+  .besucht a {
+    color: var(--text-leise);
+  }
+  .schalter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+  }
+  .besucht {
+    margin: calc(-1 * var(--abstand-2)) 0 0;
+    font-size: 0.8rem;
+    color: var(--text-leise);
+  }
+  .sl-streifen {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
+    padding: var(--abstand-2) var(--abstand-4);
+    border-left: 4px solid var(--warnung);
+    border-radius: var(--ecke-1);
+    background: color-mix(in oklab, var(--warnung) 14%, var(--flaeche-1));
+    color: var(--warnung);
+    font-weight: 600;
+  }
+
+  /* ---------- Spalten ---------- */
+  .spalten {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr) 18rem;
+    grid-template-areas: "inhalt text steckbrief";
+    gap: var(--abstand-6);
+    align-items: start;
+  }
+  .spalten.ohne-inhalt {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+    grid-template-areas: "text steckbrief";
+  }
+  .spalten.ohne-steckbrief {
+    grid-template-columns: 13rem minmax(0, 1fr);
+    grid-template-areas: "inhalt text";
+  }
+  .spalten.ohne-inhalt.ohne-steckbrief {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "text";
+  }
+  .inhalt {
+    grid-area: inhalt;
+    position: sticky;
+    top: 0;
+    max-height: calc(100vh - 7rem);
+    overflow-y: auto;
+  }
+  .text {
+    grid-area: text;
+    min-width: 0;
+  }
+  .steckbrief {
+    grid-area: steckbrief;
+  }
+  @container (width < 75rem) {
+    .spalten,
+    .spalten.ohne-steckbrief {
+      grid-template-columns: minmax(0, 1fr) 16rem;
+      grid-template-areas: "inhalt inhalt" "text steckbrief";
+    }
+    .spalten.ohne-steckbrief {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "inhalt" "text";
+    }
+    .inhalt {
+      position: static;
+      max-height: none;
+    }
+    .inhalt ol {
+      columns: 2 14rem;
+    }
+  }
+  @container (width < 46rem) {
+    .spalten,
+    .spalten.ohne-inhalt,
+    .spalten.ohne-steckbrief {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "steckbrief" "inhalt" "text";
+    }
+    .spalten.ohne-steckbrief {
+      grid-template-areas: "inhalt" "text";
+    }
+    .spalten.ohne-inhalt {
+      grid-template-areas: "steckbrief" "text";
+    }
+  }
+
+  /* ---------- Inhaltsverzeichnis ---------- */
+  .inhalt h2,
+  .steckbrief h2 {
+    margin: 0 0 var(--abstand-2);
+    font-family: var(--schrift-text);
+    font-size: 0.75rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--akzent-text);
+  }
+  .inhalt ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-klein);
+  }
+  .inhalt li {
+    margin-bottom: var(--abstand-1);
+  }
+  .inhalt li.ebene-3,
+  .inhalt li.ebene-4 {
+    margin-left: var(--abstand-3);
+  }
+  .nummer {
+    display: inline-block;
+    min-width: 1.6em;
+    color: var(--akzent-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .inhalt a {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .inhalt a:hover {
+    color: var(--akzent-text);
+    text-decoration: underline;
+  }
+
+  /* ---------- Text ---------- */
+  .titelkopf {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--abstand-1);
+    margin-bottom: var(--abstand-5);
+  }
+  h1 {
+    margin: 0;
+    font-family: var(--schrift-titel);
+    font-size: calc(var(--text-haupttitel) * 1.1);
+    font-weight: 600;
+    line-height: 1.15;
+  }
+  .untertitel {
+    margin: 0;
+    font-family: var(--schrift-titel);
+    font-style: italic;
+    font-size: var(--text-gross);
+    color: var(--text-leise);
+  }
+  .zeit {
+    margin: 0;
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .zeit .art {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .kapitelmarke,
+  .trennlinie,
+  .feder {
+    display: block;
+    background: var(--akzent);
+    mask: var(--bild) center / contain no-repeat;
+  }
+  .kapitelmarke {
+    width: min(15rem, 70%);
+    height: 2.1rem;
+    margin-top: var(--abstand-2);
+  }
+  .trennlinie {
+    width: min(20rem, 80%);
+    height: 1.4rem;
+    margin: var(--abstand-6) auto var(--abstand-3);
+    background: var(--text-leise);
+  }
+  .feder {
+    width: 3rem;
+    height: 3rem;
+    margin: 0 auto;
+    background: var(--text-leise);
+  }
+  .leer {
+    text-align: center;
+    padding: var(--abstand-5);
+  }
+  .koerper {
+    line-height: 1.7;
+  }
+  .absatz.geheim {
+    padding: var(--abstand-1) var(--abstand-4);
+    border-left: 3px solid var(--warnung);
+    background: color-mix(in oklab, var(--warnung) 7%, transparent);
+  }
+  .sl-marke {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    margin: var(--abstand-2) 0 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--warnung);
+  }
+  .koerper :global(h2),
+  .untereintraege h2,
+  .karten h2 {
+    margin: var(--abstand-6) 0 var(--abstand-3);
+    padding-bottom: var(--abstand-1);
+    font-family: var(--schrift-titel);
+    font-size: 1.45em;
+    font-weight: 600;
+    /* Regalbrett mit Goldfaden */
+    border-bottom: 2px solid var(--rand);
+    box-shadow: 0 1px 0 var(--akzent);
+  }
+  .koerper :global(h3) {
+    margin: var(--abstand-5) 0 var(--abstand-2);
+    font-family: var(--schrift-titel);
+    font-size: 1.2em;
+  }
+  .koerper :global(h4) {
+    margin: var(--abstand-4) 0 var(--abstand-2);
+    font-size: 1em;
+  }
+  /* Trennlinien aus dem Text werden zum Zierstrich. */
+  .koerper :global(hr) {
+    width: min(16rem, 60%);
+    height: 1.2rem;
+    margin: var(--abstand-5) auto;
+    border: 0;
+    background: var(--text-leise);
+    mask: var(--trennlinie) center / contain no-repeat;
+    opacity: 0.7;
+  }
+  .koerper :global(blockquote) {
+    margin: var(--abstand-4) 0;
+    padding: var(--abstand-2) var(--abstand-4);
+    border-left: 3px solid var(--akzent);
+    font-style: italic;
+    color: var(--text-leise);
+  }
+  .koerper :global(table) {
+    border-collapse: collapse;
+    margin: var(--abstand-4) 0;
+  }
+  .koerper :global(th),
+  .koerper :global(td) {
+    padding: var(--abstand-1) var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+  }
+  .koerper :global(img) {
+    max-width: 100%;
+  }
+  /* Verweise sind immer fein unterstrichen, fehlende gestrichelt. */
+  .artikel :global(a.verweis),
+  .koerper :global(a.extern) {
+    color: var(--akzent-text);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+  .koerper :global(a.verweis.fehlt),
+  .fehlt {
+    color: var(--text-leise);
+    text-decoration: underline dashed;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+  }
+  .koerper :global(.initiale) {
+    float: left;
+    height: calc(3 * 1.7em);
+    width: calc(3 * 1.7em * var(--verhaeltnis));
+    margin: 0.2em var(--abstand-2) 0 0;
+    background: var(--akzent);
+    mask: var(--bild) center / contain no-repeat;
+  }
+  .koerper :global(p.mit-initiale::first-letter) {
+    /* Der Buchstabe steckt im Zierbild; im Text bleibt er für Vorleseprogramme. */
+    font-size: 0;
+  }
+
+  /* ---------- Untereinträge und Karten ---------- */
+  .kleinraster {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+    gap: var(--abstand-3);
+  }
+  .baum {
+    margin: var(--abstand-1) 0 0;
+    padding-left: var(--abstand-4);
+    font-size: var(--text-klein);
+  }
+  figure {
+    margin: 0 0 var(--abstand-5);
+  }
+  .kartenfeld {
+    position: relative;
+    overflow: hidden;
+    height: min(34rem, 70vh);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-3);
+    cursor: grab;
+    touch-action: none;
+  }
+  .kartenbild {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    transform-origin: 0 0;
+    user-select: none;
+  }
+  .kartenknoepfe {
+    position: absolute;
+    top: var(--abstand-2);
+    right: var(--abstand-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  .kartenknoepfe button {
+    width: var(--ziel);
+    height: var(--ziel);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-gross);
+    cursor: pointer;
+  }
+  figcaption {
+    margin-top: var(--abstand-1);
+    text-align: center;
+    font-size: var(--text-klein);
+  }
+
+  /* ---------- Steckbrief ---------- */
+  .portraet {
+    position: relative;
+    aspect-ratio: 4 / 5;
+    margin-bottom: var(--abstand-4);
+    padding: var(--abstand-2);
+    border: 4px double var(--akzent);
+    background: var(--flaeche-3);
+  }
+  .portraet img {
+    position: absolute;
+    inset: var(--abstand-2);
+    width: calc(100% - 2 * var(--abstand-2));
+    height: calc(100% - 2 * var(--abstand-2));
+    object-fit: cover;
+    display: block;
+  }
+  .portraet .platzhalter {
+    position: absolute;
+    inset: 22%;
+    background: var(--text-leise);
+    mask: var(--bild) center / contain no-repeat;
+    opacity: 0.55;
+  }
+  .ecke {
+    position: absolute;
+    z-index: 1;
+    width: 1.6rem;
+    height: 1.6rem;
+    background: var(--akzent);
+    mask: var(--bild) center / contain no-repeat;
+  }
+  .ecke.lo {
+    top: -0.55rem;
+    left: -0.55rem;
+  }
+  .ecke.ro {
+    top: -0.55rem;
+    right: -0.55rem;
+    transform: scaleX(-1);
+  }
+  .ecke.lu {
+    bottom: -0.55rem;
+    left: -0.55rem;
+    transform: scaleY(-1);
+  }
+  .ecke.ru {
+    bottom: -0.55rem;
+    right: -0.55rem;
+    transform: scale(-1, -1);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--abstand-2) var(--abstand-3);
+    margin: 0;
+    font-size: var(--text-klein);
+  }
+  dt {
+    color: var(--text-leise);
+  }
+  dd {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  dd.geheim,
+  .wert.geheim {
+    color: var(--warnung);
+  }
+  .sl-klein {
+    display: inline-flex;
+    vertical-align: middle;
+    color: var(--warnung);
+  }
+  .stand {
+    font-weight: 600;
+  }
+  .stand.alt {
+    color: var(--warnung);
+  }
+  .stand.neu {
+    color: var(--erfolg);
+  }
+  .stand.sonst {
+    color: var(--info);
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+    margin: var(--abstand-4) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tags li {
+    padding: 0.1rem var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    font-size: 0.75rem;
+    color: var(--text-leise);
+  }
+</style>

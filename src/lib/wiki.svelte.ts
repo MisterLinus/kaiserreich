@@ -1,0 +1,163 @@
+// Hilfen für das Wiki: Namen der Wiki-Seiten, Symbole und Platzhalter je
+// Kategorie, Schmuckteile und Initialen. Die Bilddateien liegen unter
+// src/design/wiki und lassen sich dort einzeln austauschen.
+
+import initialmasse from "../design/wiki/initialen/initialen.json";
+import { fehlertext, ladeWikiuebersicht, speichereWikieinstellungen, WIKI_VORGABEN, type Arbeitsbereich, type Uebersicht, type Wikieinstellungen } from "./kern";
+
+const symbole = import.meta.glob("../design/wiki/symbole/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+const platzhalter = import.meta.glob("../design/wiki/platzhalter/*.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+const schmuck = import.meta.glob("../design/wiki/schmuck/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+const initialen = import.meta.glob("../design/wiki/initialen/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+
+/** Dateiname ohne Ordner und Endung. */
+const name = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1).replace(/\.[a-z]+$/, "");
+const nachName = (alle: Record<string, string>) => Object.fromEntries(Object.entries(alle).map(([p, u]) => [name(p), u]));
+const SYMBOLE = nachName(symbole);
+const PLATZHALTER = nachName(platzhalter);
+const SCHMUCK = nachName(schmuck);
+const INITIALEN = nachName(initialen);
+
+/** Kurzform eines Namens für Dateinamen: „Spieler Charakter“ wird „spieler-charakter“. */
+export function kurzform(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** Das Symbol einer Kategorie oder Unter-Kategorie. Fehlt eins, gilt das der Kategorie, sonst „Sonstiges“. */
+export function symbol(kategorie: string, unter?: string | null): string {
+  const k = kurzform(kategorie);
+  return (unter ? SYMBOLE[`${k}--${kurzform(unter)}`] : undefined) ?? SYMBOLE[k] ?? SYMBOLE["sonstiges"];
+}
+
+/** Das Platzhalterbild einer Kategorie, für Artikel ohne eigenes Bild. */
+export const platzhalterbild = (kategorie: string): string | null => PLATZHALTER[kurzform(kategorie)] ?? null;
+
+export const schmuckteil = (teil: "kapitelmarke" | "trennlinie" | "rahmen-ecke" | "feder"): string => SCHMUCK[teil];
+
+const UMLAUTE: Record<string, string> = { Ä: "AE", Ö: "OE", Ü: "UE" };
+
+/** Zierbuchstabe für den ersten Buchstaben eines Textes, oder null bei Ziffer, Zeichen und ß. */
+export function initiale(text: string): { url: string; buchstabe: string; verhaeltnis: number } | null {
+  const erster = text.trimStart().charAt(0).toUpperCase();
+  if (!/^[A-ZÄÖÜ]$/.test(erster)) return null;
+  const url = INITIALEN[`initiale-${UMLAUTE[erster] ?? erster}`];
+  const masse = (initialmasse as { buchstaben: Record<string, { seitenverhaeltnis: number }> }).buchstaben[erster];
+  return url ? { url, buchstabe: erster, verhaeltnis: masse?.seitenverhaeltnis ?? 0.86 } : null;
+}
+
+// ---------- Seiten des Wikis ----------
+
+/** Die Kategorie-Übersicht, wahlweise nur eine Unter-Kategorie. */
+export const kategorieseite = (bereich: string, kategorie: string, unter?: string | null) =>
+  `kategorie:${bereich}:${kategorie}${unter ? `:${encodeURIComponent(unter)}` : ""}`;
+export const artikelseite = (bereich: string, kennung: string) => `artikel:${bereich}:${kennung}`;
+export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
+export const bildausschnitt = (bereich: string) => `bildausschnitt:${bereich}`;
+
+export type Wikiseite =
+  | { art: "kategorie"; bereich: string; kategorie: string; unter: string | null }
+  | { art: "artikel"; bereich: string; kennung: string }
+  | { art: "wikieinstellungen"; bereich: string }
+  | { art: "bildausschnitt"; bereich: string };
+
+/** Liest einen Seitennamen des Wikis. Andere Seiten ergeben null. */
+export function leseWikiseite(seite: string): Wikiseite | null {
+  const teile = seite.split(":");
+  const [art, bereich] = teile;
+  if (!bereich) return null;
+  if (art === "kategorie" && teile[2]) {
+    return { art, bereich, kategorie: teile[2], unter: teile[3] !== undefined ? decodeURIComponent(teile.slice(3).join(":")) : null };
+  }
+  if (art === "artikel" && teile[2]) return { art, bereich, kennung: teile[2] };
+  if (art === "wikieinstellungen" || art === "bildausschnitt") return { art, bereich };
+  return null;
+}
+
+/** Der Arbeitsbereich, zu dem eine Seite gehört (auch die Startseite des Bereichs). */
+export function bereichDerSeite(seite: string): string | null {
+  if (seite.startsWith("bereich:")) return seite.slice("bereich:".length);
+  return leseWikiseite(seite)?.bereich ?? null;
+}
+
+// ---------- Titel geöffneter Artikel ----------
+
+/** Merkt sich die Titel geöffneter Artikel für Tabs und Besuchspfad. */
+export const artikeltitel = $state<Record<string, string>>({});
+
+/** Die zuletzt besuchten Artikel dieses Fensters, der neueste zuletzt. */
+export const besucht = $state<{ seite: string; titel: string }[]>([]);
+
+export function merkeBesuch(seite: string, titel: string) {
+  artikeltitel[seite] = titel;
+  const alt = besucht.findIndex((b) => b.seite === seite);
+  if (alt >= 0) besucht.splice(alt, 1);
+  besucht.push({ seite, titel });
+  if (besucht.length > 6) besucht.splice(0, besucht.length - 6);
+}
+
+// ---------- Darstellung ----------
+
+/** Wort und Farbe eines Bearbeitungsstands. */
+export function standart(stand: string | null | undefined): "alt" | "neu" | "sonst" {
+  const s = (stand ?? "").toLowerCase();
+  if (s.startsWith("alt")) return "alt";
+  if (s.startsWith("neu") || s.startsWith("fertig") || s.startsWith("aktuell")) return "neu";
+  return "sonst";
+}
+
+/** Zahl in deutscher Schreibweise, etwa 1.525. */
+export const zahl = (n: number) => n.toLocaleString("de-DE");
+
+// ---------- Stand des Wikis in diesem Fenster ----------
+
+
+/** Die Übersicht je Arbeitsbereich, wie sie zuletzt geladen wurde. */
+export const uebersichten = $state<Record<string, Uebersicht>>({});
+const laufend = new Map<string, Promise<Uebersicht>>();
+
+/** Lädt die Übersicht eines Arbeitsbereichs neu. Gleichzeitige Aufrufe teilen sich eine Anfrage. */
+export function ladeUebersicht(bereich: string): Promise<Uebersicht> {
+  const schon = laufend.get(bereich);
+  if (schon) return schon;
+  const anfrage = Promise.resolve(ladeWikiuebersicht(bereich))
+    .then((u) => {
+      if (u) uebersichten[bereich] = u;
+      return u;
+    })
+    .finally(() => laufend.delete(bereich));
+  laufend.set(bereich, anfrage);
+  return anfrage;
+}
+
+/** Die Wiki-Einstellungen eines Arbeitsbereichs, mit den Vorgaben ergänzt. */
+export function wikieinstellungenVon(bereich: Arbeitsbereich | null | undefined): Wikieinstellungen {
+  return { ...WIKI_VORGABEN, ...(bereich?.einstellungen?.wiki ?? {}) };
+}
+
+/** Speichert geänderte Wiki-Einstellungen und übernimmt sie sofort in den Arbeitsbereich. */
+export async function aendereWiki(bereich: Arbeitsbereich, aenderung: Partial<Wikieinstellungen>): Promise<string | null> {
+  if (!bereich.id) return "Dieser Arbeitsbereich hat keine Kennung.";
+  const neu = { ...wikieinstellungenVon(bereich), ...aenderung };
+  if (bereich.einstellungen) bereich.einstellungen.wiki = neu;
+  try {
+    const gespeichert = await speichereWikieinstellungen(bereich.id, neu);
+    if (gespeichert && bereich.einstellungen) bereich.einstellungen.wiki = gespeichert;
+    return null;
+  } catch (e) {
+    return fehlertext(e);
+  }
+}
+
+/** Name einer Kategorie nach ihrer Kennung. */
+export function kategoriename(bereich: string, kennung: string): string {
+  return uebersichten[bereich]?.kategorien.find((k) => k.kennung === kennung)?.name ?? kennung;
+}

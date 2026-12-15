@@ -1,0 +1,152 @@
+{
+ "hinweis": "Alle Initialen haben dieselbe Höhe (viewBox-Höhe gleich), Grundlinie und Versalhöhe liegen bei allen gleich; Breite je Buchstabe verschieden.",
+ "grundlinie_anteil": 0.8611,
+ "versal_oben_anteil": 0.1667,
+ "buchstaben": {
+  "A": {
+   "breite": 1120,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8642
+  },
+  "Ä": {
+   "breite": 1120,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8642
+  },
+  "B": {
+   "breite": 1119,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8634
+  },
+  "C": {
+   "breite": 1092,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8426
+  },
+  "D": {
+   "breite": 1115,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8603
+  },
+  "E": {
+   "breite": 1109,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8557
+  },
+  "F": {
+   "breite": 877,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.6767
+  },
+  "G": {
+   "breite": 1094,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8441
+  },
+  "H": {
+   "breite": 1125,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8681
+  },
+  "I": {
+   "breite": 563,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.4344
+  },
+  "J": {
+   "breite": 707,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.5455
+  },
+  "K": {
+   "breite": 1050,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8102
+  },
+  "L": {
+   "breite": 1012,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7809
+  },
+  "M": {
+   "breite": 1210,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.9336
+  },
+  "N": {
+   "breite": 1188,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.9167
+  },
+  "O": {
+   "breite": 1006,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7762
+  },
+  "Ö": {
+   "breite": 1006,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7762
+  },
+  "P": {
+   "breite": 857,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.6613
+  },
+  "Q": {
+   "breite": 968,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7469
+  },
+  "R": {
+   "breite": 1060,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8179
+  },
+  "S": {
+   "breite": 971,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7492
+  },
+  "T": {
+   "breite": 890,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.6867
+  },
+  "U": {
+   "breite": 987,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7616
+  },
+  "Ü": {
+   "breite": 987,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7616
+  },
+  "V": {
+   "breite": 1026,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7917
+  },
+  "W": {
+   "breite": 1292,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.9969
+  },
+  "X": {
+   "breite": 1093,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.8434
+  },
+  "Y": {
+   "breite": 1003,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7739
+  },
+  "Z": {
+   "breite": 1028,
+   "hoehe": 1296,
+   "seitenverhaeltnis": 0.7932
+  }
+ }
+}

@@ -1,0 +1,174 @@
+<script lang="ts">
+  // Eine Kachel im Wiki: oben das Bild im Format 1:1, darunter der Titel
+  // auf einer Fläche. Fehlt das Bild, steht das Platzhalterbild der
+  // Kategorie da. Stand und Sichtbarkeit stehen als Wort und Farbe darauf.
+  import Zeichen from "../design/Zeichen.svelte";
+  import { dateiUrl, type Kurz } from "../lib/kern";
+  import { artikelseite, platzhalterbild, standart } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  type Props = {
+    bereich: string;
+    artikel: Kurz;
+    /** Name der Kategorie, für das Platzhalterbild. */
+    kategorie: string;
+    /** Eine Zeile unter dem Titel, etwa „gehört zu …“. */
+    zusatz?: string;
+    klein?: boolean;
+  };
+  let { bereich, artikel, kategorie, zusatz = "", klein = false }: Props = $props();
+  const z = holeZustand();
+
+  const seite = $derived(artikelseite(bereich, artikel.kennung));
+  const platzhalter = $derived(platzhalterbild(kategorie));
+  const lage = $derived(artikel.bildmitte ? `${artikel.bildmitte.x}% ${artikel.bildmitte.y}%` : "50% 30%");
+  let kaputt = $state(false);
+
+  function gehe(ereignis: MouseEvent) {
+    if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
+    else z.flaeche.zeige(seite);
+  }
+</script>
+
+<a
+  class="kachel"
+  class:klein
+  href="#{seite}"
+  onclick={(e) => {
+    e.preventDefault();
+    gehe(e);
+  }}
+  onauxclick={(e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      gehe(e);
+    }
+  }}
+>
+  <span class="bild">
+    {#if artikel.bild && !kaputt}
+      <img src={dateiUrl(artikel.bild)} alt="" loading="lazy" style:object-position={lage} onerror={() => (kaputt = true)} />
+    {:else if platzhalter}
+      <span class="platzhalter" style:--bild={`url("${platzhalter}")`} aria-hidden="true"></span>
+    {/if}
+    <span class="plaketten">
+      {#if artikel.nur_spielleitung}
+        <span class="plakette geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>
+      {:else if artikel.teils_geheim}
+        <span class="plakette teils">teils geheim</span>
+      {/if}
+      {#if artikel.stand}
+        <span class="plakette stand {standart(artikel.stand)}">{artikel.stand}</span>
+      {/if}
+    </span>
+  </span>
+  <span class="text">
+    <span class="titel">{artikel.titel}</span>
+    {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
+  </span>
+</a>
+
+<style>
+  .kachel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    overflow: hidden;
+    background: var(--flaeche-1);
+    color: var(--text);
+    text-decoration: none;
+    box-shadow: var(--schatten-1);
+    transition:
+      transform var(--tempo),
+      border-color var(--tempo);
+  }
+  .kachel:hover {
+    border-color: var(--akzent);
+    transform: translateY(-2px);
+  }
+  .bild {
+    position: relative;
+    display: block;
+    aspect-ratio: 1;
+    overflow: hidden;
+    background: var(--flaeche-3);
+  }
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .platzhalter {
+    position: absolute;
+    inset: 18%;
+    background: var(--text-leise);
+    mask: var(--bild) center / contain no-repeat;
+    opacity: 0.55;
+  }
+  .plaketten {
+    position: absolute;
+    left: var(--abstand-2);
+    right: var(--abstand-2);
+    bottom: var(--abstand-2);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+  }
+  .plakette {
+    padding: 0.1rem var(--abstand-2);
+    border-radius: var(--ecke-rund);
+    border: var(--rahmen) solid currentColor;
+    background: color-mix(in oklab, var(--flaeche-0) 82%, transparent);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .plakette {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+  }
+  .plakette :global(svg) {
+    width: 0.8rem;
+    height: 0.8rem;
+  }
+  .stand.alt {
+    color: var(--warnung);
+  }
+  .stand.neu {
+    color: var(--erfolg);
+  }
+  .stand.sonst {
+    color: var(--info);
+  }
+  .geheim {
+    color: var(--warnung);
+  }
+  .teils {
+    color: var(--text-leise);
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: var(--abstand-2) var(--abstand-3);
+    border-top: var(--rahmen) solid var(--rand);
+  }
+  .titel {
+    font-family: var(--schrift-titel);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .zusatz {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .klein .titel {
+    font-size: var(--text-klein);
+  }
+</style>

@@ -1,7 +1,8 @@
 // Verzeichnis der Seiten, die in einem Tab stehen können. Eine Seite hat
 // einen kurzen Namen wie "start" oder "bereich:<Kennung>". Mit dem Wiki
-// kommen später Namen wie "artikel:<Kennung>" dazu.
+// kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
 import type { Arbeitsbereich } from "./kern";
+import { artikeltitel, kategoriename, leseWikiseite } from "./wiki.svelte";
 
 export const START = "start";
 export const EINSTELLUNGEN = "einstellungen";
@@ -23,6 +24,11 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (seite === GESICHERTES) return "Gesichertes";
   if (seite === PAPIERKORB) return "Papierkorb";
   if (seite.startsWith("bereich:")) return bereichVon(seite, bereiche)?.name ?? "Unbekannter Arbeitsbereich";
+  const w = leseWikiseite(seite);
+  if (w?.art === "artikel") return artikeltitel[seite] ?? "Artikel";
+  if (w?.art === "kategorie") return w.unter ?? kategoriename(w.bereich, w.kategorie);
+  if (w?.art === "wikieinstellungen") return "Wiki-Einstellungen";
+  if (w?.art === "bildausschnitt") return "Bildausschnitte";
   return "Unbekannte Seite";
 }
 

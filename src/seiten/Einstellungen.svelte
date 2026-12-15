@@ -20,7 +20,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { tick } from "svelte";
-  import { bereichsseite } from "../lib/seiten";
+  import { wikieinstellungen } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -99,17 +99,17 @@
     <div class="abschnitt" data-abschnitt="daten"><DatenKarte /></div>
     <Karte titel="Einstellungen je Arbeitsbereich">
       {#if z.bereiche.some((b) => b.id)}
-        <p class="leise">Name, Art und eigene Einstellungen eines Arbeitsbereichs stehen auf seiner Seite.</p>
+        <p class="leise">Name, Art und eigene Einstellungen eines Arbeitsbereichs stehen in seinen Wiki-Einstellungen.</p>
         <div class="reihe">
           {#each z.bereiche as bereich (bereich.ordner)}
-            {@const seite = bereichsseite(bereich)}
+            {@const seite = bereich.id ? wikieinstellungen(bereich.id) : null}
             {#if seite}
               <Knopf art="still" onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
             {/if}
           {/each}
         </div>
       {:else}
-        <p class="leise">Sobald du einen Arbeitsbereich angelegt hast, findest du seine eigenen Einstellungen auf seiner Seite.</p>
+        <p class="leise">Sobald du einen Arbeitsbereich angelegt hast, findest du seine eigenen Einstellungen in seinen Wiki-Einstellungen.</p>
       {/if}
     </Karte>
   {:else if gewaehlt === "darstellung" || gewaehlt === "leistung"}

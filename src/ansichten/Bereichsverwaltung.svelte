@@ -1,10 +1,9 @@
 <script lang="ts">
-  // Die Seite eines Arbeitsbereichs. Das Wiki folgt in Phase 2; schon jetzt
-  // stehen hier seine eigenen Einstellungen. Die Hintergründe des
-  // Hauptmenüs gehören keinem Bereich mehr, sie stehen in den Einstellungen.
+  // Name, Art, Kanka-Import, Speichern und Löschen eines Arbeitsbereichs.
+  // Steht auf der Seite „Wiki-Einstellungen“.
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import KankaKarte from "../ansichten/KankaKarte.svelte";
+  import KankaKarte from "./KankaKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Textfeld from "../design/Textfeld.svelte";
@@ -68,18 +67,12 @@
 </script>
 
 {#if bereich}
-  <h2>{bereich.name}</h2>
-  <Karte titel={ARTEN.find((a) => a.wert === bereich.art)?.anzeige ?? "Arbeitsbereich"}>
-    <p class="leise">Die Artikel lassen sich bald hier lesen: Ansicht, Kategorien und Suche kommen mit den nächsten Schritten des Wikis.</p>
-    <p class="leise klein">Ordner „{bereich.ordner}“</p>
-  </Karte>
-
   {#if bereich.id}
     <KankaKarte bereich={bereich.id} />
   {/if}
 
   {#if bereich.einstellungen}
-    <Karte titel="Einstellungen dieses Arbeitsbereichs">
+    <Karte titel="Name und Art">
       <form onsubmit={speichere}>
         <div class="breit">
           <Textfeld beschriftung="Name des Arbeitsbereichs" bind:wert={name} maxlength={100} required />

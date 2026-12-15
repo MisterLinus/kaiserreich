@@ -24,6 +24,8 @@ export type Art = "welt" | "kampagne" | "schreibprojekt";
 export interface Bereichseinstellungen {
   /** Aus der Zeit, als Hintergründe zu einem Bereich gehörten; nur noch für ihren Umzug. */
   menue_hintergruende: boolean;
+  /** Einstellungen des Wikis; fehlen sie, gelten die Vorgaben. */
+  wiki?: Wikieinstellungen;
   [weitere: string]: unknown;
 }
 
@@ -697,7 +699,9 @@ export function vergleicheZeilen(alt: string, neu: string): { alt: { text: strin
 export type Sortierung = "name" | "name_absteigend" | "geaendert" | "beginn";
 export interface Zufallsquelle {
   kategorie: string;
-  unter?: string;
+  unter?: string | null;
+  /** Eigene Überschrift des Platzes. */
+  frage?: string | null;
 }
 /** Steht unter `einstellungen.wiki` eines Arbeitsbereichs. */
 export interface Wikieinstellungen {
@@ -707,7 +711,26 @@ export interface Wikieinstellungen {
   ausgeblendet: string[];
   unterkategorien: boolean;
   zufall: Zufallsquelle[];
+  /** Kalender, dessen Name an Daten nicht eigens dasteht; leer heißt: der meistgenutzte. */
+  standardkalender?: string | null;
+  initialen: boolean;
+  allgemein_offen: boolean;
+  /** Aufgeklappte Kategorien in der Seitenleiste. */
+  offen: string[];
 }
+
+export const WIKI_VORGABEN: Wikieinstellungen = {
+  schriftgrad: 100,
+  je_seite: 15,
+  sortierung: "name",
+  ausgeblendet: [],
+  unterkategorien: true,
+  zufall: [],
+  standardkalender: null,
+  initialen: true,
+  allgemein_offen: false,
+  offen: [],
+};
 export interface Bildmitte {
   x: number;
   y: number;
@@ -745,8 +768,10 @@ export interface Uebersicht {
   kategorien: Kategorieinfo[];
   ohne_kategorie: number;
   gesamt: number;
-  staende: string[];
+  staende: { name: string; anzahl: number }[];
   unlesbar: number;
+  kalender: Bezug[];
+  standardkalender: string | null;
 }
 export interface Listenanfrage {
   kategorie: string;
@@ -770,6 +795,7 @@ export interface Liste {
 }
 export interface Zufallskarte {
   quelle: string;
+  frage: string | null;
   artikel: Kurz | null;
   anriss: string;
 }
@@ -822,6 +848,9 @@ export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansich
 /** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
 export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
 export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
+export const ladeBilderliste = (id: string) => invoke<Kurz[]>("wiki_bilder", { id });
+export const speichereWikieinstellungen = (id: string, einstellungen: Wikieinstellungen) =>
+  invoke<Wikieinstellungen>("wiki_einstellungen_speichern", { id, einstellungen });
 export const setzeBildmitte = (id: string, kennung: string, mitte: Bildmitte | null) => invoke<void>("wiki_bildmitte", { id, kennung, mitte });
 
 // ---------- Fehlerbericht ----------

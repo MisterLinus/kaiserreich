@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Arbeitsbereich;
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
-use tauri::State;
+use tauri::{Manager, State, WebviewWindow};
 
-use crate::Zustand;
+use crate::{Zustand, melde};
 
 /// Die Verzeichnisse der Arbeitsbereiche, nach ihrem Artikelordner.
 #[derive(Default)]
@@ -46,7 +46,7 @@ pub(crate) async fn wiki_liste(zustand: State<'_, Zustand>, id: String, anfrage:
 
 #[tauri::command]
 pub(crate) async fn wiki_artikel(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Ansicht, Fehler> {
-    mit_wiki(&zustand, &id, |w, _| w.ansicht(&kennung))
+    mit_wiki(&zustand, &id, |w, e| w.ansicht(&kennung, e))
 }
 
 /// Zuletzt geänderte Artikel ab Stelle `ab`, höchstens bis zum 500. Artikel.
@@ -65,4 +65,26 @@ pub(crate) async fn wiki_zufall(zustand: State<'_, Zustand>, id: String) -> Resu
 #[tauri::command]
 pub(crate) async fn wiki_bildmitte(zustand: State<'_, Zustand>, id: String, kennung: String, mitte: Option<Bildmitte>) -> Result<(), Fehler> {
     mit_wiki(&zustand, &id, |w, _| wiki::setze_bildmitte(w.verzeichnis, &kennung, mitte))
+}
+
+/// Alle Artikel mit Bild, für das Bildausschnitt-Werkzeug.
+#[tauri::command]
+pub(crate) async fn wiki_bilder(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Kurz>, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.bilder()))
+}
+
+/// Speichert die Wiki-Einstellungen eines Arbeitsbereichs und sagt es den anderen Fenstern.
+#[tauri::command]
+pub(crate) fn wiki_einstellungen_speichern(
+    fenster: WebviewWindow,
+    zustand: State<'_, Zustand>,
+    id: String,
+    einstellungen: Wikieinstellungen,
+) -> Result<Wikieinstellungen, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let mut bereich = zustand.datenordner()?.arbeitsbereich(&id)?;
+    bereich.angaben.einstellungen.wiki = einstellungen.bereinigt();
+    bereich.speichere()?;
+    melde(fenster.app_handle(), "arbeitsbereiche", fenster.label(), ());
+    Ok(bereich.angaben.einstellungen.wiki)
 }

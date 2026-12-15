@@ -277,10 +277,15 @@ impl<'a> Kontext<'a> {
             if let Some(eigene) = e.eigene_id() {
                 k.nach_eigener.insert((e.modul.as_str(), eigene), entity);
             }
-            let titel = klartext(e.name());
+            let titel = k.titel_von(e);
             k.titel.insert(entity, titel);
             if k.kategorie_fuer(e).is_some() {
                 k.ziele.insert(entity, Ziel { kennung: kennung_fuer(entity) });
+            }
+        }
+        for u in &zuordnung.umbenennungen {
+            if !export.im_modul(&u.modul).any(|e| klartext(e.name()).eq_ignore_ascii_case(u.von.trim())) {
+                notizen.umleitungen.push(format!("Umbenennung „{}“ in „{}“ ({}): kein passender Eintrag gefunden.", u.von, u.nach, modulname(&u.modul)));
             }
         }
         for u in &zuordnung.umleitungen {
@@ -302,6 +307,12 @@ impl<'a> Kontext<'a> {
             }
         }
         k
+    }
+
+    /// Der Titel eines Eintrags, nach der Umbenennungsliste.
+    fn titel_von(&self, e: &Eintrag) -> String {
+        let titel = klartext(e.name());
+        self.zuordnung.neuer_titel(&e.modul, &titel).map(str::to_string).unwrap_or(titel)
     }
 
     fn kategorie_fuer(&self, e: &Eintrag) -> Option<(&'a Regel, &'a Kategorie)> {
@@ -341,7 +352,7 @@ impl<'a> Kontext<'a> {
     /// Wandelt einen Eintrag in einen Artikel. `None` heißt: Er wird nicht übernommen.
     fn wandle(&self, e: &Eintrag, notizen: &mut Notizen) -> Option<Vorlage> {
         let entity = e.entity_id()?;
-        let titel = klartext(e.name());
+        let titel = self.titel_von(e);
         let wer = format!("{titel} ({})", modulname(&e.modul));
         let Some((regel, kategorie)) = self.kategorie_fuer(e) else {
             notizen.ohne_kategorie.push(wer);
@@ -1030,6 +1041,10 @@ mod tests {
         modul = "characters"
         von = "Bert"
         nach = "Bert der Zweite"
+        [[umbenennung]]
+        modul = "organisations"
+        von = "orden"
+        nach = "Der Graue Orden"
     "#;
 
     fn schreibe(ordner: &Path, modul: &str, datei: &str, wert: Value) {
@@ -1087,6 +1102,7 @@ mod tests {
 
         let anna = lies(&b, "kanka100");
         assert_eq!(anna.kopf.titel, "Anna & Co");
+        assert_eq!(lies(&b, "kanka120").kopf.titel, "Der Graue Orden", "umbenannt nach der Zuordnung");
         assert_eq!((anna.kopf.typ.as_str(), anna.kopf.unter.as_deref(), anna.kopf.stand.as_deref()), ("lebewesen", Some("NPC"), Some("Altstand")));
         assert_eq!(anna.kopf.sicht, Sicht::Alle);
         assert_eq!(anna.kopf.bild.as_deref(), Some("kanka/bild-1.png"));
