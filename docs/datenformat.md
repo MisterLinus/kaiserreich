@@ -43,7 +43,9 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
     aufbau.toml               Kategorien, Unter-Kategorien, Felder, Stände und
                               Beziehungsarten (siehe „Aufbau eines Arbeitsbereichs“)
     artikel/                  alle Artikel als Markdown-Dateien, Unterordner frei
-    medien/                   Bilder, Musik, Videos
+    medien/                   Bilder, Musik, Videos; Bilder aus Kanka unter medien/kanka/
+    kanka/                    Kanka-Import (siehe „Kanka-Import“): zuordnung.toml,
+                              stand.json, pruefliste.json, neu/, importbericht.md
     speicherplaetze/          bis zu fünf Speicherplätze des Arbeitsbereichs
                               (platz-1.zip bis platz-5.zip)
     papierkorb/               Gelöschtes aus diesem Arbeitsbereich
@@ -469,6 +471,7 @@ unter: NPC
 sicht: alle
 stand: Altstand
 tags: [Märtyrer]
+bild: kanka/1f2e3d4c-0000-4000-8000-123456789abc.png
 zeit: { von: 1186, bis: 1215-07-34 }
 felder:
   geschlecht: Männlich
@@ -508,6 +511,7 @@ In Wahrheit arbeitete er für die Marquise.
 | `sicht` | Geheimnisstufe: `alle`, `spielleiter` oder `{ spieler: [...], gruppen: [...] }`. Fehlt sie, gilt `spielleiter` |
 | `stand` | Bearbeitungsstand, frei |
 | `uebergeordnet` | Kennung des übergeordneten Artikels |
+| `bild`, `kopfbild` | Hauptbild und breites Kopfbild, als Pfad im Ordner `medien` des Arbeitsbereichs |
 | `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
 | `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
@@ -517,6 +521,11 @@ In Wahrheit arbeitete er für die Marquise.
 
 **Weltdaten** sind Jahr, Monat und Tag als Zahlen, weil die Welt eigene
 Kalender hat: `1215`, `1215-07` oder `1215-07-34`. Gelesen wird auch `34.7.1215`.
+
+**Verweise** auf andere Artikel sind gewöhnliche Markdown-Links mit der
+Kennung des Ziels: `[des Kaiserreiches](artikel:kanka1234567)`. Der
+Anzeigetext ist frei; das Ziel bleibt dasselbe, auch wenn der Zielartikel
+umbenannt wird.
 
 **Absätze** sind durch Leerzeilen getrennte Blöcke: Text, Überschrift, Liste,
 Tabelle oder Codeblock. Fehlt eine Absatz-ID, vergibt die App sie beim
@@ -561,6 +570,28 @@ gegenstueck = "kind"           # fehlt es, gilt die Beziehung beidseitig
 Bei `art = "auswahl"` stehen die erlaubten Werte in `optionen`. Eine
 Beziehungsart mit `frei = true` trägt einen frei gewählten Namen.
 Unbekannte Angaben bleiben beim Speichern erhalten.
+
+## Kanka-Import
+
+Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus
+Kanka gehört. Jeder Kanka-Eintrag wird ein Artikel mit der Kennung
+`kanka<Nummer>`; seine Kanka-Nummern stehen unter `herkunft.kanka`.
+
+- `zuordnung.toml`: welcher Kanka-Eintrag in welche Kategorie kommt und welche
+  Angaben in welche Felder (Aufbau wie in `docs/kanka-pruefung.md`).
+- `stand.json`: je Artikel der Fingerabdruck der Fassung, die zuletzt aus
+  Kanka kam, dazu Zeitpunkt und Ordner des letzten Imports.
+- `pruefliste.json` und `neu/<Kennung>.md`: Einträge, die sich in Kanka
+  geändert haben oder dort entfernt wurden, mit der neuen Fassung. Sie warten
+  auf „Übernehmen“ oder „Behalten“.
+- `importbericht.md`: Zahlen und alles, was Handarbeit braucht.
+
+Ein erneuter Import legt neue Einträge direkt an, lässt unveränderte in Ruhe,
+auch wenn sie in der App bearbeitet wurden, und setzt alles andere auf die
+Prüfliste. „Übernehmen“ behält Kategorie, Unter-Kategorie, übergeordneten
+Artikel, Stand und Schlagworte aus der App. Bei Kalendern, Zeitleisten und
+Karten stehen ihre besonderen Daten (Monate, Monde, Ären, Marker …)
+unverändert aus Kanka unter `herkunft.daten`.
 
 ## Versionen
 

@@ -4,6 +4,7 @@
   // Hauptmenüs gehören keinem Bereich mehr, sie stehen in den Einstellungen.
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import KankaKarte from "../ansichten/KankaKarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Textfeld from "../design/Textfeld.svelte";
@@ -69,10 +70,13 @@
 {#if bereich}
   <h2>{bereich.name}</h2>
   <Karte titel={ARTEN.find((a) => a.wert === bereich.art)?.anzeige ?? "Arbeitsbereich"}>
-    <p>Dieser Arbeitsbereich ist angelegt und noch leer.</p>
-    <p class="leise">Artikel, Kategorien und die Suche kommen mit dem Wiki in Phase 2 dazu.</p>
+    <p class="leise">Die Artikel lassen sich bald hier lesen: Ansicht, Kategorien und Suche kommen mit den nächsten Schritten des Wikis.</p>
     <p class="leise klein">Ordner „{bereich.ordner}“</p>
   </Karte>
+
+  {#if bereich.id}
+    <KankaKarte bereich={bereich.id} />
+  {/if}
 
   {#if bereich.einstellungen}
     <Karte titel="Einstellungen dieses Arbeitsbereichs">

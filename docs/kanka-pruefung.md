@@ -38,6 +38,11 @@ modul = "locations"
 nummer = 6                            # Kanka-Statusnummer
 unter = "Länder"                      # wahlweise: gilt nur für diese Unter-Kategorie
 wert = "Vergangenheit"                 # Wert im Feld status
+
+[[umleitung]]
+modul = "characters"
+von = "Bert"                           # Verweise auf diesen Eintrag …
+nach = "Bert der Zweite"               # … zeigen beim Import auf diesen
 ```
 
 - **Aufbau.toml:** der Aufbau des Arbeitsbereichs (siehe `datenformat.md`).
@@ -53,3 +58,13 @@ gefüllten Felder je Ordner.
 
 Der Code liegt in `kern/src/kanka/`. Der Import (Schritt 3) baut auf dem
 Leser dort auf.
+
+## Probelauf des Imports
+
+Der Import selbst läuft in der App (Seite des Arbeitsbereichs, „Aus Kanka einlesen“). Zum Ausprobieren ohne App gibt es einen Probelauf in einen leeren Testordner:
+
+```
+cargo run -p kaiserreich-kern --release --example kanka_import -- <Export> <Testordner> <aufbau.toml> <zuordnung.toml>
+```
+
+Er liest den Export zweimal ein. Der zweite Lauf muss alles als unverändert melden.

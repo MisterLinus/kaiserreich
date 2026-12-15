@@ -50,6 +50,18 @@ pub enum Fehler {
     #[error("Der Aufbau des Arbeitsbereichs stimmt nicht: {0}")]
     AufbauUngueltig(String),
 
+    #[error("Für den Kanka-Import fehlt noch {0}.")]
+    KankaVorbereitung(&'static str),
+
+    #[error("Die Zuordnung für den Kanka-Import ist nicht lesbar: {0}")]
+    ZuordnungUngueltig(String),
+
+    #[error("Dieser Punkt steht nicht mehr auf der Prüfliste.")]
+    PrueffallFehlt,
+
+    #[error("Ein Kanka-Import läuft gerade.")]
+    KankaImportLaeuft,
+
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
@@ -177,6 +189,10 @@ impl Fehler {
             Fehler::KeineSchrift(_) => "keine_schrift",
             Fehler::KeinKankaExport(_) => "kein_kanka_export",
             Fehler::AufbauUngueltig(_) => "aufbau_ungueltig",
+            Fehler::KankaVorbereitung(_) => "kanka_vorbereitung",
+            Fehler::ZuordnungUngueltig(_) => "zuordnung_ungueltig",
+            Fehler::PrueffallFehlt => "prueffall_fehlt",
+            Fehler::KankaImportLaeuft => "kanka_import_laeuft",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
             Fehler::Archiv { .. } => "archiv",

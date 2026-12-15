@@ -30,6 +30,7 @@
     hand: "von Hand",
     vorher: "vor einer Wiederherstellung",
     update: "vor einem Update",
+    import: "vor einem Kanka-Import",
   };
   const BEHALTEN = [10, 20, 30, 50, 100].map((wert) => ({ wert, anzeige: `${wert} Sicherungen` }));
 

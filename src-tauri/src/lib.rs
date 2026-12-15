@@ -11,6 +11,7 @@
 mod berichtbefehle;
 mod einspielbefehle;
 mod exportbefehle;
+mod kankabefehle;
 mod geraet;
 mod medien;
 mod netz;
@@ -100,6 +101,9 @@ struct Zustand {
     einspielen_abbruch: AtomicBool,
     /// Was das letzte Einspielen getan hat, bis die Oberfläche es gemeldet hat.
     einspiel_ergebnis: Mutex<Option<einspielbefehle::Abschluss>>,
+    /// Gesetzt, solange ein Kanka-Import läuft.
+    kanka_laeuft: AtomicBool,
+    kanka_abbruch: AtomicBool,
     /// Wann die App gestartet wurde. Daran hängt die Nutzungszeit der Sitzung.
     sitzungsbeginn: kaiserreich_kern::nutzung::Zeitpunkt,
     /// Bis wann die Nutzungszeit schon gezählt ist.
@@ -1445,6 +1449,8 @@ pub fn run() {
                 einspielen_laeuft: AtomicBool::new(false),
                 einspielen_abbruch: AtomicBool::new(false),
                 einspiel_ergebnis: Mutex::new(None),
+                kanka_laeuft: AtomicBool::new(false),
+                kanka_abbruch: AtomicBool::new(false),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
                 nutzung_bereiche: Mutex::new(HashMap::new()),
@@ -1569,6 +1575,15 @@ pub fn run() {
             einspielbefehle::einspielen_starten,
             einspielbefehle::einspielen_abbrechen,
             einspielbefehle::einspielen_ergebnis,
+            kankabefehle::kanka_stand,
+            kankabefehle::kanka_aufbau_waehlen,
+            kankabefehle::kanka_zuordnung_waehlen,
+            kankabefehle::kanka_import_starten,
+            kankabefehle::kanka_abbrechen,
+            kankabefehle::kanka_pruefliste,
+            kankabefehle::kanka_vergleich,
+            kankabefehle::kanka_entscheiden,
+            kankabefehle::kanka_bericht,
             schutzbefehle::schutz_merken_beenden,
             updatebefehle::update_stand,
             updatebefehle::update_pruefen,

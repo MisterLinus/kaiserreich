@@ -242,7 +242,7 @@ export interface Sicherungseinstellung {
   [weitere: string]: unknown;
 }
 
-export type Sicherungsanlass = "start" | "schliessen" | "hand" | "vorher" | "update";
+export type Sicherungsanlass = "start" | "schliessen" | "hand" | "vorher" | "update" | "import";
 
 export interface Sicherung {
   /** Dateiname des Archivs, zugleich sein Schlüssel. */
@@ -605,6 +605,93 @@ export const brecheEinspielenAb = () => invoke<void>("einspielen_abbrechen");
 /** Liefert einmal das Ergebnis des letzten Einspielens. */
 export const holeEinspielergebnis = () => invoke<Einspielergebnis | null>("einspielen_ergebnis");
 
+// ---------- Kanka-Import ----------
+
+export interface Kankastand {
+  /** Ob der Arbeitsbereich Kategorien hat. */
+  aufbau: boolean;
+  /** Ob die Zuordnung hinterlegt ist. */
+  zuordnung: boolean;
+  letzter_import: string | null;
+  export: string | null;
+  /** Artikel, die aus Kanka stammen. */
+  artikel: number;
+  /** Offene Punkte der Prüfliste. */
+  offen: number;
+  bericht: string | null;
+}
+
+export interface Kankazahlen {
+  neu: number;
+  unveraendert: number;
+  zur_pruefung: number;
+}
+
+export interface Kankaergebnis {
+  je_kategorie: Record<string, Kankazahlen>;
+  neu: number;
+  unveraendert: number;
+  geaendert: number;
+  entfernt: number;
+  uebersprungen: number;
+  bilder_kopiert: number;
+  bilder_vorhanden: number;
+  handarbeit: number;
+  bericht: string;
+}
+
+export interface Kankafortschritt {
+  bereich: string;
+  phase: "sichern" | "lesen" | "umwandeln" | "bilder" | "schreiben" | "";
+  fertig: number;
+  gesamt: number;
+  laeuft: boolean;
+  fehler: string | null;
+  abgebrochen: boolean;
+  ergebnis: Kankaergebnis | null;
+}
+
+export interface Prueffall {
+  kennung: string;
+  titel: string;
+  kategorie: string;
+  /** In Kanka geändert oder entfernt. */
+  art: "aenderung" | "entfernung";
+  datei: string | null;
+}
+
+export interface Kankavergleich {
+  alt: string | null;
+  neu: string | null;
+}
+
+export const ladeKankastand = (id: string) => invoke<Kankastand>("kanka_stand", { id });
+/** Öffnet den Dateidialog. Liefert null, wenn der Nutzer abbricht. */
+export const waehleKankaAufbau = (id: string) => invoke<Kankastand | null>("kanka_aufbau_waehlen", { id });
+export const waehleKankaZuordnung = (id: string) => invoke<Kankastand | null>("kanka_zuordnung_waehlen", { id });
+/** Lässt den Export-Ordner wählen und startet. Falsch, wenn keiner gewählt wurde. */
+export const starteKankaImport = (id: string) => invoke<boolean>("kanka_import_starten", { id });
+export const brecheKankaImportAb = () => invoke<void>("kanka_abbrechen");
+export const ladePruefliste = (id: string) => invoke<Prueffall[]>("kanka_pruefliste", { id });
+export const ladeKankavergleich = (id: string, kennung: string) => invoke<Kankavergleich>("kanka_vergleich", { id, kennung });
+export const entscheidePrueffall = (id: string, kennung: string, uebernehmen: boolean) =>
+  invoke<Prueffall[]>("kanka_entscheiden", { id, kennung, uebernehmen });
+export const ladeKankabericht = (id: string) => invoke<string | null>("kanka_bericht", { id });
+
+/** Markiert in zwei Fassungen die Zeilen, die es in der anderen nicht gibt. */
+export function vergleicheZeilen(alt: string, neu: string): { alt: { text: string; anders: boolean }[]; neu: { text: string; anders: boolean }[] } {
+  const a = alt.split(/\r?\n/);
+  const n = neu.split(/\r?\n/);
+  const inA = new Set(a);
+  const inN = new Set(n);
+  // Absatz-Marken und Zeitstempel sind keine inhaltlichen Unterschiede.
+  const egal = (z: string) => z.startsWith("<!--^") || z.startsWith("geaendert:") || z.trim() === "";
+  return {
+    alt: a.map((text) => ({ text, anders: !egal(text) && !inN.has(text) })),
+    neu: n.map((text) => ({ text, anders: !egal(text) && !inA.has(text) })),
+  };
+}
+
 // ---------- Fehlerbericht ----------
 
 export type Fehlerquelle = "oberflaeche" | "kern" | "absturz";
@@ -686,6 +773,7 @@ export function hoere<T>(
     | "update"
     | "updatelauf"
     | "einspielen"
+    | "kanka"
     | "fehlerbericht"
     | "datenwechsel",
   wenn: (nachricht: Nachricht<T>) => void,

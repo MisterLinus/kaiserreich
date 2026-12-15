@@ -5,6 +5,8 @@
 //! bauen auf diesem Leser auf.
 
 pub mod html;
+pub mod import;
+pub mod markdown;
 pub mod pruefung;
 
 use std::collections::{BTreeMap, BTreeSet};

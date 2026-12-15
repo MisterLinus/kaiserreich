@@ -44,6 +44,12 @@ pub struct Kopf {
     pub uebergeordnet: Option<Kennung>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Hauptbild, als Pfad im Medienordner des Arbeitsbereichs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bild: Option<String>,
+    /// Breites Kopfbild über dem Artikel, als Pfad im Medienordner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kopfbild: Option<String>,
     /// Wann es den Gegenstand des Artikels in der Welt gibt (Lebensdaten,
     /// Bestehen eines Reiches).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +86,8 @@ impl Kopf {
             stand: None,
             uebergeordnet: None,
             tags: Vec::new(),
+            bild: None,
+            kopfbild: None,
             zeit: None,
             felder: BTreeMap::new(),
             beziehungen: Vec::new(),

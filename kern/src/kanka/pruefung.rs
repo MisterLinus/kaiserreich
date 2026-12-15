@@ -61,6 +61,17 @@ pub struct Zuordnung {
     pub felder: Vec<Feldregel>,
     #[serde(default, rename = "status")]
     pub status: Vec<Statusregel>,
+    #[serde(default, rename = "umleitung")]
+    pub umleitungen: Vec<Umleitung>,
+}
+
+/// Verweise auf den Eintrag `von` zeigen beim Import auf den Eintrag `nach`.
+/// Beide behalten ihren eigenen Artikel.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Umleitung {
+    pub modul: String,
+    pub von: String,
+    pub nach: String,
 }
 
 /// Was eine Kanka-Statusnummer bedeutet. Mit `unter` gilt die Regel nur für

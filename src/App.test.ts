@@ -1118,7 +1118,7 @@ describe("Seitenleiste und Tabs", () => {
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
     expect(screen.getByRole("heading", { name: "World of Empire", level: 2 })).toBeTruthy();
-    expect(screen.getByText(/noch leer/)).toBeTruthy();
+    expect(screen.getByText(/bald hier lesen/)).toBeTruthy();
     expect(tabs()).toEqual(["World of Empire"]);
   });
 

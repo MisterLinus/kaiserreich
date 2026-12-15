@@ -149,6 +149,8 @@ pub enum Anlass {
     Vorher,
     /// Der Stand unmittelbar vor einem Update der App.
     Update,
+    /// Der Stand unmittelbar vor einem Import aus Kanka.
+    Import,
 }
 
 impl Anlass {
@@ -159,6 +161,7 @@ impl Anlass {
             Anlass::Hand => "hand",
             Anlass::Vorher => "vorher",
             Anlass::Update => "update",
+            Anlass::Import => "import",
         }
     }
 
