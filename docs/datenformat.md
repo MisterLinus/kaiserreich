@@ -27,6 +27,8 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
   sitzung.toml                zuletzt offene Tabs des Hauptfensters und die
                               gelösten Fenster mit Tabs und Platz
   hintergruende/              eigene Hintergrundbilder der App
+  schriften/                  hochgeladene Schriften (TTF, OTF, WOFF, WOFF2);
+                              die gewählte steht in [aussehen] eigene_schrift
   hauptmenue/                 Bilder und Videos, die das Hauptmenü zeigt, samt
                               Effektdateien (siehe „Hintergründe des Hauptmenüs“)
     hintergruende.toml        Reihenfolge, an oder aus, Markierung

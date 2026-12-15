@@ -28,6 +28,9 @@ use crate::sicherung::Sicherungseinstellung;
 pub(crate) const DATEI: &str = "einstellungen.toml";
 pub const HINTERGRUND_ORDNER: &str = "hintergruende";
 const BILD_ENDUNGEN: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"];
+/// Eigene Schriften, die der Nutzer selbst hochlädt.
+pub const SCHRIFT_ORDNER: &str = "schriften";
+pub const SCHRIFT_ENDUNGEN: &[&str] = &["ttf", "otf", "woff", "woff2"];
 
 pub const SCHRIFTGRAD_MIN: u16 = 50;
 pub const SCHRIFTGRAD_MAX: u16 = 200;
@@ -104,6 +107,10 @@ pub struct Aussehen {
     pub hintergrund_staerke: u8,
     #[serde(default)]
     pub schrift: Schrift,
+    /// Dateiname einer eigenen Schrift im Ordner `schriften`. Ist sie
+    /// gesetzt, gilt sie statt `schrift` für den Fließtext.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eigene_schrift: Option<String>,
     /// Schriftgröße in Prozent, 50 bis 200. 100 entspricht 16 Pixel Fließtext.
     #[serde(default = "standard_schriftgrad")]
     pub schriftgrad: u16,
@@ -122,6 +129,7 @@ impl Default for Aussehen {
             hintergrund: None,
             hintergrund_staerke: standard_staerke(),
             schrift: Schrift::default(),
+            eigene_schrift: None,
             schriftgrad: standard_schriftgrad(),
             sparmodus: false,
             weitere: toml::Table::new(),
@@ -135,6 +143,7 @@ impl Aussehen {
         self.hintergrund_staerke = self.hintergrund_staerke.min(100);
         self.schriftgrad = self.schriftgrad.clamp(SCHRIFTGRAD_MIN, SCHRIFTGRAD_MAX);
         self.hintergrund = self.hintergrund.filter(|name| ist_schlichter_dateiname(name));
+        self.eigene_schrift = self.eigene_schrift.filter(|name| ist_schlichter_dateiname(name) && ist_schrift(Path::new(name)));
         self
     }
 }
@@ -323,6 +332,12 @@ fn ist_schlichter_dateiname(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':'])
 }
 
+fn ist_schrift(pfad: &Path) -> bool {
+    pfad.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| SCHRIFT_ENDUNGEN.contains(&e.as_str()))
+}
+
 fn ist_bild(pfad: &Path) -> bool {
     pfad.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -379,6 +394,45 @@ impl Datenordner {
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung);
         ablage::uebernimm(quelle, &ziel, ablage::Zustand::WieAmPlatz)?;
         Ok(ziel.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    pub fn schrift_ordner(&self) -> PathBuf {
+        self.wurzel.join(SCHRIFT_ORDNER)
+    }
+
+    /// Kopiert eine Schriftdatei in den Schriften-Ordner und liefert ihren
+    /// Dateinamen dort. Die Ursprungsdatei bleibt unberührt.
+    pub fn uebernimm_schrift(&self, quelle: &Path) -> Ergebnis<String> {
+        if !quelle.is_file() || !ist_schrift(quelle) {
+            return Err(Fehler::KeineSchrift(quelle.to_path_buf()));
+        }
+        self.stelle_wurzel_sicher()?;
+        let ordner = self.schrift_ordner();
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let endung = quelle.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung);
+        ablage::uebernimm(quelle, &ziel, ablage::Zustand::WieAmPlatz)?;
+        Ok(ziel.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    /// Der volle Pfad einer eigenen Schrift, falls es sie gibt.
+    pub fn schrift_pfad(&self, name: &str) -> Option<PathBuf> {
+        let pfad = self.schrift_ordner().join(name);
+        (ist_schlichter_dateiname(name) && ist_schrift(&pfad) && pfad.is_file()).then_some(pfad)
+    }
+
+    /// Alle hochgeladenen Schriften, nach Namen geordnet.
+    pub fn schriften(&self) -> Vec<String> {
+        let mut namen: Vec<String> = fs::read_dir(self.schrift_ordner())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_file() && ist_schrift(&e.path()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        namen.sort_by_key(|n| n.to_lowercase());
+        namen
     }
 
     /// Der volle Pfad eines Hintergrundbildes, falls es existiert.
@@ -538,5 +592,33 @@ mod tests {
         assert_eq!(daten.hintergrund_pfad("fehlt.png"), None);
         assert_eq!(daten.hintergrund_pfad("../Kaiserpalast.png"), None);
         assert_eq!(daten.hintergrund_pfad("..\\einstellungen.toml"), None);
+    }
+
+    #[test]
+    fn eigene_schrift() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        assert!(daten.schriften().is_empty());
+        let datei = tmp.path().join("Fraktur Alt.TTF");
+        fs::write(&datei, b"schrift").unwrap();
+        let name = daten.uebernimm_schrift(&datei).unwrap();
+        assert_eq!(name, "Fraktur Alt.ttf");
+        assert_eq!(daten.uebernimm_schrift(&datei).unwrap(), "Fraktur Alt (2).ttf");
+        assert!(datei.is_file(), "das Original bleibt, wo es ist");
+        assert_eq!(daten.schriften(), vec!["Fraktur Alt (2).ttf".to_string(), "Fraktur Alt.ttf".to_string()]);
+        assert_eq!(daten.schrift_pfad(&name).unwrap(), daten.schrift_ordner().join(&name));
+        assert!(daten.arbeitsbereiche().unwrap().is_empty(), "der Schriften-Ordner ist kein Arbeitsbereich");
+
+        let bild = tmp.path().join("bild.png");
+        fs::write(&bild, b"x").unwrap();
+        assert!(matches!(daten.uebernimm_schrift(&bild), Err(Fehler::KeineSchrift(_))));
+        assert_eq!(daten.schrift_pfad("../geheim.ttf"), None);
+
+        let a = Aussehen { eigene_schrift: Some("..\\geheim.ttf".into()), ..Aussehen::default() }.bereinigt();
+        assert_eq!(a.eigene_schrift, None, "Pfade nach außerhalb werden verworfen");
+        let a = Aussehen { eigene_schrift: Some("bild.png".into()), ..Aussehen::default() }.bereinigt();
+        assert_eq!(a.eigene_schrift, None, "nur Schriftdateien");
+        let a = Aussehen { eigene_schrift: Some(name.clone()), ..Aussehen::default() }.bereinigt();
+        assert_eq!(a.eigene_schrift, Some(name));
     }
 }

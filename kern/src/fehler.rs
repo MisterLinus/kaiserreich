@@ -41,6 +41,9 @@ pub enum Fehler {
     #[error("Die Datei {0} ist kein Bild, das die App als Hintergrund verwenden kann (erlaubt: PNG, JPG, WEBP, AVIF, GIF, BMP).")]
     KeinBild(PathBuf),
 
+    #[error("Die Datei {0} ist keine Schrift, die die App verwenden kann (erlaubt: TTF, OTF, WOFF, WOFF2).")]
+    KeineSchrift(PathBuf),
+
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
@@ -165,6 +168,7 @@ impl Fehler {
             Fehler::KeinUtf8(_) => "kein_utf8",
             Fehler::UngueltigeFarbe(_) => "ungueltige_farbe",
             Fehler::KeinBild(_) => "kein_bild",
+            Fehler::KeineSchrift(_) => "keine_schrift",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
             Fehler::Archiv { .. } => "archiv",
