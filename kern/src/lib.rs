@@ -44,6 +44,7 @@ pub mod fehlerbericht;
 pub mod fensterplatz;
 pub mod format;
 pub mod hauptmenue;
+pub mod kanka;
 pub mod kennung;
 pub mod krypto;
 pub mod nutzung;

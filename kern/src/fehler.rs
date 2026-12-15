@@ -44,6 +44,9 @@ pub enum Fehler {
     #[error("Die Datei {0} ist keine Schrift, die die App verwenden kann (erlaubt: TTF, OTF, WOFF, WOFF2).")]
     KeineSchrift(PathBuf),
 
+    #[error("Im Ordner {0} liegt kein Kanka-Export (es fehlen campaign.json und der Ordner characters).")]
+    KeinKankaExport(PathBuf),
+
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
@@ -169,6 +172,7 @@ impl Fehler {
             Fehler::UngueltigeFarbe(_) => "ungueltige_farbe",
             Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeineSchrift(_) => "keine_schrift",
+            Fehler::KeinKankaExport(_) => "kein_kanka_export",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
             Fehler::Archiv { .. } => "archiv",
