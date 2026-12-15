@@ -363,7 +363,9 @@ mod tests {
         // Gesperrt lässt sich nichts im Klartext herausgeben.
         daten.schliesse_ab();
         let gesperrt = daten.exportiere_als(Form::Klartext, &ziel, &[], &AtomicBool::new(false), &mut |_, _| {});
-        assert!(matches!(gesperrt, Err(Fehler::NichtEntschluesselbar(_))), "{gesperrt:?}");
+        // Welche der beiden Meldungen kommt, hängt davon ab, ob ein anderer Test
+        // nebenher angemeldet ist; beide heißen: nichts kommt heraus.
+        assert!(matches!(gesperrt, Err(Fehler::NichtEntschluesselbar(_) | Fehler::Gesperrt)), "{gesperrt:?}");
         assert_eq!(fs::read_dir(&ziel).unwrap().count(), 0);
     }
 
