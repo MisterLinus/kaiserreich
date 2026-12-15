@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kaiserreich-kern",
  "serde",
@@ -1795,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-kern"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
