@@ -5,11 +5,15 @@ vi.mock("../lib/kern", async (original) => ({
   ...(await original<typeof import("../lib/kern")>()),
   speichereAussehen: vi.fn(),
   waehleHintergrund: vi.fn(),
+  fuegeSchriftHinzu: vi.fn(),
+  schriftUrl: vi.fn((a: { aussehen: { eigene_schrift?: string | null }; schrift_pfad?: string | null }) =>
+    a.aussehen.eigene_schrift && a.schrift_pfad ? "http://medien.localhost/schrift" : null,
+  ),
   hintergrundUrl: vi.fn((a: { hintergrund_pfad: string | null }) => (a.hintergrund_pfad ? "http://asset.localhost/bild" : null)),
 }));
 
 import AussehenKarte from "./AussehenKarte.svelte";
-import { speichereAussehen, waehleHintergrund, type Aussehen, type AussehenAntwort } from "../lib/kern";
+import { fuegeSchriftHinzu, speichereAussehen, waehleHintergrund, type Aussehen, type AussehenAntwort } from "../lib/kern";
 
 const standard: Aussehen = { design: "system", hintergrund_staerke: 35, schrift: "standard", schriftgrad: 100, sparmodus: false, rabe: "gold" };
 const start: AussehenAntwort = { aussehen: standard, hintergrund_pfad: null, warnung: null };
@@ -97,5 +101,39 @@ describe("Aussehen einstellen", () => {
     expect(screen.getByRole("alert").textContent).toContain("nicht lesbar");
     await fireEvent.change(screen.getByLabelText("Design"), { target: { value: "dunkel" } });
     expect((await screen.findByRole("alert")).textContent).toContain("schreibgeschützt");
+  });
+
+  it("warnt vor dem Hochladen einer eigenen Schrift und bietet sie danach zur Wahl", async () => {
+    vi.mocked(fuegeSchriftHinzu).mockResolvedValue({
+      aussehen: { ...standard, eigene_schrift: "Fraktur.ttf" },
+      hintergrund_pfad: null,
+      schrift_pfad: "E:\\Daten\\schriften\\Fraktur.ttf",
+      schriften: ["Fraktur.ttf"],
+      warnung: null,
+    });
+    render(AussehenKarte, { start });
+    await fireEvent.click(screen.getByRole("button", { name: "Eigene Schrift hochladen …" }));
+    expect(screen.getByTestId("schrift-warnung").textContent).toContain("mit den Standardschriften getestet");
+    expect(fuegeSchriftHinzu, "erst nach der Bestätigung").not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Verstanden, Datei wählen …" }));
+    expect(fuegeSchriftHinzu).toHaveBeenCalled();
+    await screen.findByTestId("schrift-hinweis");
+    const wahl = screen.getByLabelText("Schrift") as HTMLSelectElement;
+    expect(wahl.value).toBe("eigen:Fraktur.ttf");
+    expect([...wahl.options].map((o) => o.textContent)).toContain("Eigene: Fraktur");
+    expect(wurzel.style.getPropertyValue("--schrift-eigen")).toContain("Kaiserreich Eigene Schrift");
+    expect(document.getElementById("eigene-schrift")?.textContent).toContain("@font-face");
+
+    await fireEvent.change(wahl, { target: { value: "serife" } });
+    expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schrift: "serife", eigene_schrift: null });
+    expect(wurzel.style.getPropertyValue("--schrift-eigen")).toBe("");
+  });
+
+  it("bricht das Hochladen ab, ohne etwas zu ändern", async () => {
+    render(AussehenKarte, { start });
+    await fireEvent.click(screen.getByRole("button", { name: "Eigene Schrift hochladen …" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(screen.queryByTestId("schrift-warnung")).toBeNull();
+    expect(fuegeSchriftHinzu).not.toHaveBeenCalled();
   });
 });

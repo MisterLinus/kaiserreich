@@ -26,6 +26,7 @@ import {
   dockeFensterAn,
   fehlertext,
   hintergrundUrl,
+  schriftUrl,
   hoere,
   ladeAppInfo,
   ladeArbeitsbereiche,
@@ -94,6 +95,9 @@ export class Zustand {
   schoner = $state<SchonerAntwort | null>(null);
   /** Wahr, solange der Bildschirmschoner zu sehen ist. */
   schonerAktiv = $state(false);
+  /** Ob die Menümusik gerade spielt, und wie man sie nach einem Klick anstößt. */
+  musikLaeuft = $state(false);
+  musikStart: (() => void) | null = null;
   /** Zählt hoch, wenn sich Sicherungen, Speicherplätze oder der Papierkorb geändert haben. */
   gesichertesStand = $state(0);
   /** Der Admin-Schutz: ob er eingerichtet ist und ob die App gerade gesperrt ist. */
@@ -302,7 +306,7 @@ export class Zustand {
   }
 
   uebernimmAussehen(antwort: AussehenAntwort) {
-    wendeAussehenAn(antwort.aussehen, hintergrundUrl(antwort));
+    wendeAussehenAn(antwort.aussehen, hintergrundUrl(antwort), undefined, schriftUrl(antwort));
     this.aussehen = antwort;
   }
 

@@ -3,7 +3,15 @@
 // das Designsystem selbst daraus ab.
 import type { Aussehen } from "../lib/kern";
 
-export function wendeAussehenAn(aussehen: Aussehen, hintergrundUrl: string | null, wurzel: HTMLElement = document.documentElement) {
+/** Unter diesem Namen meldet die App eine hochgeladene Schrift an. */
+export const EIGENE_SCHRIFT = "Kaiserreich Eigene Schrift";
+
+export function wendeAussehenAn(
+  aussehen: Aussehen,
+  hintergrundUrl: string | null,
+  wurzel: HTMLElement = document.documentElement,
+  schriftUrl: string | null = null,
+) {
   if (aussehen.design === "system") {
     delete wurzel.dataset.design;
   } else {
@@ -22,10 +30,33 @@ export function wendeAussehenAn(aussehen: Aussehen, hintergrundUrl: string | nul
     delete wurzel.dataset.sparmodus;
   }
 
+  // Eine eigene Schrift kommt vor die gewählte; fehlen ihr Zeichen, springt
+  // die gewählte ein.
+  meldeSchriftAn(wurzel, schriftUrl);
+  setze(wurzel, "--schrift-eigen", schriftUrl ? `"${EIGENE_SCHRIFT}", ` : null);
+
   setze(wurzel, "--fensterfarbe", aussehen.fensterfarbe ?? null);
   setze(wurzel, "--schriftgrad", String(Math.min(200, Math.max(50, aussehen.schriftgrad)) / 100));
   setze(wurzel, "--hintergrundbild", hintergrundUrl ? `url("${hintergrundUrl.replace(/["\\\n]/g, encodeURIComponent)}")` : null);
   setze(wurzel, "--hintergrund-staerke", String(Math.min(100, Math.max(0, aussehen.hintergrund_staerke)) / 100));
+}
+
+/** Hängt eine @font-face-Regel für die eigene Schrift an das Dokument. */
+function meldeSchriftAn(wurzel: HTMLElement, url: string | null) {
+  const dokument = wurzel.ownerDocument;
+  const id = "eigene-schrift";
+  let regel = dokument.getElementById(id);
+  if (!url) {
+    regel?.remove();
+    return;
+  }
+  if (!regel) {
+    regel = dokument.createElement("style");
+    regel.id = id;
+    dokument.head.append(regel);
+  }
+  const quelle = url.replace(/["\\\n]/g, encodeURIComponent);
+  regel.textContent = `@font-face { font-family: "${EIGENE_SCHRIFT}"; src: url("${quelle}"); font-display: swap; }`;
 }
 
 function setze(wurzel: HTMLElement, name: string, wert: string | null) {

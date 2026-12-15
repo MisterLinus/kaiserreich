@@ -58,28 +58,9 @@
   }
 
   // ---------- Musik ----------
+  // Gespielt wird in rahmen/Menuemusik.svelte, damit die Musik in den
+  // Einstellungen weiterläuft.
   const stuecke = $derived(z.menue?.musik ?? []);
-  let stueck = $state(0);
-  let spieler = $state<HTMLAudioElement | null>(null);
-  let laeuft = $state(false);
-
-  function spiele() {
-    if (!spieler) return;
-    spieler.volume = Math.min(100, Math.max(0, einstellung?.lautstaerke ?? 40)) / 100;
-    // Der Bildschirmschoner läuft ohne Ton.
-    if (einstellung?.musik && !z.schonerAktiv) {
-      // Verweigert der eingebaute Browser den Start ohne Klick, beginnt die
-      // Musik mit dem ersten Klick ins Menü.
-      Promise.resolve(spieler.play?.()).catch(() => {});
-    } else {
-      spieler.pause?.();
-    }
-  }
-
-  $effect(() => {
-    void [einstellung?.musik, einstellung?.lautstaerke, stueck, spieler, z.schonerAktiv];
-    spiele();
-  });
 
   function schalteMusik() {
     if (einstellung) z.speichereMenue({ ...einstellung, musik: !einstellung.musik });
@@ -89,7 +70,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="menue" class:ruhig={sparmodus} onpointerdown={() => !laeuft && spiele()}>
+<main class="menue" class:ruhig={sparmodus} onpointerdown={() => z.musikStart?.()}>
   <div class="hintergrund" aria-hidden="true">
     {#if bild}
       {#key bild.pfad}
@@ -135,20 +116,11 @@
   <footer>
     <div class="musik">
       {#if stuecke.length > 0}
-        <!-- svelte-ignore a11y_media_has_caption -->
-        <audio
-          bind:this={spieler}
-          src={dateiUrl(stuecke[stueck % stuecke.length])}
-          loop={stuecke.length === 1}
-          onplaying={() => (laeuft = true)}
-          onpause={() => (laeuft = false)}
-          onended={() => (stueck = (stueck + 1) % stuecke.length)}
-        ></audio>
         <button type="button" class="klein-knopf" aria-pressed={!!einstellung?.musik} onclick={schalteMusik}>
           Musik {einstellung?.musik ? "an" : "aus"}
         </button>
         <span class="leise klein" data-testid="musikstand">
-          {!einstellung?.musik ? "" : laeuft ? "läuft" : "beginnt mit dem ersten Klick"}
+          {!einstellung?.musik ? "" : z.musikLaeuft ? "läuft" : "beginnt mit dem ersten Klick"}
         </span>
       {:else}
         <span class="leise klein" data-testid="musikstand" title={z.menue ? `Musikdateien gehören in den Ordner ${z.menue.musik_ordner}` : undefined}>

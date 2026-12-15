@@ -8,6 +8,7 @@
   import Bildschirmschoner from "./rahmen/Bildschirmschoner.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
+  import Menuemusik from "./rahmen/Menuemusik.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
@@ -136,6 +137,9 @@
   {:else if z.gesperrt}
     <Anmeldung />
   {:else}
+    {#if z.hauptfenster}
+      <Menuemusik />
+    {/if}
     {#if z.ansicht === "menue"}
       <Hauptmenue />
     {/if}

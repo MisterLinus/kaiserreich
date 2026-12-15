@@ -331,6 +331,8 @@ export interface Aussehen {
   /** 0 bis 100 */
   hintergrund_staerke: number;
   schrift: Schrift;
+  /** Dateiname einer hochgeladenen Schrift. Gesetzt gilt sie statt `schrift`. */
+  eigene_schrift?: string | null;
   /** Prozent, 50 bis 200 */
   schriftgrad: number;
   sparmodus: boolean;
@@ -342,6 +344,10 @@ export interface AussehenAntwort {
   aussehen: Aussehen;
   /** Voller Pfad des Hintergrundbildes, falls eines gewählt ist. */
   hintergrund_pfad: string | null;
+  /** Voller Pfad der gewählten eigenen Schrift, falls es sie gibt. */
+  schrift_pfad?: string | null;
+  /** Alle hochgeladenen Schriften. */
+  schriften?: string[];
   /** Gesetzt, wenn die Einstellungsdatei nicht lesbar war und Vorgaben gelten. */
   warnung: string | null;
 }
@@ -350,6 +356,14 @@ export const ladeAussehen = () => invoke<AussehenAntwort>("aussehen");
 export const speichereAussehen = (aussehen: Aussehen) => invoke<AussehenAntwort>("aussehen_speichern", { aussehen });
 /** Öffnet den Dateidialog. Liefert null, wenn der Nutzer abbricht. */
 export const waehleHintergrund = () => invoke<AussehenAntwort | null>("hintergrund_waehlen");
+
+/** Öffnet den Dateidialog für eine eigene Schrift. Liefert null, wenn der Nutzer abbricht. */
+export const fuegeSchriftHinzu = () => invoke<AussehenAntwort | null>("schrift_hinzufuegen");
+
+/** Adresse, unter der das Fenster die gewählte eigene Schrift laden darf. */
+export function schriftUrl(antwort: AussehenAntwort): string | null {
+  return antwort.aussehen.eigene_schrift && antwort.schrift_pfad ? dateiUrl(antwort.schrift_pfad) : null;
+}
 
 /** Adresse, unter der das Fenster das Hintergrundbild laden darf. */
 export function hintergrundUrl(antwort: AussehenAntwort): string | null {

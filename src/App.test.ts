@@ -573,6 +573,25 @@ describe("Hauptmenü", () => {
     await waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled());
   });
 
+  it("lässt die Musik in den Einstellungen weiterlaufen und hält sie auf anderen Seiten an", async () => {
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, musik: ["E:\\d\\musik\\hauptmenue\\thema.mp3"] });
+    render(App);
+    await screen.findByRole("button", { name: "Musik an" });
+    await waitFor(() => expect(spiele).toHaveBeenCalled());
+    vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+    spiele.mockClear();
+    await fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+    await screen.findByRole("heading", { name: "Einstellungen", level: 2 });
+    expect(document.querySelector("audio"), "der Spieler bleibt bestehen").toBeTruthy();
+    expect(HTMLMediaElement.prototype.pause, "in den Einstellungen läuft die Musik weiter").not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole("tab", { name: /Übersicht/ }));
+    await waitFor(() => expect(HTMLMediaElement.prototype.pause, "auf anderen Seiten schweigt sie").toHaveBeenCalled());
+    spiele.mockClear();
+    await druecke("H", { ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(spiele, "zurück im Menü spielt sie weiter").toHaveBeenCalled());
+  });
+
   it("stellt Takt und Lautstärke in den Einstellungen ein", async () => {
     vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder, alle: bilder });
     await bereit();

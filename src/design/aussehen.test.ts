@@ -47,4 +47,15 @@ describe("Aussehen anwenden", () => {
     expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("1");
     expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe('url("http://asset.localhost/a%22) ; color: red; x(%22")');
   });
+
+  it("meldet eine eigene Schrift an und nimmt sie wieder zurück", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn(standard, null, wurzel, 'http://medien.localhost/a") ; x("');
+    expect(wurzel.style.getPropertyValue("--schrift-eigen")).toBe('"Kaiserreich Eigene Schrift",');
+    const regel = document.getElementById("eigene-schrift")!.textContent!;
+    expect(regel).toContain('src: url("http://medien.localhost/a%22) ; x(%22")');
+    wendeAussehenAn(standard, null, wurzel);
+    expect(wurzel.style.getPropertyValue("--schrift-eigen")).toBe("");
+    expect(document.getElementById("eigene-schrift")).toBeNull();
+  });
 });

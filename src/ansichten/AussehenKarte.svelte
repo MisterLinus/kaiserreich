@@ -7,13 +7,14 @@
   import { wendeAussehenAn } from "../design/aussehen";
   import {
     fehlertext,
+    fuegeSchriftHinzu,
     hintergrundUrl,
+    schriftUrl,
     speichereAussehen,
     waehleHintergrund,
     type Aussehen,
     type AussehenAntwort,
     type Design,
-    type Schrift,
   } from "../lib/kern";
 
   // `stand` meldet den jeweils gespeicherten Stand nach außen, damit die
@@ -38,16 +39,53 @@
     { wert: "dunkel", anzeige: "Dunkel" },
     { wert: "hell", anzeige: "Hell" },
   ];
-  const SCHRIFTEN: { wert: Schrift; anzeige: string }[] = [
+  const SCHRIFTEN: { wert: string; anzeige: string }[] = [
     { wert: "standard", anzeige: "Standard (Segoe UI)" },
     { wert: "serife", anzeige: "Mit Serifen (Georgia)" },
     { wert: "breit", anzeige: "Breit (Verdana)" },
   ];
+  // Hochgeladene Schriften stehen in derselben Auswahl, als „eigen:<Datei>“.
+  const EIGEN = "eigen:";
+  const schriften = $derived([
+    ...SCHRIFTEN,
+    ...(antwort.schriften ?? []).map((name) => ({ wert: EIGEN + name, anzeige: `Eigene: ${name.replace(/\.[^.]+$/, "")}` })),
+  ]);
+  const schriftwahl = $derived(aussehen.eigene_schrift ? EIGEN + aussehen.eigene_schrift : aussehen.schrift);
+  // Vor dem Hochladen steht eine Warnung, die man bestätigt.
+  let schriftFrage = $state(false);
+
+  function waehleSchrift(wert: string) {
+    if (wert.startsWith(EIGEN)) {
+      aussehen.eigene_schrift = wert.slice(EIGEN.length);
+    } else {
+      if (aussehen.eigene_schrift) aussehen.eigene_schrift = null;
+      aussehen.schrift = wert as Aussehen["schrift"];
+    }
+    speichere();
+  }
+
+  async function schriftHochladen() {
+    schriftFrage = false;
+    try {
+      const neu = await fuegeSchriftHinzu();
+      if (neu) {
+        antwort = neu;
+        stand = neu;
+        aussehen = { ...neu.aussehen };
+        fehler = null;
+        zeige();
+      }
+    } catch (e) {
+      fehler = fehlertext(e);
+    }
+  }
   const GROESSEN = [50, 62, 75, 87, 100, 112, 125, 150, 175, 200].map((wert) => ({ wert, anzeige: `${wert} %` }));
 
   /** Zeigt die Änderung sofort, ohne zu speichern (etwa beim Ziehen). */
   function zeige() {
-    wendeAussehenAn(aussehen, hintergrundUrl(antwort));
+    // Eine eben gewählte Schrift kennt ihren Pfad erst nach dem Speichern.
+    const schrift = aussehen.eigene_schrift === antwort.aussehen.eigene_schrift ? schriftUrl(antwort) : null;
+    wendeAussehenAn(aussehen, hintergrundUrl(antwort), undefined, schrift);
   }
 
   async function speichere() {
@@ -94,9 +132,30 @@
   {#if teil !== "leistung"}
   <div class="reihe">
     <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
-    <Auswahl beschriftung="Schrift" bind:wert={aussehen.schrift} moeglichkeiten={SCHRIFTEN} onchange={speichere} />
+    <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
   </div>
+
+  <div class="reihe">
+    <Knopf art="still" onclick={() => (schriftFrage = true)} disabled={schriftFrage}>Eigene Schrift hochladen …</Knopf>
+  </div>
+  {#if schriftFrage}
+    <div class="frage" data-testid="schrift-warnung">
+      <Hinweis art="warnung">
+        Die App ist mit den Standardschriften getestet. Mit einer eigenen Schrift können Texte anders umbrechen, über den Rand
+        ragen oder einzelne Zeichen fehlen. Erlaubt sind TTF, OTF, WOFF und WOFF2.
+      </Hinweis>
+      <div class="reihe">
+        <Knopf art="haupt" onclick={schriftHochladen}>Verstanden, Datei wählen …</Knopf>
+        <Knopf art="still" onclick={() => (schriftFrage = false)}>Abbrechen</Knopf>
+      </div>
+    </div>
+  {:else if aussehen.eigene_schrift}
+    <p class="leise klein" data-testid="schrift-hinweis">
+      Eigene Schrift aktiv. Die App ist mit den Standardschriften getestet; sieht etwas falsch aus, wähle oben wieder eine
+      Standardschrift.
+    </p>
+  {/if}
 
   <div class="reihe">
     <label class="farbe">
@@ -150,6 +209,11 @@
     flex-wrap: wrap;
     align-items: end;
     gap: var(--abstand-3) var(--abstand-4);
+  }
+  .frage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
   }
   .farbe,
   .regler {

@@ -18,18 +18,20 @@
      bestimmt das Design, damit Text immer gut lesbar bleibt. */
   --fensterfarbe: oklch(0.5 0.02 65);
   --schriftgrad: 1;
+  /* Eine hochgeladene Schrift samt Komma, sonst leer. */
+  --schrift-eigen: ;
   --hintergrundbild: none;
   --hintergrund-staerke: 0.35;
 
-  --schrift-text: "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+  --schrift-text: var(--schrift-eigen) "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
   --schrift-titel: Georgia, Cambria, "Times New Roman", serif;
   --schrift-code: Consolas, "Cascadia Mono", ui-monospace, monospace;
 }
 :root[data-schrift="serife"] {
-  --schrift-text: Georgia, Cambria, "Times New Roman", serif;
+  --schrift-text: var(--schrift-eigen) Georgia, Cambria, "Times New Roman", serif;
 }
 :root[data-schrift="breit"] {
-  --schrift-text: Verdana, "DejaVu Sans", Geneva, sans-serif;
+  --schrift-text: var(--schrift-eigen) Verdana, "DejaVu Sans", Geneva, sans-serif;
 }
 
 /* ---------- 2. Maße ---------- */
