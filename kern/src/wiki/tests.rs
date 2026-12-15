@@ -1,0 +1,372 @@
+//! Prüfungen für das Lesen des Wikis. Alle Daten sind erfunden.
+
+use std::fs;
+use std::path::Path;
+
+use super::darstellung::{Darsteller, Ziel};
+use super::*;
+
+const AUFBAU: &str = r#"
+    formatversion = 1
+    staende = ["Altstand", "Neu"]
+
+    [[kategorie]]
+    kennung = "lebewesen"
+    name = "Lebewesen"
+    unter = ["NPC", "Held", "Sonstiges"]
+    [[kategorie.feld]]
+    kennung = "status"
+    name = "Status"
+    art = "auswahl"
+    optionen = ["lebendig", "tot"]
+    [[kategorie.feld]]
+    kennung = "volk"
+    name = "Volk"
+    art = "verweis"
+    ziel = ["voelker"]
+    mehrfach = true
+    [[kategorie.feld]]
+    kennung = "mitgliedschaft"
+    name = "Mitgliedschaft"
+    art = "verweis"
+    ziel = ["voelker"]
+    mehrfach = true
+    mit_rolle = true
+    [[kategorie.feld]]
+    kennung = "alter"
+    name = "Alter"
+    art = "text"
+
+    [[kategorie]]
+    kennung = "voelker"
+    name = "Völker"
+    unter = ["Sterbliche"]
+
+    [[kategorie]]
+    kennung = "welt"
+    name = "Welt"
+    unter = ["Länder", "Orte", "Karten"]
+
+    [[kategorie]]
+    kennung = "welt-zeit"
+    name = "Welt-Zeit"
+    unter = ["Kalender"]
+
+    [[beziehung]]
+    kennung = "ehe"
+    name = "Ehe"
+"#;
+
+fn schreibe(ordner: &Path, name: &str, inhalt: &str) {
+    let datei = ordner.join(name);
+    fs::create_dir_all(datei.parent().unwrap()).unwrap();
+    fs::write(datei, inhalt).unwrap();
+}
+
+fn artikel(id: &str, titel: &str, typ: &str, unter: &str, weiteres: &str, text: &str) -> String {
+    let unter = if unter.is_empty() { String::new() } else { format!("unter: {unter}\n") };
+    format!(
+        "---\nkaiserreich: 1\nid: {id}\ntitel: {titel}\ntyp: {typ}\n{unter}sicht: alle\nstand: Altstand\n{weiteres}erstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-0{}T00:00:00Z\"\n---\n\n{text}\n",
+        1 + (titel.len() % 8)
+    )
+}
+
+/// Eine kleine erfundene Welt: Reich mit Stadt und Stadtteil, zwei Figuren,
+/// ein Volk, ein Kalender und eine Karte.
+fn welt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+    let ort = tempfile::tempdir().unwrap();
+    let a = ort.path();
+    schreibe(
+        a,
+        "Welt/Länder/Nordreich.md",
+        &artikel("nordreich1", "Nordreich", "welt", "Länder", "herkunft:\n  kanka:\n    ordner: locations\n    nummer: 7\n", "Ein kaltes Reich."),
+    );
+    schreibe(a, "Welt/Orte/Eishafen.md", &artikel("eishafen1", "Eishafen", "welt", "Orte", "uebergeordnet: nordreich1\n", "Hafenstadt."));
+    schreibe(a, "Welt/Orte/Altstadt.md", &artikel("altstadt1", "Altstadt", "welt", "Orte", "uebergeordnet: eishafen1\n", "Ein Viertel."));
+    schreibe(
+        a,
+        "Welt/Karten/Karte.md",
+        &artikel(
+            "karte0001",
+            "Karte des Nordens",
+            "welt",
+            "Karten",
+            "bild: karten/nord.png\nherkunft:\n  kanka:\n    ordner: maps\n    nummer: 3\n  daten:\n    location_id: 7\n",
+            "",
+        ),
+    );
+    schreibe(a, "Völker/Sterbliche/Eisvolk.md", &artikel("eisvolk01", "Eisvolk", "voelker", "Sterbliche", "", "Ein Volk."));
+    schreibe(
+        a,
+        "Welt-Zeit/Kalender/Kalender.md",
+        &artikel("kalender1", "Nordkalender", "welt-zeit", "Kalender", "herkunft:\n  daten:\n    months:\n    - name: Frostmond\n    - name: Tauwind\n", ""),
+    );
+    schreibe(
+        a,
+        "Lebewesen/NPC/Berta.md",
+        &artikel(
+            "berta0001",
+            "Berta",
+            "lebewesen",
+            "NPC",
+            "uebergeordnet: eishafen1\nbild: figuren/berta.png\nbildmitte:\n  x: 40\n  \"y\": 20\nzeit:\n  von: \"-200-02-03\"\n  bis: 1250\n  kalender: kalender1\nfelder:\n  status: lebendig\n  alter: \"\"\n  volk:\n  - eisvolk01\n  mitgliedschaft:\n  - wert: eisvolk01\n    rolle: Älteste\n  - wert: fehlt0001\n    sicht: spielleiter\nbeziehungen:\n- art: ehe\n  ziel: kurt00001\nabsaetze:\n  ab0002:\n    sicht: spielleiter\n",
+            "<!--^ab0001-->\n## Leben\n\n<!--^ab0002-->\nGeheim: [Kurt](artikel:kurt00001) ist ihr Mann.\n\n<!--^ab0003-->\n## Leben\n\n<!--^ab0004-->\nSie lebt in [Eishafen](artikel:eishafen1) und kennt [Niemand](artikel:niemand01).",
+        ),
+    );
+    schreibe(a, "Lebewesen/NPC/Kurt.md", &artikel("kurt00001", "Kurt", "lebewesen", "NPC", "uebergeordnet: berta0001\n", "Kurt."));
+    schreibe(a, "Lebewesen/Held/Ärni.md", &artikel("aerni0001", "Ärni", "lebewesen", "Held", "uebergeordnet: berta0001\n", "Held."));
+    schreibe(a, "Lebewesen/Sonstiges/Zora.md", &artikel("zora00001", "Zora", "lebewesen", "Sonstiges", "", "Zora."));
+    let mut v = Verzeichnis::neu(a);
+    v.aktualisiere().unwrap();
+    let aufbau = Aufbau::aus_toml(AUFBAU).unwrap();
+    (ort, v, aufbau)
+}
+
+// ---------- Darstellung ----------
+
+fn html(text: &str) -> String {
+    let ziel = |k: &str| (k == "da0000001").then(|| Ziel { titel: "Da".into() });
+    Darsteller::neu(&ziel).absatz(text).0
+}
+
+#[test]
+fn hervorhebungen_und_maskierung() {
+    assert_eq!(
+        html("Ein **fetter** und *kursiver* und ~~alter~~ Text."),
+        "<p>Ein <strong>fetter</strong> und <em>kursiver</em> und <del>alter</del> Text.</p>"
+    );
+    assert_eq!(html("**Fett mit *kursiv* darin**"), "<p><strong>Fett mit <em>kursiv</em> darin</strong></p>");
+    assert_eq!(html(r"Ein \*Stern\* und 3 \* 4"), "<p>Ein *Stern* und 3 * 4</p>");
+    assert_eq!(html("<script>alert(1)</script> & \"x\""), "<p>&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;</p>");
+    assert_eq!(html("mein_name_ist und 2 * 3"), "<p>mein_name_ist und 2 * 3</p>");
+    assert_eq!(html("Ein `**code**`"), "<p>Ein <code>**code**</code></p>");
+    assert_eq!(html("offen **ohne Ende"), "<p>offen **ohne Ende</p>");
+    assert_eq!(html("**Wer sie kennt,\\\nwer sie bricht.**"), "<p><strong>Wer sie kennt,<br>wer sie bricht.</strong></p>");
+    assert_eq!(html("> ***„Wehe,\\\n> wehe.“***"), "<blockquote><p><strong><em>„Wehe,<br>wehe.“</em></strong></p></blockquote>");
+}
+
+#[test]
+fn verweise() {
+    assert_eq!(html("[Da](artikel:da0000001)"), r##"<p><a class="verweis" href="#" data-artikel="da0000001" title="Da">Da</a></p>"##);
+    assert_eq!(html("[weg](artikel:weg000001)"), r##"<p><a class="verweis fehlt" href="#" data-artikel="weg000001">weg</a></p>"##);
+    assert_eq!(html("[**Da**](artikel:da0000001)"), r##"<p><a class="verweis" href="#" data-artikel="da0000001" title="Da"><strong>Da</strong></a></p>"##);
+    assert_eq!(
+        html("[Seite](https://example.org/a?b=1&c=2)"),
+        r#"<p><a class="extern" href="https://example.org/a?b=1&amp;c=2" data-extern="1" rel="noopener noreferrer">Seite</a></p>"#
+    );
+    assert_eq!(html("[böse](javascript:alert(1))"), "<p>böse</p>");
+    assert_eq!(
+        html(r"[eckige \] Klammer](artikel:da0000001)"),
+        r##"<p><a class="verweis" href="#" data-artikel="da0000001" title="Da">eckige ] Klammer</a></p>"##
+    );
+}
+
+#[test]
+fn bloecke() {
+    let ziel = |_: &str| None;
+    let mut d = Darsteller::neu(&ziel);
+    let (h, u) = d.absatz("### Herkunft *und* Ärger");
+    assert_eq!(h, r#"<h3 id="a-herkunft-und-aerger">Herkunft <em>und</em> Ärger</h3>"#);
+    assert_eq!(u.unwrap().text, "Herkunft und Ärger");
+    assert_eq!(d.absatz("### Herkunft und Ärger").0, r#"<h3 id="a-herkunft-und-aerger-2">Herkunft und Ärger</h3>"#, "gleiche Überschrift, eigener Anker");
+    assert_eq!(html("---"), "<hr>");
+    assert_eq!(html("Zeile eins\\\nZeile zwei"), "<p>Zeile eins<br>Zeile zwei</p>");
+    assert_eq!(html(r"\# keine Überschrift"), "<p># keine Überschrift</p>");
+    assert_eq!(
+        html("- eins\n- zwei\n  - zwei a\n  - zwei b\n- drei"),
+        "<ul><li>eins</li><li>zwei<ul><li>zwei a</li><li>zwei b</li></ul></li><li>drei</li></ul>"
+    );
+    assert_eq!(html("3. drei\n4. vier"), r#"<ol start="3"><li>drei</li><li>vier</li></ol>"#);
+    assert_eq!(html("1. eins\n   - lose"), "<ol><li>eins<ul><li>lose</li></ul></li></ol>");
+    assert_eq!(html("> Ein Zitat\n> - mit Liste"), "<blockquote><p>Ein Zitat</p><ul><li>mit Liste</li></ul></blockquote>");
+    assert_eq!(
+        html("| A | B |\n| --- | --- |\n| x \\| y | **z** |"),
+        r#"<div class="tabelle"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>x | y</td><td><strong>z</strong></td></tr></tbody></table></div>"#
+    );
+    assert_eq!(html("```\n<b>roh</b>\n```"), "<pre><code>&lt;b&gt;roh&lt;/b&gt;</code></pre>");
+}
+
+// ---------- Verzeichnis ----------
+
+#[test]
+fn verzeichnis_folgt_den_dateien() {
+    let (ort, mut v, _) = welt();
+    assert_eq!(v.anzahl(), 10);
+    let berta = v.finde_str("berta0001").unwrap();
+    assert_eq!((berta.titel.as_str(), berta.unter.as_deref(), berta.teils_geheim), ("Berta", Some("NPC"), true));
+    assert_eq!(berta.bildmitte, Some(Bildmitte { x: 40.0, y: 20.0 }));
+    assert_eq!(berta.beginn, Some(Weltdatum::tag(-200, 2, 3)));
+
+    fs::remove_file(ort.path().join("Lebewesen/Sonstiges/Zora.md")).unwrap();
+    schreibe(ort.path(), "Lebewesen/NPC/Kurt.md", &artikel("kurt00001", "Kurt der Zweite", "lebewesen", "NPC", "", "Neu."));
+    schreibe(ort.path(), "Kaputt.md", "kein Kopf");
+    v.aktualisiere().unwrap();
+    assert_eq!(v.anzahl(), 9);
+    assert!(v.finde_str("zora00001").is_none());
+    assert_eq!(v.finde_str("kurt00001").unwrap().titel, "Kurt der Zweite");
+    assert_eq!(v.unlesbar().len(), 1);
+    v.aktualisiere().unwrap();
+    assert_eq!(v.unlesbar().len(), 1, "Unlesbares bleibt gemeldet, auch ohne neues Lesen");
+}
+
+// ---------- Übersicht und Listen ----------
+
+#[test]
+fn uebersicht_zaehlt_je_kategorie() {
+    let (_ort, v, aufbau) = welt();
+    let medien = Path::new("M");
+    let w = Wiki::neu(&v, &aufbau, medien);
+    let einst = Wikieinstellungen { ausgeblendet: vec!["voelker".into()], ..Default::default() };
+    let u = w.uebersicht(&einst);
+    let leb = &u.kategorien[0];
+    assert_eq!((leb.anzahl, leb.unter.iter().map(|x| (x.name.as_str(), x.anzahl)).collect::<Vec<_>>()), (4, vec![("NPC", 2), ("Held", 1), ("Sonstiges", 1)]));
+    assert!(u.kategorien[1].ausgeblendet);
+    assert_eq!((u.gesamt, u.ohne_kategorie), (10, 0));
+}
+
+fn anfrage(kategorie: &str, unter: Option<&str>) -> Listenanfrage {
+    Listenanfrage { kategorie: kategorie.into(), unter: unter.map(Into::into), stand: None, sortierung: Sortierung::Name, seite: 1, je_seite: 15 }
+}
+
+#[test]
+fn liste_gruppiert_unter_oberartikeln() {
+    let (_ort, v, aufbau) = welt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+
+    // In „Orte“ klappt die Altstadt unter Eishafen; Eishafen gehört zum Nordreich in „Länder“.
+    let orte = w.liste(&anfrage("welt", Some("Orte")));
+    assert_eq!(orte.kacheln.len(), 1);
+    assert_eq!(orte.kacheln[0].artikel.titel, "Eishafen");
+    assert_eq!(orte.kacheln[0].gehoert_zu.as_ref().map(|b| b.titel.as_str()), Some("Nordreich"));
+    assert_eq!(orte.kacheln[0].kinder[0].artikel.titel, "Altstadt");
+    assert_eq!((orte.gesamt, orte.artikel), (1, 2));
+
+    // In „NPC“ hängt Kurt unter Berta; Ärni steht als Held woanders.
+    let npc = w.liste(&anfrage("lebewesen", Some("NPC")));
+    assert_eq!(npc.kacheln.iter().map(|k| k.artikel.titel.as_str()).collect::<Vec<_>>(), ["Berta"]);
+    assert_eq!(npc.kacheln[0].kinder[0].artikel.titel, "Kurt");
+    assert_eq!(npc.kacheln[0].artikel.untereintraege, 2);
+    assert_eq!(npc.kacheln[0].artikel.bild.as_deref(), Some(Path::new("M").join("figuren/berta.png").to_string_lossy().as_ref()));
+
+    // Ganze Kategorie, sortiert und in Seiten.
+    let mut alle = anfrage("lebewesen", None);
+    alle.je_seite = 1;
+    alle.seite = 2;
+    alle.sortierung = Sortierung::NameAbsteigend;
+    let l = w.liste(&alle);
+    assert_eq!((l.gesamt, l.seiten, l.seite), (2, 2, 2));
+    assert_eq!(l.kacheln[0].artikel.titel, "Berta", "Zora, dann Berta (mit Kurt und Ärni darunter)");
+    assert_eq!(l.kacheln[0].kinder.iter().map(|k| k.artikel.titel.as_str()).collect::<Vec<_>>(), ["Kurt", "Ärni"]);
+
+    // Filter nach Stand.
+    let mut neu = anfrage("lebewesen", None);
+    neu.stand = Some("Neu".into());
+    assert_eq!(w.liste(&neu).gesamt, 0);
+}
+
+#[test]
+fn ring_aus_oberartikeln_verschluckt_nichts() {
+    let ort = tempfile::tempdir().unwrap();
+    schreibe(ort.path(), "a.md", &artikel("ringaaaaa", "A", "welt", "Orte", "uebergeordnet: ringbbbbb\n", ""));
+    schreibe(ort.path(), "b.md", &artikel("ringbbbbb", "B", "welt", "Orte", "uebergeordnet: ringaaaaa\n", ""));
+    let mut v = Verzeichnis::neu(ort.path());
+    v.aktualisiere().unwrap();
+    let aufbau = Aufbau::aus_toml(AUFBAU).unwrap();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let l = w.liste(&anfrage("welt", Some("Orte")));
+    assert_eq!(l.artikel, 2);
+    let gezeigt: usize = l.kacheln.iter().map(|k| 1 + k.kinder.len()).sum();
+    assert_eq!(gezeigt, 2);
+    assert!(w.ansicht("ringaaaaa").is_ok());
+}
+
+// ---------- Artikelansicht ----------
+
+#[test]
+fn ansicht_eines_artikels() {
+    let (_ort, v, aufbau) = welt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let a = w.ansicht("berta0001").unwrap();
+    assert_eq!(a.kategorie.as_deref(), Some("Lebewesen"));
+    assert_eq!(a.pfad.iter().map(|b| b.titel.as_str()).collect::<Vec<_>>(), ["Nordreich", "Eishafen"]);
+    assert_eq!(
+        a.zeit.iter().map(|z| (z.art.as_str(), z.text.as_str())).collect::<Vec<_>>(),
+        [("Geboren", "3. Tauwind 200 v.d.g.K"), ("Gestorben", "1250 n.d.g.K")]
+    );
+    assert_eq!(a.zeit[0].kalender.as_deref(), Some("Nordkalender"));
+
+    // Leere Felder fehlen, Verweise sind aufgelöst, Rollen und Geheimes markiert.
+    assert_eq!(a.felder.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Status", "Volk", "Mitgliedschaft"]);
+    let m = &a.felder[2].werte;
+    assert_eq!((m[0].text.as_str(), m[0].rolle.as_deref(), m[0].nur_spielleitung), ("Eisvolk", Some("Älteste"), false));
+    assert!(m[1].fehlt && m[1].nur_spielleitung);
+    assert_eq!(a.beziehungen[0].art, "Ehe");
+    assert_eq!(a.beziehungen[0].ziel.titel, "Kurt");
+
+    // Inhaltsverzeichnis mit eigenen Ankern, geheimer Abschnitt markiert.
+    assert_eq!(a.inhalt.iter().map(|u| u.anker.as_str()).collect::<Vec<_>>(), ["a-leben", "a-leben-2"]);
+    assert!(a.absaetze[1].nur_spielleitung && !a.absaetze[3].nur_spielleitung);
+    assert!(a.absaetze[3].html.contains(r##"class="verweis fehlt" href="#" data-artikel="niemand01""##));
+
+    // Untereinträge nach Kategorie und Unter-Kategorie.
+    assert_eq!(a.untereintraege.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Lebewesen › NPC", "Lebewesen › Held"]);
+
+    // Die Karte erscheint beim Ort, den Kanka bei ihr nennt.
+    let reich = w.ansicht("nordreich1").unwrap();
+    assert_eq!(reich.karten.iter().map(|k| k.titel.as_str()).collect::<Vec<_>>(), ["Karte des Nordens"]);
+    assert_eq!(reich.untereintraege[0].eintraege[0].kinder[0].artikel.titel, "Altstadt", "tiefere Ebenen sind dabei");
+    assert!(matches!(w.ansicht("unbekannt1"), Err(Fehler::ArtikelFehlt(_))));
+}
+
+#[test]
+fn bildmitte_setzen() {
+    let (_ort, mut v, aufbau) = welt();
+    setze_bildmitte(&v, "eishafen1", Some(Bildmitte { x: 120.0, y: 33.33 })).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, Some(Bildmitte { x: 100.0, y: 33.3 }));
+    setze_bildmitte(&v, "eishafen1", None).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, None);
+    let _ = aufbau;
+}
+
+// ---------- Dashboard ----------
+
+#[test]
+fn dashboard() {
+    let (_ort, v, aufbau) = welt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let z = w.zuletzt(0, 3);
+    assert_eq!(z.len(), 3);
+    assert!(z.windows(2).all(|p| p[0].geaendert >= p[1].geaendert));
+    assert_eq!(w.zuletzt(8, 50).len(), 2);
+
+    let quellen = vec![
+        Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("NPC".into()) },
+        Zufallsquelle { kategorie: "voelker".into(), unter: None },
+        Zufallsquelle { kategorie: "welt".into(), unter: Some("Gibt es nicht".into()) },
+    ];
+    let k = w.zufall(&quellen);
+    assert_eq!(k.iter().map(|x| x.quelle.as_str()).collect::<Vec<_>>(), ["Lebewesen › NPC", "Völker", "Welt › Gibt es nicht"]);
+    assert!(["Berta", "Kurt"].contains(&k[0].artikel.as_ref().unwrap().titel.as_str()));
+    assert_eq!(k[1].anriss, "<p>Ein Volk.</p>");
+    assert!(k[2].artikel.is_none());
+}
+
+#[test]
+fn einstellungen_bleiben_in_grenzen_und_reisen_mit() {
+    let e = Wikieinstellungen { schriftgrad: 20, je_seite: 7, zufall: vec![Zufallsquelle { kategorie: "a".into(), unter: None }; 8], ..Default::default() }
+        .bereinigt();
+    assert_eq!((e.schriftgrad, e.je_seite, e.zufall.len()), (50, 15, 5));
+    assert_eq!(jahr_in_worten(-1), "1 v.d.g.K");
+    assert_eq!(jahr_in_worten(0), "1 n.d.g.K");
+
+    let mut b = crate::datenordner::Bereichseinstellungen::default();
+    b.wiki.schriftgrad = 80;
+    b.wiki.zufall.push(Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("NPC".into()) });
+    let text = toml::to_string(&b).unwrap();
+    let zurueck: crate::datenordner::Bereichseinstellungen = toml::from_str(&text).unwrap();
+    assert_eq!(zurueck, b);
+    let alt: crate::datenordner::Bereichseinstellungen = toml::from_str("menue_hintergruende = false").unwrap();
+    assert_eq!(alt.wiki, Wikieinstellungen::default());
+}

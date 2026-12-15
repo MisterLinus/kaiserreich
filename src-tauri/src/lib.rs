@@ -12,6 +12,7 @@ mod berichtbefehle;
 mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
+mod wikibefehle;
 mod geraet;
 mod medien;
 mod netz;
@@ -104,6 +105,8 @@ struct Zustand {
     /// Gesetzt, solange ein Kanka-Import läuft.
     kanka_laeuft: AtomicBool,
     kanka_abbruch: AtomicBool,
+    /// Die Artikelverzeichnisse der Arbeitsbereiche für das Wiki.
+    wiki: wikibefehle::Verzeichnisse,
     /// Wann die App gestartet wurde. Daran hängt die Nutzungszeit der Sitzung.
     sitzungsbeginn: kaiserreich_kern::nutzung::Zeitpunkt,
     /// Bis wann die Nutzungszeit schon gezählt ist.
@@ -1451,6 +1454,7 @@ pub fn run() {
                 einspiel_ergebnis: Mutex::new(None),
                 kanka_laeuft: AtomicBool::new(false),
                 kanka_abbruch: AtomicBool::new(false),
+                wiki: Default::default(),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
                 nutzung_bereiche: Mutex::new(HashMap::new()),
@@ -1584,6 +1588,12 @@ pub fn run() {
             kankabefehle::kanka_vergleich,
             kankabefehle::kanka_entscheiden,
             kankabefehle::kanka_bericht,
+            wikibefehle::wiki_uebersicht,
+            wikibefehle::wiki_liste,
+            wikibefehle::wiki_artikel,
+            wikibefehle::wiki_zuletzt,
+            wikibefehle::wiki_zufall,
+            wikibefehle::wiki_bildmitte,
             schutzbefehle::schutz_merken_beenden,
             updatebefehle::update_stand,
             updatebefehle::update_pruefen,

@@ -837,7 +837,7 @@ impl Arbeitsbereich {
                 let mut neu = Artikel::lies_datei(&neu_datei)?;
                 let pfad = match &alt_pfad {
                     Some(p) => {
-                        // Was in der App festgelegt ist, bleibt: Kategorie, Gruppierung, Stand, Schlagworte.
+                        // Was in der App festgelegt ist, bleibt: Kategorie, Gruppierung, Stand, Schlagworte, Bildausschnitt.
                         let alt = Artikel::lies_datei(p)?;
                         neu.kopf.typ = alt.kopf.typ;
                         neu.kopf.unter = alt.kopf.unter;
@@ -845,6 +845,9 @@ impl Arbeitsbereich {
                         neu.kopf.stand = alt.kopf.stand;
                         neu.kopf.tags = alt.kopf.tags;
                         neu.kopf.erstellt = alt.kopf.erstellt;
+                        if let Some(mitte) = alt.kopf.weitere.get("bildmitte") {
+                            neu.kopf.weitere.insert("bildmitte".into(), mitte.clone());
+                        }
                         p.clone()
                     }
                     None => {
@@ -1144,11 +1147,13 @@ mod tests {
         let pfad_anna = b.artikelverzeichnis(&mut unlesbar)["kanka100"].clone();
         let mut anna = Artikel::lies_datei(&pfad_anna).unwrap();
         anna.kopf.stand = Some("Neu".into());
+        anna.kopf.weitere.insert("bildmitte".into(), json!({"x": 30.0, "y": 70.0}));
         anna.speichere_datei(&pfad_anna).unwrap();
         let rest = b.kanka_entscheide("kanka100", true).unwrap();
         assert_eq!(rest.len(), 1);
         let anna = lies(&b, "kanka100");
         assert_eq!((anna.absaetze[0].text.as_str(), anna.kopf.stand.as_deref()), ("Zweite Fassung.", Some("Neu")));
+        assert_eq!(anna.kopf.weitere["bildmitte"], json!({"x": 30.0, "y": 70.0}), "der Bildausschnitt bleibt");
         // Bert behalten: bleibt und wird nicht wieder gefragt.
         assert!(b.kanka_entscheide("kanka101", false).unwrap().is_empty());
         assert!(matches!(b.kanka_entscheide("kanka101", false), Err(Fehler::PrueffallFehlt)));

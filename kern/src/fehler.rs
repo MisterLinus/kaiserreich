@@ -59,6 +59,9 @@ pub enum Fehler {
     #[error("Dieser Punkt steht nicht mehr auf der Prüfliste.")]
     PrueffallFehlt,
 
+    #[error("Den Artikel „{0}“ gibt es nicht (mehr).")]
+    ArtikelFehlt(String),
+
     #[error("Ein Kanka-Import läuft gerade.")]
     KankaImportLaeuft,
 
@@ -192,6 +195,7 @@ impl Fehler {
             Fehler::KankaVorbereitung(_) => "kanka_vorbereitung",
             Fehler::ZuordnungUngueltig(_) => "zuordnung_ungueltig",
             Fehler::PrueffallFehlt => "prueffall_fehlt",
+            Fehler::ArtikelFehlt(_) => "artikel_fehlt",
             Fehler::KankaImportLaeuft => "kanka_import_laeuft",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",

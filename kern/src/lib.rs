@@ -57,6 +57,7 @@ pub mod sicherung;
 pub mod sicht;
 pub mod staende;
 pub mod update;
+pub mod wiki;
 pub mod zeit;
 
 use serde::Serialize;

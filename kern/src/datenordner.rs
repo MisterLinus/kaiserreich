@@ -176,13 +176,16 @@ pub struct Bereichseinstellungen {
     /// in den gemeinsamen Ordner sind sie aus, wenn hier falsch steht.
     #[serde(default = "wahr")]
     pub menue_hintergruende: bool,
+    /// Einstellungen des Wikis: Schriftgröße, Seiten, Kategorien, Dashboard.
+    #[serde(default)]
+    pub wiki: crate::wiki::Wikieinstellungen,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Bereichseinstellungen {
     fn default() -> Self {
-        Self { menue_hintergruende: true, weitere: toml::Table::new() }
+        Self { menue_hintergruende: true, wiki: Default::default(), weitere: toml::Table::new() }
     }
 }
 

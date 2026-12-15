@@ -692,6 +692,138 @@ export function vergleicheZeilen(alt: string, neu: string): { alt: { text: strin
   };
 }
 
+// ---------- Wiki lesen ----------
+
+export type Sortierung = "name" | "name_absteigend" | "geaendert" | "beginn";
+export interface Zufallsquelle {
+  kategorie: string;
+  unter?: string;
+}
+/** Steht unter `einstellungen.wiki` eines Arbeitsbereichs. */
+export interface Wikieinstellungen {
+  schriftgrad: number;
+  je_seite: number;
+  sortierung: Sortierung;
+  ausgeblendet: string[];
+  unterkategorien: boolean;
+  zufall: Zufallsquelle[];
+}
+export interface Bildmitte {
+  x: number;
+  y: number;
+}
+export interface Bezug {
+  kennung: string;
+  titel: string;
+  nur_spielleitung: boolean;
+}
+/** Ein Artikel in einer Liste oder Kachel. */
+export interface Kurz {
+  kennung: string;
+  titel: string;
+  typ: string;
+  unter: string | null;
+  bild: string | null;
+  bildmitte: Bildmitte | null;
+  stand: string | null;
+  nur_spielleitung: boolean;
+  teils_geheim: boolean;
+  geaendert: string;
+  beginn: string | null;
+  ende: string | null;
+  untereintraege: number;
+}
+export interface Kategorieinfo {
+  kennung: string;
+  name: string;
+  anzahl: number;
+  ohne_unter: number;
+  ausgeblendet: boolean;
+  unter: { name: string; anzahl: number }[];
+}
+export interface Uebersicht {
+  kategorien: Kategorieinfo[];
+  ohne_kategorie: number;
+  gesamt: number;
+  staende: string[];
+  unlesbar: number;
+}
+export interface Listenanfrage {
+  kategorie: string;
+  unter?: string | null;
+  stand?: string | null;
+  sortierung?: Sortierung;
+  seite?: number;
+  je_seite?: number;
+}
+export interface Kachel {
+  artikel: Kurz;
+  gehoert_zu: Bezug | null;
+  kinder: Kachel[];
+}
+export interface Liste {
+  kacheln: Kachel[];
+  gesamt: number;
+  artikel: number;
+  seite: number;
+  seiten: number;
+}
+export interface Zufallskarte {
+  quelle: string;
+  artikel: Kurz | null;
+  anriss: string;
+}
+export interface Ueberschrift {
+  ebene: number;
+  text: string;
+  anker: string;
+}
+export interface Feldwert {
+  text: string;
+  verweis: Bezug | null;
+  fehlt: boolean;
+  rolle: string | null;
+  zeit: string | null;
+  nur_spielleitung: boolean;
+}
+export interface Knoten {
+  artikel: Kurz;
+  gruppe: string;
+  kinder: Knoten[];
+}
+/** Alles, was die Leseansicht eines Artikels braucht. Das HTML ist sicher. */
+export interface Ansicht {
+  kennung: string;
+  titel: string;
+  typ: string;
+  kategorie: string | null;
+  unter: string | null;
+  stand: string | null;
+  nur_spielleitung: boolean;
+  bild: string | null;
+  bildmitte: Bildmitte | null;
+  kopfbild: string | null;
+  tags: string[];
+  pfad: Bezug[];
+  zeit: { art: string; text: string; kalender: string | null }[];
+  felder: { kennung: string; name: string; werte: Feldwert[] }[];
+  beziehungen: { art: string; name: string | null; ziel: Bezug; zeit: string | null; nur_spielleitung: boolean }[];
+  absaetze: { id: string | null; html: string; nur_spielleitung: boolean; ueberschrift: Ueberschrift | null }[];
+  inhalt: Ueberschrift[];
+  untereintraege: { name: string; eintraege: Knoten[] }[];
+  karten: { kennung: string; titel: string; bild: string | null; nur_spielleitung: boolean }[];
+  erstellt: string;
+  geaendert: string;
+}
+
+export const ladeWikiuebersicht = (id: string) => invoke<Uebersicht>("wiki_uebersicht", { id });
+export const ladeWikiliste = (id: string, anfrage: Listenanfrage) => invoke<Liste>("wiki_liste", { id, anfrage });
+export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansicht>("wiki_artikel", { id, kennung });
+/** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
+export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
+export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
+export const setzeBildmitte = (id: string, kennung: string, mitte: Bildmitte | null) => invoke<void>("wiki_bildmitte", { id, kennung, mitte });
+
 // ---------- Fehlerbericht ----------
 
 export type Fehlerquelle = "oberflaeche" | "kern" | "absturz";

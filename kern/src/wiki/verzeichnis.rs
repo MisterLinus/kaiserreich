@@ -1,0 +1,229 @@
+//! Das Verzeichnis aller Artikel eines Arbeitsbereichs: je Artikel die
+//! Angaben, die Listen, Seitenleiste und Hierarchie brauchen.
+//!
+//! Es wird aus den Dateien errechnet und hält sich selbst aktuell: Bei jedem
+//! Abruf werden nur Dateien neu gelesen, deren Größe oder Änderungszeit sich
+//! geändert hat. Es lässt sich also jederzeit verwerfen und neu aufbauen.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use jiff::Timestamp;
+use serde::Serialize;
+
+use crate::artikel::Artikel;
+use crate::fehler::{Ergebnis, Fehler};
+use crate::kennung::Kennung;
+use crate::sicht::Sicht;
+use crate::zeit::Weltdatum;
+
+/// Wo im Bild die Mitte eines Ausschnitts liegt, in Prozent von links und oben.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
+pub struct Bildmitte {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Was das Verzeichnis über einen Artikel weiß.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Eintrag {
+    pub kennung: Kennung,
+    pub titel: String,
+    /// Kennung der Kategorie.
+    pub typ: String,
+    pub unter: Option<String>,
+    pub uebergeordnet: Option<Kennung>,
+    /// Pfad im Medienordner des Arbeitsbereichs.
+    pub bild: Option<String>,
+    pub bildmitte: Option<Bildmitte>,
+    pub stand: Option<String>,
+    /// Der ganze Artikel ist nicht für alle sichtbar.
+    pub nur_spielleitung: bool,
+    /// Mindestens ein Abschnitt oder eine Angabe ist nur für die Spielleitung.
+    pub teils_geheim: bool,
+    pub geaendert: Timestamp,
+    pub beginn: Option<Weltdatum>,
+    pub ende: Option<Weltdatum>,
+    /// Pfad der Datei im Artikelordner.
+    #[serde(skip)]
+    pub datei: PathBuf,
+    /// Kanka-Ordner und -Nummer, wenn der Artikel aus Kanka stammt.
+    #[serde(skip)]
+    pub kanka: Option<(String, u64)>,
+    /// Bei Karten: die Kanka-Nummer des Ortes, zu dem die Karte gehört.
+    #[serde(skip)]
+    pub karte_zu_ort: Option<u64>,
+}
+
+impl Eintrag {
+    fn aus(artikel: &Artikel, datei: PathBuf) -> Self {
+        let k = &artikel.kopf;
+        let kanka = k.herkunft.get("kanka");
+        let kanka_ordner = kanka.and_then(|w| w["ordner"].as_str()).map(str::to_string);
+        let kanka_nummer = kanka.and_then(|w| w["nummer"].as_u64());
+        let karte_zu_ort = match kanka_ordner.as_deref() {
+            Some("maps") => k.herkunft.get("daten").and_then(|d| d["location_id"].as_u64()),
+            _ => None,
+        };
+        let teils_geheim = k.absaetze.values().any(|a| a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle))
+            || k.felder.values().any(|f| match f {
+                crate::artikel::Feld::Angaben(liste) => liste.iter().any(|a| a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle)),
+                crate::artikel::Feld::Einfach(_) => false,
+            });
+        Self {
+            kennung: k.id.clone(),
+            titel: k.titel.clone(),
+            typ: k.typ.clone(),
+            unter: k.unter.clone().filter(|u| !u.trim().is_empty()),
+            uebergeordnet: k.uebergeordnet.clone(),
+            bild: k.bild.clone(),
+            bildmitte: bildmitte(artikel),
+            stand: k.stand.clone(),
+            nur_spielleitung: k.sicht != Sicht::Alle,
+            teils_geheim,
+            geaendert: k.geaendert,
+            beginn: k.zeit.as_ref().and_then(|z| z.von),
+            ende: k.zeit.as_ref().and_then(|z| z.bis),
+            datei,
+            kanka: kanka_ordner.zip(kanka_nummer),
+            karte_zu_ort,
+        }
+    }
+}
+
+/// Die Bildmitte aus dem Kopf (`bildmitte: { x: 50, y: 30 }`, in Prozent).
+pub fn bildmitte(artikel: &Artikel) -> Option<Bildmitte> {
+    let wert = artikel.kopf.weitere.get("bildmitte")?;
+    let x = wert["x"].as_f64()?;
+    let y = wert["y"].as_f64()?;
+    ((0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y)).then_some(Bildmitte { x: x as f32, y: y as f32 })
+}
+
+struct Stand {
+    groesse: u64,
+    zeit: Option<SystemTime>,
+    eintrag: Option<Eintrag>,
+}
+
+/// Ein Artikel, der sich nicht lesen ließ.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Unlesbar {
+    pub datei: String,
+    pub grund: String,
+}
+
+#[derive(Default)]
+pub struct Verzeichnis {
+    ordner: PathBuf,
+    dateien: HashMap<PathBuf, Stand>,
+    nach_kennung: HashMap<Kennung, PathBuf>,
+    unlesbar: Vec<Unlesbar>,
+}
+
+impl Verzeichnis {
+    pub fn neu(artikel_ordner: impl Into<PathBuf>) -> Self {
+        Self { ordner: artikel_ordner.into(), ..Default::default() }
+    }
+
+    pub fn ordner(&self) -> &Path {
+        &self.ordner
+    }
+
+    /// Liest neue und geänderte Dateien ein und vergisst gelöschte.
+    pub fn aktualisiere(&mut self) -> Ergebnis<()> {
+        let mut gefunden = Vec::new();
+        if self.ordner.is_dir() {
+            sammle(&self.ordner, &mut gefunden)?;
+        }
+        let mut neu: HashMap<PathBuf, Stand> = HashMap::with_capacity(gefunden.len());
+        let mut unlesbar = Vec::new();
+        let mut zu_lesen = Vec::new();
+        for (pfad, groesse, zeit) in gefunden {
+            let relativ = pfad.strip_prefix(&self.ordner).unwrap_or(&pfad).to_path_buf();
+            if let Some(alt) = self.dateien.remove(&relativ)
+                && alt.groesse == groesse
+                && alt.zeit == zeit
+                && zeit.is_some()
+            {
+                if alt.eintrag.is_none() {
+                    unlesbar.extend(self.unlesbar.iter().find(|u| Path::new(&u.datei) == relativ).cloned());
+                }
+                neu.insert(relativ, alt);
+                continue;
+            }
+            zu_lesen.push((pfad, relativ, groesse, zeit));
+        }
+        // Neue und geänderte Dateien werden auf mehreren Kernen gelesen; das
+        // erste Einlesen eines großen Bereichs geht so deutlich schneller.
+        let kerne = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        let stueck = zu_lesen.len().div_ceil(kerne).max(1);
+        let gelesen: Vec<_> = std::thread::scope(|s| {
+            let faeden: Vec<_> =
+                zu_lesen.chunks(stueck).map(|teil| s.spawn(move || teil.iter().map(|(pfad, ..)| Artikel::lies_datei(pfad)).collect::<Vec<_>>())).collect();
+            faeden.into_iter().flat_map(|f| f.join().expect("Lesen eines Artikels ist abgestürzt")).collect()
+        });
+        for ((_, relativ, groesse, zeit), ergebnis) in zu_lesen.into_iter().zip(gelesen) {
+            let eintrag = match ergebnis {
+                Ok(a) => Some(Eintrag::aus(&a, relativ.clone())),
+                Err(e) => {
+                    unlesbar.push(Unlesbar { datei: relativ.to_string_lossy().replace('\\', "/"), grund: e.to_string() });
+                    None
+                }
+            };
+            neu.insert(relativ, Stand { groesse, zeit, eintrag });
+        }
+        self.dateien = neu;
+        self.unlesbar = unlesbar;
+        self.nach_kennung = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (e.kennung.clone(), p.clone()))).collect();
+        Ok(())
+    }
+
+    /// Alle lesbaren Artikel, in keiner festen Reihenfolge.
+    pub fn eintraege(&self) -> impl Iterator<Item = &Eintrag> {
+        self.dateien.values().filter_map(|s| s.eintrag.as_ref())
+    }
+
+    pub fn finde(&self, kennung: &Kennung) -> Option<&Eintrag> {
+        self.dateien.get(self.nach_kennung.get(kennung)?)?.eintrag.as_ref()
+    }
+
+    pub fn finde_str(&self, kennung: &str) -> Option<&Eintrag> {
+        self.finde(&Kennung::parse(kennung).ok()?)
+    }
+
+    pub fn anzahl(&self) -> usize {
+        self.nach_kennung.len()
+    }
+
+    pub fn unlesbar(&self) -> &[Unlesbar] {
+        &self.unlesbar
+    }
+
+    /// Der volle Pfad der Datei eines Artikels.
+    pub fn datei(&self, kennung: &Kennung) -> Option<PathBuf> {
+        self.nach_kennung.get(kennung).map(|p| self.ordner.join(p))
+    }
+
+    /// Liest einen Artikel ganz.
+    pub fn lies(&self, kennung: &Kennung) -> Ergebnis<Artikel> {
+        let datei = self.datei(kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()))?;
+        Artikel::lies_datei(&datei)
+    }
+}
+
+fn sammle(ordner: &Path, aus: &mut Vec<(PathBuf, u64, Option<SystemTime>)>) -> Ergebnis<()> {
+    for e in fs::read_dir(ordner).map_err(Fehler::datei(ordner))? {
+        let e = e.map_err(Fehler::datei(ordner))?;
+        let pfad = e.path();
+        let art = e.file_type().map_err(Fehler::datei(&pfad))?;
+        if art.is_dir() {
+            sammle(&pfad, aus)?;
+        } else if art.is_file() && pfad.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")) {
+            let meta = e.metadata().map_err(Fehler::datei(&pfad))?;
+            aus.push((pfad, meta.len(), meta.modified().ok()));
+        }
+    }
+    Ok(())
+}

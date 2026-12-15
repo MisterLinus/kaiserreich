@@ -512,12 +512,29 @@ In Wahrheit arbeitete er für die Marquise.
 | `stand` | Bearbeitungsstand, frei |
 | `uebergeordnet` | Kennung des übergeordneten Artikels |
 | `bild`, `kopfbild` | Hauptbild und breites Kopfbild, als Pfad im Ordner `medien` des Arbeitsbereichs |
+| `bildmitte` | Bildausschnitt für Kacheln und runde Bilder: `{ x: 40, y: 20 }` in Prozent von links und oben. Bleibt bei einem erneuten Kanka-Import erhalten |
 | `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
 | `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
 | `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID |
 | `herkunft` | woher der Artikel stammt, etwa Kanka-Nummern |
 | alles andere | bleibt beim Speichern unverändert erhalten |
+
+**Wiki-Einstellungen** stehen je Arbeitsbereich unter `[einstellungen.wiki]` in
+`arbeitsbereich.toml`:
+
+```toml
+[einstellungen.wiki]
+schriftgrad = 100        # Schriftgröße der Artikel in Prozent, 50 bis 200
+je_seite = 15            # Kacheln je Seite: 15, 25, 50, 100, 200 oder 0 für alle
+sortierung = "name"      # name, name_absteigend, geaendert oder beginn
+ausgeblendet = []        # Kennungen der Kategorien, die in der Seitenleiste fehlen
+unterkategorien = true   # aus: alle Artikel stehen direkt in ihrer Kategorie
+
+[[einstellungen.wiki.zufall]]   # bis zu fünf Quellen für das Dashboard
+kategorie = "lebewesen"
+unter = "NPC"                   # wahlweise
+```
 
 **Weltdaten** sind Jahr, Monat und Tag als Zahlen, weil die Welt eigene
 Kalender hat: `1215`, `1215-07` oder `1215-07-34`. Gelesen wird auch `34.7.1215`.
