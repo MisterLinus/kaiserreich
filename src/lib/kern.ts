@@ -426,6 +426,8 @@ export interface Menueeinstellung {
   effekte?: boolean;
   /** Zeigt nur Hintergründe mit dieser Markierung. Leer: alle. */
   markierung?: string;
+  /** Zufällige Reihenfolge, einmal beim Start der App gemischt. */
+  zufaellig?: boolean;
   [weitere: string]: unknown;
 }
 

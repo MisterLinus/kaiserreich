@@ -628,6 +628,9 @@ describe("Hauptmenü", () => {
     // Der Filter: das Menü zeigt nur eine Markierung.
     await fireEvent.change(screen.getByLabelText("Das Hauptmenü zeigt"), { target: { value: "World of Empire" } });
     await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith(expect.objectContaining({ markierung: "World of Empire" })));
+    // Zufällige Reihenfolge: einmal beim Start gemischt.
+    await fireEvent.click(screen.getByLabelText(/Zufällige Reihenfolge/));
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith(expect.objectContaining({ zufaellig: true })));
   });
 });
 
@@ -1477,6 +1480,11 @@ describe("Papierkorb und Rückgängig", () => {
     expect(editor.getByTestId("effekt-ende").style.left).toBe("60%");
     await fireEvent.keyDown(editor.getByTestId("effekt-ende"), { key: "ArrowLeft" });
     expect(editor.getByTestId("effekt-ende").style.left).toBe("59.5%");
+    // Feinere Einstellungen: Die Bahn hängt am Nebel und kommt zwei Sekunden später.
+    const feines = within(editor.getByTestId("effekt-feines"));
+    await fireEvent.change(feines.getByLabelText("Hängt an Effekt"), { target: { value: "Bodennebel" } });
+    await fireEvent.change(feines.getByLabelText("Art der Kopplung"), { target: { value: "ausloesen" } });
+    await fireEvent.input(feines.getByLabelText("Verzögerung (Sekunden)"), { target: { value: "2" } });
 
     await fireEvent.click(editor.getByRole("button", { name: "Speichern" }));
     await waitFor(() => expect(speichereEffekte).toHaveBeenCalledTimes(1));
@@ -1484,7 +1492,8 @@ describe("Papierkorb und Rückgängig", () => {
     expect(ziel).toBe(pfad);
     expect(gespeichert).toHaveLength(2);
     expect(gespeichert[0]).toMatchObject({ name: "Bodennebel", x: 10.5, y: 61.5, hoehe: 30.5 });
-    expect(gespeichert[1]).toMatchObject({ art: "bahn", zu_x: 59.5, zu_y: 60 });
+    expect(gespeichert[1]).toMatchObject({ art: "bahn", zu_x: 59.5, zu_y: 60, ausloeser: "Bodennebel", kopplung: "ausloesen", verzoegerung: 2 });
+    expect(gespeichert[0]).not.toHaveProperty("richtung");
     await waitFor(() => expect(screen.getByText("Die Effekte sind gespeichert.")).toBeTruthy());
 
     await fireEvent.click(editor.getByRole("button", { name: "Schließen" }));

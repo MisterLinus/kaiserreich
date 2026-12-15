@@ -4,9 +4,10 @@
   // Im Sparmodus bleibt es bei einem ruhigen Bild.
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
+  import { ebenenpfad } from "../lib/effekte";
   import Zeichen from "../design/Zeichen.svelte";
   import { dateiUrl, fensterAktion } from "../lib/kern";
-  import { menuepunkte, type Menuepunkt, type Rolle } from "../lib/menue";
+  import { menuepunkte, mische, type Menuepunkt, type Rolle } from "../lib/menue";
   import { seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -17,7 +18,8 @@
   const punkte = menuepunkte(rolle);
 
   const einstellung = $derived(z.menue?.einstellung);
-  const hintergruende = $derived(z.menue?.hintergruende ?? []);
+  // Auf Wunsch zufällig, einmal beim Start der App gemischt.
+  const hintergruende = $derived(einstellung?.zufaellig ? mische(z.menue?.hintergruende ?? []) : (z.menue?.hintergruende ?? []));
   const sparmodus = $derived(z.aussehen?.aussehen.sparmodus ?? false);
   // Effekte ruhen im Sparmodus, wenn sie abgeschaltet sind, und solange
   // der Bildschirmschoner das Menü verdeckt.
@@ -95,7 +97,7 @@
           {#if bild.art === "video"}
             <video src={dateiUrl(bild.pfad)} autoplay={!sparmodus} muted loop playsinline></video>
           {:else}
-            <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} bewegt={bewegt} fahrt={sparmodus ? 0 : Math.max(3, einstellung?.takt ?? 10) + 3} />
+            <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} ebenen={(name) => dateiUrl(ebenenpfad(bild.pfad, name))} bewegt={bewegt} fahrt={sparmodus ? 0 : Math.max(3, einstellung?.takt ?? 10) + 3} />
           {/if}
         </div>
       {/key}

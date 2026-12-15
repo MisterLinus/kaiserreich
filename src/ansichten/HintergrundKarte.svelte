@@ -6,6 +6,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Schalter from "../design/Schalter.svelte";
   import { dateiUrl, fehlertext, fuegeMenueHintergruendeHinzu, type Menuehintergrund } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
   import EffektEditor from "./EffektEditor.svelte";
@@ -88,6 +89,12 @@
       moeglichkeiten={filterwahl}
       onchange={(ereignis) => z.speichereMenue({ ...e, markierung: ereignis.currentTarget.value })}
     />
+    <Schalter beschriftung="Zufällige Reihenfolge" an={e.zufaellig === true} onchange={(an) => z.speichereMenue({ ...e, zufaellig: an })} />
+    <p class="leise klein">
+      {e.zufaellig
+        ? "Die App mischt die Hintergründe bei jedem Start neu und bleibt bis zum nächsten Start bei dieser Reihenfolge. Die Liste unten gilt dann nicht."
+        : "Die Hintergründe erscheinen in der Reihenfolge der Liste unten."}
+    </p>
 
     {#if alle.length > 0}
       <ol data-testid="hintergrundliste">

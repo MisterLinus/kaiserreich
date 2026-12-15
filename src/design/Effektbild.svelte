@@ -13,8 +13,11 @@
     passung?: "cover" | "contain";
     /** Sekunden für das sanfte Heranfahren. 0 lässt das Bild stehen. */
     fahrt?: number;
+    /** Die Adresse eines Ebenen-Bildes zu seinem Namen. */
+    ebenen?: ((name: string) => string) | null;
   };
-  let { quelle, effekte = [], bewegt = true, passung = "cover", fahrt = 0 }: Props = $props();
+  let { quelle, effekte = [], bewegt = true, passung = "cover", fahrt = 0, ebenen = null }: Props = $props();
+  let element = $state<HTMLImageElement | null>(null);
 
   // Bis das Bild geladen ist, kennt niemand seine Maße.
   let masse = $state<{ b: number; h: number } | null>(null);
@@ -27,9 +30,9 @@
 </script>
 
 <div class="bild" class:faehrt={fahrt > 0} style:animation-duration={`${fahrt}s`}>
-  <img src={quelle} alt="" style:object-fit={passung} onload={geladen} />
+  <img bind:this={element} src={quelle} alt="" style:object-fit={passung} onload={geladen} />
   {#if masse && effekte.length > 0}
-    <Effekte {effekte} bildbreite={masse.b} bildhoehe={masse.h} {passung} laeuft={bewegt && !ruhe} />
+    <Effekte {effekte} bildbreite={masse.b} bildhoehe={masse.h} {passung} laeuft={bewegt && !ruhe} bildelement={element} {ebenen} />
   {/if}
 </div>
 

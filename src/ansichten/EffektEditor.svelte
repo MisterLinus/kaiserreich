@@ -6,7 +6,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Effekte from "../design/Effekte.svelte";
-  import { EFFEKTARTEN, istStrecke, neuerEffekt, type Effekt, type Effektart } from "../lib/effekte";
+  import { EFFEKTARTEN, ebenenpfad, einstellungenFuer, istStrecke, neuerEffekt, type Effekt, type Effektart, type Einstellung } from "../lib/effekte";
   import { dateiUrl, fehlertext, type Menuehintergrund } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -31,6 +31,7 @@
     gewaehlt = 0;
     meldung = null;
   });
+  let bildelement = $state<HTMLImageElement | null>(null);
   function geladen(ereignis: Event) {
     const b = ereignis.currentTarget as HTMLImageElement;
     masse = { b: b.naturalWidth || 16, h: b.naturalHeight || 9 };
@@ -119,6 +120,43 @@
     if (e && Number.isFinite(wert)) e[feld] = wert;
   }
 
+  // ---------- Feinere Einstellungen ----------
+  const feines = $derived(e ? einstellungenFuer(e.art) : []);
+  const andereNamen = $derived(liste.filter((x, i) => i !== gewaehlt && x.name.trim()).map((x) => x.name.trim()));
+  const hatFeines = $derived(!!e && feines.some((s) => e[s.feld] !== undefined && e[s.feld] !== null));
+  const mitPunkten = $derived(!!e && (e.art === "lauflicht" || e.art === "lichter"));
+
+  /** Setzt einen feineren Wert. Leer nimmt ihn heraus: Dann gilt, was die Art vorsieht. */
+  function setze(feld: Einstellung["feld"], wert: unknown) {
+    if (!e) return;
+    const ziel = e as Record<string, unknown>;
+    if (wert === undefined || wert === null || wert === "" || (typeof wert === "number" && !Number.isFinite(wert))) delete ziel[feld];
+    else ziel[feld] = wert;
+  }
+  function zahlFein(feld: Einstellung["feld"], ereignis: Event) {
+    const text = (ereignis.currentTarget as HTMLInputElement).value.trim().replace(",", ".");
+    setze(feld, text === "" ? undefined : Number(text));
+  }
+  const punkteText = (punkte: unknown) =>
+    Array.isArray(punkte) ? punkte.map(([x, y]: [number, number]) => `${runde(x)}, ${runde(y)}`).join("; ") : "";
+  function punkteLesen(ereignis: Event) {
+    const text = (ereignis.currentTarget as HTMLInputElement).value;
+    const punkte = text
+      .split(";")
+      .map((teil) => teil.split(",").map((z) => Number(z.trim())))
+      .filter((p) => p.length === 2 && p.every((z) => Number.isFinite(z)))
+      .map(([x, y]) => [grenze(x, 0, 100), grenze(y, 0, 100)] as [number, number]);
+    setze("punkte", punkte.length > 0 ? punkte : undefined);
+  }
+  /** Mit Strg-Klick ins Bild setzt man bei Lichtern einen festen Punkt. */
+  function punktSetzen(ereignis: MouseEvent) {
+    if (!e || !mitPunkten || !(ereignis.ctrlKey || ereignis.metaKey) || !buehne) return;
+    const r = buehne.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    const punkt: [number, number] = [runde(((ereignis.clientX - r.left) / r.width) * 100), runde(((ereignis.clientY - r.top) / r.height) * 100)];
+    setze("punkte", [...(e.punkte ?? []), punkt]);
+  }
+
   async function speichere() {
     try {
       const gespeichert = await z.speichereEffekte(bild.pfad, kopie(liste));
@@ -142,10 +180,15 @@
     <Knopf art="still" onclick={onschliessen}>Schließen</Knopf>
   </header>
 
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="buehne" bind:this={buehne} style:aspect-ratio={`${masse.b} / ${masse.h}`} onpointermove={ziehe} onpointerup={() => (zug = null)} onpointercancel={() => (zug = null)}>
-    <img src={dateiUrl(bild.pfad)} alt="" onload={geladen} />
-    <Effekte effekte={liste} bildbreite={masse.b} bildhoehe={masse.h} passung="contain" />
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+  <div class="buehne" bind:this={buehne} style:aspect-ratio={`${masse.b} / ${masse.h}`} onpointermove={ziehe} onpointerup={() => (zug = null)} onpointercancel={() => (zug = null)} onclick={punktSetzen}>
+    <img bind:this={bildelement} src={dateiUrl(bild.pfad)} alt="" onload={geladen} />
+    <Effekte effekte={liste} bildbreite={masse.b} bildhoehe={masse.h} passung="contain" {bildelement} ebenen={(name) => dateiUrl(ebenenpfad(bild.pfad, name))} />
+    {#if e && mitPunkten && e.punkte}
+      {#each e.punkte as [px, py], i (i)}
+        <span class="fixpunkt" style:left={`${px}%`} style:top={`${py}%`} aria-hidden="true">{i + 1}</span>
+      {/each}
+    {/if}
     {#if e}
       {#if istStrecke(e.art)}
         <svg class="strecke" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -174,7 +217,8 @@
   </div>
   <p class="leise klein">
     Zieh das Feld mit der Maus an seine Stelle und an der Ecke rechts unten auf seine Größe. Die Pfeiltasten schieben fein (mit Alt noch feiner), mit
-    Umschalt ändern sie die Größe. Alle Orte stehen in Prozent des Bildes und passen deshalb bei jeder Auflösung.
+    Umschalt ändern sie die Größe. Alle Orte stehen in Prozent des Bildes und passen deshalb bei jeder Auflösung. Eigene Ebenen-Bilder
+    gehören in einen Ordner neben dem Bild, der wie das Bild mit dem Zusatz „.ebenen“ heißt.
   </p>
 
   <div class="spalten">
@@ -231,6 +275,60 @@
         <label class="zeile"><span>Farbe</span><input type="color" bind:value={e.farbe} /></label>
         <label class="haken"><input type="checkbox" bind:checked={e.an} /> <span>Eingeschaltet</span></label>
         <div><Knopf art="still" onclick={entferne}>Diesen Effekt entfernen</Knopf></div>
+
+        <details class="feines breit" open={hatFeines} data-testid="effekt-feines">
+          <summary>Feinere Einstellungen{hatFeines ? " (genutzt)" : ""}</summary>
+          <p class="leise klein">Leer lassen heißt: Es gilt, was die Art von sich aus tut.</p>
+          <div class="werte">
+            {#each feines as s (s.feld)}
+              {#if s.typ === "zahl"}
+                <label class="zeile">
+                  <span>{s.anzeige}</span>
+                  <input type="number" step={s.schritt ?? 0.1} placeholder={s.leer ?? "von selbst"} value={e[s.feld] ?? ""} oninput={(ev) => zahlFein(s.feld, ev)} />
+                </label>
+              {:else if s.typ === "wahl"}
+                <label class="zeile">
+                  <span>{s.anzeige}</span>
+                  <select value={e[s.feld] ?? ""} onchange={(ev) => setze(s.feld, ev.currentTarget.value)}>
+                    <option value="">Von selbst</option>
+                    {#each s.werte ?? [] as w (w.wert)}<option value={w.wert}>{w.anzeige}</option>{/each}
+                  </select>
+                </label>
+              {:else if s.typ === "effekt"}
+                <label class="zeile">
+                  <span>{s.anzeige}</span>
+                  <select value={e[s.feld] ?? ""} onchange={(ev) => setze(s.feld, ev.currentTarget.value)}>
+                    <option value="">An keinem</option>
+                    {#each andereNamen as n (n)}<option value={n}>{n}</option>{/each}
+                  </select>
+                </label>
+              {:else if s.typ === "farbe"}
+                <label class="zeile">
+                  <span>{s.anzeige}</span>
+                  <span class="farbwahl">
+                    <input type="color" value={e[s.feld] ?? e.farbe} oninput={(ev) => setze(s.feld, ev.currentTarget.value)} />
+                    {#if e[s.feld]}<Knopf art="still" onclick={() => setze(s.feld, undefined)}>Ohne</Knopf>{/if}
+                  </span>
+                </label>
+              {:else if s.typ === "haken"}
+                <label class="haken">
+                  <input type="checkbox" checked={s.feld === "ruhezone" ? e.ruhezone !== false : e[s.feld] === true} onchange={(ev) => setze(s.feld, s.feld === "ruhezone" ? (ev.currentTarget.checked ? undefined : false) : ev.currentTarget.checked || undefined)} />
+                  <span>{s.anzeige}</span>
+                </label>
+              {:else if s.typ === "punkte"}
+                <label class="zeile breit">
+                  <span>{s.anzeige}. Mit Strg-Klick ins Bild kommt ein Punkt dazu.</span>
+                  <input type="text" value={punkteText(e.punkte)} onchange={punkteLesen} />
+                </label>
+              {:else}
+                <label class="zeile breit">
+                  <span>{s.anzeige}</span>
+                  <input type="text" value={e[s.feld] ?? ""} placeholder="etwa Kopf.png" onchange={(ev) => setze(s.feld, ev.currentTarget.value.trim())} />
+                </label>
+              {/if}
+            {/each}
+          </div>
+        </details>
       </div>
     {/if}
   </div>
@@ -411,6 +509,35 @@
   .reihe {
     display: flex;
     gap: var(--abstand-2);
+  }
+  .feines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    padding-top: var(--abstand-2);
+    border-top: var(--rahmen) solid var(--rand);
+  }
+  .feines summary {
+    cursor: pointer;
+    color: var(--text);
+  }
+  .farbwahl {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .fixpunkt {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    margin: -8px 0 0 -8px;
+    border-radius: 50%;
+    background: var(--akzent);
+    color: var(--flaeche-0);
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
   }
   .klein {
     font-size: var(--text-klein);

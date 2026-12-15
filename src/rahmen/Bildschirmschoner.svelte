@@ -4,7 +4,9 @@
   // Die erste Bewegung oder Taste beendet ihn.
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
+  import { ebenenpfad } from "../lib/effekte";
   import { dateiUrl } from "../lib/kern";
+  import { mische } from "../lib/menue";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -14,7 +16,8 @@
   // Eigene Bilder, wenn gewünscht und vorhanden, sonst die des Hauptmenüs.
   const bilder = $derived.by(() => {
     const eigene = z.schoner?.eigene ?? [];
-    const menue = z.menue?.hintergruende ?? [];
+    const liste = z.menue?.hintergruende ?? [];
+    const menue = z.menue?.einstellung.zufaellig ? mische(liste) : liste;
     return e?.quelle === "eigene" && eigene.length > 0 ? eigene : menue.length > 0 ? menue : eigene;
   });
   const takt = $derived(Math.max(3, z.menue?.einstellung.takt ?? 10) * 1000);
@@ -70,7 +73,7 @@
           {#if bild.art === "video"}
             <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
           {:else}
-            <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} bewegt={!sparmodus && e?.effekte !== false} />
+            <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} ebenen={(name) => dateiUrl(ebenenpfad(bild.pfad, name))} bewegt={!sparmodus && e?.effekte !== false} />
           {/if}
         </div>
       {/key}
