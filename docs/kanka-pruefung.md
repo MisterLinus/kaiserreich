@@ -32,6 +32,12 @@ unter = "Sterbliche Völker"
 modul = "characters"
 kanka = "character_races[].race_id"   # Pfad im Kanka-Eintrag
 feld = "volk"                         # Feld im Aufbau
+
+[[status]]
+modul = "locations"
+nummer = 6                            # Kanka-Statusnummer
+unter = "Länder"                      # wahlweise: gilt nur für diese Unter-Kategorie
+wert = "Vergangenheit"                 # Wert im Feld status
 ```
 
 - **Aufbau.toml:** der Aufbau des Arbeitsbereichs (siehe `datenformat.md`).

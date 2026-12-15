@@ -59,6 +59,26 @@ pub struct Zuordnung {
     pub regeln: Vec<Regel>,
     #[serde(default, rename = "feld")]
     pub felder: Vec<Feldregel>,
+    #[serde(default, rename = "status")]
+    pub status: Vec<Statusregel>,
+}
+
+/// Was eine Kanka-Statusnummer bedeutet. Mit `unter` gilt die Regel nur für
+/// Einträge, die in diese Unter-Kategorie wandern, und geht dort vor.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Statusregel {
+    pub modul: String,
+    pub nummer: u64,
+    pub wert: String,
+    #[serde(default)]
+    pub unter: Option<String>,
+    /// Feld im Aufbau, in das der Wert kommt.
+    #[serde(default = "statusfeld")]
+    pub feld: String,
+}
+
+fn statusfeld() -> String {
+    "status".into()
 }
 
 /// Ein Kanka-Feld, das beim Import in ein Feld des Aufbaus wandert.
@@ -87,6 +107,14 @@ impl Zuordnung {
             let hier = || self.regeln.iter().filter(move |r| r.modul == modul);
             hier().find(|r| r.typen.iter().any(|t| t.to_lowercase() == typ)).or_else(|| hier().find(|r| r.typen.is_empty() && r.namen.is_empty()))
         })
+    }
+
+    /// Die Bedeutung einer Statusnummer für einen Eintrag, der in diese Unter-Kategorie wandert.
+    pub fn status_fuer(&self, modul: &str, nummer: u64, unter: Option<&str>) -> Option<&Statusregel> {
+        let hier = || self.status.iter().filter(move |r| r.modul == modul && r.nummer == nummer);
+        hier()
+            .find(|r| r.unter.as_deref().is_some_and(|u| unter.is_some_and(|x| x.eq_ignore_ascii_case(u))))
+            .or_else(|| hier().find(|r| r.unter.is_none()))
     }
 
     fn nach_name(&self, modul: &str, name: &str) -> Option<&Regel> {
@@ -169,6 +197,8 @@ pub struct Bericht {
     pub namen_ohne_treffer: Vec<Fund>,
     /// Kanka-Feld, Ordner, Feld im Aufbau, wie viele Einträge es füllen.
     pub feldzahlen: Vec<(String, String, String, usize)>,
+    /// Ordner, Statusnummer, Bedeutung (None: keine Regel), Anzahl.
+    pub statuszahlen: Vec<(String, u64, Option<String>, usize)>,
     /// Was an Zuordnung und Aufbau nicht zusammenpasst. Nur mit Aufbau geprüft.
     pub aufbau_maengel: Option<Vec<String>>,
     pub unlesbar: Vec<Fund>,
@@ -239,6 +269,9 @@ pub fn pruefe(export: &Export, zuordnung: &Zuordnung, aufbau: Option<&Aufbau>) -
     let mut feldzahl: BTreeMap<(String, String), usize> = BTreeMap::new();
     // Kategorie, Feld, Ordner und Kanka-Feld, wo ein Eintrag das Feld wirklich füllt.
     let mut gebraucht: BTreeSet<(String, String, String, String)> = BTreeSet::new();
+    let mut statuszahl: BTreeMap<(String, u64, Option<String>), usize> = BTreeMap::new();
+    // Kategorie, Feld und Wert jedes vorkommenden Status.
+    let mut statuswerte: BTreeSet<(String, String, String)> = BTreeSet::new();
 
     for modul in export.module() {
         let mut zahl = Modulzahl { modul: modul.to_string(), ..Default::default() };
@@ -256,6 +289,13 @@ pub fn pruefe(export: &Export, zuordnung: &Zuordnung, aufbau: Option<&Aufbau>) -
             let nach_name = zuordnung.nach_name(modul, e.name()).is_some();
             plus(&mut zuordnung_zahl, (modul.to_string(), e.typ().unwrap_or(OHNE_TYP).to_string(), nach_name));
             let ziel = zuordnung.fuer(modul, e.typ(), e.name());
+            if let Some(nr) = e.status() {
+                let regel = zuordnung.status_fuer(modul, nr, ziel.map(|r| r.unter.as_str()));
+                plus(&mut statuszahl, (modul.to_string(), nr, regel.map(|r| r.wert.clone())));
+                if let (Some(z), Some(st)) = (ziel, regel) {
+                    statuswerte.insert((z.kategorie.clone(), st.feld.clone(), st.wert.clone()));
+                }
+            }
             for f in zuordnung.felder.iter().filter(|f| f.modul == modul) {
                 if gefuellt(&e.roh, &f.kanka) {
                     plus(&mut feldzahl, (modul.to_string(), f.kanka.clone()));
@@ -470,7 +510,20 @@ pub fn pruefe(export: &Export, zuordnung: &Zuordnung, aufbau: Option<&Aufbau>) -
         }
     }
     b.feldzahlen = zuordnung.felder.iter().map(|f| (f.kanka.clone(), f.modul.clone(), f.feld.clone(), feldzahl.get(&(f.modul.clone(), f.kanka.clone())).copied().unwrap_or(0))).collect();
-    b.aufbau_maengel = aufbau.map(|a| passt_zum_aufbau(a, zuordnung, &gebraucht));
+    b.statuszahlen = statuszahl.into_iter().map(|((m, nr, w), n)| (m, nr, w, n)).collect();
+    b.aufbau_maengel = aufbau.map(|a| {
+        let mut m = passt_zum_aufbau(a, zuordnung, &gebraucht);
+        for (kat, feld, wert) in &statuswerte {
+            let Some(k) = a.kategorie_namens(kat) else { continue };
+            match k.felder.iter().find(|f| &f.kennung == feld) {
+                None => m.push(format!("Das Feld „{feld}“ für den Status fehlt in {} im Aufbau.", k.name)),
+                Some(f) if !f.optionen.iter().any(|o| o == wert) => m.push(format!("Der Status „{wert}“ fehlt in {} unter den Werten von {}.", k.name, f.name)),
+                _ => {}
+            }
+        }
+        m.dedup();
+        m
+    });
     b
 }
 
@@ -644,6 +697,14 @@ impl Bericht {
             }
             let _ = writeln!(w);
         }
+        if !self.statuszahlen.is_empty() {
+            let _ = writeln!(w, "**Statuswerte** (Kanka-Nummer und ihre Bedeutung):\n");
+            let _ = writeln!(w, "| Kanka-Ordner | Nummer | Bedeutung | Einträge |\n|---|---:|---|---:|");
+            for (modul, nr, wert, n) in &self.statuszahlen {
+                let _ = writeln!(w, "| {} | {nr} | {} | {n} |", modulname(modul), wert.as_deref().unwrap_or("— (wird nicht übernommen)"));
+            }
+            let _ = writeln!(w);
+        }
         match &self.aufbau_maengel {
             None => {}
             Some(m) if m.is_empty() => {
@@ -786,7 +847,7 @@ mod tests {
         }));
         lege(wurzel, "locations", "anna-ort", json!({
             "id": 20, "name": "Anna", "is_private": 0,
-            "entity": {"id": 120, "type": "Stadt", "is_private": false, "parent_id": 777, "entry": "<p>[location:100]</p>"}
+            "entity": {"id": 120, "type": "Stadt", "status_id": 6, "is_private": false, "parent_id": 777, "entry": "<p>[location:100]</p>"}
         }));
         fs::create_dir_all(wurzel.join("gallery")).unwrap();
         fs::write(wurzel.join("gallery/bild-1.json"), r#"{"id":"bild-1","ext":"png","name":"A","visibility_id":1}"#).unwrap();
@@ -823,6 +884,22 @@ mod tests {
         modul = "characters"
         kanka = "sex"
         feld = "geschlecht"
+
+        [[status]]
+        modul = "locations"
+        nummer = 6
+        wert = "zerstört"
+
+        [[status]]
+        modul = "locations"
+        nummer = 6
+        unter = "stadt"
+        wert = "Ruine"
+
+        [[regel]]
+        modul = "locations"
+        kategorie = "Welt"
+        unter = "Stadt"
     "#;
 
     const AUFBAU: &str = r#"
@@ -836,6 +913,16 @@ mod tests {
         art = "verweis"
         ziel = ["voelker"]
         mehrfach = true
+
+        [[kategorie]]
+        kennung = "welt"
+        name = "Welt"
+        unter = ["Stadt"]
+        [[kategorie.feld]]
+        kennung = "status"
+        name = "Status"
+        art = "auswahl"
+        optionen = ["zerstört"]
 
         [[kategorie]]
         kennung = "voelker"
@@ -890,7 +977,9 @@ mod tests {
         assert_eq!(b.namen_ohne_treffer, [Fund { eintrag: "Völker".into(), was: "Gibtsnicht".into() }]);
         assert_eq!(b.feldzahlen, [("character_races[].race_id".into(), "characters".into(), "volk".into(), 1), ("sex".into(), "characters".into(), "geschlecht".into(), 1)]);
         let maengel = b.aufbau_maengel.clone().unwrap();
-        assert_eq!(maengel.len(), 2, "{maengel:?}");
+        assert_eq!(b.statuszahlen, [("locations".into(), 6, Some("Ruine".into()), 1)], "die Regel für die Unter-Kategorie geht vor");
+        assert!(maengel.iter().any(|m| m.contains("„Ruine“ fehlt in Welt")));
+        assert_eq!(maengel.len(), 3, "{maengel:?}");
         assert!(maengel.iter().any(|m| m.contains("„Spielbar“ fehlt in Völker")));
         assert!(maengel.iter().any(|m| m.contains("„geschlecht“")));
 
