@@ -730,6 +730,10 @@ fn arbeitsbereich_anlegen(
 struct AussehenAntwort {
     aussehen: Aussehen,
     hintergrund_pfad: Option<String>,
+    /// Voller Pfad der gewählten eigenen Schrift, falls es sie gibt.
+    schrift_pfad: Option<String>,
+    /// Alle hochgeladenen Schriften.
+    schriften: Vec<String>,
     /// Gesetzt, wenn die Einstellungsdatei nicht lesbar war und Vorgaben gelten.
     warnung: Option<String>,
 }
@@ -745,7 +749,14 @@ fn antwort(app: &AppHandle, daten: &Datenordner, aussehen: Aussehen, warnung: Op
     for fenster in app.webview_windows().values() {
         let _ = fenster.set_theme(thema);
     }
-    AussehenAntwort { hintergrund_pfad: pfad.map(|p| p.to_string_lossy().into_owned()), aussehen, warnung }
+    let schrift = aussehen.eigene_schrift.as_deref().and_then(|name| daten.schrift_pfad(name));
+    AussehenAntwort {
+        hintergrund_pfad: pfad.map(|p| p.to_string_lossy().into_owned()),
+        schrift_pfad: schrift.map(|p| p.to_string_lossy().into_owned()),
+        schriften: daten.schriften(),
+        aussehen,
+        warnung,
+    }
 }
 
 #[tauri::command]
@@ -787,6 +798,29 @@ async fn hintergrund_waehlen(fenster: WebviewWindow, zustand: State<'_, Zustand>
     };
     let name = daten.uebernimm_hintergrund(&quelle)?;
     let einstellungen = zustand.aendere(|e| e.aussehen.hintergrund = Some(name))?;
+    let neu = antwort(app, &daten, einstellungen.aussehen, None);
+    melde(app, "aussehen", fenster.label(), neu.clone());
+    Ok(Some(neu))
+}
+
+/// Lässt den Nutzer eine Schriftdatei wählen, kopiert sie in den
+/// Datenordner und setzt sie als Schrift.
+#[tauri::command]
+async fn schrift_hinzufuegen(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<Option<AussehenAntwort>, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    daten.lies_einstellungen()?;
+    let wahl = app
+        .dialog()
+        .file()
+        .set_title("Eigene Schrift wählen")
+        .add_filter("Schriften", kaiserreich_kern::einstellungen::SCHRIFT_ENDUNGEN)
+        .blocking_pick_file();
+    let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    let name = daten.uebernimm_schrift(&quelle)?;
+    let einstellungen = zustand.aendere(|e| e.aussehen.eigene_schrift = Some(name))?;
     let neu = antwort(app, &daten, einstellungen.aussehen, None);
     melde(app, "aussehen", fenster.label(), neu.clone());
     Ok(Some(neu))
@@ -1558,6 +1592,7 @@ pub fn run() {
             aussehen,
             aussehen_speichern,
             hintergrund_waehlen,
+            schrift_hinzufuegen,
             bedienung,
             fenstermodus_setzen,
             fenster_aktion,

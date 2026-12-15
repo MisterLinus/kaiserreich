@@ -1,4 +1,4 @@
-//! Liefert Bilder, Videos und Musik aus dem Datenordner an die Fenster.
+//! Liefert Bilder, Videos, Musik und eigene Schriften aus dem Datenordner an die Fenster.
 //!
 //! Die Oberfläche lädt Medien über Adressen wie
 //! `http://medien.localhost/<Pfad>`. Hier wird geprüft, ob die Datei im
@@ -36,6 +36,10 @@ fn inhaltsart(pfad: &Path) -> Option<&'static str> {
         "wav" => "audio/wav",
         "flac" => "audio/flac",
         "m4a" => "audio/mp4",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
         _ => return None,
     })
 }
