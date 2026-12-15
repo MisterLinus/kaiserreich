@@ -71,6 +71,10 @@ Dateien, die jemand von Hand in den Ordner legt, stehen hinten und sind an.
 Einträge, deren Datei fehlt, werden übergangen. Der Abschnitt `[hauptmenue]`
 der Einstellungen kann mit `markierung = "…"` festlegen, dass das Menü nur
 Hintergründe mit dieser Markierung zeigt; leer heißt alle eingeschalteten.
+Mit `zufaellig = true` mischt die App die Hintergründe einmal beim Start
+und behält diese Reihenfolge bis zum nächsten Start; sonst gilt die
+Reihenfolge der Liste. Das gilt auch für den Bildschirmschoner, wenn er die
+Bilder des Hauptmenüs zeigt.
 
 Heißt ein Arbeitsbereich ausgerechnet „hauptmenue“ und belegt den Ordner,
 weicht die App auf `hauptmenue-hintergruende` aus.
@@ -114,25 +118,71 @@ Auflösung. Die Arten:
 
 | `art` | Was man sieht |
 | --- | --- |
-| `nebel` | Schwaden ziehen nach rechts |
-| `staub` | feine Teilchen treiben aufwärts |
-| `puls` | ein Licht wird heller und dunkler |
+| `nebel` | Schwaden ziehen (Richtung wählbar) oder pendeln |
+| `staub` | feine Teilchen treiben, steigen oder fallen |
+| `puls` | ein Licht wird heller und dunkler, mit `alle` nur ab und zu |
 | `glut` | Glimmen, dazu alle `alle` Sekunden `anzahl` Funken |
-| `rauch` | Rauch steigt auf |
+| `flamme` | eine züngelnde Flamme |
+| `rauch` | Rauch steigt auf (Richtung wählbar) |
 | `magie` | eine Lichtkugel baut sich auf und vergeht |
 | `schatten` | dunkle Schatten treiben im Feld |
+| `ranken` | Schattenranken winden sich |
 | `schimmer` | ein Glanz läuft eine Strecke entlang |
 | `lichter` | kleine Lichter blinzeln einzeln, alle `alle` Sekunden gemeinsam |
+| `lauflicht` | Punkte leuchten der Reihe nach auf |
 | `blitz` | Blitz mit Nachglühen |
 | `baender` | helle Bänder fließen durchs Feld |
 | `wellen` | Lichter auf dem Wasser, alle `alle` Sekunden ein Ring |
+| `ring` | eine Druckwelle breitet sich aus |
 | `bahn` | ein einzelnes Ding treibt durchs Bild, etwa eine Feder |
+| `flug` | eine Figur (Fledermaus, Vogel oder Ebenen-Bild) fliegt eine Strecke |
+| `kreisflug` | eine Figur kreist im Feld |
 | `glanz` | kurzes Aufblitzen, bei `anzahl = 1` genau in der Mitte des Feldes |
+| `sternschnuppen` | eine Sternschnuppe oder ein Schauer aus `anzahl` |
+| `kegel` | ein Lichtkegel schwenkt hin und her |
+| `daemmerung` | das Feld dunkelt langsam nach |
+| `windstoss` | ein Windstoß; andere Effekte können sich an ihn koppeln |
+| `beben` | ein Bildteil ruckelt kurz |
+| `verzerrung` | ein Bildteil wabert oder atmet |
+| `wehen` | ein Bildteil weht wie Stoff, Haar oder Pflanzen im Wind |
+| `schweben` | ein Bildteil hebt und senkt sich |
+| `drehen` | ein Bildteil dreht sich kurz und zurück |
+| `lidschlag` | ein Auge schließt sich kurz |
+| `silhouette` | eine Gestalt formt sich und zerfällt |
+| `ebene` | ein eigenes Bild liegt über dem Hintergrund |
+| `ruhe` | ruhige Zone: Effekte im Feld laufen gedämpft |
 
-`schimmer` und `bahn` haben statt eines Feldes eine Strecke: Sie beginnt bei
-`x`, `y` und endet bei `zu_x`, `zu_y`; `breite` ist dann die Größe des
-Dings. Eine Bahn darf knapp außerhalb des Bildes beginnen und enden (-20 bis
-120).
+`schimmer`, `bahn`, `flug` und `kegel` haben statt eines Feldes eine
+Strecke: Sie beginnt bei `x`, `y` und endet bei `zu_x`, `zu_y`; `breite`
+ist dann die Größe des Dings. Eine Bahn darf knapp außerhalb des Bildes
+beginnen und enden (-20 bis 120). Beim Kegel ist der Anfang die Lichtquelle.
+
+Alle weiteren Angaben sind freiwillig; fehlen sie, gilt das Übliche der Art:
+
+| Feld | Bedeutung |
+| --- | --- |
+| `richtung` | Grad: 0 rechts, 90 abwärts, 180 links, 270 aufwärts |
+| `pendeln` | `true`: Nebel pendelt statt durchzuziehen |
+| `ausduennen`, `duenn_richtung` | Teilchen werden zu einer Seite hin weniger (0 bis 1, Grad) |
+| `form` | `herzschlag`, `wabern`, `atmen`, `fledermaus`, `vogel`, `welle`, `bleibt` |
+| `farbe2` | zweite Farbe, zu der der Effekt wechselt |
+| `auf`, `halten`, `ab` | Sekunden zum Aufblenden, Halten und Abblenden eines Ereignisses |
+| `wiederholen` | so oft blinkt es je Ereignis (1 bis 20) |
+| `mischung` | `aufhellen`, `bildschirm`, `abdunkeln` oder `normal` |
+| `ausloeser`, `kopplung` | Name eines anderen Effekts und wie dieser wirkt: `folgen` (so hell wie er), `ausloesen` (kommt nach ihm) oder `verstaerken` (wird mit ihm stärker) |
+| `verzoegerung`, `verstaerkung` | Sekunden Abstand zum anderen, Stärke der Verstärkung (0 bis 5) |
+| `ruhezone` | `false`: die ruhige Zone dämpft diesen Effekt nicht |
+| `winkel`, `oeffnung` | Drehwinkel bei `drehen` und `kegel`, Öffnung des Kegels |
+| `weite` | wie weit sich etwas bewegt, in Prozent der Bildhöhe |
+| `punkte` | feste Punkte `[[x, y], …]` für `lichter` und `lauflicht`, höchstens 200 |
+| `anker` | wo ein wehender oder drehender Bildteil festhängt: `links`, `rechts`, `oben`, `unten` |
+| `bild` | Dateiname eines Ebenen-Bildes |
+
+Ebenen-Bilder liegen in einem Ordner neben dem Hintergrund, der wie das Bild
+mit dem Zusatz `.ebenen` heißt, zum Beispiel `Phönix.png.ebenen/Kopf.png`.
+In `bild` steht nur der Dateiname. Beim Hinzufügen eines Bildes kommt dieser
+Ordner mit, wenn er neben der Ursprungsdatei liegt (`Bild.png.ebenen` oder
+`Bild.ebenen`).
 
 Je Bild sind höchstens 40 Effekte möglich. Werte außerhalb ihrer Grenzen
 rückt die App beim Lesen zurecht. Ist die Datei nicht lesbar oder kennt sie

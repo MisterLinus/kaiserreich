@@ -74,6 +74,10 @@ pub struct Hauptmenue {
     /// Zeigt nur Hintergründe mit dieser Markierung. Leer: alle.
     #[serde(default)]
     pub markierung: String,
+    /// Zeigt die Hintergründe in zufälliger Reihenfolge. Gemischt wird
+    /// einmal beim Start der App; bis zum nächsten Start bleibt es dabei.
+    #[serde(default)]
+    pub zufaellig: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -87,6 +91,7 @@ impl Default for Hauptmenue {
             lautstaerke: standard_lautstaerke(),
             effekte: true,
             markierung: String::new(),
+            zufaellig: false,
             weitere: toml::Table::new(),
         }
     }
@@ -438,6 +443,10 @@ impl Datenordner {
                 let effekte = crate::effekte::datei_zu(&pfad);
                 if effekte.is_file() {
                     let _ = fs::rename(&effekte, crate::effekte::datei_zu(&ziel));
+                }
+                let ebenen = crate::effekte::ebenen_zu(&pfad);
+                if ebenen.is_dir() {
+                    let _ = fs::rename(&ebenen, crate::effekte::ebenen_zu(&ziel));
                 }
                 let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 neu.push(Listeneintrag::neu(&name, bereich.angaben.einstellungen.menue_hintergruende, &bereich.angaben.name));
