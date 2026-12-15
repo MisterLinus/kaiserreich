@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use kaiserreich_kern::Fehler;
-use kaiserreich_kern::artikel::{Absatz, AbsatzAngaben, Angabe, Artikel, Feld, Wert};
+use kaiserreich_kern::artikel::{Absatz, AbsatzAngaben, Angabe, Artikel, Beziehung, Feld, Wert};
 use kaiserreich_kern::kennung::{AbsatzId, Kennung};
 use kaiserreich_kern::sicht::{Betrachter, Sicht};
 use kaiserreich_kern::zeit::{Weltdatum, Zeitraum};
@@ -172,6 +172,7 @@ fn alle_wertarten_in_feldern() {
                 wert: Wert::Ganzzahl(3),
                 zeit: Some(Zeitraum::von_bis(Some(Weltdatum::monat(1230, 2)), None)),
                 sicht: Some(Sicht::Auswahl { spieler: vec![k("annaanna")], gruppen: vec![k("heldenrunde")] }),
+                rolle: Some("Hüterin".into()),
             }]),
         ),
     ]
@@ -179,6 +180,11 @@ fn alle_wertarten_in_feldern() {
     .map(|(name, feld)| (name.to_string(), feld))
     .collect();
     a.kopf.felder = felder;
+    a.kopf.unter = Some("Spieler Charakter".into());
+    a.kopf.beziehungen = vec![
+        Beziehung { art: "eltern".into(), ziel: k("mutter01"), name: None, zeit: None, sicht: None },
+        Beziehung { art: "eigenes".into(), ziel: k("freund01"), name: Some("Schwurbruder".into()), zeit: Some(Zeitraum::von_bis(Some(Weltdatum::jahr(1230)), None)), sicht: Some(Sicht::Spielleiter) },
+    ];
     let b = Artikel::lies(&a.schreibe().unwrap()).unwrap();
     assert_eq!(a, b);
 }

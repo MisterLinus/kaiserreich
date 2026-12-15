@@ -47,6 +47,9 @@ pub enum Fehler {
     #[error("Im Ordner {0} liegt kein Kanka-Export (es fehlen campaign.json und der Ordner characters).")]
     KeinKankaExport(PathBuf),
 
+    #[error("Der Aufbau des Arbeitsbereichs stimmt nicht: {0}")]
+    AufbauUngueltig(String),
+
     #[error("Es ließ sich kein Datenordner bestimmen.")]
     KeinDatenort,
 
@@ -173,6 +176,7 @@ impl Fehler {
             Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeineSchrift(_) => "keine_schrift",
             Fehler::KeinKankaExport(_) => "kein_kanka_export",
+            Fehler::AufbauUngueltig(_) => "aufbau_ungueltig",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
             Fehler::Archiv { .. } => "archiv",

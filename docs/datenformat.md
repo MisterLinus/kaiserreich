@@ -40,6 +40,8 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
   World of Empire/            ein Arbeitsbereich (Welt, Kampagne, Schreibprojekt)
     arbeitsbereich.toml       Name, Art, Kennung, Formatversion und die
                               eigenen Einstellungen des Bereichs
+    aufbau.toml               Kategorien, Unter-Kategorien, Felder, Stände und
+                              Beziehungsarten (siehe „Aufbau eines Arbeitsbereichs“)
     artikel/                  alle Artikel als Markdown-Dateien, Unterordner frei
     medien/                   Bilder, Musik, Videos
     speicherplaetze/          bis zu fünf Speicherplätze des Arbeitsbereichs
@@ -462,7 +464,8 @@ Diese beiden Dinge ändern sich nie mehr, weil alle Verlinkungen daran hängen.
 kaiserreich: 1
 id: kanka7038164
 titel: Abel Vollach
-typ: charakter
+typ: lebewesen
+unter: NPC
 sicht: alle
 stand: Altstand
 tags: [Märtyrer]
@@ -474,6 +477,12 @@ felder:
       zeit: { von: 1202, bis: 1211 }
     - wert: Heimlicher Spion
       sicht: spielleiter
+  mitgliedschaft:
+    - wert: k7m2q9x4p1z0a
+      rolle: Kundschafter
+beziehungen:
+  - { art: eltern, ziel: r5t8w2c6v9b3n }
+  - { art: eigenes, name: Schwurbruder, ziel: h4j7k1m5n8p2q }
 absaetze:
   geheim1: { sicht: spielleiter }
   krieg11: { zeit: { von: 1211-03-05 } }
@@ -494,12 +503,14 @@ In Wahrheit arbeitete er für die Marquise.
 | --- | --- |
 | `kaiserreich` | Formatversion der Datei |
 | `id` | feste Kennung |
-| `titel`, `typ` | Anzeigename und Artikeltyp; der Typ ist frei wählbar |
+| `titel`, `typ` | Anzeigename und Kategorie (Kennung aus dem Aufbau); frei wählbar |
+| `unter` | Unter-Kategorie innerhalb der Kategorie |
 | `sicht` | Geheimnisstufe: `alle`, `spielleiter` oder `{ spieler: [...], gruppen: [...] }`. Fehlt sie, gilt `spielleiter` |
 | `stand` | Bearbeitungsstand, frei |
 | `uebergeordnet` | Kennung des übergeordneten Artikels |
 | `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender` |
-| `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit` und `sicht` |
+| `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
+| `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
 | `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID |
 | `herkunft` | woher der Artikel stammt, etwa Kanka-Nummern |
 | alles andere | bleibt beim Speichern unverändert erhalten |
@@ -510,6 +521,46 @@ Kalender hat: `1215`, `1215-07` oder `1215-07-34`. Gelesen wird auch `34.7.1215`
 **Absätze** sind durch Leerzeilen getrennte Blöcke: Text, Überschrift, Liste,
 Tabelle oder Codeblock. Fehlt eine Absatz-ID, vergibt die App sie beim
 nächsten Speichern.
+
+## Aufbau eines Arbeitsbereichs
+
+`aufbau.toml` im Ordner des Arbeitsbereichs legt fest, welche Kategorien es
+gibt, welche Unter-Kategorien und Felder jede hat, welche Bearbeitungsstände
+und welche Arten von Beziehungen. Fehlt die Datei, ist der Aufbau leer und
+Artikel bleiben trotzdem lesbar. Die App speichert nur einen stimmigen
+Aufbau: Kennungen einmalig, Verweisfelder zeigen auf vorhandene Kategorien,
+Gegenstücke von Beziehungen passen zusammen.
+
+```toml
+formatversion = 1
+staende = ["Altstand", "Neu"]
+start_stand = "Altstand"
+
+[[kategorie]]
+kennung = "lebewesen"          # steht in den Artikeln unter typ
+name = "Lebewesen"
+unter = ["NPC", "Sonstiges"]
+
+[[kategorie.feld]]
+kennung = "volk"               # Schlüssel unter felder
+name = "Volk"
+art = "verweis"                # text, zahl, auswahl oder verweis
+ziel = ["voelker"]             # bei verweis: erlaubte Kategorien
+mehrfach = true                # mehrere Werte
+mit_zeit = false               # jeder Wert mit eigener Gültigkeit
+mit_rolle = false              # jeder Wert mit Rolle
+vorschlaege = false            # beim Tippen vorhandene Werte vorschlagen
+im_stammbaum = true            # als Zeichen im Stammbaum
+
+[[beziehung]]
+kennung = "eltern"
+name = "Elternteil"
+gegenstueck = "kind"           # fehlt es, gilt die Beziehung beidseitig
+```
+
+Bei `art = "auswahl"` stehen die erlaubten Werte in `optionen`. Eine
+Beziehungsart mit `frei = true` trägt einen frei gewählten Namen.
+Unbekannte Angaben bleiben beim Speichern erhalten.
 
 ## Versionen
 

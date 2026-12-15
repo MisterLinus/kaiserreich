@@ -21,7 +21,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-pub use kopf::{AbsatzAngaben, Angabe, Feld, Kopf, Wert};
+pub use kopf::{AbsatzAngaben, Angabe, Beziehung, Feld, Kopf, Wert};
 pub use text::Absatz;
 
 use crate::ablage;

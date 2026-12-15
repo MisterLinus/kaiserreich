@@ -32,6 +32,7 @@
 
 pub mod ablage;
 pub mod archiv;
+pub mod aufbau;
 pub mod artikel;
 pub mod dateiname;
 pub mod datenordner;

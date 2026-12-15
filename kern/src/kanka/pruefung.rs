@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::html::{self, Marke};
+use crate::aufbau::Aufbau;
 use super::{Eintrag, Export, modul_zu_verweis, modulname, wahr};
 
 /// Marken, die sich ohne Weiteres in Markdown ausdrücken lassen.
@@ -35,13 +36,16 @@ pub fn sichtbarkeit(nr: Option<u64>) -> &'static str {
 
 // ---------- Zuordnung ----------
 
-/// Eine Regel: Einträge eines Kanka-Ordners mit diesen Typen wandern in
-/// diese Kategorie. Ohne Typen gilt die Regel für alle übrigen des Ordners.
+/// Eine Regel: Einträge eines Kanka-Ordners mit diesen Typen oder diesen
+/// Namen wandern in diese Kategorie. Namen gehen vor Typen. Ohne Typen und
+/// Namen gilt die Regel für alle übrigen des Ordners.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Regel {
     pub modul: String,
     #[serde(default)]
     pub typen: Vec<String>,
+    #[serde(default)]
+    pub namen: Vec<String>,
     pub kategorie: String,
     pub unter: String,
     /// Unsicherer Vorschlag, den Linus prüfen sollte.
@@ -53,6 +57,18 @@ pub struct Regel {
 pub struct Zuordnung {
     #[serde(default, rename = "regel")]
     pub regeln: Vec<Regel>,
+    #[serde(default, rename = "feld")]
+    pub felder: Vec<Feldregel>,
+}
+
+/// Ein Kanka-Feld, das beim Import in ein Feld des Aufbaus wandert.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Feldregel {
+    pub modul: String,
+    /// Pfad im Kanka-Eintrag, etwa `sex` oder `character_races[].race_id`.
+    pub kanka: String,
+    /// Kennung des Feldes im Aufbau.
+    pub feld: String,
 }
 
 /// So heißt ein Eintrag ohne Typ in Regeln und Bericht.
@@ -63,14 +79,19 @@ impl Zuordnung {
         toml::from_str(text)
     }
 
-    /// Die erste passende Regel. Typen vergleicht sie ohne Groß- und Kleinschreibung.
-    pub fn fuer(&self, modul: &str, typ: Option<&str>) -> Option<&Regel> {
-        let typ = typ.unwrap_or(OHNE_TYP).to_lowercase();
-        self.regeln
-            .iter()
-            .filter(|r| r.modul == modul)
-            .find(|r| r.typen.iter().any(|t| t.to_lowercase() == typ))
-            .or_else(|| self.regeln.iter().find(|r| r.modul == modul && r.typen.is_empty()))
+    /// Die erste passende Regel, zuerst nach Name, dann nach Typ. Beides
+    /// vergleicht sie ohne Groß- und Kleinschreibung.
+    pub fn fuer(&self, modul: &str, typ: Option<&str>, name: &str) -> Option<&Regel> {
+        self.nach_name(modul, name).or_else(|| {
+            let typ = typ.unwrap_or(OHNE_TYP).to_lowercase();
+            let hier = || self.regeln.iter().filter(move |r| r.modul == modul);
+            hier().find(|r| r.typen.iter().any(|t| t.to_lowercase() == typ)).or_else(|| hier().find(|r| r.typen.is_empty() && r.namen.is_empty()))
+        })
+    }
+
+    fn nach_name(&self, modul: &str, name: &str) -> Option<&Regel> {
+        let name = name.trim().to_lowercase();
+        self.regeln.iter().find(|r| r.modul == modul && r.namen.iter().any(|n| n.trim().to_lowercase() == name))
     }
 }
 
@@ -98,6 +119,8 @@ pub struct Modulzahl {
 pub struct Zuordnungszeile {
     pub modul: String,
     pub typ: String,
+    /// Über die Namensliste zugeordnet statt über den Typ.
+    pub nach_name: bool,
     pub anzahl: usize,
     pub ziel: Option<(String, String, bool)>,
 }
@@ -142,6 +165,12 @@ pub struct Bericht {
     pub zeiten: Vec<(String, usize)>,
     pub gleiche_namen: Vec<(String, Vec<String>)>,
     pub zuordnung: Vec<Zuordnungszeile>,
+    /// Namen aus Namensregeln, die zu keinem Eintrag passen.
+    pub namen_ohne_treffer: Vec<Fund>,
+    /// Kanka-Feld, Ordner, Feld im Aufbau, wie viele Einträge es füllen.
+    pub feldzahlen: Vec<(String, String, String, usize)>,
+    /// Was an Zuordnung und Aufbau nicht zusammenpasst. Nur mit Aufbau geprüft.
+    pub aufbau_maengel: Option<Vec<String>>,
     pub unlesbar: Vec<Fund>,
 }
 
@@ -184,7 +213,7 @@ fn felder(wert: &Value, pfad: &str, tiefe: usize, ziel: &mut BTreeMap<String, us
     }
 }
 
-pub fn pruefe(export: &Export, zuordnung: &Zuordnung) -> Bericht {
+pub fn pruefe(export: &Export, zuordnung: &Zuordnung, aufbau: Option<&Aufbau>) -> Bericht {
     let mut b = Bericht { wurzel: export.wurzel.display().to_string(), kanka_version: export.kanka_version.clone(), ..Default::default() };
     b.unlesbar = export.unlesbar.iter().map(|(p, g)| Fund { eintrag: p.display().to_string(), was: g.clone() }).collect();
 
@@ -206,7 +235,10 @@ pub fn pruefe(export: &Export, zuordnung: &Zuordnung) -> Bericht {
     let mut zeiten: BTreeMap<String, usize> = BTreeMap::new();
     let mut bilder: BTreeMap<String, usize> = BTreeMap::new();
     let mut namen: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut zuordnung_zahl: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut zuordnung_zahl: BTreeMap<(String, String, bool), usize> = BTreeMap::new();
+    let mut feldzahl: BTreeMap<(String, String), usize> = BTreeMap::new();
+    // Kategorie, Feld, Ordner und Kanka-Feld, wo ein Eintrag das Feld wirklich füllt.
+    let mut gebraucht: BTreeSet<(String, String, String, String)> = BTreeSet::new();
 
     for modul in export.module() {
         let mut zahl = Modulzahl { modul: modul.to_string(), ..Default::default() };
@@ -221,7 +253,17 @@ pub fn pruefe(export: &Export, zuordnung: &Zuordnung) -> Bericht {
             felder(&e.roh, "", 0, &mut felder_hier, &mut BTreeSet::new());
             plus(b.typen.entry(modul.to_string()).or_default(), e.typ().unwrap_or(OHNE_TYP).to_string());
             plus(b.status.entry(modul.to_string()).or_default(), e.status().map(|s| s.to_string()).unwrap_or_else(|| "ohne".into()));
-            plus(&mut zuordnung_zahl, (modul.to_string(), e.typ().unwrap_or(OHNE_TYP).to_string()));
+            let nach_name = zuordnung.nach_name(modul, e.name()).is_some();
+            plus(&mut zuordnung_zahl, (modul.to_string(), e.typ().unwrap_or(OHNE_TYP).to_string(), nach_name));
+            let ziel = zuordnung.fuer(modul, e.typ(), e.name());
+            for f in zuordnung.felder.iter().filter(|f| f.modul == modul) {
+                if gefuellt(&e.roh, &f.kanka) {
+                    plus(&mut feldzahl, (modul.to_string(), f.kanka.clone()));
+                    if let Some(r) = ziel {
+                        gebraucht.insert((r.kategorie.clone(), f.feld.clone(), modul.to_string(), f.kanka.clone()));
+                    }
+                }
+            }
             namen.entry(e.name().trim().to_lowercase()).or_default().push(bezeichnung(e));
             let wer = bezeichnung(e);
 
@@ -406,18 +448,80 @@ pub fn pruefe(export: &Export, zuordnung: &Zuordnung) -> Bericht {
     for modul in export.module() {
         let mut zeilen: Vec<Zuordnungszeile> = zuordnung_zahl
             .iter()
-            .filter(|((m, _), _)| m == modul)
-            .map(|((m, t), n)| Zuordnungszeile {
-                modul: m.clone(),
-                typ: t.clone(),
-                anzahl: *n,
-                ziel: zuordnung.fuer(m, (t != OHNE_TYP).then_some(t.as_str())).map(|r| (r.kategorie.clone(), r.unter.clone(), r.pruefen)),
+            .filter(|((m, _, _), _)| m == modul)
+            .map(|((m, t, nach_name), n)| {
+                let regel = if *nach_name {
+                    // Alle Einträge dieser Zeile hat eine Namensregel erfasst; welche, zeigt das erste Ziel.
+                    export.im_modul(m).find(|e| e.typ().unwrap_or(OHNE_TYP) == t && zuordnung.nach_name(m, e.name()).is_some()).and_then(|e| zuordnung.nach_name(m, e.name()))
+                } else {
+                    zuordnung.fuer(m, (t != OHNE_TYP).then_some(t.as_str()), "")
+                };
+                Zuordnungszeile { modul: m.clone(), typ: t.clone(), nach_name: *nach_name, anzahl: *n, ziel: regel.map(|r| (r.kategorie.clone(), r.unter.clone(), r.pruefen)) }
             })
             .collect();
         zeilen.sort_by(|a, b| b.anzahl.cmp(&a.anzahl).then(a.typ.cmp(&b.typ)));
         b.zuordnung.extend(zeilen);
     }
+    for r in &zuordnung.regeln {
+        for n in &r.namen {
+            if !export.im_modul(&r.modul).any(|e| e.name().trim().to_lowercase() == n.trim().to_lowercase()) {
+                b.namen_ohne_treffer.push(Fund { eintrag: modulname(&r.modul).to_string(), was: n.clone() });
+            }
+        }
+    }
+    b.feldzahlen = zuordnung.felder.iter().map(|f| (f.kanka.clone(), f.modul.clone(), f.feld.clone(), feldzahl.get(&(f.modul.clone(), f.kanka.clone())).copied().unwrap_or(0))).collect();
+    b.aufbau_maengel = aufbau.map(|a| passt_zum_aufbau(a, zuordnung, &gebraucht));
     b
+}
+
+/// Ob ein Pfad wie `character_races[].race_id` im Eintrag einen Wert hat.
+pub fn gefuellt(wert: &Value, pfad: &str) -> bool {
+    let Some((kopf, rest)) = pfad.split_once('.').map(|(a, b)| (a, Some(b))).or(Some((pfad, None))) else { return false };
+    let (name, liste) = match kopf.strip_suffix("[]") {
+        Some(n) => (n, true),
+        None => (kopf, false),
+    };
+    let teil = &wert[name];
+    let weiter = |v: &Value| match rest {
+        Some(r) => gefuellt(v, r),
+        None => match v {
+            Value::Null => false,
+            Value::String(s) => !s.trim().is_empty(),
+            Value::Array(a) => !a.is_empty(),
+            _ => true,
+        },
+    };
+    if liste { teil.as_array().is_some_and(|a| a.iter().any(weiter)) } else { weiter(teil) }
+}
+
+/// Prüft, ob jede Kategorie, Unter-Kategorie und jedes Feld der Zuordnung im Aufbau steht.
+fn passt_zum_aufbau(aufbau: &Aufbau, zuordnung: &Zuordnung, gebraucht: &BTreeSet<(String, String, String, String)>) -> Vec<String> {
+    let mut m = aufbau.maengel();
+    let mut gemeldet = BTreeSet::new();
+    for r in &zuordnung.regeln {
+        match aufbau.kategorie_namens(&r.kategorie) {
+            None => {
+                if gemeldet.insert(r.kategorie.clone()) {
+                    m.push(format!("Die Kategorie „{}“ aus der Zuordnung fehlt im Aufbau.", r.kategorie));
+                }
+            }
+            Some(k) if !k.unter.iter().any(|u| u.to_lowercase() == r.unter.to_lowercase()) => {
+                if gemeldet.insert(format!("{}/{}", r.kategorie, r.unter)) {
+                    m.push(format!("Die Unter-Kategorie „{}“ fehlt in {} im Aufbau.", r.unter, k.name));
+                }
+            }
+            _ => {}
+        }
+    }
+    // Ein Feld muss nur dort stehen, wo ein Eintrag es wirklich mitbringt.
+    for (kat, feld, modul, kanka) in gebraucht {
+        if let Some(k) = aufbau.kategorie_namens(kat) {
+            if !k.felder.iter().any(|x| &x.kennung == feld) && gemeldet.insert(format!("{}:{feld}", k.name)) {
+                m.push(format!("Das Feld „{feld}“ (aus Kanka {} {kanka}) fehlt in {} im Aufbau.", modulname(modul), k.name));
+            }
+        }
+    }
+    m
 }
 
 fn pruefe_html(text: &str, wer: &str, b: &mut Bericht) {
@@ -510,15 +614,16 @@ impl Bericht {
             }
         }
 
-        let _ = writeln!(w, "## 3. Vorschlag für die Zuordnung\n");
-        let _ = writeln!(w, "Ein Fragezeichen heißt: unsicherer Vorschlag, bitte prüfen. „—“ heißt: keine Regel passt.\n");
+        let _ = writeln!(w, "## 3. Zuordnung zu den Kategorien\n");
+        let _ = writeln!(w, "Ein Fragezeichen heißt: unsicherer Vorschlag, bitte prüfen. „—“ heißt: keine Regel passt. „nach Namensliste“ heißt: zugeordnet über den Namen statt über den Typ.\n");
         let _ = writeln!(w, "| Kanka-Ordner | Kanka-Typ | Einträge | Kategorie | Unter-Kategorie |\n|---|---|---:|---|---|");
         for z in &self.zuordnung {
             let (k, u) = match &z.ziel {
                 Some((k, u, p)) => (k.clone(), format!("{u}{}", if *p { " ?" } else { "" })),
                 None => ("—".into(), "—".into()),
             };
-            let _ = writeln!(w, "| {} | {} | {} | {k} | {u} |", modulname(&z.modul), z.typ, z.anzahl);
+            let typ = if z.nach_name { format!("{}, nach Namensliste", z.typ) } else { z.typ.clone() };
+            let _ = writeln!(w, "| {} | {typ} | {} | {k} | {u} |", modulname(&z.modul), z.anzahl);
         }
         let mut je_kategorie: BTreeMap<&str, usize> = BTreeMap::new();
         for z in &self.zuordnung {
@@ -526,6 +631,32 @@ impl Bericht {
         }
         let unsicher: usize = self.zuordnung.iter().filter(|z| z.ziel.as_ref().is_none_or(|x| x.2)).map(|z| z.anzahl).sum();
         let _ = writeln!(w, "\nJe Kategorie: {}. Unsicher oder ohne Regel: {unsicher} Einträge.\n", je_kategorie.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "));
+        if !self.namen_ohne_treffer.is_empty() {
+            let _ = writeln!(w, "**Namen in der Zuordnung, die zu keinem Eintrag passen** ({}):\n", self.namen_ohne_treffer.len());
+            liste(w, &self.namen_ohne_treffer, 100);
+            let _ = writeln!(w);
+        }
+        if !self.feldzahlen.is_empty() {
+            let _ = writeln!(w, "**Felder aus Kanka** (wie viele Einträge das Kanka-Feld füllen):\n");
+            let _ = writeln!(w, "| Kanka-Ordner | Kanka-Feld | Feld im Aufbau | gefüllt |\n|---|---|---|---:|");
+            for (kanka, modul, feld, n) in &self.feldzahlen {
+                let _ = writeln!(w, "| {} | `{kanka}` | {feld} | {n} |", modulname(modul));
+            }
+            let _ = writeln!(w);
+        }
+        match &self.aufbau_maengel {
+            None => {}
+            Some(m) if m.is_empty() => {
+                let _ = writeln!(w, "**Abgleich mit dem Aufbau:** Alle Kategorien, Unter-Kategorien und Felder der Zuordnung stehen im Aufbau.\n");
+            }
+            Some(m) => {
+                let _ = writeln!(w, "**Abgleich mit dem Aufbau: {} Mängel**\n", m.len());
+                for x in m {
+                    let _ = writeln!(w, "- {x}");
+                }
+                let _ = writeln!(w);
+            }
+        }
 
         let _ = writeln!(w, "## 4. Text: was beim Umwandeln Schwierigkeiten macht\n");
         let mut m: Vec<_> = self.marken.iter().collect();
@@ -636,7 +767,7 @@ mod tests {
     fn probe(wurzel: &Path) {
         fs::write(wurzel.join("info.json"), r#"{"kanka_version":"4.1"}"#).unwrap();
         lege(wurzel, "characters", "anna", json!({
-            "id": 1, "name": "Anna", "is_private": 0, "is_personality_visible": true,
+            "id": 1, "name": "Anna", "is_private": 0, "is_personality_visible": true, "sex": "weiblich",
             "character_races": [{"race_id": 10, "is_private": false}],
             "character_families": [{"family_id": 99, "is_private": true}],
             "organisation_memberships": [],
@@ -676,6 +807,40 @@ mod tests {
         kategorie = "Lebewesen"
         unter = "Sonstiges"
         pruefen = true
+
+        [[regel]]
+        modul = "races"
+        namen = ["zwerge ", "Gibtsnicht"]
+        kategorie = "Völker"
+        unter = "Spielbar"
+
+        [[feld]]
+        modul = "characters"
+        kanka = "character_races[].race_id"
+        feld = "volk"
+
+        [[feld]]
+        modul = "characters"
+        kanka = "sex"
+        feld = "geschlecht"
+    "#;
+
+    const AUFBAU: &str = r#"
+        [[kategorie]]
+        kennung = "lebewesen"
+        name = "Lebewesen"
+        unter = ["NPC", "Sonstiges"]
+        [[kategorie.feld]]
+        kennung = "volk"
+        name = "Volk"
+        art = "verweis"
+        ziel = ["voelker"]
+        mehrfach = true
+
+        [[kategorie]]
+        kennung = "voelker"
+        name = "Völker"
+        unter = ["Nicht spielbar"]
     "#;
 
     #[test]
@@ -684,7 +849,7 @@ mod tests {
         probe(tmp.path());
         let vorher: Vec<_> = walk(tmp.path());
         let export = Export::lies(tmp.path()).unwrap();
-        let b = pruefe(&export, &Zuordnung::aus_toml(REGELN).unwrap());
+        let b = pruefe(&export, &Zuordnung::aus_toml(REGELN).unwrap(), Some(&Aufbau::aus_toml(AUFBAU).unwrap()));
         assert_eq!(walk(tmp.path()), vorher, "der Export bleibt unberührt");
 
         assert_eq!(b.module.iter().map(|m| (m.modul.as_str(), m.eintraege)).collect::<Vec<_>>(), [("characters", 2), ("races", 1), ("locations", 1)]);
@@ -719,10 +884,18 @@ mod tests {
         assert_eq!(npc.ziel, Some(("Lebewesen".into(), "NPC".into(), false)));
         let sc = b.zuordnung.iter().find(|z| z.typ == "Spieler Charakter").unwrap();
         assert_eq!(sc.ziel, Some(("Lebewesen".into(), "Sonstiges".into(), true)), "die Regel ohne Typen fängt den Rest");
-        assert!(b.zuordnung.iter().find(|z| z.modul == "races").unwrap().ziel.is_none());
+        let zwerge = b.zuordnung.iter().find(|z| z.modul == "races").unwrap();
+        assert!(zwerge.nach_name, "der Name geht vor, ohne Rücksicht auf Groß- und Kleinschreibung und Leerzeichen");
+        assert_eq!(zwerge.ziel, Some(("Völker".into(), "Spielbar".into(), false)));
+        assert_eq!(b.namen_ohne_treffer, [Fund { eintrag: "Völker".into(), was: "Gibtsnicht".into() }]);
+        assert_eq!(b.feldzahlen, [("character_races[].race_id".into(), "characters".into(), "volk".into(), 1), ("sex".into(), "characters".into(), "geschlecht".into(), 1)]);
+        let maengel = b.aufbau_maengel.clone().unwrap();
+        assert_eq!(maengel.len(), 2, "{maengel:?}");
+        assert!(maengel.iter().any(|m| m.contains("„Spielbar“ fehlt in Völker")));
+        assert!(maengel.iter().any(|m| m.contains("„geschlecht“")));
 
         let text = b.markdown();
-        for teil in ["# Prüfbericht Kanka-Export", "## 3. Vorschlag für die Zuordnung", "| Charaktere | Spieler Charakter | 1 | Lebewesen | Sonstiges ? |", "[location:999]"] {
+        for teil in ["# Prüfbericht Kanka-Export", "## 3. Zuordnung zu den Kategorien", "| Charaktere | Spieler Charakter | 1 | Lebewesen | Sonstiges ? |", "[location:999]"] {
             assert!(text.contains(teil), "{teil}");
         }
     }

@@ -28,8 +28,11 @@ pub struct Kopf {
     /// Feste Kennung. Ändert sich nie, auch nicht beim Umbenennen.
     pub id: Kennung,
     pub titel: String,
-    /// Artikeltyp, zum Beispiel `charakter` oder `ort`. Frei wählbar.
+    /// Kategorie, zum Beispiel `lebewesen` oder `welt` (Kennung aus dem Aufbau). Frei wählbar.
     pub typ: String,
+    /// Unter-Kategorie innerhalb der Kategorie, zum Beispiel „NPC“.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unter: Option<String>,
     /// Wer den Artikel sehen darf. Fehlt die Angabe, nur die Spielleitung.
     #[serde(default)]
     pub sicht: Sicht,
@@ -48,6 +51,9 @@ pub struct Kopf {
     /// Frei definierbare Angaben wie Alter, Rang oder Titel.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub felder: BTreeMap<String, Feld>,
+    /// Verbindungen zu anderen Artikeln, etwa Eltern oder Ehe für Stammbäume.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beziehungen: Vec<Beziehung>,
     /// Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub absaetze: BTreeMap<AbsatzId, AbsatzAngaben>,
@@ -69,12 +75,14 @@ impl Kopf {
             id: Kennung::neu(),
             titel: titel.into(),
             typ: typ.into(),
+            unter: None,
             sicht: Sicht::default(),
             stand: None,
             uebergeordnet: None,
             tags: Vec::new(),
             zeit: None,
             felder: BTreeMap::new(),
+            beziehungen: Vec::new(),
             absaetze: BTreeMap::new(),
             herkunft: Map::new(),
             erstellt: jetzt,
@@ -111,6 +119,25 @@ pub enum Feld {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Angabe {
     pub wert: Wert,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zeit: Option<Zeitraum>,
+    /// Fehlt die Angabe, gilt die Sichtbarkeit des Artikels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sicht: Option<Sicht>,
+    /// Rolle, etwa „Hohepriester“ bei einer Mitgliedschaft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolle: Option<String>,
+}
+
+/// Eine Verbindung zu einem anderen Artikel, etwa Elternteil oder Ehe.
+/// Die Art ist eine Kennung aus den Beziehungsarten des Aufbaus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Beziehung {
+    pub art: String,
+    pub ziel: Kennung,
+    /// Frei gewählter Name bei Beziehungsarten wie „Eigenes“.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zeit: Option<Zeitraum>,
     /// Fehlt die Angabe, gilt die Sichtbarkeit des Artikels.

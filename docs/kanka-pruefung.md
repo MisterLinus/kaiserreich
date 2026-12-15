@@ -4,7 +4,7 @@ Phase 2, Schritt 1. Ein Leseprogramm geht den ganzen entpackten Kanka-Export
 durch und schreibt einen Bericht. Der Export wird dabei nur gelesen.
 
 ```
-cargo run -p kaiserreich-kern --release --example kanka_pruefung -- <Export> <Bericht.md> [Zuordnung.toml]
+cargo run -p kaiserreich-kern --release --example kanka_pruefung -- <Export> <Bericht.md> [Zuordnung.toml] [Aufbau.toml]
 ```
 
 - **Export:** der entpackte Ordner mit `campaign.json`, `characters/`, `gallery/` …
@@ -21,7 +21,23 @@ typen = ["NPC"]             # Kanka-Typen; ohne „typen“: alle übrigen des O
 kategorie = "Lebewesen"
 unter = "NPC"
 pruefen = false             # true: unsicherer Vorschlag
+
+[[regel]]
+modul = "races"
+namen = ["Zwerge"]           # Namen gehen vor Typen
+kategorie = "Völker"
+unter = "Sterbliche Völker"
+
+[[feld]]
+modul = "characters"
+kanka = "character_races[].race_id"   # Pfad im Kanka-Eintrag
+feld = "volk"                         # Feld im Aufbau
 ```
+
+- **Aufbau.toml:** der Aufbau des Arbeitsbereichs (siehe `datenformat.md`).
+  Mit ihm prüft der Bericht, ob jede Kategorie, Unter-Kategorie und jedes
+  Feld der Zuordnung dort steht. Ein Feld muss nur in Kategorien stehen, in
+  denen ein Eintrag es wirklich mitbringt.
 
 Der Bericht enthält: Einträge je Ordner, Typen und Statuswerte, den
 Zuordnungsvorschlag, HTML-Stellen, die beim Umwandeln Schwierigkeiten machen,
