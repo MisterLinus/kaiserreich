@@ -13,7 +13,7 @@ use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
 use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
-use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Setzung, Verlinkung, Vorschlaege};
+use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::zeit::Weltdatum;
@@ -255,6 +255,30 @@ pub(crate) async fn wiki_verlinken(zustand: State<'_, Zustand>, id: String, setz
 pub(crate) async fn wiki_entlinken(zustand: State<'_, Zustand>, id: String, setzungen: Vec<Setzung>) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_bereich(&zustand, &id, |w, _, _| verlinkung::entlinke(w.verzeichnis, &setzungen))
+}
+
+/// Lässt Schlagwort-Dateien (JSON Lines) wählen und zeigt, was sie ändern
+/// würden. Ändert nichts. Liefert null, wenn der Nutzer abbricht.
+#[tauri::command]
+pub(crate) async fn wiki_schlagworte_pruefen(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<Schlagwortplan>, Fehler> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(wahl) = app.dialog().file().set_title("Schlagwort-Dateien wählen").add_filter("Schlagworte (.jsonl)", &["jsonl", "json", "txt"]).blocking_pick_files() else {
+        return Ok(None);
+    };
+    let mut dateien = Vec::new();
+    for pfad in wahl.into_iter().filter_map(|w| w.into_path().ok()) {
+        let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let inhalt = std::fs::read(&pfad).map_err(|quelle| Fehler::Datei { pfad: pfad.clone(), quelle })?;
+        dateien.push((name, String::from_utf8_lossy(&inhalt).trim_start_matches('\u{feff}').to_string()));
+    }
+    mit_bereich(&zustand, &id, |w, _, _| Ok(Some(w.pruefe_schlagworte(&dateien))))
+}
+
+/// Schlagworte festgeschrieben übernehmen, oder mit `zurueck` den alten Stand.
+#[tauri::command]
+pub(crate) async fn wiki_schlagworte_uebernehmen(zustand: State<'_, Zustand>, id: String, liste: Vec<Uebernahme>, zurueck: bool) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, _| verlinkung::uebernimm_schlagworte(w.verzeichnis, &liste, zurueck))
 }
 
 /// Schlagworte für alle Artikel, die keine festgeschriebenen haben.

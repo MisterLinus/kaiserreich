@@ -123,6 +123,8 @@ vi.mock("./lib/kern", async (original) => ({
   verlinke: vi.fn(),
   entlinke: vi.fn(),
   erzeugeSchlagworte: vi.fn(),
+  pruefeSchlagworte: vi.fn(),
+  uebernimmSchlagworte: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -234,6 +236,8 @@ import {
   verlinke,
   entlinke,
   erzeugeSchlagworte,
+  pruefeSchlagworte,
+  uebernimmSchlagworte,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
@@ -3195,6 +3199,30 @@ describe("Wiki lesen", () => {
 
       await fireEvent.click(screen.getByRole("button", { name: "Schlagworte für alle Artikel erzeugen" }));
       expect(await screen.findByText("7 Artikel haben neue Schlagworte.")).toBeTruthy();
+    });
+
+    it("liest Schlagworte aus Dateien mit Vorschau ein und nimmt sie zurück", async () => {
+      const u = (kennung: string, titel: string, name: string, schlagworte: string[]) => ({ kennung, titel, name, name_passt: name === titel, schlagworte, alt: ["Alt"], alt_fest: false });
+      const anna = u("kanka1", "Anna", "Anna", ["Mühle", "Verrat"]);
+      const clara = u("kanka2", "Clara", "Klara", ["Glaube"]);
+      vi.mocked(ladeVerlinkung).mockResolvedValue({ ausnahmen: [] });
+      vi.mocked(pruefeSchlagworte).mockResolvedValue({ uebernahmen: [anna, clara], ohne_artikel: [[9999, "Niemand"]], fehlerhaft: ["teil1.jsonl, Zeile 3: kaputt"], doppelt: [] });
+      vi.mocked(uebernimmSchlagworte).mockResolvedValue(1);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Verlinkung" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Schlagworte aus Datei einlesen" }));
+      const vorschau = within(await screen.findByRole("region", { name: "Vorschau der eingelesenen Schlagworte" }));
+      expect(vorschau.getByText(/2 Artikel gefunden, bei 1 weicht der Name ab/)).toBeTruthy();
+      expect(vorschau.getByText(/Niemand \(9999\)/)).toBeTruthy();
+      expect(vorschau.getByText("1 Zeilen ließen sich nicht lesen")).toBeTruthy();
+      expect((vorschau.getByRole("checkbox", { name: "Schlagworte für Clara übernehmen" }) as HTMLInputElement).checked, "abweichender Name ist abgewählt").toBe(false);
+      await fireEvent.click(vorschau.getByRole("button", { name: "Für 1 Artikel übernehmen" }));
+      await waitFor(() => expect(uebernimmSchlagworte).toHaveBeenCalledWith("abcdefgh12345", [anna], false));
+      expect(await screen.findByText(/Ein Artikel hat jetzt festgeschriebene Schlagworte/)).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Vorschau der eingelesenen Schlagworte" })).toBeNull();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(uebernimmSchlagworte).toHaveBeenLastCalledWith("abcdefgh12345", [anna], true));
     });
   });
 

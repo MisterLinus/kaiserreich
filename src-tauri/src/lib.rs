@@ -1612,6 +1612,8 @@ pub fn run() {
             wikibefehle::wiki_verlinken,
             wikibefehle::wiki_entlinken,
             wikibefehle::wiki_schlagworte_erzeugen,
+            wikibefehle::wiki_schlagworte_pruefen,
+            wikibefehle::wiki_schlagworte_uebernehmen,
             wikibefehle::wiki_entwurf,
             wikibefehle::wiki_formular,
             wikibefehle::wiki_vorschau,

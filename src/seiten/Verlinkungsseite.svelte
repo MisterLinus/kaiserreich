@@ -14,10 +14,13 @@
     fehlertext,
     ladeUnverlinkte,
     ladeVerlinkung,
+    pruefeSchlagworte,
     speichereVerlinkung,
+    uebernimmSchlagworte,
     verlinke,
     type Erwaehnungen,
     type Kurz,
+    type Schlagwortplan,
     type Setzung,
     type Verlinkung,
   } from "../lib/kern";
@@ -169,6 +172,53 @@
       fehler = fehlertext(f);
     } finally {
       erzeugt_laeuft = false;
+    }
+  }
+
+  // ---------- Schlagworte aus Dateien (etwa von ChatGPT) ----------
+
+  let plan = $state<Schlagwortplan | null>(null);
+  let liest = $state(false);
+  let nurAbweichende = $state(false);
+  /** Artikel, deren Name in der Datei nicht zum Titel passt, sind erst abgewählt. */
+  let ohneHaken = $state<Record<string, boolean>>({});
+
+  async function dateienWaehlen() {
+    liest = true;
+    try {
+      const neu = await pruefeSchlagworte(bereich);
+      if (neu) {
+        const o: Record<string, boolean> = {};
+        neu.uebernahmen.forEach((u) => (o[u.kennung] = !u.name_passt));
+        ohneHaken = o;
+        nurAbweichende = false;
+        plan = neu;
+      }
+      fehler = null;
+    } catch (f) {
+      fehler = fehlertext(f);
+    } finally {
+      liest = false;
+    }
+  }
+
+  const gewaehlt = $derived(plan ? plan.uebernahmen.filter((u) => !ohneHaken[u.kennung]) : []);
+  const abweichend = $derived(plan ? plan.uebernahmen.filter((u) => !u.name_passt).length : 0);
+
+  async function schlagworteUebernehmen() {
+    const liste = gewaehlt;
+    if (liste.length === 0) return;
+    try {
+      const n = await uebernimmSchlagworte(bereich, liste, false);
+      z.verlauf.merke({
+        name: `Schlagworte für ${zahl(n)} Artikel eingelesen`,
+        zurueck: async () => void (await uebernimmSchlagworte(bereich, liste, true)),
+        wieder: async () => void (await uebernimmSchlagworte(bereich, liste, false)),
+      });
+      z.melde(`${n === 1 ? "Ein Artikel hat" : `${zahl(n)} Artikel haben`} jetzt festgeschriebene Schlagworte. Strg+Z nimmt das zurück.`);
+      plan = null;
+    } catch (f) {
+      fehler = fehlertext(f);
     }
   }
 </script>
@@ -324,6 +374,64 @@
       <Knopf art="neben" disabled={erzeugt_laeuft} onclick={schlagworteErzeugen}>{erzeugt_laeuft ? "Läuft …" : "Schlagworte für alle Artikel erzeugen"}</Knopf>
       {#if erzeugt !== null}<span class="leise klein" role="status">{erzeugt === 1 ? "1 Artikel hat" : `${zahl(erzeugt)} Artikel haben`} neue Schlagworte.</span>{/if}
     </div>
+    <p class="leise klein">
+      Schlagworte aus Dateien, etwa von ChatGPT, im Format JSON Lines mit <code>entity_id</code>, <code>name</code> und <code>schlagworte</code> je Zeile.
+      Zugeordnet wird über die Kanka-Nummer. Eingelesene Schlagworte sind festgeschrieben.
+    </p>
+    <div class="reihe">
+      <Knopf art="neben" disabled={liest} onclick={dateienWaehlen}>{liest ? "Liest …" : "Schlagworte aus Datei einlesen"}</Knopf>
+    </div>
+    {#if plan}
+      <div class="plan" role="region" aria-label="Vorschau der eingelesenen Schlagworte">
+        <p>
+          {zahl(plan.uebernahmen.length)} Artikel gefunden{#if abweichend > 0}, bei {zahl(abweichend)} weicht der Name ab. Diese sind erst nicht angehakt{/if}.
+        </p>
+        {#if plan.ohne_artikel.length > 0}
+          <p class="klein">
+            Ohne passenden Artikel ({zahl(plan.ohne_artikel.length)}): {plan.ohne_artikel
+              .slice(0, 20)
+              .map(([n, name]) => `${name || "ohne Namen"} (${n})`)
+              .join(", ")}{plan.ohne_artikel.length > 20 ? " …" : ""}
+          </p>
+        {/if}
+        {#if plan.doppelt.length > 0}<p class="klein">Mehrfach in den Dateien, es gilt die letzte Zeile: {plan.doppelt.join(", ")}</p>{/if}
+        {#if plan.fehlerhaft.length > 0}
+          <details class="klein">
+            <summary>{zahl(plan.fehlerhaft.length)} Zeilen ließen sich nicht lesen</summary>
+            <ul>{#each plan.fehlerhaft.slice(0, 50) as f (f)}<li>{f}</li>{/each}</ul>
+          </details>
+        {/if}
+        {#if abweichend > 0}
+          <label class="haken klein"><input type="checkbox" bind:checked={nurAbweichende} /> Nur Artikel mit abweichendem Namen zeigen</label>
+        {/if}
+        <div class="planliste">
+          <table>
+            <thead><tr><th><span class="unsichtbar">Übernehmen</span></th><th>Artikel</th><th>Neue Schlagworte</th><th>Bisher</th></tr></thead>
+            <tbody>
+              {#each plan.uebernahmen.filter((u) => !nurAbweichende || !u.name_passt) as u (u.kennung)}
+                <tr>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Schlagworte für ${u.titel} übernehmen`}
+                      checked={!ohneHaken[u.kennung]}
+                      onchange={(e) => (ohneHaken = { ...ohneHaken, [u.kennung]: !e.currentTarget.checked })}
+                    />
+                  </td>
+                  <td>{u.titel}{#if !u.name_passt}<span class="abweichung"> · in der Datei „{u.name}“</span>{/if}</td>
+                  <td>{u.schlagworte.join(", ") || "keine"}</td>
+                  <td class="leise">{u.alt.join(", ")}{#if u.alt_fest} <Zeichen name="schloss" />{/if}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <div class="reihe">
+          <Knopf art="haupt" disabled={gewaehlt.length === 0} onclick={schlagworteUebernehmen}>Für {zahl(gewaehlt.length)} Artikel übernehmen</Knopf>
+          <Knopf art="still" onclick={() => (plan = null)}>Verwerfen</Knopf>
+        </div>
+      </div>
+    {/if}
   </section>
 </div>
 
@@ -466,6 +574,25 @@
     padding: var(--abstand-1) var(--abstand-3) var(--abstand-1) 0;
     border-bottom: var(--rahmen) solid var(--rand);
     text-align: left;
+  }
+  .plan {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+  }
+  .plan p {
+    margin: 0;
+  }
+  .planliste {
+    max-height: 24rem;
+    overflow: auto;
+  }
+  .abweichung {
+    color: var(--warnung);
   }
   .unsichtbar {
     position: absolute;

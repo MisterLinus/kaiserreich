@@ -950,3 +950,37 @@ fn verlinkung_liegt_im_arbeitsbereich() {
     assert_eq!(gelesen.ausnahmen, ["Hafen"]);
     assert_eq!(gelesen.umleitungen, [Umleitung { name: "Der Alte".into(), ziel: "kurt00001".into() }]);
 }
+
+#[test]
+fn schlagworte_aus_datei_mit_vorschau_und_zuruecknehmen() {
+    use super::verlinkung::uebernimm_schlagworte;
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    schreibe(ort.path(), "Lebewesen/NPC/Ugo.md", &artikel("kanka4711", "Ugo der Graue", "lebewesen", "NPC", "schlagworte: [Alt]\n", "Ein Mann."));
+    schreibe(ort.path(), "Lebewesen/NPC/Vera.md", &artikel("kanka4712", "Vera", "lebewesen", "NPC", "", "Eine Frau."));
+    v.aktualisiere().unwrap();
+    let datei = ort.path().join("Lebewesen/NPC/Ugo.md");
+    let vorher = fs::read_to_string(&datei).unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let teil1 = "{\"entity_id\": 4711, \"name\": \"ugo  der graue\", \"schlagworte\": [\"Verrat\", \" verrat \", \"Söldner\", \"A\", \"B\", \"C\", \"D\"]}\n\nkaputt\n";
+    let teil2 = "{\"entity_id\": 4712, \"name\": \"Vera Falsch\", \"schlagworte\": [\"Glaube\"]}\n{\"entity_id\": 9999, \"name\": \"Niemand\", \"schlagworte\": []}\n{\"entity_id\": 4712, \"name\": \"Vera\", \"schlagworte\": [\"Seuche\"]}\n";
+    let plan = wiki.pruefe_schlagworte(&[("teil1.jsonl".into(), teil1.into()), ("teil2.jsonl".into(), teil2.into())]);
+    assert_eq!(plan.fehlerhaft.len(), 1);
+    assert!(plan.fehlerhaft[0].starts_with("teil1.jsonl, Zeile 3:"));
+    assert_eq!(plan.ohne_artikel, [(9999, "Niemand".to_string())]);
+    assert_eq!(plan.doppelt, [4712]);
+    let ugo = &plan.uebernahmen[0];
+    assert_eq!((ugo.titel.as_str(), ugo.name_passt, ugo.alt.as_slice()), ("Ugo der Graue", true, ["Alt".to_string()].as_slice()));
+    assert_eq!(ugo.schlagworte, ["Verrat", "Söldner", "A", "B", "C"], "ohne Doppelte, höchstens fünf");
+    assert_eq!((plan.uebernahmen[1].schlagworte.as_slice(), plan.uebernahmen[1].name_passt), (["Seuche".to_string()].as_slice(), true), "die letzte Zeile gilt");
+
+    assert_eq!(uebernimm_schlagworte(&v, &plan.uebernahmen, false).unwrap(), 2);
+    v.aktualisiere().unwrap();
+    let a = v.lies(&Kennung::parse("kanka4711").unwrap()).unwrap();
+    assert_eq!((a.kopf.schlagworte.len(), a.kopf.schlagworte_fest), (5, true));
+    assert!(fs::read_to_string(&datei).unwrap().contains("2026-01-0"), "der Änderungszeitpunkt bleibt");
+    assert_eq!(uebernimm_schlagworte(&v, &plan.uebernahmen, true).unwrap(), 2);
+    let a = Artikel::lies_datei(&datei).unwrap();
+    let alt = Artikel::lies(&vorher).unwrap();
+    assert_eq!((a.kopf.schlagworte, a.kopf.schlagworte_fest, a.kopf.geaendert), (alt.kopf.schlagworte, false, alt.kopf.geaendert));
+}

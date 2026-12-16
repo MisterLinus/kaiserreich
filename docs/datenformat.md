@@ -657,6 +657,19 @@ Feldwerten, der Unter-Kategorie (sonst der Kategorie) und den Titeln der
 Artikel, auf die verwiesen wird. Geheime Absätze und Angaben zählen nicht
 mit. Festgeschriebene Schlagworte ändert das Skript nicht.
 
+Schlagworte lassen sich auch aus Dateien einlesen (Seite „Verlinkung“), etwa
+von einer KI. Jede Zeile ist ein JSON-Objekt (JSON Lines):
+
+```
+{"entity_id": 1234567, "name": "Beispiel Name", "schlagworte": ["Verrat", "Söldner"]}
+```
+
+Zugeordnet wird über die Kanka-Nummer (Artikel `kanka1234567`), der Name
+dient zur Kontrolle. Vor dem Übernehmen zeigt die App, welche Artikel passen,
+bei welchen der Name abweicht und welche Zeilen sich nicht lesen ließen.
+Übernommene Schlagworte sind festgeschrieben, höchstens fünf je Artikel; der
+Änderungszeitpunkt bleibt.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

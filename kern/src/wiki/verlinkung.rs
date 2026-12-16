@@ -663,3 +663,117 @@ impl Wiki<'_> {
         Ok(anzahl)
     }
 }
+
+// ---------- Schlagworte aus Dateien (etwa von einer KI) ----------
+
+/// Eine Zeile einer Schlagwort-Datei (JSON Lines).
+#[derive(Debug, Clone, Deserialize)]
+struct Schlagwortzeile {
+    entity_id: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    schlagworte: Vec<String>,
+}
+
+/// Was beim Einlesen mit einem Artikel geschieht, samt dem bisherigen Stand
+/// für das Zurücknehmen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Uebernahme {
+    pub kennung: String,
+    pub titel: String,
+    /// Der Name, wie er in der Datei steht.
+    pub name: String,
+    /// Name in der Datei und Titel stimmen überein.
+    pub name_passt: bool,
+    pub schlagworte: Vec<String>,
+    pub alt: Vec<String>,
+    pub alt_fest: bool,
+}
+
+/// Die Vorschau vor dem Einlesen.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Schlagwortplan {
+    pub uebernahmen: Vec<Uebernahme>,
+    /// Kanka-Nummern ohne passenden Artikel, mit dem Namen aus der Datei.
+    pub ohne_artikel: Vec<(u64, String)>,
+    /// Zeilen, die sich nicht lesen ließen: „Datei, Zeile: Grund“.
+    pub fehlerhaft: Vec<String>,
+    /// Nummern, die mehrfach vorkommen; es gilt die letzte Zeile.
+    pub doppelt: Vec<u64>,
+}
+
+/// Name und Titel gelten als gleich, wenn sie sich nur in Groß- und
+/// Kleinschreibung, Umlauten oder Leerzeichen unterscheiden.
+fn gleicher_name(a: &str, b: &str) -> bool {
+    let f = |t: &str| grundform(&t.split_whitespace().collect::<Vec<_>>().join(" "));
+    f(a) == f(b)
+}
+
+impl Wiki<'_> {
+    /// Liest Schlagwort-Dateien (Name und Inhalt) und zeigt, was sie ändern würden.
+    pub fn pruefe_schlagworte(&self, dateien: &[(String, String)]) -> Schlagwortplan {
+        let mut plan = Schlagwortplan::default();
+        let mut je_nummer: BTreeMap<u64, Schlagwortzeile> = BTreeMap::new();
+        for (datei, inhalt) in dateien {
+            for (nr, zeile) in inhalt.lines().enumerate() {
+                let zeile = zeile.trim().trim_end_matches(',');
+                if zeile.is_empty() || zeile == "[" || zeile == "]" {
+                    continue;
+                }
+                match serde_json::from_str::<Schlagwortzeile>(zeile) {
+                    Ok(z) => {
+                        let nummer = z.entity_id;
+                        if je_nummer.insert(nummer, z).is_some() {
+                            plan.doppelt.push(nummer);
+                        }
+                    }
+                    Err(e) => plan.fehlerhaft.push(format!("{datei}, Zeile {}: {e}", nr + 1)),
+                }
+            }
+        }
+        for (nummer, z) in je_nummer {
+            let kennung = crate::kanka::import::kennung_fuer(nummer);
+            let Some(e) = self.verzeichnis.finde(&kennung) else {
+                plan.ohne_artikel.push((nummer, z.name));
+                continue;
+            };
+            let Ok(artikel) = self.verzeichnis.lies(&kennung) else { continue };
+            let mut worte = sauber(&z.schlagworte);
+            worte.truncate(SCHLAGWORTE);
+            plan.uebernahmen.push(Uebernahme {
+                kennung: kennung.als_str().to_string(),
+                titel: e.titel.clone(),
+                name_passt: gleicher_name(&z.name, &e.titel),
+                name: z.name,
+                schlagworte: worte,
+                alt: artikel.kopf.schlagworte.clone(),
+                alt_fest: artikel.kopf.schlagworte_fest,
+            });
+        }
+        plan.doppelt.sort_unstable();
+        plan.doppelt.dedup();
+        plan
+    }
+}
+
+/// Schreibt die Schlagworte fest in die Artikel, oder mit `zurueck` den
+/// bisherigen Stand wieder hinein. Der Änderungszeitpunkt bleibt.
+pub fn uebernimm_schlagworte(verzeichnis: &Verzeichnis, liste: &[Uebernahme], zurueck: bool) -> Ergebnis<usize> {
+    let mut anzahl = 0;
+    for u in liste {
+        let kennung = Kennung::parse(&u.kennung)?;
+        let Some(datei) = verzeichnis.datei(&kennung) else { continue };
+        let mut artikel = Artikel::lies_datei(&datei)?;
+        let (worte, fest) = if zurueck { (u.alt.clone(), u.alt_fest) } else { (u.schlagworte.clone(), true) };
+        if artikel.kopf.schlagworte == worte && artikel.kopf.schlagworte_fest == fest {
+            continue;
+        }
+        artikel.kopf.schlagworte = worte;
+        artikel.kopf.schlagworte_fest = fest;
+        artikel.raeume_auf();
+        ablage::schreibe_atomar(&datei, artikel.schreibe()?.as_bytes())?;
+        anzahl += 1;
+    }
+    Ok(anzahl)
+}

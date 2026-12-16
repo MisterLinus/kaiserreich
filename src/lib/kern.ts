@@ -1058,6 +1058,26 @@ export const speichereVerlinkung = (id: string, verlinkung: Verlinkung) => invok
 export const ladeUnverlinkte = (id: string) => invoke<Erwaehnungen[]>("wiki_unverlinkte", { id });
 export const verlinke = (id: string, setzungen: Setzung[]) => invoke<number>("wiki_verlinken", { id, setzungen });
 export const entlinke = (id: string, setzungen: Setzung[]) => invoke<number>("wiki_entlinken", { id, setzungen });
+export interface Uebernahme {
+  kennung: string;
+  titel: string;
+  /** Name, wie er in der Datei steht. */
+  name: string;
+  name_passt: boolean;
+  schlagworte: string[];
+  alt: string[];
+  alt_fest: boolean;
+}
+export interface Schlagwortplan {
+  uebernahmen: Uebernahme[];
+  /** Kanka-Nummer und Name aus der Datei, ohne passenden Artikel. */
+  ohne_artikel: [number, string][];
+  fehlerhaft: string[];
+  doppelt: number[];
+}
+/** Öffnet den Dateidialog für Schlagwort-Dateien. Liefert null, wenn der Nutzer abbricht. Ändert nichts. */
+export const pruefeSchlagworte = (id: string) => invoke<Schlagwortplan | null>("wiki_schlagworte_pruefen", { id });
+export const uebernimmSchlagworte = (id: string, liste: Uebernahme[], zurueck: boolean) => invoke<number>("wiki_schlagworte_uebernehmen", { id, liste, zurueck });
 export const erzeugeSchlagworte = (id: string) => invoke<number>("wiki_schlagworte_erzeugen", { id });
 
 /** Ersetzt in einem Text die Stelle start..ende (in UTF-8-Bytes) durch `neu`. */
