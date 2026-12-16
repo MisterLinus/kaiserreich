@@ -137,3 +137,138 @@ export function aufFolie(feld: [number, number, number, number] | null, x: numbe
   if (r <= l || u <= o || x < l || x > r || y < o || y > u) return null;
   return { x: Math.round(((x - l) / (r - l)) * 1000) / 10, y: Math.round(((y - o) / (u - o)) * 1000) / 10 };
 }
+
+// ---------- Verweise im Folientext ----------
+
+/**
+ * So beginnt die Adresse eines Text-Verweises. Sie steckt als gewöhnlicher
+ * Link in der PPTX und wandert mit dem Text. Die Endung .invalid führt
+ * nirgendwohin, auch wenn die Datei in PowerPoint geöffnet wird.
+ */
+export const VERWEIS_ADRESSE = "https://kaiserreich.invalid/artikel/";
+
+export const verweisAdresse = (kennung: string) => VERWEIS_ADRESSE + encodeURIComponent(kennung);
+
+/** Die Artikel-Kennung aus einer Link-Adresse, oder null bei anderen Links. */
+export function kennungAus(adresse: string): string | null {
+  if (!adresse.startsWith(VERWEIS_ADRESSE)) return null;
+  const rest = decodeURIComponent(adresse.slice(VERWEIS_ADRESSE.length).split(/[?#/]/)[0]);
+  return rest || null;
+}
+
+/** Eine markierte Textstelle im Editor. Stellen sind [Absatz, Zeichen]. */
+export interface Textstelle {
+  form: number;
+  von: [number, number];
+  bis: [number, number];
+  text: string;
+}
+
+/** Ein Text-Verweis auf einer Folie. */
+export interface Textverweis extends Textstelle {
+  kennung: string;
+  /** Der Artikeltitel beim Setzen (steht als Hinweis im Link). */
+  titel: string;
+}
+
+type Lauf = { text?: string; props?: { link?: { action?: { kind?: string; url?: string }; tooltip?: string } | null } };
+type Absatz = { runs?: Lauf[] };
+
+const frueher = (a: [number, number], b: [number, number]) => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+
+/** Der Text einer Form zwischen zwei Stellen. */
+function textZwischen(absaetze: Absatz[], von: [number, number], bis: [number, number]): string {
+  const zeilen = absaetze.map((a) => (a.runs ?? []).map((l) => l.text ?? "").join(""));
+  if (von[0] === bis[0]) return (zeilen[von[0]] ?? "").slice(von[1], bis[1]);
+  const teile = [(zeilen[von[0]] ?? "").slice(von[1])];
+  for (let i = von[0] + 1; i < bis[0]; i++) teile.push(zeilen[i] ?? "");
+  teile.push((zeilen[bis[0]] ?? "").slice(0, bis[1]));
+  return teile.join("\n");
+}
+
+async function absaetze(d: DeckcraftApi, form: number): Promise<Absatz[]> {
+  const r = await d.execute("shape.inspect", { id: form });
+  return (r?.shape?.text?.paragraphs ?? []) as Absatz[];
+}
+
+/** Die markierte Textstelle im Editor, oder null, wenn kein Text markiert ist. */
+export async function markierterText(d: DeckcraftApi): Promise<Textstelle | null> {
+  const t = (await d.docInspect())?.selection?.text;
+  if (!t || t.notes || !Array.isArray(t.anchor) || !Array.isArray(t.caret)) return null;
+  const a = t.anchor as [number, number];
+  const c = t.caret as [number, number];
+  if (a[0] === c[0] && a[1] === c[1]) return null;
+  const [von, bis] = frueher(a, c) ? [a, c] : [c, a];
+  const text = textZwischen(await absaetze(d, t.shape), von, bis);
+  return text.trim() ? { form: Number(t.shape), von, bis, text } : null;
+}
+
+/** Markiert eine Textstelle im Editor. */
+async function markiere(d: DeckcraftApi, s: Textstelle) {
+  await d.execute("text.edit", { id: s.form, at: s.von });
+  await d.execute("text.select", { anchor: s.von, caret: s.bis });
+}
+
+/** Legt einen Verweis auf die Textstelle. */
+export async function verlinke(d: DeckcraftApi, s: Textstelle, kennung: string, titel: string) {
+  await markiere(d, s);
+  await d.execute("insert.hyperlink", { url: verweisAdresse(kennung), tooltip: titel });
+  await d.execute("text.exit", {});
+}
+
+/**
+ * Nimmt den Verweis von einer Textstelle. DeckCraft kennt kein „Link
+ * entfernen“; die Stelle wird deshalb mit demselben Text neu geschrieben.
+ */
+export async function entlinke(d: DeckcraftApi, s: Textstelle) {
+  await markiere(d, s);
+  await d.execute("text.insert", { text: s.text });
+  await d.execute("text.exit", {});
+}
+
+/** Alle Text-Verweise einer Folie, in der Reihenfolge der Formen. */
+export async function textverweise(d: DeckcraftApi, folie: number): Promise<Textverweis[]> {
+  const formen = ((await d.execute("slide.inspect", { index: folie }))?.shapes ?? []) as { id: number }[];
+  const liste: Textverweis[] = [];
+  for (const f of formen) {
+    let abs: Absatz[];
+    try {
+      abs = await absaetze(d, f.id);
+    } catch {
+      continue;
+    }
+    abs.forEach((a, ai) => {
+      let stelle = 0;
+      let offen = null as Textverweis | null;
+      for (const l of a.runs ?? []) {
+        const text = l.text ?? "";
+        const kennung = kennungAus(l.props?.link?.action?.url ?? "");
+        if (kennung && offen?.kennung === kennung && offen.bis[1] === stelle) {
+          offen.bis = [ai, stelle + text.length];
+          offen.text += text;
+        } else if (kennung) {
+          offen = { form: f.id, von: [ai, stelle], bis: [ai, stelle + text.length], text, kennung, titel: l.props?.link?.tooltip ?? "" };
+          liste.push(offen);
+        } else offen = null;
+        stelle += text.length;
+      }
+    });
+  }
+  return liste;
+}
+
+/**
+ * Fängt Links ab, die DeckCraft öffnen will (Klick in der Vorführung oder
+ * im Editor). Verweise gehen an `artikel`, alles andere an `sonst`.
+ */
+export function fangeLinks(rahmen: HTMLIFrameElement, artikel: (kennung: string) => void, sonst: (adresse: string) => void) {
+  const fenster = rahmen.contentWindow as (Window & { open: typeof window.open }) | null;
+  if (!fenster) return;
+  fenster.open = ((adresse?: string | URL) => {
+    const a = String(adresse ?? "");
+    const kennung = kennungAus(a);
+    if (kennung) artikel(kennung);
+    else if (a) sonst(a);
+    return null;
+  }) as typeof window.open;
+}

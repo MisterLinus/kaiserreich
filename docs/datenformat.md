@@ -805,8 +805,14 @@ y = 60.0
   Kennungen in der Ordnung, zu denen es keinen Ordner mehr gibt, fallen weg.
 - Neue Präsentationen sind zuerst nur für die Spielleitung.
 - Wegwerfen schiebt den ganzen Ordner der Präsentation in den Papierkorb.
-- Verweise hängen an der Foliennummer. Wer Folien umstellt, muss die Verweise
-  danach von Hand nachziehen.
+- Marken (`[[verweis]]`) hängen an der Foliennummer. Wer Folien umstellt,
+  muss sie danach von Hand nachziehen.
+- Text-Verweise stecken in der PPTX selbst: Der markierte Text bekommt einen
+  gewöhnlichen Link mit der Adresse
+  `https://kaiserreich.invalid/artikel/<Kennung>` und als Hinweis den
+  Artikeltitel. Sie wandern mit dem Text und stehen nicht in
+  `praesentation.toml`. In PowerPoint führt so ein Link ins Leere
+  (`.invalid` gibt es nicht).
 - PowerPoint-Dateien bearbeitet und zeigt die App mit DeckCraft
   (`public/deckcraft`, MIT oder Apache-2.0). Speichern schreibt die Datei an
   ihrem Platz neu; „Speichern unter“ und Exporte aus DeckCraft übernimmt die

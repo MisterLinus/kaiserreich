@@ -16,6 +16,7 @@
     holeAusPapierkorb,
     ladePraesentation,
     loeseFenster,
+    oeffneAdresse,
     speicherePraesentation,
     wirfPraesentationWeg,
     type Folienverweis,
@@ -73,8 +74,14 @@
   });
 
   const aufhoeren = dc.lausche(() => rahmen, {
-    bereit: () => (bereit = true),
-    geaendert: (u) => (ungespeichert = u),
+    bereit: () => {
+      bereit = true;
+      if (rahmen) dc.fangeLinks(rahmen, oeffneArtikel, oeffneFremdenLink);
+    },
+    geaendert: (u) => {
+      ungespeichert = u;
+      void ladeTexte();
+    },
     fehlgeschlagen: (grund) => (fehler = `Der Präsentations-Editor ließ sich nicht starten. ${grund}`),
     gespeichert: (name, daten, alsNeu) => {
       if (alsNeu || name !== gesendet) {
@@ -109,6 +116,7 @@
       const wechsel = neu.folie !== lage.folie || neu.vorfuehrung !== lage.vorfuehrung;
       if (wechsel || JSON.stringify(neu.folienfeld) !== JSON.stringify(lage.folienfeld)) lage = neu;
       if (wechsel) void sendeStand();
+      if (neu.folie !== textfolie) void ladeTexte();
       if (!neu.vorfuehrung && vollbild) beendeVollbild();
     } catch {
       // Der Editor ist gerade beschäftigt; beim nächsten Mal.
@@ -228,6 +236,65 @@
 
   let setzen = $state(false);
   let neuerVerweis = $state<{ folie: number; x: number; y: number } | null>(null);
+  /** Der markierte Text, auf den ein Verweis soll. */
+  let neueTextstelle = $state<dc.Textstelle | null>(null);
+  /** Die Text-Verweise der aktuellen Folie; sie stecken in der Datei selbst. */
+  let texte = $state<dc.Textverweis[]>([]);
+  let textfolie = -1;
+
+  async function ladeTexte() {
+    const d = dc.api(rahmen);
+    if (!d || !geladen) return;
+    const folie = lage.folie;
+    try {
+      const liste = await dc.textverweise(d, folie);
+      if (folie === lage.folie) {
+        texte = liste;
+        textfolie = folie;
+      }
+    } catch {
+      // Beim nächsten Folienwechsel noch einmal.
+    }
+  }
+
+  /** Mit markiertem Text bekommt dieser den Verweis, sonst wird eine Stelle angeklickt. */
+  async function verweisKnopf() {
+    if (setzen) return void (setzen = false);
+    const d = dc.api(rahmen);
+    const stelle = d ? await dc.markierterText(d).catch(() => null) : null;
+    if (stelle) neueTextstelle = stelle;
+    else setzen = true;
+  }
+
+  async function verlinkeText(a: Kurz) {
+    const stelle = neueTextstelle;
+    neueTextstelle = null;
+    const d = dc.api(rahmen);
+    if (!stelle || !d) return;
+    try {
+      await dc.verlinke(d, stelle, a.kennung, a.titel);
+      z.melde(`„${stelle.text.trim()}“ verweist jetzt auf „${a.titel}“. Speichern nicht vergessen.`);
+    } catch (f) {
+      z.melde(`Der Verweis ließ sich nicht setzen: ${fehlertext(f)}`);
+    }
+    await ladeTexte();
+  }
+
+  async function entlinkeText(t: dc.Textverweis) {
+    const d = dc.api(rahmen);
+    if (!d) return;
+    try {
+      await dc.entlinke(d, t);
+    } catch (f) {
+      z.melde(`Der Verweis ließ sich nicht entfernen: ${fehlertext(f)}`);
+    }
+    await ladeTexte();
+  }
+
+  function oeffneFremdenLink(adresse: string) {
+    if (!/^https?:\/\//i.test(adresse)) return;
+    oeffneAdresse(adresse).catch((f) => z.melde(`Der Link ließ sich nicht öffnen: ${fehlertext(f)}`));
+  }
 
   const hierVerweise = $derived((p?.verweise ?? []).map((v, i) => ({ v, i })).filter(({ v }) => v.folie === lage.folie));
 
@@ -332,14 +399,14 @@
         <Knopf art="neben" onclick={speichere} disabled={!ungespeichert || speichert}><Zeichen name="sichern" /> Speichern</Knopf>
         <Knopf art="still" onclick={zeigeUeberblick} disabled={!geladen}>Folienüberblick</Knopf>
         <Knopf art="still" onclick={oeffneSprecher} disabled={!geladen}>Sprecheransicht</Knopf>
-        <Knopf art={setzen ? "haupt" : "still"} aria-pressed={setzen} onclick={() => (setzen = !setzen)} disabled={!geladen}><Zeichen name="verweis" /> Verweis setzen</Knopf>
+        <Knopf art={setzen ? "haupt" : "still"} aria-pressed={setzen} onclick={verweisKnopf} disabled={!geladen}><Zeichen name="verweis" /> Verweis setzen</Knopf>
       {/if}
       <Knopf art="still" onclick={oeffneEinstellungen} disabled={!p}>Name und Sichtbarkeit</Knopf>
     </div>
   </header>
 
   {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
-  {#if setzen}<Hinweis art="info">Klicke auf die Stelle der Folie, an die der Verweis soll. Danach wählst du den Artikel.</Hinweis>{/if}
+  {#if setzen}<Hinweis art="info">Klicke auf die Stelle der Folie, an die der Verweis soll. Danach wählst du den Artikel. Soll ein Wort den Verweis tragen, markiere es vorher im Text und drücke dann „Verweis setzen“.</Hinweis>{/if}
 
   {#if p?.art === "pdf"}
     <iframe class="rahmen" title="PDF {p.name}" src={dateiUrl(p.datei)} bind:this={rahmen}></iframe>
@@ -373,7 +440,14 @@
     </div>
     <section class="verweise" aria-label="Verweise auf dieser Folie">
       <span class="leise klein">Folie {lage.folie + 1}:</span>
-      {#if hierVerweise.length === 0}<span class="leise klein">keine Verweise</span>{/if}
+      {#if hierVerweise.length === 0 && texte.length === 0}<span class="leise klein">keine Verweise</span>{/if}
+      {#each texte as t (`${t.form}:${t.von}`)}
+        <span class="verweis">
+          <span class="leise">„{t.text.trim()}“</span>
+          <a href="#{artikelseite(bereich, t.kennung)}" onclick={(e) => (e.preventDefault(), oeffneArtikel(t.kennung))}>{t.titel || "Artikel"}</a>
+          <Knopf art="still" aria-label="Verweis von „{t.text.trim()}“ entfernen" onclick={() => entlinkeText(t)}>×</Knopf>
+        </span>
+      {/each}
       {#each hierVerweise as { v, i } (i)}
         {@const a = p.artikel[v.artikel]}
         <span class="verweis">
@@ -406,6 +480,13 @@
     <Artikelwahl {bereich} beschriftung="Artikel für den Verweis" onwahl={waehleArtikel} />
   {/snippet}
   {@render dialog("Verweis auf Folie " + (neuerVerweis.folie + 1), () => (neuerVerweis = null), wahl)}
+{/if}
+
+{#if neueTextstelle}
+  {#snippet textwahl()}
+    <Artikelwahl {bereich} beschriftung="Artikel für den Verweis" onwahl={verlinkeText} />
+  {/snippet}
+  {@render dialog(`Verweis auf „${neueTextstelle.text.trim()}“`, () => (neueTextstelle = null), textwahl)}
 {/if}
 
 {#if ueberblick}

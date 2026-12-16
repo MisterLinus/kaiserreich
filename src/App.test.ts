@@ -3389,12 +3389,17 @@ describe("Wiki lesen", () => {
       // DeckCraft im Rahmen spielen: seine Schnittstelle und seine Nachrichten.
       const rahmen = (await screen.findByTitle("Präsentations-Editor")) as HTMLIFrameElement;
       const fenster = rahmen.contentWindow!;
-      const ausfuehren = vi.fn(async () => null);
+      let auswahl: unknown = null;
+      const ausfuehren = vi.fn(async (befehl: string): Promise<unknown> => {
+        if (befehl === "slide.inspect") return { shapes: [{ id: 7 }] };
+        if (befehl === "shape.inspect") return { shape: { text: { paragraphs: [{ runs: [{ text: "Bert kommt.", props: {} }] }] } } };
+        return null;
+      });
       Object.assign(fenster, {
         deckcraft: {
           execute: ausfuehren,
           uiInspect: async () => ({ showing: null, slideRect: [0, 0, 200, 100] }),
-          docInspect: async () => ({ selection: { slide: 0 }, slideSize: [720, 405], slides: [{ title: "Eins", notes: "" }] }),
+          docInspect: async () => ({ selection: { slide: 0, text: auswahl }, slideSize: [720, 405], slides: [{ title: "Eins", notes: "" }] }),
         },
       });
       const gesendet = vi.spyOn(fenster, "postMessage").mockImplementation(() => {});
@@ -3429,6 +3434,17 @@ describe("Wiki lesen", () => {
       melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: daten });
       await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(1));
       expect(speicherePraesentation).toHaveBeenCalledWith("abcdefgh12345", wer.id, daten);
+
+      // Mit markiertem Text trägt dieser den Verweis; er steckt dann in der Datei.
+      auswahl = { shape: 7, anchor: [0, 0], caret: [0, 4] };
+      await fireEvent.click(screen.getByRole("button", { name: /Verweis setzen/ }));
+      const textwahl = within(await screen.findByRole("dialog", { name: "Verweis auf „Bert“" }));
+      await fireEvent.input(textwahl.getByRole("combobox", { name: "Artikel für den Verweis" }), { target: { value: "Be" } });
+      await fireEvent.click(await textwahl.findByRole("option", { name: /Bert/ }));
+      await waitFor(() => expect(ausfuehren).toHaveBeenCalledWith("insert.hyperlink", { url: "https://kaiserreich.invalid/artikel/bert00001", tooltip: "Bert" }));
+      // Ein Klick auf den Link in DeckCraft öffnet den Artikel in einem Tab.
+      fenster.open("https://kaiserreich.invalid/artikel/bert00001", "_blank");
+      expect(await screen.findByRole("heading", { name: "Bert" })).toBeTruthy();
       vi.unstubAllGlobals();
     });
 
