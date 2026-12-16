@@ -2,7 +2,8 @@
   // Das Suchfeld des Wikis, in der Seitenleiste und in der Schnellsuche
   // (Strg+K). Schon beim Tippen erscheinen Treffer, Titel zuerst. Pfeiltasten
   // wählen, Enter öffnet den gewählten Treffer, Strg+Enter in neuem Tab.
-  // Daneben führt „Suche mit Filtern“ zur vollen Suchseite.
+  // Daneben führt „Suche mit Filtern“ zur vollen Suchseite. Darunter wählt ein
+  // Schalter „Nur Titel“ oder „Titel und Text“; die Wahl gilt überall.
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { LEERE_SUCHE, sucheImWiki, type Suchtreffer } from "../lib/kern";
@@ -38,6 +39,7 @@
   $effect(() => {
     const suche = text.trim();
     const b = bereich;
+    const umfang = z.suchumfang;
     const meine = ++nummer;
     if (!suche) {
       treffer = [];
@@ -45,7 +47,7 @@
       return;
     }
     const warten = setTimeout(() => {
-      sucheImWiki(b, { ...LEERE_SUCHE, text: suche, anzahl: ANZAHL }).then(
+      sucheImWiki(b, { ...LEERE_SUCHE, text: suche, umfang, anzahl: ANZAHL }).then(
         (e) => {
           if (meine !== nummer) return;
           treffer = e.treffer;
@@ -119,6 +121,10 @@
     />
     <Knopf art="still" onclick={mitFiltern}>Suche mit Filtern</Knopf>
   </div>
+  <div class="umfang" role="radiogroup" aria-label="Worin suchen">
+    <label><input type="radio" name={`${id}-umfang`} bind:group={z.suchumfang} value="nur_titel" /> Nur Titel</label>
+    <label><input type="radio" name={`${id}-umfang`} bind:group={z.suchumfang} value="titel_und_text" /> Titel und Text</label>
+  </div>
   {#if zeigen}
     <ul class="treffer" id={`${id}-liste`} role="listbox" aria-label="Treffer">
       {#each treffer as t, i (`${t.bereich}:${t.artikel.kennung}`)}
@@ -160,7 +166,24 @@
     gap: var(--abstand-1);
     align-items: center;
   }
-  input {
+  .umfang {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1) var(--abstand-3);
+    margin-top: var(--abstand-1);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .umfang label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    cursor: pointer;
+  }
+  .umfang input {
+    accent-color: var(--akzent);
+  }
+  input[type="search"] {
     flex: 1 1 8rem;
     min-width: 0;
     min-height: var(--ziel);
@@ -172,7 +195,7 @@
     font: inherit;
     font-size: var(--text-normal);
   }
-  input::placeholder {
+  input[type="search"]::placeholder {
     color: var(--text-leise);
     opacity: 0.7;
   }

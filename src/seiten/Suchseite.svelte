@@ -9,6 +9,7 @@
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, ladeSuchfilter, LEERE_SUCHE, sucheImWiki, type Sichtfilter, type Suchfilter, type Suchtreffer, type Suchumfang } from "../lib/kern";
   import { artikelseite, ladeUebersicht, uebersichten, zahl } from "../lib/wiki.svelte";
+  import { untrack } from "svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, anfangstext }: { bereich: string; anfangstext: string } = $props();
@@ -17,7 +18,11 @@
 
   // svelte-ignore state_referenced_locally
   let text = $state(anfangstext);
-  let umfang = $state<Suchumfang>("titel_und_text");
+  let umfang = $state<Suchumfang>(untrack(() => z.suchumfang));
+  // Die Wahl gilt auch für das Suchfeld und die Schnellsuche.
+  $effect(() => {
+    if (umfang !== "mit_notizen") z.suchumfang = umfang;
+  });
   let kategorie = $state("");
   let unter = $state("");
   let tags = $state<string[]>([]);

@@ -2891,7 +2891,10 @@ describe("Wiki lesen", () => {
     const liste = within(await seitenleiste().findByRole("listbox", { name: "Treffer" }));
     expect((await liste.findAllByRole("option")).map((o) => o.textContent)).toEqual([expect.stringContaining("Anna"), expect.stringContaining("Bert")]);
     expect(liste.getAllByRole("option")[1].textContent, "Geheimes mit Schloss und Wort").toContain("Nur Spielleitung");
-    expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ text: "an", anzahl: 8 }));
+    expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ text: "an", umfang: "titel_und_text", anzahl: 8 }));
+    // Der Schalter unter dem Feld sucht nur in Titeln.
+    await fireEvent.click(seitenleiste().getByRole("radio", { name: "Nur Titel" }));
+    await waitFor(() => expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ text: "an", umfang: "nur_titel" })));
     await fireEvent.keyDown(feld, { key: "ArrowDown" });
     await fireEvent.keyDown(feld, { key: "Enter" });
     expect(await screen.findByRole("heading", { name: "Bert", level: 1 })).toBeTruthy();

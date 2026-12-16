@@ -75,6 +75,7 @@ import {
   type Schutz,
   type Updatestand,
 } from "./kern";
+import type { Suchumfang } from "./kern";
 
 export class Zustand {
   info = $state<AppInfo | null>(null);
@@ -123,6 +124,8 @@ export class Zustand {
   seitenleiste = $state(true);
   /** Die Schnellsuche (Strg+K) ist offen. */
   schnellsuche = $state(false);
+  /** Worin Suchfeld, Schnellsuche und Suchseite suchen. Gilt für alle drei. */
+  suchumfang = $state<Suchumfang>("titel_und_text");
   kuerzel = $state<Tastenkuerzel>({});
   /** Wohin ein gezogener Tab gerade fallen würde. */
   tabzug = $state<{ bereich: number; stelle: number } | null>(null);
