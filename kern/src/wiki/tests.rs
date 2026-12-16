@@ -1077,8 +1077,9 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
             Leseordner { name: "".into(), voruebergehend: false, artikel: vec![] },
         ],
         notizen: vec![
-            Notiz { artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), fuer_admin: true, geaendert: alt },
-            Notiz { artikel: "kurt00001".into(), text: "  ".into(), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), fuer_admin: true, geaendert: alt },
+            Notiz { id: "".into(), artikel: "berta0001".into(), text: "Und hat einen Hund.".into(), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "kurt00001".into(), text: "  ".into(), fuer_admin: false, geaendert: alt },
         ],
         ..LeseEcke::default()
     };
@@ -1086,7 +1087,8 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
     assert_eq!(gespeichert.favoriten, ["berta0001", "weg000001"]);
     assert_eq!(gespeichert.spitznamen, BTreeMap::from([("kurt00001".to_string(), vec!["Der Bär".to_string()])]));
     assert_eq!((gespeichert.ordner.len(), gespeichert.ordner[0].name.as_str(), gespeichert.ordner[0].artikel.len()), (1, "Spielabend", 1));
-    assert_eq!(gespeichert.notizen.len(), 1);
+    assert_eq!(gespeichert.notizen.len(), 2, "mehrere Notizen je Artikel");
+    assert!(!gespeichert.notizen[0].id.is_empty() && gespeichert.notizen[0].id != gespeichert.notizen[1].id);
     assert_ne!(gespeichert.notizen[0].geaendert, alt, "neuer Text, neuer Zeitpunkt");
     assert!(b.ordner.join("lese-ecke/admin.toml").is_file());
     assert!(!b.artikel_ordner().join("lese-ecke").exists(), "nicht bei den Artikeln");

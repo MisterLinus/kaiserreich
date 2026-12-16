@@ -1066,6 +1066,8 @@ export interface Leseordner {
   artikel: string[];
 }
 export interface Notiz {
+  /** Leer bei einer neuen Notiz; der Kern vergibt sie. */
+  id: string;
   artikel: string;
   text: string;
   /** Für den Admin einsehbar; übertragen wird erst in Phase 3. */

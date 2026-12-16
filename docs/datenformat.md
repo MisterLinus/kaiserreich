@@ -718,7 +718,8 @@ name = "Spielabend"
 voruebergehend = true             # lässt sich mit einem Klick auflösen
 artikel = ["kanka1234567"]
 
-[[notiz]]                         # je Artikel eine
+[[notiz]]                         # beliebig viele je Artikel
+id = "q4w8e2r6t1y5u"               # feste Kennung, vergibt die App
 artikel = "kanka1234567"
 text = "Weiß mehr, als er sagt."
 fuer_admin = true                 # Übertragung an den Admin folgt in Phase 3

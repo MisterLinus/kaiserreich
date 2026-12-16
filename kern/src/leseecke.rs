@@ -36,9 +36,12 @@ pub struct Leseordner {
     pub artikel: Vec<String>,
 }
 
-/// Eine eigene Notiz zu einem Artikel.
+/// Eine eigene Notiz zu einem Artikel. Ein Artikel kann beliebig viele haben.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Notiz {
+    /// Feste Kennung der Notiz; fehlt sie, vergibt die App eine.
+    #[serde(default)]
+    pub id: String,
     pub artikel: String,
     pub text: String,
     /// Für den Admin einsehbar. Übertragen wird erst in Phase 3.
@@ -83,7 +86,7 @@ fn ohne_doppelte(liste: &mut Vec<String>) {
 
 impl LeseEcke {
     /// Leeres fällt weg, Doppeltes auch. Eine Notiz behält ihren Zeitpunkt,
-    /// solange sich ihr Text nicht ändert.
+    /// solange sich Text und Freigabe nicht ändern.
     pub fn bereinigt(mut self, vorher: &LeseEcke) -> Self {
         self.formatversion = FORMATVERSION;
         ohne_doppelte(&mut self.favoriten);
@@ -109,11 +112,14 @@ impl LeseEcke {
         let mut notizen: Vec<Notiz> = Vec::new();
         for mut n in std::mem::take(&mut self.notizen) {
             n.text = n.text.trim().to_string();
-            if n.text.is_empty() || Kennung::parse(&n.artikel).is_err() || notizen.iter().any(|x| x.artikel == n.artikel) {
+            if n.text.is_empty() || Kennung::parse(&n.artikel).is_err() {
                 continue;
             }
-            match vorher.notizen.iter().find(|a| a.artikel == n.artikel) {
-                Some(alt) if alt.text == n.text => n.geaendert = alt.geaendert,
+            if n.id.trim().is_empty() || notizen.iter().any(|x| x.id == n.id) {
+                n.id = Kennung::neu().als_str().to_string();
+            }
+            match vorher.notizen.iter().find(|a| a.id == n.id) {
+                Some(alt) if alt.text == n.text && alt.fuer_admin == n.fuer_admin => n.geaendert = alt.geaendert,
                 _ => n.geaendert = jetzt(),
             }
             notizen.push(n);

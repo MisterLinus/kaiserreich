@@ -3102,8 +3102,10 @@ describe("Wiki lesen", () => {
       for (const k of Object.keys(leseecken)) delete leseecken[k];
       gespeichert = { favoriten: ["bert00001"], ordner: [{ name: "Spielabend", voruebergehend: true, artikel: ["bert00001"] }] };
       vi.mocked(ladeLeseEcke).mockImplementation(async () => mitArtikeln(gespeichert));
+      let n = 0;
       vi.mocked(speichereLeseEcke).mockImplementation(async (_id, e) => {
-        gespeichert = e;
+        gespeichert = { ...e, notiz: e.notiz?.map((x) => (x.id ? x : { ...x, id: `neu${++n}` })) };
+        e = gespeichert;
         return mitArtikeln(e);
       });
     });
@@ -3134,18 +3136,27 @@ describe("Wiki lesen", () => {
       await fireEvent.input(spitz, { target: { value: "Müllerin, Die Flinke" } });
       await fireEvent.blur(spitz);
       await waitFor(() => expect(gespeichert.spitznamen).toEqual({ anna00001: ["Müllerin", "Die Flinke"] }));
-      await fireEvent.input(ecke.getByRole("textbox", { name: "Meine Notiz" }), { target: { value: "Weiß mehr, als sie sagt." } });
-      await fireEvent.click(ecke.getByRole("checkbox", { name: "Für den Admin einsehbar" }));
-      await fireEvent.click(ecke.getByRole("button", { name: "Notiz speichern" }));
-      await waitFor(() => expect(gespeichert.notiz).toEqual([expect.objectContaining({ artikel: "anna00001", text: "Weiß mehr, als sie sagt.", fuer_admin: true })]));
+      // Beliebig viele Notizen je Artikel.
+      for (const [text, admin] of [["Weiß mehr, als sie sagt.", true], ["Hat einen Hund.", false]] as const) {
+        await fireEvent.click(ecke.getByRole("button", { name: "Neue Notiz" }));
+        await fireEvent.input(ecke.getByRole("textbox", { name: "Meine Notiz" }), { target: { value: text } });
+        if (admin) await fireEvent.click(ecke.getByRole("checkbox", { name: "Für den Admin einsehbar" }));
+        await fireEvent.click(ecke.getByRole("button", { name: "Notiz speichern" }));
+        await waitFor(() => expect(gespeichert.notiz?.map((n) => n.text)).toContain(text));
+      }
+      expect(gespeichert.notiz).toEqual([
+        expect.objectContaining({ artikel: "anna00001", text: "Weiß mehr, als sie sagt.", fuer_admin: true }),
+        expect.objectContaining({ artikel: "anna00001", text: "Hat einen Hund.", fuer_admin: false }),
+      ]);
+      expect(await ecke.findByText("Hat einen Hund.")).toBeTruthy();
 
       // Strg+Z nimmt die letzte Änderung zurück.
       await druecke("z", { ctrlKey: true });
-      await waitFor(() => expect(gespeichert.notiz ?? []).toEqual([]));
+      await waitFor(() => expect(gespeichert.notiz?.map((n) => n.text)).toEqual(["Weiß mehr, als sie sagt."]));
     }, 10000);
 
     it("zeigt die Lese-Ecke des Bereichs und die große Lese-Ecke im Hauptmenü", async () => {
-      gespeichert = { ...gespeichert, notiz: [{ artikel: "anna00001", text: "Psst.", geaendert: "2026-12-10T10:00:00Z" }], spitznamen: { anna00001: ["Müllerin"] }, favoriten: ["bert00001", "weg000001"] };
+      gespeichert = { ...gespeichert, notiz: [{ id: "n1", artikel: "anna00001", text: "Psst.", geaendert: "2026-12-10T10:00:00Z" }, { id: "n2", artikel: "anna00001", text: "Und noch etwas.", geaendert: "2026-12-11T10:00:00Z" }], spitznamen: { anna00001: ["Müllerin"] }, favoriten: ["bert00001", "weg000001"] };
       vi.mocked(ladeGrosseLeseEcke).mockImplementation(async () => [{ id: "abcdefgh12345", name: "Welt", ecke: mitArtikeln(gespeichert) }]);
       await bereit();
       await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -3153,6 +3164,7 @@ describe("Wiki lesen", () => {
       expect(await screen.findByRole("heading", { name: /Favoriten · 2/ })).toBeTruthy();
       expect(screen.getByText("gelöschter Artikel")).toBeTruthy();
       expect(screen.getByText("Psst.")).toBeTruthy();
+      expect(screen.getByText("Und noch etwas.")).toBeTruthy();
       expect(screen.getByRole("heading", { name: "Pinnwände" })).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Ordner auflösen" }));
       await waitFor(() => expect(gespeichert.ordner).toEqual([]));

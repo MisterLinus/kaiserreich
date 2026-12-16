@@ -1,6 +1,6 @@
 <script lang="ts">
-  // „Meine Lese-Ecke“ unter einem Artikel: Ordner, Spitznamen und die eigene
-  // Notiz. Alles gehört dem Nutzer und liegt getrennt vom Artikel. Jede
+  // „Meine Lese-Ecke“ unter einem Artikel: Ordner, Spitznamen und die
+  // eigenen Notizen. Alles gehört dem Nutzer und liegt getrennt vom Artikel. Jede
   // Änderung wird sofort gespeichert; Strg+Z nimmt sie zurück.
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -17,18 +17,16 @@
 
   const ecke = $derived(leseecken[bereich]);
   const ordner = $derived(ecke?.ordner ?? []);
-  const notiz = $derived(ecke?.notiz?.find((n) => n.artikel === kennung) ?? null);
+  const notizen = $derived((ecke?.notiz ?? []).filter((n) => n.artikel === kennung).sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
   const spitznamen = $derived(ecke?.spitznamen?.[kennung] ?? []);
 
+  /** Die Notiz, die gerade geschrieben wird: "neu" oder ihre Kennung. */
+  let offen = $state<string | null>(null);
   let notizText = $state("");
   let fuerAdmin = $state(false);
   let spitzText = $state("");
   let neuerOrdner = $state("");
-  // Die Felder übernehmen den gespeicherten Stand, wenn er sich ändert.
-  $effect(() => {
-    notizText = notiz?.text ?? "";
-    fuerAdmin = notiz?.fuer_admin ?? false;
-  });
+  // Das Feld übernimmt den gespeicherten Stand, wenn er sich ändert.
   $effect(() => {
     spitzText = spitznamen.join(", ");
   });
@@ -73,10 +71,27 @@
     void aendere("Spitznamen geändert", (e) => ({ ...e, spitznamen: { ...(e.spitznamen ?? {}), [kennung]: namen } }));
   }
 
-  function speichereNotiz() {
-    if (notizText.trim() === (notiz?.text ?? "") && fuerAdmin === (notiz?.fuer_admin ?? false)) return;
-    const neu = { artikel: kennung, text: notizText, fuer_admin: fuerAdmin, geaendert: notiz?.geaendert ?? new Date().toISOString() };
-    void aendere(notizText.trim() ? "Notiz gespeichert" : "Notiz gelöscht", (e) => ({ ...e, notiz: [...(e.notiz ?? []).filter((n) => n.artikel !== kennung), neu] }));
+  function oeffne(id: string) {
+    const n = notizen.find((x) => x.id === id);
+    offen = id;
+    notizText = n?.text ?? "";
+    fuerAdmin = n?.fuer_admin ?? false;
+  }
+
+  function speichereNotiz(ev: SubmitEvent) {
+    ev.preventDefault();
+    const id = offen === "neu" ? "" : (offen ?? "");
+    offen = null;
+    if (!notizText.trim()) return;
+    const neu = { id, artikel: kennung, text: notizText, fuer_admin: fuerAdmin, geaendert: new Date().toISOString() };
+    void aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => {
+      const alle = e.notiz ?? [];
+      return { ...e, notiz: id ? alle.map((n) => (n.id === id ? { ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
+    });
+  }
+
+  function loescheNotiz(id: string) {
+    void aendere("Notiz gelöscht", (e) => ({ ...e, notiz: (e.notiz ?? []).filter((n) => n.id !== id) }), "Die Notiz ist gelöscht. Strg+Z holt sie zurück.");
   }
 </script>
 
@@ -105,15 +120,40 @@
     <input bind:value={spitzText} onblur={speichereSpitznamen} onkeydown={(e) => e.key === "Enter" && speichereSpitznamen()} placeholder="Die Suche findet den Artikel auch darüber" />
   </label>
 
+  {#snippet schreibfeld()}
+    <form class="schreiben" onsubmit={speichereNotiz}>
+      <textarea bind:value={notizText} rows="4" aria-label="Meine Notiz" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
+      <div class="reihe">
+        <label class="haken"><input type="checkbox" bind:checked={fuerAdmin} /> Für den Admin einsehbar</label>
+        <Knopf art="neben" type="submit" disabled={!notizText.trim()}>Notiz speichern</Knopf>
+        <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>
+      </div>
+      {#if fuerAdmin}<p class="leise klein">Übertragen wird die Notiz erst mit der Spielerversion. Bis dahin bleibt sie hier.</p>{/if}
+    </form>
+  {/snippet}
+
   <div class="feld">
-    <label class="beschriftung" for="notiz-{kennung}">Meine Notiz</label>
-    <textarea id="notiz-{kennung}" bind:value={notizText} rows="4" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
     <div class="reihe">
-      <label class="haken"><input type="checkbox" bind:checked={fuerAdmin} /> Für den Admin einsehbar</label>
-      <Knopf art="neben" onclick={speichereNotiz}>Notiz speichern</Knopf>
-      {#if notiz}<span class="leise klein">Zuletzt geändert {new Date(notiz.geaendert).toLocaleDateString("de-DE")}</span>{/if}
+      <span class="beschriftung">Meine Notizen{notizen.length ? ` · ${notizen.length}` : ""}</span>
+      {#if offen !== "neu"}<Knopf art="still" onclick={() => oeffne("neu")}><Zeichen name="plus" /> Neue Notiz</Knopf>{/if}
     </div>
-    {#if fuerAdmin}<p class="leise klein">Übertragen wird die Notiz erst mit der Spielerversion. Bis dahin bleibt sie hier.</p>{/if}
+    {#if offen === "neu"}{@render schreibfeld()}{/if}
+    <ul class="notizen">
+      {#each notizen as n (n.id)}
+        <li>
+          {#if offen === n.id}
+            {@render schreibfeld()}
+          {:else}
+            <p class="notiztext">{n.text}</p>
+            <div class="reihe klein">
+              <span class="leise">{new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · für den Admin einsehbar" : " · privat"}</span>
+              <Knopf art="still" onclick={() => oeffne(n.id)}>Ändern</Knopf>
+              <Knopf art="still" onclick={() => loescheNotiz(n.id)}>Löschen</Knopf>
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   </div>
 </section>
 
@@ -184,6 +224,26 @@
   }
   textarea {
     resize: vertical;
+  }
+  .schreiben {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+  }
+  .notizen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .notizen li {
+    padding-left: var(--abstand-3);
+    border-left: var(--rahmen) solid var(--rand);
+  }
+  .notiztext {
+    white-space: pre-wrap;
   }
   .haken {
     display: inline-flex;

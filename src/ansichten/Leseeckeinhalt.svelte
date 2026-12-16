@@ -21,6 +21,12 @@
   const favoriten = $derived(ecke?.favoriten ?? []);
   const ordner = $derived(ecke?.ordner ?? []);
   const notizen = $derived([...(ecke?.notiz ?? [])].sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
+  /** Die Notizen nach Artikel, der zuletzt bedachte Artikel zuerst. */
+  const notizgruppen = $derived.by(() => {
+    const gruppen = new Map<string, typeof notizen>();
+    for (const n of notizen) gruppen.set(n.artikel, [...(gruppen.get(n.artikel) ?? []), n]);
+    return [...gruppen.entries()];
+  });
   const spitznamen = $derived(Object.entries(ecke?.spitznamen ?? {}));
   let neuerOrdner = $state("");
   let vorlaeufig = $state(false);
@@ -49,7 +55,7 @@
     aendere(`Ordner „${o.name}“ aufgelöst`, (e) => ({ ...e, ordner: (e.ordner ?? []).filter((x) => x.name !== o.name) }), `Der Ordner „${o.name}“ ist aufgelöst. Strg+Z holt ihn zurück.`);
   const schalteVorlaeufig = (o: Leseordner) =>
     aendere("Ordner geändert", (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === o.name ? { ...x, voruebergehend: !x.voruebergehend } : x)) }));
-  const ohneNotiz = (k: string) => aendere("Notiz gelöscht", (e) => ({ ...e, notiz: (e.notiz ?? []).filter((n) => n.artikel !== k) }));
+  const ohneNotiz = (id: string) => aendere("Notiz gelöscht", (e) => ({ ...e, notiz: (e.notiz ?? []).filter((n) => n.id !== id) }));
   const ohneSpitznamen = (k: string) =>
     aendere("Spitznamen entfernt", (e) => {
       const s = { ...(e.spitznamen ?? {}) };
@@ -121,15 +127,20 @@
       <svelte:element this={`h${stufe}`}><Zeichen name="stift" /> Notizen <span class="zahl">· {notizen.length}</span></svelte:element>
       {#if notizen.length === 0}<p class="leise klein">Eigene Notizen schreibst du unten in einem Artikel.</p>{/if}
       <ul class="notizen">
-        {#each notizen as n (n.artikel)}
+        {#each notizgruppen as [k, liste] (k)}
           <li>
-            <div class="notizkopf">
-              {@render verweis(n.artikel)}
-              {#if n.fuer_admin}<span class="leise klein">für den Admin einsehbar</span>{/if}
-              <span class="leise klein">{new Date(n.geaendert).toLocaleDateString("de-DE")}</span>
-              {@render weg(`Notiz zu ${artikel(n.artikel)?.titel ?? "Artikel"} löschen`, () => ohneNotiz(n.artikel))}
-            </div>
-            <p class="notiztext">{n.text}</p>
+            <div class="notizkopf"><strong>{@render verweis(k)}</strong> <span class="leise klein">· {liste.length}</span></div>
+            <ul class="gruppe">
+              {#each liste as n (n.id)}
+                <li>
+                  <p class="notiztext">{n.text}</p>
+                  <div class="notizkopf leise klein">
+                    {new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · für den Admin einsehbar" : ""}
+                    {@render weg(`Notiz zu ${artikel(k)?.titel ?? "Artikel"} löschen`, () => ohneNotiz(n.id))}
+                  </div>
+                </li>
+              {/each}
+            </ul>
           </li>
         {/each}
       </ul>
@@ -195,6 +206,14 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-3);
+  }
+  .gruppe {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    margin-top: var(--abstand-1);
+    padding-left: var(--abstand-3);
+    border-left: var(--rahmen) solid var(--rand);
   }
   .notiztext {
     white-space: pre-wrap;
