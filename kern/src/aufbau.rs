@@ -88,9 +88,6 @@ pub struct Kategorie {
     /// Umbenannte Unter-Kategorien: alter Name zu neuem, für spätere Importe.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unter_frueher: BTreeMap<String, String>,
-    /// Markdown, mit dem ein neuer Artikel dieser Kategorie beginnt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vorlage: Option<String>,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }

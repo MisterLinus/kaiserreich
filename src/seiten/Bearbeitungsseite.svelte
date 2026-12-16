@@ -29,6 +29,7 @@
     type Formularfeld,
     type KernFehler,
     type Kurz,
+    type Neuziel,
     type Uebersicht,
     type Werteingabe,
   } from "../lib/kern";
@@ -389,10 +390,21 @@
   );
 
   /** Legt einen neuen Artikel in derselben Kategorie an, zum Verlinken. */
-  async function legeNeuAn(titel: string): Promise<Kurz | null> {
+  /** Orte für per @ neu angelegte Artikel: der des Artikels zuerst, dann alle Kategorien und Unter-Kategorien. */
+  const neuziele = $derived.by<Neuziel[]>(() => {
+    if (!e || !uebersicht) return [];
+    const alle: Neuziel[] = uebersicht.kategorien.flatMap((k) => [
+      { typ: k.kennung, unter: null, name: k.name },
+      ...k.unter.map((u) => ({ typ: k.kennung, unter: u.name, name: `${k.name} › ${u.name}` })),
+    ]);
+    const vorn = (z: Neuziel) => (z.typ === e!.typ ? (z.unter === (e!.unter || null) ? 0 : 1) : 2);
+    return alle.map((z, i) => [z, i] as const).sort((a, b) => vorn(a[0]) - vorn(b[0]) || a[1] - b[1]).map(([z]) => z);
+  });
+
+  async function legeNeuAn(titel: string, ziel: Neuziel | null): Promise<Kurz | null> {
     if (!e) return null;
     try {
-      const neu = await legeArtikelAn(bereich, titel, e.typ, null);
+      const neu = await legeArtikelAn(bereich, titel, ziel?.typ ?? e.typ, ziel?.unter ?? null);
       merkeAnlegen(neu, titel);
       ladeUebersicht(bereich).catch(() => {});
       z.melde(`„${titel}“ ist angelegt.`);
@@ -791,7 +803,7 @@
     <p class="leise klein tipp">Tipp: Mit „@“ und einem Titel verlinkst du einen Artikel. Bilder lassen sich auch einfügen oder hineinziehen.</p>
 
     {#if modus === "quelltext"}
-      <Schreibfeld bind:this={quellfeld} {bereich} bind:wert={quelltext} beschriftung="Quelltext" {verlinkt} onneu={legeNeuAn} zeilen={16} />
+      <Schreibfeld bind:this={quellfeld} {bereich} bind:wert={quelltext} beschriftung="Quelltext" {verlinkt} onneu={legeNeuAn} {neuziele} zeilen={16} />
     {:else}
       <div class="text" use:medienbilder={html}>
         {#each bloecke as b, i (b.schluessel)}
@@ -804,6 +816,7 @@
                 beschriftung={`Absatz ${i + 1}`}
                 {verlinkt}
                 onneu={legeNeuAn}
+                {neuziele}
                 autofokus
                 onverlassen={() => verlasse(b.schluessel)}
               />

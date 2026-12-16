@@ -616,11 +616,6 @@ symbol = "lebewesen--drache"          # gewähltes Symbol, sonst das zum Namen p
 symbole = { Held = "lebewesen--npc" }  # Symbole der Unter-Kategorien
 frueher = ["Lebewesen"]                # alte Namen; ein Kanka-Import findet die Kategorie auch so
 unter_frueher = { NPC = "Nichtspieler" } # umbenannte Unter-Kategorien, für Importe
-vorlage = """
-## Herkunft
-
-## Wirken
-"""                                     # Text, mit dem neue Artikel beginnen
 ```
 
 Felder können zusätzlich `art = "datum"` (ein Weltdatum) und `geheim = true` (neue
@@ -628,7 +623,8 @@ Werte zuerst nur für die Spielleitung) haben. Eine Kategorie oder
 Unter-Kategorie lässt sich nur löschen, wenn kein Artikel mehr darin steht.
 Beim Umbenennen einer Kategorie zieht ihr Ordner mit um; beim Umbenennen
 einer Unter-Kategorie bekommen ihre Artikel den neuen Namen. Ein gelöschtes
-Feld lässt seine Werte in den Artikeln stehen.
+Feld lässt seine Werte in den Artikeln stehen. Ein neuer Artikel beginnt leer
+und ist zuerst nur für die Spielleitung sichtbar.
 
 ## Kanka-Import
 

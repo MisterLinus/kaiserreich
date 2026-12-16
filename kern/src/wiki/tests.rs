@@ -621,7 +621,7 @@ fn anlegen_zufallsdatum_und_karten() {
     let medien = ort.path().join("medien");
     let k = schreiben::lege_an(&v, &aufbau, "  Neue   Heldin ", "lebewesen", Some("Held"), Some("berta0001")).unwrap();
     let a = Artikel::lies_datei(&ort.path().join("Lebewesen/Held/Neue Heldin.md")).unwrap();
-    assert_eq!((a.kopf.id.clone(), a.kopf.sicht.clone(), a.kopf.stand.as_deref()), (k, Sicht::Alle, Some("Neu")));
+    assert_eq!((a.kopf.id.clone(), a.kopf.sicht.clone(), a.kopf.stand.as_deref()), (k, Sicht::Spielleiter, Some("Neu")));
     assert!(matches!(schreiben::lege_an(&v, &aufbau, " ", "lebewesen", None, None), Err(Fehler::NameLeer)));
 
     schreibe(
@@ -718,7 +718,6 @@ fn kategorien_anlegen_umbenennen_und_nur_leer_loeschen() {
     neu.kategorien.push(crate::aufbau::Kategorie {
         name: "Götter & Geister".into(),
         felder: vec![crate::aufbau::Felddef { name: "Größte Tat".into(), art: crate::aufbau::Feldart::Datum, ..Default::default() }],
-        vorlage: Some("## Herkunft\n\n## Wirken".into()),
         ..Default::default()
     });
     neu.kategorien[0].name = "Wesen".into();
@@ -732,12 +731,13 @@ fn kategorien_anlegen_umbenennen_und_nur_leer_loeschen() {
     assert_eq!(gespeichert.kategorie_namens("lebewesen").map(|k| k.name.as_str()), Some("Wesen"));
     assert_eq!(gespeichert.kategorie_namens("Lebewesen").map(|k| k.name.as_str()), Some("Wesen"), "Importe finden den alten Namen");
 
-    // Eine Vorlage füllt neue Artikel.
+    // Neue Artikel beginnen leer und nur für die Spielleitung.
     v.aktualisiere().unwrap();
     let k = schreiben::lege_an(&v, &gespeichert, "Ira", "goetter-geister", None, None).unwrap();
     v.aktualisiere().unwrap();
     let a = v.lies(&k).unwrap();
-    assert_eq!(a.absaetze.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["## Herkunft", "## Wirken"]);
+    assert!(a.absaetze.is_empty());
+    assert_eq!(a.kopf.sicht, Sicht::Spielleiter);
 
     // Volle Kategorien und Unter-Kategorien lassen sich nicht löschen, leere schon.
     let mut ohne = gespeichert.clone();
@@ -795,6 +795,5 @@ fn aufbau_geht_als_json_hin_und_zurueck() {
     // Was die Oberfläche als null schickt, ist dasselbe wie fehlend.
     let mut wert = serde_json::to_value(&aufbau).unwrap();
     wert["kategorie"][1]["symbol"] = serde_json::Value::Null;
-    wert["kategorie"][1]["vorlage"] = serde_json::Value::Null;
     assert_eq!(serde_json::from_value::<Aufbau>(wert).unwrap(), aufbau);
 }

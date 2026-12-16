@@ -3041,10 +3041,25 @@ describe("Wiki lesen", () => {
       feld.setSelectionRange(23, 23);
       await fireEvent.input(feld);
       const vorschlaege = within(await screen.findByRole("listbox", { name: "Artikel verlinken" }));
-      await waitFor(() => expect(vorschlaege.getAllByRole("option")).toHaveLength(2));
-      expect(vorschlaege.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Bert"), expect.stringContaining("als neuen Artikel anlegen")]);
+      await waitFor(() => expect(vorschlaege.getAllByRole("option")).toHaveLength(3));
+      // Neu anlegen geht in jeder Kategorie und Unter-Kategorie, die des Artikels zuerst.
+      expect(vorschlaege.getAllByRole("option").map((o) => o.textContent?.replace(/\s+/g, " ").trim())).toEqual(["Bert NPC", "„Be“ neu in Lebewesen › NPC", "„Be“ neu in Lebewesen"]);
+      expect(vorschlaege.getByRole("group", { name: "Neu anlegen in" })).toBeTruthy();
       await fireEvent.keyDown(feld, { key: "Enter" });
       expect(feld.value).toBe("Anna mahlt Korn für [Bert](artikel:bert00001)");
+
+      // „@Ida“ landet per Klick direkt in der Kategorie ohne Unter-Kategorie.
+      vi.mocked(legeArtikelAn).mockResolvedValue("ida000001");
+      const text = "Anna mahlt Korn für [Bert](artikel:bert00001) und @Ida";
+      await fireEvent.input(feld, { target: { value: text } });
+      feld.setSelectionRange(text.length, text.length);
+      await fireEvent.input(feld);
+      const ida = await within(await screen.findByRole("group", { name: "Neu anlegen in" })).findByText("neu in Lebewesen");
+      await fireEvent.click(ida.closest("li")!);
+      await waitFor(() => expect(legeArtikelAn).toHaveBeenCalledWith("abcdefgh12345", "Ida", "lebewesen", null));
+      await waitFor(() => expect(feld.value).toBe("Anna mahlt Korn für [Bert](artikel:bert00001) und [Ida](artikel:ida000001)"));
+      feld.value = "Anna mahlt Korn für [Bert](artikel:bert00001)";
+      await fireEvent.input(feld);
 
       // Strg+S speichert sofort, mit allen Angaben und den Absatz-IDs.
       await druecke("s", { ctrlKey: true });

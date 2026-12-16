@@ -1,5 +1,5 @@
 //! Den Aufbau eines Arbeitsbereichs in der App pflegen: Kategorien,
-//! Unter-Kategorien, Felder, Symbole und Vorlagen, dazu Artikel in Mengen
+//! Unter-Kategorien, Felder und Symbole, dazu Artikel in Mengen
 //! umhängen.
 //!
 //! Die meisten Änderungen betreffen nur `aufbau.toml`. Wo Artikel betroffen

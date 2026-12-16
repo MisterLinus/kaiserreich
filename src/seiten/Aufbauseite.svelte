@@ -1,7 +1,7 @@
 <script lang="ts">
   // „Kategorien und Felder“: der Aufbau eines Arbeitsbereichs. Links stehen
   // die Kategorien (ziehen oder Pfeile ordnen sie), rechts die gewählte mit
-  // Name, Symbol, Unter-Kategorien, Feldern und Vorlage. Jede Änderung wird
+  // Name, Symbol, Unter-Kategorien und Feldern. Jede Änderung wird
   // kurz danach gespeichert. Kategorien und Unter-Kategorien lassen sich nur
   // löschen, wenn kein Artikel mehr darin steht; ein gelöschtes Feld lässt
   // seine Werte in den Artikeln stehen.
@@ -416,19 +416,6 @@
             <Knopf art="neben" onclick={legeFeldAn}><Zeichen name="plus" /> Feld hinzufügen</Knopf>
           </fieldset>
 
-          <fieldset>
-            <legend>Vorlage für neue Artikel</legend>
-            <p class="leise klein">Ein neuer Artikel dieser Kategorie beginnt mit diesem Text, etwa mit Überschriften wie „## Herkunft“. Leerzeilen trennen die Abschnitte.</p>
-            <textarea
-              aria-label="Vorlage"
-              rows="6"
-              value={kat.vorlage ?? ""}
-              oninput={(e) => {
-                kat!.vorlage = e.currentTarget.value.trim() ? e.currentTarget.value : null;
-                speichere();
-              }}
-            ></textarea>
-          </fieldset>
         </section>
       {:else}
         <p class="leise">Noch keine Kategorie. Leg links die erste an.</p>
@@ -542,8 +529,7 @@
     flex: 1 1 8rem;
   }
   input:not([type="checkbox"]),
-  select,
-  textarea {
+  select {
     min-height: var(--ziel);
     padding: 0 var(--abstand-2);
     border: var(--rahmen) solid var(--rand);
@@ -552,11 +538,6 @@
     color: var(--text);
     font: inherit;
     min-width: 0;
-  }
-  textarea {
-    width: 100%;
-    padding: var(--abstand-2);
-    font-family: var(--schrift-text);
   }
   .kategorie {
     display: flex;

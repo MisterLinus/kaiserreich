@@ -1018,7 +1018,6 @@ export interface Aufbaukategorie {
   symbole?: Record<string, string>;
   frueher?: string[];
   unter_frueher?: Record<string, string>;
-  vorlage?: string | null;
   [weiteres: string]: unknown;
 }
 
@@ -1043,6 +1042,9 @@ export const speichereAufbau = (id: string, aufbau: Aufbau) => invoke<Aufbaustan
 export const benenneUnterUm = (id: string, typ: string, alt: string, neu: string) => invoke<number>("wiki_unter_umbenennen", { id, typ, alt, neu });
 export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, unter: string | null) =>
   invoke<number>("wiki_artikel_umhaengen", { id, kennungen, typ, unter });
+
+/** Wohin ein per @ neu angelegter Artikel kommt. */
+export type Neuziel = { typ: string; unter: string | null; name: string };
 
 export const ladeEntwurf = (id: string, kennung: string) => invoke<Entwurf>("wiki_entwurf", { id, kennung });
 /** Markdown-Absätze als HTML für die Vorschau im Editor. */

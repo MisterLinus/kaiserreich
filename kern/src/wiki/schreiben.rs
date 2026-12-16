@@ -526,8 +526,8 @@ pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel
     Ok(ziel)
 }
 
-/// Legt einen neuen, leeren Artikel an. Er ist für alle sichtbar und hat den
-/// neuesten Stand des Aufbaus.
+/// Legt einen neuen, leeren Artikel an. Er ist zuerst nur für die Spielleitung
+/// sichtbar und hat den neuesten Stand des Aufbaus.
 pub fn lege_an(verzeichnis: &Verzeichnis, aufbau: &Aufbau, titel: &str, typ: &str, unter: Option<&str>, uebergeordnet: Option<&str>) -> Ergebnis<Kennung> {
     let titel = titel.split_whitespace().collect::<Vec<_>>().join(" ");
     if titel.is_empty() {
@@ -536,16 +536,12 @@ pub fn lege_an(verzeichnis: &Verzeichnis, aufbau: &Aufbau, titel: &str, typ: &st
     let mut artikel = Artikel::neu(&titel, typ);
     let k = &mut artikel.kopf;
     k.unter = unter.map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
-    k.sicht = Sicht::Alle;
+    k.sicht = Sicht::Spielleiter;
     k.stand = aufbau.staende.last().cloned();
     k.uebergeordnet = match uebergeordnet.filter(|u| !u.trim().is_empty()) {
         Some(u) => Some(Kennung::parse(u)?),
         None => None,
     };
-    // Die Vorlage der Kategorie gibt die ersten Abschnitte vor.
-    if let Some(vorlage) = aufbau.kategorie(typ).and_then(|c| c.vorlage.as_deref()) {
-        artikel.absaetze = text::zerlege(vorlage).into_iter().map(|a| Absatz { id: None, text: a.text }).collect();
-    }
     let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, typ, artikel.kopf.unter.as_deref());
     fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
     let pfad = freier_pfad(&ordner, &dateiname(&titel), "md");

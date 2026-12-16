@@ -1,9 +1,10 @@
 <script lang="ts">
   // Ein Textfeld für Markdown im Editor. Es wächst mit dem Text, schlägt
-  // nach „@“ Artikel zum Verlinken vor (auch „neu anlegen“), nimmt Bilder
+  // nach „@“ Artikel zum Verlinken vor (auch „neu anlegen“ in jeder Kategorie
+  // und Unter-Kategorie, scrollbar mit fünf sichtbaren Zeilen), nimmt Bilder
   // durch Einfügen oder Hineinziehen an und lässt sich von der Werkzeugleiste
   // formatieren.
-  import { fehlertext, legeBildAb, LEERE_SUCHE, sucheImWiki, type Kurz } from "../lib/kern";
+  import { fehlertext, legeBildAb, LEERE_SUCHE, sucheImWiki, type Kurz, type Neuziel } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
   type Props = {
@@ -12,14 +13,16 @@
     beschriftung: string;
     /** Artikel, auf die der Text schon verweist; sie bekommen einen Hinweis. */
     verlinkt?: string[];
-    /** Legt einen neuen Artikel mit diesem Titel an. */
-    onneu?: (titel: string) => Promise<Kurz | null>;
+    /** Legt einen neuen Artikel mit diesem Titel am gewählten Ort an. */
+    onneu?: (titel: string, ziel: Neuziel | null) => Promise<Kurz | null>;
+    /** Die Orte zum Anlegen, der übliche zuerst. Ohne sie gibt es eine Zeile ohne Ort. */
+    neuziele?: Neuziel[];
     onfokus?: () => void;
     onverlassen?: () => void;
     autofokus?: boolean;
     zeilen?: number;
   };
-  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, onfokus, onverlassen, autofokus = false, zeilen = 3 }: Props = $props();
+  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, neuziele = [], onfokus, onverlassen, autofokus = false, zeilen = 3 }: Props = $props();
 
   const z = holeZustand();
   const id = `schreib-${Math.random().toString(36).slice(2, 8)}`;
@@ -132,13 +135,21 @@
     return () => clearTimeout(warten);
   });
 
-  /** Was in der Liste steht: Treffer und zuletzt „neu anlegen“. */
-  const auswahl = $derived<({ art: "artikel"; artikel: Kurz } | { art: "neu"; titel: string })[]>([
-    ...treffer.map((artikel) => ({ art: "artikel" as const, artikel })),
-    ...(onneu && at?.text.trim() && !treffer.some((t) => t.titel.toLowerCase() === at!.text.trim().toLowerCase())
-      ? [{ art: "neu" as const, titel: at.text.trim() }]
-      : []),
-  ]);
+  type Wahl = { art: "artikel"; artikel: Kurz } | { art: "neu"; titel: string; ziel: Neuziel | null };
+  /** Was in der Liste steht: Treffer und danach „neu anlegen“ je Ort. */
+  const treffeWahl = $derived<Wahl[]>(treffer.map((artikel) => ({ art: "artikel" as const, artikel })));
+  const neuWahl = $derived.by<Wahl[]>(() => {
+    const titel = at?.text.trim();
+    if (!onneu || !titel || treffer.some((t) => t.titel.toLowerCase() === titel.toLowerCase())) return [];
+    return neuziele.length > 0 ? neuziele.map((ziel) => ({ art: "neu" as const, titel, ziel })) : [{ art: "neu" as const, titel, ziel: null }];
+  });
+  const auswahl = $derived<Wahl[]>([...treffeWahl, ...neuWahl]);
+
+  // Die gewählte Zeile bleibt im sichtbaren Teil der Liste.
+  $effect(() => {
+    void gewaehlt;
+    document.getElementById(`${id}-${gewaehlt}`)?.scrollIntoView?.({ block: "nearest" });
+  });
 
   function verlinke(a: Kurz) {
     if (!at) return;
@@ -153,7 +164,7 @@
     if (!w) return;
     if (w.art === "artikel") verlinke(w.artikel);
     else if (onneu) {
-      const neu = await onneu(w.titel);
+      const neu = await onneu(w.titel, w.ziel);
       if (neu) verlinke(neu);
     }
   }
@@ -244,22 +255,38 @@
   ></textarea>
   {#if zeigen}
     <ul class="vorschlaege" id={`${id}-liste`} role="listbox" aria-label="Artikel verlinken">
-      {#each auswahl as w, i (w.art === "artikel" ? w.artikel.kennung : "neu")}
-        <!-- Die Tastatur bedient die Liste über das Textfeld (Pfeile, Enter). -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li id={`${id}-${i}`} role="option" aria-selected={i === gewaehlt} onmousedown={(e) => e.preventDefault()} onclick={() => nimm(i)} onmouseenter={() => (gewaehlt = i)}>
-          {#if w.art === "artikel"}
-            <span class="titel">{w.artikel.titel}</span>
-            {#if w.artikel.unter}<span class="leise">{w.artikel.unter}</span>{/if}
-            {#if verlinkt.includes(w.artikel.kennung)}<span class="schon">schon verlinkt</span>{/if}
-          {:else}
-            <span class="neu">„{w.titel}“ als neuen Artikel anlegen</span>
-          {/if}
-        </li>
+      {#each treffeWahl as w, i (w.art === "artikel" ? w.artikel.kennung : i)}
+        {@render zeile(w, i)}
       {/each}
+      {#if neuWahl.length > 0}
+        <li role="presentation" class="gruppe">
+          <ul class="neuliste" role="group" aria-label="Neu anlegen in">
+            {#each neuWahl as w, j (w.art === "neu" ? `${w.ziel?.typ}/${w.ziel?.unter ?? ""}` : j)}
+              {@render zeile(w, treffeWahl.length + j)}
+            {/each}
+          </ul>
+        </li>
+      {/if}
     </ul>
   {/if}
 </div>
+
+{#snippet zeile(w: Wahl, i: number)}
+  <!-- Die Tastatur bedient die Liste über das Textfeld (Pfeile, Enter). -->
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <li id={`${id}-${i}`} role="option" aria-selected={i === gewaehlt} onmousedown={(e) => e.preventDefault()} onclick={() => nimm(i)} onmouseenter={() => (gewaehlt = i)}>
+    {#if w.art === "artikel"}
+      <span class="titel">{w.artikel.titel}</span>
+      {#if w.artikel.unter}<span class="leise">{w.artikel.unter}</span>{/if}
+      {#if verlinkt.includes(w.artikel.kennung)}<span class="schon">schon verlinkt</span>{/if}
+    {:else if w.ziel}
+      <span class="neu">„{w.titel}“</span>
+      <span class="leise">neu in {w.ziel.name}</span>
+    {:else}
+      <span class="neu">„{w.titel}“ als neuen Artikel anlegen</span>
+    {/if}
+  </li>
+{/snippet}
 
 <style>
   .schreibfeld {
@@ -302,6 +329,27 @@
     padding: var(--abstand-2);
     border-radius: var(--ecke-1);
     cursor: pointer;
+  }
+  li.gruppe {
+    display: block;
+    padding: 0;
+    margin-top: var(--abstand-1);
+    border-top: var(--rahmen) solid var(--rand);
+    padding-top: var(--abstand-1);
+    cursor: default;
+  }
+  /* Fünf Zeilen sind sichtbar, der Rest scrollt. */
+  .neuliste {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: calc(5 * (1.6em + 2 * var(--abstand-2)));
+    overflow-y: auto;
+  }
+  .neuliste li {
+    flex-wrap: nowrap;
+    line-height: 1.6;
+    white-space: nowrap;
   }
   li[aria-selected="true"] {
     background: var(--flaeche-3);
