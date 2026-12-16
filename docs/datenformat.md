@@ -426,6 +426,16 @@ Inhalte von Artikeln. `.app/fehlerbericht-gesehen.txt` merkt sich, bis wohin
 der Bericht angesehen wurde. Weil er in `.app` liegt, ist er in keiner
 Sicherung und keinem Export.
 
+## Startseite und Tastenkürzel
+
+Unter `[allgemein]` in `einstellungen.toml` steht `startseite`: womit die
+App beginnt. Möglich sind `hauptmenue` (ab Werk), `wiki`, `leseecke` und
+`tabs` (die Tabs vom letzten Mal). Unter `[tastenkuerzel]` stehen nur eigene
+Tasten, nach Befehl. Seiten heißen `seite:<Seite>`, etwa
+`seite:suche:<Welt>`, `seite:leseecke:<Welt>`, `seite:praesentationen:<Welt>`
+und `seite:stammbaeume:<Welt>`; die Stammbäume öffnen dort, wo die
+Unter-Kategorie „Stammbäume“ gerade steht.
+
 ## Updates
 
 Unter `[updates]` in `einstellungen.toml` steht `beim_start` (ab Werk wahr):
