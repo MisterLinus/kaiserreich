@@ -69,6 +69,7 @@ vi.mock("./lib/kern", async (original) => ({
   entferneSchutz: vi.fn(),
   sperreApp: vi.fn(),
   setzeRueckfrageLaden: vi.fn(),
+  setzeStartseite: vi.fn(),
   ladeExport: vi.fn(),
   waehleExportordner: vi.fn(),
   starteExport: vi.fn(),
@@ -188,6 +189,7 @@ import {
   entferneSchutz,
   sperreApp,
   setzeRueckfrageLaden,
+  setzeStartseite,
   ladeExport,
   waehleExportordner,
   starteExport,
@@ -583,6 +585,66 @@ describe("Hauptmenü", () => {
     await druecke("H", { ctrlKey: true, shiftKey: true });
     expect(tabs(), "im Hauptmenü ruhen die Tab-Tasten").toEqual(["Übersicht"]);
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Entwurf");
+  });
+
+  it("beginnt auf Wunsch gleich mit der gewählten Startseite", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(ladeSitzung).mockResolvedValue(sitzung);
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, allgemein: { eingerichtet: true, startseite: "tabs" } });
+    const erster = render(App);
+    await waitFor(() => expect(tabs()).toEqual(["Übersicht", "Einstellungen"]));
+    expect(screen.queryByRole("navigation", { name: "Hauptmenü" })).toBeNull();
+    erster.unmount();
+
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, allgemein: { eingerichtet: true, startseite: "leseecke" } });
+    const zweiter = render(App);
+    await waitFor(() => expect(tabs()).toContain("Lese-Ecke"));
+    zweiter.unmount();
+
+    vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, allgemein: { eingerichtet: true, startseite: "wiki" } });
+    render(App);
+    await waitFor(() => expect(tabs()).toContain("World of Empire"));
+  });
+
+  it("stellt die Startseite in den Einstellungen ein", async () => {
+    vi.mocked(setzeStartseite).mockImplementation(async (startseite) => ({ eingerichtet: true, startseite }));
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Einstellungen" }));
+    const wahl = screen.getByLabelText("Beim Start öffnen") as HTMLSelectElement;
+    expect(wahl.value, "ab Werk wie bisher").toBe("hauptmenue");
+    await fireEvent.change(wahl, { target: { value: "leseecke" } });
+    expect(setzeStartseite).toHaveBeenCalledWith("leseecke");
+    expect(await screen.findByText(/öffnet gleich die Lese-Ecke/)).toBeTruthy();
+  });
+
+  it("öffnet Suche, Lese-Ecke, Präsentationen und Stammbäume einer Welt per eigener Taste", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(ladeWikiuebersicht).mockResolvedValue({
+      ...leeresWiki,
+      kategorien: [{ kennung: "voelker", name: "Völker", anzahl: 1, ohne_unter: 0, ausgeblendet: false, unter: [{ name: "Stammbäume", anzahl: 1 }] }],
+    });
+    vi.mocked(ladeBedienung).mockResolvedValue({
+      ...bedienung,
+      tastenkuerzel: {
+        "seite:suche:abcdefgh12345": "F2",
+        "seite:leseecke:abcdefgh12345": "F4",
+        "seite:praesentationen:abcdefgh12345": "F8",
+        "seite:stammbaeume:abcdefgh12345": "F9",
+      },
+    });
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    const aktiv = () => screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent?.trim();
+    for (const [taste, titel] of [["F2", "Suche"], ["F4", "Lese-Ecke"], ["F8", "Präsentationen"], ["F9", "Stammbäume"]]) {
+      await druecke(taste);
+      await waitFor(() => expect(aktiv()).toBe(titel));
+    }
+
+    await druecke(",", { ctrlKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Hotkeys" }));
+    for (const name of ["Wiki-Startseite", "Suche", "Lese-Ecke", "Präsentationen", "Stammbäume"]) {
+      expect(screen.getByText(`Seite „${name} World of Empire“ öffnen`)).toBeTruthy();
+    }
   });
 
   it("öffnet aus dem Hauptmenü heraus Seiten per eigener Taste", async () => {

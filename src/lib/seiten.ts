@@ -2,7 +2,7 @@
 // einen kurzen Namen wie "start" oder "bereich:<Kennung>". Mit dem Wiki
 // kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
 import type { Arbeitsbereich } from "./kern";
-import { artikeltitel, kategoriename, leseWikiseite, praesentationsnamen } from "./wiki.svelte";
+import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, suchseite } from "./wiki.svelte";
 
 export const START = "start";
 export const EINSTELLUNGEN = "einstellungen";
@@ -44,6 +44,11 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   return "Unbekannte Seite";
 }
 
+/** Platzhalter für die Liste der Stammbäume einer Welt. Wo sie liegt, hängt
+    davon ab, unter welcher Kategorie die Unter-Kategorie „Stammbäume“ steht;
+    das klärt erst das Öffnen (siehe Zustand.fuehreAus). */
+export const stammbaeumeziel = (bereich: string) => `stammbaeume:${bereich}`;
+
 /** Alle Seiten, die man derzeit direkt ansteuern kann. */
 export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: string }[] {
   return [
@@ -54,7 +59,16 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
     { seite: GROSSE_LESEECKE, titel: "Große Lese-Ecke" },
     ...bereiche.flatMap((b) => {
       const seite = bereichsseite(b);
-      return seite ? [{ seite, titel: b.name }] : [];
+      if (!seite) return [];
+      if (b.art !== "welt" || !b.id) return [{ seite, titel: b.name }];
+      // In Welten kommen die Seiten dazu, die man oft braucht.
+      return [
+        { seite, titel: `Wiki-Startseite ${b.name}` },
+        { seite: suchseite(b.id), titel: `Suche ${b.name}` },
+        { seite: leseeckenseite(b.id), titel: `Lese-Ecke ${b.name}` },
+        { seite: praesentationenseite(b.id), titel: `Präsentationen ${b.name}` },
+        { seite: stammbaeumeziel(b.id), titel: `Stammbäume ${b.name}` },
+      ];
     }),
   ];
 }

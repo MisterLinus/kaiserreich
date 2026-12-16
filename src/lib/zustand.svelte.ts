@@ -4,7 +4,8 @@
 import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
-import { bereichsseite, EINSTELLUNGEN, START } from "./seiten";
+import { bereichsseite, EINSTELLUNGEN, GROSSE_LESEECKE, START } from "./seiten";
+import { kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
 import { Verlauf } from "./verlauf.svelte";
 import type { Effekt } from "./effekte";
 import {
@@ -67,6 +68,9 @@ import {
   ladeUpdate,
   neueMedienrunde,
   setzeRueckfrageLaden,
+  setzeStartseite,
+  type Startseite,
+  type Uebersicht,
   sperreApp,
   type Allgemein,
   type Anmeldeantwort,
@@ -105,6 +109,8 @@ export class Zustand {
   schutz = $state<Schutz | null>(null);
   /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. */
   rueckfrageLaden = $state(true);
+  /** Womit die App nach dem Start beginnt. */
+  startseite = $state<Startseite>("hauptmenue");
   /** Was über Updates bekannt ist. */
   update = $state<Updatestand | null>(null);
   /** Die Version, deren Hinweis für diesen Lauf weggeklickt wurde. */
@@ -168,6 +174,16 @@ export class Zustand {
     this.kuerzel = bedienung.tastenkuerzel;
     this.geloesteMerken = bedienung.fenster.geloeste_merken;
     this.rueckfrageLaden = bedienung.allgemein.rueckfrage_laden !== false;
+    this.startseite = bedienung.allgemein.startseite ?? "hauptmenue";
+  }
+
+  /** Nach dem Start: gleich zur gewählten Startseite statt ins Hauptmenü. */
+  #beginneMitStartseite() {
+    if (!this.hauptfenster || this.begonnen || this.einrichtung || this.ansicht !== "menue") return;
+    const welten = this.bereiche.filter((b) => b.art === "welt" && b.id);
+    if (this.startseite === "tabs") this.weiter();
+    else if (this.startseite === "wiki") this.oeffneWiki();
+    else if (this.startseite === "leseecke") this.oeffneSeite(welten.length === 1 ? leseeckenseite(welten[0].id!) : GROSSE_LESEECKE);
   }
 
   async lade() {
@@ -229,6 +245,7 @@ export class Zustand {
       }
       this.info = info;
       this.ort = ort;
+      this.#beginneMitStartseite();
     } catch (e) {
       this.fehler = fehlertext(e);
       return;
@@ -287,6 +304,7 @@ export class Zustand {
       }),
       hoere<Allgemein>("allgemein", (n) => {
         this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
+        this.startseite = n.inhalt.startseite ?? "hauptmenue";
       }),
       hoere<Updatestand>("update", (n) => this.#uebernimmUpdate(n.inhalt)),
       hoere<null>("bereichsplaetze", () => void this.gesichertesStand++),
@@ -412,6 +430,13 @@ export class Zustand {
     await this.#versuche(async () => {
       await sperreApp();
       await this.#beginneFrisch();
+    });
+  }
+
+  setzeStartseite(startseite: Startseite) {
+    this.startseite = startseite;
+    return this.#versuche(async () => {
+      this.startseite = (await setzeStartseite(startseite)).startseite ?? "hauptmenue";
     });
   }
 
@@ -636,6 +661,21 @@ export class Zustand {
     this.ansicht = "arbeit";
   }
 
+  /** Öffnet die Unter-Kategorie „Stammbäume“ einer Welt, wo immer sie steht. */
+  async #zeigeStammbaeume(bereich: string) {
+    const finde = (u: Uebersicht | null | undefined) => u?.kategorien.find((k) => k.unter.some((x) => x.name.trim().toLowerCase() === "stammbäume"));
+    // Die gemerkte Übersicht kann veraltet sein; im Zweifel frisch nachsehen.
+    const k = finde(uebersichten[bereich]) ?? finde(await ladeUebersicht(bereich).catch(() => null));
+    if (!k) {
+      this.meldung = "In dieser Welt gibt es keine Unter-Kategorie „Stammbäume“. Lege sie unter „Kategorien und Felder“ an.";
+      return;
+    }
+    const unter = k.unter.find((x) => x.name.trim().toLowerCase() === "stammbäume")!.name;
+    const seite = kategorieseite(bereich, k.kennung, unter);
+    if (this.ansicht === "menue") this.oeffneSeite(seite);
+    else this.flaeche.zeige(seite);
+  }
+
   /** „Weiter“ im Hauptmenü. */
   weiter() {
     this.betrete();
@@ -713,6 +753,7 @@ export class Zustand {
     if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
     if (befehl.startsWith("seite:")) {
       const seite = befehl.slice("seite:".length);
+      if (seite.startsWith("stammbaeume:")) return void this.#zeigeStammbaeume(seite.slice("stammbaeume:".length));
       return this.ansicht === "menue" ? this.oeffneSeite(seite) : f.zeige(seite);
     }
     // Im Hauptmenü ruhen die Befehle für Tabs und Hälften.

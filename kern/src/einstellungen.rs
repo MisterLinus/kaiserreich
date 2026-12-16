@@ -237,13 +237,31 @@ pub struct Allgemein {
     /// Ob die App nachfragt, bevor sie einen Speicherplatz lädt.
     #[serde(default = "wahr")]
     pub rueckfrage_laden: bool,
+    /// Womit die App nach dem Start beginnt.
+    #[serde(default)]
+    pub startseite: Startseite,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
+/// Womit die App nach dem Start beginnt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Startseite {
+    /// Das Hauptmenü, wie bisher.
+    #[default]
+    Hauptmenue,
+    /// Die Startseite des Wikis (bei mehreren Welten die Übersicht).
+    Wiki,
+    /// Die Lese-Ecke (bei mehreren Welten die große Lese-Ecke).
+    Leseecke,
+    /// Die Tabs vom letzten Mal, wie „Weiter“.
+    Tabs,
+}
+
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, weitere: toml::Table::new() }
     }
 }
 
@@ -511,6 +529,18 @@ mod tests {
         assert!(matches!(daten.lies_einstellungen(), Err(Fehler::EinstellungUnlesbar { .. })));
         fs::write(tmp.path().join(DATEI), "formatversion = 5\n").unwrap();
         assert!(matches!(daten.lies_einstellungen(), Err(Fehler::FormatZuNeu { .. })));
+    }
+
+    #[test]
+    fn startseite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        assert_eq!(Einstellungen::default().allgemein.startseite, Startseite::Hauptmenue, "ab Werk wie bisher");
+        let mut e = Einstellungen::default();
+        e.allgemein.startseite = Startseite::Leseecke;
+        daten.speichere_einstellungen(&e).unwrap();
+        assert!(ablage::lies_text(&tmp.path().join(DATEI)).unwrap().contains("startseite = \"leseecke\""));
+        assert_eq!(daten.lies_einstellungen().unwrap().allgemein.startseite, Startseite::Leseecke);
     }
 
     #[test]

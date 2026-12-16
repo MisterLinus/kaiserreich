@@ -24,7 +24,7 @@ use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
     vergiss_datenort,
 };
-use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Tastenkuerzel};
+use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Startseite, Tastenkuerzel};
 use kaiserreich_kern::fensterplatz::{Rechteck, bildschirm_fuer, fenster_unter, sichtbarer_platz};
 use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, Sitzungsfenster, seite_gueltig};
 use kaiserreich_kern::papierkorb::Eintrag as Papierkorbeintrag;
@@ -706,6 +706,14 @@ fn speicherplatz_laden(fenster: WebviewWindow, zustand: State<'_, Zustand>, plat
 #[tauri::command]
 fn rueckfrage_laden_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, an: bool) -> Result<Allgemein, Fehler> {
     let neu = zustand.aendere(|e| e.allgemein.rueckfrage_laden = an)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
+/// Legt fest, womit die App nach dem Start beginnt.
+#[tauri::command]
+fn startseite_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, startseite: Startseite) -> Result<Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| e.allgemein.startseite = startseite)?.allgemein;
     melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
     Ok(neu)
 }
@@ -1564,6 +1572,7 @@ pub fn run() {
             schoner_bild_loeschen,
             einrichtung_abschliessen,
             rueckfrage_laden_setzen,
+            startseite_setzen,
             schutzbefehle::schutz_stand,
             schutzbefehle::schutz_einrichten,
             schutzbefehle::schutz_anmelden,

@@ -77,8 +77,13 @@ export interface Allgemein {
   eingerichtet: boolean;
   /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. Fehlt die Angabe, fragt sie nach. */
   rueckfrage_laden?: boolean;
+  /** Womit die App nach dem Start beginnt. Fehlt die Angabe, mit dem Hauptmenü. */
+  startseite?: Startseite;
   [weitere: string]: unknown;
 }
+
+export type Startseite = "hauptmenue" | "wiki" | "leseecke" | "tabs";
+export const setzeStartseite = (startseite: Startseite) => invoke<Allgemein>("startseite_setzen", { startseite });
 
 export const schliesseEinrichtungAb = () => invoke<Allgemein>("einrichtung_abschliessen");
 export const setzeRueckfrageLaden = (an: boolean) => invoke<Allgemein>("rueckfrage_laden_setzen", { an });
