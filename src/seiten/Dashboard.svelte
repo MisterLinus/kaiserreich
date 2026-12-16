@@ -83,6 +83,12 @@
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" });
   };
+
+  /** Der Anfang des Artikels als reiner Text, ohne HTML. */
+  function klartext(html: string): string {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return [...doc.body.children].map((e) => e.textContent?.trim() ?? "").filter(Boolean).join(" ") || doc.body.textContent?.trim() || "";
+  }
 </script>
 
 {#if bereich && id}
@@ -125,10 +131,10 @@
             {#if quellen[i]?.kategorie && !karte}
               <p class="leise klein">Lade …</p>
             {:else if quellen[i]?.kategorie && karte}
-              <h4>{karte.frage ?? karte.quelle}</h4>
+              <h4 title={karte.frage ?? karte.quelle}>{karte.frage ?? karte.quelle}</h4>
               {#if karte.artikel}
                 <Kachel bereich={id} artikel={karte.artikel} kategorie={kategoriename(id, karte.artikel.typ)} />
-                {#if karte.anriss}<p class="anriss">{karte.anriss}</p>{/if}
+                {#if karte.anriss}<p class="anriss">{klartext(karte.anriss)}</p>{/if}
               {:else}
                 <p class="leise klein">In „{karte.quelle}“ steht noch kein Artikel.</p>
               {/if}
@@ -224,6 +230,9 @@
   }
   h4 {
     margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: var(--text-klein);
     font-weight: 600;
     color: var(--akzent-text);

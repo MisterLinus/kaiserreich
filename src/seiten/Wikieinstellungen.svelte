@@ -95,6 +95,11 @@
     <p class="leise klein">Bei Daten im Standardkalender steht sein Name nicht eigens dabei.</p>
     <Schalter beschriftung="Unter-Kategorien über den Kacheln zeigen" an={einst.unterkategorien} onchange={(an) => setze({ unterkategorien: an })} />
     <Schalter beschriftung="Zierbuchstabe am Anfang langer Artikel" an={einst.initialen} onchange={(an) => setze({ initialen: an })} />
+    <Schalter
+      beschriftung="Bild und Steckbrief auch im Lesemodus zeigen"
+      an={!!einst.steckbrief_im_lesemodus}
+      onchange={(an) => setze({ steckbrief_im_lesemodus: an })}
+    />
   </Karte>
 
   <Karte titel="Kategorien in der Seitenleiste">

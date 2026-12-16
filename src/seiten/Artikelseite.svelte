@@ -11,6 +11,7 @@
   // Steckbrief. Ist der Platz knapp, rutschen die Spalten untereinander.
   // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
   // der Text in die Breite geht.
+  import Bildansicht from "../ansichten/Bildansicht.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
@@ -19,7 +20,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
   import {
     artikelseite,
     bearbeitungsseite,
@@ -66,7 +67,7 @@
   const untertitel = $derived(a?.felder.find((f) => f.kennung === "titel")?.werte.map((w) => w.text).join(", ") ?? "");
   const felder = $derived(a?.felder.filter((f) => f.kennung !== "titel" && f.werte.length > 0) ?? []);
   const pfadBesuch = $derived(besucht.filter((b) => b.seite !== seite).slice(-4));
-  const steckbriefDa = $derived(leser.steckbrief && !leser.lesemodus);
+  const steckbriefDa = $derived(leser.steckbrief && (!leser.lesemodus || !!einst.steckbrief_im_lesemodus));
   const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
   const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ) : null);
   /** Nummern im Inhalt: 1., 2. für die oberste Ebene, a., b. darunter. */
@@ -94,6 +95,8 @@
   /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
   /** Der Dialog „Neuer Stammbaum“ ist offen. */
   let baumAnlegen = $state(false);
+  /** Das Bild, das gerade groß zu sehen ist. */
+  let grossbild = $state<{ pfad: string; titel: string } | null>(null);
 
   // ---------- Lese-Ecke ----------
   $effect(() => {
@@ -123,6 +126,12 @@
   }
 
   function klickImText(ereignis: MouseEvent) {
+    const bild = (ereignis.target as HTMLElement | null)?.closest?.("img[data-pfad]") as HTMLImageElement | null;
+    if (bild && !bild.closest("a")) {
+      ereignis.preventDefault();
+      grossbild = { pfad: bild.dataset.pfad!, titel: bild.alt || a?.titel || "Bild" };
+      return;
+    }
     const link = (ereignis.target as HTMLElement | null)?.closest?.("a");
     if (!link) return;
     if (link.dataset.artikel) {
@@ -139,8 +148,33 @@
   }
 
   function springe(anker: string) {
-    textfeld?.querySelector(`#${CSS.escape(anker)}`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    const ziel = textfeld?.querySelector(`#${CSS.escape(anker)}`);
+    // Liegt das Ziel in einem eingeklappten Beitrag, klappt er auf.
+    const beitrag = ziel?.closest("details");
+    if (beitrag) beitrag.open = true;
+    ziel?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }
+
+  /** Die Absätze, zu Beiträgen gebündelt. Ein Beitrag reicht bis zum
+      nächsten Beitrag oder zur nächsten mindestens gleich hohen Überschrift. */
+  type Stueck = { beitrag: false; x: Absatzanzeige; i: number } | { beitrag: true; kopf: Absatzanzeige | null; teile: { x: Absatzanzeige; i: number }[]; i: number };
+  const stuecke = $derived.by(() => {
+    const aus: Stueck[] = [];
+    let offen: Extract<Stueck, { beitrag: true }> | null = null;
+    let ebene = 0;
+    (a?.absaetze ?? []).forEach((x, i) => {
+      if (x.beitrag) {
+        offen = { beitrag: true, kopf: x.ueberschrift ? x : null, teile: x.ueberschrift ? [] : [{ x, i }], i };
+        ebene = x.ueberschrift?.ebene ?? 99;
+        aus.push(offen);
+        return;
+      }
+      if (offen && x.ueberschrift && x.ueberschrift.ebene <= ebene) offen = null;
+      if (offen) offen.teile.push({ x, i });
+      else aus.push({ beitrag: false, x, i });
+    });
+    return aus;
+  });
 
   function schalteLesemodus() {
     if (!leser.lesemodus) {
@@ -252,6 +286,24 @@
   </ul>
 {/snippet}
 
+{#snippet absatz(x: Absatzanzeige)}
+  <section class="absatz" class:geheim={x.nur_spielleitung}>
+    {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
+    {#if x.liste}
+      <LebendeListe
+        {bereich}
+        ueberschrift={x.liste.abfrage.ueberschrift}
+        form={x.liste.abfrage.form}
+        spalten={x.liste.spalten.map((s) => s.name)}
+        zeilen={x.liste.zeilen}
+        {gehe}
+      />
+    {:else}
+      {@html x.html}
+    {/if}
+  </section>
+{/snippet}
+
 {#if fehler}
   <Hinweis art="fehler">{fehler}</Hinweis>
 {:else if !a}
@@ -339,22 +391,24 @@
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze}>
-          {#each a.absaetze as x, i (x.id ?? i)}
-            <section class="absatz" class:geheim={x.nur_spielleitung}>
-              {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
-              {#if x.liste}
-                <LebendeListe
-                  {bereich}
-                  ueberschrift={x.liste.abfrage.ueberschrift}
-                  form={x.liste.abfrage.form}
-                  spalten={x.liste.spalten.map((s) => s.name)}
-                  zeilen={x.liste.zeilen}
-                  {gehe}
-                />
-              {:else}
-                {@html x.html}
-              {/if}
-            </section>
+          {#each stuecke as s (s.i)}
+            {#if s.beitrag}
+              <details class="beitrag" class:geheim={(s.kopf ?? s.teile[0]?.x)?.nur_spielleitung}>
+                <summary>
+                  {#if s.kopf}
+                    {@html s.kopf.html}
+                  {:else}
+                    <span class="beitragsname">Beitrag</span>
+                  {/if}
+                  {#if (s.kopf ?? s.teile[0]?.x)?.nur_spielleitung}<span class="sl-marke klein"><Zeichen name="schloss" /> Nur Spielleitung</span>{/if}
+                </summary>
+                {#each s.teile as t (t.x.id ?? t.i)}
+                  {@render absatz(t.x)}
+                {/each}
+              </details>
+            {:else}
+              {@render absatz(s.x)}
+            {/if}
           {:else}
             <div class="leer">
               <span class="feder" style:--bild={`url("${schmuckteil("feder")}")`} aria-hidden="true"></span>
@@ -465,11 +519,13 @@
               <span class="ecke {ecke}" style:--bild={`url("${schmuckteil("rahmen-ecke")}")`} aria-hidden="true"></span>
             {/each}
             {#if a.bild}
-              <img
-                src={dateiUrl(a.bild)}
-                alt={a.titel}
-                style:object-position={a.bildmitte ? `${a.bildmitte.x}% ${a.bildmitte.y}%` : "50% 30%"}
-              />
+              <button type="button" class="vergroessern" aria-label={`Bild von ${a.titel} groß ansehen`} onclick={() => (grossbild = { pfad: a!.bild!, titel: a!.titel })}>
+                <img
+                  src={dateiUrl(a.bild)}
+                  alt={a.titel}
+                  style:object-position={a.bildmitte ? `${a.bildmitte.x}% ${a.bildmitte.y}%` : "50% 30%"}
+                />
+              </button>
             {:else if platz}
               <span class="platzhalter" style:--bild={`url("${platz}")`} aria-hidden="true"></span>
             {/if}
@@ -515,6 +571,9 @@
       {/if}
     </div>
   </div>
+  {#if grossbild}
+    <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} onschliessen={() => (grossbild = null)} />
+  {/if}
   {#if baumAnlegen}
     <StammbaumAnlegen
       {bereich}
@@ -744,6 +803,51 @@
   .koerper {
     line-height: 1.7;
   }
+  /* Ein Beitrag steht in einem Kasten und ist zu Beginn eingeklappt. */
+  .beitrag {
+    margin: var(--abstand-4) 0;
+    border: var(--rahmen) solid color-mix(in oklab, var(--akzent) 45%, var(--rand));
+    border-radius: var(--ecke-2);
+    background: color-mix(in oklab, var(--akzent) 5%, transparent);
+  }
+  .beitrag > :global(*:not(summary)) {
+    padding-inline: var(--abstand-4);
+  }
+  .beitrag[open] {
+    padding-bottom: var(--abstand-3);
+  }
+  .beitrag summary {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-3);
+    padding: var(--abstand-2) var(--abstand-4);
+    cursor: pointer;
+    list-style: none;
+  }
+  .beitrag summary::-webkit-details-marker {
+    display: none;
+  }
+  .beitrag summary::before {
+    content: "▸";
+    color: var(--akzent-text);
+    transition: transform var(--tempo);
+  }
+  .beitrag[open] summary::before {
+    transform: rotate(90deg);
+  }
+  .beitrag summary :global(h1),
+  .beitrag summary :global(h2),
+  .beitrag summary :global(h3),
+  .beitrag summary :global(h4) {
+    margin: 0;
+    font-size: var(--text-normal);
+  }
+  .beitrag.geheim {
+    border-color: var(--warnung);
+  }
+  .beitragsname {
+    font-family: var(--schrift-titel);
+  }
   .absatz.geheim {
     padding: var(--abstand-1) var(--abstand-4);
     border-left: 3px solid var(--warnung);
@@ -810,6 +914,9 @@
   }
   .koerper :global(img) {
     max-width: 100%;
+  }
+  .koerper :global(img[data-pfad]) {
+    cursor: zoom-in;
   }
   /* Verweise sind immer fein unterstrichen, fehlende gestrichelt. */
   .artikel :global(a.verweis),
@@ -952,6 +1059,14 @@
     padding: var(--abstand-2);
     border: 4px double var(--akzent);
     background: var(--flaeche-3);
+  }
+  .vergroessern {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: zoom-in;
   }
   .portraet img {
     position: absolute;

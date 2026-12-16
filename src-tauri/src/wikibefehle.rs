@@ -335,6 +335,31 @@ pub(crate) async fn bild_speichern(app: AppHandle, name: String, daten: String) 
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
+/// Speichert eine Kopie eines Bildes aus den Medien des Arbeitsbereichs an
+/// einem Ort nach Wahl. Bilder außerhalb seiner Medien gibt es nicht heraus.
+/// Liefert den Pfad, oder nichts, wenn der Nutzer abbricht.
+#[tauri::command]
+pub(crate) async fn wiki_bild_sichern(app: AppHandle, zustand: State<'_, Zustand>, id: String, pfad: String) -> Result<Option<String>, Fehler> {
+    let medien = zustand.datenordner()?.arbeitsbereich(&id)?.medien_ordner();
+    let quelle = PathBuf::from(&pfad);
+    let echt = quelle.canonicalize().map_err(|q| Fehler::Datei { pfad: quelle.clone(), quelle: q })?;
+    let erlaubt = medien.canonicalize().is_ok_and(|m| echt.starts_with(m));
+    if !erlaubt || !echt.is_file() {
+        return Err(Fehler::KeinBild(quelle));
+    }
+    let name = echt.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Bild".into());
+    let endung = echt.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut dialog = app.dialog().file().set_title("Bild speichern").set_file_name(&name);
+    if !endung.is_empty() {
+        dialog = dialog.add_filter("Bild", &[endung.as_str()]);
+    }
+    let Some(ziel) = dialog.blocking_save_file().and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    std::fs::copy(&echt, &ziel).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    Ok(Some(ziel.to_string_lossy().into_owned()))
+}
+
 /// Die Lese-Ecke des Arbeitsbereichs.
 #[tauri::command]
 pub(crate) async fn lese_ecke(zustand: State<'_, Zustand>, id: String) -> Result<Leseansicht, Fehler> {

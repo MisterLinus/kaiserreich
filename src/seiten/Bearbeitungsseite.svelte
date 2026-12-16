@@ -58,9 +58,9 @@
   /** So viele Schritte lassen sich im Editor zurücknehmen. */
   const SCHRITTE = 20;
 
-  type Block = { schluessel: number; id: string | null; text: string; nur_spielleitung: boolean };
+  type Block = { schluessel: number; id: string | null; text: string; nur_spielleitung: boolean; beitrag: boolean };
   let naechster = 0;
-  const block = (id: string | null, text: string, nur_spielleitung = false): Block => ({ schluessel: ++naechster, id, text, nur_spielleitung });
+  const block = (id: string | null, text: string, nur_spielleitung = false, beitrag = false): Block => ({ schluessel: ++naechster, id, text, nur_spielleitung, beitrag });
 
   let e = $state<Entwurf | null>(null);
   let bloecke = $state<Block[]>([]);
@@ -86,7 +86,7 @@
 
   function uebernimm(neu: Entwurf) {
     e = neu;
-    bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
+    bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
     tagsText = neu.tags.join(", ");
     namenText = (neu.weitere_namen ?? []).join(", ");
     schlagworteText = (neu.schlagworte ?? []).join(", ");
@@ -144,7 +144,7 @@
       tags: liste(tagsText),
       weitere_namen: liste(namenText),
       schlagworte: liste(schlagworteText),
-      absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung })),
+      absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung, beitrag: b.beitrag })),
       quelltext: modus === "quelltext" ? quelltext : null,
       namen: {},
     };
@@ -250,7 +250,7 @@
     wiederherstellbar = null;
     const namen = e?.namen ?? {};
     e = { ...alt, namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
     schlagworteText = (alt.schlagworte ?? []).join(", ");
@@ -295,7 +295,7 @@
     const alt = JSON.parse(verlauf[ziel]) as Entwurf;
     springt = true;
     e = { ...alt, basis: e!.basis, namen: e!.namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
     schlagworteText = (alt.schlagworte ?? []).join(", ");
@@ -972,7 +972,7 @@
     {:else}
       <div class="text" use:medienbilder={html}>
         {#each bloecke as b, i (b.schluessel)}
-          <section class="block" class:geheim={b.nur_spielleitung} class:aktiv={aktiv === b.schluessel}>
+          <section class="block" class:geheim={b.nur_spielleitung} class:beitrag={b.beitrag} class:aktiv={aktiv === b.schluessel}>
             {#if aktiv === b.schluessel}
               <Schreibfeld
                 bind:this={schreibfelder[b.schluessel]}
@@ -990,12 +990,17 @@
                   <input type="checkbox" bind:checked={b.nur_spielleitung} />
                   <Zeichen name="schloss" /> Nur Spielleitung
                 </label>
+                <label class="haken" title="Ein Beitrag steht beim Lesen in einem eigenen Kasten und ist zu Beginn eingeklappt.">
+                  <input type="checkbox" bind:checked={b.beitrag} />
+                  Beitrag beginnt hier
+                </label>
                 <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => verschiebe(i, -1)} disabled={i === 0}>Nach oben</Knopf>
                 <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => verschiebe(i, 1)} disabled={i === bloecke.length - 1}>Nach unten</Knopf>
                 <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => entferne(i)}>Absatz löschen</Knopf>
               </div>
             {:else}
               {#if b.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
+              {#if b.beitrag}<p class="beitrag-marke">Beitrag beginnt hier</p>{/if}
               {@const mit = markiert(i, b)}
               {#if istListe(b.text)}
                 <button type="button" class="anzeige" aria-label={`Liste in Absatz ${i + 1} bearbeiten`} onclick={() => bearbeiteListe(b)}>
@@ -1333,6 +1338,15 @@
   }
   .block.geheim {
     box-shadow: inset 3px 0 0 var(--warnung);
+  }
+  .block.beitrag {
+    border-top: 2px solid color-mix(in oklab, var(--akzent) 60%, transparent);
+  }
+  .beitrag-marke {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--akzent-text);
   }
   .anzeige {
     display: block;

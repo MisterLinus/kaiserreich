@@ -321,6 +321,10 @@ fn ansicht_eines_artikels() {
     let reich = w.ansicht("nordreich1", &Wikieinstellungen::default()).unwrap();
     assert_eq!(reich.karten.iter().map(|k| k.titel.as_str()).collect::<Vec<_>>(), ["Karte des Nordens"]);
     assert_eq!(reich.untereintraege[0].eintraege[0].kinder[0].artikel.titel, "Altstadt", "tiefere Ebenen sind dabei");
+    // Je Stufe nur die direkten Untereinträge, aus allen Kategorien.
+    let kinder = w.kinder_von(&Kennung::parse("nordreich1").unwrap());
+    assert!(!kinder.is_empty() && kinder.iter().all(|k| k.titel != "Altstadt"), "Altstadt hängt eine Stufe tiefer");
+    assert!(kinder.iter().any(|k| k.untereintraege > 0));
     assert!(matches!(w.ansicht("unbekannt1", &Wikieinstellungen::default()), Err(Fehler::ArtikelFehlt(_))));
 }
 
@@ -577,7 +581,7 @@ fn speichern_behaelt_was_der_editor_nicht_kennt_und_zieht_um() {
     e.unter = Some("Held".into());
     e.von = Some("200 v.d.g.K".into());
     e.absaetze[3].text = "Sie lebt in Eishafen.".into();
-    e.absaetze.push(Absatzeingabe { id: None, text: "Geheimer Nachtrag.\n\nUnd noch einer.".into(), nur_spielleitung: true });
+    e.absaetze.push(Absatzeingabe { id: None, text: "Geheimer Nachtrag.\n\nUnd noch einer.".into(), nur_spielleitung: true, beitrag: false });
     e.absaetze[1].nur_spielleitung = false;
     let g = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
     assert!(g.verschoben);

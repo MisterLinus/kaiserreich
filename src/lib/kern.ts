@@ -719,6 +719,8 @@ export interface Wikieinstellungen {
   /** Kalender, dessen Name an Daten nicht eigens dasteht; leer heißt: der meistgenutzte. */
   standardkalender?: string | null;
   initialen: boolean;
+  /** Ob der Lesemodus Bild und Steckbrief trotzdem zeigt. */
+  steckbrief_im_lesemodus?: boolean;
   allgemein_offen: boolean;
   /** Aufgeklappte Kategorien in der Seitenleiste. */
   offen: string[];
@@ -733,6 +735,7 @@ export const WIKI_VORGABEN: Wikieinstellungen = {
   zufall: [],
   standardkalender: null,
   initialen: true,
+  steckbrief_im_lesemodus: false,
   allgemein_offen: false,
   offen: [],
 };
@@ -806,6 +809,16 @@ export interface Zufallskarte {
   artikel: Kurz | null;
   anriss: string;
 }
+/** Ein Absatz in der Leseansicht. */
+export interface Absatzanzeige {
+  id: string | null;
+  html: string;
+  nur_spielleitung: boolean;
+  /** Hier beginnt ein Beitrag, der sich einklappen lässt. */
+  beitrag?: boolean;
+  ueberschrift: Ueberschrift | null;
+  liste?: Listenergebnis | null;
+}
 export interface Ueberschrift {
   ebene: number;
   text: string;
@@ -855,7 +868,7 @@ export interface Ansicht {
   zeit: { art: string; text: string; kalender: string | null }[];
   felder: { kennung: string; name: string; werte: Feldwert[] }[];
   beziehungen: { art: string; name: string | null; ziel: Bezug; zeit: string | null; nur_spielleitung: boolean }[];
-  absaetze: { id: string | null; html: string; nur_spielleitung: boolean; ueberschrift: Ueberschrift | null; liste?: Listenergebnis | null }[];
+  absaetze: Absatzanzeige[];
   inhalt: Ueberschrift[];
   untereintraege: { name: string; eintraege: Knoten[] }[];
   karten: { kennung: string; titel: string; bild: string | null; nur_spielleitung: boolean }[];
@@ -875,6 +888,8 @@ export const ladeWikiuebersicht = (id: string) => invoke<Uebersicht>("wiki_ueber
 export const ladeWikiliste = (id: string, anfrage: Listenanfrage) => invoke<Liste>("wiki_liste", { id, anfrage });
 export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansicht>("wiki_artikel", { id, kennung });
 /** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
+/** Speichert eine Kopie eines Bildes an einem Ort nach Wahl. Liefert null, wenn der Nutzer abbricht. */
+export const sichereBild = (id: string, pfad: string) => invoke<string | null>("wiki_bild_sichern", { id, pfad });
 export const ladeKinder = (id: string, kennung: string) => invoke<Kurz[]>("wiki_kinder", { id, kennung });
 export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
 export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
@@ -951,6 +966,8 @@ export interface Absatzeingabe {
   id: string | null;
   text: string;
   nur_spielleitung: boolean;
+  /** Hier beginnt ein Beitrag. */
+  beitrag?: boolean;
 }
 
 /** Ein Artikel so, wie ihn der Editor bearbeitet. */

@@ -92,6 +92,9 @@ pub struct Wikieinstellungen {
     /// Zierbuchstabe am Anfang langer Artikel.
     #[serde(default = "wahr")]
     pub initialen: bool,
+    /// Ob der Lesemodus Bild und Steckbrief trotzdem zeigt.
+    #[serde(default)]
+    pub steckbrief_im_lesemodus: bool,
     /// Ob „Allgemein“ in der Seitenleiste aufgeklappt ist.
     #[serde(default)]
     pub allgemein_offen: bool,
@@ -111,6 +114,7 @@ impl Default for Wikieinstellungen {
             zufall: Vec::new(),
             standardkalender: None,
             initialen: true,
+            steckbrief_im_lesemodus: false,
             allgemein_offen: false,
             offen: Vec::new(),
         }
@@ -513,12 +517,13 @@ impl<'a> Wiki<'a> {
         let mut inhalt = Vec::new();
         for a in &artikel.absaetze {
             let geheim = a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
+            let beitrag = a.id.as_ref().and_then(|id| k.absaetze.get(id)).is_some_and(|x| x.beitrag);
             if listen::ist_liste(&a.text) {
                 let (html, liste) = match listen::Abfrage::lies(&a.text) {
                     Ok(abfrage) => (String::new(), Some(self.lebende_liste(&abfrage))),
                     Err(f) => (format!("<p class=\"listenfehler\">Diese Liste ist nicht lesbar: {}</p>", darstellung::esc(&f.to_string())), None),
                 };
-                absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, ueberschrift: None, liste });
+                absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift: None, liste });
                 continue;
             }
             let (html, ueberschrift) = d.absatz(&a.text);
@@ -529,7 +534,7 @@ impl<'a> Wiki<'a> {
                 inhalt.push(u);
             }
             let html = self.mit_bildpfaden(html);
-            absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, ueberschrift, liste: None });
+            absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift, liste: None });
         }
 
         let kalender = |kennung: Option<&Kennung>| kennung.and_then(|k| self.kalender(k));
@@ -924,6 +929,8 @@ pub struct Absatzanzeige {
     pub id: Option<String>,
     pub html: String,
     pub nur_spielleitung: bool,
+    /// Hier beginnt ein Beitrag, der sich einklappen lässt.
+    pub beitrag: bool,
     pub ueberschrift: Option<Ueberschrift>,
     /// Der Absatz ist eine lebende Liste.
     pub liste: Option<listen::Listenergebnis>,

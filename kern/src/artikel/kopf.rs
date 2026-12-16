@@ -240,10 +240,14 @@ pub struct AbsatzAngaben {
     pub sicht: Option<Sicht>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zeit: Option<Zeitraum>,
+    /// Hier beginnt ein Beitrag (aus Kanka: ein Post). Er reicht bis zum
+    /// nächsten Beitrag oder zur nächsten gleich hohen Überschrift.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beitrag: bool,
 }
 
 impl AbsatzAngaben {
     pub fn ist_leer(&self) -> bool {
-        self.sicht.is_none() && self.zeit.is_none()
+        self.sicht.is_none() && self.zeit.is_none() && !self.beitrag
     }
 }

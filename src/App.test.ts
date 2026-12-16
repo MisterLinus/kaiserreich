@@ -98,6 +98,7 @@ vi.mock("./lib/kern", async (original) => ({
   ladeArtikelansicht: vi.fn(),
   ladeZuletzt: vi.fn(),
   ladeKinder: vi.fn(),
+  sichereBild: vi.fn(),
   ladeZufall: vi.fn(),
   ladeBilderliste: vi.fn(),
   oeffneAdresse: vi.fn(),
@@ -294,9 +295,11 @@ import {
   type Feldwert,
   ladeZuletzt,
   ladeKinder,
+  sichereBild,
   ladeZufall,
   speichereWikieinstellungen,
   type Uebersicht,
+  WIKI_VORGABEN,
   type Kurz,
   type Ansicht,
   type Suchtreffer,
@@ -3024,6 +3027,64 @@ describe("Wiki lesen", () => {
     expect(screen.getByText(/Zuvor gelesen/).textContent, "der Besuchspfad").toContain("Anna");
   });
 
+  it("zeigt Beiträge in einem Kasten, der zu Beginn eingeklappt ist", async () => {
+    const basis = ansicht(anna, "<p>Anna.</p>");
+    vi.mocked(ladeArtikelansicht).mockResolvedValue({
+      ...basis,
+      absaetze: [
+        ...basis.absaetze.slice(0, 2),
+        { id: "b1", html: `<h2 id="chronik">Sonderausgabe der Chronik</h2>`, nur_spielleitung: false, beitrag: true, ueberschrift: { ebene: 2, text: "Sonderausgabe der Chronik", anker: "chronik" } },
+        { id: "b2", html: "<p>Neues vom Hof.</p>", nur_spielleitung: false, ueberschrift: null },
+        { id: "b3", html: `<h2 id="danach">Danach</h2>`, nur_spielleitung: false, ueberschrift: { ebene: 2, text: "Danach", anker: "danach" } },
+      ],
+      inhalt: [...basis.inhalt, { ebene: 2, text: "Sonderausgabe der Chronik", anker: "chronik" }],
+    });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    const kopf = await screen.findByRole("heading", { name: "Sonderausgabe der Chronik" });
+    const kasten = kopf.closest("details")!;
+    expect(kasten.open, "zu Beginn eingeklappt").toBe(false);
+    expect(kasten.textContent).toContain("Neues vom Hof.");
+    expect(kasten.textContent, "die nächste gleich hohe Überschrift beendet den Beitrag").not.toContain("Danach");
+    await fireEvent.click(screen.getByRole("link", { name: "Sonderausgabe der Chronik" }));
+    expect(kasten.open, "das Inhaltsverzeichnis klappt ihn auf").toBe(true);
+  });
+
+  it("zeigt Bilder groß und speichert sie an einem Ort nach Wahl", async () => {
+    vi.mocked(sichereBild).mockResolvedValue("C:/Bilder/anna.png");
+    vi.mocked(ladeArtikelansicht).mockResolvedValue({
+      ...ansicht(anna, '<p><img class="bild" data-medien="karte.png" data-pfad="C:/welt/medien/karte.png" alt="Karte"></p>'),
+      bild: "C:/welt/medien/anna.png",
+    });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    await fireEvent.click(await screen.findByRole("button", { name: "Bild von Anna groß ansehen" }));
+    const gross = within(screen.getByRole("dialog", { name: "Bild: Anna" }));
+    await fireEvent.click(gross.getByRole("button", { name: "Speichern unter …" }));
+    expect(sichereBild).toHaveBeenCalledWith("abcdefgh12345", "C:/welt/medien/anna.png");
+    expect(await screen.findByText(/C:\/Bilder\/anna.png/)).toBeTruthy();
+    await fireEvent.keyDown(screen.getByRole("dialog", { name: "Bild: Anna" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Bild: Anna" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Kaiserreich" }), "Esc schließt nur das Bild").toBeNull();
+
+    await fireEvent.click(screen.getByAltText("Karte"));
+    expect(screen.getByRole("dialog", { name: "Bild: Karte" })).toBeTruthy();
+  });
+
+  it("zeigt im Lesemodus auf Wunsch Bild und Steckbrief", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([{ ...welt, einstellungen: { menue_hintergruende: true, wiki: { ...WIKI_VORGABEN, steckbrief_im_lesemodus: true } } }]);
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    await screen.findByRole("heading", { name: "Anna", level: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Lesemodus" }));
+    expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Steckbrief" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Lesemodus beenden" }));
+  });
+
   it("klappt im Lesemodus Seitenleiste und Steckbrief ein und wieder aus", async () => {
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -3153,6 +3214,12 @@ describe("Wiki lesen", () => {
     await waitFor(() =>
       expect(speichereWikieinstellungen).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ zufall: [{ kategorie: "lebewesen", unter: null, frage: "Wer kommt heute vorbei?" }] })),
     );
+
+    vi.mocked(ladeZufall).mockResolvedValue([{ quelle: "Lebewesen › NPC", frage: "Wer kommt heute vorbei?", artikel: anna, anriss: '<p>Anna kennt <a class="verweis" href="#" data-artikel="bert00001">Bert</a>.</p>' }]);
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Wiki-Start" }));
+    const archiv = within(await flaeche().findByRole("region", { name: "Aus dem Archiv" }));
+    expect(await archiv.findByText("Anna kennt Bert."), "die Vorschau ist Text, kein HTML").toBeTruthy();
+    expect(archiv.queryByText(/data-artikel/)).toBeNull();
   });
 
   describe("lebende Listen", () => {

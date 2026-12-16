@@ -58,6 +58,8 @@ pub struct Absatzeingabe {
     pub id: Option<String>,
     pub text: String,
     pub nur_spielleitung: bool,
+    /// Hier beginnt ein Beitrag.
+    pub beitrag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -219,6 +221,7 @@ impl Wiki<'_> {
                 id: a.id.as_ref().map(|i| i.to_string()),
                 text: a.text.clone(),
                 nur_spielleitung: ist_geheim(a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref())),
+                beitrag: a.id.as_ref().and_then(|id| k.absaetze.get(id)).is_some_and(|x| x.beitrag),
             })
             .collect();
         let mut namen = BTreeMap::new();
@@ -482,7 +485,8 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     // Text: Absätze mit ihren IDs, das Geheimnis je Absatz im Kopf.
     let alte_absaetze = artikel.absaetze.clone();
     let alte_angaben = artikel.kopf.absaetze.clone();
-    let mut neue: Vec<(Absatz, bool)> = Vec::new();
+    // Je Absatz: geheim, und ob dort ein Beitrag beginnt (None: wie bisher).
+    let mut neue: Vec<(Absatz, bool, Option<bool>)> = Vec::new();
     // Je Block des Entwurfs: an welcher Stelle sein erster Absatz steht.
     let mut erste: Vec<(usize, usize)> = Vec::new();
     match &entwurf.quelltext {
@@ -491,7 +495,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             let ids = ordne_ids(&alte_absaetze, &teile);
             for (t, id) in teile.into_iter().zip(ids) {
                 let geheim = id.as_ref().and_then(|i| alte_angaben.get(i)).is_some_and(|a| ist_geheim(a.sicht.as_ref()));
-                neue.push((Absatz { id, text: t }, geheim));
+                neue.push((Absatz { id, text: t }, geheim, None));
             }
         }
         None => {
@@ -500,7 +504,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
                 // Ein Block mit Leerzeilen darin wird zu mehreren Absätzen; die ID bleibt beim ersten.
                 for (i, teil) in text::zerlege(&e.text).into_iter().enumerate() {
                     let id = if i == 0 { e.id.as_deref().and_then(|x| AbsatzId::parse(x).ok()).filter(|x| vergeben.insert(x.clone())) } else { None };
-                    neue.push((Absatz { id, text: teil.text }, e.nur_spielleitung));
+                    neue.push((Absatz { id, text: teil.text }, e.nur_spielleitung, Some(i == 0 && e.beitrag)));
                     if i == 0 {
                         erste.push((block, neue.len() - 1));
                     }
@@ -508,13 +512,16 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             }
         }
     }
-    artikel.absaetze = neue.iter().map(|(a, _)| a.clone()).collect();
+    artikel.absaetze = neue.iter().map(|(a, _, _)| a.clone()).collect();
     text::vergib_ids(&mut artikel.absaetze);
     let mut angaben = BTreeMap::new();
-    for (a, (_, geheim)) in artikel.absaetze.iter().zip(&neue) {
+    for (a, (_, geheim, beitrag)) in artikel.absaetze.iter().zip(&neue) {
         let id = a.id.clone().expect("Jeder Absatz hat jetzt eine ID");
         let mut x = alte_angaben.get(&id).cloned().unwrap_or_default();
         x.sicht = sicht_nach(x.sicht.as_ref(), *geheim);
+        if let Some(b) = beitrag {
+            x.beitrag = *b;
+        }
         if !x.ist_leer() {
             angaben.insert(id, x);
         }

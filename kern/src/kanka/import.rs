@@ -144,6 +144,8 @@ pub struct Importergebnis {
     pub bilder_kopiert: usize,
     pub bilder_vorhanden: usize,
     pub handarbeit: usize,
+    /// Unveränderte Artikel, in denen jetzt Beiträge gekennzeichnet sind.
+    pub beitraege_nachgetragen: usize,
     pub bericht: PathBuf,
 }
 
@@ -207,11 +209,47 @@ pub fn kennung_fuer(entity: u64) -> Kennung {
     Kennung::parse(&format!("kanka{entity}")).expect("kanka und Ziffern sind eine gültige Kennung")
 }
 
-/// Fingerabdruck eines Artikels ohne seine Zeitstempel.
+/// Trägt in einem unverändert gebliebenen Artikel nach, wo Kanka-Posts als
+/// Beiträge beginnen. Nur Absätze mit gleicher ID und gleichem Text bekommen
+/// das Kennzeichen; der Text und der Änderungszeitpunkt bleiben, wie sie sind.
+/// Liefert 1, wenn der Artikel etwas bekam.
+fn trage_beitraege_nach(pfad: &Path, vorlage: &Artikel) -> Ergebnis<usize> {
+    let starts: Vec<&AbsatzId> = vorlage.kopf.absaetze.iter().filter(|(_, x)| x.beitrag).map(|(id, _)| id).collect();
+    if starts.is_empty() {
+        return Ok(0);
+    }
+    let mut artikel = Artikel::lies_datei(pfad)?;
+    if artikel.kopf.absaetze.values().any(|x| x.beitrag) {
+        return Ok(0);
+    }
+    let mut neu = false;
+    for id in starts {
+        let text_vorlage = vorlage.absaetze.iter().find(|a| a.id.as_ref() == Some(id)).map(|a| a.text.as_str());
+        let passt = artikel.absaetze.iter().any(|a| a.id.as_ref() == Some(id) && Some(a.text.as_str()) == text_vorlage);
+        if passt {
+            artikel.kopf.absaetze.entry(id.clone()).or_default().beitrag = true;
+            neu = true;
+        }
+    }
+    if !neu {
+        return Ok(0);
+    }
+    artikel.raeume_auf();
+    ablage::schreibe_atomar(pfad, artikel.schreibe()?.as_bytes())?;
+    Ok(1)
+}
+
+/// Fingerabdruck eines Artikels ohne seine Zeitstempel. Die Kennzeichen für
+/// Beiträge zählen nicht mit: Sie kamen erst später dazu und sollen ältere
+/// Importe nicht als geändert erscheinen lassen.
 pub fn fingerabdruck(artikel: &Artikel) -> String {
     let mut a = artikel.clone();
     a.kopf.erstellt = Timestamp::UNIX_EPOCH;
     a.kopf.geaendert = Timestamp::UNIX_EPOCH;
+    for x in a.kopf.absaetze.values_mut() {
+        x.beitrag = false;
+    }
+    a.kopf.absaetze.retain(|_, x| !x.ist_leer());
     let text = a.schreibe().unwrap_or_default();
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -516,6 +554,7 @@ impl<'a> Kontext<'a> {
         // Text und Unterabschnitte.
         let mut verlinkt: HashSet<u64> = HashSet::new();
         let mut bloecke: Vec<(String, bool)> = Vec::new();
+        let mut beitraege: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
         let mut verweis_ohne_ziel = Vec::new();
         {
             let mut wandle_text = |html_text: &str, geheim: bool, bloecke: &mut Vec<(String, bool)>| {
@@ -543,10 +582,15 @@ impl<'a> Kontext<'a> {
             for p in e.abschnitte() {
                 let geheim = p.sichtbarkeit.is_some_and(|s| s != 1);
                 let name = klartext(p.name);
+                let start = bloecke.len();
                 if !name.is_empty() {
                     bloecke.push((format!("## {}", maskiere(&name)), geheim));
                 }
                 wandle_text(p.text, geheim, &mut bloecke);
+                // Jeder Kanka-Post ist ein Beitrag, der mit seinem ersten Absatz beginnt.
+                if bloecke.len() > start {
+                    beitraege.insert(start);
+                }
             }
             for p in ent["posts"].as_array().into_iter().flatten() {
                 if let Some(ort) = p["location_id"].as_u64().map(|o| self.nummer("location_id", o)).and_then(|o| self.ziele.get(&o)) {
@@ -563,8 +607,9 @@ impl<'a> Kontext<'a> {
         }
         for (i, (text, geheim)) in bloecke.into_iter().enumerate() {
             let id = AbsatzId::parse(&format!("ka{:04}", i + 1)).expect("gültige Absatz-ID");
-            if geheim {
-                k.absaetze.insert(id.clone(), AbsatzAngaben { sicht: Some(Sicht::Spielleiter), zeit: None });
+            if geheim || beitraege.contains(&i) {
+                let sicht = geheim.then_some(Sicht::Spielleiter);
+                k.absaetze.insert(id.clone(), AbsatzAngaben { sicht, zeit: None, beitrag: beitraege.contains(&i) });
             }
             a.absaetze.push(Absatz { id: Some(id), text });
         }
@@ -726,6 +771,9 @@ impl Arbeitsbereich {
             let vorhanden = verzeichnis.get(&kennung);
             let merk = stand.eintraege.get(&kennung);
             if merk.is_some_and(|m| m.fingerabdruck == v.fingerabdruck) {
+                if let Some(pfad) = vorhanden {
+                    ergebnis.beitraege_nachgetragen += trage_beitraege_nach(pfad, &v.artikel)?;
+                }
                 zahlen.unveraendert += 1;
                 ergebnis.unveraendert += 1;
                 if let Some(m) = stand.eintraege.get_mut(&kennung) {
@@ -745,6 +793,7 @@ impl Arbeitsbereich {
                 }
                 (Some(pfad), None) if Artikel::lies_datei(pfad).map(|a| fingerabdruck(&a)).ok().as_deref() == Some(&v.fingerabdruck) => {
                     // Schon da und gleich, nur der Stand fehlte.
+                    ergebnis.beitraege_nachgetragen += trage_beitraege_nach(pfad, &v.artikel)?;
                     stand.eintraege.insert(kennung, Merk { fingerabdruck: v.fingerabdruck, entfernt_behalten: false });
                     zahlen.unveraendert += 1;
                     ergebnis.unveraendert += 1;
@@ -923,8 +972,15 @@ fn bericht(e: &Importergebnis, n: &Notizen, export: &Export, pruefliste: &[Pruef
     let _ = writeln!(w, "## 1. Zahlen\n");
     let _ = writeln!(
         w,
-        "- Neu angelegt: {}\n- Unverändert: {}\n- In Kanka geändert, auf der Prüfliste: {}\n- In Kanka entfernt, auf der Prüfliste: {}\n- Nicht übernommen: {}\n- Bilder kopiert: {}, schon vorhanden: {}\n",
-        e.neu, e.unveraendert, e.geaendert, e.entfernt, e.uebersprungen, e.bilder_kopiert, e.bilder_vorhanden
+        "- Neu angelegt: {}\n- Unverändert: {}{}\n- In Kanka geändert, auf der Prüfliste: {}\n- In Kanka entfernt, auf der Prüfliste: {}\n- Nicht übernommen: {}\n- Bilder kopiert: {}, schon vorhanden: {}\n",
+        e.neu,
+        e.unveraendert,
+        if e.beitraege_nachgetragen > 0 { format!(" (davon {} mit nachgetragenen Beiträgen)", e.beitraege_nachgetragen) } else { String::new() },
+        e.geaendert,
+        e.entfernt,
+        e.uebersprungen,
+        e.bilder_kopiert,
+        e.bilder_vorhanden
     );
     let _ = writeln!(w, "| Kategorie | neu | unverändert | zur Prüfung |\n|---|---:|---:|---:|");
     for (k, z) in &e.je_kategorie {
@@ -1132,6 +1188,9 @@ mod tests {
         assert_eq!(anna.absaetze[1].text, "## Geheimes");
         let geheim = anna.absaetze[2].id.clone().unwrap();
         assert_eq!(anna.kopf.absaetze[&geheim].sicht, Some(Sicht::Spielleiter));
+        let post = anna.absaetze[1].id.clone().unwrap();
+        assert!(anna.kopf.absaetze[&post].beitrag, "der Kanka-Post beginnt als Beitrag");
+        assert!(!anna.kopf.absaetze[&geheim].beitrag);
         assert_eq!(anna.kopf.herkunft["kanka"]["entity"], json!(100));
 
         let bert = lies(&b, "kanka101");
@@ -1187,6 +1246,31 @@ mod tests {
         assert_eq!((e.neu, e.geaendert, e.entfernt, e.unveraendert), (0, 0, 0, 5));
         assert!(b.kanka_pruefliste().unwrap().is_empty());
         assert_eq!(lies(&b, "kanka101").kopf.titel, "Bert");
+    }
+
+    #[test]
+    fn traegt_beitraege_in_frueheren_importen_nach() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ex = export(&tmp.path().join("export"), "<p>Text.</p>", true);
+        b.importiere_kanka(&ex, &AtomicBool::new(false), &mut |_, _, _| {}).unwrap();
+        // So sah ein Import vor den Beiträgen aus: ohne Kennzeichen.
+        let mut unlesbar = Vec::new();
+        let pfad = b.artikelverzeichnis(&mut unlesbar)["kanka100"].clone();
+        let mut alt = Artikel::lies_datei(&pfad).unwrap();
+        for x in alt.kopf.absaetze.values_mut() {
+            x.beitrag = false;
+        }
+        alt.speichere_datei(&pfad).unwrap();
+        let geaendert = lies(&b, "kanka100").kopf.geaendert;
+
+        let e = b.importiere_kanka(&ex, &AtomicBool::new(false), &mut |_, _, _| {}).unwrap();
+        assert_eq!((e.geaendert, e.beitraege_nachgetragen), (0, 1), "kein Fall für die Prüfliste");
+        let anna = lies(&b, "kanka100");
+        assert!(anna.kopf.absaetze.values().any(|x| x.beitrag));
+        assert_eq!(anna.kopf.geaendert, geaendert, "der Änderungszeitpunkt bleibt");
+        let e = b.importiere_kanka(&ex, &AtomicBool::new(false), &mut |_, _, _| {}).unwrap();
+        assert_eq!(e.beitraege_nachgetragen, 0, "nur einmal");
     }
 
     #[test]

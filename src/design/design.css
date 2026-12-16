@@ -156,6 +156,11 @@
   --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
   --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
 
+  /* Hinter einem groß gezeigten Bild ist es immer dunkel, im hellen wie im dunklen Aussehen. */
+  --bildschleier: #0b0907e6;
+  --bildschleier-text: #f3ece0;
+  --bildschleier-schatten: 0 10px 40px #000a;
+
   /* Weiche Verläufe. */
   --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
   --verlauf-akzent: linear-gradient(180deg, var(--akzent-stark), var(--akzent));
