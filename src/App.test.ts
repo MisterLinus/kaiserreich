@@ -125,6 +125,11 @@ vi.mock("./lib/kern", async (original) => ({
   erzeugeSchlagworte: vi.fn(),
   pruefeSchlagworte: vi.fn(),
   uebernimmSchlagworte: vi.fn(),
+  ladeLebendeListe: vi.fn(),
+  listenblock: vi.fn(),
+  listenabfrage: vi.fn(),
+  ladeListen: vi.fn(),
+  speichereListen: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -238,6 +243,13 @@ import {
   erzeugeSchlagworte,
   pruefeSchlagworte,
   uebernimmSchlagworte,
+  ladeLebendeListe,
+  listenblock,
+  listenabfrage,
+  ladeListen,
+  speichereListen,
+  type Listenergebnis,
+  type Feldwert,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
@@ -3000,6 +3012,81 @@ describe("Wiki lesen", () => {
     );
   });
 
+  describe("lebende Listen", () => {
+    const wert = (text: string, extra: Partial<Feldwert> = {}): Feldwert => ({ text, verweis: null, fehlt: false, rolle: null, zeit: null, nur_spielleitung: false, ...extra });
+    const ergebnis = (abfrage: Listenergebnis["abfrage"] = { kategorie: "lebewesen", form: "tabelle", spalten: ["beruf"] }): Listenergebnis => ({
+      abfrage,
+      beschreibung: "Lebewesen · Volk: Elfen",
+      spalten: [{ kennung: "beruf", name: "Beruf" }],
+      zeilen: [
+        { artikel: anna, zellen: [[wert("Müllerin")]] },
+        { artikel: bert, zellen: [[wert("Bäcker", { rolle: "Meister" })]] },
+      ],
+      namen: {},
+    });
+
+    it("zeigt eingebettete Listen sortierbar und die Mitglieder unten", async () => {
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({
+        ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"),
+        absaetze: [{ id: "l1", html: "", nur_spielleitung: false, ueberschrift: null, liste: ergebnis({ ueberschrift: "Alle Elfen", form: "tabelle", spalten: ["beruf"] }) }],
+        mitglieder: [{ artikel: bert, feld: "Familie", rolle: "Erbe", zeit: null, nur_spielleitung: false }],
+      }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      const tabelle = (await screen.findByRole("heading", { name: "Alle Elfen" })).parentElement!;
+      const zeilen = () => within(tabelle).getAllByRole("row").slice(1).map((z) => z.textContent?.replace(/\s+/g, " ").trim());
+      expect(zeilen()).toEqual(["Anna Müllerin", "Bert Bäcker (Meister)"]);
+      const beruf = within(tabelle).getByRole("columnheader", { name: /Beruf/ });
+      await fireEvent.click(within(beruf).getByRole("button"));
+      expect(zeilen(), "nach Beruf").toEqual(["Bert Bäcker (Meister)", "Anna Müllerin"]);
+      await fireEvent.click(within(beruf).getByRole("button"));
+      expect(beruf.getAttribute("aria-sort")).toBe("descending");
+      expect(zeilen()).toEqual(["Anna Müllerin", "Bert Bäcker (Meister)"]);
+
+      const mitglieder = (await screen.findByRole("heading", { name: /Mitglieder/ })).parentElement!;
+      expect(within(mitglieder).getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼]/g, "").trim())).toEqual(["Titel", "Über", "Rolle"]);
+      await fireEvent.click(within(mitglieder).getByRole("link", { name: "Bert" }));
+      await waitFor(() => expect(ladeArtikelansicht).toHaveBeenLastCalledWith("abcdefgh12345", "bert00001"));
+    });
+
+    it("speichert Listen als eigene Ansicht, bearbeitet und löscht sie", async () => {
+      vi.mocked(ladeListen).mockResolvedValue([{ name: "Elfen", kategorie: "lebewesen", form: "aufzaehlung" }]);
+      vi.mocked(speichereListen).mockImplementation(async (_id, l) => [...l].sort((a, b) => a.name.localeCompare(b.name)));
+      vi.mocked(ladeLebendeListe).mockImplementation(async (_id, a) => ergebnis(a));
+      vi.mocked(ladeFormular).mockResolvedValue({ felder: [{ kennung: "beruf", name: "Beruf", art: "text", optionen: [], ziel: [], mehrfach: false, mit_zeit: false, mit_rolle: false, geheim: false, vorschlaege: [] }], staende: [] });
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Listen" }));
+      expect(await screen.findByRole("heading", { name: "Elfen" })).toBeTruthy();
+      expect(await screen.findByText(/Lebewesen · Volk: Elfen · 2 Einträge/)).toBeTruthy();
+      expect(screen.queryByRole("table"), "als Aufzählung").toBeNull();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Neue Liste" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Neue Liste" }));
+      await fireEvent.input(dialog.getByRole("textbox", { name: "Name der Liste" }), { target: { value: "Bäcker" } });
+      await fireEvent.change(dialog.getByRole("combobox", { name: "Kategorie" }), { target: { value: "lebewesen" } });
+      await fireEvent.change(await dialog.findByRole("combobox", { name: "Bedingung hinzufügen" }), { target: { value: "beruf" } });
+      await fireEvent.input(dialog.getByRole("combobox", { name: "Wert für Beruf" }), { target: { value: "Bäcker" } });
+      await fireEvent.click(dialog.getByRole("checkbox", { name: "Beruf" }));
+      expect(await dialog.findByText("Passt auf 2 Artikel.")).toBeTruthy();
+      await fireEvent.click(dialog.getByRole("button", { name: "Speichern" }));
+      await waitFor(() =>
+        expect(speichereListen).toHaveBeenLastCalledWith("abcdefgh12345", [
+          { name: "Elfen", kategorie: "lebewesen", form: "aufzaehlung" },
+          { name: "Bäcker", ueberschrift: null, kategorie: "lebewesen", unter: null, spalten: ["beruf"], form: "tabelle", bedingung: [{ feld: "beruf", wert: "Bäcker" }] },
+        ]),
+      );
+      expect(await screen.findByRole("heading", { name: "Bäcker" })).toBeTruthy();
+      expect(screen.getByRole("table")).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
+      await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Elfen"]));
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Bäcker", "Elfen"]));
+    });
+  });
+
   describe("schreiben", () => {
     const entwurf = (kennung: string, titel: string, extra: Partial<Entwurf> = {}): Entwurf => ({
       kennung,
@@ -3163,6 +3250,52 @@ describe("Wiki lesen", () => {
       await fireEvent.input(screen.getByRole("textbox", { name: "Weitere Namen, mit Komma getrennt" }), { target: { value: "Müllerin Anna" } });
       await druecke("s", { ctrlKey: true });
       await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall![1]).toEqual(expect.objectContaining({ schlagworte: ["Mühle", "Brot"], schlagworte_fest: true, weitere_namen: ["Müllerin Anna"] })));
+    }, 10000);
+  });
+
+  describe("Liste im Editor", () => {
+    it("fügt eine lebende Liste über das Formular ein und bearbeitet sie wieder", async () => {
+      const block = "```liste\nkategorie = \"lebewesen\"\n```";
+      vi.mocked(ladeEntwurf).mockResolvedValue({
+        kennung: "anna00001", basis: "2026-12-01T10:00:00Z", titel: "Anna", typ: "familien", unter: null, uebergeordnet: null, nur_spielleitung: false, stand: "Altstand",
+        tags: [], bild: null, von: null, bis: null, kalender: null, felder: [], absaetze: [{ id: "a1", text: "Text.", nur_spielleitung: false }], quelltext: null, karten: [], namen: {},
+      });
+      vi.mocked(ladeFormular).mockResolvedValue({ felder: [], staende: ["Altstand"] });
+      vi.mocked(ladeVorschau).mockImplementation(async (_id, texte) => texte.map((t) => (t.startsWith("```liste") ? '<div class="listenblock">Lebende Liste · Lebewesen</div>' : `<p>${t}</p>`)));
+      vi.mocked(ladeVorschlaege).mockResolvedValue({ vorschlaege: [], html: {} });
+      vi.mocked(ladeLebendeListe).mockImplementation(async (_id, a) => ({ abfrage: a, beschreibung: "", spalten: [], zeilen: [], namen: {} }));
+      vi.mocked(listenblock).mockResolvedValue(block);
+      vi.mocked(listenabfrage).mockResolvedValue({ kategorie: "lebewesen", form: "tabelle" });
+      vi.mocked(speichereEntwurf).mockImplementation(async (_id, e) => ({ kennung: e.kennung, basis: "2026-12-02T10:00:00Z", verschoben: false, ids: e.absaetze.map((a) => a.id) }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+
+      await fireEvent.click(await screen.findByRole("button", { name: "Liste" }));
+      let dialog = within(await screen.findByRole("dialog", { name: "Lebende Liste einfügen" }));
+      expect(dialog.queryByRole("textbox", { name: "Name der Liste" }), "im Artikel ohne Namen").toBeNull();
+      await fireEvent.change(dialog.getByRole("combobox", { name: "Kategorie" }), { target: { value: "lebewesen" } });
+      await fireEvent.click(dialog.getByRole("button", { name: "Einfügen" }));
+      await waitFor(() => expect(listenblock).toHaveBeenCalledWith(expect.objectContaining({ kategorie: "lebewesen", form: "tabelle" })));
+      const liste = await screen.findByRole("button", { name: "Liste in Absatz 2 bearbeiten" });
+      await waitFor(() => expect(liste.textContent).toContain("Lebende Liste"));
+
+      // Familien bieten das Ausblenden der Mitglieder an.
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Mitglieder unten im Artikel zeigen" }));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      const gespeichert = vi.mocked(speichereEntwurf).mock.lastCall![1];
+      expect(gespeichert.absaetze.map((a) => a.text)).toEqual(["Text.", block]);
+      expect(gespeichert.mitglieder_verbergen).toBe(true);
+
+      await fireEvent.click(liste);
+      dialog = within(await screen.findByRole("dialog", { name: "Lebende Liste bearbeiten" }));
+      expect(listenabfrage).toHaveBeenCalledWith(block);
+      await fireEvent.click(dialog.getByRole("radio", { name: "Aufzählung" }));
+      await fireEvent.click(dialog.getByRole("button", { name: "Übernehmen" }));
+      await waitFor(() => expect(listenblock).toHaveBeenLastCalledWith(expect.objectContaining({ form: "aufzaehlung" })));
+      await fireEvent.keyDown(document.body, { key: "Escape" });
     }, 10000);
   });
 

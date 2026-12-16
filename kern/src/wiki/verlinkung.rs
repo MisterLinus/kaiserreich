@@ -567,6 +567,7 @@ impl Wiki<'_> {
             .absaetze
             .iter()
             .filter(|a| !a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle))
+            .filter(|a| !super::listen::ist_liste(&a.text))
             .map(|a| a.text.as_str())
             .collect();
 

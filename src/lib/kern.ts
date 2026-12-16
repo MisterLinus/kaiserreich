@@ -850,12 +850,14 @@ export interface Ansicht {
   zeit: { art: string; text: string; kalender: string | null }[];
   felder: { kennung: string; name: string; werte: Feldwert[] }[];
   beziehungen: { art: string; name: string | null; ziel: Bezug; zeit: string | null; nur_spielleitung: boolean }[];
-  absaetze: { id: string | null; html: string; nur_spielleitung: boolean; ueberschrift: Ueberschrift | null }[];
+  absaetze: { id: string | null; html: string; nur_spielleitung: boolean; ueberschrift: Ueberschrift | null; liste?: Listenergebnis | null }[];
   inhalt: Ueberschrift[];
   untereintraege: { name: string; eintraege: Knoten[] }[];
   karten: { kennung: string; titel: string; bild: string | null; nur_spielleitung: boolean }[];
   /** Wer im Text auf diesen Artikel verweist, wichtigste zuerst. */
   erwaehnungen: Erwaehnung[];
+  /** Familien und Organisationen: wer über ein Feld dazugehört. */
+  mitglieder?: Mitglied[] | null;
   erstellt: string;
   geaendert: string;
 }
@@ -958,6 +960,8 @@ export interface Entwurf {
   schlagworte?: string[];
   /** Festgeschriebene Schlagworte überschreibt das Skript nicht. */
   schlagworte_fest?: boolean;
+  /** Familien und Organisationen: die Mitglieder unten nicht zeigen. */
+  mitglieder_verbergen?: boolean;
   bild: string | null;
   /** Beginn und Ende wie eingetippt, etwa „3.7.200 v.d.g.K“. */
   von: string | null;
@@ -1053,6 +1057,53 @@ export interface Setzung {
 }
 
 export const ladeVorschlaege = (id: string, kennung: string | null, absaetze: string[]) => invoke<Vorschlaege>("wiki_vorschlaege", { id, kennung, absaetze });
+// ---------- Lebende Listen ----------
+
+export type Listenform = "tabelle" | "aufzaehlung";
+export interface Bedingung {
+  feld: string;
+  /** Bei Verweisen die Kennung des Ziels. */
+  wert: string;
+}
+export interface Abfrage {
+  ueberschrift?: string | null;
+  kategorie?: string | null;
+  unter?: string | null;
+  spalten?: string[];
+  form?: Listenform;
+  bedingung?: Bedingung[];
+}
+export interface Listenzeile {
+  artikel: Kurz;
+  zellen: Feldwert[][];
+}
+export interface Listenergebnis {
+  abfrage: Abfrage;
+  /** Die Abfrage in Worten. */
+  beschreibung: string;
+  spalten: { kennung: string; name: string }[];
+  zeilen: Listenzeile[];
+  /** Titel der Artikel, auf die Bedingungen zeigen. */
+  namen: Record<string, string>;
+}
+export interface Mitglied {
+  artikel: Kurz;
+  feld: string;
+  rolle: string | null;
+  zeit: string | null;
+  nur_spielleitung: boolean;
+}
+export interface GespeicherteListe extends Abfrage {
+  name: string;
+}
+export const ladeLebendeListe = (id: string, abfrage: Abfrage) => invoke<Listenergebnis>("wiki_lebende_liste", { id, abfrage });
+export const listenblock = (abfrage: Abfrage) => invoke<string>("wiki_listenblock", { abfrage });
+export const listenabfrage = (text: string) => invoke<Abfrage>("wiki_listenabfrage", { text });
+export const ladeListen = (id: string) => invoke<GespeicherteListe[]>("wiki_listen", { id });
+export const speichereListen = (id: string, listen: GespeicherteListe[]) => invoke<GespeicherteListe[]>("wiki_listen_speichern", { id, listen });
+/** Der Absatz ist eine eingebettete lebende Liste. */
+export const istListe = (text: string) => /^\s*```liste\s*(\n|$)/.test(text);
+
 export const ladeVerlinkung = (id: string) => invoke<Verlinkung>("wiki_verlinkung", { id });
 export const speichereVerlinkung = (id: string, verlinkung: Verlinkung) => invoke<Verlinkung>("wiki_verlinkung_speichern", { id, verlinkung });
 export const ladeUnverlinkte = (id: string) => invoke<Erwaehnungen[]>("wiki_unverlinkte", { id });

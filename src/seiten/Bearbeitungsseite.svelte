@@ -11,6 +11,7 @@
   // Wahl in einem kleinen Menü, mit Rechtsklick auch „nie vorschlagen“.
   import { untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  import Listenformular from "../ansichten/Listenformular.svelte";
   import Schreibfeld from "../ansichten/Schreibfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -21,6 +22,10 @@
     holeAusPapierkorb,
     ladeVerlinkung,
     ladeVorschlaege,
+    istListe,
+    listenabfrage,
+    listenblock,
+    type Abfrage,
     speichereVerlinkung,
     ladeEntwurf,
     ladeFormular,
@@ -481,6 +486,41 @@
     }
   }
 
+  // ---------- Lebende Listen ----------
+
+  /** Das offene Listenformular: wohin die Liste kommt und welcher Block sie schon ist. */
+  let listenformular = $state<{ an: number; abfrage: Abfrage; schluessel: number | null } | null>(null);
+
+  function neueListe() {
+    const i = aktiv === null ? -1 : bloecke.findIndex((b) => b.schluessel === aktiv);
+    listenformular = { an: i < 0 ? bloecke.length : i + 1, abfrage: {}, schluessel: null };
+  }
+
+  async function bearbeiteListe(b: Block) {
+    let abfrage: Abfrage = {};
+    try {
+      abfrage = await listenabfrage(b.text);
+    } catch (f) {
+      z.melde(`Die Liste ist nicht lesbar und beginnt neu: ${fehlertext(f)}`);
+    }
+    listenformular = { an: bloecke.indexOf(b), abfrage, schluessel: b.schluessel };
+  }
+
+  async function listeFertig(abfrage: Abfrage) {
+    const ziel = listenformular;
+    listenformular = null;
+    if (!ziel) return;
+    const text = await listenblock(abfrage);
+    if (modus === "quelltext") {
+      quelltext = quelltext.trimEnd() ? `${quelltext.trimEnd()}\n\n${text}` : text;
+      return;
+    }
+    const vorhanden = bloecke.find((b) => b.schluessel === ziel.schluessel);
+    if (vorhanden) vorhanden.text = text;
+    else bloecke.splice(Math.min(ziel.an, bloecke.length), 0, block(null, text));
+    aktiv = null;
+  }
+
   /** Verweisziele im ganzen Text, für den Hinweis „schon verlinkt“. */
   const verlinkt = $derived(
     [...(modus === "quelltext" ? quelltext : bloecke.map((b) => b.text).join("\n")).matchAll(/\]\(artikel:([a-z0-9]+)\)/g)].map((m) => m[1]),
@@ -742,6 +782,12 @@
           </span>
           <span class="leise klein">{e.schlagworte_fest ? "Das Skript ändert sie nicht." : "Das Skript schlägt sie beim Speichern neu vor."}</span>
         </div>
+        {#if e.typ === "familien" || e.typ === "organisationen"}
+          <label class="haken breit">
+            <input type="checkbox" checked={!e.mitglieder_verbergen} onchange={(x) => (e!.mitglieder_verbergen = !x.currentTarget.checked)} />
+            Mitglieder unten im Artikel zeigen
+          </label>
+        {/if}
         <div class="feldgruppe">
           <span class="beschriftung">Bild</span>
           <span class="reihe">
@@ -912,7 +958,8 @@
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("fett")} aria-label="Fett"><b>F</b></Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("kursiv")} aria-label="Kursiv"><i>K</i></Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("ueberschrift")}>Überschrift</Knopf>
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("liste")}>Liste</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("liste")}>Aufzählung</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={neueListe} title="Lebende Liste einfügen: Artikel nach Kategorie und Feldern, hält sich selbst aktuell"><Zeichen name="liste" /> Liste</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("verweis")}><Zeichen name="verweis" /> Verweis</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={bild}><Zeichen name="bild" /> Bild</Knopf>
       <span class="trenner"></span>
@@ -950,6 +997,20 @@
             {:else}
               {#if b.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
               {@const mit = markiert(i, b)}
+              {#if istListe(b.text)}
+                <button type="button" class="anzeige" aria-label={`Liste in Absatz ${i + 1} bearbeiten`} onclick={() => bearbeiteListe(b)}>
+                  {#if b.text in html}{@html html[b.text]}{:else}<span class="roh">Lebende Liste</span>{/if}
+                </button>
+                <div class="blockleiste">
+                  <label class="haken">
+                    <input type="checkbox" bind:checked={b.nur_spielleitung} />
+                    <Zeichen name="schloss" /> Nur Spielleitung
+                  </label>
+                  <Knopf art="still" onclick={() => verschiebe(i, -1)} disabled={i === 0}>Nach oben</Knopf>
+                  <Knopf art="still" onclick={() => verschiebe(i, 1)} disabled={i === bloecke.length - 1}>Nach unten</Knopf>
+                  <Knopf art="still" onclick={() => entferne(i)}>Liste löschen</Knopf>
+                </div>
+              {:else}
               <button
                 type="button"
                 class="anzeige"
@@ -959,6 +1020,7 @@
               >
                 {#if mit !== null}{@html mit}{:else if b.text in html}{@html html[b.text]}{:else}<span class="roh">{b.text}</span>{/if}
               </button>
+              {/if}
             {/if}
             <button type="button" class="einfuegen" aria-label={`Neuer Absatz nach Absatz ${i + 1}`} onclick={() => neuerBlock(i + 1)}><Zeichen name="plus" /></button>
           </section>
@@ -989,6 +1051,17 @@
     {/each}
     <button type="button" role="menuitem" onclick={() => nieVorschlagen(m.v)}>„{m.v.text}“ nie vorschlagen</button>
   </div>
+{/if}
+
+{#if listenformular}
+  <Listenformular
+    {bereich}
+    abfrage={listenformular.abfrage}
+    titel={listenformular.schluessel === null ? "Lebende Liste einfügen" : "Lebende Liste bearbeiten"}
+    knopf={listenformular.schluessel === null ? "Einfügen" : "Übernehmen"}
+    onfertig={listeFertig}
+    onabbrechen={() => (listenformular = null)}
+  />
 {/if}
 
 <style>

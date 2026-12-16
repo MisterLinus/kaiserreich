@@ -474,6 +474,7 @@ tags: [Märtyrer]
 namen: [Der Bußprediger]          # weitere Namen; Suche und Auto-Verlinkung erkennen sie
 schlagworte: [Kirche, Buße]       # schlägt ein Skript beim Speichern vor
 schlagworte_fest: true            # nur wenn von Hand festgeschrieben
+mitglieder_verbergen: true        # Familien, Organisationen: Mitglieder unten ausblenden
 bild: kanka/1f2e3d4c-0000-4000-8000-123456789abc.png
 zeit: { von: 1186, bis: 1215-07-34 }
 felder:
@@ -669,6 +670,35 @@ dient zur Kontrolle. Vor dem Übernehmen zeigt die App, welche Artikel passen,
 bei welchen der Name abweicht und welche Zeilen sich nicht lesen ließen.
 Übernommene Schlagworte sind festgeschrieben, höchstens fünf je Artikel; der
 Änderungszeitpunkt bleibt.
+
+## Lebende Listen
+
+Eine lebende Liste steht als eigener Absatz im Text, als Codeblock mit der
+Sprache `liste`. Sie entsteht bei jedem Anzeigen neu aus dem Wiki:
+
+````markdown
+```liste
+ueberschrift = "Die Zwerge des Nordens"   # frei
+kategorie = "lebewesen"
+unter = "NPC"                             # frei
+spalten = ["volk", "beruf"]               # Felder neben Titel und Bild
+form = "tabelle"                          # oder "aufzaehlung"
+
+[[bedingung]]                             # alle müssen zutreffen
+feld = "volk"
+wert = "zwerge0001"                       # bei Verweisen die Kennung
+```
+````
+
+Im Editor setzt der Knopf „Liste“ diesen Absatz über ein Formular; von Hand
+muss ihn niemand schreiben. Suche, Schlagworte und Auto-Verlinkung lassen
+ihn aus.
+
+Als eigene Ansicht gespeicherte Listen stehen in `listen.toml` im
+Arbeitsbereich, je Liste ein `[[liste]]` mit `name` und denselben Angaben.
+
+Familien und Organisationen zeigen unten ihre Mitglieder: alle Artikel, die
+über ein Verweisfeld auf sie zeigen, mit Feld, Rolle und Zeit.
 
 ## Kanka-Import
 

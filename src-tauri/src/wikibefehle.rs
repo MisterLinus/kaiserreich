@@ -13,6 +13,7 @@ use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
 use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
+use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
@@ -226,6 +227,36 @@ fn verlinkungsstand(w: &Wiki, b: &Arbeitsbereich) -> Result<Verlinkungsstand, Fe
 #[tauri::command]
 pub(crate) async fn wiki_verlinkung(zustand: State<'_, Zustand>, id: String) -> Result<Verlinkungsstand, Fehler> {
     mit_bereich(&zustand, &id, |w, _, b| verlinkungsstand(w, b))
+}
+
+/// Wertet eine lebende Liste aus.
+#[tauri::command]
+pub(crate) async fn wiki_lebende_liste(zustand: State<'_, Zustand>, id: String, abfrage: Abfrage) -> Result<Listenergebnis, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.lebende_liste(&abfrage)))
+}
+
+/// Der Absatz, der eine Liste in einen Artikel einbettet.
+#[tauri::command]
+pub(crate) fn wiki_listenblock(abfrage: Abfrage) -> Result<String, Fehler> {
+    abfrage.als_block()
+}
+
+/// Liest den Absatz einer eingebetteten Liste wieder als Abfrage.
+#[tauri::command]
+pub(crate) fn wiki_listenabfrage(text: String) -> Result<Abfrage, Fehler> {
+    Abfrage::lies(&text)
+}
+
+/// Die gespeicherten Listen des Arbeitsbereichs.
+#[tauri::command]
+pub(crate) async fn wiki_listen(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Gespeicherte>, Fehler> {
+    mit_bereich(&zustand, &id, |_, _, b| b.listen())
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_listen_speichern(zustand: State<'_, Zustand>, id: String, listen: Vec<Gespeicherte>) -> Result<Vec<Gespeicherte>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |_, _, b| b.speichere_listen(&listen))
 }
 
 #[tauri::command]

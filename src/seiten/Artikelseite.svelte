@@ -12,10 +12,11 @@
   // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
   // der Text in die Breite geht.
   import Kachel from "../ansichten/Kachel.svelte";
+  import LebendeListe from "../ansichten/LebendeListe.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Ansicht, type Feldwert, type Knoten } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
   import {
     artikelseite,
     bearbeitungsseite,
@@ -87,6 +88,16 @@
   }
 
   /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
+  /** Die Mitglieder als Zeilen einer Tabelle: Über, Rolle und Zeit. */
+  function mitgliederzeilen(liste: Mitglied[], mitRolle: boolean, mitZeit: boolean): Listenzeile[] {
+    const zelle = (text: string | null, geheim = false): Feldwert[] =>
+      text ? [{ text, verweis: null, fehlt: false, rolle: null, zeit: null, nur_spielleitung: geheim }] : [];
+    return liste.map((m) => ({
+      artikel: m.artikel,
+      zellen: [zelle(m.feld, m.nur_spielleitung), ...(mitRolle ? [zelle(m.rolle)] : []), ...(mitZeit ? [zelle(m.zeit)] : [])],
+    }));
+  }
+
   function klickImText(ereignis: MouseEvent) {
     const link = (ereignis.target as HTMLElement | null)?.closest?.("a");
     if (!link) return;
@@ -299,7 +310,18 @@
           {#each a.absaetze as x, i (x.id ?? i)}
             <section class="absatz" class:geheim={x.nur_spielleitung}>
               {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
-              {@html x.html}
+              {#if x.liste}
+                <LebendeListe
+                  {bereich}
+                  ueberschrift={x.liste.abfrage.ueberschrift}
+                  form={x.liste.abfrage.form}
+                  spalten={x.liste.spalten.map((s) => s.name)}
+                  zeilen={x.liste.zeilen}
+                  {gehe}
+                />
+              {:else}
+                {@html x.html}
+              {/if}
             </section>
           {:else}
             <div class="leer">
@@ -345,6 +367,21 @@
                 </figcaption>
               </figure>
             {/each}
+          </section>
+        {/if}
+
+        {#if a.mitglieder && a.mitglieder.length > 0}
+          {@const mitRolle = a.mitglieder.some((m) => m.rolle)}
+          {@const mitZeit = a.mitglieder.some((m) => m.zeit)}
+          <section class="mitglieder" aria-labelledby="mitglieder-titel">
+            <span class="trennlinie" style:--bild={`url("${schmuckteil("trennlinie")}")`} aria-hidden="true"></span>
+            <h2 id="mitglieder-titel">Mitglieder <span class="zahl">{`· ${a.mitglieder.length}`}</span></h2>
+            <LebendeListe
+              {bereich}
+              spalten={["Über", ...(mitRolle ? ["Rolle"] : []), ...(mitZeit ? ["Zeit"] : [])]}
+              zeilen={mitgliederzeilen(a.mitglieder, mitRolle, mitZeit)}
+              {gehe}
+            />
           </section>
         {/if}
 
@@ -663,6 +700,7 @@
   .koerper :global(h2),
   .untereintraege h2,
   .karten h2,
+  .mitglieder h2,
   .erwaehnt h2 {
     margin: var(--abstand-6) 0 var(--abstand-3);
     padding-bottom: var(--abstand-1);
@@ -740,6 +778,7 @@
   }
 
   /* ---------- Wird erwähnt in ---------- */
+  .mitglieder .zahl,
   .erwaehnt .zahl {
     font-family: var(--schrift-text);
     font-size: var(--text-normal);

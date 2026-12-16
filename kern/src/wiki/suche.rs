@@ -16,6 +16,7 @@ use super::{Kurz, Wiki, vergleich, wert_texte};
 use crate::artikel::{Artikel, Feld};
 use crate::kennung::Kennung;
 use crate::sicht::Sicht;
+use crate::zeit::Zeitraum;
 
 // ---------- Schreibweise ----------
 
@@ -63,6 +64,8 @@ pub struct Suchdaten {
     pub absaetze: Vec<(String, bool)>,
     /// Feldwerte nach Feld, so wie sie im Kopf stehen.
     pub felder: Vec<(String, Vec<String>)>,
+    /// Jeder einzelne Feldwert mit Rolle, Zeit und Sichtbarkeit, für lebende Listen.
+    pub angaben: Vec<Feldangabe>,
     pub tags: Vec<String>,
     /// Alle Wörter aus Text, Feldern und Tags, je einmal, in Vergleichsform.
     pub woerter: Vec<String>,
@@ -74,6 +77,7 @@ impl Suchdaten {
         let absaetze: Vec<(String, bool)> = artikel
             .absaetze
             .iter()
+            .filter(|a| !super::listen::ist_liste(&a.text))
             .filter_map(|a| {
                 let text = klartext(a.text.trim_start_matches('#'));
                 let geheim = a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
@@ -92,6 +96,19 @@ impl Suchdaten {
             })
             .filter(|(_, w)| !w.is_empty())
             .collect();
+        let mut angaben = Vec::new();
+        for (feld, inhalt) in &k.felder {
+            match inhalt {
+                Feld::Einfach(w) => angaben.extend(wert_texte(w).into_iter().map(|wert| Feldangabe { feld: feld.clone(), wert, rolle: None, zeit: None, geheim: false })),
+                Feld::Angaben(liste) => {
+                    for a in liste {
+                        let geheim = a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle);
+                        let rolle = a.rolle.clone().filter(|r| !r.trim().is_empty());
+                        angaben.extend(wert_texte(&a.wert).into_iter().map(|wert| Feldangabe { feld: feld.clone(), wert, rolle: rolle.clone(), zeit: a.zeit.clone(), geheim }));
+                    }
+                }
+            }
+        }
         let mut menge = HashSet::new();
         let quellen = absaetze.iter().map(|(t, _)| t.as_str()).chain(felder.iter().flat_map(|(_, w)| w.iter().map(String::as_str))).chain(k.tags.iter().map(String::as_str))
             .chain(k.schlagworte.iter().map(String::as_str))
@@ -101,8 +118,19 @@ impl Suchdaten {
         }
         let mut woerter: Vec<String> = menge.into_iter().collect();
         woerter.sort_unstable();
-        Self { titel: grundform(&k.titel), namen: k.namen.clone(), schlagworte: k.schlagworte.clone(), absaetze, felder, tags: k.tags.clone(), woerter }
+        Self { titel: grundform(&k.titel), namen: k.namen.clone(), schlagworte: k.schlagworte.clone(), absaetze, felder, angaben, tags: k.tags.clone(), woerter }
     }
+}
+
+/// Ein einzelner Feldwert, wie er im Kopf steht.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Feldangabe {
+    pub feld: String,
+    /// Bei Verweisen die Kennung des Ziels.
+    pub wert: String,
+    pub rolle: Option<String>,
+    pub zeit: Option<Zeitraum>,
+    pub geheim: bool,
 }
 
 // ---------- Der Index ----------

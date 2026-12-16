@@ -6,6 +6,7 @@
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
 pub mod aufbauen;
+pub mod listen;
 pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;
@@ -225,7 +226,7 @@ impl<'a> Wiki<'a> {
     pub fn vorschau(&self, texte: &[String]) -> Vec<String> {
         let ziel = |k: &str| self.verzeichnis.finde_str(k).map(|e| Ziel { titel: e.titel.clone() });
         let mut d = Darsteller::neu(&ziel);
-        texte.iter().map(|t| self.mit_bildpfaden(d.absatz(t).0)).collect()
+        texte.iter().map(|t| if listen::ist_liste(t) { self.listenvorschau(t) } else { self.mit_bildpfaden(d.absatz(t).0) }).collect()
     }
 
     pub fn kurz(&self, e: &Eintrag) -> Kurz {
@@ -496,16 +497,24 @@ impl<'a> Wiki<'a> {
         let mut absaetze = Vec::new();
         let mut inhalt = Vec::new();
         for a in &artikel.absaetze {
+            let geheim = a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
+            if listen::ist_liste(&a.text) {
+                let (html, liste) = match listen::Abfrage::lies(&a.text) {
+                    Ok(abfrage) => (String::new(), Some(self.lebende_liste(&abfrage))),
+                    Err(f) => (format!("<p class=\"listenfehler\">Diese Liste ist nicht lesbar: {}</p>", darstellung::esc(&f.to_string())), None),
+                };
+                absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, ueberschrift: None, liste });
+                continue;
+            }
             let (html, ueberschrift) = d.absatz(&a.text);
             if html.is_empty() {
                 continue;
             }
-            let geheim = a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
             if let Some(u) = ueberschrift.clone() {
                 inhalt.push(u);
             }
             let html = self.mit_bildpfaden(html);
-            absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, ueberschrift });
+            absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, ueberschrift, liste: None });
         }
 
         let kalender = |kennung: Option<&Kennung>| kennung.and_then(|k| self.kalender(k));
@@ -547,6 +556,7 @@ impl<'a> Wiki<'a> {
             untereintraege: self.untereintraege(&k.id),
             karten: self.karten(&artikel),
             erwaehnungen: self.erwaehnungen(&k.id),
+            mitglieder: (listen::MIT_MITGLIEDERN.contains(&k.typ.as_str()) && !k.mitglieder_verbergen).then(|| self.mitglieder(&k.id)),
             erstellt: k.erstellt,
             geaendert: k.geaendert,
         })
@@ -893,6 +903,8 @@ pub struct Absatzanzeige {
     pub html: String,
     pub nur_spielleitung: bool,
     pub ueberschrift: Option<Ueberschrift>,
+    /// Der Absatz ist eine lebende Liste.
+    pub liste: Option<listen::Listenergebnis>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -957,6 +969,9 @@ pub struct Ansicht {
     pub karten: Vec<Kartenbezug>,
     /// Alle Artikel, die im Text auf diesen verweisen, wichtigste zuerst.
     pub erwaehnungen: Vec<Erwaehnung>,
+    /// Familien und Organisationen: wer über ein Feld dazugehört. Fehlt,
+    /// wenn die Kategorie keine Mitglieder zeigt oder sie ausgeblendet sind.
+    pub mitglieder: Option<Vec<listen::Mitglied>>,
     pub erstellt: Timestamp,
     pub geaendert: Timestamp,
 }

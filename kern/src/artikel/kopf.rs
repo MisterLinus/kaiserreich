@@ -55,6 +55,9 @@ pub struct Kopf {
     pub schlagworte: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schlagworte_fest: bool,
+    /// Familien und Organisationen: die Liste der Mitglieder unten ausblenden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mitglieder_verbergen: bool,
     /// Hauptbild, als Pfad im Medienordner des Arbeitsbereichs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bild: Option<String>,
@@ -100,6 +103,7 @@ impl Kopf {
             namen: Vec::new(),
             schlagworte: Vec::new(),
             schlagworte_fest: false,
+            mitglieder_verbergen: false,
             bild: None,
             kopfbild: None,
             zeit: None,

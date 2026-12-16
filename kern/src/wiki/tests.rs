@@ -984,3 +984,79 @@ fn schlagworte_aus_datei_mit_vorschau_und_zuruecknehmen() {
     let alt = Artikel::lies(&vorher).unwrap();
     assert_eq!((a.kopf.schlagworte, a.kopf.schlagworte_fest, a.kopf.geaendert), (alt.kopf.schlagworte, false, alt.kopf.geaendert));
 }
+
+#[test]
+fn lebende_liste_im_text_mit_spalten_und_bedingungen() {
+    use super::listen::{Abfrage, Bedingung, Form};
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let abfrage = Abfrage {
+        ueberschrift: Some("Das Eisvolk".into()),
+        kategorie: Some("lebewesen".into()),
+        unter: Some(String::new()),
+        spalten: vec!["mitgliedschaft".into(), "status".into(), "status".into()],
+        form: Form::Tabelle,
+        bedingungen: vec![Bedingung { feld: "volk".into(), wert: "eisvolk01".into() }, Bedingung { feld: "".into(), wert: "x".into() }],
+    };
+    let block = abfrage.als_block().unwrap();
+    assert!(block.starts_with("```liste\n") && block.ends_with("\n```"), "{block}");
+    let gelesen = Abfrage::lies(&block).unwrap();
+    assert_eq!((gelesen.unter.as_ref(), gelesen.spalten.len(), gelesen.bedingungen.len()), (None, 2, 1), "leere Angaben fallen weg");
+    schreibe(ort.path(), "Lebewesen/NPC/Liste.md", &artikel("liste0001", "Listenartikel", "lebewesen", "NPC", "", &format!("Vorher.\n\n{block}\n\nNachher.")));
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+
+    let a = w.ansicht("liste0001", &Wikieinstellungen::default()).unwrap();
+    assert_eq!(a.absaetze.len(), 3);
+    let liste = a.absaetze[1].liste.as_ref().expect("der Absatz ist eine Liste");
+    assert_eq!(liste.beschreibung, "Lebewesen · Volk: Eisvolk");
+    assert_eq!(liste.spalten.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Mitgliedschaft", "Status"]);
+    assert_eq!(liste.zeilen.len(), 1);
+    let berta = &liste.zeilen[0];
+    assert_eq!(berta.artikel.titel, "Berta");
+    let m = &berta.zellen[0];
+    assert_eq!((m[0].text.as_str(), m[0].rolle.as_deref(), m[0].nur_spielleitung), ("Eisvolk", Some("Älteste"), false));
+    assert!(m[1].fehlt && m[1].nur_spielleitung, "fehlendes Ziel in geheimer Angabe");
+    assert_eq!(berta.zellen[1][0].text, "lebendig");
+
+    // Die Liste zählt nicht als Text für Suche und Schlagworte; die Vorschau beschreibt sie.
+    assert!(!w.verzeichnis.finde_str("liste0001").unwrap().such.woerter.contains(&"bedingung".to_string()));
+    assert!(w.vorschau(&[block.clone()])[0].contains("Lebende Liste</strong> · Das Eisvolk · Lebewesen · Volk: Eisvolk · 1 Eintrag · Tabelle"));
+    assert!(w.vorschau(&["```liste\nkategorie = \n```".into()])[0].contains("nicht lesbar"));
+
+    // Ohne Bedingungen und Kategorie: alle Artikel.
+    assert_eq!(w.lebende_liste(&Abfrage::default()).zeilen.len(), v.anzahl());
+}
+
+#[test]
+fn familien_zeigen_ihre_mitglieder() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    schreibe(ort.path(), "Familien/Haus Frost.md", &artikel("frost0001", "Haus Frost", "familien", "", "", "Eine Familie."));
+    schreibe(
+        ort.path(),
+        "Lebewesen/NPC/Kurt.md",
+        &artikel("kurt00001", "Kurt", "lebewesen", "NPC", "felder:\n  mitgliedschaft:\n  - wert: frost0001\n    rolle: Erbe\n    zeit: { von: 1200 }\n", "Kurt."),
+    );
+    schreibe(ort.path(), "Familien/Haus Eis.md", &artikel("eis000001", "Haus Eis", "familien", "", "mitglieder_verbergen: true\n", "Versteckt."));
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let a = w.ansicht("frost0001", &Wikieinstellungen::default()).unwrap();
+    let m = a.mitglieder.expect("Familien zeigen Mitglieder");
+    assert_eq!(m.len(), 1);
+    assert_eq!((m[0].artikel.titel.as_str(), m[0].feld.as_str(), m[0].rolle.as_deref(), m[0].zeit.as_deref()), ("Kurt", "Mitgliedschaft", Some("Erbe"), Some("seit 1200 n.d.g.K")));
+    assert!(w.ansicht("eis000001", &Wikieinstellungen::default()).unwrap().mitglieder.is_none(), "ausgeblendet");
+    assert!(w.ansicht("eisvolk01", &Wikieinstellungen::default()).unwrap().mitglieder.is_none(), "Völker zeigen keine Mitglieder");
+    assert_eq!(w.mitglieder(&Kennung::parse("eisvolk01").unwrap()).len(), 2, "über Volk und Mitgliedschaft");
+}
+
+#[test]
+fn gespeicherte_listen_im_arbeitsbereich() {
+    use super::listen::{Abfrage, Gespeicherte};
+    let (_ort, b, _v) = bereich_mit_welt();
+    assert!(b.listen().unwrap().is_empty());
+    let liste = |name: &str| Gespeicherte { name: name.into(), abfrage: Abfrage { kategorie: Some("lebewesen".into()), spalten: vec!["volk".into()], bedingungen: vec![super::listen::Bedingung { feld: "volk".into(), wert: "eisvolk01".into() }], ..Abfrage::default() } };
+    let gespeichert = b.speichere_listen(&[liste(" Zwerge "), liste("Alle"), liste(""), liste("zwerge")]).unwrap();
+    assert_eq!(gespeichert.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Alle", "Zwerge"]);
+    assert_eq!(b.listen().unwrap(), gespeichert);
+}

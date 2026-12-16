@@ -86,6 +86,9 @@ pub struct Entwurf {
     pub schlagworte: Vec<String>,
     #[serde(default)]
     pub schlagworte_fest: bool,
+    /// Familien und Organisationen: die Mitglieder unten nicht zeigen.
+    #[serde(default)]
+    pub mitglieder_verbergen: bool,
     #[serde(default)]
     pub bild: Option<String>,
     /// Beginn und Ende, wie sie eingegeben werden, etwa „3.7.200 v.d.g.K“.
@@ -240,6 +243,7 @@ impl Wiki<'_> {
             weitere_namen: k.namen.clone(),
             schlagworte: k.schlagworte.clone(),
             schlagworte_fest: k.schlagworte_fest,
+            mitglieder_verbergen: k.mitglieder_verbergen,
             bild: k.bild.clone(),
             von: k.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
             bis: k.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
@@ -414,6 +418,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     k.tags = entwurf.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
     k.namen = super::verlinkung::sauber(&entwurf.weitere_namen);
     k.schlagworte_fest = entwurf.schlagworte_fest;
+    k.mitglieder_verbergen = entwurf.mitglieder_verbergen;
     if k.schlagworte_fest {
         k.schlagworte = super::verlinkung::sauber(&entwurf.schlagworte);
     }
