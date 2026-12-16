@@ -503,6 +503,7 @@ beziehungen:
 absaetze:
   geheim1: { sicht: spielleiter }
   krieg11: { zeit: { von: 1211-03-05 } }
+  chron01: { beitrag: true }
 herkunft:
   kanka: { entity: 7038164 }
 erstellt: 2024-12-16T20:40:35Z
@@ -530,7 +531,8 @@ In Wahrheit arbeitete er für die Marquise.
 | `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
 | `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
-| `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID |
+| `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID. `beitrag: true` lässt hier einen Beitrag beginnen (etwa aus Kanka); er reicht bis zum nächsten Beitrag oder zur nächsten Überschrift derselben oder einer höheren Ebene und steht beim Lesen eingeklappt in einem Kasten |
+| `stand`, `schlagworte` beim Einlesen der Weltdaten | Das Weltdatum wird zum `stand`; abgeschlossene Artikel bekommen das Schlagwort `abgeschlossen` und `schlagworte_fest: true`. Der Änderungszeitpunkt bleibt |
 | `karten` | Kennungen der Karten, die unter dem Artikel stehen. Fehlt die Angabe, gelten die Karten aus Kanka (über die Ort-Nummer). Sie steht erst da, wenn im Editor Karten verknüpft oder gelöst wurden |
 | `herkunft` | woher der Artikel stammt, etwa Kanka-Nummern |
 | alles andere | bleibt beim Speichern unverändert erhalten |
@@ -547,6 +549,7 @@ ausgeblendet = []        # Kennungen der Kategorien, die in der Seitenleiste feh
 unterkategorien = true   # aus: über den Kacheln steht kein Verzeichnis der Unter-Kategorien
 standardkalender = "kanka123"  # wahlweise; fehlt er, gilt der meistgenutzte Kalender
 initialen = true         # Zierbuchstabe am Anfang langer Artikel
+steckbrief_im_lesemodus = false  # Bild und Steckbrief auch im Lesemodus zeigen
 allgemein_offen = false  # „Allgemein“ in der Seitenleiste aufgeklappt
 offen = ["lebewesen"]    # aufgeklappte Kategorien in der Seitenleiste
 
@@ -730,7 +733,7 @@ artikel = ["kanka1234567"]
 
 [[notiz]]                         # beliebig viele je Artikel
 id = "q4w8e2r6t1y5u"               # feste Kennung, vergibt die App
-artikel = "kanka1234567"
+artikel = "kanka1234567"          # fehlt bei einer freien Notiz ohne Artikel
 text = "Weiß mehr, als er sagt."
 fuer_admin = true                 # Übertragung an den Admin folgt in Phase 3
 geaendert = "2026-12-16T09:30:00Z"
