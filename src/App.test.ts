@@ -3475,7 +3475,7 @@ describe("Wiki lesen", () => {
       expect(within(screen.getByRole("region", { name: "Verweise auf dieser Folie" })).getByRole("link", { name: "Anna" })).toBeTruthy();
 
       await fireEvent.click(screen.getByRole("button", { name: /Verweis setzen/ }));
-      await fireEvent.click(screen.getByRole("button", { name: "Stelle für den Verweis wählen" }), { clientX: 100, clientY: 25 });
+      await fireEvent.click(screen.getByRole("button", { name: /^Stelle für den Verweis wählen/ }), { clientX: 100, clientY: 25, detail: 1 });
       const wahl = within(await screen.findByRole("dialog", { name: "Verweis auf Folie 1" }));
       await fireEvent.input(wahl.getByRole("combobox", { name: "Artikel für den Verweis" }), { target: { value: "Be" } });
       await fireEvent.click(await wahl.findByRole("option", { name: /Bert/ }));

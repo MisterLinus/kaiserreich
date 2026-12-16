@@ -305,6 +305,8 @@
   }
 
   function klickAufFolie(e: MouseEvent) {
+    // Mit der Tastatur (Eingabe oder Leertaste) gibt es keinen Mauspunkt: Die Marke kommt in die Mitte.
+    if (e.detail === 0) return void (neuerVerweis = { folie: lage.folie, x: 50, y: 50 });
     const ziel = e.currentTarget as HTMLElement;
     const r = ziel.getBoundingClientRect();
     const ort = dc.aufFolie(lage.folienfeld, e.clientX - r.left, e.clientY - r.top);
@@ -416,7 +418,7 @@
       <iframe class="rahmen" title="Präsentations-Editor" src={dc.DECKCRAFT_ADRESSE} allow="fullscreen; clipboard-read; clipboard-write" bind:this={rahmen}></iframe>
       <div class="ebene" class:setzen>
         {#if setzen}
-          <button type="button" class="klickflaeche" aria-label="Stelle für den Verweis wählen" onclick={klickAufFolie}></button>
+          <button type="button" class="klickflaeche" aria-label="Stelle für den Verweis wählen. Mit der Eingabetaste kommt die Marke in die Mitte der Folie." onclick={klickAufFolie}></button>
         {/if}
         {#each hierVerweise as { v, i } (i)}
           {@const ort = marke(v)}

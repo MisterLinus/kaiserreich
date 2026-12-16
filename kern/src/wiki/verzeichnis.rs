@@ -227,8 +227,12 @@ impl Verzeichnis {
         self.dateien = neu;
         self.unlesbar = unlesbar;
         self.nach_kennung = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (e.kennung.clone(), p.clone()))).collect();
-        // Das Verzeichnis der Verweise entsteht jedes Mal ganz neu aus den
-        // Einträgen; es braucht keine eigene Datei und kann nie veralten.
+        if !geaendert {
+            // Nichts neu gelesen und nichts fort: Verweise und Suchindex stimmen noch.
+            return Ok(());
+        }
+        // Das Verzeichnis der Verweise entsteht nach jeder Änderung ganz neu aus
+        // den Einträgen; es braucht keine eigene Datei und kann nie veralten.
         let mut rueck: HashMap<Kennung, Vec<(Kennung, bool)>> = HashMap::new();
         for e in self.dateien.values().filter_map(|s| s.eintrag.as_ref()) {
             for v in &e.verweise {
@@ -236,9 +240,7 @@ impl Verzeichnis {
             }
         }
         self.rueckverweise = rueck;
-        if geaendert {
-            self.suchindex = Suchindex::aus(self.dateien.values().filter_map(|s| s.eintrag.as_ref()));
-        }
+        self.suchindex = Suchindex::aus(self.dateien.values().filter_map(|s| s.eintrag.as_ref()));
         Ok(())
     }
 
