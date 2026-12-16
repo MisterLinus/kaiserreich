@@ -20,6 +20,7 @@ use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
+use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
 use kaiserreich_kern::zeit::Weltdatum;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -474,6 +475,39 @@ pub(crate) async fn wiki_schlagworte_pruefen(app: tauri::AppHandle, zustand: Sta
 pub(crate) async fn wiki_schlagworte_uebernehmen(zustand: State<'_, Zustand>, id: String, liste: Vec<Uebernahme>, zurueck: bool) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_bereich(&zustand, &id, |w, _, _| verlinkung::uebernimm_schlagworte(w.verzeichnis, &liste, zurueck))
+}
+
+/// Lässt eine Weltdaten-Datei (Markdown) wählen und zeigt, was sie ändern
+/// würde. Ändert nichts. Liefert null, wenn der Nutzer abbricht.
+#[tauri::command]
+pub(crate) async fn wiki_weltdaten_pruefen(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<Weltdatenplan>, Fehler> {
+    let Some(pfad) = app.dialog().file().set_title("Weltdaten wählen").add_filter("Weltdaten (.md)", &["md", "markdown", "txt"]).blocking_pick_file().and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    let inhalt = std::fs::read(&pfad).map_err(|quelle| Fehler::Datei { pfad: pfad.clone(), quelle })?;
+    let text = String::from_utf8_lossy(&inhalt).trim_start_matches('\u{feff}').to_string();
+    mit_bereich(&zustand, &id, |w, _, _| Ok(Some(w.pruefe_weltdaten(&text))))
+}
+
+/// Schreibt Stände und das Schlagwort „abgeschlossen“ in die Artikel, oder
+/// mit `zurueck` den alten Stand. Neue Stände kommen zuvor in den Aufbau.
+#[tauri::command]
+pub(crate) async fn wiki_weltdaten_uebernehmen(zustand: State<'_, Zustand>, id: String, liste: Vec<Weltuebernahme>, staende: Vec<String>, zurueck: bool) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    if !zurueck && !staende.is_empty() {
+        let bereich: Arbeitsbereich = zustand.datenordner()?.arbeitsbereich(&id)?;
+        let mut aufbau = bereich.aufbau()?;
+        let vorher = aufbau.staende.len();
+        for st in staende.iter().map(|x| x.trim()).filter(|x| !x.is_empty()) {
+            if !aufbau.staende.iter().any(|a| a == st) {
+                aufbau.staende.push(st.to_string());
+            }
+        }
+        if aufbau.staende.len() != vorher {
+            bereich.speichere_aufbau(&aufbau)?;
+        }
+    }
+    mit_bereich(&zustand, &id, |w, _, _| weltdaten::uebernimm_weltdaten(w.verzeichnis, &liste, zurueck))
 }
 
 /// Schlagworte für alle Artikel, die keine festgeschriebenen haben.

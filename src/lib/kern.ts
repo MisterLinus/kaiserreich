@@ -1321,6 +1321,34 @@ export const pruefeSchlagworte = (id: string) => invoke<Schlagwortplan | null>("
 export const uebernimmSchlagworte = (id: string, liste: Uebernahme[], zurueck: boolean) => invoke<number>("wiki_schlagworte_uebernehmen", { id, liste, zurueck });
 export const erzeugeSchlagworte = (id: string) => invoke<number>("wiki_schlagworte_erzeugen", { id });
 
+/** Ein Artikel beim Einlesen der Weltdaten, mit dem bisherigen Stand. */
+export interface Weltuebernahme {
+  kennung: string;
+  titel: string;
+  name: string;
+  name_passt: boolean;
+  stand: string;
+  alt_stand: string | null;
+  abgeschlossen: boolean;
+  /** Die Zuordnung ist unsicher und soll geprüft werden. */
+  pruefen: boolean;
+  grundlage: string;
+  begruendung: string;
+  alt_schlagworte: string[];
+  alt_fest: boolean;
+}
+export interface Weltdatenplan {
+  uebernahmen: Weltuebernahme[];
+  ohne_artikel: [number, string][];
+  /** Stände aus der Datei, die es im Aufbau noch nicht gibt. */
+  neue_staende: string[];
+  doppelt: number[];
+}
+/** Öffnet den Dateidialog für eine Weltdaten-Datei. Liefert null, wenn der Nutzer abbricht. Ändert nichts. */
+export const pruefeWeltdaten = (id: string) => invoke<Weltdatenplan | null>("wiki_weltdaten_pruefen", { id });
+export const uebernimmWeltdaten = (id: string, liste: Weltuebernahme[], staende: string[], zurueck: boolean) =>
+  invoke<number>("wiki_weltdaten_uebernehmen", { id, liste, staende, zurueck });
+
 /** Ersetzt in einem Text die Stelle start..ende (in UTF-8-Bytes) durch `neu`. */
 export function ersetzeBytes(text: string, start: number, ende: number, neu: string): string {
   const b = new TextEncoder().encode(text);

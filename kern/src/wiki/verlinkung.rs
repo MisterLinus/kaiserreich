@@ -706,7 +706,7 @@ pub struct Schlagwortplan {
 
 /// Name und Titel gelten als gleich, wenn sie sich nur in Groß- und
 /// Kleinschreibung, Umlauten oder Leerzeichen unterscheiden.
-fn gleicher_name(a: &str, b: &str) -> bool {
+pub(crate) fn gleicher_name(a: &str, b: &str) -> bool {
     let f = |t: &str| grundform(&t.split_whitespace().collect::<Vec<_>>().join(" "));
     f(a) == f(b)
 }

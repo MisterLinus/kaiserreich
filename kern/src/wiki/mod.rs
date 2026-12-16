@@ -15,6 +15,7 @@ pub mod suche;
 #[cfg(test)]
 mod tests;
 pub mod verzeichnis;
+pub mod weltdaten;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

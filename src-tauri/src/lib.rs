@@ -1626,6 +1626,8 @@ pub fn run() {
             wikibefehle::wiki_schlagworte_erzeugen,
             wikibefehle::wiki_schlagworte_pruefen,
             wikibefehle::wiki_schlagworte_uebernehmen,
+            wikibefehle::wiki_weltdaten_pruefen,
+            wikibefehle::wiki_weltdaten_uebernehmen,
             wikibefehle::wiki_lebende_liste,
             wikibefehle::lese_ecke,
             wikibefehle::wiki_stammbaum,

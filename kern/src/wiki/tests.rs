@@ -992,6 +992,38 @@ fn schlagworte_aus_datei_mit_vorschau_und_zuruecknehmen() {
 }
 
 #[test]
+fn weltdaten_mit_vorschau_und_zuruecknehmen() {
+    use super::weltdaten::uebernimm_weltdaten;
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    schreibe(ort.path(), "Lebewesen/NPC/Ugo.md", &artikel("kanka4711", "Ugo der Graue", "lebewesen", "NPC", "schlagworte: [Söldner]\n", "Ein Mann."));
+    schreibe(ort.path(), "Lebewesen/NPC/Vera.md", &artikel("kanka4712", "Vera", "lebewesen", "NPC", "", "Eine Frau."));
+    v.aktualisiere().unwrap();
+    let datei = ort.path().join("Lebewesen/NPC/Ugo.md");
+    let vorher = Artikel::lies_datei(&datei).unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let text = "| Artikel | Kanka-ID | Weltdatum | Grundlage | Begründung |\n| --- | ---: | --- | --- | --- |\n\
+        | Ugo der Graue | [4711](https://app.kanka.io/w/1/entities/4711) | 1227 | Direkt | Tod 1227 · **abgeschlossen** |\n\
+        | Vera | [4712](https://app.kanka.io/w/1/entities/4712) | Neu | Prüfen | unsicher |\n\
+        | Niemand | [9999](https://app.kanka.io/w/1/entities/9999) | Neu | Direkt | x |\n";
+    let plan = wiki.pruefe_weltdaten(text);
+    assert_eq!(plan.ohne_artikel, [(9999, "Niemand".to_string())]);
+    assert_eq!(plan.neue_staende, ["1227"], "Neu gibt es schon, 1227 noch nicht");
+    let ugo = &plan.uebernahmen[0];
+    assert_eq!((ugo.stand.as_str(), ugo.alt_stand.as_deref(), ugo.abgeschlossen, ugo.pruefen), ("1227", Some("Altstand"), true, false));
+    assert!(plan.uebernahmen[1].pruefen);
+
+    assert_eq!(uebernimm_weltdaten(&v, &plan.uebernahmen, false).unwrap(), 2);
+    let a = Artikel::lies_datei(&datei).unwrap();
+    assert_eq!((a.kopf.stand.as_deref(), a.kopf.schlagworte.as_slice(), a.kopf.schlagworte_fest), (Some("1227"), ["Söldner".to_string(), "abgeschlossen".to_string()].as_slice(), true));
+    assert_eq!(a.kopf.geaendert, vorher.kopf.geaendert, "der Änderungszeitpunkt bleibt");
+    assert_eq!(uebernimm_weltdaten(&v, &plan.uebernahmen, false).unwrap(), 0, "ein zweites Mal ändert nichts");
+    assert_eq!(uebernimm_weltdaten(&v, &plan.uebernahmen, true).unwrap(), 2);
+    let a = Artikel::lies_datei(&datei).unwrap();
+    assert_eq!((a.kopf.stand, a.kopf.schlagworte, a.kopf.schlagworte_fest), (vorher.kopf.stand, vorher.kopf.schlagworte, vorher.kopf.schlagworte_fest));
+}
+
+#[test]
 fn lebende_liste_im_text_mit_spalten_und_bedingungen() {
     use super::listen::{Abfrage, Bedingung, Form};
     let (ort, mut v, aufbau) = welt();

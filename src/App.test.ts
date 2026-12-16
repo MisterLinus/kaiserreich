@@ -135,6 +135,8 @@ vi.mock("./lib/kern", async (original) => ({
   speichereListen: vi.fn(),
   ladeLeseEcke: vi.fn(async () => ({ artikel: {} })),
   ladeStammbaum: vi.fn(),
+  pruefeWeltdaten: vi.fn(),
+  uebernimmWeltdaten: vi.fn(),
   speichereStammbaum: vi.fn(),
   legeStammbaumAn: vi.fn(),
   knuepfeLinie: vi.fn(),
@@ -273,6 +275,8 @@ import {
   speichereListen,
   ladeLeseEcke,
   ladeStammbaum,
+  pruefeWeltdaten,
+  uebernimmWeltdaten,
   speichereStammbaum,
   legeStammbaumAn,
   knuepfeLinie,
@@ -3485,6 +3489,33 @@ describe("Wiki lesen", () => {
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(gespeichert.notiz?.map((n) => n.text)).toEqual(["Weiß mehr, als sie sagt."]));
     }, 10000);
+
+    it("liest Weltdaten mit Vorschau ein, sammelt Prüffälle in der Lese-Ecke und nimmt alles zurück", async () => {
+      const w = (kennung: string, titel: string, stand: string, extra: object = {}) => ({
+        kennung, titel, name: titel, name_passt: true, stand, alt_stand: "Altstand", abgeschlossen: false, pruefen: false, grundlage: "Direkt", begruendung: "Haupttext bis 1250", alt_schlagworte: [], alt_fest: false, ...extra,
+      });
+      const liste = [w("kanka1", "Anna", "1252"), w("kanka2", "Bert", "1227", { abgeschlossen: true }), w("kanka3", "Clara", "Altstand", { pruefen: true, grundlage: "Prüfen" })];
+      vi.mocked(pruefeWeltdaten).mockResolvedValue({ uebernahmen: liste, ohne_artikel: [[9999, "Niemand"]], neue_staende: ["1227"], doppelt: [] });
+      vi.mocked(uebernimmWeltdaten).mockResolvedValue(3);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Wiki-Einstellungen" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Weltdaten-Datei wählen …" }));
+      const vorschau = within(await screen.findByRole("region", { name: "Vorschau der Weltdaten" }));
+      expect(vorschau.getByText(/bei 2 ändert sich der Stand/)).toBeTruthy();
+      expect(vorschau.getByText(/sie kommen in die Liste der Stände: 1227/)).toBeTruthy();
+      expect(vorschau.getByText(/Niemand \(9999\)/)).toBeTruthy();
+      await fireEvent.click(vorschau.getByRole("radio", { name: /Prüfen \(1\)/ }));
+      expect(vorschau.getByText("Clara")).toBeTruthy();
+      expect(vorschau.queryByText("Anna")).toBeNull();
+      await fireEvent.click(vorschau.getByRole("button", { name: "Für 3 Artikel übernehmen" }));
+      await waitFor(() => expect(uebernimmWeltdaten).toHaveBeenCalledWith("abcdefgh12345", liste, ["1227"], false));
+      await waitFor(() => expect(gespeichert.ordner?.find((o) => o.name === "Weltdaten prüfen")?.artikel).toEqual(["kanka3"]));
+      expect(await screen.findByText(/Weltdaten eingelesen: 3 Artikel geändert/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(uebernimmWeltdaten).toHaveBeenLastCalledWith("abcdefgh12345", liste, [], true));
+      await waitFor(() => expect(gespeichert.ordner?.some((o) => o.name === "Weltdaten prüfen")).toBe(false));
+    });
 
     it("zeigt die Lese-Ecke des Bereichs und die große Lese-Ecke im Hauptmenü", async () => {
       gespeichert = { ...gespeichert, notiz: [{ id: "n1", artikel: "anna00001", text: "Psst.", geaendert: "2026-12-10T10:00:00Z" }, { id: "n2", artikel: "anna00001", text: "Und noch etwas.", geaendert: "2026-12-11T10:00:00Z" }], spitznamen: { anna00001: ["Müllerin"] }, favoriten: ["bert00001", "weg000001"] };
