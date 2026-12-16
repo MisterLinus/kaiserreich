@@ -70,7 +70,7 @@
   const steckbriefDa = $derived(leser.steckbrief && (!leser.lesemodus || !!einst.steckbrief_im_lesemodus));
   const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
   const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ) : null);
-  /** Nummern im Inhalt: 1., 2. für die oberste Ebene, a., b. darunter. */
+  /** Nummern im Inhalt: 01, 02 für die oberste Ebene, a, b darunter. */
   const marken = $derived.by(() => {
     const liste = a?.inhalt ?? [];
     const oben = Math.min(...liste.map((u) => u.ebene));
@@ -80,9 +80,9 @@
       if (u.ebene <= oben) {
         n++;
         unter = 0;
-        return `${n}.`;
+        return String(n).padStart(2, "0");
       }
-      return `${String.fromCharCode(97 + (unter++ % 26))}.`;
+      return String.fromCharCode(97 + (unter++ % 26));
     });
   });
   const textlaenge = $derived(a?.absaetze.reduce((n, x) => n + x.html.length, 0) ?? 0);
@@ -147,7 +147,33 @@
     }
   }
 
+  /** Der Abschnitt, der gerade oben im Blick ist; das Inhaltsverzeichnis hebt ihn hervor. */
+  let sichtbar = $state<string | null>(null);
+  function verfolge(feld: HTMLElement, _absaetze: unknown) {
+    let beobachter: IntersectionObserver | null = null;
+    const starte = () => {
+      beobachter?.disconnect();
+      if (typeof IntersectionObserver === "undefined") return;
+      const koepfe = [...feld.querySelectorAll<HTMLElement>("h2[id], h3[id], h4[id]")];
+      sichtbar = koepfe[0]?.id ?? null;
+      const oben = new Map<string, number>();
+      beobachter = new IntersectionObserver(
+        (eintraege) => {
+          for (const e of eintraege) oben.set(e.target.id, e.isIntersecting ? e.boundingClientRect.top : Number.NaN);
+          // Der oberste sichtbare Kopf; ist keiner sichtbar, bleibt der letzte.
+          const sicht = koepfe.filter((k) => Number.isFinite(oben.get(k.id) ?? Number.NaN));
+          if (sicht.length) sichtbar = sicht[0].id;
+        },
+        { rootMargin: "0px 0px -55% 0px" },
+      );
+      koepfe.forEach((k) => beobachter!.observe(k));
+    };
+    queueMicrotask(starte);
+    return { update: () => queueMicrotask(starte), destroy: () => beobachter?.disconnect() };
+  }
+
   function springe(anker: string) {
+    sichtbar = anker;
     const ziel = textfeld?.querySelector(`#${CSS.escape(anker)}`);
     // Liegt das Ziel in einem eingeklappten Beitrag, klappt er auf.
     const beitrag = ziel?.closest("details");
@@ -369,7 +395,7 @@
           <h2>Inhalt · {a.inhalt.length}</h2>
           <ol>
             {#each a.inhalt as u, i (u.anker)}
-              <li class="ebene-{u.ebene}"><span class="nummer">{marken[i]}</span> <a href="#{u.anker}" onclick={(e) => (e.preventDefault(), springe(u.anker))}>{u.text}</a></li>
+              <li class="ebene-{u.ebene}" class:aktiv={sichtbar === u.anker}><span class="nummer">{marken[i]}</span> <a href="#{u.anker}" onclick={(e) => (e.preventDefault(), springe(u.anker))}>{u.text}</a></li>
             {/each}
           </ol>
         </nav>
@@ -390,7 +416,7 @@
         </header>
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze}>
+        <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze} use:verfolge={a.absaetze}>
           {#each stuecke as s (s.i)}
             {#if s.beitrag}
               <details class="beitrag" class:geheim={(s.kopf ?? s.teile[0]?.x)?.nur_spielleitung}>
@@ -590,17 +616,26 @@
 
 <style>
   .artikel {
+    font-variant-numeric: lining-nums;
     container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: var(--abstand-3);
   }
+  /* Pfad und Knöpfe stehen auf einer eigenen Leiste, wie im Foliant-Entwurf. */
   .kopfleiste {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--abstand-2);
+    padding: var(--abstand-1) var(--abstand-2) var(--abstand-1) var(--abstand-4);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--verlauf-flaeche);
+  }
+  .kopfleiste .schalter :global(button) {
+    min-height: 2.25rem;
   }
   .krumen {
     display: flex;
@@ -638,10 +673,27 @@
   /* ---------- Spalten ---------- */
   .spalten {
     display: grid;
-    grid-template-columns: 13rem minmax(0, 1fr) 18rem;
+    grid-template-columns: 14rem minmax(0, 1fr) 19rem;
     grid-template-areas: "inhalt text steckbrief";
-    gap: var(--abstand-6);
+    gap: 0;
     align-items: start;
+  }
+  /* Feine Linien trennen Inhalt, Text und Steckbrief. */
+  .spalten > .text {
+    align-self: stretch;
+    padding: 0 var(--abstand-6);
+  }
+  .spalten:not(.ohne-inhalt) > .text {
+    border-left: var(--rahmen) solid var(--rand);
+  }
+  .spalten:not(.ohne-steckbrief) > .text {
+    border-right: var(--rahmen) solid var(--rand);
+  }
+  .spalten > .inhalt {
+    padding-right: var(--abstand-4);
+  }
+  .spalten > .steckbrief {
+    padding-left: var(--abstand-5);
   }
   .spalten.ohne-inhalt {
     grid-template-columns: minmax(0, 1fr) 18rem;
@@ -674,6 +726,11 @@
     .spalten.ohne-steckbrief {
       grid-template-columns: minmax(0, 1fr) 16rem;
       grid-template-areas: "inhalt inhalt" "text steckbrief";
+      row-gap: var(--abstand-5);
+    }
+    .spalten:not(.ohne-inhalt) > .text {
+      border-left: 0;
+      padding-left: 0;
     }
     .spalten.ohne-steckbrief {
       grid-template-columns: minmax(0, 1fr);
@@ -688,6 +745,13 @@
     }
   }
   @container (width < 46rem) {
+    .spalten > .text {
+      border: 0 !important;
+      padding: 0;
+    }
+    .spalten > .steckbrief {
+      padding-left: 0;
+    }
     .spalten,
     .spalten.ohne-inhalt,
     .spalten.ohne-steckbrief {
@@ -718,18 +782,31 @@
     list-style: none;
     font-size: var(--text-klein);
   }
+  /* Nummer und Text stehen in zwei Spalten, damit lange Titel sauber umbrechen. */
   .inhalt li {
+    display: grid;
+    grid-template-columns: 2em minmax(0, 1fr);
+    gap: var(--abstand-1);
     margin-bottom: var(--abstand-1);
+    padding: 0.3em var(--abstand-2);
+    border: var(--rahmen) solid transparent;
+    border-radius: var(--ecke-1);
+    line-height: 1.35;
+  }
+  .inhalt li.aktiv {
+    border-color: var(--akzent);
+    background: var(--foliant-wahl, var(--flaeche-2));
+  }
+  .inhalt li.aktiv a {
+    color: var(--akzent-text);
   }
   .inhalt li.ebene-3,
   .inhalt li.ebene-4 {
     margin-left: var(--abstand-3);
   }
   .nummer {
-    display: inline-block;
-    min-width: 1.6em;
     color: var(--akzent-text);
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: tabular-nums lining-nums;
   }
   .inhalt a {
     color: var(--text);
@@ -801,6 +878,7 @@
     padding: var(--abstand-5);
   }
   .koerper {
+    font-size: 1.07em;
     line-height: 1.7;
   }
   /* Ein Beitrag steht in einem Kasten und ist zu Beginn eingeklappt. */
@@ -933,11 +1011,16 @@
     text-decoration-thickness: 1px;
     text-underline-offset: 0.18em;
   }
+  /* Der Absatz mit dem Zierbuchstaben ist mindestens so hoch wie dieser, damit
+     nichts Folgendes um ihn herumfließt. */
+  .koerper :global(p.mit-initiale) {
+    display: flow-root;
+  }
   .koerper :global(.initiale) {
     float: left;
-    height: calc(3 * 1.7em);
-    width: calc(3 * 1.7em * var(--verhaeltnis));
-    margin: 0.2em var(--abstand-2) 0 0;
+    height: calc(2 * 1.7em + 0.2em);
+    width: calc((2 * 1.7em + 0.2em) * var(--verhaeltnis));
+    margin: 0.3em var(--abstand-2) 0 0;
     background: var(--akzent);
     mask: var(--bild) center / contain no-repeat;
   }
@@ -1110,12 +1193,19 @@
     right: -0.55rem;
     transform: scale(-1, -1);
   }
+  /* Der Steckbrief als Tabelle mit feinen Linien, wie im Foliant-Entwurf. */
   dl {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--abstand-2) var(--abstand-3);
+    gap: 0 var(--abstand-4);
     margin: 0;
     font-size: var(--text-klein);
+    border-top: var(--rahmen) solid var(--rand);
+  }
+  dt,
+  dd {
+    padding: var(--abstand-2) 0;
+    border-bottom: var(--rahmen) solid var(--rand);
   }
   dt {
     color: var(--text-leise);

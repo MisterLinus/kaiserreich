@@ -170,6 +170,77 @@
   --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
 }
 
+/* ---------- 3b. Foliant ---------- */
+/* Das Wiki sieht aus wie ein Foliant: warmes Braun und Gold, im hellen
+   Design Pergament. Es folgt nur Hell oder Dunkel, nicht der Fensterfarbe.
+   Die Schrift ist Alegreya (SIL Open Font License, liegt bei). */
+@font-face {
+  font-family: "Alegreya";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./wiki/schrift/alegreya-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Alegreya";
+  font-style: italic;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./wiki/schrift/alegreya-latin-wght-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Alegreya";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./wiki/schrift/alegreya-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Alegreya";
+  font-style: italic;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./wiki/schrift/alegreya-latin-ext-wght-italic.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+:root {
+  --schrift-foliant: "Alegreya", Georgia, "Times New Roman", serif;
+}
+.foliant-farben {
+  --flaeche-0: light-dark(oklch(0.955 0.022 84), oklch(0.18 0.012 62));
+  --flaeche-1: light-dark(oklch(0.975 0.016 85), oklch(0.205 0.014 63));
+  --flaeche-2: light-dark(oklch(0.925 0.03 82), oklch(0.245 0.018 65));
+  --flaeche-3: light-dark(oklch(0.885 0.045 80), oklch(0.3 0.026 68));
+  --rand: light-dark(oklch(0.8 0.045 78), oklch(0.37 0.035 70));
+  --text: light-dark(oklch(0.27 0.025 60), oklch(0.91 0.022 82));
+  --text-leise: light-dark(oklch(0.47 0.035 64), oklch(0.73 0.03 76));
+  --akzent: light-dark(oklch(0.56 0.105 72), oklch(0.76 0.115 76));
+  --akzent-stark: light-dark(oklch(0.48 0.1 70), oklch(0.82 0.12 80));
+  --akzent-text: light-dark(oklch(0.5 0.1 70), oklch(0.79 0.11 77));
+  --auf-akzent: light-dark(oklch(0.985 0.01 85), oklch(0.2 0.03 70));
+  --fokus: var(--akzent-stark);
+  --schatten-farbe: light-dark(oklch(0.35 0.04 65 / 0.16), oklch(0.07 0.02 60 / 0.55));
+  --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
+  --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --verlauf-akzent: linear-gradient(180deg, var(--akzent-stark), var(--akzent));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  /* Hervorgehoben wie im Entwurf: goldener Rahmen um eine warme Fläche. */
+  --foliant-wahl: light-dark(oklch(0.89 0.06 82), oklch(0.27 0.035 70));
+
+  --schrift-titel: var(--schrift-foliant);
+  --schrift-text: var(--schrift-eigen) var(--schrift-foliant);
+  font-family: var(--schrift-text);
+  color: var(--text);
+  background: color-mix(in oklab, var(--flaeche-0) 94%, transparent);
+}
+:root[data-schrift="breit"] .foliant-farben {
+  --schrift-text: var(--schrift-eigen) Verdana, "DejaVu Sans", Geneva, sans-serif;
+}
+
 /* ---------- 4. Grundregeln ---------- */
 *,
 *::before,

@@ -230,7 +230,7 @@
       </aside>
     {/if}
     <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
-    <div class="mitte" hidden={z.ansicht === "menue"}>
+    <div class="mitte foliant-farben" hidden={z.ansicht === "menue"}>
       {#if z.seitenleiste}
         <Seitenleiste />
       {/if}
