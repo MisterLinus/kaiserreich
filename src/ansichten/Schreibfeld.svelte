@@ -1,0 +1,324 @@
+<script lang="ts">
+  // Ein Textfeld für Markdown im Editor. Es wächst mit dem Text, schlägt
+  // nach „@“ Artikel zum Verlinken vor (auch „neu anlegen“), nimmt Bilder
+  // durch Einfügen oder Hineinziehen an und lässt sich von der Werkzeugleiste
+  // formatieren.
+  import { fehlertext, legeBildAb, LEERE_SUCHE, sucheImWiki, type Kurz } from "../lib/kern";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  type Props = {
+    bereich: string;
+    wert: string;
+    beschriftung: string;
+    /** Artikel, auf die der Text schon verweist; sie bekommen einen Hinweis. */
+    verlinkt?: string[];
+    /** Legt einen neuen Artikel mit diesem Titel an. */
+    onneu?: (titel: string) => Promise<Kurz | null>;
+    onfokus?: () => void;
+    onverlassen?: () => void;
+    autofokus?: boolean;
+    zeilen?: number;
+  };
+  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, onfokus, onverlassen, autofokus = false, zeilen = 3 }: Props = $props();
+
+  const z = holeZustand();
+  const id = `schreib-${Math.random().toString(36).slice(2, 8)}`;
+  let feld = $state<HTMLTextAreaElement | null>(null);
+
+  // ---------- Höhe ----------
+
+  function passeAn() {
+    if (!feld) return;
+    feld.style.height = "auto";
+    feld.style.height = `${feld.scrollHeight + 2}px`;
+  }
+  $effect(() => {
+    void wert;
+    queueMicrotask(passeAn);
+  });
+  $effect(() => {
+    if (autofokus && feld) {
+      feld.focus();
+      feld.setSelectionRange(feld.value.length, feld.value.length);
+    }
+  });
+
+  // ---------- Text an der Schreibmarke ändern ----------
+
+  /** Ersetzt den Bereich von..bis und setzt die Marke dahinter (oder markiert). */
+  function ersetze(von: number, bis: number, neu: string, markiere: [number, number] | null = null) {
+    wert = wert.slice(0, von) + neu + wert.slice(bis);
+    queueMicrotask(() => {
+      if (!feld) return;
+      feld.focus();
+      const [a, b] = markiere ?? [von + neu.length, von + neu.length];
+      feld.setSelectionRange(a, b);
+      passeAn();
+    });
+  }
+
+  export function fuegeEin(text: string) {
+    const a = feld?.selectionStart ?? wert.length;
+    const b = feld?.selectionEnd ?? wert.length;
+    ersetze(a, b, text);
+  }
+
+  export function fokus() {
+    feld?.focus();
+  }
+
+  export function formatiere(art: "fett" | "kursiv" | "ueberschrift" | "liste" | "verweis") {
+    const a = feld?.selectionStart ?? wert.length;
+    const b = feld?.selectionEnd ?? wert.length;
+    const markiert = wert.slice(a, b);
+    if (art === "fett" || art === "kursiv") {
+      const zeichen = art === "fett" ? "**" : "*";
+      const innen = markiert || (art === "fett" ? "fett" : "kursiv");
+      ersetze(a, b, `${zeichen}${innen}${zeichen}`, [a + zeichen.length, a + zeichen.length + innen.length]);
+    } else if (art === "ueberschrift" || art === "liste") {
+      const anfang = wert.lastIndexOf("\n", a - 1) + 1;
+      const zeilenText = wert.slice(anfang, b);
+      const vorne = art === "ueberschrift" ? "## " : "- ";
+      const neu = zeilenText
+        .split("\n")
+        .map((z) => (z.startsWith(vorne) ? z.slice(vorne.length) : vorne + z.replace(/^#+\s*/, "")))
+        .join("\n");
+      ersetze(anfang, b, neu);
+    } else {
+      const davor = a > 0 && !/\s/.test(wert[a - 1]) ? " " : "";
+      ersetze(a, b, `${davor}@${markiert}`);
+      queueMicrotask(pruefeAt);
+    }
+  }
+
+  // ---------- @-Vorschläge ----------
+
+  let at = $state<{ start: number; text: string } | null>(null);
+  let treffer = $state<Kurz[]>([]);
+  let gewaehlt = $state(0);
+  let nummer = 0;
+
+  /** Steht vor der Schreibmarke ein „@“ mit einem Suchwort? */
+  function pruefeAt() {
+    if (!feld) return;
+    const marke = feld.selectionStart;
+    if (marke !== feld.selectionEnd) {
+      at = null;
+      return;
+    }
+    const vorher = wert.slice(Math.max(0, marke - 60), marke);
+    const fund = /(?:^|[\s(])@([^\s@\]\[()]{0,40}(?: [^\s@\]\[()]+){0,4})$/.exec(vorher);
+    at = fund ? { start: marke - fund[1].length - 1, text: fund[1] } : null;
+  }
+
+  $effect(() => {
+    const suche = at?.text.trim() ?? "";
+    const meine = ++nummer;
+    if (!at || !suche) {
+      treffer = [];
+      gewaehlt = 0;
+      return;
+    }
+    const warten = setTimeout(() => {
+      sucheImWiki(bereich, { ...LEERE_SUCHE, text: suche, umfang: "nur_titel", anzahl: 7 }).then(
+        (e) => {
+          if (meine !== nummer) return;
+          treffer = e.treffer.map((t) => t.artikel);
+          gewaehlt = 0;
+        },
+        () => {},
+      );
+    }, 100);
+    return () => clearTimeout(warten);
+  });
+
+  /** Was in der Liste steht: Treffer und zuletzt „neu anlegen“. */
+  const auswahl = $derived<({ art: "artikel"; artikel: Kurz } | { art: "neu"; titel: string })[]>([
+    ...treffer.map((artikel) => ({ art: "artikel" as const, artikel })),
+    ...(onneu && at?.text.trim() && !treffer.some((t) => t.titel.toLowerCase() === at!.text.trim().toLowerCase())
+      ? [{ art: "neu" as const, titel: at.text.trim() }]
+      : []),
+  ]);
+
+  function verlinke(a: Kurz) {
+    if (!at) return;
+    const start = at.start;
+    const ende = start + 1 + at.text.length;
+    at = null;
+    ersetze(start, ende, `[${a.titel}](artikel:${a.kennung})`);
+  }
+
+  async function nimm(i: number) {
+    const w = auswahl[i];
+    if (!w) return;
+    if (w.art === "artikel") verlinke(w.artikel);
+    else if (onneu) {
+      const neu = await onneu(w.titel);
+      if (neu) verlinke(neu);
+    }
+  }
+
+  function taste(e: KeyboardEvent) {
+    if (!at || auswahl.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      gewaehlt = (gewaehlt + 1) % auswahl.length;
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      gewaehlt = (gewaehlt - 1 + auswahl.length) % auswahl.length;
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      void nimm(gewaehlt);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      at = null;
+    }
+  }
+
+  // ---------- Bilder ----------
+
+  async function legeAb(dateien: File[]) {
+    for (const datei of dateien) {
+      try {
+        const name = datei.name && datei.name !== "image.png" ? datei.name : `Bild.${datei.type.split("/")[1] || "png"}`;
+        const pfad = await legeBildAb(bereich, name, datei);
+        const alt = name.replace(/\.[^.]+$/, "");
+        fuegeEin(`![${alt}](${pfad})`);
+      } catch (f) {
+        z.melde(`Das Bild ließ sich nicht einfügen: ${fehlertext(f)}`);
+      }
+    }
+  }
+
+  const bilder = (liste: FileList | null | undefined) => [...(liste ?? [])].filter((d) => d.type.startsWith("image/"));
+
+  function einfuegen(e: ClipboardEvent) {
+    const dateien = bilder(e.clipboardData?.files);
+    if (dateien.length === 0) return;
+    e.preventDefault();
+    void legeAb(dateien);
+  }
+
+  function ablegen(e: DragEvent) {
+    const dateien = bilder(e.dataTransfer?.files);
+    if (dateien.length === 0) return;
+    e.preventDefault();
+    void legeAb(dateien);
+  }
+
+  const zeigen = $derived(at !== null && auswahl.length > 0);
+</script>
+
+<div class="schreibfeld">
+  <textarea
+    bind:this={feld}
+    bind:value={wert}
+    {id}
+    aria-label={beschriftung}
+    aria-controls={zeigen ? `${id}-liste` : undefined}
+    aria-activedescendant={zeigen ? `${id}-${gewaehlt}` : undefined}
+    rows={zeilen}
+    spellcheck="true"
+    lang="de"
+    oninput={() => {
+      passeAn();
+      pruefeAt();
+    }}
+    onclick={pruefeAt}
+    onkeyup={(e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") pruefeAt();
+    }}
+    onkeydown={taste}
+    onfocus={() => onfokus?.()}
+    onblur={() =>
+      setTimeout(() => {
+        at = null;
+        if (document.activeElement !== feld) onverlassen?.();
+      }, 150)}
+    onpaste={einfuegen}
+    ondragover={(e) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    }}
+    ondrop={ablegen}
+  ></textarea>
+  {#if zeigen}
+    <ul class="vorschlaege" id={`${id}-liste`} role="listbox" aria-label="Artikel verlinken">
+      {#each auswahl as w, i (w.art === "artikel" ? w.artikel.kennung : "neu")}
+        <!-- Die Tastatur bedient die Liste über das Textfeld (Pfeile, Enter). -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li id={`${id}-${i}`} role="option" aria-selected={i === gewaehlt} onmousedown={(e) => e.preventDefault()} onclick={() => nimm(i)} onmouseenter={() => (gewaehlt = i)}>
+          {#if w.art === "artikel"}
+            <span class="titel">{w.artikel.titel}</span>
+            {#if w.artikel.unter}<span class="leise">{w.artikel.unter}</span>{/if}
+            {#if verlinkt.includes(w.artikel.kennung)}<span class="schon">schon verlinkt</span>{/if}
+          {:else}
+            <span class="neu">„{w.titel}“ als neuen Artikel anlegen</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</div>
+
+<style>
+  .schreibfeld {
+    position: relative;
+  }
+  textarea {
+    display: block;
+    width: 100%;
+    min-height: 3.5rem;
+    padding: var(--abstand-2) var(--abstand-3);
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    line-height: 1.6;
+    resize: none;
+    overflow: hidden;
+  }
+  .vorschlaege {
+    position: absolute;
+    z-index: 30;
+    left: var(--abstand-3);
+    top: calc(100% + var(--abstand-1));
+    min-width: 18rem;
+    max-width: 30rem;
+    margin: 0;
+    padding: var(--abstand-1);
+    list-style: none;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--abstand-2);
+    align-items: baseline;
+    padding: var(--abstand-2);
+    border-radius: var(--ecke-1);
+    cursor: pointer;
+  }
+  li[aria-selected="true"] {
+    background: var(--flaeche-3);
+    box-shadow: inset 3px 0 0 var(--akzent);
+  }
+  .titel {
+    font-weight: 600;
+  }
+  .leise,
+  .schon {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .schon {
+    color: var(--warnung);
+  }
+  .neu {
+    color: var(--akzent-text);
+  }
+</style>

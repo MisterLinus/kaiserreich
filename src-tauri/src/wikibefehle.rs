@@ -10,8 +10,13 @@ use std::sync::{Arc, Mutex};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Arbeitsbereich;
 use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
+use kaiserreich_kern::papierkorb::Art;
+use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
-use tauri::{Manager, State, WebviewWindow};
+use kaiserreich_kern::zeit::Weltdatum;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::{Zustand, melde};
 
@@ -21,6 +26,11 @@ pub(crate) struct Verzeichnisse(Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>
 
 /// Gleicht das Verzeichnis des Bereichs mit den Dateien ab und ruft `f` damit auf.
 fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    mit_bereich(zustand, id, |w, e, _| f(w, e))
+}
+
+/// Wie [`mit_wiki`], mit dem Arbeitsbereich dazu (etwa für seinen Papierkorb).
+fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
     let bereich: Arbeitsbereich = zustand.datenordner()?.arbeitsbereich(id)?;
     let ordner = bereich.artikel_ordner();
     let eintrag = {
@@ -32,7 +42,7 @@ fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellu
     let aufbau = bereich.aufbau()?;
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
-    f(&Wiki::neu(&verzeichnis, &aufbau, &medien), &einst)
+    f(&Wiki::neu(&verzeichnis, &aufbau, &medien), &einst, &bereich)
 }
 
 #[tauri::command]
@@ -151,4 +161,133 @@ pub(crate) fn wiki_einstellungen_speichern(
     bereich.speichere()?;
     melde(fenster.app_handle(), "arbeitsbereiche", fenster.label(), ());
     Ok(bereich.angaben.einstellungen.wiki)
+}
+
+// ---------- Schreiben ----------
+
+/// Ein Artikel als Entwurf für den Editor.
+#[tauri::command]
+pub(crate) async fn wiki_entwurf(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Entwurf, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| w.entwurf(&kennung))
+}
+
+/// Markdown-Absätze als HTML, für die Vorschau im Editor.
+#[tauri::command]
+pub(crate) async fn wiki_vorschau(zustand: State<'_, Zustand>, id: String, texte: Vec<String>) -> Result<Vec<String>, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.vorschau(&texte)))
+}
+
+/// Die Felder einer Kategorie für das Kopf-Formular, mit vorhandenen Werten.
+#[tauri::command]
+pub(crate) async fn wiki_formular(zustand: State<'_, Zustand>, id: String, typ: String) -> Result<Formular, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.formular(&typ)))
+}
+
+/// Speichert einen Entwurf. Hat sich die Datei inzwischen geändert, nur mit `erzwingen`.
+#[tauri::command]
+pub(crate) async fn wiki_speichern(zustand: State<'_, Zustand>, id: String, entwurf: Entwurf, erzwingen: bool) -> Result<Gespeichert, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.speichere(&entwurf, erzwingen))
+}
+
+/// Legt einen neuen Artikel an und liefert seine Kennung.
+#[tauri::command]
+pub(crate) async fn wiki_anlegen(
+    zustand: State<'_, Zustand>,
+    id: String,
+    titel: String,
+    typ: String,
+    unter: Option<String>,
+    uebergeordnet: Option<String>,
+) -> Result<String, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| {
+        schreiben::lege_an(w.verzeichnis, w.aufbau, &titel, &typ, unter.as_deref(), uebergeordnet.as_deref()).map(|k| k.als_str().to_string())
+    })
+}
+
+/// Legt einen Artikel in den Papierkorb des Arbeitsbereichs. Liefert den
+/// Eintrag im Papierkorb, mit dem er sich zurückholen lässt.
+#[tauri::command]
+pub(crate) async fn wiki_loeschen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<String, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, bereich| {
+        let k = kaiserreich_kern::kennung::Kennung::parse(&kennung)?;
+        let datei = w.verzeichnis.datei(&k).ok_or_else(|| Fehler::ArtikelFehlt(kennung.clone()))?;
+        let titel = w.verzeichnis.finde(&k).map_or_else(|| kennung.clone(), |e| e.titel.clone());
+        bereich.papierkorb().wirf_weg(&datei, Art::Artikel, &titel)
+    })
+}
+
+/// Ein zufälliger Tag im Jahr nach den Monaten des Kalenders, so geschrieben,
+/// wie man ihn eintippt. `nicht_vor` ist etwa die Geburt beim Tod.
+#[tauri::command]
+pub(crate) async fn wiki_zufallsdatum(zustand: State<'_, Zustand>, id: String, kalender: String, jahr: String, nicht_vor: Option<String>) -> Result<String, Fehler> {
+    let jahr = Weltdatum::parse(&jahr)?.jahr;
+    let nicht_vor = nicht_vor.as_deref().filter(|t| !t.trim().is_empty()).map(Weltdatum::parse).transpose()?;
+    if nicht_vor.is_some_and(|n| n.jahr > jahr) {
+        return Err(Fehler::UngueltigesDatum("Der Tod liegt vor der Geburt".into()));
+    }
+    mit_wiki(&zustand, &id, |w, _| w.zufallsdatum(&kalender, jahr, nicht_vor).map(|d| schreiben::datum_als_eingabe(&d)))
+}
+
+/// Legt ein eingefügtes oder hineingezogenes Bild im Medienordner ab. Der
+/// Inhalt kommt roh, Bereich und Dateiname in den Kopfzeilen `bereich` und
+/// `name` (URL-kodiert). Liefert den Pfad für den Text.
+#[tauri::command]
+pub(crate) async fn wiki_bild_ablegen(zustand: State<'_, Zustand>, request: Request<'_>) -> Result<String, Fehler> {
+    let kopf = |n: &str| {
+        let roh = request.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        entkodiere(roh)
+    };
+    let (id, name) = (kopf("bereich"), kopf("name"));
+    let InvokeBody::Raw(daten) = request.body() else {
+        return Err(Fehler::KeinBild(PathBuf::from(name)));
+    };
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let bereich = zustand.datenordner()?.arbeitsbereich(&id)?;
+    schreiben::lege_bild_ab(&bereich.medien_ordner(), &name, daten)
+}
+
+/// Lässt ein Bild wählen und legt es im Medienordner ab.
+#[tauri::command]
+pub(crate) async fn wiki_bild_waehlen(app: AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<String>, Fehler> {
+    let bereich = zustand.datenordner()?.arbeitsbereich(&id)?;
+    let wahl = app.dialog().file().set_title("Bild einfügen").add_filter("Bilder", schreiben::BILDENDUNGEN).blocking_pick_file();
+    let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    let daten = kaiserreich_kern::ablage::lies_bytes(&quelle)?;
+    let name = quelle.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    schreiben::lege_bild_ab(&bereich.medien_ordner(), &name, &daten).map(Some)
+}
+
+/// Macht `encodeURIComponent` rückgängig.
+fn entkodiere(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut aus = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(z)) => {
+                aus.push(z);
+                i += 3;
+            }
+            (z, _) => {
+                aus.push(z);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&aus).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn kopfzeilen_werden_entkodiert() {
+        assert_eq!(super::entkodiere("Karte%3A%20N%C3%B6rdlich.png"), "Karte: Nördlich.png");
+        assert_eq!(super::entkodiere("100%"), "100%");
+    }
 }

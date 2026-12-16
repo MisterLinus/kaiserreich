@@ -1,0 +1,1122 @@
+<script lang="ts">
+  // Der Editor eines Artikels. Oben stehen Titel, Speicherstand und die
+  // Knöpfe, darunter die Angaben des Kopfes und der Text. Der Text ist in
+  // Absätze geteilt: Jeder steht formatiert da und wird beim Anklicken zu
+  // Markdown, das man bearbeitet. Ein Klick auf „Quelltext“ zeigt den ganzen
+  // Text als Markdown. Zwei Sekunden nach der letzten Änderung wird
+  // gespeichert, mit Strg+S sofort. Bis dahin liegt der Stand zusätzlich im
+  // Fenster, damit nach einem Absturz nichts verloren ist.
+  import { untrack } from "svelte";
+  import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  import Schreibfeld from "../ansichten/Schreibfeld.svelte";
+  import Hinweis from "../design/Hinweis.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import {
+    fehlertext,
+    holeAusPapierkorb,
+    ladeEntwurf,
+    ladeFormular,
+    ladeVorschau,
+    ladeWikiuebersicht,
+    legeArtikelAn,
+    loescheArtikel,
+    speichereEntwurf,
+    waehleBild,
+    zufallsdatum,
+    type Entwurf,
+    type Formular,
+    type Formularfeld,
+    type KernFehler,
+    type Kurz,
+    type Uebersicht,
+    type Werteingabe,
+  } from "../lib/kern";
+  import { medienbilder } from "../lib/medienbilder";
+  import { artikelseite, artikeltitel, kategorieseite, ladeUebersicht } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  const z = holeZustand();
+  // Die Seite entsteht für jeden Artikel neu (siehe Seite.svelte).
+  const ablage = untrack(() => `kaiserreich.entwurf:${bereich}:${kennung}`);
+  /** So viele Schritte lassen sich im Editor zurücknehmen. */
+  const SCHRITTE = 20;
+
+  type Block = { schluessel: number; id: string | null; text: string; nur_spielleitung: boolean };
+  let naechster = 0;
+  const block = (id: string | null, text: string, nur_spielleitung = false): Block => ({ schluessel: ++naechster, id, text, nur_spielleitung });
+
+  let e = $state<Entwurf | null>(null);
+  let bloecke = $state<Block[]>([]);
+  let tagsText = $state("");
+  let uebersicht = $state<Uebersicht | null>(null);
+  let formular = $state<Formular | null>(null);
+  let modus = $state<"bloecke" | "quelltext">("bloecke");
+  let quelltext = $state("");
+  let aktiv = $state<number | null>(null);
+  let html = $state<Record<string, string>>({});
+  let ladefehler = $state<string | null>(null);
+  let status = $state<"gespeichert" | "ungespeichert" | "speichert" | "fehler">("gespeichert");
+  let speicherfehler = $state<string | null>(null);
+  let konflikt = $state(false);
+  let gespeichertStand = $state("");
+  let wiederherstellbar = $state<string | null>(null);
+  let schreibfelder = $state<Record<number, Schreibfeld | undefined>>({});
+  let quellfeld = $state<Schreibfeld | undefined>();
+
+  // ---------- Laden ----------
+
+  function uebernimm(neu: Entwurf) {
+    e = neu;
+    bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
+    tagsText = neu.tags.join(", ");
+    quelltext = bloecke.map((b) => b.text).join("\n\n");
+    gespeichertStand = stand();
+    artikeltitel[artikelseite(bereich, kennung)] = neu.titel;
+  }
+
+  $effect(() => {
+    untrack(async () => {
+      try {
+        const [neu, u] = await Promise.all([ladeEntwurf(bereich, kennung), ladeWikiuebersicht(bereich)]);
+        uebersicht = u;
+        uebernimm(neu);
+        formular = await ladeFormular(bereich, neu.typ);
+        verlauf = [gespeichertStand];
+        schritt = 0;
+        const alt = localStorage.getItem(ablage);
+        if (alt && alt !== gespeichertStand && (JSON.parse(alt) as Entwurf).basis === neu.basis) wiederherstellbar = alt;
+        else localStorage.removeItem(ablage);
+      } catch (f) {
+        ladefehler = fehlertext(f);
+      }
+    });
+  });
+
+  // Die Felder hängen an der Kategorie.
+  let geladenFuer = "";
+  $effect(() => {
+    const typ = e?.typ;
+    if (!typ || typ === geladenFuer) return;
+    if (!geladenFuer) {
+      geladenFuer = typ;
+      return;
+    }
+    geladenFuer = typ;
+    ladeFormular(bereich, typ).then(
+      (f) => (formular = f),
+      () => {},
+    );
+  });
+
+  // ---------- Was gespeichert wird ----------
+
+  function nutzlast(): Entwurf {
+    const x = e!;
+    return {
+      ...x,
+      tags: tagsText
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+      absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung })),
+      quelltext: modus === "quelltext" ? quelltext : null,
+      namen: {},
+    };
+  }
+  const stand = () => (e ? JSON.stringify(nutzlast()) : "");
+
+  // ---------- Speichern ----------
+
+  let laeuft = false;
+  let nochmal = false;
+
+  async function speichere(erzwingen = false) {
+    if (!e) return;
+    if (laeuft) {
+      nochmal = true;
+      return;
+    }
+    const last = nutzlast();
+    const json = JSON.stringify(last);
+    if (json === gespeichertStand && !erzwingen) {
+      status = "gespeichert";
+      return;
+    }
+    const gesendet = bloecke.map((b) => b.schluessel);
+    laeuft = true;
+    status = "speichert";
+    try {
+      const g = await speichereEntwurf(bereich, last, erzwingen);
+      e.basis = g.basis;
+      // Neue Absätze behalten ihre ID beim nächsten Speichern.
+      gesendet.forEach((s, i) => {
+        const b = bloecke.find((x) => x.schluessel === s);
+        if (b && b.id === null && g.ids[i]) b.id = g.ids[i];
+      });
+      gespeichertStand = JSON.stringify({ ...last, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
+      artikeltitel[artikelseite(bereich, kennung)] = last.titel;
+      // Kategorie oder Unter-Kategorie gewechselt: Die Zahlen der Seitenleiste stimmen nicht mehr.
+      if (g.verschoben) ladeUebersicht(bereich).catch(() => {});
+      konflikt = false;
+      speicherfehler = null;
+      status = stand() === gespeichertStand ? "gespeichert" : "ungespeichert";
+      if (status === "gespeichert") localStorage.removeItem(ablage);
+    } catch (f) {
+      status = "fehler";
+      konflikt = (f as KernFehler)?.art === "artikel_geaendert";
+      speicherfehler = fehlertext(f);
+    } finally {
+      laeuft = false;
+      if (nochmal) {
+        nochmal = false;
+        void speichere();
+      }
+    }
+  }
+
+  // Zwei Sekunden nach der letzten Änderung speichern; bis dahin liegt der Stand im Fenster.
+  $effect(() => {
+    if (!e) return;
+    const jetzt = stand();
+    if (jetzt === gespeichertStand) return;
+    untrack(() => {
+      if (status !== "fehler") status = "ungespeichert";
+      merkeSchritt(jetzt);
+    });
+    try {
+      localStorage.setItem(ablage, jetzt);
+    } catch {
+      // Ist der Speicher des Fensters voll, bleibt das Autospeichern.
+    }
+    if (untrack(() => konflikt)) return;
+    const uhr = setTimeout(() => void speichere(), 2000);
+    return () => clearTimeout(uhr);
+  });
+
+  function taste(ereignis: KeyboardEvent) {
+    if (ereignis.ctrlKey && !ereignis.altKey && ereignis.key.toLowerCase() === "s") {
+      ereignis.preventDefault();
+      void speichere();
+    }
+  }
+
+  async function neuLaden() {
+    try {
+      const neu = await ladeEntwurf(bereich, kennung);
+      localStorage.removeItem(ablage);
+      konflikt = false;
+      speicherfehler = null;
+      status = "gespeichert";
+      uebernimm(neu);
+    } catch (f) {
+      speicherfehler = fehlertext(f);
+    }
+  }
+
+  function stelleWiederHer() {
+    if (!wiederherstellbar) return;
+    const alt = JSON.parse(wiederherstellbar) as Entwurf;
+    wiederherstellbar = null;
+    const namen = e?.namen ?? {};
+    e = { ...alt, namen };
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
+    tagsText = alt.tags.join(", ");
+    if (alt.quelltext !== null) {
+      modus = "quelltext";
+      quelltext = alt.quelltext;
+    }
+  }
+
+  async function fertig() {
+    await speichere();
+    if (status === "gespeichert") z.flaeche.zeige(artikelseite(bereich, kennung));
+  }
+
+  // ---------- Rückgängig im Editor ----------
+
+  let verlauf: string[] = [];
+  let schritt = 0;
+  let springt = false;
+  let merkUhr: ReturnType<typeof setTimeout> | undefined;
+  let kannZurueck = $state(false);
+  let kannWieder = $state(false);
+
+  /** Hält einen Stand fest, sobald eine Weile nichts geändert wurde. */
+  function merkeSchritt(jetzt: string) {
+    if (springt) return;
+    clearTimeout(merkUhr);
+    merkUhr = setTimeout(() => {
+      if (verlauf[schritt] === jetzt) return;
+      verlauf = [...verlauf.slice(0, schritt + 1), jetzt].slice(-(SCHRITTE + 1));
+      schritt = verlauf.length - 1;
+      kannZurueck = schritt > 0;
+      kannWieder = false;
+    }, 700);
+  }
+
+  function springe(richtung: -1 | 1) {
+    clearTimeout(merkUhr);
+    const ziel = schritt + richtung;
+    if (ziel < 0 || ziel >= verlauf.length) return;
+    schritt = ziel;
+    const alt = JSON.parse(verlauf[ziel]) as Entwurf;
+    springt = true;
+    e = { ...alt, basis: e!.basis, namen: e!.namen };
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
+    tagsText = alt.tags.join(", ");
+    if (alt.quelltext !== null) quelltext = alt.quelltext;
+    aktiv = null;
+    queueMicrotask(() => (springt = false));
+    kannZurueck = schritt > 0;
+    kannWieder = schritt < verlauf.length - 1;
+  }
+
+  // ---------- Absätze ----------
+
+  // Formatierte Ansicht: das HTML der Absätze, die gerade nicht bearbeitet werden.
+  $effect(() => {
+    const fehlt = bloecke.filter((b) => b.schluessel !== aktiv && b.text.trim() && !(b.text in html)).map((b) => b.text);
+    if (fehlt.length === 0) return;
+    ladeVorschau(bereich, fehlt).then(
+      (liste) => {
+        const neu = { ...html };
+        fehlt.forEach((t, i) => (neu[t] = liste[i] ?? ""));
+        html = neu;
+      },
+      () => {},
+    );
+  });
+
+  /** Zerlegt Text an Leerzeilen in Absätze, außer in Codeblöcken. */
+  function zerlege(text: string): string[] {
+    const teile: string[] = [];
+    let jetzt: string[] = [];
+    let zaun: string | null = null;
+    for (const zeile of text.split("\n")) {
+      const z = /^ {0,3}(`{3,}|~{3,})/.exec(zeile);
+      if (zaun) {
+        jetzt.push(zeile);
+        if (zeile.trim().startsWith(zaun)) zaun = null;
+      } else if (zeile.trim() === "") {
+        if (jetzt.length) teile.push(jetzt.join("\n"));
+        jetzt = [];
+      } else {
+        if (z) zaun = z[1];
+        jetzt.push(zeile);
+      }
+    }
+    if (jetzt.length) teile.push(jetzt.join("\n"));
+    return teile;
+  }
+
+  /** Nach dem Bearbeiten: Leerzeilen teilen den Block, ein leerer verschwindet. */
+  function verlasse(schluessel: number) {
+    if (aktiv !== schluessel) return;
+    aktiv = null;
+    const i = bloecke.findIndex((b) => b.schluessel === schluessel);
+    if (i < 0) return;
+    const b = bloecke[i];
+    const teile = zerlege(b.text);
+    if (teile.length === 0) bloecke.splice(i, 1);
+    else if (teile.length > 1 || teile[0] !== b.text) {
+      bloecke.splice(i, 1, { ...b, text: teile[0] }, ...teile.slice(1).map((t) => block(null, t, b.nur_spielleitung)));
+    }
+  }
+
+  function neuerBlock(an: number) {
+    const b = block(null, "");
+    bloecke.splice(an, 0, b);
+    aktiv = b.schluessel;
+  }
+
+  function verschiebe(i: number, um: -1 | 1) {
+    const j = i + um;
+    if (j < 0 || j >= bloecke.length) return;
+    const [b] = bloecke.splice(i, 1);
+    bloecke.splice(j, 0, b);
+  }
+
+  function entferne(i: number) {
+    bloecke.splice(i, 1);
+    aktiv = null;
+  }
+
+  /** Wechselt zwischen formatierter Ansicht und Quelltext. */
+  async function schalteModus() {
+    if (modus === "bloecke") {
+      aktiv = null;
+      quelltext = bloecke.map((b) => b.text).join("\n\n");
+      modus = "quelltext";
+    } else {
+      // Zurück in die Absätze: speichern, damit jeder Absatz seine ID bekommt.
+      await speichere();
+      if (status !== "gespeichert") return;
+      modus = "bloecke";
+      await neuLaden();
+    }
+  }
+
+  const aktivesFeld = () => (modus === "quelltext" ? quellfeld : aktiv !== null ? schreibfelder[aktiv] : undefined);
+
+  function werkzeug(art: "fett" | "kursiv" | "ueberschrift" | "liste" | "verweis") {
+    const feld = aktivesFeld();
+    if (feld) feld.formatiere(art);
+    else z.melde("Klicke erst in einen Absatz.");
+  }
+
+  async function bild() {
+    let feld = aktivesFeld();
+    if (!feld) {
+      neuerBlock(bloecke.length);
+      await Promise.resolve();
+    }
+    try {
+      const pfad = await waehleBild(bereich);
+      if (!pfad) return;
+      feld = aktivesFeld();
+      const name = pfad.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "Bild";
+      feld?.fuegeEin(`![${name}](${pfad})`);
+    } catch (f) {
+      z.melde(`Das Bild ließ sich nicht einfügen: ${fehlertext(f)}`);
+    }
+  }
+
+  /** Verweisziele im ganzen Text, für den Hinweis „schon verlinkt“. */
+  const verlinkt = $derived(
+    [...(modus === "quelltext" ? quelltext : bloecke.map((b) => b.text).join("\n")).matchAll(/\]\(artikel:([a-z0-9]+)\)/g)].map((m) => m[1]),
+  );
+
+  /** Legt einen neuen Artikel in derselben Kategorie an, zum Verlinken. */
+  async function legeNeuAn(titel: string): Promise<Kurz | null> {
+    if (!e) return null;
+    try {
+      const neu = await legeArtikelAn(bereich, titel, e.typ, null);
+      merkeAnlegen(neu, titel);
+      ladeUebersicht(bereich).catch(() => {});
+      z.melde(`„${titel}“ ist angelegt.`);
+      return { kennung: neu, titel } as Kurz;
+    } catch (f) {
+      z.melde(`Der Artikel ließ sich nicht anlegen: ${fehlertext(f)}`);
+      return null;
+    }
+  }
+
+  function merkeAnlegen(neu: string, titel: string) {
+    let eintrag = "";
+    z.verlauf.merke({
+      name: `Artikel „${titel}“ angelegt`,
+      zurueck: async () => {
+        eintrag = await loescheArtikel(bereich, neu);
+      },
+      wieder: async () => {
+        await holeAusPapierkorb(eintrag);
+      },
+    });
+  }
+
+  // ---------- Kopf ----------
+
+  const kategorie = $derived(uebersicht?.kategorien.find((k) => k.kennung === e?.typ) ?? null);
+  const neuesterStand = $derived(formular?.staende.at(-1) ?? null);
+  const felddefs = $derived(formular?.felder ?? []);
+  const weitere = $derived(e ? e.felder.filter((f) => !felddefs.some((d) => d.kennung === f.kennung) && f.werte.length > 0) : []);
+  const kalender = $derived(e?.kalender ?? uebersicht?.standardkalender ?? null);
+
+  function feld(kennung: string) {
+    let f = e!.felder.find((x) => x.kennung === kennung);
+    if (!f) {
+      e!.felder.push({ kennung, werte: [] });
+      f = e!.felder[e!.felder.length - 1];
+    }
+    return f;
+  }
+  const leererWert = (): Werteingabe => ({ wert: "", rolle: null, von: null, bis: null, nur_spielleitung: false });
+
+  function setzeVerweis(d: Formularfeld, i: number, a: Kurz) {
+    const f = feld(d.kennung);
+    e!.namen[a.kennung] = a.titel;
+    if (i < f.werte.length) f.werte[i].wert = a.kennung;
+    else f.werte.push({ ...leererWert(), wert: a.kennung });
+  }
+
+  async function zufall(welches: "von" | "bis") {
+    if (!e) return;
+    const jahr = (welches === "von" ? e.von : e.bis)?.trim();
+    if (!jahr) {
+      z.melde("Trag erst das Jahr ein, dann würfelt der Knopf Monat und Tag.");
+      return;
+    }
+    if (!kalender) {
+      z.melde("Wähle erst einen Kalender, damit Monate und Tage stimmen.");
+      return;
+    }
+    try {
+      const datum = await zufallsdatum(bereich, kalender, jahr.replace(/^.*\.(?=[^.]*\d)/, ""), welches === "bis" ? e.von : null);
+      if (welches === "von") e.von = datum;
+      else e.bis = datum;
+    } catch (f) {
+      z.melde(fehlertext(f));
+    }
+  }
+
+  async function bildWaehlen() {
+    try {
+      const pfad = await waehleBild(bereich);
+      if (pfad && e) e.bild = pfad;
+    } catch (f) {
+      z.melde(`Das Bild ließ sich nicht übernehmen: ${fehlertext(f)}`);
+    }
+  }
+
+  // ---------- Löschen ----------
+
+  async function loesche() {
+    if (!e) return;
+    const titel = e.titel;
+    const typ = e.typ;
+    try {
+      await speichere();
+      const eintrag = await loescheArtikel(bereich, kennung);
+      localStorage.removeItem(ablage);
+      let wieder = eintrag;
+      z.verlauf.merke({
+        name: `Artikel „${titel}“ gelöscht`,
+        zurueck: async () => {
+          await holeAusPapierkorb(wieder);
+        },
+        wieder: async () => {
+          wieder = await loescheArtikel(bereich, kennung);
+        },
+      });
+      z.melde(`„${titel}“ liegt im Papierkorb. Strg+Z holt den Artikel zurück.`);
+      ladeUebersicht(bereich).catch(() => {});
+      z.flaeche.zeige(kategorieseite(bereich, typ));
+    } catch (f) {
+      z.melde(`Der Artikel ließ sich nicht löschen: ${fehlertext(f)}`);
+    }
+  }
+
+  const statustext = $derived(
+    status === "gespeichert" ? "Gespeichert" : status === "speichert" ? "Speichert …" : status === "ungespeichert" ? "Ungespeicherte Änderungen" : "Nicht gespeichert",
+  );
+</script>
+
+<svelte:window onkeydown={taste} />
+
+{#if ladefehler}
+  <Hinweis art="fehler">{ladefehler}</Hinweis>
+{:else if !e || !uebersicht}
+  <p class="leise">Lade …</p>
+{:else}
+  <div class="editor">
+    <header class="kopf">
+      <label class="titel">
+        <span class="unsichtbar">Titel</span>
+        <input bind:value={e.titel} aria-label="Titel" placeholder="Titel" />
+      </label>
+      <div class="knoepfe">
+        <p class="status" class:fehler={status === "fehler"} role="status" aria-live="polite">{statustext}</p>
+        <Knopf art="still" disabled={!kannZurueck} onclick={() => springe(-1)} aria-label="Im Editor rückgängig"><Zeichen name="zurueck" /></Knopf>
+        <Knopf art="still" disabled={!kannWieder} onclick={() => springe(1)} aria-label="Im Editor wiederholen"><Zeichen name="wieder" /></Knopf>
+        <Knopf art="gefahr" onclick={loesche}><Zeichen name="papierkorb" /> Löschen</Knopf>
+        <Knopf art="haupt" onclick={fertig}>Fertig</Knopf>
+      </div>
+    </header>
+
+    {#if wiederherstellbar}
+      <Hinweis art="warnung">
+        Hier gibt es Änderungen, die beim letzten Mal nicht mehr gespeichert wurden.
+        <Knopf art="neben" onclick={stelleWiederHer}>Wiederherstellen</Knopf>
+        <Knopf art="still" onclick={() => ((wiederherstellbar = null), localStorage.removeItem(ablage))}>Verwerfen</Knopf>
+      </Hinweis>
+    {/if}
+    {#if speicherfehler}
+      <Hinweis art="fehler">
+        {speicherfehler}
+        {#if konflikt}
+          <Knopf art="neben" onclick={neuLaden}>Neu laden</Knopf>
+          <Knopf art="still" onclick={() => speichere(true)}>Trotzdem speichern</Knopf>
+        {/if}
+      </Hinweis>
+    {/if}
+
+    <details class="angaben" open>
+      <summary>Angaben</summary>
+      <div class="raster">
+        <label>
+          <span>Kategorie</span>
+          <select bind:value={e.typ}>
+            {#each uebersicht.kategorien as k (k.kennung)}
+              <option value={k.kennung}>{k.name}</option>
+            {/each}
+            {#if !uebersicht.kategorien.some((k) => k.kennung === e!.typ)}
+              <option value={e.typ}>{e.typ}</option>
+            {/if}
+          </select>
+        </label>
+        <label>
+          <span>Unter-Kategorie</span>
+          <input
+            value={e.unter ?? ""}
+            oninput={(x) => (e!.unter = (x.target as HTMLInputElement).value || null)}
+            list="unter-vorschlaege"
+            placeholder="keine"
+          />
+          <datalist id="unter-vorschlaege">
+            {#each kategorie?.unter ?? [] as u (u.name)}
+              {#if u.name}<option value={u.name}></option>{/if}
+            {/each}
+          </datalist>
+        </label>
+        <div class="feldgruppe">
+          <span class="beschriftung">Gehört zu</span>
+          {#if e.uebergeordnet}
+            <span class="marke">
+              {e.namen[e.uebergeordnet] ?? e.uebergeordnet}
+              <button type="button" aria-label="Oberartikel entfernen" onclick={() => (e!.uebergeordnet = null)}><Zeichen name="schliessen" /></button>
+            </span>
+          {:else}
+            <Artikelwahl
+              {bereich}
+              beschriftung="Oberartikel wählen"
+              ohne={[kennung]}
+              onwahl={(a) => {
+                e!.namen[a.kennung] = a.titel;
+                e!.uebergeordnet = a.kennung;
+              }}
+            />
+          {/if}
+        </div>
+        <label>
+          <span>Stand</span>
+          <span class="reihe">
+            <select value={e.stand ?? ""} onchange={(x) => (e!.stand = (x.target as HTMLSelectElement).value || null)}>
+              <option value="">ohne</option>
+              {#each formular?.staende ?? [] as s (s)}
+                <option value={s}>{s}</option>
+              {/each}
+              {#if e.stand && !(formular?.staende ?? []).includes(e.stand)}<option value={e.stand}>{e.stand}</option>{/if}
+            </select>
+            {#if neuesterStand && e.stand !== neuesterStand}
+              <Knopf art="still" onclick={() => (e!.stand = neuesterStand)}>Stand auf {neuesterStand} setzen</Knopf>
+            {/if}
+          </span>
+        </label>
+        <label class="haken">
+          <input type="checkbox" bind:checked={e.nur_spielleitung} />
+          <Zeichen name="schloss" /> Ganzer Artikel nur für die Spielleitung
+        </label>
+        <label class="breit">
+          <span>Tags, mit Komma getrennt</span>
+          <input bind:value={tagsText} placeholder="etwa Händlerin, Nordreich" />
+        </label>
+        <div class="feldgruppe">
+          <span class="beschriftung">Bild</span>
+          <span class="reihe">
+            {#if e.bild}<span class="leise klein pfad">{e.bild}</span>{/if}
+            <Knopf art="still" onclick={bildWaehlen}><Zeichen name="bild" /> {e.bild ? "Anderes Bild" : "Bild wählen"}</Knopf>
+            {#if e.bild}<Knopf art="still" onclick={() => (e!.bild = null)}>Entfernen</Knopf>{/if}
+          </span>
+        </div>
+      </div>
+
+      <fieldset class="zeit">
+        <legend>Zeit</legend>
+        <label>
+          <span>Beginn (Geburt, Gründung)</span>
+          <span class="reihe">
+            <input value={e.von ?? ""} oninput={(x) => (e!.von = (x.target as HTMLInputElement).value || null)} placeholder="etwa 3.7.1186 oder 200 v.d.g.K" />
+            <Knopf art="still" onclick={() => zufall("von")}>Zufallsdatum</Knopf>
+          </span>
+        </label>
+        <label>
+          <span>Ende (Tod, Untergang)</span>
+          <span class="reihe">
+            <input value={e.bis ?? ""} oninput={(x) => (e!.bis = (x.target as HTMLInputElement).value || null)} placeholder="leer, wenn es noch besteht" />
+            <Knopf art="still" onclick={() => zufall("bis")}>Zufallsdatum</Knopf>
+          </span>
+        </label>
+        <label>
+          <span>Kalender</span>
+          <select value={e.kalender ?? ""} onchange={(x) => (e!.kalender = (x.target as HTMLSelectElement).value || null)}>
+            <option value="">Standard{uebersicht.standardkalender ? ` (${uebersicht.kalender.find((k) => k.kennung === uebersicht!.standardkalender)?.titel ?? ""})` : ""}</option>
+            {#each uebersicht.kalender as k (k.kennung)}
+              <option value={k.kennung}>{k.titel}</option>
+            {/each}
+          </select>
+        </label>
+      </fieldset>
+
+      {#if felddefs.length > 0}
+        <fieldset class="felder">
+          <legend>Felder</legend>
+          {#each felddefs as d (d.kennung)}
+            {@const f = e.felder.find((x) => x.kennung === d.kennung)}
+            {@const werte = f && f.werte.length > 0 ? f.werte : [leererWert()]}
+            <div class="feld" role="group" aria-label={d.name}>
+              <span class="beschriftung">{d.name}</span>
+              <div class="werte">
+                {#each werte as w, i (i)}
+                  <div class="wert">
+                    {#if d.art === "verweis"}
+                      {#if w.wert}
+                        <span class="marke">{e.namen[w.wert] ?? w.wert}</span>
+                      {:else}
+                        <Artikelwahl {bereich} beschriftung={d.name} kategorie={d.ziel.length === 1 ? d.ziel[0] : null} ohne={[kennung]} onwahl={(a) => setzeVerweis(d, i, a)} />
+                      {/if}
+                    {:else if d.art === "auswahl"}
+                      <select aria-label={d.name} value={w.wert} onchange={(x) => (feld(d.kennung).werte[i] ??= leererWert()).wert = (x.target as HTMLSelectElement).value}>
+                        <option value="">–</option>
+                        {#each d.optionen as o (o)}<option value={o}>{o}</option>{/each}
+                        {#if w.wert && !d.optionen.includes(w.wert)}<option value={w.wert}>{w.wert}</option>{/if}
+                      </select>
+                    {:else}
+                      <input
+                        aria-label={d.name}
+                        value={w.wert}
+                        inputmode={d.art === "zahl" ? "decimal" : undefined}
+                        list={d.vorschlaege.length > 0 ? `vorschlag-${d.kennung}` : undefined}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).wert = (x.target as HTMLInputElement).value)}
+                      />
+                    {/if}
+                    {#if d.mit_rolle}
+                      <input
+                        class="klein"
+                        aria-label={`${d.name}: Rolle`}
+                        placeholder="Rolle"
+                        value={w.rolle ?? ""}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).rolle = (x.target as HTMLInputElement).value || null)}
+                      />
+                    {/if}
+                    {#if d.mit_zeit}
+                      <input
+                        class="klein"
+                        aria-label={`${d.name}: von`}
+                        placeholder="von"
+                        value={w.von ?? ""}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).von = (x.target as HTMLInputElement).value || null)}
+                      />
+                      <input
+                        class="klein"
+                        aria-label={`${d.name}: bis`}
+                        placeholder="bis"
+                        value={w.bis ?? ""}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).bis = (x.target as HTMLInputElement).value || null)}
+                      />
+                    {/if}
+                    <label class="schloss" title="Nur für die Spielleitung">
+                      <input
+                        type="checkbox"
+                        aria-label={`${d.name}: nur für die Spielleitung`}
+                        checked={w.nur_spielleitung}
+                        onchange={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).nur_spielleitung = (x.target as HTMLInputElement).checked)}
+                      />
+                      <Zeichen name="schloss" />
+                    </label>
+                    {#if f && i < f.werte.length}
+                      <button type="button" class="weg" aria-label={`${d.name}: Wert entfernen`} onclick={() => f.werte.splice(i, 1)}><Zeichen name="schliessen" /></button>
+                    {/if}
+                  </div>
+                {/each}
+                {#if d.mehrfach && f && f.werte.length > 0}
+                  <Knopf art="still" onclick={() => f.werte.push(leererWert())}><Zeichen name="plus" /> Weiterer Wert</Knopf>
+                {/if}
+              </div>
+              {#if d.vorschlaege.length > 0}
+                <datalist id={`vorschlag-${d.kennung}`}>
+                  {#each d.vorschlaege.slice(0, 200) as v (v.wert)}<option value={v.wert}>{v.anzahl}×</option>{/each}
+                </datalist>
+              {/if}
+            </div>
+          {/each}
+        </fieldset>
+      {/if}
+
+      {#if weitere.length > 0}
+        <fieldset class="felder">
+          <legend>Weitere Angaben</legend>
+          <p class="leise klein">Diese Angaben gehören zu keinem Feld der Kategorie. Sie bleiben erhalten.</p>
+          {#each weitere as f (f.kennung)}
+            <div class="feld" role="group" aria-label={f.kennung}>
+              <span class="beschriftung">{f.kennung}</span>
+              <div class="werte">
+                {#each f.werte as w, i (i)}
+                  <div class="wert">
+                    <input aria-label={f.kennung} bind:value={w.wert} />
+                    <button type="button" class="weg" aria-label={`${f.kennung}: Wert entfernen`} onclick={() => f.werte.splice(i, 1)}><Zeichen name="schliessen" /></button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        </fieldset>
+      {/if}
+
+      <fieldset class="karten">
+        <legend>Karten</legend>
+        <div class="reihe">
+          {#each e.karten as k, i (k)}
+            <span class="marke">
+              {e.namen[k] ?? k}
+              <button type="button" aria-label={`Karte ${e.namen[k] ?? k} lösen`} onclick={() => e!.karten.splice(i, 1)}><Zeichen name="schliessen" /></button>
+            </span>
+          {/each}
+          <Artikelwahl
+            {bereich}
+            beschriftung="Karte verknüpfen"
+            platzhalter="Karte suchen …"
+            ohne={[kennung, ...e.karten]}
+            onwahl={(a) => {
+              e!.namen[a.kennung] = a.titel;
+              e!.karten.push(a.kennung);
+            }}
+          />
+        </div>
+      </fieldset>
+    </details>
+
+    <div class="werkzeuge" role="toolbar" aria-label="Text formatieren">
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("fett")} aria-label="Fett"><b>F</b></Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("kursiv")} aria-label="Kursiv"><i>K</i></Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("ueberschrift")}>Überschrift</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("liste")}>Liste</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("verweis")}><Zeichen name="verweis" /> Verweis</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={bild}><Zeichen name="bild" /> Bild</Knopf>
+      <span class="trenner"></span>
+      <Knopf art="still" aria-pressed={modus === "quelltext"} onclick={schalteModus}>Quelltext</Knopf>
+    </div>
+    <p class="leise klein tipp">Tipp: Mit „@“ und einem Titel verlinkst du einen Artikel. Bilder lassen sich auch einfügen oder hineinziehen.</p>
+
+    {#if modus === "quelltext"}
+      <Schreibfeld bind:this={quellfeld} {bereich} bind:wert={quelltext} beschriftung="Quelltext" {verlinkt} onneu={legeNeuAn} zeilen={16} />
+    {:else}
+      <div class="text" use:medienbilder={html}>
+        {#each bloecke as b, i (b.schluessel)}
+          <section class="block" class:geheim={b.nur_spielleitung} class:aktiv={aktiv === b.schluessel}>
+            {#if aktiv === b.schluessel}
+              <Schreibfeld
+                bind:this={schreibfelder[b.schluessel]}
+                {bereich}
+                bind:wert={b.text}
+                beschriftung={`Absatz ${i + 1}`}
+                {verlinkt}
+                onneu={legeNeuAn}
+                autofokus
+                onverlassen={() => verlasse(b.schluessel)}
+              />
+              <div class="blockleiste">
+                <label class="haken">
+                  <input type="checkbox" bind:checked={b.nur_spielleitung} />
+                  <Zeichen name="schloss" /> Nur Spielleitung
+                </label>
+                <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => verschiebe(i, -1)} disabled={i === 0}>Nach oben</Knopf>
+                <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => verschiebe(i, 1)} disabled={i === bloecke.length - 1}>Nach unten</Knopf>
+                <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => entferne(i)}>Absatz löschen</Knopf>
+              </div>
+            {:else}
+              {#if b.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
+              <button type="button" class="anzeige" aria-label={`Absatz ${i + 1} bearbeiten`} onclick={() => (aktiv = b.schluessel)}>
+                {#if b.text in html}{@html html[b.text]}{:else}<span class="roh">{b.text}</span>{/if}
+              </button>
+            {/if}
+            <button type="button" class="einfuegen" aria-label={`Neuer Absatz nach Absatz ${i + 1}`} onclick={() => neuerBlock(i + 1)}><Zeichen name="plus" /></button>
+          </section>
+        {/each}
+        <Knopf art="neben" onclick={() => neuerBlock(bloecke.length)}><Zeichen name="plus" /> Absatz hinzufügen</Knopf>
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-4);
+    max-width: calc(var(--lesebreite) + 12rem);
+    margin: 0 auto;
+  }
+  .kopf {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-3);
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: var(--abstand-2) 0;
+    background: var(--flaeche-0);
+    border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .titel {
+    flex: 1 1 18rem;
+  }
+  .titel input {
+    width: 100%;
+    padding: var(--abstand-1) var(--abstand-2);
+    border: var(--rahmen) solid transparent;
+    border-radius: var(--ecke-1);
+    background: none;
+    color: var(--text);
+    font-family: var(--schrift-titel);
+    font-size: var(--text-titel);
+  }
+  .titel input:hover,
+  .titel input:focus {
+    border-color: var(--rand);
+  }
+  .knoepfe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .status {
+    margin: 0;
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .status.fehler {
+    color: var(--warnung);
+  }
+  .unsichtbar {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .angaben > summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding: var(--abstand-2) 0;
+  }
+  .raster {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: var(--abstand-3);
+    margin-bottom: var(--abstand-3);
+  }
+  .raster > label,
+  .zeit label,
+  .feldgruppe {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .breit {
+    grid-column: 1 / -1;
+  }
+  .beschriftung {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  input:not([type="checkbox"]),
+  select {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-normal);
+    min-width: 0;
+  }
+  input.klein {
+    width: 8rem;
+  }
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .reihe > input {
+    flex: 1 1 10rem;
+  }
+  .haken {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--abstand-2);
+    font-size: var(--text-klein);
+    color: var(--text);
+    cursor: pointer;
+  }
+  fieldset {
+    margin: 0 0 var(--abstand-3);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+  }
+  legend {
+    padding: 0 var(--abstand-2);
+    font-weight: 600;
+  }
+  .zeit {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: var(--abstand-3);
+  }
+  .felder {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .feld {
+    display: grid;
+    grid-template-columns: minmax(7rem, 11rem) 1fr;
+    gap: var(--abstand-2);
+    align-items: start;
+  }
+  .feld > .beschriftung {
+    padding-top: var(--abstand-2);
+  }
+  .werte {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    align-items: flex-start;
+  }
+  .wert {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+    align-items: center;
+  }
+  .schloss {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    color: var(--text-leise);
+    cursor: pointer;
+  }
+  .marke {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    padding: var(--abstand-1) var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-2);
+    color: var(--text);
+    font-size: var(--text-normal);
+  }
+  .marke button,
+  .weg {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-leise);
+    cursor: pointer;
+  }
+  .pfad {
+    overflow-wrap: anywhere;
+  }
+  .werkzeuge {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+    align-items: center;
+    position: sticky;
+    top: 3.5rem;
+    z-index: 4;
+    padding: var(--abstand-1);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+  }
+  .trenner {
+    flex: 1;
+  }
+  .tipp {
+    margin: 0;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    font-family: var(--schrift-text);
+  }
+  .block {
+    position: relative;
+    padding: var(--abstand-1) var(--abstand-2);
+    border-radius: var(--ecke-1);
+  }
+  .block.geheim {
+    box-shadow: inset 3px 0 0 var(--warnung);
+  }
+  .anzeige {
+    display: block;
+    width: 100%;
+    padding: var(--abstand-1);
+    border: var(--rahmen) solid transparent;
+    border-radius: var(--ecke-1);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: text;
+  }
+  .anzeige:hover {
+    border-color: var(--rand);
+    background: var(--flaeche-1);
+  }
+  .anzeige :global(img.bild) {
+    max-width: 100%;
+    border-radius: var(--ecke-1);
+  }
+  .anzeige :global(p) {
+    margin: 0;
+  }
+  .roh {
+    white-space: pre-wrap;
+  }
+  .einfuegen {
+    position: absolute;
+    left: 50%;
+    bottom: calc(-1 * var(--abstand-2));
+    z-index: 2;
+    display: inline-flex;
+    padding: 1px;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-1);
+    color: var(--text-leise);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .block:hover .einfuegen,
+  .einfuegen:focus-visible {
+    opacity: 1;
+  }
+  .blockleiste {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+    align-items: center;
+    margin-top: var(--abstand-1);
+  }
+  .sl-marke {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--warnung);
+  }
+  .leise {
+    color: var(--text-leise);
+  }
+  .klein {
+    font-size: var(--text-klein);
+  }
+</style>

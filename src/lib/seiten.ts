@@ -26,6 +26,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (seite.startsWith("bereich:")) return bereichVon(seite, bereiche)?.name ?? "Unbekannter Arbeitsbereich";
   const w = leseWikiseite(seite);
   if (w?.art === "artikel") return artikeltitel[seite] ?? "Artikel";
+  if (w?.art === "bearbeiten") return `Bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "Artikel"}`;
   if (w?.art === "kategorie") return w.unter ?? kategoriename(w.bereich, w.kategorie);
   if (w?.art === "wikieinstellungen") return "Wiki-Einstellungen";
   if (w?.art === "bildausschnitt") return "Bildausschnitte";

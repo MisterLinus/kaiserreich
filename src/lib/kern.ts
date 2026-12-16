@@ -912,6 +912,98 @@ export const speichereWikieinstellungen = (id: string, einstellungen: Wikieinste
   invoke<Wikieinstellungen>("wiki_einstellungen_speichern", { id, einstellungen });
 export const setzeBildmitte = (id: string, kennung: string, mitte: Bildmitte | null) => invoke<void>("wiki_bildmitte", { id, kennung, mitte });
 
+// ---------- Schreiben ----------
+
+/** Ein Wert eines Feldes im Kopf-Formular. */
+export interface Werteingabe {
+  wert: string;
+  rolle: string | null;
+  von: string | null;
+  bis: string | null;
+  nur_spielleitung: boolean;
+}
+
+export interface Feldeingabe {
+  kennung: string;
+  werte: Werteingabe[];
+}
+
+/** Ein Absatz im Editor. Neue Absätze haben noch keine ID. */
+export interface Absatzeingabe {
+  id: string | null;
+  text: string;
+  nur_spielleitung: boolean;
+}
+
+/** Ein Artikel so, wie ihn der Editor bearbeitet. */
+export interface Entwurf {
+  kennung: string;
+  /** Änderungszeit der Datei beim Lesen, gegen Überschreiben. */
+  basis: string;
+  titel: string;
+  typ: string;
+  unter: string | null;
+  uebergeordnet: string | null;
+  nur_spielleitung: boolean;
+  stand: string | null;
+  tags: string[];
+  bild: string | null;
+  /** Beginn und Ende wie eingetippt, etwa „3.7.200 v.d.g.K“. */
+  von: string | null;
+  bis: string | null;
+  kalender: string | null;
+  felder: Feldeingabe[];
+  absaetze: Absatzeingabe[];
+  /** Der ganze Text aus der Quelltext-Ansicht; ersetzt dann die Absätze. */
+  quelltext: string | null;
+  karten: string[];
+  /** Titel der Artikel, auf die der Entwurf zeigt, nach Kennung. Nur zur Anzeige. */
+  namen: Record<string, string>;
+}
+
+/** Ein Feld im Kopf-Formular, mit den Werten, die es schon gibt. */
+export interface Formularfeld {
+  kennung: string;
+  name: string;
+  art: "text" | "zahl" | "auswahl" | "verweis";
+  optionen: string[];
+  ziel: string[];
+  mehrfach: boolean;
+  mit_zeit: boolean;
+  mit_rolle: boolean;
+  vorschlaege: Filterwert[];
+}
+
+export interface Formular {
+  felder: Formularfeld[];
+  /** Die Bearbeitungsstände aus dem Aufbau, der neueste zuletzt. */
+  staende: string[];
+}
+
+export interface Gespeichert {
+  kennung: string;
+  basis: string;
+  verschoben: boolean;
+  /** Je Absatz des Entwurfs seine ID nach dem Speichern. */
+  ids: (string | null)[];
+}
+
+export const ladeEntwurf = (id: string, kennung: string) => invoke<Entwurf>("wiki_entwurf", { id, kennung });
+/** Markdown-Absätze als HTML für die Vorschau im Editor. */
+export const ladeVorschau = (id: string, texte: string[]) => invoke<string[]>("wiki_vorschau", { id, texte });
+export const ladeFormular = (id: string, typ: string) => invoke<Formular>("wiki_formular", { id, typ });
+export const speichereEntwurf = (id: string, entwurf: Entwurf, erzwingen = false) => invoke<Gespeichert>("wiki_speichern", { id, entwurf, erzwingen });
+export const legeArtikelAn = (id: string, titel: string, typ: string, unter: string | null, uebergeordnet: string | null = null) =>
+  invoke<string>("wiki_anlegen", { id, titel, typ, unter, uebergeordnet });
+/** Legt einen Artikel in den Papierkorb. Liefert den Eintrag zum Zurückholen. */
+export const loescheArtikel = (id: string, kennung: string) => invoke<string>("wiki_loeschen", { id, kennung });
+export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null) =>
+  invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor });
+/** Legt ein Bild im Medienordner ab und liefert den Pfad für den Text. */
+export const legeBildAb = async (id: string, name: string, daten: Blob) =>
+  invoke<string>("wiki_bild_ablegen", new Uint8Array(await daten.arrayBuffer()), { headers: { bereich: encodeURIComponent(id), name: encodeURIComponent(name) } });
+export const waehleBild = (id: string) => invoke<string | null>("wiki_bild_waehlen", { id });
+
 // ---------- Fehlerbericht ----------
 
 export type Fehlerquelle = "oberflaeche" | "kern" | "absturz";

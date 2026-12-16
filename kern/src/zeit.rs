@@ -37,10 +37,15 @@ impl Weltdatum {
     }
 
     /// Liest `1215`, `1215-07`, `1215-07-34`, `-200` sowie die deutsche
-    /// Schreibweise `34.7.1215` und `7.1215`.
+    /// Schreibweise `34.7.1215` und `7.1215`. Die Zeitrechnung darf dahinter
+    /// stehen: `200 v.d.g.K` ist das Jahr -200, `1215 n.d.g.K` das Jahr 1215.
     pub fn parse(text: &str) -> Result<Self, Fehler> {
         let fehler = || Fehler::UngueltigesDatum(text.to_string());
-        let s = text.trim();
+        let (s, vorher) = zeitrechnung(text.trim());
+        if vorher {
+            let d = Self::parse(s).map_err(|_| fehler())?;
+            return if d.jahr > 0 { Ok(Self { jahr: -d.jahr, ..d }) } else { Err(fehler()) };
+        }
         let teile: Vec<i64> = if s.contains('.') {
             let mut t = s.split('.').map(|t| t.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>().map_err(|_| fehler())?;
             t.reverse();
@@ -75,6 +80,18 @@ impl Weltdatum {
     fn ende(&self) -> (i32, u16, u16) {
         (self.jahr, self.monat.unwrap_or(u16::MAX), self.tag.unwrap_or(u16::MAX))
     }
+}
+
+/// Trennt eine angehängte Zeitrechnung ab. Liefert den Rest und ob das
+/// Datum vor der Zeitenwende liegt.
+fn zeitrechnung(text: &str) -> (&str, bool) {
+    let klein: String = text.to_lowercase();
+    for (endung, vorher) in [("v.d.g.k.", true), ("v.d.g.k", true), ("vdgk", true), ("n.d.g.k.", false), ("n.d.g.k", false), ("ndgk", false)] {
+        if klein.ends_with(endung) && text.is_char_boundary(text.len() - endung.len()) {
+            return (text[..text.len() - endung.len()].trim(), vorher);
+        }
+    }
+    (text, false)
 }
 
 impl fmt::Display for Weltdatum {
@@ -159,6 +176,13 @@ mod tests {
         }
         assert_eq!(Weltdatum::parse("34.7.1215").unwrap(), Weltdatum::tag(1215, 7, 34));
         assert_eq!(Weltdatum::parse("1252-3-22").unwrap(), Weltdatum::tag(1252, 3, 22));
+        // Mit Zeitrechnung, ohne Minuszeichen.
+        assert_eq!(Weltdatum::parse("200 v.d.g.K").unwrap(), Weltdatum::jahr(-200));
+        assert_eq!(Weltdatum::parse("200 v.d.g.K.").unwrap(), Weltdatum::jahr(-200));
+        assert_eq!(Weltdatum::parse("3.7.200 V.D.G.K").unwrap(), Weltdatum::tag(-200, 7, 3));
+        assert_eq!(Weltdatum::parse("1215 n.d.g.K").unwrap(), Weltdatum::jahr(1215));
+        assert!(Weltdatum::parse("-200 v.d.g.K").is_err(), "doppelt verneint");
+        assert!(Weltdatum::parse("v.d.g.K").is_err());
     }
 
     #[test]

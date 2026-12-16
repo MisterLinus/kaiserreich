@@ -508,3 +508,173 @@ fn suche_mit_filtern() {
     assert_eq!((volk.werte[0].wert.as_str(), volk.werte[0].text.as_str(), volk.werte[0].anzahl), ("eisvolk01", "Eisvolk", 1));
     assert!(filter.felder.iter().any(|f| f.kennung == "status"));
 }
+
+// ---------- Schreiben ----------
+
+use super::schreiben::{Absatzeingabe, ordne_ids};
+
+#[test]
+fn entwurf_zeigt_kopf_und_absaetze() {
+    let (ort, v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let e = wiki.entwurf("berta0001").unwrap();
+    assert_eq!(e.titel, "Berta");
+    assert_eq!(e.von.as_deref(), Some("3.2.200 v.d.g.K"));
+    assert_eq!(e.bis.as_deref(), Some("1250"));
+    assert_eq!(e.kalender.as_deref(), Some("kalender1"));
+    let feld = |k: &str| e.felder.iter().find(|f| f.kennung == k).unwrap();
+    assert_eq!(feld("status").werte[0].wert, "lebendig");
+    assert_eq!(feld("volk").werte[0].wert, "eisvolk01");
+    let m = &feld("mitgliedschaft").werte;
+    assert_eq!((m[0].rolle.as_deref(), m[0].nur_spielleitung), (Some("Älteste"), false));
+    assert!(m[1].nur_spielleitung);
+    assert!(feld("alter").werte.is_empty(), "leere Felder stehen trotzdem im Formular");
+    assert_eq!(e.absaetze.len(), 4);
+    assert!(e.absaetze[1].nur_spielleitung);
+    assert_eq!(e.absaetze[1].id.as_deref(), Some("ab0002"));
+    assert_eq!(e.namen.get("eisvolk01").map(String::as_str), Some("Eisvolk"), "Verweise zeigen Namen");
+    let form = wiki.formular("lebewesen");
+    assert_eq!(form.staende.last().map(String::as_str), Some("Neu"));
+    let volk = form.felder.iter().find(|f| f.kennung == "volk").unwrap();
+    assert!(volk.vorschlaege.iter().any(|v| v.text == "Eisvolk"));
+    assert!(wiki.formular("gibtsnicht").felder.is_empty());
+}
+
+#[test]
+fn speichern_behaelt_was_der_editor_nicht_kennt_und_zieht_um() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let alt = fs::read_to_string(ort.path().join("Lebewesen/NPC/Berta.md")).unwrap();
+    let mut e = {
+        let wiki = Wiki::neu(&v, &aufbau, &medien);
+        let e = wiki.entwurf("berta0001").unwrap();
+        // Unverändert gespeichert bleibt alles erhalten, nur die Zeit des Speicherns ist neu.
+        wiki.speichere(&e, false).unwrap();
+        e
+    };
+    let neu = fs::read_to_string(ort.path().join("Lebewesen/NPC/Berta.md")).unwrap();
+    let ohne_zeit = |t: &str| t.lines().filter(|z| !z.starts_with("geaendert")).collect::<Vec<_>>().join("\n");
+    let a = Artikel::lies(&alt).unwrap();
+    let b = Artikel::lies(&neu).unwrap();
+    assert_eq!(a.absaetze, b.absaetze);
+    let mut felder = a.kopf.felder.clone();
+    felder.remove("alter");
+    assert_eq!(felder, b.kopf.felder, "Felder bleiben in ihrer Form, nur leere fallen weg");
+    assert_eq!(a.kopf.beziehungen, b.kopf.beziehungen);
+    assert_eq!(a.kopf.zeit, b.kopf.zeit);
+    assert_eq!(a.kopf.absaetze, b.kopf.absaetze);
+    assert!(ohne_zeit(&neu).contains("ehe"));
+
+    // Wer mit einem alten Stand speichert, überschreibt nichts.
+    let fehler = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap_err();
+    assert!(matches!(fehler, Fehler::ArtikelGeaendert(_)));
+
+    // Neuer Titel, neue Unter-Kategorie, ein geänderter und ein neuer geheimer Absatz.
+    v.aktualisiere().unwrap();
+    e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    e.titel = "Berta die Kluge".into();
+    e.unter = Some("Held".into());
+    e.von = Some("200 v.d.g.K".into());
+    e.absaetze[3].text = "Sie lebt in Eishafen.".into();
+    e.absaetze.push(Absatzeingabe { id: None, text: "Geheimer Nachtrag.\n\nUnd noch einer.".into(), nur_spielleitung: true });
+    e.absaetze[1].nur_spielleitung = false;
+    let g = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    assert!(g.verschoben);
+    assert_eq!(g.ids.len(), 5, "eine ID je Block des Entwurfs");
+    assert_eq!(g.ids[3].as_deref(), Some("ab0004"));
+    assert!(g.ids[4].is_some());
+    assert!(!ort.path().join("Lebewesen/NPC/Berta.md").exists());
+    let a = Artikel::lies_datei(&ort.path().join("Lebewesen/Held/Berta die Kluge.md")).unwrap();
+    assert_eq!(a.kopf.id.als_str(), "berta0001", "die Kennung bleibt");
+    assert_eq!(a.kopf.zeit.as_ref().unwrap().von, Some(Weltdatum::jahr(-200)));
+    assert_eq!(a.absaetze.len(), 6);
+    assert_eq!(a.absaetze[3].id.as_ref().unwrap().als_str(), "ab0004", "geänderter Absatz behält seine ID");
+    let geheim = |i: usize| a.kopf.absaetze.get(a.absaetze[i].id.as_ref().unwrap()).and_then(|x| x.sicht.clone());
+    assert_eq!(geheim(1), None, "das Geheimnis ist aufgehoben");
+    assert_eq!(geheim(4), Some(Sicht::Spielleiter));
+    assert_eq!(geheim(5), Some(Sicht::Spielleiter), "ein geteilter Block bleibt geheim");
+}
+
+#[test]
+fn quelltext_behaelt_ids_gleicher_und_ersetzter_absaetze() {
+    let alt: Vec<_> = ["A", "B", "C"].iter().enumerate().map(|(i, t)| crate::artikel::text::Absatz { id: Some(crate::kennung::AbsatzId::parse(&format!("id000{i}")).unwrap()), text: t.to_string() }).collect();
+    let ids = ordne_ids(&alt, &["A".into(), "Neu".into(), "B2".into(), "C".into()]);
+    let namen: Vec<_> = ids.iter().map(|i| i.as_ref().map(|x| x.als_str().to_string())).collect();
+    assert_eq!(namen, [Some("id0000".into()), Some("id0001".into()), None, Some("id0002".into())]);
+
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    e.quelltext = Some("## Leben\n\nGeheim: Kurt ist ihr Mann, wirklich.\n\n## Leben\n\nSie lebt in Eishafen.".into());
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    let e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    let ids: Vec<_> = e.absaetze.iter().map(|a| a.id.clone().unwrap()).collect();
+    assert_eq!(ids, ["ab0001", "ab0002", "ab0003", "ab0004"]);
+    assert!(e.absaetze[1].nur_spielleitung, "das Geheimnis hängt an der ID");
+}
+
+#[test]
+fn anlegen_zufallsdatum_und_karten() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let k = schreiben::lege_an(&v, &aufbau, "  Neue   Heldin ", "lebewesen", Some("Held"), Some("berta0001")).unwrap();
+    let a = Artikel::lies_datei(&ort.path().join("Lebewesen/Held/Neue Heldin.md")).unwrap();
+    assert_eq!((a.kopf.id.clone(), a.kopf.sicht.clone(), a.kopf.stand.as_deref()), (k, Sicht::Alle, Some("Neu")));
+    assert!(matches!(schreiben::lege_an(&v, &aufbau, " ", "lebewesen", None, None), Err(Fehler::NameLeer)));
+
+    schreibe(
+        ort.path(),
+        "Welt-Zeit/Kalender/Kurz.md",
+        &artikel("kurzkal01", "Kurzkalender", "welt-zeit", "Kalender", "herkunft:\n  daten:\n    months:\n    - name: Eins\n      length: 2\n    - name: Zwei\n      length: 3\n", ""),
+    );
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    for _ in 0..30 {
+        let d = wiki.zufallsdatum("kurzkal01", 1200, Some(Weltdatum::tag(1200, 2, 2))).unwrap();
+        assert!(d.jahr == 1200 && d.monat == Some(2) && (2..=3).contains(&d.tag.unwrap()), "{d}");
+        let d = wiki.zufallsdatum("kurzkal01", 1201, Some(Weltdatum::tag(1200, 2, 2))).unwrap();
+        assert!(d.monat.unwrap() <= 2 && d.tag.unwrap() <= 3);
+    }
+    assert!(wiki.zufallsdatum("kalender1", 1200, None).is_err(), "ohne Monatslängen geht es nicht");
+
+    // Die Karte aus Kanka steht unter dem Nordreich; in der App wird sie zu Eishafen umgehängt.
+    let mut nord = wiki.entwurf("nordreich1").unwrap();
+    assert_eq!(nord.karten, ["karte0001"]);
+    nord.karten.clear();
+    wiki.speichere(&nord, false).unwrap();
+    let mut hafen = wiki.entwurf("eishafen1").unwrap();
+    hafen.karten.push("karte0001".into());
+    wiki.speichere(&hafen, false).unwrap();
+    drop(wiki);
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let einst = Wikieinstellungen::default();
+    assert!(wiki.ansicht("nordreich1", &einst).unwrap().karten.is_empty());
+    assert_eq!(wiki.ansicht("eishafen1", &einst).unwrap().karten[0].titel, "Karte des Nordens");
+}
+
+#[test]
+fn bilder_landen_im_medienordner() {
+    let ort = tempfile::tempdir().unwrap();
+    let medien = ort.path().join("medien");
+    assert_eq!(schreiben::lege_bild_ab(&medien, "Karte: Norden.PNG", b"bild").unwrap(), "bilder/Karte,-Norden.png");
+    assert_eq!(schreiben::lege_bild_ab(&medien, "Karte: Norden.png", b"bild").unwrap(), "bilder/Karte,-Norden-2.png");
+    assert_eq!(fs::read(medien.join("bilder/Karte,-Norden.png")).unwrap(), b"bild");
+    assert!(schreiben::lege_bild_ab(&medien, "virus.exe", b"x").is_err());
+    assert!(schreiben::lege_bild_ab(&medien, "leer.png", b"").is_err());
+}
+
+#[test]
+fn vorschau_mit_verweisen_und_bildern() {
+    let (ort, v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let html = wiki.vorschau(&["Zu [hier](artikel:eishafen1) ![Karte & Co](bilder/a&b.png) ![x](../geheim.png)".into(), "## Kopf".into()]);
+    assert!(html[0].contains("Eishafen") || html[0].contains("eishafen1"), "{}", html[0]);
+    let pfad = darstellung::esc(&medien.join("bilder/a&b.png").to_string_lossy());
+    assert!(html[0].contains(&format!("data-medien=\"bilder/a&amp;b.png\" data-pfad=\"{pfad}\"")), "{}", html[0]);
+    assert_eq!(html[0].matches("data-pfad").count(), 1, "nichts außerhalb des Medienordners");
+    assert!(html[1].starts_with("<h2"));
+}

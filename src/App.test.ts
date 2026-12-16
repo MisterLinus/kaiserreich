@@ -103,6 +103,15 @@ vi.mock("./lib/kern", async (original) => ({
   ladeSuchfilter: vi.fn(),
   speichereWikieinstellungen: vi.fn(),
   setzeBildmitte: vi.fn(),
+  ladeEntwurf: vi.fn(),
+  ladeFormular: vi.fn(),
+  ladeVorschau: vi.fn(),
+  speichereEntwurf: vi.fn(),
+  legeArtikelAn: vi.fn(),
+  loescheArtikel: vi.fn(),
+  zufallsdatum: vi.fn(),
+  waehleBild: vi.fn(),
+  legeBildAb: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -193,6 +202,14 @@ import {
   oeffneAdresse,
   sucheImWiki,
   ladeSuchfilter,
+  ladeEntwurf,
+  ladeFormular,
+  ladeVorschau,
+  speichereEntwurf,
+  legeArtikelAn,
+  loescheArtikel,
+  zufallsdatum,
+  type Entwurf,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
@@ -2953,5 +2970,111 @@ describe("Wiki lesen", () => {
     await waitFor(() =>
       expect(speichereWikieinstellungen).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ zufall: [{ kategorie: "lebewesen", unter: null, frage: "Wer kommt heute vorbei?" }] })),
     );
+  });
+
+  describe("schreiben", () => {
+    const entwurf = (kennung: string, titel: string, extra: Partial<Entwurf> = {}): Entwurf => ({
+      kennung,
+      basis: "2026-12-01T10:00:00Z",
+      titel,
+      typ: "lebewesen",
+      unter: "NPC",
+      uebergeordnet: null,
+      nur_spielleitung: false,
+      stand: "Altstand",
+      tags: ["Händlerin"],
+      bild: null,
+      von: "3.1.1201",
+      bis: null,
+      kalender: null,
+      felder: [{ kennung: "volk", werte: [{ wert: "elfen0001", rolle: null, von: null, bis: null, nur_spielleitung: false }] }],
+      absaetze: [
+        { id: "a1", text: "## Herkunft", nur_spielleitung: false },
+        { id: "a2", text: "Anna mahlt Korn.", nur_spielleitung: false },
+        { id: "a3", text: "Psst.", nur_spielleitung: true },
+      ],
+      quelltext: null,
+      karten: [],
+      namen: { elfen0001: "Elfen" },
+      ...extra,
+    });
+
+    beforeEach(() => {
+      localStorage.clear();
+      vi.mocked(ladeEntwurf).mockImplementation(async (_id, kennung) => (kennung === "anna00001" ? entwurf("anna00001", "Anna") : entwurf(kennung, "Clara", { absaetze: [], felder: [], stand: "Neu" })));
+      vi.mocked(ladeFormular).mockResolvedValue({
+        felder: [
+          { kennung: "volk", name: "Volk", art: "verweis", optionen: [], ziel: ["voelker"], mehrfach: true, mit_zeit: false, mit_rolle: false, vorschlaege: [] },
+          { kennung: "beruf", name: "Beruf", art: "text", optionen: [], ziel: [], mehrfach: false, mit_zeit: false, mit_rolle: true, vorschlaege: [{ wert: "Müllerin", text: "Müllerin", anzahl: 3 }] },
+        ],
+        staende: ["Altstand", "Neu"],
+      });
+      vi.mocked(ladeVorschau).mockImplementation(async (_id, texte) => texte.map((t) => (t.startsWith("## ") ? `<h2>${t.slice(3)}</h2>` : `<p>${t}</p>`)));
+      vi.mocked(speichereEntwurf).mockImplementation(async (_id, e) => ({ kennung: e.kennung, basis: "2026-12-02T10:00:00Z", verschoben: false, ids: e.absaetze.map((a, i) => a.id ?? `neu${i}`) }));
+      vi.mocked(sucheImWiki).mockResolvedValue({ treffer: [treffer(bert)], gesamt: 1 });
+    });
+
+    it("bearbeitet Text und Angaben, verlinkt mit @ und speichert", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      const titel = (await screen.findByRole("textbox", { name: "Titel" })) as HTMLInputElement;
+      expect(titel.value).toBe("Anna");
+      expect(tabs()).toEqual(["Bearbeiten: Anna"]);
+      expect(screen.getByRole("group", { name: "Volk" }).textContent, "Verweise zeigen den Namen").toContain("Elfen");
+      expect(await screen.findByRole("heading", { name: "Herkunft" }), "formatiert dargestellt").toBeTruthy();
+
+      // Ein Absatz wird zu Markdown; „@Be“ schlägt Bert vor.
+      await fireEvent.click(screen.getByRole("button", { name: "Absatz 2 bearbeiten" }));
+      const feld = (await screen.findByRole("textbox", { name: "Absatz 2" })) as HTMLTextAreaElement;
+      await fireEvent.input(feld, { target: { value: "Anna mahlt Korn für @Be", selectionStart: 23, selectionEnd: 23 } });
+      feld.setSelectionRange(23, 23);
+      await fireEvent.input(feld);
+      const vorschlaege = within(await screen.findByRole("listbox", { name: "Artikel verlinken" }));
+      await waitFor(() => expect(vorschlaege.getAllByRole("option")).toHaveLength(2));
+      expect(vorschlaege.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Bert"), expect.stringContaining("als neuen Artikel anlegen")]);
+      await fireEvent.keyDown(feld, { key: "Enter" });
+      expect(feld.value).toBe("Anna mahlt Korn für [Bert](artikel:bert00001)");
+
+      // Strg+S speichert sofort, mit allen Angaben und den Absatz-IDs.
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(1));
+      const gesendet = vi.mocked(speichereEntwurf).mock.calls[0][1];
+      expect(gesendet.absaetze.map((a) => a.id)).toEqual(["a1", "a2", "a3"]);
+      expect(gesendet.absaetze[1].text).toContain("[Bert](artikel:bert00001)");
+      expect(gesendet.absaetze[2].nur_spielleitung).toBe(true);
+      expect(gesendet.tags).toEqual(["Händlerin"]);
+      expect(await screen.findByText("Gespeichert")).toBeTruthy();
+
+      // „Stand auf Neu setzen“, dann speichert es nach zwei Sekunden von selbst.
+      await fireEvent.click(screen.getByRole("button", { name: "Stand auf Neu setzen" }));
+      expect(screen.getByText("Ungespeicherte Änderungen")).toBeTruthy();
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(2), { timeout: 3500 });
+      expect(vi.mocked(speichereEntwurf).mock.calls[1][1].stand).toBe("Neu");
+      expect(screen.queryByRole("button", { name: "Stand auf Neu setzen" })).toBeNull();
+    }, 10000);
+
+    it("legt über die Seitenleiste einen Eintrag an, löscht ihn und holt ihn zurück", async () => {
+      vi.mocked(legeArtikelAn).mockResolvedValue("clara0001");
+      vi.mocked(loescheArtikel).mockResolvedValue("korb-1");
+      vi.mocked(holeAusPapierkorb).mockResolvedValue([]);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Neuen Eintrag anlegen" }));
+      const form = within(seitenleiste().getByRole("form", { name: "Neuen Eintrag anlegen" }));
+      await fireEvent.input(form.getByLabelText("Titel"), { target: { value: "Clara" } });
+      await fireEvent.input(form.getByLabelText("Unter-Kategorie"), { target: { value: "NPC" } });
+      await fireEvent.click(form.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() => expect(legeArtikelAn).toHaveBeenCalledWith("abcdefgh12345", "Clara", "lebewesen", "NPC"));
+      expect(((await screen.findByRole("textbox", { name: "Titel" })) as HTMLInputElement).value).toBe("Clara");
+      expect(screen.getByRole("button", { name: "Absatz hinzufügen" })).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
+      await waitFor(() => expect(loescheArtikel).toHaveBeenCalledWith("abcdefgh12345", "clara0001"));
+      expect(await screen.findByText(/liegt im Papierkorb/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("korb-1"));
+    });
   });
 });

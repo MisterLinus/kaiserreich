@@ -517,6 +517,7 @@ In Wahrheit arbeitete er für die Marquise.
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
 | `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
 | `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID |
+| `karten` | Kennungen der Karten, die unter dem Artikel stehen. Fehlt die Angabe, gelten die Karten aus Kanka (über die Ort-Nummer). Sie steht erst da, wenn im Editor Karten verknüpft oder gelöst wurden |
 | `herkunft` | woher der Artikel stammt, etwa Kanka-Nummern |
 | alles andere | bleibt beim Speichern unverändert erhalten |
 
@@ -542,7 +543,18 @@ frage = "Wer sitzt heute in der Taverne?"   # wahlweise eigene Überschrift, bis
 ```
 
 **Weltdaten** sind Jahr, Monat und Tag als Zahlen, weil die Welt eigene
-Kalender hat: `1215`, `1215-07` oder `1215-07-34`. Gelesen wird auch `34.7.1215`.
+Kalender hat: `1215`, `1215-07` oder `1215-07-34`. Gelesen wird auch `34.7.1215`,
+und mit Zeitrechnung `200 v.d.g.K` (das Jahr -200) oder `1215 n.d.g.K`.
+
+**Bilder im Text** stehen als `![Beschreibung](bilder/name.png)`. Der Editor legt
+eingefügte, hineingezogene und gewählte Bilder im Ordner `medien/bilder` des
+Arbeitsbereichs ab, mit Bindestrichen statt Leerzeichen im Namen.
+
+**Bearbeiten in der App**: Der Editor speichert zwei Sekunden nach der letzten
+Änderung. Hat sich die Datei seit dem Öffnen von außen geändert, wird nicht
+überschrieben; die App fragt dann. Ändern sich Titel, Kategorie oder
+Unter-Kategorie, zieht die Datei nach `<Kategorie>/<Unter-Kategorie>/<Titel>.md`
+um; die Kennung bleibt. Gelöschte Artikel liegen im Papierkorb des Arbeitsbereichs.
 
 **Verweise** auf andere Artikel sind gewöhnliche Markdown-Links mit der
 Kennung des Ziels: `[des Kaiserreiches](artikel:kanka1234567)`. Der

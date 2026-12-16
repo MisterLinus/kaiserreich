@@ -161,6 +161,9 @@ pub enum Fehler {
     #[error("Es wird gerade schon etwas eingespielt.")]
     EinspielenLaeuft,
 
+    #[error("„{0}“ wurde inzwischen an anderer Stelle geändert. Lade den Artikel neu, damit nichts überschrieben wird.")]
+    ArtikelGeaendert(String),
+
     #[error("Diese Adresse öffnet die App nicht. Erlaubt sind Webseiten (http, https) und E-Mail-Adressen (mailto).")]
     AdresseNichtErlaubt,
 
@@ -236,6 +239,7 @@ impl Fehler {
             Fehler::FremderSchutzDatei => "fremder_schutz_datei",
             Fehler::EinspielenLaeuft => "einspielen_laeuft",
             Fehler::AdresseNichtErlaubt => "adresse_nicht_erlaubt",
+            Fehler::ArtikelGeaendert(_) => "artikel_geaendert",
             Fehler::BrowserFehlt { .. } => "browser_fehlt",
             Fehler::Datei { .. } => "datei",
         }

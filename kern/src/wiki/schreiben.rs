@@ -1,0 +1,566 @@
+//! Artikel schreiben: anlegen, als Entwurf zum Bearbeiten lesen, speichern,
+//! umbenennen und in eine andere Kategorie schieben.
+//!
+//! Der Editor bekommt einen [`Entwurf`]: die Angaben des Kopfes in einfacher
+//! Form und den Text als Absätze mit ihren festen IDs. Beim Speichern wird
+//! der Entwurf in die Datei zurückgeschrieben. Alles, was der Entwurf nicht
+//! kennt (Herkunft, Beziehungen, unbekannte Angaben), bleibt unverändert.
+//! Hat sich die Datei seit dem Lesen geändert, wird nicht überschrieben.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::verzeichnis::Verzeichnis;
+use super::suche::Filterwert;
+use super::{Wiki, wert_texte, zufallszahl};
+use crate::artikel::kopf::{Angabe, Feld, Wert};
+use crate::artikel::text::{self, Absatz};
+use crate::artikel::Artikel;
+use crate::aufbau::{Aufbau, Feldart};
+use crate::dateiname::{dateiname, freier_pfad};
+use crate::fehler::{Ergebnis, Fehler};
+use crate::kennung::{AbsatzId, Kennung};
+use crate::sicht::Sicht;
+use crate::zeit::{Weltdatum, Zeitraum};
+
+/// Schlüssel im Kopf für die Karten, die unter einem Artikel stehen. Fehlt
+/// er, gelten die Karten aus Kanka.
+pub const KARTEN: &str = "karten";
+
+// ---------- Der Entwurf ----------
+
+/// Ein Wert eines Feldes, wie ihn das Formular zeigt.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Werteingabe {
+    pub wert: String,
+    pub rolle: Option<String>,
+    pub von: Option<String>,
+    pub bis: Option<String>,
+    pub nur_spielleitung: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Feldeingabe {
+    pub kennung: String,
+    pub werte: Vec<Werteingabe>,
+}
+
+/// Ein Absatz im Editor. Neue Absätze haben noch keine ID.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Absatzeingabe {
+    pub id: Option<String>,
+    pub text: String,
+    pub nur_spielleitung: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entwurf {
+    pub kennung: String,
+    /// Der Änderungszeitpunkt der Datei, als der Entwurf gelesen wurde.
+    pub basis: Timestamp,
+    pub titel: String,
+    pub typ: String,
+    #[serde(default)]
+    pub unter: Option<String>,
+    #[serde(default)]
+    pub uebergeordnet: Option<String>,
+    #[serde(default)]
+    pub nur_spielleitung: bool,
+    #[serde(default)]
+    pub stand: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub bild: Option<String>,
+    /// Beginn und Ende, wie sie eingegeben werden, etwa „3.7.200 v.d.g.K“.
+    #[serde(default)]
+    pub von: Option<String>,
+    #[serde(default)]
+    pub bis: Option<String>,
+    #[serde(default)]
+    pub kalender: Option<String>,
+    #[serde(default)]
+    pub felder: Vec<Feldeingabe>,
+    #[serde(default)]
+    pub absaetze: Vec<Absatzeingabe>,
+    /// Der ganze Text als Markdown aus der Quelltext-Ansicht. Ist er gesetzt,
+    /// ersetzt er `absaetze`; die IDs werden den Absätzen zugeordnet, die
+    /// gleich geblieben sind oder an ihrer Stelle stehen.
+    #[serde(default)]
+    pub quelltext: Option<String>,
+    /// Kennungen der Karten unter dem Artikel.
+    #[serde(default)]
+    pub karten: Vec<String>,
+    /// Titel der Artikel, auf die der Entwurf zeigt (Oberartikel, Karten,
+    /// Kalender, Verweis-Felder), damit das Formular Namen statt Kennungen
+    /// zeigt. Nur zur Anzeige, beim Speichern ohne Bedeutung.
+    #[serde(default)]
+    pub namen: BTreeMap<String, String>,
+}
+
+/// Ein Feld im Kopf-Formular, mit den Werten, die es schon gibt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Formularfeld {
+    pub kennung: String,
+    pub name: String,
+    pub art: Feldart,
+    pub optionen: Vec<String>,
+    /// Bei Verweisen die Kategorien, auf die das Feld zeigen darf.
+    pub ziel: Vec<String>,
+    pub mehrfach: bool,
+    pub mit_zeit: bool,
+    pub mit_rolle: bool,
+    /// Vorhandene Werte zum Vorschlagen, die häufigsten zuerst.
+    pub vorschlaege: Vec<Filterwert>,
+}
+
+/// Was nach dem Speichern gilt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gespeichert {
+    pub kennung: String,
+    /// Neue Basis für das nächste Speichern.
+    pub basis: Timestamp,
+    /// Die Datei hat einen neuen Namen oder Ordner bekommen.
+    pub verschoben: bool,
+    /// Je Absatz des Entwurfs die ID, die er jetzt hat (in der
+    /// Quelltext-Ansicht leer). So behält ein neuer Absatz beim nächsten
+    /// Speichern seine ID.
+    pub ids: Vec<Option<String>>,
+}
+
+/// Was das Kopf-Formular zu einer Kategorie braucht.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Formular {
+    pub felder: Vec<Formularfeld>,
+    /// Die Bearbeitungsstände aus dem Aufbau, der neueste zuletzt.
+    pub staende: Vec<String>,
+}
+
+/// Ein Datum so, wie man es eintippt: „34.7.1215“ oder „200 v.d.g.K“.
+pub fn datum_als_eingabe(d: &Weltdatum) -> String {
+    let jahr = if d.jahr < 0 { format!("{} v.d.g.K", d.jahr.unsigned_abs()) } else { d.jahr.to_string() };
+    match (d.tag, d.monat) {
+        (Some(t), Some(m)) => format!("{t}.{m}.{jahr}"),
+        (None, Some(m)) => format!("{m}.{jahr}"),
+        _ => jahr,
+    }
+}
+
+fn ist_geheim(sicht: Option<&Sicht>) -> bool {
+    sicht.is_some_and(|s| *s != Sicht::Alle)
+}
+
+/// Der neue Wert der Sichtbarkeit: Eine Auswahl von Spielern bleibt erhalten,
+/// solange „geheim“ angehakt bleibt.
+fn sicht_nach(alt: Option<&Sicht>, geheim: bool) -> Option<Sicht> {
+    match (alt, geheim) {
+        (Some(s @ Sicht::Auswahl { .. }), true) => Some(s.clone()),
+        (_, true) => Some(Sicht::Spielleiter),
+        (_, false) => None,
+    }
+}
+
+impl Wiki<'_> {
+    /// Liest einen Artikel als Entwurf für den Editor.
+    pub fn entwurf(&self, kennung: &str) -> Ergebnis<Entwurf> {
+        let kennung = Kennung::parse(kennung)?;
+        let artikel = self.verzeichnis.lies(&kennung)?;
+        let k = &artikel.kopf;
+        let defs = self.aufbau.kategorie(&k.typ).map(|c| c.felder.as_slice()).unwrap_or(&[]);
+        let mut felder: Vec<Feldeingabe> = defs.iter().map(|d| Feldeingabe { kennung: d.kennung.clone(), werte: Vec::new() }).collect();
+        for (name, feld) in &k.felder {
+            let werte: Vec<Werteingabe> = match feld {
+                Feld::Einfach(w) => wert_texte(w).into_iter().map(|wert| Werteingabe { wert, ..Default::default() }).collect(),
+                Feld::Angaben(liste) => liste
+                    .iter()
+                    .flat_map(|a| {
+                        wert_texte(&a.wert).into_iter().map(move |wert| Werteingabe {
+                            wert,
+                            rolle: a.rolle.clone(),
+                            von: a.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
+                            bis: a.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
+                            nur_spielleitung: ist_geheim(a.sicht.as_ref()),
+                        })
+                    })
+                    .collect(),
+            };
+            match felder.iter_mut().find(|f| f.kennung == *name) {
+                Some(f) => f.werte = werte,
+                None => felder.push(Feldeingabe { kennung: name.clone(), werte }),
+            }
+        }
+        let absaetze = artikel
+            .absaetze
+            .iter()
+            .map(|a| Absatzeingabe {
+                id: a.id.as_ref().map(|i| i.to_string()),
+                text: a.text.clone(),
+                nur_spielleitung: ist_geheim(a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref())),
+            })
+            .collect();
+        let mut namen = BTreeMap::new();
+        let karten: Vec<String> = self.karten(&artikel).into_iter().map(|k| k.kennung).collect();
+        let verweise = defs.iter().filter(|d| d.art == Feldart::Verweis).flat_map(|d| felder.iter().filter(move |f| f.kennung == d.kennung)).flat_map(|f| f.werte.iter().map(|w| w.wert.clone()));
+        let kalender = k.zeit.as_ref().and_then(|z| z.kalender.as_ref()).map(|z| z.als_str().to_string());
+        for kennung in k.uebergeordnet.iter().map(|u| u.als_str().to_string()).chain(karten.iter().cloned()).chain(kalender).chain(verweise.collect::<Vec<_>>()) {
+            if let Some(e) = self.verzeichnis.finde_str(&kennung) {
+                namen.insert(kennung, e.titel.clone());
+            }
+        }
+        Ok(Entwurf {
+            kennung: k.id.als_str().to_string(),
+            basis: k.geaendert,
+            titel: k.titel.clone(),
+            typ: k.typ.clone(),
+            unter: k.unter.clone(),
+            uebergeordnet: k.uebergeordnet.as_ref().map(|u| u.als_str().to_string()),
+            nur_spielleitung: k.sicht != Sicht::Alle,
+            stand: k.stand.clone(),
+            tags: k.tags.clone(),
+            bild: k.bild.clone(),
+            von: k.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
+            bis: k.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
+            kalender: k.zeit.as_ref().and_then(|z| z.kalender.as_ref()).map(|z| z.als_str().to_string()),
+            felder,
+            absaetze,
+            quelltext: None,
+            karten,
+            namen,
+        })
+    }
+
+    /// Die Felder einer Kategorie für das Kopf-Formular.
+    pub fn formular(&self, typ: &str) -> Formular {
+        Formular { felder: self.formularfelder(typ), staende: self.aufbau.staende.clone() }
+    }
+
+    fn formularfelder(&self, typ: &str) -> Vec<Formularfeld> {
+        let Some(kat) = self.aufbau.kategorie(typ) else {
+            return Vec::new();
+        };
+        let mut vorhanden = self.suchfilter(Some(typ)).felder;
+        kat.felder
+            .iter()
+            .map(|d| {
+                let mut vorschlaege = vorhanden.iter_mut().find(|f| f.kennung == d.kennung).map(|f| std::mem::take(&mut f.werte)).unwrap_or_default();
+                vorschlaege.sort_by_key(|v| std::cmp::Reverse(v.anzahl));
+                Formularfeld {
+                    kennung: d.kennung.clone(),
+                    name: d.name.clone(),
+                    art: d.art,
+                    optionen: d.optionen.clone(),
+                    ziel: d.ziel.clone(),
+                    mehrfach: d.mehrfach,
+                    mit_zeit: d.mit_zeit,
+                    mit_rolle: d.mit_rolle,
+                    vorschlaege,
+                }
+            })
+            .collect()
+    }
+
+    /// Ein zufälliger Tag im Jahr `jahr` nach den Monaten des Kalenders.
+    /// Mit `nicht_vor` liegt er nie davor (für den Tod nach der Geburt).
+    pub fn zufallsdatum(&self, kalender: &str, jahr: i32, nicht_vor: Option<Weltdatum>) -> Ergebnis<Weltdatum> {
+        let kennung = Kennung::parse(kalender)?;
+        let a = self.verzeichnis.lies(&kennung)?;
+        let laengen: Vec<u16> = a
+            .kopf
+            .herkunft
+            .get("daten")
+            .and_then(|d| d["months"].as_array())
+            .map(|m| m.iter().map(|x| x["length"].as_u64().unwrap_or(0).min(400) as u16).collect())
+            .unwrap_or_default();
+        let tage: Vec<(u16, u16)> = laengen.iter().enumerate().flat_map(|(m, &l)| (1..=l).map(move |t| (m as u16 + 1, t))).collect();
+        let frueheste = nicht_vor.filter(|d| d.jahr == jahr).map(|d| (d.monat.unwrap_or(1), d.tag.unwrap_or(1)));
+        let moegliche: Vec<&(u16, u16)> = tage.iter().filter(|t| frueheste.is_none_or(|f| **t >= f)).collect();
+        if moegliche.is_empty() {
+            return Err(Fehler::UngueltigesDatum(format!("{} hat keine Monate mit Tagen", a.kopf.titel)));
+        }
+        let (m, t) = *moegliche[zufallszahl() % moegliche.len()];
+        Ok(Weltdatum::tag(jahr, m, t))
+    }
+}
+
+// ---------- Speichern ----------
+
+/// Wo ein Artikel seiner Kategorie, Unter-Kategorie und seinem Titel nach liegt.
+fn ordner_fuer(artikel_ordner: &Path, aufbau: &Aufbau, typ: &str, unter: Option<&str>) -> PathBuf {
+    let name = aufbau.kategorie(typ).map_or_else(|| typ.to_string(), |k| k.name.clone());
+    let mut ordner = artikel_ordner.join(dateiname(&name));
+    if let Some(u) = unter.filter(|u| !u.trim().is_empty()) {
+        ordner.push(dateiname(u));
+    }
+    ordner
+}
+
+fn text_oder_zahl(art: Option<Feldart>, wert: &str) -> Wert {
+    let wert = wert.trim();
+    if art == Some(Feldart::Zahl) {
+        if let Ok(z) = wert.parse::<i64>() {
+            return Wert::Ganzzahl(z);
+        }
+        if let Ok(z) = wert.replace(',', ".").parse::<f64>() {
+            return Wert::Zahl(z);
+        }
+    }
+    Wert::Text(wert.to_string())
+}
+
+fn datum(text: &Option<String>) -> Ergebnis<Option<Weltdatum>> {
+    match text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => Weltdatum::parse(t).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Ordnet neuen Absätzen die IDs alter zu: gleicher Text behält seine ID,
+/// ein geänderter Absatz die ID des alten an derselben Stelle.
+pub fn ordne_ids(alt: &[Absatz], neu: &[String]) -> Vec<Option<AbsatzId>> {
+    let (n, m) = (alt.len(), neu.len());
+    // Längste gemeinsame Folge gleicher Texte.
+    let mut l = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            l[i][j] = if alt[i].text.trim() == neu[j].trim() { l[i + 1][j + 1] + 1 } else { l[i + 1][j].max(l[i][j + 1]) };
+        }
+    }
+    let mut ids = vec![None; m];
+    let (mut i, mut j) = (0, 0);
+    let (mut frei_alt, mut frei_neu) = (Vec::new(), Vec::new());
+    let verteile = |frei_alt: &mut Vec<usize>, frei_neu: &mut Vec<usize>, ids: &mut Vec<Option<AbsatzId>>| {
+        for (a, b) in frei_alt.drain(..).zip(frei_neu.drain(..)) {
+            ids[b] = alt[a].id.clone();
+        }
+        frei_alt.clear();
+        frei_neu.clear();
+    };
+    while i < n && j < m {
+        if alt[i].text.trim() == neu[j].trim() {
+            verteile(&mut frei_alt, &mut frei_neu, &mut ids);
+            ids[j] = alt[i].id.clone();
+            i += 1;
+            j += 1;
+        } else if l[i + 1][j] >= l[i][j + 1] {
+            frei_alt.push(i);
+            i += 1;
+        } else {
+            frei_neu.push(j);
+            j += 1;
+        }
+    }
+    frei_alt.extend(i..n);
+    frei_neu.extend(j..m);
+    verteile(&mut frei_alt, &mut frei_neu, &mut ids);
+    ids
+}
+
+impl Wiki<'_> {
+    /// Schreibt einen Entwurf in seine Datei. Ändern sich Titel, Kategorie oder
+    /// Unter-Kategorie, zieht die Datei an ihren neuen Platz um.
+    pub fn speichere(&self, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespeichert> {
+        speichere(self, entwurf, erzwingen)
+    }
+}
+
+fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespeichert> {
+    let (verzeichnis, aufbau) = (wiki.verzeichnis, wiki.aufbau);
+    let kennung = Kennung::parse(&entwurf.kennung)?;
+    let datei = verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(entwurf.kennung.clone()))?;
+    let mut artikel = Artikel::lies_datei(&datei)?;
+    let bisherige_karten: Vec<String> = wiki.karten(&artikel).into_iter().map(|k| k.kennung).collect();
+    if !erzwingen && artikel.kopf.geaendert != entwurf.basis {
+        return Err(Fehler::ArtikelGeaendert(artikel.kopf.titel.clone()));
+    }
+    let titel = entwurf.titel.split_whitespace().collect::<Vec<_>>().join(" ");
+    if titel.is_empty() {
+        return Err(Fehler::NameLeer);
+    }
+    let k = &mut artikel.kopf;
+    let alter_ort = (k.titel.clone(), k.typ.clone(), k.unter.clone());
+    k.titel = titel;
+    k.typ = entwurf.typ.clone();
+    k.unter = entwurf.unter.clone().filter(|u| !u.trim().is_empty());
+    k.uebergeordnet = match entwurf.uebergeordnet.as_deref().filter(|u| !u.trim().is_empty()) {
+        Some(u) => Some(Kennung::parse(u)?).filter(|u| *u != kennung),
+        None => None,
+    };
+    k.sicht = sicht_nach(Some(&k.sicht), entwurf.nur_spielleitung).unwrap_or(Sicht::Alle);
+    k.stand = entwurf.stand.clone().filter(|s| !s.trim().is_empty());
+    k.tags = entwurf.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
+    k.bild = entwurf.bild.clone().filter(|b| !b.trim().is_empty());
+
+    let (von, bis) = (datum(&entwurf.von)?, datum(&entwurf.bis)?);
+    let kalender = match entwurf.kalender.as_deref().filter(|k| !k.trim().is_empty()) {
+        Some(kal) => Some(Kennung::parse(kal)?),
+        None => None,
+    };
+    k.zeit = (von.is_some() || bis.is_some()).then_some(Zeitraum { von, bis, kalender });
+
+    // Felder: einfache Werte bleiben einfach, mit Rolle, Zeit oder Geheimnis werden sie zu Angaben.
+    let defs = aufbau.kategorie(&k.typ).map(|c| c.felder.clone()).unwrap_or_default();
+    let mut felder: BTreeMap<String, Feld> = BTreeMap::new();
+    for f in &entwurf.felder {
+        let def = defs.iter().find(|d| d.kennung == f.kennung);
+        let art = def.map(|d| d.art);
+        let werte: Vec<&Werteingabe> = f.werte.iter().filter(|w| !w.wert.trim().is_empty()).collect();
+        if werte.is_empty() || f.kennung.trim().is_empty() {
+            continue;
+        }
+        let schlicht = werte.iter().all(|w| w.rolle.as_deref().is_none_or(|r| r.trim().is_empty()) && datum(&w.von).ok().flatten().is_none() && datum(&w.bis).ok().flatten().is_none() && !w.nur_spielleitung);
+        let alt: Vec<Angabe> = match k.felder.get(&f.kennung) {
+            Some(Feld::Angaben(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        let feld = if schlicht && werte.len() == 1 && !def.is_some_and(|d| d.mehrfach) {
+            Feld::Einfach(text_oder_zahl(art, &werte[0].wert))
+        } else if schlicht && art != Some(Feldart::Zahl) {
+            Feld::Einfach(Wert::Liste(werte.iter().map(|w| w.wert.trim().to_string()).collect()))
+        } else {
+            let mut angaben = Vec::new();
+            for (i, w) in werte.iter().enumerate() {
+                let (von, bis) = (datum(&w.von)?, datum(&w.bis)?);
+                let alte_sicht = alt.get(i).and_then(|a| a.sicht.as_ref());
+                angaben.push(Angabe {
+                    wert: text_oder_zahl(art, &w.wert),
+                    zeit: (von.is_some() || bis.is_some()).then(|| Zeitraum { von, bis, kalender: alt.get(i).and_then(|a| a.zeit.as_ref()).and_then(|z| z.kalender.clone()) }),
+                    sicht: sicht_nach(alte_sicht, w.nur_spielleitung),
+                    rolle: w.rolle.as_ref().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
+                });
+            }
+            Feld::Angaben(angaben)
+        };
+        felder.insert(f.kennung.clone(), feld);
+    }
+    k.felder = felder;
+
+    // Karten: Nur wenn die Liste von der bisherigen abweicht, steht sie fortan im Kopf.
+    let karten: Vec<String> = entwurf.karten.iter().filter_map(|k| Kennung::parse(k).ok()).map(|k| k.als_str().to_string()).collect();
+    if karten != bisherige_karten {
+        k.weitere.insert(KARTEN.into(), serde_json::json!(karten));
+    }
+
+    // Text: Absätze mit ihren IDs, das Geheimnis je Absatz im Kopf.
+    let alte_absaetze = artikel.absaetze.clone();
+    let alte_angaben = artikel.kopf.absaetze.clone();
+    let mut neue: Vec<(Absatz, bool)> = Vec::new();
+    // Je Block des Entwurfs: an welcher Stelle sein erster Absatz steht.
+    let mut erste: Vec<(usize, usize)> = Vec::new();
+    match &entwurf.quelltext {
+        Some(q) => {
+            let teile: Vec<String> = text::zerlege(q).into_iter().map(|a| a.text).collect();
+            let ids = ordne_ids(&alte_absaetze, &teile);
+            for (t, id) in teile.into_iter().zip(ids) {
+                let geheim = id.as_ref().and_then(|i| alte_angaben.get(i)).is_some_and(|a| ist_geheim(a.sicht.as_ref()));
+                neue.push((Absatz { id, text: t }, geheim));
+            }
+        }
+        None => {
+            let mut vergeben = BTreeSet::new();
+            for (block, e) in entwurf.absaetze.iter().enumerate() {
+                // Ein Block mit Leerzeilen darin wird zu mehreren Absätzen; die ID bleibt beim ersten.
+                for (i, teil) in text::zerlege(&e.text).into_iter().enumerate() {
+                    let id = if i == 0 { e.id.as_deref().and_then(|x| AbsatzId::parse(x).ok()).filter(|x| vergeben.insert(x.clone())) } else { None };
+                    neue.push((Absatz { id, text: teil.text }, e.nur_spielleitung));
+                    if i == 0 {
+                        erste.push((block, neue.len() - 1));
+                    }
+                }
+            }
+        }
+    }
+    artikel.absaetze = neue.iter().map(|(a, _)| a.clone()).collect();
+    text::vergib_ids(&mut artikel.absaetze);
+    let mut angaben = BTreeMap::new();
+    for (a, (_, geheim)) in artikel.absaetze.iter().zip(&neue) {
+        let id = a.id.clone().expect("Jeder Absatz hat jetzt eine ID");
+        let mut x = alte_angaben.get(&id).cloned().unwrap_or_default();
+        x.sicht = sicht_nach(x.sicht.as_ref(), *geheim);
+        if !x.ist_leer() {
+            angaben.insert(id, x);
+        }
+    }
+    artikel.kopf.absaetze = angaben;
+
+    // Neuer Platz, wenn sich Titel oder Kategorie geändert haben.
+    let k = &artikel.kopf;
+    let verschoben = alter_ort != (k.titel.clone(), k.typ.clone(), k.unter.clone());
+    let ziel = if verschoben {
+        let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, &k.typ, k.unter.as_deref());
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        freier_pfad(&ordner, &dateiname(&k.titel), "md")
+    } else {
+        datei.clone()
+    };
+    artikel.speichere_datei(&ziel)?;
+    if ziel != datei {
+        fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
+    }
+    let mut ids = vec![None; if entwurf.quelltext.is_some() { 0 } else { entwurf.absaetze.len() }];
+    for (block, stelle) in erste {
+        ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
+    }
+    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: artikel.kopf.geaendert, verschoben, ids })
+}
+
+/// Legt einen neuen, leeren Artikel an. Er ist für alle sichtbar und hat den
+/// neuesten Stand des Aufbaus.
+pub fn lege_an(verzeichnis: &Verzeichnis, aufbau: &Aufbau, titel: &str, typ: &str, unter: Option<&str>, uebergeordnet: Option<&str>) -> Ergebnis<Kennung> {
+    let titel = titel.split_whitespace().collect::<Vec<_>>().join(" ");
+    if titel.is_empty() {
+        return Err(Fehler::NameLeer);
+    }
+    let mut artikel = Artikel::neu(&titel, typ);
+    let k = &mut artikel.kopf;
+    k.unter = unter.map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
+    k.sicht = Sicht::Alle;
+    k.stand = aufbau.staende.last().cloned();
+    k.uebergeordnet = match uebergeordnet.filter(|u| !u.trim().is_empty()) {
+        Some(u) => Some(Kennung::parse(u)?),
+        None => None,
+    };
+    let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, typ, k.unter.as_deref());
+    fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+    let pfad = freier_pfad(&ordner, &dateiname(&titel), "md");
+    let kennung = artikel.kopf.id.clone();
+    artikel.speichere_datei(&pfad)?;
+    Ok(kennung)
+}
+
+// ---------- Bilder ----------
+
+/// Dateiendungen, die als Bild in den Text dürfen.
+pub const BILDENDUNGEN: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"];
+/// Größer darf ein eingefügtes Bild nicht sein.
+const BILD_HOECHSTENS: usize = 50 * 1024 * 1024;
+/// Ordner im Medienordner für Bilder aus dem Editor.
+const BILDORDNER: &str = "bilder";
+
+/// Legt ein Bild im Medienordner ab und liefert den Pfad darin, wie er in
+/// den Text kommt: `![Name](bilder/name.png)`. Ist der Admin-Schutz an,
+/// wird es dabei verschlüsselt.
+pub fn lege_bild_ab(medien: &Path, name: &str, daten: &[u8]) -> Ergebnis<String> {
+    let pfad = Path::new(name);
+    let endung = pfad.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !BILDENDUNGEN.contains(&endung.as_str()) || daten.is_empty() || daten.len() > BILD_HOECHSTENS {
+        return Err(Fehler::KeinBild(PathBuf::from(name)));
+    }
+    let stamm = pfad.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ordner = medien.join(BILDORDNER);
+    fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+    // Ohne Leerzeichen, damit der Pfad im Markdown-Verweis heil bleibt.
+    let stamm: String = dateiname(&stamm).split_whitespace().collect::<Vec<_>>().join("-");
+    let ziel = (1..)
+        .map(|n| if n == 1 { ordner.join(format!("{stamm}.{endung}")) } else { ordner.join(format!("{stamm}-{n}.{endung}")) })
+        .find(|p| !p.exists())
+        .expect("Irgendein Name ist frei");
+    crate::ablage::schreibe_atomar(&ziel, daten)?;
+    Ok(format!("{BILDORDNER}/{}", ziel.file_name().unwrap_or_default().to_string_lossy()))
+}

@@ -7,6 +7,7 @@
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
   import { aendereWiki, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
 
   const z = holeZustand();
@@ -91,6 +92,9 @@
   {#if bereich?.id}
     {@const id = bereich.id}
     <h2 class="bereichsname"><span class="unsichtbar">Wiki von </span>{bereich.name}</h2>
+    {#if uebersicht}
+      <div class="neu"><NeuerEintrag bereich={id} kategorien={uebersicht.kategorien.filter((k) => !k.ausgeblendet)} /></div>
+    {/if}
     <ul aria-label="Wiki">
       {@render eintrag(`bereich:${id}`, "Wiki-Start", "")}
       {#each kategorien as k (k.kennung)}
@@ -140,6 +144,9 @@
 </nav>
 
 <style>
+  .neu {
+    margin: var(--abstand-1) 0 var(--abstand-2);
+  }
   .suche {
     padding: var(--abstand-2) var(--abstand-2) var(--abstand-1);
   }

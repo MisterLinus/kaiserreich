@@ -18,6 +18,7 @@
   import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Ansicht, type Feldwert, type Knoten } from "../lib/kern";
   import {
     artikelseite,
+    bearbeitungsseite,
     besucht,
     initiale,
     kategorieseite,
@@ -27,6 +28,7 @@
     standart,
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
+  import { medienbilder } from "../lib/medienbilder";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -244,6 +246,9 @@
           {/if}
           <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => (leser.steckbrief = !leser.steckbrief)}>Steckbrief</Knopf>
         {/if}
+        {#if !leser.lesemodus}
+          <Knopf art="neben" onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
+        {/if}
         <Knopf art={leser.lesemodus ? "haupt" : "neben"} aria-pressed={leser.lesemodus} onclick={schalteLesemodus}>
           {leser.lesemodus ? "Lesemodus beenden" : "Lesemodus"}
         </Knopf>
@@ -289,7 +294,7 @@
         </header>
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600}>
+        <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze}>
           {#each a.absaetze as x, i (x.id ?? i)}
             <section class="absatz" class:geheim={x.nur_spielleitung}>
               {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}

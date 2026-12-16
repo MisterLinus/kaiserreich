@@ -6,6 +6,7 @@
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
 pub mod darstellung;
+pub mod schreiben;
 pub mod suche;
 #[cfg(test)]
 mod tests;
@@ -192,6 +193,37 @@ impl<'a> Wiki<'a> {
             return None;
         }
         Some(self.medien.join(bild).to_string_lossy().into_owned())
+    }
+
+    /// Gibt jedem Bild im Text (`data-medien`) seinen Pfad im Medienordner
+    /// mit (`data-pfad`), damit die Oberfläche es laden kann.
+    pub(crate) fn mit_bildpfaden(&self, html: String) -> String {
+        const MARKE: &str = "data-medien=\"";
+        if !html.contains(MARKE) {
+            return html;
+        }
+        let mut aus = String::with_capacity(html.len() + 80);
+        let mut rest = html.as_str();
+        while let Some(start) = rest.find(MARKE) {
+            let wert_ab = start + MARKE.len();
+            let Some(laenge) = rest[wert_ab..].find('"') else { break };
+            let wert = &rest[wert_ab..wert_ab + laenge];
+            aus.push_str(&rest[..wert_ab + laenge + 1]);
+            let roh = wert.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+            if let Some(pfad) = self.bildpfad(&Some(roh)) {
+                aus.push_str(&format!(" data-pfad=\"{}\"", darstellung::esc(&pfad)));
+            }
+            rest = &rest[wert_ab + laenge + 1..];
+        }
+        aus.push_str(rest);
+        aus
+    }
+
+    /// Stellt Markdown-Absätze für die Vorschau im Editor dar.
+    pub fn vorschau(&self, texte: &[String]) -> Vec<String> {
+        let ziel = |k: &str| self.verzeichnis.finde_str(k).map(|e| Ziel { titel: e.titel.clone() });
+        let mut d = Darsteller::neu(&ziel);
+        texte.iter().map(|t| self.mit_bildpfaden(d.absatz(t).0)).collect()
     }
 
     pub fn kurz(&self, e: &Eintrag) -> Kurz {
@@ -468,6 +500,7 @@ impl<'a> Wiki<'a> {
             if let Some(u) = ueberschrift.clone() {
                 inhalt.push(u);
             }
+            let html = self.mit_bildpfaden(html);
             absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, ueberschrift });
         }
 
@@ -660,7 +693,20 @@ impl<'a> Wiki<'a> {
 
     /// Karten, die zu diesem Artikel gehören. Heute aus Kanka: eine Karte
     /// gehört zu dem Ort, den Kanka bei ihr nennt.
-    fn karten(&self, artikel: &Artikel) -> Vec<Kartenbezug> {
+    pub(crate) fn karten(&self, artikel: &Artikel) -> Vec<Kartenbezug> {
+        // In der App gewählte Karten gehen den Karten aus Kanka vor.
+        if let Some(liste) = artikel.kopf.weitere.get(schreiben::KARTEN).and_then(|w| w.as_array()) {
+            return liste
+                .iter()
+                .filter_map(|k| self.verzeichnis.finde_str(k.as_str()?))
+                .map(|e| Kartenbezug {
+                    kennung: e.kennung.als_str().to_string(),
+                    titel: e.titel.clone(),
+                    bild: self.bildpfad(&e.bild),
+                    nur_spielleitung: e.nur_spielleitung,
+                })
+                .collect();
+        }
         let eigen = self.verzeichnis.finde(&artikel.kopf.id).and_then(|e| e.kanka.clone());
         let Some((ordner, nummer)) = eigen else {
             return Vec::new();
@@ -944,7 +990,7 @@ fn sortiere(liste: &mut [&Eintrag], s: Sortierung) {
     }
 }
 
-fn zufallszahl() -> usize {
+pub(crate) fn zufallszahl() -> usize {
     let mut b = [0u8; 8];
     getrandom::fill(&mut b).expect("Das Betriebssystem liefert keine Zufallszahlen");
     u64::from_le_bytes(b) as usize

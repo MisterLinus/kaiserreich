@@ -992,6 +992,8 @@ fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, z
         .min_inner_size(640.0, 480.0)
         .decorations(false)
         .shadow(true)
+        // Bilder lassen sich in den Editor ziehen; das übernimmt die Seite selbst.
+        .disable_drag_drop_handler()
         .visible(false)
         .additional_browser_args(BROWSER_SCHALTER);
     if let Some((x, y)) = zeiger {
@@ -1599,6 +1601,15 @@ pub fn run() {
             wikibefehle::wiki_zuletzt,
             wikibefehle::wiki_zufall,
             wikibefehle::wiki_bildmitte,
+            wikibefehle::wiki_entwurf,
+            wikibefehle::wiki_formular,
+            wikibefehle::wiki_vorschau,
+            wikibefehle::wiki_speichern,
+            wikibefehle::wiki_anlegen,
+            wikibefehle::wiki_loeschen,
+            wikibefehle::wiki_zufallsdatum,
+            wikibefehle::wiki_bild_ablegen,
+            wikibefehle::wiki_bild_waehlen,
             wikibefehle::wiki_bilder,
             wikibefehle::wiki_einstellungen_speichern,
             schutzbefehle::schutz_merken_beenden,
