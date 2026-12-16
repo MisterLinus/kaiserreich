@@ -98,6 +98,7 @@ vi.mock("./lib/kern", async (original) => ({
   ladeZuletzt: vi.fn(),
   ladeZufall: vi.fn(),
   ladeBilderliste: vi.fn(),
+  oeffneAdresse: vi.fn(),
   speichereWikieinstellungen: vi.fn(),
   setzeBildmitte: vi.fn(),
 }));
@@ -187,6 +188,7 @@ import {
   ladeWikiuebersicht,
   ladeWikiliste,
   ladeArtikelansicht,
+  oeffneAdresse,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
@@ -2723,7 +2725,7 @@ describe("Wiki lesen", () => {
     kalender: [],
     standardkalender: null,
   };
-  const ansicht = (k: Kurz, html: string): Ansicht => ({
+  const ansicht = (k: Kurz, html: string, erwaehnungen: Ansicht["erwaehnungen"] = []): Ansicht => ({
     kennung: k.kennung,
     titel: k.titel,
     typ: "lebewesen",
@@ -2753,6 +2755,7 @@ describe("Wiki lesen", () => {
     ],
     untereintraege: [],
     karten: [],
+    erwaehnungen,
     erstellt: "2026-12-01T10:00:00Z",
     geaendert: "2026-12-01T10:00:00Z",
   });
@@ -2833,6 +2836,34 @@ describe("Wiki lesen", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Steckbrief" }));
     expect(screen.queryByRole("complementary", { name: "Steckbrief" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Steckbrief" }));
+  });
+
+  it("zeigt ganz unten, wer den Artikel erwähnt, und klappt den Rest auf", async () => {
+    const erwaehnt = (i: number) => ({ kennung: `erw${String(i).padStart(6, "0")}`, titel: `Erwähnt ${i}`, kategorie: "Welt", unter: "Orte", nur_spielleitung: false, gegenseitig: false });
+    const liste = [{ ...erwaehnt(0), titel: "Bert", kennung: "bert00001", nur_spielleitung: true, gegenseitig: true }, ...Array.from({ length: 11 }, (_, i) => erwaehnt(i + 1))];
+    vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) =>
+      kennung === "anna00001" ? ansicht(anna, `<p>Siehe <a class="extern" href="https://example.org/karte" data-extern="1">die Karte</a>.</p>`, liste) : ansicht(bert, "<p>Bert.</p>"),
+    );
+    vi.mocked(oeffneAdresse).mockResolvedValue();
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    const bereich = within(await screen.findByRole("region", { name: /Wird erwähnt in/ }));
+    expect(bereich.getByRole("heading").textContent).toContain("12");
+    expect(bereich.getAllByRole("listitem"), "zuerst stehen zehn da").toHaveLength(10);
+    expect(bereich.getAllByRole("listitem")[0].textContent).toContain("Bert");
+    expect(bereich.getAllByRole("listitem")[0].textContent, "Geheimes mit Wort").toContain("Nur Spielleitung");
+    await fireEvent.click(bereich.getByRole("button", { name: "Alle 12 anzeigen" }));
+    expect(bereich.getAllByRole("listitem")).toHaveLength(12);
+    await fireEvent.click(bereich.getByRole("button", { name: "Weniger anzeigen" }));
+    expect(bereich.getAllByRole("listitem")).toHaveLength(10);
+
+    await fireEvent.click(screen.getByRole("link", { name: "die Karte" }));
+    expect(oeffneAdresse, "Links nach außen gehen an den Browser").toHaveBeenCalledWith("https://example.org/karte");
+
+    await fireEvent.click(bereich.getByRole("link", { name: "Bert" }));
+    expect(await screen.findByRole("heading", { name: "Bert", level: 1 })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /Wird erwähnt in/ }), "ohne Erwähnungen kein Abschnitt").toBeNull();
   });
 
   it("speichert einen Zufallsplatz mit eigener Überschrift", async () => {

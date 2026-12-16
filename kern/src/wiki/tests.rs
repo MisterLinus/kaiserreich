@@ -377,3 +377,61 @@ fn einstellungen_bleiben_in_grenzen_und_reisen_mit() {
     let alt: crate::datenordner::Bereichseinstellungen = toml::from_str("menue_hintergruende = false").unwrap();
     assert_eq!(alt.wiki, Wikieinstellungen::default());
 }
+
+// ---------- Verweise und Rückverweise ----------
+
+#[test]
+fn verweisziele_im_text() {
+    let text = "[A](artikel:aaaa00001) und [B](artikel: bbbb00001 ) und [A](artikel:aaaa00001)\n```\n[C](artikel:cccc00001)\n```\n[außen](https://x.de)";
+    assert_eq!(darstellung::verweisziele(text), ["aaaa00001", "bbbb00001"]);
+}
+
+#[test]
+fn erwaehnungen_mit_reihenfolge_und_geheimvermerk() {
+    let (ort, mut v, aufbau) = welt();
+    let a = ort.path();
+    // Zora und Altstadt verweisen auf Eishafen, Eishafen selbst auf Zora,
+    // Kurt auf Berta. Berta verweist offen auf Eishafen und geheim auf Kurt.
+    schreibe(a, "Lebewesen/Sonstiges/Zora.md", &artikel("zora00001", "Zora", "lebewesen", "Sonstiges", "", "Aus [Eishafen](artikel:eishafen1)."));
+    schreibe(a, "Welt/Orte/Altstadt.md", &artikel("altstadt1", "Altstadt", "welt", "Orte", "uebergeordnet: eishafen1\n", "Teil von [E](artikel:eishafen1)."));
+    schreibe(a, "Welt/Orte/Eishafen.md", &artikel("eishafen1", "Eishafen", "welt", "Orte", "uebergeordnet: nordreich1\n", "Heimat von [Zora](artikel:zora00001)."));
+    schreibe(a, "Lebewesen/NPC/Kurt.md", &artikel("kurt00001", "Kurt", "lebewesen", "NPC", "uebergeordnet: berta0001\n", "Mann von [Berta](artikel:berta0001)."));
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let einst = Wikieinstellungen::default();
+
+    let eishafen = wiki.ansicht("eishafen1", &einst).unwrap();
+    let namen: Vec<_> = eishafen.erwaehnungen.iter().map(|e| (e.titel.as_str(), e.gegenseitig, e.nur_spielleitung)).collect();
+    // Zora zuerst (Eishafen verweist zurück), dann Berta (selbst einmal erwähnt), dann Altstadt.
+    assert_eq!(namen, [("Zora", true, false), ("Berta", false, false), ("Altstadt", false, false)]);
+    assert_eq!(eishafen.erwaehnungen[1].kategorie.as_deref(), Some("Lebewesen"));
+    assert_eq!(eishafen.erwaehnungen[1].unter.as_deref(), Some("NPC"));
+
+    // Bertas Verweis auf Kurt steht nur in einem geheimen Abschnitt.
+    let kurt = wiki.ansicht("kurt00001", &einst).unwrap();
+    assert_eq!(kurt.erwaehnungen.len(), 1);
+    assert!(kurt.erwaehnungen[0].nur_spielleitung);
+    assert!(kurt.erwaehnungen[0].gegenseitig);
+
+    // Das Verzeichnis folgt den Dateien: Fällt ein Verweis weg, fehlt die Erwähnung.
+    drop(wiki);
+    schreibe(a, "Lebewesen/Sonstiges/Zora.md", &artikel("zora00001", "Zora", "lebewesen", "Sonstiges", "", "Aus dem Norden, nur [ich](artikel:zora00001)."));
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let namen: Vec<_> = wiki.erwaehnungen(&Kennung::parse("eishafen1").unwrap()).into_iter().map(|e| e.titel).collect();
+    assert_eq!(namen, ["Berta", "Altstadt"]);
+    // Ein Verweis auf sich selbst zählt nicht: Zora erwähnt nur noch Eishafen.
+    let namen: Vec<_> = wiki.erwaehnungen(&Kennung::parse("zora00001").unwrap()).into_iter().map(|e| e.titel).collect();
+    assert_eq!(namen, ["Eishafen"]);
+}
+
+#[test]
+fn nur_webseiten_und_mail_gehen_nach_aussen() {
+    for gut in ["https://example.org/a?b=1", "HTTP://example.org", "mailto:jemand@example.org"] {
+        assert!(darstellung::adresse_erlaubt(gut), "{gut}");
+    }
+    for schlecht in ["file:///C:/Windows/system32/calc.exe", "C:\\Programme\\x.exe", "javascript:alert(1)", "https://", "https://a b.de", "mailto:niemand", "ms-settings:", "https://\\\\server\\freigabe"] {
+        assert!(!darstellung::adresse_erlaubt(schlecht), "{schlecht}");
+    }
+}

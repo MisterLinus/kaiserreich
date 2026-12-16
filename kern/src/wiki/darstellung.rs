@@ -566,3 +566,46 @@ pub fn esc(text: &str) -> String {
     }
     aus
 }
+
+/// Die Kennungen aller Artikel, auf die ein Text verweist (`[…](artikel:kennung)`),
+/// in der Reihenfolge ihres ersten Auftretens. Codeblöcke zählen nicht mit,
+/// weil sie auch in der Ansicht keine Verweise zeigen.
+pub fn verweisziele(text: &str) -> Vec<String> {
+    let mut ziele: Vec<String> = Vec::new();
+    let mut im_code = false;
+    for zeile in text.lines() {
+        if zeile.trim_start().starts_with("```") {
+            im_code = !im_code;
+            continue;
+        }
+        if im_code {
+            continue;
+        }
+        let mut rest = zeile;
+        while let Some(stelle) = rest.find("](artikel:") {
+            rest = &rest[stelle + "](artikel:".len()..];
+            let Some(ende) = rest.find(')') else { break };
+            let kennung = rest[..ende].trim();
+            if !kennung.is_empty() && !ziele.iter().any(|z| z == kennung) {
+                ziele.push(kennung.to_string());
+            }
+            rest = &rest[ende..];
+        }
+    }
+    ziele
+}
+
+/// Ob die App eine Adresse im Standard-Browser oder E-Mail-Programm öffnen
+/// darf: nur Webseiten und E-Mail-Adressen, ohne Leer- und Steuerzeichen.
+/// So kann kein Verweis eine Datei oder ein Programm auf dem PC starten.
+pub fn adresse_erlaubt(adresse: &str) -> bool {
+    if adresse.len() > 2000 || adresse.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let klein = adresse.to_ascii_lowercase();
+    if let Some(rest) = klein.strip_prefix("https://").or_else(|| klein.strip_prefix("http://")) {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return !host.is_empty() && !host.contains('\\');
+    }
+    klein.strip_prefix("mailto:").is_some_and(|r| r.contains('@'))
+}

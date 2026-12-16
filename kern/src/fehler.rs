@@ -161,6 +161,12 @@ pub enum Fehler {
     #[error("Es wird gerade schon etwas eingespielt.")]
     EinspielenLaeuft,
 
+    #[error("Diese Adresse öffnet die App nicht. Erlaubt sind Webseiten (http, https) und E-Mail-Adressen (mailto).")]
+    AdresseNichtErlaubt,
+
+    #[error("Der Browser ließ sich nicht öffnen: {grund}")]
+    BrowserFehlt { grund: String },
+
     #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
     Datei {
         pfad: PathBuf,
@@ -229,6 +235,8 @@ impl Fehler {
             Fehler::KeinEinspielbares => "kein_einspielbares",
             Fehler::FremderSchutzDatei => "fremder_schutz_datei",
             Fehler::EinspielenLaeuft => "einspielen_laeuft",
+            Fehler::AdresseNichtErlaubt => "adresse_nicht_erlaubt",
+            Fehler::BrowserFehlt { .. } => "browser_fehlt",
             Fehler::Datei { .. } => "datei",
         }
     }

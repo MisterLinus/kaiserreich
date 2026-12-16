@@ -18,6 +18,7 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::sicht::Sicht;
 use crate::zeit::Weltdatum;
+use super::darstellung;
 
 /// Wo im Bild die Mitte eines Ausschnitts liegt, in Prozent von links und oben.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
@@ -58,6 +59,37 @@ pub struct Eintrag {
     /// Der Kalender der Zeitangabe.
     #[serde(skip)]
     pub kalender: Option<Kennung>,
+    /// Die Artikel, auf die der Text verweist, je Ziel einmal.
+    #[serde(skip)]
+    pub verweise: Vec<Verweis>,
+}
+
+/// Ein Verweis im Text eines Artikels auf einen anderen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verweis {
+    pub ziel: Kennung,
+    /// Er steht nur in Abschnitten, die nicht alle sehen dürfen.
+    pub geheim: bool,
+}
+
+/// Sammelt die Verweise eines Artikels. Steht ein Ziel in einem offenen und
+/// einem geheimen Abschnitt, gilt der Verweis als offen.
+fn verweise(artikel: &Artikel) -> Vec<Verweis> {
+    let mut aus: Vec<Verweis> = Vec::new();
+    for a in &artikel.absaetze {
+        let geheim = a.id.as_ref().and_then(|id| artikel.kopf.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
+        for ziel in darstellung::verweisziele(&a.text) {
+            let Ok(ziel) = Kennung::parse(&ziel) else { continue };
+            if ziel == artikel.kopf.id {
+                continue;
+            }
+            match aus.iter_mut().find(|v| v.ziel == ziel) {
+                Some(v) => v.geheim &= geheim,
+                None => aus.push(Verweis { ziel, geheim }),
+            }
+        }
+    }
+    aus
 }
 
 impl Eintrag {
@@ -93,6 +125,7 @@ impl Eintrag {
             kanka: kanka_ordner.zip(kanka_nummer),
             karte_zu_ort,
             kalender: k.zeit.as_ref().and_then(|z| z.kalender.clone()),
+            verweise: verweise(artikel),
         }
     }
 }
@@ -123,6 +156,8 @@ pub struct Verzeichnis {
     ordner: PathBuf,
     dateien: HashMap<PathBuf, Stand>,
     nach_kennung: HashMap<Kennung, PathBuf>,
+    /// Je Ziel die Artikel, die im Text darauf verweisen, mit dem Geheimvermerk.
+    rueckverweise: HashMap<Kennung, Vec<(Kennung, bool)>>,
     unlesbar: Vec<Unlesbar>,
 }
 
@@ -181,6 +216,15 @@ impl Verzeichnis {
         self.dateien = neu;
         self.unlesbar = unlesbar;
         self.nach_kennung = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (e.kennung.clone(), p.clone()))).collect();
+        // Das Verzeichnis der Verweise entsteht jedes Mal ganz neu aus den
+        // Einträgen; es braucht keine eigene Datei und kann nie veralten.
+        let mut rueck: HashMap<Kennung, Vec<(Kennung, bool)>> = HashMap::new();
+        for e in self.dateien.values().filter_map(|s| s.eintrag.as_ref()) {
+            for v in &e.verweise {
+                rueck.entry(v.ziel.clone()).or_default().push((e.kennung.clone(), v.geheim));
+            }
+        }
+        self.rueckverweise = rueck;
         Ok(())
     }
 
@@ -195,6 +239,11 @@ impl Verzeichnis {
 
     pub fn finde_str(&self, kennung: &str) -> Option<&Eintrag> {
         self.finde(&Kennung::parse(kennung).ok()?)
+    }
+
+    /// Die Artikel, die im Text auf diesen verweisen, mit dem Geheimvermerk.
+    pub fn rueckverweise(&self, kennung: &Kennung) -> &[(Kennung, bool)] {
+        self.rueckverweise.get(kennung).map_or(&[], Vec::as_slice)
     }
 
     pub fn anzahl(&self) -> usize {

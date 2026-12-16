@@ -15,7 +15,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { dateiUrl, fehlertext, ladeArtikelansicht, type Ansicht, type Feldwert, type Knoten } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Ansicht, type Feldwert, type Knoten } from "../lib/kern";
   import {
     artikelseite,
     besucht,
@@ -37,6 +37,10 @@
   let a = $state<Ansicht | null>(null);
   let fehler = $state<string | null>(null);
   let textfeld = $state<HTMLElement | null>(null);
+  /** So viele Erwähnungen stehen zuerst da; der Rest lässt sich aufklappen. */
+  const ERWAEHNUNGEN_ZUERST = 10;
+  /** Die Seite, auf der alle Erwähnungen aufgeklappt sind. */
+  let alleErwaehnungen = $state<string | null>(null);
 
   $effect(() => {
     let aktuell = true;
@@ -80,7 +84,7 @@
     else z.flaeche.zeige(ziel);
   }
 
-  /** Verweise im Text führen zu Artikeln; Adressen nach draußen kommen in die Zwischenablage. */
+  /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
   function klickImText(ereignis: MouseEvent) {
     const link = (ereignis.target as HTMLElement | null)?.closest?.("a");
     if (!link) return;
@@ -93,11 +97,7 @@
       gehe(artikelseite(bereich, link.dataset.artikel), ereignis);
     } else if (link.dataset.extern) {
       ereignis.preventDefault();
-      const adresse = link.getAttribute("href") ?? "";
-      navigator.clipboard?.writeText(adresse).then(
-        () => z.melde(`Die Adresse ist kopiert: ${adresse}`),
-        () => z.melde(`Adresse: ${adresse}`),
-      );
+      oeffneAdresse(link.getAttribute("href") ?? "").catch((f) => z.melde(fehlertext(f)));
     }
   }
 
@@ -339,6 +339,29 @@
                 </figcaption>
               </figure>
             {/each}
+          </section>
+        {/if}
+
+        {#if a.erwaehnungen.length > 0}
+          {@const n = a.erwaehnungen.length}
+          {@const alle = alleErwaehnungen === seite}
+          <section class="erwaehnt" aria-labelledby="erwaehnt-titel">
+            <span class="trennlinie" style:--bild={`url("${schmuckteil("trennlinie")}")`} aria-hidden="true"></span>
+            <h2 id="erwaehnt-titel">Wird erwähnt in <span class="zahl">{`· ${n}`}</span></h2>
+            <ul class="erwaehnungen">
+              {#each alle ? a.erwaehnungen : a.erwaehnungen.slice(0, ERWAEHNUNGEN_ZUERST) as e (e.kennung)}
+                <li>
+                  {@render verweis(e)}
+                  {#if e.kategorie}<span class="leise klein">{` · ${e.kategorie}${e.unter ? ` › ${e.unter}` : ""}`}</span>{/if}
+                  {#if e.nur_spielleitung}<span class="sl-wort"><Zeichen name="schloss" /> Nur Spielleitung</span>{/if}
+                </li>
+              {/each}
+            </ul>
+            {#if n > ERWAEHNUNGEN_ZUERST}
+              <Knopf art="still" aria-expanded={alle} onclick={() => (alleErwaehnungen = alle ? null : seite)}>
+                {alle ? "Weniger anzeigen" : `Alle ${n} anzeigen`}
+              </Knopf>
+            {/if}
           </section>
         {/if}
       </article>
@@ -628,7 +651,8 @@
   }
   .koerper :global(h2),
   .untereintraege h2,
-  .karten h2 {
+  .karten h2,
+  .erwaehnt h2 {
     margin: var(--abstand-6) 0 var(--abstand-3);
     padding-bottom: var(--abstand-1);
     font-family: var(--schrift-titel);
@@ -702,6 +726,34 @@
   .koerper :global(p.mit-initiale::first-letter) {
     /* Der Buchstabe steckt im Zierbild; im Text bleibt er für Vorleseprogramme. */
     font-size: 0;
+  }
+
+  /* ---------- Wird erwähnt in ---------- */
+  .erwaehnt .zahl {
+    font-family: var(--schrift-text);
+    font-size: var(--text-normal);
+    font-weight: 400;
+    color: var(--text-leise);
+  }
+  .erwaehnungen {
+    margin: 0 0 var(--abstand-3);
+    padding: 0;
+    list-style: none;
+    columns: 2 18rem;
+    column-gap: var(--abstand-6);
+  }
+  .erwaehnungen li {
+    break-inside: avoid;
+    padding: var(--abstand-1) 0;
+  }
+  .sl-wort {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    margin-left: var(--abstand-2);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--warnung);
   }
 
   /* ---------- Untereinträge und Karten ---------- */

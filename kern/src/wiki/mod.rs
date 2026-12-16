@@ -24,7 +24,7 @@ use crate::kennung::Kennung;
 use crate::sicht::Sicht;
 use crate::zeit::Weltdatum;
 use darstellung::{Darsteller, Ueberschrift, Ziel};
-pub use verzeichnis::{Bildmitte, Eintrag, Verzeichnis};
+pub use verzeichnis::{Bildmitte, Eintrag, Verweis, Verzeichnis};
 
 // ---------- Einstellungen ----------
 
@@ -506,9 +506,36 @@ impl<'a> Wiki<'a> {
             inhalt,
             untereintraege: self.untereintraege(&k.id),
             karten: self.karten(&artikel),
+            erwaehnungen: self.erwaehnungen(&k.id),
             erstellt: k.erstellt,
             geaendert: k.geaendert,
         })
+    }
+
+    /// Wer auf einen Artikel verweist. Zuerst die Artikel, auf die er selbst
+    /// verweist; dann die, auf die im ganzen Wiki am meisten verwiesen wird,
+    /// etwa das Kaiserreich; zuletzt nach Titel.
+    pub fn erwaehnungen(&self, kennung: &Kennung) -> Vec<Erwaehnung> {
+        let eigene: HashSet<&Kennung> = self.verzeichnis.finde(kennung).map(|e| e.verweise.iter().map(|v| &v.ziel).collect()).unwrap_or_default();
+        let mut liste: Vec<(Erwaehnung, usize)> = self
+            .verzeichnis
+            .rueckverweise(kennung)
+            .iter()
+            .filter_map(|(von, geheim)| {
+                let e = self.verzeichnis.finde(von)?;
+                let erwaehnung = Erwaehnung {
+                    kennung: e.kennung.als_str().to_string(),
+                    titel: e.titel.clone(),
+                    kategorie: self.aufbau.kategorie(&e.typ).map(|c| c.name.clone()),
+                    unter: e.unter.clone(),
+                    nur_spielleitung: e.nur_spielleitung || *geheim,
+                    gegenseitig: eigene.contains(von),
+                };
+                Some((erwaehnung, self.verzeichnis.rueckverweise(von).len()))
+            })
+            .collect();
+        liste.sort_by(|(a, na), (b, nb)| b.gegenseitig.cmp(&a.gegenseitig).then(nb.cmp(na)).then_with(|| vergleich(&a.titel, &b.titel)));
+        liste.into_iter().map(|(e, _)| e).collect()
     }
 
     fn felder(&self, artikel: &Artikel) -> Vec<Feldanzeige> {
@@ -833,6 +860,19 @@ pub struct Kartenbezug {
     pub nur_spielleitung: bool,
 }
 
+/// Ein Artikel, der auf den gezeigten verweist.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Erwaehnung {
+    pub kennung: String,
+    pub titel: String,
+    pub kategorie: Option<String>,
+    pub unter: Option<String>,
+    /// Der ganze Artikel oder jede Stelle mit dem Verweis ist nur für die Spielleitung.
+    pub nur_spielleitung: bool,
+    /// Der gezeigte Artikel verweist auch selbst auf diesen.
+    pub gegenseitig: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Ansicht {
     pub kennung: String,
@@ -855,6 +895,8 @@ pub struct Ansicht {
     pub inhalt: Vec<Ueberschrift>,
     pub untereintraege: Vec<Untergruppe>,
     pub karten: Vec<Kartenbezug>,
+    /// Alle Artikel, die im Text auf diesen verweisen, wichtigste zuerst.
+    pub erwaehnungen: Vec<Erwaehnung>,
     pub erstellt: Timestamp,
     pub geaendert: Timestamp,
 }

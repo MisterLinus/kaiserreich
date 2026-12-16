@@ -1389,6 +1389,8 @@ pub fn run() {
     berichtbefehle::richte_absturzmeldung_ein();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Nur aus der Hülle genutzt, für Verweise nach außen; die Oberfläche hat keine eigenen Rechte daran.
+        .plugin(tauri_plugin_opener::init())
         // Bilder, Videos und Musik aus dem Datenordner, bei Bedarf entschlüsselt.
         .register_asynchronous_uri_scheme_protocol("medien", |umfeld, anfrage, antworter| {
             let app = umfeld.app_handle().clone();
@@ -1589,6 +1591,7 @@ pub fn run() {
             kankabefehle::kanka_entscheiden,
             kankabefehle::kanka_bericht,
             wikibefehle::wiki_uebersicht,
+            wikibefehle::oeffne_adresse,
             wikibefehle::wiki_liste,
             wikibefehle::wiki_artikel,
             wikibefehle::wiki_zuletzt,

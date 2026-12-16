@@ -818,6 +818,16 @@ export interface Knoten {
   kinder: Knoten[];
 }
 /** Alles, was die Leseansicht eines Artikels braucht. Das HTML ist sicher. */
+export interface Erwaehnung {
+  kennung: string;
+  titel: string;
+  kategorie: string | null;
+  unter: string | null;
+  nur_spielleitung: boolean;
+  /** Der gezeigte Artikel verweist auch selbst auf diesen. */
+  gegenseitig: boolean;
+}
+
 export interface Ansicht {
   kennung: string;
   titel: string;
@@ -838,6 +848,8 @@ export interface Ansicht {
   inhalt: Ueberschrift[];
   untereintraege: { name: string; eintraege: Knoten[] }[];
   karten: { kennung: string; titel: string; bild: string | null; nur_spielleitung: boolean }[];
+  /** Wer im Text auf diesen Artikel verweist, wichtigste zuerst. */
+  erwaehnungen: Erwaehnung[];
   erstellt: string;
   geaendert: string;
 }
@@ -848,6 +860,8 @@ export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansich
 /** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
 export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
 export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
+/** Öffnet eine Webseite oder E-Mail-Adresse im Standard-Programm des PCs. */
+export const oeffneAdresse = (adresse: string) => invoke<void>("oeffne_adresse", { adresse });
 export const ladeBilderliste = (id: string) => invoke<Kurz[]>("wiki_bilder", { id });
 export const speichereWikieinstellungen = (id: string, einstellungen: Wikieinstellungen) =>
   invoke<Wikieinstellungen>("wiki_einstellungen_speichern", { id, einstellungen });

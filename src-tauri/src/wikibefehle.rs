@@ -73,6 +73,17 @@ pub(crate) async fn wiki_bilder(zustand: State<'_, Zustand>, id: String) -> Resu
     mit_wiki(&zustand, &id, |w, _| Ok(w.bilder()))
 }
 
+/// Öffnet einen Verweis nach außen im Standard-Browser oder E-Mail-Programm.
+/// Der Kern prüft vorher, dass es wirklich eine Webseite oder E-Mail-Adresse ist.
+#[tauri::command]
+pub(crate) fn oeffne_adresse(app: tauri::AppHandle, adresse: String) -> Result<(), Fehler> {
+    use tauri_plugin_opener::OpenerExt;
+    if !wiki::darstellung::adresse_erlaubt(&adresse) {
+        return Err(Fehler::AdresseNichtErlaubt);
+    }
+    app.opener().open_url(adresse, None::<&str>).map_err(|e| Fehler::BrowserFehlt { grund: e.to_string() })
+}
+
 /// Speichert die Wiki-Einstellungen eines Arbeitsbereichs und sagt es den anderen Fenstern.
 #[tauri::command]
 pub(crate) fn wiki_einstellungen_speichern(
