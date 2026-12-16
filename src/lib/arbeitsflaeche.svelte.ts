@@ -10,7 +10,14 @@ export interface Tab {
   seite: string;
   /** Zählt hoch, wenn der Tab neu geladen wird. */
   stand: number;
+  /** Die Seiten, die der Tab vorher zeigte, die jüngste zuletzt. */
+  zurueck: string[];
+  /** Die Seiten, von denen man zurückgegangen ist, die nächste zuletzt. */
+  vor: string[];
 }
+
+/** So viele Seiten merkt sich ein Tab zum Zurückgehen. */
+const VERLAUF_MAX = 50;
 
 export interface Bereich {
   tabs: Tab[];
@@ -35,7 +42,7 @@ export class Arbeitsflaeche {
   }
 
   #neuerTab(seite: string): Tab {
-    return { nr: this.#naechste++, seite, stand: 0 };
+    return { nr: this.#naechste++, seite, stand: 0, zurueck: [], vor: [] };
   }
 
   #neuerBereich(seite: string): Bereich {
@@ -63,8 +70,29 @@ export class Arbeitsflaeche {
     if (offen) {
       b.aktiv = offen.nr;
     } else {
-      this.aktiverTab(bereich).seite = seite;
+      const tab = this.aktiverTab(bereich);
+      tab.zurueck = [...tab.zurueck, tab.seite].slice(-VERLAUF_MAX);
+      tab.vor = [];
+      tab.seite = seite;
     }
+  }
+
+  /** Geht im aktiven Tab eine Seite zurück (-1) oder wieder vor (1).
+      Liefert, ob es dorthin etwas gab. */
+  blaettere(richtung: -1 | 1, bereich: number = this.fokus): boolean {
+    const tab = this.aktiverTab(bereich);
+    const von = richtung < 0 ? tab.zurueck : tab.vor;
+    if (von.length === 0) return false;
+    const ziel = von[von.length - 1];
+    if (richtung < 0) {
+      tab.zurueck = tab.zurueck.slice(0, -1);
+      tab.vor = [...tab.vor, tab.seite];
+    } else {
+      tab.vor = tab.vor.slice(0, -1);
+      tab.zurueck = [...tab.zurueck, tab.seite];
+    }
+    tab.seite = ziel;
+    return true;
   }
 
   /** Öffnet eine Seite in einem neuen Tab. */
@@ -183,8 +211,8 @@ export class Arbeitsflaeche {
       this.fokus = von;
       return;
     }
-    const { seite, stand } = quelle.tabs[alt];
-    const tab: Tab = { nr: this.#naechste++, seite, stand };
+    const { seite, stand, zurueck, vor } = quelle.tabs[alt];
+    const tab: Tab = { nr: this.#naechste++, seite, stand, zurueck, vor };
     ziel.tabs.splice(Math.max(0, Math.min(ziel.tabs.length, stelle)), 0, tab);
     ziel.aktiv = tab.nr;
     this.entnimm(von, nr);

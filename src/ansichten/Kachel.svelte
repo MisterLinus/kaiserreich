@@ -15,8 +15,12 @@
     /** Eine Zeile unter dem Titel, etwa „gehört zu …“. */
     zusatz?: string;
     klein?: boolean;
+    /** Im Auswählmodus öffnet ein Klick den Artikel nicht. */
+    gesperrt?: boolean;
+    /** Statt zu öffnen: was ein Klick im Auswählmodus tut. */
+    onwahl?: () => void;
   };
-  let { bereich, artikel, kategorie, zusatz = "", klein = false }: Props = $props();
+  let { bereich, artikel, kategorie, zusatz = "", klein = false, gesperrt = false, onwahl }: Props = $props();
   const z = holeZustand();
 
   const seite = $derived(artikelseite(bereich, artikel.kennung));
@@ -25,6 +29,7 @@
   let kaputt = $state(false);
 
   function gehe(ereignis: MouseEvent) {
+    if (gesperrt) return onwahl?.();
     if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }
@@ -33,6 +38,7 @@
 <a
   class="kachel"
   class:klein
+  class:gesperrt
   href="#{seite}"
   onclick={(e) => {
     e.preventDefault();
@@ -69,6 +75,10 @@
 </a>
 
 <style>
+  /* Im Auswählmodus zeigt der Zeiger, dass ein Klick nur auswählt. */
+  .kachel.gesperrt {
+    cursor: copy;
+  }
   .kachel {
     display: flex;
     flex-direction: column;

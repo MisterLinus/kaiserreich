@@ -128,6 +128,12 @@ pub(crate) async fn wiki_zuletzt(zustand: State<'_, Zustand>, id: String, ab: us
     mit_wiki(&zustand, &id, |w, _| Ok(w.zuletzt(ab, anzahl.min(500))))
 }
 
+/// Die direkten Untereinträge eines Artikels aus allen Kategorien.
+#[tauri::command]
+pub(crate) async fn wiki_kinder(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Vec<Kurz>, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.kinder_von(&kaiserreich_kern::kennung::Kennung::parse(&kennung)?)))
+}
+
 /// Je gewählter Kategorie oder Unter-Kategorie ein zufälliger Artikel.
 #[tauri::command]
 pub(crate) async fn wiki_zufall(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Zufallskarte>, Fehler> {

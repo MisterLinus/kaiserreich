@@ -157,6 +157,26 @@ describe("Arbeitsfläche", () => {
     expect(seiten(f)).toEqual([["a"], ["b", "c"]]);
   });
 
+  it("merkt sich je Tab, welche Seiten er vorher zeigte", () => {
+    const f = new Arbeitsflaeche("a");
+    f.zeige("b");
+    f.zeige("c");
+    expect(f.blaettere(-1)).toBe(true);
+    expect(f.aktiveSeite).toBe("b");
+    f.blaettere(-1);
+    expect(f.aktiveSeite).toBe("a");
+    expect(f.blaettere(-1), "weiter zurück geht es nicht").toBe(false);
+    f.blaettere(1);
+    expect(f.aktiveSeite).toBe("b");
+    f.zeige("d");
+    expect(f.blaettere(1), "eine neue Seite löscht das Vor").toBe(false);
+    f.oeffne("x");
+    expect(f.blaettere(-1), "ein neuer Tab beginnt ohne Verlauf").toBe(false);
+    f.weiter(-1);
+    f.blaettere(-1);
+    expect(f.aktiveSeite, "der erste Tab hat seinen eigenen Verlauf").toBe("b");
+  });
+
   it("hält den Teiler in Grenzen", () => {
     const f = new Arbeitsflaeche();
     f.setzeAnteil(3);

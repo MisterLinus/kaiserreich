@@ -27,7 +27,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">

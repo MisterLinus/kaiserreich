@@ -13,6 +13,7 @@
   const f = $derived(z.flaeche);
   const bereich = $derived(f.bereiche[index]);
   const seite = $derived(index === 0 ? "links" : "rechts");
+  const aktiv = $derived(bereich?.tabs.find((t) => t.nr === bereich.aktiv));
 
   /** Beschriftung eines Knopfs samt Tastenkürzel, falls eines gilt. */
   function tipp(befehl: string, text: string): string {
@@ -78,6 +79,28 @@
 </script>
 
 <div class="leiste" class:fokus={f.geteilt && f.fokus === index}>
+  {#if aktiv}
+    <div class="knoepfe blaettern">
+      <button
+        type="button"
+        aria-label="Eine Seite zurück"
+        title={tipp("tab.zurueck", aktiv.zurueck.length ? `Zurück zu „${seitentitel(aktiv.zurueck[aktiv.zurueck.length - 1], z.bereiche)}“` : "Eine Seite zurück")}
+        disabled={aktiv.zurueck.length === 0}
+        onclick={() => f.blaettere(-1, index)}
+      >
+        <Zeichen name="links" />
+      </button>
+      <button
+        type="button"
+        aria-label="Eine Seite vor"
+        title={tipp("tab.vor", aktiv.vor.length ? `Vor zu „${seitentitel(aktiv.vor[aktiv.vor.length - 1], z.bereiche)}“` : "Eine Seite vor")}
+        disabled={aktiv.vor.length === 0}
+        onclick={() => f.blaettere(1, index)}
+      >
+        <Zeichen name="rechts" />
+      </button>
+    </div>
+  {/if}
   <div class="tabs" role="tablist" aria-label={f.geteilt ? `Tabs ${seite}` : "Tabs"}>
     {#each bereich.tabs as tab, stelle (tab.nr)}
       {@const titel = seitentitel(tab.seite, z.bereiche)}
@@ -232,6 +255,13 @@
   }
   .knoepfe button {
     min-width: var(--ziel);
+  }
+  .knoepfe button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .blaettern {
+    border-right: var(--rahmen) solid var(--rand);
   }
   @media (pointer: coarse) {
     .zu {

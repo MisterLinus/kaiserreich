@@ -206,11 +206,23 @@
   .inhalt :global(.regler) {
     max-width: 32rem;
   }
-  .inhalt,
   .abschnitt {
     display: flex;
     flex-direction: column;
     gap: var(--abstand-4);
+  }
+  /* Ist genug Platz, stehen die Karten in zwei Spalten nebeneinander. Dann
+     werden die Einstellungen weniger hoch. */
+  .inhalt {
+    columns: 2 30rem;
+    column-gap: var(--abstand-4);
+  }
+  .inhalt > :global(*) {
+    break-inside: avoid;
+    margin-bottom: var(--abstand-4);
+  }
+  .abschnitt > :global(*) {
+    break-inside: avoid;
   }
   .reihe {
     display: flex;

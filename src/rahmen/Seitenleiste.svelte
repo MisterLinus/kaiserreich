@@ -159,8 +159,16 @@
   .neu {
     margin: var(--abstand-1) 0 var(--abstand-2);
   }
+  /* Die Suche steht für sich oben und bleibt beim Rollen stehen. */
   .suche {
-    padding: var(--abstand-2) var(--abstand-2) var(--abstand-1);
+    position: sticky;
+    top: calc(-1 * var(--abstand-3));
+    z-index: 2;
+    margin: calc(-1 * var(--abstand-3)) calc(-1 * var(--abstand-2)) var(--abstand-2);
+    padding: var(--abstand-3) var(--abstand-3) var(--abstand-2);
+    background: var(--flaeche-1);
+    border-bottom: var(--rahmen) solid var(--rand);
+    box-shadow: var(--schatten-1);
   }
   nav {
     flex: none;

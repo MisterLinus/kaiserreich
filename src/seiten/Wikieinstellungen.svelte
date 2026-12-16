@@ -69,6 +69,7 @@
   <p class="leise">Für den Arbeitsbereich „{bereich.name}“. Änderungen gelten sofort.</p>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
+  <div class="karten">
   <Karte titel="Lesen">
     <Regler beschriftung="Schriftgröße der Artikel" wert={einst.schriftgrad} min={70} max={160} schritt={5} einheit="%" onchange={(w) => setze({ schriftgrad: w })} />
     <div class="reihe">
@@ -152,6 +153,7 @@
   </Karte>
 
   <Bereichsverwaltung seite={`bereich:${id}`} />
+  </div>
 {:else}
   <Hinweis art="warnung">Diesen Arbeitsbereich gibt es nicht (mehr). Vielleicht liegt er im Papierkorb.</Hinweis>
 {/if}
@@ -165,6 +167,15 @@
   }
   h2 + p {
     margin: calc(-1 * var(--abstand-3)) 0 0;
+  }
+  /* Ist genug Platz, stehen die Karten in zwei Spalten nebeneinander. */
+  .karten {
+    columns: 2 30rem;
+    column-gap: var(--abstand-4);
+  }
+  .karten > :global(*) {
+    break-inside: avoid;
+    margin-bottom: var(--abstand-4);
   }
   .reihe {
     display: flex;

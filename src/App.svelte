@@ -7,6 +7,7 @@
   import Einrichtung from "./rahmen/Einrichtung.svelte";
   import Bildschirmschoner from "./rahmen/Bildschirmschoner.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
+  import Escmenue from "./rahmen/Escmenue.svelte";
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Menuemusik from "./rahmen/Menuemusik.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
@@ -124,6 +125,33 @@
     }
   }
 
+  /** Ob das Menü offen ist, das Esc in einem Arbeitsbereich zeigt. */
+  let escMenue = $state(false);
+
+  /** Esc holt das Menü nach vorn, wenn es gerade nichts anderes schließt:
+      kein Textfeld, kein offenes Fenster, keine Liste und kein Vollbild. */
+  function esc(ereignis: KeyboardEvent) {
+    if (ereignis.key !== "Escape" || ereignis.defaultPrevented) return;
+    if (escMenue) {
+      escMenue = false;
+      return;
+    }
+    if (!z.bereit || z.gesperrt || z.einrichtung || z.schonerAktiv || z.ansicht !== "arbeit" || z.schnellsuche) return;
+    if (document.fullscreenElement) return;
+    const ziel = ereignis.target as HTMLElement | null;
+    if (ziel?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=listbox], [role=menu], .hintergrund")) return;
+    if (document.querySelector("[role=dialog], [aria-modal=true], .hintergrund")) return;
+    escMenue = true;
+  }
+
+  /** Die Seitentasten der Maus gehen im Tab zurück und vor. */
+  function maustaste(ereignis: MouseEvent) {
+    if (ereignis.button !== 3 && ereignis.button !== 4) return;
+    ereignis.preventDefault();
+    if (ereignis.type !== "mouseup" || !z.bereit || z.einrichtung || z.gesperrt) return;
+    z.fuehreAus(ereignis.button === 3 ? "tab.zurueck" : "tab.vor");
+  }
+
   /** Das Rechtsklick-Menü des eingebauten Browsers bleibt Textfeldern vorbehalten. */
   function kontextmenue(ereignis: MouseEvent) {
     const ziel = ereignis.target as HTMLElement | null;
@@ -136,7 +164,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={taste} oncontextmenu={kontextmenue} />
+<svelte:window onkeydown={esc} onkeydowncapture={taste} oncontextmenu={kontextmenue} onmousedowncapture={maustaste} onmouseupcapture={maustaste} />
 
 <div class="rahmen">
   <Fensterleiste {titel} />
@@ -239,6 +267,9 @@
           <Suchfeld bereich={suchbereich} autofokus onfertig={() => (z.schnellsuche = false)} />
         </div>
       </div>
+    {/if}
+    {#if escMenue && z.ansicht === "arbeit"}
+      <Escmenue onschliessen={() => (escMenue = false)} />
     {/if}
     {#if z.einrichtung}
       <Einrichtung />

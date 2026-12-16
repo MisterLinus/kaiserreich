@@ -767,6 +767,10 @@ export class Zustand {
         return f.weiter(1);
       case "tab.voriger":
         return f.weiter(-1);
+      case "tab.zurueck":
+        return void f.blaettere(-1);
+      case "tab.vor":
+        return void f.blaettere(1);
       case "tab.neuladen":
         return void this.ladeNeu();
       case "tab.nachlinks":

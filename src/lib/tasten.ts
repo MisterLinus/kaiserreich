@@ -20,6 +20,8 @@ export const BEFEHLE: Befehl[] = [
   { id: "tab.schliessen", name: "Tab schließen", gruppe: "Tabs", vorgabe: "Strg+W" },
   { id: "tab.naechster", name: "Nächster Tab", gruppe: "Tabs", vorgabe: "Strg+Tab" },
   { id: "tab.voriger", name: "Voriger Tab", gruppe: "Tabs", vorgabe: "Strg+Umschalt+Tab" },
+  { id: "tab.zurueck", name: "Im Tab eine Seite zurück", gruppe: "Tabs", vorgabe: "Alt+Links" },
+  { id: "tab.vor", name: "Im Tab eine Seite vor", gruppe: "Tabs", vorgabe: "Alt+Rechts" },
   { id: "tab.neuladen", name: "Tab neu laden", gruppe: "Tabs", vorgabe: "F5" },
   { id: "tab.nachlinks", name: "Tab nach links rücken", gruppe: "Tabs", vorgabe: "Strg+Umschalt+Bild auf" },
   { id: "tab.nachrechts", name: "Tab nach rechts rücken", gruppe: "Tabs", vorgabe: "Strg+Umschalt+Bild ab" },

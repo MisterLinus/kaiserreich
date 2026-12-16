@@ -5,11 +5,12 @@
   // Mit „Auswählen“ lassen sich Artikel in Mengen umhängen: über die Leiste
   // oder indem man die Kacheln auf eine Unter-Kategorie zieht.
   import Kachel from "../ansichten/Kachel.svelte";
+  import Unterband from "../ansichten/Unterband.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kachel as KachelDaten, type Kurz, type Liste, type Sortierung } from "../lib/kern";
+  import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
   import { kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -83,8 +84,6 @@
     else z.flaeche.zeige(ziel);
   }
 
-  const flach = (l: KachelDaten[]): KachelDaten[] => l.flatMap((c) => [c, ...flach(c.kinder)]);
-
   // ---------- Auswählen und umhängen ----------
 
   let auswaehlen = $state(false);
@@ -156,7 +155,6 @@
     e.preventDefault();
     void haengeUm(JSON.parse(daten) as Kurz[], kategorie, zielUnterName);
   }
-  const zaehle = (k: KachelDaten): number => k.kinder.reduce((n, c) => n + 1 + zaehle(c), 0);
 </script>
 
 <header class="kopf" bind:this={kopf}>
@@ -251,12 +249,19 @@
 {:else if liste}
   <div class="raster">
     {#each liste.kacheln as k (k.artikel.kennung)}
-      {@const n = zaehle(k)}
+      {@const n = k.artikel.untereintraege}
       <div class="platz" class:gewaehlt={!!gewaehlt[k.artikel.kennung]} draggable={auswaehlen} ondragstart={(e) => ziehe(e, k.artikel)} role="group" aria-label={k.artikel.titel}>
         {#if auswaehlen}
           <label class="haken"><input type="checkbox" checked={!!gewaehlt[k.artikel.kennung]} onchange={(e) => kreuze(k.artikel, e.currentTarget.checked)} /> <span class="unsichtbar">{k.artikel.titel} auswählen</span></label>
         {/if}
-        <Kachel {bereich} artikel={k.artikel} kategorie={name} zusatz={k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : ""} />
+        <Kachel
+          {bereich}
+          artikel={k.artikel}
+          kategorie={name}
+          zusatz={k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : ""}
+          gesperrt={auswaehlen}
+          onwahl={() => kreuze(k.artikel, !gewaehlt[k.artikel.kennung])}
+        />
         {#if n > 0}
           <button type="button" class="aufklapper" aria-expanded={!!offen[k.artikel.kennung]} onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}>
             {offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(n)} ${n === 1 ? "Untereintrag" : "Untereinträge"}`}
@@ -264,15 +269,7 @@
         {/if}
       </div>
       {#if offen[k.artikel.kennung]}
-        {@const alle = flach(k.kinder)}
-        <section class="band" aria-label={`Untereinträge von ${k.artikel.titel}`}>
-          <h3>Zu {k.artikel.titel}</h3>
-          <div class="raster innen">
-            {#each alle as c (c.artikel.kennung)}
-              <Kachel {bereich} artikel={c.artikel} kategorie={name} klein />
-            {/each}
-          </div>
-        </section>
+        <div class="voll"><Unterband {bereich} kennung={k.artikel.kennung} titel={k.artikel.titel} gesperrt={auswaehlen} /></div>
       {/if}
     {/each}
   </div>
@@ -361,10 +358,6 @@
     grid-auto-flow: dense;
     gap: var(--abstand-4);
   }
-  .raster.innen {
-    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
-    gap: var(--abstand-3);
-  }
   .platz {
     position: relative;
     display: flex;
@@ -443,18 +436,8 @@
     border-style: solid;
     background: var(--flaeche-2);
   }
-  .band {
+  .voll {
     grid-column: 1 / -1;
-    padding: var(--abstand-4);
-    border-radius: var(--ecke-2);
-    border-left: 3px solid var(--akzent);
-    background: var(--flaeche-2);
-  }
-  .band h3 {
-    margin: 0 0 var(--abstand-3);
-    font-family: var(--schrift-titel);
-    font-size: var(--text-normal);
-    color: var(--text-leise);
   }
   .blaettern {
     display: flex;

@@ -410,6 +410,20 @@ impl<'a> Wiki<'a> {
         Kachel { artikel: self.kurz(e), gehoert_zu, kinder }
     }
 
+    /// Die direkten Untereinträge eines Artikels aus allen Kategorien, nach
+    /// Kategorie im Aufbau und Titel geordnet. Tiefere Ebenen holt man je
+    /// Untereintrag nach.
+    pub fn kinder_von(&self, kennung: &Kennung) -> Vec<Kurz> {
+        let mut kinder: Vec<&Eintrag> = self.kinder.get(kennung).cloned().unwrap_or_default();
+        kinder.retain(|k| &k.kennung != kennung);
+        kinder.sort_by(|a, b| {
+            let (ka, ua, _) = self.rang(a);
+            let (kb, ub, _) = self.rang(b);
+            (ka, ua).cmp(&(kb, ub)).then_with(|| vergleich(&a.titel, &b.titel))
+        });
+        kinder.into_iter().map(|e| self.kurz(e)).collect()
+    }
+
     /// Zuletzt geänderte Artikel, neueste zuerst. Höchstens 500 insgesamt.
     pub fn zuletzt(&self, ab: usize, anzahl: usize) -> Vec<Kurz> {
         let mut alle: Vec<&Eintrag> = self.verzeichnis.eintraege().collect();

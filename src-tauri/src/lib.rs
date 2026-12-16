@@ -1609,6 +1609,7 @@ pub fn run() {
             wikibefehle::wiki_liste,
             wikibefehle::wiki_artikel,
             wikibefehle::wiki_zuletzt,
+            wikibefehle::wiki_kinder,
             wikibefehle::wiki_zufall,
             wikibefehle::wiki_bildmitte,
             wikibefehle::wiki_aufbau,

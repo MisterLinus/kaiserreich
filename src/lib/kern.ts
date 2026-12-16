@@ -875,6 +875,7 @@ export const ladeWikiuebersicht = (id: string) => invoke<Uebersicht>("wiki_ueber
 export const ladeWikiliste = (id: string, anfrage: Listenanfrage) => invoke<Liste>("wiki_liste", { id, anfrage });
 export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansicht>("wiki_artikel", { id, kennung });
 /** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
+export const ladeKinder = (id: string, kennung: string) => invoke<Kurz[]>("wiki_kinder", { id, kennung });
 export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
 export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
 export type Suchumfang = "nur_titel" | "titel_und_text" | "mit_notizen";

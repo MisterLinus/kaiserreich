@@ -97,6 +97,7 @@ vi.mock("./lib/kern", async (original) => ({
   ladeWikiliste: vi.fn(),
   ladeArtikelansicht: vi.fn(),
   ladeZuletzt: vi.fn(),
+  ladeKinder: vi.fn(),
   ladeZufall: vi.fn(),
   ladeBilderliste: vi.fn(),
   oeffneAdresse: vi.fn(),
@@ -292,6 +293,7 @@ import {
   type Listenergebnis,
   type Feldwert,
   ladeZuletzt,
+  ladeKinder,
   ladeZufall,
   speichereWikieinstellungen,
   type Uebersicht,
@@ -645,6 +647,36 @@ describe("Hauptmenü", () => {
     for (const name of ["Wiki-Startseite", "Suche", "Lese-Ecke", "Präsentationen", "Stammbäume"]) {
       expect(screen.getByText(`Seite „${name} World of Empire“ öffnen`)).toBeTruthy();
     }
+  });
+
+  it("geht im Tab mit Knopf, Alt+Pfeil und Maustaste zurück und vor", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    const aktiv = () => screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent?.trim();
+    expect(aktiv()).toBe("Einstellungen");
+    await fireEvent.click(screen.getByRole("button", { name: "Eine Seite zurück" }));
+    expect(aktiv()).toBe("Übersicht");
+    await druecke("ArrowRight", { altKey: true });
+    expect(aktiv()).toBe("Einstellungen");
+    await fireEvent.mouseUp(window, { button: 3 });
+    expect(aktiv()).toBe("Übersicht");
+    expect((screen.getByRole("button", { name: "Eine Seite zurück" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("holt mit Esc ein Menü nach vorn", async () => {
+    await bereit();
+    await druecke("Escape");
+    const menue = await screen.findByRole("dialog", { name: "Kaiserreich" });
+    expect(within(menue).getByRole("button", { name: "Kaiserreich schließen" })).toBeTruthy();
+    await druecke("Escape");
+    expect(screen.queryByRole("dialog", { name: "Kaiserreich" })).toBeNull();
+    await druecke("Escape");
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Kaiserreich" })).getByRole("button", { name: "Einstellungen" }));
+    expect(screen.queryByRole("dialog", { name: "Kaiserreich" })).toBeNull();
+    expect(tabs()).toEqual(["Einstellungen"]);
+    await druecke("Escape");
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Kaiserreich" })).getByRole("button", { name: "Hauptmenü" }));
+    expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
   });
 
   it("öffnet aus dem Hauptmenü heraus Seiten per eigener Taste", async () => {
@@ -2927,6 +2959,7 @@ describe("Wiki lesen", () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
     vi.mocked(ladeWikiuebersicht).mockResolvedValue(wiki);
     vi.mocked(ladeZuletzt).mockResolvedValue([anna, bert]);
+    vi.mocked(ladeKinder).mockImplementation(async (_id, kennung) => (kennung === "anna00001" ? [bert] : []));
     vi.mocked(ladeWikiliste).mockResolvedValue({
       kacheln: [{ artikel: anna, gehoert_zu: null, kinder: [{ artikel: bert, gehoert_zu: null, kinder: [] }] }],
       gesamt: 1,
@@ -2964,7 +2997,16 @@ describe("Wiki lesen", () => {
 
     await fireEvent.click(await flaeche().findByRole("button", { name: "1 Untereintrag" }));
     const band = within(flaeche().getByRole("region", { name: "Untereinträge von Anna" }));
-    expect(band.getByText("Nur Spielleitung")).toBeTruthy();
+    expect(await band.findByText("Nur Spielleitung")).toBeTruthy();
+    expect(ladeKinder, "nur die direkten Untereinträge, aus allen Kategorien").toHaveBeenCalledWith("abcdefgh12345", "anna00001");
+
+    await fireEvent.click(flaeche().getByRole("button", { name: "Auswählen" }));
+    await fireEvent.click(band.getByRole("link", { name: /Bert/ }));
+    expect(tabs(), "im Auswählmodus öffnet ein Klick keinen Artikel").toEqual(["Lebewesen"]);
+    await fireEvent.click(flaeche().getAllByRole("link", { name: /Anna/ })[0]);
+    expect(flaeche().getByText("1 Artikel gewählt.")).toBeTruthy();
+    expect(tabs()).toEqual(["Lebewesen"]);
+    await fireEvent.click(flaeche().getByRole("button", { name: "Auswählen" }));
 
     await fireEvent.click(flaeche().getAllByRole("link", { name: /Anna/ })[0]);
     expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
