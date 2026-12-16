@@ -1,0 +1,655 @@
+<script lang="ts">
+  // Eine Präsentation zum Ansehen, Bearbeiten und Vorführen. PowerPoint-
+  // Dateien laufen in DeckCraft, PDF im eingebauten Betrachter. Auf die
+  // Folien lassen sich Verweise zu Wiki-Artikeln setzen: kleine Marken, die
+  // auch beim Vorführen da sind und den Artikel in einem Tab öffnen.
+  import { onDestroy, untrack } from "svelte";
+  import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  import Hinweis from "../design/Hinweis.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import * as dc from "../lib/deckcraft";
+  import {
+    aenderePraesentation,
+    dateiUrl,
+    fehlertext,
+    holeAusPapierkorb,
+    ladePraesentation,
+    loeseFenster,
+    speicherePraesentation,
+    wirfPraesentationWeg,
+    type Folienverweis,
+    type Kurz,
+    type Praesentationsansicht,
+  } from "../lib/kern";
+  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+  import { sprecherkanal, type Sprechernachricht } from "../lib/sprecher";
+
+  let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  const z = holeZustand();
+
+  let p = $state<Praesentationsansicht | null>(null);
+  let fehler = $state<string | null>(null);
+
+  async function lade() {
+    try {
+      p = await ladePraesentation(bereich, kennung);
+      praesentationsnamen[kennung] = p.name;
+      fehler = null;
+    } catch (f) {
+      fehler = fehlertext(f);
+    }
+  }
+  void lade();
+
+  // ---------- DeckCraft ----------
+
+  let rahmen = $state<HTMLIFrameElement | null>(null);
+  let buehne = $state<HTMLDivElement | null>(null);
+  let bereit = $state(false);
+  let geladen = $state(false);
+  let ungespeichert = $state(false);
+  let speichert = $state(false);
+  /** Unter diesem Namen bekommt DeckCraft die Datei; nur so zurückkommendes wird gespeichert. */
+  let gesendet = "";
+  let lage = $state<dc.Lage>({ folie: 0, vorfuehrung: false, folienfeld: null });
+
+  async function gibDatei() {
+    if (!rahmen || !p || p.art !== "pptx" || geladen) return;
+    try {
+      const antwort = await fetch(dateiUrl(p.datei));
+      if (!antwort.ok) throw new Error(`Die Datei ließ sich nicht laden (${antwort.status}).`);
+      gesendet = `${p.name.replace(/[\\/]/g, "-")}.pptx`;
+      dc.oeffne(rahmen, gesendet, await antwort.arrayBuffer());
+      geladen = true;
+    } catch (f) {
+      fehler = fehlertext(f);
+    }
+  }
+
+  $effect(() => {
+    if (bereit && p) untrack(() => void gibDatei());
+  });
+
+  const aufhoeren = dc.lausche(() => rahmen, {
+    bereit: () => (bereit = true),
+    geaendert: (u) => (ungespeichert = u),
+    fehlgeschlagen: (grund) => (fehler = `Der Präsentations-Editor ließ sich nicht starten. ${grund}`),
+    gespeichert: (name, daten, alsNeu) => {
+      if (alsNeu || name !== gesendet) {
+        z.melde("Kaiserreich speichert nur die Präsentation selbst. „Speichern unter“ und Exporte gehen hier noch nicht; die Datei ist unverändert.");
+        return;
+      }
+      speichert = true;
+      speicherePraesentation(bereich, kennung, daten)
+        .then(() => z.melde(`„${p?.name}“ ist gespeichert.`))
+        .catch((f) => {
+          ungespeichert = true;
+          z.melde(`Die Präsentation ließ sich nicht speichern: ${fehlertext(f)}`);
+        })
+        .finally(() => (speichert = false));
+    },
+  });
+
+  async function speichere() {
+    await dc.api(rahmen)?.execute("file.save", {});
+  }
+
+  // Wo der Editor steht, für die Marken und die Sprecheransicht.
+  let fragt = false;
+  let mass: [number, number] | null = null;
+  async function frageLage() {
+    const d = dc.api(rahmen);
+    if (!d || !geladen || fragt || document.hidden) return;
+    fragt = true;
+    try {
+      mass ??= await dc.foliengroesse(d);
+      const neu = await dc.lage(d, { breite: rahmen!.clientWidth, hoehe: rahmen!.clientHeight }, mass);
+      const wechsel = neu.folie !== lage.folie || neu.vorfuehrung !== lage.vorfuehrung;
+      if (wechsel || JSON.stringify(neu.folienfeld) !== JSON.stringify(lage.folienfeld)) lage = neu;
+      if (wechsel) void sendeStand();
+      if (!neu.vorfuehrung && vollbild) beendeVollbild();
+    } catch {
+      // Der Editor ist gerade beschäftigt; beim nächsten Mal.
+    } finally {
+      fragt = false;
+    }
+  }
+  const takt = setInterval(frageLage, 600);
+
+  // ---------- Vorführen ----------
+
+  let vollbild = $state(false);
+
+  async function fuehreVor() {
+    if (!p) return;
+    // Nicht auf das Vollbild warten: Manche Umgebungen beantworten die
+    // Bitte nie. Die Vorführung startet so oder so.
+    (p.art === "pdf" ? rahmen : buehne)
+      ?.requestFullscreen?.()
+      .then(() => (vollbild = !!document.fullscreenElement))
+      .catch(() => {});
+    const d = dc.api(rahmen);
+    if (p.art === "pptx" && d) {
+      await dc.fuehreVor(d, lage.folie);
+      dc.fokussiere(rahmen);
+      void frageLage();
+    }
+  }
+
+  function beendeVollbild() {
+    vollbild = false;
+    if (document.fullscreenElement) void document.exitFullscreen?.();
+  }
+
+  function vollbildWechsel() {
+    if (document.fullscreenElement) return void (vollbild = true);
+    vollbild = false;
+    if (lage.vorfuehrung) void dc.api(rahmen)?.execute("show.end", {});
+  }
+
+  // ---------- Folienüberblick ----------
+
+  let ueberblick = $state<{ titel: string; bild: string }[] | null>(null);
+
+  async function zeigeUeberblick() {
+    const d = dc.api(rahmen);
+    if (!d) return;
+    ueberblick = [];
+    const liste = await dc.folien(d);
+    for (const [i, f] of liste.entries()) {
+      if (ueberblick === null) return;
+      ueberblick = [...ueberblick, { titel: f.titel, bild: await dc.folienbild(d, i, 0.25).catch(() => "") }];
+    }
+  }
+
+  async function springe(folie: number) {
+    ueberblick = null;
+    const d = dc.api(rahmen);
+    if (!d) return;
+    if (lage.vorfuehrung) await d.execute("show.start", { from: folie });
+    else await d.execute("slide.go", { index: folie });
+    dc.fokussiere(rahmen);
+    void frageLage();
+  }
+
+  // ---------- Sprecheransicht ----------
+
+  // Die Seite steht in {#key}, Bereich und Kennung ändern sich also nicht.
+  const kanal = untrack(() => sprecherkanal(bereich, kennung));
+  let sprecherDa = false;
+  kanal.onmessage = (e: MessageEvent<Sprechernachricht>) => {
+    const n = e.data;
+    if (n.art === "hallo") {
+      sprecherDa = true;
+      void sendeStand();
+    } else if (n.art === "gehe") void springe(n.folie);
+  };
+
+  async function sendeStand() {
+    const d = dc.api(rahmen);
+    if (!sprecherDa || !d || !p) return;
+    const liste = await dc.folien(d).catch(() => []);
+    const i = lage.folie;
+    const [bild, naechstes] = await Promise.all([
+      dc.folienbild(d, i, 0.6).catch(() => ""),
+      i + 1 < liste.length ? dc.folienbild(d, i + 1, 0.4).catch(() => "") : Promise.resolve(""),
+    ]);
+    kanal.postMessage({
+      art: "stand",
+      name: p.name,
+      folie: i,
+      anzahl: liste.length,
+      titel: liste[i]?.titel ?? "",
+      notizen: liste[i]?.notizen ?? "",
+      naechsterTitel: liste[i + 1]?.titel ?? null,
+      bild,
+      naechstesBild: naechstes,
+      vorfuehrung: lage.vorfuehrung,
+    } satisfies Sprechernachricht);
+  }
+
+  async function oeffneSprecher() {
+    try {
+      await loeseFenster(sprecherseite(bereich, kennung));
+    } catch (f) {
+      z.melde(`Die Sprecheransicht ließ sich nicht öffnen: ${fehlertext(f)}`);
+    }
+  }
+
+  onDestroy(() => {
+    aufhoeren();
+    clearInterval(takt);
+    kanal.close();
+  });
+
+  // ---------- Verweise ----------
+
+  let setzen = $state(false);
+  let neuerVerweis = $state<{ folie: number; x: number; y: number } | null>(null);
+
+  const hierVerweise = $derived((p?.verweise ?? []).map((v, i) => ({ v, i })).filter(({ v }) => v.folie === lage.folie));
+
+  function marke(v: Folienverweis) {
+    const f = lage.folienfeld;
+    if (!f) return null;
+    return { left: f[0] + ((f[2] - f[0]) * v.x) / 100, top: f[1] + ((f[3] - f[1]) * v.y) / 100 };
+  }
+
+  function klickAufFolie(e: MouseEvent) {
+    const ziel = e.currentTarget as HTMLElement;
+    const r = ziel.getBoundingClientRect();
+    const ort = dc.aufFolie(lage.folienfeld, e.clientX - r.left, e.clientY - r.top);
+    if (!ort) return z.melde("Bitte auf die Folie selbst klicken.");
+    neuerVerweis = { folie: lage.folie, ...ort };
+  }
+
+  async function aendere(name: string, nurSpielleitung: boolean, verweise: Folienverweis[], beschreibung: string) {
+    if (!p) return;
+    const vorher = { name: p.name, nur: p.nur_spielleitung, verweise: $state.snapshot(p.verweise) as Folienverweis[] };
+    const tun = async () => {
+      p = await aenderePraesentation(bereich, kennung, name, nurSpielleitung, verweise);
+      praesentationsnamen[kennung] = p.name;
+    };
+    try {
+      await tun();
+      z.verlauf.merke({
+        name: beschreibung,
+        zurueck: async () => {
+          p = await aenderePraesentation(bereich, kennung, vorher.name, vorher.nur, vorher.verweise);
+          praesentationsnamen[kennung] = p.name;
+        },
+        wieder: tun,
+      });
+    } catch (f) {
+      z.melde(`Die Präsentation ließ sich nicht ändern: ${fehlertext(f)}`);
+    }
+  }
+
+  function waehleArtikel(a: Kurz) {
+    const n = neuerVerweis;
+    neuerVerweis = null;
+    setzen = false;
+    if (!p || !n) return;
+    void aendere(p.name, p.nur_spielleitung, [...p.verweise, { ...n, artikel: a.kennung }], `Verweis auf „${a.titel}“ gesetzt`);
+  }
+
+  function entferne(i: number) {
+    if (!p) return;
+    const titel = p.artikel[p.verweise[i].artikel]?.titel ?? "gelöschten Artikel";
+    void aendere(p.name, p.nur_spielleitung, p.verweise.filter((_, j) => j !== i), `Verweis auf „${titel}“ entfernt`);
+  }
+
+  function oeffneArtikel(kennung: string) {
+    z.flaeche.oeffne(artikelseite(bereich, kennung));
+  }
+
+  // ---------- Einstellungen ----------
+
+  let einstellungen = $state(false);
+  let neuerName = $state("");
+
+  function oeffneEinstellungen() {
+    neuerName = p?.name ?? "";
+    einstellungen = true;
+  }
+
+  async function wirfWeg() {
+    if (!p) return;
+    const name = p.name;
+    try {
+      const eintrag = await wirfPraesentationWeg(bereich, kennung);
+      z.verlauf.merke({ name: `„${name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(() => {}), wieder: async () => {} });
+      z.melde(`„${name}“ liegt im Papierkorb.`);
+      z.flaeche.zeige(praesentationenseite(bereich));
+    } catch (f) {
+      z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`);
+    }
+  }
+
+  const groesse = (b: number) => (b >= 1e6 ? `${(b / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+</script>
+
+<svelte:document onfullscreenchange={vollbildWechsel} />
+
+<div class="praesentation">
+  <header class="kopf">
+    <div>
+      <h1>{p?.name ?? "Präsentation"}</h1>
+      {#if p}
+        <p class="leise klein">
+          {p.art.toUpperCase()} · {groesse(p.groesse)}{p.nur_spielleitung ? " · nur für die Spielleitung" : ""}
+          {#if p.art === "pptx"}
+            · <span aria-live="polite">{speichert ? "wird gespeichert …" : ungespeichert ? "ungespeicherte Änderungen" : geladen ? "gespeichert" : "lädt …"}</span>
+          {/if}
+        </p>
+      {/if}
+    </div>
+    <div class="werkzeuge" role="toolbar" aria-label="Präsentation">
+      <Knopf art="haupt" onclick={fuehreVor} disabled={!p || (p.art === "pptx" && !geladen)}>Vorführen</Knopf>
+      {#if p?.art === "pptx"}
+        <Knopf art="neben" onclick={speichere} disabled={!ungespeichert || speichert}><Zeichen name="sichern" /> Speichern</Knopf>
+        <Knopf art="still" onclick={zeigeUeberblick} disabled={!geladen}>Folienüberblick</Knopf>
+        <Knopf art="still" onclick={oeffneSprecher} disabled={!geladen}>Sprecheransicht</Knopf>
+        <Knopf art={setzen ? "haupt" : "still"} aria-pressed={setzen} onclick={() => (setzen = !setzen)} disabled={!geladen}><Zeichen name="verweis" /> Verweis setzen</Knopf>
+      {/if}
+      <Knopf art="still" onclick={oeffneEinstellungen} disabled={!p}>Name und Sichtbarkeit</Knopf>
+    </div>
+  </header>
+
+  {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
+  {#if setzen}<Hinweis art="info">Klicke auf die Stelle der Folie, an die der Verweis soll. Danach wählst du den Artikel.</Hinweis>{/if}
+
+  {#if p?.art === "pdf"}
+    <iframe class="rahmen" title="PDF {p.name}" src={dateiUrl(p.datei)} bind:this={rahmen}></iframe>
+    <p class="leise klein">Bei PDF-Dateien gibt es keine Verweise auf Folien und keine Bearbeitung.</p>
+  {:else if p}
+    <div class="buehne" class:vollbild bind:this={buehne}>
+      <iframe class="rahmen" title="Präsentations-Editor" src={dc.DECKCRAFT_ADRESSE} allow="fullscreen; clipboard-read; clipboard-write" bind:this={rahmen}></iframe>
+      <div class="ebene" class:setzen>
+        {#if setzen}
+          <button type="button" class="klickflaeche" aria-label="Stelle für den Verweis wählen" onclick={klickAufFolie}></button>
+        {/if}
+        {#each hierVerweise as { v, i } (i)}
+          {@const ort = marke(v)}
+          {@const a = p.artikel[v.artikel]}
+          {#if ort}
+            <button
+              type="button"
+              class="marke"
+              class:verwaist={!a}
+              style:left="{ort.left}px"
+              style:top="{ort.top}px"
+              title={a ? a.titel : "gelöschter Artikel"}
+              aria-label={a ? `Zum Artikel ${a.titel}` : "Verweis auf einen gelöschten Artikel"}
+              onclick={() => a && oeffneArtikel(v.artikel)}
+            >
+              {#if a?.bild}<img src={dateiUrl(a.bild)} alt="" />{:else}{(a?.titel ?? "?").slice(0, 1).toUpperCase()}{/if}
+            </button>
+          {/if}
+        {/each}
+      </div>
+    </div>
+    <section class="verweise" aria-label="Verweise auf dieser Folie">
+      <span class="leise klein">Folie {lage.folie + 1}:</span>
+      {#if hierVerweise.length === 0}<span class="leise klein">keine Verweise</span>{/if}
+      {#each hierVerweise as { v, i } (i)}
+        {@const a = p.artikel[v.artikel]}
+        <span class="verweis">
+          {#if a}
+            <a href="#{artikelseite(bereich, v.artikel)}" onclick={(e) => (e.preventDefault(), oeffneArtikel(v.artikel))}>{a.titel}</a>
+          {:else}<span class="leise">gelöschter Artikel</span>{/if}
+          <Knopf art="still" aria-label="Verweis auf {a?.titel ?? 'gelöschten Artikel'} entfernen" onclick={() => entferne(i)}>×</Knopf>
+        </span>
+      {/each}
+    </section>
+  {/if}
+  {#if p?.art === "pptx"}<p class="leise klein hinweis">Bearbeiten und Vorführen mit DeckCraft.</p>{/if}
+</div>
+
+{#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="hintergrund" onkeydown={(e) => e.key === "Escape" && schliessen()}>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label={titel}>
+      <div class="dialogkopf">
+        <h2>{titel}</h2>
+        <Knopf art="still" aria-label="Schließen" onclick={schliessen}>×</Knopf>
+      </div>
+      {@render inhalt()}
+    </div>
+  </div>
+{/snippet}
+
+{#if neuerVerweis}
+  {#snippet wahl()}
+    <Artikelwahl {bereich} beschriftung="Artikel für den Verweis" onwahl={waehleArtikel} />
+  {/snippet}
+  {@render dialog("Verweis auf Folie " + (neuerVerweis.folie + 1), () => (neuerVerweis = null), wahl)}
+{/if}
+
+{#if ueberblick}
+  {#snippet folienliste()}
+    <ol class="folien">
+      {#each ueberblick! as f, i (i)}
+        <li>
+          <button type="button" onclick={() => springe(i)} aria-label="Folie {i + 1}: {f.titel}">
+            {#if f.bild}<img src="data:image/png;base64,{f.bild}" alt="" />{:else}<span class="leer"></span>{/if}
+            <span class="klein">{i + 1}. {f.titel}</span>
+          </button>
+        </li>
+      {/each}
+    </ol>
+  {/snippet}
+  {@render dialog("Folienüberblick", () => (ueberblick = null), folienliste)}
+{/if}
+
+{#if einstellungen && p}
+  {#snippet einst()}
+    {@const nur = p!.nur_spielleitung}
+    <form
+      class="spalte"
+      onsubmit={(e) => {
+        e.preventDefault();
+        einstellungen = false;
+        void aendere(neuerName, nur, p!.verweise, "Präsentation umbenannt");
+      }}
+    >
+      <label class="zeile"><span>Name</span><input bind:value={neuerName} aria-label="Name der Präsentation" /></label>
+      <div class="reihe">
+        <Knopf art="haupt" type="submit" disabled={!neuerName.trim() || neuerName.trim() === p!.name}>Umbenennen</Knopf>
+      </div>
+    </form>
+    <label class="haken">
+      <input type="checkbox" checked={nur} onchange={(e) => void aendere(p!.name, e.currentTarget.checked, p!.verweise, e.currentTarget.checked ? "Nur für die Spielleitung" : "Für alle sichtbar")} />
+      Nur für die Spielleitung
+    </label>
+    <p class="leise klein">Die Freigabe an einzelne Spieler kommt mit den Spielerkonten.</p>
+    <div class="reihe">
+      <Knopf art="still" onclick={() => ((einstellungen = false), wirfWeg())}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
+    </div>
+  {/snippet}
+  {@render dialog("Name und Sichtbarkeit", () => (einstellungen = false), einst)}
+{/if}
+
+<style>
+  .praesentation {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    height: calc(100svh - 9rem);
+    min-height: 28rem;
+  }
+  .kopf {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-3);
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  h1 {
+    margin: 0;
+    font-family: var(--schrift-titel);
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--schrift-titel);
+    font-size: var(--text-gross);
+  }
+  p {
+    margin: 0;
+  }
+  .werkzeuge,
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .buehne {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+  .rahmen {
+    display: block;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+  }
+  .vollbild .rahmen {
+    border: 0;
+    border-radius: 0;
+  }
+  .ebene {
+    position: absolute;
+    inset: var(--rahmen);
+    pointer-events: none;
+  }
+  .vollbild .ebene {
+    inset: 0;
+  }
+  .klickflaeche {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: color-mix(in srgb, var(--akzent) 8%, transparent);
+    cursor: crosshair;
+    pointer-events: auto;
+  }
+  .marke {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 2px solid var(--flaeche-0);
+    border-radius: var(--ecke-rund);
+    background: var(--akzent);
+    box-shadow: var(--schatten-2);
+    color: var(--flaeche-0);
+    font-weight: 700;
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  .marke img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .marke.verwaist {
+    background: var(--text-leise);
+  }
+  .marke:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  .verweise {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1) var(--abstand-3);
+    align-items: center;
+  }
+  .verweis {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
+  }
+  .folien {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: var(--abstand-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .folien button {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    width: 100%;
+    padding: var(--abstand-1);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .folien img,
+  .folien .leer {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    background: var(--flaeche-2);
+  }
+  .hintergrund {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: var(--abstand-4);
+    background: color-mix(in srgb, var(--flaeche-0) 60%, transparent);
+  }
+  .dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    width: min(48rem, 100%);
+    max-height: 100%;
+    overflow: auto;
+    padding: var(--abstand-5);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  .dialogkopf {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    justify-content: space-between;
+  }
+  .spalte {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .zeile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  .zeile span {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  input:not([type="checkbox"]) {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  .haken {
+    display: inline-flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    cursor: pointer;
+  }
+  .leise {
+    color: var(--text-leise);
+  }
+  .klein {
+    font-size: var(--text-klein);
+  }
+</style>

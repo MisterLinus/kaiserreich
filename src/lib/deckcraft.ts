@@ -1,0 +1,139 @@
+// Die Verbindung zu DeckCraft, dem Präsentations-Editor, der in einem
+// eingebetteten Rahmen läuft (public/deckcraft). Er spricht über Nachrichten
+// mit der Seite (`deckcraft:ready`, `deckcraft:open`, `deckcraft:save`,
+// `deckcraft:dirty`) und bietet unter `window.deckcraft` seine Befehle an.
+
+/** Die Adresse des Editors. `host=parent` lässt ihn über diese Seite öffnen und speichern. */
+export const DECKCRAFT_ADRESSE = "/deckcraft/index.html?host=parent&author=Spielleitung";
+
+/** Was DeckCraft im Rahmen unter `window.deckcraft` anbietet (nur der genutzte Teil). */
+export interface DeckcraftApi {
+  execute(befehl: string, angaben?: Record<string, unknown>): Promise<any>;
+  docInspect(angaben?: Record<string, unknown>): Promise<any>;
+  uiInspect(angaben?: Record<string, unknown>): Promise<any>;
+}
+
+export interface Foliendaten {
+  titel: string;
+  notizen: string;
+  versteckt: boolean;
+}
+
+/** Was die Seite vom Editor wissen will, gerade jetzt. */
+export interface Lage {
+  /** Die gewählte Folie im Editor oder die gezeigte in der Vorführung, ab 0. */
+  folie: number;
+  /** Läuft gerade eine Vorführung? */
+  vorfuehrung: boolean;
+  /** Wo die Folie im Rahmen liegt: links, oben, rechts, unten in Pixeln. */
+  folienfeld: [number, number, number, number] | null;
+}
+
+export interface Ereignisse {
+  bereit?: () => void;
+  gespeichert?: (name: string, daten: ArrayBuffer, alsNeu: boolean) => void;
+  geaendert?: (ungespeichert: boolean) => void;
+  fehlgeschlagen?: (grund: string) => void;
+}
+
+/** Hört auf die Nachrichten eines Rahmens. Liefert eine Funktion zum Aufhören. */
+export function lausche(rahmen: () => HTMLIFrameElement | null | undefined, e: Ereignisse): () => void {
+  const hoerer = (nachricht: MessageEvent) => {
+    const f = rahmen();
+    if (!f || nachricht.source !== f.contentWindow) return;
+    const d = nachricht.data ?? {};
+    if (d.type === "deckcraft:ready") e.bereit?.();
+    else if (d.type === "deckcraft:save") e.gespeichert?.(String(d.name ?? ""), d.bytes as ArrayBuffer, !!d.saveAs);
+    else if (d.type === "deckcraft:dirty") e.geaendert?.(!!d.dirty);
+    else if (d.type === "deckcraft:failed") e.fehlgeschlagen?.(String(d.error ?? ""));
+  };
+  addEventListener("message", hoerer);
+  return () => removeEventListener("message", hoerer);
+}
+
+/** Gibt dem Editor eine Datei zum Öffnen. Die Bytes wandern dabei hinüber. */
+export function oeffne(rahmen: HTMLIFrameElement, name: string, daten: ArrayBuffer) {
+  rahmen.contentWindow?.postMessage({ type: "deckcraft:open", name, bytes: daten }, location.origin, [daten]);
+}
+
+export function api(rahmen: HTMLIFrameElement | null | undefined): DeckcraftApi | null {
+  try {
+    return ((rahmen?.contentWindow as unknown as { deckcraft?: DeckcraftApi } | null)?.deckcraft ?? null) as DeckcraftApi | null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wo der Editor gerade steht. `rahmen` ist die Größe des Rahmens, `mass` die
+ * Foliengröße aus `foliengroesse`: In der Vorführung füllt die Folie den
+ * Rahmen, DeckCraft meldet dann aber noch das Feld aus dem Editor.
+ */
+export async function lage(d: DeckcraftApi, rahmen: { breite: number; hoehe: number }, mass: [number, number] | null): Promise<Lage> {
+  const ui = await d.uiInspect();
+  const zeigt = ui?.showing && !ui.showing.ended;
+  let folie = 0;
+  if (zeigt) folie = Number(ui.showing.slide ?? 0);
+  else folie = Number((await d.docInspect())?.selection?.slide ?? 0);
+  // DeckCraft liefert die Folie als [links, oben, Breite, Höhe].
+  const r = ui?.slideRect;
+  let feld: Lage["folienfeld"] = Array.isArray(r) && r.length === 4 ? [r[0], r[1], r[0] + r[2], r[1] + r[3]] : null;
+  if (zeigt) feld = mass ? eingepasst(rahmen.breite, rahmen.hoehe, mass[0], mass[1]) : null;
+  return { folie, vorfuehrung: !!zeigt, folienfeld: feld };
+}
+
+/** Das Seitenmaß der Folien (Breite, Höhe in Punkt). */
+export async function foliengroesse(d: DeckcraftApi): Promise<[number, number] | null> {
+  const m = (await d.docInspect())?.slideSize;
+  return Array.isArray(m) && m[0] > 0 && m[1] > 0 ? [m[0], m[1]] : null;
+}
+
+/** Eine Folie mit dem Seitenverhältnis b:h, mittig in eine Fläche eingepasst. */
+export function eingepasst(breite: number, hoehe: number, b: number, h: number): [number, number, number, number] {
+  const massstab = Math.min(breite / b, hoehe / h);
+  const w = b * massstab;
+  const v = h * massstab;
+  const l = (breite - w) / 2;
+  const o = (hoehe - v) / 2;
+  return [l, o, l + w, o + v];
+}
+
+/** Titel und Notizen aller Folien. */
+export async function folien(d: DeckcraftApi): Promise<Foliendaten[]> {
+  const doc = await d.docInspect();
+  return ((doc?.slides ?? []) as { title?: string; notes?: string; hidden?: boolean }[]).map((s, i) => ({
+    titel: s.title?.trim() || `Folie ${i + 1}`,
+    notizen: s.notes ?? "",
+    versteckt: !!s.hidden,
+  }));
+}
+
+/** Eine Folie als PNG (Base64). */
+export async function folienbild(d: DeckcraftApi, folie: number, massstab = 0.5): Promise<string> {
+  const r = await d.execute("file.render", { slide: folie, scale: massstab });
+  return String(r?.png ?? "");
+}
+
+/** Startet die Vorführung ab einer Folie, ohne DeckCrafts eigenes Sprecherfenster. */
+export async function fuehreVor(d: DeckcraftApi, ab: number) {
+  await d.execute("show.presenter", { on: false });
+  await d.execute("show.start", { from: ab });
+}
+
+/** Gibt dem Editor die Tastatur, damit Pfeiltasten und Leertaste blättern. */
+export function fokussiere(rahmen: HTMLIFrameElement | null | undefined) {
+  rahmen?.focus();
+  try {
+    (rahmen?.contentDocument?.getElementById("deckcraft_canvas") as HTMLElement | null)?.focus();
+  } catch {
+    // Fremder Inhalt im Rahmen: dann eben nur der Rahmen.
+  }
+}
+
+/** Rechnet einen Klick im Rahmen in Prozent der Folie um; außerhalb ist null. */
+export function aufFolie(feld: [number, number, number, number] | null, x: number, y: number): { x: number; y: number } | null {
+  if (!feld) return null;
+  const [l, o, r, u] = feld;
+  if (r <= l || u <= o || x < l || x > r || y < o || y > u) return null;
+  return { x: Math.round(((x - l) / (r - l)) * 1000) / 10, y: Math.round(((y - o) / (u - o)) * 1000) / 10 };
+}

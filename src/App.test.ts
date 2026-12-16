@@ -140,6 +140,14 @@ vi.mock("./lib/kern", async (original) => ({
   wandlePlatzhalter: vi.fn(),
   speichereLeseEcke: vi.fn(),
   ladeGrosseLeseEcke: vi.fn(),
+  ladePraesentationen: vi.fn(),
+  ladePraesentation: vi.fn(),
+  speicherePraesentationsordnung: vi.fn(),
+  legePraesentationAb: vi.fn(),
+  waehlePraesentationen: vi.fn(),
+  speicherePraesentation: vi.fn(),
+  aenderePraesentation: vi.fn(),
+  wirfPraesentationWeg: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -271,6 +279,13 @@ import {
   type Stammbaum,
   speichereLeseEcke,
   ladeGrosseLeseEcke,
+  ladePraesentationen,
+  ladePraesentation,
+  speicherePraesentationsordnung,
+  speicherePraesentation,
+  aenderePraesentation,
+  wirfPraesentationWeg,
+  type Praesentation,
   type LeseEcke,
   type Listenergebnis,
   type Feldwert,
@@ -3293,6 +3308,150 @@ describe("Wiki lesen", () => {
       await fireEvent.click(await screen.findByRole("button", { name: "Große Lese-Ecke" }));
       expect(await screen.findByRole("heading", { name: "Große Lese-Ecke" })).toBeTruthy();
       expect(screen.getByRole("heading", { name: "Welt" })).toBeTruthy();
+    });
+  });
+
+  describe("Präsentationen", () => {
+    const praesentation = (id: string, name: string, extra: Partial<Praesentation> = {}): Praesentation => ({
+      id,
+      name,
+      art: "pptx",
+      nur_spielleitung: true,
+      datei: `D:/Welt/praesentationen/${id}/praesentation.pptx`,
+      groesse: 2_500_000,
+      hinzugefuegt: "2026-12-16T10:00:00Z",
+      geaendert: "2026-12-16T10:00:00Z",
+      verweise: [],
+      ...extra,
+    });
+    const wer = praesentation("wer00001", "Wer bin ich", { verweise: [{ folie: 0, x: 30, y: 60, artikel: "anna00001" }] });
+    const caer = praesentation("caer0001", "Caerlaea", { art: "pdf", nur_spielleitung: false, datei: "D:/Welt/praesentationen/caer0001/praesentation.pdf" });
+    let ordnung: { ordner: { name: string; praesentationen: string[] }[]; ohne_ordner: string[] };
+    const alle: Record<string, Praesentation> = {};
+    beforeEach(() => {
+      alle[wer.id] = structuredClone(wer);
+      alle[caer.id] = structuredClone(caer);
+      ordnung = { ordner: [{ name: "Sitzung 12", praesentationen: [wer.id] }], ohne_ordner: [caer.id] };
+      const uebersicht = () => ({
+        ordner: ordnung.ordner.map((o) => ({ name: o.name, praesentationen: o.praesentationen.map((i) => alle[i]) })),
+        ohne_ordner: ordnung.ohne_ordner.map((i) => alle[i]),
+      });
+      vi.mocked(ladePraesentationen).mockImplementation(async () => uebersicht());
+      vi.mocked(speicherePraesentationsordnung).mockImplementation(async (_id, o) => {
+        ordnung = structuredClone(o);
+        return o;
+      });
+      vi.mocked(ladePraesentation).mockImplementation(async (_id, p) => ({ ...alle[p], artikel: { anna00001: anna } }));
+      vi.mocked(aenderePraesentation).mockImplementation(async (_id, p, name, nur, verweise) => {
+        alle[p] = { ...alle[p], name, nur_spielleitung: nur, verweise };
+        return { ...alle[p], artikel: { anna00001: anna, bert00001: bert } };
+      });
+      vi.mocked(wirfPraesentationWeg).mockResolvedValue("korb0001");
+      vi.mocked(speicherePraesentation).mockImplementation(async (_id, p) => alle[p]);
+      vi.mocked(holeAusPapierkorb).mockResolvedValue([]);
+    });
+
+    it("ordnet Präsentationen in Ordner und legt sie in den Papierkorb", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: /Präsentationen/ }));
+      expect(await screen.findByRole("heading", { name: "Präsentationen" })).toBeTruthy();
+      expect(screen.getByRole("region", { name: "Ordner Sitzung 12" }).textContent).toContain("Wer bin ich");
+      expect(screen.getByText(/2,5 MB · nur Spielleitung/)).toBeTruthy();
+
+      await fireEvent.input(screen.getByRole("textbox", { name: "Name des neuen Ordners" }), { target: { value: "Finale" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Ordner anlegen" }));
+      await waitFor(() => expect(ordnung.ordner.map((o) => o.name)).toEqual(["Sitzung 12", "Finale"]));
+
+      await fireEvent.change(await screen.findByRole("combobox", { name: "Ordner von Caerlaea" }), { target: { value: "Sitzung 12" } });
+      await waitFor(() => expect(ordnung.ordner[0].praesentationen).toEqual([wer.id, caer.id]));
+      await fireEvent.click(await screen.findByRole("button", { name: "Caerlaea nach oben" }));
+      await waitFor(() => expect(ordnung.ordner[0].praesentationen).toEqual([caer.id, wer.id]));
+      // Strg+Z nimmt das Verschieben zurück.
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(ordnung.ordner[0].praesentationen).toEqual([wer.id, caer.id]));
+
+      await fireEvent.click(screen.getByRole("button", { name: "Wer bin ich in den Papierkorb" }));
+      await waitFor(() => expect(wirfPraesentationWeg).toHaveBeenCalledWith("abcdefgh12345", wer.id));
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("korb0001"));
+    });
+
+    it("öffnet eine Präsentation, setzt einen Verweis auf die Folie und speichert", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([80, 75, 3, 4]))));
+      vi.mocked(sucheImWiki).mockResolvedValue({ treffer: [treffer(bert)], gesamt: 1 });
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: /Präsentationen/ }));
+      await fireEvent.click(await screen.findByRole("link", { name: "Wer bin ich" }));
+      expect(await screen.findByRole("heading", { name: "Wer bin ich" })).toBeTruthy();
+
+      // DeckCraft im Rahmen spielen: seine Schnittstelle und seine Nachrichten.
+      const rahmen = (await screen.findByTitle("Präsentations-Editor")) as HTMLIFrameElement;
+      const fenster = rahmen.contentWindow!;
+      const ausfuehren = vi.fn(async () => null);
+      Object.assign(fenster, {
+        deckcraft: {
+          execute: ausfuehren,
+          uiInspect: async () => ({ showing: null, slideRect: [0, 0, 200, 100] }),
+          docInspect: async () => ({ selection: { slide: 0 }, slideSize: [720, 405], slides: [{ title: "Eins", notes: "" }] }),
+        },
+      });
+      const gesendet = vi.spyOn(fenster, "postMessage").mockImplementation(() => {});
+      const melde = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: fenster }));
+      melde({ type: "deckcraft:ready" });
+      await waitFor(() => expect(gesendet).toHaveBeenCalledWith(expect.objectContaining({ type: "deckcraft:open", name: "Wer bin ich.pptx" }), expect.anything(), expect.anything()));
+      expect(fetch).toHaveBeenCalledWith("asset://D:/Welt/praesentationen/wer00001/praesentation.pptx");
+
+      // Der Verweis auf Folie 1 steht als Marke und in der Liste.
+      expect(await screen.findByRole("button", { name: "Zum Artikel Anna" }, { timeout: 2000 })).toBeTruthy();
+      expect(within(screen.getByRole("region", { name: "Verweise auf dieser Folie" })).getByRole("link", { name: "Anna" })).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole("button", { name: /Verweis setzen/ }));
+      await fireEvent.click(screen.getByRole("button", { name: "Stelle für den Verweis wählen" }), { clientX: 100, clientY: 25 });
+      const wahl = within(await screen.findByRole("dialog", { name: "Verweis auf Folie 1" }));
+      await fireEvent.input(wahl.getByRole("combobox", { name: "Artikel für den Verweis" }), { target: { value: "Be" } });
+      await fireEvent.click(await wahl.findByRole("option", { name: /Bert/ }));
+      await waitFor(() =>
+        expect(aenderePraesentation).toHaveBeenCalledWith("abcdefgh12345", wer.id, "Wer bin ich", true, [
+          { folie: 0, x: 30, y: 60, artikel: "anna00001" },
+          { folie: 0, x: 50, y: 25, artikel: "bert00001" },
+        ]),
+      );
+      expect(await screen.findByRole("button", { name: "Zum Artikel Bert" })).toBeTruthy();
+
+      // Speichern kommt aus DeckCraft zurück; „Speichern unter“ wird nicht übernommen.
+      melde({ type: "deckcraft:dirty", dirty: true });
+      await fireEvent.click(await screen.findByRole("button", { name: /^Speichern/ }));
+      expect(ausfuehren).toHaveBeenCalledWith("file.save", {});
+      const daten = new ArrayBuffer(8);
+      melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: true, bytes: new ArrayBuffer(8) });
+      melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: daten });
+      await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(1));
+      expect(speicherePraesentation).toHaveBeenCalledWith("abcdefgh12345", wer.id, daten);
+      vi.unstubAllGlobals();
+    });
+
+    it("zeigt PDF im Betrachter und ändert Name und Sichtbarkeit", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: /Präsentationen/ }));
+      await fireEvent.click(await screen.findByRole("link", { name: "Caerlaea" }));
+      const rahmen = (await screen.findByTitle("PDF Caerlaea")) as HTMLIFrameElement;
+      expect(rahmen.getAttribute("src")).toBe("asset://D:/Welt/praesentationen/caer0001/praesentation.pdf");
+      expect(screen.queryByRole("button", { name: /Verweis setzen/ })).toBeNull();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Name und Sichtbarkeit" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Name und Sichtbarkeit" }));
+      await fireEvent.input(dialog.getByRole("textbox", { name: "Name der Präsentation" }), { target: { value: "Caerlaea, die Stadt" } });
+      await fireEvent.click(dialog.getByRole("button", { name: "Umbenennen" }));
+      await waitFor(() => expect(aenderePraesentation).toHaveBeenCalledWith("abcdefgh12345", caer.id, "Caerlaea, die Stadt", false, []));
+      expect(await screen.findByRole("heading", { name: "Caerlaea, die Stadt" })).toBeTruthy();
+      expect(tabs()).toContain("Caerlaea, die Stadt");
+
+      await fireEvent.click(screen.getByRole("button", { name: "Name und Sichtbarkeit" }));
+      await fireEvent.click(within(screen.getByRole("dialog", { name: "Name und Sichtbarkeit" })).getByRole("checkbox", { name: "Nur für die Spielleitung" }));
+      await waitFor(() => expect(aenderePraesentation).toHaveBeenLastCalledWith("abcdefgh12345", caer.id, "Caerlaea, die Stadt", true, []));
     });
   });
 

@@ -2,7 +2,7 @@
 // einen kurzen Namen wie "start" oder "bereich:<Kennung>". Mit dem Wiki
 // kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
 import type { Arbeitsbereich } from "./kern";
-import { artikeltitel, kategoriename, leseWikiseite } from "./wiki.svelte";
+import { artikeltitel, kategoriename, leseWikiseite, praesentationsnamen } from "./wiki.svelte";
 
 export const START = "start";
 export const EINSTELLUNGEN = "einstellungen";
@@ -36,6 +36,9 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "listen") return "Listen";
   if (w?.art === "stammbaum") return `Stammbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "leseecke") return "Lese-Ecke";
+  if (w?.art === "praesentationen") return "Präsentationen";
+  if (w?.art === "praesentation") return praesentationsnamen[w.kennung] ?? "Präsentation";
+  if (w?.art === "sprecher") return `Sprecheransicht: ${praesentationsnamen[w.kennung] ?? "Präsentation"}`;
   if (w?.art === "bildausschnitt") return "Bildausschnitte";
   if (w?.art === "suche") return w.text ? `Suche: ${w.text}` : "Suche";
   return "Unbekannte Seite";

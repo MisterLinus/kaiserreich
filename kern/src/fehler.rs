@@ -62,6 +62,12 @@ pub enum Fehler {
     #[error("Den Artikel „{0}“ gibt es nicht (mehr).")]
     ArtikelFehlt(String),
 
+    #[error("„{0}“ ist keine Präsentation, die die App annimmt (erlaubt: PPTX und PDF). Alte PPT-Dateien bitte einmal als PPTX speichern.")]
+    KeinePraesentation(String),
+
+    #[error("Diese Präsentation gibt es nicht (mehr).")]
+    PraesentationFehlt,
+
     #[error("Ein Kanka-Import läuft gerade.")]
     KankaImportLaeuft,
 
@@ -208,6 +214,8 @@ impl Fehler {
             Fehler::ZuordnungUngueltig(_) => "zuordnung_ungueltig",
             Fehler::PrueffallFehlt => "prueffall_fehlt",
             Fehler::ArtikelFehlt(_) => "artikel_fehlt",
+            Fehler::KeinePraesentation(_) => "keine_praesentation",
+            Fehler::PraesentationFehlt => "praesentation_fehlt",
             Fehler::KankaImportLaeuft => "kanka_import_laeuft",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",

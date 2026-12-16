@@ -1,4 +1,4 @@
-//! Liefert Bilder, Videos, Musik und eigene Schriften aus dem Datenordner an die Fenster.
+//! Liefert Bilder, Videos, Musik, eigene Schriften und Präsentationen aus dem Datenordner an die Fenster.
 //!
 //! Die Oberfläche lädt Medien über Adressen wie
 //! `http://medien.localhost/<Pfad>`. Hier wird geprüft, ob die Datei im
@@ -40,6 +40,8 @@ fn inhaltsart(pfad: &Path) -> Option<&'static str> {
         "otf" => "font/otf",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "pdf" => "application/pdf",
         _ => return None,
     })
 }
@@ -167,5 +169,6 @@ mod tests {
         assert_eq!(inhaltsart(Path::new("a/Film.MP4")), Some("video/mp4"));
         assert_eq!(inhaltsart(Path::new("a/geheim.md")), None, "Texte liefert dieser Weg nie aus");
         assert_eq!(inhaltsart(Path::new("a/schutz.toml")), None);
+        assert_eq!(inhaltsart(Path::new("praesentationen/x/praesentation.pdf")), Some("application/pdf"));
     }
 }

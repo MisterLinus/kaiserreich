@@ -13,6 +13,7 @@
     hintergrund: "Hintergrund des Hauptmenüs",
     schonerbild: "Bild des Bildschirmschoners",
     artikel: "Artikel",
+    praesentation: "Präsentation",
     unbekannt: "Unbekannt",
   };
 

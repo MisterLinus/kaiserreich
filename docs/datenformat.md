@@ -761,6 +761,57 @@ stammbaum:
 - Ein erneuter Kanka-Import behält die Beziehungen aus der App, ergänzt die aus
   Kanka und behält `rahmen` und `stammbaum`.
 
+## Präsentationen
+
+Präsentationen liegen im Arbeitsbereich und sind damit in jeder Sicherung und
+jedem Komplett-Export dabei. Erlaubt sind PowerPoint (`.pptx`) und PDF; alte
+`.ppt`-Dateien nimmt die App nicht an.
+
+```
+<Arbeitsbereich>/praesentationen/
+  ordnung.toml                    Ordner und Reihenfolge
+  <Kennung>/
+    praesentation.toml            Name, Sichtbarkeit, Verweise
+    praesentation.pptx            die Datei selbst (oder praesentation.pdf)
+```
+
+```toml
+# ordnung.toml
+formatversion = 1
+ohne_ordner = ["k3j9x2m1"]
+
+[[ordner]]
+name = "Sitzung 12"
+praesentationen = ["a8b7c6d5", "q1w2e3r4"]
+```
+
+```toml
+# praesentation.toml
+formatversion = 1
+name = "Wer in Empire bin ich?"
+art = "pptx"                     # pptx oder pdf
+sicht = "spielleiter"            # spielleiter oder alle
+hinzugefuegt = "2026-12-16T10:00:00Z"
+geaendert = "2026-12-16T10:00:00Z"
+
+[[verweis]]
+folie = 0                        # Foliennummer ab 0
+artikel = "kanka1234567"
+x = 30.0                         # Stelle auf der Folie in Prozent
+y = 60.0
+```
+
+- Eine Präsentation, die in `ordnung.toml` fehlt, steht unter „Ohne Ordner“.
+  Kennungen in der Ordnung, zu denen es keinen Ordner mehr gibt, fallen weg.
+- Neue Präsentationen sind zuerst nur für die Spielleitung.
+- Wegwerfen schiebt den ganzen Ordner der Präsentation in den Papierkorb.
+- Verweise hängen an der Foliennummer. Wer Folien umstellt, muss die Verweise
+  danach von Hand nachziehen.
+- PowerPoint-Dateien bearbeitet und zeigt die App mit DeckCraft
+  (`public/deckcraft`, MIT oder Apache-2.0). Speichern schreibt die Datei an
+  ihrem Platz neu; „Speichern unter“ und Exporte aus DeckCraft übernimmt die
+  App nicht. PDF zeigt der eingebaute Betrachter, ohne Verweise.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

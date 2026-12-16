@@ -51,6 +51,7 @@ pub mod krypto;
 pub mod leseecke;
 pub mod nutzung;
 pub mod papierkorb;
+pub mod praesentationen;
 pub mod profile;
 pub mod schoner;
 pub mod schutz;

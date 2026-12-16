@@ -5,7 +5,7 @@
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
-  import { aendereWiki, aufbauseite, leseeckenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
@@ -76,6 +76,7 @@
     {@const anzahl = leseecken[bereich.id]?.favoriten?.length ?? 0}
     <ul class="lesecke" aria-label="Lese-Ecke">
       {@render eintrag(leseeckenseite(bereich.id), "Lese-Ecke", anzahl ? `${anzahl} gemerkt` : "")}
+      {@render eintrag(praesentationenseite(bereich.id), "Präsentationen", "")}
     </ul>
   {/if}
   {#if bereich}

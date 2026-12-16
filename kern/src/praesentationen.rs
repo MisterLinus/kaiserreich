@@ -1,0 +1,461 @@
+//! Präsentationen eines Arbeitsbereichs: PowerPoint-Dateien (.pptx) und PDF.
+//!
+//! Jede Präsentation liegt in einem eigenen Ordner, damit sie mit allem, was
+//! dazugehört, in den Papierkorb und wieder zurück wandert:
+//!
+//! ```text
+//! <Arbeitsbereich>/praesentationen/
+//!   ordnung.toml                 Ordner und Reihenfolge
+//!   <Kennung>/
+//!     praesentation.toml         Name, Geheimnisstufe, Verweise auf Folien
+//!     praesentation.pptx         die Datei selbst (oder praesentation.pdf)
+//! ```
+//!
+//! Angesehen, bearbeitet und vorgeführt wird in der Oberfläche mit DeckCraft.
+//! Der Kern legt nur ab, ordnet und merkt sich die Verweise.
+
+use std::fs;
+use std::path::PathBuf;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::ablage;
+use crate::artikel::kopf::jetzt;
+use crate::datenordner::Arbeitsbereich;
+use crate::fehler::{Ergebnis, Fehler};
+use crate::format::{self, FORMATVERSION};
+use crate::kennung::Kennung;
+use crate::papierkorb::Art;
+use crate::sicht::Sicht;
+use crate::wiki::suche::grundform;
+use crate::wiki::{Kurz, Wiki};
+
+pub const ORDNER: &str = "praesentationen";
+const ORDNUNG: &str = "ordnung.toml";
+const ANGABEN: &str = "praesentation.toml";
+const DATEI: &str = "praesentation";
+
+/// Welche Art Datei eine Präsentation ist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dateiart {
+    Pptx,
+    Pdf,
+}
+
+impl Dateiart {
+    fn endung(self) -> &'static str {
+        match self {
+            Dateiart::Pptx => "pptx",
+            Dateiart::Pdf => "pdf",
+        }
+    }
+
+    /// Erkennt die Art an Endung und Inhalt. Eine .pptx ist ein ZIP-Archiv,
+    /// eine PDF beginnt mit „%PDF“. Alles andere nimmt die App nicht an.
+    pub fn erkenne(name: &str, daten: &[u8]) -> Option<Dateiart> {
+        let endung = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+        match endung.as_str() {
+            "pptx" if daten.starts_with(b"PK\x03\x04") => Some(Dateiart::Pptx),
+            "pdf" if daten.starts_with(b"%PDF") => Some(Dateiart::Pdf),
+            _ => None,
+        }
+    }
+}
+
+/// Ein Verweis auf einen Wiki-Artikel, gesetzt per Klick auf eine Folie.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Folienverweis {
+    /// Die Folie, von 0 an gezählt.
+    pub folie: u32,
+    pub artikel: String,
+    /// Wo auf der Folie, in Prozent von links und von oben.
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Was neben der Datei über eine Präsentation gespeichert ist.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Angaben {
+    #[serde(default = "formatversion")]
+    pub formatversion: u32,
+    pub name: String,
+    pub art: Dateiart,
+    /// Wer sie sehen darf. Die Freigabe an Spieler folgt in Phase 3.
+    #[serde(default)]
+    pub sicht: Sicht,
+    pub hinzugefuegt: Timestamp,
+    pub geaendert: Timestamp,
+    #[serde(default, rename = "verweis", skip_serializing_if = "Vec::is_empty")]
+    pub verweise: Vec<Folienverweis>,
+    /// Unbekanntes aus neueren Versionen bleibt erhalten.
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+fn formatversion() -> u32 {
+    FORMATVERSION
+}
+
+/// Ein Ordner mit Präsentationen in fester Reihenfolge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Praesentationsordner {
+    pub name: String,
+    #[serde(default)]
+    pub praesentationen: Vec<String>,
+}
+
+/// Ordner und Reihenfolge. Was nirgends steht, kommt ans Ende ohne Ordner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ordnung {
+    #[serde(default = "formatversion")]
+    pub formatversion: u32,
+    #[serde(default, rename = "ordner", skip_serializing_if = "Vec::is_empty")]
+    pub ordner: Vec<Praesentationsordner>,
+    /// Präsentationen ohne Ordner, in dieser Reihenfolge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ohne_ordner: Vec<String>,
+}
+
+impl Default for Ordnung {
+    fn default() -> Self {
+        Self { formatversion: FORMATVERSION, ordner: Vec::new(), ohne_ordner: Vec::new() }
+    }
+}
+
+/// Eine Präsentation, wie die Oberfläche sie bekommt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Praesentation {
+    pub id: String,
+    pub name: String,
+    pub art: Dateiart,
+    pub nur_spielleitung: bool,
+    /// Wo die Datei liegt, zum Laden über die Medien-Adresse.
+    pub datei: PathBuf,
+    pub groesse: u64,
+    pub hinzugefuegt: Timestamp,
+    pub geaendert: Timestamp,
+    pub verweise: Vec<Folienverweis>,
+}
+
+/// Alle Präsentationen eines Bereichs, geordnet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Uebersicht {
+    pub ordner: Vec<Ordneransicht>,
+    pub ohne_ordner: Vec<Praesentation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ordneransicht {
+    pub name: String,
+    pub praesentationen: Vec<Praesentation>,
+}
+
+/// Eine Präsentation mit den Artikeln ihrer Verweise.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Praesentationsansicht {
+    #[serde(flatten)]
+    pub praesentation: Praesentation,
+    /// Die Artikel der Verweise. Gelöschte fehlen hier.
+    pub artikel: std::collections::BTreeMap<String, Kurz>,
+}
+
+fn gueltige_id(id: &str) -> Ergebnis<()> {
+    Kennung::parse(id).map(|_| ()).map_err(|_| Fehler::PraesentationFehlt)
+}
+
+impl Ordnung {
+    /// Leere und doppelte Ordner fallen weg, jede Präsentation steht nur einmal.
+    fn bereinigt(mut self) -> Self {
+        self.formatversion = FORMATVERSION;
+        let mut gesehen: Vec<String> = Vec::new();
+        let mut namen = Vec::new();
+        let mut ordner = Vec::new();
+        for mut o in std::mem::take(&mut self.ordner) {
+            o.name = o.name.trim().to_string();
+            let g = grundform(&o.name);
+            if o.name.is_empty() || namen.contains(&g) {
+                continue;
+            }
+            namen.push(g);
+            o.praesentationen.retain(|p| {
+                Kennung::parse(p).is_ok() && !gesehen.contains(p) && {
+                    gesehen.push(p.clone());
+                    true
+                }
+            });
+            ordner.push(o);
+        }
+        self.ordner = ordner;
+        self.ohne_ordner.retain(|p| {
+            Kennung::parse(p).is_ok() && !gesehen.contains(p) && {
+                gesehen.push(p.clone());
+                true
+            }
+        });
+        self
+    }
+}
+
+impl Arbeitsbereich {
+    pub fn praesentationen_ordner(&self) -> PathBuf {
+        self.ordner.join(ORDNER)
+    }
+
+    fn praesentation_ordner(&self, id: &str) -> Ergebnis<PathBuf> {
+        gueltige_id(id)?;
+        let ordner = self.praesentationen_ordner().join(id);
+        if !ordner.join(ANGABEN).is_file() {
+            return Err(Fehler::PraesentationFehlt);
+        }
+        Ok(ordner)
+    }
+
+    fn lies_angaben(&self, id: &str) -> Ergebnis<Angaben> {
+        let datei = self.praesentation_ordner(id)?.join(ANGABEN);
+        let angaben: Angaben =
+            toml::from_str(&ablage::lies_text(&datei)?).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
+        format::pruefe_version(angaben.formatversion)?;
+        Ok(angaben)
+    }
+
+    fn schreibe_angaben(&self, id: &str, angaben: &Angaben) -> Ergebnis<()> {
+        let datei = self.praesentationen_ordner().join(id).join(ANGABEN);
+        let text = toml::to_string(angaben).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
+        ablage::schreibe_atomar(&datei, text.as_bytes())
+    }
+
+    fn praesentation(&self, id: &str) -> Ergebnis<Praesentation> {
+        let a = self.lies_angaben(id)?;
+        let datei = self.praesentationen_ordner().join(id).join(format!("{DATEI}.{}", a.art.endung()));
+        let groesse = crate::krypto::inhaltsgroesse(&datei).unwrap_or(0);
+        Ok(Praesentation {
+            id: id.to_string(),
+            name: a.name,
+            art: a.art,
+            nur_spielleitung: a.sicht != Sicht::Alle,
+            datei,
+            groesse,
+            hinzugefuegt: a.hinzugefuegt,
+            geaendert: a.geaendert,
+            verweise: a.verweise,
+        })
+    }
+
+    /// Ordner und Reihenfolge; ohne Datei ist alles leer.
+    pub fn praesentationsordnung(&self) -> Ergebnis<Ordnung> {
+        let datei = self.praesentationen_ordner().join(ORDNUNG);
+        if !datei.is_file() {
+            return Ok(Ordnung::default());
+        }
+        let ordnung: Ordnung =
+            toml::from_str(&ablage::lies_text(&datei)?).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
+        format::pruefe_version(ordnung.formatversion)?;
+        Ok(ordnung)
+    }
+
+    /// Speichert Ordner und Reihenfolge. Liefert die bereinigte Ordnung.
+    pub fn speichere_praesentationsordnung(&self, ordnung: Ordnung) -> Ergebnis<Ordnung> {
+        let ordnung = ordnung.bereinigt();
+        let ordner = self.praesentationen_ordner();
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let datei = ordner.join(ORDNUNG);
+        let text = toml::to_string(&ordnung).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
+        ablage::schreibe_atomar(&datei, text.as_bytes())?;
+        Ok(ordnung)
+    }
+
+    /// Alle Präsentationen in ihrer Ordnung. Was in keinem Ordner steht,
+    /// etwa nach dem Zurückholen aus dem Papierkorb, steht am Ende ohne
+    /// Ordner, das zuerst hinzugefügte zuerst.
+    pub fn praesentationen(&self) -> Ergebnis<Uebersicht> {
+        let ordnung = self.praesentationsordnung()?;
+        let mut vorhanden: Vec<Praesentation> = match fs::read_dir(self.praesentationen_ordner()) {
+            Ok(eintraege) => {
+                eintraege.flatten().filter(|e| e.path().is_dir()).filter_map(|e| self.praesentation(&e.file_name().to_string_lossy()).ok()).collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        let mut nimm = |id: &String| vorhanden.iter().position(|p| &p.id == id).map(|i| vorhanden.remove(i));
+        let ordner = ordnung
+            .ordner
+            .iter()
+            .map(|o| Ordneransicht { name: o.name.clone(), praesentationen: o.praesentationen.iter().filter_map(&mut nimm).collect() })
+            .collect();
+        let mut ohne_ordner: Vec<Praesentation> = ordnung.ohne_ordner.iter().filter_map(&mut nimm).collect();
+        vorhanden.sort_by(|a, b| a.hinzugefuegt.cmp(&b.hinzugefuegt).then(a.id.cmp(&b.id)));
+        ohne_ordner.extend(vorhanden);
+        Ok(Uebersicht { ordner, ohne_ordner })
+    }
+
+    /// Legt eine Präsentation ab, wahlweise gleich in einen Ordner. Liefert
+    /// ihre Kennung.
+    pub fn lege_praesentation_ab(&self, name: &str, daten: &[u8], ordner: Option<&str>) -> Ergebnis<String> {
+        let art = Dateiart::erkenne(name, daten).ok_or_else(|| Fehler::KeinePraesentation(name.to_string()))?;
+        let id = Kennung::neu().als_str().to_string();
+        let ziel = self.praesentationen_ordner().join(&id);
+        fs::create_dir_all(&ziel).map_err(Fehler::datei(&ziel))?;
+        let anzeige = name.rsplit_once('.').map(|(n, _)| n).unwrap_or(name).trim();
+        let angaben = Angaben {
+            formatversion: FORMATVERSION,
+            name: if anzeige.is_empty() { "Präsentation".to_string() } else { anzeige.to_string() },
+            art,
+            sicht: Sicht::Spielleiter,
+            hinzugefuegt: jetzt(),
+            geaendert: jetzt(),
+            verweise: Vec::new(),
+            weitere: toml::Table::new(),
+        };
+        ablage::schreibe_atomar(&ziel.join(format!("{DATEI}.{}", art.endung())), daten).and_then(|()| self.schreibe_angaben(&id, &angaben)).inspect_err(
+            |_| {
+                let _ = fs::remove_dir_all(&ziel);
+            },
+        )?;
+        let mut ordnung = self.praesentationsordnung()?;
+        match ordner.map(str::trim).filter(|o| !o.is_empty()) {
+            Some(name) => match ordnung.ordner.iter_mut().find(|o| grundform(&o.name) == grundform(name)) {
+                Some(o) => o.praesentationen.push(id.clone()),
+                None => ordnung.ordner.push(Praesentationsordner { name: name.to_string(), praesentationen: vec![id.clone()] }),
+            },
+            None => ordnung.ohne_ordner.push(id.clone()),
+        }
+        self.speichere_praesentationsordnung(ordnung)?;
+        Ok(id)
+    }
+
+    /// Ersetzt die Datei einer Präsentation, etwa nach dem Bearbeiten. Die
+    /// Art bleibt, wie sie ist.
+    pub fn speichere_praesentationsdatei(&self, id: &str, daten: &[u8]) -> Ergebnis<Praesentation> {
+        let mut angaben = self.lies_angaben(id)?;
+        let name = format!("{DATEI}.{}", angaben.art.endung());
+        if Dateiart::erkenne(&name, daten) != Some(angaben.art) {
+            return Err(Fehler::KeinePraesentation(angaben.name));
+        }
+        ablage::schreibe_atomar(&self.praesentationen_ordner().join(id).join(name), daten)?;
+        angaben.geaendert = jetzt();
+        self.schreibe_angaben(id, &angaben)?;
+        self.praesentation(id)
+    }
+
+    /// Ändert Name, Geheimnisstufe und Verweise. Verweise auf ungültige
+    /// Kennungen fallen weg.
+    pub fn aendere_praesentation(&self, id: &str, name: &str, nur_spielleitung: bool, verweise: Vec<Folienverweis>) -> Ergebnis<Praesentation> {
+        let mut angaben = self.lies_angaben(id)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Fehler::NameLeer);
+        }
+        let verweise: Vec<Folienverweis> = verweise
+            .into_iter()
+            .filter(|v| Kennung::parse(&v.artikel).is_ok() && v.x.is_finite() && v.y.is_finite())
+            .map(|v| Folienverweis { x: v.x.clamp(0.0, 100.0), y: v.y.clamp(0.0, 100.0), ..v })
+            .collect();
+        let sicht = match (nur_spielleitung, &angaben.sicht) {
+            (true, Sicht::Alle) => Sicht::Spielleiter,
+            (true, s) => s.clone(),
+            (false, _) => Sicht::Alle,
+        };
+        if angaben.name != name || angaben.sicht != sicht || angaben.verweise != verweise {
+            angaben.name = name.to_string();
+            angaben.sicht = sicht;
+            angaben.verweise = verweise;
+            angaben.geaendert = jetzt();
+            self.schreibe_angaben(id, &angaben)?;
+        }
+        self.praesentation(id)
+    }
+
+    /// Verschiebt eine Präsentation in den Papierkorb des Bereichs. Ihr Platz
+    /// in der Ordnung bleibt, damit sie nach dem Zurückholen wieder dort steht.
+    pub fn wirf_praesentation_weg(&self, id: &str) -> Ergebnis<String> {
+        let ordner = self.praesentation_ordner(id)?;
+        let name = self.lies_angaben(id)?.name;
+        self.papierkorb().wirf_weg(&ordner, Art::Praesentation, &name)
+    }
+}
+
+impl Wiki<'_> {
+    /// Eine Präsentation mit den Artikeln, auf die ihre Folien verweisen.
+    pub fn praesentationsansicht(&self, bereich: &Arbeitsbereich, id: &str) -> Ergebnis<Praesentationsansicht> {
+        let praesentation = bereich.praesentation(id)?;
+        let artikel = praesentation.verweise.iter().filter_map(|v| self.verzeichnis.finde_str(&v.artikel).map(|e| (v.artikel.clone(), self.kurz(e)))).collect();
+        Ok(Praesentationsansicht { praesentation, artikel })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datenordner::{Art as Bereichsart, Datenordner};
+
+    const PPTX: &[u8] = b"PK\x03\x04erfundene Folien";
+    const PDF: &[u8] = b"%PDF-1.7 erfunden";
+
+    fn bereich() -> (tempfile::TempDir, Arbeitsbereich) {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = Datenordner::neu(tmp.path());
+        let bereich = ordner.lege_arbeitsbereich_an("Probewelt", Bereichsart::Welt).unwrap();
+        (tmp, bereich)
+    }
+
+    #[test]
+    fn ablegen_ordnen_aendern_und_wegwerfen() {
+        let (_tmp, b) = bereich();
+        assert_eq!(b.praesentationen().unwrap(), Uebersicht { ordner: vec![], ohne_ordner: vec![] });
+
+        // Nur PPTX und PDF, am Inhalt erkannt.
+        for (name, daten) in [("alt.ppt", PPTX), ("falsch.pptx", PDF), ("bild.png", PPTX), ("ohne", PPTX)] {
+            assert!(matches!(b.lege_praesentation_ab(name, daten, None), Err(Fehler::KeinePraesentation(_))), "{name}");
+        }
+        let a = b.lege_praesentation_ab("Sitzung 1.pptx", PPTX, Some("Abende")).unwrap();
+        let c = b.lege_praesentation_ab("Karte.PDF", PDF, None).unwrap();
+        let d = b.lege_praesentation_ab("Sitzung 2.pptx", PPTX, Some(" abende ")).unwrap();
+        let u = b.praesentationen().unwrap();
+        assert_eq!(u.ordner.len(), 1, "gleicher Ordner trotz anderer Schreibung");
+        assert_eq!(u.ordner[0].praesentationen.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Sitzung 1", "Sitzung 2"]);
+        assert_eq!(u.ohne_ordner[0].art, Dateiart::Pdf);
+        assert!(u.ohne_ordner[0].nur_spielleitung, "neu ist sie geheim");
+        assert_eq!(ablage::lies_bytes(&u.ohne_ordner[0].datei).unwrap(), PDF);
+
+        // Reihenfolge und Ordner frei; Doppeltes und Unsinn fallen weg.
+        let ordnung = Ordnung {
+            formatversion: 1,
+            ordner: vec![
+                Praesentationsordner { name: "Abende".into(), praesentationen: vec![d.clone(), a.clone(), d.clone()] },
+                Praesentationsordner { name: "  ".into(), praesentationen: vec![c.clone()] },
+                Praesentationsordner { name: "Leer".into(), praesentationen: vec!["kaputt".into()] },
+            ],
+            ohne_ordner: vec![a.clone(), c.clone()],
+        };
+        let gespeichert = b.speichere_praesentationsordnung(ordnung).unwrap();
+        assert_eq!(gespeichert.ordner.len(), 2);
+        assert_eq!(gespeichert.ordner[0].praesentationen, [d.clone(), a.clone()]);
+        assert!(gespeichert.ordner[1].praesentationen.is_empty(), "ein leerer Ordner bleibt");
+        assert_eq!(gespeichert.ohne_ordner, std::slice::from_ref(&c));
+
+        // Datei ersetzen, nur in derselben Art.
+        assert!(b.speichere_praesentationsdatei(&a, PDF).is_err());
+        let neu = b.speichere_praesentationsdatei(&a, b"PK\x03\x04bearbeitet").unwrap();
+        assert_eq!(ablage::lies_bytes(&neu.datei).unwrap(), b"PK\x03\x04bearbeitet");
+
+        // Name, Sicht und Verweise.
+        let artikel = Kennung::neu().als_str().to_string();
+        let v =
+            vec![Folienverweis { folie: 2, artikel: artikel.clone(), x: 120.0, y: 30.0 }, Folienverweis { folie: 0, artikel: "kein".into(), x: 1.0, y: 1.0 }];
+        let p = b.aendere_praesentation(&a, " Erster Abend ", false, v).unwrap();
+        assert_eq!((p.name.as_str(), p.nur_spielleitung, p.verweise.len()), ("Erster Abend", false, 1));
+        assert_eq!(p.verweise[0].x, 100.0);
+        assert!(matches!(b.aendere_praesentation(&a, " ", true, vec![]), Err(Fehler::NameLeer)));
+
+        // Papierkorb und zurück: der Platz in der Ordnung bleibt.
+        let eintrag = b.wirf_praesentation_weg(&a).unwrap();
+        assert_eq!(b.praesentationen().unwrap().ordner[0].praesentationen.len(), 1);
+        assert!(matches!(b.wirf_praesentation_weg(&a), Err(Fehler::PraesentationFehlt)));
+        b.papierkorb().stelle_wieder_her(&eintrag).unwrap();
+        let u = b.praesentationen().unwrap();
+        assert_eq!(u.ordner[0].praesentationen.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Sitzung 2", "Erster Abend"]);
+        assert_eq!(u.ordner[0].praesentationen[1].verweise.len(), 1, "die Verweise kommen mit zurück");
+        assert!(matches!(b.aendere_praesentation("../x", "a", true, vec![]), Err(Fehler::PraesentationFehlt)));
+    }
+}

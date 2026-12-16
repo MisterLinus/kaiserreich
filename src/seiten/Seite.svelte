@@ -8,6 +8,9 @@
   import Aufbauseite from "./Aufbauseite.svelte";
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
   import Leseecke from "./Leseecke.svelte";
+  import Praesentationen from "./Praesentationen.svelte";
+  import Praesentationsseite from "./Praesentationsseite.svelte";
+  import Sprecherseite from "./Sprecherseite.svelte";
   import Listenseite from "./Listenseite.svelte";
   import Stammbaumseite from "./Stammbaumseite.svelte";
   import Verlinkungsseite from "./Verlinkungsseite.svelte";
@@ -24,7 +27,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -48,6 +51,12 @@
     {#key seite}<Bearbeitungsseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "stammbaum"}
     {#key seite}<Stammbaumseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "praesentationen"}
+    {#key seite}<Praesentationen bereich={wiki.bereich} />{/key}
+  {:else if wiki?.art === "praesentation"}
+    {#key seite}<Praesentationsseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "sprecher"}
+    {#key seite}<Sprecherseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "leseecke"}
     <Leseecke bereich={wiki.bereich} />
   {:else if wiki?.art === "listen"}

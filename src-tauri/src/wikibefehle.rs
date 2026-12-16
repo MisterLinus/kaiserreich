@@ -37,7 +37,7 @@ fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellu
 }
 
 /// Wie [`mit_wiki`], mit dem Arbeitsbereich dazu (etwa für seinen Papierkorb).
-fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
+pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
     let bereich: Arbeitsbereich = zustand.datenordner()?.arbeitsbereich(id)?;
     let ordner = bereich.artikel_ordner();
     let eintrag = {
@@ -553,7 +553,7 @@ pub(crate) async fn wiki_bild_waehlen(app: AppHandle, zustand: State<'_, Zustand
 }
 
 /// Macht `encodeURIComponent` rückgängig.
-fn entkodiere(text: &str) -> String {
+pub(crate) fn entkodiere(text: &str) -> String {
     let b = text.as_bytes();
     let mut aus = Vec::with_capacity(b.len());
     let mut i = 0;

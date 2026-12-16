@@ -208,7 +208,7 @@ export const ladeVonPlatz = (platz: number) => invoke<void>("speicherplatz_laden
 
 // ---------- Papierkorb ----------
 
-export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "unbekannt";
+export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "unbekannt";
 
 export interface Papierkorbeintrag {
   id: string;
@@ -1134,6 +1134,57 @@ export const wandlePlatzhalter = (id: string, baum: string, platz: string, typ: 
   invoke<string>("wiki_platzhalter_umwandeln", { id, baum, platz, typ, unter });
 /** Speichert ein PNG (Base64) an einem Ort nach Wahl; liefert den Pfad oder null. */
 export const speichereBild = (name: string, daten: string) => invoke<string | null>("bild_speichern", { name, daten });
+
+// ---------- Präsentationen ----------
+
+export type Dateiart = "pptx" | "pdf";
+/** Ein Verweis auf einen Artikel, gesetzt per Klick auf eine Folie (Folie ab 0, x und y in Prozent). */
+export interface Folienverweis {
+  folie: number;
+  artikel: string;
+  x: number;
+  y: number;
+}
+export interface Praesentation {
+  id: string;
+  name: string;
+  art: Dateiart;
+  nur_spielleitung: boolean;
+  datei: string;
+  groesse: number;
+  hinzugefuegt: string;
+  geaendert: string;
+  verweise: Folienverweis[];
+}
+export interface Praesentationsansicht extends Praesentation {
+  artikel: Record<string, Kurz>;
+}
+export interface Praesentationsordner {
+  name: string;
+  praesentationen: string[];
+}
+export interface Ordnung {
+  ordner: Praesentationsordner[];
+  ohne_ordner: string[];
+}
+export interface Praesentationsuebersicht {
+  ordner: { name: string; praesentationen: Praesentation[] }[];
+  ohne_ordner: Praesentation[];
+}
+
+export const ladePraesentationen = (id: string) => invoke<Praesentationsuebersicht>("praesentationen", { id });
+export const ladePraesentation = (id: string, praesentation: string) => invoke<Praesentationsansicht>("praesentation", { id, praesentation });
+export const speicherePraesentationsordnung = (id: string, ordnung: Ordnung) => invoke<Ordnung>("praesentationsordnung_speichern", { id, ordnung });
+export const legePraesentationAb = async (id: string, name: string, daten: Blob, ordner: string | null) =>
+  invoke<string>("praesentation_ablegen", new Uint8Array(await daten.arrayBuffer()), {
+    headers: { bereich: encodeURIComponent(id), name: encodeURIComponent(name), ordner: encodeURIComponent(ordner ?? "") },
+  });
+export const waehlePraesentationen = (id: string, ordner: string | null) => invoke<string[]>("praesentationen_waehlen", { id, ordner });
+export const speicherePraesentation = (id: string, praesentation: string, daten: ArrayBuffer) =>
+  invoke<Praesentation>("praesentation_speichern", new Uint8Array(daten), { headers: { bereich: encodeURIComponent(id), praesentation: encodeURIComponent(praesentation) } });
+export const aenderePraesentation = (id: string, praesentation: string, name: string, nurSpielleitung: boolean, verweise: Folienverweis[]) =>
+  invoke<Praesentationsansicht>("praesentation_aendern", { id, praesentation, name, nurSpielleitung, verweise });
+export const wirfPraesentationWeg = (id: string, praesentation: string) => invoke<string>("praesentation_wegwerfen", { id, praesentation });
 
 // ---------- Lese-Ecke ----------
 

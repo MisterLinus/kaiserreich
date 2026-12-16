@@ -12,6 +12,7 @@ mod berichtbefehle;
 mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
+mod praesentationsbefehle;
 mod wikibefehle;
 mod geraet;
 mod medien;
@@ -1624,6 +1625,14 @@ pub fn run() {
             wikibefehle::wiki_rahmen_setzen,
             wikibefehle::wiki_platzhalter_umwandeln,
             wikibefehle::bild_speichern,
+            praesentationsbefehle::praesentationen,
+            praesentationsbefehle::praesentation,
+            praesentationsbefehle::praesentationsordnung_speichern,
+            praesentationsbefehle::praesentation_ablegen,
+            praesentationsbefehle::praesentationen_waehlen,
+            praesentationsbefehle::praesentation_speichern,
+            praesentationsbefehle::praesentation_aendern,
+            praesentationsbefehle::praesentation_wegwerfen,
             wikibefehle::lese_ecke_speichern,
             wikibefehle::grosse_lese_ecke,
             wikibefehle::wiki_listenblock,

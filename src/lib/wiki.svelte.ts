@@ -80,6 +80,10 @@ export const aufbauseite = (bereich: string) => `aufbau:${bereich}`;
 export const verlinkungsseite = (bereich: string) => `verlinkung:${bereich}`;
 export const listenseite = (bereich: string) => `listen:${bereich}`;
 export const leseeckenseite = (bereich: string) => `leseecke:${bereich}`;
+export const praesentationenseite = (bereich: string) => `praesentationen:${bereich}`;
+export const praesentationsseite = (bereich: string, id: string) => `praesentation:${bereich}:${id}`;
+/** Die Sprecheransicht einer Präsentation, für ein eigenes Fenster. */
+export const sprecherseite = (bereich: string, id: string) => `sprecher:${bereich}:${id}`;
 export const stammbaumseite = (bereich: string, kennung: string) => `stammbaum:${bereich}:${kennung}`;
 export const bearbeitungsseite = (bereich: string, kennung: string) => `bearbeiten:${bereich}:${kennung}`;
 export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
@@ -92,6 +96,9 @@ export type Wikiseite =
   | { art: "artikel"; bereich: string; kennung: string }
   | { art: "bearbeiten"; bereich: string; kennung: string }
   | { art: "stammbaum"; bereich: string; kennung: string }
+  | { art: "praesentation"; bereich: string; kennung: string }
+  | { art: "sprecher"; bereich: string; kennung: string }
+  | { art: "praesentationen"; bereich: string }
   | { art: "wikieinstellungen"; bereich: string }
   | { art: "aufbau"; bereich: string }
   | { art: "verlinkung"; bereich: string }
@@ -108,8 +115,8 @@ export function leseWikiseite(seite: string): Wikiseite | null {
   if (art === "kategorie" && teile[2]) {
     return { art, bereich, kategorie: teile[2], unter: teile[3] !== undefined ? decodeURIComponent(teile.slice(3).join(":")) : null };
   }
-  if ((art === "artikel" || art === "bearbeiten" || art === "stammbaum") && teile[2]) return { art, bereich, kennung: teile[2] };
-  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke") return { art, bereich };
+  if ((art === "artikel" || art === "bearbeiten" || art === "stammbaum" || art === "praesentation" || art === "sprecher") && teile[2]) return { art, bereich, kennung: teile[2] };
+  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }
@@ -124,6 +131,9 @@ export function bereichDerSeite(seite: string): string | null {
 
 /** Merkt sich die Titel geöffneter Artikel für Tabs und Besuchspfad. */
 export const artikeltitel = $state<Record<string, string>>({});
+
+/** Merkt sich die Namen geöffneter Präsentationen für die Tabs. */
+export const praesentationsnamen = $state<Record<string, string>>({});
 
 /** Die zuletzt besuchten Artikel dieses Fensters, der neueste zuletzt. */
 export const besucht = $state<{ seite: string; titel: string }[]>([]);

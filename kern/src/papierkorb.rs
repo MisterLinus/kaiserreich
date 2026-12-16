@@ -40,6 +40,7 @@ pub enum Art {
     /// Ein eigenes Bild für den Bildschirmschoner.
     Schonerbild,
     Artikel,
+    Praesentation,
     /// Etwas, das erst eine neuere App-Version kennt.
     #[serde(other)]
     Unbekannt,
