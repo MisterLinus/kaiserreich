@@ -48,6 +48,7 @@
     type Werteingabe,
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
+  import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
   import { artikelseite, artikeltitel, kategorieseite, ladeUebersicht } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -339,6 +340,7 @@
         (v) => {
           vorschlaege = v ?? null;
           vorschlagTexte = texte;
+          if (v) verlinkeEingefuegtes(v, texte);
         },
         () => {},
       );
@@ -367,6 +369,43 @@
     if (v.ziele.length === 1 && !mitAusnahme) nimmVorschlag(v, v.ziele[0]);
     else menue = { v, x: ereignis.clientX, y: ereignis.clientY, mitAusnahme };
     return true;
+  }
+
+  // ---------- Eingefügten Text umwandeln ----------
+
+  /** Blöcke aus eingefügtem Text, deren Namen gleich verlinkt werden. */
+  let autoVerlinken = new Set<number>();
+
+  /** Mehrere Absätze oder Kanka-Verweise: umwandeln und gleich in Blöcke teilen. */
+  function einfuegenIn(schluessel: number, text: string): string | null {
+    if (!lohntUmwandeln(text)) return null;
+    const umgewandelt = wandleKankaUm(glaette(text), (k) => e?.namen?.[k] ?? null);
+    // Nach dem Einfügen wird der Block verlassen: Er teilt sich in Absätze,
+    // die Namen darin werden verlinkt.
+    autoVerlinken.add(schluessel);
+    setTimeout(() => {
+      if (aktiv === schluessel) verlasse(schluessel);
+    });
+    return umgewandelt;
+  }
+
+  /** Setzt in den eingefügten Absätzen je Artikel den ersten Verweis. */
+  function verlinkeEingefuegtes(v: Vorschlaege, texte: string[]) {
+    if (autoVerlinken.size === 0) return;
+    const absaetze = new Set(bloecke.map((b, i) => (autoVerlinken.has(b.schluessel) ? i : -1)).filter((i) => i >= 0));
+    autoVerlinken = new Set();
+    if (absaetze.size === 0) return;
+    const schon = [...bloecke.filter((_, i) => !absaetze.has(i)).map((b) => b.text).join("\n").matchAll(/\]\(artikel:([a-z0-9]+)\)/g)].map((m) => m[1]);
+    const nimm = ersteFundstellen(v.vorschlaege, absaetze, schon);
+    // Von hinten nach vorn, damit die Stellen davor gültig bleiben.
+    nimm.sort((a, b) => b.absatz - a.absatz || b.start - a.start);
+    for (const x of nimm) {
+      const b = bloecke[x.absatz];
+      if (!b || texte[x.absatz] !== b.text) continue;
+      b.text = ersetzeBytes(b.text, x.start, x.ende, `[${x.text}](artikel:${x.ziele[0].kennung})`);
+      if (e) e.namen = { ...e.namen, [x.ziele[0].kennung]: x.ziele[0].titel };
+    }
+    if (nimm.length) z.melde(nimm.length === 1 ? "Eingefügt, 1 Name verlinkt." : `Eingefügt, ${nimm.length} Namen verlinkt. Je Artikel nur die erste Stelle.`);
   }
 
   function nimmVorschlag(v: Vorschlag, ziel: Kurz) {
@@ -424,7 +463,9 @@
     const teile = zerlege(b.text);
     if (teile.length === 0) bloecke.splice(i, 1);
     else if (teile.length > 1 || teile[0] !== b.text) {
-      bloecke.splice(i, 1, { ...b, text: teile[0] }, ...teile.slice(1).map((t) => block(null, t, b.nur_spielleitung)));
+      const neue = teile.slice(1).map((t) => block(null, t, b.nur_spielleitung));
+      if (autoVerlinken.has(schluessel)) neue.forEach((n) => autoVerlinken.add(n.schluessel));
+      bloecke.splice(i, 1, { ...b, text: teile[0] }, ...neue);
     }
   }
 
@@ -968,7 +1009,17 @@
     <p class="leise klein tipp">Tipp: Mit „@“ und einem Titel verlinkst du einen Artikel. Bilder lassen sich auch einfügen oder hineinziehen.</p>
 
     {#if modus === "quelltext"}
-      <Schreibfeld bind:this={quellfeld} {bereich} bind:wert={quelltext} beschriftung="Quelltext" {verlinkt} onneu={legeNeuAn} {neuziele} zeilen={16} />
+      <Schreibfeld
+        bind:this={quellfeld}
+        {bereich}
+        bind:wert={quelltext}
+        beschriftung="Quelltext"
+        {verlinkt}
+        onneu={legeNeuAn}
+        {neuziele}
+        zeilen={16}
+        oneinfuegen={(t) => (lohntUmwandeln(t) ? wandleKankaUm(glaette(t), (k) => e?.namen?.[k] ?? null) : null)}
+      />
     {:else}
       <div class="text" use:medienbilder={html}>
         {#each bloecke as b, i (b.schluessel)}
@@ -984,6 +1035,7 @@
                 {neuziele}
                 autofokus
                 onverlassen={() => verlasse(b.schluessel)}
+                oneinfuegen={(t) => einfuegenIn(b.schluessel, t)}
               />
               <div class="blockleiste">
                 <label class="haken">

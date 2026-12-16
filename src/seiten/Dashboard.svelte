@@ -37,19 +37,27 @@
     untrack(() => {
       ladeUebersicht(id).catch((e) => (fehler = fehlertext(e)));
       zuletzt = [];
+      geholt = 0;
       ende = false;
       mehr();
       wuerfle();
     });
   });
 
+  /** Wie viele Einträge schon geholt sind, doppelte mitgezählt. */
+  let geholt = 0;
+
   async function mehr() {
     if (laedt || ende || !id) return;
     laedt = true;
     try {
-      const neu = (await ladeZuletzt(id, zuletzt.length, SCHUB)) ?? [];
-      zuletzt = [...zuletzt, ...neu];
-      if (neu.length < SCHUB || zuletzt.length >= HOECHSTENS) ende = true;
+      const neu = (await ladeZuletzt(id, geholt, SCHUB)) ?? [];
+      geholt += neu.length;
+      // Jeder Artikel steht nur einmal da, mit seiner letzten Änderung. Wurde
+      // zwischendurch etwas geändert, rutscht er sonst ein zweites Mal herein.
+      const da = new Set(zuletzt.map((k) => k.kennung));
+      zuletzt = [...zuletzt, ...neu.filter((k) => !da.has(k.kennung) && (da.add(k.kennung), true))];
+      if (neu.length < SCHUB || geholt >= HOECHSTENS) ende = true;
     } catch (e) {
       fehler = fehlertext(e);
       ende = true;

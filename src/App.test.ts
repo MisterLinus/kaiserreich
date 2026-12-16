@@ -2989,6 +2989,18 @@ describe("Wiki lesen", () => {
     expect(ladeZufall).toHaveBeenCalledWith("abcdefgh12345");
   });
 
+  it("zeigt bei „Kürzlich geändert“ jeden Artikel nur einmal, auch beim Nachladen", async () => {
+    const viele = Array.from({ length: 50 }, (_, i) => ({ ...bert, kennung: `b${String(i).padStart(8, "0")}`, titel: `Bert ${i}` }));
+    vi.mocked(ladeZuletzt).mockImplementation(async (_id, ab) => (ab === 0 ? [anna, ...viele.slice(0, 49)] : [viele[49], anna]));
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    const liste = within(await flaeche().findByRole("region", { name: "Kürzlich geändert" }));
+    await fireEvent.click(await liste.findByRole("button", { name: "Weitere anzeigen" }));
+    await waitFor(() => expect(liste.getByRole("link", { name: "Bert 49" })).toBeTruthy());
+    expect(liste.getAllByRole("link", { name: "Anna" })).toHaveLength(1);
+    expect(ladeZuletzt).toHaveBeenLastCalledWith("abcdefgh12345", 50, 50);
+  });
+
   it("führt über die Kategorie mit Untereinträgen zum Artikel und von dort weiter", async () => {
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -3830,6 +3842,46 @@ describe("Wiki lesen", () => {
       await fireEvent.input(screen.getByRole("textbox", { name: "Weitere Namen, mit Komma getrennt" }), { target: { value: "Müllerin Anna" } });
       await druecke("s", { ctrlKey: true });
       await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall![1]).toEqual(expect.objectContaining({ schlagworte: ["Mühle", "Brot"], schlagworte_fest: true, weitere_namen: ["Müllerin Anna"] })));
+    }, 10000);
+
+    it("wandelt eingefügten Text aus einem Chat in Absätze mit Verweisen um", async () => {
+      const bertKurz = kurz("bert00001", "Bert");
+      vi.mocked(ladeVorschlaege).mockImplementation(async (_id, _k, texte): Promise<Vorschlaege> => {
+        const vorschlaege = texte.flatMap((t, absatz) => {
+          const stellen: Vorschlaege["vorschlaege"] = [];
+          let ab = 0;
+          for (;;) {
+            const i = t.indexOf("Bert", ab);
+            if (i < 0 || t.slice(i - 1, i) === "[") break;
+            const start = new TextEncoder().encode(t.slice(0, i)).length;
+            stellen.push({ nr: absatz * 10 + stellen.length, absatz, start, ende: start + 4, text: "Bert", ziele: [bertKurz] });
+            ab = i + 4;
+          }
+          return stellen;
+        });
+        return { vorschlaege, html: {} };
+      });
+      vi.mocked(speichereEntwurf).mockImplementation(async (_id, e) => ({ kennung: e.kennung, basis: "2026-12-02T10:00:00Z", verschoben: false, ids: e.absaetze.map((a) => a.id) }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Absatz hinzufügen" }));
+      const feld = await screen.findByRole("textbox", { name: /^Absatz \d+$/ });
+      const text = "Bert lebt im [location:4534877|Wilden Kontinent].\r\n\r\n---\r\n\r\n### Die Einigung\r\n\r\n*„Bert kam.“* — Ämtler, 1248   \n\n\n\nDanach Bert.";
+      await fireEvent.paste(feld, { clipboardData: { getData: () => text, files: [] } });
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: /^Absatz \d+$/ })).toBeNull());
+      await waitFor(() => expect(screen.getByText(/1 Name verlinkt/)).toBeTruthy(), { timeout: 3000 });
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      const texte = vi.mocked(speichereEntwurf).mock.lastCall![1].absaetze.map((a) => a.text);
+      expect(texte.slice(-5)).toEqual([
+        "[Bert](artikel:bert00001) lebt im [Wilden Kontinent](artikel:kanka4534877).",
+        "---",
+        "### Die Einigung",
+        "*„Bert kam.“* — Ämtler, 1248",
+        "Danach Bert.",
+      ]);
     }, 10000);
   });
 

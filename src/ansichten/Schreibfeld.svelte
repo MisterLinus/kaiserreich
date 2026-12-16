@@ -19,10 +19,12 @@
     neuziele?: Neuziel[];
     onfokus?: () => void;
     onverlassen?: () => void;
+    /** Darf eingefügten Text umwandeln; null heißt: so einfügen, wie er ist. */
+    oneinfuegen?: (text: string) => string | null;
     autofokus?: boolean;
     zeilen?: number;
   };
-  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, neuziele = [], onfokus, onverlassen, autofokus = false, zeilen = 3 }: Props = $props();
+  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, neuziele = [], onfokus, onverlassen, oneinfuegen, autofokus = false, zeilen = 3 }: Props = $props();
 
   const z = holeZustand();
   const id = `schreib-${Math.random().toString(36).slice(2, 8)}`;
@@ -206,7 +208,14 @@
 
   function einfuegen(e: ClipboardEvent) {
     const dateien = bilder(e.clipboardData?.files);
-    if (dateien.length === 0) return;
+    if (dateien.length === 0) {
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      const neu = text && oneinfuegen ? oneinfuegen(text) : null;
+      if (neu === null) return;
+      e.preventDefault();
+      fuegeEin(neu);
+      return;
+    }
     e.preventDefault();
     void legeAb(dateien);
   }

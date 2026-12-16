@@ -432,6 +432,9 @@ impl<'a> Wiki<'a> {
     pub fn zuletzt(&self, ab: usize, anzahl: usize) -> Vec<Kurz> {
         let mut alle: Vec<&Eintrag> = self.verzeichnis.eintraege().collect();
         alle.sort_by(|a, b| b.geaendert.cmp(&a.geaendert).then_with(|| vergleich(&a.titel, &b.titel)));
+        // Jeder Artikel nur einmal, mit seiner letzten Änderung.
+        let mut gesehen = std::collections::HashSet::new();
+        alle.retain(|e| gesehen.insert(&e.kennung));
         alle.into_iter().take(500).skip(ab).take(anzahl).map(|e| self.kurz(e)).collect()
     }
 
