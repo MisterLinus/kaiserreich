@@ -1060,3 +1060,49 @@ fn gespeicherte_listen_im_arbeitsbereich() {
     assert_eq!(gespeichert.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Alle", "Zwerge"]);
     assert_eq!(b.listen().unwrap(), gespeichert);
 }
+
+#[test]
+fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
+    use crate::leseecke::{ADMIN, LeseEcke, Leseordner, Notiz};
+    use std::collections::BTreeMap;
+    let (_ort, b, v) = bereich_mit_welt();
+    assert_eq!(b.lese_ecke(ADMIN).unwrap(), LeseEcke::default());
+    let alt: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+    let ecke = LeseEcke {
+        favoriten: vec!["berta0001".into(), "berta0001".into(), "kein ziel".into(), "weg000001".into()],
+        spitznamen: BTreeMap::from([("kurt00001".into(), vec![" Der Bär ".into(), "der bär".into()]), ("zora00001".into(), vec![" ".into()])]),
+        ordner: vec![
+            Leseordner { name: " Spielabend ".into(), voruebergehend: true, artikel: vec!["kurt00001".into(), "kurt00001".into()] },
+            Leseordner { name: "spielabend".into(), voruebergehend: false, artikel: vec![] },
+            Leseordner { name: "".into(), voruebergehend: false, artikel: vec![] },
+        ],
+        notizen: vec![
+            Notiz { artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), fuer_admin: true, geaendert: alt },
+            Notiz { artikel: "kurt00001".into(), text: "  ".into(), fuer_admin: false, geaendert: alt },
+        ],
+        ..LeseEcke::default()
+    };
+    let gespeichert = b.speichere_lese_ecke(ADMIN, ecke).unwrap();
+    assert_eq!(gespeichert.favoriten, ["berta0001", "weg000001"]);
+    assert_eq!(gespeichert.spitznamen, BTreeMap::from([("kurt00001".to_string(), vec!["Der Bär".to_string()])]));
+    assert_eq!((gespeichert.ordner.len(), gespeichert.ordner[0].name.as_str(), gespeichert.ordner[0].artikel.len()), (1, "Spielabend", 1));
+    assert_eq!(gespeichert.notizen.len(), 1);
+    assert_ne!(gespeichert.notizen[0].geaendert, alt, "neuer Text, neuer Zeitpunkt");
+    assert!(b.ordner.join("lese-ecke/admin.toml").is_file());
+    assert!(!b.artikel_ordner().join("lese-ecke").exists(), "nicht bei den Artikeln");
+    // Gleicher Text: der Zeitpunkt bleibt.
+    let zeit = gespeichert.notizen[0].geaendert;
+    assert_eq!(b.speichere_lese_ecke(ADMIN, gespeichert.clone()).unwrap().notizen[0].geaendert, zeit);
+    assert_eq!(b.lese_ecke(ADMIN).unwrap(), gespeichert);
+
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let ansicht = w.leseansicht(gespeichert.clone());
+    assert!(ansicht.artikel.contains_key("berta0001") && !ansicht.artikel.contains_key("weg000001"), "Gelöschtes fehlt nur in der Anzeige");
+    let anfrage = suche::Suchanfrage { text: "Bär".into(), ..Default::default() };
+    assert!(w.suche(&anfrage).treffer.is_empty());
+    let treffer = w.suche_mit(&anfrage, &gespeichert.spitznamen).treffer;
+    assert_eq!(treffer.iter().map(|t| t.artikel.titel.as_str()).collect::<Vec<_>>(), ["Kurt"]);
+    assert!(treffer[0].im_titel);
+}

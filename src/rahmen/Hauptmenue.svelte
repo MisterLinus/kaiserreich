@@ -50,6 +50,8 @@
         return z.weiter();
       case "wiki":
         return z.oeffneWiki();
+      case "leseecke":
+        return z.oeffneSeite("lese-ecke");
       case "einstellungen":
         return z.oeffneSeite("einstellungen");
       case "schliessen":

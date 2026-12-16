@@ -13,6 +13,8 @@
   // der Text in die Breite geht.
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
+  import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -88,6 +90,23 @@
   }
 
   /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
+  // ---------- Lese-Ecke ----------
+  $effect(() => {
+    if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
+  });
+  const favorit = $derived(leseecken[bereich]?.favoriten?.includes(kennung) ?? false);
+
+  async function schalteFavorit() {
+    const an = !favorit;
+    const aendern = (e: { favoriten?: string[] }) => ({ ...e, favoriten: an ? [...(e.favoriten ?? []), kennung] : (e.favoriten ?? []).filter((k) => k !== kennung) });
+    try {
+      const vorher = await aendereLeseecke(bereich, aendern);
+      z.verlauf.merke({ name: an ? "Gemerkt" : "Nicht mehr gemerkt", zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
+    } catch (f) {
+      z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+    }
+  }
+
   /** Die Mitglieder als Zeilen einer Tabelle: Über, Rolle und Zeit. */
   function mitgliederzeilen(liste: Mitglied[], mitRolle: boolean, mitZeit: boolean): Listenzeile[] {
     const zelle = (text: string | null, geheim = false): Feldwert[] =>
@@ -257,6 +276,9 @@
           {/if}
           <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => (leser.steckbrief = !leser.steckbrief)}>Steckbrief</Knopf>
         {/if}
+        <Knopf art="still" aria-pressed={favorit} onclick={schalteFavorit} title={favorit ? "Aus den Favoriten nehmen" : "In der Lese-Ecke merken"}>
+          <span class="stern" class:an={favorit}><Zeichen name="stern" /></span> {favorit ? "Gemerkt" : "Merken"}
+        </Knopf>
         {#if !leser.lesemodus}
           <Knopf art="neben" onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
         {/if}
@@ -407,6 +429,8 @@
             {/if}
           </section>
         {/if}
+
+        <LeseeckeArtikel {bereich} {kennung} titel={a.titel} />
       </article>
 
       {#if steckbriefDa}
@@ -778,6 +802,12 @@
   }
 
   /* ---------- Wird erwähnt in ---------- */
+  .stern.an {
+    color: var(--akzent);
+  }
+  .stern.an :global(svg) {
+    fill: currentColor;
+  }
   .mitglieder .zahl,
   .erwaehnt .zahl {
     font-family: var(--schrift-text);

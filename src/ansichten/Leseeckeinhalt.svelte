@@ -1,0 +1,263 @@
+<script lang="ts">
+  // Der Inhalt der Lese-Ecke eines Arbeitsbereichs: Favoriten, eigene
+  // Ordner, Notizen, Spitznamen und der Platz für Pinnwände. Dient für die
+  // Lese-Ecke eines Arbeitsbereichs und für die große Lese-Ecke.
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import { fehlertext, type Kurz, type LeseEcke, type Leseordner } from "../lib/kern";
+  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { artikelseite } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich, stufe = 3 }: { bereich: string; stufe?: 2 | 3 } = $props();
+  const z = holeZustand();
+
+  $effect(() => {
+    if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
+  });
+
+  const ecke = $derived(leseecken[bereich]);
+  const artikel = (k: string): Kurz | null => ecke?.artikel[k] ?? null;
+  const favoriten = $derived(ecke?.favoriten ?? []);
+  const ordner = $derived(ecke?.ordner ?? []);
+  const notizen = $derived([...(ecke?.notiz ?? [])].sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
+  const spitznamen = $derived(Object.entries(ecke?.spitznamen ?? {}));
+  let neuerOrdner = $state("");
+  let vorlaeufig = $state(false);
+
+  function gehe(k: string, e: MouseEvent) {
+    e.preventDefault();
+    const s = artikelseite(bereich, k);
+    if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(s);
+    else z.flaeche.zeige(s);
+  }
+
+  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string) {
+    try {
+      const vorher = await aendereLeseecke(bereich, aendern);
+      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
+      if (meldung) z.melde(meldung);
+    } catch (f) {
+      z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+    }
+  }
+
+  const ohneFavorit = (k: string) => aendere("Nicht mehr gemerkt", (e) => ({ ...e, favoriten: (e.favoriten ?? []).filter((x) => x !== k) }));
+  const ausOrdner = (o: Leseordner, k: string) =>
+    aendere(`Aus Ordner „${o.name}“ genommen`, (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === o.name ? { ...x, artikel: x.artikel.filter((a) => a !== k) } : x)) }));
+  const loeseAuf = (o: Leseordner) =>
+    aendere(`Ordner „${o.name}“ aufgelöst`, (e) => ({ ...e, ordner: (e.ordner ?? []).filter((x) => x.name !== o.name) }), `Der Ordner „${o.name}“ ist aufgelöst. Strg+Z holt ihn zurück.`);
+  const schalteVorlaeufig = (o: Leseordner) =>
+    aendere("Ordner geändert", (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === o.name ? { ...x, voruebergehend: !x.voruebergehend } : x)) }));
+  const ohneNotiz = (k: string) => aendere("Notiz gelöscht", (e) => ({ ...e, notiz: (e.notiz ?? []).filter((n) => n.artikel !== k) }));
+  const ohneSpitznamen = (k: string) =>
+    aendere("Spitznamen entfernt", (e) => {
+      const s = { ...(e.spitznamen ?? {}) };
+      delete s[k];
+      return { ...e, spitznamen: s };
+    });
+
+  function legeAn(e: SubmitEvent) {
+    e.preventDefault();
+    const name = neuerOrdner.trim();
+    if (!name) return;
+    const v = vorlaeufig;
+    neuerOrdner = "";
+    void aendere(`Ordner „${name}“ angelegt`, (x) => ({ ...x, ordner: [...(x.ordner ?? []), { name, voruebergehend: v, artikel: [] }] }));
+  }
+</script>
+
+{#snippet verweis(k: string)}
+  {@const a = artikel(k)}
+  {#if a}
+    <a href="#{artikelseite(bereich, k)}" onclick={(e) => gehe(k, e)} onauxclick={(e) => e.button === 1 && gehe(k, e)}>{a.titel}</a>
+  {:else}
+    <span class="fehlt" title="Diesen Artikel gibt es nicht mehr">gelöschter Artikel</span>
+  {/if}
+{/snippet}
+
+{#snippet weg(beschriftung: string, aktion: () => void)}
+  <button type="button" class="weg" aria-label={beschriftung} title={beschriftung} onclick={aktion}>×</button>
+{/snippet}
+
+{#if !ecke}
+  <p class="leise">Lädt …</p>
+{:else}
+  <div class="ecke">
+    <section>
+      <svelte:element this={`h${stufe}`}><Zeichen name="stern" /> Favoriten <span class="zahl">· {favoriten.length}</span></svelte:element>
+      {#if favoriten.length === 0}<p class="leise klein">Mit „Merken“ oben in einem Artikel landet er hier.</p>{/if}
+      <ul class="liste">
+        {#each favoriten as k (k)}<li>{@render verweis(k)} {@render weg(`${artikel(k)?.titel ?? "Artikel"} nicht mehr merken`, () => ohneFavorit(k))}</li>{/each}
+      </ul>
+    </section>
+
+    <section>
+      <svelte:element this={`h${stufe}`}><Zeichen name="buch" /> Ordner <span class="zahl">· {ordner.length}</span></svelte:element>
+      {#if ordner.length === 0}<p class="leise klein">Noch keine. Artikel legst du unten in einem Artikel unter „Meine Lese-Ecke“ hinein.</p>{/if}
+      {#each ordner as o (o.name)}
+        <details class="ordner" open>
+          <summary>
+            <strong>{o.name}</strong>
+            <span class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}</span>
+          </summary>
+          <ul class="liste">
+            {#each o.artikel as k (k)}<li>{@render verweis(k)} {@render weg(`${artikel(k)?.titel ?? "Artikel"} aus „${o.name}“ nehmen`, () => ausOrdner(o, k))}</li>{/each}
+          </ul>
+          <div class="knoepfe">
+            <Knopf art="still" onclick={() => schalteVorlaeufig(o)}>{o.voruebergehend ? "Dauerhaft behalten" : "Als vorübergehend markieren"}</Knopf>
+            <Knopf art="still" onclick={() => loeseAuf(o)}>Ordner auflösen</Knopf>
+          </div>
+        </details>
+      {/each}
+      <form class="neu" onsubmit={legeAn}>
+        <input bind:value={neuerOrdner} aria-label="Name des neuen Ordners" placeholder="Neuer Ordner" />
+        <label class="haken klein"><input type="checkbox" bind:checked={vorlaeufig} /> vorübergehend</label>
+        <Knopf art="neben" type="submit" disabled={!neuerOrdner.trim()}><Zeichen name="plus" /> Anlegen</Knopf>
+      </form>
+    </section>
+
+    <section>
+      <svelte:element this={`h${stufe}`}><Zeichen name="stift" /> Notizen <span class="zahl">· {notizen.length}</span></svelte:element>
+      {#if notizen.length === 0}<p class="leise klein">Eigene Notizen schreibst du unten in einem Artikel.</p>{/if}
+      <ul class="notizen">
+        {#each notizen as n (n.artikel)}
+          <li>
+            <div class="notizkopf">
+              {@render verweis(n.artikel)}
+              {#if n.fuer_admin}<span class="leise klein">für den Admin einsehbar</span>{/if}
+              <span class="leise klein">{new Date(n.geaendert).toLocaleDateString("de-DE")}</span>
+              {@render weg(`Notiz zu ${artikel(n.artikel)?.titel ?? "Artikel"} löschen`, () => ohneNotiz(n.artikel))}
+            </div>
+            <p class="notiztext">{n.text}</p>
+          </li>
+        {/each}
+      </ul>
+    </section>
+
+    <section>
+      <svelte:element this={`h${stufe}`}>Spitznamen <span class="zahl">· {spitznamen.length}</span></svelte:element>
+      {#if spitznamen.length === 0}<p class="leise klein">Eigene Spitznamen findet die Suche wie Titel. In Texten werden sie nicht verlinkt.</p>{/if}
+      <ul class="liste">
+        {#each spitznamen as [k, namen] (k)}<li>{namen.join(", ")} <span class="leise" aria-hidden="true">→</span> {@render verweis(k)} {@render weg(`Spitznamen für ${artikel(k)?.titel ?? "Artikel"} entfernen`, () => ohneSpitznamen(k))}</li>{/each}
+      </ul>
+    </section>
+
+    <section class="pinnwaende">
+      <svelte:element this={`h${stufe}`}>Pinnwände</svelte:element>
+      <p class="leise klein">Hier entstehen später deine Pinnwände.</p>
+    </section>
+  </div>
+{/if}
+
+<style>
+  .ecke {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+    gap: var(--abstand-5);
+    align-items: start;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+  }
+  h2,
+  h3 {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    margin: 0;
+    font-family: var(--schrift-titel);
+  }
+  .zahl {
+    font-family: var(--schrift-text);
+    font-size: var(--text-normal);
+    font-weight: 400;
+    color: var(--text-leise);
+  }
+  p {
+    margin: 0;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .liste li,
+  .notizkopf {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .notizen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .notiztext {
+    white-space: pre-wrap;
+    color: var(--text);
+  }
+  .ordner {
+    padding: var(--abstand-2) var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+  }
+  .ordner summary {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: baseline;
+    cursor: pointer;
+  }
+  .knoepfe,
+  .neu {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+    margin-top: var(--abstand-2);
+  }
+  .weg {
+    min-width: 1.6rem;
+    min-height: 1.6rem;
+    border: 0;
+    border-radius: var(--ecke-rund);
+    background: none;
+    color: var(--text-leise);
+    cursor: pointer;
+  }
+  .weg:hover {
+    background: var(--flaeche-2);
+  }
+  input:not([type="checkbox"]) {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  .haken {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
+  }
+  .fehlt {
+    color: var(--text-leise);
+    font-style: italic;
+  }
+  .pinnwaende {
+    padding: var(--abstand-3);
+    border: var(--rahmen) dashed var(--rand);
+    border-radius: var(--ecke-2);
+  }
+  .leise {
+    color: var(--text-leise);
+  }
+  .klein {
+    font-size: var(--text-klein);
+  }
+</style>

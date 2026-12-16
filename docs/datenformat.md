@@ -700,6 +700,34 @@ Arbeitsbereich, je Liste ein `[[liste]]` mit `name` und denselben Angaben.
 Familien und Organisationen zeigen unten ihre Mitglieder: alle Artikel, die
 über ein Verweisfeld auf sie zeigen, mit Feld, Rolle und Zeit.
 
+## Lese-Ecke
+
+Die private Lese-Ecke liegt je Nutzer in `lese-ecke/<nutzer>.toml` im
+Arbeitsbereich, getrennt von den Artikeln. Kein Import und kein Abgleich
+schreibt dort hinein. In Phase 2 gibt es nur `admin.toml`.
+
+```toml
+formatversion = 1
+favoriten = ["kanka1234567"]
+
+[spitznamen]                      # die Suche findet sie wie Titel
+kanka1234567 = ["Der Bär"]
+
+[[ordner]]
+name = "Spielabend"
+voruebergehend = true             # lässt sich mit einem Klick auflösen
+artikel = ["kanka1234567"]
+
+[[notiz]]                         # je Artikel eine
+artikel = "kanka1234567"
+text = "Weiß mehr, als er sagt."
+fuer_admin = true                 # Übertragung an den Admin folgt in Phase 3
+geaendert = "2026-12-16T09:30:00Z"
+```
+
+Gelöschte Artikel bleiben in der Datei stehen und erscheinen in der Lese-Ecke
+als „gelöschter Artikel“.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

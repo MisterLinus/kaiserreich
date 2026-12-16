@@ -1,0 +1,200 @@
+<script lang="ts">
+  // „Meine Lese-Ecke“ unter einem Artikel: Ordner, Spitznamen und die eigene
+  // Notiz. Alles gehört dem Nutzer und liegt getrennt vom Artikel. Jede
+  // Änderung wird sofort gespeichert; Strg+Z nimmt sie zurück.
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import { fehlertext, type LeseEcke } from "../lib/kern";
+  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich, kennung, titel }: { bereich: string; kennung: string; titel: string } = $props();
+  const z = holeZustand();
+
+  $effect(() => {
+    if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
+  });
+
+  const ecke = $derived(leseecken[bereich]);
+  const ordner = $derived(ecke?.ordner ?? []);
+  const notiz = $derived(ecke?.notiz?.find((n) => n.artikel === kennung) ?? null);
+  const spitznamen = $derived(ecke?.spitznamen?.[kennung] ?? []);
+
+  let notizText = $state("");
+  let fuerAdmin = $state(false);
+  let spitzText = $state("");
+  let neuerOrdner = $state("");
+  // Die Felder übernehmen den gespeicherten Stand, wenn er sich ändert.
+  $effect(() => {
+    notizText = notiz?.text ?? "";
+    fuerAdmin = notiz?.fuer_admin ?? false;
+  });
+  $effect(() => {
+    spitzText = spitznamen.join(", ");
+  });
+
+  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string) {
+    try {
+      const vorher = await aendereLeseecke(bereich, aendern);
+      z.verlauf.merke({
+        name,
+        zurueck: () => setzeLeseecke(bereich, vorher),
+        wieder: () => aendereLeseecke(bereich, aendern).then(() => {}),
+      });
+      if (meldung) z.melde(meldung);
+    } catch (f) {
+      z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+    }
+  }
+
+  function schalteOrdner(name: string, rein: boolean) {
+    void aendere(rein ? `In Ordner „${name}“ gelegt` : `Aus Ordner „${name}“ genommen`, (e) => ({
+      ...e,
+      ordner: (e.ordner ?? []).map((o) =>
+        o.name === name ? { ...o, artikel: rein ? [...o.artikel.filter((k) => k !== kennung), kennung] : o.artikel.filter((k) => k !== kennung) } : o,
+      ),
+    }));
+  }
+
+  function legeOrdnerAn(ev: SubmitEvent) {
+    ev.preventDefault();
+    const name = neuerOrdner.trim();
+    if (!name) return;
+    neuerOrdner = "";
+    void aendere(`Ordner „${name}“ angelegt`, (e) => ({ ...e, ordner: [...(e.ordner ?? []), { name, artikel: [kennung] }] }), `„${titel}“ liegt jetzt im neuen Ordner „${name}“.`);
+  }
+
+  function speichereSpitznamen() {
+    const namen = spitzText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (namen.join(", ") === spitznamen.join(", ")) return;
+    void aendere("Spitznamen geändert", (e) => ({ ...e, spitznamen: { ...(e.spitznamen ?? {}), [kennung]: namen } }));
+  }
+
+  function speichereNotiz() {
+    if (notizText.trim() === (notiz?.text ?? "") && fuerAdmin === (notiz?.fuer_admin ?? false)) return;
+    const neu = { artikel: kennung, text: notizText, fuer_admin: fuerAdmin, geaendert: notiz?.geaendert ?? new Date().toISOString() };
+    void aendere(notizText.trim() ? "Notiz gespeichert" : "Notiz gelöscht", (e) => ({ ...e, notiz: [...(e.notiz ?? []).filter((n) => n.artikel !== kennung), neu] }));
+  }
+</script>
+
+<section class="lesecke" aria-labelledby="lesecke-titel">
+  <h2 id="lesecke-titel"><Zeichen name="buch" /> Meine Lese-Ecke</h2>
+  <p class="leise klein">Nur für dich. Kein Import und kein Abgleich ändert etwas daran.</p>
+
+  <div class="feld">
+    <span class="beschriftung">Ordner</span>
+    <div class="ordner">
+      {#each ordner as o (o.name)}
+        {@const drin = o.artikel.includes(kennung)}
+        <button type="button" class="marke" class:drin aria-pressed={drin} onclick={() => schalteOrdner(o.name, !drin)}>
+          {o.name}{#if o.voruebergehend}<span class="leise"> · vorübergehend</span>{/if}
+        </button>
+      {/each}
+      <form class="neu" onsubmit={legeOrdnerAn}>
+        <input bind:value={neuerOrdner} aria-label="Neuer Ordner" placeholder="Neuer Ordner" />
+        <Knopf art="still" type="submit" disabled={!neuerOrdner.trim()}><Zeichen name="plus" /> Anlegen</Knopf>
+      </form>
+    </div>
+  </div>
+
+  <label class="feld">
+    <span class="beschriftung">Meine Spitznamen, mit Komma getrennt</span>
+    <input bind:value={spitzText} onblur={speichereSpitznamen} onkeydown={(e) => e.key === "Enter" && speichereSpitznamen()} placeholder="Die Suche findet den Artikel auch darüber" />
+  </label>
+
+  <div class="feld">
+    <label class="beschriftung" for="notiz-{kennung}">Meine Notiz</label>
+    <textarea id="notiz-{kennung}" bind:value={notizText} rows="4" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
+    <div class="reihe">
+      <label class="haken"><input type="checkbox" bind:checked={fuerAdmin} /> Für den Admin einsehbar</label>
+      <Knopf art="neben" onclick={speichereNotiz}>Notiz speichern</Knopf>
+      {#if notiz}<span class="leise klein">Zuletzt geändert {new Date(notiz.geaendert).toLocaleDateString("de-DE")}</span>{/if}
+    </div>
+    {#if fuerAdmin}<p class="leise klein">Übertragen wird die Notiz erst mit der Spielerversion. Bis dahin bleibt sie hier.</p>{/if}
+  </div>
+</section>
+
+<style>
+  .lesecke {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    margin-top: var(--abstand-6);
+    padding: var(--abstand-4);
+    border: var(--rahmen) dashed var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    font-size: var(--text-normal);
+  }
+  h2 {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    margin: 0;
+    font-family: var(--schrift-titel);
+    font-size: var(--text-gross);
+  }
+  p {
+    margin: 0;
+  }
+  .feld {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  .beschriftung {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .ordner,
+  .reihe,
+  .neu {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .marke {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .marke.drin {
+    border-color: var(--akzent);
+    background: var(--flaeche-2);
+    font-weight: 600;
+  }
+  input:not([type="checkbox"]),
+  textarea {
+    min-height: var(--ziel);
+    padding: var(--abstand-1) var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  textarea {
+    resize: vertical;
+  }
+  .haken {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
+    cursor: pointer;
+  }
+  .leise {
+    color: var(--text-leise);
+  }
+  .klein {
+    font-size: var(--text-klein);
+  }
+</style>

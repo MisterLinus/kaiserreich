@@ -48,6 +48,7 @@ pub mod hauptmenue;
 pub mod kanka;
 pub mod kennung;
 pub mod krypto;
+pub mod leseecke;
 pub mod nutzung;
 pub mod papierkorb;
 pub mod profile;

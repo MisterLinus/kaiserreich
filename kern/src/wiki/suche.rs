@@ -318,6 +318,12 @@ const HOECHSTE_WERTE: usize = 300;
 
 impl Wiki<'_> {
     pub fn suche(&self, anfrage: &Suchanfrage) -> Suchergebnis {
+        self.suche_mit(anfrage, &BTreeMap::new())
+    }
+
+    /// Wie [`suche`](Self::suche), dazu eigene Spitznamen je Artikel aus der
+    /// Lese-Ecke. Sie zählen wie der Titel.
+    pub fn suche_mit(&self, anfrage: &Suchanfrage, spitznamen: &BTreeMap<String, Vec<String>>) -> Suchergebnis {
         let suchwoerter: Vec<String> = woerter(&anfrage.text).collect();
         let ganz = grundform(anfrage.text.trim());
         let mit_text = anfrage.umfang != Umfang::NurTitel;
@@ -347,6 +353,7 @@ impl Wiki<'_> {
                 .such
                 .namen
                 .iter()
+                .chain(spitznamen.get(e.kennung.als_str()).into_iter().flatten())
                 .map(|n| {
                     let g = grundform(n);
                     let w = g.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();

@@ -5,14 +5,15 @@ const namen = (liste: { name: string }[]) => liste.map((p) => p.name);
 
 describe("Hauptmenü nach Rolle", () => {
   it("zeigt der Spielleitung, was es schon gibt", () => {
-    expect(namen(menuepunkte("spielleitung"))).toEqual(["Weiter", "Wiki", "Einstellungen", "App schließen"]);
+    expect(namen(menuepunkte("spielleitung"))).toEqual(["Weiter", "Wiki", "Große Lese-Ecke", "Einstellungen", "App schließen"]);
   });
 
   it("hält das Spieler-Menü bereit: Weiter, Wiki, Einstellungen, später Charakter, Chat und Novel", () => {
-    expect(namen(menuepunkte("spieler"))).toEqual(["Weiter", "Wiki", "Einstellungen", "App schließen"]);
+    expect(namen(menuepunkte("spieler"))).toEqual(["Weiter", "Wiki", "Große Lese-Ecke", "Einstellungen", "App schließen"]);
     expect(namen(menuepunkte("spieler", true))).toEqual([
       "Weiter",
       "Wiki",
+      "Große Lese-Ecke",
       "Novel",
       "Eigener Charakter",
       "Chat",

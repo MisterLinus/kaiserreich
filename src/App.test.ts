@@ -130,9 +130,13 @@ vi.mock("./lib/kern", async (original) => ({
   listenabfrage: vi.fn(),
   ladeListen: vi.fn(),
   speichereListen: vi.fn(),
+  ladeLeseEcke: vi.fn(async () => ({ artikel: {} })),
+  speichereLeseEcke: vi.fn(),
+  ladeGrosseLeseEcke: vi.fn(),
 }));
 
 import App from "./App.svelte";
+import { leseecken } from "./lib/leseecke.svelte";
 import {
   beendeAngemeldetBleiben,
   waehleEinspieldatei,
@@ -248,6 +252,10 @@ import {
   listenabfrage,
   ladeListen,
   speichereListen,
+  ladeLeseEcke,
+  speichereLeseEcke,
+  ladeGrosseLeseEcke,
+  type LeseEcke,
   type Listenergebnis,
   type Feldwert,
   ladeZuletzt,
@@ -496,7 +504,7 @@ describe("Hauptmenü", () => {
   it("ist das Erste, was die App zeigt, mit Logo, Version und großen Knöpfen", async () => {
     render(App);
     expect((await screen.findByTestId("version")).textContent).toBe("Version 9.9.9");
-    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Einstellungen", "App schließen"]);
+    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Große Lese-Ecke", "Einstellungen", "App schließen"]);
     expect(screen.getByRole("img", { name: "Kaiserreich-Logo" })).toBeTruthy();
     expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Hauptmenü");
     expect(screen.queryAllByRole("tab"), "Tabs und Seitenleiste ruhen dahinter").toHaveLength(0);
@@ -3084,6 +3092,76 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Elfen"]));
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Bäcker", "Elfen"]));
+    });
+  });
+
+  describe("Lese-Ecke", () => {
+    let gespeichert: LeseEcke;
+    const mitArtikeln = (e: LeseEcke) => ({ ...e, artikel: { anna00001: anna, bert00001: bert } });
+    beforeEach(() => {
+      for (const k of Object.keys(leseecken)) delete leseecken[k];
+      gespeichert = { favoriten: ["bert00001"], ordner: [{ name: "Spielabend", voruebergehend: true, artikel: ["bert00001"] }] };
+      vi.mocked(ladeLeseEcke).mockImplementation(async () => mitArtikeln(gespeichert));
+      vi.mocked(speichereLeseEcke).mockImplementation(async (_id, e) => {
+        gespeichert = e;
+        return mitArtikeln(e);
+      });
+    });
+
+    it("merkt Artikel, legt sie in Ordner und hält Notiz und Spitznamen fest", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      // Die Lese-Ecke steht oben in der Seitenleiste.
+      const leiste = seitenleiste();
+      const eintraege = leiste.getAllByRole("button").map((b) => b.textContent?.trim());
+      expect(eintraege.findIndex((t) => t?.startsWith("Lese-Ecke")), "gleich nach der Suche").toBe(1);
+      expect(await leiste.findByText("1 gemerkt")).toBeTruthy();
+
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      const merken = await screen.findByRole("button", { name: /Merken/ });
+      await fireEvent.click(merken);
+      await waitFor(() => expect(gespeichert.favoriten).toEqual(["bert00001", "anna00001"]));
+      expect(await screen.findByRole("button", { name: /Gemerkt/ })).toBeTruthy();
+
+      const ecke = within(screen.getByRole("region", { name: "Meine Lese-Ecke" }));
+      await fireEvent.click(ecke.getByRole("button", { name: /Spielabend/ }));
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001", "anna00001"]));
+      await fireEvent.input(ecke.getByRole("textbox", { name: "Neuer Ordner" }), { target: { value: "Verdächtige" } });
+      await fireEvent.click(ecke.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() => expect(gespeichert.ordner?.map((o) => o.name)).toEqual(["Spielabend", "Verdächtige"]));
+
+      const spitz = ecke.getByRole("textbox", { name: "Meine Spitznamen, mit Komma getrennt" });
+      await fireEvent.input(spitz, { target: { value: "Müllerin, Die Flinke" } });
+      await fireEvent.blur(spitz);
+      await waitFor(() => expect(gespeichert.spitznamen).toEqual({ anna00001: ["Müllerin", "Die Flinke"] }));
+      await fireEvent.input(ecke.getByRole("textbox", { name: "Meine Notiz" }), { target: { value: "Weiß mehr, als sie sagt." } });
+      await fireEvent.click(ecke.getByRole("checkbox", { name: "Für den Admin einsehbar" }));
+      await fireEvent.click(ecke.getByRole("button", { name: "Notiz speichern" }));
+      await waitFor(() => expect(gespeichert.notiz).toEqual([expect.objectContaining({ artikel: "anna00001", text: "Weiß mehr, als sie sagt.", fuer_admin: true })]));
+
+      // Strg+Z nimmt die letzte Änderung zurück.
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(gespeichert.notiz ?? []).toEqual([]));
+    }, 10000);
+
+    it("zeigt die Lese-Ecke des Bereichs und die große Lese-Ecke im Hauptmenü", async () => {
+      gespeichert = { ...gespeichert, notiz: [{ artikel: "anna00001", text: "Psst.", geaendert: "2026-12-10T10:00:00Z" }], spitznamen: { anna00001: ["Müllerin"] }, favoriten: ["bert00001", "weg000001"] };
+      vi.mocked(ladeGrosseLeseEcke).mockImplementation(async () => [{ id: "abcdefgh12345", name: "Welt", ecke: mitArtikeln(gespeichert) }]);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: /Lese-Ecke/ }));
+      expect(await screen.findByRole("heading", { name: /Favoriten · 2/ })).toBeTruthy();
+      expect(screen.getByText("gelöschter Artikel")).toBeTruthy();
+      expect(screen.getByText("Psst.")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Pinnwände" })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Ordner auflösen" }));
+      await waitFor(() => expect(gespeichert.ordner).toEqual([]));
+
+      if (!seitenleiste().queryByRole("button", { name: "Hauptmenü" })) await fireEvent.click(seitenleiste().getByRole("button", { name: /Allgemein/ }));
+      await fireEvent.click(seitenleiste().getByRole("button", { name: "Hauptmenü" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Große Lese-Ecke" }));
+      expect(await screen.findByRole("heading", { name: "Große Lese-Ecke" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Welt" })).toBeTruthy();
     });
   });
 

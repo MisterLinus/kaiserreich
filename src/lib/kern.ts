@@ -1057,6 +1057,41 @@ export interface Setzung {
 }
 
 export const ladeVorschlaege = (id: string, kennung: string | null, absaetze: string[]) => invoke<Vorschlaege>("wiki_vorschlaege", { id, kennung, absaetze });
+// ---------- Lese-Ecke ----------
+
+export interface Leseordner {
+  name: string;
+  /** Nur für eine Weile, etwa einen Spielabend. */
+  voruebergehend?: boolean;
+  artikel: string[];
+}
+export interface Notiz {
+  artikel: string;
+  text: string;
+  /** Für den Admin einsehbar; übertragen wird erst in Phase 3. */
+  fuer_admin?: boolean;
+  geaendert: string;
+}
+export interface LeseEcke {
+  formatversion?: number;
+  favoriten?: string[];
+  spitznamen?: Record<string, string[]>;
+  ordner?: Leseordner[];
+  notiz?: Notiz[];
+}
+/** Die Lese-Ecke mit den Artikeln dazu; gelöschte Artikel fehlen in `artikel`. */
+export interface Leseansicht extends LeseEcke {
+  artikel: Record<string, Kurz>;
+}
+export interface Bereichsecke {
+  id: string;
+  name: string;
+  ecke: Leseansicht;
+}
+export const ladeLeseEcke = (id: string) => invoke<Leseansicht>("lese_ecke", { id });
+export const speichereLeseEcke = (id: string, ecke: LeseEcke) => invoke<Leseansicht>("lese_ecke_speichern", { id, ecke });
+export const ladeGrosseLeseEcke = () => invoke<Bereichsecke[]>("grosse_lese_ecke");
+
 // ---------- Lebende Listen ----------
 
 export type Listenform = "tabelle" | "aufzaehlung";

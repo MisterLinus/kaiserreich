@@ -2,10 +2,12 @@
   // Zeigt zu einem Seitennamen die passende Seite. Die Seiten des Wikis
   // bekommen mehr Breite als die übrigen.
   import Hinweis from "../design/Hinweis.svelte";
-  import { EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
+  import { EINSTELLUNGEN, GESICHERTES, GROSSE_LESEECKE, PAPIERKORB, START } from "../lib/seiten";
   import { leseWikiseite } from "../lib/wiki.svelte";
   import Artikelseite from "./Artikelseite.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
+  import GrosseLeseecke from "./GrosseLeseecke.svelte";
+  import Leseecke from "./Leseecke.svelte";
   import Listenseite from "./Listenseite.svelte";
   import Verlinkungsseite from "./Verlinkungsseite.svelte";
   import Bearbeitungsseite from "./Bearbeitungsseite.svelte";
@@ -21,7 +23,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -33,6 +35,8 @@
     <Gesichertes />
   {:else if seite === PAPIERKORB}
     <Papierkorb />
+  {:else if seite === GROSSE_LESEECKE}
+    <GrosseLeseecke />
   {:else if seite.startsWith("bereich:")}
     <Dashboard {seite} />
   {:else if wiki?.art === "kategorie"}
@@ -41,6 +45,8 @@
     <Artikelseite bereich={wiki.bereich} kennung={wiki.kennung} />
   {:else if wiki?.art === "bearbeiten"}
     {#key seite}<Bearbeitungsseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "leseecke"}
+    <Leseecke bereich={wiki.bereich} />
   {:else if wiki?.art === "listen"}
     {#key seite}<Listenseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "verlinkung"}

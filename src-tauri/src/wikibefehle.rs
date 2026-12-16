@@ -13,6 +13,7 @@ use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
 use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
+use kaiserreich_kern::leseecke::{self, LeseEcke, Leseansicht};
 use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
@@ -100,7 +101,10 @@ pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage:
     let mut gesamt = 0;
     for b in bereiche {
         let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
-        let ergebnis = mit_wiki(&zustand, &b, |w, _| Ok(w.suche(&teil)))?;
+        let ergebnis = mit_bereich(&zustand, &b, |w, _, bereich| {
+            let spitznamen = bereich.lese_ecke(leseecke::ADMIN).map(|l| l.spitznamen).unwrap_or_default();
+            Ok(w.suche_mit(&teil, &spitznamen))
+        })?;
         gesamt += ergebnis.gesamt;
         treffer.extend(ergebnis.treffer.into_iter().map(|t| Bereichstreffer { bereich: b.clone(), bereichsname: name.clone(), treffer: t }));
     }
@@ -227,6 +231,39 @@ fn verlinkungsstand(w: &Wiki, b: &Arbeitsbereich) -> Result<Verlinkungsstand, Fe
 #[tauri::command]
 pub(crate) async fn wiki_verlinkung(zustand: State<'_, Zustand>, id: String) -> Result<Verlinkungsstand, Fehler> {
     mit_bereich(&zustand, &id, |w, _, b| verlinkungsstand(w, b))
+}
+
+/// Die Lese-Ecke des Arbeitsbereichs.
+#[tauri::command]
+pub(crate) async fn lese_ecke(zustand: State<'_, Zustand>, id: String) -> Result<Leseansicht, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(leseecke::ADMIN)?)))
+}
+
+#[tauri::command]
+pub(crate) async fn lese_ecke_speichern(zustand: State<'_, Zustand>, id: String, ecke: LeseEcke) -> Result<Leseansicht, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.speichere_lese_ecke(leseecke::ADMIN, ecke)?)))
+}
+
+/// Ein Arbeitsbereich in der großen Lese-Ecke.
+#[derive(serde::Serialize)]
+pub(crate) struct Bereichsecke {
+    id: String,
+    name: String,
+    ecke: Leseansicht,
+}
+
+/// Die große Lese-Ecke: die Lese-Ecken aller Arbeitsbereiche.
+#[tauri::command]
+pub(crate) async fn grosse_lese_ecke(zustand: State<'_, Zustand>) -> Result<Vec<Bereichsecke>, Fehler> {
+    let alle = zustand.datenordner()?.arbeitsbereiche()?;
+    let mut aus = Vec::new();
+    for b in alle.into_iter().filter_map(|e| e.ergebnis.ok()) {
+        let id = b.angaben.id.als_str().to_string();
+        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(leseecke::ADMIN)?)))?;
+        aus.push(Bereichsecke { id, name: b.angaben.name.clone(), ecke });
+    }
+    Ok(aus)
 }
 
 /// Wertet eine lebende Liste aus.
