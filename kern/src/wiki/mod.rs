@@ -5,6 +5,7 @@
 //! aus den Artikeldateien selbst aktuell hält. Die Oberfläche bekommt fertige
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
+pub mod aufbauen;
 pub mod darstellung;
 pub mod schreiben;
 pub mod suche;
@@ -264,12 +265,13 @@ impl<'a> Wiki<'a> {
         let mut kategorien = Vec::new();
         for kat in &self.aufbau.kategorien {
             let (anzahl, mut unter_zahlen) = je.remove(kat.kennung.as_str()).unwrap_or_default();
-            let mut unter: Vec<Unterinfo> = kat.unter.iter().map(|u| Unterinfo { name: u.clone(), anzahl: unter_zahlen.remove(u).unwrap_or(0) }).collect();
+            let mut unter: Vec<Unterinfo> =
+                kat.unter.iter().map(|u| Unterinfo { name: u.clone(), anzahl: unter_zahlen.remove(u).unwrap_or(0), symbol: kat.symbole.get(u).cloned() }).collect();
             // Unter-Kategorien, die nur in Artikeln vorkommen, kommen hinten dazu.
             let ohne = unter_zahlen.remove("").unwrap_or(0);
             let mut rest: Vec<_> = unter_zahlen.into_iter().collect();
             rest.sort_by(|a, b| vergleich(&a.0, &b.0));
-            unter.extend(rest.into_iter().map(|(name, anzahl)| Unterinfo { name, anzahl }));
+            unter.extend(rest.into_iter().map(|(name, anzahl)| Unterinfo { name, anzahl, symbol: None }));
             kategorien.push(Kategorieinfo {
                 kennung: kat.kennung.clone(),
                 name: kat.name.clone(),
@@ -277,6 +279,7 @@ impl<'a> Wiki<'a> {
                 ohne_unter: ohne,
                 ausgeblendet: einst.ausgeblendet.contains(&kat.kennung),
                 unter,
+                symbol: kat.symbol.clone(),
             });
         }
         let ohne_kategorie = je.values().map(|v| v.0).sum();
@@ -284,10 +287,10 @@ impl<'a> Wiki<'a> {
         for e in self.verzeichnis.eintraege() {
             *je_stand.entry(e.stand.clone().unwrap_or_default()).or_default() += 1;
         }
-        let mut staende: Vec<Unterinfo> = self.aufbau.staende.iter().map(|s| Unterinfo { name: s.clone(), anzahl: je_stand.remove(s).unwrap_or(0) }).collect();
+        let mut staende: Vec<Unterinfo> = self.aufbau.staende.iter().map(|s| Unterinfo { name: s.clone(), anzahl: je_stand.remove(s).unwrap_or(0), symbol: None }).collect();
         let mut rest: Vec<_> = je_stand.into_iter().filter(|(s, _)| !s.is_empty()).collect();
         rest.sort_by(|a, b| vergleich(&a.0, &b.0));
-        staende.extend(rest.into_iter().map(|(name, anzahl)| Unterinfo { name, anzahl }));
+        staende.extend(rest.into_iter().map(|(name, anzahl)| Unterinfo { name, anzahl, symbol: None }));
         Uebersicht {
             kategorien,
             ohne_kategorie,
@@ -764,6 +767,8 @@ pub fn setze_bildmitte(verzeichnis: &Verzeichnis, kennung: &str, mitte: Option<B
 pub struct Unterinfo {
     pub name: String,
     pub anzahl: usize,
+    /// Gewähltes Symbol, sonst das zum Namen passende.
+    pub symbol: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -775,6 +780,8 @@ pub struct Kategorieinfo {
     pub ohne_unter: usize,
     pub ausgeblendet: bool,
     pub unter: Vec<Unterinfo>,
+    /// Gewähltes Symbol, sonst das zum Namen passende.
+    pub symbol: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

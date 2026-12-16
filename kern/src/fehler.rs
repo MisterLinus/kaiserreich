@@ -164,6 +164,9 @@ pub enum Fehler {
     #[error("„{0}“ wurde inzwischen an anderer Stelle geändert. Lade den Artikel neu, damit nichts überschrieben wird.")]
     ArtikelGeaendert(String),
 
+    #[error("In „{name}“ stehen noch {anzahl} Artikel. Häng sie erst um, dann lässt es sich löschen.")]
+    KategorieNichtLeer { name: String, anzahl: usize },
+
     #[error("Diese Adresse öffnet die App nicht. Erlaubt sind Webseiten (http, https) und E-Mail-Adressen (mailto).")]
     AdresseNichtErlaubt,
 
@@ -240,6 +243,7 @@ impl Fehler {
             Fehler::EinspielenLaeuft => "einspielen_laeuft",
             Fehler::AdresseNichtErlaubt => "adresse_nicht_erlaubt",
             Fehler::ArtikelGeaendert(_) => "artikel_geaendert",
+            Fehler::KategorieNichtLeer { .. } => "kategorie_nicht_leer",
             Fehler::BrowserFehlt { .. } => "browser_fehlt",
             Fehler::Datei { .. } => "datei",
         }

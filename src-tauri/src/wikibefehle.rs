@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Arbeitsbereich;
 use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
+use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
+use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::zeit::Weltdatum;
@@ -161,6 +163,41 @@ pub(crate) fn wiki_einstellungen_speichern(
     bereich.speichere()?;
     melde(fenster.app_handle(), "arbeitsbereiche", fenster.label(), ());
     Ok(bereich.angaben.einstellungen.wiki)
+}
+
+// ---------- Aufbau ----------
+
+/// Der Aufbau mit der Zahl der Artikel je Kategorie und Unter-Kategorie.
+#[tauri::command]
+pub(crate) async fn wiki_aufbau(zustand: State<'_, Zustand>, id: String) -> Result<Aufbaustand, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| aufbauen::aufbaustand(b, w.verzeichnis))
+}
+
+/// Übernimmt den in der App geänderten Aufbau.
+#[tauri::command]
+pub(crate) async fn wiki_aufbau_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String, aufbau: Aufbau) -> Result<Aufbaustand, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = mit_bereich(&zustand, &id, |w, _, b| {
+        aufbauen::uebernimm_aufbau(b, w.verzeichnis, aufbau)?;
+        Ok(())
+    });
+    stand?;
+    melde(fenster.app_handle(), "arbeitsbereiche", fenster.label(), ());
+    mit_bereich(&zustand, &id, |w, _, b| aufbauen::aufbaustand(b, w.verzeichnis))
+}
+
+/// Benennt eine Unter-Kategorie samt ihren Artikeln um.
+#[tauri::command]
+pub(crate) async fn wiki_unter_umbenennen(zustand: State<'_, Zustand>, id: String, typ: String, alt: String, neu: String) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, b| aufbauen::benenne_unter_um(b, w.verzeichnis, &typ, &alt, &neu))
+}
+
+/// Hängt Artikel in eine andere Kategorie oder Unter-Kategorie.
+#[tauri::command]
+pub(crate) async fn wiki_artikel_umhaengen(zustand: State<'_, Zustand>, id: String, kennungen: Vec<String>, typ: String, unter: Option<String>) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, b| aufbauen::verschiebe_artikel(b, w.verzeichnis, &kennungen, &typ, unter.as_deref()))
 }
 
 // ---------- Schreiben ----------

@@ -762,7 +762,9 @@ export interface Kategorieinfo {
   anzahl: number;
   ohne_unter: number;
   ausgeblendet: boolean;
-  unter: { name: string; anzahl: number }[];
+  unter: { name: string; anzahl: number; symbol?: string | null }[];
+  /** Gewähltes Symbol; fehlt es, gilt das zum Namen passende. */
+  symbol?: string | null;
 }
 export interface Uebersicht {
   kategorien: Kategorieinfo[];
@@ -965,12 +967,13 @@ export interface Entwurf {
 export interface Formularfeld {
   kennung: string;
   name: string;
-  art: "text" | "zahl" | "auswahl" | "verweis";
+  art: Feldart;
   optionen: string[];
   ziel: string[];
   mehrfach: boolean;
   mit_zeit: boolean;
   mit_rolle: boolean;
+  geheim: boolean;
   vorschlaege: Filterwert[];
 }
 
@@ -987,6 +990,59 @@ export interface Gespeichert {
   /** Je Absatz des Entwurfs seine ID nach dem Speichern. */
   ids: (string | null)[];
 }
+
+// ---------- Aufbau: Kategorien, Unter-Kategorien und Felder ----------
+
+export type Feldart = "text" | "zahl" | "datum" | "auswahl" | "verweis";
+
+export interface Felddef {
+  kennung: string;
+  name: string;
+  art: Feldart;
+  optionen?: string[];
+  ziel?: string[];
+  mehrfach?: boolean;
+  mit_zeit?: boolean;
+  mit_rolle?: boolean;
+  vorschlaege?: boolean;
+  geheim?: boolean;
+  [weiteres: string]: unknown;
+}
+
+export interface Aufbaukategorie {
+  kennung: string;
+  name: string;
+  unter: string[];
+  feld?: Felddef[];
+  symbol?: string | null;
+  symbole?: Record<string, string>;
+  frueher?: string[];
+  unter_frueher?: Record<string, string>;
+  vorlage?: string | null;
+  [weiteres: string]: unknown;
+}
+
+export interface Aufbau {
+  formatversion: number;
+  staende?: string[];
+  start_stand?: string | null;
+  kategorie?: Aufbaukategorie[];
+  [weiteres: string]: unknown;
+}
+
+export interface Aufbaustand {
+  aufbau: Aufbau;
+  /** Artikel je Kategorie. */
+  anzahl: Record<string, number>;
+  /** Artikel je „kategorie/unter“. */
+  anzahl_unter: Record<string, number>;
+}
+
+export const ladeAufbau = (id: string) => invoke<Aufbaustand>("wiki_aufbau", { id });
+export const speichereAufbau = (id: string, aufbau: Aufbau) => invoke<Aufbaustand>("wiki_aufbau_speichern", { id, aufbau });
+export const benenneUnterUm = (id: string, typ: string, alt: string, neu: string) => invoke<number>("wiki_unter_umbenennen", { id, typ, alt, neu });
+export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, unter: string | null) =>
+  invoke<number>("wiki_artikel_umhaengen", { id, kennungen, typ, unter });
 
 export const ladeEntwurf = (id: string, kennung: string) => invoke<Entwurf>("wiki_entwurf", { id, kennung });
 /** Markdown-Absätze als HTML für die Vorschau im Editor. */

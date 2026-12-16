@@ -432,13 +432,13 @@
     }
     return f;
   }
-  const leererWert = (): Werteingabe => ({ wert: "", rolle: null, von: null, bis: null, nur_spielleitung: false });
+  const leererWert = (geheim = false): Werteingabe => ({ wert: "", rolle: null, von: null, bis: null, nur_spielleitung: geheim });
 
   function setzeVerweis(d: Formularfeld, i: number, a: Kurz) {
     const f = feld(d.kennung);
     e!.namen[a.kennung] = a.titel;
     if (i < f.werte.length) f.werte[i].wert = a.kennung;
-    else f.werte.push({ ...leererWert(), wert: a.kennung });
+    else f.werte.push({ ...leererWert(d.geheim), wert: a.kennung });
   }
 
   async function zufall(welches: "von" | "bis") {
@@ -654,7 +654,7 @@
           <legend>Felder</legend>
           {#each felddefs as d (d.kennung)}
             {@const f = e.felder.find((x) => x.kennung === d.kennung)}
-            {@const werte = f && f.werte.length > 0 ? f.werte : [leererWert()]}
+            {@const werte = f && f.werte.length > 0 ? f.werte : [leererWert(d.geheim)]}
             <div class="feld" role="group" aria-label={d.name}>
               <span class="beschriftung">{d.name}</span>
               <div class="werte">
@@ -667,7 +667,7 @@
                         <Artikelwahl {bereich} beschriftung={d.name} kategorie={d.ziel.length === 1 ? d.ziel[0] : null} ohne={[kennung]} onwahl={(a) => setzeVerweis(d, i, a)} />
                       {/if}
                     {:else if d.art === "auswahl"}
-                      <select aria-label={d.name} value={w.wert} onchange={(x) => (feld(d.kennung).werte[i] ??= leererWert()).wert = (x.target as HTMLSelectElement).value}>
+                      <select aria-label={d.name} value={w.wert} onchange={(x) => (feld(d.kennung).werte[i] ??= leererWert(d.geheim)).wert = (x.target as HTMLSelectElement).value}>
                         <option value="">–</option>
                         {#each d.optionen as o (o)}<option value={o}>{o}</option>{/each}
                         {#if w.wert && !d.optionen.includes(w.wert)}<option value={w.wert}>{w.wert}</option>{/if}
@@ -677,8 +677,9 @@
                         aria-label={d.name}
                         value={w.wert}
                         inputmode={d.art === "zahl" ? "decimal" : undefined}
+                        placeholder={d.art === "datum" ? "etwa 3.7.1215" : undefined}
                         list={d.vorschlaege.length > 0 ? `vorschlag-${d.kennung}` : undefined}
-                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).wert = (x.target as HTMLInputElement).value)}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).wert = (x.target as HTMLInputElement).value)}
                       />
                     {/if}
                     {#if d.mit_rolle}
@@ -687,7 +688,7 @@
                         aria-label={`${d.name}: Rolle`}
                         placeholder="Rolle"
                         value={w.rolle ?? ""}
-                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).rolle = (x.target as HTMLInputElement).value || null)}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).rolle = (x.target as HTMLInputElement).value || null)}
                       />
                     {/if}
                     {#if d.mit_zeit}
@@ -696,14 +697,14 @@
                         aria-label={`${d.name}: von`}
                         placeholder="von"
                         value={w.von ?? ""}
-                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).von = (x.target as HTMLInputElement).value || null)}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).von = (x.target as HTMLInputElement).value || null)}
                       />
                       <input
                         class="klein"
                         aria-label={`${d.name}: bis`}
                         placeholder="bis"
                         value={w.bis ?? ""}
-                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).bis = (x.target as HTMLInputElement).value || null)}
+                        oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).bis = (x.target as HTMLInputElement).value || null)}
                       />
                     {/if}
                     <label class="schloss" title="Nur für die Spielleitung">
@@ -711,7 +712,7 @@
                         type="checkbox"
                         aria-label={`${d.name}: nur für die Spielleitung`}
                         checked={w.nur_spielleitung}
-                        onchange={(x) => ((feld(d.kennung).werte[i] ??= leererWert()).nur_spielleitung = (x.target as HTMLInputElement).checked)}
+                        onchange={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).nur_spielleitung = (x.target as HTMLInputElement).checked)}
                       />
                       <Zeichen name="schloss" />
                     </label>
@@ -721,7 +722,7 @@
                   </div>
                 {/each}
                 {#if d.mehrfach && f && f.werte.length > 0}
-                  <Knopf art="still" onclick={() => f.werte.push(leererWert())}><Zeichen name="plus" /> Weiterer Wert</Knopf>
+                  <Knopf art="still" onclick={() => f.werte.push(leererWert(d.geheim))}><Zeichen name="plus" /> Weiterer Wert</Knopf>
                 {/if}
               </div>
               {#if d.vorschlaege.length > 0}

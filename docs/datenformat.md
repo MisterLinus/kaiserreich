@@ -605,6 +605,31 @@ Bei `art = "auswahl"` stehen die erlaubten Werte in `optionen`. Eine
 Beziehungsart mit `frei = true` trägt einen frei gewählten Namen.
 Unbekannte Angaben bleiben beim Speichern erhalten.
 
+**In der App gepflegt** (Seite „Kategorien und Felder“) kommen je Kategorie dazu:
+
+```toml
+[[kategorie]]
+kennung = "lebewesen"
+name = "Wesen"
+unter = ["Nichtspieler", "Held"]
+symbol = "lebewesen--drache"          # gewähltes Symbol, sonst das zum Namen passende
+symbole = { Held = "lebewesen--npc" }  # Symbole der Unter-Kategorien
+frueher = ["Lebewesen"]                # alte Namen; ein Kanka-Import findet die Kategorie auch so
+unter_frueher = { NPC = "Nichtspieler" } # umbenannte Unter-Kategorien, für Importe
+vorlage = """
+## Herkunft
+
+## Wirken
+"""                                     # Text, mit dem neue Artikel beginnen
+```
+
+Felder können zusätzlich `art = "datum"` (ein Weltdatum) und `geheim = true` (neue
+Werte zuerst nur für die Spielleitung) haben. Eine Kategorie oder
+Unter-Kategorie lässt sich nur löschen, wenn kein Artikel mehr darin steht.
+Beim Umbenennen einer Kategorie zieht ihr Ordner mit um; beim Umbenennen
+einer Unter-Kategorie bekommen ihre Artikel den neuen Namen. Ein gelöschtes
+Feld lässt seine Werte in den Artikeln stehen.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

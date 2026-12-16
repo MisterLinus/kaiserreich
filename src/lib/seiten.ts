@@ -29,6 +29,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "bearbeiten") return `Bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "Artikel"}`;
   if (w?.art === "kategorie") return w.unter ?? kategoriename(w.bereich, w.kategorie);
   if (w?.art === "wikieinstellungen") return "Wiki-Einstellungen";
+  if (w?.art === "aufbau") return "Kategorien und Felder";
   if (w?.art === "bildausschnitt") return "Bildausschnitte";
   if (w?.art === "suche") return w.text ? `Suche: ${w.text}` : "Suche";
   return "Unbekannte Seite";

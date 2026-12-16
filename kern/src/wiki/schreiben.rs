@@ -117,6 +117,8 @@ pub struct Formularfeld {
     pub mehrfach: bool,
     pub mit_zeit: bool,
     pub mit_rolle: bool,
+    /// Neue Werte sind zuerst nur für die Spielleitung.
+    pub geheim: bool,
     /// Vorhandene Werte zum Vorschlagen, die häufigsten zuerst.
     pub vorschlaege: Vec<Filterwert>,
 }
@@ -260,6 +262,7 @@ impl Wiki<'_> {
                     mehrfach: d.mehrfach,
                     mit_zeit: d.mit_zeit,
                     mit_rolle: d.mit_rolle,
+                    geheim: d.geheim,
                     vorschlaege,
                 }
             })
@@ -411,6 +414,11 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         let def = defs.iter().find(|d| d.kennung == f.kennung);
         let art = def.map(|d| d.art);
         let werte: Vec<&Werteingabe> = f.werte.iter().filter(|w| !w.wert.trim().is_empty()).collect();
+        if art == Some(Feldart::Datum) {
+            for w in &werte {
+                Weltdatum::parse(&w.wert)?;
+            }
+        }
         if werte.is_empty() || f.kennung.trim().is_empty() {
             continue;
         }
@@ -492,22 +500,30 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     // Neuer Platz, wenn sich Titel oder Kategorie geändert haben.
     let k = &artikel.kopf;
     let verschoben = alter_ort != (k.titel.clone(), k.typ.clone(), k.unter.clone());
-    let ziel = if verschoben {
-        let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, &k.typ, k.unter.as_deref());
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
-        freier_pfad(&ordner, &dateiname(&k.titel), "md")
-    } else {
-        datei.clone()
-    };
-    artikel.speichere_datei(&ziel)?;
-    if ziel != datei {
-        fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
-    }
+    speichere_am_platz(verzeichnis.ordner(), aufbau, &mut artikel, &datei, verschoben)?;
     let mut ids = vec![None; if entwurf.quelltext.is_some() { 0 } else { entwurf.absaetze.len() }];
     for (block, stelle) in erste {
         ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
     }
     Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: artikel.kopf.geaendert, verschoben, ids })
+}
+
+/// Speichert einen Artikel. Mit `umziehen` an den Platz, der zu Titel,
+/// Kategorie und Unter-Kategorie passt; die alte Datei verschwindet dann.
+pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel: &mut Artikel, datei: &Path, umziehen: bool) -> Ergebnis<PathBuf> {
+    let k = &artikel.kopf;
+    let ziel = if umziehen {
+        let ordner = ordner_fuer(artikel_ordner, aufbau, &k.typ, k.unter.as_deref());
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        freier_pfad(&ordner, &dateiname(&k.titel), "md")
+    } else {
+        datei.to_path_buf()
+    };
+    artikel.speichere_datei(&ziel)?;
+    if ziel != datei {
+        fs::remove_file(datei).map_err(Fehler::datei(datei))?;
+    }
+    Ok(ziel)
 }
 
 /// Legt einen neuen, leeren Artikel an. Er ist für alle sichtbar und hat den
@@ -526,7 +542,11 @@ pub fn lege_an(verzeichnis: &Verzeichnis, aufbau: &Aufbau, titel: &str, typ: &st
         Some(u) => Some(Kennung::parse(u)?),
         None => None,
     };
-    let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, typ, k.unter.as_deref());
+    // Die Vorlage der Kategorie gibt die ersten Abschnitte vor.
+    if let Some(vorlage) = aufbau.kategorie(typ).and_then(|c| c.vorlage.as_deref()) {
+        artikel.absaetze = text::zerlege(vorlage).into_iter().map(|a| Absatz { id: None, text: a.text }).collect();
+    }
+    let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, typ, artikel.kopf.unter.as_deref());
     fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
     let pfad = freier_pfad(&ordner, &dateiname(&titel), "md");
     let kennung = artikel.kopf.id.clone();

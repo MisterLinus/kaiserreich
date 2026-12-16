@@ -361,7 +361,7 @@ impl<'a> Kontext<'a> {
         let mut a = Artikel::neu(titel.clone(), kategorie.kennung.clone());
         let k = &mut a.kopf;
         k.id = kennung_fuer(entity);
-        k.unter = Some(regel.unter.clone()).filter(|u| !u.trim().is_empty());
+        k.unter = Some(kategorie.unter_heute(&regel.unter).to_string()).filter(|u| !u.trim().is_empty());
         k.sicht = if e.privat() { Sicht::Spielleiter } else { Sicht::Alle };
         k.stand = self.aufbau.start_stand.clone().or_else(|| self.aufbau.staende.first().cloned());
         k.uebergeordnet = e.entity()["parent_id"].as_u64().and_then(|p| self.ziele.get(&p)).map(|z| z.kennung.clone());

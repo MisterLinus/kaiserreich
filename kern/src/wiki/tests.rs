@@ -678,3 +678,123 @@ fn vorschau_mit_verweisen_und_bildern() {
     assert_eq!(html[0].matches("data-pfad").count(), 1, "nichts außerhalb des Medienordners");
     assert!(html[1].starts_with("<h2"));
 }
+
+// ---------- Aufbau in der App ----------
+
+/// Ein Arbeitsbereich mit der Testwelt als Artikeln.
+fn bereich_mit_welt() -> (tempfile::TempDir, crate::datenordner::Arbeitsbereich, Verzeichnis) {
+    use crate::datenordner::{Art, Datenordner};
+    fn kopiere(von: &Path, nach: &Path) {
+        fs::create_dir_all(nach).unwrap();
+        for e in fs::read_dir(von).unwrap() {
+            let e = e.unwrap();
+            if e.path().is_dir() {
+                kopiere(&e.path(), &nach.join(e.file_name()));
+            } else {
+                fs::copy(e.path(), nach.join(e.file_name())).unwrap();
+            }
+        }
+    }
+    let (welt_ort, _, aufbau) = welt();
+    let ort = tempfile::tempdir().unwrap();
+    let b = Datenordner::neu(ort.path().join("Daten")).lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+    b.speichere_aufbau(&aufbau).unwrap();
+    kopiere(welt_ort.path(), &b.artikel_ordner());
+    let mut v = Verzeichnis::neu(&b.artikel_ordner());
+    v.aktualisiere().unwrap();
+    (ort, b, v)
+}
+
+#[test]
+fn kategorien_anlegen_umbenennen_und_nur_leer_loeschen() {
+    use super::aufbauen::{aufbaustand, uebernimm_aufbau};
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let stand = aufbaustand(&b, &v).unwrap();
+    assert_eq!(stand.anzahl.get("lebewesen"), Some(&4));
+    assert_eq!(stand.anzahl_unter.get("lebewesen/NPC"), Some(&2));
+
+    // Neue Kategorie samt Feld bekommt Kennungen aus dem Namen; Lebewesen heißt jetzt Wesen.
+    let mut neu = stand.aufbau.clone();
+    neu.kategorien.push(crate::aufbau::Kategorie {
+        name: "Götter & Geister".into(),
+        felder: vec![crate::aufbau::Felddef { name: "Größte Tat".into(), art: crate::aufbau::Feldart::Datum, ..Default::default() }],
+        vorlage: Some("## Herkunft\n\n## Wirken".into()),
+        ..Default::default()
+    });
+    neu.kategorien[0].name = "Wesen".into();
+    neu.kategorien[0].symbol = Some("lebewesen--drache".into());
+    let gespeichert = uebernimm_aufbau(&b, &v, neu).unwrap();
+    let goetter = gespeichert.kategorien.last().unwrap();
+    assert_eq!((goetter.kennung.as_str(), goetter.felder[0].kennung.as_str()), ("goetter-geister", "groesste-tat"));
+    let wesen = &gespeichert.kategorien[0];
+    assert_eq!(wesen.frueher, ["Lebewesen"]);
+    assert!(b.artikel_ordner().join("Wesen/NPC/Berta.md").exists(), "der Ordner zieht mit um");
+    assert_eq!(gespeichert.kategorie_namens("lebewesen").map(|k| k.name.as_str()), Some("Wesen"));
+    assert_eq!(gespeichert.kategorie_namens("Lebewesen").map(|k| k.name.as_str()), Some("Wesen"), "Importe finden den alten Namen");
+
+    // Eine Vorlage füllt neue Artikel.
+    v.aktualisiere().unwrap();
+    let k = schreiben::lege_an(&v, &gespeichert, "Ira", "goetter-geister", None, None).unwrap();
+    v.aktualisiere().unwrap();
+    let a = v.lies(&k).unwrap();
+    assert_eq!(a.absaetze.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["## Herkunft", "## Wirken"]);
+
+    // Volle Kategorien und Unter-Kategorien lassen sich nicht löschen, leere schon.
+    let mut ohne = gespeichert.clone();
+    ohne.kategorien.retain(|k| k.kennung != "voelker");
+    assert!(matches!(uebernimm_aufbau(&b, &v, ohne), Err(Fehler::KategorieNichtLeer { anzahl: 1, .. })));
+    let mut ohne = gespeichert.clone();
+    ohne.kategorien[0].unter.retain(|u| u != "NPC");
+    assert!(matches!(uebernimm_aufbau(&b, &v, ohne), Err(Fehler::KategorieNichtLeer { anzahl: 2, .. })));
+    let mut ohne = gespeichert.clone();
+    ohne.kategorien[0].unter.push("Leer".into());
+    let mit_leer = uebernimm_aufbau(&b, &v, ohne).unwrap();
+    let mut ohne = mit_leer.clone();
+    ohne.kategorien[0].unter.retain(|u| u != "Leer");
+    ohne.kategorien[0].felder.retain(|f| f.kennung != "status");
+    let ohne_status = uebernimm_aufbau(&b, &v, ohne).unwrap();
+    assert!(!ohne_status.kategorien[0].unter.contains(&"Leer".to_string()));
+    // Das gelöschte Feld lässt seine Werte im Artikel stehen.
+    v.aktualisiere().unwrap();
+    let berta = v.lies(&Kennung::parse("berta0001").unwrap()).unwrap();
+    assert!(berta.kopf.felder.contains_key("status"));
+}
+
+#[test]
+fn unter_kategorien_umbenennen_und_artikel_umhaengen() {
+    use super::aufbauen::{benenne_unter_um, verschiebe_artikel};
+    let (_ort, b, mut v) = bereich_mit_welt();
+    assert_eq!(benenne_unter_um(&b, &v, "lebewesen", "NPC", "Nichtspieler").unwrap(), 2);
+    let aufbau = b.aufbau().unwrap();
+    let leb = aufbau.kategorie("lebewesen").unwrap();
+    assert_eq!(leb.unter[0], "Nichtspieler");
+    assert_eq!(leb.unter_heute("NPC"), "Nichtspieler", "Importe kennen den alten Namen");
+    assert!(b.artikel_ordner().join("Lebewesen/Nichtspieler/Kurt.md").exists());
+    v.aktualisiere().unwrap();
+    assert_eq!(v.lies(&Kennung::parse("kurt00001").unwrap()).unwrap().kopf.unter.as_deref(), Some("Nichtspieler"));
+    assert!(benenne_unter_um(&b, &v, "lebewesen", "Held", "Nichtspieler").is_err(), "den Namen gibt es schon");
+
+    // Zwei Artikel in Mengen nach Völker umhängen.
+    let n = verschiebe_artikel(&b, &v, &["kurt00001".into(), "zora00001".into()], "voelker", Some("Sterbliche")).unwrap();
+    assert_eq!(n, 2);
+    v.aktualisiere().unwrap();
+    let zora = v.lies(&Kennung::parse("zora00001").unwrap()).unwrap();
+    assert_eq!((zora.kopf.typ.as_str(), zora.kopf.unter.as_deref()), ("voelker", Some("Sterbliche")));
+    assert!(b.artikel_ordner().join("Völker/Sterbliche/Zora.md").exists());
+    assert!(verschiebe_artikel(&b, &v, &["zora00001".into()], "gibtsnicht", None).is_err());
+}
+
+#[test]
+fn aufbau_geht_als_json_hin_und_zurueck() {
+    let mut aufbau = Aufbau::aus_toml(AUFBAU).unwrap();
+    aufbau.kategorien[0].weitere.insert("eigenes".into(), toml::Value::String("bleibt".into()));
+    aufbau.kategorien[0].symbole.insert("NPC".into(), "lebewesen--npc".into());
+    let json = serde_json::to_string(&aufbau).unwrap();
+    let zurueck: Aufbau = serde_json::from_str(&json).unwrap();
+    assert_eq!(zurueck, aufbau);
+    // Was die Oberfläche als null schickt, ist dasselbe wie fehlend.
+    let mut wert = serde_json::to_value(&aufbau).unwrap();
+    wert["kategorie"][1]["symbol"] = serde_json::Value::Null;
+    wert["kategorie"][1]["vorlage"] = serde_json::Value::Null;
+    assert_eq!(serde_json::from_value::<Aufbau>(wert).unwrap(), aufbau);
+}

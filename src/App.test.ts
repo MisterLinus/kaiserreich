@@ -112,6 +112,10 @@ vi.mock("./lib/kern", async (original) => ({
   zufallsdatum: vi.fn(),
   waehleBild: vi.fn(),
   legeBildAb: vi.fn(),
+  ladeAufbau: vi.fn(),
+  speichereAufbau: vi.fn(),
+  benenneUnterUm: vi.fn(),
+  haengeArtikelUm: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -210,6 +214,11 @@ import {
   loescheArtikel,
   zufallsdatum,
   type Entwurf,
+  ladeAufbau,
+  speichereAufbau,
+  benenneUnterUm,
+  haengeArtikelUm,
+  type Aufbaustand,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
@@ -3004,8 +3013,8 @@ describe("Wiki lesen", () => {
       vi.mocked(ladeEntwurf).mockImplementation(async (_id, kennung) => (kennung === "anna00001" ? entwurf("anna00001", "Anna") : entwurf(kennung, "Clara", { absaetze: [], felder: [], stand: "Neu" })));
       vi.mocked(ladeFormular).mockResolvedValue({
         felder: [
-          { kennung: "volk", name: "Volk", art: "verweis", optionen: [], ziel: ["voelker"], mehrfach: true, mit_zeit: false, mit_rolle: false, vorschlaege: [] },
-          { kennung: "beruf", name: "Beruf", art: "text", optionen: [], ziel: [], mehrfach: false, mit_zeit: false, mit_rolle: true, vorschlaege: [{ wert: "Müllerin", text: "Müllerin", anzahl: 3 }] },
+          { kennung: "volk", name: "Volk", art: "verweis", optionen: [], ziel: ["voelker"], mehrfach: true, mit_zeit: false, mit_rolle: false, geheim: false, vorschlaege: [] },
+          { kennung: "beruf", name: "Beruf", art: "text", optionen: [], ziel: [], mehrfach: false, mit_zeit: false, mit_rolle: true, geheim: false, vorschlaege: [{ wert: "Müllerin", text: "Müllerin", anzahl: 3 }] },
         ],
         staende: ["Altstand", "Neu"],
       });
@@ -3075,6 +3084,89 @@ describe("Wiki lesen", () => {
       expect(await screen.findByText(/liegt im Papierkorb/)).toBeTruthy();
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("korb-1"));
+    });
+  });
+
+  describe("Kategorien und Felder", () => {
+    const stand = (): Aufbaustand => ({
+      aufbau: {
+        formatversion: 1,
+        staende: ["Altstand", "Neu"],
+        kategorie: [
+          { kennung: "lebewesen", name: "Lebewesen", unter: ["NPC", "Leer"], feld: [{ kennung: "volk", name: "Volk", art: "verweis", ziel: ["lebewesen"] }] },
+          { kennung: "orte", name: "Orte", unter: [] },
+        ],
+      },
+      anzahl: { lebewesen: 2 },
+      anzahl_unter: { "lebewesen/NPC": 2 },
+    });
+
+    beforeEach(() => {
+      vi.mocked(ladeAufbau).mockResolvedValue(stand());
+      vi.mocked(speichereAufbau).mockImplementation(async (_id, aufbau) => ({
+        ...stand(),
+        aufbau: { ...aufbau, kategorie: aufbau.kategorie!.map((k) => ({ ...k, kennung: k.kennung || "neu-kat", feld: (k.feld ?? []).map((f) => ({ ...f, kennung: f.kennung || "neues-feld" })) })) },
+      }));
+      vi.mocked(benenneUnterUm).mockResolvedValue(2);
+    });
+
+    it("legt Kategorien und Felder an, benennt um und löscht nur Leeres", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Kategorien und Felder" }));
+      expect(await screen.findByRole("heading", { name: "Kategorien und Felder" })).toBeTruthy();
+      const liste = within(screen.getByRole("region", { name: "Kategorien" }));
+      expect(liste.getAllByRole("listitem").map((l) => l.textContent)).toEqual([expect.stringContaining("Lebewesen"), expect.stringContaining("Orte")]);
+
+      // Volle Kategorie und volle Unter-Kategorie lassen sich nicht löschen, die leere schon.
+      expect((screen.getByRole("button", { name: "Kategorie löschen" }) as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByRole("button", { name: "NPC löschen" }) as HTMLButtonElement).disabled).toBe(true);
+      await fireEvent.click(screen.getByRole("button", { name: "Leer löschen" }));
+      await waitFor(() => expect(speichereAufbau).toHaveBeenCalled());
+      expect(vi.mocked(speichereAufbau).mock.lastCall![1].kategorie![0].unter).toEqual(["NPC"]);
+
+      // Unter-Kategorie umbenennen zieht ihre Artikel mit.
+      const npc = screen.getByRole("textbox", { name: "Unter-Kategorie NPC umbenennen" });
+      await fireEvent.change(npc, { target: { value: "Nichtspieler" } });
+      await waitFor(() => expect(benenneUnterUm).toHaveBeenCalledWith("abcdefgh12345", "lebewesen", "NPC", "Nichtspieler"));
+
+      // Ein Feld anlegen und zur Datumsangabe machen.
+      await fireEvent.click(screen.getByRole("button", { name: "Feld hinzufügen" }));
+      const feld = within(await screen.findByRole("group", { name: "Feld Neues Feld" }));
+      await fireEvent.input(feld.getByLabelText("Name"), { target: { value: "Krönung" } });
+      await fireEvent.change(feld.getByLabelText("Art"), { target: { value: "datum" } });
+      await fireEvent.click(feld.getByLabelText(/Eigener Zeitraum/));
+      await waitFor(() => {
+        const felder = vi.mocked(speichereAufbau).mock.lastCall![1].kategorie![0].feld!;
+        expect(felder.at(-1)).toEqual(expect.objectContaining({ name: "Krönung", art: "datum", mit_zeit: true }));
+      }, { timeout: 2500 });
+
+      // Eine neue Kategorie mit gewähltem Symbol.
+      await fireEvent.input(liste.getByRole("textbox", { name: "Name der neuen Kategorie" }), { target: { value: "Schiffe" } });
+      await fireEvent.click(liste.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() => expect(vi.mocked(speichereAufbau).mock.lastCall![1].kategorie!.at(-1)).toEqual(expect.objectContaining({ kennung: "", name: "Schiffe" })));
+      expect(await screen.findByRole("region", { name: "Kategorie Schiffe" })).toBeTruthy();
+      expect((screen.getByRole("button", { name: "Kategorie löschen" }) as HTMLButtonElement).disabled, "leer, also löschbar").toBe(false);
+      await fireEvent.click(screen.getByRole("button", { name: "Symbol wählen" }));
+      await fireEvent.click(within(screen.getByRole("group", { name: "Symbol der Kategorie" })).getByRole("button", { name: "Welt › Karten" }));
+      await waitFor(() => expect(vi.mocked(speichereAufbau).mock.lastCall![1].kategorie!.at(-1)!.symbol).toBe("welt--karten"));
+    }, 10000);
+
+    it("hängt Artikel auf der Kategorieseite in Mengen um und nimmt es zurück", async () => {
+      vi.mocked(haengeArtikelUm).mockResolvedValue(2);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+      await fireEvent.click(await flaeche().findByRole("button", { name: "Auswählen" }));
+      await fireEvent.click(screen.getByLabelText("Anna auswählen"));
+      const leiste = within(screen.getByRole("region", { name: "Umhängen" }));
+      expect(leiste.getByText(/1 Artikel gewählt/)).toBeTruthy();
+      await fireEvent.input(leiste.getByLabelText("Ziel-Unter-Kategorie"), { target: { value: "Held" } });
+      await fireEvent.click(leiste.getByRole("button", { name: "Umhängen" }));
+      await waitFor(() => expect(haengeArtikelUm).toHaveBeenCalledWith("abcdefgh12345", ["anna00001"], "lebewesen", "Held"));
+      expect(await screen.findByText(/umgehängt/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(haengeArtikelUm).toHaveBeenLastCalledWith("abcdefgh12345", ["anna00001"], "lebewesen", "NPC"));
     });
   });
 });

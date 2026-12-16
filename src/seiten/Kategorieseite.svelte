@@ -2,11 +2,13 @@
   // Die Übersicht einer Kategorie oder Unter-Kategorie. Oben stehen die
   // Unter-Kategorien mit ihrer Zahl, darunter die Artikel als Kacheln.
   // Artikel mit Untereinträgen klappen ein Band unter ihrer Reihe auf.
+  // Mit „Auswählen“ lassen sich Artikel in Mengen umhängen: über die Leiste
+  // oder indem man die Kacheln auf eine Unter-Kategorie zieht.
   import Kachel from "../ansichten/Kachel.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { fehlertext, ladeWikiliste, type Kachel as KachelDaten, type Liste, type Sortierung } from "../lib/kern";
+  import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kachel as KachelDaten, type Kurz, type Liste, type Sortierung } from "../lib/kern";
   import { kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -34,6 +36,8 @@
   let fehler = $state<string | null>(null);
   /** Artikel, deren Untereinträge gerade aufgeklappt sind. */
   let offen = $state<Record<string, boolean>>({});
+  /** Nach dem Umhängen wird die Liste neu geladen. */
+  let runde = $state(0);
 
   // Die Sortierung beginnt mit der aus den Wiki-Einstellungen.
   const vorgabe = $derived(einst.sortierung);
@@ -46,6 +50,7 @@
   });
 
   $effect(() => {
+    void runde;
     const anfrage = { kategorie, unter, stand: stand || null, sortierung, seite, je_seite: jeSeite };
     let aktuell = true;
     Promise.resolve(ladeWikiliste(bereich, anfrage))
@@ -75,11 +80,83 @@
   }
 
   const flach = (l: KachelDaten[]): KachelDaten[] => l.flatMap((c) => [c, ...flach(c.kinder)]);
+
+  // ---------- Auswählen und umhängen ----------
+
+  let auswaehlen = $state(false);
+  let gewaehlt = $state<Record<string, Kurz>>({});
+  const anzahlGewaehlt = $derived(Object.keys(gewaehlt).length);
+  const kategorien = $derived(uebersichten[bereich]?.kategorien ?? []);
+  let zielKategorie = $state("");
+  let zielUnter = $state("");
+  const zielInfo = $derived(kategorien.find((k) => k.kennung === (zielKategorie || kategorie)));
+
+  function schalteAuswahl() {
+    auswaehlen = !auswaehlen;
+    gewaehlt = {};
+    zielKategorie = kategorie;
+    zielUnter = "";
+  }
+
+  function kreuze(a: Kurz, an: boolean) {
+    const neu = { ...gewaehlt };
+    if (an) neu[a.kennung] = a;
+    else delete neu[a.kennung];
+    gewaehlt = neu;
+  }
+
+  /** Hängt Artikel um. Rückgängig bringt jeden an seinen alten Platz. */
+  async function haengeUm(artikel: Kurz[], typ: string, unterZiel: string | null) {
+    if (artikel.length === 0) return;
+    try {
+      const n = await haengeArtikelUm(bereich, artikel.map((a) => a.kennung), typ, unterZiel);
+      const gruppen = new Map<string, { typ: string; unter: string | null; kennungen: string[] }>();
+      for (const a of artikel) {
+        const g = gruppen.get(`${a.typ}/${a.unter ?? ""}`) ?? { typ: a.typ, unter: a.unter, kennungen: [] };
+        g.kennungen.push(a.kennung);
+        gruppen.set(`${a.typ}/${a.unter ?? ""}`, g);
+      }
+      const nach = async () => {
+        await ladeUebersicht(bereich).catch(() => {});
+        runde++;
+      };
+      z.verlauf.merke({
+        name: `${artikel.length === 1 ? `„${artikel[0].titel}“` : `${artikel.length} Artikel`} umgehängt`,
+        zurueck: async () => {
+          for (const g of gruppen.values()) await haengeArtikelUm(bereich, g.kennungen, g.typ, g.unter);
+          await nach();
+        },
+        wieder: async () => {
+          await haengeArtikelUm(bereich, artikel.map((a) => a.kennung), typ, unterZiel);
+          await nach();
+        },
+      });
+      const ziel = kategorien.find((k) => k.kennung === typ)?.name ?? typ;
+      z.melde(`${n === 1 ? "Ein Artikel" : `${n} Artikel`} nach ${ziel}${unterZiel ? ` › ${unterZiel}` : ""} umgehängt. Strg+Z nimmt es zurück.`);
+      gewaehlt = {};
+      await nach();
+    } catch (f) {
+      z.melde(`Das Umhängen ging nicht: ${fehlertext(f)}`);
+    }
+  }
+
+  function ziehe(e: DragEvent, a: Kurz) {
+    const mit = gewaehlt[a.kennung] ? Object.values(gewaehlt) : [a];
+    e.dataTransfer?.setData("application/x-kaiserreich-artikel", JSON.stringify(mit));
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  }
+
+  function lasseFallen(e: DragEvent, zielUnterName: string) {
+    const daten = e.dataTransfer?.getData("application/x-kaiserreich-artikel");
+    if (!daten) return;
+    e.preventDefault();
+    void haengeUm(JSON.parse(daten) as Kurz[], kategorie, zielUnterName);
+  }
   const zaehle = (k: KachelDaten): number => k.kinder.reduce((n, c) => n + 1 + zaehle(c), 0);
 </script>
 
 <header class="kopf" bind:this={kopf}>
-  <span class="symbol" style:--bild={`url("${symbol(name, unter)}")`} aria-hidden="true"></span>
+  <span class="symbol" style:--bild={`url("${symbol(name, unter, unter ? info?.unter.find((u) => u.name === unter)?.symbol : info?.symbol)}")`} aria-hidden="true"></span>
   <div>
     {#if unter}
       <p class="oben">
@@ -97,8 +174,14 @@
   <nav class="verzeichnis" aria-label="Unter-Kategorien">
     {#each info.unter.filter((u) => u.anzahl > 0) as u (u.name)}
       {@const ziel = kategorieseite(bereich, kategorie, u.name)}
-      <a href="#{ziel}" onclick={(e) => (e.preventDefault(), gehe(ziel, e))} onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(ziel, e))}>
-        <span class="symbol klein" style:--bild={`url("${symbol(name, u.name)}")`} aria-hidden="true"></span>
+      <a
+        href="#{ziel}"
+        onclick={(e) => (e.preventDefault(), gehe(ziel, e))}
+        onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(ziel, e))}
+        ondragover={(e) => auswaehlen && e.dataTransfer?.types.includes("application/x-kaiserreich-artikel") && e.preventDefault()}
+        ondrop={(e) => lasseFallen(e, u.name)}
+      >
+        <span class="symbol klein" style:--bild={`url("${symbol(name, u.name, u.symbol)}")`} aria-hidden="true"></span>
         <span class="name">{u.name}</span>
         <span class="zahl">{zahl(u.anzahl)}</span>
       </a>
@@ -119,7 +202,31 @@
       onchange={(e) => waehle(() => (stand = (e.currentTarget as HTMLSelectElement).value))}
     />
   {/if}
+  <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>
 </div>
+
+{#if auswaehlen}
+  <div class="umhaengen" role="region" aria-label="Umhängen">
+    <span>{anzahlGewaehlt === 1 ? "1 Artikel" : `${anzahlGewaehlt} Artikel`} gewählt.</span>
+    <label>
+      <span>Nach</span>
+      <select bind:value={zielKategorie} aria-label="Ziel-Kategorie">
+        {#each kategorien as k (k.kennung)}<option value={k.kennung}>{k.name}</option>{/each}
+      </select>
+    </label>
+    <label>
+      <span>Unter-Kategorie</span>
+      <input bind:value={zielUnter} list="umhaengen-unter" placeholder="keine" aria-label="Ziel-Unter-Kategorie" />
+      <datalist id="umhaengen-unter">
+        {#each zielInfo?.unter ?? [] as u (u.name)}<option value={u.name}></option>{/each}
+      </datalist>
+    </label>
+    <Knopf art="haupt" disabled={anzahlGewaehlt === 0} onclick={() => haengeUm(Object.values(gewaehlt), zielKategorie || kategorie, zielUnter.trim() || null)}>Umhängen</Knopf>
+    {#if !unter && info && info.unter.some((u) => u.anzahl > 0)}
+      <span class="leise klein">Oder die Kacheln auf eine Unter-Kategorie oben ziehen.</span>
+    {/if}
+  </div>
+{/if}
 
 {#if fehler}
   <Hinweis art="fehler">{fehler}</Hinweis>
@@ -129,7 +236,10 @@
   <div class="raster">
     {#each liste.kacheln as k (k.artikel.kennung)}
       {@const n = zaehle(k)}
-      <div class="platz">
+      <div class="platz" class:gewaehlt={!!gewaehlt[k.artikel.kennung]} draggable={auswaehlen} ondragstart={(e) => ziehe(e, k.artikel)} role="group" aria-label={k.artikel.titel}>
+        {#if auswaehlen}
+          <label class="haken"><input type="checkbox" checked={!!gewaehlt[k.artikel.kennung]} onchange={(e) => kreuze(k.artikel, e.currentTarget.checked)} /> <span class="unsichtbar">{k.artikel.titel} auswählen</span></label>
+        {/if}
         <Kachel {bereich} artikel={k.artikel} kategorie={name} zusatz={k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : ""} />
         {#if n > 0}
           <button type="button" class="aufklapper" aria-expanded={!!offen[k.artikel.kennung]} onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}>
@@ -240,10 +350,68 @@
     gap: var(--abstand-3);
   }
   .platz {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--abstand-1);
     min-width: 0;
+  }
+  .platz.gewaehlt {
+    outline: 3px solid var(--akzent);
+    outline-offset: 2px;
+    border-radius: var(--ecke-2);
+  }
+  .haken {
+    position: absolute;
+    z-index: 2;
+    top: var(--abstand-2);
+    left: var(--abstand-2);
+    display: inline-flex;
+    padding: var(--abstand-1);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+    cursor: pointer;
+  }
+  .haken input {
+    width: 1.2rem;
+    height: 1.2rem;
+    accent-color: var(--akzent);
+  }
+  .unsichtbar {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .umhaengen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-3);
+    align-items: end;
+    margin-bottom: var(--abstand-4);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+  }
+  .umhaengen label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .umhaengen select,
+  .umhaengen input {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
   }
   .aufklapper {
     min-height: 2rem;

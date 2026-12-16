@@ -32,11 +32,24 @@ export function kurzform(text: string): string {
     .replace(/^-|-$/g, "");
 }
 
-/** Das Symbol einer Kategorie oder Unter-Kategorie. Fehlt eins, gilt das der Kategorie, sonst „Sonstiges“. */
-export function symbol(kategorie: string, unter?: string | null): string {
+/** Das Symbol einer Kategorie oder Unter-Kategorie. Ein gewähltes Symbol geht vor;
+    sonst gilt das zum Namen passende, dann das der Kategorie, zuletzt „Sonstiges“. */
+export function symbol(kategorie: string, unter?: string | null, gewaehlt?: string | null): string {
+  if (gewaehlt && SYMBOLE[gewaehlt]) return SYMBOLE[gewaehlt];
   const k = kurzform(kategorie);
   return (unter ? SYMBOLE[`${k}--${kurzform(unter)}`] : undefined) ?? SYMBOLE[k] ?? SYMBOLE["sonstiges"];
 }
+
+/** Alle Symbole, die sich für Kategorien wählen lassen, nach Namen. */
+export const SYMBOLNAMEN: string[] = Object.keys(SYMBOLE).sort();
+/** Adresse eines Symbols nach seinem Namen. */
+export const symbolUrl = (name: string): string => SYMBOLE[name] ?? SYMBOLE["sonstiges"];
+/** Lesbarer Name eines Symbols: „lebewesen--npc“ wird „Lebewesen › Npc“. */
+export const symbolname = (name: string): string =>
+  name
+    .split("--")
+    .map((t) => t.replace(/-/g, " ").replace(/ae/g, "ä").replace(/oe/g, "ö").replace(/ue/g, "ü").replace(/^./, (c) => c.toUpperCase()))
+    .join(" › ");
 
 /** Das Platzhalterbild einer Kategorie, für Artikel ohne eigenes Bild. */
 export const platzhalterbild = (kategorie: string): string | null => PLATZHALTER[kurzform(kategorie)] ?? null;
@@ -61,6 +74,8 @@ export const kategorieseite = (bereich: string, kategorie: string, unter?: strin
   `kategorie:${bereich}:${kategorie}${unter ? `:${encodeURIComponent(unter)}` : ""}`;
 export const artikelseite = (bereich: string, kennung: string) => `artikel:${bereich}:${kennung}`;
 /** Der Editor eines Artikels. */
+/** Kategorien, Unter-Kategorien und Felder eines Arbeitsbereichs. */
+export const aufbauseite = (bereich: string) => `aufbau:${bereich}`;
 export const bearbeitungsseite = (bereich: string, kennung: string) => `bearbeiten:${bereich}:${kennung}`;
 export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
 export const bildausschnitt = (bereich: string) => `bildausschnitt:${bereich}`;
@@ -72,6 +87,7 @@ export type Wikiseite =
   | { art: "artikel"; bereich: string; kennung: string }
   | { art: "bearbeiten"; bereich: string; kennung: string }
   | { art: "wikieinstellungen"; bereich: string }
+  | { art: "aufbau"; bereich: string }
   | { art: "bildausschnitt"; bereich: string }
   | { art: "suche"; bereich: string; text: string };
 
@@ -84,7 +100,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
     return { art, bereich, kategorie: teile[2], unter: teile[3] !== undefined ? decodeURIComponent(teile.slice(3).join(":")) : null };
   }
   if ((art === "artikel" || art === "bearbeiten") && teile[2]) return { art, bereich, kennung: teile[2] };
-  if (art === "wikieinstellungen" || art === "bildausschnitt") return { art, bereich };
+  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "aufbau") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }

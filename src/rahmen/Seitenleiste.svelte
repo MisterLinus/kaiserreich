@@ -5,7 +5,7 @@
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
-  import { aendereWiki, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { aendereWiki, aufbauseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
@@ -109,7 +109,7 @@
               onclick={(e) => gehe(seite, e)}
               onauxclick={(e) => e.button === 1 && gehe(seite, e)}
             >
-              <span class="symbol" style:--bild={`url("${symbol(k.name)}")`} aria-hidden="true"></span>
+              <span class="symbol" style:--bild={`url("${symbol(k.name, null, k.symbol)}")`} aria-hidden="true"></span>
               <span class="name">{k.name}</span>
             </button>
             {#if unter.length > 0}
@@ -121,12 +121,13 @@
           {#if offen && unter.length > 0}
             <ul class="unter">
               {#each unter as u (u.name)}
-                {@render eintrag(kategorieseite(id, k.kennung, u.name), u.name, "", symbol(k.name, u.name))}
+                {@render eintrag(kategorieseite(id, k.kennung, u.name), u.name, "", symbol(k.name, u.name, u.symbol))}
               {/each}
             </ul>
           {/if}
         </li>
       {/each}
+      {@render eintrag(aufbauseite(id), "Kategorien und Felder", "")}
       {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "")}
     </ul>
   {/if}

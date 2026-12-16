@@ -30,7 +30,7 @@
 //! gegenstueck = "kind"
 //! ```
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use serde::{Deserialize, Serialize};
@@ -75,8 +75,39 @@ pub struct Kategorie {
     pub unter: Vec<String>,
     #[serde(default, rename = "feld", skip_serializing_if = "Vec::is_empty")]
     pub felder: Vec<Felddef>,
+    /// Gewähltes Symbol (Name aus dem Symbolsatz der App). Fehlt es, gilt
+    /// das Symbol, das zum Namen passt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    /// Gewählte Symbole der Unter-Kategorien, nach ihrem Namen.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub symbole: BTreeMap<String, String>,
+    /// Frühere Namen. Ein späterer Kanka-Import findet die Kategorie auch darunter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frueher: Vec<String>,
+    /// Umbenannte Unter-Kategorien: alter Name zu neuem, für spätere Importe.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unter_frueher: BTreeMap<String, String>,
+    /// Markdown, mit dem ein neuer Artikel dieser Kategorie beginnt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vorlage: Option<String>,
     #[serde(flatten)]
     pub weitere: toml::Table,
+}
+
+impl Kategorie {
+    /// Der heutige Name einer Unter-Kategorie, auch wenn sie inzwischen umbenannt ist.
+    pub fn unter_heute<'a>(&'a self, name: &'a str) -> &'a str {
+        let mut name = name;
+        // Mehrfach umbenannt: der Kette folgen, aber nie im Kreis.
+        for _ in 0..10 {
+            match self.unter_frueher.get(name) {
+                Some(neu) if neu != name => name = neu,
+                _ => break,
+            }
+        }
+        name
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +118,8 @@ pub enum Feldart {
     #[default]
     Text,
     Zahl,
+    /// Ein Datum der Spielwelt, etwa „3.7.1215“ oder „200 v.d.g.K“.
+    Datum,
     /// Ein Wert aus `optionen`.
     Auswahl,
     /// Kennung eines Artikels aus den Kategorien in `ziel`.
@@ -117,6 +150,9 @@ pub struct Felddef {
     /// Beim Tippen die schon vorhandenen Werte vorschlagen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vorschlaege: bool,
+    /// Neue Werte sind zuerst nur für die Spielleitung.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub geheim: bool,
     /// Erscheint im Stammbaum als Zeichen unter dem Namen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub im_stammbaum: bool,
@@ -162,7 +198,10 @@ impl Aufbau {
     /// Sucht eine Kategorie nach Name oder Kennung, ohne Groß- und Kleinschreibung.
     pub fn kategorie_namens(&self, name: &str) -> Option<&Kategorie> {
         let name = name.to_lowercase();
-        self.kategorien.iter().find(|k| k.name.to_lowercase() == name || k.kennung == name)
+        self.kategorien
+            .iter()
+            .find(|k| k.name.to_lowercase() == name || k.kennung == name)
+            .or_else(|| self.kategorien.iter().find(|k| k.frueher.iter().any(|f| f.to_lowercase() == name)))
     }
 
     /// Alles, was an diesem Aufbau nicht stimmt. Leer heißt: in Ordnung.
