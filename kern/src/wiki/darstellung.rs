@@ -304,6 +304,10 @@ impl<'a> Darsteller<'a> {
     }
 
     fn verweis(&self, ziel: &str, innen: &str) -> String {
+        // Vorschläge der Auto-Verlinkung im Editor: markiert, noch kein Verweis.
+        if let Some(nr) = ziel.strip_prefix("vorschlag:").filter(|n| n.chars().all(|c| c.is_ascii_digit())) {
+            return format!("<span class=\"vorschlag\" data-vorschlag=\"{nr}\">{innen}</span>");
+        }
         if let Some(kennung) = ziel.strip_prefix("artikel:") {
             let kennung = esc(kennung.trim());
             return match (self.ziel)(&kennung) {

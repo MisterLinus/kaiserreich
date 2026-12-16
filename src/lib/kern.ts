@@ -842,6 +842,10 @@ export interface Ansicht {
   bildmitte: Bildmitte | null;
   kopfbild: string | null;
   tags: string[];
+  /** Schlagworte für die Suche (vom Skript oder von Hand). */
+  schlagworte?: string[];
+  /** Weitere Namen des Artikels. */
+  namen?: string[];
   pfad: Bezug[];
   zeit: { art: string; text: string; kalender: string | null }[];
   felder: { kennung: string; name: string; werte: Feldwert[] }[];
@@ -949,6 +953,11 @@ export interface Entwurf {
   nur_spielleitung: boolean;
   stand: string | null;
   tags: string[];
+  /** Weitere Namen (Beiname, Kurzform), die Suche und Auto-Verlinkung erkennen. */
+  weitere_namen?: string[];
+  schlagworte?: string[];
+  /** Festgeschriebene Schlagworte überschreibt das Skript nicht. */
+  schlagworte_fest?: boolean;
   bild: string | null;
   /** Beginn und Ende wie eingetippt, etwa „3.7.200 v.d.g.K“. */
   von: string | null;
@@ -989,6 +998,73 @@ export interface Gespeichert {
   verschoben: boolean;
   /** Je Absatz des Entwurfs seine ID nach dem Speichern. */
   ids: (string | null)[];
+  /** Die Schlagworte nach dem Speichern. */
+  schlagworte?: string[];
+}
+
+// ---------- Auto-Verlinkung und Schlagworte ----------
+
+export interface Vorschlag {
+  nr: number;
+  absatz: number;
+  /** Stelle im Absatz, in Bytes (UTF-8). */
+  start: number;
+  ende: number;
+  text: string;
+  /** Mehrere, wenn Artikel gleich heißen. */
+  ziele: Kurz[];
+}
+export interface Vorschlaege {
+  vorschlaege: Vorschlag[];
+  /** Darstellung der Absätze mit markierten Namen, nach Absatznummer. */
+  html: Record<string, string>;
+}
+export interface Umleitung {
+  name: string;
+  ziel: string;
+}
+export interface Verlinkung {
+  ausnahmen?: string[];
+  umleitung?: Umleitung[];
+  /** Nur beim Lesen: die Titel der Ziele der Umschreibliste. */
+  titel?: Record<string, string>;
+}
+export interface Stelle {
+  artikel: Kurz;
+  absatz: number;
+  start: number;
+  ende: number;
+  text: string;
+  ausschnitt: string;
+  geheim: boolean;
+}
+export interface Erwaehnungen {
+  name: string;
+  ziele: Kurz[];
+  stellen: Stelle[];
+}
+export interface Setzung {
+  artikel: string;
+  absatz: number;
+  start: number;
+  ende: number;
+  text: string;
+  ziel: string;
+}
+
+export const ladeVorschlaege = (id: string, kennung: string | null, absaetze: string[]) => invoke<Vorschlaege>("wiki_vorschlaege", { id, kennung, absaetze });
+export const ladeVerlinkung = (id: string) => invoke<Verlinkung>("wiki_verlinkung", { id });
+export const speichereVerlinkung = (id: string, verlinkung: Verlinkung) => invoke<Verlinkung>("wiki_verlinkung_speichern", { id, verlinkung });
+export const ladeUnverlinkte = (id: string) => invoke<Erwaehnungen[]>("wiki_unverlinkte", { id });
+export const verlinke = (id: string, setzungen: Setzung[]) => invoke<number>("wiki_verlinken", { id, setzungen });
+export const entlinke = (id: string, setzungen: Setzung[]) => invoke<number>("wiki_entlinken", { id, setzungen });
+export const erzeugeSchlagworte = (id: string) => invoke<number>("wiki_schlagworte_erzeugen", { id });
+
+/** Ersetzt in einem Text die Stelle start..ende (in UTF-8-Bytes) durch `neu`. */
+export function ersetzeBytes(text: string, start: number, ende: number, neu: string): string {
+  const b = new TextEncoder().encode(text);
+  const d = new TextDecoder();
+  return d.decode(b.slice(0, start)) + neu + d.decode(b.slice(ende));
 }
 
 // ---------- Aufbau: Kategorien, Unter-Kategorien und Felder ----------

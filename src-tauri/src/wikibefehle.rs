@@ -13,6 +13,7 @@ use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
 use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
+use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Setzung, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::zeit::Weltdatum;
@@ -198,6 +199,69 @@ pub(crate) async fn wiki_unter_umbenennen(zustand: State<'_, Zustand>, id: Strin
 pub(crate) async fn wiki_artikel_umhaengen(zustand: State<'_, Zustand>, id: String, kennungen: Vec<String>, typ: String, unter: Option<String>) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_bereich(&zustand, &id, |w, _, b| aufbauen::verschiebe_artikel(b, w.verzeichnis, &kennungen, &typ, unter.as_deref()))
+}
+
+// ---------- Auto-Verlinkung und Schlagworte ----------
+
+/// Verweis-Vorschläge für die Absätze im Editor.
+#[tauri::command]
+pub(crate) async fn wiki_vorschlaege(zustand: State<'_, Zustand>, id: String, kennung: Option<String>, absaetze: Vec<String>) -> Result<Vorschlaege, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.vorschlaege(&b.verlinkung(w.verzeichnis)?, kennung.as_deref(), &absaetze)))
+}
+
+/// Ausnahmen und Umschreibliste, dazu die Titel der Ziele.
+#[derive(serde::Serialize)]
+pub(crate) struct Verlinkungsstand {
+    #[serde(flatten)]
+    verlinkung: Verlinkung,
+    titel: std::collections::BTreeMap<String, String>,
+}
+
+fn verlinkungsstand(w: &Wiki, b: &Arbeitsbereich) -> Result<Verlinkungsstand, Fehler> {
+    let verlinkung = b.verlinkung(w.verzeichnis)?;
+    let titel = verlinkung.umleitungen.iter().filter_map(|u| w.verzeichnis.finde_str(&u.ziel).map(|e| (u.ziel.clone(), e.titel.clone()))).collect();
+    Ok(Verlinkungsstand { verlinkung, titel })
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_verlinkung(zustand: State<'_, Zustand>, id: String) -> Result<Verlinkungsstand, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| verlinkungsstand(w, b))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_verlinkung_speichern(zustand: State<'_, Zustand>, id: String, verlinkung: Verlinkung) -> Result<Verlinkungsstand, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, b| {
+        b.speichere_verlinkung(&verlinkung)?;
+        verlinkungsstand(w, b)
+    })
+}
+
+/// Der Prüflauf: alle unverlinkten Nennungen im Wiki.
+#[tauri::command]
+pub(crate) async fn wiki_unverlinkte(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Erwaehnungen>, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.unverlinkte(&b.verlinkung(w.verzeichnis)?)))
+}
+
+/// Setzt bestätigte Verweise.
+#[tauri::command]
+pub(crate) async fn wiki_verlinken(zustand: State<'_, Zustand>, id: String, setzungen: Vec<Setzung>) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, _| verlinkung::verlinke(w.verzeichnis, &setzungen))
+}
+
+/// Nimmt gesetzte Verweise zurück (Rückgängig).
+#[tauri::command]
+pub(crate) async fn wiki_entlinken(zustand: State<'_, Zustand>, id: String, setzungen: Vec<Setzung>) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, _| verlinkung::entlinke(w.verzeichnis, &setzungen))
+}
+
+/// Schlagworte für alle Artikel, die keine festgeschriebenen haben.
+#[tauri::command]
+pub(crate) async fn wiki_schlagworte_erzeugen(zustand: State<'_, Zustand>, id: String) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, _| w.erzeuge_schlagworte())
 }
 
 // ---------- Schreiben ----------

@@ -116,6 +116,13 @@ vi.mock("./lib/kern", async (original) => ({
   speichereAufbau: vi.fn(),
   benenneUnterUm: vi.fn(),
   haengeArtikelUm: vi.fn(),
+  ladeVorschlaege: vi.fn(),
+  ladeVerlinkung: vi.fn(),
+  speichereVerlinkung: vi.fn(),
+  ladeUnverlinkte: vi.fn(),
+  verlinke: vi.fn(),
+  entlinke: vi.fn(),
+  erzeugeSchlagworte: vi.fn(),
 }));
 
 import App from "./App.svelte";
@@ -219,6 +226,14 @@ import {
   benenneUnterUm,
   haengeArtikelUm,
   type Aufbaustand,
+  type Vorschlaege,
+  ladeVorschlaege,
+  ladeVerlinkung,
+  speichereVerlinkung,
+  ladeUnverlinkte,
+  verlinke,
+  entlinke,
+  erzeugeSchlagworte,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
@@ -3099,6 +3114,87 @@ describe("Wiki lesen", () => {
       expect(await screen.findByText(/liegt im Papierkorb/)).toBeTruthy();
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("korb-1"));
+    });
+
+    it("schlägt erkannte Namen als Verweis vor und hält Schlagworte fest", async () => {
+      const zentrum = (k: string, typ: string) => ({ ...kurz(k, "Zentrum"), typ });
+      vi.mocked(ladeVorschlaege).mockImplementation(async (_id, _k, texte): Promise<Vorschlaege> =>
+        texte[1] === "Anna mahlt Korn."
+          ? {
+              vorschlaege: [{ nr: 0, absatz: 1, start: 11, ende: 15, text: "Korn", ziele: [zentrum("korn00001", "welt"), zentrum("korn00002", "familien")] }],
+              html: { "1": '<p>Anna mahlt <span class="vorschlag" data-vorschlag="0">Korn</span>.</p>' },
+            }
+          : { vorschlaege: [], html: {} },
+      );
+      vi.mocked(ladeVerlinkung).mockResolvedValue({ ausnahmen: [] });
+      vi.mocked(speichereVerlinkung).mockImplementation(async (_id, v) => v);
+      vi.mocked(speichereEntwurf).mockImplementation(async (_id, e) => ({ kennung: e.kennung, basis: "2026-12-02T10:00:00Z", verschoben: false, ids: e.absaetze.map((a) => a.id), schlagworte: ["Mühle", "Korn"] }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+
+      // Der erkannte Name ist markiert; bei gleichen Namen steht die Wahl im Menü.
+      const absatz = await screen.findByRole("button", { name: "Absatz 2 bearbeiten" });
+      const markiert = await waitFor(() => {
+        const m = absatz.querySelector("[data-vorschlag]");
+        expect(m).toBeTruthy();
+        return m as HTMLElement;
+      });
+      expect(vi.mocked(ladeVorschlaege).mock.lastCall![1]).toBe("anna00001");
+      await fireEvent.click(markiert);
+      const menue = within(await screen.findByRole("menu", { name: "Verweis für „Korn“" }));
+      expect(screen.queryByRole("textbox", { name: "Absatz 2" }), "der Klick öffnet nicht das Bearbeiten").toBeNull();
+      expect(menue.getAllByRole("menuitem").map((m) => m.textContent?.replace(/\s+/g, " ").trim())).toEqual(["Verweis auf „Zentrum“ NPC", "Verweis auf „Zentrum“ NPC", "„Korn“ nie vorschlagen"]);
+      await fireEvent.click(menue.getAllByRole("menuitem")[1]);
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].absaetze[1].text).toBe("Anna mahlt [Korn](artikel:korn00002).");
+
+      // Das Skript hat Schlagworte vorgeschlagen; von Hand geändert sind sie festgeschrieben.
+      const worte = screen.getByRole("textbox", { name: "Schlagworte, mit Komma getrennt" }) as HTMLInputElement;
+      await waitFor(() => expect(worte.value).toBe("Mühle, Korn"));
+      await fireEvent.input(worte, { target: { value: "Mühle, Brot" } });
+      expect((screen.getByRole("checkbox", { name: "Festgeschrieben" }) as HTMLInputElement).checked).toBe(true);
+      await fireEvent.input(screen.getByRole("textbox", { name: "Weitere Namen, mit Komma getrennt" }), { target: { value: "Müllerin Anna" } });
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall![1]).toEqual(expect.objectContaining({ schlagworte: ["Mühle", "Brot"], schlagworte_fest: true, weitere_namen: ["Müllerin Anna"] })));
+    }, 10000);
+  });
+
+  describe("Verlinkung", () => {
+    it("listet unverlinkte Erwähnungen, verlinkt Angehaktes und nimmt es zurück", async () => {
+      const stelle = (k: string, titel: string, start: number) => ({ artikel: kurz(k, titel), absatz: 0, start, ende: start + 4, text: "Bert", ausschnitt: "kennt <mark>Bert</mark>", geheim: false });
+      vi.mocked(ladeVerlinkung).mockResolvedValue({ ausnahmen: ["Hafen"], umleitung: [{ name: "Der Alte", ziel: "bert00001" }], titel: { bert00001: "Bert" } });
+      vi.mocked(speichereVerlinkung).mockImplementation(async (_id, v) => ({ ...v, titel: { bert00001: "Bert" } }));
+      vi.mocked(ladeUnverlinkte).mockResolvedValue([{ name: "Bert", ziele: [bert], stellen: [stelle("anna00001", "Anna", 6), stelle("clara0001", "Clara", 0)] }]);
+      vi.mocked(verlinke).mockResolvedValue(1);
+      vi.mocked(entlinke).mockResolvedValue(1);
+      vi.mocked(erzeugeSchlagworte).mockResolvedValue(7);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Verlinkung" }));
+      expect(await screen.findByRole("heading", { name: "Verlinkung" })).toBeTruthy();
+      expect(tabs()).toEqual(["Verlinkung"]);
+
+      await fireEvent.click(screen.getByRole("button", { name: "Wiki durchsuchen" }));
+      await fireEvent.click(await screen.findByRole("checkbox", { name: "Bert in Clara" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Alle angehakten verlinken (1)" }));
+      const gesetzt = [{ artikel: "anna00001", absatz: 0, start: 6, ende: 10, text: "Bert", ziel: "bert00001" }];
+      await waitFor(() => expect(verlinke).toHaveBeenCalledWith("abcdefgh12345", gesetzt));
+      expect(await screen.findByText(/Ein Verweis ist gesetzt/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(entlinke).toHaveBeenCalledWith("abcdefgh12345", gesetzt));
+
+      // Ausnahmen und Umschreibliste.
+      expect(screen.getByRole("cell", { name: "Der Alte" })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Hafen wieder vorschlagen" }));
+      await waitFor(() => expect(speichereVerlinkung).toHaveBeenLastCalledWith("abcdefgh12345", { ausnahmen: [], umleitung: [{ name: "Der Alte", ziel: "bert00001" }] }));
+      await fireEvent.click(screen.getByRole("button", { name: "Nie vorschlagen" }));
+      await waitFor(() => expect(vi.mocked(speichereVerlinkung).mock.lastCall![1].ausnahmen).toEqual(["Bert"]));
+
+      await fireEvent.click(screen.getByRole("button", { name: "Schlagworte für alle Artikel erzeugen" }));
+      expect(await screen.findByText("7 Artikel haben neue Schlagworte.")).toBeTruthy();
     });
   });
 

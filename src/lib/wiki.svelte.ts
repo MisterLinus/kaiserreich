@@ -76,6 +76,8 @@ export const artikelseite = (bereich: string, kennung: string) => `artikel:${ber
 /** Der Editor eines Artikels. */
 /** Kategorien, Unter-Kategorien und Felder eines Arbeitsbereichs. */
 export const aufbauseite = (bereich: string) => `aufbau:${bereich}`;
+/** Unverlinkte Erwähnungen, Ausnahmen, Umschreibliste und Schlagworte. */
+export const verlinkungsseite = (bereich: string) => `verlinkung:${bereich}`;
 export const bearbeitungsseite = (bereich: string, kennung: string) => `bearbeiten:${bereich}:${kennung}`;
 export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
 export const bildausschnitt = (bereich: string) => `bildausschnitt:${bereich}`;
@@ -88,6 +90,7 @@ export type Wikiseite =
   | { art: "bearbeiten"; bereich: string; kennung: string }
   | { art: "wikieinstellungen"; bereich: string }
   | { art: "aufbau"; bereich: string }
+  | { art: "verlinkung"; bereich: string }
   | { art: "bildausschnitt"; bereich: string }
   | { art: "suche"; bereich: string; text: string };
 
@@ -100,7 +103,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
     return { art, bereich, kategorie: teile[2], unter: teile[3] !== undefined ? decodeURIComponent(teile.slice(3).join(":")) : null };
   }
   if ((art === "artikel" || art === "bearbeiten") && teile[2]) return { art, bereich, kennung: teile[2] };
-  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "aufbau") return { art, bereich };
+  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "aufbau" || art === "verlinkung") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }

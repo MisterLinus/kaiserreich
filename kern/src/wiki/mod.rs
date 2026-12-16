@@ -6,6 +6,7 @@
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
 pub mod aufbauen;
+pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;
 pub mod suche;
@@ -535,6 +536,8 @@ impl<'a> Wiki<'a> {
             bildmitte: verzeichnis::bildmitte(&artikel),
             kopfbild: self.bildpfad(&k.kopfbild),
             tags: k.tags.clone(),
+            schlagworte: k.schlagworte.clone(),
+            namen: k.namen.clone(),
             pfad,
             zeit,
             felder: self.felder(&artikel),
@@ -940,6 +943,9 @@ pub struct Ansicht {
     pub bildmitte: Option<Bildmitte>,
     pub kopfbild: Option<String>,
     pub tags: Vec<String>,
+    pub schlagworte: Vec<String>,
+    /// Weitere Namen des Artikels.
+    pub namen: Vec<String>,
     /// Oberartikel vom obersten bis zum direkten.
     pub pfad: Vec<Bezug>,
     pub zeit: Vec<Zeitzeile>,

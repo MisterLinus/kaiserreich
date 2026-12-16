@@ -5,7 +5,7 @@
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
-  import { aendereWiki, aufbauseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { aendereWiki, aufbauseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
@@ -128,6 +128,7 @@
         </li>
       {/each}
       {@render eintrag(aufbauseite(id), "Kategorien und Felder", "")}
+      {@render eintrag(verlinkungsseite(id), "Verlinkung", "")}
       {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "")}
     </ul>
   {/if}

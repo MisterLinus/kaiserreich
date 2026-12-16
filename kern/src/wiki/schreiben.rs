@@ -77,6 +77,15 @@ pub struct Entwurf {
     pub stand: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Weitere Namen (Beiname, Kurzform).
+    #[serde(default)]
+    pub weitere_namen: Vec<String>,
+    /// Die Schlagworte; nur festgeschriebene werden so gespeichert, sonst
+    /// schlägt das Skript beim Speichern neue vor.
+    #[serde(default)]
+    pub schlagworte: Vec<String>,
+    #[serde(default)]
+    pub schlagworte_fest: bool,
     #[serde(default)]
     pub bild: Option<String>,
     /// Beginn und Ende, wie sie eingegeben werden, etwa „3.7.200 v.d.g.K“.
@@ -135,6 +144,8 @@ pub struct Gespeichert {
     /// Quelltext-Ansicht leer). So behält ein neuer Absatz beim nächsten
     /// Speichern seine ID.
     pub ids: Vec<Option<String>>,
+    /// Die Schlagworte nach dem Speichern.
+    pub schlagworte: Vec<String>,
 }
 
 /// Was das Kopf-Formular zu einer Kategorie braucht.
@@ -226,6 +237,9 @@ impl Wiki<'_> {
             nur_spielleitung: k.sicht != Sicht::Alle,
             stand: k.stand.clone(),
             tags: k.tags.clone(),
+            weitere_namen: k.namen.clone(),
+            schlagworte: k.schlagworte.clone(),
+            schlagworte_fest: k.schlagworte_fest,
             bild: k.bild.clone(),
             von: k.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
             bis: k.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
@@ -398,6 +412,11 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     k.sicht = sicht_nach(Some(&k.sicht), entwurf.nur_spielleitung).unwrap_or(Sicht::Alle);
     k.stand = entwurf.stand.clone().filter(|s| !s.trim().is_empty());
     k.tags = entwurf.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
+    k.namen = super::verlinkung::sauber(&entwurf.weitere_namen);
+    k.schlagworte_fest = entwurf.schlagworte_fest;
+    if k.schlagworte_fest {
+        k.schlagworte = super::verlinkung::sauber(&entwurf.schlagworte);
+    }
     k.bild = entwurf.bild.clone().filter(|b| !b.trim().is_empty());
 
     let (von, bis) = (datum(&entwurf.von)?, datum(&entwurf.bis)?);
@@ -497,6 +516,11 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     }
     artikel.kopf.absaetze = angaben;
 
+    // Nicht festgeschriebene Schlagworte schlägt das Skript neu vor.
+    if !artikel.kopf.schlagworte_fest {
+        artikel.kopf.schlagworte = wiki.schlagworte(&artikel);
+    }
+
     // Neuer Platz, wenn sich Titel oder Kategorie geändert haben.
     let k = &artikel.kopf;
     let verschoben = alter_ort != (k.titel.clone(), k.typ.clone(), k.unter.clone());
@@ -505,7 +529,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     for (block, stelle) in erste {
         ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
     }
-    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: artikel.kopf.geaendert, verschoben, ids })
+    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: artikel.kopf.geaendert, verschoben, ids, schlagworte: artikel.kopf.schlagworte.clone() })
 }
 
 /// Speichert einen Artikel. Mit `umziehen` an den Platz, der zu Titel,

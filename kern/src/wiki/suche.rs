@@ -55,6 +55,10 @@ fn woerter(text: &str) -> impl Iterator<Item = String> + '_ {
 pub struct Suchdaten {
     /// Der Titel in Vergleichsform.
     pub titel: String,
+    /// Weitere Namen, wie geschrieben. Die Suche behandelt sie wie den Titel.
+    pub namen: Vec<String>,
+    /// Die Schlagworte; die Suche behandelt sie wie Tags.
+    pub schlagworte: Vec<String>,
     /// Die Absätze als Klartext, mit dem Vermerk, ob sie geheim sind.
     pub absaetze: Vec<(String, bool)>,
     /// Feldwerte nach Feld, so wie sie im Kopf stehen.
@@ -89,13 +93,15 @@ impl Suchdaten {
             .filter(|(_, w)| !w.is_empty())
             .collect();
         let mut menge = HashSet::new();
-        let quellen = absaetze.iter().map(|(t, _)| t.as_str()).chain(felder.iter().flat_map(|(_, w)| w.iter().map(String::as_str))).chain(k.tags.iter().map(String::as_str));
+        let quellen = absaetze.iter().map(|(t, _)| t.as_str()).chain(felder.iter().flat_map(|(_, w)| w.iter().map(String::as_str))).chain(k.tags.iter().map(String::as_str))
+            .chain(k.schlagworte.iter().map(String::as_str))
+            .chain(k.namen.iter().map(String::as_str));
         for text in quellen {
             menge.extend(woerter(text));
         }
         let mut woerter: Vec<String> = menge.into_iter().collect();
         woerter.sort_unstable();
-        Self { titel: grundform(&k.titel), absaetze, felder, tags: k.tags.clone(), woerter }
+        Self { titel: grundform(&k.titel), namen: k.namen.clone(), schlagworte: k.schlagworte.clone(), absaetze, felder, tags: k.tags.clone(), woerter }
     }
 }
 
@@ -308,11 +314,25 @@ impl Wiki<'_> {
                 continue;
             }
             let titelwoerter: Vec<&str> = e.such.titel.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+            // Weitere Namen zählen wie der Titel.
+            let namen: Vec<(String, Vec<String>)> = e
+                .such
+                .namen
+                .iter()
+                .map(|n| {
+                    let g = grundform(n);
+                    let w = g.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+                    (g, w)
+                })
+                .collect();
             let mut punkte = 0.0;
             let mut im_titel = true;
             let mut passt = true;
             for (i, w) in suchwoerter.iter().enumerate() {
-                let titel = titelguete(&e.such.titel, &titelwoerter, w);
+                let titel = namen.iter().fold(titelguete(&e.such.titel, &titelwoerter, w), |beste, (g, woerter)| {
+                    let woerter: Vec<&str> = woerter.iter().map(String::as_str).collect();
+                    beste.max(titelguete(g, &woerter, w))
+                });
                 let text = im_text.get(i).and_then(|(m, _)| m.get(&e.kennung)).copied().unwrap_or(0.0);
                 if titel == 0.0 && text == 0.0 {
                     passt = false;
@@ -324,7 +344,7 @@ impl Wiki<'_> {
             if !passt {
                 continue;
             }
-            if e.such.titel == ganz {
+            if e.such.titel == ganz || namen.iter().any(|(g, _)| *g == ganz) {
                 punkte += 100.0;
             } else if e.such.titel.starts_with(&ganz) {
                 punkte += 50.0;
@@ -363,7 +383,7 @@ impl Wiki<'_> {
         if anfrage.unter.as_ref().is_some_and(|u| Some(u) != e.unter.as_ref()) {
             return false;
         }
-        if !anfrage.tags.iter().all(|t| e.such.tags.iter().any(|x| x.eq_ignore_ascii_case(t) || grundform(x) == grundform(t))) {
+        if !anfrage.tags.iter().all(|t| e.such.tags.iter().chain(&e.such.schlagworte).any(|x| x.eq_ignore_ascii_case(t) || grundform(x) == grundform(t))) {
             return false;
         }
         match anfrage.sicht {

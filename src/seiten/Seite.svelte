@@ -6,6 +6,7 @@
   import { leseWikiseite } from "../lib/wiki.svelte";
   import Artikelseite from "./Artikelseite.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
+  import Verlinkungsseite from "./Verlinkungsseite.svelte";
   import Bearbeitungsseite from "./Bearbeitungsseite.svelte";
   import Bildausschnitt from "./Bildausschnitt.svelte";
   import Dashboard from "./Dashboard.svelte";
@@ -19,7 +20,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -39,6 +40,8 @@
     <Artikelseite bereich={wiki.bereich} kennung={wiki.kennung} />
   {:else if wiki?.art === "bearbeiten"}
     {#key seite}<Bearbeitungsseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "verlinkung"}
+    {#key seite}<Verlinkungsseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "aufbau"}
     {#key seite}<Aufbauseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "wikieinstellungen"}

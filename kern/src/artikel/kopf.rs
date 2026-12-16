@@ -44,6 +44,17 @@ pub struct Kopf {
     pub uebergeordnet: Option<Kennung>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Weitere Namen (Beiname, Kurzform). Die Suche und die Auto-Verlinkung
+    /// erkennen sie wie den Titel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namen: Vec<String>,
+    /// Bis zu fünf Schlagworte, unter denen die Suche den Artikel findet.
+    /// Ein Skript schlägt sie beim Speichern vor, solange sie nicht
+    /// festgeschrieben sind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schlagworte: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub schlagworte_fest: bool,
     /// Hauptbild, als Pfad im Medienordner des Arbeitsbereichs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bild: Option<String>,
@@ -86,6 +97,9 @@ impl Kopf {
             stand: None,
             uebergeordnet: None,
             tags: Vec::new(),
+            namen: Vec::new(),
+            schlagworte: Vec::new(),
+            schlagworte_fest: false,
             bild: None,
             kopfbild: None,
             zeit: None,

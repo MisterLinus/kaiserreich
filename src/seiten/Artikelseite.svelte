@@ -284,6 +284,7 @@
         <header class="titelkopf">
           <h1>{a.titel}</h1>
           {#if untertitel}<p class="untertitel">{untertitel}</p>{/if}
+          {#if a.namen?.length}<p class="auch">Auch: {a.namen.join(", ")}</p>{/if}
           {#each a.zeit as zeile (zeile.art)}
             <p class="zeit">
               <span class="art">{zeile.art}</span>
@@ -415,8 +416,13 @@
             {/each}
           </dl>
           {#if a.tags.length > 0}
-            <ul class="tags" aria-label="Schlagworte">
+            <ul class="tags" aria-label="Tags">
               {#each a.tags as t (t)}<li>{t}</li>{/each}
+            </ul>
+          {/if}
+          {#if a.schlagworte?.length}
+            <ul class="tags schlagworte" aria-label="Schlagworte">
+              {#each a.schlagworte as t (t)}<li>{t}</li>{/each}
             </ul>
           {/if}
         </aside>
@@ -912,6 +918,17 @@
     margin: var(--abstand-4) 0 0;
     padding: 0;
     list-style: none;
+  }
+  .tags.schlagworte {
+    margin-top: var(--abstand-2);
+  }
+  .schlagworte li {
+    border-style: dashed;
+  }
+  .auch {
+    margin: var(--abstand-1) 0 0;
+    font-size: var(--text-klein);
+    color: var(--text-leise);
   }
   .tags li {
     padding: 0.1rem var(--abstand-2);

@@ -797,3 +797,156 @@ fn aufbau_geht_als_json_hin_und_zurueck() {
     wert["kategorie"][1]["symbol"] = serde_json::Value::Null;
     assert_eq!(serde_json::from_value::<Aufbau>(wert).unwrap(), aufbau);
 }
+
+// ---------- Auto-Verlinkung und Schlagworte ----------
+
+/// Die Testwelt mit einigen Namen mehr: ein Reich mit Beinamen, zweimal
+/// „Zentrum“, ein Artikel „X“ und einer mit zwei Buchstaben.
+fn welt_mit_namen() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+    let (ort, mut v, aufbau) = welt();
+    let a = ort.path();
+    schreibe(a, "Welt/Länder/Kaiserreich.md", &artikel("kaiser001", "Kaiserreich", "welt", "Länder", "namen:\n- Reich des Kaisers\n", "Ein Reich."));
+    schreibe(a, "Welt/Orte/Zentrum.md", &artikel("zentrum01", "Zentrum", "welt", "Orte", "", "Ein Ort."));
+    schreibe(a, "Lebewesen/Sonstiges/Zentrum.md", &artikel("zentrum02", "Zentrum", "lebewesen", "Sonstiges", "", "Eine Familie."));
+    schreibe(a, "Lebewesen/Sonstiges/X.md", &artikel("xxxxxxxx1", "X", "lebewesen", "Sonstiges", "", "Ein Rätsel."));
+    schreibe(a, "Lebewesen/Sonstiges/Al.md", &artikel("al0000001", "Al", "lebewesen", "Sonstiges", "", "Kurz."));
+    v.aktualisiere().unwrap();
+    (ort, v, aufbau)
+}
+
+#[test]
+fn erkennt_namen_gebeugt_einmal_je_ziel_und_nicht_in_verweisen() {
+    use super::verlinkung::{Umleitung, Verlinkung};
+    let (ort, v, aufbau) = welt_mit_namen();
+    let medien = ort.path().join("medien");
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let texte = vec![
+        "## Kurt im Kaiserreich".to_string(),
+        "Das Wesen des Kaiserreiches liegt fern. Im Eishafen wohnt Kurt, Kurts Frau ist [Berta](artikel:berta0001).".to_string(),
+        "Al und X treffen x. Zentrum! Eishafen wieder, `Zora` und <!-- Zora -->, https://zora.de, Großen Reich, Kurt Kurt.".to_string(),
+    ];
+    let funde = |v: &Verlinkung| wiki.vorschlaege(v, Some("kurt00001"), &texte).vorschlaege;
+    let leer = Verlinkung::default();
+    let f = funde(&leer);
+    let gefunden: Vec<(usize, &str, Vec<&str>)> = f.iter().map(|x| (x.absatz, x.text.as_str(), x.ziele.iter().map(|z| z.kennung.as_str()).collect())).collect();
+    assert_eq!(
+        gefunden,
+        [
+            (1, "Kaiserreiches", vec!["kaiser001"]),
+            (1, "Eishafen", vec!["eishafen1"]),
+            (2, "X", vec!["xxxxxxxx1"]),
+            (2, "Zentrum", vec!["zentrum01", "zentrum02"]),
+        ],
+        "Überschriften, schon Verlinktes, der Artikel selbst, Kurzes, Code, HTML und Adressen zählen nicht; je Ziel nur die erste Nennung"
+    );
+    // Die Stelle ist in Bytes angegeben und passt zum Text.
+    assert_eq!(&texte[1][f[0].start..f[0].ende], "Kaiserreiches");
+
+    // Der Beiname wird erkannt, wenn der Titel nicht vorkommt; Ausnahmen nie.
+    let ohne_titel = vec!["Im Reich des Kaisers ist Eishafen.".to_string()];
+    let mit = Verlinkung { ausnahmen: vec!["eishafen".into()], ..Default::default() };
+    let f = wiki.vorschlaege(&mit, None, &ohne_titel).vorschlaege;
+    assert_eq!(f.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["Reich des Kaisers"]);
+
+    // Die Umschreibliste lenkt einen Namen auf ein anderes Ziel.
+    let um = Verlinkung { umleitungen: vec![Umleitung { name: "Zentrum".into(), ziel: "zentrum02".into() }], ..Default::default() };
+    let f = wiki.vorschlaege(&um, None, &["Zentrum!".to_string()]);
+    assert_eq!(f.vorschlaege[0].ziele.iter().map(|z| z.kennung.as_str()).collect::<Vec<_>>(), ["zentrum02"]);
+    assert_eq!(f.html[&0], r#"<p><span class="vorschlag" data-vorschlag="0">Zentrum</span>!</p>"#);
+}
+
+#[test]
+fn prueflauf_setzt_verweise_und_nimmt_sie_zurueck() {
+    use super::verlinkung::{Setzung, Verlinkung, entlinke, verlinke};
+    let (ort, mut v, aufbau) = welt_mit_namen();
+    let medien = ort.path().join("medien");
+    schreibe(ort.path(), "Lebewesen/Sonstiges/Ida.md", &artikel("ida000001", "Ida", "lebewesen", "Sonstiges", "", "Ida kennt Kurt aus Eishafen. Kurt auch."));
+    v.aktualisiere().unwrap();
+    let gruppen = Wiki::neu(&v, &aufbau, &medien).unverlinkte(&Verlinkung::default());
+    let kurt = gruppen.iter().find(|g| g.name == "Kurt").unwrap();
+    assert_eq!(kurt.stellen.len(), 1, "je Artikel nur die erste Nennung");
+    let s = &kurt.stellen[0];
+    assert_eq!((s.artikel.titel.as_str(), s.ausschnitt.as_str()), ("Ida", "Ida kennt <mark>Kurt</mark> aus Eishafen. Kurt auch."));
+    // Berta nennt Kurt schon als Verweis: Dort gibt es nichts vorzuschlagen.
+    assert!(!kurt.stellen.iter().any(|s| s.artikel.titel == "Berta"));
+
+    let setzung = Setzung { artikel: "ida000001".into(), absatz: s.absatz, start: s.start, ende: s.ende, text: "Kurt".into(), ziel: "kurt00001".into() };
+    assert_eq!(verlinke(&v, std::slice::from_ref(&setzung)).unwrap(), 1);
+    let datei = ort.path().join("Lebewesen/Sonstiges/Ida.md");
+    assert!(fs::read_to_string(&datei).unwrap().contains("Ida kennt [Kurt](artikel:kurt00001) aus Eishafen. Kurt auch."));
+    assert_eq!(verlinke(&v, std::slice::from_ref(&setzung)).unwrap(), 0, "die Stelle passt nicht mehr: nichts doppelt");
+    assert_eq!(entlinke(&v, &[setzung]).unwrap(), 1);
+    assert!(fs::read_to_string(&datei).unwrap().contains("Ida kennt Kurt aus Eishafen. Kurt auch."));
+}
+
+#[test]
+fn schlagworte_aus_text_feldern_kategorie_und_verweisen() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    schreibe(
+        ort.path(),
+        "Lebewesen/NPC/Hilde.md",
+        &artikel(
+            "hilde0001",
+            "Hilde Sturm",
+            "lebewesen",
+            "NPC",
+            "felder:\n  volk:\n  - eisvolk01\nabsaetze:\n  ab0002:\n    sicht: spielleiter\n",
+            "<!--^ab0001-->\nHilde ist Schmiedin in [Eishafen](artikel:eishafen1). Die Schmiede steht am Hafen, und jede Schmiede braucht Kohle. Diese Kohle kommt aus dem Norden.\n\n<!--^ab0002-->\nIhr Geheimnis: Verrat am Verrat.",
+        ),
+    );
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let artikel = v.lies(&Kennung::parse("hilde0001").unwrap()).unwrap();
+    let worte = wiki.schlagworte(&artikel);
+    assert_eq!(worte.len(), 5, "höchstens fünf: {worte:?}");
+    for w in ["Eisvolk", "Eishafen", "Schmiede", "Kohle"] {
+        assert!(worte.contains(&w.to_string()), "{w} fehlt in {worte:?}");
+    }
+    assert!(!worte.iter().any(|w| w == "Verrat" || w == "Hilde" || w == "Diese" || w == "Sturm"), "Geheimes, der eigene Name und Füllwörter nicht: {worte:?}");
+
+    // Beim Speichern entstehen sie von selbst, festgeschriebene bleiben.
+    let mut e = wiki.entwurf("hilde0001").unwrap();
+    let g = wiki.speichere(&e, false).unwrap();
+    assert_eq!(g.schlagworte, worte);
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    e = wiki.entwurf("hilde0001").unwrap();
+    assert_eq!(e.schlagworte, worte);
+    e.schlagworte = vec![" Schmiedekunst ".into(), "schmiedekunst".into(), "".into()];
+    e.schlagworte_fest = true;
+    e.weitere_namen = vec!["Die Eiserne".into()];
+    let g = wiki.speichere(&e, false).unwrap();
+    assert_eq!(g.schlagworte, ["Schmiedekunst"]);
+
+    // Die Suche findet weitere Namen wie Titel und Schlagworte wie Tags.
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let titel = |a: suche::Suchanfrage| wiki.suche(&a).treffer.into_iter().map(|t| t.artikel.titel).collect::<Vec<_>>();
+    assert_eq!(titel(suche::Suchanfrage { text: "Eiserne".into(), umfang: suche::Umfang::NurTitel, ..Default::default() }), ["Hilde Sturm"]);
+    assert_eq!(titel(suche::Suchanfrage { tags: vec!["schmiedekunst".into()], ..Default::default() }), ["Hilde Sturm"]);
+    assert_eq!(wiki.erzeuge_schlagworte().unwrap() > 0, true, "die übrigen Artikel bekommen welche");
+    let berta = v.lies(&Kennung::parse("berta0001").unwrap()).unwrap();
+    let vorher = berta.kopf.geaendert;
+    v.aktualisiere().unwrap();
+    let berta = v.lies(&Kennung::parse("berta0001").unwrap()).unwrap();
+    assert_eq!(berta.kopf.geaendert, vorher, "der Änderungszeitpunkt bleibt");
+    assert!(berta.kopf.schlagworte.contains(&"Eishafen".to_string()), "{:?}", berta.kopf.schlagworte);
+    let hilde = v.lies(&Kennung::parse("hilde0001").unwrap()).unwrap();
+    assert_eq!(hilde.kopf.schlagworte, ["Schmiedekunst"], "festgeschriebene bleiben");
+}
+
+#[test]
+fn verlinkung_liegt_im_arbeitsbereich() {
+    use super::verlinkung::{Umleitung, Verlinkung};
+    let (_ort, b, v) = bereich_mit_welt();
+    assert_eq!(b.verlinkung(&v).unwrap(), Verlinkung::default());
+    let neu = Verlinkung {
+        ausnahmen: vec![" Hafen ".into(), "hafen".into()],
+        umleitungen: vec![Umleitung { name: "Der  Alte".into(), ziel: "kurt00001".into() }, Umleitung { name: "Kaputt".into(), ziel: "kein ziel".into() }],
+    };
+    b.speichere_verlinkung(&neu).unwrap();
+    let gelesen = b.verlinkung(&v).unwrap();
+    assert_eq!(gelesen.ausnahmen, ["Hafen"]);
+    assert_eq!(gelesen.umleitungen, [Umleitung { name: "Der Alte".into(), ziel: "kurt00001".into() }]);
+}

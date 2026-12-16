@@ -6,6 +6,9 @@
   // Text als Markdown. Zwei Sekunden nach der letzten Änderung wird
   // gespeichert, mit Strg+S sofort. Bis dahin liegt der Stand zusätzlich im
   // Fenster, damit nach einem Absturz nichts verloren ist.
+  // Erkannte Artikelnamen sind in den formatierten Absätzen leise
+  // unterstrichen; ein Klick setzt den Verweis, bei gleichen Namen steht die
+  // Wahl in einem kleinen Menü, mit Rechtsklick auch „nie vorschlagen“.
   import { untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Schreibfeld from "../ansichten/Schreibfeld.svelte";
@@ -13,8 +16,12 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import {
+    ersetzeBytes,
     fehlertext,
     holeAusPapierkorb,
+    ladeVerlinkung,
+    ladeVorschlaege,
+    speichereVerlinkung,
     ladeEntwurf,
     ladeFormular,
     ladeVorschau,
@@ -31,6 +38,8 @@
     type Kurz,
     type Neuziel,
     type Uebersicht,
+    type Vorschlaege,
+    type Vorschlag,
     type Werteingabe,
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
@@ -51,6 +60,8 @@
   let e = $state<Entwurf | null>(null);
   let bloecke = $state<Block[]>([]);
   let tagsText = $state("");
+  let namenText = $state("");
+  let schlagworteText = $state("");
   let uebersicht = $state<Uebersicht | null>(null);
   let formular = $state<Formular | null>(null);
   let modus = $state<"bloecke" | "quelltext">("bloecke");
@@ -72,6 +83,8 @@
     e = neu;
     bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
     tagsText = neu.tags.join(", ");
+    namenText = (neu.weitere_namen ?? []).join(", ");
+    schlagworteText = (neu.schlagworte ?? []).join(", ");
     quelltext = bloecke.map((b) => b.text).join("\n\n");
     gespeichertStand = stand();
     artikeltitel[artikelseite(bereich, kennung)] = neu.titel;
@@ -113,14 +126,19 @@
 
   // ---------- Was gespeichert wird ----------
 
+  const liste = (text: string) =>
+    text
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+
   function nutzlast(): Entwurf {
     const x = e!;
     return {
       ...x,
-      tags: tagsText
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean),
+      tags: liste(tagsText),
+      weitere_namen: liste(namenText),
+      schlagworte: liste(schlagworteText),
       absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung })),
       quelltext: modus === "quelltext" ? quelltext : null,
       namen: {},
@@ -156,7 +174,12 @@
         const b = bloecke.find((x) => x.schluessel === s);
         if (b && b.id === null && g.ids[i]) b.id = g.ids[i];
       });
-      gespeichertStand = JSON.stringify({ ...last, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
+      // Nicht festgeschriebene Schlagworte hat das Skript neu vorgeschlagen.
+      const worte = last.schlagworte_fest ? last.schlagworte : (g.schlagworte ?? last.schlagworte);
+      if (!e.schlagworte_fest && worte && liste(schlagworteText).join(",") === (last.schlagworte ?? []).join(",")) {
+        schlagworteText = worte.join(", ");
+      }
+      gespeichertStand = JSON.stringify({ ...last, schlagworte: worte, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
       artikeltitel[artikelseite(bereich, kennung)] = last.titel;
       // Kategorie oder Unter-Kategorie gewechselt: Die Zahlen der Seitenleiste stimmen nicht mehr.
       if (g.verschoben) ladeUebersicht(bereich).catch(() => {});
@@ -224,6 +247,8 @@
     e = { ...alt, namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
     tagsText = alt.tags.join(", ");
+    namenText = (alt.weitere_namen ?? []).join(", ");
+    schlagworteText = (alt.schlagworte ?? []).join(", ");
     if (alt.quelltext !== null) {
       modus = "quelltext";
       quelltext = alt.quelltext;
@@ -267,6 +292,8 @@
     e = { ...alt, basis: e!.basis, namen: e!.namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung));
     tagsText = alt.tags.join(", ");
+    namenText = (alt.weitere_namen ?? []).join(", ");
+    schlagworteText = (alt.schlagworte ?? []).join(", ");
     if (alt.quelltext !== null) quelltext = alt.quelltext;
     aktiv = null;
     queueMicrotask(() => (springt = false));
@@ -289,6 +316,76 @@
       () => {},
     );
   });
+
+  // ---------- Verweis-Vorschläge ----------
+
+  let vorschlaege = $state<Vorschlaege | null>(null);
+  /** Die Texte, zu denen die Vorschläge gehören. */
+  let vorschlagTexte = $state<string[]>([]);
+  let menue = $state<{ v: Vorschlag; x: number; y: number; mitAusnahme: boolean } | null>(null);
+
+  $effect(() => {
+    if (modus !== "bloecke") return;
+    const texte = bloecke.map((b) => b.text);
+    // Erst nach einer kurzen Ruhe, also wenn ein Absatz verlassen ist.
+    if (aktiv !== null) return;
+    const uhr = setTimeout(() => {
+      Promise.resolve(ladeVorschlaege(bereich, kennung, texte)).then(
+        (v) => {
+          vorschlaege = v ?? null;
+          vorschlagTexte = texte;
+        },
+        () => {},
+      );
+    }, 400);
+    return () => clearTimeout(uhr);
+  });
+
+  /** Das HTML eines Absatzes mit markierten Namen, wenn es noch zum Text passt. */
+  function markiert(i: number, b: Block): string | null {
+    const h = vorschlaege?.html[String(i)];
+    return h !== undefined && vorschlagTexte[i] === b.text ? h : null;
+  }
+
+  function vorschlagAus(ereignis: MouseEvent): Vorschlag | null {
+    const stelle = (ereignis.target as HTMLElement | null)?.closest?.("[data-vorschlag]") as HTMLElement | null;
+    if (!stelle || !vorschlaege) return null;
+    return vorschlaege.vorschlaege.find((v) => String(v.nr) === stelle.dataset.vorschlag) ?? null;
+  }
+
+  /** Ein Klick auf einen markierten Namen: Verweis setzen oder wählen lassen. */
+  function klickeVorschlag(ereignis: MouseEvent, mitAusnahme: boolean): boolean {
+    const v = vorschlagAus(ereignis);
+    if (!v) return false;
+    ereignis.preventDefault();
+    ereignis.stopPropagation();
+    if (v.ziele.length === 1 && !mitAusnahme) nimmVorschlag(v, v.ziele[0]);
+    else menue = { v, x: ereignis.clientX, y: ereignis.clientY, mitAusnahme };
+    return true;
+  }
+
+  function nimmVorschlag(v: Vorschlag, ziel: Kurz) {
+    menue = null;
+    const b = bloecke[v.absatz];
+    if (!b || vorschlagTexte[v.absatz] !== b.text) return;
+    b.text = ersetzeBytes(b.text, v.start, v.ende, `[${v.text}](artikel:${ziel.kennung})`);
+    if (e) e.namen = { ...e.namen, [ziel.kennung]: ziel.titel };
+    z.melde(`Verweis auf „${ziel.titel}“ gesetzt.`);
+  }
+
+  async function nieVorschlagen(v: Vorschlag) {
+    menue = null;
+    try {
+      const l = await ladeVerlinkung(bereich);
+      await speichereVerlinkung(bereich, { ...l, ausnahmen: [...(l.ausnahmen ?? []), v.text] });
+      vorschlaege = vorschlaege && { ...vorschlaege, vorschlaege: vorschlaege.vorschlaege.filter((x) => x.nr !== v.nr) };
+      vorschlagTexte = [];
+      bloecke = [...bloecke];
+      z.melde(`„${v.text}“ wird nicht mehr vorgeschlagen. Ändern lässt sich das auf der Seite „Verlinkung“.`);
+    } catch (f) {
+      z.melde(`Das ging nicht: ${fehlertext(f)}`);
+    }
+  }
 
   /** Zerlegt Text an Leerzeilen in Absätze, außer in Codeblöcken. */
   function zerlege(text: string): string[] {
@@ -624,6 +721,27 @@
           <span>Tags, mit Komma getrennt</span>
           <input bind:value={tagsText} placeholder="etwa Händlerin, Nordreich" />
         </label>
+        <label class="breit">
+          <span>Weitere Namen, mit Komma getrennt</span>
+          <input bind:value={namenText} placeholder="etwa Beiname oder Kurzform" />
+        </label>
+        <div class="feldgruppe breit">
+          <span class="beschriftung" id="schlagworte-name">Schlagworte, mit Komma getrennt</span>
+          <span class="reihe">
+            <input
+              class="wachsen"
+              aria-labelledby="schlagworte-name"
+              bind:value={schlagworteText}
+              oninput={() => (e!.schlagworte_fest = true)}
+              placeholder="entstehen beim Speichern von selbst"
+            />
+            <label class="haken">
+              <input type="checkbox" bind:checked={e.schlagworte_fest} />
+              <Zeichen name="schloss" /> Festgeschrieben
+            </label>
+          </span>
+          <span class="leise klein">{e.schlagworte_fest ? "Das Skript ändert sie nicht." : "Das Skript schlägt sie beim Speichern neu vor."}</span>
+        </div>
         <div class="feldgruppe">
           <span class="beschriftung">Bild</span>
           <span class="reihe">
@@ -831,8 +949,15 @@
               </div>
             {:else}
               {#if b.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
-              <button type="button" class="anzeige" aria-label={`Absatz ${i + 1} bearbeiten`} onclick={() => (aktiv = b.schluessel)}>
-                {#if b.text in html}{@html html[b.text]}{:else}<span class="roh">{b.text}</span>{/if}
+              {@const mit = markiert(i, b)}
+              <button
+                type="button"
+                class="anzeige"
+                aria-label={`Absatz ${i + 1} bearbeiten`}
+                onclick={(ev) => klickeVorschlag(ev, false) || (aktiv = b.schluessel)}
+                oncontextmenu={(ev) => klickeVorschlag(ev, true)}
+              >
+                {#if mit !== null}{@html mit}{:else if b.text in html}{@html html[b.text]}{:else}<span class="roh">{b.text}</span>{/if}
               </button>
             {/if}
             <button type="button" class="einfuegen" aria-label={`Neuer Absatz nach Absatz ${i + 1}`} onclick={() => neuerBlock(i + 1)}><Zeichen name="plus" /></button>
@@ -844,7 +969,76 @@
   </div>
 {/if}
 
+{#if menue}
+  {@const m = menue}
+  <!-- Ein Klick daneben schließt das Menü. -->
+  <div class="menuehintergrund" role="presentation" onclick={() => (menue = null)} oncontextmenu={(ev) => (ev.preventDefault(), (menue = null))}></div>
+  <div
+    class="vorschlagsmenue"
+    role="menu"
+    tabindex="-1"
+    aria-label={`Verweis für „${m.v.text}“`}
+    style:left={`${m.x}px`}
+    style:top={`${m.y + 8}px`}
+    onkeydown={(ev) => ev.key === "Escape" && (ev.stopPropagation(), (menue = null))}
+  >
+    {#each m.v.ziele as ziel (ziel.kennung)}
+      <button type="button" role="menuitem" onclick={() => nimmVorschlag(m.v, ziel)}>
+        Verweis auf „{ziel.titel}“ <span class="leise klein">{ziel.unter ?? ziel.typ}</span>
+      </button>
+    {/each}
+    <button type="button" role="menuitem" onclick={() => nieVorschlagen(m.v)}>„{m.v.text}“ nie vorschlagen</button>
+  </div>
+{/if}
+
 <style>
+  .anzeige :global(.vorschlag) {
+    text-decoration: underline dotted var(--akzent);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .anzeige :global(.vorschlag:hover) {
+    background: var(--flaeche-3);
+  }
+  .menuehintergrund {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .vorschlagsmenue {
+    position: fixed;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    min-width: 16rem;
+    padding: var(--abstand-1);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  .vorschlagsmenue button {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: baseline;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: 0;
+    border-radius: var(--ecke-1);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .vorschlagsmenue button:hover,
+  .vorschlagsmenue button:focus-visible {
+    background: var(--flaeche-3);
+  }
+  .wachsen {
+    flex: 1 1 14rem;
+  }
   .editor {
     display: flex;
     flex-direction: column;

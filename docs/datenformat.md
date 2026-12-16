@@ -471,6 +471,9 @@ unter: NPC
 sicht: alle
 stand: Altstand
 tags: [Märtyrer]
+namen: [Der Bußprediger]          # weitere Namen; Suche und Auto-Verlinkung erkennen sie
+schlagworte: [Kirche, Buße]       # schlägt ein Skript beim Speichern vor
+schlagworte_fest: true            # nur wenn von Hand festgeschrieben
 bild: kanka/1f2e3d4c-0000-4000-8000-123456789abc.png
 zeit: { von: 1186, bis: 1215-07-34 }
 felder:
@@ -625,6 +628,34 @@ Beim Umbenennen einer Kategorie zieht ihr Ordner mit um; beim Umbenennen
 einer Unter-Kategorie bekommen ihre Artikel den neuen Namen. Ein gelöschtes
 Feld lässt seine Werte in den Artikeln stehen. Ein neuer Artikel beginnt leer
 und ist zuerst nur für die Spielleitung sichtbar.
+
+## Auto-Verlinkung
+
+`verlinkung.toml` im Arbeitsbereich hält fest, welche Namen nie als Verweis
+vorgeschlagen werden und welche Namen auf einen bestimmten Artikel zeigen:
+
+```toml
+ausnahmen = ["Hafen"]
+
+[[umleitung]]
+name = "Leandro di Lorenzo"
+ziel = "kanka1234567"   # Kennung des Artikels
+```
+
+Fehlt die Datei, gilt die Umschreibliste (`[[umleitung]]`) aus der
+Kanka-Zuordnung, soweit sich ihre Ziele Artikeln zuordnen lassen.
+
+Erkannt werden Titel, weitere Namen und die Namen der Umschreibliste ab drei
+Buchstaben, auch mit Endung („des Kaiserreiches“). Ein einzelner
+Großbuchstabe als Titel (etwa „X“) gilt nur genau so geschrieben. Je Artikel
+wird nur die erste Nennung eines Ziels vorgeschlagen, solange er noch nicht
+darauf verweist; Überschriften, Verweise, Code, HTML und Webadressen zählen
+nicht. Der Text ändert sich nur, wenn ein Vorschlag bestätigt wird.
+
+Schlagworte entstehen ohne KI aus großgeschriebenen Wörtern des Textes,
+Feldwerten, der Unter-Kategorie (sonst der Kategorie) und den Titeln der
+Artikel, auf die verwiesen wird. Geheime Absätze und Angaben zählen nicht
+mit. Festgeschriebene Schlagworte ändert das Skript nicht.
 
 ## Kanka-Import
 
