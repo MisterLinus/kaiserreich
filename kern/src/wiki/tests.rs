@@ -435,3 +435,76 @@ fn nur_webseiten_und_mail_gehen_nach_aussen() {
         assert!(!darstellung::adresse_erlaubt(schlecht), "{schlecht}");
     }
 }
+
+// ---------- Suche ----------
+
+fn such(wiki: &Wiki, text: &str) -> Vec<String> {
+    wiki.suche(&suche::Suchanfrage { text: text.into(), ..Default::default() }).treffer.into_iter().map(|t| t.artikel.titel).collect()
+}
+
+#[test]
+fn suche_nach_titeln_mit_tippfehlern_und_umlauten() {
+    let (ort, v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(such(&wiki, "nord"), ["Nordkalender", "Nordreich", "Karte des Nordens"]);
+    assert_eq!(such(&wiki, "arni"), ["Ärni"], "Umlaute gelten wie ihre Grundbuchstaben");
+    assert_eq!(such(&wiki, "ÄRNI"), ["Ärni"]);
+    assert_eq!(such(&wiki, "Eishafn")[0], "Eishafen", "ein Tippfehler im Titel");
+    assert_eq!(such(&wiki, "karte nord"), ["Karte des Nordens"], "alle Wörter müssen passen");
+    assert!(such(&wiki, "").is_empty(), "ohne Suchwort und Filter nichts");
+    assert_eq!(suche::abstand("kaiserreich", "kaisrereich", 2), 1, "vertauschte Buchstaben sind ein Fehler");
+    assert_eq!(suche::abstand("kaiserreich", "kaiser", 2), 3);
+}
+
+#[test]
+fn suche_im_text_mit_fundstelle_und_geheimvermerk() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    {
+        let wiki = Wiki::neu(&v, &aufbau, &medien);
+        let e = wiki.suche(&suche::Suchanfrage { text: "hafenstadt".into(), ..Default::default() });
+        assert_eq!(e.gesamt, 1);
+        assert_eq!(e.treffer[0].artikel.titel, "Eishafen");
+        assert!(!e.treffer[0].im_titel);
+        assert_eq!(e.treffer[0].ausschnitt.as_deref(), Some("<mark>Hafenstadt</mark>."));
+
+        let e = wiki.suche(&suche::Suchanfrage { text: "Mann".into(), ..Default::default() });
+        assert_eq!(e.treffer[0].artikel.titel, "Berta");
+        assert!(e.treffer[0].ausschnitt_geheim, "die Fundstelle steht im Teil der Spielleitung");
+        assert!(e.treffer[0].ausschnitt.as_deref().unwrap().contains("<mark>Mann</mark>"));
+
+        let nur_titel = wiki.suche(&suche::Suchanfrage { text: "kaltes".into(), umfang: suche::Umfang::NurTitel, ..Default::default() });
+        assert_eq!(nur_titel.gesamt, 0);
+        assert_eq!(such(&wiki, "kaltes"), ["Nordreich"]);
+        assert_eq!(such(&wiki, "Viertl"), ["Altstadt"], "Tippfehler im Text");
+    }
+    // Der Index folgt den Dateien sofort.
+    schreibe(ort.path(), "Lebewesen/Sonstiges/Zora.md", &artikel("zora00001", "Zora", "lebewesen", "Sonstiges", "", "Zora reitet einen Greifen."));
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(such(&wiki, "greif"), ["Zora"]);
+}
+
+#[test]
+fn suche_mit_filtern() {
+    let (ort, v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let anfrage = |f: &dyn Fn(&mut suche::Suchanfrage)| {
+        let mut a = suche::Suchanfrage::default();
+        f(&mut a);
+        wiki.suche(&a).treffer.into_iter().map(|t| t.artikel.titel).collect::<Vec<_>>()
+    };
+    assert_eq!(anfrage(&|a| a.kategorie = Some("lebewesen".into())), ["Ärni", "Berta", "Kurt", "Zora"], "nur Filter: alle nach Titel");
+    assert_eq!(anfrage(&|a| (a.kategorie, a.unter) = (Some("lebewesen".into()), Some("NPC".into()))), ["Berta", "Kurt"]);
+    assert_eq!(anfrage(&|a| (a.feld, a.wert) = (Some("volk".into()), Some("eisvolk01".into()))), ["Berta"], "alle eines Volkes");
+    assert_eq!(anfrage(&|a| a.sicht = suche::Sichtfilter::Geheim), ["Berta"]);
+    assert_eq!(anfrage(&|a| (a.sicht, a.text) = (suche::Sichtfilter::Offen, "berta".into())), Vec::<String>::new());
+
+    let filter = wiki.suchfilter(Some("lebewesen"));
+    let volk = filter.felder.iter().find(|f| f.kennung == "volk").unwrap();
+    assert_eq!(volk.werte.len(), 1);
+    assert_eq!((volk.werte[0].wert.as_str(), volk.werte[0].text.as_str(), volk.werte[0].anzahl), ("eisvolk01", "Eisvolk", 1));
+    assert!(filter.felder.iter().any(|f| f.kennung == "status"));
+}

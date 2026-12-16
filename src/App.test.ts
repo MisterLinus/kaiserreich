@@ -99,6 +99,8 @@ vi.mock("./lib/kern", async (original) => ({
   ladeZufall: vi.fn(),
   ladeBilderliste: vi.fn(),
   oeffneAdresse: vi.fn(),
+  sucheImWiki: vi.fn(),
+  ladeSuchfilter: vi.fn(),
   speichereWikieinstellungen: vi.fn(),
   setzeBildmitte: vi.fn(),
 }));
@@ -189,12 +191,15 @@ import {
   ladeWikiliste,
   ladeArtikelansicht,
   oeffneAdresse,
+  sucheImWiki,
+  ladeSuchfilter,
   ladeZuletzt,
   ladeZufall,
   speichereWikieinstellungen,
   type Uebersicht,
   type Kurz,
   type Ansicht,
+  type Suchtreffer,
   dockeFensterAn,
   fuegeMenueHintergruendeHinzu,
   ordneMenueHintergruende,
@@ -2864,6 +2869,73 @@ describe("Wiki lesen", () => {
     await fireEvent.click(bereich.getByRole("link", { name: "Bert" }));
     expect(await screen.findByRole("heading", { name: "Bert", level: 1 })).toBeTruthy();
     expect(screen.queryByRole("region", { name: /Wird erwähnt in/ }), "ohne Erwähnungen kein Abschnitt").toBeNull();
+  });
+
+  const treffer = (k: Kurz, extra: Partial<Suchtreffer> = {}): Suchtreffer => ({
+    bereich: "abcdefgh12345",
+    bereichsname: "Welt",
+    artikel: k,
+    kategorie: "Lebewesen",
+    im_titel: true,
+    ausschnitt: null,
+    ausschnitt_geheim: false,
+    ...extra,
+  });
+
+  it("sucht in der Seitenleiste beim Tippen und öffnet mit Enter", async () => {
+    vi.mocked(sucheImWiki).mockResolvedValue({ treffer: [treffer(anna), treffer(bert)], gesamt: 2 });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    const feld = await seitenleiste().findByRole("combobox", { name: "Im Wiki suchen" });
+    await fireEvent.input(feld, { target: { value: "an" } });
+    const liste = within(await seitenleiste().findByRole("listbox", { name: "Treffer" }));
+    expect((await liste.findAllByRole("option")).map((o) => o.textContent)).toEqual([expect.stringContaining("Anna"), expect.stringContaining("Bert")]);
+    expect(liste.getAllByRole("option")[1].textContent, "Geheimes mit Schloss und Wort").toContain("Nur Spielleitung");
+    expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ text: "an", anzahl: 8 }));
+    await fireEvent.keyDown(feld, { key: "ArrowDown" });
+    await fireEvent.keyDown(feld, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "Bert", level: 1 })).toBeTruthy();
+  });
+
+  it("öffnet die Schnellsuche mit Strg+K und führt zur Suche mit Filtern", async () => {
+    vi.mocked(sucheImWiki).mockResolvedValue({
+      treffer: [treffer(anna, { im_titel: false, ausschnitt: "Anna wohnt an der <mark>Mühle</mark>.", ausschnitt_geheim: true })],
+      gesamt: 1,
+    });
+    vi.mocked(ladeSuchfilter).mockResolvedValue({ tags: [{ wert: "Händlerin", text: "Händlerin", anzahl: 1 }], felder: [] });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await flaeche().findByText(/2 Artikel in 1/);
+    druecke("k", { ctrlKey: true });
+    const dialog = within(await screen.findByRole("dialog", { name: "Schnellsuche" }));
+    const feld = dialog.getByRole("combobox", { name: "Im Wiki suchen" });
+    await waitFor(() => expect(document.activeElement).toBe(feld));
+    await fireEvent.keyDown(feld, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Schnellsuche" })).toBeNull();
+
+    druecke("k", { ctrlKey: true });
+    const wieder = within(await screen.findByRole("dialog", { name: "Schnellsuche" }));
+    await fireEvent.input(wieder.getByRole("combobox"), { target: { value: "Mühle" } });
+    await fireEvent.click(wieder.getByRole("button", { name: "Suche mit Filtern" }));
+    expect(screen.queryByRole("dialog", { name: "Schnellsuche" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Suche", level: 2 })).toBeTruthy();
+    expect(tabs()).toEqual(["Suche: Mühle"]);
+    const filter = within(screen.getByRole("complementary", { name: "Filter" }));
+    expect((filter.getByLabelText("Suchen nach") as HTMLInputElement).value).toBe("Mühle");
+    const ergebnis = within(screen.getByRole("region", { name: "Treffer" }));
+    expect(await ergebnis.findByText("Mühle", { selector: "mark" })).toBeTruthy();
+    expect(ergebnis.getByText("Nur Spielleitung")).toBeTruthy();
+
+    await fireEvent.change(filter.getByLabelText("Kategorie"), { target: { value: "lebewesen" } });
+    await waitFor(() => expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ text: "Mühle", kategorie: "lebewesen" }), false));
+    await waitFor(() => expect(ladeSuchfilter).toHaveBeenLastCalledWith("abcdefgh12345", "lebewesen"));
+    await fireEvent.change(await filter.findByLabelText("Tag hinzufügen"), { target: { value: "Händlerin" } });
+    await waitFor(() => expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.objectContaining({ tags: ["Händlerin"] }), false));
+    await fireEvent.click(filter.getByRole("switch", { name: /In allen Bereichen suchen/ }));
+    await waitFor(() => expect(sucheImWiki).toHaveBeenLastCalledWith("abcdefgh12345", expect.anything(), true));
+
+    await fireEvent.click(ergebnis.getByRole("link", { name: "Anna" }));
+    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
   });
 
   it("speichert einen Zufallsplatz mit eigener Überschrift", async () => {

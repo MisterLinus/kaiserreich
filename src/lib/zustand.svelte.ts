@@ -121,6 +121,8 @@ export class Zustand {
   hauptfenster = $state(true);
   modus = $state<Fenstermodus>("fenster");
   seitenleiste = $state(true);
+  /** Die Schnellsuche (Strg+K) ist offen. */
+  schnellsuche = $state(false);
   kuerzel = $state<Tastenkuerzel>({});
   /** Wohin ein gezogener Tab gerade fallen würde. */
   tabzug = $state<{ bereich: number; stelle: number } | null>(null);
@@ -704,6 +706,7 @@ export class Zustand {
     if (befehl === "bearbeiten.wieder") return void this.wiederhole();
     if (befehl === "bearbeiten.sichern") return void this.sichere();
     if (befehl === "app.sperren") return void this.sperre();
+    if (befehl === "wiki.suche") return void (this.schnellsuche = true);
     if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
     if (befehl.startsWith("seite:")) {
       const seite = befehl.slice("seite:".length);

@@ -12,11 +12,12 @@
   import Kategorieseite from "./Kategorieseite.svelte";
   import Papierkorb from "./Papierkorb.svelte";
   import Start from "./Start.svelte";
+  import Suchseite from "./Suchseite.svelte";
   import Wikieinstellungen from "./Wikieinstellungen.svelte";
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bildausschnitt" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -38,6 +39,8 @@
     <Wikieinstellungen bereich={wiki.bereich} />
   {:else if wiki?.art === "bildausschnitt"}
     <Bildausschnitt bereich={wiki.bereich} />
+  {:else if wiki?.art === "suche"}
+    <Suchseite bereich={wiki.bereich} anfangstext={wiki.text} />
   {:else}
     <Hinweis art="warnung">Diese Seite gibt es nicht (mehr).</Hinweis>
   {/if}

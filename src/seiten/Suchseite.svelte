@@ -1,0 +1,371 @@
+<script lang="ts">
+  // Die volle Suche mit Filtern: Umfang, Kategorie und Unter-Kategorie,
+  // Tags, Sichtbarkeit und ein Feldwert, etwa alle Lebewesen eines Volkes.
+  // Ohne Suchtext zeigen die Filter allein alle passenden Artikel.
+  import Auswahl from "../design/Auswahl.svelte";
+  import Hinweis from "../design/Hinweis.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Schalter from "../design/Schalter.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import { fehlertext, ladeSuchfilter, LEERE_SUCHE, sucheImWiki, type Sichtfilter, type Suchfilter, type Suchtreffer, type Suchumfang } from "../lib/kern";
+  import { artikelseite, ladeUebersicht, uebersichten, zahl } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich, anfangstext }: { bereich: string; anfangstext: string } = $props();
+  const z = holeZustand();
+  const JE_SEITE = 25;
+
+  // svelte-ignore state_referenced_locally
+  let text = $state(anfangstext);
+  let umfang = $state<Suchumfang>("titel_und_text");
+  let kategorie = $state("");
+  let unter = $state("");
+  let tags = $state<string[]>([]);
+  let sicht = $state<Sichtfilter>("alle");
+  let feld = $state("");
+  let wert = $state("");
+  let alleBereiche = $state(false);
+
+  let treffer = $state<Suchtreffer[]>([]);
+  let gesamt = $state(0);
+  let laedt = $state(false);
+  let fehler = $state<string | null>(null);
+  let filter = $state<Suchfilter>({ tags: [], felder: [] });
+
+  const kategorien = $derived(uebersichten[bereich]?.kategorien.filter((k) => k.anzahl > 0) ?? []);
+  const unterkategorien = $derived(kategorien.find((k) => k.kennung === kategorie)?.unter.filter((u) => u.anzahl > 0) ?? []);
+  const feldwerte = $derived(filter.felder.find((f) => f.kennung === feld)?.werte ?? []);
+  const freieTags = $derived(filter.tags.filter((t) => !tags.includes(t.wert)));
+  const aktiv = $derived(!!text.trim() || !!kategorie || tags.length > 0 || sicht !== "alle" || (!!feld && !!wert));
+
+  $effect(() => {
+    if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
+  });
+
+  // Die Filter richten sich nach der Kategorie: ihre Felder und die Tags darin.
+  $effect(() => {
+    const k = kategorie || null;
+    let aktuell = true;
+    Promise.resolve(ladeSuchfilter(bereich, k))
+      .then((f) => aktuell && (filter = f ?? { tags: [], felder: [] }))
+      .catch(() => {});
+    return () => (aktuell = false);
+  });
+
+  function anfrage(ab: number) {
+    return {
+      ...LEERE_SUCHE,
+      text: text.trim(),
+      umfang,
+      kategorie: kategorie || null,
+      unter: unter || null,
+      tags: [...tags],
+      sicht,
+      feld: feld && wert ? feld : null,
+      wert: feld && wert ? wert : null,
+      ab,
+      anzahl: JE_SEITE,
+    };
+  }
+
+  // Bei jeder Änderung wird neu gesucht, beim Tippen kurz danach.
+  $effect(() => {
+    const a = anfrage(0);
+    const alle = alleBereiche;
+    let aktuell = true;
+    const warten = setTimeout(() => {
+      laedt = true;
+      Promise.resolve(sucheImWiki(bereich, a, alle))
+        .then((e) => {
+          if (!aktuell) return;
+          treffer = e?.treffer ?? [];
+          gesamt = e?.gesamt ?? 0;
+          fehler = null;
+        })
+        .catch((e) => aktuell && (fehler = fehlertext(e)))
+        .finally(() => aktuell && (laedt = false));
+    }, 150);
+    return () => {
+      aktuell = false;
+      clearTimeout(warten);
+    };
+  });
+
+  async function weitere() {
+    try {
+      const e = await sucheImWiki(bereich, anfrage(treffer.length), alleBereiche);
+      treffer = [...treffer, ...e.treffer];
+    } catch (e) {
+      fehler = fehlertext(e);
+    }
+  }
+
+  function waehleKategorie(k: string) {
+    kategorie = k;
+    unter = "";
+    feld = "";
+    wert = "";
+  }
+
+  function oeffne(t: Suchtreffer, e: MouseEvent) {
+    const seite = artikelseite(t.bereich, t.artikel.kennung);
+    if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
+    else z.flaeche.zeige(seite);
+  }
+
+  function zuruecksetzen() {
+    text = "";
+    umfang = "titel_und_text";
+    waehleKategorie("");
+    tags = [];
+    sicht = "alle";
+  }
+</script>
+
+<div class="suchseite">
+<header class="kopf">
+  <h2>Suche</h2>
+</header>
+
+<div class="aufbau">
+  <aside class="filter" aria-label="Filter">
+    <label class="suchtext">
+      <span>Suchen nach</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input type="search" bind:value={text} placeholder="Name, Wort oder Satzteil …" autocomplete="off" spellcheck="false" autofocus />
+    </label>
+
+    <fieldset>
+      <legend>Worin suchen</legend>
+      <label><input type="radio" bind:group={umfang} value="nur_titel" /> Nur Titel</label>
+      <label><input type="radio" bind:group={umfang} value="titel_und_text" /> Titel und Text</label>
+      <label class="spaeter"><input type="radio" bind:group={umfang} value="mit_notizen" disabled /> Titel, Text und Notizen <span class="leise klein">(kommt mit den Notizen)</span></label>
+    </fieldset>
+
+    <Auswahl
+      beschriftung="Kategorie"
+      wert={kategorie}
+      onchange={(e) => waehleKategorie((e.currentTarget as HTMLSelectElement).value)}
+      moeglichkeiten={[{ wert: "", anzeige: "Alle Kategorien" }, ...kategorien.map((k) => ({ wert: k.kennung, anzeige: k.name }))]}
+    />
+    {#if unterkategorien.length > 0}
+      <Auswahl beschriftung="Unter-Kategorie" bind:wert={unter} moeglichkeiten={[{ wert: "", anzeige: "Alle" }, ...unterkategorien.map((u) => ({ wert: u.name, anzeige: u.name }))]} />
+    {/if}
+
+    {#if filter.felder.length > 0}
+      <Auswahl
+        beschriftung="Feld"
+        wert={feld}
+        onchange={(e) => ((feld = (e.currentTarget as HTMLSelectElement).value), (wert = ""))}
+        moeglichkeiten={[{ wert: "", anzeige: "Kein Feld" }, ...filter.felder.map((f) => ({ wert: f.kennung, anzeige: f.name }))]}
+      />
+      {#if feld}
+        <Auswahl
+          beschriftung="Wert"
+          bind:wert
+          moeglichkeiten={[{ wert: "", anzeige: "Bitte wählen" }, ...feldwerte.map((w) => ({ wert: w.wert, anzeige: `${w.text} (${w.anzahl})` }))]}
+        />
+      {/if}
+    {/if}
+
+    {#if filter.tags.length > 0}
+      <Auswahl
+        beschriftung="Tag hinzufügen"
+        wert=""
+        onchange={(e) => {
+          const t = (e.currentTarget as HTMLSelectElement).value;
+          if (t) tags = [...tags, t];
+          (e.currentTarget as HTMLSelectElement).value = "";
+        }}
+        moeglichkeiten={[{ wert: "", anzeige: "Tag wählen …" }, ...freieTags.map((t) => ({ wert: t.wert, anzeige: `${t.text} (${t.anzahl})` }))]}
+      />
+      {#if tags.length > 0}
+        <ul class="tags" aria-label="Gewählte Tags">
+          {#each tags as t (t)}
+            <li>{t} <button type="button" aria-label={`Tag ${t} entfernen`} onclick={() => (tags = tags.filter((x) => x !== t))}>×</button></li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+
+    <Auswahl
+      beschriftung="Sichtbarkeit"
+      bind:wert={sicht}
+      moeglichkeiten={[
+        { wert: "alle", anzeige: "Alle Artikel" },
+        { wert: "offen", anzeige: "Nur ohne Geheimes" },
+        { wert: "geheim", anzeige: "Nur mit Spielleitungs-Teilen" },
+      ]}
+    />
+
+    <Schalter beschriftung="In allen Bereichen suchen" bind:an={alleBereiche} />
+
+    <Knopf art="still" onclick={zuruecksetzen}>Alles zurücksetzen</Knopf>
+  </aside>
+
+  <section class="ergebnis" aria-label="Treffer" aria-busy={laedt}>
+    {#if fehler}
+      <Hinweis art="fehler">{fehler}</Hinweis>
+    {:else if !aktiv}
+      <p class="leise">Gib einen Suchtext ein oder wähle einen Filter.</p>
+    {:else}
+      <p class="zahl" role="status">{gesamt === 1 ? "1 Treffer" : `${zahl(gesamt)} Treffer`}</p>
+      <ol class="liste">
+        {#each treffer as t (`${t.bereich}:${t.artikel.kennung}`)}
+          <li>
+            <a
+              class="titel"
+              href={`#${artikelseite(t.bereich, t.artikel.kennung)}`}
+              onclick={(e) => (e.preventDefault(), oeffne(t, e))}
+              onauxclick={(e) => e.button === 1 && (e.preventDefault(), oeffne(t, e))}>{t.artikel.titel}</a
+            >
+            <span class="ort">
+              {#if alleBereiche}{`${t.bereichsname} · `}{/if}{t.kategorie ?? "Ohne Kategorie"}{t.artikel.unter ? ` › ${t.artikel.unter}` : ""}
+            </span>
+            {#if t.artikel.nur_spielleitung}<span class="geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>{/if}
+            {#if t.ausschnitt}
+              <!-- Der Kern liefert den Ausschnitt maskiert; nur <mark> ist darin echtes HTML. -->
+              <p class="ausschnitt">
+                {#if t.ausschnitt_geheim && !t.artikel.nur_spielleitung}<span class="geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>{/if}
+                {@html t.ausschnitt}
+              </p>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+      {#if treffer.length < gesamt}
+        <Knopf art="still" onclick={weitere}>Weitere anzeigen</Knopf>
+      {/if}
+    {/if}
+  </section>
+</div>
+</div>
+
+<style>
+  .suchseite {
+    container-type: inline-size;
+  }
+  .kopf h2 {
+    margin: 0 0 var(--abstand-4);
+    font-family: var(--schrift-titel);
+    font-size: var(--text-titel);
+  }
+  .aufbau {
+    display: grid;
+    grid-template-columns: minmax(15rem, 19rem) 1fr;
+    gap: var(--abstand-6);
+    align-items: start;
+  }
+  @container (max-width: 46rem) {
+    .aufbau {
+      grid-template-columns: 1fr;
+    }
+  }
+  .filter {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .suchtext {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .suchtext input {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-gross);
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    margin: 0;
+    padding: var(--abstand-2) var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+  }
+  legend {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .spaeter {
+    color: var(--text-leise);
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tags li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    font-size: var(--text-klein);
+  }
+  .tags button {
+    border: 0;
+    background: none;
+    color: var(--text-leise);
+    font: inherit;
+    cursor: pointer;
+  }
+  .zahl {
+    margin: 0 0 var(--abstand-3);
+    color: var(--text-leise);
+  }
+  .liste {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .liste li {
+    padding: var(--abstand-3) 0;
+    border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .titel {
+    font-family: var(--schrift-titel);
+    font-size: var(--text-gross);
+    font-weight: 600;
+    color: var(--akzent-text);
+    text-decoration: none;
+  }
+  .titel:hover {
+    text-decoration: underline;
+  }
+  .ort {
+    margin-left: var(--abstand-2);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .geheim {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    margin-left: var(--abstand-2);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--warnung);
+  }
+  .ausschnitt {
+    margin: var(--abstand-1) 0 0;
+    max-width: var(--lesebreite);
+    color: var(--text);
+  }
+  .ausschnitt .geheim {
+    margin: 0 var(--abstand-2) 0 0;
+  }
+</style>

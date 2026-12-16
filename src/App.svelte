@@ -13,6 +13,7 @@
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
+  import Suchfeld from "./ansichten/Suchfeld.svelte";
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { alleSeiten, seitentitel } from "./lib/seiten";
   import { bereichDerSeite } from "./lib/wiki.svelte";
@@ -53,6 +54,15 @@
   $effect(() => {
     if (!z.bereit) return;
     Promise.resolve(setzeNutzungsbereich(vorn)).catch(() => {});
+  });
+
+  // Die Schnellsuche sucht im Wiki, das vorn ist; gibt es nur eines, in diesem.
+  const suchbereich = $derived(vorn ?? (z.bereiche.length === 1 ? z.bereiche[0].id : null));
+  $effect(() => {
+    if (z.schnellsuche && (!suchbereich || z.ansicht !== "arbeit")) {
+      z.schnellsuche = false;
+      if (z.ansicht === "arbeit") z.melde("Die Schnellsuche sucht in einem Wiki. Öffne zuerst eine Seite eines Arbeitsbereichs.");
+    }
   });
 
   // Fehler der Oberfläche landen im Fehlerbericht auf diesem Gerät.
@@ -222,6 +232,14 @@
         {/each}
       </main>
     </div>
+    {#if z.schnellsuche && suchbereich && z.ansicht === "arbeit"}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="schleier" onclick={(e) => e.target === e.currentTarget && (z.schnellsuche = false)}>
+        <div class="schnellsuche" role="dialog" aria-modal="true" aria-label="Schnellsuche">
+          <Suchfeld bereich={suchbereich} autofokus onfertig={() => (z.schnellsuche = false)} />
+        </div>
+      </div>
+    {/if}
     {#if z.einrichtung}
       <Einrichtung />
     {/if}
@@ -230,6 +248,24 @@
 </div>
 
 <style>
+  .schleier {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 14vh;
+    background: var(--schleier);
+  }
+  .schnellsuche {
+    width: min(40rem, 92vw);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
   .rahmen {
     position: relative;
     display: flex;

@@ -19,6 +19,8 @@ use crate::kennung::Kennung;
 use crate::sicht::Sicht;
 use crate::zeit::Weltdatum;
 use super::darstellung;
+use super::suche::{Suchdaten, Suchindex};
+use std::sync::Arc;
 
 /// Wo im Bild die Mitte eines Ausschnitts liegt, in Prozent von links und oben.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
@@ -62,6 +64,9 @@ pub struct Eintrag {
     /// Die Artikel, auf die der Text verweist, je Ziel einmal.
     #[serde(skip)]
     pub verweise: Vec<Verweis>,
+    /// Was die Suche über den Artikel wissen muss.
+    #[serde(skip)]
+    pub such: Arc<Suchdaten>,
 }
 
 /// Ein Verweis im Text eines Artikels auf einen anderen.
@@ -126,6 +131,7 @@ impl Eintrag {
             karte_zu_ort,
             kalender: k.zeit.as_ref().and_then(|z| z.kalender.clone()),
             verweise: verweise(artikel),
+            such: Arc::new(Suchdaten::aus(artikel)),
         }
     }
 }
@@ -158,6 +164,7 @@ pub struct Verzeichnis {
     nach_kennung: HashMap<Kennung, PathBuf>,
     /// Je Ziel die Artikel, die im Text darauf verweisen, mit dem Geheimvermerk.
     rueckverweise: HashMap<Kennung, Vec<(Kennung, bool)>>,
+    suchindex: Suchindex,
     unlesbar: Vec<Unlesbar>,
 }
 
@@ -179,6 +186,7 @@ impl Verzeichnis {
         let mut neu: HashMap<PathBuf, Stand> = HashMap::with_capacity(gefunden.len());
         let mut unlesbar = Vec::new();
         let mut zu_lesen = Vec::new();
+        let vorher = self.dateien.len();
         for (pfad, groesse, zeit) in gefunden {
             let relativ = pfad.strip_prefix(&self.ordner).unwrap_or(&pfad).to_path_buf();
             if let Some(alt) = self.dateien.remove(&relativ)
@@ -203,6 +211,7 @@ impl Verzeichnis {
                 zu_lesen.chunks(stueck).map(|teil| s.spawn(move || teil.iter().map(|(pfad, ..)| Artikel::lies_datei(pfad)).collect::<Vec<_>>())).collect();
             faeden.into_iter().flat_map(|f| f.join().expect("Lesen eines Artikels ist abgestürzt")).collect()
         });
+        let zu_lesen_leer = zu_lesen.is_empty();
         for ((_, relativ, groesse, zeit), ergebnis) in zu_lesen.into_iter().zip(gelesen) {
             let eintrag = match ergebnis {
                 Ok(a) => Some(Eintrag::aus(&a, relativ.clone())),
@@ -213,6 +222,8 @@ impl Verzeichnis {
             };
             neu.insert(relativ, Stand { groesse, zeit, eintrag });
         }
+        // Etwas hat sich geändert, wenn Dateien neu gelesen wurden oder fehlen.
+        let geaendert = !zu_lesen_leer || neu.len() != vorher || self.nach_kennung.is_empty();
         self.dateien = neu;
         self.unlesbar = unlesbar;
         self.nach_kennung = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (e.kennung.clone(), p.clone()))).collect();
@@ -225,6 +236,9 @@ impl Verzeichnis {
             }
         }
         self.rueckverweise = rueck;
+        if geaendert {
+            self.suchindex = Suchindex::aus(self.dateien.values().filter_map(|s| s.eintrag.as_ref()));
+        }
         Ok(())
     }
 
@@ -244,6 +258,11 @@ impl Verzeichnis {
     /// Die Artikel, die im Text auf diesen verweisen, mit dem Geheimvermerk.
     pub fn rueckverweise(&self, kennung: &Kennung) -> &[(Kennung, bool)] {
         self.rueckverweise.get(kennung).map_or(&[], Vec::as_slice)
+    }
+
+    /// Der Index aller Wörter für die Suche.
+    pub fn suchindex(&self) -> &Suchindex {
+        &self.suchindex
     }
 
     pub fn anzahl(&self) -> usize {

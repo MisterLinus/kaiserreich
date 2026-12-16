@@ -6,6 +6,7 @@
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
 pub mod darstellung;
+pub mod suche;
 #[cfg(test)]
 mod tests;
 pub mod verzeichnis;
@@ -954,7 +955,7 @@ fn gross(s: &str) -> String {
     c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect::<String>().replace(['_', '-'], " "))
 }
 
-fn wert_texte(w: &Wert) -> Vec<String> {
+pub(crate) fn wert_texte(w: &Wert) -> Vec<String> {
     match w {
         Wert::Leer => Vec::new(),
         Wert::Wahr(b) => vec![if *b { "ja" } else { "nein" }.into()],

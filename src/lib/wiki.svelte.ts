@@ -62,12 +62,15 @@ export const kategorieseite = (bereich: string, kategorie: string, unter?: strin
 export const artikelseite = (bereich: string, kennung: string) => `artikel:${bereich}:${kennung}`;
 export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
 export const bildausschnitt = (bereich: string) => `bildausschnitt:${bereich}`;
+/** Die Suchseite, wahlweise mit einem Suchtext. */
+export const suchseite = (bereich: string, text = "") => `suche:${bereich}${text.trim() ? `:${encodeURIComponent(text.trim())}` : ""}`;
 
 export type Wikiseite =
   | { art: "kategorie"; bereich: string; kategorie: string; unter: string | null }
   | { art: "artikel"; bereich: string; kennung: string }
   | { art: "wikieinstellungen"; bereich: string }
-  | { art: "bildausschnitt"; bereich: string };
+  | { art: "bildausschnitt"; bereich: string }
+  | { art: "suche"; bereich: string; text: string };
 
 /** Liest einen Seitennamen des Wikis. Andere Seiten ergeben null. */
 export function leseWikiseite(seite: string): Wikiseite | null {
@@ -79,6 +82,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
   }
   if (art === "artikel" && teile[2]) return { art, bereich, kennung: teile[2] };
   if (art === "wikieinstellungen" || art === "bildausschnitt") return { art, bereich };
+  if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }
 

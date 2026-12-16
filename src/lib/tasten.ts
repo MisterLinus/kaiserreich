@@ -31,6 +31,7 @@ export const BEFEHLE: Befehl[] = [
   { id: "ansicht.seitenleiste", name: "Seitenleiste ein- oder ausblenden", gruppe: "Ansicht", vorgabe: "Strg+B" },
   { id: "ansicht.hauptmenue", name: "Hauptmenü zeigen oder verlassen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+H" },
   { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
+  { id: "wiki.suche", name: "Schnellsuche im Wiki", gruppe: "Ansicht", vorgabe: "Strg+K" },
 ];
 
 const SEITENVORGABEN: Record<string, string> = { einstellungen: "Strg+," };

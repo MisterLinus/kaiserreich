@@ -1592,6 +1592,8 @@ pub fn run() {
             kankabefehle::kanka_bericht,
             wikibefehle::wiki_uebersicht,
             wikibefehle::oeffne_adresse,
+            wikibefehle::wiki_suche,
+            wikibefehle::wiki_suchfilter,
             wikibefehle::wiki_liste,
             wikibefehle::wiki_artikel,
             wikibefehle::wiki_zuletzt,

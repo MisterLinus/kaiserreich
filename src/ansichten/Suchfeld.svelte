@@ -1,0 +1,239 @@
+<script lang="ts">
+  // Das Suchfeld des Wikis, in der Seitenleiste und in der Schnellsuche
+  // (Strg+K). Schon beim Tippen erscheinen Treffer, Titel zuerst. Pfeiltasten
+  // wählen, Enter öffnet den gewählten Treffer, Strg+Enter in neuem Tab.
+  // Daneben führt „Suche mit Filtern“ zur vollen Suchseite.
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import { LEERE_SUCHE, sucheImWiki, type Suchtreffer } from "../lib/kern";
+  import { artikelseite, suchseite } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  type Props = {
+    bereich: string;
+    /** Das Feld bekommt sofort den Fokus (Schnellsuche). */
+    autofokus?: boolean;
+    /** Wird nach dem Öffnen eines Treffers oder mit Esc gerufen. */
+    onfertig?: () => void;
+  };
+  let { bereich, autofokus = false, onfertig }: Props = $props();
+
+  const z = holeZustand();
+  const ANZAHL = 8;
+  const id = `suche-${Math.random().toString(36).slice(2, 8)}`;
+
+  let text = $state("");
+  let treffer = $state<Suchtreffer[]>([]);
+  let gesamt = $state(0);
+  let gewaehlt = $state(0);
+  let offen = $state(false);
+  let feld = $state<HTMLInputElement | null>(null);
+  let nummer = 0;
+
+  $effect(() => {
+    if (autofokus) feld?.focus();
+  });
+
+  // Kurz nach dem letzten Tastendruck wird gesucht; ältere Antworten zählen nicht mehr.
+  $effect(() => {
+    const suche = text.trim();
+    const b = bereich;
+    const meine = ++nummer;
+    if (!suche) {
+      treffer = [];
+      gesamt = 0;
+      return;
+    }
+    const warten = setTimeout(() => {
+      sucheImWiki(b, { ...LEERE_SUCHE, text: suche, anzahl: ANZAHL }).then(
+        (e) => {
+          if (meine !== nummer) return;
+          treffer = e.treffer;
+          gesamt = e.gesamt;
+          gewaehlt = 0;
+        },
+        () => {},
+      );
+    }, 120);
+    return () => clearTimeout(warten);
+  });
+
+  function oeffne(t: Suchtreffer, neuerTab: boolean) {
+    const seite = artikelseite(t.bereich, t.artikel.kennung);
+    if (neuerTab) z.flaeche.oeffne(seite);
+    else z.flaeche.zeige(seite);
+    schliesse();
+  }
+
+  function mitFiltern() {
+    z.flaeche.zeige(suchseite(bereich, text));
+    schliesse();
+  }
+
+  function schliesse() {
+    text = "";
+    offen = false;
+    onfertig?.();
+  }
+
+  function taste(e: KeyboardEvent) {
+    if (e.key === "ArrowDown" && treffer.length > 0) {
+      e.preventDefault();
+      offen = true;
+      gewaehlt = (gewaehlt + 1) % treffer.length;
+    } else if (e.key === "ArrowUp" && treffer.length > 0) {
+      e.preventDefault();
+      gewaehlt = (gewaehlt - 1 + treffer.length) % treffer.length;
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (treffer[gewaehlt]) oeffne(treffer[gewaehlt], e.ctrlKey);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      schliesse();
+    }
+  }
+
+  const zeigen = $derived(offen && text.trim() !== "");
+</script>
+
+<div class="suchfeld">
+  <div class="reihe">
+    <input
+      bind:this={feld}
+      bind:value={text}
+      type="search"
+      role="combobox"
+      aria-label="Im Wiki suchen"
+      aria-expanded={zeigen}
+      aria-controls={`${id}-liste`}
+      aria-activedescendant={zeigen && treffer[gewaehlt] ? `${id}-${gewaehlt}` : undefined}
+      aria-autocomplete="list"
+      placeholder="Suchen …"
+      autocomplete="off"
+      spellcheck="false"
+      oninput={() => (offen = true)}
+      onfocus={() => (offen = true)}
+      onblur={() => setTimeout(() => (offen = false), 150)}
+      onkeydown={taste}
+    />
+    <Knopf art="still" onclick={mitFiltern}>Suche mit Filtern</Knopf>
+  </div>
+  {#if zeigen}
+    <ul class="treffer" id={`${id}-liste`} role="listbox" aria-label="Treffer">
+      {#each treffer as t, i (`${t.bereich}:${t.artikel.kennung}`)}
+        <!-- Die Tastatur bedient die Liste über das Suchfeld (Pfeile, Enter). -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li
+          id={`${id}-${i}`}
+          role="option"
+          aria-selected={i === gewaehlt}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={(e) => oeffne(t, e.ctrlKey)}
+          onmouseenter={() => (gewaehlt = i)}
+        >
+          <span class="titel">{t.artikel.titel}</span>
+          {#if t.kategorie}<span class="ort">{t.kategorie}{t.artikel.unter ? ` › ${t.artikel.unter}` : ""}</span>{/if}
+          {#if t.artikel.nur_spielleitung || (!t.im_titel && t.ausschnitt_geheim)}
+            <span class="geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>
+          {/if}
+        </li>
+      {:else}
+        <li class="leer" role="presentation">Nichts gefunden.</li>
+      {/each}
+      {#if gesamt > treffer.length}
+        <li class="mehr" role="presentation">
+          <button type="button" onmousedown={(e) => e.preventDefault()} onclick={mitFiltern}>Alle {gesamt} Treffer zeigen</button>
+        </li>
+      {/if}
+    </ul>
+  {/if}
+</div>
+
+<style>
+  .suchfeld {
+    position: relative;
+  }
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+    align-items: center;
+  }
+  input {
+    flex: 1 1 8rem;
+    min-width: 0;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-normal);
+  }
+  input::placeholder {
+    color: var(--text-leise);
+    opacity: 0.7;
+  }
+  .treffer {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + var(--abstand-1));
+    left: 0;
+    right: 0;
+    min-width: 16rem;
+    max-height: 60vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: var(--abstand-1);
+    list-style: none;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  li[role="option"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--abstand-2);
+    padding: var(--abstand-2);
+    border-radius: var(--ecke-1);
+    cursor: pointer;
+  }
+  li[aria-selected="true"] {
+    background: var(--flaeche-3);
+    box-shadow: inset 3px 0 0 var(--akzent);
+  }
+  .titel {
+    font-weight: 600;
+  }
+  .ort,
+  .leer {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .leer {
+    padding: var(--abstand-2);
+  }
+  .geheim {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--warnung);
+  }
+  .mehr button {
+    width: 100%;
+    padding: var(--abstand-2);
+    border: 0;
+    background: none;
+    color: var(--akzent-text);
+    font: inherit;
+    font-size: var(--text-klein);
+    text-align: left;
+    cursor: pointer;
+  }
+</style>

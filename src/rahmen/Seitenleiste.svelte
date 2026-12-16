@@ -7,6 +7,7 @@
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
   import { aendereWiki, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import Suchfeld from "../ansichten/Suchfeld.svelte";
 
   const z = holeZustand();
   const ARTEN = { welt: "Welt", kampagne: "Kampagne", schreibprojekt: "Schreibprojekt" } as const;
@@ -63,6 +64,11 @@
 {/snippet}
 
 <nav aria-label="Seitenleiste">
+  {#if bereich?.id}
+    <div class="suche" role="search">
+      <Suchfeld bereich={bereich.id} />
+    </div>
+  {/if}
   {#if bereich}
     <h2 class="klappbar">
       <button type="button" class="pfeil-links" aria-expanded={allgemeinOffen} onclick={schalteAllgemein}>
@@ -134,6 +140,9 @@
 </nav>
 
 <style>
+  .suche {
+    padding: var(--abstand-2) var(--abstand-2) var(--abstand-1);
+  }
   nav {
     flex: none;
     width: min(var(--seitenleiste), 40vw);

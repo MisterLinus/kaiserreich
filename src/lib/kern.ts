@@ -860,6 +860,51 @@ export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansich
 /** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
 export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
 export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
+export type Suchumfang = "nur_titel" | "titel_und_text" | "mit_notizen";
+export type Sichtfilter = "alle" | "offen" | "geheim";
+
+export interface Suchanfrage {
+  text: string;
+  umfang: Suchumfang;
+  kategorie: string | null;
+  unter: string | null;
+  tags: string[];
+  sicht: Sichtfilter;
+  feld: string | null;
+  wert: string | null;
+  ab: number;
+  anzahl: number;
+}
+
+export const LEERE_SUCHE: Suchanfrage = { text: "", umfang: "titel_und_text", kategorie: null, unter: null, tags: [], sicht: "alle", feld: null, wert: null, ab: 0, anzahl: 25 };
+
+export interface Suchtreffer {
+  bereich: string;
+  bereichsname: string;
+  artikel: Kurz;
+  kategorie: string | null;
+  /** Das Gesuchte steht im Titel. */
+  im_titel: boolean;
+  /** Sicheres HTML aus dem Kern, Fundwörter in <mark>. */
+  ausschnitt: string | null;
+  ausschnitt_geheim: boolean;
+}
+
+export interface Filterwert {
+  wert: string;
+  text: string;
+  anzahl: number;
+}
+
+export interface Suchfilter {
+  tags: Filterwert[];
+  felder: { kennung: string; name: string; werte: Filterwert[] }[];
+}
+
+export const sucheImWiki = (id: string, anfrage: Suchanfrage, alleBereiche = false) =>
+  invoke<{ treffer: Suchtreffer[]; gesamt: number }>("wiki_suche", { id, anfrage, alleBereiche });
+export const ladeSuchfilter = (id: string, kategorie: string | null) => invoke<Suchfilter>("wiki_suchfilter", { id, kategorie });
+
 /** Öffnet eine Webseite oder E-Mail-Adresse im Standard-Programm des PCs. */
 export const oeffneAdresse = (adresse: string) => invoke<void>("oeffne_adresse", { adresse });
 export const ladeBilderliste = (id: string) => invoke<Kurz[]>("wiki_bilder", { id });

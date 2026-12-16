@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Arbeitsbereich;
+use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use tauri::{Manager, State, WebviewWindow};
 
@@ -47,6 +48,58 @@ pub(crate) async fn wiki_liste(zustand: State<'_, Zustand>, id: String, anfrage:
 #[tauri::command]
 pub(crate) async fn wiki_artikel(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Ansicht, Fehler> {
     mit_wiki(&zustand, &id, |w, e| w.ansicht(&kennung, e))
+}
+
+/// Ein Treffer mit dem Arbeitsbereich, in dem er steht.
+#[derive(serde::Serialize)]
+pub(crate) struct Bereichstreffer {
+    bereich: String,
+    bereichsname: String,
+    #[serde(flatten)]
+    treffer: Treffer,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct Suchantwort {
+    treffer: Vec<Bereichstreffer>,
+    gesamt: usize,
+}
+
+/// Sucht im Arbeitsbereich `id` oder, mit `alle_bereiche`, in allen: zuerst
+/// in `id`, dann in den übrigen nach Namen.
+#[tauri::command]
+pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage: Suchanfrage, alle_bereiche: bool) -> Result<Suchantwort, Fehler> {
+    let mut bereiche = vec![id.clone()];
+    if alle_bereiche {
+        let alle = zustand.datenordner()?.arbeitsbereiche()?;
+        bereiche.extend(alle.into_iter().filter_map(|e| e.ergebnis.ok()).map(|a| a.angaben.id.als_str().to_string()).filter(|b| *b != id));
+    }
+    let einzeln = bereiche.len() == 1;
+    // Je Bereich so viele, dass die gewünschte Seite der zusammengesetzten Liste sicher dabei ist.
+    let je = if anfrage.anzahl == 0 { 25 } else { anfrage.anzahl.min(200) };
+    let mut teil = anfrage.clone();
+    if !einzeln {
+        teil.anzahl = anfrage.ab + je;
+        teil.ab = 0;
+    }
+    let mut treffer = Vec::new();
+    let mut gesamt = 0;
+    for b in bereiche {
+        let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
+        let ergebnis = mit_wiki(&zustand, &b, |w, _| Ok(w.suche(&teil)))?;
+        gesamt += ergebnis.gesamt;
+        treffer.extend(ergebnis.treffer.into_iter().map(|t| Bereichstreffer { bereich: b.clone(), bereichsname: name.clone(), treffer: t }));
+    }
+    if !einzeln {
+        treffer = treffer.into_iter().skip(anfrage.ab).take(je).collect();
+    }
+    Ok(Suchantwort { treffer, gesamt })
+}
+
+/// Was die Filter der Suche anbieten, für eine Kategorie oder alle.
+#[tauri::command]
+pub(crate) async fn wiki_suchfilter(zustand: State<'_, Zustand>, id: String, kategorie: Option<String>) -> Result<Suchfilter, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.suchfilter(kategorie.as_deref())))
 }
 
 /// Zuletzt geänderte Artikel ab Stelle `ab`, höchstens bis zum 500. Artikel.
