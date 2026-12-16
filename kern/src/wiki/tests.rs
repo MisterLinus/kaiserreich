@@ -1108,3 +1108,98 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
     assert_eq!(treffer.iter().map(|t| t.artikel.titel.as_str()).collect::<Vec<_>>(), ["Kurt"]);
     assert!(treffer[0].im_titel);
 }
+
+#[test]
+fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
+    use crate::artikel::kopf::Baumperson;
+    use crate::wiki::stammbaum::ist_platzhalter;
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let mut aufbau = b.aufbau().unwrap();
+    aufbau.kategorien.iter_mut().find(|k| k.kennung == "welt-zeit").unwrap().unter.push("Stammbäume".into());
+    aufbau.kategorien[0].felder.iter_mut().find(|f| f.kennung == "volk").unwrap().im_stammbaum = true;
+    for (k, n, g) in [("eltern", "Elternteil", "kind"), ("kind", "Kind", "eltern")] {
+        aufbau.beziehungsarten.push(crate::aufbau::Beziehungsart { kennung: k.into(), name: n.into(), gegenstueck: Some(g.into()), ..Default::default() });
+    }
+    b.speichere_aufbau(&aufbau).unwrap();
+    let medien = b.medien_ordner();
+    macro_rules! wiki {
+        () => {{
+            v.aktualisiere().unwrap();
+            Wiki::neu(&v, &aufbau, &medien)
+        }};
+    }
+
+    // Aus der Familie (hier dem Volk) entsteht ein Baum mit den Mitgliedern.
+    let baum = wiki!().lege_stammbaum_an("Stammbaum Eisvolk", "hoher-adel-gold", Some("eisvolk01")).unwrap();
+    let baum = baum.als_str().to_string();
+    let w = wiki!();
+    let a = w.stammbaum(&baum).unwrap();
+    assert_eq!(a.personen.iter().map(|p| p.titel.as_str()).collect::<Vec<_>>(), ["Berta"]);
+    assert_eq!(a.familie.as_ref().unwrap().titel, "Eisvolk");
+    assert_eq!(a.personen[0].rahmen, "hoher-adel-gold");
+    assert_eq!(a.personen[0].symbole.iter().map(|s| s.titel.as_str()).collect::<Vec<_>>(), ["Eisvolk"], "Volk als Zeichen");
+    assert!(w.ansicht(&baum, &Default::default()).unwrap().ist_stammbaum);
+    assert_eq!(w.stammbaeume_zu("eisvolk01").len(), 1);
+
+    // Kurt, Zora und ein Platzhalter kommen dazu; die Ehe Berta–Kurt steht schon bei Berta.
+    let mut roh = a.roh.clone();
+    roh.personen.push(Baumperson { id: "kurt00001".into(), name: None, x: 200.0, y: 0.0 });
+    roh.personen.push(Baumperson { id: "zora00001".into(), name: None, x: 100.0, y: 320.0 });
+    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some(" Unbekannte Mutter ".into()), x: 0.0, y: -320.0 });
+    w.speichere_stammbaum(&baum, roh).unwrap();
+    let w = wiki!();
+    // Zora ist Kind von Berta, von Kurts Seite gespeichert als Kind; Berta ist Kind des Platzhalters.
+    w.knuepfe(&baum, "kurt00001", "kind", "zora00001", None, false).unwrap();
+    w.knuepfe(&baum, "zora00001", "eltern", "berta0001", None, true).unwrap();
+    w.knuepfe(&baum, "berta0001", "eltern", "platz-1", None, false).unwrap();
+    let w = wiki!();
+    let a = w.stammbaum(&baum).unwrap();
+    let mut linien: Vec<_> = a.linien.iter().map(|l| (l.von.as_str(), l.art.as_str(), l.nach.as_str(), l.nur_spielleitung, l.im_baum)).collect();
+    linien.sort();
+    assert_eq!(
+        linien,
+        [
+            ("berta0001", "ehe", "kurt00001", false, false),
+            ("berta0001", "eltern", "platz-1", false, true),
+            ("zora00001", "eltern", "berta0001", true, false),
+            ("zora00001", "eltern", "kurt00001", false, false),
+        ],
+        "in fester Richtung: das Kind trägt den Elternteil"
+    );
+    assert_eq!(a.personen.iter().find(|p| p.id == "platz-1").unwrap().titel, "Unbekannte Mutter");
+    // Die Gegenseite zeigt die Beziehung im Artikel mit dem Gegenstück.
+    let zora = w.ansicht("zora00001", &Default::default()).unwrap();
+    assert!(zora.beziehungen.iter().any(|b| b.art == "Elternteil" && b.ziel.titel == "Kurt"));
+    assert!(zora.stammbaeume.iter().any(|s| s.titel == "Stammbaum Eisvolk"));
+
+    // Erneut knüpfen ersetzt (hier: nicht mehr geheim), lösen geht von beiden Seiten.
+    w.knuepfe(&baum, "berta0001", "kind", "zora00001", None, false).unwrap();
+    let w = wiki!();
+    let a = w.stammbaum(&baum).unwrap();
+    assert_eq!(a.linien.iter().filter(|l| l.nach == "berta0001" && l.von == "zora00001").map(|l| l.nur_spielleitung).collect::<Vec<_>>(), [false]);
+    assert_eq!(w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap(), Some(false));
+    assert_eq!(w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap(), None);
+
+    // Eigener Rahmen.
+    w.setze_rahmen("kurt00001", Some("kleiner-adel-rot")).unwrap();
+    let w = wiki!();
+    let a = w.stammbaum(&baum).unwrap();
+    let kurt = a.personen.iter().find(|p| p.id == "kurt00001").unwrap();
+    assert_eq!((kurt.rahmen.as_str(), kurt.eigener_rahmen.as_deref()), ("kleiner-adel-rot", Some("kleiner-adel-rot")));
+    assert!(!a.linien.iter().any(|l| l.art == "ehe"));
+
+    // Der Platzhalter wird ein Artikel; seine Linie wandert zu Berta.
+    let neu = w.wandle_platzhalter(&baum, "platz-1", "lebewesen", Some("NPC")).unwrap();
+    let w = wiki!();
+    let a = w.stammbaum(&baum).unwrap();
+    assert!(a.personen.iter().all(|p| !ist_platzhalter(&p.id)));
+    let mutter = a.personen.iter().find(|p| p.id == neu.als_str()).unwrap();
+    assert_eq!(mutter.titel, "Unbekannte Mutter");
+    assert!(a.linien.iter().any(|l| l.von == "berta0001" && l.art == "eltern" && l.nach == neu.als_str() && !l.im_baum));
+    assert!(a.roh.linien.is_empty());
+    // Ohne Unter-Kategorie „Stammbäume“ geht es nicht.
+    let mut ohne = aufbau.clone();
+    ohne.kategorien.iter_mut().for_each(|k| k.unter.retain(|u| u != "Stammbäume"));
+    let w2 = Wiki::neu(&v, &ohne, &medien);
+    assert!(w2.lege_stammbaum_an("X", "gewoehnlich-gold", None).is_err());
+}

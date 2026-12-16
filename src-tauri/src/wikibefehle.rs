@@ -14,6 +14,8 @@ use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
 use kaiserreich_kern::leseecke::{self, LeseEcke, Leseansicht};
+use kaiserreich_kern::artikel::kopf::Stammbaum;
+use kaiserreich_kern::wiki::stammbaum::Baumansicht;
 use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
@@ -231,6 +233,100 @@ fn verlinkungsstand(w: &Wiki, b: &Arbeitsbereich) -> Result<Verlinkungsstand, Fe
 #[tauri::command]
 pub(crate) async fn wiki_verlinkung(zustand: State<'_, Zustand>, id: String) -> Result<Verlinkungsstand, Fehler> {
     mit_bereich(&zustand, &id, |w, _, b| verlinkungsstand(w, b))
+}
+
+// ---------- Stammbäume ----------
+
+#[tauri::command]
+pub(crate) async fn wiki_stammbaum(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Baumansicht, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| w.stammbaum(&kennung))
+}
+
+/// Speichert Anordnung, Standardrahmen und Platzhalter eines Baumes.
+#[tauri::command]
+pub(crate) async fn wiki_stammbaum_speichern(zustand: State<'_, Zustand>, id: String, kennung: String, baum: Stammbaum) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.speichere_stammbaum(&kennung, baum))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_stammbaum_anlegen(zustand: State<'_, Zustand>, id: String, titel: String, rahmen: String, familie: Option<String>) -> Result<String, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| Ok(w.lege_stammbaum_an(&titel, &rahmen, familie.as_deref())?.als_str().to_string()))
+}
+
+/// Knüpft eine Linie: `nach` ist für `von` die `art`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn wiki_linie_knuepfen(
+    zustand: State<'_, Zustand>,
+    id: String,
+    baum: String,
+    von: String,
+    art: String,
+    nach: String,
+    name: Option<String>,
+    geheim: bool,
+) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.knuepfe(&baum, &von, &art, &nach, name.as_deref(), geheim))
+}
+
+/// Löst eine Linie. Liefert, ob es sie gab und ob sie geheim war.
+#[tauri::command]
+pub(crate) async fn wiki_linie_loesen(zustand: State<'_, Zustand>, id: String, baum: String, von: String, art: String, nach: String, name: Option<String>) -> Result<Option<bool>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.loese(&baum, &von, &art, &nach, name.as_deref()))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_rahmen_setzen(zustand: State<'_, Zustand>, id: String, kennung: String, rahmen: Option<String>) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.setze_rahmen(&kennung, rahmen.as_deref()))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_platzhalter_umwandeln(zustand: State<'_, Zustand>, id: String, baum: String, platz: String, typ: String, unter: Option<String>) -> Result<String, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| Ok(w.wandle_platzhalter(&baum, &platz, &typ, unter.as_deref())?.als_str().to_string()))
+}
+
+/// Liest Base64 (ohne Zeilenumbrüche).
+fn base64_lesen(text: &str) -> Option<Vec<u8>> {
+    let wert = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let roh = text.trim().trim_end_matches('=').as_bytes();
+    let mut aus = Vec::with_capacity(roh.len() * 3 / 4);
+    for stueck in roh.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in stueck.iter().enumerate() {
+            n |= wert(c)? << (18 - 6 * i);
+        }
+        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        aus.extend_from_slice(&bytes[..stueck.len().saturating_sub(1)]);
+    }
+    Some(aus)
+}
+
+/// Speichert ein Bild des Baumes (PNG, als Base64) an einem Ort nach Wahl.
+/// Liefert den Pfad, oder nichts, wenn der Nutzer abbricht.
+#[tauri::command]
+pub(crate) async fn bild_speichern(app: AppHandle, name: String, daten: String) -> Result<Option<String>, Fehler> {
+    let bytes = base64_lesen(&daten).ok_or_else(|| Fehler::KeinBild(PathBuf::from(&name)))?;
+    let wahl = app.dialog().file().set_title("Bild speichern").set_file_name(&name).add_filter("PNG-Bild", &["png"]).blocking_save_file();
+    let Some(ziel) = wahl.and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    std::fs::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
 /// Die Lese-Ecke des Arbeitsbereichs.
@@ -482,5 +578,13 @@ mod tests {
     fn kopfzeilen_werden_entkodiert() {
         assert_eq!(super::entkodiere("Karte%3A%20N%C3%B6rdlich.png"), "Karte: Nördlich.png");
         assert_eq!(super::entkodiere("100%"), "100%");
+    }
+
+    #[test]
+    fn base64_wird_gelesen() {
+        assert_eq!(super::base64_lesen("S2Fpc2VycmVpY2g=").unwrap(), b"Kaiserreich");
+        assert_eq!(super::base64_lesen("TWFu").unwrap(), b"Man");
+        assert_eq!(super::base64_lesen("TWE=").unwrap(), b"Ma");
+        assert!(super::base64_lesen("T!E=").is_none());
     }
 }

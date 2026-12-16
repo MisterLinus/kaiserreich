@@ -5,11 +5,12 @@
   // Mit „Auswählen“ lassen sich Artikel in Mengen umhängen: über die Leiste
   // oder indem man die Kacheln auf eine Unter-Kategorie zieht.
   import Kachel from "../ansichten/Kachel.svelte";
+  import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kachel as KachelDaten, type Kurz, type Liste, type Sortierung } from "../lib/kern";
-  import { kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kategorie, unter }: { bereich: string; kategorie: string; unter: string | null } = $props();
@@ -26,6 +27,9 @@
   const info = $derived(uebersichten[bereich]?.kategorien.find((k) => k.kennung === kategorie));
   const staende = $derived(uebersichten[bereich]?.staende ?? []);
   const name = $derived(info?.name ?? kategorie);
+  /** In der Unter-Kategorie „Stammbäume“ entstehen neue Bäume über einen eigenen Knopf. */
+  const baeume = $derived(unter?.trim().toLowerCase() === "stammbäume");
+  let baumAnlegen = $state(false);
 
   const jeSeite = $derived(einst.je_seite);
   let sortierung = $state<Sortierung>("name");
@@ -203,7 +207,19 @@
     />
   {/if}
   <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>
+  {#if baeume}<Knopf art="neben" onclick={() => (baumAnlegen = true)}>Neuer Stammbaum</Knopf>{/if}
 </div>
+
+{#if baumAnlegen}
+  <StammbaumAnlegen
+    {bereich}
+    onabbrechen={() => (baumAnlegen = false)}
+    onfertig={(k) => {
+      baumAnlegen = false;
+      z.flaeche.zeige(stammbaumseite(bereich, k));
+    }}
+  />
+{/if}
 
 {#if auswaehlen}
   <div class="umhaengen" role="region" aria-label="Umhängen">

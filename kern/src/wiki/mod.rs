@@ -10,6 +10,7 @@ pub mod listen;
 pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;
+pub mod stammbaum;
 pub mod suche;
 #[cfg(test)]
 mod tests;
@@ -557,6 +558,8 @@ impl<'a> Wiki<'a> {
             karten: self.karten(&artikel),
             erwaehnungen: self.erwaehnungen(&k.id),
             mitglieder: (listen::MIT_MITGLIEDERN.contains(&k.typ.as_str()) && !k.mitglieder_verbergen).then(|| self.mitglieder(&k.id)),
+            ist_stammbaum: k.stammbaum.is_some(),
+            stammbaeume: self.stammbaeume_zu(k.id.als_str()),
             erstellt: k.erstellt,
             geaendert: k.geaendert,
         })
@@ -632,23 +635,28 @@ impl<'a> Wiki<'a> {
         aus
     }
 
+    /// Die eigenen Beziehungen und die, die andere Artikel zu diesem
+    /// gespeichert haben (dann mit dem Gegenstück, etwa Kind statt Elternteil).
     fn beziehungen(&self, artikel: &Artikel) -> Vec<Beziehungsanzeige> {
-        artikel
-            .kopf
-            .beziehungen
-            .iter()
-            .filter_map(|b| {
-                let ziel = self.bezug(&b.ziel)?;
-                let art = self.aufbau.beziehungsarten.iter().find(|a| a.kennung == b.art).map_or_else(|| gross(&b.art), |a| a.name.clone());
-                Some(Beziehungsanzeige {
-                    art,
-                    name: b.name.clone(),
-                    ziel,
-                    zeit: b.zeit.as_ref().map(|z| zeitraum_in_worten(z.von.as_ref(), z.bis.as_ref())),
-                    nur_spielleitung: b.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle),
-                })
-            })
-            .collect()
+        let name_der_art = |art: &str| self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art).map_or_else(|| gross(art), |a| a.name.clone());
+        let anzeige = |art: &str, b: &crate::artikel::kopf::Beziehung, ziel: Bezug| Beziehungsanzeige {
+            art: name_der_art(art),
+            name: b.name.clone(),
+            ziel,
+            zeit: b.zeit.as_ref().map(|z| zeitraum_in_worten(z.von.as_ref(), z.bis.as_ref())),
+            nur_spielleitung: b.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle),
+        };
+        let mut aus: Vec<Beziehungsanzeige> = artikel.kopf.beziehungen.iter().filter_map(|b| Some(anzeige(&b.art, b, self.bezug(&b.ziel)?))).collect();
+        for e in self.verzeichnis.eintraege().filter(|e| e.kennung != artikel.kopf.id) {
+            for b in e.such.beziehungen.iter().filter(|b| b.ziel == artikel.kopf.id) {
+                let art = self.aufbau.beziehungsarten.iter().find(|a| a.kennung == b.art).and_then(|a| a.gegenstueck.clone()).unwrap_or_else(|| b.art.clone());
+                let Some(ziel) = self.bezug(&e.kennung) else { continue };
+                if !aus.iter().any(|x| x.ziel.kennung == ziel.kennung && x.art == name_der_art(&art) && x.name == b.name) {
+                    aus.push(anzeige(&art, b, ziel));
+                }
+            }
+        }
+        aus
     }
 
     /// Alle Untereinträge, gruppiert nach Kategorie und Unter-Kategorie in der
@@ -972,6 +980,10 @@ pub struct Ansicht {
     /// Familien und Organisationen: wer über ein Feld dazugehört. Fehlt,
     /// wenn die Kategorie keine Mitglieder zeigt oder sie ausgeblendet sind.
     pub mitglieder: Option<Vec<listen::Mitglied>>,
+    /// Ist selbst ein Stammbaum.
+    pub ist_stammbaum: bool,
+    /// Stammbäume, in denen der Artikel steht oder deren Familie er ist.
+    pub stammbaeume: Vec<Bezug>,
     pub erstellt: Timestamp,
     pub geaendert: Timestamp,
 }

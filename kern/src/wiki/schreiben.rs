@@ -558,6 +558,19 @@ pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel
 /// Legt einen neuen, leeren Artikel an. Er ist zuerst nur für die Spielleitung
 /// sichtbar und hat den neuesten Stand des Aufbaus.
 pub fn lege_an(verzeichnis: &Verzeichnis, aufbau: &Aufbau, titel: &str, typ: &str, unter: Option<&str>, uebergeordnet: Option<&str>) -> Ergebnis<Kennung> {
+    lege_an_mit(verzeichnis, aufbau, titel, typ, unter, uebergeordnet, |_| {})
+}
+
+/// Wie [`lege_an`], mit weiteren Angaben im Kopf vor dem ersten Speichern.
+pub fn lege_an_mit(
+    verzeichnis: &Verzeichnis,
+    aufbau: &Aufbau,
+    titel: &str,
+    typ: &str,
+    unter: Option<&str>,
+    uebergeordnet: Option<&str>,
+    dazu: impl FnOnce(&mut crate::artikel::kopf::Kopf),
+) -> Ergebnis<Kennung> {
     let titel = titel.split_whitespace().collect::<Vec<_>>().join(" ");
     if titel.is_empty() {
         return Err(Fehler::NameLeer);
@@ -574,6 +587,7 @@ pub fn lege_an(verzeichnis: &Verzeichnis, aufbau: &Aufbau, titel: &str, typ: &st
     let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, typ, artikel.kopf.unter.as_deref());
     fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
     let pfad = freier_pfad(&ordner, &dateiname(&titel), "md");
+    dazu(&mut artikel.kopf);
     let kennung = artikel.kopf.id.clone();
     artikel.speichere_datei(&pfad)?;
     Ok(kennung)

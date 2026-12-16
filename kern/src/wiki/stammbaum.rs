@@ -1,0 +1,430 @@
+//! Interaktive Stammbäume.
+//!
+//! Ein Stammbaum ist ein Artikel (unter „Stammbäume“), in dessen Kopf steht,
+//! wer im Baum steht und wo. Die Beziehungen stehen bei den Charakteren und
+//! gelten so in jedem Baum; nur Linien zu Platzhaltern („unbekannte Mutter“)
+//! stehen im Baum selbst. Ein Platzhalter lässt sich später in einen Artikel
+//! umwandeln, seine Linien wandern dann zu den Charakteren.
+//!
+//! Beziehungsarten, deren Kennung auf `eltern` endet (Elternteil,
+//! Adoptivelternteil, unehelicher Elternteil), ordnen den Baum nach
+//! Generationen; ihr Gegenstück ist die Kind-Seite.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+
+use super::suche::grundform;
+use super::{Bezug, Kurz, Wiki, schreiben};
+use crate::ablage;
+use crate::artikel::Artikel;
+use crate::artikel::kopf::{Baumlinie, Baumperson, Beziehung, Stammbaum, jetzt};
+use crate::fehler::{Ergebnis, Fehler};
+use crate::kennung::Kennung;
+use crate::sicht::Sicht;
+
+/// So beginnt die Kennung eines Platzhalters.
+pub const PLATZHALTER: &str = "platz-";
+/// Die Unter-Kategorie, in der neue Stammbäume landen.
+pub const UNTER: &str = "Stammbäume";
+
+pub fn ist_platzhalter(id: &str) -> bool {
+    id.starts_with(PLATZHALTER)
+}
+
+/// Die Art beschreibt einen Elternteil.
+pub fn ist_elternart(art: &str) -> bool {
+    art.ends_with("eltern")
+}
+
+/// Der Baum zum Anzeigen.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Baumansicht {
+    pub kennung: String,
+    pub titel: String,
+    /// So, wie er gespeichert ist; die Oberfläche schickt ihn geändert zurück.
+    pub roh: Stammbaum,
+    pub familie: Option<Bezug>,
+    pub personen: Vec<Baumknoten>,
+    pub linien: Vec<Baumverbindung>,
+    pub arten: Vec<Linienart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Baumknoten {
+    pub id: String,
+    pub titel: String,
+    pub platzhalter: bool,
+    pub artikel: Option<Kurz>,
+    /// Der Rahmen, der gilt.
+    pub rahmen: String,
+    /// Der eigene Rahmen des Charakters, wenn er einen hat.
+    pub eigener_rahmen: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    /// Glaube, Organisation, Volk und andere Felder mit `im_stammbaum`.
+    pub symbole: Vec<Baumsymbol>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Baumsymbol {
+    pub feld: String,
+    pub kennung: String,
+    pub titel: String,
+    pub bild: Option<String>,
+}
+
+/// Eine Linie im Baum, in fester Richtung: `nach` ist für `von` die `art`.
+/// Bei Eltern-Linien ist `nach` der Elternteil und `von` das Kind.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Baumverbindung {
+    pub von: String,
+    pub art: String,
+    pub artname: String,
+    pub nach: String,
+    pub name: Option<String>,
+    pub eltern: bool,
+    pub nur_spielleitung: bool,
+    /// Die Linie steht im Baum (zu einem Platzhalter), nicht bei einem Charakter.
+    pub im_baum: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Linienart {
+    pub kennung: String,
+    pub name: String,
+    pub gegenstueck: Option<String>,
+    pub frei: bool,
+    pub eltern: bool,
+}
+
+/// Der Schlüssel einer Linie, unabhängig davon, von welcher Seite sie
+/// gespeichert ist.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Schluessel {
+    art: String,
+    a: String,
+    b: String,
+    name: Option<String>,
+}
+
+impl Wiki<'_> {
+    fn gegenstueck(&self, art: &str) -> Option<&str> {
+        self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art).and_then(|a| a.gegenstueck.as_deref())
+    }
+
+    /// Bringt eine Beziehung in feste Richtung: Eltern-Arten bleiben bei der
+    /// Kind-Seite stehen, sonst gilt die Art mit der kleineren Kennung.
+    fn richte(&self, von: &str, art: &str, nach: &str) -> (String, String, String) {
+        if let Some(g) = self.gegenstueck(art) {
+            let drehen = if ist_elternart(g) != ist_elternart(art) { ist_elternart(g) } else { g < art };
+            if drehen {
+                return (nach.to_string(), g.to_string(), von.to_string());
+            }
+        }
+        (von.to_string(), art.to_string(), nach.to_string())
+    }
+
+    fn schluessel(&self, von: &str, art: &str, nach: &str, name: Option<&str>) -> Schluessel {
+        let (mut a, art, mut b) = self.richte(von, art, nach);
+        if self.gegenstueck(&art).is_none() && b < a {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let frei = self.aufbau.beziehungsarten.iter().any(|x| x.kennung == art && x.frei);
+        let name = name.filter(|_| frei).map(|n| grundform(n.trim())).filter(|n| !n.is_empty());
+        Schluessel { art, a, b, name }
+    }
+
+    fn artname(&self, art: &str) -> String {
+        self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art).map_or_else(|| art.to_string(), |a| a.name.clone())
+    }
+
+    fn baum_lesen(&self, kennung: &str) -> Ergebnis<(std::path::PathBuf, Artikel, Stammbaum)> {
+        let datei = Kennung::parse(kennung).ok().and_then(|k| self.verzeichnis.datei(&k)).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?;
+        let artikel = Artikel::lies_datei(&datei)?;
+        let baum = artikel.kopf.stammbaum.clone().ok_or_else(|| Fehler::AufbauUngueltig(format!("„{}“ ist kein Stammbaum.", artikel.kopf.titel)))?;
+        Ok((datei, artikel, baum))
+    }
+
+    /// Ändert einen Artikel und speichert ihn, wenn sich etwas geändert hat.
+    fn aendere_artikel(&self, kennung: &str, f: impl FnOnce(&mut Artikel) -> bool) -> Ergebnis<bool> {
+        let datei = Kennung::parse(kennung).ok().and_then(|k| self.verzeichnis.datei(&k)).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?;
+        let mut artikel = Artikel::lies_datei(&datei)?;
+        if !f(&mut artikel) {
+            return Ok(false);
+        }
+        artikel.raeume_auf();
+        artikel.kopf.geaendert = jetzt();
+        ablage::schreibe_atomar(&datei, artikel.schreibe()?.as_bytes())?;
+        Ok(true)
+    }
+
+    /// Der Stammbaum zum Anzeigen.
+    pub fn stammbaum(&self, kennung: &str) -> Ergebnis<Baumansicht> {
+        let (_, artikel, baum) = self.baum_lesen(kennung)?;
+        let ids: HashSet<&str> = baum.personen.iter().map(|p| p.id.as_str()).collect();
+        let mut personen = Vec::new();
+        let mut linien = Vec::new();
+        let mut gesehen = HashSet::new();
+        let mut linie = |w: &Self, von: &str, art: &str, nach: &str, name: Option<&String>, sicht: Option<&Sicht>, im_baum: bool, linien: &mut Vec<Baumverbindung>| {
+            if von == nach || !ids.contains(von) || !ids.contains(nach) || !gesehen.insert(w.schluessel(von, art, nach, name.map(String::as_str))) {
+                return;
+            }
+            let (von, art, nach) = w.richte(von, art, nach);
+            linien.push(Baumverbindung {
+                artname: w.artname(&art),
+                eltern: ist_elternart(&art),
+                von,
+                art,
+                nach,
+                name: name.cloned(),
+                nur_spielleitung: sicht.is_some_and(|s| *s != Sicht::Alle),
+                im_baum,
+            });
+        };
+        for p in &baum.personen {
+            if ist_platzhalter(&p.id) {
+                personen.push(Baumknoten {
+                    id: p.id.clone(),
+                    titel: p.name.clone().unwrap_or_else(|| "Unbekannt".into()),
+                    platzhalter: true,
+                    artikel: None,
+                    rahmen: baum.rahmen.clone(),
+                    eigener_rahmen: None,
+                    x: p.x,
+                    y: p.y,
+                    symbole: Vec::new(),
+                });
+                continue;
+            }
+            let Some(e) = self.verzeichnis.finde_str(&p.id) else { continue };
+            for b in &e.such.beziehungen {
+                linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), false, &mut linien);
+            }
+            let mut symbole: Vec<Baumsymbol> = e
+                .such
+                .angaben
+                .iter()
+                .filter(|a| self.felddef(&e.typ, &a.feld).is_some_and(|d| d.im_stammbaum))
+                .filter_map(|a| {
+                    let z = self.verzeichnis.finde_str(&a.wert)?;
+                    Some(Baumsymbol { feld: self.felddef(&e.typ, &a.feld).map_or_else(|| a.feld.clone(), |d| d.name.clone()), kennung: a.wert.clone(), titel: z.titel.clone(), bild: self.bildpfad(&z.bild) })
+                })
+                .collect();
+            symbole.dedup_by(|a, b| a.kennung == b.kennung);
+            personen.push(Baumknoten {
+                id: p.id.clone(),
+                titel: e.titel.clone(),
+                platzhalter: false,
+                artikel: Some(self.kurz(e)),
+                rahmen: e.such.rahmen.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| baum.rahmen.clone()),
+                eigener_rahmen: e.such.rahmen.clone(),
+                x: p.x,
+                y: p.y,
+                symbole,
+            });
+        }
+        for l in &baum.linien {
+            linie(self, &l.von, &l.art, &l.nach, l.name.as_ref(), l.sicht.as_ref(), true, &mut linien);
+        }
+        Ok(Baumansicht {
+            kennung: artikel.kopf.id.als_str().to_string(),
+            titel: artikel.kopf.titel.clone(),
+            familie: baum.familie.as_ref().and_then(|f| self.bezug(f)),
+            roh: baum,
+            personen,
+            linien,
+            arten: self
+                .aufbau
+                .beziehungsarten
+                .iter()
+                .map(|a| Linienart { kennung: a.kennung.clone(), name: a.name.clone(), gegenstueck: a.gegenstueck.clone(), frei: a.frei, eltern: ist_elternart(&a.kennung) })
+                .collect(),
+        })
+    }
+
+    /// Speichert, wer im Baum steht und wo, den Standardrahmen und die
+    /// Platzhalter. Linien zu Personen, die nicht mehr im Baum stehen, fallen weg.
+    pub fn speichere_stammbaum(&self, kennung: &str, mut neu: Stammbaum) -> Ergebnis<()> {
+        let mut gesehen = HashSet::new();
+        neu.personen.retain(|p| !p.id.trim().is_empty() && gesehen.insert(p.id.clone()));
+        for p in &mut neu.personen {
+            p.name = p.name.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        }
+        neu.linien.retain(|l| gesehen.contains(&l.von) && gesehen.contains(&l.nach) && (ist_platzhalter(&l.von) || ist_platzhalter(&l.nach)));
+        self.baum_lesen(kennung)?;
+        self.aendere_artikel(kennung, |a| {
+            let alt = a.kopf.stammbaum.replace(neu.clone());
+            alt.as_ref() != Some(&neu)
+        })?;
+        Ok(())
+    }
+
+    /// Knüpft eine Linie: `nach` ist für `von` die `art`. Zwischen zwei
+    /// Charakteren steht sie danach beim Charakter `von` und gilt in jedem
+    /// Baum; mit einem Platzhalter steht sie im Baum. Eine gleiche Linie
+    /// wird ersetzt, etwa um sie geheim zu machen.
+    pub fn knuepfe(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>, geheim: bool) -> Ergebnis<()> {
+        let Some(artdef) = self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art) else {
+            return Err(Fehler::AufbauUngueltig(format!("Die Beziehungsart „{art}“ gibt es nicht.")));
+        };
+        if von == nach {
+            return Err(Fehler::AufbauUngueltig("Eine Linie braucht zwei verschiedene Personen.".into()));
+        }
+        let name = name.map(str::trim).filter(|n| !n.is_empty() && artdef.frei).map(str::to_string);
+        self.loese(baum, von, art, nach, name.as_deref())?;
+        let sicht = geheim.then_some(Sicht::Spielleiter);
+        if ist_platzhalter(von) || ist_platzhalter(nach) {
+            let (_, _, mut b) = self.baum_lesen(baum)?;
+            b.linien.push(Baumlinie { von: von.into(), art: art.into(), nach: nach.into(), name, sicht });
+            self.aendere_artikel(baum, |a| {
+                a.kopf.stammbaum = Some(b);
+                true
+            })?;
+        } else {
+            let ziel = Kennung::parse(nach)?;
+            self.aendere_artikel(von, |a| {
+                a.kopf.beziehungen.push(Beziehung { art: art.into(), ziel, name, zeit: None, sicht });
+                true
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Löst eine Linie, gleich von welcher Seite sie gespeichert ist.
+    /// Liefert, ob es sie gab und ob sie geheim war.
+    pub fn loese(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>) -> Ergebnis<Option<bool>> {
+        let gesucht = self.schluessel(von, art, nach, name);
+        let mut gefunden = None;
+        for traeger in [von, nach] {
+            if ist_platzhalter(traeger) || self.verzeichnis.finde_str(traeger).is_none() {
+                continue;
+            }
+            self.aendere_artikel(traeger, |a| {
+                let vorher = a.kopf.beziehungen.len();
+                a.kopf.beziehungen.retain(|b| {
+                    let weg = self.schluessel(traeger, &b.art, b.ziel.als_str(), b.name.as_deref()) == gesucht;
+                    if weg {
+                        gefunden = Some(gefunden.unwrap_or(false) || b.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
+                    }
+                    !weg
+                });
+                a.kopf.beziehungen.len() != vorher
+            })?;
+        }
+        if ist_platzhalter(von) || ist_platzhalter(nach) {
+            self.aendere_artikel(baum, |a| {
+                let Some(b) = a.kopf.stammbaum.as_mut() else { return false };
+                let vorher = b.linien.len();
+                b.linien.retain(|l| {
+                    let weg = self.schluessel(&l.von, &l.art, &l.nach, l.name.as_deref()) == gesucht;
+                    if weg {
+                        gefunden = Some(gefunden.unwrap_or(false) || l.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
+                    }
+                    !weg
+                });
+                b.linien.len() != vorher
+            })?;
+        }
+        Ok(gefunden)
+    }
+
+    /// Setzt den eigenen Rahmen eines Charakters; ohne gilt der des Baumes.
+    pub fn setze_rahmen(&self, kennung: &str, rahmen: Option<&str>) -> Ergebnis<()> {
+        let rahmen = rahmen.map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+        self.aendere_artikel(kennung, |a| std::mem::replace(&mut a.kopf.rahmen, rahmen.clone()) != rahmen)?;
+        Ok(())
+    }
+
+    /// Legt einen Stammbaum unter „Stammbäume“ an. Mit einer Familie stehen
+    /// ihre Mitglieder zum Start darin, nebeneinander und noch ohne Linien.
+    pub fn lege_stammbaum_an(&self, titel: &str, rahmen: &str, familie: Option<&str>) -> Ergebnis<Kennung> {
+        let ziel = grundform(UNTER);
+        let (typ, unter) = self
+            .aufbau
+            .kategorien
+            .iter()
+            .find_map(|k| k.unter.iter().find(|u| grundform(u) == ziel).map(|u| (k.kennung.clone(), u.clone())))
+            .ok_or_else(|| Fehler::AufbauUngueltig(format!("Es gibt keine Unter-Kategorie „{UNTER}“. Lege sie unter „Kategorien und Felder“ an.")))?;
+        let familie = match familie.filter(|f| !f.trim().is_empty()) {
+            Some(f) => Some(self.verzeichnis.finde_str(f).ok_or_else(|| Fehler::ArtikelFehlt(f.to_string()))?.kennung.clone()),
+            None => None,
+        };
+        let mut mitglieder: Vec<String> = Vec::new();
+        if let Some(f) = &familie {
+            for m in self.mitglieder(f) {
+                if !mitglieder.contains(&m.artikel.kennung) {
+                    mitglieder.push(m.artikel.kennung);
+                }
+            }
+        }
+        let personen = mitglieder
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| Baumperson { id, name: None, x: (i % 6) as f64 * 200.0, y: (i / 6) as f64 * 320.0 })
+            .collect();
+        let baum = Stammbaum { rahmen: rahmen.to_string(), familie, personen, linien: Vec::new() };
+        schreiben::lege_an_mit(self.verzeichnis, self.aufbau, titel, &typ, Some(&unter), None, |k| k.stammbaum = Some(baum))
+    }
+
+    /// Macht aus einem Platzhalter einen Artikel. Seine Linien zu
+    /// Charakteren wandern zu diesen; Linien zu anderen Platzhaltern bleiben
+    /// im Baum.
+    pub fn wandle_platzhalter(&self, baum: &str, platz: &str, typ: &str, unter: Option<&str>) -> Ergebnis<Kennung> {
+        let (_, _, mut b) = self.baum_lesen(baum)?;
+        let person = b.personen.iter().find(|p| p.id == platz && ist_platzhalter(&p.id)).ok_or_else(|| Fehler::ArtikelFehlt(platz.to_string()))?;
+        let name = person.name.clone().unwrap_or_else(|| "Unbekannt".into());
+        let neu = schreiben::lege_an(self.verzeichnis, self.aufbau, &name, typ, unter, None)?;
+        let id = neu.als_str().to_string();
+        for p in &mut b.personen {
+            if p.id == platz {
+                p.id = id.clone();
+                p.name = None;
+            }
+        }
+        let mut bleiben = Vec::new();
+        for mut l in std::mem::take(&mut b.linien) {
+            for ende in [&mut l.von, &mut l.nach] {
+                if ende == platz {
+                    *ende = id.clone();
+                }
+            }
+            if ist_platzhalter(&l.von) || ist_platzhalter(&l.nach) {
+                bleiben.push(l);
+                continue;
+            }
+            // Die Linie kommt zum Charakter, den es schon gab; der neue steht noch nicht im Verzeichnis.
+            let (traeger, art, ziel) = if l.von == id {
+                match self.gegenstueck(&l.art) {
+                    Some(g) => (l.nach.clone(), g.to_string(), l.von.clone()),
+                    None => (l.nach.clone(), l.art.clone(), l.von.clone()),
+                }
+            } else {
+                (l.von.clone(), l.art.clone(), l.nach.clone())
+            };
+            let ziel = Kennung::parse(&ziel)?;
+            self.aendere_artikel(&traeger, |a| {
+                a.kopf.beziehungen.push(Beziehung { art, ziel, name: l.name.clone(), zeit: None, sicht: l.sicht.clone() });
+                true
+            })?;
+        }
+        b.linien = bleiben;
+        self.aendere_artikel(baum, |a| {
+            a.kopf.stammbaum = Some(b);
+            true
+        })?;
+        Ok(neu)
+    }
+
+    /// Die Stammbäume, in denen ein Artikel steht oder deren Familie er ist.
+    pub fn stammbaeume_zu(&self, kennung: &str) -> Vec<Bezug> {
+        let mut aus: Vec<Bezug> = self
+            .verzeichnis
+            .eintraege()
+            .filter(|e| e.such.stammbaum.as_ref().is_some_and(|(familie, personen)| familie.as_deref() == Some(kennung) || personen.iter().any(|p| p == kennung)))
+            .filter_map(|e| self.bezug(&e.kennung))
+            .collect();
+        aus.sort_by(|a, b| super::vergleich(&a.titel, &b.titel));
+        aus
+    }
+}

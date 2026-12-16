@@ -858,6 +858,10 @@ export interface Ansicht {
   erwaehnungen: Erwaehnung[];
   /** Familien und Organisationen: wer über ein Feld dazugehört. */
   mitglieder?: Mitglied[] | null;
+  /** Ist selbst ein Stammbaum. */
+  ist_stammbaum?: boolean;
+  /** Stammbäume, in denen der Artikel steht oder deren Familie er ist. */
+  stammbaeume?: Bezug[];
   erstellt: string;
   geaendert: string;
 }
@@ -1057,6 +1061,80 @@ export interface Setzung {
 }
 
 export const ladeVorschlaege = (id: string, kennung: string | null, absaetze: string[]) => invoke<Vorschlaege>("wiki_vorschlaege", { id, kennung, absaetze });
+// ---------- Stammbäume ----------
+
+export interface Baumperson {
+  id: string;
+  /** Nur bei Platzhaltern. */
+  name?: string | null;
+  x: number;
+  y: number;
+}
+export interface Baumlinie {
+  von: string;
+  art: string;
+  nach: string;
+  name?: string | null;
+  sicht?: unknown;
+}
+/** Ein Stammbaum, wie er gespeichert ist. */
+export interface Stammbaum {
+  rahmen: string;
+  familie?: string | null;
+  personen?: Baumperson[];
+  linien?: Baumlinie[];
+}
+export interface Baumknoten {
+  id: string;
+  titel: string;
+  platzhalter: boolean;
+  artikel: Kurz | null;
+  rahmen: string;
+  eigener_rahmen: string | null;
+  x: number;
+  y: number;
+  symbole: { feld: string; kennung: string; titel: string; bild: string | null }[];
+}
+/** `nach` ist für `von` die `art`; bei Eltern-Linien ist `nach` der Elternteil. */
+export interface Baumverbindung {
+  von: string;
+  art: string;
+  artname: string;
+  nach: string;
+  name: string | null;
+  eltern: boolean;
+  nur_spielleitung: boolean;
+  im_baum: boolean;
+}
+export interface Linienart {
+  kennung: string;
+  name: string;
+  gegenstueck: string | null;
+  frei: boolean;
+  eltern: boolean;
+}
+export interface Baumansicht {
+  kennung: string;
+  titel: string;
+  roh: Stammbaum;
+  familie: Bezug | null;
+  personen: Baumknoten[];
+  linien: Baumverbindung[];
+  arten: Linienart[];
+}
+export const ladeStammbaum = (id: string, kennung: string) => invoke<Baumansicht>("wiki_stammbaum", { id, kennung });
+export const speichereStammbaum = (id: string, kennung: string, baum: Stammbaum) => invoke<void>("wiki_stammbaum_speichern", { id, kennung, baum });
+export const legeStammbaumAn = (id: string, titel: string, rahmen: string, familie: string | null) => invoke<string>("wiki_stammbaum_anlegen", { id, titel, rahmen, familie });
+export const knuepfeLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null, geheim: boolean) =>
+  invoke<void>("wiki_linie_knuepfen", { id, baum, von, art, nach, name, geheim });
+export const loeseLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null) =>
+  invoke<boolean | null>("wiki_linie_loesen", { id, baum, von, art, nach, name });
+export const setzeRahmen = (id: string, kennung: string, rahmen: string | null) => invoke<void>("wiki_rahmen_setzen", { id, kennung, rahmen });
+export const wandlePlatzhalter = (id: string, baum: string, platz: string, typ: string, unter: string | null) =>
+  invoke<string>("wiki_platzhalter_umwandeln", { id, baum, platz, typ, unter });
+/** Speichert ein PNG (Base64) an einem Ort nach Wahl; liefert den Pfad oder null. */
+export const speichereBild = (name: string, daten: string) => invoke<string | null>("bild_speichern", { name, daten });
+
 // ---------- Lese-Ecke ----------
 
 export interface Leseordner {

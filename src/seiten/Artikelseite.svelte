@@ -14,6 +14,7 @@
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
+  import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -28,6 +29,7 @@
     merkeBesuch,
     platzhalterbild,
     schmuckteil,
+    stammbaumseite,
     standart,
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
@@ -90,6 +92,9 @@
   }
 
   /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
+  /** Der Dialog „Neuer Stammbaum“ ist offen. */
+  let baumAnlegen = $state(false);
+
   // ---------- Lese-Ecke ----------
   $effect(() => {
     if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
@@ -279,6 +284,11 @@
         <Knopf art="still" aria-pressed={favorit} onclick={schalteFavorit} title={favorit ? "Aus den Favoriten nehmen" : "In der Lese-Ecke merken"}>
           <span class="stern" class:an={favorit}><Zeichen name="stern" /></span> {favorit ? "Gemerkt" : "Merken"}
         </Knopf>
+        {#if a.ist_stammbaum}
+          <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
+        {:else if a.typ === "familien" && !leser.lesemodus}
+          <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
+        {/if}
         {#if !leser.lesemodus}
           <Knopf art="neben" onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
         {/if}
@@ -407,6 +417,21 @@
           </section>
         {/if}
 
+        {#if (a.stammbaeume ?? []).length > 0}
+          <section class="stammbaeume" aria-labelledby="stammbaeume-titel">
+            <span class="trennlinie" style:--bild={`url("${schmuckteil("trennlinie")}")`} aria-hidden="true"></span>
+            <h2 id="stammbaeume-titel">Stammbäume <span class="zahl">{`· ${a.stammbaeume!.length}`}</span></h2>
+            <ul class="baumliste">
+              {#each a.stammbaeume! as b (b.kennung)}
+                <li>
+                  <Zeichen name="baum" />
+                  <a href="#{stammbaumseite(bereich, b.kennung)}" onclick={(e) => (e.preventDefault(), gehe(stammbaumseite(bereich, b.kennung), e))}>{b.titel}</a>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+
         {#if a.erwaehnungen.length > 0}
           {@const n = a.erwaehnungen.length}
           {@const alle = alleErwaehnungen === seite}
@@ -490,6 +515,18 @@
       {/if}
     </div>
   </div>
+  {#if baumAnlegen}
+    <StammbaumAnlegen
+      {bereich}
+      familie={kennung}
+      vorschlag="Stammbaum {a.titel}"
+      onabbrechen={() => (baumAnlegen = false)}
+      onfertig={(k) => {
+        baumAnlegen = false;
+        z.flaeche.zeige(stammbaumseite(bereich, k));
+      }}
+    />
+  {/if}
 {/if}
 
 <style>
@@ -725,6 +762,7 @@
   .untereintraege h2,
   .karten h2,
   .mitglieder h2,
+  .stammbaeume h2,
   .erwaehnt h2 {
     margin: var(--abstand-6) 0 var(--abstand-3);
     padding-bottom: var(--abstand-1);
@@ -808,6 +846,20 @@
   .stern.an :global(svg) {
     fill: currentColor;
   }
+  .baumliste {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2) var(--abstand-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .baumliste li {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
+  }
+  .stammbaeume .zahl,
   .mitglieder .zahl,
   .erwaehnt .zahl {
     font-family: var(--schrift-text);

@@ -131,6 +131,13 @@ vi.mock("./lib/kern", async (original) => ({
   ladeListen: vi.fn(),
   speichereListen: vi.fn(),
   ladeLeseEcke: vi.fn(async () => ({ artikel: {} })),
+  ladeStammbaum: vi.fn(),
+  speichereStammbaum: vi.fn(),
+  legeStammbaumAn: vi.fn(),
+  knuepfeLinie: vi.fn(),
+  loeseLinie: vi.fn(),
+  setzeRahmen: vi.fn(),
+  wandlePlatzhalter: vi.fn(),
   speichereLeseEcke: vi.fn(),
   ladeGrosseLeseEcke: vi.fn(),
 }));
@@ -253,6 +260,15 @@ import {
   ladeListen,
   speichereListen,
   ladeLeseEcke,
+  ladeStammbaum,
+  speichereStammbaum,
+  legeStammbaumAn,
+  knuepfeLinie,
+  loeseLinie,
+  setzeRahmen,
+  wandlePlatzhalter,
+  type Baumansicht,
+  type Stammbaum,
   speichereLeseEcke,
   ladeGrosseLeseEcke,
   type LeseEcke,
@@ -3092,6 +3108,109 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Elfen"]));
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Bäcker", "Elfen"]));
+    });
+  });
+
+  describe("Stammbäume", () => {
+    const baum = (): Baumansicht => ({
+      kennung: "baum00001",
+      titel: "Stammbaum Müller",
+      roh: {
+        rahmen: "gewoehnlich-gold",
+        familie: "fam000001",
+        personen: [
+          { id: "anna00001", x: 0, y: 0 },
+          { id: "bert00001", x: 200, y: 0 },
+          { id: "platz-x1", name: "Unbekannte Mutter", x: 400, y: 0 },
+        ],
+      },
+      familie: { kennung: "fam000001", titel: "Haus Müller", nur_spielleitung: false },
+      personen: [
+        { id: "anna00001", titel: "Anna", platzhalter: false, artikel: anna, rahmen: "hoher-adel-rot", eigener_rahmen: "hoher-adel-rot", x: 0, y: 0, symbole: [{ feld: "Volk", kennung: "elfen0001", titel: "Elfen", bild: null }] },
+        { id: "bert00001", titel: "Bert", platzhalter: false, artikel: bert, rahmen: "gewoehnlich-gold", eigener_rahmen: null, x: 200, y: 0, symbole: [] },
+        { id: "platz-x1", titel: "Unbekannte Mutter", platzhalter: true, artikel: null, rahmen: "gewoehnlich-gold", eigener_rahmen: null, x: 400, y: 0, symbole: [] },
+      ],
+      linien: [{ von: "anna00001", art: "ehe", artname: "Ehe", nach: "bert00001", name: null, eltern: false, nur_spielleitung: false, im_baum: false }],
+      arten: [
+        { kennung: "eltern", name: "Elternteil", gegenstueck: "kind", frei: false, eltern: true },
+        { kennung: "kind", name: "Kind", gegenstueck: "eltern", frei: false, eltern: false },
+        { kennung: "ehe", name: "Ehe", gegenstueck: null, frei: false, eltern: false },
+      ],
+    });
+
+    it("öffnet den Baum aus dem Artikel, knüpft Linien, ordnet und wählt Rahmen", async () => {
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({
+        ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"),
+        ...(kennung === "anna00001" ? { ist_stammbaum: true } : {}),
+        stammbaeume: [{ kennung: "baum00001", titel: "Stammbaum Müller", nur_spielleitung: false }],
+      }));
+      vi.mocked(ladeStammbaum).mockImplementation(async () => baum());
+      let gespeichert: Stammbaum | null = null;
+      vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, b) => void (gespeichert = b));
+      vi.mocked(knuepfeLinie).mockResolvedValue(undefined);
+      vi.mocked(loeseLinie).mockResolvedValue(false);
+      vi.mocked(setzeRahmen).mockResolvedValue(undefined);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      // Unten im Artikel stehen die Stammbäume, in denen er vorkommt.
+      expect(await screen.findByRole("heading", { name: /Stammbäume · 1/ })).toBeTruthy();
+      await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum öffnen/ }));
+      expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
+      await waitFor(() => expect(ladeStammbaum).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
+      expect(screen.getByRole("button", { name: "Anna öffnen" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Platzhalter Unbekannte Mutter bearbeiten" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Volk: Elfen" })).toBeTruthy();
+      const bilder = Array.from(document.querySelectorAll<HTMLImageElement>(".rahmenbild")).map((b) => b.getAttribute("src"));
+      expect(bilder).toEqual(["/rahmen/hoher-adel-rot.png", "/rahmen/gewoehnlich-gold.png", "/rahmen/gewoehnlich-gold.png"]);
+
+      // Ohne Ziehen: über das Zahnrad eine Linie knüpfen.
+      await fireEvent.click(screen.getByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));
+      const fenster = within(screen.getByRole("dialog", { name: "Bert" }));
+      expect(fenster.getByText("Ehe: Anna und Bert")).toBeTruthy();
+      await fireEvent.change(fenster.getByRole("combobox", { name: "Linie knüpfen zu" }), { target: { value: "anna00001" } });
+      await fireEvent.click(fenster.getByRole("button", { name: "Weiter" }));
+      const neu = within(await screen.findByRole("dialog", { name: "Neue Linie" }));
+      await fireEvent.click(neu.getByRole("radio", { name: "Anna ist Elternteil von Bert" }));
+      await fireEvent.click(neu.getByRole("checkbox", { name: "Nur für die Spielleitung" }));
+      await fireEvent.click(neu.getByRole("button", { name: "Linie knüpfen" }));
+      await waitFor(() => expect(knuepfeLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null, true));
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(loeseLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null));
+
+      // Rahmen je Person.
+      await fireEvent.click(screen.getByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));
+      await fireEvent.click(within(screen.getByRole("dialog", { name: "Bert" })).getByRole("radio", { name: "Kleiner Adel · Silber" }));
+      await waitFor(() => expect(setzeRahmen).toHaveBeenCalledWith("abcdefgh12345", "bert00001", "kleiner-adel-silber"));
+      await fireEvent.click(within(screen.getByRole("dialog", { name: "Bert" })).getByRole("button", { name: "Schließen" }));
+
+      // Nach Generationen ordnen: verheiratete stehen nebeneinander, der Platzhalter ohne Linie darunter.
+      await fireEvent.click(screen.getByRole("button", { name: "Nach Generationen ordnen" }));
+      await waitFor(() => expect(gespeichert).not.toBeNull());
+      const orte = Object.fromEntries((gespeichert!.personen ?? []).map((p) => [p.id, [p.x, p.y]]));
+      expect(orte["anna00001"][1]).toBe(orte["bert00001"][1]);
+      expect(orte["platz-x1"][1]).toBeGreaterThan(orte["anna00001"][1]);
+      expect(gespeichert!.personen?.find((p) => p.id === "platz-x1")?.name).toBe("Unbekannte Mutter");
+
+      // Ein Klick auf eine Person öffnet ihren Artikel.
+      await fireEvent.click(screen.getByRole("button", { name: "Bert öffnen" }));
+      await waitFor(() => expect(ladeArtikelansicht).toHaveBeenLastCalledWith("abcdefgh12345", "bert00001"));
+    }, 15000);
+
+    it("legt aus einer Familie einen Baum an", async () => {
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({ ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"), typ: "familien" }));
+      vi.mocked(legeStammbaumAn).mockResolvedValue("baum00001");
+      vi.mocked(ladeStammbaum).mockImplementation(async () => baum());
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum anlegen/ }));
+      const fenster = within(screen.getByRole("dialog", { name: "Neuer Stammbaum" }));
+      expect((fenster.getByRole("textbox", { name: "Titel" }) as HTMLInputElement).value).toBe("Stammbaum Anna");
+      await fireEvent.click(fenster.getByRole("radio", { name: "Hoher Adel · Gold" }));
+      await fireEvent.click(fenster.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() => expect(legeStammbaumAn).toHaveBeenCalledWith("abcdefgh12345", "Stammbaum Anna", "hoher-adel-gold", "anna00001"));
+      expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
     });
   });
 

@@ -729,6 +729,38 @@ geaendert = "2026-12-16T09:30:00Z"
 Gelöschte Artikel bleiben in der Datei stehen und erscheinen in der Lese-Ecke
 als „gelöschter Artikel“.
 
+## Stammbäume
+
+Ein Stammbaum ist ein Artikel in der Unter-Kategorie „Stammbäume“ (meist unter
+Welt-Zeit). Sein Kopf trägt `stammbaum`. Dort steht nur, wer im Baum ist und
+wo er steht. Die Beziehungen selbst stehen beim Charakter unter `beziehungen`
+und gelten damit in jedem Baum.
+
+```yaml
+stammbaum:
+  rahmen: gewoehnlich-gold        # Standardrahmen des Baums
+  familie: kanka1234567           # der Familienartikel, aus dem er entstand
+  personen:
+    - { id: kanka1234567, x: 0, y: 0 }       # x, y: Mitte oben des Rahmens
+    - { id: platz-k3j9, name: Unbekannte Mutter, x: 200, y: 0 }
+  linien:                         # nur Linien mit einem Platzhalter
+    - { von: kanka1234567, art: eltern, nach: platz-k3j9 }
+```
+
+- Eine Beziehung `{ art: eltern, ziel: X }` bei Artikel A heißt: X ist ein
+  Elternteil von A. Gegenstücke (etwa `kind`) speichert die App immer beim
+  Kind als `eltern`, damit jede Linie nur einmal vorkommt.
+- `sicht: spielleitung` bei einer Beziehung macht sie geheim; Spieler sehen
+  sie nicht, die Spielleitung sieht sie gestrichelt.
+- Platzhalter haben eine Kennung mit `platz-` und leben nur in diesem Baum.
+  Beim Umwandeln entsteht ein Artikel, und ihre Linien wandern als Beziehungen
+  dorthin.
+- Ein Charakter kann im Kopf `rahmen` tragen (etwa `hoher-adel-gold`). Er gilt
+  in jedem Baum; ohne ihn gilt der Standardrahmen des Baums.
+- Die 18 Rahmen liegen in der App unter `rahmen/<stil>-<farbe>.png`.
+- Ein erneuter Kanka-Import behält die Beziehungen aus der App, ergänzt die aus
+  Kanka und behält `rahmen` und `stammbaum`.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

@@ -1,0 +1,1050 @@
+<script lang="ts">
+  // Ein Stammbaum zum Ansehen und Bearbeiten. Die Fläche lässt sich mit
+  // Maus, Tastatur und Finger verschieben und zoomen. Ein Klick auf eine
+  // Person öffnet ihren Artikel, Ziehen verschiebt sie, Ziehen am Punkt
+  // unter dem Rahmen knüpft eine Linie zu einer anderen Person. Über das
+  // Zahnrad an einer Person geht alles auch ohne Ziehen.
+  import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  import Rahmenwahl from "../ansichten/Rahmenwahl.svelte";
+  import Hinweis from "../design/Hinweis.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
+  import { baumAlsBild } from "../lib/baumbild";
+  import {
+    dateiUrl,
+    fehlertext,
+    knuepfeLinie,
+    ladeStammbaum,
+    legeArtikelAn,
+    loeseLinie,
+    setzeRahmen,
+    speichereBild,
+    speichereStammbaum,
+    wandlePlatzhalter,
+    type Baumansicht,
+    type Baumknoten,
+    type Baumverbindung,
+    type Kurz,
+    type Linienart,
+    type Stammbaum,
+  } from "../lib/kern";
+  import { rahmen as rahmenVon, rahmenbild } from "../lib/rahmen";
+  import { RAHMEN_B, RAHMEN_H, linienmitte, linienstil, linienweg, ordneNachGenerationen, umriss } from "../lib/stammbaum";
+  import { artikelseite, artikeltitel, ladeUebersicht, uebersichten } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  const z = holeZustand();
+
+  let baum = $state<Baumansicht | null>(null);
+  let fehler = $state<string | null>(null);
+
+  async function lade() {
+    try {
+      baum = await ladeStammbaum(bereich, kennung);
+      artikeltitel[`artikel:${bereich}:${kennung}`] = baum.titel;
+      fehler = null;
+    } catch (f) {
+      fehler = fehlertext(f);
+    }
+  }
+  $effect(() => {
+    void lade().then(() => requestAnimationFrame(einpassen));
+    if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
+  });
+
+  const ort = $derived(new Map((baum?.personen ?? []).map((p) => [p.id, p])));
+
+  // ---------- Ansicht: verschieben und zoomen ----------
+
+  let flaeche = $state<HTMLDivElement | null>(null);
+  let tx = $state(0);
+  let ty = $state(0);
+  let s = $state(1);
+  const KLEINST = 0.15;
+  const GROESST = 3;
+
+  function zoome(faktor: number, um?: { x: number; y: number }) {
+    const r = flaeche?.getBoundingClientRect();
+    const px = um?.x ?? (r ? r.width / 2 : 0);
+    const py = um?.y ?? (r ? r.height / 2 : 0);
+    const neu = Math.min(GROESST, Math.max(KLEINST, s * faktor));
+    tx = px - ((px - tx) * neu) / s;
+    ty = py - ((py - ty) * neu) / s;
+    s = neu;
+  }
+
+  function einpassen() {
+    if (!flaeche || !baum) return;
+    const r = flaeche.getBoundingClientRect();
+    const u = umriss(baum.personen);
+    const breite = r.width || 800;
+    const hoehe = r.height || 600;
+    s = Math.min(1.2, Math.max(KLEINST, Math.min(breite / u.b, hoehe / u.h)));
+    tx = (breite - u.b * s) / 2 - u.x * s;
+    ty = (hoehe - u.h * s) / 2 - u.y * s;
+  }
+
+  /** Bildschirmpunkt (in der Fläche) zu Baumpunkt. */
+  function welt(clientX: number, clientY: number) {
+    const r = flaeche!.getBoundingClientRect();
+    return { x: (clientX - r.left - tx) / s, y: (clientY - r.top - ty) / s };
+  }
+
+  const zeiger = new Map<number, { x: number; y: number }>();
+  let schwenk = $state<{ x: number; y: number; tx: number; ty: number } | null>(null);
+  let zange: { abstand: number; s: number } | null = null;
+
+  function flaecheRunter(e: PointerEvent) {
+    if (e.target !== flaeche && !(e.target as HTMLElement).classList?.contains("ebene")) return;
+    zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    flaeche?.setPointerCapture?.(e.pointerId);
+    if (zeiger.size === 1) schwenk = { x: e.clientX, y: e.clientY, tx, ty };
+    if (zeiger.size === 2) {
+      const [a, b] = [...zeiger.values()];
+      zange = { abstand: Math.hypot(a.x - b.x, a.y - b.y), s };
+      schwenk = null;
+    }
+  }
+  function flaecheZiehen(e: PointerEvent) {
+    if (verschieben || knuepfen) return ziehen(e);
+    if (!zeiger.has(e.pointerId)) return;
+    zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (zange && zeiger.size === 2) {
+      const [a, b] = [...zeiger.values()];
+      const r = flaeche!.getBoundingClientRect();
+      const mitte = { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
+      zoome((zange.s * Math.hypot(a.x - b.x, a.y - b.y)) / zange.abstand / s, mitte);
+    } else if (schwenk) {
+      tx = schwenk.tx + e.clientX - schwenk.x;
+      ty = schwenk.ty + e.clientY - schwenk.y;
+    }
+  }
+  function flaecheHoch(e: PointerEvent) {
+    if (verschieben || knuepfen) return loslassen(e);
+    zeiger.delete(e.pointerId);
+    if (zeiger.size < 2) zange = null;
+    if (zeiger.size === 0) schwenk = null;
+  }
+  function rad(e: WheelEvent) {
+    e.preventDefault();
+    const r = flaeche!.getBoundingClientRect();
+    zoome(Math.exp(-e.deltaY * 0.0015), { x: e.clientX - r.left, y: e.clientY - r.top });
+  }
+  function taste(e: KeyboardEvent) {
+    if (e.target !== flaeche) return;
+    const schritt = 60;
+    const aktion: Record<string, () => void> = {
+      ArrowLeft: () => (tx += schritt),
+      ArrowRight: () => (tx -= schritt),
+      ArrowUp: () => (ty += schritt),
+      ArrowDown: () => (ty -= schritt),
+      "+": () => zoome(1.2),
+      "=": () => zoome(1.2),
+      "-": () => zoome(1 / 1.2),
+      "0": einpassen,
+    };
+    if (aktion[e.key]) {
+      e.preventDefault();
+      aktion[e.key]();
+    }
+  }
+
+  // ---------- Personen verschieben, Linien ziehen ----------
+
+  let verschieben = $state<{ id: string; dx: number; dy: number; start: { x: number; y: number }; bewegt: boolean } | null>(null);
+  let knuepfen = $state<{ von: string; x: number; y: number } | null>(null);
+  /** Nach einem Ziehen löst das Loslassen keinen Klick aus. */
+  let gezogen = false;
+
+  function personRunter(e: PointerEvent, p: Baumknoten) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const w = welt(e.clientX, e.clientY);
+    verschieben = { id: p.id, dx: w.x - p.x, dy: w.y - p.y, start: { x: e.clientX, y: e.clientY }, bewegt: false };
+    gezogen = false;
+    flaeche?.setPointerCapture?.(e.pointerId);
+  }
+  function griffRunter(e: PointerEvent, p: Baumknoten) {
+    e.stopPropagation();
+    e.preventDefault();
+    const w = welt(e.clientX, e.clientY);
+    knuepfen = { von: p.id, x: w.x, y: w.y };
+    flaeche?.setPointerCapture?.(e.pointerId);
+  }
+  function ziehen(e: PointerEvent) {
+    const w = welt(e.clientX, e.clientY);
+    if (knuepfen) {
+      knuepfen = { ...knuepfen, x: w.x, y: w.y };
+      return;
+    }
+    if (!verschieben || !baum) return;
+    if (!verschieben.bewegt && Math.hypot(e.clientX - verschieben.start.x, e.clientY - verschieben.start.y) < 4) return;
+    verschieben.bewegt = true;
+    const p = baum.personen.find((x) => x.id === verschieben!.id);
+    if (p) {
+      p.x = Math.round(w.x - verschieben.dx);
+      p.y = Math.round(w.y - verschieben.dy);
+    }
+  }
+  function loslassen(e: PointerEvent) {
+    if (knuepfen) {
+      const ziel = (document.elementFromPoint?.(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>("[data-person]")?.dataset.person;
+      const von = knuepfen.von;
+      knuepfen = null;
+      if (ziel && ziel !== von) linieWaehlen = { von, nach: ziel };
+      return;
+    }
+    if (verschieben?.bewegt) {
+      gezogen = true;
+      void speichereAnordnung("Person verschoben");
+    }
+    verschieben = null;
+  }
+
+  function oeffne(p: Baumknoten, e: MouseEvent) {
+    if (gezogen) {
+      gezogen = false;
+      return;
+    }
+    if (p.platzhalter) {
+      gewaehlt = p.id;
+      return;
+    }
+    const seite = artikelseite(bereich, p.id);
+    if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
+    else z.flaeche.zeige(seite);
+  }
+
+  // ---------- Speichern mit Rückgängig ----------
+
+  function rohMitOrten(): Stammbaum {
+    const roh = $state.snapshot(baum!.roh) as Stammbaum;
+    const orte = new Map(baum!.personen.map((p) => [p.id, p]));
+    return { ...roh, personen: (roh.personen ?? []).map((p) => ({ ...p, x: orte.get(p.id)?.x ?? p.x, y: orte.get(p.id)?.y ?? p.y })) };
+  }
+
+  async function schritt(name: string, tun: () => Promise<unknown>, zurueck: () => Promise<unknown>) {
+    try {
+      await tun();
+      await lade();
+      z.verlauf.merke({ name, zurueck: () => zurueck().then(lade), wieder: () => tun().then(lade) });
+    } catch (f) {
+      z.melde(`Der Stammbaum ließ sich nicht ändern: ${fehlertext(f)}`);
+      await lade();
+    }
+  }
+
+  async function aendereBaum(name: string, aendern: (b: Stammbaum) => Stammbaum) {
+    if (!baum) return;
+    const vorher = $state.snapshot(baum.roh) as Stammbaum;
+    const nachher = aendern(rohMitOrten());
+    await schritt(name, () => speichereStammbaum(bereich, kennung, nachher), () => speichereStammbaum(bereich, kennung, vorher));
+  }
+
+  async function speichereAnordnung(name: string) {
+    await aendereBaum(name, (b) => b);
+  }
+
+  // ---------- Werkzeuge ----------
+
+  let hinzufuegen = $state(false);
+  let neuerName = $state("");
+  let standardWahl = $state(false);
+  let gewaehlt = $state<string | null>(null);
+  let gewaehlteLinie = $state<Baumverbindung | null>(null);
+  let linieWaehlen = $state<{ von: string; nach: string } | null>(null);
+  let exportiert = $state(false);
+
+  /** Die Mitte der sichtbaren Fläche im Baum, für neue Personen. */
+  function sichtmitte() {
+    const r = flaeche?.getBoundingClientRect();
+    if (!r || !r.width) return { x: 0, y: 0 };
+    return welt(r.left + r.width / 2, r.top + r.height / 3);
+  }
+
+  async function nimmAuf(id: string, name: string | null = null) {
+    const m = sichtmitte();
+    const frei = (baum?.personen ?? []).filter((p) => Math.abs(p.y - m.y) < 100).length;
+    await aendereBaum(name ? "Platzhalter angelegt" : "Person aufgenommen", (b) => ({
+      ...b,
+      personen: [...(b.personen ?? []).filter((p) => p.id !== id), { id, name, x: Math.round(m.x + (frei % 4) * 30), y: Math.round(m.y + (frei % 4) * 30) }],
+    }));
+  }
+
+  function waehleArtikel(a: Kurz) {
+    hinzufuegen = false;
+    if (ort.has(a.kennung)) return z.melde(`„${a.titel}“ steht schon im Baum.`);
+    void nimmAuf(a.kennung);
+  }
+
+  /** Die Kategorie für neue Charaktere: Lebewesen, sonst die erste. */
+  const charakterkategorie = $derived.by(() => {
+    const k = uebersichten[bereich]?.kategorien ?? [];
+    return k.find((x) => x.kennung === "lebewesen") ?? k[0] ?? null;
+  });
+
+  async function neuerCharakter() {
+    const name = neuerName.trim();
+    if (!name || !charakterkategorie) return;
+    hinzufuegen = false;
+    neuerName = "";
+    try {
+      const id = await legeArtikelAn(bereich, name, charakterkategorie.kennung, null);
+      await nimmAuf(id);
+      z.melde(`„${name}“ ist als neuer Artikel unter „${charakterkategorie.name}“ angelegt.`);
+    } catch (f) {
+      z.melde(`Der Charakter ließ sich nicht anlegen: ${fehlertext(f)}`);
+    }
+  }
+
+  function neuerPlatzhalter() {
+    const name = neuerName.trim() || "Unbekannt";
+    hinzufuegen = false;
+    neuerName = "";
+    void nimmAuf(`platz-${Math.random().toString(36).slice(2, 10)}`, name);
+  }
+
+  function nimmRaus(p: Baumknoten) {
+    gewaehlt = null;
+    void aendereBaum(`„${p.titel}“ aus dem Baum genommen`, (b) => ({ ...b, personen: (b.personen ?? []).filter((x) => x.id !== p.id) }));
+  }
+
+  function benenne(p: Baumknoten, name: string) {
+    if (!name.trim() || name.trim() === p.titel) return;
+    void aendereBaum("Platzhalter umbenannt", (b) => ({ ...b, personen: (b.personen ?? []).map((x) => (x.id === p.id ? { ...x, name: name.trim() } : x)) }));
+  }
+
+  function ordne() {
+    if (!baum) return;
+    const neu = new Map(ordneNachGenerationen($state.snapshot(baum.roh.personen ?? []), baum.linien).map((p) => [p.id, p]));
+    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map((p) => neu.get(p.id) ?? p) })).then(() => requestAnimationFrame(einpassen));
+  }
+
+  function waehleStandard(r: string | null) {
+    standardWahl = false;
+    if (!r) return;
+    void aendereBaum("Standardrahmen geändert", (b) => ({ ...b, rahmen: r }));
+  }
+
+  function waehleRahmen(p: Baumknoten, r: string | null) {
+    const vorher = p.eigener_rahmen;
+    void schritt(
+      "Rahmen geändert",
+      () => setzeRahmen(bereich, p.id, r),
+      () => setzeRahmen(bereich, p.id, vorher),
+    );
+  }
+
+  async function wandleUm(p: Baumknoten) {
+    if (!charakterkategorie) return;
+    try {
+      const vorher = $state.snapshot(baum!.roh) as Stammbaum;
+      const id = await wandlePlatzhalter(bereich, kennung, p.id, charakterkategorie.kennung, null);
+      gewaehlt = id;
+      await lade();
+      z.melde(`„${p.titel}“ ist jetzt ein Artikel unter „${charakterkategorie.name}“.`);
+      z.verlauf.merke({ name: "Platzhalter umgewandelt", zurueck: () => speichereStammbaum(bereich, kennung, vorher).then(lade), wieder: async () => {} });
+    } catch (f) {
+      z.melde(`Der Platzhalter ließ sich nicht umwandeln: ${fehlertext(f)}`);
+    }
+  }
+
+  // ---------- Linien ----------
+
+  let linienart = $state("");
+  let linienname = $state("");
+  let geheim = $state(false);
+
+  /** Die Wahl für eine neue Linie, in Sätzen: „Berta ist Elternteil von Zora“. */
+  function moeglichkeiten(a: string, b: string): { wert: string; text: string; art: Linienart; von: string; nach: string }[] {
+    const ta = ort.get(a)?.titel ?? "?";
+    const tb = ort.get(b)?.titel ?? "?";
+    return (baum?.arten ?? []).map((art) =>
+      art.gegenstueck
+        ? { wert: art.kennung, text: `${tb} ist ${art.name} von ${ta}`, art, von: a, nach: b }
+        : { wert: art.kennung, text: `${art.name}: ${ta} und ${tb}`, art, von: a, nach: b },
+    );
+  }
+
+  $effect(() => {
+    if (linieWaehlen) {
+      linienart = "";
+      linienname = "";
+      geheim = false;
+    }
+  });
+
+  function knuepfe(e: SubmitEvent) {
+    e.preventDefault();
+    const w = linieWaehlen && moeglichkeiten(linieWaehlen.von, linieWaehlen.nach).find((m) => m.wert === linienart);
+    linieWaehlen = null;
+    if (!w) return;
+    const name = w.art.frei ? linienname.trim() || null : null;
+    const g = geheim;
+    void schritt(
+      `Linie „${w.art.name}“ geknüpft`,
+      () => knuepfeLinie(bereich, kennung, w.von, w.wert, w.nach, name, g),
+      () => loeseLinie(bereich, kennung, w.von, w.wert, w.nach, name),
+    );
+  }
+
+  function loese(l: Baumverbindung) {
+    gewaehlteLinie = null;
+    void schritt(
+      `Linie „${l.artname}“ gelöst`,
+      () => loeseLinie(bereich, kennung, l.von, l.art, l.nach, l.name),
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung),
+    );
+  }
+
+  function schalteGeheim(l: Baumverbindung) {
+    gewaehlteLinie = null;
+    void schritt(
+      l.nur_spielleitung ? "Linie für alle" : "Linie nur für die Spielleitung",
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, !l.nur_spielleitung),
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung),
+    );
+  }
+
+  const beschreibe = (l: Baumverbindung) => {
+    const von = ort.get(l.von)?.titel ?? "?";
+    const nach = ort.get(l.nach)?.titel ?? "?";
+    const art = l.name ? `${l.artname} (${l.name})` : l.artname;
+    return baum?.arten.find((a) => a.kennung === l.art)?.gegenstueck ? `${nach} ist ${art} von ${von}` : `${art}: ${von} und ${nach}`;
+  };
+
+  // ---------- Bild ----------
+
+  async function alsBild() {
+    if (!baum || exportiert) return;
+    exportiert = true;
+    try {
+      const schrift = getComputedStyle(flaeche ?? document.documentElement).getPropertyValue("--schrift-titel").trim() || "Georgia, serif";
+      // Farben wie im hellen Design, damit das Bild auch gedruckt gut aussieht.
+      const daten = await baumAlsBild(baum, {
+        grund: "#fbf8f1",
+        text: "#2a2420",
+        leise: "#6f655c",
+        akzent: "#8a5a2b",
+        warnung: "#9a6a12",
+        schrift,
+      });
+      const pfad = await speichereBild(`${baum.titel}.png`, daten);
+      if (pfad) z.melde(`Das Bild ist gespeichert: ${pfad}`);
+    } catch (f) {
+      z.melde(`Das Bild ließ sich nicht speichern: ${fehlertext(f)}`);
+    } finally {
+      exportiert = false;
+    }
+  }
+
+  const person = $derived(gewaehlt ? (ort.get(gewaehlt) ?? null) : null);
+  const linienDerPerson = $derived(person ? (baum?.linien ?? []).filter((l) => l.von === person.id || l.nach === person.id) : []);
+  let linieZu = $state("");
+</script>
+
+<div class="stammbaum">
+  <header class="kopf">
+    <div>
+      <h1>{baum?.titel ?? "Stammbaum"}</h1>
+      {#if baum?.familie}
+        <p class="leise klein">
+          Familie: <a href="#{artikelseite(bereich, baum.familie.kennung)}" onclick={(e) => (e.preventDefault(), z.flaeche.zeige(artikelseite(bereich, baum!.familie!.kennung)))}>{baum.familie.titel}</a>
+        </p>
+      {/if}
+    </div>
+    <div class="werkzeuge" role="toolbar" aria-label="Stammbaum">
+      <Knopf art="neben" onclick={() => (hinzufuegen = true)}><Zeichen name="plus" /> Person hinzufügen</Knopf>
+      <Knopf art="still" onclick={ordne} disabled={!baum?.personen.length}>Nach Generationen ordnen</Knopf>
+      <Knopf art="still" onclick={() => (standardWahl = true)}>Standardrahmen</Knopf>
+      <Knopf art="still" onclick={alsBild} disabled={!baum?.personen.length || exportiert}>Als Bild speichern</Knopf>
+      <span class="zoom">
+        <Knopf art="still" aria-label="Kleiner" onclick={() => zoome(1 / 1.2)}>−</Knopf>
+        <span class="leise klein" aria-live="polite">{Math.round(s * 100)} %</span>
+        <Knopf art="still" aria-label="Größer" onclick={() => zoome(1.2)}>+</Knopf>
+        <Knopf art="still" onclick={einpassen}>Ganzer Baum</Knopf>
+      </span>
+    </div>
+  </header>
+
+  {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="flaeche"
+    class:schwenkt={!!schwenk}
+    bind:this={flaeche}
+    tabindex="0"
+    role="application"
+    aria-label="Stammbaum-Fläche. Pfeiltasten verschieben, Plus und Minus zoomen, 0 zeigt den ganzen Baum."
+    onpointerdown={flaecheRunter}
+    onpointermove={flaecheZiehen}
+    onpointerup={flaecheHoch}
+    onpointercancel={flaecheHoch}
+    onwheel={rad}
+    onkeydown={taste}
+  >
+    <div class="ebene" style:transform="translate({tx}px, {ty}px) scale({s})">
+      <svg class="linien" aria-hidden="true">
+        {#each baum?.linien ?? [] as l (`${l.von}-${l.art}-${l.nach}-${l.name ?? ""}`)}
+          {@const von = ort.get(l.von)}
+          {@const nach = ort.get(l.nach)}
+          {#if von && nach}
+            {@const stil = linienstil(l)}
+            {@const weg = linienweg(l, von, nach)}
+            <g class="linie" class:geheim={l.nur_spielleitung} class:ehe={l.art === "ehe"}>
+              <path d={weg} class="spur" stroke-width={stil.doppelt ? stil.breite * 3 : stil.breite} stroke-dasharray={stil.muster} stroke-linecap={stil.muster === "1 6" ? "round" : "butt"} />
+              {#if stil.doppelt}<path d={weg} class="innen" stroke-width={stil.breite} />{/if}
+              <path d={weg} class="treffer" role="presentation" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlteLinie = l)} />
+              {#if l.name}
+                {@const m = linienmitte(l, von, nach)}
+                <text x={m.x} y={m.y - 6} text-anchor="middle">{l.name}</text>
+              {/if}
+            </g>
+          {/if}
+        {/each}
+        {#if knuepfen}
+          {@const von = ort.get(knuepfen.von)}
+          {#if von}<line class="neu" x1={von.x} y1={von.y + RAHMEN_H + 6} x2={knuepfen.x} y2={knuepfen.y} />{/if}
+        {/if}
+      </svg>
+
+      {#each baum?.personen ?? [] as p (p.id)}
+        {@const r = rahmenVon(p.rahmen)}
+        <div class="person" class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
+          <button
+            type="button"
+            class="karte"
+            aria-label={p.platzhalter ? `Platzhalter ${p.titel} bearbeiten` : `${p.titel} öffnen`}
+            onpointerdown={(e) => personRunter(e, p)}
+            onclick={(e) => oeffne(p, e)}
+            onauxclick={(e) => e.button === 1 && oeffne(p, e)}
+          >
+            <span class="bildfeld" style:width="{RAHMEN_B}px" style:height="{RAHMEN_H}px">
+              <span class="fenster" style:left="{r.oeffnung.x}%" style:top="{r.oeffnung.y}%" style:width="{r.oeffnung.b}%" style:height="{r.oeffnung.h}%">
+                {#if p.artikel?.bild}
+                  <img src={dateiUrl(p.artikel.bild)} alt="" draggable="false" style:object-position={p.artikel.bildmitte ? `${p.artikel.bildmitte.x}% ${p.artikel.bildmitte.y}%` : "50% 30%"} />
+                {:else}
+                  <span class="anfang" aria-hidden="true">{p.platzhalter ? "?" : p.titel.slice(0, 1).toUpperCase()}</span>
+                {/if}
+              </span>
+              <img class="rahmenbild" src={rahmenbild(p.rahmen)} alt="" draggable="false" />
+            </span>
+            <span class="name">{p.titel}</span>
+          </button>
+          {#if p.symbole.length}
+            <span class="symbole">
+              {#each p.symbole as sy (sy.kennung)}
+                <a
+                  class="symbol"
+                  href="#{artikelseite(bereich, sy.kennung)}"
+                  title="{sy.feld}: {sy.titel}"
+                  aria-label="{sy.feld}: {sy.titel}"
+                  onpointerdown={(e) => e.stopPropagation()}
+                  onclick={(e) => (e.preventDefault(), z.flaeche.zeige(artikelseite(bereich, sy.kennung)))}
+                >
+                  {#if sy.bild}<img src={dateiUrl(sy.bild)} alt="" draggable="false" />{:else}{sy.titel.slice(0, 1).toUpperCase()}{/if}
+                </a>
+              {/each}
+            </span>
+          {/if}
+          <button type="button" class="zahnrad" aria-label="{p.titel}: Rahmen, Linien und mehr" title="Rahmen, Linien und mehr" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlt = p.id)}>
+            <Zeichen name="zahnrad" />
+          </button>
+          <span class="griff" role="presentation" title="Ziehen, um eine Linie zu knüpfen" onpointerdown={(e) => griffRunter(e, p)}></span>
+        </div>
+      {/each}
+    </div>
+    {#if baum && baum.personen.length === 0}
+      <p class="leer leise">Noch niemand im Baum. Über „Person hinzufügen“ kommen Charaktere oder Platzhalter dazu.</p>
+    {/if}
+  </div>
+
+  <footer class="legende leise klein" aria-label="Linienarten">
+    <span><svg width="36" height="10"><path d="M0 5 H36" class="l-eltern" /></svg> Eltern und Kinder</span>
+    <span><svg width="36" height="10"><path d="M0 5 H36" class="l-adoptiv" /></svg> Adoption</span>
+    <span><svg width="36" height="10"><path d="M0 5 H36" class="l-unehelich" /></svg> unehelich</span>
+    <span><svg width="36" height="10"><path d="M0 5 H36" class="l-ehe" /><path d="M0 5 H36" class="l-ehe-innen" /></svg> Ehe</span>
+    <span><svg width="36" height="10"><path d="M0 5 H36" class="l-geheim" /></svg> nur für die Spielleitung</span>
+    <span>Klick öffnet den Artikel · Ziehen verschiebt · Punkt unter dem Rahmen auf eine andere Person ziehen knüpft eine Linie</span>
+  </footer>
+</div>
+
+{#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="hintergrund" onkeydown={(e) => e.key === "Escape" && schliessen()}>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label={titel}>
+      <div class="dialogkopf">
+        <h2>{titel}</h2>
+        <Knopf art="still" aria-label="Schließen" onclick={schliessen}>×</Knopf>
+      </div>
+      {@render inhalt()}
+    </div>
+  </div>
+{/snippet}
+
+{#if hinzufuegen}
+  {#snippet hinzu()}
+    <Artikelwahl {bereich} beschriftung="Vorhandenen Artikel suchen" ohne={baum?.personen.map((p) => p.id) ?? []} onwahl={waehleArtikel} />
+    <form class="spalte" onsubmit={(e) => (e.preventDefault(), neuerCharakter())}>
+      <label class="zeile"><span>Oder neu, mit Namen</span><input bind:value={neuerName} aria-label="Name der neuen Person" /></label>
+      <div class="reihe">
+        <Knopf art="neben" type="submit" disabled={!neuerName.trim() || !charakterkategorie}>Als neuen Charakter anlegen</Knopf>
+        <Knopf art="still" onclick={neuerPlatzhalter}>Als Platzhalter</Knopf>
+      </div>
+      <p class="leise klein">
+        Ein neuer Charakter wird gleich ein Artikel{charakterkategorie ? ` unter „${charakterkategorie.name}“` : ""}. Ein Platzhalter (etwa „unbekannte Mutter“) steht nur
+        in diesem Baum und lässt sich später in einen Artikel umwandeln.
+      </p>
+    </form>
+  {/snippet}
+  {@render dialog("Person hinzufügen", () => (hinzufuegen = false), hinzu)}
+{/if}
+
+{#if standardWahl && baum}
+  {#snippet standard()}
+    <Rahmenwahl beschriftung="Standardrahmen für diesen Baum" wert={baum!.roh.rahmen} onwahl={waehleStandard} />
+    <p class="leise klein">Er gilt für alle, die keinen eigenen Rahmen haben.</p>
+  {/snippet}
+  {@render dialog("Standardrahmen", () => (standardWahl = false), standard)}
+{/if}
+
+{#if person}
+  {#snippet einstellungen()}
+    {@const p = person!}
+    <div class="spalte">
+      {#if p.platzhalter}
+        <label class="zeile"><span>Name des Platzhalters</span><input value={p.titel} aria-label="Name des Platzhalters" onchange={(e) => benenne(p, e.currentTarget.value)} /></label>
+        <div class="reihe">
+          <Knopf art="neben" onclick={() => wandleUm(p)} disabled={!charakterkategorie}>In einen Artikel umwandeln</Knopf>
+        </div>
+      {:else}
+        <div class="reihe">
+          <Knopf art="neben" onclick={(e: MouseEvent) => ((gewaehlt = null), oeffne(p, e))}>Artikel öffnen</Knopf>
+        </div>
+        <Rahmenwahl beschriftung="Rahmen von {p.titel}" wert={p.eigener_rahmen} mitStandard="Wie der Baum ({rahmenVon(baum?.roh.rahmen).name})" onwahl={(r) => waehleRahmen(p, r)} />
+        <p class="leise klein">Der eigene Rahmen gilt in jedem Stammbaum.</p>
+      {/if}
+      <fieldset>
+        <legend>Linien</legend>
+        {#if linienDerPerson.length === 0}<p class="leise klein">Noch keine.</p>{/if}
+        <ul class="linienliste">
+          {#each linienDerPerson as l (`${l.von}-${l.art}-${l.nach}-${l.name ?? ""}`)}
+            <li>
+              <span>{beschreibe(l)}{l.nur_spielleitung ? " · nur Spielleitung" : ""}</span>
+              <Knopf art="still" onclick={() => schalteGeheim(l)}>{l.nur_spielleitung ? "Für alle" : "Geheim"}</Knopf>
+              <Knopf art="still" onclick={() => loese(l)}>Lösen</Knopf>
+            </li>
+          {/each}
+        </ul>
+        <div class="reihe">
+          <select bind:value={linieZu} aria-label="Linie knüpfen zu">
+            <option value="">Linie knüpfen zu …</option>
+            {#each (baum?.personen ?? []).filter((x) => x.id !== p.id) as x (x.id)}<option value={x.id}>{x.titel}</option>{/each}
+          </select>
+          <Knopf art="neben" disabled={!linieZu} onclick={() => ((linieWaehlen = { von: p.id, nach: linieZu }), (linieZu = ""), (gewaehlt = null))}>Weiter</Knopf>
+        </div>
+      </fieldset>
+      <div class="reihe">
+        <Knopf art="still" onclick={() => nimmRaus(p)}>Aus dem Baum nehmen</Knopf>
+      </div>
+    </div>
+  {/snippet}
+  {@render dialog(person.titel, () => (gewaehlt = null), einstellungen)}
+{/if}
+
+{#if linieWaehlen}
+  {#snippet neueLinie()}
+    {@const w = linieWaehlen!}
+    {@const liste = moeglichkeiten(w.von, w.nach)}
+    {@const art = liste.find((m) => m.wert === linienart)?.art}
+    <form class="spalte" onsubmit={knuepfe}>
+      {#if liste.length === 0}<p class="leise">Es gibt noch keine Beziehungsarten. Sie stehen unter „Kategorien und Felder“.</p>{/if}
+      <fieldset>
+        <legend>Wie hängen sie zusammen?</legend>
+        {#each liste as m (m.wert)}
+          <label class="haken"><input type="radio" name="linienart" value={m.wert} bind:group={linienart} /> {m.text}</label>
+        {/each}
+      </fieldset>
+      {#if art?.frei}<label class="zeile"><span>Name der Verbindung</span><input bind:value={linienname} aria-label="Name der Verbindung" placeholder="etwa Schwurbruder" /></label>{/if}
+      <label class="haken"><input type="checkbox" bind:checked={geheim} /> Nur für die Spielleitung</label>
+      <div class="reihe ende">
+        <Knopf art="still" onclick={() => (linieWaehlen = null)}>Abbrechen</Knopf>
+        <Knopf art="haupt" type="submit" disabled={!linienart}>Linie knüpfen</Knopf>
+      </div>
+    </form>
+  {/snippet}
+  {@render dialog("Neue Linie", () => (linieWaehlen = null), neueLinie)}
+{/if}
+
+{#if gewaehlteLinie}
+  {#snippet linie()}
+    {@const l = gewaehlteLinie!}
+    <div class="spalte">
+      <p>{beschreibe(l)}</p>
+      {#if l.nur_spielleitung}<p class="leise klein">Nur für die Spielleitung sichtbar.</p>{/if}
+      <div class="reihe">
+        <Knopf art="neben" onclick={() => schalteGeheim(l)}>{l.nur_spielleitung ? "Für alle sichtbar machen" : "Nur für die Spielleitung"}</Knopf>
+        <Knopf art="still" onclick={() => loese(l)}>Linie lösen</Knopf>
+      </div>
+    </div>
+  {/snippet}
+  {@render dialog("Linie", () => (gewaehlteLinie = null), linie)}
+{/if}
+
+<style>
+  .stammbaum {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    height: calc(100svh - 9rem);
+    min-height: 28rem;
+  }
+  .kopf {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-3);
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  h1 {
+    margin: 0;
+    font-family: var(--schrift-titel);
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--schrift-titel);
+    font-size: var(--text-gross);
+  }
+  p {
+    margin: 0;
+  }
+  .werkzeuge,
+  .zoom,
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .reihe.ende {
+    justify-content: flex-end;
+  }
+  .flaeche {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: radial-gradient(circle at 50% 30%, var(--flaeche-1), var(--flaeche-0));
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .flaeche.schwenkt {
+    cursor: grabbing;
+  }
+  .ebene {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 1px;
+    height: 1px;
+    transform-origin: 0 0;
+  }
+  .linien {
+    position: absolute;
+    overflow: visible;
+    width: 1px;
+    height: 1px;
+  }
+  .linie .spur {
+    fill: none;
+    stroke: var(--text-leise);
+  }
+  .linie.ehe .spur {
+    stroke: var(--akzent);
+  }
+  .linie .innen {
+    fill: none;
+    stroke: var(--flaeche-1);
+  }
+  .linie.geheim .spur {
+    stroke: var(--warnung);
+  }
+  .linie .treffer {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    cursor: pointer;
+    pointer-events: stroke;
+  }
+  .linie:hover .spur {
+    stroke: var(--akzent);
+  }
+  .linie text {
+    font-size: 13px;
+    fill: var(--text-leise);
+  }
+  .linien .neu {
+    stroke: var(--akzent);
+    stroke-width: 2;
+    stroke-dasharray: 4 4;
+  }
+  .person {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 120px;
+  }
+  .person.zieht {
+    z-index: 2;
+    opacity: 0.85;
+  }
+  .karte {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .karte:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 4px;
+    border-radius: var(--ecke-1);
+  }
+  .bildfeld {
+    position: relative;
+    display: block;
+    filter: drop-shadow(0 4px 6px color-mix(in srgb, var(--text) 25%, transparent));
+  }
+  .fenster {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: var(--flaeche-2);
+  }
+  .fenster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .anfang {
+    font-family: var(--schrift-titel);
+    font-size: 2.2rem;
+    color: var(--text-leise);
+  }
+  .rahmenbild {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .name {
+    max-width: 170px;
+    margin-top: 6px;
+    font-family: var(--schrift-titel);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+  }
+  .platzhalter .name {
+    font-style: italic;
+    color: var(--text-leise);
+  }
+  .symbole {
+    display: flex;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .symbol {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 22px;
+    height: 22px;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-2);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .symbol img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .zahnrad {
+    position: absolute;
+    top: -6px;
+    right: -14px;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-1);
+    color: var(--text);
+    opacity: 0;
+    cursor: pointer;
+  }
+  .griff {
+    position: absolute;
+    top: 154px;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--flaeche-1);
+    border-radius: var(--ecke-rund);
+    background: var(--akzent);
+    opacity: 0;
+    cursor: crosshair;
+  }
+  .person:hover .zahnrad,
+  .person:hover .griff,
+  .person:focus-within .zahnrad,
+  .zahnrad:focus-visible {
+    opacity: 1;
+  }
+  .leer {
+    position: absolute;
+    inset: 40% 0 auto;
+    text-align: center;
+  }
+  .legende {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2) var(--abstand-4);
+    align-items: center;
+  }
+  .legende span {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
+  }
+  .legende path {
+    fill: none;
+    stroke: var(--text-leise);
+    stroke-width: 2.5;
+  }
+  .legende .l-adoptiv {
+    stroke-dasharray: 12 4 2 4;
+  }
+  .legende .l-unehelich {
+    stroke-dasharray: 1 6;
+    stroke-linecap: round;
+  }
+  .legende .l-ehe {
+    stroke: var(--akzent);
+    stroke-width: 6;
+  }
+  .legende .l-ehe-innen {
+    stroke: var(--flaeche-0);
+    stroke-width: 2;
+  }
+  .legende .l-geheim {
+    stroke: var(--warnung);
+    stroke-dasharray: 8 5;
+  }
+  .hintergrund {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: var(--abstand-4);
+    background: color-mix(in srgb, var(--flaeche-0) 60%, transparent);
+  }
+  .dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    width: min(42rem, 100%);
+    max-height: 100%;
+    overflow: auto;
+    padding: var(--abstand-5);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  .dialogkopf {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    justify-content: space-between;
+  }
+  .spalte {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .zeile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  .zeile span {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  input:not([type="checkbox"]):not([type="radio"]),
+  select {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+  }
+  legend {
+    padding: 0 var(--abstand-1);
+    font-weight: 600;
+  }
+  .haken {
+    display: inline-flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    cursor: pointer;
+  }
+  .linienliste {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .linienliste li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .leise {
+    color: var(--text-leise);
+  }
+  .klein {
+    font-size: var(--text-klein);
+  }
+</style>

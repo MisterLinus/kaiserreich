@@ -34,6 +34,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "aufbau") return "Kategorien und Felder";
   if (w?.art === "verlinkung") return "Verlinkung";
   if (w?.art === "listen") return "Listen";
+  if (w?.art === "stammbaum") return `Stammbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "leseecke") return "Lese-Ecke";
   if (w?.art === "bildausschnitt") return "Bildausschnitte";
   if (w?.art === "suche") return w.text ? `Suche: ${w.text}` : "Suche";

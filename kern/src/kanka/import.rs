@@ -856,6 +856,15 @@ impl Arbeitsbereich {
                         neu.kopf.stand = alt.kopf.stand;
                         neu.kopf.tags = alt.kopf.tags;
                         neu.kopf.erstellt = alt.kopf.erstellt;
+                        // Beziehungen aus der App, Rahmen und Stammbaum bleiben; neue aus Kanka kommen dazu.
+                        let aus_kanka = std::mem::replace(&mut neu.kopf.beziehungen, alt.kopf.beziehungen);
+                        for b in aus_kanka {
+                            if !neu.kopf.beziehungen.iter().any(|x| x.art == b.art && x.ziel == b.ziel && x.name == b.name) {
+                                neu.kopf.beziehungen.push(b);
+                            }
+                        }
+                        neu.kopf.rahmen = alt.kopf.rahmen;
+                        neu.kopf.stammbaum = alt.kopf.stammbaum;
                         if let Some(mitte) = alt.kopf.weitere.get("bildmitte") {
                             neu.kopf.weitere.insert("bildmitte".into(), mitte.clone());
                         }

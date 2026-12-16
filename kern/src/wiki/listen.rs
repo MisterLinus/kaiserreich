@@ -156,7 +156,7 @@ fn passt(angabe: &Feldangabe, b: &Bedingung) -> bool {
 }
 
 impl Wiki<'_> {
-    fn felddef(&self, typ: &str, feld: &str) -> Option<&Felddef> {
+    pub(crate) fn felddef(&self, typ: &str, feld: &str) -> Option<&Felddef> {
         self.aufbau.kategorie(typ).and_then(|k| k.felder.iter().find(|d| d.kennung == feld))
     }
 

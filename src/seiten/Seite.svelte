@@ -9,6 +9,7 @@
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
   import Leseecke from "./Leseecke.svelte";
   import Listenseite from "./Listenseite.svelte";
+  import Stammbaumseite from "./Stammbaumseite.svelte";
   import Verlinkungsseite from "./Verlinkungsseite.svelte";
   import Bearbeitungsseite from "./Bearbeitungsseite.svelte";
   import Bildausschnitt from "./Bildausschnitt.svelte";
@@ -23,7 +24,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE ? "breit" : wiki?.art === "artikel" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -45,6 +46,8 @@
     <Artikelseite bereich={wiki.bereich} kennung={wiki.kennung} />
   {:else if wiki?.art === "bearbeiten"}
     {#key seite}<Bearbeitungsseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "stammbaum"}
+    {#key seite}<Stammbaumseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "leseecke"}
     <Leseecke bereich={wiki.bereich} />
   {:else if wiki?.art === "listen"}

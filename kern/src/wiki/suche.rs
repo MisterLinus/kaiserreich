@@ -67,6 +67,12 @@ pub struct Suchdaten {
     /// Jeder einzelne Feldwert mit Rolle, Zeit und Sichtbarkeit, für lebende Listen.
     pub angaben: Vec<Feldangabe>,
     pub tags: Vec<String>,
+    /// Die Beziehungen, wie sie im Kopf stehen.
+    pub beziehungen: Vec<crate::artikel::kopf::Beziehung>,
+    /// Der eigene Rahmen im Stammbaum.
+    pub rahmen: Option<String>,
+    /// Bei Stammbäumen: die Familie und wer darin steht.
+    pub stammbaum: Option<(Option<String>, Vec<String>)>,
     /// Alle Wörter aus Text, Feldern und Tags, je einmal, in Vergleichsform.
     pub woerter: Vec<String>,
 }
@@ -118,7 +124,19 @@ impl Suchdaten {
         }
         let mut woerter: Vec<String> = menge.into_iter().collect();
         woerter.sort_unstable();
-        Self { titel: grundform(&k.titel), namen: k.namen.clone(), schlagworte: k.schlagworte.clone(), absaetze, felder, angaben, tags: k.tags.clone(), woerter }
+        Self {
+            titel: grundform(&k.titel),
+            namen: k.namen.clone(),
+            schlagworte: k.schlagworte.clone(),
+            absaetze,
+            felder,
+            angaben,
+            tags: k.tags.clone(),
+            beziehungen: k.beziehungen.clone(),
+            rahmen: k.rahmen.clone(),
+            stammbaum: k.stammbaum.as_ref().map(|b| (b.familie.as_ref().map(|f| f.als_str().to_string()), b.personen.iter().map(|p| p.id.clone()).collect())),
+            woerter,
+        }
     }
 }
 

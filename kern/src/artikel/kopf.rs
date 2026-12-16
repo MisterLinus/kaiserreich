@@ -74,6 +74,13 @@ pub struct Kopf {
     /// Verbindungen zu anderen Artikeln, etwa Eltern oder Ehe für Stammbäume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beziehungen: Vec<Beziehung>,
+    /// Eigener Rahmen im Stammbaum, etwa `hoher-adel-gold`. Fehlt er, gilt
+    /// der Standardrahmen des jeweiligen Baumes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rahmen: Option<String>,
+    /// Nur bei Stammbäumen: wer darin steht und wo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stammbaum: Option<Stammbaum>,
     /// Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub absaetze: BTreeMap<AbsatzId, AbsatzAngaben>,
@@ -109,6 +116,8 @@ impl Kopf {
             zeit: None,
             felder: BTreeMap::new(),
             beziehungen: Vec::new(),
+            rahmen: None,
+            stammbaum: None,
             absaetze: BTreeMap::new(),
             herkunft: Map::new(),
             erstellt: jetzt,
@@ -167,6 +176,48 @@ pub struct Beziehung {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zeit: Option<Zeitraum>,
     /// Fehlt die Angabe, gilt die Sichtbarkeit des Artikels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sicht: Option<Sicht>,
+}
+
+/// Ein Stammbaum: wer darin steht und wo. Die Beziehungen selbst stehen bei
+/// den Charakteren und gelten in jedem Baum; nur Linien zu Platzhaltern
+/// stehen im Baum.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stammbaum {
+    /// Der Rahmen für alle, die keinen eigenen haben.
+    #[serde(default)]
+    pub rahmen: String,
+    /// Die Familie, aus der der Baum entstand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub familie: Option<Kennung>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personen: Vec<Baumperson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linien: Vec<Baumlinie>,
+}
+
+/// Eine Person im Baum: ein Artikel oder ein Platzhalter (Kennung beginnt
+/// mit `platz-`), etwa „unbekannte Mutter“.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Baumperson {
+    pub id: String,
+    /// Der Name eines Platzhalters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Eine Linie zu einem Platzhalter. Gelesen wie eine Beziehung: `nach` ist
+/// für `von` die `art`, etwa der Elternteil.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Baumlinie {
+    pub von: String,
+    pub art: String,
+    pub nach: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sicht: Option<Sicht>,
 }
