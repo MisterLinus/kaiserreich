@@ -10,10 +10,14 @@
     kategorie?: string | null;
     /** Diese Kennungen nicht anbieten (etwa der Artikel selbst). */
     ohne?: string[];
+    /** Statt sie wegzulassen, zeigen und so beschriften (etwa „steht schon im Baum“). */
+    ohneText?: string | null;
+    /** Wird ein so beschrifteter Treffer gewählt, kommt er hierher. */
+    onohne?: (artikel: Kurz) => void;
     platzhalter?: string;
     onwahl: (artikel: Kurz) => void;
   };
-  let { bereich, beschriftung, kategorie = null, ohne = [], platzhalter = "Titel tippen …", onwahl }: Props = $props();
+  let { bereich, beschriftung, kategorie = null, ohne = [], ohneText = null, onohne, platzhalter = "Titel tippen …", onwahl }: Props = $props();
 
   const id = `wahl-${Math.random().toString(36).slice(2, 8)}`;
   let text = $state("");
@@ -30,12 +34,17 @@
       return;
     }
     const kat = kategorie;
-    const weg = ohne;
+    const weg = ohneText ? [] : ohne;
     const warten = setTimeout(() => {
-      sucheImWiki(bereich, { ...LEERE_SUCHE, text: suche, umfang: "nur_titel", kategorie: kat, anzahl: 8 }).then(
+      // Ausgeschlossene fallen erst danach heraus; damit trotzdem acht übrig
+      // bleiben, holt die Suche entsprechend mehr.
+      sucheImWiki(bereich, { ...LEERE_SUCHE, text: suche, umfang: "nur_titel", kategorie: kat, anzahl: 8 + Math.min(weg.length, 200) }).then(
         (e) => {
           if (meine !== nummer) return;
-          treffer = e.treffer.map((t) => t.artikel).filter((a) => !weg.includes(a.kennung));
+          treffer = e.treffer
+            .map((t) => t.artikel)
+            .filter((a) => !weg.includes(a.kennung))
+            .slice(0, 8);
           gewaehlt = 0;
         },
         () => {},
@@ -45,7 +54,10 @@
   });
 
   function waehle(a: Kurz) {
-    onwahl(a);
+    if (ohneText && ohne.includes(a.kennung)) {
+      if (!onohne) return;
+      onohne(a);
+    } else onwahl(a);
     text = "";
     offen = false;
   }
@@ -96,6 +108,7 @@
         <li id={`${id}-${i}`} role="option" aria-selected={i === gewaehlt} onmousedown={(e) => e.preventDefault()} onclick={() => waehle(t)} onmouseenter={() => (gewaehlt = i)}>
           <span class="titel">{t.titel}</span>
           {#if t.unter}<span class="ort">{t.unter}</span>{/if}
+          {#if ohneText && ohne.includes(t.kennung)}<span class="ort vorhanden">{ohneText}</span>{/if}
         </li>
       {:else}
         <li class="leer" role="presentation">Nichts gefunden.</li>
@@ -158,5 +171,9 @@
   }
   .leer {
     padding: var(--abstand-2);
+  }
+  .vorhanden {
+    margin-left: auto;
+    font-style: italic;
   }
 </style>

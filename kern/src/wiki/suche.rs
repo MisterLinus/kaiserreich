@@ -343,7 +343,8 @@ impl Wiki<'_> {
     /// Lese-Ecke. Sie zählen wie der Titel.
     pub fn suche_mit(&self, anfrage: &Suchanfrage, spitznamen: &BTreeMap<String, Vec<String>>) -> Suchergebnis {
         let suchwoerter: Vec<String> = woerter(&anfrage.text).collect();
-        let ganz = grundform(anfrage.text.trim());
+        // Der ganze Suchtext ohne Satzzeichen: „Simour I.“ passt genau auf „Simour I“.
+        let ganz = suchwoerter.join(" ");
         let mit_text = anfrage.umfang != Umfang::NurTitel;
         let ohne_filter = anfrage.kategorie.is_none() && anfrage.unter.is_none() && anfrage.tags.is_empty() && anfrage.sicht == Sichtfilter::Alle && anfrage.wert.is_none();
         if suchwoerter.is_empty() && ohne_filter {
@@ -397,9 +398,10 @@ impl Wiki<'_> {
             if !passt {
                 continue;
             }
-            if e.such.titel == ganz || namen.iter().any(|(g, _)| *g == ganz) {
+            let titel_ganz = titelwoerter.join(" ");
+            if titel_ganz == ganz || namen.iter().any(|(_, w)| w.join(" ") == ganz) {
                 punkte += 100.0;
-            } else if e.such.titel.starts_with(&ganz) {
+            } else if titel_ganz.starts_with(&ganz) {
                 punkte += 50.0;
             } else if fehlergrenze(&ganz).is_some_and(|g| abstand(&ganz, &e.such.titel, g) <= g) {
                 punkte += 40.0;

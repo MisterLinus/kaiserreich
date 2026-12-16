@@ -3350,6 +3350,20 @@ describe("Wiki lesen", () => {
       const bilder = Array.from(document.querySelectorAll<HTMLImageElement>(".rahmenbild")).map((b) => b.getAttribute("src"));
       expect(bilder).toEqual(["/rahmen/hoher-adel-rot.png", "/rahmen/gewoehnlich-gold.png", "/rahmen/gewoehnlich-gold.png"]);
 
+      // Im Baum suchen: Satzzeichen stören nicht, die Person wird hervorgehoben.
+      await fireEvent.input(screen.getByRole("combobox", { name: "Person im Baum suchen" }), { target: { value: "bert." } });
+      await fireEvent.submit(screen.getByRole("combobox", { name: "Person im Baum suchen" }).closest("form")!);
+      await waitFor(() => expect(document.querySelector('[data-person="bert00001"]')?.classList.contains("markiert")).toBe(true));
+      await fireEvent.input(screen.getByRole("combobox", { name: "Person im Baum suchen" }), { target: { value: "Zora" } });
+      expect(screen.getByText("Niemand im Baum heißt so")).toBeTruthy();
+      // Wer schon im Baum steht, wird beim Hinzufügen gezeigt statt verschwiegen.
+      vi.mocked(sucheImWiki).mockResolvedValue({ treffer: [{ artikel: anna, kategorie: "Lebewesen", im_titel: true, ausschnitt: null, ausschnitt_geheim: false, bereich: "abcdefgh12345", bereichsname: "World of Empire" }], gesamt: 1 });
+      await fireEvent.click(screen.getByRole("button", { name: "Person hinzufügen" }));
+      await fireEvent.input(screen.getByRole("combobox", { name: "Vorhandenen Artikel suchen" }), { target: { value: "Anna" } });
+      await fireEvent.click(await screen.findByRole("option", { name: /Anna.*steht schon im Baum/ }));
+      await waitFor(() => expect(screen.queryByRole("combobox", { name: "Vorhandenen Artikel suchen" })).toBeNull());
+      await waitFor(() => expect(document.querySelector('[data-person="anna00001"]')?.classList.contains("markiert")).toBe(true));
+
       // Ohne Ziehen: über das Zahnrad eine Linie knüpfen.
       await fireEvent.click(screen.getByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));
       const fenster = within(screen.getByRole("dialog", { name: "Bert" }));
@@ -3473,6 +3487,17 @@ describe("Wiki lesen", () => {
       expect(screen.getByRole("heading", { name: "Pinnwände" })).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Ordner auflösen" }));
       await waitFor(() => expect(gespeichert.ordner).toEqual([]));
+
+      // Notizen entstehen auch direkt hier, frei oder zu einem Artikel, und lassen sich ändern.
+      await fireEvent.click(screen.getByRole("button", { name: "Neue Notiz" }));
+      await fireEvent.input(screen.getByRole("textbox", { name: "Text der Notiz" }), { target: { value: "Für den nächsten Spielabend." } });
+      await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+      await waitFor(() => expect(gespeichert.notiz?.find((n) => n.text === "Für den nächsten Spielabend.")?.artikel).toBe(""));
+      expect(await screen.findByText("Freie Notizen")).toBeTruthy();
+      await fireEvent.click(screen.getAllByRole("button", { name: "Bearbeiten" })[0]);
+      await fireEvent.input(screen.getByRole("textbox", { name: "Text der Notiz" }), { target: { value: "Geändert." } });
+      await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+      await waitFor(() => expect(gespeichert.notiz?.some((n) => n.text === "Geändert.")).toBe(true));
 
       if (!seitenleiste().queryByRole("button", { name: "Hauptmenü" })) await fireEvent.click(seitenleiste().getByRole("button", { name: /Allgemein/ }));
       await fireEvent.click(seitenleiste().getByRole("button", { name: "Hauptmenü" }));

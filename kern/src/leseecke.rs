@@ -42,6 +42,8 @@ pub struct Notiz {
     /// Feste Kennung der Notiz; fehlt sie, vergibt die App eine.
     #[serde(default)]
     pub id: String,
+    /// Der Artikel, zu dem die Notiz gehört; leer bei einer freien Notiz.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub artikel: String,
     pub text: String,
     /// Für den Admin einsehbar. Übertragen wird erst in Phase 3.
@@ -112,7 +114,8 @@ impl LeseEcke {
         let mut notizen: Vec<Notiz> = Vec::new();
         for mut n in std::mem::take(&mut self.notizen) {
             n.text = n.text.trim().to_string();
-            if n.text.is_empty() || Kennung::parse(&n.artikel).is_err() {
+            n.artikel = n.artikel.trim().to_string();
+            if n.text.is_empty() || (!n.artikel.is_empty() && Kennung::parse(&n.artikel).is_err()) {
                 continue;
             }
             if n.id.trim().is_empty() || notizen.iter().any(|x| x.id == n.id) {
@@ -173,7 +176,7 @@ impl Wiki<'_> {
             .favoriten
             .iter()
             .chain(ecke.ordner.iter().flat_map(|o| &o.artikel))
-            .chain(ecke.notizen.iter().map(|n| &n.artikel))
+            .chain(ecke.notizen.iter().map(|n| &n.artikel).filter(|k| !k.is_empty()))
             .chain(ecke.spitznamen.keys());
         let artikel = kennungen.filter_map(|k| self.verzeichnis.finde_str(k).map(|e| (k.clone(), self.kurz(e)))).collect();
         Leseansicht { ecke, artikel }

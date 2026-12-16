@@ -74,6 +74,50 @@
     s = neu;
   }
 
+  /** Zeigt eine Person groß genug in der Mitte und hebt sie kurz hervor. */
+  let markiert = $state<string | null>(null);
+  let markierZeit: ReturnType<typeof setTimeout> | undefined;
+  function zeigePerson(id: string) {
+    const p = ort.get(id);
+    if (!p || !flaeche) return;
+    const r = flaeche.getBoundingClientRect();
+    s = Math.max(s, 0.9);
+    tx = (r.width || 800) / 2 - p.x * s;
+    ty = (r.height || 600) / 2 - (p.y + RAHMEN_H / 2) * s;
+    markiert = id;
+    clearTimeout(markierZeit);
+    markierZeit = setTimeout(() => (markiert = null), 2500);
+  }
+
+  // ---------- Im Baum suchen ----------
+  let baumsuche = $state("");
+  const vergleichsform = (t: string) =>
+    t
+      .toLocaleLowerCase("de")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean);
+  const baumtreffer = $derived.by(() => {
+    const woerter = vergleichsform(baumsuche);
+    if (!woerter.length) return [];
+    return (baum?.personen ?? [])
+      .map((p) => {
+        const t = vergleichsform(p.titel);
+        if (!woerter.every((w) => t.some((x) => x.startsWith(w)))) return null;
+        // Genaue Wörter zählen mehr als Anfänge.
+        return { p, punkte: woerter.filter((w) => t.includes(w)).length * 2 + (t.join(" ") === woerter.join(" ") ? 10 : 0) };
+      })
+      .filter((x) => x !== null)
+      .sort((a, b) => b.punkte - a.punkte || a.p.titel.localeCompare(b.p.titel, "de"))
+      .map((x) => x.p)
+      .slice(0, 8);
+  });
+  function sucheImBaum(e: SubmitEvent) {
+    e.preventDefault();
+    if (baumtreffer[0]) zeigePerson(baumtreffer[0].id);
+  }
+
   function einpassen() {
     if (!flaeche || !baum) return;
     const r = flaeche.getBoundingClientRect();
@@ -455,6 +499,20 @@
       {/if}
     </div>
     <div class="werkzeuge" role="toolbar" aria-label="Stammbaum">
+      <form class="baumsuche" role="search" onsubmit={sucheImBaum}>
+        <input type="search" bind:value={baumsuche} aria-label="Person im Baum suchen" placeholder="Im Baum suchen …" list="baumsuche-{kennung}" autocomplete="off"
+          oninput={(e) => {
+            // Ein Vorschlag aus der Liste zeigt die Person gleich.
+            const genau = baum?.personen.find((p) => p.titel === e.currentTarget.value);
+            if (genau) zeigePerson(genau.id);
+          }} />
+        <datalist id="baumsuche-{kennung}">
+          {#each baumtreffer as t (t.id)}<option value={t.titel}></option>{/each}
+        </datalist>
+        {#if baumsuche.trim()}
+          <span class="leise klein" aria-live="polite">{baumtreffer.length ? "" : "Niemand im Baum heißt so"}</span>
+        {/if}
+      </form>
       <Knopf art="neben" onclick={() => (hinzufuegen = true)}><Zeichen name="plus" /> Person hinzufügen</Knopf>
       <Knopf art="still" onclick={ordne} disabled={!baum?.personen.length}>Nach Generationen ordnen</Knopf>
       <Knopf art="still" onclick={() => (standardWahl = true)}>Standardrahmen</Knopf>
@@ -512,7 +570,7 @@
 
       {#each baum?.personen ?? [] as p (p.id)}
         {@const r = rahmenVon(p.rahmen)}
-        <div class="person" class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
+        <div class="person" class:markiert={markiert === p.id} class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
           <button
             type="button"
             class="karte"
@@ -586,7 +644,14 @@
 
 {#if hinzufuegen}
   {#snippet hinzu()}
-    <Artikelwahl {bereich} beschriftung="Vorhandenen Artikel suchen" ohne={baum?.personen.map((p) => p.id) ?? []} onwahl={waehleArtikel} />
+    <Artikelwahl
+      {bereich}
+      beschriftung="Vorhandenen Artikel suchen"
+      ohne={baum?.personen.map((p) => p.id) ?? []}
+      ohneText="steht schon im Baum, zeigen"
+      onohne={(a) => ((hinzufuegen = false), zeigePerson(a.kennung))}
+      onwahl={waehleArtikel}
+    />
     <form class="spalte" onsubmit={(e) => (e.preventDefault(), neuerCharakter())}>
       <label class="zeile"><span>Oder neu, mit Namen</span><input bind:value={neuerName} aria-label="Name der neuen Person" /></label>
       <div class="reihe">
@@ -801,6 +866,26 @@
   .person.zieht {
     z-index: 2;
     opacity: 0.85;
+  }
+  .person.markiert .bildfeld {
+    border-radius: var(--ecke-2);
+    outline: var(--fokusbreite) solid var(--akzent);
+    outline-offset: 6px;
+  }
+  .baumsuche {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
+  }
+  .baumsuche input {
+    width: 13rem;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
   }
   .karte {
     display: flex;

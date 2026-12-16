@@ -929,6 +929,8 @@ fn schlagworte_aus_text_feldern_kategorie_und_verweisen() {
     let titel = |a: suche::Suchanfrage| wiki.suche(&a).treffer.into_iter().map(|t| t.artikel.titel).collect::<Vec<_>>();
     assert_eq!(titel(suche::Suchanfrage { text: "Eiserne".into(), umfang: suche::Umfang::NurTitel, ..Default::default() }), ["Hilde Sturm"]);
     assert_eq!(titel(suche::Suchanfrage { tags: vec!["schmiedekunst".into()], ..Default::default() }), ["Hilde Sturm"]);
+    // Satzzeichen im Suchtext stören den genauen Treffer nicht.
+    assert_eq!(titel(suche::Suchanfrage { text: "Hilde Sturm.".into(), umfang: suche::Umfang::NurTitel, ..Default::default() }).first().map(String::as_str), Some("Hilde Sturm"));
     assert_eq!(wiki.erzeuge_schlagworte().unwrap() > 0, true, "die übrigen Artikel bekommen welche");
     let berta = v.lies(&Kennung::parse("berta0001").unwrap()).unwrap();
     let vorher = berta.kopf.geaendert;
@@ -1084,6 +1086,8 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
             Notiz { id: "".into(), artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), fuer_admin: true, geaendert: alt },
             Notiz { id: "".into(), artikel: "berta0001".into(), text: "Und hat einen Hund.".into(), fuer_admin: false, geaendert: alt },
             Notiz { id: "".into(), artikel: "kurt00001".into(), text: "  ".into(), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "".into(), text: "Frei, ohne Artikel.".into(), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "kein ziel".into(), text: "Kaputt.".into(), fuer_admin: false, geaendert: alt },
         ],
         ..LeseEcke::default()
     };
@@ -1091,7 +1095,8 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
     assert_eq!(gespeichert.favoriten, ["berta0001", "weg000001"]);
     assert_eq!(gespeichert.spitznamen, BTreeMap::from([("kurt00001".to_string(), vec!["Der Bär".to_string()])]));
     assert_eq!((gespeichert.ordner.len(), gespeichert.ordner[0].name.as_str(), gespeichert.ordner[0].artikel.len()), (1, "Spielabend", 1));
-    assert_eq!(gespeichert.notizen.len(), 2, "mehrere Notizen je Artikel");
+    assert_eq!(gespeichert.notizen.len(), 3, "mehrere Notizen je Artikel und eine freie");
+    assert_eq!(gespeichert.notizen[2].artikel, "", "freie Notiz ohne Artikel");
     assert!(!gespeichert.notizen[0].id.is_empty() && gespeichert.notizen[0].id != gespeichert.notizen[1].id);
     assert_ne!(gespeichert.notizen[0].geaendert, alt, "neuer Text, neuer Zeitpunkt");
     assert!(b.ordner.join("lese-ecke/admin.toml").is_file());

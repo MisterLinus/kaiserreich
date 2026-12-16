@@ -3,6 +3,7 @@
   // Ordner, Notizen, Spitznamen und der Platz für Pinnwände. Dient für die
   // Lese-Ecke eines Arbeitsbereichs und für die große Lese-Ecke.
   import Knopf from "../design/Knopf.svelte";
+  import Artikelwahl from "./Artikelwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, type Kurz, type LeseEcke, type Leseordner } from "../lib/kern";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
@@ -28,6 +29,33 @@
     return [...gruppen.entries()];
   });
   const spitznamen = $derived(Object.entries(ecke?.spitznamen ?? {}));
+
+  // ---------- Notizen direkt hier schreiben ----------
+  /** Welche Notiz gerade offen ist: "neu", eine Kennung oder keine. */
+  let offen = $state<string | null>(null);
+  let notizText = $state("");
+  let notizArtikel = $state<Kurz | null>(null);
+  let fuerAdmin = $state(false);
+
+  function oeffneNotiz(id: string) {
+    const n = notizen.find((x) => x.id === id);
+    offen = id;
+    notizText = n?.text ?? "";
+    notizArtikel = n?.artikel ? (artikel(n.artikel) ?? null) : null;
+    fuerAdmin = n?.fuer_admin ?? false;
+  }
+
+  function speichereNotiz(ev: SubmitEvent) {
+    ev.preventDefault();
+    const id = offen === "neu" ? "" : (offen ?? "");
+    offen = null;
+    if (!notizText.trim()) return;
+    const neu = { id, artikel: notizArtikel?.kennung ?? "", text: notizText, fuer_admin: fuerAdmin, geaendert: new Date().toISOString() };
+    void aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => {
+      const alle = e.notiz ?? [];
+      return { ...e, notiz: id ? alle.map((n) => (n.id === id ? { ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
+    });
+  }
   let neuerOrdner = $state("");
   let vorlaeufig = $state(false);
 
@@ -125,18 +153,46 @@
 
     <section>
       <svelte:element this={`h${stufe}`}><Zeichen name="stift" /> Notizen <span class="zahl">· {notizen.length}</span></svelte:element>
-      {#if notizen.length === 0}<p class="leise klein">Eigene Notizen schreibst du unten in einem Artikel.</p>{/if}
+      {#if notizen.length === 0 && offen !== "neu"}<p class="leise klein">Schreib hier eine Notiz, frei oder zu einem Artikel. Unten in jedem Artikel geht es auch.</p>{/if}
+      {#snippet notizfeld()}
+        <form class="notizform" onsubmit={speichereNotiz}>
+          <textarea bind:value={notizText} rows="4" aria-label="Text der Notiz" placeholder="Deine Notiz …"></textarea>
+          <div class="notizartikel">
+            {#if notizArtikel}
+              <span class="klein">Zu <strong>{notizArtikel.titel}</strong></span>
+              <Knopf art="still" onclick={() => (notizArtikel = null)}>Ohne Artikel</Knopf>
+            {:else}
+              <Artikelwahl {bereich} beschriftung="Zu welchem Artikel (freiwillig)" platzhalter="Artikel wählen (freiwillig) …" onwahl={(a) => (notizArtikel = a)} />
+            {/if}
+          </div>
+          <label class="haken klein"><input type="checkbox" bind:checked={fuerAdmin} /> für den Admin einsehbar</label>
+          <div class="knoepfe">
+            <Knopf art="haupt" type="submit" disabled={!notizText.trim()}>Speichern</Knopf>
+            <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>
+          </div>
+        </form>
+      {/snippet}
+      {#if offen === "neu"}
+        {@render notizfeld()}
+      {:else}
+        <div class="knoepfe"><Knopf art="neben" onclick={() => ((notizArtikel = null), oeffneNotiz("neu"))}><Zeichen name="plus" /> Neue Notiz</Knopf></div>
+      {/if}
       <ul class="notizen">
         {#each notizgruppen as [k, liste] (k)}
           <li>
-            <div class="notizkopf"><strong>{@render verweis(k)}</strong> <span class="leise klein">· {liste.length}</span></div>
+            <div class="notizkopf"><strong>{#if k}{@render verweis(k)}{:else}Freie Notizen{/if}</strong> <span class="leise klein">· {liste.length}</span></div>
             <ul class="gruppe">
               {#each liste as n (n.id)}
                 <li>
+                  {#if offen === n.id}
+                    {@render notizfeld()}
+                  {:else}
                   <p class="notiztext">{n.text}</p>
+                  {/if}
                   <div class="notizkopf leise klein">
                     {new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · für den Admin einsehbar" : ""}
-                    {@render weg(`Notiz zu ${artikel(k)?.titel ?? "Artikel"} löschen`, () => ohneNotiz(n.id))}
+                    {#if offen !== n.id}<button type="button" class="bearbeiten" onclick={() => oeffneNotiz(n.id)}>Bearbeiten</button>{/if}
+                    {@render weg(k ? `Notiz zu ${artikel(k)?.titel ?? "Artikel"} löschen` : "Freie Notiz löschen", () => ohneNotiz(n.id))}
                   </div>
                 </li>
               {/each}
@@ -214,6 +270,40 @@
     margin-top: var(--abstand-1);
     padding-left: var(--abstand-3);
     border-left: var(--rahmen) solid var(--rand);
+  }
+  .notizform {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    margin-bottom: var(--abstand-2);
+  }
+  .notizform textarea {
+    width: 100%;
+    padding: var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    resize: vertical;
+  }
+  .notizartikel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-2);
+  }
+  .notizartikel :global(.wahl) {
+    flex: 1;
+  }
+  .bearbeiten {
+    padding: 0 var(--abstand-1);
+    border: 0;
+    background: none;
+    color: var(--akzent-text);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
   .notiztext {
     white-space: pre-wrap;
