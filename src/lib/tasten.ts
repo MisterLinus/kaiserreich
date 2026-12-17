@@ -70,6 +70,9 @@ type Tastendruck = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "
     null, solange nur Strg, Alt oder Umschalt gedrückt sind. */
 export function tasteAus(e: Tastendruck): string | null {
   let name: string | undefined;
+  // Manche Tastendrücke kommen ohne Taste, etwa beim Wählen aus einer
+  // Vorschlagsliste. Sie sind kein Kürzel.
+  if (typeof e.key !== "string") return null;
   const ziffer = /^(?:Digit|Numpad)(\d)$/.exec(e.code ?? "");
   if (ziffer) name = ziffer[1];
   else if (/^F\d{1,2}$/.test(e.key)) name = e.key;

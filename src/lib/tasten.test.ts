@@ -15,6 +15,11 @@ describe("Tastenkürzel", () => {
     expect(druck("z", { ctrlKey: true }), "es zählt der Buchstabe auf der Taste").toBe("Strg+Z");
   });
 
+  it("übergeht Tastendrücke ohne Taste, etwa aus einer Vorschlagsliste", () => {
+    expect(tasteAus({ code: "", ctrlKey: false, altKey: false, shiftKey: false } as unknown as KeyboardEvent)).toBeNull();
+    expect(tasteAus({ key: undefined, code: "Digit1", ctrlKey: true, altKey: false, shiftKey: false } as unknown as KeyboardEvent)).toBeNull();
+  });
+
   it("wartet, solange nur Strg, Alt oder Umschalt gedrückt sind", () => {
     expect(druck("Control", { ctrlKey: true })).toBeNull();
     expect(druck("Shift", { shiftKey: true })).toBeNull();

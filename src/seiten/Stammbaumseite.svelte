@@ -274,6 +274,12 @@
     else z.flaeche.zeige(seite);
   }
 
+  /** „Artikel öffnen“ im Fenster einer Person: schließt das Fenster und öffnet den Artikel. */
+  function oeffneAusFenster(p: Baumknoten, e: MouseEvent) {
+    gewaehlt = null;
+    oeffne(p, e);
+  }
+
   // ---------- Speichern mit Rückgängig ----------
 
   function rohMitOrten(): Stammbaum {
@@ -627,7 +633,8 @@
           {/if}
           {#if p.symbole.length}
             <span class="symbole">
-              {#each p.symbole as sy (sy.kennung)}
+              <!-- Der Schlüssel trägt die Stelle mit, damit ein doppeltes Zeichen nie den ganzen Baum anhält. -->
+              {#each p.symbole as sy, i (`${i}:${sy.kennung}`)}
                 <a
                   class="symbol"
                   href="#{artikelseite(bereich, sy.kennung)}"
@@ -720,7 +727,8 @@
         </div>
       {:else}
         <div class="reihe">
-          <Knopf art="neben" onclick={(e: MouseEvent) => ((gewaehlt = null), oeffne(p, e))}>Artikel öffnen</Knopf>
+          <!-- Erst die Person festhalten: Mit dem Schließen des Fensters ist p leer. -->
+          <Knopf art="neben" onclick={(e: MouseEvent) => oeffneAusFenster(p, e)}>Artikel öffnen</Knopf>
         </div>
         <Rahmenwahl beschriftung="Rahmen von {p.titel}" wert={p.eigener_rahmen} mitStandard="Wie der Baum ({rahmenVon(baum?.roh.rahmen).name})" onwahl={(r) => waehleRahmen(p, r)} />
         <p class="leise klein">Der eigene Rahmen gilt in jedem Stammbaum.</p>

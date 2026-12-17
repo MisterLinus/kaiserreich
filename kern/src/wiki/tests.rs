@@ -1457,3 +1457,33 @@ fn suchindex_neu_aufbauen_findet_dasselbe() {
     assert!(vorher.iter().all(|t| !t.is_empty()), "jedes Suchwort findet etwas");
     assert_eq!(schnappschuss(ort.path()), vorher_dateien, "kein Artikel ändert sich");
 }
+
+/// Fehler aus dem Fehlerbericht vom 17.12.2026: Trägt eine Person dasselbe
+/// Zeichen in zwei Feldern, die nicht nebeneinander stehen (Fall Garvius),
+/// kam es im Baum zweimal vor und der Baum ließ sich nicht zeichnen.
+#[test]
+fn stammbaum_zeigt_gleiches_zeichen_nur_einmal() {
+    let (ort, _, mut aufbau) = welt();
+    let a = ort.path();
+    schreibe(
+        a,
+        "Lebewesen/NPC/Garv.md",
+        &artikel("garv00001", "Garv", "lebewesen", "NPC", "felder:\n  volk:\n  - eisvolk01\n  - nordreich1\n  mitgliedschaft:\n  - eisvolk01\n  - nordreich1\n", "Kaiser."),
+    );
+    schreibe(
+        a,
+        "Welt/Stammbäume/Garven.md",
+        &artikel("baum00001", "Baum der Garven", "welt", "", "stammbaum:\n  personen:\n  - id: garv00001\n    x: 0\n    \"y\": 0\n", "Ein Baum."),
+    );
+    for f in aufbau.kategorien.iter_mut().flat_map(|k| k.felder.iter_mut()) {
+        if f.kennung == "volk" || f.kennung == "mitgliedschaft" {
+            f.im_stammbaum = true;
+        }
+    }
+    let mut v = Verzeichnis::neu(a);
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let baum = Wiki::neu(&v, &aufbau, &medien).stammbaum("baum00001").unwrap();
+    let garv = baum.personen.iter().find(|p| p.id == "garv00001").unwrap();
+    assert_eq!(garv.symbole.iter().map(|s| s.titel.as_str()).collect::<Vec<_>>(), ["Eisvolk", "Nordreich"], "jedes Zeichen einmal, in der ersten Reihenfolge");
+}

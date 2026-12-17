@@ -259,7 +259,10 @@ impl Wiki<'_> {
                     Some(Baumsymbol { feld: self.felddef(&e.typ, &a.feld).map_or_else(|| a.feld.clone(), |d| d.name.clone()), kennung: a.wert.clone(), titel: z.titel.clone(), bild: self.bildpfad(&z.bild) })
                 })
                 .collect();
-            symbole.dedup_by(|a, b| a.kennung == b.kennung);
+            // Jedes Zeichen nur einmal, auch wenn es in mehreren Feldern steht
+            // (Fall Garvius); dedup allein fing nur Nachbarn ab.
+            let mut gesehen = HashSet::new();
+            symbole.retain(|s| gesehen.insert(s.kennung.clone()));
             personen.push(Baumknoten {
                 id: p.id.clone(),
                 titel: e.titel.clone(),

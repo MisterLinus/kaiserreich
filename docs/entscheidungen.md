@@ -75,13 +75,14 @@ Einträge vor diesem Tag tragen das Datum, an dem sie fielen, soweit bekannt.
 | E-043 | 17.12.2026 | Bestätigt | nach Phase 3 | Prototypen-Testansicht und Gestaltungsmenü kommen nach Phase 3 in den Fahrplan und wachsen schrittweise. | |
 | E-049 | 17.12.2026 | Bestätigt | Arbeitsweise | Vor jedem Schritt wird Linus der Plan vorgestellt: was gebaut wird, wie es sich bedient, die Abnahmekriterien und Fragen zur Ausgestaltung mit Vorschlag. Gebaut wird erst nach dem Go. | „Ich möchte, dass du mir immer vor einem Schritt den aktuellen Plan für den Schritt vorstellst.“ |
 | E-050 | 17.12.2026 | Bestätigt | Wiki-Daten | „Die Tiefen“ (die Dimension der Tiefenwesen) wird nie automatisch verlinkt, nur von Hand mit @. Umgesetzt über die vorhandenen Ausnahmen der Verlinkung (Seitenleiste › Verlinkung › Ausnahmen, je Schreibweise); kein Bau nötig. Bestehende Verweise prüft ein Auftrag an ChatGPT. | „Die Tiefen“ meint im Text oft Tiefsee oder Höhlen. |
+| E-052 | 17.12.2026 | Bestätigt | Phase 3 | Schritt 1b „Fehler beheben“ vor Schritt 2: die drei Fehler aus Linus' Fehlerbericht (Artikel öffnen im Personenfenster, doppelte Zeichen im Stammbaum, Tastendruck ohne Taste), jeder mit einem Test, der ihn nachstellt. Der Garvius-Nachtrag ist damit aus Phase 4 vorgezogen; ersetzt E-044. Debug-Menü (E-051) von Linus freigegeben. | Ganze Bäume fielen aus. |
 | E-051 | 17.12.2026 | Bestätigt | Phase 3 | Debug-Menü (Umsetzung von E-042): nur für den Admin; erreichbar über Einstellungen › Debug, ganz unten in der Seitenleiste und Strg+Umschalt+D, nicht über das Esc-Menü. Fehlerbericht als Zip mit „Speichern unter“ (Desktop), Hinweis auf neue Fehler unten rechts (abschaltbar), Datenprüfung nur auf Knopfdruck und ohne Reparieren, ausführliches Protokoll je Sitzung, schlicht wie die Einstellungen. „Andocken“ wandert ab Werk auf Strg+Umschalt+A. | Linus' Antworten auf den Plan, 17.12.2026. |
 
 ## Vorgemerkt
 
 | Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
 |---|---|---|---|---|---|
-| E-044 | 17.12.2026 | Bestätigt | Phase 4 | Garvius-Nachtrag: gleiche Zeichen an einer Person im Stammbaum nur einmal zeigen. | Doppelte Mitgliedschaft ließ den Algavia-Baum ausfallen. |
+| E-044 | 17.12.2026 | Ersetzt durch E-052 | Phase 4 | Garvius-Nachtrag: gleiche Zeichen an einer Person im Stammbaum nur einmal zeigen. | Doppelte Mitgliedschaft ließ den Algavia-Baum ausfallen. |
 | E-045 | 17.12.2026 | Bestätigt | Phase 3 | Papierkorb-Knopf in der Mehrfachauswahl. | |
 | E-046 | 17.12.2026 | Bestätigt | Phase 5 | Docs und Sheets wie ArtCraft (Backstory als Doc, Charakterbogen als Sheet) kommen zu den Charakterbögen. | |
 | E-048 | 16.12.2026 | Bestätigt | nach Phase 2.5 | Wiki-Statistiken als eigener Schritt direkt nach Phase 2.5. Der Bau wartet auf Go. | |

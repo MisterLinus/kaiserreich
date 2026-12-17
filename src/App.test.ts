@@ -2973,6 +2973,15 @@ describe("Fehlerbericht", () => {
     expect(merkeFehlerberichtGesehen).toHaveBeenCalled();
   });
 
+  // Fehlerbericht vom 17.12.2026, Fehler 3: ein Tastendruck ohne Taste, etwa aus einer Vorschlagsliste.
+  it("übergeht einen Tastendruck ohne Taste, ohne Fehler", async () => {
+    await bereit();
+    window.dispatchEvent(new KeyboardEvent("keydown"));
+    window.dispatchEvent(Object.assign(new Event("keydown"), { ctrlKey: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(meldeFehler).not.toHaveBeenCalled();
+  });
+
   it("hält Fehler der Oberfläche fest, aber keine Absagen des Kerns", async () => {
     await bereit();
     const fehler = new Error("x ist nicht definiert");
@@ -3531,6 +3540,42 @@ describe("Wiki lesen", () => {
         { kennung: "kind", name: "Kind", gegenstueck: "eltern", frei: false, eltern: false },
         { kennung: "ehe", name: "Ehe", gegenstueck: null, frei: false, eltern: false },
       ],
+    });
+
+    /** Öffnet den Baum über den Artikel von Anna. */
+    async function oeffneBaum(b: Baumansicht) {
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({
+        ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"),
+        ...(kennung === "anna00001" ? { ist_stammbaum: true } : {}),
+        stammbaeume: [{ kennung: "baum00001", titel: "Stammbaum Müller", nur_spielleitung: false }],
+      }));
+      vi.mocked(ladeStammbaum).mockImplementation(async () => b);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum öffnen/ }));
+      expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
+    }
+
+    // Fehlerbericht vom 17.12.2026, Fehler 1: Der Knopf vergaß die Person, bevor er sie öffnete.
+    it("öffnet über „Artikel öffnen“ im Fenster einer Person ihren Artikel", async () => {
+      await oeffneBaum(baum());
+      await fireEvent.click(screen.getByRole("button", { name: "Anna: Rahmen, Linien und mehr" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Artikel öffnen" }));
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "Stammbaum Müller" }), "der Artikel steht jetzt vorn").toBeNull());
+      expect(await flaeche().findByRole("heading", { level: 1, name: "Anna" })).toBeTruthy();
+      expect(meldeFehler, "kein Fehler im Bericht").not.toHaveBeenCalled();
+    });
+
+    // Fehlerbericht vom 17.12.2026, Fehler 2 (Fall Garvius): Ein doppeltes Zeichen hielt den ganzen Baum an.
+    it("zeichnet den Baum auch, wenn eine Person ein Zeichen doppelt trägt", async () => {
+      const b = baum();
+      const elfen = b.personen[0].symbole[0];
+      b.personen[0].symbole = [elfen, { ...elfen, feld: "Mitgliedschaft" }];
+      await oeffneBaum(b);
+      expect(screen.getByRole("button", { name: "Anna öffnen" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Bert öffnen" }), "die übrigen Personen erscheinen auch").toBeTruthy();
+      expect(meldeFehler).not.toHaveBeenCalled();
     });
 
     it("öffnet den Baum aus dem Artikel, knüpft Linien, ordnet und wählt Rahmen", async () => {
