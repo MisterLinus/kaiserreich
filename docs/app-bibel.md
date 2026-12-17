@@ -68,6 +68,10 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
    bestehende Funktionen (alle automatischen Prüfungen grün).
 6. **Testdauer** in jeder Meldung: `npm run test:messen`, warm und nach
    frischem Übersetzen (E-004).
+7. **Ehrliche Schwächen** in jeder Schritt-Meldung: ein eigener Abschnitt
+   mit Schwachstellen, fehlenden Funktionen und Grenzen des Gebauten, auch
+   wenn alle Prüfungen grün sind. Jede Schwäche mit Vorschlag, ob und wann sie
+   behoben wird (E-055).
 7. **Echte Daten sind tabu.** Der echte Datenordner wird nie von einer KI
    beschrieben und die App nie mit ihm gestartet. Proben laufen an
    Wegwerf-Kopien; Weltdaten kommen nie ins Repo, Tests nutzen erfundene
