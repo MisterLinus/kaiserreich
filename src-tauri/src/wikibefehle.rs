@@ -51,7 +51,45 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
     let aufbau = bereich.aufbau()?;
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
-    f(&Wiki::neu(&verzeichnis, &aufbau, &medien), &einst, &bereich)
+    f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()), &einst, &bereich)
+}
+
+/// Holt einen früheren Text („Artikel leeren“) in seinen Artikel zurück.
+/// `false`, wenn der Eintrag kein früherer Text ist.
+pub(crate) fn hole_text_zurueck(zustand: &Zustand, daten: &kaiserreich_kern::datenordner::Datenordner, eintrag: &str) -> Result<bool, Fehler> {
+    let Some(bereich) = daten.bereich_mit_eintrag(eintrag) else { return Ok(false) };
+    if bereich.papierkorb().art_von(eintrag)?.0 != Art::Text {
+        return Ok(false);
+    }
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(zustand, &bereich.angaben.id.to_string(), |w, _, _| w.setze_text_zurueck(eintrag))?;
+    Ok(true)
+}
+
+/// Die Artikel, die gleich endgültig gelöscht werden (alle oder einer),
+/// mit ihrem Arbeitsbereich. Danach werden sie in den Stammbäumen zu
+/// Platzhaltern, siehe [`nach_endgueltigem_loeschen`].
+pub(crate) fn vor_endgueltigem_loeschen(daten: &kaiserreich_kern::datenordner::Datenordner, nur: Option<&str>) -> Vec<(String, kaiserreich_kern::artikel::Artikel)> {
+    let mut aus = Vec::new();
+    for bereich in daten.bereiche().unwrap_or_default() {
+        for (id, _, _, datei) in bereich.papierkorb().artikel() {
+            if nur.is_none_or(|n| n == id)
+                && let Ok(a) = kaiserreich_kern::artikel::Artikel::lies_datei(&datei)
+            {
+                aus.push((bereich.angaben.id.to_string(), a));
+            }
+        }
+    }
+    aus
+}
+
+pub(crate) fn nach_endgueltigem_loeschen(zustand: &Zustand, geloescht: Vec<(String, kaiserreich_kern::artikel::Artikel)>) {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    for (bereich, artikel) in geloescht {
+        if let Err(f) = mit_bereich(zustand, &bereich, |w, _, _| w.mache_zu_platzhalter(&artikel)) {
+            crate::berichtbefehle::halte_fest(zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, &format!("„{}“ ließ sich in den Stammbäumen nicht zum Platzhalter machen.", artikel.kopf.titel), &f.to_string());
+        }
+    }
 }
 
 #[tauri::command]
@@ -612,12 +650,25 @@ pub(crate) async fn wiki_anlegen(
 #[tauri::command]
 pub(crate) async fn wiki_loeschen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<String, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_bereich(&zustand, &id, |w, _, bereich| {
-        let k = kaiserreich_kern::kennung::Kennung::parse(&kennung)?;
-        let datei = w.verzeichnis.datei(&k).ok_or_else(|| Fehler::ArtikelFehlt(kennung.clone()))?;
-        let titel = w.verzeichnis.finde(&k).map_or_else(|| kennung.clone(), |e| e.titel.clone());
-        bereich.papierkorb().wirf_weg(&datei, Art::Artikel, &titel)
-    })
+    mit_wiki(&zustand, &id, |w, _| w.wirf_artikel_weg(&kennung))
+}
+
+/// Legt mehrere Artikel in den Papierkorb (Mehrfachauswahl). Liefert die
+/// Einträge im Papierkorb, in derselben Reihenfolge. Klappt einer nicht,
+/// bleiben die schon gelöschten im Papierkorb und die Meldung nennt ihn.
+#[tauri::command]
+pub(crate) async fn wiki_loeschen_viele(zustand: State<'_, Zustand>, id: String, kennungen: Vec<String>) -> Result<Vec<String>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| kennungen.iter().map(|k| w.wirf_artikel_weg(k)).collect())
+}
+
+/// „Artikel leeren“: nimmt den Haupttext, Beiträge und alle Angaben bleiben.
+/// Liefert den Eintrag im Papierkorb mit dem früheren Text, `null`, wenn es
+/// keinen Haupttext gab.
+#[tauri::command]
+pub(crate) async fn wiki_leeren(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.leere_text(&kennung))
 }
 
 /// Ein zufälliger Tag im Jahr nach den Monaten des Kalenders, so geschrieben,

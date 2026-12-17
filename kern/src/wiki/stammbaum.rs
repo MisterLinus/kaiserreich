@@ -68,6 +68,8 @@ pub struct Baumknoten {
     pub symbole: Vec<Baumsymbol>,
     /// Das Haus der Person mit seinem Wappen; bei Eingeheirateten das Geburtshaus.
     pub haus: Option<Baumsymbol>,
+    /// Der Artikel liegt im Papierkorb: Die Karte steht blass da.
+    pub im_papierkorb: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -151,7 +153,7 @@ impl Wiki<'_> {
     }
 
     /// Ändert einen Artikel und speichert ihn, wenn sich etwas geändert hat.
-    fn aendere_artikel(&self, kennung: &str, f: impl FnOnce(&mut Artikel) -> bool) -> Ergebnis<bool> {
+    pub(super) fn aendere_artikel(&self, kennung: &str, f: impl FnOnce(&mut Artikel) -> bool) -> Ergebnis<bool> {
         let datei = Kennung::parse(kennung).ok().and_then(|k| self.verzeichnis.datei(&k)).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?;
         let mut artikel = Artikel::lies_datei(&datei)?;
         if !f(&mut artikel) {
@@ -236,16 +238,40 @@ impl Wiki<'_> {
                     titel: p.name.clone().unwrap_or_else(|| "Unbekannt".into()),
                     platzhalter: true,
                     artikel: None,
-                    rahmen: baum.rahmen.clone(),
-                    eigener_rahmen: None,
+                    rahmen: p.rahmen.clone().unwrap_or_else(|| baum.rahmen.clone()),
+                    eigener_rahmen: p.rahmen.clone(),
                     x: p.x,
                     y: p.y,
                     symbole: Vec::new(),
                     haus: None,
+                    im_papierkorb: false,
                 });
                 continue;
             }
-            let Some(e) = self.verzeichnis.finde_str(&p.id) else { continue };
+            let Some(e) = self.verzeichnis.finde_str(&p.id) else {
+                // Im Papierkorb: blass, mit Namen, Rahmen und Linien von damals.
+                if let Some((titel, datei)) = self.im_papierkorb(&p.id) {
+                    let alt = crate::artikel::Artikel::lies_datei(datei).ok();
+                    for b in alt.iter().flat_map(|a| &a.kopf.beziehungen) {
+                        linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), false, &mut linien);
+                    }
+                    let eigener = alt.and_then(|a| a.kopf.rahmen).filter(|r| !r.is_empty());
+                    personen.push(Baumknoten {
+                        id: p.id.clone(),
+                        titel: titel.clone(),
+                        platzhalter: false,
+                        artikel: None,
+                        rahmen: eigener.clone().unwrap_or_else(|| baum.rahmen.clone()),
+                        eigener_rahmen: eigener,
+                        x: p.x,
+                        y: p.y,
+                        symbole: Vec::new(),
+                        haus: None,
+                        im_papierkorb: true,
+                    });
+                }
+                continue;
+            };
             for b in &e.such.beziehungen {
                 linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), false, &mut linien);
             }
@@ -274,6 +300,7 @@ impl Wiki<'_> {
                 y: p.y,
                 symbole,
                 haus: self.haus(e, baum.familie.as_ref().map(Kennung::als_str)),
+                im_papierkorb: false,
             });
         }
         for l in &baum.linien {
@@ -417,7 +444,7 @@ impl Wiki<'_> {
         let personen = mitglieder
             .into_iter()
             .enumerate()
-            .map(|(i, id)| Baumperson { id, name: None, x: (i % 6) as f64 * 200.0, y: (i / 6) as f64 * 320.0 })
+            .map(|(i, id)| Baumperson { id, name: None, rahmen: None, x: (i % 6) as f64 * 200.0, y: (i / 6) as f64 * 320.0 })
             .collect();
         // Die Kachel des Baums zeigt das Wappen der Familie.
         let bild = familie.as_ref().and_then(|f| self.verzeichnis.finde(f)).and_then(|e| e.bild.clone());

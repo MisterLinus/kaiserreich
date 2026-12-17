@@ -12,6 +12,9 @@
   import { untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Listenformular from "../ansichten/Listenformular.svelte";
+  import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import { ersetzeAlle, ersetzstellen } from "../lib/seitensuche";
+  import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import Schreibfeld from "../ansichten/Schreibfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -49,7 +52,7 @@
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
   import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
-  import { artikelseite, artikeltitel, kategorieseite, ladeUebersicht } from "../lib/wiki.svelte";
+  import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -108,10 +111,27 @@
         const alt = localStorage.getItem(ablage);
         if (alt && alt !== gespeichertStand && (JSON.parse(alt) as Entwurf).basis === neu.basis) wiederherstellbar = alt;
         else localStorage.removeItem(ablage);
+        // „Leeren und aus Zwischenablage einfügen“ von der Artikelseite.
+        const warten = wartendesEinfuegen.get(bearbeitungsseite(bereich, kennung));
+        if (warten !== undefined) {
+          wartendesEinfuegen.delete(bearbeitungsseite(bereich, kennung));
+          fuegeAlsHaupttextEin(warten);
+        }
       } catch (f) {
         ladefehler = fehlertext(f);
       }
     });
+  });
+
+  // Ändert sich der Text von außen (Strg+Z nach dem Leeren), lädt der Editor neu.
+  let textstand = untrack(() => textstaende[`${bereich}:${kennung}`] ?? 0);
+  /** Während der Editor selbst leert, lädt er selbst neu. */
+  let leertSelbst = false;
+  $effect(() => {
+    const jetzt = textstaende[`${bereich}:${kennung}`] ?? 0;
+    if (jetzt === textstand) return;
+    textstand = jetzt;
+    if (!leertSelbst) untrack(() => void neuLaden());
   });
 
   // Die Felder hängen an der Kategorie.
@@ -662,6 +682,104 @@
 
   // ---------- Löschen ----------
 
+  // ---------- Suchen und Ersetzen (Strg+H) ----------
+
+  let ersetzenOffen = $state(false);
+  let suchText = $state("");
+  let durchText = $state("");
+  let suchfeld = $state<HTMLInputElement | undefined>();
+  const stellen = $derived(ersetzenOffen ? ersetzstellen(bloecke.map((b) => b.text), suchText) : []);
+  /** Die ersten Stellen als Vorschau: Text davor, Fund, Text danach. */
+  const vorschau = $derived(
+    stellen.slice(0, 30).map((s) => {
+      const t = bloecke[s.absatz]?.text ?? "";
+      return { s, vor: t.slice(Math.max(0, s.start - 40), s.start), fund: t.slice(s.start, s.ende), nach: t.slice(s.ende, s.ende + 40) };
+    }),
+  );
+
+  let ersetzenRuf = untrack(() => z.ersetzenRuf);
+  $effect(() => {
+    const jetzt = z.ersetzenRuf;
+    if (jetzt === ersetzenRuf) return;
+    ersetzenRuf = jetzt;
+    if (!z.darfVerwalten || z.flaeche.aktiveSeite !== bearbeitungsseite(bereich, kennung)) return;
+    ersetzenOffen = true;
+    queueMicrotask(() => (suchfeld?.focus(), suchfeld?.select()));
+  });
+
+  /** Setzt die Texte der Absätze (nach ihrem Schlüssel). */
+  function setzeTexte(texte: Map<number, string>) {
+    for (const b of bloecke) if (texte.has(b.schluessel)) b.text = texte.get(b.schluessel)!;
+  }
+
+  function ersetze() {
+    const liste = stellen;
+    if (!liste.length) return;
+    const alt = new Map(bloecke.map((b) => [b.schluessel, b.text]));
+    const neuTexte = ersetzeAlle(bloecke.map((b) => b.text), liste, durchText);
+    const neu = new Map(bloecke.map((b, i) => [b.schluessel, neuTexte[i]]));
+    aktiv = null;
+    setzeTexte(neu);
+    const n = liste.length;
+    const wort = suchText;
+    z.verlauf.merke({
+      name: `${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt`,
+      zurueck: async () => setzeTexte(alt),
+      wieder: async () => setzeTexte(neu),
+    });
+    z.melde(`„${wort}“ an ${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt. Strg+Z nimmt alles zurück.`);
+  }
+
+  // ---------- Leeren ----------
+
+  /** Wonach gerade gefragt wird; beim Ersetzen mit dem Text aus der Zwischenablage. */
+  let leerfrage = $state<{ text: string | null } | null>(null);
+
+  async function frageLeeren(ersetzen: boolean) {
+    if (!ersetzen) {
+      leerfrage = { text: null };
+      return;
+    }
+    const text = await zwischenablage();
+    if (!text.trim()) {
+      z.melde("In der Zwischenablage steht kein Text.");
+      return;
+    }
+    leerfrage = { text };
+  }
+
+  /** Setzt eingefügten Text vor die Beiträge, geteilt in Absätze und verlinkt. */
+  function fuegeAlsHaupttextEin(text: string) {
+    const b = block(null, lohntUmwandeln(text) ? wandleKankaUm(glaette(text), (k) => e?.namen?.[k] ?? null) : text);
+    bloecke.splice(0, 0, b);
+    aktiv = b.schluessel;
+    autoVerlinken.add(b.schluessel);
+    verlasse(b.schluessel);
+  }
+
+  async function leereText() {
+    const frage = leerfrage;
+    leerfrage = null;
+    if (!e || !frage) return;
+    await speichere();
+    if (status !== "gespeichert") return;
+    const nachLaden = async () => {
+      await neuLaden();
+      verlauf = [gespeichertStand];
+      schritt = 0;
+      kannZurueck = false;
+      kannWieder = false;
+    };
+    leertSelbst = true;
+    try {
+      const geleert = await leere(z, bereich, kennung, e.titel);
+      if (geleert) await nachLaden();
+      if (frage.text !== null && (geleert || bloecke.every((b) => b.beitrag || !b.text.trim()))) fuegeAlsHaupttextEin(frage.text);
+    } finally {
+      leertSelbst = false;
+    }
+  }
+
   async function loesche() {
     if (!e) return;
     const titel = e.titel;
@@ -710,10 +828,24 @@
         <p class="status" class:fehler={status === "fehler"} role="status" aria-live="polite">{statustext}</p>
         <Knopf art="still" disabled={!kannZurueck} onclick={() => springe(-1)} aria-label="Im Editor rückgängig"><Zeichen name="zurueck" /></Knopf>
         <Knopf art="still" disabled={!kannWieder} onclick={() => springe(1)} aria-label="Im Editor wiederholen"><Zeichen name="wieder" /></Knopf>
+        {#if z.darfVerwalten}
+          <Knopf art="still" onclick={() => frageLeeren(false)} title="Nur den Haupttext löschen; Beiträge und Angaben bleiben">Leeren</Knopf>
+          <Knopf art="still" onclick={() => frageLeeren(true)} title="Den Haupttext durch den Text aus der Zwischenablage ersetzen">Leeren und einfügen</Knopf>
+        {/if}
         <Knopf art="gefahr" onclick={loesche}><Zeichen name="papierkorb" /> Löschen</Knopf>
         <Knopf art="haupt" onclick={fertig}>Fertig</Knopf>
       </div>
     </header>
+
+    {#if leerfrage}
+      <Rueckfrage
+        {...leerfrage.text === null ? LEEREN_FRAGE : ERSETZEN_FRAGE}
+        knopf={leerfrage.text === null ? "Haupttext leeren" : "Leeren und einfügen"}
+        gefahr
+        onja={leereText}
+        onnein={() => (leerfrage = null)}
+      />
+    {/if}
 
     {#if wiederherstellbar}
       <Hinweis art="warnung">
@@ -730,6 +862,26 @@
           <Knopf art="still" onclick={() => speichere(true)}>Trotzdem speichern</Knopf>
         {/if}
       </Hinweis>
+    {/if}
+
+    {#if ersetzenOffen}
+      <section class="ersetzen" aria-label="Suchen und Ersetzen">
+        <div class="ersetzfelder">
+          <label><span>Suchen</span><input bind:this={suchfeld} bind:value={suchText} onkeydown={(x) => x.key === "Escape" && (x.preventDefault(), x.stopPropagation(), (ersetzenOffen = false))} /></label>
+          <label><span>Ersetzen durch</span><input bind:value={durchText} onkeydown={(x) => x.key === "Escape" && (x.preventDefault(), x.stopPropagation(), (ersetzenOffen = false))} /></label>
+          <span class="leise" role="status">{suchText ? (stellen.length === 1 ? "1 Stelle" : `${stellen.length} Stellen`) : ""}</span>
+          <Knopf art="haupt" disabled={!stellen.length} onclick={ersetze}>{stellen.length ? `Alle ${stellen.length} ersetzen` : "Alle ersetzen"}</Knopf>
+          <Knopf art="still" onclick={() => (ersetzenOffen = false)} aria-label="Suchen und Ersetzen schließen"><Zeichen name="schliessen" /></Knopf>
+        </div>
+        {#if vorschau.length}
+          <ol class="ersetzvorschau" aria-label="Vorschau">
+            {#each vorschau as v (`${v.s.absatz}:${v.s.start}`)}
+              <li>…{v.vor}<del>{v.fund}</del><ins>{durchText}</ins>{v.nach}…</li>
+            {/each}
+            {#if stellen.length > vorschau.length}<li class="leise">und {stellen.length - vorschau.length} weitere</li>{/if}
+          </ol>
+        {/if}
+      </section>
     {/if}
 
     <details class="angaben" open>
@@ -1122,6 +1274,51 @@
 {/if}
 
 <style>
+  .ersetzen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+  }
+  .ersetzfelder {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--abstand-2);
+  }
+  .ersetzfelder label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .ersetzfelder input {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  .ersetzvorschau {
+    margin: 0;
+    padding-left: var(--abstand-4);
+    max-height: 12rem;
+    overflow: auto;
+    font-size: var(--text-klein);
+  }
+  .ersetzvorschau del {
+    color: var(--text-leise);
+  }
+  .ersetzvorschau ins {
+    text-decoration: none;
+    font-weight: 600;
+  }
   .anzeige :global(.vorschlag) {
     text-decoration: underline dotted var(--akzent);
     text-decoration-thickness: 2px;

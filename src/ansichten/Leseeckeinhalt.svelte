@@ -78,7 +78,7 @@
 
   const ohneFavorit = (k: string) => aendere("Nicht mehr gemerkt", (e) => ({ ...e, favoriten: (e.favoriten ?? []).filter((x) => x !== k) }));
   const ausOrdner = (o: Leseordner, k: string) =>
-    aendere(`Aus Ordner „${o.name}“ genommen`, (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === o.name ? { ...x, artikel: x.artikel.filter((a) => a !== k) } : x)) }));
+    aendere(`Aus Ordner „${o.name}“ entfernt`, (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === o.name ? { ...x, artikel: x.artikel.filter((a) => a !== k) } : x)) }));
   const loeseAuf = (o: Leseordner) =>
     aendere(`Ordner „${o.name}“ aufgelöst`, (e) => ({ ...e, ordner: (e.ordner ?? []).filter((x) => x.name !== o.name) }), `Der Ordner „${o.name}“ ist aufgelöst. Strg+Z holt ihn zurück.`);
   const schalteVorlaeufig = (o: Leseordner) =>
@@ -136,7 +136,7 @@
             <span class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}</span>
           </summary>
           <ul class="liste">
-            {#each o.artikel as k (k)}<li>{@render verweis(k)} {@render weg(`${artikel(k)?.titel ?? "Artikel"} aus „${o.name}“ nehmen`, () => ausOrdner(o, k))}</li>{/each}
+            {#each o.artikel as k (k)}<li>{@render verweis(k)} {@render weg(`${artikel(k)?.titel ?? "Artikel"} aus Ordner „${o.name}“ entfernen`, () => ausOrdner(o, k))}</li>{/each}
           </ul>
           <div class="knoepfe">
             <Knopf art="still" onclick={() => schalteVorlaeufig(o)}>{o.voruebergehend ? "Dauerhaft behalten" : "Als vorübergehend markieren"}</Knopf>

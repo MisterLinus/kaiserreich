@@ -14,6 +14,7 @@
     schonerbild: "Bild des Bildschirmschoners",
     artikel: "Artikel",
     praesentation: "Präsentation",
+    text: "Früherer Text eines Artikels",
     unbekannt: "Unbekannt",
   };
 

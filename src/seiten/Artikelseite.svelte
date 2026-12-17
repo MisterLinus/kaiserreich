@@ -32,8 +32,11 @@
     schmuckteil,
     stammbaumseite,
     standart,
+    textstaende,
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
+  import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import { medienbilder } from "../lib/medienbilder";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -52,6 +55,7 @@
 
   $effect(() => {
     let aktuell = true;
+    void textstaende[`${bereich}:${kennung}`];
     Promise.resolve(ladeArtikelansicht(bereich, kennung))
       .then((ansicht) => {
         if (!aktuell || !ansicht) return;
@@ -62,6 +66,35 @@
       .catch((e) => aktuell && (fehler = fehlertext(e)));
     return () => (aktuell = false);
   });
+
+  // ---------- Leeren ----------
+
+  let leerfrage = $state<{ text: string | null } | null>(null);
+
+  async function frageLeeren(ersetzen: boolean) {
+    if (!ersetzen) {
+      leerfrage = { text: null };
+      return;
+    }
+    const text = await zwischenablage();
+    if (!text.trim()) {
+      z.melde("In der Zwischenablage steht kein Text.");
+      return;
+    }
+    leerfrage = { text };
+  }
+
+  /** Leert den Haupttext und öffnet den Editor, beim Ersetzen mit dem neuen Text. */
+  async function leereText() {
+    const frage = leerfrage;
+    leerfrage = null;
+    if (!a || !frage) return;
+    const geleert = await leere(z, bereich, kennung, a.titel);
+    const ohneHaupttext = !geleert && a.absaetze.every((x) => x.beitrag);
+    if (!geleert && !(frage.text !== null && ohneHaupttext)) return;
+    if (frage.text !== null) wartendesEinfuegen.set(bearbeitungsseite(bereich, kennung), frage.text);
+    z.flaeche.zeige(bearbeitungsseite(bereich, kennung));
+  }
 
   /** Ein Feld „Titel“ steht als Untertitel unter dem Namen. */
   const untertitel = $derived(a?.felder.find((f) => f.kennung === "titel")?.werte.map((w) => w.text).join(", ") ?? "");
@@ -136,6 +169,10 @@
     if (!link) return;
     if (link.dataset.artikel) {
       ereignis.preventDefault();
+      if (link.classList.contains("im-papierkorb")) {
+        z.melde(`${link.title}. Auf der Seite „Papierkorb“ lässt er sich zurückholen.`);
+        return;
+      }
       if (link.classList.contains("fehlt")) {
         z.melde("Diesen Artikel gibt es (noch) nicht.");
         return;
@@ -383,6 +420,15 @@
         {/if}
         {#if !leser.lesemodus}
           <Knopf art="neben" onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
+          {#if z.darfVerwalten && !a.ist_stammbaum}
+            <details class="mehr">
+              <summary aria-label="Weitere Schritte für diesen Artikel" title="Mehr">…</summary>
+              <div class="mehrliste">
+                <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
+                <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(true))}>Leeren und aus Zwischenablage einfügen</Knopf>
+              </div>
+            </details>
+          {/if}
         {/if}
         <Knopf art={leser.lesemodus ? "haupt" : "neben"} aria-pressed={leser.lesemodus} onclick={schalteLesemodus}>
           {leser.lesemodus ? "Lesemodus beenden" : "Lesemodus"}
@@ -614,6 +660,15 @@
       {/if}
     </div>
   </div>
+  {#if leerfrage}
+    <Rueckfrage
+      {...leerfrage.text === null ? LEEREN_FRAGE : ERSETZEN_FRAGE}
+      knopf={leerfrage.text === null ? "Haupttext leeren" : "Leeren und einfügen"}
+      gefahr
+      onja={leereText}
+      onnein={() => (leerfrage = null)}
+    />
+  {/if}
   {#if grossbild}
     <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} ausschnitt={grossbild.ausschnitt ?? null} onschliessen={() => (grossbild = null)} />
   {/if}
@@ -897,6 +952,42 @@
     line-height: 1.7;
   }
   /* Ein Beitrag steht in einem Kasten und ist zu Beginn eingeklappt. */
+  .mehr {
+    position: relative;
+  }
+  .mehr summary {
+    list-style: none;
+    cursor: pointer;
+    min-height: var(--ziel);
+    min-width: var(--ziel);
+    display: grid;
+    place-items: center;
+    border-radius: var(--ecke-1);
+    color: var(--text-leise);
+  }
+  .mehr summary::-webkit-details-marker {
+    display: none;
+  }
+  .mehr summary:hover,
+  .mehr[open] summary {
+    background: var(--flaeche-2);
+    color: var(--text);
+  }
+  .mehrliste {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: max-content;
+    padding: var(--abstand-1);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
   .beitrag {
     margin: var(--abstand-4) 0;
     border: var(--rahmen) solid color-mix(in oklab, var(--akzent) 45%, var(--rand));

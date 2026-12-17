@@ -218,6 +218,19 @@ seinen alten Platz zurück; ist der Name dort inzwischen vergeben, bekommt er
 einen Zusatz wie „ (2)“. Von Hand geht es genauso: den Inhalt aus `inhalt/`
 zurück an seinen Platz schieben.
 
+- Bei Artikeln steht in `eintrag.toml` zusätzlich `artikel = "<Kennung>"`.
+  So zeigen Verweise auf ihn einen Hinweis, und Stammbäume zeigen ihn blass.
+  Ältere Einträge ohne diese Angabe liest die App aus der Datei selbst.
+- `art = "text"` ist der frühere Text eines Artikels („Artikel leeren“):
+  `inhalt/<Kennung>.md` ist die ganze Artikeldatei, wie sie vor dem Leeren
+  war, `artikel` nennt den Artikel. Wiederherstellen schreibt den Haupttext
+  samt Absatz-Kennungen in den Artikel zurück; Beiträge bleiben, wie sie
+  jetzt sind. Steht inzwischen neuer Haupttext da, wandert der seinerseits als
+  früherer Text in den Papierkorb.
+- Wird ein Artikel endgültig gelöscht, der in Stammbäumen steht, wird er dort
+  zum Platzhalter (`platz-<Kennung>`) mit seinem Namen, seinem Rahmen und
+  seinen Linien.
+
 ## Sicherungen
 
 Sicherungen liegen bewusst **außerhalb** des Datenordners, in einem zweiten
@@ -764,6 +777,7 @@ stammbaum:
   personen:
     - { id: kanka1234567, x: 0, y: 0 }       # x, y: Mitte oben des Rahmens
     - { id: platz-k3j9, name: Unbekannte Mutter, x: 200, y: 0 }
+    - { id: platz-kanka7654321, name: Alrik, rahmen: ritter-silber, x: 400, y: 0 }  # war ein Artikel
   linien:                         # nur Linien mit einem Platzhalter
     - { von: kanka1234567, art: eltern, nach: platz-k3j9 }
   wappen_aus: true                # nur wenn die Wappen ausgeblendet sind

@@ -122,6 +122,8 @@ vi.mock("./lib/kern", async (original) => ({
   speichereEntwurf: vi.fn(),
   legeArtikelAn: vi.fn(),
   loescheArtikel: vi.fn(),
+  loescheViele: vi.fn(),
+  leereArtikel: vi.fn(),
   zufallsdatum: vi.fn(),
   waehleBild: vi.fn(),
   legeBildAb: vi.fn(),
@@ -272,6 +274,8 @@ import {
   speichereEntwurf,
   legeArtikelAn,
   loescheArtikel,
+  loescheViele,
+  leereArtikel,
   zufallsdatum,
   type Entwurf,
   ladeAufbau,
@@ -3162,6 +3166,34 @@ describe("Wiki lesen", () => {
     );
   });
 
+  it("nennt bei einem Verweis auf einen Artikel im Papierkorb den Papierkorb", async () => {
+    vi.mocked(ladeArtikelansicht).mockImplementation(async () =>
+      ansicht(anna, `<p>Anna kennt <a class="verweis fehlt im-papierkorb" href="#" data-artikel="weg000001" title="„Wega“ liegt im Papierkorb">Wega</a>.</p>`),
+    );
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    await fireEvent.click(await flaeche().findByRole("link", { name: "Wega" }));
+    expect(await screen.findByText(/„Wega“ liegt im Papierkorb\. Auf der Seite „Papierkorb“/)).toBeTruthy();
+  });
+
+  it("sucht mit Strg+F auf der Seite und schließt mit Esc", async () => {
+    vi.mocked(ladeArtikelansicht).mockImplementation(async () => ansicht(anna, "<p>Der Rabe fliegt.</p><p>Raben und ein Rabenkopf.</p><p>Nichts.</p>"));
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    await flaeche().findByText("Der Rabe fliegt.");
+    await druecke("f", { ctrlKey: true });
+    const suche = within(await screen.findByRole("search", { name: "Auf der Seite suchen" }));
+    const feld = suche.getByRole("textbox", { name: "Auf der Seite suchen" });
+    await fireEvent.input(feld, { target: { value: "rabe" } });
+    await waitFor(() => expect(suche.getByRole("status").textContent).toBe("1 von 3"));
+    await fireEvent.keyDown(feld, { key: "Enter" });
+    expect(suche.getByRole("status").textContent).toBe("2 von 3");
+    await fireEvent.keyDown(feld, { key: "Escape" });
+    expect(screen.queryByRole("search", { name: "Auf der Seite suchen" })).toBeNull();
+  });
+
   it("zeigt die Startseite des Wikis mit Bestand, Liste und freien Plätzen", async () => {
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -3556,6 +3588,18 @@ describe("Wiki lesen", () => {
       await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum öffnen/ }));
       expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
     }
+
+    it("zeigt eine Person, deren Artikel im Papierkorb liegt, blass mit Hinweis", async () => {
+      const b = baum();
+      b.personen[1] = { ...b.personen[1], artikel: null, im_papierkorb: true };
+      await oeffneBaum(b);
+      const karte = screen.getByRole("button", { name: "Bert, im Papierkorb" });
+      expect(karte.textContent).toContain("im Papierkorb");
+      expect(karte.closest(".person")!.classList.contains("imkorb")).toBe(true);
+      await fireEvent.click(karte);
+      expect(await screen.findByText(/„Bert“ liegt im Papierkorb/)).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Stammbaum Müller" }), "der Baum bleibt offen").toBeTruthy();
+    });
 
     // Fehlerbericht vom 17.12.2026, Fehler 1: Der Knopf vergaß die Person, bevor er sie öffnete.
     it("öffnet über „Artikel öffnen“ im Fenster einer Person ihren Artikel", async () => {
@@ -4033,6 +4077,70 @@ describe("Wiki lesen", () => {
       vi.mocked(sucheImWiki).mockResolvedValue({ treffer: [treffer(bert)], gesamt: 1 });
     });
 
+    async function oeffneEditor() {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      await screen.findByRole("textbox", { name: "Titel" });
+      await screen.findByText("Anna mahlt Korn.");
+    }
+
+    it("leert nach Rückfrage nur den Haupttext, Strg+Z holt ihn zurück", async () => {
+      let geleert = false;
+      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
+      vi.mocked(leereArtikel).mockImplementation(async () => ((geleert = true), "text1"));
+      vi.mocked(holeAusPapierkorb).mockImplementation(async () => ((geleert = false), []));
+      await oeffneEditor();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Leeren" }));
+      await fireEvent.click(within(screen.getByRole("alertdialog", { name: "Haupttext leeren?" })).getByRole("button", { name: "Abbrechen" }));
+      expect(leereArtikel).not.toHaveBeenCalled();
+      expect(screen.getByText("Anna mahlt Korn.")).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Leeren" }));
+      await fireEvent.click(within(screen.getByRole("alertdialog", { name: "Haupttext leeren?" })).getByRole("button", { name: "Haupttext leeren" }));
+      await waitFor(() => expect(leereArtikel).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
+      await waitFor(() => expect(screen.queryByText("Anna mahlt Korn.")).toBeNull());
+      expect((screen.getByRole("textbox", { name: "Titel" }) as HTMLInputElement).value, "der Titel bleibt").toBe("Anna");
+
+      (document.activeElement as HTMLElement | null)?.blur();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("text1"));
+      expect(await screen.findByText("Anna mahlt Korn."), "der Editor zeigt den Text wieder").toBeTruthy();
+    });
+
+    it("ersetzt den Haupttext durch die Zwischenablage, geteilt in Absätze", async () => {
+      let geleert = false;
+      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
+      vi.mocked(leereArtikel).mockImplementation(async () => ((geleert = true), "text2"));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "Neu über Bert.\n\nZweiter Absatz." } });
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Leeren und einfügen" }));
+      const frage = within(await screen.findByRole("alertdialog", { name: "Haupttext ersetzen?" }));
+      await fireEvent.click(frage.getByRole("button", { name: "Leeren und einfügen" }));
+      await waitFor(() => expect(leereArtikel).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
+      expect(await screen.findByText("Neu über Bert.")).toBeTruthy();
+      expect(await screen.findByText("Zweiter Absatz.")).toBeTruthy();
+      expect(screen.queryByText("Anna mahlt Korn.")).toBeNull();
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual(["Neu über Bert.", "Zweiter Absatz."]), { timeout: 4000 });
+    });
+
+    it("sucht und ersetzt mit Strg+H, ein Strg+Z nimmt alle Stellen zurück", async () => {
+      await oeffneEditor();
+      await druecke("h", { ctrlKey: true });
+      const feld = within(await screen.findByRole("region", { name: "Suchen und Ersetzen" }));
+      await fireEvent.input(feld.getByLabelText("Suchen"), { target: { value: "a" } });
+      await fireEvent.input(feld.getByLabelText("Ersetzen durch"), { target: { value: "ä" } });
+      expect(feld.getByRole("status").textContent).toBe("3 Stellen");
+      expect(feld.getAllByRole("listitem")).toHaveLength(3);
+      await fireEvent.click(feld.getByRole("button", { name: "Alle 3 ersetzen" }));
+      expect(await screen.findByText("ännä mählt Korn.")).toBeTruthy();
+      (document.activeElement as HTMLElement | null)?.blur();
+      await druecke("z", { ctrlKey: true });
+      expect(await screen.findByText("Anna mahlt Korn."), "ein Schritt nimmt alle drei zurück").toBeTruthy();
+    });
+
     it("bearbeitet Text und Angaben, verlinkt mit @ und speichert", async () => {
       await bereit();
       await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -4383,6 +4491,41 @@ describe("Wiki lesen", () => {
       expect(await screen.findByText(/umgehängt/)).toBeTruthy();
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(haengeArtikelUm).toHaveBeenLastCalledWith("abcdefgh12345", ["anna00001"], "lebewesen", "NPC"));
+    });
+
+    it("legt 20 gewählte Artikel nach einer Rückfrage in den Papierkorb, Strg+Z holt alle zurück", async () => {
+      const figuren = Array.from({ length: 20 }, (_, i) => kurz(`figur${String(i + 1).padStart(4, "0")}`, `Figur ${i + 1}`));
+      vi.mocked(ladeWikiliste).mockResolvedValue({ kacheln: figuren.map((artikel) => ({ artikel, gehoert_zu: null, kinder: [] })), gesamt: 20, artikel: 20, seite: 1, seiten: 1 });
+      vi.mocked(loescheViele).mockResolvedValue(figuren.map((_, i) => `eintrag${i + 1}`));
+      vi.mocked(holeAusPapierkorb).mockResolvedValue([]);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+      await fireEvent.click(await flaeche().findByRole("button", { name: "Auswählen" }));
+      for (const f of figuren) await fireEvent.click(screen.getByLabelText(`${f.titel} auswählen`));
+      const leiste = within(screen.getByRole("region", { name: "Umhängen" }));
+      expect(leiste.getByText(/20 Artikel gewählt/)).toBeTruthy();
+
+      // Abbrechen ändert nichts.
+      await fireEvent.click(leiste.getByRole("button", { name: "In den Papierkorb" }));
+      let frage = within(screen.getByRole("alertdialog", { name: "20 Artikel in den Papierkorb legen?" }));
+      expect(frage.getAllByRole("listitem").map((l) => l.textContent)).toEqual([...figuren.slice(0, 10).map((f) => f.titel), "und 10 weitere"]);
+      await fireEvent.click(frage.getByRole("button", { name: "Abbrechen" }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(loescheViele).not.toHaveBeenCalled();
+
+      // Bestätigt: ein Aufruf für alle 20.
+      await fireEvent.click(leiste.getByRole("button", { name: "In den Papierkorb" }));
+      frage = within(screen.getByRole("alertdialog", { name: "20 Artikel in den Papierkorb legen?" }));
+      await fireEvent.click(frage.getByRole("button", { name: "In den Papierkorb" }));
+      await waitFor(() => expect(loescheViele).toHaveBeenCalledWith("abcdefgh12345", figuren.map((f) => f.kennung)));
+      expect(loescheViele).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(/20 Artikel liegen im Papierkorb/)).toBeTruthy();
+
+      // Strg+Z holt jeden einzelnen zurück.
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledTimes(20));
+      expect(vi.mocked(holeAusPapierkorb).mock.calls.map((c) => c[0])).toEqual(figuren.map((_, i) => `eintrag${i + 1}`));
     });
   });
 });

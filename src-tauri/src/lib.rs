@@ -354,7 +354,9 @@ fn nach_papierkorb(fenster: &WebviewWindow, daten: &Datenordner) -> Result<Vec<P
 #[tauri::command]
 fn papierkorb_wiederherstellen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<Vec<Papierkorbeintrag>, Fehler> {
     let daten = zustand.datenordner()?;
-    daten.stelle_wieder_her(&id)?;
+    if !wikibefehle::hole_text_zurueck(&zustand, &daten, &id)? {
+        daten.stelle_wieder_her(&id)?;
+    }
     nach_papierkorb(&fenster, &daten)
 }
 
@@ -362,14 +364,18 @@ fn papierkorb_wiederherstellen(fenster: WebviewWindow, zustand: State<'_, Zustan
 #[tauri::command]
 fn papierkorb_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<Vec<Papierkorbeintrag>, Fehler> {
     let daten = zustand.datenordner()?;
+    let geloescht = wikibefehle::vor_endgueltigem_loeschen(&daten, Some(&id));
     daten.loesche_endgueltig(&id)?;
+    wikibefehle::nach_endgueltigem_loeschen(&zustand, geloescht);
     nach_papierkorb(&fenster, &daten)
 }
 
 #[tauri::command]
 fn papierkorb_leeren(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<Vec<Papierkorbeintrag>, Fehler> {
     let daten = zustand.datenordner()?;
+    let geloescht = wikibefehle::vor_endgueltigem_loeschen(&daten, None);
     daten.leere_papierkorb()?;
+    wikibefehle::nach_endgueltigem_loeschen(&zustand, geloescht);
     nach_papierkorb(&fenster, &daten)
 }
 
@@ -1680,6 +1686,8 @@ pub fn run() {
             wikibefehle::wiki_speichern,
             wikibefehle::wiki_anlegen,
             wikibefehle::wiki_loeschen,
+            wikibefehle::wiki_loeschen_viele,
+            wikibefehle::wiki_leeren,
             wikibefehle::wiki_zufallsdatum,
             wikibefehle::wiki_bild_ablegen,
             wikibefehle::wiki_bild_waehlen,

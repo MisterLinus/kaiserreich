@@ -146,6 +146,12 @@ export class Zustand {
   seitenleiste = $state(true);
   /** Die Schnellsuche (Strg+K) ist offen. */
   schnellsuche = $state(false);
+  /** Die Suche auf der Seite (Strg+F) ist offen. */
+  seitensuche = $state(false);
+  /** Zählt jedes Strg+F, damit das Suchfeld den Fokus bekommt. */
+  seitensucheRuf = $state(0);
+  /** Zählt jedes Strg+H; der offene Editor zeigt dann „Suchen und Ersetzen“. */
+  ersetzenRuf = $state(0);
   /** Worin Suchfeld, Schnellsuche und Suchseite suchen. Gilt für alle drei. */
   suchumfang = $state<Suchumfang>("titel_und_text");
   kuerzel = $state<Tastenkuerzel>({});
@@ -180,6 +186,11 @@ export class Zustand {
   /** Wahr, solange ein Admin-Schutz eingerichtet und niemand angemeldet ist. */
   get gesperrt(): boolean {
     return this.schutz?.gesperrt === true;
+  }
+
+  /** Löschen, Leeren und Ersetzen sind nur für den Admin. */
+  get darfVerwalten(): boolean {
+    return this.rolle === "admin";
   }
 
   /** Das Debug-Menü ist nur für den Admin. Spieler sehen es nie. */
@@ -828,6 +839,12 @@ export class Zustand {
     if (befehl === "app.sperren") return void this.sperre();
     if (befehl === "debug.oeffnen") return void this.oeffneDebug();
     if (befehl === "wiki.suche") return void (this.schnellsuche = true);
+    if (befehl === "seite.suchen") {
+      this.seitensuche = true;
+      this.seitensucheRuf++;
+      return;
+    }
+    if (befehl === "editor.ersetzen") return void this.ersetzenRuf++;
     if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
     if (befehl.startsWith("seite:")) {
       const seite = befehl.slice("seite:".length);

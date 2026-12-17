@@ -14,6 +14,7 @@
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
+  import Seitensuche from "./ansichten/Seitensuche.svelte";
   import Suchfeld from "./ansichten/Suchfeld.svelte";
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { alleSeiten, seitentitel } from "./lib/seiten";
@@ -265,6 +266,13 @@
             <Tableiste {index} />
             {#each bereich.tabs as tab (tab.nr)}
               <div class="inhalt" role="tabpanel" aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
+                {#if z.seitensuche && tab.nr === bereich.aktiv && (f.fokus === index || !f.geteilt)}
+                  <Seitensuche
+                    wurzel={() => document.querySelector<HTMLElement>(`[data-bereich="${index}"] > .inhalt:not([hidden]) > .seite`)}
+                    ruf={z.seitensucheRuf}
+                    onschliessen={() => (z.seitensuche = false)}
+                  />
+                {/if}
                 {#key `${tab.seite} ${tab.stand}`}
                   <Seite seite={tab.seite} />
                 {/key}

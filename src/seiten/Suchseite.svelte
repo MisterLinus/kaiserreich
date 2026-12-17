@@ -11,6 +11,8 @@
   import { artikelseite, ladeUebersicht, uebersichten, zahl } from "../lib/wiki.svelte";
   import { untrack } from "svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
   let { bereich, anfangstext }: { bereich: string; anfangstext: string } = $props();
   const z = holeZustand();
@@ -77,6 +79,7 @@
   $effect(() => {
     const a = anfrage(0);
     const alle = alleBereiche;
+    void runde;
     let aktuell = true;
     const warten = setTimeout(() => {
       laedt = true;
@@ -116,6 +119,31 @@
     const seite = artikelseite(t.bereich, t.artikel.kennung);
     if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
+  }
+
+  // ---------- Auswählen und in den Papierkorb ----------
+
+  let auswaehlen = $state(false);
+  let gewaehlt = $state<Record<string, Suchtreffer>>({});
+  const anzahlGewaehlt = $derived(Object.keys(gewaehlt).length);
+  let wegfrage = $state<Suchtreffer[] | null>(null);
+  /** Nach dem Löschen und beim Rückgängig: gleiche Suche noch einmal. */
+  let runde = $state(0);
+
+  function kreuze(t: Suchtreffer, an: boolean) {
+    const neu = { ...gewaehlt };
+    if (an) neu[`${t.bereich}:${t.artikel.kennung}`] = t;
+    else delete neu[`${t.bereich}:${t.artikel.kennung}`];
+    gewaehlt = neu;
+  }
+
+  async function wirfGewaehlteWeg() {
+    const liste = wegfrage ?? [];
+    wegfrage = null;
+    const je = new Map<string, Suchtreffer[]>();
+    for (const t of liste) je.set(t.bereich, [...(je.get(t.bereich) ?? []), t]);
+    for (const [b, ts] of je) await wirfWeg(z, b, ts.map((t) => t.artikel), () => void runde++);
+    gewaehlt = {};
   }
 
   function zuruecksetzen() {
@@ -214,10 +242,25 @@
     {:else if !aktiv}
       <p class="leise">Gib einen Suchtext ein oder wähle einen Filter.</p>
     {:else}
-      <p class="zahl" role="status">{gesamt === 1 ? "1 Treffer" : `${zahl(gesamt)} Treffer`}</p>
+      <div class="zeile">
+        <p class="zahl" role="status">{gesamt === 1 ? "1 Treffer" : `${zahl(gesamt)} Treffer`}</p>
+        {#if z.darfVerwalten && treffer.length}
+          <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={() => ((auswaehlen = !auswaehlen), (gewaehlt = {}))}>Auswählen</Knopf>
+          {#if auswaehlen}
+            <span class="leise">{anzahlGewaehlt === 1 ? "1 Artikel" : `${anzahlGewaehlt} Artikel`} gewählt.</span>
+            <Knopf art="gefahr" disabled={anzahlGewaehlt === 0} onclick={() => (wegfrage = Object.values(gewaehlt))}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
+          {/if}
+        {/if}
+      </div>
       <ol class="liste">
         {#each treffer as t (`${t.bereich}:${t.artikel.kennung}`)}
           <li>
+            {#if auswaehlen}
+              <label class="haken"
+                ><input type="checkbox" checked={!!gewaehlt[`${t.bereich}:${t.artikel.kennung}`]} onchange={(e) => kreuze(t, e.currentTarget.checked)} />
+                <span class="unsichtbar">{t.artikel.titel} auswählen</span></label
+              >
+            {/if}
             <a
               class="titel"
               href={`#${artikelseite(t.bereich, t.artikel.kennung)}`}
@@ -245,6 +288,10 @@
   </section>
 </div>
 </div>
+
+{#if wegfrage}
+  <Rueckfrage {...rueckfrage(wegfrage.map((t) => t.artikel))} knopf="In den Papierkorb" gefahr onja={wirfGewaehlteWeg} onnein={() => (wegfrage = null)} />
+{/if}
 
 <style>
   .suchseite {
@@ -328,9 +375,19 @@
     font: inherit;
     cursor: pointer;
   }
-  .zahl {
+  .zeile {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-2);
     margin: 0 0 var(--abstand-3);
+  }
+  .zahl {
+    margin: 0;
     color: var(--text-leise);
+  }
+  .haken {
+    margin-right: var(--abstand-2);
   }
   .liste {
     margin: 0;

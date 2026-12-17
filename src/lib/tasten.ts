@@ -34,6 +34,8 @@ export const BEFEHLE: Befehl[] = [
   { id: "ansicht.hauptmenue", name: "Hauptmenü zeigen oder verlassen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+H" },
   { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
   { id: "wiki.suche", name: "Schnellsuche im Wiki", gruppe: "Ansicht", vorgabe: "Strg+K" },
+  { id: "seite.suchen", name: "Auf der Seite suchen", gruppe: "Ansicht", vorgabe: "Strg+F" },
+  { id: "editor.ersetzen", name: "Im Editor suchen und ersetzen", gruppe: "Bearbeiten", vorgabe: "Strg+H" },
   { id: "debug.oeffnen", name: "Debug-Menü öffnen (nur Admin)", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+D" },
 ];
 

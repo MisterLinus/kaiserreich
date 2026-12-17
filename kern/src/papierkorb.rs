@@ -41,6 +41,9 @@ pub enum Art {
     Schonerbild,
     Artikel,
     Praesentation,
+    /// Der frühere Text eines Artikels („Artikel leeren“). Zurückgeholt
+    /// wird er in seinen Artikel, nicht als eigene Datei.
+    Text,
     /// Etwas, das erst eine neuere App-Version kennt.
     #[serde(other)]
     Unbekannt,
@@ -56,6 +59,9 @@ struct Zettel {
     /// Pfad ab dem Grundordner, an dem das Gelöschte lag, mit `/` getrennt.
     herkunft: String,
     geloescht: Timestamp,
+    /// Bei Artikeln und früheren Texten: die Kennung des Artikels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artikel: Option<String>,
     #[serde(flatten)]
     weitere: toml::Table,
 }
@@ -68,6 +74,8 @@ pub struct Eintrag {
     pub name: String,
     pub herkunft: String,
     pub geloescht: Option<Timestamp>,
+    /// Bei Artikeln und früheren Texten: die Kennung des Artikels.
+    pub artikel: Option<String>,
     /// Name des Arbeitsbereichs, aus dem der Eintrag stammt. Fehlt bei
     /// gelöschten Arbeitsbereichen und Dateien des Datenordners.
     pub bereich: Option<String>,
@@ -98,6 +106,16 @@ impl Papierkorb {
     /// Verschiebt eine Datei oder einen Ordner aus dem Grundordner in den
     /// Papierkorb. Liefert die Kennung des Eintrags.
     pub fn wirf_weg(&self, pfad: &Path, art: Art, name: &str) -> Ergebnis<String> {
+        self.wirf_weg_mit(pfad, art, name, None)
+    }
+
+    /// Wie [`Self::wirf_weg`], für einen Artikel mit seiner Kennung. So
+    /// wissen Verweise und Stammbäume, dass er im Papierkorb liegt.
+    pub fn wirf_artikel_weg(&self, pfad: &Path, name: &str, kennung: &str) -> Ergebnis<String> {
+        self.wirf_weg_mit(pfad, Art::Artikel, name, Some(kennung))
+    }
+
+    fn wirf_weg_mit(&self, pfad: &Path, art: Art, name: &str, artikel: Option<&str>) -> Ergebnis<String> {
         let rel = pfad.strip_prefix(&self.basis).map_err(|_| Fehler::NichtLoeschbar)?;
         let herkunft = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
         let innen = herkunft == ORDNER || herkunft.starts_with(&format!("{ORDNER}/"));
@@ -109,7 +127,7 @@ impl Papierkorb {
         let inhalt = fach.join(INHALT);
         fs::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
         let zettel =
-            Zettel { formatversion: FORMATVERSION, id: id.clone(), art, name: name.to_string(), herkunft, geloescht: jetzt(), weitere: toml::Table::new() };
+            Zettel { formatversion: FORMATVERSION, id: id.clone(), art, name: name.to_string(), herkunft, geloescht: jetzt(), artikel: artikel.map(str::to_string), weitere: toml::Table::new() };
         let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
         let ziel = inhalt.join(pfad.file_name().unwrap_or_default());
         ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes())
@@ -119,6 +137,63 @@ impl Papierkorb {
                 let _ = fs::remove_dir_all(&fach);
             })?;
         Ok(id.to_string())
+    }
+
+    /// Legt einen Text als neuen Eintrag ab, ohne dass dafür eine Datei
+    /// wandert: den früheren Text eines Artikels. Liefert die Kennung.
+    pub fn lege_text_ab(&self, name: &str, dateiname: &str, inhalt: &str, kennung: &str) -> Ergebnis<String> {
+        let id = Kennung::neu();
+        let fach = self.ordner().join(id.als_str());
+        let ordner = fach.join(INHALT);
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let zettel = Zettel {
+            formatversion: FORMATVERSION,
+            id: id.clone(),
+            art: Art::Text,
+            name: name.to_string(),
+            herkunft: format!("texte/{dateiname}"),
+            geloescht: jetzt(),
+            artikel: Some(kennung.to_string()),
+            weitere: toml::Table::new(),
+        };
+        let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
+        ablage::schreibe_atomar(&ordner.join(dateiname), inhalt.as_bytes())
+            .and_then(|()| ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes()))
+            .inspect_err(|_| {
+                let _ = fs::remove_dir_all(&fach);
+            })?;
+        Ok(id.to_string())
+    }
+
+    /// Was zu einem Eintrag bekannt ist: seine Art und, bei Artikeln und
+    /// früheren Texten, die Kennung des Artikels.
+    pub fn art_von(&self, id: &str) -> Ergebnis<(Art, Option<String>)> {
+        let z = self.lies_zettel(id)?;
+        Ok((z.art, z.artikel))
+    }
+
+    /// Der Inhalt eines Eintrags, der eine einzelne Datei ist, als Text.
+    pub fn text_von(&self, id: &str) -> Ergebnis<String> {
+        let pfad = self.inhalt_von(id).filter(|p| p.is_file()).ok_or(Fehler::PapierkorbFehlt)?;
+        ablage::lies_text(&pfad)
+    }
+
+    /// Die Artikel im Papierkorb: Kennung des Eintrags, Kennung des Artikels,
+    /// Name und Datei. Ältere Einträge ohne vermerkte Kennung haben hier keine.
+    pub fn artikel(&self) -> Vec<(String, Option<String>, String, PathBuf)> {
+        let Ok(liste) = fs::read_dir(self.ordner()) else { return Vec::new() };
+        liste
+            .flatten()
+            .filter_map(|e| {
+                let id = e.file_name().to_string_lossy().into_owned();
+                let z = self.lies_zettel(&id).ok()?;
+                if z.art != Art::Artikel {
+                    return None;
+                }
+                let datei = self.inhalt_von(&id).filter(|p| p.is_file())?;
+                Some((id, z.artikel, z.name, datei))
+            })
+            .collect()
     }
 
     fn lies_zettel(&self, id: &str) -> Ergebnis<Zettel> {
@@ -133,7 +208,7 @@ impl Papierkorb {
     }
 
     /// Wo das Gelöschte im Papierkorb liegt.
-    fn inhalt_von(&self, id: &str) -> Option<PathBuf> {
+    pub fn inhalt_von(&self, id: &str) -> Option<PathBuf> {
         fs::read_dir(self.ordner().join(id).join(INHALT)).ok()?.flatten().map(|e| e.path()).next()
     }
 
@@ -144,13 +219,14 @@ impl Papierkorb {
             .unwrap_or_default()
             .into_iter()
             .map(|id: String| match self.lies_zettel(&id) {
-                Ok(z) => Eintrag { id, art: z.art, name: z.name, herkunft: z.herkunft, geloescht: Some(z.geloescht), bereich: None, problem: None },
+                Ok(z) => Eintrag { id, art: z.art, name: z.name, herkunft: z.herkunft, geloescht: Some(z.geloescht), artikel: z.artikel, bereich: None, problem: None },
                 Err(fehler) => Eintrag {
                     name: self.inhalt_von(&id).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| id.clone()),
                     id,
                     art: Art::Unbekannt,
                     herkunft: String::new(),
                     geloescht: None,
+                    artikel: None,
                     bereich: None,
                     problem: Some(fehler.to_string()),
                 },
@@ -205,7 +281,7 @@ impl Datenordner {
         Papierkorb::neu(&self.wurzel)
     }
 
-    pub(crate) fn bereiche(&self) -> Ergebnis<Vec<Arbeitsbereich>> {
+    pub fn bereiche(&self) -> Ergebnis<Vec<Arbeitsbereich>> {
         Ok(self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).collect())
     }
 
@@ -227,6 +303,11 @@ impl Datenordner {
             return Ok(eigener);
         }
         self.bereiche()?.into_iter().map(|b| b.papierkorb()).find(|k| k.enthaelt(id)).ok_or(Fehler::PapierkorbFehlt)
+    }
+
+    /// Der Arbeitsbereich, in dessen Papierkorb ein Eintrag liegt.
+    pub fn bereich_mit_eintrag(&self, id: &str) -> Option<Arbeitsbereich> {
+        self.bereiche().ok()?.into_iter().find(|b| b.papierkorb().enthaelt(id))
     }
 
     /// Verschiebt einen Arbeitsbereich in den Papierkorb des Datenordners.

@@ -208,6 +208,9 @@ pub struct Baumperson {
     /// Der Name eines Platzhalters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Der Rahmen eines Platzhalters, der einmal ein Artikel war.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rahmen: Option<String>,
     pub x: f64,
     pub y: f64,
 }

@@ -21,7 +21,7 @@ use std::fs;
 
 use serde::{Deserialize, Serialize};
 
-use super::darstellung::{Darsteller, Ziel, esc, klartext, verweisziele};
+use super::darstellung::{Darsteller, esc, klartext, verweisziele};
 use super::suche::{grundform, grundzeichen};
 use super::verzeichnis::Verzeichnis;
 use super::{Kurz, Wiki, wert_texte};
@@ -344,7 +344,7 @@ impl Wiki<'_> {
                 ziele: f.ziele.iter().filter_map(|z| self.verzeichnis.finde(z)).map(|e| self.kurz(e)).collect(),
             })
             .collect();
-        let ziel = |k: &str| self.verzeichnis.finde_str(k).map(|e| Ziel { titel: e.titel.clone() });
+        let ziel = |k: &str| self.ziel(k);
         let mut d = Darsteller::neu(&ziel);
         let mut html = BTreeMap::new();
         for (nr, text) in absaetze.iter().enumerate() {

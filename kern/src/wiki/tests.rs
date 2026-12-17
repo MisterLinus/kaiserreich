@@ -125,7 +125,7 @@ fn welt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
 // ---------- Darstellung ----------
 
 fn html(text: &str) -> String {
-    let ziel = |k: &str| (k == "da0000001").then(|| Ziel { titel: "Da".into() });
+    let ziel = |k: &str| (k == "da0000001").then(|| Ziel { titel: "Da".into(), geloescht: false });
     Darsteller::neu(&ziel).absatz(text).0
 }
 
@@ -1184,9 +1184,9 @@ fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
 
     // Kurt, Zora und ein Platzhalter kommen dazu; die Ehe Berta–Kurt steht schon bei Berta.
     let mut roh = a.roh.clone();
-    roh.personen.push(Baumperson { id: "kurt00001".into(), name: None, x: 200.0, y: 0.0 });
-    roh.personen.push(Baumperson { id: "zora00001".into(), name: None, x: 100.0, y: 320.0 });
-    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some(" Unbekannte Mutter ".into()), x: 0.0, y: -320.0 });
+    roh.personen.push(Baumperson { id: "kurt00001".into(), name: None, rahmen: None, x: 200.0, y: 0.0 });
+    roh.personen.push(Baumperson { id: "zora00001".into(), name: None, rahmen: None, x: 100.0, y: 320.0 });
+    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some(" Unbekannte Mutter ".into()), rahmen: None, x: 0.0, y: -320.0 });
     w.speichere_stammbaum(&baum, roh).unwrap();
     let w = wiki!();
     // Zora ist Kind von Berta, von Kurts Seite gespeichert als Kind; Berta ist Kind des Platzhalters.
@@ -1486,4 +1486,171 @@ fn stammbaum_zeigt_gleiches_zeichen_nur_einmal() {
     let baum = Wiki::neu(&v, &aufbau, &medien).stammbaum("baum00001").unwrap();
     let garv = baum.personen.iter().find(|p| p.id == "garv00001").unwrap();
     assert_eq!(garv.symbole.iter().map(|s| s.titel.as_str()).collect::<Vec<_>>(), ["Eisvolk", "Nordreich"], "jedes Zeichen einmal, in der ersten Reihenfolge");
+}
+
+// ---------- Papierkorb, Artikel leeren ----------
+
+/// Alle Dateien unter einem Ordner mit ihrem Inhalt.
+fn dateien(ordner: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut aus = std::collections::BTreeMap::new();
+    let mut offen = vec![ordner.to_path_buf()];
+    while let Some(o) = offen.pop() {
+        for e in fs::read_dir(&o).unwrap().flatten() {
+            if e.path().is_dir() {
+                offen.push(e.path());
+            } else {
+                aus.insert(e.path().strip_prefix(ordner).unwrap().to_string_lossy().replace('\\', "/"), fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    aus
+}
+
+#[test]
+fn zwanzig_artikel_in_den_papierkorb_und_zurueck() {
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let a = b.artikel_ordner();
+    let kennungen: Vec<String> = (1..=20).map(|i| format!("figur{i:04}")).collect();
+    for (i, k) in kennungen.iter().enumerate() {
+        let vor = if i == 0 { "berta0001".to_string() } else { kennungen[i - 1].clone() };
+        schreibe(&a, &format!("Lebewesen/NPC/Figur {i}.md"), &artikel(k, &format!("Figur {i}"), "lebewesen", "NPC", "bild: figuren/f.png\n", &format!("Kennt [jemanden](artikel:{vor}).")));
+    }
+    schreibe(&a, "Lebewesen/NPC/Zeiger.md", &artikel("zeiger001", "Zeiger", "lebewesen", "NPC", "", "Siehe [Figur 3](artikel:figur0004)."));
+    let vorher = dateien(&a);
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    v.aktualisiere().unwrap();
+
+    let eintraege: Vec<String> = {
+        let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+        kennungen.iter().map(|k| w.wirf_artikel_weg(k).unwrap()).collect()
+    };
+    assert_eq!(eintraege.len(), 20);
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    assert!(kennungen.iter().all(|k| v.finde_str(k).is_none()), "alle 20 sind weg");
+    // Der Verweis bleibt, wie er ist, und zeigt nur einen Hinweis.
+    let html: String = w.ansicht("zeiger001", &Default::default()).unwrap().absaetze.iter().map(|x| x.html.clone()).collect();
+    assert!(html.contains("verweis fehlt im-papierkorb") && html.contains("„Figur 3“ liegt im Papierkorb"), "{html}");
+    assert!(fs::read_to_string(a.join("Lebewesen/NPC/Zeiger.md")).unwrap().contains("(artikel:figur0004)"), "der Text ist unverändert");
+
+    // Zurück, auch mit einem frisch gelesenen Papierkorb (wie nach einem Neustart).
+    for id in &eintraege {
+        b.papierkorb().stelle_wieder_her(id).unwrap();
+    }
+    assert_eq!(dateien(&a), vorher, "alles wieder an seinem Ort, Byte für Byte");
+    assert!(b.papierkorb().eintraege().is_empty());
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    let html: String = w.ansicht("zeiger001", &Default::default()).unwrap().absaetze.iter().map(|x| x.html.clone()).collect();
+    assert!(!html.contains("fehlt"), "{html}");
+}
+
+#[test]
+fn artikel_leeren_nimmt_nur_den_haupttext() {
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let a = b.artikel_ordner();
+    let text = "<!--^ht0001-->\nErster Absatz mit [Kurt](artikel:kurt00001).\n\n<!--^ht0002-->\n## Herkunft\n\n<!--^ht0003-->\nGeheimer Satz.\n\n<!--^bt0001-->\n## Ein Beitrag\n\n<!--^bt0002-->\nText im Beitrag.\n\n<!--^ht0004-->\n## Später\n\n<!--^ht0005-->\nNach dem Beitrag.";
+    let weiteres = "bild: figuren/l.png\nschlagworte:\n- eis\nfelder:\n  status: lebendig\nbeziehungen:\n- art: ehe\n  ziel: kurt00001\nabsaetze:\n  ht0003:\n    sicht: spielleiter\n  bt0001:\n    beitrag: true\n";
+    schreibe(&a, "Lebewesen/NPC/Lea.md", &artikel("lea000001", "Lea", "lebewesen", "NPC", weiteres, text));
+    let datei = a.join("Lebewesen/NPC/Lea.md");
+    let vorher = crate::artikel::Artikel::lies_datei(&datei).unwrap();
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+
+    let id = w.leere_text("lea000001").unwrap().expect("es gab Haupttext");
+    let nachher = crate::artikel::Artikel::lies_datei(&datei).unwrap();
+    let ids = |x: &crate::artikel::Artikel| x.absaetze.iter().map(|a| a.id.as_ref().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(&nachher), ["bt0001", "bt0002"], "nur der Beitrag bleibt");
+    assert_eq!(nachher.absaetze, vorher.absaetze[3..5], "der Beitrag Zeichen für Zeichen");
+    let mut kopf = nachher.kopf.clone();
+    kopf.geaendert = vorher.kopf.geaendert;
+    let mut erwartet = vorher.kopf.clone();
+    erwartet.absaetze.retain(|k, _| k.to_string() == "bt0001");
+    assert_eq!(kopf, erwartet, "Titel, Kennung, Bild, Felder, Beziehungen bleiben");
+    let eintrag = b.papierkorb().eintraege().into_iter().find(|e| e.id == id).unwrap();
+    assert_eq!(eintrag.name, "Früherer Text von Lea");
+    assert_eq!(eintrag.artikel.as_deref(), Some("lea000001"));
+    // Noch einmal leeren ändert nichts mehr.
+    let stand = fs::read(&datei).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb()).leere_text("lea000001").unwrap(), None);
+    assert_eq!(fs::read(&datei).unwrap(), stand);
+
+    // Zurückholen, mit frischem Papierkorb: alles wie vorher, samt Absatz-Kennungen.
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    assert_eq!(w.setze_text_zurueck(&id).unwrap(), "lea000001");
+    let zurueck = crate::artikel::Artikel::lies_datei(&datei).unwrap();
+    assert_eq!(zurueck.absaetze, vorher.absaetze);
+    assert_eq!(zurueck.kopf.absaetze, vorher.kopf.absaetze);
+    assert!(b.papierkorb().eintraege().is_empty(), "der Eintrag ist verbraucht, leerer Text wandert nicht in den Korb");
+}
+
+#[test]
+fn text_zurueckholen_legt_neuen_text_in_den_papierkorb() {
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    let datei = b.artikel_ordner().join("Lebewesen/NPC/Kurt.md");
+    let id = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb()).leere_text("kurt00001").unwrap().unwrap();
+    let mut k = crate::artikel::Artikel::lies_datei(&datei).unwrap();
+    k.absaetze.push(crate::artikel::Absatz::neu("Neu eingefügt."));
+    k.speichere_datei(&datei).unwrap();
+    v.aktualisiere().unwrap();
+    Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb()).setze_text_zurueck(&id).unwrap();
+    let k = crate::artikel::Artikel::lies_datei(&datei).unwrap();
+    assert_eq!(k.absaetze.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Kurt."]);
+    let liste = b.papierkorb().eintraege();
+    assert_eq!(liste.len(), 1);
+    assert_eq!(liste[0].name, "Früherer Text von Kurt");
+}
+
+#[test]
+fn geloeschte_person_im_stammbaum_blass_und_danach_platzhalter() {
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let a = b.artikel_ordner();
+    schreibe(&a, "Lebewesen/NPC/Kurt.md", &artikel("kurt00001", "Kurt", "lebewesen", "NPC", "rahmen: ritter-silber\nbeziehungen:\n- art: ehe\n  ziel: zora00001\n", "Kurt."));
+    let personen = ["berta0001", "kurt00001", "zora00001"].iter().enumerate().map(|(i, p)| format!("  - id: {p}\n    x: {}\n    \"y\": 0\n", i * 200)).collect::<String>();
+    schreibe(&a, "Welt/Orte/Baum.md", &artikel("baum00001", "Baum", "welt", "Orte", &format!("stammbaum:\n  rahmen: schlicht\n  personen:\n{personen}"), ""));
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    v.aktualisiere().unwrap();
+    let paare = |baum: &super::stammbaum::Baumansicht| {
+        let mut p: Vec<(String, String)> = baum.linien.iter().map(|l| if l.von < l.nach { (l.von.clone(), l.nach.clone()) } else { (l.nach.clone(), l.von.clone()) }).collect();
+        p.sort();
+        p
+    };
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    let vorher = w.stammbaum("baum00001").unwrap();
+    let eintrag = w.wirf_artikel_weg("kurt00001").unwrap();
+
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    let blass = w.stammbaum("baum00001").unwrap();
+    let kurt = blass.personen.iter().find(|p| p.id == "kurt00001").expect("Kurt bleibt im Baum");
+    assert!(kurt.im_papierkorb && !kurt.platzhalter && kurt.artikel.is_none());
+    assert_eq!((kurt.titel.as_str(), kurt.rahmen.as_str()), ("Kurt", "ritter-silber"));
+    assert_eq!(paare(&blass), paare(&vorher), "dieselben Linien");
+
+    // Endgültig gelöscht: Platzhalter mit Namen, Rahmen und denselben Linien.
+    let alt = crate::artikel::Artikel::lies_datei(&b.papierkorb().inhalt_von(&eintrag).unwrap()).unwrap();
+    b.papierkorb().loesche_endgueltig(&eintrag).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    assert_eq!(w.mache_zu_platzhalter(&alt).unwrap(), 1);
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    let danach = w.stammbaum("baum00001").unwrap();
+    let p = danach.personen.iter().find(|p| p.titel == "Kurt").expect("Kurt als Platzhalter");
+    assert!(p.platzhalter && super::stammbaum::ist_platzhalter(&p.id));
+    assert_eq!((p.rahmen.as_str(), p.x, p.y), ("ritter-silber", 200.0, 0.0), "Rahmen und Ort bleiben");
+    let ersetzt = |x: Vec<(String, String)>| {
+        let mut x: Vec<(String, String)> = x.into_iter().map(|(a, b)| (a.replace("kurt00001", &p.id), b.replace("kurt00001", &p.id))).map(|(a, b)| if a < b { (a, b) } else { (b, a) }).collect();
+        x.sort();
+        x
+    };
+    assert_eq!(paare(&danach), ersetzt(paare(&vorher)), "dieselben Linien, jetzt zum Platzhalter");
 }

@@ -250,7 +250,7 @@ export const ladeVonPlatz = (platz: number) => invoke<void>("speicherplatz_laden
 
 // ---------- Papierkorb ----------
 
-export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "unbekannt";
+export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "unbekannt";
 
 export interface Papierkorbeintrag {
   id: string;
@@ -259,6 +259,8 @@ export interface Papierkorbeintrag {
   /** Wo das Gelöschte lag, als Pfad ab seinem Grundordner. */
   herkunft: string;
   geloescht: string | null;
+  /** Bei Artikeln und früheren Texten: die Kennung des Artikels. */
+  artikel?: string | null;
   /** Name des Arbeitsbereichs, aus dem der Eintrag stammt. */
   bereich: string | null;
   problem: string | null;
@@ -1128,6 +1130,8 @@ export interface Baumperson {
   id: string;
   /** Nur bei Platzhaltern. */
   name?: string | null;
+  /** Der Rahmen eines Platzhalters, der einmal ein Artikel war. */
+  rahmen?: string | null;
   x: number;
   y: number;
 }
@@ -1159,6 +1163,8 @@ export interface Baumknoten {
   symbole: { feld: string; kennung: string; titel: string; bild: string | null }[];
   /** Das Haus der Person mit seinem Wappen; bei Eingeheirateten das Geburtshaus. */
   haus?: { feld: string; kennung: string; titel: string; bild: string | null } | null;
+  /** Der Artikel liegt im Papierkorb: Die Karte steht blass da. */
+  im_papierkorb?: boolean;
 }
 /** `nach` ist für `von` die `art`; bei Eltern-Linien ist `nach` der Elternteil. */
 export interface Baumverbindung {
@@ -1506,6 +1512,10 @@ export const legeArtikelAn = (id: string, titel: string, typ: string, unter: str
   invoke<string>("wiki_anlegen", { id, titel, typ, unter, uebergeordnet });
 /** Legt einen Artikel in den Papierkorb. Liefert den Eintrag zum Zurückholen. */
 export const loescheArtikel = (id: string, kennung: string) => invoke<string>("wiki_loeschen", { id, kennung });
+/** Legt mehrere Artikel in den Papierkorb; liefert ihre Einträge darin. */
+export const loescheViele = (id: string, kennungen: string[]) => invoke<string[]>("wiki_loeschen_viele", { id, kennungen });
+/** „Artikel leeren“: nimmt nur den Haupttext. Liefert den Eintrag mit dem früheren Text, null ohne Haupttext. */
+export const leereArtikel = (id: string, kennung: string) => invoke<string | null>("wiki_leeren", { id, kennung });
 export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null) =>
   invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor });
 /** Legt ein Bild im Medienordner ab und liefert den Pfad für den Text. */

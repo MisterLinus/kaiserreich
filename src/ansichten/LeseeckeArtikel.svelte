@@ -46,7 +46,7 @@
   }
 
   function schalteOrdner(name: string, rein: boolean) {
-    void aendere(rein ? `In Ordner „${name}“ gelegt` : `Aus Ordner „${name}“ genommen`, (e) => ({
+    void aendere(rein ? `In Ordner „${name}“ gelegt` : `Aus Ordner „${name}“ entfernt`, (e) => ({
       ...e,
       ordner: (e.ordner ?? []).map((o) =>
         o.name === name ? { ...o, artikel: rein ? [...o.artikel.filter((k) => k !== kennung), kennung] : o.artikel.filter((k) => k !== kennung) } : o,

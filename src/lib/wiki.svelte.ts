@@ -130,6 +130,14 @@ export function bereichDerSeite(seite: string): string | null {
 // ---------- Titel geöffneter Artikel ----------
 
 /** Merkt sich die Titel geöffneter Artikel für Tabs und Besuchspfad. */
+/** Zählt je Artikel hoch, wenn sich sein Text von außen ändert (Leeren,
+    Zurückholen). Artikelseite und Editor laden dann neu. */
+export const textstaende: Record<string, number> = $state({});
+export function stosseTextAn(bereich: string, kennung: string) {
+  const k = `${bereich}:${kennung}`;
+  textstaende[k] = (textstaende[k] ?? 0) + 1;
+}
+
 export const artikeltitel = $state<Record<string, string>>({});
 
 /** Merkt sich die Namen geöffneter Präsentationen für die Tabs. */

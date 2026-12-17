@@ -15,6 +15,8 @@ const UMBRUCH: char = '\u{E000}';
 /// Was über das Ziel eines Verweises bekannt ist.
 pub struct Ziel {
     pub titel: String,
+    /// Der Artikel liegt im Papierkorb.
+    pub geloescht: bool,
 }
 
 /// Ein Eintrag im Inhaltsverzeichnis.
@@ -311,6 +313,7 @@ impl<'a> Darsteller<'a> {
         if let Some(kennung) = ziel.strip_prefix("artikel:") {
             let kennung = esc(kennung.trim());
             return match (self.ziel)(&kennung) {
+                Some(z) if z.geloescht => format!("<a class=\"verweis fehlt im-papierkorb\" href=\"#\" data-artikel=\"{kennung}\" title=\"„{}“ liegt im Papierkorb\">{innen}</a>", esc(&z.titel)),
                 Some(z) => format!("<a class=\"verweis\" href=\"#\" data-artikel=\"{kennung}\" title=\"{}\">{innen}</a>", esc(&z.titel)),
                 None => format!("<a class=\"verweis fehlt\" href=\"#\" data-artikel=\"{kennung}\">{innen}</a>"),
             };

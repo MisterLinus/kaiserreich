@@ -7,12 +7,15 @@
   import Kachel from "../ansichten/Kachel.svelte";
   import Unterband from "../ansichten/Unterband.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
+  import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
   import { kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
   let { bereich, kategorie, unter }: { bereich: string; kategorie: string; unter: string | null } = $props();
   const z = holeZustand();
@@ -101,6 +104,20 @@
     gewaehlt = {};
     zielKategorie = kategorie;
     zielUnter = "";
+  }
+
+  /** Die Artikel, nach denen vor dem Löschen gefragt wird. */
+  let wegfrage = $state<Kurz[] | null>(null);
+
+  async function wirfGewaehlteWeg() {
+    const artikel = wegfrage ?? [];
+    wegfrage = null;
+    if (
+      await wirfWeg(z, bereich, artikel, () => {
+        runde++;
+      })
+    )
+      gewaehlt = {};
   }
 
   function kreuze(a: Kurz, an: boolean) {
@@ -238,10 +255,17 @@
       </datalist>
     </label>
     <Knopf art="haupt" disabled={anzahlGewaehlt === 0} onclick={() => haengeUm(Object.values(gewaehlt), zielKategorie || kategorie, zielUnter.trim() || null)}>Umhängen</Knopf>
+    {#if z.darfVerwalten}
+      <Knopf art="gefahr" disabled={anzahlGewaehlt === 0} onclick={() => (wegfrage = Object.values(gewaehlt))}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
+    {/if}
     {#if !unter && info && info.unter.some((u) => u.anzahl > 0)}
       <span class="leise klein">Oder die Kacheln auf eine Unter-Kategorie oben ziehen.</span>
     {/if}
   </div>
+{/if}
+
+{#if wegfrage}
+  <Rueckfrage {...rueckfrage(wegfrage)} knopf="In den Papierkorb" gefahr onja={wirfGewaehlteWeg} onnein={() => (wegfrage = null)} />
 {/if}
 
 {#if fehler}

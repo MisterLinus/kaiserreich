@@ -12,6 +12,7 @@ pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;
 pub mod familien;
+pub mod geloescht;
 pub mod stammbaum;
 pub mod suche;
 #[cfg(test)]
@@ -32,7 +33,7 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::sicht::Sicht;
 use crate::zeit::Weltdatum;
-use darstellung::{Darsteller, Ueberschrift, Ziel};
+use darstellung::{Darsteller, Ueberschrift};
 pub use verzeichnis::{Bildmitte, Eintrag, Verweis, Verzeichnis};
 
 // ---------- Einstellungen ----------
@@ -182,6 +183,10 @@ pub struct Wiki<'a> {
     pub aufbau: &'a Aufbau,
     pub medien: &'a Path,
     kinder: HashMap<&'a Kennung, Vec<&'a Eintrag>>,
+    /// Der Papierkorb des Arbeitsbereichs, wenn bekannt.
+    korb: Option<crate::papierkorb::Papierkorb>,
+    /// Die Artikel darin (Kennung, Titel, Datei); erst bei Bedarf gelesen.
+    geloescht: std::cell::OnceCell<HashMap<String, (String, std::path::PathBuf)>>,
 }
 
 impl<'a> Wiki<'a> {
@@ -194,7 +199,21 @@ impl<'a> Wiki<'a> {
                 kinder.entry(p).or_default().push(e);
             }
         }
-        Self { verzeichnis, aufbau, medien, kinder }
+        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new() }
+    }
+
+    /// Mit dem Papierkorb: Verweise und Stammbäume zeigen dann, was darin liegt.
+    pub fn mit_papierkorb(mut self, korb: crate::papierkorb::Papierkorb) -> Self {
+        self.korb = Some(korb);
+        self
+    }
+
+    /// Ein Verweisziel: ein Artikel oder einer im Papierkorb.
+    fn ziel(&self, k: &str) -> Option<darstellung::Ziel> {
+        match self.verzeichnis.finde_str(k) {
+            Some(e) => Some(darstellung::Ziel { titel: e.titel.clone(), geloescht: false }),
+            None => self.im_papierkorb(k).map(|(t, _)| darstellung::Ziel { titel: t.clone(), geloescht: true }),
+        }
     }
 
     fn bildpfad(&self, bild: &Option<String>) -> Option<String> {
@@ -232,7 +251,7 @@ impl<'a> Wiki<'a> {
 
     /// Stellt Markdown-Absätze für die Vorschau im Editor dar.
     pub fn vorschau(&self, texte: &[String]) -> Vec<String> {
-        let ziel = |k: &str| self.verzeichnis.finde_str(k).map(|e| Ziel { titel: e.titel.clone() });
+        let ziel = |k: &str| self.ziel(k);
         let mut d = Darsteller::neu(&ziel);
         texte.iter().map(|t| if listen::ist_liste(t) { self.listenvorschau(t) } else { self.mit_bildpfaden(d.absatz(t).0) }).collect()
     }
@@ -470,7 +489,7 @@ impl<'a> Wiki<'a> {
         let Ok(a) = self.verzeichnis.lies(kennung) else {
             return String::new();
         };
-        let ziel = |k: &str| self.verzeichnis.finde_str(k).map(|e| Ziel { titel: e.titel.clone() });
+        let ziel = |k: &str| self.ziel(k);
         let mut d = Darsteller::neu(&ziel);
         let mut aus = String::new();
         let mut zeichen = 0;
@@ -517,7 +536,7 @@ impl<'a> Wiki<'a> {
         pfad.reverse();
 
         // Text, Inhaltsverzeichnis und geheime Abschnitte.
-        let ziel = |k: &str| self.verzeichnis.finde_str(k).map(|e| Ziel { titel: e.titel.clone() });
+        let ziel = |k: &str| self.ziel(k);
         let mut d = Darsteller::neu(&ziel);
         let mut absaetze = Vec::new();
         let mut inhalt = Vec::new();

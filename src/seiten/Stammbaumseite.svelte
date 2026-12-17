@@ -269,6 +269,10 @@
       gewaehlt = p.id;
       return;
     }
+    if (p.im_papierkorb) {
+      z.melde(`„${p.titel}“ liegt im Papierkorb. Auf der Seite „Papierkorb“ lässt sich der Artikel zurückholen.`);
+      return;
+    }
     const seite = artikelseite(bereich, p.id);
     if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
@@ -598,11 +602,11 @@
 
       {#each baum?.personen ?? [] as p (p.id)}
         {@const r = rahmenVon(p.rahmen)}
-        <div class="person" class:markiert={markiert === p.id} class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
+        <div class="person" class:markiert={markiert === p.id} class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} class:imkorb={p.im_papierkorb} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
           <button
             type="button"
             class="karte"
-            aria-label={p.platzhalter ? `Platzhalter ${p.titel} bearbeiten` : `${p.titel} öffnen`}
+            aria-label={p.platzhalter ? `Platzhalter ${p.titel} bearbeiten` : p.im_papierkorb ? `${p.titel}, im Papierkorb` : `${p.titel} öffnen`}
             onpointerdown={(e) => personRunter(e, p)}
             onclick={(e) => oeffne(p, e)}
             onauxclick={(e) => e.button === 1 && oeffne(p, e)}
@@ -618,6 +622,7 @@
               <img class="rahmenbild" src={rahmenbild(p.rahmen)} alt="" draggable="false" />
             </span>
             <span class="name">{p.titel}</span>
+            {#if p.im_papierkorb}<span class="korbhinweis"><Zeichen name="papierkorb" /> im Papierkorb</span>{/if}
           </button>
           {#if p.haus && !baum?.roh.wappen_aus}
             <a
@@ -648,10 +653,12 @@
               {/each}
             </span>
           {/if}
+          {#if !p.im_papierkorb}
           <button type="button" class="zahnrad" aria-label="{p.titel}: Rahmen, Linien und mehr" title="Rahmen, Linien und mehr" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlt = p.id)}>
             <Zeichen name="zahnrad" />
           </button>
           <span class="griff" role="presentation" title="Ziehen, um eine Linie zu knüpfen" onpointerdown={(e) => griffRunter(e, p)}></span>
+          {/if}
         </div>
       {/each}
     </div>
@@ -904,6 +911,19 @@
     flex-direction: column;
     align-items: center;
     width: 120px;
+  }
+  .person.imkorb .bildfeld,
+  .person.imkorb .name {
+    opacity: 0.4;
+    filter: grayscale(1);
+  }
+  .korbhinweis {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+    font-size: var(--text-klein);
+    color: var(--text-leise);
   }
   .person.zieht {
     z-index: 2;
