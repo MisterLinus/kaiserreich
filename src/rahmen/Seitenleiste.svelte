@@ -105,7 +105,7 @@
       <div class="neu"><NeuerEintrag bereich={id} kategorien={uebersicht.kategorien.filter((k) => !k.ausgeblendet)} /></div>
     {/if}
     <ul aria-label="Wiki">
-      {@render eintrag(`bereich:${id}`, "Wiki-Start", "")}
+      {@render eintrag(`bereich:${id}`, "Dashboard", "")}
       {#each kategorien as k (k.kennung)}
         {@const seite = kategorieseite(id, k.kennung)}
         {@const offen = einst.offen.includes(k.kennung)}

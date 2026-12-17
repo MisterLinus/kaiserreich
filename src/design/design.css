@@ -237,6 +237,41 @@
   color: var(--text);
   background: color-mix(in oklab, var(--flaeche-0) 94%, transparent);
 }
+/* Bei Hell liegt der Foliant auf Pergament (Bild aus DALL-E, gekachelt). */
+:root[data-design="hell"] .foliant-farben {
+  background:
+    linear-gradient(color-mix(in oklab, var(--flaeche-0) 40%, transparent), color-mix(in oklab, var(--flaeche-0) 40%, transparent)),
+    url("./wiki/bilder/pergament.jpg") 0 0 / 640px repeat;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-design]) .foliant-farben {
+    background:
+      linear-gradient(color-mix(in oklab, var(--flaeche-0) 40%, transparent), color-mix(in oklab, var(--flaeche-0) 40%, transparent)),
+      url("./wiki/bilder/pergament.jpg") 0 0 / 640px repeat;
+  }
+}
+/* Die Holzleiste mit Goldrahmen: die Kopfleiste der Artikel. Die Ecken mit
+   den Rosetten bleiben fest, das Holz dazwischen dehnt sich. */
+.foliant-holz {
+  --text: oklch(0.93 0.03 84);
+  --text-leise: oklch(0.84 0.06 80);
+  --akzent-text: oklch(0.86 0.11 82);
+  --rand: oklch(0.62 0.09 75);
+  --flaeche-2: oklch(0.32 0.04 50 / 0.6);
+  --flaeche-3: oklch(0.38 0.05 55 / 0.7);
+  border-style: solid;
+  border-width: 12px 16px;
+  border-image: url("./wiki/bilder/kopfleiste.jpg") 44 52 fill / 12px 16px stretch;
+  color: var(--text);
+}
+/* Das Ornament als Trenner unter dem Titel und über dem Steckbrief. */
+.foliant-ornament {
+  display: block;
+  height: 1.5rem;
+  background: url("./wiki/bilder/ornament.jpg") center / auto 100% repeat-x;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px var(--schatten-farbe);
+}
 :root[data-schrift="breit"] .foliant-farben {
   --schrift-text: var(--schrift-eigen) Verdana, "DejaVu Sans", Geneva, sans-serif;
 }

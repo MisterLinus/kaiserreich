@@ -63,7 +63,7 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
       if (b.art !== "welt" || !b.id) return [{ seite, titel: b.name }];
       // In Welten kommen die Seiten dazu, die man oft braucht.
       return [
-        { seite, titel: `Wiki-Startseite ${b.name}` },
+        { seite, titel: `Dashboard ${b.name}` },
         { seite: suchseite(b.id), titel: `Suche ${b.name}` },
         { seite: leseeckenseite(b.id), titel: `Lese-Ecke ${b.name}` },
         { seite: praesentationenseite(b.id), titel: `Präsentationen ${b.name}` },

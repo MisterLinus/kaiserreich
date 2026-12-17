@@ -657,7 +657,7 @@ describe("Hauptmenü", () => {
 
     await druecke(",", { ctrlKey: true });
     await fireEvent.click(screen.getByRole("button", { name: "Hotkeys" }));
-    for (const name of ["Wiki-Startseite", "Suche", "Lese-Ecke", "Präsentationen", "Stammbäume"]) {
+    for (const name of ["Dashboard", "Suche", "Lese-Ecke", "Präsentationen", "Stammbäume"]) {
       expect(screen.getByText(`Seite „${name} World of Empire“ öffnen`)).toBeTruthy();
     }
   });
@@ -3057,9 +3057,10 @@ describe("Wiki lesen", () => {
         ...basis.absaetze.slice(0, 2),
         { id: "b1", html: `<h2 id="chronik">Sonderausgabe der Chronik</h2>`, nur_spielleitung: false, beitrag: true, ueberschrift: { ebene: 2, text: "Sonderausgabe der Chronik", anker: "chronik" } },
         { id: "b2", html: "<p>Neues vom Hof.</p>", nur_spielleitung: false, ueberschrift: null },
+        { id: "b4", html: `<h3 id="hofnachricht">Vom Hofe</h3>`, nur_spielleitung: false, ueberschrift: { ebene: 3, text: "Vom Hofe", anker: "hofnachricht" } },
         { id: "b3", html: `<h2 id="danach">Danach</h2>`, nur_spielleitung: false, ueberschrift: { ebene: 2, text: "Danach", anker: "danach" } },
       ],
-      inhalt: [...basis.inhalt, { ebene: 2, text: "Sonderausgabe der Chronik", anker: "chronik" }],
+      inhalt: [...basis.inhalt, { ebene: 2, text: "Sonderausgabe der Chronik", anker: "chronik" }, { ebene: 3, text: "Vom Hofe", anker: "hofnachricht" }],
     });
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -3069,8 +3070,12 @@ describe("Wiki lesen", () => {
     expect(kasten.open, "zu Beginn eingeklappt").toBe(false);
     expect(kasten.textContent).toContain("Neues vom Hof.");
     expect(kasten.textContent, "die nächste gleich hohe Überschrift beendet den Beitrag").not.toContain("Danach");
-    await fireEvent.click(screen.getByRole("link", { name: "Sonderausgabe der Chronik" }));
+    const inhalt = within(screen.getByRole("navigation", { name: "Inhalt" }));
+    expect(inhalt.queryByRole("link", { name: "Vom Hofe" }), "eingeklappt steht nur die Überschrift des Beitrags im Inhalt").toBeNull();
+    await fireEvent.click(inhalt.getByRole("link", { name: "Sonderausgabe der Chronik" }));
     expect(kasten.open, "das Inhaltsverzeichnis klappt ihn auf").toBe(true);
+    await fireEvent(kasten, new Event("toggle"));
+    expect(await inhalt.findByRole("link", { name: "Vom Hofe" }), "aufgeklappt erscheinen seine Abschnitte").toBeTruthy();
   });
 
   it("zeigt Bilder groß und speichert sie an einem Ort nach Wahl", async () => {
@@ -3084,6 +3089,9 @@ describe("Wiki lesen", () => {
     await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
     await fireEvent.click(await screen.findByRole("button", { name: "Bild von Anna groß ansehen" }));
     const gross = within(screen.getByRole("dialog", { name: "Bild: Anna" }));
+    expect((gross.getByAltText("Anna") as HTMLImageElement).classList.contains("ausschnitt"), "erst derselbe Ausschnitt wie im Steckbrief").toBe(true);
+    await fireEvent.click(gross.getByRole("button", { name: "Ganzes Bild" }));
+    expect((gross.getByAltText("Anna") as HTMLImageElement).classList.contains("ausschnitt")).toBe(false);
     await fireEvent.click(gross.getByRole("button", { name: "Speichern unter …" }));
     expect(sichereBild).toHaveBeenCalledWith("abcdefgh12345", "C:/welt/medien/anna.png");
     expect(await screen.findByText(/C:\/Bilder\/anna.png/)).toBeTruthy();
@@ -3238,7 +3246,7 @@ describe("Wiki lesen", () => {
     );
 
     vi.mocked(ladeZufall).mockResolvedValue([{ quelle: "Lebewesen › NPC", frage: "Wer kommt heute vorbei?", artikel: anna, anriss: '<p>Anna kennt <a class="verweis" href="#" data-artikel="bert00001">Bert</a>.</p>' }]);
-    await fireEvent.click(seitenleiste().getByRole("button", { name: "Wiki-Start" }));
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Dashboard" }));
     const archiv = within(await flaeche().findByRole("region", { name: "Aus dem Archiv" }));
     expect(await archiv.findByText("Anna kennt Bert."), "die Vorschau ist Text, kein HTML").toBeTruthy();
     expect(archiv.queryByText(/data-artikel/)).toBeNull();

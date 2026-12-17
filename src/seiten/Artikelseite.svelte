@@ -96,7 +96,7 @@
   /** Der Dialog „Neuer Stammbaum“ ist offen. */
   let baumAnlegen = $state(false);
   /** Das Bild, das gerade groß zu sehen ist. */
-  let grossbild = $state<{ pfad: string; titel: string } | null>(null);
+  let grossbild = $state<{ pfad: string; titel: string; ausschnitt?: { x: number; y: number } } | null>(null);
 
   // ---------- Lese-Ecke ----------
   $effect(() => {
@@ -201,6 +201,20 @@
     });
     return aus;
   });
+
+  /** Welche Beiträge aufgeklappt sind (nach ihrer Stelle im Text). */
+  let offeneBeitraege = $state<Record<number, boolean>>({});
+  /** Anker im Inhalt, die zu einem Beitrag gehören, aber nicht seine Überschrift sind. */
+  const ankerImBeitrag = $derived.by(() => {
+    const m = new Map<string, number>();
+    for (const s of stuecke) if (s.beitrag) for (const t of s.teile) if (t.x.ueberschrift) m.set(t.x.ueberschrift.anker, s.i);
+    return m;
+  });
+  /** Ein eingeklappter Beitrag steht im Inhalt nur mit seiner Überschrift. */
+  const imInhalt = (anker: string) => {
+    const b = ankerImBeitrag.get(anker);
+    return b === undefined || !!offeneBeitraege[b];
+  };
 
   function schalteLesemodus() {
     if (!leser.lesemodus) {
@@ -336,7 +350,7 @@
   <p class="leise">Lade …</p>
 {:else}
   <div class="artikel" class:lesemodus={leser.lesemodus} style:--lesegrad={einst.schriftgrad / 100}>
-    <div class="kopfleiste">
+    <div class="kopfleiste foliant-holz">
       <nav class="krumen" aria-label="Pfad">
         <a href="#bereich:{bereich}" onclick={(e) => (e.preventDefault(), gehe(`bereich:${bereich}`, e))}>Wiki</a>
         {#if a.kategorie}
@@ -395,7 +409,9 @@
           <h2>Inhalt · {a.inhalt.length}</h2>
           <ol>
             {#each a.inhalt as u, i (u.anker)}
+              {#if imInhalt(u.anker)}
               <li class="ebene-{u.ebene}" class:aktiv={sichtbar === u.anker}><span class="nummer">{marken[i]}</span> <a href="#{u.anker}" onclick={(e) => (e.preventDefault(), springe(u.anker))}>{u.text}</a></li>
+              {/if}
             {/each}
           </ol>
         </nav>
@@ -412,14 +428,14 @@
               {zeile.text}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}
             </p>
           {/each}
-          <span class="kapitelmarke" style:--bild={`url("${schmuckteil("kapitelmarke")}")`} aria-hidden="true"></span>
+          <span class="foliant-ornament titelzier" aria-hidden="true"></span>
         </header>
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze} use:verfolge={a.absaetze}>
           {#each stuecke as s (s.i)}
             {#if s.beitrag}
-              <details class="beitrag" class:geheim={(s.kopf ?? s.teile[0]?.x)?.nur_spielleitung}>
+              <details class="beitrag" class:geheim={(s.kopf ?? s.teile[0]?.x)?.nur_spielleitung} ontoggle={(e) => (offeneBeitraege = { ...offeneBeitraege, [s.i]: e.currentTarget.open })}>
                 <summary>
                   {#if s.kopf}
                     {@html s.kopf.html}
@@ -545,9 +561,9 @@
               <span class="ecke {ecke}" style:--bild={`url("${schmuckteil("rahmen-ecke")}")`} aria-hidden="true"></span>
             {/each}
             {#if a.bild}
-              <button type="button" class="vergroessern" aria-label={`Bild von ${a.titel} groß ansehen`} onclick={() => (grossbild = { pfad: a!.bild!, titel: a!.titel })}>
+              <button type="button" class="vergroessern" aria-label={`Bild von ${a.titel} groß ansehen`} onclick={() => (grossbild = { pfad: a!.bild!, titel: a!.titel, ausschnitt: a!.bildmitte ?? { x: 50, y: 30 } })}>
                 <img
-                  src={dateiUrl(a.bild)}
+                  src={dateiUrl(a.bild, 480)}
                   alt={a.titel}
                   style:object-position={a.bildmitte ? `${a.bildmitte.x}% ${a.bildmitte.y}%` : "50% 30%"}
                 />
@@ -556,6 +572,7 @@
               <span class="platzhalter" style:--bild={`url("${platz}")`} aria-hidden="true"></span>
             {/if}
           </div>
+          <span class="foliant-ornament steckbriefzier" aria-hidden="true"></span>
           <h2>Steckbrief</h2>
           <dl>
             {#if a.stand}
@@ -598,7 +615,7 @@
     </div>
   </div>
   {#if grossbild}
-    <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} onschliessen={() => (grossbild = null)} />
+    <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} ausschnitt={grossbild.ausschnitt ?? null} onschliessen={() => (grossbild = null)} />
   {/if}
   {#if baumAnlegen}
     <StammbaumAnlegen
@@ -630,9 +647,6 @@
     justify-content: space-between;
     gap: var(--abstand-2);
     padding: var(--abstand-1) var(--abstand-2) var(--abstand-1) var(--abstand-4);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-2);
-    background: var(--verlauf-flaeche);
   }
   .kopfleiste .schalter :global(button) {
     min-height: 2.25rem;
@@ -849,17 +863,18 @@
     font-weight: 600;
     color: var(--text);
   }
-  .kapitelmarke,
+  .titelzier {
+    width: min(26rem, 90%);
+    margin-top: var(--abstand-3);
+  }
+  .steckbriefzier {
+    margin-bottom: var(--abstand-3);
+  }
   .trennlinie,
   .feder {
     display: block;
     background: var(--akzent);
     mask: var(--bild) center / contain no-repeat;
-  }
-  .kapitelmarke {
-    width: min(15rem, 70%);
-    height: 2.1rem;
-    margin-top: var(--abstand-2);
   }
   .trennlinie {
     width: min(20rem, 80%);

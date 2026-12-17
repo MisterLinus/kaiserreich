@@ -114,7 +114,7 @@
     {/if}
   </Karte>
 
-  <Karte titel="Zufallsplätze auf der Wiki-Startseite">
+  <Karte titel="Zufallsplätze auf dem Dashboard">
     <p class="leise klein">Jeder Platz zeigt bei jedem Öffnen einen zufälligen Artikel aus seiner Kategorie. Die Überschrift ist frei wählbar.</p>
     {#each plaetze as platz, i (i)}
       <fieldset class="platz">

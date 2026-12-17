@@ -9,13 +9,13 @@
   const z = holeZustand();
   const STARTSEITEN: { wert: Startseite; anzeige: string }[] = [
     { wert: "hauptmenue", anzeige: "Hauptmenü" },
-    { wert: "wiki", anzeige: "Wiki-Startseite" },
+    { wert: "wiki", anzeige: "Dashboard des Wikis" },
     { wert: "leseecke", anzeige: "Lese-Ecke" },
     { wert: "tabs", anzeige: "Zuletzt offene Tabs" },
   ];
   const ERKLAERUNG: Record<Startseite, string> = {
     hauptmenue: "Die App beginnt mit dem Hauptmenü. Von dort geht es mit „Weiter“ zu deinen Tabs.",
-    wiki: "Die App öffnet gleich die Startseite deines Wikis. Gibt es mehrere Welten, die Übersicht.",
+    wiki: "Die App öffnet gleich das Dashboard deines Wikis. Gibt es mehrere Welten, die Übersicht.",
     leseecke: "Die App öffnet gleich die Lese-Ecke. Gibt es mehrere Welten, die große Lese-Ecke.",
     tabs: "Die App öffnet gleich die Tabs, die beim letzten Mal offen waren, wie „Weiter“ im Hauptmenü.",
   };

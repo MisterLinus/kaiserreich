@@ -744,8 +744,11 @@ als „gelöschter Artikel“.
 
 ## Stammbäume
 
-Ein Stammbaum ist ein Artikel in der Unter-Kategorie „Stammbäume“ (meist unter
-Welt-Zeit). Sein Kopf trägt `stammbaum`. Dort steht nur, wer im Baum ist und
+Ein Stammbaum ist ein Artikel in der Unter-Kategorie „Stammbäume“ der
+Kategorie Familien. Stand sie früher woanders (etwa unter Welt-Zeit), zieht
+die App sie beim nächsten Anlegen oder Einlesen samt ihren Bäumen dorthin um.
+Sein Bild ist das Bild des Familienartikels, also ihr Wappen, und erscheint auf
+der Kachel. Sein Kopf trägt `stammbaum`. Dort steht nur, wer im Baum ist und
 wo er steht. Die Beziehungen selbst stehen beim Charakter unter `beziehungen`
 und gelten damit in jedem Baum.
 
@@ -758,6 +761,7 @@ stammbaum:
     - { id: platz-k3j9, name: Unbekannte Mutter, x: 200, y: 0 }
   linien:                         # nur Linien mit einem Platzhalter
     - { von: kanka1234567, art: eltern, nach: platz-k3j9 }
+  wappen_aus: true                # nur wenn die Wappen ausgeblendet sind
 ```
 
 - Eine Beziehung `{ art: eltern, ziel: X }` bei Artikel A heißt: X ist ein
@@ -771,8 +775,33 @@ stammbaum:
 - Ein Charakter kann im Kopf `rahmen` tragen (etwa `hoher-adel-gold`). Er gilt
   in jedem Baum; ohne ihn gilt der Standardrahmen des Baums.
 - Die 18 Rahmen liegen in der App unter `rahmen/<stil>-<farbe>.png`.
+- Jede Person trägt im Baum das Wappen ihres Hauses: des Familienartikels, auf
+  den eines ihrer Felder verweist. Gehört sie mehreren Häusern an, gilt das
+  Haus eines Elternteils (Geburtshaus), sonst eines, das nicht die Familie des
+  Baums ist. Über dem Baum steht das Wappen der Familie.
 - Ein erneuter Kanka-Import behält die Beziehungen aus der App, ergänzt die aus
   Kanka und behält `rahmen` und `stammbaum`.
+
+### Familien-Datei
+
+Eine Familien-Datei (Wiki-Einstellungen › Familien einlesen) ist eine Textdatei
+im Format JSON Lines: eine Person je Zeile. Sie gehört nicht in den
+Arbeitsbereich, die App liest sie nur.
+
+```json
+{"entity_id": 4480563, "name": "Simour I.", "familie": "Algavia", "eltern": [4480570, {"name": "Unbekannte Mutter"}], "ehepartner": [6252210], "adoptiv_eltern": [], "sicher": true, "begruendung": "steht im Artikel"}
+```
+
+- `entity_id` ist die Kanka-Nummer; daran findet die App den Artikel.
+- In `eltern`, `ehepartner` und `adoptiv_eltern` steht eine Kanka-Nummer
+  oder `{"name": …}` für jemanden ohne Artikel (im Baum ein Platzhalter).
+- `familie` ist der Titel des Familienartikels. Je Familie entsteht ein
+  Baum „Stammbaum <Familie>“, nach Generationen geordnet; gibt es schon einen
+  Baum dieser Familie, wird er ergänzt.
+- `sicher: false` legt die Person in der Lese-Ecke unter „Familien prüfen“ ab.
+- Linien kommen als `beziehungen` zu den Charakteren (`eltern`,
+  `adoptiveltern`, `ehe`); was schon da ist, bleibt einmal. Der
+  Änderungszeitpunkt der Artikel bleibt dabei unverändert.
 
 ## Präsentationen
 
