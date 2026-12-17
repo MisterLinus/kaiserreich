@@ -3011,6 +3011,19 @@ describe("Wiki lesen", () => {
     expect(ladeZuletzt).toHaveBeenLastCalledWith("abcdefgh12345", 50, 50);
   });
 
+  it("zeigt leere Unter-Kategorien nicht, „Stammbäume“ aber immer", async () => {
+    vi.mocked(ladeWikiuebersicht).mockResolvedValue({
+      ...wiki,
+      kategorien: [{ ...wiki.kategorien[0], unter: [{ name: "NPC", anzahl: 2 }, { name: "Leer", anzahl: 0 }, { name: "Stammbäume", anzahl: 0 }] }],
+    });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+    const verzeichnis = within(await flaeche().findByRole("navigation", { name: "Unter-Kategorien" }));
+    expect(verzeichnis.getByRole("link", { name: /Stammbäume\s*0/ })).toBeTruthy();
+    expect(verzeichnis.queryByRole("link", { name: /Leer/ })).toBeNull();
+  });
+
   it("führt über die Kategorie mit Untereinträgen zum Artikel und von dort weiter", async () => {
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));

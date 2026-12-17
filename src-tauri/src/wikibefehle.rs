@@ -56,6 +56,15 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
 
 #[tauri::command]
 pub(crate) async fn wiki_uebersicht(zustand: State<'_, Zustand>, id: String) -> Result<Uebersicht, Fehler> {
+    // Stammbäume gehören zu den Familien. Stehen sie noch woanders (aus einer
+    // älteren Fassung), ziehen sie beim Öffnen einmal um. Das schreibt nur,
+    // wenn sich etwas ändert; ein Fehler dabei hält das Öffnen nicht auf.
+    {
+        let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(f) = mit_bereich(&zustand, &id, |w, _, bereich| aufbauen::stammbaeume_zu_familien(bereich, w.verzeichnis)) {
+            crate::berichtbefehle::halte_fest(&zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Stammbäume ließen sich nicht zu den Familien ziehen.", &f.to_string());
+        }
+    }
     mit_wiki(&zustand, &id, |w, e| Ok(w.uebersicht(e)))
 }
 

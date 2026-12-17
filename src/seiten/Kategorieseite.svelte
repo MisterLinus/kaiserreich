@@ -29,6 +29,8 @@
   const staende = $derived(uebersichten[bereich]?.staende ?? []);
   const name = $derived(info?.name ?? kategorie);
   /** In der Unter-Kategorie „Stammbäume“ entstehen neue Bäume über einen eigenen Knopf. */
+  /** Leere Unter-Kategorien bleiben verborgen, außer „Stammbäume“: dort legt man Bäume an. */
+  const gezeigt = (u: { name: string; anzahl: number }) => u.anzahl > 0 || u.name.trim().toLowerCase() === "stammbäume";
   const baeume = $derived(unter?.trim().toLowerCase() === "stammbäume");
   let baumAnlegen = $state(false);
 
@@ -172,9 +174,9 @@
   </div>
 </header>
 
-{#if !unter && einst.unterkategorien && info && info.unter.some((u) => u.anzahl > 0)}
+{#if !unter && einst.unterkategorien && info && info.unter.some(gezeigt)}
   <nav class="verzeichnis" aria-label="Unter-Kategorien">
-    {#each info.unter.filter((u) => u.anzahl > 0) as u (u.name)}
+    {#each info.unter.filter(gezeigt) as u (u.name)}
       {@const ziel = kategorieseite(bereich, kategorie, u.name)}
       <a
         href="#{ziel}"

@@ -1317,3 +1317,33 @@ kaputt
     assert_eq!(nimm_familien_zurueck(&wiki, &protokoll).unwrap(), 4);
     assert!(Artikel::lies_datei(&a.join("Lebewesen/NPC/Cora.md")).unwrap().kopf.beziehungen.is_empty());
 }
+
+#[test]
+fn stammbaeume_ziehen_zu_den_familien() {
+    use crate::wiki::aufbauen::stammbaeume_zu_familien;
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let mut aufbau = b.aufbau().unwrap();
+    aufbau.kategorien.iter_mut().find(|k| k.kennung == "welt-zeit").unwrap().unter.push("Stammbäume".into());
+    b.speichere_aufbau(&aufbau).unwrap();
+    v.aktualisiere().unwrap();
+    let medien = b.medien_ordner();
+    let baum = Wiki::neu(&v, &aufbau, &medien).lege_stammbaum_an("Alter Baum", "gewoehnlich-gold", None).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.finde(&baum).unwrap().typ, "welt-zeit");
+
+    // Ohne Kategorie Familien bleibt alles, wie es ist.
+    assert_eq!(stammbaeume_zu_familien(&b, &v).unwrap(), 0);
+    assert!(b.aufbau().unwrap().kategorie("welt-zeit").unwrap().unter.iter().any(|u| u == "Stammbäume"));
+
+    let mut aufbau = b.aufbau().unwrap();
+    aufbau.kategorien.push(crate::aufbau::Kategorie { kennung: "fam".into(), name: "Familien".into(), unter: vec!["Hochadel".into()], ..Default::default() });
+    b.speichere_aufbau(&aufbau).unwrap();
+    assert_eq!(stammbaeume_zu_familien(&b, &v).unwrap(), 1);
+    let aufbau = b.aufbau().unwrap();
+    assert_eq!(aufbau.kategorie("fam").unwrap().unter, ["Hochadel", "Stammbäume"]);
+    assert!(!aufbau.kategorie("welt-zeit").unwrap().unter.iter().any(|u| u == "Stammbäume"));
+    v.aktualisiere().unwrap();
+    let e = v.finde(&baum).unwrap();
+    assert_eq!((e.typ.as_str(), e.unter.as_deref()), ("fam", Some("Stammbäume")));
+    assert_eq!(stammbaeume_zu_familien(&b, &v).unwrap(), 0, "ein zweites Mal ändert nichts");
+}
