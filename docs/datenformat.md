@@ -546,7 +546,8 @@ In Wahrheit arbeitete er für die Marquise.
 | `uebergeordnet` | Kennung des übergeordneten Artikels |
 | `bild`, `kopfbild` | Hauptbild und breites Kopfbild, als Pfad im Ordner `medien` des Arbeitsbereichs |
 | `bildmitte` | Bildausschnitt für Kacheln und runde Bilder: `{ x: 40, y: 20 }` in Prozent von links und oben. Bleibt bei einem erneuten Kanka-Import erhalten |
-| `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender` |
+| `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender`. Ein Datum ist `Jahr-Monat-Tag`, `Jahr-Monat` oder `Jahr`; ein Jahr vor der Zeitenwende ist negativ, ein Jahr 0 gibt es dort nicht. In einem Kalender mit Epochen steht die Epoche dahinter: `425-03-22 3E`. Fehlt sie, gilt die Epoche, die der Kalender dafür nennt |
+| `kalender` | nur bei Kalender-Artikeln: die Regeln des Kalenders (siehe „Kalender“). Fehlen sie, gelten die Kanka-Daten unter `herkunft` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
 | `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
 | `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID. `beitrag: true` lässt hier einen Beitrag beginnen (etwa aus Kanka); er reicht bis zum nächsten Beitrag oder zur nächsten Überschrift derselben oder einer höheren Ebene und steht beim Lesen eingeklappt in einem Kasten |
@@ -566,6 +567,8 @@ sortierung = "name"      # name, name_absteigend, geaendert oder beginn
 ausgeblendet = []        # Kennungen der Kategorien, die in der Seitenleiste fehlen
 unterkategorien = true   # aus: über den Kacheln steht kein Verzeichnis der Unter-Kategorien
 standardkalender = "kanka123"  # wahlweise; fehlt er, gilt der meistgenutzte Kalender
+anzeigekalender = "kanka456"   # wahlweise: Daten erscheinen in diesem Kalender statt in dem des Artikels
+gegenwart = "1252-03-22"       # wahlweise: der heutige Tag im Standardkalender, für das Alter; fehlt er, gilt das Kanka-Datum
 initialen = true         # Zierbuchstabe am Anfang langer Artikel
 steckbrief_im_lesemodus = false  # Bild und Steckbrief auch im Lesemodus zeigen
 allgemein_offen = false  # „Allgemein“ in der Seitenleiste aufgeklappt
@@ -599,6 +602,40 @@ umbenannt wird.
 **Absätze** sind durch Leerzeilen getrennte Blöcke: Text, Überschrift, Liste,
 Tabelle oder Codeblock. Fehlt eine Absatz-ID, vergibt die App sie beim
 nächsten Speichern.
+
+## Kalender
+
+Ein Kalender ist ein Artikel mit dem Block `kalender` im Kopf (oder mit
+Kanka-Daten eines Kalenders). Alle Kalender rechnen über einen gemeinsamen
+Tageszähler ineinander um; jedes Datum bleibt in seinem eigenen Kalender
+gespeichert. „Kalender bearbeiten“ schreibt nur diesen Block, nie ein Datum
+in einem anderen Artikel.
+
+```yaml
+kalender:
+  monate:                       # Name und Tage je Monat, in ihrer Reihenfolge
+  - { name: Xanuar, tage: 41 }
+  wochentage: [Sternentag, Mondtag]
+  erster_wochentag: 5           # Wochentag (ab 0) des 1. Tages im Jahr 1
+  jahreszeiten:
+  - { name: Frühling, monat: 1, tag: 1 }
+  jahresnamen: { 1: Siegesjahr }
+  zaehlung: rueckwaerts         # rueckwaerts: Jahre vor der Zeitenwende, kein Jahr 0; vorwaerts: nur ab dem ersten Tag
+  erster_tag: 0-05-01           # vorwaerts: der erste Tag, den der Kalender kennt (ohne: 1. Tag des Jahres 1)
+  beginnt: { kalender: kanka123, datum: 935-08-05 }   # auf diesen Tag eines anderen Kalenders fällt sein 1. Tag des Jahres 1
+  epochen: { jahre: 3000, zeichen: E, ohne_angabe: 3 } # Jahr 3001 heißt „1 2E“
+  jahr: "Tam Tam-{}"            # wie ein Jahr heißt; {} ist die Zahl
+  jahr_vor: "{} v.d.g.K"
+  rhythmen:                     # wiederkehrende Jahresnamen
+  - { name: Tierkreis, jahre: [Jahr des Bären, Jahr des Drachen], ab: 1, unter_namen: true }
+```
+
+Ein Kalender ohne `beginnt` ist der Grundkalender des Zählers. Der Rhythmus
+mit `unter_namen` steht unter dem Namen von Artikeln („im Jahr des Drachen“).
+
+Eine **Kalender-Datei** (YAML) hat je Kalender einen Abschnitt unter seiner
+Kennung oder seinem Namen, mit denselben Angaben und wahlweise `name` für
+einen neuen Namen. „Aus Datei übernehmen“ füllt damit nur das Formular.
 
 ## Aufbau eines Arbeitsbereichs
 

@@ -12,6 +12,7 @@
   // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
   // der Text in die Breite geht.
   import Bildansicht from "../ansichten/Bildansicht.svelte";
+  import Datumsfenster from "../ansichten/Datumsfenster.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
@@ -24,6 +25,7 @@
   import {
     artikelseite,
     bearbeitungsseite,
+    kalenderseite,
     besucht,
     initiale,
     kategorieseite,
@@ -100,6 +102,9 @@
   const untertitel = $derived(a?.felder.find((f) => f.kennung === "titel")?.werte.map((w) => w.text).join(", ") ?? "");
   const felder = $derived(a?.felder.filter((f) => f.kennung !== "titel" && f.werte.length > 0) ?? []);
   const pfadBesuch = $derived(besucht.filter((b) => b.seite !== seite).slice(-4));
+  // Das Alter steht unter dem Volk, ohne Volk am Ende der Felder.
+  const altersplatz = $derived(a?.alter ? (felder.find((f) => f.kennung === "volk" || f.name.toLowerCase() === "volk")?.kennung ?? null) : null);
+  const altersText = $derived(a?.alter ? `${a.alter.ungefaehr ? "etwa " : ""}${a.alter.jahre} ${a.alter.jahre === 1 ? "Jahr" : "Jahre"}` : "");
   const steckbriefDa = $derived(leser.steckbrief && (!leser.lesemodus || !!einst.steckbrief_im_lesemodus));
   const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
   const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ) : null);
@@ -352,6 +357,11 @@
   <a class="verweis" href="#{s}" onclick={(e) => (e.preventDefault(), gehe(s, e))} onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(s, e))}>{text ?? ziel.titel}</a>
 {/snippet}
 
+{#snippet alterszeile()}
+  <dt>{a?.alter?.beim_tod ? "Alter beim Tod" : "Alter"}</dt>
+  <dd class="alter">{altersText}</dd>
+{/snippet}
+
 {#snippet baum(knoten: Knoten[])}
   <ul class="baum">
     {#each knoten as k (k.artikel.kennung)}
@@ -418,6 +428,9 @@
         {:else if a.typ === "familien" && !leser.lesemodus}
           <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
         {/if}
+        {#if a.ist_kalender && z.darfVerwalten && !leser.lesemodus}
+          <Knopf art="still" onclick={(e: MouseEvent) => gehe(kalenderseite(bereich, kennung), e)}>Kalender bearbeiten</Knopf>
+        {/if}
         {#if !leser.lesemodus}
           <Knopf art="neben" onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
           {#if z.darfVerwalten && !a.ist_stammbaum}
@@ -471,7 +484,7 @@
           {#each a.zeit as zeile (zeile.art)}
             <p class="zeit">
               <span class="art">{zeile.art}</span>
-              {zeile.text}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}
+              <Datumsfenster {zeile} />{#if zeile.rhythmus}{` ${zeile.rhythmus}`}{/if}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}
             </p>
           {/each}
           <span class="foliant-ornament titelzier" aria-hidden="true"></span>
@@ -636,7 +649,9 @@
                   </span>
                 {/each}
               </dd>
+              {#if f.kennung === altersplatz}{@render alterszeile()}{/if}
             {/each}
+            {#if a.alter && !altersplatz}{@render alterszeile()}{/if}
             {#each a.beziehungen as b, i (i)}
               <dt>{b.art}</dt>
               <dd class:geheim={b.nur_spielleitung}>

@@ -14,6 +14,10 @@ pub enum Fehler {
     #[error("„{0}“ ist kein gültiges Weltdatum. Erwartet wird Jahr, Jahr-Monat oder Jahr-Monat-Tag, zum Beispiel 1215-07-34.")]
     UngueltigesDatum(String),
 
+    /// Ein Datum passt nicht zu seinem Kalender, oder ein Kalender hat Mängel.
+    #[error("{0}")]
+    Kalender(String),
+
     #[error("Die Datei beginnt nicht mit einem Kopfbereich zwischen zwei Zeilen „---“.")]
     KeinKopf,
 
@@ -201,6 +205,7 @@ impl Fehler {
         match self {
             Fehler::UngueltigeKennung { .. } => "ungueltige_kennung",
             Fehler::UngueltigesDatum(_) => "ungueltiges_datum",
+            Fehler::Kalender(_) => "kalender",
             Fehler::KeinKopf => "kein_kopf",
             Fehler::KopfUnlesbar(_) => "kopf_unlesbar",
             Fehler::FormatZuNeu { .. } => "format_zu_neu",

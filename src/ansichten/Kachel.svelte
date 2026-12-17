@@ -39,6 +39,8 @@
   class="kachel"
   class:klein
   class:gesperrt
+  class:tot={artikel.tot}
+  title={artikel.tot ? `${artikel.titel} (verstorben)` : undefined}
   href="#{seite}"
   onclick={(e) => {
     e.preventDefault();
@@ -75,6 +77,14 @@
 </a>
 
 <style>
+  /* Verstorbene Charaktere stehen grau und blass da. */
+  .kachel.tot .bild {
+    filter: grayscale(1);
+    opacity: 0.6;
+  }
+  .kachel.tot .titel {
+    color: var(--text-leise);
+  }
   /* Im Auswählmodus zeigt der Zeiger, dass ein Klick nur auswählt. */
   .kachel.gesperrt {
     cursor: copy;

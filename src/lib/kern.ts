@@ -758,6 +758,10 @@ export interface Wikieinstellungen {
   zufall: Zufallsquelle[];
   /** Kalender, dessen Name an Daten nicht eigens dasteht; leer heißt: der meistgenutzte. */
   standardkalender?: string | null;
+  /** In welchem Kalender Daten erscheinen; leer: im Kalender des Artikels. */
+  anzeigekalender?: string | null;
+  /** Der heutige Tag der Welt im Standardkalender, für das Alter. */
+  gegenwart?: string | number | null;
   initialen: boolean;
   /** Ob der Lesemodus Bild und Steckbrief trotzdem zeigt. */
   steckbrief_im_lesemodus?: boolean;
@@ -774,6 +778,8 @@ export const WIKI_VORGABEN: Wikieinstellungen = {
   unterkategorien: true,
   zufall: [],
   standardkalender: null,
+  anzeigekalender: null,
+  gegenwart: null,
   initialen: true,
   steckbrief_im_lesemodus: false,
   allgemein_offen: false,
@@ -803,6 +809,8 @@ export interface Kurz {
   beginn: string | null;
   ende: string | null;
   untereintraege: number;
+  /** Ein Lebewesen mit Status „tot“ oder Todesdatum. */
+  tot?: boolean;
 }
 export interface Kategorieinfo {
   kennung: string;
@@ -888,6 +896,32 @@ export interface Erwaehnung {
   gegenseitig: boolean;
 }
 
+/** Ein Datum in einem Kalender, mit allem, was er dazu weiß. */
+export interface Umrechnung {
+  kalender: string;
+  kennung: string | null;
+  text: string;
+  wochentag: string | null;
+  jahreszeit: string | null;
+  jahresname: string | null;
+  /** „Tierkreis: Jahr des Drachen“. */
+  rhythmen: string[];
+}
+/** „Geboren 3. Demes 788 n.d.g.K im Jahr des Drachen“. */
+export interface Zeitzeile {
+  art: string;
+  text: string;
+  kalender: string | null;
+  rhythmus?: string | null;
+  /** Dasselbe Datum in allen Kalendern, der eigene zuerst. */
+  umrechnung?: Umrechnung[];
+}
+export interface Alter {
+  jahre: number;
+  beim_tod: boolean;
+  ungefaehr: boolean;
+}
+
 export interface Ansicht {
   kennung: string;
   titel: string;
@@ -905,7 +939,7 @@ export interface Ansicht {
   /** Weitere Namen des Artikels. */
   namen?: string[];
   pfad: Bezug[];
-  zeit: { art: string; text: string; kalender: string | null }[];
+  zeit: Zeitzeile[];
   felder: { kennung: string; name: string; werte: Feldwert[] }[];
   beziehungen: { art: string; name: string | null; ziel: Bezug; zeit: string | null; nur_spielleitung: boolean }[];
   absaetze: Absatzanzeige[];
@@ -918,6 +952,10 @@ export interface Ansicht {
   mitglieder?: Mitglied[] | null;
   /** Ist selbst ein Stammbaum. */
   ist_stammbaum?: boolean;
+  /** Ist selbst ein Kalender. */
+  ist_kalender?: boolean;
+  /** Bei Lebewesen: Alter heute oder beim Tod. */
+  alter?: Alter | null;
   /** Stammbäume, in denen der Artikel steht oder deren Familie er ist. */
   stammbaeume?: Bezug[];
   erstellt: string;
@@ -1518,6 +1556,44 @@ export const loescheViele = (id: string, kennungen: string[]) => invoke<string[]
 export const leereArtikel = (id: string, kennung: string) => invoke<string | null>("wiki_leeren", { id, kennung });
 export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null) =>
   invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor });
+/** Die Regeln eines Kalenders, wie sie im Kopf seines Artikels stehen. */
+export interface Kalenderregeln {
+  monate: { name: string; tage: number }[];
+  wochentage?: string[];
+  /** Welcher Wochentag (ab 0) der erste Tag des Jahres 1 ist. */
+  erster_wochentag?: number;
+  jahreszeiten?: { name: string; monat: number; tag?: number }[];
+  jahresnamen?: Record<string, string>;
+  zaehlung?: "rueckwaerts" | "vorwaerts";
+  /** Der erste Tag, den ein vorwärts zählender Kalender kennt. */
+  erster_tag?: string | number | null;
+  /** Auf welchen Tag eines anderen Kalenders der 1. Tag des Jahres 1 fällt. */
+  beginnt?: { kalender: string; datum: string | number } | null;
+  epochen?: { jahre: number; zeichen?: string; ohne_angabe?: number } | null;
+  /** Wie ein Jahr heißt, „{}“ steht für die Zahl. */
+  jahr?: string | null;
+  jahr_vor?: string | null;
+  rhythmen?: { name: string; jahre: string[]; ab?: number; unter_namen?: boolean }[];
+}
+export interface Kalenderbearbeitung {
+  kennung: string;
+  name: string;
+  regeln: Kalenderregeln;
+  andere: Bezug[];
+  nutzer: number;
+}
+export interface Betroffen {
+  kennung: string;
+  titel: string;
+  grund: string;
+}
+export const ladeKalender = (id: string, kennung: string) => invoke<Kalenderbearbeitung>("wiki_kalender", { id, kennung });
+export const speichereKalender = (id: string, kennung: string, name: string, regeln: Kalenderregeln, erzwingen: boolean) =>
+  invoke<{ gespeichert: boolean; betroffen: Betroffen[] }>("wiki_kalender_speichern", { id, kennung, name, regeln, erzwingen });
+export const legeKalenderAn = (id: string, name: string) => invoke<string>("wiki_kalender_neu", { id, name });
+/** Lässt eine Kalender-Datei wählen; null, wenn der Nutzer abbricht. */
+export const kalenderAusDatei = (kennung: string, titel: string) =>
+  invoke<(Kalenderregeln & { name?: string | null }) | null>("wiki_kalender_aus_datei", { kennung, titel });
 /** Legt ein Bild im Medienordner ab und liefert den Pfad für den Text. */
 export const legeBildAb = async (id: string, name: string, daten: Blob) =>
   invoke<string>("wiki_bild_ablegen", new Uint8Array(await daten.arrayBuffer()), { headers: { bereich: encodeURIComponent(id), name: encodeURIComponent(name) } });

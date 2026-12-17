@@ -112,6 +112,12 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 
 - Eigene Kalender mit 41-Tage-Monaten; Standardkalender ist der
   Augustiuskalender (E-016).
+- Drei Kalender rechnen über einen gemeinsamen Tageszähler ineinander um:
+  Augustiuskalender, Kalender des Makal Amenor (Epochen zu 3000 Jahren, „425
+  3E“) und Kalender des Tam Tam (nach Linus' Artikel). Jedes Datum bleibt in
+  seinem Kalender gespeichert; Kalender ändern nie Daten in Artikeln. Die
+  Regeln der Weltkalender stehen nicht im Code, sondern in den
+  Kalender-Artikeln (E-054).
 - Jeder Artikel trägt einen Stand (Weltjahr), etwa „1252“; abgeschlossene
   Artikel tragen das Schlagwort „abgeschlossen“ (E-037).
 - Was Kanon ist, entscheidet Linus.

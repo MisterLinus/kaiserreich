@@ -7,7 +7,8 @@
 //! des Arbeitsbereichs.
 //!
 //! Ein Datum darf ungenau sein: nur Jahr, Jahr und Monat, oder vollständig.
-//! Geschrieben wird es als `1215`, `1215-07` oder `1215-07-34`.
+//! Geschrieben wird es als `1215`, `1215-07` oder `1215-07-34`. Kalender mit
+//! Epochen hängen die Epoche an: `425-03-22 3E`.
 
 use std::fmt;
 
@@ -21,19 +22,27 @@ pub struct Weltdatum {
     pub jahr: i32,
     pub monat: Option<u16>,
     pub tag: Option<u16>,
+    /// Die Epoche bei Kalendern, die in Epochen zählen („3E“). Fehlt sie,
+    /// gilt die Epoche, die der Kalender dafür nennt.
+    pub epoche: Option<u16>,
 }
 
 impl Weltdatum {
     pub fn jahr(jahr: i32) -> Self {
-        Self { jahr, monat: None, tag: None }
+        Self { jahr, monat: None, tag: None, epoche: None }
     }
 
     pub fn monat(jahr: i32, monat: u16) -> Self {
-        Self { jahr, monat: Some(monat), tag: None }
+        Self { jahr, monat: Some(monat), tag: None, epoche: None }
     }
 
     pub fn tag(jahr: i32, monat: u16, tag: u16) -> Self {
-        Self { jahr, monat: Some(monat), tag: Some(tag) }
+        Self { jahr, monat: Some(monat), tag: Some(tag), epoche: None }
+    }
+
+    /// Dasselbe Datum in der genannten Epoche.
+    pub fn in_epoche(self, epoche: Option<u16>) -> Self {
+        Self { epoche, ..self }
     }
 
     /// Liest `1215`, `1215-07`, `1215-07-34`, `-200` sowie die deutsche
@@ -41,7 +50,12 @@ impl Weltdatum {
     /// stehen: `200 v.d.g.K` ist das Jahr -200, `1215 n.d.g.K` das Jahr 1215.
     pub fn parse(text: &str) -> Result<Self, Fehler> {
         let fehler = || Fehler::UngueltigesDatum(text.to_string());
-        let (s, vorher) = zeitrechnung(text.trim());
+        let (s, epoche) = epoche(text.trim());
+        if epoche.is_some() {
+            let d = Self::parse(s).map_err(|_| fehler())?;
+            return if d.epoche.is_none() && d.jahr > 0 { Ok(d.in_epoche(epoche)) } else { Err(fehler()) };
+        }
+        let (s, vorher) = zeitrechnung(s);
         if vorher {
             let d = Self::parse(s).map_err(|_| fehler())?;
             return if d.jahr > 0 { Ok(Self { jahr: -d.jahr, ..d }) } else { Err(fehler()) };
@@ -82,6 +96,17 @@ impl Weltdatum {
     }
 }
 
+/// Trennt eine angehängte Epoche wie „3E“ ab.
+fn epoche(text: &str) -> (&str, Option<u16>) {
+    let Some(ohne) = text.strip_suffix(['E', 'e']) else { return (text, None) };
+    let ziffern = ohne.len() - ohne.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (rest, zahl) = ohne.split_at(ohne.len() - ziffern);
+    match zahl.parse::<u16>() {
+        Ok(e) if e >= 1 && rest.ends_with(char::is_whitespace) => (rest.trim_end(), Some(e)),
+        _ => (text, None),
+    }
+}
+
 /// Trennt eine angehängte Zeitrechnung ab. Liefert den Rest und ob das
 /// Datum vor der Zeitenwende liegt.
 fn zeitrechnung(text: &str) -> (&str, bool) {
@@ -103,6 +128,9 @@ impl fmt::Display for Weltdatum {
                 write!(f, "-{t:02}")?;
             }
         }
+        if let Some(e) = self.epoche {
+            write!(f, " {e}E")?;
+        }
         Ok(())
     }
 }
@@ -110,9 +138,9 @@ impl fmt::Display for Weltdatum {
 impl Serialize for Weltdatum {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         // Ein reines Jahr steht als schlichte Zahl in der Datei: `von: 1230`.
-        match self.monat {
-            None => s.serialize_i32(self.jahr),
-            Some(_) => s.serialize_str(&self.to_string()),
+        match (self.monat, self.epoche) {
+            (None, None) => s.serialize_i32(self.jahr),
+            _ => s.serialize_str(&self.to_string()),
         }
     }
 }
@@ -183,6 +211,20 @@ mod tests {
         assert_eq!(Weltdatum::parse("1215 n.d.g.K").unwrap(), Weltdatum::jahr(1215));
         assert!(Weltdatum::parse("-200 v.d.g.K").is_err(), "doppelt verneint");
         assert!(Weltdatum::parse("v.d.g.K").is_err());
+    }
+
+    #[test]
+    fn epochen() {
+        let d = Weltdatum::parse("425-03-22 3E").unwrap();
+        assert_eq!(d, Weltdatum::tag(425, 3, 22).in_epoche(Some(3)));
+        assert_eq!(d.to_string(), "425-03-22 3E");
+        assert_eq!(Weltdatum::parse("22.3.425 3E").unwrap(), d);
+        assert_eq!(Weltdatum::parse("425 1e").unwrap(), Weltdatum::jahr(425).in_epoche(Some(1)));
+        assert_eq!(serde_json::to_string(&Weltdatum::jahr(425).in_epoche(Some(1))).unwrap(), r#""425 1E""#);
+        assert_eq!(serde_json::from_str::<Weltdatum>(r#""425 1E""#).unwrap(), Weltdatum::jahr(425).in_epoche(Some(1)));
+        for falsch in ["425 0E", "425 3E 2E", "200 v.d.g.K 3E", "3E", "4253E"] {
+            assert!(Weltdatum::parse(falsch).is_err(), "{falsch}");
+        }
     }
 
     #[test]

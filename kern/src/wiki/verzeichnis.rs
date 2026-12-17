@@ -61,6 +61,12 @@ pub struct Eintrag {
     /// Der Kalender der Zeitangabe.
     #[serde(skip)]
     pub kalender: Option<Kennung>,
+    /// Ist selbst ein Kalender (mit Regeln im Kopf oder aus Kanka).
+    #[serde(skip)]
+    pub ist_kalender: bool,
+    /// Ein Lebewesen mit Status „tot“ oder einem Todesdatum.
+    #[serde(skip)]
+    pub tot: bool,
     /// Die Artikel, auf die der Text verweist, je Ziel einmal.
     #[serde(skip)]
     pub verweise: Vec<Verweis>,
@@ -130,9 +136,34 @@ impl Eintrag {
             kanka: kanka_ordner.zip(kanka_nummer),
             karte_zu_ort,
             kalender: k.zeit.as_ref().and_then(|z| z.kalender.clone()),
+            ist_kalender: k.weitere.contains_key("kalender") || k.herkunft.get("daten").is_some_and(crate::kalender::ist_kanka_kalender),
+            tot: ist_tot(artikel),
             verweise: verweise(artikel),
             such: Arc::new(Suchdaten::aus(artikel)),
         }
+    }
+}
+
+/// Ein Lebewesen gilt als tot, wenn sein Status „tot“ ist oder ein Todesdatum
+/// eingetragen ist.
+pub fn ist_tot(artikel: &Artikel) -> bool {
+    let k = &artikel.kopf;
+    if k.typ != "lebewesen" {
+        return false;
+    }
+    let status_tot = match k.felder.get("status") {
+        Some(crate::artikel::Feld::Einfach(w)) => wert_ist_tot(w),
+        Some(crate::artikel::Feld::Angaben(liste)) => liste.iter().any(|a| wert_ist_tot(&a.wert)),
+        None => false,
+    };
+    status_tot || k.zeit.as_ref().is_some_and(|z| z.bis.is_some())
+}
+
+fn wert_ist_tot(w: &crate::artikel::Wert) -> bool {
+    match w {
+        crate::artikel::Wert::Text(t) => t.trim().eq_ignore_ascii_case("tot"),
+        crate::artikel::Wert::Liste(l) => l.iter().any(|t| t.trim().eq_ignore_ascii_case("tot")),
+        _ => false,
     }
 }
 

@@ -99,7 +99,7 @@ fn welt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     schreibe(
         a,
         "Welt-Zeit/Kalender/Kalender.md",
-        &artikel("kalender1", "Nordkalender", "welt-zeit", "Kalender", "herkunft:\n  daten:\n    months:\n    - name: Frostmond\n    - name: Tauwind\n", ""),
+        &artikel("kalender1", "Nordkalender", "welt-zeit", "Kalender", "herkunft:\n  daten:\n    months:\n    - name: Frostmond\n      length: 41\n    - name: Tauwind\n      length: 41\n", ""),
     );
     schreibe(
         a,
@@ -636,12 +636,12 @@ fn anlegen_zufallsdatum_und_karten() {
     v.aktualisiere().unwrap();
     let wiki = Wiki::neu(&v, &aufbau, &medien);
     for _ in 0..30 {
-        let d = wiki.zufallsdatum("kurzkal01", 1200, Some(Weltdatum::tag(1200, 2, 2))).unwrap();
+        let d = wiki.zufallsdatum("kurzkal01", Weltdatum::jahr(1200), Some(Weltdatum::tag(1200, 2, 2))).unwrap();
         assert!(d.jahr == 1200 && d.monat == Some(2) && (2..=3).contains(&d.tag.unwrap()), "{d}");
-        let d = wiki.zufallsdatum("kurzkal01", 1201, Some(Weltdatum::tag(1200, 2, 2))).unwrap();
+        let d = wiki.zufallsdatum("kurzkal01", Weltdatum::jahr(1201), Some(Weltdatum::tag(1200, 2, 2))).unwrap();
         assert!(d.monat.unwrap() <= 2 && d.tag.unwrap() <= 3);
     }
-    assert!(wiki.zufallsdatum("kalender1", 1200, None).is_err(), "ohne Monatslängen geht es nicht");
+    assert!(wiki.zufallsdatum("berta0001", Weltdatum::jahr(1200), None).is_err(), "nur Kalender haben Monate");
 
     // Die Karte aus Kanka steht unter dem Nordreich; in der App wird sie zu Eishafen umgehängt.
     let mut nord = wiki.entwurf("nordreich1").unwrap();
@@ -1654,3 +1654,213 @@ fn geloeschte_person_im_stammbaum_blass_und_danach_platzhalter() {
     };
     assert_eq!(paare(&danach), ersetzt(paare(&vorher)), "dieselben Linien, jetzt zum Platzhalter");
 }
+
+// ---------- Kalender ----------
+
+/// Drei erfundene Kalender mit dem Aufbau der Weltkalender: einer zählt
+/// rückwärts, einer in Epochen, einer mit fünf Monaten ab dem 5. Tag des
+/// 8. Monats; dazu ein Zwerg und eine tote Zwergin.
+fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+    let (ort, mut v, aufbau) = welt();
+    let a = ort.path();
+    let monate = [41, 38, 40, 41, 40, 41, 40, 41, 40, 41].iter().enumerate().map(|(i, t)| format!("  - {{ name: G{}, tage: {t} }}\n", i + 1)).collect::<String>();
+    schreibe(
+        a,
+        "Welt-Zeit/Kalender/Grund.md",
+        &artikel(
+            "grund0001",
+            "Grundkalender",
+            "welt-zeit",
+            "Kalender",
+            &format!(
+                "kalender:\n  monate:\n{monate}  wochentage: [W1, W2, W3, W4, W5, W6, W7]\n  erster_wochentag: 5\n  jahreszeiten:\n  - {{ name: Frühling, monat: 1, tag: 1 }}\n  - {{ name: Sommer, monat: 3, tag: 1 }}\n  jahresnamen: {{ 1: Siegesjahr }}\n  rhythmen:\n  - {{ name: Tiere, jahre: [Jahr des Bären, Jahr des Drachen, Jahr der Eule], ab: 1, unter_namen: true }}\n  - {{ name: Farben, jahre: [Rotes Jahr, Blaues Jahr] }}\n"
+            ),
+            "",
+        ),
+    );
+    schreibe(
+        a,
+        "Welt-Zeit/Kalender/Epochen.md",
+        &artikel(
+            "epoch0001",
+            "Epochenkalender",
+            "welt-zeit",
+            "Kalender",
+            &format!("kalender:\n  monate:\n{}  zaehlung: vorwaerts\n  beginnt: {{ kalender: grund0001, datum: -5173-01-01 }}\n  epochen: {{ jahre: 3000, ohne_angabe: 3 }}\n", monate.replace("G", "E")),
+            "",
+        ),
+    );
+    schreibe(
+        a,
+        "Welt-Zeit/Kalender/Fuenf.md",
+        &artikel(
+            "fuenf0001",
+            "Fünferkalender",
+            "welt-zeit",
+            "Kalender",
+            "kalender:\n  monate:\n  - { name: Paarung, tage: 118 }\n  - { name: Blüte, tage: 79 }\n  - { name: Sommer, tage: 121 }\n  - { name: Regen, tage: 82 }\n  - { name: Fest, tage: 3 }\n  zaehlung: vorwaerts\n  erster_tag: 0-05-01\n  beginnt: { kalender: grund0001, datum: 935-08-05 }\n  jahr: F-{}\n",
+            "",
+        ),
+    );
+    schreibe(a, "Lebewesen/NPC/Zwerg.md", &artikel("zwerg0001", "Zwerg", "lebewesen", "NPC", "zeit:\n  von: 788-06-03\n  kalender: grund0001\n", ""));
+    schreibe(a, "Lebewesen/NPC/Zwergin.md", &artikel("zwergin01", "Zwergin", "lebewesen", "NPC", "zeit:\n  von: 1190\n  bis: 1250-02-01\n  kalender: grund0001\n", ""));
+    schreibe(a, "Lebewesen/NPC/Alter Zwerg.md", &artikel("altzwerg1", "Alter Zwerg", "lebewesen", "NPC", "zeit:\n  von: 1100\n  kalender: grund0001\nfelder:\n  status: tot\n", ""));
+    schreibe(a, "Welt/Orte/Ruine.md", &artikel("ruine0001", "Ruine", "welt", "Orte", "zeit:\n  von: 411-07-04\n  kalender: epoch0001\n", ""));
+    v.aktualisiere().unwrap();
+    (ort, v, aufbau)
+}
+
+fn kalendereinst() -> Wikieinstellungen {
+    Wikieinstellungen { standardkalender: Some("grund0001".into()), gegenwart: Some(Weltdatum::tag(1252, 3, 22)), ..Default::default() }
+}
+
+fn alle_dateien(ordner: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut aus = std::collections::BTreeMap::new();
+    let mut stapel = vec![ordner.to_path_buf()];
+    while let Some(o) = stapel.pop() {
+        for e in fs::read_dir(&o).unwrap().flatten() {
+            if e.path().is_dir() {
+                stapel.push(e.path());
+            } else {
+                aus.insert(e.path(), fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    aus
+}
+
+#[test]
+fn daten_in_allen_kalendern_mit_rhythmus_und_alter() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let einst = kalendereinst();
+    let a = w.ansicht("zwerg0001", &einst).unwrap();
+    let z = &a.zeit[0];
+    assert_eq!((z.art.as_str(), z.text.as_str(), z.kalender.as_deref()), ("Geboren", "3. G6 788 n.d.g.K", None));
+    assert_eq!(z.rhythmus.as_deref(), Some("im Jahr des Drachen"));
+    let texte: Vec<_> = z.umrechnung.iter().map(|u| (u.kalender.as_str(), u.text.as_str())).collect();
+    assert!(texte.contains(&("Grundkalender", "3. G6 788 n.d.g.K")));
+    assert!(texte.contains(&("Epochenkalender", "3. E6 2961 2E")), "{texte:?}");
+    assert!(texte.contains(&("Fünferkalender", "vor dem Beginn von Fünferkalender")));
+    assert_eq!(z.umrechnung[0].kalender, "Grundkalender", "der eigene zuerst");
+    assert_eq!(z.umrechnung[0].rhythmen, ["Tiere: Jahr des Drachen", "Farben: Blaues Jahr"]);
+    assert!(z.umrechnung[0].wochentag.is_some());
+    assert_eq!(a.alter, Some(kalender::Alter { jahre: 463, beim_tod: false, ungefaehr: false }));
+
+    // Angezeigt in einem anderen Kalender.
+    let anders = Wikieinstellungen { anzeigekalender: Some("epoch0001".into()), ..kalendereinst() };
+    let z = &w.ansicht("zwerg0001", &anders).unwrap().zeit[0];
+    assert_eq!((z.text.as_str(), z.kalender.as_deref()), ("3. E6 2961 2E", Some("Epochenkalender")));
+
+    // Die Gegenwart in allen drei Kalendern.
+    let heute = w.kalender_von(None, Some(&einst)).unwrap().spanne(&Weltdatum::tag(1252, 3, 22)).unwrap();
+    let werk = w.kalenderwerk();
+    let kal = |k: &str| werk.finde(&Kennung::parse(k).unwrap()).unwrap();
+    assert_eq!(kal("epoch0001").umrechnung(heute, 2).text, "22. E3 425 3E");
+    assert_eq!(kal("fuenf0001").umrechnung(heute, 2).text, "22. Sommer F-317");
+
+    // Ein altes Datum ohne Epoche liegt in der eingestellten Epoche.
+    let ruine = w.ansicht("ruine0001", &einst).unwrap();
+    assert_eq!(ruine.zeit[0].text, "4. E7 411 3E");
+    assert_eq!(w.kurz(v.finde_str("ruine0001").unwrap()).beginn.as_deref(), Some("411 3E"));
+}
+
+#[test]
+fn alter_beim_tod_und_tote_charaktere() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let einst = kalendereinst();
+    assert_eq!(w.ansicht("zwergin01", &einst).unwrap().alter, Some(kalender::Alter { jahre: 60, beim_tod: true, ungefaehr: true }));
+    assert_eq!(w.ansicht("altzwerg1", &einst).unwrap().alter, None, "tot ohne Todesdatum: kein Alter");
+    let tot = |k: &str| w.kurz(v.finde_str(k).unwrap()).tot;
+    assert!(tot("zwergin01"), "mit Todesdatum");
+    assert!(tot("altzwerg1"), "mit Status tot");
+    assert!(!tot("zwerg0001"));
+    assert!(!tot("ruine0001"), "nur Lebewesen sterben");
+    // Ohne Gegenwart in den Einstellungen und ohne Kanka-Datum gibt es kein Alter.
+    let ohne = Wikieinstellungen { gegenwart: None, ..kalendereinst() };
+    assert_eq!(w.ansicht("zwerg0001", &ohne).unwrap().alter, None);
+}
+
+#[test]
+fn falsche_daten_werden_beim_speichern_abgelehnt() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let medien = ort.path().join("medien");
+    let versuch = |v: &Verzeichnis, von: &str, kalender: &str| {
+        let w = Wiki::neu(v, &aufbau, &medien);
+        let mut e = w.entwurf("zwerg0001").unwrap();
+        e.von = Some(von.into());
+        e.kalender = Some(kalender.into());
+        w.speichere(&e, true).map(|_| ())
+    };
+    let fehler = |r: Ergebnis<()>| match r {
+        Err(Fehler::Kalender(t)) => t,
+        anders => panic!("{anders:?}"),
+    };
+    assert!(fehler(versuch(&v, "0", "grund0001")).contains("Jahr 0"));
+    assert!(fehler(versuch(&v, "42.1.1200", "grund0001")).contains("nur 41 Tage"));
+    assert!(fehler(versuch(&v, "1.4.0", "fuenf0001")).contains("beginnt erst"));
+    assert!(fehler(versuch(&v, "1.1.3001", "epoch0001")).contains("zwischen 1 und 3000"));
+    versuch(&v, "41.1.1200", "grund0001").unwrap();
+    versuch(&v, "3.5.0", "fuenf0001").unwrap();
+    versuch(&v, "1.1.1 2E", "epoch0001").unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(w.entwurf("zwerg0001").unwrap().von.as_deref(), Some("1.1.1 2E"));
+    assert_eq!(w.ansicht("zwerg0001", &kalendereinst()).unwrap().zeit[0].text, "1. E1 1 2E");
+}
+
+#[test]
+fn kalender_bearbeiten_aendert_keine_daten() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let b = w.kalenderbearbeitung("grund0001").unwrap();
+    assert_eq!((b.name.as_str(), b.regeln.monate.len(), b.nutzer), ("Grundkalender", 10, 3));
+    assert_eq!(b.andere.len(), 3, "die beiden übrigen und der Kanka-Kalender");
+
+    let vorher = alle_dateien(ort.path());
+    let mut regeln = b.regeln.clone();
+    regeln.monate[5].tage = 2;
+    let s = w.speichere_kalender("grund0001", "Grundkalender", &regeln, false).unwrap();
+    assert!(!s.gespeichert);
+    assert_eq!(s.betroffen.iter().map(|b| b.titel.as_str()).collect::<Vec<_>>(), ["Zwerg"]);
+    assert_eq!(alle_dateien(ort.path()), vorher, "ohne Bestätigung ändert sich nichts");
+
+    assert!(matches!(w.speichere_kalender("grund0001", "Grund", &crate::kalender::Kalenderregeln::default(), true), Err(Fehler::Kalender(_))));
+    let s = w.speichere_kalender("grund0001", "Neuer Grund", &regeln, true).unwrap();
+    assert!(s.gespeichert);
+    let nachher = alle_dateien(ort.path());
+    let geaendert: Vec<_> = vorher.keys().filter(|k| nachher.get(*k) != vorher.get(*k)).collect();
+    assert_eq!(geaendert.len(), 1, "nur der Kalender selbst: {geaendert:?}");
+    assert!(geaendert[0].ends_with("Grund.md"), "die alte Datei ist umbenannt");
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(w.kalenderbearbeitung("grund0001").unwrap().regeln, regeln);
+    assert_eq!(w.kalenderbearbeitung("grund0001").unwrap().name, "Neuer Grund");
+    assert!(w.ansicht("zwerg0001", &einst).is_ok(), "der Zwerg zeigt sich weiter, sein Datum ist unverändert");
+
+    let neu = w.neuer_kalender("Mondkalender", &einst).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let e = v.finde(&neu).unwrap();
+    assert!(e.ist_kalender);
+    assert_eq!((e.typ.as_str(), e.unter.as_deref()), ("welt-zeit", Some("Kalender")));
+    assert_eq!(w.kalenderbearbeitung(neu.als_str()).unwrap().regeln.monate.len(), 10, "beginnt mit den Monaten des Standardkalenders");
+    assert!(w.uebersicht(&einst).kalender.iter().any(|k| k.titel == "Mondkalender"), "auch ohne Nutzer in der Liste");
+}
+
+#[test]
+fn zufallsdatum_haelt_sich_an_den_kalender() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    for _ in 0..50 {
+        let d = w.zufallsdatum("fuenf0001", Weltdatum::jahr(0), None).unwrap();
+        assert_eq!((d.jahr, d.monat), (0, Some(5)), "im Jahr 0 gibt es nur die Festtage");
+        let d = w.zufallsdatum("epoch0001", Weltdatum::jahr(5).in_epoche(Some(1)), None).unwrap();
+        assert_eq!((d.jahr, d.epoche), (5, Some(1)));
+    }
+    assert!(w.zufallsdatum("grund0001", Weltdatum::jahr(0), None).is_err());
+}
+

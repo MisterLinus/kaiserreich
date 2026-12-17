@@ -13,6 +13,7 @@ pub mod darstellung;
 pub mod schreiben;
 pub mod familien;
 pub mod geloescht;
+pub mod kalender;
 pub mod stammbaum;
 pub mod suche;
 #[cfg(test)]
@@ -93,6 +94,14 @@ pub struct Wikieinstellungen {
     /// Fehlt sie, gilt der Kalender, den die meisten Artikel nutzen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standardkalender: Option<String>,
+    /// In welchem Kalender Daten erscheinen. Fehlt er, im Kalender des
+    /// Artikels, sonst im Standardkalender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anzeigekalender: Option<String>,
+    /// Der heutige Tag der Welt im Standardkalender, für das Alter. Fehlt er,
+    /// gilt das aktuelle Datum des Standardkalenders aus Kanka.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gegenwart: Option<Weltdatum>,
     /// Zierbuchstabe am Anfang langer Artikel.
     #[serde(default = "wahr")]
     pub initialen: bool,
@@ -117,6 +126,8 @@ impl Default for Wikieinstellungen {
             unterkategorien: true,
             zufall: Vec::new(),
             standardkalender: None,
+            anzeigekalender: None,
+            gegenwart: None,
             initialen: true,
             steckbrief_im_lesemodus: false,
             allgemein_offen: false,
@@ -143,6 +154,8 @@ impl Wikieinstellungen {
             q.frage = q.frage.take().map(|f| f.trim().chars().take(80).collect::<String>()).filter(|f| !f.is_empty());
         }
         self.standardkalender = self.standardkalender.take().filter(|k| !k.trim().is_empty());
+        self.anzeigekalender = self.anzeigekalender.take().filter(|k| !k.trim().is_empty());
+        self.gegenwart = self.gegenwart.filter(|g| g.tag.is_some());
         self
     }
 }
@@ -175,6 +188,8 @@ pub struct Kurz {
     pub ende: Option<String>,
     /// Zahl der direkten Untereinträge im ganzen Wiki.
     pub untereintraege: usize,
+    /// Ein Lebewesen mit Status „tot“ oder Todesdatum.
+    pub tot: bool,
 }
 
 /// Was die Ansichten aus Verzeichnis und Aufbau gemeinsam brauchen.
@@ -187,6 +202,8 @@ pub struct Wiki<'a> {
     korb: Option<crate::papierkorb::Papierkorb>,
     /// Die Artikel darin (Kennung, Titel, Datei); erst bei Bedarf gelesen.
     geloescht: std::cell::OnceCell<HashMap<String, (String, std::path::PathBuf)>>,
+    /// Alle Kalender; erst bei Bedarf gelesen.
+    kalenderwerk: std::cell::OnceCell<crate::kalender::Kalenderwerk>,
 }
 
 impl<'a> Wiki<'a> {
@@ -199,7 +216,7 @@ impl<'a> Wiki<'a> {
                 kinder.entry(p).or_default().push(e);
             }
         }
-        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new() }
+        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new(), kalenderwerk: std::cell::OnceCell::new() }
     }
 
     /// Mit dem Papierkorb: Verweise und Stammbäume zeigen dann, was darin liegt.
@@ -268,9 +285,10 @@ impl<'a> Wiki<'a> {
             nur_spielleitung: e.nur_spielleitung,
             teils_geheim: e.teils_geheim,
             geaendert: e.geaendert,
-            beginn: e.beginn.map(|d| jahr_in_worten(d.jahr)),
-            ende: e.ende.map(|d| jahr_in_worten(d.jahr)),
+            beginn: e.beginn.map(|d| self.jahr_im_kalender(&d, e.kalender.as_ref())),
+            ende: e.ende.map(|d| self.jahr_im_kalender(&d, e.kalender.as_ref())),
             untereintraege: self.kinder.get(&e.kennung).map_or(0, Vec::len),
+            tot: e.tot,
         }
     }
 
@@ -337,6 +355,9 @@ impl<'a> Wiki<'a> {
         for e in self.verzeichnis.eintraege() {
             if let Some(k) = &e.kalender {
                 *zahl.entry(k).or_default() += 1;
+            }
+            if e.ist_kalender {
+                zahl.entry(&e.kennung).or_default();
             }
         }
         let mut liste: Vec<(&Kennung, usize)> = zahl.into_iter().collect();
@@ -511,7 +532,6 @@ impl<'a> Wiki<'a> {
     // ---------- Artikelansicht ----------
 
     pub fn ansicht(&self, kennung: &str, einst: &Wikieinstellungen) -> Ergebnis<Ansicht> {
-        let standard = self.standardkalender(einst);
         let kennung = Kennung::parse(kennung)?;
         let artikel = self.verzeichnis.lies(&kennung)?;
         let k = &artikel.kopf;
@@ -562,21 +582,18 @@ impl<'a> Wiki<'a> {
             absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift, liste: None });
         }
 
-        let kalender = |kennung: Option<&Kennung>| kennung.and_then(|k| self.kalender(k));
-        // Der Name des Kalenders steht nur da, wenn es nicht der Standardkalender ist.
-        let kalendername = |kennung: Option<&Kennung>, kal: Option<&Kalender>| kal.filter(|_| kennung != standard.as_ref()).map(|k| k.name.clone());
         let zeit = k.zeit.as_ref().map_or_else(Vec::new, |z| {
-            let kal = kalender(z.kalender.as_ref());
             let (von, bis) = zeitwoerter(&k.typ);
             let mut zeilen = Vec::new();
             if let Some(v) = &z.von {
-                zeilen.push(Zeitzeile { art: von.into(), text: datum_in_worten(v, kal.as_ref()), kalender: kalendername(z.kalender.as_ref(), kal.as_ref()) });
+                zeilen.push(self.zeitzeile(von, v, z.kalender.as_ref(), einst));
             }
             if let Some(b) = &z.bis {
-                zeilen.push(Zeitzeile { art: bis.into(), text: datum_in_worten(b, kal.as_ref()), kalender: kalendername(z.kalender.as_ref(), kal.as_ref()) });
+                zeilen.push(self.zeitzeile(bis, b, z.kalender.as_ref(), einst));
             }
             zeilen
         });
+        let alter = self.alter(&artikel, einst);
 
         Ok(Ansicht {
             kennung: k.id.als_str().to_string(),
@@ -603,6 +620,8 @@ impl<'a> Wiki<'a> {
             erwaehnungen: self.erwaehnungen(&k.id),
             mitglieder: (listen::MIT_MITGLIEDERN.contains(&k.typ.as_str()) && !k.mitglieder_verbergen).then(|| self.mitglieder(&k.id)),
             ist_stammbaum: k.stammbaum.is_some(),
+            ist_kalender: self.verzeichnis.finde(&k.id).is_some_and(|e| e.ist_kalender),
+            alter,
             stammbaeume: self.stammbaeume_zu(k.id.als_str()),
             erstellt: k.erstellt,
             geaendert: k.geaendert,
@@ -795,17 +814,6 @@ impl<'a> Wiki<'a> {
             .collect()
     }
 
-    /// Name und Monatsnamen eines Kalender-Artikels (aus seinen Kanka-Daten).
-    fn kalender(&self, kennung: &Kennung) -> Option<Kalender> {
-        let a = self.verzeichnis.lies(kennung).ok()?;
-        let monate = a
-            .kopf
-            .herkunft
-            .get("daten")
-            .and_then(|d| d["months"].as_array())
-            .map(|m| m.iter().map(|x| x["name"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>());
-        Some(Kalender { name: a.kopf.titel.clone(), monate: monate.unwrap_or_default() })
-    }
 }
 
 /// Setzt den Bildausschnitt eines Artikels (in Prozent) oder entfernt ihn.
@@ -920,6 +928,10 @@ pub struct Zeitzeile {
     pub art: String,
     pub text: String,
     pub kalender: Option<String>,
+    /// „im Jahr des Drachen“: der Jahresrhythmus, der unter dem Namen steht.
+    pub rhythmus: Option<String>,
+    /// Dasselbe Datum in allen Kalendern, der eigene zuerst.
+    pub umrechnung: Vec<crate::kalender::Umrechnung>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1028,15 +1040,14 @@ pub struct Ansicht {
     pub mitglieder: Option<Vec<listen::Mitglied>>,
     /// Ist selbst ein Stammbaum.
     pub ist_stammbaum: bool,
+    /// Ist selbst ein Kalender.
+    pub ist_kalender: bool,
+    /// Bei Lebewesen: Alter heute oder beim Tod.
+    pub alter: Option<kalender::Alter>,
     /// Stammbäume, in denen der Artikel steht oder deren Familie er ist.
     pub stammbaeume: Vec<Bezug>,
     pub erstellt: Timestamp,
     pub geaendert: Timestamp,
-}
-
-struct Kalender {
-    name: String,
-    monate: Vec<String>,
 }
 
 // ---------- Hilfen ----------
@@ -1118,11 +1129,9 @@ pub fn jahr_in_worten(jahr: i32) -> String {
 }
 
 /// „1. Demes 1202 n.d.g.K“, „Demes 1202 n.d.g.K“ oder „1202 n.d.g.K“.
-fn datum_in_worten(d: &Weltdatum, kalender: Option<&Kalender>) -> String {
+fn datum_in_worten(d: &Weltdatum) -> String {
     let jahr = jahr_in_worten(d.jahr);
-    let monat = d.monat.map(|m| {
-        kalender.and_then(|k| k.monate.get(usize::from(m).wrapping_sub(1))).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| format!("Monat {m}"))
-    });
+    let monat = d.monat.map(|m| format!("Monat {m}"));
     match (d.tag, monat) {
         (Some(t), Some(m)) => format!("{t}. {m} {jahr}"),
         (None, Some(m)) => format!("{m} {jahr}"),
@@ -1133,9 +1142,9 @@ fn datum_in_worten(d: &Weltdatum, kalender: Option<&Kalender>) -> String {
 /// „1202 bis 1211 n.d.g.K“, „seit 1230 n.d.g.K“, „bis 1248 n.d.g.K“.
 fn zeitraum_in_worten(von: Option<&Weltdatum>, bis: Option<&Weltdatum>) -> String {
     match (von, bis) {
-        (Some(v), Some(b)) => format!("{} bis {}", datum_in_worten(v, None), datum_in_worten(b, None)),
-        (Some(v), None) => format!("seit {}", datum_in_worten(v, None)),
-        (None, Some(b)) => format!("bis {}", datum_in_worten(b, None)),
+        (Some(v), Some(b)) => format!("{} bis {}", datum_in_worten(v), datum_in_worten(b)),
+        (Some(v), None) => format!("seit {}", datum_in_worten(v)),
+        (None, Some(b)) => format!("bis {}", datum_in_worten(b)),
         (None, None) => String::new(),
     }
 }

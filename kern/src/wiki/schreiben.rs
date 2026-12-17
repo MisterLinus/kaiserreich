@@ -163,7 +163,11 @@ pub struct Formular {
 
 /// Ein Datum so, wie man es eintippt: „34.7.1215“ oder „200 v.d.g.K“.
 pub fn datum_als_eingabe(d: &Weltdatum) -> String {
-    let jahr = if d.jahr < 0 { format!("{} v.d.g.K", d.jahr.unsigned_abs()) } else { d.jahr.to_string() };
+    let jahr = match (d.jahr < 0, d.epoche) {
+        (true, _) => format!("{} v.d.g.K", d.jahr.unsigned_abs()),
+        (false, Some(e)) => format!("{} {e}E", d.jahr),
+        (false, None) => d.jahr.to_string(),
+    };
     match (d.tag, d.monat) {
         (Some(t), Some(m)) => format!("{t}.{m}.{jahr}"),
         (None, Some(m)) => format!("{m}.{jahr}"),
@@ -292,24 +296,11 @@ impl Wiki<'_> {
 
     /// Ein zufälliger Tag im Jahr `jahr` nach den Monaten des Kalenders.
     /// Mit `nicht_vor` liegt er nie davor (für den Tod nach der Geburt).
-    pub fn zufallsdatum(&self, kalender: &str, jahr: i32, nicht_vor: Option<Weltdatum>) -> Ergebnis<Weltdatum> {
+    pub fn zufallsdatum(&self, kalender: &str, jahr: Weltdatum, nicht_vor: Option<Weltdatum>) -> Ergebnis<Weltdatum> {
         let kennung = Kennung::parse(kalender)?;
-        let a = self.verzeichnis.lies(&kennung)?;
-        let laengen: Vec<u16> = a
-            .kopf
-            .herkunft
-            .get("daten")
-            .and_then(|d| d["months"].as_array())
-            .map(|m| m.iter().map(|x| x["length"].as_u64().unwrap_or(0).min(400) as u16).collect())
-            .unwrap_or_default();
-        let tage: Vec<(u16, u16)> = laengen.iter().enumerate().flat_map(|(m, &l)| (1..=l).map(move |t| (m as u16 + 1, t))).collect();
-        let frueheste = nicht_vor.filter(|d| d.jahr == jahr).map(|d| (d.monat.unwrap_or(1), d.tag.unwrap_or(1)));
-        let moegliche: Vec<&(u16, u16)> = tage.iter().filter(|t| frueheste.is_none_or(|f| **t >= f)).collect();
-        if moegliche.is_empty() {
-            return Err(Fehler::UngueltigesDatum(format!("{} hat keine Monate mit Tagen", a.kopf.titel)));
-        }
-        let (m, t) = *moegliche[zufallszahl() % moegliche.len()];
-        Ok(Weltdatum::tag(jahr, m, t))
+        let kal = self.kalender_von(Some(&kennung), None).ok_or_else(|| Fehler::Kalender("Dieser Artikel ist kein Kalender.".into()))?;
+        let nicht_vor = nicht_vor.and_then(|d| kal.spanne(&d).ok()).map(|(a, _)| a);
+        kal.zufallstag(&jahr, nicht_vor, zufallszahl()).map_err(Fehler::Kalender)
     }
 }
 
@@ -432,6 +423,15 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         Some(kal) => Some(Kennung::parse(kal)?),
         None => None,
     };
+    for d in [von, bis].iter().flatten() {
+        wiki.pruefe_datum(d, kalender.as_ref())?;
+    }
+    if let (Some(v), Some(b), Some(kal)) = (von, bis, wiki.kalender_von(kalender.as_ref(), None))
+        && let (Ok((anfang, _)), Ok((_, ende))) = (kal.spanne(&v), kal.spanne(&b))
+        && ende < anfang
+    {
+        return Err(Fehler::Kalender("Das Ende liegt vor dem Beginn.".into()));
+    }
     k.zeit = (von.is_some() || bis.is_some()).then_some(Zeitraum { von, bis, kalender });
 
     // Felder: einfache Werte bleiben einfach, mit Rolle, Zeit oder Geheimnis werden sie zu Angaben.

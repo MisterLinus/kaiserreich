@@ -22,6 +22,7 @@ use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
+use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
 use kaiserreich_kern::zeit::Weltdatum;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -675,11 +676,8 @@ pub(crate) async fn wiki_leeren(zustand: State<'_, Zustand>, id: String, kennung
 /// wie man ihn eintippt. `nicht_vor` ist etwa die Geburt beim Tod.
 #[tauri::command]
 pub(crate) async fn wiki_zufallsdatum(zustand: State<'_, Zustand>, id: String, kalender: String, jahr: String, nicht_vor: Option<String>) -> Result<String, Fehler> {
-    let jahr = Weltdatum::parse(&jahr)?.jahr;
+    let jahr = Weltdatum::parse(&jahr)?;
     let nicht_vor = nicht_vor.as_deref().filter(|t| !t.trim().is_empty()).map(Weltdatum::parse).transpose()?;
-    if nicht_vor.is_some_and(|n| n.jahr > jahr) {
-        return Err(Fehler::UngueltigesDatum("Der Tod liegt vor der Geburt".into()));
-    }
     mit_wiki(&zustand, &id, |w, _| w.zufallsdatum(&kalender, jahr, nicht_vor).map(|d| schreiben::datum_als_eingabe(&d)))
 }
 
@@ -749,5 +747,54 @@ mod tests {
         assert_eq!(super::base64_lesen("TWFu").unwrap(), b"Man");
         assert_eq!(super::base64_lesen("TWE=").unwrap(), b"Ma");
         assert!(super::base64_lesen("T!E=").is_none());
+    }
+}
+
+/// Name und Regeln eines Kalenders zum Bearbeiten.
+#[tauri::command]
+pub(crate) async fn wiki_kalender(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<wiki::kalender::Kalenderbearbeitung, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| w.kalenderbearbeitung(&kennung))
+}
+
+/// Speichert einen Kalender. Passen danach Daten in Artikeln nicht mehr,
+/// kommt erst die Liste zurück; mit `erzwingen` wird trotzdem gespeichert.
+#[tauri::command]
+pub(crate) async fn wiki_kalender_speichern(
+    zustand: State<'_, Zustand>,
+    id: String,
+    kennung: String,
+    name: String,
+    regeln: Kalenderregeln,
+    erzwingen: bool,
+) -> Result<wiki::kalender::Kalenderspeicherung, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.speichere_kalender(&kennung, &name, &regeln, erzwingen))
+}
+
+/// Legt einen neuen Kalender an und liefert seine Kennung.
+#[tauri::command]
+pub(crate) async fn wiki_kalender_neu(zustand: State<'_, Zustand>, id: String, name: String) -> Result<String, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, einst| Ok(w.neuer_kalender(&name, einst)?.als_str().to_string()))
+}
+
+/// Lässt eine Kalender-Datei (YAML) wählen und liefert den Abschnitt zu
+/// diesem Kalender. Ändert nichts. Null, wenn der Nutzer abbricht.
+#[tauri::command]
+pub(crate) async fn wiki_kalender_aus_datei(app: tauri::AppHandle, kennung: String, titel: String) -> Result<Option<Kalendervorlage>, Fehler> {
+    let Some(pfad) = app
+        .dialog()
+        .file()
+        .set_title("Kalender-Datei wählen")
+        .add_filter("Kalender (.yaml)", &["yaml", "yml", "txt"])
+        .blocking_pick_file()
+        .and_then(|w| w.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let inhalt = std::fs::read(&pfad).map_err(|quelle| Fehler::Datei { pfad: pfad.clone(), quelle })?;
+    match kalender::aus_datei(&String::from_utf8_lossy(&inhalt), &kennung, &titel).map_err(Fehler::Kalender)? {
+        Some(v) => Ok(Some(v)),
+        None => Err(Fehler::Kalender(format!("In der Datei steht kein Abschnitt zu „{titel}“."))),
     }
 }
