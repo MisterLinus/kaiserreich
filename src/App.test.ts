@@ -136,6 +136,9 @@ vi.mock("./lib/kern", async (original) => ({
   ladeLeseEcke: vi.fn(async () => ({ artikel: {} })),
   ladeStammbaum: vi.fn(),
   pruefeWeltdaten: vi.fn(),
+  pruefeFamilien: vi.fn(),
+  uebernimmFamilien: vi.fn(),
+  nimmFamilienZurueck: vi.fn(),
   uebernimmWeltdaten: vi.fn(),
   speichereStammbaum: vi.fn(),
   legeStammbaumAn: vi.fn(),
@@ -276,6 +279,9 @@ import {
   ladeLeseEcke,
   ladeStammbaum,
   pruefeWeltdaten,
+  pruefeFamilien,
+  uebernimmFamilien,
+  nimmFamilienZurueck,
   uebernimmWeltdaten,
   speichereStammbaum,
   legeStammbaumAn,
@@ -3515,6 +3521,49 @@ describe("Wiki lesen", () => {
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(uebernimmWeltdaten).toHaveBeenLastCalledWith("abcdefgh12345", liste, [], true));
       await waitFor(() => expect(gespeichert.ordner?.some((o) => o.name === "Weltdaten prüfen")).toBe(false));
+    });
+
+    it("liest Familien mit Vorschau ein, legt Bäume an, ordnet sie und nimmt alles zurück", async () => {
+      const person = (kennung: string, titel: string, extra: object = {}) => ({
+        kennung, titel, name: titel, name_passt: true, familie: "Sturm", eltern: [], ehepartner: [], adoptiv_eltern: [], sicher: true, begruendung: "steht im Text", ...extra,
+      });
+      const liste = [
+        person("kanka1", "Alrik", { ehepartner: [{ kennung: "kanka2", name: "Berta" }] }),
+        person("kanka2", "Berta", { ehepartner: [{ kennung: "kanka1", name: "Alrik" }] }),
+        person("kanka3", "Cora", { eltern: [{ kennung: "kanka1", name: "Alrik" }, { kennung: null, name: "Amme" }], sicher: false, begruendung: "erschlossen" }),
+      ];
+      vi.mocked(pruefeFamilien).mockResolvedValue({
+        personen: liste, ohne_artikel: [], fehlerhaft: [], doppelt: [], neue_linien: 2,
+        baeume: [{ familie: "Sturm", artikel: "fam000001", vorhanden: null, personen: 3, platzhalter: 1 }],
+      });
+      const protokoll = { linien: [["kanka1", {}], ["kanka3", {}]] as [string, unknown][], neue_baeume: ["baum00009"], ergaenzt: [] };
+      vi.mocked(uebernimmFamilien).mockResolvedValue(protokoll);
+      vi.mocked(nimmFamilienZurueck).mockResolvedValue(2);
+      vi.mocked(ladeStammbaum).mockResolvedValue({
+        kennung: "baum00009", titel: "Stammbaum Sturm", roh: { rahmen: "gewoehnlich-gold", personen: [{ id: "kanka1", x: 0, y: 0 }, { id: "kanka3", x: 200, y: 0 }] },
+        familie: null, personen: [], arten: [],
+        linien: [{ von: "kanka3", art: "eltern", artname: "Elternteil", nach: "kanka1", name: null, eltern: true, nur_spielleitung: false, im_baum: false }],
+      });
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Wiki-Einstellungen" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Familien-Datei wählen …" }));
+      const vorschau = within(await screen.findByRole("region", { name: "Vorschau der Familien" }));
+      expect(vorschau.getByText(/2 Linien kommen neu dazu/)).toBeTruthy();
+      expect(vorschau.getByText(/neuer Stammbaum, 3 Personen und 1 Platzhalter/)).toBeTruthy();
+      expect(vorschau.getByText("Cora")).toBeTruthy();
+      expect(vorschau.getByText(/Amme \(ohne Artikel\)/)).toBeTruthy();
+      expect(vorschau.queryByText("Alrik"), "erst stehen nur die unsicheren da").toBeNull();
+      await fireEvent.click(vorschau.getByRole("button", { name: "Für 3 Personen übernehmen" }));
+      await waitFor(() => expect(uebernimmFamilien).toHaveBeenCalledWith("abcdefgh12345", liste));
+      await waitFor(() => expect(speichereStammbaum).toHaveBeenCalled());
+      const geordnet = vi.mocked(speichereStammbaum).mock.lastCall![2].personen!;
+      expect(geordnet.find((p) => p.id === "kanka3")!.y, "das Kind steht unter dem Vater").toBeGreaterThan(geordnet.find((p) => p.id === "kanka1")!.y);
+      await waitFor(() => expect(gespeichert.ordner?.find((o) => o.name === "Familien prüfen")?.artikel).toEqual(["kanka3"]));
+      expect(await screen.findByText(/Familien eingelesen: 2 neue Linien, ein neuer Stammbaum/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(nimmFamilienZurueck).toHaveBeenCalledWith("abcdefgh12345", protokoll));
+      await waitFor(() => expect(loescheArtikel).toHaveBeenCalledWith("abcdefgh12345", "baum00009"));
     });
 
     it("zeigt die Lese-Ecke des Bereichs und die große Lese-Ecke im Hauptmenü", async () => {

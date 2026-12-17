@@ -434,7 +434,7 @@
               aria-label={a ? `Zum Artikel ${a.titel}` : "Verweis auf einen gelöschten Artikel"}
               onclick={() => a && oeffneArtikel(v.artikel)}
             >
-              {#if a?.bild}<img src={dateiUrl(a.bild)} alt="" />{:else}{(a?.titel ?? "?").slice(0, 1).toUpperCase()}{/if}
+              {#if a?.bild}<img src={dateiUrl(a.bild, 240)} alt="" />{:else}{(a?.titel ?? "?").slice(0, 1).toUpperCase()}{/if}
             </button>
           {/if}
         {/each}

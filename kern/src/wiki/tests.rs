@@ -1244,3 +1244,76 @@ fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
     let w2 = Wiki::neu(&v, &ohne, &medien);
     assert!(w2.lege_stammbaum_an("X", "gewoehnlich-gold", None).is_err());
 }
+
+#[test]
+fn familien_einlesen_mit_baeumen_wappen_und_zuruecknehmen() {
+    use super::familien::{nimm_familien_zurueck, uebernimm_familien};
+    let ort = tempfile::tempdir().unwrap();
+    let a = ort.path();
+    let aufbau_text = format!(
+        "{AUFBAU}\n[[kategorie]]\nkennung = \"familien\"\nname = \"Familien\"\nunter = [\"Hochadel\"]\n\n[[beziehung]]\nkennung = \"eltern\"\nname = \"Elternteil\"\ngegenstueck = \"kind\"\n\n[[beziehung]]\nkennung = \"kind\"\nname = \"Kind\"\ngegenstueck = \"eltern\"\n\n[[beziehung]]\nkennung = \"adoptiveltern\"\nname = \"Adoptivelternteil\"\ngegenstueck = \"adoptivkind\"\n\n[[beziehung]]\nkennung = \"adoptivkind\"\nname = \"Adoptivkind\"\ngegenstueck = \"adoptiveltern\"\n"
+    )
+    .replace(
+        "[[kategorie.feld]]\n    kennung = \"alter\"",
+        "[[kategorie.feld]]\n    kennung = \"familie\"\n    name = \"Familie\"\n    art = \"verweis\"\n    ziel = [\"familien\"]\n    mehrfach = true\n    [[kategorie.feld]]\n    kennung = \"alter\"",
+    );
+    let aufbau = Aufbau::aus_toml(&aufbau_text).unwrap();
+    schreibe(a, "Familien/Hochadel/Sturm.md", &artikel("kanka1000100", "Haus Sturm", "familien", "Hochadel", "bild: wappen/sturm.png\n", ""));
+    schreibe(a, "Familien/Hochadel/Fels.md", &artikel("kanka1000200", "Haus Fels", "familien", "Hochadel", "bild: wappen/fels.png\n", ""));
+    let figur = |id: &str, titel: &str, haeuser: &str| artikel(id, titel, "lebewesen", "NPC", &format!("felder:\n  familie: [{haeuser}]\n"), "Text.");
+    schreibe(a, "Lebewesen/NPC/Alrik.md", &figur("kanka1000001", "Alrik Sturm", "kanka1000100"));
+    schreibe(a, "Lebewesen/NPC/Berta.md", &figur("kanka1000002", "Berta Fels", "kanka1000200, kanka1000100"));
+    schreibe(a, "Lebewesen/NPC/Cora.md", &figur("kanka1000003", "Cora Sturm", "kanka1000100"));
+    schreibe(a, "Lebewesen/NPC/Dirk.md", &figur("kanka1000004", "Dirk Fels", "kanka1000200"));
+    let mut v = Verzeichnis::neu(a);
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let vorher = fs::read_to_string(a.join("Lebewesen/NPC/Cora.md")).unwrap();
+    let text = r#"{"entity_id": 1000001, "name": "Alrik Sturm", "familie": "Sturm", "eltern": [{"name": "Unbekannter Vater"}], "ehepartner": [1000002], "sicher": true, "begruendung": "x"}
+{"entity_id": 1000002, "name": "Berta Fels", "familie": "Sturm", "eltern": [1000004], "ehepartner": [1000001], "sicher": true, "begruendung": "x"}
+
+{"entity_id": 1000003, "name": "Cora", "familie": "Sturm", "eltern": [1000001, 1000002], "ehepartner": [], "adoptiv_eltern": [{"name": "Amme Grete"}], "sicher": false, "begruendung": "erschlossen"}
+{"entity_id": 1000009, "name": "Niemand", "familie": "Sturm", "eltern": [], "ehepartner": [], "sicher": true, "begruendung": ""}
+kaputt
+"#;
+    let plan = Wiki::neu(&v, &aufbau, &medien).pruefe_familien(text);
+    assert_eq!(plan.personen.len(), 3);
+    assert_eq!(plan.ohne_artikel, [(1000009, "Niemand".to_string())]);
+    assert_eq!(plan.fehlerhaft.len(), 1);
+    assert_eq!(plan.neue_linien, 4, "Ehe einmal, Berta–Dirk, Cora zu beiden Eltern");
+    assert!(!plan.personen[2].sicher && !plan.personen[2].name_passt, "„Cora“ ist nicht „Cora Sturm“");
+    // Der Baum kennt das Haus Sturm nur über den Namen „Sturm“ nicht; der Titel heißt „Haus Sturm“.
+    assert_eq!(plan.baeume.len(), 1);
+    assert_eq!((plan.baeume[0].personen, plan.baeume[0].platzhalter, plan.baeume[0].artikel.as_deref()), (4, 2, None));
+
+    // Mit passendem Namen findet es den Familienartikel.
+    let text = text.replace("\"familie\": \"Sturm\"", "\"familie\": \"Haus Sturm\"");
+    let plan = Wiki::neu(&v, &aufbau, &medien).pruefe_familien(&text);
+    assert_eq!(plan.baeume[0].artikel.as_deref(), Some("kanka1000100"));
+    let protokoll = uebernimm_familien(&Wiki::neu(&v, &aufbau, &medien), &plan.personen).unwrap();
+    assert_eq!((protokoll.linien.len(), protokoll.neue_baeume.len()), (4, 1));
+    let cora = Artikel::lies_datei(&a.join("Lebewesen/NPC/Cora.md")).unwrap();
+    assert_eq!(cora.kopf.beziehungen.iter().map(|b| (b.art.as_str(), b.ziel.als_str())).collect::<Vec<_>>(), [("eltern", "kanka1000001"), ("eltern", "kanka1000002")]);
+    assert_eq!(cora.kopf.geaendert, Artikel::lies(&vorher).unwrap().kopf.geaendert, "der Änderungszeitpunkt bleibt");
+    v.aktualisiere().unwrap();
+
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let baum = wiki.stammbaum(&protokoll.neue_baeume[0]).unwrap();
+    assert_eq!(baum.titel, "Stammbaum Haus Sturm");
+    assert!(baum.wappen.as_deref().is_some_and(|w| w.ends_with("sturm.png")));
+    assert_eq!(baum.personen.len(), 6, "vier Charaktere, zwei Platzhalter");
+    let haus = |id: &str| baum.personen.iter().find(|p| p.id == id).and_then(|p| p.haus.as_ref()).map(|h| h.titel.clone());
+    assert_eq!(haus("kanka1000002").as_deref(), Some("Haus Fels"), "Berta trägt das Wappen ihres Geburtshauses");
+    assert_eq!(haus("kanka1000003").as_deref(), Some("Haus Sturm"));
+    assert!(baum.linien.iter().any(|l| l.von == "kanka1000003" && l.art == "adoptiveltern" && l.im_baum));
+    assert_eq!(baum.linien.iter().filter(|l| !l.im_baum).count(), 4);
+    let baumartikel = Artikel::lies_datei(&v.datei(&Kennung::parse(&protokoll.neue_baeume[0]).unwrap()).unwrap()).unwrap();
+    assert_eq!((baumartikel.kopf.typ.as_str(), baumartikel.kopf.unter.as_deref(), baumartikel.kopf.bild.as_deref()), ("familien", Some("Stammbäume"), Some("wappen/sturm.png")));
+
+    // Ein zweites Einlesen ergänzt den Baum und ändert nichts doppelt.
+    let zweites = uebernimm_familien(&wiki, &plan.personen).unwrap();
+    assert_eq!((zweites.linien.len(), zweites.neue_baeume.len(), zweites.ergaenzt.len()), (0, 0, 0));
+
+    assert_eq!(nimm_familien_zurueck(&wiki, &protokoll).unwrap(), 4);
+    assert!(Artikel::lies_datei(&a.join("Lebewesen/NPC/Cora.md")).unwrap().kopf.beziehungen.is_empty());
+}

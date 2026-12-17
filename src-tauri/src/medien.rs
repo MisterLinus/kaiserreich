@@ -5,8 +5,15 @@
 //! Datenordner liegt und ein Bild, Video oder Musikstück ist. Verschlüsselte
 //! Dateien werden beim Ausliefern entschlüsselt, auch stückweise, damit ein
 //! Video an jeder Stelle starten kann. Auf der Platte bleibt alles, wie es ist.
+//!
+//! Mit `?klein=<Pixel>` kommt ein Bild verkleinert, etwa für Stammbäume und
+//! Kacheln. Die Vorschaubilder liegen nur im Arbeitsspeicher, nie auf der
+//! Platte, damit von verschlüsselten Bildern nichts offen herumliegt.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
@@ -98,6 +105,83 @@ fn erlaubte_datei(app: &AppHandle, adresse: &str) -> Result<PathBuf, StatusCode>
     Ok(pfad)
 }
 
+/// Die erlaubten Größen für Vorschaubilder (längste Kante in Pixeln).
+const KLEIN_GROESSEN: [u32; 3] = [240, 480, 960];
+/// So viel Arbeitsspeicher dürfen die Vorschaubilder zusammen belegen.
+const KLEIN_HOECHSTENS: usize = 96 * 1024 * 1024;
+
+type Vorschauschluessel = (PathBuf, Option<SystemTime>, u32);
+
+#[derive(Default)]
+struct Vorschaulager {
+    bilder: HashMap<Vorschauschluessel, (Arc<Vec<u8>>, &'static str, u64)>,
+    belegt: usize,
+    zaehler: u64,
+}
+
+fn vorschaulager() -> &'static Mutex<Vorschaulager> {
+    static LAGER: OnceLock<Mutex<Vorschaulager>> = OnceLock::new();
+    LAGER.get_or_init(Default::default)
+}
+
+/// Die gewünschte Größe aus `klein=…`, aufgerundet auf eine erlaubte.
+fn kleine_groesse(abfrage: Option<&str>) -> Option<u32> {
+    let wert: u32 = abfrage?.split('&').find_map(|teil| teil.strip_prefix("klein="))?.parse().ok()?;
+    Some(KLEIN_GROESSEN.into_iter().find(|g| *g >= wert).unwrap_or(KLEIN_GROESSEN[KLEIN_GROESSEN.len() - 1]))
+}
+
+/// Verkleinert ein Bild. Mit Durchsichtigkeit als PNG, sonst als JPEG.
+/// Ist es schon klein genug, bleibt es, wie es ist (`None`).
+pub(crate) fn verkleinere(inhalt: &[u8], groesse: u32) -> Option<(Vec<u8>, &'static str)> {
+    let bild = image::load_from_memory(inhalt).ok()?;
+    if bild.width().max(bild.height()) <= groesse {
+        return None;
+    }
+    let klein = bild.thumbnail(groesse, groesse);
+    let mut aus = std::io::Cursor::new(Vec::new());
+    if klein.color().has_alpha() {
+        klein.write_to(&mut aus, image::ImageFormat::Png).ok()?;
+        Some((aus.into_inner(), "image/png"))
+    } else {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut aus, 85).encode_image(&klein.to_rgb8()).ok()?;
+        Some((aus.into_inner(), "image/jpeg"))
+    }
+}
+
+/// Ein Vorschaubild aus dem Lager oder frisch verkleinert.
+fn vorschau(pfad: &Path, groesse: u32) -> Option<(Arc<Vec<u8>>, &'static str)> {
+    let stand = std::fs::metadata(pfad).and_then(|m| m.modified()).ok();
+    let schluessel = (pfad.to_path_buf(), stand, groesse);
+    {
+        let mut lager = vorschaulager().lock().unwrap_or_else(|e| e.into_inner());
+        lager.zaehler += 1;
+        let zaehler = lager.zaehler;
+        if let Some((daten, art, zuletzt)) = lager.bilder.get_mut(&schluessel) {
+            *zuletzt = zaehler;
+            return Some((daten.clone(), art));
+        }
+    }
+    let gesamt = krypto::inhaltsgroesse(pfad).ok()?;
+    let (inhalt, _) = krypto::lies_bereich(pfad, 0, gesamt).ok()?;
+    let (daten, art) = verkleinere(&inhalt, groesse).unwrap_or_else(|| (inhalt, inhaltsart(pfad).unwrap_or("application/octet-stream")));
+    let daten = Arc::new(daten);
+    let mut lager = vorschaulager().lock().unwrap_or_else(|e| e.into_inner());
+    lager.zaehler += 1;
+    let zaehler = lager.zaehler;
+    lager.belegt += daten.len();
+    if let Some((alt, _, _)) = lager.bilder.insert(schluessel, (daten.clone(), art, zaehler)) {
+        lager.belegt -= alt.len();
+    }
+    // Zu voll: die am längsten nicht gebrauchten fliegen raus.
+    while lager.belegt > KLEIN_HOECHSTENS && lager.bilder.len() > 1 {
+        let Some(aeltester) = lager.bilder.iter().min_by_key(|(_, (_, _, z))| *z).map(|(k, _)| k.clone()) else { break };
+        if let Some((weg, _, _)) = lager.bilder.remove(&aeltester) {
+            lager.belegt -= weg.len();
+        }
+    }
+    Some((daten, art))
+}
+
 fn leer(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(status).header("Cache-Control", "no-store").body(Vec::new()).expect("Eine leere Antwort ist immer gültig")
 }
@@ -108,6 +192,18 @@ pub(crate) fn beantworte(app: &AppHandle, anfrage: &Request<Vec<u8>>) -> Respons
         Err(status) => return leer(status),
     };
     let art = inhaltsart(&pfad).unwrap_or("application/octet-stream");
+    if let Some(groesse) = kleine_groesse(anfrage.uri().query()).filter(|_| art.starts_with("image/")) {
+        return match vorschau(&pfad, groesse) {
+            Some((daten, art)) => Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", art)
+                .header("Cache-Control", "no-store")
+                .header("Access-Control-Allow-Origin", "*")
+                .body(daten.as_ref().clone())
+                .unwrap_or_else(|_| leer(StatusCode::INTERNAL_SERVER_ERROR)),
+            None => leer(StatusCode::NOT_FOUND),
+        };
+    }
     let bereich = anfrage.headers().get("range").and_then(|w| w.to_str().ok());
     let gesamt = match krypto::inhaltsgroesse(&pfad) {
         Ok(gesamt) => gesamt,
@@ -170,5 +266,29 @@ mod tests {
         assert_eq!(inhaltsart(Path::new("a/geheim.md")), None, "Texte liefert dieser Weg nie aus");
         assert_eq!(inhaltsart(Path::new("a/schutz.toml")), None);
         assert_eq!(inhaltsart(Path::new("praesentationen/x/praesentation.pdf")), Some("application/pdf"));
+    }
+
+    #[test]
+    fn vorschaubilder() {
+        assert_eq!(kleine_groesse(Some("r=3&klein=200")), Some(240));
+        assert_eq!(kleine_groesse(Some("klein=300")), Some(480));
+        assert_eq!(kleine_groesse(Some("klein=5000")), Some(960));
+        assert_eq!(kleine_groesse(Some("r=1")), None);
+        assert_eq!(kleine_groesse(Some("klein=x")), None);
+        let mut gross = image::RgbImage::new(1200, 800);
+        for (x, y, p) in gross.enumerate_pixels_mut() {
+            *p = image::Rgb([(x % 255) as u8, (y % 255) as u8, 90]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(gross).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let (klein, art) = verkleinere(png.get_ref(), 240).unwrap();
+        assert_eq!(art, "image/jpeg", "ohne Durchsichtigkeit wird es ein JPEG");
+        let gelesen = image::load_from_memory(&klein).unwrap();
+        assert_eq!((gelesen.width(), gelesen.height()), (240, 160));
+        assert!(klein.len() < 40_000);
+        let mut wappen = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(600, 600)).write_to(&mut wappen, image::ImageFormat::Png).unwrap();
+        assert_eq!(verkleinere(wappen.get_ref(), 240).unwrap().1, "image/png", "Durchsichtiges bleibt PNG");
+        assert!(verkleinere(wappen.get_ref(), 960).is_none(), "kleine Bilder bleiben, wie sie sind");
     }
 }

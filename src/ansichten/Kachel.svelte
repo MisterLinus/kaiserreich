@@ -53,7 +53,7 @@
 >
   <span class="bild">
     {#if artikel.bild && !kaputt}
-      <img src={dateiUrl(artikel.bild)} alt="" loading="lazy" style:object-position={lage} onerror={() => (kaputt = true)} />
+      <img src={dateiUrl(artikel.bild, 480)} alt="" loading="lazy" style:object-position={lage} onerror={() => (kaputt = true)} />
     {:else if platzhalter}
       <span class="platzhalter" style:--bild={`url("${platzhalter}")`} aria-hidden="true"></span>
     {/if}

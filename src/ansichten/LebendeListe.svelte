@@ -76,7 +76,7 @@
     <ul class="aufzaehlung">
       {#each sortiert as z (z.artikel.kennung + text(z.zellen.flat()))}
         <li>
-          {#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild)} alt="" loading="lazy" />{/if}
+          {#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}
           {@render verweis(z.artikel.kennung, z.artikel.titel)}
           {#if z.artikel.nur_spielleitung}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
           {#each z.zellen as werte, i (i)}{#if werte.length > 0}<span class="leise klein">{` · ${text(werte)}`}</span>{/if}{/each}
@@ -96,7 +96,7 @@
           {#each sortiert as z, n (`${z.artikel.kennung}-${n}`)}
             <tr>
               <td class="titel">
-                <span class="bild" aria-hidden="true">{#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild)} alt="" loading="lazy" />{/if}</span>
+                <span class="bild" aria-hidden="true">{#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}</span>
                 {@render verweis(z.artikel.kennung, z.artikel.titel)}
                 {#if z.artikel.nur_spielleitung}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
               </td>

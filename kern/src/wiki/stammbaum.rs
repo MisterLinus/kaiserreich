@@ -45,6 +45,8 @@ pub struct Baumansicht {
     /// So, wie er gespeichert ist; die Oberfläche schickt ihn geändert zurück.
     pub roh: Stammbaum,
     pub familie: Option<Bezug>,
+    /// Das Wappen der Familie (ihr Bild), groß über dem Baum.
+    pub wappen: Option<String>,
     pub personen: Vec<Baumknoten>,
     pub linien: Vec<Baumverbindung>,
     pub arten: Vec<Linienart>,
@@ -64,6 +66,8 @@ pub struct Baumknoten {
     pub y: f64,
     /// Glaube, Organisation, Volk und andere Felder mit `im_stammbaum`.
     pub symbole: Vec<Baumsymbol>,
+    /// Das Haus der Person mit seinem Wappen; bei Eingeheirateten das Geburtshaus.
+    pub haus: Option<Baumsymbol>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -159,6 +163,49 @@ impl Wiki<'_> {
         Ok(true)
     }
 
+    /// Die Häuser (Familien), denen ein Artikel über ein Feld angehört.
+    fn haeuser(&self, e: &super::verzeichnis::Eintrag) -> Vec<String> {
+        let Some(typ) = self.familienkategorie() else { return Vec::new() };
+        let mut aus: Vec<String> = Vec::new();
+        for a in &e.such.angaben {
+            if let Some(z) = self.verzeichnis.finde_str(&a.wert)
+                && z.typ == typ
+                && z.such.stammbaum.is_none()
+                && !aus.contains(&a.wert)
+            {
+                aus.push(a.wert.clone());
+            }
+        }
+        aus
+    }
+
+    /// Das Haus einer Person für ihr Wappen im Baum. Gehört sie mehreren an,
+    /// gilt das Haus eines Elternteils (das Geburtshaus), sonst eines, das
+    /// nicht die Familie des Baums ist (sie hat eingeheiratet).
+    fn haus(&self, e: &super::verzeichnis::Eintrag, baumfamilie: Option<&str>) -> Option<Baumsymbol> {
+        let haeuser = self.haeuser(e);
+        let wahl = if haeuser.len() <= 1 {
+            haeuser.first().cloned()
+        } else {
+            let von_eltern: Vec<String> = e
+                .such
+                .beziehungen
+                .iter()
+                .filter(|b| b.art == "eltern")
+                .filter_map(|b| self.verzeichnis.finde(&b.ziel))
+                .flat_map(|el| self.haeuser(el))
+                .collect();
+            haeuser
+                .iter()
+                .find(|h| von_eltern.contains(h))
+                .or_else(|| haeuser.iter().find(|h| Some(h.as_str()) != baumfamilie))
+                .or(haeuser.first())
+                .cloned()
+        }?;
+        let z = self.verzeichnis.finde_str(&wahl)?;
+        Some(Baumsymbol { feld: "Haus".into(), kennung: wahl.clone(), titel: z.titel.clone(), bild: self.bildpfad(&z.bild) })
+    }
+
     /// Der Stammbaum zum Anzeigen.
     pub fn stammbaum(&self, kennung: &str) -> Ergebnis<Baumansicht> {
         let (_, artikel, baum) = self.baum_lesen(kennung)?;
@@ -194,6 +241,7 @@ impl Wiki<'_> {
                     x: p.x,
                     y: p.y,
                     symbole: Vec::new(),
+                    haus: None,
                 });
                 continue;
             }
@@ -222,6 +270,7 @@ impl Wiki<'_> {
                 x: p.x,
                 y: p.y,
                 symbole,
+                haus: self.haus(e, baum.familie.as_ref().map(Kennung::als_str)),
             });
         }
         for l in &baum.linien {
@@ -231,6 +280,7 @@ impl Wiki<'_> {
             kennung: artikel.kopf.id.als_str().to_string(),
             titel: artikel.kopf.titel.clone(),
             familie: baum.familie.as_ref().and_then(|f| self.bezug(f)),
+            wappen: baum.familie.as_ref().and_then(|f| self.verzeichnis.finde(f)).and_then(|e| self.bildpfad(&e.bild)),
             roh: baum,
             personen,
             linien,
@@ -340,10 +390,13 @@ impl Wiki<'_> {
     /// ihre Mitglieder zum Start darin, nebeneinander und noch ohne Linien.
     pub fn lege_stammbaum_an(&self, titel: &str, rahmen: &str, familie: Option<&str>) -> Ergebnis<Kennung> {
         let ziel = grundform(UNTER);
+        let familien = self.familienkategorie().map(str::to_string);
         let (typ, unter) = self
             .aufbau
             .kategorien
             .iter()
+            .filter(|k| familien.as_deref() == Some(k.kennung.as_str()))
+            .chain(self.aufbau.kategorien.iter())
             .find_map(|k| k.unter.iter().find(|u| grundform(u) == ziel).map(|u| (k.kennung.clone(), u.clone())))
             .ok_or_else(|| Fehler::AufbauUngueltig(format!("Es gibt keine Unter-Kategorie „{UNTER}“. Lege sie unter „Kategorien und Felder“ an.")))?;
         let familie = match familie.filter(|f| !f.trim().is_empty()) {
@@ -363,8 +416,13 @@ impl Wiki<'_> {
             .enumerate()
             .map(|(i, id)| Baumperson { id, name: None, x: (i % 6) as f64 * 200.0, y: (i / 6) as f64 * 320.0 })
             .collect();
-        let baum = Stammbaum { rahmen: rahmen.to_string(), familie, personen, linien: Vec::new() };
-        schreiben::lege_an_mit(self.verzeichnis, self.aufbau, titel, &typ, Some(&unter), None, |k| k.stammbaum = Some(baum))
+        // Die Kachel des Baums zeigt das Wappen der Familie.
+        let bild = familie.as_ref().and_then(|f| self.verzeichnis.finde(f)).and_then(|e| e.bild.clone());
+        let baum = Stammbaum { rahmen: rahmen.to_string(), familie, personen, linien: Vec::new(), wappen_aus: false };
+        schreiben::lege_an_mit(self.verzeichnis, self.aufbau, titel, &typ, Some(&unter), None, |k| {
+            k.stammbaum = Some(baum);
+            k.bild = bild;
+        })
     }
 
     /// Macht aus einem Platzhalter einen Artikel. Seine Linien zu

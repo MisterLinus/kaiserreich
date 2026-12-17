@@ -49,7 +49,7 @@
     }
   }
   $effect(() => {
-    void lade().then(() => requestAnimationFrame(einpassen));
+    void lade().then(() => requestAnimationFrame(() => einpassen(true)));
     if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
   });
 
@@ -118,13 +118,27 @@
     if (baumtreffer[0]) zeigePerson(baumtreffer[0].id);
   }
 
-  function einpassen() {
+  /**
+   * Zeigt den ganzen Baum. Beim Öffnen eines großen Baums, der so winzig
+   * würde, steht stattdessen die oberste Person in lesbarer Größe oben in der Mitte.
+   */
+  function einpassen(beimOeffnen = false) {
     if (!flaeche || !baum) return;
     const r = flaeche.getBoundingClientRect();
     const u = umriss(baum.personen);
     const breite = r.width || 800;
     const hoehe = r.height || 600;
-    s = Math.min(1.2, Math.max(KLEINST, Math.min(breite / u.b, hoehe / u.h)));
+    const ganz = Math.min(1.2, Math.max(KLEINST, Math.min(breite / u.b, hoehe / u.h)));
+    if (beimOeffnen && ganz < 0.5 && baum.personen.length) {
+      const oben = Math.min(...baum.personen.map((p) => p.y));
+      const reihe = baum.personen.filter((p) => p.y === oben).sort((a, b) => a.x - b.x);
+      const erste = reihe[Math.floor((reihe.length - 1) / 2)];
+      s = 0.8;
+      tx = breite / 2 - erste.x * s;
+      ty = 40 - erste.y * s;
+      return;
+    }
+    s = ganz;
     tx = (breite - u.b * s) / 2 - u.x * s;
     ty = (hoehe - u.h * s) / 2 - u.y * s;
   }
@@ -186,7 +200,7 @@
       "+": () => zoome(1.2),
       "=": () => zoome(1.2),
       "-": () => zoome(1 / 1.2),
-      "0": einpassen,
+      "0": () => einpassen(),
     };
     if (aktion[e.key]) {
       e.preventDefault();
@@ -362,7 +376,7 @@
   function ordne() {
     if (!baum) return;
     const neu = new Map(ordneNachGenerationen($state.snapshot(baum.roh.personen ?? []), baum.linien).map((p) => [p.id, p]));
-    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map((p) => neu.get(p.id) ?? p) })).then(() => requestAnimationFrame(einpassen));
+    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map((p) => neu.get(p.id) ?? p) })).then(() => requestAnimationFrame(() => einpassen()));
   }
 
   function waehleStandard(r: string | null) {
@@ -490,13 +504,16 @@
 
 <div class="stammbaum">
   <header class="kopf">
-    <div>
+    <div class="titelblock">
+      {#if baum?.wappen}<img class="grosswappen" src={dateiUrl(baum.wappen, 240)} alt="Wappen {baum.familie?.titel ?? ''}" />{/if}
+      <div>
       <h1>{baum?.titel ?? "Stammbaum"}</h1>
       {#if baum?.familie}
         <p class="leise klein">
           Familie: <a href="#{artikelseite(bereich, baum.familie.kennung)}" onclick={(e) => (e.preventDefault(), z.flaeche.zeige(artikelseite(bereich, baum!.familie!.kennung)))}>{baum.familie.titel}</a>
         </p>
       {/if}
+      </div>
     </div>
     <div class="werkzeuge" role="toolbar" aria-label="Stammbaum">
       <form class="baumsuche" role="search" onsubmit={sucheImBaum}>
@@ -516,12 +533,17 @@
       <Knopf art="neben" onclick={() => (hinzufuegen = true)}><Zeichen name="plus" /> Person hinzufügen</Knopf>
       <Knopf art="still" onclick={ordne} disabled={!baum?.personen.length}>Nach Generationen ordnen</Knopf>
       <Knopf art="still" onclick={() => (standardWahl = true)}>Standardrahmen</Knopf>
+      {#if baum?.personen.some((p) => p.haus)}
+        <Knopf art="still" aria-pressed={!baum.roh.wappen_aus} onclick={() => void aendereBaum(baum!.roh.wappen_aus ? "Wappen eingeblendet" : "Wappen ausgeblendet", (b) => ({ ...b, wappen_aus: !b.wappen_aus }))}>
+          {baum.roh.wappen_aus ? "Wappen zeigen" : "Wappen ausblenden"}
+        </Knopf>
+      {/if}
       <Knopf art="still" onclick={alsBild} disabled={!baum?.personen.length || exportiert}>Als Bild speichern</Knopf>
       <span class="zoom">
         <Knopf art="still" aria-label="Kleiner" onclick={() => zoome(1 / 1.2)}>−</Knopf>
         <span class="leise klein" aria-live="polite">{Math.round(s * 100)} %</span>
         <Knopf art="still" aria-label="Größer" onclick={() => zoome(1.2)}>+</Knopf>
-        <Knopf art="still" onclick={einpassen}>Ganzer Baum</Knopf>
+        <Knopf art="still" onclick={() => einpassen()}>Ganzer Baum</Knopf>
       </span>
     </div>
   </header>
@@ -582,7 +604,7 @@
             <span class="bildfeld" style:width="{RAHMEN_B}px" style:height="{RAHMEN_H}px">
               <span class="fenster" style:left="{r.oeffnung.x}%" style:top="{r.oeffnung.y}%" style:width="{r.oeffnung.b}%" style:height="{r.oeffnung.h}%">
                 {#if p.artikel?.bild}
-                  <img src={dateiUrl(p.artikel.bild)} alt="" draggable="false" style:object-position={p.artikel.bildmitte ? `${p.artikel.bildmitte.x}% ${p.artikel.bildmitte.y}%` : "50% 30%"} />
+                  <img src={dateiUrl(p.artikel.bild, 240)} alt="" draggable="false" style:object-position={p.artikel.bildmitte ? `${p.artikel.bildmitte.x}% ${p.artikel.bildmitte.y}%` : "50% 30%"} />
                 {:else}
                   <span class="anfang" aria-hidden="true">{p.platzhalter ? "?" : p.titel.slice(0, 1).toUpperCase()}</span>
                 {/if}
@@ -591,6 +613,18 @@
             </span>
             <span class="name">{p.titel}</span>
           </button>
+          {#if p.haus && !baum?.roh.wappen_aus}
+            <a
+              class="hauswappen"
+              href="#{artikelseite(bereich, p.haus.kennung)}"
+              title="Haus: {p.haus.titel}"
+              aria-label="Haus: {p.haus.titel}"
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => (e.preventDefault(), z.flaeche.zeige(artikelseite(bereich, p.haus!.kennung)))}
+            >
+              {#if p.haus.bild}<img src={dateiUrl(p.haus.bild, 240)} alt="" draggable="false" />{:else}{p.haus.titel.slice(0, 1).toUpperCase()}{/if}
+            </a>
+          {/if}
           {#if p.symbole.length}
             <span class="symbole">
               {#each p.symbole as sy (sy.kennung)}
@@ -602,7 +636,7 @@
                   onpointerdown={(e) => e.stopPropagation()}
                   onclick={(e) => (e.preventDefault(), z.flaeche.zeige(artikelseite(bereich, sy.kennung)))}
                 >
-                  {#if sy.bild}<img src={dateiUrl(sy.bild)} alt="" draggable="false" />{:else}{sy.titel.slice(0, 1).toUpperCase()}{/if}
+                  {#if sy.bild}<img src={dateiUrl(sy.bild, 240)} alt="" draggable="false" />{:else}{sy.titel.slice(0, 1).toUpperCase()}{/if}
                 </a>
               {/each}
             </span>
@@ -944,6 +978,38 @@
   .platzhalter .name {
     font-style: italic;
     color: var(--text-leise);
+  }
+  .titelblock {
+    display: flex;
+    gap: var(--abstand-3);
+    align-items: center;
+  }
+  .grosswappen {
+    width: 4.5rem;
+    height: 4.5rem;
+    object-fit: contain;
+    filter: drop-shadow(0 3px 5px color-mix(in srgb, var(--text) 30%, transparent));
+  }
+  /* Das Wappen des Hauses sitzt wie ein Siegel oben links über dem Rahmen. */
+  .hauswappen {
+    position: absolute;
+    top: -10px;
+    left: -14px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    color: var(--text);
+    font-family: var(--schrift-titel);
+    font-weight: 700;
+    text-decoration: none;
+    filter: drop-shadow(0 2px 3px color-mix(in srgb, var(--text) 40%, transparent));
+  }
+  .hauswappen img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
   }
   .symbole {
     display: flex;

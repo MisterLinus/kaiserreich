@@ -20,6 +20,7 @@ use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
+use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
 use kaiserreich_kern::zeit::Weltdatum;
 use tauri::ipc::{InvokeBody, Request};
@@ -259,6 +260,8 @@ pub(crate) async fn wiki_stammbaum_speichern(zustand: State<'_, Zustand>, id: St
 #[tauri::command]
 pub(crate) async fn wiki_stammbaum_anlegen(zustand: State<'_, Zustand>, id: String, titel: String, rahmen: String, familie: Option<String>) -> Result<String, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    // Stammbäume gehören zu den Familien; stehen sie noch woanders, ziehen sie vorher um.
+    mit_bereich(&zustand, &id, |w, _, bereich| aufbauen::stammbaeume_zu_familien(bereich, w.verzeichnis))?;
     mit_wiki(&zustand, &id, |w, _| Ok(w.lege_stammbaum_an(&titel, &rahmen, familie.as_deref())?.als_str().to_string()))
 }
 
@@ -475,6 +478,41 @@ pub(crate) async fn wiki_schlagworte_pruefen(app: tauri::AppHandle, zustand: Sta
 pub(crate) async fn wiki_schlagworte_uebernehmen(zustand: State<'_, Zustand>, id: String, liste: Vec<Uebernahme>, zurueck: bool) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_bereich(&zustand, &id, |w, _, _| verlinkung::uebernimm_schlagworte(w.verzeichnis, &liste, zurueck))
+}
+
+/// Lässt eine Familien-Datei (JSON Lines) wählen und zeigt, was sie ändern
+/// würde. Ändert nichts. Liefert null, wenn der Nutzer abbricht.
+#[tauri::command]
+pub(crate) async fn wiki_familien_pruefen(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<Familienplan>, Fehler> {
+    let Some(pfad) = app
+        .dialog()
+        .file()
+        .set_title("Familien-Datei wählen")
+        .add_filter("Familien (.jsonl)", &["jsonl", "json", "txt"])
+        .blocking_pick_file()
+        .and_then(|w| w.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let inhalt = std::fs::read(&pfad).map_err(|quelle| Fehler::Datei { pfad: pfad.clone(), quelle })?;
+    let text = String::from_utf8_lossy(&inhalt).into_owned();
+    mit_bereich(&zustand, &id, |w, _, _| Ok(Some(w.pruefe_familien(&text))))
+}
+
+/// Schreibt die Familien ein: Linien bei den Charakteren und je Familie ein
+/// Stammbaum unter Familien › Stammbäume. Liefert, was geschah, zum Zurücknehmen.
+#[tauri::command]
+pub(crate) async fn wiki_familien_uebernehmen(zustand: State<'_, Zustand>, id: String, personen: Vec<Familienperson>) -> Result<Familienprotokoll, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, bereich| aufbauen::stammbaeume_zu_familien(bereich, w.verzeichnis))?;
+    mit_bereich(&zustand, &id, |w, _, _| familien::uebernimm_familien(w, &personen))
+}
+
+/// Nimmt ein Familien-Einlesen zurück. Neue Bäume wirft die Oberfläche selbst in den Papierkorb.
+#[tauri::command]
+pub(crate) async fn wiki_familien_zuruecknehmen(zustand: State<'_, Zustand>, id: String, protokoll: Familienprotokoll) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, _| familien::nimm_familien_zurueck(w, &protokoll))
 }
 
 /// Lässt eine Weltdaten-Datei (Markdown) wählen und zeigt, was sie ändern

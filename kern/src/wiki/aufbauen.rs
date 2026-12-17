@@ -147,6 +147,56 @@ fn haenge_um(aufbau: &Aufbau, verzeichnis: &Verzeichnis, kennungen: &[Kennung], 
     Ok(anzahl)
 }
 
+/// Sorgt dafür, dass „Stammbäume“ eine Unter-Kategorie der Familien ist.
+/// Stand sie bisher in einer anderen Kategorie, ziehen ihre Bäume mit um und
+/// sie verschwindet dort. Ohne Kategorie „Familien“ bleibt alles, wie es ist.
+/// Liefert, wie viele Bäume umgezogen sind.
+pub fn stammbaeume_zu_familien(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis) -> Ergebnis<usize> {
+    use super::stammbaum::UNTER;
+    use super::suche::grundform;
+    let mut aufbau = bereich.aufbau()?;
+    let Some(familien) = aufbau
+        .kategorien
+        .iter()
+        .find(|k| k.kennung == super::familien::FAMILIEN)
+        .or_else(|| aufbau.kategorien.iter().find(|k| grundform(&k.name) == grundform("Familien")))
+        .map(|k| k.kennung.clone())
+    else {
+        return Ok(0);
+    };
+    let ziel = grundform(UNTER);
+    let mut geaendert = false;
+    let mut alte: Vec<(String, String)> = Vec::new();
+    for k in &mut aufbau.kategorien {
+        if k.kennung == familien {
+            if !k.unter.iter().any(|u| grundform(u) == ziel) {
+                k.unter.push(UNTER.to_string());
+                geaendert = true;
+            }
+            continue;
+        }
+        if let Some(i) = k.unter.iter().position(|u| grundform(u) == ziel) {
+            let u = k.unter.remove(i);
+            k.symbole.remove(&u);
+            alte.push((k.kennung.clone(), u));
+            geaendert = true;
+        }
+    }
+    if !geaendert {
+        return Ok(0);
+    }
+    let unter = aufbau.kategorie(&familien).and_then(|k| k.unter.iter().find(|u| grundform(u) == ziel).cloned()).unwrap_or_else(|| UNTER.to_string());
+    // Erst die Bäume umhängen, dann den Aufbau speichern: so bleibt keine Unter-Kategorie mit Artikeln zurück.
+    let betroffen: Vec<Kennung> = verzeichnis
+        .eintraege()
+        .filter(|e| alte.iter().any(|(t, u)| &e.typ == t && e.unter.as_deref() == Some(u.as_str())))
+        .map(|e| e.kennung.clone())
+        .collect();
+    let anzahl = haenge_um(&aufbau, verzeichnis, &betroffen, &familien, Some(&unter))?;
+    bereich.speichere_aufbau(&aufbau)?;
+    Ok(anzahl)
+}
+
 /// Eine freie Kennung für eine neue Kategorie oder ein neues Feld, aus dem Namen.
 pub fn neue_kennung(name: &str, vergeben: &[&str]) -> String {
     let mut k = String::new();

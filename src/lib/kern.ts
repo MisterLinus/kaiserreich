@@ -507,7 +507,8 @@ let medienrunde = 0;
 export const neueMedienrunde = () => void medienrunde++;
 /** Adresse, unter der das Fenster ein Bild, Video oder Musikstück aus dem
     Datenordner laden darf. Der Kern entschlüsselt es dabei, falls nötig. */
-export const dateiUrl = (pfad: string) => `${convertFileSrc(pfad, "medien")}?r=${medienrunde}`;
+/** Die Adresse einer Datei im Datenordner. Mit `klein` kommt ein Bild verkleinert (längste Kante in Pixeln, aufgerundet auf 240, 480 oder 960). */
+export const dateiUrl = (pfad: string, klein?: number) => `${convertFileSrc(pfad, "medien")}?r=${medienrunde}${klein ? `&klein=${klein}` : ""}`;
 
 // ---------- Updates ----------
 
@@ -1106,6 +1107,8 @@ export interface Stammbaum {
   familie?: string | null;
   personen?: Baumperson[];
   linien?: Baumlinie[];
+  /** Die Wappen der Häuser an den Personen sind ausgeblendet. */
+  wappen_aus?: boolean;
 }
 export interface Baumknoten {
   id: string;
@@ -1117,6 +1120,8 @@ export interface Baumknoten {
   x: number;
   y: number;
   symbole: { feld: string; kennung: string; titel: string; bild: string | null }[];
+  /** Das Haus der Person mit seinem Wappen; bei Eingeheirateten das Geburtshaus. */
+  haus?: { feld: string; kennung: string; titel: string; bild: string | null } | null;
 }
 /** `nach` ist für `von` die `art`; bei Eltern-Linien ist `nach` der Elternteil. */
 export interface Baumverbindung {
@@ -1141,10 +1146,54 @@ export interface Baumansicht {
   titel: string;
   roh: Stammbaum;
   familie: Bezug | null;
+  /** Das Wappen der Familie, groß über dem Baum. */
+  wappen?: string | null;
   personen: Baumknoten[];
   linien: Baumverbindung[];
   arten: Linienart[];
 }
+/** Jemand, auf den eine Person in der Familien-Datei verweist: ein Artikel oder nur ein Name (dann ein Platzhalter im Baum). */
+export interface Bezugsperson {
+  kennung: string | null;
+  name: string;
+}
+export interface Familienperson {
+  kennung: string;
+  titel: string;
+  name: string;
+  name_passt: boolean;
+  familie: string;
+  eltern: Bezugsperson[];
+  ehepartner: Bezugsperson[];
+  adoptiv_eltern: Bezugsperson[];
+  sicher: boolean;
+  begruendung: string;
+}
+export interface Baumplan {
+  familie: string;
+  artikel: string | null;
+  vorhanden: string | null;
+  personen: number;
+  platzhalter: number;
+}
+export interface Familienplan {
+  personen: Familienperson[];
+  ohne_artikel: [number, string][];
+  fehlerhaft: string[];
+  doppelt: number[];
+  baeume: Baumplan[];
+  neue_linien: number;
+}
+/** Was das Einlesen der Familien getan hat, zum Zurücknehmen. */
+export interface Familienprotokoll {
+  linien: [string, unknown][];
+  neue_baeume: string[];
+  ergaenzt: [string, Stammbaum][];
+}
+/** Öffnet den Dateidialog für eine Familien-Datei. Liefert null, wenn der Nutzer abbricht. Ändert nichts. */
+export const pruefeFamilien = (id: string) => invoke<Familienplan | null>("wiki_familien_pruefen", { id });
+export const uebernimmFamilien = (id: string, personen: Familienperson[]) => invoke<Familienprotokoll>("wiki_familien_uebernehmen", { id, personen });
+export const nimmFamilienZurueck = (id: string, protokoll: Familienprotokoll) => invoke<number>("wiki_familien_zuruecknehmen", { id, protokoll });
 export const ladeStammbaum = (id: string, kennung: string) => invoke<Baumansicht>("wiki_stammbaum", { id, kennung });
 export const speichereStammbaum = (id: string, kennung: string, baum: Stammbaum) => invoke<void>("wiki_stammbaum_speichern", { id, kennung, baum });
 export const legeStammbaumAn = (id: string, titel: string, rahmen: string, familie: string | null) => invoke<string>("wiki_stammbaum_anlegen", { id, titel, rahmen, familie });

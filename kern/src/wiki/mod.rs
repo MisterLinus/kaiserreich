@@ -10,6 +10,7 @@ pub mod listen;
 pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;
+pub mod familien;
 pub mod stammbaum;
 pub mod suche;
 #[cfg(test)]

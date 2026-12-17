@@ -4,6 +4,7 @@
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import KankaKarte from "./KankaKarte.svelte";
+  import Familienkarte from "./Familienkarte.svelte";
   import Weltdatenkarte from "./Weltdatenkarte.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -71,6 +72,7 @@
   {#if bereich.id}
     <KankaKarte bereich={bereich.id} />
     <Weltdatenkarte bereich={bereich.id} />
+    <Familienkarte bereich={bereich.id} />
   {/if}
 
   {#if bereich.einstellungen}

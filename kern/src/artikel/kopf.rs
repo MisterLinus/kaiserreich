@@ -195,6 +195,9 @@ pub struct Stammbaum {
     pub personen: Vec<Baumperson>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linien: Vec<Baumlinie>,
+    /// Die Wappen der Häuser an den Personen sind ausgeblendet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wappen_aus: bool,
 }
 
 /// Eine Person im Baum: ein Artikel oder ein Platzhalter (Kennung beginnt
