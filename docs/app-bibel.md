@@ -1,0 +1,159 @@
+# App-Bibel Kaiserreich
+
+Stand: 17.12.2026, Version 0.3.1
+
+Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
+[Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
+Kennung (E-001, E-002 …), ein Datum, einen Status und ihren Vorgänger.
+Die App-Bibel verweist auf diese Kennungen.
+
+Wer an der App arbeitet (Mensch oder KI), liest zuerst diese Seite, dann die
+Kapitel, die der Auftrag berührt, dann die betroffenen Entscheidungen.
+
+**Vorrang:** Was Linus im laufenden Gespräch sagt, gilt vor dieser Datei.
+Eine Vorgabe wird erst durch Linus' Entscheidung verbindlich; ein Vorschlag
+einer KI ist bis dahin „Offen“.
+
+## Weitere Quellen
+
+| Quelle | Inhalt |
+|---|---|
+| [Entscheidungsarchiv](entscheidungen.md) | alle Entscheidungen mit Kennung, Status und Vorgänger |
+| [Datenformat](datenformat.md) | Dateien, Ordner und Felder im Datenordner |
+| [Patch-Notes](patchnotes/) | was jede Version geändert hat |
+| [Veröffentlichen](veroeffentlichen.md) | wie eine Version auf GitHub kommt |
+| [Kanka-Prüfung](kanka-pruefung.md) | Prüflauf und Zuordnung des Kanka-Exports |
+| Fahrplan (Claude Doc „Kaiserreich Phase 2“) | Phasen, Schritte, offene Fragen |
+| Gesamtkonzept (Claude Doc) | das Ziel der App über alle Phasen |
+
+## 1. Ziele
+
+- Eine **lokale Wiki-App** für die Welt „World of Empire“, die Kanka ersetzt
+  (E-001). Alles liegt auf dem eigenen Rechner oder Stick, nichts in einer
+  fremden Cloud.
+- Es gibt **ein Wiki**. Novel und Nachschlagewerk sind getrennt. Pen & Paper
+  ist ein eigener Arbeitsbereich, aber immer mit dem Wiki verbunden (E-020).
+- Die App wächst in Phasen. Jede Phase hat Schritte; jeder Schritt braucht
+  Linus' Go (E-002).
+
+## 2. Arbeitsweise und Qualitätssicherung
+
+Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
+
+1. **Erst das Go.** Geändert wird nur, wenn Linus ausdrücklich Go gegeben hat.
+   Eine Frage nach der Ursache ist kein Go zum Beheben.
+2. **Abnahmekriterien vor dem Bau.** Vor jedem Schritt stehen die
+   Abnahmekriterien fest: was am Ende nachweisbar gehen muss und welche Inhalte
+   unverändert bleiben müssen. Sie stehen im Fahrplan beim Schritt.
+3. **Kriterien sind geschützt.** Wer baut, darf Prüfungen ergänzen, aber die
+   vereinbarten Abnahmekriterien nicht abschwächen oder streichen. Eine
+   Änderung daran wird begründet, alt und neu nebeneinander gezeigt und erst
+   mit Linus' Freigabe wirksam.
+4. **Prüfstand in jeder Meldung, getrennt angegeben:**
+   - **geprüft**: mit Nachweis (Test, Probe an einer Kopie, Bild aus der
+     Probeansicht);
+   - **ungeprüft**: nicht ausgeführt oder nur angenommen, mit Grund;
+   - **teilweise abgeschlossen**: wenn eine Anforderung offen ist; dann
+     heißt der Gesamtstand nicht „fertig“;
+   - **freigegeben**: erst nach Linus' Abnahme. „Geprüft“ ist noch keine
+     Freigabe.
+   Eine vermutete Ursache bleibt als Vermutung gekennzeichnet.
+5. **Vier Prüfungen** vor der Meldung, soweit sie den Auftrag berühren:
+   Vollständigkeit (jede erwartete Kennung abgeglichen, Fehlende, Doppelte
+   und Unsichere getrennt), unveränderte Inhalte (Namen, Daten, Beziehungen,
+   Regelwerte), tatsächliche Funktion (ganzer Ablauf, auch Rückgängig) und
+   bestehende Funktionen (alle automatischen Prüfungen grün).
+6. **Testdauer** in jeder Meldung: `npm run test:messen`, warm und nach
+   frischem Übersetzen (E-004).
+7. **Echte Daten sind tabu.** Der echte Datenordner wird nie von einer KI
+   beschrieben und die App nie mit ihm gestartet. Proben laufen an
+   Wegwerf-Kopien; Weltdaten kommen nie ins Repo, Tests nutzen erfundene
+   Daten (E-005). Der Ordner `C:\Users\linus\Desktop\Nachschlagewerk` wird nie
+   bearbeitet.
+8. **Hochladen** macht Linus selbst in GitHub Desktop („Push origin“). Kein
+   Pull Request.
+9. **Prototypen** entstehen an Kopien oder Testdaten. Jeder Versuch hält die
+   Frage, die getestete Fassung und Linus' Beobachtung fest; Linus übernimmt,
+   überarbeitet, stellt zurück oder verwirft (E-043).
+
+## 3. Gestaltung
+
+- **Designsystem:** Farben, Schriften und Abstände stehen nur in
+  `src/design/design.css`; ein Test verbietet Farbwerte anderswo (E-010).
+- **Foliant:** Das Wiki hat ein festes Foliant-Aussehen in Braun und Gold.
+  Es richtet sich nur nach Hell oder Dunkel, nicht nach der Fensterfarbe.
+  Schrift Alegreya. Bei Hell Pergament, Kopfleiste aus Holz mit Goldrahmen,
+  Ornament als Trenner (E-030, E-034).
+- **Bildmaterial** für Gestaltung entsteht bevorzugt mit DALL-E; Vorschläge
+  enthalten die Prompts (E-031).
+- Richtlinien: Fokusrahmen sichtbar, Fließtext mindestens 16 px, Status immer
+  mit Wort, nichts scrollt seitwärts, Knopftext einzeilig.
+
+## 4. Wiki-Daten
+
+- Artikel sind Markdown mit YAML-Kopf, eine Datei je Artikel; Kennungen aus
+  Kanka heißen `kanka<entity-id>` (E-011). Einzelheiten:
+  [Datenformat](datenformat.md).
+- Kategorien und Felder legt Linus in der App fest (`aufbau.toml`); ein
+  späterer Kanka-Import ändert diesen Aufbau nicht (E-012).
+- Neue Artikel starten „Nur Spielleitung“ (E-013).
+- **Kanka-Import** ist wiederholbar: Neues kommt dazu, jede Änderung und
+  Entfernung erscheint einzeln zur Prüfung (E-014).
+- **Stammbäume** sind Artikel unter Familien › Stammbäume. Linien stehen als
+  Beziehungen bei den Charakteren. Jede Person trägt das Wappen ihres Hauses,
+  Eingeheiratete das ihres Geburtshauses (E-035, E-036).
+- **Daten von außen** (Schlagworte, Weltdaten, Familien) kommen als Datei mit
+  Vorschau; erst ein Klick übernimmt, Strg+Z nimmt zurück (E-015).
+
+## 5. Weltdaten
+
+- Eigene Kalender mit 41-Tage-Monaten; Standardkalender ist der
+  Augustiuskalender (E-016).
+- Jeder Artikel trägt einen Stand (Weltjahr), etwa „1252“; abgeschlossene
+  Artikel tragen das Schlagwort „abgeschlossen“ (E-037).
+- Was Kanon ist, entscheidet Linus.
+
+## 6. Benutzerrechte
+
+- Bis Phase 3 gibt es nur die Spielleitung (Admin) (E-021).
+- Freigaben: „Für alle“, „Nur Spielleitung“, in Phase 3 zusätzlich für
+  einzelne Spieler, mit einem Schalter für alles (E-022).
+- Verweise von Öffentlichem auf Geheimes zeigen Spielern Klartext ohne Link.
+
+## 7. Medien
+
+- Bilder liegen im Arbeitsbereich unter `medien/`, verschlüsselt, wenn die
+  Verschlüsselung an ist. Die App liefert sie über ihr eigenes Protokoll und
+  verkleinert sie für Listen, Kacheln und Bäume im Arbeitsspeicher (E-032).
+- Präsentationen (PPTX, PDF) liegen im Arbeitsbereich; PPTX öffnen in
+  DeckCraft (E-023).
+
+## 8. KI
+
+- KI-Arbeit ist ein Werkzeug; den Kanon entscheidet Linus.
+- Vor jeder Weitergabe zeigt die App, was das Gerät verlässt.
+- Eine KI-Verwaltung mit Profilen und Begrenzung gleichzeitiger Aufträge
+  kommt in einer eigenen Phase nach Phase 4 (E-041).
+
+## 9. Technische Architektur
+
+- Tauri 2; Fachlogik im Rust-Kern `kern/`, dünne Hülle `src-tauri/`,
+  Oberfläche Svelte 5 ohne SvelteKit (E-006).
+- Die Oberfläche spricht nur über `src/lib/kern.ts` mit Rust.
+- Version steht in `package.json` und der obersten `Cargo.toml`.
+- Rust-Code ist von Hand formatiert; `cargo fmt` läuft nie über das Ganze.
+
+## 10. Fahrplan in Kürze
+
+| Phase | Inhalt | Stand |
+|---|---|---|
+| 1 | Grundgerüst, Fenster, Sicherheit, Updates | abgenommen (0.2.0) |
+| 2 | Wiki aus Kanka | 0.3.0 gebaut |
+| 2.5 | Nachbesserungen, Foliant, Familien | 0.3.1 gebaut, Abnahme bei Linus |
+| nach 2.5 | Wiki-Statistiken | wartet auf Go |
+| 3 | Spielerkonten, Freigaben je Spieler, Debug-Menü, Papierkorb in der Mehrfachauswahl | geplant |
+| nach 3 | Prototypen-Testansicht und Gestaltungsmenü, schrittweise | geplant |
+| 4 | Spielleiter-Assistent, Sitzungsmappe, Garvius-Nachtrag | geplant |
+| nach 4 | KI-Verwaltung mit Profilen und Agentenbegrenzung | geplant |
+| 5 | Charakterbögen, Docs und Sheets wie ArtCraft | geplant |
+| 6 | Pets | geplant |

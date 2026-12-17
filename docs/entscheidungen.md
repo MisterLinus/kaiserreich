@@ -1,0 +1,84 @@
+# Entscheidungsarchiv
+
+Hier steht, **wie** die Vorgaben der [App-Bibel](app-bibel.md) entstanden
+sind. Einträge werden nie gelöscht. Ändert sich eine Vorgabe, bekommt sie
+einen neuen Eintrag, der auf den alten verweist („ersetzt E-…“); der alte
+bekommt den Status „Ersetzt durch E-…“.
+
+| Status | Bedeutung |
+|---|---|
+| Bestätigt | Gilt im beschriebenen Umfang. |
+| Offen | Optionen dürfen ausgearbeitet werden; die Entscheidung steht aus. |
+| In Erprobung | Ein Versuch ist im vereinbarten Testbereich zulässig. |
+| Abgelehnt | Bleibt dokumentiert und wird bei neuen Aufträgen ausgeschlossen, bis Linus sie wieder aufgreift. |
+| Ersetzt | Ein neuerer Eintrag gilt. |
+
+Entschieden hat jeweils Linus, wenn nicht anders vermerkt. Die Liste wurde am
+17.12.2026 aus Fahrplan, Datenformat und Gesprächsverlauf nachgetragen;
+Einträge vor diesem Tag tragen das Datum, an dem sie fielen, soweit bekannt.
+
+## Grundlagen
+
+| Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
+|---|---|---|---|---|---|
+| E-001 | 14.12.2026 | Bestätigt | ganze App | Eine lokale Wiki-App ersetzt Kanka. Daten liegen auf dem eigenen Rechner oder Stick. | Unabhängigkeit von Kanka. |
+| E-002 | 14.12.2026 | Bestätigt | Arbeitsweise | Änderungen nur nach ausdrücklichem Go. Nach jedem Schritt eine Meldung mit Änderungen und ehrlichen Einschränkungen. | |
+| E-003 | 14.12.2026 | Bestätigt | Arbeitsweise | Linus lädt selbst in GitHub Desktop hoch; Repo öffentlich, vorerst ohne Lizenz. | |
+| E-004 | 14.12.2026 | Bestätigt | Arbeitsweise | Jede Meldung nennt die Testdauer aus `npm run test:messen`. | |
+| E-005 | 14.12.2026 | Bestätigt | Daten | Der echte Datenordner wird von keiner KI beschrieben; Weltdaten kommen nie ins Repo; Tests mit erfundenen Daten. Der Ordner „Nachschlagewerk“ auf Linus' Desktop wird nie bearbeitet. | Schutz der echten Daten. |
+| E-006 | 14.12.2026 | Bestätigt | Technik | Tauri 2, Rust-Kern, Svelte 5 ohne SvelteKit. | SvelteKit brachte für eine Desktop-App nichts und hatte gemeldete Lücken. |
+
+## Gestaltung
+
+| Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
+|---|---|---|---|---|---|
+| E-010 | 14.12.2026 | Bestätigt | Oberfläche | Ein Designsystem: Farben und Schriften nur in `design.css`. | |
+| E-030 | 16.12.2026 | Bestätigt | Wiki | Festes Foliant-Aussehen in Braun und Gold, je nach Hell oder Dunkel, unabhängig von der Fensterfarbe; freie Buchschrift (Alegreya). | Die Artikel wirkten mit Fensterfarben unpassend. |
+| E-031 | 16.12.2026 | Bestätigt | Gestaltung | Für Gestaltung bevorzugt DALL-E-Artworks; Vorschläge enthalten Prompts. | Linus' Wünsche lassen sich so genauer umsetzen. |
+| E-033 | 16.12.2026 | Bestätigt | Wiki | „Wiki-Start“ heißt „Dashboard“. | |
+| E-034 | 17.12.2026 | Bestätigt | Wiki | DALL-E-Bilder im Foliant: Holzleiste als Kopfleiste, Ornament unter dem Titel und über dem Steckbrief, bei Hell Pergament. | |
+
+## Wiki-Daten
+
+| Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
+|---|---|---|---|---|---|
+| E-011 | 14.12.2026 | Bestätigt | Daten | Artikel als Markdown mit YAML-Kopf; Kanka-Artikel heißen `kanka<entity-id>`. | Ein erneuter Import trifft dieselben Artikel. |
+| E-012 | 15.12.2026 | Bestätigt | Kategorien | Eigene Kategorien statt der Kanka-Kategorien; der App-Aufbau gilt auch für spätere Kanka-Importe. | |
+| E-013 | 16.12.2026 | Bestätigt | Schreiben | Neue Artikel starten „Nur Spielleitung“. | |
+| E-014 | 15.12.2026 | Bestätigt | Kanka-Import | Wiederholbarer Import: Neues kommt dazu, jede Änderung und Entfernung erscheint einzeln zur Prüfung. | Linus schreibt weiter in Kanka. |
+| E-015 | 16.12.2026 | Bestätigt | Datenübernahme | Daten von außen (Schlagworte, Weltdaten, Familien) nur mit Vorschau, Übernehmen per Klick, Strg+Z nimmt zurück. | |
+| E-035 | 17.12.2026 | Bestätigt | Stammbäume | Stammbäume sind eine Unter-Kategorie der Familien mit Liste aller Bäume; die Kachel zeigt das Familienwappen. Alte Bäume löscht Linus selbst; die Familien-Datei legt Bäume fertig an. | |
+| E-036 | 17.12.2026 | Bestätigt | Stammbäume | Wappen je Person oben links wie ein Siegel; Eingeheiratete tragen das Wappen des Geburtshauses; großes Wappen über dem Baum; Schalter zum Ausblenden. | |
+| E-037 | 16.12.2026 | Bestätigt | Weltdaten | Weltdaten aus der ChatGPT-Auswertung einmalig einlesen: Stand je Artikel, Schlagwort „abgeschlossen“, unsichere in die Lese-Ecke „Weltdaten prüfen“. | |
+| E-038 | 16.12.2026 | Bestätigt | Kürzlich geändert | Jeder Artikel erscheint nur einmal, mit seiner letzten Änderung. | |
+| E-047 | 17.12.2026 | Bestätigt | Familien | Welche Fassung von Leandro (6933389 oder 9607246) gilt, entscheidet Linus von Hand. | Die Familien-Datei nennt beide. |
+
+## Welt und Rechte
+
+| Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
+|---|---|---|---|---|---|
+| E-016 | 15.12.2026 | Bestätigt | Kalender | „Kalender der Menschheit“ heißt „Augustiuskalender“ und ist Standard. | |
+| E-020 | 16.12.2026 | Bestätigt | Arbeitsbereiche | Es gibt ein Wiki. Novel und Nachschlagewerk sind getrennt; Pen & Paper ist eigen, aber mit dem Wiki verbunden. | |
+| E-021 | 14.12.2026 | Bestätigt | Rechte | Bis Phase 3 nur die Spielleitung. | |
+| E-022 | 16.12.2026 | Bestätigt | Rechte | Freigaben überall „Für alle“, „Nur Spielleitung“ und in Phase 3 für einzelne Spieler, mit einem Schalter. | |
+| E-023 | 16.12.2026 | Bestätigt | Präsentationen | PPTX und PDF im Arbeitsbereich; Bearbeiten in DeckCraft; Verweise auch auf Textstücke. | |
+| E-032 | 17.12.2026 | Bestätigt | Medien | Verkleinerte Bilder für Bäume, Kacheln und Listen mit der Rust-Bildbibliothek `image`; nur im Arbeitsspeicher. | Der Algavia-Baum hing an 88 großen Bildern. |
+
+## Entwicklungsmanagement (Konzept vom 17.12.2026)
+
+| Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
+|---|---|---|---|---|---|
+| E-039 | 17.12.2026 | Bestätigt | Dokumentation | App-Bibel und Entscheidungsarchiv im Repo (`docs/app-bibel.md`, `docs/entscheidungen.md`), sofort. | Neue Sitzungen sollen ohne Rückfragen wissen, was gilt. |
+| E-040 | 17.12.2026 | Bestätigt | Arbeitsweise | Qualitätssicherung als Regel: Abnahmekriterien vor dem Bau, für den bauenden Agenten nicht ohne Begründung und Freigabe änderbar; Meldungen trennen geprüft, ungeprüft, teilweise abgeschlossen und freigegeben. | |
+| E-041 | 17.12.2026 | Bestätigt | KI | Agentenbegrenzung gehört zur KI-Verwaltung in der KI-Phase nach Phase 4. | |
+| E-042 | 17.12.2026 | Bestätigt | Phase 3 | Debug-Menü als eigener Schritt in Phase 3, mit „Fehlerbericht erstellen“. Pet-Teile kommen in Phase 6. | Fehler wie der Garvius-Fall wären schneller gefunden. |
+| E-043 | 17.12.2026 | Bestätigt | nach Phase 3 | Prototypen-Testansicht und Gestaltungsmenü kommen nach Phase 3 in den Fahrplan und wachsen schrittweise. | |
+
+## Vorgemerkt
+
+| Kennung | Datum | Status | Geltung | Entscheidung | Begründung, Vorgänger |
+|---|---|---|---|---|---|
+| E-044 | 17.12.2026 | Bestätigt | Phase 4 | Garvius-Nachtrag: gleiche Zeichen an einer Person im Stammbaum nur einmal zeigen. | Doppelte Mitgliedschaft ließ den Algavia-Baum ausfallen. |
+| E-045 | 17.12.2026 | Bestätigt | Phase 3 | Papierkorb-Knopf in der Mehrfachauswahl. | |
+| E-046 | 17.12.2026 | Bestätigt | Phase 5 | Docs und Sheets wie ArtCraft (Backstory als Doc, Charakterbogen als Sheet) kommen zu den Charakterbögen. | |
+| E-048 | 16.12.2026 | Bestätigt | nach Phase 2.5 | Wiki-Statistiken als eigener Schritt direkt nach Phase 2.5. Der Bau wartet auf Go. | |
