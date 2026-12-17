@@ -124,6 +124,15 @@ fn vorschaulager() -> &'static Mutex<Vorschaulager> {
     LAGER.get_or_init(Default::default)
 }
 
+/// Vergisst alle verkleinerten Bilder (Debug-Menü). Liefert, wie viele es waren.
+pub(crate) fn leere_vorschaulager() -> usize {
+    let mut lager = vorschaulager().lock().unwrap_or_else(|e| e.into_inner());
+    let anzahl = lager.bilder.len();
+    lager.bilder.clear();
+    lager.belegt = 0;
+    anzahl
+}
+
 /// Die gewünschte Größe aus `klein=…`, aufgerundet auf eine erlaubte.
 fn kleine_groesse(abfrage: Option<&str>) -> Option<u32> {
     let wert: u32 = abfrage?.split('&').find_map(|teil| teil.strip_prefix("klein="))?.parse().ok()?;

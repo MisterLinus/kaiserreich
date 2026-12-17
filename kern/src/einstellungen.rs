@@ -240,6 +240,9 @@ pub struct Allgemein {
     /// Womit die App nach dem Start beginnt.
     #[serde(default)]
     pub startseite: Startseite,
+    /// Ob die App unten rechts auf neue Fehler hinweist (Debug-Menü).
+    #[serde(default = "wahr")]
+    pub fehlerhinweis: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -261,7 +264,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, weitere: toml::Table::new() }
     }
 }
 

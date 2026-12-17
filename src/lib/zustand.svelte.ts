@@ -69,6 +69,10 @@ import {
   neueMedienrunde,
   setzeRueckfrageLaden,
   setzeStartseite,
+  setzeFehlerhinweis,
+  setzeProtokoll,
+  ladeProtokoll,
+  merkeProtokoll,
   type Startseite,
   type Uebersicht,
   sperreApp,
@@ -111,12 +115,24 @@ export class Zustand {
   rueckfrageLaden = $state(true);
   /** Womit die App nach dem Start beginnt. */
   startseite = $state<Startseite>("hauptmenue");
+  /** Ob die App unten rechts auf neue Fehler hinweist. */
+  fehlerhinweis = $state(true);
+  /** Ob das ausführliche Protokoll in dieser Sitzung läuft. */
+  protokoll = $state(false);
+  /** Wer die App gerade benutzt. Bis zu den Spielerkonten (Phase 3) gibt es nur den Admin. */
+  rolle = $state<"admin" | "spieler">("admin");
   /** Was über Updates bekannt ist. */
   update = $state<Updatestand | null>(null);
   /** Die Version, deren Hinweis für diesen Lauf weggeklickt wurde. */
   updateSpaeter = $state<string | null>(null);
   /** Wahr, wenn es seit dem letzten Blick in den Fehlerbericht einen Absturz gab. */
   absturzHinweis = $state(false);
+  /** Wie viele neue Fehler es in dieser Sitzung gab, seit jemand hingesehen hat. */
+  neueFehler = $state(0);
+  /** Wie viele Fehlerberichte gerade offen sind; dann braucht es keinen Hinweis. */
+  berichtOffen = 0;
+  /** Ab wann ein Fehler als neu gilt: Start, letzter Blick oder letztes Wegklicken. */
+  #fehlerNeuAb = Date.now();
   /** Die Kategorie, mit der die Einstellungen das nächste Mal aufgehen. */
   einstellungenZiel = $state<string | null>(null);
   #updateGemeldet = false;
@@ -166,6 +182,11 @@ export class Zustand {
     return this.schutz?.gesperrt === true;
   }
 
+  /** Das Debug-Menü ist nur für den Admin. Spieler sehen es nie. */
+  get darfDebug(): boolean {
+    return this.rolle === "admin" && !this.gesperrt;
+  }
+
   #uebernimmBedienung(bedienung: Bedienung) {
     this.fenstername = bedienung.fenstername;
     this.hauptfenster = bedienung.hauptfenster;
@@ -175,6 +196,7 @@ export class Zustand {
     this.geloesteMerken = bedienung.fenster.geloeste_merken;
     this.rueckfrageLaden = bedienung.allgemein.rueckfrage_laden !== false;
     this.startseite = bedienung.allgemein.startseite ?? "hauptmenue";
+    this.fehlerhinweis = bedienung.allgemein.fehlerhinweis !== false;
   }
 
   /** Nach dem Start: gleich zur gewählten Startseite statt ins Hauptmenü. */
@@ -213,6 +235,8 @@ export class Zustand {
       ]);
       this.bereiche = bereiche;
       this.#uebernimmBedienung(bedienung);
+      // Ein gelöstes Fenster schreibt mit, wenn das Protokoll schon läuft.
+      if (!bedienung.hauptfenster) this.ladeProtokoll();
       if (bedienung.tabs) this.flaeche = Arbeitsflaeche.aus(bedienung.tabs);
       if (bedienung.hauptfenster) {
         this.sitzung = await ladeSitzung().catch(() => null);
@@ -239,6 +263,7 @@ export class Zustand {
         Promise.resolve(ladeFehlerbericht())
           .then((stand) => (this.absturzHinweis = (stand?.neue_abstuerze ?? 0) > 0))
           .catch(() => {});
+        this.#fehlerNeuAb = Date.now();
         Promise.resolve(holeEinspielergebnis())
           .then((ergebnis) => this.#meldeEingespielt(ergebnis))
           .catch(() => {});
@@ -305,7 +330,10 @@ export class Zustand {
       hoere<Allgemein>("allgemein", (n) => {
         this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
         this.startseite = n.inhalt.startseite ?? "hauptmenue";
+        this.fehlerhinweis = n.inhalt.fehlerhinweis !== false;
       }),
+      hoere<boolean>("protokoll", (n) => this.#uebernimmProtokoll(n.inhalt === true)),
+      hoere<null>("fehlerbericht", () => void this.#zaehleNeueFehler()),
       hoere<Updatestand>("update", (n) => this.#uebernimmUpdate(n.inhalt)),
       hoere<null>("bereichsplaetze", () => void this.gesichertesStand++),
       // Anderer Datenordner oder zurückgespielte Sicherung: alles neu laden.
@@ -438,6 +466,55 @@ export class Zustand {
     return this.#versuche(async () => {
       this.startseite = (await setzeStartseite(startseite)).startseite ?? "hauptmenue";
     });
+  }
+
+  setzeFehlerhinweis(an: boolean) {
+    this.fehlerhinweis = an;
+    if (!an) this.vergissNeueFehler();
+    return this.#versuche(async () => {
+      this.fehlerhinweis = (await setzeFehlerhinweis(an)).fehlerhinweis !== false;
+    });
+  }
+
+  #uebernimmProtokoll(an: boolean) {
+    this.protokoll = an;
+    merkeProtokoll(an);
+  }
+
+  /** Schaltet das ausführliche Protokoll für diese Sitzung ein oder aus. */
+  setzeProtokoll(an: boolean) {
+    this.#uebernimmProtokoll(an);
+    return this.#versuche(async () => this.#uebernimmProtokoll((await setzeProtokoll(an)) === true));
+  }
+
+  /** Fragt, ob das Protokoll läuft (etwa in einem gelösten Fenster). */
+  ladeProtokoll() {
+    Promise.resolve(ladeProtokoll())
+      .then((an) => this.#uebernimmProtokoll(an === true))
+      .catch(() => {});
+  }
+
+  /** Zählt die Fehler, die seit dem letzten Blick dazukamen. Einträge des
+      ausführlichen Protokolls sind keine Fehler und zählen nicht. */
+  async #zaehleNeueFehler() {
+    if (!this.hauptfenster || !this.fehlerhinweis || !this.darfDebug) return;
+    if (this.berichtOffen > 0) return void (this.neueFehler = 0);
+    const stand = await Promise.resolve(ladeFehlerbericht()).catch(() => null);
+    if (!stand) return;
+    const gesehen = stand.gesehen_bis ? Date.parse(stand.gesehen_bis) : 0;
+    const ab = Math.max(this.#fehlerNeuAb, Number.isNaN(gesehen) ? 0 : gesehen);
+    this.neueFehler = stand.eintraege.filter((e) => e.quelle !== "protokoll" && Date.parse(e.zeit) > ab).length;
+  }
+
+  /** Der Hinweis auf neue Fehler wurde weggeklickt oder der Bericht angesehen. */
+  vergissNeueFehler() {
+    this.neueFehler = 0;
+    this.#fehlerNeuAb = Date.now();
+  }
+
+  /** Öffnet das Debug-Menü, wenn es erlaubt ist. */
+  oeffneDebug() {
+    if (this.darfDebug) this.oeffneEinstellungen("debug");
   }
 
   setzeRueckfrageLaden(an: boolean) {
@@ -749,6 +826,7 @@ export class Zustand {
     if (befehl === "bearbeiten.wieder") return void this.wiederhole();
     if (befehl === "bearbeiten.sichern") return void this.sichere();
     if (befehl === "app.sperren") return void this.sperre();
+    if (befehl === "debug.oeffnen") return void this.oeffneDebug();
     if (befehl === "wiki.suche") return void (this.schnellsuche = true);
     if (befehl === "ansicht.hauptmenue") return this.ansicht === "menue" ? this.weiter() : this.zumMenue();
     if (befehl.startsWith("seite:")) {

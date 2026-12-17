@@ -428,6 +428,11 @@ Sicherung und keinem Export.
 
 ## Startseite und Tastenkürzel
 
+Unter `[allgemein]` steht außerdem `fehlerhinweis` (ab Werk `true`): ob die
+App unten rechts auf neue Fehler hinweist. Das ausführliche Protokoll des
+Debug-Menüs wird nicht gespeichert; nach einem Neustart ist es aus. Seine
+Einträge stehen mit der Quelle `protokoll` im Fehlerbericht.
+
 Unter `[allgemein]` in `einstellungen.toml` steht `startseite`: womit die
 App beginnt. Möglich sind `hauptmenue` (ab Werk), `wiki`, `leseecke` und
 `tabs` (die Tabs vom letzten Mal). Unter `[tastenkuerzel]` stehen nur eigene

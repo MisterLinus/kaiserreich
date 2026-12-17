@@ -31,7 +31,7 @@ use crate::{Zustand, melde};
 
 /// Die Verzeichnisse der Arbeitsbereiche, nach ihrem Artikelordner.
 #[derive(Default)]
-pub(crate) struct Verzeichnisse(Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>);
+pub(crate) struct Verzeichnisse(pub(crate) Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>);
 
 /// Gleicht das Verzeichnis des Bereichs mit den Dateien ab und ruft `f` damit auf.
 fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen) -> Result<T, Fehler>) -> Result<T, Fehler> {

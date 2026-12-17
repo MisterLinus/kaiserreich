@@ -143,7 +143,7 @@ impl Wiki<'_> {
         self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art).map_or_else(|| art.to_string(), |a| a.name.clone())
     }
 
-    fn baum_lesen(&self, kennung: &str) -> Ergebnis<(std::path::PathBuf, Artikel, Stammbaum)> {
+    pub(super) fn baum_lesen(&self, kennung: &str) -> Ergebnis<(std::path::PathBuf, Artikel, Stammbaum)> {
         let datei = Kennung::parse(kennung).ok().and_then(|k| self.verzeichnis.datei(&k)).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?;
         let artikel = Artikel::lies_datei(&datei)?;
         let baum = artikel.kopf.stammbaum.clone().ok_or_else(|| Fehler::AufbauUngueltig(format!("„{}“ ist kein Stammbaum.", artikel.kopf.titel)))?;

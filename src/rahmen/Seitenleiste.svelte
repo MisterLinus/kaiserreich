@@ -153,6 +153,18 @@
       {/each}
     </ul>
   {/if}
+
+  {#if z.darfDebug}
+    <!-- Nur für den Admin, ganz unten, damit es im Alltag nicht stört. -->
+    <ul class="debug">
+      <li>
+        <button type="button" onclick={() => z.oeffneDebug()}>
+          <span class="name">Debug</span>
+          {#if z.neueFehler > 0}<span class="zusatz">{z.neueFehler === 1 ? "1 neuer Fehler" : `${z.neueFehler} neue Fehler`}</span>{/if}
+        </button>
+      </li>
+    </ul>
+  {/if}
 </nav>
 
 <style>
@@ -193,6 +205,12 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  /* Das Debug-Menü steht abgesetzt ganz unten. */
+  .debug {
+    margin-top: var(--abstand-4);
+    padding-top: var(--abstand-2);
+    border-top: var(--rahmen) solid var(--rand);
   }
   p {
     margin: 0 var(--abstand-2);

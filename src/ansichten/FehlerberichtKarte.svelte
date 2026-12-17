@@ -23,6 +23,8 @@
   let meldung = $state<{ art: "erfolg" | "fehler" | "info"; text: string } | null>(null);
   let fragtLeeren = $state(false);
   let alle = $state(false);
+  /** Bis wann der Bericht vor diesem Öffnen angesehen war. Was danach kam, ist neu. */
+  let neuAb = $state<number | null>(null);
 
   const lade = () =>
     Promise.resolve(ladeFehlerbericht())
@@ -30,14 +32,24 @@
       .catch((e) => (meldung = { art: "fehler", text: fehlertext(e) }));
 
   $effect(() => {
-    // Wer den Bericht öffnet, hat die Abstürze darin gesehen.
+    // Wer den Bericht öffnet, hat die Abstürze und Fehler darin gesehen.
+    z.berichtOffen++;
+    z.vergissNeueFehler();
     Promise.resolve(merkeFehlerberichtGesehen())
       .then((s) => {
         stand = s ?? null;
+        const bis = s?.gesehen_bis ? Date.parse(s.gesehen_bis) : 0;
+        neuAb = Number.isNaN(bis) ? 0 : bis;
         z.absturzHinweis = false;
       })
       .catch(() => lade());
+    return () => {
+      z.berichtOffen--;
+    };
   });
+
+  const istNeu = (zeit: string) => neuAb !== null && Date.parse(zeit) > neuAb;
+  const anzahlNeu = $derived((stand?.eintraege ?? []).filter((e) => istNeu(e.zeit)).length);
 
   $effect(() => {
     let ab: (() => void) | undefined;
@@ -81,7 +93,7 @@
     }
   }
 
-  const QUELLE: Record<Fehlerquelle, string> = { oberflaeche: "Oberfläche", kern: "Kern", absturz: "Absturz" };
+  const QUELLE: Record<Fehlerquelle, string> = { oberflaeche: "Oberfläche", kern: "Kern", absturz: "Absturz", protokoll: "Protokoll" };
   const zeit = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "medium" });
   const wann = (text: string) => {
     const datum = new Date(text);
@@ -101,12 +113,15 @@
       <p data-testid="bericht-leer">Bisher ist nichts schiefgegangen. Der Bericht ist leer.</p>
     {:else}
       <p class="klein" data-testid="bericht-anzahl">
-        {stand.eintraege.length === 1 ? "1 Eintrag" : `${stand.eintraege.length} Einträge`}, der neueste zuerst.
+        {stand.eintraege.length === 1 ? "1 Eintrag" : `${stand.eintraege.length} Einträge`}, der neueste zuerst.{anzahlNeu > 0
+          ? ` ${anzahlNeu === 1 ? "1 davon ist neu" : `${anzahlNeu} davon sind neu`} seit deinem letzten Blick.`
+          : ""}
       </p>
       <ul class="liste" aria-label="Einträge des Fehlerberichts">
         {#each gezeigt as eintrag, nr (nr)}
-          <li class:absturz={eintrag.quelle === "absturz"}>
+          <li class:absturz={eintrag.quelle === "absturz"} class:neu={istNeu(eintrag.zeit)}>
             <div class="kopf klein">
+              {#if istNeu(eintrag.zeit)}<span class="marke">Neu</span>{/if}
               <strong>{QUELLE[eintrag.quelle] ?? eintrag.quelle}</strong>
               <span class="leise">{wann(eintrag.zeit)}, Version {eintrag.version}{eintrag.anzahl > 1 ? `, ${eintrag.anzahl} Mal` : ""}</span>
             </div>
@@ -161,6 +176,16 @@
   }
   li.absturz {
     border-color: var(--gefahr);
+  }
+  li.neu {
+    border-left: calc(3 * var(--rahmen)) solid var(--akzent);
+  }
+  .marke {
+    padding: 0 var(--abstand-2);
+    border-radius: var(--ecke-rund);
+    background: var(--akzent);
+    color: var(--auf-akzent);
+    font-weight: 600;
   }
   .kopf {
     display: flex;

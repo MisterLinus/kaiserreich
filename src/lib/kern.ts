@@ -1,8 +1,43 @@
 // Einzige Stelle, an der die Oberfläche mit dem Rust-Kern spricht.
 // Alle Aufrufe laufen über diese Datei, damit sie in Tests ersetzbar bleiben.
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as rufeKern } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Effekt } from "./effekte";
+
+// ---------- Ausführliches Protokoll ----------
+
+/** Ob das ausführliche Protokoll des Debug-Menüs läuft. Nur für diese Sitzung. */
+let protokollAn = false;
+/** Aufrufe, die länger dauern, landen im ausführlichen Protokoll. */
+const LANGSAM_MS = 500;
+
+/** Die Oberfläche weiß, ob das Protokoll läuft (die Hülle meldet es). */
+export function merkeProtokoll(an: boolean) {
+  protokollAn = an;
+}
+
+/** Jeder Aufruf des Kerns. Läuft das ausführliche Protokoll, hält er langsame
+    und fehlgeschlagene Aufrufe fest: nur Befehl, Dauer und Fehlermeldung, nie
+    die übergebenen Daten. */
+function invoke<T>(befehl: string, daten?: Parameters<typeof rufeKern>[1], optionen?: Parameters<typeof rufeKern>[2]): Promise<T> {
+  if (!protokollAn || befehl === "protokoll_melden") return rufeKern<T>(befehl, daten, optionen);
+  const start = performance.now();
+  const melde = (fehler: string | null) => {
+    const dauer = Math.round(performance.now() - start);
+    if (fehler === null && dauer < LANGSAM_MS) return;
+    Promise.resolve(rufeKern<void>("protokoll_melden", { befehl, dauerMs: dauer, fehler })).catch(() => {});
+  };
+  return Promise.resolve(rufeKern<T>(befehl, daten, optionen)).then(
+    (wert) => {
+      melde(null);
+      return wert;
+    },
+    (grund) => {
+      melde(fehlertext(grund).slice(0, 2000));
+      throw grund;
+    },
+  );
+}
 
 
 export interface AppInfo {
@@ -79,6 +114,8 @@ export interface Allgemein {
   rueckfrage_laden?: boolean;
   /** Womit die App nach dem Start beginnt. Fehlt die Angabe, mit dem Hauptmenü. */
   startseite?: Startseite;
+  /** Ob die App unten rechts auf neue Fehler hinweist. Fehlt die Angabe, tut sie es. */
+  fehlerhinweis?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -1478,7 +1515,7 @@ export const waehleBild = (id: string) => invoke<string | null>("wiki_bild_waehl
 
 // ---------- Fehlerbericht ----------
 
-export type Fehlerquelle = "oberflaeche" | "kern" | "absturz";
+export type Fehlerquelle = "oberflaeche" | "kern" | "absturz" | "protokoll";
 
 export interface Fehlereintrag {
   zeit: string;
@@ -1497,7 +1534,65 @@ export interface Fehlerberichtstand {
   datei: string;
   /** Abstürze, seit der Bericht zuletzt angesehen wurde. */
   neue_abstuerze: number;
+  /** Bis wann der Bericht zuvor angesehen war; neuere Einträge sind neu. */
+  gesehen_bis?: string | null;
 }
+
+// ---------- Debug-Menü ----------
+
+export interface Ordnergroesse {
+  name: string;
+  bytes: number;
+  dateien: number;
+}
+
+export interface Systemangaben {
+  app: string;
+  version: string;
+  formatversion: number;
+  betriebssystem: string;
+  datenordner: string;
+  ortsart: string;
+  frei_bytes: number | null;
+  ordner: Ordnergroesse[];
+  sitzung_sekunden: number;
+}
+
+export interface Berichtsdatei {
+  name: string;
+  inhalt: string;
+}
+
+export type Fundart = "kaputter_verweis" | "doppelte_kennung" | "ohne_kategorie" | "bild_fehlt" | "stammbaum" | "unlesbar";
+
+export interface Fund {
+  art: Fundart;
+  kennung: string | null;
+  titel: string;
+  stammbaum: boolean;
+  text: string;
+  datei: string | null;
+}
+
+export interface Pruefbericht {
+  artikel: number;
+  funde: Fund[];
+}
+
+export const ladeSystemangaben = () => invoke<Systemangaben>("debug_system");
+export const ladeBerichtsvorschau = () => invoke<Berichtsdatei[]>("debug_bericht_vorschau");
+/** Öffnet den Speichern-Dialog (Vorschlag: Desktop). Liefert den Pfad oder null. */
+export const speichereBerichtZip = () => invoke<string | null>("debug_bericht_speichern");
+/** Prüft das Wiki eines Arbeitsbereichs. Ändert nichts. */
+export const pruefeWiki = (id: string) => invoke<Pruefbericht>("debug_pruefen", { id });
+/** Baut Verzeichnis und Suchindex neu auf. Liefert die Zahl der Artikel. */
+export const baueSuchindexNeu = (id: string) => invoke<number>("debug_suchindex_neu", { id });
+/** Vergisst die verkleinerten Bilder. Liefert, wie viele es waren. */
+export const erneuereVorschaubilder = () => invoke<number>("debug_vorschaubilder_neu");
+export const oeffneAppOrdner = (welcher: "daten" | "sicherungen" | "bericht") => invoke<void>("debug_ordner_oeffnen", { welcher });
+export const setzeProtokoll = (an: boolean) => invoke<boolean>("protokoll_setzen", { an });
+export const ladeProtokoll = () => invoke<boolean>("protokoll_stand");
+export const setzeFehlerhinweis = (an: boolean) => invoke<Allgemein>("fehlerhinweis_setzen", { an });
 
 export const ladeFehlerbericht = () => invoke<Fehlerberichtstand>("fehlerbericht");
 /** Hält einen Fehler der Oberfläche im Bericht fest. Bleibt auf diesem Gerät. */
@@ -1559,6 +1654,7 @@ export function hoere<T>(
     | "einspielen"
     | "kanka"
     | "fehlerbericht"
+    | "protokoll"
     | "datenwechsel",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {

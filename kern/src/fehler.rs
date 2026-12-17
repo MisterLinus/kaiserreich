@@ -179,6 +179,9 @@ pub enum Fehler {
     #[error("Der Browser ließ sich nicht öffnen: {grund}")]
     BrowserFehlt { grund: String },
 
+    #[error("Der Ordner {pfad} ließ sich nicht öffnen: {grund}")]
+    OrdnerNichtGeoeffnet { pfad: PathBuf, grund: String },
+
     #[error("Zugriff auf {pfad} fehlgeschlagen: {quelle}")]
     Datei {
         pfad: PathBuf,
@@ -253,6 +256,7 @@ impl Fehler {
             Fehler::ArtikelGeaendert(_) => "artikel_geaendert",
             Fehler::KategorieNichtLeer { .. } => "kategorie_nicht_leer",
             Fehler::BrowserFehlt { .. } => "browser_fehlt",
+            Fehler::OrdnerNichtGeoeffnet { .. } => "ordner_nicht_geoeffnet",
             Fehler::Datei { .. } => "datei",
         }
     }

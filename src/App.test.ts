@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
 vi.mock("./lib/kern", async (original) => ({
   ...(await original<typeof import("./lib/kern")>()),
@@ -90,6 +90,16 @@ vi.mock("./lib/kern", async (original) => ({
   leereFehlerbericht: vi.fn(),
   ladeFehlerberichtText: vi.fn(),
   speichereFehlerbericht: vi.fn(),
+  ladeSystemangaben: vi.fn(),
+  ladeBerichtsvorschau: vi.fn(),
+  speichereBerichtZip: vi.fn(),
+  pruefeWiki: vi.fn(),
+  baueSuchindexNeu: vi.fn(),
+  erneuereVorschaubilder: vi.fn(),
+  oeffneAppOrdner: vi.fn(),
+  setzeProtokoll: vi.fn(),
+  ladeProtokoll: vi.fn(),
+  setzeFehlerhinweis: vi.fn(),
   ladeNutzung: vi.fn(),
   setzeNutzungsbereich: vi.fn(),
   dateiUrl: vi.fn((pfad: string) => `asset://${pfad}`),
@@ -178,6 +188,14 @@ import {
   leereFehlerbericht,
   ladeFehlerberichtText,
   speichereFehlerbericht,
+  ladeSystemangaben,
+  ladeBerichtsvorschau,
+  speichereBerichtZip,
+  pruefeWiki,
+  baueSuchindexNeu,
+  erneuereVorschaubilder,
+  setzeProtokoll,
+  setzeFehlerhinweis,
   ladeNutzung,
   setzeNutzungsbereich,
   type Fehlerberichtstand,
@@ -453,6 +471,8 @@ beforeEach(() => {
   vi.mocked(holeEinspielergebnis).mockResolvedValue(null);
   vi.mocked(ladeFehlerbericht).mockResolvedValue(leererBericht);
   vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue(leererBericht);
+  vi.mocked(setzeProtokoll).mockImplementation(async (an) => an);
+  vi.mocked(setzeFehlerhinweis).mockImplementation(async (an) => ({ ...bedienung.allgemein, fehlerhinweis: an }));
   vi.mocked(setzeNutzungsbereich).mockResolvedValue();
   vi.mocked(meldeFehler).mockResolvedValue();
   vi.mocked(setzeRueckfrageLaden).mockImplementation(async (an) => ({ eingerichtet: true, rueckfrage_laden: an }));
@@ -896,7 +916,7 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Sicherung", "Updates", "Nutzungszeit", "Sonstiges"]);
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Sicherung", "Updates", "Nutzungszeit", "Sonstiges", "Debug"]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
     expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Datenordner", "Einstellungen je Arbeitsbereich"]);
@@ -908,7 +928,8 @@ describe("Einstellungen in Kategorien", () => {
       ["Hotkeys", ["Tastenkürzel"]],
       ["Sicherheit", ["Admin-Passwort"]],
       ["Sicherung", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
-      ["Sonstiges", ["Über Kaiserreich", "Fehlerbericht", "Bausteine des Designs"]],
+      ["Debug", ["Debug", "Hinweise und Protokoll", "Fehlerbericht"]],
+      ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
     ];
     for (const [name, karten] of erwartet) {
       await kategorie(name);
@@ -938,7 +959,7 @@ describe("Einstellungen in Kategorien", () => {
     await druecke(",", { ctrlKey: true });
     const nav = screen.getByRole("navigation", { name: "Kategorien der Einstellungen" });
     await fireEvent.keyDown(nav, { key: "ArrowLeft" });
-    expect(inhalt()).toContain("Über Kaiserreich");
+    expect(inhalt(), "links von Allgemeines steht zuletzt das Debug-Menü").toContain("Hinweise und Protokoll");
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
     expect(inhalt(), "Fenster und Bildschirmschoner stehen jetzt unter Darstellung").toEqual(["Einstellungen", "Aussehen", "Fenster", "Bildschirmschoner"]);
@@ -2593,6 +2614,151 @@ describe("Aus Datei einspielen", () => {
   });
 });
 
+describe("Debug-Menü", () => {
+  const melde = (ereignis: string, inhalt: unknown) =>
+    vi.mocked(hoere).mock.calls.filter((c) => c[0] === ereignis).forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt }));
+  const neu = (minuten: number) => new Date(Date.now() + minuten * 60_000).toISOString();
+  async function oeffne(reiter?: string) {
+    await bereit();
+    await druecke("D", { ctrlKey: true, shiftKey: true });
+    await screen.findByRole("tablist", { name: "Bereiche des Debug-Menüs" });
+    if (reiter) await fireEvent.click(screen.getByRole("tab", { name: reiter }));
+  }
+
+  it("geht mit Strg+Umschalt+D auf und hat fünf Reiter", async () => {
+    await oeffne();
+    const reiter = within(screen.getByRole("tablist", { name: "Bereiche des Debug-Menüs" })).getAllByRole("tab");
+    expect(reiter.map((r) => r.textContent?.trim())).toEqual(["Fehler", "Fehlerbericht erstellen", "Datenprüfung", "Werkzeuge", "System"]);
+    expect(reiter[0].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("zeigt einen neuen Fehler mit Zeit, Quelle und Text und weist unten rechts darauf hin", async () => {
+    await bereit();
+    const eintrag = { zeit: neu(1), version: "9.9.9", quelle: "kern" as const, meldung: "Testfehler: Datei fehlt", details: "probe.md", anzahl: 1 };
+    vi.mocked(ladeFehlerbericht).mockResolvedValue({ ...leererBericht, eintraege: [eintrag], gesehen_bis: null });
+    melde("fehlerbericht", null);
+    const hinweis = await screen.findByTestId("fehler-hinweis");
+    expect(hinweis.textContent).toContain("Gerade ist ein Fehler aufgetreten.");
+
+    vi.mocked(merkeFehlerberichtGesehen).mockResolvedValue({ ...leererBericht, eintraege: [eintrag], gesehen_bis: null });
+    await fireEvent.click(within(hinweis).getByRole("button", { name: "Ansehen" }));
+    const zeile = within(await screen.findByRole("list", { name: "Einträge des Fehlerberichts" })).getAllByRole("listitem")[0];
+    expect(zeile.textContent).toContain("Neu");
+    expect(zeile.textContent).toContain("Kern");
+    expect(zeile.textContent).toContain("Testfehler: Datei fehlt");
+    expect(zeile.textContent).toMatch(/\d{2}\.\d{2}\.\d{4}/);
+    await waitFor(() => expect(screen.queryByTestId("fehler-hinweis"), "angesehen ist angesehen").toBeNull());
+  });
+
+  it("weist nicht auf Fehler hin, wenn der Hinweis aus ist, und nie auf Protokolleinträge", async () => {
+    await oeffne();
+    const schalter = screen.getByRole("switch", { name: /Unten rechts auf neue Fehler hinweisen/ }) as HTMLInputElement;
+    expect(schalter.checked).toBe(true);
+    await fireEvent.click(schalter);
+    expect(setzeFehlerhinweis).toHaveBeenCalledWith(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Allgemeines" }));
+    vi.mocked(ladeFehlerbericht).mockResolvedValue({ ...leererBericht, eintraege: [{ zeit: neu(1), version: "9.9.9", quelle: "kern", meldung: "aus", anzahl: 1 }] });
+    melde("fehlerbericht", null);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("fehler-hinweis"), "ausgeschaltet: kein Hinweis").toBeNull();
+
+    melde("allgemein", { ...bedienung.allgemein, fehlerhinweis: true });
+    vi.mocked(ladeFehlerbericht).mockResolvedValue({ ...leererBericht, eintraege: [{ zeit: neu(2), version: "9.9.9", quelle: "protokoll", meldung: "wiki_suche brauchte 900 ms", anzahl: 1 }] });
+    melde("fehlerbericht", null);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("fehler-hinweis"), "Protokoll ist kein Fehler").toBeNull();
+  });
+
+  it("schaltet das ausführliche Protokoll nur für diese Sitzung ein", async () => {
+    await oeffne();
+    const schalter = () => screen.getByRole("switch", { name: /Ausführliches Protokoll für diese Sitzung/ }) as HTMLInputElement;
+    expect(schalter().checked).toBe(false);
+    await fireEvent.click(schalter());
+    expect(setzeProtokoll).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(schalter().checked).toBe(true));
+    cleanup();
+    await oeffne();
+    expect(schalter().checked, "nach einem Neustart ist es wieder aus").toBe(false);
+  });
+
+  it("zeigt den Inhalt des Fehlerberichts, bevor er als Zip gespeichert wird", async () => {
+    vi.mocked(ladeBerichtsvorschau).mockResolvedValue([
+      { name: "system.txt", inhalt: "Kaiserreich 9.9.9\nWindows 11" },
+      { name: "einstellungen.toml", inhalt: "[schutz]\nhash = \"(entfernt)\"" },
+    ]);
+    vi.mocked(speichereBerichtZip).mockResolvedValue("C:\\Users\\linus\\Desktop\\Kaiserreich-Fehlerbericht.zip");
+    await oeffne("Fehlerbericht erstellen");
+    const speichern = screen.getByRole("button", { name: "Als Zip speichern …" }) as HTMLButtonElement;
+    expect(speichern.disabled, "erst ansehen, dann speichern").toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Inhalt ansehen" }));
+    const liste = within(await screen.findByRole("list", { name: "Inhalt des Fehlerberichts" }));
+    expect(liste.getByText("system.txt")).toBeTruthy();
+    expect(liste.getByText(/\(entfernt\)/)).toBeTruthy();
+    await fireEvent.click(speichern);
+    expect(await screen.findByText(/Der Fehlerbericht liegt jetzt hier: .*Kaiserreich-Fehlerbericht\.zip/)).toBeTruthy();
+  });
+
+  it("prüft die Daten nur auf Knopfdruck und öffnet einen Fund in einem neuen Tab", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(pruefeWiki).mockResolvedValue({
+      artikel: 12,
+      funde: [
+        { art: "kaputter_verweis", kennung: "kurt00001", titel: "Kurt", stammbaum: false, text: "Verweis auf „fehlt0001“ führt ins Leere.", datei: "Personen/Kurt.md" },
+        { art: "stammbaum", kennung: "baum00001", titel: "Haus Algavia", stammbaum: true, text: "Person garv kommt doppelt vor.", datei: null },
+        { art: "unlesbar", kennung: null, titel: "Kaputt.md", stammbaum: false, text: "Die Datei lässt sich nicht lesen.", datei: "Kaputt/Kaputt.md" },
+      ],
+    });
+    await oeffne("Datenprüfung");
+    expect(pruefeWiki, "die Prüfung läuft nicht von selbst").not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Prüfung starten" }));
+    expect((await screen.findByTestId("pruefung-ergebnis")).textContent).toContain("12 Artikel geprüft, 3 Funde.");
+    expect(pruefeWiki).toHaveBeenCalledWith(welt.id);
+    expect(screen.getByRole("region", { name: "Verweise ins Leere" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Reparieren/ }), "nur ein Bericht, kein Reparieren").toBeNull();
+    // Nur die Tabs der Arbeitsfläche, nicht die Reiter des Debug-Menüs.
+    const arbeitstabs = () => screen.getAllByRole("tab").filter((t) => !t.closest('[role="tablist"][aria-label="Bereiche des Debug-Menüs"]'));
+    const vorher = arbeitstabs().length;
+    await fireEvent.click(screen.getByRole("button", { name: "Kurt" }));
+    await waitFor(() => expect(arbeitstabs().length).toBe(vorher + 1));
+    await fireEvent.click(screen.getByRole("tab", { name: "Einstellungen" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Haus Algavia (Stammbaum)" }));
+    await waitFor(() => expect(arbeitstabs().length).toBe(vorher + 2));
+  });
+
+  it("baut den Suchindex neu und erneuert die verkleinerten Bilder", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(baueSuchindexNeu).mockResolvedValue(1534);
+    vi.mocked(erneuereVorschaubilder).mockResolvedValue(7);
+    await oeffne("Werkzeuge");
+    await fireEvent.click(screen.getByRole("button", { name: "Suchindex neu aufbauen" }));
+    expect(await screen.findByText("Der Suchindex ist neu aufgebaut, mit 1534 Artikeln. Kein Artikel wurde verändert.")).toBeTruthy();
+    expect(baueSuchindexNeu).toHaveBeenCalledWith(welt.id);
+    await fireEvent.click(screen.getByRole("button", { name: "Verkleinerte Bilder neu erzeugen" }));
+    expect(await screen.findByText("7 verkleinerte Bilder entstehen beim nächsten Ansehen neu.")).toBeTruthy();
+  });
+
+  it("zeigt Version, Datenordner, freien Speicher und die Sitzung", async () => {
+    vi.mocked(ladeSystemangaben).mockResolvedValue({
+      app: "Kaiserreich",
+      version: "9.9.9",
+      formatversion: 1,
+      betriebssystem: "Windows 11 Home 24H2 (Build 26100)",
+      datenordner: "D:\\Datenordner Kaiserreich",
+      ortsart: "selbst gewählt",
+      frei_bytes: 5 * 1024 ** 3,
+      ordner: [{ name: "welten", bytes: 2048, dateien: 3 }],
+      sitzung_sekunden: 600,
+    });
+    await oeffne("System");
+    const angaben = await screen.findByTestId("systemangaben");
+    expect(angaben.textContent).toContain("Kaiserreich 9.9.9");
+    expect(angaben.textContent).toContain("Windows 11 Home 24H2");
+    expect(angaben.textContent).toContain("5 GB");
+    expect(angaben.textContent).toContain("10 Min.");
+    expect(within(screen.getByRole("list", { name: "Größen der Ordner" })).getByText("2 KB, 3 Dateien")).toBeTruthy();
+  });
+});
+
 describe("Updates", () => {
   const angebot = { version: "10.0.0", name: "Winterausgabe", notizen: "- Neu: Wiki\n- Behoben: Kleinigkeiten", seite: "https://github.com/MisterLinus/kaiserreich/releases/tag/v10.0.0", groesse: 8 * 1024 * 1024, veroeffentlicht: "2026-12-20T10:00:00Z" };
   const mitUpdate: Updatestand = { ...keinUpdate, geprueft: "2026-12-21T08:00:00Z", angebot };
@@ -2737,7 +2903,7 @@ describe("Fehlerbericht", () => {
   async function oeffne() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Sonstiges");
+    await kategorie("Debug");
   }
 
   it("ist leer, solange nichts schiefging, und sagt, dass nichts das Gerät verlässt", async () => {
@@ -2801,7 +2967,7 @@ describe("Fehlerbericht", () => {
     expect(hinweis.textContent).toContain("Die App wurde beim letzten Mal unerwartet beendet.");
     await fireEvent.click(within(hinweis).getByRole("button", { name: "Fehlerbericht ansehen" }));
     const nav = within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getByRole("button", { name: "Sonstiges" }).getAttribute("aria-current"), "der Fehlerbericht steht unter Sonstiges").toBe("page");
+    expect(nav.getByRole("button", { name: "Debug" }).getAttribute("aria-current"), "der Fehlerbericht steht im Debug-Menü").toBe("page");
     expect(screen.getByRole("heading", { level: 2, name: "Fehlerbericht" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("absturz-hinweis"), "angesehen ist angesehen").toBeNull());
     expect(merkeFehlerberichtGesehen).toHaveBeenCalled();

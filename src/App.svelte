@@ -94,6 +94,8 @@
   const updateHinweis = $derived(
     z.hauptfenster && !z.einrichtung && z.update?.angebot && !z.update.laeuft && z.updateSpaeter !== z.update.angebot.version ? z.update.angebot : null,
   );
+  /** Neue Fehler: ein kleiner Hinweis unten rechts, nur für den Admin, abschaltbar. */
+  const fehlerHinweis = $derived(z.hauptfenster && !z.einrichtung && z.fehlerhinweis && z.darfDebug && z.neueFehler > 0);
 
   const tasten = $derived(
     belegung([...BEFEHLE, ...alleSeiten(z.bereiche).map((s) => seitenbefehl(s.seite, s.titel))], z.kuerzel),
@@ -199,7 +201,7 @@
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
       </div>
     {/if}
-    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung)}
+    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis}
       <!-- Benachrichtigungen stehen unten rechts und verdecken nichts Wichtiges. -->
       <aside class="benachrichtigungen" aria-label="Benachrichtigungen">
         {#if updateHinweis}
@@ -215,6 +217,18 @@
                 }}>Ansehen</Knopf
               >
               <Knopf art="still" onclick={() => (z.updateSpaeter = updateHinweis.version)}>Später</Knopf>
+            </div>
+          </div>
+        {/if}
+        {#if fehlerHinweis}
+          <div class="benachrichtigung" data-testid="fehler-hinweis" role="status">
+            <p>
+              <strong>{z.neueFehler === 1 ? "Gerade ist ein Fehler aufgetreten." : `Gerade sind ${z.neueFehler} Fehler aufgetreten.`}</strong>
+              Einzelheiten stehen im Debug-Menü.
+            </p>
+            <div class="reihe">
+              <Knopf onclick={() => z.oeffneDebug()}>Ansehen</Knopf>
+              <Knopf art="still" onclick={() => z.vergissNeueFehler()}>Schließen</Knopf>
             </div>
           </div>
         {/if}

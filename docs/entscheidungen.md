@@ -73,6 +73,9 @@ Einträge vor diesem Tag tragen das Datum, an dem sie fielen, soweit bekannt.
 | E-041 | 17.12.2026 | Bestätigt | KI | Agentenbegrenzung gehört zur KI-Verwaltung in der KI-Phase nach Phase 4. | |
 | E-042 | 17.12.2026 | Bestätigt | Phase 3 | Debug-Menü als eigener Schritt in Phase 3, mit „Fehlerbericht erstellen“. Pet-Teile kommen in Phase 6. | Fehler wie der Garvius-Fall wären schneller gefunden. |
 | E-043 | 17.12.2026 | Bestätigt | nach Phase 3 | Prototypen-Testansicht und Gestaltungsmenü kommen nach Phase 3 in den Fahrplan und wachsen schrittweise. | |
+| E-049 | 17.12.2026 | Bestätigt | Arbeitsweise | Vor jedem Schritt wird Linus der Plan vorgestellt: was gebaut wird, wie es sich bedient, die Abnahmekriterien und Fragen zur Ausgestaltung mit Vorschlag. Gebaut wird erst nach dem Go. | „Ich möchte, dass du mir immer vor einem Schritt den aktuellen Plan für den Schritt vorstellst.“ |
+| E-050 | 17.12.2026 | Bestätigt | Wiki-Daten | „Die Tiefen“ (die Dimension der Tiefenwesen) wird nie automatisch verlinkt, nur von Hand mit @. Umgesetzt über die vorhandenen Ausnahmen der Verlinkung (Seitenleiste › Verlinkung › Ausnahmen, je Schreibweise); kein Bau nötig. Bestehende Verweise prüft ein Auftrag an ChatGPT. | „Die Tiefen“ meint im Text oft Tiefsee oder Höhlen. |
+| E-051 | 17.12.2026 | Bestätigt | Phase 3 | Debug-Menü (Umsetzung von E-042): nur für den Admin; erreichbar über Einstellungen › Debug, ganz unten in der Seitenleiste und Strg+Umschalt+D, nicht über das Esc-Menü. Fehlerbericht als Zip mit „Speichern unter“ (Desktop), Hinweis auf neue Fehler unten rechts (abschaltbar), Datenprüfung nur auf Knopfdruck und ohne Reparieren, ausführliches Protokoll je Sitzung, schlicht wie die Einstellungen. „Andocken“ wandert ab Werk auf Strg+Umschalt+A. | Linus' Antworten auf den Plan, 17.12.2026. |
 
 ## Vorgemerkt
 

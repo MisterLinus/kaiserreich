@@ -40,8 +40,11 @@ einer KI ist bis dahin „Offen“.
 
 Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 
-1. **Erst das Go.** Geändert wird nur, wenn Linus ausdrücklich Go gegeben hat.
-   Eine Frage nach der Ursache ist kein Go zum Beheben.
+1. **Erst der Plan, dann das Go.** Vor jedem Schritt bekommt Linus den Plan:
+   was gebaut wird, wie es sich bedient, die Abnahmekriterien und Fragen zur
+   Ausgestaltung mit Vorschlag (E-049). Geändert wird nur, wenn Linus
+   ausdrücklich Go gegeben hat. Eine Frage nach der Ursache ist kein Go zum
+   Beheben.
 2. **Abnahmekriterien vor dem Bau.** Vor jedem Schritt stehen die
    Abnahmekriterien fest: was am Ende nachweisbar gehen muss und welche Inhalte
    unverändert bleiben müssen. Sie stehen im Fahrplan beim Schritt.
@@ -119,6 +122,9 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 - Freigaben: „Für alle“, „Nur Spielleitung“, in Phase 3 zusätzlich für
   einzelne Spieler, mit einem Schalter für alles (E-022).
 - Verweise von Öffentlichem auf Geheimes zeigen Spielern Klartext ohne Link.
+- Das **Debug-Menü** ist nur für den Admin: Spieler sehen es weder in den
+  Einstellungen noch in der Seitenleiste, und Strg+Umschalt+D tut für sie
+  nichts. Gesperrt ist es auch für den Admin zu (E-051).
 
 ## 7. Medien
 
@@ -142,6 +148,11 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 - Die Oberfläche spricht nur über `src/lib/kern.ts` mit Rust.
 - Version steht in `package.json` und der obersten `Cargo.toml`.
 - Rust-Code ist von Hand formatiert; `cargo fmt` läuft nie über das Ganze.
+- **Fehler und Diagnose** (E-051): Fehler aus Oberfläche, Kern und Abstürzen
+  landen im Fehlerbericht unter `.app/`. Das Debug-Menü zeigt sie, packt einen
+  Bericht als Zip ohne Geheimnisse (Schlüssel mit Passwort, Hash, Schlüssel,
+  Token, Code und Ähnlichem werden entfernt; Artikeltexte kommen nie hinein)
+  und prüft die Daten nur lesend (`kern/src/wiki/pruefung.rs`).
 
 ## 10. Fahrplan in Kürze
 

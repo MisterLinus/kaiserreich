@@ -7,6 +7,7 @@
 
 pub mod aufbauen;
 pub mod listen;
+pub mod pruefung;
 pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;

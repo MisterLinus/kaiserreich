@@ -3,7 +3,7 @@
 //! `kern/src/nutzung.rs`).
 
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -47,10 +47,22 @@ pub(crate) fn richte_absturzmeldung_ein() {
     }));
 }
 
-/// Hält einen Fehler aus Kern oder Hülle fest. Geht auch gesperrt.
+/// Die App, damit ein festgehaltener Fehler gleich alle Fenster erreicht.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// Merkt sich die App für die Meldung neuer Fehler.
+pub(crate) fn merke_app(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+}
+
+/// Hält einen Fehler aus Kern oder Hülle fest. Geht auch gesperrt. Die
+/// Fenster erfahren davon und können unten rechts darauf hinweisen.
 pub(crate) fn halte_fest(zustand: &Zustand, quelle: Quelle, meldung: &str, details: &str) {
     if let Ok(daten) = zustand.datenordner_offen() {
         daten.fehlerbericht().melde(quelle, meldung, details);
+        if let Some(app) = APP.get() {
+            melde(app, "fehlerbericht", "app", ());
+        }
     }
 }
 
@@ -61,11 +73,18 @@ pub(crate) struct Berichtstand {
     datei: String,
     /// Abstürze, seit der Bericht zuletzt angesehen wurde.
     neue_abstuerze: usize,
+    /// Bis wann der Bericht zuvor angesehen war. Neuere Einträge sind neu.
+    gesehen_bis: Option<String>,
 }
 
 fn berichtstand(zustand: &Zustand) -> Result<Berichtstand, Fehler> {
     let bericht = zustand.datenordner_offen()?.fehlerbericht();
-    Ok(Berichtstand { eintraege: bericht.lies(), datei: bericht.datei().to_string_lossy().into_owned(), neue_abstuerze: bericht.neue_abstuerze() })
+    Ok(Berichtstand {
+        eintraege: bericht.lies(),
+        datei: bericht.datei().to_string_lossy().into_owned(),
+        neue_abstuerze: bericht.neue_abstuerze(),
+        gesehen_bis: bericht.gesehen_bis().map(|z| z.to_string()),
+    })
 }
 
 #[tauri::command]
@@ -83,11 +102,13 @@ pub(crate) fn fehler_melden(app: AppHandle, zustand: State<'_, Zustand>, meldung
     melde(&app, "fehlerbericht", "app", ());
 }
 
-/// Merkt sich, dass der Bericht angesehen wurde.
+/// Merkt sich, dass der Bericht angesehen wurde. Der Stand nennt noch, bis
+/// wann er zuvor angesehen war, damit Neues markiert bleibt.
 #[tauri::command]
 pub(crate) fn fehlerbericht_gesehen(zustand: State<'_, Zustand>) -> Result<Berichtstand, Fehler> {
+    let vorher = berichtstand(&zustand)?;
     zustand.datenordner_offen()?.fehlerbericht().merke_gesehen();
-    berichtstand(&zustand)
+    Ok(Berichtstand { neue_abstuerze: 0, ..vorher })
 }
 
 #[tauri::command]

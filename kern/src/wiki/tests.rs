@@ -1347,3 +1347,113 @@ fn stammbaeume_ziehen_zu_den_familien() {
     assert_eq!((e.typ.as_str(), e.unter.as_deref()), ("fam", Some("Stammbäume")));
     assert_eq!(stammbaeume_zu_familien(&b, &v).unwrap(), 0, "ein zweites Mal ändert nichts");
 }
+
+// ---------- Datenprüfung ----------
+
+/// Alle Dateien eines Ordners mit Inhalt und Zeitstempel, um zu sehen, ob
+/// sich etwas geändert hat.
+fn schnappschuss(ordner: &Path) -> Vec<(std::path::PathBuf, Vec<u8>, Option<std::time::SystemTime>)> {
+    let mut aus = Vec::new();
+    let mut offen = vec![ordner.to_path_buf()];
+    while let Some(o) = offen.pop() {
+        for e in fs::read_dir(&o).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                offen.push(p);
+            } else {
+                aus.push((p.clone(), fs::read(&p).unwrap(), fs::metadata(&p).unwrap().modified().ok()));
+            }
+        }
+    }
+    aus.sort_by(|a, b| a.0.cmp(&b.0));
+    aus
+}
+
+/// Abnahme: Die Datenprüfung findet in einer Testkopie mit eingebauten
+/// Fehlern jeden davon und ändert keine Datei.
+#[test]
+fn datenpruefung_findet_jeden_fehler_und_aendert_nichts() {
+    use super::pruefung::Fundart;
+    let (ort, _, mut aufbau) = welt();
+    let a = ort.path();
+    // Eingebaute Fehler zu denen aus der Welt (Verweis auf „niemand01“,
+    // Mitgliedschaft „fehlt0001“, zwei fehlende Bilder):
+    schreibe(a, "Doppelt/Kurt.md", &artikel("kurt00001", "Kurt Zwei", "lebewesen", "NPC", "", "Noch ein Kurt."));
+    schreibe(a, "Lose/Ohne.md", &artikel("ohnekat01", "Ohne Kategorie", "\"\"", "", "", "Nichts."));
+    schreibe(a, "Lose/Fremd.md", &artikel("fremdkat1", "Fremde Kategorie", "gibtsnicht", "", "", "Nichts."));
+    schreibe(a, "Lose/Falsch.md", &artikel("falsch001", "Falsche Unterkategorie", "welt", "Meere", "", "Nichts."));
+    schreibe(a, "Lebewesen/NPC/Garv.md", &artikel("garv00001", "Garv", "lebewesen", "NPC", "felder:\n  volk:\n  - eisvolk01\n  mitgliedschaft:\n  - eisvolk01\n", "Kaiser."));
+    schreibe(
+        a,
+        "Lebewesen/Stammbaum/Baum.md",
+        &artikel(
+            "baum00001",
+            "Baum der Garven",
+            "lebewesen",
+            "Sonstiges",
+            "stammbaum:\n  rahmen: gold\n  familie: haus00001\n  personen:\n  - id: garv00001\n    x: 0\n    \"y\": 0\n  - id: weg000001\n    x: 100\n    \"y\": 0\n  - id: garv00001\n    x: 200\n    \"y\": 0\n  - id: platz-1\n    name: Mutter\n    x: 0\n    \"y\": -300\n  linien:\n  - von: garv00001\n    art: eltern\n    nach: platz-9\n",
+            "",
+        ),
+    );
+    schreibe(a, "Kaputt/Kaputt.md", "---\nid: [nicht lesbar\n---\n");
+    // Garv trägt das Eisvolk als Volk und als Mitgliedschaft; beide Felder erscheinen im Stammbaum.
+    for f in aufbau.kategorien.iter_mut().flat_map(|k| k.felder.iter_mut()) {
+        if f.kennung == "volk" || f.kennung == "mitgliedschaft" {
+            f.im_stammbaum = true;
+        }
+    }
+    let mut v = Verzeichnis::neu(a);
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let vorher = schnappschuss(a);
+    let bericht = Wiki::neu(&v, &aufbau, &medien).pruefe();
+    assert_eq!(schnappschuss(a), vorher, "die Prüfung ändert keine Datei");
+
+    let hat = |art: Fundart, kennung: Option<&str>, teil: &str| {
+        bericht.funde.iter().any(|f| f.art == art && f.kennung.as_deref() == kennung && f.text.contains(teil))
+    };
+    let texte: Vec<String> = bericht.funde.iter().map(|f| format!("{:?} {:?} {}", f.art, f.kennung, f.text)).collect();
+    let alle = texte.join("\n");
+    assert!(hat(Fundart::KaputterVerweis, Some("berta0001"), "niemand01"), "{alle}");
+    assert!(hat(Fundart::KaputterVerweis, Some("berta0001"), "Mitgliedschaft"), "{alle}");
+    assert!(hat(Fundart::DoppelteKennung, Some("kurt00001"), "2 Dateien"), "{alle}");
+    assert!(hat(Fundart::OhneKategorie, Some("ohnekat01"), "keine Kategorie"), "{alle}");
+    assert!(hat(Fundart::OhneKategorie, Some("fremdkat1"), "gibtsnicht"), "{alle}");
+    assert!(hat(Fundart::OhneKategorie, Some("falsch001"), "Meere"), "{alle}");
+    assert!(hat(Fundart::BildFehlt, Some("berta0001"), "figuren/berta.png"), "{alle}");
+    assert!(hat(Fundart::BildFehlt, Some("karte0001"), "karten/nord.png"), "{alle}");
+    assert!(hat(Fundart::Stammbaum, Some("garv00001"), "Eisvolk"), "doppeltes Zeichen wie im Fall Garvius\n{alle}");
+    assert!(hat(Fundart::Stammbaum, Some("baum00001"), "weg000001"), "{alle}");
+    assert!(hat(Fundart::Stammbaum, Some("baum00001"), "doppelt"), "{alle}");
+    assert!(hat(Fundart::Stammbaum, Some("baum00001"), "platz-9"), "{alle}");
+    assert!(hat(Fundart::Stammbaum, Some("baum00001"), "haus00001"), "{alle}");
+    assert!(bericht.funde.iter().any(|f| f.art == Fundart::Unlesbar && f.datei.as_deref() == Some("Kaputt/Kaputt.md")), "{alle}");
+    // Ein Klick öffnet den richtigen Artikel oder Baum.
+    let baumfund = bericht.funde.iter().find(|f| f.kennung.as_deref() == Some("baum00001")).unwrap();
+    assert!(baumfund.stammbaum, "ein Fund im Baum öffnet den Baum");
+    let artikelfund = bericht.funde.iter().find(|f| f.kennung.as_deref() == Some("berta0001")).unwrap();
+    assert!(!artikelfund.stammbaum && artikelfund.titel == "Berta");
+    // Gesunde Artikel bleiben ohne Fund.
+    assert!(!bericht.funde.iter().any(|f| f.kennung.as_deref() == Some("zora00001")), "{alle}");
+}
+
+/// Abnahme: „Suchindex neu aufbauen“ ändert keinen Artikel, und die Suche
+/// findet danach dasselbe wie vorher.
+#[test]
+fn suchindex_neu_aufbauen_findet_dasselbe() {
+    let (ort, v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let vorher_dateien = schnappschuss(ort.path());
+    let woerter = ["nord", "arni", "Hafenstadt", "Eishafn", "volk", "Kurt"];
+    let vorher: Vec<Vec<String>> = {
+        let wiki = Wiki::neu(&v, &aufbau, &medien);
+        woerter.iter().map(|w| such(&wiki, w)).collect()
+    };
+    let mut neu = Verzeichnis::neu(v.ordner());
+    neu.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&neu, &aufbau, &medien);
+    let nachher: Vec<Vec<String>> = woerter.iter().map(|w| such(&wiki, w)).collect();
+    assert_eq!(nachher, vorher);
+    assert!(vorher.iter().all(|t| !t.is_empty()), "jedes Suchwort findet etwas");
+    assert_eq!(schnappschuss(ort.path()), vorher_dateien, "kein Artikel ändert sich");
+}

@@ -27,13 +27,14 @@ export const BEFEHLE: Befehl[] = [
   { id: "tab.nachrechts", name: "Tab nach rechts rücken", gruppe: "Tabs", vorgabe: "Strg+Umschalt+Bild ab" },
   { id: "tab.hinueber", name: "Tab in die andere Hälfte schieben", gruppe: "Tabs", vorgabe: "Strg+Umschalt+M" },
   { id: "tab.loesen", name: "Tab in ein eigenes Fenster lösen", gruppe: "Tabs", vorgabe: "Strg+Umschalt+N" },
-  { id: "fenster.andocken", name: "Gelöstes Fenster wieder andocken", gruppe: "Tabs", vorgabe: "Strg+Umschalt+D" },
+  { id: "fenster.andocken", name: "Gelöstes Fenster wieder andocken", gruppe: "Tabs", vorgabe: "Strg+Umschalt+A" },
   { id: "ansicht.teilen", name: "Ansicht teilen oder zusammenführen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+S" },
   { id: "ansicht.wechseln", name: "In die andere Hälfte wechseln", gruppe: "Ansicht", vorgabe: "F6" },
   { id: "ansicht.seitenleiste", name: "Seitenleiste ein- oder ausblenden", gruppe: "Ansicht", vorgabe: "Strg+B" },
   { id: "ansicht.hauptmenue", name: "Hauptmenü zeigen oder verlassen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+H" },
   { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
   { id: "wiki.suche", name: "Schnellsuche im Wiki", gruppe: "Ansicht", vorgabe: "Strg+K" },
+  { id: "debug.oeffnen", name: "Debug-Menü öffnen (nur Admin)", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+D" },
 ];
 
 const SEITENVORGABEN: Record<string, string> = { einstellungen: "Strg+," };

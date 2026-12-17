@@ -275,6 +275,27 @@ impl Verzeichnis {
         &self.unlesbar
     }
 
+    /// Kennungen, die mehr als eine Datei tragen, mit den Dateien (relativ,
+    /// sortiert). Die App zeigt von ihnen nur eine.
+    pub fn doppelte_kennungen(&self) -> Vec<(Kennung, Vec<String>)> {
+        let mut nach: HashMap<&Kennung, Vec<String>> = HashMap::new();
+        for (pfad, stand) in &self.dateien {
+            if let Some(e) = &stand.eintrag {
+                nach.entry(&e.kennung).or_default().push(pfad.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        let mut aus: Vec<(Kennung, Vec<String>)> = nach
+            .into_iter()
+            .filter(|(_, d)| d.len() > 1)
+            .map(|(k, mut d)| {
+                d.sort();
+                (k.clone(), d)
+            })
+            .collect();
+        aus.sort_by(|a, b| a.0.cmp(&b.0));
+        aus
+    }
+
     /// Der volle Pfad der Datei eines Artikels.
     pub fn datei(&self, kennung: &Kennung) -> Option<PathBuf> {
         self.nach_kennung.get(kennung).map(|p| self.ordner.join(p))

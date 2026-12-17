@@ -5,7 +5,7 @@
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
-  import FehlerberichtKarte from "../ansichten/FehlerberichtKarte.svelte";
+  import DebugMenue from "../ansichten/DebugMenue.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
   import HintergrundKarte from "../ansichten/HintergrundKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
@@ -37,8 +37,11 @@
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
     { id: "sonstiges", name: "Sonstiges" },
+    { id: "debug", name: "Debug" },
   ] as const;
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
+  /** Das Debug-Menü gibt es nur für den Admin. */
+  const sichtbar = $derived(KATEGORIEN.filter((k) => k.id !== "debug" || z.darfDebug));
 
   // Was früher eine eigene Kategorie war, steht jetzt als Abschnitt in einer anderen.
   const ABSCHNITTE: Record<string, Kategorie> = {
@@ -46,7 +49,7 @@
     fenster: "darstellung",
     schoner: "darstellung",
     speicher: "sicherung",
-    fehlerbericht: "sonstiges",
+    fehlerbericht: "debug",
   };
   let inhalt = $state<HTMLElement>();
 
@@ -57,8 +60,8 @@
     const ziel = z.einstellungenZiel;
     if (!ziel) return;
     z.einstellungenZiel = null;
-    if (KATEGORIEN.some((k) => k.id === ziel)) gewaehlt = ziel as Kategorie;
-    else if (ABSCHNITTE[ziel]) {
+    if (sichtbar.some((k) => k.id === ziel)) gewaehlt = ziel as Kategorie;
+    else if (ABSCHNITTE[ziel] && sichtbar.some((k) => k.id === ABSCHNITTE[ziel])) {
       gewaehlt = ABSCHNITTE[ziel];
       // Erst wenn die Kategorie gezeichnet ist, lässt sich zum Abschnitt rollen.
       tick().then(() => inhalt?.querySelector<HTMLElement>(`[data-abschnitt="${ziel}"]`)?.scrollIntoView?.({ block: "start" }));
@@ -71,8 +74,8 @@
     const zurueck = ereignis.key === "ArrowLeft" || ereignis.key === "ArrowUp";
     if (!vor && !zurueck) return;
     ereignis.preventDefault();
-    const stelle = KATEGORIEN.findIndex((k) => k.id === gewaehlt);
-    gewaehlt = KATEGORIEN[(stelle + (vor ? 1 : -1) + KATEGORIEN.length) % KATEGORIEN.length].id;
+    const stelle = sichtbar.findIndex((k) => k.id === gewaehlt);
+    gewaehlt = sichtbar[(stelle + (vor ? 1 : -1) + sichtbar.length) % sichtbar.length].id;
     (ereignis.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-kategorie="${gewaehlt}"]`)?.focus();
   }
 </script>
@@ -81,7 +84,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <nav class="kategorien" aria-label="Kategorien der Einstellungen" onkeydown={taste}>
-  {#each KATEGORIEN as kategorie (kategorie.id)}
+  {#each sichtbar as kategorie (kategorie.id)}
     <button
       type="button"
       data-kategorie={kategorie.id}
@@ -134,6 +137,10 @@
     <UpdateKarte />
   {:else if gewaehlt === "nutzung"}
     <NutzungKarte />
+  {:else if gewaehlt === "debug"}
+    {#if z.darfDebug}
+      <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
+    {/if}
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />
     <div class="abschnitt" data-abschnitt="speicher">
@@ -154,7 +161,6 @@
         <p class="leise klein">Datenformat {z.info.formatversion}</p>
       {/if}
     </Karte>
-    <div class="abschnitt" data-abschnitt="fehlerbericht"><FehlerberichtKarte /></div>
     <BausteineKarte />
   {/if}
 </div>

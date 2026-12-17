@@ -9,6 +9,7 @@
 //! Fensterplätze und die Anmeldung selbst gehen auch gesperrt.
 
 mod berichtbefehle;
+mod debugbefehle;
 mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
@@ -116,6 +117,10 @@ struct Zustand {
     nutzung_bereiche: Mutex<HashMap<String, String>>,
     /// Wie viele Fehler die Oberfläche seit dem Start gemeldet hat.
     fehler_gemeldet: AtomicU32,
+    /// Das ausführliche Protokoll des Debug-Menüs. Gilt nur für diese Sitzung.
+    protokoll: AtomicBool,
+    /// Wie viele Protokolleinträge diese Sitzung geschrieben hat.
+    protokolliert: AtomicU32,
 }
 
 impl Zustand {
@@ -1411,6 +1416,7 @@ pub fn run() {
             let umgebung = Umgebung::aus_system();
             let ort = bestimme_datenort(&umgebung).ok();
             berichtbefehle::merke_ort(ort.as_ref().map(|o| o.pfad.clone()));
+            berichtbefehle::merke_app(app.handle());
             let angaben = ort
                 .as_ref()
                 .and_then(|o| Datenordner::neu(&o.pfad).lies_einstellungen().ok())
@@ -1472,6 +1478,8 @@ pub fn run() {
                 nutzung_uhr: Mutex::new(Instant::now()),
                 nutzung_bereiche: Mutex::new(HashMap::new()),
                 fehler_gemeldet: AtomicU32::new(0),
+                protokoll: AtomicBool::new(false),
+                protokolliert: AtomicU32::new(0),
             });
             {
                 let zustand = app.state::<Zustand>();
@@ -1572,6 +1580,17 @@ pub fn run() {
             schoner_bild_loeschen,
             einrichtung_abschliessen,
             rueckfrage_laden_setzen,
+            debugbefehle::debug_system,
+            debugbefehle::debug_bericht_vorschau,
+            debugbefehle::debug_bericht_speichern,
+            debugbefehle::debug_pruefen,
+            debugbefehle::debug_suchindex_neu,
+            debugbefehle::debug_vorschaubilder_neu,
+            debugbefehle::debug_ordner_oeffnen,
+            debugbefehle::protokoll_setzen,
+            debugbefehle::protokoll_stand,
+            debugbefehle::protokoll_melden,
+            debugbefehle::fehlerhinweis_setzen,
             startseite_setzen,
             schutzbefehle::schutz_stand,
             schutzbefehle::schutz_einrichten,

@@ -43,6 +43,8 @@ pub enum Quelle {
     Kern,
     /// Die App ist abgestürzt.
     Absturz,
+    /// Ein Eintrag des ausführlichen Protokolls (Debug-Menü). Kein Fehler.
+    Protokoll,
 }
 
 impl Quelle {
@@ -51,6 +53,7 @@ impl Quelle {
             Quelle::Oberflaeche => "Oberfläche",
             Quelle::Kern => "Kern",
             Quelle::Absturz => "Absturz",
+            Quelle::Protokoll => "Protokoll",
         }
     }
 }
@@ -163,7 +166,8 @@ impl Fehlerbericht {
         }
     }
 
-    fn gesehen_bis(&self) -> Option<Timestamp> {
+    /// Bis wann der Bericht zuletzt angesehen wurde.
+    pub fn gesehen_bis(&self) -> Option<Timestamp> {
         fs::read_to_string(self.ordner.join(GESEHEN)).ok()?.trim().parse().ok()
     }
 
