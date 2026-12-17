@@ -932,6 +932,8 @@ pub struct Zeitzeile {
     pub rhythmus: Option<String>,
     /// Dasselbe Datum in allen Kalendern, der eigene zuerst.
     pub umrechnung: Vec<crate::kalender::Umrechnung>,
+    /// Die Monde, die an diesem Tag voll waren (nur bei genauen Daten).
+    pub vollmonde: Vec<kalender::Mondzeichen>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1113,7 +1115,7 @@ pub(crate) fn wert_texte(w: &Wert) -> Vec<String> {
 }
 
 /// Wie Beginn und Ende je Kategorie heißen.
-fn zeitwoerter(typ: &str) -> (&'static str, &'static str) {
+pub(super) fn zeitwoerter(typ: &str) -> (&'static str, &'static str) {
     match typ {
         "lebewesen" => ("Geboren", "Gestorben"),
         "organisationen" | "familien" => ("Gegründet", "Aufgelöst"),

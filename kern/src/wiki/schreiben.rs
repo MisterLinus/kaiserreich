@@ -418,11 +418,11 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     }
     k.bild = entwurf.bild.clone().filter(|b| !b.trim().is_empty());
 
-    let (von, bis) = (datum(&entwurf.von)?, datum(&entwurf.bis)?);
     let kalender = match entwurf.kalender.as_deref().filter(|k| !k.trim().is_empty()) {
         Some(kal) => Some(Kennung::parse(kal)?),
         None => None,
     };
+    let (von, bis) = (wiki.lies_datum(&entwurf.von, kalender.as_ref())?, wiki.lies_datum(&entwurf.bis, kalender.as_ref())?);
     for d in [von, bis].iter().flatten() {
         wiki.pruefe_datum(d, kalender.as_ref())?;
     }

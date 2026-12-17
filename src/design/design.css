@@ -421,3 +421,26 @@ mark {
 ::-webkit-scrollbar-corner {
   background: var(--flaeche-0);
 }
+
+/* Monatsfarben der Kalenderansicht: gedämpft, im dunklen Design etwas
+   tiefer. Ein Monat nennt seine Farbe beim Namen („rot“); ohne Angabe
+   gilt die Reihe unten nach der Nummer des Monats. */
+:root {
+  --monatsfarbe-dunkelgrau: light-dark(oklch(0.62 0.01 260), oklch(0.42 0.01 260));
+  --monatsfarbe-hellgrau: light-dark(oklch(0.82 0.008 260), oklch(0.56 0.008 260));
+  --monatsfarbe-weiss: light-dark(oklch(0.97 0.006 90), oklch(0.72 0.006 90));
+  --monatsfarbe-rot: light-dark(oklch(0.72 0.09 25), oklch(0.5 0.09 25));
+  --monatsfarbe-gelb: light-dark(oklch(0.88 0.08 95), oklch(0.62 0.08 95));
+  --monatsfarbe-gruen: light-dark(oklch(0.8 0.08 145), oklch(0.55 0.08 145));
+  --monatsfarbe-blassblau: light-dark(oklch(0.86 0.05 230), oklch(0.58 0.05 230));
+  --monatsfarbe-lila: light-dark(oklch(0.76 0.07 305), oklch(0.52 0.07 305));
+  --monatsfarbe-meeresblau: light-dark(oklch(0.7 0.08 240), oklch(0.48 0.08 240));
+  --monatsfarbe-braun: light-dark(oklch(0.68 0.06 60), oklch(0.47 0.06 60));
+  --monatsfarbe-rose: light-dark(oklch(0.84 0.06 10), oklch(0.58 0.06 10));
+  --monatsfarbe-blassgruen: light-dark(oklch(0.88 0.05 150), oklch(0.6 0.05 150));
+  --monatsfarbe-sandgelb: light-dark(oklch(0.88 0.06 85), oklch(0.62 0.06 85));
+  --monatsfarbe-graublau: light-dark(oklch(0.76 0.03 240), oklch(0.52 0.03 240));
+  --monatsfarbe-gold: light-dark(oklch(0.82 0.1 80), oklch(0.6 0.1 80));
+  /* Rand eines Mondzeichens, damit auch ein schwarzer Mond sichtbar bleibt. */
+  --mond-rand: light-dark(oklch(0.45 0 0), oklch(0.85 0 0));
+}

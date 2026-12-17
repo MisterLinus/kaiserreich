@@ -614,7 +614,7 @@ in einem anderen Artikel.
 ```yaml
 kalender:
   monate:                       # Name und Tage je Monat, in ihrer Reihenfolge
-  - { name: Xanuar, tage: 41 }
+  - { name: Xanuar, tage: 41, farbe: dunkelgrau }   # farbe: eine Monatsfarbe (dunkelgrau, hellgrau, weiss, rot, gelb, gruen, blassblau, lila, meeresblau, braun, rose, blassgruen, sandgelb, graublau, gold); ohne: nach der Nummer
   wochentage: [Sternentag, Mondtag]
   erster_wochentag: 5           # Wochentag (ab 0) des 1. Tages im Jahr 1
   jahreszeiten:
@@ -628,9 +628,17 @@ kalender:
   jahr_vor: "{} v.d.g.K"
   rhythmen:                     # wiederkehrende Jahresnamen
   - { name: Tierkreis, jahre: [Jahr des Bären, Jahr des Drachen], ab: 1, unter_namen: true }
+  monde:                        # nur beim Grundkalender nötig; sie gelten für alle Kalender
+  - { name: Arkibe, zyklus: 22, farbe: black }              # voll am 1. Tag des Jahres 1, dann alle 22 Tage
+  - { name: Radorm, zyklus: 403, farbe: seagreen, versatz: 0, nur_spielleitung: true }
+  feste:                        # kehren jedes Jahr am selben Tag wieder
+  - { name: Fest des Tam Tam, monat: 5, tag: 1, tage: 3, nur_spielleitung: false }
 ```
 
-Ein Kalender ohne `beginnt` ist der Grundkalender des Zählers. Der Rhythmus
+Ein Kalender ohne `beginnt` ist der Grundkalender des Zählers; seine Monde
+gelten für alle Kalender (`versatz` verschiebt den ersten Vollmond um Tage).
+Liest die App einen Kanka-Kalender ohne `kalender`-Block, übernimmt sie die
+Monde aus Kanka (`moons`). Der Rhythmus
 mit `unter_namen` steht unter dem Namen von Artikeln („im Jahr des Drachen“).
 
 Eine **Kalender-Datei** (YAML) hat je Kalender einen Abschnitt unter seiner

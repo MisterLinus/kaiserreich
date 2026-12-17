@@ -29,6 +29,46 @@ use crate::zeit::Weltdatum;
 pub struct Monat {
     pub name: String,
     pub tage: u16,
+    /// Farbe des Monats in der Kalenderansicht (ein CSS-Farbwert).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<String>,
+}
+
+/// Ein Mond. Er ist voll, wenn seit dem 1. Tag des Jahres 1 seines
+/// Kalenders (plus `versatz` Tage) ein Vielfaches seines Zyklus vergangen ist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mond {
+    pub name: String,
+    /// Tage von Vollmond zu Vollmond.
+    pub zyklus: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<String>,
+    #[serde(default, skip_serializing_if = "ist_null_i64")]
+    pub versatz: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nur_spielleitung: bool,
+}
+
+fn ist_null_i64(z: &i64) -> bool {
+    *z == 0
+}
+
+/// Ein Fest, das jedes Jahr am selben Tag beginnt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fest {
+    pub name: String,
+    pub monat: u16,
+    #[serde(default = "eins")]
+    pub tag: u16,
+    /// Wie viele Tage es dauert.
+    #[serde(default = "eins", skip_serializing_if = "ist_eins")]
+    pub tage: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nur_spielleitung: bool,
+}
+
+fn ist_eins(z: &u16) -> bool {
+    *z == 1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +166,11 @@ pub struct Kalenderregeln {
     pub jahr_vor: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rhythmen: Vec<Rhythmus>,
+    /// Die Monde der Welt. Sie stehen beim Grundkalender und gelten für alle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monde: Vec<Mond>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feste: Vec<Fest>,
 }
 
 /// Jahresnamen; die Jahre dürfen als Text dastehen, wie YAML und JSON sie
@@ -155,7 +200,7 @@ impl Kalenderregeln {
         let text = |v: &Value| v.as_str().unwrap_or_default().trim().to_string();
         let monate = daten["months"]
             .as_array()
-            .map(|m| m.iter().map(|x| Monat { name: text(&x["name"]), tage: x["length"].as_u64().unwrap_or(0).min(10_000) as u16 }).collect())
+            .map(|m| m.iter().map(|x| Monat { name: text(&x["name"]), tage: x["length"].as_u64().unwrap_or(0).min(10_000) as u16, farbe: None }).collect())
             .unwrap_or_default();
         let wochentage = daten["weekdays"].as_array().map(|w| w.iter().map(text).collect()).unwrap_or_default();
         let jahreszeiten = daten["seasons"]
@@ -174,7 +219,25 @@ impl Kalenderregeln {
             .as_object()
             .map(|j| j.iter().filter_map(|(k, v)| Some((k.trim().parse::<i32>().ok()?, text(v)))).filter(|(_, n)| !n.is_empty()).collect())
             .unwrap_or_default();
-        Self { monate, wochentage, jahreszeiten, jahresnamen, ..Default::default() }
+        let monde = daten["moons"]
+            .as_array()
+            .map(|m| {
+                m.iter()
+                    .filter_map(|x| {
+                        let zyklus = x["fullmoon"].as_u64().or_else(|| x["fullmoon"].as_str()?.trim().parse().ok())?;
+                        Some(Mond {
+                            name: text(&x["name"]),
+                            zyklus: zyklus.min(u64::from(u32::MAX)) as u32,
+                            farbe: Some(text(&x["colour"])).filter(|f| !f.is_empty()),
+                            versatz: x["offset"].as_i64().unwrap_or(0),
+                            nur_spielleitung: false,
+                        })
+                    })
+                    .filter(|m| m.zyklus > 0 && !m.name.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { monate, wochentage, jahreszeiten, jahresnamen, monde, ..Default::default() }
     }
 
     /// Was an den Regeln nicht stimmt, in Worten.
@@ -205,6 +268,25 @@ impl Kalenderregeln {
             }
             if e.ohne_angabe == 0 {
                 aus.push("Die Epoche für Daten ohne Angabe muss 1 oder mehr sein.".into());
+            }
+        }
+        for m in &self.monde {
+            if m.name.trim().is_empty() {
+                aus.push("Ein Mond hat keinen Namen.".into());
+            }
+            if m.zyklus == 0 {
+                aus.push(format!("Der Mond „{}“ braucht einen Zyklus von mindestens einem Tag.", m.name));
+            }
+        }
+        for f in &self.feste {
+            if f.name.trim().is_empty() {
+                aus.push("Ein Fest hat keinen Namen.".into());
+            }
+            if !self.gibt_es(f.monat, f.tag) {
+                aus.push(format!("Das Fest „{}“ beginnt an einem Tag, den es nicht gibt.", f.name));
+            }
+            if f.tage == 0 {
+                aus.push(format!("Das Fest „{}“ dauert keinen Tag.", f.name));
             }
         }
         for r in &self.rhythmen {
@@ -301,11 +383,11 @@ impl Kalender {
     }
 
     /// Fortlaufende Nummer eines Jahres: 0 ist das Jahr 1.
-    fn index(&self, jahr: i64) -> i64 {
+    pub fn index(&self, jahr: i64) -> i64 {
         if self.rueckwaerts() && jahr < 0 { jahr } else { jahr - 1 }
     }
 
-    fn jahr_aus_index(&self, index: i64) -> i64 {
+    pub fn jahr_aus_index(&self, index: i64) -> i64 {
         if self.rueckwaerts() && index < 0 { index } else { index + 1 }
     }
 
@@ -313,7 +395,8 @@ impl Kalender {
         self.regeln.monate.iter().take(usize::from(monat).saturating_sub(1)).map(|m| i64::from(m.tage)).sum()
     }
 
-    fn erster_tag(&self) -> Option<i64> {
+    /// Der erste Tag, den ein vorwärts zählender Kalender kennt.
+    pub fn erster_tag(&self) -> Option<i64> {
         if self.rueckwaerts() {
             return None;
         }
@@ -321,7 +404,9 @@ impl Kalender {
         Some(self.tageszahl_roh(self.jahr_von(&d), d.monat.unwrap_or(1), d.tag.unwrap_or(1)))
     }
 
-    fn tageszahl_roh(&self, jahr: i64, monat: u16, tag: u16) -> i64 {
+    /// Die Tageszahl eines Tages, ohne Prüfung; `jahr` durchgezählt wie bei
+    /// [`Kalender::jahr_von`].
+    pub fn tageszahl_roh(&self, jahr: i64, monat: u16, tag: u16) -> i64 {
         self.null + self.index(jahr) * self.jahreslaenge() + self.tage_vor(monat) + i64::from(tag) - 1
     }
 
@@ -537,6 +622,70 @@ impl Kalender {
         }
     }
 
+    /// Die Monde dieses Kalenders, die an diesem Tag voll sind.
+    pub fn vollmonde(&self, tageszahl: i64) -> impl Iterator<Item = (usize, &Mond)> {
+        self.regeln.monde.iter().enumerate().filter(move |(_, m)| m.zyklus > 0 && (tageszahl - self.null - m.versatz).rem_euclid(i64::from(m.zyklus)) == 0)
+    }
+
+    /// Der erste Vollmond eines Mondes an oder nach einem Tag.
+    pub fn naechster_vollmond(&self, mond: &Mond, ab: i64) -> i64 {
+        let z = i64::from(mond.zyklus.max(1));
+        let basis = self.null + mond.versatz;
+        ab + (basis - ab).rem_euclid(z)
+    }
+
+    /// Liest ein Datum, wie es in diesem Kalender heißt: „3. Demes 788“,
+    /// „Demes 788 n.d.g.K“, „22. Ova 425 3E“, „1. Monat der Paarung Tam
+    /// Tam-317“, oder in Zahlen wie „22.3.1252“.
+    pub fn lies(&self, text: &str) -> Result<Weltdatum, String> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Ok(d) = Weltdatum::parse(&text) {
+            return Ok(d);
+        }
+        let klein = text.to_lowercase();
+        let (tag, rest) = match klein.split_once(". ").or_else(|| klein.split_once('.')) {
+            Some((t, r)) if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) => (t.parse::<u16>().ok(), r.trim_start().to_string()),
+            _ => (None, klein.clone()),
+        };
+        // Der längste passende Monatsname zuerst („Monat des Tam Tam“ vor „Monat“).
+        let mut namen: Vec<(usize, String)> =
+            self.regeln.monate.iter().enumerate().map(|(i, m)| (i + 1, m.name.trim().to_lowercase())).filter(|(_, n)| !n.is_empty()).collect();
+        namen.sort_by_key(|(_, n)| std::cmp::Reverse(n.chars().count()));
+        let Some((monat, jahrtext)) = namen.iter().find(|(_, n)| rest.starts_with(n.as_str())).map(|(m, n)| (*m as u16, rest[n.len()..].trim().to_string()))
+        else {
+            return Err(format!("„{text}“ ist kein Datum in {}. Schreib etwa „3. {} 788“ oder „3.1.788“.", self.name, self.monatsname(1)));
+        };
+        let jahr = self.lies_jahr(&jahrtext).ok_or_else(|| format!("In „{text}“ fehlt ein Jahr, das {} kennt.", self.name))?;
+        let d = Weltdatum { jahr: jahr.jahr, monat: Some(monat), tag, epoche: jahr.epoche };
+        self.pruefe(&d)?;
+        Ok(d)
+    }
+
+    /// Liest ein Jahr: „788“, „788 n.d.g.K“, „200 v.d.g.K“, „425 3E“, „Tam Tam-317“.
+    fn lies_jahr(&self, text: &str) -> Option<Weltdatum> {
+        let text = text.trim();
+        let ohne = |muster: &str| -> Option<String> {
+            let (vor, nach) = muster.split_once("{}")?;
+            let (vor, nach) = (vor.trim().to_lowercase(), nach.trim().to_lowercase());
+            if vor.is_empty() && nach.is_empty() {
+                return None;
+            }
+            let t = text.to_lowercase();
+            let t = if vor.is_empty() { t.as_str() } else { t.strip_prefix(vor.as_str())? };
+            let t = if nach.is_empty() { t } else { t.trim_end().strip_suffix(nach.as_str())? };
+            Some(t.trim().to_string())
+        };
+        if self.rueckwaerts()
+            && let Some(t) = ohne(self.regeln.jahr_vor.as_deref().unwrap_or("{} v.d.g.K"))
+        {
+            let n: i32 = t.parse().ok()?;
+            return (n > 0).then(|| Weltdatum::jahr(-n));
+        }
+        let t = ohne(self.regeln.jahr.as_deref().unwrap_or("{} n.d.g.K")).unwrap_or_else(|| text.to_string());
+        let d = Weltdatum::parse(&t).ok()?;
+        (d.monat.is_none()).then_some(d)
+    }
+
     /// Ein zufälliger Tag im Jahr des Datums, nie vor `nicht_vor`.
     pub fn zufallstag(&self, jahr: &Weltdatum, nicht_vor: Option<i64>, zufall: usize) -> Result<Weltdatum, String> {
         let (a, e) = self.spanne(&Weltdatum::jahr(jahr.jahr).in_epoche(jahr.epoche))?;
@@ -600,6 +749,19 @@ impl Kalenderwerk {
     pub fn finde(&self, kennung: &Kennung) -> Option<&Kalender> {
         self.kalender.iter().find(|k| k.kennung.as_ref() == Some(kennung))
     }
+
+    /// Der Kalender, der die Monde der Welt führt: der Grundkalender, sonst
+    /// der erste mit Monden.
+    pub fn mondkalender(&self) -> Option<&Kalender> {
+        let mit = |k: &&Kalender| !k.regeln.monde.is_empty();
+        self.kalender.iter().filter(mit).find(|k| k.regeln.beginnt.is_none()).or_else(|| self.kalender.iter().find(mit))
+    }
+
+    /// Die Monde, die an einem Tag voll sind; ohne die geheimen, wenn
+    /// `spielleitung` nicht gesetzt ist.
+    pub fn vollmonde(&self, tageszahl: i64, spielleitung: bool) -> Vec<&Mond> {
+        self.mondkalender().map(|k| k.vollmonde(tageszahl).map(|(_, m)| m).filter(|m| spielleitung || !m.nur_spielleitung).collect()).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -611,7 +773,7 @@ mod tests {
     /// 8. Monats beginnt.
     fn werk() -> Kalenderwerk {
         let laengen = [41, 38, 40, 41, 40, 41, 40, 41, 40, 41];
-        let monate = |p: &str| laengen.iter().enumerate().map(|(i, t)| Monat { name: format!("{p}{}", i + 1), tage: *t }).collect::<Vec<_>>();
+        let monate = |p: &str| laengen.iter().enumerate().map(|(i, t)| Monat { name: format!("{p}{}", i + 1), tage: *t, farbe: None }).collect::<Vec<_>>();
         let grund = Kalender::neu(
             Some(Kennung::parse("grund0001").unwrap()),
             "Grundkalender",
@@ -654,7 +816,7 @@ mod tests {
             Kalenderregeln {
                 monate: [("Paarung", 118), ("Blüte", 79), ("Sommer", 121), ("Regen", 82), ("Fest", 3)]
                     .iter()
-                    .map(|(n, t)| Monat { name: (*n).into(), tage: *t })
+                    .map(|(n, t)| Monat { name: (*n).into(), tage: *t, farbe: None })
                     .collect(),
                 wochentage: (1..=14).map(|i| format!("T{i}")).collect(),
                 zaehlung: Zaehlung::Vorwaerts,
@@ -833,7 +995,7 @@ mod tests {
             "years": {"1": "Siegesjahr", "x": "falsch"}
         });
         let r = Kalenderregeln::aus_kanka(&daten);
-        assert_eq!(r.monate, [Monat { name: "Eins".into(), tage: 41 }, Monat { name: "Zwei".into(), tage: 38 }]);
+        assert_eq!(r.monate, [Monat { name: "Eins".into(), tage: 41, farbe: None }, Monat { name: "Zwei".into(), tage: 38, farbe: None }]);
         assert_eq!(r.wochentage, ["A", "B"]);
         assert_eq!(r.jahresnamen.get(&1).map(String::as_str), Some("Siegesjahr"));
         assert_eq!(r.zaehlung, Zaehlung::Rueckwaerts);

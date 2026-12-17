@@ -1673,7 +1673,7 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
             "welt-zeit",
             "Kalender",
             &format!(
-                "kalender:\n  monate:\n{monate}  wochentage: [W1, W2, W3, W4, W5, W6, W7]\n  erster_wochentag: 5\n  jahreszeiten:\n  - {{ name: Frühling, monat: 1, tag: 1 }}\n  - {{ name: Sommer, monat: 3, tag: 1 }}\n  jahresnamen: {{ 1: Siegesjahr }}\n  rhythmen:\n  - {{ name: Tiere, jahre: [Jahr des Bären, Jahr des Drachen, Jahr der Eule], ab: 1, unter_namen: true }}\n  - {{ name: Farben, jahre: [Rotes Jahr, Blaues Jahr] }}\n"
+                "kalender:\n  monate:\n{monate}  wochentage: [W1, W2, W3, W4, W5, W6, W7]\n  erster_wochentag: 5\n  jahreszeiten:\n  - {{ name: Frühling, monat: 1, tag: 1 }}\n  - {{ name: Sommer, monat: 3, tag: 1 }}\n  jahresnamen: {{ 1: Siegesjahr }}\n  rhythmen:\n  - {{ name: Tiere, jahre: [Jahr des Bären, Jahr des Drachen, Jahr der Eule], ab: 1, unter_namen: true }}\n  - {{ name: Farben, jahre: [Rotes Jahr, Blaues Jahr] }}\n  monde:\n  - {{ name: Schnell, zyklus: 22, farbe: black }}\n  - {{ name: Mittel, zyklus: 75 }}\n  - {{ name: Geheim, zyklus: 403, nur_spielleitung: true }}\n  - {{ name: Lang, zyklus: 4022 }}\n  feste:\n  - {{ name: Neujahr, monat: 1, tag: 1 }}\n"
             ),
             "",
         ),
@@ -1698,7 +1698,7 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
             "Fünferkalender",
             "welt-zeit",
             "Kalender",
-            "kalender:\n  monate:\n  - { name: Paarung, tage: 118 }\n  - { name: Blüte, tage: 79 }\n  - { name: Sommer, tage: 121 }\n  - { name: Regen, tage: 82 }\n  - { name: Fest, tage: 3 }\n  zaehlung: vorwaerts\n  erster_tag: 0-05-01\n  beginnt: { kalender: grund0001, datum: 935-08-05 }\n  jahr: F-{}\n",
+            "kalender:\n  monate:\n  - { name: Paarung, tage: 118 }\n  - { name: Blüte, tage: 79 }\n  - { name: Sommer, tage: 121 }\n  - { name: Regen, tage: 82 }\n  - { name: Fest, tage: 3 }\n  zaehlung: vorwaerts\n  erster_tag: 0-05-01\n  beginnt: { kalender: grund0001, datum: 935-08-05 }\n  jahr: F-{}\n  feste:\n  - { name: Festzeit, monat: 5, tag: 1, tage: 3 }\n  - { name: Mondnacht, monat: 4, tag: 47 }\n  - { name: Geheimfest, monat: 1, tag: 2, nur_spielleitung: true }\n",
             "",
         ),
     );
@@ -1706,6 +1706,9 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     schreibe(a, "Lebewesen/NPC/Zwergin.md", &artikel("zwergin01", "Zwergin", "lebewesen", "NPC", "zeit:\n  von: 1190\n  bis: 1250-02-01\n  kalender: grund0001\n", ""));
     schreibe(a, "Lebewesen/NPC/Alter Zwerg.md", &artikel("altzwerg1", "Alter Zwerg", "lebewesen", "NPC", "zeit:\n  von: 1100\n  kalender: grund0001\nfelder:\n  status: tot\n", ""));
     schreibe(a, "Welt/Orte/Ruine.md", &artikel("ruine0001", "Ruine", "welt", "Orte", "zeit:\n  von: 411-07-04\n  kalender: epoch0001\n", ""));
+    schreibe(a, "Lebewesen/NPC/Mondkind.md", &artikel("mondkind1", "Mondkind", "lebewesen", "NPC", "zeit:\n  von: 1-01-01\n  kalender: grund0001\n", ""));
+    schreibe(a, "Ereignisse/Zwergenfest.md", &artikel("zwfest001", "Zwergenfest", "ereignisse", "", "zeit:\n  von: 788-06\n  kalender: grund0001\n", ""));
+    schreibe(a, "Ereignisse/Verschwoerung.md", &artikel("geheim001", "Verschwörung", "ereignisse", "", "zeit:\n  von: 788-06-05\n  kalender: grund0001\n", "").replace("sicht: alle", "sicht: spielleiter"));
     v.aktualisiere().unwrap();
     (ort, v, aufbau)
 }
@@ -1817,7 +1820,7 @@ fn kalender_bearbeiten_aendert_keine_daten() {
     let einst = kalendereinst();
     let w = Wiki::neu(&v, &aufbau, &medien);
     let b = w.kalenderbearbeitung("grund0001").unwrap();
-    assert_eq!((b.name.as_str(), b.regeln.monate.len(), b.nutzer), ("Grundkalender", 10, 3));
+    assert_eq!((b.name.as_str(), b.regeln.monate.len(), b.nutzer), ("Grundkalender", 10, 6));
     assert_eq!(b.andere.len(), 3, "die beiden übrigen und der Kanka-Kalender");
 
     let vorher = alle_dateien(ort.path());
@@ -1825,7 +1828,7 @@ fn kalender_bearbeiten_aendert_keine_daten() {
     regeln.monate[5].tage = 2;
     let s = w.speichere_kalender("grund0001", "Grundkalender", &regeln, false).unwrap();
     assert!(!s.gespeichert);
-    assert_eq!(s.betroffen.iter().map(|b| b.titel.as_str()).collect::<Vec<_>>(), ["Zwerg"]);
+    assert_eq!(s.betroffen.iter().map(|b| b.titel.as_str()).collect::<Vec<_>>(), ["Verschwörung", "Zwerg"]);
     assert_eq!(alle_dateien(ort.path()), vorher, "ohne Bestätigung ändert sich nichts");
 
     assert!(matches!(w.speichere_kalender("grund0001", "Grund", &crate::kalender::Kalenderregeln::default(), true), Err(Fehler::Kalender(_))));
@@ -1864,3 +1867,130 @@ fn zufallsdatum_haelt_sich_an_den_kalender() {
     assert!(w.zufallsdatum("grund0001", Weltdatum::jahr(0), None).is_err());
 }
 
+
+// ---------- Monde und Kalenderansicht ----------
+
+#[test]
+fn jeder_mond_ist_nach_genau_einem_zyklus_wieder_voll() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let werk = w.kalenderwerk();
+    assert_eq!(werk.vollmonde(0, true).len(), 4, "am 1. Tag des Jahres 1 sind alle Monde voll");
+    assert!(werk.vollmonde(0, false).iter().all(|m| m.name != "Geheim"), "Spieler sehen den geheimen Mond nicht");
+    // 3.000 Jahre in beide Richtungen, Tag für Tag.
+    let grenze = 3000 * 403;
+    let mut zuletzt: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut zahl: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    for t in -grenze..=grenze {
+        for m in werk.vollmonde(t, true) {
+            if let Some(vorher) = zuletzt.insert(m.name.clone(), t) {
+                assert_eq!(t - vorher, i64::from(m.zyklus), "{} am Tag {t}", m.name);
+            }
+            *zahl.entry(m.name.clone()).or_default() += 1;
+        }
+    }
+    assert_eq!(zahl["Schnell"], (2 * (grenze / 22) + 1) as u64);
+    assert_eq!(zahl.len(), 4);
+}
+
+#[test]
+fn alle_kalender_zeigen_denselben_vollmond_am_selben_tag() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let einst = kalendereinst();
+    let tage = |kennung: &str, ab: i64| {
+        let b = w.kalenderblatt(kennung, Some(ab), 3, false, true, &einst).unwrap();
+        let monde = b.monde.clone();
+        b.jahre.iter().flat_map(|j| j.monate.iter()).flat_map(|m| m.vollmonde.iter().map(|v| (m.start + i64::from(v.tag) - 1, monde[v.mond].name.clone())).collect::<Vec<_>>()).collect::<std::collections::BTreeSet<_>>()
+    };
+    let grund = tage("grund0001", 1251);
+    let epoche = tage("epoch0001", 6424); // 1251 im Grundkalender ist 424 3E.
+    let fuenf = tage("fuenf0001", 316);
+    let fenster = |a: &std::collections::BTreeSet<(i64, String)>, b: &std::collections::BTreeSet<(i64, String)>| {
+        let von = a.iter().next().unwrap().0.max(b.iter().next().unwrap().0);
+        let bis = a.iter().last().unwrap().0.min(b.iter().last().unwrap().0);
+        let teil = |x: &std::collections::BTreeSet<(i64, String)>| x.iter().filter(|(t, _)| (von..=bis).contains(t)).cloned().collect::<Vec<_>>();
+        (teil(a), teil(b))
+    };
+    let (a, b) = fenster(&grund, &epoche);
+    assert!(a.len() > 50);
+    assert_eq!(a, b);
+    let (a, b) = fenster(&grund, &fuenf);
+    assert!(a.len() > 50);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn kalenderblatt_mit_festen_und_terminen() {
+    let (ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let einst = kalendereinst();
+    let vorher = alle_dateien(ort.path());
+
+    let b = w.kalenderblatt("grund0001", Some(788), 1, true, true, &einst).unwrap();
+    assert_eq!((b.jahre.len(), b.jahre[0].text.as_str(), b.jahre[0].monate.len()), (1, "788 n.d.g.K", 10));
+    assert_eq!(b.jahre[0].rhythmen, ["Tiere: Jahr des Drachen", "Farben: Blaues Jahr"]);
+    let m6 = &b.jahre[0].monate[5];
+    let termine: Vec<_> = m6.termine.iter().map(|t| (t.tag, t.titel.as_str(), t.art.as_str())).collect();
+    assert_eq!(termine, [(None, "Zwergenfest", "Beginn"), (Some(3), "Zwerg", "Geboren"), (Some(5), "Verschwörung", "Beginn")]);
+    let alle: usize = b.jahre[0].monate.iter().map(|m| m.termine.iter().filter(|t| t.titel == "Zwerg").count()).sum();
+    assert_eq!(alle, 1, "jede Geburt genau einmal");
+    assert_eq!(b.jahre[0].monate[0].feste[0].name, "Neujahr");
+    assert_eq!(b.jahre[0].monate[0].wochentag, (5 + 787 * 403) % 7);
+
+    // Spieler: ohne geheimen Artikel, Mond und Fest.
+    let s = w.kalenderblatt("grund0001", Some(788), 1, true, false, &einst).unwrap();
+    assert!(s.jahre[0].monate[5].termine.iter().all(|t| t.titel != "Verschwörung"));
+    assert!(s.monde.iter().all(|m| m.name != "Geheim"));
+    let ohne = w.kalenderblatt("grund0001", Some(788), 1, false, true, &einst).unwrap();
+    assert!(ohne.jahre[0].monate.iter().all(|m| m.termine.is_empty()), "Ereignisse lassen sich abschalten");
+
+    // Die Feste anderer Kalender stehen mit ihrem Kalender da.
+    let f = w.kalenderblatt("fuenf0001", Some(0), 2, false, true, &einst).unwrap();
+    assert_eq!(f.jahre[0].text, "F-0");
+    assert_eq!(f.jahre[0].monate.iter().map(|m| m.nummer).collect::<Vec<_>>(), [5], "im Jahr 0 nur die Festtage");
+    assert_eq!(f.jahre[0].monate[0].feste.iter().map(|x| (x.tag, x.name.as_str())).collect::<Vec<_>>(), [(1, "Festzeit"), (2, "Festzeit"), (3, "Festzeit")]);
+    let mondnacht = f.jahre[1].monate[3].feste.iter().find(|x| x.name == "Mondnacht").unwrap();
+    assert_eq!(mondnacht.tag, 47);
+    let im_grund = w.kalenderblatt("grund0001", Some(936), 1, false, true, &einst).unwrap();
+    assert!(im_grund.jahre[0].monate[6].feste.iter().any(|x| x.tag == 6 && x.name == "Mondnacht (Fünferkalender)"), "47. Regen ist der 6. Tag des 7. Monats");
+    assert!(!w.kalenderblatt("fuenf0001", Some(1), 1, false, false, &einst).unwrap().jahre[0].monate[0].feste.iter().any(|x| x.name == "Geheimfest"));
+
+    // Vor dem ersten Jahr gibt es nichts; rückwärts geht es zehn Jahre zurück, ohne Jahr 0.
+    assert_eq!(w.kalenderblatt("fuenf0001", Some(0), -10, false, true, &einst).unwrap().jahre.len(), 0);
+    let zurueck = w.kalenderblatt("grund0001", Some(3), -5, false, true, &einst).unwrap();
+    assert_eq!(zurueck.jahre.iter().map(|j| j.jahr).collect::<Vec<_>>(), [-3, -2, -1, 1, 2]);
+    let heute = w.kalenderblatt("grund0001", None, 1, false, true, &einst).unwrap();
+    assert_eq!((heute.jahr_heute, heute.jahre[0].jahr), (Some(1252), 1252));
+    assert_eq!(alle_dateien(ort.path()), vorher, "die Ansicht ändert keine Datei");
+}
+
+#[test]
+fn vollmond_an_geburt_und_daten_mit_monatsnamen() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let medien = ort.path().join("medien");
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let a = w.ansicht("mondkind1", &kalendereinst()).unwrap();
+    let monde: Vec<_> = a.zeit[0].vollmonde.iter().map(|m| (m.name.as_str(), m.nur_spielleitung)).collect();
+    assert_eq!(monde, [("Schnell", false), ("Mittel", false), ("Geheim", true), ("Lang", false)]);
+    assert!(w.ansicht("zwerg0001", &kalendereinst()).unwrap().zeit[0].vollmonde.iter().all(|m| m.name != "Lang"));
+
+    let lies = |kal: &str, t: &str| w.kalenderwerk().finde(&Kennung::parse(kal).unwrap()).unwrap().lies(t);
+    assert_eq!(lies("grund0001", "3. G6 788"), Ok(Weltdatum::tag(788, 6, 3)));
+    assert_eq!(lies("grund0001", "3. g6 788 n.d.g.K"), Ok(Weltdatum::tag(788, 6, 3)));
+    assert_eq!(lies("grund0001", "G6 200 v.d.g.K"), Ok(Weltdatum::monat(-200, 6)));
+    assert_eq!(lies("grund0001", "22.3.1252"), Ok(Weltdatum::tag(1252, 3, 22)));
+    assert_eq!(lies("epoch0001", "22. E3 425 3E"), Ok(Weltdatum::tag(425, 3, 22).in_epoche(Some(3))));
+    assert_eq!(lies("fuenf0001", "1. Paarung F-317"), Ok(Weltdatum::tag(317, 1, 1)));
+    assert_eq!(lies("fuenf0001", "2. Fest 0"), Ok(Weltdatum::tag(0, 5, 2)));
+    assert!(lies("grund0001", "42. G1 1200").unwrap_err().contains("nur 41 Tage"));
+    assert!(lies("grund0001", "3. Gx 788").is_err());
+    assert!(lies("grund0001", "3. G6").is_err());
+    assert_eq!(w.kalenderdatum("epoch0001", "22. E3 425 3E").unwrap(), (6425, 3, 22));
+
+    let mut e = w.entwurf("zwerg0001").unwrap();
+    e.von = Some("4. G6 788 n.d.g.K".into());
+    w.speichere(&e, true).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.finde_str("zwerg0001").unwrap().beginn, Some(Weltdatum::tag(788, 6, 4)));
+}

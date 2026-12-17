@@ -1690,6 +1690,8 @@ pub fn run() {
             wikibefehle::wiki_leeren,
             wikibefehle::wiki_zufallsdatum,
             wikibefehle::wiki_kalender,
+            wikibefehle::wiki_kalenderblatt,
+            wikibefehle::wiki_kalenderdatum,
             wikibefehle::wiki_kalender_speichern,
             wikibefehle::wiki_kalender_neu,
             wikibefehle::wiki_kalender_aus_datei,

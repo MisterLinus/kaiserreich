@@ -13,7 +13,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
-  import { kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -95,6 +95,8 @@
   let gewaehlt = $state<Record<string, Kurz>>({});
   const anzahlGewaehlt = $derived(Object.keys(gewaehlt).length);
   const kategorien = $derived(uebersichten[bereich]?.kategorien ?? []);
+  /** Die Kalender unter den gezeigten Artikeln, zum Öffnen der Kalenderansicht. */
+  const kalenderHier = $derived((uebersichten[bereich]?.kalender ?? []).filter((k) => liste?.kacheln.some((x) => x.artikel.kennung === k.kennung)));
   let zielKategorie = $state("");
   let zielUnter = $state("");
   const zielInfo = $derived(kategorien.find((k) => k.kennung === (zielKategorie || kategorie)));
@@ -190,6 +192,15 @@
     {/if}
   </div>
 </header>
+
+{#if kalenderHier.length}
+  <nav class="kalenderleiste" aria-label="Kalender öffnen">
+    <span class="leise klein">Kalender öffnen:</span>
+    {#each kalenderHier as k (k.kennung)}
+      <Knopf art="still" onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, k.kennung), e)}>{k.titel}</Knopf>
+    {/each}
+  </nav>
+{/if}
 
 {#if !unter && einst.unterkategorien && info && info.unter.some(gezeigt)}
   <nav class="verzeichnis" aria-label="Unter-Kategorien">
@@ -474,5 +485,12 @@
   .leer {
     text-align: center;
     padding: var(--abstand-6);
+  }
+  .kalenderleiste {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-2);
+    margin-bottom: var(--abstand-3);
   }
 </style>

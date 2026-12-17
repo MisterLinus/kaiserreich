@@ -36,6 +36,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "listen") return "Listen";
   if (w?.art === "stammbaum") return `Stammbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalender") return `Kalender bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
+  if (w?.art === "kalenderansicht") return `Kalender: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "leseecke") return "Lese-Ecke";
   if (w?.art === "praesentationen") return "Präsentationen";
   if (w?.art === "praesentation") return praesentationsnamen[w.kennung] ?? "Präsentation";

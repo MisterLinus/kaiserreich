@@ -1,7 +1,7 @@
 <script lang="ts">
   // „Kalender bearbeiten“: Monate mit ihren Tagen, Wochentage, Jahreszeiten,
-  // Jahresnamen, Zählung, Bezugstag, Epochen und Jahresrhythmen eines
-  // Kalenders. Nur für den Admin. Daten in Artikeln ändern sich nie; passen
+  // Jahresnamen, Zählung, Bezugstag, Epochen, Jahresrhythmen, Monatsfarben,
+  // Monde und Feste eines Kalenders. Nur für den Admin. Daten in Artikeln ändern sich nie; passen
   // welche danach nicht mehr, nennt die Seite sie vor dem Speichern.
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import Auswahl from "../design/Auswahl.svelte";
@@ -9,14 +9,18 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, kalenderAusDatei, ladeKalender, speichereKalender, type Betroffen, type Bezug, type Kalenderregeln } from "../lib/kern";
+  import { fehlertext, kalenderAusDatei, ladeKalender, speichereKalender, type Betroffen, type Bezug, type Fest, type Kalenderregeln, type Mond } from "../lib/kern";
+  import { MONATSFARBEN, monatsfarbe } from "../lib/kalenderansicht";
+  import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import { artikelseite, ladeUebersicht } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
 
-  type Zeile = { name: string; tage: number };
+  type Zeile = { name: string; tage: number; farbe?: string | null };
+  type Mondzeile = { name: string; zyklus: number; farbe: string; versatz: number; nur_spielleitung: boolean };
+  type Festzeile = { name: string; monat: number; tag: number; tage: number; nur_spielleitung: boolean };
   type Jahreszeit = { name: string; monat: number; tag: number };
   type Rhythmus = { name: string; jahre: string; ab: number; unter_namen: boolean };
   type Formular = {
@@ -37,6 +41,8 @@
     jahr: string;
     jahr_vor: string;
     rhythmen: Rhythmus[];
+    monde: Mondzeile[];
+    feste: Festzeile[];
   };
 
   let f = $state<Formular | null>(null);
@@ -70,6 +76,8 @@
       jahr: r.jahr ?? "",
       jahr_vor: r.jahr_vor ?? "",
       rhythmen: (r.rhythmen ?? []).map((x) => ({ name: x.name, jahre: x.jahre.join("\n"), ab: x.ab ?? 1, unter_namen: !!x.unter_namen })),
+      monde: (r.monde ?? []).map((m) => ({ name: m.name, zyklus: m.zyklus, farbe: m.farbe ?? "", versatz: m.versatz ?? 0, nur_spielleitung: !!m.nur_spielleitung })),
+      feste: (r.feste ?? []).map((x) => ({ name: x.name, monat: x.monat, tag: x.tag ?? 1, tage: x.tage ?? 1, nur_spielleitung: !!x.nur_spielleitung })),
     };
   }
 
@@ -77,7 +85,7 @@
     const liste = (t: string) => t.split(/\r?\n/).map((z) => z.trim()).filter(Boolean);
     const wochentage = liste(f.wochentage);
     return {
-      monate: f.monate.map((m) => ({ name: m.name.trim(), tage: Number(m.tage) || 0 })),
+      monate: f.monate.map((m) => ({ name: m.name.trim(), tage: Number(m.tage) || 0, ...(m.farbe ? { farbe: m.farbe } : {}) })),
       wochentage,
       erster_wochentag: wochentage.length ? Math.min(f.erster_wochentag, wochentage.length - 1) : 0,
       jahreszeiten: f.jahreszeiten.filter((j) => j.name.trim()).map((j) => ({ name: j.name.trim(), monat: Number(j.monat), tag: Number(j.tag) || 1 })),
@@ -89,6 +97,12 @@
       jahr: f.jahr.trim() || null,
       jahr_vor: f.jahr_vor.trim() || null,
       rhythmen: f.rhythmen.filter((r) => r.name.trim()).map((r) => ({ name: r.name.trim(), jahre: liste(r.jahre), ab: Number(r.ab) || 1, unter_namen: r.unter_namen })),
+      monde: f.monde
+        .filter((m) => m.name.trim())
+        .map((m): Mond => ({ name: m.name.trim(), zyklus: Number(m.zyklus) || 0, farbe: m.farbe.trim() || null, versatz: Number(m.versatz) || 0, nur_spielleitung: m.nur_spielleitung })),
+      feste: f.feste
+        .filter((x) => x.name.trim())
+        .map((x): Fest => ({ name: x.name.trim(), monat: Number(x.monat), tag: Number(x.tag) || 1, tage: Number(x.tage) || 1, nur_spielleitung: x.nur_spielleitung })),
     };
   }
 
@@ -238,6 +252,11 @@
           <span class="nummer">{i + 1}.</span>
           <input type="text" aria-label={`Name des ${i + 1}. Monats`} bind:value={m.name} />
           <input type="number" min="1" class="zahl" aria-label={`Tage des ${i + 1}. Monats`} bind:value={m.tage} />
+          <span class="farbfeld" style:--monat={monatsfarbe(m.farbe, i + 1)} aria-hidden="true"></span>
+          <select aria-label={`Farbe des ${i + 1}. Monats`} value={m.farbe ?? ""} onchange={(e) => (m.farbe = (e.target as HTMLSelectElement).value || null)}>
+            <option value="">Farbe nach Reihe</option>
+            {#each MONATSFARBEN as farbe (farbe.wert)}<option value={farbe.wert}>{farbe.name}</option>{/each}
+          </select>
           <Knopf art="still" aria-label={`${i + 1}. Monat entfernen`} onclick={() => f!.monate.splice(i, 1)}>Entfernen</Knopf>
         </div>
       {/each}
@@ -301,6 +320,43 @@
         </fieldset>
       {/each}
       <div><Knopf art="still" onclick={() => f!.rhythmen.push({ name: "", jahre: "", ab: 1, unter_namen: f!.rhythmen.length === 0 })}>Rhythmus hinzufügen</Knopf></div>
+    </Karte>
+
+    <Karte titel="Monde">
+      <p class="leise klein">
+        Die Monde stehen beim Grundkalender und gelten für alle Kalender. Ein Mond ist voll am 1. Tag des Jahres 1, dann nach jedem Zyklus wieder; der Versatz
+        verschiebt das um Tage. Geheime Monde sieht nur die Spielleitung. Die Farbe ist ein Farbname wie „black“ oder „purple“.
+      </p>
+      {#each f.monde as m, i (i)}
+        <div class="zeile">
+          <Mondzeichen name={m.name || "neu"} farbe={m.farbe || null} />
+          <input type="text" aria-label="Name des Mondes" placeholder="Name" bind:value={m.name} />
+          <label class="klein">Zyklus <input type="number" min="1" class="zahl" aria-label={`Zyklus von ${m.name || "Mond"} in Tagen`} bind:value={m.zyklus} /> Tage</label>
+          <input type="text" class="kurz" aria-label={`Farbe von ${m.name || "Mond"}`} placeholder="Farbe" bind:value={m.farbe} />
+          <label class="klein">Versatz <input type="number" class="zahl" aria-label={`Versatz von ${m.name || "Mond"}`} bind:value={m.versatz} /></label>
+          <Schalter beschriftung="Nur Spielleitung" bind:an={m.nur_spielleitung} />
+          <Knopf art="still" onclick={() => f!.monde.splice(i, 1)}>Entfernen</Knopf>
+        </div>
+      {/each}
+      <div><Knopf art="still" onclick={() => f!.monde.push({ name: "", zyklus: 30, farbe: "", versatz: 0, nur_spielleitung: false })}>Mond hinzufügen</Knopf></div>
+    </Karte>
+
+    <Karte titel="Feste">
+      <p class="leise klein">Feste kehren jedes Jahr am selben Tag wieder und stehen in der Kalenderansicht, auch in den anderen Kalendern.</p>
+      {#each f.feste as x, i (i)}
+        <div class="zeile">
+          <input type="text" aria-label="Name des Festes" placeholder="Name" bind:value={x.name} />
+          <span class="leise klein">am</span>
+          <input type="number" min="1" class="zahl" aria-label="Tag" bind:value={x.tag} />
+          <select aria-label="Monat" bind:value={x.monat}>
+            {#each monatsliste as m (m.wert)}<option value={m.wert}>{m.anzeige}</option>{/each}
+          </select>
+          <label class="klein">Dauer <input type="number" min="1" class="zahl" aria-label="Dauer in Tagen" bind:value={x.tage} /> Tage</label>
+          <Schalter beschriftung="Nur Spielleitung" bind:an={x.nur_spielleitung} />
+          <Knopf art="still" onclick={() => f!.feste.splice(i, 1)}>Entfernen</Knopf>
+        </div>
+      {/each}
+      <div><Knopf art="still" onclick={() => f!.feste.push({ name: "", monat: 1, tag: 1, tage: 1, nur_spielleitung: false })}>Fest hinzufügen</Knopf></div>
     </Karte>
   </div>
 
@@ -380,6 +436,16 @@
   }
   .zahl {
     width: 6rem;
+  }
+  .kurz {
+    width: 8rem;
+  }
+  .farbfeld {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: var(--ecke-1);
+    border: var(--rahmen) solid var(--rand);
+    background: var(--monat);
   }
   .rhythmus {
     display: grid;

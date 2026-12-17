@@ -14,6 +14,7 @@
   import Listenseite from "./Listenseite.svelte";
   import Stammbaumseite from "./Stammbaumseite.svelte";
   import Kalenderseite from "./Kalenderseite.svelte";
+  import Kalenderansicht from "./Kalenderansicht.svelte";
   import Verlinkungsseite from "./Verlinkungsseite.svelte";
   import Bearbeitungsseite from "./Bearbeitungsseite.svelte";
   import Bildausschnitt from "./Bildausschnitt.svelte";
@@ -28,7 +29,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" || wiki?.art === "kalender" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -54,6 +55,8 @@
     {#key seite}<Stammbaumseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "kalender"}
     {#key seite}<Kalenderseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "kalenderansicht"}
+    {#key seite}<Kalenderansicht bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "praesentationen"}
     {#key seite}<Praesentationen bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "praesentation"}

@@ -13,6 +13,7 @@
   // der Text in die Breite geht.
   import Bildansicht from "../ansichten/Bildansicht.svelte";
   import Datumsfenster from "../ansichten/Datumsfenster.svelte";
+  import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
@@ -26,6 +27,7 @@
     artikelseite,
     bearbeitungsseite,
     kalenderseite,
+    kalenderansicht,
     besucht,
     initiale,
     kategorieseite,
@@ -428,6 +430,9 @@
         {:else if a.typ === "familien" && !leser.lesemodus}
           <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
         {/if}
+        {#if a.ist_kalender}
+          <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, kennung), e)}>Kalender öffnen</Knopf>
+        {/if}
         {#if a.ist_kalender && z.darfVerwalten && !leser.lesemodus}
           <Knopf art="still" onclick={(e: MouseEvent) => gehe(kalenderseite(bereich, kennung), e)}>Kalender bearbeiten</Knopf>
         {/if}
@@ -484,7 +489,7 @@
           {#each a.zeit as zeile (zeile.art)}
             <p class="zeit">
               <span class="art">{zeile.art}</span>
-              <Datumsfenster {zeile} />{#if zeile.rhythmus}{` ${zeile.rhythmus}`}{/if}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}
+              <Datumsfenster {zeile} />{#if zeile.rhythmus}{` ${zeile.rhythmus}`}{/if}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}{#each (zeile.vollmonde ?? []).filter((m) => z.darfVerwalten || !m.nur_spielleitung) as m (m.name)}<span class="vollmond"><Mondzeichen name={m.name} farbe={m.farbe} /></span>{/each}
             </p>
           {/each}
           <span class="foliant-ornament titelzier" aria-hidden="true"></span>
@@ -932,6 +937,9 @@
   .zeit .art {
     font-weight: 600;
     color: var(--text);
+  }
+  .vollmond {
+    margin-left: var(--abstand-1);
   }
   .titelzier {
     width: min(26rem, 90%);

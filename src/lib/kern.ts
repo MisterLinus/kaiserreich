@@ -915,6 +915,14 @@ export interface Zeitzeile {
   rhythmus?: string | null;
   /** Dasselbe Datum in allen Kalendern, der eigene zuerst. */
   umrechnung?: Umrechnung[];
+  /** Die Monde, die an diesem Tag voll waren. */
+  vollmonde?: Mondzeichen[];
+}
+/** Ein Mond, wie er an einem Tag erscheint. */
+export interface Mondzeichen {
+  name: string;
+  farbe: string | null;
+  nur_spielleitung: boolean;
 }
 export interface Alter {
   jahre: number;
@@ -1557,8 +1565,25 @@ export const leereArtikel = (id: string, kennung: string) => invoke<string | nul
 export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null) =>
   invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor });
 /** Die Regeln eines Kalenders, wie sie im Kopf seines Artikels stehen. */
+/** Ein Mond: voll, wenn seit dem 1. Tag des Jahres 1 (plus Versatz) ein Vielfaches des Zyklus vergangen ist. */
+export interface Mond {
+  name: string;
+  zyklus: number;
+  farbe?: string | null;
+  versatz?: number;
+  nur_spielleitung?: boolean;
+}
+/** Ein Fest, das jedes Jahr am selben Tag beginnt. */
+export interface Fest {
+  name: string;
+  monat: number;
+  tag?: number;
+  tage?: number;
+  nur_spielleitung?: boolean;
+}
 export interface Kalenderregeln {
-  monate: { name: string; tage: number }[];
+  /** `farbe` ist der Name einer Monatsfarbe, etwa „rot“. */
+  monate: { name: string; tage: number; farbe?: string | null }[];
   wochentage?: string[];
   /** Welcher Wochentag (ab 0) der erste Tag des Jahres 1 ist. */
   erster_wochentag?: number;
@@ -1574,6 +1599,57 @@ export interface Kalenderregeln {
   jahr?: string | null;
   jahr_vor?: string | null;
   rhythmen?: { name: string; jahre: string[]; ab?: number; unter_namen?: boolean }[];
+  /** Die Monde der Welt; sie stehen beim Grundkalender und gelten für alle. */
+  monde?: Mond[];
+  feste?: Fest[];
+}
+export interface Blatteintrag {
+  tag: number;
+  name: string;
+}
+/** Ein Artikel, dessen Beginn oder Ende in den Monat fällt. */
+export interface Termin {
+  /** null: das Datum nennt nur den Monat. */
+  tag: number | null;
+  kennung: string;
+  titel: string;
+  art: string;
+  nur_spielleitung: boolean;
+}
+export interface Blattmonat {
+  nummer: number;
+  name: string;
+  farbe: string | null;
+  tage: number;
+  /** Erster Tag, den der Kalender in diesem Monat kennt. */
+  ab_tag: number;
+  /** Tageszahl des 1. Tages. */
+  start: number;
+  /** Wochentag (ab 0) des 1. Tages. */
+  wochentag: number;
+  jahreszeiten: Blatteintrag[];
+  /** `mond` ist die Stelle in `Kalenderblatt.monde`. */
+  vollmonde: { tag: number; mond: number }[];
+  feste: Blatteintrag[];
+  termine: Termin[];
+}
+export interface Blattjahr {
+  /** Das Jahr durchgezählt (bei Epochen über alle Epochen). */
+  jahr: number;
+  text: string;
+  jahresname: string | null;
+  rhythmen: string[];
+  monate: Blattmonat[];
+}
+export interface Kalenderblatt {
+  kennung: string;
+  name: string;
+  wochentage: string[];
+  monde: Mondzeichen[];
+  jahre: Blattjahr[];
+  heute: number | null;
+  jahr_heute: number | null;
+  erstes_jahr: number | null;
 }
 export interface Kalenderbearbeitung {
   kennung: string;
@@ -1590,6 +1666,11 @@ export interface Betroffen {
 export const ladeKalender = (id: string, kennung: string) => invoke<Kalenderbearbeitung>("wiki_kalender", { id, kennung });
 export const speichereKalender = (id: string, kennung: string, name: string, regeln: Kalenderregeln, erzwingen: boolean) =>
   invoke<{ gespeichert: boolean; betroffen: Betroffen[] }>("wiki_kalender_speichern", { id, kennung, name, regeln, erzwingen });
+/** Jahre eines Kalenders; bei negativem `jahre` die Jahre vor `ab`. */
+export const ladeKalenderblatt = (id: string, kennung: string, ab: number | null, jahre: number, termine: boolean, spielleitung: boolean) =>
+  invoke<Kalenderblatt>("wiki_kalenderblatt", { id, kennung, ab, jahre, termine, spielleitung });
+/** Liest „3. Demes 788“ zu [Jahr durchgezählt, Monat, Tag]. */
+export const liesKalenderdatum = (id: string, kennung: string, text: string) => invoke<[number, number, number]>("wiki_kalenderdatum", { id, kennung, text });
 export const legeKalenderAn = (id: string, name: string) => invoke<string>("wiki_kalender_neu", { id, name });
 /** Lässt eine Kalender-Datei wählen; null, wenn der Nutzer abbricht. */
 export const kalenderAusDatei = (kennung: string, titel: string) =>

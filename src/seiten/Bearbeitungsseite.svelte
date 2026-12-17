@@ -9,6 +9,7 @@
   // Erkannte Artikelnamen sind in den formatierten Absätzen leise
   // unterstrichen; ein Klick setzt den Verweis, bei gleichen Namen steht die
   // Wahl in einem kleinen Menü, mit Rechtsklick auch „nie vorschlagen“.
+  import Datumsauswahl from "../ansichten/Datumsauswahl.svelte";
   import { untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Listenformular from "../ansichten/Listenformular.svelte";
@@ -663,7 +664,7 @@
       return;
     }
     try {
-      const datum = await zufallsdatum(bereich, kalender, jahr.replace(/^.*\.(?=[^.]*\d)/, ""), welches === "bis" ? e.von : null);
+      const datum = await zufallsdatum(bereich, kalender, jahr, welches === "bis" ? e.von : null);
       if (welches === "von") e.von = datum;
       else e.bis = datum;
     } catch (f) {
@@ -996,7 +997,8 @@
         <label>
           <span>Beginn (Geburt, Gründung)</span>
           <span class="reihe">
-            <input value={e.von ?? ""} oninput={(x) => (e!.von = (x.target as HTMLInputElement).value || null)} placeholder="etwa 3.7.1186 oder 200 v.d.g.K" />
+            <input value={e.von ?? ""} oninput={(x) => (e!.von = (x.target as HTMLInputElement).value || null)} placeholder="etwa 3. Demes 1186, 3.7.1186 oder 200 v.d.g.K" />
+            <Datumsauswahl {bereich} {kalender} beschriftung="Beginn wählen" onwahl={(t) => (e!.von = t)} />
             <Knopf art="still" onclick={() => zufall("von")}>Zufallsdatum</Knopf>
           </span>
         </label>
@@ -1004,6 +1006,7 @@
           <span>Ende (Tod, Untergang)</span>
           <span class="reihe">
             <input value={e.bis ?? ""} oninput={(x) => (e!.bis = (x.target as HTMLInputElement).value || null)} placeholder="leer, wenn es noch besteht" />
+            <Datumsauswahl {bereich} {kalender} beschriftung="Ende wählen" onwahl={(t) => (e!.bis = t)} />
             <Knopf art="still" onclick={() => zufall("bis")}>Zufallsdatum</Knopf>
           </span>
         </label>

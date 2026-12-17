@@ -23,7 +23,7 @@ use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrag
 use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
 use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
-use kaiserreich_kern::zeit::Weltdatum;
+use kaiserreich_kern::kennung::Kennung;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -676,9 +676,13 @@ pub(crate) async fn wiki_leeren(zustand: State<'_, Zustand>, id: String, kennung
 /// wie man ihn eintippt. `nicht_vor` ist etwa die Geburt beim Tod.
 #[tauri::command]
 pub(crate) async fn wiki_zufallsdatum(zustand: State<'_, Zustand>, id: String, kalender: String, jahr: String, nicht_vor: Option<String>) -> Result<String, Fehler> {
-    let jahr = Weltdatum::parse(&jahr)?;
-    let nicht_vor = nicht_vor.as_deref().filter(|t| !t.trim().is_empty()).map(Weltdatum::parse).transpose()?;
-    mit_wiki(&zustand, &id, |w, _| w.zufallsdatum(&kalender, jahr, nicht_vor).map(|d| schreiben::datum_als_eingabe(&d)))
+    mit_wiki(&zustand, &id, |w, _| {
+        // Jahr und Untergrenze dürfen auch mit Monatsnamen kommen („3. Demes 788“).
+        let kal = Kennung::parse(&kalender).ok();
+        let jahr = w.lies_datum(&Some(jahr), kal.as_ref())?.ok_or_else(|| Fehler::UngueltigesDatum("Es fehlt ein Jahr.".into()))?;
+        let nicht_vor = w.lies_datum(&nicht_vor, kal.as_ref())?;
+        w.zufallsdatum(&kalender, jahr, nicht_vor).map(|d| schreiben::datum_als_eingabe(&d))
+    })
 }
 
 /// Legt ein eingefügtes oder hineingezogenes Bild im Medienordner ab. Der
@@ -754,6 +758,27 @@ mod tests {
 #[tauri::command]
 pub(crate) async fn wiki_kalender(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<wiki::kalender::Kalenderbearbeitung, Fehler> {
     mit_wiki(&zustand, &id, |w, _| w.kalenderbearbeitung(&kennung))
+}
+
+/// Jahre eines Kalenders für die Jahres- und Monatsansicht. Ohne
+/// `spielleitung` fehlen geheime Monde, Feste und Artikel.
+#[tauri::command]
+pub(crate) async fn wiki_kalenderblatt(
+    zustand: State<'_, Zustand>,
+    id: String,
+    kennung: String,
+    ab: Option<i64>,
+    jahre: i64,
+    termine: bool,
+    spielleitung: bool,
+) -> Result<wiki::kalender::Kalenderblatt, Fehler> {
+    mit_wiki(&zustand, &id, |w, e| w.kalenderblatt(&kennung, ab, jahre, termine, spielleitung, e))
+}
+
+/// Liest ein eingetipptes Datum eines Kalenders für „Zum Datum springen“.
+#[tauri::command]
+pub(crate) async fn wiki_kalenderdatum(zustand: State<'_, Zustand>, id: String, kennung: String, text: String) -> Result<(i64, u16, u16), Fehler> {
+    mit_wiki(&zustand, &id, |w, _| w.kalenderdatum(&kennung, &text))
 }
 
 /// Speichert einen Kalender. Passen danach Daten in Artikeln nicht mehr,

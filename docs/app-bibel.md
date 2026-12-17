@@ -122,6 +122,9 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
   seinem Kalender gespeichert; Kalender ändern nie Daten in Artikeln. Die
   Regeln der Weltkalender stehen nicht im Code, sondern in den
   Kalender-Artikeln (E-054).
+- Sieben Monde, alle gemeinsam voll am 1. Xanuar 1 n.d.g.K; Radorm und Shika
+  nur für die Spielleitung. Die Kalenderansicht (Jahres- und Monatsansicht)
+  zeigt Vollmonde, Feste und Ereignisse, ändert aber nie eine Datei (E-056).
 - Jeder Artikel trägt einen Stand (Weltjahr), etwa „1252“; abgeschlossene
   Artikel tragen das Schlagwort „abgeschlossen“ (E-037).
 - Was Kanon ist, entscheidet Linus.
