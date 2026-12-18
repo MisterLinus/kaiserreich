@@ -923,6 +923,8 @@ export interface Mondzeichen {
   name: string;
   farbe: string | null;
   nur_spielleitung: boolean;
+  /** Pfad des Mondbildes, falls es eins gibt. */
+  bild?: string | null;
 }
 export interface Alter {
   jahre: number;
@@ -1572,6 +1574,8 @@ export interface Mond {
   farbe?: string | null;
   versatz?: number;
   nur_spielleitung?: boolean;
+  /** Bild im Medienordner; die Ansicht schneidet es rund aus. */
+  bild?: string | null;
 }
 /** Ein Fest, das jedes Jahr am selben Tag beginnt. */
 export interface Fest {
@@ -1602,6 +1606,9 @@ export interface Kalenderregeln {
   /** Die Monde der Welt; sie stehen beim Grundkalender und gelten für alle. */
   monde?: Mond[];
   feste?: Fest[];
+  /** Bilder hinter der Jahres- und der Monatsansicht, im Medienordner. */
+  bild_jahr?: string | null;
+  bild_monat?: string | null;
 }
 export interface Blatteintrag {
   tag: number;
@@ -1640,6 +1647,8 @@ export interface Blattjahr {
   jahresname: string | null;
   rhythmen: string[];
   monate: Blattmonat[];
+  /** Artikel, deren Datum nur dieses Jahr nennt. */
+  termine: Termin[];
 }
 export interface Kalenderblatt {
   kennung: string;
@@ -1650,6 +1659,9 @@ export interface Kalenderblatt {
   heute: number | null;
   jahr_heute: number | null;
   erstes_jahr: number | null;
+  /** Bilder hinter Jahres- und Monatsansicht (eigene, sonst die des Standardkalenders). */
+  bild_jahr?: string | null;
+  bild_monat?: string | null;
 }
 export interface Kalenderbearbeitung {
   kennung: string;

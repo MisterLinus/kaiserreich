@@ -630,7 +630,9 @@ kalender:
   - { name: Tierkreis, jahre: [Jahr des Bären, Jahr des Drachen], ab: 1, unter_namen: true }
   monde:                        # nur beim Grundkalender nötig; sie gelten für alle Kalender
   - { name: Arkibe, zyklus: 22, farbe: black }              # voll am 1. Tag des Jahres 1, dann alle 22 Tage
-  - { name: Radorm, zyklus: 403, farbe: seagreen, versatz: 0, nur_spielleitung: true }
+  - { name: Radorm, zyklus: 403, farbe: seagreen, versatz: 0, nur_spielleitung: true, bild: kalender/radorm.png }
+  bild_jahr: kalender/jahresseite.png   # Bild hinter jedem Jahr der Jahresansicht (Pfad im Ordner medien)
+  bild_monat: kalender/monatsseite.png  # Bild hinter der Monatsansicht
   feste:                        # kehren jedes Jahr am selben Tag wieder
   - { name: Fest des Tam Tam, monat: 5, tag: 1, tage: 3, nur_spielleitung: false }
 ```
@@ -640,6 +642,8 @@ gelten für alle Kalender (`versatz` verschiebt den ersten Vollmond um Tage).
 Liest die App einen Kanka-Kalender ohne `kalender`-Block, übernimmt sie die
 Monde aus Kanka (`moons`). Der Rhythmus
 mit `unter_namen` steht unter dem Namen von Artikeln („im Jahr des Drachen“).
+Fehlen `bild_jahr` oder `bild_monat`, nimmt die Ansicht die des
+Standardkalenders. Ein Mondbild wird rund ausgeschnitten angezeigt.
 
 Eine **Kalender-Datei** (YAML) hat je Kalender einen Abschnitt unter seiner
 Kennung oder seinem Namen, mit denselben Angaben und wahlweise `name` für

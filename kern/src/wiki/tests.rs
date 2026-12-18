@@ -1673,7 +1673,7 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
             "welt-zeit",
             "Kalender",
             &format!(
-                "kalender:\n  monate:\n{monate}  wochentage: [W1, W2, W3, W4, W5, W6, W7]\n  erster_wochentag: 5\n  jahreszeiten:\n  - {{ name: Frühling, monat: 1, tag: 1 }}\n  - {{ name: Sommer, monat: 3, tag: 1 }}\n  jahresnamen: {{ 1: Siegesjahr }}\n  rhythmen:\n  - {{ name: Tiere, jahre: [Jahr des Bären, Jahr des Drachen, Jahr der Eule], ab: 1, unter_namen: true }}\n  - {{ name: Farben, jahre: [Rotes Jahr, Blaues Jahr] }}\n  monde:\n  - {{ name: Schnell, zyklus: 22, farbe: black }}\n  - {{ name: Mittel, zyklus: 75 }}\n  - {{ name: Geheim, zyklus: 403, nur_spielleitung: true }}\n  - {{ name: Lang, zyklus: 4022 }}\n  feste:\n  - {{ name: Neujahr, monat: 1, tag: 1 }}\n"
+                "kalender:\n  monate:\n{monate}  wochentage: [W1, W2, W3, W4, W5, W6, W7]\n  erster_wochentag: 5\n  jahreszeiten:\n  - {{ name: Frühling, monat: 1, tag: 1 }}\n  - {{ name: Sommer, monat: 3, tag: 1 }}\n  jahresnamen: {{ 1: Siegesjahr }}\n  rhythmen:\n  - {{ name: Tiere, jahre: [Jahr des Bären, Jahr des Drachen, Jahr der Eule], ab: 1, unter_namen: true }}\n  - {{ name: Farben, jahre: [Rotes Jahr, Blaues Jahr] }}\n  monde:\n  - {{ name: Schnell, zyklus: 22, farbe: black, bild: monde/schnell.png }}\n  - {{ name: Mittel, zyklus: 75 }}\n  - {{ name: Geheim, zyklus: 403, nur_spielleitung: true }}\n  - {{ name: Lang, zyklus: 4022 }}\n  feste:\n  - {{ name: Neujahr, monat: 1, tag: 1 }}\n  bild_jahr: kalender/jahr.png\n"
             ),
             "",
         ),
@@ -1707,6 +1707,8 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     schreibe(a, "Lebewesen/NPC/Alter Zwerg.md", &artikel("altzwerg1", "Alter Zwerg", "lebewesen", "NPC", "zeit:\n  von: 1100\n  kalender: grund0001\nfelder:\n  status: tot\n", ""));
     schreibe(a, "Welt/Orte/Ruine.md", &artikel("ruine0001", "Ruine", "welt", "Orte", "zeit:\n  von: 411-07-04\n  kalender: epoch0001\n", ""));
     schreibe(a, "Lebewesen/NPC/Mondkind.md", &artikel("mondkind1", "Mondkind", "lebewesen", "NPC", "zeit:\n  von: 1-01-01\n  kalender: grund0001\n", ""));
+    schreibe(a, "Ereignisse/Jahrhundertflut.md", &artikel("flut00001", "Jahrhundertflut", "ereignisse", "", "zeit:\n  von: 788\n  kalender: grund0001\n", ""));
+    schreibe(a, "Ereignisse/Stiller Pakt.md", &artikel("pakt00001", "Stiller Pakt", "ereignisse", "", "zeit:\n  von: 788\n  kalender: grund0001\n", "").replace("sicht: alle", "sicht: spielleiter"));
     schreibe(a, "Ereignisse/Zwergenfest.md", &artikel("zwfest001", "Zwergenfest", "ereignisse", "", "zeit:\n  von: 788-06\n  kalender: grund0001\n", ""));
     schreibe(a, "Ereignisse/Verschwoerung.md", &artikel("geheim001", "Verschwörung", "ereignisse", "", "zeit:\n  von: 788-06-05\n  kalender: grund0001\n", "").replace("sicht: alle", "sicht: spielleiter"));
     v.aktualisiere().unwrap();
@@ -1820,7 +1822,7 @@ fn kalender_bearbeiten_aendert_keine_daten() {
     let einst = kalendereinst();
     let w = Wiki::neu(&v, &aufbau, &medien);
     let b = w.kalenderbearbeitung("grund0001").unwrap();
-    assert_eq!((b.name.as_str(), b.regeln.monate.len(), b.nutzer), ("Grundkalender", 10, 6));
+    assert_eq!((b.name.as_str(), b.regeln.monate.len(), b.nutzer), ("Grundkalender", 10, 8));
     assert_eq!(b.andere.len(), 3, "die beiden übrigen und der Kanka-Kalender");
 
     let vorher = alle_dateien(ort.path());
@@ -1993,4 +1995,43 @@ fn vollmond_an_geburt_und_daten_mit_monatsnamen() {
     w.speichere(&e, true).unwrap();
     v.aktualisiere().unwrap();
     assert_eq!(v.finde_str("zwerg0001").unwrap().beginn, Some(Weltdatum::tag(788, 6, 4)));
+}
+
+#[test]
+fn daten_ohne_tag_stehen_genau_einmal_unter_ihrem_jahr() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let einst = kalendereinst();
+    let b = w.kalenderblatt("grund0001", Some(787), 3, true, true, &einst).unwrap();
+    fn titel(j: &super::kalender::Blattjahr) -> Vec<(&str, Option<u16>)> {
+        j.termine.iter().map(|t| (t.titel.as_str(), t.tag)).collect()
+    }
+    assert_eq!(titel(&b.jahre[0]), []);
+    assert_eq!(titel(&b.jahre[1]), [("Jahrhundertflut", None), ("Stiller Pakt", None)]);
+    assert_eq!(titel(&b.jahre[2]), []);
+    assert!(b.jahre[1].monate.iter().all(|m| m.termine.iter().all(|t| t.titel != "Jahrhundertflut")));
+    let s = w.kalenderblatt("grund0001", Some(788), 1, true, false, &einst).unwrap();
+    assert_eq!(titel(&s.jahre[0]), [("Jahrhundertflut", None)], "Spieler sehen nichts Geheimes");
+    // Der Fünferkalender beginnt erst 935: dort erscheint 788 nirgends.
+    let alle: usize = (1..=10)
+        .map(|i| w.kalenderblatt("fuenf0001", Some(i * 20 - 19), 20, true, true, &einst).unwrap())
+        .flat_map(|b| b.jahre)
+        .map(|j| j.termine.iter().filter(|t| t.titel == "Jahrhundertflut").count() + j.monate.iter().map(|m| m.termine.iter().filter(|t| t.titel == "Jahrhundertflut").count()).sum::<usize>())
+        .sum();
+    assert_eq!(alle, 0, "788 liegt vor dem Beginn des Fünferkalenders");
+}
+
+#[test]
+fn bilder_fuer_seiten_und_monde() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let medien = Path::new("M");
+    let w = Wiki::neu(&v, &aufbau, medien);
+    let einst = kalendereinst();
+    let g = w.kalenderblatt("grund0001", Some(788), 1, false, true, &einst).unwrap();
+    assert_eq!(g.bild_jahr.as_deref(), Some(medien.join("kalender/jahr.png").to_string_lossy().as_ref()));
+    assert_eq!(g.bild_monat, None);
+    let e = w.kalenderblatt("epoch0001", Some(6425), 1, false, true, &einst).unwrap();
+    assert_eq!(e.bild_jahr, g.bild_jahr, "ohne eigenes Bild das des Standardkalenders");
+    assert_eq!(g.monde[0].bild.as_deref(), Some(medien.join("monde/schnell.png").to_string_lossy().as_ref()));
+    assert_eq!(g.monde[1].bild, None);
 }

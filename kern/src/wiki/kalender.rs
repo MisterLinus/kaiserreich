@@ -17,11 +17,13 @@ pub struct Mondzeichen {
     pub name: String,
     pub farbe: Option<String>,
     pub nur_spielleitung: bool,
+    /// Das Bild des Mondes, als Pfad im Medienordner.
+    pub bild: Option<String>,
 }
 
-impl Mondzeichen {
-    fn von(m: &Mond) -> Self {
-        Self { name: m.name.clone(), farbe: m.farbe.clone(), nur_spielleitung: m.nur_spielleitung }
+impl Wiki<'_> {
+    fn mondzeichen(&self, m: &Mond) -> Mondzeichen {
+        Mondzeichen { name: m.name.clone(), farbe: m.farbe.clone(), nur_spielleitung: m.nur_spielleitung, bild: self.bildpfad(&m.bild) }
     }
 }
 
@@ -40,6 +42,10 @@ pub struct Kalenderblatt {
     pub jahr_heute: Option<i64>,
     /// Das früheste Jahr, das der Kalender kennt (vorwärts zählende).
     pub erstes_jahr: Option<i64>,
+    /// Bilder hinter der Jahres- und der Monatsansicht (eigene, sonst die des
+    /// Standardkalenders), als Pfad im Medienordner.
+    pub bild_jahr: Option<String>,
+    pub bild_monat: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -50,6 +56,8 @@ pub struct Blattjahr {
     pub jahresname: Option<String>,
     pub rhythmen: Vec<String>,
     pub monate: Vec<Blattmonat>,
+    /// Artikel, deren Datum nur dieses Jahr nennt.
+    pub termine: Vec<Termin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -216,7 +224,7 @@ impl Wiki<'_> {
             kalender: (anzeige.kennung != standard).then(|| anzeige.name.clone()),
             rhythmus: jahr.and_then(|j| anzeige.rhythmus_unter_namen(j)).map(|n| format!("im {n}")),
             umrechnung,
-            vollmonde: if genau == 2 { self.kalenderwerk().vollmonde(spanne.0, true).into_iter().map(Mondzeichen::von).collect() } else { Vec::new() },
+            vollmonde: if genau == 2 { self.kalenderwerk().vollmonde(spanne.0, true).into_iter().map(|m| self.mondzeichen(m)).collect() } else { Vec::new() },
         }
     }
 
@@ -285,6 +293,7 @@ impl Wiki<'_> {
         let werk = self.kalenderwerk();
         let kal = werk.finde(&kennung).ok_or_else(|| Fehler::Kalender("Dieser Artikel ist kein Kalender.".into()))?;
         let heute = self.gegenwart(einst).map(|(_, t)| t);
+        let standard = self.standard(Some(einst)).and_then(|k| werk.finde(&k));
         let jahr_heute = heute.and_then(|t| kal.datum(t)).map(|d| kal.jahr_von(&d));
         let erstes_jahr = kal.erster_tag().and_then(|t| kal.datum(t)).map(|d| kal.jahr_von(&d));
         let erster_index = erstes_jahr.map(|j| kal.index(j));
@@ -358,6 +367,7 @@ impl Wiki<'_> {
                 jahresname: kal.jahresname(kal.jahr_von(&jahr_datum)).map(str::to_string),
                 rhythmen: kal.rhythmen(kal.jahr_von(&jahr_datum)).into_iter().map(|(r, n)| format!("{}: {n}", r.name)).collect(),
                 monate,
+                termine: Vec::new(),
             });
         }
         if mit_terminen {
@@ -367,11 +377,13 @@ impl Wiki<'_> {
             kennung: kennung.als_str().to_string(),
             name: kal.name.clone(),
             wochentage: kal.regeln.wochentage.clone(),
-            monde: alle_monde.into_iter().map(Mondzeichen::von).collect(),
+            monde: alle_monde.into_iter().map(|m| self.mondzeichen(m)).collect(),
             jahre: aus_jahre,
             heute,
             jahr_heute,
             erstes_jahr,
+            bild_jahr: self.bildpfad(&kal.regeln.bild_jahr.clone().or_else(|| standard.and_then(|k| k.regeln.bild_jahr.clone()))),
+            bild_monat: self.bildpfad(&kal.regeln.bild_monat.clone().or_else(|| standard.and_then(|k| k.regeln.bild_monat.clone()))),
         })
     }
 
@@ -414,38 +426,40 @@ impl Wiki<'_> {
             for (d, wort) in [(e.beginn, wort_von), (e.ende, wort_bis)] {
                 let Some(d) = d else { continue };
                 let genau = genauigkeit(&d);
-                if genau == 0 {
+                // Ein ungenaues Datum zählt an seinem ersten Tag, damit es genau
+                // einmal erscheint, auch wenn es in diesem Kalender zwei Monate
+                // oder Jahre berührt.
+                let Ok((a, _)) = eigen.spanne(&d) else { continue };
+                if a < von || a > bis {
                     continue;
                 }
-                let Ok((a, z)) = eigen.spanne(&d) else { continue };
-                if z < von || a > bis {
-                    continue;
-                }
+                let termin = |tag| Termin {
+                    tag,
+                    kennung: e.kennung.als_str().to_string(),
+                    titel: e.titel.clone(),
+                    art: wort.to_string(),
+                    nur_spielleitung: e.nur_spielleitung,
+                };
                 for j in jahre.iter_mut() {
-                    for m in j.monate.iter_mut() {
-                        let ende = m.start + i64::from(m.tage) - 1;
-                        let tag = if genau == 2 && (m.start..=ende).contains(&a) {
-                            Some(Some((a - m.start + 1) as u16))
-                        } else if genau == 1 && a >= m.start && z <= ende {
-                            Some(None)
-                        } else {
-                            None
-                        };
-                        if let Some(tag) = tag {
-                            m.termine.push(Termin {
-                                tag,
-                                kennung: e.kennung.als_str().to_string(),
-                                titel: e.titel.clone(),
-                                art: wort.to_string(),
-                                nur_spielleitung: e.nur_spielleitung,
-                            });
-                        }
+                    let (Some(erster), Some(letzter)) = (j.monate.first(), j.monate.last()) else { continue };
+                    if !(erster.start..letzter.start + i64::from(letzter.tage)).contains(&a) {
+                        continue;
+                    }
+                    if genau == 0 {
+                        j.termine.push(termin(None));
+                        continue;
+                    }
+                    if let Some(m) = j.monate.iter_mut().find(|m| (m.start..m.start + i64::from(m.tage)).contains(&a)) {
+                        m.termine.push(termin(if genau == 2 { Some((a - m.start + 1) as u16) } else { None }));
                     }
                 }
             }
         }
         for m in jahre.iter_mut().flat_map(|j| j.monate.iter_mut()) {
             m.termine.sort_by(|a, b| (a.tag, &a.titel).cmp(&(b.tag, &b.titel)));
+        }
+        for j in jahre.iter_mut() {
+            j.termine.sort_by(|a, b| a.titel.cmp(&b.titel));
         }
     }
 

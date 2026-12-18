@@ -233,7 +233,7 @@ impl<'a> Wiki<'a> {
         }
     }
 
-    fn bildpfad(&self, bild: &Option<String>) -> Option<String> {
+    pub(super) fn bildpfad(&self, bild: &Option<String>) -> Option<String> {
         let bild = bild.as_deref()?.trim();
         // Nur Pfade im Medienordner, nie nach oben hinaus.
         if bild.is_empty() || bild.split(['/', '\\']).any(|t| t == "..") || Path::new(bild).is_absolute() {

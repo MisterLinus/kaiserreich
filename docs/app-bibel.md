@@ -125,6 +125,8 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 - Sieben Monde, alle gemeinsam voll am 1. Xanuar 1 n.d.g.K; Radorm und Shika
   nur für die Spielleitung. Die Kalenderansicht (Jahres- und Monatsansicht)
   zeigt Vollmonde, Feste und Ereignisse, ändert aber nie eine Datei (E-056).
+  Fünf Monate je Reihe, Daten ohne Tag unter ihrem Jahr, eigene Bilder je
+  Kalender und je Mond (E-058).
 - Jeder Artikel trägt einen Stand (Weltjahr), etwa „1252“; abgeschlossene
   Artikel tragen das Schlagwort „abgeschlossen“ (E-037).
 - Was Kanon ist, entscheidet Linus.

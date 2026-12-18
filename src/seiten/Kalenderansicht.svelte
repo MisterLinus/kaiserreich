@@ -3,13 +3,14 @@
   // Monate als kleine Raster und lädt beim Scrollen zehn Jahre nach; ein
   // Klick auf einen Monat öffnet die Monatsansicht mit Wochentagen,
   // Vollmonden, Festen und den Artikeln, die an einem Tag beginnen oder
-  // enden. Daneben steht der Artikel des Kalenders. Nichts hier ändert eine
-  // Datei.
+  // enden; Artikel mit nur einem Jahr stehen unter ihrem Jahr. Daneben
+  // steht der Artikel des Kalenders. Nichts hier ändert eine Datei.
+  import { tick } from "svelte";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, ladeArtikelansicht, ladeKalenderblatt, ladeWikiuebersicht, liesKalenderdatum, type Ansicht, type Bezug, type Blattjahr, type Blattmonat, type Kalenderblatt, type Termin } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, ladeKalenderblatt, ladeWikiuebersicht, liesKalenderdatum, type Ansicht, type Bezug, type Blattjahr, type Blattmonat, type Kalenderblatt, type Termin } from "../lib/kern";
   import { leseVorlieben, merkeVorlieben, monatsfarbe, monatsraster } from "../lib/kalenderansicht";
   import { artikelseite, kalenderansicht, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -33,6 +34,12 @@
   let monatsblatt = $state<Blattjahr | null>(null);
   let sprung = $state("");
   let fuss = $state<HTMLElement | null>(null);
+  /** Der Monat, aus dem man zur Jahresansicht kam; er ist dort hervorgehoben. */
+  let markiert = $state<{ jahr: number; nummer: number } | null>(null);
+  /** Jahre, deren Liste „In diesem Jahr“ ganz aufgeklappt ist. */
+  let aufgeklappt = $state<number[]>([]);
+  /** So viele Einträge zeigt „In diesem Jahr“ zuerst. */
+  const ZUERST = 10;
 
   const spielleitung = $derived(z.darfVerwalten);
   const monde = $derived(blatt?.monde ?? []);
@@ -51,8 +58,13 @@
       .then((b) => {
         if (!aktuell) return;
         blatt = b;
+        if (monat) {
+          zeigeMonat(monat.jahr, monat.nummer, monat.tag);
+        } else if (markiert && !b.jahre.some((j) => j.jahr === markiert!.jahr)) {
+          lade(markiert.jahr, SCHUB).then((x) => aktuell && (jahre = x.jahre));
+          return;
+        }
         jahre = b.jahre;
-        if (monat) zeigeMonat(monat.jahr, monat.nummer, monat.tag);
       })
       .catch((f) => aktuell && (fehler = fehlertext(f)));
     return () => (aktuell = false);
@@ -149,6 +161,26 @@
     if (m) await zeigeMonat(j.jahr, m.nummer, blatt.heute! - m.start + 1);
   }
 
+  /** Zurück zur Jahresansicht, beim Jahr des offenen Monats. */
+  async function zurJahresansicht() {
+    const ziel = monat;
+    monat = null;
+    monatsblatt = null;
+    if (!ziel) return;
+    markiert = { jahr: ziel.jahr, nummer: ziel.nummer };
+    if (!jahre.some((j) => j.jahr === ziel.jahr)) {
+      try {
+        jahre = (await lade(ziel.jahr, SCHUB)).jahre;
+        ende = false;
+      } catch (f) {
+        fehler = fehlertext(f);
+        return;
+      }
+    }
+    await tick();
+    document.getElementById(`kalenderjahr-${ziel.jahr}`)?.scrollIntoView?.({ block: "start" });
+  }
+
   function setzeVorliebe(teil: Partial<typeof vorlieben>) {
     Object.assign(vorlieben, teil);
     merkeVorlieben({ ...vorlieben });
@@ -195,7 +227,7 @@
       {#if monde.length}
         <p class="legende">
           {#each monde as m (m.name)}
-            <span class="mondname"><Mondzeichen name={m.name} farbe={m.farbe} />{m.name}{#if m.nur_spielleitung}<span class="leise"> (nur Spielleitung)</span>{/if}</span>
+            <span class="mondname"><Mondzeichen name={m.name} farbe={m.farbe} bild={m.bild} />{m.name}{#if m.nur_spielleitung}<span class="leise"> (nur Spielleitung)</span>{/if}</span>
           {/each}
         </p>
       {/if}
@@ -207,12 +239,18 @@
       <p class="leise">Der Kalender wird geladen …</p>
     {:else if monat && offenerMonat && monatsblatt}
       {@const m = offenerMonat}
-      <section class="monatsansicht" aria-label={`${m.name} ${monatsblatt.text}`} style:--monat={monatsfarbe(m.farbe, m.nummer)}>
+      <section
+        class="monatsansicht"
+        class:mit-bild={!!blatt.bild_monat}
+        aria-label={`${m.name} ${monatsblatt.text}`}
+        style:--monat={monatsfarbe(m.farbe, m.nummer)}
+        style:--seitenbild={blatt.bild_monat ? `url("${dateiUrl(blatt.bild_monat)}")` : undefined}
+      >
         <div class="monatskopf">
           <Knopf art="still" onclick={() => blaettere(-1)} aria-label="Voriger Monat">‹</Knopf>
           <h2>{m.name} {monatsblatt.text}</h2>
           <Knopf art="still" onclick={() => blaettere(1)} aria-label="Nächster Monat">›</Knopf>
-          <Knopf art="neben" onclick={() => ((monat = null), (monatsblatt = null))}>Zur Jahresansicht</Knopf>
+          <Knopf art="neben" onclick={zurJahresansicht}>Zur Jahresansicht</Knopf>
         </div>
         {#if monatsblatt.jahresname || monatsblatt.rhythmen.length}
           <p class="jahreszusatz leise">{[monatsblatt.jahresname, ...monatsblatt.rhythmen].filter(Boolean).join(" · ")}</p>
@@ -231,9 +269,13 @@
                 {:else}
                   <div class="tag" role="gridcell" class:heute={istHeute(m, tag)} class:gewaehlt={monat.tag === tag} aria-label={`${tag}. ${m.name}`}>
                     <span class="zahl">{tag}</span>
-                    {#each amTag(m.vollmonde, tag) as v (v.mond)}
-                      <Mondzeichen name={monde[v.mond].name} farbe={monde[v.mond].farbe} />
-                    {/each}
+                    {#if amTag(m.vollmonde, tag).length}
+                      <span class="monde">
+                        {#each amTag(m.vollmonde, tag) as v (v.mond)}
+                          <Mondzeichen name={monde[v.mond].name} farbe={monde[v.mond].farbe} bild={monde[v.mond].bild} groesse="1.4em" />
+                        {/each}
+                      </span>
+                    {/if}
                     {#each amTag(m.jahreszeiten, tag) as j (j.name)}<span class="eintrag jahreszeit">{j.name}</span>{/each}
                     {#each amTag(m.feste, tag) as f (f.name)}<span class="eintrag fest">{f.name}</span>{/each}
                     {#each amTag(m.termine, tag) as t (t.kennung + t.art)}
@@ -265,7 +307,13 @@
           <Knopf art="still" onclick={frueher}>Frühere Jahre</Knopf>
         {/if}
         {#each jahre as j (j.jahr)}
-          <section class="jahr" aria-label={j.text}>
+          <section
+            class="jahr"
+            class:mit-bild={!!blatt.bild_jahr}
+            id={`kalenderjahr-${j.jahr}`}
+            aria-label={j.text}
+            style:--seitenbild={blatt.bild_jahr ? `url("${dateiUrl(blatt.bild_jahr)}")` : undefined}
+          >
             <h2>
               {j.text}
               {#if j.jahr === blatt.jahr_heute}<span class="marke">Gegenwart</span>{/if}
@@ -273,7 +321,15 @@
             {#if j.jahresname || j.rhythmen.length}<p class="jahreszusatz leise">{[j.jahresname, ...j.rhythmen].filter(Boolean).join(" · ")}</p>{/if}
             <div class="monate">
               {#each j.monate as m (m.nummer)}
-                <button type="button" class="kleinmonat" style:--monat={monatsfarbe(m.farbe, m.nummer)} onclick={() => zeigeMonat(j.jahr, m.nummer)} aria-label={`${m.name} ${j.text} öffnen`}>
+                <button
+                  type="button"
+                  class="kleinmonat"
+                  class:markiert={markiert?.jahr === j.jahr && markiert.nummer === m.nummer}
+                  style:--monat={monatsfarbe(m.farbe, m.nummer)}
+                  onclick={() => zeigeMonat(j.jahr, m.nummer)}
+                  aria-label={`${m.name} ${j.text} öffnen`}
+                  aria-current={markiert?.jahr === j.jahr && markiert.nummer === m.nummer ? "date" : undefined}
+                >
                   <span class="monatsname">{m.name}</span>
                   <span class="raster klein" style:--spalten={spalten} aria-hidden="true">
                     {#each monatsraster(m.tage, m.wochentag, spalten).flat() as tag, i (i)}
@@ -284,15 +340,38 @@
                         class:heute={tag !== null && istHeute(m, tag)}
                         class:fest={tag !== null && amTag(m.feste, tag).length > 0}
                         class:termin={tag !== null && amTag(m.termine, tag).length > 0}
-                        class:voll={voll.length > 0}
-                        style:--mondfarbe={voll.length ? monde[voll[0].mond].farbe || "var(--flaeche-1)" : undefined}
-                      ></span>
+                        style:--anzahl={Math.min(voll.length, 2)}
+                      >
+                        {#each voll.slice(0, 4) as v (v.mond)}<span class="mini"><Mondzeichen name={monde[v.mond].name} farbe={monde[v.mond].farbe} bild={monde[v.mond].bild} groesse="100%" /></span>{/each}
+                      </span>
                     {/each}
                   </span>
-                  {#if m.termine.length}<span class="anzahl leise">{m.termine.length} {m.termine.length === 1 ? "Eintrag" : "Einträge"}</span>{/if}
+                  {#if m.termine.length}
+                    {@const ohne = ohneTag(m)}
+                    <span class="anzahl leise" title={ohne.length ? `Ohne Tag: ${ohne.map((t) => t.titel).join(", ")}` : undefined}>
+                      {m.termine.length} {m.termine.length === 1 ? "Eintrag" : "Einträge"}{#if ohne.length}, {ohne.length} ohne Tag{/if}
+                    </span>
+                  {/if}
                 </button>
               {/each}
             </div>
+            {#if j.termine.length}
+              {@const alle = aufgeklappt.includes(j.jahr)}
+              <div class="imjahr">
+                <h3>In diesem Jahr</h3>
+                <ul>
+                  {#each alle ? j.termine : j.termine.slice(0, ZUERST) as t (t.kennung + t.art)}
+                    <li>
+                      <a href={`#${artikelseite(bereich, t.kennung)}`} onclick={(e) => (e.preventDefault(), gehe(artikelseite(bereich, t.kennung), e))}>{t.titel}</a>
+                      <span class="leise">{t.art}</span>{#if t.nur_spielleitung}<span class="leise"> (geheim)</span>{/if}
+                    </li>
+                  {/each}
+                </ul>
+                {#if j.termine.length > ZUERST && !alle}
+                  <Knopf art="still" onclick={() => (aufgeklappt = [...aufgeklappt, j.jahr])}>Alle {j.termine.length} zeigen</Knopf>
+                {/if}
+              </div>
+            {/if}
           </section>
         {/each}
         <div class="fuss" bind:this={fuss}>
@@ -393,8 +472,57 @@
   }
   .monate {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: var(--abstand-3);
+  }
+  @media (width < 70rem) {
+    .monate {
+      grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    }
+  }
+  /* Das eigene Bild: sein Rand wird zum Rahmen, die Mitte zum Hintergrund.
+     Die Schnitte passen zu Bildern mit schmalem Zierrand (Jahresseite) und mit
+     Bändern oben und unten (Monatsseite). */
+  .mit-bild {
+    border-style: solid;
+    border-color: transparent;
+    border-width: 2.25rem 2rem;
+    border-image: var(--seitenbild) 10% 6% fill / 2.25rem 2rem stretch;
+    padding: var(--abstand-2) var(--abstand-3);
+  }
+  .monatsansicht.mit-bild {
+    border-width: 4rem 2rem 3rem 2.5rem;
+    border-image: var(--seitenbild) 14% 4% 11% 5% fill / 4rem 2rem 3rem 2.5rem stretch;
+  }
+  .mit-bild > :is(h2, .jahreszusatz, .monatskopf, h3, .ohnetag) {
+    width: fit-content;
+    padding: var(--abstand-1) var(--abstand-2);
+    border-radius: var(--ecke-1);
+    background: color-mix(in oklab, var(--flaeche-1) 88%, transparent);
+  }
+  .kleinmonat.markiert {
+    outline: 3px solid var(--akzent);
+    outline-offset: 2px;
+  }
+  .imjahr {
+    margin-top: var(--abstand-3);
+    padding: var(--abstand-2) var(--abstand-3);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+  }
+  .imjahr h3 {
+    margin: 0 0 var(--abstand-1);
+    font-size: var(--text-normal);
+  }
+  .imjahr ul {
+    margin: 0 0 var(--abstand-2);
+    padding-left: var(--abstand-4);
+  }
+  .monde {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    max-width: 100%;
   }
   .kleinmonat {
     display: flex;
@@ -423,9 +551,27 @@
     gap: 2px;
   }
   .punkt {
+    /* Ein Feld je Tag. Volle Monde teilen sich das Feld und ragen nie hinaus. */
+    display: grid;
+    grid-template-columns: repeat(max(1, var(--anzahl, 1)), minmax(0, 1fr));
+    place-items: center;
     aspect-ratio: 1;
+    min-width: 0;
+    overflow: hidden;
     border-radius: 2px;
     background: color-mix(in oklab, var(--monat) 45%, var(--flaeche-1));
+  }
+  .mini {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    min-width: 0;
+    line-height: 0;
+  }
+  .mini :global(.mond) {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   .punkt.leer {
     background: transparent;
@@ -436,13 +582,8 @@
   .punkt.termin {
     box-shadow: inset 0 0 0 1.5px var(--text-leise);
   }
-  .punkt.voll {
-    border-radius: 50%;
-    background: var(--mondfarbe);
-    box-shadow: 0 0 0 1px var(--mond-rand);
-  }
   .punkt.heute {
-    outline: 2px solid var(--akzent);
+    box-shadow: inset 0 0 0 2px var(--akzent);
   }
   .anzahl {
     font-size: var(--text-klein);

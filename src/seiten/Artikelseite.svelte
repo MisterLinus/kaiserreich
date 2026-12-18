@@ -489,7 +489,7 @@
           {#each a.zeit as zeile (zeile.art)}
             <p class="zeit">
               <span class="art">{zeile.art}</span>
-              <Datumsfenster {zeile} />{#if zeile.rhythmus}{` ${zeile.rhythmus}`}{/if}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}{#each (zeile.vollmonde ?? []).filter((m) => z.darfVerwalten || !m.nur_spielleitung) as m (m.name)}<span class="vollmond"><Mondzeichen name={m.name} farbe={m.farbe} /></span>{/each}
+              <Datumsfenster {zeile} />{#if zeile.rhythmus}{` ${zeile.rhythmus}`}{/if}{#if zeile.kalender}<span class="kalender">{` (${zeile.kalender})`}</span>{/if}{#each (zeile.vollmonde ?? []).filter((m) => z.darfVerwalten || !m.nur_spielleitung) as m (m.name)}<span class="vollmond"><Mondzeichen name={m.name} farbe={m.farbe} bild={m.bild} /></span>{/each}
             </p>
           {/each}
           <span class="foliant-ornament titelzier" aria-hidden="true"></span>

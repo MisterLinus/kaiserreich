@@ -47,6 +47,9 @@ pub struct Mond {
     pub versatz: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nur_spielleitung: bool,
+    /// Ein Bild des Mondes im Medienordner; die Ansicht schneidet es rund aus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bild: Option<String>,
 }
 
 fn ist_null_i64(z: &i64) -> bool {
@@ -171,6 +174,11 @@ pub struct Kalenderregeln {
     pub monde: Vec<Mond>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feste: Vec<Fest>,
+    /// Bilder hinter der Jahres- und der Monatsansicht, im Medienordner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bild_jahr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bild_monat: Option<String>,
 }
 
 /// Jahresnamen; die Jahre dürfen als Text dastehen, wie YAML und JSON sie
@@ -231,6 +239,7 @@ impl Kalenderregeln {
                             farbe: Some(text(&x["colour"])).filter(|f| !f.is_empty()),
                             versatz: x["offset"].as_i64().unwrap_or(0),
                             nur_spielleitung: false,
+                            bild: None,
                         })
                     })
                     .filter(|m| m.zyklus > 0 && !m.name.is_empty())
