@@ -14,6 +14,7 @@ mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
 mod praesentationsbefehle;
+mod rollen;
 mod wikibefehle;
 mod geraet;
 mod medien;
@@ -109,6 +110,11 @@ struct Zustand {
     kanka_abbruch: AtomicBool,
     /// Die Artikelverzeichnisse der Arbeitsbereiche für das Wiki.
     wiki: wikibefehle::Verzeichnisse,
+    /// Wer gerade vor der App sitzt. Bis es Spielerkonten gibt (Schritt 8),
+    /// ist das immer die Spielleitung. Jeder Befehl wird daran gemessen
+    /// (siehe `rollen`), und lesende Befehle bekommen für alle anderen nur
+    /// deren Sicht der Welt (P-14).
+    betrachter: Mutex<kaiserreich_kern::sicht::Betrachter>,
     /// Wann die App gestartet wurde. Daran hängt die Nutzungszeit der Sitzung.
     sitzungsbeginn: kaiserreich_kern::nutzung::Zeitpunkt,
     /// Bis wann die Nutzungszeit schon gezählt ist.
@@ -1526,6 +1532,7 @@ pub fn run() {
                 kanka_laeuft: AtomicBool::new(false),
                 kanka_abbruch: AtomicBool::new(false),
                 wiki: Default::default(),
+                betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
                 nutzung_bereiche: Mutex::new(HashMap::new()),
@@ -1612,7 +1619,7 @@ pub fn run() {
                 _ => {}
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(mit_rollen(tauri::generate_handler![
             app_info,
             datenort,
             datenordner_waehlen,
@@ -1808,9 +1815,28 @@ pub fn run() {
             effekte_speichern,
             sitzung,
             sitzung_speichern
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("Kaiserreich konnte nicht gestartet werden");
+}
+
+/// Lässt jeden Befehl erst durch, wenn der Betrachter ihn aufrufen darf
+/// (siehe `rollen`). Sonst antwortet der Kern mit „Das darf nur die
+/// Spielleitung.“, ohne den Befehl auszuführen.
+fn mit_rollen<R: tauri::Runtime>(befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke: tauri::ipc::Invoke<R>| {
+        let erlaubt = {
+            let webview = invoke.message.webview();
+            let zustand = webview.state::<Zustand>();
+            let betrachter = sperre(&zustand.betrachter);
+            rollen::darf(&betrachter, invoke.message.command())
+        };
+        if !erlaubt {
+            invoke.resolver.reject(Fehler::NurSpielleitung);
+            return true;
+        }
+        befehle(invoke)
+    }
 }
 
 #[cfg(test)]

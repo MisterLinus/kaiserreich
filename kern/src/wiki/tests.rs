@@ -2460,3 +2460,198 @@ fn geburt_nie_nach_dem_tod_gewuerfelt() {
     // Liegen Geburtsjahr und Tod so, dass kein Tag passt, sagt die App es.
     assert!(w.zufallsdatum("grund0001", Weltdatum::jahr(1251), None, Some(tod)).is_err());
 }
+
+// ---------- Sichtfilter für alles (P-14, Schritt 4c) ----------
+
+/// Das Codewort steckt in jeder Art von Versteck. Spieler dürfen es nirgends
+/// zu sehen bekommen, die Spielleitung überall.
+const CODEWORT: &str = "xylofant";
+
+/// Die Kalenderwelt und dazu ein geheimes Codewort in jeder Art von Versteck:
+/// geheimer Artikel (verlinkt aus offenem Text), geheimer Absatz, geheimes
+/// Feld, geheimer Feldverweis, geheime Beziehung, geheimer Oberartikel,
+/// geheime Karte, geheime Person und Linie im Stammbaum, geheimer Mond und
+/// geheimes Fest, unbekannte Zusatzangaben und ein Artikel nur für einen
+/// anderen Spieler.
+fn codewortwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let a = ort.path();
+    let geheim = |id: &str, titel: &str, typ: &str, unter: &str, weiteres: &str, text: &str| artikel(id, titel, typ, unter, weiteres, text).replace("sicht: alle", "sicht: spielleiter");
+    schreibe(a, "Geheim/Rat.md", &geheim("xylofantrat", "Xylofant-Rat", "ereignisse", "", "", "Der xylofant tagt."));
+    schreibe(a, "Geheim/Volk.md", &geheim("xylofantvolk", "Xylofant-Volk", "voelker", "Sterbliche", "", "Ein xylofant Volk."));
+    schreibe(a, "Geheim/Kind.md", &geheim("xylofantkind", "Xylofant-Kind", "lebewesen", "NPC", "zeit:\n  von: 1240\n  kalender: grund0001\n", "Das xylofant Kind."));
+    schreibe(a, "Geheim/Vater.md", &geheim("xylofantvater", "Xylofant-Vater", "welt", "Orte", "", "Ort des xylofant."));
+    schreibe(a, "Geheim/Karte.md", &geheim("xylofantkarte", "Xylofant-Karte", "welt", "Karten", "bild: karten/xylofant.png\n", ""));
+    schreibe(
+        a,
+        "Geheim/Anna.md",
+        &artikel("xylofantanna", "Xylofant für Anna", "ereignisse", "", "", "Nur Anna kennt den xylofant.").replace("sicht: alle", "sicht:\n  spieler: [annaanna]"),
+    );
+    schreibe(
+        a,
+        "Lebewesen/NPC/Graf.md",
+        &artikel(
+            "graf00001",
+            "Graf Offen",
+            "lebewesen",
+            "NPC",
+            "uebergeordnet: xylofantvater\nbildmitte:\n  x: 10\n  \"y\": 20\nzeit:\n  von: 1200\n  kalender: grund0001\nfelder:\n  volk:\n  - eisvolk01\n  - xylofantvolk\n  alter:\n  - wert: \"40\"\n  - wert: Xylofant-Alter\n    sicht: spielleiter\n  mitgliedschaft:\n  - wert: xylofantvolk\n    rolle: Bote\nbeziehungen:\n- art: ehe\n  ziel: zora00001\n  name: Xylofantbund\n  sicht: spielleiter\n- art: ehe\n  ziel: xylofantkind\n- art: ehe\n  ziel: berta0001\nkarten: [xylofantkarte, karte0001]\neigene_notiz: Der xylofant weiß es.\nherkunft:\n  kanka:\n    notiz: xylofant\nabsaetze:\n  gr0002:\n    sicht: spielleiter\n",
+            "<!--^gr0001-->\nEr dient dem [Rat der Nacht](artikel:xylofantrat) treu und kennt [Berta](artikel:berta0001).\n\n<!--^gr0002-->\nGeheim: Der xylofant plant den Umsturz.\n\n<!--^gr0003-->\nEr kennt auch [ihn](artikel:xylofantkind).",
+        ),
+    );
+    schreibe(
+        a,
+        "Familien/Grafenbaum.md",
+        &artikel(
+            "baum00001",
+            "Grafenbaum",
+            "welt",
+            "Orte",
+            "stammbaum:\n  rahmen: holz\n  personen:\n  - { id: graf00001, x: 0, y: 0 }\n  - { id: zora00001, x: 100, y: 0 }\n  - { id: xylofantkind, x: 50, y: 100 }\n  - { id: platz-1, name: Unbekannte Mutter, x: 200, y: 0 }\n  linien:\n  - { von: graf00001, art: ehe, nach: platz-1, name: Xylofantlinie, sicht: spielleiter }\n  - { von: zora00001, art: ehe, nach: platz-1 }\n",
+            "",
+        ),
+    );
+    // Geheimer Mond und geheimes Fest im Mondkalender.
+    let grund = a.join("Welt-Zeit/Kalender/Grund.md");
+    let text = fs::read_to_string(&grund)
+        .unwrap()
+        .replace("  - { name: Geheim, zyklus: 403, nur_spielleitung: true }\n", "  - { name: Xylofantmond, zyklus: 3, nur_spielleitung: true }\n")
+        .replace("  - { name: Neujahr, monat: 1, tag: 1 }\n", "  - { name: Neujahr, monat: 1, tag: 1 }\n  - { name: Xylofantfest, monat: 1, tag: 2, nur_spielleitung: true }\n");
+    assert!(text.contains("Xylofantmond") && text.contains("Xylofantfest"), "die Testwelt hat ihre Geheimnisse");
+    fs::write(&grund, text).unwrap();
+    v.aktualisiere().unwrap();
+    (ort, v, aufbau)
+}
+
+/// Ruft jeden lesenden Teil des Wikis auf und gibt alles als einen Text
+/// zurück, in Kleinbuchstaben. Die Spielleitung darf mit `spielleitung`
+/// auch das Kalenderblatt mit Geheimem verlangen; ein Spieler verlangt es
+/// genauso, bekommt es aber nicht.
+fn alles_lesbare(w: &Wiki, einst: &Wikieinstellungen) -> String {
+    let j = |x: serde_json::Result<String>| x.unwrap();
+    let mut aus = Vec::new();
+    aus.push(j(serde_json::to_string(&w.uebersicht(einst))));
+    aus.push(j(serde_json::to_string(&w.kalenderliste())));
+    aus.push(format!("{:?}", w.standardkalender(einst)));
+    aus.push(j(serde_json::to_string(&w.bilder())));
+    aus.push(j(serde_json::to_string(&w.zuletzt(0, 500))));
+    for kat in ["lebewesen", "voelker", "welt", "welt-zeit", "ereignisse"] {
+        aus.push(j(serde_json::to_string(&w.liste(&anfrage(kat, None)))));
+        let quelle = Zufallsquelle { kategorie: kat.into(), unter: None, frage: None };
+        for _ in 0..30 {
+            aus.push(j(serde_json::to_string(&w.zufall(std::slice::from_ref(&quelle)))));
+        }
+        aus.push(j(serde_json::to_string(&w.suchfilter(Some(kat)))));
+        let abfrage = listen::Abfrage { kategorie: Some(kat.into()), spalten: vec!["volk".into(), "alter".into(), "mitgliedschaft".into()], ..Default::default() };
+        aus.push(j(serde_json::to_string(&w.lebende_liste(&abfrage))));
+    }
+    aus.push(j(serde_json::to_string(&w.suchfilter(None))));
+    for text in ["xylofant", "graf", "rat", "geheim", "umsturz", ""] {
+        for umfang in [suche::Umfang::NurTitel, suche::Umfang::TitelUndText] {
+            let anfrage = suche::Suchanfrage { text: text.into(), umfang, anzahl: 200, ..Default::default() };
+            aus.push(j(serde_json::to_string(&w.suche(&anfrage))));
+        }
+    }
+    let kennungen: Vec<Kennung> = w.verzeichnis.eintraege().map(|e| e.kennung.clone()).collect();
+    for k in &kennungen {
+        aus.push(j(serde_json::to_string(&w.ansicht(k.als_str(), einst).unwrap())));
+        aus.push(j(serde_json::to_string(&w.erwaehnungen(k))));
+        aus.push(j(serde_json::to_string(&w.untereintraege(k))));
+        aus.push(j(serde_json::to_string(&w.kinder_von(k))));
+        aus.push(j(serde_json::to_string(&w.mitglieder(k))));
+        aus.push(j(serde_json::to_string(&w.stammbaeume_zu(k.als_str()))));
+    }
+    aus.push(j(serde_json::to_string(&w.stammbaum("baum00001").unwrap())));
+    for kal in ["grund0001", "epoch0001", "fuenf0001"] {
+        aus.push(j(serde_json::to_string(&w.kalenderblatt(kal, Some(0), 3, true, true, einst).unwrap())));
+        aus.push(j(serde_json::to_string(&w.kalenderblatt(kal, None, 3, true, true, einst).unwrap())));
+        aus.push(j(serde_json::to_string(&w.kalenderbearbeitung(kal).unwrap())));
+    }
+    aus.join("\n").to_lowercase()
+}
+
+#[test]
+fn spieler_bekommen_kein_einziges_geheimnis_zu_sehen() {
+    let (ort, v, aufbau) = codewortwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+
+    // Die Spielleitung sieht alles: Das Codewort steht in jedem Versteck.
+    let leitung = alles_lesbare(&Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&einst), &einst);
+    for versteck in ["xylofant-rat", "plant den umsturz", "xylofant-alter", "xylofantbund", "xylofantkind", "xylofantvater", "xylofantlinie", "xylofantmond", "xylofantfest", "xylofant für anna"] {
+        assert!(leitung.contains(versteck), "die Spielleitung sieht „{versteck}“");
+    }
+
+    // Ein Spieler sieht keines davon, in keiner einzigen Antwort.
+    let ben = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("benbenben").unwrap(), gruppen: vec![] };
+    let sicht = v.fuer(&ben);
+    let w = Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst);
+    let spieler = alles_lesbare(&w, &einst);
+    if let Some(stelle) = spieler.find(CODEWORT) {
+        let von = spieler[..stelle].char_indices().rev().nth(200).map_or(0, |(i, _)| i);
+        let bis = (stelle + 200).min(spieler.len());
+        let bis = (bis..spieler.len()).find(|i| spieler.is_char_boundary(*i)).unwrap_or(spieler.len());
+        panic!("Ein Spieler sieht das Codewort:\n…{}…", &spieler[von..bis]);
+    }
+    // Auch in den Artikeln, die die Sicht selbst hält, steht nichts davon.
+    for e in sicht.eintraege() {
+        let datei = sicht.lies(&e.kennung).unwrap().schreibe().unwrap().to_lowercase();
+        assert!(!datei.contains(CODEWORT), "{}:\n{datei}", e.kennung.als_str());
+    }
+    // Was offen ist, bleibt: der Satz mit dem Verweis auf den geheimen Rat
+    // ist lesbar, aber ohne Verweis; der Verweis auf Berta bleibt.
+    let graf = w.ansicht("graf00001", &einst).unwrap();
+    let text: String = graf.absaetze.iter().map(|a| a.html.as_str()).collect();
+    assert!(text.contains("Er dient dem Rat der Nacht treu"), "{text}");
+    assert!(text.contains("data-artikel=\"berta0001\""), "{text}");
+    assert!(spieler.contains("eisvolk"), "offene Feldwerte bleiben");
+    assert!(spieler.contains("unbekannte mutter"), "Platzhalter bleiben im Baum");
+    let baum = w.stammbaum("baum00001").unwrap();
+    assert_eq!(baum.personen.len(), 3, "die geheime Person fehlt ganz");
+    assert_eq!(baum.linien.iter().filter(|l| l.im_baum).count(), 1, "die geheime Linie fehlt, die offene bleibt");
+    // Geheime Artikel gibt es für Spieler gar nicht.
+    for k in ["xylofantrat", "xylofantkind", "xylofantanna"] {
+        assert!(w.ansicht(k, &einst).is_err(), "{k}");
+    }
+
+    // Anna sieht ihren Artikel, aber nicht, wer sonst eingeweiht ist.
+    let anna = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("annaanna").unwrap(), gruppen: vec![] };
+    let fuer_anna = v.fuer(&anna);
+    let wa = Wiki::neu(&fuer_anna, &aufbau, &medien);
+    assert!(wa.ansicht("xylofantanna", &einst).is_ok());
+    assert!(wa.ansicht("xylofantrat", &einst).is_err());
+}
+
+#[test]
+fn die_sicht_gibt_keine_pfade_heraus_und_liest_nichts_nach() {
+    let (ort, v, aufbau) = codewortwelt();
+    let ben = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("benbenben").unwrap(), gruppen: vec![] };
+    let sicht = v.fuer(&ben);
+    let graf = Kennung::parse("graf00001").unwrap();
+    assert!(sicht.datei(&graf).is_none(), "über die Sicht lässt sich keine Datei finden und also nichts schreiben");
+    assert!(sicht.ist_sicht() && !v.ist_sicht());
+    // Wird eine Datei danach geändert, bleibt die Sicht, wie sie war;
+    // eine neue Sicht erkennt man am Stand.
+    let stand = v.stand_nr();
+    schreibe(ort.path(), "Lebewesen/NPC/Graf.md", &artikel("graf00001", "Graf Neu", "lebewesen", "NPC", "", "Neu."));
+    let mut v = v;
+    v.aktualisiere().unwrap();
+    assert!(v.stand_nr() > stand);
+    assert_eq!(sicht.lies(&graf).unwrap().kopf.titel, "Graf Offen");
+    let _ = aufbau;
+}
+
+#[test]
+fn verweise_auf_geheimes_werden_zu_text() {
+    let sicht = |k: &str| match k {
+        "offen0001" => Some(true),
+        "geheim001" => Some(false),
+        _ => None,
+    };
+    assert_eq!(
+        crate::artikel::entlinke("… und der [Rat der Nacht](artikel:geheim001) und [Anna](artikel:offen0001), [Niemand](artikel:fehlt0001).", &sicht),
+        "… und der Rat der Nacht und [Anna](artikel:offen0001), Niemand."
+    );
+    assert_eq!(crate::artikel::entlinke("Ohne Verweis.", &sicht), "Ohne Verweis.");
+    assert_eq!(crate::artikel::entlinke("[a](artikel:geheim001)[b](artikel:geheim001)", &sicht), "ab");
+}

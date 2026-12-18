@@ -141,7 +141,7 @@
             {:else if quellen[i]?.kategorie && karte}
               <h4 title={karte.frage ?? karte.quelle}>{karte.frage ?? karte.quelle}</h4>
               {#if karte.artikel}
-                <Kachel bereich={id} artikel={karte.artikel} kategorie={kategoriename(id, karte.artikel.typ)} />
+                <Kachel bereich={id} artikel={karte.artikel} kategorie={kategoriename(id, karte.artikel.typ)} ohneTod />
                 {#if karte.anriss}<p class="anriss">{klartext(karte.anriss)}</p>{/if}
               {:else}
                 <p class="leise klein">In „{karte.quelle}“ steht noch kein Artikel.</p>

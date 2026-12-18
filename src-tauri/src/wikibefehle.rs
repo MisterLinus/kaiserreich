@@ -32,9 +32,25 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::{Zustand, melde};
 
-/// Die Verzeichnisse der Arbeitsbereiche, nach ihrem Artikelordner.
+/// Die Verzeichnisse der Arbeitsbereiche, nach ihrem Artikelordner, und
+/// die Sichten einzelner Betrachter darauf, mit dem Stand, aus dem sie entstanden.
 #[derive(Default)]
-pub(crate) struct Verzeichnisse(pub(crate) Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>);
+pub(crate) struct Verzeichnisse(pub(crate) Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>, Mutex<HashMap<(PathBuf, String), Arc<Verzeichnis>>>);
+
+impl Verzeichnisse {
+    /// Die Sicht des Betrachters auf das Verzeichnis (P-14). Sie wird neu
+    /// gebildet, sobald sich das Verzeichnis geändert hat.
+    fn sicht(&self, ordner: &std::path::Path, betrachter: &kaiserreich_kern::sicht::Betrachter, ganz: &Verzeichnis) -> Arc<Verzeichnis> {
+        let schluessel = (ordner.to_path_buf(), format!("{betrachter:?}"));
+        let mut sichten = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = sichten.get(&schluessel).filter(|s| s.stand_nr() == ganz.stand_nr()) {
+            return s.clone();
+        }
+        let neu = Arc::new(ganz.fuer(betrachter));
+        sichten.insert(schluessel, neu.clone());
+        neu
+    }
+}
 
 /// Gleicht das Verzeichnis des Bereichs mit den Dateien ab und ruft `f` damit auf.
 fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen) -> Result<T, Fehler>) -> Result<T, Fehler> {
@@ -54,7 +70,20 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
     let aufbau = bereich.aufbau()?;
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    if !betrachter.ist_spielleiter() {
+        // Alle anderen lesen nur ihre Sicht der Welt (P-14): ohne Geheimes,
+        // ohne Papierkorb und ohne Dateipfade.
+        let sicht = zustand.wiki.sicht(&ordner, &betrachter, &verzeichnis);
+        drop(verzeichnis);
+        return f(&Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst), &einst, &bereich);
+    }
     f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()).mit_einstellungen(&einst), &einst, &bereich)
+}
+
+/// Ist gerade die Spielleitung am Werk?
+fn ist_spielleitung(zustand: &Zustand) -> bool {
+    crate::sperre(&zustand.betrachter).ist_spielleiter()
 }
 
 /// Holt einen früheren Text („Artikel leeren“) in seinen Artikel zurück.
@@ -100,7 +129,8 @@ pub(crate) async fn wiki_uebersicht(zustand: State<'_, Zustand>, id: String) -> 
     // Stammbäume gehören zu den Familien. Stehen sie noch woanders (aus einer
     // älteren Fassung), ziehen sie beim Öffnen einmal um. Das schreibt nur,
     // wenn sich etwas ändert; ein Fehler dabei hält das Öffnen nicht auf.
-    {
+    // Nur die Spielleitung schreibt (P-14).
+    if ist_spielleitung(&zustand) {
         let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(f) = mit_bereich(&zustand, &id, |w, _, bereich| aufbauen::stammbaeume_zu_familien(bereich, w.verzeichnis)) {
             crate::berichtbefehle::halte_fest(&zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Stammbäume ließen sich nicht zu den Familien ziehen.", &f.to_string());
@@ -156,7 +186,8 @@ pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage:
     for b in bereiche {
         let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
         let ergebnis = mit_bereich(&zustand, &b, |w, _, bereich| {
-            let spitznamen = bereich.lese_ecke(leseecke::ADMIN).map(|l| l.spitznamen).unwrap_or_default();
+            // Die Spitznamen der Lese-Ecke der Spielleitung gelten nur für sie.
+            let spitznamen = if ist_spielleitung(&zustand) { bereich.lese_ecke(leseecke::ADMIN).map(|l| l.spitznamen).unwrap_or_default() } else { Default::default() };
             Ok(w.suche_mit(&teil, &spitznamen))
         })?;
         gesamt += ergebnis.gesamt;

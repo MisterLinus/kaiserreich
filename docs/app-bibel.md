@@ -188,6 +188,13 @@ diese neun Regeln ein:
 - Freigaben: „Für alle“, „Nur Spielleitung“, in Phase 3 zusätzlich für
   einzelne Spieler, mit einem Schalter für alles (E-022).
 - Verweise von Öffentlichem auf Geheimes zeigen Spielern Klartext ohne Link.
+- **Ein Sichtfilter für alles** (E-077): Jedes Lesen eines Spielers geht
+  über seine Sicht der Welt, die der Kern bildet. Was sie nicht enthält,
+  verlässt den Kern nicht, gleich welche Ansicht fragt. Eine geheime Person
+  fehlt im Stammbaum ganz, samt ihren Linien.
+- **Pforte für Befehle** (E-077): Spieler dürfen nur die Befehle aus
+  `src-tauri/src/rollen.rs` aufrufen. Jeder neue Befehl ist zuerst nur für
+  die Spielleitung, bis er dort steht und über die Sicht liest.
 - Das **Debug-Menü** ist nur für den Admin: Spieler sehen es weder in den
   Einstellungen noch in der Seitenleiste, und Strg+Umschalt+D tut für sie
   nichts. Gesperrt ist es auch für den Admin zu (E-051).

@@ -30,6 +30,60 @@ use crate::format;
 use crate::sicht::{Betrachter, Sicht};
 use crate::zeit::Weltdatum;
 
+/// Wo im Kopf die Kartenverweise eines Artikels stehen.
+pub const KARTEN: &str = "karten";
+
+/// Macht aus jedem Verweis im Text (`[Text](artikel:kennung)`) auf einen
+/// Artikel, den der Betrachter nicht sieht, gewöhnlichen Text. So bleibt der
+/// Satz lesbar, und nichts verrät, dass dort ein Verweis stand. Auch Verweise
+/// auf Artikel, die es nicht gibt, verlieren ihr Ziel.
+pub fn entlinke(text: &str, sicht: &dyn Fn(&str) -> Option<bool>) -> String {
+    const MARKE: &str = "](artikel:";
+    if !text.contains(MARKE) {
+        return text.to_string();
+    }
+    let mut aus = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(p) = rest.find(MARKE) {
+        let nach = &rest[p + MARKE.len()..];
+        let Some(ende) = nach.find(')') else { break };
+        let davor = &rest[..p];
+        match davor.rfind('[') {
+            Some(s) if sicht(nach[..ende].trim()) != Some(true) => {
+                aus.push_str(&davor[..s]);
+                aus.push_str(&davor[s + 1..]);
+            }
+            _ => {
+                aus.push_str(davor);
+                aus.push_str(&rest[p..p + MARKE.len() + ende + 1]);
+            }
+        }
+        rest = &nach[ende + 1..];
+    }
+    aus.push_str(rest);
+    aus
+}
+
+/// Entlinkt die Texte eines Feldwerts. `false`, wenn der Wert ganz auf
+/// einen Artikel zeigt, den der Betrachter nicht sieht (Verweisfelder).
+fn entlinke_wert(w: &mut Wert, sicht: &dyn Fn(&str) -> Option<bool>, verborgen: &dyn Fn(&str) -> bool) -> bool {
+    match w {
+        Wert::Text(t) => {
+            if verborgen(t) {
+                return false;
+            }
+            *t = entlinke(t, sicht);
+            true
+        }
+        Wert::Liste(l) => {
+            l.retain(|t| !verborgen(t));
+            l.iter_mut().for_each(|t| *t = entlinke(t, sicht));
+            !l.is_empty()
+        }
+        _ => true,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Artikel {
     pub kopf: Kopf,
@@ -98,6 +152,21 @@ impl Artikel {
     /// gar nicht sehen darf. Geheime Absätze und Angaben fehlen im Ergebnis
     /// vollständig, ebenso jeder Hinweis darauf, wer sonst was sieht.
     pub fn fuer(&self, betrachter: &Betrachter) -> Option<Artikel> {
+        self.fuer_im(betrachter, &|_| None)
+    }
+
+    /// Wie [`Artikel::fuer`], im Zusammenhang der ganzen Welt (P-14).
+    /// `sicht` sagt zu einer Kennung, ob der Betrachter den Artikel sieht
+    /// (`Some(true)`), ob es ihn gibt, aber nicht für ihn (`Some(false)`),
+    /// oder `None`, wenn es keinen Artikel dazu gibt.
+    ///
+    /// Für Spieler gilt dann zusätzlich: Ein Verweis im Text auf einen
+    /// Artikel, den sie nicht sehen, wird zu gewöhnlichem Text. Beziehungen,
+    /// Feldwerte, Oberartikel, Familie und Kartenverweise auf solche Artikel
+    /// fehlen, ebenso Personen im Stammbaum samt ihren Linien. Von den
+    /// Zusatzangaben bleiben nur Bildausschnitt, Kalenderregeln (ohne
+    /// geheime Monde und Feste) und Kartenverweise.
+    pub fn fuer_im(&self, betrachter: &Betrachter, sicht: &dyn Fn(&str) -> Option<bool>) -> Option<Artikel> {
         if !betrachter.darf_sehen(&self.kopf.sicht) {
             return None;
         }
@@ -118,14 +187,32 @@ impl Artikel {
         }
         a.kopf.absaetze.retain(|_, angaben| !angaben.ist_leer());
 
+        let verborgen = |k: &str| sicht(k.trim()) == Some(false);
+        for absatz in &mut a.absaetze {
+            absatz.text = entlinke(&absatz.text, sicht);
+        }
         a.kopf.felder.retain(|_, feld| match feld {
-            Feld::Einfach(_) => true,
+            Feld::Einfach(w) => entlinke_wert(w, sicht, &verborgen),
             Feld::Angaben(liste) => {
-                liste.retain(|angabe| darf(&angabe.sicht));
+                liste.retain_mut(|angabe| darf(&angabe.sicht) && entlinke_wert(&mut angabe.wert, sicht, &verborgen));
                 liste.iter_mut().for_each(|angabe| angabe.sicht = None);
                 !liste.is_empty()
             }
         });
+        a.kopf.beziehungen.retain(|b| darf(&b.sicht) && !verborgen(b.ziel.als_str()));
+        a.kopf.beziehungen.iter_mut().for_each(|b| b.sicht = None);
+        if a.kopf.uebergeordnet.as_ref().is_some_and(|o| verborgen(o.als_str())) {
+            a.kopf.uebergeordnet = None;
+        }
+        if let Some(baum) = &mut a.kopf.stammbaum {
+            if baum.familie.as_ref().is_some_and(|f| verborgen(f.als_str())) {
+                baum.familie = None;
+            }
+            baum.personen.retain(|p| !verborgen(&p.id));
+            let da: Vec<String> = baum.personen.iter().map(|p| p.id.clone()).collect();
+            baum.linien.retain(|l| darf(&l.sicht) && da.contains(&l.von) && da.contains(&l.nach));
+            baum.linien.iter_mut().for_each(|l| l.sicht = None);
+        }
 
         if !matches!(a.kopf.sicht, Sicht::Alle) {
             a.kopf.sicht = match betrachter {
@@ -134,8 +221,27 @@ impl Artikel {
             };
         }
         // Unbekannte Angaben könnten Geheimes enthalten: im Zweifel weglassen.
+        // Was die Ansicht braucht, bleibt (Frage 3 zu Schritt 4c).
+        let kalender = crate::kalender::Kalenderregeln::aus_kopf(&self.kopf.weitere, &self.kopf.herkunft).map(|mut r| {
+            r.monde.retain(|m| !m.nur_spielleitung);
+            r.feste.retain(|f| !f.nur_spielleitung);
+            r
+        });
+        let bildmitte = self.kopf.weitere.get("bildmitte").cloned();
+        let karten: Option<Vec<String>> = self.kopf.weitere.get(KARTEN).and_then(Value::as_array).map(|l| {
+            l.iter().filter_map(Value::as_str).filter(|k| !verborgen(k)).map(str::to_string).collect()
+        });
         a.kopf.weitere.clear();
         a.kopf.herkunft.clear();
+        if let Some(m) = bildmitte {
+            a.kopf.weitere.insert("bildmitte".into(), m);
+        }
+        if let Some(r) = kalender.and_then(|r| serde_json::to_value(r).ok()) {
+            a.kopf.weitere.insert("kalender".into(), r);
+        }
+        if let Some(k) = karten.filter(|k| !k.is_empty()) {
+            a.kopf.weitere.insert(KARTEN.into(), serde_json::json!(k));
+        }
         Some(a)
     }
 

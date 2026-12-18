@@ -1,0 +1,182 @@
+//! Wer welchen Befehl aufrufen darf (P-14, Schritt 4c).
+//!
+//! Jeder Befehl der Oberfläche läuft durch [`darf`]. Die Spielleitung darf
+//! alles. Jeder andere Betrachter darf nur die Befehle aus [`FUER_SPIELER`]:
+//! lesen, anmelden und das eigene Fenster bedienen. Alles andere, also jedes
+//! Speichern, Löschen, Importieren und das Debug-Menü, lehnt der Kern ab,
+//! auch wenn die Oberfläche einmal fälschlich einen Knopf zeigt. Ein neuer
+//! Befehl ist damit von selbst nur für die Spielleitung, bis er hier steht.
+//!
+//! Die lesenden Befehle bekommen für Spieler nur die Sicht des Betrachters
+//! (siehe `Verzeichnis::fuer` im Kern); Geheimes verlässt den Kern nicht.
+
+use kaiserreich_kern::sicht::Betrachter;
+
+/// Die Befehle, die auch Spieler aufrufen dürfen.
+pub(crate) const FUER_SPIELER: &[&str] = &[
+    // App und Anmeldung
+    "app_info",
+    "arbeitsbereiche",
+    "schutz_stand",
+    "schutz_anmelden",
+    "schutz_merken_beenden",
+    "sperren",
+    // Fenster, Aussehen und Tabs dieses Geräts
+    "aussehen",
+    "bedienung",
+    "hauptmenue",
+    "fenster_wiederherstellen",
+    "fenster_merken",
+    "fenstermodus_setzen",
+    "fenster_aktion",
+    "fenster_loesen",
+    "fenster_andocken",
+    "seitenleiste_merken",
+    "sitzung",
+    "sitzung_speichern",
+    // Fehler der Oberfläche melden
+    "fehler_melden",
+    "protokoll_melden",
+    // Das Wiki lesen, immer in der Sicht des Betrachters
+    "oeffne_adresse",
+    "wiki_uebersicht",
+    "wiki_suche",
+    "wiki_suchfilter",
+    "wiki_liste",
+    "wiki_artikel",
+    "wiki_zuletzt",
+    "wiki_kinder",
+    "wiki_zufall",
+    "wiki_lebende_liste",
+    "wiki_listenblock",
+    "wiki_listenabfrage",
+    "wiki_stammbaum",
+    "wiki_kalenderblatt",
+    "wiki_kalenderdatum",
+];
+
+/// Darf der Betrachter diesen Befehl aufrufen?
+pub(crate) fn darf(betrachter: &Betrachter, befehl: &str) -> bool {
+    betrachter.ist_spielleiter() || FUER_SPIELER.contains(&befehl)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kaiserreich_kern::kennung::Kennung;
+
+    /// Alle Befehle, die die App der Oberfläche anbietet, aus dem Quelltext.
+    fn alle_befehle() -> Vec<String> {
+        let quelle = include_str!("lib.rs");
+        let start =
+            quelle.find("generate_handler![").expect("Befehlsliste") + "generate_handler![".len();
+        let ende = start + quelle[start..].find(']').unwrap();
+        quelle[start..ende]
+            .split(',')
+            .map(|b| b.trim().rsplit("::").next().unwrap_or_default().to_string())
+            .filter(|b| !b.is_empty())
+            .collect()
+    }
+
+    fn spieler() -> Betrachter {
+        Betrachter::Spieler {
+            konto: Kennung::parse("benbenben").unwrap(),
+            gruppen: vec![],
+        }
+    }
+
+    #[test]
+    fn die_spielleitung_darf_alles() {
+        let alle = alle_befehle();
+        assert!(
+            alle.len() > 150,
+            "die Befehlsliste wurde gefunden: {}",
+            alle.len()
+        );
+        assert!(alle.iter().all(|b| darf(&Betrachter::Spielleiter, b)));
+    }
+
+    #[test]
+    fn spieler_duerfen_nur_lesen() {
+        let alle = alle_befehle();
+        for b in FUER_SPIELER {
+            assert!(alle.iter().any(|x| x == b), "„{b}“ gibt es nicht");
+        }
+        // Was nach Schreiben klingt, ist für Spieler zu. Ausnahmen betreffen
+        // nur dieses Gerät (Fenster, Tabs, Seitenleiste), nie die Welt.
+        let nur_geraet = [
+            "fenster_merken",
+            "fenstermodus_setzen",
+            "sitzung_speichern",
+            "seitenleiste_merken",
+            "fenster_loesen",
+            "fenster_andocken",
+            "schutz_merken_beenden",
+        ];
+        let schreibend = [
+            "speichern",
+            "setzen",
+            "loeschen",
+            "anlegen",
+            "aendern",
+            "entscheiden",
+            "waehlen",
+            "starten",
+            "uebernehmen",
+            "leeren",
+            "einspielen",
+            "zurueck",
+            "loesen",
+            "knuepfen",
+            "umwandeln",
+            "ablegen",
+            "hinzufuegen",
+            "erzeugen",
+            "verlinken",
+            "entlinken",
+            "neu",
+            "einrichten",
+            "entfernen",
+            "debug",
+            "kanka",
+            "sicherung",
+            "papierkorb",
+            "export",
+            "update",
+            "entwurf",
+            "bild",
+            "merken",
+        ];
+        let mut zu = 0;
+        for b in &alle {
+            let erlaubt = darf(&spieler(), b);
+            if schreibend.iter().any(|w| b.contains(w)) && !nur_geraet.contains(&b.as_str()) {
+                assert!(
+                    !erlaubt,
+                    "„{b}“ klingt nach Schreiben und muss für Spieler zu sein"
+                );
+            }
+            if !erlaubt {
+                zu += 1;
+                assert!(!darf(&Betrachter::Zuschauer, b));
+            }
+        }
+        assert!(zu > 120, "fast alle Befehle sind für Spieler zu: {zu}");
+        for b in [
+            "wiki_speichern",
+            "wiki_loeschen",
+            "kanka_import_starten",
+            "debug_pruefen",
+            "sicherung_zurueckspielen",
+            "wiki_entwurf",
+            "papierkorb",
+            "wiki_kalender_speichern",
+            "wiki_verlinkung",
+            "wiki_vorwaermen",
+            "lese_ecke",
+            "praesentation",
+        ] {
+            assert!(!darf(&spieler(), b), "{b}");
+        }
+    }
+}

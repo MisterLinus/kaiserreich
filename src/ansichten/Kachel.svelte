@@ -19,8 +19,10 @@
     gesperrt?: boolean;
     /** Statt zu öffnen: was ein Klick im Auswählmodus tut. */
     onwahl?: () => void;
+    /** Tote nicht ausgrauen, etwa in „Aus dem Archiv“. */
+    ohneTod?: boolean;
   };
-  let { bereich, artikel, kategorie, zusatz = "", klein = false, gesperrt = false, onwahl }: Props = $props();
+  let { bereich, artikel, kategorie, zusatz = "", klein = false, gesperrt = false, onwahl, ohneTod = false }: Props = $props();
   const z = holeZustand();
 
   const seite = $derived(artikelseite(bereich, artikel.kennung));
@@ -39,8 +41,8 @@
   class="kachel"
   class:klein
   class:gesperrt
-  class:tot={artikel.tot}
-  title={artikel.tot ? `${artikel.titel} (verstorben)` : undefined}
+  class:tot={artikel.tot && !ohneTod}
+  title={artikel.tot && !ohneTod ? `${artikel.titel} (verstorben)` : undefined}
   href="#{seite}"
   onclick={(e) => {
     e.preventDefault();

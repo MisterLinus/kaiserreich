@@ -358,9 +358,18 @@ fn vergleichsabdruck(artikel: &Artikel) -> String {
 }
 
 /// Ob zwei Dateien denselben Inhalt haben. Erst die Größe, dann die Bytes.
+/// Ob das Bild `a` aus dem Export denselben Inhalt hat wie `b` im
+/// Medienordner. In einer verschlüsselten Welt liegt `b` verschlüsselt; es
+/// wird dann vor dem Vergleich entschlüsselt (Schritt 4c). Zuerst zählt die
+/// Größe, so muss nur bei gleich großen Bildern etwas gelesen werden.
 fn gleiche_datei(a: &Path, b: &Path) -> bool {
-    match (fs::metadata(a), fs::metadata(b)) {
-        (Ok(x), Ok(y)) if x.len() == y.len() => fs::read(a).ok() == fs::read(b).ok(),
+    let (Ok(x), Ok(y)) = (fs::metadata(a), fs::metadata(b)) else { return false };
+    let groesse_b = if crate::krypto::datei_ist_verschluesselt(b) { crate::krypto::klartextgroesse(y.len()) } else { Some(y.len()) };
+    if groesse_b != Some(x.len()) {
+        return false;
+    }
+    match (fs::read(a), crate::ablage::lies_bytes(b)) {
+        (Ok(roh), Ok(da)) => roh == da,
         _ => false,
     }
 }
@@ -1988,6 +1997,36 @@ mod tests {
         let bild = anna.kopf.bild.unwrap();
         assert_ne!(bild, "kanka/bild-1.png");
         assert_eq!(fs::read(b.medien_ordner().join(&bild)).unwrap(), b"PNG neu gemalt");
+    }
+
+    #[test]
+    fn unveraendertes_bild_in_verschluesselter_welt_bleibt_wie_es_ist() {
+        // Schritt 4c: Der Bildvergleich (B-46) verglich das Bild aus dem
+        // Export mit der verschlüsselten Datei und hielt so jedes Bild für neu.
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let (id, s) = (crate::krypto::zufall(), crate::krypto::Schluessel::neu());
+        crate::krypto::merke_schluessel(id, s);
+        crate::krypto::verschluessle_unter(&tmp.path().join("Daten"), id);
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Text.</p>", true));
+        let bild = b.medien_ordner().join("kanka/bild-1.png");
+        assert!(crate::krypto::datei_ist_verschluesselt(&bild), "das Bild liegt verschlüsselt");
+
+        // Derselbe Export noch einmal: kein Doppel, nichts im Abgleich.
+        let e = importiere(&b, &export(&ordner, "<p>Text.</p>", true));
+        assert_eq!((e.geaendert, e.bilder_kopiert), (0, 0), "{e:?}");
+        assert!(b.kanka_pruefliste().unwrap().is_empty());
+        let bilder: Vec<_> = fs::read_dir(b.medien_ordner().join("kanka")).unwrap().flatten().map(|d| d.file_name()).collect();
+        assert_eq!(bilder.len(), 1, "kein Doppel: {bilder:?}");
+
+        // Ein neu gemaltes Bild kommt dagegen in den Abgleich.
+        export(&ordner, "<p>Text.</p>", true);
+        fs::write(ordner.join("gallery/bild-1.png"), b"PNG neu gemalt").unwrap();
+        let e = importiere(&b, &Export::lies(&ordner).unwrap());
+        assert_eq!(e.geaendert, 1);
+        assert!(b.kanka_pruefliste().unwrap()[0].unterschiede.contains(&"Bild".to_string()));
+        crate::krypto::vergiss_schluessel(id);
     }
 
     #[test]

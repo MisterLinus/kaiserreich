@@ -117,6 +117,9 @@ pub enum Fehler {
     #[error("Die App ist gesperrt. Bitte melde dich zuerst an.")]
     Gesperrt,
 
+    #[error("Das darf nur die Spielleitung.")]
+    NurSpielleitung,
+
     #[error("Das Passwort stimmt nicht.")]
     FalschesPasswort,
 
@@ -252,6 +255,7 @@ impl Fehler {
             Fehler::DatenortFest { .. } => "datenort_fest",
             Fehler::Fenster { .. } => "fenster",
             Fehler::Gesperrt => "gesperrt",
+            Fehler::NurSpielleitung => "nur_spielleitung",
             Fehler::FalschesPasswort => "falsches_passwort",
             Fehler::CodeNoetig => "code_noetig",
             Fehler::FalscherCode => "falscher_code",

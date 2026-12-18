@@ -339,7 +339,7 @@ pub fn entschluessle(bytes: &[u8], pfad: &Path) -> Ergebnis<Vec<u8>> {
 }
 
 /// Größe des Inhalts, wenn die verschlüsselte Datei `roh` Byte lang ist.
-fn klartextgroesse(roh: u64) -> Option<u64> {
+pub fn klartextgroesse(roh: u64) -> Option<u64> {
     let rumpf = roh.checked_sub(KOPF as u64)?;
     let je_block = (BLOCK + MARKE) as u64;
     let bloecke = rumpf.div_ceil(je_block).max(1);

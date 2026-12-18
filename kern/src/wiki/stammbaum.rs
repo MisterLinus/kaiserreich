@@ -146,8 +146,11 @@ impl Wiki<'_> {
     }
 
     pub(super) fn baum_lesen(&self, kennung: &str) -> Ergebnis<(std::path::PathBuf, Artikel, Stammbaum)> {
-        let datei = Kennung::parse(kennung).ok().and_then(|k| self.verzeichnis.datei(&k)).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?;
-        let artikel = Artikel::lies_datei(&datei)?;
+        let k = Kennung::parse(kennung).map_err(|_| Fehler::ArtikelFehlt(kennung.to_string()))?;
+        // Über das Verzeichnis gelesen, damit der Sichtfilter greift (P-14).
+        // Eine Sicht hat keinen Pfad; schreiben lässt sich über sie nichts.
+        let artikel = self.verzeichnis.lies(&k)?;
+        let datei = self.verzeichnis.datei(&k).unwrap_or_default();
         let baum = artikel.kopf.stammbaum.clone().ok_or_else(|| Fehler::AufbauUngueltig(format!("„{}“ ist kein Stammbaum.", artikel.kopf.titel)))?;
         Ok((datei, artikel, baum))
     }

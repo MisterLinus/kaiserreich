@@ -336,6 +336,9 @@ impl Wiki<'_> {
         spielleitung: bool,
         einst: &Wikieinstellungen,
     ) -> Ergebnis<Kalenderblatt> {
+        // In der Sicht eines Spielers gilt nie die Spielleitung, was auch
+        // immer die Oberfläche schickt (P-14).
+        let spielleitung = spielleitung && !self.verzeichnis.ist_sicht();
         let kennung = Kennung::parse(kennung)?;
         let werk = self.kalenderwerk();
         let kal = werk.finde(&kennung).ok_or_else(|| Fehler::Kalender("Dieser Artikel ist kein Kalender.".into()))?;

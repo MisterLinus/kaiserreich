@@ -28,7 +28,7 @@ use crate::zeit::{Weltdatum, Zeitraum};
 
 /// Schlüssel im Kopf für die Karten, die unter einem Artikel stehen. Fehlt
 /// er, gelten die Karten aus Kanka.
-pub const KARTEN: &str = "karten";
+pub use crate::artikel::KARTEN;
 
 // ---------- Der Entwurf ----------
 

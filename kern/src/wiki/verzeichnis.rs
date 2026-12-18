@@ -200,6 +200,11 @@ pub struct Verzeichnis {
     unlesbar: Vec<Unlesbar>,
     /// Wann zuletzt abgeglichen wurde, mit dem Zähler der eigenen Änderungen.
     abgleich: Option<(std::time::Instant, u64)>,
+    /// Zählt jede Änderung am Inhalt; daran erkennt eine Sicht, ob sie veraltet ist.
+    stand_nr: u64,
+    /// Nur in der Sicht eines Betrachters (siehe [`Verzeichnis::fuer`]): die
+    /// Artikel, so wie er sie sehen darf. Gelesen wird dann nur von hier.
+    gefiltert: Option<HashMap<Kennung, Artikel>>,
 }
 
 /// So lange gilt ein Abgleich, wenn die App seither nichts geschrieben hat.
@@ -245,6 +250,10 @@ impl Verzeichnis {
     }
 
     fn gleiche_ab(&mut self, melde: &mut dyn FnMut(usize, usize)) -> Ergebnis<()> {
+        if self.gefiltert.is_some() {
+            // Eine Sicht wird nicht nachgelesen, sondern neu gebildet.
+            return Ok(());
+        }
         let mut gefunden = Vec::new();
         if self.ordner.is_dir() {
             sammle(&self.ordner, &mut gefunden)?;
@@ -321,8 +330,14 @@ impl Verzeichnis {
             // Nichts neu gelesen und nichts fort: Verweise und Suchindex stimmen noch.
             return Ok(());
         }
-        // Das Verzeichnis der Verweise entsteht nach jeder Änderung ganz neu aus
-        // den Einträgen; es braucht keine eigene Datei und kann nie veralten.
+        self.stand_nr += 1;
+        self.baue_verweise_und_suche();
+        Ok(())
+    }
+
+    /// Das Verzeichnis der Verweise entsteht nach jeder Änderung ganz neu aus
+    /// den Einträgen; es braucht keine eigene Datei und kann nie veralten.
+    fn baue_verweise_und_suche(&mut self) {
         let mut rueck: HashMap<Kennung, Vec<(Kennung, bool)>> = HashMap::new();
         for e in self.dateien.values().filter_map(|s| s.eintrag.as_ref()) {
             for v in &e.verweise {
@@ -331,7 +346,54 @@ impl Verzeichnis {
         }
         self.rueckverweise = rueck;
         self.suchindex = Suchindex::aus(self.dateien.values().filter_map(|s| s.eintrag.as_ref()));
-        Ok(())
+    }
+
+    /// Zählt jede Änderung am Inhalt des Verzeichnisses.
+    pub fn stand_nr(&self) -> u64 {
+        self.stand_nr
+    }
+
+    /// Ist dies die Sicht eines Betrachters?
+    pub fn ist_sicht(&self) -> bool {
+        self.gefiltert.is_some()
+    }
+
+    /// Der Sichtfilter für alles (P-14): das Verzeichnis, so wie der
+    /// Betrachter die Welt sehen darf. Artikel, die er nicht sieht, fehlen
+    /// ganz; die übrigen sind nach [`Artikel::fuer_im`] gefiltert, und alles,
+    /// was daraus errechnet wird (Verweise, Suche, Kalender, Listen), kennt nur
+    /// noch das Gefilterte. Die Spielleitung bekommt eine Kopie des Ganzen.
+    ///
+    /// Die Sicht liest nichts mehr von der Platte nach und gibt keine
+    /// Dateipfade heraus; schreiben lässt sich über sie nichts.
+    pub fn fuer(&self, betrachter: &crate::sicht::Betrachter) -> Verzeichnis {
+        let mut roh: Vec<(PathBuf, Artikel)> = Vec::new();
+        for (kennung, pfad) in &self.nach_kennung {
+            if let Ok(a) = self.lies(kennung) {
+                roh.push((pfad.clone(), a));
+            }
+        }
+        let sichtbar: std::collections::HashSet<String> =
+            roh.iter().filter(|(_, a)| betrachter.darf_sehen(&a.kopf.sicht)).map(|(_, a)| a.kopf.id.als_str().to_string()).collect();
+        let alle: std::collections::HashSet<String> = roh.iter().map(|(_, a)| a.kopf.id.als_str().to_string()).collect();
+        let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { None };
+        let mut aus = Verzeichnis { ordner: self.ordner.clone(), stand_nr: self.stand_nr, gefiltert: Some(HashMap::new()), ..Default::default() };
+        for (pfad, artikel) in roh {
+            let Some(gefiltert) = artikel.fuer_im(betrachter, &sicht) else { continue };
+            let mut eintrag = Eintrag::aus(&gefiltert, pfad.clone());
+            // Interne Angaben, die nie die Oberfläche erreichen, aus dem Ganzen.
+            if let Some(ganz) = self.finde(&artikel.kopf.id) {
+                eintrag.kanka = ganz.kanka.clone();
+                eintrag.karte_zu_ort = ganz.karte_zu_ort;
+            }
+            aus.nach_kennung.insert(gefiltert.kopf.id.clone(), pfad.clone());
+            aus.dateien.insert(pfad, Stand { groesse: 0, zeit: None, eintrag: Some(eintrag) });
+            if let Some(m) = aus.gefiltert.as_mut() {
+                m.insert(gefiltert.kopf.id.clone(), gefiltert);
+            }
+        }
+        aus.baue_verweise_und_suche();
+        aus
     }
 
     /// Alle lesbaren Artikel, in keiner festen Reihenfolge.
@@ -386,13 +448,22 @@ impl Verzeichnis {
         aus
     }
 
-    /// Der volle Pfad der Datei eines Artikels.
+    /// Der volle Pfad der Datei eines Artikels. In der Sicht eines
+    /// Betrachters gibt es keine Pfade: Wer dort liest, bekommt nur das
+    /// Gefilterte, und schreiben lässt sich darüber nichts.
     pub fn datei(&self, kennung: &Kennung) -> Option<PathBuf> {
+        if self.gefiltert.is_some() {
+            return None;
+        }
         self.nach_kennung.get(kennung).map(|p| self.ordner.join(p))
     }
 
-    /// Liest einen Artikel ganz.
+    /// Liest einen Artikel ganz, in der Sicht eines Betrachters so, wie er
+    /// ihn sehen darf.
     pub fn lies(&self, kennung: &Kennung) -> Ergebnis<Artikel> {
+        if let Some(m) = &self.gefiltert {
+            return m.get(kennung).cloned().ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()));
+        }
         let datei = self.datei(kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()))?;
         Artikel::lies_datei(&datei)
     }

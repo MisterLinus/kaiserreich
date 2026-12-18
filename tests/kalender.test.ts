@@ -156,6 +156,21 @@ describe("Verstorbene in der Kachelansicht", () => {
   });
 });
 
+describe("Aus dem Archiv", () => {
+  it("graut Tote dort nicht aus (Schritt 4c)", async () => {
+    const { default: Kachel } = await import("../src/ansichten/Kachel.svelte");
+    const { default: MitKomponente } = await import("./hilfen/MitKomponente.svelte");
+    const { default: dashboard } = await import("../src/seiten/Dashboard.svelte?raw");
+    render(MitKomponente, { zustand: zustand(), komponente: Kachel, eigenschaften: { bereich: "bereich1", artikel: kurz("zwergin01", "Zwergin", true), kategorie: "Lebewesen", ohneTod: true } });
+    const zwergin = screen.getByText("Zwergin").closest("a")!;
+    expect(zwergin.classList.contains("tot")).toBe(false);
+    expect(zwergin.title).toBe("");
+    // „Aus dem Archiv“ zeigt seine Kacheln so; die übrigen Kachelansichten nicht.
+    const archiv = dashboard.slice(dashboard.indexOf("Aus dem Archiv"));
+    expect(archiv).toMatch(/<Kachel [^>]*ohneTod/);
+  });
+});
+
 describe("Kalender bearbeiten", () => {
   for (const rolle of ["admin", "spieler"] as const) {
     it(`${rolle === "admin" ? "zeigt" : "verbirgt"} den Knopf am Kalender-Artikel für ${rolle === "admin" ? "den Admin" : "Spieler"}`, async () => {
