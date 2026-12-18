@@ -96,6 +96,39 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 - Richtlinien: Fokusrahmen sichtbar, Fließtext mindestens 16 px, Status immer
   mit Wort, nichts scrollt seitwärts, Knopftext einzeilig.
 
+### Leitplanken für Anpassbarkeit (E-059)
+
+Viel Anpassbarkeit, aber die Übersicht bleibt. Jede neue Einstellung hält
+diese neun Regeln ein:
+
+1. **Ein Ort je Einstellung.** Jede Einstellung gibt es genau einmal; andere
+   Stellen verweisen dorthin statt sie zu wiederholen.
+2. **Geltungsbereich nennen.** Neben jeder Einstellung steht, wofür sie gilt:
+   dieses Gerät, dieses Konto, dieses Wiki oder alle Spieler.
+3. **Wenige, gute Vorgaben.** Wer nichts einstellt, bekommt eine gute
+   Ansicht. Neue Einstellungen gibt es nur, wenn ein echter Bedarf da ist.
+4. **Vorschau.** Was sichtbar wirkt, zeigt seine Wirkung, bevor es gilt.
+5. **Zurücksetzen.** Jeder Bereich der Einstellungen hat „Auf Standard
+   zurücksetzen“.
+6. **Vorgabe und Sperre getrennt.** Die Spielleitung kann eine Vorgabe für
+   Spieler setzen und sie getrennt davon sperren.
+7. **Eine Sache, ein Regler.** Keine Einstellung, die zugleich zwei Dinge
+   ändert; Zusammenhänge werden erklärt, nicht versteckt.
+8. **Erklärt in einem Satz.** Jede Einstellung hat einen kurzen Erklärtext in
+   Alltagssprache.
+9. **Profile statt Kopieren.** Wer Einstellungen mitnehmen will (Stick,
+   Zweit-PC), nutzt Profile mit Auswahl einzelner Bereiche (C-26).
+
+### Bewusst nicht anpassbar (E-059)
+
+- keine Farbe, Schrift oder Formatierung je einzelnem Wort (etwa per
+  Rechtsklick);
+- kein Austausch des Foliant-Aussehens (E-030, E-034);
+- keine Wahl für Spieler bei Weltregeln, Kalendern und Sichtrechten; das
+  entscheidet die Spielleitung;
+- keine abschaltbaren Sicherheitsprüfungen: Sicherungen, Prüfungen beim
+  Speichern, Admin-Schutz und Spielerfilter bleiben immer an.
+
 ## 4. Wiki-Daten
 
 - Artikel sind Markdown mit YAML-Kopf, eine Datei je Artikel; Kennungen aus
