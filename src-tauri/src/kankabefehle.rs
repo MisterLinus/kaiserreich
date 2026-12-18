@@ -10,7 +10,8 @@ use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::datenordner::Arbeitsbereich;
 use kaiserreich_kern::fehlerbericht::Quelle as Fehlerquelle;
 use kaiserreich_kern::kanka::Export;
-use kaiserreich_kern::kanka::import::{Importergebnis, Importstand, Phase, Prueffall, Vergleich};
+use kaiserreich_kern::kanka::import::{Importergebnis, Importstand, Kankaruecknahme, Phase, Prueffall, Umzugsnachweis, Vergleich};
+use kaiserreich_kern::wiki::Ansicht;
 use kaiserreich_kern::sicherung::Anlass;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -157,6 +158,71 @@ pub(crate) fn kanka_entscheiden(zustand: State<'_, Zustand>, id: String, kennung
         return Err(Fehler::KankaImportLaeuft);
     }
     bereich(&zustand, &id)?.kanka_entscheide(&kennung, uebernehmen)
+}
+
+/// Ein Punkt der Prüfliste für die Seite „Kanka-Abgleich“: beide Fassungen
+/// so, wie sie im Artikel erscheinen. `kanka` ist, was nach „Übernehmen“ in
+/// der Datei stünde, mit allem, was aus der App bleibt.
+#[derive(Serialize)]
+pub(crate) struct Kankaabgleich {
+    fall: Prueffall,
+    app: Option<Ansicht>,
+    kanka: Option<Ansicht>,
+}
+
+#[tauri::command]
+pub(crate) fn kanka_abgleich(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Kankaabgleich, Fehler> {
+    let (fall, alt, neu) = bereich(&zustand, &id)?.kanka_fassungen(&kennung)?;
+    crate::wikibefehle::mit_bereich(&zustand, &id, |w, einst, _| {
+        Ok(Kankaabgleich { fall, app: alt.map(|a| w.ansicht_von(&a, einst)), kanka: neu.map(|n| w.ansicht_von(&n, einst)) })
+    })
+}
+
+#[derive(Serialize)]
+pub(crate) struct Kankaentscheidung {
+    liste: Vec<Prueffall>,
+    ruecknahme: Kankaruecknahme,
+}
+
+/// Eine Entscheidung im Kanka-Abgleich, mit allem, was Strg+Z braucht.
+#[tauri::command]
+pub(crate) fn kanka_abgleich_entscheiden(zustand: State<'_, Zustand>, id: String, kennung: String, uebernehmen: bool) -> Result<Kankaentscheidung, Fehler> {
+    if zustand.kanka_laeuft.load(Ordering::Relaxed) {
+        return Err(Fehler::KankaImportLaeuft);
+    }
+    let (liste, ruecknahme) = bereich(&zustand, &id)?.kanka_entscheide_mit_ruecknahme(&kennung, uebernehmen)?;
+    Ok(Kankaentscheidung { liste, ruecknahme })
+}
+
+#[tauri::command]
+pub(crate) fn kanka_zuruecknehmen(zustand: State<'_, Zustand>, id: String, ruecknahme: Kankaruecknahme) -> Result<Vec<Prueffall>, Fehler> {
+    if zustand.kanka_laeuft.load(Ordering::Relaxed) {
+        return Err(Fehler::KankaImportLaeuft);
+    }
+    bereich(&zustand, &id)?.kanka_nimm_zurueck(&ruecknahme)
+}
+
+/// Der Umzugsnachweis gegen den zuletzt eingelesenen Export (Z-01).
+#[tauri::command]
+pub(crate) async fn kanka_umzugsnachweis(zustand: State<'_, Zustand>, id: String) -> Result<Umzugsnachweis, Fehler> {
+    let b = bereich(&zustand, &id)?;
+    let pfad = b.kanka_importstand()?.export.map(std::path::PathBuf::from).filter(|p| p.is_dir()).ok_or(Fehler::KankaExportWeg)?;
+    b.kanka_umzugsnachweis(&Export::lies(&pfad)?)
+}
+
+/// Speichert den Umzugsnachweis als Markdown an einen Ort nach Wahl.
+#[tauri::command]
+pub(crate) async fn kanka_umzugsnachweis_speichern(app: AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<String>, Fehler> {
+    let nachweis = kanka_umzugsnachweis(zustand, id).await?;
+    let mut dialog = app.dialog().file().set_title("Umzugsnachweis speichern").set_file_name("Umzugsnachweis Kanka.md").add_filter("Markdown", &["md"]);
+    if let Ok(desktop) = app.path().desktop_dir() {
+        dialog = dialog.set_directory(desktop);
+    }
+    let Some(ziel) = dialog.blocking_save_file().and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    kaiserreich_kern::ablage::schreibe_atomar(&ziel, nachweis.als_markdown().as_bytes())?;
+    Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
 /// Der Importbericht als Text.

@@ -51,6 +51,9 @@ pub enum Fehler {
     #[error("Im Ordner {0} liegt kein Kanka-Export (es fehlen campaign.json und der Ordner characters).")]
     KeinKankaExport(PathBuf),
 
+    #[error("Der zuletzt eingelesene Kanka-Export liegt nicht mehr an seinem Ort. Lies den Export noch einmal ein, dann geht der Umzugsnachweis.")]
+    KankaExportWeg,
+
     #[error("Der Aufbau des Arbeitsbereichs stimmt nicht: {0}")]
     AufbauUngueltig(String),
 
@@ -177,6 +180,10 @@ pub enum Fehler {
     #[error("Das geht erst, wenn {0} fertig ist.")]
     NochBeschaeftigt(String),
 
+    /// Ein unvollständiger Tausch, der sich so nicht auflösen lässt.
+    #[error("{0}")]
+    Tausch(String),
+
     #[error("„{0}“ wurde inzwischen an anderer Stelle geändert. Lade den Artikel neu, damit nichts überschrieben wird.")]
     ArtikelGeaendert(String),
 
@@ -223,6 +230,7 @@ impl Fehler {
             Fehler::KeinBild(_) => "kein_bild",
             Fehler::KeineSchrift(_) => "keine_schrift",
             Fehler::KeinKankaExport(_) => "kein_kanka_export",
+            Fehler::KankaExportWeg => "kanka_export_weg",
             Fehler::AufbauUngueltig(_) => "aufbau_ungueltig",
             Fehler::KankaVorbereitung(_) => "kanka_vorbereitung",
             Fehler::ZuordnungUngueltig(_) => "zuordnung_ungueltig",
@@ -265,6 +273,7 @@ impl Fehler {
             Fehler::EinspielenLaeuft => "einspielen_laeuft",
             Fehler::EinspielDateiGeaendert => "einspiel_datei_geaendert",
             Fehler::NochBeschaeftigt(_) => "noch_beschaeftigt",
+            Fehler::Tausch(_) => "tausch",
             Fehler::AdresseNichtErlaubt => "adresse_nicht_erlaubt",
             Fehler::ArtikelGeaendert(_) => "artikel_geaendert",
             Fehler::KategorieNichtLeer { .. } => "kategorie_nicht_leer",

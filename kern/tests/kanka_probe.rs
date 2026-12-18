@@ -1,10 +1,12 @@
-//! Formatprobe gegen einen echten Kanka-Export.
+//! Formatprobe: Jeder Kanka-Eintrag passt verlustfrei in das Artikelformat.
 //!
-//! Läuft nur, wenn die Umgebungsvariable `KAISERREICH_KANKA_EXPORT` auf den
-//! entpackten Export zeigt. Der Export wird ausschließlich gelesen; alles
-//! Weitere geschieht im Arbeitsspeicher. Der richtige Import (mit sauberer
-//! Umwandlung des Textes) folgt in Phase 2. Hier wird nur bewiesen, dass
-//! jeder Eintrag verlustfrei in das Artikelformat passt.
+//! Die Probe läuft immer gegen ein kleines erfundenes Beispiel unter
+//! `tests/kanka_beispiel`. Gegen einen echten Export läuft sie nur auf
+//! Wunsch: `cargo test -p kaiserreich-kern --test kanka_probe -- --ignored`
+//! mit der Umgebungsvariable `KAISERREICH_KANKA_EXPORT`. Ohne diesen Wunsch
+//! meldet cargo sie als übersprungen (ignored), nie als erfolgreich (U-14).
+//! Der Export wird ausschließlich gelesen; alles Weitere geschieht im
+//! Arbeitsspeicher.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -33,11 +35,23 @@ fn absaetze(html: &str) -> Vec<Absatz> {
 }
 
 #[test]
+fn das_beispiel_passt_in_das_artikelformat() {
+    let ordner = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/kanka_beispiel");
+    let (anzahl, privat) = pruefe(&ordner);
+    assert_eq!((anzahl, privat), (3, 1));
+}
+
+#[test]
+#[ignore = "braucht einen echten Export: KAISERREICH_KANKA_EXPORT setzen und mit --ignored starten"]
 fn jeder_kanka_eintrag_passt_in_das_artikelformat() {
-    let Some(export) = std::env::var_os("KAISERREICH_KANKA_EXPORT").map(PathBuf::from) else {
-        eprintln!("übersprungen: KAISERREICH_KANKA_EXPORT ist nicht gesetzt");
-        return;
-    };
+    let export = std::env::var_os("KAISERREICH_KANKA_EXPORT").map(PathBuf::from).expect("KAISERREICH_KANKA_EXPORT ist nicht gesetzt; ohne Export gibt es nichts zu prüfen");
+    let (anzahl, _) = pruefe(&export);
+    assert!(anzahl > 0, "im Export wurden keine Einträge gefunden");
+}
+
+/// Prüft jeden Eintrag eines Exports. Liefert die Zahl der Einträge und der
+/// privaten.
+fn pruefe(export: &std::path::Path) -> (usize, usize) {
     let mut anzahl = 0;
     let mut absatzzahl = 0;
     let mut privat = 0;
@@ -87,7 +101,6 @@ fn jeder_kanka_eintrag_passt_in_das_artikelformat() {
             privat += ist_privat as usize;
         }
     }
-    assert!(anzahl > 0, "im Export wurden keine Einträge gefunden");
     let verschiedene_namen: usize = namen.values().map(BTreeSet::len).sum();
     println!("Einträge: {anzahl}, davon privat: {privat}, Absätze: {absatzzahl}");
     println!("Gleiche Dateinamen innerhalb einer Kategorie: {}", anzahl - verschiedene_namen);
@@ -95,4 +108,5 @@ fn jeder_kanka_eintrag_passt_in_das_artikelformat() {
     for zeile in umbenannt.iter().take(15) {
         println!("  {zeile}");
     }
+    (anzahl, privat)
 }

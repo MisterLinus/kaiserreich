@@ -723,7 +723,41 @@ export interface Prueffall {
   /** In Kanka geändert oder entfernt. */
   art: "aenderung" | "entfernung";
   datei: string | null;
+  /** Auch in der App geändert, seit er zuletzt aus Kanka kam. */
+  hier_geaendert?: boolean;
+  /** Was sich unterscheidet, etwa „Text“ oder „Felder“. */
+  unterschiede?: string[];
 }
+
+/** Beide Fassungen für die Seite „Kanka-Abgleich“. `kanka` ist, was nach
+    „Übernehmen“ in der Datei stünde, mit allem, was aus der App bleibt. */
+export interface Kankaabgleich {
+  fall: Prueffall;
+  app: Ansicht | null;
+  kanka: Ansicht | null;
+}
+/** Was nötig ist, um eine Entscheidung zurückzunehmen. Nur weiterreichen. */
+export type Kankaruecknahme = Record<string, unknown>;
+
+/** Der Umzugsnachweis: was aus dem Kanka-Export in der App angekommen ist. */
+export interface Umzugsnachweis {
+  export: string;
+  erstellt: string;
+  eintraege: number;
+  vollstaendig: number;
+  ohne_regel: number;
+  luecken: { kennung: string; titel: string; kategorie: string; im_papierkorb: boolean; fehlt: string[] }[];
+}
+
+/** Ein Tausch, der nicht zu Ende kam (etwa nach einem Stromausfall). */
+export interface OffenerTausch {
+  id: string;
+  verdraengt: number;
+  ausstehend: number;
+  fortsetzbar: boolean;
+}
+export const ladeOffeneTausche = () => invoke<OffenerTausch[]>("taeusche_offen");
+export const loeseTausch = (tausch: string, zurueck: boolean) => invoke<OffenerTausch[]>("tausch_loesen", { tausch, zurueck });
 
 export interface Kankavergleich {
   alt: string | null;
@@ -742,6 +776,12 @@ export const ladeKankavergleich = (id: string, kennung: string) => invoke<Kankav
 export const entscheidePrueffall = (id: string, kennung: string, uebernehmen: boolean) =>
   invoke<Prueffall[]>("kanka_entscheiden", { id, kennung, uebernehmen });
 export const ladeKankabericht = (id: string) => invoke<string | null>("kanka_bericht", { id });
+export const ladeKankaabgleich = (id: string, kennung: string) => invoke<Kankaabgleich>("kanka_abgleich", { id, kennung });
+export const entscheideImAbgleich = (id: string, kennung: string, uebernehmen: boolean) =>
+  invoke<{ liste: Prueffall[]; ruecknahme: Kankaruecknahme }>("kanka_abgleich_entscheiden", { id, kennung, uebernehmen });
+export const nimmKankaZurueck = (id: string, ruecknahme: Kankaruecknahme) => invoke<Prueffall[]>("kanka_zuruecknehmen", { id, ruecknahme });
+export const ladeUmzugsnachweis = (id: string) => invoke<Umzugsnachweis>("kanka_umzugsnachweis", { id });
+export const speichereUmzugsnachweis = (id: string) => invoke<string | null>("kanka_umzugsnachweis_speichern", { id });
 
 /** Markiert in zwei Fassungen die Zeilen, die es in der anderen nicht gibt. */
 export function vergleicheZeilen(alt: string, neu: string): { alt: { text: string; anders: boolean }[]; neu: { text: string; anders: boolean }[] } {

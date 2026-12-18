@@ -15,6 +15,9 @@
     fehlertext,
     ladeBerichtsvorschau,
     ladeBildverwendungen,
+    ladeUmzugsnachweis,
+    speichereUmzugsnachweis,
+    type Umzugsnachweis,
     ladeSicherung,
     probiereSicherung,
     type Bildverwendungen,
@@ -179,6 +182,33 @@
     }
   }
   const unbenutztGroesse = $derived(verwendung ? verwendung.unbenutzt.reduce((summe, [, g]) => summe + g, 0) : 0);
+
+  // ---------- Umzugsnachweis (Z-01) ----------
+  let umzug = $state<Umzugsnachweis | null>(null);
+  let umzugIn = $state("");
+  async function umzugPruefen() {
+    if (!bereich) return;
+    meldung = null;
+    arbeitet = true;
+    try {
+      umzug = await ladeUmzugsnachweis(bereich);
+      umzugIn = bereich;
+    } catch (e) {
+      scheitert(e);
+    } finally {
+      arbeitet = false;
+    }
+  }
+  async function umzugSpeichern() {
+    if (!bereich) return;
+    meldung = null;
+    try {
+      const ziel = await speichereUmzugsnachweis(bereich);
+      if (ziel) meldung = { art: "erfolg", text: `Der Umzugsnachweis liegt unter ${ziel}.` };
+    } catch (e) {
+      scheitert(e);
+    }
+  }
 
   // ---------- Probe-Rücksicherung ----------
   let sicherungen = $state<Sicherung[]>([]);
@@ -393,6 +423,35 @@
               {/each}
             </ul>
           </details>
+        {/if}
+      {/if}
+    </Karte>
+    <Karte titel="Umzugsnachweis aus Kanka">
+      <p class="leise">
+        Vergleicht den zuletzt eingelesenen Kanka-Export mit der App: Ist jeder Artikel angekommen, mit Titel, Text, Bild, Feldern, Beziehungen und
+        Beiträgen? Der Export wird nur gelesen, geändert wird nichts.
+      </p>
+      {#if wikis.length > 0}
+        <div class="reihe unten">
+          <Auswahl beschriftung="Arbeitsbereich" bind:wert={bereich} moeglichkeiten={wikis} />
+          <Knopf onclick={umzugPruefen} disabled={arbeitet || !bereich}>Umzug prüfen</Knopf>
+          <Knopf art="still" onclick={umzugSpeichern} disabled={arbeitet || !bereich}>Als Datei speichern …</Knopf>
+        </div>
+      {/if}
+      {#if umzug && umzugIn === bereich}
+        <p data-testid="umzug-summe">
+          <strong>{umzug.vollstaendig} von {umzug.eintraege} vollständig.</strong>
+          {#if umzug.ohne_regel > 0}<span class="leise">{umzug.ohne_regel} Einträge hat die Zuordnung absichtlich ausgelassen.</span>{/if}
+        </p>
+        {#if umzug.luecken.length > 0}
+          <ul class="klein" aria-label="Lücken im Umzug">
+            {#each umzug.luecken as l (l.kennung)}
+              <li>
+                {#if l.fehlt.includes("der ganze Artikel")}<strong>{l.titel}</strong>{:else}<button type="button" class="fund" onclick={() => z.flaeche.oeffne(artikelseite(bereich, l.kennung))}>{l.titel}</button>{/if}
+                <span class="leise">({l.kategorie}{l.im_papierkorb ? ", im Papierkorb" : ""})</span>: fehlt {l.fehlt.join(", ")}
+              </li>
+            {/each}
+          </ul>
         {/if}
       {/if}
     </Karte>

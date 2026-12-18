@@ -137,6 +137,22 @@ pub(crate) async fn debug_bericht_speichern(app: AppHandle, zustand: State<'_, Z
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
+/// Tausche, die nicht zu Ende kamen, etwa nach einem Stromausfall mitten
+/// im Zurückspielen einer Sicherung.
+#[tauri::command]
+pub(crate) fn taeusche_offen(zustand: State<'_, Zustand>) -> Result<Vec<kaiserreich_kern::tausch::OffenerTausch>, Fehler> {
+    Ok(kaiserreich_kern::tausch::offene(&zustand.datenordner()?.wurzel))
+}
+
+/// Löst einen offenen Tausch auf: zurück zum vorigen Stand oder zu Ende.
+/// Fragt nie selbst; die Oberfläche fragt vorher nach.
+#[tauri::command]
+pub(crate) fn tausch_loesen(zustand: State<'_, Zustand>, tausch: String, zurueck: bool) -> Result<Vec<kaiserreich_kern::tausch::OffenerTausch>, Fehler> {
+    let wurzel = zustand.datenordner()?.wurzel;
+    kaiserreich_kern::tausch::loese(&wurzel, &tausch, zurueck)?;
+    Ok(kaiserreich_kern::tausch::offene(&wurzel))
+}
+
 /// Prüft das Wiki eines Arbeitsbereichs. Ändert nichts.
 #[tauri::command]
 pub(crate) async fn debug_pruefen(zustand: State<'_, Zustand>, id: String) -> Result<Pruefbericht, Fehler> {

@@ -7,15 +7,12 @@
   import Knopf from "../design/Knopf.svelte";
   import {
     brecheKankaImportAb,
-    entscheidePrueffall,
     fehlertext,
     hoere,
     ladeKankabericht,
     ladeKankastand,
-    ladeKankavergleich,
     ladePruefliste,
     starteKankaImport,
-    vergleicheZeilen,
     waehleKankaAufbau,
     waehleKankaZuordnung,
     type Kankaergebnis,
@@ -23,8 +20,13 @@
     type Kankastand,
     type Prueffall,
   } from "../lib/kern";
+  import { kankaabgleich } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
+  // Fehlt der Zustand (etwa in einem Test der Karte allein), öffnet der
+  // Knopf nichts.
+  const z = holeZustand() as ReturnType<typeof holeZustand> | undefined;
 
   let stand = $state<Kankastand | null>(null);
   let liste = $state<Prueffall[]>([]);
@@ -32,8 +34,6 @@
   let ergebnis = $state<Kankaergebnis | null>(null);
   let meldung = $state<{ art: "erfolg" | "fehler" | "info"; text: string } | null>(null);
   let bericht = $state<string | null>(null);
-  let offen = $state<string | null>(null);
-  let vergleich = $state<ReturnType<typeof vergleicheZeilen> | null>(null);
   let beschaeftigt = $state(false);
 
   async function lade() {
@@ -109,27 +109,6 @@
   const zeigeBericht = () =>
     mit(async () => {
       bericht = bericht === null ? ((await ladeKankabericht(bereich)) ?? "") : null;
-    });
-
-  const vergleiche = (fall: Prueffall) =>
-    mit(async () => {
-      if (offen === fall.kennung) {
-        offen = null;
-        vergleich = null;
-        return;
-      }
-      const v = await ladeKankavergleich(bereich, fall.kennung);
-      offen = fall.kennung;
-      vergleich = vergleicheZeilen(v.alt ?? "", v.neu ?? "");
-    });
-  const entscheide = (fall: Prueffall, uebernehmen: boolean) =>
-    mit(async () => {
-      liste = await entscheidePrueffall(bereich, fall.kennung, uebernehmen);
-      if (offen === fall.kennung) {
-        offen = null;
-        vergleich = null;
-      }
-      stand = await ladeKankastand(bereich);
     });
 
   const zeit = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
@@ -215,48 +194,17 @@
 </Karte>
 
 {#if liste.length > 0}
-  <Karte titel={`Prüfliste (${liste.length})`}>
+  <Karte titel={`Kanka-Abgleich (${liste.length})`}>
     <p class="leise">
-      Diese Einträge wurden in Kanka geändert oder entfernt. Bis du entscheidest, bleibt der Artikel in der App, wie er ist. „Übernehmen“ setzt die
-      Fassung aus Kanka ein; Kategorie, Gruppierung, Stand und Schlagworte aus der App bleiben dabei. Bei einem entfernten Eintrag legt
-      „Übernehmen“ den Artikel in den Papierkorb. „Behalten“ lässt alles, wie es ist.
+      {liste.length === 1 ? "Ein Artikel hat" : `${liste.length} Artikel haben`} sich in Kanka geändert oder {liste.length === 1 ? "ist" : "sind"} dort entfernt. Bis du
+      entscheidest, bleibt alles in der App-Fassung. Im Abgleich siehst du beide Fassungen nebeneinander und wählst je Artikel eine.
     </p>
-    <ul class="faelle">
-      {#each liste as fall (fall.kennung)}
-        <li>
-          <div class="fall">
-            <span>
-              <strong>{fall.titel}</strong>
-              <span class="leise klein">{fall.kategorie} · in Kanka {fall.art === "aenderung" ? "geändert" : "entfernt"}{fall.datei ? "" : " · in der App gelöscht"}</span>
-            </span>
-            <span class="reihe">
-              <Knopf art="still" disabled={beschaeftigt} onclick={() => vergleiche(fall)}>{offen === fall.kennung ? "Vergleich schließen" : "Vergleichen"}</Knopf>
-              <Knopf art="neben" disabled={beschaeftigt} onclick={() => entscheide(fall, true)}>Übernehmen</Knopf>
-              <Knopf art="neben" disabled={beschaeftigt} onclick={() => entscheide(fall, false)}>Behalten</Knopf>
-            </span>
-          </div>
-          {#if offen === fall.kennung && vergleich}
-            <div class="vergleich" data-testid="kanka-vergleich">
-              <div>
-                <p class="klein"><strong>Jetzt in der App</strong></p>
-                <pre>{#each vergleich.alt as z, i (i)}<span class:anders={z.anders}>{z.text}</span>{"\n"}{/each}</pre>
-              </div>
-              <div>
-                <p class="klein"><strong>{fall.art === "aenderung" ? "Neu aus Kanka" : "In Kanka nicht mehr vorhanden"}</strong></p>
-                <pre>{#each vergleich.neu as z, i (i)}<span class:anders={z.anders}>{z.text}</span>{"\n"}{/each}</pre>
-              </div>
-            </div>
-            <p class="leise klein">Markiert sind Zeilen, die es in der anderen Fassung nicht gibt.</p>
-          {/if}
-        </li>
-      {/each}
-    </ul>
+    <div><Knopf art="haupt" disabled={!!lauf} onclick={() => z?.flaeche.zeige(kankaabgleich(bereich))}>Kanka-Abgleich öffnen</Knopf></div>
   </Karte>
 {/if}
 
 <style>
-  .vorbereitung,
-  .faelle {
+  .vorbereitung {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -264,17 +212,12 @@
     flex-direction: column;
     gap: var(--abstand-2);
   }
-  .vorbereitung li,
-  .fall {
+  .vorbereitung li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--abstand-2);
-  }
-  .fall > span:first-child {
-    display: flex;
-    flex-direction: column;
   }
   .reihe {
     display: flex;
@@ -303,14 +246,5 @@
     padding: var(--abstand-2);
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
-  }
-  .vergleich {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-    gap: var(--abstand-3);
-    margin-top: var(--abstand-2);
-  }
-  .anders {
-    background: color-mix(in srgb, var(--akzent) 22%, transparent);
   }
 </style>

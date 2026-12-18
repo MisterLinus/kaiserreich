@@ -92,6 +92,8 @@ export const kalenderseite = (bereich: string, kennung: string) => `kalender:${b
 export const kalenderansicht = (bereich: string, kennung: string) => `kalenderansicht:${bereich}:${kennung}`;
 export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
 export const bildausschnitt = (bereich: string) => `bildausschnitt:${bereich}`;
+/** Der Abgleich nach einem erneuten Kanka-Import. */
+export const kankaabgleich = (bereich: string) => `kankaabgleich:${bereich}`;
 /** Die Suchseite, wahlweise mit einem Suchtext. */
 export const suchseite = (bereich: string, text = "") => `suche:${bereich}${text.trim() ? `:${encodeURIComponent(text.trim())}` : ""}`;
 
@@ -111,6 +113,7 @@ export type Wikiseite =
   | { art: "listen"; bereich: string }
   | { art: "leseecke"; bereich: string }
   | { art: "bildausschnitt"; bereich: string }
+  | { art: "kankaabgleich"; bereich: string }
   | { art: "suche"; bereich: string; text: string };
 
 /** Liest einen Seitennamen des Wikis. Andere Seiten ergeben null. */
@@ -122,7 +125,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
     return { art, bereich, kategorie: teile[2], unter: teile[3] !== undefined ? decodeURIComponent(teile.slice(3).join(":")) : null };
   }
   if ((art === "artikel" || art === "bearbeiten" || art === "stammbaum" || art === "kalender" || art === "kalenderansicht" || art === "praesentation" || art === "sprecher") && teile[2]) return { art, bereich, kennung: teile[2] };
-  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen") return { art, bereich };
+  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }

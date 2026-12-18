@@ -86,7 +86,7 @@ impl Eintrag {
         self.entity()["type"].as_str().or_else(|| self.roh["type"].as_str()).map(str::trim).filter(|t| !t.is_empty())
     }
     pub fn privat(&self) -> bool {
-        wahr(&self.entity()["is_private"]) || wahr(&self.roh["is_private"])
+        geheim(&self.entity()["is_private"]) || geheim(&self.roh["is_private"])
     }
     pub fn text(&self) -> &str {
         self.entity()["entry"].as_str().or_else(|| self.roh["entry"].as_str()).unwrap_or("")
@@ -99,7 +99,7 @@ impl Eintrag {
             .map(|p| Abschnitt {
                 name: p["name"].as_str().unwrap_or(""),
                 text: p["entry"].as_str().unwrap_or(""),
-                sichtbarkeit: p["visibility_id"].as_u64(),
+                sichtbarkeit: sichtnummer(&p["visibility_id"]),
                 position: p["position"].as_i64(),
             })
             .collect();
@@ -111,6 +111,31 @@ impl Eintrag {
     }
     pub fn vorlage(&self) -> bool {
         wahr(&self.entity()["is_template"])
+    }
+}
+
+/// Ob eine Angabe wie `is_private` „geheim“ heißt (B-37). Kanka schreibt
+/// sie als `true`, `1` oder Text. Fehlt sie, ist nichts geheim. Eine
+/// Schreibweise, die nicht klar „nein“ sagt, gilt im Zweifel als geheim.
+pub fn geheim(wert: &Value) -> bool {
+    match wert {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !matches!(s.trim().to_lowercase().as_str(), "" | "0" | "false" | "no" | "nein" | "public" | "öffentlich" | "all" | "alle"),
+        _ => true,
+    }
+}
+
+/// Eine Kanka-Sichtbarkeit (`visibility_id`, 1 heißt „alle“). Fehlt sie,
+/// ist sie `None` (für alle). Eine unlesbare Angabe wird 0, also geheim
+/// (B-37).
+pub fn sichtnummer(wert: &Value) -> Option<u64> {
+    match wert {
+        Value::Null => None,
+        Value::Number(n) => Some(n.as_u64().unwrap_or(0)),
+        Value::String(s) => Some(s.trim().parse().unwrap_or(0)),
+        _ => Some(0),
     }
 }
 

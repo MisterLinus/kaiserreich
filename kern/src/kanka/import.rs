@@ -29,13 +29,14 @@ use sha2::{Digest, Sha256};
 use super::html::Verweis;
 use super::markdown::{self, klartext, maskiere};
 use super::pruefung::{Regel, Zuordnung};
-use super::{Eintrag, Export, modulname, wahr};
+use super::{Eintrag, Export, geheim, modulname, sichtnummer};
 use crate::ablage;
 use crate::artikel::{AbsatzAngaben, Absatz, Angabe, Artikel, Beziehung, Feld, Wert};
 use crate::aufbau::{Aufbau, Feldart, Kategorie};
 use crate::dateiname::{dateiname, freier_pfad};
 use crate::datenordner::Arbeitsbereich;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::kalender::{Kalender, Kalenderregeln, Kalenderwerk, genauigkeit, ist_kanka_kalender};
 use crate::kennung::{AbsatzId, Kennung};
 use crate::papierkorb;
 use crate::sicht::Sicht;
@@ -49,6 +50,9 @@ const STAND: &str = "stand.json";
 const PRUEFLISTE: &str = "pruefliste.json";
 /// Neue Fassungen geänderter Einträge, bis über sie entschieden ist.
 const NEU: &str = "neu";
+/// Hier entstehen die neuen Fassungen eines laufenden Imports. Erst wenn er
+/// fertig ist, ersetzen sie den Ordner `neu` (B-36).
+const NEU_WERDEND: &str = "neu-werdend";
 /// Unterordner im Medienordner für die Bilder aus Kanka.
 const MEDIEN: &str = "kanka";
 const FORMATVERSION: u32 = 1;
@@ -115,6 +119,13 @@ pub struct Prueffall {
     /// Fingerabdruck der neuen Fassung (nur bei Änderungen).
     #[serde(default)]
     pub fingerabdruck: Option<String>,
+    /// Wurde der Artikel auch in der App geändert, seit er zuletzt aus Kanka
+    /// kam?
+    #[serde(default)]
+    pub hier_geaendert: bool,
+    /// Was sich unterscheidet, etwa „Text“ oder „Felder“.
+    #[serde(default)]
+    pub unterschiede: Vec<String>,
 }
 
 /// Beide Fassungen eines Punkts der Prüfliste, als Text der Artikeldatei.
@@ -146,7 +157,84 @@ pub struct Importergebnis {
     pub handarbeit: usize,
     /// Unveränderte Artikel, in denen jetzt Beiträge gekennzeichnet sind.
     pub beitraege_nachgetragen: usize,
+    /// In Kanka geändert, aber die Übernahme ergäbe genau die App-Fassung.
+    pub gleich_geblieben: usize,
     pub bericht: PathBuf,
+}
+
+/// Was nötig ist, um eine Entscheidung im Kanka-Abgleich zurückzunehmen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kankaruecknahme {
+    pub fall: Prueffall,
+    /// Wo der Fall in der Prüfliste stand.
+    pub stelle: usize,
+    /// Die Kanka-Fassung, wie sie vor der Entscheidung bereitlag.
+    pub fassung: Option<String>,
+    /// Der Artikel vor der Entscheidung: Pfad ab dem Arbeitsbereich und Text.
+    pub vorher: Option<(String, String)>,
+    /// Ein Artikel, den erst die Entscheidung angelegt hat.
+    pub angelegt: Option<String>,
+    /// Was danach in der Datei stand. Nur dann wird zurückgenommen.
+    pub nachher: Option<String>,
+    /// Der Papierkorb-Eintrag, wenn der Artikel dorthin kam.
+    pub papierkorb: Option<String>,
+    /// Der gemerkte Stand des Eintrags vorher: Fingerabdruck und „entfernt
+    /// behalten“.
+    pub merk: Option<(String, bool)>,
+}
+
+/// Eine Zeile des Umzugsnachweises: ein Kanka-Eintrag und was von ihm in
+/// der App angekommen ist (Z-01).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Umzugszeile {
+    pub kennung: String,
+    pub titel: String,
+    pub kategorie: String,
+    /// Liegt der Artikel im Papierkorb?
+    pub im_papierkorb: bool,
+    /// Was fehlt, etwa „Text“ oder „Feld „Volk““. Leer: vollständig.
+    pub fehlt: Vec<String>,
+}
+
+/// Der Umzugsnachweis: Was aus dem Kanka-Export in der App angekommen ist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Umzugsnachweis {
+    pub export: String,
+    pub erstellt: Timestamp,
+    /// Kanka-Einträge, die laut Zuordnung Artikel werden.
+    pub eintraege: usize,
+    pub vollstaendig: usize,
+    /// Einträge ohne passende Regel; sie kommen nie in die App.
+    pub ohne_regel: usize,
+    /// Nur die Einträge, bei denen etwas fehlt, nach Kategorie und Titel.
+    pub luecken: Vec<Umzugszeile>,
+}
+
+impl Umzugsnachweis {
+    /// Der Nachweis als Markdown, zum Speichern.
+    pub fn als_markdown(&self) -> String {
+        let mut w = String::new();
+        let _ = writeln!(w, "# Umzugsnachweis Kanka
+");
+        let _ = writeln!(w, "Erstellt am {} aus `{}`.
+", self.erstellt.strftime("%d.%m.%Y um %H:%M UTC"), self.export);
+        let _ = writeln!(w, "**{} von {} Einträgen vollständig angekommen.**
+", self.vollstaendig, self.eintraege);
+        if self.ohne_regel > 0 {
+            let _ = writeln!(w, "{} Einträge haben keine Regel in der Zuordnung und kommen nicht in die App.
+", self.ohne_regel);
+        }
+        if self.luecken.is_empty() {
+            let _ = writeln!(w, "Es fehlt nichts.");
+            return w;
+        }
+        let _ = writeln!(w, "| Artikel | Kategorie | Was fehlt |\n|---|---|---|");
+        for z in &self.luecken {
+            let wo = if z.im_papierkorb { " (im Papierkorb)" } else { "" };
+            let _ = writeln!(w, "| {}{wo} | {} | {} |", z.titel.replace('|', "\\|"), z.kategorie, z.fehlt.join(", ").replace('|', "\\|"));
+        }
+        w
+    }
 }
 
 /// Stand des Imports für die Oberfläche.
@@ -174,6 +262,8 @@ struct Notizen {
     felder_ohne_aufbau: BTreeMap<String, usize>,
     unlesbar: Vec<String>,
     ohne_datei: Vec<String>,
+    /// Daten aus einem anderen Kalender, in den des Artikels umgerechnet.
+    umgerechnet: Vec<String>,
 }
 
 /// Ein Kanka-Eintrag, wie er als Artikel aussähe.
@@ -202,6 +292,10 @@ struct Kontext<'a> {
     /// Kanka-Titel aller Einträge, auch der nicht übernommenen.
     titel: HashMap<u64, String>,
     umleitung: HashMap<u64, u64>,
+    /// Der Medienordner des Bereichs, für den Vergleich der Bilder (B-46).
+    medien: PathBuf,
+    /// Die Kalender der App und des Exports, zum Umrechnen (B-32).
+    kalender: Kalenderwerk,
 }
 
 /// Die feste Kennung des Artikels zu einem Kanka-Eintrag.
@@ -246,12 +340,152 @@ pub fn fingerabdruck(artikel: &Artikel) -> String {
     let mut a = artikel.clone();
     a.kopf.erstellt = Timestamp::UNIX_EPOCH;
     a.kopf.geaendert = Timestamp::UNIX_EPOCH;
+    a.kopf.inhalt_geaendert = None;
     for x in a.kopf.absaetze.values_mut() {
         x.beitrag = false;
     }
     a.kopf.absaetze.retain(|_, x| !x.ist_leer());
     let text = a.schreibe().unwrap_or_default();
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Fingerabdruck für den Vergleich zweier Fassungen desselben Artikels:
+/// Absatz-IDs, die die App neu vergibt, zählen nicht.
+fn vergleichsabdruck(artikel: &Artikel) -> String {
+    let mut a = artikel.clone();
+    a.raeume_auf();
+    fingerabdruck(&a)
+}
+
+/// Ob zwei Dateien denselben Inhalt haben. Erst die Größe, dann die Bytes.
+fn gleiche_datei(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) if x.len() == y.len() => fs::read(a).ok() == fs::read(b).ok(),
+        _ => false,
+    }
+}
+
+fn ist_geheim(sicht: Option<&Sicht>) -> bool {
+    sicht.is_some_and(|s| *s != Sicht::Alle)
+}
+
+/// Die Fassung aus Kanka, wie sie nach „Übernehmen“ in der Datei stünde.
+///
+/// Was in der App festgelegt oder ergänzt ist, bleibt (B-05): Kategorie,
+/// Gruppierung, Oberartikel, Stand, Tags, Schlagworte, Alternativnamen,
+/// Rahmen, Stammbaum, Kartenverweise, Bildausschnitt und Kalenderregeln,
+/// Felder, die Kanka nicht kennt, Beziehungen aus der App und geheime
+/// Absätze, die es nur in der App gibt. Was eine Seite geheim macht, bleibt
+/// geheim, auch eine Beziehung, die erst in Kanka geheim wurde (B-06).
+pub fn fuehre_zusammen(alt: &Artikel, mut neu: Artikel) -> Artikel {
+    let a = &alt.kopf;
+    let k = &mut neu.kopf;
+    k.typ = a.typ.clone();
+    k.unter = a.unter.clone();
+    k.uebergeordnet = a.uebergeordnet.clone();
+    k.stand = a.stand.clone();
+    k.tags = a.tags.clone();
+    k.erstellt = a.erstellt;
+    k.schlagworte = a.schlagworte.clone();
+    k.schlagworte_fest = a.schlagworte_fest;
+    k.mitglieder_verbergen = a.mitglieder_verbergen;
+    for n in &a.namen {
+        if !k.namen.contains(n) {
+            k.namen.push(n.clone());
+        }
+    }
+    if a.sicht != Sicht::Alle {
+        k.sicht = a.sicht.clone();
+    }
+    k.rahmen = a.rahmen.clone();
+    k.stammbaum = a.stammbaum.clone();
+    for (schluessel, wert) in &a.weitere {
+        k.weitere.insert(schluessel.clone(), wert.clone());
+    }
+    if k.bild.is_none() {
+        k.bild = a.bild.clone();
+    }
+    if k.kopfbild.is_none() {
+        k.kopfbild = a.kopfbild.clone();
+    }
+    if k.zeit.is_none() {
+        k.zeit = a.zeit.clone();
+    }
+    for (schluessel, feld) in &a.felder {
+        k.felder.entry(schluessel.clone()).or_insert_with(|| feld.clone());
+    }
+    // Beziehungen aus der App bleiben; neue aus Kanka kommen dazu, und was
+    // Kanka geheim macht, wird auch hier geheim.
+    let aus_kanka = std::mem::replace(&mut k.beziehungen, a.beziehungen.clone());
+    for b in aus_kanka {
+        match k.beziehungen.iter_mut().find(|x| x.art == b.art && x.ziel == b.ziel && x.name == b.name) {
+            Some(x) => {
+                if ist_geheim(b.sicht.as_ref()) && !ist_geheim(x.sicht.as_ref()) {
+                    x.sicht = b.sicht;
+                }
+            }
+            None => k.beziehungen.push(b),
+        }
+    }
+    // Absätze: Was die App an einem Kanka-Absatz geheim gemacht hat, bleibt
+    // geheim. Geheime Absätze, die es nur in der App gibt, bleiben hinter
+    // ihrem Vorgänger stehen.
+    let ids: HashSet<AbsatzId> = neu.absaetze.iter().filter_map(|x| x.id.clone()).collect();
+    for (id, angaben) in &a.absaetze {
+        if ids.contains(id) && ist_geheim(angaben.sicht.as_ref()) {
+            let ziel = k.absaetze.entry(id.clone()).or_default();
+            if !ist_geheim(ziel.sicht.as_ref()) {
+                ziel.sicht = angaben.sicht.clone();
+            }
+        }
+    }
+    let mut vorgaenger: Option<AbsatzId> = None;
+    for absatz in &alt.absaetze {
+        let Some(id) = &absatz.id else { continue };
+        let geheim = a.absaetze.get(id).is_some_and(|x| ist_geheim(x.sicht.as_ref()));
+        if !ids.contains(id) && geheim {
+            let stelle = vorgaenger.as_ref().and_then(|v| neu.absaetze.iter().position(|x| x.id.as_ref() == Some(v))).map_or(0, |i| i + 1);
+            neu.absaetze.insert(stelle, absatz.clone());
+            neu.kopf.absaetze.insert(id.clone(), a.absaetze[id].clone());
+        }
+        if ids.contains(id) || geheim {
+            vorgaenger = Some(id.clone());
+        }
+    }
+    neu
+}
+
+/// Was sich zwischen zwei Fassungen unterscheidet, in Worten für die Liste.
+pub fn unterschiede(alt: &Artikel, neu: &Artikel) -> Vec<String> {
+    let (a, n) = (&alt.kopf, &neu.kopf);
+    let mut liste = Vec::new();
+    let mut teil = |ja: bool, name: &str| {
+        if ja {
+            liste.push(name.to_string());
+        }
+    };
+    teil(a.titel != n.titel, "Titel");
+    teil(a.sicht != n.sicht, "Sichtbarkeit");
+    teil(a.bild != n.bild || a.kopfbild != n.kopfbild, "Bild");
+    teil(a.zeit != n.zeit, "Zeit");
+    teil(a.felder != n.felder, "Felder");
+    teil(a.beziehungen != n.beziehungen, "Beziehungen");
+    let teile = |x: &Artikel| -> (Vec<String>, Vec<String>) {
+        let erster = x.absaetze.iter().position(|b| b.id.as_ref().is_some_and(|id| x.kopf.absaetze.get(id).is_some_and(|y| y.beitrag))).unwrap_or(x.absaetze.len());
+        let text = |v: &[Absatz]| v.iter().map(|b| b.text.trim().to_string()).collect();
+        (text(&x.absaetze[..erster]), text(&x.absaetze[erster..]))
+    };
+    let ((ta, ba), (tn, bn)) = (teile(alt), teile(neu));
+    teil(ta != tn, "Text");
+    teil(ba != bn, "Beiträge");
+    let geheim = |x: &Artikel| x.kopf.absaetze.iter().filter(|(_, y)| ist_geheim(y.sicht.as_ref())).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    if !liste.iter().any(|x| x == "Text" || x == "Beiträge") && geheim(alt) != geheim(neu) {
+        liste.push("Geheime Absätze".into());
+    }
+    if liste.is_empty() {
+        liste.push("Kleinigkeiten".into());
+    }
+    liste
 }
 
 fn zeitpunkt(wert: &Value) -> Option<Timestamp> {
@@ -308,8 +542,30 @@ fn werte<'a>(wurzel: &'a Value, pfad: &str) -> Vec<(&'a Value, Option<&'a Value>
 }
 
 impl<'a> Kontext<'a> {
-    fn neu(export: &'a Export, zuordnung: &'a Zuordnung, aufbau: &'a Aufbau, notizen: &mut Notizen) -> Self {
-        let mut k = Kontext { export, zuordnung, aufbau, nach_eigener: HashMap::new(), ziele: HashMap::new(), titel: HashMap::new(), umleitung: HashMap::new() };
+    fn neu(export: &'a Export, zuordnung: &'a Zuordnung, aufbau: &'a Aufbau, medien: PathBuf, app_kalender: Vec<Kalender>, notizen: &mut Notizen) -> Self {
+        let mut k = Kontext {
+            export,
+            zuordnung,
+            aufbau,
+            nach_eigener: HashMap::new(),
+            ziele: HashMap::new(),
+            titel: HashMap::new(),
+            umleitung: HashMap::new(),
+            medien,
+            kalender: Kalenderwerk::default(),
+        };
+        // Die Regeln der App gehen vor; Kalender, die es dort noch nicht
+        // gibt, kommen aus dem Export.
+        let mut kalender = app_kalender;
+        for e in export.im_modul("calendars") {
+            let Some(entity) = e.entity_id() else { continue };
+            let kennung = kennung_fuer(entity);
+            if kalender.iter().any(|x| x.kennung.as_ref() == Some(&kennung)) || !ist_kanka_kalender(&e.roh) {
+                continue;
+            }
+            kalender.push(Kalender::neu(Some(kennung), klartext(e.name()), Kalenderregeln::aus_kanka(&e.roh)));
+        }
+        k.kalender = Kalenderwerk::neu(kalender);
         for e in &export.eintraege {
             let Some(entity) = e.entity_id() else { continue };
             if let Some(eigene) = e.eigene_id() {
@@ -376,7 +632,9 @@ impl<'a> Kontext<'a> {
             return Err(format!("Die Datei zum Galeriebild „{}“ fehlt im Export", g.name));
         }
         let datei = format!("{uuid}.{}", g.endung);
-        Ok((self.export.wurzel.join("gallery").join(&datei), format!("{MEDIEN}/{datei}")))
+        let quelle = self.export.wurzel.join("gallery").join(&datei);
+        let ziel = self.freier_bildname(&quelle, &format!("{MEDIEN}/{datei}"));
+        Ok((quelle, ziel))
     }
 
     fn altbild(&self, pfad: &str) -> Result<(PathBuf, String), String> {
@@ -384,7 +642,27 @@ impl<'a> Kontext<'a> {
         if !self.export.altbilder.contains_key(pfad) {
             return Err(format!("Das Bild {pfad} fehlt im Export"));
         }
-        Ok((self.export.wurzel.join(pfad), format!("{MEDIEN}/{pfad}")))
+        let quelle = self.export.wurzel.join(pfad);
+        let ziel = self.freier_bildname(&quelle, &format!("{MEDIEN}/{pfad}"));
+        Ok((quelle, ziel))
+    }
+
+    /// Wo ein Bild aus Kanka im Medienordner liegt. Liegt dort unter dem Namen
+    /// schon ein anderes Bild, bekommt das neue einen eigenen Namen mit einem
+    /// Stück seines Fingerabdrucks (B-46). Das alte bleibt für den Artikel,
+    /// bis die Kanka-Fassung übernommen wird.
+    fn freier_bildname(&self, quelle: &Path, ziel: &str) -> String {
+        let vorhanden = self.medien.join(ziel);
+        if !vorhanden.is_file() || gleiche_datei(quelle, &vorhanden) {
+            return ziel.to_string();
+        }
+        let Ok(inhalt) = fs::read(quelle) else { return ziel.to_string() };
+        let abdruck: String = Sha256::digest(&inhalt).iter().take(4).map(|b| format!("{b:02x}")).collect();
+        let (stamm, endung) = match ziel.rsplit_once('.') {
+            Some((s, e)) if !s.ends_with('/') => (s, format!(".{e}")),
+            _ => (ziel, String::new()),
+        };
+        format!("{stamm}-{abdruck}{endung}")
     }
 
     /// Wandelt einen Eintrag in einen Artikel. `None` heißt: Er wird nicht übernommen.
@@ -446,32 +724,64 @@ impl<'a> Kontext<'a> {
         // Zeit aus den Kalenderdaten.
         let mut von = None;
         let mut bis = None;
-        let mut kalender = None;
+        let mut kal_von = None;
+        let mut kal_bis = None;
         let mut weitere_daten = Vec::new();
         for r in ent["reminders"].as_array().into_iter().flatten() {
             let Some(d) = datum(r) else { continue };
             let typ = r["type_id"].as_u64();
+            let kal = r["calendar_id"].as_u64().map(|c| self.nummer("calendar_id", c)).and_then(|c| self.ziele.get(&c)).map(|z| z.kennung.clone());
             let passt = match typ {
                 Some(GEBURT | GRUENDUNG) if von.is_none() => {
                     von = Some(d);
+                    kal_von = kal.clone();
                     true
                 }
                 Some(TOD) if bis.is_none() => {
                     bis = Some(d);
+                    kal_bis = kal.clone();
                     true
                 }
                 None if e.modul == "events" && von.is_none() => {
                     von = Some(d);
+                    kal_von = kal.clone();
                     true
                 }
                 _ => false,
             };
-            let kal = r["calendar_id"].as_u64().map(|c| self.nummer("calendar_id", c)).and_then(|c| self.ziele.get(&c)).map(|z| z.kennung.clone());
-            if passt {
-                kalender = kalender.or(kal);
-            } else {
+            if !passt {
                 let anmerkung = r["comment"].as_str().map(klartext).filter(|c| !c.is_empty());
                 weitere_daten.push(json!({ "datum": d.to_string(), "art": typ, "anmerkung": anmerkung }));
+            }
+        }
+        // Stammen Beginn und Ende aus verschiedenen Kalendern, wird das Ende
+        // in den Kalender des Beginns umgerechnet. Das Kanka-Datum bleibt
+        // unter herkunft stehen. Lässt es sich nicht umrechnen, steht es nur
+        // dort, und der Bericht nennt es (B-32).
+        let kalender = kal_von.clone().or_else(|| kal_bis.clone());
+        if let (Some(d), Some(kv), Some(kb)) = (bis, &kal_von, &kal_bis)
+            && kv != kb
+        {
+            let name = |k: &Kennung| self.kalender.finde(k).map_or_else(|| k.to_string(), |x| x.name.clone());
+            let umgerechnet = self.kalender.finde(kb).zip(self.kalender.finde(kv)).and_then(|(q, z)| {
+                let t = q.tageszahl(&d).ok()?;
+                let neu = z.datum(t)?;
+                Some(match genauigkeit(&d) {
+                    0 => Weltdatum { monat: None, tag: None, ..neu },
+                    1 => Weltdatum { tag: None, ..neu },
+                    _ => neu,
+                })
+            });
+            weitere_daten.push(json!({ "datum": d.to_string(), "art": TOD, "kalender": kb.to_string(), "anmerkung": "Ende in einem anderen Kalender als der Beginn" }));
+            match umgerechnet {
+                Some(u) => {
+                    notizen.umgerechnet.push(format!("{wer}: Ende {d} ({}) umgerechnet in {} ({})", name(kb), u, name(kv)));
+                    bis = Some(u);
+                }
+                None => {
+                    notizen.umgerechnet.push(format!("{wer}: Ende {d} ({}) ließ sich nicht in {} umrechnen und steht nur unter herkunft", name(kb), name(kv)));
+                    bis = None;
+                }
             }
         }
         if von.is_some() || bis.is_some() {
@@ -512,7 +822,7 @@ impl<'a> Kontext<'a> {
                     continue;
                 }
                 let rolle = element.and_then(|x| x["role"].as_str()).map(klartext).filter(|r| !r.is_empty());
-                let sicht = element.filter(|x| wahr(&x["is_private"])).map(|_| Sicht::Spielleiter);
+                let sicht = element.filter(|x| geheim(&x["is_private"])).map(|_| Sicht::Spielleiter);
                 angaben.push(Angabe { wert: Wert::Text(wert), zeit: None, sicht, rolle });
             }
             if angaben.is_empty() {
@@ -541,7 +851,7 @@ impl<'a> Kontext<'a> {
                 notizen.feldverweise_ohne_ziel.push(format!("{wer}: Beziehung ohne Ziel"));
                 continue;
             };
-            let sicht = r["visibility_id"].as_u64().filter(|v| *v != 1).map(|_| Sicht::Spielleiter);
+            let sicht = (sichtnummer(&r["visibility_id"]).is_some_and(|v| v != 1) || geheim(&r["is_private"])).then_some(Sicht::Spielleiter);
             k.beziehungen.push(Beziehung {
                 art: "eigenes".into(),
                 ziel: ziel.kennung.clone(),
@@ -704,6 +1014,11 @@ impl Arbeitsbereich {
 
     /// Alle Artikel des Bereichs nach Kennung. Unlesbare stehen in `unlesbar`.
     fn artikelverzeichnis(&self, unlesbar: &mut Vec<String>) -> HashMap<String, PathBuf> {
+        self.artikelverzeichnis_mit(unlesbar, &mut Vec::new())
+    }
+
+    /// Wie [`Self::artikelverzeichnis`], sammelt dabei die Kalender.
+    fn artikelverzeichnis_mit(&self, unlesbar: &mut Vec<String>, kalender: &mut Vec<Kalender>) -> HashMap<String, PathBuf> {
         let mut aus = HashMap::new();
         let mut stapel = vec![self.artikel_ordner()];
         while let Some(ordner) = stapel.pop() {
@@ -714,6 +1029,9 @@ impl Arbeitsbereich {
                 } else if pfad.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")) {
                     match Artikel::lies_datei(&pfad) {
                         Ok(a) => {
+                            if let Some(regeln) = Kalenderregeln::aus_kopf(&a.kopf.weitere, &a.kopf.herkunft) {
+                                kalender.push(Kalender::neu(Some(a.kopf.id.clone()), a.kopf.titel.clone(), regeln));
+                            }
                             aus.insert(a.kopf.id.to_string(), pfad);
                         }
                         Err(f) => unlesbar.push(format!("{}: {f}", relativ(self, &pfad))),
@@ -733,13 +1051,15 @@ impl Arbeitsbereich {
         }
         let zuordnung = self.kanka_zuordnung()?.ok_or(Fehler::KankaVorbereitung("die Zuordnung"))?;
         let mut notizen = Notizen::default();
-        let kontext = Kontext::neu(export, &zuordnung, &aufbau, &mut notizen);
+        let mut app_kalender = Vec::new();
+        let verzeichnis = self.artikelverzeichnis_mit(&mut notizen.unlesbar, &mut app_kalender);
+        let kontext = Kontext::neu(export, &zuordnung, &aufbau, self.medien_ordner(), app_kalender, &mut notizen);
         let mut stand = self.kanka_stand_lesen()?;
         stand.formatversion = FORMATVERSION;
-        let verzeichnis = self.artikelverzeichnis(&mut notizen.unlesbar);
         let kanka = self.kanka_ordner();
-        let neu_ordner = kanka.join(NEU);
-        // Eine neue Prüfliste ersetzt die alte vollständig.
+        // Die neuen Fassungen entstehen erst neben der alten Prüfliste. Bricht
+        // der Import ab, bleibt die alte vollständig nutzbar (B-36).
+        let neu_ordner = kanka.join(NEU_WERDEND);
         if neu_ordner.is_dir() {
             fs::remove_dir_all(&neu_ordner).map_err(Fehler::datei(&neu_ordner))?;
         }
@@ -799,6 +1119,27 @@ impl Arbeitsbereich {
                     ergebnis.unveraendert += 1;
                 }
                 (vorhanden, _) => {
+                    let alt = vorhanden.and_then(|p| Artikel::lies_datei(p).ok());
+                    // Was die Übernahme ergäbe, gleicht der App-Fassung aufs Haar:
+                    // Dann bleibt still die App-Fassung, und nichts wird gefragt.
+                    if let Some(a) = &alt
+                        && vergleichsabdruck(&fuehre_zusammen(a, v.artikel.clone())) == vergleichsabdruck(a)
+                    {
+                        stand.eintraege.insert(kennung, Merk { fingerabdruck: v.fingerabdruck, entfernt_behalten: false });
+                        zahlen.unveraendert += 1;
+                        ergebnis.unveraendert += 1;
+                        ergebnis.gleich_geblieben += 1;
+                        continue;
+                    }
+                    let hier_geaendert = match (&alt, merk) {
+                        (Some(a), Some(m)) => fingerabdruck(a) != m.fingerabdruck,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    let unterschiede = match &alt {
+                        Some(a) => unterschiede(a, &fuehre_zusammen(a, v.artikel.clone())),
+                        None => vec!["In der App nicht mehr da".into()],
+                    };
                     ablage::schreibe_atomar(&neu_ordner.join(format!("{kennung}.md")), v.artikel.schreibe()?.as_bytes())?;
                     pruefliste.push(Prueffall {
                         kennung,
@@ -807,6 +1148,8 @@ impl Arbeitsbereich {
                         art: Fallart::Aenderung,
                         datei: vorhanden.map(|p| relativ(self, p)),
                         fingerabdruck: Some(v.fingerabdruck),
+                        hier_geaendert,
+                        unterschiede,
                     });
                     zahlen.zur_pruefung += 1;
                     ergebnis.geaendert += 1;
@@ -828,6 +1171,8 @@ impl Arbeitsbereich {
                 art: Fallart::Entfernung,
                 datei: Some(relativ(self, pfad)),
                 fingerabdruck: None,
+                hier_geaendert: false,
+                unterschiede: vec!["In Kanka entfernt".into()],
             });
             ergebnis.entfernt += 1;
         }
@@ -855,6 +1200,14 @@ impl Arbeitsbereich {
         }
 
         fortschritt(Phase::Schreiben, 0, 1);
+        // Erst jetzt ersetzt die neue Prüfliste die alte.
+        let alte_fassungen = kanka.join(NEU);
+        if alte_fassungen.is_dir() {
+            fs::remove_dir_all(&alte_fassungen).map_err(Fehler::datei(&alte_fassungen))?;
+        }
+        if neu_ordner.is_dir() {
+            fs::rename(&neu_ordner, &alte_fassungen).map_err(Fehler::datei(&neu_ordner))?;
+        }
         pruefliste.sort_by(|a, b| a.kategorie.cmp(&b.kategorie).then_with(|| a.titel.to_lowercase().cmp(&b.titel.to_lowercase())));
         stand.letzter_import = Some(crate::artikel::kopf::jetzt());
         stand.export = Some(export.wurzel.to_string_lossy().into_owned());
@@ -868,12 +1221,119 @@ impl Arbeitsbereich {
         Ok(ergebnis)
     }
 
+    /// Wo der Artikel mit dieser Kennung jetzt liegt. Der Pfad der Prüfliste
+    /// ist nur ein Hinweis: Wurde der Artikel inzwischen verschoben, wird er
+    /// über seine Kennung gesucht (B-08).
+    fn finde_artikel(&self, kennung: &str, hinweis: Option<&str>) -> Option<PathBuf> {
+        if let Some(p) = hinweis.map(|d| self.ordner.join(d)).filter(|p| p.is_file())
+            && Artikel::lies_datei(&p).is_ok_and(|a| a.kopf.id.als_str() == kennung)
+        {
+            return Some(p);
+        }
+        let mut unlesbar = Vec::new();
+        self.artikelverzeichnis(&mut unlesbar).remove(kennung)
+    }
+
+    /// Die App-Fassung eines Punkts der Prüfliste und, bei einer Änderung,
+    /// was nach „Übernehmen“ in der Datei stünde.
+    pub fn kanka_fassungen(&self, kennung: &str) -> Ergebnis<(Prueffall, Option<Artikel>, Option<Artikel>)> {
+        let fall = self.kanka_pruefliste()?.into_iter().find(|f| f.kennung == kennung).ok_or(Fehler::PrueffallFehlt)?;
+        let alt = self.finde_artikel(kennung, fall.datei.as_deref()).map(|p| Artikel::lies_datei(&p)).transpose()?;
+        let neu = match fall.art {
+            Fallart::Aenderung => {
+                let neu = Artikel::lies_datei(&self.kanka_ordner().join(NEU).join(format!("{kennung}.md")))?;
+                Some(match &alt {
+                    Some(a) => fuehre_zusammen(a, neu),
+                    None => neu,
+                })
+            }
+            Fallart::Entfernung => None,
+        };
+        Ok((fall, alt, neu))
+    }
+
+    /// Der Umzugsnachweis (Z-01): Für jeden Kanka-Eintrag, der laut Zuordnung
+    /// ein Artikel wird, steht da, ob er in der App angekommen ist und was
+    /// fehlt. Was in der App bewusst geändert wurde (Titel, Text), zählt als
+    /// angekommen; es fehlt nur, was ganz weg ist. Liest den Export und die
+    /// Artikel nur.
+    pub fn kanka_umzugsnachweis(&self, export: &Export) -> Ergebnis<Umzugsnachweis> {
+        let aufbau = self.aufbau()?;
+        let zuordnung = self.kanka_zuordnung()?.ok_or(Fehler::KankaVorbereitung("die Zuordnung"))?;
+        let mut notizen = Notizen::default();
+        let mut app_kalender = Vec::new();
+        let verzeichnis = self.artikelverzeichnis_mit(&mut notizen.unlesbar, &mut app_kalender);
+        let kontext = Kontext::neu(export, &zuordnung, &aufbau, self.medien_ordner(), app_kalender, &mut notizen);
+        let im_korb: HashSet<String> = self.papierkorb().eintraege().into_iter().filter_map(|e| e.artikel).collect();
+        let medien = self.medien_ordner();
+        let mut nachweis = Umzugsnachweis {
+            export: export.wurzel.to_string_lossy().into_owned(),
+            erstellt: crate::artikel::kopf::jetzt(),
+            eintraege: 0,
+            vollstaendig: 0,
+            ohne_regel: 0,
+            luecken: Vec::new(),
+        };
+        for e in &export.eintraege {
+            if e.entity_id().is_none() || e.vorlage() {
+                continue;
+            }
+            let Some(v) = kontext.wandle(e, &mut notizen) else {
+                nachweis.ohne_regel += 1;
+                continue;
+            };
+            nachweis.eintraege += 1;
+            let kennung = v.artikel.kopf.id.to_string();
+            let mut fehlt = Vec::new();
+            match verzeichnis.get(&kennung).and_then(|p| Artikel::lies_datei(p).ok()) {
+                None => fehlt.push("der ganze Artikel".to_string()),
+                Some(a) => {
+                    let (k, x) = (&v.artikel.kopf, &a.kopf);
+                    let ist_beitrag = |art: &Artikel, b: &Absatz| b.id.as_ref().is_some_and(|id| art.kopf.absaetze.get(id).is_some_and(|y| y.beitrag));
+                    let hat_text = v.artikel.absaetze.iter().take_while(|b| !ist_beitrag(&v.artikel, b)).any(|b| !b.text.trim().is_empty());
+                    // Text heißt: was vor dem ersten Beitrag steht, in beiden Fassungen.
+                    if hat_text && a.absaetze.iter().take_while(|b| !ist_beitrag(&a, b)).all(|b| b.text.trim().is_empty()) {
+                        fehlt.push("Text".into());
+                    }
+                    if k.bild.is_some() && x.bild.as_deref().is_none_or(|b| !medien.join(b).is_file()) {
+                        fehlt.push("Bild".into());
+                    }
+                    if k.zeit.is_some() && x.zeit.is_none() {
+                        fehlt.push("Zeit".into());
+                    }
+                    for name in k.felder.keys().filter(|f| !x.felder.contains_key(*f)) {
+                        let anzeige = aufbau.kategorie(&x.typ).and_then(|c| c.felder.iter().find(|f| &f.kennung == name)).map_or(name.as_str(), |f| f.name.as_str());
+                        fehlt.push(format!("Feld „{anzeige}“"));
+                    }
+                    for b in k.beziehungen.iter().filter(|b| !x.beziehungen.iter().any(|y| y.ziel == b.ziel)) {
+                        let ziel = kontext.titel.get(&b.ziel.als_str().trim_start_matches("kanka").parse().unwrap_or(0)).cloned().unwrap_or_else(|| b.ziel.to_string());
+                        fehlt.push(format!("Beziehung zu „{ziel}“"));
+                    }
+                    let texte: HashSet<&str> = a.absaetze.iter().map(|b| b.text.trim()).collect();
+                    for b in v.artikel.absaetze.iter().filter(|b| ist_beitrag(&v.artikel, b)) {
+                        if !texte.contains(b.text.trim()) {
+                            let name = b.text.trim().trim_start_matches('#').trim();
+                            fehlt.push(format!("Beitrag „{}“", name.chars().take(40).collect::<String>()));
+                        }
+                    }
+                }
+            }
+            if fehlt.is_empty() {
+                nachweis.vollstaendig += 1;
+            } else {
+                nachweis.luecken.push(Umzugszeile { im_papierkorb: im_korb.contains(&kennung), kennung, titel: v.artikel.kopf.titel.clone(), kategorie: v.kategorie.clone(), fehlt });
+            }
+        }
+        nachweis.luecken.sort_by(|a, b| a.kategorie.cmp(&b.kategorie).then_with(|| a.titel.to_lowercase().cmp(&b.titel.to_lowercase())));
+        Ok(nachweis)
+    }
+
     /// Beide Fassungen eines Punkts der Prüfliste.
     pub fn kanka_vergleich(&self, kennung: &str) -> Ergebnis<Vergleich> {
         let fall = self.kanka_pruefliste()?.into_iter().find(|f| f.kennung == kennung).ok_or(Fehler::PrueffallFehlt)?;
-        let alt = match &fall.datei {
-            Some(d) if self.ordner.join(d).is_file() => Some(ablage::lies_text(&self.ordner.join(d))?),
-            _ => None,
+        let alt = match self.finde_artikel(kennung, fall.datei.as_deref()) {
+            Some(p) => Some(ablage::lies_text(&p)?),
+            None => None,
         };
         let neu_datei = self.kanka_ordner().join(NEU).join(format!("{kennung}.md"));
         let neu = if fall.art == Fallart::Aenderung { Some(ablage::lies_text(&neu_datei)?) } else { None };
@@ -885,38 +1345,39 @@ impl Arbeitsbereich {
     /// Papierkorb). Behalten lässt den Artikel, wie er ist. Liefert die
     /// verbleibende Prüfliste.
     pub fn kanka_entscheide(&self, kennung: &str, uebernehmen: bool) -> Ergebnis<Vec<Prueffall>> {
+        self.kanka_entscheide_mit_ruecknahme(kennung, uebernehmen).map(|(liste, _)| liste)
+    }
+
+    /// Wie [`Self::kanka_entscheide`], liefert dazu, was zum Zurücknehmen nötig ist.
+    pub fn kanka_entscheide_mit_ruecknahme(&self, kennung: &str, uebernehmen: bool) -> Ergebnis<(Vec<Prueffall>, Kankaruecknahme)> {
         let mut liste = self.kanka_pruefliste()?;
         let i = liste.iter().position(|f| f.kennung == kennung).ok_or(Fehler::PrueffallFehlt)?;
         let fall = liste[i].clone();
         let mut stand = self.kanka_stand_lesen()?;
         let kanka = self.kanka_ordner();
         let neu_datei = kanka.join(NEU).join(format!("{kennung}.md"));
-        let alt_pfad = fall.datei.as_ref().map(|d| self.ordner.join(d)).filter(|p| p.is_file());
+        // Gesucht wird über die Kennung, nicht über den alten Pfad (B-08).
+        let alt_pfad = self.finde_artikel(kennung, fall.datei.as_deref());
+        let mut ruecknahme = Kankaruecknahme {
+            fall: fall.clone(),
+            stelle: i,
+            fassung: if neu_datei.is_file() { Some(ablage::lies_text(&neu_datei)?) } else { None },
+            vorher: match &alt_pfad {
+                Some(p) => Some((relativ(self, p), ablage::lies_text(p)?)),
+                None => None,
+            },
+            angelegt: None,
+            nachher: None,
+            papierkorb: None,
+            merk: stand.eintraege.get(kennung).map(|m| (m.fingerabdruck.clone(), m.entfernt_behalten)),
+        };
         match (fall.art, uebernehmen) {
             (Fallart::Aenderung, true) => {
                 let mut neu = Artikel::lies_datei(&neu_datei)?;
                 let pfad = match &alt_pfad {
                     Some(p) => {
-                        // Was in der App festgelegt ist, bleibt: Kategorie, Gruppierung, Stand, Schlagworte, Bildausschnitt.
-                        let alt = Artikel::lies_datei(p)?;
-                        neu.kopf.typ = alt.kopf.typ;
-                        neu.kopf.unter = alt.kopf.unter;
-                        neu.kopf.uebergeordnet = alt.kopf.uebergeordnet;
-                        neu.kopf.stand = alt.kopf.stand;
-                        neu.kopf.tags = alt.kopf.tags;
-                        neu.kopf.erstellt = alt.kopf.erstellt;
-                        // Beziehungen aus der App, Rahmen und Stammbaum bleiben; neue aus Kanka kommen dazu.
-                        let aus_kanka = std::mem::replace(&mut neu.kopf.beziehungen, alt.kopf.beziehungen);
-                        for b in aus_kanka {
-                            if !neu.kopf.beziehungen.iter().any(|x| x.art == b.art && x.ziel == b.ziel && x.name == b.name) {
-                                neu.kopf.beziehungen.push(b);
-                            }
-                        }
-                        neu.kopf.rahmen = alt.kopf.rahmen;
-                        neu.kopf.stammbaum = alt.kopf.stammbaum;
-                        if let Some(mitte) = alt.kopf.weitere.get("bildmitte") {
-                            neu.kopf.weitere.insert("bildmitte".into(), mitte.clone());
-                        }
+                        neu = fuehre_zusammen(&Artikel::lies_datei(p)?, neu);
+                        neu.kopf.inhalt_geaendert = Some(crate::artikel::kopf::jetzt());
                         p.clone()
                     }
                     None => {
@@ -926,6 +1387,10 @@ impl Arbeitsbereich {
                     }
                 };
                 neu.speichere_datei(&pfad)?;
+                if alt_pfad.is_none() {
+                    ruecknahme.angelegt = Some(relativ(self, &pfad));
+                }
+                ruecknahme.nachher = Some(ablage::lies_text(&pfad)?);
                 stand.eintraege.insert(kennung.into(), Merk { fingerabdruck: fall.fingerabdruck.clone().unwrap_or_default(), entfernt_behalten: false });
             }
             (Fallart::Aenderung, false) => {
@@ -933,7 +1398,7 @@ impl Arbeitsbereich {
             }
             (Fallart::Entfernung, true) => {
                 if let Some(p) = &alt_pfad {
-                    self.papierkorb().wirf_weg(p, papierkorb::Art::Artikel, &fall.titel)?;
+                    ruecknahme.papierkorb = Some(self.papierkorb().wirf_weg(p, papierkorb::Art::Artikel, &fall.titel)?);
                 }
                 stand.eintraege.remove(kennung);
             }
@@ -947,6 +1412,48 @@ impl Arbeitsbereich {
             crate::ablage::entferne(&neu_datei).map_err(Fehler::datei(&neu_datei))?;
         }
         liste.remove(i);
+        schreibe_json(&kanka.join(STAND), &stand)?;
+        schreibe_json(&kanka.join(PRUEFLISTE), &liste)?;
+        Ok((liste, ruecknahme))
+    }
+
+    /// Nimmt eine Entscheidung im Kanka-Abgleich zurück: Der Fall steht
+    /// wieder auf der Prüfliste, und der Artikel ist wie vorher. Wurde der
+    /// Artikel seither anders geändert, bleibt er und die App sagt es
+    /// (E-071).
+    pub fn kanka_nimm_zurueck(&self, r: &Kankaruecknahme) -> Ergebnis<Vec<Prueffall>> {
+        let kanka = self.kanka_ordner();
+        let kennung = r.fall.kennung.as_str();
+        let jetzt = |rel: &str| ablage::lies_text(&self.ordner.join(rel)).ok();
+        let pfad_nachher = r.angelegt.clone().or_else(|| r.vorher.as_ref().map(|(p, _)| p.clone()));
+        if let (Some(rel), Some(nachher)) = (&pfad_nachher, &r.nachher)
+            && jetzt(rel).as_deref() != Some(nachher.as_str())
+        {
+            return Err(Fehler::ArtikelGeaendert(r.fall.titel.clone()));
+        }
+        if let Some(id) = &r.papierkorb {
+            self.papierkorb().stelle_wieder_her(id)?;
+        } else if let Some(rel) = &r.angelegt {
+            let p = self.ordner.join(rel);
+            ablage::entferne(&p).map_err(Fehler::datei(&p))?;
+        } else if let (Some((rel, text)), Some(_)) = (&r.vorher, &r.nachher) {
+            ablage::schreibe_atomar(&self.ordner.join(rel), text.as_bytes())?;
+        }
+        if let Some(text) = &r.fassung {
+            ablage::schreibe_atomar(&kanka.join(NEU).join(format!("{kennung}.md")), text.as_bytes())?;
+        }
+        let mut stand = self.kanka_stand_lesen()?;
+        match &r.merk {
+            Some((abdruck, behalten)) => {
+                stand.eintraege.insert(kennung.into(), Merk { fingerabdruck: abdruck.clone(), entfernt_behalten: *behalten });
+            }
+            None => {
+                stand.eintraege.remove(kennung);
+            }
+        }
+        let mut liste = self.kanka_pruefliste()?;
+        liste.retain(|f| f.kennung != kennung);
+        liste.insert(r.stelle.min(liste.len()), r.fall.clone());
         schreibe_json(&kanka.join(STAND), &stand)?;
         schreibe_json(&kanka.join(PRUEFLISTE), &liste)?;
         Ok(liste)
@@ -969,13 +1476,21 @@ fn bericht(e: &Importergebnis, n: &Notizen, export: &Export, pruefliste: &[Pruef
     let mut w = String::new();
     let _ = writeln!(w, "# Importbericht Kanka\n");
     let _ = writeln!(w, "Erstellt am {} aus `{}`.\n", crate::artikel::kopf::jetzt().strftime("%d.%m.%Y um %H:%M UTC"), export.wurzel.display());
+    let teile: Vec<String> = [
+        (e.beitraege_nachgetragen > 0).then(|| format!("{} mit nachgetragenen Beiträgen", e.beitraege_nachgetragen)),
+        (e.gleich_geblieben > 0).then(|| format!("{} in Kanka geändert, aber gleich wie in der App", e.gleich_geblieben)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let davon = if teile.is_empty() { String::new() } else { format!(" (davon {})", teile.join(", ")) };
     let _ = writeln!(w, "## 1. Zahlen\n");
     let _ = writeln!(
         w,
         "- Neu angelegt: {}\n- Unverändert: {}{}\n- In Kanka geändert, auf der Prüfliste: {}\n- In Kanka entfernt, auf der Prüfliste: {}\n- Nicht übernommen: {}\n- Bilder kopiert: {}, schon vorhanden: {}\n",
         e.neu,
         e.unveraendert,
-        if e.beitraege_nachgetragen > 0 { format!(" (davon {} mit nachgetragenen Beiträgen)", e.beitraege_nachgetragen) } else { String::new() },
+        davon,
         e.geaendert,
         e.entfernt,
         e.uebersprungen,
@@ -1020,6 +1535,7 @@ fn bericht(e: &Importergebnis, n: &Notizen, export: &Export, pruefliste: &[Pruef
     abschnitt(&mut w, "Bilder, die fehlen", "", &n.bilder_fehlen);
     abschnitt(&mut w, "Artikel, die sich nicht lesen ließen", "Diese Dateien im Arbeitsbereich ließen sich nicht lesen. Der Import hat sie nicht angefasst.", &n.unlesbar);
     let _ = writeln!(w, "## 3. Zur Kenntnis\n");
+    abschnitt(&mut w, "Daten aus einem anderen Kalender", "Beginn und Ende stammen in Kanka aus verschiedenen Kalendern. Das Ende ist in den Kalender des Beginns umgerechnet; das Kanka-Datum steht im Artikel unter `herkunft`.", &n.umgerechnet);
     abschnitt(&mut w, "Weitere Kalenderdaten", "Kalenderdaten außer Geburt, Tod und Gründung (etwa eine Krönung) stehen im Artikel unter `herkunft`.", &n.weitere_daten);
     abschnitt(&mut w, "Unterabschnitte mit Ort", "Kanka kennt einen Ort je Unterabschnitt. Er steht im Artikel unter `herkunft`.", &n.abschnittsorte);
     if !n.felder_ohne_aufbau.is_empty() {
@@ -1294,5 +1810,353 @@ mod tests {
         let ex = export(&tmp.path().join("export"), "", false);
         assert!(matches!(b.importiere_kanka(&ex, &AtomicBool::new(false), &mut |_, _, _| {}), Err(Fehler::KankaVorbereitung(_))));
         assert!(matches!(b.speichere_kanka_zuordnung("[[regel]\nkaputt"), Err(Fehler::ZuordnungUngueltig(_))));
+    }
+
+    // ---------- Fehlerblock C ----------
+
+    fn importiere(b: &Arbeitsbereich, ex: &Export) -> Importergebnis {
+        b.importiere_kanka(ex, &AtomicBool::new(false), &mut |_, _, _| {}).unwrap()
+    }
+
+    fn pfad(b: &Arbeitsbereich, kennung: &str) -> PathBuf {
+        let mut unlesbar = Vec::new();
+        b.artikelverzeichnis(&mut unlesbar)[kennung].clone()
+    }
+
+    #[test]
+    fn uebernahme_laesst_eigene_angaben_stehen() {
+        // B-05: Schlagworte, Kartenverweise, geheime Absätze und Felder der App bleiben.
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Erste Fassung.</p><p>Zweiter Absatz.</p>", true));
+        let p = pfad(&b, "kanka100");
+        let mut anna = Artikel::lies_datei(&p).unwrap();
+        anna.kopf.schlagworte = vec!["Turmwächterin".into()];
+        anna.kopf.schlagworte_fest = true;
+        anna.kopf.weitere.insert(crate::wiki::schreiben::KARTEN.into(), json!(["kanka110"]));
+        anna.kopf.felder.insert("eigenes".into(), Feld::Einfach(Wert::Text("nur hier".into())));
+        // Ein Kanka-Absatz wird hier geheim, dazu kommt ein eigener geheimer Absatz.
+        let zweiter = anna.absaetze[1].id.clone().unwrap();
+        anna.kopf.absaetze.entry(zweiter.clone()).or_default().sicht = Some(Sicht::Spielleiter);
+        let eigener = crate::kennung::AbsatzId::neu();
+        anna.absaetze.insert(1, Absatz { id: Some(eigener.clone()), text: "Nur die Spielleitung weiß das.".into() });
+        anna.kopf.absaetze.entry(eigener.clone()).or_default().sicht = Some(Sicht::Spielleiter);
+        anna.speichere_datei(&p).unwrap();
+
+        importiere(&b, &export(&ordner, "<p>Neue Fassung.</p><p>Zweiter Absatz.</p>", true));
+        assert_eq!(b.kanka_pruefliste().unwrap().len(), 1);
+        b.kanka_entscheide("kanka100", true).unwrap();
+        let anna = lies(&b, "kanka100");
+        assert_eq!(anna.absaetze[0].text, "Neue Fassung.", "der Text kommt aus Kanka");
+        assert_eq!(anna.kopf.schlagworte, ["Turmwächterin"]);
+        assert!(anna.kopf.schlagworte_fest);
+        assert_eq!(anna.kopf.weitere[crate::wiki::schreiben::KARTEN], json!(["kanka110"]));
+        assert_eq!(anna.kopf.felder["eigenes"], Feld::Einfach(Wert::Text("nur hier".into())));
+        let eigen = anna.absaetze.iter().position(|x| x.id.as_ref() == Some(&eigener)).expect("der eigene geheime Absatz bleibt");
+        assert_eq!(eigen, 1, "an seiner Stelle hinter dem Vorgänger");
+        assert_eq!(anna.kopf.absaetze[&eigener].sicht, Some(Sicht::Spielleiter));
+        assert_eq!(anna.kopf.absaetze[&zweiter].sicht, Some(Sicht::Spielleiter), "der hier geheim gemachte Kanka-Absatz bleibt geheim");
+    }
+
+    #[test]
+    fn in_kanka_geheime_beziehung_wird_hier_geheim() {
+        // B-06
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        let mit_beziehung = |geheim: bool| {
+            let ex = export(&ordner, "<p>Text.</p>", true);
+            let mut anna: Value = serde_json::from_str(&fs::read_to_string(ordner.join("characters/anna.json")).unwrap()).unwrap();
+            anna["entity"]["relationships"] = json!([{"target_id": 102, "relation": "Freundin", "visibility_id": if geheim { 2 } else { 1 }}]);
+            fs::write(ordner.join("characters/anna.json"), anna.to_string()).unwrap();
+            let _ = ex;
+            Export::lies(&ordner).unwrap()
+        };
+        importiere(&b, &mit_beziehung(false));
+        assert_eq!(lies(&b, "kanka100").kopf.beziehungen[0].sicht, None);
+        importiere(&b, &mit_beziehung(true));
+        b.kanka_entscheide("kanka100", true).unwrap();
+        let anna = lies(&b, "kanka100");
+        assert_eq!(anna.kopf.beziehungen.len(), 1, "keine doppelte Beziehung");
+        assert_eq!(anna.kopf.beziehungen[0].sicht, Some(Sicht::Spielleiter));
+    }
+
+    #[test]
+    fn unklare_sichtangaben_werden_spielleitung() {
+        // B-37: Text statt Zahl oder Wahrheitswert gilt als geheim, nur
+        // ausdrücklich Öffentliches bleibt öffentlich.
+        for (wert, geheim_erwartet) in [(json!("1"), true), (json!("true"), true), (json!("ja"), true), (json!("0"), false), (json!("false"), false), (json!(""), false), (json!(1), true), (json!(null), false)] {
+            assert_eq!(super::super::geheim(&wert), geheim_erwartet, "{wert}");
+        }
+        assert_eq!(super::super::sichtnummer(&json!("2")), Some(2));
+        assert_eq!(super::super::sichtnummer(&json!("kaputt")), Some(0), "unlesbar gilt nicht als öffentlich");
+        assert_eq!(super::super::sichtnummer(&json!(null)), None);
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        export(&ordner, "", false);
+        schreibe(&ordner, "characters", "cora.json", json!({"id": 4, "name": "Cora", "entity": {"id": 103, "type": "NPC", "is_private": "1", "entry": "",
+            "relationships": [{"target_id": 102, "relation": "Feindin", "visibility_id": "geheim"}]}}));
+        importiere(&b, &Export::lies(&ordner).unwrap());
+        let cora = lies(&b, "kanka103");
+        assert_eq!(cora.kopf.sicht, Sicht::Spielleiter);
+        assert_eq!(cora.kopf.beziehungen[0].sicht, Some(Sicht::Spielleiter));
+    }
+
+    #[test]
+    fn entscheidung_trifft_den_verschobenen_artikel() {
+        // B-08: Der Artikel wurde verschoben, während die Prüfliste offen war.
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Erste Fassung.</p>", true));
+        importiere(&b, &export(&ordner, "<p>Zweite Fassung.</p>", true));
+        let alt = pfad(&b, "kanka100");
+        let neu = b.ordner.join("artikel").join("Woanders").join("Anna.md");
+        fs::create_dir_all(neu.parent().unwrap()).unwrap();
+        fs::rename(&alt, &neu).unwrap();
+        b.kanka_entscheide("kanka100", true).unwrap();
+        assert!(!alt.exists(), "am alten Ort entsteht keine zweite Datei");
+        assert_eq!(Artikel::lies_datei(&neu).unwrap().absaetze[0].text, "Zweite Fassung.");
+        let mut unlesbar = Vec::new();
+        let alle: Vec<_> = b.artikelverzeichnis(&mut unlesbar).into_iter().filter(|(k, _)| k == "kanka100").collect();
+        assert_eq!(alle.len(), 1);
+    }
+
+    #[test]
+    fn abgebrochener_import_laesst_die_alte_pruefliste_stehen() {
+        // B-36
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Erste Fassung.</p>", true));
+        importiere(&b, &export(&ordner, "<p>Zweite Fassung.</p>", true));
+        let kanka = b.kanka_ordner();
+        fn sammle(o: &Path, wurzel: &Path, alles: &mut Vec<(String, Vec<u8>)>) {
+            for e in fs::read_dir(o).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    sammle(&p, wurzel, alles);
+                } else {
+                    alles.push((p.strip_prefix(wurzel).unwrap().to_string_lossy().replace('\\', "/"), fs::read(&p).unwrap()));
+                }
+            }
+        }
+        let schnappschuss = |o: &Path| {
+            let mut alles = Vec::new();
+            sammle(o, o, &mut alles);
+            // Was ein abgebrochener Lauf halb angelegt hat, liegt nur in
+            // neu-werdend und wird beim nächsten Lauf geleert.
+            alles.retain(|(n, _)| n.starts_with("pruefliste") || n.starts_with("neu/"));
+            alles.sort();
+            alles
+        };
+        let vorher = schnappschuss(&kanka);
+        assert!(vorher.iter().any(|(n, _)| n.starts_with("neu")));
+        // Ein dritter Export, abgebrochen mitten im Umwandeln.
+        let ex = export(&ordner, "<p>Dritte Fassung.</p>", false);
+        let abbruch = AtomicBool::new(false);
+        let r = b.importiere_kanka(&ex, &abbruch, &mut |phase, fertig, _| {
+            if phase == Phase::Umwandeln && fertig > 0 {
+                abbruch.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(r.is_err(), "der Lauf bricht ab");
+        assert_eq!(schnappschuss(&kanka), vorher, "Prüfliste und bereitliegende Fassungen bleiben Byte für Byte");
+        b.kanka_entscheide("kanka100", true).unwrap();
+        assert_eq!(lies(&b, "kanka100").absaetze[0].text, "Zweite Fassung.");
+    }
+
+    #[test]
+    fn neues_bild_mit_gleichem_namen_wird_uebernommen() {
+        // B-46
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Text.</p>", true));
+        assert_eq!(fs::read(b.medien_ordner().join("kanka/bild-1.png")).unwrap(), b"PNG");
+        export(&ordner, "<p>Text.</p>", true);
+        fs::write(ordner.join("gallery/bild-1.png"), b"PNG neu gemalt").unwrap();
+        let e = importiere(&b, &Export::lies(&ordner).unwrap());
+        assert_eq!(e.geaendert, 1, "Anna steht wegen des neuen Bildes auf der Liste");
+        let liste = b.kanka_pruefliste().unwrap();
+        assert!(liste[0].unterschiede.contains(&"Bild".to_string()), "{:?}", liste[0].unterschiede);
+        assert_eq!(fs::read(b.medien_ordner().join("kanka/bild-1.png")).unwrap(), b"PNG", "das alte Bild bleibt, solange du nicht übernimmst");
+        b.kanka_entscheide("kanka100", true).unwrap();
+        let anna = lies(&b, "kanka100");
+        let bild = anna.kopf.bild.unwrap();
+        assert_ne!(bild, "kanka/bild-1.png");
+        assert_eq!(fs::read(b.medien_ordner().join(&bild)).unwrap(), b"PNG neu gemalt");
+    }
+
+    #[test]
+    fn ende_aus_anderem_kalender_wird_umgerechnet() {
+        // B-32: Geburt im Kalender A (zwei Monate zu 10 Tagen), Tod in B (ein Monat zu 20 Tagen).
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        b.speichere_kanka_zuordnung(&format!("{ZUORDNUNG}\n[[regel]]\nmodul = \"calendars\"\nkategorie = \"Völker\"\nunter = \"Sterbliche\"\n")).unwrap();
+        let ordner = tmp.path().join("export");
+        export(&ordner, "", false);
+        schreibe(&ordner, "calendars", "a.json", json!({"id": 1, "name": "Kalender A", "months": [{"name": "Eins", "length": 10}, {"name": "Zwei", "length": 10}], "entity": {"id": 301, "type": "", "is_private": false, "entry": ""}}));
+        schreibe(&ordner, "calendars", "b.json", json!({"id": 2, "name": "Kalender B", "months": [{"name": "Lang", "length": 20}], "entity": {"id": 302, "type": "", "is_private": false, "entry": ""}}));
+        schreibe(&ordner, "characters", "cora.json", json!({"id": 4, "name": "Cora", "entity": {"id": 103, "type": "NPC", "is_private": false, "entry": "",
+            "reminders": [{"type_id": 2, "year": 1, "month": 1, "day": 1, "calendar_id": 1}, {"type_id": 3, "year": 2, "month": 1, "day": 15, "calendar_id": 2}]}}));
+        let e = importiere(&b, &Export::lies(&ordner).unwrap());
+        let cora = lies(&b, "kanka103");
+        let zeit = cora.kopf.zeit.unwrap();
+        assert_eq!(zeit.kalender.as_ref().map(|k| k.to_string()).as_deref(), Some("kanka301"), "es gilt der Kalender der Geburt");
+        assert_eq!(zeit.von, Some(Weltdatum::tag(1, 1, 1)));
+        assert_eq!(zeit.bis, Some(Weltdatum::tag(2, 2, 5)), "Tag 15 des Jahres 2 in B ist der 5. Zwei des Jahres 2 in A");
+        let daten = &cora.kopf.herkunft["kanka"]["kalenderdaten"];
+        assert_eq!(daten[0]["kalender"], json!("kanka302"), "das Kanka-Datum bleibt unter herkunft: {daten}");
+        let bericht = fs::read_to_string(&e.bericht).unwrap();
+        assert!(bericht.contains("umgerechnet"), "{bericht}");
+    }
+
+    #[test]
+    fn eingelesene_kalenderregeln_bleiben_beim_erneuten_import() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Alt.</p>", true));
+        let p = pfad(&b, "kanka110");
+        let mut elfen = Artikel::lies_datei(&p).unwrap();
+        elfen.kopf.weitere.insert("kalender".into(), json!({"monate": [{"name": "Eigener Monat", "tage": 403}]}));
+        elfen.speichere_datei(&p).unwrap();
+        export(&ordner, "<p>Alt.</p>", true);
+        schreibe(&ordner, "races", "elfen.json", json!({"id": 10, "name": "Elfen", "entity": {"id": 110, "type": "Volk", "is_private": false, "entry": "<p>Neu.</p>"}}));
+        importiere(&b, &Export::lies(&ordner).unwrap());
+        b.kanka_entscheide("kanka110", true).unwrap();
+        let elfen = lies(&b, "kanka110");
+        assert_eq!(elfen.absaetze[0].text, "Neu.");
+        assert_eq!(elfen.kopf.weitere["kalender"]["monate"][0]["tage"], json!(403), "die Regeln aus der App bleiben");
+    }
+
+    #[test]
+    fn gleich_gebliebene_artikel_kommen_nicht_auf_die_liste() {
+        // In Kanka und in der App gleich geändert: Die Fassungen sind 1:1
+        // gleich, also bleibt alles still in der App-Fassung.
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Erste Fassung.</p>", true));
+        let p = pfad(&b, "kanka100");
+        let mut anna = Artikel::lies_datei(&p).unwrap();
+        anna.absaetze[0].text = "Zweite Fassung.".into();
+        anna.kopf.schlagworte = vec!["Eigen".into()];
+        anna.speichere_datei(&p).unwrap();
+        let vorher = fs::read(&p).unwrap();
+        let e = importiere(&b, &export(&ordner, "<p>Zweite Fassung.</p>", true));
+        assert_eq!((e.geaendert, e.gleich_geblieben), (0, 1));
+        assert!(b.kanka_pruefliste().unwrap().is_empty());
+        assert_eq!(fs::read(&p).unwrap(), vorher, "der Artikel bleibt unberührt");
+        // Ändert Kanka danach wieder etwas, kommt er auf die Liste.
+        importiere(&b, &export(&ordner, "<p>Dritte Fassung.</p>", true));
+        assert_eq!(b.kanka_pruefliste().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn abgleich_kennt_unterschiede_und_auch_hier_geaendert() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Erste Fassung.</p>", true));
+        let p = pfad(&b, "kanka100");
+        let mut anna = Artikel::lies_datei(&p).unwrap();
+        anna.absaetze[0].text = "Hier umgeschrieben.".into();
+        anna.speichere_datei(&p).unwrap();
+        importiere(&b, &export(&ordner, "<p>Zweite Fassung.</p>", true));
+        let fall = &b.kanka_pruefliste().unwrap()[0];
+        assert!(fall.hier_geaendert);
+        assert_eq!(fall.unterschiede, ["Text"]);
+        let (_, app, kanka) = b.kanka_fassungen("kanka100").unwrap();
+        assert_eq!(app.unwrap().absaetze[0].text, "Hier umgeschrieben.");
+        assert_eq!(kanka.unwrap().absaetze[0].text, "Zweite Fassung.");
+    }
+
+    #[test]
+    fn eine_entscheidung_laesst_sich_zuruecknehmen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        importiere(&b, &export(&ordner, "<p>Erste Fassung.</p>", true));
+        importiere(&b, &export(&ordner, "<p>Zweite Fassung.</p>", false));
+        let p = pfad(&b, "kanka100");
+        let vorher = fs::read(&p).unwrap();
+        let liste_vorher = b.kanka_pruefliste().unwrap();
+        let stand_vorher = fs::read(b.kanka_ordner().join(STAND)).unwrap();
+
+        // Übernehmen und zurück.
+        let (_, r) = b.kanka_entscheide_mit_ruecknahme("kanka100", true).unwrap();
+        assert_eq!(lies(&b, "kanka100").absaetze[0].text, "Zweite Fassung.");
+        assert_eq!(b.kanka_nimm_zurueck(&r).unwrap(), liste_vorher);
+        assert_eq!(fs::read(&p).unwrap(), vorher);
+        assert_eq!(fs::read(b.kanka_ordner().join(STAND)).unwrap(), stand_vorher);
+        // Danach geht die Übernahme noch einmal.
+        b.kanka_entscheide("kanka100", true).unwrap();
+        assert_eq!(lies(&b, "kanka100").absaetze[0].text, "Zweite Fassung.");
+
+        // Ein entfernter Artikel in den Papierkorb und zurück.
+        let (_, r) = b.kanka_entscheide_mit_ruecknahme("kanka101", true).unwrap();
+        let mut unlesbar = Vec::new();
+        assert!(!b.artikelverzeichnis(&mut unlesbar).contains_key("kanka101"));
+        b.kanka_nimm_zurueck(&r).unwrap();
+        assert!(b.artikelverzeichnis(&mut unlesbar).contains_key("kanka101"));
+        assert_eq!(b.kanka_pruefliste().unwrap().len(), 1);
+
+        // Wurde der Artikel seither anders geändert, bleibt er.
+        let (_, r) = b.kanka_entscheide_mit_ruecknahme("kanka101", false).unwrap();
+        let _ = r;
+        importiere(&b, &export(&ordner, "<p>Dritte Fassung.</p>", true));
+        let (_, r) = b.kanka_entscheide_mit_ruecknahme("kanka100", true).unwrap();
+        let p = pfad(&b, "kanka100");
+        let mut anna = Artikel::lies_datei(&p).unwrap();
+        anna.absaetze[0].text = "Inzwischen anders.".into();
+        anna.speichere_datei(&p).unwrap();
+        assert!(matches!(b.kanka_nimm_zurueck(&r), Err(Fehler::ArtikelGeaendert(_))));
+        assert_eq!(lies(&b, "kanka100").absaetze[0].text, "Inzwischen anders.");
+    }
+
+    #[test]
+    fn umzugsnachweis_findet_jede_luecke() {
+        // Z-01
+        let tmp = tempfile::tempdir().unwrap();
+        let b = bereich(tmp.path());
+        let ordner = tmp.path().join("export");
+        let text = "<p>Anna kennt den Turm.</p>";
+        let ex = export(&ordner, text, true);
+        let mut roh: Value = serde_json::from_str(&fs::read_to_string(ordner.join("characters/anna.json")).unwrap()).unwrap();
+        roh["entity"]["relationships"] = json!([{"target_id": 102, "relation": "Freundin", "visibility_id": 1}]);
+        fs::write(ordner.join("characters/anna.json"), roh.to_string()).unwrap();
+        let _ = ex;
+        let ex = Export::lies(&ordner).unwrap();
+        importiere(&b, &ex);
+        let n = b.kanka_umzugsnachweis(&ex).unwrap();
+        assert_eq!((n.eintraege, n.vollstaendig), (5, 5), "{:?}", n.luecken);
+        assert!(n.als_markdown().contains("5 von 5"));
+
+        // Nach und nach geht etwas verloren.
+        let p = pfad(&b, "kanka100");
+        let mut anna = Artikel::lies_datei(&p).unwrap();
+        anna.absaetze.clear();
+        anna.kopf.felder.remove("volk");
+        anna.kopf.beziehungen.clear();
+        anna.speichere_datei(&p).unwrap();
+        fs::remove_file(b.medien_ordner().join("kanka/bild-1.png")).unwrap();
+        fs::remove_file(pfad(&b, "kanka120")).unwrap();
+        let mut elfen = Artikel::lies_datei(&pfad(&b, "kanka110")).unwrap();
+        elfen.kopf.titel = "Elfen".into();
+        elfen.speichere_datei(&pfad(&b, "kanka110")).unwrap();
+
+        let n = b.kanka_umzugsnachweis(&ex).unwrap();
+        assert_eq!(n.vollstaendig, 3);
+        let anna = n.luecken.iter().find(|l| l.kennung == "kanka100").unwrap();
+        for teil in ["Text", "Bild", "Feld „Volk“", "Beziehung zu „Bert der Zweite“", "Beitrag „Geheimes“"] {
+            assert!(anna.fehlt.iter().any(|f| f == teil), "{teil} fehlt nicht in {:?}", anna.fehlt);
+        }
+        let orden = n.luecken.iter().find(|l| l.kennung == "kanka120").unwrap();
+        assert_eq!(orden.fehlt, ["der ganze Artikel"]);
+        assert!(n.als_markdown().contains("| Anna & Co |"), "{}", n.als_markdown());
     }
 }

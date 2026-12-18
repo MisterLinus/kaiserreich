@@ -16,6 +16,7 @@
   import Seite from "./seiten/Seite.svelte";
   import Seitensuche from "./ansichten/Seitensuche.svelte";
   import Suchfeld from "./ansichten/Suchfeld.svelte";
+  import TauschMeldung from "./ansichten/TauschMeldung.svelte";
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { alleSeiten, seitentitel } from "./lib/seiten";
   import { bereichDerSeite } from "./lib/wiki.svelte";
@@ -193,6 +194,9 @@
   {:else}
     {#if z.hauptfenster}
       <Menuemusik />
+    {/if}
+    {#if z.hauptfenster && z.darfVerwalten}
+      <TauschMeldung />
     {/if}
     {#if ladebalken && z.wikiLaden}
       <!-- Schmal und oben: Klicken geht trotzdem, nichts wird gesperrt. -->

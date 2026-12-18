@@ -18,6 +18,7 @@
   import Verlinkungsseite from "./Verlinkungsseite.svelte";
   import Bearbeitungsseite from "./Bearbeitungsseite.svelte";
   import Bildausschnitt from "./Bildausschnitt.svelte";
+  import Kankaabgleich from "./Kankaabgleich.svelte";
   import Dashboard from "./Dashboard.svelte";
   import Einstellungen from "./Einstellungen.svelte";
   import Gesichertes from "./Gesichertes.svelte";
@@ -29,7 +30,7 @@
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -75,6 +76,8 @@
     <Wikieinstellungen bereich={wiki.bereich} />
   {:else if wiki?.art === "bildausschnitt"}
     <Bildausschnitt bereich={wiki.bereich} />
+  {:else if wiki?.art === "kankaabgleich"}
+    <Kankaabgleich bereich={wiki.bereich} />
   {:else if wiki?.art === "suche"}
     <Suchseite bereich={wiki.bereich} anfangstext={wiki.text} />
   {:else}

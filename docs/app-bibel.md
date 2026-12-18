@@ -138,7 +138,10 @@ diese neun Regeln ein:
   späterer Kanka-Import ändert diesen Aufbau nicht (E-012).
 - Neue Artikel starten „Nur Spielleitung“ (E-013).
 - **Kanka-Import** ist wiederholbar: Neues kommt dazu, jede Änderung und
-  Entfernung erscheint einzeln zur Prüfung (E-014).
+  Entfernung erscheint einzeln im Kanka-Abgleich, beide Fassungen
+  nebeneinander. Je Artikel gilt eine ganze Fassung, ohne Mehrfachauswahl;
+  1:1 gleiche bleiben still in der App-Fassung. Eigene Angaben der App
+  überleben jede Übernahme (E-014, E-075).
 - **Stammbäume** sind Artikel unter Familien › Stammbäume. Linien stehen als
   Beziehungen bei den Charakteren. Jede Person trägt das Wappen ihres Hauses,
   Eingeheiratete das ihres Geburtshauses (E-035, E-036).

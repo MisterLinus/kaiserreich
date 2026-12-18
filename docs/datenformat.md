@@ -272,7 +272,12 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
 - Zurückgespielt und eingespielt wird erst in einen Nebenordner
   `.app/tausch-<Kennung>`; erst wenn alles dort liegt, werden die Dateien
   getauscht. Scheitert ein Schritt, etwa weil der Datenträger voll ist, bleibt
-  der vorige Stand ganz erhalten.
+  der vorige Stand ganz erhalten. Vor dem ersten Schritt legt der Tausch dort
+  `plan.json` ab (`neu`: was an seinen Platz kommt, `entfernen`: was
+  verschwindet). Bricht die App mittendrin ab, liegen in `alt/` die
+  verdrängten Dateien und in `neu/` die noch nicht getauschten. Beim nächsten
+  Start fragt die App, ob sie zurückholen oder (nur mit Plan) zu Ende führen
+  soll.
 - Passt die Verschlüsselung einer Sicherung nicht zum Datenordner, gleicht
   die App beim Zurückspielen an: In einer verschlüsselten Welt landet nichts
   offen, ohne Verschlüsselung kommt alles offen zurück. Wird der Admin-Schutz
@@ -1010,13 +1015,27 @@ Kanka gehört. Jeder Kanka-Eintrag wird ein Artikel mit der Kennung
   Kanka kam, dazu Zeitpunkt und Ordner des letzten Imports.
 - `pruefliste.json` und `neu/<Kennung>.md`: Einträge, die sich in Kanka
   geändert haben oder dort entfernt wurden, mit der neuen Fassung. Sie warten
-  auf „Übernehmen“ oder „Behalten“.
+  im Kanka-Abgleich auf „Übernehmen“ oder „Behalten“. Je Eintrag stehen dabei
+  `hier_geaendert` (auch in der App geändert, seit er zuletzt aus Kanka kam)
+  und `unterschiede` (etwa `["Text", "Felder"]`).
+- `neu-werdend/`: Während eines Imports entstehen die neuen Fassungen hier.
+  Erst wenn der Import fertig ist, ersetzt dieser Ordner `neu/` und die
+  Prüfliste. Ein abgebrochener Import lässt beides unberührt.
 - `importbericht.md`: Zahlen und alles, was Handarbeit braucht.
 
 Ein erneuter Import legt neue Einträge direkt an, lässt unveränderte in Ruhe,
 auch wenn sie in der App bearbeitet wurden, und setzt alles andere auf die
-Prüfliste. „Übernehmen“ behält Kategorie, Unter-Kategorie, übergeordneten
-Artikel, Stand und Schlagworte aus der App. Bei Kalendern, Zeitleisten und
+Prüfliste. Wäre ein Eintrag nach „Übernehmen“ genau wie jetzt in der App,
+kommt er nicht auf die Liste. „Übernehmen“ behält Kategorie, Unter-Kategorie,
+übergeordneten Artikel, Stand, Tags, Schlagworte, Rahmen, Stammbaum und alle
+weiteren Angaben (`karten`, `bildmitte`, `kalender` …) aus der App, dazu
+Felder und Beziehungen, die es nur hier gibt, und jeden geheimen Absatz. Fehlt
+in Kanka Bild oder Zeit, bleibt der Wert der App. Eine Beziehung, die Kanka
+geheim macht, wird auch hier geheim. Stammen Beginn und Ende aus verschiedenen
+Kalendern, wird das Ende in den Kalender des Beginns umgerechnet; das
+Kanka-Datum steht unter `herkunft.kanka.kalenderdaten`. Ist ein Bild in
+Kanka unter gleichem Namen neu, bekommt es einen eigenen Namen
+(`name-<8 Zeichen>.png`), und das alte bleibt. Bei Kalendern, Zeitleisten und
 Karten stehen ihre besonderen Daten (Monate, Monde, Ären, Marker …)
 unverändert aus Kanka unter `herkunft.daten`.
 

@@ -17,9 +17,7 @@ vi.mock("../lib/kern", async (original) => ({
 
 import KankaKarte from "./KankaKarte.svelte";
 import {
-  entscheidePrueffall,
   ladeKankastand,
-  ladeKankavergleich,
   ladePruefliste,
   starteKankaImport,
   vergleicheZeilen,
@@ -54,18 +52,12 @@ describe("Kanka-Import", () => {
     expect(await screen.findByText("Schritt 1 von 5: Der jetzige Stand wird gesichert.")).toBeTruthy();
   });
 
-  it("zeigt die Prüfliste, vergleicht und entscheidet je Punkt", async () => {
-    vi.mocked(ladePruefliste).mockResolvedValue([fall]);
-    vi.mocked(ladeKankavergleich).mockResolvedValue({ alt: "titel: Anna\nErste Fassung.", neu: "titel: Anna\nZweite Fassung." });
-    vi.mocked(entscheidePrueffall).mockResolvedValue([]);
+  it("weist auf den Kanka-Abgleich hin, wenn Artikel warten", async () => {
+    vi.mocked(ladePruefliste).mockResolvedValue([fall, { ...fall, kennung: "kanka101", titel: "Bert" }]);
     render(KankaKarte, { bereich: "b1" });
-    expect(await screen.findByText("Prüfliste (1)")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Vergleichen" }));
-    const vergleich = await screen.findByTestId("kanka-vergleich");
-    expect([...vergleich.querySelectorAll(".anders")].map((e) => e.textContent)).toEqual(["Erste Fassung.", "Zweite Fassung."]);
-    await fireEvent.click(screen.getByRole("button", { name: "Behalten" }));
-    expect(entscheidePrueffall).toHaveBeenCalledWith("b1", "kanka100", false);
-    await vi.waitFor(() => expect(screen.queryByText("Prüfliste (1)")).toBeNull());
+    expect(await screen.findByText("Kanka-Abgleich (2)")).toBeTruthy();
+    expect(screen.getByText(/2 Artikel haben sich in Kanka geändert/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Kanka-Abgleich öffnen" })).toBeTruthy();
   });
 });
 

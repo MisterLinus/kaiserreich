@@ -544,6 +544,12 @@ impl<'a> Wiki<'a> {
     pub fn ansicht(&self, kennung: &str, einst: &Wikieinstellungen) -> Ergebnis<Ansicht> {
         let kennung = Kennung::parse(kennung)?;
         let artikel = self.verzeichnis.lies(&kennung)?;
+        Ok(self.ansicht_von(&artikel, einst))
+    }
+
+    /// Die Ansicht eines Artikels, der nicht aus seiner Datei kommen muss,
+    /// etwa einer Fassung aus Kanka im Abgleich.
+    pub fn ansicht_von(&self, artikel: &Artikel, einst: &Wikieinstellungen) -> Ansicht {
         let k = &artikel.kopf;
         let kategorie = self.aufbau.kategorie(&k.typ);
 
@@ -603,9 +609,9 @@ impl<'a> Wiki<'a> {
             }
             zeilen
         });
-        let alter = self.alter(&artikel, einst);
+        let alter = self.alter(artikel, einst);
 
-        Ok(Ansicht {
+        Ansicht {
             kennung: k.id.als_str().to_string(),
             titel: k.titel.clone(),
             typ: k.typ.clone(),
@@ -614,19 +620,19 @@ impl<'a> Wiki<'a> {
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
             bild: self.bildpfad(&k.bild),
-            bildmitte: verzeichnis::bildmitte(&artikel),
+            bildmitte: verzeichnis::bildmitte(artikel),
             kopfbild: self.bildpfad(&k.kopfbild),
             tags: k.tags.clone(),
             schlagworte: k.schlagworte.clone(),
             namen: k.namen.clone(),
             pfad,
             zeit,
-            felder: self.felder(&artikel),
-            beziehungen: self.beziehungen(&artikel),
+            felder: self.felder(artikel),
+            beziehungen: self.beziehungen(artikel),
             absaetze,
             inhalt,
             untereintraege: self.untereintraege(&k.id),
-            karten: self.karten(&artikel),
+            karten: self.karten(artikel),
             erwaehnungen: self.erwaehnungen(&k.id),
             mitglieder: (listen::MIT_MITGLIEDERN.contains(&k.typ.as_str()) && !k.mitglieder_verbergen).then(|| self.mitglieder(&k.id)),
             ist_stammbaum: k.stammbaum.is_some(),
@@ -635,7 +641,7 @@ impl<'a> Wiki<'a> {
             stammbaeume: self.stammbaeume_zu(k.id.als_str()),
             erstellt: k.erstellt,
             geaendert: k.geaendert,
-        })
+        }
     }
 
     /// Wer auf einen Artikel verweist. Zuerst die Artikel, auf die er selbst
