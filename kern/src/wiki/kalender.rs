@@ -163,7 +163,10 @@ impl Wiki<'_> {
     fn standard(&self, einst: Option<&Wikieinstellungen>) -> Option<Kennung> {
         match einst {
             Some(e) => self.standardkalender(e),
-            None => self.kalenderliste().first().and_then(|b| Kennung::parse(&b.kennung).ok()),
+            None => {
+                let gewaehlt = Wikieinstellungen { standardkalender: self.gewaehlter_standard.clone(), ..Wikieinstellungen::default() };
+                self.standardkalender(&gewaehlt)
+            }
         }
     }
 
@@ -178,12 +181,43 @@ impl Wiki<'_> {
 
     /// Ein Jahr kurz in Worten, im Kalender des Artikels: „1252 n.d.g.K“,
     /// „425 3E“.
+    ///
+    /// Ohne eigenen Kalender gilt der Standardkalender (B-31), nie eine
+    /// feste Schreibweise ohne Epoche.
     pub(super) fn jahr_im_kalender(&self, d: &Weltdatum, kalender: Option<&Kennung>) -> String {
         let jahr = Weltdatum::jahr(d.jahr).in_epoche(d.epoche);
-        match kalender.and_then(|k| self.kalenderwerk().finde(k)) {
+        match self.kalender_von(kalender, None) {
             Some(k) => k.jahr_in_worten(&jahr),
             None => jahr_in_worten(d.jahr),
         }
+    }
+
+    /// Ein Datum in Worten, im Kalender (sonst im Standardkalender), mit
+    /// Monatsnamen und Epoche: „3. Demes 788 n.d.g.K“, „22. Ova 425 3E“.
+    pub(super) fn datum_im_kalender(&self, d: &Weltdatum, kalender: Option<&Kennung>) -> String {
+        match self.kalender_von(kalender, None) {
+            Some(k) if k.pruefe(d).is_ok() => k.in_worten(d),
+            _ => datum_in_worten(d),
+        }
+    }
+
+    /// Ein Zeitraum in Worten, wie die übrigen Daten (B-31): „seit 3. Demes
+    /// 788 n.d.g.K“, „1202 n.d.g.K bis 1211 n.d.g.K“.
+    pub(super) fn zeitraum_im_kalender(&self, z: &crate::zeit::Zeitraum) -> String {
+        let k = z.kalender.as_ref();
+        match (&z.von, &z.bis) {
+            (Some(v), Some(b)) => format!("{} bis {}", self.datum_im_kalender(v, k), self.datum_im_kalender(b, k)),
+            (Some(v), None) => format!("seit {}", self.datum_im_kalender(v, k)),
+            (None, Some(b)) => format!("bis {}", self.datum_im_kalender(b, k)),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// Der erste Tag, den ein Datum meint, als durchgezählte Tageszahl: so
+    /// lassen sich Daten über Kalender und Epochen hinweg ordnen (B-30). Ein
+    /// Datum nur mit Jahr steht am Anfang seines Jahres.
+    pub(crate) fn tag_von(&self, d: &Weltdatum, kalender: Option<&Kennung>) -> Option<i64> {
+        self.kalender_von(kalender, None)?.spanne(d).ok().map(|(a, _)| a)
     }
 
     /// Der heutige Tag der Welt als Tageszahl: aus den Einstellungen, sonst
@@ -197,6 +231,19 @@ impl Wiki<'_> {
             Weltdatum::parse(&text).ok().filter(|d| d.tag.is_some())
         })?;
         kal.tageszahl(&datum).ok().map(|t| (datum, t))
+    }
+
+    /// Prüft die Gegenwart der Einstellungen gegen den Standardkalender
+    /// (B-28): Einen 45. Tag in einem Monat mit 41 Tagen nimmt die App nicht an.
+    pub fn pruefe_gegenwart(&self, einst: &Wikieinstellungen) -> Ergebnis<()> {
+        let Some(g) = einst.gegenwart else { return Ok(()) };
+        if g.tag.is_none() {
+            return Err(Fehler::Kalender("Die Gegenwart braucht einen vollen Tag, etwa 22.3.1252.".into()));
+        }
+        match self.kalender_von(None, Some(einst)) {
+            Some(k) => k.pruefe(&g).map_err(|grund| Fehler::Kalender(format!("Diese Gegenwart gibt es im {} nicht: {grund}", k.name))),
+            None => self.pruefe_datum(&g, None),
+        }
     }
 
     /// Eine Zeile wie „Geboren 3. Demes 788 n.d.g.K“ mit allen Umrechnungen.
@@ -483,22 +530,82 @@ impl Wiki<'_> {
     }
 
     /// Die Artikel, deren Daten unter neuen Regeln nicht mehr passen.
+    ///
+    /// Geprüft wird jedes Datum (B-27): die Zeit des Artikels, jede Angabe
+    /// in einem Feld und jede Beziehung, in diesem Kalender, im
+    /// Standardkalender, wenn dieser es ist, und in jedem Kalender, der an
+    /// diesem hängt. Jede betroffene Angabe steht genau einmal da.
     pub fn betroffen_von(&self, kennung: &Kennung, name: &str, regeln: &Kalenderregeln) -> Vec<Betroffen> {
         let mut neu: Vec<Kalender> = self.kalenderwerk().kalender.iter().filter(|k| k.kennung.as_ref() != Some(kennung)).cloned().collect();
         neu.push(Kalender::neu(Some(kennung.clone()), name, regeln.clone()));
         let werk = Kalenderwerk::neu(neu);
-        let Some(kal) = werk.finde(kennung) else { return Vec::new() };
+        // Welche Kalender sich ändern können: dieser und alle, die an ihm hängen.
+        let mut beruehrt: Vec<Kennung> = vec![kennung.clone()];
+        loop {
+            let dazu: Vec<Kennung> = werk
+                .kalender
+                .iter()
+                .filter(|k| k.regeln.beginnt.as_ref().is_some_and(|b| beruehrt.contains(&b.kalender)))
+                .filter_map(|k| k.kennung.clone())
+                .filter(|k| !beruehrt.contains(k))
+                .collect();
+            if dazu.is_empty() {
+                break;
+            }
+            beruehrt.extend(dazu);
+        }
+        let standard = self.standard(None);
+        let zustaendig = |k: Option<&Kennung>| k.or(standard.as_ref()).filter(|k| beruehrt.contains(k)).and_then(|k| werk.finde(k));
         let mut aus = Vec::new();
-        for e in self.verzeichnis.eintraege().filter(|e| e.kalender.as_ref() == Some(kennung)) {
-            for d in [e.beginn, e.ende].into_iter().flatten() {
-                if let Err(grund) = kal.pruefe(&d) {
-                    aus.push(Betroffen { kennung: e.kennung.als_str().to_string(), titel: e.titel.clone(), grund: format!("{d}: {grund}") });
-                    break;
+        for e in self.verzeichnis.eintraege() {
+            let Ok(a) = self.verzeichnis.lies(&e.kennung) else { continue };
+            let mut zeiten: Vec<(String, &crate::zeit::Zeitraum)> = Vec::new();
+            if let Some(z) = &a.kopf.zeit {
+                zeiten.push((String::new(), z));
+            }
+            for (feld, f) in &a.kopf.felder {
+                if let crate::artikel::kopf::Feld::Angaben(liste) = f {
+                    for g in liste {
+                        if let Some(z) = &g.zeit {
+                            zeiten.push((format!("{} „{}“", feldname(self.aufbau, &e.typ, feld), wert_kurz(&g.wert)), z));
+                        }
+                    }
+                }
+            }
+            for b in &a.kopf.beziehungen {
+                if let Some(z) = &b.zeit {
+                    let ziel = self.verzeichnis.finde(&b.ziel).map(|z| z.titel.clone()).unwrap_or_else(|| b.ziel.als_str().to_string());
+                    zeiten.push((format!("Beziehung zu „{ziel}“"), z));
+                }
+            }
+            for (wo, z) in zeiten {
+                let Some(kal) = zustaendig(z.kalender.as_ref()) else { continue };
+                let gruende: Vec<String> = [z.von, z.bis].into_iter().flatten().filter_map(|d| kal.pruefe(&d).err().map(|g| format!("{d}: {g}"))).collect();
+                if !gruende.is_empty() {
+                    let grund = gruende.join(" ");
+                    let grund = if wo.is_empty() { grund } else { format!("{wo}, {grund}") };
+                    aus.push(Betroffen { kennung: e.kennung.als_str().to_string(), titel: e.titel.clone(), grund });
                 }
             }
         }
-        aus.sort_by(|a, b| super::vergleich(&a.titel, &b.titel));
+        aus.sort_by(|a, b| super::vergleich(&a.titel, &b.titel).then_with(|| a.grund.cmp(&b.grund)));
         aus
+    }
+
+    /// Stünde der Kalender mit diesen Regeln im Kreis (er beginnt an einem
+    /// Tag eines Kalenders, der selbst an ihm hängt)? (B-26)
+    fn im_kreis(&self, kennung: &Kennung, regeln: &Kalenderregeln) -> bool {
+        let werk = self.kalenderwerk();
+        let mut gesehen: Vec<Kennung> = Vec::new();
+        let mut naechster = regeln.beginnt.as_ref().map(|b| b.kalender.clone());
+        while let Some(k) = naechster {
+            if &k == kennung || gesehen.contains(&k) {
+                return true;
+            }
+            naechster = werk.finde(&k).and_then(|kal| kal.regeln.beginnt.as_ref()).map(|b| b.kalender.clone());
+            gesehen.push(k);
+        }
+        false
     }
 
     /// Speichert Name und Regeln eines Kalenders. Daten in Artikeln bleiben,
@@ -516,6 +623,11 @@ impl Wiki<'_> {
         }
         if regeln.beginnt.as_ref().is_some_and(|b| b.kalender == kennung) {
             return Err(Fehler::Kalender("Ein Kalender kann nicht an einem Tag seiner selbst beginnen.".into()));
+        }
+        if self.im_kreis(&kennung, regeln) {
+            return Err(Fehler::Kalender(
+                "Der Bezugstag führt im Kreis: Der gewählte Kalender beginnt selbst an einem Tag dieses Kalenders. Wähle einen Bezugstag in einem Kalender, der nicht an diesem hängt.".into(),
+            ));
         }
         let betroffen = self.betroffen_von(&kennung, &name, regeln);
         if !betroffen.is_empty() && !erzwingen {
@@ -556,4 +668,19 @@ impl Wiki<'_> {
             kopf.weitere.insert("kalender".into(), wert);
         })
     }
+}
+
+/// Der Name eines Felds, wie der Aufbau ihn nennt.
+fn feldname(aufbau: &crate::aufbau::Aufbau, typ: &str, feld: &str) -> String {
+    aufbau.kategorie(typ).and_then(|k| k.felder.iter().find(|f| f.kennung == feld)).map(|f| f.name.clone()).unwrap_or_else(|| feld.to_string())
+}
+
+/// Ein Wert, kurz für eine Liste.
+fn wert_kurz(w: &crate::artikel::kopf::Wert) -> String {
+    let t = match serde_json::to_value(w) {
+        Ok(serde_json::Value::String(s)) => s,
+        Ok(anders) => anders.to_string(),
+        Err(_) => String::new(),
+    };
+    t.chars().take(40).collect()
 }

@@ -202,13 +202,16 @@ export function wikieinstellungenVon(bereich: Arbeitsbereich | null | undefined)
 /** Speichert geänderte Wiki-Einstellungen und übernimmt sie sofort in den Arbeitsbereich. */
 export async function aendereWiki(bereich: Arbeitsbereich, aenderung: Partial<Wikieinstellungen>): Promise<string | null> {
   if (!bereich.id) return "Dieser Arbeitsbereich hat keine Kennung.";
-  const neu = { ...wikieinstellungenVon(bereich), ...aenderung };
+  const vorher = wikieinstellungenVon(bereich);
+  const neu = { ...vorher, ...aenderung };
   if (bereich.einstellungen) bereich.einstellungen.wiki = neu;
   try {
     const gespeichert = await speichereWikieinstellungen(bereich.id, neu);
     if (gespeichert && bereich.einstellungen) bereich.einstellungen.wiki = gespeichert;
     return null;
   } catch (e) {
+    // Abgelehnt: Die Anzeige zeigt wieder, was gespeichert ist.
+    if (bereich.einstellungen) bereich.einstellungen.wiki = vorher;
     return fehlertext(e);
   }
 }

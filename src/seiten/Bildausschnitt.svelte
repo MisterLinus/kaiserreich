@@ -9,6 +9,7 @@
   import { dateiUrl, fehlertext, ladeBilderliste, setzeBildmitte, type Bildmitte, type Kurz } from "../lib/kern";
   import { bildausschnitt, kategoriename, ladeUebersicht, uebersichten, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { istVorn } from "../lib/tasten";
 
   let { bereich }: { bereich: string } = $props();
   const z = holeZustand();
@@ -104,8 +105,9 @@
     }
   }
 
+  let anker = $state<HTMLElement | null>(null);
   function taste(ereignis: KeyboardEvent) {
-    if (z.flaeche.aktiveSeite !== seite || ereignis.ctrlKey || ereignis.altKey || ereignis.metaKey) return;
+    if (z.flaeche.aktiveSeite !== seite || !istVorn(anker) || ereignis.ctrlKey || ereignis.altKey || ereignis.metaKey) return;
     if ((ereignis.target as HTMLElement | null)?.closest?.("input, textarea, select, button")) return;
     const k = ereignis.key.toLowerCase();
     if (k === "enter") speichere();
@@ -117,6 +119,7 @@
 </script>
 
 <svelte:window onkeydown={taste} />
+<span bind:this={anker} style="display: none"></span>
 
 <h2>Bildausschnitte</h2>
 

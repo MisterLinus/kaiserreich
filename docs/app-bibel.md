@@ -148,6 +148,12 @@ diese neun Regeln ein:
   stehen, was danach geändert wurde. Wer einen Schritt baut, vergleicht beim
   Zurücknehmen mit dem Stand direkt nach dem Schritt, nie blind „alles wie
   vorher“ (E-071).
+- **Tastenkürzel:** Was einen Inhalt ändert (Speichern, Rückgängig auf einer
+  Seite, Ersetzen), wirkt nur im Tab, der vorn ist, und in der geteilten
+  Ansicht nur in der aktiven Hälfte (`istVorn`). Kürzel für das ganze Fenster
+  wie F11 oder das Debug-Menü gelten überall (E-073).
+- **Daten** stehen überall im Kalender, auch in Feldern und Kacheln, und ohne
+  eigenen Kalender im Standardkalender der Wiki-Einstellungen (E-073).
 - **Nichts wird still überschrieben**: Gespeichert wird gegen den Inhalt der
   Datei, nicht gegen ihre Uhrzeit. Ungespeichertes liegt als Rettungsentwurf
   im Datenordner, verschlüsselt wie die Welt, und verschwindet erst nach

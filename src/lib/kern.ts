@@ -897,6 +897,8 @@ export interface Feldwert {
   rolle: string | null;
   zeit: string | null;
   nur_spielleitung: boolean;
+  /** Der Tag in der Welt, nach dem Listen den Wert ordnen. */
+  tag?: number | null;
 }
 export interface Knoten {
   artikel: Kurz;
@@ -1586,8 +1588,8 @@ export const loescheArtikel = (id: string, kennung: string) => invoke<string>("w
 export const loescheViele = (id: string, kennungen: string[]) => invoke<string[]>("wiki_loeschen_viele", { id, kennungen });
 /** „Artikel leeren“: nimmt nur den Haupttext. Liefert den Eintrag mit dem früheren Text, null ohne Haupttext. */
 export const leereArtikel = (id: string, kennung: string) => invoke<string | null>("wiki_leeren", { id, kennung });
-export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null) =>
-  invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor });
+export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null, nichtNach: string | null = null) =>
+  invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor, nichtNach });
 /** Die Regeln eines Kalenders, wie sie im Kopf seines Artikels stehen. */
 /** Ein Mond: voll, wenn seit dem 1. Tag des Jahres 1 (plus Versatz) ein Vielfaches des Zyklus vergangen ist. */
 export interface Mond {

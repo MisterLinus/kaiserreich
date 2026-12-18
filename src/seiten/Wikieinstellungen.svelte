@@ -94,7 +94,7 @@
 
   <div class="karten">
   <Karte titel="Lesen">
-    <Regler beschriftung="Schriftgröße der Artikel" wert={einst.schriftgrad} min={70} max={160} schritt={5} einheit="%" onchange={(w) => setze({ schriftgrad: w })} />
+    <Regler beschriftung="Schriftgröße der Artikel" wert={einst.schriftgrad} min={50} max={200} schritt={5} einheit="%" onchange={(w) => setze({ schriftgrad: w })} />
     <div class="reihe">
       <Auswahl
         beschriftung="Sortierung in den Übersichten"

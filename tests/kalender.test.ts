@@ -184,13 +184,14 @@ describe("Kalender bearbeiten", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
     const frage = await screen.findByRole("alertdialog");
     expect(within(frage).getByText("Zwerg: 41.2.788: Der Zwei hat nur 38 Tage.")).toBeTruthy();
+    expect(within(frage).getByText(/Ein Datum passt nicht mehr zum geänderten Kalender, in einem Artikel\./)).toBeTruthy();
     const [, , , gesendet, erzwingen] = kern.speichereKalender.mock.calls[0];
     expect(erzwingen).toBe(false);
     expect(gesendet.monate[1]).toEqual({ name: "Zwei", tage: 30 });
     expect(gesendet.epochen).toEqual({ jahre: 3000, zeichen: "E", ohne_angabe: 3 });
     expect(gesendet.rhythmen).toEqual([{ name: "Tiere", jahre: ["Jahr des Bären", "Jahr des Drachen"], ab: 1, unter_namen: true }]);
     await fireEvent.click(within(frage).getByRole("button", { name: "Trotzdem speichern" }));
-    await screen.findByText(/Gespeichert\. 1 Artikel/);
+    await screen.findByText(/Gespeichert\. Ein Datum passt jetzt nicht zum Kalender/);
     expect(kern.speichereKalender.mock.calls[1][4]).toBe(true);
     expect(screen.getByRole("button", { name: "Rückgängig" })).toBeTruthy();
   });

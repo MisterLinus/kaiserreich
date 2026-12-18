@@ -54,7 +54,7 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
     let aufbau = bereich.aufbau()?;
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
-    f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()), &einst, &bereich)
+    f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()).mit_einstellungen(&einst), &einst, &bereich)
 }
 
 /// Holt einen früheren Text („Artikel leeren“) in seinen Artikel zurück.
@@ -223,9 +223,14 @@ pub(crate) fn wiki_einstellungen_speichern(
     id: String,
     einstellungen: Wikieinstellungen,
 ) -> Result<Wikieinstellungen, Fehler> {
+    let einstellungen = einstellungen.bereinigt();
+    // Eine unmögliche Gegenwart wird gar nicht erst gespeichert (B-28).
+    if einstellungen.gegenwart.is_some() {
+        mit_wiki(&zustand, &id, |w, _| w.pruefe_gegenwart(&einstellungen))?;
+    }
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let mut bereich = zustand.datenordner()?.arbeitsbereich(&id)?;
-    bereich.angaben.einstellungen.wiki = einstellungen.bereinigt();
+    bereich.angaben.einstellungen.wiki = einstellungen;
     bereich.speichere()?;
     melde(fenster.app_handle(), "arbeitsbereiche", fenster.label(), ());
     Ok(bereich.angaben.einstellungen.wiki)
@@ -677,13 +682,21 @@ pub(crate) async fn wiki_leeren(zustand: State<'_, Zustand>, id: String, kennung
 /// Ein zufälliger Tag im Jahr nach den Monaten des Kalenders, so geschrieben,
 /// wie man ihn eintippt. `nicht_vor` ist etwa die Geburt beim Tod.
 #[tauri::command]
-pub(crate) async fn wiki_zufallsdatum(zustand: State<'_, Zustand>, id: String, kalender: String, jahr: String, nicht_vor: Option<String>) -> Result<String, Fehler> {
+pub(crate) async fn wiki_zufallsdatum(
+    zustand: State<'_, Zustand>,
+    id: String,
+    kalender: String,
+    jahr: String,
+    nicht_vor: Option<String>,
+    nicht_nach: Option<String>,
+) -> Result<String, Fehler> {
     mit_wiki(&zustand, &id, |w, _| {
         // Jahr und Untergrenze dürfen auch mit Monatsnamen kommen („3. Demes 788“).
         let kal = Kennung::parse(&kalender).ok();
         let jahr = w.lies_datum(&Some(jahr), kal.as_ref())?.ok_or_else(|| Fehler::UngueltigesDatum("Es fehlt ein Jahr.".into()))?;
         let nicht_vor = w.lies_datum(&nicht_vor, kal.as_ref())?;
-        w.zufallsdatum(&kalender, jahr, nicht_vor).map(|d| schreiben::datum_als_eingabe(&d))
+        let nicht_nach = w.lies_datum(&nicht_nach, kal.as_ref())?;
+        w.zufallsdatum(&kalender, jahr, nicht_vor, nicht_nach).map(|d| schreiben::datum_als_eingabe(&d))
     })
 }
 

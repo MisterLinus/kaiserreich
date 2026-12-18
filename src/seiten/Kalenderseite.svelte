@@ -14,6 +14,7 @@
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import { artikelseite, ladeUebersicht } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { istVorn, tasteAus } from "../lib/tasten";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
@@ -150,7 +151,7 @@
       }
       betroffen = null;
       vorher = { name: alt.name, regeln: alt.regeln };
-      meldung = r.betroffen.length ? `Gespeichert. ${r.betroffen.length} Artikel haben jetzt Daten, die der Kalender nicht kennt; ihre Dateien sind unverändert.` : "Gespeichert.";
+      meldung = r.betroffen.length ? `Gespeichert. ${r.betroffen.length === 1 ? "Ein Datum passt" : `${r.betroffen.length} Daten passen`} jetzt nicht zum Kalender; die Dateien sind unverändert.` : "Gespeichert.";
       ladeUebersicht(bereich).catch(() => {});
     } catch (e) {
       fehler = fehlertext(e);
@@ -185,11 +186,14 @@
     }
   }
 
+  // Strg+Z nimmt das Speichern nur zurück, wenn diese Seite vorn ist (B-33, U-10).
+  let anker = $state<HTMLElement | null>(null);
   function taste(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && vorher && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
-      e.preventDefault();
-      nimmZurueck();
-    }
+    if (tasteAus(e) !== "Strg+Z" || !vorher || !istVorn(anker)) return;
+    if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    nimmZurueck();
   }
 
   const zaehlungen = [
@@ -202,6 +206,7 @@
 </script>
 
 <svelte:window onkeydown={taste} />
+<span bind:this={anker} style="display: none"></span>
 
 <h2>Kalender bearbeiten</h2>
 {#if !z.darfVerwalten}
@@ -397,7 +402,7 @@
   {#if betroffen}
     <Rueckfrage
       titel="Daten, die dann nicht mehr passen"
-      text={`Bei ${betroffen.length} Artikeln passt ein Datum nicht mehr zum geänderten Kalender. Ihre Dateien bleiben unverändert; du kannst die Daten später selbst anpassen.`}
+      text={`${betroffen.length === 1 ? "Ein Datum passt" : `${betroffen.length} Daten passen`} nicht mehr zum geänderten Kalender, in ${new Set(betroffen.map((b) => b.kennung)).size === 1 ? "einem Artikel" : `${new Set(betroffen.map((b) => b.kennung)).size} Artikeln`}. Ihre Dateien bleiben unverändert; du kannst die Daten später selbst anpassen.`}
       namen={betroffen.slice(0, 10).map((b) => `${b.titel}: ${b.grund}`)}
       weitere={Math.max(0, betroffen.length - 10)}
       knopf="Trotzdem speichern"

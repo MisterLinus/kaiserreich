@@ -205,6 +205,9 @@ pub struct Wiki<'a> {
     geloescht: std::cell::OnceCell<HashMap<String, (String, std::path::PathBuf)>>,
     /// Alle Kalender; erst bei Bedarf gelesen.
     kalenderwerk: std::cell::OnceCell<crate::kalender::Kalenderwerk>,
+    /// Der in den Wiki-Einstellungen gewählte Standardkalender (B-25): Lesen,
+    /// Prüfen und Speichern nehmen denselben wie die Anzeige.
+    pub(crate) gewaehlter_standard: Option<String>,
 }
 
 impl<'a> Wiki<'a> {
@@ -217,7 +220,13 @@ impl<'a> Wiki<'a> {
                 kinder.entry(p).or_default().push(e);
             }
         }
-        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new(), kalenderwerk: std::cell::OnceCell::new() }
+        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new(), kalenderwerk: std::cell::OnceCell::new(), gewaehlter_standard: None }
+    }
+
+    /// Mit den Wiki-Einstellungen: der dort gewählte Standardkalender gilt überall.
+    pub fn mit_einstellungen(mut self, einst: &Wikieinstellungen) -> Self {
+        self.gewaehlter_standard = einst.standardkalender.clone();
+        self
     }
 
     /// Mit dem Papierkorb: Verweise und Stammbäume zeigen dann, was darin liegt.
@@ -425,7 +434,7 @@ impl<'a> Wiki<'a> {
                 markiere(e, &mut erreicht);
             }
         }
-        sortiere(&mut oben, anfrage.sortierung);
+        self.sortiere(&mut oben, anfrage.sortierung);
         let gesamt = oben.len();
         let je_seite = anfrage.je_seite as usize;
         let seiten = if je_seite == 0 { 1 } else { gesamt.div_ceil(je_seite).max(1) };
@@ -453,7 +462,7 @@ impl<'a> Wiki<'a> {
         besucht.insert(e.kennung.clone());
         let mut eigene: Vec<&Eintrag> = kinder.get(&e.kennung).cloned().unwrap_or_default();
         eigene.retain(|k| !besucht.contains(&k.kennung));
-        sortiere(&mut eigene, sortierung);
+        self.sortiere(&mut eigene, sortierung);
         let kinder = eigene.into_iter().map(|k| self.kachel(k, kinder, sortierung, None, besucht)).collect();
         Kachel { artikel: self.kurz(e), gehoert_zu, kinder }
     }
@@ -680,6 +689,7 @@ impl<'a> Wiki<'a> {
                         rolle: rolle.cloned().filter(|r| !r.trim().is_empty()),
                         zeit: zeit.clone(),
                         nur_spielleitung: geheim,
+                        tag: None,
                     });
                 }
             };
@@ -687,7 +697,7 @@ impl<'a> Wiki<'a> {
                 Feld::Einfach(w) => nimm(w, None, None, false),
                 Feld::Angaben(liste) => {
                     for a in liste {
-                        let zeit = a.zeit.as_ref().map(|z| zeitraum_in_worten(z.von.as_ref(), z.bis.as_ref()));
+                        let zeit = a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z));
                         nimm(&a.wert, a.rolle.as_ref(), zeit, a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
                     }
                 }
@@ -707,7 +717,7 @@ impl<'a> Wiki<'a> {
             art: name_der_art(art),
             name: b.name.clone(),
             ziel,
-            zeit: b.zeit.as_ref().map(|z| zeitraum_in_worten(z.von.as_ref(), z.bis.as_ref())),
+            zeit: b.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
             nur_spielleitung: b.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle),
         };
         let mut aus: Vec<Beziehungsanzeige> = artikel.kopf.beziehungen.iter().filter_map(|b| Some(anzeige(&b.art, b, self.bezug(&b.ziel)?))).collect();
@@ -730,7 +740,7 @@ impl<'a> Wiki<'a> {
         let direkte = self.kinder.get(kennung).cloned().unwrap_or_default();
         let mut gruppen: Vec<(usize, usize, String, Vec<Knoten>)> = Vec::new();
         let mut direkte = direkte;
-        sortiere(&mut direkte, Sortierung::Name);
+        self.sortiere(&mut direkte, Sortierung::Name);
         for e in direkte {
             if besucht.contains(&e.kennung) {
                 continue;
@@ -750,7 +760,7 @@ impl<'a> Wiki<'a> {
         besucht.insert(e.kennung.clone());
         let mut kinder = self.kinder.get(&e.kennung).cloned().unwrap_or_default();
         kinder.retain(|k| !besucht.contains(&k.kennung));
-        sortiere(&mut kinder, Sortierung::Name);
+        self.sortiere(&mut kinder, Sortierung::Name);
         let mut knoten = Vec::new();
         for k in kinder {
             // Ein Artikel, der schon weiter oben steht, kommt nicht doppelt vor.
@@ -803,7 +813,7 @@ impl<'a> Wiki<'a> {
             return Vec::new();
         }
         let mut karten: Vec<&Eintrag> = self.verzeichnis.eintraege().filter(|e| e.karte_zu_ort == Some(nummer)).collect();
-        sortiere(&mut karten, Sortierung::Name);
+        self.sortiere(&mut karten, Sortierung::Name);
         karten
             .into_iter()
             .map(|e| Kartenbezug {
@@ -946,6 +956,10 @@ pub struct Feldwert {
     pub rolle: Option<String>,
     pub zeit: Option<String>,
     pub nur_spielleitung: bool,
+    /// Der Tag in der Welt, nach dem eine Liste diesen Wert ordnet (B-30):
+    /// bei einem Datumsfeld das Datum, sonst der Beginn der Zeit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1075,18 +1089,31 @@ fn sortierform(s: &str) -> String {
         .collect()
 }
 
-fn sortiere(liste: &mut [&Eintrag], s: Sortierung) {
-    match s {
-        Sortierung::Name => liste.sort_by(|a, b| vergleich(&a.titel, &b.titel)),
-        Sortierung::NameAbsteigend => liste.sort_by(|a, b| vergleich(&b.titel, &a.titel)),
-        Sortierung::Geaendert => liste.sort_by(|a, b| b.geaendert.cmp(&a.geaendert).then_with(|| vergleich(&a.titel, &b.titel))),
-        // Ohne Datum ans Ende.
-        Sortierung::Beginn => liste.sort_by(|a, b| match (&a.beginn, &b.beginn) {
-            (Some(x), Some(y)) => x.cmp(y).then_with(|| vergleich(&a.titel, &b.titel)),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => vergleich(&a.titel, &b.titel),
-        }),
+impl Wiki<'_> {
+    fn sortiere(&self, liste: &mut [&Eintrag], s: Sortierung) {
+        match s {
+            Sortierung::Name => liste.sort_by(|a, b| vergleich(&a.titel, &b.titel)),
+            Sortierung::NameAbsteigend => liste.sort_by(|a, b| vergleich(&b.titel, &a.titel)),
+            Sortierung::Geaendert => liste.sort_by(|a, b| b.geaendert.cmp(&a.geaendert).then_with(|| vergleich(&a.titel, &b.titel))),
+            // Nach dem Tag in der Welt, über Kalender und Epochen hinweg (B-30).
+            // Was sich keinem Tag zuordnen lässt, folgt nach Jahreszahl; ohne
+            // Datum ans Ende.
+            Sortierung::Beginn => {
+                let tag: HashMap<&Kennung, Option<i64>> = liste.iter().map(|e| (&e.kennung, e.beginn.and_then(|d| self.tag_von(&d, e.kalender.as_ref())))).collect();
+                liste.sort_by(|a, b| match (&a.beginn, &b.beginn) {
+                    (Some(x), Some(y)) => match (tag[&a.kennung], tag[&b.kennung]) {
+                        (Some(ta), Some(tb)) => ta.cmp(&tb),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => x.cmp(y),
+                    }
+                    .then_with(|| vergleich(&a.titel, &b.titel)),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => vergleich(&a.titel, &b.titel),
+                })
+            }
+        }
     }
 }
 
@@ -1142,12 +1169,3 @@ fn datum_in_worten(d: &Weltdatum) -> String {
     }
 }
 
-/// „1202 bis 1211 n.d.g.K“, „seit 1230 n.d.g.K“, „bis 1248 n.d.g.K“.
-fn zeitraum_in_worten(von: Option<&Weltdatum>, bis: Option<&Weltdatum>) -> String {
-    match (von, bis) {
-        (Some(v), Some(b)) => format!("{} bis {}", datum_in_worten(v), datum_in_worten(b)),
-        (Some(v), None) => format!("seit {}", datum_in_worten(v)),
-        (None, Some(b)) => format!("bis {}", datum_in_worten(b)),
-        (None, None) => String::new(),
-    }
-}

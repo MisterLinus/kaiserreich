@@ -631,6 +631,10 @@ frage = "Wer sitzt heute in der Taverne?"   # wahlweise eigene Überschrift, bis
 **Weltdaten** sind Jahr, Monat und Tag als Zahlen, weil die Welt eigene
 Kalender hat: `1215`, `1215-07` oder `1215-07-34`. Gelesen wird auch `34.7.1215`,
 und mit Zeitrechnung `200 v.d.g.K` (das Jahr -200) oder `1215 n.d.g.K`.
+Steht bei einer Zeit kein `kalender`, gilt der Standardkalender aus den
+Wiki-Einstellungen, beim Lesen, Prüfen, Anzeigen und Speichern gleich. Nach
+Weltdatum geordnet wird über den gemeinsamen Tageszähler der Kalender; ein
+Datum nur mit Jahr zählt ab dem ersten Tag seines Jahres.
 
 **Bilder im Text** stehen als `![Beschreibung](bilder/name.png)`. Der Editor legt
 eingefügte, hineingezogene und gewählte Bilder im Ordner `medien/bilder` des
@@ -685,10 +689,28 @@ kalender:
   - { name: Fest des Tam Tam, monat: 5, tag: 1, tage: 3, nur_spielleitung: false }
 ```
 
+**Die Kalender der Welt** folgen Linus' Vorgaben, nicht dem Kanka-Export:
+
+- Der **Augustiuskalender** zählt rückwärts (n.d.g.K und v.d.g.K, kein Jahr
+  0), zehn Monate, 403 Tage im Jahr. Er ist der Grundkalender des Zählers.
+- Der **Kalender des Makal Amenor** hat dieselben Monatslängen unter eigenen
+  Namen (Lomsa bis Boudum), zählt nur vorwärts und in Epochen zu 3000
+  Jahren. Die Epoche steht immer dabei: „425 3E“. Sein Jahr 1 1E beginnt am
+  1. Xanuar 5173 v.d.g.K.
+- Der **Kalender des Tam Tam** hat fünf Monate (118, 79, 121, 82 und 3 Tage,
+  zusammen 403) und beginnt jedes Jahr am 5. Zilust. Das Jahr Tam Tam-N
+  beginnt am 5. Zilust des Jahres N+934; davor kennt er kein Datum.
+
+Abweichungen im Kanka-Export (dort 402 Tage bei Tam Tam) gelten nicht, sobald
+die Regeln im `kalender`-Block stehen.
+
 Ein Kalender ohne `beginnt` ist der Grundkalender des Zählers; seine Monde
 gelten für alle Kalender (`versatz` verschiebt den ersten Vollmond um Tage).
 Liest die App einen Kanka-Kalender ohne `kalender`-Block, übernimmt sie die
-Monde aus Kanka (`moons`). Der Rhythmus
+Monde aus Kanka (`moons`). Ein Bezugstag darf nicht im Kreis führen: Ein
+Kalender kann nicht an einem Tag eines Kalenders beginnen, der selbst an ihm
+hängt. Ein eigenes Epochenzeichen (`zeichen`) versteht die Eingabe ebenso wie
+„E“. Heißen zwei Monate gleich, muss ein Datum dort in Zahlen stehen. Der Rhythmus
 mit `unter_namen` steht unter dem Namen von Artikeln („im Jahr des Drachen“).
 Fehlen `bild_jahr` oder `bild_monat`, nimmt die Ansicht die des
 Standardkalenders. Ein Mondbild wird rund ausgeschnitten angezeigt.

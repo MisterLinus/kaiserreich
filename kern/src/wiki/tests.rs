@@ -636,12 +636,12 @@ fn anlegen_zufallsdatum_und_karten() {
     v.aktualisiere().unwrap();
     let wiki = Wiki::neu(&v, &aufbau, &medien);
     for _ in 0..30 {
-        let d = wiki.zufallsdatum("kurzkal01", Weltdatum::jahr(1200), Some(Weltdatum::tag(1200, 2, 2))).unwrap();
+        let d = wiki.zufallsdatum("kurzkal01", Weltdatum::jahr(1200), Some(Weltdatum::tag(1200, 2, 2)), None).unwrap();
         assert!(d.jahr == 1200 && d.monat == Some(2) && (2..=3).contains(&d.tag.unwrap()), "{d}");
-        let d = wiki.zufallsdatum("kurzkal01", Weltdatum::jahr(1201), Some(Weltdatum::tag(1200, 2, 2))).unwrap();
+        let d = wiki.zufallsdatum("kurzkal01", Weltdatum::jahr(1201), Some(Weltdatum::tag(1200, 2, 2)), None).unwrap();
         assert!(d.monat.unwrap() <= 2 && d.tag.unwrap() <= 3);
     }
-    assert!(wiki.zufallsdatum("berta0001", Weltdatum::jahr(1200), None).is_err(), "nur Kalender haben Monate");
+    assert!(wiki.zufallsdatum("berta0001", Weltdatum::jahr(1200), None, None).is_err(), "nur Kalender haben Monate");
 
     // Die Karte aus Kanka steht unter dem Nordreich; in der App wird sie zu Eishafen umgehängt.
     let mut nord = wiki.entwurf("nordreich1").unwrap();
@@ -1863,12 +1863,12 @@ fn zufallsdatum_haelt_sich_an_den_kalender() {
     let (_ort, v, aufbau) = kalenderwelt();
     let w = Wiki::neu(&v, &aufbau, Path::new("M"));
     for _ in 0..50 {
-        let d = w.zufallsdatum("fuenf0001", Weltdatum::jahr(0), None).unwrap();
+        let d = w.zufallsdatum("fuenf0001", Weltdatum::jahr(0), None, None).unwrap();
         assert_eq!((d.jahr, d.monat), (0, Some(5)), "im Jahr 0 gibt es nur die Festtage");
-        let d = w.zufallsdatum("epoch0001", Weltdatum::jahr(5).in_epoche(Some(1)), None).unwrap();
+        let d = w.zufallsdatum("epoch0001", Weltdatum::jahr(5).in_epoche(Some(1)), None, None).unwrap();
         assert_eq!((d.jahr, d.epoche), (5, Some(1)));
     }
-    assert!(w.zufallsdatum("grund0001", Weltdatum::jahr(0), None).is_err());
+    assert!(w.zufallsdatum("grund0001", Weltdatum::jahr(0), None, None).is_err());
 }
 
 
@@ -2300,4 +2300,163 @@ fn weltdaten_rueckgaengig_laesst_spaetere_aenderung_stehen() {
     let stand = |k: &str| Artikel::lies_datei(&v.datei(&crate::kennung::Kennung::parse(k).unwrap()).unwrap()).unwrap().kopf.stand;
     assert_eq!(stand("kurt00001").as_deref(), Some("Altstand"));
     assert_eq!(stand("zora00001").as_deref(), Some("1240"), "die spätere Änderung bleibt");
+}
+
+// ---------- Fehlerblock B: Kalender ----------
+
+/// B-25: Lesen, Prüfen und Speichern nehmen den Standardkalender aus den
+/// Wiki-Einstellungen, nicht irgendeinen.
+#[test]
+fn ein_standardkalender_fuer_anzeige_und_speichern() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let medien = ort.path().join("medien");
+    schreibe(ort.path(), "Welt/Orte/Turm.md", &artikel("turm00001", "Turm", "welt", "Orte", "", ""));
+    v.aktualisiere().unwrap();
+    let einst = Wikieinstellungen { standardkalender: Some("epoch0001".into()), ..kalendereinst() };
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&einst);
+    assert_eq!(w.kalender_von(None, None).unwrap().name, "Epochenkalender", "derselbe wie in der Anzeige");
+    assert_eq!(w.kalender_von(None, None).unwrap().name, w.kalender_von(None, Some(&einst)).unwrap().name);
+    // Ein Datum ohne Kalender wird im Standardkalender geprüft: Das Jahr 3001
+    // gibt es dort nicht (es heißt 1 2E).
+    let mut e = w.entwurf("turm00001").unwrap();
+    e.von = Some("1.1.3001".into());
+    let fehler = w.speichere(&e, true).unwrap_err();
+    assert!(matches!(&fehler, Fehler::Kalender(t) if t.contains("zwischen 1 und 3000")), "{fehler:?}");
+    // Die Kurzanzeige nimmt denselben Kalender (B-31).
+    e.von = Some("425".into());
+    w.speichere(&e, true).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&einst);
+    assert_eq!(w.kurz(v.finde_str("turm00001").unwrap()).beginn.as_deref(), Some("425 3E"));
+}
+
+/// B-26: Ein Bezugstag im Kreis wird abgelehnt, statt den Beginn auf Tag 0
+/// springen zu lassen.
+#[test]
+fn bezugstag_im_kreis_wird_abgelehnt() {
+    let (ort, v, aufbau) = kalenderwelt();
+    let medien = ort.path().join("medien");
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let vorher = alle_dateien(ort.path());
+    let mut b = w.kalenderbearbeitung("grund0001").unwrap();
+    b.regeln.beginnt = Some(crate::kalender::Bezugstag { kalender: Kennung::parse("epoch0001").unwrap(), datum: Weltdatum::tag(1, 1, 1).in_epoche(Some(1)) });
+    let fehler = w.speichere_kalender("grund0001", &b.name, &b.regeln, true).unwrap_err();
+    assert!(matches!(&fehler, Fehler::Kalender(t) if t.contains("im Kreis")), "{fehler:?}");
+    assert_eq!(alle_dateien(ort.path()), vorher, "nichts geändert");
+    // Ein Bezug auf einen Kalender, der nicht an diesem hängt, geht weiter.
+    let mut f = w.kalenderbearbeitung("fuenf0001").unwrap();
+    f.regeln.beginnt = Some(crate::kalender::Bezugstag { kalender: Kennung::parse("epoch0001").unwrap(), datum: Weltdatum::tag(1, 1, 1).in_epoche(Some(2)) });
+    assert!(w.speichere_kalender("fuenf0001", &f.name, &f.regeln, false).is_ok());
+}
+
+/// B-27: Die Warnung zählt jedes Datum, das nicht mehr passt: auch in
+/// Feldern, Beziehungen und bei Artikeln im Standardkalender, jedes genau
+/// einmal.
+#[test]
+fn folgenwarnung_zaehlt_jedes_datum() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let a = ort.path();
+    schreibe(a, "Lebewesen/NPC/Feldzwerg.md", &artikel("feldzwg01", "Feldzwerg", "lebewesen", "NPC", "felder:\n  mitgliedschaft:\n  - wert: eisvolk01\n    zeit:\n      von: 1000-06-03\n      kalender: grund0001\n", ""));
+    schreibe(a, "Lebewesen/NPC/Bandzwerg.md", &artikel("bandzwg01", "Bandzwerg", "lebewesen", "NPC", "beziehungen:\n- art: ehe\n  ziel: zwerg0001\n  zeit:\n    bis: 900-06-04\n    kalender: grund0001\n", ""));
+    schreibe(a, "Lebewesen/NPC/Ohnezwerg.md", &artikel("ohnezwg01", "Ohnezwerg", "lebewesen", "NPC", "zeit:\n  von: 700-06-03\n  bis: 760-06-09\n", ""));
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
+    let mut b = w.kalenderbearbeitung("grund0001").unwrap();
+    b.regeln.monate[5].tage = 2;
+    let betroffen = w.betroffen_von(&Kennung::parse("grund0001").unwrap(), &b.name, &b.regeln);
+    let namen: Vec<&str> = betroffen.iter().map(|b| b.titel.as_str()).collect();
+    assert_eq!(namen, ["Bandzwerg", "Feldzwerg", "Ohnezwerg", "Verschwörung", "Zwerg"], "{betroffen:#?}");
+    assert!(betroffen[0].grund.contains("Beziehung zu „Zwerg“"), "{}", betroffen[0].grund);
+    assert!(betroffen[1].grund.contains("Mitgliedschaft"), "{}", betroffen[1].grund);
+    assert!(betroffen[2].grund.contains("700-06-03") && betroffen[2].grund.contains("760-06-09"), "beide Daten in einer Angabe: {}", betroffen[2].grund);
+    // Gespeichert wird erst nach Bestätigung, und keine Artikeldatei ändert sich.
+    let vorher = alle_dateien(&a.join("Lebewesen"));
+    assert!(!w.speichere_kalender("grund0001", &b.name, &b.regeln, false).unwrap().gespeichert);
+    assert!(w.speichere_kalender("grund0001", &b.name, &b.regeln, true).unwrap().gespeichert);
+    assert_eq!(alle_dateien(&a.join("Lebewesen")), vorher);
+}
+
+/// B-28: Eine unmögliche Gegenwart wird abgelehnt.
+#[test]
+fn unmoegliche_gegenwart_wird_abgelehnt() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let mit = |g: Weltdatum| Wikieinstellungen { gegenwart: Some(g), ..kalendereinst() };
+    assert!(w.pruefe_gegenwart(&mit(Weltdatum::tag(1252, 3, 22))).is_ok());
+    let fehler = w.pruefe_gegenwart(&mit(Weltdatum::tag(1252, 3, 45))).unwrap_err();
+    assert!(matches!(&fehler, Fehler::Kalender(t) if t.contains("Gegenwart")), "{fehler:?}");
+    assert!(w.pruefe_gegenwart(&mit(Weltdatum::tag(0, 1, 1))).is_err(), "kein Jahr 0");
+    assert!(w.pruefe_gegenwart(&Wikieinstellungen { gegenwart: None, ..kalendereinst() }).is_ok(), "leer heißt: das Datum aus Kanka");
+}
+
+/// B-29: Ein unlesbarer Zeitraum in einem Feld fällt nie still weg.
+#[test]
+fn unlesbare_feldzeit_wird_nicht_still_verworfen() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let medien = ort.path().join("medien");
+    let datei = ort.path().join("Lebewesen/NPC/Zwerg.md");
+    let vorher = fs::read(&datei).unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
+    let mut e = w.entwurf("zwerg0001").unwrap();
+    let zeile = |von: &str| super::schreiben::Werteingabe { wert: "eisvolk01".into(), rolle: None, von: Some(von.into()), bis: None, nur_spielleitung: false };
+    let feld = |e: &mut super::schreiben::Entwurf| -> usize {
+        if let Some(i) = e.felder.iter().position(|f| f.kennung == "mitgliedschaft") {
+            i
+        } else {
+            e.felder.push(super::schreiben::Feldeingabe { kennung: "mitgliedschaft".into(), werte: Vec::new() });
+            e.felder.len() - 1
+        }
+    };
+    let i = feld(&mut e);
+    e.felder[i].werte = vec![zeile("unsinn")];
+    let fehler = w.speichere(&e, true).unwrap_err();
+    assert!(matches!(&fehler, Fehler::Kalender(t) if t.starts_with("Im Feld „Mitgliedschaft“ ist die Zeit bei „Eisvolk“")), "{fehler:?}");
+    assert_eq!(fs::read(&datei).unwrap(), vorher, "die Datei bleibt, wie sie war");
+    // Ein unmöglicher Tag ebenso.
+    e.felder[i].werte = vec![zeile("45.6.788")];
+    assert!(w.speichere(&e, true).is_err());
+    // Mit Monatsnamen wird die Zeit gelesen und bleibt.
+    e.felder[i].werte = vec![zeile("3. G6 788")];
+    w.speichere(&e, true).unwrap();
+    v.aktualisiere().unwrap();
+    let a = Artikel::lies_datei(&v.datei(&Kennung::parse("zwerg0001").unwrap()).unwrap()).unwrap();
+    let crate::artikel::kopf::Feld::Angaben(liste) = &a.kopf.felder["mitgliedschaft"] else { panic!("Angaben erwartet: {:?}", a.kopf.felder) };
+    assert_eq!(liste[0].zeit.as_ref().and_then(|z| z.von), Some(Weltdatum::tag(788, 6, 3)));
+    // Die Anzeige schreibt sie wie alle Daten, mit Monatsnamen (B-31).
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
+    let ansicht = w.ansicht("zwerg0001", &kalendereinst()).unwrap();
+    let zeit = ansicht.felder.iter().find(|f| f.kennung == "mitgliedschaft").and_then(|f| f.werte[0].zeit.clone());
+    assert_eq!(zeit.as_deref(), Some("seit 3. G6 788 n.d.g.K"));
+}
+
+/// B-30: „Nach Weltdatum“ ordnet nach dem Tag, über Epochen und Kalender.
+#[test]
+fn nach_weltdatum_ueber_epochen_hinweg() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let a = ort.path();
+    for (id, titel, jahr) in [("spaet0001", "Spät", "\"3000 1E\""), ("frueh0001", "Früh", "\"1 2E\""), ("mitte0001", "Mitte", "\"2 2E\"")] {
+        schreibe(a, &format!("Ereignisse/{titel}.md"), &artikel(id, titel, "ereignisse", "", &format!("zeit:\n  von: {jahr}\n  kalender: epoch0001\n"), ""));
+    }
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
+    let liste = w.liste(&Listenanfrage { kategorie: "ereignisse".into(), unter: None, stand: None, sortierung: Sortierung::Beginn, seite: 1, je_seite: 0 });
+    let titel: Vec<&str> = liste.kacheln.iter().map(|k| k.artikel.titel.as_str()).collect();
+    assert_eq!(titel, ["Spät", "Früh", "Mitte", "Jahrhundertflut", "Stiller Pakt", "Zwergenfest", "Verschwörung"], "nur ein Jahr steht am Anfang des Jahres");
+    assert_eq!(liste.kacheln[1].artikel.beginn.as_deref(), Some("1 2E"));
+}
+
+/// B-45: Der Würfel legt die Geburt nie hinter einen bekannten Tod.
+#[test]
+fn geburt_nie_nach_dem_tod_gewuerfelt() {
+    let (_ort, v, aufbau) = kalenderwelt();
+    let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let tod = Weltdatum::tag(1250, 1, 5);
+    for _ in 0..200 {
+        let d = w.zufallsdatum("grund0001", Weltdatum::jahr(1250), None, Some(tod)).unwrap();
+        assert!(d.monat == Some(1) && d.tag.unwrap() <= 5, "{d}");
+    }
+    // Liegen Geburtsjahr und Tod so, dass kein Tag passt, sagt die App es.
+    assert!(w.zufallsdatum("grund0001", Weltdatum::jahr(1251), None, Some(tod)).is_err());
 }

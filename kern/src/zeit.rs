@@ -1,6 +1,7 @@
 //! Zeit in der Spielwelt.
 //!
-//! Die Welt hat eigene Kalender (zum Beispiel zehn Monate mit je 41 Tagen).
+//! Die Welt hat eigene Kalender mit eigenen Monaten und Monatslängen (der
+//! Augustiuskalender etwa zehn Monate mit 38 bis 41 Tagen, Tam Tam fünf).
 //! Ein [`Weltdatum`] ist deshalb bewusst nur Jahr, Monat und Tag als Zahlen.
 //! Welche Monate es gibt und wie lang sie sind, weiß der Kalender, auf den ein
 //! [`Zeitraum`] verweisen kann. Fehlt der Verweis, gilt der Standardkalender

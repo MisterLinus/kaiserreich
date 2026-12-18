@@ -33,11 +33,16 @@
 
   const sortiert = $derived.by(() => {
     const schluessel = (z: Listenzeile) => (nach < 0 ? z.artikel.titel : text(z.zellen[nach] ?? []));
+    // Daten ordnen sich nach ihrem Tag in der Welt, über Epochen hinweg (B-30).
+    const tag = (z: Listenzeile) => (nach < 0 ? null : (z.zellen[nach]?.[0]?.tag ?? null));
     const liste = [...zeilen].sort((a, b) => {
       const sa = schluessel(a);
       const sb = schluessel(b);
       // Leere Zellen stehen immer unten.
       if (!sa !== !sb) return sa ? -1 : 1;
+      const ta = tag(a);
+      const tb = tag(b);
+      if (ta != null && tb != null && ta !== tb) return ta - tb;
       return vergleich.compare(sa, sb) || vergleich.compare(a.artikel.titel, b.artikel.titel);
     });
     return ab ? liste.reverse() : liste;

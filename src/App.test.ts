@@ -1697,6 +1697,23 @@ describe("Papierkorb und Rückgängig", () => {
     await waitFor(() => expect(holeAusPapierkorb).toHaveBeenLastCalledWith("eintrag9"));
   });
 
+  // U-12 und B-28: Die Schriftgröße geht von 50 bis 200 %, und eine
+  // abgelehnte Gegenwart bleibt nicht stehen.
+  it("bietet die Schriftgröße von 50 bis 200 % und lehnt eine unmögliche Gegenwart ab", async () => {
+    await aufBereichsseite();
+    const regler = (await screen.findByRole("slider", { name: "Schriftgröße der Artikel" })) as HTMLInputElement;
+    expect([regler.min, regler.max]).toEqual(["50", "200"]);
+    vi.mocked(speichereWikieinstellungen).mockRejectedValueOnce("Diese Gegenwart gibt es im Augustiuskalender nicht: Der 3. Monat hat nur 40 Tage.");
+    const gegenwart = screen.getByRole("textbox", { name: /Gegenwart im Standardkalender/ }) as HTMLInputElement;
+    await fireEvent.change(gegenwart, { target: { value: "45.3.1252" } });
+    expect(await screen.findByText(/Diese Gegenwart gibt es im Augustiuskalender nicht/)).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(speichereWikieinstellungen).mock.lastCall![1].gegenwart).toBe("45.3.1252"));
+    // Gespeichert bleibt, was vorher galt; die nächste Änderung schickt es mit.
+    await fireEvent.click(screen.getByRole("slider", { name: "Schriftgröße der Artikel" }));
+    await fireEvent.change(regler, { target: { value: "60" } });
+    await waitFor(() => expect(vi.mocked(speichereWikieinstellungen).mock.lastCall![1]).toEqual(expect.objectContaining({ schriftgrad: 60, gegenwart: null })));
+  });
+
   it("lässt Strg+Z in Textfeldern beim Schreiben", async () => {
     vi.mocked(legeArbeitsbereichAn).mockResolvedValue(welt);
     vi.mocked(loescheArbeitsbereich).mockResolvedValue("eintrag1");
@@ -3519,6 +3536,26 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(ladeArtikelansicht).toHaveBeenLastCalledWith("abcdefgh12345", "bert00001"));
     });
 
+    // B-30: Eine Spalte mit Daten ordnet nach dem Tag, über Epochen hinweg.
+    it("ordnet eine Datumsspalte nach dem Tag in der Welt (B-30)", async () => {
+      const liste = ergebnis({ ueberschrift: "Gründungen", form: "tabelle", spalten: ["beruf"] });
+      liste.zeilen = [
+        { artikel: anna, zellen: [[wert("1 2E", { tag: -2171 })]] },
+        { artikel: bert, zellen: [[wert("3000 1E", { tag: -2172 })]] },
+      ];
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({
+        ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"),
+        absaetze: [{ id: "l1", html: "", nur_spielleitung: false, ueberschrift: null, liste }],
+      }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      const tabelle = (await screen.findByRole("heading", { name: "Gründungen" })).parentElement!;
+      const zeilen = () => within(tabelle).getAllByRole("row").slice(1).map((z) => z.textContent?.replace(/\s+/g, " ").trim());
+      await fireEvent.click(within(within(tabelle).getByRole("columnheader", { name: /Beruf/ })).getByRole("button"));
+      expect(zeilen(), "3000 1E liegt vor 1 2E").toEqual(["Bert 3000 1E", "Anna 1 2E"]);
+    });
+
     it("speichert Listen als eigene Ansicht, bearbeitet und löscht sie", async () => {
       vi.mocked(ladeListen).mockResolvedValue([{ name: "Elfen", kategorie: "lebewesen", form: "aufzaehlung" }]);
       vi.mocked(speichereListen).mockImplementation(async (_id, l) => [...l].sort((a, b) => a.name.localeCompare(b.name)));
@@ -4120,6 +4157,22 @@ describe("Wiki lesen", () => {
       await screen.findByText("Anna mahlt Korn.");
     }
 
+    // B-29: Eine unlesbare Zeit wird nicht still verworfen; die Zeile ist rot.
+    it("markiert eine Feldzeile rot, deren Zeit der Kern nicht lesen kann (B-29)", async () => {
+      vi.mocked(ladeFormular).mockResolvedValue({
+        felder: [{ kennung: "volk", name: "Volk", art: "verweis", optionen: [], ziel: ["voelker"], mehrfach: true, mit_zeit: true, mit_rolle: false, geheim: false, vorschlaege: [] }],
+        staende: ["Altstand", "Neu"],
+      });
+      vi.mocked(speichereEntwurf).mockRejectedValue("Im Feld „Volk“ ist die Zeit bei „Elfen“ nicht lesbar: „unsinn“ ist kein Datum in Augustiuskalender.");
+      await oeffneEditor();
+      await fireEvent.input(screen.getByRole("textbox", { name: "Volk: von" }), { target: { value: "unsinn" } });
+      await druecke("s", { ctrlKey: true });
+      expect(await screen.findByText(/ist die Zeit bei „Elfen“ nicht lesbar/)).toBeTruthy();
+      const zeile = screen.getByTestId("zeitfehler");
+      expect(within(zeile).getByRole("textbox", { name: "Volk: von" })).toBeTruthy();
+      expect(zeile.classList.contains("zeitfehler")).toBe(true);
+    });
+
     it("leert nach Rückfrage nur den Haupttext, Strg+Z holt ihn zurück", async () => {
       let geleert = false;
       vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
@@ -4292,6 +4345,47 @@ describe("Wiki lesen", () => {
       expect(vi.mocked(speichereEntwurf).mock.calls[1][1].stand).toBe("Neu");
       expect(screen.queryByRole("button", { name: "Stand auf Neu setzen" })).toBeNull();
     }, 10000);
+
+    // B-33, U-10: Strg+S wirkt nur im Editor, der vorn ist.
+    it("speichert mit Strg+S nur den Editor, der vorn ist (B-33)", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      const titel = (await screen.findByRole("textbox", { name: "Titel" })) as HTMLInputElement;
+      await fireEvent.input(titel, { target: { value: "Anna die Müllerin" } });
+      // Ein neuer Tab verdeckt den Editor: Strg+S tut dort nichts.
+      await druecke("t", { ctrlKey: true });
+      expect(tabs()).toHaveLength(2);
+      await druecke("s", { ctrlKey: true });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(speichereEntwurf, "der verdeckte Editor speichert nicht").not.toHaveBeenCalled();
+      // Wieder vorn, speichert er.
+      await fireEvent.click(screen.getByRole("tab", { name: /Bearbeiten: Anna/ }));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(1));
+    });
+
+    // B-45: Der Würfel für die Geburt kennt den Tod.
+    it("würfelt die Geburt nie nach einem eingetragenen Tod (B-45)", async () => {
+      vi.mocked(zufallsdatum).mockResolvedValue("3.2.1190");
+      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", { kalender: "kal000001" }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+      const von = (await screen.findByRole("textbox", { name: /^Beginn \(Geburt/ })) as HTMLInputElement;
+      const bis = screen.getByRole("textbox", { name: /^Ende \(Tod/ }) as HTMLInputElement;
+      await fireEvent.input(von, { target: { value: "1190" } });
+      await fireEvent.input(bis, { target: { value: "5.1.1190" } });
+      const wuerfel = screen.getAllByRole("button", { name: "Zufallsdatum" });
+      await fireEvent.click(wuerfel[0]);
+      await waitFor(() => expect(zufallsdatum).toHaveBeenCalled());
+      const aufruf = vi.mocked(zufallsdatum).mock.calls[0];
+      expect(aufruf[2]).toBe("1190");
+      expect(aufruf[3], "keine Untergrenze für die Geburt").toBeNull();
+      expect(aufruf[4], "der Tod ist die Obergrenze").toBe("5.1.1190");
+    });
 
     it("legt über die Seitenleiste einen Eintrag an, löscht ihn und holt ihn zurück", async () => {
       vi.mocked(legeArtikelAn).mockResolvedValue("clara0001");

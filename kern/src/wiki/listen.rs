@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::darstellung::esc;
 use super::suche::{Feldangabe, grundform};
 use super::verzeichnis::Eintrag;
-use super::{Feldwert, Kurz, Wiki, gross, vergleich, zeitraum_in_worten};
+use super::{Feldwert, Kurz, Wiki, gross, vergleich};
 use crate::ablage;
 use crate::aufbau::{Feldart, Felddef};
 use crate::datenordner::Arbeitsbereich;
@@ -180,9 +180,21 @@ impl Wiki<'_> {
             fehlt: verweis && bezug.is_none(),
             verweis: bezug,
             rolle: a.rolle.clone(),
-            zeit: a.zeit.as_ref().map(|z| zeitraum_in_worten(z.von.as_ref(), z.bis.as_ref())),
+            zeit: a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
             nur_spielleitung: a.geheim || self.felddef(&e.typ, &a.feld).is_some_and(|d| d.geheim),
+            tag: self.sortiertag(e, a),
         }
+    }
+
+    /// Wonach eine Liste den Wert ordnet: ein Datumsfeld nach seinem Tag,
+    /// sonst nach dem Beginn seiner Zeit.
+    fn sortiertag(&self, e: &Eintrag, a: &Feldangabe) -> Option<i64> {
+        if self.felddef(&e.typ, &a.feld).is_some_and(|d| d.art == Feldart::Datum) {
+            let d = self.lies_datum(&Some(a.wert.clone()), e.kalender.as_ref()).ok().flatten()?;
+            return self.tag_von(&d, e.kalender.as_ref());
+        }
+        let z = a.zeit.as_ref()?;
+        self.tag_von(z.von.as_ref()?, z.kalender.as_ref())
     }
 
     /// Wertet eine Abfrage aus. Die Artikel stehen nach Titel geordnet.
@@ -245,7 +257,7 @@ impl Wiki<'_> {
                     artikel: self.kurz(e),
                     feld: self.feldname(Some(&e.typ), &a.feld),
                     rolle: a.rolle.clone(),
-                    zeit: a.zeit.as_ref().map(|z| zeitraum_in_worten(z.von.as_ref(), z.bis.as_ref())),
+                    zeit: a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
                     nur_spielleitung: e.nur_spielleitung || a.geheim || self.felddef(&e.typ, &a.feld).is_some_and(|d| d.geheim),
                 })
             })

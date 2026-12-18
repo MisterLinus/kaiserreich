@@ -311,12 +311,14 @@ impl Wiki<'_> {
     }
 
     /// Ein zufälliger Tag im Jahr `jahr` nach den Monaten des Kalenders.
-    /// Mit `nicht_vor` liegt er nie davor (für den Tod nach der Geburt).
-    pub fn zufallsdatum(&self, kalender: &str, jahr: Weltdatum, nicht_vor: Option<Weltdatum>) -> Ergebnis<Weltdatum> {
+    /// Mit `nicht_vor` liegt er nie davor (für den Tod nach der Geburt), mit
+    /// `nicht_nach` nie danach (für die Geburt vor einem bekannten Tod).
+    pub fn zufallsdatum(&self, kalender: &str, jahr: Weltdatum, nicht_vor: Option<Weltdatum>, nicht_nach: Option<Weltdatum>) -> Ergebnis<Weltdatum> {
         let kennung = Kennung::parse(kalender)?;
         let kal = self.kalender_von(Some(&kennung), None).ok_or_else(|| Fehler::Kalender("Dieser Artikel ist kein Kalender.".into()))?;
         let nicht_vor = nicht_vor.and_then(|d| kal.spanne(&d).ok()).map(|(a, _)| a);
-        kal.zufallstag(&jahr, nicht_vor, zufallszahl()).map_err(Fehler::Kalender)
+        let nicht_nach = nicht_nach.and_then(|d| kal.spanne(&d).ok()).map(|(_, e)| e);
+        kal.zufallstag(&jahr, nicht_vor, nicht_nach, zufallszahl()).map_err(Fehler::Kalender)
     }
 }
 
@@ -343,13 +345,6 @@ fn text_oder_zahl(art: Option<Feldart>, wert: &str) -> Wert {
         }
     }
     Wert::Text(wert.to_string())
-}
-
-fn datum(text: &Option<String>) -> Ergebnis<Option<Weltdatum>> {
-    match text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        Some(t) => Weltdatum::parse(t).map(Some),
-        None => Ok(None),
-    }
 }
 
 /// Ordnet neuen Absätzen die IDs alter zu: gleicher Text behält seine ID,
@@ -470,11 +465,39 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         if werte.is_empty() || f.kennung.trim().is_empty() {
             continue;
         }
-        let schlicht = werte.iter().all(|w| w.rolle.as_deref().is_none_or(|r| r.trim().is_empty()) && datum(&w.von).ok().flatten().is_none() && datum(&w.bis).ok().flatten().is_none() && !w.nur_spielleitung);
         let alt: Vec<Angabe> = match k.felder.get(&f.kennung) {
             Some(Feld::Angaben(l)) => l.clone(),
             _ => Vec::new(),
         };
+        // Jeder Zeitraum wird erst gelesen und geprüft. Ein unlesbarer fällt nie
+        // still weg (B-29): Dann wird gar nicht gespeichert, und die Meldung
+        // nennt Feld und Zeile.
+        let feldname = def.map(|d| d.name.clone()).unwrap_or_else(|| f.kennung.clone());
+        let mut zeiten: Vec<(Option<Weltdatum>, Option<Weltdatum>)> = Vec::new();
+        for w in &werte {
+            let kal = alt.iter().find(|a| wert_text(&a.wert) == w.wert.trim()).and_then(|a| a.zeit.as_ref()).and_then(|z| z.kalender.clone());
+            let lies = |t: &Option<String>| -> Ergebnis<Option<Weltdatum>> {
+                let d = wiki.lies_datum(t, kal.as_ref())?;
+                if let Some(d) = &d {
+                    wiki.pruefe_datum(d, kal.as_ref())?;
+                }
+                Ok(d)
+            };
+            let zeit = lies(&w.von).and_then(|v| Ok((v, lies(&w.bis)?))).map_err(|f| {
+                let grund = match f {
+                    Fehler::Kalender(t) => t,
+                    anders => anders.to_string(),
+                };
+                // Bei Verweisen steht der Name des Ziels da, nicht seine Kennung.
+                let zeile = match art {
+                    Some(Feldart::Verweis) => wiki.verzeichnis.finde_str(w.wert.trim()).map_or_else(|| w.wert.trim().to_string(), |z| z.titel.clone()),
+                    _ => w.wert.trim().to_string(),
+                };
+                Fehler::Kalender(format!("Im Feld „{feldname}“ ist die Zeit bei „{zeile}“ nicht lesbar: {grund}"))
+            })?;
+            zeiten.push(zeit);
+        }
+        let schlicht = werte.iter().zip(&zeiten).all(|(w, z)| w.rolle.as_deref().is_none_or(|r| r.trim().is_empty()) && z.0.is_none() && z.1.is_none() && !w.nur_spielleitung);
         let feld = if schlicht && werte.len() == 1 && !def.is_some_and(|d| d.mehrfach) {
             Feld::Einfach(text_oder_zahl(art, &werte[0].wert))
         } else if schlicht && art != Some(Feldart::Zahl) {
@@ -485,8 +508,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             // die Stelle: Fällt eine Zeile weg, rutscht ihre Freigabe sonst
             // auf die nächste.
             let mut frei: Vec<Option<&Angabe>> = alt.iter().map(Some).collect();
-            for w in &werte {
-                let (von, bis) = (datum(&w.von)?, datum(&w.bis)?);
+            for (w, &(von, bis)) in werte.iter().zip(&zeiten) {
                 let frueher = frei.iter_mut().find(|a| a.is_some_and(|a| wert_text(&a.wert) == w.wert.trim())).and_then(Option::take);
                 let alte_sicht = frueher.and_then(|a| a.sicht.as_ref());
                 angaben.push(Angabe {

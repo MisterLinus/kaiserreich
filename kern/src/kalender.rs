@@ -648,6 +648,7 @@ impl Kalender {
     /// Tam-317“, oder in Zahlen wie „22.3.1252“.
     pub fn lies(&self, text: &str) -> Result<Weltdatum, String> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = self.mit_e(&text);
         if let Ok(d) = Weltdatum::parse(&text) {
             return Ok(d);
         }
@@ -660,6 +661,19 @@ impl Kalender {
         let mut namen: Vec<(usize, String)> =
             self.regeln.monate.iter().enumerate().map(|(i, m)| (i + 1, m.name.trim().to_lowercase())).filter(|(_, n)| !n.is_empty()).collect();
         namen.sort_by_key(|(_, n)| std::cmp::Reverse(n.chars().count()));
+        // Heißen zwei Monate gleich, ist ein Name allein nicht eindeutig (B-44).
+        if let Some((_, n)) = namen.iter().find(|(_, n)| rest.starts_with(n.as_str()))
+            && namen.iter().filter(|(_, m)| m == n).count() > 1
+        {
+            let nummern: Vec<String> = namen.iter().filter(|(_, m)| m == n).map(|(i, _)| i.to_string()).collect();
+            return Err(format!(
+                "In {} heißen mehrere Monate „{}“ (Monat {}). Schreib das Datum in Zahlen, etwa „3.{}.788“.",
+                self.name,
+                self.monatsname(nummern[0].parse().unwrap_or(1)),
+                nummern.join(" und "),
+                nummern[0]
+            ));
+        }
         let Some((monat, jahrtext)) = namen.iter().find(|(_, n)| rest.starts_with(n.as_str())).map(|(m, n)| (*m as u16, rest[n.len()..].trim().to_string()))
         else {
             return Err(format!("„{text}“ ist kein Datum in {}. Schreib etwa „3. {} 788“ oder „3.1.788“.", self.name, self.monatsname(1)));
@@ -670,9 +684,30 @@ impl Kalender {
         Ok(d)
     }
 
+    /// Schreibt ein eigenes Epochenzeichen („425 3Ä“, „425 3 Ep“) als „3E“,
+    /// so wie der Kern Epochen liest (B-44).
+    fn mit_e(&self, text: &str) -> String {
+        let Some(ep) = self.epochen() else { return text.to_string() };
+        let zeichen = ep.zeichen.trim().to_lowercase();
+        if zeichen.is_empty() || zeichen == "e" {
+            return text.to_string();
+        }
+        let klein = text.to_lowercase();
+        let Some(ohne) = klein.strip_suffix(zeichen.as_str()) else { return text.to_string() };
+        let ohne = ohne.trim_end();
+        let ziffern = ohne.len() - ohne.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        if ziffern == 0 || !ohne[..ohne.len() - ziffern].ends_with(char::is_whitespace) {
+            return text.to_string();
+        }
+        // Der Rest behält seine Schreibweise; nur das Zeichen wird ersetzt.
+        let behalten = text.char_indices().nth(ohne.chars().count()).map_or(text.len(), |(i, _)| i);
+        format!("{}E", &text[..behalten])
+    }
+
     /// Liest ein Jahr: „788“, „788 n.d.g.K“, „200 v.d.g.K“, „425 3E“, „Tam Tam-317“.
     fn lies_jahr(&self, text: &str) -> Option<Weltdatum> {
-        let text = text.trim();
+        let text = self.mit_e(text.trim());
+        let text = text.as_str();
         let ohne = |muster: &str| -> Option<String> {
             let (vor, nach) = muster.split_once("{}")?;
             let (vor, nach) = (vor.trim().to_lowercase(), nach.trim().to_lowercase());
@@ -695,10 +730,12 @@ impl Kalender {
         (d.monat.is_none()).then_some(d)
     }
 
-    /// Ein zufälliger Tag im Jahr des Datums, nie vor `nicht_vor`.
-    pub fn zufallstag(&self, jahr: &Weltdatum, nicht_vor: Option<i64>, zufall: usize) -> Result<Weltdatum, String> {
+    /// Ein zufälliger Tag im Jahr des Datums, nie vor `nicht_vor` und nie
+    /// nach `nicht_nach` (die Geburt nie nach dem Tod, B-45).
+    pub fn zufallstag(&self, jahr: &Weltdatum, nicht_vor: Option<i64>, nicht_nach: Option<i64>, zufall: usize) -> Result<Weltdatum, String> {
         let (a, e) = self.spanne(&Weltdatum::jahr(jahr.jahr).in_epoche(jahr.epoche))?;
         let a = nicht_vor.map_or(a, |n| a.max(n));
+        let e = nicht_nach.map_or(e, |n| e.min(n));
         if a > e {
             return Err(format!("{} hat in diesem Jahr keinen passenden Tag.", self.name));
         }
@@ -874,6 +911,31 @@ mod tests {
                 assert_eq!((f.jahr, f.monat, f.tag), (jahr - 934, Some(1), Some(1)), "5. Tag im 8. Monat {jahr}");
             }
         }
+        // Monatsgrenzen (U-15): Auf den letzten Tag jedes Monats folgt der
+        // erste des nächsten, in jedem Kalender und über Jahresgrenzen.
+        for kal in &w.kalender {
+            let jahre: Vec<Weltdatum> = match kal.regeln.zaehlung {
+                Zaehlung::Rueckwaerts => vec![Weltdatum::jahr(-2), Weltdatum::jahr(-1), Weltdatum::jahr(1), Weltdatum::jahr(1252)],
+                Zaehlung::Vorwaerts if kal.epochen().is_some() => vec![Weltdatum::jahr(3000).in_epoche(Some(1)), Weltdatum::jahr(425).in_epoche(Some(3))],
+                Zaehlung::Vorwaerts => vec![Weltdatum::jahr(1), Weltdatum::jahr(317)],
+            };
+            for jahr in jahre {
+                for (i, m) in kal.regeln.monate.iter().enumerate() {
+                    let monat = i as u16 + 1;
+                    let letzter = Weltdatum { monat: Some(monat), tag: Some(m.tage), ..jahr };
+                    let t = kal.tageszahl(&letzter).unwrap_or_else(|f| panic!("{} {letzter}: {f}", kal.name));
+                    let danach = kal.datum(t + 1).unwrap();
+                    if (i + 1) < kal.regeln.monate.len() {
+                        assert_eq!((danach.monat, danach.tag), (Some(monat + 1), Some(1)), "{}: nach {letzter}", kal.name);
+                        assert_eq!(kal.jahr_von(&danach), kal.jahr_von(&letzter), "{}: dasselbe Jahr nach {letzter}", kal.name);
+                    } else {
+                        assert_eq!((danach.monat, danach.tag), (Some(1), Some(1)), "{}: Neujahr nach {letzter}", kal.name);
+                        let nr = |d: &Weltdatum| kal.index(kal.jahr_von(d));
+                        assert_eq!(nr(&danach), nr(&letzter) + 1, "{}: das nächste Jahr nach {letzter}", kal.name);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -914,6 +976,15 @@ mod tests {
         assert_eq!(f.wochentag(f.null), Some("T1"));
         assert_eq!(f.wochentag(f.null + 14), Some("T1"));
         assert_eq!(f.wochentag(f.null - 1), Some("T14"), "auch die Gründungstage haben Wochentage");
+        // Ohne Lücke (U-15): Jeder Tag rund um die Zeitenwende ist genau der
+        // nächste Wochentag des Vortags.
+        let nummer = |kal: &Kalender, t: i64| -> usize { kal.wochentag(t).unwrap()[1..].parse().unwrap() };
+        for t in -1000..1000 {
+            assert_eq!(nummer(g, t + 1), nummer(g, t) % 7 + 1, "Tag {t}");
+        }
+        for t in f.null - 5..f.null + 500 {
+            assert_eq!(nummer(f, t + 1), nummer(f, t) % 14 + 1, "Tam-Tam-Tag {t}");
+        }
         let e = k(&w, "epoch0001");
         for t in [-100_000, -1, 0, 1, 12_345] {
             let gw: usize = g.wochentag(t).unwrap()[1..].parse().unwrap();
@@ -977,6 +1048,28 @@ mod tests {
         assert_eq!(k(&w, "epoch0001").umrechnung(jahr, 0).text, "425 3E");
         let frueh = g.spanne(&Weltdatum::jahr(900)).unwrap();
         assert_eq!(f.umrechnung(frueh, 0).text, "vor dem Beginn von Fünfer");
+    }
+
+    #[test]
+    fn eigene_epochenzeichen_und_gleiche_monatsnamen() {
+        // B-44: Ein eigenes Epochenzeichen versteht die Eingabe ebenso wie „E“.
+        let w = werk();
+        let mut e = k(&w, "epoch0001").clone();
+        e.regeln.epochen.as_mut().unwrap().zeichen = "Ä".into();
+        assert_eq!(e.jahr_in_worten(&Weltdatum::jahr(425).in_epoche(Some(3))), "425 3Ä");
+        let erwartet = Weltdatum::tag(425, 3, 22).in_epoche(Some(3));
+        assert_eq!(e.lies("22. E3 425 3Ä"), Ok(erwartet));
+        assert_eq!(e.lies("22.3.425 3Ä"), Ok(erwartet));
+        assert_eq!(e.lies("22.3.425 3ä"), Ok(erwartet), "auch klein");
+        e.regeln.epochen.as_mut().unwrap().zeichen = "Ep".into();
+        assert_eq!(e.lies("22. E3 425 3 Ep"), Ok(erwartet), "mit Leerzeichen");
+        assert_eq!(e.lies("22.3.425 3Ep"), Ok(erwartet));
+        // Heißen zwei Monate gleich, ist der Name allein nicht eindeutig.
+        let mut g = k(&w, "grund0001").clone();
+        g.regeln.monate[4].name = "G1".into();
+        let fehler = g.lies("3. G1 788").unwrap_err();
+        assert!(fehler.contains("mehrere Monate") && fehler.contains("1 und 5"), "{fehler}");
+        assert_eq!(g.lies("3.5.788"), Ok(Weltdatum::tag(788, 5, 3)), "in Zahlen geht es");
     }
 
     #[test]

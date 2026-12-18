@@ -59,6 +59,7 @@
   import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
   import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { istVorn, tasteAus } from "../lib/tasten";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
 
@@ -100,6 +101,7 @@
   let ladefehler = $state<string | null>(null);
   let status = $state<"gespeichert" | "ungespeichert" | "speichert" | "fehler">("gespeichert");
   let speicherfehler = $state<string | null>(null);
+  // Eine Zeile, deren Zeit der Kern nicht lesen konnte, ist rot markiert (B-29).
   let konflikt = $state(false);
   let gespeichertStand = $state("");
   let wiederherstellbar = $state<string | null>(null);
@@ -291,11 +293,13 @@
     return () => clearTimeout(uhr);
   });
 
+  // Strg+S speichert nur den Editor, der vorn ist, nie einen in einem
+  // verdeckten Tab oder in der anderen Hälfte (B-33, U-10).
+  let anker = $state<HTMLElement | null>(null);
   function taste(ereignis: KeyboardEvent) {
-    if (ereignis.ctrlKey && !ereignis.altKey && ereignis.key.toLowerCase() === "s") {
-      ereignis.preventDefault();
-      void speichere();
-    }
+    if (tasteAus(ereignis) !== "Strg+S" || !istVorn(anker)) return;
+    ereignis.preventDefault();
+    void speichere();
   }
 
   async function neuLaden() {
@@ -758,7 +762,8 @@
       return;
     }
     try {
-      const datum = await zufallsdatum(bereich, kalender, jahr, welches === "bis" ? e.von : null);
+      // Der Tod nie vor der Geburt, die Geburt nie nach dem Tod (B-45).
+      const datum = await zufallsdatum(bereich, kalender, jahr, welches === "bis" ? e.von : null, welches === "von" ? e.bis : null);
       if (welches === "von") e.von = datum;
       else e.bis = datum;
     } catch (f) {
@@ -799,7 +804,7 @@
     const jetzt = z.ersetzenRuf;
     if (jetzt === ersetzenRuf) return;
     ersetzenRuf = jetzt;
-    if (!z.darfVerwalten || z.flaeche.aktiveSeite !== bearbeitungsseite(bereich, kennung)) return;
+    if (!z.darfVerwalten || z.flaeche.aktiveSeite !== bearbeitungsseite(bereich, kennung) || !istVorn(anker)) return;
     ersetzenOffen = true;
     queueMicrotask(() => (suchfeld?.focus(), suchfeld?.select()));
   });
@@ -946,6 +951,7 @@
 </script>
 
 <svelte:window onkeydown={taste} />
+<span bind:this={anker} style="display: none"></span>
 
 {#if ladefehler}
   <Hinweis art="fehler">{ladefehler}</Hinweis>
@@ -1203,7 +1209,8 @@
               <span class="beschriftung">{d.name}</span>
               <div class="werte">
                 {#each werte as w, i (i)}
-                  <div class="wert">
+                  {@const zeitfehler = !!speicherfehler && [w.wert.trim(), e.namen[w.wert]].some((n) => n && speicherfehler!.startsWith(`Im Feld „${d.name}“ ist die Zeit bei „${n}“`))}
+                  <div class="wert" class:zeitfehler data-testid={zeitfehler ? "zeitfehler" : undefined}>
                     {#if d.art === "verweis"}
                       {#if w.wert}
                         <span class="marke">{e.namen[w.wert] ?? w.wert}</span>
@@ -1855,5 +1862,9 @@
     overflow: auto;
     font-family: inherit;
     font-size: 0.9em;
+  }
+  .wert.zeitfehler input.klein {
+    border-color: var(--gefahr);
+    background: color-mix(in srgb, var(--gefahr) 10%, transparent);
   }
 </style>

@@ -279,6 +279,7 @@
             style:flex-grow={f.geteilt ? (index === 0 ? f.anteil : 100 - f.anteil) : 1}
             data-testid={`bereich-${index}`}
             data-bereich={index}
+            data-aktiv={!f.geteilt || f.fokus === index}
             onpointerdowncapture={() => (f.fokus = index)}
             onfocusin={() => (f.fokus = index)}
           >

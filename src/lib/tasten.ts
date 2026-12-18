@@ -161,3 +161,13 @@ export const GESPERRT = new Set([
   "Alt+Links",
   "Alt+Rechts",
 ]);
+
+/** Ob eine Seite gerade vorn ist (B-33): Ihr Tab ist nicht verdeckt, und bei
+    geteilter Ansicht liegt sie in der aktiven Hälfte. Tasten, die einen
+    Inhalt ändern, wirken nur dort. `anker` ist ein Element der Seite. */
+export function istVorn(anker: Element | null | undefined): boolean {
+  if (!anker?.isConnected) return false;
+  if (anker.closest("[hidden]")) return false;
+  const bereich = anker.closest<HTMLElement>("[data-bereich]");
+  return !bereich || bereich.dataset.aktiv !== "false";
+}
