@@ -1079,7 +1079,7 @@ export interface Absatzeingabe {
 /** Ein Artikel so, wie ihn der Editor bearbeitet. */
 export interface Entwurf {
   kennung: string;
-  /** Änderungszeit der Datei beim Lesen, gegen Überschreiben. */
+  /** Fingerabdruck des Dateiinhalts beim Lesen, gegen Überschreiben. */
   basis: string;
   titel: string;
   typ: string;
@@ -1570,6 +1570,10 @@ export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, un
 export type Neuziel = { typ: string; unter: string | null; name: string };
 
 export const ladeEntwurf = (id: string, kennung: string) => invoke<Entwurf>("wiki_entwurf", { id, kennung });
+/** Rettungsentwurf des Editors: liegt im Datenordner, in einer verschlüsselten Welt verschlüsselt. */
+export const merkeEntwurf = (id: string, kennung: string, inhalt: string) => invoke<void>("entwurf_merken", { id, kennung, inhalt });
+export const holeEntwurf = (id: string, kennung: string) => invoke<string | null>("entwurf_holen", { id, kennung });
+export const vergissEntwurf = (id: string, kennung: string) => invoke<void>("entwurf_vergessen", { id, kennung });
 /** Markdown-Absätze als HTML für die Vorschau im Editor. */
 export const ladeVorschau = (id: string, texte: string[]) => invoke<string[]>("wiki_vorschau", { id, texte });
 export const ladeFormular = (id: string, typ: string) => invoke<Formular>("wiki_formular", { id, typ });

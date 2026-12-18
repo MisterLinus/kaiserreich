@@ -51,6 +51,9 @@
     type Vorschlag,
     type Werteingabe,
     ladeBildstellen,
+    merkeEntwurf,
+    holeEntwurf,
+    vergissEntwurf,
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
   import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
@@ -100,6 +103,22 @@
   let konflikt = $state(false);
   let gespeichertStand = $state("");
   let wiederherstellbar = $state<string | null>(null);
+  /** Ein Rettungsentwurf, der zu einer inzwischen geänderten Datei gehört. */
+  let konfliktEntwurf = $state<string | null>(null);
+  /** Nach „Beide behalten“: die neu angelegte Kopie. */
+  let kopie = $state<{ kennung: string; titel: string } | null>(null);
+  let merkUhrEntwurf: ReturnType<typeof setTimeout> | undefined;
+  /** Hält den ungespeicherten Stand kurz nach der letzten Änderung fest. */
+  function haltefest(jetzt: string) {
+    clearTimeout(merkUhrEntwurf);
+    merkUhrEntwurf = setTimeout(() => void merkeEntwurf(bereich, kennung, jetzt).catch(() => {}), 400);
+  }
+  function vergiss() {
+    clearTimeout(merkUhrEntwurf);
+    void vergissEntwurf(bereich, kennung).catch(() => {});
+  }
+  /** Der Text eines Entwurfs zum Vergleichen. */
+  const textVon = (x: Entwurf) => (x.quelltext !== null && x.quelltext !== undefined ? x.quelltext : x.absaetze.map((a) => a.text).join("\n\n"));
   let schreibfelder = $state<Record<number, Schreibfeld | undefined>>({});
   let quellfeld = $state<Schreibfeld | undefined>();
 
@@ -125,9 +144,23 @@
         formular = await ladeFormular(bereich, neu.typ);
         verlauf = [gespeichertStand];
         schritt = 0;
-        const alt = localStorage.getItem(ablage);
-        if (alt && alt !== gespeichertStand && (JSON.parse(alt) as Entwurf).basis === neu.basis) wiederherstellbar = alt;
-        else localStorage.removeItem(ablage);
+        // Frühere Fassungen hielten den Entwurf offen im Fenster fest. Er zieht
+        // jetzt in den Datenordner um, wo er mitverschlüsselt wird.
+        const lokal = localStorage.getItem(ablage);
+        let alt = await holeEntwurf(bereich, kennung).catch(() => null);
+        if (lokal) {
+          localStorage.removeItem(ablage);
+          if (!alt) {
+            alt = lokal;
+            await merkeEntwurf(bereich, kennung, lokal).catch(() => {});
+          }
+        }
+        if (alt && alt !== gespeichertStand) {
+          // Passt er zur Datei, lässt er sich einfach wiederherstellen. Hat sich
+          // die Datei inzwischen geändert, wird verglichen, verworfen wird nichts.
+          if ((JSON.parse(alt) as Entwurf).basis === neu.basis) wiederherstellbar = alt;
+          else konfliktEntwurf = alt;
+        } else if (alt) vergiss();
         // „Leeren und aus Zwischenablage einfügen“ von der Artikelseite.
         const warten = wartendesEinfuegen.get(bearbeitungsseite(bereich, kennung));
         if (warten !== undefined) {
@@ -229,7 +262,7 @@
       konflikt = false;
       speicherfehler = null;
       status = stand() === gespeichertStand ? "gespeichert" : "ungespeichert";
-      if (status === "gespeichert") localStorage.removeItem(ablage);
+      if (status === "gespeichert") vergiss();
     } catch (f) {
       status = "fehler";
       konflikt = (f as KernFehler)?.art === "artikel_geaendert";
@@ -252,11 +285,7 @@
       if (status !== "fehler") status = "ungespeichert";
       merkeSchritt(jetzt);
     });
-    try {
-      localStorage.setItem(ablage, jetzt);
-    } catch {
-      // Ist der Speicher des Fensters voll, bleibt das Autospeichern.
-    }
+    haltefest(jetzt);
     if (untrack(() => konflikt)) return;
     const uhr = setTimeout(() => void speichere(), 2000);
     return () => clearTimeout(uhr);
@@ -271,12 +300,61 @@
 
   async function neuLaden() {
     try {
+      // Was hier nicht gespeichert ist, geht beim Neuladen nicht verloren: Es
+      // steht danach zum Vergleich bereit.
+      const mein = e && stand() !== gespeichertStand ? stand() : null;
       const neu = await ladeEntwurf(bereich, kennung);
-      localStorage.removeItem(ablage);
       konflikt = false;
       speicherfehler = null;
       status = "gespeichert";
       uebernimm(neu);
+      if (mein && mein !== gespeichertStand) konfliktEntwurf = mein;
+    } catch (f) {
+      speicherfehler = fehlertext(f);
+    }
+  }
+
+  function dateiBehalten() {
+    konfliktEntwurf = null;
+    vergiss();
+  }
+
+  /** Übernimmt den Entwurf auf den Stand der Datei; das nächste Speichern schreibt ihn. */
+  function entwurfUebernehmen() {
+    if (!konfliktEntwurf || !e) return;
+    const alt = JSON.parse(konfliktEntwurf) as Entwurf;
+    konfliktEntwurf = null;
+    e = { ...alt, basis: e.basis, namen: e.namen };
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
+    tagsText = alt.tags.join(", ");
+    namenText = (alt.weitere_namen ?? []).join(", ");
+    schlagworteText = (alt.schlagworte ?? []).join(", ");
+    if (alt.quelltext !== null && alt.quelltext !== undefined) {
+      modus = "quelltext";
+      quelltext = alt.quelltext;
+    }
+  }
+
+  /** Legt den Entwurf als eigenen Artikel mit „(Entwurf)“ im Titel an; die Datei bleibt, wie sie ist. */
+  async function beideBehalten() {
+    if (!konfliktEntwurf || !e) return;
+    const alt = JSON.parse(konfliktEntwurf) as Entwurf;
+    try {
+      const titel = `${alt.titel} (Entwurf)`;
+      const neueKennung = await legeArtikelAn(bereich, titel, alt.typ, alt.unter);
+      const frisch = await ladeEntwurf(bereich, neueKennung);
+      await speichereEntwurf(bereich, {
+        ...alt,
+        kennung: neueKennung,
+        basis: frisch.basis,
+        titel,
+        absaetze: alt.absaetze.map((a) => ({ ...a, id: null })),
+        namen: {},
+      });
+      konfliktEntwurf = null;
+      vergiss();
+      kopie = { kennung: neueKennung, titel };
+      ladeUebersicht(bereich).catch(() => {});
     } catch (f) {
       speicherfehler = fehlertext(f);
     }
@@ -705,11 +783,13 @@
   let suchText = $state("");
   let durchText = $state("");
   let suchfeld = $state<HTMLInputElement | undefined>();
-  const stellen = $derived(ersetzenOffen ? ersetzstellen(bloecke.map((b) => b.text), suchText) : []);
+  /** Die Texte, in denen gesucht wird: im Quelltext der ganze Quelltext. */
+  const suchtexte = () => (modus === "quelltext" ? [quelltext] : bloecke.map((b) => b.text));
+  const stellen = $derived(ersetzenOffen ? ersetzstellen(suchtexte(), suchText) : []);
   /** Die ersten Stellen als Vorschau: Text davor, Fund, Text danach. */
   const vorschau = $derived(
     stellen.slice(0, 30).map((s) => {
-      const t = bloecke[s.absatz]?.text ?? "";
+      const t = suchtexte()[s.absatz] ?? "";
       return { s, vor: t.slice(Math.max(0, s.start - 40), s.start), fund: t.slice(s.start, s.ende), nach: t.slice(s.ende, s.ende + 40) };
     }),
   );
@@ -729,20 +809,46 @@
     for (const b of bloecke) if (texte.has(b.schluessel)) b.text = texte.get(b.schluessel)!;
   }
 
+  /**
+   * Setzt nur die Absätze von `von` auf `nach`, die seither unverändert
+   * sind. So nimmt Rückgängig genau das Ersetzen zurück, spätere Arbeit bleibt.
+   */
+  function tauscheTexte(von: Map<number, string>, nach: Map<number, string>) {
+    for (const b of bloecke) if (nach.has(b.schluessel) && von.get(b.schluessel) === b.text) b.text = nach.get(b.schluessel)!;
+  }
+
   function ersetze() {
     const liste = stellen;
     if (!liste.length) return;
+    const n = liste.length;
+    const wort = suchText;
+    const name = `${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt`;
+    aktiv = null;
+    if (modus === "quelltext") {
+      const alt = quelltext;
+      const neu = ersetzeAlle([alt], liste, durchText)[0];
+      quelltext = neu;
+      z.verlauf.merke({
+        name,
+        zurueck: async () => {
+          if (quelltext === neu) quelltext = alt;
+          else z.melde("Der Quelltext wurde seither weiter geändert. Das Ersetzen lässt sich hier nicht mehr allein zurücknehmen.");
+        },
+        wieder: async () => {
+          if (quelltext === alt) quelltext = neu;
+        },
+      });
+      z.melde(`„${wort}“ an ${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt. Strg+Z nimmt alles zurück.`);
+      return;
+    }
     const alt = new Map(bloecke.map((b) => [b.schluessel, b.text]));
     const neuTexte = ersetzeAlle(bloecke.map((b) => b.text), liste, durchText);
     const neu = new Map(bloecke.map((b, i) => [b.schluessel, neuTexte[i]]));
-    aktiv = null;
     setzeTexte(neu);
-    const n = liste.length;
-    const wort = suchText;
     z.verlauf.merke({
-      name: `${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt`,
-      zurueck: async () => setzeTexte(alt),
-      wieder: async () => setzeTexte(neu),
+      name,
+      zurueck: async () => tauscheTexte(neu, alt),
+      wieder: async () => tauscheTexte(alt, neu),
     });
     z.melde(`„${wort}“ an ${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt. Strg+Z nimmt alles zurück.`);
   }
@@ -767,7 +873,13 @@
 
   /** Setzt eingefügten Text vor die Beiträge, geteilt in Absätze und verlinkt. */
   function fuegeAlsHaupttextEin(text: string) {
-    const b = block(null, lohntUmwandeln(text) ? wandleKankaUm(glaette(text), (k) => e?.namen?.[k] ?? null) : text);
+    const umgewandelt = lohntUmwandeln(text) ? wandleKankaUm(glaette(text), (k) => e?.namen?.[k] ?? null) : text;
+    if (modus === "quelltext") {
+      // Im Quelltext steht der neue Text vorn, die Beiträge bleiben dahinter.
+      quelltext = quelltext.trim() ? `${umgewandelt}\n\n${quelltext}` : umgewandelt;
+      return;
+    }
+    const b = block(null, umgewandelt);
     bloecke.splice(0, 0, b);
     aktiv = b.schluessel;
     autoVerlinken.add(b.schluessel);
@@ -791,7 +903,12 @@
     try {
       const geleert = await leere(z, bereich, kennung, e.titel);
       if (geleert) await nachLaden();
-      if (frage.text !== null && (geleert || bloecke.every((b) => b.beitrag || !b.text.trim()))) fuegeAlsHaupttextEin(frage.text);
+      if (frage.text !== null && (geleert || bloecke.every((b) => b.beitrag || !b.text.trim()))) {
+        fuegeAlsHaupttextEin(frage.text);
+        // Gleich speichern: Dann nimmt Strg+Z Leeren und Einfügen zusammen
+        // zurück, und der eingefügte Text liegt danach im Papierkorb.
+        await speichere();
+      }
     } finally {
       leertSelbst = false;
     }
@@ -868,7 +985,41 @@
       <Hinweis art="warnung">
         Hier gibt es Änderungen, die beim letzten Mal nicht mehr gespeichert wurden.
         <Knopf art="neben" onclick={stelleWiederHer}>Wiederherstellen</Knopf>
-        <Knopf art="still" onclick={() => ((wiederherstellbar = null), localStorage.removeItem(ablage))}>Verwerfen</Knopf>
+        <Knopf art="still" onclick={() => ((wiederherstellbar = null), vergiss())}>Verwerfen</Knopf>
+      </Hinweis>
+    {/if}
+    {#if konfliktEntwurf && e}
+      {@const deiner = JSON.parse(konfliktEntwurf) as Entwurf}
+      <section class="vergleich" aria-label="Entwurf vergleichen" data-testid="entwurf-vergleich">
+        <p>
+          Hier liegt ein ungespeicherter Entwurf, aber die Datei wurde inzwischen an anderer Stelle geändert. Vergleiche und entscheide, was
+          bleibt.
+        </p>
+        <div class="spalten">
+          <div>
+            <h3>In der Datei</h3>
+            <pre data-testid="vergleich-datei">{e.titel}
+
+{textVon(nutzlast())}</pre>
+          </div>
+          <div>
+            <h3>Dein Entwurf</h3>
+            <pre data-testid="vergleich-entwurf">{deiner.titel}
+
+{textVon(deiner)}</pre>
+          </div>
+        </div>
+        <div class="reihe">
+          <Knopf art="still" onclick={dateiBehalten}>Datei behalten</Knopf>
+          <Knopf art="neben" onclick={entwurfUebernehmen}>Entwurf übernehmen</Knopf>
+          <Knopf art="neben" onclick={beideBehalten}>Beide behalten</Knopf>
+        </div>
+      </section>
+    {/if}
+    {#if kopie}
+      <Hinweis art="erfolg">
+        Dein Entwurf steht jetzt als eigener Artikel „{kopie.titel}“.
+        <Knopf art="neben" onclick={() => kopie && z.flaeche.oeffne(bearbeitungsseite(bereich, kopie.kennung))}>Öffnen</Knopf>
       </Hinweis>
     {/if}
     {#if speicherfehler}
@@ -1686,5 +1837,23 @@
   }
   .klein {
     font-size: var(--text-klein);
+  }
+  .vergleich {
+    border: 1px solid var(--rand, currentColor);
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+    margin-block: 0.5rem;
+  }
+  .vergleich .spalten {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+  }
+  .vergleich pre {
+    white-space: pre-wrap;
+    max-height: 20rem;
+    overflow: auto;
+    font-family: inherit;
+    font-size: 0.9em;
   }
 </style>

@@ -144,6 +144,15 @@ diese neun Regeln ein:
   Eingeheiratete das ihres Geburtshauses (E-035, E-036).
 - **Daten von außen** (Schlagworte, Weltdaten, Familien) kommen als Datei mit
   Vorschau; erst ein Klick übernimmt, Strg+Z nimmt zurück (E-015).
+- **Rückgängig** nimmt genau den eigenen Schritt zurück und lässt alles
+  stehen, was danach geändert wurde. Wer einen Schritt baut, vergleicht beim
+  Zurücknehmen mit dem Stand direkt nach dem Schritt, nie blind „alles wie
+  vorher“ (E-071).
+- **Nichts wird still überschrieben**: Gespeichert wird gegen den Inhalt der
+  Datei, nicht gegen ihre Uhrzeit. Ungespeichertes liegt als Rettungsentwurf
+  im Datenordner, verschlüsselt wie die Welt, und verschwindet erst nach
+  erfolgreichem Speichern (E-071).
+- **„Kürzlich geändert“** zählt nur Titel, Text und Beiträge (E-071).
 
 ## 5. Weltdaten
 

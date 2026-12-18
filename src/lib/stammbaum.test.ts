@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Baumverbindung } from "./kern";
-import { ABSTAND_X, ABSTAND_Y, PERSON_H, linienstil, linienweg, ordneNachGenerationen } from "./stammbaum";
+import type { Baumverbindung, Stammbaum } from "./kern";
+import { ABSTAND_X, ABSTAND_Y, PERSON_H, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen } from "./stammbaum";
 
 const linie = (von: string, art: string, nach: string, extra: Partial<Baumverbindung> = {}): Baumverbindung => ({
   von,
@@ -53,5 +53,36 @@ describe("Stammbaum ordnen", () => {
     expect(linienstil(linie("a", "uneheliche-eltern", "b")).muster).toBe("1 6");
     expect(linienstil(linie("a", "ehe", "b")).doppelt).toBe(true);
     expect(linienstil(linie("a", "eltern", "b", { nur_spielleitung: true })).muster).toBe("8 5");
+  });
+});
+
+describe("Rückgängig im Stammbaum (B-22)", () => {
+  const baum = (personen: [string, number][], linien: [string, string, string][] = [], rahmen = "schlicht"): Stammbaum => ({
+    rahmen,
+    personen: personen.map(([id, x]) => ({ id, x, y: 0 })),
+    linien: linien.map(([von, art, nach]) => ({ von, art, nach })),
+  });
+
+  it("nimmt nur den einen Schritt zurück, spätere Arbeit bleibt", () => {
+    const vorher = baum([["anna", 0], ["bert", 200]]);
+    // Schritt 1: Anna wird verschoben.
+    const nachSchritt = baum([["anna", 50], ["bert", 200]]);
+    // Danach: Bert wird verschoben, eine Linie und Clara kommen dazu, der Rahmen wechselt.
+    const jetzt = baum([["anna", 50], ["bert", 300], ["clara", 400]], [["platz-1", "ehe", "bert"]], "gold");
+    const zurueck = nimmSchrittZurueck(jetzt, nachSchritt, vorher);
+    expect(zurueck.personen).toEqual([
+      { id: "anna", x: 0, y: 0 },
+      { id: "bert", x: 300, y: 0 },
+      { id: "clara", x: 400, y: 0 },
+    ]);
+    expect(zurueck.linien).toEqual([{ von: "platz-1", art: "ehe", nach: "bert" }]);
+    expect(zurueck.rahmen, "der später gewählte Rahmen bleibt").toBe("gold");
+  });
+
+  it("entfernt eine hinzugefügte Person wieder und holt eine entfernte zurück", () => {
+    const vorher = baum([["anna", 0]]);
+    const nach = baum([["bert", 200]]);
+    expect(nimmSchrittZurueck(nach, nach, vorher).personen).toEqual([{ id: "anna", x: 0, y: 0 }]);
+    expect(nimmSchrittZurueck(vorher, vorher, nach).personen, "und wieder vor").toEqual([{ id: "bert", x: 200, y: 0 }]);
   });
 });

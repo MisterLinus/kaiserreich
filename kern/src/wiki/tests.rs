@@ -515,7 +515,7 @@ fn suche_mit_filtern() {
 
 // ---------- Schreiben ----------
 
-use super::schreiben::{Absatzeingabe, ordne_ids};
+use super::schreiben::{Absatzeingabe, Werteingabe, ordne_ids};
 
 #[test]
 fn entwurf_zeigt_kopf_und_absaetze() {
@@ -1567,6 +1567,8 @@ fn artikel_leeren_nimmt_nur_den_haupttext() {
     assert_eq!(nachher.absaetze, vorher.absaetze[3..5], "der Beitrag Zeichen für Zeichen");
     let mut kopf = nachher.kopf.clone();
     kopf.geaendert = vorher.kopf.geaendert;
+    assert!(kopf.inhalt_geaendert.is_some(), "Leeren ist eine Änderung am Inhalt");
+    kopf.inhalt_geaendert = vorher.kopf.inhalt_geaendert;
     let mut erwartet = vorher.kopf.clone();
     erwartet.absaetze.retain(|k, _| k.to_string() == "bt0001");
     assert_eq!(kopf, erwartet, "Titel, Kennung, Bild, Felder, Beziehungen bleiben");
@@ -2094,4 +2096,208 @@ fn einlesen_meldet_seinen_fortschritt() {
     assert_eq!(meldungen.last(), Some(&(40, 40)));
     assert!(meldungen.windows(2).all(|w| w[0].0 <= w[1].0), "es geht nur vorwärts");
     assert_eq!(v.anzahl(), 40);
+}
+
+// ---------- Fehlerblock A2: Speichern ohne Verlust ----------
+
+/// B-01: Wer im Quelltext einen geheimen Absatz teilt, behält beide Teile geheim,
+/// gleich bei welchem Teil die alte ID bleibt.
+#[test]
+fn geteilter_geheimer_absatz_bleibt_geheim() {
+    for (vorn, hinten) in [("Geheim: Kurt", "ist ihr Mann."), ("Kurt", "Geheim: Kurt ist ihr Mann.")] {
+        let (ort, mut v, aufbau) = welt();
+        let medien = ort.path().join("medien");
+        let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+        e.quelltext = Some(format!("## Leben\n\n{vorn}\n\n{hinten}\n\n## Leben\n\nSie lebt in Eishafen."));
+        Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+        v.aktualisiere().unwrap();
+        let e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+        assert_eq!(e.absaetze.len(), 5);
+        assert!(!e.absaetze[0].nur_spielleitung, "die Überschrift bleibt offen");
+        assert!(e.absaetze[1].nur_spielleitung && e.absaetze[2].nur_spielleitung, "beide Teile bleiben geheim ({vorn} | {hinten})");
+        assert!(!e.absaetze[4].nur_spielleitung);
+        // Verschieben und erneut speichern ändert daran nichts.
+        let mut e2 = e.clone();
+        e2.absaetze.swap(1, 2);
+        Wiki::neu(&v, &aufbau, &medien).speichere(&e2, false).unwrap();
+        v.aktualisiere().unwrap();
+        let e3 = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+        assert!(e3.absaetze[1].nur_spielleitung && e3.absaetze[2].nur_spielleitung);
+    }
+}
+
+/// B-04: Fällt eine Feldzeile weg, rutscht ihre Freigabe nicht auf die nächste.
+#[test]
+fn freigabe_rutscht_nicht_auf_andere_zeile() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    let f = e.felder.iter_mut().find(|f| f.kennung == "mitgliedschaft").unwrap();
+    assert_eq!(f.werte.len(), 2);
+    assert!(f.werte[1].nur_spielleitung, "fehlt0001 ist geheim");
+    f.werte.remove(0);
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    let a = Artikel::lies_datei(&v.datei(&crate::kennung::Kennung::parse("berta0001").unwrap()).unwrap()).unwrap();
+    let crate::artikel::kopf::Feld::Angaben(liste) = &a.kopf.felder["mitgliedschaft"] else { panic!("Angaben erwartet") };
+    assert_eq!(liste.len(), 1);
+    assert_eq!(liste[0].sicht, Some(Sicht::Spielleiter), "die geheime Zeile bleibt geheim");
+}
+
+/// B-09: Der Schutz vor Überschreiben vergleicht den Inhalt, nicht die Uhrzeit.
+#[test]
+fn aenderung_von_aussen_mit_gleicher_uhrzeit_faellt_auf() {
+    let (ort, v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("kurt00001").unwrap();
+    let datei = ort.path().join("Lebewesen/NPC/Kurt.md");
+    let alt = fs::read_to_string(&datei).unwrap();
+    fs::write(&datei, alt.replace("Kurt.\n", "Kurt, von außen geändert.\n")).unwrap();
+    assert_eq!(Artikel::lies_datei(&datei).unwrap().kopf.geaendert, Artikel::lies(&alt).unwrap().kopf.geaendert, "die Uhrzeit ist gleich");
+    e.absaetze[0].text = "Kurt im Editor.".into();
+    let fehler = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap_err();
+    assert!(matches!(fehler, Fehler::ArtikelGeaendert(_)), "{fehler:?}");
+    assert!(fs::read_to_string(&datei).unwrap().contains("von außen geändert"), "nichts wurde überschrieben");
+    // Die neue Basis nach dem Speichern passt zum nächsten Speichern.
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("kurt00001").unwrap();
+    let g = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    e.basis = g.basis;
+    e.absaetze[0].text = "Noch einmal.".into();
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+}
+
+/// P-10: „Kürzlich geändert“ zählt nur Text, Titel und Beiträge.
+#[test]
+fn kuerzlich_geaendert_nur_bei_text_titel_und_beitraegen() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let k = crate::kennung::Kennung::parse("kurt00001").unwrap();
+    let zeit = |v: &Verzeichnis| v.finde(&k).unwrap().geaendert;
+    let anfang = zeit(&v);
+
+    // Ein anderes Werkzeug (etwa der Stammbaum) schreibt die Datei: kein Inhalt.
+    let datei = v.datei(&k).unwrap();
+    let mut a = Artikel::lies_datei(&datei).unwrap();
+    a.kopf.rahmen = Some("ritter-silber".into());
+    a.speichere_datei(&datei).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(zeit(&v), anfang, "Stammbaum-Rahmen zählt nicht");
+
+    // Steckbrief und Bild im Editor: kein Inhalt.
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("kurt00001").unwrap();
+    e.bild = Some("figuren/kurt.png".into());
+    if let Some(f) = e.felder.iter_mut().find(|f| f.kennung == "status") {
+        f.werte = vec![Werteingabe { wert: "tot".into(), ..Default::default() }];
+    }
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(zeit(&v), anfang, "Steckbrief und Bild zählen nicht");
+
+    // Der Text zählt.
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("kurt00001").unwrap();
+    e.absaetze[0].text = "Kurt hat eine neue Geschichte.".into();
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    assert!(zeit(&v) > anfang, "der Text zählt");
+    let nach_text = zeit(&v);
+
+    // Ein Beitrag zählt auch, ohne dass sich ein Wort ändert.
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("kurt00001").unwrap();
+    // Die Zeit zählt in ganzen Sekunden.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    e.absaetze[0].beitrag = true;
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    assert!(zeit(&v) > nach_text, "ein neuer Beitrag zählt");
+}
+
+/// B-35: Scheitert die Mehrfachaktion beim 11. von 20 Artikeln, ist alles wie vorher.
+#[test]
+fn mehrfach_papierkorb_ganz_oder_gar_nicht() {
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let a = b.artikel_ordner();
+    let kennungen: Vec<String> = (1..=20).map(|i| format!("figur{i:04}")).collect();
+    for (i, k) in kennungen.iter().enumerate() {
+        schreibe(&a, &format!("Lebewesen/NPC/Figur {i}.md"), &artikel(k, &format!("Figur {i}"), "lebewesen", "NPC", "", "Figur."));
+    }
+    let vorher = dateien(&a);
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    v.aktualisiere().unwrap();
+    let mut liste = kennungen.clone();
+    liste.insert(10, "gibtsnicht".into());
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    assert!(w.wirf_viele_weg(&liste).is_err(), "der 11. fehlt");
+    assert_eq!(dateien(&a), vorher, "alle zehn davor sind zurück, Byte für Byte");
+    assert!(b.papierkorb().eintraege().is_empty(), "der Papierkorb ist leer");
+    // Ein voller Datenträger mitten in der Aktion: ebenso.
+    crate::ablage::scheitere_nach(Some(12));
+    let ergebnis = w.wirf_viele_weg(&kennungen);
+    crate::ablage::scheitere_nach(None);
+    assert!(ergebnis.is_err());
+    assert_eq!(dateien(&a), vorher);
+    // Und ohne Fehler wirken alle 20.
+    assert_eq!(w.wirf_viele_weg(&kennungen).unwrap().len(), 20);
+}
+
+/// B-23: Wird ein Platzhalter zum Artikel, während die Person an seiner
+/// Linie im Papierkorb liegt, geht die Linie nicht verloren und nichts bricht ab.
+#[test]
+fn umwandeln_neben_person_im_papierkorb_behaelt_die_linie() {
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let a = b.artikel_ordner();
+    let personen = "  - id: zora00001\n    x: 0\n    \"y\": 0\n  - id: platz-1\n    name: Unbekannter Vater\n    x: 200\n    \"y\": 0\n";
+    let linien = "  linien:\n  - von: zora00001\n    art: ehe\n    nach: platz-1\n";
+    schreibe(&a, "Welt/Orte/Baum.md", &artikel("baum00001", "Baum", "welt", "Orte", &format!("stammbaum:\n  rahmen: schlicht\n  personen:\n{personen}{linien}"), ""));
+    let aufbau = b.aufbau().unwrap();
+    let medien = b.medien_ordner();
+    v.aktualisiere().unwrap();
+    Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb()).wirf_artikel_weg("zora00001").unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    let neu = w.wandle_platzhalter("baum00001", "platz-1", "lebewesen", Some("NPC")).expect("das Umwandeln bricht nicht ab");
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    let baum = w.stammbaum("baum00001").unwrap();
+    let hat_ehe = |l: &super::stammbaum::Baumverbindung| l.art == "ehe" && [l.von.as_str(), l.nach.as_str()].contains(&"zora00001") && [l.von.as_str(), l.nach.as_str()].contains(&neu.als_str());
+    assert!(baum.linien.iter().any(hat_ehe), "die Ehe steht weiter im Baum: {:?}", baum.linien);
+    // Auch nach dem nächsten Speichern des Baums (etwa beim Verschieben).
+    w.speichere_stammbaum("baum00001", baum.roh.clone()).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien).mit_papierkorb(b.papierkorb());
+    assert!(w.stammbaum("baum00001").unwrap().linien.iter().any(hat_ehe), "die Linie überlebt das Speichern");
+}
+
+/// B-43: Rückgängig bei den Weltdaten lässt einen später von Hand gesetzten Stand stehen.
+#[test]
+fn weltdaten_rueckgaengig_laesst_spaetere_aenderung_stehen() {
+    use super::weltdaten::{Weltuebernahme, uebernimm_weltdaten};
+    let (_ort, mut v, _aufbau) = welt();
+    let u = |k: &str| Weltuebernahme {
+        kennung: k.into(),
+        titel: k.into(),
+        name: k.into(),
+        name_passt: true,
+        stand: "1252".into(),
+        alt_stand: Some("Altstand".into()),
+        abgeschlossen: false,
+        pruefen: false,
+        grundlage: String::new(),
+        begruendung: String::new(),
+        alt_schlagworte: vec![],
+        alt_fest: false,
+    };
+    let liste = [u("kurt00001"), u("zora00001")];
+    assert_eq!(uebernimm_weltdaten(&v, &liste, false).unwrap(), 2);
+    // Danach setzt jemand bei Zora von Hand einen anderen Stand.
+    let k = crate::kennung::Kennung::parse("zora00001").unwrap();
+    let datei = v.datei(&k).unwrap();
+    let mut a = Artikel::lies_datei(&datei).unwrap();
+    a.kopf.stand = Some("1240".into());
+    a.speichere_datei(&datei).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(uebernimm_weltdaten(&v, &liste, true).unwrap(), 1, "nur Kurt wird zurückgenommen");
+    let stand = |k: &str| Artikel::lies_datei(&v.datei(&crate::kennung::Kennung::parse(k).unwrap()).unwrap()).unwrap().kopf.stand;
+    assert_eq!(stand("kurt00001").as_deref(), Some("Altstand"));
+    assert_eq!(stand("zora00001").as_deref(), Some("1240"), "die spätere Änderung bleibt");
 }

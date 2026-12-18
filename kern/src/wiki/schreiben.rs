@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::verzeichnis::Verzeichnis;
@@ -65,8 +64,9 @@ pub struct Absatzeingabe {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entwurf {
     pub kennung: String,
-    /// Der Änderungszeitpunkt der Datei, als der Entwurf gelesen wurde.
-    pub basis: Timestamp,
+    /// Fingerabdruck des Dateiinhalts, als der Entwurf gelesen wurde.
+    /// Hat sich die Datei seither geändert, passt er nicht mehr.
+    pub basis: String,
     pub titel: String,
     pub typ: String,
     #[serde(default)]
@@ -142,7 +142,7 @@ pub struct Formularfeld {
 pub struct Gespeichert {
     pub kennung: String,
     /// Neue Basis für das nächste Speichern.
-    pub basis: Timestamp,
+    pub basis: String,
     /// Die Datei hat einen neuen Namen oder Ordner bekommen.
     pub verschoben: bool,
     /// Je Absatz des Entwurfs die ID, die er jetzt hat (in der
@@ -173,6 +173,22 @@ pub fn datum_als_eingabe(d: &Weltdatum) -> String {
         (None, Some(m)) => format!("{m}.{jahr}"),
         _ => jahr,
     }
+}
+
+/// Fingerabdruck des Inhalts einer Artikeldatei, entschlüsselt.
+pub(crate) fn basis_von(datei: &Path) -> Ergebnis<String> {
+    Ok(format!("{:016x}", crate::archiv::pruefwert(&crate::ablage::lies_bytes(datei)?)))
+}
+
+/// Titel, Absätze und wo Beiträge beginnen: was „Kürzlich geändert“ zählt.
+fn inhalt_von(a: &Artikel) -> (String, Vec<String>, Vec<bool>) {
+    let beitrag = |x: &Absatz| x.id.as_ref().and_then(|i| a.kopf.absaetze.get(i)).is_some_and(|g| g.beitrag);
+    (a.kopf.titel.clone(), a.absaetze.iter().map(|x| x.text.trim().to_string()).collect(), a.absaetze.iter().map(beitrag).collect())
+}
+
+/// Ein Wert so, wie er im Editor als Text erscheint.
+fn wert_text(w: &Wert) -> String {
+    super::wert_texte(w).join(", ")
 }
 
 fn ist_geheim(sicht: Option<&Sicht>) -> bool {
@@ -239,7 +255,7 @@ impl Wiki<'_> {
         }
         Ok(Entwurf {
             kennung: k.id.als_str().to_string(),
-            basis: k.geaendert,
+            basis: basis_von(&self.verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?)?,
             titel: k.titel.clone(),
             typ: k.typ.clone(),
             unter: k.unter.clone(),
@@ -389,11 +405,16 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     let (verzeichnis, aufbau) = (wiki.verzeichnis, wiki.aufbau);
     let kennung = Kennung::parse(&entwurf.kennung)?;
     let datei = verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(entwurf.kennung.clone()))?;
+    // Verglichen wird der Inhalt, nicht die Uhrzeit: Zwei Änderungen in
+    // derselben Sekunde oder eine von außen mit alter Zeit fallen so auf.
+    if !erzwingen && basis_von(&datei)? != entwurf.basis {
+        let titel = Artikel::lies_datei(&datei).map(|a| a.kopf.titel).unwrap_or_else(|_| entwurf.titel.clone());
+        return Err(Fehler::ArtikelGeaendert(titel));
+    }
     let mut artikel = Artikel::lies_datei(&datei)?;
     let bisherige_karten: Vec<String> = wiki.karten(&artikel).into_iter().map(|k| k.kennung).collect();
-    if !erzwingen && artikel.kopf.geaendert != entwurf.basis {
-        return Err(Fehler::ArtikelGeaendert(artikel.kopf.titel.clone()));
-    }
+    // Was als Inhalt zählt: Titel, Text und Beiträge.
+    let inhalt_vorher = inhalt_von(&artikel);
     let titel = entwurf.titel.split_whitespace().collect::<Vec<_>>().join(" ");
     if titel.is_empty() {
         return Err(Fehler::NameLeer);
@@ -460,12 +481,17 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             Feld::Einfach(Wert::Liste(werte.iter().map(|w| w.wert.trim().to_string()).collect()))
         } else {
             let mut angaben = Vec::new();
-            for (i, w) in werte.iter().enumerate() {
+            // Jede Zeile findet ihre frühere Angabe über den Wert, nicht über
+            // die Stelle: Fällt eine Zeile weg, rutscht ihre Freigabe sonst
+            // auf die nächste.
+            let mut frei: Vec<Option<&Angabe>> = alt.iter().map(Some).collect();
+            for w in &werte {
                 let (von, bis) = (datum(&w.von)?, datum(&w.bis)?);
-                let alte_sicht = alt.get(i).and_then(|a| a.sicht.as_ref());
+                let frueher = frei.iter_mut().find(|a| a.is_some_and(|a| wert_text(&a.wert) == w.wert.trim())).and_then(Option::take);
+                let alte_sicht = frueher.and_then(|a| a.sicht.as_ref());
                 angaben.push(Angabe {
                     wert: text_oder_zahl(art, &w.wert),
-                    zeit: (von.is_some() || bis.is_some()).then(|| Zeitraum { von, bis, kalender: alt.get(i).and_then(|a| a.zeit.as_ref()).and_then(|z| z.kalender.clone()) }),
+                    zeit: (von.is_some() || bis.is_some()).then(|| Zeitraum { von, bis, kalender: frueher.and_then(|a| a.zeit.as_ref()).and_then(|z| z.kalender.clone()) }),
                     sicht: sicht_nach(alte_sicht, w.nur_spielleitung),
                     rolle: w.rolle.as_ref().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
                 });
@@ -493,9 +519,22 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         Some(q) => {
             let teile: Vec<String> = text::zerlege(q).into_iter().map(|a| a.text).collect();
             let ids = ordne_ids(&alte_absaetze, &teile);
+            let mut geheim_je: Vec<Option<bool>> = Vec::new();
             for (t, id) in teile.into_iter().zip(ids) {
-                let geheim = id.as_ref().and_then(|i| alte_angaben.get(i)).is_some_and(|a| ist_geheim(a.sicht.as_ref()));
-                neue.push((Absatz { id, text: t }, geheim, None));
+                let geheim = id.as_ref().map(|i| alte_angaben.get(i).is_some_and(|a| ist_geheim(a.sicht.as_ref())));
+                geheim_je.push(geheim);
+                neue.push((Absatz { id, text: t }, geheim.unwrap_or(false), None));
+            }
+            // Ein neuer Absatz ohne frühere ID entsteht meist, weil ein Absatz
+            // geteilt wurde; die alte ID bleibt dann bei einem der Teile. Steht
+            // er neben einem geheimen Absatz, bleibt er auf der sicheren Seite
+            // geheim. Verglichen wird mit den Nachbarn, die schon eine ID hatten.
+            for i in 0..neue.len() {
+                if geheim_je[i].is_none() {
+                    let davor = (0..i).rev().find_map(|j| geheim_je[j]).unwrap_or(false);
+                    let danach = geheim_je[i + 1..].iter().find_map(|g| *g).unwrap_or(false);
+                    neue[i].1 = davor || danach;
+                }
             }
         }
         None => {
@@ -533,15 +572,19 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         artikel.kopf.schlagworte = wiki.schlagworte(&artikel);
     }
 
+    if inhalt_von(&artikel) != inhalt_vorher {
+        artikel.kopf.inhalt_geaendert = Some(crate::artikel::kopf::jetzt());
+    }
+
     // Neuer Platz, wenn sich Titel oder Kategorie geändert haben.
     let k = &artikel.kopf;
     let verschoben = alter_ort != (k.titel.clone(), k.typ.clone(), k.unter.clone());
-    speichere_am_platz(verzeichnis.ordner(), aufbau, &mut artikel, &datei, verschoben)?;
+    let neue_datei = speichere_am_platz(verzeichnis.ordner(), aufbau, &mut artikel, &datei, verschoben)?;
     let mut ids = vec![None; if entwurf.quelltext.is_some() { 0 } else { entwurf.absaetze.len() }];
     for (block, stelle) in erste {
         ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
     }
-    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: artikel.kopf.geaendert, verschoben, ids, schlagworte: artikel.kopf.schlagworte.clone() })
+    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: basis_von(&neue_datei)?, verschoben, ids, schlagworte: artikel.kopf.schlagworte.clone() })
 }
 
 /// Speichert einen Artikel. Mit `umziehen` an den Platz, der zu Titel,

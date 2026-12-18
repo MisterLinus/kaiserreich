@@ -88,7 +88,12 @@ pub struct Kopf {
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub herkunft: Map<String, Value>,
     pub erstellt: Timestamp,
+    /// Wann die Datei zuletzt geschrieben wurde, aus welchem Grund auch immer.
     pub geaendert: Timestamp,
+    /// Wann sich zuletzt Titel, Text oder Beiträge geändert haben. Danach
+    /// richtet sich „Kürzlich geändert“. Fehlt die Angabe, gilt `geaendert`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inhalt_geaendert: Option<Timestamp>,
     /// Alles, was diese App-Version nicht kennt. Bleibt unverändert erhalten.
     #[serde(flatten)]
     pub weitere: Map<String, Value>,
@@ -122,6 +127,7 @@ impl Kopf {
             herkunft: Map::new(),
             erstellt: jetzt,
             geaendert: jetzt,
+            inhalt_geaendert: None,
             weitere: Map::new(),
         }
     }

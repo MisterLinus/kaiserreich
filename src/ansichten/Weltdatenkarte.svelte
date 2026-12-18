@@ -8,7 +8,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, pruefeWeltdaten, uebernimmWeltdaten, type LeseEcke, type Weltdatenplan } from "../lib/kern";
-  import { aendereLeseecke, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke } from "../lib/leseecke.svelte";
   import { ladeUebersicht } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -66,6 +66,14 @@
     return { ...e, ordner };
   }
 
+  /** Nimmt Artikel wieder aus dem Prüfordner; ein leerer Ordner verschwindet. */
+  function ohneAusPruefordner(e: LeseEcke, kennungen: string[]): LeseEcke {
+    const ordner = (e.ordner ?? [])
+      .map((o) => (o.name === PRUEFORDNER ? { ...o, artikel: o.artikel.filter((k) => !kennungen.includes(k)) } : o))
+      .filter((o) => o.name !== PRUEFORDNER || o.artikel.length > 0);
+    return { ...e, ordner };
+  }
+
   async function uebernimm() {
     if (!plan || laeuft) return;
     const liste = plan.uebernahmen;
@@ -75,13 +83,18 @@
     fehler = null;
     try {
       const n = await uebernimmWeltdaten(bereich, liste, staende, false);
-      let eckeVorher: LeseEcke | null = null;
-      if (zuPruefen.length) eckeVorher = await aendereLeseecke(bereich, (e) => mitPruefordner(e, zuPruefen));
+      // Nur was wirklich neu in den Prüfordner kam, nimmt Rückgängig wieder heraus.
+      let neuImOrdner: string[] = [];
+      if (zuPruefen.length) {
+        const vorher = await aendereLeseecke(bereich, (e) => mitPruefordner(e, zuPruefen));
+        const schon = vorher.ordner?.find((o) => o.name === PRUEFORDNER)?.artikel ?? [];
+        neuImOrdner = zuPruefen.filter((k) => !schon.includes(k));
+      }
       z.verlauf.merke({
         name: `Weltdaten für ${zahl(n)} Artikel eingelesen`,
         zurueck: async () => {
           await uebernimmWeltdaten(bereich, liste, [], true);
-          if (eckeVorher) await setzeLeseecke(bereich, eckeVorher);
+          if (neuImOrdner.length) await aendereLeseecke(bereich, (e) => ohneAusPruefordner(e, neuImOrdner));
           await ladeUebersicht(bereich);
         },
         wieder: async () => {

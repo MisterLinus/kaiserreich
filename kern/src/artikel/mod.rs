@@ -77,6 +77,11 @@ impl Artikel {
     /// der Änderungszeitpunkt wird gesetzt.
     pub fn speichere_datei(&mut self, pfad: &Path) -> Ergebnis<()> {
         self.raeume_auf();
+        // Wer nur Stammbaum, Steckbrief oder Bild ändert, ändert nicht den
+        // Inhalt. Die bisherige Inhaltszeit bleibt dann stehen.
+        if self.kopf.inhalt_geaendert.is_none() {
+            self.kopf.inhalt_geaendert = Some(self.kopf.geaendert);
+        }
         self.kopf.geaendert = kopf::jetzt();
         ablage::schreibe_atomar(pfad, self.schreibe()?.as_bytes())
     }

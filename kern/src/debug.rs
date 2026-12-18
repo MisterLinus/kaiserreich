@@ -20,6 +20,7 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::fehlerbericht::ohne_pfade;
 
 /// Größe eines Ordners (oder der losen Dateien) im Datenordner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -177,13 +178,13 @@ pub fn systemtext(s: &Systemangaben) -> String {
 /// Was in den Fehlerbericht kommt, Datei für Datei.
 pub fn berichtsinhalt(daten: &Datenordner, system: &Systemangaben) -> Vec<Berichtsdatei> {
     vec![
-        Berichtsdatei { name: "fehlerbericht.txt".into(), inhalt: daten.fehlerbericht().als_text() },
-        Berichtsdatei { name: "system.txt".into(), inhalt: systemtext(system) },
-        Berichtsdatei { name: "einstellungen.toml".into(), inhalt: einstellungen_ohne_geheimnisse(daten) },
+        Berichtsdatei { name: "fehlerbericht.txt".into(), inhalt: daten.fehlerbericht().als_text_bereinigt() },
+        Berichtsdatei { name: "system.txt".into(), inhalt: ohne_pfade(&systemtext(system), Some(&daten.wurzel)) },
+        Berichtsdatei { name: "einstellungen.toml".into(), inhalt: ohne_pfade(&einstellungen_ohne_geheimnisse(daten), Some(&daten.wurzel)) },
         Berichtsdatei {
             name: "liesmich.txt".into(),
             inhalt:
-                "Fehlerbericht aus dem Debug-Menü von Kaiserreich.\nEr enthält keine Artikel, keine Passwörter, keine Schlüssel und keine Zwei-Faktor-Codes.\n"
+                "Fehlerbericht aus dem Debug-Menü von Kaiserreich.\nEr enthält keine Artikel, keine Passwörter, keine Schlüssel und keine Zwei-Faktor-Codes.\nTexte in Anführungszeichen und volle Pfade sind entfernt.\n"
                     .into(),
         },
     ]
@@ -241,6 +242,14 @@ mod tests {
         einst.weitere.insert("dienst".into(), toml::Value::Table(unter));
         daten.speichere_einstellungen(&einst).unwrap();
         daten.fehlerbericht().melde(Quelle::Kern, "Testfehler beim Lesen", "Datei: Welt/artikel/geheim.md");
+        // Die heiklen Fälle: ein Titel in Anführungszeichen, ein Textstück aus
+        // einem Artikel, volle Pfade mit Benutzernamen.
+        let pfad = daten.wurzel.join("Welt").join("artikel").join("TITEL-IM-PFAD.md");
+        daten.fehlerbericht().melde(
+            Quelle::Oberflaeche,
+            "Der Artikel „TITEL-MARKE“ wurde an anderer Stelle geändert.",
+            &format!("Unerwartetes Zeichen in \"ABSATZ-MARKE geheimer Text\"\nbei {}\nund C:\\Users\\BENUTZER-MARKE\\Desktop\\notiz.txt", pfad.display()),
+        );
 
         let system = Systemangaben {
             app: "Kaiserreich".into(),
@@ -267,7 +276,22 @@ mod tests {
             d.read_to_string(&mut alles).unwrap();
         }
         assert_eq!(namen, ["fehlerbericht.txt", "system.txt", "einstellungen.toml", "liesmich.txt"]);
-        for marke in ["ARTIKELTEXT-MARKE", "PASSWORT-MARKE", "SCHLUESSEL-MARKE", "ZWEIFAKTOR-MARKE", "EINSTELLUNGS-MARKE", "TOKEN-MARKE", "Der Kaiser lebt"] {
+        let wurzel = daten.wurzel.to_string_lossy().into_owned();
+        assert!(!alles.contains(&wurzel), "der volle Pfad des Datenordners darf nicht im Bericht stehen");
+        assert!(alles.contains("<Datenordner>"), "statt des Pfades steht ein Platzhalter");
+        assert!(alles.contains("TITEL-IM-PFAD.md"), "der Dateiname selbst hilft beim Suchen und bleibt");
+        for marke in [
+            "ARTIKELTEXT-MARKE",
+            "PASSWORT-MARKE",
+            "SCHLUESSEL-MARKE",
+            "ZWEIFAKTOR-MARKE",
+            "EINSTELLUNGS-MARKE",
+            "TOKEN-MARKE",
+            "Der Kaiser lebt",
+            "TITEL-MARKE",
+            "ABSATZ-MARKE",
+            "BENUTZER-MARKE",
+        ] {
             assert!(!alles.contains(marke), "{marke} darf nicht im Bericht stehen");
         }
         assert!(alles.contains("Testfehler beim Lesen"), "der Fehler selbst steht darin");

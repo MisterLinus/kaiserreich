@@ -160,6 +160,10 @@ impl Wiki<'_> {
             return Ok(false);
         }
         artikel.raeume_auf();
+        // Beziehungen und Bäume sind kein Inhalt für „Kürzlich geändert“.
+        if artikel.kopf.inhalt_geaendert.is_none() {
+            artikel.kopf.inhalt_geaendert = Some(artikel.kopf.geaendert);
+        }
         artikel.kopf.geaendert = jetzt();
         ablage::schreibe_atomar(&datei, artikel.schreibe()?.as_bytes())?;
         Ok(true)
@@ -331,7 +335,12 @@ impl Wiki<'_> {
         for p in &mut neu.personen {
             p.name = p.name.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         }
-        neu.linien.retain(|l| gesehen.contains(&l.von) && gesehen.contains(&l.nach) && (ist_platzhalter(&l.von) || ist_platzhalter(&l.nach)));
+        // Im Baum gespeichert werden Linien zu Platzhaltern und zu Personen im
+        // Papierkorb; alle anderen stehen bei den Artikeln selbst.
+        let ohne_datei = |k: &str| Kennung::parse(k).ok().and_then(|k| self.verzeichnis.datei(&k)).is_none();
+        neu.linien.retain(|l| {
+            gesehen.contains(&l.von) && gesehen.contains(&l.nach) && (ist_platzhalter(&l.von) || ist_platzhalter(&l.nach) || ohne_datei(&l.von) || ohne_datei(&l.nach))
+        });
         self.baum_lesen(kennung)?;
         self.aendere_artikel(kennung, |a| {
             let alt = a.kopf.stammbaum.replace(neu.clone());
@@ -490,6 +499,12 @@ impl Wiki<'_> {
             } else {
                 (l.von.clone(), l.art.clone(), l.nach.clone())
             };
+            // Liegt der andere im Papierkorb, hat er keine Datei zum Eintragen:
+            // Die Linie bleibt dann im Baum stehen und geht nicht verloren.
+            if Kennung::parse(&traeger).ok().and_then(|k| self.verzeichnis.datei(&k)).is_none() {
+                bleiben.push(l);
+                continue;
+            }
             let ziel = Kennung::parse(&ziel)?;
             self.aendere_artikel(&traeger, |a| {
                 a.kopf.beziehungen.push(Beziehung { art, ziel, name: l.name.clone(), zeit: None, sicht: l.sicht.clone() });

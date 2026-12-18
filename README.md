@@ -3,7 +3,7 @@
 Lokale Wiki-App für Pen-&-Paper-Welten. Läuft als einzelne Windows-Anwendung
 vom USB-Stick, ohne Konto und ohne Internetzwang.
 
-Stand: Phase 1 „Gerüst", Schritt 3 (Designsystem). Arbeitsbereiche lassen sich anlegen, das Aussehen ist einstellbar, das Wiki selbst ist noch leer.
+Stand: Phase 3, Fehlerblock A (Version 0.4.0 in Arbeit). Das Wiki mit Editor, Stammbäumen, Kalendern, Sicherungen, Verschlüsselung und Debug-Menü ist fertig. Den genauen Stand jedes Schritts nennt `docs/entscheidungen.md`, die Neuerungen stehen in `docs/patchnotes/`.
 
 ## Aufbau
 

@@ -276,7 +276,8 @@
       <Schalter beschriftung="Ausführliches Protokoll für diese Sitzung" an={z.protokoll} onchange={(an) => z.setzeProtokoll(an)} />
       <p class="leise klein">
         Das ausführliche Protokoll schreibt langsame und fehlgeschlagene Aufrufe mit, nur mit Namen, Dauer und Fehlermeldung, nie mit deinen
-        Texten. Nach einem Neustart ist es wieder aus.
+        Texten. Der Schalter gilt nur bis zum nächsten Neustart, dann ist er wieder aus. Was bis dahin mitgeschrieben wurde, bleibt im
+        Fehlerbericht stehen.
       </p>
     </Karte>
     <FehlerberichtKarte />

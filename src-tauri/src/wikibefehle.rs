@@ -662,7 +662,7 @@ pub(crate) async fn wiki_loeschen(zustand: State<'_, Zustand>, id: String, kennu
 #[tauri::command]
 pub(crate) async fn wiki_loeschen_viele(zustand: State<'_, Zustand>, id: String, kennungen: Vec<String>) -> Result<Vec<String>, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_wiki(&zustand, &id, |w, _| kennungen.iter().map(|k| w.wirf_artikel_weg(k)).collect())
+    mit_wiki(&zustand, &id, |w, _| w.wirf_viele_weg(&kennungen))
 }
 
 /// „Artikel leeren“: nimmt den Haupttext, Beiträge und alle Angaben bleiben.
@@ -900,4 +900,24 @@ pub(crate) async fn wiki_bildverwendungen(zustand: State<'_, Zustand>, id: Strin
 #[tauri::command]
 pub(crate) async fn wiki_bildstellen(zustand: State<'_, Zustand>, id: String, bild: String) -> Result<Vec<kaiserreich_kern::wiki::bilder::Stelle>, Fehler> {
     Ok(bildverwendungen_von(&zustand, &id)?.von(&bild))
+}
+
+// ---------- Rettungsentwürfe des Editors ----------
+
+/// Hält den ungespeicherten Stand des Editors fest, verschlüsselt, wenn die Welt es ist.
+#[tauri::command]
+pub(crate) async fn entwurf_merken(zustand: State<'_, Zustand>, id: String, kennung: String, inhalt: String) -> Result<(), Fehler> {
+    zustand.datenordner()?.merke_entwurf(&id, &kennung, &inhalt)
+}
+
+#[tauri::command]
+pub(crate) async fn entwurf_holen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.raeume_entwuerfe_auf();
+    daten.entwurf_von(&id, &kennung)
+}
+
+#[tauri::command]
+pub(crate) async fn entwurf_vergessen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<(), Fehler> {
+    zustand.datenordner()?.vergiss_entwurf(&id, &kennung)
 }

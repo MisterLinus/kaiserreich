@@ -207,10 +207,93 @@ impl Fehlerbericht {
         text
     }
 
-    /// Speichert den Bericht als Textdatei an einen gewählten Ort.
-    pub fn speichere_als(&self, ziel: &Path) -> Ergebnis<()> {
-        fs::write(ziel, self.als_text()).map_err(Fehler::datei(ziel))
+    /// Der Bericht zum Weitergeben: ohne Texte in Anführungszeichen und
+    /// ohne volle Pfade (siehe [`bereinige`]).
+    pub fn als_text_bereinigt(&self) -> String {
+        bereinige(&self.als_text(), self.ordner.parent())
     }
+
+    /// Speichert den Bericht bereinigt als Textdatei an einen gewählten Ort.
+    pub fn speichere_als(&self, ziel: &Path) -> Ergebnis<()> {
+        fs::write(ziel, self.als_text_bereinigt()).map_err(Fehler::datei(ziel))
+    }
+}
+
+/// Ersetzt bekannte Ordner durch Platzhalter und kürzt übrige volle
+/// Windows-Pfade auf den Dateinamen. Der Benutzername verschwindet so.
+pub fn ohne_pfade(text: &str, datenordner: Option<&Path>) -> String {
+    let mut aus = text.to_string();
+    let mut ersetze = |ordner: &Path, name: &str| {
+        let s = ordner.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
+        if s.len() > 3 {
+            aus = aus.replace(&s, name).replace(&s.replace('\\', "/"), name);
+        }
+    };
+    if let Some(d) = datenordner {
+        ersetze(d, "<Datenordner>");
+    }
+    if let Some(h) = dirs::home_dir() {
+        ersetze(&h, "<Benutzerordner>");
+    }
+    // Übrige Laufwerkspfade: nur der letzte Teil bleibt.
+    let zeichen: Vec<char> = aus.chars().collect();
+    let mut fertig = String::with_capacity(aus.len());
+    let mut i = 0;
+    while i < zeichen.len() {
+        let laufwerk = zeichen[i].is_ascii_alphabetic()
+            && zeichen.get(i + 1) == Some(&':')
+            && matches!(zeichen.get(i + 2), Some('\\' | '/'))
+            && (i == 0 || !zeichen[i - 1].is_alphanumeric());
+        if !laufwerk {
+            fertig.push(zeichen[i]);
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < zeichen.len() && !zeichen[j].is_whitespace() && !matches!(zeichen[j], '"' | '\'' | '“' | '„' | ')' | '(' | ',' | ';') {
+            j += 1;
+        }
+        let pfad: String = zeichen[i..j].iter().collect();
+        let letzter = pfad.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("");
+        fertig.push_str("<…>\\");
+        fertig.push_str(letzter);
+        i = j;
+    }
+    fertig
+}
+
+/// Der Bericht zum Weitergeben: Was in Anführungszeichen steht (Titel,
+/// Textstücke aus Artikeln), fällt weg, ebenso volle Pfade.
+pub fn bereinige(text: &str, datenordner: Option<&Path>) -> String {
+    let mut aus = String::with_capacity(text.len());
+    let mut innen: Option<char> = None;
+    for c in ohne_pfade(text, datenordner).chars() {
+        match (innen, c) {
+            (None, '„') => {
+                aus.push_str("„…");
+                innen = Some('“');
+            }
+            (None, '"') => {
+                aus.push_str("\"…");
+                innen = Some('"');
+            }
+            (None, '«') => {
+                aus.push_str("«…");
+                innen = Some('»');
+            }
+            (Some(ende), x) if x == ende || x == '\n' => {
+                if x == '\n' {
+                    aus.push('\n');
+                } else {
+                    aus.push(x);
+                }
+                innen = None;
+            }
+            (Some(_), _) => {}
+            (None, x) => aus.push(x),
+        }
+    }
+    aus
 }
 
 fn ortszeit(zeit: Timestamp) -> String {

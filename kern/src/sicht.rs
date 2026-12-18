@@ -31,6 +31,8 @@ impl Default for Sicht {
 #[serde(rename_all = "lowercase")]
 enum Stufe {
     Alle,
+    /// Geschrieben wird `spielleiter`; `spielleitung` wird ebenso verstanden.
+    #[serde(alias = "spielleitung")]
     Spielleiter,
 }
 
@@ -196,6 +198,8 @@ mod tests {
     fn schreibweise_in_dateien() {
         assert_eq!(serde_json::to_string(&Sicht::Alle).unwrap(), "\"alle\"");
         assert_eq!(serde_json::from_str::<Sicht>("\"spielleiter\"").unwrap(), Sicht::Spielleiter);
+        assert_eq!(serde_json::from_str::<Sicht>("\"spielleitung\"").unwrap(), Sicht::Spielleiter, "beide Schreibweisen gelten");
+        assert_eq!(serde_json::to_string(&Sicht::Spielleiter).unwrap(), "\"spielleiter\"", "geschrieben wird immer eine");
         let auswahl: Sicht = serde_json::from_str(r#"{"spieler": ["annaanna"]}"#).unwrap();
         assert_eq!(auswahl, Sicht::Auswahl { spieler: vec![k("annaanna")], gruppen: vec![] });
         assert_eq!(serde_json::to_string(&auswahl).unwrap(), r#"{"spieler":["annaanna"]}"#);

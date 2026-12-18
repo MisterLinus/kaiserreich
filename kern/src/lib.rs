@@ -39,6 +39,7 @@ pub mod datenordner;
 pub mod debug;
 pub mod effekte;
 pub mod einspielen;
+pub mod entwuerfe;
 pub mod einstellungen;
 pub mod export;
 pub mod fehler;

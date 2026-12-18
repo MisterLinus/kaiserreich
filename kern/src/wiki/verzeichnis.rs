@@ -129,7 +129,8 @@ impl Eintrag {
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
             teils_geheim,
-            geaendert: k.geaendert,
+            // Für Listen und „Kürzlich geändert“ zählt der Inhalt.
+            geaendert: k.inhalt_geaendert.unwrap_or(k.geaendert),
             beginn: k.zeit.as_ref().and_then(|z| z.von),
             ende: k.zeit.as_ref().and_then(|z| z.bis),
             datei,

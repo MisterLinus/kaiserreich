@@ -526,7 +526,10 @@ impl Wiki<'_> {
         let umbenannt = artikel.kopf.titel != name;
         artikel.kopf.titel = name;
         artikel.kopf.weitere.insert("kalender".into(), serde_json::to_value(regeln).map_err(|f| Fehler::Kalender(f.to_string()))?);
-        artikel.kopf.geaendert = jiff::Timestamp::now();
+        // Ein neuer Name ist eine Änderung am Inhalt, die Kalenderregeln nicht.
+        if umbenannt {
+            artikel.kopf.inhalt_geaendert = Some(crate::artikel::kopf::jetzt());
+        }
         speichere_am_platz(self.verzeichnis.ordner(), self.aufbau, &mut artikel, &datei, umbenannt)?;
         Ok(Kalenderspeicherung { gespeichert: true, betroffen })
     }

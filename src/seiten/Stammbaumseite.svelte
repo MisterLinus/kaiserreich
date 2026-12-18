@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** Der zuletzt gezeigte Ausschnitt je Baum: „Zurück“ landet wieder dort. */
+  const ausschnitte = new Map<string, { tx: number; ty: number; s: number }>();
+</script>
+
 <script lang="ts">
   // Ein Stammbaum zum Ansehen und Bearbeiten. Die Fläche lässt sich mit
   // Maus, Tastatur und Finger verschieben und zoomen. Ein Klick auf eine
@@ -29,7 +34,7 @@
     type Stammbaum,
   } from "../lib/kern";
   import { rahmen as rahmenVon, rahmenbild } from "../lib/rahmen";
-  import { RAHMEN_B, RAHMEN_H, linienmitte, linienstil, linienweg, ordneNachGenerationen, umriss } from "../lib/stammbaum";
+  import { RAHMEN_B, RAHMEN_H, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, umriss } from "../lib/stammbaum";
   import { artikelseite, artikeltitel, ladeUebersicht, uebersichten } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -49,7 +54,14 @@
     }
   }
   $effect(() => {
-    void lade().then(() => requestAnimationFrame(() => einpassen(true)));
+    void lade().then(() =>
+      requestAnimationFrame(() => {
+        const alt = ausschnitte.get(`${bereich}:${kennung}`);
+        if (alt) ({ tx, ty, s } = alt);
+        else einpassen(true);
+        ausschnittSteht = true;
+      }),
+    );
     if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
   });
 
@@ -260,8 +272,15 @@
     verschieben = null;
   }
 
-  function oeffne(p: Baumknoten, e: MouseEvent) {
-    if (gezogen) {
+  // Jeder neue Ausschnitt wird gemerkt, sobald der erste steht.
+  let ausschnittSteht = $state(false);
+  $effect(() => {
+    const jetzt = { tx, ty, s };
+    if (ausschnittSteht) ausschnitte.set(`${bereich}:${kennung}`, jetzt);
+  });
+
+  function oeffne(p: Baumknoten, e: MouseEvent, ausFenster = false) {
+    if (gezogen && !ausFenster) {
       gezogen = false;
       return;
     }
@@ -281,7 +300,9 @@
   /** „Artikel öffnen“ im Fenster einer Person: schließt das Fenster und öffnet den Artikel. */
   function oeffneAusFenster(p: Baumknoten, e: MouseEvent) {
     gewaehlt = null;
-    oeffne(p, e);
+    // Der Knopf im Fenster ist ein eigener Klick: Ein früheres Ziehen zählt nicht.
+    gezogen = false;
+    oeffne(p, e, true);
   }
 
   // ---------- Speichern mit Rückgängig ----------
@@ -303,11 +324,23 @@
     }
   }
 
+  /** Der Baum, wie er gerade gespeichert ist. */
+  async function jetzigerBaum(): Promise<Stammbaum> {
+    await lade();
+    return $state.snapshot(baum!.roh) as Stammbaum;
+  }
+
   async function aendereBaum(name: string, aendern: (b: Stammbaum) => Stammbaum) {
     if (!baum) return;
     const vorher = $state.snapshot(baum.roh) as Stammbaum;
     const nachher = aendern(rohMitOrten());
-    await schritt(name, () => speichereStammbaum(bereich, kennung, nachher), () => speichereStammbaum(bereich, kennung, vorher));
+    // Rückgängig nimmt nur diesen Schritt zurück: Was danach am Baum
+    // geändert wurde, bleibt stehen.
+    await schritt(
+      name,
+      async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), vorher, nachher)),
+      async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)),
+    );
   }
 
   async function speichereAnordnung(name: string) {
@@ -411,8 +444,13 @@
       const id = await wandlePlatzhalter(bereich, kennung, p.id, charakterkategorie.kennung, null);
       gewaehlt = id;
       await lade();
+      const nachher = $state.snapshot(baum!.roh) as Stammbaum;
       z.melde(`„${p.titel}“ ist jetzt ein Artikel unter „${charakterkategorie.name}“.`);
-      z.verlauf.merke({ name: "Platzhalter umgewandelt", zurueck: () => speichereStammbaum(bereich, kennung, vorher).then(lade), wieder: async () => {} });
+      z.verlauf.merke({
+        name: "Platzhalter umgewandelt",
+        zurueck: async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)).then(lade),
+        wieder: async () => {},
+      });
     } catch (f) {
       z.melde(`Der Platzhalter ließ sich nicht umwandeln: ${fehlertext(f)}`);
     }

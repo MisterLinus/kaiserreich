@@ -34,6 +34,9 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
     hintergruende.toml        Reihenfolge, an oder aus, Markierung
   musik/hauptmenue/           Musik für das Hauptmenü
   bildschirmschoner/          eigene Bilder und Videos des Bildschirmschoners
+  entwuerfe/                  ungespeicherte Stände des Editors, je Arbeitsbereich
+                              und Artikel (<Bereich>/<Kennung>.json; siehe
+                              „Rettungsentwürfe“)
   papierkorb/                 Gelöschtes, das zu keinem Arbeitsbereich gehört:
                               ganze Arbeitsbereiche, Hintergründe des Hauptmenüs,
                               Bilder des Bildschirmschoners
@@ -400,7 +403,8 @@ zurückspielen. Danach gilt wieder das Passwort von damals.
 
 Ist die Verschlüsselung an, liegt jede Datei des Datenordners verschlüsselt
 vor. Ausgenommen sind `kaiserreich.toml`, `schutz.toml`,
-`einstellungen.toml`, `sitzung.toml`, `einstellungsprofile/` und `.app/`.
+`einstellungen.toml`, `sitzung.toml`, `nutzung.toml`, `einstellungsprofile/` und
+`.app/`.
 Datei- und Ordnernamen bleiben lesbar. Eine verschlüsselte Datei beginnt mit
 einem Kopf von 32 Byte:
 
@@ -445,6 +449,21 @@ gesperrt weiterzählt. Sie ist in jeder Sicherung enthalten, löst aber allein
 keine neue Sicherung aus. Wird eine Sicherung zurückgespielt, gilt auch der
 Zählerstand von damals.
 
+## Rettungsentwürfe
+
+Was im Editor noch nicht gespeichert ist, hält die App wenige Augenblicke nach
+jeder Änderung in `entwuerfe/<Bereich-Kennung>/<Artikel-Kennung>.json` fest:
+den ganzen Stand des Editors als JSON, samt dem Fingerabdruck der Datei, auf
+die er sich bezieht (`basis`). Ist die Verschlüsselung an, ist auch diese
+Datei verschlüsselt. Sie verschwindet erst, wenn das Speichern geklappt hat
+oder du den Entwurf verwirfst; scheitert das Speichern, bleibt sie. Ältere
+Entwürfe als 30 Tage räumt die App beim Öffnen des Editors weg. Passt ein
+Entwurf nicht mehr zur Datei, weil sie inzwischen geändert wurde, zeigt der
+Editor beide nebeneinander: „Datei behalten“, „Entwurf übernehmen“ oder „Beide
+behalten“ (der Entwurf wird ein eigener Artikel mit „(Entwurf)“ im Titel).
+Frühere Fassungen hielten den Entwurf im Fenster selbst fest; er zieht beim
+ersten Öffnen in den Datenordner um.
+
 ## Fehlerbericht
 
 `.app/fehlerbericht.jsonl` enthält je Zeile einen Fehler als JSON:
@@ -457,16 +476,20 @@ Zählerstand von damals.
 noch einmal auf, steigt nur `anzahl`. Aufbewahrt werden die letzten 300
 Einträge. Der Bericht bleibt auf dem Gerät und wird nie von selbst übertragen.
 Er ist nicht verschlüsselt und enthält Meldungen und Dateipfade, aber keine
-Inhalte von Artikeln. `.app/fehlerbericht-gesehen.txt` merkt sich, bis wohin
+Inhalte von Artikeln. Gespeichert oder als Zip weitergegeben wird er bereinigt:
+Was in Anführungszeichen steht (Titel, Textstücke), fällt weg; der Datenordner
+heißt `<Datenordner>`, der Benutzerordner `<Benutzerordner>`, und von übrigen
+vollen Pfaden bleibt nur der Dateiname. `.app/fehlerbericht-gesehen.txt` merkt sich, bis wohin
 der Bericht angesehen wurde. Weil er in `.app` liegt, ist er in keiner
 Sicherung und keinem Export.
 
 ## Startseite und Tastenkürzel
 
 Unter `[allgemein]` steht außerdem `fehlerhinweis` (ab Werk `true`): ob die
-App unten rechts auf neue Fehler hinweist. Das ausführliche Protokoll des
-Debug-Menüs wird nicht gespeichert; nach einem Neustart ist es aus. Seine
-Einträge stehen mit der Quelle `protokoll` im Fehlerbericht.
+App unten rechts auf neue Fehler hinweist. Der Schalter für das ausführliche
+Protokoll des Debug-Menüs gilt nur für die laufende Sitzung: Nach einem
+Neustart ist er wieder aus. Was das Protokoll bis dahin aufgeschrieben hat,
+bleibt im Fehlerbericht stehen, mit der Quelle `protokoll`.
 
 Unter `[allgemein]` in `einstellungen.toml` steht `startseite`: womit die
 App beginnt. Möglich sind `hauptmenue` (ab Werk), `wiki`, `leseecke` und
@@ -548,6 +571,7 @@ herkunft:
   kanka: { entity: 7038164 }
 erstellt: 2024-12-16T20:40:35Z
 geaendert: 2024-12-16T21:02:58Z
+inhalt_geaendert: 2024-12-16T21:02:58Z
 ---
 
 <!--^leben01-->
@@ -576,6 +600,8 @@ In Wahrheit arbeitete er für die Marquise.
 | `stand`, `schlagworte` beim Einlesen der Weltdaten | Das Weltdatum wird zum `stand`; abgeschlossene Artikel bekommen das Schlagwort `abgeschlossen` und `schlagworte_fest: true`. Der Änderungszeitpunkt bleibt |
 | `karten` | Kennungen der Karten, die unter dem Artikel stehen. Fehlt die Angabe, gelten die Karten aus Kanka (über die Ort-Nummer). Sie steht erst da, wenn im Editor Karten verknüpft oder gelöst wurden |
 | `herkunft` | woher der Artikel stammt, etwa Kanka-Nummern |
+| `geaendert` | wann die Datei zuletzt geschrieben wurde, gleich aus welchem Grund |
+| `inhalt_geaendert` | wann sich zuletzt Titel, Text oder Beiträge geändert haben. Danach richten sich „Kürzlich geändert“ und die Sortierung nach Änderung; Stammbaum, Steckbrief, Bild oder Kalenderregeln ändern ihn nicht. Fehlt er, gilt `geaendert`. Schreibt ein Werkzeug den Artikel zum ersten Mal ohne Inhaltsänderung, übernimmt es den bisherigen `geaendert` hierher |
 | alles andere | bleibt beim Speichern unverändert erhalten |
 
 **Wiki-Einstellungen** stehen je Arbeitsbereich unter `[einstellungen.wiki]` in

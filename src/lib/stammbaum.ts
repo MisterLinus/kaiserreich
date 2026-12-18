@@ -1,6 +1,6 @@
 // Rechnet für Stammbäume: Maße der Personen, Wege der Linien und die
 // Anordnung nach Generationen. Ohne Oberfläche, damit es sich prüfen lässt.
-import type { Baumperson, Baumverbindung } from "./kern";
+import type { Baumlinie, Baumperson, Baumverbindung, Stammbaum } from "./kern";
 
 /** Maße einer Person: Rahmen 3:4, darunter Name und Zeichen. (x, y) ist die Mitte oben am Rahmen. */
 export const RAHMEN_B = 120;
@@ -147,4 +147,43 @@ export function ordneNachGenerationen(personen: Baumperson[], linien: Baumverbin
   }
   const kleinste = Math.min(0, ...x.values());
   return personen.map((p) => ({ ...p, x: Math.round(x.get(p.id)! - kleinste), y: gen.get(p.id)! * ABSTAND_Y }));
+}
+
+const gleich = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Führt eine Liste nach Schlüssel zusammen: Was seit `von` unverändert ist, wird zu `nach`. */
+function fuehreZusammen<T>(aktuell: T[], von: T[], nach: T[], schluessel: (x: T) => string): T[] {
+  const alt = new Map(von.map((x) => [schluessel(x), x]));
+  const ziel = new Map(nach.map((x) => [schluessel(x), x]));
+  const aus: T[] = [];
+  const gesehen = new Set<string>();
+  for (const x of aktuell) {
+    const k = schluessel(x);
+    gesehen.add(k);
+    if (!gleich(x, alt.get(k))) {
+      aus.push(x); // Später von Hand geändert: bleibt.
+    } else if (ziel.has(k)) {
+      aus.push(ziel.get(k)!);
+    } // Sonst fiel es durch den Schritt weg.
+  }
+  for (const [k, x] of ziel) {
+    if (!gesehen.has(k) && !alt.has(k)) aus.push(x); // Durch den Schritt hinzugekommen.
+  }
+  return aus;
+}
+
+/**
+ * Nimmt einen Schritt im Stammbaum zurück (oder wiederholt ihn), ohne spätere
+ * Arbeit zu überschreiben: Nur was seit dem Schritt unverändert ist (`von`),
+ * kehrt zum Stand `nach` zurück. Alles, was danach geändert wurde, bleibt.
+ */
+export function nimmSchrittZurueck(aktuell: Stammbaum, von: Stammbaum, nach: Stammbaum): Stammbaum {
+  const aus: Stammbaum = { ...aktuell };
+  for (const feld of ["rahmen", "familie", "wappen_aus"] as const) {
+    if (gleich(aktuell[feld], von[feld])) (aus as unknown as Record<string, unknown>)[feld] = nach[feld];
+  }
+  aus.personen = fuehreZusammen(aktuell.personen ?? [], von.personen ?? [], nach.personen ?? [], (p) => p.id);
+  const linie = (l: Baumlinie) => `${l.von}|${l.art}|${l.nach}|${l.name ?? ""}`;
+  aus.linien = fuehreZusammen(aktuell.linien ?? [], von.linien ?? [], nach.linien ?? [], linie);
+  return aus;
 }

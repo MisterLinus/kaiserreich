@@ -120,6 +120,9 @@ vi.mock("./lib/kern", async (original) => ({
   ladeFormular: vi.fn(),
   ladeVorschau: vi.fn(),
   speichereEntwurf: vi.fn(),
+  merkeEntwurf: vi.fn(),
+  holeEntwurf: vi.fn(),
+  vergissEntwurf: vi.fn(),
   legeArtikelAn: vi.fn(),
   loescheArtikel: vi.fn(),
   loescheViele: vi.fn(),
@@ -272,6 +275,9 @@ import {
   ladeFormular,
   ladeVorschau,
   speichereEntwurf,
+  merkeEntwurf,
+  holeEntwurf,
+  vergissEntwurf,
   legeArtikelAn,
   loescheArtikel,
   loescheViele,
@@ -440,6 +446,9 @@ HTMLMediaElement.prototype.pause = vi.fn();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(merkeEntwurf).mockResolvedValue(undefined);
+  vi.mocked(holeEntwurf).mockResolvedValue(null);
+  vi.mocked(vergissEntwurf).mockResolvedValue(undefined);
   vi.mocked(dateiUrl).mockImplementation((pfad) => `asset://${pfad}`);
   vi.mocked(ladeHauptmenue).mockResolvedValue(menue);
   vi.mocked(ladeWikiuebersicht).mockResolvedValue(leeresWiki);
@@ -3611,6 +3620,31 @@ describe("Wiki lesen", () => {
       expect(meldeFehler, "kein Fehler im Bericht").not.toHaveBeenCalled();
     });
 
+    // P-08: Nach einem Ziehen schluckte der Knopf den ersten Klick; zurück im Baum steht derselbe Ausschnitt.
+    it("öffnet den Artikel auch nach einem Ziehen und kehrt zum selben Ausschnitt zurück (P-08)", async () => {
+      await oeffneBaum(baum());
+      const ebene = () => document.querySelector<HTMLElement>(".ebene")!.style.transform;
+      // Erst steht der eingepasste Ausschnitt, dann wird gezoomt.
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      await new Promise((r) => setTimeout(r, 20));
+      await fireEvent.click(screen.getByRole("button", { name: "Größer" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Größer" }));
+      const ausschnitt = ebene();
+      // Bert wird verschoben, dann über das Fenster Anna geöffnet.
+      const bert = screen.getByRole("button", { name: "Bert öffnen" });
+      const flaecheEl = bert.closest("[aria-label^='Stammbaum-Fläche']") as HTMLElement;
+      await fireEvent.pointerDown(bert, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+      await fireEvent.pointerMove(flaecheEl, { clientX: 80, clientY: 60, pointerId: 1 });
+      await fireEvent.pointerUp(flaecheEl, { clientX: 80, clientY: 60, pointerId: 1 });
+      await fireEvent.click(screen.getByRole("button", { name: "Anna: Rahmen, Linien und mehr" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Artikel öffnen" }));
+      expect(await flaeche().findByRole("heading", { level: 1, name: "Anna" }), "der erste Klick öffnet").toBeTruthy();
+      // Zurück in den Baum: derselbe Ausschnitt.
+      await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum öffnen/ }));
+      expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
+      await waitFor(() => expect(ebene()).toBe(ausschnitt));
+    });
+
     // Fehlerbericht vom 17.12.2026, Fehler 2 (Fall Garvius): Ein doppeltes Zeichen hielt den ganzen Baum an.
     it("zeichnet den Baum auch, wenn eine Person ein Zeichen doppelt trägt", async () => {
       const b = baum();
@@ -4139,6 +4173,68 @@ describe("Wiki lesen", () => {
       (document.activeElement as HTMLElement | null)?.blur();
       await druecke("z", { ctrlKey: true });
       expect(await screen.findByText("Anna mahlt Korn."), "ein Schritt nimmt alle drei zurück").toBeTruthy();
+    });
+
+    it("Rückgängig nach dem Ersetzen lässt spätere Arbeit stehen (B-22)", async () => {
+      await oeffneEditor();
+      await druecke("h", { ctrlKey: true });
+      const feld = within(await screen.findByRole("region", { name: "Suchen und Ersetzen" }));
+      await fireEvent.input(feld.getByLabelText("Suchen"), { target: { value: "n" } });
+      await fireEvent.input(feld.getByLabelText("Ersetzen durch"), { target: { value: "N" } });
+      await fireEvent.click(feld.getByRole("button", { name: /ersetzen$/ }));
+      expect(await screen.findByText("ANNa mahlt KorN.")).toBeTruthy();
+      // Danach wird die Überschrift von Hand weiter geändert.
+      await fireEvent.click(screen.getByRole("button", { name: "Absatz 1 bearbeiten" }));
+      const kopf = (await screen.findByRole("textbox", { name: "Absatz 1" })) as HTMLTextAreaElement;
+      await fireEvent.input(kopf, { target: { value: "## Herkunft und Heimat" } });
+      (document.activeElement as HTMLElement | null)?.blur();
+      await fireEvent.click(document.body);
+      await druecke("z", { ctrlKey: true });
+      expect(await screen.findByText("Anna mahlt Korn."), "das Ersetzen ist zurückgenommen").toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Herkunft und Heimat" }), "die spätere Änderung bleibt").toBeTruthy();
+    });
+
+    it("sucht und ersetzt auch im Quelltext (B-34)", async () => {
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Quelltext" }));
+      const quelle = (await screen.findByRole("textbox", { name: "Quelltext" })) as HTMLTextAreaElement;
+      await druecke("h", { ctrlKey: true });
+      const feld = within(await screen.findByRole("region", { name: "Suchen und Ersetzen" }));
+      await fireEvent.input(feld.getByLabelText("Suchen"), { target: { value: "Korn" } });
+      await fireEvent.input(feld.getByLabelText("Ersetzen durch"), { target: { value: "Mehl" } });
+      expect(feld.getByRole("status").textContent).toBe("1 Stelle");
+      await fireEvent.click(feld.getByRole("button", { name: "Alle 1 ersetzen" }));
+      await waitFor(() => expect(quelle.value).toContain("Anna mahlt Mehl."));
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].quelltext).toContain("Anna mahlt Mehl."), { timeout: 4000 });
+    });
+
+    it("behält den Rettungsentwurf, wenn das Speichern scheitert (B-19), im Datenordner (B-18)", async () => {
+      vi.mocked(speichereEntwurf).mockRejectedValue({ art: "datei", meldung: "Der Datenträger ist voll." });
+      await oeffneEditor();
+      await fireEvent.input(screen.getByRole("textbox", { name: "Titel" }), { target: { value: "Anna die Müllerin" } });
+      await waitFor(() => expect(merkeEntwurf).toHaveBeenCalled(), { timeout: 3000 });
+      const [bereich, kennung, inhalt] = vi.mocked(merkeEntwurf).mock.lastCall!;
+      expect([bereich, kennung]).toEqual(["abcdefgh12345", "anna00001"]);
+      expect(JSON.parse(inhalt).titel).toBe("Anna die Müllerin");
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled(), { timeout: 4000 });
+      expect(vergissEntwurf, "nach einem Fehler bleibt der Entwurf").not.toHaveBeenCalled();
+      expect(localStorage.length, "nichts liegt offen im Fenster").toBe(0);
+    });
+
+    it("bietet einen Entwurf zu einer inzwischen geänderten Datei zum Vergleich an (B-20)", async () => {
+      const alt = { ...entwurf("anna00001", "Anna"), basis: "veraltet", titel: "Anna im Entwurf", absaetze: [{ id: "a2", text: "Mein ungespeicherter Text.", nur_spielleitung: false }] };
+      vi.mocked(holeEntwurf).mockResolvedValue(JSON.stringify(alt));
+      vi.mocked(legeArtikelAn).mockResolvedValue("kopie0001");
+      await oeffneEditor();
+      const vergleich = within(await screen.findByTestId("entwurf-vergleich"));
+      expect(vergleich.getByTestId("vergleich-datei").textContent).toContain("Anna mahlt Korn.");
+      expect(vergleich.getByTestId("vergleich-entwurf").textContent).toContain("Mein ungespeicherter Text.");
+      await fireEvent.click(vergleich.getByRole("button", { name: "Beide behalten" }));
+      await waitFor(() => expect(legeArtikelAn).toHaveBeenCalledWith("abcdefgh12345", "Anna im Entwurf (Entwurf)", "lebewesen", "NPC"));
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.calls.some(([, e]) => e.kennung === "kopie0001" && e.absaetze[0].text === "Mein ungespeicherter Text.")).toBe(true));
+      expect(screen.queryByTestId("entwurf-vergleich")).toBeNull();
+      expect(vergissEntwurf).toHaveBeenCalledWith("abcdefgh12345", "anna00001");
+      expect(screen.getByText("Anna mahlt Korn."), "die Datei bleibt, wie sie ist").toBeTruthy();
     });
 
     it("bearbeitet Text und Angaben, verlinkt mit @ und speichert", async () => {

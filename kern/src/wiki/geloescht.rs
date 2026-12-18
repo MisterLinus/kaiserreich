@@ -97,6 +97,26 @@ impl Wiki<'_> {
         self.korb()?.wirf_artikel_weg(&datei, &titel, kennung)
     }
 
+    /// Legt mehrere Artikel in den Papierkorb, ganz oder gar nicht: Scheitert
+    /// einer, kommen die schon weggelegten zurück an ihren Platz und der Fehler
+    /// wird gemeldet. Liefert die Einträge im Papierkorb.
+    pub fn wirf_viele_weg(&self, kennungen: &[String]) -> Ergebnis<Vec<String>> {
+        let mut weg: Vec<String> = Vec::new();
+        for k in kennungen {
+            match self.wirf_artikel_weg(k) {
+                Ok(id) => weg.push(id),
+                Err(f) => {
+                    let korb = self.korb()?;
+                    for id in weg.iter().rev() {
+                        let _ = korb.stelle_wieder_her(id);
+                    }
+                    return Err(f);
+                }
+            }
+        }
+        Ok(weg)
+    }
+
     /// Leert den Haupttext eines Artikels. Beiträge und alle Angaben bleiben.
     /// Liefert den Eintrag im Papierkorb mit dem früheren Text, `None`, wenn
     /// es keinen Haupttext gab (dann ändert sich nichts).
@@ -114,6 +134,7 @@ impl Wiki<'_> {
             i += 1;
             behalten[i - 1].is_some()
         });
+        artikel.kopf.inhalt_geaendert = Some(crate::artikel::kopf::jetzt());
         if let Err(f) = artikel.speichere_datei(&datei) {
             let _ = self.korb()?.loesche_endgueltig(&id);
             return Err(f);
@@ -187,6 +208,7 @@ impl Wiki<'_> {
         }
         jetzt.absaetze = neu;
         jetzt.kopf.absaetze = angaben;
+        jetzt.kopf.inhalt_geaendert = Some(crate::artikel::kopf::jetzt());
         jetzt.speichere_datei(&datei)?;
         korb.loesche_endgueltig(id)?;
         Ok(kennung)
@@ -225,30 +247,45 @@ impl Wiki<'_> {
                         l.nach = pid.clone();
                     }
                 }
+                // Eine Person im Baum: als Artikel oder schon als Platzhalter,
+                // weil sie vorher endgültig gelöscht wurde.
+                let im_baum = |ziel: &str| -> Option<String> {
+                    if ids.contains(ziel) {
+                        return Some(ziel.to_string());
+                    }
+                    let platz = format!("{PLATZHALTER}{ziel}");
+                    ids.iter().find(|i| i.starts_with(&platz) && i[platz.len()..].chars().all(|c| c == 'x')).cloned()
+                };
+                let mut neue: Vec<Baumlinie> = Vec::new();
                 // Linien, die beim gelöschten Artikel standen …
                 for bz in &artikel.kopf.beziehungen {
                     let ziel = bz.ziel.als_str();
-                    if ziel != kennung && ids.contains(ziel) {
-                        b.linien.push(Baumlinie {
-                            von: pid.clone(),
-                            art: bz.art.clone(),
-                            nach: ziel.to_string(),
-                            name: bz.name.clone(),
-                            sicht: bz.sicht.clone(),
-                        });
+                    if ziel == kennung {
+                        continue;
+                    }
+                    if let Some(nach) = im_baum(ziel) {
+                        neue.push(Baumlinie { von: pid.clone(), art: bz.art.clone(), nach, name: bz.name.clone(), sicht: bz.sicht.clone() });
                     }
                 }
-                // … und die, die bei den anderen auf ihn zeigen.
+                // … und die, die bei den anderen auf ihn zeigen. Liegt der
+                // andere selbst im Papierkorb, zählen seine Angaben dort.
                 for andere in ids.iter().filter(|i| **i != kennung) {
-                    let Some(e) = self.verzeichnis.finde_str(andere) else { continue };
-                    for bz in e.such.beziehungen.iter().filter(|bz| bz.ziel.als_str() == kennung) {
-                        b.linien.push(Baumlinie {
-                            von: andere.clone(),
-                            art: bz.art.clone(),
-                            nach: pid.clone(),
-                            name: bz.name.clone(),
-                            sicht: bz.sicht.clone(),
-                        });
+                    let beziehungen: Vec<_> = match self.verzeichnis.finde_str(andere) {
+                        Some(e) => e.such.beziehungen.clone(),
+                        None => match self.im_papierkorb(andere).and_then(|(_, datei)| Artikel::lies_datei(datei).ok()) {
+                            Some(a) => a.kopf.beziehungen,
+                            None => continue,
+                        },
+                    };
+                    for bz in beziehungen.iter().filter(|bz| bz.ziel.als_str() == kennung) {
+                        neue.push(Baumlinie { von: andere.clone(), art: bz.art.clone(), nach: pid.clone(), name: bz.name.clone(), sicht: bz.sicht.clone() });
+                    }
+                }
+                // Nichts doppelt: Eine Linie, die schon so dasteht, kommt nicht noch einmal.
+                for l in neue {
+                    let gleich = |x: &Baumlinie| x.art == l.art && x.name == l.name && ((x.von == l.von && x.nach == l.nach) || (x.von == l.nach && x.nach == l.von));
+                    if !b.linien.iter().any(gleich) {
+                        b.linien.push(l);
                     }
                 }
                 true

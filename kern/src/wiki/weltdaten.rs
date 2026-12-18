@@ -159,6 +159,10 @@ pub fn uebernimm_weltdaten(verzeichnis: &Verzeichnis, liste: &[Weltuebernahme], 
         let kennung = Kennung::parse(&u.kennung)?;
         let Some(datei) = verzeichnis.datei(&kennung) else { continue };
         let mut artikel = Artikel::lies_datei(&datei)?;
+        // Wurde der Stand seither von Hand geändert, nimmt Rückgängig ihn nicht zurück.
+        if zurueck && artikel.kopf.stand.as_deref() != Some(u.stand.as_str()) {
+            continue;
+        }
         let (stand, worte, fest) = if zurueck {
             (u.alt_stand.clone(), u.alt_schlagworte.clone(), u.alt_fest)
         } else if u.abgeschlossen && !artikel.kopf.schlagworte.iter().any(|w| w.eq_ignore_ascii_case(ABGESCHLOSSEN)) {

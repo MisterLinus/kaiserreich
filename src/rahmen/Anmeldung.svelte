@@ -88,7 +88,8 @@
           <p class="leise klein" data-testid="merken-hinweis">
             In dieser Zeit öffnet sich die App auf diesem PC ohne Passwort{zweifaktor ? " und ohne Code" : ""}, für jeden, der an deinem
             entsperrten Windows-Konto sitzt. Der Schlüssel dafür liegt bei deinem Windows-Konto, nicht auf dem Stick. Sperrst du die App von
-            Hand, endet das.
+            Hand, endet das. Dafür bleibt ein geschützter Merkzettel in deinem Windows-Konto auf diesem PC zurück. Willst du keine Spur auf
+            einem fremden PC, lass den Schalter aus.
           </p>
         {/if}
       {/if}
