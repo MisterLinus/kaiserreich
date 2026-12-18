@@ -212,6 +212,24 @@ impl Artikel {
             let da: Vec<String> = baum.personen.iter().map(|p| p.id.clone()).collect();
             baum.linien.retain(|l| darf(&l.sicht) && da.contains(&l.von) && da.contains(&l.nach));
             baum.linien.iter_mut().for_each(|l| l.sicht = None);
+            // Ein Verweis-Pfeil zu einem geheimen Baum fehlt ganz.
+            baum.weiter.retain(|w| !verborgen(w.baum.als_str()) && w.personen.iter().all(|p| da.contains(p)));
+        }
+        if let Some(h) = &mut a.kopf.historik {
+            // Geheime Zeilen fehlen samt allem, was unter ihnen hängt.
+            let mut weg: Vec<String> = h.zeilen.iter().filter(|z| !darf(&z.sicht) || z.artikel.as_ref().is_some_and(|k| verborgen(k.als_str()))).map(|z| z.id.clone()).collect();
+            loop {
+                let mehr: Vec<String> = h.zeilen.iter().filter(|z| !weg.contains(&z.id) && z.unter.as_ref().is_some_and(|u| weg.contains(u))).map(|z| z.id.clone()).collect();
+                if mehr.is_empty() {
+                    break;
+                }
+                weg.extend(mehr);
+            }
+            h.zeilen.retain(|z| !weg.contains(&z.id));
+            for z in &mut h.zeilen {
+                z.sicht = None;
+                z.eintraege.retain(|k| !verborgen(k.als_str()));
+            }
         }
 
         if !matches!(a.kopf.sicht, Sicht::Alle) {

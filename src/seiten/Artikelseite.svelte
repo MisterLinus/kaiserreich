@@ -35,6 +35,7 @@
     platzhalterbild,
     schmuckteil,
     stammbaumseite,
+    historikseite,
     standart,
     textstaende,
     weltjahr,
@@ -432,6 +433,8 @@
         </Knopf>
         {#if a.ist_stammbaum}
           <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
+        {:else if a.ist_historik}
+          <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(historikseite(bereich, kennung), e)}>Historikbaum öffnen</Knopf>
         {:else if a.typ === "familien" && !leser.lesemodus}
           <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
         {/if}

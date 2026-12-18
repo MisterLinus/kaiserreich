@@ -431,7 +431,7 @@ pub fn uebernimm_familien(wiki: &Wiki, personen: &[Familienperson]) -> Ergebnis<
             None => {
                 let familie = plan.artikel.as_deref().and_then(|k| Kennung::parse(k).ok());
                 let bild = plan.artikel.as_deref().and_then(|k| wiki.verzeichnis.finde_str(k)).and_then(|e| e.bild.clone());
-                let baum = Stammbaum { rahmen: RAHMEN.to_string(), familie, personen: neue_personen(&[]), linien, wappen_aus: false };
+                let baum = Stammbaum { rahmen: RAHMEN.to_string(), familie, personen: neue_personen(&[]), linien, ..Default::default() };
                 let k = schreiben::lege_an_mit(wiki.verzeichnis, wiki.aufbau, &format!("Stammbaum {}", plan.familie), &typ, Some(UNTER), None, |kopf| {
                     kopf.stammbaum = Some(baum);
                     kopf.bild = bild;

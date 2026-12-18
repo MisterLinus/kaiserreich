@@ -7,13 +7,14 @@
   import Kachel from "../ansichten/Kachel.svelte";
   import Unterband from "../ansichten/Unterband.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
+  import chronikbild from "../design/wiki/historik/chronik.jpg";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
-  import { kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
+  import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -35,6 +36,19 @@
   /** Leere Unter-Kategorien bleiben verborgen, außer „Stammbäume“: dort legt man Bäume an. */
   const gezeigt = (u: { name: string; anzahl: number }) => u.anzahl > 0 || u.name.trim().toLowerCase() === "stammbäume";
   const baeume = $derived(unter?.trim().toLowerCase() === "stammbäume");
+  const historik = $derived(unter?.trim().toLowerCase() === "historikbäume");
+  let historikName = $state<string | null>(null);
+  async function legeHistorikAn() {
+    const titel = historikName?.trim();
+    if (!titel) return;
+    try {
+      const k = await legeHistorikbaumAn(bereich, titel);
+      historikName = null;
+      z.flaeche.zeige(historikseite(bereich, k));
+    } catch (f) {
+      z.melde(fehlertext(f));
+    }
+  }
   let baumAnlegen = $state(false);
 
   const jeSeite = $derived(einst.je_seite);
@@ -237,6 +251,18 @@
   {/if}
   <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>
   {#if baeume}<Knopf art="neben" onclick={() => (baumAnlegen = true)}>Neuer Stammbaum</Knopf>{/if}
+  {#if historik && z.darfVerwalten}
+    {#if historikName === null}
+      <Knopf art="neben" onclick={() => (historikName = "")}>Neuer Historikbaum</Knopf>
+    {:else}
+      <form class="historikneu" onsubmit={(e) => (e.preventDefault(), legeHistorikAn())}>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input bind:value={historikName} aria-label="Name des neuen Historikbaums" placeholder="etwa Die Länder von Verltria" autofocus />
+        <Knopf art="haupt" type="submit" disabled={!historikName.trim()}>Anlegen</Knopf>
+        <Knopf art="still" onclick={() => (historikName = null)}>Abbrechen</Knopf>
+      </form>
+    {/if}
+  {/if}
 </div>
 
 {#if baumAnlegen}
@@ -282,6 +308,11 @@
 
 {#if fehler}
   <Hinweis art="fehler">{fehler}</Hinweis>
+{:else if liste && liste.kacheln.length === 0 && historik}
+  <div class="historikleer">
+    <img src={chronikbild} alt="" />
+    <p class="leise">Noch kein Historikbaum. Ein Historikbaum zeigt Länder, Dynastien und Organisationen als Balken auf einem Zeitstrahl.</p>
+  </div>
 {:else if liste && liste.kacheln.length === 0}
   <p class="leer leise">In dieser Auswahl steht noch kein Artikel.</p>
 {:else if liste}
@@ -482,6 +513,33 @@
     align-items: center;
     justify-content: center;
     gap: var(--abstand-4);
+  }
+  .historikneu {
+    display: inline-flex;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .historikneu input {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  .historikleer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    align-items: center;
+    padding: var(--abstand-4);
+    text-align: center;
+  }
+  .historikleer img {
+    width: min(36rem, 100%);
+    border-radius: var(--ecke-2);
+    box-shadow: var(--schatten-2);
   }
   .leer {
     text-align: center;

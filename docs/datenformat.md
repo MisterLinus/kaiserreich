@@ -906,7 +906,18 @@ stammbaum:
   linien:                         # nur Linien mit einem Platzhalter
     - { von: kanka1234567, art: eltern, nach: platz-k3j9 }
   wappen_aus: true                # nur wenn die Wappen ausgeblendet sind
+  namen_aus: true                 # nur wenn die Namen an Linien ausgeblendet sind
+  textgroesse: 140                # Schriftgröße der Namen in Prozent (50 bis 200), fehlt bei 100
+  einrasten_aus: true             # nur wenn beim Ziehen nichts einrastet
+  weiter:                         # Verweis-Pfeile: hier geht die Linie in einem anderen Baum weiter
+    - { personen: [kanka1234567, platz-k3j9], baum: kanka7777777 }
 ```
+
+- Ein Platzhalter kann `rahmen` tragen. Wird er ein Artikel, wird daraus der
+  `rahmen` des Artikels.
+- `weiter` nennt eine Person oder ein Paar und den Stammbaum, in dem die Linie
+  weitergeht. Fehlt eine der Personen im Baum, fällt der Pfeil beim Speichern
+  weg. Ist der Zielbaum geheim, fehlt der Pfeil für Spieler ganz.
 
 - Eine Beziehung `{ art: eltern, ziel: X }` bei Artikel A heißt: X ist ein
   Elternteil von A. Gegenstücke (etwa `kind`) speichert die App immer beim
@@ -925,6 +936,37 @@ stammbaum:
   Baums ist. Über dem Baum steht das Wappen der Familie.
 - Ein erneuter Kanka-Import behält die Beziehungen aus der App, ergänzt die aus
   Kanka und behält `rahmen` und `stammbaum`.
+
+### Historikbäume
+
+Ein Historikbaum ist ein Artikel in der Unter-Kategorie „Historikbäume“ der
+Kategorie, in der die Kalender stehen (sonst Welt-Zeit). Fehlt die
+Unter-Kategorie, legt die App sie beim ersten Öffnen über die Seitensuche an.
+Sein Kopf trägt `historik`. Zeiten sind durchgezählte Tage, damit ein Balken
+in jedem Kalender an derselben Stelle steht.
+
+```yaml
+historik:
+  kalender: kanka1111111          # Kalender der Achse; ohne Angabe der Standardkalender
+  lebensdaten_aus: true           # nur wenn Geburten und Tode ausgeblendet sind
+  einrasten_aus: true             # nur wenn beim Ziehen nichts einrastet
+  zeilen:
+    - id: zeile-18f2679
+      artikel: kanka2222222       # das Land, die Dynastie, die Organisation
+      von: 1840220                # erster Tag
+      bis: 2010455                # letzter Tag; fehlt er, läuft der Balken bis heute
+      farbe: rot                  # eine der Monatsfarben; ohne Angabe der Reihe nach
+      eintraege: [kanka3333333]   # von Hand zugeordnete Kriege, Ereignisse, Personen
+    - { id: zeile-1a, name: Nordprovinz, unter: zeile-18f2679, von: 1900000, sicht: spielleiter }
+```
+
+- Eine neue Zeile übernimmt die Zeit ihres Artikels. Danach bestimmt der Baum,
+  wo der Balken steht; den Artikel ändert die App nur, wenn die Spielleitung
+  es beim Ziehen bestätigt.
+- `unter` hängt eine Zeile unter eine andere. Ringe löst die App beim
+  Speichern auf.
+- Geheime Zeilen fehlen für Spieler samt allem, was unter ihnen hängt, ebenso
+  Zeilen und Einträge zu geheimen Artikeln.
 
 ### Familien-Datei
 

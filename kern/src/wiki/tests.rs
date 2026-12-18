@@ -2507,7 +2507,24 @@ fn codewortwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
             "Grafenbaum",
             "welt",
             "Orte",
-            "stammbaum:\n  rahmen: holz\n  personen:\n  - { id: graf00001, x: 0, y: 0 }\n  - { id: zora00001, x: 100, y: 0 }\n  - { id: xylofantkind, x: 50, y: 100 }\n  - { id: platz-1, name: Unbekannte Mutter, x: 200, y: 0 }\n  linien:\n  - { von: graf00001, art: ehe, nach: platz-1, name: Xylofantlinie, sicht: spielleiter }\n  - { von: zora00001, art: ehe, nach: platz-1 }\n",
+            "stammbaum:\n  rahmen: holz\n  personen:\n  - { id: graf00001, x: 0, y: 0 }\n  - { id: zora00001, x: 100, y: 0 }\n  - { id: xylofantkind, x: 50, y: 100 }\n  - { id: platz-1, name: Unbekannte Mutter, x: 200, y: 0 }\n  linien:\n  - { von: graf00001, art: ehe, nach: platz-1, name: Xylofantlinie, sicht: spielleiter }\n  - { von: zora00001, art: ehe, nach: platz-1 }\n  weiter:\n  - { personen: [graf00001, zora00001], baum: xylofbaum }\n  - { personen: [zora00001], baum: baum00002 }\n",
+            "",
+        ),
+    );
+    // Ein geheimer Stammbaum, auf den ein Verweis-Pfeil zeigt, und ein offener.
+    schreibe(a, "Familien/Geheimbaum.md", &geheim("xylofbaum", "Xylofant-Baum", "welt", "Orte", "stammbaum:\n  personen:\n  - { id: graf00001, x: 0, y: 0 }\n", ""));
+    schreibe(a, "Familien/Offenbaum.md", &artikel("baum00002", "Offener Baum", "welt", "Orte", "stammbaum:\n  personen:\n  - { id: zora00001, x: 0, y: 0 }\n", ""));
+    // Ein Historikbaum mit geheimer Zeile, einer Zeile zu einem geheimen
+    // Artikel, einer Zeile darunter und geheimen Ereignissen.
+    schreibe(
+        a,
+        "Welt-Zeit/Historik.md",
+        &artikel(
+            "hist00001",
+            "Länder der Welt",
+            "welt-zeit",
+            "Kalender",
+            "historik:\n  zeilen:\n  - { id: zeile-offen, name: Offenes Reich, von: 0, bis: 4000, eintraege: [graf00001, xylofantrat, xylofantkind] }\n  - { id: zeile-geheim, name: Xylofantreich, von: 100, sicht: spielleiter }\n  - { id: zeile-unter, name: Xylofantprovinz, unter: zeile-geheim, von: 200, bis: 300 }\n  - { id: zeile-volk, artikel: xylofantvolk, von: 50, bis: 60 }\n",
             "",
         ),
     );
@@ -2562,6 +2579,7 @@ fn alles_lesbare(w: &Wiki, einst: &Wikieinstellungen) -> String {
         aus.push(j(serde_json::to_string(&w.stammbaeume_zu(k.als_str()))));
     }
     aus.push(j(serde_json::to_string(&w.stammbaum("baum00001").unwrap())));
+    aus.push(j(serde_json::to_string(&w.historikbaum("hist00001", einst).unwrap())));
     for kal in ["grund0001", "epoch0001", "fuenf0001"] {
         aus.push(j(serde_json::to_string(&w.kalenderblatt(kal, Some(0), 3, true, true, einst).unwrap())));
         aus.push(j(serde_json::to_string(&w.kalenderblatt(kal, None, 3, true, true, einst).unwrap())));
@@ -2578,7 +2596,7 @@ fn spieler_bekommen_kein_einziges_geheimnis_zu_sehen() {
 
     // Die Spielleitung sieht alles: Das Codewort steht in jedem Versteck.
     let leitung = alles_lesbare(&Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&einst), &einst);
-    for versteck in ["xylofant-rat", "plant den umsturz", "xylofant-alter", "xylofantbund", "xylofantkind", "xylofantvater", "xylofantlinie", "xylofantmond", "xylofantfest", "xylofant für anna"] {
+    for versteck in ["xylofant-baum", "xylofantreich", "xylofantprovinz", "xylofant-rat", "plant den umsturz", "xylofant-alter", "xylofantbund", "xylofantkind", "xylofantvater", "xylofantlinie", "xylofantmond", "xylofantfest", "xylofant für anna"] {
         assert!(leitung.contains(versteck), "die Spielleitung sieht „{versteck}“");
     }
 
@@ -2609,6 +2627,11 @@ fn spieler_bekommen_kein_einziges_geheimnis_zu_sehen() {
     let baum = w.stammbaum("baum00001").unwrap();
     assert_eq!(baum.personen.len(), 3, "die geheime Person fehlt ganz");
     assert_eq!(baum.linien.iter().filter(|l| l.im_baum).count(), 1, "die geheime Linie fehlt, die offene bleibt");
+    assert_eq!(baum.verweise.iter().map(|p| p.baum.as_str()).collect::<Vec<_>>(), ["baum00002"], "der Pfeil zum geheimen Baum fehlt, der offene bleibt");
+    assert_eq!(baum.roh.weiter.len(), 1, "auch die gespeicherte Fassung verrät den geheimen Baum nicht");
+    let h = w.historikbaum("hist00001", &einst).unwrap();
+    assert_eq!(h.zeilen.iter().map(|z| z.id.as_str()).collect::<Vec<_>>(), ["zeile-offen"], "geheime Zeilen fehlen samt allem, was unter ihnen hängt");
+    assert_eq!(h.zeilen[0].marken.iter().map(|m| (m.kennung.as_str(), m.art.as_str())).collect::<Vec<_>>(), [("graf00001", "geburt")], "geheime Ereignisse fehlen");
     // Geheime Artikel gibt es für Spieler gar nicht.
     for k in ["xylofantrat", "xylofantkind", "xylofantanna"] {
         assert!(w.ansicht(k, &einst).is_err(), "{k}");
@@ -2790,4 +2813,174 @@ fn alter_stimmt_im_gewaehlten_jahr_auch_ueber_die_zeitenwende() {
     assert!(w.ansicht("zwergin01", &einst).unwrap().alter.unwrap().beim_tod);
     let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "700", false, false);
     assert!(w.ansicht("zwerg0001", &einst).unwrap().alter.is_none(), "700 ist der Zwerg noch nicht geboren");
+}
+
+// ---------- Schritt 6: Stammbaum nachbessern und Historikbäume ----------
+
+#[test]
+fn platzhalter_behaelt_seinen_rahmen_und_pfeile_folgen_den_personen() {
+    use crate::artikel::kopf::{Baumperson, Baumverweis};
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let mut aufbau = b.aufbau().unwrap();
+    aufbau.kategorien.iter_mut().find(|k| k.kennung == "welt-zeit").unwrap().unter.push("Stammbäume".into());
+    b.speichere_aufbau(&aufbau).unwrap();
+    let medien = b.medien_ordner();
+    v.aktualisiere().unwrap();
+    let baum = Wiki::neu(&v, &aufbau, &medien).lege_stammbaum_an("Erster Baum", "gewoehnlich-gold", None).unwrap();
+    let ziel = Wiki::neu(&v, &aufbau, &medien).lege_stammbaum_an("Zweiter Baum", "gewoehnlich-gold", None).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let mut roh = w.stammbaum(baum.als_str()).unwrap().roh;
+    roh.personen.push(Baumperson { id: "berta0001".into(), name: None, rahmen: None, x: 0.0, y: 0.0 });
+    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some("Unbekannt".into()), rahmen: Some("kleiner-adel-rot".into()), x: 200.0, y: 0.0 });
+    roh.weiter.push(Baumverweis { personen: vec!["berta0001".into(), "platz-1".into()], baum: ziel.clone() });
+    roh.weiter.push(Baumverweis { personen: vec!["weg000001".into()], baum: ziel.clone() });
+    roh.textgroesse = Some(900);
+    w.speichere_stammbaum(baum.als_str(), roh).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let a = w.stammbaum(baum.als_str()).unwrap();
+    assert_eq!(a.roh.weiter.len(), 1, "ein Pfeil zu Personen, die nicht im Baum stehen, fällt weg");
+    assert_eq!(a.roh.textgroesse, Some(200), "die Schriftgröße bleibt zwischen 50 und 200 %");
+    assert_eq!(a.verweise.len(), 1);
+    assert_eq!((a.verweise[0].titel.as_str(), a.verweise[0].fehlt), ("Zweiter Baum", false));
+    assert_eq!(a.baeume.iter().map(|b| b.titel.as_str()).collect::<Vec<_>>(), ["Zweiter Baum"], "Ziele sind die anderen Bäume");
+    let platz = a.personen.iter().find(|p| p.id == "platz-1").unwrap();
+    assert_eq!(platz.rahmen, "kleiner-adel-rot", "ein Platzhalter hat seinen eigenen Rahmen");
+
+    // Umgewandelt behält er ihn als Rahmen des Artikels, und der Pfeil zeigt auf den neuen Artikel.
+    let neu = w.wandle_platzhalter(baum.als_str(), "platz-1", "lebewesen", Some("NPC")).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let a = w.stammbaum(baum.als_str()).unwrap();
+    let person = a.personen.iter().find(|p| p.id == neu.als_str()).unwrap();
+    assert_eq!((person.rahmen.as_str(), person.eigener_rahmen.as_deref()), ("kleiner-adel-rot", Some("kleiner-adel-rot")));
+    assert_eq!(a.roh.weiter[0].personen, ["berta0001".to_string(), neu.als_str().to_string()]);
+    assert_eq!(v.lies(&neu).unwrap().kopf.rahmen.as_deref(), Some("kleiner-adel-rot"));
+
+    // Wird der Zielbaum gelöscht, zeigt die Spielleitung einen blassen Pfeil.
+    let pfad = v.datei(&ziel).unwrap().to_path_buf();
+    fs::remove_file(pfad).unwrap();
+    v.aktualisiere().unwrap();
+    let a = Wiki::neu(&v, &aufbau, &medien).stammbaum(baum.als_str()).unwrap();
+    assert!(a.verweise[0].fehlt);
+}
+
+fn historikwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+    let (ort, mut v, mut aufbau) = kalenderwelt();
+    let a = ort.path();
+    aufbau.kategorien.iter_mut().find(|k| k.kennung == "welt-zeit").unwrap().unter.push("Historikbäume".into());
+    schreibe(a, "Voelker/Reich.md", &artikel("reich0001", "Altes Reich", "voelker", "Sterbliche", "zeit:\n  von: 788\n  bis: 1211\n  kalender: grund0001\n", ""));
+    schreibe(a, "Voelker/Bund.md", &artikel("bund00001", "Neuer Bund", "voelker", "Sterbliche", "zeit:\n  von: 1211-02-03\n  kalender: grund0001\n", ""));
+    schreibe(a, "Ereignisse/Krieg.md", &artikel("krieg0001", "Großer Krieg", "ereignisse", "", "zeit:\n  von: 1200\n  bis: 1205\n  kalender: grund0001\n", ""));
+    schreibe(a, "Ereignisse/Fest.md", &artikel("fest00001", "Krönung", "ereignisse", "", "zeit:\n  von: 1210\n  kalender: grund0001\n", ""));
+    schreibe(a, "Lebewesen/NPC/Kaiser.md", &artikel("kaiser001", "Kaiser", "lebewesen", "NPC", "bild: kaiser.png\nzeit:\n  von: 1150\n  bis: 1227\n  kalender: grund0001\n", ""));
+    v.aktualisiere().unwrap();
+    (ort, v, aufbau)
+}
+
+#[test]
+fn historikbaum_anlegen_zeigen_und_speichern() {
+    let (ort, mut v, aufbau) = historikwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(w.historik_ort(), Some(("welt-zeit".into(), "Historikbäume".into())));
+    let k = w.lege_historikbaum_an("Länder").unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert!(w.ansicht(k.als_str(), &einst).unwrap().ist_historik);
+    let leer = w.historikbaum(k.als_str(), &einst).unwrap();
+    assert!(leer.zeilen.is_empty() && leer.gegenwart.is_some());
+
+    // Eine neue Zeile übernimmt die Zeit ihres Artikels: ganzes Jahr bis ganzes Jahr.
+    let kal = w.kalender_von(Some(&Kennung::parse("grund0001").unwrap()), None).unwrap().clone();
+    let reich = w.historikzeile("reich0001").unwrap();
+    assert_eq!(reich.von, Some(kal.tageszahl_roh(788, 1, 1)));
+    assert_eq!(reich.bis, Some(kal.tageszahl_roh(1212, 1, 1) - 1), "„bis 1211“ meint das Ende von 1211");
+    let bund = w.historikzeile("bund00001").unwrap();
+    let mut baum = leer.roh.clone();
+    let mut provinz = crate::artikel::kopf::Historikzeile { id: "provinz".into(), name: Some("  Provinz  ".into()), unter: Some(reich.id.clone()), von: Some(500), bis: Some(100), ..Default::default() };
+    provinz.eintraege = vec![Kennung::parse("krieg0001").unwrap(), Kennung::parse("krieg0001").unwrap()];
+    let mut reich = reich;
+    reich.eintraege = vec![Kennung::parse("kaiser001").unwrap(), Kennung::parse("fest00001").unwrap()];
+    // Reihenfolge absichtlich durcheinander, dazu ein Ring und eine doppelte Kennung.
+    let ring = crate::artikel::kopf::Historikzeile { id: "ring".into(), unter: Some("ring".into()), ..Default::default() };
+    baum.zeilen = vec![provinz.clone(), bund.clone(), reich.clone(), ring, crate::artikel::kopf::Historikzeile { id: "provinz".into(), ..Default::default() }];
+    w.speichere_historikbaum(k.als_str(), baum).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let h = w.historikbaum(k.als_str(), &einst).unwrap();
+    let roh_provinz = h.roh.zeilen.iter().find(|z| z.id == "provinz").unwrap();
+    assert_eq!(roh_provinz.name.as_deref(), Some("Provinz"));
+    assert_eq!((roh_provinz.von, roh_provinz.bis), (Some(100), Some(500)), "vertauschte Zeiten werden getauscht");
+    assert_eq!(roh_provinz.eintraege.len(), 1, "doppelte Zuordnungen fallen weg");
+    assert_eq!(roh_provinz.unter.as_deref(), Some(reich.id.as_str()), "eine Oberzeile darf auch weiter unten stehen");
+    assert_eq!(h.roh.zeilen.len(), 4, "doppelte Kennungen fallen weg");
+    assert_eq!(h.roh.zeilen.iter().find(|z| z.id == "ring").unwrap().unter, None, "eine Zeile hängt nie unter sich selbst");
+
+    // Unterzeilen erscheinen gleich unter ihrer Oberzeile.
+    let mut baum = h.roh.clone();
+    baum.zeilen.iter_mut().find(|z| z.id == "provinz").unwrap().unter = Some(reich.id.clone());
+    let p = baum.zeilen.iter().position(|z| z.id == "provinz").unwrap();
+    let provinz = baum.zeilen.remove(p);
+    baum.zeilen.push(provinz);
+    w.speichere_historikbaum(k.als_str(), baum).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let h = w.historikbaum(k.als_str(), &einst).unwrap();
+    let reihe: Vec<(&str, usize)> = h.zeilen.iter().map(|z| (z.titel.as_str(), z.ebene)).collect();
+    assert_eq!(reihe, [("Neuer Bund", 0), ("Altes Reich", 0), ("Provinz", 1), ("Ohne Namen", 0)]);
+    let bund = &h.zeilen[0];
+    assert!(bund.offen && bund.bis.is_none(), "ohne Ende läuft der Balken bis heute");
+    assert!(bund.zeit_text.starts_with("seit 3. G2 1211"), "{}", bund.zeit_text);
+    let reich = &h.zeilen[1];
+    assert_eq!(reich.marken.iter().map(|m| m.art.as_str()).collect::<Vec<_>>(), ["geburt", "ereignis", "tod"]);
+    assert!(reich.marken[0].bild.as_deref().is_some_and(|b| b.ends_with("kaiser.png")), "Geburt und Tod zeigen das Bild der Person");
+    let krieg = &h.zeilen[2].marken[0];
+    assert_eq!(krieg.art, "krieg", "„Krieg“ im Titel macht gekreuzte Schwerter");
+    assert!(krieg.bis.is_some(), "ein Krieg mit Ende hat eine Dauer");
+    assert!(h.von < reich.von.unwrap() && h.bis > h.gegenwart.unwrap());
+    assert!(h.jahre.iter().any(|j| j.jahr == 1000));
+
+    // Geburten und Tode lassen sich ausschalten.
+    let mut baum = h.roh.clone();
+    baum.lebensdaten_aus = true;
+    w.speichere_historikbaum(k.als_str(), baum).unwrap();
+    v.aktualisiere().unwrap();
+    let h = Wiki::neu(&v, &aufbau, &medien).historikbaum(k.als_str(), &einst).unwrap();
+    assert_eq!(h.zeilen[1].marken.iter().map(|m| m.art.as_str()).collect::<Vec<_>>(), ["ereignis"]);
+
+    // Zeitangaben als Text im Kalender des Baums.
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(w.historik_tage(None, "1211", &einst).unwrap(), (kal.tageszahl_roh(1211, 1, 1), kal.tageszahl_roh(1212, 1, 1) - 1));
+    assert!(w.historik_tage(None, "45. G1 1211", &einst).is_err());
+}
+
+#[test]
+fn artikelzeit_aus_dem_balken_behaelt_die_genauigkeit_und_laesst_sich_zuruecknehmen() {
+    let (ort, mut v, aufbau) = historikwelt();
+    let medien = ort.path().join("medien");
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let kal = w.kalender_von(Some(&Kennung::parse("grund0001").unwrap()), None).unwrap().clone();
+    let vorher = v.lies(&Kennung::parse("reich0001").unwrap()).unwrap().kopf.zeit;
+    // Der Balken wanderte um zehn Jahre und ein paar Tage.
+    let alt = w.setze_artikelzeit_aus_tagen("reich0001", Some(kal.tageszahl_roh(798, 2, 7)), Some(kal.tageszahl_roh(1221, 5, 3))).unwrap();
+    v.aktualisiere().unwrap();
+    let zeit = v.lies(&Kennung::parse("reich0001").unwrap()).unwrap().kopf.zeit.unwrap();
+    assert_eq!(zeit.von.unwrap(), Weltdatum::jahr(798), "stand dort nur ein Jahr, steht dort wieder nur ein Jahr");
+    assert_eq!(zeit.bis.unwrap(), Weltdatum::jahr(1221));
+    assert_eq!(zeit.kalender.as_ref().map(Kennung::als_str), Some("grund0001"));
+    // Ein Datum mit Tag bleibt eines mit Tag.
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    w.setze_artikelzeit_aus_tagen("bund00001", Some(kal.tageszahl_roh(1212, 4, 9)), None).unwrap();
+    v.aktualisiere().unwrap();
+    let bund = v.lies(&Kennung::parse("bund00001").unwrap()).unwrap().kopf.zeit.unwrap();
+    assert_eq!(bund.von.unwrap(), Weltdatum::tag(1212, 4, 9));
+    // Zurück: Die alte Zeit steht wieder genau so da.
+    assert_eq!(alt, vorher);
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    w.setze_artikelzeit("reich0001", alt).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.lies(&Kennung::parse("reich0001").unwrap()).unwrap().kopf.zeit, vorher);
 }

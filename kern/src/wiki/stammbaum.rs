@@ -50,6 +50,31 @@ pub struct Baumansicht {
     pub personen: Vec<Baumknoten>,
     pub linien: Vec<Baumverbindung>,
     pub arten: Vec<Linienart>,
+    /// Die Verweis-Pfeile: Hier geht es in einem anderen Baum weiter.
+    pub verweise: Vec<Baumpfeil>,
+    /// Alle Stammbäume der Welt, als Ziele für einen Verweis-Pfeil.
+    pub baeume: Vec<Baumziel>,
+}
+
+/// Ein Verweis-Pfeil unter einer Person oder einem Paar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Baumpfeil {
+    pub personen: Vec<String>,
+    pub baum: String,
+    /// Der Titel des Zielbaums, sonst ein Hinweis, dass er fehlt.
+    pub titel: String,
+    /// Wappen der Familie des Zielbaums.
+    pub wappen: Option<String>,
+    /// Der Zielbaum ist gelöscht (nur die Spielleitung sieht den Pfeil dann).
+    pub fehlt: bool,
+}
+
+/// Ein Stammbaum als mögliches Ziel eines Verweises.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Baumziel {
+    pub kennung: String,
+    pub titel: String,
+    pub familie: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -313,7 +338,31 @@ impl Wiki<'_> {
         for l in &baum.linien {
             linie(self, &l.von, &l.art, &l.nach, l.name.as_ref(), l.sicht.as_ref(), true, &mut linien);
         }
+        let verweise = baum
+            .weiter
+            .iter()
+            .filter(|w| !w.personen.is_empty() && w.personen.iter().all(|p| ids.contains(p.as_str())))
+            .filter_map(|w| match self.verzeichnis.finde(&w.baum) {
+                Some(e) => {
+                    let familie = e.such.stammbaum.as_ref().and_then(|(f, _)| f.clone());
+                    let wappen = familie.as_deref().and_then(|f| self.verzeichnis.finde_str(f)).and_then(|f| self.bildpfad(&f.bild)).or_else(|| self.bildpfad(&e.bild));
+                    Some(Baumpfeil { personen: w.personen.clone(), baum: w.baum.als_str().to_string(), titel: e.titel.clone(), wappen, fehlt: false })
+                }
+                // Spieler sehen einen Pfeil ins Nichts gar nicht.
+                None if self.verzeichnis.ist_sicht() => None,
+                None => Some(Baumpfeil { personen: w.personen.clone(), baum: w.baum.als_str().to_string(), titel: "Zielbaum fehlt".into(), wappen: None, fehlt: true }),
+            })
+            .collect();
+        let mut baeume: Vec<Baumziel> = self
+            .verzeichnis
+            .eintraege()
+            .filter(|e| e.kennung != artikel.kopf.id)
+            .filter_map(|e| e.such.stammbaum.as_ref().map(|(f, _)| Baumziel { kennung: e.kennung.als_str().to_string(), titel: e.titel.clone(), familie: f.clone() }))
+            .collect();
+        baeume.sort_by(|a, b| super::vergleich(&a.titel, &b.titel));
         Ok(Baumansicht {
+            verweise,
+            baeume,
             kennung: artikel.kopf.id.als_str().to_string(),
             titel: artikel.kopf.titel.clone(),
             familie: baum.familie.as_ref().and_then(|f| self.bezug(f)),
@@ -335,6 +384,8 @@ impl Wiki<'_> {
     pub fn speichere_stammbaum(&self, kennung: &str, mut neu: Stammbaum) -> Ergebnis<()> {
         let mut gesehen = HashSet::new();
         neu.personen.retain(|p| !p.id.trim().is_empty() && gesehen.insert(p.id.clone()));
+        neu.weiter.retain(|w| !w.personen.is_empty() && w.personen.iter().all(|p| gesehen.contains(p)));
+        neu.textgroesse = neu.textgroesse.map(|t| t.clamp(50, 200)).filter(|t| *t != 100);
         for p in &mut neu.personen {
             p.name = p.name.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
         }
@@ -460,7 +511,7 @@ impl Wiki<'_> {
             .collect();
         // Die Kachel des Baums zeigt das Wappen der Familie.
         let bild = familie.as_ref().and_then(|f| self.verzeichnis.finde(f)).and_then(|e| e.bild.clone());
-        let baum = Stammbaum { rahmen: rahmen.to_string(), familie, personen, linien: Vec::new(), wappen_aus: false };
+        let baum = Stammbaum { rahmen: rahmen.to_string(), familie, personen, ..Default::default() };
         schreiben::lege_an_mit(self.verzeichnis, self.aufbau, titel, &typ, Some(&unter), None, |k| {
             k.stammbaum = Some(baum);
             k.bild = bild;
@@ -474,12 +525,22 @@ impl Wiki<'_> {
         let (_, _, mut b) = self.baum_lesen(baum)?;
         let person = b.personen.iter().find(|p| p.id == platz && ist_platzhalter(&p.id)).ok_or_else(|| Fehler::ArtikelFehlt(platz.to_string()))?;
         let name = person.name.clone().unwrap_or_else(|| "Unbekannt".into());
-        let neu = schreiben::lege_an(self.verzeichnis, self.aufbau, &name, typ, unter, None)?;
+        // Der Rahmen des Platzhalters wird der eigene Rahmen des neuen Charakters.
+        let rahmen = person.rahmen.clone().filter(|r| !r.trim().is_empty());
+        let neu = schreiben::lege_an_mit(self.verzeichnis, self.aufbau, &name, typ, unter, None, |k| k.rahmen = rahmen)?;
         let id = neu.als_str().to_string();
         for p in &mut b.personen {
             if p.id == platz {
                 p.id = id.clone();
                 p.name = None;
+                p.rahmen = None;
+            }
+        }
+        for w in &mut b.weiter {
+            for p in &mut w.personen {
+                if p == platz {
+                    *p = id.clone();
+                }
             }
         }
         let mut bleiben = Vec::new();

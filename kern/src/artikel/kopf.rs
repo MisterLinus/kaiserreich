@@ -85,6 +85,9 @@ pub struct Kopf {
     /// Nur bei Stammbäumen: wer darin steht und wo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stammbaum: Option<Stammbaum>,
+    /// Nur bei Historikbäumen: welche Zeilen darin stehen und wann.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub historik: Option<Historikbaum>,
     /// Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub absaetze: BTreeMap<AbsatzId, AbsatzAngaben>,
@@ -128,6 +131,7 @@ impl Kopf {
             beziehungen: Vec::new(),
             rahmen: None,
             stammbaum: None,
+            historik: None,
             absaetze: BTreeMap::new(),
             herkunft: Map::new(),
             erstellt: jetzt,
@@ -209,6 +213,75 @@ pub struct Stammbaum {
     /// Die Wappen der Häuser an den Personen sind ausgeblendet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wappen_aus: bool,
+    /// Die Namen an den Linien (etwa „Schwurbruder“) sind ausgeblendet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub namen_aus: bool,
+    /// Schriftgröße der Namen in Prozent; fehlt sie, gilt 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub textgroesse: Option<u16>,
+    /// Beim Ziehen rasten Personen nicht ein.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub einrasten_aus: bool,
+    /// Hier geht eine Linie in einem anderen Baum weiter (Verweis-Pfeil).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weiter: Vec<Baumverweis>,
+}
+
+/// Unter einer Person oder einem Paar geht die Linie in einem anderen
+/// Stammbaum weiter, etwa weil eine Tochter in eine andere Familie einheiratet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Baumverweis {
+    /// Die Person oder das Paar (Kennungen im Baum).
+    pub personen: Vec<String>,
+    /// Der Stammbaum, in dem es weitergeht.
+    pub baum: Kennung,
+}
+
+/// Ein Historikbaum: Zeilen für Länder, Dynastien oder Organisationen auf
+/// einem Zeitstrahl. Wo ein Balken steht, bestimmt der Baum selbst; der
+/// Artikel der Zeile ändert sich nur, wenn man es beim Verschieben will.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Historikbaum {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zeilen: Vec<Historikzeile>,
+    /// Geburten und Tode der zugeordneten Personen sind ausgeblendet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lebensdaten_aus: bool,
+    /// Beim Ziehen rasten Balken nicht ein.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub einrasten_aus: bool,
+    /// Der Kalender der Zeitachse; fehlt er, gilt der Standardkalender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kalender: Option<Kennung>,
+}
+
+/// Eine Zeile im Historikbaum. Zeiten sind durchgezählte Tage (wie im Kern
+/// üblich), damit sie in jedem Kalender dasselbe meinen.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Historikzeile {
+    pub id: String,
+    /// Der Artikel der Zeile, etwa ein Land.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artikel: Option<Kennung>,
+    /// Ein eigener Name, nur für Zeilen ohne Artikel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Die Zeile, unter der diese hängt, etwa eine Dynastie unter ihrem Land.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unter: Option<String>,
+    /// Farbe des Balkens, etwa `#7a3b2e`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub von: Option<i64>,
+    /// Fehlt das Ende, läuft der Balken bis heute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bis: Option<i64>,
+    /// Von Hand zugeordnete Ereignisse und Personen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eintraege: Vec<Kennung>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sicht: Option<Sicht>,
 }
 
 /// Eine Person im Baum: ein Artikel oder ein Platzhalter (Kennung beginnt

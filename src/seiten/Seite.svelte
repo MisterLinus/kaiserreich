@@ -13,6 +13,7 @@
   import Sprecherseite from "./Sprecherseite.svelte";
   import Listenseite from "./Listenseite.svelte";
   import Stammbaumseite from "./Stammbaumseite.svelte";
+  import Historikseite from "./Historikseite.svelte";
   import Kalenderseite from "./Kalenderseite.svelte";
   import Kalenderansicht from "./Kalenderansicht.svelte";
   import Verlinkungsseite from "./Verlinkungsseite.svelte";
@@ -35,7 +36,7 @@
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -60,6 +61,8 @@
     {#key seite}<Bearbeitungsseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "stammbaum"}
     {#key seite}<Stammbaumseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
+  {:else if wiki?.art === "historik"}
+    {#key seite}<Historikseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "kalender"}
     {#key seite}<Kalenderseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "kalenderansicht"}

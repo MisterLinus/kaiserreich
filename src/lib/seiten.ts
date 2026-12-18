@@ -35,6 +35,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "verlinkung") return "Verlinkung";
   if (w?.art === "listen") return "Listen";
   if (w?.art === "stammbaum") return `Stammbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
+  if (w?.art === "historik") return `Historikbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalender") return `Kalender bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalenderansicht") return `Kalender: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "leseecke") return "Lese-Ecke";
@@ -51,6 +52,8 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
     davon ab, unter welcher Kategorie die Unter-Kategorie „Stammbäume“ steht;
     das klärt erst das Öffnen (siehe Zustand.fuehreAus). */
 export const stammbaeumeziel = (bereich: string) => `stammbaeume:${bereich}`;
+/** Ebenso für die Historikbäume einer Welt; fehlt die Unter-Kategorie, legt die Spielleitung sie an. */
+export const historikziel = (bereich: string) => `historikbaeume:${bereich}`;
 
 /** Alle Seiten, die man derzeit direkt ansteuern kann. */
 export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: string }[] {
@@ -71,6 +74,7 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
         { seite: leseeckenseite(b.id), titel: `Lese-Ecke ${b.name}` },
         { seite: praesentationenseite(b.id), titel: `Präsentationen ${b.name}` },
         { seite: stammbaeumeziel(b.id), titel: `Stammbäume ${b.name}` },
+        { seite: historikziel(b.id), titel: `Historikbäume ${b.name}` },
       ];
     }),
   ];

@@ -196,6 +196,22 @@ pub fn stammbaeume_zu_familien(bereich: &Arbeitsbereich, verzeichnis: &Verzeichn
     Ok(anzahl)
 }
 
+/// Sorgt dafür, dass es die Unter-Kategorie „Historikbäume“ gibt, in der
+/// genannten Kategorie (die der Kalender). Liefert, ob sie neu ist.
+pub fn historik_unter(bereich: &Arbeitsbereich, kategorie: &str) -> Ergebnis<bool> {
+    use super::historik::UNTER;
+    use super::suche::grundform;
+    let mut aufbau = bereich.aufbau()?;
+    let ziel = grundform(UNTER);
+    if aufbau.kategorien.iter().any(|k| k.unter.iter().any(|u| grundform(u) == ziel)) {
+        return Ok(false);
+    }
+    let Some(k) = aufbau.kategorien.iter_mut().find(|k| k.kennung == kategorie) else { return Ok(false) };
+    k.unter.push(UNTER.to_string());
+    bereich.speichere_aufbau(&aufbau)?;
+    Ok(true)
+}
+
 /// Eine freie Kennung für eine neue Kategorie oder ein neues Feld, aus dem Namen.
 pub fn neue_kennung(name: &str, vergeben: &[&str]) -> String {
     let mut k = String::new();

@@ -3781,6 +3781,68 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(legeStammbaumAn).toHaveBeenCalledWith("abcdefgh12345", "Stammbaum Anna", "hoher-adel-gold", "anna00001"));
       expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
     });
+
+    // Schritt 6: Verweis-Pfeil, Ansichtsschalter und Rahmen für Platzhalter.
+    it("setzt einen Verweis-Pfeil, fragt nach den Kindern und öffnet den Zielbaum", async () => {
+      const b = baum();
+      b.personen.push({ id: "kind00001", titel: "Kind", platzhalter: false, artikel: { ...bert, kennung: "kind00001", titel: "Kind" }, rahmen: "gewoehnlich-gold", eigener_rahmen: null, x: 100, y: 330, symbole: [] });
+      b.roh.personen!.push({ id: "kind00001", x: 100, y: 330 });
+      b.linien.push({ von: "kind00001", art: "eltern", artname: "Elternteil", nach: "anna00001", name: null, eltern: true, nur_spielleitung: false, im_baum: false });
+      b.baeume = [{ kennung: "baum00002", titel: "Stammbaum Huber", familie: null }];
+      let gespeichert: Stammbaum | null = null;
+      vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, x) => void (gespeichert = x));
+      await oeffneBaum(b);
+      await fireEvent.click(screen.getByRole("button", { name: "Anna: Rahmen, Linien und mehr" }));
+      const fenster = within(screen.getByRole("dialog", { name: "Anna" }));
+      await fireEvent.change(fenster.getByRole("combobox", { name: "Pfeil für" }), { target: { value: "bert00001" } });
+      await fireEvent.change(fenster.getByRole("combobox", { name: "Stammbaum, in dem es weitergeht" }), { target: { value: "baum00002" } });
+      await fireEvent.click(fenster.getByRole("button", { name: "Pfeil setzen" }));
+      const frage = within(await screen.findByRole("dialog", { name: "Kinder im Baum" }));
+      expect(frage.getByText(/Kind\./)).toBeTruthy();
+      await fireEvent.click(frage.getByRole("button", { name: "Herausnehmen" }));
+      await waitFor(() => expect(gespeichert).not.toBeNull());
+      expect(gespeichert!.weiter).toEqual([{ personen: ["anna00001", "bert00001"], baum: "baum00002" }]);
+      expect(gespeichert!.personen?.some((p) => p.id === "kind00001"), "das Kind steht nur noch im Zielbaum").toBe(false);
+
+      // Der Pfeil steht unter dem Paar und öffnet den anderen Baum.
+      vi.mocked(ladeStammbaum).mockImplementation(async () => ({ ...b, verweise: [{ personen: ["anna00001", "bert00001"], baum: "baum00002", titel: "Stammbaum Huber", wappen: "wappen/huber.png", fehlt: false }] }));
+      await fireEvent.click(screen.getByRole("button", { name: "Größer" }));
+      await druecke("z", { ctrlKey: true });
+      const pfeil = await screen.findByRole("button", { name: "Linie geht weiter in Stammbaum Huber" });
+      expect(pfeil.querySelector(".pfeilwappen")).toBeTruthy();
+      await fireEvent.click(pfeil);
+      await waitFor(() => expect(ladeStammbaum).toHaveBeenLastCalledWith("abcdefgh12345", "baum00002"));
+    });
+
+    it("schaltet Namen an Linien, Schriftgröße und Einrasten je Baum", async () => {
+      const b = baum();
+      b.linien[0] = { ...b.linien[0], name: "Bund der Rosen" };
+      let gespeichert: Stammbaum | null = null;
+      // Gespeichertes kommt beim nächsten Laden zurück.
+      vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, x) => void ((gespeichert = x), (b.roh = x)));
+      await oeffneBaum(b);
+      expect(screen.getByText("Bund der Rosen")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Namen an Linien ausblenden" }));
+      await waitFor(() => expect(gespeichert?.namen_aus).toBe(true));
+      await waitFor(() => expect(screen.queryByText("Bund der Rosen")).toBeNull());
+      expect(screen.getByRole("button", { name: "Namen an Linien zeigen" })).toBeTruthy();
+      await fireEvent.change(screen.getByRole("combobox", { name: "Schriftgröße im Baum" }), { target: { value: "140" } });
+      await waitFor(() => expect(gespeichert?.textgroesse).toBe(140));
+      await fireEvent.click(screen.getByRole("button", { name: "Einrasten ausschalten" }));
+      await waitFor(() => expect(gespeichert?.einrasten_aus).toBe(true));
+    });
+
+    it("gibt einem Platzhalter einen eigenen Rahmen, ohne einen Artikel anzulegen", async () => {
+      let gespeichert: Stammbaum | null = null;
+      vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, x) => void (gespeichert = x));
+      vi.mocked(setzeRahmen).mockClear();
+      await oeffneBaum(baum());
+      await fireEvent.click(screen.getByRole("button", { name: "Unbekannte Mutter: Rahmen, Linien und mehr" }));
+      await fireEvent.click(within(screen.getByRole("dialog", { name: "Unbekannte Mutter" })).getByRole("radio", { name: "Kleiner Adel · Silber" }));
+      await waitFor(() => expect(gespeichert).not.toBeNull());
+      expect(gespeichert!.personen?.find((p) => p.id === "platz-x1")?.rahmen).toBe("kleiner-adel-silber");
+      expect(setzeRahmen).not.toHaveBeenCalled();
+    });
   });
 
   describe("Lese-Ecke", () => {

@@ -51,6 +51,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "wiki_listenblock",
     "wiki_listenabfrage",
     "wiki_stammbaum",
+    "wiki_historikbaum",
+    "wiki_historik_tage",
     "wiki_kalenderblatt",
     "wiki_kalenderdatum",
     // Das Weltjahr gilt nur für diese Ansicht und ändert keine Datei.

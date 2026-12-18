@@ -16,7 +16,9 @@ use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
 use kaiserreich_kern::leseecke::{self, LeseEcke, Leseansicht};
-use kaiserreich_kern::artikel::kopf::Stammbaum;
+use kaiserreich_kern::artikel::kopf::{Historikbaum, Historikzeile, Stammbaum};
+use kaiserreich_kern::wiki::historik::Historikansicht;
+use kaiserreich_kern::zeit::Zeitraum;
 use kaiserreich_kern::wiki::stammbaum::Baumansicht;
 use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
@@ -455,6 +457,67 @@ pub(crate) async fn wiki_rahmen_setzen(zustand: State<'_, Zustand>, id: String, 
 pub(crate) async fn wiki_platzhalter_umwandeln(zustand: State<'_, Zustand>, id: String, baum: String, platz: String, typ: String, unter: Option<String>) -> Result<String, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_wiki(&zustand, &id, |w, _| Ok(w.wandle_platzhalter(&baum, &platz, &typ, unter.as_deref())?.als_str().to_string()))
+}
+
+// ---------- Historikbäume (Schritt 6) ----------
+
+#[tauri::command]
+pub(crate) async fn wiki_historikbaum(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Historikansicht, Fehler> {
+    mit_wiki(&zustand, &id, |w, einst| w.historikbaum(&kennung, einst))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_historikbaum_speichern(zustand: State<'_, Zustand>, id: String, kennung: String, baum: Historikbaum) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.speichere_historikbaum(&kennung, baum))
+}
+
+/// Sorgt für die Unter-Kategorie „Historikbäume“ und liefert Kategorie und
+/// Unter-Kategorie, damit die Oberfläche sie öffnen kann.
+#[tauri::command]
+pub(crate) async fn wiki_historik_ort(zustand: State<'_, Zustand>, id: String) -> Result<Option<(String, String)>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let kategorie = mit_wiki(&zustand, &id, |w, _| Ok(w.historik_kategorie()))?;
+    if let Some(k) = kategorie {
+        mit_bereich(&zustand, &id, |_, _, bereich| aufbauen::historik_unter(bereich, &k))?;
+    }
+    mit_wiki(&zustand, &id, |w, _| Ok(w.historik_ort()))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_historikbaum_anlegen(zustand: State<'_, Zustand>, id: String, titel: String) -> Result<String, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let kategorie = mit_wiki(&zustand, &id, |w, _| Ok(w.historik_kategorie()))?;
+    if let Some(k) = kategorie {
+        mit_bereich(&zustand, &id, |_, _, bereich| aufbauen::historik_unter(bereich, &k))?;
+    }
+    mit_wiki(&zustand, &id, |w, _| Ok(w.lege_historikbaum_an(&titel)?.als_str().to_string()))
+}
+
+/// Eine neue Zeile für einen Artikel, mit seiner Zeit. Schreibt nichts.
+/// Liest eine Zeitangabe im Kalender eines Historikbaums zu Tagen.
+#[tauri::command]
+pub(crate) async fn wiki_historik_tage(zustand: State<'_, Zustand>, id: String, kalender: Option<String>, text: String) -> Result<(i64, i64), Fehler> {
+    mit_wiki(&zustand, &id, |w, einst| w.historik_tage(kalender.as_deref(), &text, einst))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_historikzeile(zustand: State<'_, Zustand>, id: String, artikel: String) -> Result<Historikzeile, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| w.historikzeile(&artikel))
+}
+
+/// Gibt einem Artikel die Zeit eines verschobenen Balkens. Liefert die alte Zeit.
+#[tauri::command]
+pub(crate) async fn wiki_artikelzeit_aus_tagen(zustand: State<'_, Zustand>, id: String, kennung: String, von: Option<i64>, bis: Option<i64>) -> Result<Option<Zeitraum>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.setze_artikelzeit_aus_tagen(&kennung, von, bis))
+}
+
+/// Schreibt die Zeit eines Artikels zurück (für „Rückgängig“).
+#[tauri::command]
+pub(crate) async fn wiki_artikelzeit_setzen(zustand: State<'_, Zustand>, id: String, kennung: String, zeit: Option<Zeitraum>) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.setze_artikelzeit(&kennung, zeit))
 }
 
 /// Liest Base64 (ohne Zeilenumbrüche).

@@ -30,6 +30,7 @@ import {
   hintergrundUrl,
   schriftUrl,
   hoere,
+  historikOrt,
   ladeAppInfo,
   ladeArbeitsbereiche,
   ladeAussehen,
@@ -772,6 +773,29 @@ export class Zustand {
     else this.flaeche.zeige(seite);
   }
 
+  /** Öffnet die Unter-Kategorie „Historikbäume“; für die Spielleitung legt sie sie an, wenn sie fehlt. */
+  async #zeigeHistorikbaeume(bereich: string) {
+    const finde = (u: Uebersicht | null | undefined) => u?.kategorien.find((k) => k.unter.some((x) => x.name.trim().toLowerCase() === "historikbäume"));
+    let k = finde(uebersichten[bereich]) ?? finde(await ladeUebersicht(bereich).catch(() => null));
+    if (!k && this.darfVerwalten) {
+      try {
+        await historikOrt(bereich);
+        k = finde(await ladeUebersicht(bereich).catch(() => null));
+      } catch (f) {
+        this.meldung = fehlertext(f);
+        return;
+      }
+    }
+    if (!k) {
+      this.meldung = "In dieser Welt gibt es noch keine Historikbäume.";
+      return;
+    }
+    const unter = k.unter.find((x) => x.name.trim().toLowerCase() === "historikbäume")!.name;
+    const seite = kategorieseite(bereich, k.kennung, unter);
+    if (this.ansicht === "menue") this.oeffneSeite(seite);
+    else this.flaeche.zeige(seite);
+  }
+
   /** „Weiter“ im Hauptmenü. */
   weiter() {
     this.betrete();
@@ -857,6 +881,7 @@ export class Zustand {
     if (befehl.startsWith("seite:")) {
       const seite = befehl.slice("seite:".length);
       if (seite.startsWith("stammbaeume:")) return void this.#zeigeStammbaeume(seite.slice("stammbaeume:".length));
+      if (seite.startsWith("historikbaeume:")) return void this.#zeigeHistorikbaeume(seite.slice("historikbaeume:".length));
       return this.ansicht === "menue" ? this.oeffneSeite(seite) : f.zeige(seite);
     }
     // Im Hauptmenü ruhen die Befehle für Tabs und Hälften.

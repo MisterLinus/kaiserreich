@@ -58,6 +58,91 @@ export function linienmitte(l: Pick<Baumverbindung, "eltern">, von: Punkt, nach:
   return { x: (von.x + nach.x) / 2, y: (von.y + nach.y) / 2 + RAHMEN_H / 2 };
 }
 
+/** Eine Hilfslinie beim Einrasten, in Baumkoordinaten. */
+export interface Hilfslinie {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/**
+ * Lässt eine gezogene Person einrasten (Schritt 6): an der Reihe ihrer
+ * Generation (gleiche Höhe wie andere), mittig unter ihren Eltern, im
+ * gleichen Abstand zu ihren Geschwistern oder in einer Flucht mit einer
+ * anderen Person. `abstand` ist die Reichweite in Baumkoordinaten (8
+ * Bildpunkte geteilt durch den Zoom). Liefert den Ort und die Hilfslinien,
+ * die zeigen, woran sie eingerastet ist.
+ */
+export function rasteEin(
+  id: string,
+  ziel: Punkt,
+  personen: (Punkt & { id: string })[],
+  linien: Pick<Baumverbindung, "von" | "nach" | "eltern">[],
+  abstand: number,
+): { x: number; y: number; hilfen: Hilfslinie[] } {
+  const andere = personen.filter((p) => p.id !== id);
+  const ort = new Map(personen.map((p) => [p.id, p]));
+  const hilfen: Hilfslinie[] = [];
+  let { x, y } = ziel;
+
+  // Höhe: die nächste Reihe in Reichweite.
+  let besteDy = Infinity;
+  for (const p of andere) {
+    const d = Math.abs(p.y - ziel.y);
+    if (d <= abstand && d < besteDy) {
+      besteDy = d;
+      y = p.y;
+    }
+  }
+  const reihe = besteDy < Infinity ? andere.filter((p) => p.y === y) : [];
+  if (reihe.length) {
+    const xs = [...reihe.map((p) => p.x), x];
+    hilfen.push({ x1: Math.min(...xs) - RAHMEN_B / 2, y1: y, x2: Math.max(...xs) + RAHMEN_B / 2, y2: y });
+  }
+
+  // Breite: Eltern vor Geschwistern vor Flucht, jeweils das Nächste in Reichweite.
+  const eltern = [...new Set(linien.filter((l) => l.eltern && l.von === id && ort.has(l.nach)).map((l) => l.nach))].map((k) => ort.get(k)!);
+  const kandidaten: { x: number; rang: number; hilfe: Hilfslinie }[] = [];
+  if (eltern.length) {
+    const mitte = eltern.reduce((s, p) => s + p.x, 0) / eltern.length;
+    const oben = Math.max(...eltern.map((p) => p.y)) + PERSON_H - 20;
+    kandidaten.push({ x: mitte, rang: 0, hilfe: { x1: mitte, y1: oben, x2: mitte, y2: y } });
+  }
+  const elternIds = new Set(eltern.map((p) => p.id));
+  const geschwister = [
+    ...new Set(linien.filter((l) => l.eltern && l.von !== id && elternIds.has(l.nach) && ort.has(l.von)).map((l) => l.von)),
+  ]
+    .map((k) => ort.get(k)!)
+    .filter((p) => Math.abs(p.y - y) <= abstand)
+    .sort((a, b) => a.x - b.x);
+  if (geschwister.length) {
+    const luecken = geschwister.slice(1).map((p, i) => p.x - geschwister[i].x).sort((a, b) => a - b);
+    const luecke = luecken.length ? luecken[Math.floor(luecken.length / 2)] : ABSTAND_X;
+    const links = geschwister[0];
+    const rechts = geschwister[geschwister.length - 1];
+    const mitteY = y + RAHMEN_H / 2;
+    kandidaten.push({ x: rechts.x + luecke, rang: 1, hilfe: { x1: rechts.x, y1: mitteY, x2: rechts.x + luecke, y2: mitteY } });
+    kandidaten.push({ x: links.x - luecke, rang: 1, hilfe: { x1: links.x - luecke, y1: mitteY, x2: links.x, y2: mitteY } });
+  }
+  for (const p of andere) {
+    if (p.y === y && reihe.length) continue; // In derselben Reihe hieße „Flucht“: übereinander.
+    kandidaten.push({ x: p.x, rang: 2, hilfe: { x1: p.x, y1: Math.min(p.y, y), x2: p.x, y2: Math.max(p.y, y) + RAHMEN_H } });
+  }
+  const passend = kandidaten
+    .map((k) => ({ ...k, d: Math.abs(k.x - ziel.x) }))
+    .filter((k) => k.d <= abstand)
+    .sort((a, b) => a.rang - b.rang || a.d - b.d);
+  if (passend[0]) {
+    x = passend[0].x;
+    hilfen.push(passend[0].hilfe);
+  }
+  return { x, y, hilfen };
+}
+
+/** Personen, die beim nächsten Öffnen eines Baumes hervorgehoben werden (Verweis-Pfeil). Schlüssel: `Bereich:Baum`. */
+export const baumMarken = new Map<string, string[]>();
+
 /** Der Bereich, den alle Personen einnehmen. */
 export function umriss(personen: Punkt[]): { x: number; y: number; b: number; h: number } {
   if (personen.length === 0) return { x: -RAHMEN_B, y: 0, b: RAHMEN_B * 2, h: PERSON_H };
@@ -152,7 +237,7 @@ export function ordneNachGenerationen(personen: Baumperson[], linien: Baumverbin
 const gleich = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Führt eine Liste nach Schlüssel zusammen: Was seit `von` unverändert ist, wird zu `nach`. */
-function fuehreZusammen<T>(aktuell: T[], von: T[], nach: T[], schluessel: (x: T) => string): T[] {
+export function fuehreZusammen<T>(aktuell: T[], von: T[], nach: T[], schluessel: (x: T) => string): T[] {
   const alt = new Map(von.map((x) => [schluessel(x), x]));
   const ziel = new Map(nach.map((x) => [schluessel(x), x]));
   const aus: T[] = [];
@@ -179,7 +264,7 @@ function fuehreZusammen<T>(aktuell: T[], von: T[], nach: T[], schluessel: (x: T)
  */
 export function nimmSchrittZurueck(aktuell: Stammbaum, von: Stammbaum, nach: Stammbaum): Stammbaum {
   const aus: Stammbaum = { ...aktuell };
-  for (const feld of ["rahmen", "familie", "wappen_aus"] as const) {
+  for (const feld of ["rahmen", "familie", "wappen_aus", "namen_aus", "textgroesse", "einrasten_aus", "weiter"] as const) {
     if (gleich(aktuell[feld], von[feld])) (aus as unknown as Record<string, unknown>)[feld] = nach[feld];
   }
   aus.personen = fuehreZusammen(aktuell.personen ?? [], von.personen ?? [], nach.personen ?? [], (p) => p.id);

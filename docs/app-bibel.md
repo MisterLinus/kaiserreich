@@ -144,7 +144,12 @@ diese neun Regeln ein:
   überleben jede Übernahme (E-014, E-075).
 - **Stammbäume** sind Artikel unter Familien › Stammbäume. Linien stehen als
   Beziehungen bei den Charakteren. Jede Person trägt das Wappen ihres Hauses,
-  Eingeheiratete das ihres Geburtshauses (E-035, E-036).
+  Eingeheiratete das ihres Geburtshauses (E-035, E-036). Personen rasten beim
+  Ziehen ein; Verweis-Pfeile führen in den Baum, in dem eine Linie weitergeht
+  (E-082).
+- **Historikbäume** sind Artikel unter Welt-Zeit › Historikbäume: Balken auf
+  einem Zeitstrahl in durchgezählten Tagen. Ein Balken ändert seinen Artikel
+  nur nach ausdrücklicher Rückfrage (E-082).
 - **Daten von außen** (Schlagworte, Weltdaten, Familien) kommen als Datei mit
   Vorschau; erst ein Klick übernimmt, Strg+Z nimmt zurück (E-015).
 - **Rückgängig** nimmt genau den eigenen Schritt zurück und lässt alles

@@ -1042,6 +1042,8 @@ export interface Ansicht {
   mitglieder?: Mitglied[] | null;
   /** Ist selbst ein Stammbaum. */
   ist_stammbaum?: boolean;
+  /** Ist selbst ein Historikbaum. */
+  ist_historik?: boolean;
   /** Ist selbst ein Kalender. */
   ist_kalender?: boolean;
   /** Bei Lebewesen: Alter heute oder beim Tod. */
@@ -1299,6 +1301,27 @@ export interface Stammbaum {
   linien?: Baumlinie[];
   /** Die Wappen der Häuser an den Personen sind ausgeblendet. */
   wappen_aus?: boolean;
+  /** Die Namen an den Linien sind ausgeblendet. */
+  namen_aus?: boolean;
+  /** Schriftgröße der Namen in Prozent; fehlt sie, gilt 100. */
+  textgroesse?: number | null;
+  /** Beim Ziehen rasten Personen nicht ein. */
+  einrasten_aus?: boolean;
+  /** Verweis-Pfeile: Hier geht die Linie in einem anderen Baum weiter. */
+  weiter?: Baumverweis[];
+}
+export interface Baumverweis {
+  personen: string[];
+  baum: string;
+}
+/** Ein Verweis-Pfeil, wie ihn die Ansicht zeigt. */
+export interface Baumpfeil {
+  personen: string[];
+  baum: string;
+  titel: string;
+  wappen: string | null;
+  /** Der Zielbaum ist gelöscht. */
+  fehlt: boolean;
 }
 export interface Baumknoten {
   id: string;
@@ -1343,7 +1366,83 @@ export interface Baumansicht {
   personen: Baumknoten[];
   linien: Baumverbindung[];
   arten: Linienart[];
+  verweise?: Baumpfeil[];
+  /** Alle übrigen Stammbäume, als Ziele für einen Verweis-Pfeil. */
+  baeume?: { kennung: string; titel: string; familie: string | null }[];
 }
+
+// ---------- Historikbäume (Schritt 6) ----------
+
+/** Eine Zeile im Historikbaum, wie sie gespeichert ist. Zeiten sind durchgezählte Tage. */
+export interface Historikzeile {
+  id: string;
+  artikel?: string | null;
+  name?: string | null;
+  unter?: string | null;
+  farbe?: string | null;
+  von?: number | null;
+  bis?: number | null;
+  eintraege?: string[];
+  sicht?: unknown;
+}
+export interface Historikbaum {
+  zeilen?: Historikzeile[];
+  lebensdaten_aus?: boolean;
+  einrasten_aus?: boolean;
+  kalender?: string | null;
+}
+export interface Historikmarke {
+  kennung: string;
+  titel: string;
+  art: "krieg" | "ereignis" | "geburt" | "tod";
+  tag: number;
+  bis: number | null;
+  text: string;
+  bild: string | null;
+  bildmitte: Bildmitte | null;
+}
+export interface Historikbalken {
+  id: string;
+  ebene: number;
+  unter: string | null;
+  titel: string;
+  artikel: Kurz | null;
+  farbe: string | null;
+  von: number | null;
+  bis: number | null;
+  offen: boolean;
+  zeit_text: string;
+  artikel_von: number | null;
+  artikel_bis: number | null;
+  marken: Historikmarke[];
+  fehlt: boolean;
+  nur_spielleitung: boolean;
+}
+export interface Historikansicht {
+  kennung: string;
+  titel: string;
+  roh: Historikbaum;
+  kalender: Bezug | null;
+  jahreslaenge: number;
+  zeilen: Historikbalken[];
+  jahre: { tag: number; jahr: number; text: string }[];
+  gegenwart: number | null;
+  von: number;
+  bis: number;
+}
+export const ladeHistorikbaum = (id: string, kennung: string) => invoke<Historikansicht>("wiki_historikbaum", { id, kennung });
+export const speichereHistorikbaum = (id: string, kennung: string, baum: Historikbaum) => invoke<void>("wiki_historikbaum_speichern", { id, kennung, baum });
+export const legeHistorikbaumAn = (id: string, titel: string) => invoke<string>("wiki_historikbaum_anlegen", { id, titel });
+/** Sorgt für die Unter-Kategorie „Historikbäume“; liefert Kategorie und Unter-Kategorie. */
+export const historikOrt = (id: string) => invoke<[string, string] | null>("wiki_historik_ort", { id });
+/** Eine neue Zeile für einen Artikel, mit seiner Zeit. Schreibt nichts. */
+export const neueHistorikzeile = (id: string, artikel: string) => invoke<Historikzeile>("wiki_historikzeile", { id, artikel });
+/** Gibt einem Artikel die Zeit eines Balkens; liefert die alte Zeit (für Rückgängig). */
+export const setzeArtikelzeitAusTagen = (id: string, kennung: string, von: number | null, bis: number | null) =>
+  invoke<unknown>("wiki_artikelzeit_aus_tagen", { id, kennung, von, bis });
+/** Liest „1205“ oder „3. Demes 788“ zu erstem und letztem Tag. */
+export const historikTage = (id: string, kalender: string | null, text: string) => invoke<[number, number]>("wiki_historik_tage", { id, kalender, text });
+export const setzeArtikelzeit = (id: string, kennung: string, zeit: unknown) => invoke<void>("wiki_artikelzeit_setzen", { id, kennung, zeit });
 /** Jemand, auf den eine Person in der Familien-Datei verweist: ein Artikel oder nur ein Name (dann ein Platzhalter im Baum). */
 export interface Bezugsperson {
   kennung: string | null;

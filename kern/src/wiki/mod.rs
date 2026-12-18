@@ -14,6 +14,7 @@ pub mod darstellung;
 pub mod schreiben;
 pub mod familien;
 pub mod geloescht;
+pub mod historik;
 pub mod kalender;
 pub mod stammbaum;
 pub mod suche;
@@ -680,6 +681,7 @@ impl<'a> Wiki<'a> {
             erwaehnungen: self.erwaehnungen(&k.id),
             mitglieder: (listen::MIT_MITGLIEDERN.contains(&k.typ.as_str()) && !k.mitglieder_verbergen).then(|| self.mitglieder(&k.id)),
             ist_stammbaum: k.stammbaum.is_some(),
+            ist_historik: k.historik.is_some(),
             ist_kalender: self.verzeichnis.finde(&k.id).is_some_and(|e| e.ist_kalender),
             alter,
             stammbaeume: self.stammbaeume_zu(k.id.als_str()),
@@ -1132,6 +1134,8 @@ pub struct Ansicht {
     pub mitglieder: Option<Vec<listen::Mitglied>>,
     /// Ist selbst ein Stammbaum.
     pub ist_stammbaum: bool,
+    /// Ist selbst ein Historikbaum.
+    pub ist_historik: bool,
     /// Ist selbst ein Kalender.
     pub ist_kalender: bool,
     /// Bei Lebewesen: Alter heute oder beim Tod.

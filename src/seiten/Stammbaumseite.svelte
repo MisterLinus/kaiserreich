@@ -28,14 +28,16 @@
     wandlePlatzhalter,
     type Baumansicht,
     type Baumknoten,
+    type Baumpfeil,
     type Baumverbindung,
     type Kurz,
     type Linienart,
     type Stammbaum,
   } from "../lib/kern";
   import { rahmen as rahmenVon, rahmenbild } from "../lib/rahmen";
-  import { RAHMEN_B, RAHMEN_H, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, umriss } from "../lib/stammbaum";
-  import { artikelseite, artikeltitel, ladeUebersicht, uebersichten } from "../lib/wiki.svelte";
+  import pfeilbild from "../design/wiki/historik/pfeil.png";
+  import { PERSON_H, RAHMEN_B, RAHMEN_H, baumMarken, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, rasteEin, umriss, type Hilfslinie } from "../lib/stammbaum";
+  import { artikelseite, artikeltitel, ladeUebersicht, stammbaumseite, uebersichten } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -60,6 +62,12 @@
         if (alt) ({ tx, ty, s } = alt);
         else einpassen(true);
         ausschnittSteht = true;
+        // Über einen Verweis-Pfeil gekommen: das Paar zeigen.
+        const marke = baumMarken.get(`${bereich}:${kennung}`);
+        if (marke) {
+          baumMarken.delete(`${bereich}:${kennung}`);
+          zeigePaar(marke, 6000);
+        }
       }),
     );
     if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
@@ -87,18 +95,24 @@
   }
 
   /** Zeigt eine Person groß genug in der Mitte und hebt sie kurz hervor. */
-  let markiert = $state<string | null>(null);
+  let markiert = $state<string[]>([]);
   let markierZeit: ReturnType<typeof setTimeout> | undefined;
   function zeigePerson(id: string) {
-    const p = ort.get(id);
-    if (!p || !flaeche) return;
+    zeigePaar([id]);
+  }
+  /** Zeigt eine Person oder ein Paar in der Mitte und hebt sie hervor. */
+  function zeigePaar(ids: string[], dauer = 2500) {
+    const ps = ids.map((i) => ort.get(i)).filter((p): p is Baumknoten => !!p);
+    if (!ps.length || !flaeche) return;
     const r = flaeche.getBoundingClientRect();
     s = Math.max(s, 0.9);
-    tx = (r.width || 800) / 2 - p.x * s;
-    ty = (r.height || 600) / 2 - (p.y + RAHMEN_H / 2) * s;
-    markiert = id;
+    const mx = ps.reduce((a, p) => a + p.x, 0) / ps.length;
+    const my = ps.reduce((a, p) => a + p.y, 0) / ps.length;
+    tx = (r.width || 800) / 2 - mx * s;
+    ty = (r.height || 600) / 2 - (my + RAHMEN_H / 2) * s;
+    markiert = ps.map((p) => p.id);
     clearTimeout(markierZeit);
-    markierZeit = setTimeout(() => (markiert = null), 2500);
+    markierZeit = setTimeout(() => (markiert = []), dauer);
   }
 
   // ---------- Im Baum suchen ----------
@@ -226,6 +240,10 @@
   let knuepfen = $state<{ von: string; x: number; y: number } | null>(null);
   /** Nach einem Ziehen löst das Loslassen keinen Klick aus. */
   let gezogen = false;
+  /** Hilfslinien, solange eine Person eingerastet ist. */
+  let hilfen = $state<Hilfslinie[]>([]);
+  /** Einrasten reicht 8 Bildpunkte weit, gleich wie stark gezoomt ist. */
+  const RASTER_PX = 8;
 
   function personRunter(e: PointerEvent, p: Baumknoten) {
     if (e.button !== 0) return;
@@ -253,8 +271,18 @@
     verschieben.bewegt = true;
     const p = baum.personen.find((x) => x.id === verschieben!.id);
     if (p) {
-      p.x = Math.round(w.x - verschieben.dx);
-      p.y = Math.round(w.y - verschieben.dy);
+      const roh = { x: Math.round(w.x - verschieben.dx), y: Math.round(w.y - verschieben.dy) };
+      // Alt gedrückt oder der Schalter aus: Die Person bleibt, wo sie ist.
+      if (e.altKey || baum.roh.einrasten_aus) {
+        hilfen = [];
+        p.x = roh.x;
+        p.y = roh.y;
+      } else {
+        const r = rasteEin(p.id, roh, baum.personen, baum.linien, RASTER_PX / s);
+        hilfen = r.hilfen;
+        p.x = Math.round(r.x);
+        p.y = Math.round(r.y);
+      }
     }
   }
   function loslassen(e: PointerEvent) {
@@ -265,6 +293,7 @@
       if (ziel && ziel !== von) linieWaehlen = { von, nach: ziel };
       return;
     }
+    hilfen = [];
     if (verschieben?.bewegt) {
       gezogen = true;
       void speichereAnordnung("Person verschoben");
@@ -428,6 +457,86 @@
     void aendereBaum("Standardrahmen geändert", (b) => ({ ...b, rahmen: r }));
   }
 
+  /** Der Rahmen eines Platzhalters steht im Baum; beim Umwandeln wird er der Rahmen des Artikels. */
+  function waehlePlatzhalterRahmen(p: Baumknoten, r: string | null) {
+    void aendereBaum("Rahmen geändert", (b) => ({ ...b, personen: (b.personen ?? []).map((x) => (x.id === p.id ? { ...x, rahmen: r } : x)) }));
+  }
+
+  function setzeTextgroesse(t: number) {
+    void aendereBaum("Schriftgröße geändert", (b) => ({ ...b, textgroesse: t === 100 ? null : t }));
+  }
+
+  // ---------- Verweis-Pfeile ----------
+
+  let pfeilZiel = $state("");
+  let pfeilPartner = $state("");
+  let kinderFrage = $state<{ paar: string[]; ziel: string; kinder: Baumknoten[] } | null>(null);
+  const gleichePersonen = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+  /** Partner einer Person im Baum: über Ehe und andere Linien, die keine Eltern-, Kind- oder Geschwisterlinien sind. */
+  function partnerVon(id: string): Baumknoten[] {
+    const ids = (baum?.linien ?? [])
+      .filter((l) => !l.eltern && !l.art.endsWith("kind") && l.art !== "geschwister" && (l.von === id || l.nach === id))
+      .map((l) => (l.von === id ? l.nach : l.von));
+    return [...new Set(ids)].map((i) => ort.get(i)).filter((p): p is Baumknoten => !!p);
+  }
+
+  // Beim Öffnen des Fensters einer Person: den Zielbaum vorschlagen, wenn die
+  // Familie, in die sie einheiratet, genau einen Baum hat.
+  $effect(() => {
+    const id = gewaehlt;
+    pfeilZiel = "";
+    pfeilPartner = "";
+    const b = baum;
+    if (!id || !b) return;
+    const p = ort.get(id);
+    if (!p) return;
+    for (const partner of partnerVon(id)) {
+      const haeuser = [partner.haus?.kennung, p.haus?.kennung].filter((h): h is string => !!h && h !== b.roh.familie);
+      const passend = (b.baeume ?? []).filter((b) => b.familie && haeuser.includes(b.familie));
+      if (passend.length === 1) {
+        pfeilZiel = passend[0].kennung;
+        pfeilPartner = partner.id;
+        return;
+      }
+    }
+  });
+
+  function setzePfeil(p: Baumknoten) {
+    if (!pfeilZiel || !baum) return;
+    const paar = [p.id, ...(pfeilPartner ? [pfeilPartner] : [])];
+    const kinder = [...new Set(baum.linien.filter((l) => l.eltern && paar.includes(l.nach) && !paar.includes(l.von)).map((l) => l.von))]
+      .map((i) => ort.get(i))
+      .filter((x): x is Baumknoten => !!x);
+    gewaehlt = null;
+    if (kinder.length) kinderFrage = { paar, ziel: pfeilZiel, kinder };
+    else void schreibePfeil(paar, pfeilZiel, []);
+  }
+
+  async function schreibePfeil(paar: string[], ziel: string, raus: string[]) {
+    kinderFrage = null;
+    await aendereBaum("Verweis-Pfeil gesetzt", (b) => ({
+      ...b,
+      personen: (b.personen ?? []).filter((x) => !raus.includes(x.id)),
+      weiter: [...(b.weiter ?? []).filter((w) => !gleichePersonen(w.personen, paar)), { personen: paar, baum: ziel }],
+    }));
+  }
+
+  function entfernePfeil(v: Baumpfeil) {
+    void aendereBaum("Verweis-Pfeil entfernt", (b) => ({ ...b, weiter: (b.weiter ?? []).filter((w) => !(w.baum === v.baum && gleichePersonen(w.personen, v.personen))) }));
+  }
+
+  function folgePfeil(v: Baumpfeil, e: MouseEvent) {
+    if (v.fehlt) {
+      z.melde("Der Stammbaum, in dem es weiterging, ist gelöscht. Über das Zahnrad an der Person lässt sich der Pfeil entfernen.");
+      return;
+    }
+    baumMarken.set(`${bereich}:${v.baum}`, v.personen);
+    const seite = stammbaumseite(bereich, v.baum);
+    if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
+    else z.flaeche.zeige(seite);
+  }
+
   function waehleRahmen(p: Baumknoten, r: string | null) {
     const vorher = p.eigener_rahmen;
     void schritt(
@@ -586,6 +695,25 @@
           {baum.roh.wappen_aus ? "Wappen zeigen" : "Wappen ausblenden"}
         </Knopf>
       {/if}
+      {#if baum?.linien.some((l) => l.name)}
+        <Knopf art="still" aria-pressed={!baum.roh.namen_aus} onclick={() => void aendereBaum(baum!.roh.namen_aus ? "Namen an Linien eingeblendet" : "Namen an Linien ausgeblendet", (b) => ({ ...b, namen_aus: !b.namen_aus }))}>
+          {baum.roh.namen_aus ? "Namen an Linien zeigen" : "Namen an Linien ausblenden"}
+        </Knopf>
+      {/if}
+      <label class="schriftwahl leise klein">
+        <span>Schrift</span>
+        <select value={String(baum?.roh.textgroesse ?? 100)} aria-label="Schriftgröße im Baum" onchange={(e) => setzeTextgroesse(Number(e.currentTarget.value))}>
+          {#each [70, 85, 100, 120, 140, 170, 200] as t (t)}<option value={String(t)}>{t} %</option>{/each}
+        </select>
+      </label>
+      <Knopf
+        art="still"
+        aria-pressed={!baum?.roh.einrasten_aus}
+        title="Beim Ziehen an Reihen, Eltern und Geschwistern einrasten. Alt gedrückt halten schaltet es kurz aus."
+        onclick={() => void aendereBaum(baum!.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", (b) => ({ ...b, einrasten_aus: !b.einrasten_aus }))}
+      >
+        {baum?.roh.einrasten_aus ? "Einrasten einschalten" : "Einrasten ausschalten"}
+      </Knopf>
       <Knopf art="still" onclick={alsBild} disabled={!baum?.personen.length || exportiert}>Als Bild speichern</Knopf>
       <span class="zoom">
         <Knopf art="still" aria-label="Kleiner" onclick={() => zoome(1 / 1.2)}>−</Knopf>
@@ -613,7 +741,7 @@
     onwheel={rad}
     onkeydown={taste}
   >
-    <div class="ebene" style:transform="translate({tx}px, {ty}px) scale({s})">
+    <div class="ebene" style:transform="translate({tx}px, {ty}px) scale({s})" style:--baumschrift={(baum?.roh.textgroesse ?? 100) / 100}>
       <svg class="linien" aria-hidden="true">
         {#each baum?.linien ?? [] as l (`${l.von}-${l.art}-${l.nach}-${l.name ?? ""}`)}
           {@const von = ort.get(l.von)}
@@ -625,12 +753,15 @@
               <path d={weg} class="spur" stroke-width={stil.doppelt ? stil.breite * 3 : stil.breite} stroke-dasharray={stil.muster} stroke-linecap={stil.muster === "1 6" ? "round" : "butt"} />
               {#if stil.doppelt}<path d={weg} class="innen" stroke-width={stil.breite} />{/if}
               <path d={weg} class="treffer" role="presentation" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlteLinie = l)} />
-              {#if l.name}
+              {#if l.name && !baum?.roh.namen_aus}
                 {@const m = linienmitte(l, von, nach)}
                 <text x={m.x} y={m.y - 6} text-anchor="middle">{l.name}</text>
               {/if}
             </g>
           {/if}
+        {/each}
+        {#each hilfen as h, i (i)}
+          <line class="hilfe" x1={h.x1} y1={h.y1} x2={h.x2} y2={h.y2} />
         {/each}
         {#if knuepfen}
           {@const von = ort.get(knuepfen.von)}
@@ -640,7 +771,7 @@
 
       {#each baum?.personen ?? [] as p (p.id)}
         {@const r = rahmenVon(p.rahmen)}
-        <div class="person" class:markiert={markiert === p.id} class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} class:imkorb={p.im_papierkorb} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
+        <div class="person" class:markiert={markiert.includes(p.id)} class:zieht={verschieben?.id === p.id} class:platzhalter={p.platzhalter} class:imkorb={p.im_papierkorb} style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" data-person={p.id}>
           <button
             type="button"
             class="karte"
@@ -698,6 +829,32 @@
           <span class="griff" role="presentation" title="Ziehen, um eine Linie zu knüpfen" onpointerdown={(e) => griffRunter(e, p)}></span>
           {/if}
         </div>
+      {/each}
+
+      {#each baum?.verweise ?? [] as v (`${v.baum}:${v.personen.join("+")}`)}
+        {@const ps = v.personen.map((i) => ort.get(i)).filter((x): x is Baumknoten => !!x)}
+        {#if ps.length}
+          {@const x = ps.reduce((a, p) => a + p.x, 0) / ps.length}
+          {@const y = Math.max(...ps.map((p) => p.y)) + PERSON_H + 6}
+          <button
+            type="button"
+            class="verweispfeil"
+            class:fehlt={v.fehlt}
+            style:left="{x - 60}px"
+            style:top="{y}px"
+            aria-label={v.fehlt ? "Verweis-Pfeil: Der Zielbaum ist gelöscht" : `Linie geht weiter in ${v.titel}`}
+            title={v.fehlt ? "Der Zielbaum ist gelöscht" : `Weiter in ${v.titel}`}
+            onpointerdown={(e) => e.stopPropagation()}
+            onclick={(e) => folgePfeil(v, e)}
+            onauxclick={(e) => e.button === 1 && folgePfeil(v, e)}
+          >
+            <span class="pfeilform">
+              <img class="pfeilbild" src={pfeilbild} alt="" draggable="false" />
+              {#if v.wappen}<img class="pfeilwappen" src={dateiUrl(v.wappen, 240)} alt="" draggable="false" />{/if}
+            </span>
+            <span class="pfeilname">{v.titel}</span>
+          </button>
+        {/if}
       {/each}
     </div>
     {#if baum && baum.personen.length === 0}
@@ -770,6 +927,8 @@
         <div class="reihe">
           <Knopf art="neben" onclick={() => wandleUm(p)} disabled={!charakterkategorie}>In einen Artikel umwandeln</Knopf>
         </div>
+        <Rahmenwahl beschriftung="Rahmen von {p.titel}" wert={p.eigener_rahmen} mitStandard="Wie der Baum ({rahmenVon(baum?.roh.rahmen).name})" onwahl={(r) => waehlePlatzhalterRahmen(p, r)} />
+        <p class="leise klein">Wird der Platzhalter ein Artikel, behält er diesen Rahmen.</p>
       {:else}
         <div class="reihe">
           <!-- Erst die Person festhalten: Mit dem Schließen des Fensters ist p leer. -->
@@ -798,12 +957,53 @@
           <Knopf art="neben" disabled={!linieZu} onclick={() => ((linieWaehlen = { von: p.id, nach: linieZu }), (linieZu = ""), (gewaehlt = null))}>Weiter</Knopf>
         </div>
       </fieldset>
+      <fieldset>
+        <legend>Linie geht weiter in …</legend>
+        {#each (baum?.verweise ?? []).filter((v) => v.personen.includes(p.id)) as v (`${v.baum}:${v.personen.join("+")}`)}
+          <div class="reihe">
+            <span>{v.titel}{v.personen.length > 1 ? ` (mit ${v.personen.filter((x) => x !== p.id).map((x) => ort.get(x)?.titel ?? "").join(", ")})` : ""}</span>
+            <Knopf art="still" onclick={() => entfernePfeil(v)}>Pfeil entfernen</Knopf>
+          </div>
+        {/each}
+        <div class="reihe">
+          {#if partnerVon(p.id).length}
+            <select bind:value={pfeilPartner} aria-label="Pfeil für">
+              <option value="">Nur {p.titel}</option>
+              {#each partnerVon(p.id) as x (x.id)}<option value={x.id}>Mit {x.titel}</option>{/each}
+            </select>
+          {/if}
+          <select bind:value={pfeilZiel} aria-label="Stammbaum, in dem es weitergeht">
+            <option value="">Stammbaum wählen …</option>
+            {#each baum?.baeume ?? [] as b (b.kennung)}<option value={b.kennung}>{b.titel}</option>{/each}
+          </select>
+          <Knopf art="neben" disabled={!pfeilZiel} onclick={() => setzePfeil(p)}>Pfeil setzen</Knopf>
+        </div>
+        <p class="leise klein">Unter der Person (oder dem Paar) steht dann ein Pfeil, der den anderen Baum öffnet. Beziehungen und Artikel ändern sich nicht.</p>
+      </fieldset>
       <div class="reihe">
         <Knopf art="still" onclick={() => nimmRaus(p)}>Aus dem Baum nehmen</Knopf>
       </div>
     </div>
   {/snippet}
   {@render dialog(person.titel, () => (gewaehlt = null), einstellungen)}
+{/if}
+
+{#if kinderFrage}
+  {#snippet kinder()}
+    {@const f = kinderFrage!}
+    <div class="spalte">
+      <p>
+        {f.kinder.length === 1 ? "Ein Kind" : `${f.kinder.length} Kinder`} des Paares {f.kinder.length === 1 ? "steht" : "stehen"} in diesem Baum: {f.kinder.map((k) => k.titel).join(", ")}.
+        Sollen {f.kinder.length === 1 ? "es" : "sie"} hier herausgenommen werden?
+      </p>
+      <p class="leise klein">Die Beziehungen bleiben. Im Zielbaum stehen die Kinder weiter, sofern sie dort aufgenommen sind.</p>
+      <div class="reihe ende">
+        <Knopf art="still" onclick={() => void schreibePfeil(f.paar, f.ziel, [])}>Im Baum lassen</Knopf>
+        <Knopf art="haupt" onclick={() => void schreibePfeil(f.paar, f.ziel, f.kinder.map((k) => k.id))}>Herausnehmen</Knopf>
+      </div>
+    </div>
+  {/snippet}
+  {@render dialog("Kinder im Baum", () => (kinderFrage = null), kinder)}
 {/if}
 
 {#if linieWaehlen}
@@ -1033,13 +1233,69 @@
     pointer-events: none;
   }
   .name {
-    max-width: 170px;
+    max-width: calc(170px * var(--baumschrift, 1));
     margin-top: 6px;
     font-family: var(--schrift-titel);
-    font-size: 15px;
+    font-size: calc(15px * var(--baumschrift, 1));
     font-weight: 600;
     line-height: 1.2;
     text-align: center;
+  }
+  .linien .hilfe {
+    stroke: var(--akzent);
+    stroke-width: 1.5;
+    stroke-dasharray: 6 4;
+    opacity: 0.85;
+  }
+  .verweispfeil {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 120px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
+  .verweispfeil:focus-visible {
+    outline: var(--fokusbreite) solid var(--akzent);
+    outline-offset: 2px;
+  }
+  .pfeilform {
+    position: relative;
+    width: 54px;
+    height: 150px;
+  }
+  .pfeilbild {
+    width: 100%;
+    height: 100%;
+  }
+  .pfeilwappen {
+    position: absolute;
+    left: 17%;
+    top: calc(40.4% - 18px);
+    width: 66%;
+    height: 36px;
+    object-fit: contain;
+    border-radius: 50%;
+  }
+  .pfeilname {
+    max-width: 120px;
+    margin-top: 2px;
+    font-family: var(--schrift-titel);
+    font-size: calc(13px * var(--baumschrift, 1));
+    text-align: center;
+  }
+  .verweispfeil.fehlt {
+    opacity: 0.45;
+    filter: grayscale(1);
+  }
+  .schriftwahl {
+    display: inline-flex;
+    gap: var(--abstand-1);
+    align-items: center;
   }
   .platzhalter .name {
     font-style: italic;
