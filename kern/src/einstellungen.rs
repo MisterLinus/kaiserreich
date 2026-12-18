@@ -366,8 +366,16 @@ fn ist_bild(pfad: &Path) -> bool {
         .is_some_and(|e| BILD_ENDUNGEN.contains(&e.as_str()))
 }
 
+/// Schreibt Einstellungen in genau diese Datei, ohne sonst etwas anzulegen.
+pub(crate) fn schreibe_einstellungen(datei: &std::path::Path, einstellungen: &Einstellungen) -> Ergebnis<()> {
+    let mut sauber = einstellungen.clone().bereinigt();
+    sauber.formatversion = FORMATVERSION;
+    let text = toml::to_string(&sauber).expect("Einstellungen sind immer schreibbar");
+    ablage::schreibe_atomar(datei, text.as_bytes())
+}
+
 impl Datenordner {
-    fn einstellungen_datei(&self) -> PathBuf {
+    pub(crate) fn einstellungen_datei(&self) -> PathBuf {
         self.wurzel.join(DATEI)
     }
 
@@ -396,10 +404,7 @@ impl Datenordner {
 
     pub fn speichere_einstellungen(&self, einstellungen: &Einstellungen) -> Ergebnis<()> {
         self.stelle_wurzel_sicher()?;
-        let mut sauber = einstellungen.clone().bereinigt();
-        sauber.formatversion = FORMATVERSION;
-        let text = toml::to_string(&sauber).expect("Einstellungen sind immer schreibbar");
-        ablage::schreibe_atomar(&self.einstellungen_datei(), text.as_bytes())
+        schreibe_einstellungen(&self.einstellungen_datei(), einstellungen)
     }
 
     /// Kopiert ein Bild in den Hintergrund-Ordner und liefert seinen

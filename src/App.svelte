@@ -161,6 +161,18 @@
     if (!ziel?.closest?.("input, textarea, [contenteditable]")) ereignis.preventDefault();
   }
 
+  // Der Ladebalken erscheint erst, wenn das Einlesen länger als eine Sekunde dauert.
+  let ladebalken = $state(false);
+  $effect(() => {
+    if (!z.wikiLaden) {
+      ladebalken = false;
+      return;
+    }
+    if (ladebalken) return;
+    const uhr = setTimeout(() => (ladebalken = true), 1000);
+    return () => clearTimeout(uhr);
+  });
+
   /** Zeigt ein Tab eine andere Seite oder wird neu geladen, beginnt es wieder oben. */
   function oben(feld: HTMLElement, _seite: string) {
     return { update: () => void (feld.scrollTop = 0) };
@@ -181,6 +193,13 @@
   {:else}
     {#if z.hauptfenster}
       <Menuemusik />
+    {/if}
+    {#if ladebalken && z.wikiLaden}
+      <!-- Schmal und oben: Klicken geht trotzdem, nichts wird gesperrt. -->
+      <div class="ladebalken" role="progressbar" aria-label="Wiki wird geladen" aria-valuemin={0} aria-valuemax={z.wikiLaden.gesamt} aria-valuenow={z.wikiLaden.fertig} data-testid="ladebalken">
+        <span class="spur" style:--anteil={`${(100 * z.wikiLaden.fertig) / z.wikiLaden.gesamt}%`}></span>
+        <span class="text">Wiki wird geladen: {z.wikiLaden.fertig.toLocaleString("de-DE")} von {z.wikiLaden.gesamt.toLocaleString("de-DE")}</span>
+      </div>
     {/if}
     {#if z.ansicht === "menue"}
       <Hauptmenue />
@@ -301,6 +320,33 @@
 </div>
 
 <style>
+  .ladebalken {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    pointer-events: none;
+    display: flex;
+    justify-content: center;
+  }
+  .ladebalken .spur {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 3px;
+    width: var(--anteil);
+    background: var(--akzent);
+    transition: width 0.15s linear;
+  }
+  .ladebalken .text {
+    margin-top: 4px;
+    padding: 0.1rem 0.6rem;
+    font-size: 0.75rem;
+    border-radius: 0.4rem;
+    background: var(--flaeche-1);
+    color: var(--text-leise);
+  }
   .schleier {
     position: fixed;
     inset: 0;

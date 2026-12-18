@@ -34,7 +34,7 @@ use zeroize::Zeroize;
 use crate::fehler::{Ergebnis, Fehler};
 
 const MAGIE: &[u8; 5] = b"KRVS\x01";
-const KOPF: usize = 32;
+pub(crate) const KOPF: usize = 32;
 const VORSATZ: usize = 19;
 const BLOCK: usize = 64 * 1024;
 const MARKE: usize = 16;
@@ -220,6 +220,16 @@ fn hat_kopf(bytes: &[u8]) -> bool {
 /// Ob dieser Inhalt eine verschlüsselte Datei ist.
 pub fn ist_verschluesselt(bytes: &[u8]) -> bool {
     hat_kopf(bytes)
+}
+
+/// Ob der Schlüssel, mit dem dieser Inhalt verschlüsselt ist, gerade bekannt
+/// ist. `kopf` ist der Anfang des Inhalts.
+pub fn schluessel_bekannt(kopf: &[u8]) -> bool {
+    if !hat_kopf(kopf) {
+        return false;
+    }
+    let id: SchluesselId = kopf[MAGIE.len()..MAGIE.len() + 8].try_into().expect("Der Kopf ist lang genug");
+    leseschluessel(&id).is_some()
 }
 
 /// Ob die Datei an diesem Pfad verschlüsselt ist.

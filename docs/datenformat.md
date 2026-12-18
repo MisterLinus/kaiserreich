@@ -242,12 +242,19 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
   daten-<Kennung des Datenordners>/
     sicherung-20261214-150322-start.zip   Anlass: start, ende, hand oder vorher
     medien/                               Spiegel aller Bilder, Musik, Videos
+    medien.toml                           Fassung (Größe und Zeit) jeder Datei in medien/
+    fassungen/<Fassung>/…                 frühere Fassungen geänderter oder gelöschter Bilder
 ```
 
 - Jedes Archiv enthält alle Textdateien des Datenordners (Einstellungen,
   Arbeitsbereiche, Artikel, Papierkorb-Einträge) und einen Beleg
   `sicherung.toml` mit Zeitpunkt, Anlass, Prüfsumme und der Liste der Medien.
-- Bilder, Musik und Videos liegen im Unterordner `medien` nur einmal. Was
+- Bilder, Musik und Videos liegen im Unterordner `medien` nur einmal. Der
+  Beleg nennt zu jedem Medium seine Fassung (`stand`, aus Größe und
+  Änderungszeit). Ändert sich ein Bild oder verschwindet es, wandert die alte
+  Kopie nach `fassungen/<Fassung>/`, damit ältere Sicherungen ihr eigenes Bild
+  behalten. Unveränderte Bilder teilen sich alle Sicherungen weiter. Belege
+  von früher ohne Fassung werden über die Größe zugeordnet. Was
   in keiner verbliebenen Sicherung mehr vorkommt, räumt die App dort von selbst
   weg, ebenso halbe Kopien einer abgebrochenen Sicherung. Ist eine Sicherung
   nicht lesbar, bleibt vorsichtshalber alles liegen.
@@ -256,8 +263,23 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
 - Beim Start und beim Schließen entsteht nur dann eine neue Sicherung, wenn
   sich seit der letzten etwas geändert hat.
 - Es bleiben 30 Archive (einstellbar, 5 bis 200), ältere räumt die App weg.
-- Vor dem Zurückspielen sichert die App den jetzigen Stand mit dem Anlass
-  `vorher`.
+- Vor dem Zurückspielen und vor dem Einspielen einer Datei sichert die App
+  den jetzigen Stand mit dem Anlass `vorher`, sobald im Datenordner etwas
+  liegt. Die gewählte Sicherung wird dabei nie weggeräumt.
+- Zurückgespielt und eingespielt wird erst in einen Nebenordner
+  `.app/tausch-<Kennung>`; erst wenn alles dort liegt, werden die Dateien
+  getauscht. Scheitert ein Schritt, etwa weil der Datenträger voll ist, bleibt
+  der vorige Stand ganz erhalten.
+- Passt die Verschlüsselung einer Sicherung nicht zum Datenordner, gleicht
+  die App beim Zurückspielen an: In einer verschlüsselten Welt landet nichts
+  offen, ohne Verschlüsselung kommt alles offen zurück. Wird der Admin-Schutz
+  entfernt, entschlüsselt die App vorher alles, was noch verschlüsselt ist.
+- Lässt sich beim Sichern eine Datei nicht lesen, gilt die Sicherung als
+  gescheitert.
+- `versteckt = true` (Vorgabe) unter `[sicherung]` markiert den Ordner der
+  Sicherungen in Windows als versteckt. `letzte_probe` hält fest, wann zuletzt
+  eine Probe-Rücksicherung lief. Die Probe spielt in einen Ordner
+  `.probe-<Kennung>` neben den Archiven und löscht ihn danach.
 - Mit `videos = false` unter `[sicherung]` bleiben Videos draußen.
 - `schutz.toml` wird mitgesichert, beim Zurückspielen aber nie überschrieben
   oder gelöscht. Nur wenn der Datenordner keinen Admin-Schutz hat, kommt sie

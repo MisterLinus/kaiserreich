@@ -2035,3 +2035,63 @@ fn bilder_fuer_seiten_und_monde() {
     assert_eq!(g.monde[0].bild.as_deref(), Some(medien.join("monde/schnell.png").to_string_lossy().as_ref()));
     assert_eq!(g.monde[1].bild, None);
 }
+
+// ---------- Fehlerblock A1 ----------
+
+/// P-65: Zu jedem Bild ist bekannt, wo es benutzt wird; unbenutzte stehen getrennt.
+#[test]
+fn bildverwendungen_finden_jede_stelle() {
+    let (ort, mut v, aufbau) = welt();
+    let a = ort.path();
+    let medien = a.join("medien");
+    for (bild, inhalt) in [("karten/nord.png", "n"), ("figuren/berta.png", "b"), ("bilder/im text.webp", "t"), ("bilder/unbenutzt.jpg", "123456")] {
+        schreibe(&medien, bild, inhalt);
+    }
+    schreibe(a, "Welt/Orte/Eishafen.md", &artikel("eishafen1", "Eishafen", "welt", "Orte", "uebergeordnet: nordreich1\n", "![Hafen](medien/bilder/im%20text.webp)"));
+    schreibe(a, "einstellungen/rahmen.toml", "bild = \"figuren/berta.png\"\n");
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, &medien);
+    let b = wiki.bildverwendungen(a).unwrap();
+    assert_eq!(b.bilder, 4);
+    assert_eq!(b.unbenutzt, vec![("bilder/unbenutzt.jpg".to_string(), 6)]);
+    let titel = |bild: &str| b.von(bild).into_iter().map(|s| s.titel).collect::<Vec<_>>();
+    assert_eq!(titel("karten/nord.png"), ["Karte des Nordens"]);
+    assert_eq!(titel("figuren/berta.png"), ["Berta", "einstellungen/rahmen.toml"]);
+    assert_eq!(titel("medien/bilder/im text.webp"), ["Eishafen"]);
+    assert_eq!(b.von("karten/nord.png")[0].kennung.as_deref(), Some("karte0001"));
+    assert!(medien.join("bilder/unbenutzt.jpg").exists(), "gelöscht wird nichts");
+}
+
+/// Ruckler beim Start: Fremde Änderungen werden höchstens alle zwei
+/// Sekunden nachgesehen, eigene sofort.
+#[test]
+fn verzeichnis_gleicht_nur_bei_bedarf_ab() {
+    let (ort, mut v, _) = welt();
+    let a = ort.path();
+    v.aktualisiere().unwrap();
+    let anzahl = v.anzahl();
+    // Von außen, ohne dass die App davon weiß:
+    schreibe(a, "Welt/Orte/Neu.md", &artikel("neuort001", "Neuort", "welt", "Orte", "", "Neu."));
+    v.aktualisiere_falls_noetig().unwrap();
+    assert_eq!(v.anzahl(), anzahl, "innerhalb von zwei Sekunden wird nicht erneut gesucht");
+    // Schreibt die App selbst etwas, sieht der nächste Abruf es sofort.
+    crate::ablage::vermerke_aenderung();
+    v.aktualisiere_falls_noetig().unwrap();
+    assert_eq!(v.anzahl(), anzahl + 1);
+}
+
+/// Das Einlesen meldet, wie weit es ist, und endet bei der vollen Zahl.
+#[test]
+fn einlesen_meldet_seinen_fortschritt() {
+    let ort = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        schreibe(ort.path(), &format!("Welt/A{i}.md"), &artikel(&format!("artik{i:04}"), &format!("Artikel {i}"), "welt", "", "", "Text."));
+    }
+    let mut v = Verzeichnis::neu(ort.path());
+    let mut meldungen = Vec::new();
+    v.aktualisiere_mit(&mut |f, g| meldungen.push((f, g))).unwrap();
+    assert_eq!(meldungen.first(), Some(&(0, 40)));
+    assert_eq!(meldungen.last(), Some(&(40, 40)));
+    assert!(meldungen.windows(2).all(|w| w[0].0 <= w[1].0), "es geht nur vorwärts");
+    assert_eq!(v.anzahl(), 40);
+}

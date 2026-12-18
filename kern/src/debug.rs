@@ -44,6 +44,18 @@ pub struct Systemangaben {
     pub ordner: Vec<Ordnergroesse>,
     /// Nutzungszeit dieser Sitzung in Sekunden.
     pub sitzung_sekunden: u64,
+    pub startzeiten: Startzeiten,
+}
+
+/// Wie lange der Start gedauert hat. Fehlt eine Angabe, ist das noch nicht geschehen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Startzeiten {
+    /// So lange dauerte das erste Einlesen der Wikis, in Millisekunden.
+    pub wiki_ms: Option<u64>,
+    /// So viele Artikel wurden dabei gelesen.
+    pub wiki_artikel: Option<usize>,
+    /// So lange dauerte die Sicherung beim Start, in Millisekunden.
+    pub sicherung_ms: Option<u64>,
 }
 
 /// Eine Datei im Fehlerbericht, so wie sie in der Zip-Datei steht.
@@ -240,6 +252,7 @@ mod tests {
             frei_bytes: Some(5 * 1024 * 1024 * 1024),
             ordner: ordnergroessen(&daten.wurzel),
             sitzung_sekunden: 125,
+            startzeiten: Startzeiten::default(),
         };
         let inhalt = berichtsinhalt(&daten, &system);
         let ziel = tmp.path().join("bericht.zip");

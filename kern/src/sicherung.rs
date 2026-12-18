@@ -5,14 +5,20 @@
 //!   daten-<Kennung des Datenordners>/
 //!     sicherung-20261214-150322-start.zip   alle Texte samt Beleg
 //!     medien/…                              Bilder, Musik und Videos
+//!     medien.toml                           welcher Stand dort liegt
+//!     fassungen/<Stand>/…                   frühere Stände davon
 //! ```
 //!
 //! Texte (Einstellungen, Artikel und Ähnliches) wandern bei jeder Sicherung
 //! vollständig in ein Archiv. Bilder, Musik und Videos sind groß und ändern
 //! sich selten: Von ihnen liegt eine Kopie im Ordner `medien`, und nur neue
-//! oder geänderte werden nachgetragen. Was in keiner der verbliebenen
-//! Sicherungen mehr vorkommt, räumt die App dort von selbst weg. Videos
-//! lassen sich in den Einstellungen von der Sicherung ausnehmen.
+//! oder geänderte werden nachgetragen. Ändert sich ein Bild, wandert seine
+//! bisherige Kopie nach `fassungen`. So behält jede Sicherung die Bilder,
+//! die zu ihr gehören, und unveränderte Bilder liegen trotzdem nur einmal
+//! da. Der Stand eines Bildes ist seine Größe mit seiner Änderungszeit. Was
+//! in keiner der verbliebenen Sicherungen mehr vorkommt, räumt die App von
+//! selbst weg. Videos lassen sich in den Einstellungen von der Sicherung
+//! ausnehmen.
 //!
 //! Alles wird so gesichert, wie es auf der Platte liegt. Ist die
 //! Verschlüsselung eingeschaltet, sind also auch die Sicherungen
@@ -43,6 +49,8 @@ use crate::krypto::SchluesselId;
 pub const STANDARD_ORDNER: &str = "Kaiserreich-Sicherungen";
 pub(crate) const BELEG: &str = "sicherung.toml";
 pub(crate) const MEDIEN: &str = "medien";
+const MEDIENLISTE: &str = "medien.toml";
+const FASSUNGEN: &str = "fassungen";
 const VORSATZ: &str = "sicherung-";
 /// Ändert sich bei jedem Lauf oder jeder Anmeldung und sagt nichts über
 /// die Daten aus. Löst für sich allein keine neue Sicherung aus.
@@ -106,13 +114,29 @@ pub struct Sicherungseinstellung {
     /// aufbewahrt, kann sie hier ausnehmen.
     #[serde(default = "wahr")]
     pub videos: bool,
+    /// Ob der Ordner der Sicherungen in Windows versteckt ist. Ein Schutz
+    /// ist das nicht, nur Ordnung: Wer ausgeblendete Elemente zeigt, sieht ihn.
+    #[serde(default = "wahr")]
+    pub versteckt: bool,
+    /// Wann zuletzt eine Probe-Rücksicherung lief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letzte_probe: Option<Timestamp>,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Default for Sicherungseinstellung {
     fn default() -> Self {
-        Self { beim_start: true, beim_schliessen: true, ordner: None, behalten: standard_behalten(), videos: true, weitere: toml::Table::new() }
+        Self {
+            beim_start: true,
+            beim_schliessen: true,
+            ordner: None,
+            behalten: standard_behalten(),
+            videos: true,
+            versteckt: true,
+            letzte_probe: None,
+            weitere: toml::Table::new(),
+        }
     }
 }
 
@@ -175,6 +199,73 @@ impl Anlass {
 pub(crate) struct Mediendatei {
     pub(crate) pfad: String,
     pub(crate) groesse: u64,
+    /// Größe und Änderungszeit, wie bei [`stand_von`]. Fehlt bei Sicherungen
+    /// aus Versionen vor 0.4.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stand: Option<String>,
+}
+
+/// Der Stand einer Datei: ihre Größe mit ihrer Änderungszeit.
+pub(crate) fn stand_von(groesse: u64, geaendert: Option<std::time::SystemTime>) -> String {
+    let zeit = geaendert.and_then(|z| z.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    format!("{groesse}-{zeit}")
+}
+
+/// Welcher Stand jedes Bildes gerade im Ordner `medien` der Sicherungen liegt.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Medienliste {
+    #[serde(default)]
+    staende: std::collections::BTreeMap<String, String>,
+}
+
+impl Medienliste {
+    pub(crate) fn lies(fach: &Path) -> Self {
+        crate::ablage::lies_text(&fach.join(MEDIENLISTE)).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn speichere(&self, fach: &Path) -> Ergebnis<()> {
+        let text = toml::to_string(self).expect("Die Liste ist immer schreibbar");
+        crate::ablage::schreibe_atomar(&fach.join(MEDIENLISTE), text.as_bytes())
+    }
+}
+
+/// Wo im Sicherungsordner der Stand eines Bildes liegt, den eine Sicherung
+/// nennt. Bei Sicherungen ohne Stand zählt die Größe.
+pub(crate) fn fundort(fach: &Path, liste: &Medienliste, m: &Mediendatei) -> Option<PathBuf> {
+    let hier = fach.join(MEDIEN).join(&m.pfad);
+    let groesse_passt = |p: &Path| fs::metadata(p).is_ok_and(|a| a.is_file() && a.len() == m.groesse);
+    match &m.stand {
+        Some(stand) => {
+            if liste.staende.get(&m.pfad) == Some(stand) && hier.is_file() {
+                return Some(hier);
+            }
+            let frueher = fach.join(FASSUNGEN).join(stand).join(&m.pfad);
+            if frueher.is_file() {
+                return Some(frueher);
+            }
+            groesse_passt(&hier).then_some(hier)
+        }
+        None => {
+            if groesse_passt(&hier) {
+                return Some(hier);
+            }
+            let fassungen = fs::read_dir(fach.join(FASSUNGEN)).into_iter().flatten().flatten();
+            fassungen.map(|f| f.path().join(&m.pfad)).find(|p| groesse_passt(p)).or_else(|| hier.is_file().then_some(hier))
+        }
+    }
+}
+
+/// Holt ein Bild aus dem Sicherungsordner nach `schreibort`. Ob es dabei
+/// ver- oder entschlüsselt wird, richtet sich nach `platz`, seinem
+/// endgültigen Ort im Datenordner. Passt es schon, wird nur kopiert.
+pub(crate) fn hole_medium(quelle: &Path, schreibort: &Path, platz: &Path) -> Ergebnis<()> {
+    let ist = crate::krypto::datei_ist_verschluesselt(quelle);
+    let soll = crate::krypto::schreibschluessel(platz).is_some();
+    if ist == soll {
+        return archiv::kopiere(quelle, schreibort);
+    }
+    let mut ein = std::io::BufReader::new(fs::File::open(quelle).map_err(Fehler::datei(quelle))?);
+    crate::ablage::uebertrage(&mut ein, schreibort, platz).map(|_| ())
 }
 
 /// Liegt in jedem Archiv und beschreibt es.
@@ -300,6 +391,11 @@ impl Datenordner {
         Ok(basis.join(format!("daten-{sauber}")))
     }
 
+    /// Der Unterordner des Sicherungsordners für diesen Datenordner, falls es ihn schon gibt.
+    pub fn sicherungsfach_pfad(&self, basis: &Path) -> Option<PathBuf> {
+        self.sicherungsfach(basis).ok().filter(|p| p.is_dir())
+    }
+
     /// Alle Dateien des Datenordners außer dem Sicherungsordner selbst,
     /// falls der darin liegt.
     pub(crate) fn dateien_zum_sichern(&self, basis: &Path) -> Ergebnis<Vec<Datei>> {
@@ -323,31 +419,85 @@ impl Datenordner {
         self.archive(basis).iter().map(|p| beschreibe(p, schluessel)).collect()
     }
 
-    /// Entfernt aus dem Ordner `medien` alles, was in keiner verbliebenen
-    /// Sicherung mehr vorkommt. Ist eine Sicherung nicht lesbar, bleibt
-    /// vorsichtshalber alles liegen.
+    /// Entfernt aus den Ordnern `medien` und `fassungen` alles, was in
+    /// keiner verbliebenen Sicherung mehr vorkommt. Ist eine Sicherung nicht
+    /// lesbar, bleibt vorsichtshalber alles liegen.
     fn raeume_medien_auf(&self, basis: &Path) -> usize {
         let Ok(fach) = self.sicherungsfach(basis) else { return 0 };
-        let mut gebraucht: HashSet<String> = HashSet::new();
+        // Je Bild die Stände, die eine Sicherung braucht. Sicherungen ohne
+        // Stand nennen nur die Größe.
+        let mut mit_stand: HashSet<(String, String)> = HashSet::new();
+        let mut ohne_stand: HashSet<(String, u64)> = HashSet::new();
         for archiv in self.archive(basis) {
             match lies_beleg(&archiv) {
-                Ok(beleg) => gebraucht.extend(beleg.medien.into_iter().map(|m| m.pfad)),
+                Ok(beleg) => {
+                    for m in beleg.medien {
+                        match m.stand {
+                            Some(s) => mit_stand.insert((m.pfad, s)),
+                            None => ohne_stand.insert((m.pfad, m.groesse)),
+                        };
+                    }
+                }
                 Err(_) => return 0,
             }
         }
+        let rel_ohne: HashSet<&str> = ohne_stand.iter().map(|(p, _)| p.as_str()).collect();
+        let rel_mit: HashSet<&str> = mit_stand.iter().map(|(p, _)| p.as_str()).collect();
+        let mut liste = Medienliste::lies(&fach);
+        let mut entfernt = 0;
+
         let ordner = fach.join(MEDIEN);
         let Ok(vorhanden) = archiv::sammle(&ordner, &|_| false) else { return 0 };
-        let entfernt = vorhanden.iter().filter(|d| !gebraucht.contains(&d.rel) && fs::remove_file(&d.pfad).is_ok()).count();
+        for d in &vorhanden {
+            let stand = liste.staende.get(&d.rel).cloned();
+            let gebraucht = stand.as_ref().is_some_and(|s| mit_stand.contains(&(d.rel.clone(), s.clone())))
+                || rel_ohne.contains(d.rel.as_str())
+                || (stand.is_none() && rel_mit.contains(d.rel.as_str()));
+            if !gebraucht && fs::remove_file(&d.pfad).is_ok() {
+                liste.staende.remove(&d.rel);
+                entfernt += 1;
+            }
+        }
         // Gesichert wird immer nur einmal zur selben Zeit. Was jetzt noch
         // als halbe Kopie herumliegt, stammt von einem Abbruch.
-        let entfernt = entfernt + entferne_reste(&ordner);
+        entfernt += entferne_reste(&ordner);
         entferne_leere_ordner(&ordner);
+
+        let fassungen = fach.join(FASSUNGEN);
+        for stand_ordner in fs::read_dir(&fassungen).into_iter().flatten().flatten() {
+            let stand = stand_ordner.file_name().to_string_lossy().into_owned();
+            let Ok(dateien) = archiv::sammle(&stand_ordner.path(), &|_| false) else { continue };
+            for d in dateien {
+                let gebraucht = mit_stand.contains(&(d.rel.clone(), stand.clone())) || (stand.starts_with("alt-") && ohne_stand.contains(&(d.rel.clone(), d.groesse)));
+                if !gebraucht && fs::remove_file(&d.pfad).is_ok() {
+                    entfernt += 1;
+                }
+            }
+            entfernt += entferne_reste(&stand_ordner.path());
+        }
+        entferne_leere_ordner(&fassungen);
+        let _ = liste.speichere(&fach);
         entfernt
     }
 
     /// Legt eine Sicherung an. Die Regeln sagen, wie viele Sicherungen
     /// danach höchstens übrig sind und ob Videos dazugehören.
     pub fn sichere(&self, basis: &Path, anlass: Anlass, regeln: &Sicherungseinstellung) -> Ergebnis<Lauf> {
+        self.sichere_mit(basis, anlass, regeln, None, &[])
+    }
+
+    /// Wie [`Datenordner::sichere`]. Solange die Texte gelesen und gepackt
+    /// werden, hält die Sicherung `schreibsperre`, damit niemand mitten
+    /// hinein schreibt. Die Archive in `schonen` räumt sie nie weg, auch
+    /// wenn sie zu den ältesten gehören.
+    pub fn sichere_mit(
+        &self,
+        basis: &Path,
+        anlass: Anlass,
+        regeln: &Sicherungseinstellung,
+        schreibsperre: Option<&std::sync::Mutex<()>>,
+        schonen: &[PathBuf],
+    ) -> Ergebnis<Lauf> {
         let behalten = regeln.behalten;
         // Ein von Hand zusammengestellter Datenordner hat noch keine
         // Erkennungsdatei. Liegt schon etwas darin, bekommt er sie jetzt,
@@ -357,29 +507,66 @@ impl Datenordner {
             self.stelle_wurzel_sicher()?;
         }
         let fach = self.sicherungsfach(basis)?;
-        let alle = self.dateien_zum_sichern(basis)?;
-        let (texte, medien): (Vec<Datei>, Vec<Datei>) = alle.into_iter().partition(Datei::ist_text);
-        let medien: Vec<Datei> = medien.into_iter().filter(|d| regeln.videos || !ist_video(&d.rel)).collect();
+        let medien: Vec<Datei> = self
+            .dateien_zum_sichern(basis)?
+            .into_iter()
+            .filter(|d| !d.ist_text())
+            .filter(|d| regeln.videos || !ist_video(&d.rel))
+            .collect();
 
+        // Erst die Medien, damit der Beleg nur nennt, was wirklich gesichert
+        // ist. Das braucht keine Sperre: Ein Bild wird immer als Ganzes ersetzt.
+        let mut liste = Medienliste::lies(&fach);
+        let mut medien_kopiert = 0;
+        for d in &medien {
+            let stand = stand_von(d.groesse, d.geaendert);
+            let ziel = fach.join(MEDIEN).join(&d.rel);
+            let angaben = fs::metadata(&ziel).ok().filter(|a| a.is_file());
+            match (liste.staende.get(&d.rel), &angaben) {
+                (Some(bekannt), Some(_)) if *bekannt == stand => continue,
+                (None, Some(z)) => {
+                    // Aus einer Version ohne Liste: wie früher nach Größe und Zeit.
+                    let aktuell = z.len() == d.groesse && z.modified().ok().zip(d.geaendert).is_none_or(|(z, q)| z >= q);
+                    if aktuell {
+                        liste.staende.insert(d.rel.clone(), stand);
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(z) = &angaben {
+                // Die bisherige Kopie bleibt als frühere Fassung für ältere Sicherungen.
+                let alt = liste.staende.get(&d.rel).cloned().unwrap_or_else(|| format!("alt-{}", z.len()));
+                let platz = fach.join(FASSUNGEN).join(&alt).join(&d.rel);
+                if !platz.exists() {
+                    if let Some(o) = platz.parent() {
+                        fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                    }
+                    fs::rename(&ziel, &platz).map_err(Fehler::datei(&ziel))?;
+                }
+            }
+            archiv::kopiere(&d.pfad, &ziel)?;
+            liste.staende.insert(d.rel.clone(), stand);
+            medien_kopiert += 1;
+            if medien_kopiert % 200 == 0 {
+                liste.speichere(&fach)?;
+            }
+        }
+        if medien_kopiert > 0 || !fach.join(MEDIENLISTE).is_file() {
+            fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
+            liste.speichere(&fach)?;
+        }
+
+        // Die Texte liest und packt die Sicherung, während niemand schreibt.
+        let _gesperrt = schreibsperre.map(|s| s.lock().unwrap_or_else(|e| e.into_inner()));
+        let texte: Vec<Datei> = self.dateien_zum_sichern(basis)?.into_iter().filter(Datei::ist_text).collect();
         let bestaendig: Vec<Datei> = texte.iter().filter(|d| !FLUECHTIG.contains(&d.rel.as_str())).cloned().collect();
-        // Auch ein neues oder entferntes Bild zählt als Änderung. Sonst stünde
-        // es in keinem Beleg und würde beim Aufräumen übersehen.
-        let medienliste: String = medien.iter().map(|d| format!("{}\0{}\n", d.rel, d.groesse)).collect();
+        // Auch ein neues, geändertes oder entferntes Bild zählt als Änderung.
+        // Sonst stünde es in keinem Beleg und würde beim Aufräumen übersehen.
+        let medienliste: String = medien.iter().map(|d| format!("{}\0{}\n", d.rel, stand_von(d.groesse, d.geaendert))).collect();
         let fingerabdruck = format!("{}-{:016x}", archiv::fingerabdruck(&bestaendig)?, archiv::pruefwert(medienliste.as_bytes()));
         let bisher = self.archive(basis);
         let unveraendert = anlass.von_selbst() && bisher.first().and_then(|p| lies_beleg(p).ok()).is_some_and(|b| b.fingerabdruck == fingerabdruck);
-
-        // Erst die Medien, damit der Beleg nur nennt, was wirklich gesichert ist.
-        let mut medien_kopiert = 0;
-        for d in &medien {
-            let ziel = fach.join(MEDIEN).join(&d.rel);
-            let angaben = fs::metadata(&ziel).ok();
-            let aktuell = angaben.as_ref().is_some_and(|z| z.len() == d.groesse && z.modified().ok().zip(d.geaendert).is_none_or(|(z, q)| z >= q));
-            if !aktuell {
-                archiv::kopiere(&d.pfad, &ziel)?;
-                medien_kopiert += 1;
-            }
-        }
         if unveraendert {
             return Ok(Lauf { neu: None, medien_kopiert, entfernt: 0, medien_entfernt: 0 });
         }
@@ -393,13 +580,17 @@ impl Datenordner {
             app_version: crate::APP_VERSION.to_string(),
             fingerabdruck,
             texte: texte.len(),
-            medien: medien.iter().map(|d| Mediendatei { pfad: d.rel.clone(), groesse: d.groesse }).collect(),
+            medien: medien
+                .iter()
+                .map(|d| Mediendatei { pfad: d.rel.clone(), groesse: d.groesse, stand: Some(stand_von(d.groesse, d.geaendert)) })
+                .collect(),
         };
         let stempel = erstellt.to_zoned_datetime(TimeZone::system()).strftime("%Y%m%d-%H%M%S").to_string();
         fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
         let ziel = freier_pfad(&fach, &format!("{VORSATZ}{stempel}-{}", anlass.kuerzel()), "zip");
         let text = toml::to_string(&beleg).expect("Ein Beleg ist immer schreibbar");
         archiv::packe(&ziel, &texte, &[(BELEG, text.as_bytes())])?;
+        drop(_gesperrt);
         // Selbsttest: Lässt sich das Archiv nicht vollständig lesen, zählt es nicht.
         if let Err(fehler) = archiv::pruefe(&ziel) {
             let _ = fs::remove_file(&ziel);
@@ -407,7 +598,8 @@ impl Datenordner {
         }
 
         let mut entfernt = 0;
-        for alt in self.archive(basis).into_iter().skip(behalten.clamp(1, BEHALTEN_MAX) as usize) {
+        let uebrig = self.archive(basis).into_iter().filter(|p| !schonen.iter().any(|s| s == p));
+        for alt in uebrig.skip(behalten.clamp(1, BEHALTEN_MAX) as usize) {
             if fs::remove_file(&alt).is_ok() {
                 entfernt += 1;
             }
@@ -423,9 +615,10 @@ impl Datenordner {
 
     /// Spielt eine Sicherung zurück. Vorher wird der jetzige Stand selbst
     /// gesichert, damit sich auch dieser Schritt zurücknehmen lässt. Danach
-    /// entsprechen alle Texte der Sicherung; fehlende Bilder, Musikstücke
-    /// und Videos kommen aus dem Ordner `medien` zurück. Liefert die
-    /// Sicherung des Standes von vorher.
+    /// entsprechen alle Texte der Sicherung, und jedes Bild, das sie nennt,
+    /// hat wieder den Stand von damals. Alles wird erst in einen Nebenordner
+    /// ausgepackt und dann in einem Zug getauscht; scheitert etwas, bleibt
+    /// der jetzige Stand. Liefert die Sicherung des Standes von vorher.
     pub fn spiele_sicherung_zurueck(&self, basis: &Path, datei: &str, regeln: &Sicherungseinstellung) -> Ergebnis<Option<Sicherung>> {
         let archiv_pfad = self.archiv_namens(basis, datei)?;
         let beleg = lies_beleg(&archiv_pfad)?;
@@ -433,30 +626,81 @@ impl Datenordner {
             return Err(Fehler::FremderSchutz);
         }
         let enthalten = archiv::pruefe(&archiv_pfad)?;
-        // Eine Sicherung mehr behalten, damit die gewählte nicht gerade jetzt weggeräumt wird.
-        let mit_einer_mehr = Sicherungseinstellung { behalten: regeln.behalten.saturating_add(1), ..regeln.clone() };
-        let vorher = self.sichere(basis, Anlass::Vorher, &mit_einer_mehr)?.neu;
+        // Die gewählte Sicherung wird beim Aufräumen nie weggeräumt.
+        let vorher = self.sichere_mit(basis, Anlass::Vorher, regeln, None, std::slice::from_ref(&archiv_pfad))?.neu;
 
         // Der Admin-Schutz von jetzt bleibt, wie er ist. Nur wenn es hier
         // gar keinen gibt, kommt der aus der Sicherung zurück, denn ohne
         // ihn ließen sich verschlüsselte Dateien daraus nicht öffnen.
         let schutz = crate::schutz::DATEI;
         let ausser: &[&str] = if self.ist_geschuetzt() { &[BELEG, schutz] } else { &[BELEG] };
-        for d in self.dateien_zum_sichern(basis)?.into_iter().filter(Datei::ist_text) {
-            if !enthalten.contains(&d.rel) && d.rel != schutz {
-                fs::remove_file(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
-            }
-        }
-        archiv::entpacke(&archiv_pfad, &self.wurzel, ausser)?;
+        let entfernen: Vec<String> = self
+            .dateien_zum_sichern(basis)?
+            .into_iter()
+            .filter(|d| d.ist_text() && !enthalten.contains(&d.rel) && d.rel != schutz)
+            .map(|d| d.rel)
+            .collect();
+        let tausch = crate::tausch::Tausch::beginne(&self.wurzel)?;
+        archiv::entpacke_strom_nach(&archiv_pfad, &self.wurzel, &tausch.neu(), &|name| !ausser.contains(&name), &mut |_| {})?;
         let fach = self.sicherungsfach(basis)?;
+        let liste = Medienliste::lies(&fach);
         for m in &beleg.medien {
-            let (hier, dort) = (self.wurzel.join(&m.pfad), fach.join(MEDIEN).join(&m.pfad));
             let harmlos = Path::new(&m.pfad).components().all(|c| matches!(c, std::path::Component::Normal(_)));
-            if harmlos && !hier.exists() && dort.is_file() {
-                archiv::kopiere(&dort, &hier)?;
+            if !harmlos {
+                continue;
+            }
+            let hier = self.wurzel.join(&m.pfad);
+            let angaben = fs::metadata(&hier).ok().filter(|a| a.is_file());
+            let passt = match (&m.stand, &angaben) {
+                (Some(stand), Some(a)) => stand_von(a.len(), a.modified().ok()) == *stand,
+                (None, Some(_)) => true,
+                (_, None) => false,
+            };
+            if passt {
+                continue;
+            }
+            if let Some(dort) = fundort(&fach, &liste, m) {
+                hole_medium(&dort, &tausch.platz(&m.pfad), &hier)?;
             }
         }
+        tausch.vollziehe(&entfernen)?;
         Ok(vorher)
+    }
+
+    /// Spielt eine Sicherung probehalber in einen leeren Ordner ein und
+    /// vergleicht alles mit dem, was die Sicherung verspricht: Jede Textdatei
+    /// muss sich auspacken und unverändert wieder lesen lassen, jedes Bild
+    /// muss vollständig und lesbar im Sicherungsordner liegen. Der
+    /// Datenordner bleibt dabei unberührt, der leere Ordner verschwindet
+    /// danach wieder.
+    pub fn probiere_sicherung(&self, basis: &Path, datei: &str) -> Ergebnis<Probe> {
+        let archiv_pfad = self.archiv_namens(basis, datei)?;
+        let fach = self.sicherungsfach(basis)?;
+        let beleg = lies_beleg(&archiv_pfad)?;
+        let leer = fach.join(format!(".probe-{}", crate::kennung::AbsatzId::neu()));
+        fs::create_dir_all(&leer).map_err(Fehler::datei(&leer))?;
+        let ergebnis = (|| -> Ergebnis<Probe> {
+            let (texte, mut abweichungen) = archiv::probe_auspacken(&archiv_pfad, &leer, &[BELEG])?;
+            if texte != beleg.texte {
+                abweichungen.push(format!("Die Sicherung nennt {} Textdateien, ausgepackt wurden {texte}.", beleg.texte));
+            }
+            let liste = Medienliste::lies(&fach);
+            let mut medien = 0;
+            for m in &beleg.medien {
+                let Some(dort) = fundort(&fach, &liste, m) else {
+                    abweichungen.push(format!("„{}“ fehlt im Sicherungsordner.", m.pfad));
+                    continue;
+                };
+                match fs::File::open(&dort).and_then(|mut d| std::io::copy(&mut d, &mut std::io::sink())) {
+                    Ok(n) if n == m.groesse => medien += 1,
+                    Ok(n) => abweichungen.push(format!("„{}“ hat {n} statt {} Byte.", m.pfad, m.groesse)),
+                    Err(e) => abweichungen.push(format!("„{}“ ließ sich nicht lesen ({e}).", m.pfad)),
+                }
+            }
+            Ok(Probe { datei: datei.to_string(), texte, medien, vollstaendig: abweichungen.is_empty(), abweichungen })
+        })();
+        let _ = fs::remove_dir_all(&leer);
+        ergebnis
     }
 
     /// Entfernt eine einzelne Sicherung.
@@ -466,6 +710,18 @@ impl Datenordner {
         self.raeume_medien_auf(basis);
         Ok(())
     }
+}
+
+/// Was eine Probe-Rücksicherung ergeben hat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Probe {
+    pub datei: String,
+    /// So viele Textdateien ließen sich auspacken und unverändert lesen.
+    pub texte: usize,
+    /// So viele Bilder, Musikstücke und Videos lagen vollständig bereit.
+    pub medien: usize,
+    pub vollstaendig: bool,
+    pub abweichungen: Vec<String>,
 }
 
 #[cfg(test)]
@@ -764,4 +1020,180 @@ mod tests {
         let e = Sicherungseinstellung { behalten: 1, ordner: Some("relativ/ordner".into()), ..Default::default() }.bereinigt();
         assert_eq!((e.behalten, e.ordner), (BEHALTEN_MIN, None));
     }
+
+    // ---------- Fehlerblock A1 ----------
+
+    /// Alle Dateien des Datenordners mit Inhalt, ohne den Ordner der App.
+    fn unterschiede(a: &std::collections::BTreeMap<String, Vec<u8>>, b: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<String> {
+        let mut aus: Vec<String> = a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect();
+        aus.dedup();
+        aus
+    }
+
+    fn schnappschuss(daten: &Datenordner) -> std::collections::BTreeMap<String, Vec<u8>> {
+        archiv::sammle(&daten.wurzel, &|rel| rel == ".app" || rel.starts_with(".app/"))
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.rel.clone(), fs::read(&d.pfad).unwrap()))
+            .collect()
+    }
+
+    fn welt_mit_karte(daten: &Datenordner) -> (PathBuf, PathBuf) {
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let artikel = welt.artikel_ordner().join("Kaiser.md");
+        let karte = welt.ordner.join("medien").join("Karte.png");
+        fs::create_dir_all(karte.parent().unwrap()).unwrap();
+        fs::write(&artikel, "erste Fassung").unwrap();
+        fs::write(&karte, b"alte karte").unwrap();
+        (artikel, karte)
+    }
+
+    /// B-10: Eine Sicherung behält ihre Bilder, auch wenn sich ein Bild
+    /// später ändert, gleich ob mit anderer oder gleicher Größe.
+    #[test]
+    fn alte_sicherung_behaelt_das_alte_bild() {
+        let (_tmp, daten, basis) = aufbau();
+        let (artikel, karte) = welt_mit_karte(&daten);
+        let erste = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+
+        fs::write(&karte, b"ganz neue, groessere karte").unwrap();
+        fs::write(&artikel, "zweite Fassung").unwrap();
+        let zweite = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        // Gleiche Größe, anderer Inhalt: Auch das ist eine eigene Fassung.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&karte, b"GANZ NEUE, GROESSERE KARTE").unwrap();
+        fs::write(&artikel, "dritte Fassung").unwrap();
+        daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+
+        for (s, text, bild) in [(&erste, "erste Fassung", &b"alte karte"[..]), (&zweite, "zweite Fassung", &b"ganz neue, groessere karte"[..])] {
+            assert!(daten.probiere_sicherung(&basis, &s.datei).unwrap().vollstaendig);
+            daten.spiele_sicherung_zurueck(&basis, &s.datei, &regeln(30)).unwrap();
+            assert_eq!(fs::read_to_string(&artikel).unwrap(), text);
+            assert_eq!(fs::read(&karte).unwrap(), bild, "die Sicherung bringt ihr eigenes Bild zurück");
+        }
+    }
+
+    /// Abnahme: Ist der Datenträger beim Zurückspielen voll, bleibt der
+    /// vorige Stand ganz erhalten, egal an welcher Stelle es scheitert.
+    #[test]
+    fn voller_datentraeger_beim_zurueckspielen_laesst_alles_wie_es_war() {
+        let (_tmp, daten, basis) = aufbau();
+        let (artikel, karte) = welt_mit_karte(&daten);
+        let welt = artikel.parent().unwrap().to_path_buf();
+        fs::write(welt.join("Zweiter.md"), "bleibt in der Sicherung").unwrap();
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(50)).unwrap().neu.unwrap();
+        fs::write(&artikel, "verdorben").unwrap();
+        fs::remove_file(welt.join("Zweiter.md")).unwrap();
+        fs::write(welt.join("Neu.md"), "kam später").unwrap();
+        fs::write(&karte, b"neue karte mit anderer groesse").unwrap();
+        let vorher = schnappschuss(&daten);
+
+        let mut gescheitert = 0;
+        for n in 0.. {
+            crate::ablage::scheitere_nach(Some(n));
+            let ergebnis = daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(50));
+            crate::ablage::scheitere_nach(None);
+            match ergebnis {
+                Err(_) => {
+                    gescheitert += 1;
+                    assert_eq!(unterschiede(&vorher, &schnappschuss(&daten)), Vec::<String>::new(), "nach {n} Schreibvorgängen voll: nichts darf sich ändern");
+                }
+                Ok(_) => break,
+            }
+            assert!(n < 500, "das Zurückspielen muss irgendwann gelingen");
+        }
+        assert!(gescheitert > 3, "die Probe hat mehrere Stellen getroffen");
+        assert_eq!(fs::read_to_string(&artikel).unwrap(), "erste Fassung");
+        assert_eq!(fs::read(&karte).unwrap(), b"alte karte");
+        assert!(!welt.join("Neu.md").exists() && welt.join("Zweiter.md").exists());
+    }
+
+    /// B-11: Räumt die Sicherung vor dem Zurückspielen alte Sicherungen
+    /// weg, bleibt die gewählte trotzdem stehen.
+    #[test]
+    fn die_gewaehlte_sicherung_wird_nie_weggeraeumt() {
+        let (_tmp, daten, basis) = aufbau();
+        let (artikel, _) = welt_mit_karte(&daten);
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(BEHALTEN_MIN)).unwrap().neu.unwrap();
+        for i in 1..BEHALTEN_MIN {
+            fs::write(&artikel, format!("Fassung {i}")).unwrap();
+            daten.sichere(&basis, Anlass::Hand, &regeln(BEHALTEN_MIN)).unwrap();
+        }
+        assert!(daten.sicherungen(&basis).iter().any(|s| s.datei == alt.datei), "noch ist die älteste da");
+        fs::write(&artikel, "ganz neu").unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(BEHALTEN_MIN)).unwrap();
+        assert_eq!(fs::read_to_string(&artikel).unwrap(), "erste Fassung");
+        assert!(daten.sicherungen(&basis).iter().any(|s| s.datei == alt.datei), "die gewählte überlebt das Aufräumen");
+    }
+
+    /// Z-02: Die Probe-Rücksicherung meldet eine heile Sicherung als
+    /// vollständig und findet, was fehlt oder verändert ist.
+    #[test]
+    fn probe_findet_jede_abweichung() {
+        let (_tmp, daten, basis) = aufbau();
+        let (_, karte) = welt_mit_karte(&daten);
+        fs::write(karte.with_file_name("Wappen.png"), b"wappen").unwrap();
+        let s = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        let vorher = schnappschuss(&daten);
+
+        let probe = daten.probiere_sicherung(&basis, &s.datei).unwrap();
+        assert!(probe.vollstaendig && probe.abweichungen.is_empty(), "{:?}", probe.abweichungen);
+        assert_eq!(probe.medien, 2);
+        assert!(probe.texte >= 3);
+
+        let fach = daten.sicherungsfach(&basis).unwrap();
+        let medien = fach.join(MEDIEN).join("Welt/medien");
+        fs::remove_file(medien.join("Wappen.png")).unwrap();
+        fs::write(medien.join("Karte.png"), b"falsche Groesse").unwrap();
+        let probe = daten.probiere_sicherung(&basis, &s.datei).unwrap();
+        assert!(!probe.vollstaendig);
+        assert!(probe.abweichungen.iter().any(|a| a.contains("Wappen.png")), "{:?}", probe.abweichungen);
+        assert!(probe.abweichungen.iter().any(|a| a.contains("Karte.png")), "{:?}", probe.abweichungen);
+
+        // Ein beschädigtes Archiv ist nie vollständig.
+        let archiv = daten.archiv_namens(&basis, &s.datei).unwrap();
+        let mut bytes = fs::read(&archiv).unwrap();
+        let mitte = bytes.len() / 2;
+        for b in &mut bytes[mitte..mitte + 64] {
+            *b ^= 0xff;
+        }
+        fs::write(&archiv, bytes).unwrap();
+        assert!(daten.probiere_sicherung(&basis, &s.datei).map(|p| !p.vollstaendig).unwrap_or(true));
+
+        assert_eq!(unterschiede(&vorher, &schnappschuss(&daten)), Vec::<String>::new(), "die Probe ändert am Datenordner nichts");
+        assert!(fs::read_dir(&fach).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".probe")), "kein Probeordner bleibt zurück");
+    }
+
+    /// Sicherungen von vor diesem Schritt (ohne Fassungen in der Liste) lassen sich weiter zurückspielen.
+    #[test]
+    fn alte_belege_ohne_stand_gehen_weiter() {
+        let (_tmp, daten, basis) = aufbau();
+        let (artikel, karte) = welt_mit_karte(&daten);
+        let s = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        // So sah es früher aus: keine Medienliste, kein Stand im Beleg.
+        let fach = daten.sicherungsfach(&basis).unwrap();
+        let _ = fs::remove_file(fach.join(MEDIENLISTE));
+        fs::write(&artikel, "verdorben").unwrap();
+        fs::remove_file(&karte).unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &s.datei, &regeln(30)).unwrap();
+        assert_eq!(fs::read_to_string(&artikel).unwrap(), "erste Fassung");
+        assert_eq!(fs::read(&karte).unwrap(), b"alte karte");
+    }
+
+    /// B-39: Lässt sich eine Datei nicht lesen, ist die Sicherung gescheitert, nicht gelungen.
+    #[cfg(windows)]
+    #[test]
+    fn eine_gesperrte_datei_laesst_die_sicherung_scheitern() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_tmp, daten, basis) = aufbau();
+        let (artikel, _) = welt_mit_karte(&daten);
+        let gesperrt = artikel.with_file_name("Gesperrt.md");
+        fs::write(&gesperrt, "geheim").unwrap();
+        let griff = fs::OpenOptions::new().read(true).share_mode(0).open(&gesperrt).unwrap();
+        let ergebnis = daten.sichere(&basis, Anlass::Hand, &regeln(30));
+        drop(griff);
+        assert!(ergebnis.is_err(), "eine Sicherung mit Lücke darf nicht als gelungen gelten");
+        assert!(daten.sicherungen(&basis).iter().all(|s| s.problem.is_none()), "es bleibt kein halbes Archiv liegen");
+    }
+
 }

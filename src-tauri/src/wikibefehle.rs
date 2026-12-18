@@ -1,7 +1,9 @@
 //! Befehle zum Lesen des Wikis eines Arbeitsbereichs. Die Regeln stehen im
 //! Kern (`kern/src/wiki`). Hier wird das Verzeichnis der Artikel je
-//! Arbeitsbereich vorgehalten und vor jeder Antwort mit den Dateien
-//! abgeglichen, damit Änderungen von außen sofort sichtbar sind.
+//! Arbeitsbereich vorgehalten und vor einer Antwort mit den Dateien
+//! abgeglichen: sofort, wenn die App selbst etwas geschrieben hat, sonst
+//! höchstens alle zwei Sekunden. Änderungen von außen erscheinen so nach
+//! spätestens zwei Sekunden.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -48,7 +50,7 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
         alle.entry(ordner.clone()).or_insert_with(|| Arc::new(Mutex::new(Verzeichnis::neu(&ordner)))).clone()
     };
     let mut verzeichnis = eintrag.lock().unwrap_or_else(|e| e.into_inner());
-    verzeichnis.aktualisiere()?;
+    verzeichnis.aktualisiere_falls_noetig()?;
     let aufbau = bereich.aufbau()?;
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
@@ -822,4 +824,80 @@ pub(crate) async fn wiki_kalender_aus_datei(app: tauri::AppHandle, kennung: Stri
         Some(v) => Ok(Some(v)),
         None => Err(Fehler::Kalender(format!("In der Datei steht kein Abschnitt zu „{titel}“."))),
     }
+}
+
+// ---------- Einlesen nach dem Start ----------
+
+/// Wie weit das Einlesen der Wikis ist. `gesamt` 0 heißt: fertig.
+#[derive(Clone, serde::Serialize, Default)]
+struct Ladestand {
+    fertig: usize,
+    gesamt: usize,
+}
+
+/// Liest nach dem Start die Verzeichnisse aller Arbeitsbereiche ein und
+/// meldet dabei, wie weit es ist (Nachricht „wikiladen“). Danach darf die
+/// Sicherung beim Start beginnen. Ein zweiter Aufruf liest nur Geändertes.
+#[tauri::command]
+pub(crate) async fn wiki_vorwaermen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<usize, Fehler> {
+    let beginn = std::time::Instant::now();
+    let ergebnis = (|| -> Result<usize, Fehler> {
+        let daten = zustand.datenordner()?;
+        let mut zuletzt = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let mut gelesen = 0;
+        for bereich in daten.bereiche()? {
+            let ordner = bereich.artikel_ordner();
+            let eintrag = {
+                let mut alle = zustand.wiki.0.lock().unwrap_or_else(|e| e.into_inner());
+                alle.entry(ordner.clone()).or_insert_with(|| Arc::new(Mutex::new(Verzeichnis::neu(&ordner)))).clone()
+            };
+            let mut verzeichnis = eintrag.lock().unwrap_or_else(|e| e.into_inner());
+            verzeichnis.aktualisiere_mit(&mut |fertig, gesamt| {
+                if fertig == 0 || fertig == gesamt || zuletzt.elapsed() >= std::time::Duration::from_millis(150) {
+                    zuletzt = std::time::Instant::now();
+                    melde(&app, "wikiladen", "app", Ladestand { fertig, gesamt });
+                }
+            })?;
+            gelesen += verzeichnis.anzahl();
+        }
+        Ok(gelesen)
+    })();
+    melde(&app, "wikiladen", "app", Ladestand::default());
+    if let Ok(anzahl) = &ergebnis {
+        let mut zeiten = crate::sperre(&zustand.startzeiten);
+        if zeiten.wiki_ms.is_none() {
+            zeiten.wiki_ms = Some(beginn.elapsed().as_millis() as u64);
+            zeiten.wiki_artikel = Some(*anzahl);
+        }
+    }
+    zustand.wiki_bereit.store(true, std::sync::atomic::Ordering::Relaxed);
+    ergebnis
+}
+
+// ---------- Bildverwendungen ----------
+
+/// Wo welches Bild benutzt wird. Das Ergebnis bleibt eine Minute gültig,
+/// solange die App nichts schreibt.
+fn bildverwendungen_von(zustand: &Zustand, id: &str) -> Result<Arc<kaiserreich_kern::wiki::bilder::Bildverwendungen>, Fehler> {
+    let zaehler = kaiserreich_kern::ablage::aenderungen();
+    if let Some((wann, z, b)) = crate::sperre(&zustand.bildverwendungen).get(id)
+        && *z == zaehler
+        && wann.elapsed() < std::time::Duration::from_secs(60)
+    {
+        return Ok(b.clone());
+    }
+    let neu = Arc::new(mit_bereich(zustand, id, |w, _, b| w.bildverwendungen(&b.ordner))?);
+    crate::sperre(&zustand.bildverwendungen).insert(id.to_string(), (std::time::Instant::now(), zaehler, neu.clone()));
+    Ok(neu)
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_bildverwendungen(zustand: State<'_, Zustand>, id: String) -> Result<kaiserreich_kern::wiki::bilder::Bildverwendungen, Fehler> {
+    Ok((*bildverwendungen_von(&zustand, &id)?).clone())
+}
+
+/// Wo dieses eine Bild benutzt wird.
+#[tauri::command]
+pub(crate) async fn wiki_bildstellen(zustand: State<'_, Zustand>, id: String, bild: String) -> Result<Vec<kaiserreich_kern::wiki::bilder::Stelle>, Fehler> {
+    Ok(bildverwendungen_von(&zustand, &id)?.von(&bild))
 }

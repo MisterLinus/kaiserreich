@@ -282,10 +282,27 @@ pub(crate) async fn schutz_verschluesselung(app: AppHandle, zustand: State<'_, Z
 /// Entfernt den Admin-Schutz. Geht nur, wenn nichts mehr verschlüsselt ist.
 #[tauri::command]
 pub(crate) async fn schutz_entfernen(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Schutzantwort, Fehler> {
+    pruefe_ruhe(&zustand)?;
+    let _schreiben = sperre(&zustand.schreibsperre);
     mit_passwort(&zustand, &passwort)?.entferne_schutz(&passwort)?;
     geraet::vergiss(&zustand);
     vergiss_anmeldung(&zustand);
     Ok(melde_schutz(&app, &zustand))
+}
+
+/// Läuft gerade etwas, das Dateien schreibt, darf der Schlüssel nicht
+/// verschwinden: Sonst schriebe es mitten im Lauf unverschlüsselt weiter.
+pub(crate) fn pruefe_ruhe(zustand: &Zustand) -> Result<(), Fehler> {
+    let laeuft = [
+        (&zustand.kanka_laeuft, "der Kanka-Import"),
+        (&zustand.einspielen_laeuft, "das Einspielen"),
+        (&zustand.export_laeuft, "der Export"),
+        (&zustand.update_laeuft, "das Update"),
+    ];
+    match laeuft.iter().find(|(an, _)| an.load(Ordering::Relaxed)) {
+        Some((_, was)) => Err(Fehler::NochBeschaeftigt((*was).to_string())),
+        None => Ok(()),
+    }
 }
 
 /// Lässt Schlüssel und Anmeldung fallen, ohne Fenster anzufassen.
@@ -306,6 +323,9 @@ pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sch
     if !daten.ist_geschuetzt() {
         return Err(Fehler::SchutzFehlt);
     }
+    pruefe_ruhe(&zustand)?;
+    // Wer gerade schreibt, schreibt noch mit dem Schlüssel zu Ende.
+    drop(sperre(&zustand.schreibsperre));
     schreibe_sitzung(&app, &zustand);
     // Wer von Hand sperrt, will beim nächsten Mal nach dem Passwort gefragt werden.
     geraet::vergiss(&zustand);

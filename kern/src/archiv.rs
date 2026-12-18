@@ -64,7 +64,13 @@ fn sammle_in(ordner: &Path, vorsatz: &str, auslassen: &dyn Fn(&str) -> bool, lis
             continue;
         }
         let pfad = eintrag.path();
-        let Ok(angaben) = eintrag.metadata() else { continue };
+        // Was inzwischen verschwunden ist, fehlt zu Recht. Alles andere, was
+        // sich nicht lesen lässt, ist ein Fehler, sonst fehlte die Datei still.
+        let angaben = match eintrag.metadata() {
+            Ok(a) => a,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(quelle) => return Err(Fehler::Datei { pfad, quelle }),
+        };
         if angaben.is_dir() {
             sammle_in(&pfad, &rel, auslassen, liste)?;
         } else if angaben.is_file() {
@@ -238,6 +244,14 @@ pub fn pruefe_mit(archiv: &Path, abbruch: &std::sync::atomic::AtomicBool, melde:
 /// sind. Einträge, die aus `ziel` hinaus zeigen, und Hilfsdateien werden
 /// übergangen. Liefert die Namen der ausgepackten Dateien.
 pub fn entpacke_strom(archiv: &Path, ziel: &Path, nimm: &dyn Fn(&str) -> bool, melde: &mut dyn FnMut(u64)) -> Ergebnis<Vec<String>> {
+    entpacke_strom_nach(archiv, ziel, ziel, nimm, melde)
+}
+
+/// Wie [`entpacke_strom`], schreibt aber nach `schreibort`, etwa in einen
+/// Nebenordner. Ob verschlüsselt wird, richtet sich nach dem endgültigen
+/// Platz unter `ziel`. Kommt eine Datei verschlüsselt an, wo offen
+/// geschrieben wird, wird sie entschlüsselt, sofern ihr Schlüssel bekannt ist.
+pub fn entpacke_strom_nach(archiv: &Path, ziel: &Path, schreibort: &Path, nimm: &dyn Fn(&str) -> bool, melde: &mut dyn FnMut(u64)) -> Ergebnis<Vec<String>> {
     let mut zip = oeffne(archiv)?;
     let mut namen = Vec::new();
     for i in 0..zip.len() {
@@ -251,37 +265,12 @@ pub fn entpacke_strom(archiv: &Path, ziel: &Path, nimm: &dyn Fn(&str) -> bool, m
         }
         let name = eintrag.name().to_string();
         let platz = ziel.join(&rel);
-        let hilfsdatei = ablage::hilfsdatei_fuer(&platz)?;
-        let lesefehler = |e: std::io::Error| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: format!("„{name}“ ließ sich nicht auspacken ({e})") };
-        let schreiben = || -> Ergebnis<()> {
-            let mut quelle = Zaehler { quelle: eintrag, abbruch: None, melde: &mut *melde };
-            // Die ersten Byte verraten, ob die Datei schon verschlüsselt ist.
-            let mut anfang = [0u8; 5];
-            let mut gelesen = 0;
-            while gelesen < anfang.len() {
-                match quelle.read(&mut anfang[gelesen..]).map_err(lesefehler)? {
-                    0 => break,
-                    n => gelesen += n,
-                }
+        let mut quelle = Zaehler { quelle: eintrag, abbruch: None, melde: &mut *melde };
+        ablage::uebertrage(&mut quelle, &schreibort.join(&rel), &platz).map_err(|f| match f {
+            Fehler::Datei { quelle, .. } if quelle.kind() != std::io::ErrorKind::StorageFull => {
+                Fehler::Archiv { pfad: archiv.to_path_buf(), grund: format!("„{name}“ ließ sich nicht auspacken ({quelle})") }
             }
-            let mut ganz = std::io::Cursor::new(anfang[..gelesen].to_vec()).chain(quelle);
-            let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
-            let mut aus = std::io::BufWriter::with_capacity(256 * 1024, datei);
-            match crate::krypto::schreibschluessel(&platz) {
-                Some((id, schluessel)) if !crate::krypto::ist_verschluesselt(&anfang[..gelesen]) => {
-                    crate::krypto::verschluessle_strom(&schluessel, id, &mut ganz, &mut aus).map_err(lesefehler)?;
-                }
-                _ => {
-                    std::io::copy(&mut ganz, &mut aus).map_err(lesefehler)?;
-                }
-            }
-            let datei = aus.into_inner().map_err(|e| Fehler::Datei { pfad: platz.clone(), quelle: e.into_error() })?;
-            datei.sync_all().map_err(Fehler::datei(&platz))?;
-            drop(datei);
-            fs::rename(&hilfsdatei, &platz).map_err(Fehler::datei(&platz))
-        };
-        schreiben().inspect_err(|_| {
-            let _ = fs::remove_file(&hilfsdatei);
+            anders => anders,
         })?;
         namen.push(name);
     }
@@ -321,6 +310,46 @@ pub fn entpacke(archiv: &Path, ziel: &Path, ausser: &[&str]) -> Ergebnis<Vec<Str
     Ok(namen)
 }
 
+/// Packt alle Dateien so aus, wie sie im Archiv liegen, ohne etwas zu ver-
+/// oder entschlüsseln, und liest jede danach wieder von der Platte. Liefert
+/// die Zahl der Dateien und was dabei nicht stimmte. Für die
+/// Probe-Rücksicherung.
+pub fn probe_auspacken(archiv: &Path, ziel: &Path, ausser: &[&str]) -> Ergebnis<(usize, Vec<String>)> {
+    let mut zip = oeffne(archiv)?;
+    let (mut anzahl, mut abweichungen) = (0, Vec::new());
+    for i in 0..zip.len() {
+        let mut eintrag = match zip.by_index(i) {
+            Ok(e) => e,
+            Err(e) => {
+                abweichungen.push(format!("Eintrag {} im Archiv ist unlesbar ({e}).", i + 1));
+                continue;
+            }
+        };
+        if eintrag.is_dir() || ausser.contains(&eintrag.name()) {
+            continue;
+        }
+        let name = eintrag.name().to_string();
+        let Some(rel) = eintrag.enclosed_name() else {
+            abweichungen.push(format!("„{name}“ zeigt aus dem Ordner hinaus."));
+            continue;
+        };
+        let mut inhalt = Vec::new();
+        // Das Lesen prüft auch die Prüfsumme des Eintrags.
+        if let Err(e) = eintrag.read_to_end(&mut inhalt) {
+            abweichungen.push(format!("„{name}“ ist beschädigt ({e})."));
+            continue;
+        }
+        let platz = ziel.join(&rel);
+        let geschrieben = platz.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&platz, &inhalt)).and_then(|_| fs::read(&platz));
+        match geschrieben {
+            Ok(zurueck) if zurueck == inhalt => anzahl += 1,
+            Ok(_) => abweichungen.push(format!("„{name}“ kam nach dem Auspacken anders zurück.")),
+            Err(e) => abweichungen.push(format!("„{name}“ ließ sich nicht auspacken ({e}).")),
+        }
+    }
+    Ok((anzahl, abweichungen))
+}
+
 /// Kurzer Prüfwert über beliebige Byte. Dient nur dem Vergleich.
 pub fn pruefwert(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |wert: u64, b| (wert ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
@@ -351,7 +380,19 @@ pub fn kopiere(quelle: &Path, ziel: &Path) -> Ergebnis<()> {
     fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
     let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let hilfsdatei = ordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
-    fs::copy(quelle, &hilfsdatei).and_then(|_| fs::rename(&hilfsdatei, ziel)).map_err(|quelle| {
+    // Die Änderungszeit kommt mit, damit die Kopie als derselbe Stand erkennbar bleibt.
+    let zeit = fs::metadata(quelle).and_then(|m| m.modified()).ok();
+    let setze_zeit = |pfad: &Path| -> std::io::Result<()> {
+        match zeit {
+            Some(z) => fs::OpenOptions::new().write(true).open(pfad)?.set_modified(z),
+            None => Ok(()),
+        }
+    };
+    ablage::probe_scheitern()
+        .and_then(|_| fs::copy(quelle, &hilfsdatei))
+        .and_then(|_| setze_zeit(&hilfsdatei))
+        .and_then(|_| fs::rename(&hilfsdatei, ziel))
+        .map_err(|quelle| {
         let _ = fs::remove_file(&hilfsdatei);
         Fehler::Datei { pfad: ziel.to_path_buf(), quelle }
     })

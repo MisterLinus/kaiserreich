@@ -944,7 +944,7 @@ impl Arbeitsbereich {
             }
         }
         if neu_datei.is_file() {
-            fs::remove_file(&neu_datei).map_err(Fehler::datei(&neu_datei))?;
+            crate::ablage::entferne(&neu_datei).map_err(Fehler::datei(&neu_datei))?;
         }
         liste.remove(i);
         schreibe_json(&kanka.join(STAND), &stand)?;

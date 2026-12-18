@@ -557,7 +557,7 @@ pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel
     };
     artikel.speichere_datei(&ziel)?;
     if ziel != datei {
-        fs::remove_file(datei).map_err(Fehler::datei(datei))?;
+        crate::ablage::entferne(datei).map_err(Fehler::datei(datei))?;
     }
     Ok(ziel)
 }

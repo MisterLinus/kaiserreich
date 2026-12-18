@@ -66,7 +66,7 @@
     meldung = null;
     lauf = { phase: "pruefen", fertig: 0, gesamt: vorschau?.umfang ?? 0, laeuft: true, fehler: null, abgebrochen: false };
     try {
-      await starteEinspielen();
+      await starteEinspielen(vorschau?.fingerabdruck);
     } catch (e) {
       lauf = null;
       meldung = { art: "fehler", text: fehlertext(e) };

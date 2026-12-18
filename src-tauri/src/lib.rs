@@ -99,7 +99,7 @@ struct Zustand {
     update_laeuft: AtomicBool,
     update_abbruch: AtomicBool,
     /// Die Datei, die der Nutzer zum Einspielen gewählt hat.
-    einspiel_datei: Mutex<Option<std::path::PathBuf>>,
+    einspiel_datei: Mutex<Option<(std::path::PathBuf, String)>>,
     einspielen_laeuft: AtomicBool,
     einspielen_abbruch: AtomicBool,
     /// Was das letzte Einspielen getan hat, bis die Oberfläche es gemeldet hat.
@@ -121,7 +121,18 @@ struct Zustand {
     protokoll: AtomicBool,
     /// Wie viele Protokolleinträge diese Sitzung geschrieben hat.
     protokolliert: AtomicU32,
+    /// Wahr, sobald die Verzeichnisse der Wikis nach dem Start gelesen sind.
+    /// Bis dahin wartet die Sicherung beim Start, höchstens eine Minute.
+    wiki_bereit: AtomicBool,
+    /// Wie lange Einlesen und Startsicherung gedauert haben.
+    startzeiten: Mutex<kaiserreich_kern::debug::Startzeiten>,
+    /// Wo welches Bild benutzt wird, je Arbeitsbereich, mit Zeitpunkt und
+    /// dem Zähler der eigenen Änderungen von damals.
+    bildverwendungen: Mutex<HashMap<String, Bildstand>>,
 }
+
+/// Bildverwendungen eines Arbeitsbereichs mit Zeitpunkt und Änderungszähler.
+type Bildstand = (Instant, u64, std::sync::Arc<kaiserreich_kern::wiki::bilder::Bildverwendungen>);
 
 impl Zustand {
     fn ort(&self) -> Option<Datenort> {
@@ -234,6 +245,7 @@ fn datenort(zustand: State<'_, Zustand>) -> Result<Datenort, Fehler> {
 /// verschoben. Gelöste Fenster schließen, weil ihre Tabs zum alten Ordner
 /// gehören.
 fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result<Datenort, Fehler> {
+    schutzbefehle::pruefe_ruhe(zustand)?;
     let ziel = Datenordner::neu(&neu.pfad);
     if ziel.hat_einstellungen() {
         // Passt der Ordner nicht zu dieser App-Version, bleibt alles beim Alten.
@@ -430,6 +442,19 @@ fn sicherungsstand(zustand: &Zustand) -> Result<Sicherungsstand, Fehler> {
     })
 }
 
+/// Versteckt den Ordner der Sicherungen in Windows oder zeigt ihn wieder,
+/// je nach Einstellung. Einen selbst gewählten Ordner fasst die App nicht
+/// an, nur ihren eigenen Unterordner darin.
+fn verstecke_sicherungen(daten: &Datenordner, basis: &std::path::Path, einstellung: &kaiserreich_kern::sicherung::Sicherungseinstellung) {
+    let mut ordner: Vec<std::path::PathBuf> = daten.sicherungsfach_pfad(basis).into_iter().collect();
+    if einstellung.ordner.is_none() {
+        ordner.push(basis.to_path_buf());
+    }
+    for o in ordner {
+        geraet::setze_versteckt(&o, einstellung.versteckt);
+    }
+}
+
 /// Legt eine Sicherung an und merkt sich, ob es geklappt hat. Gibt es noch
 /// nichts zu sichern, ist das kein Fehler. Das geht auch gesperrt, denn
 /// gesichert wird alles so, wie es auf der Platte liegt.
@@ -438,9 +463,11 @@ fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
     let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
     let basis = sicherungsbasis(zustand, &einstellung)?;
     let _sperre = sperre(&zustand.sicherungssperre);
-    match daten.sichere(&basis, anlass, &einstellung) {
+    // Solange die Texte gepackt werden, schreibt niemand dazwischen.
+    match daten.sichere_mit(&basis, anlass, &einstellung, Some(&zustand.schreibsperre), &[]) {
         Ok(lauf) => {
             let _ = std::fs::remove_file(problemdatei(&daten));
+            verstecke_sicherungen(&daten, &basis, &einstellung);
             Ok(Some(lauf))
         }
         Err(Fehler::NichtsZuSichern) => Ok(None),
@@ -479,7 +506,11 @@ async fn sicherung_jetzt(app: AppHandle, zustand: State<'_, Zustand>) -> Result<
 #[tauri::command]
 fn sicherung_einstellen(app: AppHandle, zustand: State<'_, Zustand>, einstellung: Sicherungseinstellung) -> Result<Sicherungsstand, Fehler> {
     zustand.datenordner()?;
-    zustand.aendere(|e| e.sicherung = Sicherungseinstellung { ordner: e.sicherung.ordner.clone(), ..einstellung })?;
+    let neu = zustand.aendere(|e| e.sicherung = Sicherungseinstellung { ordner: e.sicherung.ordner.clone(), letzte_probe: e.sicherung.letzte_probe, ..einstellung })?;
+    if let Ok(daten) = zustand.datenordner() {
+        let basis = sicherungsbasis(&zustand, &neu.sicherung)?;
+        verstecke_sicherungen(&daten, &basis, &neu.sicherung);
+    }
     let stand = sicherungsstand(&zustand)?;
     melde(&app, "sicherung", "app", stand.clone());
     Ok(stand)
@@ -557,6 +588,21 @@ async fn sicherung_zurueckspielen(app: AppHandle, zustand: State<'_, Zustand>, d
     }
     beginne_frisch(&app, &zustand);
     Ok(())
+}
+
+/// Probe-Rücksicherung: spielt eine Sicherung in einen leeren Ordner und
+/// vergleicht. Am Datenordner ändert sich nichts. Merkt sich, wann.
+#[tauri::command]
+async fn sicherung_probe(zustand: State<'_, Zustand>, datei: String) -> Result<kaiserreich_kern::sicherung::Probe, Fehler> {
+    let daten = zustand.datenordner()?;
+    let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
+    let basis = sicherungsbasis(&zustand, &einstellung)?;
+    let probe = {
+        let _sichern = sperre(&zustand.sicherungssperre);
+        daten.probiere_sicherung(&basis, &datei)?
+    };
+    zustand.aendere(|e| e.sicherung.letzte_probe = Some(kaiserreich_kern::artikel::kopf::jetzt()))?;
+    Ok(probe)
 }
 
 // ---------- Speicherplätze je Arbeitsbereich ----------
@@ -1486,6 +1532,9 @@ pub fn run() {
                 fehler_gemeldet: AtomicU32::new(0),
                 protokoll: AtomicBool::new(false),
                 protokolliert: AtomicU32::new(0),
+                wiki_bereit: AtomicBool::new(false),
+                startzeiten: Mutex::new(Default::default()),
+                bildverwendungen: Mutex::new(HashMap::new()),
             });
             {
                 let zustand = app.state::<Zustand>();
@@ -1496,13 +1545,21 @@ pub fn run() {
             berichtbefehle::miss_nutzung(app.handle());
             updatebefehle::pruefe_beim_start(app.handle());
 
-            // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort da ist.
+            // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
+            // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
+            // Minute), damit sich beides nicht gegenseitig ausbremst.
             let griff = app.handle().clone();
             std::thread::spawn(move || {
                 let zustand = griff.state::<Zustand>();
                 let an = zustand.datenordner_offen().and_then(|d| d.lies_einstellungen()).map(|e| e.sicherung.beim_start).unwrap_or(true);
                 if an {
+                    let warten = Instant::now();
+                    while !zustand.wiki_bereit.load(Ordering::Relaxed) && warten.elapsed() < Duration::from_secs(60) {
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    let beginn = Instant::now();
                     let _ = sichere(&zustand, Anlass::Start);
+                    sperre(&zustand.startzeiten).sicherung_ms = Some(beginn.elapsed().as_millis() as u64);
                     if let Ok(stand) = sicherungsstand(&zustand) {
                         melde(&griff, "sicherung", "app", stand);
                     }
@@ -1691,6 +1748,10 @@ pub fn run() {
             wikibefehle::wiki_zufallsdatum,
             wikibefehle::wiki_kalender,
             wikibefehle::wiki_kalenderblatt,
+            wikibefehle::wiki_vorwaermen,
+            wikibefehle::wiki_bildverwendungen,
+            wikibefehle::wiki_bildstellen,
+            sicherung_probe,
             wikibefehle::wiki_kalenderdatum,
             wikibefehle::wiki_kalender_speichern,
             wikibefehle::wiki_kalender_neu,

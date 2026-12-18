@@ -14,6 +14,12 @@
     erneuereVorschaubilder,
     fehlertext,
     ladeBerichtsvorschau,
+    ladeBildverwendungen,
+    ladeSicherung,
+    probiereSicherung,
+    type Bildverwendungen,
+    type Probe,
+    type Sicherung,
     ladeSystemangaben,
     oeffneAppOrdner,
     pruefeWiki,
@@ -157,6 +163,51 @@
       arbeitet = false;
     }
   }
+
+  // ---------- Bildverwendungen ----------
+  let verwendung = $state<Bildverwendungen | null>(null);
+  async function bilderZaehlen() {
+    if (!bereich) return;
+    meldung = null;
+    arbeitet = true;
+    try {
+      verwendung = await ladeBildverwendungen(bereich);
+    } catch (e) {
+      scheitert(e);
+    } finally {
+      arbeitet = false;
+    }
+  }
+  const unbenutztGroesse = $derived(verwendung ? verwendung.unbenutzt.reduce((summe, [, g]) => summe + g, 0) : 0);
+
+  // ---------- Probe-Rücksicherung ----------
+  let sicherungen = $state<Sicherung[]>([]);
+  let probedatei = $state("");
+  let probe = $state<Probe | null>(null);
+  async function ladeSicherungen() {
+    try {
+      sicherungen = ((await ladeSicherung())?.sicherungen ?? []).filter((s) => !s.problem && !s.fremder_schutz);
+      if (!probedatei && sicherungen[0]) probedatei = sicherungen[0].datei;
+    } catch {
+      sicherungen = [];
+    }
+  }
+  async function probiere() {
+    if (!probedatei) return;
+    meldung = null;
+    probe = null;
+    arbeitet = true;
+    try {
+      probe = await probiereSicherung(probedatei);
+    } catch (e) {
+      scheitert(e);
+    } finally {
+      arbeitet = false;
+    }
+  }
+  $effect(() => {
+    if (reiter === "werkzeuge") void ladeSicherungen();
+  });
 
   async function bilderNeu() {
     meldung = null;
@@ -305,6 +356,66 @@
       <p class="leise">Vergisst die verkleinerten Bilder für Stammbäume, Kacheln und Listen. Sie entstehen beim nächsten Ansehen neu.</p>
       <div><Knopf onclick={bilderNeu}>Verkleinerte Bilder neu erzeugen</Knopf></div>
     </Karte>
+    <Karte titel="Bildverwendungen">
+      <p class="leise">Zeigt, wo jedes Bild benutzt wird, und welche Bilder nirgends vorkommen. Gelöscht wird nichts.</p>
+      {#if wikis.length > 0}
+        <div class="reihe unten">
+          <Auswahl beschriftung="Arbeitsbereich" bind:wert={bereich} moeglichkeiten={wikis} />
+          <Knopf onclick={bilderZaehlen} disabled={arbeitet || !bereich}>Bilder durchsuchen</Knopf>
+        </div>
+      {/if}
+      {#if verwendung}
+        <p data-testid="bildverwendung-summe">
+          {verwendung.bilder} Bilder, davon {verwendung.benutzt.length} benutzt und {verwendung.unbenutzt.length} unbenutzt ({groesse(unbenutztGroesse)}).
+        </p>
+        {#if verwendung.unbenutzt.length > 0}
+          <details>
+            <summary>Unbenutzte Bilder</summary>
+            <ul class="klein" aria-label="Unbenutzte Bilder">
+              {#each verwendung.unbenutzt as [bild, g] (bild)}<li><code>{bild}</code> <span class="leise">{groesse(g)}</span></li>{/each}
+            </ul>
+          </details>
+        {/if}
+        {#if verwendung.benutzt.length > 0}
+          <details>
+            <summary>Benutzte Bilder und wo</summary>
+            <ul class="klein" aria-label="Benutzte Bilder">
+              {#each verwendung.benutzt as b (b.bild)}
+                <li>
+                  <code>{b.bild}</code>:
+                  {#each b.stellen as st, nr (nr)}{nr > 0 ? ", " : ""}{#if st.kennung}<button
+                        type="button"
+                        class="fund"
+                        onclick={() => z.flaeche.oeffne(artikelseite(bereich, st.kennung ?? ""))}>{st.titel}</button
+                      >{:else}{st.titel}{/if}{/each}
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      {/if}
+    </Karte>
+    <Karte titel="Probe-Rücksicherung">
+      <p class="leise">Spielt eine Sicherung testweise in einen leeren Ordner und vergleicht alles. Deine Daten bleiben unberührt.</p>
+      {#if sicherungen.length > 0}
+        <div class="reihe unten">
+          <Auswahl beschriftung="Sicherung" bind:wert={probedatei} moeglichkeiten={sicherungen.map((s) => ({ wert: s.datei, anzeige: s.datei }))} />
+          <Knopf onclick={probiere} disabled={arbeitet || !probedatei}>{arbeitet ? "Probe läuft …" : "Probe starten"}</Knopf>
+        </div>
+      {:else}
+        <p class="leise">Es gibt noch keine Sicherung.</p>
+      {/if}
+      {#if probe}
+        {#if probe.vollstaendig}
+          <Hinweis art="erfolg">Vollständig: {probe.texte} Textdateien und {probe.medien} Bilder und Medien ließen sich einspielen und lesen.</Hinweis>
+        {:else}
+          <Hinweis art="warnung">
+            Abweichungen:
+            <ul class="klein">{#each probe.abweichungen as a, nr (nr)}<li>{a}</li>{/each}</ul>
+          </Hinweis>
+        {/if}
+      {/if}
+    </Karte>
     <Karte titel="Ordner der App">
       <div class="reihe">
         <Knopf onclick={() => ordner("daten")}>Datenordner öffnen</Knopf>
@@ -326,6 +437,18 @@
           <dd>{groesse(system.frei_bytes)}</dd>
           <dt>Diese Sitzung</dt>
           <dd>{minuten(system.sitzung_sekunden)}</dd>
+          <dt>Wikis eingelesen</dt>
+          <dd data-testid="start-wiki">
+            {system.startzeiten?.wiki_ms != null
+              ? `in ${(system.startzeiten.wiki_ms / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} s, ${system.startzeiten.wiki_artikel ?? 0} Artikel`
+              : "noch nicht"}
+          </dd>
+          <dt>Sicherung beim Start</dt>
+          <dd data-testid="start-sicherung">
+            {system.startzeiten?.sicherung_ms != null
+              ? `in ${(system.startzeiten.sicherung_ms / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} s`
+              : "noch nicht oder aus"}
+          </dd>
         </dl>
         <h3>Ordner im Datenordner</h3>
         <ul class="ordner" aria-label="Größen der Ordner">

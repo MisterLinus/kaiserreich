@@ -11,6 +11,8 @@
     ladeSicherung,
     loescheSicherung,
     nimmStandardSicherungsordner,
+    probiereSicherung,
+    type Probe,
     sichereJetzt,
     spieleSicherungZurueck,
     stelleSicherungEin,
@@ -68,6 +70,29 @@
     }
   }
 
+  // ---------- Probe-Rücksicherung ----------
+  let probe = $state<Probe | null>(null);
+  let probiert = $state<string | null>(null);
+  async function probiere(datei: string) {
+    probiert = datei;
+    probe = null;
+    meldung = null;
+    try {
+      probe = await probiereSicherung(datei);
+      stand = (await ladeSicherung()) ?? stand;
+    } catch (e) {
+      meldung = { art: "fehler", text: fehlertext(e) };
+    } finally {
+      probiert = null;
+    }
+  }
+  /** Ohne Probe seit 30 Tagen (oder noch nie) erinnert die Karte daran. */
+  const probeFaellig = $derived.by(() => {
+    if (!stand || stand.sicherungen.length === 0) return false;
+    const zuletzt = stand.einstellung.letzte_probe ? new Date(stand.einstellung.letzte_probe).getTime() : NaN;
+    return Number.isNaN(zuletzt) || Date.now() - zuletzt > 30 * 24 * 60 * 60 * 1000;
+  });
+
   const stelleEin = (neu: Partial<Sicherungseinstellung>) =>
     stand && tue(() => stelleSicherungEin({ ...stand!.einstellung, ...neu }), "Die Einstellung ist gespeichert.");
   const mitWert = (wert: number) =>
@@ -86,6 +111,12 @@
         <Hinweis art="warnung">Die letzte Sicherung hat nicht geklappt: {stand.problem}</Hinweis>
       {/if}
       <div><Knopf art="haupt" onclick={() => tue(() => sichereJetzt(), "Die Sicherung ist angelegt und geprüft.")} disabled={beschaeftigt}>Jetzt sichern</Knopf></div>
+      {#if probeFaellig}
+        <Hinweis art="info" ruhig>
+          Seit 30 Tagen lief keine Probe-Rücksicherung. Sie spielt eine Sicherung testweise in einen leeren Ordner und zeigt, ob sie
+          vollständig ist. Deine Daten bleiben dabei unberührt.
+        </Hinweis>
+      {/if}
       {#if stand.sicherungen.length === 0}
         <p data-testid="keine-sicherungen">Noch keine Sicherung vorhanden.</p>
       {:else}
@@ -123,6 +154,11 @@
                     {fragtHier === "zurueck" ? "Wirklich zurückspielen" : "Zurückspielen"}
                   </Knopf>
                 {/if}
+                {#if !s.problem && !s.fremder_schutz}
+                  <Knopf art="still" onclick={() => probiere(s.datei)} disabled={beschaeftigt || probiert !== null}>
+                    {probiert === s.datei ? "Probe läuft …" : "Probe-Rücksicherung"}
+                  </Knopf>
+                {/if}
                 <Knopf
                   art={fragtHier === "loeschen" ? "gefahr" : "still"}
                   onclick={() =>
@@ -135,6 +171,23 @@
                   <Knopf art="still" onclick={() => (frage = null)}>Abbrechen</Knopf>
                 {/if}
               </div>
+              {#if probe?.datei === s.datei}
+                <div data-testid="probe-ergebnis">
+                  {#if probe.vollstaendig}
+                    <Hinweis art="erfolg">
+                      Vollständig: {probe.texte} Textdateien und {probe.medien} Bilder und Medien ließen sich einspielen und lesen. Deine Daten
+                      blieben unberührt.
+                    </Hinweis>
+                  {:else}
+                    <Hinweis art="warnung">
+                      {probe.abweichungen.length === 1 ? "1 Abweichung" : `${probe.abweichungen.length} Abweichungen`}:
+                      <ul class="klein">
+                        {#each probe.abweichungen as a, nr (nr)}<li>{a}</li>{/each}
+                      </ul>
+                    </Hinweis>
+                  {/if}
+                </div>
+              {/if}
               {#if fragtHier === "zurueck"}
                 <p class="leise klein">
                   Alle Texte und Einstellungen werden auf diesen Stand gebracht, fehlende Bilder kommen zurück. Die App zeigt danach wieder das
@@ -170,6 +223,11 @@
       <p class="leise klein">
         Videos sind groß. Ausgeschaltet kommen sie nicht mehr in den Sicherungsordner, und schon gesicherte Videos verschwinden dort, sobald
         keine der verbliebenen Sicherungen sie mehr nennt. In deinen Daten bleiben sie unberührt.
+      </p>
+      <Schalter beschriftung="Ordner der Sicherungen verstecken" an={stand.einstellung.versteckt !== false} onchange={(an) => stelleEin({ versteckt: an })} />
+      <p class="leise klein">
+        Versteckt sieht man den Ordner im Explorer nur, wenn „Ausgeblendete Elemente“ an ist. Ein Schutz ist das nicht, dafür gibt es die
+        Verschlüsselung. In der App findest du die Sicherungen immer unter „Gesichertes“.
       </p>
       <p class="klein">Ordner der Sicherungen: <code data-testid="sicherungsordner">{stand.ordner}</code></p>
       <p class="leise klein">

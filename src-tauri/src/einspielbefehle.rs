@@ -48,7 +48,7 @@ pub(crate) async fn einspielen_waehlen(app: AppHandle, zustand: State<'_, Zustan
     };
     *sperre(&zustand.einspiel_datei) = None;
     let vorschau = daten.einspielvorschau(&pfad)?;
-    *sperre(&zustand.einspiel_datei) = Some(pfad);
+    *sperre(&zustand.einspiel_datei) = Some((pfad, vorschau.fingerabdruck.clone()));
     Ok(Some(vorschau))
 }
 
@@ -56,9 +56,14 @@ pub(crate) async fn einspielen_waehlen(app: AppHandle, zustand: State<'_, Zustan
 /// Fortschritt kommt über die Nachricht „einspielen“. Am Ende beginnt die
 /// App frisch, wie nach dem Zurückspielen einer Sicherung.
 #[tauri::command]
-pub(crate) async fn einspielen_starten(app: AppHandle, zustand: State<'_, Zustand>) -> Result<(), Fehler> {
+pub(crate) async fn einspielen_starten(app: AppHandle, zustand: State<'_, Zustand>, fingerabdruck: Option<String>) -> Result<(), Fehler> {
     let daten = zustand.datenordner()?;
-    let datei = sperre(&zustand.einspiel_datei).clone().ok_or_else(|| Fehler::Fenster { grund: "Bitte wähle zuerst eine Datei.".into() })?;
+    let (datei, gesehen) = sperre(&zustand.einspiel_datei).clone().ok_or_else(|| Fehler::Fenster { grund: "Bitte wähle zuerst eine Datei.".into() })?;
+    // Die Oberfläche nennt, welche Vorschau sie gezeigt hat. Passt die nicht
+    // zur gewählten Datei, wird nichts eingespielt.
+    if fingerabdruck.as_deref().is_some_and(|f| f != gesehen) {
+        return Err(Fehler::EinspielDateiGeaendert);
+    }
     let regeln = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
     let basis = sicherungsbasis(&zustand, &regeln)?;
     if zustand.export_laeuft.load(Ordering::Relaxed) {
@@ -81,7 +86,7 @@ pub(crate) async fn einspielen_starten(app: AppHandle, zustand: State<'_, Zustan
             // Währenddessen läuft keine Sicherung, und niemand sonst schreibt Einstellungen.
             let _sichern = sperre(&zustand.sicherungssperre);
             let _schreiben = sperre(&zustand.schreibsperre);
-            daten.spiele_ein(&datei, &basis, &regeln, &zustand.einspielen_abbruch, &mut |phase, fertig, gesamt| {
+            daten.spiele_ein_wie(&datei, Some(&gesehen), &basis, &regeln, &zustand.einspielen_abbruch, &mut |phase, fertig, gesamt| {
                 let phase = match phase {
                     Phase::Pruefen => "pruefen",
                     Phase::Sichern => "sichern",

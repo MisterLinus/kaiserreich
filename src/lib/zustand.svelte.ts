@@ -13,6 +13,7 @@ import {
   holeAusPapierkorb,
   ladeSchoner,
   ladeSicherung,
+  waermeWikiVor,
   legeArbeitsbereichAn,
   loescheArbeitsbereich,
   loescheMenueHintergrund,
@@ -127,6 +128,8 @@ export class Zustand {
   updateSpaeter = $state<string | null>(null);
   /** Wahr, wenn es seit dem letzten Blick in den Fehlerbericht einen Absturz gab. */
   absturzHinweis = $state(false);
+  /** Wie weit das Einlesen der Wikis nach dem Start ist; `null`, wenn nichts läuft. */
+  wikiLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /** Wie viele neue Fehler es in dieser Sitzung gab, seit jemand hingesehen hat. */
   neueFehler = $state(0);
   /** Wie viele Fehlerberichte gerade offen sind; dann braucht es keinen Hinweis. */
@@ -264,6 +267,8 @@ export class Zustand {
       this.menue = await ladeHauptmenue().catch(() => null);
       this.schoner = await Promise.resolve(ladeSchoner()).catch(() => null);
       if (bedienung.hauptfenster) {
+        // Die Wikis werden gleich im Hintergrund gelesen; ein Balken zeigt, wie weit.
+        Promise.resolve(waermeWikiVor()).catch(() => {});
         // Hat die letzte Sicherung nicht geklappt, soll das nicht untergehen.
         Promise.resolve(ladeSicherung())
           .then((stand) => this.#pruefeSicherung(stand))
@@ -293,6 +298,9 @@ export class Zustand {
   #hoereZu() {
     const fremd = (von: string) => von !== this.fenstername;
     const anmeldungen = [
+      hoere<{ fertig: number; gesamt: number }>("wikiladen", (n) => {
+        this.wikiLaden = n.inhalt.gesamt > 0 && n.inhalt.fertig < n.inhalt.gesamt ? n.inhalt : null;
+      }),
       hoere<AussehenAntwort>("aussehen", (n) => {
         if (!fremd(n.von)) return;
         this.uebernimmAussehen(n.inhalt);

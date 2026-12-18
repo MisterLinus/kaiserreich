@@ -60,6 +60,7 @@ pub mod schutz;
 pub mod sicherung;
 pub mod sicht;
 pub mod staende;
+mod tausch;
 pub mod update;
 pub mod wiki;
 pub mod zeit;

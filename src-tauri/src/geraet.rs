@@ -151,3 +151,51 @@ mod tests {
         assert_eq!(oeffne(b"gar kein Merkzettel"), None);
     }
 }
+
+/// Markiert einen Ordner in Windows als versteckt oder zeigt ihn wieder.
+/// Scheitert das, bleibt er, wie er ist; es ist nur eine Frage der Ordnung.
+pub(crate) fn setze_versteckt(ordner: &std::path::Path, versteckt: bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW};
+        let breit: Vec<u16> = ordner.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        // SAFETY: `breit` ist ein mit Null abgeschlossener Pfad und lebt bis nach den Aufrufen.
+        unsafe {
+            let jetzt = GetFileAttributesW(breit.as_ptr());
+            if jetzt == INVALID_FILE_ATTRIBUTES {
+                return;
+            }
+            let soll = if versteckt { jetzt | FILE_ATTRIBUTE_HIDDEN } else { jetzt & !FILE_ATTRIBUTE_HIDDEN };
+            if soll != jetzt {
+                SetFileAttributesW(breit.as_ptr(), soll);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (ordner, versteckt);
+}
+
+/// Nur für Prüfungen: ob Windows den Ordner als versteckt führt.
+#[cfg(all(test, windows))]
+pub(crate) fn ist_versteckt(ordner: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    std::fs::metadata(ordner).is_ok_and(|m| m.file_attributes() & 0x2 != 0)
+}
+
+#[cfg(all(test, windows))]
+mod versteckt_tests {
+    /// Der Schalter versteckt den Ordner und zeigt ihn wieder; der Inhalt bleibt.
+    #[test]
+    fn ordner_wird_versteckt_und_wieder_gezeigt() {
+        let tmp = std::env::temp_dir().join(format!("kaiserreich-versteckt-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("a.zip"), b"x").unwrap();
+        super::setze_versteckt(&tmp, true);
+        assert!(super::ist_versteckt(&tmp));
+        super::setze_versteckt(&tmp, false);
+        assert!(!super::ist_versteckt(&tmp));
+        assert_eq!(std::fs::read(tmp.join("a.zip")).unwrap(), b"x");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+}

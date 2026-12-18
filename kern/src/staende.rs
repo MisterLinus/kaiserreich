@@ -7,6 +7,7 @@
 //! dazu; sie bleiben beim Laden einfach liegen. Auch der Papierkorb und die
 //! Speicherplätze selbst bleiben beim Laden unberührt.
 
+#[cfg(test)]
 use std::fs;
 use std::path::PathBuf;
 
@@ -93,7 +94,7 @@ impl Arbeitsbereich {
         let enthalten = archiv::pruefe(&datei)?;
         for d in self.texte()? {
             if !enthalten.contains(&d.rel) {
-                fs::remove_file(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
+                crate::ablage::entferne(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
             }
         }
         archiv::entpacke(&datei, &self.ordner, &[BELEG])?;
@@ -108,7 +109,7 @@ impl Arbeitsbereich {
 
     pub fn leere_platz(&self, platz: u8) -> Ergebnis<()> {
         let datei = self.platz_datei(platz)?;
-        match fs::remove_file(&datei) {
+        match crate::ablage::entferne(&datei) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Fehler::datei(&datei)(e)),
             _ => Ok(()),
         }

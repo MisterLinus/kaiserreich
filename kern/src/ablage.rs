@@ -13,6 +13,79 @@ use std::path::{Path, PathBuf};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::krypto;
 
+/// Zählt jede Änderung, die die App selbst an Dateien vornimmt. Wer sich
+/// Dateien merkt, etwa das Verzeichnis der Artikel, sieht daran, ob er
+/// neu nachsehen muss.
+#[cfg(not(test))]
+static AENDERUNGEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+// In Prüfungen zählt jeder Faden für sich, damit parallele Tests sich nicht stören.
+#[cfg(test)]
+thread_local! {
+    static AENDERUNGEN_PROBE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Wie viele Änderungen die App bisher selbst vorgenommen hat.
+pub fn aenderungen() -> u64 {
+    #[cfg(not(test))]
+    return AENDERUNGEN.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    AENDERUNGEN_PROBE.with(|z| z.get())
+}
+
+/// Vermerkt eine Änderung, die nicht über [`schreibe_atomar`] oder
+/// [`uebernimm`] lief, etwa ein Umbenennen oder Löschen.
+pub fn vermerke_aenderung() {
+    #[cfg(not(test))]
+    AENDERUNGEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    AENDERUNGEN_PROBE.with(|z| z.set(z.get() + 1));
+}
+
+/// Entfernt eine Datei und vermerkt das.
+pub fn entferne(pfad: &Path) -> std::io::Result<()> {
+    vermerke_aenderung();
+    fs::remove_file(pfad)
+}
+
+/// Benennt eine Datei oder einen Ordner um und vermerkt das.
+pub fn benenne_um(von: &Path, nach: &Path) -> std::io::Result<()> {
+    vermerke_aenderung();
+    fs::rename(von, nach)
+}
+
+#[cfg(test)]
+thread_local! {
+    static SCHEITERN_NACH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Nur für Prüfungen: Lässt nach so vielen Schreibvorgängen jeden weiteren
+/// scheitern, als wäre der Datenträger voll. `None` schaltet das ab.
+#[cfg(test)]
+pub(crate) fn scheitere_nach(anzahl: Option<usize>) {
+    SCHEITERN_NACH.with(|z| z.set(anzahl));
+}
+
+/// Wirft in Prüfungen den Fehler eines vollen Datenträgers, wenn das so
+/// eingestellt ist. Sonst geschieht nichts.
+pub(crate) fn probe_scheitern() -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        let voll = SCHEITERN_NACH.with(|z| match z.get() {
+            Some(0) => true,
+            Some(n) => {
+                z.set(Some(n - 1));
+                false
+            }
+            None => false,
+        });
+        if voll {
+            return Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "Der Datenträger ist voll (Probe)."));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn hilfsdatei_fuer(pfad: &Path) -> Ergebnis<PathBuf> {
     let ordner = pfad.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
@@ -31,7 +104,9 @@ pub fn schreibe_atomar(pfad: &Path, inhalt: &[u8]) -> Ergebnis<()> {
         _ => Cow::Borrowed(inhalt),
     };
 
+    vermerke_aenderung();
     let schreiben = || -> std::io::Result<()> {
+        probe_scheitern()?;
         let mut datei = fs::File::create(&hilfsdatei)?;
         datei.write_all(&inhalt)?;
         datei.sync_all()?;
@@ -62,6 +137,8 @@ pub enum Zustand {
 /// laden, und ohne dass am Ziel je eine halbe Datei liegt. Je nach Platz
 /// wird sie dabei verschlüsselt oder entschlüsselt.
 pub fn uebernimm(quelle: &Path, ziel: &Path, zustand: Zustand) -> Ergebnis<()> {
+    vermerke_aenderung();
+    probe_scheitern().map_err(Fehler::datei(ziel))?;
     let hilfsdatei = hilfsdatei_fuer(ziel)?;
     let ist = krypto::datei_ist_verschluesselt(quelle);
     let schluessel = if zustand == Zustand::WieAmPlatz { krypto::schreibschluessel(ziel) } else { None };
@@ -83,6 +160,52 @@ pub fn uebernimm(quelle: &Path, ziel: &Path, zustand: Zustand) -> Ergebnis<()> {
         fs::rename(&hilfsdatei, ziel).map_err(Fehler::datei(ziel))
     };
     kopieren().inspect_err(|_| {
+        let _ = fs::remove_file(&hilfsdatei);
+    })
+}
+
+/// Schreibt einen Strom nach `schreibort`, ohne dass dort je eine halbe
+/// Datei liegt. Ob verschlüsselt wird, richtet sich nach `platz`, dem
+/// endgültigen Ort der Datei; `schreibort` darf ein Nebenordner sein. Offene
+/// Inhalte werden dort verschlüsselt, wo verschlüsselt wird. Verschlüsselte
+/// Inhalte werden dort entschlüsselt, wo offen geschrieben wird, sofern ihr
+/// Schlüssel bekannt ist; sonst bleiben sie, wie sie sind (etwa wenn eine
+/// Sicherung ihren Admin-Schutz erst mitbringt). Liefert die geschriebenen Byte.
+pub fn uebertrage(quelle: &mut dyn std::io::Read, schreibort: &Path, platz: &Path) -> Ergebnis<u64> {
+    use std::io::Read;
+    vermerke_aenderung();
+    let hilfsdatei = hilfsdatei_fuer(schreibort)?;
+    let schreiben = || -> Ergebnis<u64> {
+        probe_scheitern().map_err(Fehler::datei(schreibort))?;
+        // Der Kopf verrät, ob der Inhalt schon verschlüsselt ist.
+        let mut kopf = vec![0u8; krypto::KOPF];
+        let mut gelesen = 0;
+        while gelesen < kopf.len() {
+            match quelle.read(&mut kopf[gelesen..]).map_err(Fehler::datei(platz))? {
+                0 => break,
+                n => gelesen += n,
+            }
+        }
+        kopf.truncate(gelesen);
+        let ist = krypto::ist_verschluesselt(&kopf);
+        let mut ganz = std::io::Cursor::new(kopf.clone()).chain(quelle);
+        let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+        let mut aus = std::io::BufWriter::with_capacity(256 * 1024, datei);
+        match krypto::schreibschluessel(platz) {
+            Some((id, schluessel)) if !ist => krypto::verschluessle_strom(&schluessel, id, &mut ganz, &mut aus).map_err(Fehler::datei(platz))?,
+            None if ist && krypto::schluessel_bekannt(&kopf) => krypto::entschluessle_strom(&mut ganz, &mut aus, platz)?,
+            _ => {
+                std::io::copy(&mut ganz, &mut aus).map_err(Fehler::datei(platz))?;
+            }
+        }
+        let datei = aus.into_inner().map_err(|e| Fehler::Datei { pfad: platz.to_path_buf(), quelle: e.into_error() })?;
+        datei.sync_all().map_err(Fehler::datei(platz))?;
+        let laenge = datei.metadata().map(|m| m.len()).unwrap_or(0);
+        drop(datei);
+        fs::rename(&hilfsdatei, schreibort).map_err(Fehler::datei(schreibort))?;
+        Ok(laenge)
+    };
+    schreiben().inspect_err(|_| {
         let _ = fs::remove_file(&hilfsdatei);
     })
 }

@@ -285,6 +285,10 @@ export interface Sicherungseinstellung {
   behalten: number;
   /** Ob Videos mitgesichert werden. Fehlt die Angabe, werden sie gesichert. */
   videos?: boolean;
+  /** Ob der Ordner der Sicherungen in Windows versteckt ist. Fehlt die Angabe, ist er es. */
+  versteckt?: boolean;
+  /** Wann zuletzt eine Probe-Rücksicherung lief. */
+  letzte_probe?: string | null;
   [weitere: string]: unknown;
 }
 
@@ -324,6 +328,18 @@ export const nimmStandardSicherungsordner = () => invoke<Sicherungsstand>("siche
 export const loescheSicherung = (datei: string) => invoke<Sicherungsstand>("sicherung_loeschen", { datei });
 /** Spielt eine Sicherung zurück. Danach beginnt die App frisch. */
 export const spieleSicherungZurueck = (datei: string) => invoke<void>("sicherung_zurueckspielen", { datei });
+
+/** Was eine Probe-Rücksicherung ergeben hat. */
+export interface Probe {
+  datei: string;
+  texte: number;
+  medien: number;
+  vollstaendig: boolean;
+  abweichungen: string[];
+}
+
+/** Spielt eine Sicherung probehalber in einen leeren Ordner und vergleicht. Ändert nichts an den Daten. */
+export const probiereSicherung = (datei: string) => invoke<Probe>("sicherung_probe", { datei });
 
 // ---------- Speicherplätze je Arbeitsbereich ----------
 
@@ -623,6 +639,8 @@ export interface Einspielvorschau {
   medien_fehlen: number;
   /** Wahr, wenn hier schon Daten liegen, die ersetzt werden. */
   ersetzt_daten: boolean;
+  /** Kennzeichnet genau diese Datei; das Einspielen prüft ihn. */
+  fingerabdruck?: string;
 }
 
 export interface Einspielfortschritt {
@@ -647,7 +665,7 @@ export interface Einspielergebnis {
 /** Öffnet den Dateidialog. Liefert null, wenn der Nutzer abbricht. Ändert nichts. */
 export const waehleEinspieldatei = () => invoke<Einspielvorschau | null>("einspielen_waehlen");
 /** Spielt die gewählte Datei ein. Danach beginnt die App frisch. */
-export const starteEinspielen = () => invoke<void>("einspielen_starten");
+export const starteEinspielen = (fingerabdruck?: string) => invoke<void>("einspielen_starten", { fingerabdruck: fingerabdruck ?? null });
 export const brecheEinspielenAb = () => invoke<void>("einspielen_abbrechen");
 /** Liefert einmal das Ergebnis des letzten Einspielens. */
 export const holeEinspielergebnis = () => invoke<Einspielergebnis | null>("einspielen_ergebnis");
@@ -1735,7 +1753,28 @@ export interface Systemangaben {
   frei_bytes: number | null;
   ordner: Ordnergroesse[];
   sitzung_sekunden: number;
+  /** Wie lange der Start gedauert hat; fehlt eine Angabe, ist es noch nicht geschehen. */
+  startzeiten?: { wiki_ms: number | null; wiki_artikel: number | null; sicherung_ms: number | null };
 }
+
+/** Eine Stelle, an der ein Bild benutzt wird. */
+export interface Bildstelle {
+  titel: string;
+  kennung: string | null;
+}
+
+export interface Bildverwendungen {
+  bilder: number;
+  benutzt: { bild: string; stellen: Bildstelle[] }[];
+  /** Pfad und Größe in Byte. */
+  unbenutzt: [string, number][];
+}
+
+export const ladeBildverwendungen = (id: string) => invoke<Bildverwendungen>("wiki_bildverwendungen", { id });
+export const ladeBildstellen = (id: string, bild: string) => invoke<Bildstelle[]>("wiki_bildstellen", { id, bild });
+
+/** Liest nach dem Start alle Wikis ein; der Fortschritt kommt über „wikiladen“. */
+export const waermeWikiVor = () => invoke<number>("wiki_vorwaermen");
 
 export interface Berichtsdatei {
   name: string;
@@ -1834,7 +1873,8 @@ export function hoere<T>(
     | "kanka"
     | "fehlerbericht"
     | "protokoll"
-    | "datenwechsel",
+    | "datenwechsel"
+    | "wikiladen",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));

@@ -103,6 +103,7 @@ fn systemangaben(zustand: &Zustand) -> Result<Systemangaben, Fehler> {
         frei_bytes: frei(&ort.pfad),
         ordner: debug::ordnergroessen(&ort.pfad),
         sitzung_sekunden: sitzung,
+        startzeiten: crate::sperre(&zustand.startzeiten).clone(),
     })
 }
 

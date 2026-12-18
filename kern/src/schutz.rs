@@ -540,11 +540,20 @@ impl Datenordner {
     /// Entfernt den Admin-Schutz. Geht nur, wenn nichts mehr verschlüsselt ist.
     pub fn entferne_schutz(&self, passwort: &str) -> Ergebnis<()> {
         let akte = self.akte()?;
-        akte.passwort.oeffne(passwort.as_bytes(), akte.kosten, ZWECK_PASSWORT).ok_or(Fehler::FalschesPasswort)?;
+        let haupt = akte.passwort.oeffne(passwort.as_bytes(), akte.kosten, ZWECK_PASSWORT).ok_or(Fehler::FalschesPasswort)?;
         if akte.verschluesselung || akte.umstellung {
             return Err(Fehler::NochVerschluesselt);
         }
         let id = akte.id()?;
+        // Ist trotz ausgeschalteter Verschlüsselung noch etwas verschlüsselt,
+        // etwa aus einer zurückgespielten Sicherung, wird es jetzt offen.
+        // Ohne den Schlüssel ließe es sich sonst nie wieder lesen.
+        krypto::merke_schluessel(id, haupt);
+        for d in archiv::sammle(&self.wurzel, &|rel| krypto::ist_ausgenommen(Path::new(rel)))? {
+            if krypto::datei_ist_verschluesselt(&d.pfad) {
+                ablage::uebernimm(&d.pfad, &d.pfad, Zustand::Offen)?;
+            }
+        }
         let datei = self.schutz_datei();
         fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
         krypto::vergiss_schluessel(id);

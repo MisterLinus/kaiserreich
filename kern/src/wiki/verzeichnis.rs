@@ -197,7 +197,12 @@ pub struct Verzeichnis {
     rueckverweise: HashMap<Kennung, Vec<(Kennung, bool)>>,
     suchindex: Suchindex,
     unlesbar: Vec<Unlesbar>,
+    /// Wann zuletzt abgeglichen wurde, mit dem Zähler der eigenen Änderungen.
+    abgleich: Option<(std::time::Instant, u64)>,
 }
+
+/// So lange gilt ein Abgleich, wenn die App seither nichts geschrieben hat.
+const ABGLEICH_GILT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Verzeichnis {
     pub fn neu(artikel_ordner: impl Into<PathBuf>) -> Self {
@@ -208,8 +213,37 @@ impl Verzeichnis {
         &self.ordner
     }
 
+    /// Wie [`Verzeichnis::aktualisiere`], aber höchstens alle zwei Sekunden,
+    /// außer die App hat seither selbst etwas geschrieben. So sieht jeder
+    /// Abruf die eigenen Änderungen sofort, und fremde nach spätestens zwei
+    /// Sekunden, ohne dass bei jedem Klick alle Dateien nachgesehen werden.
+    pub fn aktualisiere_falls_noetig(&mut self) -> Ergebnis<()> {
+        if let Some((wann, zaehler)) = self.abgleich
+            && wann.elapsed() < ABGLEICH_GILT
+            && zaehler == crate::ablage::aenderungen()
+        {
+            return Ok(());
+        }
+        self.aktualisiere()
+    }
+
     /// Liest neue und geänderte Dateien ein und vergisst gelöschte.
     pub fn aktualisiere(&mut self) -> Ergebnis<()> {
+        self.aktualisiere_mit(&mut |_, _| {})
+    }
+
+    /// Wie [`Verzeichnis::aktualisiere`]. `melde` bekommt immer wieder, wie
+    /// viele der neu zu lesenden Artikel schon gelesen sind und wie viele es sind.
+    pub fn aktualisiere_mit(&mut self, melde: &mut dyn FnMut(usize, usize)) -> Ergebnis<()> {
+        let zaehler = crate::ablage::aenderungen();
+        let ergebnis = self.gleiche_ab(melde);
+        if ergebnis.is_ok() {
+            self.abgleich = Some((std::time::Instant::now(), zaehler));
+        }
+        ergebnis
+    }
+
+    fn gleiche_ab(&mut self, melde: &mut dyn FnMut(usize, usize)) -> Ergebnis<()> {
         let mut gefunden = Vec::new();
         if self.ordner.is_dir() {
             sammle(&self.ordner, &mut gefunden)?;
@@ -235,11 +269,35 @@ impl Verzeichnis {
         }
         // Neue und geänderte Dateien werden auf mehreren Kernen gelesen; das
         // erste Einlesen eines großen Bereichs geht so deutlich schneller.
-        let kerne = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        // Zwei Kerne bleiben frei, damit das Fenster flüssig bleibt.
+        let kerne = std::thread::available_parallelism().map_or(1, |n| n.get()).saturating_sub(2).clamp(1, 8);
         let stueck = zu_lesen.len().div_ceil(kerne).max(1);
+        let gesamt = zu_lesen.len();
+        let fertig = std::sync::atomic::AtomicUsize::new(0);
         let gelesen: Vec<_> = std::thread::scope(|s| {
-            let faeden: Vec<_> =
-                zu_lesen.chunks(stueck).map(|teil| s.spawn(move || teil.iter().map(|(pfad, ..)| Artikel::lies_datei(pfad)).collect::<Vec<_>>())).collect();
+            let fertig = &fertig;
+            let faeden: Vec<_> = zu_lesen
+                .chunks(stueck)
+                .map(|teil| {
+                    s.spawn(move || {
+                        teil.iter()
+                            .map(|(pfad, ..)| {
+                                let a = Artikel::lies_datei(pfad);
+                                fertig.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                a
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            if gesamt > 0 {
+                melde(0, gesamt);
+                while !faeden.iter().all(|f| f.is_finished()) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    melde(fertig.load(std::sync::atomic::Ordering::Relaxed), gesamt);
+                }
+                melde(gesamt, gesamt);
+            }
             faeden.into_iter().flat_map(|f| f.join().expect("Lesen eines Artikels ist abgestürzt")).collect()
         });
         let zu_lesen_leer = zu_lesen.is_empty();

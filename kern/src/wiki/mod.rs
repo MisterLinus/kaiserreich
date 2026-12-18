@@ -6,6 +6,7 @@
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
 pub mod aufbauen;
+pub mod bilder;
 pub mod listen;
 pub mod pruefung;
 pub mod verlinkung;

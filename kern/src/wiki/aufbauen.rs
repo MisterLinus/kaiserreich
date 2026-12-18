@@ -10,7 +10,6 @@
 //! den neuen Namen. Ein gelöschtes Feld lässt die Werte in den Artikeln stehen.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 
 use super::schreiben::speichere_am_platz;
 use super::verzeichnis::Verzeichnis;
@@ -75,7 +74,7 @@ pub fn uebernimm_aufbau(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis, mut
             let von = verzeichnis.ordner().join(dateiname(&k.name));
             let nach = verzeichnis.ordner().join(dateiname(&n.name));
             if von.is_dir() && !nach.exists() && von != nach {
-                fs::rename(&von, &nach).map_err(Fehler::datei(&von))?;
+                crate::ablage::benenne_um(&von, &nach).map_err(Fehler::datei(&von))?;
             }
         }
         // Symbole verschwundener Unter-Kategorien braucht es nicht mehr.

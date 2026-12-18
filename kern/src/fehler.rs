@@ -171,6 +171,12 @@ pub enum Fehler {
     #[error("Es wird gerade schon etwas eingespielt.")]
     EinspielenLaeuft,
 
+    #[error("Die Datei hat sich seit der Vorschau geändert. Bitte wähle sie noch einmal aus.")]
+    EinspielDateiGeaendert,
+
+    #[error("Das geht erst, wenn {0} fertig ist.")]
+    NochBeschaeftigt(String),
+
     #[error("„{0}“ wurde inzwischen an anderer Stelle geändert. Lade den Artikel neu, damit nichts überschrieben wird.")]
     ArtikelGeaendert(String),
 
@@ -257,6 +263,8 @@ impl Fehler {
             Fehler::KeinEinspielbares => "kein_einspielbares",
             Fehler::FremderSchutzDatei => "fremder_schutz_datei",
             Fehler::EinspielenLaeuft => "einspielen_laeuft",
+            Fehler::EinspielDateiGeaendert => "einspiel_datei_geaendert",
+            Fehler::NochBeschaeftigt(_) => "noch_beschaeftigt",
             Fehler::AdresseNichtErlaubt => "adresse_nicht_erlaubt",
             Fehler::ArtikelGeaendert(_) => "artikel_geaendert",
             Fehler::KategorieNichtLeer { .. } => "kategorie_nicht_leer",

@@ -23,7 +23,7 @@ use std::sync::atomic::AtomicBool;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::archiv::{self, Datei};
+use crate::archiv;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format;
@@ -64,6 +64,18 @@ pub struct Vorschau {
     pub medien_fehlen: usize,
     /// Wahr, wenn hier schon Daten liegen, die dabei ersetzt werden.
     pub ersetzt_daten: bool,
+    /// Kennzeichnet genau diese Datei in genau diesem Zustand. Das
+    /// Einspielen prüft ihn, damit eingespielt wird, was die Vorschau zeigte.
+    pub fingerabdruck: String,
+}
+
+/// Größe, Änderungszeit und Inhaltsverzeichnis einer Datei in einem Wert.
+/// Ändert sich die Datei, ändert er sich mit.
+fn fingerabdruck_von(archiv: &Path, eintraege: &[archiv::Eintrag]) -> String {
+    let angaben = fs::metadata(archiv).ok();
+    let stand = crate::sicherung::stand_von(angaben.as_ref().map_or(0, |a| a.len()), angaben.and_then(|a| a.modified().ok()));
+    let liste: String = eintraege.iter().map(|e| format!("{}\0{}\n", e.name, e.groesse)).collect();
+    format!("{stand}-{:016x}", archiv::pruefwert(liste.as_bytes()))
 }
 
 /// Was ein Einspielen getan hat.
@@ -94,9 +106,6 @@ fn harmlos(rel: &str) -> bool {
     !rel.is_empty() && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn medienordner(archiv: &Path) -> PathBuf {
-    archiv.parent().unwrap_or(Path::new(".")).join(sicherung::MEDIEN)
-}
 
 /// Prüft die Formatversion der Erkennungsdatei aus dem Archiv.
 fn pruefe_erkennung(archiv: &Path) -> Ergebnis<()> {
@@ -127,9 +136,10 @@ impl Datenordner {
         pruefe_erkennung(archiv)?;
         let beleg = if hat(sicherung::BELEG) { Some(sicherung::lies_beleg(archiv)?) } else { None };
         let damals = archiv::lies_eintrag(archiv, schutz::DATEI)?.and_then(|b| String::from_utf8(b).ok()).and_then(|t| schutz::schluessel_in(&t));
-        let neben = medienordner(archiv);
+        let fach = archiv.parent().unwrap_or(Path::new("."));
+        let liste = sicherung::Medienliste::lies(fach);
         let (medien, medien_fehlen) = match &beleg {
-            Some(b) => (b.medien.len(), b.medien.iter().filter(|m| !harmlos(&m.pfad) || !neben.join(&m.pfad).is_file()).count()),
+            Some(b) => (b.medien.len(), b.medien.iter().filter(|m| !harmlos(&m.pfad) || sicherung::fundort(fach, &liste, m).is_none()).count()),
             None => (0, 0),
         };
         let erstellt = match &beleg {
@@ -148,6 +158,7 @@ impl Datenordner {
             medien,
             medien_fehlen,
             ersetzt_daten: self.hat_inhalt(),
+            fingerabdruck: fingerabdruck_von(archiv, &eintraege),
         })
     }
 
@@ -164,7 +175,25 @@ impl Datenordner {
         abbruch: &AtomicBool,
         melde: &mut dyn FnMut(Phase, u64, u64),
     ) -> Ergebnis<Eingespielt> {
+        self.spiele_ein_wie(archiv, None, basis, regeln, abbruch, melde)
+    }
+
+    /// Wie [`Datenordner::spiele_ein`]. Ist `erwartet` gesetzt, wird nur
+    /// eingespielt, wenn die Datei noch den Fingerabdruck aus der Vorschau
+    /// hat. So kommt sicher das herein, was die Vorschau gezeigt hat.
+    pub fn spiele_ein_wie(
+        &self,
+        archiv: &Path,
+        erwartet: Option<&str>,
+        basis: &Path,
+        regeln: &Sicherungseinstellung,
+        abbruch: &AtomicBool,
+        melde: &mut dyn FnMut(Phase, u64, u64),
+    ) -> Ergebnis<Eingespielt> {
         let vorschau = self.einspielvorschau(archiv)?;
+        if erwartet.is_some_and(|f| f != vorschau.fingerabdruck) {
+            return Err(Fehler::EinspielDateiGeaendert);
+        }
         if vorschau.fremder_schutz {
             return Err(Fehler::FremderSchutzDatei);
         }
@@ -182,9 +211,11 @@ impl Datenordner {
         melde(Phase::Sichern, 0, 0);
         let war_geschuetzt = self.ist_geschuetzt();
         let bisher = if self.wurzel.join(crate::einstellungen::DATEI).is_file() { self.lies_einstellungen().ok() } else { None };
-        let vorher = if self.kennung().is_some() && self.hat_inhalt() {
-            let mit_einer_mehr = Sicherungseinstellung { behalten: regeln.behalten.saturating_add(1), ..regeln.clone() };
-            match self.sichere(basis, Anlass::Vorher, &mit_einer_mehr) {
+        // Liegt hier irgendetwas, wird es vorher gesichert, auch wenn der
+        // Ordner noch keine Erkennungsdatei hat. Liegt die Datei selbst im
+        // Sicherungsordner, wird sie dabei nicht weggeräumt.
+        let vorher = if self.hat_inhalt() {
+            match self.sichere_mit(basis, Anlass::Vorher, regeln, None, &[archiv.to_path_buf()]) {
                 Ok(lauf) => lauf.neu.and_then(|s| self.sicherungsfach(basis).ok().map(|fach| fach.join(s.datei))),
                 Err(Fehler::NichtsZuSichern) => None,
                 Err(fehler) => return Err(fehler),
@@ -193,16 +224,13 @@ impl Datenordner {
             None
         };
 
-        // Texte, die es in der Datei nicht gibt, gehören nicht zu ihrem Stand.
+        // Alles kommt erst in einen Nebenordner und wird dann in einem Zug
+        // getauscht. Ist unterwegs der Datenträger voll, bleibt alles, wie es war.
+        let tausch = crate::tausch::Tausch::beginne(&self.wurzel)?;
         let bleibt = |rel: &str| rel == schutz::DATEI && war_geschuetzt;
-        for d in self.dateien_zum_sichern(basis)?.into_iter().filter(Datei::ist_text) {
-            if !enthalten.contains(&d.rel) && !bleibt(&d.rel) {
-                fs::remove_file(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
-            }
-        }
         let mut fertig = 0u64;
         melde(Phase::Entpacken, 0, umfang);
-        let ausgepackt = archiv::entpacke_strom(archiv, &self.wurzel, &|name| name != sicherung::BELEG && !bleibt(name), &mut |n| {
+        let ausgepackt = archiv::entpacke_strom_nach(archiv, &self.wurzel, &tausch.neu(), &|name| name != sicherung::BELEG && !bleibt(name), &mut |n| {
             fertig += n;
             melde(Phase::Entpacken, fertig.min(umfang), umfang);
         })?;
@@ -211,23 +239,41 @@ impl Datenordner {
         // Die Medien einer Sicherung liegen neben ihr.
         let (mut medien, mut medien_fehlen) = (0, 0);
         if let Some(beleg) = &beleg {
-            let neben = medienordner(archiv);
+            let fach = archiv.parent().unwrap_or(Path::new("."));
+            let liste = sicherung::Medienliste::lies(fach);
             for m in &beleg.medien {
-                let (hier, dort) = (self.wurzel.join(&m.pfad), neben.join(&m.pfad));
-                if harmlos(&m.pfad) && dort.is_file() {
-                    let gleich = fs::metadata(&hier).is_ok_and(|h| h.len() == m.groesse);
-                    if !gleich {
-                        archiv::kopiere(&dort, &hier)?;
+                let hier = self.wurzel.join(&m.pfad);
+                match sicherung::fundort(fach, &liste, m).filter(|_| harmlos(&m.pfad)) {
+                    Some(dort) => {
+                        let gleich = match (&m.stand, fs::metadata(&hier)) {
+                            (Some(stand), Ok(h)) => sicherung::stand_von(h.len(), h.modified().ok()) == *stand,
+                            (None, Ok(h)) => h.len() == m.groesse,
+                            (_, Err(_)) => false,
+                        };
+                        if !gleich {
+                            sicherung::hole_medium(&dort, &tausch.platz(&m.pfad), &hier)?;
+                        }
+                        medien += 1;
                     }
-                    medien += 1;
-                } else if !hier.is_file() {
-                    medien_fehlen += 1;
+                    None if !hier.is_file() => medien_fehlen += 1,
+                    None => {}
                 }
             }
         }
 
-        // Was zum Gerät gehört, kommt nicht aus der Datei.
-        if let Ok(mut neu) = self.lies_einstellungen() {
+        // Texte, die es in der Datei nicht gibt, gehören nicht zu ihrem Stand.
+        let entfernen: Vec<String> = self
+            .dateien_zum_sichern(basis)?
+            .into_iter()
+            .filter(|d| d.ist_text() && !enthalten.contains(&d.rel) && !bleibt(&d.rel))
+            .map(|d| d.rel)
+            .collect();
+        // Was zum Gerät gehört, kommt nicht aus der Datei. Das wird noch im
+        // Nebenordner eingetragen, damit der Tausch selbst der letzte Schritt ist.
+        let vorbereitet = Datenordner::neu(tausch.neu());
+        if vorbereitet.einstellungen_datei().is_file()
+            && let Ok(mut neu) = vorbereitet.lies_einstellungen()
+        {
             match bisher {
                 Some(bisher) => {
                     neu.sicherung.ordner = bisher.sicherung.ordner;
@@ -239,8 +285,9 @@ impl Datenordner {
                     neu.export.ordner = neu.export.ordner.filter(|p| p.is_dir());
                 }
             }
-            self.speichere_einstellungen(&neu)?;
+            crate::einstellungen::schreibe_einstellungen(&vorbereitet.einstellungen_datei(), &neu)?;
         }
+        tausch.vollziehe(&entfernen)?;
 
         Ok(Eingespielt { art: vorschau.art, dateien: ausgepackt.len(), medien, medien_fehlen, vorher, gesperrt: !war_geschuetzt && self.ist_geschuetzt() })
     }
@@ -460,4 +507,127 @@ mod tests {
         assert!(!hier.wurzel.join(".app").exists());
         assert_eq!(fs::read_to_string(hier.wurzel.join("Welt/a.md")).unwrap(), "gut");
     }
+
+    // ---------- Fehlerblock A1 ----------
+
+    fn unterschiede(a: &std::collections::BTreeMap<String, Vec<u8>>, b: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<String> {
+        let mut aus: Vec<String> = a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect();
+        aus.dedup();
+        aus
+    }
+
+    fn schnappschuss(daten: &Datenordner) -> std::collections::BTreeMap<String, Vec<u8>> {
+        archiv::sammle(&daten.wurzel, &|rel| rel == ".app" || rel.starts_with(".app/"))
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.rel.clone(), fs::read(&d.pfad).unwrap()))
+            .collect()
+    }
+
+    /// B-12: Auch ein Ordner ohne Erkennungsdatei wird vorher gesichert, wenn etwas darin liegt.
+    #[test]
+    fn inhalt_ohne_erkennungsdatei_wird_vorher_gesichert() {
+        let (tmp, alt) = aufbau("Alt");
+        let archiv = export_von(&alt, &tmp.path().join("Exporte"));
+        let hier = Datenordner::neu(tmp.path().join("Hier"));
+        fs::create_dir_all(hier.wurzel.join("Von Hand")).unwrap();
+        fs::write(hier.wurzel.join("Von Hand/notiz.md"), "wichtig").unwrap();
+        assert!(hier.kennung().is_none());
+        let ergebnis = ein(&hier, &archiv, &tmp.path().join("Sicherungen")).unwrap();
+        assert!(ergebnis.vorher.is_some(), "was hier lag, steckt in einer Sicherung");
+    }
+
+    /// B-16: Ändert sich die Datei zwischen Vorschau und Bestätigung, wird nichts eingespielt.
+    #[test]
+    fn eine_geaenderte_datei_wird_nicht_eingespielt() {
+        let (tmp, alt) = aufbau("Alt");
+        let archiv = export_von(&alt, &tmp.path().join("Exporte"));
+        let (_tmp2, hier) = aufbau("Hier");
+        let vorschau = hier.einspielvorschau(&archiv).unwrap();
+        // Jemand legt eine andere Datei unter denselben Namen.
+        fs::write(alt.wurzel.join("Welt/artikel/Kaiser.md"), "ganz anders").unwrap();
+        let anderes = export_von(&alt, &tmp.path().join("Andere"));
+        fs::copy(&anderes, &archiv).unwrap();
+        let vorher = schnappschuss(&hier);
+        let basis = tmp.path().join("Sicherungen");
+        let ergebnis = hier.spiele_ein_wie(&archiv, Some(&vorschau.fingerabdruck), &basis, &Sicherungseinstellung::default(), &nie(), &mut |_, _, _| {});
+        assert!(matches!(ergebnis, Err(Fehler::EinspielDateiGeaendert)));
+        assert_eq!(schnappschuss(&hier), vorher);
+        assert!(!basis.exists());
+    }
+
+    /// Abnahme: Ein voller Datenträger beim Einspielen lässt den vorigen Stand ganz stehen.
+    #[test]
+    fn voller_datentraeger_beim_einspielen_laesst_alles_wie_es_war() {
+        let (tmp, alt) = aufbau("Alt");
+        fs::write(alt.wurzel.join("Welt/artikel/Zweiter.md"), "zwei").unwrap();
+        let archiv = export_von(&alt, &tmp.path().join("Exporte"));
+        let (_tmp2, hier) = aufbau("Hier");
+        fs::write(hier.wurzel.join("Welt/artikel/Nur hier.md"), "nur hier").unwrap();
+        let vorher = schnappschuss(&hier);
+        let basis = tmp.path().join("Sicherungen");
+        let mut gescheitert = 0;
+        for n in 0.. {
+            crate::ablage::scheitere_nach(Some(n));
+            let ergebnis = ein(&hier, &archiv, &basis);
+            crate::ablage::scheitere_nach(None);
+            match ergebnis {
+                Err(_) => {
+                    gescheitert += 1;
+                    assert_eq!(unterschiede(&vorher, &schnappschuss(&hier)), Vec::<String>::new(), "nach {n} Schreibvorgängen voll: nichts darf sich ändern");
+                }
+                Ok(_) => break,
+            }
+            assert!(n < 500);
+        }
+        assert!(gescheitert > 3);
+        assert!(!hier.wurzel.join("Welt/artikel/Nur hier.md").exists());
+        assert_eq!(fs::read_to_string(hier.wurzel.join("Welt/artikel/Zweiter.md")).unwrap(), "zwei");
+    }
+
+    /// B-14: Bilder aus einer offenen Sicherung landen in einer verschlüsselten Welt nie offen.
+    #[test]
+    fn bilder_einer_sicherung_werden_hier_verschluesselt() {
+        let (tmp, alt) = aufbau("Alt");
+        let basis = tmp.path().join("Sicherungen");
+        let lauf = alt.sichere(&basis, Anlass::Hand, &Sicherungseinstellung::default()).unwrap();
+        let archiv = alt.sicherungsfach(&basis).unwrap().join(lauf.neu.unwrap().datei);
+
+        let (_tmp2, hier) = aufbau("Hier");
+        let (anmeldung, _) = hier.richte_schutz_ein_mit("Ganz anderes Passwort", krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        hier.schliesse_auf(&anmeldung);
+        hier.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let ergebnis = ein(&hier, &archiv, &tmp.path().join("Andere")).unwrap();
+        assert_eq!(ergebnis.medien, 1);
+        let film = hier.wurzel.join("Welt/medien/film.mp4");
+        assert!(krypto::datei_ist_verschluesselt(&film), "das Bild liegt nicht offen");
+        assert_eq!(crate::ablage::lies_bytes(&film).unwrap(), vec![9u8; 700_000]);
+        hier.schliesse_ab();
+    }
+
+    /// B-13: Eine verschlüsselte Sicherung bleibt lesbar, auch wenn die
+    /// Verschlüsselung inzwischen aus und der Schutz entfernt ist.
+    #[test]
+    fn verschluesselte_sicherung_nach_dem_abschalten() {
+        let (tmp, daten) = aufbau("Daten");
+        let passwort = "Rabe mit Krone 1252";
+        let (anmeldung, _) = daten.richte_schutz_ein_mit(passwort, krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        daten.schliesse_auf(&anmeldung);
+        daten.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let basis = tmp.path().join("Sicherungen");
+        let alt = daten.sichere(&basis, Anlass::Hand, &Sicherungseinstellung::default()).unwrap().neu.unwrap();
+        daten.setze_verschluesselung(&anmeldung, false, &mut |_, _| {}).unwrap();
+        let artikel = daten.wurzel.join("Welt/artikel/Kaiser.md");
+        fs::write(&artikel, "verdorben").unwrap();
+
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &Sicherungseinstellung::default()).unwrap();
+        assert!(!krypto::datei_ist_verschluesselt(&artikel), "ohne Verschlüsselung kommt alles offen zurück");
+        assert_eq!(fs::read_to_string(&artikel).unwrap(), "Der Kaiser. ".repeat(5000));
+        assert!(!krypto::datei_ist_verschluesselt(&daten.wurzel.join("Welt/medien/film.mp4")));
+
+        daten.entferne_schutz(passwort).unwrap();
+        daten.schliesse_ab();
+        assert_eq!(fs::read_to_string(&artikel).unwrap(), "Der Kaiser. ".repeat(5000), "auch ohne Schutz bleibt alles lesbar");
+    }
+
 }

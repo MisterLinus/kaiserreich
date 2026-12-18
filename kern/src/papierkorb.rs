@@ -131,7 +131,7 @@ impl Papierkorb {
         let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
         let ziel = inhalt.join(pfad.file_name().unwrap_or_default());
         ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes())
-            .and_then(|()| fs::rename(pfad, &ziel).map_err(Fehler::datei(pfad)))
+            .and_then(|()| crate::ablage::benenne_um(pfad, &ziel).map_err(Fehler::datei(pfad)))
             .inspect_err(|_| {
                 // Ließ sich nichts verschieben, bleibt auch kein leeres Fach zurück.
                 let _ = fs::remove_dir_all(&fach);
@@ -255,7 +255,7 @@ impl Papierkorb {
         let stamm = if ist_datei { wunsch.file_stem() } else { wunsch.file_name() }.unwrap_or_default().to_string_lossy().into_owned();
         let endung = if ist_datei { wunsch.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
         let ziel = freier_pfad(&eltern, &stamm, &endung);
-        fs::rename(&quelle, &ziel).map_err(Fehler::datei(&quelle))?;
+        crate::ablage::benenne_um(&quelle, &ziel).map_err(Fehler::datei(&quelle))?;
         let _ = fs::remove_dir_all(self.ordner().join(id));
         Ok(ziel)
     }

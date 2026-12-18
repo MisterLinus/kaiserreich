@@ -50,6 +50,7 @@
     type Vorschlaege,
     type Vorschlag,
     type Werteingabe,
+    ladeBildstellen,
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
   import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
@@ -57,6 +58,21 @@
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+
+  /** Wo das Bild sonst noch benutzt wird; erst beim Überfahren geholt. */
+  let bildstellen = $state<{ bild: string; text: string } | null>(null);
+  async function zeigeBildstellen(bild: string) {
+    if (bildstellen?.bild === bild) return;
+    try {
+      const stellen = await ladeBildstellen(bereich, bild);
+      bildstellen = {
+        bild,
+        text: stellen.length === 0 ? "Noch nirgends benutzt." : `Benutzt in: ${stellen.map((st) => st.titel).join(", ")}`,
+      };
+    } catch {
+      bildstellen = null;
+    }
+  }
   const z = holeZustand();
   // Die Seite entsteht für jeden Artikel neu (siehe Seite.svelte).
   const ablage = untrack(() => `kaiserreich.entwurf:${bereich}:${kennung}`);
@@ -985,7 +1001,12 @@
         <div class="feldgruppe">
           <span class="beschriftung">Bild</span>
           <span class="reihe">
-            {#if e.bild}<span class="leise klein pfad">{e.bild}</span>{/if}
+            {#if e.bild}<span
+                class="leise klein pfad"
+                role="note"
+                title={bildstellen?.bild === e.bild ? bildstellen.text : "Wo benutzt? Kurz warten …"}
+                onmouseenter={() => e && e.bild && zeigeBildstellen(e.bild)}>{e.bild}</span
+              >{/if}
             <Knopf art="still" onclick={bildWaehlen}><Zeichen name="bild" /> {e.bild ? "Anderes Bild" : "Bild wählen"}</Knopf>
             {#if e.bild}<Knopf art="still" onclick={() => (e!.bild = null)}>Entfernen</Knopf>{/if}
           </span>
