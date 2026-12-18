@@ -24,7 +24,7 @@ use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
-use kaiserreich_kern::wiki::zeitfilter::{Weltwahl, Weltzeit};
+use kaiserreich_kern::wiki::zeitfilter::{Weltwahl, Weltzeit, ZEITFILTER_AN};
 use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
 use kaiserreich_kern::kennung::Kennung;
 use tauri::ipc::{InvokeBody, Request};
@@ -70,6 +70,12 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
     bereich_wiki(zustand, id, false, f)
 }
 
+/// Die Weltjahr-Wahl, die ein Lesen anwendet: keine, wenn der Befehl ohne
+/// Zeitfilter liest oder der Filter abgeschaltet ist (E-080).
+fn anzuwendende_wahl(zeitfilter: bool, an: bool, gesetzt: &Weltwahl) -> Weltwahl {
+    if zeitfilter && an { gesetzt.clone() } else { Weltwahl::default() }
+}
+
 fn bereich_wiki<T>(zustand: &Zustand, id: &str, zeitfilter: bool, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
     let bereich: Arbeitsbereich = zustand.datenordner()?.arbeitsbereich(id)?;
     let ordner = bereich.artikel_ordner();
@@ -83,7 +89,7 @@ fn bereich_wiki<T>(zustand: &Zustand, id: &str, zeitfilter: bool, f: impl FnOnce
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
     let betrachter = crate::sperre(&zustand.betrachter).clone();
-    let wahl = if zeitfilter { crate::sperre(&zustand.weltwahl).clone() } else { Weltwahl::default() };
+    let wahl = anzuwendende_wahl(zeitfilter, ZEITFILTER_AN, &crate::sperre(&zustand.weltwahl));
     if !betrachter.ist_spielleiter() {
         // Alle anderen lesen nur ihre Sicht der Welt (P-14): ohne Geheimes,
         // ohne Papierkorb und ohne Dateipfade.
@@ -123,6 +129,10 @@ pub(crate) async fn weltjahr(zustand: State<'_, Zustand>, id: String) -> Result<
 /// hinaus. Ändert keine Datei.
 #[tauri::command]
 pub(crate) async fn weltjahr_setzen(zustand: State<'_, Zustand>, id: String, wahl: Weltwahl) -> Result<Weltjahr, Fehler> {
+    if !ZEITFILTER_AN {
+        // Abgeschaltet (E-080): Die Wahl bleibt „Gegenwart“.
+        return weltjahr_in(&zustand, &id);
+    }
     let wahl = Weltwahl { text: wahl.text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()), ..wahl };
     mit_wiki(&zustand, &id, |w, e| {
         let Some(zeit) = w.weltzeit_aus(&wahl, e)? else { return Ok(()) };
@@ -849,6 +859,15 @@ mod tests {
     fn kopfzeilen_werden_entkodiert() {
         assert_eq!(super::entkodiere("Karte%3A%20N%C3%B6rdlich.png"), "Karte: Nördlich.png");
         assert_eq!(super::entkodiere("100%"), "100%");
+    }
+
+    #[test]
+    fn abgeschalteter_zeitfilter_wendet_keine_wahl_an() {
+        use super::{Weltwahl, anzuwendende_wahl};
+        let gesetzt = Weltwahl { text: Some("1205".into()), blass: true, ausblenden: true };
+        assert_eq!(anzuwendende_wahl(true, false, &gesetzt).text, None);
+        assert_eq!(anzuwendende_wahl(false, true, &gesetzt).text, None);
+        assert_eq!(anzuwendende_wahl(true, true, &gesetzt).text.as_deref(), Some("1205"));
     }
 
     #[test]

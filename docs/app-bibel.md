@@ -180,6 +180,8 @@ diese neun Regeln ein:
   Kalender und je Mond (E-058).
 - Jeder Artikel trägt einen Stand (Weltjahr), etwa „1252“; abgeschlossene
   Artikel tragen das Schlagwort „abgeschlossen“ (E-037).
+- **Zeitfilter vorerst abgeschaltet** (E-080): `ZEITFILTER_AN` steht im
+  Kern und in der Oberfläche auf aus; der Code bleibt gepflegt.
 - **Weltjahr und Stand sind zweierlei** (E-079): Der Stand sagt, wie
   aktuell ein Artikel bearbeitet ist; das Weltjahr oben ist ein Blick in
   ein Jahr der Welt. Der Zeitfilter rechnet in Tagesspannen, gilt für die

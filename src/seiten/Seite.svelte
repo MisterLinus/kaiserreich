@@ -3,7 +3,7 @@
   // bekommen mehr Breite als die übrigen.
   import Hinweis from "../design/Hinweis.svelte";
   import { EINSTELLUNGEN, GESICHERTES, GROSSE_LESEECKE, PAPIERKORB, START } from "../lib/seiten";
-  import { leseWikiseite } from "../lib/wiki.svelte";
+  import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import Artikelseite from "./Artikelseite.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
@@ -33,7 +33,7 @@
   const wiki = $derived(leseWikiseite(seite));
   // Das Weltjahr steht über den Seiten, die den Stand der Welt zeigen.
   const zeitbereich = $derived(
-    seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
+    !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
   const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>

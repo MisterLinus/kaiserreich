@@ -142,6 +142,13 @@ export function bereichDerSeite(seite: string): string | null {
 /** Zählt je Artikel hoch, wenn sich sein Text von außen ändert (Leeren,
     Zurückholen). Artikelseite und Editor laden dann neu. */
 /**
+ * Der Zeitfilter ist vorerst abgeschaltet (E-080): keine Weltjahr-Leiste,
+ * kein Häkchen „zeitlos“. Zum Einschalten hier und im Kern
+ * (`ZEITFILTER_AN` in `kern/src/wiki/zeitfilter.rs`) auf `true` stellen.
+ */
+export const ZEITFILTER_AN: boolean = false;
+
+/**
  * Das oben gewählte Weltjahr (Zeitfilter). Gilt für die ganze App; `stand`
  * zählt jede Änderung, damit die Seiten neu laden.
  */

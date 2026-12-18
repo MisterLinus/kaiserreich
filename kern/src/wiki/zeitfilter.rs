@@ -41,6 +41,13 @@ pub struct Weltzeit {
     pub ausblenden: bool,
 }
 
+/// Der Zeitfilter ist vorerst abgeschaltet (E-080, Linus: „in den meisten
+/// Fällen nicht notwendig“). Die App wendet keine Weltjahr-Wahl an und zeigt
+/// weder die Weltjahr-Leiste noch das Häkchen „zeitlos“. Der Code und seine
+/// Tests bleiben; zum Einschalten hier und in `src/lib/wiki.svelte.ts`
+/// (`ZEITFILTER_AN`) auf `true` stellen.
+pub const ZEITFILTER_AN: bool = false;
+
 impl Wiki<'_> {
     /// Liest die Wahl im Standardkalender. `Ok(None)` heißt: Filter aus.
     pub fn weltzeit_aus(

@@ -57,7 +57,7 @@
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
   import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
-  import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende } from "../lib/wiki.svelte";
+  import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istVorn, tasteAus } from "../lib/tasten";
 
@@ -1149,10 +1149,12 @@
           </span>
           <span class="leise klein">{e.schlagworte_fest ? "Das Skript ändert sie nicht." : "Das Skript schlägt sie beim Speichern neu vor."}</span>
         </div>
-        <label class="haken breit">
-          <input type="checkbox" bind:checked={e.zeitlos} />
-          Zeitlos: gilt in jedem Weltjahr, der Zeitfilter blendet nichts davon aus
-        </label>
+        {#if ZEITFILTER_AN}
+          <label class="haken breit">
+            <input type="checkbox" bind:checked={e.zeitlos} />
+            Zeitlos: gilt in jedem Weltjahr, der Zeitfilter blendet nichts davon aus
+          </label>
+        {/if}
         {#if e.typ === "familien" || e.typ === "organisationen"}
           <label class="haken breit">
             <input type="checkbox" checked={!e.mitglieder_verbergen} onchange={(x) => (e!.mitglieder_verbergen = !x.currentTarget.checked)} />

@@ -2,6 +2,9 @@
 // ausgeblendete Teile, Hinweise an Artikeln, das Alter im gewählten Jahr,
 // der Stempel „zeitlos“, gemerkte Suchen und die Gegenwart, die bei einer
 // Ablehnung zurückspringt. Alle Daten sind erfunden.
+// Seit E-080 ist der Zeitfilter abgeschaltet: Geprüft wird, dass keine Seite
+// Leiste oder Häkchen zeigt; Leiste und Anzeige werden trotzdem weiter
+// geprüft, damit sie beim Einschalten stimmen.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ansicht, Arbeitsbereich, Kurz, Uebersicht, Weltjahr, Weltwahl } from "../src/lib/kern";
@@ -101,6 +104,8 @@ import { Zustand } from "../src/lib/zustand.svelte";
 import { weltjahr } from "../src/lib/wiki.svelte";
 import MitSeite from "./hilfen/MitSeite.svelte";
 import MitKomponente from "./hilfen/MitKomponente.svelte";
+import Weltjahrleiste from "../src/ansichten/Weltjahrleiste.svelte";
+import { ZEITFILTER_AN } from "../src/lib/wiki.svelte";
 
 function zustand() {
   const z = new Zustand();
@@ -120,9 +125,34 @@ beforeEach(() => {
   kern.ladeArtikelansicht.mockResolvedValue(ansicht({}));
 });
 
-describe("Weltjahr oben im Wiki", () => {
+// Die Leiste selbst wird weiter geprüft, auch solange der Filter
+// abgeschaltet ist (E-080), damit sie beim Einschalten noch stimmt.
+const zeigeLeiste = () => render(MitKomponente, { zustand: zustand(), komponente: Weltjahrleiste, eigenschaften: { bereich: "bereich1" } });
+
+describe("Zeitfilter abgeschaltet (E-080)", () => {
+  it("steht im Code auf aus", () => {
+    expect(ZEITFILTER_AN).toBe(false);
+  });
+
+  it("zeigt auf keiner Seite die Weltjahr-Leiste", async () => {
+    for (const seite of ["bereich:bereich1", "kategorie:bereich1:welt", "artikel:bereich1:burg00001", "suche:bereich1"]) {
+      const { unmount } = render(MitSeite, { zustand: zustand(), seite });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByRole("region", { name: "Weltjahr" }), seite).toBeNull();
+      unmount();
+    }
+    expect(kern.ladeWeltjahr).not.toHaveBeenCalled();
+  });
+
+  it("zeigt im Editor kein Häkchen „zeitlos“", async () => {
+    const { default: quelle } = await import("../src/seiten/Bearbeitungsseite.svelte?raw");
+    expect(quelle).toMatch(/\{#if ZEITFILTER_AN\}\s*<label class="haken breit">\s*<input type="checkbox" bind:checked=\{e\.zeitlos\} \/>/);
+  });
+});
+
+describe("Weltjahr-Leiste (bei eingeschaltetem Filter)", () => {
   it("wählt ein Weltjahr für die ganze App, mit Schaltern, und kehrt zur Gegenwart zurück", async () => {
-    render(MitSeite, { zustand: zustand(), seite: "kategorie:bereich1:welt" });
+    zeigeLeiste();
     const leiste = await screen.findByRole("region", { name: "Weltjahr" });
     const feld = within(leiste).getByLabelText("Weltjahr") as HTMLInputElement;
     expect(feld.placeholder).toBe("Gegenwart (22. G3 1252 n.d.g.K)");
@@ -146,18 +176,13 @@ describe("Weltjahr oben im Wiki", () => {
 
   it("zeigt eine Ablehnung, etwa für Spieler über die Gegenwart hinaus", async () => {
     kern.setzeWeltjahr.mockRejectedValueOnce({ art: "kalender", meldung: "Über die Gegenwart hinaus lässt sich nicht blicken." });
-    render(MitSeite, { zustand: zustand(), seite: "kategorie:bereich1:welt" });
+    zeigeLeiste();
     const leiste = await screen.findByRole("region", { name: "Weltjahr" });
     await fireEvent.input(within(leiste).getByLabelText("Weltjahr"), { target: { value: "1300" } });
     await fireEvent.click(within(leiste).getByRole("button", { name: "Zeigen" }));
     expect((await within(leiste).findByRole("alert")).textContent).toMatch(/Gegenwart hinaus/);
   });
 
-  it("steht nicht über Seiten, die nicht den Stand der Welt zeigen", async () => {
-    render(MitSeite, { zustand: zustand(), seite: "wikieinstellungen:bereich1" });
-    await screen.findByText(/Gegenwart im Standardkalender/);
-    expect(screen.queryByRole("region", { name: "Weltjahr" })).toBeNull();
-  });
 });
 
 describe("Was nicht zum Weltjahr passt", () => {
@@ -204,13 +229,6 @@ describe("Was nicht zum Weltjahr passt", () => {
   });
 });
 
-describe("Stempel „zeitlos“", () => {
-  it("lässt sich im Editor setzen", async () => {
-    const { default: quelle } = await import("../src/seiten/Bearbeitungsseite.svelte?raw");
-    expect(quelle).toMatch(/bind:checked=\{e\.zeitlos\}/);
-    expect(quelle).toMatch(/Zeitlos: gilt in jedem Weltjahr/);
-  });
-});
 
 describe("Gemerkte Suchen (C-03)", () => {
   it("merkt eine Suche mit ihren Filtern und öffnet sie aus der Seitenleiste wieder", async () => {
