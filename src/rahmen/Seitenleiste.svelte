@@ -5,7 +5,7 @@
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
   import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
-  import { aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { suchseite, suchvorlage, aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
@@ -40,6 +40,18 @@
     else z.flaeche.zeige(seite);
   }
 
+  /** Öffnet eine gemerkte Suche (C-03) mit allen ihren Filtern. */
+  function oeffneSuche(s: import("../lib/kern").GemerkteSuche, ereignis: MouseEvent) {
+    if (!bereich?.id) return;
+    suchvorlage.bereich = bereich.id;
+    suchvorlage.suche = s;
+    gehe(suchseite(bereich.id), ereignis);
+  }
+
+  function vergissSuche(name: string) {
+    if (bereich) aendereWiki(bereich, { suchen: (einst.suchen ?? []).filter((s) => s.name !== name) });
+  }
+
   function schalteAllgemein() {
     if (bereich) aendereWiki(bereich, { allgemein_offen: !einst.allgemein_offen });
   }
@@ -71,6 +83,20 @@
     <div class="suche" role="search">
       <Suchfeld bereich={bereich.id} />
     </div>
+    {#if einst.suchen?.length}
+      <ul class="gemerkt" aria-label="Gemerkte Suchen">
+        {#each einst.suchen as s (s.name)}
+          <li>
+            <button type="button" onclick={(e) => oeffneSuche(s, e)}>
+              <span class="name">{s.name}</span>
+            </button>
+            {#if z.darfVerwalten}
+              <button type="button" class="weg" title="Gemerkte Suche „{s.name}“ vergessen" aria-label="Gemerkte Suche „{s.name}“ vergessen" onclick={() => vergissSuche(s.name)}>×</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
   {#if bereich?.id}
     {@const anzahl = leseecken[bereich.id]?.favoriten?.length ?? 0}
@@ -172,6 +198,19 @@
     margin: var(--abstand-1) 0 var(--abstand-2);
   }
   /* Die Suche steht für sich oben und bleibt beim Rollen stehen. */
+  .gemerkt li {
+    display: flex;
+    align-items: center;
+  }
+  .gemerkt li > button:first-child {
+    flex: 1;
+  }
+  .gemerkt .weg {
+    flex: none;
+    width: auto;
+    padding: 0 var(--abstand-2);
+    color: var(--text-leise);
+  }
   .suche {
     position: sticky;
     top: calc(-1 * var(--abstand-3));

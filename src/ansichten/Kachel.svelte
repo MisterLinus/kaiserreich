@@ -42,6 +42,7 @@
   class:klein
   class:gesperrt
   class:tot={artikel.tot && !ohneTod}
+  class:ausser-zeit={!!artikel.zeithinweis}
   title={artikel.tot && !ohneTod ? `${artikel.titel} (verstorben)` : undefined}
   href="#{seite}"
   onclick={(e) => {
@@ -75,6 +76,7 @@
   <span class="text">
     <span class="titel">{artikel.titel}</span>
     {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
+    {#if artikel.zeithinweis}<span class="zeithinweis">{artikel.zeithinweis}</span>{/if}
   </span>
 </a>
 
@@ -85,6 +87,15 @@
     opacity: 0.6;
   }
   .kachel.tot .titel {
+    color: var(--text-leise);
+  }
+  /* Zeitfilter: Artikel, die es im gewählten Weltjahr nicht gibt, stehen blass da. */
+  .kachel.ausser-zeit {
+    opacity: 0.5;
+  }
+  .zeithinweis {
+    font-size: var(--text-klein);
+    font-style: italic;
     color: var(--text-leise);
   }
   /* Im Auswählmodus zeigt der Zeiger, dass ein Klick nur auswählt. */

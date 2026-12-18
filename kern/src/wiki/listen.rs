@@ -183,6 +183,7 @@ impl Wiki<'_> {
             zeit: a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
             nur_spielleitung: a.geheim || self.felddef(&e.typ, &a.feld).is_some_and(|d| d.geheim),
             tag: self.sortiertag(e, a),
+            ausser_zeit: !e.zeitlos && !self.passt_zeit(a.zeit.as_ref(), e.kalender.as_ref()),
         }
     }
 
@@ -203,7 +204,7 @@ impl Wiki<'_> {
         let mut treffer: Vec<&Eintrag> = self
             .verzeichnis
             .eintraege()
-            .filter(|e| kategorie.is_none_or(|k| e.typ == k))
+            .filter(|e| kategorie.is_none_or(|k| e.typ == k) && !self.faellt_weg(e))
             .filter(|e| abfrage.unter.as_ref().is_none_or(|u| e.unter.as_deref() == Some(u.as_str())))
             .filter(|e| abfrage.bedingungen.iter().all(|b| e.such.angaben.iter().any(|a| passt(a, b))))
             .collect();

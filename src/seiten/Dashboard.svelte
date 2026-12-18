@@ -8,7 +8,7 @@
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, ladeZufall, ladeZuletzt, type Kurz, type Zufallskarte } from "../lib/kern";
   import { bereichVon } from "../lib/seiten";
-  import { artikelseite, besucht, kategoriename, ladeUebersicht, standart, uebersichten, wikieinstellungen, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { artikelseite, besucht, kategoriename, ladeUebersicht, standart, uebersichten, weltjahr, wikieinstellungen, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { seite }: { seite: string } = $props();
@@ -34,6 +34,7 @@
 
   $effect(() => {
     if (!id) return;
+    void weltjahr.stand;
     untrack(() => {
       ladeUebersicht(id).catch((e) => (fehler = fehlertext(e)));
       zuletzt = [];

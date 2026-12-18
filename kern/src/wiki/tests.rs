@@ -1752,7 +1752,7 @@ fn daten_in_allen_kalendern_mit_rhythmus_und_alter() {
     assert_eq!(z.umrechnung[0].kalender, "Grundkalender", "der eigene zuerst");
     assert_eq!(z.umrechnung[0].rhythmen, ["Tiere: Jahr des Drachen", "Farben: Blaues Jahr"]);
     assert!(z.umrechnung[0].wochentag.is_some());
-    assert_eq!(a.alter, Some(kalender::Alter { jahre: 463, beim_tod: false, ungefaehr: false }));
+    assert_eq!(a.alter, Some(kalender::Alter { jahre: 463, beim_tod: false, ungefaehr: false, im_jahr: None }));
 
     // Angezeigt in einem anderen Kalender.
     let anders = Wikieinstellungen { anzeigekalender: Some("epoch0001".into()), ..kalendereinst() };
@@ -1777,7 +1777,7 @@ fn alter_beim_tod_und_tote_charaktere() {
     let (_ort, v, aufbau) = kalenderwelt();
     let w = Wiki::neu(&v, &aufbau, Path::new("M"));
     let einst = kalendereinst();
-    assert_eq!(w.ansicht("zwergin01", &einst).unwrap().alter, Some(kalender::Alter { jahre: 60, beim_tod: true, ungefaehr: true }));
+    assert_eq!(w.ansicht("zwergin01", &einst).unwrap().alter, Some(kalender::Alter { jahre: 60, beim_tod: true, ungefaehr: true, im_jahr: None }));
     assert_eq!(w.ansicht("altzwerg1", &einst).unwrap().alter, None, "tot ohne Todesdatum: kein Alter");
     let tot = |k: &str| w.kurz(v.finde_str(k).unwrap()).tot;
     assert!(tot("zwergin01"), "mit Todesdatum");
@@ -2654,4 +2654,140 @@ fn verweise_auf_geheimes_werden_zu_text() {
     );
     assert_eq!(crate::artikel::entlinke("Ohne Verweis.", &sicht), "Ohne Verweis.");
     assert_eq!(crate::artikel::entlinke("[a](artikel:geheim001)[b](artikel:geheim001)", &sicht), "ab");
+}
+
+// ---------- Zeitfilter nach Weltjahr (Schritt 5) ----------
+
+fn zeitwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let a = ort.path();
+    schreibe(
+        a,
+        "Welt/Orte/Burg.md",
+        &artikel(
+            "burg00001",
+            "Burg",
+            "welt",
+            "Orte",
+            "zeit:\n  von: 1100\n  kalender: grund0001\nfelder:\n  herrscher:\n  - wert: Graf Alt\n    zeit: { von: 1202, bis: 1205 }\n  - wert: Graf Neu\n    zeit: { von: 1230 }\nbeziehungen:\n- art: ehe\n  ziel: zwerg0001\n  zeit: { von: 1211 }\nabsaetze:\n  zt0001:\n    zeit: { von: 1202, bis: 1211 }\n  zt0002:\n    zeit: { von: 1211 }\n",
+            "<!--^zt0001-->\nDie alte Burg.\n\n<!--^zt0002-->\nDie neue Burg.\n\n<!--^zt0003-->\nEin Turm steht immer.",
+        ),
+    );
+    schreibe(a, "Welt/Orte/Neustadt.md", &artikel("neust0001", "Neustadt", "welt", "Orte", "zeit:\n  von: 1260\n  kalender: grund0001\n", "Eine Stadt der Zukunft."));
+    schreibe(a, "Welt/Orte/Rabe.md", &artikel("rabe00001", "Der Rabe", "welt", "Orte", "zeitlos: true\nzeit:\n  von: 1300\n  kalender: grund0001\nabsaetze:\n  rb0001:\n    zeit: { von: 1300 }\n", "<!--^rb0001-->\nDer Rabe sieht alles."));
+    v.aktualisiere().unwrap();
+    (ort, v, aufbau)
+}
+
+fn im_jahr<'a>(w: Wiki<'a>, text: &str, blass: bool, ausblenden: bool) -> Wiki<'a> {
+    let wahl = zeitfilter::Weltwahl { text: Some(text.into()), blass, ausblenden };
+    let einst = kalendereinst();
+    assert!(w.weltzeit_aus(&wahl, &einst).unwrap().is_some(), "{text} ist lesbar");
+    w.mit_einstellungen(&einst).mit_weltwahl(&wahl, &einst)
+}
+
+fn absatz_ids(a: &Ansicht) -> Vec<String> {
+    a.absaetze.iter().filter_map(|x| x.id.clone()).collect()
+}
+
+#[test]
+fn zeitfilter_zeigt_den_stand_des_weltjahrs() {
+    let (ort, v, aufbau) = zeitwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let vorher = alle_dateien(ort.path());
+    let ohne = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&einst).ansicht("burg00001", &einst).unwrap();
+    assert_eq!(absatz_ids(&ohne), ["zt0001", "zt0002", "zt0003"]);
+
+    let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1205", false, false);
+    let a = w.ansicht("burg00001", &einst).unwrap();
+    assert_eq!(absatz_ids(&a), ["zt0001", "zt0003"], "1205: nur der erste und der ohne Zeit");
+    let herrscher: Vec<_> = a.felder.iter().find(|f| f.kennung == "herrscher").unwrap().werte.iter().map(|x| x.text.as_str()).collect();
+    assert_eq!(herrscher, ["Graf Alt"]);
+    assert!(a.beziehungen.iter().all(|b| b.ziel.kennung != "zwerg0001"), "die Beziehung beginnt erst 1211");
+
+    let a = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1215", false, false).ansicht("burg00001", &einst).unwrap();
+    assert_eq!(absatz_ids(&a), ["zt0002", "zt0003"], "1215: nur der zweite und der ohne Zeit");
+    assert!(a.felder.iter().all(|f| f.kennung != "herrscher"), "1215 herrscht keiner der beiden");
+    assert!(a.beziehungen.iter().any(|b| b.ziel.kennung == "zwerg0001" && !b.ausser_zeit));
+
+    let a = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1211", false, false).ansicht("burg00001", &einst).unwrap();
+    assert_eq!(absatz_ids(&a), ["zt0001", "zt0002", "zt0003"], "1211 gelten beide");
+    let a = im_jahr(Wiki::neu(&v, &aufbau, &medien), "3. G6 1205", false, false).ansicht("burg00001", &einst).unwrap();
+    assert_eq!(absatz_ids(&a), ["zt0001", "zt0003"], "auch ein Tag lässt sich wählen");
+
+    // Blass statt ausgeblendet: alles da, das Unpassende mit Zeitangabe.
+    let a = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1205", true, false).ansicht("burg00001", &einst).unwrap();
+    assert_eq!(absatz_ids(&a), ["zt0001", "zt0002", "zt0003"]);
+    let blass: Vec<_> = a.absaetze.iter().map(|x| x.ausser_zeit.clone()).collect();
+    assert_eq!(blass, [None, Some("seit 1211 n.d.g.K".to_string()), None]);
+    let werte = &a.felder.iter().find(|f| f.kennung == "herrscher").unwrap().werte;
+    assert_eq!(werte.iter().map(|x| (x.text.as_str(), x.ausser_zeit)).collect::<Vec<_>>(), [("Graf Alt", false), ("Graf Neu", true)]);
+    assert!(a.beziehungen.iter().any(|b| b.ziel.kennung == "zwerg0001" && b.ausser_zeit));
+
+    // Ohne Wahl ist der Filter aus: alles wie vorher. Keine Datei hat sich geändert.
+    let leer = zeitfilter::Weltwahl::default();
+    let wieder = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&einst).mit_weltwahl(&leer, &einst).ansicht("burg00001", &einst).unwrap();
+    assert_eq!(serde_json::to_value(&wieder).unwrap(), serde_json::to_value(&ohne).unwrap());
+    assert_eq!(alle_dateien(ort.path()), vorher, "der Zeitfilter ändert keine Datei");
+}
+
+#[test]
+fn artikel_ausserhalb_des_weltjahrs_tragen_einen_hinweis() {
+    let (ort, v, aufbau) = zeitwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1252", false, false);
+    let hinweis = |k: &str| w.kurz(v.finde_str(k).unwrap()).zeithinweis;
+    assert_eq!(hinweis("neust0001").as_deref(), Some("entstanden 1260 n.d.g.K"));
+    assert_eq!(hinweis("zwergin01").as_deref(), Some("gestorben 1250 n.d.g.K"));
+    assert_eq!(hinweis("burg00001"), None);
+    assert_eq!(hinweis("rabe00001"), None, "zeitlos gilt in jedem Jahr");
+    assert_eq!(w.ansicht("neust0001", &einst).unwrap().zeithinweis.as_deref(), Some("entstanden 1260 n.d.g.K"));
+    let rabe = w.ansicht("rabe00001", &einst).unwrap();
+    assert!(rabe.zeitlos && rabe.zeithinweis.is_none());
+    assert_eq!(absatz_ids(&rabe), ["rb0001"], "auch sein Text bleibt ganz");
+
+    // Blass bleibt der Artikel in der Liste stehen; mit „ausblenden“ fehlt er in Liste und Suche.
+    let titel = |w: &Wiki| w.liste(&anfrage("welt", Some("Orte"))).kacheln.iter().map(|k| k.artikel.titel.clone()).collect::<Vec<_>>();
+    assert!(titel(&w).contains(&"Neustadt".to_string()));
+    let weg = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1252", false, true);
+    let liste = titel(&weg);
+    assert!(!liste.contains(&"Neustadt".to_string()) && liste.contains(&"Der Rabe".to_string()) && liste.contains(&"Burg".to_string()), "{liste:?}");
+    assert_eq!(such(&w, "Neustadt"), ["Neustadt"]);
+    assert!(such(&weg, "Neustadt").is_empty());
+    assert_eq!(such(&weg, "Rabe"), ["Der Rabe"]);
+}
+
+#[test]
+fn alter_stimmt_im_gewaehlten_jahr_auch_ueber_die_zeitenwende() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    let a = ort.path();
+    // 20 erfundene Charaktere, geboren am 1. G1 der Jahre 15 v.d.g.K bis 5 n.d.g.K.
+    let jahre: Vec<i32> = (-15..=5).filter(|j| *j != 0).collect();
+    for (i, j) in jahre.iter().enumerate() {
+        let id = format!("kind{i:05}");
+        schreibe(a, &format!("Lebewesen/NPC/Kind{i}.md"), &artikel(&id, &format!("Kind {i}"), "lebewesen", "NPC", &format!("zeit:\n  von: \"{j}-01-01\"\n  kalender: grund0001\n"), ""));
+    }
+    v.aktualisiere().unwrap();
+    let medien = a.join("medien");
+    let einst = kalendereinst();
+    let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "5", false, false);
+    assert_eq!(jahre.len(), 20);
+    for (i, j) in jahre.iter().enumerate() {
+        let alter = w.ansicht(&format!("kind{i:05}"), &einst).unwrap().alter.unwrap_or_else(|| panic!("kein Alter, geboren {j}"));
+        // Kein Jahr 0: Wer 1 v.d.g.K geboren ist, ist am Ende des Jahres 5 n.d.g.K fünf.
+        let erwartet = i64::from(5 - j - i32::from(*j < 0));
+        assert_eq!((alter.jahre, alter.beim_tod, alter.im_jahr.as_deref()), (erwartet, false, Some("5 n.d.g.K")), "geboren {j}");
+    }
+    // Wer erst später geboren wird, hat im Jahr noch kein Alter; wer davor starb, das beim Tod.
+    let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1227", false, false);
+    let zwerg = w.ansicht("zwerg0001", &einst).unwrap().alter.unwrap();
+    assert_eq!((zwerg.jahre, zwerg.im_jahr.as_deref()), (439, Some("1227 n.d.g.K")));
+    let zwergin = w.ansicht("zwergin01", &einst).unwrap().alter.unwrap();
+    assert_eq!((zwergin.jahre, zwergin.beim_tod), (37, false), "1227 lebt sie noch");
+    let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "1251", false, false);
+    assert!(w.ansicht("zwergin01", &einst).unwrap().alter.unwrap().beim_tod);
+    let w = im_jahr(Wiki::neu(&v, &aufbau, &medien), "700", false, false);
+    assert!(w.ansicht("zwerg0001", &einst).unwrap().alter.is_none(), "700 ist der Zwerg noch nicht geboren");
 }

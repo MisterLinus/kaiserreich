@@ -1149,6 +1149,10 @@
           </span>
           <span class="leise klein">{e.schlagworte_fest ? "Das Skript ändert sie nicht." : "Das Skript schlägt sie beim Speichern neu vor."}</span>
         </div>
+        <label class="haken breit">
+          <input type="checkbox" bind:checked={e.zeitlos} />
+          Zeitlos: gilt in jedem Weltjahr, der Zeitfilter blendet nichts davon aus
+        </label>
         {#if e.typ === "familien" || e.typ === "organisationen"}
           <label class="haken breit">
             <input type="checkbox" checked={!e.mitglieder_verbergen} onchange={(x) => (e!.mitglieder_verbergen = !x.currentTarget.checked)} />

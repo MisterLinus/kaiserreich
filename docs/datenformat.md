@@ -553,6 +553,7 @@ namen: [Der Bußprediger]          # weitere Namen; Suche und Auto-Verlinkung er
 schlagworte: [Kirche, Buße]       # schlägt ein Skript beim Speichern vor
 schlagworte_fest: true            # nur wenn von Hand festgeschrieben
 mitglieder_verbergen: true        # Familien, Organisationen: Mitglieder unten ausblenden
+zeitlos: true                     # gilt in jedem Weltjahr, der Zeitfilter lässt den Artikel ganz in Ruhe
 bild: kanka/1f2e3d4c-0000-4000-8000-123456789abc.png
 zeit: { von: 1186, bis: 1215-07-34 }
 felder:

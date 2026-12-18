@@ -398,6 +398,7 @@ pub fn fuehre_zusammen(alt: &Artikel, mut neu: Artikel) -> Artikel {
     k.schlagworte = a.schlagworte.clone();
     k.schlagworte_fest = a.schlagworte_fest;
     k.mitglieder_verbergen = a.mitglieder_verbergen;
+    k.zeitlos = a.zeitlos;
     for n in &a.namen {
         if !k.namen.contains(n) {
             k.namen.push(n.clone());

@@ -321,6 +321,8 @@
             {#if j.jahresname || j.rhythmen.length}<p class="jahreszusatz leise">{[j.jahresname, ...j.rhythmen].filter(Boolean).join(" · ")}</p>{/if}
             <div class="monate">
               {#each j.monate as m (m.nummer)}
+                {@const ohneTagHier = ohneTag(m)}
+                <div class="monatshuelle">
                 <button
                   type="button"
                   class="kleinmonat"
@@ -348,11 +350,25 @@
                   </span>
                   {#if m.termine.length}
                     {@const ohne = ohneTag(m)}
-                    <span class="anzahl leise" title={ohne.length ? `Ohne Tag: ${ohne.map((t) => t.titel).join(", ")}` : undefined}>
+                    <span class="anzahl leise">
                       {m.termine.length} {m.termine.length === 1 ? "Eintrag" : "Einträge"}{#if ohne.length}, {ohne.length} ohne Tag{/if}
                     </span>
                   {/if}
                 </button>
+                {#if ohneTagHier.length}
+                  <!-- Beim Überfahren: die Daten ohne Tag als Links. -->
+                  <div class="monatsfenster" role="group" aria-label={`Ohne Tag im ${m.name} ${j.text}`}>
+                    <ul>
+                      {#each ohneTagHier as t (t.kennung + t.art)}
+                        <li>
+                          <a href={`#${artikelseite(bereich, t.kennung)}`} onclick={(e) => (e.preventDefault(), gehe(artikelseite(bereich, t.kennung), e))}>{t.titel}</a>
+                          <span class="leise">{t.art}</span>
+                        </li>
+                      {/each}
+                    </ul>
+                  </div>
+                {/if}
+                </div>
               {/each}
             </div>
             {#if j.termine.length}
@@ -523,6 +539,40 @@
     flex-wrap: wrap;
     gap: 2px;
     max-width: 100%;
+  }
+  .monatshuelle {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+  .monatshuelle > .kleinmonat {
+    flex: 1;
+    min-width: 0;
+  }
+  .monatsfenster {
+    display: none;
+    position: absolute;
+    top: calc(100% - var(--abstand-1));
+    left: 0;
+    z-index: 5;
+    min-width: 100%;
+    max-width: 22rem;
+    max-height: 16rem;
+    overflow: auto;
+    padding: var(--abstand-2) var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  .monatsfenster ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .monatshuelle:hover .monatsfenster,
+  .monatshuelle:focus-within .monatsfenster {
+    display: block;
   }
   .kleinmonat {
     display: flex;

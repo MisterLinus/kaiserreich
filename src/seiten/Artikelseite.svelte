@@ -37,6 +37,7 @@
     stammbaumseite,
     standart,
     textstaende,
+    weltjahr,
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
@@ -60,6 +61,7 @@
   $effect(() => {
     let aktuell = true;
     void textstaende[`${bereich}:${kennung}`];
+    void weltjahr.stand;
     Promise.resolve(ladeArtikelansicht(bereich, kennung))
       .then((ansicht) => {
         if (!aktuell || !ansicht) return;
@@ -106,7 +108,9 @@
   const pfadBesuch = $derived(besucht.filter((b) => b.seite !== seite).slice(-4));
   // Das Alter steht unter dem Volk, ohne Volk am Ende der Felder.
   const altersplatz = $derived(a?.alter ? (felder.find((f) => f.kennung === "volk" || f.name.toLowerCase() === "volk")?.kennung ?? null) : null);
-  const altersText = $derived(a?.alter ? `${a.alter.ungefaehr ? "etwa " : ""}${a.alter.jahre} ${a.alter.jahre === 1 ? "Jahr" : "Jahre"}` : "");
+  const altersText = $derived(
+    a?.alter ? `${a.alter.ungefaehr ? "etwa " : ""}${a.alter.jahre} ${a.alter.jahre === 1 ? "Jahr" : "Jahre"}${a.alter.im_jahr ? ` im Jahr ${a.alter.im_jahr}` : ""}` : "",
+  );
   const steckbriefDa = $derived(leser.steckbrief && (!leser.lesemodus || !!einst.steckbrief_im_lesemodus));
   const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
   const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ) : null);
@@ -376,8 +380,9 @@
 {/snippet}
 
 {#snippet absatz(x: Absatzanzeige)}
-  <section class="absatz" class:geheim={x.nur_spielleitung}>
+  <section class="absatz" class:geheim={x.nur_spielleitung} class:ausser-zeit={x.ausser_zeit != null}>
     {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
+    {#if x.ausser_zeit != null}<p class="zeit-marke">Nicht im gewählten Weltjahr{x.ausser_zeit ? ` (${x.ausser_zeit})` : ""}</p>{/if}
     {#if x.liste}
       <LebendeListe
         {bereich}
@@ -486,6 +491,7 @@
           <h1>{a.titel}</h1>
           {#if untertitel}<p class="untertitel">{untertitel}</p>{/if}
           {#if a.namen?.length}<p class="auch">Auch: {a.namen.join(", ")}</p>{/if}
+          {#if a.zeithinweis}<p class="zeithinweis" role="note">Im gewählten Weltjahr gibt es dies nicht: {a.zeithinweis}</p>{/if}
           {#each a.zeit as zeile (zeile.art)}
             <p class="zeit">
               <span class="art">{zeile.art}</span>
@@ -647,7 +653,7 @@
               <dt>{f.name}</dt>
               <dd>
                 {#each f.werte as w, i (i)}
-                  <span class="wert" class:geheim={w.nur_spielleitung}>
+                  <span class="wert" class:geheim={w.nur_spielleitung} class:ausser-zeit={w.ausser_zeit}>
                     {#if w.verweis}{@render verweis(w.verweis, w.text)}{:else if w.fehlt}<span class="fehlt">{w.text}</span>{:else}{w.text}{/if}
                     {#if wertText(w)}<span class="leise klein">{` (${wertText(w)})`}</span>{/if}
                     {#if w.nur_spielleitung}<span class="sl-klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
@@ -659,7 +665,7 @@
             {#if a.alter && !altersplatz}{@render alterszeile()}{/if}
             {#each a.beziehungen as b, i (i)}
               <dt>{b.art}</dt>
-              <dd class:geheim={b.nur_spielleitung}>
+              <dd class:geheim={b.nur_spielleitung} class:ausser-zeit={b.ausser_zeit}>
                 {@render verweis(b.ziel)}
                 {#if b.name || b.zeit}<span class="leise klein">{` (${[b.name, b.zeit].filter(Boolean).join(", ")})`}</span>{/if}
                 {#if b.nur_spielleitung}<span class="sl-klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
@@ -735,6 +741,20 @@
   }
   .krumen a,
   .besucht a {
+    color: var(--text-leise);
+  }
+  /* Zeitfilter: was nicht zum gewählten Weltjahr passt, steht blass da. */
+  .ausser-zeit {
+    opacity: 0.45;
+  }
+  .zeit-marke {
+    margin: 0;
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .zeithinweis {
+    margin: var(--abstand-2) 0 0;
+    font-style: italic;
     color: var(--text-leise);
   }
   .schalter {

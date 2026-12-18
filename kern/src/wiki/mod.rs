@@ -21,6 +21,7 @@ pub mod suche;
 mod tests;
 pub mod verzeichnis;
 pub mod weltdaten;
+pub mod zeitfilter;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -115,7 +116,23 @@ pub struct Wikieinstellungen {
     /// Kennungen der Kategorien, die in der Seitenleiste aufgeklappt sind.
     #[serde(default)]
     pub offen: Vec<String>,
+    /// Gemerkte Suchen mit Filtern und Sortierung (C-03), in der Seitenleiste.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suchen: Vec<GemerkteSuche>,
 }
+
+/// Eine gemerkte Suche: Name, Suchtext und Filter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GemerkteSuche {
+    pub name: String,
+    pub anfrage: suche::Suchanfrage,
+    /// In allen Wikis statt nur in diesem.
+    #[serde(default)]
+    pub alle_bereiche: bool,
+}
+
+/// So viele Suchen lassen sich je Wiki merken.
+pub const GEMERKTE_SUCHEN: usize = 30;
 
 impl Default for Wikieinstellungen {
     fn default() -> Self {
@@ -133,6 +150,7 @@ impl Default for Wikieinstellungen {
             steckbrief_im_lesemodus: false,
             allgemein_offen: false,
             offen: Vec::new(),
+            suchen: Vec::new(),
         }
     }
 }
@@ -157,6 +175,14 @@ impl Wikieinstellungen {
         self.standardkalender = self.standardkalender.take().filter(|k| !k.trim().is_empty());
         self.anzeigekalender = self.anzeigekalender.take().filter(|k| !k.trim().is_empty());
         self.gegenwart = self.gegenwart.filter(|g| g.tag.is_some());
+        // Gemerkte Suchen: mit Namen, jeder Name einmal, die Seite von vorn.
+        let mut namen = HashSet::new();
+        self.suchen.retain_mut(|s| {
+            s.name = s.name.trim().chars().take(60).collect();
+            s.anfrage.ab = 0;
+            !s.name.is_empty() && namen.insert(s.name.to_lowercase())
+        });
+        self.suchen.truncate(GEMERKTE_SUCHEN);
         self
     }
 }
@@ -191,6 +217,8 @@ pub struct Kurz {
     pub untereintraege: usize,
     /// Ein Lebewesen mit Status „tot“ oder Todesdatum.
     pub tot: bool,
+    /// Gibt es den Artikel im gewählten Weltjahr nicht: „gegründet 1260 n.d.g.K“.
+    pub zeithinweis: Option<String>,
 }
 
 /// Was die Ansichten aus Verzeichnis und Aufbau gemeinsam brauchen.
@@ -208,6 +236,8 @@ pub struct Wiki<'a> {
     /// Der in den Wiki-Einstellungen gewählte Standardkalender (B-25): Lesen,
     /// Prüfen und Speichern nehmen denselben wie die Anzeige.
     pub(crate) gewaehlter_standard: Option<String>,
+    /// Das oben gewählte Weltjahr; ohne Wahl ist der Zeitfilter aus.
+    weltzeit: Option<zeitfilter::Weltzeit>,
 }
 
 impl<'a> Wiki<'a> {
@@ -220,7 +250,7 @@ impl<'a> Wiki<'a> {
                 kinder.entry(p).or_default().push(e);
             }
         }
-        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new(), kalenderwerk: std::cell::OnceCell::new(), gewaehlter_standard: None }
+        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new(), kalenderwerk: std::cell::OnceCell::new(), gewaehlter_standard: None, weltzeit: None }
     }
 
     /// Mit den Wiki-Einstellungen: der dort gewählte Standardkalender gilt überall.
@@ -299,6 +329,7 @@ impl<'a> Wiki<'a> {
             ende: e.ende.map(|d| self.jahr_im_kalender(&d, e.kalender.as_ref())),
             untereintraege: self.kinder.get(&e.kennung).map_or(0, Vec::len),
             tot: e.tot,
+            zeithinweis: self.zeithinweis(e),
         }
     }
 
@@ -404,7 +435,7 @@ impl<'a> Wiki<'a> {
                 && anfrage.unter.as_ref().is_none_or(|u| e.unter.as_deref().unwrap_or("") == u)
                 && anfrage.stand.as_ref().is_none_or(|s| e.stand.as_deref() == Some(s.as_str()))
         };
-        let menge: Vec<&Eintrag> = self.verzeichnis.eintraege().filter(|e| passt(e)).collect();
+        let menge: Vec<&Eintrag> = self.verzeichnis.eintraege().filter(|e| passt(e) && !self.faellt_weg(e)).collect();
         let drin: HashSet<&Kennung> = menge.iter().map(|e| &e.kennung).collect();
         let mut kinder: HashMap<&Kennung, Vec<&Eintrag>> = HashMap::new();
         let mut oben = Vec::new();
@@ -576,15 +607,26 @@ impl<'a> Wiki<'a> {
         let mut d = Darsteller::neu(&ziel);
         let mut absaetze = Vec::new();
         let mut inhalt = Vec::new();
+        // Der Kalender des Artikels gilt für seine Zeitangaben ohne eigenen.
+        let kal = k.zeit.as_ref().and_then(|z| z.kalender.as_ref());
+        let w = if k.zeitlos { None } else { self.weltzeit.as_ref() };
+        let passt = |z: Option<&crate::zeit::Zeitraum>| w.is_none() || self.passt_zeit(z, kal);
         for a in &artikel.absaetze {
             let geheim = a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
             let beitrag = a.id.as_ref().and_then(|id| k.absaetze.get(id)).is_some_and(|x| x.beitrag);
+            // Zeitfilter: ein Absatz, dessen Zeit nicht passt, fehlt oder steht blass da.
+            let zeit = a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.zeit.as_ref());
+            let ausser_zeit = !passt(zeit);
+            if ausser_zeit && self.weglassen(false) {
+                continue;
+            }
+            let ausser_zeit = ausser_zeit.then(|| zeit.map(|z| self.zeitraum_im_kalender(z)).unwrap_or_default());
             if listen::ist_liste(&a.text) {
                 let (html, liste) = match listen::Abfrage::lies(&a.text) {
                     Ok(abfrage) => (String::new(), Some(self.lebende_liste(&abfrage))),
                     Err(f) => (format!("<p class=\"listenfehler\">Diese Liste ist nicht lesbar: {}</p>", darstellung::esc(&f.to_string())), None),
                 };
-                absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift: None, liste });
+                absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift: None, liste, ausser_zeit });
                 continue;
             }
             let (html, ueberschrift) = d.absatz(&a.text);
@@ -595,7 +637,7 @@ impl<'a> Wiki<'a> {
                 inhalt.push(u);
             }
             let html = self.mit_bildpfaden(html);
-            absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift, liste: None });
+            absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift, liste: None, ausser_zeit });
         }
 
         let zeit = k.zeit.as_ref().map_or_else(Vec::new, |z| {
@@ -629,6 +671,8 @@ impl<'a> Wiki<'a> {
             zeit,
             felder: self.felder(artikel),
             beziehungen: self.beziehungen(artikel),
+            zeithinweis: if k.zeitlos { None } else { self.verzeichnis.finde(&k.id).and_then(|e| self.zeithinweis(e)) },
+            zeitlos: k.zeitlos,
             absaetze,
             inhalt,
             untereintraege: self.untereintraege(&k.id),
@@ -672,6 +716,8 @@ impl<'a> Wiki<'a> {
 
     fn felder(&self, artikel: &Artikel) -> Vec<Feldanzeige> {
         let k = &artikel.kopf;
+        let kal = k.zeit.as_ref().and_then(|z| z.kalender.as_ref());
+        let mit_filter = !k.zeitlos;
         let defs = self.aufbau.kategorie(&k.typ).map(|c| c.felder.as_slice()).unwrap_or(&[]);
         let mut schluessel: Vec<(&str, String, bool)> = defs.iter().map(|d| (d.kennung.as_str(), d.name.clone(), d.art == Feldart::Verweis)).collect();
         for s in k.felder.keys() {
@@ -685,7 +731,7 @@ impl<'a> Wiki<'a> {
                 continue;
             };
             let mut werte = Vec::new();
-            let mut nimm = |wert: &Wert, rolle: Option<&String>, zeit: Option<String>, geheim: bool| {
+            let mut nimm = |wert: &Wert, rolle: Option<&String>, zeit: Option<String>, geheim: bool, ausser_zeit: bool| {
                 for text in wert_texte(wert) {
                     let bezug = if verweis { Kennung::parse(&text).ok().and_then(|kn| self.bezug(&kn)) } else { None };
                     werte.push(Feldwert {
@@ -696,15 +742,21 @@ impl<'a> Wiki<'a> {
                         zeit: zeit.clone(),
                         nur_spielleitung: geheim,
                         tag: None,
+                        ausser_zeit,
                     });
                 }
             };
             match feld {
-                Feld::Einfach(w) => nimm(w, None, None, false),
+                Feld::Einfach(w) => nimm(w, None, None, false, false),
                 Feld::Angaben(liste) => {
                     for a in liste {
+                        // Zeitfilter: ein Wert, dessen Zeit nicht passt, fehlt oder steht blass da.
+                        let ausser_zeit = mit_filter && !self.passt_zeit(a.zeit.as_ref(), kal);
+                        if ausser_zeit && self.weglassen(false) {
+                            continue;
+                        }
                         let zeit = a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z));
-                        nimm(&a.wert, a.rolle.as_ref(), zeit, a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
+                        nimm(&a.wert, a.rolle.as_ref(), zeit, a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle), ausser_zeit);
                     }
                 }
             }
@@ -719,12 +771,15 @@ impl<'a> Wiki<'a> {
     /// gespeichert haben (dann mit dem Gegenstück, etwa Kind statt Elternteil).
     fn beziehungen(&self, artikel: &Artikel) -> Vec<Beziehungsanzeige> {
         let name_der_art = |art: &str| self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art).map_or_else(|| gross(art), |a| a.name.clone());
+        let kal = artikel.kopf.zeit.as_ref().and_then(|z| z.kalender.as_ref());
+        let mit_filter = !artikel.kopf.zeitlos;
         let anzeige = |art: &str, b: &crate::artikel::kopf::Beziehung, ziel: Bezug| Beziehungsanzeige {
             art: name_der_art(art),
             name: b.name.clone(),
             ziel,
             zeit: b.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
             nur_spielleitung: b.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle),
+            ausser_zeit: mit_filter && !self.passt_zeit(b.zeit.as_ref(), kal),
         };
         let mut aus: Vec<Beziehungsanzeige> = artikel.kopf.beziehungen.iter().filter_map(|b| Some(anzeige(&b.art, b, self.bezug(&b.ziel)?))).collect();
         for e in self.verzeichnis.eintraege().filter(|e| e.kennung != artikel.kopf.id) {
@@ -736,6 +791,8 @@ impl<'a> Wiki<'a> {
                 }
             }
         }
+        // Zeitfilter: Beziehungen, deren Zeit nicht passt, fehlen oder stehen blass da.
+        aus.retain(|b| !(b.ausser_zeit && self.weglassen(false)));
         aus
     }
 
@@ -962,6 +1019,9 @@ pub struct Feldwert {
     pub rolle: Option<String>,
     pub zeit: Option<String>,
     pub nur_spielleitung: bool,
+    /// Die Zeit des Werts passt nicht zum gewählten Weltjahr (dann blass).
+    #[serde(default)]
+    pub ausser_zeit: bool,
     /// Der Tag in der Welt, nach dem eine Liste diesen Wert ordnet (B-30):
     /// bei einem Datumsfeld das Datum, sonst der Beginn der Zeit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -982,6 +1042,8 @@ pub struct Beziehungsanzeige {
     pub ziel: Bezug,
     pub zeit: Option<String>,
     pub nur_spielleitung: bool,
+    /// Die Zeit der Beziehung passt nicht zum gewählten Weltjahr (dann blass).
+    pub ausser_zeit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -994,6 +1056,9 @@ pub struct Absatzanzeige {
     pub ueberschrift: Option<Ueberschrift>,
     /// Der Absatz ist eine lebende Liste.
     pub liste: Option<listen::Listenergebnis>,
+    /// Die Zeit des Absatzes passt nicht zum gewählten Weltjahr; er steht
+    /// blass da, mit dieser Zeitangabe.
+    pub ausser_zeit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1052,6 +1117,10 @@ pub struct Ansicht {
     pub zeit: Vec<Zeitzeile>,
     pub felder: Vec<Feldanzeige>,
     pub beziehungen: Vec<Beziehungsanzeige>,
+    /// Gibt es den Artikel im gewählten Weltjahr nicht: „gegründet 1260 n.d.g.K“.
+    pub zeithinweis: Option<String>,
+    /// Gilt in jedem Weltjahr.
+    pub zeitlos: bool,
     pub absaetze: Vec<Absatzanzeige>,
     pub inhalt: Vec<Ueberschrift>,
     pub untereintraege: Vec<Untergruppe>,

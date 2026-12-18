@@ -8,7 +8,7 @@
   import Schalter from "../design/Schalter.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, ladeSuchfilter, LEERE_SUCHE, sucheImWiki, type Sichtfilter, type Suchfilter, type Suchtreffer, type Suchumfang } from "../lib/kern";
-  import { artikelseite, ladeUebersicht, uebersichten, zahl } from "../lib/wiki.svelte";
+  import { aendereWiki, artikelseite, ladeUebersicht, suchvorlage, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { untrack } from "svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
@@ -32,6 +32,42 @@
   let feld = $state("");
   let wert = $state("");
   let alleBereiche = $state(false);
+
+  // Eine gemerkte Suche aus der Seitenleiste übernimmt alle Filter.
+  $effect(() => {
+    const v = suchvorlage.suche;
+    if (!v || suchvorlage.bereich !== bereich) return;
+    untrack(() => {
+      const a = v.anfrage;
+      text = a.text;
+      umfang = a.umfang;
+      kategorie = a.kategorie ?? "";
+      unter = a.unter ?? "";
+      tags = [...a.tags];
+      sicht = a.sicht;
+      feld = a.feld ?? "";
+      wert = a.wert ?? "";
+      alleBereiche = v.alle_bereiche;
+      suchvorlage.suche = null;
+    });
+  });
+
+  // ---------- Suche merken (C-03) ----------
+
+  let merkname = $state("");
+  let merkmeldung = $state<string | null>(null);
+  const arbeitsbereich = $derived(z.bereiche.find((b) => b.id === bereich));
+  const gemerkt = $derived(wikieinstellungenVon(arbeitsbereich).suchen ?? []);
+
+  async function merke() {
+    const name = merkname.trim();
+    if (!name || !arbeitsbereich) return;
+    const neu = { name, anfrage: { ...anfrage(0), anzahl: 0 }, alle_bereiche: alleBereiche };
+    const liste = [...gemerkt.filter((s) => s.name.toLowerCase() !== name.toLowerCase()), neu];
+    const fehler = await aendereWiki(arbeitsbereich, { suchen: liste });
+    merkmeldung = fehler ?? `Gemerkt als „${name}“. Du findest sie in der Seitenleiste.`;
+    if (!fehler) merkname = "";
+  }
 
   let treffer = $state<Suchtreffer[]>([]);
   let gesamt = $state(0);
@@ -80,6 +116,7 @@
     const a = anfrage(0);
     const alle = alleBereiche;
     void runde;
+    void weltjahr.stand;
     let aktuell = true;
     const warten = setTimeout(() => {
       laedt = true;
@@ -234,6 +271,23 @@
     <Schalter beschriftung="In allen Bereichen suchen" bind:an={alleBereiche} />
 
     <Knopf art="still" onclick={zuruecksetzen}>Alles zurücksetzen</Knopf>
+
+    {#if z.darfVerwalten && aktiv}
+      <form
+        class="merken"
+        onsubmit={(e) => {
+          e.preventDefault();
+          merke();
+        }}
+      >
+        <label>
+          <span>Diese Suche merken als</span>
+          <input type="text" bind:value={merkname} placeholder="etwa „Lebende Zwerge“" maxlength="60" />
+        </label>
+        <Knopf type="submit" disabled={!merkname.trim()}>Suche merken</Knopf>
+        {#if merkmeldung}<p class="leise klein" role="status">{merkmeldung}</p>{/if}
+      </form>
+    {/if}
   </aside>
 
   <section class="ergebnis" aria-label="Treffer" aria-busy={laedt}>
@@ -268,7 +322,7 @@
               onauxclick={(e) => e.button === 1 && (e.preventDefault(), oeffne(t, e))}>{t.artikel.titel}</a
             >
             <span class="ort">
-              {#if alleBereiche}{`${t.bereichsname} · `}{/if}{t.kategorie ?? "Ohne Kategorie"}{t.artikel.unter ? ` › ${t.artikel.unter}` : ""}
+              {#if alleBereiche}{`${t.bereichsname} · `}{/if}{t.kategorie ?? "Ohne Kategorie"}{t.artikel.unter ? ` › ${t.artikel.unter}` : ""}{t.artikel.zeithinweis ? ` · ${t.artikel.zeithinweis}` : ""}
             </span>
             {#if t.artikel.nur_spielleitung}<span class="geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>{/if}
             {#if t.ausschnitt}

@@ -826,6 +826,14 @@ export interface Wikieinstellungen {
   allgemein_offen: boolean;
   /** Aufgeklappte Kategorien in der Seitenleiste. */
   offen: string[];
+  /** Gemerkte Suchen mit Filtern (C-03), in der Seitenleiste. */
+  suchen?: GemerkteSuche[];
+}
+/** Eine gemerkte Suche: Name, Suchtext und Filter. */
+export interface GemerkteSuche {
+  name: string;
+  anfrage: Suchanfrage;
+  alle_bereiche: boolean;
 }
 
 export const WIKI_VORGABEN: Wikieinstellungen = {
@@ -869,6 +877,8 @@ export interface Kurz {
   untereintraege: number;
   /** Ein Lebewesen mit Status „tot“ oder Todesdatum. */
   tot?: boolean;
+  /** Gibt es den Artikel im gewählten Weltjahr nicht: „gegründet 1260 n.d.g.K“. */
+  zeithinweis?: string | null;
 }
 export interface Kategorieinfo {
   kennung: string;
@@ -924,6 +934,8 @@ export interface Absatzanzeige {
   beitrag?: boolean;
   ueberschrift: Ueberschrift | null;
   liste?: Listenergebnis | null;
+  /** Passt nicht zum gewählten Weltjahr (dann blass), mit seiner Zeit. */
+  ausser_zeit?: string | null;
 }
 export interface Ueberschrift {
   ebene: number;
@@ -939,6 +951,8 @@ export interface Feldwert {
   nur_spielleitung: boolean;
   /** Der Tag in der Welt, nach dem Listen den Wert ordnen. */
   tag?: number | null;
+  /** Passt nicht zum gewählten Weltjahr (dann blass). */
+  ausser_zeit?: boolean;
 }
 export interface Knoten {
   artikel: Kurz;
@@ -990,6 +1004,8 @@ export interface Alter {
   jahre: number;
   beim_tod: boolean;
   ungefaehr: boolean;
+  /** Mit Zeitfilter: das Weltjahr, für das das Alter gilt. */
+  im_jahr?: string | null;
 }
 
 export interface Ansicht {
@@ -1011,7 +1027,11 @@ export interface Ansicht {
   pfad: Bezug[];
   zeit: Zeitzeile[];
   felder: { kennung: string; name: string; werte: Feldwert[] }[];
-  beziehungen: { art: string; name: string | null; ziel: Bezug; zeit: string | null; nur_spielleitung: boolean }[];
+  beziehungen: { art: string; name: string | null; ziel: Bezug; zeit: string | null; nur_spielleitung: boolean; ausser_zeit?: boolean }[];
+  /** Gibt es den Artikel im gewählten Weltjahr nicht: „gegründet 1260 n.d.g.K“. */
+  zeithinweis?: string | null;
+  /** Gilt in jedem Weltjahr. */
+  zeitlos?: boolean;
   absaetze: Absatzanzeige[];
   inhalt: Ueberschrift[];
   untereintraege: { name: string; eintraege: Knoten[] }[];
@@ -1035,6 +1055,25 @@ export interface Ansicht {
 export const ladeWikiuebersicht = (id: string) => invoke<Uebersicht>("wiki_uebersicht", { id });
 export const ladeWikiliste = (id: string, anfrage: Listenanfrage) => invoke<Liste>("wiki_liste", { id, anfrage });
 export const ladeArtikelansicht = (id: string, kennung: string) => invoke<Ansicht>("wiki_artikel", { id, kennung });
+
+/** Was oben im Wiki als Weltjahr gewählt ist (Zeitfilter). Gilt für die ganze App. */
+export interface Weltwahl {
+  /** Das Weltjahr wie eingetippt; ohne ist der Filter aus („Gegenwart“). */
+  text: string | null;
+  /** Unpassende Absätze, Felder und Beziehungen blass zeigen statt ausblenden. */
+  blass: boolean;
+  /** Artikel, die es im Weltjahr nicht gibt, aus Listen und Suche nehmen. */
+  ausblenden: boolean;
+}
+export interface Weltjahr {
+  wahl: Weltwahl;
+  /** Die Wahl in diesem Wiki gelesen; fehlt sie, ist der Filter hier aus. */
+  zeit: { anfang: number; ende: number; text: string; blass: boolean; ausblenden: boolean } | null;
+  /** Die Gegenwart in Worten, etwa „22. Mew 1252 n.d.g.K“. */
+  gegenwart: string | null;
+}
+export const ladeWeltjahr = (id: string) => invoke<Weltjahr>("weltjahr", { id });
+export const setzeWeltjahr = (id: string, wahl: Weltwahl) => invoke<Weltjahr>("weltjahr_setzen", { id, wahl });
 /** Zuletzt geänderte Artikel ab Stelle `ab`; höchstens bis zum 500. */
 /** Speichert eine Kopie eines Bildes an einem Ort nach Wahl. Liefert null, wenn der Nutzer abbricht. */
 export const sichereBild = (id: string, pfad: string) => invoke<string | null>("wiki_bild_sichern", { id, pfad });
@@ -1137,6 +1176,8 @@ export interface Entwurf {
   schlagworte_fest?: boolean;
   /** Familien und Organisationen: die Mitglieder unten nicht zeigen. */
   mitglieder_verbergen?: boolean;
+  /** Gilt in jedem Weltjahr. */
+  zeitlos?: boolean;
   bild: string | null;
   /** Beginn und Ende wie eingetippt, etwa „3.7.200 v.d.g.K“. */
   von: string | null;

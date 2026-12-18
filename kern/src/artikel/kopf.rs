@@ -58,6 +58,10 @@ pub struct Kopf {
     /// Familien und Organisationen: die Liste der Mitglieder unten ausblenden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mitglieder_verbergen: bool,
+    /// Gilt in jedem Weltjahr, etwa „Der Rabe“: Der Zeitfilter blendet nichts
+    /// davon aus und nennt keinen Hinweis wie „gegründet 1260“.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zeitlos: bool,
     /// Hauptbild, als Pfad im Medienordner des Arbeitsbereichs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bild: Option<String>,
@@ -116,6 +120,7 @@ impl Kopf {
             schlagworte: Vec::new(),
             schlagworte_fest: false,
             mitglieder_verbergen: false,
+            zeitlos: false,
             bild: None,
             kopfbild: None,
             zeit: None,

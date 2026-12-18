@@ -24,6 +24,7 @@ use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
+use kaiserreich_kern::wiki::zeitfilter::{Weltwahl, Weltzeit};
 use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
 use kaiserreich_kern::kennung::Kennung;
 use tauri::ipc::{InvokeBody, Request};
@@ -57,8 +58,19 @@ fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellu
     mit_bereich(zustand, id, |w, e, _| f(w, e))
 }
 
+/// Wie [`mit_wiki`], im oben gewählten Weltjahr (Zeitfilter, Schritt 5).
+/// Nur was der Leser sieht, läuft hierüber; Bearbeiten, Abgleich und
+/// Prüfungen sehen immer den ganzen Artikel.
+fn im_weltjahr<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    bereich_wiki(zustand, id, true, |w, e, _| f(w, e))
+}
+
 /// Wie [`mit_wiki`], mit dem Arbeitsbereich dazu (etwa für seinen Papierkorb).
 pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    bereich_wiki(zustand, id, false, f)
+}
+
+fn bereich_wiki<T>(zustand: &Zustand, id: &str, zeitfilter: bool, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
     let bereich: Arbeitsbereich = zustand.datenordner()?.arbeitsbereich(id)?;
     let ordner = bereich.artikel_ordner();
     let eintrag = {
@@ -71,14 +83,62 @@ pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, 
     let medien = bereich.medien_ordner();
     let einst = bereich.angaben.einstellungen.wiki.clone().bereinigt();
     let betrachter = crate::sperre(&zustand.betrachter).clone();
+    let wahl = if zeitfilter { crate::sperre(&zustand.weltwahl).clone() } else { Weltwahl::default() };
     if !betrachter.ist_spielleiter() {
         // Alle anderen lesen nur ihre Sicht der Welt (P-14): ohne Geheimes,
         // ohne Papierkorb und ohne Dateipfade.
         let sicht = zustand.wiki.sicht(&ordner, &betrachter, &verzeichnis);
         drop(verzeichnis);
-        return f(&Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst), &einst, &bereich);
+        return f(&Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst).mit_weltwahl(&wahl, &einst), &einst, &bereich);
     }
-    f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()).mit_einstellungen(&einst), &einst, &bereich)
+    f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()).mit_einstellungen(&einst).mit_weltwahl(&wahl, &einst), &einst, &bereich)
+}
+
+/// Was oben im Wiki als Weltjahr gewählt ist, gelesen in diesem Wiki.
+#[derive(serde::Serialize)]
+pub(crate) struct Weltjahr {
+    wahl: Weltwahl,
+    /// Die Wahl in diesem Wiki; fehlt sie, ist der Filter hier aus.
+    zeit: Option<Weltzeit>,
+    /// Die Gegenwart in Worten, etwa „22. Mew 1252 n.d.g.K“.
+    gegenwart: Option<String>,
+}
+
+fn weltjahr_in(zustand: &Zustand, id: &str) -> Result<Weltjahr, Fehler> {
+    let wahl = crate::sperre(&zustand.weltwahl).clone();
+    mit_wiki(zustand, id, |w, e| {
+        let zeit = w.weltzeit_aus(&wahl, e).ok().flatten();
+        Ok(Weltjahr { gegenwart: w.gegenwart_in_worten(e), wahl, zeit })
+    })
+}
+
+/// Das oben gewählte Weltjahr, gelesen im Wiki `id`.
+#[tauri::command]
+pub(crate) async fn weltjahr(zustand: State<'_, Zustand>, id: String) -> Result<Weltjahr, Fehler> {
+    weltjahr_in(&zustand, &id)
+}
+
+/// Wählt das Weltjahr für die ganze App. Ohne Text ist der Filter aus
+/// („Gegenwart“). Spieler können nur zurückgehen, nie über die Gegenwart
+/// hinaus. Ändert keine Datei.
+#[tauri::command]
+pub(crate) async fn weltjahr_setzen(zustand: State<'_, Zustand>, id: String, wahl: Weltwahl) -> Result<Weltjahr, Fehler> {
+    let wahl = Weltwahl { text: wahl.text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()), ..wahl };
+    mit_wiki(&zustand, &id, |w, e| {
+        let Some(zeit) = w.weltzeit_aus(&wahl, e)? else { return Ok(()) };
+        if ueber_die_gegenwart(ist_spielleitung(&zustand), zeit.anfang, w.gegenwart(e).map(|(_, heute)| heute)) {
+            return Err(Fehler::Kalender("Über die Gegenwart hinaus lässt sich nicht blicken.".into()));
+        }
+        Ok(())
+    })?;
+    *crate::sperre(&zustand.weltwahl) = wahl;
+    weltjahr_in(&zustand, &id)
+}
+
+/// Will ein Spieler über die Gegenwart hinaus blicken? Die Spielleitung
+/// darf jedes Jahr wählen; ohne Gegenwart gibt es keine Grenze.
+fn ueber_die_gegenwart(spielleitung: bool, anfang: i64, heute: Option<i64>) -> bool {
+    !spielleitung && heute.is_some_and(|h| anfang > h)
 }
 
 /// Ist gerade die Spielleitung am Werk?
@@ -141,12 +201,12 @@ pub(crate) async fn wiki_uebersicht(zustand: State<'_, Zustand>, id: String) -> 
 
 #[tauri::command]
 pub(crate) async fn wiki_liste(zustand: State<'_, Zustand>, id: String, anfrage: Listenanfrage) -> Result<Liste, Fehler> {
-    mit_wiki(&zustand, &id, |w, _| Ok(w.liste(&anfrage)))
+    im_weltjahr(&zustand, &id, |w, _| Ok(w.liste(&anfrage)))
 }
 
 #[tauri::command]
 pub(crate) async fn wiki_artikel(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Ansicht, Fehler> {
-    mit_wiki(&zustand, &id, |w, e| w.ansicht(&kennung, e))
+    im_weltjahr(&zustand, &id, |w, e| w.ansicht(&kennung, e))
 }
 
 /// Ein Treffer mit dem Arbeitsbereich, in dem er steht.
@@ -185,7 +245,7 @@ pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage:
     let mut gesamt = 0;
     for b in bereiche {
         let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
-        let ergebnis = mit_bereich(&zustand, &b, |w, _, bereich| {
+        let ergebnis = bereich_wiki(&zustand, &b, true, |w, _, bereich| {
             // Die Spitznamen der Lese-Ecke der Spielleitung gelten nur für sie.
             let spitznamen = if ist_spielleitung(&zustand) { bereich.lese_ecke(leseecke::ADMIN).map(|l| l.spitznamen).unwrap_or_default() } else { Default::default() };
             Ok(w.suche_mit(&teil, &spitznamen))
@@ -214,13 +274,13 @@ pub(crate) async fn wiki_zuletzt(zustand: State<'_, Zustand>, id: String, ab: us
 /// Die direkten Untereinträge eines Artikels aus allen Kategorien.
 #[tauri::command]
 pub(crate) async fn wiki_kinder(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Vec<Kurz>, Fehler> {
-    mit_wiki(&zustand, &id, |w, _| Ok(w.kinder_von(&kaiserreich_kern::kennung::Kennung::parse(&kennung)?)))
+    im_weltjahr(&zustand, &id, |w, _| Ok(w.kinder_von(&kaiserreich_kern::kennung::Kennung::parse(&kennung)?)))
 }
 
 /// Je gewählter Kategorie oder Unter-Kategorie ein zufälliger Artikel.
 #[tauri::command]
 pub(crate) async fn wiki_zufall(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Zufallskarte>, Fehler> {
-    mit_wiki(&zustand, &id, |w, e| Ok(w.zufall(&e.zufall)))
+    im_weltjahr(&zustand, &id, |w, e| Ok(w.zufall(&e.zufall)))
 }
 
 /// Setzt den Bildausschnitt eines Artikels in Prozent, oder entfernt ihn.
@@ -486,7 +546,7 @@ pub(crate) async fn grosse_lese_ecke(zustand: State<'_, Zustand>) -> Result<Vec<
 /// Wertet eine lebende Liste aus.
 #[tauri::command]
 pub(crate) async fn wiki_lebende_liste(zustand: State<'_, Zustand>, id: String, abfrage: Abfrage) -> Result<Listenergebnis, Fehler> {
-    mit_wiki(&zustand, &id, |w, _| Ok(w.lebende_liste(&abfrage)))
+    im_weltjahr(&zustand, &id, |w, _| Ok(w.lebende_liste(&abfrage)))
 }
 
 /// Der Absatz, der eine Liste in einen Artikel einbettet.
@@ -789,6 +849,18 @@ mod tests {
     fn kopfzeilen_werden_entkodiert() {
         assert_eq!(super::entkodiere("Karte%3A%20N%C3%B6rdlich.png"), "Karte: Nördlich.png");
         assert_eq!(super::entkodiere("100%"), "100%");
+    }
+
+    #[test]
+    fn spieler_blicken_nicht_ueber_die_gegenwart_hinaus() {
+        use super::ueber_die_gegenwart;
+        // Spieler: bis einschließlich des heutigen Tages, nicht danach.
+        assert!(!ueber_die_gegenwart(false, 100, Some(100)));
+        assert!(!ueber_die_gegenwart(false, 20, Some(100)));
+        assert!(ueber_die_gegenwart(false, 101, Some(100)));
+        // Die Spielleitung darf jedes Jahr wählen; ohne Gegenwart keine Grenze.
+        assert!(!ueber_die_gegenwart(true, 101, Some(100)));
+        assert!(!ueber_die_gegenwart(false, 101, None));
     }
 
     #[test]

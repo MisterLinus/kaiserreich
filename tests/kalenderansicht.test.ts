@@ -341,12 +341,13 @@ describe("Kalenderansicht nachgebessert (Schritt 4b)", () => {
   it("zeigt Artikel mit nur einem Jahr genau einmal unter ihrem Jahr, zehn und dann alle", async () => {
     render(MitSeite, { zustand: zustand(), seite: "kalenderansicht:bereich1:grund0001" });
     const j = await screen.findByRole("region", { name: "1253 n.d.g.K" });
-    expect(within(j).getByRole("heading", { name: "In diesem Jahr" })).toBeTruthy();
-    expect(within(j).getAllByRole("link").length).toBe(10);
+    const imJahr = within(j).getByRole("heading", { name: "In diesem Jahr" }).parentElement!;
+    // Die Links im Fenster der kleinen Monate (Daten ohne Tag) zählen hier nicht mit.
+    expect(within(imJahr).getAllByRole("link").length).toBe(10);
     expect(screen.getAllByText("Jahresding 1").length).toBe(1);
     expect(within(screen.getByRole("region", { name: "1252 n.d.g.K" })).queryByRole("heading", { name: "In diesem Jahr" })).toBeNull();
     await fireEvent.click(within(j).getByRole("button", { name: "Alle 12 zeigen" }));
-    expect(within(j).getAllByRole("link").length).toBe(12);
+    expect(within(imJahr).getAllByRole("link").length).toBe(12);
     expect(kern.speichere).not.toHaveBeenCalled();
   });
 
@@ -355,7 +356,14 @@ describe("Kalenderansicht nachgebessert (Schritt 4b)", () => {
     const knopf = await screen.findByRole("button", { name: "G2 1252 n.d.g.K öffnen" });
     const anzahl = knopf.querySelector(".anzahl") as HTMLElement;
     expect(anzahl.textContent).toMatch(/2 Einträge, 1 ohne Tag/);
-    expect(anzahl.title).toBe("Ohne Tag: Zwergenfest");
+    // Kein einfacher Windows-Hinweis mehr.
+    expect(anzahl.title).toBe("");
+    // Beim Überfahren erscheint ein kleines Fenster mit anklickbaren Links (Schritt 5).
+    const fenster = screen.getByRole("group", { name: "Ohne Tag im G2 1252 n.d.g.K" });
+    expect(knopf.parentElement?.contains(fenster)).toBe(true);
+    const link = within(fenster).getByRole("link", { name: "Zwergenfest" });
+    expect(link.getAttribute("href")).toMatch(/artikel:bereich1:/);
+    expect(knopf.contains(link)).toBe(false);
   });
 
   it("kehrt nach einem Sprung zum Jahr des offenen Monats zurück und hebt den Monat hervor", async () => {

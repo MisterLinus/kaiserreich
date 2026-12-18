@@ -53,6 +53,9 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "wiki_stammbaum",
     "wiki_kalenderblatt",
     "wiki_kalenderdatum",
+    // Das Weltjahr gilt nur für diese Ansicht und ändert keine Datei.
+    "weltjahr",
+    "weltjahr_setzen",
 ];
 
 /// Darf der Betrachter diesen Befehl aufrufen?
@@ -105,6 +108,7 @@ mod tests {
         // Was nach Schreiben klingt, ist für Spieler zu. Ausnahmen betreffen
         // nur dieses Gerät (Fenster, Tabs, Seitenleiste), nie die Welt.
         let nur_geraet = [
+            "weltjahr_setzen",
             "fenster_merken",
             "fenstermodus_setzen",
             "sitzung_speichern",

@@ -114,6 +114,8 @@ pub struct Alter {
     pub beim_tod: bool,
     /// Geburt oder Bezugstag sind nicht auf den Tag genau.
     pub ungefaehr: bool,
+    /// Mit Zeitfilter: das Weltjahr, für das das Alter gilt („im Jahr 1227 n.d.g.K“).
+    pub im_jahr: Option<String>,
 }
 
 /// Was die Seite „Kalender bearbeiten“ braucht.
@@ -160,7 +162,7 @@ impl Wiki<'_> {
         })
     }
 
-    fn standard(&self, einst: Option<&Wikieinstellungen>) -> Option<Kennung> {
+    pub(super) fn standard(&self, einst: Option<&Wikieinstellungen>) -> Option<Kennung> {
         match einst {
             Some(e) => self.standardkalender(e),
             None => {
@@ -233,6 +235,13 @@ impl Wiki<'_> {
         kal.tageszahl(&datum).ok().map(|t| (datum, t))
     }
 
+    /// Die Gegenwart in Worten, im Standardkalender: „22. Mew 1252 n.d.g.K“.
+    pub fn gegenwart_in_worten(&self, einst: &Wikieinstellungen) -> Option<String> {
+        let (datum, _) = self.gegenwart(einst)?;
+        let kennung = self.standard(Some(einst))?;
+        Some(self.kalenderwerk().finde(&kennung)?.in_worten(&datum))
+    }
+
     /// Prüft die Gegenwart der Einstellungen gegen den Standardkalender
     /// (B-28): Einen 45. Tag in einem Monat mit 41 Tagen nimmt die App nicht an.
     pub fn pruefe_gegenwart(&self, einst: &Wikieinstellungen) -> Ergebnis<()> {
@@ -285,10 +294,18 @@ impl Wiki<'_> {
         let geburt = zeit.von?;
         let kal = self.kalender_von(zeit.kalender.as_ref(), Some(einst))?;
         let (anfang, _) = kal.spanne(&geburt).ok()?;
-        let (bezug, beim_tod) = match zeit.bis {
-            Some(tod) => (tod, true),
-            None if super::verzeichnis::ist_tot(artikel) => return None,
-            None => (kal.datum(self.gegenwart(einst)?.1)?, false),
+        // Mit Zeitfilter gilt das Alter am Ende des gewählten Jahres oder Tages,
+        // solange der Tod nicht davor liegt.
+        let weltzeit = self.weltzeit().filter(|_| !k.zeitlos);
+        if weltzeit.is_some_and(|w| anfang > w.ende) {
+            return None;
+        }
+        let tod_vorher = |tod: &Weltdatum| weltzeit.is_none_or(|w| kal.spanne(tod).is_ok_and(|(_, e)| e <= w.ende));
+        let (bezug, beim_tod) = match (zeit.bis, weltzeit) {
+            (Some(tod), _) if tod_vorher(&tod) => (tod, true),
+            (_, Some(w)) => (kal.datum(w.ende)?, false),
+            (None, None) if super::verzeichnis::ist_tot(artikel) => return None,
+            (_, None) => (kal.datum(self.gegenwart(einst)?.1)?, false),
         };
         let (_, ende) = kal.spanne(&bezug).ok()?;
         if ende < anfang {
@@ -296,7 +313,9 @@ impl Wiki<'_> {
         }
         let voll = |d: &Weltdatum| Weltdatum::tag(d.jahr, d.monat.unwrap_or(1), d.tag.unwrap_or(1)).in_epoche(d.epoche);
         let jahre = kal.jahre_zwischen(&voll(&geburt), &voll(&bezug)).max(0);
-        Some(Alter { jahre, beim_tod, ungefaehr: genauigkeit(&geburt) < 2 || genauigkeit(&bezug) < 2 })
+        let ungefaehr = genauigkeit(&geburt) < 2 || (genauigkeit(&bezug) < 2 && (beim_tod || weltzeit.is_none()));
+        let im_jahr = weltzeit.filter(|_| !beim_tod).map(|w| w.text.clone());
+        Some(Alter { jahre, beim_tod, ungefaehr, im_jahr })
     }
 
     /// Liest ein eingetipptes Datum im Kalender (ohne Angabe: dem

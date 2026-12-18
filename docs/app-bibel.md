@@ -180,6 +180,13 @@ diese neun Regeln ein:
   Kalender und je Mond (E-058).
 - Jeder Artikel trägt einen Stand (Weltjahr), etwa „1252“; abgeschlossene
   Artikel tragen das Schlagwort „abgeschlossen“ (E-037).
+- **Weltjahr und Stand sind zweierlei** (E-079): Der Stand sagt, wie
+  aktuell ein Artikel bearbeitet ist; das Weltjahr oben ist ein Blick in
+  ein Jahr der Welt. Der Zeitfilter rechnet in Tagesspannen, gilt für die
+  ganze App, ändert keine Datei und lässt alles ohne Zeitangabe stehen.
+  „Gegenwart“ heißt: Filter aus. `zeitlos: true` nimmt einen Artikel aus.
+  Spieler wählen nur Jahre bis zur Gegenwart, ihre Sicht schneidet aber
+  nichts nach Datum ab: Freigegeben ist freigegeben.
 - Was Kanon ist, entscheidet Linus.
 
 ## 6. Benutzerrechte

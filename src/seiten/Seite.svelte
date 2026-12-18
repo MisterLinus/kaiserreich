@@ -27,13 +27,19 @@
   import Start from "./Start.svelte";
   import Suchseite from "./Suchseite.svelte";
   import Wikieinstellungen from "./Wikieinstellungen.svelte";
+  import Weltjahrleiste from "../ansichten/Weltjahrleiste.svelte";
 
   let { seite }: { seite: string } = $props();
   const wiki = $derived(leseWikiseite(seite));
+  // Das Weltjahr steht über den Seiten, die den Stand der Welt zeigen.
+  const zeitbereich = $derived(
+    seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
+  );
   const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
+  {#if zeitbereich}<Weltjahrleiste bereich={zeitbereich} />{/if}
   {#if seite === START}
     <Start />
   {:else if seite === EINSTELLUNGEN}

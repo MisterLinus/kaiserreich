@@ -432,6 +432,9 @@ impl Wiki<'_> {
     }
 
     fn passt_zu_filtern(&self, e: &Eintrag, anfrage: &Suchanfrage) -> bool {
+        if self.faellt_weg(e) {
+            return false;
+        }
         if anfrage.kategorie.as_ref().is_some_and(|k| *k != e.typ) {
             return false;
         }

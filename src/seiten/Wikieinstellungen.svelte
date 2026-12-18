@@ -44,13 +44,17 @@
     if (!fehler && ("standardkalender" in aenderung || "ausgeblendet" in aenderung)) ladeUebersicht(id).catch(() => {});
   }
 
-  async function setzeGegenwart(wert: string) {
-    const t = wert.trim();
+  /** Lehnt die App die Gegenwart ab, springt das Feld auf den alten Wert zurück. */
+  async function setzeGegenwart(feld: HTMLInputElement) {
+    const vorher = String(einst.gegenwart ?? "");
+    const t = feld.value.trim();
     if (t && !/^\d{1,2}\.\d{1,2}\.-?\d+$/.test(t) && !/^-?\d+-\d{1,2}-\d{1,2}$/.test(t)) {
       fehler = "Die Gegenwart braucht einen vollen Tag, etwa 22.3.1252.";
+      feld.value = vorher;
       return;
     }
     await setze({ gegenwart: t || null });
+    if (fehler) feld.value = vorher;
   }
 
   let neuerName = $state("");
@@ -140,7 +144,7 @@
         type="text"
         placeholder="z. B. 22.3.1252"
         value={einst.gegenwart ?? ""}
-        onchange={(e) => setzeGegenwart((e.currentTarget as HTMLInputElement).value)}
+        onchange={(e) => setzeGegenwart(e.currentTarget as HTMLInputElement)}
       />
     </label>
     {#if z.darfVerwalten}

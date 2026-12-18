@@ -115,6 +115,9 @@ struct Zustand {
     /// (siehe `rollen`), und lesende Befehle bekommen für alle anderen nur
     /// deren Sicht der Welt (P-14).
     betrachter: Mutex<kaiserreich_kern::sicht::Betrachter>,
+    /// Das oben im Wiki gewählte Weltjahr (Zeitfilter, Schritt 5). Gilt für
+    /// die ganze App und wird nicht gespeichert: Beim Start ist der Filter aus.
+    weltwahl: Mutex<kaiserreich_kern::wiki::zeitfilter::Weltwahl>,
     /// Wann die App gestartet wurde. Daran hängt die Nutzungszeit der Sitzung.
     sitzungsbeginn: kaiserreich_kern::nutzung::Zeitpunkt,
     /// Bis wann die Nutzungszeit schon gezählt ist.
@@ -1533,6 +1536,7 @@ pub fn run() {
                 kanka_abbruch: AtomicBool::new(false),
                 wiki: Default::default(),
                 betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
+                weltwahl: Default::default(),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
                 nutzung_bereiche: Mutex::new(HashMap::new()),
@@ -1814,7 +1818,9 @@ pub fn run() {
             menue_hintergruende_ordnen,
             effekte_speichern,
             sitzung,
-            sitzung_speichern
+            sitzung_speichern,
+            wikibefehle::weltjahr,
+            wikibefehle::weltjahr_setzen
         ]))
         .run(tauri::generate_context!())
         .expect("Kaiserreich konnte nicht gestartet werden");

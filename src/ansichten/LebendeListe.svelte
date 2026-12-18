@@ -80,7 +80,7 @@
   {:else if form === "aufzaehlung"}
     <ul class="aufzaehlung">
       {#each sortiert as z (z.artikel.kennung + text(z.zellen.flat()))}
-        <li>
+        <li class:ausser-zeit={!!z.artikel.zeithinweis} title={z.artikel.zeithinweis ?? undefined}>
           {#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}
           {@render verweis(z.artikel.kennung, z.artikel.titel)}
           {#if z.artikel.nur_spielleitung}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
@@ -99,7 +99,7 @@
         </thead>
         <tbody>
           {#each sortiert as z, n (`${z.artikel.kennung}-${n}`)}
-            <tr>
+            <tr class:ausser-zeit={!!z.artikel.zeithinweis} title={z.artikel.zeithinweis ?? undefined}>
               <td class="titel">
                 <span class="bild" aria-hidden="true">{#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}</span>
                 {@render verweis(z.artikel.kennung, z.artikel.titel)}
@@ -125,6 +125,10 @@
 </div>
 
 <style>
+  /* Zeitfilter: Artikel, die es im gewählten Weltjahr nicht gibt, stehen blass da. */
+  .ausser-zeit {
+    opacity: 0.5;
+  }
   .lebende-liste {
     margin: var(--abstand-3) 0;
   }

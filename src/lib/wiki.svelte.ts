@@ -141,6 +141,15 @@ export function bereichDerSeite(seite: string): string | null {
 /** Merkt sich die Titel geöffneter Artikel für Tabs und Besuchspfad. */
 /** Zählt je Artikel hoch, wenn sich sein Text von außen ändert (Leeren,
     Zurückholen). Artikelseite und Editor laden dann neu. */
+/**
+ * Das oben gewählte Weltjahr (Zeitfilter). Gilt für die ganze App; `stand`
+ * zählt jede Änderung, damit die Seiten neu laden.
+ */
+export const weltjahr = $state<{ wahl: import("./kern").Weltwahl; stand: number }>({ wahl: { text: null, blass: false, ausblenden: false }, stand: 0 });
+
+/** Eine gemerkte Suche, die die Suchseite beim Öffnen übernimmt. */
+export const suchvorlage = $state<{ bereich: string; suche: import("./kern").GemerkteSuche | null }>({ bereich: "", suche: null });
+
 export const textstaende: Record<string, number> = $state({});
 export function stosseTextAn(bereich: string, kennung: string) {
   const k = `${bereich}:${kennung}`;

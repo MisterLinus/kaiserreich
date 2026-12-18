@@ -67,6 +67,9 @@ pub struct Eintrag {
     /// Ein Lebewesen mit Status „tot“ oder einem Todesdatum.
     #[serde(skip)]
     pub tot: bool,
+    /// Gilt in jedem Weltjahr.
+    #[serde(skip)]
+    pub zeitlos: bool,
     /// Die Artikel, auf die der Text verweist, je Ziel einmal.
     #[serde(skip)]
     pub verweise: Vec<Verweis>,
@@ -139,6 +142,7 @@ impl Eintrag {
             kalender: k.zeit.as_ref().and_then(|z| z.kalender.clone()),
             ist_kalender: k.weitere.contains_key("kalender") || k.herkunft.get("daten").is_some_and(crate::kalender::ist_kanka_kalender),
             tot: ist_tot(artikel),
+            zeitlos: k.zeitlos,
             verweise: verweise(artikel),
             such: Arc::new(Suchdaten::aus(artikel)),
         }

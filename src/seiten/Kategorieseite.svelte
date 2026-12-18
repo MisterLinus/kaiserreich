@@ -13,7 +13,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, haengeArtikelUm, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
-  import { kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -61,6 +61,7 @@
 
   $effect(() => {
     void runde;
+    void weltjahr.stand;
     const anfrage = { kategorie, unter, stand: stand || null, sortierung, seite, je_seite: jeSeite };
     let aktuell = true;
     Promise.resolve(ladeWikiliste(bereich, anfrage))
