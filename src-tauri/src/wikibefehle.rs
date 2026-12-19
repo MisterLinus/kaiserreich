@@ -258,8 +258,10 @@ pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage:
     for b in bereiche {
         let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
         let ergebnis = bereich_wiki(&zustand, &b, true, |w, _, bereich| {
-            // Die Spitznamen der Lese-Ecke der Spielleitung gelten nur für sie.
-            let spitznamen = if ist_spielleitung(&zustand) { bereich.lese_ecke(leseecke::ADMIN).map(|l| l.spitznamen).unwrap_or_default() } else { Default::default() };
+            // Spitznamen gelten nur für den, der sie vergeben hat: für die
+            // Spielleitung ihre, für einen angemeldeten Spieler seine
+            // (Schritt 11). In der Spieleransicht gilt keiner.
+            let spitznamen = match spitznamen_von(&zustand) { Some(nutzer) => bereich.lese_ecke(&nutzer).map(|l| l.spitznamen).unwrap_or_default(), None => Default::default() };
             Ok(w.suche_mit(&teil, &spitznamen))
         })?;
         gesamt += ergebnis.gesamt;
@@ -598,9 +600,29 @@ pub(crate) async fn wiki_bild_sichern(app: AppHandle, zustand: State<'_, Zustand
 
 /// Wessen Lese-Ecke: die der Spielleitung oder die des angemeldeten
 /// Spielers (Schritt 10). Jeder hat seine eigene Datei.
+/// Wessen Spitznamen die Suche kennt: die der Spielleitung, die eines
+/// angemeldeten Spielers oder, in der Spieleransicht, keine.
+fn spitznamen_von(zustand: &Zustand) -> Option<String> {
+    let spieler = crate::sperre(&zustand.spieler).as_ref().map(|a| a.konto.als_str().to_string());
+    spitznamen_nutzer(ist_spielleitung(zustand), spieler.as_deref())
+}
+
+fn spitznamen_nutzer(spielleitung: bool, spieler: Option<&str>) -> Option<String> {
+    match spieler {
+        Some(konto) => Some(lese_nutzer(Some(konto))),
+        None if spielleitung => Some(lese_nutzer(None)),
+        None => None,
+    }
+}
+
 fn lesender(zustand: &Zustand) -> String {
-    match &*crate::sperre(&zustand.spieler) {
-        Some(a) => format!("spieler-{}", a.konto.als_str()),
+    lese_nutzer(crate::sperre(&zustand.spieler).as_ref().map(|a| a.konto.als_str()))
+}
+
+/// Wessen Lese-Ecke: die eines angemeldeten Spielers oder die der Spielleitung.
+fn lese_nutzer(spieler: Option<&str>) -> String {
+    match spieler {
+        Some(konto) => format!("spieler-{konto}"),
         None => leseecke::ADMIN.to_string(),
     }
 }
@@ -609,14 +631,16 @@ fn lesender(zustand: &Zustand) -> String {
 #[tauri::command]
 pub(crate) async fn lese_ecke(zustand: State<'_, Zustand>, id: String) -> Result<Leseansicht, Fehler> {
     let nutzer = lesender(&zustand);
-    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?)))
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?).mit_praesentationen(b, &betrachter)))
 }
 
 #[tauri::command]
 pub(crate) async fn lese_ecke_speichern(zustand: State<'_, Zustand>, id: String, ecke: LeseEcke) -> Result<Leseansicht, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let nutzer = lesender(&zustand);
-    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.speichere_lese_ecke(&nutzer, ecke)?)))
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.speichere_lese_ecke(&nutzer, ecke)?).mit_praesentationen(b, &betrachter)))
 }
 
 /// Ein Arbeitsbereich in der großen Lese-Ecke.
@@ -635,7 +659,8 @@ pub(crate) async fn grosse_lese_ecke(zustand: State<'_, Zustand>) -> Result<Vec<
     for b in alle.into_iter().filter_map(|e| e.ergebnis.ok()) {
         let id = b.angaben.id.als_str().to_string();
         let nutzer = lesender(&zustand);
-        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?)))?;
+        let betrachter = crate::sperre(&zustand.betrachter).clone();
+        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?).mit_praesentationen(b, &betrachter)))?;
         aus.push(Bereichsecke { id, name: b.angaben.name.clone(), ecke });
     }
     Ok(aus)
@@ -968,6 +993,16 @@ mod tests {
         // Die Spielleitung darf jedes Jahr wählen; ohne Gegenwart keine Grenze.
         assert!(!ueber_die_gegenwart(true, 101, Some(100)));
         assert!(!ueber_die_gegenwart(false, 101, None));
+    }
+
+    #[test]
+    fn spitznamen_gelten_nur_fuer_ihren_besitzer() {
+        // Schritt 11: Ein Spieler findet seine eigenen Spitznamen, die
+        // Spielleitung ihre, die Spieleransicht keine.
+        use super::spitznamen_nutzer;
+        assert_eq!(spitznamen_nutzer(false, Some("konto00001")).as_deref(), Some("spieler-konto00001"));
+        assert_eq!(spitznamen_nutzer(true, None).as_deref(), Some(kaiserreich_kern::leseecke::ADMIN));
+        assert_eq!(spitznamen_nutzer(false, None), None, "Spieleransicht: keine Spitznamen");
     }
 
     #[test]

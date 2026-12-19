@@ -45,6 +45,13 @@ pub struct Notiz {
     /// Der Artikel, zu dem die Notiz gehört; leer bei einer freien Notiz.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub artikel: String,
+    /// Die Präsentation, zu deren Folie die Notiz gehört (Schritt 11);
+    /// leer bei anderen Notizen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub praesentation: String,
+    /// Die Folie, ab 0 gezählt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folie: Option<u32>,
     pub text: String,
     /// Für den Admin einsehbar. Übertragen wird erst in Phase 3.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -115,8 +122,13 @@ impl LeseEcke {
         for mut n in std::mem::take(&mut self.notizen) {
             n.text = n.text.trim().to_string();
             n.artikel = n.artikel.trim().to_string();
+            n.praesentation = n.praesentation.trim().to_string();
             if n.text.is_empty() || (!n.artikel.is_empty() && Kennung::parse(&n.artikel).is_err()) {
                 continue;
+            }
+            if n.praesentation.is_empty() || Kennung::parse(&n.praesentation).is_err() {
+                n.praesentation.clear();
+                n.folie = None;
             }
             if n.id.trim().is_empty() || notizen.iter().any(|x| x.id == n.id) {
                 n.id = Kennung::neu().als_str().to_string();
@@ -168,6 +180,19 @@ pub struct Leseansicht {
     #[serde(flatten)]
     pub ecke: LeseEcke,
     pub artikel: BTreeMap<String, Kurz>,
+    /// Die Namen der Präsentationen, zu deren Folien es Notizen gibt.
+    pub praesentationen: BTreeMap<String, String>,
+}
+
+impl Leseansicht {
+    /// Ergänzt die Namen der Präsentationen, die der Betrachter sehen darf.
+    pub fn mit_praesentationen(mut self, bereich: &crate::datenordner::Arbeitsbereich, betrachter: &crate::sicht::Betrachter) -> Self {
+        if self.ecke.notizen.iter().any(|n| !n.praesentation.is_empty()) {
+            let namen = bereich.praesentationsnamen(betrachter);
+            self.praesentationen = self.ecke.notizen.iter().filter_map(|n| namen.get_key_value(&n.praesentation)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        }
+        self
+    }
 }
 
 impl Wiki<'_> {
@@ -179,6 +204,6 @@ impl Wiki<'_> {
             .chain(ecke.notizen.iter().map(|n| &n.artikel).filter(|k| !k.is_empty()))
             .chain(ecke.spitznamen.keys());
         let artikel = kennungen.filter_map(|k| self.verzeichnis.finde_str(k).map(|e| (k.clone(), self.kurz(e)))).collect();
-        Leseansicht { ecke, artikel }
+        Leseansicht { ecke, artikel, praesentationen: BTreeMap::new() }
     }
 }

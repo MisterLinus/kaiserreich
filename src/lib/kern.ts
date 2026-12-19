@@ -1756,6 +1756,8 @@ export interface Praesentationsuebersicht {
 
 export const ladePraesentationen = (id: string) => invoke<Praesentationsuebersicht>("praesentationen", { id });
 export const ladePraesentation = (id: string, praesentation: string) => invoke<Praesentationsansicht>("praesentation", { id, praesentation });
+/** Speichert eine PDF-Präsentation als Datei (Schritt 11). Liefert den Pfad, null bei Abbruch. */
+export const speicherePraesentationAlsPdf = (id: string, praesentation: string) => invoke<string | null>("praesentation_als_pdf", { id, praesentation });
 export const speicherePraesentationsordnung = (id: string, ordnung: Ordnung) => invoke<Ordnung>("praesentationsordnung_speichern", { id, ordnung });
 export const legePraesentationAb = async (id: string, name: string, daten: Blob, ordner: string | null) =>
   invoke<string>("praesentation_ablegen", new Uint8Array(await daten.arrayBuffer()), {
@@ -1787,6 +1789,10 @@ export interface Notiz {
   id: string;
   /** Leer bei einer freien Notiz ohne Artikel. */
   artikel: string;
+  /** Die Präsentation, zu deren Folie die Notiz gehört (Schritt 11). */
+  praesentation?: string;
+  /** Die Folie, ab 0 gezählt. */
+  folie?: number | null;
   text: string;
   /** Für den Admin einsehbar; übertragen wird erst in Phase 3. */
   fuer_admin?: boolean;
@@ -1802,6 +1808,8 @@ export interface LeseEcke {
 /** Die Lese-Ecke mit den Artikeln dazu; gelöschte Artikel fehlen in `artikel`. */
 export interface Leseansicht extends LeseEcke {
   artikel: Record<string, Kurz>;
+  /** Die Namen der Präsentationen, zu deren Folien es Notizen gibt. */
+  praesentationen?: Record<string, string>;
 }
 export interface Bereichsecke {
   id: string;

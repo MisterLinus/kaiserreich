@@ -590,8 +590,8 @@ nach „Passwort zurücksetzen“ ein Spielerpaket.
 
 Die Spielleitung erstellt je Konto eine Datei `<Anzeigename>.kaiserreich-paket`
 (Schritt 10). Darin steht nur, was dieser Spieler sehen darf: Geheimes ist
-herausgeschnitten, nicht versteckt. Bearbeitungsstände, Präsentationen, die
-Lese-Ecke der Spielleitung und ungenutzte Bilder fehlen.
+herausgeschnitten, nicht versteckt. Bearbeitungsstände, nicht freigegebene
+Präsentationen, die Lese-Ecke der Spielleitung und ungenutzte Bilder fehlen.
 
 Aufbau:
 
@@ -617,6 +617,15 @@ welten/<Ordner>/artikel/<Kennung>.md die Fassung des Spielers; der Dateiname
                                      etwas verrät
 welten/<Ordner>/medien/…             Bilder, Ton und Video, die ein für ihn
                                      sichtbarer Artikel nennt
+welten/<Ordner>/praesentationen/<Kennung>/praesentation.toml
+                                     sichtbar für alle, ohne fremde Freigaben,
+                                     nur Verweise auf sichtbare Artikel
+welten/<Ordner>/praesentationen/<Kennung>/praesentation.pptx|pdf
+                                     PowerPoint ohne ausgeblendete Folien,
+                                     Sprechernotizen, Kommentare, Vorschaubild
+                                     und Links auf Geheimes (Schritt 11)
+welten/<Ordner>/praesentationen/ordnung.toml
+                                     nur Ordner mit sichtbaren Präsentationen
 gesperrt/<Name>                      jedes andere benutzte Bild, mit eigenem
                                      Schlüssel verschlossen; der Name ist aus
                                      dem Schlüssel abgeleitet und verrät nichts
@@ -1017,6 +1026,8 @@ artikel = ["kanka1234567"]
 [[notiz]]                         # beliebig viele je Artikel
 id = "q4w8e2r6t1y5u"               # feste Kennung, vergibt die App
 artikel = "kanka1234567"          # fehlt bei einer freien Notiz ohne Artikel
+# praesentation = "abend0001"     # Notiz zu einer Präsentation (Schritt 11),
+# folie = 2                       # ab 0 gezählt; fehlt bei einer PDF
 text = "Weiß mehr, als er sagt."
 fuer_admin = true                 # Spieler: Haken „Nur für mich“ ist aus;
                                   # die Spielleitung sieht sie ab Schritt 12

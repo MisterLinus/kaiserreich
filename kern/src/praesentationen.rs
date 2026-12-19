@@ -31,10 +31,12 @@ use crate::sicht::Sicht;
 use crate::wiki::suche::grundform;
 use crate::wiki::{Kurz, Wiki};
 
+pub mod spielerkopie;
+
 pub const ORDNER: &str = "praesentationen";
-const ORDNUNG: &str = "ordnung.toml";
-const ANGABEN: &str = "praesentation.toml";
-const DATEI: &str = "praesentation";
+pub(crate) const ORDNUNG: &str = "ordnung.toml";
+pub(crate) const ANGABEN: &str = "praesentation.toml";
+pub(crate) const DATEI: &str = "praesentation";
 
 /// Welche Art Datei eine Präsentation ist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +47,7 @@ pub enum Dateiart {
 }
 
 impl Dateiart {
-    fn endung(self) -> &'static str {
+    pub fn endung(self) -> &'static str {
         match self {
             Dateiart::Pptx => "pptx",
             Dateiart::Pdf => "pdf",
@@ -214,7 +216,7 @@ impl Arbeitsbereich {
         Ok(ordner)
     }
 
-    fn lies_angaben(&self, id: &str) -> Ergebnis<Angaben> {
+    pub(crate) fn lies_angaben(&self, id: &str) -> Ergebnis<Angaben> {
         let datei = self.praesentation_ordner(id)?.join(ANGABEN);
         let angaben: Angaben =
             toml::from_str(&ablage::lies_text(&datei)?).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
@@ -228,7 +230,25 @@ impl Arbeitsbereich {
         ablage::schreibe_atomar(&datei, text.as_bytes())
     }
 
-    fn praesentation(&self, id: &str) -> Ergebnis<Praesentation> {
+    /// Wer eine Präsentation sehen darf (Schritt 11).
+    pub fn praesentationssicht(&self, id: &str) -> Ergebnis<Sicht> {
+        Ok(self.lies_angaben(id)?.sicht)
+    }
+
+    /// Die Namen der Präsentationen, die der Betrachter sehen darf, etwa
+    /// für Notizen zu Folien in der Lese-Ecke.
+    pub fn praesentationsnamen(&self, betrachter: &crate::sicht::Betrachter) -> std::collections::BTreeMap<String, String> {
+        let Ok(u) = self.praesentationen() else { return Default::default() };
+        u.ordner
+            .into_iter()
+            .flat_map(|o| o.praesentationen)
+            .chain(u.ohne_ordner)
+            .filter(|p| self.praesentationssicht(&p.id).is_ok_and(|s| betrachter.darf_sehen(&s)))
+            .map(|p| (p.id, p.name))
+            .collect()
+    }
+
+    pub(crate) fn praesentation(&self, id: &str) -> Ergebnis<Praesentation> {
         let a = self.lies_angaben(id)?;
         let datei = self.praesentationen_ordner().join(id).join(format!("{DATEI}.{}", a.art.endung()));
         let groesse = crate::krypto::inhaltsgroesse(&datei).unwrap_or(0);
@@ -290,6 +310,30 @@ impl Arbeitsbereich {
         vorhanden.sort_by(|a, b| a.hinzugefuegt.cmp(&b.hinzugefuegt).then(a.id.cmp(&b.id)));
         ohne_ordner.extend(vorhanden);
         Ok(Uebersicht { ordner, ohne_ordner })
+    }
+
+    /// Die Präsentationen, die der Betrachter sehen darf (Schritt 11). Die
+    /// Spielleitung sieht alle. Alle anderen sehen nur ihre, ohne Ordner,
+    /// in denen nichts für sie liegt, ohne die Freigaben anderer und ohne
+    /// Verweise (die zeigt erst die Präsentation selbst, gefiltert).
+    pub fn praesentationen_fuer(&self, betrachter: &crate::sicht::Betrachter) -> Ergebnis<Uebersicht> {
+        let mut u = self.praesentationen()?;
+        if betrachter.ist_spielleiter() {
+            return Ok(u);
+        }
+        let sieht = |p: &Praesentation| self.praesentationssicht(&p.id).is_ok_and(|s| betrachter.darf_sehen(&s));
+        let fuer_ihn = |p: &mut Praesentation| {
+            p.freigabe = None;
+            p.verweise.clear();
+        };
+        for o in &mut u.ordner {
+            o.praesentationen.retain(sieht);
+            o.praesentationen.iter_mut().for_each(fuer_ihn);
+        }
+        u.ordner.retain(|o| !o.praesentationen.is_empty());
+        u.ohne_ordner.retain(sieht);
+        u.ohne_ordner.iter_mut().for_each(fuer_ihn);
+        Ok(u)
     }
 
     /// Legt eine Präsentation ab, wahlweise gleich in einen Ordner. Liefert
@@ -463,5 +507,33 @@ mod tests {
         assert_eq!(u.ordner[0].praesentationen.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Sitzung 2", "Erster Abend"]);
         assert_eq!(u.ordner[0].praesentationen[1].verweise.len(), 1, "die Verweise kommen mit zurück");
         assert!(matches!(b.aendere_praesentation("../x", "a", true, vec![]), Err(Fehler::PraesentationFehlt)));
+    }
+
+    #[test]
+    fn spieler_sehen_nur_ihre_praesentationen() {
+        use crate::sicht::{Betrachter, Freigabe};
+        let (_tmp, b) = bereich();
+        let k = |s: &str| Kennung::parse(s).unwrap();
+        let geheim = b.lege_praesentation_ab("Geheimplan.pdf", PDF, Some("Nur SL")).unwrap();
+        let offen = b.lege_praesentation_ab("Abend.pptx", PPTX, Some("Abende")).unwrap();
+        b.aendere_praesentation(&offen, "Abend", false, vec![Folienverweis { folie: 0, artikel: "kurt00001".into(), x: 1.0, y: 1.0 }]).unwrap();
+        let anna = b.lege_praesentation_ab("Anna.pdf", PDF, None).unwrap();
+        let freigabe = Freigabe { spieler: vec![k("annaanna")], gruppen: vec![k("runde0001")] };
+        b.aendere_praesentation_frei(&anna, "Für Anna", true, Some(&freigabe), vec![]).unwrap();
+
+        let alle = b.praesentationen_fuer(&Betrachter::Spielleiter).unwrap();
+        assert_eq!(alle.ordner.len(), 2);
+        assert_eq!(alle, b.praesentationen().unwrap());
+
+        let namen = |u: &Uebersicht| u.ordner.iter().flat_map(|o| &o.praesentationen).chain(&u.ohne_ordner).map(|p| p.name.clone()).collect::<Vec<_>>();
+        let bena = b.praesentationen_fuer(&Betrachter::Spieler { konto: k("benabena"), gruppen: vec![] }).unwrap();
+        assert_eq!(namen(&bena), ["Abend"]);
+        assert_eq!(bena.ordner.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Abende"], "der Ordner „Nur SL“ fehlt");
+        assert!(bena.ordner[0].praesentationen[0].verweise.is_empty());
+        let in_runde = b.praesentationen_fuer(&Betrachter::Spieler { konto: k("carlcarl"), gruppen: vec![k("runde0001")] }).unwrap();
+        assert_eq!(namen(&in_runde), ["Abend", "Für Anna"]);
+        assert!(in_runde.ohne_ordner[0].freigabe.is_none(), "wer sonst freigegeben ist, sieht er nicht");
+        assert_eq!(namen(&b.praesentationen_fuer(&Betrachter::Zuschauer).unwrap()), ["Abend"]);
+        let _ = geheim;
     }
 }

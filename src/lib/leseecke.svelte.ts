@@ -21,7 +21,7 @@ export function ladeLeseecke(bereich: string): Promise<Leseansicht> {
 export function rohe(e: Leseansicht | undefined): LeseEcke {
   if (!e) return {};
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { artikel: _, ...rest } = $state.snapshot(e);
+  const { artikel: _, praesentationen: __, ...rest } = $state.snapshot(e);
   return rest;
 }
 

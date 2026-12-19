@@ -83,6 +83,13 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "spielerpaket_oeffnen",
     "spielerpaket_einlesen",
     "spieler_zuwachs",
+    // Präsentationen ansehen, vorführen und als PDF speichern, nur die
+    // eigenen (Schritt 11). Bearbeiten und Freigeben bleibt zu.
+    "praesentationen",
+    "praesentation",
+    "praesentation_als_pdf",
+    // Das Wiki beim Start im Hintergrund vorlesen. Gibt nur eine Zahl heraus.
+    "wiki_vorwaermen",
     // Das Weltjahr gilt nur für diese Ansicht und ändert keine Datei.
     "weltjahr",
     "weltjahr_setzen",
@@ -171,6 +178,28 @@ mod tests {
     }
 
     #[test]
+    fn spieler_sehen_und_speichern_ihre_praesentationen() {
+        // Schritt 11: ansehen, vorführen, als PDF speichern; das Wiki
+        // vorlesen. Alles, was eine Präsentation ändert, bleibt zu.
+        for b in [
+            "praesentationen",
+            "praesentation",
+            "praesentation_als_pdf",
+            "wiki_vorwaermen",
+        ] {
+            assert!(darf(&spieler(), b), "„{b}“ ist für Spieler offen");
+        }
+        for b in alle_befehle()
+            .iter()
+            .filter(|b| b.starts_with("praesentation"))
+        {
+            let offen =
+                ["praesentationen", "praesentation", "praesentation_als_pdf"].contains(&b.as_str());
+            assert_eq!(darf(&spieler(), b), offen, "{b}");
+        }
+    }
+
+    #[test]
     fn spieler_duerfen_nur_lesen() {
         let alle = alle_befehle();
         for b in FUER_SPIELER {
@@ -252,8 +281,13 @@ mod tests {
             "papierkorb",
             "wiki_kalender_speichern",
             "wiki_verlinkung",
-            "wiki_vorwaermen",
-            "praesentation",
+            // Präsentationen bearbeitet nur die Spielleitung (Schritt 11).
+            "praesentation_aendern",
+            "praesentation_speichern",
+            "praesentation_ablegen",
+            "praesentation_wegwerfen",
+            "praesentationen_waehlen",
+            "praesentationsordnung_speichern",
             // Pakete erstellt nur die Spielleitung (Schritt 10).
             "paket_stand",
             "paket_erstellen",

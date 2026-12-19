@@ -19,6 +19,7 @@
     loeseFenster,
     oeffneAdresse,
     speicherePraesentation,
+    speicherePraesentationAlsPdf,
     wirfPraesentationWeg,
     type Folienverweis,
     type Freigabe,
@@ -28,9 +29,13 @@
   import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { sprecherkanal, type Sprechernachricht } from "../lib/sprecher";
+  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
+  // Spieler sehen, führen vor und speichern als PDF; ändern tun sie nichts
+  // (Schritt 11). Was sie im Editor verschieben, wird nicht gespeichert.
+  const verwalten = $derived(z.darfVerwalten);
 
   let p = $state<Praesentationsansicht | null>(null);
   let fehler = $state<string | null>(null);
@@ -86,6 +91,10 @@
     },
     fehlgeschlagen: (grund) => (fehler = `Der Präsentations-Editor ließ sich nicht starten. ${grund}`),
     gespeichert: (name, daten, alsNeu) => {
+      if (!verwalten) {
+        z.melde("Präsentationen lassen sich hier ansehen und vorführen, aber nicht ändern. Die Datei bleibt, wie sie ist.");
+        return;
+      }
       if (alsNeu || name !== gesendet) {
         z.melde("Kaiserreich speichert nur die Präsentation selbst. „Speichern unter“ und Exporte gehen hier noch nicht; die Datei ist unverändert.");
         return;
@@ -380,6 +389,61 @@
   }
 
   const groesse = (b: number) => (b >= 1e6 ? `${(b / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+
+  // ---------- Als PDF speichern (Schritt 11) ----------
+
+  let druckt = $state(false);
+
+  /** Eine PDF wird kopiert; eine PowerPoint geht Folie für Folie ins Druckfenster, ohne ausgeblendete Folien und Notizen. */
+  async function alsPdf() {
+    if (!p || druckt) return;
+    druckt = true;
+    try {
+      if (p.art === "pdf") {
+        const ziel = await speicherePraesentationAlsPdf(bereich, kennung);
+        if (ziel) z.melde(`„${p.name}“ ist gespeichert: ${ziel}`);
+      } else {
+        const d = dc.api(rahmen);
+        if (!d) return;
+        const anzahl = await dc.druckeFolien(d, p.name);
+        if (anzahl === 0) z.melde("Es gibt keine Folie zum Speichern.");
+        else z.melde(`${anzahl} ${anzahl === 1 ? "Folie geht" : "Folien gehen"} ins Druckfenster. Dort „Als PDF speichern“ oder „Microsoft Print to PDF“ wählen.`);
+      }
+    } catch (f) {
+      z.melde(`Die Präsentation ließ sich nicht als PDF speichern: ${fehlertext(f)}`);
+    } finally {
+      druckt = false;
+    }
+  }
+
+  // ---------- Notiz zur Folie (Schritt 11) ----------
+
+  let notizOffen = $state(false);
+  let notizText = $state("");
+  let nurFuerMich = $state(true);
+  $effect(() => {
+    if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
+  });
+  /** Bei einer PDF gibt es keine Folie, die Notiz gilt der ganzen Präsentation. */
+  const notizfolie = $derived(p?.art === "pptx" ? lage.folie : null);
+  const hierNotizen = $derived((leseecken[bereich]?.notiz ?? []).filter((n) => n.praesentation === kennung && (n.folie ?? null) === notizfolie));
+
+  async function speichereFolienNotiz(e: SubmitEvent) {
+    e.preventDefault();
+    const text = notizText.trim();
+    if (!text) return;
+    const neu = { id: "", artikel: "", praesentation: kennung, folie: notizfolie, text, fuer_admin: z.schutz?.spieler ? !nurFuerMich : false, geaendert: new Date().toISOString() };
+    const aendern = (ecke: import("../lib/kern").LeseEcke) => ({ ...ecke, notiz: [...(ecke.notiz ?? []), neu] });
+    try {
+      const vorher = await aendereLeseecke(bereich, aendern);
+      z.verlauf.merke({ name: "Notiz zur Folie angelegt", zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
+      notizOffen = false;
+      notizText = "";
+      z.melde("Die Notiz liegt in deiner Lese-Ecke.");
+    } catch (f) {
+      z.melde(`Die Notiz ließ sich nicht speichern: ${fehlertext(f)}`);
+    }
+  }
 </script>
 
 <svelte:document onfullscreenchange={vollbildWechsel} />
@@ -390,8 +454,8 @@
       <h1>{p?.name ?? "Präsentation"}</h1>
       {#if p}
         <p class="leise klein">
-          {p.art.toUpperCase()} · {groesse(p.groesse)}{p.nur_spielleitung ? " · nur für die Spielleitung" : ""}
-          {#if p.art === "pptx"}
+          {p.art.toUpperCase()} · {groesse(p.groesse)}{verwalten && p.nur_spielleitung ? " · nur für die Spielleitung" : ""}
+          {#if p.art === "pptx" && verwalten}
             · <span aria-live="polite">{speichert ? "wird gespeichert …" : ungespeichert ? "ungespeicherte Änderungen" : geladen ? "gespeichert" : "lädt …"}</span>
           {/if}
         </p>
@@ -400,16 +464,36 @@
     <div class="werkzeuge" role="toolbar" aria-label="Präsentation">
       <Knopf art="haupt" onclick={fuehreVor} disabled={!p || (p.art === "pptx" && !geladen)}>Vorführen</Knopf>
       {#if p?.art === "pptx"}
-        <Knopf art="neben" onclick={speichere} disabled={!ungespeichert || speichert}><Zeichen name="sichern" /> Speichern</Knopf>
+        {#if verwalten}<Knopf art="neben" onclick={speichere} disabled={!ungespeichert || speichert}><Zeichen name="sichern" /> Speichern</Knopf>{/if}
         <Knopf art="still" onclick={zeigeUeberblick} disabled={!geladen}>Folienüberblick</Knopf>
-        <Knopf art="still" onclick={oeffneSprecher} disabled={!geladen}>Sprecheransicht</Knopf>
-        <Knopf art={setzen ? "haupt" : "still"} aria-pressed={setzen} onclick={verweisKnopf} disabled={!geladen}><Zeichen name="verweis" /> Verweis setzen</Knopf>
+        {#if verwalten}
+          <Knopf art="still" onclick={oeffneSprecher} disabled={!geladen}>Sprecheransicht</Knopf>
+          <Knopf art={setzen ? "haupt" : "still"} aria-pressed={setzen} onclick={verweisKnopf} disabled={!geladen}><Zeichen name="verweis" /> Verweis setzen</Knopf>
+        {/if}
       {/if}
-      <Knopf art="still" onclick={oeffneEinstellungen} disabled={!p}>Name und Sichtbarkeit</Knopf>
+      <Knopf art="still" onclick={alsPdf} disabled={!p || druckt || (p.art === "pptx" && !geladen)}>Als PDF speichern</Knopf>
+      <Knopf art={notizOffen ? "haupt" : "still"} aria-pressed={notizOffen} onclick={() => (notizOffen = !notizOffen)} disabled={!p}><Zeichen name="stift" /> {p?.art === "pptx" ? "Notiz zur Folie" : "Notiz"}</Knopf>
+      {#if verwalten}<Knopf art="still" onclick={oeffneEinstellungen} disabled={!p}>Name und Sichtbarkeit</Knopf>{/if}
     </div>
   </header>
 
   {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
+  {#if notizOffen && p}
+    <form class="folienotiz" onsubmit={speichereFolienNotiz} aria-label="Notiz zur Folie">
+      <label class="klein" for="folienotiz-text">{notizfolie === null ? `Notiz zu „${p.name}“` : `Notiz zu Folie ${notizfolie + 1}`}, sie kommt in deine Lese-Ecke</label>
+      <textarea id="folienotiz-text" bind:value={notizText} rows="3" placeholder="Deine Notiz …"></textarea>
+      <div class="reihe">
+        {#if z.schutz?.spieler}<label class="haken klein"><input type="checkbox" bind:checked={nurFuerMich} /> Nur für mich</label>{/if}
+        <Knopf art="haupt" type="submit" disabled={!notizText.trim()}>In die Lese-Ecke</Knopf>
+        <Knopf art="still" onclick={() => (notizOffen = false)}>Abbrechen</Knopf>
+      </div>
+      {#if hierNotizen.length}
+        <ul class="hiernotizen klein">
+          {#each hierNotizen as n (n.id)}<li>{n.text}</li>{/each}
+        </ul>
+      {/if}
+    </form>
+  {/if}
   {#if setzen}<Hinweis art="info">Klicke auf die Stelle der Folie, an die der Verweis soll. Danach wählst du den Artikel. Soll ein Wort den Verweis tragen, markiere es vorher im Text und drücke dann „Verweis setzen“.</Hinweis>{/if}
 
   {#if p?.art === "pdf"}
@@ -449,7 +533,7 @@
         <span class="verweis">
           <span class="leise">„{t.text.trim()}“</span>
           <a href="#{artikelseite(bereich, t.kennung)}" onclick={(e) => (e.preventDefault(), oeffneArtikel(t.kennung))}>{t.titel || "Artikel"}</a>
-          <Knopf art="still" aria-label="Verweis von „{t.text.trim()}“ entfernen" onclick={() => entlinkeText(t)}>×</Knopf>
+          {#if verwalten}<Knopf art="still" aria-label="Verweis von „{t.text.trim()}“ entfernen" onclick={() => entlinkeText(t)}>×</Knopf>{/if}
         </span>
       {/each}
       {#each hierVerweise as { v, i } (i)}
@@ -458,12 +542,12 @@
           {#if a}
             <a href="#{artikelseite(bereich, v.artikel)}" onclick={(e) => (e.preventDefault(), oeffneArtikel(v.artikel))}>{a.titel}</a>
           {:else}<span class="leise">gelöschter Artikel</span>{/if}
-          <Knopf art="still" aria-label="Verweis auf {a?.titel ?? 'gelöschten Artikel'} entfernen" onclick={() => entferne(i)}>×</Knopf>
+          {#if verwalten}<Knopf art="still" aria-label="Verweis auf {a?.titel ?? 'gelöschten Artikel'} entfernen" onclick={() => entferne(i)}>×</Knopf>{/if}
         </span>
       {/each}
     </section>
   {/if}
-  {#if p?.art === "pptx"}<p class="leise klein hinweis">Bearbeiten und Vorführen mit DeckCraft.</p>{/if}
+  {#if p?.art === "pptx"}<p class="leise klein hinweis">{verwalten ? "Bearbeiten und Vorführen mit DeckCraft." : "Ansehen und Vorführen mit DeckCraft. Was du an den Folien änderst, wird nicht gespeichert."}</p>{/if}
 </div>
 
 {#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet)}
@@ -543,6 +627,25 @@
 {/if}
 
 <style>
+  .folienotiz {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+  }
+  .folienotiz .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: center;
+  }
+  .hiernotizen {
+    margin: 0;
+    padding-left: var(--abstand-4);
+  }
   .praesentation {
     display: flex;
     flex-direction: column;

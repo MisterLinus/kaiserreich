@@ -1,7 +1,7 @@
 //! Befehle für die Präsentationen eines Arbeitsbereichs.
 
 use kaiserreich_kern::Fehler;
-use kaiserreich_kern::praesentationen::{Folienverweis, Ordnung, Praesentation, Praesentationsansicht, Uebersicht};
+use kaiserreich_kern::praesentationen::{Dateiart, Folienverweis, Ordnung, Praesentation, Praesentationsansicht, Uebersicht};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -9,14 +9,57 @@ use tauri_plugin_dialog::DialogExt;
 use crate::Zustand;
 use crate::wikibefehle::{entkodiere, mit_bereich};
 
+/// Die Präsentationen, die der Betrachter sehen darf (Schritt 11).
 #[tauri::command]
 pub(crate) async fn praesentationen(zustand: State<'_, Zustand>, id: String) -> Result<Uebersicht, Fehler> {
-    zustand.datenordner()?.arbeitsbereich(&id)?.praesentationen()
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    zustand.datenordner()?.arbeitsbereich(&id)?.praesentationen_fuer(&betrachter)
 }
 
+/// Eine Präsentation. Wer sie nicht sehen darf, bekommt „gibt es nicht“;
+/// Spieler sehen nur Verweise auf Artikel, die sie sehen, und keine
+/// Freigaben anderer.
 #[tauri::command]
 pub(crate) async fn praesentation(zustand: State<'_, Zustand>, id: String, praesentation: String) -> Result<Praesentationsansicht, Fehler> {
-    mit_bereich(&zustand, &id, |w, _, b| w.praesentationsansicht(b, &praesentation))
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    mit_bereich(&zustand, &id, |w, _, b| {
+        if !betrachter.darf_sehen(&b.praesentationssicht(&praesentation)?) {
+            return Err(Fehler::PraesentationFehlt);
+        }
+        let mut ansicht = w.praesentationsansicht(b, &praesentation)?;
+        if !betrachter.ist_spielleiter() {
+            let p = &mut ansicht.praesentation;
+            p.freigabe = None;
+            p.verweise.retain(|v| ansicht.artikel.contains_key(&v.artikel));
+        }
+        Ok(ansicht)
+    })
+}
+
+/// Speichert eine PDF-Präsentation als Datei an einem Ort der Wahl
+/// (Schritt 11). Eine PowerPoint druckt die Oberfläche Folie für Folie
+/// über „Als PDF speichern“ im Druckfenster. Liefert den Pfad oder nichts,
+/// wenn der Dialog abgebrochen wurde.
+#[tauri::command]
+pub(crate) async fn praesentation_als_pdf(app: AppHandle, zustand: State<'_, Zustand>, id: String, praesentation: String) -> Result<Option<String>, Fehler> {
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    let bereich = zustand.datenordner()?.arbeitsbereich(&id)?;
+    if !betrachter.darf_sehen(&bereich.praesentationssicht(&praesentation)?) {
+        return Err(Fehler::PraesentationFehlt);
+    }
+    let u = bereich.praesentationen_fuer(&betrachter)?;
+    let p = u.ordner.into_iter().flat_map(|o| o.praesentationen).chain(u.ohne_ordner).find(|p| p.id == praesentation).ok_or(Fehler::PraesentationFehlt)?;
+    if p.art != Dateiart::Pdf {
+        return Err(Fehler::KeinePraesentation(format!("{}.pptx", p.name)));
+    }
+    let daten = kaiserreich_kern::ablage::lies_bytes(&p.datei)?;
+    let name = format!("{}.pdf", kaiserreich_kern::dateiname::dateiname(&p.name));
+    let Some(ziel) = app.dialog().file().set_title("Als PDF speichern").set_file_name(&name).add_filter("PDF", &["pdf"]).blocking_save_file() else {
+        return Ok(None);
+    };
+    let ziel = ziel.into_path().map_err(|_| Fehler::PraesentationFehlt)?;
+    std::fs::write(&ziel, daten).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]

@@ -110,13 +110,21 @@
 
   <nav aria-label="Hauptmenü">
     {#each punkte as punkt (punkt.id)}
-      <button type="button" class:haupt={punkt.id === "weiter"} onclick={() => waehle(punkt)}>
+      {@const wartet = punkt.id === "weiter" && z.wikiVorgelesen === "laeuft"}
+      <button type="button" class:haupt={punkt.id === "weiter"} disabled={wartet} onclick={() => waehle(punkt)}>
         <span>{punkt.name}</span>
-        {#if punkt.id === "weiter" && zuletzt}
+        {#if wartet}
+          <span class="zusatz" data-testid="weiter-wartet">
+            {z.wikiLaden ? `Wiki wird gelesen: ${z.wikiLaden.fertig.toLocaleString("de-DE")} von ${z.wikiLaden.gesamt.toLocaleString("de-DE")}` : "Wiki wird gelesen …"}
+          </span>
+        {:else if punkt.id === "weiter" && zuletzt}
           <span class="zusatz">Zuletzt: {zuletzt}</span>
         {/if}
       </button>
     {/each}
+    {#if z.wikiVorgelesen === "fehler"}
+      <p class="vorlesefehler" role="status">Das Wiki ließ sich beim Start nicht vorlesen. „Weiter“ geht trotzdem, die erste Seite braucht dann etwas länger.</p>
+    {/if}
   </nav>
   {#if z.schutz?.spieler}
     <div class="neuigkeiten"><NeuFuerDich /></div>
@@ -272,7 +280,7 @@
       transform var(--tempo),
       border-color var(--tempo);
   }
-  nav button:hover {
+  nav button:hover:not(:disabled) {
     background: var(--flaeche-2);
     border-color: var(--akzent);
     transform: translateX(var(--abstand-1));
@@ -281,6 +289,20 @@
     background: var(--verlauf-akzent);
     border-color: transparent;
     color: var(--auf-akzent);
+  }
+  /* Bis das Wiki vorgelesen ist, wartet „Weiter“ (Schritt 11). */
+  nav button:disabled {
+    cursor: progress;
+    filter: grayscale(0.9);
+    opacity: 0.65;
+    transform: none;
+  }
+  .vorlesefehler {
+    margin: 0;
+    padding: var(--abstand-2) var(--abstand-3);
+    border-radius: var(--ecke-2);
+    background: color-mix(in oklab, var(--flaeche-1) 88%, transparent);
+    font-size: var(--text-klein);
   }
   .zusatz {
     font-family: var(--schrift-text);

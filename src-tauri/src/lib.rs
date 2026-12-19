@@ -1801,6 +1801,7 @@ pub fn run() {
             wikibefehle::bild_speichern,
             praesentationsbefehle::praesentationen,
             praesentationsbefehle::praesentation,
+            praesentationsbefehle::praesentation_als_pdf,
             praesentationsbefehle::praesentationsordnung_speichern,
             praesentationsbefehle::praesentation_ablegen,
             praesentationsbefehle::praesentationen_waehlen,

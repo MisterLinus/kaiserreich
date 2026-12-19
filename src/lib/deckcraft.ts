@@ -114,6 +114,49 @@ export async function folienbild(d: DeckcraftApi, folie: number, massstab = 0.5)
   return String(r?.png ?? "");
 }
 
+/**
+ * Druckt die Folien als Bilder, ohne ausgeblendete Folien und ohne Notizen
+ * (Schritt 11). Im Druckfenster wählt man „Als PDF speichern“ oder
+ * „Microsoft Print to PDF“. Liefert, wie viele Folien gedruckt wurden.
+ */
+export async function druckeFolien(d: DeckcraftApi, titel: string): Promise<number> {
+  const liste = await folien(d);
+  const bilder: string[] = [];
+  for (const [i, f] of liste.entries()) {
+    if (f.versteckt) continue;
+    const png = await folienbild(d, i, 1);
+    if (png) bilder.push(png);
+  }
+  if (bilder.length === 0) return 0;
+  const rahmen = document.createElement("iframe");
+  rahmen.setAttribute("aria-hidden", "true");
+  rahmen.title = "Druck";
+  rahmen.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+  document.body.append(rahmen);
+  const doc = rahmen.contentDocument;
+  const fenster = rahmen.contentWindow;
+  if (!doc || !fenster) {
+    rahmen.remove();
+    return 0;
+  }
+  doc.title = titel;
+  const stil = doc.createElement("style");
+  stil.textContent = "@page{size:landscape;margin:0}body{margin:0}img{display:block;width:100%;height:auto;page-break-after:always;break-after:page}img:last-child{page-break-after:auto;break-after:auto}";
+  doc.head.append(stil);
+  for (const png of bilder) {
+    const img = doc.createElement("img");
+    img.src = `data:image/png;base64,${png}`;
+    img.alt = "";
+    doc.body.append(img);
+  }
+  await Promise.all([...doc.images].map((i) => (i.complete ? null : new Promise((fertig) => ((i.onload = fertig), (i.onerror = fertig))))));
+  fenster.focus();
+  fenster.print();
+  // Erst nach dem Druckfenster aufräumen; manche Umgebungen kehren sofort zurück.
+  setTimeout(() => rahmen.remove(), 60_000);
+  return bilder.length;
+}
+
 /** Startet die Vorführung ab einer Folie, ohne DeckCrafts eigenes Sprecherfenster. */
 export async function fuehreVor(d: DeckcraftApi, ab: number) {
   await d.execute("show.presenter", { on: false });

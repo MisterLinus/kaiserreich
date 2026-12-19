@@ -1144,11 +1144,14 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
             Leseordner { name: "".into(), voruebergehend: false, artikel: vec![] },
         ],
         notizen: vec![
-            Notiz { id: "".into(), artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), fuer_admin: true, geaendert: alt },
-            Notiz { id: "".into(), artikel: "berta0001".into(), text: "Und hat einen Hund.".into(), fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "kurt00001".into(), text: "  ".into(), fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "".into(), text: "Frei, ohne Artikel.".into(), fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "kein ziel".into(), text: "Kaputt.".into(), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), praesentation: String::new(), folie: None, fuer_admin: true, geaendert: alt },
+            Notiz { id: "".into(), artikel: "berta0001".into(), text: "Und hat einen Hund.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "kurt00001".into(), text: "  ".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "".into(), text: "Frei, ohne Artikel.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "kein ziel".into(), text: "Kaputt.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
+            // Schritt 11: eine Notiz zu einer Folie, und eine mit unsinniger Präsentation.
+            Notiz { id: "".into(), artikel: "".into(), text: "Zu Folie 3.".into(), praesentation: " abend0001 ".into(), folie: Some(2), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "".into(), text: "Wohin?".into(), praesentation: "../x".into(), folie: Some(1), fuer_admin: false, geaendert: alt },
         ],
         ..LeseEcke::default()
     };
@@ -1156,7 +1159,9 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
     assert_eq!(gespeichert.favoriten, ["berta0001", "weg000001"]);
     assert_eq!(gespeichert.spitznamen, BTreeMap::from([("kurt00001".to_string(), vec!["Der Bär".to_string()])]));
     assert_eq!((gespeichert.ordner.len(), gespeichert.ordner[0].name.as_str(), gespeichert.ordner[0].artikel.len()), (1, "Spielabend", 1));
-    assert_eq!(gespeichert.notizen.len(), 3, "mehrere Notizen je Artikel und eine freie");
+    assert_eq!(gespeichert.notizen.len(), 5, "mehrere Notizen je Artikel, eine freie und zwei zu Folien");
+    assert_eq!((gespeichert.notizen[3].praesentation.as_str(), gespeichert.notizen[3].folie), ("abend0001", Some(2)));
+    assert_eq!((gespeichert.notizen[4].praesentation.as_str(), gespeichert.notizen[4].folie), ("", None), "Unsinn wird zur freien Notiz");
     assert_eq!(gespeichert.notizen[2].artikel, "", "freie Notiz ohne Artikel");
     assert!(!gespeichert.notizen[0].id.is_empty() && gespeichert.notizen[0].id != gespeichert.notizen[1].id);
     assert_ne!(gespeichert.notizen[0].geaendert, alt, "neuer Text, neuer Zeitpunkt");

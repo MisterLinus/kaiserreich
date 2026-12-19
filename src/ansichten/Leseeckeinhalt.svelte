@@ -7,7 +7,7 @@
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, type Kurz, type LeseEcke, type Leseordner } from "../lib/kern";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
-  import { artikelseite } from "../lib/wiki.svelte";
+  import { artikelseite, praesentationsseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, stufe = 3 }: { bereich: string; stufe?: 2 | 3 } = $props();
@@ -22,12 +22,22 @@
   const favoriten = $derived(ecke?.favoriten ?? []);
   const ordner = $derived(ecke?.ordner ?? []);
   const notizen = $derived([...(ecke?.notiz ?? [])].sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
-  /** Die Notizen nach Artikel, der zuletzt bedachte Artikel zuerst. */
+  /** Notizen zu Folien stehen bei ihrer Präsentation (Schritt 11). */
+  const PRAES = "praesentation:";
+  const gruppe = (n: { artikel: string; praesentation?: string }) => (n.praesentation ? PRAES + n.praesentation : n.artikel);
+  /** Die Notizen nach Artikel oder Präsentation, das zuletzt Bedachte zuerst. */
   const notizgruppen = $derived.by(() => {
     const gruppen = new Map<string, typeof notizen>();
-    for (const n of notizen) gruppen.set(n.artikel, [...(gruppen.get(n.artikel) ?? []), n]);
+    for (const n of notizen) gruppen.set(gruppe(n), [...(gruppen.get(gruppe(n)) ?? []), n]);
     return [...gruppen.entries()];
   });
+  const praesentationsname = (id: string) => ecke?.praesentationen?.[id] ?? null;
+  function geheZuPraesentation(id: string, e: MouseEvent) {
+    e.preventDefault();
+    const seite = praesentationsseite(bereich, id);
+    if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
+    else z.flaeche.zeige(seite);
+  }
   const spitznamen = $derived(Object.entries(ecke?.spitznamen ?? {}));
 
   // ---------- Notizen direkt hier schreiben ----------
@@ -53,7 +63,7 @@
     const neu = { id, artikel: notizArtikel?.kennung ?? "", text: notizText, fuer_admin: fuerAdmin, geaendert: new Date().toISOString() };
     void aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => {
       const alle = e.notiz ?? [];
-      return { ...e, notiz: id ? alle.map((n) => (n.id === id ? { ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
+      return { ...e, notiz: id ? alle.map((n) => (n.id === id ? { ...n, ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
     });
   }
   let neuerOrdner = $state("");
@@ -180,19 +190,29 @@
       <ul class="notizen">
         {#each notizgruppen as [k, liste] (k)}
           <li>
-            <div class="notizkopf"><strong>{#if k}{@render verweis(k)}{:else}Freie Notizen{/if}</strong> <span class="leise klein">· {liste.length}</span></div>
+            <div class="notizkopf">
+              <strong>
+                {#if k.startsWith(PRAES)}
+                  {@const id = k.slice(PRAES.length)}
+                  {#if praesentationsname(id)}
+                    Präsentation <a href="#{praesentationsseite(bereich, id)}" onclick={(e) => geheZuPraesentation(id, e)} onauxclick={(e) => e.button === 1 && geheZuPraesentation(id, e)}>{praesentationsname(id)}</a>
+                  {:else}<span class="fehlt" title="Diese Präsentation gibt es nicht mehr oder sie ist nicht mehr für dich freigegeben">Präsentation, die fehlt</span>{/if}
+                {:else if k}{@render verweis(k)}{:else}Freie Notizen{/if}
+              </strong>
+              <span class="leise klein">· {liste.length}</span>
+            </div>
             <ul class="gruppe">
               {#each liste as n (n.id)}
                 <li>
                   {#if offen === n.id}
                     {@render notizfeld()}
                   {:else}
-                  <p class="notiztext">{n.text}</p>
+                  <p class="notiztext">{#if n.praesentation && n.folie != null}<span class="folie leise klein">Folie {n.folie + 1}:</span> {/if}{n.text}</p>
                   {/if}
                   <div class="notizkopf leise klein">
                     {new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · für den Admin einsehbar" : ""}
                     {#if offen !== n.id}<button type="button" class="bearbeiten" onclick={() => oeffneNotiz(n.id)}>Bearbeiten</button>{/if}
-                    {@render weg(k ? `Notiz zu ${artikel(k)?.titel ?? "Artikel"} löschen` : "Freie Notiz löschen", () => ohneNotiz(n.id))}
+                    {@render weg(k.startsWith(PRAES) ? `Notiz zur Präsentation ${praesentationsname(k.slice(PRAES.length)) ?? ""} löschen` : k ? `Notiz zu ${artikel(k)?.titel ?? "Artikel"} löschen` : "Freie Notiz löschen", () => ohneNotiz(n.id))}
                   </div>
                 </li>
               {/each}

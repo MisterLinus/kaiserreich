@@ -10,6 +10,7 @@
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
   import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
+  import { ladePraesentationen } from "../lib/kern";
 
   const z = holeZustand();
   const ARTEN = { welt: "Welt", kampagne: "Kampagne", schreibprojekt: "Schreibprojekt" } as const;
@@ -33,6 +34,18 @@
     const id = bereich?.id;
     if (id && !uebersichten[id]) ladeUebersicht(id).catch(() => {});
     if (id && !leseecken[id]) ladeLeseecke(id).catch(() => {});
+  });
+
+  // Spieler sehen „Präsentationen“ nur, wenn ihnen eine freigegeben ist
+  // (Schritt 11). Die Spielleitung sieht den Eintrag immer: Dort legt sie an.
+  let praesentationszahl = $state<Record<string, number>>({});
+  $effect(() => {
+    const id = bereich?.id;
+    if (!id || z.darfVerwalten) return;
+    void z.schutz;
+    ladePraesentationen(id)
+      .then((u) => (praesentationszahl[id] = u.ordner.reduce((n, o) => n + o.praesentationen.length, 0) + u.ohne_ordner.length))
+      .catch(() => (praesentationszahl[id] = 0));
   });
 
   /** Vereinfacht einen Namen für den Vergleich: klein, ohne Umlaute. */
@@ -108,7 +121,9 @@
     {@const anzahl = leseecken[bereich.id]?.favoriten?.length ?? 0}
     <ul class="lesecke" aria-label="Lese-Ecke">
       {@render eintrag(leseeckenseite(bereich.id), "Lese-Ecke", anzahl ? `${anzahl} gemerkt` : "")}
-      {@render eintrag(praesentationenseite(bereich.id), "Präsentationen", "")}
+      {#if z.darfVerwalten || (praesentationszahl[bereich.id] ?? 0) > 0}
+        {@render eintrag(praesentationenseite(bereich.id), "Präsentationen", "")}
+      {/if}
     </ul>
   {/if}
   {#if bereich}

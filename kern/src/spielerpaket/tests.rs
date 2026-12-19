@@ -464,3 +464,183 @@ fn ohne_angemeldete_spielleitung_gibt_es_kein_paket() {
             .is_err()
     );
 }
+
+/// Öffnet eine PowerPoint-Datei (ein ZIP) und liefert alle Teile als Text.
+fn pptx_text(daten: &[u8]) -> String {
+    let mut archiv = ZipArchive::new(std::io::Cursor::new(daten)).unwrap();
+    (0..archiv.len())
+        .map(|i| {
+            let mut e = archiv.by_index(i).unwrap();
+            let mut bytes = Vec::new();
+            e.read_to_end(&mut bytes).unwrap();
+            format!("== {}\n{}\n", e.name(), String::from_utf8_lossy(&bytes))
+        })
+        .collect::<String>()
+        .to_lowercase()
+}
+
+#[test]
+fn praesentationen_kommen_ohne_geheimes_ins_paket() {
+    use crate::praesentationen::Folienverweis;
+    use crate::praesentationen::spielerkopie::tests::{CODEWORT as PPTX_CODEWORT, beispiel};
+    let w = welt();
+    let b = &w.bereich;
+    let verweis = |folie, artikel: &str| Folienverweis {
+        folie,
+        artikel: artikel.into(),
+        x: 10.0,
+        y: 10.0,
+    };
+    // Offen: eine PowerPoint mit ausgeblendeter Folie, Sprechernotiz,
+    // Kommentar und Links auf einen geheimen und einen offenen Artikel.
+    let offen = b
+        .lege_praesentation_ab(
+            "Abend 1.pptx",
+            &beispiel("xylofantrat", "graf00001"),
+            Some("Sitzungen"),
+        )
+        .unwrap();
+    b.aendere_praesentation(
+        &offen,
+        "Abend 1",
+        false,
+        vec![
+            verweis(0, "xylofantrat"),
+            verweis(1, "graf00001"),
+            verweis(2, "graf00001"),
+        ],
+    )
+    .unwrap();
+    let karte = b
+        .lege_praesentation_ab("Karte.pdf", b"%PDF-1.7 offene Karte", None)
+        .unwrap();
+    b.aendere_praesentation(&karte, "Karte", false, vec![])
+        .unwrap();
+    // Angaben, die die App (noch) nicht kennt, etwa aus einer neueren
+    // Fassung, bleiben bei der Spielleitung, kommen aber nicht ins Paket.
+    let angaben = b
+        .praesentationen_ordner()
+        .join(&karte)
+        .join("praesentation.toml");
+    let mut text = crate::ablage::lies_text(&angaben).unwrap();
+    text.push_str("\nkuenftige_angabe = \"xylofant hinter der Karte\"\n");
+    crate::ablage::schreibe_atomar(&angaben, text.as_bytes()).unwrap();
+    assert!(
+        b.lies_angaben(&karte)
+            .unwrap()
+            .weitere
+            .contains_key("kuenftige_angabe")
+    );
+    // Geheim (so ist jede neue), in einem Ordner, der nur sie enthält.
+    b.lege_praesentation_ab(
+        "Plan des Xylofant.pdf",
+        b"%PDF-1.7 xylofant",
+        Some("Xylofant-Ordner"),
+    )
+    .unwrap();
+    // Nur für Anna freigegeben.
+    let anna = b
+        .lege_praesentation_ab("Anna.pdf", b"%PDF-1.7 xylofant fuer anna", None)
+        .unwrap();
+    b.aendere_praesentation_frei(
+        &anna,
+        "Xylofant für Anna",
+        true,
+        Some(&crate::sicht::Freigabe {
+            spieler: vec![Kennung::parse("annaanna").unwrap()],
+            gruppen: vec![],
+        }),
+        vec![],
+    )
+    .unwrap();
+
+    let ziel = w._tmp.path().join("Pakete");
+    let erstellt = w
+        .daten
+        .erstelle_spielerpaket(&w.konto, &ziel, false, JETZT)
+        .unwrap();
+    assert_eq!(erstellt.praesentationen, 2);
+    let eintraege = auspacken(&w, &erstellt.datei);
+    let mut alles = als_text(&eintraege);
+    let kopie = eintraege
+        .iter()
+        .find(|(n, _)| n.ends_with(&format!("praesentationen/{offen}/praesentation.pptx")))
+        .expect("die offene Präsentation ist dabei");
+    alles.push_str(&pptx_text(&kopie.1));
+    // Gegenprobe: In der Datei der Spielleitung stehen beide Codewörter.
+    let original = pptx_text(
+        &ablage::lies_bytes(
+            &b.praesentationen_ordner()
+                .join(&offen)
+                .join("praesentation.pptx"),
+        )
+        .unwrap(),
+    );
+    for wort in [CODEWORT, &PPTX_CODEWORT.to_lowercase()] {
+        assert!(original.contains(wort), "Gegenprobe: {wort}");
+        if let Some(stelle) = alles.find(wort) {
+            panic!(
+                "„{wort}“ steht im Paket:\n{}",
+                &alles[stelle.saturating_sub(300)..(stelle + 100).min(alles.len())]
+            );
+        }
+    }
+    assert!(
+        alles.contains("graf00001"),
+        "der Link auf den offenen Artikel bleibt"
+    );
+    assert!(!alles.contains("anna"), "auch die Freigaben anderer fehlen");
+
+    // Beim Spieler: zwei Präsentationen, der Verweis der zweiten Folie
+    // rückt auf Folie 2 (ab 0: 1), der auf die ausgeblendete fällt weg.
+    krypto::vergiss_schluessel(schluessel_id(&w.konto, 0));
+    let spieler = Datenordner::neu(w._tmp.path().join("Bei Bena").join("Kaiserreich-Daten"));
+    spieler
+        .lies_spielerpaket_ein(&erstellt.datei, Some(&w.startkennwort), JETZT)
+        .unwrap();
+    let anmeldung = spieler
+        .melde_spieler_an("bena", &w.startkennwort, None, Some(SPIELER), JETZT)
+        .unwrap();
+    spieler.schliesse_spielerordner_auf(&anmeldung);
+    let bereich = spieler
+        .arbeitsbereiche()
+        .unwrap()
+        .into_iter()
+        .find_map(|e| e.ergebnis.ok())
+        .unwrap();
+    let u = bereich.praesentationen().unwrap();
+    assert_eq!(
+        u.ordner.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+        ["Sitzungen"]
+    );
+    assert_eq!(
+        u.ohne_ordner
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Karte"]
+    );
+    let p = &u.ordner[0].praesentationen[0];
+    assert!(!p.nur_spielleitung);
+    assert_eq!(
+        p.verweise
+            .iter()
+            .map(|v| (v.folie, v.artikel.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, "graf00001")]
+    );
+    assert!(
+        krypto::datei_ist_verschluesselt(&p.datei),
+        "beim Spieler verschlüsselt"
+    );
+    assert!(ablage::lies_bytes(&p.datei).unwrap().starts_with(b"PK"));
+    assert_eq!(
+        bereich
+            .praesentationsnamen(&crate::sicht::Betrachter::Spieler {
+                konto: w.konto.clone(),
+                gruppen: vec![]
+            })
+            .len(),
+        2
+    );
+}

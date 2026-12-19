@@ -23,6 +23,8 @@
 
   let { bereich }: { bereich: string } = $props();
   const z = holeZustand();
+  // Spieler sehen nur ihre Präsentationen und ändern nichts (Schritt 11).
+  const verwalten = $derived(z.darfVerwalten);
 
   let liste = $state<Praesentationsuebersicht | null>(null);
   let fehler = $state<string | null>(null);
@@ -109,6 +111,7 @@
   function fallen(e: DragEvent, ordner: string | null, stelle: number | null) {
     e.preventDefault();
     e.stopPropagation();
+    if (!verwalten) return;
     if (e.dataTransfer?.files?.length) return void nimmDateien(e.dataTransfer.files, ordner);
     const id = gezogen;
     gezogen = null;
@@ -179,7 +182,7 @@
   class="seite"
   class:ablegen
   ondragover={(e) => {
-    if (e.dataTransfer?.types.includes("Files")) {
+    if (verwalten && e.dataTransfer?.types.includes("Files")) {
       e.preventDefault();
       ablegen = true;
     }
@@ -189,6 +192,7 @@
 >
   <header class="kopf">
     <h1>Präsentationen</h1>
+    {#if verwalten}
     <div class="reihe">
       <Knopf art="haupt" onclick={() => fuegeHinzu()}><Zeichen name="plus" /> Präsentation hinzufügen</Knopf>
       <form class="reihe" onsubmit={legeOrdnerAn}>
@@ -196,8 +200,13 @@
         <Knopf art="neben" type="submit" disabled={!neuerOrdner.trim()}>Ordner anlegen</Knopf>
       </form>
     </div>
+    {/if}
   </header>
-  <p class="leise klein">PowerPoint (.pptx) und PDF. Dateien lassen sich auch einfach hierher ziehen. Neue Präsentationen sind zuerst nur für die Spielleitung.</p>
+  {#if verwalten}
+    <p class="leise klein">PowerPoint (.pptx) und PDF. Dateien lassen sich auch einfach hierher ziehen. Neue Präsentationen sind zuerst nur für die Spielleitung.</p>
+  {:else}
+    <p class="leise klein">Die Präsentationen, die die Spielleitung für dich freigegeben hat. Ansehen, vorführen und als PDF speichern geht, ändern nicht.</p>
+  {/if}
 
   {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
 
@@ -207,7 +216,7 @@
         <li
           class="zeile"
           class:zieht={gezogen === p.id}
-          draggable="true"
+          draggable={verwalten}
           ondragstart={(e) => {
             gezogen = p.id;
             e.dataTransfer?.setData("text/plain", p.name);
@@ -220,7 +229,8 @@
           <a class="name" href="#{praesentationsseite(bereich, p.id)}" onclick={(e) => (e.preventDefault(), oeffne(p, e))} onauxclick={(e) => e.button === 1 && oeffne(p, e)}>
             {p.name}
           </a>
-          <span class="leise klein">{groesse(p.groesse)}{p.nur_spielleitung ? " · nur Spielleitung" : ""}</span>
+          <span class="leise klein">{groesse(p.groesse)}{verwalten && p.nur_spielleitung ? " · nur Spielleitung" : ""}</span>
+          {#if verwalten}
           <span class="knoepfe">
             <Knopf art="still" aria-label="{p.name} nach oben" disabled={i === 0} onclick={() => verschiebe(p, ordner, -1)}>↑</Knopf>
             <Knopf art="still" aria-label="{p.name} nach unten" disabled={i === gruppe.length - 1} onclick={() => verschiebe(p, ordner, 1)}>↓</Knopf>
@@ -237,6 +247,7 @@
             </select>
             <Knopf art="still" aria-label="{p.name} in den Papierkorb" onclick={() => wirfWeg(p)}><Zeichen name="papierkorb" /></Knopf>
           </span>
+          {/if}
         </li>
       {/each}
     </ol>
@@ -247,15 +258,21 @@
       <section class="ordner" aria-label="Ordner {o.name}">
         <div class="ordnerkopf">
           <h2>
-            <input class="ordnername" value={o.name} aria-label="Name des Ordners {o.name}" onchange={(e) => benenneOrdner(o.name, e.currentTarget.value)} />
+            {#if verwalten}
+              <input class="ordnername" value={o.name} aria-label="Name des Ordners {o.name}" onchange={(e) => benenneOrdner(o.name, e.currentTarget.value)} />
+            {:else}
+              <span class="ordnername">{o.name}</span>
+            {/if}
             <span class="zahl leise">· {o.praesentationen.length}</span>
           </h2>
+          {#if verwalten}
           <span class="knoepfe">
             <Knopf art="still" aria-label="Ordner {o.name} nach oben" disabled={oi === 0} onclick={() => schiebeOrdner(o.name, -1)}>↑</Knopf>
             <Knopf art="still" aria-label="Ordner {o.name} nach unten" disabled={oi === liste.ordner.length - 1} onclick={() => schiebeOrdner(o.name, 1)}>↓</Knopf>
             <Knopf art="still" onclick={() => fuegeHinzu(o.name)}>Hinzufügen</Knopf>
             <Knopf art="still" onclick={() => loescheOrdner(o.name)}>Ordner auflösen</Knopf>
           </span>
+          {/if}
         </div>
         {#if o.praesentationen.length === 0}
           <p class="leer leise klein" ondragover={(e) => e.preventDefault()} ondrop={(e) => fallen(e, o.name, null)}>Leer. Präsentationen hierher ziehen.</p>
@@ -267,7 +284,7 @@
     <section class="ordner" aria-label="Ohne Ordner">
       {#if liste.ordner.length > 0}<h2 class="ohne">Ohne Ordner</h2>{/if}
       {#if liste.ohne_ordner.length === 0}
-        <p class="leer leise klein">{alle(liste).length === 0 ? "Noch keine Präsentationen." : "Hier liegt nichts."}</p>
+        <p class="leer leise klein">{alle(liste).length === 0 ? (verwalten ? "Noch keine Präsentationen." : "Für dich ist noch keine Präsentation freigegeben.") : "Hier liegt nichts."}</p>
       {:else}
         {@render zeilen(liste.ohne_ordner, null)}
       {/if}

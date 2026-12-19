@@ -207,6 +207,8 @@ pub struct Erstellt {
     pub bilder: usize,
     pub gesperrte_bilder: usize,
     pub freigegebene_bilder: usize,
+    /// Neue oder geänderte Präsentationen (Schritt 11).
+    pub praesentationen: usize,
     pub entfernt: usize,
     pub bytes: u64,
 }
@@ -258,6 +260,8 @@ struct Entwurf {
     /// Pfad ab dem Datenordner des Spielers.
     dateien: BTreeMap<String, (String, Quelle)>,
     artikel: BTreeMap<String, String>,
+    /// Die Dateien der Präsentationen, zum Zählen.
+    praesentationen: BTreeSet<String>,
 }
 
 impl Datenordner {
@@ -290,6 +294,7 @@ impl Datenordner {
             welten: Vec::new(),
             dateien: BTreeMap::new(),
             artikel: BTreeMap::new(),
+            praesentationen: BTreeSet::new(),
         };
         for eintrag in self.arbeitsbereiche()? {
             let Ok(bereich) = eintrag.ergebnis else {
@@ -338,6 +343,10 @@ impl Datenordner {
                 .into_bytes(),
         );
 
+        let sichtbare_artikel: BTreeSet<String> = fassungen
+            .iter()
+            .map(|(_, a)| a.kopf.id.als_str().to_string())
+            .collect();
         let mut sichtbar: BTreeSet<String> = BTreeSet::new();
         for (pfad, mut artikel) in fassungen {
             artikel.kopf.stand = None;
@@ -351,6 +360,73 @@ impl Datenordner {
                 .artikel
                 .insert(format!("{vorne}{rel}"), artikel.kopf.titel.clone());
             text(rel, inhalt.into_bytes());
+        }
+
+        // Präsentationen, die er sehen darf (Schritt 11): PowerPoint ohne
+        // ausgeblendete Folien, Sprechernotizen und Kommentare, Verweise nur
+        // auf Artikel, die er sieht. Wer sie sonst sehen darf, verrät die
+        // Kopie nicht; beim Spieler gilt sie für ihn.
+        use crate::praesentationen::{self as pr, Dateiart, spielerkopie};
+        let uebersicht = bereich.praesentationen()?;
+        let mut drin: BTreeSet<String> = BTreeSet::new();
+        for p in uebersicht
+            .ordner
+            .iter()
+            .flat_map(|o| &o.praesentationen)
+            .chain(&uebersicht.ohne_ordner)
+        {
+            let mut angaben = bereich.lies_angaben(&p.id)?;
+            if !betrachter.darf_sehen(&angaben.sicht) {
+                continue;
+            }
+            let roh = ablage::lies_bytes(&p.datei)?;
+            let (daten, folien) = match angaben.art {
+                Dateiart::Pptx => {
+                    let k =
+                        spielerkopie::pptx_fuer_spieler(&roh, &|k| sichtbare_artikel.contains(k))
+                            .map_err(|_| Fehler::KeinePraesentation(p.name.clone()))?;
+                    (k.daten, Some(k.folien))
+                }
+                Dateiart::Pdf => (roh, None),
+            };
+            angaben.sicht = crate::sicht::Sicht::Alle;
+            angaben.weitere.clear();
+            angaben.verweise = std::mem::take(&mut angaben.verweise)
+                .into_iter()
+                .filter(|v| sichtbare_artikel.contains(&v.artikel))
+                .filter_map(|mut v| {
+                    if let Some(f) = &folien {
+                        v.folie = f.get(v.folie as usize).copied().flatten()?;
+                    }
+                    Some(v)
+                })
+                .collect();
+            let vorne_p = format!("{}/{}", pr::ORDNER, p.id);
+            text(
+                format!("{vorne_p}/{}", pr::ANGABEN),
+                toml::to_string(&angaben)
+                    .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+                    .into_bytes(),
+            );
+            let datei = format!("{vorne_p}/{}.{}", pr::DATEI, angaben.art.endung());
+            text(datei.clone(), daten);
+            entwurf.praesentationen.insert(format!("{vorne}{datei}"));
+            drin.insert(p.id.clone());
+        }
+        if !drin.is_empty() {
+            // Ordner ohne sichtbare Präsentation fallen weg, samt Namen.
+            let mut ordnung = bereich.praesentationsordnung()?;
+            for o in &mut ordnung.ordner {
+                o.praesentationen.retain(|id| drin.contains(id));
+            }
+            ordnung.ordner.retain(|o| !o.praesentationen.is_empty());
+            ordnung.ohne_ordner.retain(|id| drin.contains(id));
+            text(
+                format!("{}/{}", pr::ORDNER, pr::ORDNUNG),
+                toml::to_string(&ordnung)
+                    .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+                    .into_bytes(),
+            );
         }
 
         // Benutzt ist ein Medium, wenn irgendeine Textdatei des Bereichs es
@@ -644,6 +720,10 @@ impl Datenordner {
             .iter()
             .filter(|(rel, _)| entwurf.artikel.contains_key(*rel))
             .count();
+        let praesentationen = mitnehmen
+            .iter()
+            .filter(|(rel, _)| entwurf.praesentationen.contains(*rel))
+            .count();
         Ok(Erstellt {
             bytes: fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0),
             datei: ziel,
@@ -653,6 +733,7 @@ impl Datenordner {
             bilder,
             gesperrte_bilder: gesperrte,
             freigegebene_bilder: inhalt.freigaben.len(),
+            praesentationen,
             entfernt: inhalt.entfernt.len(),
         })
     }

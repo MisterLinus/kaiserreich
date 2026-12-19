@@ -143,6 +143,11 @@ export class Zustand {
   absturzHinweis = $state(false);
   /** Wie weit das Einlesen der Wikis nach dem Start ist; `null`, wenn nichts läuft. */
   wikiLaden = $state<{ fertig: number; gesamt: number } | null>(null);
+  /**
+   * Ob das Wiki beim Start vorgelesen ist (Schritt 11). Solange es läuft,
+   * bleibt „Weiter“ im Hauptmenü grau; scheitert es, geht es trotzdem weiter.
+   */
+  wikiVorgelesen = $state<"laeuft" | "fertig" | "fehler">("fertig");
   /** Wie viele neue Fehler es in dieser Sitzung gab, seit jemand hingesehen hat. */
   neueFehler = $state(0);
   /** Wie viele Fehlerberichte gerade offen sind; dann braucht es keinen Hinweis. */
@@ -282,9 +287,16 @@ export class Zustand {
       }
       this.menue = await ladeHauptmenue().catch(() => null);
       this.schoner = await Promise.resolve(ladeSchoner()).catch(() => null);
+      if (bedienung.hauptfenster) {
+        // Die Wikis werden gleich im Hintergrund gelesen, auch bei Spielern;
+        // ein Balken zeigt, wie weit. Bis dahin wartet „Weiter“.
+        this.wikiVorgelesen = "laeuft";
+        Promise.resolve(waermeWikiVor()).then(
+          () => (this.wikiVorgelesen = "fertig"),
+          () => (this.wikiVorgelesen = "fehler"),
+        );
+      }
       if (bedienung.hauptfenster && this.rolle === "admin") {
-        // Die Wikis werden gleich im Hintergrund gelesen; ein Balken zeigt, wie weit.
-        Promise.resolve(waermeWikiVor()).catch(() => {});
         // Hat die letzte Sicherung nicht geklappt, soll das nicht untergehen.
         Promise.resolve(ladeSicherung())
           .then((stand) => this.#pruefeSicherung(stand))
