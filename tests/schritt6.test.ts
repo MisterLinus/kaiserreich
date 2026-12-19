@@ -282,6 +282,34 @@ describe("Historikbaum ansehen", () => {
     await fireEvent.pointerUp(window, { clientX: 112, clientY: 10 });
   });
 
+  it("zeigt unten eine Scrollleiste, die zur Ansicht passt (Schritt 9)", async () => {
+    const z = zustand();
+    const { container } = render(MitSeite, { zustand: z, seite: "historik:bereich1:hist00001" });
+    await screen.findByRole("heading", { name: "Länder der Welt" });
+    const leiste = screen.getByRole("scrollbar", { name: "Position im Zeitraum" });
+    const schieber = leiste.querySelector(".schieber") as HTMLElement;
+    const wert = () => Number(leiste.getAttribute("aria-valuenow"));
+    const balkenLinks = () => (container.querySelector(".balken") as HTMLElement).style.left;
+    expect(parseFloat(schieber.style.width), "der Schieber ist so breit wie der sichtbare Teil").toBeGreaterThan(0);
+    const vorher = { wert: wert(), balken: balkenLinks() };
+
+    // Pfeiltaste: Schieber und Balken wandern gemeinsam.
+    await fireEvent.keyDown(leiste, { key: "ArrowRight" });
+    expect(wert()).toBeGreaterThan(vorher.wert);
+    expect(balkenLinks(), "die Ansicht folgt der Leiste").not.toBe(vorher.balken);
+    await fireEvent.keyDown(leiste, { key: "ArrowLeft" });
+    expect(wert()).toBe(vorher.wert);
+
+    // Ziehen am Schieber verschiebt die Ansicht, ein Klick in die Leiste springt.
+    await fireEvent.pointerDown(schieber, { button: 0, clientX: 0, pointerId: 1 });
+    await fireEvent.pointerMove(schieber, { clientX: 1, pointerId: 1 });
+    await fireEvent.pointerUp(schieber, { clientX: 1, pointerId: 1 });
+    expect(wert()).toBeGreaterThan(vorher.wert);
+    leiste.getBoundingClientRect = () => ({ left: 0, width: 200, top: 0, height: 10, right: 200, bottom: 10, x: 0, y: 0, toJSON: () => ({}) });
+    await fireEvent.click(leiste, { clientX: 0 });
+    expect(wert(), "ganz links").toBe(0);
+  });
+
   it("zeigt Spielern keine Werkzeuge", async () => {
     render(MitSeite, { zustand: zustand("spieler"), seite: "historik:bereich1:hist00001" });
     await screen.findByRole("heading", { name: "Länder der Welt" });

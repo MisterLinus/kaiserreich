@@ -31,6 +31,13 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "spieler_zweifaktor_beginnen",
     "spieler_zweifaktor_bestaetigen",
     "spieler_zweifaktor_entfernen",
+    // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
+    // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
+    "schutz_ist_spielleitung",
+    "schutz_gemerkt_anmelden",
+    // Die Spieleransicht verlassen. Der Befehl prüft selbst, dass die
+    // Spielleitung angemeldet ist; ein Spieler kommt damit nirgends hin.
+    "ansicht_als",
     // Wo die Daten liegen, für die Anzeige im Fenster
     "datenort",
     // Fenster, Aussehen und Tabs dieses Geräts
@@ -111,6 +118,28 @@ mod tests {
             alle.len()
         );
         assert!(alle.iter().all(|b| darf(&Betrachter::Spielleiter, b)));
+    }
+
+    #[test]
+    fn freigaben_und_das_eigene_konto_bleiben_der_spielleitung() {
+        // Schritt 9: In der Spieleransicht ist die Spielleitung ein Spieler.
+        // Dann setzt sie keine Freigabe, sieht keine Übersicht „Was sieht …“
+        // und benennt ihr Konto nicht um; zurück geht es über „ansicht_als“.
+        for b in [
+            "wiki_sichten_setzen",
+            "wiki_freigaben_fuer",
+            "spielleitung_benennen",
+            "spielleitung_gruppen",
+            "konten_stand",
+        ] {
+            assert!(alle_befehle().iter().any(|x| x == b), "„{b}“ gibt es nicht");
+            assert!(!darf(&spieler(), b), "„{b}“ ist für Spieler zu");
+            assert!(darf(&Betrachter::Spielleiter, b));
+        }
+        assert!(
+            darf(&spieler(), "ansicht_als"),
+            "der Weg zurück zur Spielleitung bleibt offen"
+        );
     }
 
     #[test]

@@ -95,12 +95,12 @@ export class Arbeitsflaeche {
     return true;
   }
 
-  /** Öffnet eine Seite in einem neuen Tab. */
-  oeffne(seite: string = STARTSEITE, bereich: number = this.fokus) {
+  /** Öffnet eine Seite in einem neuen Tab. Mit `vorn = false` bleibt der jetzige Tab vorn (Mittelklick). */
+  oeffne(seite: string = STARTSEITE, bereich: number = this.fokus, vorn = true) {
     const b = this.bereiche[bereich] ?? this.bereiche[0];
     const tab = this.#neuerTab(seite);
     b.tabs.push(tab);
-    b.aktiv = tab.nr;
+    if (vorn) b.aktiv = tab.nr;
   }
 
   waehle(bereich: number, nr: number) {

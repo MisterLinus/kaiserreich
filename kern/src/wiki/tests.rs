@@ -581,7 +581,7 @@ fn speichern_behaelt_was_der_editor_nicht_kennt_und_zieht_um() {
     e.unter = Some("Held".into());
     e.von = Some("200 v.d.g.K".into());
     e.absaetze[3].text = "Sie lebt in Eishafen.".into();
-    e.absaetze.push(Absatzeingabe { id: None, text: "Geheimer Nachtrag.\n\nUnd noch einer.".into(), nur_spielleitung: true, beitrag: false });
+    e.absaetze.push(Absatzeingabe { id: None, text: "Geheimer Nachtrag.\n\nUnd noch einer.".into(), nur_spielleitung: true, freigabe: None, beitrag: false });
     e.absaetze[1].nur_spielleitung = false;
     let g = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
     assert!(g.verschoben);
@@ -786,6 +786,35 @@ fn unter_kategorien_umbenennen_und_artikel_umhaengen() {
     assert_eq!((zora.kopf.typ.as_str(), zora.kopf.unter.as_deref()), ("voelker", Some("Sterbliche")));
     assert!(b.artikel_ordner().join("Völker/Sterbliche/Zora.md").exists());
     assert!(verschiebe_artikel(&b, &v, &["zora00001".into()], "gibtsnicht", None).is_err());
+}
+
+#[test]
+fn freigabe_fuer_viele_artikel_setzen_und_zuruecknehmen() {
+    use super::aufbauen::setze_sichten;
+    use crate::sicht::Sicht;
+    let (_ort, b, mut v) = bereich_mit_welt();
+    let kurt = Kennung::parse("kurt00001").unwrap();
+    let zora = Kennung::parse("zora00001").unwrap();
+    let vorher = |v: &Verzeichnis, k: &Kennung| {
+        let a = v.lies(k).unwrap();
+        (a.kopf.titel.clone(), a.absaetze.iter().map(|x| x.text.clone()).collect::<Vec<_>>(), a.kopf.absaetze.clone(), a.kopf.felder.clone())
+    };
+    let (kurt_alt, zora_alt) = (vorher(&v, &kurt), vorher(&v, &zora));
+    let frei = Sicht::Auswahl { spieler: vec![Kennung::parse("konto00001").unwrap()], gruppen: vec![] };
+    let alt = setze_sichten(&b, &v, &[("kurt00001".into(), frei.clone()), ("zora00001".into(), frei.clone())]).unwrap();
+    assert_eq!(alt.len(), 2);
+    v.aktualisiere().unwrap();
+    assert_eq!(v.lies(&kurt).unwrap().kopf.sicht, frei);
+    assert_eq!(v.lies(&zora).unwrap().kopf.sicht, frei);
+    assert_eq!(vorher(&v, &kurt), kurt_alt, "eine Freigabe ändert keinen Text");
+    assert_eq!(vorher(&v, &zora), zora_alt);
+
+    // Strg+Z: die alten Werte zurück.
+    setze_sichten(&b, &v, &alt).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.lies(&kurt).unwrap().kopf.sicht, alt[0].1);
+    assert_eq!(v.lies(&zora).unwrap().kopf.sicht, alt[1].1);
+    assert!(setze_sichten(&b, &v, &[("gibtsnicht1".into(), Sicht::Alle)]).is_err());
 }
 
 #[test]
@@ -1187,8 +1216,10 @@ fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
     roh.personen.push(Baumperson { id: "kurt00001".into(), name: None, rahmen: None, x: 200.0, y: 0.0 });
     roh.personen.push(Baumperson { id: "zora00001".into(), name: None, rahmen: None, x: 100.0, y: 320.0 });
     roh.personen.push(Baumperson { id: "platz-1".into(), name: Some(" Unbekannte Mutter ".into()), rahmen: None, x: 0.0, y: -320.0 });
+    roh.oberhaupt = Some("kurt00001".into());
     w.speichere_stammbaum(&baum, roh).unwrap();
     let w = wiki!();
+    assert_eq!(w.stammbaum(&baum).unwrap().roh.oberhaupt.as_deref(), Some("kurt00001"), "das Familienoberhaupt bleibt gespeichert");
     // Zora ist Kind von Berta, von Kurts Seite gespeichert als Kind; Berta ist Kind des Platzhalters.
     w.knuepfe(&baum, "kurt00001", "kind", "zora00001", None, false).unwrap();
     w.knuepfe(&baum, "zora00001", "eltern", "berta0001", None, true).unwrap();
@@ -2399,7 +2430,7 @@ fn unlesbare_feldzeit_wird_nicht_still_verworfen() {
     let vorher = fs::read(&datei).unwrap();
     let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
     let mut e = w.entwurf("zwerg0001").unwrap();
-    let zeile = |von: &str| super::schreiben::Werteingabe { wert: "eisvolk01".into(), rolle: None, von: Some(von.into()), bis: None, nur_spielleitung: false };
+    let zeile = |von: &str| super::schreiben::Werteingabe { wert: "eisvolk01".into(), rolle: None, von: Some(von.into()), bis: None, nur_spielleitung: false, freigabe: None };
     let feld = |e: &mut super::schreiben::Entwurf| -> usize {
         if let Some(i) = e.felder.iter().position(|f| f.kennung == "mitgliedschaft") {
             i
@@ -2507,7 +2538,7 @@ fn codewortwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
             "Grafenbaum",
             "welt",
             "Orte",
-            "stammbaum:\n  rahmen: holz\n  personen:\n  - { id: graf00001, x: 0, y: 0 }\n  - { id: zora00001, x: 100, y: 0 }\n  - { id: xylofantkind, x: 50, y: 100 }\n  - { id: platz-1, name: Unbekannte Mutter, x: 200, y: 0 }\n  linien:\n  - { von: graf00001, art: ehe, nach: platz-1, name: Xylofantlinie, sicht: spielleiter }\n  - { von: zora00001, art: ehe, nach: platz-1 }\n  weiter:\n  - { personen: [graf00001, zora00001], baum: xylofbaum }\n  - { personen: [zora00001], baum: baum00002 }\n",
+            "stammbaum:\n  rahmen: holz\n  oberhaupt: xylofantkind\n  personen:\n  - { id: graf00001, x: 0, y: 0 }\n  - { id: zora00001, x: 100, y: 0 }\n  - { id: xylofantkind, x: 50, y: 100 }\n  - { id: platz-1, name: Unbekannte Mutter, x: 200, y: 0 }\n  linien:\n  - { von: graf00001, art: ehe, nach: platz-1, name: Xylofantlinie, sicht: spielleiter }\n  - { von: zora00001, art: ehe, nach: platz-1 }\n  weiter:\n  - { personen: [graf00001, zora00001], baum: xylofbaum }\n  - { personen: [zora00001], baum: baum00002 }\n",
             "",
         ),
     );
@@ -2629,6 +2660,7 @@ fn spieler_bekommen_kein_einziges_geheimnis_zu_sehen() {
     assert_eq!(baum.linien.iter().filter(|l| l.im_baum).count(), 1, "die geheime Linie fehlt, die offene bleibt");
     assert_eq!(baum.verweise.iter().map(|p| p.baum.as_str()).collect::<Vec<_>>(), ["baum00002"], "der Pfeil zum geheimen Baum fehlt, der offene bleibt");
     assert_eq!(baum.roh.weiter.len(), 1, "auch die gespeicherte Fassung verrät den geheimen Baum nicht");
+    assert_eq!(baum.roh.oberhaupt, None, "ein geheimes Familienoberhaupt verrät sich nicht, der Baum öffnet wie ohne");
     let h = w.historikbaum("hist00001", &einst).unwrap();
     assert_eq!(h.zeilen.iter().map(|z| z.id.as_str()).collect::<Vec<_>>(), ["zeile-offen"], "geheime Zeilen fehlen samt allem, was unter ihnen hängt");
     assert_eq!(h.zeilen[0].marken.iter().map(|m| (m.kennung.as_str(), m.art.as_str())).collect::<Vec<_>>(), [("graf00001", "geburt")], "geheime Ereignisse fehlen");
@@ -3004,4 +3036,98 @@ fn artikelzeit_aus_dem_balken_behaelt_die_genauigkeit_und_laesst_sich_zurueckneh
     w.setze_artikelzeit("reich0001", alt).unwrap();
     v.aktualisiere().unwrap();
     assert_eq!(v.lies(&Kennung::parse("reich0001").unwrap()).unwrap().kopf.zeit, vorher);
+}
+
+// ---------- Freigaben je Spieler und Gruppe (Schritt 9) ----------
+
+#[test]
+fn freigaben_je_spieler_und_gruppe() {
+    use crate::sicht::{Betrachter, Freigabe};
+    let (ort, mut v, aufbau) = codewortwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let anna = Kennung::parse("annaanna").unwrap();
+    let ben = Kennung::parse("benbenben").unwrap();
+    let runde = Kennung::parse("runde0001").unwrap();
+    let als = |konto: &Kennung, gruppen: Vec<Kennung>| Betrachter::Spieler { konto: konto.clone(), gruppen };
+    let datei = ort.path().join("Lebewesen/NPC/Berta.md");
+    let text_vorher = Artikel::lies_datei(&datei).unwrap().absaetze.iter().map(|a| a.text.clone()).collect::<Vec<_>>();
+
+    // Berta wird geheim, aber für Anna freigegeben; ihr letzter Absatz ist
+    // geheim und für die Gruppe „Runde“ freigegeben.
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    e.nur_spielleitung = true;
+    e.freigabe = Some(Freigabe { spieler: vec![anna.clone()], gruppen: vec![runde.clone()] });
+    e.absaetze[3].nur_spielleitung = true;
+    e.absaetze[3].freigabe = Some(Freigabe { spieler: vec![], gruppen: vec![runde.clone()] });
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+
+    let a = Artikel::lies_datei(&datei).unwrap();
+    assert_eq!(a.kopf.sicht, Sicht::Auswahl { spieler: vec![anna.clone()], gruppen: vec![runde.clone()] });
+    assert_eq!(a.absaetze.iter().map(|a| a.text.clone()).collect::<Vec<_>>(), text_vorher, "eine Freigabe ändert keinen Text");
+    // Der Editor zeigt die Freigabe wieder an.
+    let e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    assert!(e.nur_spielleitung);
+    assert_eq!(e.freigabe.as_ref().map(|f| f.spieler.clone()), Some(vec![anna.clone()]));
+    assert_eq!(e.absaetze[3].freigabe.as_ref().map(|f| f.gruppen.clone()), Some(vec![runde.clone()]));
+
+    let erster = "sie lebt in".to_string();
+    assert!(text_vorher[3].to_lowercase().starts_with(&erster));
+    let sieht = |b: &Betrachter| {
+        let sicht = v.fuer(b);
+        let w = Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst);
+        w.ansicht("berta0001", &einst).ok().map(|x| x.absaetze.iter().map(|a| a.html.to_lowercase()).collect::<String>())
+    };
+    // Anna sieht Berta, aber nicht den Absatz der Runde.
+    let fuer_anna = sieht(&als(&anna, vec![])).expect("Anna sieht den für sie freigegebenen Artikel");
+    assert!(!fuer_anna.contains(&erster), "der Absatz gehört nur der Runde");
+    // Ben sieht Berta nicht, außer er ist in der Runde; dann auch den Absatz.
+    assert!(sieht(&als(&ben, vec![])).is_none(), "ein Artikel für A erscheint nicht bei B");
+    let fuer_ben = sieht(&als(&ben, vec![runde.clone()])).expect("in der Gruppe sieht Ben, was der Gruppe gehört");
+    assert!(fuer_ben.contains(&erster));
+    // In der Fassung eines Spielers verrät nichts, wer sonst noch etwas sieht.
+    let sicht = v.fuer(&als(&ben, vec![runde.clone()]));
+    let roh = sicht.lies(&Kennung::parse("berta0001").unwrap()).unwrap().schreibe().unwrap();
+    assert!(!roh.contains("annaanna") && !roh.contains("runde0001"), "{roh}");
+    assert!(!sicht.finde_str("berta0001").unwrap().nur_spielleitung, "für den Spieler ist es kein Geheimnis");
+
+    // „Was sieht …“: die Übersicht der Spielleitung je Spieler und Gruppe.
+    let eintrag = |b: &Betrachter| v.freigaben_fuer(b).into_iter().find(|e| e.kennung.als_str() == "berta0001");
+    let fuer_anna = eintrag(&als(&anna, vec![])).expect("Anna ist Berta freigegeben");
+    assert!(fuer_anna.artikel && fuer_anna.absaetze == 0, "{fuer_anna:?}");
+    let fuer_runde = eintrag(&als(&ben, vec![runde.clone()])).expect("der Runde ist Berta freigegeben");
+    assert!(fuer_runde.artikel && fuer_runde.absaetze == 1, "{fuer_runde:?}");
+    assert!(eintrag(&als(&ben, vec![])).is_none(), "Ben allein ist nichts freigegeben");
+    assert!(v.freigaben_fuer(&als(&ben, vec![])).iter().all(|e| !e.titel.to_lowercase().contains("xylofant")), "nichts Geheimes ohne Freigabe");
+
+    // „Für alle“ hebt die Freigabe auf; „Nur Spielleitung“ ohne Auswahl auch.
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    e.freigabe = Some(Freigabe::default());
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    assert_eq!(Artikel::lies_datei(&datei).unwrap().kopf.sicht, Sicht::Spielleiter);
+}
+
+#[test]
+fn geheime_monde_und_feste_fuer_einzelne_spieler() {
+    let (ort, mut v, _aufbau) = codewortwelt();
+    let grund = ort.path().join("Welt-Zeit/Kalender/Grund.md");
+    let text = fs::read_to_string(&grund)
+        .unwrap()
+        .replace("{ name: Xylofantmond, zyklus: 3, nur_spielleitung: true }", "{ name: Xylofantmond, zyklus: 3, nur_spielleitung: true, freigabe: { spieler: [annaanna] } }")
+        .replace("{ name: Xylofantfest, monat: 1, tag: 2, nur_spielleitung: true }", "{ name: Xylofantfest, monat: 1, tag: 2, nur_spielleitung: true, freigabe: { gruppen: [runde0001] } }");
+    fs::write(&grund, text).unwrap();
+    v.aktualisiere().unwrap();
+    let kalender = |b: &crate::sicht::Betrachter| {
+        let sicht = v.fuer(b);
+        let e = sicht.eintraege().find(|e| e.titel.to_lowercase().contains("grund")).map(|e| e.kennung.clone()).unwrap();
+        sicht.lies(&e).unwrap().schreibe().unwrap().to_lowercase()
+    };
+    let anna = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("annaanna").unwrap(), gruppen: vec![] };
+    let runde = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("benbenben").unwrap(), gruppen: vec![Kennung::parse("runde0001").unwrap()] };
+    let k = kalender(&anna);
+    assert!(k.contains("xylofantmond") && !k.contains("xylofantfest"), "{k}");
+    assert!(!k.contains("nur_spielleitung") && !k.contains("annaanna"), "die Freigabe selbst verrät nichts: {k}");
+    let k = kalender(&runde);
+    assert!(!k.contains("xylofantmond") && k.contains("xylofantfest"), "{k}");
 }

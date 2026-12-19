@@ -8,8 +8,9 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Freigabewahl from "../design/Freigabewahl.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, kalenderAusDatei, ladeKalender, speichereKalender, waehleBild, type Betroffen, type Bezug, type Fest, type Kalenderregeln, type Mond } from "../lib/kern";
+  import { fehlertext, kalenderAusDatei, ladeKalender, speichereKalender, waehleBild, type Betroffen, type Bezug, type Fest, type Freigabe, type Kalenderregeln, type Mond } from "../lib/kern";
   import { MONATSFARBEN, monatsfarbe } from "../lib/kalenderansicht";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import { artikelseite, ladeUebersicht } from "../lib/wiki.svelte";
@@ -20,8 +21,8 @@
   const z = holeZustand();
 
   type Zeile = { name: string; tage: number; farbe?: string | null };
-  type Mondzeile = { name: string; zyklus: number; farbe: string; versatz: number; nur_spielleitung: boolean; bild: string };
-  type Festzeile = { name: string; monat: number; tag: number; tage: number; nur_spielleitung: boolean };
+  type Mondzeile = { name: string; zyklus: number; farbe: string; versatz: number; nur_spielleitung: boolean; freigabe: Freigabe | null; bild: string };
+  type Festzeile = { name: string; monat: number; tag: number; tage: number; nur_spielleitung: boolean; freigabe: Freigabe | null };
   type Jahreszeit = { name: string; monat: number; tag: number };
   type Rhythmus = { name: string; jahre: string; ab: number; unter_namen: boolean };
   type Formular = {
@@ -79,8 +80,8 @@
       jahr: r.jahr ?? "",
       jahr_vor: r.jahr_vor ?? "",
       rhythmen: (r.rhythmen ?? []).map((x) => ({ name: x.name, jahre: x.jahre.join("\n"), ab: x.ab ?? 1, unter_namen: !!x.unter_namen })),
-      monde: (r.monde ?? []).map((m) => ({ name: m.name, zyklus: m.zyklus, farbe: m.farbe ?? "", versatz: m.versatz ?? 0, nur_spielleitung: !!m.nur_spielleitung, bild: m.bild ?? "" })),
-      feste: (r.feste ?? []).map((x) => ({ name: x.name, monat: x.monat, tag: x.tag ?? 1, tage: x.tage ?? 1, nur_spielleitung: !!x.nur_spielleitung })),
+      monde: (r.monde ?? []).map((m) => ({ name: m.name, zyklus: m.zyklus, farbe: m.farbe ?? "", versatz: m.versatz ?? 0, nur_spielleitung: !!m.nur_spielleitung, freigabe: m.freigabe ?? null, bild: m.bild ?? "" })),
+      feste: (r.feste ?? []).map((x) => ({ name: x.name, monat: x.monat, tag: x.tag ?? 1, tage: x.tage ?? 1, nur_spielleitung: !!x.nur_spielleitung, freigabe: x.freigabe ?? null })),
       bild_jahr: r.bild_jahr ?? "",
       bild_monat: r.bild_monat ?? "",
     };
@@ -104,14 +105,18 @@
       rhythmen: f.rhythmen.filter((r) => r.name.trim()).map((r) => ({ name: r.name.trim(), jahre: liste(r.jahre), ab: Number(r.ab) || 1, unter_namen: r.unter_namen })),
       monde: f.monde
         .filter((m) => m.name.trim())
-        .map((m): Mond => ({ name: m.name.trim(), zyklus: Number(m.zyklus) || 0, farbe: m.farbe.trim() || null, versatz: Number(m.versatz) || 0, nur_spielleitung: m.nur_spielleitung, ...(m.bild ? { bild: m.bild } : {}) })),
+        .map((m): Mond => ({ name: m.name.trim(), zyklus: Number(m.zyklus) || 0, farbe: m.farbe.trim() || null, versatz: Number(m.versatz) || 0, nur_spielleitung: m.nur_spielleitung, ...frei(m), ...(m.bild ? { bild: m.bild } : {}) })),
       feste: f.feste
         .filter((x) => x.name.trim())
-        .map((x): Fest => ({ name: x.name.trim(), monat: Number(x.monat), tag: Number(x.tag) || 1, tage: Number(x.tage) || 1, nur_spielleitung: x.nur_spielleitung })),
+        .map((x): Fest => ({ name: x.name.trim(), monat: Number(x.monat), tag: Number(x.tag) || 1, tage: Number(x.tage) || 1, nur_spielleitung: x.nur_spielleitung, ...frei(x) })),
       ...(f.bild_jahr ? { bild_jahr: f.bild_jahr } : {}),
       ...(f.bild_monat ? { bild_monat: f.bild_monat } : {}),
     };
   }
+
+  /** Eine Freigabe zählt nur bei geheimen Monden und Festen, und nur, wenn sie jemanden nennt. */
+  const frei = (x: { nur_spielleitung: boolean; freigabe: Freigabe | null }) =>
+    x.nur_spielleitung && x.freigabe && x.freigabe.spieler.length + x.freigabe.gruppen.length > 0 ? { freigabe: x.freigabe } : {};
 
   /** Ein Bild aussuchen; es landet im Medienordner des Wikis. */
   async function bild(setze: (pfad: string) => void) {
@@ -357,12 +362,13 @@
           <input type="text" class="kurz" aria-label={`Farbe von ${m.name || "Mond"}`} placeholder="Farbe" bind:value={m.farbe} />
           <label class="klein">Versatz <input type="number" class="zahl" aria-label={`Versatz von ${m.name || "Mond"}`} bind:value={m.versatz} /></label>
           <Schalter beschriftung="Nur Spielleitung" bind:an={m.nur_spielleitung} />
+          <Freigabewahl geheim={m.nur_spielleitung} bind:freigabe={m.freigabe} beschriftung="Den Mond trotzdem sehen" />
           <Knopf art="still" onclick={() => bild((p) => (m.bild = p))} aria-label={`Bild für ${m.name || "Mond"} wählen`}>{m.bild ? `Bild: ${dateiname(m.bild)}` : "Bild wählen"}</Knopf>
           {#if m.bild}<Knopf art="still" onclick={() => (m.bild = "")} aria-label={`Bild von ${m.name || "Mond"} entfernen`}>Bild entfernen</Knopf>{/if}
           <Knopf art="still" onclick={() => f!.monde.splice(i, 1)}>Entfernen</Knopf>
         </div>
       {/each}
-      <div><Knopf art="still" onclick={() => f!.monde.push({ name: "", zyklus: 30, farbe: "", versatz: 0, nur_spielleitung: false, bild: "" })}>Mond hinzufügen</Knopf></div>
+      <div><Knopf art="still" onclick={() => f!.monde.push({ name: "", zyklus: 30, farbe: "", versatz: 0, nur_spielleitung: false, freigabe: null, bild: "" })}>Mond hinzufügen</Knopf></div>
     </Karte>
 
     <Karte titel="Bilder der Kalenderansicht">
@@ -392,10 +398,11 @@
           </select>
           <label class="klein">Dauer <input type="number" min="1" class="zahl" aria-label="Dauer in Tagen" bind:value={x.tage} /> Tage</label>
           <Schalter beschriftung="Nur Spielleitung" bind:an={x.nur_spielleitung} />
+          <Freigabewahl geheim={x.nur_spielleitung} bind:freigabe={x.freigabe} beschriftung="Das Fest trotzdem sehen" />
           <Knopf art="still" onclick={() => f!.feste.splice(i, 1)}>Entfernen</Knopf>
         </div>
       {/each}
-      <div><Knopf art="still" onclick={() => f!.feste.push({ name: "", monat: 1, tag: 1, tage: 1, nur_spielleitung: false })}>Fest hinzufügen</Knopf></div>
+      <div><Knopf art="still" onclick={() => f!.feste.push({ name: "", monat: 1, tag: 1, tage: 1, nur_spielleitung: false, freigabe: null })}>Fest hinzufügen</Knopf></div>
     </Karte>
   </div>
 

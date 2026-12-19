@@ -23,7 +23,7 @@ use crate::aufbau::{Aufbau, Feldart};
 use crate::dateiname::{dateiname, freier_pfad};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::{AbsatzId, Kennung};
-use crate::sicht::Sicht;
+use crate::sicht::{Freigabe, Sicht};
 use crate::zeit::{Weltdatum, Zeitraum};
 
 /// Schlüssel im Kopf für die Karten, die unter einem Artikel stehen. Fehlt
@@ -41,6 +41,8 @@ pub struct Werteingabe {
     pub von: Option<String>,
     pub bis: Option<String>,
     pub nur_spielleitung: bool,
+    /// Spieler und Gruppen, die den geheimen Wert trotzdem sehen (Schritt 9).
+    pub freigabe: Option<Freigabe>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -57,6 +59,8 @@ pub struct Absatzeingabe {
     pub id: Option<String>,
     pub text: String,
     pub nur_spielleitung: bool,
+    /// Spieler und Gruppen, die den geheimen Absatz trotzdem sehen.
+    pub freigabe: Option<Freigabe>,
     /// Hier beginnt ein Beitrag.
     pub beitrag: bool,
 }
@@ -75,6 +79,9 @@ pub struct Entwurf {
     pub uebergeordnet: Option<String>,
     #[serde(default)]
     pub nur_spielleitung: bool,
+    /// Spieler und Gruppen, die den geheimen Artikel trotzdem sehen.
+    #[serde(default)]
+    pub freigabe: Option<Freigabe>,
     #[serde(default)]
     pub stand: Option<String>,
     #[serde(default)]
@@ -198,16 +205,6 @@ fn ist_geheim(sicht: Option<&Sicht>) -> bool {
     sicht.is_some_and(|s| *s != Sicht::Alle)
 }
 
-/// Der neue Wert der Sichtbarkeit: Eine Auswahl von Spielern bleibt erhalten,
-/// solange „geheim“ angehakt bleibt.
-fn sicht_nach(alt: Option<&Sicht>, geheim: bool) -> Option<Sicht> {
-    match (alt, geheim) {
-        (Some(s @ Sicht::Auswahl { .. }), true) => Some(s.clone()),
-        (_, true) => Some(Sicht::Spielleiter),
-        (_, false) => None,
-    }
-}
-
 impl Wiki<'_> {
     /// Liest einen Artikel als Entwurf für den Editor.
     pub fn entwurf(&self, kennung: &str) -> Ergebnis<Entwurf> {
@@ -228,6 +225,7 @@ impl Wiki<'_> {
                             von: a.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
                             bis: a.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
                             nur_spielleitung: ist_geheim(a.sicht.as_ref()),
+                            freigabe: a.sicht.as_ref().and_then(Sicht::freigabe),
                         })
                     })
                     .collect(),
@@ -244,6 +242,7 @@ impl Wiki<'_> {
                 id: a.id.as_ref().map(|i| i.to_string()),
                 text: a.text.clone(),
                 nur_spielleitung: ist_geheim(a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref())),
+                freigabe: a.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()).and_then(Sicht::freigabe),
                 beitrag: a.id.as_ref().and_then(|id| k.absaetze.get(id)).is_some_and(|x| x.beitrag),
             })
             .collect();
@@ -264,6 +263,7 @@ impl Wiki<'_> {
             unter: k.unter.clone(),
             uebergeordnet: k.uebergeordnet.as_ref().map(|u| u.als_str().to_string()),
             nur_spielleitung: k.sicht != Sicht::Alle,
+            freigabe: k.sicht.freigabe(),
             stand: k.stand.clone(),
             tags: k.tags.clone(),
             weitere_namen: k.namen.clone(),
@@ -427,7 +427,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         Some(u) => Some(Kennung::parse(u)?).filter(|u| *u != kennung),
         None => None,
     };
-    k.sicht = sicht_nach(Some(&k.sicht), entwurf.nur_spielleitung).unwrap_or(Sicht::Alle);
+    k.sicht = Sicht::nach_wahl(Some(&k.sicht), entwurf.nur_spielleitung, entwurf.freigabe.as_ref()).unwrap_or(Sicht::Alle);
     k.stand = entwurf.stand.clone().filter(|s| !s.trim().is_empty());
     k.tags = entwurf.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
     k.namen = super::verlinkung::sauber(&entwurf.weitere_namen);
@@ -519,7 +519,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
                 angaben.push(Angabe {
                     wert: text_oder_zahl(art, &w.wert),
                     zeit: (von.is_some() || bis.is_some()).then(|| Zeitraum { von, bis, kalender: frueher.and_then(|a| a.zeit.as_ref()).and_then(|z| z.kalender.clone()) }),
-                    sicht: sicht_nach(alte_sicht, w.nur_spielleitung),
+                    sicht: Sicht::nach_wahl(alte_sicht, w.nur_spielleitung, w.freigabe.as_ref()),
                     rolle: w.rolle.as_ref().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
                 });
             }
@@ -539,7 +539,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     let alte_absaetze = artikel.absaetze.clone();
     let alte_angaben = artikel.kopf.absaetze.clone();
     // Je Absatz: geheim, und ob dort ein Beitrag beginnt (None: wie bisher).
-    let mut neue: Vec<(Absatz, bool, Option<bool>)> = Vec::new();
+    let mut neue: Vec<(Absatz, bool, Option<bool>, Option<Freigabe>)> = Vec::new();
     // Je Block des Entwurfs: an welcher Stelle sein erster Absatz steht.
     let mut erste: Vec<(usize, usize)> = Vec::new();
     match &entwurf.quelltext {
@@ -550,7 +550,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             for (t, id) in teile.into_iter().zip(ids) {
                 let geheim = id.as_ref().map(|i| alte_angaben.get(i).is_some_and(|a| ist_geheim(a.sicht.as_ref())));
                 geheim_je.push(geheim);
-                neue.push((Absatz { id, text: t }, geheim.unwrap_or(false), None));
+                neue.push((Absatz { id, text: t }, geheim.unwrap_or(false), None, None));
             }
             // Ein neuer Absatz ohne frühere ID entsteht meist, weil ein Absatz
             // geteilt wurde; die alte ID bleibt dann bei einem der Teile. Steht
@@ -570,7 +570,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
                 // Ein Block mit Leerzeilen darin wird zu mehreren Absätzen; die ID bleibt beim ersten.
                 for (i, teil) in text::zerlege(&e.text).into_iter().enumerate() {
                     let id = if i == 0 { e.id.as_deref().and_then(|x| AbsatzId::parse(x).ok()).filter(|x| vergeben.insert(x.clone())) } else { None };
-                    neue.push((Absatz { id, text: teil.text }, e.nur_spielleitung, Some(i == 0 && e.beitrag)));
+                    neue.push((Absatz { id, text: teil.text }, e.nur_spielleitung, Some(i == 0 && e.beitrag), e.freigabe.clone()));
                     if i == 0 {
                         erste.push((block, neue.len() - 1));
                     }
@@ -578,13 +578,13 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             }
         }
     }
-    artikel.absaetze = neue.iter().map(|(a, _, _)| a.clone()).collect();
+    artikel.absaetze = neue.iter().map(|(a, _, _, _)| a.clone()).collect();
     text::vergib_ids(&mut artikel.absaetze);
     let mut angaben = BTreeMap::new();
-    for (a, (_, geheim, beitrag)) in artikel.absaetze.iter().zip(&neue) {
+    for (a, (_, geheim, beitrag, freigabe)) in artikel.absaetze.iter().zip(&neue) {
         let id = a.id.clone().expect("Jeder Absatz hat jetzt eine ID");
         let mut x = alte_angaben.get(&id).cloned().unwrap_or_default();
-        x.sicht = sicht_nach(x.sicht.as_ref(), *geheim);
+        x.sicht = Sicht::nach_wahl(x.sicht.as_ref(), *geheim, freigabe.as_ref());
         if let Some(b) = beitrag {
             x.beitrag = *b;
         }

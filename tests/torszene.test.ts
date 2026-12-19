@@ -10,6 +10,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   hoere: vi.fn(async () => () => {}),
   meldeAn: vi.fn(),
   meldeSpielerAn: vi.fn(),
+  istSpielleitung: vi.fn(async (name: string) => name.trim() === ""),
 }));
 
 import { meldeSpielerAn, type AussehenAntwort, type Schutz } from "../src/lib/kern";

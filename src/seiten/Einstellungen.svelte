@@ -48,7 +48,8 @@
   const NUR_SPIELER = ["konto", "sonstiges"];
   const sichtbar = $derived(
     z.rolle === "spieler"
-      ? KATEGORIEN.filter((k) => NUR_SPIELER.includes(k.id))
+      ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
+        KATEGORIEN.filter((k) => NUR_SPIELER.includes(k.id) && !(k.id === "konto" && z.schutz?.ansicht))
       : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug)),
   );
 
@@ -62,7 +63,7 @@
   };
   let inhalt = $state<HTMLElement>();
 
-  let gewaehlt = $state<Kategorie>(z.rolle === "spieler" ? "konto" : "allgemeines");
+  let gewaehlt = $state<Kategorie>(z.rolle === "spieler" ? (z.schutz?.ansicht ? "sonstiges" : "konto") : "allgemeines");
 
   // Ein Hinweis kann die Einstellungen gleich in einer Kategorie öffnen.
   $effect(() => {

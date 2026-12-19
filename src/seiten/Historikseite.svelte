@@ -12,6 +12,8 @@
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Freigabewahl from "../design/Freigabewahl.svelte";
+  import { alsFreigabe, ausFreigabe } from "../lib/freigaben.svelte";
   import chronikbild from "../design/wiki/historik/chronik.jpg";
   import ereignisbild from "../design/wiki/historik/ereignis.png";
   import kriegbild from "../design/wiki/historik/krieg.png";
@@ -167,6 +169,50 @@
     else if (e.key === "+" || e.key === "=") zoome(1.25);
     else if (e.key === "-") zoome(0.8);
     else if (e.key === "0") einpassen();
+    else return;
+    e.preventDefault();
+  }
+
+  // ---------- Scrollleiste (Schritt 9) ----------
+  // Sie zeigt, wo die Ansicht im ganzen Zeitraum des Baums steht. Der Schieber
+  // lässt sich ziehen, ein Klick in die Leiste springt an diese Stelle.
+
+  const sichtbar = $derived(Math.max(1, (breite - SPALTE) / pxJeTag));
+  /** Der ganze Zeitraum mit etwas Rand, dazu immer der sichtbare Ausschnitt. */
+  const spanne = $derived.by(() => {
+    if (!baum) return { von: 0, bis: 1 };
+    const rand = Math.max(jahreslaenge, (baum.bis - baum.von) * 0.05);
+    return { von: Math.min(baum.von - rand, links), bis: Math.max(baum.bis + rand, links + sichtbar) };
+  });
+  const schieber = $derived.by(() => {
+    const ganz = Math.max(1, spanne.bis - spanne.von);
+    const breit = Math.min(100, Math.max(3, (sichtbar / ganz) * 100));
+    return { links: Math.min(100 - breit, ((links - spanne.von) / ganz) * 100), breite: breit };
+  });
+  let leiste = $state<HTMLDivElement | null>(null);
+  let leistenzug = $state<{ x: number; links: number; tageJePx: number } | null>(null);
+
+  function schieberRunter(e: PointerEvent) {
+    e.stopPropagation();
+    const w = leiste?.clientWidth || 1;
+    leistenzug = { x: e.clientX, links, tageJePx: (spanne.bis - spanne.von) / w };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  }
+  function schieberZieht(e: PointerEvent) {
+    if (leistenzug) links = leistenzug.links + (e.clientX - leistenzug.x) * leistenzug.tageJePx;
+  }
+  /** Ein Klick neben den Schieber: Die Ansicht springt mit ihrer Mitte dorthin. */
+  function leisteKlick(e: MouseEvent) {
+    const r = leiste?.getBoundingClientRect();
+    if (!r || r.width === 0) return;
+    const tag = spanne.von + ((e.clientX - r.left) / r.width) * (spanne.bis - spanne.von);
+    links = tag - sichtbar / 2;
+  }
+  function leisteTaste(e: KeyboardEvent) {
+    if (e.key === "ArrowLeft") links -= sichtbar / 10;
+    else if (e.key === "ArrowRight") links += sichtbar / 10;
+    else if (e.key === "PageUp") links -= sichtbar;
+    else if (e.key === "PageDown") links += sichtbar;
     else return;
     e.preventDefault();
   }
@@ -518,6 +564,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class="flaeche"
+      id="historik-{kennung}"
       class:schwenkt
       bind:this={flaeche}
       style:background-image="url({dunkel ? pergamentDunkel : pergamentHell})"
@@ -619,6 +666,36 @@
         {/each}
       </div>
     </div>
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div
+      class="leiste"
+      bind:this={leiste}
+      style:margin-left="{SPALTE}px"
+      role="scrollbar"
+      aria-label="Position im Zeitraum"
+      aria-controls="historik-{kennung}"
+      aria-orientation="horizontal"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(schieber.links)}
+      tabindex="0"
+      data-testid="zeitleiste"
+      onclick={leisteKlick}
+      onkeydown={leisteTaste}
+    >
+      <span
+        class="schieber"
+        class:zieht={leistenzug}
+        role="presentation"
+        style:left="{schieber.links}%"
+        style:width="{schieber.breite}%"
+        onclick={(e) => e.stopPropagation()}
+        onpointerdown={schieberRunter}
+        onpointermove={schieberZieht}
+        onpointerup={() => (leistenzug = null)}
+        onpointercancel={() => (leistenzug = null)}
+      ></span>
+    </div>
     <p class="leise klein">
       Mausrad zoomt, Umschalt und Mausrad oder Ziehen auf freier Fläche verschiebt.{spielleitung ? " Balken und ihre Enden lassen sich ziehen; Alt gedrückt halten verhindert das Einrasten." : ""}
     </p>
@@ -713,6 +790,12 @@
         />
         Nur für die Spielleitung
       </label>
+      <Freigabewahl
+        geheim={!!r.sicht && r.sicht !== "alle"}
+        freigabe={alsFreigabe(r.sicht)}
+        beschriftung="Die Zeile trotzdem sehen"
+        onaendern={(fg) => void aendere("Freigabe der Zeile geändert", aendereZeile(z.id, (x) => ({ ...x, sicht: ausFreigabe(fg) })))}
+      />
       <fieldset>
         <legend>Ereignisse auf diesem Balken</legend>
         {#if (r.eintraege ?? []).length === 0}<p class="leise klein">Noch keine. Kriege, Ereignisse und Personen ordnest du hier von Hand zu.</p>{/if}
@@ -816,6 +899,35 @@
     background-size: 512px;
     touch-action: none;
     user-select: none;
+  }
+  .leiste {
+    position: relative;
+    flex: none;
+    height: 0.75rem;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-rund);
+    background: var(--flaeche-1);
+    cursor: pointer;
+  }
+  .leiste:focus-visible {
+    outline: var(--fokusbreite) solid var(--fokus);
+  }
+  .schieber {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: var(--ecke-rund);
+    background: var(--akzent);
+    opacity: 0.75;
+    cursor: grab;
+    touch-action: none;
+  }
+  .schieber:hover,
+  .schieber.zieht {
+    opacity: 1;
+  }
+  .schieber.zieht {
+    cursor: grabbing;
   }
   .flaeche:focus-visible {
     outline: var(--fokusbreite) solid var(--fokus);

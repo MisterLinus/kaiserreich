@@ -17,6 +17,19 @@ use crate::artikel::Artikel;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::sicht::Sicht;
+
+/// Ein Artikel, in dem einem Betrachter etwas eigens freigegeben ist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Freigabeeintrag {
+    pub kennung: Kennung,
+    pub titel: String,
+    pub typ: String,
+    /// Der ganze Artikel ist geheim und ihm freigegeben.
+    pub artikel: bool,
+    pub absaetze: usize,
+    /// Feldwerte und Beziehungen.
+    pub werte: usize,
+}
 use crate::zeit::Weltdatum;
 use super::darstellung;
 use super::suche::{Suchdaten, Suchindex};
@@ -397,6 +410,37 @@ impl Verzeichnis {
             }
         }
         aus.baue_verweise_und_suche();
+        aus
+    }
+
+    /// Was einem Betrachter außer dem Offenen eigens freigegeben ist
+    /// (Schritt 9): geheime Artikel, Absätze und Feldwerte, die er trotzdem
+    /// sieht, je Artikel. Für die Übersicht „Was sieht …“ der Spielleitung.
+    pub fn freigaben_fuer(&self, betrachter: &crate::sicht::Betrachter) -> Vec<Freigabeeintrag> {
+        let frei = |s: &Sicht| matches!(s, Sicht::Auswahl { .. }) && betrachter.darf_sehen(s);
+        let mut aus = Vec::new();
+        for kennung in self.nach_kennung.keys() {
+            let Ok(a) = self.lies(kennung) else { continue };
+            if !betrachter.darf_sehen(&a.kopf.sicht) {
+                continue;
+            }
+            let artikel = frei(&a.kopf.sicht);
+            let absaetze = a.kopf.absaetze.values().filter(|x| x.sicht.as_ref().is_some_and(frei)).count();
+            let werte = a
+                .kopf
+                .felder
+                .values()
+                .map(|f| match f {
+                    crate::artikel::kopf::Feld::Angaben(l) => l.iter().filter(|x| x.sicht.as_ref().is_some_and(frei)).count(),
+                    crate::artikel::kopf::Feld::Einfach(_) => 0,
+                })
+                .sum::<usize>()
+                + a.kopf.beziehungen.iter().filter(|b| b.sicht.as_ref().is_some_and(frei)).count();
+            if artikel || absaetze > 0 || werte > 0 {
+                aus.push(Freigabeeintrag { kennung: kennung.clone(), titel: a.kopf.titel.clone(), typ: a.kopf.typ.clone(), artikel, absaetze, werte });
+            }
+        }
+        aus.sort_by_key(|e| e.titel.to_lowercase());
         aus
     }
 

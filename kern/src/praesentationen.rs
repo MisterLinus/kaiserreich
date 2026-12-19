@@ -131,6 +131,8 @@ pub struct Praesentation {
     pub name: String,
     pub art: Dateiart,
     pub nur_spielleitung: bool,
+    /// Wer sie außer der Spielleitung sieht (Schritt 9).
+    pub freigabe: Option<crate::sicht::Freigabe>,
     /// Wo die Datei liegt, zum Laden über die Medien-Adresse.
     pub datei: PathBuf,
     pub groesse: u64,
@@ -235,6 +237,7 @@ impl Arbeitsbereich {
             name: a.name,
             art: a.art,
             nur_spielleitung: a.sicht != Sicht::Alle,
+            freigabe: a.sicht.freigabe(),
             datei,
             groesse,
             hinzugefuegt: a.hinzugefuegt,
@@ -341,6 +344,13 @@ impl Arbeitsbereich {
     /// Ändert Name, Geheimnisstufe und Verweise. Verweise auf ungültige
     /// Kennungen fallen weg.
     pub fn aendere_praesentation(&self, id: &str, name: &str, nur_spielleitung: bool, verweise: Vec<Folienverweis>) -> Ergebnis<Praesentation> {
+        self.aendere_praesentation_frei(id, name, nur_spielleitung, None, verweise)
+    }
+
+    /// Wie [`Datenordner::aendere_praesentation`], mit Freigabe für
+    /// bestimmte Spieler und Gruppen (Schritt 9). Ohne Freigabe bleibt eine
+    /// bisherige Auswahl stehen.
+    pub fn aendere_praesentation_frei(&self, id: &str, name: &str, nur_spielleitung: bool, freigabe: Option<&crate::sicht::Freigabe>, verweise: Vec<Folienverweis>) -> Ergebnis<Praesentation> {
         let mut angaben = self.lies_angaben(id)?;
         let name = name.trim();
         if name.is_empty() {
@@ -351,11 +361,7 @@ impl Arbeitsbereich {
             .filter(|v| Kennung::parse(&v.artikel).is_ok() && v.x.is_finite() && v.y.is_finite())
             .map(|v| Folienverweis { x: v.x.clamp(0.0, 100.0), y: v.y.clamp(0.0, 100.0), ..v })
             .collect();
-        let sicht = match (nur_spielleitung, &angaben.sicht) {
-            (true, Sicht::Alle) => Sicht::Spielleiter,
-            (true, s) => s.clone(),
-            (false, _) => Sicht::Alle,
-        };
+        let sicht = Sicht::nach_wahl(Some(&angaben.sicht), nur_spielleitung, freigabe).unwrap_or(Sicht::Alle);
         if angaben.name != name || angaben.sicht != sicht || angaben.verweise != verweise {
             angaben.name = name.to_string();
             angaben.sicht = sicht;

@@ -19,6 +19,7 @@ use crate::dateiname::dateiname;
 use crate::datenordner::Arbeitsbereich;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
+use crate::sicht::Sicht;
 
 /// Wie viele Artikel je Kategorie und je (Kategorie, Unter-Kategorie) es gibt.
 fn zaehle(verzeichnis: &Verzeichnis) -> (HashMap<String, usize>, HashMap<(String, String), usize>) {
@@ -144,6 +145,27 @@ fn haenge_um(aufbau: &Aufbau, verzeichnis: &Verzeichnis, kennungen: &[Kennung], 
         anzahl += 1;
     }
     Ok(anzahl)
+}
+
+/// Setzt die Sichtbarkeit vieler Artikel auf einmal (Mehrfachauswahl,
+/// Schritt 9). Text, Absätze, Felder und Beziehungen bleiben, wie sie sind.
+/// Liefert die alten Werte in derselben Reihenfolge, damit Strg+Z sie
+/// zurückholen kann.
+pub fn setze_sichten(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis, sichten: &[(String, Sicht)]) -> Ergebnis<Vec<(String, Sicht)>> {
+    let aufbau = bereich.aufbau()?;
+    let mut alt = Vec::with_capacity(sichten.len());
+    for (k, sicht) in sichten {
+        let kennung = Kennung::parse(k)?;
+        let datei = verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(k.clone()))?;
+        let mut a = Artikel::lies_datei(&datei)?;
+        alt.push((k.clone(), a.kopf.sicht.clone()));
+        if &a.kopf.sicht == sicht {
+            continue;
+        }
+        a.kopf.sicht = sicht.clone();
+        speichere_am_platz(verzeichnis.ordner(), &aufbau, &mut a, &datei, false)?;
+    }
+    Ok(alt)
 }
 
 /// Sorgt dafür, dass „Stammbäume“ eine Unter-Kategorie der Familien ist.

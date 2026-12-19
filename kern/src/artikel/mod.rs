@@ -214,6 +214,10 @@ impl Artikel {
             baum.linien.iter_mut().for_each(|l| l.sicht = None);
             // Ein Verweis-Pfeil zu einem geheimen Baum fehlt ganz.
             baum.weiter.retain(|w| !verborgen(w.baum.als_str()) && w.personen.iter().all(|p| da.contains(p)));
+            // Ein geheimes Familienoberhaupt verrät sich nicht (Schritt 9).
+            if baum.oberhaupt.as_ref().is_some_and(|o| !da.contains(o)) {
+                baum.oberhaupt = None;
+            }
         }
         if let Some(h) = &mut a.kopf.historik {
             // Geheime Zeilen fehlen samt allem, was unter ihnen hängt.
@@ -232,17 +236,24 @@ impl Artikel {
             }
         }
 
-        if !matches!(a.kopf.sicht, Sicht::Alle) {
-            a.kopf.sicht = match betrachter {
-                Betrachter::Spieler { konto, .. } => Sicht::Auswahl { spieler: vec![konto.clone()], gruppen: Vec::new() },
-                _ => Sicht::Alle,
-            };
-        }
+        // In der Fassung eines Spielers ist alles, was darin steht, für ihn
+        // sichtbar; eine Freigabe an ihn zeigt sich nicht als „geheim“, und
+        // keine Angabe verrät, wer sonst noch etwas sieht (Schritt 9).
+        a.kopf.sicht = Sicht::Alle;
         // Unbekannte Angaben könnten Geheimes enthalten: im Zweifel weglassen.
         // Was die Ansicht braucht, bleibt (Frage 3 zu Schritt 4c).
         let kalender = crate::kalender::Kalenderregeln::aus_kopf(&self.kopf.weitere, &self.kopf.herkunft).map(|mut r| {
-            r.monde.retain(|m| !m.nur_spielleitung);
-            r.feste.retain(|f| !f.nur_spielleitung);
+            let frei = |nur: bool, f: &Option<crate::sicht::Freigabe>| {
+                !nur || f.as_ref().is_some_and(|f| betrachter.darf_sehen(&Sicht::Auswahl { spieler: f.spieler.clone(), gruppen: f.gruppen.clone() }))
+            };
+            r.monde.retain(|m| frei(m.nur_spielleitung, &m.freigabe));
+            r.feste.retain(|f| frei(f.nur_spielleitung, &f.freigabe));
+            for m in &mut r.monde {
+                (m.nur_spielleitung, m.freigabe) = (false, None);
+            }
+            for f in &mut r.feste {
+                (f.nur_spielleitung, f.freigabe) = (false, None);
+            }
             r
         });
         let bildmitte = self.kopf.weitere.get("bildmitte").cloned();

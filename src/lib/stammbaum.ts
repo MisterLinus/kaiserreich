@@ -264,7 +264,7 @@ export function fuehreZusammen<T>(aktuell: T[], von: T[], nach: T[], schluessel:
  */
 export function nimmSchrittZurueck(aktuell: Stammbaum, von: Stammbaum, nach: Stammbaum): Stammbaum {
   const aus: Stammbaum = { ...aktuell };
-  for (const feld of ["rahmen", "familie", "wappen_aus", "namen_aus", "textgroesse", "einrasten_aus", "weiter"] as const) {
+  for (const feld of ["rahmen", "familie", "wappen_aus", "namen_aus", "textgroesse", "einrasten_aus", "weiter", "oberhaupt"] as const) {
     if (gleich(aktuell[feld], von[feld])) (aus as unknown as Record<string, unknown>)[feld] = nach[feld];
   }
   aus.personen = fuehreZusammen(aktuell.personen ?? [], von.personen ?? [], nach.personen ?? [], (p) => p.id);

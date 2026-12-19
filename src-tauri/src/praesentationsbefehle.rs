@@ -74,11 +74,12 @@ pub(crate) async fn praesentation_aendern(
     praesentation: String,
     name: String,
     nur_spielleitung: bool,
+    freigabe: Option<kaiserreich_kern::sicht::Freigabe>,
     verweise: Vec<Folienverweis>,
 ) -> Result<Praesentationsansicht, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_bereich(&zustand, &id, |w, _, b| {
-        b.aendere_praesentation(&praesentation, &name, nur_spielleitung, verweise)?;
+        b.aendere_praesentation_frei(&praesentation, &name, nur_spielleitung, freigabe.as_ref(), verweise)?;
         w.praesentationsansicht(b, &praesentation)
     })
 }

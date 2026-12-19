@@ -68,6 +68,46 @@ impl From<Sicht> for SichtRoh {
     }
 }
 
+/// Für wen etwas Geheimes außer der Spielleitung freigegeben ist (Schritt 9).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Freigabe {
+    pub spieler: Vec<Kennung>,
+    pub gruppen: Vec<Kennung>,
+}
+
+impl Freigabe {
+    pub fn ist_leer(&self) -> bool {
+        self.spieler.is_empty() && self.gruppen.is_empty()
+    }
+}
+
+impl Sicht {
+    /// Für wen außer der Spielleitung freigegeben ist; `None`, wenn niemand.
+    pub fn freigabe(&self) -> Option<Freigabe> {
+        match self {
+            Sicht::Auswahl { spieler, gruppen } => Some(Freigabe { spieler: spieler.clone(), gruppen: gruppen.clone() }),
+            _ => None,
+        }
+    }
+
+    /// Die Sicht nach einer Wahl im Editor: `geheim` ist „Nur Spielleitung“,
+    /// `freigabe` die Spieler und Gruppen, die es trotzdem sehen. Fehlt die
+    /// Freigabe (ältere Oberfläche), bleibt eine bisherige Auswahl stehen.
+    /// `None` heißt „für alle“.
+    pub fn nach_wahl(alt: Option<&Sicht>, geheim: bool, freigabe: Option<&Freigabe>) -> Option<Sicht> {
+        if !geheim {
+            return None;
+        }
+        Some(match (freigabe, alt) {
+            (Some(f), _) if !f.ist_leer() => Sicht::Auswahl { spieler: f.spieler.clone(), gruppen: f.gruppen.clone() },
+            (Some(_), _) => Sicht::Spielleiter,
+            (None, Some(s @ Sicht::Auswahl { .. })) => s.clone(),
+            (None, _) => Sicht::Spielleiter,
+        })
+    }
+}
+
 /// Wer gerade fragt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Betrachter {

@@ -4,6 +4,7 @@
   // Maximieren und Schließen. Nur im Vollbild versteckt sie sich und kommt
   // hervor, sobald man den oberen Bildschirmrand berührt.
   import Zeichen from "../design/Zeichen.svelte";
+  import Namensknopf from "./Namensknopf.svelte";
   import { fensterAktion, type Fensteraktion } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -41,6 +42,7 @@
 
   <div class="fensterknoepfe">
     {#if z.bereit && !z.gesperrt}
+      {#if !z.schutz?.ansicht}
       <button
         type="button"
         class="knopf"
@@ -64,6 +66,10 @@
       <button type="button" class="knopf" aria-label="Jetzt sichern" title="Jetzt sichern" onclick={() => z.sichere()}>
         <Zeichen name="sichern" />
       </button>
+      {/if}
+      {#if z.hauptfenster}
+        <Namensknopf />
+      {/if}
       {#if z.schutz?.eingerichtet && z.hauptfenster}
         <button type="button" class="knopf" aria-label="App sperren" title="App sperren" onclick={() => z.sperre()}>
           <Zeichen name="schloss" />

@@ -216,8 +216,19 @@ diese neun Regeln ein:
 - **Anmelde-Szene** (E-088): Hinter der Anmeldung steht das Tor von
   Graugraben; es öffnet sich nach der Anmeldung. Esc überspringt, Ton ab Werk
   an und abschaltbar, Sparmodus mit Standbild. Weitere Töne kommen später.
-- Freigaben: „Für alle“, „Nur Spielleitung“, in Phase 3 zusätzlich für
-  einzelne Spieler, mit einem Schalter für alles (E-022).
+- Freigaben: „Für alle“, „Nur Spielleitung“, und ab Schritt 9 „Nur
+  Spielleitung, aber freigegeben für“ bestimmte Spieler und Gruppen (E-022,
+  E-093). Eine Freigabe ändert keinen Text. Neue Artikel beginnen „Nur
+  Spielleitung“. Bilder folgen ihrem Artikel.
+- **Das Konto der Spielleitung** (E-090): Der Admin-Zugang hat einen
+  Spielernamen und steht in der Kontenübersicht. Nur er hat Spielleitung.
+- **Spieleransicht** (E-091): Die Spielleitung schaltet ihre Rechte aus oder
+  sieht das Wiki als ein Spieler oder eine Gruppe. Das Band „Spieleransicht“
+  führt mit einem Klick zurück. Solange es steht, lehnt der Kern jedes
+  Schreiben ab.
+- **Anmeldung zuerst** (E-092): Bei jedem Start kommt zuerst die Anmeldung,
+  ein Formular für alle. Mit „Angemeldet bleiben“ genügt ein Klick; ein
+  Passwort wird nie gespeichert.
 - Verweise von Öffentlichem auf Geheimes zeigen Spielern Klartext ohne Link.
 - **Ein Sichtfilter für alles** (E-077): Jedes Lesen eines Spielers geht
   über seine Sicht der Welt, die der Kern bildet. Was sie nicht enthält,
@@ -266,7 +277,7 @@ diese neun Regeln ein:
 | 2 | Wiki aus Kanka | 0.3.0 gebaut |
 | 2.5 | Nachbesserungen, Foliant, Familien | 0.3.1 gebaut, Abnahme bei Linus |
 | nach 2.5 | Wiki-Statistiken | wartet auf Go |
-| 3 | Spielerkonten, Freigaben je Spieler, Debug-Menü, Papierkorb in der Mehrfachauswahl | geplant |
+| 3 | Spielerkonten, Freigaben je Spieler, Debug-Menü, Papierkorb in der Mehrfachauswahl | in Arbeit (Schritt 9 gebaut) |
 | nach 3 | Prototypen-Testansicht und Gestaltungsmenü, schrittweise | geplant |
 | 4 | Spielleiter-Assistent, Sitzungsmappe, Garvius-Nachtrag | geplant |
 | nach 4 | KI-Verwaltung mit Profilen und Agentenbegrenzung | geplant |

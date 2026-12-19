@@ -121,6 +121,13 @@ struct Zustand {
     spieler: Mutex<Option<kaiserreich_kern::konten::Spieleranmeldung>>,
     /// Das Geheimnis einer Authenticator-App, die ein Spieler gerade einrichtet.
     spieler_entwurf: Mutex<Option<Vec<u8>>>,
+    /// Als wen die angemeldete Spielleitung gerade schaut (Schritt 9).
+    /// Gesetzt ist der Betrachter dieser Spieler, und die App verhält sich
+    /// wie für ihn: Nichts lässt sich ändern.
+    ansicht: Mutex<Option<kontenbefehle::Ansichtsinfo>>,
+    /// Eine Anmeldung mit „Angemeldet bleiben“, die beim Start bereitliegt
+    /// und erst mit einem Klick auf „Anmelden“ gilt (Schritt 9).
+    bereit: Mutex<Option<schutzbefehle::Bereit>>,
     /// Das oben im Wiki gewählte Weltjahr (Zeitfilter, Schritt 5). Gilt für
     /// die ganze App und wird nicht gespeichert: Beim Start ist der Filter aus.
     weltwahl: Mutex<kaiserreich_kern::wiki::zeitfilter::Weltwahl>,
@@ -1544,6 +1551,8 @@ pub fn run() {
                 betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
                 spieler: Mutex::new(None),
                 spieler_entwurf: Mutex::new(None),
+                ansicht: Mutex::new(None),
+                bereit: Mutex::new(None),
                 weltwahl: Default::default(),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
@@ -1696,6 +1705,13 @@ pub fn run() {
             kontenbefehle::spieler_zweifaktor_beginnen,
             kontenbefehle::spieler_zweifaktor_bestaetigen,
             kontenbefehle::spieler_zweifaktor_entfernen,
+            kontenbefehle::spielleitung_benennen,
+            kontenbefehle::spielleitung_gruppen,
+            kontenbefehle::ansicht_als,
+            wikibefehle::wiki_freigaben_fuer,
+            wikibefehle::wiki_sichten_setzen,
+            schutzbefehle::schutz_ist_spielleitung,
+            schutzbefehle::schutz_gemerkt_anmelden,
             schutzbefehle::schutz_passwort_vergessen,
             schutzbefehle::schutz_passwort_aendern,
             schutzbefehle::schutz_zweifaktor_beginnen,

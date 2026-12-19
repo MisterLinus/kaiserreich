@@ -225,6 +225,10 @@ pub struct Stammbaum {
     /// Hier geht eine Linie in einem anderen Baum weiter (Verweis-Pfeil).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weiter: Vec<Baumverweis>,
+    /// Das Familienoberhaupt (Schritt 9): die Person, bei der der Baum
+    /// beim Öffnen in der Mitte steht. Eine Personen-ID des Baums.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oberhaupt: Option<String>,
 }
 
 /// Unter einer Person oder einem Paar geht die Linie in einem anderen

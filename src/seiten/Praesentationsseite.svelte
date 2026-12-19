@@ -7,6 +7,7 @@
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Freigabewahl from "../design/Freigabewahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import * as dc from "../lib/deckcraft";
   import {
@@ -20,6 +21,7 @@
     speicherePraesentation,
     wirfPraesentationWeg,
     type Folienverweis,
+    type Freigabe,
     type Kurz,
     type Praesentationsansicht,
   } from "../lib/kern";
@@ -314,11 +316,11 @@
     neuerVerweis = { folie: lage.folie, ...ort };
   }
 
-  async function aendere(name: string, nurSpielleitung: boolean, verweise: Folienverweis[], beschreibung: string) {
+  async function aendere(name: string, nurSpielleitung: boolean, verweise: Folienverweis[], beschreibung: string, freigabe?: Freigabe | null) {
     if (!p) return;
-    const vorher = { name: p.name, nur: p.nur_spielleitung, verweise: $state.snapshot(p.verweise) as Folienverweis[] };
+    const vorher = { name: p.name, nur: p.nur_spielleitung, verweise: $state.snapshot(p.verweise) as Folienverweis[], freigabe: p.freigabe ?? { spieler: [], gruppen: [] } };
     const tun = async () => {
-      p = await aenderePraesentation(bereich, kennung, name, nurSpielleitung, verweise);
+      p = await aenderePraesentation(bereich, kennung, name, nurSpielleitung, verweise, freigabe ?? null);
       praesentationsnamen[kennung] = p.name;
     };
     try {
@@ -326,7 +328,7 @@
       z.verlauf.merke({
         name: beschreibung,
         zurueck: async () => {
-          p = await aenderePraesentation(bereich, kennung, vorher.name, vorher.nur, vorher.verweise);
+          p = await aenderePraesentation(bereich, kennung, vorher.name, vorher.nur, vorher.verweise, vorher.freigabe);
           praesentationsnamen[kennung] = p.name;
         },
         wieder: tun,
@@ -527,7 +529,12 @@
       <input type="checkbox" checked={nur} onchange={(e) => void aendere(p!.name, e.currentTarget.checked, p!.verweise, e.currentTarget.checked ? "Nur für die Spielleitung" : "Für alle sichtbar")} />
       Nur für die Spielleitung
     </label>
-    <p class="leise klein">Die Freigabe an einzelne Spieler kommt mit den Spielerkonten.</p>
+    <Freigabewahl
+      geheim={nur}
+      freigabe={p!.freigabe ?? null}
+      beschriftung="Die Präsentation trotzdem sehen"
+      onaendern={(fg) => void aendere(p!.name, true, p!.verweise, "Freigabe der Präsentation geändert", fg ?? { spieler: [], gruppen: [] })}
+    />
     <div class="reihe">
       <Knopf art="still" onclick={() => ((einstellungen = false), wirfWeg())}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
     </div>

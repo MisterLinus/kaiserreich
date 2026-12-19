@@ -1,5 +1,6 @@
-// Abnahme Phase 3, Schritt 8: Spielerkonten. Die Anmeldeseite zeigt oben
-// Spieler und Passwort und klein darunter „Als Admin anmelden“. Mit dem
+// Abnahme Phase 3, Schritt 8 und 9: Spielerkonten. Die Anmeldeseite hat ein
+// Formular „Spieler und Passwort“ für alle; der Name der Spielleitung meldet
+// die Spielleitung an. Mit dem
 // Startkennwort wählt ein Spieler sein eigenes Passwort. Die Spielleitung
 // verwaltet die Konten unter Einstellungen › Spielerkonten, ein Spieler
 // sieht nur sein eigenes Konto.
@@ -10,6 +11,8 @@ vi.mock("../src/lib/kern", async (original) => ({
   ...(await original<typeof import("../src/lib/kern")>()),
   hoere: vi.fn(async () => () => {}),
   meldeAn: vi.fn(),
+  istSpielleitung: vi.fn(async (name: string) => name.trim() === "" || name.trim() === "linus"),
+  meldeGemerktAn: vi.fn(),
   meldeSpielerAn: vi.fn(),
   setzeSpielerpasswortZurueck: vi.fn(),
   ladeKonten: vi.fn(),
@@ -26,6 +29,7 @@ import {
   ladeKonten,
   legeKontoAn,
   meldeAn,
+  meldeGemerktAn,
   meldeSpielerAn,
   setzeKontoZurueck,
   setzeSpielerEmail,
@@ -84,28 +88,65 @@ beforeEach(() => {
 });
 
 describe("Anmeldeseite", () => {
-  it("zeigt oben Spieler und Passwort und klein darunter „Als Admin anmelden“", async () => {
-    render(MitKomponente, { zustand: zustand(), komponente: Anmeldung });
+  it("zeigt ein Formular für alle, ohne „Als Admin anmelden“, und erkennt die Spielleitung am Namen", async () => {
+    const { unmount } = render(MitKomponente, { zustand: zustand(), komponente: Anmeldung });
     expect(feld("Spieler")).toBeTruthy();
     expect(feld("Passwort")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Als Admin anmelden" }), "der Umschalter ist weg").toBeNull();
     expect(screen.queryByLabelText("Admin-Passwort")).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Als Admin anmelden" }));
-    expect(feld("Admin-Passwort")).toBeTruthy();
-    expect(screen.queryByLabelText("Spieler")).toBeNull();
-    expect(screen.getByRole("button", { name: "Als Spieler anmelden" })).toBeTruthy();
+    vi.mocked(meldeAn).mockResolvedValue({ schutz: { ...gesperrt, gesperrt: false }, notfallcode_benutzt: false });
+    await tippe("Spieler", "linus");
+    await tippe("Passwort", "ein langes Passwort");
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    await waitFor(() => expect(meldeAn).toHaveBeenCalledWith("ein langes Passwort", null, false));
+    expect(meldeSpielerAn, "der Name der Spielleitung meldet nie einen Spieler an").not.toHaveBeenCalled();
+    unmount();
+
+    // Ein Spielername geht an die Spieleranmeldung, nie an die Spielleitung.
+    render(MitKomponente, { zustand: zustand(), komponente: Anmeldung });
+    expect(feld("Spieler").value, "der zuletzt benutzte Name steht schon da").toBe("linus");
+    vi.mocked(meldeSpielerAn).mockResolvedValue({ schutz: { ...gesperrt, gesperrt: false }, rueckholcode_benutzt: false });
+    await tippe("Spieler", "bena");
+    await tippe("Passwort", "Mein Passwort 1");
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    await waitFor(() => expect(meldeSpielerAn).toHaveBeenCalledWith("bena", "Mein Passwort 1", null, null, false));
+    expect(meldeAn).toHaveBeenCalledTimes(1);
   });
 
-  it("zeigt ohne Spielerkonten zuerst die Admin-Anmeldung und danach die zuletzt benutzte", async () => {
-    const { unmount } = render(MitKomponente, { zustand: zustand({ ...gesperrt, spielerkonten: false }), komponente: Anmeldung });
-    expect(feld("Admin-Passwort")).toBeTruthy();
-    vi.mocked(meldeAn).mockResolvedValue({ schutz: { ...gesperrt, gesperrt: false }, notfallcode_benutzt: false });
-    await tippe("Admin-Passwort", "ein langes Passwort");
-    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
-    await waitFor(() => expect(meldeAn).toHaveBeenCalled());
-    unmount();
-    // Gibt es Spielerkonten, bleibt es trotzdem bei der zuletzt benutzten Anmeldung.
+  it("verrät bei falschem Passwort nicht, ob der Name der Spielleitung gehört", async () => {
     render(MitKomponente, { zustand: zustand(), komponente: Anmeldung });
-    expect(feld("Admin-Passwort")).toBeTruthy();
+    vi.mocked(meldeAn).mockRejectedValueOnce({ art: "falsches_passwort", meldung: "Das Passwort stimmt nicht." });
+    await tippe("Spieler", "linus");
+    await tippe("Passwort", "falsch");
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    const leitung = (await screen.findByRole("alert")).textContent;
+    vi.mocked(meldeSpielerAn).mockRejectedValueOnce({ art: "falsches_passwort", meldung: "Spielername oder Passwort stimmen nicht." });
+    await tippe("Spieler", "bena");
+    await tippe("Passwort", "falsch");
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    await waitFor(() => expect(meldeSpielerAn).toHaveBeenCalled());
+    expect(screen.getByRole("alert").textContent).toBe(leitung);
+  });
+
+  it("zeigt die Anmeldung auch mit „Angemeldet bleiben“, und ein Klick genügt", async () => {
+    const z = zustand({ ...gesperrt, gemerkt: "linus" });
+    render(MitKomponente, { zustand: z, komponente: Anmeldung });
+    expect(screen.getByRole("heading", { name: "Willkommen zurück, linus" })).toBeTruthy();
+    expect(screen.queryByLabelText("Passwort"), "das Passwort ist nicht gespeichert und wird nicht gefragt").toBeNull();
+    expect(z.nachAnmeldung, "von selbst geht nichts auf").not.toHaveBeenCalled();
+    vi.mocked(meldeGemerktAn).mockResolvedValue({ schutz: { ...gesperrt, gesperrt: false }, notfallcode_benutzt: false });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    await waitFor(() => expect(z.nachAnmeldung).toHaveBeenCalled());
+    expect(meldeGemerktAn).toHaveBeenCalledTimes(1);
+    expect(meldeAn).not.toHaveBeenCalled();
+  });
+
+  it("bietet bei gemerkter Anmeldung auch das Passwort an und fällt darauf zurück, wenn sie nicht mehr gilt", async () => {
+    render(MitKomponente, { zustand: zustand({ ...gesperrt, gemerkt: "bena" }), komponente: Anmeldung });
+    vi.mocked(meldeGemerktAn).mockRejectedValueOnce({ art: "nicht_angemeldet", meldung: "" });
+    await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("gilt nicht mehr");
+    expect(feld("Passwort")).toBeTruthy();
   });
 
   it("lässt mit dem Startkennwort ein eigenes Passwort wählen", async () => {

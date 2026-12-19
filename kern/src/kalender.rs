@@ -47,6 +47,9 @@ pub struct Mond {
     pub versatz: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nur_spielleitung: bool,
+    /// Spieler und Gruppen, die den geheimen Mond trotzdem sehen (Schritt 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freigabe: Option<crate::sicht::Freigabe>,
     /// Ein Bild des Mondes im Medienordner; die Ansicht schneidet es rund aus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bild: Option<String>,
@@ -68,6 +71,9 @@ pub struct Fest {
     pub tage: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nur_spielleitung: bool,
+    /// Spieler und Gruppen, die das geheime Fest trotzdem sehen (Schritt 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freigabe: Option<crate::sicht::Freigabe>,
 }
 
 fn ist_eins(z: &u16) -> bool {
@@ -239,6 +245,7 @@ impl Kalenderregeln {
                             farbe: Some(text(&x["colour"])).filter(|f| !f.is_empty()),
                             versatz: x["offset"].as_i64().unwrap_or(0),
                             nur_spielleitung: false,
+                            freigabe: None,
                             bild: None,
                         })
                     })

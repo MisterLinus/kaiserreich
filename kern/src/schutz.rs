@@ -167,6 +167,39 @@ struct Akte {
     notfall: Vec<Fach>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merken: Option<Merken>,
+    /// Spielername der Spielleitung (Schritt 9). Fehlt er, gilt [`SPIELLEITUNG_NAME`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anzeigename: Option<String>,
+    /// Die Kennung, unter der die Spielleitung als Spieler Freigaben bekommt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kennung: Option<crate::kennung::Kennung>,
+}
+
+/// Der Spielername der Spielleitung, solange sie keinen eigenen gewählt hat.
+pub const SPIELLEITUNG_NAME: &str = "admin";
+
+/// Das Konto der Spielleitung, wie es die Oberfläche zeigt. Nichts Geheimes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Spielleitungskonto {
+    pub name: String,
+    pub anzeigename: String,
+    /// Ob der Name selbst gewählt ist; sonst gilt [`SPIELLEITUNG_NAME`].
+    pub eigener_name: bool,
+    pub kennung: Option<crate::kennung::Kennung>,
+}
+
+impl Akte {
+    fn spielleitung(&self) -> Spielleitungskonto {
+        let name = self.name.clone().unwrap_or_else(|| SPIELLEITUNG_NAME.to_string());
+        Spielleitungskonto {
+            anzeigename: self.anzeigename.clone().unwrap_or_else(|| if self.name.is_some() { name.clone() } else { "Spielleitung".to_string() }),
+            eigener_name: self.name.is_some(),
+            name,
+            kennung: self.kennung.clone(),
+        }
+    }
 }
 
 /// Liest aus dem Text einer `schutz.toml`, etwa aus einer Sicherung, zu
@@ -353,6 +386,9 @@ impl Datenordner {
             zweifaktor: None,
             notfall,
             merken: None,
+            name: None,
+            anzeigename: None,
+            kennung: None,
         };
         self.schreibe_akte(&akte)?;
         Ok((Anmeldung { schluessel: haupt, id, verschluesselung: false, umstellung: false, notfallcode_benutzt: false }, codes))
@@ -522,6 +558,53 @@ impl Datenordner {
             return Err(Fehler::Gesperrt);
         }
         Ok((Anmeldung { schluessel: haupt, id, verschluesselung: akte.verschluesselung, umstellung: akte.umstellung, notfallcode_benutzt: false }, zettel.ablauf))
+    }
+
+    /// Das Konto der Spielleitung (Schritt 9). `None` ohne Admin-Schutz.
+    pub fn spielleitung(&self) -> Ergebnis<Option<Spielleitungskonto>> {
+        Ok(self.lies_akte()?.map(|a| a.spielleitung()))
+    }
+
+    /// Ob ein Spielername der Name der Spielleitung ist. Groß und klein
+    /// zählen gleich. Ohne Admin-Schutz gibt es keine Spielleitung.
+    pub fn ist_spielleitungsname(&self, name: &str) -> bool {
+        let name = name.trim().to_lowercase();
+        self.lies_akte().ok().flatten().is_some_and(|a| a.spielleitung().name.to_lowercase() == name)
+    }
+
+    /// Gibt der Spielleitung einen eigenen Spielernamen und Anzeigenamen.
+    /// Ein Name, den ein Spielerkonto trägt, ist vergeben.
+    pub fn benenne_spielleitung(&self, name: &str, anzeigename: &str) -> Ergebnis<Spielleitungskonto> {
+        let mut akte = self.akte()?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Fehler::NameLeer);
+        }
+        if name.chars().any(char::is_whitespace) {
+            return Err(Fehler::UngueltigeKennung { was: "Spielername (bitte ohne Leerzeichen)", wert: name.to_string() });
+        }
+        let name: String = name.chars().take(40).collect();
+        if self.ist_spielername(&name) {
+            return Err(Fehler::KontoVorhanden(name));
+        }
+        let anzeigename = anzeigename.trim();
+        akte.anzeigename = Some(if anzeigename.is_empty() { name.clone() } else { anzeigename.chars().take(40).collect() });
+        akte.name = Some(name);
+        akte.kennung.get_or_insert_with(crate::kennung::Kennung::neu);
+        self.schreibe_akte(&akte)?;
+        Ok(akte.spielleitung())
+    }
+
+    /// Die Kennung der Spielleitung als Spieler; entsteht beim ersten Mal.
+    pub fn spielleitungskennung(&self) -> Ergebnis<crate::kennung::Kennung> {
+        let mut akte = self.akte()?;
+        if let Some(k) = &akte.kennung {
+            return Ok(k.clone());
+        }
+        let k = crate::kennung::Kennung::neu();
+        akte.kennung = Some(k.clone());
+        self.schreibe_akte(&akte)?;
+        Ok(k)
     }
 
     /// Beendet „Angemeldet bleiben“ auf allen Geräten: Kein ausgestellter

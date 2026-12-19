@@ -116,6 +116,8 @@ pub struct Baumverbindung {
     pub name: Option<String>,
     pub eltern: bool,
     pub nur_spielleitung: bool,
+    /// Wer die geheime Linie trotzdem sieht (Schritt 9).
+    pub freigabe: Option<crate::sicht::Freigabe>,
     /// Die Linie steht im Baum (zu einem Platzhalter), nicht bei einem Charakter.
     pub im_baum: bool,
 }
@@ -260,6 +262,7 @@ impl Wiki<'_> {
                 nach,
                 name: name.cloned(),
                 nur_spielleitung: sicht.is_some_and(|s| *s != Sicht::Alle),
+                freigabe: sicht.and_then(Sicht::freigabe),
                 im_baum,
             });
         };
@@ -360,6 +363,12 @@ impl Wiki<'_> {
             .filter_map(|e| e.such.stammbaum.as_ref().map(|(f, _)| Baumziel { kennung: e.kennung.als_str().to_string(), titel: e.titel.clone(), familie: f.clone() }))
             .collect();
         baeume.sort_by(|a, b| super::vergleich(&a.titel, &b.titel));
+        let mut baum = baum;
+        // Ein Oberhaupt, das der Betrachter nicht sieht, verrät nichts: Der
+        // Baum öffnet dann wie ohne Oberhaupt.
+        if baum.oberhaupt.as_ref().is_some_and(|o| !personen.iter().any(|p| &p.id == o && !p.im_papierkorb)) {
+            baum.oberhaupt = None;
+        }
         Ok(Baumansicht {
             verweise,
             baeume,
@@ -385,6 +394,10 @@ impl Wiki<'_> {
         let mut gesehen = HashSet::new();
         neu.personen.retain(|p| !p.id.trim().is_empty() && gesehen.insert(p.id.clone()));
         neu.weiter.retain(|w| !w.personen.is_empty() && w.personen.iter().all(|p| gesehen.contains(p)));
+        // Ein Oberhaupt, das nicht mehr im Baum steht, ist keines mehr.
+        if neu.oberhaupt.as_ref().is_some_and(|o| !gesehen.contains(o)) {
+            neu.oberhaupt = None;
+        }
         neu.textgroesse = neu.textgroesse.map(|t| t.clamp(50, 200)).filter(|t| *t != 100);
         for p in &mut neu.personen {
             p.name = p.name.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
@@ -408,6 +421,13 @@ impl Wiki<'_> {
     /// Baum; mit einem Platzhalter steht sie im Baum. Eine gleiche Linie
     /// wird ersetzt, etwa um sie geheim zu machen.
     pub fn knuepfe(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>, geheim: bool) -> Ergebnis<()> {
+        self.knuepfe_frei(baum, von, art, nach, name, geheim, None)
+    }
+
+    /// Wie [`Wiki::knuepfe`]; eine geheime Linie sehen die Spieler und
+    /// Gruppen der Freigabe trotzdem (Schritt 9).
+    #[allow(clippy::too_many_arguments)]
+    pub fn knuepfe_frei(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>, geheim: bool, freigabe: Option<&crate::sicht::Freigabe>) -> Ergebnis<()> {
         let Some(artdef) = self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art) else {
             return Err(Fehler::AufbauUngueltig(format!("Die Beziehungsart „{art}“ gibt es nicht.")));
         };
@@ -416,7 +436,7 @@ impl Wiki<'_> {
         }
         let name = name.map(str::trim).filter(|n| !n.is_empty() && artdef.frei).map(str::to_string);
         self.loese(baum, von, art, nach, name.as_deref())?;
-        let sicht = geheim.then_some(Sicht::Spielleiter);
+        let sicht = Sicht::nach_wahl(None, geheim, freigabe);
         if ist_platzhalter(von) || ist_platzhalter(nach) {
             let (_, _, mut b) = self.baum_lesen(baum)?;
             b.linien.push(Baumlinie { von: von.into(), art: art.into(), nach: nach.into(), name, sicht });

@@ -374,6 +374,18 @@ pub(crate) async fn wiki_artikel_umhaengen(zustand: State<'_, Zustand>, id: Stri
     mit_bereich(&zustand, &id, |w, _, b| aufbauen::verschiebe_artikel(b, w.verzeichnis, &kennungen, &typ, unter.as_deref()))
 }
 
+/// Setzt die Sichtbarkeit vieler Artikel (Mehrfachauswahl, Schritt 9) und
+/// liefert die alten Werte für Strg+Z.
+#[tauri::command]
+pub(crate) async fn wiki_sichten_setzen(
+    zustand: State<'_, Zustand>,
+    id: String,
+    sichten: Vec<(String, kaiserreich_kern::sicht::Sicht)>,
+) -> Result<Vec<(String, kaiserreich_kern::sicht::Sicht)>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, b| aufbauen::setze_sichten(b, w.verzeichnis, &sichten))
+}
+
 // ---------- Auto-Verlinkung und Schlagworte ----------
 
 /// Verweis-Vorschläge für die Absätze im Editor.
@@ -435,9 +447,10 @@ pub(crate) async fn wiki_linie_knuepfen(
     nach: String,
     name: Option<String>,
     geheim: bool,
+    freigabe: Option<kaiserreich_kern::sicht::Freigabe>,
 ) -> Result<(), Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_wiki(&zustand, &id, |w, _| w.knuepfe(&baum, &von, &art, &nach, name.as_deref(), geheim))
+    mit_wiki(&zustand, &id, |w, _| w.knuepfe_frei(&baum, &von, &art, &nach, name.as_deref(), geheim, freigabe.as_ref()))
 }
 
 /// Löst eine Linie. Liefert, ob es sie gab und ob sie geheim war.
@@ -1118,4 +1131,16 @@ pub(crate) async fn entwurf_holen(zustand: State<'_, Zustand>, id: String, kennu
 #[tauri::command]
 pub(crate) async fn entwurf_vergessen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<(), Fehler> {
     zustand.datenordner()?.vergiss_entwurf(&id, &kennung)
+}
+
+/// „Was sieht …“ (Schritt 9): Was einem Spieler oder einer Gruppe in diesem
+/// Wiki eigens freigegeben ist. Nur für die Spielleitung.
+#[tauri::command]
+pub(crate) fn wiki_freigaben_fuer(
+    zustand: State<'_, Zustand>,
+    id: String,
+    ziel: kaiserreich_kern::konten::Ansichtsziel,
+) -> Result<Vec<kaiserreich_kern::wiki::verzeichnis::Freigabeeintrag>, Fehler> {
+    let (betrachter, _) = zustand.datenordner()?.betrachter_als(&ziel)?;
+    mit_wiki(&zustand, &id, |w, _| Ok(w.verzeichnis.freigaben_fuer(&betrachter)))
 }

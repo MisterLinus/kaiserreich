@@ -9,6 +9,11 @@
   import {
     aendereKonto,
     benenneGruppeUm,
+    benenneSpielleitung,
+    ladeFreigabenFuer,
+    setzeSpielleitungsgruppen,
+    type Ansichtsziel,
+    type Freigabeeintrag,
     fehlertext,
     hoere,
     ladeKonten,
@@ -24,6 +29,7 @@
     type Kontoansicht,
     type Startbrief,
   } from "../lib/kern";
+  import { uebernimmKonten } from "../lib/freigaben.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -58,9 +64,25 @@
     gesperrt: "gesperrt",
   };
 
+  /** Das Konto der Spielleitung (Schritt 9), wie es im Formular steht. */
+  let slName = $state("");
+  let slAnzeige = $state("");
+  let slGruppen = $state<string[]>([]);
+  const sl = $derived(stand?.spielleitung ?? null);
+
+  /** „Was sieht …“: für wen, und was je Welt eigens freigegeben ist. */
+  let blick = $state<{ name: string; ziel: Ansichtsziel; welten: { name: string; eintraege: Freigabeeintrag[] }[] } | null>(null);
+
   async function lade() {
     try {
       stand = await ladeKonten();
+      uebernimmKonten(stand);
+      const s = stand.spielleitung;
+      if (s) {
+        slName = s.eigener_name ? s.name : "";
+        slAnzeige = s.eigener_name ? s.anzeigename : "";
+        slGruppen = [...s.gruppen];
+      }
     } catch (e) {
       meldung = { art: "fehler", text: fehlertext(e) };
     }
@@ -132,6 +154,28 @@
     }, "Gespeichert.");
   }
 
+  function speichereSpielleitung(ereignis: SubmitEvent) {
+    ereignis.preventDefault();
+    tu(async () => {
+      if (slName.trim() !== "" && (slName.trim() !== sl?.name || slAnzeige.trim() !== sl?.anzeigename)) await benenneSpielleitung(slName.trim(), slAnzeige.trim());
+      await setzeSpielleitungsgruppen(slGruppen);
+      // Die Fensterleiste zeigt den neuen Namen.
+      z.schutz = { ...z.schutz!, spielleitung: (await ladeKonten()).spielleitung ?? null };
+    }, "Dein Konto ist gespeichert.");
+  }
+
+  /** Zeigt, was einem Spieler oder einer Gruppe in jeder Welt eigens freigegeben ist. */
+  function schaue(name: string, ziel: Ansichtsziel) {
+    tu(async () => {
+      const welten = z.bereiche.filter((b) => b.art === "welt" && b.id);
+      blick = {
+        name,
+        ziel,
+        welten: await Promise.all(welten.map(async (w) => ({ name: w.name, eintraege: await ladeFreigabenFuer(w.id!, ziel) }))),
+      };
+    });
+  }
+
   function fuehreAus() {
     if (!frage) return;
     const { art, konto } = frage;
@@ -155,6 +199,32 @@
     }
   }
 </script>
+
+{#if schutz && sl}
+  <Karte titel="Dein Konto als Spielleitung">
+    <p class="leise">
+      Du bist der einzige Spieler mit Spielleitung. Mit deinem Spielernamen und deinem Admin-Passwort meldest du dich an; Passwort, Zwei-Faktor und
+      Notfall-Codes bleiben, wie sie sind. Über den Knopf mit deinem Namen oben in der Fensterleiste schaltest du die Spielleitung aus und siehst,
+      was dein Konto sieht. Mit einem Klick bist du wieder Spielleitung.
+    </p>
+    <form class="neu" onsubmit={speichereSpielleitung} aria-label="Dein Konto als Spielleitung">
+      <Textfeld beschriftung={`Spielername (bisher „${sl.name}“)`} bind:wert={slName} maxlength={40} autocomplete="off" />
+      <Textfeld beschriftung="Anzeigename (frei)" bind:wert={slAnzeige} maxlength={40} autocomplete="off" />
+      {#if (stand?.gruppen.length ?? 0) > 0}
+        <fieldset class="gruppenwahl">
+          <legend class="klein leise">Deine Gruppen</legend>
+          {#each stand?.gruppen ?? [] as g (g.kennung)}
+            <label><input type="checkbox" checked={slGruppen.includes(g.kennung)} onchange={() => (slGruppen = umschalten(slGruppen, g.kennung))} /> {g.name}</label>
+          {/each}
+        </fieldset>
+      {/if}
+      <div class="reihe">
+        <Knopf type="submit" art="haupt" disabled={beschaeftigt}>Speichern</Knopf>
+        <Knopf art="still" onclick={() => schaue(sl.anzeigename, { art: "ich" })} disabled={beschaeftigt}>Was sehe ich als Spieler?</Knopf>
+      </div>
+    </form>
+  </Karte>
+{/if}
 
 <Karte titel="Spielerkonten">
   <p class="leise">
@@ -213,6 +283,8 @@
             <td>{zeit(k.letzte_anmeldung)}</td>
             <td class="aktionen">
               <Knopf art="still" onclick={() => (bearbeitet = { kennung: k.kennung, anzeigename: k.anzeigename, gruppen: [...k.gruppen] })} disabled={beschaeftigt}>Bearbeiten</Knopf>
+              <Knopf art="still" onclick={() => schaue(k.anzeigename, { art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Was sieht {k.anzeigename}?</Knopf>
+              <Knopf art="still" onclick={() => z.zeigeAls({ art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Ansehen</Knopf>
               {#if k.status === "gesperrt"}
                 <Knopf art="still" onclick={() => tu(() => sperreKonto(k.kennung, false), `„${k.anzeigename}“ ist entsperrt.`)} disabled={beschaeftigt}>Entsperren</Knopf>
               {:else}
@@ -227,6 +299,36 @@
     </table>
   {:else if stand}
     <p class="leise">Noch kein Spielerkonto angelegt.</p>
+  {/if}
+
+  {#if blick}
+    <div class="brief" role="region" aria-label={`Was sieht ${blick.name}?`} data-testid="freigabeblick">
+      <p><strong>Was {blick.name} eigens freigegeben ist</strong></p>
+      <p class="leise klein">Dazu kommt alles, was „Für alle“ ist. Hier stehen nur geheime Artikel, Absätze und Werte, die {blick.name} trotzdem sieht.</p>
+      {#each blick.welten as w (w.name)}
+        <p class="klein"><strong>{w.name}</strong></p>
+        {#if w.eintraege.length === 0}
+          <p class="leise klein">Nichts eigens freigegeben.</p>
+        {:else}
+          <ul class="papierkorb">
+            {#each w.eintraege as e (e.kennung)}
+              <li>
+                {e.titel}
+                <span class="klein leise">
+                  {[e.artikel ? "ganzer Artikel" : "", e.absaetze ? `${e.absaetze} Absatz${e.absaetze === 1 ? "" : "e"}` : "", e.werte ? `${e.werte} Wert${e.werte === 1 ? "" : "e"}` : ""]
+                    .filter(Boolean)
+                    .join(", ")}
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/each}
+      <div class="reihe">
+        <Knopf art="still" onclick={() => blick && z.zeigeAls(blick.ziel)}>So ansehen</Knopf>
+        <Knopf art="still" onclick={() => (blick = null)}>Schließen</Knopf>
+      </div>
+    </div>
   {/if}
 
   {#if bearbeitet}
@@ -291,6 +393,7 @@
           {g.name}
           <span class="klein leise">({aktive.filter((k) => k.gruppen.includes(g.kennung)).length} Spieler)</span>
           <Knopf art="still" onclick={() => benenne(g.kennung, g.name)} disabled={beschaeftigt}>Umbenennen</Knopf>
+          <Knopf art="still" onclick={() => schaue(`Gruppe ${g.name}`, { art: "gruppe", kennung: g.kennung })} disabled={beschaeftigt}>Was sieht die Gruppe?</Knopf>
           <Knopf art="still" onclick={() => tu(() => loescheGruppe(g.kennung), `Die Gruppe „${g.name}“ ist entfernt.`)} disabled={beschaeftigt}>Entfernen</Knopf>
         </li>
       {/each}

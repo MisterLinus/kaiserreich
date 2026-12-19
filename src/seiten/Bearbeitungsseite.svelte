@@ -19,6 +19,7 @@
   import Schreibfeld from "../ansichten/Schreibfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Freigabewahl from "../design/Freigabewahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import {
     ersetzeBytes,
@@ -41,6 +42,7 @@
     waehleBild,
     zufallsdatum,
     type Entwurf,
+    type Freigabe,
     type Formular,
     type Formularfeld,
     type KernFehler,
@@ -83,9 +85,16 @@
   /** So viele Schritte lassen sich im Editor zurücknehmen. */
   const SCHRITTE = 20;
 
-  type Block = { schluessel: number; id: string | null; text: string; nur_spielleitung: boolean; beitrag: boolean };
+  type Block = { schluessel: number; id: string | null; text: string; nur_spielleitung: boolean; beitrag: boolean; freigabe: Freigabe | null };
   let naechster = 0;
-  const block = (id: string | null, text: string, nur_spielleitung = false, beitrag = false): Block => ({ schluessel: ++naechster, id, text, nur_spielleitung, beitrag });
+  const block = (id: string | null, text: string, nur_spielleitung = false, beitrag = false, freigabe: Freigabe | null = null): Block => ({
+    schluessel: ++naechster,
+    id,
+    text,
+    nur_spielleitung,
+    beitrag,
+    freigabe,
+  });
 
   let e = $state<Entwurf | null>(null);
   let bloecke = $state<Block[]>([]);
@@ -128,7 +137,7 @@
 
   function uebernimm(neu: Entwurf) {
     e = neu;
-    bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
+    bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = neu.tags.join(", ");
     namenText = (neu.weitere_namen ?? []).join(", ");
     schlagworteText = (neu.schlagworte ?? []).join(", ");
@@ -217,7 +226,7 @@
       tags: liste(tagsText),
       weitere_namen: liste(namenText),
       schlagworte: liste(schlagworteText),
-      absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung, beitrag: b.beitrag })),
+      absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung, freigabe: b.freigabe, beitrag: b.beitrag })),
       quelltext: modus === "quelltext" ? quelltext : null,
       namen: {},
     };
@@ -329,7 +338,7 @@
     const alt = JSON.parse(konfliktEntwurf) as Entwurf;
     konfliktEntwurf = null;
     e = { ...alt, basis: e.basis, namen: e.namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
     schlagworteText = (alt.schlagworte ?? []).join(", ");
@@ -370,7 +379,7 @@
     wiederherstellbar = null;
     const namen = e?.namen ?? {};
     e = { ...alt, namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
     schlagworteText = (alt.schlagworte ?? []).join(", ");
@@ -415,7 +424,7 @@
     const alt = JSON.parse(verlauf[ziel]) as Entwurf;
     springt = true;
     e = { ...alt, basis: e!.basis, namen: e!.namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag));
+    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
     schlagworteText = (alt.schlagworte ?? []).join(", ");
@@ -582,7 +591,7 @@
     const teile = zerlege(b.text);
     if (teile.length === 0) bloecke.splice(i, 1);
     else if (teile.length > 1 || teile[0] !== b.text) {
-      const neue = teile.slice(1).map((t) => block(null, t, b.nur_spielleitung));
+      const neue = teile.slice(1).map((t) => block(null, t, b.nur_spielleitung, false, b.freigabe));
       if (autoVerlinken.has(schluessel)) neue.forEach((n) => autoVerlinken.add(n.schluessel));
       bloecke.splice(i, 1, { ...b, text: teile[0] }, ...neue);
     }
@@ -1124,6 +1133,7 @@
           <input type="checkbox" bind:checked={e.nur_spielleitung} />
           <Zeichen name="schloss" /> Ganzer Artikel nur für die Spielleitung
         </label>
+        <Freigabewahl geheim={e.nur_spielleitung} bind:freigabe={e.freigabe} beschriftung="Den Artikel trotzdem sehen" />
         <label class="breit">
           <span>Tags, mit Komma getrennt</span>
           <input bind:value={tagsText} placeholder="etwa Händlerin, Nordreich" />
@@ -1273,6 +1283,12 @@
                       />
                       <Zeichen name="schloss" />
                     </label>
+                    <Freigabewahl
+                      geheim={w.nur_spielleitung}
+                      freigabe={w.freigabe ?? null}
+                      beschriftung="Den Wert trotzdem sehen"
+                      onaendern={(fg) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).freigabe = fg)}
+                    />
                     {#if f && i < f.werte.length}
                       <button type="button" class="weg" aria-label={`${d.name}: Wert entfernen`} onclick={() => f.werte.splice(i, 1)}><Zeichen name="schliessen" /></button>
                     {/if}
@@ -1382,6 +1398,7 @@
                   <input type="checkbox" bind:checked={b.nur_spielleitung} />
                   <Zeichen name="schloss" /> Nur Spielleitung
                 </label>
+                <Freigabewahl geheim={b.nur_spielleitung} bind:freigabe={b.freigabe} beschriftung="Den Absatz trotzdem sehen" />
                 <label class="haken" title="Ein Beitrag steht beim Lesen in einem eigenen Kasten und ist zu Beginn eingeklappt.">
                   <input type="checkbox" bind:checked={b.beitrag} />
                   Beitrag beginnt hier
@@ -1403,6 +1420,7 @@
                     <input type="checkbox" bind:checked={b.nur_spielleitung} />
                     <Zeichen name="schloss" /> Nur Spielleitung
                   </label>
+                  <Freigabewahl geheim={b.nur_spielleitung} bind:freigabe={b.freigabe} beschriftung="Die Liste trotzdem sehen" />
                   <Knopf art="still" onclick={() => verschiebe(i, -1)} disabled={i === 0}>Nach oben</Knopf>
                   <Knopf art="still" onclick={() => verschiebe(i, 1)} disabled={i === bloecke.length - 1}>Nach unten</Knopf>
                   <Knopf art="still" onclick={() => entferne(i)}>Liste löschen</Knopf>

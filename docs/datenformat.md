@@ -540,6 +540,24 @@ rueckhol = [{ salz = "…", tresor = "…" }, …]  # je Rückhol-Code ein Fach
 merken = { kennung = "…", siegel = "…" }       # „Angemeldet bleiben“
 ```
 
+### Freigaben (Schritt 9)
+
+Überall, wo `sicht` steht (Artikel, Absätze, Feldwerte, Beziehungen,
+Historikzeilen, Monde, Feste, Präsentationen), gibt es neben `alle` und
+`spielleiter` eine dritte Form: `sicht: { spieler: [...], gruppen: [...] }`
+mit den Kennungen aus `konten.toml`. Das heißt „Nur Spielleitung, aber diese
+Spieler und Gruppen sehen es trotzdem“. Eine leere Auswahl ist `spielleiter`.
+In der Fassung, die ein Spieler bekommt, steht an dieser Stelle `alle`; wer
+sonst noch etwas sieht, verrät die Datei nicht.
+
+### Das Konto der Spielleitung
+
+`konten.toml` hält `spielleitung_gruppen = ["…"]`: die Gruppen, in denen die
+Spielleitung selbst steht. Ihr Spielername, Anzeigename und ihre Kennung
+stehen in `schutz.toml` (`name`, `anzeigename`, `kennung`); fehlt der Name,
+heißt sie `admin`. Passwort, Zwei-Faktor und Notfall-Codes bleiben, wo sie
+waren.
+
 Jedes Konto hat einen eigenen zufälligen Kontoschlüssel; ab Schritt 10 wird
 damit das Spielerpaket verschlüsselt. Passwort, Startkennwort und jeder
 Rückhol-Code öffnen je ein Fach mit diesem Schlüssel. Ein Zwangs-Reset der
@@ -615,6 +633,7 @@ beziehungen:
   - { art: eigenes, name: Schwurbruder, ziel: h4j7k1m5n8p2q }
 absaetze:
   geheim1: { sicht: spielleiter }
+  runde01: { sicht: { spieler: [k3m8…], gruppen: [g7q2…] } }   # geheim, aber für diese Spieler und Gruppen freigegeben
   krieg11: { zeit: { von: 1211-03-05 } }
   chron01: { beitrag: true }
 herkunft:
@@ -953,6 +972,7 @@ stammbaum:
   namen_aus: true                 # nur wenn die Namen an Linien ausgeblendet sind
   textgroesse: 140                # Schriftgröße der Namen in Prozent (50 bis 200), fehlt bei 100
   einrasten_aus: true             # nur wenn beim Ziehen nichts einrastet
+  oberhaupt: kanka1234567         # Familienoberhaupt: Spieler öffnen den Baum bei ihm
   weiter:                         # Verweis-Pfeile: hier geht die Linie in einem anderen Baum weiter
     - { personen: [kanka1234567, platz-k3j9], baum: kanka7777777 }
 ```

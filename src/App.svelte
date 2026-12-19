@@ -9,6 +9,7 @@
   import Einrichtung from "./rahmen/Einrichtung.svelte";
   import Bildschirmschoner from "./rahmen/Bildschirmschoner.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
+  import Spieleransicht from "./rahmen/Spieleransicht.svelte";
   import Escmenue from "./rahmen/Escmenue.svelte";
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Menuemusik from "./rahmen/Menuemusik.svelte";
@@ -21,7 +22,7 @@
   import TauschMeldung from "./ansichten/TauschMeldung.svelte";
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { alleSeiten, seitentitel } from "./lib/seiten";
-  import { bereichDerSeite } from "./lib/wiki.svelte";
+  import { artikelseite, bereichDerSeite } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, seitenbefehl, tasteAus } from "./lib/tasten";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
@@ -151,7 +152,40 @@
   }
 
   /** Die Seitentasten der Maus gehen im Tab zurück und vor. */
+  /**
+   * Mittelklick (Mausrad drücken) auf einen Verweis öffnet ihn in einem neuen
+   * Tab dahinter, überall im Fenster (Schritt 9). Ein Griff für alle Ansichten:
+   * Verweise im Fließtext, im Steckbrief, bei Beziehungen, in Kacheln und
+   * Listen. Er läuft vor den Griffen der einzelnen Ansichten, damit nichts
+   * doppelt aufgeht.
+   */
+  function mittelklick(ereignis: MouseEvent) {
+    if (ereignis.button !== 1 || !z.bereit || z.gesperrt || z.einrichtung) return;
+    const ziel = mittelziel(ereignis.target);
+    if (ziel === undefined) return;
+    ereignis.preventDefault();
+    ereignis.stopPropagation();
+    if (ziel) z.flaeche.oeffne(ziel, z.flaeche.fokus, false);
+  }
+
+  /** Die Seite hinter einem Verweis, `null` für einen Verweis ins Leere, `undefined` für keinen Verweis. */
+  function mittelziel(ziel: EventTarget | null): string | null | undefined {
+    const a = (ziel as HTMLElement | null)?.closest?.("a");
+    if (!a) return undefined;
+    if (a.dataset.artikel) {
+      // Verweise im Fließtext tragen nur die Kennung; die Welt ist die des Tabs.
+      const welt = a.closest<HTMLElement>("[data-welt]")?.dataset.welt;
+      if (!welt) return undefined;
+      return a.classList.contains("fehlt") || a.classList.contains("im-papierkorb") ? null : artikelseite(welt, a.dataset.artikel);
+    }
+    const href = a.getAttribute("href") ?? "";
+    // Seiten heißen „art:welt:…“; „#abschnitt“ springt nur innerhalb der Seite.
+    return href.startsWith("#") && href.includes(":") ? decodeURI(href.slice(1)) : undefined;
+  }
+
   function maustaste(ereignis: MouseEvent) {
+    // Gedrücktes Mausrad über einem Verweis: kein Bildlauf-Kreuz, der Klick folgt.
+    if (ereignis.button === 1 && ereignis.type === "mousedown" && mittelziel(ereignis.target) !== undefined) ereignis.preventDefault();
     if (ereignis.button !== 3 && ereignis.button !== 4) return;
     ereignis.preventDefault();
     if (ereignis.type !== "mouseup" || !z.bereit || z.einrichtung || z.gesperrt) return;
@@ -182,10 +216,11 @@
   }
 </script>
 
-<svelte:window onkeydown={esc} onkeydowncapture={taste} oncontextmenu={kontextmenue} onmousedowncapture={maustaste} onmouseupcapture={maustaste} />
+<svelte:window onkeydown={esc} onkeydowncapture={taste} oncontextmenu={kontextmenue} onmousedowncapture={maustaste} onmouseupcapture={maustaste} onauxclickcapture={mittelklick} />
 
 <div class="rahmen">
   <Fensterleiste {titel} />
+  {#if !z.gesperrt && !tor.laeuft}<Spieleransicht />{/if}
 
   {#if z.fehler}
     <main class="meldung"><Hinweis art="fehler">Der Kern antwortet nicht: {z.fehler}</Hinweis></main>
@@ -292,7 +327,7 @@
           >
             <Tableiste {index} />
             {#each bereich.tabs as tab (tab.nr)}
-              <div class="inhalt" role="tabpanel" aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
+              <div class="inhalt" role="tabpanel" data-welt={bereichDerSeite(tab.seite)} aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
                 {#if z.seitensuche && tab.nr === bereich.aktiv && (f.fokus === index || !f.geteilt)}
                   <Seitensuche
                     wurzel={() => document.querySelector<HTMLElement>(`[data-bereich="${index}"] > .inhalt:not([hidden]) > .seite`)}

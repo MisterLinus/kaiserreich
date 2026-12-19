@@ -41,11 +41,36 @@ pub(crate) struct Schutzantwort {
     merken_moeglich: bool,
     /// Bis wann dieses Gerät angemeldet bleibt (Sekunden seit 1970).
     merken_bis: Option<u64>,
+    /// Gesperrt: der Name, für den eine gemerkte Anmeldung bereitliegt.
+    /// Ein Klick auf „Anmelden“ genügt dann (Schritt 9).
+    gemerkt: Option<String>,
+    /// Angemeldet als Spielleitung: ihr Konto, für den Knopf mit ihrem Namen.
+    spielleitung: Option<kaiserreich_kern::schutz::Spielleitungskonto>,
+    /// Gesetzt, solange die Spielleitung als Spieler schaut („Spieleransicht“).
+    ansicht: Option<crate::kontenbefehle::Ansichtsinfo>,
+}
+
+/// Eine gemerkte Anmeldung, die beim Start bereitliegt.
+pub(crate) enum Bereit {
+    Admin(Anmeldung),
+    Spieler(kaiserreich_kern::konten::Spieleranmeldung),
 }
 
 pub(crate) fn schutzantwort(zustand: &Zustand) -> Schutzantwort {
     let spieler = crate::kontenbefehle::spielerinfo(zustand);
-    let angemeldet = sperre(&zustand.anmeldung).is_some() || spieler.is_some();
+    let admin = sperre(&zustand.anmeldung).is_some();
+    let angemeldet = admin || spieler.is_some();
+    let gemerkt = if angemeldet {
+        None
+    } else {
+        match &*sperre(&zustand.bereit) {
+            Some(Bereit::Spieler(s)) => Some(s.name.clone()),
+            Some(Bereit::Admin(_)) => zustand.datenordner_offen().ok().and_then(|d| d.spielleitung().ok().flatten()).map(|k| k.name),
+            None => None,
+        }
+    };
+    let spielleitung = if admin && spieler.is_none() { zustand.datenordner_offen().ok().and_then(|d| d.spielleitung().ok().flatten()) } else { None };
+    let ansicht = if admin { crate::kontenbefehle::ansichtsinfo(zustand) } else { None };
     let ohne = |eingerichtet| Schutzstand { eingerichtet, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0 };
     let merken_moeglich = geraet::moeglich(zustand);
     let merken_bis = *sperre(&zustand.merken_bis);
@@ -57,11 +82,11 @@ pub(crate) fn schutzantwort(zustand: &Zustand) -> Schutzantwort {
                 // Ein Spieler erfährt nichts über den Schutz der Spielleitung.
                 stand = Schutzstand { eingerichtet: true, zweifaktor: false, verschluesselung: stand.verschluesselung, umstellung: false, notfallcodes: 0 };
             }
-            Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && angemeldet), stand, problem: None, merken_moeglich, spieler, spielerkonten }
+            Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && (angemeldet || gemerkt.is_some())), stand, problem: None, merken_moeglich, spieler, spielerkonten, gemerkt, spielleitung, ansicht }
         }
-        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false },
+        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false, gemerkt: None, spielleitung: None, ansicht: None },
         // Im Zweifel bleibt die App zu.
-        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false },
+        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false, gemerkt: None, spielleitung: None, ansicht: None },
     }
 }
 
@@ -126,6 +151,7 @@ pub(crate) struct Anmeldeantwort {
 /// Umstellung der Verschlüsselung unterbrochen, wird sie jetzt beendet.
 fn uebernimm(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: Anmeldung) -> Result<Anmeldeantwort, Fehler> {
     crate::kontenbefehle::vergiss_spieler(zustand);
+    *sperre(&zustand.bereit) = None;
     daten.schliesse_auf(&anmeldung);
     let notfallcode_benutzt = anmeldung.notfallcode_benutzt;
     let (umstellung, an) = (anmeldung.umstellung, anmeldung.verschluesselung);
@@ -185,10 +211,13 @@ pub(crate) async fn schutz_anmelden(
     uebernimm(&app, &zustand, &daten, anmeldung)
 }
 
-/// Meldet beim Start mit dem Merkzettel dieses Geräts an, falls er noch
-/// gilt. Eine unterbrochene Umstellung der Verschlüsselung wartet dagegen
-/// auf die gewöhnliche Anmeldung, die ihren Fortschritt zeigen kann.
+/// Legt beim Start die Anmeldung mit dem Merkzettel dieses Geräts bereit,
+/// falls er noch gilt. Die App bleibt trotzdem gesperrt, bis jemand auf
+/// „Anmelden“ klickt: Der Anmeldebildschirm kommt immer zuerst (Schritt 9).
+/// Eine unterbrochene Umstellung der Verschlüsselung wartet dagegen auf die
+/// gewöhnliche Anmeldung, die ihren Fortschritt zeigen kann.
 pub(crate) fn melde_gemerkt_an(zustand: &Zustand) {
+    *sperre(&zustand.bereit) = None;
     let Some(anmeldung) = geraet::versuche(zustand) else {
         crate::kontenbefehle::melde_spieler_gemerkt_an(zustand);
         return;
@@ -198,9 +227,29 @@ pub(crate) fn melde_gemerkt_an(zustand: &Zustand) {
         *sperre(&zustand.merken_bis) = None;
         return;
     }
-    if let Ok(daten) = zustand.datenordner_offen() {
-        daten.schliesse_auf(&anmeldung);
-        *sperre(&zustand.anmeldung) = Some(anmeldung);
+    *sperre(&zustand.bereit) = Some(Bereit::Admin(anmeldung));
+}
+
+/// Ob ein Name zur Spielleitung gehört. Ein leerer Name gehört ihr auch:
+/// So meldet sie sich an wie vor Schritt 9, nur mit ihrem Passwort.
+#[tauri::command]
+pub(crate) fn schutz_ist_spielleitung(zustand: State<'_, Zustand>, name: String) -> Result<bool, Fehler> {
+    let daten = zustand.datenordner_offen()?;
+    Ok(name.trim().is_empty() || daten.ist_spielleitungsname(&name))
+}
+
+/// „Anmelden“ mit der gemerkten Anmeldung, ohne Passwort.
+#[tauri::command]
+pub(crate) fn schutz_gemerkt_anmelden(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Anmeldeantwort, Fehler> {
+    let bereit = sperre(&zustand.bereit).take().ok_or(Fehler::Gesperrt)?;
+    let daten = zustand.datenordner_offen()?;
+    match bereit {
+        Bereit::Admin(anmeldung) => uebernimm(&app, &zustand, &daten, anmeldung),
+        Bereit::Spieler(anmeldung) => {
+            vergiss_anmeldung(&zustand);
+            crate::kontenbefehle::uebernimm_spieler(&zustand, anmeldung);
+            Ok(Anmeldeantwort { schutz: melde_schutz(&app, &zustand), notfallcode_benutzt: false })
+        }
     }
 }
 
@@ -332,6 +381,7 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     }
     *sperre(&zustand.anmeldung) = None;
     *sperre(&zustand.zweifaktor_entwurf) = None;
+    *sperre(&zustand.bereit) = None;
     crate::kontenbefehle::vergiss_spieler(zustand);
 }
 

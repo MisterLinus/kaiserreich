@@ -38,6 +38,7 @@ use crate::krypto::{self, Kosten, Schluessel};
 use crate::schutz::{
     self, CODE_LAENGE, Fach, MERKEN_TAGE, NOTFALLCODES, TAG_SEKUNDEN, Zweifaktorentwurf,
 };
+use crate::sicht::Betrachter;
 
 pub const DATEI: &str = "konten.toml";
 /// So lange gilt ein Startkennwort.
@@ -125,6 +126,27 @@ struct Akte {
     gruppen: Vec<Gruppe>,
     #[serde(default)]
     konten: Vec<Konto>,
+    /// Die Gruppen der Spielleitung, wenn sie als Spieler schaut (Schritt 9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    spielleitung_gruppen: Vec<Kennung>,
+}
+
+/// Als wen die Spielleitung das Wiki ansieht (Schritt 9).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "art", content = "kennung", rename_all = "snake_case")]
+pub enum Ansichtsziel {
+    /// Die Spielleitung selbst, mit ausgeschalteter Spielleitung.
+    Ich,
+    Konto(Kennung),
+    Gruppe(Kennung),
+}
+
+/// Das Konto der Spielleitung in der Kontenübersicht.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Spielleitungsansicht {
+    #[serde(flatten)]
+    pub konto: crate::schutz::Spielleitungskonto,
+    pub gruppen: Vec<Kennung>,
 }
 
 /// Wie ein Konto in der Übersicht der Spielleitung steht. Nichts Geheimes.
@@ -151,6 +173,8 @@ pub struct Kontoansicht {
 pub struct Kontenstand {
     pub konten: Vec<Kontoansicht>,
     pub gruppen: Vec<Gruppe>,
+    /// Das Konto der Spielleitung; `None` ohne Admin-Schutz.
+    pub spielleitung: Option<Spielleitungsansicht>,
 }
 
 /// Ein neu angelegtes oder zurückgesetztes Konto mit seinem Startkennwort.
@@ -359,6 +383,7 @@ impl Akte {
             kosten_codes,
             gruppen: Vec::new(),
             konten: Vec::new(),
+            spielleitung_gruppen: Vec::new(),
         }
     }
 
@@ -464,9 +489,14 @@ impl Datenordner {
                         .cmp(&b.anzeigename.to_lowercase())
                 })
         });
+        let spielleitung = self.spielleitung()?.map(|konto| Spielleitungsansicht {
+            konto,
+            gruppen: akte.spielleitung_gruppen.clone(),
+        });
         Ok(Kontenstand {
             konten,
             gruppen: akte.gruppen,
+            spielleitung,
         })
     }
 
@@ -509,7 +539,7 @@ impl Datenordner {
                 wert: name,
             });
         }
-        if akte.nach_name(&name).is_some() {
+        if akte.nach_name(&name).is_some() || self.ist_spielleitungsname(&name) {
             return Err(Fehler::KontoVorhanden(name));
         }
         let anzeigename = pruefe_name(if anzeigename.trim().is_empty() {
@@ -605,7 +635,7 @@ impl Datenordner {
     pub fn stelle_konto_wieder_her(&self, kennung: &Kennung) -> Ergebnis<()> {
         let mut akte = self.konten_akte()?;
         let name = akte.konto(kennung)?.name.clone();
-        if akte.nach_name(&name).is_some() {
+        if akte.nach_name(&name).is_some() || self.ist_spielleitungsname(&name) {
             return Err(Fehler::KontoVorhanden(name));
         }
         akte.konto(kennung)?.geloescht = None;
@@ -657,7 +687,70 @@ impl Datenordner {
         for k in &mut akte.konten {
             k.gruppen.retain(|g| g != kennung);
         }
+        akte.spielleitung_gruppen.retain(|g| g != kennung);
         self.schreibe_konten(&akte)
+    }
+
+    /// Ob ein Spielerkonto diesen Namen trägt (ohne Papierkorb).
+    pub(crate) fn ist_spielername(&self, name: &str) -> bool {
+        self.lies_konten()
+            .ok()
+            .flatten()
+            .is_some_and(|mut a| a.nach_name(name).is_some())
+    }
+
+    /// Die Gruppen, in denen die Spielleitung als Spieler steht.
+    pub fn setze_spielleitungsgruppen(&self, gruppen: &[Kennung]) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        akte.spielleitung_gruppen = akte.pruefe_gruppen(gruppen)?;
+        self.schreibe_konten(&akte)
+    }
+
+    /// Wie ein Ziel der Spieleransicht das Wiki sieht, und wie es heißt.
+    /// Für eine Gruppe schaut ein gedachter Spieler, der sonst nichts hat.
+    pub fn betrachter_als(&self, ziel: &Ansichtsziel) -> Ergebnis<(Betrachter, String)> {
+        let akte = self.konten_akte()?;
+        Ok(match ziel {
+            Ansichtsziel::Ich => {
+                let konto = self.spielleitung()?.ok_or(Fehler::SchutzFehlt)?;
+                let kennung = self.spielleitungskennung()?;
+                (
+                    Betrachter::Spieler {
+                        konto: kennung,
+                        gruppen: akte.spielleitung_gruppen.clone(),
+                    },
+                    konto.anzeigename,
+                )
+            }
+            Ansichtsziel::Konto(k) => {
+                let konto = akte
+                    .konten
+                    .iter()
+                    .find(|x| &x.kennung == k && x.geloescht.is_none())
+                    .ok_or(Fehler::KontoFehlt)?;
+                (
+                    Betrachter::Spieler {
+                        konto: konto.kennung.clone(),
+                        gruppen: konto.gruppen.clone(),
+                    },
+                    konto.anzeigename.clone(),
+                )
+            }
+            Ansichtsziel::Gruppe(g) => {
+                let gruppe = akte
+                    .gruppen
+                    .iter()
+                    .find(|x| &x.kennung == g)
+                    .ok_or(Fehler::GruppeFehlt)?;
+                (
+                    Betrachter::Spieler {
+                        konto: Kennung::neu(),
+                        gruppen: vec![g.clone()],
+                    },
+                    gruppe.name.clone(),
+                )
+            }
+        })
     }
 
     // ---------- Spieler ----------
@@ -1442,5 +1535,116 @@ mod tests {
             ),
             Err(Fehler::SpielerOhneSchluessel)
         ));
+    }
+
+    /// Schritt 9: Die Spielleitung hat einen Spielernamen, den kein Konto
+    /// tragen kann, und schaut als sich selbst, als Spieler oder als Gruppe.
+    #[test]
+    fn die_spielleitung_hat_ein_eigenes_konto() {
+        let (_tmp, daten) = ordner();
+        assert!(
+            daten.spielleitung().unwrap().is_none(),
+            "ohne Admin-Schutz gibt es keine Spielleitung"
+        );
+        let (anmeldung, _) = daten
+            .richte_schutz_ein_mit("Rabe mit Krone 1252", Kosten::PROBE, Kosten::PROBE)
+            .unwrap();
+        daten.schliesse_auf(&anmeldung);
+        let sl = daten.spielleitung().unwrap().unwrap();
+        assert_eq!(
+            (sl.name.as_str(), sl.eigener_name),
+            (crate::schutz::SPIELLEITUNG_NAME, false)
+        );
+        assert!(daten.ist_spielleitungsname("ADMIN"));
+        // Ein Spieler kann nicht heißen wie die Spielleitung, und umgekehrt.
+        assert!(matches!(
+            daten.lege_konto_an_mit("admin", "", &[], JETZT, Kosten::PROBE, Kosten::PROBE),
+            Err(Fehler::KontoVorhanden(_))
+        ));
+        let ida = lege_an(&daten, "ida");
+        assert!(matches!(
+            daten.benenne_spielleitung("Ida", ""),
+            Err(Fehler::KontoVorhanden(_))
+        ));
+        assert!(matches!(
+            daten.benenne_spielleitung("mit leer", ""),
+            Err(Fehler::UngueltigeKennung { .. })
+        ));
+        let sl = daten.benenne_spielleitung("linus", "Linus").unwrap();
+        assert_eq!(
+            (sl.name.as_str(), sl.anzeigename.as_str(), sl.eigener_name),
+            ("linus", "Linus", true)
+        );
+        assert!(daten.ist_spielleitungsname("Linus") && !daten.ist_spielleitungsname("admin"));
+        assert!(matches!(
+            daten.lege_konto_an_mit("LINUS", "", &[], JETZT, Kosten::PROBE, Kosten::PROBE),
+            Err(Fehler::KontoVorhanden(_))
+        ));
+        // Das Passwort bleibt, wie es war.
+        assert!(daten.melde_an("Rabe mit Krone 1252", None, JETZT).is_ok());
+
+        // Gruppen und Ansicht.
+        let runde = daten.lege_gruppe_an("Runde").unwrap();
+        daten
+            .setze_spielleitungsgruppen(std::slice::from_ref(&runde.kennung))
+            .unwrap();
+        let kennung = daten.spielleitungskennung().unwrap();
+        assert_eq!(
+            daten.spielleitungskennung().unwrap(),
+            kennung,
+            "die Kennung bleibt"
+        );
+        let stand = daten.kontenstand(JETZT).unwrap();
+        assert_eq!(
+            stand.spielleitung.as_ref().unwrap().gruppen,
+            vec![runde.kennung.clone()]
+        );
+        let (ich, name) = daten.betrachter_als(&Ansichtsziel::Ich).unwrap();
+        assert_eq!(
+            ich,
+            Betrachter::Spieler {
+                konto: kennung,
+                gruppen: vec![runde.kennung.clone()]
+            }
+        );
+        assert_eq!(name, "Linus");
+        let (als_ida, name) = daten
+            .betrachter_als(&Ansichtsziel::Konto(ida.konto.kennung.clone()))
+            .unwrap();
+        assert_eq!(
+            (als_ida, name.as_str()),
+            (
+                Betrachter::Spieler {
+                    konto: ida.konto.kennung.clone(),
+                    gruppen: vec![]
+                },
+                "ida"
+            )
+        );
+        let (gruppe, name) = daten
+            .betrachter_als(&Ansichtsziel::Gruppe(runde.kennung.clone()))
+            .unwrap();
+        assert!(
+            matches!(&gruppe, Betrachter::Spieler { gruppen, .. } if gruppen == &vec![runde.kennung.clone()])
+        );
+        assert_eq!(name, "Runde");
+        assert!(
+            !gruppe.darf_sehen(&crate::sicht::Sicht::Auswahl {
+                spieler: vec![ida.konto.kennung.clone()],
+                gruppen: vec![]
+            }),
+            "die Gruppe sieht nicht, was einem Mitglied allein gehört"
+        );
+        // Eine gelöschte Gruppe verschwindet auch bei der Spielleitung.
+        daten.loesche_gruppe(&runde.kennung).unwrap();
+        assert!(
+            daten
+                .kontenstand(JETZT)
+                .unwrap()
+                .spielleitung
+                .unwrap()
+                .gruppen
+                .is_empty()
+        );
     }
 }

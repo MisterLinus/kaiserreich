@@ -13,6 +13,7 @@
   import Rahmenwahl from "../ansichten/Rahmenwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Freigabewahl from "../design/Freigabewahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { baumAlsBild } from "../lib/baumbild";
   import {
@@ -30,6 +31,7 @@
     type Baumknoten,
     type Baumpfeil,
     type Baumverbindung,
+    type Freigabe,
     type Kurz,
     type Linienart,
     type Stammbaum,
@@ -59,7 +61,11 @@
     void lade().then(() =>
       requestAnimationFrame(() => {
         const alt = ausschnitte.get(`${bereich}:${kennung}`);
-        if (alt) ({ tx, ty, s } = alt);
+        // Spieler öffnen den Baum immer beim Familienoberhaupt, die
+        // Spielleitung an der Stelle, an der sie zuletzt war.
+        const oberhaupt = baum?.roh.oberhaupt && ort.get(baum.roh.oberhaupt) ? baum.roh.oberhaupt : null;
+        if (alt && !(oberhaupt && z.rolle === "spieler")) ({ tx, ty, s } = alt);
+        else if (oberhaupt) zentriere(oberhaupt);
         else einpassen(true);
         ausschnittSteht = true;
         // Über einen Verweis-Pfeil gekommen: das Paar zeigen.
@@ -100,6 +106,21 @@
   function zeigePerson(id: string) {
     zeigePaar([id]);
   }
+  /** Stellt eine Person in lesbarer Größe in die Mitte, ohne sie hervorzuheben. */
+  function zentriere(id: string) {
+    const p = ort.get(id);
+    if (!p || !flaeche) return;
+    const r = flaeche.getBoundingClientRect();
+    s = Math.max(s, 0.9);
+    tx = (r.width || 800) / 2 - p.x * s;
+    ty = (r.height || 600) / 2 - (p.y + RAHMEN_H / 2) * s;
+  }
+
+  async function setzeOberhaupt(id: string | null) {
+    const titel = id ? (ort.get(id)?.titel ?? "") : "";
+    await aendereBaum(id ? `„${titel}“ ist Familienoberhaupt` : "Kein Familienoberhaupt mehr", (b) => ({ ...b, oberhaupt: id }));
+  }
+
   /** Zeigt eine Person oder ein Paar in der Mitte und hebt sie hervor. */
   function zeigePaar(ids: string[], dauer = 2500) {
     const ps = ids.map((i) => ort.get(i)).filter((p): p is Baumknoten => !!p);
@@ -570,6 +591,7 @@
   let linienart = $state("");
   let linienname = $state("");
   let geheim = $state(false);
+  let freigabe = $state<Freigabe | null>(null);
 
   /** Die Wahl für eine neue Linie, in Sätzen: „Berta ist Elternteil von Zora“. */
   function moeglichkeiten(a: string, b: string): { wert: string; text: string; art: Linienart; von: string; nach: string }[] {
@@ -587,6 +609,7 @@
       linienart = "";
       linienname = "";
       geheim = false;
+      freigabe = null;
     }
   });
 
@@ -597,9 +620,10 @@
     if (!w) return;
     const name = w.art.frei ? linienname.trim() || null : null;
     const g = geheim;
+    const fg = geheim ? freigabe : null;
     void schritt(
       `Linie „${w.art.name}“ geknüpft`,
-      () => knuepfeLinie(bereich, kennung, w.von, w.wert, w.nach, name, g),
+      () => knuepfeLinie(bereich, kennung, w.von, w.wert, w.nach, name, g, fg),
       () => loeseLinie(bereich, kennung, w.von, w.wert, w.nach, name),
     );
   }
@@ -609,7 +633,18 @@
     void schritt(
       `Linie „${l.artname}“ gelöst`,
       () => loeseLinie(bereich, kennung, l.von, l.art, l.nach, l.name),
-      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung),
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung, l.freigabe ?? null),
+    );
+  }
+
+  /** Gibt eine geheime Linie bestimmten Spielern und Gruppen frei. */
+  function gibLinieFrei(l: Baumverbindung, fg: Freigabe | null) {
+    // Der Dialog bleibt offen, damit man mehrere Spieler nacheinander wählen kann.
+    gewaehlteLinie = { ...l, freigabe: fg };
+    void schritt(
+      "Freigabe der Linie geändert",
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, true, fg ?? { spieler: [], gruppen: [] }),
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, true, l.freigabe ?? { spieler: [], gruppen: [] }),
     );
   }
 
@@ -618,7 +653,7 @@
     void schritt(
       l.nur_spielleitung ? "Linie für alle" : "Linie nur für die Spielleitung",
       () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, !l.nur_spielleitung),
-      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung),
+      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung, l.freigabe ?? null),
     );
   }
 
@@ -790,7 +825,7 @@
               </span>
               <img class="rahmenbild" src={rahmenbild(p.rahmen)} alt="" draggable="false" />
             </span>
-            <span class="name">{p.titel}</span>
+            <span class="name">{#if baum?.roh.oberhaupt === p.id}<span class="krone" title="Familienoberhaupt" aria-label="Familienoberhaupt">♛</span> {/if}{p.titel}</span>
             {#if p.im_papierkorb}<span class="korbhinweis"><Zeichen name="papierkorb" /> im Papierkorb</span>{/if}
           </button>
           {#if p.haus && !baum?.roh.wappen_aus}
@@ -937,6 +972,14 @@
         <Rahmenwahl beschriftung="Rahmen von {p.titel}" wert={p.eigener_rahmen} mitStandard="Wie der Baum ({rahmenVon(baum?.roh.rahmen).name})" onwahl={(r) => waehleRahmen(p, r)} />
         <p class="leise klein">Der eigene Rahmen gilt in jedem Stammbaum.</p>
       {/if}
+      <div class="reihe">
+        {#if baum?.roh.oberhaupt === p.id}
+          <Knopf art="still" onclick={() => setzeOberhaupt(null)}>Nicht mehr Familienoberhaupt</Knopf>
+        {:else}
+          <Knopf art="neben" onclick={() => setzeOberhaupt(p.id)}>Als Familienoberhaupt setzen</Knopf>
+        {/if}
+      </div>
+      <p class="leise klein">Beim Familienoberhaupt öffnet sich der Baum für Spieler immer in der Mitte. Jeder Baum hat höchstens eines.</p>
       <fieldset>
         <legend>Linien</legend>
         {#if linienDerPerson.length === 0}<p class="leise klein">Noch keine.</p>{/if}
@@ -1021,6 +1064,7 @@
       </fieldset>
       {#if art?.frei}<label class="zeile"><span>Name der Verbindung</span><input bind:value={linienname} aria-label="Name der Verbindung" placeholder="etwa Schwurbruder" /></label>{/if}
       <label class="haken"><input type="checkbox" bind:checked={geheim} /> Nur für die Spielleitung</label>
+      <Freigabewahl {geheim} bind:freigabe beschriftung="Die Linie trotzdem sehen" />
       <div class="reihe ende">
         <Knopf art="still" onclick={() => (linieWaehlen = null)}>Abbrechen</Knopf>
         <Knopf art="haupt" type="submit" disabled={!linienart}>Linie knüpfen</Knopf>
@@ -1035,7 +1079,10 @@
     {@const l = gewaehlteLinie!}
     <div class="spalte">
       <p>{beschreibe(l)}</p>
-      {#if l.nur_spielleitung}<p class="leise klein">Nur für die Spielleitung sichtbar.</p>{/if}
+      {#if l.nur_spielleitung}
+        <p class="leise klein">Nur für die Spielleitung sichtbar.</p>
+        <Freigabewahl geheim freigabe={l.freigabe ?? null} beschriftung="Die Linie trotzdem sehen" onaendern={(fg) => gibLinieFrei(l, fg)} />
+      {/if}
       <div class="reihe">
         <Knopf art="neben" onclick={() => schalteGeheim(l)}>{l.nur_spielleitung ? "Für alle sichtbar machen" : "Nur für die Spielleitung"}</Knopf>
         <Knopf art="still" onclick={() => loese(l)}>Linie lösen</Knopf>
@@ -1356,6 +1403,9 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .krone {
+    color: var(--akzent);
   }
   .zahnrad {
     position: absolute;

@@ -59,6 +59,8 @@ vi.mock("./lib/kern", async (original) => ({
   ladeSchutz: vi.fn(),
   richteSchutzEin: vi.fn(),
   meldeAn: vi.fn(),
+  istSpielleitung: vi.fn(),
+  meldeGemerktAn: vi.fn(),
   setzePasswortZurueck: vi.fn(),
   aenderePasswort: vi.fn(),
   beginneZweifaktor: vi.fn(),
@@ -134,6 +136,8 @@ vi.mock("./lib/kern", async (original) => ({
   speichereAufbau: vi.fn(),
   benenneUnterUm: vi.fn(),
   haengeArtikelUm: vi.fn(),
+  setzeSichten: vi.fn(),
+  ladeKonten: vi.fn(),
   ladeVorschlaege: vi.fn(),
   ladeVerlinkung: vi.fn(),
   speichereVerlinkung: vi.fn(),
@@ -175,6 +179,8 @@ vi.mock("./lib/kern", async (original) => ({
 
 import App from "./App.svelte";
 import { leseecken } from "./lib/leseecke.svelte";
+import { freigabeliste } from "./lib/freigaben.svelte";
+import { besucht } from "./lib/wiki.svelte";
 import {
   beendeAngemeldetBleiben,
   waehleEinspieldatei,
@@ -209,6 +215,7 @@ import {
   ladeSchutz,
   richteSchutzEin,
   meldeAn,
+  istSpielleitung,
   setzePasswortZurueck,
   aenderePasswort,
   beginneZweifaktor,
@@ -288,6 +295,8 @@ import {
   speichereAufbau,
   benenneUnterUm,
   haengeArtikelUm,
+  setzeSichten,
+  ladeKonten,
   type Aufbaustand,
   type Vorschlaege,
   ladeVorschlaege,
@@ -446,6 +455,15 @@ HTMLMediaElement.prototype.pause = vi.fn();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // Die Liste für die Freigabewahl wird je Test frisch geholt.
+  freigabeliste.geladen = false;
+  freigabeliste.spieler = [];
+  freigabeliste.gruppen = [];
+  // Der Besuchspfad gilt je Fenster; ein Test erbt ihn nicht vom vorigen.
+  besucht.splice(0);
+  vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [] });
+  // Ein leerer Spielername oder „admin“ meldet die Spielleitung an (Schritt 9).
+  vi.mocked(istSpielleitung).mockImplementation(async (name: string) => name.trim() === "" || name.trim() === "admin");
   vi.mocked(merkeEntwurf).mockResolvedValue(undefined);
   vi.mocked(holeEntwurf).mockResolvedValue(null);
   vi.mocked(vergissEntwurf).mockResolvedValue(undefined);
@@ -2078,7 +2096,7 @@ describe("Admin-Schutz", () => {
   it("zeigt gesperrt nur die Anmeldung und holt nichts aus den Welten", async () => {
     vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
     render(App);
-    expect(await screen.findByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Anmelden" })).toBeTruthy();
     expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Anmeldung");
     expect(ladeArbeitsbereiche, "gesperrt fragt das Fenster nicht nach Arbeitsbereichen").not.toHaveBeenCalled();
     expect(ladeHauptmenue).not.toHaveBeenCalled();
@@ -2095,28 +2113,28 @@ describe("Admin-Schutz", () => {
     const anmelden = screen.getByRole("button", { name: "Anmelden" }) as HTMLButtonElement;
     expect(anmelden.disabled).toBe(true);
     vi.mocked(meldeAn).mockRejectedValue({ art: "falsches_passwort", meldung: "Das Passwort stimmt nicht." });
-    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "falsch" } });
+    await fireEvent.input(feld("Passwort"), { target: { value: "falsch" } });
     await fireEvent.click(anmelden);
-    expect((await screen.findByRole("alert")).textContent).toContain("Das Passwort stimmt nicht.");
-    expect(feld("Admin-Passwort").value, "das falsche Passwort bleibt nicht stehen").toBe("");
+    expect((await screen.findByRole("alert")).textContent).toContain("Spielername oder Passwort stimmen nicht.");
+    expect(feld("Passwort").value, "das falsche Passwort bleibt nicht stehen").toBe("");
 
     vi.mocked(meldeAn).mockResolvedValue({ schutz: mitSchutz, notfallcode_benutzt: false });
     vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
-    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld("Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
     expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", null, false);
     expect(screen.queryByRole("switch", { name: /30 Tage angemeldet bleiben/ }), "wo das Gerät es nicht kann, fehlt der Schalter").toBeNull();
     await waitFor(() => expect(ladeUpdate, "erst nach der Anmeldung wird nach Updates gefragt").toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
     expect(ladeArbeitsbereiche).toHaveBeenCalled();
-    expect(screen.queryByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Anmelden" })).toBeNull();
   });
 
   it("nennt die Wartezeit nach zu vielen Fehlversuchen", async () => {
     vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
     vi.mocked(meldeAn).mockRejectedValue({ art: "zu_viele_versuche", meldung: "Zu viele Fehlversuche. Bitte warte 30 Sekunden." });
     render(App);
-    await fireEvent.input(await screen.findByLabelText("Admin-Passwort"), { target: { value: "geraten" } });
+    await fireEvent.input(await screen.findByLabelText("Passwort"), { target: { value: "geraten" } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
     expect((await screen.findByRole("alert")).textContent).toContain("warte 30 Sekunden");
   });
@@ -2125,13 +2143,13 @@ describe("Admin-Schutz", () => {
     vi.mocked(ladeSchutz).mockResolvedValue({ ...gesperrt, zweifaktor: true });
     vi.mocked(meldeAn).mockRejectedValueOnce({ art: "code_noetig", meldung: "Es fehlt der Code." });
     render(App);
-    await fireEvent.input(await screen.findByLabelText("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(await screen.findByLabelText("Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Code aus deiner Authenticator-App");
 
     vi.mocked(meldeAn).mockResolvedValue({ schutz: { ...mitSchutz, zweifaktor: true, notfallcodes: 9 }, notfallcode_benutzt: true });
     vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, zweifaktor: true, notfallcodes: 9 });
-    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld("Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.input(feld("Code aus der Authenticator-App"), { target: { value: " AAAA-BBBB-CCCC-0001 " } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
     expect(meldeAn).toHaveBeenLastCalledWith("ein langes Passwort", "AAAA-BBBB-CCCC-0001", false);
@@ -2160,7 +2178,7 @@ describe("Admin-Schutz", () => {
     empfaenger<null>("datenwechsel")({ von: "app", inhalt: null });
     await fireEvent.click(await screen.findByRole("button", { name: "Passwort vergessen" }));
     await fireEvent.click(screen.getByRole("button", { name: "Zurück zur Anmeldung" }));
-    expect(screen.getByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Anmelden" })).toBeTruthy();
   });
 
   it("sperrt über das Schloss und mit Strg+L, ohne Schutz gibt es nichts zu sperren", async () => {
@@ -2179,14 +2197,14 @@ describe("Admin-Schutz", () => {
     });
     await bereit();
     await fireEvent.click(screen.getByRole("button", { name: "App sperren" }));
-    expect(await screen.findByRole("heading", { name: "Kaiserreich ist gesperrt" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Anmelden" })).toBeTruthy();
     expect(sperreApp).toHaveBeenCalledTimes(1);
     expect(speichereSitzung, "vor dem Sperren merkt sich die App die offenen Tabs").toHaveBeenCalled();
     expect(screen.queryByRole("main")?.textContent ?? "").not.toContain("Arbeitsbereiche");
 
     vi.mocked(meldeAn).mockResolvedValue({ schutz: mitSchutz, notfallcode_benutzt: false });
     vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
-    await fireEvent.input(feld("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(feld("Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
     await fireEvent.click(await screen.findByRole("button", { name: /^Weiter/ }));
     vi.mocked(sperreApp).mockClear();
@@ -2475,7 +2493,7 @@ describe("Angemeldet bleiben", () => {
     expect(hinweis).toContain("ohne Passwort und ohne Code");
     expect(hinweis).toContain("nicht auf dem Stick");
 
-    await fireEvent.input(screen.getByLabelText("Admin-Passwort"), { target: { value: "ein langes Passwort" } });
+    await fireEvent.input(screen.getByLabelText("Passwort"), { target: { value: "ein langes Passwort" } });
     await fireEvent.input(screen.getByLabelText("Code aus der Authenticator-App"), { target: { value: "123456" } });
     vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, zweifaktor: true, merken_moeglich: true, merken_bis: 1_800_000_000 });
     await fireEvent.click(screen.getByRole("button", { name: "Anmelden" }));
@@ -2916,7 +2934,7 @@ describe("Updates", () => {
     vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, gesperrt: true });
     vi.mocked(ladeUpdate).mockResolvedValue(mitUpdate);
     render(App);
-    await screen.findByRole("heading", { name: "Kaiserreich ist gesperrt" });
+    await screen.findByRole("heading", { name: "Anmelden" });
     expect(ladeUpdate).not.toHaveBeenCalled();
     expect(screen.queryByTestId("update-hinweis")).toBeNull();
   });
@@ -3202,6 +3220,35 @@ describe("Wiki lesen", () => {
     await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
     await fireEvent.click(await flaeche().findByRole("link", { name: "Wega" }));
     expect(await screen.findByText(/„Wega“ liegt im Papierkorb\. Auf der Seite „Papierkorb“/)).toBeTruthy();
+  });
+
+  it("öffnet mit dem Mausrad jeden Verweis in einem neuen Tab dahinter (Schritt 9)", async () => {
+    const aktiv = () => screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent?.trim();
+    const mitte = async (el: Element) => {
+      const runter = new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true });
+      el.dispatchEvent(runter);
+      expect(runter.defaultPrevented, "kein Bildlauf-Kreuz über einem Verweis").toBe(true);
+      await fireEvent(el, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    };
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    // Eine Liste auf der Startseite des Wikis.
+    const vorher = tabs().length;
+    await mitte((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    expect(tabs().length).toBe(vorher + 1);
+    expect(aktiv(), "der jetzige Tab bleibt vorn").not.toBe("Anna");
+
+    // Ein Verweis im Fließtext eines Artikels.
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    const bert = await flaeche().findByRole("link", { name: "Bert" });
+    const imArtikel = tabs().length;
+    await mitte(bert);
+    expect(tabs().length).toBe(imArtikel + 1);
+    expect(tabs()).toContain("Bert");
+    expect(aktiv()).toBe("Anna");
+    // Ein Verweis ins Leere öffnet nichts.
+    await mitte(flaeche().getByRole("link", { name: "Niemand" }));
+    expect(tabs().length).toBe(imArtikel + 1);
   });
 
   it("sucht mit Strg+F auf der Seite und schließt mit Esc", async () => {
@@ -3744,7 +3791,7 @@ describe("Wiki lesen", () => {
       await fireEvent.click(neu.getByRole("radio", { name: "Anna ist Elternteil von Bert" }));
       await fireEvent.click(neu.getByRole("checkbox", { name: "Nur für die Spielleitung" }));
       await fireEvent.click(neu.getByRole("button", { name: "Linie knüpfen" }));
-      await waitFor(() => expect(knuepfeLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null, true));
+      await waitFor(() => expect(knuepfeLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null, true, null));
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(loeseLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null));
 
@@ -4119,7 +4166,7 @@ describe("Wiki lesen", () => {
         expect(aenderePraesentation).toHaveBeenCalledWith("abcdefgh12345", wer.id, "Wer bin ich", true, [
           { folie: 0, x: 30, y: 60, artikel: "anna00001" },
           { folie: 0, x: 50, y: 25, artikel: "bert00001" },
-        ]),
+        ], null),
       );
       expect(await screen.findByRole("button", { name: "Zum Artikel Bert" })).toBeTruthy();
 
@@ -4159,13 +4206,13 @@ describe("Wiki lesen", () => {
       const dialog = within(screen.getByRole("dialog", { name: "Name und Sichtbarkeit" }));
       await fireEvent.input(dialog.getByRole("textbox", { name: "Name der Präsentation" }), { target: { value: "Caerlaea, die Stadt" } });
       await fireEvent.click(dialog.getByRole("button", { name: "Umbenennen" }));
-      await waitFor(() => expect(aenderePraesentation).toHaveBeenCalledWith("abcdefgh12345", caer.id, "Caerlaea, die Stadt", false, []));
+      await waitFor(() => expect(aenderePraesentation).toHaveBeenCalledWith("abcdefgh12345", caer.id, "Caerlaea, die Stadt", false, [], null));
       expect(await screen.findByRole("heading", { name: "Caerlaea, die Stadt" })).toBeTruthy();
       expect(tabs()).toContain("Caerlaea, die Stadt");
 
       await fireEvent.click(screen.getByRole("button", { name: "Name und Sichtbarkeit" }));
       await fireEvent.click(within(screen.getByRole("dialog", { name: "Name und Sichtbarkeit" })).getByRole("checkbox", { name: "Nur für die Spielleitung" }));
-      await waitFor(() => expect(aenderePraesentation).toHaveBeenLastCalledWith("abcdefgh12345", caer.id, "Caerlaea, die Stadt", true, []));
+      await waitFor(() => expect(aenderePraesentation).toHaveBeenLastCalledWith("abcdefgh12345", caer.id, "Caerlaea, die Stadt", true, [], null));
     });
   });
 
@@ -4234,6 +4281,26 @@ describe("Wiki lesen", () => {
       const zeile = screen.getByTestId("zeitfehler");
       expect(within(zeile).getByRole("textbox", { name: "Volk: von" })).toBeTruthy();
       expect(zeile.classList.contains("zeitfehler")).toBe(true);
+    });
+
+    it("gibt einen geheimen Absatz für eine Gruppe frei, ohne den Text zu ändern (Schritt 9)", async () => {
+      vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [{ kennung: "gruppe0001", name: "Runde Dienstag" }] });
+      await oeffneEditor();
+      // Den offenen Absatz bearbeiten: dort gibt es nichts freizugeben.
+      await fireEvent.click(screen.getByText("Anna mahlt Korn."));
+      expect(screen.queryByRole("button", { name: /Freigeben …/ }), "ein offener Absatz hat keine Freigabe").toBeNull();
+      await fireEvent.click(screen.getByText("Psst."));
+      const knoepfe = await screen.findAllByRole("button", { name: /Freigeben …/ });
+      expect(knoepfe.length).toBe(1);
+      await fireEvent.click(knoepfe[0]);
+      await fireEvent.click(await screen.findByRole("checkbox", { name: "Runde Dienstag" }));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      const e = vi.mocked(speichereEntwurf).mock.lastCall![1];
+      const psst = e.absaetze.find((x) => x.text === "Psst.")!;
+      expect(psst.nur_spielleitung).toBe(true);
+      expect(psst.freigabe).toEqual({ spieler: [], gruppen: ["gruppe0001"] });
+      expect(e.absaetze.map((x) => x.text), "eine Freigabe ändert keinen Text").toEqual(["## Herkunft", "Anna mahlt Korn.", "Psst."]);
     });
 
     it("leert nach Rückfrage nur den Haupttext, Strg+Z holt ihn zurück", async () => {
@@ -4744,6 +4811,33 @@ describe("Wiki lesen", () => {
       expect(await screen.findByText(/umgehängt/)).toBeTruthy();
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(haengeArtikelUm).toHaveBeenLastCalledWith("abcdefgh12345", ["anna00001"], "lebewesen", "NPC"));
+    });
+
+    it("setzt die Freigabe für gewählte Artikel in Mengen und nimmt sie zurück (Schritt 9)", async () => {
+      vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [{ kennung: "gruppe0001", name: "Runde Dienstag" }] });
+      const alt: [string, "alle" | "spielleiter"][] = [["anna00001", "alle"]];
+      vi.mocked(setzeSichten).mockResolvedValue(alt);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+      await fireEvent.click(await flaeche().findByRole("button", { name: "Auswählen" }));
+      await fireEvent.click(screen.getByLabelText("Anna auswählen"));
+      const leiste = within(screen.getByRole("group", { name: "Freigabe setzen" }));
+      // Nur Spielleitung, aber für eine Gruppe freigegeben.
+      await fireEvent.click(await leiste.findByRole("button", { name: /Freigeben/ }));
+      await fireEvent.click(await screen.findByRole("checkbox", { name: "Runde Dienstag" }));
+      await fireEvent.click(leiste.getByRole("button", { name: "Freigabe setzen" }));
+      const frei = { spieler: [], gruppen: ["gruppe0001"] };
+      await waitFor(() => expect(setzeSichten).toHaveBeenCalledWith("abcdefgh12345", [["anna00001", frei]]));
+      expect(await screen.findByText(/für die gewählten Spieler und Gruppen freigegeben/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(setzeSichten).toHaveBeenLastCalledWith("abcdefgh12345", alt));
+
+      // Für alle.
+      await fireEvent.click(screen.getByLabelText("Anna auswählen"));
+      await fireEvent.change(screen.getByRole("combobox", { name: "Sichtbarkeit der gewählten Artikel" }), { target: { value: "alle" } });
+      await fireEvent.click(within(screen.getByRole("group", { name: "Freigabe setzen" })).getByRole("button", { name: "Freigabe setzen" }));
+      await waitFor(() => expect(setzeSichten).toHaveBeenLastCalledWith("abcdefgh12345", [["anna00001", "alle"]]));
     });
 
     it("legt 20 gewählte Artikel nach einer Rückfrage in den Papierkorb, Strg+Z holt alle zurück", async () => {

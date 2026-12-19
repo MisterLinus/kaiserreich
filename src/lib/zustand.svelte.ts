@@ -9,6 +9,8 @@ import { kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./
 import { Verlauf } from "./verlauf.svelte";
 import type { Effekt } from "./effekte";
 import {
+  zeigeAls as zeigeAlsImKern,
+  type Ansichtsziel,
   aendereArbeitsbereich,
   holeAusPapierkorb,
   ladeSchoner,
@@ -124,7 +126,9 @@ export class Zustand {
   protokoll = $state(false);
   /** Wer die App gerade benutzt: der Admin oder ein angemeldeter Spieler (Schritt 8). */
   get rolle(): "admin" | "spieler" {
-    return this.#rolle ?? (this.schutz?.spieler ? "spieler" : "admin");
+    // In der Spieleransicht (Schritt 9) verhält sich die App für die
+    // Spielleitung wie für einen Spieler: nichts zum Ändern, kein Debug-Menü.
+    return this.#rolle ?? (this.schutz?.spieler || this.schutz?.ansicht ? "spieler" : "admin");
   }
   /** Nur für Prüfungen: eine Rolle vorgeben, ohne dass jemand angemeldet ist. */
   set rolle(rolle: "admin" | "spieler") {
@@ -489,6 +493,21 @@ export class Zustand {
     await this.#versuche(async () => {
       await sperreApp();
       await this.#beginneFrisch();
+    });
+  }
+
+  /**
+   * Spielleitung ausschalten oder das Wiki als ein Spieler oder eine Gruppe
+   * ansehen (Schritt 9); `null` schaltet die Spielleitung wieder ein. Die
+   * offenen Tabs bleiben und zeigen danach die neue Sicht.
+   */
+  async zeigeAls(ziel: Ansichtsziel | null) {
+    await this.sichereSitzung();
+    const offen = this.begonnen;
+    await this.#versuche(async () => {
+      this.schutz = await zeigeAlsImKern(ziel);
+      await this.#beginneFrisch();
+      if (offen) this.weiter();
     });
   }
 

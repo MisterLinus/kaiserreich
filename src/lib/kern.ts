@@ -148,6 +148,37 @@ export interface Schutz {
   spieler?: Spielerinfo | null;
   /** Ob es Spielerkonten gibt, die sich hier anmelden können. */
   spielerkonten?: boolean;
+  /** Gesperrt: der Name, für den eine gemerkte Anmeldung bereitliegt (Schritt 9). */
+  gemerkt?: string | null;
+  /** Angemeldet als Spielleitung: ihr Konto, für den Knopf mit ihrem Namen. */
+  spielleitung?: Spielleitungskonto | null;
+  /** Gesetzt, solange die Spielleitung als Spieler schaut („Spieleransicht“). */
+  ansicht?: Ansichtsinfo | null;
+}
+
+/** Das Konto der Spielleitung (Schritt 9). */
+export interface Spielleitungskonto {
+  name: string;
+  anzeigename: string;
+  /** Ob der Name selbst gewählt ist; sonst heißt die Spielleitung „admin“. */
+  eigener_name: boolean;
+  kennung: string | null;
+}
+
+/** Als wen die Spielleitung gerade schaut. */
+export interface Ansichtsinfo {
+  art: "ich" | "konto" | "gruppe";
+  kennung: string | null;
+  name: string;
+}
+
+/** Ziel der Spieleransicht: die Spielleitung selbst, ein Konto oder eine Gruppe. */
+export type Ansichtsziel = { art: "ich" } | { art: "konto"; kennung: string } | { art: "gruppe"; kennung: string };
+
+/** Für wen etwas Geheimes außer der Spielleitung freigegeben ist (Schritt 9). */
+export interface Freigabe {
+  spieler: string[];
+  gruppen: string[];
 }
 
 export interface Spielerinfo {
@@ -197,6 +228,31 @@ export const setzeVerschluesselung = (an: boolean, passwort: string) => invoke<S
 export const entferneSchutz = (passwort: string) => invoke<Schutz>("schutz_entfernen", { passwort });
 /** Sperrt die App. Danach zeigt das Hauptfenster die Anmeldung. */
 export const sperreApp = () => invoke<Schutz>("sperren");
+/** Ob ein Name zur Spielleitung gehört; ein leerer Name auch. */
+export const istSpielleitung = (name: string) => invoke<boolean>("schutz_ist_spielleitung", { name });
+/** „Anmelden“ mit der Anmeldung, die „Angemeldet bleiben“ bereitgelegt hat. */
+export const meldeGemerktAn = () => invoke<Anmeldeantwort>("schutz_gemerkt_anmelden");
+/** Spielleitung ausschalten oder als jemand ansehen; `null` schaltet sie wieder ein. */
+export const zeigeAls = (ziel: Ansichtsziel | null) => invoke<Schutz>("ansicht_als", { ziel });
+export const benenneSpielleitung = (name: string, anzeigename: string) => invoke<Kontenstand>("spielleitung_benennen", { name, anzeigename });
+export const setzeSpielleitungsgruppen = (gruppen: string[]) => invoke<Kontenstand>("spielleitung_gruppen", { gruppen });
+/** Ein Artikel, in dem einem Spieler oder einer Gruppe etwas eigens freigegeben ist. */
+export interface Freigabeeintrag {
+  kennung: string;
+  titel: string;
+  typ: string;
+  /** Der ganze Artikel ist geheim und ihm freigegeben. */
+  artikel: boolean;
+  absaetze: number;
+  /** Feldwerte und Beziehungen. */
+  werte: number;
+}
+/** „Was sieht …“: was einem Spieler oder einer Gruppe in einem Wiki eigens freigegeben ist. */
+/** Eine rohe Sicht, wie sie in der Datei steht. */
+export type Sichtroh = "alle" | "spielleiter" | Freigabe;
+/** Setzt die Sichtbarkeit vieler Artikel (Mehrfachauswahl) und liefert die alten Werte für Strg+Z. */
+export const setzeSichten = (id: string, sichten: [string, Sichtroh][]) => invoke<[string, Sichtroh][]>("wiki_sichten_setzen", { id, sichten });
+export const ladeFreigabenFuer = (id: string, ziel: Ansichtsziel) => invoke<Freigabeeintrag[]>("wiki_freigaben_fuer", { id, ziel });
 
 // ---------- Spielerkonten (Schritt 8) ----------
 
@@ -228,6 +284,8 @@ export interface Kontoansicht {
 export interface Kontenstand {
   konten: Kontoansicht[];
   gruppen: Gruppe[];
+  /** Das Konto der Spielleitung; fehlt ohne Admin-Schutz. */
+  spielleitung?: (Spielleitungskonto & { gruppen: string[] }) | null;
 }
 
 /** Ein neues oder zurückgesetztes Konto. Das Startkennwort ist nur jetzt zu sehen. */
@@ -1233,6 +1291,8 @@ export interface Werteingabe {
   von: string | null;
   bis: string | null;
   nur_spielleitung: boolean;
+  /** Wer den geheimen Wert trotzdem sieht (Schritt 9). */
+  freigabe?: Freigabe | null;
 }
 
 export interface Feldeingabe {
@@ -1245,6 +1305,8 @@ export interface Absatzeingabe {
   id: string | null;
   text: string;
   nur_spielleitung: boolean;
+  /** Wer den geheimen Absatz trotzdem sieht (Schritt 9). */
+  freigabe?: Freigabe | null;
   /** Hier beginnt ein Beitrag. */
   beitrag?: boolean;
 }
@@ -1259,6 +1321,8 @@ export interface Entwurf {
   unter: string | null;
   uebergeordnet: string | null;
   nur_spielleitung: boolean;
+  /** Wer den geheimen Artikel trotzdem sieht (Schritt 9). */
+  freigabe?: Freigabe | null;
   stand: string | null;
   tags: string[];
   /** Weitere Namen (Beiname, Kurzform), die Suche und Auto-Verlinkung erkennen. */
@@ -1386,6 +1450,8 @@ export interface Baumlinie {
 /** Ein Stammbaum, wie er gespeichert ist. */
 export interface Stammbaum {
   rahmen: string;
+  /** Das Familienoberhaupt: Bei ihm steht der Baum beim Öffnen in der Mitte (Schritt 9). */
+  oberhaupt?: string | null;
   familie?: string | null;
   personen?: Baumperson[];
   linien?: Baumlinie[];
@@ -1437,6 +1503,8 @@ export interface Baumverbindung {
   name: string | null;
   eltern: boolean;
   nur_spielleitung: boolean;
+  /** Wer die geheime Linie trotzdem sieht (Schritt 9). */
+  freigabe?: Freigabe | null;
   im_baum: boolean;
 }
 export interface Linienart {
@@ -1578,8 +1646,8 @@ export const nimmFamilienZurueck = (id: string, protokoll: Familienprotokoll) =>
 export const ladeStammbaum = (id: string, kennung: string) => invoke<Baumansicht>("wiki_stammbaum", { id, kennung });
 export const speichereStammbaum = (id: string, kennung: string, baum: Stammbaum) => invoke<void>("wiki_stammbaum_speichern", { id, kennung, baum });
 export const legeStammbaumAn = (id: string, titel: string, rahmen: string, familie: string | null) => invoke<string>("wiki_stammbaum_anlegen", { id, titel, rahmen, familie });
-export const knuepfeLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null, geheim: boolean) =>
-  invoke<void>("wiki_linie_knuepfen", { id, baum, von, art, nach, name, geheim });
+export const knuepfeLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null, geheim: boolean, freigabe: Freigabe | null = null) =>
+  invoke<void>("wiki_linie_knuepfen", { id, baum, von, art, nach, name, geheim, freigabe });
 export const loeseLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null) =>
   invoke<boolean | null>("wiki_linie_loesen", { id, baum, von, art, nach, name });
 export const setzeRahmen = (id: string, kennung: string, rahmen: string | null) => invoke<void>("wiki_rahmen_setzen", { id, kennung, rahmen });
@@ -1603,6 +1671,7 @@ export interface Praesentation {
   name: string;
   art: Dateiart;
   nur_spielleitung: boolean;
+  freigabe?: Freigabe | null;
   datei: string;
   groesse: number;
   hinzugefuegt: string;
@@ -1635,8 +1704,14 @@ export const legePraesentationAb = async (id: string, name: string, daten: Blob,
 export const waehlePraesentationen = (id: string, ordner: string | null) => invoke<string[]>("praesentationen_waehlen", { id, ordner });
 export const speicherePraesentation = (id: string, praesentation: string, daten: ArrayBuffer) =>
   invoke<Praesentation>("praesentation_speichern", new Uint8Array(daten), { headers: { bereich: encodeURIComponent(id), praesentation: encodeURIComponent(praesentation) } });
-export const aenderePraesentation = (id: string, praesentation: string, name: string, nurSpielleitung: boolean, verweise: Folienverweis[]) =>
-  invoke<Praesentationsansicht>("praesentation_aendern", { id, praesentation, name, nurSpielleitung, verweise });
+export const aenderePraesentation = (
+  id: string,
+  praesentation: string,
+  name: string,
+  nurSpielleitung: boolean,
+  verweise: Folienverweis[],
+  freigabe: Freigabe | null = null,
+) => invoke<Praesentationsansicht>("praesentation_aendern", { id, praesentation, name, nurSpielleitung, freigabe, verweise });
 export const wirfPraesentationWeg = (id: string, praesentation: string) => invoke<string>("praesentation_wegwerfen", { id, praesentation });
 
 // ---------- Lese-Ecke ----------
@@ -1868,6 +1943,8 @@ export interface Mond {
   farbe?: string | null;
   versatz?: number;
   nur_spielleitung?: boolean;
+  /** Wer den geheimen Mond trotzdem sieht (Schritt 9). */
+  freigabe?: Freigabe | null;
   /** Bild im Medienordner; die Ansicht schneidet es rund aus. */
   bild?: string | null;
 }
@@ -1878,6 +1955,8 @@ export interface Fest {
   tag?: number;
   tage?: number;
   nur_spielleitung?: boolean;
+  /** Wer das geheime Fest trotzdem sieht (Schritt 9). */
+  freigabe?: Freigabe | null;
 }
 export interface Kalenderregeln {
   /** `farbe` ist der Name einer Monatsfarbe, etwa „rot“. */

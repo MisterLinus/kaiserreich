@@ -13,7 +13,9 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, type Kurz, type Liste, type Sortierung } from "../lib/kern";
+  import Freigabewahl from "../design/Freigabewahl.svelte";
+  import { ausFreigabe } from "../lib/freigaben.svelte";
+  import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, setzeSichten, type Freigabe, type Kurz, type Liste, type Sortierung } from "../lib/kern";
   import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
@@ -142,6 +144,41 @@
     if (an) neu[a.kennung] = a;
     else delete neu[a.kennung];
     gewaehlt = neu;
+  }
+
+  /** Sichtbarkeit für die Mehrfachauswahl (Schritt 9). */
+  let sichtWahl = $state<"alle" | "spielleiter">("spielleiter");
+  let sichtFreigabe = $state<Freigabe | null>(null);
+
+  /** Setzt die Sichtbarkeit aller gewählten Artikel. Strg+Z holt jedem seine alte zurück. */
+  async function setzeSicht(artikel: Kurz[]) {
+    if (artikel.length === 0) return;
+    const sicht = sichtWahl === "alle" ? "alle" : ausFreigabe(sichtFreigabe);
+    const neu = artikel.map((a): [string, typeof sicht] => [a.kennung, sicht]);
+    try {
+      const alt = await setzeSichten(bereich, neu);
+      const nach = () => {
+        runde++;
+      };
+      const name = artikel.length === 1 ? `„${artikel[0].titel}“` : `${artikel.length} Artikel`;
+      z.verlauf.merke({
+        name: `Freigabe für ${name} gesetzt`,
+        zurueck: async () => {
+          await setzeSichten(bereich, alt);
+          nach();
+        },
+        wieder: async () => {
+          await setzeSichten(bereich, neu);
+          nach();
+        },
+      });
+      const was = sicht === "alle" ? "für alle sichtbar" : sicht === "spielleiter" ? "nur für die Spielleitung" : "für die gewählten Spieler und Gruppen freigegeben";
+      z.melde(`${name} ${artikel.length === 1 ? "ist" : "sind"} jetzt ${was}. Strg+Z nimmt es zurück.`);
+      gewaehlt = {};
+      nach();
+    } catch (e) {
+      z.melde(fehlertext(e));
+    }
   }
 
   /** Hängt Artikel um. Rückgängig bringt jeden an seinen alten Platz. */
@@ -294,6 +331,17 @@
     </label>
     <Knopf art="haupt" disabled={anzahlGewaehlt === 0} onclick={() => haengeUm(Object.values(gewaehlt), zielKategorie || kategorie, zielUnter.trim() || null)}>Umhängen</Knopf>
     {#if z.darfVerwalten}
+      <span class="sichtwahl" role="group" aria-label="Freigabe setzen">
+        <label>
+          <span>Sichtbarkeit</span>
+          <select bind:value={sichtWahl} aria-label="Sichtbarkeit der gewählten Artikel">
+            <option value="alle">Für alle</option>
+            <option value="spielleiter">Nur Spielleitung</option>
+          </select>
+        </label>
+        <Freigabewahl bind:freigabe={sichtFreigabe} geheim={sichtWahl === "spielleiter"} />
+        <Knopf disabled={anzahlGewaehlt === 0} onclick={() => setzeSicht(Object.values(gewaehlt))}>Freigabe setzen</Knopf>
+      </span>
       <Knopf art="gefahr" disabled={anzahlGewaehlt === 0} onclick={() => (wegfrage = Object.values(gewaehlt))}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
     {/if}
     {#if !unter && info && info.unter.some((u) => u.anzahl > 0)}
@@ -473,6 +521,12 @@
     border: var(--rahmen) solid var(--akzent);
     border-radius: var(--ecke-2);
     background: var(--flaeche-1);
+  }
+  .sichtwahl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    align-items: end;
   }
   .umhaengen label {
     display: flex;
