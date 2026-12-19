@@ -22,6 +22,13 @@ use crate::zeit::{Weltdatum, Zeitraum};
 
 /// Die Unter-Kategorie, in der Historikbäume liegen.
 pub const UNTER: &str = "Historikbäume";
+
+/// Ob ein Artikel ein Historikbaum ist: Er trägt einen, oder er steht in der
+/// Unter-Kategorie „Historikbäume“. Ein dort von Hand angelegter Artikel ist
+/// so ein leerer Historikbaum; beim ersten Speichern bekommt er seinen.
+pub fn ist_historikbaum(kopf: &crate::artikel::kopf::Kopf) -> bool {
+    kopf.historik.is_some() || kopf.unter.as_deref().is_some_and(|u| grundform(u) == grundform(UNTER))
+}
 /// So viele Jahresmarken schickt der Kern höchstens; bei längeren Spannen
 /// zählt er in größeren Schritten.
 const MARKEN: i64 = 6000;
@@ -105,9 +112,10 @@ impl Wiki<'_> {
         let k = Kennung::parse(kennung).map_err(|_| Fehler::ArtikelFehlt(kennung.to_string()))?;
         // Über das Verzeichnis gelesen, damit der Sichtfilter greift (P-14).
         let artikel = self.verzeichnis.lies(&k)?;
-        let baum = artikel.kopf.historik.clone().ok_or_else(|| {
-            Fehler::AufbauUngueltig(format!("„{}“ ist kein Historikbaum.", artikel.kopf.titel))
-        })?;
+        if !ist_historikbaum(&artikel.kopf) {
+            return Err(Fehler::AufbauUngueltig(format!("„{}“ ist kein Historikbaum.", artikel.kopf.titel)));
+        }
+        let baum = artikel.kopf.historik.clone().unwrap_or_default();
         Ok((artikel, baum))
     }
 

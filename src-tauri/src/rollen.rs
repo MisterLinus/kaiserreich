@@ -74,6 +74,15 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "wiki_historik_tage",
     "wiki_kalenderblatt",
     "wiki_kalenderdatum",
+    // Die eigene Lese-Ecke mit Favoriten und Notizen (Schritt 10). Jeder
+    // Spieler hat seine eigene Datei; die der Spielleitung sieht er nie.
+    "lese_ecke",
+    "lese_ecke_speichern",
+    "grosse_lese_ecke",
+    // Das Spielerpaket einlesen und sehen, was es Neues brachte (Schritt 10).
+    "spielerpaket_oeffnen",
+    "spielerpaket_einlesen",
+    "spieler_zuwachs",
     // Das Weltjahr gilt nur für diese Ansicht und ändert keine Datei.
     "weltjahr",
     "weltjahr_setzen",
@@ -143,6 +152,25 @@ mod tests {
     }
 
     #[test]
+    fn spieler_lesen_ihr_paket_ein_und_pflegen_ihre_lese_ecke() {
+        // Schritt 10: Die eigene Lese-Ecke und das Einlesen des eigenen
+        // Pakets sind offen, das Erstellen von Paketen nicht.
+        for b in [
+            "lese_ecke",
+            "lese_ecke_speichern",
+            "grosse_lese_ecke",
+            "spielerpaket_oeffnen",
+            "spielerpaket_einlesen",
+            "spieler_zuwachs",
+        ] {
+            assert!(darf(&spieler(), b), "„{b}“ ist für Spieler offen");
+        }
+        for b in ["paket_stand", "paket_erstellen", "spielerordner_einrichten"] {
+            assert!(!darf(&spieler(), b), "„{b}“ bleibt der Spielleitung");
+        }
+    }
+
+    #[test]
     fn spieler_duerfen_nur_lesen() {
         let alle = alle_befehle();
         for b in FUER_SPIELER {
@@ -162,6 +190,8 @@ mod tests {
             // Das eigene Spielerkonto, nie ein fremdes und nie die Welt.
             "spieler_passwort_aendern",
             "spieler_zweifaktor_entfernen",
+            // Die eigene Lese-Ecke (Schritt 10), nie die der Spielleitung.
+            "lese_ecke_speichern",
         ];
         let schreibend = [
             "speichern",
@@ -223,8 +253,11 @@ mod tests {
             "wiki_kalender_speichern",
             "wiki_verlinkung",
             "wiki_vorwaermen",
-            "lese_ecke",
             "praesentation",
+            // Pakete erstellt nur die Spielleitung (Schritt 10).
+            "paket_stand",
+            "paket_erstellen",
+            "spielerordner_einrichten",
             // Konten verwaltet nur die Spielleitung (Schritt 8).
             "konten_stand",
             "konto_anlegen",

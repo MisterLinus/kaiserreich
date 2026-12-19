@@ -15,7 +15,12 @@
     setzeSpielerEmail,
     type EigenesKonto,
     type Zweifaktorentwurf,
+    lieseSpielerpaketEin,
+    oeffneSpielerpaket,
   } from "../lib/kern";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  const z = holeZustand();
 
   let konto = $state<EigenesKonto | null>(null);
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
@@ -100,11 +105,30 @@
       codes = null;
     }, "Die Authenticator-App ist entfernt.");
   }
+
+  /** Ein neues Paket der Spielleitung (Schritt 10). Es ersetzt das Wiki,
+      nie Lese-Ecke, Notizen, Favoriten oder Einstellungen. */
+  function neuesPaket() {
+    tu(async () => {
+      const wahl = await oeffneSpielerpaket();
+      if (!wahl) return;
+      const antwort = await lieseSpielerpaketEin(wahl.pfad, null, null);
+      const e = antwort.eingelesen;
+      meldung = {
+        art: "erfolg",
+        text: `Das Paket ist eingelesen: ${e.neu} neu, ${e.geaendert} geändert${e.entfernt ? `, ${e.entfernt} entfernt` : ""}. Im Hauptmenü steht unter „Neu für dich“, was dazukam.`,
+      };
+    });
+  }
 </script>
 
 <Karte titel="Mein Konto">
   {#if konto}
     <p>Angemeldet als <strong>{konto.anzeigename}</strong> <span class="leise">(Spielername {konto.name})</span>.</p>
+  {/if}
+  {#if z.schutz?.spielerordner}
+    <p class="leise klein">Hat dir die Spielleitung ein neues Spielerpaket gegeben, liest du es hier ein. Deine Lese-Ecke und deine Notizen bleiben dabei, wie sie sind.</p>
+    <Knopf onclick={neuesPaket} disabled={beschaeftigt}>Neues Spielerpaket einlesen …</Knopf>
   {/if}
   {#if meldung}
     <Hinweis art={meldung.art}>{meldung.text}</Hinweis>

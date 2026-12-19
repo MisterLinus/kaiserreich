@@ -242,7 +242,7 @@
           </Knopf>
         {/if}
       </div>
-      <div><Knopf art="still" onclick={() => z.flaeche.zeige("gesichertes")}>Zu den Sicherungen</Knopf></div>
+      <div><Knopf art="still" data-seite="gesichertes" onclick={() => z.flaeche.zeige("gesichertes")}>Zu den Sicherungen</Knopf></div>
     {/if}
     {#if meldung}
       <Hinweis art={meldung.art}>{meldung.text}</Hinweis>

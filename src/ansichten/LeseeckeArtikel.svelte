@@ -124,11 +124,11 @@
     <form class="schreiben" onsubmit={speichereNotiz}>
       <textarea bind:value={notizText} rows="4" aria-label="Meine Notiz" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
       <div class="reihe">
-        <label class="haken"><input type="checkbox" bind:checked={fuerAdmin} /> Für den Admin einsehbar</label>
+        {#if z.schutz?.spieler}<label class="haken"><input type="checkbox" checked={!fuerAdmin} onchange={(e) => (fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
         <Knopf art="neben" type="submit" disabled={!notizText.trim()}>Notiz speichern</Knopf>
         <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>
       </div>
-      {#if fuerAdmin}<p class="leise klein">Übertragen wird die Notiz erst mit der Spielerversion. Bis dahin bleibt sie hier.</p>{/if}
+      {#if fuerAdmin && z.schutz?.spieler}<p class="leise klein">Die Spielleitung sieht diese Notiz, sobald der Austausch über das Internet kommt (Schritt 12). Bis dahin bleibt sie hier.</p>{/if}
     </form>
   {/snippet}
 
@@ -146,7 +146,7 @@
           {:else}
             <p class="notiztext">{n.text}</p>
             <div class="reihe klein">
-              <span class="leise">{new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · für den Admin einsehbar" : " · privat"}</span>
+              <span class="leise">{new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · auch für die Spielleitung" : " · nur für mich"}</span>
               <Knopf art="still" onclick={() => oeffne(n.id)}>Ändern</Knopf>
               <Knopf art="still" onclick={() => loescheNotiz(n.id)}>Löschen</Knopf>
             </div>

@@ -286,7 +286,7 @@
               <input bind:value={kat.name} oninput={() => speichere()} />
             </label>
             {#if kat.kennung}
-              <Knopf art="still" onclick={() => z.flaeche.zeige(kategorieseite(bereich, kat!.kennung))}>Artikel ansehen</Knopf>
+              <Knopf art="still" data-seite={kategorieseite(bereich, kat!.kennung)} onclick={() => z.flaeche.zeige(kategorieseite(bereich, kat!.kennung))}>Artikel ansehen</Knopf>
             {/if}
             <Knopf art="gefahr" disabled={anzahl(kat) > 0} onclick={() => loescheKategorie(aktiv)}><Zeichen name="papierkorb" /> Kategorie löschen</Knopf>
           </div>

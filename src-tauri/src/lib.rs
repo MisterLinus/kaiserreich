@@ -14,6 +14,7 @@ mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
 mod kontenbefehle;
+mod paketbefehle;
 mod praesentationsbefehle;
 mod rollen;
 mod wikibefehle;
@@ -266,7 +267,7 @@ fn datenort(zustand: State<'_, Zustand>) -> Result<Datenort, Fehler> {
 /// kommen mit, falls dort noch keine liegen. Arbeitsbereiche werden nicht
 /// verschoben. Gelöste Fenster schließen, weil ihre Tabs zum alten Ordner
 /// gehören.
-fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result<Datenort, Fehler> {
+pub(crate) fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result<Datenort, Fehler> {
     schutzbefehle::pruefe_ruhe(zustand)?;
     let ziel = Datenordner::neu(&neu.pfad);
     if ziel.hat_einstellungen() {
@@ -289,7 +290,7 @@ fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result
     Ok(neu)
 }
 
-fn pruefe_ort_aenderbar(zustand: &Zustand) -> Result<std::path::PathBuf, Fehler> {
+pub(crate) fn pruefe_ort_aenderbar(zustand: &Zustand) -> Result<std::path::PathBuf, Fehler> {
     let fest = |grund: &str| Fehler::DatenortFest { grund: grund.to_string() };
     match zustand.ort().map(|o| o.art) {
         Some(Ortsart::Stick) => Err(fest("Im Stick-Modus liegen die Daten immer neben der App.")),
@@ -1776,6 +1777,12 @@ pub fn run() {
             wikibefehle::wiki_weltdaten_uebernehmen,
             wikibefehle::wiki_lebende_liste,
             wikibefehle::lese_ecke,
+            paketbefehle::paket_stand,
+            paketbefehle::paket_erstellen,
+            paketbefehle::spielerordner_einrichten,
+            paketbefehle::spielerpaket_oeffnen,
+            paketbefehle::spielerpaket_einlesen,
+            paketbefehle::spieler_zuwachs,
             wikibefehle::wiki_stammbaum,
             wikibefehle::wiki_stammbaum_speichern,
             wikibefehle::wiki_stammbaum_anlegen,

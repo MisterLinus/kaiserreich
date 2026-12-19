@@ -134,6 +134,7 @@
           id={`${id}-${i}`}
           role="option"
           aria-selected={i === gewaehlt}
+          data-seite={artikelseite(t.bereich, t.artikel.kennung)}
           onmousedown={(e) => e.preventDefault()}
           onclick={(e) => oeffne(t, e.ctrlKey)}
           onmouseenter={() => (gewaehlt = i)}

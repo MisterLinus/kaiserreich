@@ -48,6 +48,8 @@ pub(crate) struct Schutzantwort {
     spielleitung: Option<kaiserreich_kern::schutz::Spielleitungskonto>,
     /// Gesetzt, solange die Spielleitung als Spieler schaut („Spieleransicht“).
     ansicht: Option<crate::kontenbefehle::Ansichtsinfo>,
+    /// Wahr am eigenen PC eines Spielers: Hier liegt sein Spielerpaket (Schritt 10).
+    spielerordner: bool,
 }
 
 /// Eine gemerkte Anmeldung, die beim Start bereitliegt.
@@ -76,17 +78,18 @@ pub(crate) fn schutzantwort(zustand: &Zustand) -> Schutzantwort {
     let merken_bis = *sperre(&zustand.merken_bis);
     let offen = zustand.datenordner_offen();
     let spielerkonten = offen.as_ref().is_ok_and(|d| d.ist_geschuetzt() && d.hat_spielerkonten());
+    let spielerordner = offen.as_ref().is_ok_and(|d| d.ist_spielerordner());
     match offen.and_then(|d| d.schutzstand()) {
         Ok(mut stand) => {
             if spieler.is_some() {
                 // Ein Spieler erfährt nichts über den Schutz der Spielleitung.
                 stand = Schutzstand { eingerichtet: true, zweifaktor: false, verschluesselung: stand.verschluesselung, umstellung: false, notfallcodes: 0 };
             }
-            Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && (angemeldet || gemerkt.is_some())), stand, problem: None, merken_moeglich, spieler, spielerkonten, gemerkt, spielleitung, ansicht }
+            Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && (angemeldet || gemerkt.is_some())), stand, problem: None, merken_moeglich, spieler, spielerkonten, gemerkt, spielleitung, ansicht, spielerordner }
         }
-        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false, gemerkt: None, spielleitung: None, ansicht: None },
+        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false, gemerkt: None, spielleitung: None, ansicht: None, spielerordner: false },
         // Im Zweifel bleibt die App zu.
-        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false, gemerkt: None, spielleitung: None, ansicht: None },
+        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false, gemerkt: None, spielleitung: None, ansicht: None, spielerordner: false },
     }
 }
 
@@ -378,6 +381,7 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     zustand.export_abbruch.store(true, Ordering::Relaxed);
     if let Ok(daten) = zustand.datenordner_offen() {
         daten.schliesse_ab();
+        daten.schliesse_spielerordner_ab();
     }
     *sperre(&zustand.anmeldung) = None;
     *sperre(&zustand.zweifaktor_entwurf) = None;

@@ -4,7 +4,7 @@
   // neuer Tab. Ist ein Arbeitsbereich vorn, stehen seine Kategorien hier.
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
-  import { bereichsseite, EINSTELLUNGEN, GESICHERTES, PAPIERKORB, START } from "../lib/seiten";
+  import { bereichsseite, EINSTELLUNGEN, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
   import { suchseite, suchvorlage, aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
@@ -34,6 +34,11 @@
     if (id && !uebersichten[id]) ladeUebersicht(id).catch(() => {});
     if (id && !leseecken[id]) ladeLeseecke(id).catch(() => {});
   });
+
+  /** Vereinfacht einen Namen für den Vergleich: klein, ohne Umlaute. */
+  const grundform = (n: string) => n.trim().toLowerCase().replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u");
+  /** Stammbäume und Historikbäume stehen da, auch solange sie leer sind: Dort legt man sie an. */
+  const immerDa = (n: string) => ["stammbaume", "historikbaume"].includes(grundform(n));
 
   function gehe(seite: string, ereignis: MouseEvent) {
     if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
@@ -68,6 +73,7 @@
     <button
       type="button"
       aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined}
+      data-seite={seite}
       onclick={(e) => gehe(seite, e)}
       onauxclick={(e) => e.button === 1 && gehe(seite, e)}
     >
@@ -135,12 +141,13 @@
       {#each kategorien as k (k.kennung)}
         {@const seite = kategorieseite(id, k.kennung)}
         {@const offen = einst.offen.includes(k.kennung)}
-        {@const unter = k.unter.filter((u) => u.anzahl > 0)}
+        {@const unter = k.unter.filter((u) => u.anzahl > 0 || immerDa(u.name))}
         <li>
           <div class="zeile">
             <button
               type="button"
               aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined}
+              data-seite={seite}
               onclick={(e) => gehe(seite, e)}
               onauxclick={(e) => e.button === 1 && gehe(seite, e)}
             >
@@ -164,6 +171,10 @@
       {/each}
       {@render eintrag(aufbauseite(id), "Kategorien und Felder", "")}
       {@render eintrag(listenseite(id), "Listen", "")}
+      {#if z.darfVerwalten && !kategorien.some((k) => k.unter.some((u) => grundform(u.name) === "historikbaume"))}
+        <!-- Gibt es die Unter-Kategorie noch nicht, legt dieser Eintrag sie an (Schritt 10). -->
+        {@render eintrag(historikziel(id), "Historikbäume", "")}
+      {/if}
       {@render eintrag(verlinkungsseite(id), "Verlinkung", "")}
       {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "")}
     </ul>

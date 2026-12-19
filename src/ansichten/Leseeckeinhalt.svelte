@@ -165,7 +165,7 @@
               <Artikelwahl {bereich} beschriftung="Zu welchem Artikel (freiwillig)" platzhalter="Artikel wählen (freiwillig) …" onwahl={(a) => (notizArtikel = a)} />
             {/if}
           </div>
-          <label class="haken klein"><input type="checkbox" bind:checked={fuerAdmin} /> für den Admin einsehbar</label>
+          {#if z.schutz?.spieler}<label class="haken klein"><input type="checkbox" checked={!fuerAdmin} onchange={(e) => (fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
           <div class="knoepfe">
             <Knopf art="haupt" type="submit" disabled={!notizText.trim()}>Speichern</Knopf>
             <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>

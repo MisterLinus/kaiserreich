@@ -413,6 +413,16 @@ impl Verzeichnis {
         aus
     }
 
+    /// Jeder Artikel so, wie ihn der Betrachter sehen darf, mit seinem Pfad
+    /// im Artikelordner. Daraus entsteht das Spielerpaket (Schritt 10).
+    pub fn fassungen(&self, betrachter: &crate::sicht::Betrachter) -> Vec<(PathBuf, Artikel)> {
+        let sicht = self.fuer(betrachter);
+        let Some(artikel) = &sicht.gefiltert else { return Vec::new() };
+        let mut aus: Vec<(PathBuf, Artikel)> = sicht.nach_kennung.iter().filter_map(|(k, p)| artikel.get(k).map(|a| (p.clone(), a.clone()))).collect();
+        aus.sort_by(|a, b| a.0.cmp(&b.0));
+        aus
+    }
+
     /// Was einem Betrachter außer dem Offenen eigens freigegeben ist
     /// (Schritt 9): geheime Artikel, Absätze und Feldwerte, die er trotzdem
     /// sieht, je Artikel. Für die Übersicht „Was sieht …“ der Spielleitung.

@@ -47,6 +47,26 @@ impl Bildverwendungen {
     }
 }
 
+/// Musik und Videos, die neben Bildern im Medienordner liegen können.
+const WEITERE_MEDIEN: &[&str] = &["mp3", "ogg", "wav", "flac", "m4a", "mp4", "webm", "mov", "m4v"];
+
+/// Alle Pfade im Text, die auf eine Mediendatei zeigen (Bild, Musik, Video),
+/// so geschrieben wie im Medienordner. Für das Spielerpaket (Schritt 10).
+pub(crate) fn medienpfade(text: &str) -> Vec<String> {
+    let grenze = |c: char| c.is_whitespace() || "\"'()[]<>=,;|`*".contains(c);
+    let ist_medium = |w: &str| {
+        ist_bild(w) || Path::new(w).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| WEITERE_MEDIEN.contains(&e.as_str()))
+    };
+    let mut aus = Vec::new();
+    for wort in text.split(grenze) {
+        let wort = wort.trim_start_matches(':').trim_end_matches(['.', ':']);
+        if !wort.is_empty() && ist_medium(wort) {
+            aus.push(normalisiere(wort));
+        }
+    }
+    aus
+}
+
 fn ist_bild(pfad: &str) -> bool {
     Path::new(pfad).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| BILDENDUNGEN.contains(&e.as_str()))
 }

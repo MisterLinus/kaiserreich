@@ -192,6 +192,9 @@ export class Zustand {
   einrichtung = $state(false);
   /** Wahr, wenn der Assistent zum ersten Mal läuft. */
   ersteinrichtung = $state(false);
+  /** Wahr, wenn im Assistenten „Ich bin Spieler“ gewählt ist (Schritt 10).
+      Bleibt beim Wechsel in den neuen Datenordner stehen. */
+  spielerweg = $state(false);
   #vorVollbild: Fenstermodus = "fenster";
   #abmelden: (() => void)[] = [];
 
@@ -765,6 +768,25 @@ export class Zustand {
     this.einrichtung = false;
     this.ersteinrichtung = false;
     await this.#versuche(async () => void (await schliesseEinrichtungAb()));
+  }
+
+  /** Nach „Ort wählen“ im Spielerweg (Schritt 10): Die App arbeitet jetzt im
+      neuen Ordner „Kaiserreich-Daten“. Der Assistent gilt dort gleich als
+      durchlaufen, denn nach dem Einlesen ist der Spieler kein Admin mehr
+      und dürfte das nicht mehr festhalten. Er bleibt trotzdem offen. */
+  async wechsleNachSpielerordner() {
+    await this.#beginneFrisch();
+    await this.#versuche(async () => void (await schliesseEinrichtungAb()));
+    this.spielerweg = true;
+    this.einrichtung = true;
+    this.ersteinrichtung = true;
+  }
+
+  /** Beendet den Spielerweg des Assistenten, ohne etwas zu speichern. */
+  beendeSpielerweg() {
+    this.einrichtung = false;
+    this.ersteinrichtung = false;
+    this.spielerweg = false;
   }
 
   /** Stellt die App auf einen anderen Datenordner um und beginnt dort frisch.

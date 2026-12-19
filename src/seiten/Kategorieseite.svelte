@@ -35,8 +35,8 @@
   const staende = $derived(uebersichten[bereich]?.staende ?? []);
   const name = $derived(info?.name ?? kategorie);
   /** In der Unter-Kategorie „Stammbäume“ entstehen neue Bäume über einen eigenen Knopf. */
-  /** Leere Unter-Kategorien bleiben verborgen, außer „Stammbäume“: dort legt man Bäume an. */
-  const gezeigt = (u: { name: string; anzahl: number }) => u.anzahl > 0 || u.name.trim().toLowerCase() === "stammbäume";
+  /** Leere Unter-Kategorien bleiben verborgen, außer „Stammbäume“ und „Historikbäume“: dort legt man Bäume an. */
+  const gezeigt = (u: { name: string; anzahl: number }) => u.anzahl > 0 || ["stammbäume", "historikbäume"].includes(u.name.trim().toLowerCase());
   const baeume = $derived(unter?.trim().toLowerCase() === "stammbäume");
   const historik = $derived(unter?.trim().toLowerCase() === "historikbäume");
   let historikName = $state<string | null>(null);
@@ -249,7 +249,7 @@
   <nav class="kalenderleiste" aria-label="Kalender öffnen">
     <span class="leise klein">Kalender öffnen:</span>
     {#each kalenderHier as k (k.kennung)}
-      <Knopf art="still" onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, k.kennung), e)}>{k.titel}</Knopf>
+      <Knopf art="still" data-seite={kalenderansicht(bereich, k.kennung)} onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, k.kennung), e)}>{k.titel}</Knopf>
     {/each}
   </nav>
 {/if}

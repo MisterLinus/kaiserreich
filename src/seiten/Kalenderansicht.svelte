@@ -401,7 +401,7 @@
     <aside class="artikel" aria-label={`Artikel ${artikel.titel}`}>
       <div class="artikelkopf">
         <h2>{artikel.titel}</h2>
-        <Knopf art="still" onclick={(e: MouseEvent) => gehe(artikelseite(bereich, kennung), e)}>Artikel öffnen</Knopf>
+        <Knopf art="still" data-seite={artikelseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(artikelseite(bereich, kennung), e)}>Artikel öffnen</Knopf>
       </div>
       <div class="koerper">
         {#each artikel.absaetze.filter((x) => !x.beitrag) as x, i (i)}

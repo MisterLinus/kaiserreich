@@ -1034,7 +1034,7 @@
     {#if kopie}
       <Hinweis art="erfolg">
         Dein Entwurf steht jetzt als eigener Artikel „{kopie.titel}“.
-        <Knopf art="neben" onclick={() => kopie && z.flaeche.oeffne(bearbeitungsseite(bereich, kopie.kennung))}>Öffnen</Knopf>
+        <Knopf art="neben" data-seite={kopie ? bearbeitungsseite(bereich, kopie.kennung) : undefined} onclick={() => kopie && z.flaeche.oeffne(bearbeitungsseite(bereich, kopie.kennung))}>Öffnen</Knopf>
       </Hinweis>
     {/if}
     {#if speicherfehler}

@@ -596,16 +596,27 @@ pub(crate) async fn wiki_bild_sichern(app: AppHandle, zustand: State<'_, Zustand
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
+/// Wessen Lese-Ecke: die der Spielleitung oder die des angemeldeten
+/// Spielers (Schritt 10). Jeder hat seine eigene Datei.
+fn lesender(zustand: &Zustand) -> String {
+    match &*crate::sperre(&zustand.spieler) {
+        Some(a) => format!("spieler-{}", a.konto.als_str()),
+        None => leseecke::ADMIN.to_string(),
+    }
+}
+
 /// Die Lese-Ecke des Arbeitsbereichs.
 #[tauri::command]
 pub(crate) async fn lese_ecke(zustand: State<'_, Zustand>, id: String) -> Result<Leseansicht, Fehler> {
-    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(leseecke::ADMIN)?)))
+    let nutzer = lesender(&zustand);
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?)))
 }
 
 #[tauri::command]
 pub(crate) async fn lese_ecke_speichern(zustand: State<'_, Zustand>, id: String, ecke: LeseEcke) -> Result<Leseansicht, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.speichere_lese_ecke(leseecke::ADMIN, ecke)?)))
+    let nutzer = lesender(&zustand);
+    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.speichere_lese_ecke(&nutzer, ecke)?)))
 }
 
 /// Ein Arbeitsbereich in der großen Lese-Ecke.
@@ -623,7 +634,8 @@ pub(crate) async fn grosse_lese_ecke(zustand: State<'_, Zustand>) -> Result<Vec<
     let mut aus = Vec::new();
     for b in alle.into_iter().filter_map(|e| e.ergebnis.ok()) {
         let id = b.angaben.id.als_str().to_string();
-        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(leseecke::ADMIN)?)))?;
+        let nutzer = lesender(&zustand);
+        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?)))?;
         aus.push(Bereichsecke { id, name: b.angaben.name.clone(), ecke });
     }
     Ok(aus)

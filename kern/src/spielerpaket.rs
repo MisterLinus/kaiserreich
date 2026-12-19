@@ -1,0 +1,1014 @@
+//! Das Spielerpaket (Phase 3, Schritt 10).
+//!
+//! Die Spielleitung erstellt für einen Spieler eine Datei
+//! `<Name>.kaiserreich-paket`. Darin steht nur, was dieser Spieler sehen
+//! darf: Geheimes ist herausgeschnitten, nicht nur versteckt. Es fehlen
+//! Bearbeitungsstände, die Lese-Ecke der Spielleitung, Präsentationen,
+//! Papierkorb, Kanka-Daten und alles außerhalb der Arbeitsbereiche.
+//!
+//! Aufbau der Datei:
+//!
+//! ```text
+//! "KRPAKET" 0x01 | Länge des Kopfs (u32, little endian) | Kopf (JSON)
+//! danach: ein Zip-Archiv, mit dem Kontoschlüssel verschlüsselt (krypto.rs)
+//! ```
+//!
+//! Der Kopf ist offen. Er enthält nur Namen, Kennungen und das Konto des
+//! Spielers mit seinen verschlossenen Fächern, wie in `konten.toml`. Ohne
+//! Passwort oder Startkennwort lässt sich der Rest nicht lesen.
+//!
+//! **Bilder:** Jedes Bild, das irgendwo im Arbeitsbereich benutzt wird, reist
+//! mit. Was der Spieler noch nicht sehen darf, ist zusätzlich mit einem
+//! eigenen Schlüssel je Bild verschlossen. Wird es später freigegeben, reist
+//! nur noch dieser Schlüssel (ab Schritt 12 über den Server, bis dahin im
+//! nächsten Paket). Bilder, die nirgends benutzt werden, bleiben daheim.
+//!
+//! **Nur Änderungen:** Die Spielleitung merkt sich je Konto, was sie zuletzt
+//! geschickt hat (`spielerpakete/<Konto>.toml`). Jedes weitere Paket enthält
+//! nur, was sich seither geändert hat, und baut auf dem vorigen auf.
+//!
+//! **Beim Spieler** wird das Paket in seinen Datenordner („Kaiserreich-Daten“)
+//! ausgepackt und dort mit seinem Kontoschlüssel verschlüsselt abgelegt.
+//! Seine Notizen, Lese-Ecke, Favoriten und Einstellungen fasst das Einlesen
+//! nie an.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::ablage;
+use crate::archiv;
+use crate::artikel::Artikel;
+use crate::datenordner::{Arbeitsbereich, Datenordner};
+use crate::fehler::{Ergebnis, Fehler};
+use crate::format::FORMATVERSION;
+use crate::kennung::Kennung;
+use crate::konten;
+use crate::krypto::{self, Schluessel, SchluesselId};
+use crate::schutz;
+use crate::wiki::Verzeichnis;
+use crate::wiki::bilder::medienpfade;
+
+/// Die Endung der Paketdatei.
+pub const ENDUNG: &str = "kaiserreich-paket";
+const MAGIE: &[u8; 8] = b"KRPAKET\x01";
+/// Hier merkt sich die Spielleitung, was sie wem geschickt hat.
+pub const ORDNER: &str = "spielerpakete";
+const BILDSCHLUESSEL: &str = "bildschluessel.toml";
+/// Beim Spieler: welches Paket zuletzt eingelesen wurde.
+const STAND: &str = "spielerstand.toml";
+/// Beim Spieler: was das letzte Paket neu oder geändert brachte.
+pub const NEU_FUER_DICH: &str = "neu-fuer-dich.toml";
+/// Diese Ordner eines Arbeitsbereichs gehören dem Spieler selbst und werden
+/// von keinem Paket angefasst.
+const EIGENES: &[&str] = &["lese-ecke"];
+
+/// Die Kennung, unter der der Kontoschlüssel im Schlüsselbund liegt.
+/// Nach einem Zwangs-Reset ist es ein anderer Schlüssel, also eine andere Kennung.
+pub fn schluessel_id(konto: &Kennung, generation: u32) -> SchluesselId {
+    let summe = Sha256::digest(
+        [
+            b"kaiserreich/spielerpaket/".as_slice(),
+            konto.als_str().as_bytes(),
+            b"/",
+            &generation.to_le_bytes(),
+        ]
+        .concat(),
+    );
+    summe[..8]
+        .try_into()
+        .expect("Eine Prüfsumme ist lang genug")
+}
+
+fn bild_id(schluessel: &Schluessel) -> SchluesselId {
+    let summe = Sha256::digest([b"kaiserreich/bild/".as_slice(), schluessel.bytes()].concat());
+    summe[..8]
+        .try_into()
+        .expect("Eine Prüfsumme ist lang genug")
+}
+
+fn pruefsumme(bytes: &[u8]) -> String {
+    schutz::hex(&Sha256::digest(bytes)[..16])
+}
+
+fn neue_kennung() -> String {
+    schutz::hex(&krypto::zufall::<8>())
+}
+
+/// Der offene Kopf einer Paketdatei.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Kopf {
+    formatversion: u32,
+    /// Kennung dieses Pakets.
+    paket: String,
+    /// Das Paket, auf dem dieses aufbaut; fehlt bei einem ganzen Paket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    basis: Option<String>,
+    konto: Kennung,
+    name: String,
+    anzeigename: String,
+    erstellt: u64,
+    generation: u32,
+    /// `spielerkonto.toml`, wie sie beim Spieler liegen wird.
+    kontoakte: String,
+}
+
+/// Eine Welt im Paket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Welt {
+    id: Kennung,
+    name: String,
+    ordner: String,
+}
+
+/// `paket.toml` im Archiv.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Inhalt {
+    #[serde(default)]
+    welten: Vec<Welt>,
+    /// Dateien, die beim Spieler wegfallen (Pfad ab dem Datenordner).
+    #[serde(default)]
+    entfernt: Vec<String>,
+    /// Bilder, die jetzt freigegeben sind.
+    #[serde(default)]
+    freigaben: Vec<Freigabe>,
+}
+
+/// Ein verschlossenes Bild, das jetzt frei ist. Verschlossen liegt es beim
+/// Spieler unter einem Namen ohne Bedeutung in `gesperrt/`; so verrät nicht
+/// einmal der Dateiname, worum es geht.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Freigabe {
+    /// Wohin es gehört (Pfad ab dem Datenordner).
+    pfad: String,
+    /// Sein Name in `gesperrt/`.
+    name: String,
+    schluessel: String,
+}
+
+/// Der Name eines verschlossenen Bildes: aus seinem Schlüssel abgeleitet,
+/// also ohne den Schlüssel nicht zu erraten.
+fn gesperrter_name(schluessel: &Schluessel) -> String {
+    schutz::hex(
+        &Sha256::digest([b"kaiserreich/bildname/".as_slice(), schluessel.bytes()].concat())[..16],
+    )
+}
+
+/// Der Ordner beim Spieler, in dem verschlossene Bilder liegen.
+const GESPERRT: &str = "gesperrt";
+
+/// Was die Spielleitung einem Konto zuletzt geschickt hat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Versand {
+    #[serde(default = "format_version")]
+    formatversion: u32,
+    paket: String,
+    erstellt: u64,
+    generation: u32,
+    /// Pfad ab dem Datenordner des Spielers und Prüfwert.
+    #[serde(default)]
+    dateien: BTreeMap<String, String>,
+    /// Darunter die Mediendateien, die noch verschlossen sind.
+    #[serde(default)]
+    gesperrt: BTreeSet<String>,
+}
+
+fn format_version() -> u32 {
+    FORMATVERSION
+}
+
+/// Wie es um das Paket eines Kontos steht (für die Kontenübersicht).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Paketstand {
+    /// Wann das letzte Paket entstand (Sekunden seit 1970).
+    pub letztes: Option<u64>,
+    /// Wie viele Artikel sich seitdem für diesen Spieler geändert haben.
+    pub geaendert: usize,
+    /// Nach einem Zwangs-Reset ist das alte Paket nicht mehr lesbar.
+    pub braucht_neues: bool,
+    /// Ob sich für dieses Konto überhaupt ein Paket erstellen lässt.
+    pub moeglich: bool,
+}
+
+/// Was beim Erstellen entstanden ist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Erstellt {
+    pub datei: PathBuf,
+    /// Ein ganzes Paket oder nur die Änderungen seit dem letzten.
+    pub ganz: bool,
+    pub welten: usize,
+    pub artikel: usize,
+    pub bilder: usize,
+    pub gesperrte_bilder: usize,
+    pub freigegebene_bilder: usize,
+    pub entfernt: usize,
+    pub bytes: u64,
+}
+
+/// Was beim Spieler eingelesen wurde.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Eingelesen {
+    pub anzeigename: String,
+    pub name: String,
+    pub welten: Vec<String>,
+    pub neu: usize,
+    pub geaendert: usize,
+    pub entfernt: usize,
+}
+
+/// Ein Eintrag in „Neu für dich“.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Neuigkeit {
+    pub bereich: Kennung,
+    pub kennung: Kennung,
+    pub titel: String,
+    /// „neu“ (zum ersten Mal sichtbar) oder „geaendert“.
+    pub art: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeuFuerDich {
+    #[serde(default)]
+    pub erstellt: u64,
+    #[serde(default)]
+    pub eintraege: Vec<Neuigkeit>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Spielerstand {
+    paket: String,
+    erstellt: u64,
+    generation: u32,
+}
+
+/// Eine Datei, die ins Paket gehört.
+enum Quelle {
+    Text(Vec<u8>),
+    Medium { pfad: PathBuf, gesperrt: bool },
+}
+
+struct Entwurf {
+    welten: Vec<Welt>,
+    /// Pfad ab dem Datenordner des Spielers.
+    dateien: BTreeMap<String, (String, Quelle)>,
+    artikel: BTreeMap<String, String>,
+}
+
+impl Datenordner {
+    fn paketordner(&self) -> PathBuf {
+        self.wurzel.join(ORDNER)
+    }
+
+    fn versanddatei(&self, konto: &Kennung) -> PathBuf {
+        self.paketordner().join(format!("{}.toml", konto.als_str()))
+    }
+
+    fn lies_versand(&self, konto: &Kennung) -> Option<Versand> {
+        let text = ablage::lies_text(&self.versanddatei(konto)).ok()?;
+        toml::from_str(&text).ok()
+    }
+
+    /// Der Schlüssel je Bild, der es verschließt, bis es freigegeben ist.
+    /// Er bleibt für jedes Bild immer derselbe.
+    fn bildschluessel(&self) -> BTreeMap<String, String> {
+        ablage::lies_text(&self.paketordner().join(BILDSCHLUESSEL))
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Alles, was ein Spieler sehen darf, mit Prüfwerten. Medien werden noch
+    /// nicht gelesen, nur gefunden.
+    fn entwurf(&self, betrachter: &crate::sicht::Betrachter) -> Ergebnis<Entwurf> {
+        let mut entwurf = Entwurf {
+            welten: Vec::new(),
+            dateien: BTreeMap::new(),
+            artikel: BTreeMap::new(),
+        };
+        for eintrag in self.arbeitsbereiche()? {
+            let Ok(bereich) = eintrag.ergebnis else {
+                continue;
+            };
+            self.entwurf_fuer(&bereich, betrachter, &mut entwurf)?;
+        }
+        Ok(entwurf)
+    }
+
+    fn entwurf_fuer(
+        &self,
+        bereich: &Arbeitsbereich,
+        betrachter: &crate::sicht::Betrachter,
+        entwurf: &mut Entwurf,
+    ) -> Ergebnis<()> {
+        let mut verzeichnis = Verzeichnis::neu(bereich.artikel_ordner());
+        verzeichnis.aktualisiere()?;
+        let fassungen = verzeichnis.fassungen(betrachter);
+        if fassungen.is_empty() {
+            return Ok(());
+        }
+        let ordner = bereich.ordnername();
+        let vorne = format!("{ordner}/");
+        entwurf.welten.push(Welt {
+            id: bereich.angaben.id.clone(),
+            name: bereich.angaben.name.clone(),
+            ordner: ordner.clone(),
+        });
+        let mut text = |rel: String, bytes: Vec<u8>| {
+            entwurf.dateien.insert(
+                format!("{vorne}{rel}"),
+                (pruefsumme(&bytes), Quelle::Text(bytes)),
+            );
+        };
+
+        let angaben = toml::to_string(&bereich.angaben).expect("Angaben sind immer schreibbar");
+        text("arbeitsbereich.toml".into(), angaben.into_bytes());
+        // Bearbeitungsstände sieht nur die Spielleitung.
+        let mut aufbau = bereich.aufbau()?;
+        aufbau.staende.clear();
+        text(
+            crate::aufbau::DATEI.into(),
+            toml::to_string(&aufbau)
+                .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+                .into_bytes(),
+        );
+
+        let mut sichtbar: BTreeSet<String> = BTreeSet::new();
+        for (pfad, mut artikel) in fassungen {
+            artikel.kopf.stand = None;
+            let inhalt = artikel.schreibe()?;
+            sichtbar.extend(medienpfade(&inhalt));
+            // Im Paket heißt jede Datei nach ihrer Kennung: Ordnernamen der
+            // Spielleitung verraten so nichts.
+            let _ = pfad;
+            let rel = format!("artikel/{}.md", artikel.kopf.id.als_str());
+            entwurf
+                .artikel
+                .insert(format!("{vorne}{rel}"), artikel.kopf.titel.clone());
+            text(rel, inhalt.into_bytes());
+        }
+
+        // Benutzt ist ein Medium, wenn irgendeine Textdatei des Bereichs es
+        // nennt (wie in „Bildverwendungen“ im Debug-Menü).
+        let medien = bereich.medien_ordner();
+        let medien_rel = medien
+            .strip_prefix(&bereich.ordner)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"));
+        let mut benutzt: BTreeSet<String> = BTreeSet::new();
+        for t in archiv::sammle(&bereich.ordner, &|rel| medien_rel.as_deref() == Some(rel))?
+            .iter()
+            .filter(|t| t.ist_text())
+        {
+            if let Ok(inhalt) = ablage::lies_text(&t.pfad) {
+                benutzt.extend(medienpfade(&inhalt));
+            }
+        }
+        let medienvorne = medien_rel.as_deref().unwrap_or("medien");
+        for d in archiv::sammle(&medien, &|_| false)? {
+            if !benutzt.contains(&d.rel) {
+                continue;
+            }
+            let gesperrt = !sichtbar.contains(&d.rel);
+            let stempel = d
+                .geaendert
+                .and_then(|z| z.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|z| z.as_nanos())
+                .unwrap_or(0);
+            entwurf.dateien.insert(
+                format!("{vorne}{medienvorne}/{}", d.rel),
+                (
+                    format!("{}-{stempel}", d.groesse),
+                    Quelle::Medium {
+                        pfad: d.pfad,
+                        gesperrt,
+                    },
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    /// Wie es um das Paket eines Kontos steht.
+    pub fn paketstand(&self, konto: &Kennung) -> Ergebnis<Paketstand> {
+        let generation = self.kontogeneration(konto).ok_or(Fehler::KontoFehlt)?;
+        let moeglich = self.paketkonto(konto).is_ok();
+        let Some(versand) = self.lies_versand(konto) else {
+            return Ok(Paketstand {
+                letztes: None,
+                geaendert: 0,
+                braucht_neues: false,
+                moeglich,
+            });
+        };
+        let braucht_neues = versand.generation != generation;
+        let geaendert = match self.paketkonto(konto) {
+            Ok(pk) => {
+                let entwurf = self.entwurf(&pk.betrachter)?;
+                let jetzt: BTreeSet<&String> = entwurf.artikel.keys().collect();
+                let neu_oder_anders = entwurf
+                    .artikel
+                    .keys()
+                    .filter(|rel| {
+                        versand.dateien.get(*rel) != entwurf.dateien.get(*rel).map(|(p, _)| p)
+                    })
+                    .count();
+                let weg = versand
+                    .dateien
+                    .keys()
+                    .filter(|rel| rel.contains("/artikel/") && !jetzt.contains(rel))
+                    .count();
+                neu_oder_anders + weg
+            }
+            Err(_) => 0,
+        };
+        Ok(Paketstand {
+            letztes: Some(versand.erstellt),
+            geaendert,
+            braucht_neues,
+            moeglich,
+        })
+    }
+
+    /// Erstellt das Spielerpaket für ein Konto im Ordner `zielordner`.
+    /// `ganz` erzwingt ein ganzes Paket statt nur der Änderungen. Geht nur,
+    /// solange die Spielleitung angemeldet ist.
+    pub fn erstelle_spielerpaket(
+        &self,
+        konto: &Kennung,
+        zielordner: &Path,
+        ganz: bool,
+        jetzt: u64,
+    ) -> Ergebnis<Erstellt> {
+        let pk = self.paketkonto(konto)?;
+        let vorher = self
+            .lies_versand(konto)
+            .filter(|v| !ganz && v.generation == pk.generation);
+        let entwurf = self.entwurf(&pk.betrachter)?;
+        let mut schluessel = self.bildschluessel();
+        let schluessel_vorher = schluessel.len();
+
+        let mut inhalt = Inhalt {
+            welten: entwurf.welten.clone(),
+            ..Default::default()
+        };
+        // Der Schlüssel eines Bildes, neu, falls es noch keinen hat.
+        let mut schluessel_zu = |rel: &str| -> Ergebnis<Schluessel> {
+            let k = schluessel
+                .entry(rel.to_string())
+                .or_insert_with(|| schutz::hex(Schluessel::neu().bytes()));
+            schutz::aus_hex(k)
+                .and_then(|b| Schluessel::aus(&b))
+                .ok_or_else(|| Fehler::PaketUnlesbar("Ein Bildschlüssel ist beschädigt.".into()))
+        };
+        let mut versand = Versand {
+            formatversion: FORMATVERSION,
+            paket: neue_kennung(),
+            erstellt: jetzt,
+            generation: pk.generation,
+            ..Default::default()
+        };
+        let mut mitnehmen: Vec<(&String, &Quelle)> = Vec::new();
+        let (mut bilder, mut gesperrte) = (0, 0);
+        for (rel, (pruefwert, quelle)) in &entwurf.dateien {
+            versand.dateien.insert(rel.clone(), pruefwert.clone());
+            let war = vorher
+                .as_ref()
+                .and_then(|v| v.dateien.get(rel).map(|p| (p, v.gesperrt.contains(rel))));
+            match quelle {
+                Quelle::Text(_) => {
+                    if war.is_none_or(|(p, _)| p != pruefwert) {
+                        mitnehmen.push((rel, quelle));
+                    }
+                }
+                Quelle::Medium { gesperrt, .. } => {
+                    if *gesperrt {
+                        versand.gesperrt.insert(rel.clone());
+                    }
+                    match war {
+                        // Unverändert und jetzt frei: Es reicht der Schlüssel.
+                        Some((p, true)) if p == pruefwert && !*gesperrt => {
+                            let k = schluessel_zu(rel)?;
+                            inhalt.freigaben.push(Freigabe {
+                                pfad: rel.clone(),
+                                name: gesperrter_name(&k),
+                                schluessel: schutz::hex(k.bytes()),
+                            });
+                        }
+                        Some((p, war_gesperrt)) if p == pruefwert && war_gesperrt == *gesperrt => {}
+                        Some((_, war_gesperrt)) => {
+                            // Verändert, und dabei auf oder zu gegangen: Die
+                            // alte Fassung fällt beim Spieler weg.
+                            if war_gesperrt && !*gesperrt {
+                                inhalt.entfernt.push(format!(
+                                    "{GESPERRT}/{}",
+                                    gesperrter_name(&schluessel_zu(rel)?)
+                                ));
+                            } else if !war_gesperrt && *gesperrt {
+                                inhalt.entfernt.push(format!("welten/{rel}"));
+                            }
+                            mitnehmen.push((rel, quelle));
+                        }
+                        None => mitnehmen.push((rel, quelle)),
+                    }
+                }
+            }
+        }
+        if let Some(v) = &vorher {
+            for rel in v
+                .dateien
+                .keys()
+                .filter(|rel| !entwurf.dateien.contains_key(*rel))
+            {
+                if v.gesperrt.contains(rel) {
+                    inhalt.entfernt.push(format!(
+                        "{GESPERRT}/{}",
+                        gesperrter_name(&schluessel_zu(rel)?)
+                    ));
+                } else {
+                    inhalt.entfernt.push(format!("welten/{rel}"));
+                }
+            }
+        }
+
+        fs::create_dir_all(zielordner).map_err(Fehler::datei(zielordner))?;
+        let ziel = archiv_freier_name(zielordner, &crate::dateiname::dateiname(&pk.anzeigename));
+        let zwischen = zielordner.join(format!(".{}.tmp", versand.paket));
+        let ergebnis = (|| -> Ergebnis<()> {
+            let datei = fs::File::create(&zwischen).map_err(Fehler::datei(&zwischen))?;
+            let mut zip = ZipWriter::new(BufWriter::new(datei));
+            let text = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let roh = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Stored)
+                .large_file(true);
+            let schreib = |zip: &mut ZipWriter<_>,
+                           name: &str,
+                           art: SimpleFileOptions,
+                           bytes: &[u8]|
+             -> Ergebnis<()> {
+                zip.start_file(name, art)
+                    .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+                zip.write_all(bytes).map_err(Fehler::datei(&zwischen))
+            };
+            for (rel, quelle) in &mitnehmen {
+                match quelle {
+                    Quelle::Text(bytes) => {
+                        schreib(&mut zip, &format!("welten/{rel}"), text, bytes)?
+                    }
+                    Quelle::Medium { pfad, gesperrt } => {
+                        let bytes = ablage::lies_bytes(pfad)?;
+                        if *gesperrt {
+                            let s = schluessel_zu(rel)?;
+                            schreib(
+                                &mut zip,
+                                &format!("{GESPERRT}/{}", gesperrter_name(&s)),
+                                roh,
+                                &krypto::verschluessle(&s, bild_id(&s), &bytes),
+                            )?;
+                            gesperrte += 1;
+                        } else {
+                            schreib(&mut zip, &format!("welten/{rel}"), roh, &bytes)?;
+                        }
+                        bilder += 1;
+                    }
+                }
+            }
+            schreib(
+                &mut zip,
+                "paket.toml",
+                text,
+                toml::to_string(&inhalt)
+                    .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+                    .as_bytes(),
+            )?;
+            zip.finish()
+                .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+                .flush()
+                .map_err(Fehler::datei(&zwischen))?;
+
+            let kopf = Kopf {
+                formatversion: FORMATVERSION,
+                paket: versand.paket.clone(),
+                basis: vorher.as_ref().map(|v| v.paket.clone()),
+                konto: pk.kennung.clone(),
+                name: pk.name.clone(),
+                anzeigename: pk.anzeigename.clone(),
+                erstellt: jetzt,
+                generation: pk.generation,
+                kontoakte: pk.kontoakte.clone(),
+            };
+            let kopf = serde_json::to_vec(&kopf).expect("Der Kopf ist immer schreibbar");
+            let teil = ziel.with_extension("teil");
+            let mut aus = BufWriter::new(fs::File::create(&teil).map_err(Fehler::datei(&teil))?);
+            aus.write_all(MAGIE).map_err(Fehler::datei(&teil))?;
+            aus.write_all(&(kopf.len() as u32).to_le_bytes())
+                .map_err(Fehler::datei(&teil))?;
+            aus.write_all(&kopf).map_err(Fehler::datei(&teil))?;
+            let mut ein =
+                BufReader::new(fs::File::open(&zwischen).map_err(Fehler::datei(&zwischen))?);
+            krypto::verschluessle_strom(
+                &pk.schluessel,
+                schluessel_id(&pk.kennung, pk.generation),
+                &mut ein,
+                &mut aus,
+            )
+            .map_err(Fehler::datei(&teil))?;
+            aus.flush().map_err(Fehler::datei(&teil))?;
+            drop(aus);
+            fs::rename(&teil, &ziel).map_err(Fehler::datei(&ziel))
+        })();
+        let _ = fs::remove_file(&zwischen);
+        ergebnis?;
+
+        drop(schluessel_zu);
+        if schluessel.len() != schluessel_vorher {
+            ablage::schreibe_atomar(
+                &self.paketordner().join(BILDSCHLUESSEL),
+                toml::to_string(&schluessel)
+                    .expect("Schlüssel sind schreibbar")
+                    .as_bytes(),
+            )?;
+        }
+        ablage::schreibe_atomar(
+            &self.versanddatei(konto),
+            toml::to_string(&versand)
+                .expect("Der Versand ist schreibbar")
+                .as_bytes(),
+        )?;
+        let artikel = mitnehmen
+            .iter()
+            .filter(|(rel, _)| entwurf.artikel.contains_key(*rel))
+            .count();
+        Ok(Erstellt {
+            bytes: fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0),
+            datei: ziel,
+            ganz: vorher.is_none(),
+            welten: entwurf.welten.len(),
+            artikel,
+            bilder,
+            gesperrte_bilder: gesperrte,
+            freigegebene_bilder: inhalt.freigaben.len(),
+            entfernt: inhalt.entfernt.len(),
+        })
+    }
+
+    // ---------- Beim Spieler ----------
+
+    /// Liest ein Spielerpaket in diesen Datenordner ein. Beim ersten Mal
+    /// entsteht er dabei. `passwort` ist das Passwort oder Startkennwort des
+    /// Spielers; ist er schon angemeldet, genügt sein Schlüssel im Bund.
+    pub fn lies_spielerpaket_ein(
+        &self,
+        paket: &Path,
+        passwort: Option<&str>,
+        jetzt: u64,
+    ) -> Ergebnis<Eingelesen> {
+        if self.wurzel.join(konten::DATEI).is_file() || self.wurzel.join("schutz.toml").is_file() {
+            return Err(Fehler::KeinSpielerordner(self.wurzel.clone()));
+        }
+        let (kopf, start) = lies_kopf(paket)?;
+        let eigenes = self.eigenes_spielerkonto();
+        if let Some((k, _)) = &eigenes
+            && k != &kopf.konto
+        {
+            return Err(Fehler::PaketFremd);
+        }
+        let id = schluessel_id(&kopf.konto, kopf.generation);
+        let bisher = krypto::bekannter_schluessel(&id);
+        let schluessel = match passwort.filter(|p| !p.trim().is_empty()) {
+            Some(p) => konten::oeffne_kontoakte(&kopf.kontoakte, p, jetzt)
+                .map(|(_, s)| s)
+                .or_else(|e| bisher.clone().ok_or(e))?,
+            None => bisher.clone().ok_or(Fehler::FalschesPasswort)?,
+        };
+        let stand: Option<Spielerstand> = ablage::lies_text(&self.wurzel.join(STAND))
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok());
+        let neuer_schluessel = eigenes.as_ref().is_some_and(|(_, g)| *g != kopf.generation);
+        if let Some(basis) = &kopf.basis
+            && (neuer_schluessel || stand.as_ref().map(|s| &s.paket) != Some(basis))
+        {
+            return Err(Fehler::PaketPasstNicht);
+        }
+
+        // Entschlüsseln in eine Zwischendatei; passt der Schlüssel nicht,
+        // fällt das hier auf, bevor etwas geschrieben ist.
+        let zwischen = self
+            .wurzel
+            .join(".app")
+            .join(format!("paket-{}.tmp", kopf.paket));
+        fs::create_dir_all(zwischen.parent().expect("hat einen Ordner"))
+            .map_err(Fehler::datei(&zwischen))?;
+        krypto::merke_schluessel(id, schluessel.clone());
+        let entpackt = (|| -> Ergebnis<()> {
+            let mut ein = BufReader::new(fs::File::open(paket).map_err(Fehler::datei(paket))?);
+            ein.seek(std::io::SeekFrom::Start(start))
+                .map_err(Fehler::datei(paket))?;
+            let mut aus =
+                BufWriter::new(fs::File::create(&zwischen).map_err(Fehler::datei(&zwischen))?);
+            krypto::entschluessle_strom(&mut ein, &mut aus, paket)
+                .map_err(|_| Fehler::FalschesPasswort)?;
+            aus.flush().map_err(Fehler::datei(&zwischen))
+        })();
+        if let Err(e) = entpackt {
+            let _ = fs::remove_file(&zwischen);
+            if bisher.is_none() {
+                krypto::vergiss_schluessel(id);
+            }
+            return Err(e);
+        }
+        let ergebnis = self.lege_paket_ab(&zwischen, &kopf, &schluessel, neuer_schluessel, jetzt);
+        let _ = fs::remove_file(&zwischen);
+        ergebnis
+    }
+
+    fn lege_paket_ab(
+        &self,
+        zwischen: &Path,
+        kopf: &Kopf,
+        schluessel: &Schluessel,
+        neuer_schluessel: bool,
+        jetzt: u64,
+    ) -> Ergebnis<Eingelesen> {
+        let mut zip = ZipArchive::new(BufReader::new(
+            fs::File::open(zwischen).map_err(Fehler::datei(zwischen))?,
+        ))
+        .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+        let inhalt: Inhalt = {
+            let mut text = String::new();
+            zip.by_name("paket.toml")
+                .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+                .read_to_string(&mut text)
+                .map_err(Fehler::datei(zwischen))?;
+            toml::from_str(&text).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?
+        };
+
+        let id = schluessel_id(&kopf.konto, kopf.generation);
+        let alte_id = self
+            .eigenes_spielerkonto()
+            .filter(|_| neuer_schluessel)
+            .map(|(k, g)| schluessel_id(&k, g));
+        self.stelle_wurzel_sicher()?;
+        if self.eigenes_spielerkonto().is_none() || neuer_schluessel {
+            self.lege_spielerkonto_ab(&kopf.kontoakte)?;
+        }
+        krypto::merke_schluessel(id, schluessel.clone());
+        krypto::verschluessle_unter(&self.wurzel, id);
+        if alte_id.is_some() {
+            // Nach einem Zwangs-Reset: Alles Vorhandene bekommt den neuen
+            // Schlüssel. Der alte liegt dafür noch im Bund, wenn der Spieler
+            // angemeldet war.
+            for d in archiv::sammle(&self.wurzel, &|rel| {
+                krypto::ist_ausgenommen(Path::new(rel)) || rel == ".app" || rel == GESPERRT
+            })? {
+                if krypto::datei_ist_verschluesselt(&d.pfad) {
+                    // Lesen öffnet mit dem alten, Schreiben schließt mit dem neuen.
+                    let offen = ablage::lies_bytes(&d.pfad)?;
+                    ablage::schreibe_atomar(&d.pfad, &offen)?;
+                }
+            }
+        }
+
+        // Wo jede Welt beim Spieler liegt: ein vorhandener Bereich derselben
+        // Kennung, sonst ein Ordner wie bei der Spielleitung.
+        let mut orte: HashMap<String, PathBuf> = HashMap::new();
+        let vorhanden: HashMap<String, PathBuf> = self
+            .arbeitsbereiche()?
+            .into_iter()
+            .filter_map(|e| e.ergebnis.ok())
+            .map(|b| (b.angaben.id.to_string(), b.ordner))
+            .collect();
+        for w in &inhalt.welten {
+            let ort = vorhanden
+                .get(&w.id.to_string())
+                .cloned()
+                .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(&w.ordner)));
+            orte.insert(w.ordner.clone(), ort);
+        }
+        // Ein Eintrag im Archiv oder in `entfernt`: `welten/<Welt>/…` oder
+        // `gesperrt/<Name>`.
+        let gesperrt_von = |name: &str| -> Option<PathBuf> {
+            (!name.is_empty() && name.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| self.wurzel.join(GESPERRT).join(name))
+        };
+        let ziel_von = |rel: &str| -> Option<PathBuf> {
+            let (welt, rest) = rel.split_once('/')?;
+            let erster = rest.split('/').next().unwrap_or_default();
+            if rest.is_empty()
+                || EIGENES.contains(&erster)
+                || rest.split('/').any(|t| t == ".." || t.is_empty())
+            {
+                return None;
+            }
+            let ort = orte
+                .get(welt)
+                .cloned()
+                .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(welt)));
+            Some(ort.join(rest))
+        };
+        let welt_kennung = |rel: &str| -> Option<Kennung> {
+            let welt = rel.split('/').next()?;
+            inhalt
+                .welten
+                .iter()
+                .find(|w| w.ordner == welt)
+                .map(|w| w.id.clone())
+        };
+
+        let mut neu: Vec<Neuigkeit> = Vec::new();
+        let (mut zahl_neu, mut zahl_anders) = (0, 0);
+        for i in 0..zip.len() {
+            let mut eintrag = zip
+                .by_index(i)
+                .map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+            let name = eintrag.name().to_string();
+            let (rel, ziel) = if let Some(rel) = name.strip_prefix("welten/") {
+                (rel.to_string(), ziel_von(rel))
+            } else if let Some(n) = name.strip_prefix(&format!("{GESPERRT}/")) {
+                (String::new(), gesperrt_von(n))
+            } else {
+                continue;
+            };
+            let Some(ziel) = ziel else { continue };
+            let mut bytes = Vec::new();
+            eintrag
+                .read_to_end(&mut bytes)
+                .map_err(Fehler::datei(zwischen))?;
+            if rel.contains("/artikel/") && rel.ends_with(".md") {
+                let vorher = ablage::lies_bytes(&ziel).ok();
+                if vorher.as_deref() != Some(bytes.as_slice()) {
+                    let art = if vorher.is_some() { "geaendert" } else { "neu" };
+                    if art == "neu" {
+                        zahl_neu += 1
+                    } else {
+                        zahl_anders += 1
+                    }
+                    if let (Ok(a), Some(bereich)) = (
+                        Artikel::lies(&String::from_utf8_lossy(&bytes)),
+                        welt_kennung(&rel),
+                    ) {
+                        neu.push(Neuigkeit {
+                            bereich,
+                            kennung: a.kopf.id.clone(),
+                            titel: a.kopf.titel.clone(),
+                            art: art.into(),
+                        });
+                    }
+                }
+            }
+            if let Some(ordner) = ziel.parent() {
+                fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+            }
+            ablage::schreibe_atomar(&ziel, &bytes)?;
+        }
+        let mut entfernt = 0;
+        for rel in &inhalt.entfernt {
+            let ziel = match (
+                rel.strip_prefix("welten/"),
+                rel.strip_prefix(&format!("{GESPERRT}/")),
+            ) {
+                (Some(r), _) => ziel_von(r),
+                (_, Some(n)) => gesperrt_von(n),
+                _ => None,
+            };
+            if let Some(ziel) = ziel
+                && ziel.is_file()
+            {
+                ablage::entferne(&ziel).map_err(Fehler::datei(&ziel))?;
+                entfernt += 1;
+            }
+        }
+        for f in &inhalt.freigaben {
+            let (Some(ziel), Some(quelle)) = (ziel_von(&f.pfad), gesperrt_von(&f.name)) else {
+                continue;
+            };
+            let Some(bild) = schutz::aus_hex(&f.schluessel).and_then(|b| Schluessel::aus(&b))
+            else {
+                continue;
+            };
+            // Verschlossen Ankommendes legt `schreibe_atomar` ab, wie es ist:
+            // Die Datei trägt nur das Schloss des Bildes.
+            let Ok(verschlossen) = fs::read(&quelle) else {
+                continue;
+            };
+            let bid = bild_id(&bild);
+            krypto::merke_schluessel(bid, bild);
+            let offen = krypto::entschluessle(&verschlossen, &quelle);
+            krypto::vergiss_schluessel(bid);
+            if let Ok(offen) = offen {
+                if let Some(ordner) = ziel.parent() {
+                    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+                }
+                ablage::schreibe_atomar(&ziel, &offen)?;
+                ablage::entferne(&quelle).map_err(Fehler::datei(&quelle))?;
+            }
+        }
+        if let Some(alt) = alte_id
+            && alt != id
+        {
+            krypto::vergiss_schluessel(alt);
+        }
+
+        let stand = Spielerstand {
+            paket: kopf.paket.clone(),
+            erstellt: kopf.erstellt,
+            generation: kopf.generation,
+        };
+        ablage::schreibe_atomar(
+            &self.wurzel.join(STAND),
+            toml::to_string(&stand).expect("schreibbar").as_bytes(),
+        )?;
+        if !neu.is_empty() {
+            let liste = NeuFuerDich {
+                erstellt: jetzt,
+                eintraege: neu,
+            };
+            ablage::schreibe_atomar(
+                &self.wurzel.join(NEU_FUER_DICH),
+                toml::to_string(&liste).expect("schreibbar").as_bytes(),
+            )?;
+        }
+        Ok(Eingelesen {
+            anzeigename: kopf.anzeigename.clone(),
+            name: kopf.name.clone(),
+            welten: inhalt.welten.iter().map(|w| w.name.clone()).collect(),
+            neu: zahl_neu,
+            geaendert: zahl_anders,
+            entfernt,
+        })
+    }
+
+    /// „Neu für dich“ aus dem letzten Paket.
+    pub fn neu_fuer_dich(&self) -> NeuFuerDich {
+        ablage::lies_text(&self.wurzel.join(NEU_FUER_DICH))
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Nach der Anmeldung eines Spielers an seinem PC: Ab jetzt lassen sich
+    /// seine Daten lesen, und Neues wird mit seinem Schlüssel geschrieben.
+    pub fn schliesse_spielerordner_auf(&self, anmeldung: &konten::Spieleranmeldung) {
+        if let Some((_, generation)) = self.eigenes_spielerkonto() {
+            let id = schluessel_id(&anmeldung.konto, generation);
+            krypto::merke_schluessel(id, anmeldung.schluessel.clone());
+            krypto::verschluessle_unter(&self.wurzel, id);
+        }
+    }
+
+    /// Beim Abmelden: Die Daten sind wieder zu.
+    pub fn schliesse_spielerordner_ab(&self) {
+        if let Some((k, g)) = self.eigenes_spielerkonto() {
+            krypto::schreibe_offen_unter(&self.wurzel);
+            krypto::vergiss_schluessel(schluessel_id(&k, g));
+        }
+    }
+}
+
+/// Liest den offenen Kopf einer Paketdatei und wo der verschlüsselte Teil beginnt.
+fn lies_kopf(paket: &Path) -> Ergebnis<(Kopf, u64)> {
+    let mut ein = BufReader::new(fs::File::open(paket).map_err(Fehler::datei(paket))?);
+    let mut magie = [0u8; 8];
+    let mut laenge = [0u8; 4];
+    let unlesbar = || Fehler::PaketUnlesbar("Das ist keine Paketdatei von Kaiserreich.".into());
+    ein.read_exact(&mut magie).map_err(|_| unlesbar())?;
+    if &magie != MAGIE {
+        return Err(unlesbar());
+    }
+    ein.read_exact(&mut laenge).map_err(|_| unlesbar())?;
+    let laenge = u32::from_le_bytes(laenge) as usize;
+    if laenge > 4 * 1024 * 1024 {
+        return Err(unlesbar());
+    }
+    let mut kopf = vec![0u8; laenge];
+    ein.read_exact(&mut kopf).map_err(|_| unlesbar())?;
+    let kopf: Kopf =
+        serde_json::from_slice(&kopf).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+    crate::format::pruefe_version(kopf.formatversion)?;
+    Ok((kopf, (MAGIE.len() + 4 + laenge) as u64))
+}
+
+/// Wem ein Paket gehört, ohne es zu öffnen: Anzeigename und Spielername.
+pub fn paket_fuer(paket: &Path) -> Ergebnis<(String, String)> {
+    let (kopf, _) = lies_kopf(paket)?;
+    Ok((kopf.anzeigename, kopf.name))
+}
+
+fn archiv_freier_name(ordner: &Path, name: &str) -> PathBuf {
+    let erst = ordner.join(format!("{name}.{ENDUNG}"));
+    if !erst.exists() {
+        return erst;
+    }
+    (2..)
+        .map(|n| ordner.join(format!("{name} ({n}).{ENDUNG}")))
+        .find(|p| !p.exists())
+        .expect("Es gibt immer einen freien Namen")
+}
+
+#[cfg(test)]
+mod tests;

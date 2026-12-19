@@ -27,6 +27,13 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
   konten.toml                 Spielerkonten und Gruppen, nur vorhanden, wenn es
                               welche gibt (siehe „Spielerkonten“); verschlüsselt,
                               wenn die Welt verschlüsselt ist
+  spielerpakete/              nur bei der Spielleitung: je Konto, was sein letztes
+                              Spielerpaket enthielt (siehe „Spielerpaket“)
+  spielerkonto.toml           nur beim Spieler: sein eigenes Konto aus dem Paket
+  spielerstand.toml           nur beim Spieler: welches Paket zuletzt kam
+  neu-fuer-dich.toml          nur beim Spieler: was das letzte Paket brachte
+  gesperrt/                   nur beim Spieler: noch nicht freigegebene Bilder,
+                              jedes mit eigenem Schlüssel verschlossen
   sitzung.toml                zuletzt offene Tabs des Hauptfensters und die
                               gelösten Fenster mit Tabs und Platz
   hintergruende/              eigene Hintergrundbilder der App
@@ -566,6 +573,75 @@ entfernt Passwort, Zwei-Faktor, Rückhol-Codes und Merkzettel. Der Merkzettel
 eines Spielers liegt wie der des Admins beim Windows-Konto, als
 `angemeldet/<Datenordner>-spieler.bin`.
 
+Ab Schritt 10 hat jedes Konto zwei weitere Felder:
+
+```toml
+paket = "…"        # der Kontoschlüssel, mit dem Schlüssel der Spielleitung
+                   # versiegelt; so kann sie Pakete erstellen, ohne das
+                   # Passwort des Spielers zu kennen
+generation = 1     # zählt jeden Zwangs-Reset; ein Paket einer älteren
+                   # Generation ist nicht mehr lesbar
+```
+
+Konten aus der Zeit vor Schritt 10 haben kein `paket`. Für sie gibt es erst
+nach „Passwort zurücksetzen“ ein Spielerpaket.
+
+## Spielerpaket
+
+Die Spielleitung erstellt je Konto eine Datei `<Anzeigename>.kaiserreich-paket`
+(Schritt 10). Darin steht nur, was dieser Spieler sehen darf: Geheimes ist
+herausgeschnitten, nicht versteckt. Bearbeitungsstände, Präsentationen, die
+Lese-Ecke der Spielleitung und ungenutzte Bilder fehlen.
+
+Aufbau:
+
+```
+KRPAKET\x01                 8 Zeichen Kennung
+<Länge des Kopfs>           4 Byte, little endian
+<Kopf als JSON>             offen lesbar: formatversion, paket (Kennung),
+                            basis (Kennung des vorigen Pakets oder leer),
+                            konto, name, anzeigename, erstellt, generation,
+                            kontoakte (nur dieses Konto, wie in konten.toml)
+<Zip, verschlüsselt>        XChaCha20-Poly1305 in Blöcken mit dem
+                            Kontoschlüssel; ohne Passwort oder Startkennwort
+                            nicht lesbar
+```
+
+Im Zip:
+
+```
+welten/<Ordner>/arbeitsbereich.toml
+welten/<Ordner>/aufbau.toml          ohne Bearbeitungsstände
+welten/<Ordner>/artikel/<Kennung>.md die Fassung des Spielers; der Dateiname
+                                     ist die Kennung, damit kein Ordnername
+                                     etwas verrät
+welten/<Ordner>/medien/…             Bilder, Ton und Video, die ein für ihn
+                                     sichtbarer Artikel nennt
+gesperrt/<Name>                      jedes andere benutzte Bild, mit eigenem
+                                     Schlüssel verschlossen; der Name ist aus
+                                     dem Schlüssel abgeleitet und verrät nichts
+paket.toml                           welten, entfernt (Pfade, die wegfallen),
+                                     freigaben (Bild und Schlüssel)
+```
+
+Das erste Paket ist ganz. Jedes weitere enthält nur, was sich für diesen
+Spieler geändert hat (`basis` nennt das Paket davor). Wird ein verschlossenes
+Bild für ihn sichtbar und ist es unverändert, kommt nur sein Schlüssel mit
+(`freigaben`). Ab Schritt 12 kann der Vermittlungsdienst solche Schlüssel
+sofort schicken. Nach einem Zwangs-Reset kommt wieder ein ganzes Paket.
+
+Bei der Spielleitung hält `spielerpakete/<Konto>.toml`, was zuletzt verschickt
+wurde (`paket`, `erstellt`, `generation`, je Datei ein Fingerabdruck,
+`gesperrt`). `spielerpakete/bildschluessel.toml` hält die Schlüssel der
+verschlossenen Bilder. Beides ist verschlüsselt wie die Welt.
+
+Beim Spieler entsteht beim ersten Start am gewählten Ort der Ordner
+`Kaiserreich-Daten`. Alles darin ist mit seinem Kontoschlüssel verschlüsselt;
+nur `spielerkonto.toml` bleibt offen, damit er sich anmelden kann. Ein neues
+Paket ersetzt das Wiki, nie `lese-ecke/` oder die Einstellungen.
+`neu-fuer-dich.toml` nennt die Artikel, deren sichtbarer Inhalt neu oder
+anders ist, auch die zum ersten Mal freigegebenen.
+
 ## Updates
 
 Unter `[updates]` in `einstellungen.toml` steht `beim_start` (ab Werk wahr):
@@ -923,7 +999,8 @@ Familien und Organisationen zeigen unten ihre Mitglieder: alle Artikel, die
 
 Die private Lese-Ecke liegt je Nutzer in `lese-ecke/<nutzer>.toml` im
 Arbeitsbereich, getrennt von den Artikeln. Kein Import und kein Abgleich
-schreibt dort hinein. In Phase 2 gibt es nur `admin.toml`.
+schreibt dort hinein. Die Spielleitung hat `admin.toml`, ein angemeldeter
+Spieler `spieler-<Kontokennung>.toml` (Schritt 10).
 
 ```toml
 formatversion = 1
@@ -941,7 +1018,8 @@ artikel = ["kanka1234567"]
 id = "q4w8e2r6t1y5u"               # feste Kennung, vergibt die App
 artikel = "kanka1234567"          # fehlt bei einer freien Notiz ohne Artikel
 text = "Weiß mehr, als er sagt."
-fuer_admin = true                 # Übertragung an den Admin folgt in Phase 3
+fuer_admin = true                 # Spieler: Haken „Nur für mich“ ist aus;
+                                  # die Spielleitung sieht sie ab Schritt 12
 geaendert = "2026-12-16T09:30:00Z"
 ```
 

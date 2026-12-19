@@ -47,6 +47,10 @@ pub(crate) fn spielerinfo(zustand: &Zustand) -> Option<Spielerinfo> {
 /// Hält einen angemeldeten Spieler fest. Ab jetzt sieht die App die Welt
 /// mit seinen Augen.
 pub(crate) fn uebernimm_spieler(zustand: &Zustand, anmeldung: Spieleranmeldung) {
+    // An seinem eigenen PC öffnet erst die Anmeldung seine Daten (Schritt 10).
+    if let Ok(daten) = zustand.datenordner_offen() {
+        daten.schliesse_spielerordner_auf(&anmeldung);
+    }
     *sperre(&zustand.betrachter) = anmeldung.betrachter();
     *sperre(&zustand.spieler) = Some(anmeldung);
 }
@@ -295,7 +299,7 @@ pub(crate) struct Spielerantwort {
     rueckholcode_benutzt: bool,
 }
 
-fn nach_anmeldung(
+pub(crate) fn nach_anmeldung(
     app: &AppHandle,
     zustand: &Zustand,
     daten: &Datenordner,

@@ -146,3 +146,37 @@ describe("Anmelde-Szene", () => {
     expect(tor.laeuft).toBe(false);
   });
 });
+
+describe("Tor nach der Anmeldung (Schritt 10)", () => {
+  it("baut die Szene nicht neu, wenn die App danach das Aussehen neu lädt", async () => {
+    const z = zustand();
+    render(MitTorszene, { zustand: z });
+    await waitFor(() => expect(tor.bereit).toBe(true));
+    await melde_an();
+    await waitFor(() => expect(szene.open).toHaveBeenCalled());
+    // Wie z.lade() nach der Anmeldung: dasselbe Aussehen als neues Objekt.
+    z.aussehen = { aussehen: { sparmodus: false } } as unknown as AussehenAntwort;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(window.Graugraben, "nur eine Szene").toHaveBeenCalledTimes(1);
+    expect(szene.destroy, "das öffnende Tor läuft weiter").not.toHaveBeenCalled();
+    expect(tor.laeuft).toBe(true);
+    // Auch wenn sich in dieser Zeit der Sparmodus ändert, läuft das Tor zu Ende.
+    z.aussehen = { aussehen: { sparmodus: true } } as unknown as AussehenAntwort;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(window.Graugraben).toHaveBeenCalledTimes(1);
+    optionen!.onBlack!();
+    expect(tor.laeuft).toBe(false);
+  });
+
+  it("baut die Szene vor der Anmeldung neu, wenn der Sparmodus umschaltet", async () => {
+    const z = zustand();
+    render(MitTorszene, { zustand: z });
+    await waitFor(() => expect(tor.bereit).toBe(true));
+    z.aussehen = { aussehen: { sparmodus: false } } as unknown as AussehenAntwort;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(window.Graugraben).toHaveBeenCalledTimes(1);
+    z.aussehen = { aussehen: { sparmodus: true } } as unknown as AussehenAntwort;
+    await waitFor(() => expect(window.Graugraben).toHaveBeenCalledTimes(2));
+    expect(optionen?.reduced).toBe(true);
+  });
+});

@@ -230,7 +230,7 @@
   <div class="knoepfe">
     <Knopf art="haupt" onclick={() => speichere(false)} disabled={laeuft}>Speichern</Knopf>
     <Knopf art="neben" onclick={ausDatei}>Aus Datei übernehmen</Knopf>
-    <Knopf art="still" onclick={() => z.flaeche.zeige(artikelseite(bereich, kennung))}>Zum Artikel</Knopf>
+    <Knopf art="still" data-seite={artikelseite(bereich, kennung)} onclick={() => z.flaeche.zeige(artikelseite(bereich, kennung))}>Zum Artikel</Knopf>
   </div>
 
   <div class="karten">

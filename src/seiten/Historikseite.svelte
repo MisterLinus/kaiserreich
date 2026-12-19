@@ -598,7 +598,7 @@
           <div class="zeile" class:geheim={z.nur_spielleitung} class:fehlt={z.fehlt}>
             <div class="name" style:padding-left="{8 + z.ebene * 16}px">
               {#if z.artikel}
-                <button type="button" class="titel" onclick={(e) => oeffne(z.artikel!.kennung, e)} onauxclick={(e) => e.button === 1 && oeffne(z.artikel!.kennung, e)}>{z.titel}</button>
+                <button type="button" class="titel" data-seite={artikelseite(bereich, z.artikel.kennung)} onclick={(e) => oeffne(z.artikel!.kennung, e)} onauxclick={(e) => e.button === 1 && oeffne(z.artikel!.kennung, e)}>{z.titel}</button>
               {:else}
                 <span class="titel">{z.titel}</span>
               {/if}
@@ -642,6 +642,7 @@
                 style:left="{SPALTE + xVon(m.tag)}px"
                 title="{m.titel}: {m.text}"
                 aria-label="{m.titel}: {m.text}"
+                data-seite={artikelseite(bereich, m.kennung)}
                 onpointerdown={(e) => e.stopPropagation()}
                 onclick={(e) => oeffne(m.kennung, e)}
                 onauxclick={(e) => e.button === 1 && oeffne(m.kennung, e)}
@@ -741,7 +742,7 @@
     <div class="spalte">
       {#if z.artikel}
         <div class="reihe">
-          <Knopf art="neben" onclick={(e: MouseEvent) => ((gewaehlt = null), oeffne(z.artikel!.kennung, e))}>Artikel öffnen</Knopf>
+          <Knopf art="neben" data-seite={artikelseite(bereich, z.artikel!.kennung)} onclick={(e: MouseEvent) => ((gewaehlt = null), oeffne(z.artikel!.kennung, e))}>Artikel öffnen</Knopf>
           {#if z.artikel_von !== null && (z.artikel_von !== z.von || z.artikel_bis !== z.bis)}
             <Knopf art="still" onclick={() => zeitVomArtikel(z)}>Zeit vom Artikel übernehmen</Knopf>
           {/if}

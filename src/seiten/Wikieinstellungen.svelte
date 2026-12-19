@@ -210,7 +210,7 @@
 
   <Karte titel="Bildausschnitte">
     <p class="leise">Legt für jedes Bild fest, welcher Teil in Kacheln und Steckbrief zu sehen ist.</p>
-    <div><Knopf onclick={() => z.flaeche.zeige(bildausschnitt(id))}>Bildausschnitte festlegen</Knopf></div>
+    <div><Knopf data-seite={bildausschnitt(id)} onclick={() => z.flaeche.zeige(bildausschnitt(id))}>Bildausschnitte festlegen</Knopf></div>
   </Karte>
 
   <Bereichsverwaltung seite={`bereich:${id}`} />

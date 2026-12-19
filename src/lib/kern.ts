@@ -154,6 +154,8 @@ export interface Schutz {
   spielleitung?: Spielleitungskonto | null;
   /** Gesetzt, solange die Spielleitung als Spieler schaut („Spieleransicht“). */
   ansicht?: Ansichtsinfo | null;
+  /** Wahr am eigenen PC eines Spielers (Schritt 10). */
+  spielerordner?: boolean;
 }
 
 /** Das Konto der Spielleitung (Schritt 9). */
@@ -316,6 +318,64 @@ export const aendereKonto = (konto: string, anzeigename: string, gruppen: string
 export const sperreKonto = (konto: string, gesperrt: boolean) => invoke<void>("konto_sperren", { konto, gesperrt });
 /** Zwangs-Reset: neues Startkennwort, Zwei-Faktor und Rückhol-Codes fallen weg. */
 export const setzeKontoZurueck = (konto: string) => invoke<Startbrief>("konto_zuruecksetzen", { konto });
+// ---------- Spielerpaket (Schritt 10) ----------
+
+export interface Paketstand {
+  /** Wann das letzte Paket entstand (Sekunden seit 1970). */
+  letztes: number | null;
+  /** Wie viele Artikel sich seitdem für diesen Spieler geändert haben. */
+  geaendert: number;
+  /** Nach einem Zwangs-Reset ist das alte Paket nicht mehr lesbar. */
+  braucht_neues: boolean;
+  /** Falsch bei Konten aus der Zeit vor Schritt 10: Erst ein Reset macht ein Paket möglich. */
+  moeglich: boolean;
+}
+
+export interface Erstelltespaket {
+  datei: string;
+  ganz: boolean;
+  welten: number;
+  artikel: number;
+  bilder: number;
+  gesperrte_bilder: number;
+  freigegebene_bilder: number;
+  entfernt: number;
+  bytes: number;
+}
+
+export interface Paketwahl {
+  pfad: string;
+  anzeigename: string;
+  name: string;
+}
+
+export interface Einleseantwort {
+  eingelesen: { anzeigename: string; name: string; welten: string[]; neu: number; geaendert: number; entfernt: number };
+  schutz: Schutz;
+  anmelden: boolean;
+}
+
+export interface Neuigkeit {
+  bereich: string;
+  kennung: string;
+  titel: string;
+  /** „neu“ (zum ersten Mal sichtbar, auch durch eine Freigabe) oder „geaendert“. */
+  art: string;
+}
+
+export interface NeuFuerDich {
+  erstellt: number;
+  eintraege: Neuigkeit[];
+}
+
+export const ladePaketstand = (konto: string) => invoke<Paketstand>("paket_stand", { konto });
+export const erstelleSpielerpaket = (konto: string, ganz = false) => invoke<Erstelltespaket | null>("paket_erstellen", { konto, ganz });
+export const richteSpielerordnerEin = () => invoke<Datenort | null>("spielerordner_einrichten");
+export const oeffneSpielerpaket = () => invoke<Paketwahl | null>("spielerpaket_oeffnen");
+export const lieseSpielerpaketEin = (pfad: string, passwort: string | null, neues: string | null) =>
+  invoke<Einleseantwort>("spielerpaket_einlesen", { pfad, passwort, neues });
+export const ladeNeuFuerDich = () => invoke<NeuFuerDich>("spieler_zuwachs");
+
 export const loescheKonto = (konto: string) => invoke<void>("konto_loeschen", { konto });
 export const stelleKontoWiederHer = (konto: string) => invoke<void>("konto_wiederherstellen", { konto });
 export const loescheKontoEndgueltig = (konto: string) => invoke<void>("konto_endgueltig_loeschen", { konto });

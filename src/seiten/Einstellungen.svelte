@@ -117,7 +117,7 @@
           {#each z.bereiche as bereich (bereich.ordner)}
             {@const seite = bereich.id ? wikieinstellungen(bereich.id) : null}
             {#if seite}
-              <Knopf art="still" onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
+              <Knopf art="still" data-seite={seite} onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
             {/if}
           {/each}
         </div>
@@ -165,7 +165,7 @@
     <SpeicherKarte />
     <Karte titel="Speicherplätze je Arbeitsbereich">
       <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>
-      <div><Knopf art="still" onclick={() => z.flaeche.zeige("gesichertes")}>Zu „Gesichertes“</Knopf></div>
+      <div><Knopf art="still" data-seite="gesichertes" onclick={() => z.flaeche.zeige("gesichertes")}>Zu „Gesichertes“</Knopf></div>
     </Karte>
     </div>
   {:else}

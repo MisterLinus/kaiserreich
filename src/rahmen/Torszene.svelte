@@ -6,7 +6,7 @@
   // „Bewegung reduzieren“ in Windows) zeigt die Szene ein Standbild und
   // blendet nach der Anmeldung nur kurz ab. Der Ton ist ab Werk an und lässt
   // sich oben rechts ausschalten.
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { beendeTor, ladeSzenenskript, merkeTon, setzeSzene, tonAn, tor, type Szene } from "../lib/tor.svelte";
 
@@ -18,6 +18,8 @@
   /** Erst wenn das Aussehen da ist, steht fest, ob der Sparmodus gilt. */
   let wartezeitUm = $state(false);
   const sparmodus = $derived(z.aussehen?.aussehen.sparmodus === true);
+  /** Nur ob das Aussehen da ist; ein neu geladenes, gleiches Aussehen baut die Szene nicht neu. */
+  const aussehenDa = $derived(z.aussehen !== null);
   const ruhig = () =>
     sparmodus || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 
@@ -29,7 +31,11 @@
   });
 
   $effect(() => {
-    if (!leinwand || (z.aussehen === null && !wartezeitUm)) return;
+    if (!leinwand || (!aussehenDa && !wartezeitUm)) return;
+    // Öffnet sich das Tor gerade, bleibt die Szene, wie sie ist (Schritt 10:
+    // nach der Anmeldung lädt die App das Aussehen neu, und eine zweite Szene
+    // übermalte das öffnende Tor).
+    if (untrack(() => tor.laeuft)) return;
     const ziel = leinwand;
     const reduced = ruhig();
     let vorbei = false;

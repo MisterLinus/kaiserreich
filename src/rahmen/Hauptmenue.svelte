@@ -6,6 +6,7 @@
   import Effektbild from "../design/Effektbild.svelte";
   import { ebenenpfad } from "../lib/effekte";
   import Zeichen from "../design/Zeichen.svelte";
+  import NeuFuerDich from "../ansichten/NeuFuerDich.svelte";
   import { dateiUrl, fensterAktion } from "../lib/kern";
   import { menuepunkte, mische, type Menuepunkt, type Rolle } from "../lib/menue";
   import { seitentitel } from "../lib/seiten";
@@ -98,10 +99,13 @@
         <p class="leise klein" data-testid="version">Version {z.info.version}</p>
       {/if}
     </div>
-    <!-- Die Schatztruhe führt zu allem, was gesichert ist. -->
+    <!-- Die Schatztruhe führt zu allem, was gesichert ist. Sichern ist Sache
+         der Spielleitung; ein Spieler bekommt neue Pakete von ihr. -->
+    {#if rolle === "spielleitung"}
     <button type="button" class="truhe" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
       <Zeichen name="truhe" /> <span>Gesichertes</span>
     </button>
+    {/if}
   </header>
 
   <nav aria-label="Hauptmenü">
@@ -114,6 +118,9 @@
       </button>
     {/each}
   </nav>
+  {#if z.schutz?.spieler}
+    <div class="neuigkeiten"><NeuFuerDich /></div>
+  {/if}
 
   <footer>
     <div class="musik">
@@ -220,6 +227,18 @@
     width: 1.5rem;
     height: 1.5rem;
     color: var(--akzent);
+  }
+  .neuigkeiten {
+    position: absolute;
+    top: 6rem;
+    right: var(--abstand-6);
+    bottom: 5rem;
+    display: flex;
+    align-items: flex-start;
+    pointer-events: none;
+  }
+  .neuigkeiten > :global(*) {
+    pointer-events: auto;
   }
   nav {
     align-self: center;

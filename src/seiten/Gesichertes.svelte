@@ -26,5 +26,5 @@
 {/each}
 <Karte titel="Papierkorb">
   <p class="leise">Gelöschte Arbeitsbereiche und Bilder liegen im Papierkorb und lassen sich von dort zurückholen.</p>
-  <div><Knopf art="still" onclick={() => z.flaeche.zeige(PAPIERKORB)}>Zum Papierkorb</Knopf></div>
+  <div><Knopf art="still" data-seite={PAPIERKORB} onclick={() => z.flaeche.zeige(PAPIERKORB)}>Zum Papierkorb</Knopf></div>
 </Karte>

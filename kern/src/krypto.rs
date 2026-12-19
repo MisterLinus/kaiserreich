@@ -183,6 +183,12 @@ pub fn vergiss_schluessel(id: SchluesselId) {
     });
 }
 
+/// Ein Schlüssel, der gerade im Bund liegt, etwa der der angemeldeten
+/// Spielleitung.
+pub(crate) fn bekannter_schluessel(id: &SchluesselId) -> Option<Schluessel> {
+    leseschluessel(id)
+}
+
 fn leseschluessel(id: &SchluesselId) -> Option<Schluessel> {
     im_bund(|b| b.schluessel.get(id).cloned())
 }
@@ -195,7 +201,9 @@ pub fn ist_ausgenommen(rel: &Path) -> bool {
     if erster == ".app" || erster == "einstellungsprofile" {
         return true;
     }
-    teile.next().is_none() && ["kaiserreich.toml", "schutz.toml", "einstellungen.toml", "sitzung.toml", "nutzung.toml"].contains(&erster.as_str())
+    // spielerkonto.toml gibt es nur im Datenordner eines Spielers (Schritt 10):
+    // Er braucht sie zum Anmelden, und sie enthält nur verschlossene Fächer.
+    teile.next().is_none() && ["kaiserreich.toml", "schutz.toml", "einstellungen.toml", "sitzung.toml", "nutzung.toml", "spielerkonto.toml"].contains(&erster.as_str())
 }
 
 /// Der Schlüssel, mit dem eine Datei an diesem Platz zu schreiben ist.

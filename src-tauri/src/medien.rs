@@ -98,7 +98,11 @@ fn erlaubte_datei(app: &AppHandle, adresse: &str) -> Result<PathBuf, StatusCode>
     }
     // Gesperrt gibt es nur den Hintergrund der App selbst, damit die
     // Anmeldung so aussieht wie gewohnt. Aus den Welten kommt nichts.
-    let gesperrt = Datenordner::neu(&wurzel).ist_geschuetzt() && sperre(&zustand.anmeldung).is_none();
+    // Ein Spieler bekommt Bilder nur an seinem eigenen PC: Dort liegt nur,
+    // was er sehen darf (Schritt 10).
+    let daten = Datenordner::neu(&wurzel);
+    let spieler_daheim = daten.ist_spielerordner() && sperre(&zustand.spieler).is_some();
+    let gesperrt = daten.ist_geschuetzt() && sperre(&zustand.anmeldung).is_none() && !spieler_daheim;
     if gesperrt && !rel.starts_with("hintergruende") {
         return Err(StatusCode::FORBIDDEN);
     }

@@ -3249,6 +3249,24 @@ describe("Wiki lesen", () => {
     // Ein Verweis ins Leere öffnet nichts.
     await mitte(flaeche().getByRole("link", { name: "Niemand" }));
     expect(tabs().length).toBe(imArtikel + 1);
+
+    // Schritt 10: auch Knöpfe, die einen Tab öffnen, etwa in der Seitenleiste
+    // und oben im Artikel.
+    const vorLeiste = tabs().length;
+    await mitte(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+    expect(tabs().length).toBe(vorLeiste + 1);
+    expect(tabs()).toContain("Lebewesen");
+    expect(aktiv(), "auch hier bleibt der jetzige Tab vorn").toBe("Anna");
+    await mitte(flaeche().getByRole("button", { name: /Bearbeiten/ }));
+    expect(tabs().length).toBe(vorLeiste + 2);
+    expect(aktiv()).toBe("Anna");
+    // Ein gewöhnlicher Knopf ohne Ziel bleibt beim Mausrad stumm.
+    const merken = flaeche().getByRole("button", { name: /Merken/ });
+    const runter = new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true });
+    merken.dispatchEvent(runter);
+    expect(runter.defaultPrevented).toBe(false);
+    await fireEvent(merken, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(tabs().length).toBe(vorLeiste + 2);
   });
 
   it("sucht mit Strg+F auf der Seite und schließt mit Esc", async () => {
@@ -3303,6 +3321,31 @@ describe("Wiki lesen", () => {
     const verzeichnis = within(await flaeche().findByRole("navigation", { name: "Unter-Kategorien" }));
     expect(verzeichnis.getByRole("link", { name: /Stammbäume\s*0/ })).toBeTruthy();
     expect(verzeichnis.queryByRole("link", { name: /Leer/ })).toBeNull();
+  });
+
+  it("zeigt „Historikbäume“ in der Seitenleiste, auch leer oder noch gar nicht angelegt (Schritt 10)", async () => {
+    vi.mocked(ladeWikiuebersicht).mockResolvedValue(wiki);
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    // Noch keine Unter-Kategorie: Ein eigener Eintrag legt sie an.
+    expect(await seitenleiste().findByRole("button", { name: "Historikbäume" })).toBeTruthy();
+    cleanup();
+    vi.mocked(ladeWikiuebersicht).mockResolvedValue({
+      ...wiki,
+      kategorien: [{ ...wiki.kategorien[0], unter: [{ name: "NPC", anzahl: 2 }, { name: "Leer", anzahl: 0 }, { name: "Historikbäume", anzahl: 0 }, { name: "Stammbäume", anzahl: 0 }] }],
+    });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click(await seitenleiste().findByRole("button", { name: "Unter-Kategorien von Lebewesen" }));
+    const leiste = seitenleiste();
+    expect(leiste.getAllByRole("button", { name: "Historikbäume" }), "nur einmal, unter ihrer Kategorie").toHaveLength(1);
+    expect(leiste.getByRole("button", { name: "Stammbäume" })).toBeTruthy();
+    expect(leiste.queryByRole("button", { name: "Leer" })).toBeNull();
+    const verzeichnis = within(await (async () => {
+      await fireEvent.click(leiste.getByRole("button", { name: "Lebewesen" }));
+      return flaeche().findByRole("navigation", { name: "Unter-Kategorien" });
+    })());
+    expect(verzeichnis.getByRole("link", { name: /Historikbäume\s*0/ })).toBeTruthy();
   });
 
   it("führt über die Kategorie mit Untereinträgen zum Artikel und von dort weiter", async () => {
@@ -3934,16 +3977,17 @@ describe("Wiki lesen", () => {
       await fireEvent.input(spitz, { target: { value: "Müllerin, Die Flinke" } });
       await fireEvent.blur(spitz);
       await waitFor(() => expect(gespeichert.spitznamen).toEqual({ anna00001: ["Müllerin", "Die Flinke"] }));
-      // Beliebig viele Notizen je Artikel.
-      for (const [text, admin] of [["Weiß mehr, als sie sagt.", true], ["Hat einen Hund.", false]] as const) {
+      // Beliebig viele Notizen je Artikel. Die Spielleitung schreibt immer nur
+      // für sich; „Nur für mich“ gibt es nur für Spieler (Schritt 10).
+      for (const text of ["Weiß mehr, als sie sagt.", "Hat einen Hund."]) {
         await fireEvent.click(ecke.getByRole("button", { name: "Neue Notiz" }));
         await fireEvent.input(ecke.getByRole("textbox", { name: "Meine Notiz" }), { target: { value: text } });
-        if (admin) await fireEvent.click(ecke.getByRole("checkbox", { name: "Für den Admin einsehbar" }));
+        expect(ecke.queryByRole("checkbox", { name: "Nur für mich" })).toBeNull();
         await fireEvent.click(ecke.getByRole("button", { name: "Notiz speichern" }));
         await waitFor(() => expect(gespeichert.notiz?.map((n) => n.text)).toContain(text));
       }
       expect(gespeichert.notiz).toEqual([
-        expect.objectContaining({ artikel: "anna00001", text: "Weiß mehr, als sie sagt.", fuer_admin: true }),
+        expect.objectContaining({ artikel: "anna00001", text: "Weiß mehr, als sie sagt.", fuer_admin: false }),
         expect.objectContaining({ artikel: "anna00001", text: "Hat einen Hund.", fuer_admin: false }),
       ]);
       expect(await ecke.findByText("Hat einen Hund.")).toBeTruthy();

@@ -170,6 +170,10 @@
 
   /** Die Seite hinter einem Verweis, `null` für einen Verweis ins Leere, `undefined` für keinen Verweis. */
   function mittelziel(ziel: EventTarget | null): string | null | undefined {
+    // Alles, was einen Tab öffnen kann, trägt seine Seite in data-seite
+    // (Knöpfe der Seitenleiste, Treffer, Personen im Stammbaum …).
+    const knopf = (ziel as HTMLElement | null)?.closest?.<HTMLElement>("[data-seite]");
+    if (knopf) return knopf.dataset.seite || null;
     const a = (ziel as HTMLElement | null)?.closest?.("a");
     if (!a) return undefined;
     if (a.dataset.artikel) {

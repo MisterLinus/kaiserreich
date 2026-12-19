@@ -102,7 +102,7 @@
 
   <Karte titel="Speichern und Löschen">
     <p class="leise">Dieser Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie unter „Gesichertes“.</p>
-    <div><Knopf art="still" onclick={() => z.flaeche.zeige(GESICHERTES)}>Zu „Gesichertes“</Knopf></div>
+    <div><Knopf art="still" data-seite={GESICHERTES} onclick={() => z.flaeche.zeige(GESICHERTES)}>Zu „Gesichertes“</Knopf></div>
     <p class="leise">Ein gelöschter Arbeitsbereich liegt im Papierkorb und lässt sich von dort jederzeit zurückholen.</p>
     <div class="reihe">
       <Knopf art={fragtLoeschen ? "gefahr" : "neben"} onclick={loesche}>

@@ -153,6 +153,21 @@ pub enum Fehler {
     #[error("Den Spielernamen „{0}“ gibt es schon.")]
     KontoVorhanden(String),
 
+    #[error("Für dieses Konto lässt sich noch kein Spielerpaket erstellen: Es stammt von vor Schritt 10. Bitte einmal „Passwort zurücksetzen“, dann geht es.")]
+    PaketOhneSchluessel,
+
+    #[error("Das Spielerpaket ist nicht lesbar: {0}")]
+    PaketUnlesbar(String),
+
+    #[error("Dieses Paket enthält nur Änderungen und passt nicht zu deinem jetzigen Stand. Bitte die Spielleitung um ein ganzes Paket.")]
+    PaketPasstNicht,
+
+    #[error("Dieses Paket gehört zu einem anderen Spieler.")]
+    PaketFremd,
+
+    #[error("Der Ordner „{0}“ enthält schon Daten der Spielleitung. Bitte einen anderen Ort wählen.")]
+    KeinSpielerordner(PathBuf),
+
     #[error("Dieses Spielerkonto gibt es nicht (mehr).")]
     KontoFehlt,
 
@@ -297,6 +312,11 @@ impl Fehler {
             Fehler::StartkennwortAbgelaufen => "startkennwort_abgelaufen",
             Fehler::SpielerOhneSchluessel => "spieler_ohne_schluessel",
             Fehler::KontoVorhanden(_) => "konto_vorhanden",
+            Fehler::PaketOhneSchluessel => "paket_ohne_schluessel",
+            Fehler::PaketUnlesbar(_) => "paket_unlesbar",
+            Fehler::PaketPasstNicht => "paket_passt_nicht",
+            Fehler::PaketFremd => "paket_fremd",
+            Fehler::KeinSpielerordner(_) => "kein_spielerordner",
             Fehler::KontoFehlt => "konto_fehlt",
             Fehler::GruppeFehlt => "gruppe_fehlt",
             Fehler::UngueltigeEmail(_) => "ungueltige_email",

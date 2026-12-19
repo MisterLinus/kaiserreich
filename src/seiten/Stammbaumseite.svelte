@@ -811,6 +811,7 @@
             type="button"
             class="karte"
             aria-label={p.platzhalter ? `Platzhalter ${p.titel} bearbeiten` : p.im_papierkorb ? `${p.titel}, im Papierkorb` : `${p.titel} öffnen`}
+            data-seite={p.platzhalter || p.im_papierkorb ? undefined : artikelseite(bereich, p.id)}
             onpointerdown={(e) => personRunter(e, p)}
             onclick={(e) => oeffne(p, e)}
             onauxclick={(e) => e.button === 1 && oeffne(p, e)}

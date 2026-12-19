@@ -6,6 +6,7 @@
   import DatenKarte from "../ansichten/DatenKarte.svelte";
   import EinspielKarte from "../ansichten/EinspielKarte.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
+  import Spielereinrichtung from "../ansichten/Spielereinrichtung.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -36,7 +37,8 @@
   function taste(ereignis: KeyboardEvent) {
     if (ereignis.key === "Escape") {
       ereignis.preventDefault();
-      z.beendeEinrichtung();
+      if (z.spielerweg) z.beendeSpielerweg();
+      else z.beendeEinrichtung();
     }
   }
 </script>
@@ -48,12 +50,18 @@
       <img src="/logo.png" alt="" width="48" height="48" />
       <div>
         <h1 id="einrichtung-titel">Kaiserreich einrichten</h1>
-        <p class="leise klein" data-testid="einrichtung-schritt">Schritt {stelle + 1} von {SCHRITTE.length}: {schritt.titel}</p>
+        {#if z.spielerweg}
+          <p class="leise klein" data-testid="einrichtung-schritt">Als Spieler: Ort, Spielerpaket, Passwort</p>
+        {:else}
+          <p class="leise klein" data-testid="einrichtung-schritt">Schritt {stelle + 1} von {SCHRITTE.length}: {schritt.titel}</p>
+        {/if}
       </div>
     </header>
 
     <div class="inhalt">
-      {#if schritt.id === "willkommen"}
+      {#if z.spielerweg}
+        <Spielereinrichtung fertig={() => z.beendeSpielerweg()} />
+      {:else if schritt.id === "willkommen"}
         <Karte titel="Willkommen">
           <p>Schön, dass du da bist. In vier kurzen Schritten ist Kaiserreich bereit.</p>
           <p class="leise">
@@ -61,6 +69,12 @@
             den Assistenten startest du dort jederzeit erneut.
           </p>
         </Karte>
+        {#if z.ersteinrichtung}
+          <Karte titel="Du bist Spieler?">
+            <p>Hast du von deiner Spielleitung ein Spielerpaket und ein Startkennwort bekommen, geht es hier entlang.</p>
+            <Knopf onclick={() => (z.spielerweg = true)}>Ich bin Spieler und habe ein Spielerpaket</Knopf>
+          </Karte>
+        {/if}
       {:else if schritt.id === "daten"}
         <p>Hier liegen deine Welten, Kampagnen und Einstellungen. Es ist ein gewöhnlicher Ordner, den du selbst sichern und mitnehmen kannst.</p>
         <DatenKarte />
@@ -85,6 +99,11 @@
     </div>
 
     <footer>
+      {#if z.spielerweg}
+        {#if !z.schutz?.spielerordner}
+          <Knopf art="still" onclick={() => (z.spielerweg = false)}>Zurück zur Einrichtung für die Spielleitung</Knopf>
+        {/if}
+      {:else}
       {#if !letzter}
         <Knopf art="still" onclick={() => z.beendeEinrichtung()}>{z.ersteinrichtung ? "Einrichtung überspringen" : "Schließen"}</Knopf>
       {/if}
@@ -96,6 +115,7 @@
         <Knopf art="haupt" onclick={() => z.beendeEinrichtung()}>Fertig</Knopf>
       {:else}
         <Knopf art="haupt" onclick={() => stelle++}>Weiter</Knopf>
+      {/if}
       {/if}
     </footer>
   </div>

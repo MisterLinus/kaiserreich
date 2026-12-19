@@ -63,7 +63,7 @@ fn schreibe(ordner: &Path, name: &str, inhalt: &str) {
     fs::write(datei, inhalt).unwrap();
 }
 
-fn artikel(id: &str, titel: &str, typ: &str, unter: &str, weiteres: &str, text: &str) -> String {
+pub(crate) fn artikel(id: &str, titel: &str, typ: &str, unter: &str, weiteres: &str, text: &str) -> String {
     let unter = if unter.is_empty() { String::new() } else { format!("unter: {unter}\n") };
     format!(
         "---\nkaiserreich: 1\nid: {id}\ntitel: {titel}\ntyp: {typ}\n{unter}sicht: alle\nstand: Altstand\n{weiteres}erstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-0{}T00:00:00Z\"\n---\n\n{text}\n",
@@ -2496,7 +2496,7 @@ fn geburt_nie_nach_dem_tod_gewuerfelt() {
 
 /// Das Codewort steckt in jeder Art von Versteck. Spieler dürfen es nirgends
 /// zu sehen bekommen, die Spielleitung überall.
-const CODEWORT: &str = "xylofant";
+pub(crate) const CODEWORT: &str = "xylofant";
 
 /// Die Kalenderwelt und dazu ein geheimes Codewort in jeder Art von Versteck:
 /// geheimer Artikel (verlinkt aus offenem Text), geheimer Absatz, geheimes
@@ -2504,7 +2504,7 @@ const CODEWORT: &str = "xylofant";
 /// geheime Karte, geheime Person und Linie im Stammbaum, geheimer Mond und
 /// geheimes Fest, unbekannte Zusatzangaben und ein Artikel nur für einen
 /// anderen Spieler.
-fn codewortwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+pub(crate) fn codewortwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     let (ort, mut v, aufbau) = kalenderwelt();
     let a = ort.path();
     let geheim = |id: &str, titel: &str, typ: &str, unter: &str, weiteres: &str, text: &str| artikel(id, titel, typ, unter, weiteres, text).replace("sicht: alle", "sicht: spielleiter");
@@ -2930,6 +2930,30 @@ fn historikwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     schreibe(a, "Lebewesen/NPC/Kaiser.md", &artikel("kaiser001", "Kaiser", "lebewesen", "NPC", "bild: kaiser.png\nzeit:\n  von: 1150\n  bis: 1227\n  kalender: grund0001\n", ""));
     v.aktualisiere().unwrap();
     (ort, v, aufbau)
+}
+
+#[test]
+fn ein_von_hand_angelegter_artikel_unter_historikbaeume_ist_ein_historikbaum() {
+    // Schritt 10: Linus legte einen Artikel in „Historikbäume“ über „Neuer
+    // Artikel“ an; ihm fehlte der Knopf „Historikbaum öffnen“.
+    let (ort, mut v, aufbau) = historikwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let k = schreiben::lege_an(&v, &aufbau, "Westküste", "welt-zeit", Some("Historikbäume"), None).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert!(w.ansicht(k.als_str(), &einst).unwrap().ist_historik, "der Knopf erscheint");
+    let leer = w.historikbaum(k.als_str(), &einst).expect("er öffnet als leerer Historikbaum");
+    assert!(leer.zeilen.is_empty());
+    let mut baum = leer.roh.clone();
+    baum.zeilen.push(crate::artikel::kopf::Historikzeile { id: "z1".into(), name: Some("Küste".into()), ..Default::default() });
+    w.speichere_historikbaum(k.als_str(), baum).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(w.historikbaum(k.als_str(), &einst).unwrap().zeilen.len(), 1);
+    // Ein gewöhnlicher Artikel bleibt, was er ist.
+    assert!(!w.ansicht("reich0001", &einst).unwrap().ist_historik);
+    assert!(w.historikbaum("reich0001", &einst).is_err());
 }
 
 #[test]

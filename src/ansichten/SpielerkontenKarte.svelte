@@ -28,6 +28,9 @@
     type Kontenstand,
     type Kontoansicht,
     type Startbrief,
+    erstelleSpielerpaket,
+    ladePaketstand,
+    type Paketstand,
   } from "../lib/kern";
   import { uebernimmKonten } from "../lib/freigaben.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -73,9 +76,44 @@
   /** „Was sieht …“: für wen, und was je Welt eigens freigegeben ist. */
   let blick = $state<{ name: string; ziel: Ansichtsziel; welten: { name: string; eintraege: Freigabeeintrag[] }[] } | null>(null);
 
+  /** Wie es um das Spielerpaket jedes Kontos steht (Schritt 10). */
+  let pakete = $state<Record<string, Paketstand>>({});
+
+  async function ladePakete(konten: Kontoansicht[]) {
+    const neu: Record<string, Paketstand> = {};
+    for (const k of konten.filter((k) => k.geloescht === null)) {
+      try {
+        neu[k.kennung] = await ladePaketstand(k.kennung);
+      } catch {
+        // Ohne Stand steht beim Konto nur der Knopf.
+      }
+    }
+    pakete = neu;
+  }
+
+  const groesse = (bytes: number) =>
+    bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString("de-DE", { maximumFractionDigits: 1 })} GB` : `${Math.max(1, Math.round(bytes / 1e6)).toLocaleString("de-DE")} MB`;
+
+  function paket(k: Kontoansicht) {
+    tu(async () => {
+      const fertig = await erstelleSpielerpaket(k.kennung);
+      if (!fertig) return;
+      const teile = [
+        fertig.ganz ? "ganzes Paket" : "nur Änderungen",
+        `${fertig.artikel} Artikel`,
+        `${fertig.bilder} Bilder`,
+        fertig.gesperrte_bilder ? `${fertig.gesperrte_bilder} davon noch verschlossen` : "",
+        fertig.freigegebene_bilder ? `${fertig.freigegebene_bilder} freigegeben` : "",
+        groesse(fertig.bytes),
+      ].filter(Boolean);
+      meldung = { art: "erfolg", text: `Das Paket für „${k.anzeigename}“ liegt unter ${fertig.datei} (${teile.join(", ")}).` };
+    });
+  }
+
   async function lade() {
     try {
       stand = await ladeKonten();
+      ladePakete(stand.konten);
       uebernimmKonten(stand);
       const s = stand.spielleitung;
       if (s) {
@@ -270,7 +308,7 @@
   {#if aktive.length > 0}
     <table class="konten">
       <thead>
-        <tr><th>Name</th><th>Gruppen</th><th>Status</th><th>Zwei-Faktor</th><th>E-Mail</th><th>Letzte Anmeldung</th><th><span class="weg">Aktionen</span></th></tr>
+        <tr><th>Name</th><th>Gruppen</th><th>Status</th><th>Zwei-Faktor</th><th>E-Mail</th><th>Letzte Anmeldung</th><th>Spielerpaket</th><th><span class="weg">Aktionen</span></th></tr>
       </thead>
       <tbody>
         {#each aktive as k (k.kennung)}
@@ -281,7 +319,19 @@
             <td>{k.zweifaktor ? `an (${k.rueckhol_codes} Rückhol-Codes)` : "aus"}</td>
             <td>{k.email ? "hinterlegt" : "–"}</td>
             <td>{zeit(k.letzte_anmeldung)}</td>
+            <td data-testid="paketstand">
+              {#if pakete[k.kennung]?.braucht_neues}
+                <strong>braucht ein neues Paket</strong>
+              {:else if pakete[k.kennung] && !pakete[k.kennung].moeglich}
+                <span class="klein leise">erst nach „Passwort zurücksetzen“</span>
+              {:else if pakete[k.kennung]?.letztes}
+                {zeit(pakete[k.kennung].letztes)}<br /><span class="klein leise">{pakete[k.kennung].geaendert === 0 ? "seitdem nichts geändert" : `${pakete[k.kennung].geaendert} Artikel seitdem geändert`}</span>
+              {:else}
+                noch keins
+              {/if}
+            </td>
             <td class="aktionen">
+              <Knopf art="still" onclick={() => paket(k)} disabled={beschaeftigt || pakete[k.kennung]?.moeglich === false}>Spielerpaket erstellen …</Knopf>
               <Knopf art="still" onclick={() => (bearbeitet = { kennung: k.kennung, anzeigename: k.anzeigename, gruppen: [...k.gruppen] })} disabled={beschaeftigt}>Bearbeiten</Knopf>
               <Knopf art="still" onclick={() => schaue(k.anzeigename, { art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Was sieht {k.anzeigename}?</Knopf>
               <Knopf art="still" onclick={() => z.zeigeAls({ art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Ansehen</Knopf>

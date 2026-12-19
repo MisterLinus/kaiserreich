@@ -337,12 +337,16 @@ impl Datenordner {
 
     /// Ob dieser Datenordner einen Admin-Schutz hat. Ist die Datei da, aber
     /// unlesbar, gilt er als geschützt: Im Zweifel bleibt die App zu.
+    /// Geschützt ist ein Datenordner mit Admin-Schutz, und der eines
+    /// Spielers (Schritt 10): Dort öffnet nur sein Passwort die Daten.
     pub fn ist_geschuetzt(&self) -> bool {
-        self.schutz_datei().is_file()
+        self.schutz_datei().is_file() || self.ist_spielerordner()
     }
 
     pub fn schutzstand(&self) -> Ergebnis<Schutzstand> {
         Ok(match self.lies_akte()? {
+            // Beim Spieler ist immer verschlüsselt, mit seinem Kontoschlüssel.
+            None if self.ist_spielerordner() => Schutzstand { eingerichtet: true, zweifaktor: false, verschluesselung: true, umstellung: false, notfallcodes: 0 },
             None => Schutzstand { eingerichtet: false, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0 },
             Some(a) => Schutzstand {
                 eingerichtet: true,

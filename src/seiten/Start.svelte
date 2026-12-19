@@ -51,7 +51,7 @@
           {#if bereich.art}<span class="marke">{artName(bereich.art)}</span>{/if}
           <span class="leise klein">Ordner „{bereich.ordner}“</span>
           {#if seite}
-            <span class="rechts"><Knopf art="still" onclick={() => z.flaeche.zeige(seite)}>Öffnen</Knopf></span>
+            <span class="rechts"><Knopf art="still" data-seite={seite} onclick={() => z.flaeche.zeige(seite)}>Öffnen</Knopf></span>
           {/if}
           {#if bereich.problem}
             <div class="voll"><Hinweis art="warnung">{bereich.problem}</Hinweis></div>

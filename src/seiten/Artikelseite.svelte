@@ -432,20 +432,20 @@
           <span class="stern" class:an={favorit}><Zeichen name="stern" /></span> {favorit ? "Gemerkt" : "Merken"}
         </Knopf>
         {#if a.ist_stammbaum}
-          <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
+          <Knopf art="haupt" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
         {:else if a.ist_historik}
-          <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(historikseite(bereich, kennung), e)}>Historikbaum öffnen</Knopf>
+          <Knopf art="haupt" data-seite={historikseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(historikseite(bereich, kennung), e)}>Historikbaum öffnen</Knopf>
         {:else if a.typ === "familien" && !leser.lesemodus}
           <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
         {/if}
         {#if a.ist_kalender}
-          <Knopf art="haupt" onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, kennung), e)}>Kalender öffnen</Knopf>
+          <Knopf art="haupt" data-seite={kalenderansicht(bereich, kennung)} onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, kennung), e)}>Kalender öffnen</Knopf>
         {/if}
         {#if a.ist_kalender && z.darfVerwalten && !leser.lesemodus}
-          <Knopf art="still" onclick={(e: MouseEvent) => gehe(kalenderseite(bereich, kennung), e)}>Kalender bearbeiten</Knopf>
+          <Knopf art="still" data-seite={kalenderseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(kalenderseite(bereich, kennung), e)}>Kalender bearbeiten</Knopf>
         {/if}
         {#if !leser.lesemodus}
-          <Knopf art="neben" onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
+          <Knopf art="neben" data-seite={bearbeitungsseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
           {#if z.darfVerwalten && !a.ist_stammbaum}
             <details class="mehr">
               <summary aria-label="Weitere Schritte für diesen Artikel" title="Mehr">…</summary>

@@ -199,7 +199,7 @@
       {liste.length === 1 ? "Ein Artikel hat" : `${liste.length} Artikel haben`} sich in Kanka geändert oder {liste.length === 1 ? "ist" : "sind"} dort entfernt. Bis du
       entscheidest, bleibt alles in der App-Fassung. Im Abgleich siehst du beide Fassungen nebeneinander und wählst je Artikel eine.
     </p>
-    <div><Knopf art="haupt" disabled={!!lauf} onclick={() => z?.flaeche.zeige(kankaabgleich(bereich))}>Kanka-Abgleich öffnen</Knopf></div>
+    <div><Knopf art="haupt" disabled={!!lauf} data-seite={kankaabgleich(bereich)} onclick={() => z?.flaeche.zeige(kankaabgleich(bereich))}>Kanka-Abgleich öffnen</Knopf></div>
   </Karte>
 {/if}
 

@@ -417,6 +417,7 @@
                   {#each b.stellen as st, nr (nr)}{nr > 0 ? ", " : ""}{#if st.kennung}<button
                         type="button"
                         class="fund"
+                        data-seite={artikelseite(bereich, st.kennung ?? "")}
                         onclick={() => z.flaeche.oeffne(artikelseite(bereich, st.kennung ?? ""))}>{st.titel}</button
                       >{:else}{st.titel}{/if}{/each}
                 </li>
@@ -447,7 +448,7 @@
           <ul class="klein" aria-label="Lücken im Umzug">
             {#each umzug.luecken as l (l.kennung)}
               <li>
-                {#if l.fehlt.includes("der ganze Artikel")}<strong>{l.titel}</strong>{:else}<button type="button" class="fund" onclick={() => z.flaeche.oeffne(artikelseite(bereich, l.kennung))}>{l.titel}</button>{/if}
+                {#if l.fehlt.includes("der ganze Artikel")}<strong>{l.titel}</strong>{:else}<button type="button" class="fund" data-seite={artikelseite(bereich, l.kennung)} onclick={() => z.flaeche.oeffne(artikelseite(bereich, l.kennung))}>{l.titel}</button>{/if}
                 <span class="leise">({l.kategorie}{l.im_papierkorb ? ", im Papierkorb" : ""})</span>: fehlt {l.fehlt.join(", ")}
               </li>
             {/each}

@@ -50,6 +50,14 @@ const ZWECK_START: &[u8] = b"kaiserreich/spieler/start";
 const ZWECK_RUECKHOL: &[u8] = b"kaiserreich/spieler/rueckhol";
 const ZWECK_TOTP: &[u8] = b"kaiserreich/spieler/authenticator";
 const ZWECK_MERKEN: &[u8] = b"kaiserreich/spieler/merken";
+const ZWECK_PAKET: &[u8] = b"kaiserreich/spieler/paket";
+/// Im Datenordner eines Spielers (Schritt 10) steht statt `konten.toml` nur
+/// sein eigenes Konto, offen lesbar, damit er sich anmelden kann.
+pub const SPIELERKONTO: &str = "spielerkonto.toml";
+
+fn ist_null(n: &u32) -> bool {
+    *n == 0
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Start {
@@ -115,6 +123,13 @@ struct Konto {
     rueckhol: Vec<Fach>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merken: Option<Merken>,
+    /// Der Kontoschlüssel, versiegelt mit dem Schlüssel der Spielleitung.
+    /// Damit verschlüsselt sie das Spielerpaket (Schritt 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paket: Option<String>,
+    /// Zählt jeden Zwangs-Reset. Danach braucht der Spieler ein neues Paket.
+    #[serde(default, skip_serializing_if = "ist_null")]
+    generation: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +262,56 @@ fn pruefe_email(email: &str) -> Ergebnis<String> {
     } else {
         Err(Fehler::UngueltigeEmail(e.chars().take(60).collect()))
     }
+}
+
+fn paketzweck(konto: &Kennung) -> Vec<u8> {
+    [ZWECK_PAKET, b"/", konto.als_str().as_bytes()].concat()
+}
+
+/// Was das Spielerpaket über ein Konto braucht (Schritt 10).
+pub(crate) struct Paketkonto {
+    pub kennung: Kennung,
+    pub name: String,
+    pub anzeigename: String,
+    pub generation: u32,
+    pub betrachter: Betrachter,
+    /// `spielerkonto.toml`, wie sie beim Spieler liegen wird.
+    pub kontoakte: String,
+    pub schluessel: Schluessel,
+}
+
+/// Öffnet mit Passwort oder Startkennwort den Kontoschlüssel aus einer
+/// Kontoakte, wie sie im Spielerpaket steht.
+pub(crate) fn oeffne_kontoakte(
+    kontoakte: &str,
+    passwort: &str,
+    jetzt: u64,
+) -> Ergebnis<(Kennung, Schluessel)> {
+    let akte: Akte = toml::from_str(kontoakte).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+    let konto = akte
+        .konten
+        .first()
+        .ok_or_else(|| Fehler::PaketUnlesbar("Es steht kein Konto darin.".into()))?;
+    if let Some(s) = konto
+        .passwort
+        .as_ref()
+        .and_then(|f| f.oeffne(passwort.as_bytes(), akte.kosten, ZWECK_PASSWORT))
+    {
+        return Ok((konto.kennung.clone(), s));
+    }
+    let start = konto.start.as_ref().ok_or(Fehler::FalschesPasswort)?;
+    let s = start
+        .fach
+        .oeffne(
+            schutz::saeubere(passwort).as_bytes(),
+            akte.kosten_codes,
+            ZWECK_START,
+        )
+        .ok_or(Fehler::FalschesPasswort)?;
+    if start.ablauf <= jetzt {
+        return Err(Fehler::StartkennwortAbgelaufen);
+    }
+    Ok((konto.kennung.clone(), s))
 }
 
 fn startkennwort(kosten: Kosten, schluessel: &Schluessel, jetzt: u64) -> Ergebnis<(Start, String)> {
@@ -430,7 +495,113 @@ impl Akte {
 
 impl Datenordner {
     fn konten_datei(&self) -> PathBuf {
-        self.wurzel.join(DATEI)
+        let eigenes = self.wurzel.join(SPIELERKONTO);
+        if eigenes.is_file() {
+            eigenes
+        } else {
+            self.wurzel.join(DATEI)
+        }
+    }
+
+    /// Ob dies der Datenordner eines Spielers ist (Schritt 10).
+    pub fn ist_spielerordner(&self) -> bool {
+        self.wurzel.join(SPIELERKONTO).is_file()
+    }
+
+    /// Versiegelt den Kontoschlüssel mit dem Schlüssel der angemeldeten
+    /// Spielleitung. Ohne sie gibt es kein Siegel.
+    fn paketsiegel(&self, konto: &Kennung, schluessel: &Schluessel) -> Option<String> {
+        let haupt = krypto::bekannter_schluessel(&self.schluessel_kennung()?)?;
+        Some(schutz::hex(&krypto::versiegle(
+            &haupt,
+            schluessel.bytes(),
+            &paketzweck(konto),
+        )))
+    }
+
+    /// Was das Spielerpaket über ein Konto braucht. Geht nur, solange die
+    /// Spielleitung angemeldet ist.
+    pub(crate) fn paketkonto(&self, kennung: &Kennung) -> Ergebnis<Paketkonto> {
+        let mut akte = self.lies_konten()?.ok_or(Fehler::KontoFehlt)?;
+        let (kosten, kosten_codes) = (akte.kosten, akte.kosten_codes);
+        let alle_gruppen = akte.gruppen.clone();
+        let konto = akte.konto(kennung)?.clone();
+        if konto.geloescht.is_some() {
+            return Err(Fehler::KontoFehlt);
+        }
+        let siegel = konto
+            .paket
+            .as_deref()
+            .and_then(schutz::aus_hex)
+            .ok_or(Fehler::PaketOhneSchluessel)?;
+        let haupt = self
+            .schluessel_kennung()
+            .and_then(|id| krypto::bekannter_schluessel(&id))
+            .ok_or(Fehler::Gesperrt)?;
+        let mut bytes = krypto::entsiegle(&haupt, &siegel, &paketzweck(kennung))
+            .ok_or(Fehler::PaketOhneSchluessel)?;
+        let schluessel = Schluessel::aus(&bytes).ok_or(Fehler::PaketOhneSchluessel)?;
+        bytes.zeroize();
+        // Das Konto, wie es beim Spieler liegt: ohne E-Mail, Merkzettel und
+        // ohne den Schlüssel der Spielleitung.
+        let mut eigenes = konto.clone();
+        (
+            eigenes.email,
+            eigenes.merken,
+            eigenes.paket,
+            eigenes.letzte_anmeldung,
+        ) = (None, None, None, None);
+        let mini = Akte {
+            formatversion: FORMATVERSION,
+            kosten,
+            kosten_codes,
+            gruppen: alle_gruppen
+                .into_iter()
+                .filter(|g| konto.gruppen.contains(&g.kennung))
+                .collect(),
+            konten: vec![eigenes],
+            spielleitung_gruppen: Vec::new(),
+        };
+        Ok(Paketkonto {
+            betrachter: Betrachter::Spieler {
+                konto: konto.kennung.clone(),
+                gruppen: konto.gruppen.clone(),
+            },
+            kennung: konto.kennung,
+            name: konto.name,
+            anzeigename: konto.anzeigename,
+            generation: konto.generation,
+            kontoakte: toml::to_string(&mini).expect("Die Kontendatei ist immer schreibbar"),
+            schluessel,
+        })
+    }
+
+    /// Wie oft ein Konto zurückgesetzt wurde; `None`, wenn es das Konto
+    /// nicht gibt.
+    pub(crate) fn kontogeneration(&self, kennung: &Kennung) -> Option<u32> {
+        let mut akte = self.lies_konten().ok()??;
+        akte.konto(kennung).ok().map(|k| k.generation)
+    }
+
+    /// Legt beim Spieler sein Konto ab, wie es im Paket steht.
+    pub(crate) fn lege_spielerkonto_ab(&self, kontoakte: &str) -> Ergebnis<()> {
+        let akte: Akte =
+            toml::from_str(kontoakte).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+        self.stelle_wurzel_sicher()?;
+        let kopf = "# Dein Spielerkonto in Kaiserreich. Enthält kein Passwort, nur verschlossene Fächer.\n";
+        let text = toml::to_string(&akte).expect("Die Kontendatei ist immer schreibbar");
+        // Offen geschrieben: Ohne sie meldet sich niemand an.
+        let ziel = self.wurzel.join(SPIELERKONTO);
+        std::fs::write(&ziel, format!("{kopf}{text}")).map_err(Fehler::datei(&ziel))
+    }
+
+    /// Die Kennung und Generation des Kontos in `spielerkonto.toml`.
+    pub(crate) fn eigenes_spielerkonto(&self) -> Option<(Kennung, u32)> {
+        let text = std::fs::read_to_string(self.wurzel.join(SPIELERKONTO)).ok()?;
+        let akte: Akte = toml::from_str(&text).ok()?;
+        akte.konten
+            .first()
+            .map(|k| (k.kennung.clone(), k.generation))
     }
 
     fn lies_konten(&self) -> Ergebnis<Option<Akte>> {
@@ -550,8 +721,12 @@ impl Datenordner {
         let gruppen = akte.pruefe_gruppen(gruppen)?;
         let schluessel = Schluessel::neu();
         let (start, code) = startkennwort(akte.kosten_codes, &schluessel, jetzt)?;
+        let kennung = Kennung::neu();
+        let paket = self.paketsiegel(&kennung, &schluessel);
         let konto = Konto {
-            kennung: Kennung::neu(),
+            paket,
+            generation: 0,
+            kennung,
             name,
             anzeigename,
             gruppen,
@@ -606,9 +781,12 @@ impl Datenordner {
     pub fn setze_konto_zurueck(&self, kennung: &Kennung, jetzt: u64) -> Ergebnis<Startbrief> {
         let mut akte = self.konten_akte()?;
         let kosten = akte.kosten_codes;
-        let konto = akte.konto(kennung)?;
         let schluessel = Schluessel::neu();
+        let paket = self.paketsiegel(kennung, &schluessel);
+        let konto = akte.konto(kennung)?;
         let (start, code) = startkennwort(kosten, &schluessel, jetzt)?;
+        konto.paket = paket;
+        konto.generation += 1;
         konto.passwort = None;
         konto.start = Some(start);
         konto.zweifaktor = None;

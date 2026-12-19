@@ -213,6 +213,15 @@ diese neun Regeln ein:
   Zwei-Faktor mit Rückhol-Codes, E-Mail (Reset-Mail erst ab Schritt 12).
   Die Spielleitung kann jedes Konto zwangsweise zurücksetzen. In
   `konten.toml` stehen nie Passwörter oder Codes.
+- **Spielerpaket** (E-096 bis E-099): Ein Spieler bekommt nie die Welt der
+  Spielleitung, sondern ein Paket mit seiner Fassung, verschlüsselt mit seinem
+  Konto. Geheimes ist herausgeschnitten. Noch nicht freigegebene Bilder liegen
+  je Bild verschlossen bei, eine Freigabe schickt nur den Schlüssel. Beim
+  Spieler liegt alles in „Kaiserreich-Daten“ an einem Ort seiner Wahl; die App
+  ist vor allem für den PC, ein Stick ist nur eine Möglichkeit. Ein neues
+  Paket ersetzt das Wiki, nie seine Lese-Ecke, Notizen, Favoriten oder
+  Einstellungen. Notizen sind ab Werk „Nur für mich“ und verlassen dann nie
+  seinen PC.
 - **Anmelde-Szene** (E-088): Hinter der Anmeldung steht das Tor von
   Graugraben; es öffnet sich nach der Anmeldung. Esc überspringt, Ton ab Werk
   an und abschaltbar, Sparmodus mit Standbild. Weitere Töne kommen später.
@@ -254,7 +263,9 @@ diese neun Regeln ein:
 - KI-Arbeit ist ein Werkzeug; den Kanon entscheidet Linus.
 - Vor jeder Weitergabe zeigt die App, was das Gerät verlässt.
 - Eine KI-Verwaltung mit Profilen und Begrenzung gleichzeitiger Aufträge
-  kommt in einer eigenen Phase nach Phase 4 (E-041).
+  kommt in einer eigenen Phase (E-041). Seit E-101 gilt nach Phase 3 diese
+  Reihenfolge: das große Aufräumen mit einer großen Grafik-Verbesserung, dann
+  die KI-Verwaltung, danach die Spielleitung neben TTS.
 
 ## 9. Technische Architektur
 

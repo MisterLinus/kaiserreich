@@ -19,7 +19,7 @@ pub mod kalender;
 pub mod stammbaum;
 pub mod suche;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod verzeichnis;
 pub mod weltdaten;
 pub mod zeitfilter;
@@ -681,7 +681,7 @@ impl<'a> Wiki<'a> {
             erwaehnungen: self.erwaehnungen(&k.id),
             mitglieder: (listen::MIT_MITGLIEDERN.contains(&k.typ.as_str()) && !k.mitglieder_verbergen).then(|| self.mitglieder(&k.id)),
             ist_stammbaum: k.stammbaum.is_some(),
-            ist_historik: k.historik.is_some(),
+            ist_historik: historik::ist_historikbaum(k),
             ist_kalender: self.verzeichnis.finde(&k.id).is_some_and(|e| e.ist_kalender),
             alter,
             stammbaeume: self.stammbaeume_zu(k.id.als_str()),

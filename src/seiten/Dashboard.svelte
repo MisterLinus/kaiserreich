@@ -119,7 +119,7 @@
     <Hinweis art="info">
       In diesem Arbeitsbereich steht noch kein Artikel. Den Kanka-Import findest du in den Wiki-Einstellungen.
     </Hinweis>
-    <div><Knopf onclick={() => z.flaeche.zeige(wikieinstellungen(id))}>Zu den Wiki-Einstellungen</Knopf></div>
+    <div><Knopf data-seite={wikieinstellungen(id)} onclick={() => z.flaeche.zeige(wikieinstellungen(id))}>Zu den Wiki-Einstellungen</Knopf></div>
   {:else}
     {#if weiter}
       <p class="weiter">
@@ -148,7 +148,7 @@
                 <p class="leise klein">In „{karte.quelle}“ steht noch kein Artikel.</p>
               {/if}
             {:else}
-              <button type="button" class="frei" onclick={() => z.flaeche.zeige(wikieinstellungen(id))}>
+              <button type="button" class="frei" data-seite={wikieinstellungen(id)} onclick={() => z.flaeche.zeige(wikieinstellungen(id))}>
                 <span>Freier Platz</span>
                 <span class="klein">In den Wiki-Einstellungen eine Kategorie wählen</span>
               </button>
