@@ -1,0 +1,265 @@
+//! Befehle für Spielerkonten (Schritt 8).
+//!
+//! Die Regeln stehen im Kern (`kern/src/konten.rs`). Die Spielleitung legt
+//! Konten an, sperrt sie, setzt sie zurück und ordnet sie Gruppen zu. Diese
+//! Befehle stehen nicht in `rollen::FUER_SPIELER` und sind damit nur für die
+//! Spielleitung. Ein Spieler meldet sich an und pflegt sein eigenes Konto.
+//!
+//! Ist ein Spieler angemeldet, ist er der Betrachter: Jeder lesende Befehl
+//! gibt ihm nur seine Sicht der Welt (Schritt 4c), und alles, was etwas
+//! ändert, lehnt `rollen` ab.
+
+use kaiserreich_kern::Fehler;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::konten::{Eigenes, Gruppe, Kontenstand, Spieleranmeldung, Startbrief};
+use kaiserreich_kern::schutz::Zweifaktorentwurf;
+use kaiserreich_kern::sicht::Betrachter;
+use serde::Serialize;
+use tauri::{AppHandle, State};
+
+use crate::berichtbefehle::halte_fest;
+use crate::schutzbefehle::{Schutzantwort, melde_schutz, pruefe_wartezeit, zaehle};
+use crate::{Zustand, geraet, melde, sperre};
+
+fn jetzt() -> u64 {
+    geraet::jetzt()
+}
+
+/// Wer als Spieler angemeldet ist, für die Oberfläche.
+#[derive(Clone, Serialize, PartialEq, Eq, Debug)]
+pub(crate) struct Spielerinfo {
+    pub konto: Kennung,
+    pub name: String,
+    pub anzeigename: String,
+}
+
+pub(crate) fn spielerinfo(zustand: &Zustand) -> Option<Spielerinfo> {
+    sperre(&zustand.spieler).as_ref().map(|a| Spielerinfo { konto: a.konto.clone(), name: a.name.clone(), anzeigename: a.anzeigename.clone() })
+}
+
+/// Hält einen angemeldeten Spieler fest. Ab jetzt sieht die App die Welt
+/// mit seinen Augen.
+pub(crate) fn uebernimm_spieler(zustand: &Zustand, anmeldung: Spieleranmeldung) {
+    *sperre(&zustand.betrachter) = anmeldung.betrachter();
+    *sperre(&zustand.spieler) = Some(anmeldung);
+}
+
+/// Vergisst den Spieler. Gesperrt sieht ohnehin niemand etwas.
+pub(crate) fn vergiss_spieler(zustand: &Zustand) {
+    *sperre(&zustand.spieler) = None;
+    *sperre(&zustand.spieler_entwurf) = None;
+    *sperre(&zustand.betrachter) = Betrachter::Spielleiter;
+}
+
+/// Der angemeldete Spieler. Für die Spielleitung gibt es hier nichts.
+fn angemeldeter(zustand: &Zustand) -> Result<Spieleranmeldung, Fehler> {
+    sperre(&zustand.spieler).clone().ok_or(Fehler::Gesperrt)
+}
+
+/// Spielerkonten gibt es nur mit Admin-Schutz: Ohne ihn wäre jeder Spieler
+/// zugleich Admin.
+fn mit_schutz(zustand: &Zustand) -> Result<Datenordner, Fehler> {
+    let daten = zustand.datenordner()?;
+    if !daten.ist_geschuetzt() {
+        return Err(Fehler::SchutzFehlt);
+    }
+    Ok(daten)
+}
+
+fn melde_konten(app: &AppHandle) {
+    melde(app, "konten", "app", ());
+}
+
+// ---------- Spielleitung ----------
+
+#[tauri::command]
+pub(crate) fn konten_stand(zustand: State<'_, Zustand>) -> Result<Kontenstand, Fehler> {
+    zustand.datenordner()?.kontenstand(jetzt())
+}
+
+#[tauri::command]
+pub(crate) async fn konto_anlegen(app: AppHandle, zustand: State<'_, Zustand>, name: String, anzeigename: String, gruppen: Vec<Kennung>) -> Result<Startbrief, Fehler> {
+    let brief = mit_schutz(&zustand)?.lege_konto_an(&name, &anzeigename, &gruppen, jetzt())?;
+    melde_konten(&app);
+    Ok(brief)
+}
+
+#[tauri::command]
+pub(crate) fn konto_aendern(app: AppHandle, zustand: State<'_, Zustand>, konto: Kennung, anzeigename: String, gruppen: Vec<Kennung>) -> Result<(), Fehler> {
+    zustand.datenordner()?.aendere_konto(&konto, &anzeigename, &gruppen)?;
+    melde_konten(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn konto_sperren(app: AppHandle, zustand: State<'_, Zustand>, konto: Kennung, gesperrt: bool) -> Result<(), Fehler> {
+    zustand.datenordner()?.sperre_konto(&konto, gesperrt)?;
+    melde_konten(&app);
+    Ok(())
+}
+
+/// Zwangs-Reset: neues Startkennwort, Zwei-Faktor und Rückhol-Codes fallen weg.
+#[tauri::command]
+pub(crate) async fn konto_zuruecksetzen(app: AppHandle, zustand: State<'_, Zustand>, konto: Kennung) -> Result<Startbrief, Fehler> {
+    let brief = zustand.datenordner()?.setze_konto_zurueck(&konto, jetzt())?;
+    melde_konten(&app);
+    Ok(brief)
+}
+
+#[tauri::command]
+pub(crate) fn konto_loeschen(app: AppHandle, zustand: State<'_, Zustand>, konto: Kennung) -> Result<(), Fehler> {
+    zustand.datenordner()?.loesche_konto(&konto, jetzt())?;
+    melde_konten(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn konto_wiederherstellen(app: AppHandle, zustand: State<'_, Zustand>, konto: Kennung) -> Result<(), Fehler> {
+    zustand.datenordner()?.stelle_konto_wieder_her(&konto)?;
+    melde_konten(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn konto_endgueltig_loeschen(app: AppHandle, zustand: State<'_, Zustand>, konto: Kennung) -> Result<(), Fehler> {
+    zustand.datenordner()?.loesche_konto_endgueltig(&konto)?;
+    melde_konten(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gruppe_anlegen(app: AppHandle, zustand: State<'_, Zustand>, name: String) -> Result<Gruppe, Fehler> {
+    let gruppe = mit_schutz(&zustand)?.lege_gruppe_an(&name)?;
+    melde_konten(&app);
+    Ok(gruppe)
+}
+
+#[tauri::command]
+pub(crate) fn gruppe_umbenennen(app: AppHandle, zustand: State<'_, Zustand>, gruppe: Kennung, name: String) -> Result<(), Fehler> {
+    zustand.datenordner()?.benenne_gruppe_um(&gruppe, &name)?;
+    melde_konten(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn gruppe_loeschen(app: AppHandle, zustand: State<'_, Zustand>, gruppe: Kennung) -> Result<(), Fehler> {
+    zustand.datenordner()?.loesche_gruppe(&gruppe)?;
+    melde_konten(&app);
+    Ok(())
+}
+
+// ---------- Spieler ----------
+
+#[derive(Serialize)]
+pub(crate) struct Spielerantwort {
+    schutz: Schutzantwort,
+    /// Wahr, wenn dabei ein Rückhol-Code verbraucht wurde.
+    rueckholcode_benutzt: bool,
+}
+
+fn nach_anmeldung(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: Spieleranmeldung, merken: bool) -> Spielerantwort {
+    let rueckholcode_benutzt = anmeldung.rueckholcode_benutzt;
+    // Wer als Spieler hereinkommt, tritt an die Stelle jeder Anmeldung davor.
+    crate::schutzbefehle::vergiss_anmeldung(zustand);
+    geraet::vergiss(zustand);
+    if merken
+        && let Err(fehler) = geraet::merke_spieler(zustand, daten, &anmeldung)
+    {
+            halte_fest(zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "„Angemeldet bleiben“ ließ sich nicht einrichten.", &fehler.to_string());
+    }
+    uebernimm_spieler(zustand, anmeldung);
+    Spielerantwort { schutz: melde_schutz(app, zustand), rueckholcode_benutzt }
+}
+
+/// Meldet einen Spieler an. Beim ersten Mal (oder nach einem Reset) ist
+/// `passwort` das Startkennwort, und `neues` wird sein eigenes Passwort.
+#[tauri::command]
+pub(crate) async fn spieler_anmelden(
+    app: AppHandle,
+    zustand: State<'_, Zustand>,
+    name: String,
+    passwort: String,
+    code: Option<String>,
+    neues: Option<String>,
+    merken: Option<bool>,
+) -> Result<Spielerantwort, Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let daten = zustand.datenordner_offen()?;
+    let anmeldung = zaehle(&zustand, daten.melde_spieler_an(&name, &passwort, code.as_deref(), neues.as_deref(), jetzt()))?;
+    Ok(nach_anmeldung(&app, &zustand, &daten, anmeldung, merken == Some(true)))
+}
+
+/// Passwort vergessen: Ein Rückhol-Code setzt ein neues Passwort.
+#[tauri::command]
+pub(crate) async fn spieler_passwort_vergessen(
+    app: AppHandle,
+    zustand: State<'_, Zustand>,
+    name: String,
+    rueckholcode: String,
+    code: Option<String>,
+    neues: String,
+) -> Result<Spielerantwort, Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let daten = zustand.datenordner_offen()?;
+    let anmeldung = zaehle(&zustand, daten.spieler_passwort_vergessen(&name, &rueckholcode, code.as_deref(), &neues, jetzt()))?;
+    Ok(nach_anmeldung(&app, &zustand, &daten, anmeldung, false))
+}
+
+/// Meldet beim Start mit dem Merkzettel eines Spielers an, falls er gilt.
+pub(crate) fn melde_spieler_gemerkt_an(zustand: &Zustand) {
+    if let Some(anmeldung) = geraet::versuche_spieler(zustand) {
+        uebernimm_spieler(zustand, anmeldung);
+    }
+}
+
+#[tauri::command]
+pub(crate) fn spieler_konto(zustand: State<'_, Zustand>) -> Result<Eigenes, Fehler> {
+    let a = angemeldeter(&zustand)?;
+    zustand.datenordner()?.eigenes_konto(&a.konto)
+}
+
+#[tauri::command]
+pub(crate) async fn spieler_passwort_aendern(zustand: State<'_, Zustand>, altes: String, neues: String) -> Result<(), Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let a = angemeldeter(&zustand)?;
+    zaehle(&zustand, zustand.datenordner()?.aendere_spielerpasswort(&a.konto, &altes, &neues))?;
+    geraet::vergiss(&zustand);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn spieler_email(zustand: State<'_, Zustand>, email: String) -> Result<Eigenes, Fehler> {
+    let a = angemeldeter(&zustand)?;
+    let daten = zustand.datenordner()?;
+    daten.setze_spieler_email(&a.konto, &email)?;
+    daten.eigenes_konto(&a.konto)
+}
+
+#[tauri::command]
+pub(crate) async fn spieler_zweifaktor_beginnen(zustand: State<'_, Zustand>) -> Result<Zweifaktorentwurf, Fehler> {
+    let a = angemeldeter(&zustand)?;
+    let (geheimnis, entwurf) = zustand.datenordner()?.beginne_spieler_zweifaktor(&a.konto)?;
+    *sperre(&zustand.spieler_entwurf) = Some(geheimnis);
+    Ok(entwurf)
+}
+
+/// Schaltet die Authenticator-App ein und liefert die Rückhol-Codes, einmal.
+#[tauri::command]
+pub(crate) async fn spieler_zweifaktor_bestaetigen(zustand: State<'_, Zustand>, code: String) -> Result<Vec<String>, Fehler> {
+    let a = angemeldeter(&zustand)?;
+    let geheimnis = sperre(&zustand.spieler_entwurf).clone().ok_or(Fehler::FalscherCode)?;
+    let codes = zustand.datenordner()?.bestaetige_spieler_zweifaktor(&a.konto, &a.schluessel, &geheimnis, &code, jetzt())?;
+    *sperre(&zustand.spieler_entwurf) = None;
+    geraet::vergiss(&zustand);
+    Ok(codes)
+}
+
+#[tauri::command]
+pub(crate) async fn spieler_zweifaktor_entfernen(zustand: State<'_, Zustand>, passwort: String) -> Result<Eigenes, Fehler> {
+    pruefe_wartezeit(&zustand)?;
+    let a = angemeldeter(&zustand)?;
+    let daten = zustand.datenordner()?;
+    zaehle(&zustand, daten.entferne_spieler_zweifaktor(&a.konto, &passwort))?;
+    daten.eigenes_konto(&a.konto)
+}

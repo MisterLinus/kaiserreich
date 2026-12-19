@@ -198,7 +198,24 @@ diese neun Regeln ein:
 
 ## 6. Benutzerrechte
 
-- Bis Phase 3 gibt es nur die Spielleitung (Admin) (E-021).
+- Bis Phase 3 gibt es nur die Spielleitung (Admin) (E-021). Ab Schritt 8
+  gibt es **Spielerkonten** (E-087).
+- **Begriffe** (E-086): Ein **Spieler** ist ein Konto in der Kaiserreich-App
+  und regelt Freigaben und Persönliches. Ein **Spieler-Charakter** ist eine
+  Kategorie im Wiki. Ein **freier Charakter** ist ein unbelegter Platz in
+  einer Kampagne. Jeder Spieler hat genau ein Konto für die ganze App.
+- **Kampagnen sind keine Wikis.** Das Wiki „Kaiserreich“ ist die ganze Welt.
+  Der **Kampagnenmanager** wird ein eigener Punkt im Hauptmenü: Er liest die
+  Lore aus dem Wiki, öffnet Wikiartikel und legt Kampagnendinge in die
+  Lese-Ecke. Gruppen von Spielern sind nur Namen für Freigaben und gehören
+  weder zu einem Wiki noch zu einer Kampagne; die App legt keine von selbst an.
+- **Spielerkonten** (E-087): Startkennwort (7 Tage, einmal), eigenes Passwort,
+  Zwei-Faktor mit Rückhol-Codes, E-Mail (Reset-Mail erst ab Schritt 12).
+  Die Spielleitung kann jedes Konto zwangsweise zurücksetzen. In
+  `konten.toml` stehen nie Passwörter oder Codes.
+- **Anmelde-Szene** (E-088): Hinter der Anmeldung steht das Tor von
+  Graugraben; es öffnet sich nach der Anmeldung. Esc überspringt, Ton ab Werk
+  an und abschaltbar, Sparmodus mit Standbild. Weitere Töne kommen später.
 - Freigaben: „Für alle“, „Nur Spielleitung“, in Phase 3 zusätzlich für
   einzelne Spieler, mit einem Schalter für alles (E-022).
 - Verweise von Öffentlichem auf Geheimes zeigen Spielern Klartext ohne Link.

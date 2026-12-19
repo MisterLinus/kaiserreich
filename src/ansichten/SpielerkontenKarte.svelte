@@ -1,0 +1,376 @@
+<script lang="ts">
+  // Spielerkonten (Schritt 8): Die Spielleitung legt Konten an, ordnet sie
+  // Gruppen zu, sperrt sie und setzt sie zurück. Ein Spieler ist ein Konto
+  // in dieser App, kein Spieler-Charakter im Wiki.
+  import Hinweis from "../design/Hinweis.svelte";
+  import Karte from "../design/Karte.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Textfeld from "../design/Textfeld.svelte";
+  import {
+    aendereKonto,
+    benenneGruppeUm,
+    fehlertext,
+    hoere,
+    ladeKonten,
+    legeGruppeAn,
+    legeKontoAn,
+    loescheGruppe,
+    loescheKonto,
+    loescheKontoEndgueltig,
+    setzeKontoZurueck,
+    sperreKonto,
+    stelleKontoWiederHer,
+    type Kontenstand,
+    type Kontoansicht,
+    type Startbrief,
+  } from "../lib/kern";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  const z = holeZustand();
+
+  let stand = $state<Kontenstand | null>(null);
+  let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
+  let beschaeftigt = $state(false);
+  /** Ein frisches Startkennwort. Es ist nur dieses eine Mal zu sehen. */
+  let brief = $state<Startbrief | null>(null);
+  let kopiert = $state(false);
+
+  let name = $state("");
+  let anzeigename = $state("");
+  let neueGruppen = $state<string[]>([]);
+  let gruppenname = $state("");
+  /** Das Konto, das gerade bearbeitet wird. */
+  let bearbeitet = $state<{ kennung: string; anzeigename: string; gruppen: string[] } | null>(null);
+  /** Rückfrage vor Reset und Löschen. */
+  let frage = $state<{ art: "zuruecksetzen" | "loeschen" | "endgueltig"; konto: Kontoansicht } | null>(null);
+
+  const schutz = $derived(z.schutz?.eingerichtet === true);
+  const aktive = $derived((stand?.konten ?? []).filter((k) => k.geloescht === null));
+  const geloeschte = $derived((stand?.konten ?? []).filter((k) => k.geloescht !== null));
+  const gruppenname_von = (kennung: string) => stand?.gruppen.find((g) => g.kennung === kennung)?.name ?? "?";
+
+  const tagform = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  const zeit = (sekunden: number | null) => (sekunden ? tagform.format(new Date(sekunden * 1000)) : "noch nie");
+  const STATUS: Record<string, string> = {
+    aktiv: "aktiv",
+    wartet: "wartet auf erste Anmeldung",
+    abgelaufen: "Startkennwort abgelaufen",
+    gesperrt: "gesperrt",
+  };
+
+  async function lade() {
+    try {
+      stand = await ladeKonten();
+    } catch (e) {
+      meldung = { art: "fehler", text: fehlertext(e) };
+    }
+  }
+
+  $effect(() => {
+    lade();
+    let ab: (() => void) | undefined;
+    let vorbei = false;
+    hoere<null>("konten", () => lade())
+      ?.then((loese) => (vorbei ? loese() : (ab = loese)))
+      .catch(() => {});
+    return () => {
+      vorbei = true;
+      ab?.();
+    };
+  });
+
+  async function tu(arbeit: () => Promise<void>, erfolg?: string) {
+    beschaeftigt = true;
+    meldung = null;
+    try {
+      await arbeit();
+      if (erfolg) meldung = { art: "erfolg", text: erfolg };
+      await lade();
+    } catch (e) {
+      meldung = { art: "fehler", text: fehlertext(e) };
+    } finally {
+      beschaeftigt = false;
+    }
+  }
+
+  function legeAn(ereignis: SubmitEvent) {
+    ereignis.preventDefault();
+    if (name.trim() === "") return;
+    tu(async () => {
+      brief = await legeKontoAn(name.trim(), anzeigename.trim(), neueGruppen);
+      kopiert = false;
+      name = "";
+      anzeigename = "";
+      neueGruppen = [];
+    });
+  }
+
+  function gruppeAn(ereignis: SubmitEvent) {
+    ereignis.preventDefault();
+    if (gruppenname.trim() === "") return;
+    tu(async () => {
+      await legeGruppeAn(gruppenname.trim());
+      gruppenname = "";
+    });
+  }
+
+  function benenne(kennung: string, alt: string) {
+    const neu = prompt("Neuer Name der Gruppe", alt)?.trim();
+    if (neu && neu !== alt) tu(() => benenneGruppeUm(kennung, neu));
+  }
+
+  function umschalten(liste: string[], kennung: string): string[] {
+    return liste.includes(kennung) ? liste.filter((g) => g !== kennung) : [...liste, kennung];
+  }
+
+  function speichere() {
+    if (!bearbeitet) return;
+    const b = bearbeitet;
+    tu(async () => {
+      await aendereKonto(b.kennung, b.anzeigename, b.gruppen);
+      bearbeitet = null;
+    }, "Gespeichert.");
+  }
+
+  function fuehreAus() {
+    if (!frage) return;
+    const { art, konto } = frage;
+    frage = null;
+    if (art === "zuruecksetzen")
+      tu(async () => {
+        brief = await setzeKontoZurueck(konto.kennung);
+        kopiert = false;
+      });
+    else if (art === "loeschen") tu(() => loescheKonto(konto.kennung), `„${konto.anzeigename}“ liegt im Papierkorb.`);
+    else tu(() => loescheKontoEndgueltig(konto.kennung), `„${konto.anzeigename}“ ist endgültig gelöscht.`);
+  }
+
+  async function kopiere() {
+    if (!brief) return;
+    try {
+      await navigator.clipboard.writeText(`${brief.konto.name}\n${brief.startkennwort}`);
+      kopiert = true;
+    } catch {
+      kopiert = false;
+    }
+  }
+</script>
+
+<Karte titel="Spielerkonten">
+  <p class="leise">
+    Ein Spieler ist ein Konto in dieser App. Es regelt, was jemand sehen darf, und gehört nur ihm. Mit einem Spieler-Charakter im Wiki hat es
+    nichts zu tun. Jeder bekommt genau ein Konto für die ganze App.
+  </p>
+  {#if !schutz}
+    <Hinweis art="info">Spielerkonten gibt es erst mit einem Admin-Passwort. Richte es unter Einstellungen › Sicherheit ein.</Hinweis>
+  {/if}
+  {#if meldung}
+    <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
+  {/if}
+
+  {#if brief}
+    <div class="brief" role="status" data-testid="startbrief">
+      <p><strong>Startkennwort für „{brief.konto.anzeigename}“</strong> (Spielername <code>{brief.konto.name}</code>)</p>
+      <p class="kennwort"><code data-testid="startkennwort">{brief.startkennwort}</code></p>
+      <p class="leise klein">
+        Gib es dem Spieler. Es ist nur jetzt zu sehen und gilt 7 Tage. Bei der ersten Anmeldung wählt er damit ein eigenes Passwort, danach
+        gilt das Startkennwort nicht mehr.
+      </p>
+      <div class="reihe">
+        <Knopf art="still" onclick={kopiere}>{kopiert ? "Kopiert" : "Kopieren"}</Knopf>
+        <Knopf art="still" onclick={() => (brief = null)}>Ich habe es weitergegeben</Knopf>
+      </div>
+    </div>
+  {/if}
+
+  <form class="neu" onsubmit={legeAn} aria-label="Neues Spielerkonto">
+    <Textfeld beschriftung="Spielername (zum Anmelden, ohne Leerzeichen)" bind:wert={name} maxlength={40} autocomplete="off" disabled={!schutz} />
+    <Textfeld beschriftung="Anzeigename (frei)" bind:wert={anzeigename} maxlength={40} autocomplete="off" disabled={!schutz} />
+    {#if (stand?.gruppen.length ?? 0) > 0}
+      <fieldset class="gruppenwahl">
+        <legend class="klein leise">Gruppen</legend>
+        {#each stand?.gruppen ?? [] as g (g.kennung)}
+          <label><input type="checkbox" checked={neueGruppen.includes(g.kennung)} onchange={() => (neueGruppen = umschalten(neueGruppen, g.kennung))} /> {g.name}</label>
+        {/each}
+      </fieldset>
+    {/if}
+    <div><Knopf type="submit" art="haupt" disabled={!schutz || beschaeftigt || name.trim() === ""}>Konto anlegen</Knopf></div>
+  </form>
+
+  {#if aktive.length > 0}
+    <table class="konten">
+      <thead>
+        <tr><th>Name</th><th>Gruppen</th><th>Status</th><th>Zwei-Faktor</th><th>E-Mail</th><th>Letzte Anmeldung</th><th><span class="weg">Aktionen</span></th></tr>
+      </thead>
+      <tbody>
+        {#each aktive as k (k.kennung)}
+          <tr data-konto={k.name}>
+            <td><strong>{k.anzeigename}</strong><br /><span class="klein leise">{k.name}</span></td>
+            <td>{k.gruppen.map(gruppenname_von).join(", ") || "–"}</td>
+            <td>{STATUS[k.status]}{#if k.status === "wartet" && k.startkennwort_bis}<br /><span class="klein leise">bis {zeit(k.startkennwort_bis)}</span>{/if}</td>
+            <td>{k.zweifaktor ? `an (${k.rueckhol_codes} Rückhol-Codes)` : "aus"}</td>
+            <td>{k.email ? "hinterlegt" : "–"}</td>
+            <td>{zeit(k.letzte_anmeldung)}</td>
+            <td class="aktionen">
+              <Knopf art="still" onclick={() => (bearbeitet = { kennung: k.kennung, anzeigename: k.anzeigename, gruppen: [...k.gruppen] })} disabled={beschaeftigt}>Bearbeiten</Knopf>
+              {#if k.status === "gesperrt"}
+                <Knopf art="still" onclick={() => tu(() => sperreKonto(k.kennung, false), `„${k.anzeigename}“ ist entsperrt.`)} disabled={beschaeftigt}>Entsperren</Knopf>
+              {:else}
+                <Knopf art="still" onclick={() => tu(() => sperreKonto(k.kennung, true), `„${k.anzeigename}“ ist gesperrt.`)} disabled={beschaeftigt}>Sperren</Knopf>
+              {/if}
+              <Knopf art="still" onclick={() => (frage = { art: "zuruecksetzen", konto: k })} disabled={beschaeftigt}>Passwort zurücksetzen</Knopf>
+              <Knopf art="still" onclick={() => (frage = { art: "loeschen", konto: k })} disabled={beschaeftigt}>Löschen</Knopf>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {:else if stand}
+    <p class="leise">Noch kein Spielerkonto angelegt.</p>
+  {/if}
+
+  {#if bearbeitet}
+    <div class="bearbeiten" role="group" aria-label="Konto bearbeiten">
+      <Textfeld beschriftung="Anzeigename" bind:wert={bearbeitet.anzeigename} maxlength={40} />
+      {#if (stand?.gruppen.length ?? 0) > 0}
+        <fieldset class="gruppenwahl">
+          <legend class="klein leise">Gruppen</legend>
+          {#each stand?.gruppen ?? [] as g (g.kennung)}
+            <label><input type="checkbox" checked={bearbeitet.gruppen.includes(g.kennung)} onchange={() => bearbeitet && (bearbeitet.gruppen = umschalten(bearbeitet.gruppen, g.kennung))} /> {g.name}</label>
+          {/each}
+        </fieldset>
+      {/if}
+      <div class="reihe">
+        <Knopf art="haupt" onclick={speichere} disabled={beschaeftigt}>Speichern</Knopf>
+        <Knopf art="still" onclick={() => (bearbeitet = null)}>Abbrechen</Knopf>
+      </div>
+    </div>
+  {/if}
+
+  {#if frage}
+    <div class="frage" role="alertdialog" aria-label="Rückfrage">
+      {#if frage.art === "zuruecksetzen"}
+        <p>
+          Passwort von „{frage.konto.anzeigename}“ zurücksetzen? Das wirkt immer, auch wenn der Spieler alles verloren hat. Sein Passwort,
+          seine Authenticator-App und seine Rückhol-Codes gelten danach nicht mehr, und er bekommt ein neues Startkennwort.
+        </p>
+      {:else if frage.art === "loeschen"}
+        <p>„{frage.konto.anzeigename}“ in den Papierkorb legen? Das Konto meldet sich nicht mehr an. Seine Freigaben bleiben bis zum endgültigen Löschen.</p>
+      {:else}
+        <p>„{frage.konto.anzeigename}“ endgültig löschen? Das lässt sich nicht rückgängig machen.</p>
+      {/if}
+      <div class="reihe">
+        <Knopf art="haupt" onclick={fuehreAus}>{frage.art === "zuruecksetzen" ? "Zurücksetzen" : frage.art === "loeschen" ? "In den Papierkorb" : "Endgültig löschen"}</Knopf>
+        <Knopf art="still" onclick={() => (frage = null)}>Abbrechen</Knopf>
+      </div>
+    </div>
+  {/if}
+
+  {#if geloeschte.length > 0}
+    <details>
+      <summary>Papierkorb ({geloeschte.length})</summary>
+      <ul class="papierkorb">
+        {#each geloeschte as k (k.kennung)}
+          <li>
+            {k.anzeigename} <span class="klein leise">({k.name})</span>
+            <Knopf art="still" onclick={() => tu(() => stelleKontoWiederHer(k.kennung), `„${k.anzeigename}“ ist wieder da.`)} disabled={beschaeftigt}>Wiederherstellen</Knopf>
+            <Knopf art="still" onclick={() => (frage = { art: "endgueltig", konto: k })} disabled={beschaeftigt}>Endgültig löschen</Knopf>
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+</Karte>
+
+<Karte titel="Gruppen">
+  <p class="leise">Gruppen sind nur Namen für Freigaben, etwa „Runde Dienstag“. Sie gehören zu keinem Wiki und zu keiner Kampagne. Die App legt keine von selbst an.</p>
+  {#if (stand?.gruppen.length ?? 0) > 0}
+    <ul class="gruppen">
+      {#each stand?.gruppen ?? [] as g (g.kennung)}
+        <li>
+          {g.name}
+          <span class="klein leise">({aktive.filter((k) => k.gruppen.includes(g.kennung)).length} Spieler)</span>
+          <Knopf art="still" onclick={() => benenne(g.kennung, g.name)} disabled={beschaeftigt}>Umbenennen</Knopf>
+          <Knopf art="still" onclick={() => tu(() => loescheGruppe(g.kennung), `Die Gruppe „${g.name}“ ist entfernt.`)} disabled={beschaeftigt}>Entfernen</Knopf>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  <form class="reihe" onsubmit={gruppeAn} aria-label="Neue Gruppe">
+    <div class="feld"><Textfeld beschriftung="Neue Gruppe" bind:wert={gruppenname} maxlength={40} disabled={!schutz} /></div>
+    <Knopf type="submit" disabled={!schutz || beschaeftigt || gruppenname.trim() === ""}>Gruppe anlegen</Knopf>
+  </form>
+</Karte>
+
+<style>
+  .neu,
+  .bearbeiten,
+  .frage,
+  .brief {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+  }
+  .brief,
+  .frage {
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-1);
+  }
+  .kennwort code {
+    font-size: var(--text-titel);
+    letter-spacing: 0.08em;
+    user-select: all;
+    -webkit-user-select: all;
+  }
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--abstand-2);
+  }
+  .feld {
+    flex: 1;
+    min-width: 12rem;
+  }
+  .gruppenwahl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1) var(--abstand-3);
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+  .konten {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-klein);
+  }
+  .konten th,
+  .konten td {
+    text-align: left;
+    vertical-align: top;
+    padding: var(--abstand-1) var(--abstand-2);
+    border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .aktionen {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-1);
+  }
+  .weg {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .gruppen,
+  .papierkorb {
+    margin: 0;
+    padding-left: var(--abstand-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+</style>

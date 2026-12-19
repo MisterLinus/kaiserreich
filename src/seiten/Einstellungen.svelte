@@ -12,6 +12,8 @@
   import NutzungKarte from "../ansichten/NutzungKarte.svelte";
   import SchonerKarte from "../ansichten/SchonerKarte.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
+  import MeinKontoKarte from "../ansichten/MeinKontoKarte.svelte";
+  import SpielerkontenKarte from "../ansichten/SpielerkontenKarte.svelte";
   import Schalter from "../design/Schalter.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
@@ -27,12 +29,14 @@
 
   // Neue Kategorien kommen hier dazu.
   const KATEGORIEN = [
+    { id: "konto", name: "Mein Konto" },
     { id: "allgemeines", name: "Allgemeines" },
     { id: "darstellung", name: "Darstellung" },
     { id: "leistung", name: "Performance" },
     { id: "hauptmenue", name: "Hauptmenü" },
     { id: "tasten", name: "Hotkeys" },
     { id: "sicherheit", name: "Sicherheit" },
+    { id: "spielerkonten", name: "Spielerkonten" },
     { id: "sicherung", name: "Sicherung" },
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
@@ -40,8 +44,13 @@
     { id: "debug", name: "Debug" },
   ] as const;
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
-  /** Das Debug-Menü gibt es nur für den Admin. */
-  const sichtbar = $derived(KATEGORIEN.filter((k) => k.id !== "debug" || z.darfDebug));
+  /** Ein Spieler sieht nur sein Konto; das Debug-Menü gibt es nur für den Admin. */
+  const NUR_SPIELER = ["konto", "sonstiges"];
+  const sichtbar = $derived(
+    z.rolle === "spieler"
+      ? KATEGORIEN.filter((k) => NUR_SPIELER.includes(k.id))
+      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug)),
+  );
 
   // Was früher eine eigene Kategorie war, steht jetzt als Abschnitt in einer anderen.
   const ABSCHNITTE: Record<string, Kategorie> = {
@@ -53,7 +62,7 @@
   };
   let inhalt = $state<HTMLElement>();
 
-  let gewaehlt = $state<Kategorie>("allgemeines");
+  let gewaehlt = $state<Kategorie>(z.rolle === "spieler" ? "konto" : "allgemeines");
 
   // Ein Hinweis kann die Einstellungen gleich in einer Kategorie öffnen.
   $effect(() => {
@@ -133,6 +142,10 @@
     <TastenKarte />
   {:else if gewaehlt === "sicherheit"}
     <SchutzKarte />
+  {:else if gewaehlt === "spielerkonten"}
+    <SpielerkontenKarte />
+  {:else if gewaehlt === "konto"}
+    <MeinKontoKarte />
   {:else if gewaehlt === "updates"}
     <UpdateKarte />
   {:else if gewaehlt === "nutzung"}

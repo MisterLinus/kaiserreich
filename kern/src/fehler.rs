@@ -135,6 +135,36 @@ pub enum Fehler {
     #[error("Das Passwort muss mindestens {0} Zeichen haben.")]
     PasswortZuKurz(usize),
 
+    #[error("Spielername oder Passwort stimmen nicht.")]
+    SpielerOderPasswort,
+
+    #[error("Dieses Spielerkonto ist gesperrt. Wende dich an die Spielleitung.")]
+    KontoGesperrt,
+
+    #[error("Bitte wähle jetzt ein eigenes Passwort. Das Startkennwort gilt danach nicht mehr.")]
+    NeuesPasswortNoetig,
+
+    #[error("Das Startkennwort ist abgelaufen. Die Spielleitung kann dir ein neues geben.")]
+    StartkennwortAbgelaufen,
+
+    #[error("Diese Welt ist verschlüsselt. Spieler melden sich an ihrem eigenen PC mit ihrem Spielerpaket an.")]
+    SpielerOhneSchluessel,
+
+    #[error("Den Spielernamen „{0}“ gibt es schon.")]
+    KontoVorhanden(String),
+
+    #[error("Dieses Spielerkonto gibt es nicht (mehr).")]
+    KontoFehlt,
+
+    #[error("Diese Gruppe gibt es nicht (mehr).")]
+    GruppeFehlt,
+
+    #[error("„{0}“ ist keine gültige E-Mail-Adresse.")]
+    UngueltigeEmail(String),
+
+    #[error("Die Datei konten.toml ist nicht lesbar: {0}")]
+    KontenUnlesbar(String),
+
     #[error("Für diesen Datenordner ist noch kein Admin-Schutz eingerichtet.")]
     SchutzFehlt,
 
@@ -261,6 +291,16 @@ impl Fehler {
             Fehler::FalscherCode => "falscher_code",
             Fehler::ZuVieleVersuche { .. } => "zu_viele_versuche",
             Fehler::PasswortZuKurz(_) => "passwort_zu_kurz",
+            Fehler::SpielerOderPasswort => "spieler_oder_passwort",
+            Fehler::KontoGesperrt => "konto_gesperrt",
+            Fehler::NeuesPasswortNoetig => "neues_passwort_noetig",
+            Fehler::StartkennwortAbgelaufen => "startkennwort_abgelaufen",
+            Fehler::SpielerOhneSchluessel => "spieler_ohne_schluessel",
+            Fehler::KontoVorhanden(_) => "konto_vorhanden",
+            Fehler::KontoFehlt => "konto_fehlt",
+            Fehler::GruppeFehlt => "gruppe_fehlt",
+            Fehler::UngueltigeEmail(_) => "ungueltige_email",
+            Fehler::KontenUnlesbar(_) => "konten_unlesbar",
             Fehler::SchutzFehlt => "schutz_fehlt",
             Fehler::SchutzVorhanden => "schutz_vorhanden",
             Fehler::SchutzUnlesbar(_) => "schutz_unlesbar",

@@ -80,6 +80,7 @@ import {
   sperreApp,
   type Allgemein,
   type Anmeldeantwort,
+  type Spielerantwort,
   type Bedienung,
   type Einspielergebnis,
   type Schutz,
@@ -121,8 +122,15 @@ export class Zustand {
   fehlerhinweis = $state(true);
   /** Ob das ausführliche Protokoll in dieser Sitzung läuft. */
   protokoll = $state(false);
-  /** Wer die App gerade benutzt. Bis zu den Spielerkonten (Phase 3) gibt es nur den Admin. */
-  rolle = $state<"admin" | "spieler">("admin");
+  /** Wer die App gerade benutzt: der Admin oder ein angemeldeter Spieler (Schritt 8). */
+  get rolle(): "admin" | "spieler" {
+    return this.#rolle ?? (this.schutz?.spieler ? "spieler" : "admin");
+  }
+  /** Nur für Prüfungen: eine Rolle vorgeben, ohne dass jemand angemeldet ist. */
+  set rolle(rolle: "admin" | "spieler") {
+    this.#rolle = rolle;
+  }
+  #rolle = $state<"admin" | "spieler" | null>(null);
   /** Was über Updates bekannt ist. */
   update = $state<Updatestand | null>(null);
   /** Die Version, deren Hinweis für diesen Lauf weggeklickt wurde. */
@@ -267,7 +275,7 @@ export class Zustand {
       }
       this.menue = await ladeHauptmenue().catch(() => null);
       this.schoner = await Promise.resolve(ladeSchoner()).catch(() => null);
-      if (bedienung.hauptfenster) {
+      if (bedienung.hauptfenster && this.rolle === "admin") {
         // Die Wikis werden gleich im Hintergrund gelesen; ein Balken zeigt, wie weit.
         Promise.resolve(waermeWikiVor()).catch(() => {});
         // Hat die letzte Sicherung nicht geklappt, soll das nicht untergehen.
@@ -455,10 +463,13 @@ export class Zustand {
   // ---------- Admin-Schutz ----------
 
   /** Nach gelungener Anmeldung: alles laden, was vorher gesperrt war. */
-  async nachAnmeldung(antwort: Anmeldeantwort) {
+  async nachAnmeldung(antwort: Anmeldeantwort | Spielerantwort) {
     this.meldung = null;
     await this.#beginneFrisch();
-    if (antwort.notfallcode_benutzt) {
+    if ("rueckholcode_benutzt" in antwort && antwort.rueckholcode_benutzt) {
+      this.melde("Ein Rückhol-Code wurde verbraucht. Unter Einstellungen › Mein Konto siehst du, wie viele noch gelten.");
+    }
+    if ("notfallcode_benutzt" in antwort && antwort.notfallcode_benutzt) {
       const uebrig = antwort.schutz.notfallcodes;
       this.melde(
         uebrig > 0

@@ -13,6 +13,7 @@ mod debugbefehle;
 mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
+mod kontenbefehle;
 mod praesentationsbefehle;
 mod rollen;
 mod wikibefehle;
@@ -115,6 +116,11 @@ struct Zustand {
     /// (siehe `rollen`), und lesende Befehle bekommen für alle anderen nur
     /// deren Sicht der Welt (P-14).
     betrachter: Mutex<kaiserreich_kern::sicht::Betrachter>,
+    /// Der angemeldete Spieler (Schritt 8). Ist er gesetzt, ist er auch der
+    /// Betrachter; die Spielleitung ist dann nicht angemeldet.
+    spieler: Mutex<Option<kaiserreich_kern::konten::Spieleranmeldung>>,
+    /// Das Geheimnis einer Authenticator-App, die ein Spieler gerade einrichtet.
+    spieler_entwurf: Mutex<Option<Vec<u8>>>,
     /// Das oben im Wiki gewählte Weltjahr (Zeitfilter, Schritt 5). Gilt für
     /// die ganze App und wird nicht gespeichert: Beim Start ist der Filter aus.
     weltwahl: Mutex<kaiserreich_kern::wiki::zeitfilter::Weltwahl>,
@@ -160,7 +166,7 @@ impl Zustand {
     /// und niemand angemeldet, gibt es ihn nicht.
     fn datenordner(&self) -> Result<Datenordner, Fehler> {
         let daten = self.datenordner_offen()?;
-        if daten.ist_geschuetzt() && sperre(&self.anmeldung).is_none() {
+        if daten.ist_geschuetzt() && sperre(&self.anmeldung).is_none() && sperre(&self.spieler).is_none() {
             return Err(Fehler::Gesperrt);
         }
         Ok(daten)
@@ -1536,6 +1542,8 @@ pub fn run() {
                 kanka_abbruch: AtomicBool::new(false),
                 wiki: Default::default(),
                 betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
+                spieler: Mutex::new(None),
+                spieler_entwurf: Mutex::new(None),
                 weltwahl: Default::default(),
                 sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
                 nutzung_uhr: Mutex::new(Instant::now()),
@@ -1669,6 +1677,25 @@ pub fn run() {
             schutzbefehle::schutz_stand,
             schutzbefehle::schutz_einrichten,
             schutzbefehle::schutz_anmelden,
+            kontenbefehle::konten_stand,
+            kontenbefehle::konto_anlegen,
+            kontenbefehle::konto_aendern,
+            kontenbefehle::konto_sperren,
+            kontenbefehle::konto_zuruecksetzen,
+            kontenbefehle::konto_loeschen,
+            kontenbefehle::konto_wiederherstellen,
+            kontenbefehle::konto_endgueltig_loeschen,
+            kontenbefehle::gruppe_anlegen,
+            kontenbefehle::gruppe_umbenennen,
+            kontenbefehle::gruppe_loeschen,
+            kontenbefehle::spieler_anmelden,
+            kontenbefehle::spieler_passwort_vergessen,
+            kontenbefehle::spieler_konto,
+            kontenbefehle::spieler_passwort_aendern,
+            kontenbefehle::spieler_email,
+            kontenbefehle::spieler_zweifaktor_beginnen,
+            kontenbefehle::spieler_zweifaktor_bestaetigen,
+            kontenbefehle::spieler_zweifaktor_entfernen,
             schutzbefehle::schutz_passwort_vergessen,
             schutzbefehle::schutz_passwort_aendern,
             schutzbefehle::schutz_zweifaktor_beginnen,

@@ -444,3 +444,18 @@ mark {
   /* Rand eines Mondzeichens, damit auch ein schwarzer Mond sichtbar bleibt. */
   --mond-rand: light-dark(oklch(0.45 0 0), oklch(0.85 0 0));
 }
+
+/* Bühne der Anmeldung (Schritt 8): das 16:9-Bild des Tors in einer Fläche mit
+   container-type: size, dazu die festen Farben um das Bild. */
+.buehne-16-9 {
+  --buehne-w: min(100cqw, 100cqh * 16 / 9);
+  --buehne-h: calc(var(--buehne-w) * 9 / 16);
+  --buehne-x: calc((100cqw - var(--buehne-w)) / 2);
+  --buehne-y: calc((100cqh - var(--buehne-h)) / 2);
+  --buehne-grund: #000;
+  --buehne-knopf: rgb(0 0 0 / 0.45);
+  --buehne-knopf-stark: rgb(0 0 0 / 0.7);
+  --buehne-knopf-rand: rgb(255 255 255 / 0.25);
+  --buehne-knopf-text: rgb(255 255 255 / 0.85);
+  --buehne-knopf-text-stark: #fff;
+}

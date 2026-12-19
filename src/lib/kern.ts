@@ -144,6 +144,16 @@ export interface Schutz {
   merken_moeglich?: boolean;
   /** Bis wann dieses Gerät angemeldet bleibt, in Sekunden seit 1970. */
   merken_bis?: number | null;
+  /** Gesetzt, wenn ein Spieler angemeldet ist und nicht die Spielleitung. */
+  spieler?: Spielerinfo | null;
+  /** Ob es Spielerkonten gibt, die sich hier anmelden können. */
+  spielerkonten?: boolean;
+}
+
+export interface Spielerinfo {
+  konto: string;
+  name: string;
+  anzeigename: string;
 }
 
 export interface Anmeldeantwort {
@@ -187,6 +197,86 @@ export const setzeVerschluesselung = (an: boolean, passwort: string) => invoke<S
 export const entferneSchutz = (passwort: string) => invoke<Schutz>("schutz_entfernen", { passwort });
 /** Sperrt die App. Danach zeigt das Hauptfenster die Anmeldung. */
 export const sperreApp = () => invoke<Schutz>("sperren");
+
+// ---------- Spielerkonten (Schritt 8) ----------
+
+export interface Gruppe {
+  kennung: string;
+  name: string;
+}
+
+export type Kontostatus = "aktiv" | "wartet" | "abgelaufen" | "gesperrt";
+
+export interface Kontoansicht {
+  kennung: string;
+  name: string;
+  anzeigename: string;
+  gruppen: string[];
+  /** Nur ob eine E-Mail-Adresse hinterlegt ist, nicht welche. */
+  email: boolean;
+  status: Kontostatus;
+  zweifaktor: boolean;
+  rueckhol_codes: number;
+  angelegt: number;
+  letzte_anmeldung: number | null;
+  /** Bis wann das Startkennwort gilt, solange es noch nicht benutzt ist. */
+  startkennwort_bis: number | null;
+  /** Wann das Konto in den Papierkorb kam. */
+  geloescht: number | null;
+}
+
+export interface Kontenstand {
+  konten: Kontoansicht[];
+  gruppen: Gruppe[];
+}
+
+/** Ein neues oder zurückgesetztes Konto. Das Startkennwort ist nur jetzt zu sehen. */
+export interface Startbrief {
+  konto: Kontoansicht;
+  startkennwort: string;
+}
+
+export interface Spielerantwort {
+  schutz: Schutz;
+  /** Wahr, wenn dabei ein Rückhol-Code verbraucht wurde. */
+  rueckholcode_benutzt: boolean;
+}
+
+export interface EigenesKonto {
+  name: string;
+  anzeigename: string;
+  email: string | null;
+  zweifaktor: boolean;
+  rueckhol_codes: number;
+}
+
+export const ladeKonten = () => invoke<Kontenstand>("konten_stand");
+export const legeKontoAn = (name: string, anzeigename: string, gruppen: string[]) =>
+  invoke<Startbrief>("konto_anlegen", { name, anzeigename, gruppen });
+export const aendereKonto = (konto: string, anzeigename: string, gruppen: string[]) =>
+  invoke<void>("konto_aendern", { konto, anzeigename, gruppen });
+export const sperreKonto = (konto: string, gesperrt: boolean) => invoke<void>("konto_sperren", { konto, gesperrt });
+/** Zwangs-Reset: neues Startkennwort, Zwei-Faktor und Rückhol-Codes fallen weg. */
+export const setzeKontoZurueck = (konto: string) => invoke<Startbrief>("konto_zuruecksetzen", { konto });
+export const loescheKonto = (konto: string) => invoke<void>("konto_loeschen", { konto });
+export const stelleKontoWiederHer = (konto: string) => invoke<void>("konto_wiederherstellen", { konto });
+export const loescheKontoEndgueltig = (konto: string) => invoke<void>("konto_endgueltig_loeschen", { konto });
+export const legeGruppeAn = (name: string) => invoke<Gruppe>("gruppe_anlegen", { name });
+export const benenneGruppeUm = (gruppe: string, name: string) => invoke<void>("gruppe_umbenennen", { gruppe, name });
+export const loescheGruppe = (gruppe: string) => invoke<void>("gruppe_loeschen", { gruppe });
+
+/** Meldet einen Spieler an. Mit dem Startkennwort braucht es `neues` als eigenes Passwort. */
+export const meldeSpielerAn = (name: string, passwort: string, code: string | null, neues: string | null, merken = false) =>
+  invoke<Spielerantwort>("spieler_anmelden", { name, passwort, code, neues, merken });
+export const setzeSpielerpasswortZurueck = (name: string, rueckholcode: string, code: string | null, neues: string) =>
+  invoke<Spielerantwort>("spieler_passwort_vergessen", { name, rueckholcode, code, neues });
+export const ladeEigenesKonto = () => invoke<EigenesKonto>("spieler_konto");
+export const aendereSpielerpasswort = (altes: string, neues: string) => invoke<void>("spieler_passwort_aendern", { altes, neues });
+export const setzeSpielerEmail = (email: string) => invoke<EigenesKonto>("spieler_email", { email });
+export const beginneSpielerZweifaktor = () => invoke<Zweifaktorentwurf>("spieler_zweifaktor_beginnen");
+/** Schaltet die Authenticator-App ein. Die Rückhol-Codes sind nur jetzt zu sehen. */
+export const bestaetigeSpielerZweifaktor = (code: string) => invoke<string[]>("spieler_zweifaktor_bestaetigen", { code });
+export const entferneSpielerZweifaktor = (passwort: string) => invoke<EigenesKonto>("spieler_zweifaktor_entfernen", { passwort });
 
 // ---------- Komplett-Export ----------
 
@@ -2060,7 +2150,8 @@ export function hoere<T>(
     | "fehlerbericht"
     | "protokoll"
     | "datenwechsel"
-    | "wikiladen",
+    | "wikiladen"
+    | "konten",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));

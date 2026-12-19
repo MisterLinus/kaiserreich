@@ -2645,6 +2645,27 @@ fn spieler_bekommen_kein_einziges_geheimnis_zu_sehen() {
     assert!(wa.ansicht("xylofantrat", &einst).is_err());
 }
 
+/// Schritt 8: Ein echtes Spielerkonto meldet sich an, und die Welt mit
+/// seinen Augen enthält kein einziges Geheimnis.
+#[test]
+fn ein_angemeldeter_testspieler_sieht_kein_geheimnis() {
+    let (ort, v, aufbau) = codewortwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    let konten = tempfile::tempdir().unwrap();
+    let daten = crate::datenordner::Datenordner::neu(konten.path());
+    let jetzt = 1_800_000_000;
+    let brief = daten.lege_konto_an_mit("testspieler", "Testspieler", &[], jetzt, crate::krypto::Kosten::PROBE, crate::krypto::Kosten::PROBE).unwrap();
+    let anmeldung = daten.melde_spieler_an("testspieler", &brief.startkennwort, None, Some("Ein Passwort 123"), jetzt).unwrap();
+    let betrachter = anmeldung.betrachter();
+    assert!(!betrachter.ist_spielleiter());
+    let sicht = v.fuer(&betrachter);
+    let w = Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst);
+    let gesehen = alles_lesbare(&w, &einst);
+    assert!(!gesehen.contains(CODEWORT), "der angemeldete Testspieler sieht ein Geheimnis");
+    assert!(gesehen.contains("eisvolk"), "Offenes sieht er");
+}
+
 #[test]
 fn die_sicht_gibt_keine_pfade_heraus_und_liest_nichts_nach() {
     let (ort, v, aufbau) = codewortwelt();

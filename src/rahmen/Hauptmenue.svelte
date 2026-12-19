@@ -13,9 +13,9 @@
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
-  // Bis zum Admin-Schutz (Schritt 8) arbeitet die App immer als Spielleitung.
-  const rolle: Rolle = "spielleitung";
-  const punkte = menuepunkte(rolle);
+  // Ein angemeldeter Spieler sieht nur, was für Spieler gedacht ist (Schritt 8).
+  const rolle: Rolle = $derived(z.rolle === "spieler" ? "spieler" : "spielleitung");
+  const punkte = $derived(menuepunkte(rolle));
 
   const einstellung = $derived(z.menue?.einstellung);
   // Auf Wunsch zufällig, einmal beim Start der App gemischt.

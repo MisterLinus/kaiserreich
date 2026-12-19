@@ -50,7 +50,7 @@ pub const DATEI: &str = "schutz.toml";
 pub const PASSWORT_MIN: usize = 8;
 pub const NOTFALLCODES: usize = 10;
 const CODE_ZEICHEN: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CODE_LAENGE: usize = 16;
+pub(crate) const CODE_LAENGE: usize = 16;
 const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /// Ein Code der Authenticator-App gilt 30 Sekunden.
 const SCHRITT_SEKUNDEN: u64 = 30;
@@ -61,13 +61,13 @@ const ZWECK_TOTP: &[u8] = b"kaiserreich/authenticator";
 const ZWECK_MERKEN: &[u8] = b"kaiserreich/merken";
 /// So lange gilt „Angemeldet bleiben“.
 pub const MERKEN_TAGE: u64 = 30;
-const TAG_SEKUNDEN: u64 = 24 * 60 * 60;
+pub(crate) const TAG_SEKUNDEN: u64 = 24 * 60 * 60;
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn aus_hex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn aus_hex(text: &str) -> Option<Vec<u8>> {
     if text.len() % 2 != 0 || !text.is_ascii() {
         return None;
     }
@@ -91,25 +91,25 @@ fn base32(bytes: &[u8]) -> String {
     aus
 }
 
-fn in_gruppen(text: &str, trenner: &str) -> String {
+pub(crate) fn in_gruppen(text: &str, trenner: &str) -> String {
     text.as_bytes().chunks(4).map(|g| String::from_utf8_lossy(g).into_owned()).collect::<Vec<_>>().join(trenner)
 }
 
 /// Ein verschlossenes Fach mit dem Hauptschlüssel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Fach {
+pub(crate) struct Fach {
     salz: String,
     tresor: String,
 }
 
 impl Fach {
-    fn neu(geheimnis: &[u8], kosten: Kosten, haupt: &Schluessel, zweck: &[u8]) -> Ergebnis<Fach> {
+    pub(crate) fn neu(geheimnis: &[u8], kosten: Kosten, haupt: &Schluessel, zweck: &[u8]) -> Ergebnis<Fach> {
         let salz: [u8; 16] = krypto::zufall();
         let schluessel = krypto::leite_ab(geheimnis, &salz, kosten)?;
         Ok(Fach { salz: hex(&salz), tresor: hex(&krypto::versiegle(&schluessel, haupt.bytes(), zweck)) })
     }
 
-    fn oeffne(&self, geheimnis: &[u8], kosten: Kosten, zweck: &[u8]) -> Option<Schluessel> {
+    pub(crate) fn oeffne(&self, geheimnis: &[u8], kosten: Kosten, zweck: &[u8]) -> Option<Schluessel> {
         let schluessel = krypto::leite_ab(geheimnis, &aus_hex(&self.salz)?, kosten).ok()?;
         let mut bytes = krypto::entsiegle(&schluessel, &aus_hex(&self.tresor)?, zweck)?;
         let haupt = Schluessel::aus(&bytes);
@@ -217,26 +217,26 @@ pub struct Zweifaktorentwurf {
     pub qr: Vec<bool>,
 }
 
-fn pruefe_passwort(passwort: &str) -> Ergebnis<()> {
+pub(crate) fn pruefe_passwort(passwort: &str) -> Ergebnis<()> {
     if passwort.chars().count() < PASSWORT_MIN { Err(Fehler::PasswortZuKurz(PASSWORT_MIN)) } else { Ok(()) }
 }
 
-fn neuer_code() -> String {
+pub(crate) fn neuer_code() -> String {
     let bytes: [u8; CODE_LAENGE] = krypto::zufall();
     bytes.iter().map(|b| CODE_ZEICHEN[(b & 31) as usize] as char).collect()
 }
 
 /// Entfernt Leerzeichen und Striche und schreibt groß.
-fn saeubere(eingabe: &str) -> String {
+pub(crate) fn saeubere(eingabe: &str) -> String {
     eingabe.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
 
-fn ist_totp(eingabe: &str) -> bool {
+pub(crate) fn ist_totp(eingabe: &str) -> bool {
     eingabe.len() == 6 && eingabe.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Der sechsstellige Code für einen Zeitschritt (RFC 6238, SHA-1).
-fn totp(geheimnis: &[u8], schritt: u64) -> u32 {
+pub(crate) fn totp(geheimnis: &[u8], schritt: u64) -> u32 {
     let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(geheimnis).expect("HMAC nimmt jede Schlüssellänge");
     mac.update(&schritt.to_be_bytes());
     let wert = mac.finalize().into_bytes();
@@ -248,7 +248,7 @@ fn totp(geheimnis: &[u8], schritt: u64) -> u32 {
 /// Prüft einen Code der Authenticator-App. Die Uhr darf einen Schritt vor-
 /// oder nachgehen. Liefert den Zeitschritt, zu dem der Code gehört. Ein
 /// Code aus einem schon benutzten oder älteren Schritt gilt nicht.
-fn pruefe_totp(geheimnis: &[u8], eingabe: &str, jetzt: u64, nach_schritt: u64) -> Option<u64> {
+pub(crate) fn pruefe_totp(geheimnis: &[u8], eingabe: &str, jetzt: u64, nach_schritt: u64) -> Option<u64> {
     if !ist_totp(eingabe) {
         return None;
     }
@@ -258,8 +258,14 @@ fn pruefe_totp(geheimnis: &[u8], eingabe: &str, jetzt: u64, nach_schritt: u64) -
 }
 
 fn entwurf_aus(geheimnis: &[u8]) -> Ergebnis<Zweifaktorentwurf> {
+    entwurf_fuer(geheimnis, "Admin")
+}
+
+/// Der Entwurf für die Authenticator-App; `wer` steht dort als Konto.
+pub(crate) fn entwurf_fuer(geheimnis: &[u8], wer: &str) -> Ergebnis<Zweifaktorentwurf> {
     let text = base32(geheimnis);
-    let adresse = format!("otpauth://totp/Kaiserreich:Admin?secret={text}&issuer=Kaiserreich&algorithm=SHA1&digits=6&period=30");
+    let wer: String = wer.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    let adresse = format!("otpauth://totp/Kaiserreich:{wer}?secret={text}&issuer=Kaiserreich&algorithm=SHA1&digits=6&period=30");
     let qr = qrcode::QrCode::new(adresse.as_bytes()).map_err(|e| Fehler::SchutzUnlesbar(format!("Der QR-Code ließ sich nicht erzeugen ({e}).")))?;
     let breite = qr.width();
     Ok(Zweifaktorentwurf {

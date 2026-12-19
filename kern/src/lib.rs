@@ -50,6 +50,7 @@ pub mod hauptmenue;
 pub mod kalender;
 pub mod kanka;
 pub mod kennung;
+pub mod konten;
 pub mod krypto;
 pub mod leseecke;
 pub mod nutzung;

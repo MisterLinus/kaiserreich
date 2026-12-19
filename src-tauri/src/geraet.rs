@@ -78,9 +78,65 @@ pub(crate) fn jetzt() -> u64 {
 /// Wo der Merkzettel für diesen Datenordner liegt: beim Windows-Konto, je
 /// Datenordner eine Datei.
 fn merkdatei(zustand: &Zustand, daten: &Datenordner) -> Option<PathBuf> {
+    merkdatei_fuer(zustand, daten, "")
+}
+
+/// Der Merkzettel eines Spielers liegt daneben, getrennt von dem des Admins.
+fn spieler_merkdatei(zustand: &Zustand, daten: &Datenordner) -> Option<PathBuf> {
+    merkdatei_fuer(zustand, daten, "-spieler")
+}
+
+fn merkdatei_fuer(zustand: &Zustand, daten: &Datenordner, zusatz: &str) -> Option<PathBuf> {
     let ordner = zustand.umgebung.merkdatei.as_ref()?.parent()?.join("angemeldet");
     let kennung = daten.kennung().filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric()))?;
-    Some(ordner.join(format!("{kennung}.bin")))
+    Some(ordner.join(format!("{kennung}{zusatz}.bin")))
+}
+
+/// Legt einen Merkzettel verschlossen ab.
+fn lege_ab(datei: &std::path::Path, mut zettel: Vec<u8>) -> Result<(), Fehler> {
+    let geht_nicht = |grund: &str| Fehler::Fenster { grund: format!("„Angemeldet bleiben“ geht auf diesem Gerät nicht: {grund}") };
+    let verschlossen = system::verschliesse(&zettel);
+    zettel.fill(0);
+    let verschlossen = verschlossen.ok_or_else(|| geht_nicht("Windows konnte den Merkzettel nicht verschließen."))?;
+    if let Some(ordner) = datei.parent() {
+        std::fs::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
+    }
+    std::fs::write(datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))
+}
+
+/// Wie [`merke`], für einen angemeldeten Spieler.
+pub(crate) fn merke_spieler(zustand: &Zustand, daten: &Datenordner, anmeldung: &kaiserreich_kern::konten::Spieleranmeldung) -> Result<u64, Fehler> {
+    let datei = spieler_merkdatei(zustand, daten).ok_or_else(|| Fehler::Fenster { grund: "„Angemeldet bleiben“ geht auf diesem Gerät nicht: Es gibt hier keinen Platz dafür.".into() })?;
+    let (zettel, ablauf) = daten.merke_spieler(anmeldung, jetzt())?;
+    lege_ab(&datei, zettel)?;
+    *sperre(&zustand.merken_bis) = Some(ablauf);
+    Ok(ablauf)
+}
+
+/// Wie [`versuche`], für einen Spieler. Ein gesperrtes oder gelöschtes
+/// Konto kommt so nicht hinein; sein Zettel wird weggeworfen.
+pub(crate) fn versuche_spieler(zustand: &Zustand) -> Option<kaiserreich_kern::konten::Spieleranmeldung> {
+    let daten = zustand.datenordner_offen().ok()?;
+    if !daten.ist_geschuetzt() {
+        return None;
+    }
+    let datei = spieler_merkdatei(zustand, &daten)?;
+    let verschlossen = std::fs::read(&datei).ok()?;
+    let ergebnis = system::oeffne(&verschlossen).and_then(|mut zettel| {
+        let ergebnis = daten.melde_spieler_an_gemerkt(&zettel, jetzt()).ok();
+        zettel.fill(0);
+        ergebnis
+    });
+    match ergebnis {
+        Some((anmeldung, bis)) => {
+            *sperre(&zustand.merken_bis) = Some(bis);
+            Some(anmeldung)
+        }
+        None => {
+            let _ = std::fs::remove_file(&datei);
+            None
+        }
+    }
 }
 
 /// Stellt für diese Anmeldung einen Merkzettel aus und legt ihn ab.
@@ -101,8 +157,10 @@ pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldun
 
 /// Wirft den Merkzettel dieses Geräts weg. Andere Geräte bleiben angemeldet.
 pub(crate) fn vergiss(zustand: &Zustand) {
-    if let Some(datei) = zustand.datenordner_offen().ok().and_then(|d| merkdatei(zustand, &d)) {
-        let _ = std::fs::remove_file(datei);
+    if let Ok(daten) = zustand.datenordner_offen() {
+        for datei in [merkdatei(zustand, &daten), spieler_merkdatei(zustand, &daten)].into_iter().flatten() {
+            let _ = std::fs::remove_file(datei);
+        }
     }
     *sperre(&zustand.merken_bis) = None;
 }

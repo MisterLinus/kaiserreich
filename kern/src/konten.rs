@@ -1,0 +1,1446 @@
+//! Spielerkonten (Phase 3, Schritt 8).
+//!
+//! Ein **Spieler** ist ein Konto in der Kaiserreich-App. Es regelt, was
+//! jemand sehen darf (Freigaben, ab Schritt 9) und was ihm persönlich gehört.
+//! Nicht zu verwechseln mit einem Spieler-Charakter (einer Kategorie im
+//! Wiki) oder einem freien Charakter (einem leeren Platz in einer Kampagne).
+//!
+//! Alles steht in `konten.toml` im Datenordner. Ist die Welt verschlüsselt,
+//! ist es diese Datei auch, samt den E-Mail-Adressen. Darin steht nie ein
+//! Passwort und nie ein Code, nur verschlossene Fächer, wie beim Admin-Schutz
+//! (siehe `schutz.rs`):
+//!
+//! - Jedes Konto hat einen eigenen **Kontoschlüssel**. Ab Schritt 10 wird
+//!   damit das Spielerpaket verschlüsselt.
+//! - Das **Passwort** öffnet ein Fach mit dem Kontoschlüssel, ebenso jedes
+//!   **Startkennwort** und jeder **Rückhol-Code**.
+//! - Das Geheimnis der **Authenticator-App** liegt mit dem Kontoschlüssel
+//!   versiegelt daneben.
+//!
+//! Die Spielleitung legt ein Konto an und bekommt einmal ein Startkennwort.
+//! Bei der ersten Anmeldung wählt der Spieler damit ein eigenes Passwort.
+//! Setzt die Spielleitung ein Konto zurück, entsteht ein neuer Schlüssel:
+//! Passwort, Zwei-Faktor und Rückhol-Codes sind weg, es gilt ein neues
+//! Startkennwort.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
+
+use crate::ablage;
+use crate::datenordner::Datenordner;
+use crate::fehler::{Ergebnis, Fehler};
+use crate::format::{self, FORMATVERSION};
+use crate::kennung::Kennung;
+use crate::krypto::{self, Kosten, Schluessel};
+use crate::schutz::{
+    self, CODE_LAENGE, Fach, MERKEN_TAGE, NOTFALLCODES, TAG_SEKUNDEN, Zweifaktorentwurf,
+};
+
+pub const DATEI: &str = "konten.toml";
+/// So lange gilt ein Startkennwort.
+pub const STARTKENNWORT_TAGE: u64 = 7;
+const NAME_MAX: usize = 40;
+
+const ZWECK_PASSWORT: &[u8] = b"kaiserreich/spieler/passwort";
+const ZWECK_START: &[u8] = b"kaiserreich/spieler/start";
+const ZWECK_RUECKHOL: &[u8] = b"kaiserreich/spieler/rueckhol";
+const ZWECK_TOTP: &[u8] = b"kaiserreich/spieler/authenticator";
+const ZWECK_MERKEN: &[u8] = b"kaiserreich/spieler/merken";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Start {
+    fach: Fach,
+    ablauf: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Zweifaktor {
+    geheimnis: String,
+    #[serde(default)]
+    letzter_schritt: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Merken {
+    kennung: String,
+    siegel: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Merkzettel {
+    formatversion: u32,
+    konto: String,
+    kennung: String,
+    schluessel: String,
+    ausgestellt: u64,
+    ablauf: u64,
+}
+
+/// Eine Gruppe von Spielern, etwa „Runde Dienstag“. Nur ein Name für Freigaben.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gruppe {
+    pub kennung: Kennung,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Konto {
+    kennung: Kennung,
+    /// Der Spielername zum Anmelden. Groß und klein zählen gleich.
+    name: String,
+    anzeigename: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gruppen: Vec<Kennung>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(default)]
+    gesperrt: bool,
+    /// Wann das Konto in den Papierkorb kam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    geloescht: Option<u64>,
+    angelegt: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    letzte_anmeldung: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passwort: Option<Fach>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<Start>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zweifaktor: Option<Zweifaktor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rueckhol: Vec<Fach>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merken: Option<Merken>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Akte {
+    formatversion: u32,
+    kosten: Kosten,
+    kosten_codes: Kosten,
+    #[serde(default)]
+    gruppen: Vec<Gruppe>,
+    #[serde(default)]
+    konten: Vec<Konto>,
+}
+
+/// Wie ein Konto in der Übersicht der Spielleitung steht. Nichts Geheimes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kontoansicht {
+    pub kennung: Kennung,
+    pub name: String,
+    pub anzeigename: String,
+    pub gruppen: Vec<Kennung>,
+    /// Nur ob eine Adresse hinterlegt ist, nicht welche.
+    pub email: bool,
+    /// „aktiv“, „wartet“ (Startkennwort noch nicht benutzt), „abgelaufen“
+    /// (Startkennwort zu alt) oder „gesperrt“.
+    pub status: &'static str,
+    pub zweifaktor: bool,
+    pub rueckhol_codes: usize,
+    pub angelegt: u64,
+    pub letzte_anmeldung: Option<u64>,
+    pub startkennwort_bis: Option<u64>,
+    pub geloescht: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kontenstand {
+    pub konten: Vec<Kontoansicht>,
+    pub gruppen: Vec<Gruppe>,
+}
+
+/// Ein neu angelegtes oder zurückgesetztes Konto mit seinem Startkennwort.
+/// Das Startkennwort ist nur dieses eine Mal zu sehen.
+#[derive(Debug, Clone, Serialize)]
+pub struct Startbrief {
+    pub konto: Kontoansicht,
+    pub startkennwort: String,
+}
+
+/// Eine gelungene Spieler-Anmeldung.
+#[derive(Debug, Clone)]
+pub struct Spieleranmeldung {
+    pub konto: Kennung,
+    pub name: String,
+    pub anzeigename: String,
+    pub gruppen: Vec<Kennung>,
+    pub schluessel: Schluessel,
+    /// Wahr, wenn dabei ein Rückhol-Code verbraucht wurde.
+    pub rueckholcode_benutzt: bool,
+}
+
+impl Spieleranmeldung {
+    /// Als wer der Spieler die Welt sieht (Sichtfilter aus Schritt 4c).
+    pub fn betrachter(&self) -> crate::sicht::Betrachter {
+        crate::sicht::Betrachter::Spieler {
+            konto: self.konto.clone(),
+            gruppen: self.gruppen.clone(),
+        }
+    }
+}
+
+/// Was ein Spieler über sein eigenes Konto sieht.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Eigenes {
+    pub name: String,
+    pub anzeigename: String,
+    pub email: Option<String>,
+    pub zweifaktor: bool,
+    pub rueckhol_codes: usize,
+}
+
+fn kontoschluessel_aus(bytes: &mut Vec<u8>) -> Option<Schluessel> {
+    let s = Schluessel::aus(bytes);
+    bytes.zeroize();
+    s
+}
+
+fn pruefe_name(name: &str) -> Ergebnis<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Fehler::NameLeer);
+    }
+    Ok(name.chars().take(NAME_MAX).collect())
+}
+
+fn pruefe_email(email: &str) -> Ergebnis<String> {
+    let e = email.trim();
+    let gut = e.len() <= 200
+        && !e.chars().any(char::is_whitespace)
+        && e.split_once('@').is_some_and(|(vor, nach)| {
+            !vor.is_empty()
+                && nach.contains('.')
+                && !nach.starts_with('.')
+                && !nach.ends_with('.')
+                && !nach.contains('@')
+        });
+    if gut {
+        Ok(e.to_string())
+    } else {
+        Err(Fehler::UngueltigeEmail(e.chars().take(60).collect()))
+    }
+}
+
+fn startkennwort(kosten: Kosten, schluessel: &Schluessel, jetzt: u64) -> Ergebnis<(Start, String)> {
+    let code = schutz::neuer_code();
+    let fach = Fach::neu(code.as_bytes(), kosten, schluessel, ZWECK_START)?;
+    Ok((
+        Start {
+            fach,
+            ablauf: jetzt + STARTKENNWORT_TAGE * TAG_SEKUNDEN,
+        },
+        schutz::in_gruppen(&code, "-"),
+    ))
+}
+
+impl Konto {
+    fn ansicht(&self, jetzt: u64) -> Kontoansicht {
+        let status = if self.gesperrt {
+            "gesperrt"
+        } else if self.passwort.is_some() {
+            "aktiv"
+        } else if self.start.as_ref().is_some_and(|s| s.ablauf > jetzt) {
+            "wartet"
+        } else {
+            "abgelaufen"
+        };
+        Kontoansicht {
+            kennung: self.kennung.clone(),
+            name: self.name.clone(),
+            anzeigename: self.anzeigename.clone(),
+            gruppen: self.gruppen.clone(),
+            email: self.email.is_some(),
+            status,
+            zweifaktor: self.zweifaktor.is_some(),
+            rueckhol_codes: self.rueckhol.len(),
+            angelegt: self.angelegt,
+            letzte_anmeldung: self.letzte_anmeldung,
+            startkennwort_bis: self
+                .start
+                .as_ref()
+                .filter(|_| self.passwort.is_none())
+                .map(|s| s.ablauf),
+            geloescht: self.geloescht,
+        }
+    }
+
+    fn anmeldung(&self, schluessel: Schluessel, rueckholcode_benutzt: bool) -> Spieleranmeldung {
+        Spieleranmeldung {
+            konto: self.kennung.clone(),
+            name: self.name.clone(),
+            anzeigename: self.anzeigename.clone(),
+            gruppen: self.gruppen.clone(),
+            schluessel,
+            rueckholcode_benutzt,
+        }
+    }
+
+    fn totp_geheimnis(&self, schluessel: &Schluessel) -> Ergebnis<Option<Vec<u8>>> {
+        let Some(z) = &self.zweifaktor else {
+            return Ok(None);
+        };
+        let kaputt =
+            || Fehler::KontenUnlesbar("Das Geheimnis der Authenticator-App ist beschädigt.".into());
+        Ok(Some(
+            krypto::entsiegle(
+                schluessel,
+                &schutz::aus_hex(&z.geheimnis).ok_or_else(kaputt)?,
+                ZWECK_TOTP,
+            )
+            .ok_or_else(kaputt)?,
+        ))
+    }
+
+    fn oeffne_mit_rueckholcode(
+        &self,
+        eingabe: &str,
+        kosten: Kosten,
+    ) -> Option<(usize, Schluessel)> {
+        let code = schutz::saeubere(eingabe);
+        if code.len() != CODE_LAENGE {
+            return None;
+        }
+        self.rueckhol.iter().enumerate().find_map(|(i, f)| {
+            f.oeffne(code.as_bytes(), kosten, ZWECK_RUECKHOL)
+                .map(|s| (i, s))
+        })
+    }
+
+    /// Prüft den zweiten Faktor: den Code der Authenticator-App oder einen
+    /// Rückhol-Code. Liefert, ob ein Rückhol-Code verbraucht wurde.
+    fn pruefe_zweiten(
+        &mut self,
+        schluessel: &Schluessel,
+        zweiter: Option<&str>,
+        jetzt: u64,
+        kosten_codes: Kosten,
+    ) -> Ergebnis<bool> {
+        let Some(mut geheimnis) = self.totp_geheimnis(schluessel)? else {
+            return Ok(false);
+        };
+        let eingabe = schutz::saeubere(zweiter.unwrap_or_default());
+        if eingabe.is_empty() {
+            geheimnis.zeroize();
+            return Err(Fehler::CodeNoetig);
+        }
+        if schutz::ist_totp(&eingabe) {
+            let bisher = self
+                .zweifaktor
+                .as_ref()
+                .map(|z| z.letzter_schritt)
+                .unwrap_or(0);
+            let schritt = schutz::pruefe_totp(&geheimnis, &eingabe, jetzt, bisher);
+            geheimnis.zeroize();
+            let schritt = schritt.ok_or(Fehler::FalscherCode)?;
+            if let Some(z) = self.zweifaktor.as_mut() {
+                z.letzter_schritt = schritt;
+            }
+            Ok(false)
+        } else {
+            geheimnis.zeroize();
+            let (stelle, _) = self
+                .oeffne_mit_rueckholcode(&eingabe, kosten_codes)
+                .ok_or(Fehler::FalscherCode)?;
+            self.rueckhol.remove(stelle);
+            Ok(true)
+        }
+    }
+}
+
+impl Akte {
+    fn neu(kosten: Kosten, kosten_codes: Kosten) -> Akte {
+        Akte {
+            formatversion: FORMATVERSION,
+            kosten,
+            kosten_codes,
+            gruppen: Vec::new(),
+            konten: Vec::new(),
+        }
+    }
+
+    fn konto(&mut self, kennung: &Kennung) -> Ergebnis<&mut Konto> {
+        self.konten
+            .iter_mut()
+            .find(|k| &k.kennung == kennung)
+            .ok_or(Fehler::KontoFehlt)
+    }
+
+    /// Das Konto zu einem Spielernamen; gelöschte zählen nicht.
+    fn nach_name(&mut self, name: &str) -> Option<&mut Konto> {
+        let name = name.trim().to_lowercase();
+        self.konten
+            .iter_mut()
+            .find(|k| k.geloescht.is_none() && k.name.to_lowercase() == name)
+    }
+
+    fn pruefe_gruppen(&self, gruppen: &[Kennung]) -> Ergebnis<Vec<Kennung>> {
+        let mut aus: Vec<Kennung> = Vec::new();
+        for g in gruppen {
+            if !self.gruppen.iter().any(|x| &x.kennung == g) {
+                return Err(Fehler::GruppeFehlt);
+            }
+            if !aus.contains(g) {
+                aus.push(g.clone());
+            }
+        }
+        Ok(aus)
+    }
+
+    fn neue_rueckholcodes(&self, schluessel: &Schluessel) -> Ergebnis<(Vec<Fach>, Vec<String>)> {
+        let codes: Vec<String> = (0..NOTFALLCODES).map(|_| schutz::neuer_code()).collect();
+        let faecher = codes
+            .iter()
+            .map(|c| Fach::neu(c.as_bytes(), self.kosten_codes, schluessel, ZWECK_RUECKHOL))
+            .collect::<Ergebnis<Vec<_>>>()?;
+        Ok((
+            faecher,
+            codes.iter().map(|c| schutz::in_gruppen(c, "-")).collect(),
+        ))
+    }
+}
+
+impl Datenordner {
+    fn konten_datei(&self) -> PathBuf {
+        self.wurzel.join(DATEI)
+    }
+
+    fn lies_konten(&self) -> Ergebnis<Option<Akte>> {
+        let datei = self.konten_datei();
+        if !datei.is_file() {
+            return Ok(None);
+        }
+        let text = match ablage::lies_text(&datei) {
+            Ok(t) => t,
+            Err(Fehler::NichtEntschluesselbar(_) | Fehler::Gesperrt) => {
+                return Err(Fehler::SpielerOhneSchluessel);
+            }
+            Err(e) => return Err(e),
+        };
+        let akte: Akte =
+            toml::from_str(&text).map_err(|e| Fehler::KontenUnlesbar(e.to_string()))?;
+        format::pruefe_version(akte.formatversion)?;
+        Ok(Some(akte))
+    }
+
+    fn konten_akte(&self) -> Ergebnis<Akte> {
+        Ok(self
+            .lies_konten()?
+            .unwrap_or_else(|| Akte::neu(Kosten::STARK, Kosten::LEICHT)))
+    }
+
+    fn schreibe_konten(&self, akte: &Akte) -> Ergebnis<()> {
+        let text = toml::to_string(akte).expect("Die Kontendatei ist immer schreibbar");
+        let kopf = "# Spielerkonten von Kaiserreich. Enthält keine Passwörter, nur verschlossene Fächer.\n";
+        self.stelle_wurzel_sicher()?;
+        ablage::schreibe_atomar(&self.konten_datei(), format!("{kopf}{text}").as_bytes())
+    }
+
+    /// Ob es mindestens ein Spielerkonto gibt, das sich anmelden kann.
+    pub fn hat_spielerkonten(&self) -> bool {
+        self.lies_konten()
+            .ok()
+            .flatten()
+            .is_some_and(|a| a.konten.iter().any(|k| k.geloescht.is_none()))
+    }
+
+    // ---------- Spielleitung ----------
+
+    pub fn kontenstand(&self, jetzt: u64) -> Ergebnis<Kontenstand> {
+        let akte = self
+            .lies_konten()?
+            .unwrap_or_else(|| Akte::neu(Kosten::STARK, Kosten::LEICHT));
+        let mut konten: Vec<Kontoansicht> = akte.konten.iter().map(|k| k.ansicht(jetzt)).collect();
+        konten.sort_by(|a, b| {
+            a.geloescht
+                .is_some()
+                .cmp(&b.geloescht.is_some())
+                .then_with(|| {
+                    a.anzeigename
+                        .to_lowercase()
+                        .cmp(&b.anzeigename.to_lowercase())
+                })
+        });
+        Ok(Kontenstand {
+            konten,
+            gruppen: akte.gruppen,
+        })
+    }
+
+    /// Legt ein Konto an und liefert das Startkennwort, nur dieses eine Mal.
+    pub fn lege_konto_an(
+        &self,
+        name: &str,
+        anzeigename: &str,
+        gruppen: &[Kennung],
+        jetzt: u64,
+    ) -> Ergebnis<Startbrief> {
+        self.lege_konto_an_mit(
+            name,
+            anzeigename,
+            gruppen,
+            jetzt,
+            Kosten::STARK,
+            Kosten::LEICHT,
+        )
+    }
+
+    /// Wie [`Datenordner::lege_konto_an`]; die Kosten gelten nur, wenn die
+    /// Kontendatei damit erst entsteht (für schnelle Prüfungen).
+    pub fn lege_konto_an_mit(
+        &self,
+        name: &str,
+        anzeigename: &str,
+        gruppen: &[Kennung],
+        jetzt: u64,
+        kosten: Kosten,
+        kosten_codes: Kosten,
+    ) -> Ergebnis<Startbrief> {
+        let mut akte = self
+            .lies_konten()?
+            .unwrap_or_else(|| Akte::neu(kosten, kosten_codes));
+        let name = pruefe_name(name)?;
+        if name.chars().any(char::is_whitespace) {
+            return Err(Fehler::UngueltigeKennung {
+                was: "Spielername (bitte ohne Leerzeichen)",
+                wert: name,
+            });
+        }
+        if akte.nach_name(&name).is_some() {
+            return Err(Fehler::KontoVorhanden(name));
+        }
+        let anzeigename = pruefe_name(if anzeigename.trim().is_empty() {
+            &name
+        } else {
+            anzeigename
+        })?;
+        let gruppen = akte.pruefe_gruppen(gruppen)?;
+        let schluessel = Schluessel::neu();
+        let (start, code) = startkennwort(akte.kosten_codes, &schluessel, jetzt)?;
+        let konto = Konto {
+            kennung: Kennung::neu(),
+            name,
+            anzeigename,
+            gruppen,
+            email: None,
+            gesperrt: false,
+            geloescht: None,
+            angelegt: jetzt,
+            letzte_anmeldung: None,
+            passwort: None,
+            start: Some(start),
+            zweifaktor: None,
+            rueckhol: Vec::new(),
+            merken: None,
+        };
+        let ansicht = konto.ansicht(jetzt);
+        akte.konten.push(konto);
+        self.schreibe_konten(&akte)?;
+        Ok(Startbrief {
+            konto: ansicht,
+            startkennwort: code,
+        })
+    }
+
+    pub fn aendere_konto(
+        &self,
+        kennung: &Kennung,
+        anzeigename: &str,
+        gruppen: &[Kennung],
+    ) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let gruppen = akte.pruefe_gruppen(gruppen)?;
+        let anzeigename = pruefe_name(anzeigename)?;
+        let konto = akte.konto(kennung)?;
+        konto.anzeigename = anzeigename;
+        konto.gruppen = gruppen;
+        self.schreibe_konten(&akte)
+    }
+
+    /// Sperrt ein Konto oder gibt es wieder frei. Gesperrt gilt auch kein
+    /// „Angemeldet bleiben“ mehr.
+    pub fn sperre_konto(&self, kennung: &Kennung, gesperrt: bool) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let konto = akte.konto(kennung)?;
+        konto.gesperrt = gesperrt;
+        konto.merken = None;
+        self.schreibe_konten(&akte)
+    }
+
+    /// Zwangs-Reset durch die Spielleitung: Wirkt immer, auch wenn der
+    /// Spieler Passwort, Authenticator-App und Rückhol-Codes verloren hat.
+    /// Das Konto bekommt einen neuen Schlüssel und ein neues Startkennwort.
+    pub fn setze_konto_zurueck(&self, kennung: &Kennung, jetzt: u64) -> Ergebnis<Startbrief> {
+        let mut akte = self.konten_akte()?;
+        let kosten = akte.kosten_codes;
+        let konto = akte.konto(kennung)?;
+        let schluessel = Schluessel::neu();
+        let (start, code) = startkennwort(kosten, &schluessel, jetzt)?;
+        konto.passwort = None;
+        konto.start = Some(start);
+        konto.zweifaktor = None;
+        konto.rueckhol.clear();
+        konto.merken = None;
+        let ansicht = konto.ansicht(jetzt);
+        self.schreibe_konten(&akte)?;
+        Ok(Startbrief {
+            konto: ansicht,
+            startkennwort: code,
+        })
+    }
+
+    /// Legt ein Konto in den Papierkorb. Es meldet sich nicht mehr an, und
+    /// sein Name wird frei. Freigaben für das Konto bleiben stehen.
+    pub fn loesche_konto(&self, kennung: &Kennung, jetzt: u64) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let konto = akte.konto(kennung)?;
+        konto.geloescht = Some(jetzt);
+        konto.merken = None;
+        self.schreibe_konten(&akte)
+    }
+
+    pub fn stelle_konto_wieder_her(&self, kennung: &Kennung) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let name = akte.konto(kennung)?.name.clone();
+        if akte.nach_name(&name).is_some() {
+            return Err(Fehler::KontoVorhanden(name));
+        }
+        akte.konto(kennung)?.geloescht = None;
+        self.schreibe_konten(&akte)
+    }
+
+    /// Löscht ein Konto aus dem Papierkorb endgültig.
+    pub fn loesche_konto_endgueltig(&self, kennung: &Kennung) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let vorher = akte.konten.len();
+        akte.konten
+            .retain(|k| !(&k.kennung == kennung && k.geloescht.is_some()));
+        if akte.konten.len() == vorher {
+            return Err(Fehler::KontoFehlt);
+        }
+        self.schreibe_konten(&akte)
+    }
+
+    pub fn lege_gruppe_an(&self, name: &str) -> Ergebnis<Gruppe> {
+        let mut akte = self.konten_akte()?;
+        let gruppe = Gruppe {
+            kennung: Kennung::neu(),
+            name: pruefe_name(name)?,
+        };
+        akte.gruppen.push(gruppe.clone());
+        self.schreibe_konten(&akte)?;
+        Ok(gruppe)
+    }
+
+    pub fn benenne_gruppe_um(&self, kennung: &Kennung, name: &str) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let name = pruefe_name(name)?;
+        akte.gruppen
+            .iter_mut()
+            .find(|g| &g.kennung == kennung)
+            .ok_or(Fehler::GruppeFehlt)?
+            .name = name;
+        self.schreibe_konten(&akte)
+    }
+
+    /// Entfernt eine Gruppe; ihre Mitglieder bleiben, nur ohne sie.
+    pub fn loesche_gruppe(&self, kennung: &Kennung) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let vorher = akte.gruppen.len();
+        akte.gruppen.retain(|g| &g.kennung != kennung);
+        if akte.gruppen.len() == vorher {
+            return Err(Fehler::GruppeFehlt);
+        }
+        for k in &mut akte.konten {
+            k.gruppen.retain(|g| g != kennung);
+        }
+        self.schreibe_konten(&akte)
+    }
+
+    // ---------- Spieler ----------
+
+    /// Meldet einen Spieler an. Beim ersten Mal ist `passwort` das
+    /// Startkennwort und `neues` das eigene Passwort, das ab jetzt gilt.
+    /// `zweiter` ist der Code der Authenticator-App oder ein Rückhol-Code.
+    pub fn melde_spieler_an(
+        &self,
+        name: &str,
+        passwort: &str,
+        zweiter: Option<&str>,
+        neues: Option<&str>,
+        jetzt: u64,
+    ) -> Ergebnis<Spieleranmeldung> {
+        let mut akte = self.lies_konten()?.ok_or(Fehler::SpielerOderPasswort)?;
+        let (kosten, kosten_codes) = (akte.kosten, akte.kosten_codes);
+        let konto = akte.nach_name(name).ok_or(Fehler::SpielerOderPasswort)?;
+        let mit_passwort = konto
+            .passwort
+            .as_ref()
+            .and_then(|f| f.oeffne(passwort.as_bytes(), kosten, ZWECK_PASSWORT));
+        let (schluessel, vom_start) = match mit_passwort {
+            Some(s) => (s, false),
+            None => {
+                let start = konto
+                    .start
+                    .as_ref()
+                    .filter(|_| konto.passwort.is_none())
+                    .ok_or(Fehler::SpielerOderPasswort)?;
+                let code = schutz::saeubere(passwort);
+                let s = start
+                    .fach
+                    .oeffne(code.as_bytes(), kosten_codes, ZWECK_START)
+                    .ok_or(Fehler::SpielerOderPasswort)?;
+                if start.ablauf <= jetzt {
+                    return Err(Fehler::StartkennwortAbgelaufen);
+                }
+                (s, true)
+            }
+        };
+        if konto.gesperrt {
+            return Err(Fehler::KontoGesperrt);
+        }
+        let mut benutzt = false;
+        if vom_start {
+            let neues = neues.ok_or(Fehler::NeuesPasswortNoetig)?;
+            schutz::pruefe_passwort(neues)?;
+            konto.passwort = Some(Fach::neu(
+                neues.as_bytes(),
+                kosten,
+                &schluessel,
+                ZWECK_PASSWORT,
+            )?);
+            konto.start = None;
+        } else {
+            benutzt = konto.pruefe_zweiten(&schluessel, zweiter, jetzt, kosten_codes)?;
+        }
+        konto.letzte_anmeldung = Some(jetzt);
+        let anmeldung = konto.anmeldung(schluessel, benutzt);
+        self.schreibe_konten(&akte)?;
+        Ok(anmeldung)
+    }
+
+    /// Passwort vergessen: Ein Rückhol-Code setzt ein neues Passwort. Ist die
+    /// Authenticator-App eingerichtet, muss auch ihr Code stimmen.
+    pub fn spieler_passwort_vergessen(
+        &self,
+        name: &str,
+        rueckholcode: &str,
+        code: Option<&str>,
+        neues: &str,
+        jetzt: u64,
+    ) -> Ergebnis<Spieleranmeldung> {
+        let mut akte = self.lies_konten()?.ok_or(Fehler::SpielerOderPasswort)?;
+        let (kosten, kosten_codes) = (akte.kosten, akte.kosten_codes);
+        let konto = akte.nach_name(name).ok_or(Fehler::SpielerOderPasswort)?;
+        let (stelle, schluessel) = konto
+            .oeffne_mit_rueckholcode(rueckholcode, kosten_codes)
+            .ok_or(Fehler::FalscherCode)?;
+        if konto.gesperrt {
+            return Err(Fehler::KontoGesperrt);
+        }
+        if let Some(mut geheimnis) = konto.totp_geheimnis(&schluessel)? {
+            let eingabe = schutz::saeubere(code.unwrap_or_default());
+            let bisher = konto
+                .zweifaktor
+                .as_ref()
+                .map(|z| z.letzter_schritt)
+                .unwrap_or(0);
+            let schritt = if eingabe.is_empty() {
+                None
+            } else {
+                schutz::pruefe_totp(&geheimnis, &eingabe, jetzt, bisher)
+            };
+            geheimnis.zeroize();
+            if eingabe.is_empty() {
+                return Err(Fehler::CodeNoetig);
+            }
+            let schritt = schritt.ok_or(Fehler::FalscherCode)?;
+            if let Some(z) = konto.zweifaktor.as_mut() {
+                z.letzter_schritt = schritt;
+            }
+        }
+        schutz::pruefe_passwort(neues)?;
+        konto.passwort = Some(Fach::neu(
+            neues.as_bytes(),
+            kosten,
+            &schluessel,
+            ZWECK_PASSWORT,
+        )?);
+        konto.rueckhol.remove(stelle);
+        konto.merken = None;
+        konto.letzte_anmeldung = Some(jetzt);
+        let anmeldung = konto.anmeldung(schluessel, true);
+        self.schreibe_konten(&akte)?;
+        Ok(anmeldung)
+    }
+
+    fn mit_passwort(&self, konto: &Kennung, passwort: &str) -> Ergebnis<(Akte, Schluessel)> {
+        let mut akte = self.konten_akte()?;
+        let kosten = akte.kosten;
+        let k = akte.konto(konto)?;
+        let s = k
+            .passwort
+            .as_ref()
+            .and_then(|f| f.oeffne(passwort.as_bytes(), kosten, ZWECK_PASSWORT))
+            .ok_or(Fehler::FalschesPasswort)?;
+        Ok((akte, s))
+    }
+
+    pub fn aendere_spielerpasswort(
+        &self,
+        konto: &Kennung,
+        altes: &str,
+        neues: &str,
+    ) -> Ergebnis<()> {
+        let (mut akte, schluessel) = self.mit_passwort(konto, altes)?;
+        schutz::pruefe_passwort(neues)?;
+        let kosten = akte.kosten;
+        let k = akte.konto(konto)?;
+        k.passwort = Some(Fach::neu(
+            neues.as_bytes(),
+            kosten,
+            &schluessel,
+            ZWECK_PASSWORT,
+        )?);
+        k.merken = None;
+        self.schreibe_konten(&akte)
+    }
+
+    pub fn eigenes_konto(&self, konto: &Kennung) -> Ergebnis<Eigenes> {
+        let mut akte = self.konten_akte()?;
+        let k = akte.konto(konto)?;
+        Ok(Eigenes {
+            name: k.name.clone(),
+            anzeigename: k.anzeigename.clone(),
+            email: k.email.clone(),
+            zweifaktor: k.zweifaktor.is_some(),
+            rueckhol_codes: k.rueckhol.len(),
+        })
+    }
+
+    /// Hinterlegt eine E-Mail-Adresse oder entfernt sie (leer). Verschickt
+    /// wird darüber erst mit dem Vermittlungsdienst (Schritt 12).
+    pub fn setze_spieler_email(&self, konto: &Kennung, email: &str) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        let email = if email.trim().is_empty() {
+            None
+        } else {
+            Some(pruefe_email(email)?)
+        };
+        akte.konto(konto)?.email = email;
+        self.schreibe_konten(&akte)
+    }
+
+    pub fn beginne_spieler_zweifaktor(
+        &self,
+        konto: &Kennung,
+    ) -> Ergebnis<(Vec<u8>, Zweifaktorentwurf)> {
+        let mut akte = self.konten_akte()?;
+        let name = akte.konto(konto)?.name.clone();
+        let geheimnis: [u8; 20] = krypto::zufall();
+        Ok((geheimnis.to_vec(), schutz::entwurf_fuer(&geheimnis, &name)?))
+    }
+
+    /// Schaltet die Authenticator-App ein, sobald ihr Code stimmt, und
+    /// liefert zehn neue Rückhol-Codes. Sie sind nur jetzt zu sehen.
+    pub fn bestaetige_spieler_zweifaktor(
+        &self,
+        konto: &Kennung,
+        schluessel: &Schluessel,
+        geheimnis: &[u8],
+        code: &str,
+        jetzt: u64,
+    ) -> Ergebnis<Vec<String>> {
+        let mut akte = self.konten_akte()?;
+        let schritt = schutz::pruefe_totp(geheimnis, &schutz::saeubere(code), jetzt, 0)
+            .ok_or(Fehler::FalscherCode)?;
+        let (faecher, codes) = akte.neue_rueckholcodes(schluessel)?;
+        let k = akte.konto(konto)?;
+        // Nur der eigene Schlüssel darf den zweiten Faktor einrichten.
+        let passt = k.passwort.is_some();
+        if !passt {
+            return Err(Fehler::KontoFehlt);
+        }
+        k.zweifaktor = Some(Zweifaktor {
+            geheimnis: schutz::hex(&krypto::versiegle(schluessel, geheimnis, ZWECK_TOTP)),
+            letzter_schritt: schritt,
+        });
+        k.rueckhol = faecher;
+        k.merken = None;
+        self.schreibe_konten(&akte)?;
+        Ok(codes)
+    }
+
+    /// Schaltet die Authenticator-App ab; die Rückhol-Codes fallen mit weg.
+    pub fn entferne_spieler_zweifaktor(&self, konto: &Kennung, passwort: &str) -> Ergebnis<()> {
+        let (mut akte, _) = self.mit_passwort(konto, passwort)?;
+        let k = akte.konto(konto)?;
+        k.zweifaktor = None;
+        k.rueckhol.clear();
+        self.schreibe_konten(&akte)
+    }
+
+    /// Angemeldet bleiben für Spieler: ein Merkzettel mit dem Kontoschlüssel,
+    /// den die Hülle nur vom Betriebssystem verschlossen ablegt.
+    pub fn merke_spieler(
+        &self,
+        anmeldung: &Spieleranmeldung,
+        jetzt: u64,
+    ) -> Ergebnis<(Vec<u8>, u64)> {
+        let mut akte = self.konten_akte()?;
+        let k = akte.konto(&anmeldung.konto)?;
+        let gilt = |m: &Merken| {
+            schutz::aus_hex(&m.siegel)
+                .and_then(|s| krypto::entsiegle(&anmeldung.schluessel, &s, ZWECK_MERKEN))
+                .is_some_and(|x| x == m.kennung.as_bytes())
+        };
+        let kennung = match &k.merken {
+            Some(m) if gilt(m) => m.kennung.clone(),
+            _ => {
+                let kennung = schutz::hex(&krypto::zufall::<16>());
+                k.merken = Some(Merken {
+                    siegel: schutz::hex(&krypto::versiegle(
+                        &anmeldung.schluessel,
+                        kennung.as_bytes(),
+                        ZWECK_MERKEN,
+                    )),
+                    kennung: kennung.clone(),
+                });
+                kennung
+            }
+        };
+        self.schreibe_konten(&akte)?;
+        let ablauf = jetzt + MERKEN_TAGE * TAG_SEKUNDEN;
+        let zettel = Merkzettel {
+            formatversion: FORMATVERSION,
+            konto: anmeldung.konto.to_string(),
+            kennung,
+            schluessel: schutz::hex(anmeldung.schluessel.bytes()),
+            ausgestellt: jetzt,
+            ablauf,
+        };
+        Ok((
+            serde_json::to_vec(&zettel).expect("Ein Merkzettel ist immer schreibbar"),
+            ablauf,
+        ))
+    }
+
+    /// Meldet mit einem Merkzettel an. Ein gesperrtes, gelöschtes oder
+    /// zurückgesetztes Konto kommt so nicht hinein.
+    pub fn melde_spieler_an_gemerkt(
+        &self,
+        zettel: &[u8],
+        jetzt: u64,
+    ) -> Ergebnis<(Spieleranmeldung, u64)> {
+        let mut akte = self.lies_konten()?.ok_or(Fehler::Gesperrt)?;
+        let zettel: Merkzettel = serde_json::from_slice(zettel).map_err(|_| Fehler::Gesperrt)?;
+        let konto = Kennung::parse(&zettel.konto).map_err(|_| Fehler::Gesperrt)?;
+        let k = akte.konto(&konto).map_err(|_| Fehler::Gesperrt)?;
+        if k.gesperrt || k.geloescht.is_some() {
+            return Err(Fehler::Gesperrt);
+        }
+        let merken = k.merken.as_ref().ok_or(Fehler::Gesperrt)?;
+        let zeit_passt = jetzt < zettel.ablauf
+            && jetzt + TAG_SEKUNDEN >= zettel.ausgestellt
+            && zettel.ablauf <= zettel.ausgestellt + MERKEN_TAGE * TAG_SEKUNDEN;
+        if zettel.formatversion > FORMATVERSION
+            || !zeit_passt
+            || !bool::from(zettel.kennung.as_bytes().ct_eq(merken.kennung.as_bytes()))
+        {
+            return Err(Fehler::Gesperrt);
+        }
+        let schluessel =
+            kontoschluessel_aus(&mut schutz::aus_hex(&zettel.schluessel).ok_or(Fehler::Gesperrt)?)
+                .ok_or(Fehler::Gesperrt)?;
+        let passt = schutz::aus_hex(&merken.siegel)
+            .and_then(|s| krypto::entsiegle(&schluessel, &s, ZWECK_MERKEN))
+            .is_some_and(|x| x == merken.kennung.as_bytes());
+        if !passt {
+            return Err(Fehler::Gesperrt);
+        }
+        k.letzte_anmeldung = Some(jetzt);
+        let anmeldung = k.anmeldung(schluessel, false);
+        self.schreibe_konten(&akte)?;
+        Ok((anmeldung, zettel.ablauf))
+    }
+
+    /// Ob ein angemeldeter Spieler noch hinein darf (nicht gesperrt, nicht
+    /// gelöscht) und mit welchen Gruppen.
+    pub fn spieler_darf(&self, konto: &Kennung) -> Option<Vec<Kennung>> {
+        let akte = self.lies_konten().ok().flatten()?;
+        akte.konten
+            .into_iter()
+            .find(|k| &k.kennung == konto && !k.gesperrt && k.geloescht.is_none())
+            .map(|k| k.gruppen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schutz::totp;
+
+    const JETZT: u64 = 1_800_000_000;
+
+    fn ordner() -> (tempfile::TempDir, Datenordner) {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        (tmp, daten)
+    }
+
+    fn lege_an(daten: &Datenordner, name: &str) -> Startbrief {
+        daten
+            .lege_konto_an_mit(name, "", &[], JETZT, Kosten::PROBE, Kosten::PROBE)
+            .unwrap()
+    }
+
+    fn code_zu(geheimnis: &[u8], zeit: u64) -> String {
+        format!("{:06}", totp(geheimnis, zeit / 30))
+    }
+
+    /// Legt ein Konto an, wählt das Passwort und schaltet Zwei-Faktor ein.
+    fn mit_zweifaktor(daten: &Datenordner) -> (Kennung, Vec<u8>, Vec<String>) {
+        let brief = lege_an(daten, "bena");
+        let a = daten
+            .melde_spieler_an(
+                "bena",
+                &brief.startkennwort,
+                None,
+                Some("Mein Passwort 1"),
+                JETZT,
+            )
+            .unwrap();
+        let (geheimnis, _) = daten.beginne_spieler_zweifaktor(&a.konto).unwrap();
+        let codes = daten
+            .bestaetige_spieler_zweifaktor(
+                &a.konto,
+                &a.schluessel,
+                &geheimnis,
+                &code_zu(&geheimnis, JETZT),
+                JETZT,
+            )
+            .unwrap();
+        (a.konto, geheimnis, codes)
+    }
+
+    #[test]
+    fn das_startkennwort_gilt_genau_einmal_und_verlangt_ein_eigenes_passwort() {
+        let (_t, daten) = ordner();
+        let brief = lege_an(&daten, "Bena");
+        assert_eq!(brief.konto.status, "wartet");
+        assert!(matches!(
+            daten.melde_spieler_an("bena", &brief.startkennwort, None, None, JETZT),
+            Err(Fehler::NeuesPasswortNoetig)
+        ));
+        assert!(matches!(
+            daten.melde_spieler_an("bena", &brief.startkennwort, None, Some("kurz"), JETZT),
+            Err(Fehler::PasswortZuKurz(_))
+        ));
+        // Groß und klein, Striche und Leerzeichen im Startkennwort zählen nicht.
+        let klein = brief.startkennwort.to_lowercase().replace('-', " ");
+        let a = daten
+            .melde_spieler_an("BENA", &klein, None, Some("Mein Passwort 1"), JETZT + 10)
+            .unwrap();
+        assert_eq!(a.name, "Bena");
+        assert!(
+            matches!(
+                daten.melde_spieler_an(
+                    "bena",
+                    &brief.startkennwort,
+                    None,
+                    Some("Noch eines 22"),
+                    JETZT + 20
+                ),
+                Err(Fehler::SpielerOderPasswort)
+            ),
+            "das Startkennwort gilt nicht zweimal"
+        );
+        assert!(
+            daten
+                .melde_spieler_an("bena", "Mein Passwort 1", None, None, JETZT + 30)
+                .is_ok()
+        );
+        assert!(
+            matches!(
+                daten.melde_spieler_an("bena", "", None, None, JETZT),
+                Err(Fehler::SpielerOderPasswort)
+            ),
+            "ohne Passwort kommt niemand hinein"
+        );
+        assert!(matches!(
+            daten.melde_spieler_an("niemand", "Mein Passwort 1", None, None, JETZT),
+            Err(Fehler::SpielerOderPasswort)
+        ));
+        let stand = daten.kontenstand(JETZT + 40).unwrap();
+        assert_eq!(stand.konten[0].status, "aktiv");
+        assert_eq!(stand.konten[0].letzte_anmeldung, Some(JETZT + 30));
+    }
+
+    #[test]
+    fn ein_startkennwort_laeuft_nach_sieben_tagen_ab() {
+        let (_t, daten) = ordner();
+        let brief = lege_an(&daten, "carl");
+        let spaeter = JETZT + STARTKENNWORT_TAGE * TAG_SEKUNDEN;
+        assert!(matches!(
+            daten.melde_spieler_an(
+                "carl",
+                &brief.startkennwort,
+                None,
+                Some("Mein Passwort 1"),
+                spaeter
+            ),
+            Err(Fehler::StartkennwortAbgelaufen)
+        ));
+        assert_eq!(
+            daten.kontenstand(spaeter).unwrap().konten[0].status,
+            "abgelaufen"
+        );
+    }
+
+    #[test]
+    fn zwei_faktor_braucht_einen_gueltigen_code_der_nicht_zweimal_gilt() {
+        let (_t, daten) = ordner();
+        let (_konto, geheimnis, codes) = mit_zweifaktor(&daten);
+        assert_eq!(codes.len(), 10);
+        let spaeter = JETZT + 300;
+        assert!(matches!(
+            daten.melde_spieler_an("bena", "Mein Passwort 1", None, None, spaeter),
+            Err(Fehler::CodeNoetig)
+        ));
+        assert!(
+            matches!(
+                daten.melde_spieler_an("bena", "Mein Passwort 1", Some("000000"), None, spaeter),
+                Err(Fehler::FalscherCode)
+            ) || code_zu(&geheimnis, spaeter) == "000000"
+        );
+        let code = code_zu(&geheimnis, spaeter);
+        assert!(
+            daten
+                .melde_spieler_an("bena", "Mein Passwort 1", Some(&code), None, spaeter)
+                .is_ok()
+        );
+        assert!(
+            matches!(
+                daten.melde_spieler_an("bena", "Mein Passwort 1", Some(&code), None, spaeter + 1),
+                Err(Fehler::FalscherCode)
+            ),
+            "derselbe Code gilt nicht zweimal"
+        );
+    }
+
+    #[test]
+    fn jeder_rueckhol_code_gilt_genau_einmal() {
+        let (_t, daten) = ordner();
+        let (_konto, _g, codes) = mit_zweifaktor(&daten);
+        let a = daten
+            .melde_spieler_an(
+                "bena",
+                "Mein Passwort 1",
+                Some(&codes[0]),
+                None,
+                JETZT + 100,
+            )
+            .unwrap();
+        assert!(a.rueckholcode_benutzt);
+        assert!(matches!(
+            daten.melde_spieler_an(
+                "bena",
+                "Mein Passwort 1",
+                Some(&codes[0]),
+                None,
+                JETZT + 200
+            ),
+            Err(Fehler::FalscherCode)
+        ));
+        // Passwort vergessen: ein zweiter Rückhol-Code ersetzt den App-Code nicht.
+        assert!(matches!(
+            daten.spieler_passwort_vergessen(
+                "bena",
+                &codes[1],
+                None,
+                "Ganz neues PW 9",
+                JETZT + 300
+            ),
+            Err(Fehler::CodeNoetig)
+        ));
+        assert_eq!(
+            daten.kontenstand(JETZT).unwrap().konten[0].rueckhol_codes,
+            9
+        );
+    }
+
+    #[test]
+    fn passwort_vergessen_mit_rueckhol_code_ohne_zwei_faktor_app() {
+        let (_t, daten) = ordner();
+        let (konto, geheimnis, codes) = mit_zweifaktor(&daten);
+        let zeit = JETZT + 600;
+        let a = daten
+            .spieler_passwort_vergessen(
+                "bena",
+                &codes[2],
+                Some(&code_zu(&geheimnis, zeit)),
+                "Ganz neues PW 9",
+                zeit,
+            )
+            .unwrap();
+        assert_eq!(a.konto, konto);
+        assert!(matches!(
+            daten.melde_spieler_an("bena", "Mein Passwort 1", Some(&codes[3]), None, zeit + 60),
+            Err(Fehler::SpielerOderPasswort)
+        ));
+        assert!(
+            daten
+                .melde_spieler_an("bena", "Ganz neues PW 9", Some(&codes[3]), None, zeit + 60)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn ein_gesperrtes_konto_kommt_nicht_hinein_auch_nicht_gemerkt() {
+        let (_t, daten) = ordner();
+        let brief = lege_an(&daten, "dora");
+        let a = daten
+            .melde_spieler_an(
+                "dora",
+                &brief.startkennwort,
+                None,
+                Some("Mein Passwort 1"),
+                JETZT,
+            )
+            .unwrap();
+        let (zettel, _) = daten.merke_spieler(&a, JETZT).unwrap();
+        assert!(
+            daten.melde_spieler_an_gemerkt(&zettel, JETZT + 60).is_ok(),
+            "der Merkzettel gilt"
+        );
+        daten.sperre_konto(&a.konto, true).unwrap();
+        assert!(matches!(
+            daten.melde_spieler_an_gemerkt(&zettel, JETZT + 120),
+            Err(Fehler::Gesperrt)
+        ));
+        assert!(matches!(
+            daten.melde_spieler_an("dora", "Mein Passwort 1", None, None, JETZT + 120),
+            Err(Fehler::KontoGesperrt)
+        ));
+        assert_eq!(daten.spieler_darf(&a.konto), None);
+        daten.sperre_konto(&a.konto, false).unwrap();
+        assert!(
+            matches!(
+                daten.melde_spieler_an_gemerkt(&zettel, JETZT + 180),
+                Err(Fehler::Gesperrt)
+            ),
+            "nach dem Sperren gilt der alte Zettel nie wieder"
+        );
+        assert!(
+            daten
+                .melde_spieler_an("dora", "Mein Passwort 1", None, None, JETZT + 180)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn der_zwangs_reset_wirkt_immer_und_entfernt_zwei_faktor() {
+        let (_t, daten) = ordner();
+        let (konto, _g, codes) = mit_zweifaktor(&daten);
+        let brief = daten.setze_konto_zurueck(&konto, JETZT + 1000).unwrap();
+        assert_eq!(brief.konto.status, "wartet");
+        assert!(!brief.konto.zweifaktor);
+        assert_eq!(brief.konto.rueckhol_codes, 0);
+        assert!(matches!(
+            daten.melde_spieler_an(
+                "bena",
+                "Mein Passwort 1",
+                Some(&codes[0]),
+                None,
+                JETZT + 1100
+            ),
+            Err(Fehler::SpielerOderPasswort)
+        ));
+        let a = daten
+            .melde_spieler_an(
+                "bena",
+                &brief.startkennwort,
+                None,
+                Some("Wieder drin 123"),
+                JETZT + 1100,
+            )
+            .unwrap();
+        assert_eq!(a.konto, konto, "dasselbe Konto, nur neu eingerichtet");
+        assert!(
+            daten
+                .melde_spieler_an("bena", "Wieder drin 123", None, None, JETZT + 1200)
+                .is_ok(),
+            "ohne zweiten Faktor"
+        );
+    }
+
+    #[test]
+    fn in_keiner_datei_steht_ein_passwort_oder_geheimnis_im_klartext() {
+        let (tmp, daten) = ordner();
+        let (konto, geheimnis, codes) = mit_zweifaktor(&daten);
+        daten
+            .setze_spieler_email(&konto, "bena@example.org")
+            .unwrap();
+        let brief = lege_an(&daten, "emil");
+        let verboten: Vec<Vec<u8>> = vec![
+            b"Mein Passwort 1".to_vec(),
+            schutz::hex(&geheimnis).into_bytes(),
+            geheimnis.clone(),
+            crate::schutz::in_gruppen(&schutz::saeubere(&brief.startkennwort), "").into_bytes(),
+            brief.startkennwort.clone().into_bytes(),
+            schutz::saeubere(&codes[0]).into_bytes(),
+            codes[0].clone().into_bytes(),
+        ];
+        let mut gelesen = 0;
+        let mut offen = vec![tmp.path().to_path_buf()];
+        while let Some(ordner) = offen.pop() {
+            for e in std::fs::read_dir(&ordner).unwrap().flatten() {
+                let pfad = e.path();
+                if pfad.is_dir() {
+                    offen.push(pfad);
+                    continue;
+                }
+                let bytes = std::fs::read(&pfad).unwrap();
+                gelesen += 1;
+                for v in &verboten {
+                    assert!(
+                        !bytes.windows(v.len()).any(|w| w == v.as_slice()),
+                        "{} enthält ein Geheimnis",
+                        pfad.display()
+                    );
+                }
+            }
+        }
+        assert!(gelesen >= 1);
+    }
+
+    #[test]
+    fn geloeschte_konten_liegen_im_papierkorb_und_geben_den_namen_frei() {
+        let (_t, daten) = ordner();
+        let brief = lege_an(&daten, "fritz");
+        daten.loesche_konto(&brief.konto.kennung, JETZT).unwrap();
+        assert!(matches!(
+            daten.melde_spieler_an(
+                "fritz",
+                &brief.startkennwort,
+                None,
+                Some("Mein Passwort 1"),
+                JETZT
+            ),
+            Err(Fehler::SpielerOderPasswort)
+        ));
+        let stand = daten.kontenstand(JETZT).unwrap();
+        assert_eq!(stand.konten[0].geloescht, Some(JETZT));
+        let zweiter = lege_an(&daten, "Fritz");
+        assert!(
+            matches!(
+                daten.stelle_konto_wieder_her(&brief.konto.kennung),
+                Err(Fehler::KontoVorhanden(_))
+            ),
+            "der Name ist wieder vergeben"
+        );
+        daten.loesche_konto(&zweiter.konto.kennung, JETZT).unwrap();
+        daten.stelle_konto_wieder_her(&brief.konto.kennung).unwrap();
+        daten
+            .loesche_konto_endgueltig(&zweiter.konto.kennung)
+            .unwrap();
+        assert!(
+            matches!(
+                daten.loesche_konto_endgueltig(&brief.konto.kennung),
+                Err(Fehler::KontoFehlt)
+            ),
+            "nur aus dem Papierkorb"
+        );
+        assert_eq!(daten.kontenstand(JETZT).unwrap().konten.len(), 1);
+    }
+
+    #[test]
+    fn gruppen_entstehen_nur_von_hand() {
+        let (_t, daten) = ordner();
+        let brief = lege_an(&daten, "gina");
+        assert!(
+            daten.kontenstand(JETZT).unwrap().gruppen.is_empty(),
+            "keine Gruppe von selbst"
+        );
+        let g = daten.lege_gruppe_an("Runde Dienstag").unwrap();
+        daten
+            .aendere_konto(
+                &brief.konto.kennung,
+                "Gina die Kühne",
+                &[g.kennung.clone(), g.kennung.clone()],
+            )
+            .unwrap();
+        assert_eq!(
+            daten.spieler_darf(&brief.konto.kennung),
+            Some(vec![g.kennung.clone()])
+        );
+        assert!(matches!(
+            daten.aendere_konto(&brief.konto.kennung, "Gina", &[Kennung::neu()]),
+            Err(Fehler::GruppeFehlt)
+        ));
+        daten.loesche_gruppe(&g.kennung).unwrap();
+        assert_eq!(daten.spieler_darf(&brief.konto.kennung), Some(vec![]));
+    }
+
+    #[test]
+    fn e_mail_wird_geprueft_und_ist_nur_als_vorhanden_sichtbar() {
+        let (_t, daten) = ordner();
+        let brief = lege_an(&daten, "hans");
+        for falsch in ["hans", "hans@", "@x.de", "hans@x", "a b@x.de", "a@x.de."] {
+            assert!(
+                matches!(
+                    daten.setze_spieler_email(&brief.konto.kennung, falsch),
+                    Err(Fehler::UngueltigeEmail(_))
+                ),
+                "{falsch}"
+            );
+        }
+        daten
+            .setze_spieler_email(&brief.konto.kennung, " hans@example.org ")
+            .unwrap();
+        assert!(daten.kontenstand(JETZT).unwrap().konten[0].email);
+        assert_eq!(
+            daten
+                .eigenes_konto(&brief.konto.kennung)
+                .unwrap()
+                .email
+                .as_deref(),
+            Some("hans@example.org")
+        );
+        daten.setze_spieler_email(&brief.konto.kennung, "").unwrap();
+        assert!(!daten.kontenstand(JETZT).unwrap().konten[0].email);
+    }
+
+    #[test]
+    fn in_einer_verschluesselten_welt_sind_die_konten_verschluesselt() {
+        let (tmp, daten) = ordner();
+        let (anmeldung, _) = daten
+            .richte_schutz_ein_mit("Rabe mit Krone 1252", Kosten::PROBE, Kosten::PROBE)
+            .unwrap();
+        daten.schliesse_auf(&anmeldung);
+        daten
+            .setze_verschluesselung(&anmeldung, true, &mut |_, _| {})
+            .unwrap();
+        let brief = lege_an(&daten, "ida");
+        daten
+            .setze_spieler_email(&brief.konto.kennung, "ida@example.org")
+            .unwrap();
+        let roh = std::fs::read(tmp.path().join(DATEI)).unwrap();
+        assert!(krypto::ist_verschluesselt(&roh));
+        assert!(!roh.windows(3).any(|w| w == b"ida"));
+        daten.schliesse_ab();
+        assert!(matches!(
+            daten.melde_spieler_an(
+                "ida",
+                &brief.startkennwort,
+                None,
+                Some("Mein Passwort 1"),
+                JETZT
+            ),
+            Err(Fehler::SpielerOhneSchluessel)
+        ));
+    }
+}

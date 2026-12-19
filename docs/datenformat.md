@@ -24,6 +24,9 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
                               (platz-1.toml bis platz-5.toml)
   schutz.toml                 Admin-Schutz, nur vorhanden, wenn ein Admin-Passwort
                               eingerichtet ist (siehe „Admin-Schutz“)
+  konten.toml                 Spielerkonten und Gruppen, nur vorhanden, wenn es
+                              welche gibt (siehe „Spielerkonten“); verschlüsselt,
+                              wenn die Welt verschlüsselt ist
   sitzung.toml                zuletzt offene Tabs des Hauptfensters und die
                               gelösten Fenster mit Tabs und Platz
   hintergruende/              eigene Hintergrundbilder der App
@@ -503,6 +506,47 @@ Tasten, nach Befehl. Seiten heißen `seite:<Seite>`, etwa
 `seite:suche:<Welt>`, `seite:leseecke:<Welt>`, `seite:praesentationen:<Welt>`
 und `seite:stammbaeume:<Welt>`; die Stammbäume öffnen dort, wo die
 Unter-Kategorie „Stammbäume“ gerade steht.
+
+## Spielerkonten
+
+`konten.toml` im Datenordner hält die Spielerkonten und Gruppen (Schritt 8).
+Ist die Welt verschlüsselt, ist es diese Datei auch; sie reist wie jede andere
+Datei in Sicherungen und Exporte mit. Darin steht nie ein Passwort und nie ein
+Code, nur verschlossene Fächer wie beim Admin-Schutz:
+
+```toml
+formatversion = 1
+kosten = { ... }            # Argon2id für Passwörter
+kosten_codes = { ... }      # Argon2id für Startkennwörter und Rückhol-Codes
+
+[[gruppen]]
+kennung = "…"
+name = "Runde Dienstag"
+
+[[konten]]
+kennung = "…"
+name = "bena"               # Spielername zum Anmelden, Groß/Klein egal
+anzeigename = "Bena"
+gruppen = ["…"]
+email = "…"                 # nur wenn hinterlegt
+gesperrt = false
+geloescht = 1800000000      # nur im Papierkorb
+angelegt = 1800000000
+letzte_anmeldung = 1800000000
+passwort = { salz = "…", tresor = "…" }      # öffnet den Kontoschlüssel
+start = { fach = { … }, ablauf = 1800604800 } # Startkennwort, bis es benutzt ist
+zweifaktor = { geheimnis = "…", letzter_schritt = 0 }  # mit dem Kontoschlüssel versiegelt
+rueckhol = [{ salz = "…", tresor = "…" }, …]  # je Rückhol-Code ein Fach
+merken = { kennung = "…", siegel = "…" }       # „Angemeldet bleiben“
+```
+
+Jedes Konto hat einen eigenen zufälligen Kontoschlüssel; ab Schritt 10 wird
+damit das Spielerpaket verschlüsselt. Passwort, Startkennwort und jeder
+Rückhol-Code öffnen je ein Fach mit diesem Schlüssel. Ein Zwangs-Reset der
+Spielleitung erzeugt einen neuen Schlüssel und ein neues Startkennwort und
+entfernt Passwort, Zwei-Faktor, Rückhol-Codes und Merkzettel. Der Merkzettel
+eines Spielers liegt wie der des Admins beim Windows-Konto, als
+`angemeldet/<Datenordner>-spieler.bin`.
 
 ## Updates
 

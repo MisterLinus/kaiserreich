@@ -30,6 +30,11 @@ pub(crate) struct Schutzantwort {
     stand: Schutzstand,
     /// Wahr, wenn ein Schutz eingerichtet und niemand angemeldet ist.
     gesperrt: bool,
+    /// Gesetzt, wenn ein Spieler angemeldet ist und nicht die Spielleitung.
+    spieler: Option<crate::kontenbefehle::Spielerinfo>,
+    /// Ob es Spielerkonten gibt, die sich hier anmelden können. In einer
+    /// verschlüsselten Welt sind sie gesperrt nicht lesbar und zählen nicht.
+    spielerkonten: bool,
     /// Gesetzt, wenn die Schutzdatei nicht lesbar ist.
     problem: Option<String>,
     /// Ob dieses Gerät „Angemeldet bleiben“ kann.
@@ -39,25 +44,34 @@ pub(crate) struct Schutzantwort {
 }
 
 pub(crate) fn schutzantwort(zustand: &Zustand) -> Schutzantwort {
-    let angemeldet = sperre(&zustand.anmeldung).is_some();
+    let spieler = crate::kontenbefehle::spielerinfo(zustand);
+    let angemeldet = sperre(&zustand.anmeldung).is_some() || spieler.is_some();
     let ohne = |eingerichtet| Schutzstand { eingerichtet, zweifaktor: false, verschluesselung: false, umstellung: false, notfallcodes: 0 };
     let merken_moeglich = geraet::moeglich(zustand);
     let merken_bis = *sperre(&zustand.merken_bis);
-    match zustand.datenordner_offen().and_then(|d| d.schutzstand()) {
-        Ok(stand) => Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && angemeldet), stand, problem: None, merken_moeglich },
-        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None },
+    let offen = zustand.datenordner_offen();
+    let spielerkonten = offen.as_ref().is_ok_and(|d| d.ist_geschuetzt() && d.hat_spielerkonten());
+    match offen.and_then(|d| d.schutzstand()) {
+        Ok(mut stand) => {
+            if spieler.is_some() {
+                // Ein Spieler erfährt nichts über den Schutz der Spielleitung.
+                stand = Schutzstand { eingerichtet: true, zweifaktor: false, verschluesselung: stand.verschluesselung, umstellung: false, notfallcodes: 0 };
+            }
+            Schutzantwort { gesperrt: stand.eingerichtet && !angemeldet, merken_bis: merken_bis.filter(|_| stand.eingerichtet && angemeldet), stand, problem: None, merken_moeglich, spieler, spielerkonten }
+        }
+        Err(Fehler::KeinDatenort) => Schutzantwort { stand: ohne(false), gesperrt: false, problem: None, merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false },
         // Im Zweifel bleibt die App zu.
-        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None },
+        Err(fehler) => Schutzantwort { stand: ohne(true), gesperrt: true, problem: Some(fehler.to_string()), merken_moeglich, merken_bis: None, spieler: None, spielerkonten: false },
     }
 }
 
-fn melde_schutz(app: &AppHandle, zustand: &Zustand) -> Schutzantwort {
+pub(crate) fn melde_schutz(app: &AppHandle, zustand: &Zustand) -> Schutzantwort {
     let antwort = schutzantwort(zustand);
     melde(app, "schutz", "app", antwort.clone());
     antwort
 }
 
-fn pruefe_wartezeit(zustand: &Zustand) -> Result<(), Fehler> {
+pub(crate) fn pruefe_wartezeit(zustand: &Zustand) -> Result<(), Fehler> {
     let (anzahl, zuletzt) = *sperre(&zustand.fehlversuche);
     if anzahl < FREIE_VERSUCHE {
         return Ok(());
@@ -71,11 +85,11 @@ fn pruefe_wartezeit(zustand: &Zustand) -> Result<(), Fehler> {
 }
 
 /// Zählt falsche Passwörter und Codes. Ein Erfolg setzt den Zähler zurück.
-fn zaehle<T>(zustand: &Zustand, ergebnis: Result<T, Fehler>) -> Result<T, Fehler> {
+pub(crate) fn zaehle<T>(zustand: &Zustand, ergebnis: Result<T, Fehler>) -> Result<T, Fehler> {
     let mut versuche = sperre(&zustand.fehlversuche);
     match &ergebnis {
         Ok(_) => *versuche = (0, None),
-        Err(Fehler::FalschesPasswort | Fehler::FalscherCode) => *versuche = (versuche.0.saturating_add(1), Some(Instant::now())),
+        Err(Fehler::FalschesPasswort | Fehler::FalscherCode | Fehler::SpielerOderPasswort) => *versuche = (versuche.0.saturating_add(1), Some(Instant::now())),
         Err(_) => {}
     }
     ergebnis
@@ -111,6 +125,7 @@ pub(crate) struct Anmeldeantwort {
 /// Hält eine gelungene Anmeldung fest und schließt die Daten auf. War eine
 /// Umstellung der Verschlüsselung unterbrochen, wird sie jetzt beendet.
 fn uebernimm(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: Anmeldung) -> Result<Anmeldeantwort, Fehler> {
+    crate::kontenbefehle::vergiss_spieler(zustand);
     daten.schliesse_auf(&anmeldung);
     let notfallcode_benutzt = anmeldung.notfallcode_benutzt;
     let (umstellung, an) = (anmeldung.umstellung, anmeldung.verschluesselung);
@@ -174,7 +189,11 @@ pub(crate) async fn schutz_anmelden(
 /// gilt. Eine unterbrochene Umstellung der Verschlüsselung wartet dagegen
 /// auf die gewöhnliche Anmeldung, die ihren Fortschritt zeigen kann.
 pub(crate) fn melde_gemerkt_an(zustand: &Zustand) {
-    let Some(anmeldung) = geraet::versuche(zustand) else { return };
+    let Some(anmeldung) = geraet::versuche(zustand) else {
+        crate::kontenbefehle::melde_spieler_gemerkt_an(zustand);
+        return;
+    };
+    crate::kontenbefehle::vergiss_spieler(zustand);
     if anmeldung.umstellung {
         *sperre(&zustand.merken_bis) = None;
         return;
@@ -313,6 +332,7 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     }
     *sperre(&zustand.anmeldung) = None;
     *sperre(&zustand.zweifaktor_entwurf) = None;
+    crate::kontenbefehle::vergiss_spieler(zustand);
 }
 
 /// Sperrt die App: Der Schlüssel wird vergessen, gelöste Fenster schließen,

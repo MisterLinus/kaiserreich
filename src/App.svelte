@@ -4,6 +4,8 @@
   import Hinweis from "./design/Hinweis.svelte";
   import Knopf from "./design/Knopf.svelte";
   import Anmeldung from "./rahmen/Anmeldung.svelte";
+  import Torszene from "./rahmen/Torszene.svelte";
+  import { tor } from "./lib/tor.svelte";
   import Einrichtung from "./rahmen/Einrichtung.svelte";
   import Bildschirmschoner from "./rahmen/Bildschirmschoner.svelte";
   import Fensterleiste from "./rahmen/Fensterleiste.svelte";
@@ -106,7 +108,7 @@
   function taste(ereignis: KeyboardEvent) {
     // Solange der Einrichtungsassistent offen ist, ruhen die Tastenkürzel.
     // Gesperrt gibt es nur die Anmeldung.
-    if (z.nimmtTasteAuf || !z.bereit || z.einrichtung || z.gesperrt) return;
+    if (z.nimmtTasteAuf || !z.bereit || z.einrichtung || z.gesperrt || tor.laeuft) return;
     // Die erste Taste beendet nur den Bildschirmschoner und tut sonst nichts.
     if (z.schonerAktiv) {
       z.schonerAktiv = false;
@@ -140,7 +142,7 @@
       escMenue = false;
       return;
     }
-    if (!z.bereit || z.gesperrt || z.einrichtung || z.schonerAktiv || z.ansicht !== "arbeit" || z.schnellsuche) return;
+    if (!z.bereit || z.gesperrt || tor.laeuft || z.einrichtung || z.schonerAktiv || z.ansicht !== "arbeit" || z.schnellsuche) return;
     if (document.fullscreenElement) return;
     const ziel = ereignis.target as HTMLElement | null;
     if (ziel?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=listbox], [role=menu], .hintergrund")) return;
@@ -189,8 +191,9 @@
     <main class="meldung"><Hinweis art="fehler">Der Kern antwortet nicht: {z.fehler}</Hinweis></main>
   {:else if !z.bereit}
     <main class="meldung"><p class="leise">Lade …</p></main>
-  {:else if z.gesperrt}
-    <Anmeldung />
+  {:else if z.gesperrt || tor.laeuft}
+    <!-- Das Tor von Graugraben steht hinter der Anmeldung und öffnet sich danach. -->
+    <Torszene><Anmeldung /></Torszene>
   {:else}
     {#if z.hauptfenster}
       <Menuemusik />

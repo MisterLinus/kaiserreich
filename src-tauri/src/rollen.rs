@@ -21,6 +21,18 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "schutz_anmelden",
     "schutz_merken_beenden",
     "sperren",
+    // Das eigene Spielerkonto (Schritt 8). Diese Befehle wirken nur auf das
+    // Konto, mit dem jemand angemeldet ist.
+    "spieler_anmelden",
+    "spieler_passwort_vergessen",
+    "spieler_konto",
+    "spieler_passwort_aendern",
+    "spieler_email",
+    "spieler_zweifaktor_beginnen",
+    "spieler_zweifaktor_bestaetigen",
+    "spieler_zweifaktor_entfernen",
+    // Wo die Daten liegen, für die Anzeige im Fenster
+    "datenort",
     // Fenster, Aussehen und Tabs dieses Geräts
     "aussehen",
     "bedienung",
@@ -118,6 +130,9 @@ mod tests {
             "fenster_loesen",
             "fenster_andocken",
             "schutz_merken_beenden",
+            // Das eigene Spielerkonto, nie ein fremdes und nie die Welt.
+            "spieler_passwort_aendern",
+            "spieler_zweifaktor_entfernen",
         ];
         let schreibend = [
             "speichern",
@@ -181,6 +196,18 @@ mod tests {
             "wiki_vorwaermen",
             "lese_ecke",
             "praesentation",
+            // Konten verwaltet nur die Spielleitung (Schritt 8).
+            "konten_stand",
+            "konto_anlegen",
+            "konto_aendern",
+            "konto_sperren",
+            "konto_zuruecksetzen",
+            "konto_loeschen",
+            "konto_wiederherstellen",
+            "konto_endgueltig_loeschen",
+            "gruppe_anlegen",
+            "gruppe_umbenennen",
+            "gruppe_loeschen",
         ] {
             assert!(!darf(&spieler(), b), "{b}");
         }
