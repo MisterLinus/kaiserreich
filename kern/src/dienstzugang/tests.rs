@@ -169,3 +169,20 @@ fn ein_unvollstaendiger_stand_wird_nicht_behalten() {
         "es bleibt fällig"
     );
 }
+
+#[test]
+fn ein_zugang_mit_der_frueheren_com_adresse_zeigt_auf_de() {
+    let (_tmp, daten, _) = ordner();
+    let mut z = Dienstzugang::neu("https://kaiserreich-pen-and-paper.com").unwrap();
+    let schluessel = z.schluessel.clone();
+    daten.speichere_dienstzugang(&z).unwrap();
+    let gelesen = daten.dienstzugang().unwrap().unwrap();
+    assert_eq!(gelesen.adresse, "https://kaiserreich-pen-and-paper.de");
+    assert_eq!(gelesen.schluessel, schluessel, "der Schlüssel bleibt, kein neuer Fingerabdruck");
+    z.adresse = "https://andere.test".into();
+    daten.speichere_dienstzugang(&z).unwrap();
+    assert_eq!(daten.dienstzugang().unwrap().unwrap().adresse, "https://andere.test", "andere Adressen bleiben");
+    let s = Spielerzugang { adresse: "https://kaiserreich-pen-and-paper.com".into(), name: "bena".into(), konto: "k".into() };
+    daten.speichere_spielerzugang(&s).unwrap();
+    assert_eq!(daten.spielerzugang().unwrap().adresse, "https://kaiserreich-pen-and-paper.de");
+}

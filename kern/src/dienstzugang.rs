@@ -32,7 +32,17 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::krypto;
 
 pub const DATEI: &str = "dienst.toml";
-pub const STANDARD_ADRESSE: &str = "https://kaiserreich-pen-and-paper.com";
+pub const STANDARD_ADRESSE: &str = "https://kaiserreich-pen-and-paper.de";
+
+/// Bis Schritt 12b stand hier irrtümlich die Endung .com; gebucht ist .de.
+/// Ein Zugang mit der alten Adresse gilt als einer mit der neuen.
+const FRUEHERE_ADRESSE: &str = "https://kaiserreich-pen-and-paper.com";
+
+fn berichtige(adresse: &mut String) {
+    if adresse.trim_end_matches('/') == FRUEHERE_ADRESSE {
+        *adresse = STANDARD_ADRESSE.to_string();
+    }
+}
 /// So viele Stände bleiben.
 pub const BEHALTEN: usize = 14;
 /// Nach so vielen Sekunden ist der nächste Stand fällig.
@@ -65,7 +75,10 @@ pub struct Spielerzugang {
 
 impl Datenordner {
     pub fn spielerzugang(&self) -> Option<Spielerzugang> {
-        toml::from_str(&std::fs::read_to_string(self.wurzel.join(SPIELERZUGANG)).ok()?).ok()
+        let mut z: Spielerzugang =
+            toml::from_str(&std::fs::read_to_string(self.wurzel.join(SPIELERZUGANG)).ok()?).ok()?;
+        berichtige(&mut z.adresse);
+        Some(z)
     }
 
     pub fn speichere_spielerzugang(&self, z: &Spielerzugang) -> Ergebnis<()> {
@@ -182,12 +195,13 @@ impl Datenordner {
             return Ok(None);
         }
         let text = ablage::lies_text(&pfad)?;
-        toml::from_str(&text)
-            .map(Some)
-            .map_err(|e| Fehler::EinstellungUnlesbar {
+        let mut zugang: Dienstzugang =
+            toml::from_str(&text).map_err(|e| Fehler::EinstellungUnlesbar {
                 pfad,
                 grund: e.to_string(),
-            })
+            })?;
+        berichtige(&mut zugang.adresse);
+        Ok(Some(zugang))
     }
 
     pub fn speichere_dienstzugang(&self, zugang: &Dienstzugang) -> Ergebnis<()> {

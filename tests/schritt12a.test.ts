@@ -23,7 +23,7 @@ import MitKomponente from "./hilfen/MitKomponente.svelte";
 const GB = 1024 ** 3;
 const ohne: Dienststand = {
   eingerichtet: false,
-  adresse: "https://kaiserreich-pen-and-paper.com",
+  adresse: "https://kaiserreich-pen-and-paper.de",
   fingerabdruck: null,
   uebersicht: null,
   problem: null,
@@ -77,7 +77,7 @@ describe("Server-Übersicht", () => {
     render(MitKomponente, { zustand: new Zustand(), komponente: ServerKarte });
     expect((await screen.findByTestId("dienst-zustand")).textContent).toContain("Noch nicht verbunden");
     await fireEvent.click(screen.getByText("Verbinden"));
-    expect(richteDienstEin).toHaveBeenCalledWith("https://kaiserreich-pen-and-paper.com", false);
+    expect(richteDienstEin).toHaveBeenCalledWith("https://kaiserreich-pen-and-paper.de", false);
     expect((await screen.findByTestId("dienst-fingerabdruck")).textContent).toBe("ab".repeat(32));
   });
 

@@ -1204,7 +1204,7 @@ y = 60.0
 `dienst.toml` im Datenordner hält den Zugang der Spielleitung zum Vermittlungsdienst. Ist der Admin-Schutz an, liegt die Datei verschlüsselt.
 
 ```toml
-adresse = "https://kaiserreich-pen-and-paper.com"
+adresse = "https://kaiserreich-pen-and-paper.de"
 schluessel = "…"   # 64 Hex-Zeichen, entsteht in der App
 ```
 
@@ -1228,7 +1228,7 @@ Die App behält einen Stand erst, wenn sie ihn nach dem Schreiben ganz zurückge
 Beim Spieler steht im Datenordner `spielerzugang.toml` (nichts Geheimes): zu welchem Server und Konto er gehört. Die Sitzung beim Server liegt nicht im Datenordner, sondern verschlossen beim Windows-Konto, wie der Merkzettel von „Angemeldet bleiben“.
 
 ```toml
-adresse = "https://kaiserreich-pen-and-paper.com"
+adresse = "https://kaiserreich-pen-and-paper.de"
 name = "bena"
 konto = "…"
 ```

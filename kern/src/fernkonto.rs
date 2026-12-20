@@ -152,9 +152,9 @@ mod tests {
     #[test]
     fn der_code_kommt_auch_aus_dem_ganzen_link() {
         assert_eq!(
-            lies_einladung("https://kaiserreich-pen-and-paper.com/einladung#ABCD-EFGH-JKLM-NPQR"),
+            lies_einladung("https://kaiserreich-pen-and-paper.de/einladung#ABCD-EFGH-JKLM-NPQR"),
             (
-                Some("https://kaiserreich-pen-and-paper.com".into()),
+                Some("https://kaiserreich-pen-and-paper.de".into()),
                 "ABCDEFGHJKLMNPQR".into()
             )
         );

@@ -6,7 +6,7 @@ Spielleitung täglich auf ihren PC (siehe `datenformat.md`, „Server“).
 
 | | |
 |---|---|
-| Adresse | https://kaiserreich-pen-and-paper.com |
+| Adresse | https://kaiserreich-pen-and-paper.de |
 | IPv4 | 89.58.35.102 |
 | Von außen offen | 22 (Verwaltung, nur mit Schlüssel), 443 (HTTPS) |
 
