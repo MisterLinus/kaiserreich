@@ -242,7 +242,7 @@ impl Fern {
         let roh = antwort
             .body_mut()
             .with_config()
-            .limit(256 * 1024 * 1024)
+            .limit(kaiserreich_kern::spielerarchiv::TEIL_HOECHSTENS + 64 * 1024 * 1024)
             .read_to_vec()
             .map_err(weg)?;
         match status {

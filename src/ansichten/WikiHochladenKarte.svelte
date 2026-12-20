@@ -71,7 +71,7 @@
     <Hinweis art="erfolg">{zusammenfassung(ergebnis)}</Hinweis>
   {/if}
   {#if ergebnis && ergebnis.zu_gross.length > 0}
-    <Hinweis art="warnung">Über 200 MB und darum nicht hochgeladen: {ergebnis.zu_gross.join(", ")}</Hinweis>
+    <Hinweis art="warnung">Über 4 GB und darum nicht hochgeladen: {ergebnis.zu_gross.join(", ")}</Hinweis>
   {/if}
   {#if ergebnis && ergebnis.ohne_schluessel.length > 0}
     <Hinweis art="warnung">

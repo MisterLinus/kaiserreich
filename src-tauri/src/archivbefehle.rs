@@ -43,7 +43,7 @@ pub(crate) struct Hochgeladen {
     pub neue_teile: usize,
     pub bytes: u64,
     pub entfernte_teile: usize,
-    /// Dateien über 200 MB, die daheim bleiben.
+    /// Dateien über 4 GB, die daheim bleiben.
     pub zu_gross: Vec<String>,
     /// Konten von vor Schritt 10, die erst „Passwort zurücksetzen“ brauchen.
     pub ohne_schluessel: Vec<String>,

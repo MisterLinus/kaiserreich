@@ -46,8 +46,9 @@ const FORMATVERSION: u32 = 1;
 const MERKDATEI: &str = "archiv.toml";
 /// Beim Spieler: der zuletzt vollständig geladene Stand.
 pub const STAND: &str = "archivstand.toml";
-/// Größer darf eine einzelne Datei nicht sein (200 MB).
-pub const TEIL_HOECHSTENS: u64 = 200 * 1024 * 1024;
+/// Größer darf eine einzelne Datei nicht sein (4 GB). Linus, 20.12.: Auch
+/// große Bilder sollen mit hochgeladen werden.
+pub const TEIL_HOECHSTENS: u64 = 4 * 1024 * 1024 * 1024;
 
 // ---------- Teile ----------
 
@@ -233,7 +234,7 @@ pub struct Archivplan {
     /// Jeder Teil nur einmal.
     pub teile: Vec<Archivteil>,
     pub buende: Vec<Archivbund>,
-    /// Dateien über 200 MB bleiben daheim.
+    /// Dateien über 4 GB bleiben daheim.
     pub zu_gross: Vec<String>,
     /// Konten, die noch keinen Paketschlüssel haben (von vor Schritt 10).
     pub ohne_schluessel: Vec<String>,

@@ -41,8 +41,9 @@ pub const ORDNER: &str = "spielerarchiv";
 pub const TEILE: &str = "teile";
 const BUENDE: &str = "buende";
 const ZUGRIFF: &str = "zugriff.json";
-/// Ein Teil darf 200 MB Inhalt haben; dazu kommt sein Schloss.
-pub const TEIL_HOECHSTENS: u64 = 200 * 1024 * 1024 + 4 * 1024 * 1024;
+/// Ein Teil darf 4 GB Inhalt haben (Linus, 20.12.: auch große Bilder
+/// sollen mit); dazu kommt sein Schloss.
+pub const TEIL_HOECHSTENS: u64 = 4 * 1024 * 1024 * 1024 + 64 * 1024 * 1024;
 const BUND_HOECHSTENS: u64 = 64 * 1024 * 1024;
 const LISTE_HOECHSTENS: u64 = 16 * 1024 * 1024;
 
@@ -163,15 +164,32 @@ async fn json<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&b).map_err(|f| Antwort::fehler(400, &format!("Unlesbar: {f}")))
 }
 
+/// Schickt eine Datei in Stücken: Große Teile passen nicht in den Speicher
+/// des Servers.
 fn bytes(pfad: &Path) -> Antwort {
-    match std::fs::read(pfad) {
-        Ok(inhalt) => Antwort::Voll {
-            status: 200,
-            art: "application/octet-stream",
-            inhalt,
-        },
-        Err(_) => Antwort::fehler(404, "Gibt es nicht."),
-    }
+    use std::io::Read;
+    let Ok(mut datei) = std::fs::File::open(pfad) else {
+        return Antwort::fehler(404, "Gibt es nicht.");
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(8);
+    tokio::task::spawn_blocking(move || {
+        let mut puffer = vec![0u8; 256 * 1024];
+        loop {
+            match datei.read(&mut puffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.blocking_send(Ok(puffer[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(f) => {
+                    let _ = tx.blocking_send(Err(f));
+                    break;
+                }
+            }
+        }
+    });
+    Antwort::Strom { rx }
 }
 
 #[derive(Deserialize)]
