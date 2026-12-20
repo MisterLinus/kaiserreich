@@ -16,6 +16,7 @@
   import SpielerkontenKarte from "../ansichten/SpielerkontenKarte.svelte";
   import Schalter from "../design/Schalter.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
+  import ServerKarte from "../ansichten/ServerKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import UpdateKarte from "../ansichten/UpdateKarte.svelte";
@@ -38,6 +39,7 @@
     { id: "sicherheit", name: "Sicherheit" },
     { id: "spielerkonten", name: "Spielerkonten" },
     { id: "sicherung", name: "Sicherung" },
+    { id: "server", name: "Server" },
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
     { id: "sonstiges", name: "Sonstiges" },
@@ -155,6 +157,8 @@
     {#if z.darfDebug}
       <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
     {/if}
+  {:else if gewaehlt === "server"}
+    <ServerKarte />
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />
     <div class="abschnitt" data-abschnitt="speicher">

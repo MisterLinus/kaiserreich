@@ -1,0 +1,26 @@
+[package]
+name = "kaiserreich-dienst"
+description = "Vermittlungsdienst der Kaiserreich-App: läuft auf dem Server, sieht nie Inhalte"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "kaiserreich-dienst"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml = "1"
+sha2 = { version = "0.11", default-features = false }
+subtle = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+ureq = { version = "3", default-features = false }
+tempfile = "3"

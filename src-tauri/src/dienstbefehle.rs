@@ -1,0 +1,313 @@
+//! Der Vermittlungsdienst im Admin-Bereich (Schritt 12a): Zugang
+//! einrichten, Server-Übersicht abfragen und die Daten des Dienstes
+//! täglich als Rück-Sicherung auf diesen PC holen.
+//!
+//! Nur die Spielleitung erreicht diese Befehle (siehe `rollen`). Der
+//! Admin-Schlüssel liegt im Datenordner und ist mit ihm verschlüsselt; zum
+//! Server geht er nur verschlüsselt (HTTPS) als Anmeldung mit.
+
+use std::io::Read;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use kaiserreich_kern::Fehler;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::dienstzugang::{
+    Dienstzugang, Ruecksicherung, STANDARD_ADRESSE, pruefe_adresse,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+use crate::{Zustand, melde, sicherungsbasis, sperre};
+
+/// Was der Dienst über sich meldet (`/admin/uebersicht`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Uebersicht {
+    version: String,
+    gestartet: u64,
+    belegt: u64,
+    speicher_gesamt: Option<u64>,
+    speicher_frei: Option<u64>,
+    dateien: usize,
+    letzte_rueck_sicherung: Option<u64>,
+}
+
+/// Alles, was die Server-Übersicht zeigt.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Dienststand {
+    eingerichtet: bool,
+    adresse: String,
+    /// Was auf den Server gehört, damit er den Schlüssel erkennt.
+    fingerabdruck: Option<String>,
+    /// Gesetzt, wenn der Dienst geantwortet hat.
+    uebersicht: Option<Uebersicht>,
+    /// Warum er nicht geantwortet hat.
+    problem: Option<String>,
+    ruecksicherungen: Vec<Ruecksicherung>,
+    /// Warum die letzte Rück-Sicherung nicht geklappt hat.
+    ruecksicherung_problem: Option<String>,
+    /// Wo die Stände liegen.
+    ordner: Option<String>,
+}
+
+fn agent(lang: bool) -> ureq::Agent {
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .https_only(true)
+        .http_status_as_error(true)
+        .user_agent(format!("Kaiserreich/{}", kaiserreich_kern::APP_VERSION))
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(if lang { 120 } else { 20 })))
+        .timeout_recv_body(Some(Duration::from_secs(if lang {
+            6 * 60 * 60
+        } else {
+            30
+        })))
+        .build()
+        .new_agent()
+}
+
+fn netzfehler(fehler: ureq::Error) -> Fehler {
+    let grund = match &fehler {
+        ureq::Error::StatusCode(401) => "Der Server erkennt den Schlüssel dieser App nicht. Steht sein Fingerabdruck auf dem Server?".to_string(),
+        ureq::Error::StatusCode(409) => "Der Dienst hat schon Daten. Zurückgespielt wird nur auf einen leeren Dienst.".to_string(),
+        ureq::Error::StatusCode(code) => format!("Der Server antwortet mit dem Fehler {code}."),
+        ureq::Error::Timeout(_) => "Die Verbindung ist zu langsam oder abgerissen.".to_string(),
+        andere => format!("Der Server ist nicht erreichbar ({andere})."),
+    };
+    Fehler::Dienst { grund }
+}
+
+fn hole_uebersicht(zugang: &Dienstzugang) -> Result<Uebersicht, Fehler> {
+    let mut antwort = agent(false)
+        .get(format!("{}/admin/uebersicht", zugang.adresse))
+        .header("Authorization", format!("Bearer {}", zugang.schluessel))
+        .call()
+        .map_err(netzfehler)?;
+    let text = antwort
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024)
+        .read_to_string()
+        .map_err(netzfehler)?;
+    serde_json::from_str(&text).map_err(|e| Fehler::Dienst {
+        grund: format!("Die Antwort ist unlesbar ({e})."),
+    })
+}
+
+/// Hier steht, warum die letzte Rück-Sicherung nicht geklappt hat.
+fn problemdatei(daten: &Datenordner) -> std::path::PathBuf {
+    daten.wurzel.join(".app").join("ruecksicherung-problem.txt")
+}
+
+/// Der Datenordner, wenn die Spielleitung angemeldet ist.
+fn als_spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
+    if !sperre(&zustand.betrachter).ist_spielleiter() || sperre(&zustand.spieler).is_some() {
+        return Err(Fehler::NurSpielleitung);
+    }
+    zustand.datenordner()
+}
+
+fn basis(zustand: &Zustand, daten: &Datenordner) -> Result<std::path::PathBuf, Fehler> {
+    let einstellung = daten
+        .lies_einstellungen()
+        .map(|e| e.sicherung)
+        .unwrap_or_default();
+    sicherungsbasis(zustand, &einstellung)
+}
+
+fn stand(zustand: &Zustand, mit_server: bool) -> Result<Dienststand, Fehler> {
+    let daten = als_spielleitung(zustand)?;
+    let zugang = daten.dienstzugang()?;
+    let basis = basis(zustand, &daten).ok();
+    let (uebersicht, problem) = match (&zugang, mit_server) {
+        (Some(z), true) => match hole_uebersicht(z) {
+            Ok(u) => (Some(u), None),
+            Err(f) => (None, Some(f.to_string())),
+        },
+        _ => (None, None),
+    };
+    Ok(Dienststand {
+        eingerichtet: zugang.is_some(),
+        adresse: zugang
+            .as_ref()
+            .map(|z| z.adresse.clone())
+            .unwrap_or_else(|| STANDARD_ADRESSE.into()),
+        fingerabdruck: zugang.as_ref().map(Dienstzugang::fingerabdruck),
+        uebersicht,
+        problem,
+        ruecksicherungen: basis
+            .as_ref()
+            .map(|b| daten.ruecksicherungen(b))
+            .unwrap_or_default(),
+        ruecksicherung_problem: std::fs::read_to_string(problemdatei(&daten))
+            .ok()
+            .filter(|t| !t.trim().is_empty()),
+        ordner: basis
+            .and_then(|b| daten.ruecksicherungsfach(&b).ok())
+            .map(|p| p.to_string_lossy().into_owned()),
+    })
+}
+
+fn jetzt() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Holt einen Stand vom Dienst und legt ihn ab. Nur eine zur Zeit.
+fn sichere_zurueck(zustand: &Zustand) -> Result<Ruecksicherung, Fehler> {
+    let daten = als_spielleitung(zustand)?;
+    let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
+    let basis = basis(zustand, &daten)?;
+    let _sperre = sperre(&zustand.ruecksicherungssperre);
+    let ergebnis = (|| {
+        let mut antwort = agent(true)
+            .get(format!("{}/admin/sicherung", zugang.adresse))
+            .header("Authorization", format!("Bearer {}", zugang.schluessel))
+            .call()
+            .map_err(netzfehler)?;
+        let mut quelle = antwort.body_mut().with_config().limit(u64::MAX).reader();
+        daten.speichere_ruecksicherung(&basis, &mut quelle, jetzt())
+    })();
+    let datei = problemdatei(&daten);
+    match &ergebnis {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&datei);
+        }
+        Err(f) => {
+            let _ = std::fs::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
+            let _ = std::fs::write(&datei, f.to_string());
+        }
+    }
+    ergebnis
+}
+
+/// Läuft im Hintergrund, solange die App offen ist: Ist die Spielleitung
+/// angemeldet und der letzte Stand mindestens einen Tag alt, holt sie einen
+/// neuen. Damit gilt auch „beim Start, wenn älter als ein Tag“. Nach einem
+/// Fehlschlag wartet sie eine Stunde bis zum nächsten Versuch.
+pub(crate) fn starte_taegliche_ruecksicherung(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut fehlschlag: Option<Instant> = None;
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            let zustand = app.state::<Zustand>();
+            if zustand.endet.load(Ordering::Relaxed) {
+                return;
+            }
+            if fehlschlag.is_some_and(|z| z.elapsed() < Duration::from_secs(60 * 60)) {
+                continue;
+            }
+            let Ok(daten) = als_spielleitung(&zustand) else {
+                continue;
+            };
+            let Ok(Some(_)) = daten.dienstzugang() else {
+                continue;
+            };
+            let Ok(b) = basis(&zustand, &daten) else {
+                continue;
+            };
+            if !daten.ruecksicherung_faellig(&b, jetzt()) {
+                continue;
+            }
+            fehlschlag = sichere_zurueck(&zustand).err().map(|_| Instant::now());
+            if let Ok(s) = stand(&zustand, false) {
+                melde(&app, "dienst", "app", s);
+            }
+        }
+    });
+}
+
+/// Die Server-Übersicht; fragt den Dienst, wenn ein Zugang eingerichtet ist.
+#[tauri::command]
+pub(crate) async fn dienst_stand(app: AppHandle) -> Result<Dienststand, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || stand(&app.state::<Zustand>(), true))
+        .await
+        .map_err(|e| Fehler::Dienst {
+            grund: e.to_string(),
+        })?
+}
+
+/// Legt einen neuen Zugang mit frischem Schlüssel an. Ein alter wird nur
+/// ersetzt, wenn `ersetzen` gesetzt ist; danach erkennt der Server die App
+/// erst, wenn der neue Fingerabdruck dort steht.
+#[tauri::command]
+pub(crate) fn dienst_einrichten(
+    zustand: State<'_, Zustand>,
+    adresse: String,
+    ersetzen: bool,
+) -> Result<Dienststand, Fehler> {
+    let daten = als_spielleitung(&zustand)?;
+    match daten.dienstzugang()? {
+        Some(mut z) if !ersetzen => {
+            z.adresse = pruefe_adresse(&adresse)?;
+            daten.speichere_dienstzugang(&z)?;
+        }
+        _ => daten.speichere_dienstzugang(&Dienstzugang::neu(&adresse)?)?,
+    }
+    stand(&zustand, false)
+}
+
+#[tauri::command]
+pub(crate) fn dienst_entfernen(zustand: State<'_, Zustand>) -> Result<Dienststand, Fehler> {
+    als_spielleitung(&zustand)?.entferne_dienstzugang()?;
+    stand(&zustand, false)
+}
+
+/// „Jetzt sichern“ in der Server-Übersicht.
+#[tauri::command]
+pub(crate) async fn dienst_ruecksichern(app: AppHandle) -> Result<Dienststand, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let zustand = app.state::<Zustand>();
+        sichere_zurueck(&zustand)?;
+        stand(&zustand, true)
+    })
+    .await
+    .map_err(|e| Fehler::Dienst {
+        grund: e.to_string(),
+    })?
+}
+
+/// Spielt einen Stand auf den Dienst zurück. Der Dienst nimmt ihn nur an,
+/// wenn er leer ist, etwa nach einem Neuaufsetzen des Servers.
+#[tauri::command]
+pub(crate) async fn dienst_zurueckspielen(
+    app: AppHandle,
+    datei: String,
+) -> Result<Dienststand, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let zustand = app.state::<Zustand>();
+        let daten = als_spielleitung(&zustand)?;
+        let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
+        let basis = basis(&zustand, &daten)?;
+        let (mut leser, mut schreiber) = std::io::pipe().map_err(|e| Fehler::Dienst {
+            grund: e.to_string(),
+        })?;
+        let (d, b, f) = (daten.clone(), basis.clone(), datei.clone());
+        let entschluesseln =
+            std::thread::spawn(move || d.schreibe_ruecksicherung_nach(&b, &f, &mut schreiber));
+        let gesendet = agent(true)
+            .put(format!("{}/admin/sicherung", zugang.adresse))
+            .header("Authorization", format!("Bearer {}", zugang.schluessel))
+            .send(ureq::SendBody::from_reader(&mut leser as &mut dyn Read));
+        drop(leser);
+        let gelesen = entschluesseln.join().map_err(|_| Fehler::Dienst {
+            grund: "Das Entschlüsseln ist abgebrochen.".into(),
+        })?;
+        gelesen?;
+        gesendet.map_err(netzfehler)?;
+        stand(&zustand, true)
+    })
+    .await
+    .map_err(|e| Fehler::Dienst {
+        grund: e.to_string(),
+    })?
+}

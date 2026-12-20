@@ -1199,6 +1199,28 @@ y = 60.0
   ihrem Platz neu; „Speichern unter“ und Exporte aus DeckCraft übernimmt die
   App nicht. PDF zeigt der eingebaute Betrachter, ohne Verweise.
 
+## Server (Schritt 12a)
+
+`dienst.toml` im Datenordner hält den Zugang der Spielleitung zum Vermittlungsdienst. Ist der Admin-Schutz an, liegt die Datei verschlüsselt.
+
+```toml
+adresse = "https://kaiserreich-pen-and-paper.com"
+schluessel = "…"   # 64 Hex-Zeichen, entsteht in der App
+```
+
+Auf dem Server steht in `/etc/kaiserreich/dienst.toml` unter `admin` nur der SHA-256 des Schlüssels. Die App meldet sich mit `Authorization: Bearer <schluessel>` an, immer über HTTPS.
+
+Rück-Sicherungen liegen im Sicherungsordner unter `server-<Kennung des Datenordners>/server-JJJJMMTT-HHMMSS.krs`, verschlüsselt wie der Datenordner. Entschlüsselt ist jede Datei ein Archiv des Dienstes:
+
+```text
+KRSICHER1\n
+je Datei: Länge des Pfads (u16, LE), Pfad (UTF-8, mit /), Größe (u64, LE), Inhalt
+Ende:     0 (u16)
+SHA-256 über alles davor (32 Byte)
+```
+
+Die App behält einen Stand erst, wenn sie ihn nach dem Schreiben ganz zurückgelesen und den Fingerabdruck geprüft hat. Es bleiben die 14 neuesten.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

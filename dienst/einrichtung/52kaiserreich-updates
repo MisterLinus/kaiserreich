@@ -1,0 +1,8 @@
+// /etc/apt/apt.conf.d/52kaiserreich-updates
+// Sicherheitsupdates täglich von selbst; nötige Neustarts nachts um 4 Uhr.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";

@@ -1,0 +1,18 @@
+# /etc/caddy/Caddyfile
+# Caddy nimmt die verschlüsselten Verbindungen an und holt das Zertifikat
+# selbst (über Anschluss 443, Anschluss 80 bleibt zu). Unverschlüsseltes
+# wird nicht umgeleitet, sondern abgelehnt.
+{
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+kaiserreich-pen-and-paper.com {
+	reverse_proxy 127.0.0.1:8470
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

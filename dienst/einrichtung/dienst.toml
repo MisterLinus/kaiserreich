@@ -1,0 +1,6 @@
+# /etc/kaiserreich/dienst.toml
+adresse = "127.0.0.1:8470"
+daten = "/var/lib/kaiserreich/daten"
+zustand = "/var/lib/kaiserreich/zustand.toml"
+# SHA-256 des Admin-Schlüssels aus der App der Spielleitung. Leer: keine Verwaltung.
+admin = ""

@@ -159,6 +159,22 @@ mod tests {
     }
 
     #[test]
+    fn der_server_bleibt_der_spielleitung() {
+        // Schritt 12a: Zugang, Übersicht und Rück-Sicherungen des Dienstes.
+        for b in [
+            "dienst_stand",
+            "dienst_einrichten",
+            "dienst_entfernen",
+            "dienst_ruecksichern",
+            "dienst_zurueckspielen",
+        ] {
+            assert!(alle_befehle().iter().any(|x| x == b), "„{b}“ gibt es nicht");
+            assert!(!darf(&spieler(), b), "„{b}“ ist für Spieler zu");
+            assert!(darf(&Betrachter::Spielleiter, b));
+        }
+    }
+
+    #[test]
     fn spieler_lesen_ihr_paket_ein_und_pflegen_ihre_lese_ecke() {
         // Schritt 10: Die eigene Lese-Ecke und das Einlesen des eigenen
         // Pakets sind offen, das Erstellen von Paketen nicht.

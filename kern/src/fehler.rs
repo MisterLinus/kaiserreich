@@ -210,6 +210,12 @@ pub enum Fehler {
     #[error("Es läuft bereits ein Update.")]
     UpdateLaeuft,
 
+    #[error("Der Server antwortet nicht wie erwartet: {grund}")]
+    Dienst { grund: String },
+
+    #[error("Für den Server ist noch kein Zugang eingerichtet.")]
+    DienstFehlt,
+
     #[error("Diese Sicherung wurde mit einem früheren Admin-Schutz verschlüsselt. Mit dem jetzigen Passwort lässt sie sich nicht öffnen. Um sie zurückzuspielen, schalte erst die Verschlüsselung aus und entferne den jetzigen Admin-Schutz. Danach gilt für diese Sicherung wieder das Passwort von damals.")]
     FremderSchutz,
 
@@ -331,6 +337,8 @@ impl Fehler {
             Fehler::Update { .. } => "update",
             Fehler::Netz { .. } => "netz",
             Fehler::UpdateLaeuft => "update_laeuft",
+            Fehler::Dienst { .. } => "dienst",
+            Fehler::DienstFehlt => "dienst_fehlt",
             Fehler::FremderSchutz => "fremder_schutz",
             Fehler::KeinEinspielbares => "kein_einspielbares",
             Fehler::FremderSchutzDatei => "fremder_schutz_datei",

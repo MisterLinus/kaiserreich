@@ -2055,6 +2055,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaiserreich-dienst"
+version = "0.3.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "toml",
+ "ureq",
+]
+
+[[package]]
 name = "kaiserreich-kern"
 version = "0.3.1"
 dependencies = [

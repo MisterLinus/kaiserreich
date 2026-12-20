@@ -263,9 +263,8 @@ diese neun Regeln ein:
 - KI-Arbeit ist ein Werkzeug; den Kanon entscheidet Linus.
 - Vor jeder Weitergabe zeigt die App, was das Gerät verlässt.
 - Eine KI-Verwaltung mit Profilen und Begrenzung gleichzeitiger Aufträge
-  kommt in einer eigenen Phase (E-041). Seit E-101 gilt nach Phase 3 diese
-  Reihenfolge: das große Aufräumen mit einer großen Grafik-Verbesserung, dann
-  die KI-Verwaltung, danach die Spielleitung neben TTS.
+  kommt in einer eigenen Phase (E-041). Die Reihenfolge nach Phase 3 steht
+  in Abschnitt 10 (E-107).
 
 ## 9. Technische Architektur
 
@@ -287,10 +286,15 @@ diese neun Regeln ein:
 | 1 | Grundgerüst, Fenster, Sicherheit, Updates | abgenommen (0.2.0) |
 | 2 | Wiki aus Kanka | 0.3.0 gebaut |
 | 2.5 | Nachbesserungen, Foliant, Familien | 0.3.1 gebaut, Abnahme bei Linus |
-| nach 2.5 | Wiki-Statistiken | wartet auf Go |
-| 3 | Spielerkonten, Freigaben je Spieler, Debug-Menü, Papierkorb in der Mehrfachauswahl | in Arbeit (Schritt 9 gebaut) |
-| nach 3 | Prototypen-Testansicht und Gestaltungsmenü, schrittweise | geplant |
-| 4 | Spielleiter-Assistent, Sitzungsmappe, Garvius-Nachtrag | geplant |
-| nach 4 | KI-Verwaltung mit Profilen und Agentenbegrenzung | geplant |
-| 5 | Charakterbögen, Docs und Sheets wie ArtCraft | geplant |
-| 6 | Pets | geplant |
+| 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | in Arbeit (Schritt 12a gebaut) |
+| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe), schrittweise Prototypen-Testansicht und Gestaltungsmenü | geplant |
+| 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant |
+| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
+| 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
+| 8 | Karte mit Beziehungsnetz, öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |
+| 9 | Große Bugfix-Phase | geplant |
+| 1.0.0 | Version 1.0.0 | geplant |
+
+Danach als Updates, noch ohne Reihenfolge und teils in Phasen teilbar:
+Handy-App, Nachschlagewerk, Novel, Bildwerkstatt, Online-Spieltisch,
+Cinematic, Musik, Druck/PDF und Discord-Bot (E-107).

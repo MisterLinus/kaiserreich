@@ -10,6 +10,7 @@
 
 mod berichtbefehle;
 mod debugbefehle;
+mod dienstbefehle;
 mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
@@ -87,6 +88,8 @@ struct Zustand {
     reihenfolge: Mutex<Vec<String>>,
     /// Sorgt dafür, dass immer nur eine Sicherung zugleich läuft.
     sicherungssperre: Mutex<()>,
+    /// Sorgt dafür, dass immer nur eine Rück-Sicherung vom Dienst zugleich läuft.
+    ruecksicherungssperre: Mutex<()>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1533,6 +1536,7 @@ pub fn run() {
                 geloeste_merken: AtomicBool::new(angaben.geloeste_merken),
                 reihenfolge: Mutex::new(Vec::new()),
                 sicherungssperre: Mutex::new(()),
+                ruecksicherungssperre: Mutex::new(()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1573,6 +1577,7 @@ pub fn run() {
             }
             berichtbefehle::miss_nutzung(app.handle());
             updatebefehle::pruefe_beim_start(app.handle());
+            dienstbefehle::starte_taegliche_ruecksicherung(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1642,6 +1647,11 @@ pub fn run() {
             }
         })
         .invoke_handler(mit_rollen(tauri::generate_handler![
+            dienstbefehle::dienst_stand,
+            dienstbefehle::dienst_einrichten,
+            dienstbefehle::dienst_entfernen,
+            dienstbefehle::dienst_ruecksichern,
+            dienstbefehle::dienst_zurueckspielen,
             app_info,
             datenort,
             datenordner_waehlen,

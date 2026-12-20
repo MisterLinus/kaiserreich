@@ -40,6 +40,7 @@ pub mod debug;
 pub mod effekte;
 pub mod einspielen;
 pub mod entwuerfe;
+pub mod dienstzugang;
 pub mod einstellungen;
 pub mod export;
 pub mod fehler;

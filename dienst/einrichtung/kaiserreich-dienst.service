@@ -1,0 +1,37 @@
+# /etc/systemd/system/kaiserreich-dienst.service
+# Startet den Dienst beim Hochfahren und nach jedem Absturz neu. Er läuft
+# als eigener, rechteloser Nutzer und darf nur in seinen Datenordner schreiben.
+[Unit]
+Description=Kaiserreich-Vermittlungsdienst
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/kaiserreich-dienst /etc/kaiserreich/dienst.toml
+DynamicUser=yes
+StateDirectory=kaiserreich
+StateDirectoryMode=0700
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

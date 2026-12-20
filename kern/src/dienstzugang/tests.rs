@@ -1,0 +1,171 @@
+use super::*;
+use crate::datenordner::Art;
+use crate::krypto::Kosten;
+
+/// Ein Archiv, wie es der Dienst herausgibt, mit einer Datei darin.
+fn archiv(inhalt: &[u8]) -> Vec<u8> {
+    let mut a = KENNUNG.to_vec();
+    a.extend_from_slice(&5u16.to_le_bytes());
+    a.extend_from_slice(b"a.bin");
+    a.extend_from_slice(&(inhalt.len() as u64).to_le_bytes());
+    a.extend_from_slice(inhalt);
+    a.extend_from_slice(&0u16.to_le_bytes());
+    let summe = Sha256::digest(&a);
+    a.extend_from_slice(&summe);
+    a
+}
+
+fn ordner() -> (tempfile::TempDir, Datenordner, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let daten = Datenordner::neu(tmp.path().join("Daten"));
+    daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+    let basis = tmp.path().join("Sicherungen");
+    (tmp, daten, basis)
+}
+
+const TAG: i64 = ABSTAND;
+const START: i64 = 1_797_000_000;
+
+#[test]
+fn der_zugang_speichert_nur_einen_fingerabdruck_fuer_den_server() {
+    let z = Dienstzugang::neu("https://Beispiel.test/").unwrap();
+    assert_eq!(z.adresse, "https://beispiel.test");
+    assert_eq!(z.schluessel.len(), 64);
+    assert_eq!(z.fingerabdruck().len(), 64);
+    assert_ne!(z.fingerabdruck(), z.schluessel);
+    assert_ne!(
+        Dienstzugang::neu("https://beispiel.test")
+            .unwrap()
+            .schluessel,
+        z.schluessel,
+        "jeder Zugang ist neu"
+    );
+    for schlecht in [
+        "http://beispiel.test",
+        "https://",
+        "https://a.test/pfad",
+        "https://nutzer@a.test",
+        "ftp://a.test",
+        "https://a.test?x=1",
+    ] {
+        assert!(
+            matches!(
+                Dienstzugang::neu(schlecht),
+                Err(Fehler::AdresseNichtErlaubt)
+            ),
+            "{schlecht}"
+        );
+    }
+}
+
+#[test]
+fn der_zugang_liegt_bei_eingeschaltetem_schutz_verschluesselt() {
+    let (_tmp, daten, _) = ordner();
+    assert_eq!(daten.dienstzugang().unwrap(), None);
+    let (schluessel, _) = daten
+        .richte_schutz_ein_mit("Passwort für den Test", Kosten::PROBE, Kosten::PROBE)
+        .unwrap();
+    daten.schliesse_auf(&schluessel);
+    daten
+        .setze_verschluesselung(&schluessel, true, &mut |_, _| {})
+        .unwrap();
+    let z = Dienstzugang::neu(STANDARD_ADRESSE).unwrap();
+    daten.speichere_dienstzugang(&z).unwrap();
+    let roh = fs::read(daten.wurzel.join(DATEI)).unwrap();
+    assert!(krypto::ist_verschluesselt(&roh));
+    assert!(!String::from_utf8_lossy(&roh).contains(&z.schluessel));
+    assert_eq!(daten.dienstzugang().unwrap(), Some(z));
+    daten.entferne_dienstzugang().unwrap();
+    assert_eq!(daten.dienstzugang().unwrap(), None);
+}
+
+#[test]
+fn faellig_ist_ein_stand_nach_einem_tag_und_es_bleiben_vierzehn() {
+    let (_tmp, daten, basis) = ordner();
+    assert!(
+        daten.ruecksicherung_faellig(&basis, START),
+        "ohne Stand ist einer fällig"
+    );
+    let r = daten
+        .speichere_ruecksicherung(&basis, &mut &archiv(b"erster Stand")[..], START)
+        .unwrap();
+    assert!(r.datei.starts_with("server-") && r.datei.ends_with(".krs"));
+    assert_eq!(daten.ruecksicherungen(&basis)[0].zeit, START);
+    assert!(!daten.ruecksicherung_faellig(&basis, START + TAG - 60));
+    assert!(daten.ruecksicherung_faellig(&basis, START + TAG));
+    for tag in 1..20 {
+        daten
+            .speichere_ruecksicherung(
+                &basis,
+                &mut &archiv(format!("Stand {tag}").as_bytes())[..],
+                START + tag * TAG,
+            )
+            .unwrap();
+    }
+    let liste = daten.ruecksicherungen(&basis);
+    assert_eq!(liste.len(), BEHALTEN);
+    assert_eq!(liste[0].zeit, START + 19 * TAG, "der neueste steht oben");
+    assert_eq!(
+        liste[BEHALTEN - 1].zeit,
+        START + 6 * TAG,
+        "die ältesten sind weg"
+    );
+}
+
+#[test]
+fn ein_stand_kommt_verschluesselt_an_und_genau_so_zurueck() {
+    let (_tmp, daten, basis) = ordner();
+    let (schluessel, _) = daten
+        .richte_schutz_ein_mit("Passwort für den Test", Kosten::PROBE, Kosten::PROBE)
+        .unwrap();
+    daten.schliesse_auf(&schluessel);
+    daten
+        .setze_verschluesselung(&schluessel, true, &mut |_, _| {})
+        .unwrap();
+    let original = archiv(b"geheime Daten der Spieler: xylofant");
+    let r = daten
+        .speichere_ruecksicherung(&basis, &mut &original[..], START)
+        .unwrap();
+    let roh = fs::read(daten.ruecksicherungsfach(&basis).unwrap().join(&r.datei)).unwrap();
+    assert!(
+        krypto::ist_verschluesselt(&roh),
+        "auf dem PC liegt der Stand verschlüsselt"
+    );
+    assert!(!String::from_utf8_lossy(&roh).contains("xylofant"));
+    let mut zurueck = Vec::new();
+    daten
+        .schreibe_ruecksicherung_nach(&basis, &r.datei, &mut zurueck)
+        .unwrap();
+    assert_eq!(zurueck, original);
+    assert!(matches!(
+        daten.schreibe_ruecksicherung_nach(&basis, "../x.krs", &mut Vec::new()),
+        Err(Fehler::SicherungFehlt)
+    ));
+}
+
+#[test]
+fn ein_unvollstaendiger_stand_wird_nicht_behalten() {
+    let (_tmp, daten, basis) = ordner();
+    let gut = archiv(&vec![3u8; 100_000]);
+    let mut kaputt = gut.clone();
+    kaputt[5000] ^= 1;
+    for schlecht in [
+        &gut[..gut.len() - 1],
+        &kaputt[..],
+        b"<html>Fehler</html>".as_slice(),
+        &[][..],
+    ] {
+        assert!(
+            daten
+                .speichere_ruecksicherung(&basis, &mut &schlecht[..], START)
+                .is_err()
+        );
+    }
+    assert!(daten.ruecksicherungen(&basis).is_empty());
+    let fach = daten.ruecksicherungsfach(&basis).unwrap();
+    assert_eq!(fs::read_dir(&fach).unwrap().count(), 0, "keine Reste");
+    assert!(
+        daten.ruecksicherung_faellig(&basis, START),
+        "es bleibt fällig"
+    );
+}

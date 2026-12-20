@@ -2298,8 +2298,40 @@ export function hoere<T>(
     | "protokoll"
     | "datenwechsel"
     | "wikiladen"
-    | "konten",
+    | "konten"
+    | "dienst",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
 }
+
+/* Vermittlungsdienst (Schritt 12a): Server-Übersicht und Rück-Sicherungen. */
+export interface Dienstuebersicht {
+  version: string;
+  gestartet: number;
+  belegt: number;
+  speicher_gesamt: number | null;
+  speicher_frei: number | null;
+  dateien: number;
+  letzte_rueck_sicherung: number | null;
+}
+export interface Ruecksicherung {
+  datei: string;
+  zeit: number;
+  groesse: number;
+}
+export interface Dienststand {
+  eingerichtet: boolean;
+  adresse: string;
+  fingerabdruck: string | null;
+  uebersicht: Dienstuebersicht | null;
+  problem: string | null;
+  ruecksicherungen: Ruecksicherung[];
+  ruecksicherung_problem: string | null;
+  ordner: string | null;
+}
+export const ladeDienststand = () => invoke<Dienststand>("dienst_stand");
+export const richteDienstEin = (adresse: string, ersetzen: boolean) => invoke<Dienststand>("dienst_einrichten", { adresse, ersetzen });
+export const entferneDienst = () => invoke<Dienststand>("dienst_entfernen");
+export const sichereDienstZurueck = () => invoke<Dienststand>("dienst_ruecksichern");
+export const spieleDienstZurueck = (datei: string) => invoke<Dienststand>("dienst_zurueckspielen", { datei });
