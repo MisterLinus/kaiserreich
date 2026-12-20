@@ -32,6 +32,10 @@ Spielleitung täglich auf ihren PC (siehe `datenformat.md`, „Server“).
 Alle Dateien dazu liegen in `dienst/einrichtung/`, jede mit ihrem Platz auf
 dem Server in der ersten Zeile.
 
+## Firewall bei Netcup
+
+Netcup sperrt ab Werk ausgehende Mail-Anschlüsse (Regelgruppe „netcup Mail block“ im Server Control Panel unter Firewall). Linus hat sie am 20.12.2026 gelöscht, damit die Reset-Mails über smtp.protonmail.ch:587 hinausgehen. Nach einem Neuaufsetzen dort nachsehen.
+
 ## Den Dienst neu bauen und einspielen
 
 ```
