@@ -63,6 +63,14 @@ describe("Wiki für Spieler hochladen", () => {
     expect(screen.getByText(/Passwort zurücksetzen/)).toBeTruthy();
   });
 
+  it("sagt ohne Spielerkonten, warum nichts hochging", async () => {
+    vi.mocked(ladeWikiHoch).mockResolvedValue({ konten: 0, unveraendert: 0, neue_teile: 0, bytes: 0, entfernte_teile: 0, zu_gross: [], ohne_schluessel: [] });
+    render(WikiHochladenKarte);
+    await fireEvent.click(screen.getByRole("button", { name: "Wiki für Spieler hochladen" }));
+    expect(await screen.findByText(/noch kein Spielerkonto gibt/)).toBeTruthy();
+    expect(screen.queryByText(/schon alles aktuell/)).toBeNull();
+  });
+
   it("zeigt eine Absage des Servers", async () => {
     vi.mocked(ladeWikiHoch).mockRejectedValue({ art: "server_weg", grund: "keine Verbindung" });
     render(WikiHochladenKarte);

@@ -45,6 +45,10 @@
   }
 
   function zusammenfassung(h: Hochgeladen): string {
+    if (h.konten === 0 && h.unveraendert === 0)
+      return h.ohne_schluessel.length > 0
+        ? "Es gab nichts hochzuladen: Kein Spielerkonto kann schon etwas bekommen (siehe unten)."
+        : "Es gab nichts hochzuladen, weil es noch kein Spielerkonto gibt. Lege unter Spielerkonten eines an, dann lädt dieser Knopf das Wiki für es hoch.";
     if (h.konten === 0 && h.neue_teile === 0) return "Auf dem Server war schon alles aktuell.";
     const teile = [
       h.konten === 1 ? "1 Spieler bekommt einen neuen Stand" : `${h.konten} Spieler bekommen einen neuen Stand`,
