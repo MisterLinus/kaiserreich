@@ -287,7 +287,7 @@ diese neun Regeln ein:
 | 2 | Wiki aus Kanka | 0.3.0 gebaut |
 | 2.5 | Nachbesserungen, Foliant, Familien | 0.3.1 gebaut, Abnahme bei Linus |
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | in Arbeit (Schritt 12a gebaut) |
-| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt), schrittweise Prototypen-Testansicht und Gestaltungsmenü | geplant |
+| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | geplant |
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant |
 | 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
