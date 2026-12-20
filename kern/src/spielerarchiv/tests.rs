@@ -1,0 +1,404 @@
+//! Prüfungen für das gemeinsame Archiv (Schritt 12c). Alle Daten sind
+//! erfunden; der Server ist hier eine Liste im Speicher. Den echten Dienst
+//! prüfen die Tests der App (`src-tauri/src/archiv_tests.rs`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::krypto::Kosten;
+use crate::spielerpaket::tests::{JETZT, Welt, welt};
+use crate::wiki::tests::{CODEWORT, artikel};
+
+/// Was auf dem Server läge.
+#[derive(Default)]
+struct Server {
+    teile: BTreeMap<String, Vec<u8>>,
+    /// Konto: erlaubte Teile, Stand, verschlossener Bund.
+    buende: BTreeMap<String, (BTreeSet<String>, String, Vec<u8>)>,
+    hochgeladen: usize,
+}
+
+impl Server {
+    fn lade_hoch(&mut self, daten: &Datenordner, plan: &Archivplan) {
+        for t in &plan.teile {
+            if !self.teile.contains_key(&t.id) {
+                self.teile.insert(t.id.clone(), t.verschlossen().unwrap());
+                self.hochgeladen += 1;
+            }
+        }
+        for b in &plan.buende {
+            let l = u32::from_le_bytes(b.inhalt[..4].try_into().unwrap()) as usize;
+            let kopf: serde_json::Value = serde_json::from_slice(&b.inhalt[4..4 + l]).unwrap();
+            let teile: BTreeSet<String> = kopf["teile"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t.as_str().unwrap().to_string())
+                .collect();
+            assert!(teile.iter().all(|t| self.teile.contains_key(t)));
+            self.buende.insert(
+                b.konto.clone(),
+                (teile, b.stand.clone(), b.inhalt[4 + l..].to_vec()),
+            );
+            daten.merke_spielerarchiv(b).unwrap();
+        }
+    }
+
+    /// Alles, was der Server speichert, als ein Text.
+    fn alles(&self) -> String {
+        let mut roh = Vec::new();
+        for t in self.teile.values() {
+            roh.extend_from_slice(t);
+        }
+        for (teile, stand, bund) in self.buende.values() {
+            roh.extend_from_slice(format!("{teile:?}{stand}").as_bytes());
+            roh.extend_from_slice(bund);
+        }
+        String::from_utf8_lossy(&roh).to_lowercase()
+    }
+
+    /// Lädt wie die Spieler-App, aber höchstens `bis` Teile.
+    fn gleiche_ab(&self, sp: &Datenordner, konto: &Kennung, bis: usize) -> Option<Archivergebnis> {
+        let (erlaubt, _, bund) = &self.buende[konto.als_str()];
+        let mut a = sp.beginne_archivabgleich(bund).unwrap();
+        for id in a.fehlende().into_iter().take(bis) {
+            assert!(erlaubt.contains(&id), "der Server gibt nur Erlaubtes");
+            a.lege_ab(sp, &id, &self.teile[&id]).unwrap();
+        }
+        if !a.fehlende().is_empty() {
+            return None;
+        }
+        Some(a.schliesse(sp, JETZT).unwrap())
+    }
+
+    fn fehlende(&self, sp: &Datenordner, konto: &Kennung) -> Vec<String> {
+        sp.beginne_archivabgleich(&self.buende[konto.als_str()].2)
+            .unwrap()
+            .fehlende()
+    }
+}
+
+/// Ein Spielerordner, wie ihn die Einladung über den Server anlegt, mit
+/// dem Kontoschlüssel im Bund (angemeldet).
+fn spielerordner(w: &Welt, konto: &Kennung, name: &str) -> Datenordner {
+    let pk = w.daten.paketkonto(konto).unwrap();
+    let sp = Datenordner::neu(w._tmp.path().join(name).join("Kaiserreich-Daten"));
+    sp.lege_spielerkonto_ab(&pk.kontoakte).unwrap();
+    let id = schluessel_id(konto, pk.generation);
+    krypto::merke_schluessel(id, pk.schluessel.clone());
+    krypto::verschluessle_unter(&sp.wurzel, id);
+    sp
+}
+
+fn zweites_konto(w: &Welt) -> Kennung {
+    w.daten
+        .lege_konto_an_mit("carl", "Carl", &[], JETZT, Kosten::PROBE, Kosten::PROBE)
+        .unwrap()
+        .konto
+        .kennung
+}
+
+fn bund_von<'a>(plan: &'a Archivplan, konto: &Kennung) -> &'a Archivbund {
+    plan.buende
+        .iter()
+        .find(|b| b.konto == konto.als_str())
+        .unwrap()
+}
+
+/// Öffnet den Bund wie die Spieler-App, mit dem Kontoschlüssel.
+fn offener_bund(w: &Welt, b: &Archivbund) -> Bund {
+    let konto = Kennung::parse(&b.konto).unwrap();
+    let pk = w.daten.paketkonto(&konto).unwrap();
+    krypto::merke_schluessel(schluessel_id(&konto, pk.generation), pk.schluessel);
+    let l = u32::from_le_bytes(b.inhalt[..4].try_into().unwrap()) as usize;
+    let offen = krypto::entschluessle(&b.inhalt[4 + l..], Path::new("bund")).unwrap();
+    serde_json::from_slice(&offen).unwrap()
+}
+
+fn medienteil(plan: &Archivplan, endung: &str) -> String {
+    plan.teile
+        .iter()
+        .find(|t| t.pfad.ends_with(endung))
+        .unwrap_or_else(|| panic!("{endung} fehlt"))
+        .id
+        .clone()
+}
+
+fn aendere(w: &Welt, rel: &str, von: &str, nach: &str) {
+    let pfad = w.bereich.artikel_ordner().join(rel);
+    let text = ablage::lies_text(&pfad).unwrap();
+    assert!(text.contains(von), "{rel}: {von}");
+    ablage::schreibe_atomar(&pfad, text.replace(von, nach).as_bytes()).unwrap();
+}
+
+#[test]
+fn auf_dem_server_steht_kein_geheimnis_und_jedes_bild_nur_einmal() {
+    let w = welt();
+    let carl = zweites_konto(&w);
+    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    assert_eq!(plan.buende.len(), 2);
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &plan);
+
+    // Der Server sieht nichts offen: weder Geheimes noch Offenes.
+    let alles = server.alles();
+    for wort in [CODEWORT, "graf offen", "offenes bild", "testwelt", "bena"] {
+        assert!(!alles.contains(wort), "{wort} steht offen auf dem Server");
+    }
+    // Auch geöffnet mit allen Schlüsseln aus Benas Bund steht kein Geheimnis darin.
+    let bund = offener_bund(&w, bund_von(&plan, &w.konto));
+    let mut offen = String::new();
+    for (pfad, e) in &bund.dateien {
+        let s = Schluessel::aus(&schutz::aus_hex(&e.schluessel).unwrap()).unwrap();
+        let b = oeffne(&s, &server.teile[&e.teil], Path::new(pfad)).unwrap();
+        offen.push_str(&format!("== {pfad}\n{}\n", String::from_utf8_lossy(&b)));
+    }
+    let offen = offen.to_lowercase();
+    if let Some(stelle) = offen.find(CODEWORT) {
+        panic!(
+            "Das Codewort steht im Bund:\n{}",
+            &offen[stelle.saturating_sub(300)..(stelle + 100).min(offen.len())]
+        );
+    }
+    assert!(offen.contains("graf offen") && offen.contains("offenes bild"));
+    assert!(!offen.contains("altstand"), "keine Bearbeitungsstände");
+
+    // Das Bild, das beide sehen, liegt genau einmal da und steht in beiden Bünden.
+    let bild = medienteil(&plan, "medien/orte/offen.png");
+    assert_eq!(plan.teile.iter().filter(|t| t.id == bild).count(), 1);
+    assert!(server.buende[w.konto.als_str()].0.contains(&bild));
+    assert!(server.buende[carl.als_str()].0.contains(&bild));
+    // Das geheime Bild reist verschlossen mit, ohne Pfad und Schlüssel.
+    let geheim = medienteil(&plan, "medien/karten/xylofant.png");
+    assert!(bund.gesperrt.contains(&geheim));
+    assert!(bund.dateien.values().all(|e| e.teil != geheim));
+    assert!(server.buende[w.konto.als_str()].0.contains(&geheim));
+    // Unbenutzte Bilder bleiben daheim.
+    assert!(!plan.teile.iter().any(|t| t.pfad.contains("unbenutzt")));
+
+    // Ein zweites Hochladen ohne Änderung schickt nichts Neues.
+    let nochmal = w.daten.plane_spielerarchiv(JETZT + 10).unwrap();
+    assert!(nochmal.buende.iter().all(|b| b.unveraendert));
+    let vorher = server.hochgeladen;
+    server.lade_hoch(&w.daten, &nochmal);
+    assert_eq!(server.hochgeladen, vorher);
+}
+
+#[test]
+fn ein_spieler_kann_fremde_teile_nicht_oeffnen() {
+    let w = welt();
+    let carl = zweites_konto(&w);
+    std::fs::write(
+        w.bereich.artikel_ordner().join("Welt/Brief.md"),
+        artikel(
+            "brief0001",
+            "Brief an Bena",
+            "ereignisse",
+            "",
+            "",
+            "Nur Bena liest vom Schattenpakt.",
+        )
+        .replace(
+            "sicht: alle",
+            &format!("sicht:\n  spieler: [{}]", w.konto.als_str()),
+        ),
+    )
+    .unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let bena = offener_bund(&w, bund_von(&plan, &w.konto));
+    let carls = offener_bund(&w, bund_von(&plan, &carl));
+    let brief = &bena
+        .dateien
+        .iter()
+        .find(|(p, _)| p.ends_with("brief0001.md"))
+        .unwrap()
+        .1
+        .teil;
+    assert!(!carls.dateien.values().any(|e| &e.teil == brief));
+    assert!(!bund_von(&plan, &carl).teile.contains(brief));
+    // Selbst mit dem Teil in der Hand öffnet keiner von Carls Schlüsseln ihn.
+    let teil = plan
+        .teile
+        .iter()
+        .find(|t| &t.id == brief)
+        .unwrap()
+        .verschlossen()
+        .unwrap();
+    for e in carls.dateien.values() {
+        let s = Schluessel::aus(&schutz::aus_hex(&e.schluessel).unwrap()).unwrap();
+        assert!(oeffne(&s, &teil, Path::new("x")).is_err());
+    }
+    // Und Carls Bund lässt sich ohne seinen Kontoschlüssel nicht lesen.
+    let pk = w.daten.paketkonto(&carl).unwrap();
+    krypto::vergiss_schluessel(schluessel_id(&carl, pk.generation));
+    let roh = &bund_von(&plan, &carl).inhalt;
+    let l = u32::from_le_bytes(roh[..4].try_into().unwrap()) as usize;
+    assert!(krypto::entschluessle(&roh[4 + l..], Path::new("bund")).is_err());
+}
+
+#[test]
+fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+
+    // Erst-Download: alles.
+    let alle = server.fehlende(&sp, &w.konto);
+    assert!(alle.len() > 5, "{alle:?}");
+    let ergebnis = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(ergebnis.welten, vec!["Testwelt".to_string()]);
+    assert!(ergebnis.neu > 3);
+    assert_eq!(sp.archivstand().as_deref(), Some(ergebnis.stand.as_str()));
+    let bereich = sp
+        .arbeitsbereiche()
+        .unwrap()
+        .into_iter()
+        .find_map(|e| e.ergebnis.ok())
+        .unwrap();
+    let graf = bereich.artikel_ordner().join("graf00001.md");
+    assert!(
+        krypto::datei_ist_verschluesselt(&graf),
+        "beim Spieler liegt alles verschlüsselt"
+    );
+    // Offline lesbar: ohne Server, nur mit seinem Schlüssel.
+    assert!(ablage::lies_text(&graf).unwrap().contains("Graf Offen"));
+    assert_eq!(
+        ablage::lies_bytes(&bereich.medien_ordner().join("orte/offen.png")).unwrap(),
+        b"offenes Bild"
+    );
+    let karte = bereich.medien_ordner().join("karten/xylofant.png");
+    assert!(
+        !karte.exists(),
+        "das geheime Bild liegt nur verschlossen da"
+    );
+    assert_eq!(
+        std::fs::read_dir(sp.wurzel.join(GESPERRT)).unwrap().count(),
+        1
+    );
+    assert!(
+        server.fehlende(&sp, &w.konto).is_empty(),
+        "nichts fehlt mehr"
+    );
+
+    // Eine Änderung: nur dieser eine Teil kommt.
+    aendere(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kennt",
+        "treu und fürchtet",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 100).unwrap();
+    assert!(!bund_von(&plan, &w.konto).unveraendert);
+    server.lade_hoch(&w.daten, &plan);
+    let fehlend = server.fehlende(&sp, &w.konto);
+    assert_eq!(fehlend.len(), 1, "{fehlend:?}");
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!((e.neu, e.geaendert, e.entfernt), (0, 1, 0));
+    assert!(ablage::lies_text(&graf).unwrap().contains("fürchtet"));
+    assert_eq!(sp.neu_fuer_dich().eintraege.len(), 1);
+
+    // Die Karte wird frei: Das Bild ist schon da, nur der Schlüssel kommt.
+    aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
+    let plan = w.daten.plane_spielerarchiv(JETZT + 200).unwrap();
+    let bild = medienteil(&plan, "medien/karten/xylofant.png");
+    server.lade_hoch(&w.daten, &plan);
+    let fehlend = server.fehlende(&sp, &w.konto);
+    // Der Artikel der Karte, dazu der Graf, der jetzt auf sie verweist.
+    assert!(!fehlend.is_empty() && fehlend.len() <= 2, "{fehlend:?}");
+    assert!(!fehlend.contains(&bild), "das Bild kommt nicht noch einmal");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(
+        ablage::lies_bytes(&karte).unwrap(),
+        b"geheimes Bild vom xylofant"
+    );
+    assert_eq!(
+        std::fs::read_dir(sp.wurzel.join(GESPERRT)).unwrap().count(),
+        0,
+        "das verschlossene Bild ist aufgegangen"
+    );
+
+    // Entzug: Der Graf ist wieder geheim.
+    let graf_vorher = bund_von(&w.daten.plane_spielerarchiv(JETZT + 250).unwrap(), &w.konto)
+        .teile
+        .clone();
+    aendere(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "sicht: alle",
+        "sicht: spielleiter",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 300).unwrap();
+    server.lade_hoch(&w.daten, &plan);
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(e.entfernt >= 1);
+    assert!(!graf.exists(), "der entzogene Artikel ist beim Spieler weg");
+    // Eine neue Fassung bekommt einen neuen Teil, und den darf er nicht laden.
+    aendere(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und fürchtet",
+        "treu und hasst",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 400).unwrap();
+    let erlaubt = &bund_von(&plan, &w.konto).teile;
+    let neue_teile: Vec<&Archivteil> = plan
+        .teile
+        .iter()
+        .filter(|t| !graf_vorher.contains(&t.id) && t.pfad.ends_with("graf00001.md"))
+        .collect();
+    assert!(neue_teile.iter().all(|t| !erlaubt.contains(&t.id)));
+    let bund = offener_bund(&w, bund_von(&plan, &w.konto));
+    assert!(!bund.dateien.keys().any(|p| p.ends_with("graf00001.md")));
+}
+
+#[test]
+fn ein_abgebrochener_download_geht_weiter_ohne_fertiges_neu_zu_laden() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    let alle = server.fehlende(&sp, &w.konto);
+    // Abbruch nach drei Teilen.
+    assert!(server.gleiche_ab(&sp, &w.konto, 3).is_none());
+    assert_eq!(
+        sp.archivstand(),
+        None,
+        "der Stand gilt erst, wenn alles da ist"
+    );
+    let rest = server.fehlende(&sp, &w.konto);
+    assert_eq!(rest.len(), alle.len() - 3);
+    assert!(rest.iter().all(|t| alle.contains(t)));
+    assert!(server.gleiche_ab(&sp, &w.konto, usize::MAX).is_some());
+    assert!(server.fehlende(&sp, &w.konto).is_empty());
+}
+
+#[test]
+fn ein_fremder_oder_veraenderter_bund_wird_abgelehnt() {
+    let w = welt();
+    let carl = zweites_konto(&w);
+    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &plan);
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    // Carls Schlüssel liegt hier im gemeinsamen Bund der Prüfung; trotzdem
+    // nimmt Benas App Carls Bund nicht an.
+    assert!(matches!(
+        sp.beginne_archivabgleich(&server.buende[carl.als_str()].2),
+        Err(Fehler::ArchivPasstNicht)
+    ));
+    let mut kaputt = server.buende[w.konto.als_str()].2.clone();
+    let n = kaputt.len() - 5;
+    kaputt[n] ^= 1;
+    assert!(matches!(
+        sp.beginne_archivabgleich(&kaputt),
+        Err(Fehler::ArchivPasstNicht)
+    ));
+    // Ein vertauschter Teil fällt an der Prüfsumme auf.
+    let mut a = sp
+        .beginne_archivabgleich(&server.buende[w.konto.als_str()].2)
+        .unwrap();
+    let f = a.fehlende();
+    let (eins, zwei) = (&f[0], &f[1]);
+    assert!(a.lege_ab(&sp, eins, &server.teile[zwei]).is_err());
+}

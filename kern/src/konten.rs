@@ -639,6 +639,21 @@ impl Datenordner {
         })
     }
 
+    /// Die Konten, die einen Bund im gemeinsamen Archiv bekommen (Schritt
+    /// 12c): nicht gelöscht und nicht gesperrt.
+    pub(crate) fn archivkonten(&self) -> Ergebnis<Vec<Kennung>> {
+        Ok(self
+            .lies_konten()?
+            .map(|a| {
+                a.konten
+                    .iter()
+                    .filter(|k| k.geloescht.is_none() && !k.gesperrt)
+                    .map(|k| k.kennung.clone())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// Wie oft ein Konto zurückgesetzt wurde; `None`, wenn es das Konto
     /// nicht gibt.
     pub(crate) fn kontogeneration(&self, kennung: &Kennung) -> Option<u32> {

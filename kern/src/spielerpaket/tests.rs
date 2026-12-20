@@ -9,8 +9,8 @@ use crate::datenordner::Art;
 use crate::krypto::Kosten;
 use crate::wiki::tests::{CODEWORT, artikel, codewortwelt};
 
-const JETZT: u64 = 1_800_000_000;
-const ADMIN: &str = "Admin Passwort 1";
+pub(crate) const JETZT: u64 = 1_800_000_000;
+pub(crate) const ADMIN: &str = "Admin Passwort 1";
 const SPIELER: &str = "Bena Passwort 1";
 
 fn kopiere(von: &Path, nach: &Path) {
@@ -25,17 +25,17 @@ fn kopiere(von: &Path, nach: &Path) {
     }
 }
 
-struct Welt {
-    _tmp: tempfile::TempDir,
-    daten: Datenordner,
-    bereich: Arbeitsbereich,
-    konto: Kennung,
-    startkennwort: String,
+pub(crate) struct Welt {
+    pub(crate) _tmp: tempfile::TempDir,
+    pub(crate) daten: Datenordner,
+    pub(crate) bereich: Arbeitsbereich,
+    pub(crate) konto: Kennung,
+    pub(crate) startkennwort: String,
 }
 
 /// Die Codewort-Welt aus Schritt 4c als verschlüsselter Datenordner der
 /// Spielleitung, mit Bildern und einem Konto „bena“.
-fn welt() -> Welt {
+pub(crate) fn welt() -> Welt {
     let (artikelort, _v, aufbau) = codewortwelt();
     let tmp = tempfile::tempdir().unwrap();
     let daten = Datenordner::neu(tmp.path().join("Spielleitung"));

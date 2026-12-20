@@ -1,0 +1,284 @@
+//! Das gemeinsame Archiv (Schritt 12c): die App der Spielleitung lädt das
+//! Wiki als verschlossene Teile hoch, die App eines Spielers holt, was ihr
+//! fehlt. Die Regeln stehen im Kern (`kern/src/spielerarchiv.rs`), der Weg
+//! zum Dienst in `fernkonten.rs`.
+//!
+//! Hochgeladen wird in 12c auf Knopfdruck. Die Spieler-App schaut nach der
+//! Anmeldung und danach alle fünf Minuten, ob es einen neuen Stand gibt.
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use kaiserreich_kern::Fehler;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::dienstzugang::Dienstzugang;
+use kaiserreich_kern::spielerarchiv::Archivergebnis;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+use crate::fernkonten::{self as fk, Fern};
+use crate::{Zustand, geraet, melde, sperre};
+
+/// Wie weit ein Hochladen oder Laden ist.
+#[derive(Debug, Clone, Default, Serialize)]
+pub(crate) struct Archivlage {
+    /// „hochladen“ oder „laden“, solange etwas läuft.
+    pub laeuft: Option<String>,
+    pub fertig: usize,
+    pub gesamt: usize,
+    /// Was beim letzten Mal schiefging.
+    pub problem: Option<String>,
+    /// Wann zuletzt alles da war (Spieler) oder hochgeladen wurde.
+    pub zuletzt: Option<u64>,
+}
+
+/// Was beim Hochladen geschah.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Hochgeladen {
+    /// Konten mit neuem Stand.
+    pub konten: usize,
+    /// Konten, für die sich nichts geändert hat.
+    pub unveraendert: usize,
+    pub neue_teile: usize,
+    pub bytes: u64,
+    pub entfernte_teile: usize,
+    /// Dateien über 200 MB, die daheim bleiben.
+    pub zu_gross: Vec<String>,
+    /// Konten von vor Schritt 10, die erst „Passwort zurücksetzen“ brauchen.
+    pub ohne_schluessel: Vec<String>,
+}
+
+/// Lädt hoch, was sich geändert hat. `schritt` bekommt (fertig, gesamt).
+pub(crate) fn lade_wiki_hoch(
+    fern: &Fern,
+    daten: &Datenordner,
+    zugang: &Dienstzugang,
+    jetzt: u64,
+    schritt: &mut dyn FnMut(usize, usize),
+) -> Result<Hochgeladen, Fehler> {
+    let plan = daten.plane_spielerarchiv(jetzt)?;
+    let ids: Vec<String> = plan.teile.iter().map(|t| t.id.clone()).collect();
+    let fehlende: std::collections::BTreeSet<String> = fk::fehlende_teile(fern, zugang, &ids)?
+        .into_iter()
+        .collect();
+    let staende = fk::archivstaende(fern, zugang)?;
+    let neue: Vec<_> = plan
+        .buende
+        .iter()
+        .filter(|b| !b.unveraendert || staende.get(&b.konto) != Some(&b.stand))
+        .collect();
+    let gesamt = fehlende.len() + neue.len();
+    schritt(0, gesamt);
+    let mut bytes = 0u64;
+    let mut fertig = 0;
+    for t in plan.teile.iter().filter(|t| fehlende.contains(&t.id)) {
+        let inhalt = t.verschlossen()?;
+        bytes += inhalt.len() as u64;
+        fk::lade_teil_hoch(fern, zugang, &t.id, &inhalt)?;
+        fertig += 1;
+        schritt(fertig, gesamt);
+    }
+    for b in &neue {
+        fk::lade_bund_hoch(fern, zugang, &b.konto, &b.inhalt)?;
+        daten.merke_spielerarchiv(b)?;
+        fertig += 1;
+        schritt(fertig, gesamt);
+    }
+    let konten: Vec<String> = plan.buende.iter().map(|b| b.konto.clone()).collect();
+    let entfernte_teile = fk::raeume_archiv_auf(fern, zugang, &konten)?;
+    Ok(Hochgeladen {
+        konten: neue.len(),
+        unveraendert: plan.buende.len() - neue.len(),
+        neue_teile: fehlende.len(),
+        bytes,
+        entfernte_teile,
+        zu_gross: plan.zu_gross,
+        ohne_schluessel: plan.ohne_schluessel,
+    })
+}
+
+/// Holt beim Spieler, was fehlt. `None`, wenn es nichts Neues gibt.
+pub(crate) fn hole_wiki(
+    fern: &Fern,
+    daten: &Datenordner,
+    sitzung: &str,
+    jetzt: u64,
+    schritt: &mut dyn FnMut(usize, usize),
+) -> Result<Option<Archivergebnis>, Fehler> {
+    let Some(stand) = fk::archivstand(fern, sitzung)? else {
+        return Ok(None);
+    };
+    if daten.archivstand().as_deref() == Some(stand.as_str()) {
+        return Ok(None);
+    }
+    let roh = fk::hole_bund(fern, sitzung)?.ok_or(Fehler::ArchivUnvollstaendig)?;
+    let mut abgleich = daten.beginne_archivabgleich(&roh)?;
+    let fehlende = abgleich.fehlende();
+    schritt(0, fehlende.len());
+    for (i, id) in fehlende.iter().enumerate() {
+        // Fehlt ein Teil, lädt die Spielleitung gerade hoch: später weiter.
+        let teil = fk::hole_teil(fern, sitzung, id)?.ok_or(Fehler::ArchivUnvollstaendig)?;
+        abgleich.lege_ab(daten, id, &teil)?;
+        schritt(i + 1, fehlende.len());
+    }
+    abgleich.schliesse(daten, jetzt).map(Some)
+}
+
+/// Für die Rück-Sicherung: Holt die Teile, die hier noch fehlen, und
+/// liefert die Liste aller Teile auf dem Server.
+pub(crate) fn sichere_teile(
+    fern: &Fern,
+    daten: &Datenordner,
+    zugang: &Dienstzugang,
+    basis: &Path,
+) -> Result<Vec<String>, Fehler> {
+    let alle = fk::alle_teile(fern, zugang)?;
+    for id in daten.fehlende_sicherungsteile(basis, &alle) {
+        if let Some(b) = fk::hole_sicherungsteil(fern, zugang, &id)? {
+            daten.speichere_sicherungsteil(basis, &id, &b)?;
+        }
+    }
+    Ok(alle)
+}
+
+fn setze(zustand: &Zustand, tat: impl FnOnce(&mut Archivlage)) {
+    tat(&mut sperre(&zustand.archiv));
+}
+
+/// Meldet den Fortschritt höchstens alle Viertelsekunde an die Oberfläche.
+fn melder<'a>(app: &'a AppHandle, zustand: &'a Zustand) -> impl FnMut(usize, usize) + 'a {
+    let mut zuletzt: Option<Instant> = None;
+    move |fertig, gesamt| {
+        setze(zustand, |l| (l.fertig, l.gesamt) = (fertig, gesamt));
+        if fertig == gesamt || zuletzt.is_none_or(|z| z.elapsed() > Duration::from_millis(250)) {
+            zuletzt = Some(Instant::now());
+            melde(app, "spielerarchiv", "app", sperre(&zustand.archiv).clone());
+        }
+    }
+}
+
+fn spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
+    if sperre(&zustand.anmeldung).is_none() || sperre(&zustand.spieler).is_some() {
+        return Err(Fehler::NurSpielleitung);
+    }
+    zustand.datenordner()
+}
+
+/// „Wiki für Spieler hochladen“.
+#[tauri::command]
+pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let zustand = app.state::<Zustand>();
+        let daten = spielleitung(&zustand)?;
+        let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
+        // Nicht zugleich mit der Rück-Sicherung: Die soll einen ganzen Stand sehen.
+        let _sperre = sperre(&zustand.ruecksicherungssperre);
+        setze(&zustand, |l| {
+            *l = Archivlage {
+                laeuft: Some("hochladen".into()),
+                zuletzt: l.zuletzt,
+                ..Default::default()
+            }
+        });
+        let ergebnis = lade_wiki_hoch(
+            &Fern::neu(&zugang.adresse),
+            &daten,
+            &zugang,
+            geraet::jetzt(),
+            &mut melder(&app, &zustand),
+        );
+        setze(&zustand, |l| {
+            l.laeuft = None;
+            l.problem = ergebnis.as_ref().err().map(|f| f.to_string());
+            if ergebnis.is_ok() {
+                l.zuletzt = Some(geraet::jetzt());
+            }
+        });
+        melde(
+            &app,
+            "spielerarchiv",
+            "app",
+            sperre(&zustand.archiv).clone(),
+        );
+        ergebnis
+    })
+    .await
+    .map_err(|e| Fehler::Dienst {
+        grund: e.to_string(),
+    })?
+}
+
+/// Wie weit Hochladen oder Laden sind.
+#[tauri::command]
+pub(crate) fn archiv_lage(zustand: tauri::State<'_, Zustand>) -> Archivlage {
+    sperre(&zustand.archiv).clone()
+}
+
+/// Holt beim angemeldeten Spieler den neuen Stand, falls es einen gibt.
+/// Läuft schon ein Abgleich, tut es nichts.
+pub(crate) fn gleiche_wiki_ab(app: &AppHandle) -> Result<Option<Archivergebnis>, Fehler> {
+    let zustand = app.state::<Zustand>();
+    let Some((daten, fern, sitzung, _)) = crate::fernbefehle::mit_server(&zustand) else {
+        return Ok(None);
+    };
+    if zustand
+        .archiv_laeuft
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    setze(&zustand, |l| {
+        l.laeuft = Some("laden".into());
+        (l.fertig, l.gesamt) = (0, 0);
+    });
+    let ergebnis = hole_wiki(
+        &fern,
+        &daten,
+        &sitzung,
+        geraet::jetzt(),
+        &mut melder(app, &zustand),
+    );
+    setze(&zustand, |l| {
+        l.laeuft = None;
+        l.problem = match &ergebnis {
+            // Ohne Netz läuft die App mit dem letzten Stand weiter.
+            Err(Fehler::ServerWeg { .. }) | Ok(_) => None,
+            Err(f) => Some(f.to_string()),
+        };
+        if ergebnis.is_ok() {
+            l.zuletzt = Some(geraet::jetzt());
+        }
+    });
+    zustand.archiv_laeuft.store(false, Ordering::SeqCst);
+    if matches!(ergebnis, Ok(Some(_))) {
+        melde(app, "arbeitsbereiche", "app", ());
+    }
+    melde(app, "spielerarchiv", "app", sperre(&zustand.archiv).clone());
+    ergebnis
+}
+
+/// Im Hintergrund, damit die Oberfläche frei bleibt.
+pub(crate) fn gleiche_wiki_ab_im_hintergrund(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = gleiche_wiki_ab(&app);
+    });
+}
+
+/// „Jetzt abgleichen“ beim Spieler.
+#[tauri::command]
+pub(crate) async fn spieler_archiv_abgleichen(
+    app: AppHandle,
+) -> Result<Option<Archivergebnis>, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || gleiche_wiki_ab(&app))
+        .await
+        .map_err(|e| Fehler::Dienst {
+            grund: e.to_string(),
+        })?
+}
+
+#[cfg(test)]
+#[path = "archiv_tests.rs"]
+mod tests;

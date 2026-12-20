@@ -59,12 +59,22 @@ pub fn belegt(wurzel: &Path) -> u64 {
 
 /// Schreibt alles unter `wurzel` als Archiv. Liefert die Zahl der Dateien.
 pub fn schreibe(wurzel: &Path, ziel: impl Write) -> io::Result<usize> {
+    schreibe_ohne(wurzel, ziel, &|_| false)
+}
+
+/// Wie [`schreibe`], aber ohne die Dateien, für die `ohne` zutrifft.
+pub fn schreibe_ohne(
+    wurzel: &Path,
+    ziel: impl Write,
+    ohne: &dyn Fn(&str) -> bool,
+) -> io::Result<usize> {
     let mut ziel = Pruefend {
         innen: ziel,
         summe: Sha256::new(),
     };
     ziel.write_all(KENNUNG)?;
-    let liste = dateien(wurzel)?;
+    let mut liste = dateien(wurzel)?;
+    liste.retain(|(rel, _, _)| !ohne(rel));
     for (rel, pfad, _) in &liste {
         let mut datei = fs::File::open(pfad)?;
         let groesse = datei.metadata()?.len();

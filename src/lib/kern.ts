@@ -2307,6 +2307,7 @@ export function hoere<T>(
     | "konten"
     | "dienst"
     | "serverkonten"
+    | "spielerarchiv"
     | "abgemeldet",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
@@ -2398,3 +2399,33 @@ export const benenneGeraetUm = (kennung: string, name: string) => invoke<Geraet[
 export const meldeGeraeteAb = (kennung: string | null) => invoke<Geraet[]>("spieler_geraete_abmelden", { kennung });
 /** Die Version, die der Server verlangt, wenn diese App zu alt ist. */
 export const ladePflichtversion = () => invoke<string | null>("pflichtversion");
+
+/* Das gemeinsame Archiv (Schritt 12c). */
+export interface Archivlage {
+  /** „hochladen“ oder „laden“, solange etwas läuft. */
+  laeuft: string | null;
+  fertig: number;
+  gesamt: number;
+  problem: string | null;
+  /** Wann zuletzt alles da war (Spieler) oder hochgeladen wurde. */
+  zuletzt: number | null;
+}
+export interface Hochgeladen {
+  konten: number;
+  unveraendert: number;
+  neue_teile: number;
+  bytes: number;
+  entfernte_teile: number;
+  zu_gross: string[];
+  ohne_schluessel: string[];
+}
+export interface Archivergebnis {
+  stand: string;
+  welten: string[];
+  neu: number;
+  geaendert: number;
+  entfernt: number;
+}
+export const ladeArchivlage = () => invoke<Archivlage>("archiv_lage");
+export const ladeWikiHoch = () => invoke<Hochgeladen>("archiv_hochladen");
+export const gleicheWikiAb = () => invoke<Archivergebnis | null>("spieler_archiv_abgleichen");

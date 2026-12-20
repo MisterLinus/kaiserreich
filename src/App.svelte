@@ -247,6 +247,12 @@
         <span class="text">Wiki wird geladen: {z.wikiLaden.fertig.toLocaleString("de-DE")} von {z.wikiLaden.gesamt.toLocaleString("de-DE")}</span>
       </div>
     {/if}
+    {#if z.archivLaden && !(ladebalken && z.wikiLaden)}
+      <div class="ladebalken" role="progressbar" aria-label="Neuer Wiki-Stand wird geladen" aria-valuemin={0} aria-valuemax={z.archivLaden.gesamt} aria-valuenow={z.archivLaden.fertig} data-testid="archivbalken">
+        <span class="spur" style:--anteil={`${(100 * z.archivLaden.fertig) / z.archivLaden.gesamt}%`}></span>
+        <span class="text">Neuer Wiki-Stand vom Server: {z.archivLaden.fertig.toLocaleString("de-DE")} von {z.archivLaden.gesamt.toLocaleString("de-DE")} Teilen</span>
+      </div>
+    {/if}
     {#if z.ansicht === "menue"}
       <Hauptmenue />
     {/if}

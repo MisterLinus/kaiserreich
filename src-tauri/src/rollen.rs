@@ -42,6 +42,10 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "spieler_geraet_umbenennen",
     "spieler_geraete_abmelden",
     "pflichtversion",
+    // Das gemeinsame Archiv (Schritt 12c): den eigenen Stand vom Server
+    // holen und sehen, wie weit das ist. Hochladen darf nur die Spielleitung.
+    "archiv_lage",
+    "spieler_archiv_abgleichen",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",

@@ -265,6 +265,8 @@ fn hinein(
     *sperre(&zustand.pflicht_update) = None;
     let antwort = nach_anmeldung(app, zustand, daten, anmeldung, merken);
     let _ = geraet::lege_sitzung_ab(zustand, daten, sitzung);
+    // Gleich nach der Anmeldung den neuen Wiki-Stand holen (Schritt 12c).
+    crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(app);
     antwort
 }
 
@@ -560,8 +562,10 @@ pub(crate) fn pflichtversion(zustand: State<'_, Zustand>) -> Option<String> {
 /// endet die Anmeldung hier sofort.
 pub(crate) fn starte_wache(app: AppHandle) {
     std::thread::spawn(move || {
+        let mut takt: u64 = 0;
         loop {
             std::thread::sleep(Duration::from_secs(30));
+            takt += 1;
             let zustand = app.state::<Zustand>();
             if zustand.endet.load(Ordering::Relaxed) {
                 return;
@@ -571,6 +575,11 @@ pub(crate) fn starte_wache(app: AppHandle) {
             };
             match fk::frage_nach(&fern, &daten, &s) {
                 Ok(info) => {
+                    // Kurz nach dem Start und dann alle fünf Minuten: Gibt
+                    // es einen neuen Wiki-Stand (Schritt 12c)?
+                    if takt % 10 == 1 {
+                        crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(&app);
+                    }
                     let gruppen: Vec<Kennung> = info
                         .gruppen
                         .iter()

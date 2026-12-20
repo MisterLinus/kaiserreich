@@ -263,6 +263,13 @@ async fn weg(lage: &Lage, anfrage: &Anfrage, e: Eingabe) -> Result<Antwort, Antw
     let mut b = buch(lage);
     let (i, j, kontakt) = b.sitzung(&sitzung, t).map_err(absage)?;
     let kennung = b.konten[i].kennung.clone();
+    if pfad.starts_with("/spieler/archiv/") && anfrage.methode == "GET" {
+        if kontakt {
+            speichere(lage, &b)?;
+        }
+        drop(b);
+        return Ok(crate::spielerarchiv::spieler(lage, &kennung, pfad));
+    }
     let konto_bremse = vec![format!("konto:{kennung}")];
     let gespeichert = |b: &Kontenbuch, w: serde_json::Value| -> Result<Antwort, Antwort> {
         speichere(lage, b)?;

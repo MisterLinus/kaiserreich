@@ -25,6 +25,8 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 /// Ein Weg zum Dienst. Außer in Prüfungen nur über HTTPS.
 pub(crate) struct Fern {
     agent: ureq::Agent,
+    /// Für große Teile des Archivs (Schritt 12c): mehr Geduld.
+    lang: ureq::Agent,
     basis: String,
     version: String,
 }
@@ -96,6 +98,10 @@ pub(crate) struct Mailstand {
 }
 
 fn agent(nur_https: bool) -> ureq::Agent {
+    agent_mit(nur_https, 30)
+}
+
+fn agent_mit(nur_https: bool, sekunden: u64) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -107,10 +113,19 @@ fn agent(nur_https: bool) -> ureq::Agent {
         .user_agent(format!("Kaiserreich/{}", kaiserreich_kern::APP_VERSION))
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(sekunden)))
+        .timeout_recv_body(Some(Duration::from_secs(sekunden)))
         .build()
         .new_agent()
+}
+
+fn weg(e: ureq::Error) -> Fehler {
+    Fehler::ServerWeg {
+        grund: match e {
+            ureq::Error::Timeout(_) => "Die Verbindung ist zu langsam oder abgerissen.".into(),
+            andere => andere.to_string(),
+        },
+    }
 }
 
 /// Übersetzt eine Absage des Dienstes in einen Fehler der App.
@@ -148,6 +163,7 @@ impl Fern {
     pub(crate) fn neu(basis: &str) -> Self {
         Self {
             agent: agent(true),
+            lang: agent_mit(true, 30 * 60),
             basis: basis.trim_end_matches('/').to_string(),
             version: kaiserreich_kern::APP_VERSION.to_string(),
         }
@@ -158,6 +174,7 @@ impl Fern {
     pub(crate) fn probe(basis: &str, version: &str) -> Self {
         Self {
             agent: agent(false),
+            lang: agent_mit(false, 60),
             basis: basis.trim_end_matches('/').to_string(),
             version: version.to_string(),
         }
@@ -171,12 +188,6 @@ impl Fern {
         koerper: Option<Value>,
     ) -> Result<T, Fehler> {
         let adresse = format!("{}{pfad}", self.basis);
-        let weg = |e: ureq::Error| Fehler::ServerWeg {
-            grund: match e {
-                ureq::Error::Timeout(_) => "Die Verbindung ist zu langsam oder abgerissen.".into(),
-                andere => andere.to_string(),
-            },
-        };
         let mut antwort = match (methode, koerper) {
             ("GET", _) => {
                 let mut r = self
@@ -216,6 +227,52 @@ impl Fern {
         serde_json::from_str(&text).map_err(|e| Fehler::Dienst {
             grund: format!("Die Antwort ist unlesbar ({e})."),
         })
+    }
+
+    /// Holt Bytes (Bund oder Teil). `None`, wenn es das nicht gibt.
+    fn hole(&self, pfad: &str, anmeldung: String) -> Result<Option<Vec<u8>>, Fehler> {
+        let mut antwort = self
+            .lang
+            .get(format!("{}{pfad}", self.basis))
+            .header("X-Kaiserreich-Version", &self.version)
+            .header("Authorization", anmeldung)
+            .call()
+            .map_err(weg)?;
+        let status = antwort.status().as_u16();
+        let roh = antwort
+            .body_mut()
+            .with_config()
+            .limit(256 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(weg)?;
+        match status {
+            200 => Ok(Some(roh)),
+            404 => Ok(None),
+            s => Err(absage(s, &String::from_utf8_lossy(&roh))),
+        }
+    }
+
+    /// Schickt Bytes (Teil oder Bund) mit PUT.
+    fn sende(&self, pfad: &str, anmeldung: String, inhalt: &[u8]) -> Result<Value, Fehler> {
+        let mut antwort = self
+            .lang
+            .put(format!("{}{pfad}", self.basis))
+            .header("X-Kaiserreich-Version", &self.version)
+            .header("Authorization", anmeldung)
+            .header("Content-Type", "application/octet-stream")
+            .send(inhalt)
+            .map_err(weg)?;
+        let status = antwort.status().as_u16();
+        let text = antwort
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_string()
+            .map_err(weg)?;
+        if status != 200 {
+            return Err(absage(status, &text));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or_default())
     }
 
     fn spieler<T: DeserializeOwned>(&self, pfad: &str, koerper: Value) -> Result<T, Fehler> {
@@ -666,3 +723,124 @@ pub(crate) fn probemail(fern: &Fern, zugang: &Dienstzugang, an: &str) -> Result<
 #[cfg(test)]
 #[path = "fernkonten_tests.rs"]
 mod tests;
+
+// ---------- Das gemeinsame Archiv (Schritt 12c) ----------
+
+fn bearer(zugang: &Dienstzugang) -> String {
+    format!("Bearer {}", zugang.schluessel)
+}
+
+/// Welche der Teile dem Server noch fehlen.
+pub(crate) fn fehlende_teile(
+    fern: &Fern,
+    zugang: &Dienstzugang,
+    teile: &[String],
+) -> Result<Vec<String>, Fehler> {
+    #[derive(Deserialize)]
+    struct A {
+        fehlende: Vec<String>,
+    }
+    let mut aus = Vec::new();
+    // In Häppchen, damit keine Anfrage zu groß wird.
+    for stueck in teile.chunks(20_000) {
+        let a: A = fern.admin(
+            zugang,
+            "POST",
+            "/admin/archiv/fehlende",
+            Some(json!({ "teile": stueck })),
+        )?;
+        aus.extend(a.fehlende);
+    }
+    Ok(aus)
+}
+
+pub(crate) fn lade_teil_hoch(
+    fern: &Fern,
+    zugang: &Dienstzugang,
+    id: &str,
+    inhalt: &[u8],
+) -> Result<(), Fehler> {
+    fern.sende(&format!("/admin/archiv/teile/{id}"), bearer(zugang), inhalt)
+        .map(|_| ())
+}
+
+pub(crate) fn lade_bund_hoch(
+    fern: &Fern,
+    zugang: &Dienstzugang,
+    konto: &str,
+    inhalt: &[u8],
+) -> Result<(), Fehler> {
+    fern.sende(
+        &format!("/admin/archiv/buende/{konto}"),
+        bearer(zugang),
+        inhalt,
+    )
+    .map(|_| ())
+}
+
+/// Der Stand je Konto, wie er auf dem Server liegt.
+pub(crate) fn archivstaende(
+    fern: &Fern,
+    zugang: &Dienstzugang,
+) -> Result<std::collections::BTreeMap<String, String>, Fehler> {
+    #[derive(Deserialize)]
+    struct A {
+        konten: std::collections::BTreeMap<String, String>,
+    }
+    fern.admin::<A>(zugang, "GET", "/admin/archiv/stand", None)
+        .map(|a| a.konten)
+}
+
+/// Entfernt Bünde anderer Konten und Teile, die niemand braucht.
+pub(crate) fn raeume_archiv_auf(
+    fern: &Fern,
+    zugang: &Dienstzugang,
+    konten: &[String],
+) -> Result<usize, Fehler> {
+    let w: Value = fern.admin(
+        zugang,
+        "POST",
+        "/admin/archiv/aufraeumen",
+        Some(json!({ "konten": konten })),
+    )?;
+    Ok(w["teile"].as_u64().unwrap_or(0) as usize)
+}
+
+/// Alle Teile auf dem Server, für die Rück-Sicherung.
+pub(crate) fn alle_teile(fern: &Fern, zugang: &Dienstzugang) -> Result<Vec<String>, Fehler> {
+    #[derive(Deserialize)]
+    struct T {
+        id: String,
+    }
+    #[derive(Deserialize)]
+    struct A {
+        teile: Vec<T>,
+    }
+    fern.admin::<A>(zugang, "GET", "/admin/archiv/teile", None)
+        .map(|a| a.teile.into_iter().map(|t| t.id).collect())
+}
+
+pub(crate) fn hole_sicherungsteil(
+    fern: &Fern,
+    zugang: &Dienstzugang,
+    id: &str,
+) -> Result<Option<Vec<u8>>, Fehler> {
+    fern.hole(&format!("/admin/archiv/teile/{id}"), bearer(zugang))
+}
+
+/// Der Stand des eigenen Bundes; `None`, solange es keinen gibt.
+pub(crate) fn archivstand(fern: &Fern, sitzung: &str) -> Result<Option<String>, Fehler> {
+    let w: Value = fern.mit_sitzung(sitzung, "GET", "/spieler/archiv/stand", None)?;
+    Ok(w["stand"].as_str().map(String::from))
+}
+
+pub(crate) fn hole_bund(fern: &Fern, sitzung: &str) -> Result<Option<Vec<u8>>, Fehler> {
+    fern.hole("/spieler/archiv/bund", format!("Sitzung {sitzung}"))
+}
+
+pub(crate) fn hole_teil(fern: &Fern, sitzung: &str, id: &str) -> Result<Option<Vec<u8>>, Fehler> {
+    fern.hole(
+        &format!("/spieler/archiv/teile/{id}"),
+        format!("Sitzung {sitzung}"),
+    )
+}

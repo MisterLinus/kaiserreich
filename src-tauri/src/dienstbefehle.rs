@@ -171,14 +171,20 @@ fn sichere_zurueck(zustand: &Zustand) -> Result<Ruecksicherung, Fehler> {
     let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
     let basis = basis(zustand, &daten)?;
     let _sperre = sperre(&zustand.ruecksicherungssperre);
-    let ergebnis = (|| {
+    let ergebnis = (|| -> Result<Ruecksicherung, Fehler> {
+        // Ab 12c: Die Teile des gemeinsamen Archivs kommen einzeln und nur
+        // neue; der Rest des Dienstes als kleines Archiv.
+        let fern = crate::fernkonten::Fern::neu(&zugang.adresse);
+        let teile = crate::archivbefehle::sichere_teile(&fern, &daten, &zugang, &basis)?;
         let mut antwort = agent(true)
-            .get(format!("{}/admin/sicherung", zugang.adresse))
+            .get(format!("{}/admin/sicherung/klein", zugang.adresse))
             .header("Authorization", format!("Bearer {}", zugang.schluessel))
             .call()
             .map_err(netzfehler)?;
         let mut quelle = antwort.body_mut().with_config().limit(u64::MAX).reader();
-        daten.speichere_ruecksicherung(&basis, &mut quelle, jetzt())
+        let r = daten.speichere_ruecksicherung(&basis, &mut quelle, jetzt())?;
+        daten.merke_sicherungsteile(&basis, &r.datei, &teile)?;
+        Ok(r)
     })();
     let datei = problemdatei(&daten);
     match &ergebnis {

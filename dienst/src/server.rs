@@ -67,6 +67,8 @@ pub(crate) struct Lage {
     pub(crate) buch_kaputt: std::sync::atomic::AtomicBool,
     pub(crate) vorgaenge: std::sync::Mutex<Vorgaenge>,
     pub(crate) bremse: std::sync::Mutex<Bremse>,
+    /// Wer welche Teile des gemeinsamen Archivs laden darf (Schritt 12c).
+    pub(crate) archiv: std::sync::Mutex<crate::spielerarchiv::Zugriff>,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -90,6 +92,7 @@ pub async fn laufe(
             (Kontenbuch::default(), true)
         }
     };
+    let archiv = crate::spielerarchiv::Zugriff::lies(&einstellungen.daten);
     let lage = Arc::new(Lage {
         einstellungen,
         gestartet: jetzt(),
@@ -98,6 +101,7 @@ pub async fn laufe(
         buch_kaputt: std::sync::atomic::AtomicBool::new(kaputt),
         vorgaenge: std::sync::Mutex::new(Vorgaenge::default()),
         bremse: std::sync::Mutex::new(Bremse::default()),
+        archiv: std::sync::Mutex::new(archiv),
     });
     let annehmen = async {
         loop {
@@ -342,7 +346,9 @@ async fn beantworte(
                 },
             )
         }
-        ("GET", "/admin/sicherung") => sicherung(e.clone()),
+        ("GET", "/admin/sicherung") => sicherung(e.clone(), false),
+        // Ohne die Teile des Archivs: Die holt die App einzeln und nur neue.
+        ("GET", "/admin/sicherung/klein") => sicherung(e.clone(), true),
         ("PUT", "/admin/sicherung") => {
             let antwort = zurueckspielen(e, anfrage, leser).await;
             // Die zurückgespielten Konten gelten ab sofort.
@@ -354,8 +360,13 @@ async fn beantworte(
                     }
                     Err(_) => lage.buch_kaputt.store(true, Ordering::SeqCst),
                 }
+                *lage.archiv.lock().unwrap_or_else(|x| x.into_inner()) =
+                    crate::spielerarchiv::Zugriff::lies(&e.daten);
             }
             antwort
+        }
+        (_, p) if p.starts_with("/admin/archiv/") => {
+            crate::spielerarchiv::admin(lage, anfrage, leser).await
         }
         (_, p) if p.starts_with("/admin/konten") || p.starts_with("/admin/mail") => {
             crate::wege::admin(lage, anfrage, leser).await
@@ -366,11 +377,19 @@ async fn beantworte(
 
 /// Streamt das Archiv, ohne Zwischendatei. Erst wenn es ganz geschrieben
 /// ist, gilt die Rück-Sicherung als abgeholt.
-fn sicherung(e: Einstellungen) -> Antwort {
+fn sicherung(e: Einstellungen, ohne_teile: bool) -> Antwort {
     let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>(8);
     tokio::task::spawn_blocking(move || {
         let mut schreiber = std::io::BufWriter::with_capacity(256 * 1024, Kanal(tx.clone()));
-        let ergebnis = archiv::schreibe(&e.daten, &mut schreiber).and_then(|_| schreiber.flush());
+        let teile = format!(
+            "{}/{}/",
+            crate::spielerarchiv::ORDNER,
+            crate::spielerarchiv::TEILE
+        );
+        let ergebnis = archiv::schreibe_ohne(&e.daten, &mut schreiber, &|rel| {
+            ohne_teile && rel.starts_with(&teile)
+        })
+        .and_then(|_| schreiber.flush());
         drop(schreiber);
         match ergebnis {
             Ok(_) => {

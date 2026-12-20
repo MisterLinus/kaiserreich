@@ -120,11 +120,11 @@ struct Kopf {
 }
 
 /// Eine Welt im Paket.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Welt {
-    id: Kennung,
-    name: String,
-    ordner: String,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Welt {
+    pub(crate) id: Kennung,
+    pub(crate) name: String,
+    pub(crate) ordner: String,
 }
 
 /// `paket.toml` im Archiv.
@@ -161,7 +161,7 @@ fn gesperrter_name(schluessel: &Schluessel) -> String {
 }
 
 /// Der Ordner beim Spieler, in dem verschlossene Bilder liegen.
-const GESPERRT: &str = "gesperrt";
+pub(crate) const GESPERRT: &str = "gesperrt";
 
 /// Was die Spielleitung einem Konto zuletzt geschickt hat.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -250,18 +250,18 @@ struct Spielerstand {
 }
 
 /// Eine Datei, die ins Paket gehört.
-enum Quelle {
+pub(crate) enum Quelle {
     Text(Vec<u8>),
     Medium { pfad: PathBuf, gesperrt: bool },
 }
 
-struct Entwurf {
-    welten: Vec<Welt>,
+pub(crate) struct Entwurf {
+    pub(crate) welten: Vec<Welt>,
     /// Pfad ab dem Datenordner des Spielers.
-    dateien: BTreeMap<String, (String, Quelle)>,
-    artikel: BTreeMap<String, String>,
+    pub(crate) dateien: BTreeMap<String, (String, Quelle)>,
+    pub(crate) artikel: BTreeMap<String, String>,
     /// Die Dateien der Präsentationen, zum Zählen.
-    praesentationen: BTreeSet<String>,
+    pub(crate) praesentationen: BTreeSet<String>,
 }
 
 impl Datenordner {
@@ -289,7 +289,7 @@ impl Datenordner {
 
     /// Alles, was ein Spieler sehen darf, mit Prüfwerten. Medien werden noch
     /// nicht gelesen, nur gefunden.
-    fn entwurf(&self, betrachter: &crate::sicht::Betrachter) -> Ergebnis<Entwurf> {
+    pub(crate) fn entwurf(&self, betrachter: &crate::sicht::Betrachter) -> Ergebnis<Entwurf> {
         let mut entwurf = Entwurf {
             welten: Vec::new(),
             dateien: BTreeMap::new(),
@@ -855,43 +855,14 @@ impl Datenordner {
             }
         }
 
-        // Wo jede Welt beim Spieler liegt: ein vorhandener Bereich derselben
-        // Kennung, sonst ein Ordner wie bei der Spielleitung.
-        let mut orte: HashMap<String, PathBuf> = HashMap::new();
-        let vorhanden: HashMap<String, PathBuf> = self
-            .arbeitsbereiche()?
-            .into_iter()
-            .filter_map(|e| e.ergebnis.ok())
-            .map(|b| (b.angaben.id.to_string(), b.ordner))
-            .collect();
-        for w in &inhalt.welten {
-            let ort = vorhanden
-                .get(&w.id.to_string())
-                .cloned()
-                .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(&w.ordner)));
-            orte.insert(w.ordner.clone(), ort);
-        }
+        let orte = self.welt_orte(&inhalt.welten)?;
         // Ein Eintrag im Archiv oder in `entfernt`: `welten/<Welt>/…` oder
         // `gesperrt/<Name>`.
         let gesperrt_von = |name: &str| -> Option<PathBuf> {
             (!name.is_empty() && name.bytes().all(|b| b.is_ascii_hexdigit()))
                 .then(|| self.wurzel.join(GESPERRT).join(name))
         };
-        let ziel_von = |rel: &str| -> Option<PathBuf> {
-            let (welt, rest) = rel.split_once('/')?;
-            let erster = rest.split('/').next().unwrap_or_default();
-            if rest.is_empty()
-                || EIGENES.contains(&erster)
-                || rest.split('/').any(|t| t == ".." || t.is_empty())
-            {
-                return None;
-            }
-            let ort = orte
-                .get(welt)
-                .cloned()
-                .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(welt)));
-            Some(ort.join(rest))
-        };
+        let ziel_von = |rel: &str| self.ziel_in(&orte, rel);
         let welt_kennung = |rel: &str| -> Option<Kennung> {
             let welt = rel.split('/').next()?;
             inhalt
@@ -1024,6 +995,47 @@ impl Datenordner {
         })
     }
 
+    /// Wo jede Welt beim Spieler liegt: ein vorhandener Bereich derselben
+    /// Kennung, sonst ein Ordner wie bei der Spielleitung.
+    pub(crate) fn welt_orte(&self, welten: &[Welt]) -> Ergebnis<HashMap<String, PathBuf>> {
+        let vorhanden: HashMap<String, PathBuf> = self
+            .arbeitsbereiche()?
+            .into_iter()
+            .filter_map(|e| e.ergebnis.ok())
+            .map(|b| (b.angaben.id.to_string(), b.ordner))
+            .collect();
+        Ok(welten
+            .iter()
+            .map(|w| {
+                let ort = vorhanden
+                    .get(&w.id.to_string())
+                    .cloned()
+                    .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(&w.ordner)));
+                (w.ordner.clone(), ort)
+            })
+            .collect())
+    }
+
+    /// Wohin eine Datei `<Welt>/…` beim Spieler gehört. Nie in sein Eigenes,
+    /// nie aus dem Datenordner hinaus.
+    pub(crate) fn ziel_in(&self, orte: &HashMap<String, PathBuf>, rel: &str) -> Option<PathBuf> {
+        let (welt, rest) = rel.split_once('/')?;
+        let erster = rest.split('/').next().unwrap_or_default();
+        if rest.is_empty()
+            || EIGENES.contains(&erster)
+            || rest
+                .split('/')
+                .any(|t| t == ".." || t == "." || t.is_empty() || t.contains(['\\', ':']))
+        {
+            return None;
+        }
+        let ort = orte
+            .get(welt)
+            .cloned()
+            .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(welt)));
+        Some(ort.join(rest))
+    }
+
     /// „Neu für dich“ aus dem letzten Paket.
     pub fn neu_fuer_dich(&self) -> NeuFuerDich {
         ablage::lies_text(&self.wurzel.join(NEU_FUER_DICH))
@@ -1092,4 +1104,4 @@ fn archiv_freier_name(ordner: &Path, name: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

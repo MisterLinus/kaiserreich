@@ -178,11 +178,76 @@ fn ein_zugang_mit_der_frueheren_com_adresse_zeigt_auf_de() {
     daten.speichere_dienstzugang(&z).unwrap();
     let gelesen = daten.dienstzugang().unwrap().unwrap();
     assert_eq!(gelesen.adresse, "https://kaiserreich-pen-and-paper.de");
-    assert_eq!(gelesen.schluessel, schluessel, "der Schlüssel bleibt, kein neuer Fingerabdruck");
+    assert_eq!(
+        gelesen.schluessel, schluessel,
+        "der Schlüssel bleibt, kein neuer Fingerabdruck"
+    );
     z.adresse = "https://andere.test".into();
     daten.speichere_dienstzugang(&z).unwrap();
-    assert_eq!(daten.dienstzugang().unwrap().unwrap().adresse, "https://andere.test", "andere Adressen bleiben");
-    let s = Spielerzugang { adresse: "https://kaiserreich-pen-and-paper.com".into(), name: "bena".into(), konto: "k".into() };
+    assert_eq!(
+        daten.dienstzugang().unwrap().unwrap().adresse,
+        "https://andere.test",
+        "andere Adressen bleiben"
+    );
+    let s = Spielerzugang {
+        adresse: "https://kaiserreich-pen-and-paper.com".into(),
+        name: "bena".into(),
+        konto: "k".into(),
+    };
     daten.speichere_spielerzugang(&s).unwrap();
-    assert_eq!(daten.spielerzugang().unwrap().adresse, "https://kaiserreich-pen-and-paper.de");
+    assert_eq!(
+        daten.spielerzugang().unwrap().adresse,
+        "https://kaiserreich-pen-and-paper.de"
+    );
+}
+
+#[test]
+fn teile_kommen_nur_einmal_und_beim_zurueckspielen_wieder_hinein() {
+    let (_tmp, daten, basis) = ordner();
+    let r = daten
+        .speichere_ruecksicherung(&basis, &mut &archiv(b"Konten")[..], START)
+        .unwrap();
+    let (a, b) = ("0".repeat(32), "a".repeat(32));
+    let liste = vec![a.clone(), b.clone()];
+    assert_eq!(daten.fehlende_sicherungsteile(&basis, &liste), liste);
+    daten
+        .speichere_sicherungsteil(&basis, &a, b"verschlossener Teil A")
+        .unwrap();
+    assert_eq!(
+        daten.fehlende_sicherungsteile(&basis, &liste),
+        vec![b.clone()]
+    );
+    assert!(daten.speichere_sicherungsteil(&basis, "../x", b"").is_err());
+    daten
+        .speichere_sicherungsteil(&basis, &b, b"verschlossener Teil B")
+        .unwrap();
+    daten
+        .merke_sicherungsteile(&basis, &r.datei, &liste)
+        .unwrap();
+
+    // Zurückgespielt wird ein ganzes Archiv: das kleine plus die Teile.
+    let mut aus = Vec::new();
+    daten
+        .schreibe_ruecksicherung_nach(&basis, &r.datei, &mut aus)
+        .unwrap();
+    assert!(aus.starts_with(KENNUNG));
+    let (rumpf, summe) = aus.split_at(aus.len() - 32);
+    assert_eq!(
+        Sha256::digest(rumpf)[..],
+        summe[..],
+        "der Fingerabdruck stimmt"
+    );
+    let text = String::from_utf8_lossy(&aus);
+    assert!(text.contains(&format!("spielerarchiv/teile/{a}")));
+    assert!(text.contains("verschlossener Teil B"));
+    assert!(
+        text.contains("a.bin"),
+        "das kleine Archiv steckt ganz darin"
+    );
+
+    // Braucht kein Stand einen Teil mehr, verschwindet er.
+    daten
+        .merke_sicherungsteile(&basis, &r.datei, std::slice::from_ref(&b))
+        .unwrap();
+    assert_eq!(daten.fehlende_sicherungsteile(&basis, &liste), vec![a]);
 }

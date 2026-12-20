@@ -17,6 +17,9 @@
 //! zweitem Faktor, Geräte und Sitzungen, Sperre und Mindestversion, und
 //! die Reset-Mail für „Passwort vergessen“ (siehe `konten`).
 //!
+//! Ab 12c liegt dort das gemeinsame Archiv: das Wiki in verschlossenen
+//! Teilen, je Spieler ein verschlossener Schlüsselbund (siehe `spielerarchiv`).
+//!
 //! Den Admin-Schlüssel kennt nur die App der Spielleitung. Der Dienst
 //! speichert nur seinen SHA-256-Fingerabdruck (`admin` in der
 //! Einstellungsdatei); wer die Datei liest, kann sich damit nicht anmelden.
@@ -27,6 +30,7 @@ pub mod konten;
 pub mod mail;
 pub mod seite;
 pub mod server;
+pub mod spielerarchiv;
 mod wege;
 
 pub use einstellungen::Einstellungen;

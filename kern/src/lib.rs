@@ -61,6 +61,7 @@ pub mod praesentationen;
 pub mod profile;
 pub mod schoner;
 pub mod schutz;
+pub mod spielerarchiv;
 pub mod spielerpaket;
 pub mod sicherung;
 pub mod sicht;

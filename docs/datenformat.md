@@ -1240,6 +1240,20 @@ konto = "…"
 
 Auf dem Server liegt `/var/lib/kaiserreich/daten/konten.json`. Je Konto stehen dort Name, Anzeigename, Gruppen, Status, E-Mail, die Akte (verschlüsselt, der Server kann sie nicht öffnen) und nur Fingerabdrücke von Prüfwert, Einladung, Rückhol-Codes, Mail-Code und Sitzungen. Der Prüfwert ist Argon2id über Passwort und ein eigenes Salz; ihn rechnet die App des Spielers, das Passwort selbst verlässt nie seinen PC. Das Geheimnis der Authenticator-App liegt dort im Klartext, sonst könnte der Server den Code nicht prüfen. `konten.json` gehört zur Rück-Sicherung, der Mailzugang (`mail.json`, `msmtp.conf`) nicht.
 
+### Gemeinsames Archiv (Schritt 12c)
+
+Bei der Spielleitung steht `spielerpakete/archiv.toml` (verschlüsselt wie alles im Datenordner): das Geheimnis für Teilkennungen und -schlüssel, ein Merkzettel je Bild (Prüfwert, Teil, Schlüssel) und je Konto der Fingerabdruck und Stand des letzten Bundes.
+
+Ein Teil heißt nach den ersten 16 Bytes von HMAC-SHA256(Geheimnis, `kaiserreich/teil\0` + Inhalt), als 32 Hex-Zeichen; sein Schlüssel ist HMAC-SHA256(Geheimnis, `kaiserreich/teilschluessel\0` + Inhalt). Gleicher Inhalt ergibt also denselben Teil, ohne dass der Server den Inhalt erraten kann.
+
+Der Bund eines Kontos (JSON, verschlossen mit dem Kontoschlüssel) nennt Konto, Stand, Welten, je Datei Pfad, Teil, Schlüssel und Prüfsumme, dazu die Teile der noch verschlossenen Bilder ohne Pfad und Schlüssel.
+
+Auf dem Server unter `daten/spielerarchiv/`: `teile/<teil>`, `buende/<konto>.bin` und `zugriff.json` (je Konto Stand und erlaubte Teile).
+
+Beim Spieler: die Dateien wie aus dem Paket, `archivstand.toml` (Stand und Teile je Datei) und unter `gesperrt/<teil>` die noch verschlossenen Bilder.
+
+Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile/`; neben jedem Stand nennt `<Stand>.teile` die Teile, die zu ihm gehören.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

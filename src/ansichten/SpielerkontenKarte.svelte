@@ -36,6 +36,7 @@
     type Serverkonten,
   } from "../lib/kern";
   import { uebernimmKonten } from "../lib/freigaben.svelte";
+  import WikiHochladenKarte from "./WikiHochladenKarte.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -491,6 +492,10 @@
     </details>
   {/if}
 </Karte>
+
+{#if server}
+  <WikiHochladenKarte />
+{/if}
 
 <Karte titel="Gruppen">
   <p class="leise">Gruppen sind nur Namen für Freigaben, etwa „Runde Dienstag“. Sie gehören zu keinem Wiki und zu keiner Kampagne. Die App legt keine von selbst an.</p>

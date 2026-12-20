@@ -36,6 +36,10 @@ dem Server in der ersten Zeile.
 
 Netcup sperrt ab Werk ausgehende Mail-Anschlüsse (Regelgruppe „netcup Mail block“ im Server Control Panel unter Firewall). Linus hat sie am 20.12.2026 gelöscht, damit die Reset-Mails über smtp.protonmail.ch:587 hinausgehen. Nach einem Neuaufsetzen dort nachsehen.
 
+## Das gemeinsame Archiv
+
+Seit Schritt 12c liegen unter `/var/lib/kaiserreich/daten/spielerarchiv/` die verschlossenen Teile des Wikis für die Spieler (bei rund 2 GB Bildern gut 2 GB). Der Dienst kann keinen davon lesen. Die Rück-Sicherung holt die Teile einzeln über `/admin/archiv/teile` und den Rest über `/admin/sicherung/klein`; beim Zurückspielen kommt beides wieder zusammen.
+
 ## Den Dienst neu bauen und einspielen
 
 ```

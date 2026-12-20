@@ -8,6 +8,7 @@
 //! Bis dahin gibt [`Zustand::datenordner`] nichts heraus. Nur Einstellungen,
 //! Fensterplätze und die Anmeldung selbst gehen auch gesperrt.
 
+mod archivbefehle;
 mod berichtbefehle;
 mod debugbefehle;
 mod dienstbefehle;
@@ -92,6 +93,10 @@ struct Zustand {
     sicherungssperre: Mutex<()>,
     /// Sorgt dafür, dass immer nur eine Rück-Sicherung vom Dienst zugleich läuft.
     ruecksicherungssperre: Mutex<()>,
+    /// Das gemeinsame Archiv (Schritt 12c): wie weit Hochladen oder Laden sind.
+    archiv: Mutex<archivbefehle::Archivlage>,
+    /// Wahr, solange die Spieler-App einen neuen Stand holt.
+    archiv_laeuft: AtomicBool,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1546,6 +1551,8 @@ pub fn run() {
                 reihenfolge: Mutex::new(Vec::new()),
                 sicherungssperre: Mutex::new(()),
                 ruecksicherungssperre: Mutex::new(()),
+                archiv: Mutex::new(Default::default()),
+                archiv_laeuft: AtomicBool::new(false),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1678,6 +1685,9 @@ pub fn run() {
             fernbefehle::spieler_geraet_umbenennen,
             fernbefehle::spieler_geraete_abmelden,
             fernbefehle::pflichtversion,
+            archivbefehle::archiv_hochladen,
+            archivbefehle::archiv_lage,
+            archivbefehle::spieler_archiv_abgleichen,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
             dienstbefehle::dienst_ruecksichern,

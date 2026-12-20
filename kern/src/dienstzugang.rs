@@ -321,6 +321,7 @@ impl Datenordner {
         }
         for alt in self.ruecksicherungen(basis).iter().skip(BEHALTEN) {
             let _ = fs::remove_file(fach.join(&alt.datei));
+            let _ = fs::remove_file(fach.join(format!("{}{TEILLISTE}", alt.datei)));
         }
         let groesse = fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0);
         Ok(Ruecksicherung {
@@ -360,7 +361,166 @@ impl Datenordner {
         if !pfad.is_file() {
             return Err(Fehler::SicherungFehlt);
         }
-        self.lies_ruecksicherung_von(&pfad, ziel)
+        let liste = lies_teilliste(&fach.join(format!("{datei}{TEILLISTE}")));
+        if liste.is_empty() {
+            return self.lies_ruecksicherung_von(&pfad, ziel);
+        }
+        // Ab 12c: Die Teile des Archivs liegen einmal im Teilefach und
+        // kommen beim Zurückspielen wieder hinein.
+        let mut anhaenger = Anhaenger {
+            ziel,
+            neu: Sha256::new(),
+            alt: Sha256::new(),
+            rest: Vec::new(),
+        };
+        self.lies_ruecksicherung_von(&pfad, &mut anhaenger)?;
+        let teile = fach.join(TEILEFACH);
+        let eintraege: Vec<(String, PathBuf)> = liste
+            .into_iter()
+            .map(|id| (format!("spielerarchiv/teile/{id}"), teile.join(&id)))
+            .filter(|(_, p)| p.is_file())
+            .collect();
+        anhaenger.beende(&eintraege, &pfad)
+    }
+
+    // ---------- Teile des gemeinsamen Archivs (Schritt 12c) ----------
+
+    /// Welche der Teile, die der Server hat, hier noch fehlen.
+    pub fn fehlende_sicherungsteile(&self, basis: &Path, teile: &[String]) -> Vec<String> {
+        let Ok(fach) = self.ruecksicherungsfach(basis) else {
+            return teile.to_vec();
+        };
+        teile
+            .iter()
+            .filter(|id| ist_teilname(id) && !fach.join(TEILEFACH).join(id).is_file())
+            .cloned()
+            .collect()
+    }
+
+    /// Legt einen Teil ab, wie er vom Server kam (er ist schon verschlossen).
+    pub fn speichere_sicherungsteil(&self, basis: &Path, id: &str, bytes: &[u8]) -> Ergebnis<()> {
+        if !ist_teilname(id) {
+            return Err(Fehler::SicherungFehlt);
+        }
+        let ordner = self.ruecksicherungsfach(basis)?.join(TEILEFACH);
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let ziel = ordner.join(id);
+        let hilfe = ordner.join(format!("{id}.teil"));
+        fs::write(&hilfe, bytes).map_err(Fehler::datei(&hilfe))?;
+        fs::rename(&hilfe, &ziel).map_err(Fehler::datei(&ziel))
+    }
+
+    /// Merkt sich zu einem Stand, welche Teile zu ihm gehören, und räumt
+    /// Teile weg, die kein aufbewahrter Stand mehr braucht.
+    pub fn merke_sicherungsteile(
+        &self,
+        basis: &Path,
+        datei: &str,
+        teile: &[String],
+    ) -> Ergebnis<()> {
+        let fach = self.ruecksicherungsfach(basis)?;
+        let liste = fach.join(format!("{datei}{TEILLISTE}"));
+        fs::write(&liste, teile.join("\n")).map_err(Fehler::datei(&liste))?;
+        let mut gebraucht = std::collections::BTreeSet::new();
+        for r in self.ruecksicherungen(basis) {
+            gebraucht.extend(lies_teilliste(
+                &fach.join(format!("{}{TEILLISTE}", r.datei)),
+            ));
+        }
+        for e in fs::read_dir(fach.join(TEILEFACH))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !gebraucht.contains(&name) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Neben jedem Stand: welche Teile zu ihm gehören, einer je Zeile.
+const TEILLISTE: &str = ".teile";
+/// Hier liegt jeder Teil nur einmal.
+const TEILEFACH: &str = "teile";
+
+fn ist_teilname(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn lies_teilliste(pfad: &Path) -> Vec<String> {
+    fs::read_to_string(pfad)
+        .map(|t| {
+            t.lines()
+                .map(str::trim)
+                .filter(|z| ist_teilname(z))
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Reicht ein Archiv durch, hält aber sein Ende zurück (0 und den
+/// Fingerabdruck), um danach weitere Dateien anzuhängen.
+struct Anhaenger<'a, W: Write> {
+    ziel: &'a mut W,
+    neu: Sha256,
+    alt: Sha256,
+    rest: Vec<u8>,
+}
+
+const ENDE: usize = 2 + 32;
+
+impl<W: Write> Write for Anhaenger<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.rest.extend_from_slice(buf);
+        if self.rest.len() > ENDE {
+            let weg = self.rest.len() - ENDE;
+            self.ziel.write_all(&self.rest[..weg])?;
+            self.neu.update(&self.rest[..weg]);
+            self.alt.update(&self.rest[..weg]);
+            self.rest.drain(..weg);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.ziel.flush()
+    }
+}
+
+impl<W: Write> Anhaenger<'_, W> {
+    fn beende(mut self, eintraege: &[(String, PathBuf)], pfad: &Path) -> Ergebnis<()> {
+        let kaputt = || Fehler::Archiv {
+            pfad: pfad.to_path_buf(),
+            grund: "Die Rück-Sicherung ist beschädigt.".into(),
+        };
+        if self.rest.len() != ENDE || self.rest[..2] != [0, 0] {
+            return Err(kaputt());
+        }
+        self.alt.update([0u8, 0]);
+        if std::mem::take(&mut self.alt).finalize()[..] != self.rest[2..] {
+            return Err(kaputt());
+        }
+        let schreib = |s: &mut Self, b: &[u8]| -> Ergebnis<()> {
+            s.neu.update(b);
+            s.ziel.write_all(b).map_err(Fehler::datei(pfad))
+        };
+        for (name, datei) in eintraege {
+            let inhalt = fs::read(datei).map_err(Fehler::datei(datei))?;
+            schreib(&mut self, &(name.len() as u16).to_le_bytes())?;
+            schreib(&mut self, name.as_bytes())?;
+            schreib(&mut self, &(inhalt.len() as u64).to_le_bytes())?;
+            schreib(&mut self, &inhalt)?;
+        }
+        schreib(&mut self, &[0, 0])?;
+        let summe = std::mem::take(&mut self.neu).finalize();
+        self.ziel.write_all(&summe).map_err(Fehler::datei(pfad))?;
+        self.ziel.flush().map_err(Fehler::datei(pfad))
     }
 }
 

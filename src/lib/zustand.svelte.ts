@@ -143,6 +143,8 @@ export class Zustand {
   absturzHinweis = $state(false);
   /** Wie weit das Einlesen der Wikis nach dem Start ist; `null`, wenn nichts läuft. */
   wikiLaden = $state<{ fertig: number; gesamt: number } | null>(null);
+  /** Ein neuer Wiki-Stand kommt vom Server (Schritt 12c). */
+  archivLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /**
    * Ob das Wiki beim Start vorgelesen ist (Schritt 11). Solange es läuft,
    * bleibt „Weiter“ im Hauptmenü grau; scheitert es, geht es trotzdem weiter.
@@ -328,6 +330,10 @@ export class Zustand {
     const anmeldungen = [
       hoere<{ fertig: number; gesamt: number }>("wikiladen", (n) => {
         this.wikiLaden = n.inhalt.gesamt > 0 && n.inhalt.fertig < n.inhalt.gesamt ? n.inhalt : null;
+      }),
+      hoere<{ laeuft: string | null; fertig: number; gesamt: number }>("spielerarchiv", (n) => {
+        const l = n.inhalt;
+        this.archivLaden = l.laeuft === "laden" && l.gesamt > 0 && l.fertig < l.gesamt ? { fertig: l.fertig, gesamt: l.gesamt } : null;
       }),
       hoere<AussehenAntwort>("aussehen", (n) => {
         if (!fremd(n.von)) return;

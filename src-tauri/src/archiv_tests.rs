@@ -1,0 +1,425 @@
+//! Abnahme 12c von Ende zu Ende: die App der Spielleitung, ein echter
+//! Dienst auf diesem PC und die Apps zweier Spieler, jeweils mit eigenem
+//! Datenordner. Alle Inhalte, Konten und Passwörter sind erfunden.
+
+use super::*;
+use crate::fernkonten::{nimm_einladung_an, oeffne_einladung};
+use kaiserreich_dienst::einstellungen::fingerabdruck;
+use kaiserreich_dienst::{Einstellungen, server};
+use kaiserreich_kern::ablage;
+use kaiserreich_kern::datenordner::{Arbeitsbereich, Art};
+use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::krypto::Kosten;
+use std::io::Read;
+use std::path::PathBuf;
+
+const K: Kosten = Kosten::PROBE;
+/// Geheimes, das nie auf den Server darf, nicht einmal verschlüsselt lesbar.
+const GEHEIM: [&str; 3] = ["schattenkrone", "nachtbild", "geheimer absatz"];
+
+struct Welt {
+    _tmp: tempfile::TempDir,
+    dienstdaten: PathBuf,
+    adresse: String,
+    spielleitung: Datenordner,
+    bereich: Arbeitsbereich,
+    zugang: Dienstzugang,
+    _ende: tokio::sync::oneshot::Sender<()>,
+}
+
+fn jetzt() -> u64 {
+    crate::geraet::jetzt()
+}
+
+fn artikel(id: &str, titel: &str, sicht: &str, weiteres: &str, text: &str) -> String {
+    format!(
+        "---\nkaiserreich: 1\nid: {id}\ntitel: {titel}\ntyp: welt\nunter: Orte\n{sicht}\nstand: Altstand\n{weiteres}erstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-02T00:00:00Z\"\n---\n\n{text}\n"
+    )
+}
+
+fn starte() -> Welt {
+    let tmp = tempfile::tempdir().unwrap();
+    let zugang = Dienstzugang::neu("https://kaiserreich.test").unwrap();
+    let e = Einstellungen {
+        adresse: "127.0.0.1:0".into(),
+        daten: tmp.path().join("dienst/daten"),
+        zustand: tmp.path().join("dienst/zustand.toml"),
+        admin: fingerabdruck(&zugang.schluessel),
+        briefkasten: Some(tmp.path().join("briefkasten")),
+        mailprogramm: None,
+    };
+    let dienstdaten = e.daten.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let (bereit_tx, bereit_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            bereit_tx.send(l.local_addr().unwrap()).unwrap();
+            server::laufe(l, e, async {
+                let _ = rx.await;
+            })
+            .await;
+        });
+    });
+    let adresse = format!("http://{}", bereit_rx.recv().unwrap());
+    let spielleitung = Datenordner::neu(tmp.path().join("spielleitung"));
+    let (anmeldung, _) = spielleitung
+        .richte_schutz_ein_mit("Admin Passwort 1", K, K)
+        .unwrap();
+    spielleitung.schliesse_auf(&anmeldung);
+    spielleitung
+        .setze_verschluesselung(&anmeldung, true, &mut |_, _| {})
+        .unwrap();
+    let bereich = spielleitung
+        .lege_arbeitsbereich_an("Testwelt", Art::Welt)
+        .unwrap();
+    let a = bereich.artikel_ordner().join("Welt");
+    std::fs::create_dir_all(&a).unwrap();
+    let schreib = |name: &str, inhalt: String| {
+        ablage::schreibe_atomar(&a.join(name), inhalt.as_bytes()).unwrap();
+    };
+    schreib(
+        "Hafen.md",
+        artikel(
+            "hafen0001",
+            "Graf Offen im Hafen",
+            "sicht: alle",
+            "bild: orte/hafen.png\nabsaetze:\n  gr0002:\n    sicht: spielleiter\n",
+            "<!--^gr0001-->\nDer Hafen ist offen.\n\n<!--^gr0002-->\nEin geheimer Absatz über die Schattenkrone.",
+        ),
+    );
+    schreib(
+        "Krone.md",
+        artikel(
+            "krone0001",
+            "Schattenkrone",
+            "sicht: spielleiter",
+            "bild: karten/nachtbild.png\n",
+            "Die Schattenkrone liegt im Nachtbild.",
+        ),
+    );
+    let medien = bereich.medien_ordner();
+    for (rel, inhalt) in [
+        ("orte/hafen.png", "offenes Hafenbild"),
+        ("karten/nachtbild.png", "das Nachtbild selbst"),
+    ] {
+        let p = medien.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        ablage::schreibe_atomar(&p, inhalt.as_bytes()).unwrap();
+    }
+    Welt {
+        _tmp: tmp,
+        dienstdaten,
+        adresse,
+        spielleitung,
+        bereich,
+        zugang,
+        _ende: tx,
+    }
+}
+
+struct Spieler {
+    daten: Datenordner,
+    sitzung: String,
+    kennung: Kennung,
+}
+
+impl Welt {
+    fn fern(&self) -> Fern {
+        Fern::probe(&self.adresse, kaiserreich_kern::APP_VERSION)
+    }
+
+    fn hochladen(&self) -> Hochgeladen {
+        lade_wiki_hoch(
+            &self.fern(),
+            &self.spielleitung,
+            &self.zugang,
+            jetzt(),
+            &mut |_, _| {},
+        )
+        .unwrap()
+    }
+
+    /// Ein Konto, abgeglichen und per Einladung an „seinem PC“ angemeldet.
+    fn spieler(&self, name: &str) -> Spieler {
+        let b = self
+            .spielleitung
+            .lege_konto_an_mit(name, "", &[], jetzt(), K, K)
+            .unwrap();
+        crate::fernkonten::gleiche_ab(&self.fern(), &self.spielleitung, &self.zugang, None)
+            .unwrap();
+        let d = Datenordner::neu(self._tmp.path().join(format!("spieler-{name}")));
+        let blick = oeffne_einladung(&self.fern(), &b.startkennwort, jetzt()).unwrap();
+        let (a, brief) = nimm_einladung_an(
+            &self.fern(),
+            &d,
+            &b.startkennwort,
+            &blick,
+            &format!("{name} Passwort 1"),
+            K,
+            jetzt(),
+        )
+        .unwrap();
+        d.schliesse_spielerordner_auf(&a);
+        Spieler {
+            daten: d,
+            sitzung: brief.sitzung,
+            kennung: b.konto.kennung,
+        }
+    }
+
+    fn hole(&self, s: &Spieler) -> (Option<Archivergebnis>, usize) {
+        let mut geladen = 0;
+        let e = hole_wiki(&self.fern(), &s.daten, &s.sitzung, jetzt(), &mut |f, _| {
+            geladen = f
+        })
+        .unwrap();
+        (e, geladen)
+    }
+
+    fn aendere(&self, rel: &str, von: &str, nach: &str) {
+        let p = self.bereich.artikel_ordner().join(rel);
+        let t = ablage::lies_text(&p).unwrap();
+        assert!(t.contains(von), "{rel}: {von}");
+        ablage::schreibe_atomar(&p, t.replace(von, nach).as_bytes()).unwrap();
+    }
+}
+
+/// Alle Dateien eines Ordners als ein Text, für die Klartext-Suche.
+fn alles(ordner: &std::path::Path) -> String {
+    let mut text = String::new();
+    for e in std::fs::read_dir(ordner).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            text.push_str(&alles(&p));
+        } else if let Ok(b) = std::fs::read(&p) {
+            text.push_str(&String::from_utf8_lossy(&b));
+        }
+    }
+    text.to_lowercase()
+}
+
+fn teile_auf_dem_server(w: &Welt) -> usize {
+    std::fs::read_dir(w.dienstdaten.join("spielerarchiv/teile"))
+        .map(|d| d.count())
+        .unwrap_or(0)
+}
+
+fn hafen(s: &Spieler) -> PathBuf {
+    let b = s
+        .daten
+        .arbeitsbereiche()
+        .unwrap()
+        .into_iter()
+        .find_map(|e| e.ergebnis.ok())
+        .expect("die Welt ist beim Spieler");
+    b.artikel_ordner().join("hafen0001.md")
+}
+
+#[test]
+fn der_server_speichert_nichts_lesbares_und_jedes_bild_nur_einmal() {
+    let w = starte();
+    let bena = w.spieler("bena");
+    let _cora = w.spieler("cora");
+    let h = w.hochladen();
+    assert_eq!((h.konten, h.unveraendert), (2, 0));
+
+    let server = alles(&w.dienstdaten);
+    for wort in GEHEIM
+        .iter()
+        .chain(&["der hafen ist offen", "offenes hafenbild", "testwelt"])
+    {
+        assert!(
+            !server.contains(wort),
+            "„{wort}“ steht lesbar auf dem Server"
+        );
+    }
+    // Hafen-Artikel, Hafenbild, Angaben und Aufbau der Welt, dazu das
+    // verschlossene Nachtbild: Für beide gleich, also je einmal da.
+    let zahl = teile_auf_dem_server(&w);
+    assert_eq!(zahl, h.neue_teile);
+    let zugriff: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(w.dienstdaten.join("spielerarchiv/zugriff.json")).unwrap(),
+    )
+    .unwrap();
+    let je_konto: Vec<usize> = zugriff["konten"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|k| k["teile"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(je_konto.len(), 2);
+    assert!(
+        je_konto.iter().all(|&n| n == zahl),
+        "beide sehen dasselbe, und es liegt nur einmal da: {je_konto:?} / {zahl}"
+    );
+
+    // Erst-Download bei Bena: alles da und ohne Server lesbar.
+    let (e, geladen) = w.hole(&bena);
+    assert!(e.is_some());
+    assert_eq!(geladen, zahl);
+    let text = ablage::lies_text(&hafen(&bena)).unwrap();
+    assert!(text.contains("Der Hafen ist offen") && !text.to_lowercase().contains("schattenkrone"));
+    assert!(
+        kaiserreich_kern::krypto::datei_ist_verschluesselt(&hafen(&bena)),
+        "beim Spieler liegt alles verschlüsselt"
+    );
+    let bei_bena = alles(&bena.daten.wurzel);
+    assert!(!GEHEIM.iter().any(|g| bei_bena.contains(g)));
+    // Nichts Neues: kein zweiter Download.
+    assert_eq!(w.hole(&bena).0, None);
+}
+
+#[test]
+fn fremde_teile_gibt_der_server_nicht_heraus() {
+    let w = starte();
+    let bena = w.spieler("bena");
+    let cora = w.spieler("cora");
+    ablage::schreibe_atomar(
+        &w.bereich.artikel_ordner().join("Welt/Brief.md"),
+        artikel(
+            "brief0001",
+            "Brief an Bena",
+            &format!("sicht:\n  spieler: [{}]", bena.kennung.als_str()),
+            "",
+            "Nur Bena liest dies.",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    w.hochladen();
+    w.hole(&bena);
+    w.hole(&cora);
+    let zugriff: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(w.dienstdaten.join("spielerarchiv/zugriff.json")).unwrap(),
+    )
+    .unwrap();
+    let liste = |k: &Kennung| -> Vec<String> {
+        zugriff["konten"][k.als_str()]["teile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap().to_string())
+            .collect()
+    };
+    let nur_bena: Vec<String> = liste(&bena.kennung)
+        .into_iter()
+        .filter(|t| !liste(&cora.kennung).contains(t))
+        .collect();
+    assert_eq!(nur_bena.len(), 1, "der Brief");
+    // Cora fragt mit ihrer Sitzung nach Benas Teil: Es gibt ihn für sie nicht.
+    assert_eq!(
+        fk::hole_teil(&w.fern(), &cora.sitzung, &nur_bena[0]).unwrap(),
+        None
+    );
+    assert!(
+        fk::hole_teil(&w.fern(), &bena.sitzung, &nur_bena[0])
+            .unwrap()
+            .is_some()
+    );
+    // Ohne Sitzung gibt es gar nichts.
+    assert!(matches!(
+        fk::hole_teil(&w.fern(), "falsch", &nur_bena[0]),
+        Err(Fehler::Abgemeldet)
+    ));
+    let bei_cora = alles(&cora.daten.wurzel);
+    assert!(!bei_cora.contains("nur bena liest"));
+}
+
+#[test]
+fn nur_geaendertes_kommt_und_entzogenes_verschwindet() {
+    let w = starte();
+    let bena = w.spieler("bena");
+    w.hochladen();
+    w.hole(&bena);
+
+    // Eine Änderung: genau ein Teil kommt.
+    w.aendere(
+        "Welt/Hafen.md",
+        "Der Hafen ist offen.",
+        "Der Hafen ist voll.",
+    );
+    let h = w.hochladen();
+    assert_eq!((h.konten, h.neue_teile), (1, 1));
+    let (e, geladen) = w.hole(&bena);
+    assert_eq!(geladen, 1, "nur der geänderte Teil");
+    assert_eq!(e.unwrap().geaendert, 1);
+    assert!(ablage::lies_text(&hafen(&bena)).unwrap().contains("voll"));
+
+    // Ohne Änderung: nichts geht hoch.
+    let h = w.hochladen();
+    assert_eq!((h.konten, h.unveraendert, h.neue_teile), (0, 1, 0));
+
+    // Die Krone wird frei: Das Nachtbild lag schon verschlossen da.
+    w.aendere("Welt/Krone.md", "sicht: spielleiter", "sicht: alle");
+    w.hochladen();
+    let (_, geladen) = w.hole(&bena);
+    assert_eq!(geladen, 1, "nur der Artikel, nicht das Bild");
+
+    // Entzug: Der Hafen wird geheim.
+    let alter_teil = {
+        let z: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(w.dienstdaten.join("spielerarchiv/zugriff.json")).unwrap(),
+        )
+        .unwrap();
+        z["konten"][bena.kennung.als_str()]["teile"].clone()
+    };
+    w.aendere("Welt/Hafen.md", "sicht: alle", "sicht: spielleiter");
+    let h = w.hochladen();
+    assert!(h.entfernte_teile >= 1, "Teile, die niemand braucht, gehen");
+    let (e, _) = w.hole(&bena);
+    assert!(e.unwrap().entfernt >= 1);
+    assert!(!hafen(&bena).exists(), "der entzogene Artikel ist weg");
+    // Eine neue Fassung kann er nicht laden: Sie steht in keinem seiner Bünde.
+    w.aendere("Welt/Hafen.md", "Der Hafen ist voll.", "Der Hafen brennt.");
+    w.hochladen();
+    for t in alter_teil.as_array().unwrap() {
+        let id = t.as_str().unwrap();
+        if let Some(b) = fk::hole_teil(&w.fern(), &bena.sitzung, id).unwrap() {
+            assert!(!String::from_utf8_lossy(&b).contains("brennt"));
+        }
+    }
+    let bei_bena = alles(&bena.daten.wurzel);
+    assert!(!bei_bena.contains("brennt"));
+}
+
+#[test]
+fn die_rueck_sicherung_holt_teile_nur_einmal() {
+    let w = starte();
+    let _bena = w.spieler("bena");
+    w.hochladen();
+    let basis = w._tmp.path().join("Sicherungen");
+    let erste = sichere_teile(&w.fern(), &w.spielleitung, &w.zugang, &basis).unwrap();
+    assert_eq!(erste.len(), teile_auf_dem_server(&w));
+    assert!(
+        w.spielleitung
+            .fehlende_sicherungsteile(&basis, &erste)
+            .is_empty()
+    );
+    w.aendere(
+        "Welt/Hafen.md",
+        "Der Hafen ist offen.",
+        "Der Hafen ist leer.",
+    );
+    w.hochladen();
+    let alle = fk::alle_teile(&w.fern(), &w.zugang).unwrap();
+    let neu = w.spielleitung.fehlende_sicherungsteile(&basis, &alle);
+    assert_eq!(neu.len(), 1, "nur der neue Teil fehlt hier");
+    // Das kleine Archiv des Dienstes enthält keine Teile.
+    let mut klein = Vec::new();
+    ureq::get(format!("{}/admin/sicherung/klein", w.adresse))
+        .header("Authorization", format!("Bearer {}", w.zugang.schluessel))
+        .call()
+        .unwrap()
+        .body_mut()
+        .as_reader()
+        .read_to_end(&mut klein)
+        .unwrap();
+    let klein = String::from_utf8_lossy(&klein);
+    assert!(klein.contains("spielerarchiv/zugriff.json"));
+    assert!(!klein.contains("spielerarchiv/teile/"));
+}

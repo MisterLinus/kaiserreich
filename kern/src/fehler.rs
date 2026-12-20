@@ -228,6 +228,15 @@ pub enum Fehler {
     #[error("Dieser Code wurde schon benutzt.")]
     CodeBenutzt,
 
+    #[error("Der Wiki-Stand vom Server passt nicht zu deinem Konto. Bitte melde dich ab und wieder an. Hilft das nicht, frag deine Spielleitung.")]
+    ArchivPasstNicht,
+
+    #[error("Der Wiki-Stand ist noch nicht ganz geladen. Das Laden geht beim nächsten Mal weiter.")]
+    ArchivUnvollstaendig,
+
+    #[error("Die Datei „{0}“ hat sich beim Hochladen geändert. Bitte noch einmal hochladen.")]
+    TeilGeaendert(String),
+
     #[error("Bitte aktualisiere die App auf Version {version} oder neuer.")]
     UpdateNoetig { version: String },
 
@@ -358,6 +367,9 @@ impl Fehler {
             Fehler::Abgemeldet => "abgemeldet",
             Fehler::CodeAbgelaufen => "code_abgelaufen",
             Fehler::CodeBenutzt => "code_benutzt",
+            Fehler::ArchivPasstNicht => "archiv_passt_nicht",
+            Fehler::ArchivUnvollstaendig => "archiv_unvollstaendig",
+            Fehler::TeilGeaendert(_) => "teil_geaendert",
             Fehler::UpdateNoetig { .. } => "update_noetig",
             Fehler::FremderSchutz => "fremder_schutz",
             Fehler::KeinEinspielbares => "kein_einspielbares",
