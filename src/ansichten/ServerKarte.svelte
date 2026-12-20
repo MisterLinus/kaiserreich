@@ -4,6 +4,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import ServerMailKarte from "./ServerMailKarte.svelte";
   import {
     entferneDienst,
     fehlertext,
@@ -232,6 +233,10 @@
     <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
   {/if}
 </Karte>
+
+{#if stand?.eingerichtet && stand.uebersicht}
+  <ServerMailKarte pflicht={stand.pflicht} />
+{/if}
 
 <style>
   .zustand {

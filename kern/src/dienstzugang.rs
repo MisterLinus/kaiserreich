@@ -46,6 +46,36 @@ const ENDUNG: &str = ".krs";
 pub struct Dienstzugang {
     pub adresse: String,
     pub schluessel: String,
+    /// Wahr: Spieler müssen nicht auf die Version der Spielleitung
+    /// nachziehen (Pflicht-Update ausgesetzt, Schritt 12b).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pflicht_aus: bool,
+}
+
+/// Im Datenordner eines Spielers: zu welchem Server und Konto er gehört
+/// (Schritt 12b). Nichts Geheimes; die Sitzung liegt beim Windows-Konto.
+pub const SPIELERZUGANG: &str = "spielerzugang.toml";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spielerzugang {
+    pub adresse: String,
+    pub name: String,
+    pub konto: String,
+}
+
+impl Datenordner {
+    pub fn spielerzugang(&self) -> Option<Spielerzugang> {
+        toml::from_str(&std::fs::read_to_string(self.wurzel.join(SPIELERZUGANG)).ok()?).ok()
+    }
+
+    pub fn speichere_spielerzugang(&self, z: &Spielerzugang) -> Ergebnis<()> {
+        let ziel = self.wurzel.join(SPIELERZUGANG);
+        let text = format!(
+            "# Zu welchem Kaiserreich-Server dieses Spielerkonto gehört. Enthält nichts Geheimes.\n{}",
+            toml::to_string(z).expect("immer schreibbar")
+        );
+        std::fs::write(&ziel, text).map_err(Fehler::datei(&ziel))
+    }
 }
 
 impl Dienstzugang {
@@ -54,6 +84,7 @@ impl Dienstzugang {
         Ok(Self {
             adresse: pruefe_adresse(adresse)?,
             schluessel: hex(&krypto::zufall::<32>()),
+            pflicht_aus: false,
         })
     }
 

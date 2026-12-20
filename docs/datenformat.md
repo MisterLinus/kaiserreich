@@ -1221,6 +1221,25 @@ SHA-256 über alles davor (32 Byte)
 
 Die App behält einen Stand erst, wenn sie ihn nach dem Schreiben ganz zurückgelesen und den Fingerabdruck geprüft hat. Es bleiben die 14 neuesten.
 
+### Spielerkonten auf dem Server (Schritt 12b)
+
+`dienst.toml` der Spielleitung kann zusätzlich `pflicht_aus = true` tragen: Dann müssen Spieler nicht auf ihre Version nachziehen.
+
+Beim Spieler steht im Datenordner `spielerzugang.toml` (nichts Geheimes): zu welchem Server und Konto er gehört. Die Sitzung beim Server liegt nicht im Datenordner, sondern verschlossen beim Windows-Konto, wie der Merkzettel von „Angemeldet bleiben“.
+
+```toml
+adresse = "https://kaiserreich-pen-and-paper.com"
+name = "bena"
+konto = "…"
+```
+
+`spielerkonto.toml` (Schritt 8) hat zwei neue Felder, beide nur in der Akte der Spielleitung, nie im Spielerpaket:
+
+- `einladung`: Beweis und Ablauf der offenen Einladung. Der Beweis ist SHA-256 über `kaiserreich/einladung\0` und den Code ohne Striche; der Code selbst steht nirgends.
+- `resetfach`: der Kontoschlüssel, verschlossen mit einem zufälligen Geheimnis, das zusammen mit dem Fach auf dem Server liegt. Damit kann der Server bei „Passwort vergessen per Mail“ den Schlüssel herausgeben (E-110).
+
+Auf dem Server liegt `/var/lib/kaiserreich/daten/konten.json`. Je Konto stehen dort Name, Anzeigename, Gruppen, Status, E-Mail, die Akte (verschlüsselt, der Server kann sie nicht öffnen) und nur Fingerabdrücke von Prüfwert, Einladung, Rückhol-Codes, Mail-Code und Sitzungen. Der Prüfwert ist Argon2id über Passwort und ein eigenes Salz; ihn rechnet die App des Spielers, das Passwort selbst verlässt nie seinen PC. Das Geheimnis der Authenticator-App liegt dort im Klartext, sonst könnte der Server den Code nicht prüfen. `konten.json` gehört zur Rück-Sicherung, der Mailzugang (`mail.json`, `msmtp.conf`) nicht.
+
 ## Kanka-Import
 
 Der Ordner `kanka` eines Arbeitsbereichs hält alles fest, was zum Import aus

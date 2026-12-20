@@ -1,6 +1,6 @@
 # Der Server
 
-Stand 20.12.2026, Phase 3 Schritt 12a. Ein Netcup VPS 500 G12.5 mit Debian 13,
+Stand 20.12.2026, Phase 3 Schritt 12b. Ein Netcup VPS 500 G12.5 mit Debian 13,
 64 GB (62 GB nutzbar), ohne Backup von Netcup. Die Daten sichert die App der
 Spielleitung täglich auf ihren PC (siehe `datenformat.md`, „Server“).
 
@@ -18,6 +18,10 @@ Spielleitung täglich auf ihren PC (siehe `datenformat.md`, „Server“).
   `/var/lib/kaiserreich`. Einstellungen in `/etc/kaiserreich/dienst.toml`.
 - **Caddy** aus Debian nimmt HTTPS an und holt das Zertifikat selbst über
   Anschluss 443. Unverschlüsseltes wird nicht umgeleitet, sondern abgelehnt.
+- **msmtp** verschickt die Mails für „Passwort vergessen“. Den Zugang trägt
+  die Spielleitung in ihrer App ein; er liegt in `/var/lib/kaiserreich/`
+  neben `zustand.toml` (nur für den Dienst lesbar), nicht in der
+  Rück-Sicherung. Nach einem Neuaufsetzen trägt sie ihn neu ein.
 - **nftables** verwirft alles außer 22 und 443 (und dem Nötigsten an ICMP).
 - **unattended-upgrades** spielt Sicherheitsupdates täglich ein; braucht ein
   Update einen Neustart, startet der Server um 4 Uhr neu. Dienst, Caddy und
@@ -48,6 +52,6 @@ Er gehört nach `admin = "…"` in `/etc/kaiserreich/dienst.toml`, danach
 ## Nach einem Neuaufsetzen
 
 1. Server wie oben einrichten (die Dateien in `dienst/einrichtung/`).
-2. Fingerabdruck eintragen.
+2. Fingerabdruck eintragen, `apt install msmtp`.
 3. In der App unter Einstellungen › Server bei einem Stand „Auf den Server
    zurückspielen“. Der Dienst nimmt ihn nur an, solange er leer ist.

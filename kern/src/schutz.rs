@@ -250,7 +250,7 @@ pub struct Zweifaktorentwurf {
     pub qr: Vec<bool>,
 }
 
-pub(crate) fn pruefe_passwort(passwort: &str) -> Ergebnis<()> {
+pub fn pruefe_passwort(passwort: &str) -> Ergebnis<()> {
     if passwort.chars().count() < PASSWORT_MIN { Err(Fehler::PasswortZuKurz(PASSWORT_MIN)) } else { Ok(()) }
 }
 

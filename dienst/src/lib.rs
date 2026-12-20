@@ -13,13 +13,21 @@
 //! - `PUT /admin/sicherung`: ein solches Archiv zurückspielen, aber nur auf
 //!   einen leeren Dienst. Einen gefüllten überschreibt er nie.
 //!
+//! Ab 12b führt er die Spielerkonten: Einladung, Anmeldung mit Bremse und
+//! zweitem Faktor, Geräte und Sitzungen, Sperre und Mindestversion, und
+//! die Reset-Mail für „Passwort vergessen“ (siehe `konten`).
+//!
 //! Den Admin-Schlüssel kennt nur die App der Spielleitung. Der Dienst
 //! speichert nur seinen SHA-256-Fingerabdruck (`admin` in der
 //! Einstellungsdatei); wer die Datei liest, kann sich damit nicht anmelden.
 
 pub mod archiv;
 pub mod einstellungen;
+pub mod konten;
+pub mod mail;
+pub mod seite;
 pub mod server;
+mod wege;
 
 pub use einstellungen::Einstellungen;
 

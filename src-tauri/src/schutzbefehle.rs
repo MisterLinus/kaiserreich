@@ -403,6 +403,7 @@ pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sch
     schreibe_sitzung(&app, &zustand);
     // Wer von Hand sperrt, will beim nächsten Mal nach dem Passwort gefragt werden.
     geraet::vergiss(&zustand);
+    crate::fernbefehle::beende_sitzung(&zustand);
     vergiss_anmeldung(&zustand);
     beginne_frisch(&app, &zustand);
     Ok(schutzantwort(&zustand))

@@ -63,6 +63,12 @@ impl Schluessel {
         <[u8; 32]>::try_from(bytes).ok().map(Self)
     }
 
+    /// Ob zwei Schlüssel gleich sind, in fester Zeit.
+    pub fn ist_gleich(&self, anderer: &Schluessel) -> bool {
+        use subtle::ConstantTimeEq;
+        bool::from(self.0.ct_eq(&anderer.0))
+    }
+
     pub(crate) fn bytes(&self) -> &[u8; 32] {
         &self.0
     }

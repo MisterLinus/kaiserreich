@@ -11,6 +11,8 @@
 mod berichtbefehle;
 mod debugbefehle;
 mod dienstbefehle;
+mod fernbefehle;
+mod fernkonten;
 mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
@@ -125,6 +127,13 @@ struct Zustand {
     spieler: Mutex<Option<kaiserreich_kern::konten::Spieleranmeldung>>,
     /// Das Geheimnis einer Authenticator-App, die ein Spieler gerade einrichtet.
     spieler_entwurf: Mutex<Option<Vec<u8>>>,
+    /// Schritt 12b: Konten müssen bald zum Server, und wann sie es zuletzt taten.
+    abgleich_noetig: AtomicBool,
+    letzter_abgleich: Mutex<Option<Instant>>,
+    /// Gesetzt, wenn der Server eine neuere App verlangt (Mindestversion).
+    pflicht_update: Mutex<Option<String>>,
+    /// Eine geöffnete Einladung: Adresse, Code und was der Server dazu sagt.
+    einladung: Mutex<Option<(String, String, fernkonten::Einladungsblick)>>,
     /// Als wen die angemeldete Spielleitung gerade schaut (Schritt 9).
     /// Gesetzt ist der Betrachter dieser Spieler, und die App verhält sich
     /// wie für ihn: Nichts lässt sich ändern.
@@ -1556,6 +1565,10 @@ pub fn run() {
                 betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
                 spieler: Mutex::new(None),
                 spieler_entwurf: Mutex::new(None),
+                abgleich_noetig: AtomicBool::new(true),
+                letzter_abgleich: Mutex::new(None),
+                pflicht_update: Mutex::new(None),
+                einladung: Mutex::new(None),
                 ansicht: Mutex::new(None),
                 bereit: Mutex::new(None),
                 weltwahl: Default::default(),
@@ -1578,6 +1591,7 @@ pub fn run() {
             berichtbefehle::miss_nutzung(app.handle());
             updatebefehle::pruefe_beim_start(app.handle());
             dienstbefehle::starte_taegliche_ruecksicherung(app.handle().clone());
+            fernbefehle::starte_wache(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1648,6 +1662,22 @@ pub fn run() {
         })
         .invoke_handler(mit_rollen(tauri::generate_handler![
             dienstbefehle::dienst_stand,
+            fernbefehle::konto_einladen,
+            fernbefehle::dienst_konten,
+            fernbefehle::dienst_konten_abgleichen,
+            fernbefehle::dienst_pflicht,
+            fernbefehle::dienst_mail,
+            fernbefehle::dienst_mail_speichern,
+            fernbefehle::dienst_mail_probe,
+            fernbefehle::spieler_server,
+            fernbefehle::spieler_einladung_pruefen,
+            fernbefehle::spieler_einladung_annehmen,
+            fernbefehle::spieler_reset_anfordern,
+            fernbefehle::spieler_reset,
+            fernbefehle::spieler_geraete,
+            fernbefehle::spieler_geraet_umbenennen,
+            fernbefehle::spieler_geraete_abmelden,
+            fernbefehle::pflichtversion,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
             dienstbefehle::dienst_ruecksichern,

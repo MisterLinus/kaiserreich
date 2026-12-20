@@ -216,6 +216,21 @@ pub enum Fehler {
     #[error("Für den Server ist noch kein Zugang eingerichtet.")]
     DienstFehlt,
 
+    #[error("Der Server ist gerade nicht erreichbar: {grund}")]
+    ServerWeg { grund: String },
+
+    #[error("Du wurdest abgemeldet. Bitte melde dich neu an.")]
+    Abgemeldet,
+
+    #[error("Dieser Code ist abgelaufen. Bitte frag deine Spielleitung nach einem neuen Link.")]
+    CodeAbgelaufen,
+
+    #[error("Dieser Code wurde schon benutzt.")]
+    CodeBenutzt,
+
+    #[error("Bitte aktualisiere die App auf Version {version} oder neuer.")]
+    UpdateNoetig { version: String },
+
     #[error("Diese Sicherung wurde mit einem früheren Admin-Schutz verschlüsselt. Mit dem jetzigen Passwort lässt sie sich nicht öffnen. Um sie zurückzuspielen, schalte erst die Verschlüsselung aus und entferne den jetzigen Admin-Schutz. Danach gilt für diese Sicherung wieder das Passwort von damals.")]
     FremderSchutz,
 
@@ -339,6 +354,11 @@ impl Fehler {
             Fehler::UpdateLaeuft => "update_laeuft",
             Fehler::Dienst { .. } => "dienst",
             Fehler::DienstFehlt => "dienst_fehlt",
+            Fehler::ServerWeg { .. } => "server_weg",
+            Fehler::Abgemeldet => "abgemeldet",
+            Fehler::CodeAbgelaufen => "code_abgelaufen",
+            Fehler::CodeBenutzt => "code_benutzt",
+            Fehler::UpdateNoetig { .. } => "update_noetig",
             Fehler::FremderSchutz => "fremder_schutz",
             Fehler::KeinEinspielbares => "kein_einspielbares",
             Fehler::FremderSchutzDatei => "fremder_schutz_datei",

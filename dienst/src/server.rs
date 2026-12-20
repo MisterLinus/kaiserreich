@@ -4,6 +4,7 @@
 //! eigener Teil: eine Anfrage je Verbindung, Körper mit `Content-Length`
 //! oder in Stücken (`chunked`), Antworten ebenso.
 
+use crate::konten::{Bremse, Kontenbuch, Vorgaenge};
 use crate::{Einstellungen, VERSION, archiv};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -55,14 +56,20 @@ pub struct Uebersicht {
     pub letzte_rueck_sicherung: Option<u64>,
 }
 
-struct Lage {
-    einstellungen: Einstellungen,
+pub(crate) struct Lage {
+    pub(crate) einstellungen: Einstellungen,
     gestartet: u64,
     /// Fehlversuche mit falschem Admin-Schlüssel hintereinander.
     fehlversuche: AtomicU32,
+    pub(crate) buch: std::sync::Mutex<Kontenbuch>,
+    /// Wahr, wenn `konten.json` beim Start nicht lesbar war. Dann bleibt
+    /// sie unangetastet, und Kontenanfragen scheitern.
+    pub(crate) buch_kaputt: std::sync::atomic::AtomicBool,
+    pub(crate) vorgaenge: std::sync::Mutex<Vorgaenge>,
+    pub(crate) bremse: std::sync::Mutex<Bremse>,
 }
 
-fn jetzt() -> u64 {
+pub(crate) fn jetzt() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -76,10 +83,21 @@ pub async fn laufe(
     einstellungen: Einstellungen,
     ende: impl std::future::Future<Output = ()>,
 ) {
+    let (buch, kaputt) = match Kontenbuch::lies(&einstellungen.daten) {
+        Ok(b) => (b, false),
+        Err(f) => {
+            eprintln!("konten.json ist nicht lesbar, Konten ruhen: {f}");
+            (Kontenbuch::default(), true)
+        }
+    };
     let lage = Arc::new(Lage {
         einstellungen,
         gestartet: jetzt(),
         fehlversuche: AtomicU32::new(0),
+        buch: std::sync::Mutex::new(buch),
+        buch_kaputt: std::sync::atomic::AtomicBool::new(kaputt),
+        vorgaenge: std::sync::Mutex::new(Vorgaenge::default()),
+        bremse: std::sync::Mutex::new(Bremse::default()),
     });
     let annehmen = async {
         loop {
@@ -114,10 +132,10 @@ async fn erstes(
 
 const KOPF_HOECHSTENS: usize = 16 * 1024;
 
-struct Anfrage {
-    methode: String,
-    pfad: String,
-    kopf: HashMap<String, String>,
+pub(crate) struct Anfrage {
+    pub(crate) methode: String,
+    pub(crate) pfad: String,
+    pub(crate) kopf: HashMap<String, String>,
 }
 
 impl Anfrage {
@@ -182,7 +200,9 @@ async fn verbindung(lage: &Lage, strom: TcpStream) -> std::io::Result<()> {
     schreiben.shutdown().await
 }
 
-enum Antwort {
+pub(crate) enum Antwort {
+    /// Eine Seite für den Browser, mit eigenen Regeln für Stil und Skript.
+    Seite { inhalt: String, regeln: String },
     Voll {
         status: u16,
         art: &'static str,
@@ -198,28 +218,41 @@ fn text_zu(status: u16) -> &'static str {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        410 => "Gone",
         413 => "Payload Too Large",
+        426 => "Upgrade Required",
+        429 => "Too Many Requests",
+        502 => "Bad Gateway",
         _ => "Internal Server Error",
     }
 }
 
 impl Antwort {
-    fn json(status: u16, wert: &impl Serialize) -> Self {
+    pub(crate) fn json(status: u16, wert: &impl Serialize) -> Self {
         Antwort::Voll {
             status,
             art: "application/json",
             inhalt: serde_json::to_vec(wert).unwrap_or_default(),
         }
     }
-    fn fehler(status: u16, text: &str) -> Self {
+    pub(crate) fn fehler(status: u16, text: &str) -> Self {
         Self::json(status, &serde_json::json!({ "fehler": text }))
     }
 
     async fn sende(self, w: &mut (impl tokio::io::AsyncWrite + Unpin)) -> std::io::Result<()> {
         match self {
+            Antwort::Seite { inhalt, regeln } => {
+                let kopf = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: {regeln}\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    inhalt.len()
+                );
+                w.write_all(kopf.as_bytes()).await?;
+                w.write_all(inhalt.as_bytes()).await?;
+            }
             Antwort::Voll {
                 status,
                 art,
@@ -266,6 +299,15 @@ async fn beantworte(
             &serde_json::json!({ "dienst": "kaiserreich", "version": VERSION }),
         );
     }
+    if (pfad == "/einladung" || pfad == "/einladung/") && methode == "GET" {
+        return Antwort::Seite {
+            inhalt: crate::seite::einladung(),
+            regeln: crate::seite::regeln(),
+        };
+    }
+    if pfad.starts_with("/spieler/") {
+        return crate::wege::spieler(lage, anfrage, leser).await;
+    }
     if !pfad.starts_with("/admin/") {
         return Antwort::fehler(404, "Gibt es nicht.");
     }
@@ -301,7 +343,23 @@ async fn beantworte(
             )
         }
         ("GET", "/admin/sicherung") => sicherung(e.clone()),
-        ("PUT", "/admin/sicherung") => zurueckspielen(e, anfrage, leser).await,
+        ("PUT", "/admin/sicherung") => {
+            let antwort = zurueckspielen(e, anfrage, leser).await;
+            // Die zurückgespielten Konten gelten ab sofort.
+            if matches!(antwort, Antwort::Voll { status: 200, .. }) {
+                match Kontenbuch::lies(&e.daten) {
+                    Ok(b) => {
+                        *crate::wege::buch(lage) = b;
+                        lage.buch_kaputt.store(false, Ordering::SeqCst);
+                    }
+                    Err(_) => lage.buch_kaputt.store(true, Ordering::SeqCst),
+                }
+            }
+            antwort
+        }
+        (_, p) if p.starts_with("/admin/konten") || p.starts_with("/admin/mail") => {
+            crate::wege::admin(lage, anfrage, leser).await
+        }
         _ => Antwort::fehler(404, "Gibt es nicht."),
     }
 }
@@ -330,7 +388,7 @@ fn sicherung(e: Einstellungen) -> Antwort {
 
 /// Liest den Körper einer Anfrage in eine Datei, mit `Content-Length` oder
 /// in Stücken.
-async fn koerper_nach(
+pub(crate) async fn koerper_nach(
     anfrage: &Anfrage,
     leser: &mut BufReader<impl AsyncRead + Unpin>,
     ziel: &mut impl Write,

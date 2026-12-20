@@ -31,6 +31,9 @@
     erstelleSpielerpaket,
     ladePaketstand,
     type Paketstand,
+    ladeKontoEin,
+    ladeServerkonten,
+    type Serverkonten,
   } from "../lib/kern";
   import { uebernimmKonten } from "../lib/freigaben.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -110,7 +113,23 @@
     });
   }
 
+  /** Wie die Konten auf dem Server stehen (Schritt 12b); `null` ohne Server. */
+  let server = $state<Serverkonten | null>(null);
+  let serverProblem = $state<string | null>(null);
+  const aufServer = (kennung: string) => server?.konten.find((k) => k.kennung === kennung) ?? null;
+  const SERVERSTATUS: Record<string, string> = { wartet: "Einladung offen", aktiv: "angemeldet", gesperrt: "gesperrt" };
+
+  async function ladeServer() {
+    try {
+      server = await ladeServerkonten();
+      serverProblem = null;
+    } catch (e) {
+      serverProblem = fehlertext(e);
+    }
+  }
+
   async function lade() {
+    ladeServer();
     try {
       stand = await ladeKonten();
       ladePakete(stand.konten);
@@ -130,12 +149,17 @@
     lade();
     let ab: (() => void) | undefined;
     let vorbei = false;
+    let ab2: (() => void) | undefined;
     hoere<null>("konten", () => lade())
       ?.then((loese) => (vorbei ? loese() : (ab = loese)))
+      .catch(() => {});
+    hoere<Serverkonten>("serverkonten", (n) => (server = n.inhalt))
+      ?.then((loese) => (vorbei ? loese() : (ab2 = loese)))
       .catch(() => {});
     return () => {
       vorbei = true;
       ab?.();
+      ab2?.();
     };
   });
 
@@ -230,7 +254,7 @@
   async function kopiere() {
     if (!brief) return;
     try {
-      await navigator.clipboard.writeText(`${brief.konto.name}\n${brief.startkennwort}`);
+      await navigator.clipboard.writeText(brief.link ?? `${brief.konto.name}\n${brief.startkennwort}`);
       kopiert = true;
     } catch {
       kopiert = false;
@@ -278,12 +302,25 @@
 
   {#if brief}
     <div class="brief" role="status" data-testid="startbrief">
-      <p><strong>Startkennwort für „{brief.konto.anzeigename}“</strong> (Spielername <code>{brief.konto.name}</code>)</p>
-      <p class="kennwort"><code data-testid="startkennwort">{brief.startkennwort}</code></p>
-      <p class="leise klein">
-        Gib es dem Spieler. Es ist nur jetzt zu sehen und gilt 7 Tage. Bei der ersten Anmeldung wählt er damit ein eigenes Passwort, danach
-        gilt das Startkennwort nicht mehr.
-      </p>
+      {#if brief.link}
+        <p><strong>Einladung für „{brief.konto.anzeigename}“</strong> (Spielername <code>{brief.konto.name}</code>)</p>
+        <p class="kennwort"><code data-testid="einladungslink">{brief.link}</code></p>
+        <p class="leise klein">
+          Schick diesen Link dem Spieler, etwa per Discord oder Mail. Er ist nur jetzt zu sehen, gilt 7 Tage und nur einmal. Die Seite dahinter
+          zeigt den Download der App und einen Code. Mit dem Code wählt er beim ersten Start ein eigenes Passwort.
+        </p>
+        {#if !brief.auf_server}
+          <Hinweis art="warnung">Der Server war gerade nicht erreichbar. Die App schickt die Einladung nach, sobald er antwortet. Erst dann gilt der Link.</Hinweis>
+        {/if}
+        <p class="leise klein">Ohne Server geht es auch mit einem Spielerpaket und diesem Startkennwort: <code data-testid="startkennwort">{brief.startkennwort}</code></p>
+      {:else}
+        <p><strong>Startkennwort für „{brief.konto.anzeigename}“</strong> (Spielername <code>{brief.konto.name}</code>)</p>
+        <p class="kennwort"><code data-testid="startkennwort">{brief.startkennwort}</code></p>
+        <p class="leise klein">
+          Gib es dem Spieler. Es ist nur jetzt zu sehen und gilt 7 Tage. Bei der ersten Anmeldung wählt er damit ein eigenes Passwort, danach
+          gilt das Startkennwort nicht mehr.
+        </p>
+      {/if}
       <div class="reihe">
         <Knopf art="still" onclick={kopiere}>{kopiert ? "Kopiert" : "Kopieren"}</Knopf>
         <Knopf art="still" onclick={() => (brief = null)}>Ich habe es weitergegeben</Knopf>
@@ -305,10 +342,13 @@
     <div><Knopf type="submit" art="haupt" disabled={!schutz || beschaeftigt || name.trim() === ""}>Konto anlegen</Knopf></div>
   </form>
 
+  {#if serverProblem}
+    <Hinweis art="warnung">Den Stand auf dem Server konnte ich nicht abfragen: {serverProblem}</Hinweis>
+  {/if}
   {#if aktive.length > 0}
     <table class="konten">
       <thead>
-        <tr><th>Name</th><th>Gruppen</th><th>Status</th><th>Zwei-Faktor</th><th>E-Mail</th><th>Letzte Anmeldung</th><th>Spielerpaket</th><th><span class="weg">Aktionen</span></th></tr>
+        <tr><th>Name</th><th>Gruppen</th><th>Status</th><th>Zwei-Faktor</th><th>E-Mail</th><th>Letzte Anmeldung</th><th>Spielerpaket</th>{#if server}<th>Server</th>{/if}<th><span class="weg">Aktionen</span></th></tr>
       </thead>
       <tbody>
         {#each aktive as k (k.kennung)}
@@ -330,7 +370,25 @@
                 noch keins
               {/if}
             </td>
+            {#if server}
+              {@const sk = aufServer(k.kennung)}
+              <td data-testid="serverstand">
+                {#if !sk}
+                  <span class="klein leise">noch nicht dort</span>
+                {:else}
+                  {SERVERSTATUS[sk.status] ?? sk.status}
+                  {#if sk.status === "wartet" && sk.einladung_bis}<br /><span class="klein leise">Link gilt bis {zeit(sk.einladung_bis)}</span>{/if}
+                  {#if sk.geraete.length > 0}<br /><span class="klein leise">{sk.geraete.length} Gerät{sk.geraete.length === 1 ? "" : "e"}: {sk.geraete.map((g) => g.name).join(", ")}</span>{/if}
+                {/if}
+              </td>
+            {/if}
             <td class="aktionen">
+              {#if server}
+                <Knopf art="still" onclick={() => tu(async () => {
+                      brief = await ladeKontoEin(k.kennung);
+                      kopiert = false;
+                    })} disabled={beschaeftigt}>Neuer Einladungslink</Knopf>
+              {/if}
               <Knopf art="still" onclick={() => paket(k)} disabled={beschaeftigt || pakete[k.kennung]?.moeglich === false}>Spielerpaket erstellen …</Knopf>
               <Knopf art="still" onclick={() => (bearbeitet = { kennung: k.kennung, anzeigename: k.anzeigename, gruppen: [...k.gruppen] })} disabled={beschaeftigt}>Bearbeiten</Knopf>
               <Knopf art="still" onclick={() => schaue(k.anzeigename, { art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Was sieht {k.anzeigename}?</Knopf>

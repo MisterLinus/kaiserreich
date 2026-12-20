@@ -2043,6 +2043,7 @@ name = "kaiserreich"
 version = "0.3.1"
 dependencies = [
  "image",
+ "kaiserreich-dienst",
  "kaiserreich-kern",
  "serde",
  "serde_json",
@@ -2050,6 +2051,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tempfile",
+ "tokio",
  "ureq",
  "windows-sys 0.101.0",
 ]
@@ -2058,9 +2061,12 @@ dependencies = [
 name = "kaiserreich-dienst"
 version = "0.3.1"
 dependencies = [
+ "getrandom 0.4.4",
+ "hmac",
  "libc",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "subtle",
  "tempfile",

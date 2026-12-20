@@ -194,6 +194,24 @@ pub trait Quelle {
     fn lade(&self, adresse: &str, ziel: &mut dyn Write, weiter: &mut dyn FnMut(u64) -> bool) -> Ergebnis<()>;
 }
 
+/// Die neueste veröffentlichte Version aus der Antwort von GitHub, ohne
+/// Entwürfe und Vorabversionen (Schritt 12b, Pflicht-Update).
+pub fn veroeffentlichte_version(antwort: &str) -> Option<String> {
+    let v: Veroeffentlichung = serde_json::from_str(antwort).ok()?;
+    if v.draft || v.prerelease {
+        return None;
+    }
+    Version::lies(&v.tag_name).map(|v| v.to_string())
+}
+
+/// Was Spieler mindestens brauchen: die eigene Version, aber nie mehr als
+/// die neueste veröffentlichte, damit Spieler auch nachziehen können.
+pub fn mindestversion(eigene: &str, veroeffentlicht: &str) -> Option<String> {
+    let (e, v) = (Version::lies(eigene)?, Version::lies(veroeffentlicht)?);
+    let k = if (e.0, e.1, e.2) <= (v.0, v.1, v.2) { e } else { v };
+    Some(k.to_string())
+}
+
 /// Sieht nach, ob es eine neuere Version gibt.
 pub fn suche(quelle: &dyn Quelle, eigene: &str, vorsatz: &str) -> Ergebnis<Option<Angebot>> {
     match quelle.neueste()? {
@@ -366,6 +384,18 @@ mod tests {
         let mut bytes = b"MZ".to_vec();
         bytes.extend((0..5000u32).map(|n| (n % 251) as u8));
         bytes
+    }
+
+    #[test]
+    fn mindestversion_ist_die_eigene_aber_nie_mehr_als_veroeffentlicht() {
+        assert_eq!(mindestversion("0.3.1", "0.3.1").as_deref(), Some("0.3.1"));
+        assert_eq!(mindestversion("0.3.1", "0.4.0").as_deref(), Some("0.3.1"), "die eigene, auch wenn es Neueres gibt");
+        assert_eq!(mindestversion("0.5.0", "0.4.2").as_deref(), Some("0.4.2"), "nie mehr, als Spieler laden können");
+        assert_eq!(mindestversion("0.3.1", "Unsinn"), None);
+        let github = |tag: &str, vorab: bool| format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":{vorab},"assets":[]}}"#);
+        assert_eq!(veroeffentlichte_version(&github("v0.4.0", false)).as_deref(), Some("0.4.0"));
+        assert_eq!(veroeffentlichte_version(&github("v0.5.0", true)), None, "Vorabversionen zählen nicht");
+        assert_eq!(veroeffentlichte_version("kaputt"), None);
     }
 
     #[test]

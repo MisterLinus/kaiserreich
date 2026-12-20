@@ -294,6 +294,10 @@ export interface Kontenstand {
 export interface Startbrief {
   konto: Kontoansicht;
   startkennwort: string;
+  /** Der Einladungslink, wenn ein Server eingerichtet ist (Schritt 12b). */
+  link?: string | null;
+  /** Ob der Server die Einladung schon kennt. */
+  auf_server?: boolean;
 }
 
 export interface Spielerantwort {
@@ -318,6 +322,8 @@ export const aendereKonto = (konto: string, anzeigename: string, gruppen: string
 export const sperreKonto = (konto: string, gesperrt: boolean) => invoke<void>("konto_sperren", { konto, gesperrt });
 /** Zwangs-Reset: neues Startkennwort, Zwei-Faktor und Rückhol-Codes fallen weg. */
 export const setzeKontoZurueck = (konto: string) => invoke<Startbrief>("konto_zuruecksetzen", { konto });
+/** Ein neuer Einladungslink, 7 Tage gültig. Der alte gilt nicht mehr. */
+export const ladeKontoEin = (konto: string) => invoke<Startbrief>("konto_einladen", { konto });
 // ---------- Spielerpaket (Schritt 10) ----------
 
 export interface Paketstand {
@@ -2299,7 +2305,9 @@ export function hoere<T>(
     | "datenwechsel"
     | "wikiladen"
     | "konten"
-    | "dienst",
+    | "dienst"
+    | "serverkonten"
+    | "abgemeldet",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
@@ -2329,9 +2337,64 @@ export interface Dienststand {
   ruecksicherungen: Ruecksicherung[];
   ruecksicherung_problem: string | null;
   ordner: string | null;
+  /** Ob Spieler auf die Version der Spielleitung nachziehen müssen. */
+  pflicht: boolean;
 }
 export const ladeDienststand = () => invoke<Dienststand>("dienst_stand");
 export const richteDienstEin = (adresse: string, ersetzen: boolean) => invoke<Dienststand>("dienst_einrichten", { adresse, ersetzen });
 export const entferneDienst = () => invoke<Dienststand>("dienst_entfernen");
 export const sichereDienstZurueck = () => invoke<Dienststand>("dienst_ruecksichern");
 export const spieleDienstZurueck = (datei: string) => invoke<Dienststand>("dienst_zurueckspielen", { datei });
+
+/* Spielerkonten über den Server (Schritt 12b). */
+export interface Geraet {
+  kennung: string;
+  name: string;
+  erste: number;
+  letzter: number;
+  dieses: boolean;
+}
+export interface Serverkonto {
+  kennung: string;
+  /** „wartet“ (Einladung offen), „aktiv“ oder „gesperrt“. */
+  status: string;
+  zweifaktor: boolean;
+  email: boolean;
+  letzte_anmeldung: number | null;
+  einladung_bis: number | null;
+  geraete: Geraet[];
+  resetfach: boolean;
+}
+export interface Serverkonten {
+  konten: Serverkonto[];
+  /** Ohne Wert müssen Spieler nicht nachziehen. */
+  mindestversion: string | null;
+}
+export interface Mailstand {
+  eingerichtet: boolean;
+  host: string;
+  port: number;
+  benutzer: string;
+  absender: string;
+}
+export const ladeServerkonten = () => invoke<Serverkonten | null>("dienst_konten");
+export const gleicheKontenAb = () => invoke<Serverkonten | null>("dienst_konten_abgleichen");
+export const setzePflichtUpdate = (an: boolean) => invoke<Serverkonten | null>("dienst_pflicht", { an });
+export const ladeMailstand = () => invoke<Mailstand>("dienst_mail");
+export const speichereMail = (host: string, port: number, benutzer: string, absender: string, token: string) =>
+  invoke<Mailstand>("dienst_mail_speichern", { host, port, benutzer, absender, token });
+export const schickeProbemail = (an: string) => invoke<void>("dienst_mail_probe", { an });
+
+export const ladeSpielerserver = () => invoke<{ adresse: string; name: string } | null>("spieler_server");
+/** Liest den Einladungscode oder den ganzen Link und fragt den Server, wem er gehört. */
+export const pruefeEinladung = (eingabe: string) => invoke<{ name: string; anzeigename: string }>("spieler_einladung_pruefen", { eingabe });
+export const nimmEinladungAn = (neues: string) => invoke<Spielerantwort>("spieler_einladung_annehmen", { neues });
+export const fordereResetmailAn = (name: string) => invoke<void>("spieler_reset_anfordern", { name });
+export const setzeMitMailcodeZurueck = (name: string, mailcode: string, code: string | null, neues: string) =>
+  invoke<Spielerantwort>("spieler_reset", { name, mailcode, code, neues });
+export const ladeGeraete = () => invoke<Geraet[]>("spieler_geraete");
+export const benenneGeraetUm = (kennung: string, name: string) => invoke<Geraet[]>("spieler_geraet_umbenennen", { kennung, name });
+/** Ohne Kennung: alle anderen Geräte („Überall abmelden“). */
+export const meldeGeraeteAb = (kennung: string | null) => invoke<Geraet[]>("spieler_geraete_abmelden", { kennung });
+/** Die Version, die der Server verlangt, wenn diese App zu alt ist. */
+export const ladePflichtversion = () => invoke<string | null>("pflichtversion");

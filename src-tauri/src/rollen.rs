@@ -31,6 +31,17 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "spieler_zweifaktor_beginnen",
     "spieler_zweifaktor_bestaetigen",
     "spieler_zweifaktor_entfernen",
+    // Konto über den Server (Schritt 12b): Einladung, Passwort per Mail,
+    // die eigenen Geräte und ob ein Pflicht-Update ansteht.
+    "spieler_server",
+    "spieler_einladung_pruefen",
+    "spieler_einladung_annehmen",
+    "spieler_reset_anfordern",
+    "spieler_reset",
+    "spieler_geraete",
+    "spieler_geraet_umbenennen",
+    "spieler_geraete_abmelden",
+    "pflichtversion",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",
@@ -235,6 +246,8 @@ mod tests {
             // Das eigene Spielerkonto, nie ein fremdes und nie die Welt.
             "spieler_passwort_aendern",
             "spieler_zweifaktor_entfernen",
+            "spieler_geraet_umbenennen",
+            "spieler_geraete_abmelden",
             // Die eigene Lese-Ecke (Schritt 10), nie die der Spielleitung.
             "lese_ecke_speichern",
         ];

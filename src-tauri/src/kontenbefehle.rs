@@ -12,15 +12,14 @@
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::kennung::Kennung;
-use kaiserreich_kern::konten::{
-    Ansichtsziel, Eigenes, Gruppe, Kontenstand, Spieleranmeldung, Startbrief,
-};
+use kaiserreich_kern::konten::{Ansichtsziel, Eigenes, Gruppe, Kontenstand, Spieleranmeldung};
 use kaiserreich_kern::schutz::Zweifaktorentwurf;
 use kaiserreich_kern::sicht::Betrachter;
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::berichtbefehle::halte_fest;
+use crate::fernbefehle::{self as fb, Einladungsbrief, mit_link};
 use crate::schutzbefehle::{Schutzantwort, melde_schutz, pruefe_wartezeit, zaehle};
 use crate::{Zustand, geraet, melde, sperre};
 
@@ -153,6 +152,11 @@ fn mit_schutz(zustand: &Zustand) -> Result<Datenordner, Fehler> {
 }
 
 fn melde_konten(app: &AppHandle) {
+    // Der Server erfährt jede Änderung an Konten bald (Schritt 12b).
+    use tauri::Manager;
+    app.state::<Zustand>()
+        .abgleich_noetig
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     melde(app, "konten", "app", ());
 }
 
@@ -176,10 +180,10 @@ pub(crate) async fn konto_anlegen(
     name: String,
     anzeigename: String,
     gruppen: Vec<Kennung>,
-) -> Result<Startbrief, Fehler> {
+) -> Result<Einladungsbrief, Fehler> {
     let brief = mit_schutz(&zustand)?.lege_konto_an(&name, &anzeigename, &gruppen, jetzt())?;
     melde_konten(&app);
-    Ok(brief)
+    Ok(mit_link(&zustand, brief))
 }
 
 #[tauri::command]
@@ -215,12 +219,12 @@ pub(crate) async fn konto_zuruecksetzen(
     app: AppHandle,
     zustand: State<'_, Zustand>,
     konto: Kennung,
-) -> Result<Startbrief, Fehler> {
+) -> Result<Einladungsbrief, Fehler> {
     let brief = zustand
         .datenordner()?
         .setze_konto_zurueck(&konto, jetzt())?;
     melde_konten(&app);
-    Ok(brief)
+    Ok(mit_link(&zustand, brief))
 }
 
 #[tauri::command]
@@ -339,6 +343,20 @@ pub(crate) async fn spieler_anmelden(
 ) -> Result<Spielerantwort, Fehler> {
     pruefe_wartezeit(&zustand)?;
     let daten = zustand.datenordner_offen()?;
+    // Gehört der Ordner zu einem Server, prüft der die Anmeldung (Schritt 12b).
+    if neues.is_none()
+        && let Some(e) = fb::melde_ueber_server_an(
+            &app,
+            &zustand,
+            &daten,
+            &name,
+            &passwort,
+            code.as_deref(),
+            merken == Some(true),
+        )
+    {
+        return zaehle(&zustand, e);
+    }
     let anmeldung = zaehle(
         &zustand,
         daten.melde_spieler_an(&name, &passwort, code.as_deref(), neues.as_deref(), jetzt()),
@@ -364,6 +382,17 @@ pub(crate) async fn spieler_passwort_vergessen(
 ) -> Result<Spielerantwort, Fehler> {
     pruefe_wartezeit(&zustand)?;
     let daten = zustand.datenordner_offen()?;
+    if let Some(e) = fb::hole_ueber_server_zurueck(
+        &app,
+        &zustand,
+        &daten,
+        &name,
+        &rueckholcode,
+        code.as_deref(),
+        &neues,
+    ) {
+        return zaehle(&zustand, e);
+    }
     let anmeldung = zaehle(
         &zustand,
         daten.spieler_passwort_vergessen(&name, &rueckholcode, code.as_deref(), &neues, jetzt()),
@@ -393,6 +422,11 @@ pub(crate) async fn spieler_passwort_aendern(
 ) -> Result<(), Fehler> {
     pruefe_wartezeit(&zustand)?;
     let a = angemeldeter(&zustand)?;
+    if let Some(e) = fb::passwort_ueber_server(&zustand, &altes, &neues) {
+        zaehle(&zustand, e)?;
+        geraet::vergiss(&zustand);
+        return Ok(());
+    }
     zaehle(
         &zustand,
         zustand
@@ -407,6 +441,9 @@ pub(crate) async fn spieler_passwort_aendern(
 pub(crate) fn spieler_email(zustand: State<'_, Zustand>, email: String) -> Result<Eigenes, Fehler> {
     let a = angemeldeter(&zustand)?;
     let daten = zustand.datenordner()?;
+    if let Some(e) = fb::email_ueber_server(&zustand, &email) {
+        e?;
+    }
     daten.setze_spieler_email(&a.konto, &email)?;
     daten.eigenes_konto(&a.konto)
 }
@@ -433,13 +470,16 @@ pub(crate) async fn spieler_zweifaktor_bestaetigen(
     let geheimnis = sperre(&zustand.spieler_entwurf)
         .clone()
         .ok_or(Fehler::FalscherCode)?;
-    let codes = zustand.datenordner()?.bestaetige_spieler_zweifaktor(
-        &a.konto,
-        &a.schluessel,
-        &geheimnis,
-        &code,
-        jetzt(),
-    )?;
+    let codes = match fb::zweifaktor_ueber_server(&zustand, &geheimnis, &code) {
+        Some(e) => e?,
+        None => zustand.datenordner()?.bestaetige_spieler_zweifaktor(
+            &a.konto,
+            &a.schluessel,
+            &geheimnis,
+            &code,
+            jetzt(),
+        )?,
+    };
     *sperre(&zustand.spieler_entwurf) = None;
     geraet::vergiss(&zustand);
     Ok(codes)
@@ -452,6 +492,9 @@ pub(crate) async fn spieler_zweifaktor_entfernen(
 ) -> Result<Eigenes, Fehler> {
     pruefe_wartezeit(&zustand)?;
     let a = angemeldeter(&zustand)?;
+    if let Some(e) = fb::zweifaktor_weg_ueber_server(&zustand, &passwort) {
+        return zaehle(&zustand, e);
+    }
     let daten = zustand.datenordner()?;
     zaehle(
         &zustand,

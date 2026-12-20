@@ -3,11 +3,15 @@
   // entsteht „Kaiserreich-Daten“, dann das Spielerpaket einlesen und mit dem
   // Startkennwort ein eigenes Passwort wählen. Danach bietet der Assistent
   // die Authenticator-App an.
+  //
+  // Seit Schritt 12b geht es auch mit einer Einladung: Code oder Link
+  // eingeben, eigenes Passwort wählen, und ab dann prüft der Server die
+  // Anmeldung. Das Paket mit dem Wiki kommt danach unter „Mein Konto“.
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Textfeld from "../design/Textfeld.svelte";
-  import { fehlertext, lieseSpielerpaketEin, oeffneSpielerpaket, richteSpielerordnerEin, type Paketwahl } from "../lib/kern";
+  import { fehlertext, lieseSpielerpaketEin, nimmEinladungAn, oeffneSpielerpaket, pruefeEinladung, richteSpielerordnerEin, type Paketwahl } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
   import MeinKontoKarte from "./MeinKontoKarte.svelte";
 
@@ -17,6 +21,9 @@
   const ORDNER = "Kaiserreich-Daten";
 
   let paket = $state<Paketwahl | null>(null);
+  let weg = $state<"einladung" | "paket">("einladung");
+  let einladung = $state("");
+  let eingeladen = $state<{ name: string; anzeigename: string } | null>(null);
   let startkennwort = $state("");
   let neues = $state("");
   let nochmal = $state("");
@@ -29,6 +36,26 @@
   const eingelesen = $derived(z.schutz?.spielerordner === true);
   const angemeldet = $derived(!!z.schutz?.spieler);
   const passt = $derived(startkennwort !== "" && neues.length >= 8 && neues === nochmal);
+  const passtNeu = $derived(neues.length >= 8 && neues === nochmal);
+
+  function pruefe(ereignis: SubmitEvent) {
+    ereignis.preventDefault();
+    if (einladung.trim() === "") return;
+    tu(async () => {
+      eingeladen = await pruefeEinladung(einladung);
+    });
+  }
+
+  function nimmAn(ereignis: SubmitEvent) {
+    ereignis.preventDefault();
+    if (!passtNeu) return;
+    tu(async () => {
+      const antwort = await nimmEinladungAn(neues);
+      neues = nochmal = einladung = "";
+      await z.nachAnmeldung(antwort);
+      z.einrichtung = true;
+    });
+  }
 
   async function tu(arbeit: () => Promise<void>) {
     beschaeftigt = true;
@@ -76,12 +103,40 @@
     <p class="leise klein">Ein USB-Stick geht auch. Dann nimmst du alles mit, nur die App selbst muss daneben liegen.</p>
     <Knopf art="haupt" onclick={waehleOrt} disabled={beschaeftigt}>Ort wählen …</Knopf>
   </Karte>
+{:else if !eingelesen && weg === "einladung"}
+  <Karte titel="Deine Einladung">
+    <p class="leise klein">Deine Daten liegen in {z.ort?.pfad}.</p>
+    {#if !eingeladen}
+      <p>Die Spielleitung hat dir einen Einladungslink geschickt. Auf der Seite dazu steht ein Code. Füge hier den Code oder den ganzen Link ein.</p>
+      <form onsubmit={pruefe} class="formular">
+        <Textfeld beschriftung="Code oder Link" bind:wert={einladung} autocomplete="off" />
+        <div class="reihe">
+          <Knopf art="haupt" type="submit" disabled={beschaeftigt || einladung.trim() === ""}>{beschaeftigt ? "Wird geprüft …" : "Weiter"}</Knopf>
+          <Knopf art="still" onclick={() => (weg = "paket")} disabled={beschaeftigt}>Ich habe stattdessen ein Spielerpaket</Knopf>
+        </div>
+      </form>
+    {:else}
+      <p>Die Einladung gehört <strong>{eingeladen.anzeigename}</strong> (Spielername „{eingeladen.name}“). Wähle jetzt dein eigenes Passwort.</p>
+      <form onsubmit={nimmAn} class="formular">
+        <Textfeld beschriftung="Dein Passwort (mindestens 8 Zeichen)" type="password" bind:wert={neues} autocomplete="new-password" />
+        <Textfeld beschriftung="Passwort wiederholen" type="password" bind:wert={nochmal} autocomplete="new-password" />
+        {#if nochmal !== "" && neues !== nochmal}<p class="klein fehlertext">Die beiden Passwörter sind nicht gleich.</p>{/if}
+        <div class="reihe">
+          <Knopf art="haupt" type="submit" disabled={beschaeftigt || !passtNeu}>{beschaeftigt ? "Wird eingerichtet …" : "Konto einrichten"}</Knopf>
+          <Knopf art="still" onclick={() => (eingeladen = null)} disabled={beschaeftigt}>Anderer Code</Knopf>
+        </div>
+      </form>
+    {/if}
+  </Karte>
 {:else if !eingelesen}
   <Karte titel="Dein Spielerpaket">
     <p class="leise klein">Deine Daten liegen in {z.ort?.pfad}.</p>
     {#if !paket}
       <p>Die Spielleitung hat dir eine Datei gegeben, die auf „.kaiserreich-paket“ endet, und ein Startkennwort.</p>
-      <Knopf art="haupt" onclick={waehlePaket} disabled={beschaeftigt}>Paket wählen …</Knopf>
+      <div class="reihe">
+        <Knopf art="haupt" onclick={waehlePaket} disabled={beschaeftigt}>Paket wählen …</Knopf>
+        <Knopf art="still" onclick={() => (weg = "einladung")} disabled={beschaeftigt}>Ich habe eine Einladung</Knopf>
+      </div>
     {:else}
       <p>Das Paket gehört <strong>{paket.anzeigename}</strong> (Spielername „{paket.name}“).</p>
       <form onsubmit={liesEin} class="formular">
@@ -98,7 +153,8 @@
   </Karte>
 {:else if angemeldet}
   <Karte titel="Fast fertig">
-    <p>Dein Wiki ist eingelesen. Wenn du magst, schützt du dein Konto zusätzlich mit einer Authenticator-App. Das geht auch später unter Einstellungen › Mein Konto.</p>
+    <p>Dein Konto ist eingerichtet. Wenn du magst, schützt du es zusätzlich mit einer Authenticator-App. Das geht auch später unter Einstellungen › Mein Konto.</p>
+    <p class="leise klein">Hast du ein Spielerpaket mit dem Wiki bekommen, liest du es unten unter „Mein Konto“ ein.</p>
   </Karte>
   <MeinKontoKarte />
   <div class="reihe"><Knopf art="haupt" onclick={fertig}>Fertig</Knopf></div>

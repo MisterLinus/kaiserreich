@@ -21,6 +21,12 @@ pub struct Einstellungen {
     /// Fingerabdruck des Admin-Schlüssels. Leer: keine Admin-Anfragen.
     #[serde(default)]
     pub admin: String,
+    /// Nur für Prüfungen: Mails landen als Dateien in diesem Ordner.
+    #[serde(default)]
+    pub briefkasten: Option<PathBuf>,
+    /// Das Programm, das Mails verschickt (Standard `/usr/bin/msmtp`).
+    #[serde(default)]
+    pub mailprogramm: Option<String>,
 }
 
 impl Einstellungen {
@@ -67,6 +73,8 @@ mod tests {
             daten: "d".into(),
             zustand: "z".into(),
             admin: admin.into(),
+            briefkasten: None,
+            mailprogramm: None,
         }
     }
 
@@ -76,7 +84,10 @@ mod tests {
         assert!(e.ist_admin("geheim-123"));
         assert!(!e.ist_admin("geheim-124"));
         assert!(!e.ist_admin(""));
-        assert!(!mit(&fingerabdruck("")).ist_admin(""), "ein leerer Schlüssel öffnet nie etwas");
+        assert!(
+            !mit(&fingerabdruck("")).ist_admin(""),
+            "ein leerer Schlüssel öffnet nie etwas"
+        );
         assert!(
             !mit("").ist_admin("geheim-123"),
             "ohne Fingerabdruck gibt es keinen Admin"

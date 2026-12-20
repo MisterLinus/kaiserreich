@@ -26,6 +26,8 @@ fn starte(fuellen: impl FnOnce(&Path)) -> Probe {
         daten: daten.clone(),
         zustand: tmp.path().join("zustand.toml"),
         admin: fingerabdruck(SCHLUESSEL),
+        briefkasten: None,
+        mailprogramm: None,
     };
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let (bereit_tx, bereit_rx) = std::sync::mpsc::channel();

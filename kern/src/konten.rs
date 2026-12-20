@@ -51,6 +51,7 @@ const ZWECK_RUECKHOL: &[u8] = b"kaiserreich/spieler/rueckhol";
 const ZWECK_TOTP: &[u8] = b"kaiserreich/spieler/authenticator";
 const ZWECK_MERKEN: &[u8] = b"kaiserreich/spieler/merken";
 const ZWECK_PAKET: &[u8] = b"kaiserreich/spieler/paket";
+const ZWECK_RESET: &[u8] = b"kaiserreich/spieler/reset";
 /// Im Datenordner eines Spielers (Schritt 10) steht statt `konten.toml` nur
 /// sein eigenes Konto, offen lesbar, damit er sich anmelden kann.
 pub const SPIELERKONTO: &str = "spielerkonto.toml";
@@ -62,6 +63,14 @@ fn ist_null(n: &u32) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Start {
     fach: Fach,
+    ablauf: u64,
+}
+
+/// Was die App der Spielleitung über die Einladung eines Kontos weiß: nur
+/// den Fingerabdruck, den auch der Dienst hat (Schritt 12b).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Einladungsvermerk {
+    beweis: String,
     ablauf: u64,
 }
 
@@ -130,6 +139,12 @@ struct Konto {
     /// Zählt jeden Zwangs-Reset. Danach braucht der Spieler ein neues Paket.
     #[serde(default, skip_serializing_if = "ist_null")]
     generation: u32,
+    /// Die laufende Einladung zum Server (Schritt 12b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    einladung: Option<Einladungsvermerk>,
+    /// Das Fach für „Passwort vergessen“ per Mail, wie es der Dienst bekommt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resetfach: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,6 +327,53 @@ pub(crate) fn oeffne_kontoakte(
         return Err(Fehler::StartkennwortAbgelaufen);
     }
     Ok((konto.kennung.clone(), s))
+}
+
+fn vermerk(code: &str, ablauf: u64) -> Einladungsvermerk {
+    Einladungsvermerk {
+        beweis: crate::fernkonto::abdruck(&crate::fernkonto::einladungsbeweis(code)),
+        ablauf,
+    }
+}
+
+fn neues_resetfach(schluessel: &Schluessel) -> String {
+    let geheimnis = Schluessel::neu();
+    serde_json::to_string(&crate::fernkonto::Resetfach {
+        geheimnis: schutz::hex(geheimnis.bytes()),
+        tresor: schutz::hex(&krypto::versiegle(
+            &geheimnis,
+            schluessel.bytes(),
+            ZWECK_RESET,
+        )),
+    })
+    .expect("Ein Reset-Fach ist immer schreibbar")
+}
+
+/// Öffnet ein Reset-Fach, wie es der Dienst herausgibt.
+pub fn oeffne_resetfach(fach: &str) -> Ergebnis<Schluessel> {
+    let kaputt = || Fehler::Dienst {
+        grund: "Das Reset-Fach ist unlesbar.".into(),
+    };
+    let f: crate::fernkonto::Resetfach = serde_json::from_str(fach).map_err(|_| kaputt())?;
+    let g = schutz::aus_hex(&f.geheimnis)
+        .and_then(|b| Schluessel::aus(&b))
+        .ok_or_else(kaputt)?;
+    let mut bytes = krypto::entsiegle(
+        &g,
+        &schutz::aus_hex(&f.tresor).ok_or_else(kaputt)?,
+        ZWECK_RESET,
+    )
+    .ok_or_else(kaputt)?;
+    kontoschluessel_aus(&mut bytes).ok_or_else(kaputt)
+}
+
+/// Prüft, ob ein Einladungscode das Fach einer Akte öffnet, und liefert
+/// Kennung und Spielername des Kontos darin.
+pub fn pruefe_einladungsakte(akte: &str, code: &str, jetzt: u64) -> Ergebnis<(Kennung, String)> {
+    let (kennung, _) = oeffne_kontoakte(akte, code, jetzt)?;
+    let a: Akte = toml::from_str(akte).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+    let name = a.konten.first().map(|k| k.name.clone()).unwrap_or_default();
+    Ok((kennung, name))
 }
 
 fn startkennwort(kosten: Kosten, schluessel: &Schluessel, jetzt: u64) -> Ergebnis<(Start, String)> {
@@ -551,6 +613,7 @@ impl Datenordner {
             eigenes.paket,
             eigenes.letzte_anmeldung,
         ) = (None, None, None, None);
+        (eigenes.einladung, eigenes.resetfach) = (None, None);
         let mini = Akte {
             formatversion: FORMATVERSION,
             kosten,
@@ -583,8 +646,8 @@ impl Datenordner {
         akte.konto(kennung).ok().map(|k| k.generation)
     }
 
-    /// Legt beim Spieler sein Konto ab, wie es im Paket steht.
-    pub(crate) fn lege_spielerkonto_ab(&self, kontoakte: &str) -> Ergebnis<()> {
+    /// Legt beim Spieler sein Konto ab, wie es im Paket oder auf dem Server steht.
+    pub fn lege_spielerkonto_ab(&self, kontoakte: &str) -> Ergebnis<()> {
         let akte: Akte =
             toml::from_str(kontoakte).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
         self.stelle_wurzel_sicher()?;
@@ -641,6 +704,175 @@ impl Datenordner {
             .ok()
             .flatten()
             .is_some_and(|a| a.konten.iter().any(|k| k.geloescht.is_none()))
+    }
+
+    /// Der Kontoschlüssel eines Kontos, entsiegelt mit dem Schlüssel der
+    /// angemeldeten Spielleitung.
+    fn kontoschluessel(&self, konto: &Konto) -> Ergebnis<Schluessel> {
+        let siegel = konto
+            .paket
+            .as_deref()
+            .and_then(schutz::aus_hex)
+            .ok_or(Fehler::PaketOhneSchluessel)?;
+        let haupt = self
+            .schluessel_kennung()
+            .and_then(|id| krypto::bekannter_schluessel(&id))
+            .ok_or(Fehler::Gesperrt)?;
+        let mut bytes = krypto::entsiegle(&haupt, &siegel, &paketzweck(&konto.kennung))
+            .ok_or(Fehler::PaketOhneSchluessel)?;
+        kontoschluessel_aus(&mut bytes).ok_or(Fehler::PaketOhneSchluessel)
+    }
+
+    /// Ein neuer Einladungslink für ein Konto (Schritt 12b). Der Schlüssel
+    /// bleibt derselbe; auf dem Server beginnt das Konto damit von vorn.
+    pub fn neue_einladung(&self, kennung: &Kennung, jetzt: u64) -> Ergebnis<Startbrief> {
+        let mut akte = self.konten_akte()?;
+        let kosten = akte.kosten_codes;
+        let k = akte.konto(kennung)?.clone();
+        if k.geloescht.is_some() {
+            return Err(Fehler::KontoFehlt);
+        }
+        let schluessel = self.kontoschluessel(&k)?;
+        let (start, code) = startkennwort(kosten, &schluessel, jetzt)?;
+        let konto = akte.konto(kennung)?;
+        konto.einladung = Some(vermerk(&code, start.ablauf));
+        konto.start = Some(start);
+        let ansicht = konto.ansicht(jetzt);
+        self.schreibe_konten(&akte)?;
+        Ok(Startbrief {
+            konto: ansicht,
+            startkennwort: code,
+        })
+    }
+
+    /// Alle Konten, wie sie zum Server gehen. Fehlt einem Konto das
+    /// Reset-Fach, entsteht es hier (dafür muss die Spielleitung angemeldet
+    /// sein; sonst fehlt es eben bis zum nächsten Mal).
+    pub fn kontenabgleich(&self) -> Ergebnis<Vec<crate::fernkonto::Abgleichskonto>> {
+        let Some(mut akte) = self.lies_konten()? else {
+            return Ok(Vec::new());
+        };
+        let mut geaendert = false;
+        for i in 0..akte.konten.len() {
+            if akte.konten[i].resetfach.is_none()
+                && let Ok(s) = self.kontoschluessel(&akte.konten[i])
+            {
+                akte.konten[i].resetfach = Some(neues_resetfach(&s));
+                geaendert = true;
+            }
+        }
+        if geaendert {
+            self.schreibe_konten(&akte)?;
+        }
+        let (kosten, kosten_codes) = (akte.kosten, akte.kosten_codes);
+        Ok(akte
+            .konten
+            .iter()
+            .map(|k| {
+                let einladung = match (&k.einladung, &k.start) {
+                    (Some(v), Some(start)) => {
+                        // Nur das Fach der Einladung, sonst nichts Geheimes.
+                        let mut eigenes = k.clone();
+                        eigenes.passwort = None;
+                        eigenes.zweifaktor = None;
+                        eigenes.rueckhol.clear();
+                        (
+                            eigenes.email,
+                            eigenes.merken,
+                            eigenes.paket,
+                            eigenes.letzte_anmeldung,
+                        ) = (None, None, None, None);
+                        (eigenes.einladung, eigenes.resetfach) = (None, None);
+                        eigenes.start = Some(start.clone());
+                        let mini = Akte {
+                            formatversion: FORMATVERSION,
+                            kosten,
+                            kosten_codes,
+                            gruppen: akte
+                                .gruppen
+                                .iter()
+                                .filter(|g| k.gruppen.contains(&g.kennung))
+                                .cloned()
+                                .collect(),
+                            konten: vec![eigenes],
+                            spielleitung_gruppen: Vec::new(),
+                        };
+                        Some(crate::fernkonto::Einladungsdaten {
+                            beweis: v.beweis.clone(),
+                            ablauf: v.ablauf,
+                            akte: toml::to_string(&mini)
+                                .expect("Die Kontendatei ist immer schreibbar"),
+                        })
+                    }
+                    _ => None,
+                };
+                crate::fernkonto::Abgleichskonto {
+                    kennung: k.kennung.to_string(),
+                    name: k.name.clone(),
+                    anzeigename: k.anzeigename.clone(),
+                    gruppen: k.gruppen.iter().map(|g| g.to_string()).collect(),
+                    gesperrt: k.gesperrt,
+                    geloescht: k.geloescht.is_some(),
+                    generation: k.generation,
+                    einladung,
+                    resetfach: k.resetfach.clone(),
+                }
+            })
+            .collect())
+    }
+
+    // ---------- Spieler über den Server (Schritt 12b) ----------
+
+    /// Übernimmt, was die Spielleitung auf dem Server am Konto geändert hat:
+    /// Anzeigename und Gruppen. Liefert, ob sich etwas geändert hat.
+    pub fn uebernimm_kontodaten(&self, anzeigename: &str, gruppen: &[Kennung]) -> Ergebnis<bool> {
+        let mut akte = self.lies_konten()?.ok_or(Fehler::KontoFehlt)?;
+        let konto = akte.konten.first_mut().ok_or(Fehler::KontoFehlt)?;
+        let anzeigename = pruefe_name(anzeigename)?;
+        if konto.anzeigename == anzeigename && konto.gruppen == gruppen {
+            return Ok(false);
+        }
+        konto.anzeigename = anzeigename;
+        konto.gruppen = gruppen.to_vec();
+        self.lege_spielerkonto_ab(
+            &toml::to_string(&akte).expect("Die Kontendatei ist immer schreibbar"),
+        )?;
+        Ok(true)
+    }
+
+    /// Die eigene Kontoakte, wie sie zum Server geht.
+    pub fn spielerakte(&self) -> Ergebnis<String> {
+        let datei = self.wurzel.join(SPIELERKONTO);
+        std::fs::read_to_string(&datei).map_err(Fehler::datei(&datei))
+    }
+
+    /// Setzt nach „Passwort vergessen“ per Mail ein neues Passwort. Den
+    /// Kontoschlüssel gibt das Reset-Fach; er muss zur Akte passen.
+    pub fn setze_spielerpasswort_mit(
+        &self,
+        schluessel: Schluessel,
+        neues: &str,
+        jetzt: u64,
+    ) -> Ergebnis<Spieleranmeldung> {
+        schutz::pruefe_passwort(neues)?;
+        let mut akte = self.lies_konten()?.ok_or(Fehler::SpielerOderPasswort)?;
+        let kosten = akte.kosten;
+        let konto = akte.konten.first_mut().ok_or(Fehler::SpielerOderPasswort)?;
+        if konto.gesperrt {
+            return Err(Fehler::KontoGesperrt);
+        }
+        konto.passwort = Some(Fach::neu(
+            neues.as_bytes(),
+            kosten,
+            &schluessel,
+            ZWECK_PASSWORT,
+        )?);
+        konto.start = None;
+        konto.merken = None;
+        konto.letzte_anmeldung = Some(jetzt);
+        let anmeldung = konto.anmeldung(schluessel, false);
+        self.schreibe_konten(&akte)?;
+        Ok(anmeldung)
     }
 
     // ---------- Spielleitung ----------
@@ -723,7 +955,11 @@ impl Datenordner {
         let (start, code) = startkennwort(akte.kosten_codes, &schluessel, jetzt)?;
         let kennung = Kennung::neu();
         let paket = self.paketsiegel(&kennung, &schluessel);
+        let einladung = Some(vermerk(&code, start.ablauf));
+        let resetfach = Some(neues_resetfach(&schluessel));
         let konto = Konto {
+            einladung,
+            resetfach,
             paket,
             generation: 0,
             kennung,
@@ -785,6 +1021,8 @@ impl Datenordner {
         let paket = self.paketsiegel(kennung, &schluessel);
         let konto = akte.konto(kennung)?;
         let (start, code) = startkennwort(kosten, &schluessel, jetzt)?;
+        konto.einladung = Some(vermerk(&code, start.ablauf));
+        konto.resetfach = Some(neues_resetfach(&schluessel));
         konto.paket = paket;
         konto.generation += 1;
         konto.passwort = None;

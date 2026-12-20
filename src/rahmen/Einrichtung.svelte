@@ -51,7 +51,7 @@
       <div>
         <h1 id="einrichtung-titel">Kaiserreich einrichten</h1>
         {#if z.spielerweg}
-          <p class="leise klein" data-testid="einrichtung-schritt">Als Spieler: Ort, Spielerpaket, Passwort</p>
+          <p class="leise klein" data-testid="einrichtung-schritt">Als Spieler: Ort, Einladung oder Spielerpaket, Passwort</p>
         {:else}
           <p class="leise klein" data-testid="einrichtung-schritt">Schritt {stelle + 1} von {SCHRITTE.length}: {schritt.titel}</p>
         {/if}
@@ -71,8 +71,8 @@
         </Karte>
         {#if z.ersteinrichtung}
           <Karte titel="Du bist Spieler?">
-            <p>Hast du von deiner Spielleitung ein Spielerpaket und ein Startkennwort bekommen, geht es hier entlang.</p>
-            <Knopf onclick={() => (z.spielerweg = true)}>Ich bin Spieler und habe ein Spielerpaket</Knopf>
+            <p>Hast du von deiner Spielleitung eine Einladung oder ein Spielerpaket bekommen, geht es hier entlang.</p>
+            <Knopf onclick={() => (z.spielerweg = true)}>Ich bin Spieler und habe eine Einladung</Knopf>
           </Karte>
         {/if}
       {:else if schritt.id === "daten"}

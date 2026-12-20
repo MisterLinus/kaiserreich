@@ -17,6 +17,11 @@
     type Zweifaktorentwurf,
     lieseSpielerpaketEin,
     oeffneSpielerpaket,
+    benenneGeraetUm,
+    ladeGeraete,
+    ladeSpielerserver,
+    meldeGeraeteAb,
+    type Geraet,
   } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -34,6 +39,33 @@
   let codes = $state<string[] | null>(null);
   let entfernen = $state(false);
   let bestaetigung = $state("");
+
+  /** Schritt 12b: Gehört das Konto zu einem Server, gibt es eine Geräteliste. */
+  let server = $state<{ adresse: string; name: string } | null>(null);
+  let geraete = $state<Geraet[] | null>(null);
+  let umbenennen = $state<string | null>(null);
+  let neuerName = $state("");
+
+  $effect(() => {
+    ladeSpielerserver()
+      .then((s) => {
+        server = s;
+        if (s) return ladeGeraete().then((g) => (geraete = g));
+      })
+      .catch(() => {});
+  });
+
+  const datum = (sek: number) => new Date(sek * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+
+  function benenne(ereignis: SubmitEvent) {
+    ereignis.preventDefault();
+    const k = umbenennen;
+    if (!k || neuerName.trim() === "") return;
+    tu(async () => {
+      geraete = await benenneGeraetUm(k, neuerName.trim());
+      umbenennen = null;
+    });
+  }
 
   const passt = $derived(neues.length >= 8 && neues === nochmal && altes !== "");
 
@@ -188,11 +220,55 @@
   {/if}
 </Karte>
 
+{#if server && geraete}
+  <Karte titel="Meine Geräte">
+    <p class="leise">Auf diesen Geräten bist du angemeldet. Meldest du eines ab, muss es sich beim nächsten Kontakt mit dem Server neu anmelden.</p>
+    <ul class="geraete" data-testid="geraete">
+      {#each geraete as g (g.kennung)}
+        <li>
+          {#if umbenennen === g.kennung}
+            <form class="reihe" onsubmit={benenne}>
+              <div class="feld"><Textfeld beschriftung="Name des Geräts" bind:wert={neuerName} maxlength={60} /></div>
+              <Knopf type="submit" art="haupt" disabled={beschaeftigt || neuerName.trim() === ""}>Speichern</Knopf>
+              <Knopf art="still" onclick={() => (umbenennen = null)}>Abbrechen</Knopf>
+            </form>
+          {:else}
+            <div>
+              <strong>{g.name}</strong>{#if g.dieses} <span class="leise">(dieses Gerät)</span>{/if}
+              <div class="leise klein">Zuletzt aktiv {datum(g.letzter)}, angemeldet seit {datum(g.erste)}</div>
+            </div>
+            <div class="reihe">
+              <Knopf art="still" onclick={() => ((umbenennen = g.kennung), (neuerName = g.name))} disabled={beschaeftigt}>Umbenennen</Knopf>
+              {#if !g.dieses}
+                <Knopf art="still" onclick={() => tu(async () => {
+                      geraete = await meldeGeraeteAb(g.kennung);
+                    }, `„${g.name}“ ist abgemeldet.`)} disabled={beschaeftigt}>Abmelden</Knopf>
+              {/if}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    {#if geraete.length > 1}
+      <div><Knopf onclick={() => tu(async () => {
+            geraete = await meldeGeraeteAb(null);
+          }, "Alle anderen Geräte sind abgemeldet.")} disabled={beschaeftigt}>Überall sonst abmelden</Knopf></div>
+    {/if}
+  </Karte>
+{/if}
+
 <Karte titel="E-Mail-Adresse">
-  <p class="leise">
-    Damit kannst du später dein Passwort per E-Mail zurücksetzen. Verschickt wird darüber erst, wenn die App online gehen kann. Bis dahin
-    hilft dir die Spielleitung. Die Adresse liegt so geschützt wie die Welt.
-  </p>
+  {#if server}
+    <p class="leise">
+      Damit kannst du dein Passwort per E-Mail zurücksetzen: Unter „Passwort vergessen“ schickt dir der Server einen Code. Die Adresse liegt beim
+      Server der Spielleitung.
+    </p>
+  {:else}
+    <p class="leise">
+      Damit kannst du später dein Passwort per E-Mail zurücksetzen. Verschickt wird darüber erst, wenn die App online gehen kann. Bis dahin
+      hilft dir die Spielleitung. Die Adresse liegt so geschützt wie die Welt.
+    </p>
+  {/if}
   <form class="reihe" onsubmit={speichereEmail}>
     <div class="feld"><Textfeld beschriftung="Deine E-Mail-Adresse" type="email" bind:wert={email} autocomplete="email" maxlength={200} /></div>
     <Knopf type="submit" disabled={beschaeftigt}>{email.trim() === "" && konto?.email ? "Entfernen" : "Speichern"}</Knopf>
@@ -215,6 +291,20 @@
   .feld {
     flex: 1;
     min-width: 12rem;
+  }
+  .geraete {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+  }
+  .geraete li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--abstand-2);
   }
   ol {
     margin: 0;

@@ -139,6 +139,28 @@ pub(crate) fn versuche_spieler(zustand: &Zustand) -> Option<kaiserreich_kern::ko
     }
 }
 
+/// Die Sitzung eines Spielers beim Server (Schritt 12b). Sie liegt wie der
+/// Merkzettel beim Windows-Konto, nie im Datenordner.
+fn sitzungsdatei(zustand: &Zustand, daten: &Datenordner) -> Option<PathBuf> {
+    merkdatei_fuer(zustand, daten, "-sitzung")
+}
+
+pub(crate) fn lege_sitzung_ab(zustand: &Zustand, daten: &Datenordner, sitzung: &str) -> Result<(), Fehler> {
+    let datei = sitzungsdatei(zustand, daten).ok_or_else(|| Fehler::Fenster { grund: "Die Anmeldung beim Server lässt sich auf diesem Gerät nicht merken.".into() })?;
+    lege_ab(&datei, sitzung.as_bytes().to_vec())
+}
+
+pub(crate) fn sitzung(zustand: &Zustand, daten: &Datenordner) -> Option<String> {
+    let verschlossen = std::fs::read(sitzungsdatei(zustand, daten)?).ok()?;
+    String::from_utf8(system::oeffne(&verschlossen)?).ok()
+}
+
+pub(crate) fn vergiss_sitzung(zustand: &Zustand, daten: &Datenordner) {
+    if let Some(d) = sitzungsdatei(zustand, daten) {
+        let _ = std::fs::remove_file(d);
+    }
+}
+
 /// Stellt für diese Anmeldung einen Merkzettel aus und legt ihn ab.
 pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldung) -> Result<u64, Fehler> {
     let geht_nicht = |grund: &str| Fehler::Fenster { grund: format!("„Angemeldet bleiben“ geht auf diesem Gerät nicht: {grund}") };

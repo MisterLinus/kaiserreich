@@ -30,6 +30,7 @@ const ohne: Dienststand = {
   ruecksicherungen: [],
   ruecksicherung_problem: null,
   ordner: null,
+  pflicht: true,
 };
 const verbunden: Dienststand = {
   ...ohne,

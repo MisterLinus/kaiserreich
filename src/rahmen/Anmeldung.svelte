@@ -8,14 +8,19 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import Textfeld from "../design/Textfeld.svelte";
+  import UpdateKarte from "../ansichten/UpdateKarte.svelte";
   import {
     fehlertext,
+    fordereResetmailAn,
     hoere,
+    ladePflichtversion,
+    ladeSpielerserver,
     istSpielleitung,
     meldeAn,
     meldeGemerktAn,
     meldeSpielerAn,
     setzePasswortZurueck,
+    setzeMitMailcodeZurueck,
     setzeSpielerpasswortZurueck,
     type KernFehler,
     type Umstellung,
@@ -52,6 +57,38 @@
   let mitCode = $state(z.schutz?.zweifaktor === true);
   /** Für „Passwort vergessen“: ob der Name zur Spielleitung gehört (Notfall-Code) oder zu einem Spieler (Rückhol-Code). */
   let istLeitung = $state<boolean | null>(null);
+
+  /** Gehört dieser Datenordner zu einem Server, geht „Passwort vergessen“ auch per Mail (Schritt 12b). */
+  let server = $state<{ adresse: string; name: string } | null>(null);
+  ladeSpielerserver()
+    .then((s) => (server = s))
+    .catch(() => {});
+  /** Verlangt der Server eine neuere App, geht es nur noch über „Aktualisieren“ (Schritt 12b). */
+  let pflicht = $state<string | null>(null);
+  ladePflichtversion()
+    .then((v) => (pflicht = v))
+    .catch(() => {});
+
+  /** Wahr, sobald ein Code per Mail unterwegs ist: Dann gilt das Feld für ihn. */
+  let perMail = $state(false);
+  let mailHinweis = $state<string | null>(null);
+
+  async function schickeMail() {
+    const name = spielername.trim();
+    if (name === "" || beschaeftigt) return;
+    beschaeftigt = true;
+    fehler = null;
+    try {
+      await fordereResetmailAn(name);
+      perMail = true;
+      mailHinweis =
+        "Ist für dieses Konto eine E-Mail-Adresse hinterlegt, kommt gleich eine Mail mit einem Code. Er gilt eine Stunde und nur einmal. Schau auch im Spam-Ordner nach.";
+    } catch (e) {
+      fehler = fehlertext(e);
+    } finally {
+      beschaeftigt = false;
+    }
+  }
 
   /** „erstes“: Mit dem Startkennwort wählt der Spieler ein eigenes Passwort. */
   let weg = $state<"passwort" | "vergessen" | "erstes">("passwort");
@@ -107,7 +144,9 @@
             ? await setzePasswortZurueck(notfallcode.trim(), zweiter, neues)
             : await meldeAn(passwort, zweiter, bleiben)
           : weg === "vergessen"
-            ? await setzeSpielerpasswortZurueck(name, notfallcode.trim(), zweiter, neues)
+            ? perMail
+              ? await setzeMitMailcodeZurueck(name, notfallcode.trim(), zweiter, neues)
+              : await setzeSpielerpasswortZurueck(name, notfallcode.trim(), zweiter, neues)
             : await meldeSpielerAn(name, passwort, zweiter, weg === "erstes" ? neues : null, bleiben);
         merke(name);
       }
@@ -129,6 +168,11 @@
         fehler = null;
         return;
       }
+      if (art === "update_noetig") {
+        pflicht = (await ladePflichtversion().catch(() => null)) ?? "neuer";
+        fehler = null;
+        return;
+      }
       if (art === "code_noetig") {
         mitCode = true;
         fehler = "Gib zusätzlich den Code aus deiner Authenticator-App ein.";
@@ -146,7 +190,11 @@
   async function wechsle(neu: typeof weg) {
     weg = neu;
     fehler = null;
-    if (neu === "passwort") neues = nochmal = "";
+    if (neu === "passwort") {
+      neues = nochmal = "";
+      perMail = false;
+      mailHinweis = null;
+    }
     if (neu === "vergessen") istLeitung = await istSpielleitung(spielername.trim()).catch(() => null);
   }
 
@@ -204,13 +252,20 @@
           Mit einem Notfall-Code vergibst du ein neues Passwort. Der Code ist danach verbraucht. Ohne Passwort und ohne Notfall-Code gibt es
           keinen Weg hinein, auch nicht für die App selbst.
         </p>
+      {:else if perMail}
+        <p class="leise" data-testid="mail-hinweis">{mailHinweis}</p>
       {:else}
         <p class="leise">
           Mit einem deiner Rückhol-Codes vergibst du ein neues Passwort. Hast du keinen mehr, kann die Spielleitung dein Passwort zurücksetzen.
         </p>
+        {#if server && istLeitung === false}
+          <div class="reihe">
+            <Knopf art="still" onclick={schickeMail} disabled={beschaeftigt || spielername.trim() === ""}>Stattdessen Code per Mail schicken</Knopf>
+          </div>
+        {/if}
       {/if}
       <!-- svelte-ignore a11y_autofocus -->
-      <Textfeld beschriftung={istLeitung ? "Notfall-Code" : "Rückhol-Code"} bind:wert={notfallcode} autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength={40} autofocus />
+      <Textfeld beschriftung={istLeitung ? "Notfall-Code" : perMail ? "Code aus der Mail" : "Rückhol-Code"} bind:wert={notfallcode} autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength={40} autofocus />
       <Textfeld beschriftung="Code aus der Authenticator-App (falls eingerichtet)" bind:wert={code} autocomplete="one-time-code" maxlength={40} />
       <Textfeld beschriftung="Neues Passwort (mindestens 8 Zeichen)" type="password" bind:wert={neues} autocomplete="new-password" />
       <Textfeld beschriftung="Neues Passwort wiederholen" type="password" bind:wert={nochmal} autocomplete="new-password" />
@@ -229,8 +284,14 @@
       </div>
     {/if}
 
+    {#if pflicht}
+      <Hinweis art="warnung">
+        Deine Spielleitung verlangt eine neuere Version der App (mindestens {pflicht}). Aktualisiere sie unten, danach kannst du dich wieder anmelden.
+      </Hinweis>
+    {/if}
+
     <div class="reihe">
-      <Knopf art="haupt" type="submit" disabled={!bereit || beschaeftigt}>
+      <Knopf art="haupt" type="submit" disabled={!bereit || beschaeftigt || !!pflicht}>
         {beschaeftigt ? "Prüfe …" : weg === "passwort" ? "Anmelden" : weg === "erstes" ? "Passwort setzen und anmelden" : "Neues Passwort setzen"}
       </Knopf>
       {#if nurKlick}
@@ -242,6 +303,9 @@
       {/if}
     </div>
   </form>
+  {#if pflicht}
+    <div class="pflicht" data-testid="pflicht-update"><UpdateKarte /></div>
+  {/if}
 </main>
 
 <style>
@@ -271,6 +335,10 @@
   .buehne img {
     width: 48px;
     height: 48px;
+  }
+  .pflicht {
+    width: min(36rem, 100%);
+    margin-top: var(--abstand-4);
   }
   .fenster {
     display: flex;

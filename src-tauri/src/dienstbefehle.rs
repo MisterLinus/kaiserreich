@@ -49,6 +49,8 @@ pub(crate) struct Dienststand {
     ruecksicherung_problem: Option<String>,
     /// Wo die Stände liegen.
     ordner: Option<String>,
+    /// Ob Spieler auf die Version der Spielleitung nachziehen müssen (Schritt 12b).
+    pflicht: bool,
 }
 
 fn agent(lang: bool) -> ureq::Agent {
@@ -140,6 +142,7 @@ fn stand(zustand: &Zustand, mit_server: bool) -> Result<Dienststand, Fehler> {
             .map(|z| z.adresse.clone())
             .unwrap_or_else(|| STANDARD_ADRESSE.into()),
         fingerabdruck: zugang.as_ref().map(Dienstzugang::fingerabdruck),
+        pflicht: zugang.as_ref().is_none_or(|z| !z.pflicht_aus),
         uebersicht,
         problem,
         ruecksicherungen: basis
@@ -203,6 +206,8 @@ pub(crate) fn starte_taegliche_ruecksicherung(app: AppHandle) {
             if zustand.endet.load(Ordering::Relaxed) {
                 return;
             }
+            // Konten zum Server (Schritt 12b), unabhängig von der Rück-Sicherung.
+            crate::fernbefehle::gleiche_ab_falls_noetig(&app);
             if fehlschlag.is_some_and(|z| z.elapsed() < Duration::from_secs(60 * 60)) {
                 continue;
             }

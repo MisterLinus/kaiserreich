@@ -121,6 +121,8 @@ describe("Erster Start beim Spieler", () => {
     z.ort = { pfad: "C:\\Users\\Bena\\Documents\\Kaiserreich-Daten", art: "gewaehlt" } as never;
     await rerender({ zustand: z, komponente: Spielereinrichtung, eigenschaften: { fertig: () => {} } });
     vi.mocked(oeffneSpielerpaket).mockResolvedValue({ pfad: "D:\\Bena.kaiserreich-paket", anzeigename: "Bena", name: "bena" });
+    // Seit Schritt 12b kommt zuerst die Einladung; das Paket ist der zweite Weg.
+    await fireEvent.click(await screen.findByRole("button", { name: "Ich habe stattdessen ein Spielerpaket" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Paket wählen …" }));
     expect(await screen.findByText(/Das Paket gehört/)).toBeTruthy();
 
