@@ -56,8 +56,13 @@ scp target/x86_64-unknown-linux-musl/release/kaiserreich-dienst root@89.58.35.10
 ssh root@89.58.35.102 "install -m 755 /root/kaiserreich-dienst /usr/local/bin/ && systemctl restart kaiserreich-dienst"
 ```
 
-Vor jeder Änderung am Server legt Linus im Netcup Server Control Panel einen
-Snapshot an.
+Vor jeder Änderung am Server entsteht ein Snapshot. Seit dem 21.12.2026 automatisch:
+`python -I C:\Users\linus\.kaiserreich-bau\snapshot.py vor-<schritt>` legt über die
+SCP-REST-API einen Snapshot im laufenden Betrieb an (Name `auto-…`) und endet nur mit 0,
+wenn er fertig ist; sonst wird nicht eingespielt. Der Zugang (Refresh-Token, Gerätefreigabe
+für den Client `scp`) liegt mit Windows-DPAPI verschlüsselt daneben, nie im Repo. Er gilt,
+solange er mindestens alle 30 Tage benutzt wird; sonst `netcup_login.py` erneut ausführen
+und den Link bestätigen. Widerruf im Netcup-Konto unter Anwendungen › scp.
 
 Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
 Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
