@@ -16,6 +16,8 @@ vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => ({ flaeche: { zeige
 
 import GeraeteKarte from "./GeraeteKarte.svelte";
 import {
+  gleicheGeraeteAb,
+  hoere,
   holeGeraeteErsetztZurueck,
   ladeGeraeteErsetzt,
   ladeGeraetekonflikte,
@@ -63,6 +65,22 @@ describe("Abgleich mit deinen Geräten (Schritt 12f)", () => {
     render(GeraeteKarte);
     expect((await screen.findByTestId("geraete-grund")).textContent).toContain("Admin-Passwort");
     expect(screen.queryByRole("button", { name: "Jetzt abgleichen" })).toBeNull();
+  });
+
+  it("vergisst einen Fehler, sobald ein neuer Versuch läuft", async () => {
+    let melde: (n: { von: string; inhalt: Geraeteansicht }) => void = () => {};
+    vi.mocked(hoere).mockImplementation(((name: string, f: typeof melde) => {
+      if (name === "geraete") melde = f;
+      return Promise.resolve(() => {});
+    }) as unknown as typeof hoere);
+    vi.mocked(gleicheGeraeteAb).mockRejectedValue({ meldung: "Der Server antwortet nicht wie erwartet: Fehler 502" });
+    render(GeraeteKarte);
+    await fireEvent.click(await screen.findByRole("button", { name: "Jetzt abgleichen" }));
+    expect(await screen.findByText(/Fehler 502/)).toBeTruthy();
+    melde({ von: "app", inhalt: { ...stand, laeuft: true, problem: "Fehler 502", fertig: 40, gesamt: 1010 } });
+    await waitFor(() => expect(screen.queryByText(/Fehler 502/)).toBeNull());
+    melde({ von: "app", inhalt: { ...stand, problem: "Fehler 502" } });
+    expect(await screen.findByText(/versucht es in etwa 2 Minuten von selbst wieder/)).toBeTruthy();
   });
 
   it("nennt, womit ein neues Gerät hereinkommt", async () => {

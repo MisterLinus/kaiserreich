@@ -47,6 +47,8 @@
   function nimm(s: Geraeteansicht) {
     const vorher = stand;
     stand = s;
+    // Ein neuer Versuch läuft: Der Fehler vom letzten gilt nicht mehr.
+    if (s.laeuft) fehler = null;
     if (!vorher || vorher.konflikte !== s.konflikte || vorher.ersetzt !== s.ersetzt) void ladeListen();
   }
 
@@ -206,8 +208,8 @@
 
     {#if fehler}
       <Hinweis art="fehler">{fehler}</Hinweis>
-    {:else if stand.problem && stand.moeglich}
-      <Hinweis art="warnung">Der letzte Abgleich klappte nicht: {stand.problem}</Hinweis>
+    {:else if stand.problem && stand.moeglich && !stand.laeuft}
+      <Hinweis art="warnung">Der letzte Abgleich klappte nicht: {stand.problem} Die App versucht es in etwa 2 Minuten von selbst wieder; was schon oben ist, bleibt.</Hinweis>
     {/if}
   </Karte>
 {/if}

@@ -206,6 +206,28 @@ pub(crate) fn alles(ordner: &std::path::Path) -> String {
     text.to_lowercase()
 }
 
+/// Macht alle Teile beim Server zwei Tage alt.
+fn altere_teile(w: &Welt) {
+    let vor = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
+    for e in std::fs::read_dir(w.dienstdaten.join("spielerarchiv/teile")).unwrap().flatten() {
+        std::fs::File::options().write(true).open(e.path()).unwrap().set_modified(vor).unwrap();
+    }
+}
+
+#[test]
+fn ein_aufraeumen_waehrend_des_hochladens_nimmt_frische_teile_nicht() {
+    let w = starte();
+    // Ein Teil, den noch kein Bund nennt, wie mitten im ersten Abgleich der Geräte.
+    let teil = w.dienstdaten.join("spielerarchiv/teile/0123456789abcdef0123456789abcdef");
+    std::fs::create_dir_all(teil.parent().unwrap()).unwrap();
+    std::fs::write(&teil, b"verschlossen").unwrap();
+    w.hochladen();
+    assert!(teil.exists(), "frisch hochgeladen bleibt er");
+    altere_teile(&w);
+    w.hochladen();
+    assert!(!teil.exists(), "nach einem Tag ohne Bund geht er");
+}
+
 fn teile_auf_dem_server(w: &Welt) -> usize {
     std::fs::read_dir(w.dienstdaten.join("spielerarchiv/teile"))
         .map(|d| d.count())
@@ -372,6 +394,9 @@ fn nur_geaendertes_kommt_und_entzogenes_verschwindet() {
         z["konten"][bena.kennung.als_str()]["teile"].clone()
     };
     w.aendere("Welt/Hafen.md", "sicht: alle", "sicht: spielleiter");
+    // Frische Teile bleiben einen Tag, weil ein laufendes Hochladen sie erst
+    // am Ende nennt. Hier sind sie schon zwei Tage alt.
+    altere_teile(&w);
     let h = w.hochladen();
     assert!(h.entfernte_teile >= 1, "Teile, die niemand braucht, gehen");
     let (e, _) = w.hole(&bena);

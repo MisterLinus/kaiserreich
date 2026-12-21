@@ -218,6 +218,19 @@ struct Teilangabe {
 }
 
 /// Alle Teile mit Größe, sortiert.
+/// So lange bleibt ein Teil, den noch kein Bund nennt. Ein Hochladen, das
+/// gerade läuft (etwa der erste Abgleich der Geräte, Schritt 12f), nennt
+/// seine Teile erst am Ende; ein Aufräumen dazwischen darf sie nicht nehmen.
+const SCHONFRIST: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+fn ist_frisch(pfad: &Path) -> bool {
+    std::fs::metadata(pfad)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_none_or(|alter| alter < SCHONFRIST)
+}
+
 pub fn teile(daten: &Path) -> Vec<(String, u64)> {
     let mut aus: Vec<(String, u64)> = std::fs::read_dir(daten.join(ORDNER).join(TEILE))
         .into_iter()
@@ -377,7 +390,11 @@ async fn weg_admin(
             gebraucht.extend(geraete.iter());
             let mut entfernt = 0;
             for (id, _) in teile(&daten) {
-                if !gebraucht.contains(&id) && std::fs::remove_file(teilpfad(&daten, &id)).is_ok() {
+                let pfad = teilpfad(&daten, &id);
+                if !gebraucht.contains(&id)
+                    && !ist_frisch(&pfad)
+                    && std::fs::remove_file(&pfad).is_ok()
+                {
                     entfernt += 1;
                 }
             }

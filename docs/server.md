@@ -46,7 +46,7 @@ Seit Schritt 12e hat jedes Spielerkonto unter `/var/lib/kaiserreich/daten/cloud/
 
 ## Der Abgleich zwischen den Geräten
 
-Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der Geräte der Spielleitung (`bund.txt`, mit dem Admin-Hauptschlüssel versiegelt), sein Stand (`stand.json`: Fassung und gebrauchte Teile) und der Kasten für ein neues Gerät (`kasten.json`: Salz, Fingerabdrücke der Prüfwerte, Schutzdatei und versiegelter Zugang). Die Teile selbst liegen bei denen des Spielerarchivs; das Aufräumen dort lässt sie stehen. Der Dienst kann nichts davon lesen. Ohne Anmeldung erreichbar sind nur `GET /geraete/salz` und `POST /geraete/kasten`, mit Bremse gegen Raten.
+Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der Geräte der Spielleitung (`bund.txt`, mit dem Admin-Hauptschlüssel versiegelt), sein Stand (`stand.json`: Fassung und gebrauchte Teile) und der Kasten für ein neues Gerät (`kasten.json`: Salz, Fingerabdrücke der Prüfwerte, Schutzdatei und versiegelter Zugang). Die Teile selbst liegen bei denen des Spielerarchivs; das Aufräumen dort lässt sie stehen, und Teile, die jünger als ein Tag sind, auch dann, wenn noch kein Bund sie nennt (ein laufendes Hochladen nennt sie erst am Ende). Der Dienst kann nichts davon lesen. Ohne Anmeldung erreichbar sind nur `GET /geraete/salz` und `POST /geraete/kasten`, mit Bremse gegen Raten.
 
 ## Feedback der Spieler
 
