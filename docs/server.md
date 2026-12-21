@@ -44,6 +44,10 @@ Seit Schritt 12c liegen unter `/var/lib/kaiserreich/daten/spielerarchiv/` die ve
 
 Seit Schritt 12e hat jedes Spielerkonto unter `/var/lib/kaiserreich/daten/cloud/<konto>/` ein Fach (`fach.json`), die Freigabe an die Spielleitung (`fuer-spielleitung.json`, immer verschlossen) und den Feed (`feed.json`, ohne Inhalte). Das Fach der Spielleitung liegt unter `cloud-spielleitung/`. Die Rück-Sicherung nimmt beides mit. Fächer gelöschter Konten räumt der Dienst noch nicht selbst weg.
 
+## Der Abgleich zwischen den Geräten
+
+Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der Geräte der Spielleitung (`bund.txt`, mit dem Admin-Hauptschlüssel versiegelt), sein Stand (`stand.json`: Fassung und gebrauchte Teile) und der Kasten für ein neues Gerät (`kasten.json`: Salz, Fingerabdrücke der Prüfwerte, Schutzdatei und versiegelter Zugang). Die Teile selbst liegen bei denen des Spielerarchivs; das Aufräumen dort lässt sie stehen. Der Dienst kann nichts davon lesen. Ohne Anmeldung erreichbar sind nur `GET /geraete/salz` und `POST /geraete/kasten`, mit Bremse gegen Raten.
+
 ## Den Dienst neu bauen und einspielen
 
 ```
@@ -57,7 +61,7 @@ Snapshot an.
 
 Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
 Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
-zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-12e /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
+zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-12f /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
 
 ## Den Admin-Schlüssel eintragen
 

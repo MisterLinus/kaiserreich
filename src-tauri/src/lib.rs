@@ -11,6 +11,7 @@
 mod archivbefehle;
 mod berichtbefehle;
 mod cloudbefehle;
+mod geraetebefehle;
 mod debugbefehle;
 mod dienstbefehle;
 mod fernbefehle;
@@ -105,6 +106,9 @@ struct Zustand {
     /// immer nur ein Abgleich zugleich läuft.
     cloud: Mutex<cloudbefehle::Cloudlage>,
     cloudsperre: Mutex<()>,
+    /// Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f).
+    geraete: Mutex<geraetebefehle::Geraetelage>,
+    geraetesperre: Mutex<()>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1564,6 +1568,8 @@ pub fn run() {
                 live: Mutex::new(Default::default()),
                 cloud: Mutex::new(Default::default()),
                 cloudsperre: Mutex::new(()),
+                geraete: Mutex::new(Default::default()),
+                geraetesperre: Mutex::new(()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1612,6 +1618,7 @@ pub fn run() {
             fernbefehle::starte_wache(app.handle().clone());
             livebefehle::starte_sender(app.handle().clone());
             cloudbefehle::starte_wache(app.handle().clone());
+            geraetebefehle::starte_wache(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1707,6 +1714,14 @@ pub fn run() {
             cloudbefehle::cloud_einstellen,
             cloudbefehle::cloud_abgleichen,
             cloudbefehle::cloud_konten,
+            geraetebefehle::geraete_stand,
+            geraetebefehle::geraete_abgleichen,
+            geraetebefehle::geraete_einrichten,
+            geraetebefehle::geraete_konflikte,
+            geraetebefehle::geraete_konflikt_loesen,
+            geraetebefehle::geraete_ersetzt,
+            geraetebefehle::geraete_ersetzt_zurueck,
+            geraetebefehle::geraete_ersetzt_vergessen,
             livebefehle::hinweisdauer_setzen,
             updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,

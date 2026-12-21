@@ -71,6 +71,8 @@ pub(crate) struct Lage {
     pub(crate) archiv: std::sync::Mutex<crate::spielerarchiv::Zugriff>,
     /// Hält Fächer und Feed der persönlichen Cloud beim Schreiben zusammen (Schritt 12e).
     pub(crate) cloud: std::sync::Mutex<()>,
+    /// Schritt 12f: immer nur ein Schreiben am Bund der Geräte zugleich.
+    pub(crate) geraete: std::sync::Mutex<()>,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -105,6 +107,7 @@ pub async fn laufe(
         bremse: std::sync::Mutex::new(Bremse::default()),
         archiv: std::sync::Mutex::new(archiv),
         cloud: std::sync::Mutex::new(()),
+        geraete: std::sync::Mutex::new(()),
     });
     let annehmen = async {
         loop {
@@ -315,6 +318,9 @@ async fn beantworte(
     if pfad.starts_with("/spieler/") {
         return crate::wege::spieler(lage, anfrage, leser).await;
     }
+    if pfad.starts_with("/geraete/") {
+        return crate::geraete::offen(lage, anfrage, leser).await;
+    }
     if !pfad.starts_with("/admin/") {
         return Antwort::fehler(404, "Gibt es nicht.");
     }
@@ -369,6 +375,9 @@ async fn beantworte(
             antwort
         }
         (_, p) if p.starts_with("/admin/cloud/") => crate::cloud::admin(lage, anfrage, leser).await,
+        (_, p) if p.starts_with("/admin/geraete/") => {
+            crate::geraete::admin(lage, anfrage, leser).await
+        }
         (_, p) if p.starts_with("/admin/archiv/") => {
             crate::spielerarchiv::admin(lage, anfrage, leser).await
         }

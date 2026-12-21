@@ -152,7 +152,7 @@ pub(crate) struct Anmeldeantwort {
 
 /// Hält eine gelungene Anmeldung fest und schließt die Daten auf. War eine
 /// Umstellung der Verschlüsselung unterbrochen, wird sie jetzt beendet.
-fn uebernimm(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: Anmeldung) -> Result<Anmeldeantwort, Fehler> {
+pub(crate) fn uebernimm(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: Anmeldung) -> Result<Anmeldeantwort, Fehler> {
     crate::kontenbefehle::vergiss_spieler(zustand);
     *sperre(&zustand.bereit) = None;
     daten.schliesse_auf(&anmeldung);
@@ -187,6 +187,9 @@ pub(crate) async fn schutz_einrichten(app: AppHandle, zustand: State<'_, Zustand
     let daten = zustand.datenordner_offen()?;
     let (anmeldung, codes) = daten.richte_schutz_ein(&passwort)?;
     let antwort = uebernimm(&app, &zustand, &daten, anmeldung)?;
+    // Schritt 12f: Mit Passwort und diesen Codes kommt ein neues Gerät an den Kasten.
+    crate::geraetebefehle::merke_codes(&zustand, &codes);
+    crate::geraetebefehle::merke_passwort(&zustand, &passwort, true);
     Ok(Einrichtantwort { schutz: antwort.schutz, codes })
 }
 
@@ -211,7 +214,13 @@ pub(crate) async fn schutz_anmelden(
     } else {
         geraet::vergiss(&zustand);
     }
-    uebernimm(&app, &zustand, &daten, anmeldung)
+    let benutzt = anmeldung.notfallcode_benutzt;
+    let antwort = uebernimm(&app, &zustand, &daten, anmeldung)?;
+    if benutzt && let Some(c) = &code {
+        crate::geraetebefehle::vergiss_code(&zustand, c);
+    }
+    crate::geraetebefehle::merke_passwort(&zustand, &passwort, false);
+    Ok(antwort)
 }
 
 /// Legt beim Start die Anmeldung mit dem Merkzettel dieses Geräts bereit,
@@ -277,7 +286,10 @@ pub(crate) async fn schutz_passwort_vergessen(
     let daten = zustand.datenordner_offen()?;
     let anmeldung = zaehle(&zustand, daten.setze_passwort_zurueck(&notfallcode, code.as_deref(), &neues, jetzt()))?;
     geraet::vergiss(&zustand);
-    uebernimm(&app, &zustand, &daten, anmeldung)
+    let antwort = uebernimm(&app, &zustand, &daten, anmeldung)?;
+    crate::geraetebefehle::vergiss_code(&zustand, &notfallcode);
+    crate::geraetebefehle::merke_passwort(&zustand, &neues, true);
+    Ok(antwort)
 }
 
 #[tauri::command]
@@ -287,6 +299,7 @@ pub(crate) async fn schutz_passwort_aendern(app: AppHandle, zustand: State<'_, Z
     zaehle(&zustand, daten.aendere_passwort(&altes, &neues))?;
     // Mit dem neuen Passwort meldet sich jedes Gerät einmal neu an.
     geraet::vergiss(&zustand);
+    crate::geraetebefehle::merke_passwort(&zustand, &neues, true);
     melde_schutz(&app, &zustand);
     Ok(())
 }
@@ -330,6 +343,9 @@ pub(crate) async fn schutz_zweifaktor_entfernen(app: AppHandle, zustand: State<'
 pub(crate) async fn schutz_notfallcodes_erneuern(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Vec<String>, Fehler> {
     let daten = mit_passwort(&zustand, &passwort)?;
     let codes = daten.erneuere_notfallcodes(&angemeldet(&zustand)?.schluessel)?;
+    crate::geraetebefehle::merke_codes(&zustand, &codes);
+    // Die Codes gelten erst mit einem Prüfwert des Passworts dazu.
+    crate::geraetebefehle::merke_passwort(&zustand, &passwort, false);
     melde_schutz(&app, &zustand);
     Ok(codes)
 }

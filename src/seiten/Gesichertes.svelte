@@ -4,6 +4,7 @@
   // der Einstellungen und die Speicherplätze jedes Arbeitsbereichs.
   import EinspielKarte from "../ansichten/EinspielKarte.svelte";
   import ExportKarte from "../ansichten/ExportKarte.svelte";
+  import GeraeteKarte from "../ansichten/GeraeteKarte.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import Karte from "../design/Karte.svelte";
@@ -18,6 +19,7 @@
 <h2>Gesichertes</h2>
 
 <SicherungKarte teil="liste" />
+{#if z.rolle !== "spieler"}<GeraeteKarte teil="aeltere" />{/if}
 <ExportKarte />
 <EinspielKarte />
 <SpeicherKarte />

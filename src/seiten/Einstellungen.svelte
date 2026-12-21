@@ -18,6 +18,7 @@
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import ServerKarte from "../ansichten/ServerKarte.svelte";
   import CloudKarte from "../ansichten/CloudKarte.svelte";
+  import GeraeteKarte from "../ansichten/GeraeteKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import UpdateKarte from "../ansichten/UpdateKarte.svelte";
@@ -160,6 +161,7 @@
     {/if}
   {:else if gewaehlt === "server"}
     <ServerKarte />
+    <GeraeteKarte />
     <CloudKarte />
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />

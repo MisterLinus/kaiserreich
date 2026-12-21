@@ -5,6 +5,7 @@
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
   import EinspielKarte from "../ansichten/EinspielKarte.svelte";
+  import Geraeteeinrichtung from "../ansichten/Geraeteeinrichtung.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import Spielereinrichtung from "../ansichten/Spielereinrichtung.svelte";
   import Karte from "../design/Karte.svelte";
@@ -24,6 +25,8 @@
   ] as const;
 
   let stelle = $state(0);
+  /** Schritt 12f: „Von meinem anderen PC holen“ statt neu einrichten. */
+  let geraeteweg = $state(false);
   const schritt = $derived(SCHRITTE[stelle]);
   const letzter = $derived(stelle === SCHRITTE.length - 1);
 
@@ -61,6 +64,8 @@
     <div class="inhalt">
       {#if z.spielerweg}
         <Spielereinrichtung fertig={() => z.beendeSpielerweg()} />
+      {:else if geraeteweg}
+        <Geraeteeinrichtung fertig={() => z.beendeEinrichtung()} zurueck={() => (geraeteweg = false)} />
       {:else if schritt.id === "willkommen"}
         <Karte titel="Willkommen">
           <p>Schön, dass du da bist. In vier kurzen Schritten ist Kaiserreich bereit.</p>
@@ -73,6 +78,10 @@
           <Karte titel="Du bist Spieler?">
             <p>Hast du von deiner Spielleitung eine Einladung oder ein Spielerpaket bekommen, geht es hier entlang.</p>
             <Knopf onclick={() => (z.spielerweg = true)}>Ich bin Spieler und habe eine Einladung</Knopf>
+          </Karte>
+          <Karte titel="Schon auf einem anderen PC eingerichtet?">
+            <p>Läuft Kaiserreich bei dir schon auf einem anderen PC mit dem Abgleich deiner Geräte, holt sich dieser PC dort alles.</p>
+            <Knopf onclick={() => (geraeteweg = true)}>Von meinem anderen PC holen</Knopf>
           </Karte>
         {/if}
       {:else if schritt.id === "daten"}
@@ -103,6 +112,8 @@
         {#if !z.schutz?.spielerordner}
           <Knopf art="still" onclick={() => (z.spielerweg = false)}>Zurück zur Einrichtung für die Spielleitung</Knopf>
         {/if}
+      {:else if geraeteweg}
+        <span class="platz"></span>
       {:else}
       {#if !letzter}
         <Knopf art="still" onclick={() => z.beendeEinrichtung()}>{z.ersteinrichtung ? "Einrichtung überspringen" : "Schließen"}</Knopf>

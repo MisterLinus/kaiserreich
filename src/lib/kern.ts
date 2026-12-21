@@ -417,6 +417,67 @@ export const ladeCloudstand = () => invoke<Cloudansicht>("cloud_stand");
 export const stelleCloudEin = (aus: boolean, verschluesselt: boolean) => invoke<Cloudansicht>("cloud_einstellen", { aus, verschluesselt });
 export const gleicheCloudAb = () => invoke<Cloudansicht>("cloud_abgleichen");
 
+/** Was ein Abgleich zwischen den Geräten hier getan hat (Schritt 12f). */
+export interface Geraeteangewandt {
+  geholt: string[];
+  geloescht: string[];
+  konflikte: string[];
+  ersetzt: number;
+}
+
+/** Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f). */
+export interface Geraeteansicht {
+  moeglich: boolean;
+  /** Warum es keinen Abgleich geben kann. */
+  grund: string | null;
+  eingerichtet: boolean;
+  zuletzt: number | null;
+  problem: string | null;
+  laeuft: boolean;
+  fertig: number;
+  gesamt: number;
+  konflikte: number;
+  ersetzt: number;
+  /** Ein neues Gerät kommt mit dem Passwort an den Kasten. */
+  kasten_passwort: boolean;
+  /** Mit so vielen Notfall-Codes. */
+  kasten_codes: number;
+  letztes: Geraeteangewandt | null;
+}
+
+/** Ein Artikel, den zwei Geräte verschieden geändert haben. */
+export interface Geraetekonflikt {
+  id: string;
+  pfad: string;
+  /** Die Fassung des anderen Geräts. */
+  fern: string;
+  fern_zeit: number;
+  erkannt: number;
+  /** Die Fassung dieses Geräts. */
+  hier: string;
+}
+
+/** Eine ältere Fassung, die gegen eine neuere verlor. */
+export interface Geraeteersetzt {
+  id: string;
+  pfad: string;
+  ablage: string;
+  zeit: number;
+  von_hier: boolean;
+}
+
+export const ladeGeraetestand = () => invoke<Geraeteansicht>("geraete_stand");
+export const gleicheGeraeteAb = () => invoke<Geraeteansicht>("geraete_abgleichen");
+export const ladeGeraetekonflikte = () => invoke<Geraetekonflikt[]>("geraete_konflikte");
+/** `text`: die Fassung, die gelten soll; ohne bleibt die dieses Geräts. */
+export const loeseGeraetekonflikt = (id: string, text: string | null) => invoke<void>("geraete_konflikt_loesen", { id, text });
+export const ladeGeraeteErsetzt = () => invoke<Geraeteersetzt[]>("geraete_ersetzt");
+export const holeGeraeteErsetztZurueck = (id: string) => invoke<void>("geraete_ersetzt_zurueck", { id });
+export const vergissGeraeteErsetzt = (id: string) => invoke<void>("geraete_ersetzt_vergessen", { id });
+/** „Von meinem anderen PC holen“: mit Passwort, oder mit Notfall-Code und `neues` Passwort. */
+export const richteGeraetEin = (adresse: string, eingabe: string, code: string | null, neues: string | null) =>
+  invoke<Anmeldeantwort>("geraete_einrichten", { adresse, eingabe, code, neues });
+
 /** Eine Zeile im Feed eines Spielers, ohne Inhalt (Schritt 12e). */
 export interface Feedzeile {
   zeit: number;
@@ -2401,6 +2462,8 @@ export function hoere<T>(
     | "livestand"
     | "cloud"
     | "cloudkonten"
+    | "geraete"
+    | "geraetekonflikte"
     | "leseecken"
     | "abgemeldet",
   wenn: (nachricht: Nachricht<T>) => void,

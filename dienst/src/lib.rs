@@ -29,6 +29,7 @@
 
 pub mod archiv;
 pub mod cloud;
+pub mod geraete;
 pub mod einstellungen;
 pub mod konten;
 pub mod mail;

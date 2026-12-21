@@ -265,6 +265,12 @@
         <span class="text">Neuer Wiki-Stand vom Server: {z.archivLaden.fertig.toLocaleString("de-DE")} von {z.archivLaden.gesamt.toLocaleString("de-DE")} Teilen</span>
       </div>
     {/if}
+    {#if z.geraeteLaden && !(ladebalken && z.wikiLaden) && !z.archivLaden}
+      <div class="ladebalken" role="progressbar" aria-label="Abgleich mit deinen anderen Geräten" aria-valuemin={0} aria-valuemax={z.geraeteLaden.gesamt} aria-valuenow={z.geraeteLaden.fertig} data-testid="geraetebalken">
+        <span class="spur" style:--anteil={`${(100 * z.geraeteLaden.fertig) / z.geraeteLaden.gesamt}%`}></span>
+        <span class="text">Abgleich mit deinen anderen Geräten: {z.geraeteLaden.fertig.toLocaleString("de-DE")} von {z.geraeteLaden.gesamt.toLocaleString("de-DE")} Dateien</span>
+      </div>
+    {/if}
     {#if z.ansicht === "menue"}
       <Hauptmenue />
     {/if}

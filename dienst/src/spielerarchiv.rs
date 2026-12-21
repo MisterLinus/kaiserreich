@@ -371,7 +371,10 @@ async fn weg_admin(
                     let _ = std::fs::remove_file(bundpfad(&daten, konto));
                 }
             }
-            let gebraucht = z.gebraucht();
+            let mut gebraucht = z.gebraucht();
+            // Schritt 12f: auch was der Bund der Geräte braucht, bleibt.
+            let geraete = crate::geraete::teile(&daten);
+            gebraucht.extend(geraete.iter());
             let mut entfernt = 0;
             for (id, _) in teile(&daten) {
                 if !gebraucht.contains(&id) && std::fs::remove_file(teilpfad(&daten, &id)).is_ok() {

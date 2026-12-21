@@ -248,8 +248,12 @@ impl Fern {
                 .call()
                 .map_err(weg)?
         } else {
-            self.agent
-                .post(&adresse)
+            // Schritt 12f: Bund und Kasten der Geräte gehen mit PUT.
+            if methode == "PUT" {
+                self.lang.put(&adresse)
+            } else {
+                self.agent.post(&adresse)
+            }
                 .header("X-Kaiserreich-Version", &self.version)
                 .header("Authorization", &anmeldung)
                 .header("Content-Type", "application/json")
@@ -263,6 +267,24 @@ impl Fern {
             .limit(40 * 1024 * 1024)
             .read_to_string()
             .map_err(weg)?;
+        Ok((status, text))
+    }
+
+    /// Ohne Anmeldung (Schritt 12f, Kasten für ein neues Gerät).
+    pub(crate) fn rufe_offen(&self, methode: &str, pfad: &str, koerper: Option<Value>) -> Result<(u16, String), Fehler> {
+        let adresse = format!("{}{pfad}", self.basis);
+        let mut antwort = if methode == "GET" {
+            self.agent.get(&adresse).header("X-Kaiserreich-Version", &self.version).call().map_err(weg)?
+        } else {
+            self.agent
+                .post(&adresse)
+                .header("X-Kaiserreich-Version", &self.version)
+                .header("Content-Type", "application/json")
+                .send(serde_json::to_vec(&koerper.unwrap_or(json!({}))).unwrap_or_default())
+                .map_err(weg)?
+        };
+        let status = antwort.status().as_u16();
+        let text = antwort.body_mut().with_config().limit(4 * 1024 * 1024).read_to_string().map_err(weg)?;
         Ok((status, text))
     }
 

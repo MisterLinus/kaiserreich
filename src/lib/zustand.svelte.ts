@@ -148,6 +148,8 @@ export class Zustand {
   wikiLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /** Ein neuer Wiki-Stand kommt vom Server (Schritt 12c). */
   archivLaden = $state<{ fertig: number; gesamt: number } | null>(null);
+  /** Ein großer Abgleich mit den anderen Geräten (Schritt 12f), etwa der erste. */
+  geraeteLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /**
    * Live-Inhalte beim Spieler (Schritt 12d): Artikel für die Leiste „Neue
    * Inhalte verfügbar“. Sie verschwindet nie von selbst.
@@ -356,6 +358,20 @@ export class Zustand {
       hoere<{ laeuft: string | null; fertig: number; gesamt: number }>("spielerarchiv", (n) => {
         const l = n.inhalt;
         this.archivLaden = l.laeuft === "laden" && l.gesamt > 0 && l.fertig < l.gesamt ? { fertig: l.fertig, gesamt: l.gesamt } : null;
+      }),
+      // Schritt 12f: Ein großer Abgleich mit den anderen Geräten zeigt einen Balken.
+      hoere<{ laeuft: boolean; fertig: number; gesamt: number }>("geraete", (n) => {
+        const l = n.inhalt;
+        this.geraeteLaden = l.laeuft && l.gesamt >= 20 && l.fertig < l.gesamt ? { fertig: l.fertig, gesamt: l.gesamt } : null;
+      }),
+      hoere<{ konflikte: string[]; ersetzt: number }>("geraetekonflikte", (n) => {
+        if (!this.hauptfenster) return;
+        const k = n.inhalt.konflikte.length;
+        this.melde(
+          k > 0
+            ? `${k === 1 ? "Ein Artikel wurde" : `${k} Artikel wurden`} auf zwei Geräten verschieden geändert. Unter Einstellungen › Server wählst du, welche Fassung gilt.`
+            : "Eine Datei wurde auf zwei Geräten geändert; die neuere gilt. Die ältere liegt unter Einstellungen › Server.",
+        );
       }),
       hoere<AussehenAntwort>("aussehen", (n) => {
         if (!fremd(n.von)) return;
