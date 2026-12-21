@@ -644,3 +644,62 @@ fn praesentationen_kommen_ohne_geheimes_ins_paket() {
         2
     );
 }
+
+#[test]
+fn die_vorgaben_fuer_den_spieler_assistenten_reisen_im_paket_mit() {
+    // Schritt 15: Hat die Spielleitung den Spieler-Assistenten angepasst,
+    // liest die App des Spielers das aus seiner Welt; sonst gilt der
+    // Werkszustand.
+    use crate::einrichtung::{Anpassung, Empfehlung, Nachtragsart};
+    let w = welt();
+    let ziel = w._tmp.path().join("Pakete");
+    let ohne = w
+        .daten
+        .erstelle_spielerpaket(&w.konto, &ziel, false, JETZT)
+        .unwrap();
+    let eintraege = auspacken(&w, &ohne.datei);
+    assert!(
+        !eintraege.iter().any(|(n, _)| n.ends_with("einrichtung-spieler.toml")),
+        "im Werkszustand geht nichts mit"
+    );
+    krypto::vergiss_schluessel(schluessel_id(&w.konto, 0));
+
+    let spieler_vorgabe = Anpassung {
+        gross: Some(vec!["fenster.modus".into()]),
+        empfehlungen: [(
+            "hinweise.dauer".to_string(),
+            Empfehlung {
+                aus: false,
+                wert: Some(toml::Value::Integer(10)),
+                text: Some("Lies in Ruhe.".into()),
+            },
+        )]
+        .into(),
+        willkommen: Some("Willkommen in Augustien!".into()),
+        ..Default::default()
+    };
+    w.daten
+        .passe_einrichtung_an(
+            Anpassung::default(),
+            spieler_vorgabe.clone(),
+            Nachtragsart::Automatisch,
+        )
+        .unwrap();
+    let mit = w
+        .daten
+        .erstelle_spielerpaket(&w.konto, &ziel, true, JETZT)
+        .unwrap();
+    krypto::vergiss_schluessel(schluessel_id(&w.konto, 0));
+
+    let spieler = Datenordner::neu(w._tmp.path().join("Bei Bena").join("Kaiserreich-Daten"));
+    spieler
+        .lies_spielerpaket_ein(&mit.datei, Some(&w.startkennwort), JETZT)
+        .unwrap();
+    let anmeldung = spieler
+        .melde_spieler_an("bena", &w.startkennwort, None, Some(SPIELER), JETZT)
+        .unwrap();
+    spieler.schliesse_spielerordner_auf(&anmeldung);
+    assert_eq!(spieler.spielervorgabe(), Some(spieler_vorgabe));
+    // Die Anpassung des Admin-Assistenten der Spielleitung bleibt bei ihr.
+    assert_eq!(spieler.lies_einrichtung().unwrap().admin, Anpassung::default());
+}

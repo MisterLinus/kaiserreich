@@ -28,6 +28,9 @@
   import WikiStandKarte from "./WikiStandKarte.svelte";
   import CloudKarte from "./CloudKarte.svelte";
 
+  /** `konto`: nur das Konto selbst, ohne Wiki-Stand, Cloud und Hinweise; so
+      zeigt es der Einrichtungsassistent, der diese eigens fragt (Schritt 15). */
+  let { teil = "alles" }: { teil?: "alles" | "konto" } = $props();
   const z = holeZustand();
 
   let konto = $state<EigenesKonto | null>(null);
@@ -260,7 +263,7 @@
   </Karte>
 {/if}
 
-{#if server}
+{#if server && teil === "alles"}
   <WikiStandKarte />
   <CloudKarte />
   <HinweiseKarte />

@@ -133,6 +133,61 @@ export const setzeStartseite = (startseite: Startseite) => invoke<Allgemein>("st
 export const schliesseEinrichtungAb = () => invoke<Allgemein>("einrichtung_abschliessen");
 export const setzeRueckfrageLaden = (an: boolean) => invoke<Allgemein>("rueckfrage_laden_setzen", { an });
 
+// ---------- Einrichtungsassistent (Schritt 15) ----------
+
+/** Eine geänderte Empfehlung eines Schritts. */
+export interface Empfehlungsanpassung {
+  /** Wahr: Dieser Schritt empfiehlt nichts. */
+  aus?: boolean;
+  wert?: unknown;
+  text?: string | null;
+}
+
+/** Was die Spielleitung am Assistenten geändert hat; fehlt etwas, gilt der Werkszustand. */
+export interface Einrichtungsanpassung {
+  klein?: string[] | null;
+  gross?: string[] | null;
+  reihenfolge?: string[] | null;
+  empfehlungen?: Record<string, Empfehlungsanpassung>;
+  hinweise?: Record<string, string>;
+  willkommen?: string | null;
+  abschluss?: string | null;
+  [weitere: string]: unknown;
+}
+
+export type Nachtragsart = "automatisch" | "hinweis";
+export type Einrichtungsweg = "neu" | "geraet" | "spieler" | "nachtrag";
+
+/** Ein abgebrochener Lauf, der weitergehen kann. */
+export interface Einrichtungslauf {
+  weg: Einrichtungsweg;
+  stufe?: string | null;
+  stelle?: string | null;
+  gruppe?: string | null;
+  [weitere: string]: unknown;
+}
+
+/** Wie weit dieses Gerät mit dem Assistenten ist. */
+export interface Einrichtungsfortschritt {
+  offen?: Einrichtungslauf | null;
+  gesehen?: string[];
+  stufe?: string | null;
+  katalog?: string | null;
+  [weitere: string]: unknown;
+}
+
+export interface Einrichtungsstand {
+  admin: Einrichtungsanpassung;
+  spieler: Einrichtungsanpassung;
+  nachtrag: Nachtragsart;
+  stand: Einrichtungsfortschritt;
+}
+
+export const ladeEinrichtung = () => invoke<Einrichtungsstand>("einrichtung_stand");
+export const merkeEinrichtung = (stand: Einrichtungsfortschritt) => invoke<Einrichtungsstand>("einrichtung_fortschritt", { stand });
+export const passeEinrichtungAn = (admin: Einrichtungsanpassung, spieler: Einrichtungsanpassung, nachtrag: Nachtragsart) =>
+  invoke<Einrichtungsstand>("einrichtung_anpassen", { admin, spieler, nachtrag });
+
 // ---------- Admin-Schutz ----------
 
 export interface Schutz {

@@ -1,132 +1,595 @@
 <script lang="ts">
-  // Der Einrichtungsassistent. Er erscheint beim allerersten Start und führt
-  // in wenigen Schritten durch das Nötigste. Jeder Schritt lässt sich
-  // überspringen; alles steht später auch in den Einstellungen.
-  import AussehenKarte from "../ansichten/AussehenKarte.svelte";
-  import DatenKarte from "../ansichten/DatenKarte.svelte";
-  import EinspielKarte from "../ansichten/EinspielKarte.svelte";
+  // Der Einrichtungsassistent (Phase 3, Schritt 15). Er fragt zuerst, wie es
+  // losgeht (neu als Spielleitung, weiteres Gerät, Spieler mit Einladung),
+  // dann nach der Stufe: Klein (5 Punkte), Groß (10) oder Vollständig (alle).
+  // Welche Punkte das sind, steht im Schrittkatalog; jeder Punkt zeigt
+  // dieselbe Karte wie die Einstellungen. Empfohlene Werte sind bei Punkten,
+  // die man noch nie gesehen hat, vorausgewählt. Bricht man ab, fragt die App
+  // beim nächsten Start „Einrichtung fortsetzen?“.
+  import Bildplatz from "../ansichten/Bildplatz.svelte";
+  import EinrichtungSchritt from "../ansichten/EinrichtungSchritt.svelte";
   import Geraeteeinrichtung from "../ansichten/Geraeteeinrichtung.svelte";
-  import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import Spielereinrichtung from "../ansichten/Spielereinrichtung.svelte";
+  import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import { jetzigerWert, laesstSichSetzen, setze } from "../lib/einrichtung/anwenden";
+  import {
+    dauertext,
+    empfehlung,
+    gruppenname,
+    gruppenschritte,
+    KATALOG,
+    neueSchritte,
+    OHNE_UMGEBUNG,
+    schritte as schritteDer,
+    STUFEN,
+    type Eintrag,
+    type Rolle,
+    type Stufe,
+    type Umgebung,
+  } from "../lib/einrichtung/katalog";
+  import {
+    fehlertext,
+    ladeDienststand,
+    ladeEinrichtung,
+    ladeSpielerserver,
+    merkeEinrichtung,
+    type Einrichtungsanpassung,
+    type Einrichtungsfortschritt,
+    type Einrichtungsstand,
+    type Einrichtungsweg,
+  } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
+  const start = z.einrichtungStart;
+  const vorschau = start.art === "vorschau";
+  // Die Rolle kann sich im Lauf ändern: Wer als Spieler sein Konto einrichtet, ist danach Spieler.
+  const rolle = $derived<Rolle>(start.rolle ?? z.rolle);
 
-  // Arbeitsbereiche gehören nicht hierher: Sie sind Sache des Admins und
-  // werden auf der Übersicht angelegt. Der Kanka-Import kommt mit Phase 2 dazu.
-  const SCHRITTE = [
-    { id: "willkommen", titel: "Willkommen" },
-    { id: "daten", titel: "Datenordner" },
-    { id: "aussehen", titel: "Aussehen" },
-    { id: "schutz", titel: "Admin-Passwort" },
-    { id: "fertig", titel: "Fertig" },
-  ] as const;
-
+  type Phase = "laden" | "fortsetzen" | "start" | "geraet" | "spielerweg" | "stufe" | "schritt" | "zusammenfassung" | "fertig";
+  let phase = $state<Phase>(z.spielerweg ? "spielerweg" : "laden");
+  let weg = $state<Einrichtungsweg>(start.art === "nachtrag" ? "nachtrag" : (start.rolle ?? z.rolle) === "spieler" ? "spieler" : "neu");
+  let stufe = $state<Stufe | null>(null);
+  let liste = $state<Eintrag[]>([]);
   let stelle = $state(0);
-  /** Schritt 12f: „Von meinem anderen PC holen“ statt neu einrichten. */
-  let geraeteweg = $state(false);
-  const schritt = $derived(SCHRITTE[stelle]);
-  const letzter = $derived(stelle === SCHRITTE.length - 1);
+  let stand = $state<Einrichtungsstand | null>(null);
+  let umgebung = $state<Umgebung>(OHNE_UMGEBUNG);
+  let gesehen = $state<string[]>([]);
+  let uebersprungen = $state<string[]>([]);
+  let bereitFuer = $state<string | null>(null);
+  let fehler = $state<string | null>(null);
+  let notiz = $state<string | null>(null);
+  let fragtAbbruch = $state(false);
+  let runde = $state(0);
+
+  const anpassung = $derived<Einrichtungsanpassung>(start.anpassung ?? (rolle === "admin" ? stand?.admin : stand?.spieler) ?? {});
+  const fortschritt = $derived<Einrichtungsfortschritt>(stand?.stand ?? {});
+  const schritt = $derived(phase === "schritt" ? liste[stelle] : undefined);
+  const emp = $derived(schritt ? empfehlung(schritt, anpassung, umgebung) : null);
+  const titelZeile = $derived(
+    phase === "schritt" && schritt
+      ? `Schritt ${stelle + 1} von ${liste.length}: ${schritt.titel}`
+      : phase === "stufe"
+        ? "Stufe wählen"
+        : phase === "zusammenfassung"
+          ? "Zusammenfassung"
+          : phase === "fertig"
+            ? "Fertig"
+            : phase === "fortsetzen"
+              ? "Fortsetzen"
+              : phase === "geraet"
+                ? "Von deinem anderen PC holen"
+                : phase === "spielerweg"
+                  ? "Als Spieler: Ort, Einladung oder Spielerpaket, Passwort"
+                  : phase === "laden"
+                    ? "Einen Moment …"
+                    : "Willkommen",
+  );
+  /** Der Lauf über eine Stufe (nicht Nachtrag, nicht nur eine Gruppe). */
+  const stufenlauf = $derived(start.art !== "gruppe" && weg !== "nachtrag");
+  const gruppenImLauf = $derived([...new Set(liste.map((e) => e.gruppe))]);
+
+  /** Wiki laden: ein eigener Schritt nach dem Datenordner, nur wenn das Wiki leer ist. Zählt nicht zu den 5 bzw. 10. */
+  const WIKI_LADEN: Eintrag = {
+    kennung: "wiki.laden",
+    titel: "Wiki laden",
+    text: "Dein Wiki ist noch leer. Lade es aus Kanka oder aus einer Datei, also einer Sicherung oder einem Export. Du kannst das auch später tun.",
+    gruppe: "wiki",
+    rang: 11,
+    stufe: { admin: "klein" },
+    karte: "wikiladen",
+    sekunden: 60,
+    seit: KATALOG.stand,
+    deckt: [],
+    empfehlung: null,
+  };
 
   let fenster = $state<HTMLElement | null>(null);
   // Mit jedem Schritt wandert der Fokus an den Anfang, auch für Vorleseprogramme.
   $effect(() => {
     void stelle;
+    void phase;
     fenster?.focus();
   });
+
+  // ---------- Laden ----------
+
+  async function ermittleUmgebung(): Promise<Umgebung> {
+    let server = false;
+    try {
+      server = rolle === "admin" ? !!(await ladeDienststand())?.eingerichtet : !!(await ladeSpielerserver());
+    } catch {
+      server = false;
+    }
+    return {
+      server,
+      bereich: z.bereiche.some((b) => b.id),
+      kleinerBildschirm: typeof screen !== "undefined" && screen.width > 0 && screen.width < 1600,
+      stick: z.ort?.art === "stick",
+    };
+  }
+
+  async function ladeStand() {
+    try {
+      stand = await ladeEinrichtung();
+    } catch {
+      stand = { admin: {}, spieler: {}, nachtrag: "automatisch", stand: {} };
+    }
+    gesehen = [...(stand?.stand.gesehen ?? [])];
+    umgebung = await ermittleUmgebung();
+  }
+
+  $effect(() => {
+    let vorbei = false;
+    (async () => {
+      await ladeStand();
+      if (vorbei || phase !== "laden") return;
+      const offen = stand?.stand.offen;
+      if (start.art === "nachtrag") {
+        beginneListe(neueSchritte(rolle, anpassung, fortschritt, umgebung), null);
+      } else if (start.art === "gruppe" && start.gruppe) {
+        beginneListe(gruppenschritte(rolle, anpassung, start.gruppe, umgebung), null);
+      } else if ((start.art === "erst" || start.art === "fortsetzen") && offen && !vorschau) {
+        phase = "fortsetzen";
+      } else if (rolle === "spieler" && start.art !== "erst") {
+        phase = "stufe";
+      } else {
+        phase = "start";
+      }
+    })();
+    return () => {
+      vorbei = true;
+    };
+  });
+
+  // ---------- Merken ----------
+
+  function merke(teil: Partial<Einrichtungsfortschritt>) {
+    if (vorschau || !stand) return;
+    const neu: Einrichtungsfortschritt = { ...stand.stand, gesehen: [...gesehen], ...teil };
+    stand = { ...stand, stand: neu };
+    merkeEinrichtung(neu)
+      .then((s) => (stand = s ?? stand))
+      .catch(() => {});
+  }
+
+  function merkeStelle(wo: string) {
+    if (start.art === "gruppe") return;
+    merke({ offen: { weg, stufe, stelle: wo } });
+  }
+
+  // ---------- Ablauf ----------
+
+  function beginneListe(eintraege: Eintrag[], neueStufe: Stufe | null) {
+    stufe = neueStufe;
+    let l = eintraege;
+    // Wiki laden folgt auf den Datenordner, wenn das Wiki leer ist.
+    if (rolle === "admin" && !umgebung.bereich && weg === "neu") {
+      const i = l.findIndex((e) => e.kennung === "daten.ordner");
+      if (i >= 0) l = [...l.slice(0, i + 1), WIKI_LADEN, ...l.slice(i + 1)];
+    }
+    // Nach dem Geräteabgleich sind Datenordner und Server schon erledigt.
+    if (weg === "geraet") l = l.filter((e) => e.kennung !== "daten.ordner" && e.kennung !== "cloud.verbinden");
+    liste = l;
+    if (l.length === 0) {
+      phase = "fertig";
+      return;
+    }
+    zeige(0);
+  }
+
+  function waehleStufe(s: Stufe) {
+    beginneListe(schritteDer(rolle, anpassung, s, umgebung), s);
+  }
+
+  /** Zeigt einen Schritt. Ein Punkt, der noch nie zu sehen war, bekommt zuerst seine Empfehlung. */
+  async function zeige(i: number) {
+    stelle = i;
+    phase = "schritt";
+    fehler = null;
+    notiz = null;
+    const e = liste[i];
+    if (!e) return;
+    bereitFuer = null;
+    const neu = !gesehen.includes(e.kennung);
+    const vorgabe = empfehlung(e, anpassung, umgebung);
+    if (neu && !vorschau && vorgabe && vorgabe.art !== "text" && laesstSichSetzen(e.kennung)) {
+      try {
+        await setze(z, e.kennung, vorgabe.wert);
+      } catch (err) {
+        fehler = `Die Empfehlung ließ sich nicht setzen: ${fehlertext(err)}`;
+      }
+    }
+    if (neu && e.kennung !== WIKI_LADEN.kennung) gesehen = [...gesehen, e.kennung];
+    bereitFuer = e.kennung;
+    merkeStelle(e.kennung);
+  }
+
+  function weiter() {
+    if (stelle + 1 < liste.length) zeige(stelle + 1);
+    else {
+      phase = "zusammenfassung";
+      merkeStelle("zusammenfassung");
+    }
+  }
+
+  function ueberspringe() {
+    const k = liste[stelle]?.kennung;
+    if (k && !uebersprungen.includes(k)) uebersprungen = [...uebersprungen, k];
+    weiter();
+  }
+
+  function zurueck() {
+    if (phase === "zusammenfassung") zeige(liste.length - 1);
+    else if (phase === "schritt" && stelle > 0) zeige(stelle - 1);
+    else if (phase === "schritt" && stufenlauf && start.art !== "gruppe") {
+      phase = "stufe";
+      merkeStelle("stufe");
+    } else if (phase === "stufe" && !(rolle === "spieler" && start.art !== "erst")) phase = "start";
+  }
+
+  async function alleEmpfehlungen() {
+    if (vorschau) return;
+    let n = 0;
+    fehler = null;
+    for (const e of liste) {
+      const v = empfehlung(e, anpassung, umgebung);
+      if (!v || v.art === "text" || !laesstSichSetzen(e.kennung)) continue;
+      try {
+        if (await setze(z, e.kennung, v.wert)) n++;
+      } catch (err) {
+        fehler = fehlertext(err);
+      }
+    }
+    runde++;
+    notiz = n === 1 ? "Eine Empfehlung ist übernommen." : `${n} Empfehlungen sind übernommen.`;
+  }
+
+  function naechsteStufe() {
+    const i = stufe ? STUFEN.indexOf(stufe) : -1;
+    const s = STUFEN[i + 1];
+    if (!s) return;
+    // Schon Beantwortetes wird übersprungen.
+    const schon = new Set(liste.map((e) => e.kennung));
+    stufe = s;
+    beginneListe(
+      schritteDer(rolle, anpassung, s, umgebung).filter((e) => !schon.has(e.kennung)),
+      s,
+    );
+  }
+
+  function beginneNeu() {
+    weg = rolle === "spieler" ? "spieler" : "neu";
+    phase = "stufe";
+    merkeStelle("stufe");
+  }
+
+  function fortsetzen() {
+    const offen = stand?.stand.offen;
+    if (!offen) return beginneNeu();
+    weg = offen.weg;
+    const s = STUFEN.includes(offen.stufe as Stufe) ? (offen.stufe as Stufe) : null;
+    if (weg === "nachtrag") return beginneListe(neueSchritte(rolle, anpassung, fortschritt, umgebung), null);
+    if (!s) {
+      phase = offen.stelle === "spielerweg" ? "start" : "stufe";
+      return;
+    }
+    beginneListe(schritteDer(rolle, anpassung, s, umgebung), s);
+    if (offen.stelle === "zusammenfassung") phase = "zusammenfassung";
+    else {
+      const i = liste.findIndex((e) => e.kennung === offen.stelle);
+      if (i > 0) zeige(i);
+    }
+  }
+
+  // ---------- Schließen ----------
+
+  function schliesse() {
+    if (z.spielerweg) z.beendeSpielerweg();
+    else if (z.ersteinrichtung) z.beendeEinrichtung();
+    else z.einrichtung = false;
+  }
+
+  /** Abbrechen: Die Stelle bleibt gemerkt, beim nächsten Start geht es dort weiter. */
+  function brecheAb() {
+    fragtAbbruch = false;
+    schliesse();
+  }
+
+  /** Überspringen beim ersten Start: Es bleibt nichts offen, und es kommt keine Frage. */
+  function ueberspringeAlles() {
+    merke({ offen: null, katalog: KATALOG.stand });
+    schliesse();
+  }
+
+  function fertig() {
+    const teil: Partial<Einrichtungsfortschritt> = { offen: null, katalog: KATALOG.stand };
+    if (stufe && stufenlauf) teil.stufe = stufe;
+    merke(teil);
+    schliesse();
+  }
 
   function taste(ereignis: KeyboardEvent) {
     if (ereignis.key === "Escape") {
       ereignis.preventDefault();
-      if (z.spielerweg) z.beendeSpielerweg();
-      else z.beendeEinrichtung();
+      if (vorschau || phase === "laden") schliesse();
+      else fragtAbbruch = !fragtAbbruch;
+    } else if (ereignis.key === "Enter" && phase === "schritt" && !fragtAbbruch) {
+      // Enter heißt Weiter, solange nicht gerade in einem Feld geschrieben wird.
+      const ziel = ereignis.target as HTMLElement | null;
+      if (ziel === fenster) {
+        ereignis.preventDefault();
+        weiter();
+      }
     }
   }
+
+  const bild = (s: Stufe) => `stufe-${s}`;
+  const STUFENNAME: Record<Stufe, string> = { klein: "Klein", gross: "Groß", voll: "Vollständig" };
+  const STUFENTEXT: Record<Stufe, string> = {
+    klein: "Das Nötigste, dann kann es losgehen.",
+    gross: "Dazu Fenster, Hauptmenü, Leistung und mehr.",
+    voll: "Jede Einstellung, nach Gruppen geordnet.",
+  };
+  const willkommen = $derived(anpassung.willkommen ?? null);
+  const abschluss = $derived(anpassung.abschluss ?? null);
 </script>
 
 <div class="decke">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="assistent" role="dialog" aria-modal="true" aria-labelledby="einrichtung-titel" tabindex="-1" bind:this={fenster} onkeydown={taste}>
     <header>
-      <img src="/logo.png" alt="" width="48" height="48" />
-      <div>
-        <h1 id="einrichtung-titel">Kaiserreich einrichten</h1>
-        {#if z.spielerweg}
-          <p class="leise klein" data-testid="einrichtung-schritt">Als Spieler: Ort, Einladung oder Spielerpaket, Passwort</p>
-        {:else}
-          <p class="leise klein" data-testid="einrichtung-schritt">Schritt {stelle + 1} von {SCHRITTE.length}: {schritt.titel}</p>
+      <Bildplatz kennung="willkommen" rueckfall="logo" groesse="48px" />
+      <div class="kopf">
+        <h1 id="einrichtung-titel">{vorschau ? "Vorschau: Kaiserreich einrichten" : "Kaiserreich einrichten"}</h1>
+        <p class="leise klein" data-testid="einrichtung-schritt">{titelZeile}</p>
+      </div>
+      {#if weg === "nachtrag"}<span class="marke">Neu seit dem Update</span>{/if}
+    </header>
+    {#if phase === "schritt" && liste.length > 0}
+      <!-- Das Lesezeichenband: wie weit der Lauf ist. -->
+      <div class="band" role="progressbar" aria-label="Fortschritt" aria-valuemin={0} aria-valuemax={liste.length} aria-valuenow={stelle + 1}>
+        <span style:width="{((stelle + 1) / liste.length) * 100}%"></span>
+      </div>
+    {/if}
+
+    <div class="koerper">
+      {#if phase === "schritt" && stufe === "voll" && gruppenImLauf.length > 1}
+        <nav class="gruppen" aria-label="Gruppen">
+          {#each gruppenImLauf as g (g)}
+            <button
+              type="button"
+              aria-current={schritt?.gruppe === g ? "step" : undefined}
+              onclick={() => zeige(liste.findIndex((e) => e.gruppe === g))}>{gruppenname(g)}</button
+            >
+          {/each}
+        </nav>
+      {/if}
+
+      <div class="inhalt">
+        {#if fragtAbbruch}
+          <Hinweis art="warnung">
+            <p><strong>Einrichtung abbrechen?</strong> Beim nächsten Start kannst du an dieser Stelle weitermachen.</p>
+            <div class="reihe">
+              <Knopf art="haupt" onclick={brecheAb}>Ja, abbrechen</Knopf>
+              <Knopf art="still" onclick={() => (fragtAbbruch = false)}>Weiter einrichten</Knopf>
+            </div>
+          </Hinweis>
+        {/if}
+        {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
+        {#if notiz}<Hinweis art="erfolg">{notiz}</Hinweis>{/if}
+
+        {#if phase === "laden"}
+          <p class="leise">Lade …</p>
+        {:else if phase === "fortsetzen"}
+          <Karte titel="Einrichtung fortsetzen?">
+            <p>Beim letzten Mal wurde die Einrichtung unterbrochen. Möchtest du dort weitermachen?</p>
+            <div class="reihe">
+              <Knopf art="haupt" onclick={fortsetzen}>Fortsetzen</Knopf>
+              <Knopf onclick={() => (phase = "start")}>Von vorn beginnen</Knopf>
+              <Knopf art="still" onclick={ueberspringeAlles}>Nein, danke</Knopf>
+            </div>
+          </Karte>
+        {:else if phase === "spielerweg"}
+          <Spielereinrichtung
+            fertig={() => {
+              // Nach Konto und Wiki geht es als Spieler mit der Stufenwahl weiter.
+              z.spielerweg = false;
+              weg = "spieler";
+              if (z.rolle === "spieler") {
+                // Jetzt gelten die Vorgaben der Spielleitung für den Spieler-Assistenten.
+                ladeStand().then(() => {
+                  phase = "stufe";
+                  merkeStelle("stufe");
+                });
+              } else schliesse();
+            }}
+          />
+        {:else if phase === "geraet"}
+          <Geraeteeinrichtung
+            fertig={() => {
+              weg = "geraet";
+              phase = "stufe";
+              merkeStelle("stufe");
+            }}
+            zurueck={() => (phase = "start")}
+          />
+        {:else if phase === "start"}
+          <Karte titel="Willkommen">
+            {#if willkommen}
+              <p>{willkommen}</p>
+            {:else if rolle === "spieler"}
+              <p>Schön, dass du da bist. In wenigen Schritten ist Kaiserreich für dich bereit.</p>
+            {:else}
+              <p>Schön, dass du da bist. In wenigen Schritten ist Kaiserreich bereit.</p>
+            {/if}
+            <p class="leise">
+              Du kannst jeden Schritt überspringen. Alles, was du hier einstellst, findest du später in den Einstellungen wieder, und den
+              Assistenten startest du dort jederzeit erneut.
+            </p>
+          </Karte>
+          {#if (z.ersteinrichtung || vorschau) && rolle === "admin"}
+            <h2 class="frage">Wie fängst du an?</h2>
+            <div class="wege">
+              <Karte titel="Neu als Spielleitung">
+                <p>Du richtest Kaiserreich zum ersten Mal ein, mit eigenem Datenordner.</p>
+                <Knopf art="haupt" onclick={beginneNeu}>Neu einrichten</Knopf>
+              </Karte>
+              <Karte titel="Schon auf einem anderen PC eingerichtet?">
+                <p>Läuft Kaiserreich bei dir schon auf einem anderen PC mit dem Abgleich deiner Geräte, holt sich dieser PC dort alles.</p>
+                <Knopf onclick={() => (phase = "geraet")} disabled={vorschau}>Von meinem anderen PC holen</Knopf>
+              </Karte>
+              <Karte titel="Du bist Spieler?">
+                <p>Hast du von deiner Spielleitung eine Einladung oder ein Spielerpaket bekommen, geht es hier entlang.</p>
+                <Knopf
+                  onclick={() => {
+                    z.spielerweg = true;
+                    phase = "spielerweg";
+                    weg = "spieler";
+                    merkeStelle("spielerweg");
+                  }}
+                  disabled={vorschau}>Ich bin Spieler und habe eine Einladung</Knopf
+                >
+              </Karte>
+            </div>
+          {/if}
+        {:else if phase === "stufe"}
+          <h2 class="frage">Wie gründlich möchtest du einrichten?</h2>
+          <div class="stufen">
+            {#each STUFEN as s (s)}
+              {@const l = schritteDer(rolle, anpassung, s, umgebung)}
+              <button type="button" class="stufe" data-stufe={s} onclick={() => waehleStufe(s)}>
+                <Bildplatz kennung={bild(s)} groesse="5rem" />
+                <strong>{STUFENNAME[s]}</strong>
+                <span>{l.length} {l.length === 1 ? "Einstellung" : "Einstellungen"}, {dauertext(l)}</span>
+                <span class="leise klein">{STUFENTEXT[s]}</span>
+              </button>
+            {/each}
+          </div>
+        {:else if phase === "schritt" && schritt}
+          <div class="schrittkopf">
+            <Bildplatz kennung={`gruppe-${schritt.gruppe}`} groesse="3rem" />
+            <div>
+              <h2>{schritt.titel}</h2>
+              <p class="leise">{schritt.text}</p>
+            </div>
+            {#if !vorschau && liste.some((e) => laesstSichSetzen(e.kennung) && empfehlung(e, anpassung, umgebung)?.art !== "text")}
+              <span class="platz"></span>
+              <Knopf art="still" onclick={alleEmpfehlungen}>Alle Empfehlungen übernehmen</Knopf>
+            {/if}
+          </div>
+          {#if emp}
+            <div class="empfohlen" data-testid="empfohlen">
+              <Bildplatz kennung="empfohlen" groesse="2rem" />
+              <div>
+                <span class="abzeichen">Empfohlen{emp.anzeige ? `: ${emp.anzeige}` : ""}</span>
+                <p class="klein">{emp.warum}</p>
+              </div>
+            </div>
+          {/if}
+          {#if anpassung.hinweise?.[schritt.kennung]}
+            <Hinweis art="info">{anpassung.hinweise[schritt.kennung]}</Hinweis>
+          {/if}
+          {#if bereitFuer === schritt.kennung}
+            <!-- In der Vorschau lässt sich nichts ändern. -->
+            <div class="karten" inert={vorschau}>
+              {#key `${schritt.kennung} ${runde}`}
+                <EinrichtungSchritt karte={schritt.karte} />
+              {/key}
+            </div>
+          {/if}
+        {:else if phase === "zusammenfassung"}
+          <Karte titel="Zusammenfassung">
+            <ul class="zusammenfassung">
+              {#each liste as e, i (e.kennung)}
+                {@const wert = jetzigerWert(z, e.kennung)}
+                <li>
+                  <span><strong>{e.titel}</strong></span>
+                  <span class="leise">{uebersprungen.includes(e.kennung) ? "Übersprungen" : (wert ?? "Eingerichtet")}</span>
+                  <Knopf art="still" onclick={() => zeige(i)}>Ändern</Knopf>
+                </li>
+              {/each}
+            </ul>
+          </Karte>
+        {:else if phase === "fertig"}
+          <Karte titel="Alles bereit">
+            <div class="fertig">
+              <Bildplatz kennung="abschluss" groesse="5rem" />
+              <div>
+                {#if abschluss}
+                  <p>{abschluss}</p>
+                {:else if liste.length === 0}
+                  <p>Hier gibt es nichts mehr einzurichten.</p>
+                {:else}
+                  <p>Kaiserreich ist eingerichtet. Im Hauptmenü geht es mit „Weiter“ los.</p>
+                {/if}
+                <p class="leise">Alles findest du unter Einstellungen wieder. Dort startest du den Assistenten auch neu, auf Wunsch nur für eine Gruppe.</p>
+              </div>
+            </div>
+          </Karte>
         {/if}
       </div>
-    </header>
-
-    <div class="inhalt">
-      {#if z.spielerweg}
-        <Spielereinrichtung fertig={() => z.beendeSpielerweg()} />
-      {:else if geraeteweg}
-        <Geraeteeinrichtung fertig={() => z.beendeEinrichtung()} zurueck={() => (geraeteweg = false)} />
-      {:else if schritt.id === "willkommen"}
-        <Karte titel="Willkommen">
-          <p>Schön, dass du da bist. In vier kurzen Schritten ist Kaiserreich bereit.</p>
-          <p class="leise">
-            Du kannst jeden Schritt überspringen. Alles, was du hier einstellst, findest du später in den Einstellungen wieder, und
-            den Assistenten startest du dort jederzeit erneut.
-          </p>
-        </Karte>
-        {#if z.ersteinrichtung}
-          <Karte titel="Du bist Spieler?">
-            <p>Hast du von deiner Spielleitung eine Einladung oder ein Spielerpaket bekommen, geht es hier entlang.</p>
-            <Knopf onclick={() => (z.spielerweg = true)}>Ich bin Spieler und habe eine Einladung</Knopf>
-          </Karte>
-          <Karte titel="Schon auf einem anderen PC eingerichtet?">
-            <p>Läuft Kaiserreich bei dir schon auf einem anderen PC mit dem Abgleich deiner Geräte, holt sich dieser PC dort alles.</p>
-            <Knopf onclick={() => (geraeteweg = true)}>Von meinem anderen PC holen</Knopf>
-          </Karte>
-        {/if}
-      {:else if schritt.id === "daten"}
-        <p>Hier liegen deine Welten, Kampagnen und Einstellungen. Es ist ein gewöhnlicher Ordner, den du selbst sichern und mitnehmen kannst.</p>
-        <DatenKarte />
-        <EinspielKarte neu />
-      {:else if schritt.id === "aussehen"}
-        {#if z.aussehen}
-          {#key z.aussehenFremd}
-            <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} />
-          {/key}
-        {/if}
-      {:else if schritt.id === "schutz"}
-        <SchutzKarte kurz />
-      {:else}
-        <Karte titel="Alles bereit">
-          <p>Kaiserreich ist eingerichtet. Im Hauptmenü geht es mit „Weiter“ los.</p>
-          <p class="leise">
-            Welten, Kampagnen und Schreibprojekte legst du auf der Übersicht an. Später kommt hier noch ein Schritt dazu: der Import
-            aus Kanka zusammen mit dem Wiki.
-          </p>
-        </Karte>
-      {/if}
     </div>
 
     <footer>
-      {#if z.spielerweg}
+      {#if phase === "spielerweg"}
         {#if !z.schutz?.spielerordner}
-          <Knopf art="still" onclick={() => (z.spielerweg = false)}>Zurück zur Einrichtung für die Spielleitung</Knopf>
+          <Knopf
+            art="still"
+            onclick={() => {
+              z.spielerweg = false;
+              phase = "start";
+            }}>Zurück zur Einrichtung für die Spielleitung</Knopf
+          >
         {/if}
-      {:else if geraeteweg}
+      {:else if phase === "geraet" || phase === "laden"}
         <span class="platz"></span>
+      {:else if phase === "start" || phase === "fortsetzen"}
+        <Knopf art="still" onclick={vorschau ? schliesse : ueberspringeAlles}>{z.ersteinrichtung && !vorschau ? "Einrichtung überspringen" : "Schließen"}</Knopf>
+        <span class="platz"></span>
+        {#if phase === "start"}<Knopf art="haupt" onclick={beginneNeu}>Weiter</Knopf>{/if}
+      {:else if phase === "fertig"}
+        <span class="platz"></span>
+        {#if stufenlauf && stufe && stufe !== "voll"}
+          <Knopf onclick={naechsteStufe}>Mit der nächsten Stufe weitermachen</Knopf>
+        {/if}
+        <Knopf art="haupt" onclick={vorschau ? schliesse : fertig}>Fertig</Knopf>
       {:else}
-      {#if !letzter}
-        <Knopf art="still" onclick={() => z.beendeEinrichtung()}>{z.ersteinrichtung ? "Einrichtung überspringen" : "Schließen"}</Knopf>
-      {/if}
-      <span class="platz"></span>
-      {#if stelle > 0}
-        <Knopf onclick={() => stelle--}>Zurück</Knopf>
-      {/if}
-      {#if letzter}
-        <Knopf art="haupt" onclick={() => z.beendeEinrichtung()}>Fertig</Knopf>
-      {:else}
-        <Knopf art="haupt" onclick={() => stelle++}>Weiter</Knopf>
-      {/if}
+        <Knopf art="still" onclick={() => (vorschau ? schliesse() : (fragtAbbruch = true))}>{vorschau ? "Vorschau schließen" : "Abbrechen"}</Knopf>
+        <span class="platz"></span>
+        {#if phase !== "stufe" || !(rolle === "spieler" && start.art !== "erst")}
+          {#if !(phase === "schritt" && stelle === 0 && !stufenlauf)}
+            <Knopf onclick={zurueck}>Zurück</Knopf>
+          {/if}
+        {/if}
+        {#if phase === "schritt"}
+          {#if !schritt?.pflicht}<Knopf art="still" onclick={ueberspringe}>Überspringen</Knopf>{/if}
+          <Knopf art="haupt" onclick={weiter}>Weiter</Knopf>
+        {:else if phase === "zusammenfassung"}
+          <Knopf art="haupt" onclick={() => (phase = "fertig")}>Weiter</Knopf>
+        {/if}
       {/if}
     </footer>
   </div>
@@ -148,7 +611,7 @@
   .assistent {
     display: flex;
     flex-direction: column;
-    width: min(46rem, 100%);
+    width: min(56rem, 100%);
     max-height: 100%;
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-2);
@@ -166,13 +629,161 @@
   header h1 {
     font-size: var(--text-titel);
   }
+  .kopf {
+    flex: 1;
+  }
+  .marke,
+  .abzeichen {
+    display: inline-block;
+    padding: 0 var(--abstand-2);
+    border-radius: var(--ecke-rund);
+    background: var(--verlauf-akzent);
+    color: var(--auf-akzent);
+    font-size: var(--text-klein);
+    font-weight: 600;
+  }
+  .band {
+    height: 0.25rem;
+    background: var(--flaeche-1);
+  }
+  .band span {
+    display: block;
+    height: 100%;
+    background: var(--verlauf-akzent);
+    transition: width var(--tempo);
+  }
+  .koerper {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+  }
+  .gruppen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    padding: var(--abstand-4) var(--abstand-3);
+    border-right: var(--rahmen) solid var(--rand);
+    overflow-y: auto;
+    flex: none;
+  }
+  .gruppen button {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: none;
+    border-radius: var(--ecke-1);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .gruppen button:hover {
+    background: var(--flaeche-1);
+  }
+  .gruppen button[aria-current="step"] {
+    background: var(--flaeche-2, var(--flaeche-1));
+    font-weight: 600;
+  }
   .inhalt {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: var(--abstand-4);
     padding: var(--abstand-5);
     min-height: 0;
+    min-width: 0;
     overflow-y: auto;
+  }
+  .frage {
+    margin: 0;
+    font-size: var(--text-titel);
+  }
+  .wege {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: var(--abstand-3);
+  }
+  .stufen {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: var(--abstand-3);
+  }
+  .stufe {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--abstand-2);
+    min-height: 9rem;
+    padding: var(--abstand-4);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    color: var(--text);
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color var(--tempo);
+  }
+  .stufe:hover,
+  .stufe:focus-visible {
+    border-color: var(--akzent);
+  }
+  .stufe strong {
+    font-size: var(--text-titel);
+  }
+  .schrittkopf {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-3);
+  }
+  .schrittkopf h2 {
+    margin: 0;
+    font-size: var(--text-titel);
+  }
+  .schrittkopf p {
+    margin: 0;
+  }
+  .empfohlen {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--abstand-3);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+  }
+  .empfohlen p {
+    margin: var(--abstand-1) 0 0;
+  }
+  .karten {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-4);
+  }
+  .zusammenfassung {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .zusammenfassung li {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) minmax(0, 1.5fr) auto;
+    align-items: center;
+    gap: var(--abstand-3);
+  }
+  .fertig {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--abstand-4);
+  }
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
   }
   footer {
     display: flex;

@@ -2,6 +2,7 @@
   // Die allgemeinen Einstellungen der App, nach Kategorien geordnet. Was nur
   // einen Arbeitsbereich betrifft, steht auf dessen eigener Seite.
   import AllgemeinKarte from "../ansichten/AllgemeinKarte.svelte";
+  import EinrichtungAnpassenKarte from "../ansichten/EinrichtungAnpassenKarte.svelte";
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
   import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
@@ -16,7 +17,7 @@
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import MeinKontoKarte from "../ansichten/MeinKontoKarte.svelte";
   import SpielerkontenKarte from "../ansichten/SpielerkontenKarte.svelte";
-  import Schalter from "../design/Schalter.svelte";
+  import RueckfrageKarte from "../ansichten/RueckfrageKarte.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import ServerKarte from "../ansichten/ServerKarte.svelte";
   import CloudKarte from "../ansichten/CloudKarte.svelte";
@@ -51,8 +52,10 @@
     { id: "debug", name: "Debug" },
   ] as const;
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
-  /** Ein Spieler sieht nur sein Konto; das Debug-Menü gibt es nur für den Admin. */
-  const NUR_SPIELER = ["konto", "statistiken", "sonstiges"];
+  /** Ein Spieler sieht sein Konto und was nur sein Gerät betrifft (Schritt 15:
+      auch Allgemeines, Darstellung, Performance und Hauptmenü); das
+      Debug-Menü gibt es nur für den Admin. */
+  const NUR_SPIELER = ["konto", "allgemeines", "darstellung", "leistung", "hauptmenue", "statistiken", "sonstiges"];
   const sichtbar = $derived(
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
@@ -116,6 +119,8 @@
 <div class="inhalt" bind:this={inhalt}>
   {#if gewaehlt === "allgemeines"}
     <AllgemeinKarte />
+    {#if z.rolle === "admin"}
+    <EinrichtungAnpassenKarte />
     <div class="abschnitt" data-abschnitt="daten"><DatenKarte /></div>
     <Karte titel="Einstellungen je Arbeitsbereich">
       {#if z.bereiche.some((b) => b.id)}
@@ -132,6 +137,7 @@
         <p class="leise">Sobald du einen Arbeitsbereich angelegt hast, findest du seine eigenen Einstellungen in seinen Wiki-Einstellungen.</p>
       {/if}
     </Karte>
+    {/if}
   {:else if gewaehlt === "darstellung" || gewaehlt === "leistung"}
     {#if z.aussehen}
       <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
@@ -141,11 +147,11 @@
     {/if}
     {#if gewaehlt === "darstellung"}
       <div class="abschnitt" data-abschnitt="fenster"><FensterKarte /></div>
-      <div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>
+      {#if z.rolle === "admin"}<div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>{/if}
     {/if}
   {:else if gewaehlt === "hauptmenue"}
     <MenueKarte />
-    <HintergrundKarte />
+    {#if z.rolle === "admin"}<HintergrundKarte />{/if}
   {:else if gewaehlt === "tasten"}
     <TastenKarte />
   {:else if gewaehlt === "sicherheit"}
@@ -189,10 +195,7 @@
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />
     <div class="abschnitt" data-abschnitt="speicher">
-    <Karte titel="Rückfrage vor dem Laden">
-      <Schalter beschriftung="Vor dem Laden eines Speicherplatzes nachfragen" an={z.rueckfrageLaden} onchange={(an) => z.setzeRueckfrageLaden(an)} />
-      <p class="leise klein">Gilt für die Speicherplätze der Einstellungen und für die der Arbeitsbereiche. Beim Laden wird der jetzige Stand ersetzt.</p>
-    </Karte>
+    <RueckfrageKarte />
     <SpeicherKarte />
     <Karte titel="Speicherplätze je Arbeitsbereich">
       <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>

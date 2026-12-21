@@ -81,6 +81,7 @@ pub fn gehoert_dazu(rel: &str) -> bool {
         "sitzung.toml",
         crate::nutzung::DATEI,
         crate::einstellungen::DATEI,
+        crate::einrichtung::DATEI,
         crate::staende::ORDNER,
         crate::sicherung::STANDARD_ORDNER,
         "Sicherungen",

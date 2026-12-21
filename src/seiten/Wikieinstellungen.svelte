@@ -3,14 +3,15 @@
   // sofort und wird im Arbeitsbereich gespeichert. Darunter stehen Name,
   // Art, Kanka-Import, Speichern und Löschen des Bereichs.
   import Bereichsverwaltung from "../ansichten/Bereichsverwaltung.svelte";
+  import KalenderKarte from "../ansichten/KalenderKarte.svelte";
+  import WikiLesenKarte from "../ansichten/WikiLesenKarte.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import Regler from "../design/Regler.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, legeKalenderAn, type Sortierung, type Wikieinstellungen, type Zufallsquelle } from "../lib/kern";
-  import { aendereWiki, bildausschnitt, kalenderseite, ladeUebersicht, uebersichten, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import type { Wikieinstellungen, Zufallsquelle } from "../lib/kern";
+  import { aendereWiki, bildausschnitt, ladeUebersicht, uebersichten, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich: id }: { bereich: string } = $props();
@@ -24,51 +25,10 @@
     if (!uebersichten[id]) ladeUebersicht(id).catch(() => {});
   });
 
-  const SORTIERUNGEN: { wert: Sortierung; anzeige: string }[] = [
-    { wert: "name", anzeige: "Name A–Z" },
-    { wert: "name_absteigend", anzeige: "Name Z–A" },
-    { wert: "geaendert", anzeige: "Zuletzt geändert" },
-    { wert: "beginn", anzeige: "Nach Weltdatum" },
-  ];
-  const JE_SEITE = [15, 25, 50, 100, 200, 0].map((n) => ({ wert: n, anzeige: n === 0 ? "Alle auf einer Seite" : `${n} je Seite` }));
-
-  const kalender = $derived.by(() => {
-    const liste = uebersicht?.kalender ?? [];
-    const meist = liste[0]?.titel;
-    return [{ wert: "", anzeige: meist ? `Der meistgenutzte (jetzt: ${meist})` : "Der meistgenutzte" }, ...liste.map((k) => ({ wert: k.kennung, anzeige: k.titel }))];
-  });
-
   async function setze(aenderung: Partial<Wikieinstellungen>) {
     if (!bereich) return;
     fehler = await aendereWiki(bereich, aenderung);
-    if (!fehler && ("standardkalender" in aenderung || "ausgeblendet" in aenderung)) ladeUebersicht(id).catch(() => {});
-  }
-
-  /** Lehnt die App die Gegenwart ab, springt das Feld auf den alten Wert zurück. */
-  async function setzeGegenwart(feld: HTMLInputElement) {
-    const vorher = String(einst.gegenwart ?? "");
-    const t = feld.value.trim();
-    if (t && !/^\d{1,2}\.\d{1,2}\.-?\d+$/.test(t) && !/^-?\d+-\d{1,2}-\d{1,2}$/.test(t)) {
-      fehler = "Die Gegenwart braucht einen vollen Tag, etwa 22.3.1252.";
-      feld.value = vorher;
-      return;
-    }
-    await setze({ gegenwart: t || null });
-    if (fehler) feld.value = vorher;
-  }
-
-  let neuerName = $state("");
-  async function legeAn() {
-    const name = neuerName.trim();
-    if (!name) return;
-    try {
-      const k = await legeKalenderAn(id, name);
-      neuerName = "";
-      ladeUebersicht(id).catch(() => {});
-      z.flaeche.zeige(kalenderseite(id, k));
-    } catch (e) {
-      fehler = fehlertext(e);
-    }
+    if (!fehler && "ausgeblendet" in aenderung) ladeUebersicht(id).catch(() => {});
   }
 
   function schalteKategorie(kennung: string, sichtbar: boolean) {
@@ -97,66 +57,9 @@
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
   <div class="karten">
-  <Karte titel="Lesen">
-    <Regler beschriftung="Schriftgröße der Artikel" wert={einst.schriftgrad} min={50} max={200} schritt={5} einheit="%" onchange={(w) => setze({ schriftgrad: w })} />
-    <div class="reihe">
-      <Auswahl
-        beschriftung="Sortierung in den Übersichten"
-        wert={einst.sortierung}
-        moeglichkeiten={SORTIERUNGEN}
-        onchange={(e) => setze({ sortierung: (e.currentTarget as HTMLSelectElement).value as Sortierung })}
-      />
-      <Auswahl
-        beschriftung="Kacheln je Seite"
-        wert={einst.je_seite}
-        moeglichkeiten={JE_SEITE}
-        onchange={(e) => setze({ je_seite: Number((e.currentTarget as HTMLSelectElement).value) })}
-      />
-    </div>
-    <Schalter beschriftung="Unter-Kategorien über den Kacheln zeigen" an={einst.unterkategorien} onchange={(an) => setze({ unterkategorien: an })} />
-    <Schalter beschriftung="Zierbuchstabe am Anfang langer Artikel" an={einst.initialen} onchange={(an) => setze({ initialen: an })} />
-    <Schalter
-      beschriftung="Bild und Steckbrief auch im Lesemodus zeigen"
-      an={!!einst.steckbrief_im_lesemodus}
-      onchange={(an) => setze({ steckbrief_im_lesemodus: an })}
-    />
-  </Karte>
+  <WikiLesenKarte bereich={id} />
 
-  <Karte titel="Kalender">
-    <div class="reihe">
-      <Auswahl
-        beschriftung="Standardkalender"
-        wert={einst.standardkalender ?? ""}
-        moeglichkeiten={kalender}
-        onchange={(e) => setze({ standardkalender: (e.currentTarget as HTMLSelectElement).value || null })}
-      />
-      <Auswahl
-        beschriftung="Daten zeigen in"
-        wert={einst.anzeigekalender ?? ""}
-        moeglichkeiten={[{ wert: "", anzeige: "Dem Kalender des Artikels" }, ...(uebersicht?.kalender ?? []).map((k) => ({ wert: k.kennung, anzeige: k.titel }))]}
-        onchange={(e) => setze({ anzeigekalender: (e.currentTarget as HTMLSelectElement).value || null })}
-      />
-    </div>
-    <p class="leise klein">Bei Daten im Standardkalender steht sein Name nicht eigens dabei. Ein Klick auf ein Datum zeigt es in allen Kalendern.</p>
-    <label class="feld">
-      <span>Gegenwart im Standardkalender, für das Alter (Tag.Monat.Jahr, leer: das Datum aus Kanka)</span>
-      <input
-        type="text"
-        placeholder="z. B. 22.3.1252"
-        value={einst.gegenwart ?? ""}
-        onchange={(e) => setzeGegenwart(e.currentTarget as HTMLInputElement)}
-      />
-    </label>
-    {#if z.darfVerwalten}
-      <div class="reihe">
-        <label class="feld">
-          <span>Neuer Kalender</span>
-          <input type="text" placeholder="Name des Kalenders" bind:value={neuerName} onkeydown={(e) => e.key === "Enter" && legeAn()} />
-        </label>
-        <div class="unten"><Knopf onclick={legeAn} disabled={!neuerName.trim()}>Neuen Kalender anlegen</Knopf></div>
-      </div>
-    {/if}
-  </Karte>
+  <KalenderKarte bereich={id} />
 
   <Karte titel="Kategorien in der Seitenleiste">
     {#if uebersicht}
@@ -238,11 +141,6 @@
     break-inside: avoid;
     margin-bottom: var(--abstand-4);
   }
-  .reihe {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--abstand-3);
-  }
   .spalten {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
@@ -269,9 +167,6 @@
     gap: var(--abstand-1);
     font-size: var(--text-klein);
     color: var(--text-leise);
-  }
-  .unten {
-    align-self: flex-end;
   }
   .feld input {
     min-height: var(--ziel);

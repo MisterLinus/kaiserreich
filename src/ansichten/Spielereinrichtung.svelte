@@ -157,7 +157,8 @@
     <p class="leise klein">Hast du ein Spielerpaket mit dem Wiki bekommen, liest du es unten unter „Mein Konto“ ein.</p>
   </Karte>
   <MeinKontoKarte />
-  <div class="reihe"><Knopf art="haupt" onclick={fertig}>Fertig</Knopf></div>
+  <!-- Danach geht es mit der Stufenwahl des Spieler-Assistenten weiter (Schritt 15). -->
+  <div class="reihe"><Knopf art="haupt" onclick={fertig}>Weiter</Knopf></div>
 {:else}
   <Karte titel="Dein Wiki ist eingelesen">
     <p>Melde dich jetzt mit deinem Passwort an.</p>

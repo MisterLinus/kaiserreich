@@ -291,7 +291,7 @@
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
       </div>
     {/if}
-    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis || z.neueInhalte.length > 0 || z.livehinweise.length > 0}
+    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis || z.neueInhalte.length > 0 || z.livehinweise.length > 0 || (z.nachtragHinweis && !z.einrichtung)}
       <!-- Benachrichtigungen stehen unten rechts und verdecken nichts Wichtiges. -->
       <aside class="benachrichtigungen" aria-label="Benachrichtigungen">
         {#if z.neueInhalte.length > 0}
@@ -319,6 +319,16 @@
             <Knopf art="still" aria-label="Hinweis schließen" onclick={() => z.schliesseHinweis(h.nr)}>Schließen</Knopf>
           </div>
         {/each}
+        {#if z.nachtragHinweis && !z.einrichtung}
+          <!-- Schritt 15: Nach einem Update gibt es neue Punkte im Einrichtungsassistenten. -->
+          <div class="benachrichtigung" data-testid="nachtrag-hinweis" role="status">
+            <p><strong>Neue Einstellungen seit dem Update.</strong> Der Einrichtungsassistent zeigt nur die neuen Punkte.</p>
+            <div class="reihe">
+              <Knopf art="haupt" onclick={() => z.oeffneEinrichtung({ art: "nachtrag" })}>Einrichten</Knopf>
+              <Knopf art="still" onclick={() => (z.nachtragHinweis = false)}>Später</Knopf>
+            </div>
+          </div>
+        {/if}
         {#if updateHinweis}
           <div class="benachrichtigung" data-testid="update-hinweis" role="status">
             <p><strong>Version {updateHinweis.version} ist da.</strong> Du nutzt Version {z.update?.version}.</p>

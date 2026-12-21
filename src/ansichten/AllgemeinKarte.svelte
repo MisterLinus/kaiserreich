@@ -1,12 +1,21 @@
 <script lang="ts">
   // Allgemeines: womit die App beginnt, und der Einrichtungsassistent.
+  // Im Assistenten selbst (Schritt 15) steht nur die Startseite.
   import Auswahl from "../design/Auswahl.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import { gruppenname, gruppenschritte, KATALOG } from "../lib/einrichtung/katalog";
   import type { Startseite } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
+  let { assistent = false }: { assistent?: boolean } = $props();
   const z = holeZustand();
+  const rolle = $derived(z.rolle);
+  // Nur Gruppen, in denen es für diese Rolle etwas einzurichten gibt.
+  const gruppen = $derived(
+    KATALOG.gruppen.filter((g) => gruppenschritte(rolle, {}, g.id).length > 0).map((g) => ({ wert: g.id, anzeige: gruppenname(g.id) })),
+  );
+  let gruppe = $state("sicherung");
   const STARTSEITEN: { wert: Startseite; anzeige: string }[] = [
     { wert: "hauptmenue", anzeige: "Hauptmenü" },
     { wert: "wiki", anzeige: "Dashboard des Wikis" },
@@ -30,9 +39,30 @@
       onchange={(e) => z.setzeStartseite(e.currentTarget.value as Startseite)}
     />
     <p class="leise klein">{ERKLAERUNG[z.startseite]} Das Hauptmenü erreichst du jederzeit über die Seitenleiste.</p>
-    <div><Knopf onclick={() => (z.einrichtung = true)}>Einrichtungsassistent erneut starten</Knopf></div>
-    <p class="leise klein">Der Assistent führt noch einmal durch Datenordner, Aussehen und das Admin-Passwort. Er ändert nichts von selbst.</p>
+    {#if !assistent}
+      <div><Knopf onclick={() => z.oeffneEinrichtung({ art: "neu" })}>Einrichtungsassistent erneut starten</Knopf></div>
+      <p class="leise klein">
+        Du wählst noch einmal Klein, Groß oder Vollständig. Was du schon eingestellt hast, bleibt; der Assistent setzt Empfehlungen nur bei
+        Schritten, die du noch nie gesehen hast.
+      </p>
+      <div class="reihe">
+        <Auswahl beschriftung="Nur eine Gruppe einrichten" wert={gruppe} moeglichkeiten={gruppen} onchange={(e) => (gruppe = e.currentTarget.value)} />
+        <div class="unten"><Knopf onclick={() => z.oeffneEinrichtung({ art: "gruppe", gruppe })}>Nur diese Gruppe</Knopf></div>
+      </div>
+    {/if}
   {:else}
     <p class="leise">Womit die App beginnt und den Einrichtungsassistenten stellst du im Hauptfenster ein.</p>
   {/if}
 </Karte>
+
+<style>
+  .reihe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--abstand-3);
+  }
+  .unten {
+    align-self: flex-end;
+  }
+</style>

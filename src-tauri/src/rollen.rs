@@ -136,6 +136,16 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // Das Weltjahr gilt nur für diese Ansicht und ändert keine Datei.
     "weltjahr",
     "weltjahr_setzen",
+    // Der Einrichtungsassistent (Schritt 15): lesen und den eigenen
+    // Fortschritt merken. Anpassen bleibt der Spielleitung.
+    "einrichtung_stand",
+    "einrichtung_fortschritt",
+    // Aussehen, Hauptmenü und Startseite dieses Geräts (Schritt 15): Der
+    // Spieler-Assistent und seine Einstellungen stellen sie ein. Sie wirken
+    // nur auf `einstellungen.toml` des Spielers, nie auf die Welt.
+    "aussehen_speichern",
+    "hauptmenue_speichern",
+    "startseite_setzen",
 ];
 
 /// Darf der Betrachter diesen Befehl aufrufen?
@@ -290,6 +300,10 @@ mod tests {
             "feedback_bild_einfuegen",
             "feedback_bild_entfernen",
             "feedback_entwurf_verwerfen",
+            // Aussehen, Hauptmenü und Startseite dieses Geräts (15).
+            "aussehen_speichern",
+            "hauptmenue_speichern",
+            "startseite_setzen",
         ];
         let schreibend = [
             "speichern",

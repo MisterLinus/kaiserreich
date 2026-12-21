@@ -22,6 +22,9 @@ vi.mock("./lib/kern", async (original) => ({
   stelleFensterWiederHer: vi.fn(),
   merkeGeloesteFenster: vi.fn(),
   schliesseEinrichtungAb: vi.fn(),
+  ladeEinrichtung: vi.fn(),
+  merkeEinrichtung: vi.fn(),
+  passeEinrichtungAn: vi.fn(),
   waehleDatenordner: vi.fn(),
   nimmStandardordner: vi.fn(),
   aendereArbeitsbereich: vi.fn(),
@@ -268,6 +271,9 @@ import {
   merkeGeloesteFenster,
   nimmStandardordner,
   schliesseEinrichtungAb,
+  ladeEinrichtung,
+  merkeEinrichtung,
+  passeEinrichtungAn,
   speichereAufPlatz,
   stelleFensterWiederHer,
   waehleDatenordner,
@@ -455,6 +461,8 @@ const spiele = vi.fn(async () => {});
 HTMLMediaElement.prototype.play = spiele;
 HTMLMediaElement.prototype.pause = vi.fn();
 
+let einrichtungsstand: import("./lib/kern").Einrichtungsstand;
+
 beforeEach(() => {
   vi.resetAllMocks();
   // Die Liste für die Freigabewahl wird je Test frisch geholt.
@@ -493,6 +501,17 @@ beforeEach(() => {
   vi.mocked(stelleFensterWiederHer).mockResolvedValue(0);
   vi.mocked(merkeGeloesteFenster).mockImplementation(async (an) => an);
   vi.mocked(schliesseEinrichtungAb).mockResolvedValue({ eingerichtet: true });
+  // Schritt 15: Der Stand des Assistenten liegt hier im Speicher.
+  einrichtungsstand = { admin: {}, spieler: {}, nachtrag: "automatisch", stand: { katalog: "0.4.0" } };
+  vi.mocked(ladeEinrichtung).mockImplementation(async () => structuredClone(einrichtungsstand));
+  vi.mocked(merkeEinrichtung).mockImplementation(async (stand) => {
+    einrichtungsstand = { ...einrichtungsstand, stand: structuredClone(stand) };
+    return structuredClone(einrichtungsstand);
+  });
+  vi.mocked(passeEinrichtungAn).mockImplementation(async (admin, spieler, nachtrag) => {
+    einrichtungsstand = { ...einrichtungsstand, admin: structuredClone(admin), spieler: structuredClone(spieler), nachtrag };
+    return structuredClone(einrichtungsstand);
+  });
   vi.mocked(ladeSpeicherplaetze).mockResolvedValue(plaetze);
   vi.mocked(ladePapierkorb).mockResolvedValue([]);
   vi.mocked(ladeSicherung).mockResolvedValue(sicherungsstand);
@@ -952,7 +971,7 @@ describe("Einstellungen in Kategorien", () => {
     expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Sonstiges", "Debug"]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
-    expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Datenordner", "Einstellungen je Arbeitsbereich"]);
+    expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einrichtungsassistent anpassen", "Datenordner", "Einstellungen je Arbeitsbereich"]);
 
     const erwartet: [string, string[]][] = [
       ["Darstellung", ["Aussehen", "Fenster", "Bildschirmschoner"]],
@@ -1212,56 +1231,126 @@ describe("Einrichtungsassistent", () => {
   const schritt = () => screen.getByTestId("einrichtung-schritt").textContent;
   const assistent = () => within(screen.getByRole("dialog", { name: "Kaiserreich einrichten" }));
 
-  it("erscheint beim ersten Start und führt durch alle Schritte", async () => {
+  it("erscheint beim ersten Start, fragt nach dem Weg und der Stufe und führt durch Klein", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue(neu);
     vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
-    vi.mocked(richteSchutzEin).mockResolvedValue({ schutz: mitSchutz, codes: zehnCodes });
+    einrichtungsstand.stand = {};
     render(App);
     await screen.findByRole("dialog", { name: "Kaiserreich einrichten" });
-    expect(schritt()).toBe("Schritt 1 von 5: Willkommen");
-    expect(assistent().queryByRole("button", { name: "Zurück" })).toBeNull();
+    await waitFor(() => expect(schritt()).toBe("Willkommen"));
+    expect(assistent().getByRole("heading", { name: "Wie fängst du an?" })).toBeTruthy();
+    expect(assistent().getByRole("button", { name: "Von meinem anderen PC holen" })).toBeTruthy();
+    expect(assistent().getByRole("button", { name: "Ich bin Spieler und habe eine Einladung" })).toBeTruthy();
 
-    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
-    expect(schritt()).toBe("Schritt 2 von 5: Datenordner");
+    await fireEvent.click(assistent().getByRole("button", { name: "Neu einrichten" }));
+    expect(schritt()).toBe("Stufe wählen");
+    const klein = assistent().getByRole("button", { name: /^Klein/ });
+    expect(klein.textContent).toContain("5 Einstellungen");
+    // Ohne Arbeitsbereich fehlt in Groß der Kalender.
+    expect(assistent().getByRole("button", { name: /^Groß/ }).textContent).toContain("9 Einstellungen");
+
+    await fireEvent.click(klein);
+    // Ohne Arbeitsbereich kommt nach dem Datenordner „Wiki laden“ dazu; es zählt nicht zu den fünf.
+    await waitFor(() => expect(schritt()).toBe("Schritt 1 von 6: Datenordner"));
     expect(assistent().getByTestId("datenort").textContent).toBe("C:\\Users\\l\\Documents\\Kaiserreich");
-    expect(assistent().getByRole("button", { name: "Anderen Ordner wählen …" })).toBeTruthy();
-
+    expect(assistent().queryByRole("button", { name: "Überspringen" }), "der Datenordner ist Pflicht").toBeNull();
     await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
-    expect(schritt()).toBe("Schritt 3 von 5: Aussehen");
+    await waitFor(() => expect(schritt()).toBe("Schritt 2 von 6: Wiki laden"));
+    expect(assistent().getByText("Daten von einem anderen Gerät mitbringen")).toBeTruthy();
+    await fireEvent.click(assistent().getByRole("button", { name: "Überspringen" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 3 von 6: Server und eigene Geräte"));
+    // Ohne Admin-Passwort fragt der Cloud-Schritt danach (E-134).
+    expect(assistent().getByLabelText(/^Admin-Passwort \(/)).toBeTruthy();
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 4 von 6: Automatische Sicherung"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 5 von 6: Aussehen"));
+    expect(assistent().getByTestId("empfohlen").textContent).toContain("Empfohlen");
     expect(assistent().getByLabelText("Design")).toBeTruthy();
-    expect(assistent().getByLabelText(/Sparmodus/)).toBeTruthy();
 
-    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
-    expect(schritt()).toBe("Schritt 4 von 5: Admin-Passwort");
-    expect(assistent().queryByLabelText("Name"), "Arbeitsbereiche legt der Assistent nicht mehr an").toBeNull();
-    const einrichten = assistent().getByRole("button", { name: "Admin-Passwort einrichten" }) as HTMLButtonElement;
-    await fireEvent.input(assistent().getByLabelText(/^Admin-Passwort \(/), { target: { value: "kurz" } });
-    await fireEvent.input(assistent().getByLabelText("Passwort wiederholen"), { target: { value: "kurz" } });
-    expect(einrichten.disabled, "unter acht Zeichen geht es nicht weiter").toBe(true);
-    await fireEvent.input(assistent().getByLabelText(/^Admin-Passwort \(/), { target: { value: "ein langes Passwort" } });
-    await fireEvent.input(assistent().getByLabelText("Passwort wiederholen"), { target: { value: "ein anderes Passwort" } });
-    expect(assistent().getByText("Die beiden Passwörter stimmen noch nicht überein.")).toBeTruthy();
-    expect(einrichten.disabled).toBe(true);
-    await fireEvent.input(assistent().getByLabelText("Passwort wiederholen"), { target: { value: "ein langes Passwort" } });
-    await fireEvent.click(einrichten);
-    expect(richteSchutzEin).toHaveBeenCalledWith("ein langes Passwort");
-    const codes = within(await assistent().findByTestId("notfallcodes"));
-    expect(codes.getAllByRole("listitem")).toHaveLength(10);
-    expect(codes.getByText("AAAA-BBBB-CCCC-0001")).toBeTruthy();
-    expect(assistent().getByTestId("schutz-stand").textContent).toContain("eingerichtet");
-
+    // Zurück geht einen Schritt zurück.
     await fireEvent.click(assistent().getByRole("button", { name: "Zurück" }));
-    expect(schritt()).toBe("Schritt 3 von 5: Aussehen");
+    await waitFor(() => expect(schritt()).toBe("Schritt 4 von 6: Automatische Sicherung"));
     await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 5 von 6: Aussehen"));
     await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
-    expect(schritt()).toBe("Schritt 5 von 5: Fertig");
-    expect(assistent().queryByRole("button", { name: "Einrichtung überspringen" })).toBeNull();
+    await waitFor(() => expect(schritt()).toBe("Schritt 6 von 6: Updates"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Zusammenfassung");
+    expect(assistent().getByText("Übersprungen")).toBeTruthy();
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Fertig");
+    expect(assistent().getByRole("button", { name: "Mit der nächsten Stufe weitermachen" })).toBeTruthy();
     expect(schliesseEinrichtungAb).not.toHaveBeenCalled();
 
+    // Der Fortschritt war unterwegs gemerkt; mit „Fertig“ bleibt nichts offen.
+    expect(merkeEinrichtung).toHaveBeenCalledWith(expect.objectContaining({ offen: expect.objectContaining({ weg: "neu", stufe: "klein" }) }));
     await fireEvent.click(assistent().getByRole("button", { name: "Fertig" }));
     expect(schliesseEinrichtungAb).toHaveBeenCalledTimes(1);
+    expect(merkeEinrichtung).toHaveBeenLastCalledWith(expect.objectContaining({ offen: null, stufe: "klein", katalog: "0.4.0" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
+  });
+
+  it("setzt bei einem neuen Punkt die Empfehlung, beim zweiten Mal nicht mehr", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(neu);
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    einrichtungsstand.stand = {};
+    render(App);
+    await screen.findByRole("dialog", { name: "Kaiserreich einrichten" });
+    await waitFor(() => expect(schritt()).toBe("Willkommen"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Neu einrichten" }));
+    await fireEvent.click(assistent().getByRole("button", { name: /^Klein/ }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 1 von 5: Datenordner"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 2 von 5: Server und eigene Geräte"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 3 von 5: Automatische Sicherung"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 4 von 5: Aussehen"));
+    await waitFor(() => expect(speichereAussehen).toHaveBeenCalledWith(expect.objectContaining({ design: "dunkel", schriftgrad: 100 })));
+    const vorher = vi.mocked(speichereAussehen).mock.calls.length;
+    await fireEvent.click(assistent().getByRole("button", { name: "Zurück" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 3 von 5: Automatische Sicherung"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 4 von 5: Aussehen"));
+    expect(vi.mocked(speichereAussehen).mock.calls.length, "schon Gesehenes wird nicht überschrieben").toBe(vorher);
+    expect(einrichtungsstand.stand.gesehen).toEqual(expect.arrayContaining(["daten.ordner", "darstellung.aussehen"]));
+  });
+
+  it("fragt nach einem Abbruch beim nächsten Start „Einrichtung fortsetzen?“", async () => {
+    einrichtungsstand.stand = { offen: { weg: "neu", stufe: "gross", stelle: "fenster.modus" }, gesehen: [], katalog: "0.4.0" };
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await bereit();
+    const dialog = within(await screen.findByRole("dialog", { name: "Kaiserreich einrichten" }));
+    await waitFor(() => expect(schritt()).toBe("Fortsetzen"));
+    await fireEvent.click(dialog.getByRole("button", { name: "Fortsetzen" }));
+    await waitFor(() => expect(schritt()).toMatch(/^Schritt \d+ von 10: Fenster$/));
+  });
+
+  it("bricht mit Esc nach einer Rückfrage ab und merkt sich die Stelle", async () => {
+    vi.mocked(ladeBedienung).mockResolvedValue(neu);
+    einrichtungsstand.stand = {};
+    render(App);
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(schritt()).toBe("Willkommen"));
+    await fireEvent.click(assistent().getByRole("button", { name: "Neu einrichten" }));
+    await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(assistent().getByText("Einrichtung abbrechen?")).toBeTruthy();
+    await fireEvent.click(assistent().getByRole("button", { name: "Ja, abbrechen" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(einrichtungsstand.stand.offen).toEqual(expect.objectContaining({ weg: "neu", stelle: "stufe" }));
+  });
+
+  it("zeigt nach einem Update nur die neuen Punkte, oder einen Hinweis", async () => {
+    einrichtungsstand.stand = { katalog: "0.3.0", stufe: "klein", gesehen: [] };
+    einrichtungsstand.nachtrag = "hinweis";
+    await bereit();
+    const hinweis = await screen.findByTestId("nachtrag-hinweis");
+    await fireEvent.click(within(hinweis).getByRole("button", { name: "Einrichten" }));
+    await screen.findByRole("dialog", { name: "Kaiserreich einrichten" });
+    expect(screen.getByText("Neu seit dem Update")).toBeTruthy();
+    await waitFor(() => expect(schritt()).toMatch(/^Schritt 1 von \d+: /));
   });
 
   it("lässt sich überspringen und hält währenddessen die Tastenkürzel an", async () => {
@@ -1275,21 +1364,24 @@ describe("Einrichtungsassistent", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("schließt mit Esc", async () => {
-    vi.mocked(ladeBedienung).mockResolvedValue(neu);
-    render(App);
-    await fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
-    expect(schliesseEinrichtungAb).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
 
   it("bleibt nach der Einrichtung fort und lässt sich aus den Einstellungen erneut starten", async () => {
     await bereit();
     expect(screen.queryByRole("dialog")).toBeNull();
     await druecke(",", { ctrlKey: true });
     await fireEvent.click(screen.getByRole("button", { name: "Einrichtungsassistent erneut starten" }));
-    expect(schritt()).toBe("Schritt 1 von 5: Willkommen");
-    expect(assistent().getByRole("button", { name: "Schließen" })).toBeTruthy();
+    await waitFor(() => expect(schritt()).toBe("Willkommen"));
+    expect(assistent().queryByRole("heading", { name: "Wie fängst du an?" }), "die Wege gibt es nur beim ersten Start").toBeNull();
+    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
+    expect(schritt()).toBe("Stufe wählen");
+    await fireEvent.click(assistent().getByRole("button", { name: "Abbrechen" }));
+    await fireEvent.click(assistent().getByRole("button", { name: "Ja, abbrechen" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Nur eine Gruppe: ohne Stufenwahl gleich zu ihren Punkten.
+    await fireEvent.change(screen.getByLabelText("Nur eine Gruppe einrichten"), { target: { value: "hauptmenue" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Nur diese Gruppe" }));
+    await waitFor(() => expect(schritt()).toBe("Schritt 1 von 2: Hauptmenü"));
   });
 
   it("erscheint nicht in gelösten Fenstern", async () => {
@@ -2657,8 +2749,12 @@ describe("Aus Datei einspielen", () => {
     vi.mocked(waehleEinspieldatei).mockResolvedValue({ ...exportdatei, ersetzt_daten: false });
     render(App);
     const assistent = within(await screen.findByRole("dialog", { name: "Kaiserreich einrichten" }));
+    // Schritt 15: Bei leerem Wiki kommt „Wiki laden“ gleich nach dem Datenordner.
+    await fireEvent.click(await assistent.findByRole("button", { name: "Neu einrichten" }));
+    await fireEvent.click(assistent.getByRole("button", { name: /^Klein/ }));
+    await waitFor(() => expect(assistent.getByTestId("einrichtung-schritt").textContent).toBe("Schritt 1 von 6: Datenordner"));
     await fireEvent.click(assistent.getByRole("button", { name: "Weiter" }));
-    expect(assistent.getByText("Daten von einem anderen Gerät mitbringen")).toBeTruthy();
+    expect(await assistent.findByText("Daten von einem anderen Gerät mitbringen")).toBeTruthy();
     await fireEvent.click(assistent.getByRole("button", { name: "Datei wählen …" }));
     expect((await assistent.findByTestId("einspiel-vorschau")).textContent).toContain("Komplett-Export");
     expect(assistent.getByRole("button", { name: "Jetzt einspielen" })).toBeTruthy();

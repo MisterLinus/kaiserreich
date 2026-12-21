@@ -10,8 +10,11 @@ import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
 import { ladeLeseecke, leseecken } from "./leseecke.svelte";
 import type { Effekt } from "./effekte";
-import type { Livemeldung, Neuigkeit } from "./kern";
+import type { Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit } from "./kern";
+import { KATALOG, neueSchritte, OHNE_UMGEBUNG, type Rolle } from "./einrichtung/katalog";
 import {
+  ladeEinrichtung,
+  merkeEinrichtung,
   zeigeAls as zeigeAlsImKern,
   type Ansichtsziel,
   aendereArbeitsbereich,
@@ -225,6 +228,14 @@ export class Zustand {
   /** Wahr, wenn im Assistenten „Ich bin Spieler“ gewählt ist (Schritt 10).
       Bleibt beim Wechsel in den neuen Datenordner stehen. */
   spielerweg = $state(false);
+  /** Womit der Assistent beginnt (Schritt 15): erster Start, erneut aus den
+      Einstellungen, fortsetzen, Nachtrag nach einem Update, nur eine Gruppe
+      oder als Vorschau, die nichts ändert. */
+  einrichtungStart = $state<Einrichtungsstart>({ art: "neu" });
+  /** Anpassung und Fortschritt des Assistenten, wie zuletzt geladen. */
+  einrichtungsstand = $state<Einrichtungsstand | null>(null);
+  /** Wahr, wenn nach einem Update neue Schritte warten und nur ein Hinweis erscheinen soll. */
+  nachtragHinweis = $state(false);
   #vorVollbild: Fenstermodus = "fenster";
   #abmelden: (() => void)[] = [];
 
@@ -305,9 +316,11 @@ export class Zustand {
         this.sitzung = await ladeSitzung().catch(() => null);
         // Beim allerersten Start führt der Assistent durch die Einrichtung.
         if (!bedienung.allgemein.eingerichtet) {
+          this.einrichtungStart = { art: "erst" };
           this.einrichtung = true;
           this.ersteinrichtung = true;
         }
+        this.#pruefeEinrichtung(bedienung.allgemein.eingerichtet);
       } else {
         // Gelöste Fenster zeigen gleich ihre Seite, kein Hauptmenü.
         this.ansicht = "arbeit";
@@ -899,6 +912,47 @@ export class Zustand {
     });
   }
 
+  /** Öffnet den Einrichtungsassistenten (Schritt 15). */
+  oeffneEinrichtung(start: Einrichtungsstart) {
+    this.einrichtungStart = start;
+    this.nachtragHinweis = false;
+    this.einrichtung = true;
+  }
+
+  /** Nach dem Start: Ein abgebrochener Lauf fragt nach „fortsetzen?“, neue
+      Schritte nach einem Update kommen als Nachtrag oder als Hinweis. Kennt
+      das Gerät noch keinen Stand des Katalogs, merkt es sich den heutigen. */
+  async #pruefeEinrichtung(eingerichtet: boolean) {
+    if (this.schutz?.ansicht || this.gesperrt) return;
+    let stand: Einrichtungsstand | null = null;
+    try {
+      stand = await ladeEinrichtung();
+    } catch {
+      return;
+    }
+    this.einrichtungsstand = stand;
+    if (!stand) return;
+    if (!eingerichtet) {
+      if (stand.stand.offen && !this.spielerweg) this.einrichtungStart = { art: "erst" };
+      return;
+    }
+    if (this.einrichtung) return;
+    if (stand.stand.offen) {
+      this.oeffneEinrichtung({ art: "fortsetzen" });
+      return;
+    }
+    const rolle: Rolle = this.rolle;
+    const neu = neueSchritte(rolle, rolle === "admin" ? stand.admin : stand.spieler, stand.stand, OHNE_UMGEBUNG);
+    if (neu.length > 0) {
+      if (stand.nachtrag === "hinweis") this.nachtragHinweis = true;
+      else this.oeffneEinrichtung({ art: "nachtrag" });
+    } else if (!stand.stand.katalog) {
+      merkeEinrichtung({ ...stand.stand, katalog: KATALOG.stand })
+        .then((s) => (this.einrichtungsstand = s))
+        .catch(() => {});
+    }
+  }
+
   /** Beendet den Einrichtungsassistenten und merkt, dass er durchlaufen ist. */
   async beendeEinrichtung() {
     this.einrichtung = false;
@@ -1117,4 +1171,15 @@ export function setzeZustand(zustand: Zustand): Zustand {
 
 export function holeZustand(): Zustand {
   return getContext<Zustand>(SCHLUESSEL);
+}
+
+/** Womit der Einrichtungsassistent beginnt (Schritt 15). */
+export interface Einrichtungsstart {
+  art: "erst" | "neu" | "fortsetzen" | "nachtrag" | "gruppe" | "vorschau";
+  /** Für „vorschau“: welcher Assistent. Sonst gilt die Rolle der App. */
+  rolle?: Rolle;
+  /** Für „gruppe“: welche Gruppe. */
+  gruppe?: string;
+  /** Für „vorschau“: die Anpassung, wie sie gerade in den Einstellungen steht (noch ungespeichert). */
+  anpassung?: Einrichtungsanpassung;
 }

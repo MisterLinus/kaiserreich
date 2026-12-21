@@ -306,6 +306,18 @@ impl Datenordner {
             };
             self.entwurf_fuer(&bereich, betrachter, &mut entwurf)?;
         }
+        // Schritt 15: Die Vorgaben für den Spieler-Assistenten reisen in
+        // jeder Welt mit, die er bekommt. Fehlen sie, gilt bei ihm der
+        // Werkszustand.
+        if let Some(vorgabe) = self.spielervorgabe_fuer_paket() {
+            let summe = pruefsumme(&vorgabe);
+            for w in &entwurf.welten {
+                entwurf.dateien.insert(
+                    format!("{}/{}", w.ordner, crate::einrichtung::SPIELERDATEI),
+                    (summe.clone(), Quelle::Text(vorgabe.clone())),
+                );
+            }
+        }
         Ok(entwurf)
     }
 

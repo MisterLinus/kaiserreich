@@ -39,6 +39,7 @@ pub mod dateiname;
 pub mod datenordner;
 pub mod debug;
 pub mod effekte;
+pub mod einrichtung;
 pub mod einspielen;
 pub mod entwuerfe;
 pub mod dienstzugang;

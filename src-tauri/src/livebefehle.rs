@@ -112,6 +112,8 @@ const AENDERND: &[&str] = &[
     "dienst_zurueckspielen",
     "spielleitung_gruppen",
     "spielleitung_benennen",
+    // Die Vorgaben des Spieler-Assistenten reisen mit dem Wiki (Schritt 15).
+    "einrichtung_anpassen",
 ];
 
 /// Merkt ein Senden vor: eine halbe Minute nach dieser Änderung.

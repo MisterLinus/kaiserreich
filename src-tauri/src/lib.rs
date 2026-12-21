@@ -14,6 +14,7 @@ mod cloudbefehle;
 mod feedbackbefehle;
 mod geraetebefehle;
 mod debugbefehle;
+mod einrichtungsbefehle;
 mod dienstbefehle;
 mod fernbefehle;
 mod fernkonten;
@@ -1780,6 +1781,9 @@ pub fn run() {
             schoner_bilder_hinzufuegen,
             schoner_bild_loeschen,
             einrichtung_abschliessen,
+            einrichtungsbefehle::einrichtung_stand,
+            einrichtungsbefehle::einrichtung_fortschritt,
+            einrichtungsbefehle::einrichtung_anpassen,
             rueckfrage_laden_setzen,
             debugbefehle::debug_system,
             debugbefehle::debug_bericht_vorschau,

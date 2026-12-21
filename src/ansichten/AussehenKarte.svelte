@@ -4,6 +4,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
   import { wendeAussehenAn } from "../design/aussehen";
   import {
     fehlertext,
@@ -25,6 +26,11 @@
     stand = $bindable(),
     teil = "alles",
   }: { start: AussehenAntwort; stand?: AussehenAntwort | null; teil?: "alles" | "darstellung" | "leistung" } = $props();
+
+  // Eigene Schrift und Hintergrundbild legen Dateien im Datenordner ab; das
+  // darf nur die Spielleitung (Schritt 15: Spieler sehen die Karte jetzt auch).
+  const z = holeZustand() as ReturnType<typeof holeZustand> | undefined;
+  const spielleitung = $derived(z?.rolle !== "spieler");
 
   // svelte-ignore state_referenced_locally
   let antwort = $state(start);
@@ -136,9 +142,11 @@
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
   </div>
 
-  <div class="reihe">
-    <Knopf art="still" onclick={() => (schriftFrage = true)} disabled={schriftFrage}>Eigene Schrift hochladen …</Knopf>
-  </div>
+  {#if spielleitung}
+    <div class="reihe">
+      <Knopf art="still" onclick={() => (schriftFrage = true)} disabled={schriftFrage}>Eigene Schrift hochladen …</Knopf>
+    </div>
+  {/if}
   {#if schriftFrage}
     <div class="frage" data-testid="schrift-warnung">
       <Hinweis art="warnung">
@@ -174,7 +182,7 @@
   </div>
 
   <div class="reihe">
-    <Knopf onclick={bildWaehlen}>Hintergrundbild wählen …</Knopf>
+    {#if spielleitung || aussehen.hintergrund}<Knopf onclick={bildWaehlen} disabled={!spielleitung}>Hintergrundbild wählen …</Knopf>{/if}
     {#if aussehen.hintergrund}
       <Knopf art="still" onclick={bildEntfernen}>Bild entfernen</Knopf>
       <label class="regler">

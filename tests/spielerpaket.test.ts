@@ -150,7 +150,8 @@ describe("Erster Start beim Spieler", () => {
     expect(await screen.findByText("Fast fertig")).toBeTruthy();
     expect(await screen.findByText("Zweiter Faktor: Authenticator-App")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Neues Spielerpaket einlesen …" }), "spätere Pakete liest er unter „Mein Konto“ ein").toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Fertig" }));
+    // Schritt 15: Danach geht es mit der Stufenwahl des Spieler-Assistenten weiter.
+    await fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
     expect(fertig).toHaveBeenCalled();
   });
 });
