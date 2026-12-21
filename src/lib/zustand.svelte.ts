@@ -70,6 +70,7 @@ import {
   type Tabgabe,
   type Tastenkuerzel,
   ladeSchutz,
+  ladeFeedback,
   holeEinspielergebnis,
   ladeFehlerbericht,
   ladeUpdate,
@@ -150,6 +151,8 @@ export class Zustand {
   archivLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /** Ein großer Abgleich mit den anderen Geräten (Schritt 12f), etwa der erste. */
   geraeteLaden = $state<{ fertig: number; gesamt: number } | null>(null);
+  /** Schritt 12g: wie viel Feedback der Spieler die Spielleitung noch nicht gelesen hat. */
+  feedbackNeu = $state(0);
   /**
    * Live-Inhalte beim Spieler (Schritt 12d): Artikel für die Leiste „Neue
    * Inhalte verfügbar“. Sie verschwindet nie von selbst.
@@ -291,6 +294,7 @@ export class Zustand {
       ]);
       this.bereiche = bereiche;
       this.#uebernimmBedienung(bedienung);
+      this.ladeFeedbackzahl();
       // Ein gelöstes Fenster schreibt mit, wenn das Protokoll schon läuft.
       if (!bedienung.hauptfenster) this.ladeProtokoll();
       if (bedienung.tabs) this.flaeche = Arbeitsflaeche.aus(bedienung.tabs);
@@ -372,6 +376,14 @@ export class Zustand {
             ? `${k === 1 ? "Ein Artikel wurde" : `${k} Artikel wurden`} auf zwei Geräten verschieden geändert. Unter Einstellungen › Server wählst du, welche Fassung gilt.`
             : "Eine Datei wurde auf zwei Geräten geändert; die neuere gilt. Die ältere liegt unter Einstellungen › Server.",
         );
+      }),
+      // Schritt 12g: Neues Feedback der Spieler ist da, oder die Zahl hat sich geändert.
+      hoere<{ namen: string[]; neu: number }>("feedback", (n) => {
+        this.feedbackNeu = n.inhalt.neu;
+        const namen = [...new Set(n.inhalt.namen)];
+        if (namen.length && this.hauptfenster && this.rolle === "admin") {
+          this.melde(`Neues Feedback von ${namen.join(", ")}. Du findest es im Hauptmenü unter „Feedback“.`);
+        }
       }),
       hoere<AussehenAntwort>("aussehen", (n) => {
         if (!fremd(n.von)) return;
@@ -535,6 +547,17 @@ export class Zustand {
   /** „Schließen“: Die Inhalte sind trotzdem da, nur ohne Einzelhinweise. */
   schliesseNeueInhalte() {
     this.neueInhalte = [];
+  }
+
+  /** Schritt 12g: Wie viel Feedback neu ist. Nur die Spielleitung sieht Feedback. */
+  ladeFeedbackzahl() {
+    if (this.rolle !== "admin") {
+      this.feedbackNeu = 0;
+      return;
+    }
+    ladeFeedback()
+      .then((l) => (this.feedbackNeu = l.filter((e) => e.status === "neu").length))
+      .catch(() => (this.feedbackNeu = 0));
   }
 
   /** Zeigt kurz eine Nachricht über etwas, das geklappt hat. */

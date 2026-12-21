@@ -48,6 +48,10 @@ Seit Schritt 12e hat jedes Spielerkonto unter `/var/lib/kaiserreich/daten/cloud/
 
 Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der Geräte der Spielleitung (`bund.txt`, mit dem Admin-Hauptschlüssel versiegelt), sein Stand (`stand.json`: Fassung und gebrauchte Teile) und der Kasten für ein neues Gerät (`kasten.json`: Salz, Fingerabdrücke der Prüfwerte, Schutzdatei und versiegelter Zugang). Die Teile selbst liegen bei denen des Spielerarchivs; das Aufräumen dort lässt sie stehen. Der Dienst kann nichts davon lesen. Ohne Anmeldung erreichbar sind nur `GET /geraete/salz` und `POST /geraete/kasten`, mit Bremse gegen Raten.
 
+## Feedback der Spieler
+
+Seit Schritt 12g liegt unter `/var/lib/kaiserreich/daten/feedback/<konto>/<kennung>.json` Feedback, das Spieler über den Knopf in der Fensterleiste schicken: mit dem Kontoschlüssel verschlossen, der Dienst kann es nicht lesen. Spieler können nur abgeben (`POST /spieler/feedback`, mit Sitzung), nie lesen. Die App der Spielleitung holt es alle 30 Sekunden ab (`GET /admin/feedback`, `GET /admin/feedback/<konto>/<kennung>`) und lässt es danach entfernen (`POST /admin/feedback/abgeholt`). Je Konto warten höchstens 40 Stück oder 200 MB; dieselbe Kennung zweimal bleibt eines.
+
 ## Den Dienst neu bauen und einspielen
 
 ```
@@ -62,11 +66,13 @@ SCP-REST-API einen Snapshot im laufenden Betrieb an (Name `auto-…`) und endet 
 wenn er fertig ist; sonst wird nicht eingespielt. Der Zugang (Refresh-Token, Gerätefreigabe
 für den Client `scp`) liegt mit Windows-DPAPI verschlüsselt daneben, nie im Repo. Er gilt,
 solange er mindestens alle 30 Tage benutzt wird; sonst `netcup_login.py` erneut ausführen
-und den Link bestätigen. Widerruf im Netcup-Konto unter Anwendungen › scp.
+und den Link bestätigen. Widerruf im Netcup-Konto unter Anwendungen › scp. Von den
+automatischen Snapshots bleiben die letzten 3, ältere automatische löscht das Skript;
+eigene Snapshots fasst es nie an (Linus, 21.12.2026).
 
 Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
 Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
-zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-12f /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
+zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-12g /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
 
 ## Den Admin-Schlüssel eintragen
 

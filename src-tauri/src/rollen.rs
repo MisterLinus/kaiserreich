@@ -55,6 +55,14 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "cloud_stand",
     "cloud_einstellen",
     "cloud_abgleichen",
+    // Feedback an die Spielleitung (Schritt 12g): nur schicken. Lesen,
+    // abholen und löschen (`feedback_liste` usw.) bleibt der Spielleitung.
+    "feedback_bildschirmfoto",
+    "feedback_bild_einfuegen",
+    "feedback_bild_entfernen",
+    "feedback_entwurf_verwerfen",
+    "feedback_senden",
+    "feedback_ausgang_stand",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",
@@ -265,6 +273,11 @@ mod tests {
             "lese_ecke_speichern",
             // Wie lange Hinweise auf diesem Gerät stehen bleiben (12d).
             "hinweisdauer_setzen",
+            // Der eigene Feedback-Entwurf (12g): Bilder darin, nie im Wiki.
+            "feedback_bildschirmfoto",
+            "feedback_bild_einfuegen",
+            "feedback_bild_entfernen",
+            "feedback_entwurf_verwerfen",
         ];
         let schreibend = [
             "speichern",

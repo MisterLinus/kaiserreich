@@ -138,7 +138,8 @@ pub(crate) async fn spieler(
         return absage(a);
     }
     // Die Cloud (Schritt 12e) liest ihren Körper selbst: Er darf größer sein.
-    if anfrage.pfad.starts_with("/spieler/cloud") {
+    // Schritt 12g: Feedback geht ebenso nur mit Sitzung.
+    if anfrage.pfad.starts_with("/spieler/cloud") || anfrage.pfad == "/spieler/feedback" {
         let sitzung = anfrage
             .kopf
             .get("authorization")
@@ -156,6 +157,9 @@ pub(crate) async fn spieler(
                 Err(a) => return absage(a),
             }
         };
+        if anfrage.pfad == "/spieler/feedback" {
+            return crate::feedback::spieler(lage, &kennung, anfrage, leser).await;
+        }
         return crate::cloud::spieler(lage, &kennung, anfrage, leser).await;
     }
     let eingabe: Eingabe = match anfrage.methode.as_str() {

@@ -2054,6 +2054,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
+ "webview2-com",
+ "windows",
  "windows-sys 0.101.0",
 ]
 

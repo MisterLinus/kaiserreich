@@ -4,7 +4,7 @@
   // neuer Tab. Ist ein Arbeitsbereich vorn, stehen seine Kategorien hier.
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
-  import { bereichsseite, EINSTELLUNGEN, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
+  import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
   import { suchseite, suchvorlage, aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
@@ -142,6 +142,9 @@
       {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
       {@render eintrag(GESICHERTES, "Gesichertes", "")}
       {@render eintrag(PAPIERKORB, "Papierkorb", "")}
+      {#if z.rolle === "admin"}
+        {@render eintrag(FEEDBACK, "Feedback", z.feedbackNeu > 0 ? `${z.feedbackNeu} neu` : "")}
+      {/if}
     </ul>
   {/if}
 

@@ -283,7 +283,10 @@ async fn weg_spieler(
             } else if f.geaendert > 0 {
                 vermerke(lage, konto, "notiz_geaendert", f.geaendert);
             }
-            Ok(Antwort::json(200, &serde_json::json!({ "gespeichert": true })))
+            Ok(Antwort::json(
+                200,
+                &serde_json::json!({ "gespeichert": true }),
+            ))
         }
         _ => Err(Antwort::fehler(404, "Gibt es nicht.")),
     }

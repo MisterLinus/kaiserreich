@@ -88,6 +88,7 @@ pub fn gehoert_dazu(rel: &str) -> bool {
         crate::spielerarchiv::STAND,
         crate::spielerpaket::NEU_FUER_DICH,
         crate::spielerpaket::GESPERRT,
+        crate::feedback::AUSGANG,
     ];
     if NUR_HIER.contains(&erstes) {
         return false;

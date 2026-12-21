@@ -11,6 +11,7 @@
 mod archivbefehle;
 mod berichtbefehle;
 mod cloudbefehle;
+mod feedbackbefehle;
 mod geraetebefehle;
 mod debugbefehle;
 mod dienstbefehle;
@@ -109,6 +110,8 @@ struct Zustand {
     /// Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f).
     geraete: Mutex<geraetebefehle::Geraetelage>,
     geraetesperre: Mutex<()>,
+    /// Feedback der Spieler (Schritt 12g): Entwurf und Stand des Sendens.
+    feedback: Mutex<feedbackbefehle::Feedbacklage>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1570,6 +1573,7 @@ pub fn run() {
                 cloudsperre: Mutex::new(()),
                 geraete: Mutex::new(Default::default()),
                 geraetesperre: Mutex::new(()),
+                feedback: Mutex::new(Default::default()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1619,6 +1623,7 @@ pub fn run() {
             livebefehle::starte_sender(app.handle().clone());
             cloudbefehle::starte_wache(app.handle().clone());
             geraetebefehle::starte_wache(app.handle().clone());
+            feedbackbefehle::starte_wache(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1722,6 +1727,17 @@ pub fn run() {
             geraetebefehle::geraete_ersetzt,
             geraetebefehle::geraete_ersetzt_zurueck,
             geraetebefehle::geraete_ersetzt_vergessen,
+            feedbackbefehle::feedback_bildschirmfoto,
+            feedbackbefehle::feedback_bild_einfuegen,
+            feedbackbefehle::feedback_bild_entfernen,
+            feedbackbefehle::feedback_entwurf_verwerfen,
+            feedbackbefehle::feedback_senden,
+            feedbackbefehle::feedback_ausgang_stand,
+            feedbackbefehle::feedback_liste,
+            feedbackbefehle::feedback_abholen,
+            feedbackbefehle::feedback_bild,
+            feedbackbefehle::feedback_status,
+            feedbackbefehle::feedback_loeschen,
             livebefehle::hinweisdauer_setzen,
             updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,

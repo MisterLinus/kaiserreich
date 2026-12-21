@@ -53,6 +53,7 @@ pub mod kalender;
 pub mod kanka;
 pub mod kennung;
 pub mod fernkonto;
+pub mod feedback;
 pub mod geraete;
 pub mod konten;
 pub mod krypto;

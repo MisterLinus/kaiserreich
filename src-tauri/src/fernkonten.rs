@@ -248,16 +248,20 @@ impl Fern {
                 .call()
                 .map_err(weg)?
         } else {
-            // Schritt 12f: Bund und Kasten der Geräte gehen mit PUT.
+            let koerper = serde_json::to_vec(&koerper.unwrap_or(json!({}))).unwrap_or_default();
+            // Schritt 12f: Bund und Kasten der Geräte gehen mit PUT. Große
+            // Körper (Feedback mit Bildern, Schritt 12g) brauchen Zeit.
             if methode == "PUT" {
                 self.lang.put(&adresse)
+            } else if koerper.len() > 1024 * 1024 {
+                self.lang.post(&adresse)
             } else {
                 self.agent.post(&adresse)
             }
                 .header("X-Kaiserreich-Version", &self.version)
                 .header("Authorization", &anmeldung)
                 .header("Content-Type", "application/json")
-                .send(serde_json::to_vec(&koerper.unwrap_or(json!({}))).unwrap_or_default())
+                .send(koerper)
                 .map_err(weg)?
         };
         let status = antwort.status().as_u16();

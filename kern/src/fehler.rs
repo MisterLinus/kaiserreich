@@ -219,6 +219,10 @@ pub enum Fehler {
     #[error("Der Server ist gerade nicht erreichbar: {grund}")]
     ServerWeg { grund: String },
 
+    /// Schritt 12g: Feedback lässt sich nicht annehmen, zeigen oder schicken.
+    #[error("{0}")]
+    Feedback(String),
+
     #[error("Du wurdest abgemeldet. Bitte melde dich neu an.")]
     Abgemeldet,
 
@@ -364,6 +368,7 @@ impl Fehler {
             Fehler::Dienst { .. } => "dienst",
             Fehler::DienstFehlt => "dienst_fehlt",
             Fehler::ServerWeg { .. } => "server_weg",
+            Fehler::Feedback(_) => "feedback",
             Fehler::Abgemeldet => "abgemeldet",
             Fehler::CodeAbgelaufen => "code_abgelaufen",
             Fehler::CodeBenutzt => "code_benutzt",

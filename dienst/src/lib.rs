@@ -29,8 +29,9 @@
 
 pub mod archiv;
 pub mod cloud;
-pub mod geraete;
 pub mod einstellungen;
+pub mod feedback;
+pub mod geraete;
 pub mod konten;
 pub mod mail;
 pub mod seite;

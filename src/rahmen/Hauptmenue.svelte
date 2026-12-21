@@ -9,7 +9,7 @@
   import NeuFuerDich from "../ansichten/NeuFuerDich.svelte";
   import { dateiUrl, fensterAktion } from "../lib/kern";
   import { menuepunkte, mische, type Menuepunkt, type Rolle } from "../lib/menue";
-  import { seitentitel } from "../lib/seiten";
+  import { FEEDBACK, seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -102,9 +102,16 @@
     <!-- Die Schatztruhe führt zu allem, was gesichert ist. Sichern ist Sache
          der Spielleitung; ein Spieler bekommt neue Pakete von ihr. -->
     {#if rolle === "spielleitung"}
-    <button type="button" class="truhe" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
-      <Zeichen name="truhe" /> <span>Gesichertes</span>
-    </button>
+    <div class="ecke-knoepfe">
+      <!-- Schritt 12g: das Feedback der Spieler, mit der Zahl des neuen. -->
+      <button type="button" class="truhe" title="Feedback der Spieler" onclick={() => z.oeffneSeite(FEEDBACK)}>
+        <Zeichen name="sprechblase" /> <span>Feedback</span>
+        {#if z.feedbackNeu > 0}<span class="zahl" data-testid="feedback-neu">{z.feedbackNeu} neu</span>{/if}
+      </button>
+      <button type="button" class="truhe" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
+        <Zeichen name="truhe" /> <span>Gesichertes</span>
+      </button>
+    </div>
     {/if}
   </header>
 
@@ -230,6 +237,23 @@
   }
   .truhe:hover {
     border-color: var(--akzent);
+  }
+  .ecke-knoepfe {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    margin-left: auto;
+  }
+  .ecke-knoepfe .truhe {
+    margin-left: 0;
+  }
+  .zahl {
+    padding: 0 var(--abstand-2);
+    border-radius: var(--ecke-rund);
+    background: var(--akzent);
+    color: var(--auf-akzent);
+    font-size: 0.85em;
+    font-weight: 600;
   }
   .truhe :global(svg) {
     width: 1.5rem;

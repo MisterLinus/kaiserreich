@@ -478,6 +478,55 @@ export const vergissGeraeteErsetzt = (id: string) => invoke<void>("geraete_erset
 export const richteGeraetEin = (adresse: string, eingabe: string, code: string | null, neues: string | null) =>
   invoke<Anmeldeantwort>("geraete_einrichten", { adresse, eingabe, code, neues });
 
+// ---------- Feedback (Schritt 12g) ----------
+
+export type Feedbackart = "fehler" | "wunsch" | "sonstiges";
+export type Feedbackstatus = "neu" | "gelesen" | "erledigt";
+
+/** Ein Bild im Entwurf. Das Bild selbst bleibt im Kern, hier nur die Vorschau. */
+export interface Entwurfsbild {
+  id: string;
+  vorschau: string;
+}
+
+/** Was beim Spieler auf das Netz wartet. */
+export interface Feedbackausgang {
+  gesendet: boolean;
+  wartend: number;
+  problem: string | null;
+}
+
+/** Ein Feedback bei der Spielleitung. */
+export interface Feedbackeingang {
+  id: string;
+  konto: string;
+  name: string;
+  art: Feedbackart;
+  text: string;
+  version: string;
+  seite: string;
+  /** Sekunden seit 1970. */
+  zeit: number;
+  bericht: string | null;
+  bilder: number;
+  status: Feedbackstatus;
+}
+
+export const nimmBildschirmfotoAuf = () => invoke<Entwurfsbild>("feedback_bildschirmfoto");
+export const fuegeFeedbackbildEin = async (daten: Blob) => invoke<Entwurfsbild>("feedback_bild_einfuegen", new Uint8Array(await daten.arrayBuffer()));
+export const entferneFeedbackbild = (id: string) => invoke<void>("feedback_bild_entfernen", { id });
+export const verwirfFeedbackentwurf = () => invoke<void>("feedback_entwurf_verwerfen");
+export const sendeFeedback = (art: Feedbackart, text: string, seite: string, bericht: boolean, bilder: string[]) =>
+  invoke<Feedbackausgang>("feedback_senden", { art, text, seite, bericht, bilder });
+export const ladeFeedbackausgang = () => invoke<Feedbackausgang>("feedback_ausgang_stand");
+export const ladeFeedback = () => invoke<Feedbackeingang[]>("feedback_liste");
+export const holeFeedbackAb = () => invoke<Feedbackeingang[]>("feedback_abholen");
+/** Ein Bild eines Feedbacks als Blob-Adresse. Wer sie nicht mehr braucht, gibt sie mit URL.revokeObjectURL frei. */
+export const ladeFeedbackbild = async (id: string, nr: number) =>
+  URL.createObjectURL(new Blob([await invoke<ArrayBuffer>("feedback_bild", { id, nr })], { type: "image/jpeg" }));
+export const setzeFeedbackstatus = (id: string, status: Feedbackstatus) => invoke<Feedbackeingang>("feedback_status", { id, status });
+export const loescheFeedback = (id: string) => invoke<void>("feedback_loeschen", { id });
+
 /** Eine Zeile im Feed eines Spielers, ohne Inhalt (Schritt 12e). */
 export interface Feedzeile {
   zeit: number;
@@ -2464,6 +2513,7 @@ export function hoere<T>(
     | "cloudkonten"
     | "geraete"
     | "geraetekonflikte"
+    | "feedback"
     | "leseecken"
     | "abgemeldet",
   wenn: (nachricht: Nachricht<T>) => void,

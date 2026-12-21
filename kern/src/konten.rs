@@ -747,6 +747,18 @@ impl Datenordner {
         crate::cloud::oeffne_freigabe_mit(&schluessel, kennung, daten).ok_or(Fehler::PaketOhneSchluessel)
     }
 
+    /// Öffnet ein Feedback eines Spielers (Schritt 12g). Gibt dazu den Namen
+    /// des Kontos, wie die Spielleitung es kennt. Geht nur mit angemeldeter
+    /// Spielleitung.
+    pub fn oeffne_feedback(&self, kennung: &Kennung, id: &str, daten: &str) -> Ergebnis<(crate::feedback::Feedback, String)> {
+        let akte = self.konten_akte()?;
+        let konto = akte.konten.iter().find(|k| &k.kennung == kennung).ok_or(Fehler::KontoFehlt)?;
+        let schluessel = self.kontoschluessel(konto)?;
+        let f = crate::feedback::oeffne_mit(&schluessel, kennung, id, daten).ok_or(Fehler::PaketOhneSchluessel)?;
+        let name = if konto.anzeigename.trim().is_empty() { konto.name.clone() } else { konto.anzeigename.clone() };
+        Ok((f, name))
+    }
+
     /// Ein neuer Einladungslink für ein Konto (Schritt 12b). Der Schlüssel
     /// bleibt derselbe; auf dem Server beginnt das Konto damit von vorn.
     pub fn neue_einladung(&self, kennung: &Kennung, jetzt: u64) -> Ergebnis<Startbrief> {

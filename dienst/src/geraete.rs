@@ -212,7 +212,9 @@ async fn weg_admin(
         }
         ("PUT", "/admin/geraete/bund") => {
             let h: Hochladen = json(anfrage, leser, BUND_HOECHSTENS).await?;
-            if h.teile.iter().any(|t| !crate::spielerarchiv::ist_teilname(t))
+            if h.teile
+                .iter()
+                .any(|t| !crate::spielerarchiv::ist_teilname(t))
                 || h.bund.is_empty()
                 || !h.bund.bytes().all(|b| b.is_ascii_hexdigit())
             {
@@ -277,7 +279,10 @@ async fn weg_admin(
                 &serde_json::to_vec(&k).map_err(fehler500)?,
             )
             .map_err(fehler500)?;
-            Ok(Antwort::json(200, &serde_json::json!({ "gespeichert": true })))
+            Ok(Antwort::json(
+                200,
+                &serde_json::json!({ "gespeichert": true }),
+            ))
         }
         _ => Err(Antwort::fehler(404, "Gibt es nicht.")),
     }

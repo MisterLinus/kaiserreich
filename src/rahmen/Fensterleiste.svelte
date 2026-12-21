@@ -5,6 +5,7 @@
   // hervor, sobald man den oberen Bildschirmrand berührt.
   import Zeichen from "../design/Zeichen.svelte";
   import Namensknopf from "./Namensknopf.svelte";
+  import FeedbackFenster from "../ansichten/FeedbackFenster.svelte";
   import { fensterAktion, type Fensteraktion } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -12,6 +13,9 @@
   const z = holeZustand();
 
   const versteckt = $derived(z.modus === "vollbild");
+  // Schritt 12g: Feedback an die Spielleitung, nur für Spieler (E-125).
+  const feedbackMoeglich = $derived(!!z.schutz?.spieler && z.bereit && !z.gesperrt);
+  let feedbackOffen = $state(false);
   // Vor dem Schließen noch festhalten, welche Tabs offen sind.
   const aktion = async (art: Fensteraktion) => {
     if (art === "schliessen") await z.sichereSitzung();
@@ -86,6 +90,11 @@
         <Zeichen name="fenster" /> <span>Als Fenster</span>
       </button>
     {/if}
+    {#if feedbackMoeglich}
+      <button type="button" class="knopf breit" title="Feedback an die Spielleitung" onclick={() => (feedbackOffen = true)}>
+        <Zeichen name="sprechblase" /> <span>Feedback</span>
+      </button>
+    {/if}
     <button type="button" class="knopf" aria-label="Minimieren" title="Minimieren" onclick={() => aktion("minimieren")}>
       <Zeichen name="minimieren" />
     </button>
@@ -99,6 +108,9 @@
     </button>
   </div>
 </header>
+{#if feedbackOffen && feedbackMoeglich}
+  <FeedbackFenster seite={titel} version={z.info?.version ?? ""} onschliessen={() => (feedbackOffen = false)} />
+{/if}
 
 <style>
   .leiste {
