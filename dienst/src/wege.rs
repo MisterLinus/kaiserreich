@@ -137,6 +137,27 @@ pub(crate) async fn spieler(
     if let Err(a) = buch(lage).pruefe_version(&version) {
         return absage(a);
     }
+    // Die Cloud (Schritt 12e) liest ihren Körper selbst: Er darf größer sein.
+    if anfrage.pfad.starts_with("/spieler/cloud") {
+        let sitzung = anfrage
+            .kopf
+            .get("authorization")
+            .and_then(|w| w.strip_prefix("Sitzung "))
+            .unwrap_or("");
+        let kennung = {
+            let mut b = buch(lage);
+            match b.sitzung(sitzung, jetzt()) {
+                Ok((i, _, kontakt)) => {
+                    if kontakt && let Err(a) = speichere(lage, &b) {
+                        return a;
+                    }
+                    b.konten[i].kennung.clone()
+                }
+                Err(a) => return absage(a),
+            }
+        };
+        return crate::cloud::spieler(lage, &kennung, anfrage, leser).await;
+    }
     let eingabe: Eingabe = match anfrage.methode.as_str() {
         "GET" => Eingabe::default(),
         "POST" => match json(anfrage, leser).await {
@@ -172,6 +193,7 @@ async fn weg(lage: &Lage, anfrage: &Anfrage, e: Eingabe) -> Result<Antwort, Antw
                     t,
                 )
             })?;
+            crate::cloud::vermerke(lage, &brief.konto.kennung, "anmeldung", 1);
             return Ok(Antwort::json(200, &brief));
         }
         ("POST", "/spieler/einladung") => {
@@ -184,6 +206,7 @@ async fn weg(lage: &Lage, anfrage: &Anfrage, e: Eingabe) -> Result<Antwort, Antw
             let brief = gebremst(lage, std::slice::from_ref(&ip), |b| {
                 b.nimm_einladung_an(&e.beweis, &e.akte, &e.pruefwert, &e.geraet, t)
             })?;
+            crate::cloud::vermerke(lage, &brief.konto.kennung, "anmeldung", 1);
             return Ok(Antwort::json(200, &brief));
         }
         ("POST", "/spieler/rueckhol") => {
@@ -268,8 +291,14 @@ async fn weg(lage: &Lage, anfrage: &Anfrage, e: Eingabe) -> Result<Antwort, Antw
             speichere(lage, &b)?;
         }
         drop(b);
-        return Ok(crate::spielerarchiv::spieler(lage, &kennung, pfad));
+        let antwort = crate::spielerarchiv::spieler(lage, &kennung, pfad);
+        // Den Bund holt die App nur, wenn es einen neuen Stand gibt (Schritt 12e: Feed).
+        if pfad == "/spieler/archiv/bund" && matches!(antwort, Antwort::Strom { .. }) {
+            crate::cloud::vermerke(lage, &kennung, "wiki", 1);
+        }
+        return Ok(antwort);
     }
+
     let konto_bremse = vec![format!("konto:{kennung}")];
     let gespeichert = |b: &Kontenbuch, w: serde_json::Value| -> Result<Antwort, Antwort> {
         speichere(lage, b)?;

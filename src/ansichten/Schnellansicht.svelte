@@ -4,6 +4,7 @@
   // Bild, Kategorie und den ersten Zeilen. Ein Klick darauf öffnet den
   // Artikel. Die Angaben kommen wie die Artikelseite vom Kern, für Spieler
   // also gefiltert; was ein Spieler nicht sehen darf, zeigt nichts an.
+  // Seit 12e auch über Personen im Stammbaum und Einträgen im Historikbaum.
   import { dateiUrl, ladeArtikelansicht, type Ansicht } from "../lib/kern";
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -58,11 +59,20 @@
 
   /** Der Artikel-Link unter der Maus, wenn er eine Schnellansicht bekommt. */
   function linkAus(t: EventTarget | null): Ziel | null {
-    const link = (t as HTMLElement | null)?.closest?.<HTMLElement>("a[data-artikel]");
-    if (!link || link.classList.contains("fehlt") || link.classList.contains("im-papierkorb") || link.closest(".schnellansicht")) return null;
-    const welt = link.closest<HTMLElement>("[data-welt]")?.dataset.welt;
-    const kennung = link.dataset.artikel;
-    return welt && kennung ? { welt, kennung, link } : null;
+    const el = t as HTMLElement | null;
+    if (!el?.closest || el.closest(".schnellansicht")) return null;
+    const link = el.closest<HTMLElement>("a[data-artikel]");
+    if (link) {
+      if (link.classList.contains("fehlt") || link.classList.contains("im-papierkorb")) return null;
+      const welt = link.closest<HTMLElement>("[data-welt]")?.dataset.welt;
+      const kennung = link.dataset.artikel;
+      return welt && kennung ? { welt, kennung, link } : null;
+    }
+    // Im Stamm- und Historikbaum: Personen und Einträge tragen ihre Seite.
+    const knoten = el.closest<HTMLElement>('[data-seite^="artikel:"]');
+    if (!knoten?.closest(".stammbaum, .historik")) return null;
+    const teile = /^artikel:([^:]+):(.+)$/.exec(knoten.dataset.seite ?? "");
+    return teile ? { welt: teile[1], kennung: teile[2], link: knoten } : null;
   }
 
   function schliesse() {
@@ -86,6 +96,8 @@
       clearTimeout(wegUhr);
       return;
     }
+    // Wer gerade zieht (etwa eine Person im Stammbaum), braucht keine Vorschau.
+    if (e.buttons) return;
     const neu = linkAus(e.target);
     if (!neu) return;
     clearTimeout(wegUhr);

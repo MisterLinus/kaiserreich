@@ -97,7 +97,7 @@
 
 <section class="lesecke" aria-labelledby="lesecke-titel">
   <h2 id="lesecke-titel"><Zeichen name="buch" /> Meine Lese-Ecke</h2>
-  <p class="leise klein">Nur für dich. Kein Import und kein Abgleich ändert etwas daran.</p>
+  <p class="leise klein">Nur für dich. Kein Import ändert etwas daran; mit der persönlichen Cloud ist sie auf all deinen Geräten gleich.</p>
 
   <div class="feld">
     <span class="beschriftung">Ordner</span>
@@ -128,7 +128,7 @@
         <Knopf art="neben" type="submit" disabled={!notizText.trim()}>Notiz speichern</Knopf>
         <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>
       </div>
-      {#if fuerAdmin && z.schutz?.spieler}<p class="leise klein">Die Spielleitung sieht diese Notiz, sobald der Austausch über das Internet kommt (Schritt 12). Bis dahin bleibt sie hier.</p>{/if}
+      {#if fuerAdmin && z.schutz?.spieler}<p class="leise klein">Die Spielleitung sieht diese Notiz spätestens eine Minute nach dem Speichern, solange deine persönliche Cloud an ist.</p>{/if}
     </form>
   {/snippet}
 

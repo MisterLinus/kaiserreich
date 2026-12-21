@@ -34,7 +34,10 @@
     ladeKontoEin,
     ladeServerkonten,
     type Serverkonten,
+    ladeCloudkonten,
+    type Spielercloud,
   } from "../lib/kern";
+  import SpielercloudKarte from "./SpielercloudKarte.svelte";
   import { uebernimmKonten } from "../lib/freigaben.svelte";
   import WikiHochladenKarte from "./WikiHochladenKarte.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -127,7 +130,18 @@
     } catch (e) {
       serverProblem = fehlertext(e);
     }
+    // Schritt 12e: Feed und Notizen der Spieler, erst gemerkt, dann frisch.
+    Promise.resolve(ladeCloudkonten(false))
+      .then((c) => {
+        if (c) cloud = c.konten;
+        return ladeCloudkonten(true);
+      })
+      .then((c) => c && (cloud = c.konten))
+      .catch(() => {});
   }
+
+  /** Die Cloud der Spieler (Schritt 12e), je Konto. */
+  let cloud = $state<Record<string, Spielercloud>>({});
 
   async function lade() {
     ladeServer();
@@ -157,10 +171,15 @@
     hoere<Serverkonten>("serverkonten", (n) => (server = n.inhalt))
       ?.then((loese) => (vorbei ? loese() : (ab2 = loese)))
       .catch(() => {});
+    let ab3: (() => void) | undefined;
+    hoere<Record<string, Spielercloud>>("cloudkonten", (n) => (cloud = n.inhalt))
+      ?.then((loese) => (vorbei ? loese() : (ab3 = loese)))
+      .catch(() => {});
     return () => {
       vorbei = true;
       ab?.();
       ab2?.();
+      ab3?.();
     };
   });
 
@@ -380,6 +399,8 @@
                   {SERVERSTATUS[sk.status] ?? sk.status}
                   {#if sk.status === "wartet" && sk.einladung_bis}<br /><span class="klein leise">Link gilt bis {zeit(sk.einladung_bis)}</span>{/if}
                   {#if sk.geraete.length > 0}<br /><span class="klein leise">{sk.geraete.length} Gerät{sk.geraete.length === 1 ? "" : "e"}: {sk.geraete.map((g) => g.name).join(", ")}</span>{/if}
+                  {@const c = cloud[k.kennung]}
+                  {#if c}<br /><span class="klein leise" data-testid="cloudstand">{c.aus ? "Cloud aus" : c.verschluesselt ? "Cloud an, verschlüsselt" : c.geaendert ? "Cloud an" : "Cloud noch leer"}</span>{/if}
                 {/if}
               </td>
             {/if}
@@ -495,6 +516,7 @@
 
 {#if server}
   <WikiHochladenKarte />
+  <SpielercloudKarte konten={aktive} {cloud} />
 {/if}
 
 <Karte titel="Gruppen">

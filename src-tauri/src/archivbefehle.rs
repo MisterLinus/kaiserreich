@@ -331,4 +331,4 @@ pub(crate) async fn spieler_archiv_abgleichen(
 
 #[cfg(test)]
 #[path = "archiv_tests.rs"]
-mod tests;
+pub(crate) mod tests;

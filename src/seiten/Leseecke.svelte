@@ -8,7 +8,7 @@
 <div class="seite-lesecke">
   <header>
     <h2>Lese-Ecke</h2>
-    <p class="leise klein">Nur für dich: Favoriten, eigene Ordner, Notizen und Spitznamen. Kein Import und kein Abgleich ändert etwas daran.</p>
+    <p class="leise klein">Nur für dich: Favoriten, eigene Ordner, Notizen und Spitznamen. Kein Import ändert etwas daran; mit der persönlichen Cloud ist sie auf all deinen Geräten gleich.</p>
   </header>
   <Leseeckeinhalt {bereich} />
 </div>

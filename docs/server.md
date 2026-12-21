@@ -40,6 +40,10 @@ Netcup sperrt ab Werk ausgehende Mail-Anschlüsse (Regelgruppe „netcup Mail bl
 
 Seit Schritt 12c liegen unter `/var/lib/kaiserreich/daten/spielerarchiv/` die verschlossenen Teile des Wikis für die Spieler (bei rund 2 GB Bildern gut 2 GB). Der Dienst kann keinen davon lesen. Die Rück-Sicherung holt die Teile einzeln über `/admin/archiv/teile` und den Rest über `/admin/sicherung/klein`; beim Zurückspielen kommt beides wieder zusammen.
 
+## Die persönliche Cloud
+
+Seit Schritt 12e hat jedes Spielerkonto unter `/var/lib/kaiserreich/daten/cloud/<konto>/` ein Fach (`fach.json`), die Freigabe an die Spielleitung (`fuer-spielleitung.json`, immer verschlossen) und den Feed (`feed.json`, ohne Inhalte). Das Fach der Spielleitung liegt unter `cloud-spielleitung/`. Die Rück-Sicherung nimmt beides mit. Fächer gelöschter Konten räumt der Dienst noch nicht selbst weg.
+
 ## Den Dienst neu bauen und einspielen
 
 ```
@@ -50,6 +54,10 @@ ssh root@89.58.35.102 "install -m 755 /root/kaiserreich-dienst /usr/local/bin/ &
 
 Vor jeder Änderung am Server legt Linus im Netcup Server Control Panel einen
 Snapshot an.
+
+Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
+Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
+zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-12e /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
 
 ## Den Admin-Schlüssel eintragen
 

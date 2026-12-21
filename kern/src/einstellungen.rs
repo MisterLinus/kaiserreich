@@ -299,6 +299,17 @@ pub struct Liveeinstellung {
     pub erst_auf_klick: bool,
 }
 
+/// Die persönliche Cloud (Schritt 12e). Gilt für dieses Gerät.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cloudeinstellung {
+    /// Wahr: Außer der Anmeldung verlässt nichts den PC. Ab Werk falsch.
+    #[serde(default)]
+    pub aus: bool,
+    /// Wahr: alles in der Cloud mit dem Kontoschlüssel verschlossen. Ab Werk falsch.
+    #[serde(default)]
+    pub verschluesselt: bool,
+}
+
 /// Eigene Tastenkürzel: Name des Befehls → Taste, zum Beispiel
 /// `"tab.schliessen" = "Strg+W"`. Ein leerer Wert heißt „keine Taste“.
 /// Welche Befehle es gibt, weiß die Oberfläche; der Kern bewahrt nur auf.
@@ -333,6 +344,8 @@ pub struct Einstellungen {
     pub updates: Updateeinstellung,
     #[serde(default)]
     pub live: Liveeinstellung,
+    #[serde(default)]
+    pub cloud: Cloudeinstellung,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
@@ -353,6 +366,7 @@ impl Default for Einstellungen {
             export: Exporteinstellung::default(),
             updates: Updateeinstellung::default(),
             live: Liveeinstellung::default(),
+            cloud: Cloudeinstellung::default(),
             tastenkuerzel: Tastenkuerzel::new(),
             weitere: toml::Table::new(),
         }

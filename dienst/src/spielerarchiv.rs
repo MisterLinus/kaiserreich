@@ -83,7 +83,7 @@ impl Zugriff {
     }
 }
 
-fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> std::io::Result<()> {
+pub(crate) fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> std::io::Result<()> {
     if let Some(o) = ziel.parent() {
         std::fs::create_dir_all(o)?;
     }
@@ -141,7 +141,7 @@ impl<W: Write> Write for Grenze<W> {
     }
 }
 
-async fn koerper(
+pub(crate) async fn koerper(
     anfrage: &Anfrage,
     leser: &mut BufReader<impl AsyncRead + Unpin>,
     hoechstens: u64,

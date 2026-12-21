@@ -13,21 +13,21 @@ use kaiserreich_kern::krypto::Kosten;
 use std::io::Read;
 use std::path::PathBuf;
 
-const K: Kosten = Kosten::PROBE;
+pub(crate) const K: Kosten = Kosten::PROBE;
 /// Geheimes, das nie auf den Server darf, nicht einmal verschlüsselt lesbar.
 const GEHEIM: [&str; 3] = ["schattenkrone", "nachtbild", "geheimer absatz"];
 
-struct Welt {
-    _tmp: tempfile::TempDir,
-    dienstdaten: PathBuf,
-    adresse: String,
-    spielleitung: Datenordner,
-    bereich: Arbeitsbereich,
-    zugang: Dienstzugang,
+pub(crate) struct Welt {
+    pub(crate) _tmp: tempfile::TempDir,
+    pub(crate) dienstdaten: PathBuf,
+    pub(crate) adresse: String,
+    pub(crate) spielleitung: Datenordner,
+    pub(crate) bereich: Arbeitsbereich,
+    pub(crate) zugang: Dienstzugang,
     _ende: tokio::sync::oneshot::Sender<()>,
 }
 
-fn jetzt() -> u64 {
+pub(crate) fn jetzt() -> u64 {
     crate::geraet::jetzt()
 }
 
@@ -37,7 +37,7 @@ fn artikel(id: &str, titel: &str, sicht: &str, weiteres: &str, text: &str) -> St
     )
 }
 
-fn starte() -> Welt {
+pub(crate) fn starte() -> Welt {
     let tmp = tempfile::tempdir().unwrap();
     let zugang = Dienstzugang::neu("https://kaiserreich.test").unwrap();
     let e = Einstellungen {
@@ -122,18 +122,20 @@ fn starte() -> Welt {
     }
 }
 
-struct Spieler {
-    daten: Datenordner,
-    sitzung: String,
-    kennung: Kennung,
+pub(crate) struct Spieler {
+    pub(crate) daten: Datenordner,
+    pub(crate) sitzung: String,
+    pub(crate) kennung: Kennung,
+    /// Mit dem Kontoschlüssel, für die Cloud (Schritt 12e).
+    pub(crate) anmeldung: kaiserreich_kern::konten::Spieleranmeldung,
 }
 
 impl Welt {
-    fn fern(&self) -> Fern {
+    pub(crate) fn fern(&self) -> Fern {
         Fern::probe(&self.adresse, kaiserreich_kern::APP_VERSION)
     }
 
-    fn hochladen(&self) -> Hochgeladen {
+    pub(crate) fn hochladen(&self) -> Hochgeladen {
         lade_wiki_hoch(
             &self.fern(),
             &self.spielleitung,
@@ -145,7 +147,7 @@ impl Welt {
     }
 
     /// Ein Konto, abgeglichen und per Einladung an „seinem PC“ angemeldet.
-    fn spieler(&self, name: &str) -> Spieler {
+    pub(crate) fn spieler(&self, name: &str) -> Spieler {
         let b = self
             .spielleitung
             .lege_konto_an_mit(name, "", &[], jetzt(), K, K)
@@ -169,10 +171,11 @@ impl Welt {
             daten: d,
             sitzung: brief.sitzung,
             kennung: b.konto.kennung,
+            anmeldung: a,
         }
     }
 
-    fn hole(&self, s: &Spieler) -> (Option<Archivergebnis>, usize) {
+    pub(crate) fn hole(&self, s: &Spieler) -> (Option<Archivergebnis>, usize) {
         let mut geladen = 0;
         let e = hole_wiki(&self.fern(), &s.daten, &s.sitzung, jetzt(), &mut |f, _| {
             geladen = f
@@ -190,7 +193,7 @@ impl Welt {
 }
 
 /// Alle Dateien eines Ordners als ein Text, für die Klartext-Suche.
-fn alles(ordner: &std::path::Path) -> String {
+pub(crate) fn alles(ordner: &std::path::Path) -> String {
     let mut text = String::new();
     for e in std::fs::read_dir(ordner).into_iter().flatten().flatten() {
         let p = e.path();

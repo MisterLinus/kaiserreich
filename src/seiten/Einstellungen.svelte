@@ -17,6 +17,7 @@
   import Schalter from "../design/Schalter.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import ServerKarte from "../ansichten/ServerKarte.svelte";
+  import CloudKarte from "../ansichten/CloudKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import UpdateKarte from "../ansichten/UpdateKarte.svelte";
@@ -159,6 +160,7 @@
     {/if}
   {:else if gewaehlt === "server"}
     <ServerKarte />
+    <CloudKarte />
   {:else if gewaehlt === "sicherung"}
     <SicherungKarte teil="einstellungen" />
     <div class="abschnitt" data-abschnitt="speicher">

@@ -8,6 +8,7 @@ import { bereichsseite, EINSTELLUNGEN, GROSSE_LESEECKE, START } from "./seiten";
 import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
 import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
+import { ladeLeseecke, leseecken } from "./leseecke.svelte";
 import type { Effekt } from "./effekte";
 import type { Livemeldung, Neuigkeit } from "./kern";
 import {
@@ -348,6 +349,10 @@ export class Zustand {
         this.wikiLaden = n.inhalt.gesamt > 0 && n.inhalt.fertig < n.inhalt.gesamt ? n.inhalt : null;
       }),
       hoere<Livemeldung>("livehinweise", (n) => this.nimmLivemeldung(n.inhalt)),
+      // Die Cloud hat die Lese-Ecke geändert (Schritt 12e): frisch laden.
+      hoere<string[]>("leseecken", (n) => {
+        for (const b of n.inhalt) if (leseecken[b]) ladeLeseecke(b).catch(() => {});
+      }),
       hoere<{ laeuft: string | null; fertig: number; gesamt: number }>("spielerarchiv", (n) => {
         const l = n.inhalt;
         this.archivLaden = l.laeuft === "laden" && l.gesamt > 0 && l.fertig < l.gesamt ? { fertig: l.fertig, gesamt: l.gesamt } : null;

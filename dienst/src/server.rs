@@ -69,6 +69,8 @@ pub(crate) struct Lage {
     pub(crate) bremse: std::sync::Mutex<Bremse>,
     /// Wer welche Teile des gemeinsamen Archivs laden darf (Schritt 12c).
     pub(crate) archiv: std::sync::Mutex<crate::spielerarchiv::Zugriff>,
+    /// Hält Fächer und Feed der persönlichen Cloud beim Schreiben zusammen (Schritt 12e).
+    pub(crate) cloud: std::sync::Mutex<()>,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -102,6 +104,7 @@ pub async fn laufe(
         vorgaenge: std::sync::Mutex::new(Vorgaenge::default()),
         bremse: std::sync::Mutex::new(Bremse::default()),
         archiv: std::sync::Mutex::new(archiv),
+        cloud: std::sync::Mutex::new(()),
     });
     let annehmen = async {
         loop {
@@ -365,6 +368,7 @@ async fn beantworte(
             }
             antwort
         }
+        (_, p) if p.starts_with("/admin/cloud/") => crate::cloud::admin(lage, anfrage, leser).await,
         (_, p) if p.starts_with("/admin/archiv/") => {
             crate::spielerarchiv::admin(lage, anfrage, leser).await
         }

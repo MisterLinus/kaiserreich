@@ -17,6 +17,7 @@
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
+  import SpielernotizenArtikel from "../ansichten/SpielernotizenArtikel.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import Hinweis from "../design/Hinweis.svelte";
@@ -624,6 +625,7 @@
           </section>
         {/if}
 
+        {#if z.rolle === "admin"}<SpielernotizenArtikel {bereich} {kennung} />{/if}
         <LeseeckeArtikel {bereich} {kennung} titel={a.titel} />
       </article>
 

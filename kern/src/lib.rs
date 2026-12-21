@@ -32,6 +32,7 @@
 
 pub mod ablage;
 pub mod archiv;
+pub mod cloud;
 pub mod aufbau;
 pub mod artikel;
 pub mod dateiname;

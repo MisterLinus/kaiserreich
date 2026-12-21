@@ -397,6 +397,54 @@ export interface Livestand {
 export const ladeLivestand = () => invoke<Livestand>("live_stand");
 export const stelleLiveEin = (erstAufKlick: boolean) => invoke<Livestand>("live_einstellen", { erstAufKlick });
 
+/** Die persönliche Cloud des eigenen Kontos (Schritt 12e). */
+export interface Cloudansicht {
+  /** Es gibt einen Server und eine Anmeldung, also eine Cloud. */
+  moeglich: boolean;
+  spielleitung: boolean;
+  aus: boolean;
+  verschluesselt: boolean;
+  /** Verschlüsseln geht nur mit Schlüssel (bei der Spielleitung: Admin-Passwort). */
+  verschluesselung_moeglich: boolean;
+  /** „Nur für mich“ geht mit in die Cloud (nur verschlüsselt). */
+  private_dabei: boolean;
+  /** Letzter gelungener Abgleich, Sekunden seit 1970. */
+  zuletzt: number | null;
+  problem: string | null;
+  laeuft: boolean;
+}
+export const ladeCloudstand = () => invoke<Cloudansicht>("cloud_stand");
+export const stelleCloudEin = (aus: boolean, verschluesselt: boolean) => invoke<Cloudansicht>("cloud_einstellen", { aus, verschluesselt });
+export const gleicheCloudAb = () => invoke<Cloudansicht>("cloud_abgleichen");
+
+/** Eine Zeile im Feed eines Spielers, ohne Inhalt (Schritt 12e). */
+export interface Feedzeile {
+  zeit: number;
+  /** „anmeldung“, „wiki“, „notiz“ oder „notiz_geaendert“. */
+  art: string;
+  anzahl: number;
+}
+/** Eine Notiz, die ein Spieler der Spielleitung freigegeben hat. */
+export interface Spielernotiz {
+  bereich: string;
+  notiz: Notiz;
+}
+/** Was die Spielleitung über die Cloud eines Spielers weiß. */
+export interface Spielercloud {
+  aus: boolean;
+  verschluesselt: boolean;
+  geaendert: number | null;
+  groesse: number;
+  feed: Feedzeile[];
+  notizen: Spielernotiz[];
+  unlesbar?: boolean;
+}
+export interface Cloudkonten {
+  konten: Record<string, Spielercloud>;
+  problem: string | null;
+}
+export const ladeCloudkonten = (holen = false) => invoke<Cloudkonten>("cloud_konten", { holen });
+
 /** Die Neuerungen der laufenden App-Version, auch für Spieler (Schritt 12d). */
 export interface Versionsnotizen {
   version: string;
@@ -2351,6 +2399,9 @@ export function hoere<T>(
     | "spielerarchiv"
     | "livehinweise"
     | "livestand"
+    | "cloud"
+    | "cloudkonten"
+    | "leseecken"
     | "abgemeldet",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {

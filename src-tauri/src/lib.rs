@@ -10,6 +10,7 @@
 
 mod archivbefehle;
 mod berichtbefehle;
+mod cloudbefehle;
 mod debugbefehle;
 mod dienstbefehle;
 mod fernbefehle;
@@ -100,6 +101,10 @@ struct Zustand {
     archiv_laeuft: AtomicBool,
     /// Live-Inhalte (Schritt 12d): was auf das Senden wartet.
     live: Mutex<livebefehle::Livelage>,
+    /// Die persönliche Cloud (Schritt 12e): wann abgeglichen wird, und dass
+    /// immer nur ein Abgleich zugleich läuft.
+    cloud: Mutex<cloudbefehle::Cloudlage>,
+    cloudsperre: Mutex<()>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1557,6 +1562,8 @@ pub fn run() {
                 archiv: Mutex::new(Default::default()),
                 archiv_laeuft: AtomicBool::new(false),
                 live: Mutex::new(Default::default()),
+                cloud: Mutex::new(Default::default()),
+                cloudsperre: Mutex::new(()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1604,6 +1611,7 @@ pub fn run() {
             dienstbefehle::starte_taegliche_ruecksicherung(app.handle().clone());
             fernbefehle::starte_wache(app.handle().clone());
             livebefehle::starte_sender(app.handle().clone());
+            cloudbefehle::starte_wache(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1695,6 +1703,10 @@ pub fn run() {
             archivbefehle::spieler_archiv_abgleichen,
             livebefehle::live_stand,
             livebefehle::live_einstellen,
+            cloudbefehle::cloud_stand,
+            cloudbefehle::cloud_einstellen,
+            cloudbefehle::cloud_abgleichen,
+            cloudbefehle::cloud_konten,
             livebefehle::hinweisdauer_setzen,
             updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,
@@ -1959,6 +1971,10 @@ fn mit_rollen<R: tauri::Runtime>(befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool
             // Schritt 12d: Was das Wiki ändern kann, geht bald zu den Spielern.
             if darf && betrachter.ist_spielleiter() && livebefehle::aendert_wiki(befehl) {
                 livebefehle::vormerken(&zustand);
+            }
+            // Schritt 12e: Was dem Konto gehört, geht bald in seine Cloud.
+            if darf && cloudbefehle::aendert_persoenliches(befehl) {
+                cloudbefehle::vormerken(&zustand);
             }
             darf
         };

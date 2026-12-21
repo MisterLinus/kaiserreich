@@ -20,11 +20,15 @@
 //! Ab 12c liegt dort das gemeinsame Archiv: das Wiki in verschlossenen
 //! Teilen, je Spieler ein verschlossener Schlüsselbund (siehe `spielerarchiv`).
 //!
+//! Ab 12e hat jedes Konto dort seine persönliche Cloud: Lese-Ecke, Notizen
+//! und Einstellungen, dazu den Feed für die Spielleitung (siehe `cloud`).
+//!
 //! Den Admin-Schlüssel kennt nur die App der Spielleitung. Der Dienst
 //! speichert nur seinen SHA-256-Fingerabdruck (`admin` in der
 //! Einstellungsdatei); wer die Datei liest, kann sich damit nicht anmelden.
 
 pub mod archiv;
+pub mod cloud;
 pub mod einstellungen;
 pub mod konten;
 pub mod mail;

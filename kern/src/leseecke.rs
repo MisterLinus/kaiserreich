@@ -171,6 +171,23 @@ impl Arbeitsbereich {
         ablage::schreibe_atomar(&datei, text.as_bytes())?;
         Ok(ecke)
     }
+
+    /// Schreibt eine Lese-Ecke, wie sie aus der Cloud kommt (Schritt 12e):
+    /// Die Zeitpunkte der Notizen bleiben, wie sie sind. Leer löscht die Datei.
+    pub fn schreibe_lese_ecke(&self, nutzer: &str, ecke: &LeseEcke) -> Ergebnis<()> {
+        let datei = self.lese_ecke_datei(nutzer);
+        if ecke == &LeseEcke::default() {
+            if datei.is_file() {
+                std::fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
+            }
+            return Ok(());
+        }
+        let text = toml::to_string(ecke).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
+        if let Some(eltern) = datei.parent() {
+            std::fs::create_dir_all(eltern).map_err(Fehler::datei(eltern))?;
+        }
+        ablage::schreibe_atomar(&datei, text.as_bytes())
+    }
 }
 
 /// Die Lese-Ecke zum Anzeigen: die gespeicherten Angaben und die Artikel

@@ -129,7 +129,7 @@ fn weg(e: ureq::Error) -> Fehler {
 }
 
 /// Übersetzt eine Absage des Dienstes in einen Fehler der App.
-fn absage(status: u16, text: &str) -> Fehler {
+pub(crate) fn absage(status: u16, text: &str) -> Fehler {
     let w: Value = serde_json::from_str(text).unwrap_or_default();
     let grund = w["fehler"].as_str().unwrap_or("").to_string();
     match w["art"].as_str().unwrap_or("") {
@@ -227,6 +227,43 @@ impl Fern {
         serde_json::from_str(&text).map_err(|e| Fehler::Dienst {
             grund: format!("Die Antwort ist unlesbar ({e})."),
         })
+    }
+
+    /// Für die Cloud (Schritt 12e): Status und Antwort, ohne sie zu deuten.
+    /// Ein Konflikt (409) ist dort kein Fehler, sondern heißt: erst
+    /// zusammenführen.
+    pub(crate) fn rufe_roh(
+        &self,
+        methode: &str,
+        pfad: &str,
+        anmeldung: String,
+        koerper: Option<Value>,
+    ) -> Result<(u16, String), Fehler> {
+        let adresse = format!("{}{pfad}", self.basis);
+        let mut antwort = if methode == "GET" {
+            self.agent
+                .get(&adresse)
+                .header("X-Kaiserreich-Version", &self.version)
+                .header("Authorization", &anmeldung)
+                .call()
+                .map_err(weg)?
+        } else {
+            self.agent
+                .post(&adresse)
+                .header("X-Kaiserreich-Version", &self.version)
+                .header("Authorization", &anmeldung)
+                .header("Content-Type", "application/json")
+                .send(serde_json::to_vec(&koerper.unwrap_or(json!({}))).unwrap_or_default())
+                .map_err(weg)?
+        };
+        let status = antwort.status().as_u16();
+        let text = antwort
+            .body_mut()
+            .with_config()
+            .limit(40 * 1024 * 1024)
+            .read_to_string()
+            .map_err(weg)?;
+        Ok((status, text))
     }
 
     /// Holt Bytes (Bund oder Teil). `None`, wenn es das nicht gibt.

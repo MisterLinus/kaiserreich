@@ -26,6 +26,7 @@
   import { holeZustand } from "../lib/zustand.svelte";
   import HinweiseKarte from "./HinweiseKarte.svelte";
   import WikiStandKarte from "./WikiStandKarte.svelte";
+  import CloudKarte from "./CloudKarte.svelte";
 
   const z = holeZustand();
 
@@ -261,6 +262,7 @@
 
 {#if server}
   <WikiStandKarte />
+  <CloudKarte />
   <HinweiseKarte />
 {/if}
 

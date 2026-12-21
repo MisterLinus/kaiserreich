@@ -261,12 +261,23 @@ fn hinein(
     anmeldung: Spieleranmeldung,
     sitzung: &str,
     merken: bool,
+    passwort: &str,
 ) -> Spielerantwort {
     *sperre(&zustand.pflicht_update) = None;
     let antwort = nach_anmeldung(app, zustand, daten, anmeldung, merken);
     let _ = geraet::lege_sitzung_ab(zustand, daten, sitzung);
     // Gleich nach der Anmeldung den neuen Wiki-Stand holen (Schritt 12c).
     crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(app);
+    // Die persönliche Cloud (Schritt 12e): den Schlüssel für „Nur für mich“
+    // bereitlegen und gleich abgleichen, im Hintergrund.
+    let griff = app.clone();
+    let passwort = passwort.to_string();
+    std::thread::spawn(move || {
+        let z = griff.state::<Zustand>();
+        crate::cloudbefehle::nach_anmeldung(&z, &passwort, PRUEFKOSTEN);
+        drop(passwort);
+        crate::cloudbefehle::vormerken(&z);
+    });
     antwort
 }
 
@@ -322,7 +333,7 @@ pub(crate) async fn spieler_einladung_annehmen(
             jetzt(),
         )?;
         *sperre(&z.einladung) = None;
-        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false))
+        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false, &neues))
     })
     .await
 }
@@ -349,6 +360,7 @@ pub(crate) fn melde_ueber_server_an(
             anmeldung,
             &brief.sitzung,
             merken,
+            passwort,
         ))),
         Err(Fehler::ServerWeg { .. }) => None,
         Err(f) => {
@@ -386,6 +398,7 @@ pub(crate) fn hole_ueber_server_zurueck(
             anmeldung,
             &brief.sitzung,
             false,
+            neues,
         ))),
         Err(Fehler::ServerWeg { .. }) => None,
         Err(f) => Some(Err(f)),
@@ -426,7 +439,7 @@ pub(crate) async fn spieler_reset(
             jetzt(),
         );
         let (anmeldung, brief) = zaehle(z, ergebnis)?;
-        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false))
+        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false, &neues))
     })
     .await
 }
@@ -489,7 +502,7 @@ pub(crate) fn passwort_ueber_server(
     neues: &str,
 ) -> Option<Result<(), Fehler>> {
     let (daten, fern, s, a) = mit_server(zustand)?;
-    Some(fk::aendere_passwort(
+    let ergebnis = fk::aendere_passwort(
         &fern,
         &daten,
         &s,
@@ -498,7 +511,12 @@ pub(crate) fn passwort_ueber_server(
         altes,
         neues,
         PRUEFKOSTEN,
-    ))
+    );
+    if ergebnis.is_ok() {
+        // „Nur für mich“ in der Cloud öffnet ab jetzt das neue Passwort (Schritt 12e).
+        crate::cloudbefehle::neues_passwort(zustand, neues, PRUEFKOSTEN);
+    }
+    Some(ergebnis)
 }
 
 pub(crate) fn zweifaktor_ueber_server(

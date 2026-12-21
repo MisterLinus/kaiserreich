@@ -4483,6 +4483,44 @@ describe("Wiki lesen", () => {
       panel.remove();
     });
 
+    it("zeigt die Schnellansicht auch im Stamm- und Historikbaum, aber nichts Gesperrtes (Schritt 12e)", async () => {
+      // Was ein Spieler nicht sehen darf, lehnt der Kern ab: Dann kommt keine Karte, auch kein Titel.
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => {
+        if (kennung === "geheim0001") throw new Error("Nicht freigegeben");
+        return ansicht(kennung === "bert00001" ? bert : anna, "<p>Bert backt Brot.</p>");
+      });
+      await bereit();
+      for (const art of ["stammbaum", "historik"]) {
+        const baum = document.createElement("div");
+        baum.className = art;
+        document.body.appendChild(baum);
+        const person = document.createElement("button");
+        person.dataset.seite = "artikel:abcdefgh12345:bert00001";
+        person.textContent = "Bert";
+        baum.appendChild(person);
+        await fireEvent.pointerOver(person);
+        const karte = await screen.findByTestId("schnellansicht", {}, { timeout: 2000 });
+        expect(karte.textContent, art).toContain("Bert backt Brot.");
+        await fireEvent.pointerOut(person, { relatedTarget: document.body });
+        await waitFor(() => expect(screen.queryByTestId("schnellansicht")).toBeNull());
+        person.dataset.seite = "artikel:abcdefgh12345:geheim0001";
+        person.textContent = "";
+        await fireEvent.pointerOver(person);
+        await new Promise((r) => setTimeout(r, 700));
+        expect(screen.queryByTestId("schnellansicht"), art).toBeNull();
+        await fireEvent.pointerOut(person, { relatedTarget: document.body });
+        baum.remove();
+      }
+      // Außerhalb der Bäume bleibt es bei Links im Text: Knöpfe bekommen keine Karte.
+      const knopf = document.createElement("button");
+      knopf.dataset.seite = "artikel:abcdefgh12345:bert00001";
+      document.body.appendChild(knopf);
+      await fireEvent.pointerOver(knopf);
+      await new Promise((r) => setTimeout(r, 700));
+      expect(screen.queryByTestId("schnellansicht")).toBeNull();
+      knopf.remove();
+    });
+
     it("sucht und ersetzt mit Strg+H, ein Strg+Z nimmt alle Stellen zurück", async () => {
       await oeffneEditor();
       await druecke("h", { ctrlKey: true });

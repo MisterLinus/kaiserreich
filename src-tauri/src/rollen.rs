@@ -50,6 +50,11 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // dieses Gerät) und die Neuerungen der App-Version für „Neu für dich“.
     "hinweisdauer_setzen",
     "app_versionsnotizen",
+    // Die persönliche Cloud (Schritt 12e): nur die eigene. Feed und Notizen
+    // der Spieler (`cloud_konten`) sieht nur die Spielleitung.
+    "cloud_stand",
+    "cloud_einstellen",
+    "cloud_abgleichen",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",
