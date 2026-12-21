@@ -39,6 +39,7 @@
     legeArtikelAn,
     loescheArtikel,
     speichereEntwurf,
+    merkeLeise,
     waehleBild,
     zufallsdatum,
     type Entwurf,
@@ -58,10 +59,10 @@
     vergissEntwurf,
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
-  import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "../lib/einfuegen";
+  import { bereiteVor, einfuegetext, ersteFundstellen, lohntAufbau } from "../lib/einfuegen";
   import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
-  import { istVorn, tasteAus } from "../lib/tasten";
+  import { istVorn, SCHREIBBEFEHLE, tasteAus, tasteFuer, type Format } from "../lib/tasten";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
 
@@ -111,6 +112,16 @@
   let status = $state<"gespeichert" | "ungespeichert" | "speichert" | "fehler">("gespeichert");
   /** „Kleine Änderung, kein Hinweis“ (Schritt 12d): gilt für jedes Speichern, solange angehakt. */
   let leise = $state(false);
+  /** Höhe der Kopfzeile: Die Werkzeugleiste klebt direkt darunter, auch wenn der Kopf umbricht (Schritt 12d+). */
+  let kopfhoehe = $state(56);
+  let kopf = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const k = kopf;
+    if (!k || typeof ResizeObserver === "undefined") return;
+    const beobachter = new ResizeObserver(() => (kopfhoehe = k.offsetHeight));
+    beobachter.observe(k);
+    return () => beobachter.disconnect();
+  });
   let speicherfehler = $state<string | null>(null);
   // Eine Zeile, deren Zeit der Kern nicht lesen konnte, ist rot markiert (B-29).
   let konflikt = $state(false);
@@ -507,9 +518,10 @@
   let autoVerlinken = new Set<number>();
 
   /** Mehrere Absätze oder Kanka-Verweise: umwandeln und gleich in Blöcke teilen. */
-  function einfuegenIn(schluessel: number, text: string): string | null {
-    if (!lohntUmwandeln(text)) return null;
-    const umgewandelt = wandleKankaUm(glaette(text), (k) => e?.namen?.[k] ?? null);
+  function einfuegenIn(schluessel: number, roh: string, html: string | null): string | null {
+    const text = einfuegetext(roh, html);
+    if (!lohntAufbau(text)) return text === roh ? null : text;
+    const umgewandelt = bereiteVor(text, (k) => e?.namen?.[k] ?? null);
     // Nach dem Einfügen wird der Block verlassen: Er teilt sich in Absätze,
     // die Namen darin werden verlinkt.
     autoVerlinken.add(schluessel);
@@ -634,10 +646,44 @@
 
   const aktivesFeld = () => (modus === "quelltext" ? quellfeld : aktiv !== null ? schreibfelder[aktiv] : undefined);
 
-  function werkzeug(art: "fett" | "kursiv" | "ueberschrift" | "liste" | "verweis") {
+  function werkzeug(art: Format) {
     const feld = aktivesFeld();
     if (feld) feld.formatiere(art);
     else z.melde("Klicke erst in einen Absatz.");
+  }
+
+  /** Die Taste eines Schreibkürzels für den Tooltip, etwa „ (Strg+I)“. */
+  const kuerzel = (format: Format) => {
+    const b = SCHREIBBEFEHLE.find((x) => x.format === format);
+    const t = b ? tasteFuer(b, z.kuerzel) : "";
+    return t ? ` (${t})` : "";
+  };
+
+  /** Die Überschriften-Auswahl in der Werkzeugleiste (Schritt 12d+). */
+  let stufenwahl = $state(false);
+  const STUFENWAHL: { format: Format; name: string; klasse: string }[] = [
+    { format: "ueberschrift1", name: "Überschrift 1", klasse: "h2" },
+    { format: "ueberschrift2", name: "Überschrift 2", klasse: "h3" },
+    { format: "ueberschrift3", name: "Überschrift 3", klasse: "h4" },
+    { format: "normal", name: "Normaler Text", klasse: "p" },
+  ];
+  function waehleStufe(format: Format) {
+    stufenwahl = false;
+    werkzeug(format);
+  }
+
+  /** Setzt eine Trennlinie als eigenen Absatz hinter den gerade bearbeiteten (sonst ans Ende). */
+  function trennlinie() {
+    if (modus === "quelltext") {
+      quellfeld?.fuegeEin("\n\n---\n\n");
+      return;
+    }
+    const i = aktiv !== null ? bloecke.findIndex((b) => b.schluessel === aktiv) : -1;
+    const vorher = bloecke.length;
+    // Beim Verlassen kann sich der Absatz teilen oder verschwinden: hinter das, was von ihm bleibt.
+    if (aktiv !== null) verlasse(aktiv);
+    const ziel = i < 0 ? bloecke.length : i + 1 + (bloecke.length - vorher);
+    bloecke.splice(ziel, 0, block(null, "---"));
   }
 
   async function bild() {
@@ -889,7 +935,7 @@
 
   /** Setzt eingefügten Text vor die Beiträge, geteilt in Absätze und verlinkt. */
   function fuegeAlsHaupttextEin(text: string) {
-    const umgewandelt = lohntUmwandeln(text) ? wandleKankaUm(glaette(text), (k) => e?.namen?.[k] ?? null) : text;
+    const umgewandelt = bereiteVor(text, (k) => e?.namen?.[k] ?? null);
     if (modus === "quelltext") {
       // Im Quelltext steht der neue Text vorn, die Beiträge bleiben dahinter.
       quelltext = quelltext.trim() ? `${umgewandelt}\n\n${quelltext}` : umgewandelt;
@@ -970,7 +1016,7 @@
   <p class="leise">Lade …</p>
 {:else}
   <div class="editor">
-    <header class="kopf">
+    <header class="kopf" bind:this={kopf}>
       <label class="titel">
         <span class="unsichtbar">Titel</span>
         <input bind:value={e.titel} aria-label="Titel" placeholder="Titel" />
@@ -980,8 +1026,8 @@
         <Knopf art="still" disabled={!kannZurueck} onclick={() => springe(-1)} aria-label="Im Editor rückgängig"><Zeichen name="zurueck" /></Knopf>
         <Knopf art="still" disabled={!kannWieder} onclick={() => springe(1)} aria-label="Im Editor wiederholen"><Zeichen name="wieder" /></Knopf>
         {#if z.darfVerwalten}
-          <label class="leise-wahl" title="Die Spieler bekommen die Änderung trotzdem, nur ohne Hinweis. Gilt ab dem nächsten Speichern.">
-            <input type="checkbox" bind:checked={leise} data-testid="kleine-aenderung" />
+          <label class="leise-wahl" title="Die Spieler bekommen die Änderung trotzdem, nur ohne Hinweis.">
+            <input type="checkbox" bind:checked={leise} onchange={() => merkeLeise(kennung, leise).catch(() => {})} data-testid="kleine-aenderung" />
             Kleine Änderung, kein Hinweis
           </label>
           <Knopf art="still" onclick={() => frageLeeren(false)} title="Nur den Haupttext löschen; Beiträge und Angaben bleiben">Leeren</Knopf>
@@ -1357,13 +1403,38 @@
       </fieldset>
     </details>
 
-    <div class="werkzeuge" role="toolbar" aria-label="Text formatieren">
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("fett")} aria-label="Fett"><b>F</b></Knopf>
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("kursiv")} aria-label="Kursiv"><i>K</i></Knopf>
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("ueberschrift")}>Überschrift</Knopf>
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("liste")}>Aufzählung</Knopf>
+    <div class="werkzeuge" role="toolbar" aria-label="Text formatieren" style:top={`${kopfhoehe}px`}>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("fett")} aria-label="Fett" title={`Fett${kuerzel("fett")}`}><b>F</b></Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("kursiv")} aria-label="Kursiv" title={`Kursiv${kuerzel("kursiv")}`}><i>K</i></Knopf>
+      <div class="stufen">
+        <Knopf
+          art="still"
+          onmousedown={(x: MouseEvent) => x.preventDefault()}
+          onclick={() => (stufenwahl = !stufenwahl)}
+          aria-haspopup="menu"
+          aria-expanded={stufenwahl}
+          title="Überschrift wählen">Überschrift ▾</Knopf
+        >
+        {#if stufenwahl}
+          <div class="stufenhintergrund" role="presentation" onclick={() => (stufenwahl = false)}></div>
+          <div class="stufenliste" role="menu" aria-label="Überschrift wählen">
+            {#each STUFENWAHL as st (st.format)}
+              <button
+                type="button"
+                role="menuitem"
+                class={`stufe ${st.klasse}`}
+                onmousedown={(x) => x.preventDefault()}
+                onclick={() => waehleStufe(st.format)}
+                title={`${st.name}${kuerzel(st.format)}`}>{st.name}</button
+              >
+            {/each}
+          </div>
+        {/if}
+      </div>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("liste")} title={`Aufzählung${kuerzel("liste")}`}>Aufzählung</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={trennlinie} title="Trennlinie hinter dem Absatz einfügen">― Trennlinie</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={neueListe} title="Lebende Liste einfügen: Artikel nach Kategorie und Feldern, hält sich selbst aktuell"><Zeichen name="liste" /> Liste</Knopf>
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("verweis")}><Zeichen name="verweis" /> Verweis</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("verweis")} title={`Verweis auf einen Artikel${kuerzel("verweis")}`}><Zeichen name="verweis" /> Verweis</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={bild}><Zeichen name="bild" /> Bild</Knopf>
       <span class="trenner"></span>
       <Knopf art="still" aria-pressed={modus === "quelltext"} onclick={schalteModus}>Quelltext</Knopf>
@@ -1380,7 +1451,10 @@
         onneu={legeNeuAn}
         {neuziele}
         zeilen={16}
-        oneinfuegen={(t) => (lohntUmwandeln(t) ? wandleKankaUm(glaette(t), (k) => e?.namen?.[k] ?? null) : null)}
+        oneinfuegen={(t, h) => {
+          const text = einfuegetext(t, h);
+          return lohntAufbau(text) ? bereiteVor(text, (k) => e?.namen?.[k] ?? null) : text === t ? null : text;
+        }}
       />
     {:else}
       <div class="text" use:medienbilder={html}>
@@ -1397,7 +1471,7 @@
                 {neuziele}
                 autofokus
                 onverlassen={() => verlasse(b.schluessel)}
-                oneinfuegen={(t) => einfuegenIn(b.schluessel, t)}
+                oneinfuegen={(t, h) => einfuegenIn(b.schluessel, t, h)}
               />
               <div class="blockleiste">
                 <label class="haken">
@@ -1775,6 +1849,59 @@
   }
   .pfad {
     overflow-wrap: anywhere;
+  }
+  .stufen {
+    position: relative;
+  }
+  .stufenhintergrund {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+  }
+  .stufenliste {
+    position: absolute;
+    top: calc(100% + var(--abstand-1));
+    left: 0;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    min-width: 14rem;
+    padding: var(--abstand-1);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-1);
+    box-shadow: var(--schatten-2);
+  }
+  .stufe {
+    margin: 0;
+    padding: var(--abstand-2) var(--abstand-3);
+    border: 0;
+    border-radius: var(--ecke-1);
+    background: none;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .stufe:hover,
+  .stufe:focus-visible {
+    background: var(--flaeche-2);
+  }
+  /* Vorschau in der Schrift des Artikels (wie .koerper h2, h3, h4). */
+  .stufe.h2 {
+    font-family: var(--schrift-titel);
+    font-size: 1.45em;
+    font-weight: 600;
+  }
+  .stufe.h3 {
+    font-family: var(--schrift-titel);
+    font-size: 1.2em;
+  }
+  .stufe.h4 {
+    font-size: 1em;
+    font-weight: 700;
+  }
+  .stufe.p {
+    font-size: var(--text-normal);
   }
   .werkzeuge {
     display: flex;

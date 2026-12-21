@@ -857,6 +857,13 @@ pub(crate) async fn wiki_speichern(zustand: State<'_, Zustand>, id: String, entw
     Ok(gespeichert)
 }
 
+/// „Kleine Änderung, kein Hinweis“ an- oder abgehakt, ohne neu zu speichern
+/// (Schritt 12d+): gilt sofort für das, was schon gespeichert ist.
+#[tauri::command]
+pub(crate) async fn wiki_leise_merken(zustand: State<'_, Zustand>, kennung: String, leise: bool) -> Result<(), Fehler> {
+    zustand.datenordner()?.merke_leise(&kennung, leise, crate::geraet::jetzt())
+}
+
 /// Legt einen neuen Artikel an und liefert seine Kennung.
 #[tauri::command]
 pub(crate) async fn wiki_anlegen(

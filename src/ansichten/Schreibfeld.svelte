@@ -5,6 +5,7 @@
   // durch Einfügen oder Hineinziehen an und lässt sich von der Werkzeugleiste
   // formatieren.
   import { fehlertext, legeBildAb, LEERE_SUCHE, sucheImWiki, type Kurz, type Neuziel } from "../lib/kern";
+  import type { Format } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   type Props = {
@@ -19,14 +20,23 @@
     neuziele?: Neuziel[];
     onfokus?: () => void;
     onverlassen?: () => void;
-    /** Darf eingefügten Text umwandeln; null heißt: so einfügen, wie er ist. */
-    oneinfuegen?: (text: string) => string | null;
+    /** Eingefügter Text und seine formatierte Fassung (HTML); liefert, was stattdessen eingefügt wird, oder `null`. */
+    oneinfuegen?: (text: string, html: string | null) => string | null;
     autofokus?: boolean;
     zeilen?: number;
   };
   let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, neuziele = [], onfokus, onverlassen, oneinfuegen, autofokus = false, zeilen = 3 }: Props = $props();
 
   const z = holeZustand();
+  const STUFEN: Partial<Record<Format, number>> = { ueberschrift: 2, ueberschrift1: 2, ueberschrift2: 3, ueberschrift3: 4, normal: 0 };
+  // Schreibkürzel (Strg+I, Strg+B …) kommen aus der App als Ereignis an das Feld (Schritt 12d+).
+  $effect(() => {
+    const f = feld;
+    if (!f) return;
+    const nimm = (e: Event) => formatiere((e as CustomEvent<Format>).detail);
+    f.addEventListener("schreibbefehl", nimm);
+    return () => f.removeEventListener("schreibbefehl", nimm);
+  });
   const id = `schreib-${Math.random().toString(36).slice(2, 8)}`;
   let feld = $state<HTMLTextAreaElement | null>(null);
 
@@ -72,7 +82,7 @@
     feld?.focus();
   }
 
-  export function formatiere(art: "fett" | "kursiv" | "ueberschrift" | "liste" | "verweis") {
+  export function formatiere(art: Format) {
     const a = feld?.selectionStart ?? wert.length;
     const b = feld?.selectionEnd ?? wert.length;
     const markiert = wert.slice(a, b);
@@ -80,13 +90,27 @@
       const zeichen = art === "fett" ? "**" : "*";
       const innen = markiert || (art === "fett" ? "fett" : "kursiv");
       ersetze(a, b, `${zeichen}${innen}${zeichen}`, [a + zeichen.length, a + zeichen.length + innen.length]);
-    } else if (art === "ueberschrift" || art === "liste") {
+    } else if (art === "liste") {
       const anfang = wert.lastIndexOf("\n", a - 1) + 1;
-      const zeilenText = wert.slice(anfang, b);
-      const vorne = art === "ueberschrift" ? "## " : "- ";
-      const neu = zeilenText
+      const neu = wert
+        .slice(anfang, b)
         .split("\n")
-        .map((z) => (z.startsWith(vorne) ? z.slice(vorne.length) : vorne + z.replace(/^#+\s*/, "")))
+        .map((z) => (z.startsWith("- ") ? z.slice(2) : "- " + z.replace(/^#+\s*/, "")))
+        .join("\n");
+      ersetze(anfang, b, neu);
+    } else if (art in STUFEN) {
+      // Überschrift 1 bis 3 sind „##“ bis „####“: Die oberste Stufe ist der Titel.
+      // „ueberschrift“ allein schaltet Überschrift 1 an und aus.
+      const anfang = wert.lastIndexOf("\n", a - 1) + 1;
+      const stufe = STUFEN[art];
+      const neu = wert
+        .slice(anfang, b)
+        .split("\n")
+        .map((z) => {
+          const ohne = z.replace(/^#{1,6}\s*/, "");
+          if (art === "ueberschrift" && /^##\s/.test(z)) return ohne;
+          return stufe ? `${"#".repeat(stufe)} ${ohne}` : ohne;
+        })
         .join("\n");
       ersetze(anfang, b, neu);
     } else {
@@ -210,7 +234,8 @@
     const dateien = bilder(e.clipboardData?.files);
     if (dateien.length === 0) {
       const text = e.clipboardData?.getData("text/plain") ?? "";
-      const neu = text && oneinfuegen ? oneinfuegen(text) : null;
+      const html = e.clipboardData?.getData("text/html") || null;
+      const neu = (text || html) && oneinfuegen ? oneinfuegen(text, html) : null;
       if (neu === null) return;
       e.preventDefault();
       fuegeEin(neu);

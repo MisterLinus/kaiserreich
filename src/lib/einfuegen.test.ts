@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ersteFundstellen, glaette, lohntUmwandeln, wandleKankaUm } from "./einfuegen";
+import { bereiteVor, einfuegetext, ersteFundstellen, glaette, htmlZuMarkdown, istMarkdown, lohntAufbau, lohntUmwandeln, ordneAbsaetze, wandleKankaUm } from "./einfuegen";
 
 describe("Einfügen", () => {
   it("wandelt Kanka-Verweise um", () => {
@@ -26,5 +26,81 @@ describe("Einfügen", () => {
       [1, 9],
       [3, 0],
     ]);
+  });
+});
+
+describe("Einfügen mit Aufbau (Schritt 12d+)", () => {
+  // Aufbau wie „Moosbart.md“: Einleitung, Trennlinien, „###“-Überschriften, Zitate in *…*.
+  const moosbart = [
+    "Moosbart ist ein Titan, der als Golem geboren wurde.",
+    "",
+    "---",
+    "",
+    "### Herkunft",
+    "",
+    "Kreggal wuchs in einem kleinen Golemdorf auf.",
+    "",
+    "Um 1185 brach ein Krieg aus.",
+    "",
+    "---",
+    "",
+    "### Zitate",
+    "",
+    "*„Moosbart ist der letzte Beweis.“* — Leandro di Lorenzo, 1212",
+    "",
+    "*„Er hat nie gefragt, woher ich komme.“* — Rina Algavia, 1244",
+  ].join("\n");
+  const absaetze = (t: string) => ordneAbsaetze(t).split("\n\n");
+
+  it("lässt eine Markdown-Datei, wie sie ist", () => {
+    expect(ordneAbsaetze(moosbart)).toBe(moosbart);
+    expect(ordneAbsaetze(moosbart.replace(/\n/g, "\r\n"))).toBe(moosbart);
+    expect(absaetze(moosbart)).toHaveLength(9);
+    expect(einfuegetext(moosbart, "<div><span>### Herkunft</span></div>"), "der reine Text gilt, wenn er schon Markdown ist").toBe(moosbart);
+  });
+
+  it("trennt Überschriften und Trennlinien auch ohne Leerzeilen ab", () => {
+    expect(absaetze("### Herkunft\nKreggal wuchs auf.\n---\nUm 1185 …")).toEqual(["### Herkunft", "Kreggal wuchs auf.", "---", "Um 1185 …"]);
+  });
+
+  it("ohne jede Leerzeile wird jede Zeile ein Absatz, Listen bleiben beisammen", () => {
+    expect(absaetze("Erster Absatz.\nZweiter Absatz.\n- eins\n- zwei\nDritter.")).toEqual(["Erster Absatz.", "Zweiter Absatz.", "- eins\n- zwei", "Dritter."]);
+    expect(absaetze("Zeile eins\nZeile zwei\n\nNeuer Absatz"), "mit Leerzeilen bleiben einfache Umbrüche im Absatz").toEqual(["Zeile eins\nZeile zwei", "Neuer Absatz"]);
+  });
+
+  it("wandelt die formatierte Fassung aus der Chat-Ansicht um", () => {
+    const html =
+      "<meta charset='utf-8'><p>Moosbart ist ein <strong>Titan</strong>.</p><hr><h3>Herkunft</h3><p>Kreggal wuchs <em>im Ostgebirge</em> auf.</p>" +
+      "<ul><li>Schmied</li><li>Heiler<ul><li>Wanderer</li></ul></li></ul><h1>Ganz oben</h1><blockquote><p>Ein Zitat</p></blockquote>" +
+      "<p><em>„Er hört zu.“</em> — Patreus, 1240</p><p>Mehr unter <a href='https://example.org'>Quelle</a>.</p>";
+    const text = "Moosbart ist ein Titan.\nHerkunft\nKreggal wuchs im Ostgebirge auf.";
+    expect(einfuegetext(text, html).split("\n\n")).toEqual([
+      "Moosbart ist ein **Titan**.",
+      "---",
+      "### Herkunft",
+      "Kreggal wuchs *im Ostgebirge* auf.",
+      "- Schmied\n- Heiler\n  - Wanderer",
+      "## Ganz oben",
+      "> Ein Zitat",
+      "*„Er hört zu.“* — Patreus, 1240",
+      "Mehr unter [Quelle](https://example.org).",
+    ]);
+  });
+
+  it("nimmt formatierte Fassungen ohne Aufbau nicht", () => {
+    expect(htmlZuMarkdown("<span>nur ein Wort</span>")).toBeNull();
+    expect(einfuegetext("nur ein Wort", "<span>nur ein Wort</span>")).toBe("nur ein Wort");
+    expect(einfuegetext("Hafen", null)).toBe("Hafen");
+  });
+
+  it("lohnt den Aufbau bei mehreren Zeilen", () => {
+    expect(lohntAufbau("ein Satz")).toBe(false);
+    expect(lohntAufbau("eins\nzwei")).toBe(true);
+    expect(istMarkdown("### Titel\nText")).toBe(true);
+    expect(istMarkdown("Text\nmehr Text")).toBe(false);
+  });
+
+  it("macht aus Kanka-Verweisen Wiki-Links", () => {
+    expect(bereiteVor("Die [race:1|Elfen]\nkamen.")).toBe("Die [Elfen](artikel:kanka1)\n\nkamen.");
   });
 });

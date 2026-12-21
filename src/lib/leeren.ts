@@ -1,6 +1,7 @@
 // „Artikel leeren“: nimmt nur den Haupttext. Titel, Beiträge, Bild,
 // Steckbrief und alle Felder bleiben. Der frühere Text liegt danach im
 // Papierkorb; Strg+Z holt ihn zurück.
+import { einfuegetext } from "./einfuegen";
 import { fehlertext, holeAusPapierkorb, leereArtikel } from "./kern";
 import { stosseTextAn } from "./wiki.svelte";
 import type { Zustand } from "./zustand.svelte";
@@ -18,13 +19,31 @@ export const ERSETZEN_FRAGE = {
   text: "Der Haupttext dieses Artikels wird durch den Text aus der Zwischenablage ersetzt und gleich verlinkt. Titel, Beiträge, Bild, Steckbrief und alle Angaben bleiben, wie sie sind. Der frühere Text liegt danach im Papierkorb, Strg+Z holt ihn zurück.",
 };
 
-/** Liest Text aus der Zwischenablage; leer, wenn keiner da ist. */
+/**
+ * Liest Text aus der Zwischenablage; leer, wenn keiner da ist. Gibt es eine
+ * formatierte Fassung (etwa aus der Chat-Ansicht), werden ihre Überschriften,
+ * Absätze und Hervorhebungen zu Markdown (Schritt 12d+).
+ */
 export async function zwischenablage(): Promise<string> {
+  let text = "";
+  let html: string | null = null;
   try {
-    return (await navigator.clipboard?.readText?.()) ?? "";
+    const eintraege = (await navigator.clipboard?.read?.()) ?? [];
+    for (const e of eintraege) {
+      if (!html && e.types.includes("text/html")) html = await (await e.getType("text/html")).text();
+      if (!text && e.types.includes("text/plain")) text = await (await e.getType("text/plain")).text();
+    }
   } catch {
-    return "";
+    // Ohne Erlaubnis für die formatierte Fassung bleibt der reine Text.
   }
+  if (!text) {
+    try {
+      text = (await navigator.clipboard?.readText?.()) ?? "";
+    } catch {
+      text = "";
+    }
+  }
+  return einfuegetext(text, html);
 }
 
 /** Leert den Haupttext. `nach` läuft danach und nach Rückgängig und

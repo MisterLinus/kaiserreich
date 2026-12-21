@@ -2038,6 +2038,8 @@ export const ladeFormular = (id: string, typ: string) => invoke<Formular>("wiki_
 /** `leise`: „Kleine Änderung, kein Hinweis“ für Spieler (Schritt 12d). */
 export const speichereEntwurf = (id: string, entwurf: Entwurf, erzwingen = false, leise = false) =>
   invoke<Gespeichert>("wiki_speichern", { id, entwurf, erzwingen, leise });
+/** „Kleine Änderung, kein Hinweis“ sofort merken, ohne neu zu speichern (Schritt 12d+). */
+export const merkeLeise = (kennung: string, leise: boolean) => invoke<void>("wiki_leise_merken", { kennung, leise });
 export const legeArtikelAn = (id: string, titel: string, typ: string, unter: string | null, uebergeordnet: string | null = null) =>
   invoke<string>("wiki_anlegen", { id, titel, typ, unter, uebergeordnet });
 /** Legt einen Artikel in den Papierkorb. Liefert den Eintrag zum Zurückholen. */

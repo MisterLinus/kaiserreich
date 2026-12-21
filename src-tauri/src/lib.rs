@@ -1877,6 +1877,7 @@ pub fn run() {
             wikibefehle::wiki_formular,
             wikibefehle::wiki_vorschau,
             wikibefehle::wiki_speichern,
+            wikibefehle::wiki_leise_merken,
             wikibefehle::wiki_anlegen,
             wikibefehle::wiki_loeschen,
             wikibefehle::wiki_loeschen_viele,

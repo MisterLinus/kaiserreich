@@ -6,7 +6,7 @@ import type { Tastenkuerzel } from "./kern";
 export interface Befehl {
   id: string;
   name: string;
-  gruppe: "Bearbeiten" | "Tabs" | "Ansicht" | "Seiten";
+  gruppe: "Bearbeiten" | "Tabs" | "Ansicht" | "Seiten" | "Schreiben";
   /** Taste ab Werk. Leer heißt: keine. */
   vorgabe: string;
 }
@@ -38,6 +38,31 @@ export const BEFEHLE: Befehl[] = [
   { id: "editor.ersetzen", name: "Im Editor suchen und ersetzen", gruppe: "Bearbeiten", vorgabe: "Strg+H" },
   { id: "debug.oeffnen", name: "Debug-Menü öffnen (nur Admin)", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+D" },
 ];
+
+/** Wie die Werkzeugleiste im Editor formatiert. */
+export type Format = "fett" | "kursiv" | "ueberschrift" | "ueberschrift1" | "ueberschrift2" | "ueberschrift3" | "normal" | "liste" | "verweis";
+
+/**
+ * Schreibkürzel (Schritt 12d+): Sie gelten nur in einem Textfeld des Editors
+ * und gehen dort den übrigen Kürzeln vor. Strg+B ist darum im Editor fett und
+ * sonst die Seitenleiste.
+ */
+export const SCHREIBBEFEHLE: (Befehl & { format: Format })[] = [
+  { id: "schreiben.fett", name: "Fett", gruppe: "Schreiben", vorgabe: "Strg+B", format: "fett" },
+  { id: "schreiben.kursiv", name: "Kursiv", gruppe: "Schreiben", vorgabe: "Strg+I", format: "kursiv" },
+  { id: "schreiben.ueberschrift1", name: "Überschrift 1", gruppe: "Schreiben", vorgabe: "Alt+1", format: "ueberschrift1" },
+  { id: "schreiben.ueberschrift2", name: "Überschrift 2", gruppe: "Schreiben", vorgabe: "Alt+2", format: "ueberschrift2" },
+  { id: "schreiben.ueberschrift3", name: "Überschrift 3", gruppe: "Schreiben", vorgabe: "Alt+3", format: "ueberschrift3" },
+  { id: "schreiben.normal", name: "Normaler Text (Überschrift aufheben)", gruppe: "Schreiben", vorgabe: "Alt+0", format: "normal" },
+  { id: "schreiben.liste", name: "Aufzählung", gruppe: "Schreiben", vorgabe: "Strg+Umschalt+L", format: "liste" },
+  { id: "schreiben.verweis", name: "Verweis auf einen Artikel", gruppe: "Schreiben", vorgabe: "Strg+Umschalt+K", format: "verweis" },
+];
+
+/** Das Format, das eine Taste in einem Textfeld des Editors auslöst. */
+export function schreibformat(taste: string, eigene: Tastenkuerzel): Format | null {
+  const id = belegung(SCHREIBBEFEHLE, eigene).get(taste);
+  return SCHREIBBEFEHLE.find((b) => b.id === id)?.format ?? null;
+}
 
 const SEITENVORGABEN: Record<string, string> = { einstellungen: "Strg+," };
 

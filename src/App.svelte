@@ -14,6 +14,7 @@
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Menuemusik from "./rahmen/Menuemusik.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
+  import Schnellansicht from "./ansichten/Schnellansicht.svelte";
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
@@ -24,7 +25,7 @@
   import { anzahltext } from "./lib/livehinweise";
   import { alleSeiten, seitentitel } from "./lib/seiten";
   import { artikelseite, bereichDerSeite } from "./lib/wiki.svelte";
-  import { BEFEHLE, belegung, GESPERRT, seitenbefehl, tasteAus } from "./lib/tasten";
+  import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
   const z = setzeZustand(new Zustand());
@@ -120,6 +121,15 @@
     }
     const gedrueckt = tasteAus(ereignis);
     if (!gedrueckt) return;
+    // Schreibkürzel gehen in einem Textfeld des Editors vor (Schritt 12d+).
+    const feld = (ereignis.target as HTMLElement | null)?.closest?.(".schreibfeld textarea");
+    const format = feld ? schreibformat(gedrueckt, z.kuerzel) : null;
+    if (feld && format) {
+      ereignis.preventDefault();
+      ereignis.stopPropagation();
+      feld.dispatchEvent(new CustomEvent("schreibbefehl", { detail: format }));
+      return;
+    }
     let befehl = tasten.get(gedrueckt);
     if (!befehl && gedrueckt === "Strg+Umschalt+Z") befehl = "bearbeiten.wieder";
     // In Textfeldern gehören Rückgängig und Wiederholen dem Schreiben.
@@ -226,6 +236,7 @@
 <div class="rahmen">
   <Fensterleiste {titel} />
   {#if !z.gesperrt && !tor.laeuft}<Spieleransicht />{/if}
+  {#if z.bereit && !z.gesperrt && !tor.laeuft}<Schnellansicht />{/if}
 
   {#if z.fehler}
     <main class="meldung"><Hinweis art="fehler">Der Kern antwortet nicht: {z.fehler}</Hinweis></main>

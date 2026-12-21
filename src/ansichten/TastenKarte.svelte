@@ -6,13 +6,14 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { alleSeiten } from "../lib/seiten";
-  import { BEFEHLE, belegtVon, mitTaste, pruefeTaste, seitenbefehl, tasteAus, tasteFuer, type Befehl } from "../lib/tasten";
+  import { BEFEHLE, belegtVon, mitTaste, pruefeTaste, SCHREIBBEFEHLE, seitenbefehl, tasteAus, tasteFuer, type Befehl } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
-  const befehle = $derived([...BEFEHLE, ...alleSeiten(z.bereiche).map((s) => seitenbefehl(s.seite, s.titel))]);
+  const allgemein = $derived([...BEFEHLE, ...alleSeiten(z.bereiche).map((s) => seitenbefehl(s.seite, s.titel))]);
+  const befehle = $derived<Befehl[]>([...allgemein, ...SCHREIBBEFEHLE]);
   const gruppen = $derived(
-    (["Bearbeiten", "Tabs", "Ansicht", "Seiten"] as const).map((name) => ({ name, befehle: befehle.filter((b) => b.gruppe === name) })),
+    (["Schreiben", "Bearbeiten", "Tabs", "Ansicht", "Seiten"] as const).map((name) => ({ name, befehle: befehle.filter((b) => b.gruppe === name) })),
   );
 
   /** Der Befehl, der gerade auf einen Tastendruck wartet. */
@@ -44,7 +45,9 @@
     const gedrueckt = tasteAus(ereignis);
     if (!gedrueckt) return;
     const grund = pruefeTaste(gedrueckt);
-    const anderer = belegtVon(gedrueckt, befehl.id, befehle, z.kuerzel);
+    // Schreibkürzel gelten nur im Editor und dürfen dieselbe Taste haben wie ein
+    // allgemeines Kürzel (Strg+B); untereinander müssen sie verschieden sein.
+    const anderer = belegtVon(gedrueckt, befehl.id, befehl.gruppe === "Schreiben" ? SCHREIBBEFEHLE : allgemein, z.kuerzel);
     if (grund) {
       hinweis = grund;
     } else if (anderer) {
@@ -81,6 +84,7 @@
   {#each gruppen as gruppe (gruppe.name)}
     <section aria-label={gruppe.name}>
       <h3>{gruppe.name}</h3>
+      {#if gruppe.name === "Schreiben"}<p class="leise klein">Gilt nur beim Schreiben im Editor und geht dort den übrigen Kürzeln vor.</p>{/if}
       <ul>
         {#each gruppe.befehle as befehl (befehl.id)}
           {@const aktuell = tasteFuer(befehl, z.kuerzel)}

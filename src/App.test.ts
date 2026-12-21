@@ -17,6 +17,7 @@ vi.mock("./lib/kern", async (original) => ({
   speichereTastenkuerzel: vi.fn(),
   merkeSeitenleiste: vi.fn(),
   hoere: vi.fn(),
+  merkeLeise: vi.fn(),
   speichereAussehen: vi.fn(),
   stelleFensterWiederHer: vi.fn(),
   merkeGeloesteFenster: vi.fn(),
@@ -374,6 +375,7 @@ import {
   type Aussehen,
   type AussehenAntwort,
   type Bedienung,
+  merkeLeise,
   type Nachricht,
 } from "./lib/kern";
 
@@ -4385,6 +4387,100 @@ describe("Wiki lesen", () => {
       expect(await screen.findByText("Zweiter Absatz.")).toBeTruthy();
       expect(screen.queryByText("Anna mahlt Korn.")).toBeNull();
       await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual(["Neu über Bert.", "Zweiter Absatz."]), { timeout: 4000 });
+    });
+
+    it("übernimmt beim Ersetzen die formatierte Fassung mit Überschriften und Absätzen (Schritt 12d+)", async () => {
+      let geleert = false;
+      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
+      vi.mocked(leereArtikel).mockImplementation(async () => ((geleert = true), "text2"));
+      const html = "<p>Moosbart ist ein Titan.</p><hr><h3>Herkunft</h3><p>Kreggal wuchs auf.</p><p><em>„Er hört zu.“</em> — Patreus</p>";
+      const eintrag = { types: ["text/html", "text/plain"], getType: async (t: string) => ({ text: async () => (t === "text/html" ? html : "Moosbart ist ein Titan.\nHerkunft\nKreggal wuchs auf.") }) };
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [eintrag], readText: async () => "" } });
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Leeren und einfügen" }));
+      const frage = within(await screen.findByRole("alertdialog", { name: "Haupttext ersetzen?" }));
+      await fireEvent.click(frage.getByRole("button", { name: "Leeren und einfügen" }));
+      await waitFor(
+        () =>
+          expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual([
+            "Moosbart ist ein Titan.",
+            "---",
+            "### Herkunft",
+            "Kreggal wuchs auf.",
+            "*„Er hört zu.“* — Patreus",
+          ]),
+        { timeout: 4000 },
+      );
+    });
+
+    it("Schreibkürzel: Strg+I kursiv, Strg+B im Editor fett statt Seitenleiste, Alt+2 Überschrift (Schritt 12d+)", async () => {
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Absatz 2 bearbeiten" }));
+      const feld = (await screen.findByRole("textbox", { name: "Absatz 2" })) as HTMLTextAreaElement;
+      feld.setSelectionRange(5, 10);
+      await fireEvent.keyDown(feld, { key: "i", ctrlKey: true });
+      expect(feld.value).toBe("Anna *mahlt* Korn.");
+      feld.setSelectionRange(0, 4);
+      await fireEvent.keyDown(feld, { key: "b", ctrlKey: true });
+      expect(feld.value).toBe("**Anna** *mahlt* Korn.");
+      expect(merkeSeitenleiste, "Strg+B schaltet im Editor nicht die Seitenleiste").not.toHaveBeenCalled();
+      await fireEvent.keyDown(feld, { key: "2", altKey: true });
+      expect(feld.value).toBe("### **Anna** *mahlt* Korn.");
+      await fireEvent.keyDown(feld, { key: "0", altKey: true });
+      expect(feld.value).toBe("**Anna** *mahlt* Korn.");
+    });
+
+    it("Überschriften-Auswahl und Trennlinie in der Werkzeugleiste (Schritt 12d+)", async () => {
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Absatz 2 bearbeiten" }));
+      const feld = (await screen.findByRole("textbox", { name: "Absatz 2" })) as HTMLTextAreaElement;
+      await fireEvent.click(screen.getByRole("button", { name: "Überschrift ▾" }));
+      const menue = within(screen.getByRole("menu", { name: "Überschrift wählen" }));
+      expect(menue.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Überschrift 1", "Überschrift 2", "Überschrift 3", "Normaler Text"]);
+      await fireEvent.click(menue.getByRole("menuitem", { name: "Überschrift 3" }));
+      expect(feld.value).toBe("#### Anna mahlt Korn.");
+      expect(screen.queryByRole("menu")).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: /Trennlinie/ }));
+      await waitFor(
+        () => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual(["## Herkunft", "#### Anna mahlt Korn.", "---", "Psst."]),
+        { timeout: 4000 },
+      );
+    });
+
+    it("„Kleine Änderung“ gilt sofort, auch ohne neues Speichern (Schritt 12d+)", async () => {
+      vi.mocked(merkeLeise).mockResolvedValue();
+      await oeffneEditor();
+      await fireEvent.click(screen.getByTestId("kleine-aenderung"));
+      expect(merkeLeise).toHaveBeenCalledWith("anna00001", true);
+    });
+
+    it("zeigt beim Überfahren eines Artikel-Links eine Schnellansicht (Schritt 12d+)", async () => {
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) =>
+        ansicht(kennung === "bert00001" ? bert : anna, "<h2>Herkunft</h2><p>Bert backt Brot.</p>"),
+      );
+      await bereit();
+      const panel = document.createElement("div");
+      panel.dataset.welt = "abcdefgh12345";
+      document.body.appendChild(panel);
+      const link = document.createElement("a");
+      link.className = "verweis";
+      link.dataset.artikel = "bert00001";
+      link.textContent = "Bert";
+      panel.appendChild(link);
+      await fireEvent.pointerOver(link);
+      expect(screen.queryByTestId("schnellansicht"), "erst nach einer Pause").toBeNull();
+      const karte = await screen.findByTestId("schnellansicht", {}, { timeout: 2000 });
+      expect(karte.textContent).toContain("Bert");
+      expect(karte.textContent).toContain("Bert backt Brot.");
+      expect(karte.textContent, "Überschriften gehören nicht in den Auszug").not.toContain("Herkunft");
+      await fireEvent.pointerOut(link, { relatedTarget: document.body });
+      await waitFor(() => expect(screen.queryByTestId("schnellansicht")).toBeNull());
+      // Links ins Leere bekommen keine Schnellansicht.
+      link.classList.add("fehlt");
+      await fireEvent.pointerOver(link);
+      await new Promise((r) => setTimeout(r, 700));
+      expect(screen.queryByTestId("schnellansicht")).toBeNull();
+      panel.remove();
     });
 
     it("sucht und ersetzt mit Strg+H, ein Strg+Z nimmt alle Stellen zurück", async () => {
