@@ -76,7 +76,7 @@ eigene Snapshots fasst es nie an (Linus, 21.12.2026).
 
 Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
 Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
-zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-13 /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
+zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-0.4.0 /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
 
 ## Den Admin-Schlüssel eintragen
 

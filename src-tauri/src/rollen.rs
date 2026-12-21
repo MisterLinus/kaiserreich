@@ -146,6 +146,14 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "aussehen_speichern",
     "hauptmenue_speichern",
     "startseite_setzen",
+    // App-Updates (Schritt 14): Der Server verlangt von Spielern mindestens
+    // die Version der Spielleitung, also müssen sie selbst aktualisieren
+    // können. Das tauscht nur die .exe auf diesem Gerät, nie die Welt.
+    "update_stand",
+    "update_pruefen",
+    "update_einstellen",
+    "update_einspielen",
+    "update_abbrechen",
 ];
 
 /// Darf der Betrachter diesen Befehl aufrufen?
@@ -304,6 +312,12 @@ mod tests {
             "aussehen_speichern",
             "hauptmenue_speichern",
             "startseite_setzen",
+            // App-Updates dieses Geräts (Schritt 14).
+            "update_stand",
+            "update_pruefen",
+            "update_einstellen",
+            "update_einspielen",
+            "update_abbrechen",
         ];
         let schreibend = [
             "speichern",
@@ -354,6 +368,10 @@ mod tests {
             }
         }
         assert!(zu > 120, "fast alle Befehle sind für Spieler zu: {zu}");
+        // Schritt 14: Spieler halten ihre App selbst aktuell (nur dieses Gerät).
+        for b in ["update_stand", "update_pruefen", "update_einspielen", "update_abbrechen"] {
+            assert!(darf(&spieler(), b), "{b}");
+        }
         for b in [
             "wiki_speichern",
             "wiki_loeschen",

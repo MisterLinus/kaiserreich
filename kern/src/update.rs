@@ -28,7 +28,8 @@ pub const ADRESSE_NEUESTE: &str = "https://api.github.com/repos/MisterLinus/kais
 pub const ADRESSE_DATEIEN: &str = "https://github.com/MisterLinus/kaiserreich/releases/download/";
 /// Größer wird die .exe nie. Schützt vor einer endlosen Antwort.
 pub const GROESSE_MAX: u64 = 400 * 1024 * 1024;
-const NOTIZEN_MAX: usize = 6_000;
+/// GitHub erlaubt im Release-Text 125.000 Zeichen; 0.4.0 hat rund 37.000.
+const NOTIZEN_MAX: usize = 100_000;
 
 fn wahr() -> bool {
     true

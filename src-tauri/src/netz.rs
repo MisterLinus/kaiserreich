@@ -92,3 +92,109 @@ impl Quelle for Github {
         }
     }
 }
+
+
+/// Probe des Update-Wegs (Schritt 14): Ein kleiner Server auf diesem PC spielt
+/// GitHub, mit einer Antwort wie bei einem echten Release und dem vollen
+/// Release-Text von 0.4.0. Geprüft wird alles außer dem Neustart: finden,
+/// laden über HTTP, Größe, Prüfsumme, Dateiart und Tausch. Mit
+/// `KAISERREICH_PROBE_EXE` läuft die Probe mit einer echten .exe.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kaiserreich_kern::update;
+    use sha2::{Digest, Sha256};
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicBool;
+
+    /// Startet den Ersatz für GitHub. `antworten` bekommt die eigene Adresse
+    /// und liefert Beschreibung und Datei. Er beantwortet zwei Anfragen.
+    fn spiele_github(antworten: impl FnOnce(&str) -> (String, Vec<u8>)) -> Adressen {
+        let lauscher = TcpListener::bind("127.0.0.1:0").unwrap();
+        let basis = format!("http://{}", lauscher.local_addr().unwrap());
+        let (beschreibung, datei) = antworten(&basis);
+        std::thread::spawn(move || {
+            for strom in lauscher.incoming().take(2) {
+                let mut strom = strom.unwrap();
+                let mut leser = BufReader::new(strom.try_clone().unwrap());
+                let mut zeile = String::new();
+                leser.read_line(&mut zeile).unwrap();
+                loop {
+                    let mut kopf = String::new();
+                    if leser.read_line(&mut kopf).unwrap() <= 2 {
+                        break;
+                    }
+                }
+                let inhalt: &[u8] = if zeile.contains("/latest.json") { beschreibung.as_bytes() } else { &datei };
+                write!(strom, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", inhalt.len()).unwrap();
+                strom.write_all(inhalt).unwrap();
+            }
+        });
+        Adressen { neueste: format!("{basis}/latest.json"), dateien: format!("{basis}/"), probe: true }
+    }
+
+    /// Die Antwort von GitHub zu einem Release mit genau einer .exe.
+    fn release(basis: &str, version: &str, echt: &[u8], notizen: &str) -> String {
+        let summe: String = Sha256::digest(echt).iter().map(|b| format!("{b:02x}")).collect();
+        serde_json::json!({
+            "tag_name": format!("v{version}"),
+            "name": format!("Version {version}"),
+            "body": notizen.replace('\n', "\r\n"),
+            "html_url": format!("https://github.com/MisterLinus/kaiserreich/releases/tag/v{version}"),
+            "published_at": "2026-12-21T18:00:00Z",
+            "draft": false,
+            "prerelease": false,
+            "assets": [{
+                "name": "Kaiserreich.exe",
+                "size": echt.len(),
+                "browser_download_url": format!("{basis}/download/Kaiserreich.exe"),
+                "digest": format!("sha256:{summe}"),
+            }],
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn der_update_weg_laeuft_von_der_suche_bis_zum_tausch() {
+        let neu = match std::env::var("KAISERREICH_PROBE_EXE") {
+            Ok(pfad) => std::fs::read(pfad).expect("Probe-.exe lesbar"),
+            Err(_) => [b"MZ".as_slice(), &[7u8; 300_000]].concat(),
+        };
+        let notizen = include_str!("../../docs/patchnotes/0.4.0.md");
+        let datei = neu.clone();
+        let adressen = spiele_github(|basis| (release(basis, "0.4.0", &datei, notizen), datei.clone()));
+        let quelle = Github::neu(&adressen);
+
+        let angebot = update::suche(&quelle, "0.3.1", &adressen.dateien).unwrap().expect("0.3.1 findet 0.4.0");
+        assert_eq!(angebot.version, "0.4.0");
+        assert_eq!(angebot.groesse, neu.len() as u64);
+        assert!(angebot.notizen.trim_end().ends_with("weiter."), "der ganze Release-Text kommt an");
+
+        let ordner = tempfile::tempdir().unwrap();
+        let exe = ordner.path().join("Kaiserreich.exe");
+        std::fs::write(&exe, b"MZ alte Fassung").unwrap();
+        let geladen = update::lade(&quelle, &angebot, &exe, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        update::tausche(&exe, &geladen).unwrap();
+        assert!(std::fs::read(&exe).unwrap() == neu, "die neue Fassung liegt an ihrem Platz");
+        assert_eq!(std::fs::read(update::altplatz(&exe)).unwrap(), b"MZ alte Fassung");
+        assert!(update::raeume_auf(&exe), "beim nächsten Start verschwindet die alte");
+    }
+
+    #[test]
+    fn eine_kaputte_datei_wird_abgelehnt() {
+        let echt = [b"MZ".as_slice(), &[1u8; 50_000]].concat();
+        let mut kaputt = echt.clone();
+        kaputt[1000] ^= 0xff;
+        let adressen = spiele_github(|basis| (release(basis, "0.4.0", &echt, "## Neu\n- Probe"), kaputt));
+        let quelle = Github::neu(&adressen);
+        let angebot = update::suche(&quelle, "0.3.1", &adressen.dateien).unwrap().unwrap();
+        let ordner = tempfile::tempdir().unwrap();
+        let exe = ordner.path().join("Kaiserreich.exe");
+        std::fs::write(&exe, b"MZ alt").unwrap();
+        let fehler = update::lade(&quelle, &angebot, &exe, &AtomicBool::new(false), &mut |_, _| {}).unwrap_err();
+        assert!(fehler.to_string().contains("Prüfsumme"), "{fehler}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ alt", "die alte Fassung bleibt");
+        assert!(!update::ladeplatz(&exe).exists(), "nichts Halbes bleibt liegen");
+    }
+}

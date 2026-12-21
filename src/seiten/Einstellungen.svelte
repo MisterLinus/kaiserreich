@@ -54,8 +54,9 @@
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
   /** Ein Spieler sieht sein Konto und was nur sein Gerät betrifft (Schritt 15:
       auch Allgemeines, Darstellung, Performance und Hauptmenü); das
-      Debug-Menü gibt es nur für den Admin. */
-  const NUR_SPIELER = ["konto", "allgemeines", "darstellung", "leistung", "hauptmenue", "statistiken", "sonstiges"];
+      Debug-Menü gibt es nur für den Admin. Updates (Schritt 14) brauchen
+      Spieler, weil der Server mindestens die Version der Spielleitung verlangt. */
+  const NUR_SPIELER = ["konto", "allgemeines", "darstellung", "leistung", "hauptmenue", "updates", "statistiken", "sonstiges"];
   const sichtbar = $derived(
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.

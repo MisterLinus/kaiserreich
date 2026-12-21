@@ -6,7 +6,9 @@ einspielt, muss das Release so aussehen:
 
 1. **Versionsnummer erhöhen**, an zwei Stellen gleich: `version` in
    `package.json` und `version` unter `[workspace.package]` in `Cargo.toml`.
-   Die Nummer hat drei Teile, etwa `0.2.0`.
+   Die Nummer hat drei Teile, etwa `0.2.0`. Dazu muss
+   `docs/patchnotes/<Version>.md` bestehen: Die App trägt ihre eigenen
+   Patch-Notes fest in sich und baut ohne die Datei nicht (seit 0.4.0).
 2. **Bauen:** `npm run tauri build -- --no-bundle`. Die fertige Datei liegt
    danach unter `target/release/kaiserreich.exe`.
 3. **Release anlegen** auf GitHub (Releases › „Draft a new release“):
@@ -42,6 +44,11 @@ unverändert in die Beschreibung des Release.
 - Sie fragt `https://api.github.com/repos/MisterLinus/kaiserreich/releases/latest`
   ab und schickt dabei nur ihren Namen und ihre Versionsnummer mit.
 - Ist die Version dort höher als die eigene, bietet sie das Update an.
+- Vom Release-Text liest sie bis zu 100.000 Zeichen (bis 0.3.1 nur 6.000;
+  darum steht oben in 0.4.0 eine kurze Zusammenfassung). Nach dem Update
+  zeigt sie ihre eigenen, fest eingebauten Patch-Notes.
+- Spieler suchen und spielen Updates genauso ein (seit 0.4.0). Der Server
+  verlangt von ihnen mindestens die Version der Spielleitung.
 - Vor dem Austausch merkt sie sich die Patch-Notes im Datenordner
   (`.app/neuigkeiten.json`), damit sie sie nach dem Neustart ohne Internet
   zeigen kann.

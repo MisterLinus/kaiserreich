@@ -252,6 +252,8 @@ describe("Einstellungen je Rolle", () => {
     render(MitZustand, { zustand: spieler });
     kategorien = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
     expect(kategorien.getByRole("button", { name: "Mein Konto" })).toBeTruthy();
+    // Schritt 14: Der Server verlangt die Version der Spielleitung, also aktualisiert der Spieler selbst.
+    expect(kategorien.getByRole("button", { name: "Updates" })).toBeTruthy();
     for (const zu of ["Spielerkonten", "Sicherheit", "Sicherung", "Debug"]) {
       expect(kategorien.queryByRole("button", { name: zu }), zu).toBeNull();
     }

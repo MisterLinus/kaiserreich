@@ -2040,13 +2040,14 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "image",
  "kaiserreich-dienst",
  "kaiserreich-kern",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2061,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-dienst"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.4.4",
  "hmac",
@@ -2079,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-kern"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",

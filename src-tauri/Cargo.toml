@@ -39,3 +39,5 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"
 kaiserreich-dienst = { path = "../dienst" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util"] }
 tempfile = "3"
+# Schritt 14: Prüfsumme in der Probe des Update-Wegs, wie im Kern.
+sha2 = { version = "0.11", default-features = false }

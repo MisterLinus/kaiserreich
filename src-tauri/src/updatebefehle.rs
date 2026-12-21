@@ -71,11 +71,29 @@ fn merke_neuigkeiten(zustand: &Zustand, angebot: &Angebot) {
     }
 }
 
+/// Die Patch-Notes dieser Version, fest in der App (Schritt 14). Ältere Apps
+/// merkten sich vom Release-Text nur die ersten 6.000 Zeichen; nach dem
+/// Update zeigt die App darum ihre eigene, vollständige Fassung. Zu jeder
+/// Version muss `docs/patchnotes/<Version>.md` bestehen, sonst baut sie nicht.
+const EIGENE_NOTIZEN: &str = include_str!(concat!("../../docs/patchnotes/", env!("CARGO_PKG_VERSION"), ".md"));
+
 /// Die gemerkten Patch-Notes, sofern sie zur laufenden Version gehören.
 fn lies_neuigkeiten(zustand: &Zustand) -> Option<Neuigkeiten> {
     let text = std::fs::read_to_string(neuigkeitendatei(zustand)?).ok()?;
     let neu: Neuigkeiten = serde_json::from_str(&text).ok()?;
-    (neu.version == APP_VERSION && !neu.notizen.trim().is_empty()).then_some(neu)
+    vollstaendig(neu, EIGENE_NOTIZEN)
+}
+
+/// Gehören die gemerkten Notizen zu dieser Version, gilt der eigene Text.
+fn vollstaendig(mut neu: Neuigkeiten, eigene: &str) -> Option<Neuigkeiten> {
+    if neu.version != APP_VERSION {
+        return None;
+    }
+    let eigene = eigene.replace('\r', "");
+    if !eigene.trim().is_empty() {
+        neu.notizen = eigene.trim().to_string();
+    }
+    (!neu.notizen.trim().is_empty()).then_some(neu)
 }
 
 /// Die Neuerungen der laufenden App-Version, auch für Spieler: Sie stehen
@@ -292,4 +310,28 @@ pub(crate) async fn update_einspielen(app: AppHandle, zustand: State<'_, Zustand
 #[tauri::command]
 pub(crate) fn update_abbrechen(zustand: State<'_, Zustand>) {
     zustand.update_abbruch.store(true, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gemerkt(version: &str, notizen: &str) -> Neuigkeiten {
+        Neuigkeiten { version: version.into(), name: format!("Version {version}"), notizen: notizen.into(), veroeffentlicht: None }
+    }
+
+    #[test]
+    fn nach_dem_update_gilt_der_volle_eigene_text() {
+        let abgeschnitten = gemerkt(APP_VERSION, "## Neu\n- Erster Punkt");
+        let voll = vollstaendig(abgeschnitten, "## Neu\r\n- Erster Punkt\r\n- Zweiter Punkt\r\n").expect("gehört zu dieser Version");
+        assert_eq!(voll.notizen, "## Neu\n- Erster Punkt\n- Zweiter Punkt");
+        assert!(vollstaendig(gemerkt("0.0.1", "alt"), "neu").is_none(), "fremde Version");
+        assert_eq!(vollstaendig(gemerkt(APP_VERSION, "vom Release"), "").unwrap().notizen, "vom Release");
+    }
+
+    #[test]
+    fn die_eingebauten_notizen_passen_zur_version() {
+        assert!(EIGENE_NOTIZEN.contains("## Neu"));
+        assert!(!EIGENE_NOTIZEN.contains("<!--"), "Die App zeigt HTML als Text.");
+    }
 }
