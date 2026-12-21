@@ -6,23 +6,29 @@ export interface Kachelart {
   name: string;
   /** Werkstatt-Zahlen: Spieler sehen sie nie. */
   nurSpielleitung?: boolean;
+  /** Vorerst für niemanden (0.4.1): kommt später überarbeitet wieder. */
+  vorerstAus?: boolean;
+  /** Breite Kachel: nimmt eine ganze Reihe ein. */
+  breit?: boolean;
 }
 
 export const KACHELN: Kachelart[] = [
-  { id: "kategorien", name: "Artikel je Kategorie" },
+  { id: "kategorien", name: "Artikel je Kategorie", breit: true },
   { id: "woerter", name: "Wörter und längste Artikel" },
   { id: "meistverlinkt", name: "Meistverlinkte Artikel" },
   { id: "verwaist", name: "Verwaiste Artikel", nurSpielleitung: true },
   { id: "zuletzt", name: "Zuletzt geändert" },
   { id: "meistgelesen", name: "Meistgelesen (von dir)" },
   { id: "nutzung", name: "Deine Nutzungszeit" },
-  { id: "bilder", name: "Bilder" },
-  { id: "lebewesen", name: "Lebendig, tot, unbekannt" },
-  { id: "netz", name: "Verweise" },
-  { id: "zeit", name: "Zeitdaten und Abschnitte der Welt" },
+  // 0.4.1: Bilder, Verweise und Lebendig/tot nur noch für die Spielleitung;
+  // die Zeitdaten kommen später nach eigenen Epochen geordnet wieder.
+  { id: "bilder", name: "Bilder", nurSpielleitung: true },
+  { id: "lebewesen", name: "Lebendig, tot, unbekannt", nurSpielleitung: true },
+  { id: "netz", name: "Verweise", nurSpielleitung: true },
+  { id: "zeit", name: "Zeitdaten und Abschnitte der Welt", vorerstAus: true },
   { id: "staende", name: "Bearbeitungsstände", nurSpielleitung: true },
   { id: "geheim", name: "Geheimnisstufen", nurSpielleitung: true },
-  { id: "verlauf", name: "Artikelzahl über die Zeit", nurSpielleitung: true },
+  { id: "verlauf", name: "Artikelzahl über die Zeit", nurSpielleitung: true, breit: true },
   { id: "wochen", name: "Neu und geändert je Woche", nurSpielleitung: true },
 ];
 
@@ -31,7 +37,7 @@ export const AB_WERK = ["kategorien", "woerter", "meistverlinkt", "verwaist", "z
 
 const darf = (id: string, spielleitung: boolean) => {
   const k = KACHELN.find((k) => k.id === id);
-  return !!k && (spielleitung || !k.nurSpielleitung);
+  return !!k && !k.vorerstAus && (spielleitung || !k.nurSpielleitung);
 };
 
 /** Die Kacheln, die zu sehen sind, in ihrer Reihenfolge. Unbekannte Namen
@@ -61,7 +67,7 @@ export function verschiebe(liste: string[], id: string, richtung: -1 | 1): strin
     der persönlichen Cloud und gilt auch in der Spieleransicht). */
 export function mitVerborgenen(gespeichert: string[] | null | undefined, neu: string[], spielleitung: boolean): string[] {
   if (spielleitung) return neu;
-  const verborgen = (gespeichert ?? AB_WERK).filter((id) => !darf(id, false) && KACHELN.some((k) => k.id === id));
+  const verborgen = (gespeichert ?? AB_WERK).filter((id) => !darf(id, false) && KACHELN.some((k) => k.id === id && !k.vorerstAus));
   return [...neu, ...verborgen.filter((id) => !neu.includes(id))];
 }
 

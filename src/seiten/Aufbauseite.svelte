@@ -10,7 +10,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { benenneUnterUm, fehlertext, ladeAufbau, speichereAufbau, type Aufbau, type Aufbaukategorie, type Aufbaustand, type Felddef, type Feldart } from "../lib/kern";
-  import { kategorieseite, ladeUebersicht, symbol, symbolname, SYMBOLNAMEN, symbolUrl } from "../lib/wiki.svelte";
+  import { kategorieseite, ladeUebersicht, symbol, symbolname, SYMBOLNAMEN, symbolschluessel, symbolUrl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -177,11 +177,31 @@
     void speichere(true);
   }
 
+  /** 0.4.1: Beim Umbenennen bleiben die Bilder der Kategorie und ihrer
+      Unter-Kategorien, auch wenn sie bisher nur zum alten Namen passten. */
+  function benenneKategorie(neu: string) {
+    if (!kat) return;
+    kat.symbol ??= symbolschluessel(kat.name);
+    for (const u of kat.unter) {
+      const eigenes = symbolschluessel(kat.name, u);
+      if (eigenes && eigenes !== symbolschluessel(kat.name) && !kat.symbole?.[u]) {
+        kat.symbole = { ...(kat.symbole ?? {}), [u]: eigenes };
+      }
+    }
+    kat.name = neu;
+    void speichere();
+  }
+
   async function benenneUnter(alt: string, feld: HTMLInputElement) {
     const neu = feld.value.trim();
     if (!kat || !neu || neu === alt) {
       feld.value = alt;
       return;
+    }
+    // 0.4.1: Das Bild, das bisher zum alten Namen passte, zieht mit.
+    const eigenes = symbolschluessel(kat.name, alt);
+    if (eigenes && eigenes !== symbolschluessel(kat.name) && !kat.symbole?.[alt]) {
+      kat.symbole = { ...(kat.symbole ?? {}), [alt]: eigenes };
     }
     try {
       await speichere(true);
@@ -283,7 +303,7 @@
             </button>
             <label class="feld breit">
               <span>Name</span>
-              <input bind:value={kat.name} oninput={() => speichere()} />
+              <input value={kat.name} oninput={(e) => benenneKategorie(e.currentTarget.value)} />
             </label>
             {#if kat.kennung}
               <Knopf art="still" data-seite={kategorieseite(bereich, kat!.kennung)} onclick={() => z.flaeche.zeige(kategorieseite(bereich, kat!.kennung))}>Artikel ansehen</Knopf>

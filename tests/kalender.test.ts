@@ -164,7 +164,7 @@ describe("Aus dem Archiv", () => {
     render(MitKomponente, { zustand: zustand(), komponente: Kachel, eigenschaften: { bereich: "bereich1", artikel: kurz("zwergin01", "Zwergin", true), kategorie: "Lebewesen", ohneTod: true } });
     const zwergin = screen.getByText("Zwergin").closest("a")!;
     expect(zwergin.classList.contains("tot")).toBe(false);
-    expect(zwergin.title).toBe("");
+    expect(zwergin.title).not.toContain("verstorben");
     // „Aus dem Archiv“ zeigt seine Kacheln so; die übrigen Kachelansichten nicht.
     const archiv = dashboard.slice(dashboard.indexOf("Aus dem Archiv"));
     expect(archiv).toMatch(/<Kachel [^>]*ohneTod/);

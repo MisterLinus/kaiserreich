@@ -366,20 +366,19 @@
     <Hinweis art="warnung">Den Stand auf dem Server konnte ich nicht abfragen: {serverProblem}</Hinweis>
   {/if}
   {#if aktive.length > 0}
-    <table class="konten">
-      <thead>
-        <tr><th>Name</th><th>Gruppen</th><th>Status</th><th>Zwei-Faktor</th><th>E-Mail</th><th>Letzte Anmeldung</th><th>Spielerpaket</th>{#if server}<th>Server</th>{/if}<th><span class="weg">Aktionen</span></th></tr>
-      </thead>
-      <tbody>
+    <!-- 0.4.1: Je Konto ein Block statt einer breiten Tabelle. In der
+         schmalen Karte brachen die Spalten sonst Buchstabe für Buchstabe um. -->
+    <ul class="konten" aria-label="Spielerkonten">
         {#each aktive as k (k.kennung)}
-          <tr data-konto={k.name}>
-            <td><strong>{k.anzeigename}</strong><br /><span class="klein leise">{k.name}</span></td>
-            <td>{k.gruppen.map(gruppenname_von).join(", ") || "–"}</td>
-            <td>{STATUS[k.status]}{#if k.status === "wartet" && k.startkennwort_bis}<br /><span class="klein leise">bis {zeit(k.startkennwort_bis)}</span>{/if}</td>
-            <td>{k.zweifaktor ? `an (${k.rueckhol_codes} Rückhol-Codes)` : "aus"}</td>
-            <td>{k.email ? "hinterlegt" : "–"}</td>
-            <td>{zeit(k.letzte_anmeldung)}</td>
-            <td data-testid="paketstand">
+          <li class="konto" data-konto={k.name} aria-label="{k.anzeigename} ({k.name})">
+            <div class="kopf"><strong>{k.anzeigename}</strong> <span class="klein leise">{k.name}</span></div>
+            <dl class="angaben">
+            <div><dt>Gruppen</dt><dd>{k.gruppen.map(gruppenname_von).join(", ") || "–"}</dd></div>
+            <div><dt>Status</dt><dd>{STATUS[k.status]}{#if k.status === "wartet" && k.startkennwort_bis}<br /><span class="klein leise">bis {zeit(k.startkennwort_bis)}</span>{/if}</dd></div>
+            <div><dt>Zwei-Faktor</dt><dd>{k.zweifaktor ? `an (${k.rueckhol_codes} Rückhol-Codes)` : "aus"}</dd></div>
+            <div><dt>E-Mail</dt><dd>{k.email ? "hinterlegt" : "–"}</dd></div>
+            <div><dt>Letzte Anmeldung</dt><dd>{zeit(k.letzte_anmeldung)}</dd></div>
+            <div><dt>Spielerpaket</dt><dd data-testid="paketstand">
               {#if pakete[k.kennung]?.braucht_neues}
                 <strong>braucht ein neues Paket</strong>
               {:else if pakete[k.kennung] && !pakete[k.kennung].moeglich}
@@ -389,10 +388,10 @@
               {:else}
                 noch keins
               {/if}
-            </td>
+            </dd></div>
             {#if server}
               {@const sk = aufServer(k.kennung)}
-              <td data-testid="serverstand">
+              <div><dt>Server</dt><dd data-testid="serverstand">
                 {#if !sk}
                   <span class="klein leise">noch nicht dort</span>
                 {:else}
@@ -402,9 +401,10 @@
                   {@const c = cloud[k.kennung]}
                   {#if c}<br /><span class="klein leise" data-testid="cloudstand">{c.aus ? "Cloud aus" : c.verschluesselt ? "Cloud an, verschlüsselt" : c.geaendert ? "Cloud an" : "Cloud noch leer"}</span>{/if}
                 {/if}
-              </td>
+              </dd></div>
             {/if}
-            <td class="aktionen">
+            </dl>
+            <div class="aktionen">
               {#if server}
                 <Knopf art="still" onclick={() => tu(async () => {
                       brief = await ladeKontoEin(k.kennung);
@@ -422,11 +422,10 @@
               {/if}
               <Knopf art="still" onclick={() => (frage = { art: "zuruecksetzen", konto: k })} disabled={beschaeftigt}>Passwort zurücksetzen</Knopf>
               <Knopf art="still" onclick={() => (frage = { art: "loeschen", konto: k })} disabled={beschaeftigt}>Löschen</Knopf>
-            </td>
-          </tr>
+            </div>
+          </li>
         {/each}
-      </tbody>
-    </table>
+    </ul>
   {:else if stand}
     <p class="leise">Noch kein Spielerkonto angelegt.</p>
   {/if}
@@ -580,28 +579,34 @@
     margin: 0;
   }
   .konten {
-    width: 100%;
-    border-collapse: collapse;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
     font-size: var(--text-klein);
   }
-  .konten th,
-  .konten td {
-    text-align: left;
-    vertical-align: top;
-    padding: var(--abstand-1) var(--abstand-2);
+  .konto {
+    padding-bottom: var(--abstand-3);
     border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .angaben {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: var(--abstand-2) var(--abstand-3);
+    margin: var(--abstand-2) 0;
+  }
+  .angaben dt {
+    color: var(--text-leise);
+  }
+  .angaben dd {
+    margin: 0;
   }
   .aktionen {
     display: flex;
     flex-wrap: wrap;
     gap: var(--abstand-1);
-  }
-  .weg {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
   }
   .gruppen,
   .papierkorb {

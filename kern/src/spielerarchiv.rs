@@ -196,6 +196,22 @@ struct Hochgeladen {
     stand: String,
 }
 
+/// Ob sich zwei Fassungen eines Artikels nur in Tags, Schlagworten und
+/// Zeiten unterscheiden (0.4.1: so etwas gehört nicht in „Neu für dich“).
+fn nur_tags_anders(vorher: &[u8], nachher: &[u8]) -> bool {
+    let ohne = |b: &[u8]| {
+        Artikel::lies(&String::from_utf8_lossy(b)).ok().map(|mut a| {
+            a.kopf.tags.clear();
+            a.kopf.schlagworte.clear();
+            a.kopf.schlagworte_fest = false;
+            a.kopf.geaendert = a.kopf.erstellt;
+            a.kopf.inhalt_geaendert = None;
+            a
+        })
+    };
+    matches!((ohne(vorher), ohne(nachher)), (Some(a), Some(b)) if a == b)
+}
+
 /// Wann sich ein Artikel für ein Konto zuletzt sichtbar geändert hat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Sichtzeit {
@@ -811,8 +827,11 @@ impl Archivabgleich {
                 } else {
                     self.zahl_neu += 1;
                 }
-                // Eine kleine Änderung kommt an, aber ohne Hinweis.
-                let leise = vorher.is_some() && self.bund.leise.contains(pfad);
+                // Eine kleine Änderung kommt an, aber ohne Hinweis; ebenso
+                // eine, die nur Tags oder Schlagworte betrifft (0.4.1).
+                let leise = vorher.as_deref().is_some_and(|v| {
+                    self.bund.leise.contains(pfad) || nur_tags_anders(v, bytes)
+                });
                 let welt = pfad.split('/').next().unwrap_or_default();
                 let bereich = self
                     .bund

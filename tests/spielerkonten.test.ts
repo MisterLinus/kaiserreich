@@ -214,11 +214,11 @@ describe("Kontenübersicht der Spielleitung", () => {
       gruppen: [],
     });
     render(MitKomponente, { zustand: admin(), komponente: SpielerkontenKarte });
-    const bena = await screen.findByRole("row", { name: /Bena/ });
+    const bena = await screen.findByRole("listitem", { name: /Bena/ });
     expect(within(bena).getByText("an (7 Rückhol-Codes)")).toBeTruthy();
     expect(within(bena).getByText("hinterlegt")).toBeTruthy();
     expect(within(bena).getByText("aktiv")).toBeTruthy();
-    const carl = screen.getByRole("row", { name: /Carl/ });
+    const carl = screen.getByRole("listitem", { name: /Carl/ });
     await fireEvent.click(within(carl).getByRole("button", { name: "Entsperren" }));
     expect(sperreKonto).toHaveBeenCalledWith("konto00002", false);
 

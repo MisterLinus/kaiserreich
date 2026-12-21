@@ -124,6 +124,10 @@ pub struct Statistik {
     pub mit_bild: usize,
     pub lebewesen: Lebewesenzahl,
     pub meistverlinkt: Vec<Platz>,
+    /// Alle Verlinkungen zusammen: je Artikel, wie viele andere auf ihn
+    /// verweisen (0.4.1, für „im Schnitt … je Artikel“).
+    #[serde(default)]
+    pub verlinkungen: u64,
     pub ohne_eigene_verweise: usize,
     pub zeit: Zeitzahl,
     pub zuletzt: Vec<Platz>,
@@ -289,6 +293,7 @@ impl Wiki<'_> {
 
         // Das Netz der Verweise.
         let mut verlinkt: Vec<(&Eintrag, usize)> = alle.iter().map(|e| (*e, self.verlinkt(e))).filter(|(_, n)| *n > 0).collect();
+        s.verlinkungen = verlinkt.iter().map(|(_, n)| *n as u64).sum();
         verlinkt.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| vergleich(&a.0.titel, &b.0.titel)));
         s.meistverlinkt = verlinkt.iter().take(RANGLISTE).map(|(e, n)| self.platz(e, *n as u64)).collect();
         s.ohne_eigene_verweise = alle.iter().filter(|e| e.verweise.is_empty() && !e.ist_kalender).count();
@@ -424,6 +429,7 @@ impl Statistik {
         self.woerter += andere.woerter;
         self.mit_bild += andere.mit_bild;
         self.ohne_eigene_verweise += andere.ohne_eigene_verweise;
+        self.verlinkungen += andere.verlinkungen;
         self.lebewesen.lebendig += andere.lebewesen.lebendig;
         self.lebewesen.tot += andere.lebewesen.tot;
         self.lebewesen.unbekannt += andere.lebewesen.unbekannt;
@@ -467,7 +473,10 @@ impl Statistik {
         if !self.meistverlinkt.is_empty() {
             t.push_str("\n### Meistverlinkt\n\n");
             for p in &self.meistverlinkt {
-                t.push_str(&format!("- {} ({}-mal)\n", p.titel, p.zahl));
+                t.push_str(&format!("- {} ({} Verlinkungen)\n", p.titel, p.zahl));
+            }
+            if self.artikel > 0 {
+                t.push_str(&format!("\nIm Schnitt {} Verlinkungen je Artikel.\n", format!("{:.1}", self.verlinkungen as f64 / self.artikel as f64).replace('.', ",")));
             }
         }
         t.push_str(&format!(

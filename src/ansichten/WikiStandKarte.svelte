@@ -26,6 +26,7 @@
     };
   });
 
+  const megabyte = (b: number) => (b >= 1e9 ? `${(b / 1e9).toLocaleString("de-DE", { maximumFractionDigits: 1 })} GB` : `${Math.max(1, Math.round(b / 1e6)).toLocaleString("de-DE")} MB`);
   const datum = (sek: number) => new Date(sek * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
 
   async function abgleichen() {
@@ -54,7 +55,14 @@
     <Hinweis art="warnung">{lage.problem}</Hinweis>
   {/if}
   {#if lage?.laeuft === "laden" && lage.gesamt > 0}
-    <p data-testid="laden-fortschritt">Lade: {lage.fertig.toLocaleString("de-DE")} von {lage.gesamt.toLocaleString("de-DE")} Teilen</p>
+    {@const anteil = Math.floor((lage.fertig / lage.gesamt) * 100)}
+    <!-- 0.4.1: Größe und Fortschritt. Die ganze Größe kennt erst der letzte
+         Teil; bis dahin schätzt die App sie aus dem schon Geladenen. -->
+    <p data-testid="laden-fortschritt">
+      Lädt {lage.fertig > 0 && lage.bytes ? `etwa ${megabyte((lage.bytes / lage.fertig) * lage.gesamt)}` : "das Wiki"}, {anteil} % fertig
+      <span class="leise klein">({lage.fertig.toLocaleString("de-DE")} von {lage.gesamt.toLocaleString("de-DE")} Teilen{lage.bytes ? `, ${megabyte(lage.bytes)} da` : ""})</span>
+    </p>
+    <progress max={lage.gesamt} value={lage.fertig}></progress>
   {/if}
   <div class="reihe">
     <Knopf onclick={abgleichen} disabled={beschaeftigt || !!lage?.laeuft}>{beschaeftigt ? "Schaue nach …" : "Jetzt nachsehen"}</Knopf>
@@ -65,6 +73,9 @@
 </Karte>
 
 <style>
+  progress {
+    width: 100%;
+  }
   .reihe {
     display: flex;
     align-items: center;

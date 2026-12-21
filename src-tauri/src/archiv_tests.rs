@@ -179,7 +179,7 @@ impl Welt {
         let mut geladen = 0;
         let e = hole_wiki(&self.fern(), &s.daten, &s.sitzung, jetzt(), &mut |f, _| {
             geladen = f
-        })
+        }, &mut |_| {})
         .unwrap();
         (e, geladen)
     }

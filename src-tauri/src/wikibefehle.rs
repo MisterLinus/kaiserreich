@@ -594,7 +594,9 @@ pub(crate) async fn wiki_bild_sichern(app: AppHandle, zustand: State<'_, Zustand
     let Some(ziel) = dialog.blocking_save_file().and_then(|w| w.into_path().ok()) else {
         return Ok(None);
     };
-    std::fs::copy(&echt, &ziel).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    // Entschlüsselt: Draußen soll ein ganz normales Bild liegen.
+    let bytes = kaiserreich_kern::ablage::lies_bytes(&echt)?;
+    std::fs::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 

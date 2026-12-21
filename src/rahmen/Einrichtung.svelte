@@ -67,6 +67,8 @@
   const anpassung = $derived<Einrichtungsanpassung>(start.anpassung ?? (rolle === "admin" ? stand?.admin : stand?.spieler) ?? {});
   const fortschritt = $derived<Einrichtungsfortschritt>(stand?.stand ?? {});
   const schritt = $derived(phase === "schritt" ? liste[stelle] : undefined);
+  /** Beim ersten Start der Spielleitung: die Wahl „Wie fängst du an?“. */
+  const wegwahl = $derived((z.ersteinrichtung || vorschau) && rolle === "admin");
   const emp = $derived(schritt ? empfehlung(schritt, anpassung, umgebung) : null);
   const titelZeile = $derived(
     phase === "schritt" && schritt
@@ -436,6 +438,13 @@
             }}
             zurueck={() => (phase = "start")}
           />
+        {:else if phase === "start" && wegwahl}
+          <!-- 0.4.1: Beim ersten Start nur ein Satz und die drei Wege, ohne
+               zweite Karte und ohne doppelten „Weiter“. -->
+          <p class="gruss">
+            {willkommen || "Schön, dass du da bist. In wenigen Schritten ist Kaiserreich bereit."}
+            <span class="leise">Alles lässt sich später in den Einstellungen ändern.</span>
+          </p>
         {:else if phase === "start"}
           <Karte titel="Willkommen">
             {#if willkommen}
@@ -450,7 +459,8 @@
               Assistenten startest du dort jederzeit erneut.
             </p>
           </Karte>
-          {#if (z.ersteinrichtung || vorschau) && rolle === "admin"}
+        {/if}
+        {#if phase === "start" && wegwahl}
             <h2 class="frage">Wie fängst du an?</h2>
             <div class="wege">
               <Karte titel="Neu als Spielleitung">
@@ -474,7 +484,6 @@
                 >
               </Karte>
             </div>
-          {/if}
         {:else if phase === "stufe"}
           <h2 class="frage">Wie gründlich möchtest du einrichten?</h2>
           <div class="stufen">
@@ -569,7 +578,7 @@
       {:else if phase === "start" || phase === "fortsetzen"}
         <Knopf art="still" onclick={vorschau ? schliesse : ueberspringeAlles}>{z.ersteinrichtung && !vorschau ? "Einrichtung überspringen" : "Schließen"}</Knopf>
         <span class="platz"></span>
-        {#if phase === "start"}<Knopf art="haupt" onclick={beginneNeu}>Weiter</Knopf>{/if}
+        {#if phase === "start" && !wegwahl}<Knopf art="haupt" onclick={beginneNeu}>Weiter</Knopf>{/if}
       {:else if phase === "fertig"}
         <span class="platz"></span>
         {#if stufenlauf && stufe && stufe !== "voll"}
@@ -702,6 +711,15 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
     gap: var(--abstand-3);
+  }
+  /* Lange Knopftexte brechen um, statt aus der Karte zu ragen (0.4.1). */
+  .wege :global(button) {
+    white-space: normal;
+    max-width: 100%;
+    text-align: center;
+  }
+  .gruss {
+    margin: 0;
   }
   .stufen {
     display: grid;

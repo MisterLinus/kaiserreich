@@ -8,7 +8,7 @@
   // sich oben rechts ausschalten.
   import { untrack, type Snippet } from "svelte";
   import { holeZustand } from "../lib/zustand.svelte";
-  import { beendeTor, ladeSzenenskript, merkeTon, setzeSzene, tonAn, tor, type Szene } from "../lib/tor.svelte";
+  import { beendeTor, gemerkteLautstaerke, ladeSzenenskript, merkeLautstaerke, merkeTon, setzeSzene, tonAn, tor, type Szene } from "../lib/tor.svelte";
 
   let { children }: { children?: Snippet } = $props();
 
@@ -25,6 +25,16 @@
 
   let szene: Szene | null = null;
 
+  /** 0.4.1: dieselbe Lautstärke wie die Menümusik. */
+  const lautstaerke = $derived(z.menue?.einstellung.lautstaerke ?? gemerkteLautstaerke());
+  $effect(() => {
+    if (z.menue) merkeLautstaerke(z.menue.einstellung.lautstaerke);
+  });
+  $effect(() => {
+    void lautstaerke;
+    untrack(() => szene)?.volume?.(lautstaerke / 100);
+  });
+
   $effect(() => {
     const t = setTimeout(() => (wartezeitUm = true), 1500);
     return () => clearTimeout(t);
@@ -40,7 +50,7 @@
     const reduced = ruhig();
     let vorbei = false;
     ladeSzenenskript()
-      .then(() => window.Graugraben!(ziel, { reduced, onBlack: () => beendeTor() }))
+      .then(() => window.Graugraben!(ziel, { reduced, volume: untrack(() => lautstaerke) / 100, onBlack: () => beendeTor() }))
       .then((neu) => {
         if (vorbei) {
           neu.destroy();

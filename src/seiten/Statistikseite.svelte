@@ -123,7 +123,7 @@
       </p>
     </div>
     <div class="knoepfe">
-      <Knopf art="still" onclick={kopiere}>{kopiert ? "Kopiert" : "Als Text für die KI kopieren"}</Knopf>
+      {#if sl}<Knopf art="still" onclick={kopiere}>{kopiert ? "Kopiert" : "Als Text für die KI kopieren"}</Knopf>{/if}
       <Knopf art="still" aria-pressed={anpassen} onclick={() => (anpassen = !anpassen)}>Kacheln anpassen</Knopf>
     </div>
   </header>
@@ -150,7 +150,7 @@
           {/each}
         </div>
       {/if}
-      <div><Knopf art="still" onclick={() => speichere(null)}>Wie ab Werk</Knopf></div>
+      <div><Knopf art="still" onclick={() => speichere(null)}>Auf Standard setzen</Knopf></div>
     </section>
   {/if}
 
@@ -192,25 +192,29 @@
     {@const s = stat}
     <div class="kacheln">
       {#each kacheln as id (id)}
-        <section class="kachel" data-kachel={id} aria-label={name(id)}>
+        <section class="kachel" class:breit={KACHELN.find((k) => k.id === id)?.breit} data-kachel={id} aria-label={name(id)}>
           <h3>{name(id)}</h3>
           {#if id === "kategorien"}
             {@const max = Math.max(1, ...s.kategorien.map((k) => k.anzahl))}
             <p class="gross">{zahl(s.artikel)} <span class="leise klein">Artikel</span></p>
-            <ul class="balken">
+            <!-- 0.4.1: Je Kategorie ein Block; die Blöcke stehen nebeneinander,
+                 wenn die Seite breit genug ist. -->
+            <ul class="kategorienraster">
               {#each s.kategorien as k (k.kennung)}
                 <li>
-                  <button type="button" class="verweis" onclick={() => z.flaeche.zeige(kategorieseite(bereich, k.kennung))}>{k.name}</button>
-                  <span class="leiste"><span style:width={breite(k.anzahl, max)}></span></span>
-                  <span class="wert">{zahl(k.anzahl)}</span>
+                  <div class="balken-zeile">
+                    <button type="button" class="verweis" onclick={() => z.flaeche.zeige(kategorieseite(bereich, k.kennung))}>{k.name}</button>
+                    <span class="leiste"><span style:width={breite(k.anzahl, max)}></span></span>
+                    <span class="wert">{zahl(k.anzahl)}</span>
+                  </div>
+                  {#if k.unter.length > 1}
+                    <div class="unter">
+                      {#each k.unter as u (u.name)}
+                        <button type="button" class="verweis klein" onclick={() => z.flaeche.zeige(kategorieseite(bereich, k.kennung, u.name))}>{u.name} {zahl(u.anzahl)}</button>
+                      {/each}
+                    </div>
+                  {/if}
                 </li>
-                {#if k.unter.length > 1}
-                  <li class="unter">
-                    {#each k.unter as u (u.name)}
-                      <button type="button" class="verweis klein" onclick={() => z.flaeche.zeige(kategorieseite(bereich, k.kennung, u.name))}>{u.name} {zahl(u.anzahl)}</button>
-                    {/each}
-                  </li>
-                {/if}
               {/each}
             </ul>
             {#if s.ohne_kategorie}<p class="leise klein">{zahl(s.ohne_kategorie)} ohne bekannte Kategorie</p>{/if}
@@ -219,7 +223,11 @@
             <p class="leise klein">Im Schnitt {zahl(s.artikel ? Math.round(s.woerter / s.artikel) : 0)} je Artikel.</p>
             {@render rangliste(s.laengste, (p) => `${zahl(p.zahl)} Wörter`)}
           {:else if id === "meistverlinkt"}
-            {@render rangliste(s.meistverlinkt, (p) => `${zahl(p.zahl)} Artikel verweisen hierher`)}
+            {#if s.verlinkungen !== undefined}
+              <p class="gross">{zahl(s.verlinkungen)} <span class="leise klein">Verlinkungen</span></p>
+              <p class="leise klein">Im Schnitt {(s.artikel ? s.verlinkungen / s.artikel : 0).toLocaleString("de-DE", { maximumFractionDigits: 1 })} je Artikel.</p>
+            {/if}
+            {@render rangliste(s.meistverlinkt, (p) => `${zahl(p.zahl)} ${p.zahl === 1 ? "Verlinkung" : "Verlinkungen"}`)}
           {:else if id === "verwaist" && s.werkstatt}
             <p class="gross">{@render zahlknopf(s.werkstatt.verwaist, "Verwaiste Artikel", { art: "verwaist" })} <span class="leise klein">von {zahl(s.artikel)}</span></p>
             <p class="leise klein">Auf diese Artikel verweist kein anderer, und sie hängen unter keinem anderen Artikel.</p>
@@ -448,7 +456,29 @@
     align-items: center;
     gap: var(--abstand-2);
   }
-  .balken li.unter {
+  .kachel.breit {
+    grid-column: 1 / -1;
+  }
+  .kategorienraster {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
+    gap: var(--abstand-3) var(--abstand-5, 2rem);
+  }
+  .kategorienraster li {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  .balken-zeile {
+    display: grid;
+    grid-template-columns: minmax(6rem, 10rem) 1fr auto;
+    align-items: center;
+    gap: var(--abstand-2);
+  }
+  .unter {
     display: flex;
     flex-wrap: wrap;
     gap: var(--abstand-1) var(--abstand-3);

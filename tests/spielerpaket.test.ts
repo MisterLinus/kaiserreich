@@ -92,7 +92,7 @@ describe("Spielerpaket in der Kontenübersicht", () => {
       })[k]!,
     );
     render(MitKomponente, { zustand: zustand(offen), komponente: SpielerkontenKarte });
-    const zeile = async (name: RegExp) => within(await screen.findByRole("row", { name }));
+    const zeile = async (name: RegExp) => within(await screen.findByRole("listitem", { name }));
     expect((await zeile(/Bena/)).getByTestId("paketstand").textContent).toContain("noch keins");
     await waitFor(async () => expect((await zeile(/Carl/)).getByTestId("paketstand").textContent).toContain("3 Artikel seitdem geändert"));
     expect((await zeile(/Dora/)).getByTestId("paketstand").textContent, "nach einem Zwangs-Reset").toContain("braucht ein neues Paket");

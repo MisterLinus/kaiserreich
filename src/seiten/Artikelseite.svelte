@@ -30,6 +30,7 @@
     kalenderseite,
     kalenderansicht,
     besucht,
+    bildausschnitt,
     initiale,
     kategorieseite,
     merkeBesuch,
@@ -39,6 +40,7 @@
     historikseite,
     standart,
     textstaende,
+    uebersichten,
     weltjahr,
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
@@ -129,7 +131,7 @@
   );
   const steckbriefDa = $derived(leser.steckbrief && (!leser.lesemodus || !!einst.steckbrief_im_lesemodus));
   const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
-  const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ) : null);
+  const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ, uebersichten[bereich]?.kategorien.find((k) => k.name === (a!.kategorie ?? a!.typ) || k.kennung === a!.typ)?.symbol) : null);
   /** Nummern im Inhalt: 01, 02 für die oberste Ebene, a, b darunter. */
   const marken = $derived.by(() => {
     const liste = a?.inhalt ?? [];
@@ -450,7 +452,7 @@
           <Knopf art="haupt" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
         {:else if a.ist_historik}
           <Knopf art="haupt" data-seite={historikseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(historikseite(bereich, kennung), e)}>Historikbaum öffnen</Knopf>
-        {:else if a.typ === "familien" && !leser.lesemodus}
+        {:else if a.typ === "familien" && !leser.lesemodus && z.darfVerwalten}
           <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
         {/if}
         {#if a.ist_kalender}
@@ -459,12 +461,15 @@
         {#if a.ist_kalender && z.darfVerwalten && !leser.lesemodus}
           <Knopf art="still" data-seite={kalenderseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(kalenderseite(bereich, kennung), e)}>Kalender bearbeiten</Knopf>
         {/if}
-        {#if !leser.lesemodus}
+        {#if !leser.lesemodus && z.darfVerwalten}
           <Knopf art="neben" data-seite={bearbeitungsseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
           {#if z.darfVerwalten && !a.ist_stammbaum}
             <details class="mehr">
               <summary aria-label="Weitere Schritte für diesen Artikel" title="Mehr">…</summary>
               <div class="mehrliste">
+                {#if a.bild}
+                  <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(bildausschnitt(bereich, kennung), e))}>Bildausschnitt ändern</Knopf>
+                {/if}
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(true))}>Leeren und aus Zwischenablage einfügen</Knopf>
               </div>

@@ -6,6 +6,8 @@
 /** Was das Skript `public/anmeldung/szene.js` zurückgibt. */
 export interface Szene {
   audio(an: boolean): void;
+  /** Gesamtlautstärke 0 bis 1 (0.4.1). */
+  volume?(wert: number): void;
   music(an: boolean): void;
   open(): void;
   reset(): void;
@@ -15,6 +17,8 @@ export interface Szene {
 export interface SzenenOptionen {
   onBlack?: () => void;
   reduced?: boolean;
+  /** Gesamtlautstärke 0 bis 1 (0.4.1). */
+  volume?: number;
 }
 
 declare global {
@@ -87,4 +91,26 @@ export function ladeSzenenskript(): Promise<void> {
     document.head.append(skript);
   });
   return laden;
+}
+
+const LAUTSTAERKE = "kaiserreich.anmeldung.lautstaerke";
+
+/** 0.4.1: Die Lautstärke des Hauptmenüs gilt auch fürs Tor. Vor der
+    Anmeldung sind die Einstellungen verschlossen, deshalb merkt sich das
+    Gerät den letzten Wert (0 bis 100). */
+export function gemerkteLautstaerke(): number {
+  try {
+    const w = Number(localStorage.getItem(LAUTSTAERKE));
+    return localStorage.getItem(LAUTSTAERKE) !== null && Number.isFinite(w) ? Math.min(100, Math.max(0, w)) : 40;
+  } catch {
+    return 40;
+  }
+}
+
+export function merkeLautstaerke(wert: number) {
+  try {
+    localStorage.setItem(LAUTSTAERKE, String(Math.round(wert)));
+  } catch {
+    // Ohne Speicher gilt beim nächsten Start der Standard.
+  }
 }

@@ -51,14 +51,17 @@ describe("Auswahl der Kacheln", () => {
   it("ab Werk fünf, für Spieler ohne Werkstatt-Kacheln", () => {
     expect(sichtbareKacheln(null, true)).toEqual(AB_WERK);
     expect(sichtbareKacheln(null, false)).toEqual(["kategorien", "woerter", "meistverlinkt", "zuletzt"]);
-    expect(sichtbareKacheln(["zeit", "unbekannt", "zeit", "staende"], false)).toEqual(["zeit"]);
+    expect(sichtbareKacheln(["meistgelesen", "unbekannt", "meistgelesen", "staende"], false)).toEqual(["meistgelesen"]);
+    // 0.4.1: Die Zeitdaten sind vorerst für alle aus, Bilder und Verweise nur für die Spielleitung.
+    expect(sichtbareKacheln(["zeit", "bilder", "netz", "lebewesen"], false)).toEqual([]);
+    expect(sichtbareKacheln(["zeit", "bilder", "netz", "lebewesen"], true)).toEqual(["bilder", "netz", "lebewesen"]);
     expect(weitereKacheln(sichtbareKacheln(null, false), false).some((k) => k.nurSpielleitung)).toBe(false);
   });
   it("verschiebt und behält verborgene Kacheln beim Speichern als Spieler", () => {
     expect(verschiebe(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
     expect(verschiebe(["a", "b"], "a", -1)).toEqual(["a", "b"]);
-    expect(mitVerborgenen(null, ["zeit"], false)).toEqual(["zeit", "verwaist"]);
-    expect(mitVerborgenen(null, ["zeit"], true)).toEqual(["zeit"]);
+    expect(mitVerborgenen(null, ["meistgelesen"], false)).toEqual(["meistgelesen", "verwaist"]);
+    expect(mitVerborgenen(null, ["meistgelesen"], true)).toEqual(["meistgelesen"]);
   });
 });
 
@@ -77,10 +80,11 @@ describe("Statistik-Seite (Schritt 13)", () => {
   });
 
   it("Spieler sehen keine Werkstatt-Kacheln, auch wenn sie gespeichert sind", async () => {
-    z.statistikkacheln = ["staende", "geheim", "zeit", "verwaist"];
+    z.statistikkacheln = ["staende", "geheim", "meistgelesen", "verwaist"];
     vi.mocked(ladeStatistik).mockResolvedValue(statistik(false));
     render(Statistikseite, { bereich: "b" });
-    await waitFor(() => expect(kachelnamen()).toEqual(["zeit"]));
+    await waitFor(() => expect(kachelnamen()).toEqual(["meistgelesen"]));
+    expect(screen.queryByRole("button", { name: "Als Text für die KI kopieren" }), "nur für die Spielleitung").toBeNull();
     expect(screen.queryByText(/Stand 1252/)).toBeNull();
   });
 
@@ -91,7 +95,9 @@ describe("Statistik-Seite (Schritt 13)", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Kacheln anpassen" }));
     await fireEvent.click(screen.getByRole("button", { name: "Wörter und längste Artikel nach vorn" }));
     expect(setzeStatistikkacheln).toHaveBeenCalledWith(["woerter", "kategorien", "meistverlinkt", "verwaist", "zuletzt"]);
-    await fireEvent.click(screen.getByRole("button", { name: "+ Zeitdaten und Abschnitte der Welt" }));
-    expect(setzeStatistikkacheln).toHaveBeenLastCalledWith(["kategorien", "woerter", "meistverlinkt", "verwaist", "zuletzt", "zeit"]);
+    expect(screen.queryByRole("button", { name: "+ Zeitdaten und Abschnitte der Welt" }), "vorerst aus").toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "+ Bilder" }));
+    expect(setzeStatistikkacheln).toHaveBeenLastCalledWith(["kategorien", "woerter", "meistverlinkt", "verwaist", "zuletzt", "bilder"]);
+    expect(screen.getByRole("button", { name: "Auf Standard setzen" })).toBeTruthy();
   });
 });

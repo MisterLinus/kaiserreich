@@ -40,6 +40,15 @@ export function symbol(kategorie: string, unter?: string | null, gewaehlt?: stri
   return (unter ? SYMBOLE[`${k}--${kurzform(unter)}`] : undefined) ?? SYMBOLE[k] ?? SYMBOLE["sonstiges"];
 }
 
+/** 0.4.1: Der Name des Symbols, das ohne eigene Wahl zum Namen passt, oder
+    null, wenn nur „Sonstiges“ passt. Beim Umbenennen wird es festgehalten,
+    damit das Bild nicht verloren geht. */
+export function symbolschluessel(kategorie: string, unter?: string | null): string | null {
+  const k = kurzform(kategorie);
+  if (unter && SYMBOLE[`${k}--${kurzform(unter)}`]) return `${k}--${kurzform(unter)}`;
+  return SYMBOLE[k] ? k : null;
+}
+
 /** Alle Symbole, die sich für Kategorien wählen lassen, nach Namen. */
 export const SYMBOLNAMEN: string[] = Object.keys(SYMBOLE).sort();
 /** Adresse eines Symbols nach seinem Namen. */
@@ -52,7 +61,10 @@ export const symbolname = (name: string): string =>
     .join(" › ");
 
 /** Das Platzhalterbild einer Kategorie, für Artikel ohne eigenes Bild. */
-export const platzhalterbild = (kategorie: string): string | null => PLATZHALTER[kurzform(kategorie)] ?? null;
+/** Das Platzhalterbild einer Kategorie. 0.4.1: Passt der Name zu keinem,
+    hilft das gewählte Symbol (nach einem Umbenennen festgehalten). */
+export const platzhalterbild = (kategorie: string, symbol?: string | null): string | null =>
+  PLATZHALTER[kurzform(kategorie)] ?? (symbol ? PLATZHALTER[symbol.split("--")[0]] : undefined) ?? null;
 
 export const schmuckteil = (teil: "kapitelmarke" | "trennlinie" | "rahmen-ecke" | "feder"): string => SCHMUCK[teil];
 
@@ -95,7 +107,8 @@ export const kalenderseite = (bereich: string, kennung: string) => `kalender:${b
 /** Ein Kalender zum Durchblättern (Jahres- und Monatsansicht). */
 export const kalenderansicht = (bereich: string, kennung: string) => `kalenderansicht:${bereich}:${kennung}`;
 export const wikieinstellungen = (bereich: string) => `wikieinstellungen:${bereich}`;
-export const bildausschnitt = (bereich: string) => `bildausschnitt:${bereich}`;
+/** Das Werkzeug für Bildausschnitte; mit Kennung gleich beim Bild dieses Artikels (0.4.1). */
+export const bildausschnitt = (bereich: string, kennung?: string) => `bildausschnitt:${bereich}${kennung ? `:${kennung}` : ""}`;
 /** Der Abgleich nach einem erneuten Kanka-Import. */
 export const kankaabgleich = (bereich: string) => `kankaabgleich:${bereich}`;
 /** Die Suchseite, wahlweise mit einem Suchtext. */
@@ -118,7 +131,7 @@ export type Wikiseite =
   | { art: "listen"; bereich: string }
   | { art: "leseecke"; bereich: string }
   | { art: "statistik"; bereich: string }
-  | { art: "bildausschnitt"; bereich: string }
+  | { art: "bildausschnitt"; bereich: string; kennung?: string }
   | { art: "kankaabgleich"; bereich: string }
   | { art: "suche"; bereich: string; text: string };
 
@@ -131,6 +144,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
     return { art, bereich, kategorie: teile[2], unter: teile[3] !== undefined ? decodeURIComponent(teile.slice(3).join(":")) : null };
   }
   if ((art === "artikel" || art === "bearbeiten" || art === "stammbaum" || art === "historik" || art === "kalender" || art === "kalenderansicht" || art === "praesentation" || art === "sprecher") && teile[2]) return { art, bereich, kennung: teile[2] };
+  if (art === "bildausschnitt" && teile[2]) return { art, bereich, kennung: teile[2] };
   if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen" || art === "statistik") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
@@ -219,14 +233,45 @@ export function ladeUebersicht(bereich: string): Promise<Uebersicht> {
   return anfrage;
 }
 
+/**
+ * Spieler dürfen die Wiki-Einstellungen nicht schreiben, das Wiki kommt von
+ * der Spielleitung. Was sie fürs Lesen selbst einstellen (Schriftgröße,
+ * Sortierung und Ähnliches), merkt sich ihr Gerät (0.4.1). App.svelte schaltet
+ * das an, sobald ein Spieler angemeldet ist.
+ */
+export const spielergeraet = $state<{ an: boolean; werte: Record<string, Partial<Wikieinstellungen>> }>({ an: false, werte: liesSpielergeraet() });
+const SPIELERGERAET = "kaiserreich.wiki-lesen";
+/** Was Spieler für sich einstellen dürfen. */
+export const SPIELER_DARF: (keyof Wikieinstellungen)[] = ["schriftgrad", "sortierung", "je_seite", "unterkategorien", "initialen", "steckbrief_im_lesemodus"];
+
+function liesSpielergeraet(): Record<string, Partial<Wikieinstellungen>> {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(SPIELERGERAET) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
 /** Die Wiki-Einstellungen eines Arbeitsbereichs, mit den Vorgaben ergänzt. */
 export function wikieinstellungenVon(bereich: Arbeitsbereich | null | undefined): Wikieinstellungen {
-  return { ...WIKI_VORGABEN, ...(bereich?.einstellungen?.wiki ?? {}) };
+  const eigen = spielergeraet.an && bereich?.id ? (spielergeraet.werte[bereich.id] ?? {}) : {};
+  return { ...WIKI_VORGABEN, ...(bereich?.einstellungen?.wiki ?? {}), ...eigen };
 }
 
 /** Speichert geänderte Wiki-Einstellungen und übernimmt sie sofort in den Arbeitsbereich. */
 export async function aendereWiki(bereich: Arbeitsbereich, aenderung: Partial<Wikieinstellungen>): Promise<string | null> {
   if (!bereich.id) return "Dieser Arbeitsbereich hat keine Kennung.";
+  if (spielergeraet.an) {
+    const eigen = { ...(spielergeraet.werte[bereich.id] ?? {}) } as Record<string, unknown>;
+    for (const [k, v] of Object.entries(aenderung)) if ((SPIELER_DARF as string[]).includes(k)) eigen[k] = v;
+    spielergeraet.werte[bereich.id] = eigen as Partial<Wikieinstellungen>;
+    try {
+      localStorage.setItem(SPIELERGERAET, JSON.stringify(spielergeraet.werte));
+    } catch {
+      // Ohne Speicher gilt es bis zum Neustart.
+    }
+    return null;
+  }
   const vorher = wikieinstellungenVon(bereich);
   const neu = { ...vorher, ...aenderung };
   if (bereich.einstellungen) bereich.einstellungen.wiki = neu;

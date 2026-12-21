@@ -105,6 +105,12 @@ describe("Verwalten nur für den Admin", () => {
     const sieht = rolle === "admin";
     it(`${sieht ? "zeigt" : "verbirgt"} „In den Papierkorb“ in der Auswahl für ${rolle === "admin" ? "den Admin" : "Spieler"}`, async () => {
       render(MitSeite, { zustand: zustand(rolle), seite: "kategorie:bereich1:lebewesen" });
+      // 0.4.1: Spieler bekommen das Auswählen gar nicht erst.
+      if (!sieht) {
+        await screen.findAllByRole("link");
+        expect(screen.queryByRole("button", { name: "Auswählen" })).toBeNull();
+        return;
+      }
       (await screen.findByRole("button", { name: "Auswählen" })).click();
       await screen.findByRole("region", { name: "Umhängen" });
       expect(!!screen.queryByRole("button", { name: "In den Papierkorb" })).toBe(sieht);
@@ -134,6 +140,35 @@ describe("Verwalten nur für den Admin", () => {
       z.fuehreAus("editor.ersetzen");
       await new Promise((r) => setTimeout(r, 20));
       expect(!!screen.queryByRole("region", { name: "Suchen und Ersetzen" })).toBe(rolle === "admin");
+    });
+  }
+});
+
+// Abnahme 0.4.1: Spieler sehen nirgends Bearbeiten, Anlegen oder
+// Werkstatt-Seiten; die Spielleitung sieht alles wie bisher.
+describe("Spielerversion ohne Werkstatt (0.4.1)", () => {
+  for (const rolle of ["admin", "spieler"] as const) {
+    const sieht = rolle === "admin";
+    it(`${sieht ? "zeigt" : "verbirgt"} Bearbeiten am Artikel für ${rolle === "admin" ? "den Admin" : "Spieler"}`, async () => {
+      render(MitSeite, { zustand: zustand(rolle), seite: "artikel:bereich1:anna00001" });
+      await screen.findByText("Anna mahlt Korn.");
+      expect(!!screen.queryByRole("button", { name: /Bearbeiten/ })).toBe(sieht);
+    });
+
+    it(`${sieht ? "zeigt" : "verbirgt"} Anlegen und Werkstatt in der Seitenleiste für ${rolle === "admin" ? "den Admin" : "Spieler"}`, async () => {
+      const z = zustand(rolle);
+      z.bereiche = [{ id: "bereich1", name: "Welt", einstellungen: { wiki: {} } } as never];
+      z.flaeche.zeige("bereich:bereich1");
+      const { default: Seitenleiste } = await import("../src/rahmen/Seitenleiste.svelte");
+      const { default: MitKomponente } = await import("./hilfen/MitKomponente.svelte");
+      render(MitKomponente, { zustand: z, komponente: Seitenleiste });
+      await screen.findByText("Statistiken");
+      for (const name of ["Neuen Eintrag anlegen", "Kategorien und Felder", "Listen", "Verlinkung"]) {
+        expect(!!screen.queryByText(new RegExp(name)), name).toBe(sieht);
+      }
+      if (!sieht) {
+        for (const name of ["Gesichertes", "Papierkorb"]) expect(screen.queryByText(name), name).toBeNull();
+      }
     });
   }
 });

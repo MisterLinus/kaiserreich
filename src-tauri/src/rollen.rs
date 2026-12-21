@@ -106,6 +106,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "wiki_suchfilter",
     "wiki_liste",
     "wiki_artikel",
+    // 0.4.1: Bilder, die er sieht, darf ein Spieler bei sich ablegen.
+    "wiki_bild_sichern",
     "wiki_zuletzt",
     "wiki_kinder",
     "wiki_zufall",
@@ -308,6 +310,8 @@ mod tests {
             "feedback_bild_einfuegen",
             "feedback_bild_entfernen",
             "feedback_entwurf_verwerfen",
+            // 0.4.1: ein sichtbares Bild als Kopie außerhalb des Wikis ablegen.
+            "wiki_bild_sichern",
             // Aussehen, Hauptmenü und Startseite dieses Geräts (15).
             "aussehen_speichern",
             "hauptmenue_speichern",

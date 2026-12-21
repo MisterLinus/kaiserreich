@@ -26,7 +26,7 @@ function fogTexture(){
  }
  g.putImageData(im,0,0);return c;
 }
-window.Graugraben=async function(canvas,{onBlack=()=>{},reduced=matchMedia('(prefers-reduced-motion: reduce)').matches}={}){
+window.Graugraben=async function(canvas,{onBlack=()=>{},reduced=matchMedia('(prefers-reduced-motion: reduce)').matches,volume=1}={}){
  const images={};
  await Promise.all(files.map(async name=>{
    let img=new Image();img.src=new URL('ebenen/'+name+'.png',base).href;await img.decode();images[name]=img;
@@ -37,10 +37,11 @@ window.Graugraben=async function(canvas,{onBlack=()=>{},reduced=matchMedia('(pre
  const dust=Array.from({length:148},()=>[rand(),rand(),rand(),rand()]);
  const tracks=['wind','tor','melodie'].map(n=>new Audio(new URL('ton/'+n+'.wav',base).href));
  tracks[0].loop=tracks[2].loop=true;
- let music=true;
+ let music=true,master=Math.min(1,Math.max(0,volume));
  const setLevels=(q,s)=>{
-   tracks[0].volume=.45*(1-q)*(1-ramp(s,reduced?0:3.2,reduced ? .46:4.8));
-   tracks[2].volume=music ? .47*(1-q)*(1-ramp(s,0,reduced ? .46:1.75)):0;
+   tracks[1].volume=master;
+   tracks[0].volume=master*.45*(1-q)*(1-ramp(s,reduced?0:3.2,reduced ? .46:4.8));
+   tracks[2].volume=music ? master*.47*(1-q)*(1-ramp(s,0,reduced ? .46:1.75)):0;
  };
  let sound=false,origin=performance.now(),start=null,raf,ended=false,dead=false;
  let mx=0,my=0,px=0,py=0,last=origin,quietAt=31+rand()*22,quakeAt=10+rand()*8;
@@ -369,6 +370,7 @@ window.Graugraben=async function(canvas,{onBlack=()=>{},reduced=matchMedia('(pre
  frame(origin);
  return {
    audio(on){sound=!!on;if(!sound)tracks.forEach(a=>a.pause());else if(!ended&&!dead){setLevels(0,-1);play(tracks[0]);play(tracks[2]);if(start!==null&&!reduced){tracks[1].currentTime=(performance.now()-start)/1000;play(tracks[1])}}},
+   volume(v){master=Math.min(1,Math.max(0,+v||0));if(sound&&!ended)setLevels(0,-1);else tracks[1].volume=master},
    music(on){music=!!on;if(!music)tracks[2].volume=0;else if(sound&&!ended)setLevels(0,-1)},
    open(){if(dead||ended||start!==null)return;start=performance.now();if(sound&&!reduced){tracks[1].currentTime=0;play(tracks[1])}if(reduced)raf=requestAnimationFrame(frame)},
    reset(){if(dead)return;cancelAnimationFrame(raf);ended=false;start=null;origin=last=performance.now();quietAt=31+rand()*22;quakeAt=10+rand()*8;tracks[1].pause();if(sound){play(tracks[0]);play(tracks[2])}frame(origin)},

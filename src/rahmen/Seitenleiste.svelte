@@ -28,7 +28,36 @@
   const einst = $derived(wikieinstellungenVon(bereich));
   const uebersicht = $derived(bereich?.id ? uebersichten[bereich.id] : undefined);
   const kategorien = $derived(uebersicht?.kategorien.filter((k) => !k.ausgeblendet && k.anzahl > 0) ?? []);
-  const allgemeinOffen = $derived(!bereich || einst.allgemein_offen);
+  /**
+   * Was aufgeklappt ist, merkt sich die Spielleitung in den Wiki-Einstellungen.
+   * Spieler dürfen die nicht schreiben (0.4.1): Bei ihnen merkt es sich dieses
+   * Gerät. Die Überschriften „Wiki“ und „Arbeitsbereiche“ merkt sich immer das Gerät.
+   */
+  const MERKER = "kaiserreich.seitenleiste";
+  function liesMerker(): Record<string, boolean> {
+    try {
+      return JSON.parse(localStorage.getItem(MERKER) ?? "{}");
+    } catch {
+      return {};
+    }
+  }
+  let geraet = $state<Record<string, boolean>>(liesMerker());
+  function merke(schluessel: string, offen: boolean) {
+    geraet[schluessel] = offen;
+    try {
+      localStorage.setItem(MERKER, JSON.stringify(geraet));
+    } catch {
+      // Ohne Speicher gilt es bis zum Neustart.
+    }
+  }
+  const allgemeinOffen = $derived(!bereich || (z.darfVerwalten ? einst.allgemein_offen : (geraet[`${bereich.id}:allgemein`] ?? true)));
+  const wikiOffen = $derived(!bereich?.id || (geraet[`${bereich.id}:wiki`] ?? true));
+  const bereicheOffen = $derived(geraet["arbeitsbereiche"] ?? true);
+  /** Ist eine Kategorie aufgeklappt? */
+  function istOffen(kennung: string): boolean {
+    if (z.darfVerwalten) return einst.offen.includes(kennung);
+    return geraet[`${bereich?.id}:k:${kennung}`] ?? false;
+  }
 
   $effect(() => {
     const id = bereich?.id;
@@ -71,11 +100,14 @@
   }
 
   function schalteAllgemein() {
-    if (bereich) aendereWiki(bereich, { allgemein_offen: !einst.allgemein_offen });
+    if (!bereich) return;
+    if (z.darfVerwalten) aendereWiki(bereich, { allgemein_offen: !einst.allgemein_offen });
+    else merke(`${bereich.id}:allgemein`, !allgemeinOffen);
   }
 
   function schalteKategorie(kennung: string) {
     if (!bereich) return;
+    if (!z.darfVerwalten) return merke(`${bereich.id}:k:${kennung}`, !istOffen(kennung));
     const offen = einst.offen.includes(kennung) ? einst.offen.filter((k) => k !== kennung) : [...einst.offen, kennung];
     aendereWiki(bereich, { offen });
   }
@@ -124,7 +156,6 @@
       {#if z.darfVerwalten || (praesentationszahl[bereich.id] ?? 0) > 0}
         {@render eintrag(praesentationenseite(bereich.id), "Präsentationen", "")}
       {/if}
-      {@render eintrag(statistikseite(bereich.id), "Statistiken", "")}
     </ul>
   {/if}
   {#if bereich}
@@ -141,8 +172,10 @@
       <li><button type="button" onclick={() => z.zumMenue()}><span class="name">Hauptmenü</span></button></li>
       {@render eintrag(START, "Übersicht", "")}
       {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
-      {@render eintrag(GESICHERTES, "Gesichertes", "")}
-      {@render eintrag(PAPIERKORB, "Papierkorb", "")}
+      {#if z.darfVerwalten}
+        {@render eintrag(GESICHERTES, "Gesichertes", "")}
+        {@render eintrag(PAPIERKORB, "Papierkorb", "")}
+      {/if}
       {#if z.rolle === "admin"}
         {@render eintrag(FEEDBACK, "Feedback", z.feedbackNeu > 0 ? `${z.feedbackNeu} neu` : "")}
       {/if}
@@ -151,15 +184,20 @@
 
   {#if bereich?.id}
     {@const id = bereich.id}
-    <h2 class="bereichsname"><span class="unsichtbar">Wiki von </span>{bereich.name}</h2>
-    {#if uebersicht}
+    <h2 class="bereichsname klappbar">
+      <button type="button" class="pfeil-links" aria-expanded={wikiOffen} onclick={() => merke(`${id}:wiki`, !wikiOffen)}>
+        <span class="name"><span class="unsichtbar">Wiki von </span>{bereich.name}</span><span aria-hidden="true">{wikiOffen ? "▾" : "▸"}</span>
+      </button>
+    </h2>
+    {#if wikiOffen}
+    {#if uebersicht && z.darfVerwalten}
       <div class="neu"><NeuerEintrag bereich={id} kategorien={uebersicht.kategorien.filter((k) => !k.ausgeblendet)} /></div>
     {/if}
     <ul aria-label="Wiki">
       {@render eintrag(`bereich:${id}`, "Dashboard", "")}
       {#each kategorien as k (k.kennung)}
         {@const seite = kategorieseite(id, k.kennung)}
-        {@const offen = einst.offen.includes(k.kennung)}
+        {@const offen = istOffen(k.kennung)}
         {@const unter = k.unter.filter((u) => u.anzahl > 0 || immerDa(u.name))}
         <li>
           <div class="zeile">
@@ -188,19 +226,32 @@
           {/if}
         </li>
       {/each}
-      {@render eintrag(aufbauseite(id), "Kategorien und Felder", "")}
-      {@render eintrag(listenseite(id), "Listen", "")}
+      {#if z.darfVerwalten}
+        {@render eintrag(aufbauseite(id), "Kategorien und Felder", "")}
+        {@render eintrag(listenseite(id), "Listen", "")}
+      {/if}
       {#if z.darfVerwalten && !kategorien.some((k) => k.unter.some((u) => grundform(u.name) === "historikbaume"))}
         <!-- Gibt es die Unter-Kategorie noch nicht, legt dieser Eintrag sie an (Schritt 10). -->
         {@render eintrag(historikziel(id), "Historikbäume", "")}
       {/if}
-      {@render eintrag(verlinkungsseite(id), "Verlinkung", "")}
+      {#if z.darfVerwalten}
+        {@render eintrag(verlinkungsseite(id), "Verlinkung", "")}
+      {/if}
+      <!-- 0.4.1: unter „Verlinkung“, wie Linus es wollte. -->
+      {@render eintrag(statistikseite(id), "Statistiken", "")}
       {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "")}
     </ul>
+    {/if}
   {/if}
 
-  <h2>Arbeitsbereiche</h2>
-  {#if offene.length === 0}
+  <h2 class="klappbar">
+    <button type="button" class="pfeil-links" aria-expanded={bereicheOffen} onclick={() => merke("arbeitsbereiche", !bereicheOffen)}>
+      <span class="name">Arbeitsbereiche</span><span aria-hidden="true">{bereicheOffen ? "▾" : "▸"}</span>
+    </button>
+  </h2>
+  {#if !bereicheOffen}
+    <!-- zugeklappt -->
+  {:else if offene.length === 0}
     <p class="leise klein">Noch keiner vorhanden.</p>
   {:else}
     <ul>

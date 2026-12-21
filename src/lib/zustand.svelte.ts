@@ -10,7 +10,9 @@ import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
 import { ladeLeseecke, leseecken } from "./leseecke.svelte";
 import type { Effekt } from "./effekte";
-import type { Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit } from "./kern";
+import type { Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit, Spielercloud } from "./kern";
+import { neueNotizen, notizsatz } from "./spielernotizen";
+import { freigabeliste, ladeFreigabeliste } from "./freigaben.svelte";
 import { KATALOG, neueSchritte, OHNE_UMGEBUNG, type Rolle } from "./einrichtung/katalog";
 import {
   ladeEinrichtung,
@@ -392,6 +394,16 @@ export class Zustand {
             ? `${k === 1 ? "Ein Artikel wurde" : `${k} Artikel wurden`} auf zwei Geräten verschieden geändert. Unter Einstellungen › Server wählst du, welche Fassung gilt.`
             : "Eine Datei wurde auf zwei Geräten geändert; die neuere gilt. Die ältere liegt unter Einstellungen › Server.",
         );
+      }),
+      // 0.4.1: Ein Spieler hat der Spielleitung eine Notiz geschrieben.
+      hoere<Record<string, Spielercloud>>("cloudkonten", (n) => {
+        if (!this.hauptfenster || this.rolle !== "admin") return;
+        const wer = neueNotizen(n.inhalt);
+        if (!wer.length) return;
+        ladeFreigabeliste().then(() => {
+          const namen = wer.map((k) => freigabeliste.spieler.find((s) => s.kennung === k)?.name ?? "Ein Spieler");
+          this.melde(notizsatz([...new Set(namen)]));
+        });
       }),
       // Schritt 12g: Neues Feedback der Spieler ist da, oder die Zahl hat sich geändert.
       hoere<{ namen: string[]; neu: number }>("feedback", (n) => {

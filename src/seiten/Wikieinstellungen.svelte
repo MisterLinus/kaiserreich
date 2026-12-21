@@ -53,12 +53,16 @@
 
 {#if bereich}
   <h2>Wiki-Einstellungen</h2>
-  <p class="leise">Für den Arbeitsbereich „{bereich.name}“. Änderungen gelten sofort.</p>
+  <p class="leise">
+    Für den Arbeitsbereich „{bereich.name}“. Änderungen gelten sofort.{#if !z.darfVerwalten}
+      Was du hier einstellst, gilt nur auf diesem Gerät.{/if}
+  </p>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
   <div class="karten">
   <WikiLesenKarte bereich={id} />
 
+  {#if z.darfVerwalten}
   <KalenderKarte bereich={id} />
 
   <Karte titel="Kategorien in der Seitenleiste">
@@ -117,6 +121,7 @@
   </Karte>
 
   <Bereichsverwaltung seite={`bereich:${id}`} />
+  {/if}
   </div>
 {:else}
   <Hinweis art="warnung">Diesen Arbeitsbereich gibt es nicht (mehr). Vielleicht liegt er im Papierkorb.</Hinweis>

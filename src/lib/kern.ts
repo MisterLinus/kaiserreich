@@ -2670,6 +2670,8 @@ export interface Archivlage {
   laeuft: string | null;
   fertig: number;
   gesamt: number;
+  /** Beim Laden: schon geladene Byte (0.4.1). */
+  bytes?: number;
   problem: string | null;
   /** Wann zuletzt alles da war (Spieler) oder hochgeladen wurde. */
   zuletzt: number | null;
@@ -2741,6 +2743,8 @@ export interface Statistik {
   mit_bild: number;
   lebewesen: { lebendig: number; tot: number; unbekannt: number };
   meistverlinkt: Platz[];
+  /** Alle Verlinkungen zusammen (0.4.1). */
+  verlinkungen?: number;
   ohne_eigene_verweise: number;
   zeit: { mit: number; zeitlos: number; ohne: number; abschnitte: Posten[]; anderer_kalender: number };
   zuletzt: Platz[];

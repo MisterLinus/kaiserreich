@@ -24,13 +24,17 @@
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
   import { anzahltext } from "./lib/livehinweise";
   import { alleSeiten, seitentitel } from "./lib/seiten";
-  import { artikelseite, bereichDerSeite } from "./lib/wiki.svelte";
+  import { artikelseite, bereichDerSeite, spielergeraet } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
   const z = setzeZustand(new Zustand());
   const f = $derived(z.flaeche);
 
+  // Spieler stellen das Lesen auf ihrem Gerät ein (0.4.1).
+  $effect(() => {
+    spielergeraet.an = !!z.schutz?.spieler && !z.schutz?.ansicht;
+  });
   $effect(() => {
     z.lade();
     return () => z.beende();

@@ -99,7 +99,7 @@
             <li><button type="button" class:aktiv={l.name === gewaehlt} aria-current={l.name === gewaehlt ? "true" : undefined} onclick={() => (gewaehlt = l.name)}>{l.name}</button></li>
           {/each}
         </ul>
-        <Knopf art="neben" onclick={() => (formular = { alt: null })}><Zeichen name="plus" /> Neue Liste</Knopf>
+        {#if z.darfVerwalten}<Knopf art="neben" onclick={() => (formular = { alt: null })}><Zeichen name="plus" /> Neue Liste</Knopf>{/if}
       </nav>
 
       <section class="inhalt" aria-label="Gewählte Liste">
@@ -109,10 +109,12 @@
               <h3>{liste.name}</h3>
               {#if ergebnis}<p class="leise klein">{ergebnis.beschreibung} · {ergebnis.zeilen.length === 1 ? "1 Eintrag" : `${zahl(ergebnis.zeilen.length)} Einträge`}</p>{/if}
             </div>
-            <span class="knoepfe">
-              <Knopf art="still" onclick={() => (formular = { alt: liste.name })}><Zeichen name="stift" /> Bearbeiten</Knopf>
-              <Knopf art="still" onclick={() => loesche(liste)}><Zeichen name="papierkorb" /> Löschen</Knopf>
-            </span>
+            {#if z.darfVerwalten}
+              <span class="knoepfe">
+                <Knopf art="still" onclick={() => (formular = { alt: liste.name })}><Zeichen name="stift" /> Bearbeiten</Knopf>
+                <Knopf art="still" onclick={() => loesche(liste)}><Zeichen name="papierkorb" /> Löschen</Knopf>
+              </span>
+            {/if}
           </div>
           {#if ergebnis}
             <LebendeListe

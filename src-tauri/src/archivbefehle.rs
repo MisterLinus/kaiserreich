@@ -37,6 +37,9 @@ pub(crate) struct Archivlage {
     pub laeuft: Option<String>,
     pub fertig: usize,
     pub gesamt: usize,
+    /// Beim Laden (0.4.1): wie viele Byte schon da sind. Die Oberfläche
+    /// schätzt daraus mit `fertig`/`gesamt` die ganze Größe.
+    pub bytes: u64,
     /// Was beim letzten Mal schiefging.
     pub problem: Option<String>,
     /// Wann zuletzt alles da war (Spieler) oder hochgeladen wurde.
@@ -119,6 +122,7 @@ pub(crate) fn hole_wiki(
     sitzung: &str,
     jetzt: u64,
     schritt: &mut dyn FnMut(usize, usize),
+    geladen: &mut dyn FnMut(u64),
 ) -> Result<Option<Archivergebnis>, Fehler> {
     let Some(stand) = fk::archivstand(fern, sitzung)? else {
         return Ok(None);
@@ -130,10 +134,13 @@ pub(crate) fn hole_wiki(
     let mut abgleich = daten.beginne_archivabgleich(&roh)?;
     let fehlende = abgleich.fehlende();
     schritt(0, fehlende.len());
+    let mut bytes = 0u64;
     for (i, id) in fehlende.iter().enumerate() {
         // Fehlt ein Teil, lädt die Spielleitung gerade hoch: später weiter.
         let teil = fk::hole_teil(fern, sitzung, id)?.ok_or(Fehler::ArchivUnvollstaendig)?;
         abgleich.lege_ab(daten, id, &teil)?;
+        bytes += teil.len() as u64;
+        geladen(bytes);
         schritt(i + 1, fehlende.len());
     }
     abgleich.schliesse(daten, jetzt).map(Some)
@@ -268,7 +275,7 @@ pub(crate) fn gleiche_wiki_ab(app: &AppHandle) -> Result<Option<Archivergebnis>,
     }
     setze(&zustand, |l| {
         l.laeuft = Some("laden".into());
-        (l.fertig, l.gesamt) = (0, 0);
+        (l.fertig, l.gesamt, l.bytes) = (0, 0, 0);
     });
     let ergebnis = hole_wiki(
         &fern,
@@ -276,6 +283,7 @@ pub(crate) fn gleiche_wiki_ab(app: &AppHandle) -> Result<Option<Archivergebnis>,
         &sitzung,
         geraet::jetzt(),
         &mut melder(app, &zustand),
+        &mut |b| setze(&zustand, |l| l.bytes = b),
     );
     setze(&zustand, |l| {
         l.laeuft = None;

@@ -90,7 +90,7 @@
   {:else if wiki?.art === "wikieinstellungen"}
     <Wikieinstellungen bereich={wiki.bereich} />
   {:else if wiki?.art === "bildausschnitt"}
-    <Bildausschnitt bereich={wiki.bereich} />
+    <Bildausschnitt bereich={wiki.bereich} kennung={wiki.kennung} />
   {:else if wiki?.art === "kankaabgleich"}
     <Kankaabgleich bereich={wiki.bereich} />
   {:else if wiki?.art === "suche"}

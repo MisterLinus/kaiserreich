@@ -267,7 +267,8 @@
   const RASTER_PX = 8;
 
   function personRunter(e: PointerEvent, p: Baumknoten) {
-    if (e.button !== 0) return;
+    // 0.4.1: Spieler sehen den Baum nur an; ziehen und ändern kann die Spielleitung.
+    if (e.button !== 0 || !z.darfVerwalten) return;
     e.stopPropagation();
     const w = welt(e.clientX, e.clientY);
     verschieben = { id: p.id, dx: w.x - p.x, dy: w.y - p.y, start: { x: e.clientX, y: e.clientY }, bewegt: false };
@@ -275,6 +276,7 @@
     flaeche?.setPointerCapture?.(e.pointerId);
   }
   function griffRunter(e: PointerEvent, p: Baumknoten) {
+    if (!z.darfVerwalten) return;
     e.stopPropagation();
     e.preventDefault();
     const w = welt(e.clientX, e.clientY);
@@ -722,6 +724,7 @@
           <span class="leise klein" aria-live="polite">{baumtreffer.length ? "" : "Niemand im Baum heißt so"}</span>
         {/if}
       </form>
+      {#if z.darfVerwalten}
       <Knopf art="neben" onclick={() => (hinzufuegen = true)}><Zeichen name="plus" /> Person hinzufügen</Knopf>
       <Knopf art="still" onclick={ordne} disabled={!baum?.personen.length}>Nach Generationen ordnen</Knopf>
       <Knopf art="still" onclick={() => (standardWahl = true)}>Standardrahmen</Knopf>
@@ -749,6 +752,7 @@
       >
         {baum?.roh.einrasten_aus ? "Einrasten einschalten" : "Einrasten ausschalten"}
       </Knopf>
+      {/if}
       <Knopf art="still" onclick={alsBild} disabled={!baum?.personen.length || exportiert}>Als Bild speichern</Knopf>
       <span class="zoom">
         <Knopf art="still" aria-label="Kleiner" onclick={() => zoome(1 / 1.2)}>−</Knopf>
@@ -787,7 +791,7 @@
             <g class="linie" class:geheim={l.nur_spielleitung} class:ehe={l.art === "ehe"}>
               <path d={weg} class="spur" stroke-width={stil.doppelt ? stil.breite * 3 : stil.breite} stroke-dasharray={stil.muster} stroke-linecap={stil.muster === "1 6" ? "round" : "butt"} />
               {#if stil.doppelt}<path d={weg} class="innen" stroke-width={stil.breite} />{/if}
-              <path d={weg} class="treffer" role="presentation" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlteLinie = l)} />
+              <path d={weg} class="treffer" role="presentation" onpointerdown={(e) => e.stopPropagation()} onclick={() => z.darfVerwalten && (gewaehlteLinie = l)} />
               {#if l.name && !baum?.roh.namen_aus}
                 {@const m = linienmitte(l, von, nach)}
                 <text x={m.x} y={m.y - 6} text-anchor="middle">{l.name}</text>
@@ -858,7 +862,7 @@
               {/each}
             </span>
           {/if}
-          {#if !p.im_papierkorb}
+          {#if !p.im_papierkorb && z.darfVerwalten}
           <button type="button" class="zahnrad" aria-label="{p.titel}: Rahmen, Linien und mehr" title="Rahmen, Linien und mehr" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlt = p.id)}>
             <Zeichen name="zahnrad" />
           </button>
@@ -954,7 +958,7 @@
   {@render dialog("Standardrahmen", () => (standardWahl = false), standard)}
 {/if}
 
-{#if person}
+{#if person && z.darfVerwalten}
   {#snippet einstellungen()}
     {@const p = person!}
     <div class="spalte">
@@ -1075,7 +1079,7 @@
   {@render dialog("Neue Linie", () => (linieWaehlen = null), neueLinie)}
 {/if}
 
-{#if gewaehlteLinie}
+{#if gewaehlteLinie && z.darfVerwalten}
   {#snippet linie()}
     {@const l = gewaehlteLinie!}
     <div class="spalte">

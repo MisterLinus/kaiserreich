@@ -414,7 +414,13 @@ fn ein_fremder_oder_veraenderter_bund_wird_abgelehnt() {
     let mut a = sp
         .beginne_archivabgleich(&server.buende[w.konto.als_str()].2)
         .unwrap();
-    let f = a.fehlende();
+    // Ein noch gesperrtes Bild wird nur verschlossen abgelegt und nicht
+    // geprüft; der Tausch muss deshalb einen offenen Teil treffen.
+    let f: Vec<String> = a
+        .fehlende()
+        .into_iter()
+        .filter(|id| !a.bedarf[id].is_empty())
+        .collect();
     let (eins, zwei) = (&f[0], &f[1]);
     assert!(a.lege_ab(&sp, eins, &server.teile[zwei]).is_err());
 }
@@ -646,4 +652,50 @@ fn die_zahl_offener_aenderungen_zaehlt_artikel_seit_dem_letzten_senden() {
             .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 4).unwrap()),
         Some(0)
     );
+}
+
+#[test]
+fn die_hauptmenue_hintergruende_kommen_beim_spieler_an() {
+    let w = welt();
+    let quelle = w._tmp.path().join("Nachtlager.png");
+    std::fs::write(&quelle, b"kein echtes Bild, nur Bytes").unwrap();
+    w.daten.uebernimm_menue_hintergrund(&quelle, "Kampagne").unwrap();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    assert!(server.gleiche_ab(&sp, &w.konto, usize::MAX).is_some());
+    let bei_ihm = sp.alle_menue_hintergruende();
+    assert_eq!(bei_ihm.len(), 1, "{bei_ihm:?}");
+    assert_eq!(bei_ihm[0].pfad.file_name().unwrap(), "Nachtlager.png");
+    assert_eq!(bei_ihm[0].markierung, "Kampagne", "die Liste reist mit");
+    assert_eq!(
+        crate::ablage::lies_bytes(&bei_ihm[0].pfad).unwrap(),
+        b"kein echtes Bild, nur Bytes"
+    );
+}
+
+#[test]
+fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+
+    let pfad = w.bereich.artikel_ordner().join("Lebewesen/NPC/Graf.md");
+    let mut a = Artikel::lies_datei(&pfad).unwrap();
+    a.kopf.tags = vec!["Adel".into()];
+    a.kopf.schlagworte = vec!["Graf".into(), "treu".into()];
+    a.kopf.geaendert = jiff::Timestamp::from_second(1_700_000_000).unwrap();
+    a.speichere_datei(&pfad).unwrap();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(e.geaendert, 1, "die Tags kommen an");
+    assert!(e.neuigkeiten.is_empty(), "aber ohne Hinweis: {:?}", e.neuigkeiten);
+
+    // Eine echte Änderung meldet sich weiter.
+    speichere_wie_editor(&w, "Lebewesen/NPC/Graf.md", "treu und kennt", "treu und kannte");
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(e.neuigkeiten.len(), 1);
 }

@@ -11,9 +11,10 @@
   import { holeZustand } from "../lib/zustand.svelte";
   import { istVorn } from "../lib/tasten";
 
-  let { bereich }: { bereich: string } = $props();
+  /** `kennung`: gleich beim Bild dieses Artikels anfangen (vom Artikel aus, 0.4.1). */
+  let { bereich, kennung }: { bereich: string; kennung?: string } = $props();
   const z = holeZustand();
-  const seite = $derived(bildausschnitt(bereich));
+  const seite = $derived(bildausschnitt(bereich, kennung));
 
   let bilder = $state<Kurz[]>([]);
   let geladen = $state(false);
@@ -32,9 +33,12 @@
       .then((liste) => {
         bilder = liste ?? [];
         geladen = true;
-        // Weiter, wo es aufgehört hat: beim ersten Bild ohne Ausschnitt.
+        // Vom Artikel aus: genau sein Bild, auch wenn es schon einen
+        // Ausschnitt hat. Sonst weiter, wo es aufgehört hat.
+        const gesucht = kennung ? bilder.findIndex((b) => b.kennung === kennung) : -1;
+        if (gesucht >= 0) nurOffene = false;
         const offen = bilder.findIndex((b) => !b.bildmitte);
-        stelle = offen >= 0 ? offen : 0;
+        stelle = gesucht >= 0 ? gesucht : offen >= 0 ? offen : 0;
       })
       .catch((e) => (fehler = fehlertext(e)));
   });

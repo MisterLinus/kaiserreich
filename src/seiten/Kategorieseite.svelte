@@ -286,8 +286,8 @@
       onchange={(e) => waehle(() => (stand = (e.currentTarget as HTMLSelectElement).value))}
     />
   {/if}
-  <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>
-  {#if baeume}<Knopf art="neben" onclick={() => (baumAnlegen = true)}>Neuer Stammbaum</Knopf>{/if}
+  {#if z.darfVerwalten}<Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>{/if}
+  {#if baeume && z.darfVerwalten}<Knopf art="neben" onclick={() => (baumAnlegen = true)}>Neuer Stammbaum</Knopf>{/if}
   {#if historik && z.darfVerwalten}
     {#if historikName === null}
       <Knopf art="neben" onclick={() => (historikName = "")}>Neuer Historikbaum</Knopf>
@@ -380,9 +380,20 @@
           onwahl={() => kreuze(k.artikel, !gewaehlt[k.artikel.kennung])}
         />
         {#if n > 0}
-          <button type="button" class="aufklapper" aria-expanded={!!offen[k.artikel.kennung]} onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}>
-            {offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(n)} ${n === 1 ? "Untereintrag" : "Untereinträge"}`}
-          </button>
+          <!-- 0.4.1: Klein unten rechts im Bild statt als Knopf unter der Kachel,
+               damit alle Kacheln einer Reihe gleich hoch sind. -->
+          <div class="bildecke">
+            <button
+              type="button"
+              class="aufklapper"
+              aria-expanded={!!offen[k.artikel.kennung]}
+              title={offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(n)} ${n === 1 ? "Untereintrag" : "Untereinträge"} zeigen`}
+              onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}
+            >
+              <span class="unsichtbar">{offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(n)} ${n === 1 ? "Untereintrag" : "Untereinträge"}`}</span>
+              <span aria-hidden="true">{offen[k.artikel.kennung] ? "×" : `+${zahl(n)}`}</span>
+            </button>
+          </div>
         {/if}
       </div>
       {#if offen[k.artikel.kennung]}
@@ -545,18 +556,33 @@
     color: var(--text);
     font: inherit;
   }
+  /* Liegt genau über dem quadratischen Bild der Kachel. */
+  .bildecke {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    aspect-ratio: 1;
+    pointer-events: none;
+  }
   .aufklapper {
-    min-height: 2rem;
-    border: var(--rahmen) dashed var(--rand);
+    position: absolute;
+    right: var(--abstand-2);
+    bottom: var(--abstand-2);
+    min-width: 2rem;
+    min-height: 1.6rem;
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--akzent);
     border-radius: var(--ecke-1);
-    background: transparent;
+    background: color-mix(in oklab, var(--flaeche-0) 82%, transparent);
     color: var(--akzent-text);
     font: inherit;
     font-size: var(--text-klein);
+    font-weight: 600;
     cursor: pointer;
+    pointer-events: auto;
   }
   .aufklapper[aria-expanded="true"] {
-    border-style: solid;
     background: var(--flaeche-2);
   }
   .voll {

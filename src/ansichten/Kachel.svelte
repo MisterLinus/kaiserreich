@@ -4,7 +4,7 @@
   // Kategorie da. Stand und Sichtbarkeit stehen als Wort und Farbe darauf.
   import Zeichen from "../design/Zeichen.svelte";
   import { dateiUrl, type Kurz } from "../lib/kern";
-  import { artikelseite, platzhalterbild, standart } from "../lib/wiki.svelte";
+  import { artikelseite, platzhalterbild, standart, uebersichten } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   type Props = {
@@ -26,7 +26,9 @@
   const z = holeZustand();
 
   const seite = $derived(artikelseite(bereich, artikel.kennung));
-  const platzhalter = $derived(platzhalterbild(kategorie));
+  /** 0.4.1: Lange Namen werden kleiner, damit jede Kachel einzeilig bleibt. */
+  const laenge = $derived(artikel.titel.length > 26 ? "sehr-lang" : artikel.titel.length > 18 ? "lang" : "");
+  const platzhalter = $derived(platzhalterbild(kategorie, uebersichten[bereich]?.kategorien.find((k) => k.name === kategorie)?.symbol));
   const lage = $derived(artikel.bildmitte ? `${artikel.bildmitte.x}% ${artikel.bildmitte.y}%` : "50% 30%");
   let kaputt = $state(false);
 
@@ -43,7 +45,7 @@
   class:gesperrt
   class:tot={artikel.tot && !ohneTod}
   class:ausser-zeit={!!artikel.zeithinweis}
-  title={artikel.tot && !ohneTod ? `${artikel.titel} (verstorben)` : undefined}
+  title={[artikel.titel + (artikel.tot && !ohneTod ? " (verstorben)" : ""), zusatz].filter(Boolean).join("\n")}
   href="#{seite}"
   onclick={(e) => {
     e.preventDefault();
@@ -62,6 +64,7 @@
     {:else if platzhalter}
       <span class="platzhalter" style:--bild={`url("${platzhalter}")`} aria-hidden="true"></span>
     {/if}
+    {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
     <span class="plaketten">
       {#if artikel.nur_spielleitung}
         <span class="plakette geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>
@@ -74,8 +77,7 @@
     </span>
   </span>
   <span class="text">
-    <span class="titel">{artikel.titel}</span>
-    {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
+    <span class="titel {laenge}">{artikel.titel}</span>
     {#if artikel.zeithinweis}<span class="zeithinweis">{artikel.zeithinweis}</span>{/if}
   </span>
 </a>
@@ -192,14 +194,37 @@
     padding: var(--abstand-2) var(--abstand-3);
     border-top: var(--rahmen) solid var(--rand);
   }
+  /* 0.4.1: Der Name steht in einer Zeile, lange Namen kleiner und notfalls
+     mit „…“; der ganze Name steht im Hinweis beim Drüberfahren. */
   .titel {
     font-family: var(--schrift-titel);
     font-weight: 600;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+  .titel.lang {
+    font-size: 0.88em;
+  }
+  .titel.sehr-lang {
+    font-size: 0.78em;
+  }
+  /* „gehört zu …“ erscheint erst beim Drüberfahren, oben im Bild. */
   .zusatz {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: var(--abstand-1) var(--abstand-2);
     font-size: var(--text-klein);
-    color: var(--text-leise);
+    color: var(--text);
+    background: color-mix(in oklab, var(--flaeche-0) 82%, transparent);
+    opacity: 0;
+    transition: opacity var(--tempo);
+  }
+  .kachel:hover .zusatz,
+  .kachel:focus-visible .zusatz {
+    opacity: 1;
   }
   .klein .titel {
     font-size: var(--text-klein);
