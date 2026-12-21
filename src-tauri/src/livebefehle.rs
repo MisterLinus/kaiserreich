@@ -297,6 +297,19 @@ pub(crate) fn hinweisdauer_setzen(
     Ok(neu)
 }
 
+/// Welche Kacheln die Statistik-Seite zeigt (Schritt 13); `None` heißt:
+/// wie ab Werk. Reist mit der persönlichen Cloud.
+#[tauri::command]
+pub(crate) fn statistikkacheln_setzen(
+    fenster: WebviewWindow,
+    zustand: State<'_, Zustand>,
+    kacheln: Option<Vec<String>>,
+) -> Result<kaiserreich_kern::einstellungen::Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| e.allgemein.statistikkacheln = kacheln)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

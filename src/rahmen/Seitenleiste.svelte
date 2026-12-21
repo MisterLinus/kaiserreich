@@ -5,7 +5,7 @@
   // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
   // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { suchseite, suchvorlage, aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { suchseite, suchvorlage, aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
@@ -124,6 +124,7 @@
       {#if z.darfVerwalten || (praesentationszahl[bereich.id] ?? 0) > 0}
         {@render eintrag(praesentationenseite(bereich.id), "Präsentationen", "")}
       {/if}
+      {@render eintrag(statistikseite(bereich.id), "Statistiken", "")}
     </ul>
   {/if}
   {#if bereich}

@@ -25,6 +25,7 @@ mod livebefehle;
 mod paketbefehle;
 mod praesentationsbefehle;
 mod rollen;
+mod sammlerbefehle;
 mod wikibefehle;
 mod geraet;
 mod medien;
@@ -112,6 +113,8 @@ struct Zustand {
     geraetesperre: Mutex<()>,
     /// Feedback der Spieler (Schritt 12g): Entwurf und Stand des Sendens.
     feedback: Mutex<feedbackbefehle::Feedbacklage>,
+    /// Schritt 13: der Datensammler für den Jahresrückblick.
+    sammler: Mutex<sammlerbefehle::Sammlerlage>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1493,6 +1496,7 @@ fn merke_vor_dem_ende(app: &AppHandle, zustand: &Zustand) {
     }
     schreibe_sitzung(app, zustand);
     berichtbefehle::zaehle_nutzung(zustand);
+    sammlerbefehle::zum_schluss(zustand);
     zustand.endet.store(true, Ordering::Relaxed);
     zustand.export_abbruch.store(true, Ordering::Relaxed);
 }
@@ -1574,6 +1578,7 @@ pub fn run() {
                 geraete: Mutex::new(Default::default()),
                 geraetesperre: Mutex::new(()),
                 feedback: Mutex::new(Default::default()),
+                sammler: Mutex::new(Default::default()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1624,6 +1629,7 @@ pub fn run() {
             cloudbefehle::starte_wache(app.handle().clone());
             geraetebefehle::starte_wache(app.handle().clone());
             feedbackbefehle::starte_wache(app.handle().clone());
+            sammlerbefehle::starte(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1739,6 +1745,7 @@ pub fn run() {
             feedbackbefehle::feedback_status,
             feedbackbefehle::feedback_loeschen,
             livebefehle::hinweisdauer_setzen,
+            livebefehle::statistikkacheln_setzen,
             updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
@@ -1956,6 +1963,14 @@ pub fn run() {
             berichtbefehle::fehlerbericht_text,
             berichtbefehle::fehlerbericht_speichern,
             berichtbefehle::nutzung,
+            sammlerbefehle::sammler_gelesen,
+            sammlerbefehle::sammler_kalender,
+            sammlerbefehle::jahresrueckblick,
+            sammlerbefehle::jahresrueckblick_sammeln,
+            sammlerbefehle::zaehler_ansicht,
+            sammlerbefehle::wiki_statistik,
+            sammlerbefehle::wiki_statistik_liste,
+            sammlerbefehle::wiki_statistik_text,
             berichtbefehle::nutzung_bereich_setzen,
             speicherplaetze,
             speicherplatz_speichern,

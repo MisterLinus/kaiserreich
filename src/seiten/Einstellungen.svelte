@@ -10,6 +10,8 @@
   import HintergrundKarte from "../ansichten/HintergrundKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
   import NutzungKarte from "../ansichten/NutzungKarte.svelte";
+  import RueckblickKarte from "../ansichten/RueckblickKarte.svelte";
+  import ZaehlerKarte from "../ansichten/ZaehlerKarte.svelte";
   import SchonerKarte from "../ansichten/SchonerKarte.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
   import MeinKontoKarte from "../ansichten/MeinKontoKarte.svelte";
@@ -25,7 +27,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { tick } from "svelte";
-  import { wikieinstellungen } from "../lib/wiki.svelte";
+  import { statistikseite, wikieinstellungen } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -44,12 +46,13 @@
     { id: "server", name: "Server" },
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
+    { id: "statistiken", name: "Statistiken" },
     { id: "sonstiges", name: "Sonstiges" },
     { id: "debug", name: "Debug" },
   ] as const;
   type Kategorie = (typeof KATEGORIEN)[number]["id"];
   /** Ein Spieler sieht nur sein Konto; das Debug-Menü gibt es nur für den Admin. */
-  const NUR_SPIELER = ["konto", "sonstiges"];
+  const NUR_SPIELER = ["konto", "statistiken", "sonstiges"];
   const sichtbar = $derived(
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
@@ -155,9 +158,29 @@
     <UpdateKarte />
   {:else if gewaehlt === "nutzung"}
     <NutzungKarte />
+  {:else if gewaehlt === "statistiken"}
+    <Karte titel="Wiki-Statistiken">
+      {#if z.bereiche.some((b) => b.id)}
+        <p class="leise">Zahlen über einen Arbeitsbereich: Artikel, Wörter, Verweise, Zeitdaten und mehr. Du findest sie auch in der Seitenleiste.</p>
+        <div class="reihe">
+          {#each z.bereiche as bereich (bereich.ordner)}
+            {@const seite = bereich.id ? statistikseite(bereich.id) : null}
+            {#if seite}
+              <Knopf art="still" data-seite={seite} onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
+            {/if}
+          {/each}
+        </div>
+      {:else}
+        <p class="leise">Sobald es einen Arbeitsbereich gibt, stehen hier seine Statistiken.</p>
+      {/if}
+    </Karte>
+    {#if z.rolle === "admin" && !z.schutz?.ansicht}
+      <div class="abschnitt" data-abschnitt="jahresrueckblick"><RueckblickKarte /></div>
+    {/if}
   {:else if gewaehlt === "debug"}
     {#if z.darfDebug}
       <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
+      <ZaehlerKarte />
     {/if}
   {:else if gewaehlt === "server"}
     <ServerKarte />

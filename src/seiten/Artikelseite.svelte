@@ -46,6 +46,8 @@
   import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import { medienbilder } from "../lib/medienbilder";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { istAktiv, Lesezaehler } from "../lib/lesezaehler";
+  import { meldeGelesen } from "../lib/kern";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
@@ -59,6 +61,18 @@
   const ERWAEHNUNGEN_ZUERST = 10;
   /** Die Seite, auf der alle Erwähnungen aufgeklappt sind. */
   let alleErwaehnungen = $state<string | null>(null);
+
+  // Schritt 13: still mitzählen, wie lange dieser Artikel wirklich gelesen wird.
+  $effect(() => {
+    const b = bereich;
+    const k = kennung;
+    const zaehler = new Lesezaehler((sekunden, neu) => void (async () => meldeGelesen(b, k, sekunden, neu))().catch(() => {}));
+    const uhr = setInterval(() => zaehler.sekunde(istAktiv(textfeld ?? undefined)), 1000);
+    return () => {
+      clearInterval(uhr);
+      zaehler.ende();
+    };
+  });
 
   $effect(() => {
     let aktuell = true;

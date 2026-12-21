@@ -118,6 +118,8 @@ export interface Allgemein {
   fehlerhinweis?: boolean;
   /** Sekunden, die ein Hinweis auf neue Inhalte stehen bleibt; 0 = bis er weggeklickt wird (Schritt 12d). Fehlt die Angabe: 5. */
   hinweisdauer?: number;
+  /** Kacheln der Statistik-Seite in ihrer Reihenfolge (Schritt 13); fehlt die Angabe, gilt die Auswahl ab Werk. */
+  statistikkacheln?: string[] | null;
   [weitere: string]: unknown;
 }
 
@@ -2636,3 +2638,124 @@ export interface Archivergebnis {
 export const ladeArchivlage = () => invoke<Archivlage>("archiv_lage");
 export const ladeWikiHoch = () => invoke<Hochgeladen>("archiv_hochladen");
 export const gleicheWikiAb = () => invoke<Archivergebnis | null>("spieler_archiv_abgleichen");
+
+// ---------- Wiki-Statistiken und Datensammler (Schritt 13) ----------
+
+/** Ein Artikel in einer Rangliste mit seiner Zahl (Wörter, Verweise oder Sekunden seit 1970 bei „zuletzt“). */
+export interface Platz {
+  kennung: string;
+  titel: string;
+  typ: string;
+  zahl: number;
+}
+export interface Posten {
+  name: string;
+  anzahl: number;
+}
+export interface Kategoriezahl {
+  kennung: string;
+  name: string;
+  anzahl: number;
+  woerter: number;
+  unter: Posten[];
+}
+export interface Werkstatt {
+  staende: Posten[];
+  ohne_stand: number;
+  verwaist: number;
+  verweise_ohne_ziel: number;
+  mit_toten_verweisen: number;
+  geheim: { offen: number; teils_geheim: number; einzeln: number; nur_spielleitung: number };
+  wochen: { beginn: string; neu: number; geaendert: number }[];
+  verlauf: { monat: string; anzahl: number }[];
+}
+export interface Gelesen {
+  bereich: string;
+  kennung: string;
+  titel: string;
+  typ: string;
+  lesungen: number;
+  sekunden: number;
+}
+export interface Statistik {
+  artikel: number;
+  kategorien: Kategoriezahl[];
+  ohne_kategorie: number;
+  woerter: number;
+  laengste: Platz[];
+  mit_bild: number;
+  lebewesen: { lebendig: number; tot: number; unbekannt: number };
+  meistverlinkt: Platz[];
+  ohne_eigene_verweise: number;
+  zeit: { mit: number; zeitlos: number; ohne: number; abschnitte: Posten[]; anderer_kalender: number };
+  zuletzt: Platz[];
+  /** Nur für die Spielleitung. */
+  werkstatt: Werkstatt | null;
+  eigenes: { meistgelesen: Gelesen[]; sekunden_gesamt: number; sekunden_jahr: number; sekunden_heute: number; laengste_streak: number };
+  spielleitung: boolean;
+}
+/** Wofür die Statistik eine Liste von Artikeln öffnet. */
+export type Statistikauswahl =
+  | { art: "verwaist" | "ohne-eigene-verweise" | "mit-toten-verweisen" | "lebendig" | "tot" | "unbekannt" | "mit-zeit" | "zeitlos" | "ohne-zeit" | "ohne-stand" | "offen" | "teils-geheim" | "einzeln" | "nur-spielleitung" }
+  | { art: "stand"; name: string }
+  | { art: "abschnitt"; name: string };
+
+export const ladeStatistik = (id: string) => invoke<Statistik>("wiki_statistik", { id });
+export const ladeStatistikliste = (id: string, auswahl: Statistikauswahl) => invoke<Kurz[]>("wiki_statistik_liste", { id, auswahl });
+export const ladeStatistiktext = (id: string) => invoke<string>("wiki_statistik_text", { id });
+export const setzeStatistikkacheln = (kacheln: string[] | null) => invoke<Allgemein>("statistikkacheln_setzen", { kacheln });
+
+/** Der Artikel war so lange aktiv offen; `neu` beim ersten Überschreiten der 10 Sekunden. */
+export const meldeGelesen = (bereich: string, kennung: string, sekunden: number, neu: boolean) => invoke<null>("sammler_gelesen", { bereich, kennung, sekunden, neu });
+export const meldeKalender = () => invoke<null>("sammler_kalender");
+
+export interface Jahreswerte {
+  jahr: string;
+  sekunden: number;
+  lesungen: number;
+  gelesene_artikel: number;
+  notizen: number;
+  gespeichert: number;
+  kalendertage: number;
+  streak_tage: number;
+  laengste_streak: number;
+  meistgelesen: Gelesen[];
+  kategorien: [string, number][];
+  boegen_geoeffnet: number;
+  boegen_geaendert: number;
+}
+export interface Teilnehmer {
+  konto: string;
+  name: string;
+  werte: Jahreswerte;
+  entdeckt: number;
+  anteil: number;
+  platz_stunden: number;
+  platz_gelesen: number;
+  platz_entdeckt: number;
+  spielleitung: boolean;
+  unlesbar: boolean;
+}
+export interface Rueckblick {
+  jahr: string;
+  jahre: string[];
+  sammeln: boolean;
+  artikel_im_wiki: number;
+  teilnehmer: Teilnehmer[];
+  problem: string | null;
+}
+export const ladeJahresrueckblick = (jahr: string | null) => invoke<Rueckblick>("jahresrueckblick", { jahr });
+export const setzeSammeln = (an: boolean) => invoke<boolean>("jahresrueckblick_sammeln", { an });
+
+export interface Zaehleransicht {
+  konto: string;
+  geraet: string;
+  geraete: number;
+  sammeln: boolean;
+  stand: number;
+  gesendet: number;
+  problem: string | null;
+  jahre: Jahreswerte[];
+  tage: [string, { sekunden?: number; lesungen?: number; notizen?: number; gespeichert?: number; kalender?: boolean }][];
+}
+export const ladeZaehler = () => invoke<Zaehleransicht | null>("zaehler_ansicht");

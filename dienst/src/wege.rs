@@ -139,7 +139,11 @@ pub(crate) async fn spieler(
     }
     // Die Cloud (Schritt 12e) liest ihren Körper selbst: Er darf größer sein.
     // Schritt 12g: Feedback geht ebenso nur mit Sitzung.
-    if anfrage.pfad.starts_with("/spieler/cloud") || anfrage.pfad == "/spieler/feedback" {
+    // Schritt 13: die Zähler für den Jahresrückblick auch.
+    if anfrage.pfad.starts_with("/spieler/cloud")
+        || anfrage.pfad == "/spieler/feedback"
+        || anfrage.pfad == "/spieler/zaehler"
+    {
         let sitzung = anfrage
             .kopf
             .get("authorization")
@@ -159,6 +163,9 @@ pub(crate) async fn spieler(
         };
         if anfrage.pfad == "/spieler/feedback" {
             return crate::feedback::spieler(lage, &kennung, anfrage, leser).await;
+        }
+        if anfrage.pfad == "/spieler/zaehler" {
+            return crate::zaehler::spieler(lage, &kennung, anfrage, leser).await;
         }
         return crate::cloud::spieler(lage, &kennung, anfrage, leser).await;
     }

@@ -640,7 +640,20 @@ pub(crate) async fn lese_ecke_speichern(zustand: State<'_, Zustand>, id: String,
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let nutzer = lesender(&zustand);
     let betrachter = crate::sperre(&zustand.betrachter).clone();
-    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.speichere_lese_ecke(&nutzer, ecke)?).mit_praesentationen(b, &betrachter)))
+    let (ansicht, neu) = mit_bereich(&zustand, &id, |w, _, b| {
+        let vorher = b.lese_ecke(&nutzer).unwrap_or_default();
+        let gespeichert = b.speichere_lese_ecke(&nutzer, ecke)?;
+        let neu = kaiserreich_kern::sammler::neu_in_lese_ecke(&vorher, &gespeichert);
+        Ok((w.leseansicht(gespeichert).mit_praesentationen(b, &betrachter), neu))
+    })?;
+    // Schritt 13: Neue Notizen und gespeicherte Artikel für den Jahresrückblick.
+    for _ in 0..neu.0 {
+        crate::sammlerbefehle::zaehle(&zustand, kaiserreich_kern::sammler::Ereignis::Notiz);
+    }
+    for _ in 0..neu.1 {
+        crate::sammlerbefehle::zaehle(&zustand, kaiserreich_kern::sammler::Ereignis::Gespeichert);
+    }
+    Ok(ansicht)
 }
 
 /// Ein Arbeitsbereich in der großen Lese-Ecke.

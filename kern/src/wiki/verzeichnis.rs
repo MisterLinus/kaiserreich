@@ -89,6 +89,18 @@ pub struct Eintrag {
     /// Was die Suche über den Artikel wissen muss.
     #[serde(skip)]
     pub such: Arc<Suchdaten>,
+    /// Wann der Artikel angelegt wurde (bei Kanka-Artikeln dort).
+    #[serde(skip)]
+    pub erstellt: Timestamp,
+    /// Wörter im Text, so wie der Betrachter ihn sieht (Schritt 13).
+    #[serde(skip)]
+    pub woerter: u32,
+    /// Ein Lebewesen mit Status „lebendig“.
+    #[serde(skip)]
+    pub lebendig: bool,
+    /// Der ganze Artikel ist einzelnen Spielern oder Gruppen freigegeben.
+    #[serde(skip)]
+    pub auswahl: bool,
 }
 
 /// Ein Verweis im Text eines Artikels auf einen anderen.
@@ -157,9 +169,41 @@ impl Eintrag {
             tot: ist_tot(artikel),
             zeitlos: k.zeitlos,
             verweise: verweise(artikel),
+            woerter: woerter(artikel),
+            lebendig: ist_lebendig(artikel),
+            auswahl: matches!(k.sicht, Sicht::Auswahl { .. }),
+            erstellt: k.erstellt,
             such: Arc::new(Suchdaten::aus(artikel)),
         }
     }
+}
+
+/// Die Wörter im Text, ohne Markdown-Zeichen und Verweisziele.
+fn woerter(artikel: &Artikel) -> u32 {
+    let mut n: u32 = 0;
+    for a in &artikel.absaetze {
+        // Ein Verweis „[Name](artikel:kennung)“ zählt nur mit seinem Namen.
+        let woerter = a.text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric) && !w.starts_with("](") && !w.starts_with("(artikel:"));
+        n = n.saturating_add(woerter.count() as u32);
+    }
+    n
+}
+
+/// Ein Lebewesen mit Status „lebendig“ (und ohne Todesdatum).
+fn ist_lebendig(artikel: &Artikel) -> bool {
+    let k = &artikel.kopf;
+    let lebend = |w: &crate::artikel::Wert| match w {
+        crate::artikel::Wert::Text(t) => t.trim().eq_ignore_ascii_case("lebendig"),
+        crate::artikel::Wert::Liste(l) => l.iter().any(|t| t.trim().eq_ignore_ascii_case("lebendig")),
+        _ => false,
+    };
+    k.typ == "lebewesen"
+        && !ist_tot(artikel)
+        && match k.felder.get("status") {
+            Some(crate::artikel::Feld::Einfach(w)) => lebend(w),
+            Some(crate::artikel::Feld::Angaben(liste)) => liste.iter().any(|a| lebend(&a.wert)),
+            None => false,
+        }
 }
 
 /// Ein Lebewesen gilt als tot, wenn sein Status „tot“ ist oder ein Todesdatum

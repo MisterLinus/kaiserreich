@@ -49,6 +49,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // Live-Inhalte (Schritt 12d): wie lange Hinweise stehen bleiben (nur
     // dieses Gerät) und die Neuerungen der App-Version für „Neu für dich“.
     "hinweisdauer_setzen",
+    "statistikkacheln_setzen",
     "app_versionsnotizen",
     // Die persönliche Cloud (Schritt 12e): nur die eigene. Feed und Notizen
     // der Spieler (`cloud_konten`) sieht nur die Spielleitung.
@@ -63,6 +64,16 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "feedback_entwurf_verwerfen",
     "feedback_senden",
     "feedback_ausgang_stand",
+    // Wiki-Statistiken (Schritt 13): die Seite und die Listen dahinter.
+    // Werkstatt-Listen lehnt der Befehl für Spieler selbst ab.
+    "wiki_statistik",
+    "wiki_statistik_liste",
+    "wiki_statistik_text",
+    // Der Datensammler (Schritt 13) zählt still mit, was der Spieler liest
+    // und ob er den Kalender öffnet. Jahresrückblick und Zähler bleiben
+    // der Spielleitung.
+    "sammler_gelesen",
+    "sammler_kalender",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",
@@ -273,6 +284,7 @@ mod tests {
             "lese_ecke_speichern",
             // Wie lange Hinweise auf diesem Gerät stehen bleiben (12d).
             "hinweisdauer_setzen",
+            "statistikkacheln_setzen",
             // Der eigene Feedback-Entwurf (12g): Bilder darin, nie im Wiki.
             "feedback_bildschirmfoto",
             "feedback_bild_einfuegen",

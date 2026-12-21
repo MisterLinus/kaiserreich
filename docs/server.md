@@ -52,6 +52,10 @@ Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der 
 
 Seit Schritt 12g liegt unter `/var/lib/kaiserreich/daten/feedback/<konto>/<kennung>.json` Feedback, das Spieler über den Knopf in der Fensterleiste schicken: mit dem Kontoschlüssel verschlossen, der Dienst kann es nicht lesen. Spieler können nur abgeben (`POST /spieler/feedback`, mit Sitzung), nie lesen. Die App der Spielleitung holt es alle 30 Sekunden ab (`GET /admin/feedback`, `GET /admin/feedback/<konto>/<kennung>`) und lässt es danach entfernen (`POST /admin/feedback/abgeholt`). Je Konto warten höchstens 40 Stück oder 200 MB; dieselbe Kennung zweimal bleibt eines.
 
+## Zähler für den Jahresrückblick
+
+Seit Schritt 13 liegt unter `/var/lib/kaiserreich/daten/zaehler/` je Spielerkonto eine Datei `<konto>.txt` und für die Spielleitung `spielleitung.txt`: der ganze Zählerstand einer Person, verschlossen (Spieler mit dem Kontoschlüssel, Spielleitung mit ihrem Cloudschlüssel), der Dienst kann ihn nicht lesen. `sammeln.json` hält den Schalter der Spielleitung. Spieler holen und ersetzen nur ihren eigenen Stand (`GET`/`PUT /spieler/zaehler`, mit Sitzung, höchstens 8 MB) und erfahren dabei den Schalter. Die App der Spielleitung liest alle Stände (`GET /admin/zaehler`), ersetzt ihren eigenen (`PUT /admin/zaehler/eigen`) und schaltet (`PUT /admin/zaehler/sammeln`).
+
 ## Den Dienst neu bauen und einspielen
 
 ```
@@ -72,7 +76,7 @@ eigene Snapshots fasst es nie an (Linus, 21.12.2026).
 
 Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
 Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
-zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-12g /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
+zurück geht es mit `install -m 755 /usr/local/bin/kaiserreich-dienst-vor-13 /usr/local/bin/kaiserreich-dienst && systemctl restart kaiserreich-dienst`.
 
 ## Den Admin-Schlüssel eintragen
 

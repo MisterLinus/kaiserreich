@@ -164,6 +164,8 @@ export class Zustand {
   livehinweise = $state<Livehinweis[]>([]);
   /** Sekunden, die ein Hinweis stehen bleibt; 0 = bis er weggeklickt wird. */
   hinweisdauer = $state(5);
+  /** Kacheln der Statistik-Seite (Schritt 13); null = ab Werk. */
+  statistikkacheln = $state<string[] | null>(null);
   #bremse = new Hinweisbremse();
   #hinweisNr = 0;
   /**
@@ -256,6 +258,7 @@ export class Zustand {
     this.startseite = bedienung.allgemein.startseite ?? "hauptmenue";
     this.fehlerhinweis = bedienung.allgemein.fehlerhinweis !== false;
     this.hinweisdauer = bedienung.allgemein.hinweisdauer ?? 5;
+    this.statistikkacheln = bedienung.allgemein.statistikkacheln ?? null;
   }
 
   /** Nach dem Start: gleich zur gewählten Startseite statt ins Hauptmenü. */
@@ -435,6 +438,7 @@ export class Zustand {
         this.startseite = n.inhalt.startseite ?? "hauptmenue";
         this.fehlerhinweis = n.inhalt.fehlerhinweis !== false;
         this.hinweisdauer = n.inhalt.hinweisdauer ?? 5;
+        this.statistikkacheln = n.inhalt.statistikkacheln ?? null;
       }),
       hoere<boolean>("protokoll", (n) => this.#uebernimmProtokoll(n.inhalt === true)),
       hoere<null>("fehlerbericht", () => void this.#zaehleNeueFehler()),

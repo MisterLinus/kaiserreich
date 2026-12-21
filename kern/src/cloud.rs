@@ -469,6 +469,7 @@ pub fn persoenliche(e: &Einstellungen) -> BTreeMap<String, Value> {
         ("hauptmenue".to_string(), eigener_wert(&e.hauptmenue)),
         ("startseite".to_string(), eigener_wert(&e.allgemein.startseite)),
         ("hinweisdauer".to_string(), eigener_wert(&e.allgemein.hinweisdauer)),
+        ("statistikkacheln".to_string(), eigener_wert(&e.allgemein.statistikkacheln)),
     ])
 }
 
@@ -511,6 +512,11 @@ fn uebernimm_einstellungen(daten: &Datenordner, e: &mut Einstellungen, neu: &BTr
             "hinweisdauer" => {
                 if let Ok(s) = serde_json::from_value::<u32>(w) {
                     e.allgemein.hinweisdauer = s;
+                }
+            }
+            "statistikkacheln" => {
+                if let Ok(s) = serde_json::from_value::<Option<Vec<String>>>(w) {
+                    e.allgemein.statistikkacheln = s;
                 }
             }
             _ => {}

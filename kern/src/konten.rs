@@ -759,6 +759,17 @@ impl Datenordner {
         Ok((f, name))
     }
 
+    /// Öffnet den Zählerstand eines Spielers für den Jahresrückblick
+    /// (Schritt 13). Gibt auch den Namen zurück, unter dem er erscheint.
+    pub fn oeffne_zaehler(&self, kennung: &Kennung, daten: &str) -> Ergebnis<(crate::sammler::Zaehlerstand, String)> {
+        let akte = self.konten_akte()?;
+        let konto = akte.konten.iter().find(|k| &k.kennung == kennung).ok_or(Fehler::KontoFehlt)?;
+        let schluessel = self.kontoschluessel(konto)?;
+        let z = crate::sammler::oeffne(&schluessel, kennung.als_str(), daten).ok_or(Fehler::PaketOhneSchluessel)?;
+        let name = if konto.anzeigename.trim().is_empty() { konto.name.clone() } else { konto.anzeigename.clone() };
+        Ok((z, name))
+    }
+
     /// Ein neuer Einladungslink für ein Konto (Schritt 12b). Der Schlüssel
     /// bleibt derselbe; auf dem Server beginnt das Konto damit von vorn.
     pub fn neue_einladung(&self, kennung: &Kennung, jetzt: u64) -> Ergebnis<Startbrief> {

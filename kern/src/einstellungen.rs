@@ -247,6 +247,10 @@ pub struct Allgemein {
     /// (Schritt 12d); 0 heißt: bis er weggeklickt wird.
     #[serde(default = "hinweisdauer")]
     pub hinweisdauer: u32,
+    /// Welche Kacheln die Statistik-Seite zeigt und in welcher Reihenfolge
+    /// (Schritt 13). Fehlt die Angabe, gilt die Auswahl ab Werk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statistikkacheln: Option<Vec<String>>,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -275,7 +279,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, weitere: toml::Table::new() }
     }
 }
 
@@ -283,6 +287,12 @@ impl Allgemein {
     pub fn bereinigt(mut self) -> Self {
         // Die Einstellung „Sprache“ gab es bis Schritt 6. Sie ist entfallen.
         self.weitere.remove("sprache");
+        if let Some(k) = &mut self.statistikkacheln {
+            // Nur kurze, schlichte Namen, jeder einmal; mehr als 64 gibt es nicht.
+            let mut gesehen = std::collections::HashSet::new();
+            k.retain(|n| n.len() <= 40 && !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') && gesehen.insert(n.clone()));
+            k.truncate(64);
+        }
         if !HINWEISDAUERN.contains(&self.hinweisdauer) {
             self.hinweisdauer = hinweisdauer();
         }

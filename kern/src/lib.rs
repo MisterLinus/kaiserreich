@@ -63,6 +63,7 @@ pub mod papierkorb;
 pub mod praesentationen;
 pub mod profile;
 pub mod schoner;
+pub mod sammler;
 pub mod schutz;
 pub mod spielerarchiv;
 pub mod spielerpaket;

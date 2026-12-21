@@ -17,6 +17,7 @@ pub mod geloescht;
 pub mod historik;
 pub mod kalender;
 pub mod stammbaum;
+pub mod statistik;
 pub mod suche;
 #[cfg(test)]
 pub(crate) mod tests;

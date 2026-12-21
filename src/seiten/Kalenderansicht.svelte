@@ -10,12 +10,16 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { dateiUrl, fehlertext, ladeArtikelansicht, ladeKalenderblatt, ladeWikiuebersicht, liesKalenderdatum, type Ansicht, type Bezug, type Blattjahr, type Blattmonat, type Kalenderblatt, type Termin } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, ladeKalenderblatt, ladeWikiuebersicht, liesKalenderdatum, meldeKalender, type Ansicht, type Bezug, type Blattjahr, type Blattmonat, type Kalenderblatt, type Termin } from "../lib/kern";
   import { leseVorlieben, merkeVorlieben, monatsfarbe, monatsraster } from "../lib/kalenderansicht";
   import { artikelseite, kalenderansicht, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  // Schritt 13: Tage mit geöffnetem Kalender zählen still mit.
+  $effect(() => {
+    void (async () => meldeKalender())().catch(() => {});
+  });
   const z = holeZustand();
   const einst = $derived(wikieinstellungenVon(z.bereiche.find((b) => b.id === bereich)));
   /** Zehn Jahre je Schub, wie gewünscht. */

@@ -949,7 +949,7 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Sonstiges", "Debug"]);
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Sonstiges", "Debug"]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
     expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Datenordner", "Einstellungen je Arbeitsbereich"]);
@@ -962,7 +962,7 @@ describe("Einstellungen in Kategorien", () => {
       ["Sicherheit", ["Admin-Passwort"]],
       ["Spielerkonten", ["Spielerkonten", "Gruppen"]],
       ["Sicherung", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
-      ["Debug", ["Debug", "Hinweise und Protokoll", "Fehlerbericht"]],
+      ["Debug", ["Debug", "Hinweise und Protokoll", "Fehlerbericht", "Zähler für den Jahresrückblick"]],
       ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
     ];
     for (const [name, karten] of erwartet) {

@@ -73,7 +73,7 @@ pub(crate) fn artikel(id: &str, titel: &str, typ: &str, unter: &str, weiteres: &
 
 /// Eine kleine erfundene Welt: Reich mit Stadt und Stadtteil, zwei Figuren,
 /// ein Volk, ein Kalender und eine Karte.
-fn welt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
+pub(crate) fn welt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     let ort = tempfile::tempdir().unwrap();
     let a = ort.path();
     schreibe(

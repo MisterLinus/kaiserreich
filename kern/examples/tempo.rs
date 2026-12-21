@@ -52,6 +52,17 @@ fn main() {
         let u = w.uebersicht(&einst);
         println!("  Übersicht ({} Kategorien): {}", u.kategorien.len(), ms(t.elapsed()));
 
+        // Schritt 13: Statistik-Seite, Spielleitung und Spieler.
+        let standard = w.standardkalender(&einst);
+        let t = Instant::now();
+        let st = w.statistik(true, standard.as_ref());
+        println!("  Statistik der Spielleitung ({} Artikel, {} Wörter): {}", st.artikel, st.woerter, ms(t.elapsed()));
+        let spieler = v.fuer(&kaiserreich_kern::sicht::Betrachter::Spieler { konto: kaiserreich_kern::kennung::Kennung::neu(), gruppen: Vec::new() });
+        let ws = Wiki::neu(&spieler, &aufbau, &medien);
+        let t = Instant::now();
+        let st = ws.statistik(false, standard.as_ref());
+        println!("  Statistik eines Spielers ({} Artikel): {} (ohne Sicht bauen)", st.artikel, ms(t.elapsed()));
+
         let groesste = u.kategorien.iter().max_by_key(|k| k.anzahl).expect("eine Kategorie");
         let t = Instant::now();
         let anfrage = Listenanfrage { kategorie: groesste.kennung.clone(), unter: None, stand: None, sortierung: Default::default(), seite: 1, je_seite: 15 };

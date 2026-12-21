@@ -2,7 +2,7 @@
 // einen kurzen Namen wie "start" oder "bereich:<Kennung>". Mit dem Wiki
 // kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
 import type { Arbeitsbereich } from "./kern";
-import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, suchseite } from "./wiki.svelte";
+import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, statistikseite, suchseite } from "./wiki.svelte";
 
 export const START = "start";
 export const EINSTELLUNGEN = "einstellungen";
@@ -42,6 +42,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "kalender") return `Kalender bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalenderansicht") return `Kalender: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "leseecke") return "Lese-Ecke";
+  if (w?.art === "statistik") return "Statistiken";
   if (w?.art === "praesentationen") return "Präsentationen";
   if (w?.art === "praesentation") return praesentationsnamen[w.kennung] ?? "Präsentation";
   if (w?.art === "sprecher") return `Sprecheransicht: ${praesentationsnamen[w.kennung] ?? "Präsentation"}`;
@@ -76,6 +77,7 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
         { seite: suchseite(b.id), titel: `Suche ${b.name}` },
         { seite: leseeckenseite(b.id), titel: `Lese-Ecke ${b.name}` },
         { seite: praesentationenseite(b.id), titel: `Präsentationen ${b.name}` },
+        { seite: statistikseite(b.id), titel: `Statistiken ${b.name}` },
         { seite: stammbaeumeziel(b.id), titel: `Stammbäume ${b.name}` },
         { seite: historikziel(b.id), titel: `Historikbäume ${b.name}` },
       ];

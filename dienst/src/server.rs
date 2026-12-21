@@ -75,6 +75,7 @@ pub(crate) struct Lage {
     pub(crate) geraete: std::sync::Mutex<()>,
     /// Schritt 12g: das Feedback der Spieler, bis die Spielleitung es abholt.
     pub(crate) feedback: std::sync::Mutex<()>,
+    pub(crate) zaehler: std::sync::Mutex<()>,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -111,6 +112,7 @@ pub async fn laufe(
         cloud: std::sync::Mutex::new(()),
         geraete: std::sync::Mutex::new(()),
         feedback: std::sync::Mutex::new(()),
+        zaehler: std::sync::Mutex::new(()),
     });
     let annehmen = async {
         loop {
@@ -378,6 +380,9 @@ async fn beantworte(
             antwort
         }
         (_, p) if p.starts_with("/admin/cloud/") => crate::cloud::admin(lage, anfrage, leser).await,
+        (_, p) if p == "/admin/zaehler" || p.starts_with("/admin/zaehler/") => {
+            crate::zaehler::admin(lage, anfrage, leser).await
+        }
         (_, p) if p == "/admin/feedback" || p.starts_with("/admin/feedback/") => {
             crate::feedback::admin(lage, anfrage, leser).await
         }
