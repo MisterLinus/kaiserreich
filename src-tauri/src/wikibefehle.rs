@@ -846,9 +846,15 @@ pub(crate) async fn wiki_formular(zustand: State<'_, Zustand>, id: String, typ: 
 
 /// Speichert einen Entwurf. Hat sich die Datei inzwischen geändert, nur mit `erzwingen`.
 #[tauri::command]
-pub(crate) async fn wiki_speichern(zustand: State<'_, Zustand>, id: String, entwurf: Entwurf, erzwingen: bool) -> Result<Gespeichert, Fehler> {
+pub(crate) async fn wiki_speichern(zustand: State<'_, Zustand>, id: String, entwurf: Entwurf, erzwingen: bool, leise: Option<bool>) -> Result<Gespeichert, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_wiki(&zustand, &id, |w, _| w.speichere(&entwurf, erzwingen))
+    let gespeichert = mit_wiki(&zustand, &id, |w, _| w.speichere(&entwurf, erzwingen))?;
+    // „Kleine Änderung, kein Hinweis“ (Schritt 12d): Die Spieler bekommen sie
+    // trotzdem, nur ohne Hinweis. Ein normales Speichern hebt das auf.
+    if let Ok(daten) = zustand.datenordner() {
+        let _ = daten.merke_leise(&gespeichert.kennung, leise.unwrap_or(false), crate::geraet::jetzt());
+    }
+    Ok(gespeichert)
 }
 
 /// Legt einen neuen Artikel an und liefert seine Kennung.

@@ -46,6 +46,10 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // holen und sehen, wie weit das ist. Hochladen darf nur die Spielleitung.
     "archiv_lage",
     "spieler_archiv_abgleichen",
+    // Live-Inhalte (Schritt 12d): wie lange Hinweise stehen bleiben (nur
+    // dieses Gerät) und die Neuerungen der App-Version für „Neu für dich“.
+    "hinweisdauer_setzen",
+    "app_versionsnotizen",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",
@@ -254,6 +258,8 @@ mod tests {
             "spieler_geraete_abmelden",
             // Die eigene Lese-Ecke (Schritt 10), nie die der Spielleitung.
             "lese_ecke_speichern",
+            // Wie lange Hinweise auf diesem Gerät stehen bleiben (12d).
+            "hinweisdauer_setzen",
         ];
         let schreibend = [
             "speichern",

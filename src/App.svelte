@@ -21,6 +21,7 @@
   import Suchfeld from "./ansichten/Suchfeld.svelte";
   import TauschMeldung from "./ansichten/TauschMeldung.svelte";
   import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
+  import { anzahltext } from "./lib/livehinweise";
   import { alleSeiten, seitentitel } from "./lib/seiten";
   import { artikelseite, bereichDerSeite } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, seitenbefehl, tasteAus } from "./lib/tasten";
@@ -273,9 +274,34 @@
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
       </div>
     {/if}
-    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis}
+    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis || z.neueInhalte.length > 0 || z.livehinweise.length > 0}
       <!-- Benachrichtigungen stehen unten rechts und verdecken nichts Wichtiges. -->
       <aside class="benachrichtigungen" aria-label="Benachrichtigungen">
+        {#if z.neueInhalte.length > 0}
+          <!-- Schritt 12d: Bleibt stehen, bis der Spieler sie anklickt oder schließt. -->
+          <div class="benachrichtigung" data-testid="neue-inhalte" role="status">
+            <p><strong>Neue Inhalte verfügbar.</strong> {anzahltext(z.neueInhalte.length)}.</p>
+            <p class="leise klein">Nach einem Klick auf „Ansehen“ zeigt die App neue Inhalte gleich als Hinweis an.</p>
+            <div class="reihe">
+              <Knopf art="haupt" onclick={() => z.zeigeNeueInhalte()}>Ansehen</Knopf>
+              <Knopf art="still" onclick={() => z.schliesseNeueInhalte()}>Schließen</Knopf>
+            </div>
+          </div>
+        {/if}
+        {#each z.livehinweise as h (h.nr)}
+          <div class="benachrichtigung live" data-testid="livehinweis" role="status">
+            <button type="button" class="ziel" onclick={() => z.folgeHinweis(h)}>
+              {#if h.artikel}
+                <strong>{h.artikel.titel}</strong>
+                <span class="leise klein">{h.artikel.art === "neu" ? "ist neu für dich" : "wurde geändert"}</span>
+              {:else}
+                <strong>{anzahltext(h.anzahl)}</strong>
+                <span class="leise klein">Zu „Neu für dich“</span>
+              {/if}
+            </button>
+            <Knopf art="still" aria-label="Hinweis schließen" onclick={() => z.schliesseHinweis(h.nr)}>Schließen</Knopf>
+          </div>
+        {/each}
         {#if updateHinweis}
           <div class="benachrichtigung" data-testid="update-hinweis" role="status">
             <p><strong>Version {updateHinweis.version} ist da.</strong> Du nutzt Version {z.update?.version}.</p>
@@ -466,6 +492,28 @@
     border-radius: var(--ecke-2);
     background: linear-gradient(var(--flaeche-1), var(--flaeche-1)), var(--flaeche-0);
     box-shadow: var(--schatten-2);
+  }
+  .benachrichtigung.live {
+    flex-direction: row;
+    align-items: center;
+    padding: var(--abstand-3);
+  }
+  .benachrichtigung .ziel {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .benachrichtigung .ziel strong {
+    color: var(--akzent);
   }
   .benachrichtigung .reihe {
     display: flex;

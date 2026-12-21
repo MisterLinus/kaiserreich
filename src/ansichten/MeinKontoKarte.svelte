@@ -24,6 +24,7 @@
     type Geraet,
   } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
+  import HinweiseKarte from "./HinweiseKarte.svelte";
   import WikiStandKarte from "./WikiStandKarte.svelte";
 
   const z = holeZustand();
@@ -260,6 +261,7 @@
 
 {#if server}
   <WikiStandKarte />
+  <HinweiseKarte />
 {/if}
 
 <Karte titel="E-Mail-Adresse">

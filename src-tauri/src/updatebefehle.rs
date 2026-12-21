@@ -78,6 +78,14 @@ fn lies_neuigkeiten(zustand: &Zustand) -> Option<Neuigkeiten> {
     (neu.version == APP_VERSION && !neu.notizen.trim().is_empty()).then_some(neu)
 }
 
+/// Die Neuerungen der laufenden App-Version, auch für Spieler: Sie stehen
+/// in „Neu für dich“ (Schritt 12d). `None`, wenn diese Version nicht über ein
+/// Update kam.
+#[tauri::command]
+pub(crate) fn app_versionsnotizen(zustand: State<'_, Zustand>) -> Option<Neuigkeiten> {
+    lies_neuigkeiten(&zustand)
+}
+
 /// Fortschritt beim Einspielen.
 #[derive(Clone, Default, Serialize)]
 struct Lauf {

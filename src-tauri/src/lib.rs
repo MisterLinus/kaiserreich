@@ -18,6 +18,7 @@ mod einspielbefehle;
 mod exportbefehle;
 mod kankabefehle;
 mod kontenbefehle;
+mod livebefehle;
 mod paketbefehle;
 mod praesentationsbefehle;
 mod rollen;
@@ -97,6 +98,8 @@ struct Zustand {
     archiv: Mutex<archivbefehle::Archivlage>,
     /// Wahr, solange die Spieler-App einen neuen Stand holt.
     archiv_laeuft: AtomicBool,
+    /// Live-Inhalte (Schritt 12d): was auf das Senden wartet.
+    live: Mutex<livebefehle::Livelage>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1553,6 +1556,7 @@ pub fn run() {
                 ruecksicherungssperre: Mutex::new(()),
                 archiv: Mutex::new(Default::default()),
                 archiv_laeuft: AtomicBool::new(false),
+                live: Mutex::new(Default::default()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1599,6 +1603,7 @@ pub fn run() {
             updatebefehle::pruefe_beim_start(app.handle());
             dienstbefehle::starte_taegliche_ruecksicherung(app.handle().clone());
             fernbefehle::starte_wache(app.handle().clone());
+            livebefehle::starte_sender(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1688,6 +1693,10 @@ pub fn run() {
             archivbefehle::archiv_hochladen,
             archivbefehle::archiv_lage,
             archivbefehle::spieler_archiv_abgleichen,
+            livebefehle::live_stand,
+            livebefehle::live_einstellen,
+            livebefehle::hinweisdauer_setzen,
+            updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
             dienstbefehle::dienst_ruecksichern,
@@ -1944,7 +1953,13 @@ fn mit_rollen<R: tauri::Runtime>(befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool
             let webview = invoke.message.webview();
             let zustand = webview.state::<Zustand>();
             let betrachter = sperre(&zustand.betrachter);
-            rollen::darf(&betrachter, invoke.message.command())
+            let befehl = invoke.message.command();
+            let darf = rollen::darf(&betrachter, befehl);
+            // Schritt 12d: Was das Wiki ändern kann, geht bald zu den Spielern.
+            if darf && betrachter.ist_spielleiter() && livebefehle::aendert_wiki(befehl) {
+                livebefehle::vormerken(&zustand);
+            }
+            darf
         };
         if !erlaubt {
             invoke.resolver.reject(Fehler::NurSpielleitung);

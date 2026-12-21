@@ -4920,3 +4920,50 @@ describe("Wiki lesen", () => {
     });
   });
 });
+
+describe("Live-Inhalte beim Spieler (Schritt 12d)", () => {
+  const spieler: Schutz = { ...mitSchutz, spieler: { konto: "konto0001", name: "anna", anzeigename: "Anna" } };
+  const artikel = (kennung: string, titel: string) => ({ bereich: "welt0001", kennung, titel, art: "geaendert" as const });
+  const melde = (neuigkeiten: ReturnType<typeof artikel>[], erster = false) =>
+    vi.mocked(hoere)
+      .mock.calls.filter((c) => c[0] === "livehinweise")
+      .forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt: { neuigkeiten, erster } }));
+
+  it("zeigt erst „Neue Inhalte verfügbar“, nach dem Klick Hinweise, höchstens einen je Artikel", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue(spieler);
+    render(App);
+    await screen.findByRole("button", { name: /^Weiter/ });
+
+    melde([artikel("graf0001", "Graf")], true);
+    expect(screen.queryByTestId("neue-inhalte"), "der allererste Abgleich bringt keinen Hinweis").toBeNull();
+
+    melde([artikel("graf0001", "Graf"), artikel("hafen001", "Hafen")]);
+    const leiste = await screen.findByTestId("neue-inhalte");
+    expect(leiste.textContent).toContain("Neue Inhalte verfügbar");
+    expect(screen.queryAllByTestId("livehinweis")).toHaveLength(0);
+    // Die Leiste verschwindet nicht von selbst.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId("neue-inhalte")).toBeTruthy();
+
+    await fireEvent.click(within(leiste).getByRole("button", { name: "Ansehen" }));
+    expect(screen.queryByTestId("neue-inhalte")).toBeNull();
+
+    // Graf wurde eben gezeigt: Eine weitere Änderung daran bringt keinen Hinweis.
+    melde([artikel("graf0001", "Graf")]);
+    expect(screen.queryAllByTestId("livehinweis")).toHaveLength(0);
+    melde([artikel("burg0001", "Burg")]);
+    const hinweise = await screen.findAllByTestId("livehinweis");
+    expect(hinweise).toHaveLength(1);
+    expect(hinweise[0].textContent).toContain("Burg");
+    melde([artikel("burg0001", "Burg")]);
+    expect(screen.queryAllByTestId("livehinweis")).toHaveLength(1);
+  });
+
+  it("für die Spielleitung gibt es keine Live-Hinweise", async () => {
+    render(App);
+    await screen.findByRole("button", { name: /^Weiter/ });
+    melde([artikel("graf0001", "Graf")]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("neue-inhalte")).toBeNull();
+  });
+});

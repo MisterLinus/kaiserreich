@@ -1,0 +1,366 @@
+//! Live-Inhalte (Phase 3, Schritt 12d), auf der Seite der Spielleitung.
+//!
+//! Jeder Befehl, der das Wiki ändern kann, merkt ein Senden vor (siehe
+//! `mit_rollen` in `lib.rs`). Ein Faden schaut alle zwei Sekunden nach: Ist
+//! seit der letzten Änderung eine halbe Minute vergangen (bei
+//! ununterbrochenem Arbeiten spätestens nach drei Minuten), lädt er hoch,
+//! was sich geändert hat. Mit „Erst nach Klick auf Senden“ zählt er nur, wie
+//! viele Artikel warten; dann sendet erst der Knopf.
+//!
+//! Live geht es nur, solange diese App läuft und die Spielleitung angemeldet
+//! ist. Was offline gespeichert wurde, geht nach der nächsten Anmeldung raus.
+//! Ohne Netz versucht der Faden es alle zwei Minuten wieder.
+
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use kaiserreich_kern::Fehler;
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+use crate::archivbefehle::{self, Hochgeladen};
+use crate::{Zustand, melde, rollen, sperre};
+
+/// So lange nach der letzten Änderung wird gesendet.
+const WARTEN: Duration = Duration::from_secs(30);
+/// Spätestens so lange nach der ersten noch nicht gesendeten Änderung.
+const HOECHSTENS: Duration = Duration::from_secs(180);
+/// Klappte das Senden nicht, so lange bis zum nächsten Versuch.
+const NOCHMAL: Duration = Duration::from_secs(120);
+/// Auch ohne bemerkte Änderung schaut der Faden so oft nach (für Dateien,
+/// die von außen geändert wurden). Findet er nichts, sendet er nichts.
+const SICHERHEITSNETZ: Duration = Duration::from_secs(10 * 60);
+
+/// Was der Faden weiß.
+#[derive(Debug, Default)]
+pub(crate) struct Livelage {
+    /// Wann zuletzt etwas geändert wurde, das noch nicht gesendet ist.
+    letzte: Option<Instant>,
+    /// Wann die erste noch nicht gesendete Änderung kam.
+    erste: Option<Instant>,
+    /// Nicht vor diesem Zeitpunkt (nach einem Fehlschlag).
+    nicht_vor: Option<Instant>,
+    /// Wie viele Artikel auf „Änderungen senden“ warten; `None` = unbekannt.
+    offen: Option<usize>,
+    sendet: bool,
+    problem: Option<String>,
+    /// War die Spielleitung beim letzten Blick angemeldet?
+    angemeldet: bool,
+    letzter_blick: Option<Instant>,
+}
+
+/// Was die Oberfläche über das Senden erfährt.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Livestand {
+    pub erst_auf_klick: bool,
+    /// Artikel, die auf „Änderungen senden“ warten; `None` = unbekannt.
+    pub offen: Option<usize>,
+    /// Wahr, solange eine Änderung auf das automatische Senden wartet.
+    pub wartet: bool,
+    pub sendet: bool,
+    pub problem: Option<String>,
+}
+
+/// Ändert dieser Befehl womöglich, was Spieler sehen? Lieber einmal zu oft:
+/// Findet das Senden nichts Neues, schickt es nichts.
+pub(crate) fn aendert_wiki(befehl: &str) -> bool {
+    if rollen::FUER_SPIELER.contains(&befehl) || NUR_LESEND.contains(&befehl) {
+        return false;
+    }
+    ["wiki_", "konto_", "gruppe_", "arbeitsbereich_", "praesentation"]
+        .iter()
+        .any(|v| befehl.starts_with(v))
+        || AENDERND.contains(&befehl)
+}
+
+/// Befehle der Spielleitung, die nur lesen.
+const NUR_LESEND: &[&str] = &[
+    "wiki_aufbau",
+    "wiki_bilder",
+    "wiki_bildstellen",
+    "wiki_bildverwendungen",
+    "wiki_bild_waehlen",
+    "wiki_entwurf",
+    "wiki_familien_pruefen",
+    "wiki_formular",
+    "wiki_freigaben_fuer",
+    "wiki_kalender",
+    "wiki_listen",
+    "wiki_schlagworte_pruefen",
+    "wiki_unverlinkte",
+    "wiki_verlinkung",
+    "wiki_vorschau",
+    "wiki_vorschlaege",
+    "wiki_weltdaten_pruefen",
+    "wiki_zufallsdatum",
+    "konto_einladen",
+    "praesentationen_waehlen",
+];
+
+/// Was sonst noch ändert, was Spieler sehen.
+const AENDERND: &[&str] = &[
+    "bild_speichern",
+    "bereichsplatz_laden",
+    "einspielen_starten",
+    "kanka_import_starten",
+    "kanka_entscheiden",
+    "kanka_abgleich_entscheiden",
+    "kanka_zuruecknehmen",
+    "papierkorb_wiederherstellen",
+    "praesentationsordnung_speichern",
+    "sicherung_zurueckspielen",
+    "dienst_zurueckspielen",
+    "spielleitung_gruppen",
+    "spielleitung_benennen",
+];
+
+/// Merkt ein Senden vor: eine halbe Minute nach dieser Änderung.
+pub(crate) fn vormerken(zustand: &Zustand) {
+    let mut l = sperre(&zustand.live);
+    let jetzt = Instant::now();
+    l.letzte = Some(jetzt);
+    l.erste.get_or_insert(jetzt);
+}
+
+fn ist_spielleitung(zustand: &Zustand) -> bool {
+    sperre(&zustand.anmeldung).is_some() && sperre(&zustand.spieler).is_none()
+}
+
+fn erst_auf_klick(zustand: &Zustand) -> bool {
+    zustand
+        .datenordner_offen()
+        .and_then(|d| d.lies_einstellungen())
+        .map(|e| e.live.erst_auf_klick)
+        .unwrap_or(false)
+}
+
+fn hat_server(zustand: &Zustand) -> bool {
+    zustand
+        .datenordner()
+        .ok()
+        .and_then(|d| d.dienstzugang().ok().flatten())
+        .is_some()
+}
+
+fn stand(zustand: &Zustand) -> Livestand {
+    let l = sperre(&zustand.live);
+    Livestand {
+        erst_auf_klick: erst_auf_klick(zustand),
+        offen: l.offen,
+        wartet: l.letzte.is_some(),
+        sendet: l.sendet,
+        problem: l.problem.clone(),
+    }
+}
+
+fn melde_stand(app: &AppHandle) {
+    let zustand = app.state::<Zustand>();
+    melde(app, "livestand", "app", stand(&zustand));
+}
+
+/// Nach jedem Senden, auch über den Knopf: Was wartete, ist jetzt oben.
+pub(crate) fn nach_dem_senden(app: &AppHandle, ergebnis: &Result<Hochgeladen, Fehler>) {
+    let zustand = app.state::<Zustand>();
+    {
+        let mut l = sperre(&zustand.live);
+        l.sendet = false;
+        match ergebnis {
+            Ok(_) => {
+                l.letzte = None;
+                l.erste = None;
+                l.nicht_vor = None;
+                l.offen = Some(0);
+                l.problem = None;
+            }
+            Err(f) => {
+                l.problem = Some(f.to_string());
+                l.nicht_vor = Some(Instant::now() + NOCHMAL);
+            }
+        }
+    }
+    melde_stand(app);
+}
+
+/// Ist es Zeit zu senden?
+fn faellig(l: &Livelage, jetzt: Instant) -> bool {
+    let Some(letzte) = l.letzte else { return false };
+    if l.nicht_vor.is_some_and(|n| jetzt < n) {
+        return false;
+    }
+    jetzt.duration_since(letzte) >= WARTEN
+        || l.erste.is_some_and(|e| jetzt.duration_since(e) >= HOECHSTENS)
+}
+
+/// Startet den Faden, der sendet. Läuft, bis die App endet.
+pub(crate) fn starte_sender(app: AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let zustand = app.state::<Zustand>();
+            if zustand.endet.load(Ordering::Relaxed) {
+                return;
+            }
+            let angemeldet = ist_spielleitung(&zustand);
+            let jetzt = Instant::now();
+            let senden = {
+                let mut l = sperre(&zustand.live);
+                // Nach der Anmeldung und alle zehn Minuten: nachsehen, ob
+                // etwas wartet, auch was offline gespeichert wurde.
+                if angemeldet
+                    && (!l.angemeldet
+                        || l.letzter_blick
+                            .is_none_or(|b| jetzt.duration_since(b) >= SICHERHEITSNETZ))
+                {
+                    l.letzter_blick = Some(jetzt);
+                    if l.letzte.is_none() {
+                        // Gleich nachsehen, nicht erst in einer halben Minute.
+                        l.letzte = Some(jetzt - WARTEN);
+                        l.erste = Some(jetzt);
+                    }
+                }
+                l.angemeldet = angemeldet;
+                let los = angemeldet && !l.sendet && faellig(&l, jetzt);
+                if los {
+                    l.sendet = true;
+                }
+                los
+            };
+            if !senden {
+                continue;
+            }
+            if !hat_server(&zustand) {
+                // Ohne Server gibt es nichts zu senden.
+                let mut l = sperre(&zustand.live);
+                l.sendet = false;
+                l.letzte = None;
+                l.erste = None;
+                continue;
+            }
+            if erst_auf_klick(&zustand) {
+                let gezaehlt = archivbefehle::zaehle_offene(&app);
+                {
+                    let mut l = sperre(&zustand.live);
+                    l.sendet = false;
+                    l.letzte = None;
+                    l.erste = None;
+                    match gezaehlt {
+                        Ok(n) => l.offen = n,
+                        Err(f) => l.problem = Some(f.to_string()),
+                    }
+                }
+                melde_stand(&app);
+            } else {
+                melde_stand(&app);
+                let ergebnis = archivbefehle::lade_jetzt_hoch(&app);
+                nach_dem_senden(&app, &ergebnis);
+            }
+        }
+    });
+}
+
+/// Wie es um das Senden steht.
+#[tauri::command]
+pub(crate) fn live_stand(zustand: State<'_, Zustand>) -> Livestand {
+    stand(&zustand)
+}
+
+/// Schalter „Erst nach Klick auf Senden“.
+#[tauri::command]
+pub(crate) fn live_einstellen(
+    app: AppHandle,
+    zustand: State<'_, Zustand>,
+    erst_auf_klick: bool,
+) -> Result<Livestand, Fehler> {
+    zustand.aendere(|e| e.live.erst_auf_klick = erst_auf_klick)?;
+    // Gleich neu zählen oder senden, was wartet.
+    vormerken(&zustand);
+    {
+        let mut l = sperre(&zustand.live);
+        l.letzte = Some(Instant::now() - WARTEN);
+        l.nicht_vor = None;
+    }
+    let s = stand(&zustand);
+    melde(&app, "livestand", "app", s.clone());
+    Ok(s)
+}
+
+/// Wie lange Hinweise auf neue Inhalte stehen bleiben (dieses Gerät).
+#[tauri::command]
+pub(crate) fn hinweisdauer_setzen(
+    fenster: WebviewWindow,
+    zustand: State<'_, Zustand>,
+    sekunden: u32,
+) -> Result<kaiserreich_kern::einstellungen::Allgemein, Fehler> {
+    // Eine Dauer, die es nicht gibt, wird beim Bereinigen zu 5 Sekunden.
+    let neu = zustand.aendere(|e| e.allgemein.hinweisdauer = sekunden)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gesendet_wird_eine_halbe_minute_nach_der_letzten_aenderung() {
+        let t0 = Instant::now();
+        let mut l = Livelage::default();
+        assert!(!faellig(&l, t0), "ohne Änderung nie");
+        l.erste = Some(t0);
+        l.letzte = Some(t0);
+        assert!(!faellig(&l, t0 + Duration::from_secs(29)));
+        assert!(faellig(&l, t0 + Duration::from_secs(30)));
+        // Wer weiterarbeitet, schiebt es hinaus, aber höchstens drei Minuten.
+        l.letzte = Some(t0 + Duration::from_secs(170));
+        assert!(!faellig(&l, t0 + Duration::from_secs(179)));
+        assert!(faellig(&l, t0 + Duration::from_secs(180)));
+        // Nach einem Fehlschlag erst nach zwei Minuten wieder.
+        l.nicht_vor = Some(t0 + Duration::from_secs(300));
+        assert!(!faellig(&l, t0 + Duration::from_secs(299)));
+        assert!(faellig(&l, t0 + Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn nur_was_das_wiki_aendern_kann_merkt_ein_senden_vor() {
+        for b in [
+            "wiki_speichern",
+            "wiki_sichten_setzen",
+            "wiki_loeschen",
+            "konto_anlegen",
+            "gruppe_umbenennen",
+            "spielleitung_gruppen",
+            "papierkorb_wiederherstellen",
+            "kanka_import_starten",
+            "praesentation_speichern",
+            "bild_speichern",
+        ] {
+            assert!(aendert_wiki(b), "{b}");
+        }
+        for b in [
+            "wiki_artikel",
+            "wiki_freigaben_fuer",
+            "wiki_verlinkung",
+            "konten_stand",
+            "archiv_hochladen",
+            "live_stand",
+            "dienst_stand",
+            "update_stand",
+            "sicherung_jetzt",
+            "fenster_merken",
+            "aussehen_speichern",
+        ] {
+            assert!(!aendert_wiki(b), "{b}");
+        }
+    }
+
+    #[test]
+    fn alle_genannten_befehle_gibt_es() {
+        let quelle = include_str!("lib.rs");
+        for b in NUR_LESEND.iter().chain(AENDERND) {
+            assert!(
+                quelle.contains(&format!("{b},")) || quelle.contains(&format!("{b}\n")),
+                "„{b}“ gibt es nicht"
+            );
+        }
+    }
+}

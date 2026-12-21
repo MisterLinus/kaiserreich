@@ -232,6 +232,10 @@ pub struct Neuigkeit {
     pub titel: String,
     /// „neu“ (zum ersten Mal sichtbar) oder „geaendert“.
     pub art: String,
+    /// Wann der Eintrag kam (Sekunden seit 1970); 0 bei Einträgen von vor
+    /// Schritt 12d.
+    #[serde(default)]
+    pub zeit: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -909,6 +913,7 @@ impl Datenordner {
                             kennung: a.kopf.id.clone(),
                             titel: a.kopf.titel.clone(),
                             art: art.into(),
+                            zeit: 0,
                         });
                     }
                 }

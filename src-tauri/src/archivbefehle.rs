@@ -3,8 +3,10 @@
 //! fehlt. Die Regeln stehen im Kern (`kern/src/spielerarchiv.rs`), der Weg
 //! zum Dienst in `fernkonten.rs`.
 //!
-//! Hochgeladen wird in 12c auf Knopfdruck. Die Spieler-App schaut nach der
-//! Anmeldung und danach alle fünf Minuten, ob es einen neuen Stand gibt.
+//! Seit 12d lädt die App der Spielleitung selbst hoch, kurz nach dem
+//! Speichern (siehe `livebefehle.rs`); „Wiki für Spieler hochladen“ bleibt.
+//! Die Spieler-App schaut nach der Anmeldung und danach alle 30 Sekunden, ob
+//! es einen neuen Stand gibt, und meldet neue Artikel als „livehinweise“.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -19,6 +21,14 @@ use tauri::{AppHandle, Manager};
 
 use crate::fernkonten::{self as fk, Fern};
 use crate::{Zustand, geraet, melde, sperre};
+
+/// Neue Artikel beim Spieler (12d), für Hinweise und „Neue Inhalte verfügbar“.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Livemeldung {
+    pub neuigkeiten: Vec<kaiserreich_kern::spielerpaket::Neuigkeit>,
+    /// Der allererste Abgleich: Dann gibt es keinen Hinweis.
+    pub erster: bool,
+}
 
 /// Wie weit ein Hochladen oder Laden ist.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -87,6 +97,10 @@ pub(crate) fn lade_wiki_hoch(
     }
     let konten: Vec<String> = plan.buende.iter().map(|b| b.konto.clone()).collect();
     let entfernte_teile = fk::raeume_archiv_auf(fern, zugang, &konten)?;
+    // Alles ist oben (12d): Ab hier zählt „Änderungen senden (n)“ neu, und
+    // kleine Änderungen bis jetzt sind unterwegs.
+    daten.merke_gesendet(&plan)?;
+    daten.vergiss_leise(jetzt)?;
     Ok(Hochgeladen {
         konten: neue.len(),
         unveraendert: plan.buende.len() - neue.len(),
@@ -165,10 +179,24 @@ fn spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
     zustand.datenordner()
 }
 
-/// „Wiki für Spieler hochladen“.
+/// „Wiki für Spieler hochladen“ und „Änderungen senden“.
 #[tauri::command]
 pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehler> {
     tauri::async_runtime::spawn_blocking(move || {
+        let ergebnis = lade_jetzt_hoch(&app);
+        crate::livebefehle::nach_dem_senden(&app, &ergebnis);
+        ergebnis
+    })
+    .await
+    .map_err(|e| Fehler::Dienst {
+        grund: e.to_string(),
+    })?
+}
+
+/// Lädt hoch, was sich geändert hat; für den Knopf und für das
+/// automatische Senden (12d).
+pub(crate) fn lade_jetzt_hoch(app: &AppHandle) -> Result<Hochgeladen, Fehler> {
+    {
         let zustand = app.state::<Zustand>();
         let daten = spielleitung(&zustand)?;
         let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
@@ -186,7 +214,7 @@ pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehl
             &daten,
             &zugang,
             geraet::jetzt(),
-            &mut melder(&app, &zustand),
+            &mut melder(app, &zustand),
         );
         setze(&zustand, |l| {
             l.laeuft = None;
@@ -196,17 +224,26 @@ pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehl
             }
         });
         melde(
-            &app,
+            app,
             "spielerarchiv",
             "app",
             sperre(&zustand.archiv).clone(),
         );
         ergebnis
-    })
-    .await
-    .map_err(|e| Fehler::Dienst {
-        grund: e.to_string(),
-    })?
+    }
+}
+
+/// Zählt, wie viele Artikel seit dem letzten Senden anders sind (12d,
+/// „Erst nach Klick auf Senden“). Lädt nichts hoch.
+pub(crate) fn zaehle_offene(app: &AppHandle) -> Result<Option<usize>, Fehler> {
+    let zustand = app.state::<Zustand>();
+    let daten = spielleitung(&zustand)?;
+    if daten.dienstzugang()?.is_none() {
+        return Ok(None);
+    }
+    let _sperre = sperre(&zustand.ruecksicherungssperre);
+    let plan = daten.plane_spielerarchiv(geraet::jetzt())?;
+    Ok(daten.offene_aenderungen(&plan))
 }
 
 /// Wie weit Hochladen oder Laden sind.
@@ -252,8 +289,21 @@ pub(crate) fn gleiche_wiki_ab(app: &AppHandle) -> Result<Option<Archivergebnis>,
         }
     });
     zustand.archiv_laeuft.store(false, Ordering::SeqCst);
-    if matches!(ergebnis, Ok(Some(_))) {
+    if let Ok(Some(e)) = &ergebnis {
         melde(app, "arbeitsbereiche", "app", ());
+        // Neue oder sichtbar geänderte Artikel: Die Oberfläche entscheidet,
+        // ob sie „Neue Inhalte verfügbar“ oder einzelne Hinweise zeigt.
+        if !e.neuigkeiten.is_empty() {
+            melde(
+                app,
+                "livehinweise",
+                "app",
+                Livemeldung {
+                    neuigkeiten: e.neuigkeiten.clone(),
+                    erster: e.erster,
+                },
+            );
+        }
     }
     melde(app, "spielerarchiv", "app", sperre(&zustand.archiv).clone());
     ergebnis

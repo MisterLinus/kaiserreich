@@ -1,35 +1,67 @@
 <script lang="ts">
   // „Wiki für Spieler hochladen“ (Schritt 12c). Die App zerlegt, was jeder
   // Spieler sehen darf, in verschlossene Teile und lädt nur hoch, was der
-  // Server noch nicht hat. Automatisch nach jedem Speichern kommt mit 12d.
+  // Server noch nicht hat. Seit 12d geschieht das von selbst etwa 30 Sekunden
+  // nach dem letzten Speichern, außer „Erst nach Klick auf Senden“ ist an.
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { fehlertext, hoere, ladeArchivlage, ladeWikiHoch, type Archivlage, type Hochgeladen } from "../lib/kern";
+  import Schalter from "../design/Schalter.svelte";
+  import {
+    fehlertext,
+    hoere,
+    ladeArchivlage,
+    ladeLivestand,
+    ladeWikiHoch,
+    stelleLiveEin,
+    type Archivlage,
+    type Hochgeladen,
+    type Livestand,
+  } from "../lib/kern";
 
   let lage = $state<Archivlage | null>(null);
   let ergebnis = $state<Hochgeladen | null>(null);
   let fehler = $state<string | null>(null);
   let laeuft = $state(false);
+  let live = $state<Livestand | null>(null);
+  let erstAufKlick = $state(false);
 
   $effect(() => {
     ladeArchivlage()
       .then((l) => (lage = l))
       .catch(() => {});
-    let ab: (() => void) | undefined;
-    let vorbei = false;
-    hoere<Archivlage>("spielerarchiv", (n) => (lage = n.inhalt))
-      ?.then((loese) => (vorbei ? loese() : (ab = loese)))
+    ladeLivestand()
+      .then(nimmLive)
       .catch(() => {});
+    const ab: (() => void)[] = [];
+    let vorbei = false;
+    const merke = (p: Promise<() => void> | undefined) => p?.then((loese) => (vorbei ? loese() : ab.push(loese))).catch(() => {});
+    merke(hoere<Archivlage>("spielerarchiv", (n) => (lage = n.inhalt)));
+    merke(hoere<Livestand>("livestand", (n) => nimmLive(n.inhalt)));
     return () => {
       vorbei = true;
-      ab?.();
+      ab.forEach((f) => f());
     };
   });
 
   const groesse = (b: number) =>
     b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024)).toLocaleString("de-DE")} KB` : `${(b / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`;
   const datum = (sek: number) => new Date(sek * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+
+  function nimmLive(s: Livestand) {
+    live = s;
+    erstAufKlick = s.erst_auf_klick;
+  }
+
+  async function schalte(an: boolean) {
+    fehler = null;
+    try {
+      nimmLive(await stelleLiveEin(an));
+    } catch (e) {
+      erstAufKlick = !an;
+      fehler = fehlertext(e);
+    }
+  }
 
   async function hochladen() {
     laeuft = true;
@@ -43,6 +75,10 @@
       laeuft = false;
     }
   }
+
+  const knopftext = $derived(
+    erstAufKlick && live?.offen != null && live.offen > 0 ? `Änderungen senden (${live.offen})` : erstAufKlick ? "Änderungen senden" : "Wiki für Spieler hochladen",
+  );
 
   function zusammenfassung(h: Hochgeladen): string {
     if (h.konten === 0 && h.unveraendert === 0)
@@ -79,11 +115,27 @@
       bekommt noch nichts. Bitte dort einmal „Passwort zurücksetzen“.
     </Hinweis>
   {/if}
+  <Schalter beschriftung="Erst nach Klick auf Senden" bind:an={erstAufKlick} onchange={schalte} />
+  <p class="leise klein" data-testid="live-erklaerung">
+    {#if erstAufKlick}
+      Änderungen bleiben bei dir, bis du auf „Änderungen senden“ klickst.
+    {:else}
+      Gespeicherte Änderungen gehen etwa 30 Sekunden nach dem letzten Speichern von selbst an die Spieler, solange diese App läuft.
+    {/if}
+  </p>
+  {#if live?.problem}
+    <Hinweis art="warnung">Das automatische Senden hat nicht geklappt ({live.problem}). Die App versucht es in zwei Minuten noch einmal.</Hinweis>
+  {/if}
   {#if lage?.laeuft === "hochladen" && lage.gesamt > 0}
     <p data-testid="hochladen-fortschritt">Lade hoch: {lage.fertig.toLocaleString("de-DE")} von {lage.gesamt.toLocaleString("de-DE")}</p>
   {/if}
   <div class="reihe">
-    <Knopf art="haupt" onclick={hochladen} disabled={laeuft}>{laeuft ? "Lädt hoch …" : "Wiki für Spieler hochladen"}</Knopf>
+    <Knopf art="haupt" onclick={hochladen} disabled={laeuft || live?.sendet}>{laeuft || live?.sendet ? "Lädt hoch …" : knopftext}</Knopf>
+    {#if !erstAufKlick && live?.wartet && !live.sendet}
+      <span class="leise klein" data-testid="live-wartet">Eine Änderung wird gleich gesendet.</span>
+    {:else if erstAufKlick && live?.offen === 0}
+      <span class="leise klein">Nichts zu senden.</span>
+    {/if}
     {#if lage?.zuletzt && !laeuft}
       <span class="leise klein">Zuletzt hochgeladen: {datum(lage.zuletzt)}</span>
     {/if}

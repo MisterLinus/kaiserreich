@@ -243,8 +243,19 @@ pub struct Allgemein {
     /// Ob die App unten rechts auf neue Fehler hinweist (Debug-Menü).
     #[serde(default = "wahr")]
     pub fehlerhinweis: bool,
+    /// Wie viele Sekunden ein Hinweis auf neue Inhalte stehen bleibt
+    /// (Schritt 12d); 0 heißt: bis er weggeklickt wird.
+    #[serde(default = "hinweisdauer")]
+    pub hinweisdauer: u32,
     #[serde(flatten)]
     pub weitere: toml::Table,
+}
+
+/// Die Anzeigedauern, die sich wählen lassen (Sekunden; 0 = bleibt stehen).
+pub const HINWEISDAUERN: [u32; 6] = [1, 3, 5, 10, 30, 0];
+
+fn hinweisdauer() -> u32 {
+    5
 }
 
 /// Womit die App nach dem Start beginnt.
@@ -264,7 +275,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), weitere: toml::Table::new() }
     }
 }
 
@@ -272,8 +283,20 @@ impl Allgemein {
     pub fn bereinigt(mut self) -> Self {
         // Die Einstellung „Sprache“ gab es bis Schritt 6. Sie ist entfallen.
         self.weitere.remove("sprache");
+        if !HINWEISDAUERN.contains(&self.hinweisdauer) {
+            self.hinweisdauer = hinweisdauer();
+        }
         self
     }
+}
+
+/// Wie Änderungen zu den Spielern gehen (Schritt 12d).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Liveeinstellung {
+    /// Wahr: Nichts geht raus, bis die Spielleitung „Änderungen senden“
+    /// klickt. Falsch (Vorgabe): etwa 30 Sekunden nach dem Speichern.
+    #[serde(default)]
+    pub erst_auf_klick: bool,
 }
 
 /// Eigene Tastenkürzel: Name des Befehls → Taste, zum Beispiel
@@ -308,6 +331,8 @@ pub struct Einstellungen {
     pub export: Exporteinstellung,
     #[serde(default)]
     pub updates: Updateeinstellung,
+    #[serde(default)]
+    pub live: Liveeinstellung,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
@@ -327,6 +352,7 @@ impl Default for Einstellungen {
             bildschirmschoner: Bildschirmschoner::default(),
             export: Exporteinstellung::default(),
             updates: Updateeinstellung::default(),
+            live: Liveeinstellung::default(),
             tastenkuerzel: Tastenkuerzel::new(),
             weitere: toml::Table::new(),
         }

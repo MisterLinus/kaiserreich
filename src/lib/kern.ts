@@ -116,8 +116,14 @@ export interface Allgemein {
   startseite?: Startseite;
   /** Ob die App unten rechts auf neue Fehler hinweist. Fehlt die Angabe, tut sie es. */
   fehlerhinweis?: boolean;
+  /** Sekunden, die ein Hinweis auf neue Inhalte stehen bleibt; 0 = bis er weggeklickt wird (Schritt 12d). Fehlt die Angabe: 5. */
+  hinweisdauer?: number;
   [weitere: string]: unknown;
 }
+
+/** Die Anzeigedauern, die sich wählen lassen (Schritt 12d). */
+export const HINWEISDAUERN = [1, 3, 5, 10, 30, 0] as const;
+export const setzeHinweisdauer = (sekunden: number) => invoke<Allgemein>("hinweisdauer_setzen", { sekunden });
 
 export type Startseite = "hauptmenue" | "wiki" | "leseecke" | "tabs";
 export const setzeStartseite = (startseite: Startseite) => invoke<Allgemein>("startseite_setzen", { startseite });
@@ -367,7 +373,38 @@ export interface Neuigkeit {
   titel: string;
   /** „neu“ (zum ersten Mal sichtbar, auch durch eine Freigabe) oder „geaendert“. */
   art: string;
+  /** Wann der Eintrag kam (Sekunden seit 1970); 0 bei älteren Einträgen. */
+  zeit?: number;
 }
+
+/** Neue Artikel vom Server beim Spieler (Schritt 12d). */
+export interface Livemeldung {
+  neuigkeiten: Neuigkeit[];
+  /** Der allererste Abgleich: Dann gibt es keinen Hinweis. */
+  erster: boolean;
+}
+
+/** Wie es um das automatische Senden steht (Schritt 12d, nur Spielleitung). */
+export interface Livestand {
+  erst_auf_klick: boolean;
+  /** Artikel, die auf „Änderungen senden“ warten; `null` = unbekannt. */
+  offen: number | null;
+  /** Eine Änderung wartet auf das automatische Senden. */
+  wartet: boolean;
+  sendet: boolean;
+  problem: string | null;
+}
+export const ladeLivestand = () => invoke<Livestand>("live_stand");
+export const stelleLiveEin = (erstAufKlick: boolean) => invoke<Livestand>("live_einstellen", { erstAufKlick });
+
+/** Die Neuerungen der laufenden App-Version, auch für Spieler (Schritt 12d). */
+export interface Versionsnotizen {
+  version: string;
+  name: string;
+  notizen: string;
+  veroeffentlicht: string | null;
+}
+export const ladeVersionsnotizen = () => invoke<Versionsnotizen | null>("app_versionsnotizen");
 
 export interface NeuFuerDich {
   erstellt: number;
@@ -1998,7 +2035,9 @@ export const vergissEntwurf = (id: string, kennung: string) => invoke<void>("ent
 /** Markdown-Absätze als HTML für die Vorschau im Editor. */
 export const ladeVorschau = (id: string, texte: string[]) => invoke<string[]>("wiki_vorschau", { id, texte });
 export const ladeFormular = (id: string, typ: string) => invoke<Formular>("wiki_formular", { id, typ });
-export const speichereEntwurf = (id: string, entwurf: Entwurf, erzwingen = false) => invoke<Gespeichert>("wiki_speichern", { id, entwurf, erzwingen });
+/** `leise`: „Kleine Änderung, kein Hinweis“ für Spieler (Schritt 12d). */
+export const speichereEntwurf = (id: string, entwurf: Entwurf, erzwingen = false, leise = false) =>
+  invoke<Gespeichert>("wiki_speichern", { id, entwurf, erzwingen, leise });
 export const legeArtikelAn = (id: string, titel: string, typ: string, unter: string | null, uebergeordnet: string | null = null) =>
   invoke<string>("wiki_anlegen", { id, titel, typ, unter, uebergeordnet });
 /** Legt einen Artikel in den Papierkorb. Liefert den Eintrag zum Zurückholen. */
@@ -2308,6 +2347,8 @@ export function hoere<T>(
     | "dienst"
     | "serverkonten"
     | "spielerarchiv"
+    | "livehinweise"
+    | "livestand"
     | "abgemeldet",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {

@@ -423,3 +423,53 @@ fn die_rueck_sicherung_holt_teile_nur_einmal() {
     assert!(klein.contains("spielerarchiv/zugriff.json"));
     assert!(!klein.contains("spielerarchiv/teile/"));
 }
+
+/// Speichert wie der Editor: Zeiten im Kopf ändern sich mit.
+fn speichere_wie_editor(w: &Welt, von: &str, nach: &str) {
+    let p = w.bereich.artikel_ordner().join("Welt/Hafen.md");
+    let mut a = kaiserreich_kern::artikel::Artikel::lies_datei(&p).unwrap();
+    for x in &mut a.absaetze {
+        x.text = x.text.replace(von, nach);
+    }
+    a.speichere_datei(&p).unwrap();
+}
+
+#[test]
+fn live_geheimes_bleibt_still_sichtbares_kommt_mit_genau_einem_hinweis() {
+    // Abnahme 12d, von Ende zu Ende über den echten Dienst.
+    let w = starte();
+    let bena = w.spieler("bena");
+    w.hochladen();
+    let (erst, _) = w.hole(&bena);
+    assert!(erst.unwrap().erster, "der erste Abgleich zeigt keinen Hinweis");
+
+    // Nur der geheime Absatz ändert sich: kein neuer Stand, nichts zu holen.
+    speichere_wie_editor(&w, "über die Schattenkrone", "über die Schattenkrone und ihren Erben");
+    let h = w.hochladen();
+    assert_eq!((h.konten, h.neue_teile), (0, 0), "für Bena ist nichts neu");
+    assert_eq!(w.hole(&bena).0, None);
+
+    // Fünf sichtbare Änderungen in kurzer Folge, einmal gesendet: ein Hinweis.
+    for n in 1..=5 {
+        speichere_wie_editor(
+            &w,
+            &format!("offen{}", if n == 1 { "." } else { "" }),
+            &format!("offen {n}"),
+        );
+    }
+    let h = w.hochladen();
+    assert_eq!(h.konten, 1);
+    let e = w.hole(&bena).0.unwrap();
+    assert!(!e.erster);
+    assert_eq!(e.neuigkeiten.len(), 1, "{:?}", e.neuigkeiten);
+    assert_eq!(e.neuigkeiten[0].titel, "Graf Offen im Hafen");
+    assert!(ablage::lies_text(&hafen(&bena)).unwrap().contains("offen 5"));
+
+    // Eine kleine Änderung kommt an, ohne Hinweis.
+    w.spielleitung.merke_leise("hafen0001", true, jetzt()).unwrap();
+    speichere_wie_editor(&w, "offen 5", "offen, 5");
+    w.hochladen();
+    let e = w.hole(&bena).0.unwrap();
+    assert_eq!((e.geaendert, e.neuigkeiten.len()), (1, 0));
+    assert!(w.spielleitung.offene_aenderungen(&w.spielleitung.plane_spielerarchiv(jetzt()).unwrap()) == Some(0));
+}

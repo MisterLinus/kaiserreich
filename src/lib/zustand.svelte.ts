@@ -5,9 +5,11 @@ import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, GROSSE_LESEECKE, START } from "./seiten";
-import { kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
+import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
+import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
 import type { Effekt } from "./effekte";
+import type { Livemeldung, Neuigkeit } from "./kern";
 import {
   zeigeAls as zeigeAlsImKern,
   type Ansichtsziel,
@@ -146,6 +148,19 @@ export class Zustand {
   /** Ein neuer Wiki-Stand kommt vom Server (Schritt 12c). */
   archivLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /**
+   * Live-Inhalte beim Spieler (Schritt 12d): Artikel für die Leiste „Neue
+   * Inhalte verfügbar“. Sie verschwindet nie von selbst.
+   */
+  neueInhalte = $state<Neuigkeit[]>([]);
+  /** Wahr, sobald der Spieler die Leiste angeklickt hat: Ab dann kommen Hinweise. Gilt für diese Sitzung. */
+  liveAn = $state(false);
+  /** Die Hinweise unten rechts. */
+  livehinweise = $state<Livehinweis[]>([]);
+  /** Sekunden, die ein Hinweis stehen bleibt; 0 = bis er weggeklickt wird. */
+  hinweisdauer = $state(5);
+  #bremse = new Hinweisbremse();
+  #hinweisNr = 0;
+  /**
    * Ob das Wiki beim Start vorgelesen ist (Schritt 11). Solange es läuft,
    * bleibt „Weiter“ im Hauptmenü grau; scheitert es, geht es trotzdem weiter.
    */
@@ -234,6 +249,7 @@ export class Zustand {
     this.rueckfrageLaden = bedienung.allgemein.rueckfrage_laden !== false;
     this.startseite = bedienung.allgemein.startseite ?? "hauptmenue";
     this.fehlerhinweis = bedienung.allgemein.fehlerhinweis !== false;
+    this.hinweisdauer = bedienung.allgemein.hinweisdauer ?? 5;
   }
 
   /** Nach dem Start: gleich zur gewählten Startseite statt ins Hauptmenü. */
@@ -331,6 +347,7 @@ export class Zustand {
       hoere<{ fertig: number; gesamt: number }>("wikiladen", (n) => {
         this.wikiLaden = n.inhalt.gesamt > 0 && n.inhalt.fertig < n.inhalt.gesamt ? n.inhalt : null;
       }),
+      hoere<Livemeldung>("livehinweise", (n) => this.nimmLivemeldung(n.inhalt)),
       hoere<{ laeuft: string | null; fertig: number; gesamt: number }>("spielerarchiv", (n) => {
         const l = n.inhalt;
         this.archivLaden = l.laeuft === "laden" && l.gesamt > 0 && l.fertig < l.gesamt ? { fertig: l.fertig, gesamt: l.gesamt } : null;
@@ -384,6 +401,7 @@ export class Zustand {
         this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
         this.startseite = n.inhalt.startseite ?? "hauptmenue";
         this.fehlerhinweis = n.inhalt.fehlerhinweis !== false;
+        this.hinweisdauer = n.inhalt.hinweisdauer ?? 5;
       }),
       hoere<boolean>("protokoll", (n) => this.#uebernimmProtokoll(n.inhalt === true)),
       hoere<null>("fehlerbericht", () => void this.#zaehleNeueFehler()),
@@ -451,6 +469,53 @@ export class Zustand {
     if (stand.problem) this.meldung = `Die letzte Sicherung hat nicht geklappt: ${stand.problem}`;
   }
 
+  // ---------- Live-Inhalte (Schritt 12d) ----------
+
+  /** Neue Artikel vom Server: in die Leiste oder, nach dem Klick darauf, als Hinweis. */
+  nimmLivemeldung(m: Livemeldung, jetzt = Date.now()) {
+    // Beim allerersten Laden ist alles neu; dafür braucht es keinen Hinweis.
+    if (!this.hauptfenster || this.rolle !== "spieler" || m.erster || m.neuigkeiten.length === 0) return;
+    if (!this.liveAn) {
+      this.neueInhalte = sammle(this.neueInhalte, m.neuigkeiten);
+      return;
+    }
+    const { einzeln, sammel } = this.#bremse.verteile(m.neuigkeiten, jetzt);
+    if (sammel > 0) this.#zeigeHinweis({ nr: 0, artikel: null, anzahl: sammel });
+    for (const a of einzeln) this.#zeigeHinweis({ nr: 0, artikel: a, anzahl: 1 });
+  }
+
+  #zeigeHinweis(h: Livehinweis) {
+    const nr = ++this.#hinweisNr;
+    this.livehinweise = [...this.livehinweise, { ...h, nr }].slice(-5);
+    if (this.hinweisdauer > 0) setTimeout(() => this.schliesseHinweis(nr), this.hinweisdauer * 1000);
+  }
+
+  schliesseHinweis(nr: number) {
+    this.livehinweise = this.livehinweise.filter((h) => h.nr !== nr);
+  }
+
+  /** Klick auf einen Hinweis: zur Stelle, beim Sammelhinweis zu „Neu für dich“. */
+  folgeHinweis(h: Livehinweis) {
+    this.schliesseHinweis(h.nr);
+    if (h.artikel) this.oeffneSeite(artikelseite(h.artikel.bereich, h.artikel.kennung));
+    else this.zumMenue();
+  }
+
+  /** Klick auf „Neue Inhalte verfügbar“: Ab jetzt kommen Hinweise, und die App zeigt, was neu ist. */
+  zeigeNeueInhalte(jetzt = Date.now()) {
+    const neu = this.neueInhalte;
+    this.neueInhalte = [];
+    this.liveAn = true;
+    this.#bremse.merke(neu, jetzt);
+    if (neu.length === 1) this.oeffneSeite(artikelseite(neu[0].bereich, neu[0].kennung));
+    else this.zumMenue();
+  }
+
+  /** „Schließen“: Die Inhalte sind trotzdem da, nur ohne Einzelhinweise. */
+  schliesseNeueInhalte() {
+    this.neueInhalte = [];
+  }
+
   /** Zeigt kurz eine Nachricht über etwas, das geklappt hat. */
   melde(text: string) {
     this.notiz = text;
@@ -473,6 +538,11 @@ export class Zustand {
       this.sitzung = null;
       this.begonnen = false;
       this.einrichtung = false;
+      // Neue Anmeldung, neue Sitzung: Live-Hinweise erst wieder nach dem Klick.
+      this.liveAn = false;
+      this.neueInhalte = [];
+      this.livehinweise = [];
+      this.#bremse.vergiss();
       neueMedienrunde();
       if (this.hauptfenster) this.ansicht = "menue";
       await this.lade();

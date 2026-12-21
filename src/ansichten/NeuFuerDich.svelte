@@ -2,13 +2,16 @@
   // „Neu für dich“ (Schritt 10): Was das letzte Spielerpaket neu oder
   // geändert brachte, wie Patch-Notes. Neu ist auch, was zum ersten Mal
   // freigegeben wurde. Geänderte Geheimnisse zählen nicht, damit nichts
-  // verraten wird.
-  import { hoere, ladeNeuFuerDich, type NeuFuerDich } from "../lib/kern";
+  // verraten wird. Seit 12d kommt die Liste vom Server und sammelt sich an;
+  // dazu stehen hier die Neuerungen der App-Version (keine für Artikel).
+  import Patchnotes from "../design/Patchnotes.svelte";
+  import { hoere, ladeNeuFuerDich, ladeVersionsnotizen, type NeuFuerDich, type Versionsnotizen } from "../lib/kern";
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
   let stand = $state<NeuFuerDich | null>(null);
+  let notizen = $state<Versionsnotizen | null>(null);
   let alle = $state(false);
   const ZEIGEN = 8;
 
@@ -18,14 +21,17 @@
 
   $effect(() => {
     lade();
-    let ab: (() => void) | undefined;
-    let vorbei = false;
-    hoere<null>("arbeitsbereiche", () => lade())
-      ?.then((loese) => (vorbei ? loese() : (ab = loese)))
+    ladeVersionsnotizen()
+      .then((n) => (notizen = n))
       .catch(() => {});
+    const ab: (() => void)[] = [];
+    let vorbei = false;
+    const merke = (p: Promise<() => void> | undefined) => p?.then((loese) => (vorbei ? loese() : ab.push(loese))).catch(() => {});
+    merke(hoere<null>("arbeitsbereiche", () => lade()));
+    merke(hoere<unknown>("livehinweise", () => lade()));
     return () => {
       vorbei = true;
-      ab?.();
+      ab.forEach((f) => f());
     };
   });
 
@@ -34,10 +40,11 @@
   const datum = $derived(stand?.erstellt ? new Date(stand.erstellt * 1000).toLocaleDateString("de-DE") : null);
 </script>
 
-{#if eintraege.length > 0}
+{#if eintraege.length > 0 || notizen}
   <section class="neu" aria-label="Neu für dich" data-testid="neu-fuer-dich">
     <h2>Neu für dich</h2>
-    {#if datum}<p class="leise klein">aus dem Paket vom {datum}</p>{/if}
+    {#if datum && eintraege.length > 0}<p class="leise klein">zuletzt am {datum}</p>{/if}
+    {#if eintraege.length > 0}
     <ul>
       {#each gezeigt as e (e.bereich + e.kennung)}
         {@const seite = artikelseite(e.bereich, e.kennung)}
@@ -51,6 +58,13 @@
       <button type="button" class="mehr klein" onclick={() => (alle = !alle)}>
         {alle ? "Weniger zeigen" : `Alle ${eintraege.length} zeigen`}
       </button>
+    {/if}
+    {/if}
+    {#if notizen}
+      <details class="version" data-testid="versionsnotizen">
+        <summary>Neu in Version {notizen.version}</summary>
+        <Patchnotes text={notizen.notizen} />
+      </details>
     {/if}
   </section>
 {/if}
@@ -93,5 +107,12 @@
   }
   .mehr {
     margin-top: var(--abstand-3);
+  }
+  .version {
+    margin-top: var(--abstand-4);
+  }
+  .version > summary {
+    cursor: pointer;
+    font-weight: 600;
   }
 </style>

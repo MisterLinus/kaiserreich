@@ -109,6 +109,8 @@
   let html = $state<Record<string, string>>({});
   let ladefehler = $state<string | null>(null);
   let status = $state<"gespeichert" | "ungespeichert" | "speichert" | "fehler">("gespeichert");
+  /** „Kleine Änderung, kein Hinweis“ (Schritt 12d): gilt für jedes Speichern, solange angehakt. */
+  let leise = $state(false);
   let speicherfehler = $state<string | null>(null);
   // Eine Zeile, deren Zeit der Kern nicht lesen konnte, ist rot markiert (B-29).
   let konflikt = $state(false);
@@ -254,7 +256,7 @@
     laeuft = true;
     status = "speichert";
     try {
-      const g = await speichereEntwurf(bereich, last, erzwingen);
+      const g = await speichereEntwurf(bereich, last, erzwingen, leise && z.darfVerwalten);
       e.basis = g.basis;
       // Neue Absätze behalten ihre ID beim nächsten Speichern.
       gesendet.forEach((s, i) => {
@@ -978,6 +980,10 @@
         <Knopf art="still" disabled={!kannZurueck} onclick={() => springe(-1)} aria-label="Im Editor rückgängig"><Zeichen name="zurueck" /></Knopf>
         <Knopf art="still" disabled={!kannWieder} onclick={() => springe(1)} aria-label="Im Editor wiederholen"><Zeichen name="wieder" /></Knopf>
         {#if z.darfVerwalten}
+          <label class="leise-wahl" title="Die Spieler bekommen die Änderung trotzdem, nur ohne Hinweis. Gilt ab dem nächsten Speichern.">
+            <input type="checkbox" bind:checked={leise} data-testid="kleine-aenderung" />
+            Kleine Änderung, kein Hinweis
+          </label>
           <Knopf art="still" onclick={() => frageLeeren(false)} title="Nur den Haupttext löschen; Beiträge und Angaben bleiben">Leeren</Knopf>
           <Knopf art="still" onclick={() => frageLeeren(true)} title="Den Haupttext durch den Text aus der Zwischenablage ersetzen">Leeren und einfügen</Knopf>
         {/if}
@@ -1622,6 +1628,15 @@
   }
   .status.fehler {
     color: var(--warnung);
+  }
+  .leise-wahl {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    min-height: var(--ziel);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+    cursor: pointer;
   }
   .unsichtbar {
     position: absolute;

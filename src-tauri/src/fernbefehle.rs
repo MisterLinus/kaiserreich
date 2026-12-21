@@ -575,11 +575,11 @@ pub(crate) fn starte_wache(app: AppHandle) {
             };
             match fk::frage_nach(&fern, &daten, &s) {
                 Ok(info) => {
-                    // Kurz nach dem Start und dann alle fünf Minuten: Gibt
-                    // es einen neuen Wiki-Stand (Schritt 12c)?
-                    if takt % 10 == 1 {
-                        crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(&app);
-                    }
+                    // Alle 30 Sekunden: Gibt es einen neuen Wiki-Stand
+                    // (Schritt 12c, seit 12d so oft für Live-Inhalte)? Die
+                    // Frage ist klein; geladen wird nur, was neu ist.
+                    let _ = takt;
+                    crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(&app);
                     let gruppen: Vec<Kennung> = info
                         .gruppen
                         .iter()

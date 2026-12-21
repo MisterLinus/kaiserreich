@@ -296,7 +296,23 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!((e.neu, e.geaendert, e.entfernt), (0, 1, 0));
     assert!(ablage::lies_text(&graf).unwrap().contains("fürchtet"));
-    assert_eq!(sp.neu_fuer_dich().eintraege.len(), 1);
+    // „Neu für dich“ sammelt seit 12d: Der Graf steht oben, und nur einmal.
+    let liste = sp.neu_fuer_dich();
+    assert_eq!(
+        (
+            liste.eintraege[0].titel.as_str(),
+            liste.eintraege[0].art.as_str()
+        ),
+        ("Graf Offen", "geaendert")
+    );
+    assert_eq!(
+        liste
+            .eintraege
+            .iter()
+            .filter(|n| n.titel == "Graf Offen")
+            .count(),
+        1
+    );
 
     // Die Karte wird frei: Das Bild ist schon da, nur der Schlüssel kommt.
     aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
@@ -401,4 +417,233 @@ fn ein_fremder_oder_veraenderter_bund_wird_abgelehnt() {
     let f = a.fehlende();
     let (eins, zwei) = (&f[0], &f[1]);
     assert!(a.lege_ab(&sp, eins, &server.teile[zwei]).is_err());
+}
+
+// ---------- Schritt 12d: Live-Inhalte und Hinweise ----------
+
+/// Ändert einen Artikel wie der Editor: über `speichere_datei`, das auch
+/// die Zeiten im Kopf setzt.
+fn speichere_wie_editor(w: &Welt, rel: &str, von: &str, nach: &str) {
+    let pfad = w.bereich.artikel_ordner().join(rel);
+    let mut a = Artikel::lies_datei(&pfad).unwrap();
+    let alt = a
+        .absaetze
+        .iter()
+        .map(|x| x.text.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(alt.contains(von), "{rel}: {von}");
+    for x in &mut a.absaetze {
+        x.text = x.text.replace(von, nach);
+    }
+    // Der Editor speichert nie in derselben Sekunde wie der Aufbau der Welt.
+    a.kopf.geaendert = jiff::Timestamp::from_second(1_700_000_000).unwrap();
+    a.speichere_datei(&pfad).unwrap();
+}
+
+#[test]
+fn eine_aenderung_nur_an_geheimem_ergibt_fuer_spieler_nichts_neues() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    let erst = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(erst.erster, "der erste Abgleich braucht keinen Hinweis");
+    let stand = sp.archivstand();
+
+    // Nur der geheime Absatz ändert sich; Datei und Zeiten der Spielleitung schon.
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "plant den Umsturz",
+        "plant die Krönung",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 100).unwrap();
+    assert!(
+        bund_von(&plan, &w.konto).unveraendert,
+        "für Bena ist nichts anders, auch nicht die Zeit im Kopf"
+    );
+    server.lade_hoch(&w.daten, &plan);
+    assert!(server.fehlende(&sp, &w.konto).is_empty());
+    assert_eq!(server.buende[w.konto.als_str()].1, stand.clone().unwrap());
+
+    // Eine sichtbare Änderung: genau ein Hinweis, und die Zeit ist die neue.
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kennt",
+        "treu und fürchtet",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 200).unwrap();
+    assert!(!bund_von(&plan, &w.konto).unveraendert);
+    server.lade_hoch(&w.daten, &plan);
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(!e.erster);
+    assert_eq!(e.geaendert, 1);
+    assert_eq!(e.neuigkeiten.len(), 1, "{:?}", e.neuigkeiten);
+    assert_eq!(e.neuigkeiten[0].titel, "Graf Offen");
+    assert_eq!(e.neuigkeiten[0].zeit, JETZT);
+    let bereich = sp
+        .arbeitsbereiche()
+        .unwrap()
+        .into_iter()
+        .find_map(|x| x.ergebnis.ok())
+        .unwrap();
+    let graf = Artikel::lies_datei(&bereich.artikel_ordner().join("graf00001.md")).unwrap();
+    assert_ne!(
+        graf.kopf.geaendert.as_second(),
+        1_700_000_000,
+        "die Zeit ist die vom Speichern"
+    );
+}
+
+#[test]
+fn eine_kleine_aenderung_kommt_an_aber_ohne_hinweis() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let vorher = sp.neu_fuer_dich().eintraege.len();
+
+    w.daten.merke_leise("graf00001", true, JETZT + 50).unwrap();
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kennt",
+        "treu und kent",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 100).unwrap();
+    server.lade_hoch(&w.daten, &plan);
+    w.daten.vergiss_leise(JETZT + 100).unwrap();
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(e.geaendert, 1, "die Änderung ist da");
+    assert!(e.neuigkeiten.is_empty(), "aber ohne Hinweis");
+    assert_eq!(sp.neu_fuer_dich().eintraege.len(), vorher);
+
+    // Danach ist die nächste Änderung wieder eine normale.
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kent",
+        "treu und kennt",
+    );
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(e.neuigkeiten.len(), 1);
+    // Ein normales Speichern hebt ein leises auf.
+    w.daten.merke_leise("graf00001", true, JETZT + 300).unwrap();
+    w.daten
+        .merke_leise("graf00001", false, JETZT + 301)
+        .unwrap();
+    assert!(w.daten.lies_leise().artikel.is_empty());
+}
+
+#[test]
+fn neu_fuer_dich_sammelt_und_zeigt_nur_was_er_sehen_darf() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kennt",
+        "treu und fürchtet",
+    );
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let liste = sp.neu_fuer_dich();
+    // Die Karte und der Graf, der jetzt auf sie verweist, kamen zuletzt.
+    let oben: Vec<&str> = liste.eintraege[..2]
+        .iter()
+        .map(|n| n.titel.as_str())
+        .collect();
+    assert!(
+        oben.contains(&"Xylofant-Karte"),
+        "das Neueste oben: {oben:?}"
+    );
+    assert_eq!(
+        liste
+            .eintraege
+            .iter()
+            .filter(|n| n.titel == "Graf Offen")
+            .count(),
+        1,
+        "jeder Artikel nur einmal"
+    );
+
+    // Der Graf wird wieder geheim: Er verschwindet auch aus der Liste.
+    aendere(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "sicht: alle",
+        "sicht: spielleiter",
+    );
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 300).unwrap());
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let liste = sp.neu_fuer_dich();
+    assert!(
+        !liste.eintraege.iter().any(|n| n.titel == "Graf Offen"),
+        "{liste:?}"
+    );
+    let alles = format!("{liste:?}").to_lowercase();
+    assert!(!alles.contains("umsturz"));
+}
+
+#[test]
+fn die_zahl_offener_aenderungen_zaehlt_artikel_seit_dem_letzten_senden() {
+    let w = welt();
+    let carl = zweites_konto(&w);
+    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    assert_eq!(w.daten.offene_aenderungen(&plan), None, "noch nie gesendet");
+    w.daten.merke_gesendet(&plan).unwrap();
+    assert_eq!(
+        w.daten
+            .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 1).unwrap()),
+        Some(0)
+    );
+
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kennt",
+        "treu und fürchtet",
+    );
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und fürchtet",
+        "treu und hasst",
+    );
+    // Geheimes zählt nicht mit.
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "plant den Umsturz",
+        "plant die Krönung",
+    );
+    let plan = w.daten.plane_spielerarchiv(JETZT + 2).unwrap();
+    assert_eq!(
+        w.daten.offene_aenderungen(&plan),
+        Some(1),
+        "ein Artikel, auch für zwei Konten"
+    );
+    aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
+    let plan = w.daten.plane_spielerarchiv(JETZT + 3).unwrap();
+    // Die Karte wird frei; der Graf war schon offen geändert und verweist jetzt
+    // zusätzlich sichtbar auf sie: zusammen zwei Artikel.
+    assert_eq!(w.daten.offene_aenderungen(&plan), Some(2));
+    assert!(!bund_von(&plan, &carl).teile.is_empty());
+    w.daten.merke_gesendet(&plan).unwrap();
+    assert_eq!(
+        w.daten
+            .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 4).unwrap()),
+        Some(0)
+    );
 }

@@ -20,6 +20,14 @@
 //! seinen Datenordner, wie beim Einlesen eines Pakets. Was nicht mehr im
 //! Bund steht, verschwindet. Bricht das Laden ab, geht es beim nächsten Mal
 //! weiter: Fertige Dateien erkennt die App an ihrer Prüfsumme.
+//!
+//! **Live (Schritt 12d):** Die Zeiten im Kopf eines Artikels ändern sich in
+//! der Fassung eines Spielers nur, wenn sich für ihn sichtbar etwas geändert
+//! hat. Eine Änderung nur an Geheimem ergibt darum für ihn denselben Teil,
+//! keinen neuen Stand und keinen Hinweis. Welche Artikel neu sind, erkennt
+//! erst seine App beim Vergleich; der Server erfährt es nie. „Kleine
+//! Änderungen“ der Spielleitung stehen im verschlossenen Bund und lösen
+//! keinen Hinweis aus.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -29,6 +37,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use jiff::Timestamp;
+
 use crate::ablage;
 use crate::artikel::Artikel;
 use crate::datenordner::Datenordner;
@@ -36,16 +46,22 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::krypto::{self, Schluessel, SchluesselId};
 use crate::schutz;
-use crate::spielerpaket::{
-    self, GESPERRT, NEU_FUER_DICH, NeuFuerDich, Neuigkeit, Quelle, Welt, schluessel_id,
-};
+use crate::spielerpaket::{self, GESPERRT, NEU_FUER_DICH, Neuigkeit, Quelle, Welt, schluessel_id};
 
 const FORMATVERSION: u32 = 1;
 /// Bei der Spielleitung, im Ordner der Spielerpakete: das Geheimnis und
 /// was zuletzt hochgeladen wurde.
 const MERKDATEI: &str = "archiv.toml";
+/// Bei der Spielleitung: je Konto und Artikel, wann er sich für dieses Konto
+/// zuletzt sichtbar geändert hat, und was zuletzt gesendet wurde (12d).
+const ZEITEN: &str = "archiv-zeiten.json";
+/// Bei der Spielleitung: Artikel mit „Kleine Änderung, kein Hinweis“, die
+/// noch nicht gesendet sind (12d).
+const LEISE: &str = "archiv-leise.toml";
 /// Beim Spieler: der zuletzt vollständig geladene Stand.
 pub const STAND: &str = "archivstand.toml";
+/// So viele Einträge behält „Neu für dich“ beim Spieler.
+const NEU_HOECHSTENS: usize = 200;
 /// Größer darf eine einzelne Datei nicht sein (4 GB). Linus, 20.12.: Auch
 /// große Bilder sollen mit hochgeladen werden.
 pub const TEIL_HOECHSTENS: u64 = 4 * 1024 * 1024 * 1024;
@@ -124,6 +140,10 @@ struct Bund {
     /// Bilder, die er noch nicht sehen darf: nur der Teil.
     #[serde(default)]
     gesperrt: BTreeSet<String>,
+    /// Artikel (Pfade wie in `dateien`), deren letzte Änderung eine kleine
+    /// war: Sie kommen an, aber ohne Hinweis (12d).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    leise: BTreeSet<String>,
 }
 
 impl Bund {
@@ -174,6 +194,83 @@ struct Medienteil {
 struct Hochgeladen {
     fingerabdruck: String,
     stand: String,
+}
+
+/// Wann sich ein Artikel für ein Konto zuletzt sichtbar geändert hat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Sichtzeit {
+    /// Prüfsumme seiner Fassung ohne die Zeiten.
+    summe: String,
+    geaendert: Timestamp,
+    #[serde(default)]
+    inhalt_geaendert: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Zeitenliste {
+    /// Konto → Pfad beim Spieler → Zeit.
+    #[serde(default)]
+    konten: BTreeMap<String, BTreeMap<String, Sichtzeit>>,
+    /// Was zuletzt gesendet wurde: je Artikel ein Fingerabdruck über alle
+    /// Konten. Daran zählt „Änderungen senden (n)“.
+    #[serde(default)]
+    gesendet: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Leiseliste {
+    /// Kennung des Artikels → wann er zuletzt leise gespeichert wurde.
+    #[serde(default)]
+    artikel: BTreeMap<String, u64>,
+}
+
+fn ist_artikelpfad(rel: &str) -> bool {
+    rel.contains("/artikel/") && rel.ends_with(".md")
+}
+
+/// Die Kennung eines Artikels aus seinem Pfad beim Spieler.
+fn kennung_aus(rel: &str) -> Option<&str> {
+    rel.rsplit('/').next()?.strip_suffix(".md")
+}
+
+/// Ein Artikel, wie ihn ein Spieler bekommt: Seine Zeiten ändern sich nur,
+/// wenn sich für ihn sichtbar etwas geändert hat. Liefert die Bytes und die
+/// Zeit, die ab jetzt gilt.
+fn mit_sichtbaren_zeiten(
+    bytes: Vec<u8>,
+    gemerkt: Option<&Sichtzeit>,
+) -> (Vec<u8>, Option<Sichtzeit>) {
+    let Ok(mut a) = Artikel::lies(&String::from_utf8_lossy(&bytes)) else {
+        return (bytes, None);
+    };
+    let mut ohne = a.clone();
+    ohne.kopf.geaendert = Timestamp::UNIX_EPOCH;
+    ohne.kopf.inhalt_geaendert = None;
+    let Ok(text) = ohne.schreibe() else {
+        return (bytes, None);
+    };
+    let s = summe(text.as_bytes());
+    match gemerkt {
+        Some(g) if g.summe == s => {
+            if a.kopf.geaendert == g.geaendert && a.kopf.inhalt_geaendert == g.inhalt_geaendert {
+                return (bytes, Some(g.clone()));
+            }
+            a.kopf.geaendert = g.geaendert;
+            a.kopf.inhalt_geaendert = g.inhalt_geaendert;
+            match a.schreibe() {
+                Ok(t) => (t.into_bytes(), Some(g.clone())),
+                Err(_) => (bytes, Some(g.clone())),
+            }
+        }
+        _ => {
+            let neu = Sichtzeit {
+                summe: s,
+                geaendert: a.kopf.geaendert,
+                inhalt_geaendert: a.kopf.inhalt_geaendert,
+            };
+            (bytes, Some(neu))
+        }
+    }
 }
 
 enum Teilquelle {
@@ -238,6 +335,8 @@ pub struct Archivplan {
     pub zu_gross: Vec<String>,
     /// Konten, die noch keinen Paketschlüssel haben (von vor Schritt 10).
     pub ohne_schluessel: Vec<String>,
+    /// Je Artikel ein Fingerabdruck über alle Konten (für die Zählung).
+    artikel: BTreeMap<String, String>,
 }
 
 impl Datenordner {
@@ -257,6 +356,96 @@ impl Datenordner {
             &self.merkdatei(),
             toml::to_string(m).expect("immer schreibbar").as_bytes(),
         )
+    }
+
+    fn zeitendatei(&self) -> PathBuf {
+        self.wurzel.join(spielerpaket::ORDNER).join(ZEITEN)
+    }
+
+    fn lies_zeiten(&self) -> Zeitenliste {
+        ablage::lies_bytes(&self.zeitendatei())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn schreibe_zeiten(&self, z: &Zeitenliste) -> Ergebnis<()> {
+        ablage::schreibe_atomar(
+            &self.zeitendatei(),
+            &serde_json::to_vec(z).expect("immer schreibbar"),
+        )
+    }
+
+    fn leisedatei(&self) -> PathBuf {
+        self.wurzel.join(spielerpaket::ORDNER).join(LEISE)
+    }
+
+    fn lies_leise(&self) -> Leiseliste {
+        ablage::lies_text(&self.leisedatei())
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Merkt, ob die letzte Änderung an einem Artikel eine kleine war
+    /// („Kleine Änderung, kein Hinweis“, 12d). Ein normales Speichern danach
+    /// hebt das wieder auf.
+    pub fn merke_leise(&self, kennung: &str, leise: bool, jetzt: u64) -> Ergebnis<()> {
+        let mut l = self.lies_leise();
+        let vorher = l.artikel.contains_key(kennung);
+        if leise {
+            l.artikel.insert(kennung.to_string(), jetzt);
+        } else if vorher {
+            l.artikel.remove(kennung);
+        } else {
+            return Ok(());
+        }
+        if let Some(o) = self.leisedatei().parent() {
+            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+        }
+        ablage::schreibe_atomar(
+            &self.leisedatei(),
+            toml::to_string(&l).expect("immer schreibbar").as_bytes(),
+        )
+    }
+
+    /// Nach dem Senden: Was bis `bis` leise gespeichert wurde, ist unterwegs.
+    pub fn vergiss_leise(&self, bis: u64) -> Ergebnis<()> {
+        let mut l = self.lies_leise();
+        let vorher = l.artikel.len();
+        l.artikel.retain(|_, zeit| *zeit > bis);
+        if l.artikel.len() == vorher {
+            return Ok(());
+        }
+        ablage::schreibe_atomar(
+            &self.leisedatei(),
+            toml::to_string(&l).expect("immer schreibbar").as_bytes(),
+        )
+    }
+
+    /// Wie viele Artikel sich seit dem letzten Senden geändert haben, neu
+    /// dazukamen oder wegfielen, über alle Konten. `None`, solange nicht
+    /// bekannt ist, was zuletzt gesendet wurde.
+    pub fn offene_aenderungen(&self, plan: &Archivplan) -> Option<usize> {
+        let z = self.lies_zeiten();
+        let gesendet = z.gesendet.as_ref()?;
+        let anders = plan
+            .artikel
+            .iter()
+            .filter(|(rel, fp)| gesendet.get(*rel) != Some(*fp))
+            .count();
+        let weg = gesendet
+            .keys()
+            .filter(|rel| !plan.artikel.contains_key(*rel))
+            .count();
+        Some(anders + weg)
+    }
+
+    /// Nach dem Senden eines ganzen Plans: Er gilt als gesendet.
+    pub fn merke_gesendet(&self, plan: &Archivplan) -> Ergebnis<()> {
+        let mut z = self.lies_zeiten();
+        z.gesendet = Some(plan.artikel.clone());
+        self.schreibe_zeiten(&z)
     }
 
     /// Plant das Hochladen: je Konto, was es sehen darf, als Teile und Bund.
@@ -281,7 +470,12 @@ impl Datenordner {
             buende: Vec::new(),
             zu_gross: Vec::new(),
             ohne_schluessel: Vec::new(),
+            artikel: BTreeMap::new(),
         };
+        let mut zeiten = self.lies_zeiten();
+        let mut neue_zeiten: BTreeMap<String, BTreeMap<String, Sichtzeit>> = BTreeMap::new();
+        let leise = self.lies_leise();
+        let mut je_artikel: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut teile: BTreeMap<String, Archivteil> = BTreeMap::new();
         for konto in self.archivkonten()? {
             let pk = match self.paketkonto(&konto) {
@@ -302,10 +496,25 @@ impl Datenordner {
                 welten: entwurf.welten.clone(),
                 dateien: BTreeMap::new(),
                 gesperrt: BTreeSet::new(),
+                leise: BTreeSet::new(),
             };
+            let gemerkte_zeiten = zeiten.konten.remove(konto.als_str()).unwrap_or_default();
+            let kontozeiten = neue_zeiten.entry(konto.to_string()).or_default();
             for (rel, (pruefwert, quelle)) in entwurf.dateien {
                 let (eintrag, gesperrt, teilquelle) = match quelle {
                     Quelle::Text(bytes) => {
+                        let bytes = if ist_artikelpfad(&rel) {
+                            let (b, z) = mit_sichtbaren_zeiten(bytes, gemerkte_zeiten.get(&rel));
+                            if let Some(z) = z {
+                                kontozeiten.insert(rel.clone(), z);
+                            }
+                            if kennung_aus(&rel).is_some_and(|k| leise.artikel.contains_key(k)) {
+                                bund.leise.insert(rel.clone());
+                            }
+                            b
+                        } else {
+                            bytes
+                        };
                         let (id, s) = teil_von(&geheimnis, &bytes);
                         let e = Eintrag {
                             teil: id,
@@ -364,6 +573,12 @@ impl Datenordner {
                 if gesperrt {
                     bund.gesperrt.insert(eintrag.teil);
                 } else {
+                    if ist_artikelpfad(&rel) {
+                        je_artikel
+                            .entry(rel.clone())
+                            .or_default()
+                            .push(format!("{konto}:{}", eintrag.teil));
+                    }
                     bund.dateien.insert(rel, eintrag);
                 }
             }
@@ -417,6 +632,23 @@ impl Datenordner {
             self.schreibe_merkliste(&merk)?;
         }
         plan.teile = teile.into_values().collect();
+        plan.artikel = je_artikel
+            .into_iter()
+            .map(|(rel, mut l)| {
+                l.sort();
+                (rel, summe(l.join("\n").as_bytes()))
+            })
+            .collect();
+        // Konten und Artikel, die es nicht mehr gibt, fallen aus der Liste.
+        let alt = self.lies_zeiten();
+        if alt.konten != neue_zeiten {
+            let mut z = alt;
+            z.konten = neue_zeiten;
+            if let Some(o) = self.zeitendatei().parent() {
+                std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            }
+            self.schreibe_zeiten(&z)?;
+        }
         Ok(plan)
     }
 
@@ -464,6 +696,12 @@ pub struct Archivergebnis {
     pub neu: usize,
     pub geaendert: usize,
     pub entfernt: usize,
+    /// Die Artikel, auf die ein Hinweis zeigen darf (12d): neu sichtbar oder
+    /// sichtbar geändert, ohne kleine Änderungen.
+    pub neuigkeiten: Vec<Neuigkeit>,
+    /// Wahr beim allerersten Laden: Dann ist alles „neu“, und es braucht
+    /// keinen Hinweis.
+    pub erster: bool,
 }
 
 /// Ein laufender Abgleich beim Spieler.
@@ -564,7 +802,7 @@ impl Archivabgleich {
         let Some(ziel) = daten.ziel_in(&self.orte, pfad) else {
             return Ok(());
         };
-        if pfad.contains("/artikel/") && pfad.ends_with(".md") {
+        if ist_artikelpfad(pfad) {
             let vorher = ablage::lies_bytes(&ziel).ok();
             if vorher.as_deref() != Some(bytes) {
                 let art = if vorher.is_some() { "geaendert" } else { "neu" };
@@ -573,6 +811,8 @@ impl Archivabgleich {
                 } else {
                     self.zahl_neu += 1;
                 }
+                // Eine kleine Änderung kommt an, aber ohne Hinweis.
+                let leise = vorher.is_some() && self.bund.leise.contains(pfad);
                 let welt = pfad.split('/').next().unwrap_or_default();
                 let bereich = self
                     .bund
@@ -580,14 +820,17 @@ impl Archivabgleich {
                     .iter()
                     .find(|w| w.ordner == welt)
                     .map(|w| w.id.clone());
-                if let (Ok(a), Some(bereich)) =
-                    (Artikel::lies(&String::from_utf8_lossy(bytes)), bereich)
-                {
+                if let (Ok(a), Some(bereich), false) = (
+                    Artikel::lies(&String::from_utf8_lossy(bytes)),
+                    bereich,
+                    leise,
+                ) {
                     self.neu.push(Neuigkeit {
                         bereich,
                         kennung: a.kopf.id.clone(),
                         titel: a.kopf.titel.clone(),
                         art: art.into(),
+                        zeit: 0,
                     });
                 }
             }
@@ -719,11 +962,46 @@ impl Archivabgleich {
                 .expect("immer schreibbar")
                 .as_bytes(),
         )?;
-        if !self.neu.is_empty() {
-            let liste = NeuFuerDich {
-                erstellt: jetzt,
-                eintraege: std::mem::take(&mut self.neu),
-            };
+        let mut neuigkeiten = std::mem::take(&mut self.neu);
+        for n in &mut neuigkeiten {
+            n.zeit = jetzt;
+        }
+        // „Neu für dich“ sammelt: Das Neueste steht oben, jeder Artikel nur
+        // einmal, und nur, was er jetzt noch sehen darf.
+        let sichtbar: BTreeSet<(String, String)> = self
+            .bund
+            .dateien
+            .keys()
+            .filter(|p| ist_artikelpfad(p))
+            .filter_map(|p| {
+                let welt = p.split('/').next()?;
+                let id = self
+                    .bund
+                    .welten
+                    .iter()
+                    .find(|w| w.ordner == welt)?
+                    .id
+                    .to_string();
+                Some((id, kennung_aus(p)?.to_string()))
+            })
+            .collect();
+        let mut liste = daten.neu_fuer_dich();
+        let vorher = liste.eintraege.len();
+        liste.eintraege.retain(|e| {
+            sichtbar.contains(&(e.bereich.to_string(), e.kennung.to_string()))
+                && !neuigkeiten
+                    .iter()
+                    .any(|n| n.bereich == e.bereich && n.kennung == e.kennung)
+        });
+        let entfiel = liste.eintraege.len() != vorher;
+        if !neuigkeiten.is_empty() || entfiel {
+            if !neuigkeiten.is_empty() {
+                liste.erstellt = jetzt;
+            }
+            let mut alle = neuigkeiten.clone();
+            alle.append(&mut liste.eintraege);
+            alle.truncate(NEU_HOECHSTENS);
+            liste.eintraege = alle;
             ablage::schreibe_atomar(
                 &daten.wurzel.join(NEU_FUER_DICH),
                 toml::to_string(&liste)
@@ -737,6 +1015,8 @@ impl Archivabgleich {
             neu: self.zahl_neu,
             geaendert: self.zahl_anders,
             entfernt,
+            neuigkeiten,
+            erster: self.alt.stand.is_empty(),
         })
     }
 }
