@@ -20,7 +20,7 @@ import Testrahmen from "../src/testversion/Testrahmen.svelte";
 import { groesse } from "../src/testversion/texte";
 
 const kopie = { vom: "2026-12-22T15:40:00Z", dateien: 4706, bytes: 5 * 1024 ** 3 };
-const leer: Teststand = { schritt: 1, version: "0.5.0-test.2", ordner: "C:/Test", quelle: "C:/Echt", auftrag: null, testwelt: null, anfang: null, offen: false };
+const leer: Teststand = { schritt: 1, version: "0.5.0-test.3", ordner: "C:/Test", quelle: "C:/Echt", auftrag: null, testwelt: null, anfang: null, offen: false };
 const da: Teststand = { ...leer, testwelt: kopie, anfang: kopie, offen: true };
 const knopf = (name: string) => screen.getByRole("button", { name });
 

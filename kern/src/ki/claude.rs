@@ -107,6 +107,7 @@ pub fn lies_fehler(status: u16, kopf: Kopf, modell: &str, text: &str) -> Kifehle
     match status {
         400..=499 if meldung.starts_with("Your credit balance is too low") => Kifehler::GuthabenLeer,
         400 | 429 if meldung.starts_with("You have reached your specified") || kennung == "enforced_spend_limit_reached" => Kifehler::LimitBeiAnthropic,
+        400 if meldung.contains("not scoped to a workspace") => Kifehler::SchluesselOhneBereich,
         401 => Kifehler::SchluesselUngueltig,
         402 => Kifehler::GuthabenLeer,
         403 => Kifehler::KeinZugriff,
@@ -115,6 +116,6 @@ pub fn lies_fehler(status: u16, kopf: Kopf, modell: &str, text: &str) -> Kifehle
         _ if art == "overloaded_error" => ueberlastet(),
         // Hier ist offen, ob schon gerechnet wurde.
         500..=599 => Kifehler::Abgerissen,
-        _ => Kifehler::Unklar(if meldung.is_empty() { format!("Antwort {status}") } else { meldung.chars().take(300).collect() }),
+        _ => Kifehler::Unklar(if meldung.is_empty() { format!("Antwort {status}") } else { super::schwaerze(meldung).chars().take(300).collect() }),
     }
 }

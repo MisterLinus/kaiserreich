@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich"
-version = "0.5.0-test.2"
+version = "0.5.0-test.3"
 dependencies = [
  "image",
  "kaiserreich-dienst",
@@ -2062,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-dienst"
-version = "0.5.0-test.2"
+version = "0.5.0-test.3"
 dependencies = [
  "getrandom 0.4.4",
  "hmac",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-kern"
-version = "0.5.0-test.2"
+version = "0.5.0-test.3"
 dependencies = [
  "argon2",
  "chacha20poly1305",

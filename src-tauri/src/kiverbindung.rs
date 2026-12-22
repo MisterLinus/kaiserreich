@@ -36,11 +36,12 @@ impl Claude {
         let (agent, verbunden) = (self.weg)(&self.basis);
         let adresse = format!("{}{pfad}", self.basis);
         let schief = |_: ureq::Error| if verbunden.load(Ordering::SeqCst) { Kifehler::Abgerissen } else { Kifehler::KeinInternet };
+        let ausweis = self.schluessel.ausweis();
         let ergebnis = match inhalt {
-            None => agent.get(&adresse).header("x-api-key", self.schluessel.klartext()).header("anthropic-version", claude::FASSUNG).call(),
+            None => agent.get(&adresse).header("authorization", ausweis.as_str()).header("anthropic-version", claude::FASSUNG).call(),
             Some(v) => agent
                 .post(&adresse)
-                .header("x-api-key", self.schluessel.klartext())
+                .header("authorization", ausweis.as_str())
                 .header("anthropic-version", claude::FASSUNG)
                 .header("content-type", "application/json")
                 .send(v.to_string()),
@@ -92,7 +93,7 @@ pub(crate) mod tests {
 
     /// Erfunden und erst hier zusammengesetzt.
     pub(crate) fn erfunden() -> String {
-        format!("sk-ant-{}03-{}WXYZ", "api", "a1B2_-".repeat(12))
+        format!("sk-ant-{}-{}WXYZ", "usr", "a1B2_-".repeat(12))
     }
 
     type Post = Arc<Mutex<Vec<(String, String)>>>;
@@ -158,7 +159,8 @@ pub(crate) mod tests {
         assert_eq!(post.len(), 3, "prüfen, zählen, senden");
         for (kopf, inhalt) in post.iter() {
             let klein = kopf.to_lowercase();
-            assert!(kopf.contains(&erfunden()) && klein.contains("anthropic-version: 2026-10-21"));
+            assert!(klein.contains(&format!("authorization: bearer {}", erfunden().to_lowercase())) && klein.contains("anthropic-version: 2026-10-21"));
+            assert!(kopf.contains(&erfunden()) && !klein.contains("x-api-key"), "nur ein Ausweis je Anfrage");
             assert!(!inhalt.contains("sk-ant"), "der Schlüssel steht nur im Kopf");
             if klein.starts_with("post") {
                 let v: Value = serde_json::from_str(inhalt).unwrap();

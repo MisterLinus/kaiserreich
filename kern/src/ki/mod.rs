@@ -62,6 +62,8 @@ pub enum Kifehler {
     KeinSchluessel,
     #[error("Der Schlüssel gilt nicht. Er ist falsch eingetragen, gelöscht oder abgelaufen. Lege in der Claude Console einen neuen an und trage ihn hier ein.")]
     SchluesselUngueltig,
+    #[error("Der Schlüssel gilt für die ganze Organisation und nicht für einen Bereich. Lege in der Claude Console einen neuen an und wähle bei „Scope“ den Bereich „Kaiserreich Testversion“.")]
+    SchluesselOhneBereich,
     #[error("Der Schlüssel darf das nicht. Prüfe in der Claude Console, zu welchem Bereich er gehört.")]
     KeinZugriff,
     #[error("Claude ist nicht erreichbar. Prüfe deine Internetverbindung.")]
@@ -97,6 +99,7 @@ impl Kifehler {
         match self {
             Kifehler::KeinSchluessel => "kein_schluessel",
             Kifehler::SchluesselUngueltig => "schluessel_ungueltig",
+            Kifehler::SchluesselOhneBereich => "schluessel_ohne_bereich",
             Kifehler::KeinZugriff => "kein_zugriff",
             Kifehler::KeinInternet => "kein_internet",
             Kifehler::GuthabenLeer => "guthaben_leer",
@@ -121,6 +124,26 @@ pub trait Anbieter: Sync {
     fn sende(&self, auftrag: &Auftrag) -> Result<Antwort, Kifehler>;
 }
 
+/// So beginnt alles, womit man sich bei Anthropic ausweist.
+const ANFANG: &str = "sk-ant-";
+
+/// Die Zeichen, die hinter „Bearer“ stehen dürfen.
+fn gehoert_dazu(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-_.~+/=".contains(c)
+}
+
+/// Ersetzt alles, was wie ein Schlüssel aussieht, egal welcher Art. Geht über
+/// jeden Text, der in einem Bericht oder Protokoll landet.
+pub fn schwaerze(text: &str) -> String {
+    let mut stuecke = text.split(ANFANG);
+    let mut aus = stuecke.next().unwrap_or_default().to_owned();
+    for stueck in stuecke {
+        aus.push_str("(Schlüssel entfernt)");
+        aus.push_str(stueck.trim_start_matches(gehoert_dazu));
+    }
+    aus
+}
+
 /// Der Schlüssel zu Claude. Er zeigt sich nirgends: nicht beim Ausgeben zur
 /// Fehlersuche und nicht beim Speichern. Der Speicher wird danach geleert.
 #[derive(Clone)]
@@ -133,7 +156,10 @@ impl std::fmt::Debug for Schluessel {
 }
 
 impl Schluessel {
-    /// Nimmt nur an, was wie ein gewöhnlicher Schlüssel für Claude aussieht.
+    /// Nimmt jede Art an, mit der man Claude fragen darf: persönliche, die
+    /// eines Dienstkontos und die alten eines Bereichs. Ihre Anfänge legt
+    /// Anthropic nirgends fest, deshalb zählt nur der gemeinsame. Ob ein
+    /// Schlüssel wirklich gilt, sagt erst „Verbindung prüfen“.
     pub fn neu(eingabe: &str) -> Result<Self, &'static str> {
         let s = eingabe.trim();
         if s.is_empty() {
@@ -142,13 +168,21 @@ impl Schluessel {
         if s.starts_with("sk-ant-admin") {
             return Err("Das ist ein Verwaltungsschlüssel. Er darf zu viel. Lege in der Claude Console einen gewöhnlichen API-Schlüssel an.");
         }
-        if !s.starts_with("sk-ant-api") || !(40..=400).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-            return Err("Das sieht nicht nach einem Schlüssel für Claude aus. Er beginnt mit „sk-ant-api“ und enthält keine Leerzeichen.");
+        if ["sk-ant-oat", "sk-ant-ort"].iter().any(|a| s.starts_with(a)) {
+            return Err("Das ist eine Anmeldung, die bald abläuft, und kein Schlüssel. Lege in der Claude Console einen API-Schlüssel an.");
+        }
+        if !s.starts_with(ANFANG) || !(30..=1000).contains(&s.len()) || !s.chars().all(gehoert_dazu) {
+            return Err("Das sieht nicht nach einem Schlüssel für Claude aus. Er beginnt mit „sk-ant-“ und enthält keine Leerzeichen. Kopiere ihn ganz.");
         }
         Ok(Self(Zeroizing::new(s.to_owned())))
     }
 
-    /// Nur für den Kopf der Anfrage und zum Verschließen.
+    /// Die Zeile, mit der sich eine Anfrage ausweist.
+    pub fn ausweis(&self) -> Zeroizing<String> {
+        Zeroizing::new(format!("Bearer {}", *self.0))
+    }
+
+    /// Nur zum Verschließen.
     pub fn klartext(&self) -> &str {
         &self.0
     }

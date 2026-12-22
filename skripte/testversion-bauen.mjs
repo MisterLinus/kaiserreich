@@ -31,8 +31,8 @@ if (fehlend.stdout.trim()) halt(`Diese Korrekturen aus 0.4.X fehlen hier noch (g
 console.log("Jede Korrektur aus 0.4.X ist enthalten.");
 
 // Ein echter Schlüssel zu Claude gehört nie in den Code. Die Fundstelle wird
-// genannt, der Schlüssel selbst nicht.
-const schluessel = git("grep", "-lE", "sk-ant-(api|admin|oat)[0-9]{2}-[A-Za-z0-9_-]{20,}");
+// genannt, der Schlüssel selbst nicht. Gesucht wird jede Art.
+const schluessel = git("grep", "-lE", "sk-ant-[A-Za-z0-9_.~+/=-]{24,}");
 if (schluessel.status === 0) halt(`Hier steht etwas, das wie ein Schlüssel zu Claude aussieht:\n${schluessel.stdout}`);
 if (schluessel.status !== 1) halt("Die Suche nach Schlüsseln ist gescheitert.");
 console.log("Im Code steht kein Schlüssel zu Claude.");

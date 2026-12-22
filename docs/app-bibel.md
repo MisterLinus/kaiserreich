@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 22.12.2026, Zwischenstand 0.5.0-test.2. Veröffentlicht ist 0.4.7.
+Stand: 22.12.2026, Zwischenstand 0.5.0-test.3. Veröffentlicht ist 0.4.7.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine

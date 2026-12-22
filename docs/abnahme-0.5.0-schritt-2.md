@@ -2,6 +2,11 @@
 
 Go von Linus am 22.12.2026 (E-198). Wartet auf Linus' Probe.
 
+Nachbesserung in 0.5.0-test.3: test.2 nahm nur Schlüssel mit dem Anfang
+`sk-ant-api` an. Persönliche Schlüssel beginnen anders. Jetzt zählt nur der
+gemeinsame Anfang `sk-ant-`, und genau danach schwärzen und suchen alle
+Stellen.
+
 | Nr. | Kriterium | Stand |
 |---|---|---|
 | Z1 | Der Schlüssel steht in keiner Datei lesbar. | getestet mit erfundenem Schlüssel: Testwelt, Anfang, Kosten und Protokolle durchsucht. Sicherung, Abgleich, Export und Spielerpaket lesen nur die Testwelt, dort liegt er nicht; einzeln erzeugt wurden sie im Test nicht |
@@ -23,7 +28,7 @@ Go von Linus am 22.12.2026 (E-198). Wartet auf Linus' Probe.
 - `src-tauri/src/verbindung.rs` lässt genau einen Rechner zu,
   `kiverbindung.rs` spricht mit ihm, `kibefehle.rs` hält Schlüssel und Befehle.
 - Der Schlüssel liegt in `Anmeldung/ki-schluessel.bin`, von Windows für dieses
-  Benutzerkonto verschlossen. Die Kosten liegen in `KI-Kosten`.
+  Benutzerkonto verschlossen. Gesendet wird er als `Authorization: Bearer`. Die Kosten liegen in `KI-Kosten`.
 - Reißt die Antwort nach dem Senden ab, zählt der Höchstpreis.
 - `npm run testversion` sucht vor dem Bauen im Code nach Schlüsseln.
 

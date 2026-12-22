@@ -81,7 +81,7 @@ impl Laufbuch {
         self.aendere(|alle| {
             if let Some(l) = alle.iter_mut().find(|l| l.id == id) {
                 l.ausgang = ausgang;
-                l.angaben = angaben.into();
+                l.angaben = crate::ki::schwaerze(angaben);
             }
         })
     }

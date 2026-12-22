@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::artikel::kopf::jetzt;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::ki::schwaerze;
 
 pub const DATEI: &str = "fehlerbericht.jsonl";
 const GESEHEN: &str = "fehlerbericht-gesehen.txt";
@@ -139,7 +140,7 @@ impl Fehlerbericht {
             return;
         }
         let _sperre = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
-        let (meldung, details) = (gekuerzt(meldung, MELDUNG_MAX), gekuerzt(details, DETAILS_MAX));
+        let (meldung, details) = (gekuerzt(&schwaerze(meldung), MELDUNG_MAX), gekuerzt(&schwaerze(details), DETAILS_MAX));
         if meldung.is_empty() && details.is_empty() {
             return;
         }
@@ -267,7 +268,7 @@ pub fn ohne_pfade(text: &str, datenordner: Option<&Path>) -> String {
 pub fn bereinige(text: &str, datenordner: Option<&Path>) -> String {
     let mut aus = String::with_capacity(text.len());
     let mut innen: Option<char> = None;
-    for c in ohne_pfade(text, datenordner).chars() {
+    for c in schwaerze(&ohne_pfade(text, datenordner)).chars() {
         match (innen, c) {
             (None, '„') => {
                 aus.push_str("„…");
@@ -310,6 +311,19 @@ mod tests {
         fs::create_dir_all(&daten.wurzel).unwrap();
         let bericht = daten.fehlerbericht();
         (tmp, bericht)
+    }
+
+    #[test]
+    fn ein_schluessel_zu_claude_kommt_nie_hinein() {
+        let (_tmp, b) = aufbau();
+        for art in ["api03", "usr", "neu99"] {
+            let s = format!("sk-ant-{art}-{}", "a1B2_-".repeat(9));
+            b.melde(Quelle::Oberflaeche, &format!("Fehler bei {s}."), &format!("key={s}\nweiter"));
+            assert!(!bereinige(&s, None).contains("a1B2"));
+        }
+        let datei = fs::read_to_string(b.datei()).unwrap();
+        assert!(!datei.contains("sk-ant") && !datei.contains("a1B2"), "{datei}");
+        assert!(datei.contains("weiter"));
     }
 
     #[test]

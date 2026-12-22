@@ -440,7 +440,7 @@ impl Testordner {
     }
 
     pub fn speichere_protokoll(&self, schritt: u32, protokoll: &Protokoll) -> Ergebnis<()> {
-        ablage::schreibe_atomar(&self.protokolldatei(schritt), &serde_json::to_vec_pretty(protokoll).expect("immer schreibbar"))
+        ablage::schreibe_atomar(&self.protokolldatei(schritt), crate::ki::schwaerze(&serde_json::to_string_pretty(protokoll).expect("immer schreibbar")).as_bytes())
     }
 }
 

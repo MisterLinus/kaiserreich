@@ -15,7 +15,11 @@ fn zeit(s: &str) -> Timestamp {
 
 /// Erfunden, und so zusammengesetzt, dass er nirgends im Quelltext steht.
 fn erfunden() -> String {
-    format!("sk-ant-{}03-{}WXYZ", "api", "a1B2_-".repeat(12))
+    erfunden_als("usr")
+}
+
+fn erfunden_als(art: &str) -> String {
+    format!("sk-ant-{art}-{}WXYZ", "a1B2_-".repeat(12))
 }
 
 #[test]
@@ -192,6 +196,8 @@ fn jeder_fehler_bekommt_seinen_eigenen_grund() {
     assert_eq!(f(400, "invalid_request_error", "You have reached your specified API usage limits.", ""), Kifehler::LimitBeiAnthropic);
     assert_eq!(f(400, "invalid_request_error", "You have reached your specified workspace API usage limits.", ""), Kifehler::LimitBeiAnthropic);
     assert_eq!(f(429, "rate_limit_error", "You have reached your API usage limits: ...", "enforced_spend_limit_reached"), Kifehler::LimitBeiAnthropic);
+    assert_eq!(f(400, "invalid_request_error", "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use.", ""), Kifehler::SchluesselOhneBereich);
+    assert!(!f(400, "invalid_request_error", &format!("bad key {}", erfunden()), "").to_string().contains("a1B2"));
     assert_eq!(f(403, "permission_error", "", ""), Kifehler::KeinZugriff);
     assert_eq!(f(404, "not_found_error", "", ""), Kifehler::ModellUnbekannt("m".into()));
     for status in [429, 503, 529] {
@@ -209,11 +215,18 @@ fn jeder_fehler_bekommt_seinen_eigenen_grund() {
 
 #[test]
 fn der_schluessel_zeigt_sich_nicht() {
+    // Persönlich, Bereich, Dienstkonto und eine Art, die es noch nicht gibt.
+    for art in ["usr", "usr01", "api03", "svc", "neu99"] {
+        let klar = erfunden_als(art);
+        assert_eq!(Schluessel::neu(&klar).unwrap().klartext(), klar);
+        assert_eq!(schwaerze(&format!("vor „{klar}“, {klar}\nnach")), "vor „(Schlüssel entfernt)“, (Schlüssel entfernt)\nnach");
+    }
+    assert_eq!(schwaerze("nichts dergleichen"), "nichts dergleichen");
     let klar = erfunden();
     let s = Schluessel::neu(&format!("  {klar}\n")).unwrap();
     assert_eq!((s.klartext(), s.ende()), (klar.as_str(), "WXYZ"));
     assert_eq!(format!("{s:?}"), "Schluessel(…)");
-    for falsch in ["", "abc", "sk-ant-api03-kurz", &klar.replace("api", "admin"), &klar.replace("api", "oat"), &format!("{klar} {klar}"), &klar.replace("B2", "ü2")] {
+    for falsch in ["", "abc", "sk-ant-usr-kurz", "ein-anderer-dienst-mit-langem-schluessel", &erfunden_als("admin01"), &erfunden_als("oat01"), &erfunden_als("ort01"), &format!("{klar} {klar}"), &klar.replace("B2", "ü2")] {
         let grund = Schluessel::neu(falsch).unwrap_err();
         assert!(falsch.is_empty() || !grund.contains(falsch), "die Meldung wiederholt die Eingabe nicht");
     }
