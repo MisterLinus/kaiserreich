@@ -12,7 +12,14 @@
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { bereich, r, ontipp }: { bereich: string; r: Raetselansicht; ontipp: (kennung: string) => Promise<string | null> } = $props();
+  let { bereich, r, andere = null, ohneServer = false, ontipp }: {
+    bereich: string;
+    r: Raetselansicht;
+    /** Wer das Rätsel auch beendet hat; `null`, solange es niemand weiß. */
+    andere?: { name: string; geloest: boolean; versuche: number }[] | null;
+    ohneServer?: boolean;
+    ontipp: (kennung: string) => Promise<string | null>;
+  } = $props();
   const z = holeZustand();
   const uid = $props.id();
 
@@ -156,7 +163,7 @@
       <ol class="tipps" aria-label="Deine Tipps">
         {#each r.tipps as t, i (i)}
           <li class:richtig={t.richtig}>
-            <h3>{i + 1}. {t.titel}{#if t.richtig}<span class="treffer"> ✓ richtig</span>{/if}</h3>
+            <h3>{i + 1}. {t.titel}{" "}{#if t.richtig}<span class="treffer"> ✓ richtig</span>{/if}</h3>
             {#if !t.richtig}
               <dl>
                 {#each t.vergleich as v (v.name)}
@@ -174,10 +181,32 @@
     {/if}
   {/if}
 
+  {#if r.lage === "geloest" || r.lage === "verloren"}
+    <h3>Die anderen heute</h3>
+    {#if andere?.length}
+      <ul class="andere" aria-label="Ergebnisse der anderen">
+        {#each andere as m, i (i)}
+          <li><span>{m.name}</span><span class:treffer={m.geloest}>{m.geloest ? `✓ in ${m.versuche} ${m.versuche === 1 ? "Versuch" : "Versuchen"}` : "✗ nicht gelöst"}</span></li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="leise klein">{andere ? "Noch hat es niemand sonst beendet." : ohneServer ? "Die Ergebnisse der anderen kommen, sobald der Server erreichbar ist." : "Lädt …"}</p>
+    {/if}
+  {/if}
+
   {#if r.statistik.gespielt > 0}
-    <p class="statistik leise klein">
-      {r.statistik.geloest} von {r.statistik.gespielt} gelöst · Serie {r.statistik.serie} · längste {r.statistik.laengste}
-    </p>
+    <h3>Deine Statistik</h3>
+    <dl class="zahlen">
+      <div><dt>Gespielt</dt><dd>{r.statistik.gespielt}</dd></div>
+      <div><dt>Gelöst</dt><dd>{r.statistik.geloest}</dd></div>
+      <div><dt>Serie</dt><dd>{r.statistik.serie}</dd></div>
+      <div><dt>Längste Serie</dt><dd>{r.statistik.laengste}</dd></div>
+    </dl>
+    <ol class="verteilung" aria-label="Gelöst nach Versuchen">
+      {#each r.statistik.verteilung as n, i (i)}
+        <li aria-label={`${i + 1} ${i ? "Versuche" : "Versuch"}: ${n}-mal`}><span>{i + 1}</span><span class="balken" style:--anteil={n / Math.max(1, ...r.statistik.verteilung)}></span><span>{n}</span></li>
+      {/each}
+    </ol>
   {/if}
 </section>
 
@@ -205,12 +234,47 @@
   }
   h2,
   .mitte,
-  .ausgang,
-  .statistik {
+  .ausgang {
     text-align: center;
   }
   h3 {
     font-size: var(--text-normal);
+  }
+  .andere,
+  .verteilung {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .andere li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--abstand-3);
+    padding: var(--abstand-1) 0;
+    border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .zahlen {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+    gap: var(--abstand-2);
+  }
+  .zahlen dd {
+    font-size: var(--text-gross);
+    font-weight: 600;
+  }
+  .verteilung li {
+    display: grid;
+    grid-template-columns: 1.2rem 1fr 2rem;
+    align-items: center;
+    gap: var(--abstand-2);
+    font-size: var(--text-klein);
+    font-variant-numeric: tabular-nums;
+  }
+  .balken {
+    height: 0.7rem;
+    border-radius: var(--ecke-1);
+    background: linear-gradient(to right, var(--akzent) calc(var(--anteil) * 100%), var(--flaeche-3) 0);
   }
   .hinweise {
     display: grid;

@@ -120,7 +120,7 @@ fn an() -> bool {
     true
 }
 
-fn lies<T: for<'a> Deserialize<'a>>(status: u16, text: &str) -> Result<T, Fehler> {
+pub(crate) fn lies<T: for<'a> Deserialize<'a>>(status: u16, text: &str) -> Result<T, Fehler> {
     if status != 200 {
         return Err(crate::fernkonten::absage(status, text));
     }
@@ -133,7 +133,7 @@ pub(crate) enum Weg {
     Spielleitung { fern: Fern, anmeldung: String },
 }
 
-fn weg(zustand: &Zustand) -> Option<(Weg, Schluessel, String)> {
+pub(crate) fn weg(zustand: &Zustand) -> Option<(Weg, Schluessel, String)> {
     let daten = zustand.datenordner().ok()?;
     if let Some(s) = sperre(&zustand.spieler).clone() {
         let z = daten.spielerzugang()?;
@@ -269,6 +269,8 @@ fn blick(app: &AppHandle) {
     }
     if abgleichen {
         let ergebnis = gleiche_ab(&zustand);
+        // Ohne Rätsel oder bei einem älteren Server gibt es hier nichts zu melden.
+        let _ = crate::raetselbefehle::sende_offene(&zustand);
         sperre(&zustand.sammler).problem = ergebnis.err().map(|f| f.to_string());
     }
 }
@@ -369,6 +371,8 @@ pub(crate) struct Teilnehmer {
     pub platz_gelesen: usize,
     pub platz_entdeckt: usize,
     pub spielleitung: bool,
+    /// Kaiserreich-dle (0.4.6).
+    pub raetsel: Option<kaiserreich_kern::raetsel::Raetseljahr>,
     /// Ließ sich nicht öffnen (Konto gelöscht oder Schlüssel fehlt).
     pub unlesbar: bool,
 }
@@ -411,7 +415,10 @@ pub(crate) async fn jahresrueckblick(app: AppHandle, jahr: Option<String>) -> Re
         let mut roh: Vec<(String, String, Option<sammler::Zaehlerstand>, bool)> = Vec::new();
         let (eigen, sammeln) = mit_datei(&zustand, |d, _| (d.stand.clone(), d.sammeln)).unwrap_or((Default::default(), true));
         roh.push(("spielleitung".into(), "Spielleitung".into(), Some(eigen), true));
+        let mut raetsel = std::collections::BTreeMap::new();
         if let Ok(Some(zugang)) = daten.dienstzugang() {
+            // Ein Server vor 0.4.6 kennt den Weg nicht; dann fehlt nur die Spalte.
+            raetsel = crate::raetselbefehle::jahreswerte(&daten, &Fern::neu(&zugang.adresse), &format!("Bearer {}", zugang.schluessel), &jahr).unwrap_or_default();
             match alle_staende(&daten, &Fern::neu(&zugang.adresse), &zugang) {
                 Ok((liste, _)) => roh.extend(liste.into_iter().map(|(k, n, z)| (k, n, z, false))),
                 Err(f) => problem = Some(f.to_string()),
@@ -425,6 +432,7 @@ pub(crate) async fn jahresrueckblick(app: AppHandle, jahr: Option<String>) -> Re
                 let j = z.as_ref().map(|z| z.jahr(&jahr)).unwrap_or_default();
                 let entdeckt = j.entdeckt().len();
                 Teilnehmer {
+                    raetsel: raetsel.remove(&konto),
                     konto,
                     name,
                     werte: j.werte(&jahr, 5),

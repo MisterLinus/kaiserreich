@@ -465,6 +465,10 @@ pub struct Spielstand {
     /// Tage, an denen es nichts zu spielen gab: Sie reißen keine Serie.
     #[serde(default)]
     pub ohne: BTreeMap<String, BTreeMap<Raetselart, BTreeSet<String>>>,
+    /// Bis zu welchem Tag dieses Gerät mit dem Dienst abgeglichen ist, je
+    /// Arbeitsbereich.
+    #[serde(default)]
+    pub abgeglichen: BTreeMap<String, String>,
 }
 
 impl Spielstand {
@@ -495,7 +499,8 @@ impl Spielstand {
     pub fn uebernimm(&mut self, bereich: &str, tag: &str, art: Raetselart, fremd: &Ergebnisbrief) {
         let meins = self.spiele.entry(bereich.into()).or_default().entry(tag.into()).or_default().entry(art).or_default();
         // Fertiges beim Dienst gilt immer: Er behält das erste Ergebnis.
-        if fremd.fertig || !meins.fertig && fremd.tipps.len() > meins.tipps.len() {
+        // Bei gleich vielen Tipps ebenso: So gilt der eigene als gesendet.
+        if fremd.fertig || !meins.fertig && fremd.tipps.len() >= meins.tipps.len() {
             *meins = Spiel { tipps: fremd.tipps.clone(), geloest: fremd.geloest, fertig: fremd.fertig, gesendet: true };
         }
     }
@@ -792,6 +797,18 @@ pub struct Raetseljahr {
     /// Durchschnittliche Versuche der gelösten Rätsel.
     pub versuche: Option<f64>,
     pub laengste: u32,
+}
+
+impl Raetseljahr {
+    /// Rechnet einen weiteren Arbeitsbereich dazu.
+    pub fn dazu(&mut self, mehr: &Raetseljahr) {
+        let summe = |j: &Raetseljahr| j.versuche.unwrap_or(0.0) * f64::from(j.geloest);
+        let versuche = summe(self) + summe(mehr);
+        self.gespielt += mehr.gespielt;
+        self.geloest += mehr.geloest;
+        self.laengste = self.laengste.max(mehr.laengste);
+        self.versuche = (self.geloest > 0).then(|| versuche / f64::from(self.geloest));
+    }
 }
 
 /// Rechnet die Ergebnisse eines Jahres zusammen, beide Arten gemeinsam. Die

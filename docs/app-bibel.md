@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 22.12.2026, Version 0.4.5 (freigegeben; auf GitHub: 0.4.1)
+Stand: 22.12.2026, Version 0.4.6 (gebaut, wartet auf Freigabe; auf GitHub: 0.4.1)
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -95,7 +95,7 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
 13. **Server-Updates** nur, wenn gerade kein Abgleich läuft, und nur nach
    einem automatischen Snapshot (die letzten drei bleiben stehen).
 14. **Versionen und Releases**: Jeder Schritt einer Phase kann eine eigene
-   Version werden (Phase 4: 0.4.2 bis 0.4.5, E-144). Das GitHub-Release legt
+   Version werden (Phase 4: 0.4.2 bis 0.4.6, E-144). Das GitHub-Release legt
    Linus an, aber nicht für jede Version (E-155); Claude bereitet .exe,
    Patch-Notes und Anleitung vor und prüft das Release danach.
 15. **„Kaiserreich aktuell“** (E-175, E-176): Sobald ein Release-Paket fertig ist,
@@ -179,6 +179,8 @@ diese neun Regeln ein:
   stehen, was danach geändert wurde. Wer einen Schritt baut, vergleicht beim
   Zurücknehmen mit dem Stand direkt nach dem Schritt, nie blind „alles wie
   vorher“ (E-071).
+- **Kaiserreich-dle** (0.4.6): täglich ein Ort und ein Charakter mit je 5 Versuchen, für alle dasselbe, Tageswechsel um Mitternacht deutscher Zeit. Lösung wird nur, was alle sehen dürfen, 50 Wörter im Haupttext hat und in mindestens drei anderen Artikeln offen erwähnt ist; ein Haken am Artikel schließt aus. Lösung und Ergebnisse der anderen gibt es erst, wenn das eigene Rätsel beendet ist, auch für die Spielleitung (E-178, E-179).
+- **KI-Export** (nur Spielleitung): Hauptartikel und Beiträge getrennt, dazu Stammbäume. Geheimes nur mit Haken und markiert (E-174, E-177).
 - **Tastenkürzel:** Was einen Inhalt ändert (Speichern, Rückgängig auf einer
   Seite, Ersetzen), wirkt nur im Tab, der vorn ist, und in der geteilten
   Ansicht nur in der aktiven Hälfte (`istVorn`). Kürzel für das ganze Fenster
@@ -313,7 +315,7 @@ diese neun Regeln ein:
 | 2 | Wiki aus Kanka | abgeschlossen (0.3.0) |
 | 2.5 | Nachbesserungen, Foliant, Familien | abgeschlossen (0.3.1) |
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
-| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (freigegeben 22.12.2026), B Technik und Doppelartikel 0.4.3 (freigegeben 22.12.2026), C Grafik und neue Historikbäume 0.4.4 (freigegeben, `abnahme-0.4.4.md`), D 0.4.5 (freigegeben 22.12.2026, `abnahme-0.4.5.md`): Gestaltungsmenü, Testansicht, aufgeräumte Einstellungen, Namen kurzer Balken und Standard-Zoom je Baum, KI-Export (E-164 bis E-174) |
+| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (freigegeben 22.12.2026), B Technik und Doppelartikel 0.4.3 (freigegeben 22.12.2026), C Grafik und neue Historikbäume 0.4.4 (freigegeben, `abnahme-0.4.4.md`), D 0.4.5 (freigegeben 22.12.2026, `abnahme-0.4.5.md`): Gestaltungsmenü, Testansicht, aufgeräumte Einstellungen, Namen kurzer Balken und Standard-Zoom je Baum, KI-Export (E-164 bis E-174); dazu 0.4.6 (fertig gebaut, wartet auf Freigabe, `abnahme-0.4.6.md`): Kaiserreich-dle und getrennter KI-Export (E-177 bis E-181) |
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant, Version 0.5.0 |
 | 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |

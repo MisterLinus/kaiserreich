@@ -54,8 +54,8 @@
   {#if r}
     <div class="reihe">
       <label>Jahr
-        <select bind:value={jahr}>
-          {#each r.jahre as j (j)}<option value={j} selected={j === r.jahr}>{j}</option>{/each}
+        <select value={jahr ?? r.jahr} onchange={(e) => (jahr = e.currentTarget.value)}>
+          {#each r.jahre as j (j)}<option value={j}>{j}</option>{/each}
         </select>
       </label>
       <Knopf art="still" disabled={laedt} onclick={lade}>{laedt ? "Lädt …" : "Neu laden"}</Knopf>
@@ -72,6 +72,7 @@
             <th>Notizen</th>
             <th>Gespeichert</th>
             <th>Kalendertage</th>
+            <th title="Kaiserreich-dle: gelöst von gespielt, Versuche im Schnitt, längste Serie">Rätsel</th>
             <th>Liest am meisten</th>
           </tr>
         </thead>
@@ -86,6 +87,7 @@
               <td>{t.werte.notizen}</td>
               <td>{t.werte.gespeichert}</td>
               <td>{t.werte.kalendertage}</td>
+              <td>{#if t.raetsel?.gespielt}{t.raetsel.geloest} von {t.raetsel.gespielt}{#if t.raetsel.versuche}{" "}<span class="leise">· Ø {t.raetsel.versuche.toLocaleString("de-DE", { maximumFractionDigits: 1 })} · Serie {t.raetsel.laengste}</span>{/if}{:else}–{/if}</td>
               <td>{t.werte.meistgelesen[0]?.titel ?? "–"}</td>
             </tr>
           {/each}

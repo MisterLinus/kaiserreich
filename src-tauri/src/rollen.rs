@@ -69,6 +69,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // Kaiserreich-dle (0.4.6): spielen, nicht ausschließen.
     "raetsel_seite",
     "raetsel_raten",
+    "raetsel_abgleichen",
     "raetsel_vorschlaege",
     "wiki_statistik",
     "wiki_statistik_liste",

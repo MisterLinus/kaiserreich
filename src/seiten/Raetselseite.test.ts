@@ -5,6 +5,7 @@ vi.mock("../lib/kern", async (original) => ({
   ...(await original<typeof import("../lib/kern")>()),
   ladeRaetsel: vi.fn(),
   rate: vi.fn(),
+  gleicheRaetselAb: vi.fn(),
   ladeRaetselvorschlaege: vi.fn(),
   ladeRaetselausschluss: vi.fn(),
   schliesseRaetselAus: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => z }));
 import KiExport from "../ansichten/KiExport.svelte";
 import Raetselhaken from "../ansichten/Raetselhaken.svelte";
 import Raetselseite from "./Raetselseite.svelte";
-import { ladeKiExport, ladeRaetsel, ladeRaetselausschluss, ladeRaetselvorschlaege, rate, schliesseRaetselAus, type Raetselansicht } from "../lib/kern";
+import { gleicheRaetselAb, ladeKiExport, ladeRaetsel, ladeRaetselausschluss, ladeRaetselvorschlaege, rate, schliesseRaetselAus, type Raetselansicht } from "../lib/kern";
 
 const heute = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date());
 const brett = (art: "charakter" | "ort", mehr: Partial<Raetselansicht> = {}): Raetselansicht => ({
@@ -36,6 +37,7 @@ const seite = (charakter: Partial<Raetselansicht> = {}, ort: Partial<Raetselansi
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(ladeRaetsel).mockResolvedValue(seite());
+  vi.mocked(gleicheRaetselAb).mockRejectedValue({ meldung: "Kein Netz" });
   vi.mocked(ladeRaetselvorschlaege).mockResolvedValue([
     { kennung: "a", titel: "Emilia", typ: "NPC" },
     { kennung: "b", titel: "Emil", typ: "Gottheit" },
@@ -85,6 +87,20 @@ describe("Kaiserreich-dle", () => {
     await fireEvent.click(within(feld.closest("section")!).getByRole("button", { name: "Raten" }));
     expect(await screen.findByText("Das hast du schon geraten.")).toBeTruthy();
     expect(ladeRaetsel).toHaveBeenCalledTimes(2);
+  });
+
+  it("zeigt die anderen erst am eigenen Ende, und offline warum sie fehlen", async () => {
+    const fertig = seite({ lage: "geloest", loesung: { kennung: "x", titel: "Arvid" }, tipps: [{ titel: "Arvid", richtig: true, vergleich: [] }] });
+    vi.mocked(ladeRaetsel).mockResolvedValue(fertig);
+    const { unmount } = render(Raetselseite, { bereich: "w" });
+    expect(await screen.findByText(/sobald der Server erreichbar ist/)).toBeTruthy();
+    unmount();
+    vi.mocked(gleicheRaetselAb).mockResolvedValue({ seite: fertig, andere: { charakter: [{ name: "Bena", geloest: true, versuche: 2 }, { name: "Cora", geloest: false, versuche: 5 }] } });
+    render(Raetselseite, { bereich: "w" });
+    const liste = await screen.findByRole("list", { name: "Ergebnisse der anderen" });
+    expect(within(liste).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Bena✓ in 2 Versuchen", "Cora✗ nicht gelöst"]);
+    // Der Ort ist noch offen: Dort steht nichts von anderen.
+    expect(screen.getAllByText("Die anderen heute")).toHaveLength(1);
   });
 
   it("sagt, wenn noch keine Rätsel angekommen sind", async () => {

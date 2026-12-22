@@ -1292,7 +1292,7 @@ konto = "…"
 
 Auf dem Server liegt `/var/lib/kaiserreich/daten/konten.json`. Je Konto stehen dort Name, Anzeigename, Gruppen, Status, E-Mail, die Akte (verschlüsselt, der Server kann sie nicht öffnen) und nur Fingerabdrücke von Prüfwert, Einladung, Rückhol-Codes, Mail-Code und Sitzungen. Der Prüfwert ist Argon2id über Passwort und ein eigenes Salz; ihn rechnet die App des Spielers, das Passwort selbst verlässt nie seinen PC. Das Geheimnis der Authenticator-App liegt dort im Klartext, sonst könnte der Server den Code nicht prüfen. `konten.json` gehört zur Rück-Sicherung, der Mailzugang (`mail.json`, `msmtp.conf`) nicht.
 
-Ab 0.4.3 räumt der Dienst alle sechs Stunden auf: Von Konten, die gelöscht sind oder fehlen, entfernt er nach 30 Tagen `cloud/<Konto>/` und `zaehler/<Konto>.txt`. Den Beginn der Frist hält `geloeschte.json` fest. Kommt ein Konto vorher zurück, verfällt sie. Ist `konten.json` unlesbar oder leer, räumt er nichts weg.
+Ab 0.4.3 räumt der Dienst alle sechs Stunden auf: Von Konten, die gelöscht sind oder fehlen, entfernt er nach 30 Tagen `cloud/<Konto>/` und `zaehler/<Konto>.txt`, ab 0.4.6 auch seine Einträge unter `raetsel/`. Den Beginn der Frist hält `geloeschte.json` fest. Kommt ein Konto vorher zurück, verfällt sie. Ist `konten.json` unlesbar oder leer, räumt er nichts weg.
 
 ### Gemeinsames Archiv (Schritt 12c)
 
@@ -1307,6 +1307,16 @@ Auf dem Server unter `daten/spielerarchiv/`: `teile/<teil>`, `buende/<konto>.bin
 Beim Spieler: die Dateien wie aus dem Paket, `archivstand.toml` (Stand und Teile je Datei) und unter `gesperrt/<teil>` die noch verschlossenen Bilder.
 
 Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile/`; neben jedem Stand nennt `<Stand>.teile` die Teile, die zu ihm gehören.
+
+## Kaiserreich-dle (0.4.6)
+
+- `raetselplan.dat` im Arbeitsbereich, nur bei der Spielleitung: die Lösungen je Tag mindestens 90 Tage im Voraus, was schon dran war, ausgeschlossene Artikel und der Schlüssel für die Ergebnisse. Fehlt die Datei, beginnt ein neuer Plan; eine beschädigte wird nie überschrieben.
+- `raetsel.dat` im Arbeitsbereich, nur beim Spieler, kommt mit dem Abgleich oder dem Spielerpaket: die Tage mit ihren Hinweisen und die Angaben aller ratbaren Artikel, nur aus dem, was alle sehen dürfen.
+- `.app/raetsel/fassung-<Arbeitsbereich>.dat`, nur bei der Spielleitung: dieselbe Datei, bereitgelegt zum Versand.
+- `.app/raetsel/<Konto>.json`: was dieses Konto auf diesem Gerät gespielt hat, je Arbeitsbereich, Tag und Art, dazu Tage ohne Rätsel und der letzte Abgleich mit dem Server.
+- Schalter: `raetsel = false` unter `[einstellungen.wiki]` schaltet das Spiel für den Arbeitsbereich ab (Vorgabe an).
+
+Die `.dat`-Dateien sind mit einem festen Schlüssel der App verschlossen. Das verhindert nur, dass die Lösung beim Stöbern ins Auge fällt.
 
 ## Kanka-Import
 

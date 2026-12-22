@@ -143,6 +143,7 @@ pub(crate) async fn spieler(
     if anfrage.pfad.starts_with("/spieler/cloud")
         || anfrage.pfad == "/spieler/feedback"
         || anfrage.pfad == "/spieler/zaehler"
+        || anfrage.pfad == "/spieler/raetsel"
     {
         let sitzung = anfrage
             .kopf
@@ -166,6 +167,9 @@ pub(crate) async fn spieler(
         }
         if anfrage.pfad == "/spieler/zaehler" {
             return crate::zaehler::spieler(lage, &kennung, anfrage, leser).await;
+        }
+        if anfrage.pfad == "/spieler/raetsel" {
+            return crate::raetsel::spieler(lage, &kennung, anfrage, leser).await;
         }
         return crate::cloud::spieler(lage, &kennung, anfrage, leser).await;
     }

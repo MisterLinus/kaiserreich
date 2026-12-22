@@ -2047,6 +2047,7 @@ pub fn run() {
             sammlerbefehle::zaehler_ansicht,
             raetselbefehle::raetsel_seite,
             raetselbefehle::raetsel_raten,
+            raetselbefehle::raetsel_abgleichen,
             raetselbefehle::raetsel_vorschlaege,
             raetselbefehle::raetsel_ausschluss,
             raetselbefehle::raetsel_ausschliessen,

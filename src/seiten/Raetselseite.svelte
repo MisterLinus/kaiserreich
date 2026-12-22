@@ -4,7 +4,7 @@
   import Hinweis from "../design/Hinweis.svelte";
   import kopf from "../design/wiki/raetsel/kopf.webp";
   import Raetselbrett from "../ansichten/Raetselbrett.svelte";
-  import { fehlertext, ladeRaetsel, rate, type Raetselart, type Raetselseite } from "../lib/kern";
+  import { fehlertext, gleicheRaetselAb, ladeRaetsel, rate, type Mitspielende, type Raetselart, type Raetselseite } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -12,10 +12,31 @@
   let seite = $state<Raetselseite | null>(null);
   let fehler = $state<string | null>(null);
 
+  /** Wer heute fertig ist; `null`, solange der Server nicht geantwortet hat. */
+  let andere = $state<Mitspielende | null>(null);
+  let ohneServer = $state(false);
+  let lauf = 0;
+
+  /** Im Hintergrund: eigenes Ergebnis schicken und die der anderen holen. */
+  async function gleicheAb() {
+    const n = ++lauf;
+    try {
+      const a = await gleicheRaetselAb(bereich);
+      if (n !== lauf || !a) return;
+      seite = a.seite;
+      andere = a.andere;
+      ohneServer = a.andere === null;
+    } catch {
+      if (n === lauf) ohneServer = true;
+    }
+  }
+
   async function lade() {
+    lauf++;
     try {
       seite = await ladeRaetsel(bereich);
       fehler = null;
+      if (seite?.raetsel) gleicheAb();
     } catch (f) {
       fehler = fehlertext(f);
     }
@@ -37,8 +58,10 @@
 
   async function tippe(art: Raetselart, kennung: string): Promise<string | null> {
     if (!seite) return null;
+    lauf++;
     try {
       seite = await rate(bereich, seite.tag, art, kennung);
+      gleicheAb();
       return null;
     } catch (f) {
       const text = fehlertext(f);
@@ -64,7 +87,7 @@
   {#if seite?.raetsel}
     <div class="bretter">
       {#each seite.raetsel as r (r.art)}
-        <Raetselbrett {bereich} {r} ontipp={(k) => tippe(r.art, k)} />
+        <Raetselbrett {bereich} {r} andere={andere?.[r.art] ?? null} {ohneServer} ontipp={(k) => tippe(r.art, k)} />
       {/each}
     </div>
     <p class="leise klein">Neue Rätsel gibt es um Mitternacht deutscher Zeit. Hinweise und Vergleiche nennen nur, was alle sehen dürfen.</p>

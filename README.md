@@ -4,7 +4,7 @@ Lokale Wiki-App für Pen-&-Paper-Welten. Läuft als einzelne Windows-Anwendung
 auf dem PC oder vom USB-Stick und geht ohne Internet. Spielerkonten, Cloud und
 Geräteabgleich laufen auf Wunsch über einen eigenen Server (`dienst/`).
 
-Stand: Version 0.4.5, Phase 4 (Aufräumen und Grafik) läuft. Was gilt, steht in `docs/app-bibel.md`. Den genauen Stand jedes Schritts nennt `docs/entscheidungen.md`, die Neuerungen stehen in `docs/patchnotes/`.
+Stand: Version 0.4.6, Phase 4 (Aufräumen und Grafik) läuft. Was gilt, steht in `docs/app-bibel.md`. Den genauen Stand jedes Schritts nennt `docs/entscheidungen.md`, die Neuerungen stehen in `docs/patchnotes/`.
 
 ## Aufbau
 

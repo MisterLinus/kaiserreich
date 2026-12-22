@@ -76,6 +76,8 @@ pub(crate) struct Lage {
     /// Schritt 12g: das Feedback der Spieler, bis die Spielleitung es abholt.
     pub(crate) feedback: std::sync::Mutex<()>,
     pub(crate) zaehler: std::sync::Mutex<()>,
+    /// Ergebnisse von Kaiserreich-dle (0.4.6).
+    pub(crate) raetsel: std::sync::Mutex<()>,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -113,6 +115,7 @@ pub async fn laufe(
         geraete: std::sync::Mutex::new(()),
         feedback: std::sync::Mutex::new(()),
         zaehler: std::sync::Mutex::new(()),
+        raetsel: std::sync::Mutex::new(()),
     });
     let fuers_aufraeumen = Arc::downgrade(&lage);
     tokio::spawn(async move {
@@ -390,6 +393,9 @@ async fn beantworte(
         (_, p) if p.starts_with("/admin/cloud/") => crate::cloud::admin(lage, anfrage, leser).await,
         (_, p) if p == "/admin/zaehler" || p.starts_with("/admin/zaehler/") => {
             crate::zaehler::admin(lage, anfrage, leser).await
+        }
+        (_, p) if p == "/admin/raetsel" || p.starts_with("/admin/raetsel/") => {
+            crate::raetsel::admin(lage, anfrage, leser).await
         }
         (_, p) if p == "/admin/feedback" || p.starts_with("/admin/feedback/") => {
             crate::feedback::admin(lage, anfrage, leser).await

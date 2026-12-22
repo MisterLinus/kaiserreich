@@ -2999,6 +2999,9 @@ export interface Raetselvorschlag {
 }
 export const ladeRaetsel = (id: string) => invoke<Raetselseite>("raetsel_seite", { id });
 export const rate = (id: string, tag: string, art: Raetselart, kennung: string) => invoke<Raetselseite>("raetsel_raten", { id, tag, art, kennung });
+/** Wer heute fertig ist, außer einem selbst. Fehlt, solange man es nicht selbst ist. */
+export type Mitspielende = Partial<Record<Raetselart, { name: string; geloest: boolean; versuche: number }[]>>;
+export const gleicheRaetselAb = (id: string) => invoke<{ seite: Raetselseite; andere: Mitspielende | null }>("raetsel_abgleichen", { id });
 export const ladeRaetselvorschlaege = (id: string, art: Raetselart, text: string) => invoke<Raetselvorschlag[]>("raetsel_vorschlaege", { id, art, text });
 export const ladeRaetselausschluss = (id: string) => invoke<{ kennung: string; titel: string }[]>("raetsel_ausschluss", { id });
 export const schliesseRaetselAus = (id: string, kennung: string, aus: boolean) => invoke<{ kennung: string; titel: string }[]>("raetsel_ausschliessen", { id, kennung, aus });
@@ -3036,6 +3039,8 @@ export interface Teilnehmer {
   platz_entdeckt: number;
   spielleitung: boolean;
   unlesbar: boolean;
+  /** Kaiserreich-dle (0.4.6); fehlt, wenn niemand gespielt hat. */
+  raetsel?: { gespielt: number; geloest: number; versuche: number | null; laengste: number } | null;
 }
 export interface Rueckblick {
   jahr: string;

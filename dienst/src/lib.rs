@@ -39,6 +39,7 @@ pub mod seite;
 pub mod server;
 pub mod spielerarchiv;
 mod wege;
+pub mod raetsel;
 pub mod zaehler;
 
 pub use einstellungen::Einstellungen;

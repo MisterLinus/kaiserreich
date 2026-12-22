@@ -4,16 +4,19 @@
 //! Die Lösung verlässt den Kern erst, wenn das Rätsel beendet ist, auch bei
 //! der Spielleitung.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::{Arbeitsbereich, Datenordner};
-use kaiserreich_kern::raetsel::{self, ARTEN, Fassung, Raetselansicht, Raetselart, Spielstand, Vorschlag};
+use kaiserreich_kern::raetsel::{self, ARTEN, Ergebnisbrief, Fassung, Raetselansicht, Raetselart, Raetseljahr, Spielstand, Vorschlag};
 use kaiserreich_kern::sicht::Betrachter;
-use serde::Serialize;
-use tauri::State;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tauri::{AppHandle, Manager, State};
 
-use crate::sammlerbefehle::wer;
+use crate::fernkonten::Fern;
+use crate::sammlerbefehle::{Weg, lies, weg, wer};
 use crate::wikibefehle::mit_bereich;
 use crate::{Zustand, sperre};
 
@@ -136,3 +139,204 @@ pub(crate) async fn raetsel_ausschliessen(zustand: State<'_, Zustand>, id: Strin
     daten.schliesse_raetsel_aus(&daten.arbeitsbereich(&id)?, &kennung, aus)?;
     ausschluss(&zustand, &daten, &id)
 }
+
+// ---------- Ergebnisse über den Dienst ----------
+
+/// So viele Tage nimmt der Dienst nachträglich an.
+const NACHFRIST: i64 = 7;
+/// So weit blickt ein neues Gerät zurück.
+const RUECKBLICK: i64 = 364;
+/// So viele Rätsel stehen in einer Anfrage.
+const JE_ANFRAGE: usize = 100;
+
+#[derive(Debug, Deserialize)]
+struct Eigenes {
+    daten: String,
+    #[serde(default)]
+    fertig: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Auskunft {
+    fach: String,
+    tag: String,
+    eigenes: Option<Eigenes>,
+    andere: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Auskuenfte {
+    raetsel: Vec<Auskunft>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct Mitspieler {
+    name: String,
+    geloest: bool,
+    versuche: usize,
+}
+
+/// Wer ein Rätsel von heute beendet hat, außer einem selbst.
+pub(crate) type Mitspielende = BTreeMap<Raetselart, Vec<Mitspieler>>;
+
+fn frage(weg: &Weg, fragen: Vec<serde_json::Value>) -> Result<Vec<Auskunft>, Fehler> {
+    let mut aus = Vec::new();
+    for teil in fragen.chunks(JE_ANFRAGE) {
+        let koerper = Some(json!({ "fragen": teil }));
+        let (s, t) = match weg {
+            Weg::Spieler { fern, sitzung } => fern.rufe_roh("POST", "/spieler/raetsel", format!("Sitzung {sitzung}"), koerper)?,
+            Weg::Spielleitung { fern, anmeldung } => fern.rufe_roh("POST", "/admin/raetsel", anmeldung.clone(), koerper)?,
+        };
+        aus.extend(lies::<Auskuenfte>(s, &t)?.raetsel);
+    }
+    Ok(aus)
+}
+
+/// Gleicht die Spiele eines Arbeitsbereichs mit dem Dienst ab: Erst kommt,
+/// was ein anderes Gerät gespielt hat, dann geht, was der Dienst nicht hat.
+fn gleiche_ab(weg: &Weg, daten: &Datenordner, konto: &str, name: &str, bereich: &str, f: &Fassung, heute: &str) -> Result<Mitspielende, Fehler> {
+    let arten: BTreeMap<String, Raetselart> = ARTEN.iter().map(|a| (raetsel::fach(bereich, *a), *a)).collect();
+    let seit = daten.lies_raetselstand(konto).abgeglichen.get(bereich).map(|t| raetsel::tag_plus(t, -NACHFRIST));
+    let fruehestens = raetsel::tag_plus(heute, -RUECKBLICK);
+    let mut tag = seit.filter(|t| *t > fruehestens).unwrap_or(fruehestens).min(raetsel::tag_plus(heute, -NACHFRIST));
+    let mut fragen = Vec::new();
+    while tag.as_str() <= heute {
+        fragen.extend(arten.keys().map(|fach| json!({ "fach": fach, "tag": tag })));
+        tag = raetsel::tag_plus(&tag, 1);
+    }
+    let erste = frage(weg, fragen)?;
+
+    let zuletzt = raetsel::tag_plus(heute, -NACHFRIST);
+    let neue: Vec<_> = {
+        let _sperre = STAND.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stand = daten.lies_raetselstand(konto);
+        uebernimm(&mut stand, bereich, f, &arten, &erste);
+        stand.abgeglichen.insert(bereich.into(), heute.into());
+        daten.schreibe_raetselstand(konto, &stand)?;
+        erste
+            .iter()
+            .filter(|a| a.tag >= zuletzt && !a.eigenes.as_ref().is_some_and(|e| e.fertig))
+            .filter_map(|a| {
+                let art = *arten.get(&a.fach)?;
+                let s = stand.spiel(bereich, &a.tag, art).filter(|s| !s.gesendet && !s.tipps.is_empty())?;
+                let brief = Ergebnisbrief { name: name.into(), tipps: s.tipps.clone(), geloest: s.geloest, fertig: s.fertig };
+                let neu = f.verschliesse_ergebnis(bereich, &a.tag, art, &brief)?;
+                Some(json!({ "fach": a.fach, "tag": a.tag, "neu": { "daten": neu, "fertig": s.fertig }, "davor": a.eigenes.as_ref().map(|e| &e.daten) }))
+            })
+            .collect()
+    };
+    let zweite = if neue.is_empty() { Vec::new() } else { frage(weg, neue)? };
+    if !zweite.is_empty() {
+        let _sperre = STAND.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stand = daten.lies_raetselstand(konto);
+        uebernimm(&mut stand, bereich, f, &arten, &zweite);
+        daten.schreibe_raetselstand(konto, &stand)?;
+    }
+
+    let mut aus = Mitspielende::new();
+    for a in erste.iter().chain(&zweite).filter(|a| a.tag == heute) {
+        let (Some(art), Some(andere)) = (arten.get(&a.fach), &a.andere) else { continue };
+        let mut leute: Vec<_> = andere.values().filter_map(|d| f.oeffne_ergebnis(bereich, heute, *art, d)).map(|b| Mitspieler { name: b.name, geloest: b.geloest, versuche: b.tipps.len() }).collect();
+        leute.sort_by(|a, b| (!a.geloest, a.versuche).cmp(&(!b.geloest, b.versuche)).then_with(|| kaiserreich_kern::wiki::vergleich(&a.name, &b.name)));
+        aus.insert(*art, leute);
+    }
+    Ok(aus)
+}
+
+fn uebernimm(stand: &mut Spielstand, bereich: &str, f: &Fassung, arten: &BTreeMap<String, Raetselart>, auskuenfte: &[Auskunft]) {
+    for a in auskuenfte {
+        let (Some(art), Some(e)) = (arten.get(&a.fach), &a.eigenes) else { continue };
+        if let Some(b) = f.oeffne_ergebnis(bereich, &a.tag, *art, &e.daten) {
+            stand.uebernimm(bereich, &a.tag, *art, &b);
+        }
+    }
+}
+
+/// Wie der angemeldete Mensch in den Ergebnissen heißt.
+fn anzeigename(zustand: &Zustand) -> String {
+    sperre(&zustand.spieler).as_ref().map_or_else(|| "Spielleitung".to_string(), |s| if s.anzeigename.trim().is_empty() { s.name.clone() } else { s.anzeigename.clone() })
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Abgeglichen {
+    seite: Raetselseite,
+    /// Fehlt, wenn es keinen Server gibt.
+    andere: Option<Mitspielende>,
+}
+
+/// Gleicht mit dem Dienst ab und liefert, wer heute schon fertig ist. Der
+/// Dienst nennt die anderen erst, wenn das eigene Rätsel beendet ist.
+#[tauri::command]
+pub(crate) async fn raetsel_abgleichen(app: AppHandle, id: String) -> Result<Abgeglichen, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let zustand = app.state::<Zustand>();
+        let (konto, daten, tag) = (konto(&zustand)?, zustand.datenordner()?, heute());
+        let f = fassung(&zustand, &daten, &id, false)?;
+        let andere = match (&f, weg(&zustand)) {
+            (Some(f), Some((weg, _, k))) if k == konto => Some(gleiche_ab(&weg, &daten, &konto, &anzeigename(&zustand), &id, f, &tag)?),
+            _ => None,
+        };
+        let _sperre = STAND.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(Abgeglichen { seite: seite(&id, f.as_ref(), &daten.lies_raetselstand(&konto), tag), andere })
+    })
+    .await
+    .map_err(|e| Fehler::Dienst { grund: e.to_string() })?
+}
+
+/// Schickt nach, was offline gespielt wurde, auch ohne offene Spielseite.
+pub(crate) fn sende_offene(zustand: &Zustand) -> Result<(), Fehler> {
+    let (Some(konto), Ok(daten)) = (wer(zustand), zustand.datenordner()) else { return Ok(()) };
+    let tag = heute();
+    let zuletzt = raetsel::tag_plus(&tag, -NACHFRIST);
+    for (id, tage) in daten.lies_raetselstand(&konto).spiele {
+        if !tage.range(zuletzt.clone()..).any(|(_, a)| a.values().any(|s| !s.gesendet && !s.tipps.is_empty())) {
+            continue;
+        }
+        let (Ok(Some(f)), Some((weg, _, k))) = (fassung(zustand, &daten, &id, false), weg(zustand)) else { continue };
+        if k == konto {
+            gleiche_ab(&weg, &daten, &konto, &anzeigename(zustand), &id, &f, &tag)?;
+        }
+    }
+    Ok(())
+}
+
+// ---------- Jahresrückblick ----------
+
+#[derive(Debug, Deserialize)]
+struct Jahresantwort {
+    /// Fach, Tag, Konto.
+    faecher: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
+}
+
+/// Die Rätselwerte aller Konten für ein Jahr, über alle Arbeitsbereiche.
+pub(crate) fn jahreswerte(daten: &Datenordner, fern: &Fern, anmeldung: &str, jahr: &str) -> Result<BTreeMap<String, Raetseljahr>, Fehler> {
+    let bereiche: Vec<(String, Fassung)> =
+        daten.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).filter_map(|b| Some((b.angaben.id.als_str().to_string(), daten.bereitgelegte_raetsel(&b)?))).collect();
+    let faecher: Vec<String> = bereiche.iter().flat_map(|(id, _)| ARTEN.map(|a| raetsel::fach(id, a))).collect();
+    if faecher.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let (s, t) = fern.rufe_roh("POST", "/admin/raetsel/jahr", anmeldung.to_string(), Some(json!({ "faecher": faecher, "jahr": jahr })))?;
+    let antwort: Jahresantwort = lies(s, &t)?;
+    let mut aus: BTreeMap<String, Raetseljahr> = BTreeMap::new();
+    for (id, f) in &bereiche {
+        let mut spiele: BTreeMap<String, BTreeMap<(Raetselart, String), Ergebnisbrief>> = BTreeMap::new();
+        for art in ARTEN {
+            for (tag, konten) in antwort.faecher.get(&raetsel::fach(id, art)).into_iter().flatten() {
+                for (konto, d) in konten {
+                    if let Some(b) = f.oeffne_ergebnis(id, tag, art, d) {
+                        spiele.entry(konto.clone()).or_default().insert((art, tag.clone()), b);
+                    }
+                }
+            }
+        }
+        for (konto, s) in spiele {
+            aus.entry(konto).or_default().dazu(&raetsel::raetseljahr(&s, f, jahr, &heute()));
+        }
+    }
+    Ok(aus)
+}
+
+#[cfg(test)]
+#[path = "raetsel_tests.rs"]
+mod tests;

@@ -1,5 +1,5 @@
 //! Räumt weg, was von gelöschten Konten übrig ist (0.4.3): das Fach in der
-//! Cloud und den Zählerstand, 30 Tage nachdem der Dienst das Konto zum ersten
+//! Cloud, den Zählerstand und die Rätselergebnisse, 30 Tage nachdem der Dienst das Konto zum ersten
 //! Mal als gelöscht gesehen hat (Linus, 22.12.2026). Kommt das Konto vorher
 //! zurück, beginnt die Frist beim nächsten Löschen neu.
 //!
@@ -7,6 +7,7 @@
 //! Was von keinem Konto stammt, etwa der Stand der Spielleitung, bleibt.
 
 use crate::cloud;
+use crate::raetsel;
 use crate::server::Lage;
 use crate::zaehler;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +36,7 @@ fn mit_daten(daten: &Path) -> BTreeSet<String> {
         .filter(|(_, o)| !*o)
         .filter_map(|(n, _)| n.strip_suffix(".txt").map(str::to_string));
     // `zaehler::ist_kontoname` nimmt den Stand der Spielleitung aus.
-    faecher.chain(staende).filter(|k| zaehler::ist_kontoname(k)).collect()
+    faecher.chain(staende).chain(raetsel::konten(daten)).filter(|k| zaehler::ist_kontoname(k)).collect()
 }
 
 /// Räumt auf und liefert die Konten, deren Daten entfernt sind. `aktiv` sind
@@ -59,7 +60,7 @@ pub fn raeume(daten: &Path, aktiv: &BTreeSet<String>, jetzt: u64) -> std::io::Re
         let stand = daten.join(zaehler::ORDNER).join(format!("{konto}.txt"));
         let fach_weg = !fach.exists() || std::fs::remove_dir_all(&fach).is_ok();
         let stand_weg = !stand.exists() || std::fs::remove_file(&stand).is_ok();
-        if fach_weg && stand_weg {
+        if fach_weg && stand_weg && raetsel::entferne(daten, &konto).is_ok() {
             weg.push(konto);
         } else {
             neu.insert(konto, seit);
@@ -82,6 +83,7 @@ pub(crate) fn durchgang(lage: &Lage, jetzt: u64) {
     let aktiv = buch.konten.iter().filter(|k| !k.geloescht).map(|k| k.kennung.clone()).collect();
     let _cloud = lage.cloud.lock().unwrap_or_else(|e| e.into_inner());
     let _zaehler = lage.zaehler.lock().unwrap_or_else(|e| e.into_inner());
+    let _raetsel = lage.raetsel.lock().unwrap_or_else(|e| e.into_inner());
     match raeume(&lage.einstellungen.daten, &aktiv, jetzt) {
         Ok(weg) if !weg.is_empty() => eprintln!("Daten von {} gelöschten Konten entfernt", weg.len()),
         Ok(_) => {}
@@ -109,6 +111,9 @@ mod tests {
         fs::write(d.join("zaehler/spielleitung.txt"), "bb").unwrap();
         fs::write(d.join("zaehler/sammeln.json"), "{}").unwrap();
         fs::create_dir_all(d.join("cloud-spielleitung")).unwrap();
+        fs::create_dir_all(d.join("raetsel/welt1-ort")).unwrap();
+        let e = r#"{"daten":"aa","fertig":true}"#;
+        fs::write(d.join("raetsel/welt1-ort/2026-12-22.json"), format!(r#"{{"anna":{e},"bert":{e},"spielleitung":{e}}}"#)).unwrap();
         let da = |k: &str| (d.join("cloud").join(k).exists(), d.join("zaehler").join(format!("{k}.txt")).exists());
         let aktiv = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
         let start = 1_000 * TAG;
@@ -124,6 +129,7 @@ mod tests {
         assert_eq!((da("anna"), da("bert"), da("cara")), ((true, true), (false, false), (true, true)));
         assert_eq!(raeume(d, &aktiv(&["anna"]), start + 55 * TAG).unwrap(), ["cara"]);
         assert!(raeume(d, &aktiv(&["anna"]), start + 900 * TAG).unwrap().is_empty());
+        assert_eq!(raetsel::konten(d).into_iter().collect::<Vec<_>>(), ["anna", "spielleitung"]);
         assert_eq!(da("anna"), (true, true), "ein aktives Konto behält alles");
         assert!(d.join("zaehler/spielleitung.txt").exists() && d.join("zaehler/sammeln.json").exists() && d.join("cloud-spielleitung").exists());
     }
