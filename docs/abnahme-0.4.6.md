@@ -54,3 +54,23 @@ Server; 4. Statistik und Jahresrückblick; 5. Abschluss.
 - S27: Eine App mit 0.4.5 oder älter arbeitet mit dem neuen Server und dem neuen Stand weiter wie bisher.
 - S28: Alle bisherigen automatischen Prüfungen bestehen, keine wird abgeschwächt.
 - S29: Das Update ändert an Artikeln, Bildern und Einstellungen einer Testwelt nichts.
+
+## Stand der Prüfung am 22.12.2026
+
+Die Testversion aus Schritt 2 entfiel: Die Ergebnisse über den Server waren fertig, bevor sie gebaut war. Linus prüft gleich 0.4.6.
+
+| Kriterien | Stand | Womit |
+|---|---|---|
+| S1 bis S5, S7 | geprüft | automatische Prüfungen des Kerns, zweites Gerät mit echtem Dienst auf diesem PC |
+| S6 | teilweise geprüft | Hinweise und Vergleich an erfundenen Beispielen, nicht an Artikeln der echten Welt |
+| S8 bis S12 | geprüft | automatische Prüfungen, dazu Zählung an einer Kopie |
+| S13 bis S16 | geprüft | Prüfung mit echtem Dienst: zwei Spieler und die Spielleitung, einer an zwei Geräten |
+| S17, S18, S20, S21 | teilweise geprüft | Rechnung automatisch, Aussehen im unsichtbaren Browser mit Beispieldaten |
+| S19 | teilweise geprüft | Haken und Liste automatisch; dass der Plan mit auf die anderen Geräte reist, folgt aus den Regeln des Abgleichs, ist aber nicht eigens geprüft |
+| S22 | geprüft | Kontrast hell und dunkel gemessen, Bedienung mit der Tastatur automatisch |
+| S23 bis S26 | geprüft | automatische Prüfungen und Probelauf an einer Kopie mit 1.525 Artikeln: nichts Geheimes ohne Haken im Text |
+| S27 | teilweise geprüft | Die Wege für alte Apps sind unverändert und bestehen ihre Prüfungen; eine echte App mit 0.4.5 lief nicht gegen den neuen Server |
+| S28 | geprüft | 587 Prüfungen der Oberfläche, 521 von Kern und Hülle |
+| S29 | teilweise geprüft | Probelauf an einer Kopie: Alle Artikel byte-gleich, neu ist nur eine Einstellungsdatei, die der Probelauf selbst schreibt. Bilder waren nicht dabei, und die App selbst lief nicht |
+
+Ungeprüft bleibt, was nur die laufende App zeigt: Sie wurde nicht im Vordergrund gestartet (E-165).
