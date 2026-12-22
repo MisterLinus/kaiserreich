@@ -1,5 +1,5 @@
 /* Anmelde-Szene „Graugraben III“, von Linus mit ChatGPT erstellt (19.12.2026),
-   unverändert übernommen. Eingebunden über src/rahmen/Torszene.svelte. */
+   übernommen, seit 0.4.2 ohne Arvids Blinzeln. Eingebunden über src/rahmen/Torszene.svelte. */
 /* Graugraben III | 1672 × 941 world coordinates -> 1920 × 1080 */
 (()=>{
 'use strict';
@@ -174,12 +174,10 @@ window.Graugraben=async function(canvas,{onBlack=()=>{},reduced=matchMedia('(pre
    g.drawImage(images.oberarm,0,700);g.restore();
    g.save();g.translate(663,480);g.rotate(-look*.045+.003*sin(t));g.translate(-663,-480);
    g.drawImage(images.kopf,300,0,724,549);
-   // Two lid arcs cover each eye, with a tiny moving iris highlight.
-   let b=Math.max(pulse(t%6.8,2,2.085,2.126,2.24),pulse(s,.22,.295,.33,.41));
-   for(const [x,y,w,h] of [[588,264,25,9],[493,293,10,7]]){
+   // Tiny moving iris highlight. Arvid blinzelt nicht mehr (Linus, 22.12.2026).
+   for(const [x,y] of [[588,264],[493,293]]){
      g.save();g.translate(x,y);g.rotate(-.16);
-     if(!b){g.fillStyle='#263116';g.beginPath();g.arc(-4-look*6+sin(t*.82)*1.5,0,4,0,tau);g.fill();glow(-2-look*6,-2,2,'#deff7e',.7)}
-     if(b){g.beginPath();g.ellipse(0,0,w,h*b,0,0,tau);g.fillStyle='#8c5a40';g.fill();segment(-w,1,w,1,'#301913',2*b)}
+     g.fillStyle='#263116';g.beginPath();g.arc(-4-look*6+sin(t*.82)*1.5,0,4,0,tau);g.fill();glow(-2-look*6,-2,2,'#deff7e',.7);
      g.restore()
    }
    for(let [x,y,a,l] of [[552,167,-130,189],[656,154,-98,183],[740,191,-64,187],[706,219,-18,238],[790,278,34,159],[791,328,67,113],[600,141,-124,121],[529,160,-118,89]]){
