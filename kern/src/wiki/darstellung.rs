@@ -512,7 +512,7 @@ fn schliesser(z: &[char], von: usize, m: &[char]) -> Option<usize> {
 
 /// `[Text](ziel)` ab der öffnenden Klammer: Ende des Textes, Ziel und die
 /// Stelle nach der schließenden runden Klammer.
-fn link(z: &[char], von: usize) -> Option<(usize, String, usize)> {
+pub(super) fn link(z: &[char], von: usize) -> Option<(usize, String, usize)> {
     let mut tiefe = 0;
     let mut i = von;
     let text_ende = loop {

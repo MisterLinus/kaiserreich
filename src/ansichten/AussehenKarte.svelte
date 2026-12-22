@@ -26,7 +26,8 @@
     start,
     stand = $bindable(),
     teil = "alles",
-  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; teil?: "alles" | "darstellung" | "leistung" } = $props();
+    mitSeitenleiste = true,
+  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; teil?: "alles" | "darstellung" | "leistung"; mitSeitenleiste?: boolean } = $props();
 
   // Eigene Schrift und Hintergrundbild legen Dateien im Datenordner ab; das
   // darf nur die Spielleitung (Schritt 15: Spieler sehen die Karte jetzt auch).
@@ -157,7 +158,7 @@
     <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
-    <Auswahl
+    {#if mitSeitenleiste}<Auswahl
       beschriftung="Seitenleiste"
       wert={aussehen.seitenleiste ?? "gemalt"}
       moeglichkeiten={SEITENLEISTEN}
@@ -165,7 +166,7 @@
         aussehen.seitenleiste = e.currentTarget.value as "gemalt" | "gezeichnet";
         speichere();
       }}
-    />
+    />{/if}
   </div>
 
   {#if spielleitung}

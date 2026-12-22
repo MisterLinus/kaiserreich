@@ -24,7 +24,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Merkwahl from "../ansichten/Merkwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, ladeKiExport, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
   import {
     artikelseite,
     bearbeitungsseite,
@@ -94,6 +94,31 @@
       .catch((e) => aktuell && (fehler = fehlertext(e)));
     return () => (aktuell = false);
   });
+
+  // ---------- KI-Export (0.4.5) ----------
+
+  /** Gilt immer nur für einen Export, damit Geheimes nie aus Versehen mitgeht. */
+  let mitGeheimem = $state(false);
+
+  async function kiExport() {
+    const alles = mitGeheimem;
+    mitGeheimem = false;
+    try {
+      const { text, ausgelassen } = await ladeKiExport(bereich, kennung, alles);
+      if (text === null) {
+        z.melde("Nichts kopiert: Dieser Artikel ist ganz geheim. Hake „Geheimes mitnehmen“ an, wenn du ihn trotzdem willst.");
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      z.melde(
+        alles
+          ? "Der Artikel liegt in der Zwischenablage, auch Geheimes. Es ist mit „GEHEIM“ markiert."
+          : `Der Artikel liegt in der Zwischenablage.${ausgelassen ? " Geheimes ist nicht dabei." : ""}`,
+      );
+    } catch (e) {
+      z.melde(`Der Export hat nicht geklappt: ${fehlertext(e)}`);
+    }
+  }
 
   // ---------- Leeren ----------
 
@@ -454,15 +479,17 @@
         {#if !leser.lesemodus && z.darfVerwalten}
           <Knopf art="holz" data-seite={bearbeitungsseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
           {#if z.darfVerwalten && !a.ist_stammbaum}
-            <details class="mehr">
+            <details class="mehr" ontoggle={(e) => !e.currentTarget.open && (mitGeheimem = false)}>
               <summary aria-label="Weitere Schritte für diesen Artikel" title="Mehr">…</summary>
-              <div class="mehrliste">
+              <div class="mehrliste foliant-farben">
                 {#if a.bild}
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(bildausschnitt(bereich, kennung), e))}>Bildausschnitt ändern</Knopf>
                 {/if}
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(doppelseite(bereich, kennung), e))}>Mit anderem Artikel zusammenführen</Knopf>
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(true))}>Leeren und aus Zwischenablage einfügen</Knopf>
+                <Knopf art="still" title="Den Artikel als Text für eine KI in die Zwischenablage legen" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, kiExport())}>KI-Export</Knopf>
+                <label class="mitgeheim"><input type="checkbox" bind:checked={mitGeheimem} /> Geheimes mitnehmen</label>
               </div>
             </details>
           {/if}
@@ -1006,8 +1033,9 @@
     padding: var(--abstand-5);
   }
   .koerper {
+    max-width: var(--textbreite);
     font-size: 1.07em;
-    line-height: 1.7;
+    line-height: calc(1.7 * var(--zeilenfaktor));
   }
   /* Ein Beitrag steht in einem Kasten und ist zu Beginn eingeklappt. */
   .mehr {
@@ -1031,6 +1059,14 @@
     background: var(--flaeche-2);
     color: var(--text);
   }
+  .mitgeheim {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    cursor: pointer;
+  }
   .mehrliste {
     position: absolute;
     right: 0;
@@ -1044,6 +1080,7 @@
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
     background: var(--flaeche-1);
+    color: var(--text);
     box-shadow: var(--schatten-2);
   }
   .beitrag {

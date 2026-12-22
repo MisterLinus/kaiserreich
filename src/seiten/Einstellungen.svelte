@@ -7,6 +7,7 @@
   import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
   import DebugMenue from "../ansichten/DebugMenue.svelte";
+  import GestaltungKarte from "../ansichten/GestaltungKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
   import HintergrundKarte from "../ansichten/HintergrundKarte.svelte";
   import MenueKarte from "../ansichten/MenueKarte.svelte";
@@ -40,6 +41,7 @@
     { id: "konto", name: "Mein Konto" },
     { id: "allgemeines", name: "Allgemeines" },
     { id: "darstellung", name: "Darstellung" },
+    { id: "gestaltung", name: "Gestaltung" },
     { id: "leistung", name: "Performance" },
     { id: "hauptmenue", name: "Hauptmenü" },
     { id: "tasten", name: "Hotkeys" },
@@ -59,7 +61,7 @@
       auch Allgemeines, Darstellung, Performance und Hauptmenü); das
       Debug-Menü gibt es nur für den Admin. Updates (Schritt 14) brauchen
       Spieler, weil der Server mindestens die Version der Spielleitung verlangt. */
-  const NUR_SPIELER = ["konto", "allgemeines", "darstellung", "leistung", "hauptmenue", "updates", "statistiken", "sonstiges"];
+  const NUR_SPIELER = ["konto", "allgemeines", "darstellung", "gestaltung", "leistung", "hauptmenue", "updates", "statistiken", "sonstiges"];
   const sichtbar = $derived(
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
@@ -132,17 +134,23 @@
       {/if}
     </Karte>
     {/if}
-  {:else if id === "darstellung" || id === "leistung"}
+  {:else if id === "leistung" || id === "gestaltung"}
+    {#if id === "gestaltung"}<GestaltungKarte teil="vorschau" />{/if}
     {#if z.aussehen}
       <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
       {#key z.aussehenFremd}
-        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={id} />
+        <!-- Die Spielleitung findet die Seitenleiste unter „Grafik“. -->
+        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={id === "leistung" ? "leistung" : "darstellung"} mitSeitenleiste={z.rolle === "spieler"} />
       {/key}
     {/if}
-    {#if id === "darstellung"}
-      <div class="abschnitt" data-abschnitt="fenster"><FensterKarte /></div>
-      {#if z.rolle === "admin"}<div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>{/if}
+    {#if id === "gestaltung"}
+      <GestaltungKarte teil="lesen" />
+      {#if z.rolle === "admin"}<GestaltungKarte teil="grafik" />{/if}
+      <GestaltungKarte teil="bewegung" />
     {/if}
+  {:else if id === "darstellung"}
+    <div class="abschnitt" data-abschnitt="fenster"><FensterKarte /></div>
+    {#if z.rolle === "admin"}<div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>{/if}
   {:else if id === "hauptmenue"}
     <MenueKarte />
     {#if z.rolle === "admin"}<HintergrundKarte />{/if}

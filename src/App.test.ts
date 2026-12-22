@@ -989,13 +989,14 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Testansicht", "Sonstiges", "Debug"]);
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Gestaltung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Testansicht", "Sonstiges", "Debug"]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
     expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einrichtungsassistent anpassen", "Datenordner", "Einstellungen je Arbeitsbereich"]);
 
     const erwartet: [string, string[]][] = [
-      ["Darstellung", ["Aussehen", "Fenster", "Bildschirmschoner"]],
+      ["Darstellung", ["Fenster", "Bildschirmschoner"]],
+      ["Gestaltung", ["Vorschau", "Aussehen", "Lesen", "Grafik", "Bewegung"]],
       ["Performance", ["Leistung"]],
       ["Hauptmenü", ["Hauptmenü", "Hintergründe des Hauptmenüs"]],
       ["Hotkeys", ["Tastenkürzel"]],
@@ -1014,11 +1015,11 @@ describe("Einstellungen in Kategorien", () => {
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("trennt Darstellung und Performance, beide speichern dasselbe Aussehen", async () => {
+  it("trennt Gestaltung und Performance, beide speichern dasselbe Aussehen", async () => {
     vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Darstellung");
+    await kategorie("Gestaltung");
     expect(screen.queryByLabelText(/Sparmodus/)).toBeNull();
     await fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "125" } });
     await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125 }));
@@ -1027,6 +1028,45 @@ describe("Einstellungen in Kategorien", () => {
     expect(screen.queryByLabelText("Schriftgröße")).toBeNull();
     await fireEvent.click(screen.getByLabelText(/Sparmodus/));
     await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125, sparmodus: true }));
+  });
+
+  it("ändert die Gestaltung sofort, lässt jede Schriftfarbe stehen und setzt sie zurück (D7, D13, D19, D20)", async () => {
+    vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Gestaltung");
+    const wurzel = document.documentElement;
+    const zuletzt = () => vi.mocked(speichereAussehen).mock.lastCall![0].gestaltung!;
+    await fireEvent.change(screen.getByLabelText("Schriftfarbe"), { target: { value: "eigene" } });
+    const palette = await screen.findByLabelText("Eigene Schriftfarbe");
+    // Beim Ziehen in der Palette ist die Farbe schon zu sehen, gespeichert wird am Ende.
+    await fireEvent.input(palette, { target: { value: "#ff00aa" } });
+    expect(wurzel.style.getPropertyValue("--schriftfarbe")).toBe("#ff00aa");
+    await fireEvent.change(palette);
+    await waitFor(() => expect(zuletzt().schriftfarbe).toBe("#ff00aa"));
+    await fireEvent.change(screen.getByLabelText("Zeilenabstand"), { target: { value: "135" } });
+    await waitFor(() => expect(zuletzt()).toMatchObject({ schriftfarbe: "#ff00aa", zeilenabstand: 135 }));
+    await fireEvent.click(screen.getByRole("button", { name: "Standardfarbe der Schrift" }));
+    await waitFor(() => expect(zuletzt()).toMatchObject({ schriftfarbe: null, zeilenabstand: 135 }));
+    expect(wurzel.dataset.schriftfarbe).toBeUndefined();
+
+    await fireEvent.click(screen.getByLabelText(/^Holzknöpfe/));
+    await waitFor(() => expect(wurzel.dataset.ohne).toBe("holz"));
+    // Jede Gruppe setzt nur sich selbst zurück.
+    const karte = (name: string) => within(screen.getByRole("heading", { name }).closest<HTMLElement>(".karte")!);
+    await fireEvent.click(karte("Lesen").getByRole("button", { name: "Zurück auf Standard" }));
+    await waitFor(() => expect(zuletzt()).toMatchObject({ zeilenabstand: 100, holz_aus: true }));
+    await fireEvent.click(karte("Grafik").getByRole("button", { name: "Zurück auf Standard" }));
+    await waitFor(() => expect(wurzel.dataset.ohne).toBeUndefined());
+  });
+
+  it("zeigt Spielern Lesen und Bewegung, aber nicht Grafik (D13)", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, spieler: { konto: "konto0001", name: "anna", anzeigename: "Anna" } });
+    render(App);
+    await screen.findByRole("button", { name: /^Weiter/ });
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Gestaltung");
+    expect(inhalt()).toEqual(["Einstellungen", "Vorschau", "Aussehen", "Lesen", "Bewegung"]);
   });
 
   it("hält in der Testansicht fest, was auffällt, ohne das Wiki anzufassen (D14 bis D16)", async () => {
@@ -1097,7 +1137,7 @@ describe("Einstellungen in Kategorien", () => {
     expect(await screen.findByText(/Keine Einstellung gefunden/)).toBeTruthy();
     await suche("");
     await ansichtswahl("Fenster");
-    await kategorie("Darstellung");
+    await kategorie("Gestaltung");
     expect((screen.getByLabelText("Schriftgröße") as HTMLSelectElement).value).toBe("125");
   });
 
@@ -1109,7 +1149,9 @@ describe("Einstellungen in Kategorien", () => {
     expect(inhalt(), "links von Allgemeines steht zuletzt das Debug-Menü").toContain("Hinweise und Protokoll");
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
-    expect(inhalt(), "Fenster und Bildschirmschoner stehen jetzt unter Darstellung").toEqual(["Einstellungen", "Aussehen", "Fenster", "Bildschirmschoner"]);
+    expect(inhalt(), "Fenster und Bildschirmschoner stehen jetzt unter Darstellung").toEqual(["Einstellungen", "Fenster", "Bildschirmschoner"]);
+    await fireEvent.keyDown(nav, { key: "ArrowRight" });
+    expect(inhalt(), "das Aussehen steht jetzt unter Gestaltung").toContain("Aussehen");
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
     expect(inhalt(), "unter Performance stehen sie nicht noch einmal").not.toContain("Fenster");
   });
@@ -1247,6 +1289,24 @@ describe("Speicherplätze für Einstellungen", () => {
     await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich laden" }));
     expect(ladeVonPlatz).toHaveBeenCalledWith(2);
     expect(await screen.findByText("„Spielabend“ ist geladen.")).toBeTruthy();
+  });
+
+  it("lädt nur die angehakten Bereiche (D12)", async () => {
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(belegt);
+    vi.mocked(ladeVonPlatz).mockResolvedValue();
+    await oeffne();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    for (const k of platz(2).getAllByRole("checkbox")) if (!/^Hotkeys$/.test(k.closest("label")!.textContent!.trim())) await fireEvent.click(k);
+    expect(platz(2).getByText(/Ersetzt wird nur, was angehakt ist/)).toBeTruthy();
+    await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich laden" }));
+    expect(ladeVonPlatz).toHaveBeenCalledWith(2, ["hotkeys"]);
+    expect(await screen.findByText("Aus „Spielabend“ sind die gewählten Bereiche geladen.")).toBeTruthy();
+    // Beim nächsten Mal ist wieder alles angehakt, und ohne Haken lädt nichts.
+    await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
+    const kaesten = platz(2).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(kaesten.every((k) => k.checked)).toBe(true);
+    for (const k of kaesten) await fireEvent.click(k);
+    expect(platz(2).getByRole("button", { name: "Wirklich laden" })).toHaveProperty("disabled", true);
   });
 
   it("lädt ohne Rückfrage, wenn sie abgeschaltet ist, und lässt sie wieder einschalten", async () => {

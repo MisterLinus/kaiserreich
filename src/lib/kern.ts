@@ -715,7 +715,9 @@ export const speichereAufPlatz = (platz: number, name: string) =>
   invoke<Speicherplatz[]>("speicherplatz_speichern", { platz, name });
 export const leerePlatz = (platz: number) => invoke<Speicherplatz[]>("speicherplatz_leeren", { platz });
 /** Lädt einen Speicherplatz. Alle Fenster erfahren den neuen Stand über Nachrichten. */
-export const ladeVonPlatz = (platz: number) => invoke<void>("speicherplatz_laden", { platz });
+export type Platzbereich = "aussehen" | "hauptmenue" | "bildschirmschoner" | "hotkeys" | "fenster" | "uebriges";
+/** Ohne `bereiche` gilt der ganze Speicherplatz, sonst nur das Genannte. */
+export const ladeVonPlatz = (platz: number, bereiche: Platzbereich[] | null = null) => invoke<void>("speicherplatz_laden", { platz, bereiche });
 
 // ---------- Papierkorb ----------
 
@@ -869,7 +871,28 @@ export interface Aussehen {
   sparmodus: boolean;
   /** Fehlt sie, gilt „gemalt“ (seit 0.4.4). */
   seitenleiste?: "gemalt" | "gezeichnet";
+  gestaltung?: Gestaltung;
   /** Angaben, die diese Oberfläche nicht kennt, wandern unverändert zurück. */
+  [weitere: string]: unknown;
+}
+
+/** Das Gestaltungsmenü (0.4.5). Was fehlt, ist wie in 0.4.4. */
+export interface Gestaltung {
+  /** Form #rrggbb, frei gewählt; die App korrigiert sie nie. */
+  schriftfarbe?: string | null;
+  /** Breite des Artikeltextes in rem, 0 = ganze Breite. */
+  textbreite?: number;
+  /** Prozent, 80 bis 160 */
+  zeilenabstand?: number;
+  /** Prozent, 100 bis 150 */
+  erklaertexte?: number;
+  kontrast?: boolean;
+  titelschrift_aus?: boolean;
+  holz_aus?: boolean;
+  buch_aus?: boolean;
+  /** 0 bis 100 */
+  baummuster?: number;
+  bewegung?: "normal" | "ruhig" | "aus";
   [weitere: string]: unknown;
 }
 
@@ -2936,6 +2959,9 @@ export type Statistikauswahl =
 
 export const ladeStatistik = (id: string) => invoke<Statistik>("wiki_statistik", { id });
 export const ladeStatistikliste = (id: string, auswahl: Statistikauswahl) => invoke<Kurz[]>("wiki_statistik_liste", { id, auswahl });
+/** KI-Export: `text` fehlt, wenn der ganze Artikel geheim ist und Geheimes nicht mitsoll. */
+export const ladeKiExport = (id: string, kennung: string, mitGeheimem: boolean) =>
+  invoke<{ text: string | null; ausgelassen: boolean }>("wiki_ki_export", { id, kennung, mitGeheimem });
 export const ladeStatistiktext = (id: string) => invoke<string>("wiki_statistik_text", { id });
 export const setzeStatistikkacheln = (kacheln: string[] | null) => invoke<Allgemein>("statistikkacheln_setzen", { kacheln });
 

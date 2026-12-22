@@ -48,6 +48,24 @@ describe("Aussehen anwenden", () => {
     expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe("");
   });
 
+  it("setzt vom Gestaltungsmenü nur, was von der Vorgabe abweicht (D8)", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn(standard, null, wurzel);
+    const vorher = wurzel.getAttribute("style");
+    const vorgabe = { schriftfarbe: null, textbreite: 0, zeilenabstand: 100, erklaertexte: 100, kontrast: false, titelschrift_aus: false, holz_aus: false, buch_aus: false, baummuster: 100, bewegung: "normal" as const };
+    wendeAussehenAn({ ...standard, gestaltung: vorgabe }, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({});
+    expect(wurzel.getAttribute("style")).toBe(vorher);
+    wendeAussehenAn({ ...standard, gestaltung: { schriftfarbe: "#ff00aa", textbreite: 44, zeilenabstand: 115, kontrast: true, holz_aus: true, buch_aus: true, baummuster: 0, bewegung: "aus" } }, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({ schriftfarbe: "", kontrast: "stark", ohne: "holz buch", bewegung: "aus" });
+    expect(wurzel.style.getPropertyValue("--textbreite")).toBe("44rem");
+    expect(wurzel.style.getPropertyValue("--zeilenfaktor")).toBe("1.15");
+    expect(wurzel.style.getPropertyValue("--baummuster-staerke")).toBe("0");
+    wendeAussehenAn(standard, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({});
+    expect(wurzel.getAttribute("style")).toBe(vorher);
+  });
+
   it("hält Grenzen ein und lässt sich nicht aus der Adresse ausbrechen", () => {
     const wurzel = document.createElement("div");
     wendeAussehenAn({ ...standard, schriftgrad: 20, hintergrund_staerke: 900 }, 'http://asset.localhost/a") ; color: red; x("', wurzel);

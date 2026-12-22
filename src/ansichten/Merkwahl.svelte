@@ -74,7 +74,7 @@
     <span class="stern" class:an={gemerkt}><Zeichen name="stern" /></span> {gemerkt ? "Gemerkt" : "Merken"}
   </Knopf>
   {#if offen}
-    <div class="wahl" role="group" aria-label="Wo merken?">
+    <div class="wahl foliant-farben" role="group" aria-label="Wo merken?">
       <p class="leise klein">Wo merken?</p>
       <label><input type="checkbox" checked={favorit} onchange={(e) => setzeFavorit(e.currentTarget.checked)} /> <Zeichen name="stern" /> Favoriten</label>
       {#each ordner as o (o.name)}

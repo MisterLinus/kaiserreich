@@ -21,6 +21,12 @@
   /* Eine hochgeladene Schrift samt Komma, sonst leer. */
   --schrift-eigen: ;
   --hintergrundbild: none;
+  /* Das Gestaltungsmenü (0.4.5). Mit diesen Werten sieht alles aus wie in 0.4.4. */
+  --schriftfarbe: currentColor;
+  --textbreite: none;
+  --zeilenfaktor: 1;
+  --erklaerfaktor: 1;
+  --baummuster-staerke: 1;
   --hintergrund-staerke: 0.35;
 
   --schrift-text: var(--schrift-eigen) "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
@@ -48,12 +54,12 @@
   --ecke-2: 0.625rem;
   --ecke-rund: 999px;
 
-  --text-klein: 0.875rem;
+  --text-klein: calc(0.875rem * var(--erklaerfaktor));
   --text-normal: 1rem;
   --text-gross: 1.25rem;
   --text-titel: 1.5rem;
   --text-haupttitel: 2.25rem;
-  --zeilenhoehe: 1.55;
+  --zeilenhoehe: calc(1.55 * var(--zeilenfaktor));
 
   /* Kleinste Fläche, die man treffen können muss. */
   --ziel: 2.75rem;
@@ -415,6 +421,76 @@
 }
 :root[data-schrift="breit"] .foliant-farben {
   --schrift-text: var(--schrift-eigen) Verdana, "DejaVu Sans", Geneva, sans-serif;
+}
+
+/* ---------- 3d. Gestaltungsmenü (0.4.5) ---------- */
+/* Eine eigene Schriftfarbe gilt für Text in Artikeln und Menüs. Schrift auf
+   Holztafeln, auf Bildern und auf der Akzentfarbe behält ihre eigene. */
+:root[data-schriftfarbe],
+:root[data-schriftfarbe] .foliant-farben,
+:root[data-schriftfarbe]:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
+  --text: var(--schriftfarbe);
+  --text-leise: color-mix(in oklab, var(--schriftfarbe) 80%, var(--flaeche-0));
+}
+/* Mehr Kontrast stärkt nur: leiser Text und Ränder rücken näher an den Text. */
+:root[data-kontrast="stark"],
+:root[data-kontrast="stark"] .foliant-farben,
+:root[data-kontrast="stark"]:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
+  --text-leise: color-mix(in oklab, var(--text) 90%, var(--flaeche-0));
+  --rand: color-mix(in oklab, var(--text) 55%, var(--flaeche-0));
+}
+:root[data-kontrast="stark"]:not([data-schriftfarbe]),
+:root[data-kontrast="stark"]:not([data-schriftfarbe]) .foliant-farben {
+  --text: light-dark(oklch(0.16 0.02 60), oklch(0.98 0.012 85));
+}
+:root[data-ohne~="titelschrift"] .titelschrift.titelschrift.titelschrift {
+  font-family: var(--schrift-foliant);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+:root[data-ohne~="titelschrift"] .titelschrift::before {
+  content: none;
+}
+/* Ohne Holz: schlichte Knöpfe mit eigener, immer lesbarer Farbe. */
+:root {
+  --schlicht-grund: light-dark(oklch(0.925 0.03 82), oklch(0.245 0.018 65));
+  --schlicht-text: light-dark(oklch(0.27 0.025 60), oklch(0.93 0.022 82));
+  --schlicht-rand: light-dark(oklch(0.55 0.07 72), oklch(0.6 0.07 74));
+}
+:root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel {
+  border: var(--rahmen) solid var(--schlicht-rand);
+  border-radius: var(--ecke-1);
+  background: var(--schlicht-grund);
+  color: var(--schlicht-text);
+  text-shadow: none;
+}
+:root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel::after {
+  content: none;
+}
+:root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel:hover:not(:disabled) {
+  box-shadow: 0 0 0 2px var(--akzent);
+}
+:root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel:active:not(:disabled) {
+  filter: brightness(0.88);
+}
+:root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel:is(.leuchtet, [aria-pressed="true"]) {
+  background: var(--verlauf-akzent);
+  color: var(--auf-akzent);
+}
+:root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel:disabled {
+  opacity: 0.6;
+}
+:root[data-ohne~="buch"] {
+  --buchrahmen: none;
+}
+:root[data-bewegung="aus"] {
+  --tempo: 0ms;
+}
+:root[data-bewegung="aus"] *,
+:root[data-bewegung="aus"] *::before,
+:root[data-bewegung="aus"] *::after {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* ---------- 4. Grundregeln ---------- */

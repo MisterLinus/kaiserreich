@@ -255,6 +255,18 @@ export class Zustand {
     return this.schutz?.gesperrt === true;
   }
 
+  /** Effekte und Videos ruhen: im Sparmodus und bei der Bewegung „ruhig“ oder „aus“ (0.4.5). */
+  get ruhig(): boolean {
+    const a = this.aussehen?.aussehen;
+    return a?.sparmodus === true || (a?.gestaltung?.bewegung ?? "normal") !== "normal";
+  }
+
+  /** Nichts bewegt sich von selbst, auch kein Wechsel der Hintergründe. */
+  get steht(): boolean {
+    const a = this.aussehen?.aussehen;
+    return a?.sparmodus === true || a?.gestaltung?.bewegung === "aus";
+  }
+
   /** Löschen, Leeren und Ersetzen sind nur für den Admin. */
   get darfVerwalten(): boolean {
     return this.rolle === "admin";

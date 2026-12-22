@@ -36,6 +36,24 @@ export function wendeAussehenAn(
     delete wurzel.dataset.seitenleiste;
   }
 
+  // Das Gestaltungsmenü (0.4.5): Gesetzt wird nur, was von der Vorgabe abweicht.
+  const g = aussehen.gestaltung ?? {};
+  const schalte = (name: string, wert: string | null) => {
+    if (wert === null) delete wurzel.dataset[name];
+    else wurzel.dataset[name] = wert;
+  };
+  const prozent = (wert: number | undefined) => (wert === undefined || wert === 100 ? null : String(wert / 100));
+  schalte("schriftfarbe", g.schriftfarbe ? "" : null);
+  setze(wurzel, "--schriftfarbe", g.schriftfarbe ?? null);
+  schalte("kontrast", g.kontrast ? "stark" : null);
+  setze(wurzel, "--textbreite", g.textbreite ? `${g.textbreite}rem` : null);
+  setze(wurzel, "--zeilenfaktor", prozent(g.zeilenabstand));
+  setze(wurzel, "--erklaerfaktor", prozent(g.erklaertexte));
+  setze(wurzel, "--baummuster-staerke", prozent(g.baummuster));
+  const ohne = [g.titelschrift_aus && "titelschrift", g.holz_aus && "holz", g.buch_aus && "buch"].filter(Boolean).join(" ");
+  schalte("ohne", ohne || null);
+  schalte("bewegung", g.bewegung && g.bewegung !== "normal" ? g.bewegung : null);
+
   // Eine eigene Schrift kommt vor die gewählte; fehlen ihr Zeichen, springt
   // die gewählte ein.
   meldeSchriftAn(wurzel, schriftUrl);

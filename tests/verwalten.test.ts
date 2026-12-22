@@ -1,6 +1,6 @@
 // Abnahme Phase 3, Schritt 2: Löschen in Mengen, „Artikel leeren“ und
 // „Suchen und Ersetzen“ sind nur für den Admin. Spieler sehen die Knöpfe nicht.
-import { render, screen } from "@testing-library/svelte";
+import { render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import type { Ansicht, Entwurf, Kurz, Uebersicht } from "../src/lib/kern";
 
@@ -61,6 +61,7 @@ vi.mock("../src/lib/kern", async (original) => ({
       geaendert: "2026-12-01T10:00:00Z",
     }),
   ),
+  ladeKiExport: vi.fn(),
   ladeEntwurf: vi.fn(
     async (): Promise<Partial<Entwurf>> => ({
       kennung: "anna00001",
@@ -90,6 +91,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   sucheImWiki: vi.fn(async () => ({ treffer: [], gesamt: 0 })),
 }));
 
+import { ladeKiExport } from "../src/lib/kern";
 import { Zustand } from "../src/lib/zustand.svelte";
 import MitSeite from "./hilfen/MitSeite.svelte";
 
@@ -99,6 +101,34 @@ function zustand(rolle: "admin" | "spieler") {
   z.ansicht = "arbeit";
   return z;
 }
+
+describe("KI-Export (0.4.5)", () => {
+  it("nimmt Geheimes nur mit Haken mit, und der Haken gilt nur einmal (D29, D30)", async () => {
+    const kopiert = vi.fn(async (_t: string) => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: kopiert }, configurable: true });
+    vi.mocked(ladeKiExport).mockImplementation(async (_b, _k, geheim) => (geheim ? { text: "mit [GEHEIM]", ausgelassen: false } : { text: "offen", ausgelassen: true }));
+    const z = zustand("admin");
+    const melde = vi.spyOn(z, "melde");
+    render(MitSeite, { zustand: z, seite: "artikel:bereich1:anna00001" });
+    await screen.findByText("Anna mahlt Korn.");
+    const knopf = screen.getByRole("button", { name: "KI-Export" });
+    const haken = screen.getByLabelText("Geheimes mitnehmen") as HTMLInputElement;
+    expect(haken.checked).toBe(false);
+    knopf.click();
+    await waitFor(() => expect(kopiert).toHaveBeenLastCalledWith("offen"));
+    expect(ladeKiExport).toHaveBeenLastCalledWith("bereich1", "anna00001", false);
+    expect(melde).toHaveBeenLastCalledWith(expect.stringContaining("Geheimes ist nicht dabei"));
+    haken.click();
+    knopf.click();
+    await waitFor(() => expect(kopiert).toHaveBeenLastCalledWith("mit [GEHEIM]"));
+    await waitFor(() => expect(haken.checked, "beim nächsten Mal ist Geheimes wieder draußen").toBe(false));
+    // Ein ganz geheimer Artikel wird ohne Haken gar nicht kopiert.
+    vi.mocked(ladeKiExport).mockResolvedValue({ text: null, ausgelassen: true });
+    knopf.click();
+    await waitFor(() => expect(melde).toHaveBeenLastCalledWith(expect.stringContaining("ganz geheim")));
+    expect(kopiert).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("Verwalten nur für den Admin", () => {
   for (const rolle of ["admin", "spieler"] as const) {
@@ -121,6 +151,8 @@ describe("Verwalten nur für den Admin", () => {
       await screen.findByText("Anna mahlt Korn.");
       expect(!!screen.queryByRole("button", { name: "Artikel leeren" })).toBe(sieht);
       expect(!!screen.queryByRole("button", { name: "Leeren und aus Zwischenablage einfügen" })).toBe(sieht);
+      expect(!!screen.queryByRole("button", { name: "KI-Export" })).toBe(sieht);
+      expect(!!screen.queryByLabelText("Geheimes mitnehmen")).toBe(sieht);
     });
 
     it(`${sieht ? "zeigt" : "verbirgt"} „Leeren“ im Editor für ${rolle === "admin" ? "den Admin" : "Spieler"}`, async () => {

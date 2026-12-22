@@ -21,12 +21,12 @@
   const einstellung = $derived(z.menue?.einstellung);
   // Auf Wunsch zufällig, einmal beim Start der App gemischt.
   const gemischt = $derived(einstellung?.zufaellig ? mische(z.menue?.hintergruende ?? []) : (z.menue?.hintergruende ?? []));
-  const sparmodus = $derived(z.aussehen?.aussehen.sparmodus ?? false);
+  const sparmodus = $derived(z.ruhig);
   const hintergruende = $derived(sparmodus ? ohneVideos(gemischt) : gemischt);
   // Effekte ruhen im Sparmodus, wenn sie abgeschaltet sind, und solange
   // der Bildschirmschoner das Menü verdeckt.
   const bewegt = $derived(!sparmodus && einstellung?.effekte !== false && !z.schonerAktiv);
-  const wechselt = $derived(!!einstellung?.wechsel && !sparmodus && hintergruende.length > 1);
+  const wechselt = $derived(!!einstellung?.wechsel && !z.steht && hintergruende.length > 1);
 
   let stelle = $state(0);
   const bild = $derived(hintergruende.length > 0 ? hintergruende[stelle % hintergruende.length] : null);
@@ -78,7 +78,7 @@
   <div class="hintergrund" aria-hidden="true">
     {#if bild}
       {#key bild.pfad}
-        <div class="schicht" transition:fade={{ duration: sparmodus ? 0 : 1200 }}>
+        <div class="schicht" transition:fade={{ duration: z.steht ? 0 : 1200 }}>
           {#if bild.art === "video"}
             <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
           {:else}

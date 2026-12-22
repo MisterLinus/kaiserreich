@@ -42,7 +42,7 @@ use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen
 use kaiserreich_kern::fensterplatz::{Rechteck, bildschirm_fuer, fenster_unter, sichtbarer_platz};
 use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, Sitzungsfenster, seite_gueltig};
 use kaiserreich_kern::papierkorb::Eintrag as Papierkorbeintrag;
-use kaiserreich_kern::profile::Speicherplatz;
+use kaiserreich_kern::profile::{Platzbereich, Speicherplatz};
 use kaiserreich_kern::schoner::Bildschirmschoner;
 use kaiserreich_kern::schutz::Anmeldung;
 use kaiserreich_kern::sicherung::{Anlass, Lauf, Sicherung, Sicherungseinstellung, standard_sicherungsordner};
@@ -798,12 +798,12 @@ fn speicherplatz_leeren(zustand: State<'_, Zustand>, platz: u8) -> Result<Vec<Sp
 /// Lädt die Einstellungen eines Speicherplatzes und bringt alle Fenster auf
 /// den neuen Stand.
 #[tauri::command]
-fn speicherplatz_laden(fenster: WebviewWindow, zustand: State<'_, Zustand>, platz: u8) -> Result<(), Fehler> {
+fn speicherplatz_laden(fenster: WebviewWindow, zustand: State<'_, Zustand>, platz: u8, bereiche: Option<Vec<Platzbereich>>) -> Result<(), Fehler> {
     let app = fenster.app_handle();
     let daten = zustand.datenordner()?;
     let neu = {
         let _sperre = sperre(&zustand.schreibsperre);
-        daten.lade_von_platz(platz)?
+        daten.lade_von_platz(platz, bereiche.as_deref())?
     };
     zustand.geloeste_merken.store(neu.fenster.geloeste_merken, Ordering::Relaxed);
     if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
@@ -1925,6 +1925,7 @@ pub fn run() {
             wikibefehle::wiki_suchfilter,
             wikibefehle::wiki_liste,
             wikibefehle::wiki_artikel,
+            wikibefehle::wiki_ki_export,
             wikibefehle::wiki_zuletzt,
             wikibefehle::wiki_kinder,
             wikibefehle::wiki_bild_sichern,

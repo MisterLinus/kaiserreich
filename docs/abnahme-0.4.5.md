@@ -49,3 +49,11 @@ zweite Testversion; 3. Gestaltungsmenü mit Schriftfarbe; 4. Abschluss.
 - D26: Spieler sehen in der Liste nur, was sie auch in den Karten sehen.
 - D27: Das Suchfeld findet jede Einstellung über ihren Namen, in beiden Ansichten. Spieler finden nur, was sie auch sehen dürfen.
 - D28: Die Wiki-Einstellungen haben dieselben Fenster, dieselbe Liste und dasselbe Suchfeld.
+
+## KI-Export
+
+- D29: Ohne Haken steht nichts Geheimes im Export: keine geheimen Absätze, Angaben und Beziehungen, keine Namen geheimer Artikel, auch nicht über Gegenbeziehungen, Oberartikel oder lebende Listen. Ein ganz geheimer Artikel wird ohne Haken gar nicht kopiert.
+- D30: Mit Haken ist jede geheime Stelle mit „GEHEIM“ markiert. Der Haken gilt nur für einen Export.
+- D31: Spieler sehen den Punkt nicht, und der Kern lehnt den Befehl für sie ab.
+- D32: Der Export enthält Titel, Kategorie, Status, Steckbrief, Haupttext und Beiträge, mit Namen statt Kennungen und ohne Dateipfade.
+- D33: Der Export ändert keine Datei.

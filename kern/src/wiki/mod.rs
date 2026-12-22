@@ -20,6 +20,7 @@ pub mod unterkategorien;
 pub mod geloescht;
 pub mod historik;
 pub mod kalender;
+pub mod kiexport;
 pub mod stammbaum;
 pub mod statistik;
 pub mod suche;

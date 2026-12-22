@@ -524,6 +524,12 @@ Tasten, nach Befehl. Seiten heißen `seite:<Seite>`, etwa
 und `seite:stammbaeume:<Welt>`; die Stammbäume öffnen dort, wo die
 Unter-Kategorie „Stammbäume“ gerade steht.
 
+Unter `[aussehen.gestaltung]` steht das Gestaltungsmenü (0.4.5), und nur, wenn
+etwas von der Vorgabe abweicht: `schriftfarbe` (`#rrggbb`), `textbreite` (rem,
+0 = ganze Breite), `zeilenabstand` und `erklaertexte` (Prozent), `kontrast`,
+`titelschrift_aus`, `holz_aus`, `buch_aus`, `baummuster` (0 bis 100) und
+`bewegung` (`normal`, `ruhig`, `aus`).
+
 ## Spielerkonten
 
 `konten.toml` im Datenordner hält die Spielerkonten und Gruppen (Schritt 8).
@@ -678,7 +684,8 @@ und Exporte.
 ## Speicherplätze
 
 - **Einstellungen:** `einstellungsprofile/platz-N.toml`, eine Kopie der
-  Einstellungen samt Name und Zeitpunkt.
+  Einstellungen samt Name und Zeitpunkt. Beim Laden lassen sich seit 0.4.5
+  einzelne Bereiche wählen; der Rest bleibt, wie er ist.
 - **Arbeitsbereich:** `<Arbeitsbereich>/speicherplaetze/platz-N.zip` mit allen
   Textdateien des Arbeitsbereichs und einem Beleg `speicherplatz.toml`. Medien
   sind nicht enthalten. Beim Laden behält der Arbeitsbereich Name und Kennung.

@@ -227,6 +227,34 @@ pub(crate) async fn wiki_artikel(zustand: State<'_, Zustand>, id: String, kennun
     im_weltjahr(&zustand, &id, |w, e| w.ansicht(&kennung, e))
 }
 
+/// Der KI-Export eines Artikels (0.4.5), nur für die Spielleitung.
+#[derive(serde::Serialize)]
+pub(crate) struct KiExport {
+    /// Fehlt, wenn der ganze Artikel geheim ist und Geheimes nicht mitsoll.
+    text: Option<String>,
+    /// Etwas Geheimes blieb draußen.
+    ausgelassen: bool,
+}
+
+/// Der Artikel als Text für die Zwischenablage. Ohne `mit_geheimem` liest er
+/// die Welt wie ein Zuschauer: Geheimes kommt darin nicht vor.
+#[tauri::command]
+pub(crate) async fn wiki_ki_export(zustand: State<'_, Zustand>, id: String, kennung: String, mit_geheimem: bool) -> Result<KiExport, Fehler> {
+    let alles = mit_wiki(&zustand, &id, |w, e| w.ki_export(&kennung, e))?;
+    if mit_geheimem {
+        return Ok(KiExport { text: Some(alles), ausgelassen: false });
+    }
+    let offen = mit_bereich(&zustand, &id, |w, e, b| {
+        let sicht = zustand.wiki.sicht(&b.artikel_ordner(), &kaiserreich_kern::sicht::Betrachter::Zuschauer, w.verzeichnis);
+        match Wiki::neu(&sicht, w.aufbau, w.medien).mit_einstellungen(e).ki_export(&kennung, e) {
+            Ok(text) => Ok(Some(text)),
+            Err(Fehler::ArtikelFehlt(_)) => Ok(None),
+            Err(f) => Err(f),
+        }
+    })?;
+    Ok(KiExport { ausgelassen: offen.as_ref() != Some(&alles), text: offen })
+}
+
 /// Ein Treffer mit dem Arbeitsbereich, in dem er steht.
 #[derive(serde::Serialize)]
 pub(crate) struct Bereichstreffer {

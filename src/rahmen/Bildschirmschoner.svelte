@@ -11,7 +11,7 @@
 
   const z = holeZustand();
   const e = $derived(z.schoner?.einstellung);
-  const sparmodus = $derived(z.aussehen?.aussehen.sparmodus ?? false);
+  const sparmodus = $derived(z.ruhig);
 
   // Eigene Bilder, wenn gewünscht und vorhanden, sonst die des Hauptmenüs.
   const bilder = $derived.by(() => {
@@ -51,7 +51,9 @@
     erschienen = Date.now();
     stelle = 0;
     if (bilder.length < 2) return;
-    const wechsel = setInterval(() => (stelle = (stelle + 1) % bilder.length), takt);
+    // Bei der Bewegung „aus“ bleibt ein Bild stehen.
+    const fest = z.aussehen?.aussehen.gestaltung?.bewegung === "aus";
+    const wechsel = setInterval(() => !fest && (stelle = (stelle + 1) % bilder.length), takt);
     return () => clearInterval(wechsel);
   });
 
@@ -70,7 +72,7 @@
   <div class="schoner" data-testid="bildschirmschoner" role="img" aria-label="Bildschirmschoner. Eine Taste oder Mausbewegung beendet ihn." transition:fade={{ duration: sparmodus ? 0 : 800 }}>
     {#if bild}
       {#key bild.pfad}
-        <div class="schicht" transition:fade={{ duration: sparmodus ? 0 : 1500 }}>
+        <div class="schicht" transition:fade={{ duration: z.steht ? 0 : 1500 }}>
           {#if bild.art === "video"}
             <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
           {:else}

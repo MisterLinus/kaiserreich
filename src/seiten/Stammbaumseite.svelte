@@ -1185,6 +1185,7 @@
     left: 0;
     width: calc(100% + var(--kachel));
     height: calc(100% + var(--kachel));
+    opacity: var(--baummuster-staerke);
     background: var(--baummuster) 0 0 / var(--kachel) var(--kachel) repeat;
     will-change: transform;
     pointer-events: none;

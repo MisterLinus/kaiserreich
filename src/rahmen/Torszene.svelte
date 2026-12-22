@@ -17,7 +17,7 @@
   let ton = $state(tonAn());
   /** Erst wenn das Aussehen da ist, steht fest, ob der Sparmodus gilt. */
   let wartezeitUm = $state(false);
-  const sparmodus = $derived(z.aussehen?.aussehen.sparmodus === true);
+  const sparmodus = $derived(z.ruhig);
   /** Nur ob das Aussehen da ist; ein neu geladenes, gleiches Aussehen baut die Szene nicht neu. */
   const aussehenDa = $derived(z.aussehen !== null);
   const ruhig = () =>

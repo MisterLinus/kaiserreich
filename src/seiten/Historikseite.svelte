@@ -1084,6 +1084,13 @@
     border-image: var(--buchrahmen) 150 190 / calc(150px * var(--dicke)) calc(190px * var(--dicke)) round;
     pointer-events: none;
   }
+  /* Ohne Buchrahmen (Gestaltungsmenü) reicht ein schmaler Rand. */
+  :global(:root[data-ohne~="buch"]) .buch {
+    --seite: 8px;
+    --kopf: 4px;
+    --fuss: 6px;
+    border: var(--rahmen) solid var(--rand);
+  }
   @media (max-width: 900px) {
     .buch {
       --dicke: 0.28;

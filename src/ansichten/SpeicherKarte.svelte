@@ -17,6 +17,7 @@
     speichereAufPlatz,
     speichereBereichAufPlatz,
     type Bereichsplaetze,
+    type Platzbereich,
     type Speicherplatz,
   } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -24,6 +25,17 @@
   let { bereich }: { bereich?: { id: string; name: string } } = $props();
   const z = holeZustand();
   const meine = (alle: Bereichsplaetze[]) => alle.find((b) => b.id === bereich?.id)?.plaetze ?? [];
+  /** Was sich beim Laden der Einstellungen einzeln wählen lässt (0.4.5). */
+  const BEREICHE: { wert: Platzbereich; name: string }[] = [
+    { wert: "aussehen", name: "Aussehen und Gestaltung" },
+    { wert: "hauptmenue", name: "Hauptmenü" },
+    { wert: "bildschirmschoner", name: "Bildschirmschoner" },
+    { wert: "hotkeys", name: "Hotkeys" },
+    { wert: "fenster", name: "Fenster" },
+    { wert: "uebriges", name: "Alles Übrige, etwa Startseite, Hinweise, Updates und Abgleich" },
+  ];
+  const ALLE = BEREICHE.map((b) => b.wert);
+  let gewaehlt = $state<Platzbereich[]>([...ALLE]);
   // Die vier Handgriffe, je nachdem, worum es geht.
   const kern = $derived(
     bereich
@@ -42,7 +54,7 @@
           lade: ladeSpeicherplaetze,
           speichere: speichereAufPlatz,
           leere: leerePlatz,
-          ladeVon: ladeVonPlatz,
+          ladeVon: (platz: number) => (gewaehlt.length === ALLE.length ? ladeVonPlatz(platz) : ladeVonPlatz(platz, $state.snapshot(gewaehlt))),
           gespeichert: (platz: number) => `Die jetzigen Einstellungen liegen auf Speicherplatz ${platz}.`,
         },
   );
@@ -92,13 +104,20 @@
     tue(() => kern.speichere(p.platz, name), kern.gespeichert(p.platz)).then(() => (namen[p.platz] = ""));
   }
 
+  function fragLaden(p: Speicherplatz) {
+    gewaehlt = [...ALLE];
+    frage = { platz: p.platz, was: "laden" };
+  }
+
   function lade(p: Speicherplatz) {
     // Die Rückfrage lässt sich in den Einstellungen unter „Sicherung“ abschalten.
     if (z.rueckfrageLaden && !(frage?.platz === p.platz && frage.was === "laden")) {
-      frage = { platz: p.platz, was: "laden" };
+      fragLaden(p);
       return;
     }
-    tue(() => kern.ladeVon(p.platz), `„${p.name}“ ist geladen.`);
+    const alles = bereich || frage?.platz !== p.platz || gewaehlt.length === ALLE.length;
+    if (frage?.platz !== p.platz) gewaehlt = [...ALLE];
+    tue(() => kern.ladeVon(p.platz), alles ? `„${p.name}“ ist geladen.` : `Aus „${p.name}“ sind die gewählten Bereiche geladen.`);
   }
 
   function leere(p: Speicherplatz) {
@@ -143,7 +162,8 @@
             {fragtHier === "ersetzen" ? "Wirklich ersetzen" : p.name ? "Mit jetzigem Stand ersetzen" : "Hier speichern"}
           </Knopf>
           {#if p.name}
-            <Knopf art="haupt" onclick={() => lade(p)} disabled={beschaeftigt}>{fragtHier === "laden" ? "Wirklich laden" : "Laden"}</Knopf>
+            <Knopf art="haupt" onclick={() => lade(p)} disabled={beschaeftigt || (fragtHier === "laden" && gewaehlt.length === 0)}>{fragtHier === "laden" ? "Wirklich laden" : "Laden"}</Knopf>
+            {#if !bereich && !z.rueckfrageLaden && fragtHier !== "laden"}<Knopf art="still" onclick={() => fragLaden(p)} disabled={beschaeftigt}>Auswählen, was gilt …</Knopf>{/if}
           {/if}
           {#if p.name || p.problem}
             <Knopf art={fragtHier === "leeren" ? "gefahr" : "still"} onclick={() => leere(p)} disabled={beschaeftigt}>
@@ -156,8 +176,16 @@
         </div>
         {#if fragtHier === "laden"}
           <p class="klein" role="status">
-            {bereich ? "Der jetzige Stand dieses Arbeitsbereichs wird ersetzt. Vorher sichert die App alles." : "Die jetzigen Einstellungen werden ersetzt."}
+            {bereich ? "Der jetzige Stand dieses Arbeitsbereichs wird ersetzt. Vorher sichert die App alles." : gewaehlt.length === ALLE.length ? "Die jetzigen Einstellungen werden ersetzt." : "Ersetzt wird nur, was angehakt ist. Der Rest bleibt, wie er ist."}
           </p>
+          {#if !bereich}
+            <fieldset>
+              <legend>Diese Bereiche laden</legend>
+              {#each BEREICHE as b (b.wert)}
+                <label><input type="checkbox" value={b.wert} bind:group={gewaehlt} /> {b.name}</label>
+              {/each}
+            </fieldset>
+          {/if}
         {/if}
       </li>
     {/each}
@@ -196,5 +224,14 @@
   }
   .name {
     flex: 1 1 12rem;
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+    margin: 0;
+    padding: var(--abstand-2) var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
   }
 </style>

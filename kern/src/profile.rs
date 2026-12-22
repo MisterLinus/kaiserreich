@@ -48,6 +48,19 @@ pub struct Speicherplatz {
     pub problem: Option<String>,
 }
 
+/// Was sich beim Laden eines Speicherplatzes einzeln wählen lässt (0.4.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platzbereich {
+    Aussehen,
+    Hauptmenue,
+    Bildschirmschoner,
+    Hotkeys,
+    Fenster,
+    /// Alles andere: Startseite, Hinweise, Updates, Abgleich und Export.
+    Uebriges,
+}
+
 impl Datenordner {
     fn profil_datei(&self, platz: u8) -> Ergebnis<PathBuf> {
         if !(1..=PLAETZE).contains(&platz) {
@@ -98,7 +111,8 @@ impl Datenordner {
 
     /// Macht die Einstellungen eines Speicherplatzes zu den geltenden. Platz
     /// und Größe der Fenster und die erledigte Einrichtung bleiben erhalten.
-    pub fn lade_von_platz(&self, platz: u8) -> Ergebnis<Einstellungen> {
+    /// Mit `bereiche` gelten nur die genannten, der Rest bleibt, wie er ist (0.4.5).
+    pub fn lade_von_platz(&self, platz: u8, bereiche: Option<&[Platzbereich]>) -> Ergebnis<Einstellungen> {
         let profil = self.lies_profil(platz)?.ok_or(Fehler::SpeicherplatzFehlt(platz))?;
         let bisher = self.lies_einstellungen()?;
         let mut neu = profil.einstellungen.bereinigt();
@@ -109,9 +123,29 @@ impl Datenordner {
         neu.fenster.x = bisher.fenster.x;
         neu.fenster.y = bisher.fenster.y;
         // Wohin und wann gesichert wird, soll kein Speicherplatz verstellen.
-        neu.sicherung = bisher.sicherung;
+        neu.sicherung = bisher.sicherung.clone();
         // Ebenso wenig, was in der Testansicht festgehalten ist.
-        neu.versuche = bisher.versuche;
+        neu.versuche = bisher.versuche.clone();
+        if let Some(bereiche) = bereiche {
+            let geladen = std::mem::replace(&mut neu, bisher);
+            for bereich in bereiche {
+                match bereich {
+                    Platzbereich::Aussehen => neu.aussehen = geladen.aussehen.clone(),
+                    Platzbereich::Hauptmenue => neu.hauptmenue = geladen.hauptmenue.clone(),
+                    Platzbereich::Bildschirmschoner => neu.bildschirmschoner = geladen.bildschirmschoner.clone(),
+                    Platzbereich::Hotkeys => neu.tastenkuerzel = geladen.tastenkuerzel.clone(),
+                    Platzbereich::Fenster => neu.fenster = geladen.fenster.clone(),
+                    Platzbereich::Uebriges => {
+                        neu.allgemein = geladen.allgemein.clone();
+                        neu.export = geladen.export.clone();
+                        neu.updates = geladen.updates.clone();
+                        neu.live = geladen.live.clone();
+                        neu.cloud = geladen.cloud.clone();
+                        neu.weitere = geladen.weitere.clone();
+                    }
+                }
+            }
+        }
         self.speichere_einstellungen(&neu)?;
         Ok(neu)
     }
@@ -167,7 +201,7 @@ mod tests {
         daten.speichere_auf_platz(1, "").unwrap();
         assert_eq!(daten.speicherplaetze()[0].name.as_deref(), Some("Speicherplatz 1"));
 
-        let geladen = daten.lade_von_platz(2).unwrap();
+        let geladen = daten.lade_von_platz(2, None).unwrap();
         assert_eq!(daten.lies_einstellungen().unwrap(), geladen);
         assert_eq!((geladen.aussehen.design, geladen.aussehen.schriftgrad), (Design::Hell, 150));
         assert_eq!((geladen.fenster.modus, geladen.hauptmenue.takt), (Fenstermodus::Vollbild, 30));
@@ -175,7 +209,40 @@ mod tests {
         assert_eq!((geladen.fenster.x, geladen.fenster.breite), (Some(-1500), 1600), "Platz und Größe gehören zum PC");
         assert!(geladen.allgemein.eingerichtet);
 
-        assert_eq!(daten.lade_von_platz(1).unwrap().aussehen.design, Design::Dunkel);
+        assert_eq!(daten.lade_von_platz(1, None).unwrap().aussehen.design, Design::Dunkel);
+    }
+
+    #[test]
+    fn laedt_nur_die_gewaehlten_bereiche() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut platz = Einstellungen::default();
+        platz.aussehen.schriftgrad = 150;
+        platz.hauptmenue.takt = 30;
+        platz.bildschirmschoner.minuten = 3;
+        platz.tastenkuerzel.insert("tab.neu".into(), "F2".into());
+        platz.fenster.modus = Fenstermodus::Vollbild;
+        platz.allgemein.hinweisdauer = 30;
+        daten.speichere_einstellungen(&platz).unwrap();
+        daten.speichere_auf_platz(1, "Alles anders").unwrap();
+        let jetzt = Einstellungen::default();
+        use Platzbereich::*;
+        for bereich in [Aussehen, Hauptmenue, Bildschirmschoner, Hotkeys, Fenster, Uebriges] {
+            daten.speichere_einstellungen(&jetzt).unwrap();
+            let neu = daten.lade_von_platz(1, Some(&[bereich])).unwrap();
+            assert_eq!(daten.lies_einstellungen().unwrap(), neu);
+            assert_eq!(neu.aussehen != jetzt.aussehen, bereich == Aussehen, "{bereich:?}");
+            assert_eq!(neu.hauptmenue != jetzt.hauptmenue, bereich == Hauptmenue, "{bereich:?}");
+            assert_eq!(neu.bildschirmschoner != jetzt.bildschirmschoner, bereich == Bildschirmschoner, "{bereich:?}");
+            assert_eq!(neu.tastenkuerzel != jetzt.tastenkuerzel, bereich == Hotkeys, "{bereich:?}");
+            assert_eq!(neu.fenster != jetzt.fenster, bereich == Fenster, "{bereich:?}");
+            assert_eq!(neu.allgemein != jetzt.allgemein, bereich == Uebriges, "{bereich:?}");
+        }
+        // Alle zusammen ist dasselbe wie ohne Auswahl.
+        daten.speichere_einstellungen(&jetzt).unwrap();
+        let einzeln = daten.lade_von_platz(1, Some(&[Aussehen, Hauptmenue, Bildschirmschoner, Hotkeys, Fenster, Uebriges])).unwrap();
+        daten.speichere_einstellungen(&jetzt).unwrap();
+        assert_eq!(einzeln, daten.lade_von_platz(1, None).unwrap());
     }
 
     #[test]
@@ -186,7 +253,7 @@ mod tests {
         daten.leere_platz(5).unwrap();
         daten.leere_platz(5).unwrap();
         assert!(daten.speicherplaetze()[4].name.is_none());
-        assert!(matches!(daten.lade_von_platz(5), Err(Fehler::SpeicherplatzFehlt(5))));
+        assert!(matches!(daten.lade_von_platz(5, None), Err(Fehler::SpeicherplatzFehlt(5))));
         for falsch in [0, 6, 200] {
             assert!(matches!(daten.speichere_auf_platz(falsch, "x"), Err(Fehler::SpeicherplatzFehlt(_))));
             assert!(matches!(daten.leere_platz(falsch), Err(Fehler::SpeicherplatzFehlt(_))));
@@ -195,7 +262,7 @@ mod tests {
         fs::write(tmp.path().join(ORDNER).join("platz-3.toml"), "kein toml [").unwrap();
         let plaetze = daten.speicherplaetze();
         assert!(plaetze[2].problem.is_some(), "ein kaputter Platz wird gemeldet");
-        assert!(matches!(daten.lade_von_platz(3), Err(Fehler::EinstellungUnlesbar { .. })));
+        assert!(matches!(daten.lade_von_platz(3, None), Err(Fehler::EinstellungUnlesbar { .. })));
         daten.speichere_auf_platz(3, "Neu").unwrap();
         assert_eq!(daten.speicherplaetze()[2].name.as_deref(), Some("Neu"), "überschreiben repariert ihn");
         assert!(daten.arbeitsbereiche().unwrap().is_empty(), "der Ordner der Speicherplätze ist kein Arbeitsbereich");

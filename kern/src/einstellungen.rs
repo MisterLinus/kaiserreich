@@ -102,6 +102,76 @@ impl From<Farbe> for String {
     }
 }
 
+/// Wie viel sich in der App von selbst bewegt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bewegung {
+    #[default]
+    Normal,
+    /// Effekte und Videos ruhen, Hintergründe wechseln weiter.
+    Ruhig,
+    /// Nichts bewegt sich von selbst.
+    Aus,
+}
+
+/// Was das Gestaltungsmenü einstellt (0.4.5). Die Vorgabe sieht aus wie 0.4.4.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gestaltung {
+    /// Frei gewählt. Die App korrigiert sie nie (E-169).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schriftfarbe: Option<Farbe>,
+    /// Breite des Artikeltextes in rem; 0 heißt: ganze Breite.
+    pub textbreite: u16,
+    /// Prozent des gewohnten Zeilenabstands.
+    pub zeilenabstand: u16,
+    /// Prozent der gewohnten Größe.
+    pub erklaertexte: u16,
+    pub kontrast: bool,
+    pub titelschrift_aus: bool,
+    pub holz_aus: bool,
+    pub buch_aus: bool,
+    /// Stärke des Musters hinter den Stammbäumen, 0 bis 100.
+    pub baummuster: u16,
+    pub bewegung: Bewegung,
+    #[serde(flatten)]
+    pub weitere: toml::Table,
+}
+
+impl Default for Gestaltung {
+    fn default() -> Self {
+        Self {
+            schriftfarbe: None,
+            textbreite: 0,
+            zeilenabstand: 100,
+            erklaertexte: 100,
+            kontrast: false,
+            titelschrift_aus: false,
+            holz_aus: false,
+            buch_aus: false,
+            baummuster: 100,
+            bewegung: Bewegung::Normal,
+            weitere: toml::Table::new(),
+        }
+    }
+}
+
+impl Gestaltung {
+    fn ist_vorgabe(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn bereinigt(mut self) -> Self {
+        if self.textbreite != 0 {
+            self.textbreite = self.textbreite.clamp(24, 120);
+        }
+        self.zeilenabstand = self.zeilenabstand.clamp(80, 160);
+        self.erklaertexte = self.erklaertexte.clamp(100, 150);
+        self.baummuster = self.baummuster.min(100);
+        self
+    }
+}
+
 fn standard_staerke() -> u8 {
     35
 }
@@ -138,6 +208,9 @@ pub struct Aussehen {
     /// Steht nur in der Datei, wenn sie von der Vorgabe abweicht.
     #[serde(default, skip_serializing_if = "Seitenleiste::ist_vorgabe")]
     pub seitenleiste: Seitenleiste,
+    /// Das Gestaltungsmenü (0.4.5). Steht nur in der Datei, was von der Vorgabe abweicht.
+    #[serde(default, skip_serializing_if = "Gestaltung::ist_vorgabe")]
+    pub gestaltung: Gestaltung,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -154,6 +227,7 @@ impl Default for Aussehen {
             schriftgrad: standard_schriftgrad(),
             sparmodus: false,
             seitenleiste: Seitenleiste::default(),
+            gestaltung: Gestaltung::default(),
             weitere: toml::Table::new(),
         }
     }
@@ -164,6 +238,7 @@ impl Aussehen {
     pub fn bereinigt(mut self) -> Self {
         self.hintergrund_staerke = self.hintergrund_staerke.min(100);
         self.schriftgrad = self.schriftgrad.clamp(SCHRIFTGRAD_MIN, SCHRIFTGRAD_MAX);
+        self.gestaltung = self.gestaltung.bereinigt();
         self.hintergrund = self.hintergrund.filter(|name| ist_schlichter_dateiname(name));
         self.eigene_schrift = self.eigene_schrift.filter(|name| ist_schlichter_dateiname(name) && ist_schrift(Path::new(name)));
         self
@@ -618,7 +693,7 @@ mod tests {
         e.versuche.insert("namen".into(), v.clone());
         daten.speichere_einstellungen(&e).unwrap();
         assert_eq!(daten.lies_einstellungen().unwrap().versuche["namen"], v);
-        assert_eq!(daten.lade_von_platz(1).unwrap().versuche["namen"], v);
+        assert_eq!(daten.lade_von_platz(1, None).unwrap().versuche["namen"], v);
     }
 
     #[test]
@@ -732,6 +807,23 @@ mod tests {
         assert_eq!(gelesen.allgemein.weitere.get("neu").and_then(|v| v.as_integer()), Some(1));
         assert_eq!((gelesen.sicherung.beim_start, gelesen.sicherung.behalten), (true, 30));
         assert_eq!((gelesen.bildschirmschoner.an, gelesen.bildschirmschoner.minuten), (true, 15));
+    }
+
+    #[test]
+    fn gestaltung_bleibt_und_haelt_grenzen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut e = Einstellungen::default();
+        daten.speichere_einstellungen(&e).unwrap();
+        assert!(!fs::read_to_string(tmp.path().join(DATEI)).unwrap().contains("gestaltung"), "die Vorgabe steht nicht in der Datei");
+        // Was die Oberfläche schickt, darf Angaben weglassen.
+        e.aussehen.gestaltung = toml::from_str("schriftfarbe = \"#AA0011\"\nzeilenabstand = 900\ntextbreite = 3\nbewegung = \"aus\"\n").unwrap();
+        e.aussehen = e.aussehen.bereinigt();
+        daten.speichere_einstellungen(&e).unwrap();
+        let g = daten.lies_einstellungen().unwrap().aussehen.gestaltung;
+        assert_eq!(g, e.aussehen.gestaltung);
+        assert_eq!((g.schriftfarbe.unwrap().als_str(), g.zeilenabstand, g.textbreite, g.bewegung), ("#aa0011", 160, 24, Bewegung::Aus));
+        assert_eq!((g.erklaertexte, g.baummuster), (100, 100));
     }
 
     #[test]

@@ -231,6 +231,8 @@ mod tests {
             "dienst_entfernen",
             "dienst_ruecksichern",
             "dienst_zurueckspielen",
+            // Der KI-Export (0.4.5) kann Geheimes enthalten.
+            "wiki_ki_export",
         ] {
             assert!(alle_befehle().iter().any(|x| x == b), "„{b}“ gibt es nicht");
             assert!(!darf(&spieler(), b), "„{b}“ ist für Spieler zu");
