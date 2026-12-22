@@ -45,7 +45,7 @@
   class:gesperrt
   class:tot={artikel.tot && !ohneTod}
   class:ausser-zeit={!!artikel.zeithinweis}
-  title={[artikel.titel + (artikel.tot && !ohneTod ? " (verstorben)" : ""), zusatz].filter(Boolean).join("\n")}
+  title={[artikel.titel + (artikel.tot && !ohneTod ? " (verstorben)" : ""), artikel.zeichen?.text ?? "", zusatz].filter(Boolean).join("\n")}
   href="#{seite}"
   onclick={(e) => {
     e.preventDefault();
@@ -64,7 +64,10 @@
     {:else if platzhalter}
       <span class="platzhalter" style:--bild={`url("${platzhalter}")`} aria-hidden="true"></span>
     {/if}
-    {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
+    {#if zusatz}<span class="zusatz" class:neben={!!artikel.zeichen}>{zusatz}</span>{/if}
+    {#if artikel.zeichen && !gesperrt}
+      <span class="zustand" title={artikel.zeichen.text}><Zeichen name={artikel.zeichen.zeichen} /><span class="unsichtbar">{artikel.zeichen.text}</span></span>
+    {/if}
     <span class="plaketten">
       {#if artikel.nur_spielleitung}
         <span class="plakette geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>
@@ -221,6 +224,33 @@
     background: color-mix(in oklab, var(--flaeche-0) 82%, transparent);
     opacity: 0;
     transition: opacity var(--tempo);
+  }
+  .zusatz.neben {
+    padding-left: 2.6rem;
+  }
+  /* 0.4.2: aufgelöst, zerstört, ausgelöscht … als kleines Siegel oben links. */
+  .zustand {
+    position: absolute;
+    z-index: 1;
+    top: var(--abstand-2);
+    left: var(--abstand-2);
+    display: inline-flex;
+    padding: 0.25rem;
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-rund);
+    background: color-mix(in oklab, var(--flaeche-0) 85%, transparent);
+    color: var(--akzent-text);
+  }
+  .zustand :global(svg) {
+    width: 1.15rem;
+    height: 1.15rem;
+  }
+  .unsichtbar {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .kachel:hover .zusatz,
   .kachel:focus-visible .zusatz {

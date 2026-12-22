@@ -153,8 +153,34 @@ pub struct Felddef {
     /// Erscheint im Stammbaum als Zeichen unter dem Namen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub im_stammbaum: bool,
+    /// Zeichen auf den Kacheln je Wert, etwa „aufgelöst“ → `aufgeloest`;
+    /// `keins` zeigt keines. Ohne Eintrag gelten beim Status die üblichen
+    /// (siehe [`Felddef::zeichen_fuer`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub zeichen: BTreeMap<String, String>,
     #[serde(flatten)]
     pub weitere: toml::Table,
+}
+
+/// Die Zeichen, die eine Kachel tragen kann.
+pub const KACHELZEICHEN: [&str; 5] = ["aufgeloest", "zerstoert", "ausgeloescht", "verschollen", "vergangenheit"];
+
+impl Felddef {
+    /// Das Zeichen für einen Wert dieses Feldes. Beim Status haben die
+    /// üblichen Werte von Haus aus eines.
+    pub fn zeichen_fuer(&self, wert: &str) -> Option<&str> {
+        let gleich = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+        if let Some((_, z)) = self.zeichen.iter().find(|(w, _)| gleich(w, wert)) {
+            return KACHELZEICHEN.iter().find(|x| *x == z).copied();
+        }
+        if self.kennung != "status" {
+            return None;
+        }
+        [("aufgelöst", 0), ("zerstört", 1), ("ausgelöscht", 2), ("verschollen", 3), ("vergangenheit", 4)]
+            .into_iter()
+            .find(|(w, _)| gleich(w, wert))
+            .map(|(_, i)| KACHELZEICHEN[i])
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

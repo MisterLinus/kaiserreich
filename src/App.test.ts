@@ -139,6 +139,10 @@ vi.mock("./lib/kern", async (original) => ({
   ladeAufbau: vi.fn(),
   speichereAufbau: vi.fn(),
   benenneUnterUm: vi.fn(),
+  verschiebeUnter: vi.fn(),
+  zusammenlegenVorschau: vi.fn(),
+  legeZusammen: vi.fn(),
+  nimmZusammenlegungZurueck: vi.fn(),
   haengeArtikelUm: vi.fn(),
   setzeSichten: vi.fn(),
   ladeKonten: vi.fn(),
@@ -301,6 +305,10 @@ import {
   ladeAufbau,
   speichereAufbau,
   benenneUnterUm,
+  verschiebeUnter,
+  zusammenlegenVorschau,
+  legeZusammen,
+  nimmZusammenlegungZurueck,
   haengeArtikelUm,
   setzeSichten,
   ladeKonten,
@@ -3309,6 +3317,46 @@ describe("Wiki lesen", () => {
     );
   });
 
+  describe("Filterleiste (0.4.2)", () => {
+    const filter = {
+      felder: [{ kennung: "volk", name: "Volk", werte: [{ wert: "elfen0001", text: "Elfen", anzahl: 2 }] }, { kennung: "status", name: "Status", werte: [{ wert: "aufgelöst", text: "aufgelöst", anzahl: 1 }] }],
+      staende: [{ wert: "Altstand", text: "Altstand", anzahl: 2 }],
+      mit_bild: 1, ohne_bild: 1, mit_datum: 0, ohne_datum: 2,
+    };
+    const oeffne = async () => {
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+      return within(await screen.findByRole("region", { name: "Filter" }));
+    };
+    beforeEach(() => {
+      const zerfallen = { ...anna, zeichen: { zeichen: "aufgeloest" as const, text: "aufgelöst" } };
+      vi.mocked(ladeWikiliste).mockClear().mockResolvedValue({ kacheln: [{ artikel: zerfallen, gehoert_zu: null, kinder: [] }], gesamt: 1, artikel: 1, seite: 1, seiten: 1, filter });
+    });
+
+    it("mischt Filter, zeigt Anzahlen und merkt die Auswahl als Suche", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      const leiste = await oeffne();
+      const gewaehlt = () => vi.mocked(ladeWikiliste).mock.lastCall![1].merkmale;
+      expect(leiste.getByRole("option", { name: "Elfen (2)" })).toBeTruthy();
+      expect(leiste.queryByLabelText("Datum"), "alle ohne Datum, nichts zu wählen").toBeNull();
+      await fireEvent.change(leiste.getByLabelText("Volk"), { target: { value: "elfen0001" } });
+      await waitFor(() => expect(gewaehlt()?.felder).toEqual({ volk: "elfen0001" }));
+      await fireEvent.change(leiste.getByLabelText("Bild"), { target: { value: "ja" } });
+      await waitFor(() => expect(gewaehlt()).toEqual({ felder: { volk: "elfen0001" }, bild: true }));
+      expect(leiste.getByRole("button", { name: /Filter · 2 gewählt/ })).toBeTruthy();
+      // Das Zeichen steht mit Text auf der Kachel.
+      expect(flaeche().getByTitle("aufgelöst")).toBeTruthy();
+
+      await fireEvent.click(leiste.getByRole("button", { name: "Als Suche merken" }));
+      await fireEvent.input(leiste.getByLabelText("Name der gemerkten Suche"), { target: { value: "Elfen mit Bild" } });
+      await fireEvent.click(leiste.getByRole("button", { name: "Merken" }));
+      expect(await seitenleiste().findByRole("button", { name: "Elfen mit Bild" })).toBeTruthy();
+
+      await fireEvent.click(leiste.getByRole("button", { name: "Filter zurücksetzen" }));
+      await waitFor(() => expect(gewaehlt()).toEqual({}));
+    });
+  });
+
   it("nennt bei einem Verweis auf einen Artikel im Papierkorb den Papierkorb", async () => {
     vi.mocked(ladeArtikelansicht).mockImplementation(async () =>
       ansicht(anna, `<p>Anna kennt <a class="verweis fehlt im-papierkorb" href="#" data-artikel="weg000001" title="„Wega“ liegt im Papierkorb">Wega</a>.</p>`),
@@ -4061,6 +4109,9 @@ describe("Wiki lesen", () => {
       await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
       const merken = await screen.findByRole("button", { name: /Merken/ });
       await fireEvent.click(merken);
+      // „Merken“ fragt, wohin (0.4.2); nichts geschieht vor der Wahl.
+      expect(gespeichert.favoriten).toEqual(["bert00001"]);
+      await fireEvent.click(within(screen.getByRole("group", { name: "Wo merken?" })).getByRole("checkbox", { name: "Favoriten" }));
       await waitFor(() => expect(gespeichert.favoriten).toEqual(["bert00001", "anna00001"]));
       expect(await screen.findByRole("button", { name: /Gemerkt/ })).toBeTruthy();
 
@@ -4094,6 +4145,43 @@ describe("Wiki lesen", () => {
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(gespeichert.notiz?.map((n) => n.text)).toEqual(["Weiß mehr, als sie sagt."]));
     }, 10000);
+
+    it("merkt einen Artikel in mehreren und in einem neuen Ordner (0.4.2)", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      await fireEvent.click(await screen.findByRole("button", { name: /Merken/ }));
+      const wahl = within(screen.getByRole("group", { name: "Wo merken?" }));
+      await fireEvent.click(await wahl.findByRole("checkbox", { name: "Spielabend" }));
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001", "anna00001"]));
+      await fireEvent.input(wahl.getByRole("textbox", { name: "Neuer Ordner zum Merken" }), { target: { value: "Verdächtige" } });
+      await fireEvent.click(wahl.getByRole("button", { name: "Ordner anlegen und merken" }));
+      await waitFor(() => expect(gespeichert.ordner?.[1]).toEqual({ name: "Verdächtige", artikel: ["anna00001"] }));
+      expect(gespeichert.favoriten, "Favoriten bleiben unberührt").toEqual(["bert00001"]);
+      expect(screen.getByRole("button", { name: /Gemerkt/ })).toBeTruthy();
+      await fireEvent.click(wahl.getByRole("checkbox", { name: "Spielabend" }));
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001"]));
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001", "anna00001"]));
+    });
+
+    it("holt Artikel direkt im Ordner und führt Favoriten und Notizen in der Seitenleiste (0.4.2)", async () => {
+      vi.mocked(sucheImWiki).mockResolvedValue({ treffer: [{ artikel: anna, ausschnitt: null }], gesamt: 1, filter: { kategorien: [], unter: [], tags: [], staende: [], felder: [] } } as unknown as Awaited<ReturnType<typeof sucheImWiki>>);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Favoriten, Notizen und Ordner" }));
+      const teile = within(await seitenleiste().findByRole("list", { name: "In der Lese-Ecke" }));
+      await waitFor(() => expect(teile.getAllByRole("button").map((b) => b.textContent?.replace(/[\s\d]+/g, ""))).toEqual(["Favoriten", "Notizen", "Spielabend"]));
+      await fireEvent.click(teile.getByRole("button", { name: /Spielabend/ }));
+      const feld = await screen.findByRole("combobox", { name: "Artikel in Ordner „Spielabend“ legen" });
+      await fireEvent.focus(feld);
+      await fireEvent.input(feld, { target: { value: "An" } });
+      const treffer = await screen.findByRole("option", { name: /Anna/ });
+      await fireEvent.pointerDown(treffer);
+      await fireEvent.mouseDown(treffer);
+      await fireEvent.click(treffer);
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001", "anna00001"]));
+    });
 
     it("liest Weltdaten mit Vorschau ein, sammelt Prüffälle in der Lese-Ecke und nimmt alles zurück", async () => {
       const w = (kennung: string, titel: string, stand: string, extra: object = {}) => ({
@@ -5026,6 +5114,68 @@ describe("Wiki lesen", () => {
         aufbau: { ...aufbau, kategorie: aufbau.kategorie!.map((k) => ({ ...k, kennung: k.kennung || "neu-kat", feld: (k.feld ?? []).map((f) => ({ ...f, kennung: f.kennung || "neues-feld" })) })) },
       }));
       vi.mocked(benenneUnterUm).mockResolvedValue(2);
+    });
+
+    it("zieht eine Unter-Kategorie in eine andere Kategorie, Strg+Z holt sie zurück (0.4.2)", async () => {
+      vi.mocked(verschiebeUnter).mockReset().mockResolvedValue(2);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Kategorien und Felder" }));
+      const orte = within(await screen.findByRole("region", { name: "Kategorien" })).getAllByRole("listitem")[1];
+      const npc = (await screen.findByRole("textbox", { name: "Unter-Kategorie NPC umbenennen" })).closest("li")!;
+      await fireEvent.dragStart(npc);
+      await fireEvent.dragOver(orte);
+      await fireEvent.drop(orte);
+      await waitFor(() => expect(verschiebeUnter).toHaveBeenCalledWith("abcdefgh12345", "lebewesen", "NPC", "orte"));
+      expect(await screen.findByText(/„NPC“ steht jetzt in Orte, 2 Artikel sind mitgezogen/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(verschiebeUnter).toHaveBeenLastCalledWith("abcdefgh12345", "orte", "NPC", "lebewesen", 0));
+
+      // Dasselbe ohne Maus.
+      await fireEvent.change(await screen.findByRole("combobox", { name: "NPC in eine andere Kategorie verschieben" }), { target: { value: "orte" } });
+      await waitFor(() => expect(verschiebeUnter).toHaveBeenCalledTimes(3));
+    });
+
+    it("legt die Völker erst nach einer Vorschau zusammen und nimmt es zurück (0.4.2)", async () => {
+      const voelker = stand();
+      voelker.aufbau.kategorie![0] = { kennung: "voelker", name: "Völker", unter: ["Götter", "Sterbliche Völker", "Nicht-Spielbare Sterbliche Völker"], feld: [] };
+      vi.mocked(ladeAufbau).mockResolvedValue(voelker);
+      vi.mocked(speichereAufbau).mockImplementation(async (_id, aufbau) => ({ ...voelker, aufbau }));
+      vi.mocked(zusammenlegenVorschau).mockResolvedValue({ bleibt: ["Elfen"], weg: ["Nebler", "Trolle"], feld_neu: true, schon_gesetzt: [] });
+      const rueckweg = { kategorie: "voelker", artikel: [] };
+      vi.mocked(legeZusammen).mockResolvedValue(rueckweg);
+      vi.mocked(nimmZusammenlegungZurueck).mockResolvedValue(3);
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Kategorien und Felder" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Zwei zusammenlegen …" }));
+      const form = within(screen.getByRole("group", { name: "Unter-Kategorien zusammenlegen" }));
+      expect(form.queryByRole("button", { name: "Zusammenlegen" }), "erst die Vorschau").toBeNull();
+      await fireEvent.click(form.getByRole("button", { name: "Vorschau zeigen" }));
+      const auftrag = { kategorie: "voelker", bleibt: "Sterbliche Völker", weg: "Nicht-Spielbare Sterbliche Völker", feld: "Spielbar", wert_bleibt: "Ja", wert_weg: "Nein" };
+      await waitFor(() => expect(zusammenlegenVorschau).toHaveBeenCalledWith("abcdefgh12345", auftrag));
+      expect(await form.findByText(/Danach stehen 3 Artikel in „Sterbliche Völker“/)).toBeTruthy();
+      expect(legeZusammen).not.toHaveBeenCalled();
+      await fireEvent.click(form.getByRole("button", { name: "Zusammenlegen" }));
+      await waitFor(() => expect(legeZusammen).toHaveBeenCalledWith("abcdefgh12345", auftrag));
+      expect(await screen.findByText(/die Einteilung steht im Feld „Spielbar“/)).toBeTruthy();
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(nimmZusammenlegungZurueck).toHaveBeenCalledWith("abcdefgh12345", rueckweg));
+    });
+
+    it("stellt je Statuswert das Zeichen auf den Kacheln ein (0.4.2)", async () => {
+      const mitStatus = stand();
+      mitStatus.aufbau.kategorie![0].feld = [{ kennung: "status", name: "Status", art: "auswahl", optionen: ["lebendig", "ausgelöscht"] }];
+      vi.mocked(ladeAufbau).mockResolvedValue(mitStatus);
+      vi.mocked(speichereAufbau).mockClear();
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Kategorien und Felder" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Status Auswahl" }));
+      const wahl = async (wert: string) => (await screen.findByRole("combobox", { name: `Zeichen für ${wert}` })) as HTMLSelectElement;
+      expect([(await wahl("lebendig")).value, (await wahl("ausgelöscht")).value]).toEqual(["keins", "ausgeloescht"]);
+      await fireEvent.change(await wahl("ausgelöscht"), { target: { value: "keins" } });
+      await waitFor(() => expect(vi.mocked(speichereAufbau).mock.lastCall?.[1].kategorie![0].feld![0].zeichen).toEqual({ ausgelöscht: "keins" }), { timeout: 2500 });
     });
 
     it("legt Kategorien und Felder an, benennt um und löscht nur Leeres", async () => {

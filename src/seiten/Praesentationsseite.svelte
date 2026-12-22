@@ -550,10 +550,10 @@
   {#if p?.art === "pptx"}<p class="leise klein hinweis">{verwalten ? "Bearbeiten und Vorführen mit DeckCraft." : "Ansehen und Vorführen mit DeckCraft. Was du an den Folien änderst, wird nicht gespeichert."}</p>{/if}
 </div>
 
-{#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet)}
+{#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet, mitVorschlaegen = false)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="hintergrund" onkeydown={(e) => e.key === "Escape" && schliessen()}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label={titel}>
+    <div class="dialog" class:hoch={mitVorschlaegen} role="dialog" aria-modal="true" aria-label={titel}>
       <div class="dialogkopf">
         <h2>{titel}</h2>
         <Knopf art="still" aria-label="Schließen" onclick={schliessen}>×</Knopf>
@@ -567,14 +567,14 @@
   {#snippet wahl()}
     <Artikelwahl {bereich} beschriftung="Artikel für den Verweis" onwahl={waehleArtikel} />
   {/snippet}
-  {@render dialog("Verweis auf Folie " + (neuerVerweis.folie + 1), () => (neuerVerweis = null), wahl)}
+  {@render dialog("Verweis auf Folie " + (neuerVerweis.folie + 1), () => (neuerVerweis = null), wahl, true)}
 {/if}
 
 {#if neueTextstelle}
   {#snippet textwahl()}
     <Artikelwahl {bereich} beschriftung="Artikel für den Verweis" onwahl={verlinkeText} />
   {/snippet}
-  {@render dialog(`Verweis auf „${neueTextstelle.text.trim()}“`, () => (neueTextstelle = null), textwahl)}
+  {@render dialog(`Verweis auf „${neueTextstelle.text.trim()}“`, () => (neueTextstelle = null), textwahl, true)}
 {/if}
 
 {#if ueberblick}
@@ -803,6 +803,11 @@
     border-radius: var(--ecke-2);
     background: var(--flaeche-1);
     box-shadow: var(--schatten-2);
+  }
+  /* 0.4.2 (E-149): Platz für die Trefferliste unter dem Suchfeld, sonst
+     schneidet das Fenster schon den ersten Treffer ab. */
+  .dialog.hoch {
+    min-height: min(32rem, 100%);
   }
   .dialogkopf {
     display: flex;

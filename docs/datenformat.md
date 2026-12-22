@@ -926,6 +926,20 @@ frueher = ["Lebewesen"]                # alte Namen; ein Kanka-Import findet die
 unter_frueher = { NPC = "Nichtspieler" } # umbenannte Unter-Kategorien, für Importe
 ```
 
+Zeichen auf Kacheln (0.4.2) stehen beim Feld unter `zeichen`, je Wert eines
+von `aufgeloest`, `zerstoert`, `ausgeloescht`, `verschollen`, `vergangenheit`
+oder `keins`: `zeichen = { Untergegangen = "zerstoert" }`. Ohne Angabe gelten
+beim Feld `status` die gleichnamigen Werte.
+
+Wird eine Unter-Kategorie in eine andere Kategorie gezogen (0.4.2), bekommen
+ihre Artikel den neuen `typ`; ihre Felder bleiben unverändert. Beim
+Zusammenlegen zweier Unter-Kategorien zeigt `unter_frueher` von der
+aufgelösten auf die bleibende.
+
+Gemerkte Suchen (`suchen` in den Einstellungen des Arbeitsbereichs) können
+unter `anfrage` zusätzlich `merkmale` tragen: `stand`, `bild` und `datum`
+(wahr oder falsch) und `felder` (Feld und Wert). Alles muss zugleich gelten.
+
 Felder können zusätzlich `art = "datum"` (ein Weltdatum) und `geheim = true` (neue
 Werte zuerst nur für die Spielleitung) haben. Eine Kategorie oder
 Unter-Kategorie lässt sich nur löschen, wenn kein Artikel mehr darin steht.

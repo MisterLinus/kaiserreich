@@ -15,6 +15,7 @@ use kaiserreich_kern::wiki::suche::{Suchanfrage, Suchfilter, Treffer};
 use kaiserreich_kern::aufbau::Aufbau;
 use kaiserreich_kern::papierkorb::Art;
 use kaiserreich_kern::wiki::aufbauen::{self, Aufbaustand};
+use kaiserreich_kern::wiki::unterkategorien::{self, Zusammenlegung, Zusammenrueckweg, Zusammenvorschau};
 use kaiserreich_kern::leseecke::{self, LeseEcke, Leseansicht};
 use kaiserreich_kern::artikel::kopf::{Historikbaum, Historikzeile, Stammbaum};
 use kaiserreich_kern::wiki::historik::Historikansicht;
@@ -367,6 +368,44 @@ pub(crate) async fn wiki_aufbau_speichern(fenster: WebviewWindow, zustand: State
 pub(crate) async fn wiki_unter_umbenennen(zustand: State<'_, Zustand>, id: String, typ: String, alt: String, neu: String) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_bereich(&zustand, &id, |w, _, b| aufbauen::benenne_unter_um(b, w.verzeichnis, &typ, &alt, &neu))
+}
+
+/// Zieht eine Unter-Kategorie samt ihren Artikeln in eine andere Kategorie.
+#[tauri::command]
+pub(crate) async fn wiki_unter_verschieben(zustand: State<'_, Zustand>, id: String, von: String, unter: String, nach: String, stelle: Option<usize>) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, b| unterkategorien::verschiebe_unter(b, w.verzeichnis, &von, &unter, &nach, stelle))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_zusammenlegen_vorschau(zustand: State<'_, Zustand>, id: String, auftrag: Zusammenlegung) -> Result<Zusammenvorschau, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| unterkategorien::zusammenlegen_vorschau(b, w.verzeichnis, &auftrag))
+}
+
+/// Legt zwei Unter-Kategorien zusammen. Für die Spieler ist das keine
+/// Neuigkeit: Die Artikel kommen an, aber ohne Hinweis.
+#[tauri::command]
+pub(crate) async fn wiki_zusammenlegen(zustand: State<'_, Zustand>, id: String, auftrag: Zusammenlegung) -> Result<Zusammenrueckweg, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let rueck = mit_bereich(&zustand, &id, |w, _, b| unterkategorien::lege_zusammen(b, w.verzeichnis, &auftrag))?;
+    merke_still(&zustand, &rueck);
+    Ok(rueck)
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_zusammenlegen_zurueck(zustand: State<'_, Zustand>, id: String, rueckweg: Zusammenrueckweg) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let n = mit_bereich(&zustand, &id, |w, _, b| unterkategorien::nimm_zusammenlegung_zurueck(b, w.verzeichnis, &rueckweg))?;
+    merke_still(&zustand, &rueckweg);
+    Ok(n)
+}
+
+fn merke_still(zustand: &State<'_, Zustand>, rueck: &Zusammenrueckweg) {
+    if let Ok(daten) = zustand.datenordner() {
+        for a in &rueck.artikel {
+            let _ = daten.merke_leise(&a.kennung, true, crate::geraet::jetzt());
+        }
+    }
 }
 
 /// Hängt Artikel in eine andere Kategorie oder Unter-Kategorie.

@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 22.12.2026, Version 0.4.1
+Stand: 22.12.2026, Version 0.4.2 (gebaut, wartet auf Freigabe)
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -304,7 +304,7 @@ diese neun Regeln ein:
 | 2 | Wiki aus Kanka | abgeschlossen (0.3.0) |
 | 2.5 | Nachbesserungen, Foliant, Familien | abgeschlossen (0.3.1) |
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
-| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2, B Technik und Doppelartikel 0.4.3, C Grafik 0.4.4, D Gestaltungsmenü und Testansicht 0.4.5 |
+| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (gebaut, wartet auf Freigabe), B Technik und Doppelartikel 0.4.3, C Grafik 0.4.4, D Gestaltungsmenü und Testansicht 0.4.5 |
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant, Version 0.5.0 |
 | 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
@@ -313,5 +313,5 @@ diese neun Regeln ein:
 | 1.0.0 | Version 1.0.0 | geplant |
 
 Danach als Updates, noch ohne Reihenfolge und teils in Phasen teilbar:
-Karte und Beziehungsnetz (E-148), Handy-App, Nachschlagewerk, Novel, Bildwerkstatt,
+Karte und Beziehungsnetz (E-148), astronomischer Kalender mit 3D-Animationen (E-151), Handy-App, Nachschlagewerk, Novel, Bildwerkstatt,
 Online-Spieltisch, Cinematic, Musik, Druck/PDF und Discord-Bot (E-107).

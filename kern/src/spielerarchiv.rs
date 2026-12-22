@@ -198,9 +198,22 @@ struct Hochgeladen {
 
 /// Ob sich zwei Fassungen eines Artikels nur in Tags, Schlagworten und
 /// Zeiten unterscheiden (0.4.1: so etwas gehört nicht in „Neu für dich“).
-fn nur_tags_anders(vorher: &[u8], nachher: &[u8]) -> bool {
+///
+/// Seit 0.4.2 zählen auch Verweise auf Artikel nicht, die in diesem Abgleich
+/// erst sichtbar werden oder wegfallen (`wechselnde`), und nicht, wohin der
+/// Artikel gehängt wurde: Gibt die Spielleitung X frei, meldet sich nur X
+/// (E-143), nicht jeder Artikel, der auf X verweist.
+fn nur_nebenbei_anders(vorher: &[u8], nachher: &[u8], wechselnde: &BTreeSet<String>) -> bool {
+    let niemand = crate::sicht::Betrachter::Spieler {
+        konto: Kennung::neu(),
+        gruppen: Vec::new(),
+    };
+    let sicht = |k: &str| Some(!wechselnde.contains(k));
     let ohne = |b: &[u8]| {
-        Artikel::lies(&String::from_utf8_lossy(b)).ok().map(|mut a| {
+        let a = Artikel::lies(&String::from_utf8_lossy(b)).ok()?;
+        a.fuer_im(&niemand, &sicht).map(|mut a| {
+            a.kopf.typ.clear();
+            a.kopf.unter = None;
             a.kopf.tags.clear();
             a.kopf.schlagworte.clear();
             a.kopf.schlagworte_fest = false;
@@ -730,6 +743,8 @@ pub struct Archivabgleich {
     /// Pfade, deren verschlossenes Bild schon da ist und jetzt frei wird.
     freigaben: Vec<String>,
     neu: Vec<Neuigkeit>,
+    /// Artikel, die mit diesem Abgleich dazukommen oder wegfallen.
+    wechselnde: BTreeSet<String>,
     zahl_neu: usize,
     zahl_anders: usize,
 }
@@ -791,6 +806,16 @@ impl Datenordner {
                 bedarf.entry(teil.clone()).or_default();
             }
         }
+        let kennungen = |pfade: &mut dyn Iterator<Item = &String>| -> BTreeSet<String> {
+            pfade
+                .filter(|p| ist_artikelpfad(p))
+                .filter_map(|p| kennung_aus(p).map(str::to_string))
+                .collect()
+        };
+        let wechselnde = kennungen(&mut bund.dateien.keys())
+            .symmetric_difference(&kennungen(&mut alt.dateien.keys()))
+            .cloned()
+            .collect();
         Ok(Archivabgleich {
             bund,
             alt,
@@ -798,6 +823,7 @@ impl Datenordner {
             bedarf,
             freigaben,
             neu: Vec::new(),
+            wechselnde,
             zahl_neu: 0,
             zahl_anders: 0,
         })
@@ -830,7 +856,7 @@ impl Archivabgleich {
                 // Eine kleine Änderung kommt an, aber ohne Hinweis; ebenso
                 // eine, die nur Tags oder Schlagworte betrifft (0.4.1).
                 let leise = vorher.as_deref().is_some_and(|v| {
-                    self.bund.leise.contains(pfad) || nur_tags_anders(v, bytes)
+                    self.bund.leise.contains(pfad) || nur_nebenbei_anders(v, bytes, &self.wechselnde)
                 });
                 let welt = pfad.split('/').next().unwrap_or_default();
                 let bereich = self

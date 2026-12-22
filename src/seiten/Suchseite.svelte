@@ -7,7 +7,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { fehlertext, ladeSuchfilter, LEERE_SUCHE, sucheImWiki, type Sichtfilter, type Suchfilter, type Suchtreffer, type Suchumfang } from "../lib/kern";
+  import { fehlertext, ladeSuchfilter, LEERE_SUCHE, merkmaleLeer, sucheImWiki, type Merkmale, type Sichtfilter, type Suchfilter, type Suchtreffer, type Suchumfang } from "../lib/kern";
   import { aendereWiki, artikelseite, ladeUebersicht, suchvorlage, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { untrack } from "svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -31,6 +31,8 @@
   let sicht = $state<Sichtfilter>("alle");
   let feld = $state("");
   let wert = $state("");
+  /** Filter aus der Filterleiste einer Kategorie, über eine gemerkte Suche (0.4.2). */
+  let merkmale = $state<Merkmale>({});
   let alleBereiche = $state(false);
 
   // Eine gemerkte Suche aus der Seitenleiste übernimmt alle Filter.
@@ -47,6 +49,7 @@
       sicht = a.sicht;
       feld = a.feld ?? "";
       wert = a.wert ?? "";
+      merkmale = a.merkmale ?? {};
       alleBereiche = v.alle_bereiche;
       suchvorlage.suche = null;
     });
@@ -79,7 +82,7 @@
   const unterkategorien = $derived(kategorien.find((k) => k.kennung === kategorie)?.unter.filter((u) => u.anzahl > 0) ?? []);
   const feldwerte = $derived(filter.felder.find((f) => f.kennung === feld)?.werte ?? []);
   const freieTags = $derived(filter.tags.filter((t) => !tags.includes(t.wert)));
-  const aktiv = $derived(!!text.trim() || !!kategorie || tags.length > 0 || sicht !== "alle" || (!!feld && !!wert));
+  const aktiv = $derived(!!text.trim() || !!kategorie || tags.length > 0 || sicht !== "alle" || (!!feld && !!wert) || !merkmaleLeer(merkmale));
 
   $effect(() => {
     if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
@@ -108,6 +111,7 @@
       wert: feld && wert ? wert : null,
       ab,
       anzahl: JE_SEITE,
+      ...(merkmaleLeer(merkmale) ? {} : { merkmale: $state.snapshot(merkmale) }),
     };
   }
 
@@ -150,7 +154,30 @@
     unter = "";
     feld = "";
     wert = "";
+    // Felder gehören zu ihrer Kategorie.
+    merkmale = {};
   }
+
+  /** Die übernommenen Filter als Marken, jede einzeln zu entfernen. */
+  const marken = $derived.by(() => {
+    const aus: { text: string; weg: () => void }[] = [];
+    for (const [k, w] of Object.entries(merkmale.felder ?? {})) {
+      const f = filter.felder.find((x) => x.kennung === k);
+      const text = f?.werte.find((x) => x.wert.toLowerCase() === w.toLowerCase())?.text ?? w;
+      aus.push({
+        text: `${f?.name ?? k}: ${text}`,
+        weg: () => {
+          const felder = { ...merkmale.felder };
+          delete felder[k];
+          merkmale = { ...merkmale, felder };
+        },
+      });
+    }
+    if (merkmale.stand) aus.push({ text: `Stand: ${merkmale.stand}`, weg: () => (merkmale = { ...merkmale, stand: null }) });
+    if (merkmale.bild != null) aus.push({ text: merkmale.bild ? "Mit Bild" : "Ohne Bild", weg: () => (merkmale = { ...merkmale, bild: null }) });
+    if (merkmale.datum != null) aus.push({ text: merkmale.datum ? "Mit Datum" : "Ohne Datum", weg: () => (merkmale = { ...merkmale, datum: null }) });
+    return aus;
+  });
 
   function oeffne(t: Suchtreffer, e: MouseEvent) {
     const seite = artikelseite(t.bereich, t.artikel.kennung);
@@ -220,6 +247,14 @@
     />
     {#if unterkategorien.length > 0}
       <Auswahl beschriftung="Unter-Kategorie" bind:wert={unter} moeglichkeiten={[{ wert: "", anzeige: "Alle" }, ...unterkategorien.map((u) => ({ wert: u.name, anzeige: u.name }))]} />
+    {/if}
+
+    {#if marken.length > 0}
+      <ul class="tags" aria-label="Gewählte Filter">
+        {#each marken as m (m.text)}
+          <li>{m.text} <button type="button" aria-label={`Filter ${m.text} entfernen`} onclick={m.weg}>×</button></li>
+        {/each}
+      </ul>
     {/if}
 
     {#if filter.felder.length > 0}

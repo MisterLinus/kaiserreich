@@ -288,6 +288,9 @@ pub struct Suchanfrage {
     pub ab: usize,
     /// Wie viele Treffer höchstens; 0 heißt 25.
     pub anzahl: usize,
+    /// Weitere Filter aus der Filterleiste einer Kategorie (0.4.2).
+    #[serde(skip_serializing_if = "super::filter::Merkmale::ist_leer")]
+    pub merkmale: super::filter::Merkmale,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -332,7 +335,7 @@ pub struct Suchfilter {
 }
 
 /// So viele verschiedene Werte darf ein Feld haben, um als Filter zu taugen.
-const HOECHSTE_WERTE: usize = 300;
+pub(super) const HOECHSTE_WERTE: usize = 300;
 
 impl Wiki<'_> {
     pub fn suche(&self, anfrage: &Suchanfrage) -> Suchergebnis {
@@ -439,6 +442,9 @@ impl Wiki<'_> {
             return false;
         }
         if anfrage.unter.as_ref().is_some_and(|u| Some(u) != e.unter.as_ref()) {
+            return false;
+        }
+        if !anfrage.merkmale.passt(e) {
             return false;
         }
         if !anfrage.tags.iter().all(|t| e.such.tags.iter().chain(&e.such.schlagworte).any(|x| x.eq_ignore_ascii_case(t) || grundform(x) == grundform(t))) {

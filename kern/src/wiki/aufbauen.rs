@@ -131,7 +131,7 @@ pub fn verschiebe_artikel(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis, k
     haenge_um(&aufbau, verzeichnis, &kennungen, typ, unter.map(str::trim).filter(|u| !u.is_empty()))
 }
 
-fn haenge_um(aufbau: &Aufbau, verzeichnis: &Verzeichnis, kennungen: &[Kennung], typ: &str, unter: Option<&str>) -> Ergebnis<usize> {
+pub(super) fn haenge_um(aufbau: &Aufbau, verzeichnis: &Verzeichnis, kennungen: &[Kennung], typ: &str, unter: Option<&str>) -> Ergebnis<usize> {
     let mut anzahl = 0;
     for kennung in kennungen {
         let datei = verzeichnis.datei(kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()))?;

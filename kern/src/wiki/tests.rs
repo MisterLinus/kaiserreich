@@ -225,7 +225,7 @@ fn uebersicht_zaehlt_je_kategorie() {
 }
 
 fn anfrage(kategorie: &str, unter: Option<&str>) -> Listenanfrage {
-    Listenanfrage { kategorie: kategorie.into(), unter: unter.map(Into::into), stand: None, sortierung: Sortierung::Name, seite: 1, je_seite: 15 }
+    Listenanfrage { kategorie: kategorie.into(), unter: unter.map(Into::into), merkmale: Default::default(), sortierung: Sortierung::Name, seite: 1, je_seite: 15 }
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn liste_gruppiert_unter_oberartikeln() {
 
     // Filter nach Stand.
     let mut neu = anfrage("lebewesen", None);
-    neu.stand = Some("Neu".into());
+    neu.merkmale.stand = Some("Neu".into());
     assert_eq!(w.liste(&neu).gesamt, 0);
 }
 
@@ -686,7 +686,7 @@ fn vorschau_mit_verweisen_und_bildern() {
 // ---------- Aufbau in der App ----------
 
 /// Ein Arbeitsbereich mit der Testwelt als Artikeln.
-fn bereich_mit_welt() -> (tempfile::TempDir, crate::datenordner::Arbeitsbereich, Verzeichnis) {
+pub(crate) fn bereich_mit_welt() -> (tempfile::TempDir, crate::datenordner::Arbeitsbereich, Verzeichnis) {
     use crate::datenordner::{Art, Datenordner};
     fn kopiere(von: &Path, nach: &Path) {
         fs::create_dir_all(nach).unwrap();
@@ -2477,7 +2477,7 @@ fn nach_weltdatum_ueber_epochen_hinweg() {
     v.aktualisiere().unwrap();
     let medien = a.join("medien");
     let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
-    let liste = w.liste(&Listenanfrage { kategorie: "ereignisse".into(), unter: None, stand: None, sortierung: Sortierung::Beginn, seite: 1, je_seite: 0 });
+    let liste = w.liste(&Listenanfrage { kategorie: "ereignisse".into(), unter: None, merkmale: Default::default(), sortierung: Sortierung::Beginn, seite: 1, je_seite: 0 });
     let titel: Vec<&str> = liste.kacheln.iter().map(|k| k.artikel.titel.as_str()).collect();
     assert_eq!(titel, ["Spät", "Früh", "Mitte", "Jahrhundertflut", "Stiller Pakt", "Zwergenfest", "Verschwörung"], "nur ein Jahr steht am Anfang des Jahres");
     assert_eq!(liste.kacheln[1].artikel.beginn.as_deref(), Some("1 2E"));

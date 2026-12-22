@@ -236,14 +236,15 @@
               <span class="name">Lese-Ecke</span>
               {#if anzahl}<span class="zusatz">{anzahl} gemerkt</span>{/if}
             </button>
-            {#if leseordner.length > 0}
-              <button type="button" class="pfeil" aria-expanded={leseeckeOffen} aria-label="Eigene Ordner" onclick={() => merke(`${id}:leseecke`, !leseeckeOffen)}>
-                <span aria-hidden="true">▸</span>
-              </button>
-            {/if}
+            <button type="button" class="pfeil" aria-expanded={leseeckeOffen} aria-label="Favoriten, Notizen und Ordner" onclick={() => merke(`${id}:leseecke`, !leseeckeOffen)}>
+              <span aria-hidden="true">▸</span>
+            </button>
           </div>
-          {#if leseeckeOffen && leseordner.length > 0}
-            <ul class="unter" aria-label="Eigene Ordner">
+          {#if leseeckeOffen}
+            <!-- Mit „:“ davor sind es feste Teile der Seite, keine Ordner. -->
+            <ul class="unter" aria-label="In der Lese-Ecke">
+              {@render eintrag(leseeckenseite(id, ":favoriten"), "Favoriten", anzahl, "stern")}
+              {@render eintrag(leseeckenseite(id, ":notizen"), "Notizen", leseecken[id]?.notiz?.length ?? 0, "stift")}
               {#each leseordner as o (o.name)}
                 {@render eintrag(leseeckenseite(id, o.name), o.name, o.artikel.length, "ordner")}
               {/each}

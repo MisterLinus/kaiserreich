@@ -699,3 +699,46 @@ fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(e.neuigkeiten.len(), 1);
 }
+
+#[test]
+fn eine_freigabe_meldet_nur_den_freigegebenen_artikel() {
+    let w = welt();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let titel = |e: &Archivergebnis| {
+        e.neuigkeiten
+            .iter()
+            .map(|n| (n.titel.clone(), n.art.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    // Der Graf verweist auf die Karte. Wird sie frei, bekommt er einen
+    // sichtbaren Verweis, aber neu ist nur die Karte (E-143).
+    aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!((e.neu, e.geaendert), (1, 1), "der neue Verweis kommt an");
+    let neu = titel(&e);
+    assert_eq!(neu.len(), 1, "{neu:?}");
+    assert_eq!(neu[0].1, "neu");
+
+    // Ebenso, wenn sie wieder verschwindet.
+    aendere(&w, "Geheim/Karte.md", "sicht: alle", "sicht: spielleiter");
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(titel(&e).is_empty(), "{:?}", titel(&e));
+
+    // Ändert sich zugleich wirklich etwas am Grafen, meldet er sich auch.
+    aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
+    speichere_wie_editor(
+        &w,
+        "Lebewesen/NPC/Graf.md",
+        "treu und kennt",
+        "treu und kannte",
+    );
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 300).unwrap());
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(titel(&e).len(), 2, "{:?}", titel(&e));
+}

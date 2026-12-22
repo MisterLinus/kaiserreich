@@ -4,6 +4,7 @@
   // Artikel mit Untereinträgen klappen ein Band unter ihrer Reihe auf.
   // Mit „Auswählen“ lassen sich Artikel in Mengen umhängen: über die Leiste
   // oder indem man die Kacheln auf eine Unter-Kategorie zieht.
+  import Filterleiste from "../ansichten/Filterleiste.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import Unterband from "../ansichten/Unterband.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
@@ -15,7 +16,7 @@
   import Zeichen from "../design/Zeichen.svelte";
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import { ausFreigabe } from "../lib/freigaben.svelte";
-  import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, setzeSichten, type Freigabe, type Kurz, type Liste, type Sortierung } from "../lib/kern";
+  import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, setzeSichten, type Freigabe, type Kurz, type Liste, type Merkmale, type Sortierung } from "../lib/kern";
   import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
@@ -32,7 +33,6 @@
 
   const einst = $derived(wikieinstellungenVon(z.bereiche.find((b) => b.id === bereich)));
   const info = $derived(uebersichten[bereich]?.kategorien.find((k) => k.kennung === kategorie));
-  const staende = $derived(uebersichten[bereich]?.staende ?? []);
   const name = $derived(info?.name ?? kategorie);
   /** In der Unter-Kategorie „Stammbäume“ entstehen neue Bäume über einen eigenen Knopf. */
   /** Leere Unter-Kategorien bleiben verborgen, außer „Stammbäume“ und „Historikbäume“: dort legt man Bäume an. */
@@ -55,7 +55,13 @@
 
   const jeSeite = $derived(einst.je_seite);
   let sortierung = $state<Sortierung>("name");
-  let stand = $state("");
+  let merkmale = $state<Merkmale>({});
+  // Eine andere Kategorie oder Unter-Kategorie beginnt ohne Filter.
+  const ort = $derived(`${bereich}/${kategorie}/${unter ?? ""}`);
+  $effect.pre(() => {
+    void ort;
+    merkmale = {};
+  });
   let seite = $state(1);
   let liste = $state<Liste | null>(null);
   let kopf = $state<HTMLElement | null>(null);
@@ -78,7 +84,7 @@
   $effect(() => {
     void runde;
     void weltjahr.stand;
-    const anfrage = { kategorie, unter, stand: stand || null, sortierung, seite, je_seite: jeSeite };
+    const anfrage = { kategorie, unter, merkmale: $state.snapshot(merkmale), sortierung, seite, je_seite: jeSeite };
     let aktuell = true;
     Promise.resolve(ladeWikiliste(bereich, anfrage))
       .then((l) => {
@@ -276,16 +282,12 @@
   </nav>
 {/if}
 
+{#if liste?.filter}
+  <Filterleiste {bereich} {kategorie} {unter} filter={liste.filter} {merkmale} onwahl={(neu) => waehle(() => (merkmale = neu))} />
+{/if}
+
 <div class="werkzeuge">
   <Auswahl beschriftung="Sortierung" wert={sortierung} moeglichkeiten={SORTIERUNGEN} onchange={(e) => waehle(() => (sortierung = (e.currentTarget as HTMLSelectElement).value as Sortierung))} />
-  {#if staende.length > 0}
-    <Auswahl
-      beschriftung="Stand"
-      wert={stand}
-      moeglichkeiten={[{ wert: "", anzeige: "Alle" }, ...staende.map((s) => ({ wert: s.name, anzeige: s.name }))]}
-      onchange={(e) => waehle(() => (stand = (e.currentTarget as HTMLSelectElement).value))}
-    />
-  {/if}
   {#if z.darfVerwalten}<Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>{/if}
   {#if baeume && z.darfVerwalten}<Knopf art="neben" onclick={() => (baumAnlegen = true)}>Neuer Stammbaum</Knopf>{/if}
   {#if historik && z.darfVerwalten}
@@ -362,7 +364,7 @@
     <p class="leise">Noch kein Historikbaum. Ein Historikbaum zeigt Länder, Dynastien und Organisationen als Balken auf einem Zeitstrahl.</p>
   </div>
 {:else if liste && liste.kacheln.length === 0}
-  <p class="leer leise">In dieser Auswahl steht noch kein Artikel.</p>
+  <p class="leer leise">In dieser Auswahl steht kein Artikel.</p>
 {:else if liste}
   <div class="raster">
     {#each liste.kacheln as k (k.artikel.kennung)}

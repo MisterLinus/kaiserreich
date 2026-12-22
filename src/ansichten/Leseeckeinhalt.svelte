@@ -107,6 +107,10 @@
       return { ...e, spitznamen: s };
     });
 
+  /** 0.4.2: Artikel direkt im Ordner suchen und hineinlegen. */
+  const inOrdner = (o: Leseordner, a: Kurz) =>
+    aendere(`In Ordner „${o.name}“ gelegt`, (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === o.name ? { ...x, artikel: [...x.artikel.filter((k) => k !== a.kennung), a.kennung] } : x)) }));
+
   function legeAn(e: SubmitEvent) {
     e.preventDefault();
     const name = neuerOrdner.trim();
@@ -134,7 +138,7 @@
   <p class="leise">Lädt …</p>
 {:else}
   <div class="ecke">
-    <section>
+    <section data-ordner=":favoriten" tabindex="-1">
       <svelte:element this={`h${stufe}`}><Zeichen name="stern" /> Favoriten <span class="zahl">· {favoriten.length}</span></svelte:element>
       {#if favoriten.length === 0}<p class="leise klein">Mit „Merken“ oben in einem Artikel landet er hier.</p>{/if}
       <ul class="liste">
@@ -144,13 +148,14 @@
 
     <section>
       <svelte:element this={`h${stufe}`}><Zeichen name="buch" /> Ordner <span class="zahl">· {ordner.length}</span></svelte:element>
-      {#if ordner.length === 0}<p class="leise klein">Noch keine. Artikel legst du unten in einem Artikel unter „Meine Lese-Ecke“ hinein.</p>{/if}
+      {#if ordner.length === 0}<p class="leise klein">Noch keine. Leg unten einen an; Artikel suchst du dann direkt im Ordner oder legst sie mit „Merken“ hinein.</p>{/if}
       {#each ordner as o (o.name)}
         <details class="ordner" open data-ordner={o.name} class:ziel={o.name === zielordner} tabindex="-1">
           <summary>
             <strong>{o.name}</strong>
             <span class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}</span>
           </summary>
+          <div class="hinein"><Artikelwahl {bereich} beschriftung={`Artikel in Ordner „${o.name}“ legen`} platzhalter="Artikel suchen und hineinlegen …" ohne={o.artikel} ohneText="liegt schon darin" onwahl={(a) => inOrdner(o, a)} /></div>
           <ul class="liste">
             {#each o.artikel as k (k)}<li>{@render verweis(k)} {@render weg(`${artikel(k)?.titel ?? "Artikel"} aus Ordner „${o.name}“ entfernen`, () => ausOrdner(o, k))}</li>{/each}
           </ul>
@@ -167,7 +172,7 @@
       </form>
     </section>
 
-    <section>
+    <section data-ordner=":notizen" tabindex="-1">
       <svelte:element this={`h${stufe}`}><Zeichen name="stift" /> Notizen <span class="zahl">· {notizen.length}</span></svelte:element>
       {#if notizen.length === 0 && offen !== "neu"}<p class="leise klein">Schreib hier eine Notiz, frei oder zu einem Artikel. Unten in jedem Artikel geht es auch.</p>{/if}
       {#snippet notizfeld()}
@@ -343,6 +348,9 @@
   .ordner.ziel {
     border-color: var(--akzent);
     box-shadow: 0 0 0 1px var(--akzent);
+  }
+  .hinein {
+    margin: var(--abstand-2) 0;
   }
   .ordner summary {
     display: flex;

@@ -65,7 +65,7 @@ fn main() {
 
         let groesste = u.kategorien.iter().max_by_key(|k| k.anzahl).expect("eine Kategorie");
         let t = Instant::now();
-        let anfrage = Listenanfrage { kategorie: groesste.kennung.clone(), unter: None, stand: None, sortierung: Default::default(), seite: 1, je_seite: 15 };
+        let anfrage = Listenanfrage { kategorie: groesste.kennung.clone(), unter: None, merkmale: Default::default(), sortierung: Default::default(), seite: 1, je_seite: 15 };
         let l = w.liste(&anfrage);
         println!("  Liste „{}“ ({} Artikel), erste Seite: {}", groesste.name, groesste.anzahl, ms(t.elapsed()));
         drop(l);

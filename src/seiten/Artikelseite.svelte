@@ -22,6 +22,7 @@
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Merkwahl from "../ansichten/Merkwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
   import {
@@ -164,18 +165,6 @@
   $effect(() => {
     if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
   });
-  const favorit = $derived(leseecken[bereich]?.favoriten?.includes(kennung) ?? false);
-
-  async function schalteFavorit() {
-    const an = !favorit;
-    const aendern = (e: { favoriten?: string[] }) => ({ ...e, favoriten: an ? [...(e.favoriten ?? []), kennung] : (e.favoriten ?? []).filter((k) => k !== kennung) });
-    try {
-      const vorher = await aendereLeseecke(bereich, aendern);
-      z.verlauf.merke({ name: an ? "Gemerkt" : "Nicht mehr gemerkt", zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
-    } catch (f) {
-      z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
-    }
-  }
 
   /** Die Mitglieder als Zeilen einer Tabelle: Über, Rolle und Zeit. */
   function mitgliederzeilen(liste: Mitglied[], mitRolle: boolean, mitZeit: boolean): Listenzeile[] {
@@ -445,9 +434,7 @@
           {/if}
           <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => (leser.steckbrief = !leser.steckbrief)}>Steckbrief</Knopf>
         {/if}
-        <Knopf art="still" aria-pressed={favorit} onclick={schalteFavorit} title={favorit ? "Aus den Favoriten nehmen" : "In der Lese-Ecke merken"}>
-          <span class="stern" class:an={favorit}><Zeichen name="stern" /></span> {favorit ? "Gemerkt" : "Merken"}
-        </Knopf>
+        <Merkwahl {bereich} {kennung} />
         {#if a.ist_stammbaum}
           <Knopf art="haupt" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
         {:else if a.ist_historik}

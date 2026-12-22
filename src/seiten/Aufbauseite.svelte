@@ -9,7 +9,8 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { benenneUnterUm, fehlertext, ladeAufbau, speichereAufbau, type Aufbau, type Aufbaukategorie, type Aufbaustand, type Felddef, type Feldart } from "../lib/kern";
+  import UnterZusammenlegen from "../ansichten/UnterZusammenlegen.svelte";
+  import { benenneUnterUm, fehlertext, KACHELZEICHEN, ladeAufbau, speichereAufbau, verschiebeUnter, zeichenFuer, type Aufbau, type Aufbaukategorie, type Aufbaustand, type Felddef, type Feldart } from "../lib/kern";
   import { kategorieseite, ladeUebersicht, symbol, symbolname, SYMBOLNAMEN, symbolschluessel, symbolUrl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -134,6 +135,26 @@
 
   // Ziehen und Ablegen, für Kategorien, Unter-Kategorien und Felder.
   let gezogen = $state<{ liste: string; von: number } | null>(null);
+  const ziehtUnter = $derived(!!gezogen?.liste.startsWith("unter-"));
+  /** Eine Kategorie links nimmt andere Kategorien (ordnen) und Unter-Kategorien (umziehen) an. */
+  function kategorieziel(i: number) {
+    const ordnen = ziehbar("kategorien", i, ordneKategorie);
+    return {
+      ...ordnen,
+      ondragover: (e: DragEvent) => {
+        if (ziehtUnter && i !== aktiv) e.preventDefault();
+        else ordnen.ondragover(e);
+      },
+      ondrop: (e: DragEvent) => {
+        if (!gezogen || !ziehtUnter) return ordnen.ondrop(e);
+        if (i === aktiv) return;
+        e.preventDefault();
+        const von = gezogen.von;
+        gezogen = null;
+        void zieheUnterNach(von, kategorien[i]);
+      },
+    };
+  }
   function ziehbar(liste: string, i: number, ordne: (von: number, nach: number) => void) {
     return {
       draggable: true,
@@ -217,6 +238,52 @@
     }
   }
 
+  /** Lädt nach einem Schritt am Kern neu und bleibt bei derselben Kategorie. */
+  async function ladeNeu(kennung: string) {
+    await lade();
+    aktiv = Math.max(0, kategorien.findIndex((k) => k.kennung === kennung));
+    ladeUebersicht(bereich).catch(() => {});
+  }
+
+  /** 0.4.2: Zieht eine Unter-Kategorie samt Artikeln in eine andere Kategorie. */
+  async function zieheUnterNach(i: number, ziel: Aufbaukategorie) {
+    const quelle = kat;
+    const u = quelle?.unter[i];
+    if (!quelle || !u || !ziel.kennung || ziel.kennung === quelle.kennung) return;
+    // Das Bild, das bisher zum Namen passte, zieht mit.
+    const eigenes = symbolschluessel(quelle.name, u);
+    if (eigenes && eigenes !== symbolschluessel(quelle.name) && !quelle.symbole?.[u]) quelle.symbole = { ...(quelle.symbole ?? {}), [u]: eigenes };
+    await speichere(true);
+    if (status !== "gespeichert") return;
+    const [von, nach, zielname] = [quelle.kennung, ziel.kennung, ziel.name];
+    try {
+      const n = await verschiebeUnter(bereich, von, u, nach);
+      z.verlauf.merke({
+        name: `„${u}“ nach ${zielname} verschoben`,
+        zurueck: async () => {
+          await verschiebeUnter(bereich, nach, u, von, i);
+          await ladeNeu(von);
+        },
+        wieder: async () => {
+          await verschiebeUnter(bereich, von, u, nach);
+          await ladeNeu(von);
+        },
+      });
+      await ladeNeu(von);
+      z.melde(`„${u}“ steht jetzt in ${zielname}${n > 0 ? `, ${n === 1 ? "ein Artikel ist" : `${n} Artikel sind`} mitgezogen` : ""}. Strg+Z nimmt es zurück.`);
+    } catch (f) {
+      fehler = fehlertext(f);
+    }
+  }
+
+  let zusammenlegen = $state(false);
+
+  function setzeZeichen(f: Felddef, wert: string, zeichen: string) {
+    const rest = Object.fromEntries(Object.entries(f.zeichen ?? {}).filter(([w]) => w.trim().toLowerCase() !== wert.trim().toLowerCase()));
+    f.zeichen = { ...rest, [wert]: zeichen };
+    void speichere();
+  }
+
   function loescheUnter(i: number) {
     if (!kat) return;
     kat.unter.splice(i, 1);
@@ -276,8 +343,8 @@
       <section class="liste" aria-label="Kategorien">
         <ol>
           {#each kategorien as k, i (k.kennung || `neu-${i}`)}
-            <li class:aktiv={i === aktiv} class:ziel={gezogen?.liste === "kategorien"} {...ziehbar("kategorien", i, ordneKategorie)}>
-              <button type="button" class="wahl" aria-current={i === aktiv ? "true" : undefined} onclick={() => ((aktiv = i), (offenesFeld = null), (symbolFuer = null))}>
+            <li class:aktiv={i === aktiv} class:ziel={gezogen?.liste === "kategorien" || (ziehtUnter && i !== aktiv)} {...kategorieziel(i)}>
+              <button type="button" class="wahl" aria-current={i === aktiv ? "true" : undefined} onclick={() => ((aktiv = i), (offenesFeld = null), (symbolFuer = null), (zusammenlegen = false))}>
                 <span class="symbol" style:--bild={`url("${symbol(k.name, null, k.symbol)}")`} aria-hidden="true"></span>
                 <span class="name">{k.name}</span>
                 <span class="zahl leise klein">{anzahl(k)}</span>
@@ -330,6 +397,7 @@
 
           <fieldset>
             <legend>Unter-Kategorien</legend>
+            <p class="leise klein">Ziehen ordnet sie. Zieh eine links auf eine andere Kategorie, dann zieht sie samt ihren Artikeln dorthin um.</p>
             <ol class="unterliste">
               {#each kat.unter as u, i (u)}
                 <li {...ziehbar(`unter-${aktiv}`, i, (von, nach) => (verschiebe(kat!.unter, von, nach), speichere()))}>
@@ -348,6 +416,19 @@
                     onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                   />
                   <span class="zahl leise klein">{anzahlUnter(kat, u)}</span>
+                  <select
+                    class="umzug"
+                    aria-label={`${u} in eine andere Kategorie verschieben`}
+                    value=""
+                    onchange={(e) => {
+                      const ziel = kategorien.find((k) => k.kennung === e.currentTarget.value);
+                      e.currentTarget.value = "";
+                      if (ziel) void zieheUnterNach(i, ziel);
+                    }}
+                  >
+                    <option value="">Verschieben …</option>
+                    {#each kategorien.filter((k) => k.kennung && k.kennung !== kat!.kennung) as k (k.kennung)}<option value={k.kennung}>nach {k.name}</option>{/each}
+                  </select>
                   <span class="pfeile">
                     <button type="button" aria-label={`${u} nach oben`} disabled={i === 0} onclick={() => (verschiebe(kat!.unter, i, i - 1), speichere())}>▲</button>
                     <button type="button" aria-label={`${u} nach unten`} disabled={i === kat.unter.length - 1} onclick={() => (verschiebe(kat!.unter, i, i + 1), speichere())}>▼</button>
@@ -361,7 +442,23 @@
             <form class="neu" onsubmit={legeUnterAn}>
               <input bind:value={neueUnter} aria-label="Name der neuen Unter-Kategorie" placeholder="Neue Unter-Kategorie" />
               <Knopf art="neben" type="submit" disabled={!neueUnter.trim()}><Zeichen name="plus" /> Hinzufügen</Knopf>
+              {#if kat.kennung && kat.unter.length > 1 && !zusammenlegen}<Knopf art="still" onclick={() => (zusammenlegen = true)}>Zwei zusammenlegen …</Knopf>{/if}
             </form>
+            {#if zusammenlegen && kat.kennung}
+              {@const kennung = kat.kennung}
+              {#key kennung}
+                <UnterZusammenlegen
+                  {bereich}
+                  {kat}
+                  sichere={async () => {
+                    await speichere(true);
+                    return status === "gespeichert";
+                  }}
+                  nach={() => ladeNeu(kennung)}
+                  onschliessen={() => (zusammenlegen = false)}
+                />
+              {/key}
+            {/if}
           </fieldset>
 
           <fieldset>
@@ -406,6 +503,24 @@
                             }}
                           />
                         </label>
+                      {/if}
+                      {#if f.art === "auswahl" && f.optionen?.length}
+                        <div class="feld breit" role="group" aria-label="Zeichen auf den Kacheln">
+                          <span>Zeichen auf den Kacheln</span>
+                          <span class="haken-reihe">
+                            {#each f.optionen as o (o)}
+                              {@const jetzt = zeichenFuer(f, o)}
+                              <label class="zeichenwahl">
+                                {#if jetzt}<Zeichen name={jetzt} />{/if}
+                                {o}
+                                <select aria-label={`Zeichen für ${o}`} value={jetzt ?? "keins"} onchange={(e) => setzeZeichen(f, o, e.currentTarget.value)}>
+                                  <option value="keins">Keines</option>
+                                  {#each KACHELZEICHEN as k (k.wert)}<option value={k.wert}>{k.anzeige}</option>{/each}
+                                </select>
+                              </label>
+                            {/each}
+                          </span>
+                        </div>
                       {/if}
                       {#if f.art === "verweis"}
                         <div class="feld breit" role="group" aria-label="Zeigt auf">
@@ -487,6 +602,20 @@
     align-items: center;
     gap: var(--abstand-1);
     border-radius: var(--ecke-1);
+  }
+  .liste li.ziel {
+    outline: 1px dashed var(--akzent);
+    outline-offset: -2px;
+  }
+  .umzug {
+    max-width: 8.5rem;
+    font-size: var(--text-klein);
+  }
+  .zeichenwahl {
+    display: inline-flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    color: var(--text);
   }
   .liste li.aktiv {
     background: var(--flaeche-3);

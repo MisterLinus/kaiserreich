@@ -1345,6 +1345,25 @@ export interface Kurz {
   tot?: boolean;
   /** Gibt es den Artikel im gewählten Weltjahr nicht: „gegründet 1260 n.d.g.K“. */
   zeithinweis?: string | null;
+  /** Kleines Zeichen im Bild, etwa für „aufgelöst“ (0.4.2). */
+  zeichen?: { zeichen: Kachelzeichen; text: string };
+}
+
+/** Zeichen auf Kacheln, wie in `aufbau.toml` unter `zeichen`. */
+export type Kachelzeichen = "aufgeloest" | "zerstoert" | "ausgeloescht" | "verschollen" | "vergangenheit";
+export const KACHELZEICHEN: { wert: Kachelzeichen; anzeige: string }[] = [
+  { wert: "aufgeloest", anzeige: "Aufgelöst" },
+  { wert: "zerstoert", anzeige: "Zerstört" },
+  { wert: "ausgeloescht", anzeige: "Ausgelöscht" },
+  { wert: "verschollen", anzeige: "Verschollen" },
+  { wert: "vergangenheit", anzeige: "Vergangenheit" },
+];
+/** Das geltende Zeichen eines Werts, wie `Felddef::zeichen_fuer` im Kern. */
+export function zeichenFuer(feld: Felddef, wert: string): Kachelzeichen | null {
+  const form = (t: string) => t.trim().toLowerCase();
+  const eigenes = Object.entries(feld.zeichen ?? {}).find(([w]) => form(w) === form(wert));
+  if (eigenes) return KACHELZEICHEN.find((k) => k.wert === eigenes[1])?.wert ?? null;
+  return feld.kennung === "status" ? (KACHELZEICHEN.find((k) => form(k.anzeige) === form(wert))?.wert ?? null) : null;
 }
 export interface Kategorieinfo {
   kennung: string;
@@ -1365,10 +1384,29 @@ export interface Uebersicht {
   kalender: Bezug[];
   standardkalender: string | null;
 }
+/** Was in der Filterleiste gewählt ist (0.4.2). Alles muss zugleich gelten. */
+export interface Merkmale {
+  stand?: string | null;
+  bild?: boolean | null;
+  datum?: boolean | null;
+  /** Feld → Wert, bei Verweisen die Kennung des Ziels. */
+  felder?: Record<string, string>;
+}
+export const merkmaleLeer = (m: Merkmale | undefined) => !m || (m.stand == null && m.bild == null && m.datum == null && Object.keys(m.felder ?? {}).length === 0);
+
+/** Was die Filterleiste anbietet, mit Anzahlen. */
+export interface Listenfilter {
+  felder: { kennung: string; name: string; werte: Filterwert[] }[];
+  staende: Filterwert[];
+  mit_bild: number;
+  ohne_bild: number;
+  mit_datum: number;
+  ohne_datum: number;
+}
 export interface Listenanfrage {
   kategorie: string;
   unter?: string | null;
-  stand?: string | null;
+  merkmale?: Merkmale;
   sortierung?: Sortierung;
   seite?: number;
   je_seite?: number;
@@ -1384,6 +1422,7 @@ export interface Liste {
   artikel: number;
   seite: number;
   seiten: number;
+  filter?: Listenfilter;
 }
 export interface Zufallskarte {
   quelle: string;
@@ -1562,6 +1601,8 @@ export interface Suchanfrage {
   wert: string | null;
   ab: number;
   anzahl: number;
+  /** Weitere Filter aus der Filterleiste einer Kategorie. */
+  merkmale?: Merkmale;
 }
 
 export const LEERE_SUCHE: Suchanfrage = { text: "", umfang: "titel_und_text", kategorie: null, unter: null, tags: [], sicht: "alle", feld: null, wert: null, ab: 0, anzahl: 25 };
@@ -2202,6 +2243,8 @@ export interface Felddef {
   mit_rolle?: boolean;
   vorschlaege?: boolean;
   geheim?: boolean;
+  /** Zeichen auf Kacheln je Wert; „keins“ zeigt keines. */
+  zeichen?: Record<string, string>;
   [weiteres: string]: unknown;
 }
 
@@ -2236,6 +2279,30 @@ export interface Aufbaustand {
 export const ladeAufbau = (id: string) => invoke<Aufbaustand>("wiki_aufbau", { id });
 export const speichereAufbau = (id: string, aufbau: Aufbau) => invoke<Aufbaustand>("wiki_aufbau_speichern", { id, aufbau });
 export const benenneUnterUm = (id: string, typ: string, alt: string, neu: string) => invoke<number>("wiki_unter_umbenennen", { id, typ, alt, neu });
+/** Zieht eine Unter-Kategorie samt Artikeln in eine andere Kategorie. */
+export const verschiebeUnter = (id: string, von: string, unter: string, nach: string, stelle: number | null = null) =>
+  invoke<number>("wiki_unter_verschieben", { id, von, unter, nach, stelle });
+
+/** Zwei Unter-Kategorien werden eine; ein Feld hält die alte Einteilung fest. */
+export interface Zusammenlegung {
+  kategorie: string;
+  bleibt: string;
+  weg: string;
+  feld: string;
+  wert_bleibt: string;
+  wert_weg: string;
+}
+export interface Zusammenvorschau {
+  bleibt: string[];
+  weg: string[];
+  feld_neu: boolean;
+  schon_gesetzt: string[];
+}
+/** Was Strg+Z braucht; die Oberfläche reicht es nur zurück. */
+export type Zusammenrueckweg = { kategorie: string; [weiteres: string]: unknown };
+export const zusammenlegenVorschau = (id: string, auftrag: Zusammenlegung) => invoke<Zusammenvorschau>("wiki_zusammenlegen_vorschau", { id, auftrag });
+export const legeZusammen = (id: string, auftrag: Zusammenlegung) => invoke<Zusammenrueckweg>("wiki_zusammenlegen", { id, auftrag });
+export const nimmZusammenlegungZurueck = (id: string, rueckweg: Zusammenrueckweg) => invoke<number>("wiki_zusammenlegen_zurueck", { id, rueckweg });
 export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, unter: string | null) =>
   invoke<number>("wiki_artikel_umhaengen", { id, kennungen, typ, unter });
 

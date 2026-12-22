@@ -13,12 +13,16 @@ pub mod verlinkung;
 pub mod darstellung;
 pub mod schreiben;
 pub mod familien;
+pub mod filter;
+pub mod unterkategorien;
 pub mod geloescht;
 pub mod historik;
 pub mod kalender;
 pub mod stammbaum;
 pub mod statistik;
 pub mod suche;
+#[cfg(test)]
+mod aufraeumen_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod verzeichnis;
@@ -221,6 +225,17 @@ pub struct Kurz {
     pub tot: bool,
     /// Gibt es den Artikel im gewählten Weltjahr nicht: „gegründet 1260 n.d.g.K“.
     pub zeithinweis: Option<String>,
+    /// Kleines Zeichen im Bild, etwa für „aufgelöst“ (0.4.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zeichen: Option<Kachelzeichen>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kachelzeichen {
+    /// Eines aus [`crate::aufbau::KACHELZEICHEN`].
+    pub zeichen: String,
+    /// Der Wert, für den es steht.
+    pub text: String,
 }
 
 /// Was die Ansichten aus Verzeichnis und Aufbau gemeinsam brauchen.
@@ -332,7 +347,16 @@ impl<'a> Wiki<'a> {
             untereintraege: self.kinder.get(&e.kennung).map_or(0, Vec::len),
             tot: e.tot,
             zeithinweis: self.zeithinweis(e),
+            zeichen: self.kachelzeichen(e),
         }
+    }
+
+    fn kachelzeichen(&self, e: &Eintrag) -> Option<Kachelzeichen> {
+        let kat = self.aufbau.kategorie(&e.typ)?;
+        kat.felder.iter().filter(|f| f.kennung == "status" || !f.zeichen.is_empty()).find_map(|f| {
+            let (_, werte) = e.such.felder.iter().find(|(k, _)| *k == f.kennung)?;
+            werte.iter().find_map(|w| f.zeichen_fuer(w).map(|z| Kachelzeichen { zeichen: z.to_string(), text: w.trim().to_string() }))
+        })
     }
 
     fn bezug(&self, kennung: &Kennung) -> Option<Bezug> {
@@ -435,9 +459,9 @@ impl<'a> Wiki<'a> {
         let passt = |e: &Eintrag| {
             e.typ == anfrage.kategorie
                 && anfrage.unter.as_ref().is_none_or(|u| e.unter.as_deref().unwrap_or("") == u)
-                && anfrage.stand.as_ref().is_none_or(|s| e.stand.as_deref() == Some(s.as_str()))
         };
-        let menge: Vec<&Eintrag> = self.verzeichnis.eintraege().filter(|e| passt(e) && !self.faellt_weg(e)).collect();
+        let basis: Vec<&Eintrag> = self.verzeichnis.eintraege().filter(|e| passt(e) && !self.faellt_weg(e)).collect();
+        let (menge, filter) = self.filtere(&basis, &anfrage.kategorie, &anfrage.merkmale);
         let drin: HashSet<&Kennung> = menge.iter().map(|e| &e.kennung).collect();
         let mut kinder: HashMap<&Kennung, Vec<&Eintrag>> = HashMap::new();
         let mut oben = Vec::new();
@@ -481,7 +505,7 @@ impl<'a> Wiki<'a> {
                 self.kachel(e, &kinder, anfrage.sortierung, gehoert_zu, &mut besucht)
             })
             .collect();
-        Liste { kacheln, gesamt, artikel: menge.len(), seite: seite as u32, seiten: seiten as u32 }
+        Liste { kacheln, gesamt, artikel: menge.len(), seite: seite as u32, seiten: seiten as u32, filter }
     }
 
     fn kachel(
@@ -954,8 +978,9 @@ pub struct Listenanfrage {
     pub kategorie: String,
     #[serde(default)]
     pub unter: Option<String>,
+    /// Die Filterleiste der Kategorie (0.4.2).
     #[serde(default)]
-    pub stand: Option<String>,
+    pub merkmale: filter::Merkmale,
     #[serde(default)]
     pub sortierung: Sortierung,
     #[serde(default = "eins")]
@@ -986,6 +1011,8 @@ pub struct Liste {
     pub artikel: usize,
     pub seite: u32,
     pub seiten: u32,
+    /// Was sich hier filtern lässt, mit Anzahlen.
+    pub filter: filter::Listenfilter,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
