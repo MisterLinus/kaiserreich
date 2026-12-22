@@ -17,7 +17,6 @@
 //! den Artikeln, auf die verwiesen wird.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
 
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +81,7 @@ impl Arbeitsbereich {
             u.name = u.name.split_whitespace().collect::<Vec<_>>().join(" ");
         }
         let text = toml::to_string_pretty(&v).map_err(|e| Fehler::AufbauUngueltig(e.to_string()))?;
-        fs::create_dir_all(&self.ordner).map_err(Fehler::datei(&self.ordner))?;
+        crate::platte::create_dir_all(&self.ordner).map_err(Fehler::datei(&self.ordner))?;
         ablage::schreibe_atomar(&self.ordner.join(DATEI), text.as_bytes())
     }
 }

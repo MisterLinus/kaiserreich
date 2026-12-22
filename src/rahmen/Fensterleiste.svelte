@@ -125,7 +125,7 @@
   }
   .leiste.versteckt {
     position: fixed;
-    inset: 0 0 auto 0;
+    inset: var(--testband) 0 auto 0;
     z-index: 20;
     box-shadow: var(--schatten-1);
     transform: translateY(-100%);
@@ -133,7 +133,7 @@
   }
   .rand {
     position: fixed;
-    inset: 0 0 auto 0;
+    inset: var(--testband) 0 auto 0;
     /* Schmal, damit die Tabs darunter bis fast ganz oben klickbar bleiben. */
     height: 3px;
     z-index: 19;

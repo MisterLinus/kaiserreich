@@ -595,7 +595,7 @@ impl Datenordner {
         }
         self.stelle_wurzel_sicher()?;
         let ordner = self.hintergrund_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let endung = quelle.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung);
@@ -615,7 +615,7 @@ impl Datenordner {
         }
         self.stelle_wurzel_sicher()?;
         let ordner = self.schrift_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let endung = quelle.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung);

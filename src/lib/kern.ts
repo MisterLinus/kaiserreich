@@ -2785,11 +2785,51 @@ export function hoere<T>(
     | "geraetekonflikte"
     | "feedback"
     | "leseecken"
-    | "abgemeldet",
+    | "abgemeldet"
+    | "testweltlauf",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
 }
+
+/* Testversion (0.5.0, Schritt 1): eine Kopie der Welt zum Ausprobieren. */
+export type Testauftrag = "auffrischen" | "zuruecksetzen";
+export interface Testkopie {
+  vom: string;
+  dateien: number;
+  bytes: number;
+}
+export interface Teststand {
+  schritt: number;
+  version: string;
+  ordner: string;
+  quelle: string | null;
+  auftrag: Testauftrag | null;
+  testwelt: Testkopie | null;
+  anfang: Testkopie | null;
+  offen: boolean;
+}
+export interface Testlauf {
+  was: string;
+  fertig: number;
+  gesamt: number;
+}
+export interface Testpunkt {
+  geht?: boolean | null;
+  notiz: string;
+}
+export interface Testprotokoll {
+  punkte: Record<string, Testpunkt>;
+  sonstiges: string;
+}
+/** Liefert nichts, wenn das die gewöhnliche App ist. */
+export const ladeTeststand = () => invoke<Teststand | null>("testversion_stand");
+/** Startet neu und erledigt dabei den Auftrag; ohne Auftrag geht es einfach weiter. */
+export const starteTestweltNeu = (auftrag: Testauftrag | null) => invoke<void>("testwelt_neustart", { auftrag });
+export const fuehreTestauftragAus = (auftrag: Testauftrag) => invoke<void>("testwelt_ausfuehren", { auftrag });
+export const brichTestauftragAb = () => invoke<void>("testwelt_abbrechen");
+export const ladeTestprotokoll = () => invoke<Testprotokoll>("testprotokoll");
+export const speichereTestprotokoll = (protokoll: Testprotokoll) => invoke<void>("testprotokoll_speichern", { protokoll });
 
 /* Vermittlungsdienst (Schritt 12a): Server-Übersicht und Rück-Sicherungen. */
 export interface Dienstuebersicht {

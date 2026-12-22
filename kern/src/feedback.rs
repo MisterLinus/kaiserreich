@@ -291,7 +291,7 @@ impl Datenordner {
     pub fn loesche_feedback(&self, id: &str) -> Ergebnis<()> {
         let o = self.feedbackordner(id)?;
         if o.exists() {
-            std::fs::remove_dir_all(&o).map_err(Fehler::datei(&o))?;
+            crate::platte::remove_dir_all(&o).map_err(Fehler::datei(&o))?;
             ablage::vermerke_aenderung();
         }
         Ok(())

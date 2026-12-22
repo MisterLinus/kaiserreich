@@ -455,7 +455,7 @@
 <style>
   .ladebalken {
     position: fixed;
-    top: 0;
+    top: var(--testband);
     left: 0;
     right: 0;
     z-index: 50;
@@ -482,7 +482,7 @@
   }
   .schleier {
     position: fixed;
-    inset: 0;
+    inset: var(--testband) 0 0 0;
     z-index: 50;
     display: flex;
     justify-content: center;
@@ -502,7 +502,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: calc(100vh - var(--testband));
     overflow: hidden;
   }
   .meldung {

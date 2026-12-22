@@ -400,7 +400,7 @@ pub fn ebenen_zu(bild: &Path) -> PathBuf {
 pub fn uebernimm_ebenen(quelle: &Path, ziel: &Path) -> usize {
     let ordner = ebenen_zu(ziel);
     if ordner.is_dir() {
-        let _ = fs::remove_dir_all(&ordner);
+        let _ = crate::platte::remove_dir_all(&ordner);
     }
     let kandidaten = [ebenen_zu(quelle), ebenen_zu(&quelle.with_extension(""))];
     let Some(gefunden) = kandidaten.iter().find(|p| p.is_dir()) else { return 0 };
@@ -408,7 +408,7 @@ pub fn uebernimm_ebenen(quelle: &Path, ziel: &Path) -> usize {
     let mut anzahl = 0;
     for pfad in eintraege.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
         let Some(name) = pfad.file_name().and_then(|n| ebenen_name(&n.to_string_lossy())) else { continue };
-        if fs::create_dir_all(&ordner).is_ok() && ablage::uebernimm(&pfad, &ordner.join(name), ablage::Zustand::WieAmPlatz).is_ok() {
+        if crate::platte::create_dir_all(&ordner).is_ok() && ablage::uebernimm(&pfad, &ordner.join(name), ablage::Zustand::WieAmPlatz).is_ok() {
             anzahl += 1;
         }
     }
@@ -444,7 +444,7 @@ pub fn speichere(bild: &Path, effekte: Vec<Effekt>) -> Ergebnis<Vec<Effekt>> {
     let effekte = bereinige(effekte);
     if effekte.is_empty() {
         if datei.is_file() {
-            fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
+            crate::platte::remove_file(&datei).map_err(Fehler::datei(&datei))?;
         }
         return Ok(effekte);
     }
@@ -467,7 +467,7 @@ pub fn uebernimm(quelle: &Path, ziel: &Path) -> bool {
     let Some(gefunden) = kandidaten.iter().find(|p| p.is_file()) else {
         // Lag an diesem Platz früher ein Bild mit Effekten, gelten sie nicht
         // für das neue Bild gleichen Namens.
-        let _ = fs::remove_file(datei_zu(ziel));
+        let _ = crate::platte::remove_file(datei_zu(ziel));
         return false;
     };
     match lies_datei(gefunden) {

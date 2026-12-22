@@ -113,7 +113,7 @@ impl Fehlerbericht {
     }
 
     fn schreibe(&self, eintraege: &[Eintrag]) -> std::io::Result<()> {
-        fs::create_dir_all(&self.ordner)?;
+        crate::platte::create_dir_all(&self.ordner)?;
         let mut text = String::new();
         // In der Datei steht der älteste Eintrag oben.
         for eintrag in eintraege.iter().rev() {
@@ -123,11 +123,11 @@ impl Fehlerbericht {
             }
         }
         let hilfsdatei = self.ordner.join(format!(".{DATEI}.tmp"));
-        let mut datei = fs::File::create(&hilfsdatei)?;
+        let mut datei = crate::platte::erstelle(&hilfsdatei)?;
         datei.write_all(text.as_bytes())?;
         datei.sync_all()?;
         drop(datei);
-        fs::rename(&hilfsdatei, self.datei())
+        crate::platte::rename(&hilfsdatei, self.datei())
     }
 
     /// Hält einen Fehler fest. Tritt derselbe Fehler direkt noch einmal
@@ -159,7 +159,7 @@ impl Fehlerbericht {
     pub fn leere(&self) -> Ergebnis<()> {
         let _sperre = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
         let datei = self.datei();
-        match fs::remove_file(&datei) {
+        match crate::platte::remove_file(&datei) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(quelle) => Err(Fehler::Datei { pfad: datei, quelle }),
@@ -180,7 +180,7 @@ impl Fehlerbericht {
     /// Merkt sich, dass der Bericht bis jetzt angesehen wurde.
     pub fn merke_gesehen(&self) {
         if self.ordner.is_dir() {
-            let _ = fs::write(self.ordner.join(GESEHEN), jetzt().to_string());
+            let _ = crate::platte::write(self.ordner.join(GESEHEN), jetzt().to_string());
         }
     }
 
@@ -215,7 +215,7 @@ impl Fehlerbericht {
 
     /// Speichert den Bericht bereinigt als Textdatei an einen gewählten Ort.
     pub fn speichere_als(&self, ziel: &Path) -> Ergebnis<()> {
-        fs::write(ziel, self.als_text_bereinigt()).map_err(Fehler::datei(ziel))
+        crate::platte::write(ziel, self.als_text_bereinigt()).map_err(Fehler::datei(ziel))
     }
 }
 

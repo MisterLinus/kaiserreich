@@ -193,7 +193,7 @@ pub fn berichtsinhalt(daten: &Datenordner, system: &Systemangaben) -> Vec<Berich
 /// Schreibt die Dateien als Zip-Datei.
 pub fn schreibe_zip(dateien: &[Berichtsdatei], ziel: &Path) -> Ergebnis<()> {
     let archivfehler = |e: zip::result::ZipError| Fehler::Archiv { pfad: ziel.to_path_buf(), grund: e.to_string() };
-    let datei = fs::File::create(ziel).map_err(Fehler::datei(ziel))?;
+    let datei = crate::platte::erstelle(ziel).map_err(Fehler::datei(ziel))?;
     let mut zip = ZipWriter::new(datei);
     let optionen = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for d in dateien {

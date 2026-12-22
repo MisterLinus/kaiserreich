@@ -430,7 +430,7 @@ impl Datenordner {
             return Ok(());
         }
         if let Some(o) = self.leisedatei().parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(
             &self.leisedatei(),
@@ -674,7 +674,7 @@ impl Datenordner {
             let mut z = alt;
             z.konten = neue_zeiten;
             if let Some(o) = self.zeitendatei().parent() {
-                std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
             }
             self.schreibe_zeiten(&z)?;
         }
@@ -881,7 +881,7 @@ impl Archivabgleich {
             }
         }
         if let Some(ordner) = ziel.parent() {
-            std::fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+            crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
         }
         ablage::schreibe_atomar(&ziel, bytes)
     }
@@ -903,7 +903,7 @@ impl Archivabgleich {
             }
             let ziel = daten.gesperrt_pfad(teil);
             if let Some(o) = ziel.parent() {
-                std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
             }
             ablage::schreibe_atomar(&ziel, verschlossen)?;
         } else {

@@ -30,7 +30,6 @@
 //! die Dateien in die Hand bekommt, steht nur vor der Verschlüsselung, und
 //! die ist so stark wie das Passwort und die Notfall-Codes.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -648,7 +647,7 @@ impl Datenordner {
             }
         }
         let datei = self.schutz_datei();
-        fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
+        crate::platte::remove_file(&datei).map_err(Fehler::datei(&datei))?;
         krypto::vergiss_schluessel(id);
         Ok(())
     }
@@ -706,6 +705,7 @@ impl Datenordner {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
     use crate::datenordner::Art;
 

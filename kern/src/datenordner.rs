@@ -126,7 +126,7 @@ pub fn datenordner_in(wahl: &Path) -> PathBuf {
 /// Vergisst den selbst gewählten Datenordner. Ab dann gilt wieder der
 /// Standardordner in den Dokumenten.
 pub fn vergiss_datenort(merkdatei: &Path) -> Ergebnis<()> {
-    match fs::remove_file(merkdatei) {
+    match crate::platte::remove_file(merkdatei) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Fehler::datei(merkdatei)(e)),
         _ => Ok(()),
     }
@@ -244,7 +244,7 @@ impl Arbeitsbereich {
             return Ok(());
         };
         let ziel = freier_pfad(&eltern, &dateiname(&self.angaben.name), "");
-        fs::rename(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
+        crate::platte::rename(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
         self.ordner = ziel;
         Ok(())
     }
@@ -343,7 +343,7 @@ impl Datenordner {
         let ordner = freier_pfad(&self.wurzel, &dateiname(&name), "");
         for unterordner in UNTERORDNER {
             let pfad = ordner.join(unterordner);
-            fs::create_dir_all(&pfad).map_err(Fehler::datei(&pfad))?;
+            crate::platte::create_dir_all(&pfad).map_err(Fehler::datei(&pfad))?;
         }
         let bereich = Arbeitsbereich {
             ordner,
@@ -363,7 +363,7 @@ impl Datenordner {
 
     /// Legt den Datenordner mit seiner Erkennungsdatei an, falls er fehlt.
     pub(crate) fn stelle_wurzel_sicher(&self) -> Ergebnis<()> {
-        fs::create_dir_all(&self.wurzel).map_err(Fehler::datei(&self.wurzel))?;
+        crate::platte::create_dir_all(&self.wurzel).map_err(Fehler::datei(&self.wurzel))?;
         let datei = self.wurzel.join(DATENORDNER_DATEI);
         if datei.is_file() {
             let unlesbar = |grund: String| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund };

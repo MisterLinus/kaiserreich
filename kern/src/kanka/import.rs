@@ -1071,7 +1071,7 @@ impl Arbeitsbereich {
         // der Import ab, bleibt die alte vollständig nutzbar (B-36).
         let neu_ordner = kanka.join(NEU_WERDEND);
         if neu_ordner.is_dir() {
-            fs::remove_dir_all(&neu_ordner).map_err(Fehler::datei(&neu_ordner))?;
+            crate::platte::remove_dir_all(&neu_ordner).map_err(Fehler::datei(&neu_ordner))?;
         }
         let mut pruefliste: Vec<Prueffall> = Vec::new();
         let mut ergebnis = Importergebnis::default();
@@ -1114,7 +1114,7 @@ impl Arbeitsbereich {
             match (vorhanden, merk) {
                 (None, None) => {
                     let ordner = self.artikel_ordner().join(&v.ordner);
-                    fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+                    crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
                     let pfad = freier_pfad(&ordner, &dateiname(&v.artikel.kopf.titel), "md");
                     v.artikel.speichere_datei(&pfad)?;
                     stand.eintraege.insert(kennung, Merk { fingerabdruck: v.fingerabdruck, entfernt_behalten: false });
@@ -1203,7 +1203,7 @@ impl Arbeitsbereich {
                 continue;
             }
             if let Some(ordner) = ziel.parent() {
-                fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+                crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
             }
             ablage::uebernimm(quelle, &ziel, ablage::Zustand::WieAmPlatz)?;
             ergebnis.bilder_kopiert += 1;
@@ -1213,10 +1213,10 @@ impl Arbeitsbereich {
         // Erst jetzt ersetzt die neue Prüfliste die alte.
         let alte_fassungen = kanka.join(NEU);
         if alte_fassungen.is_dir() {
-            fs::remove_dir_all(&alte_fassungen).map_err(Fehler::datei(&alte_fassungen))?;
+            crate::platte::remove_dir_all(&alte_fassungen).map_err(Fehler::datei(&alte_fassungen))?;
         }
         if neu_ordner.is_dir() {
-            fs::rename(&neu_ordner, &alte_fassungen).map_err(Fehler::datei(&neu_ordner))?;
+            crate::platte::rename(&neu_ordner, &alte_fassungen).map_err(Fehler::datei(&neu_ordner))?;
         }
         pruefliste.sort_by(|a, b| a.kategorie.cmp(&b.kategorie).then_with(|| a.titel.to_lowercase().cmp(&b.titel.to_lowercase())));
         stand.letzter_import = Some(crate::artikel::kopf::jetzt());
@@ -1392,7 +1392,7 @@ impl Arbeitsbereich {
                     }
                     None => {
                         let ordner = self.artikel_ordner().join(dateiname(&fall.kategorie));
-                        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+                        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
                         freier_pfad(&ordner, &dateiname(&neu.kopf.titel), "md")
                     }
                 };

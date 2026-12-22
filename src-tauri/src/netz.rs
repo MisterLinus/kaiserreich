@@ -40,7 +40,7 @@ pub(crate) struct Github {
 impl Github {
     pub(crate) fn neu(adressen: &Adressen) -> Self {
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-        let agent = ureq::Agent::config_builder()
+        let agent = crate::verbindung::agent(ureq::Agent::config_builder()
             .tls_config(tls)
             .https_only(!adressen.probe)
             .user_agent(format!("Kaiserreich/{APP_VERSION}"))
@@ -48,8 +48,7 @@ impl Github {
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
             .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
-            .build()
-            .new_agent();
+        .build());
         Self { agent, neueste: adressen.neueste.clone() }
     }
 }

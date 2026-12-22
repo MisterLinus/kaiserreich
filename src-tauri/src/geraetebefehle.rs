@@ -432,7 +432,7 @@ pub(crate) async fn geraete_einrichten(
         Ok(a) => a,
         Err(f) => {
             // Ohne Anmeldung bleibt der Ordner, wie er war.
-            let _ = std::fs::remove_file(daten.wurzel.join(kaiserreich_kern::schutz::DATEI));
+            let _ = kaiserreich_kern::platte::remove_file(daten.wurzel.join(kaiserreich_kern::schutz::DATEI));
             return Err(f);
         }
     };

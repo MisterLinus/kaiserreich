@@ -1545,7 +1545,7 @@
   }
   .hintergrund {
     position: fixed;
-    inset: 0;
+    inset: var(--testband) 0 0 0;
     z-index: 50;
     display: grid;
     place-items: center;

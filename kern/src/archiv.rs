@@ -89,11 +89,11 @@ fn archivfehler(pfad: &Path) -> impl Fn(zip::result::ZipError) -> Fehler + '_ {
 /// entsteht unter einem Hilfsnamen und bekommt erst am Ende seinen Namen.
 pub fn packe(ziel: &Path, dateien: &[Datei], beigaben: &[(&str, &[u8])]) -> Ergebnis<()> {
     let ordner = ziel.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+    crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
     let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let hilfsdatei = ordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
     let schreiben = || -> Ergebnis<()> {
-        let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+        let datei = crate::platte::erstelle(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
         let mut zip = ZipWriter::new(datei);
         let art = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for (name, inhalt) in beigaben {
@@ -111,7 +111,7 @@ pub fn packe(ziel: &Path, dateien: &[Datei], beigaben: &[(&str, &[u8])]) -> Erge
         stelle_fertig(&hilfsdatei, ziel)
     };
     schreiben().inspect_err(|_| {
-        let _ = fs::remove_file(&hilfsdatei);
+        let _ = crate::platte::remove_file(&hilfsdatei);
     })
 }
 
@@ -119,10 +119,10 @@ pub fn packe(ziel: &Path, dateien: &[Datei], beigaben: &[(&str, &[u8])]) -> Erge
 /// Platz, an dem verschlüsselt wird, wird es dabei als Ganzes verschlüsselt.
 fn stelle_fertig(hilfsdatei: &Path, ziel: &Path) -> Ergebnis<()> {
     if crate::krypto::schreibschluessel(ziel).is_none() {
-        return fs::rename(hilfsdatei, ziel).map_err(Fehler::datei(ziel));
+        return crate::platte::rename(hilfsdatei, ziel).map_err(Fehler::datei(ziel));
     }
     ablage::uebernimm(hilfsdatei, ziel, ablage::Zustand::WieAmPlatz)?;
-    fs::remove_file(hilfsdatei).map_err(Fehler::datei(hilfsdatei))
+    crate::platte::remove_file(hilfsdatei).map_err(Fehler::datei(hilfsdatei))
 }
 
 /// Ein Archiv zum Lesen: gewöhnlich direkt von der Platte. Nur ein Archiv,
@@ -340,7 +340,7 @@ pub fn probe_auspacken(archiv: &Path, ziel: &Path, ausser: &[&str]) -> Ergebnis<
             continue;
         }
         let platz = ziel.join(&rel);
-        let geschrieben = platz.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&platz, &inhalt)).and_then(|_| fs::read(&platz));
+        let geschrieben = platz.parent().map_or(Ok(()), crate::platte::create_dir_all).and_then(|_| crate::platte::write(&platz, &inhalt)).and_then(|_| fs::read(&platz));
         match geschrieben {
             Ok(zurueck) if zurueck == inhalt => anzahl += 1,
             Ok(_) => abweichungen.push(format!("„{name}“ kam nach dem Auspacken anders zurück.")),
@@ -377,23 +377,23 @@ pub fn fingerabdruck(dateien: &[Datei]) -> Ergebnis<String> {
 /// Kopiert eine Datei so, dass am Ziel nie eine halbe Datei liegt.
 pub fn kopiere(quelle: &Path, ziel: &Path) -> Ergebnis<()> {
     let ordner = ziel.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+    crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
     let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let hilfsdatei = ordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
     // Die Änderungszeit kommt mit, damit die Kopie als derselbe Stand erkennbar bleibt.
     let zeit = fs::metadata(quelle).and_then(|m| m.modified()).ok();
     let setze_zeit = |pfad: &Path| -> std::io::Result<()> {
         match zeit {
-            Some(z) => fs::OpenOptions::new().write(true).open(pfad)?.set_modified(z),
+            Some(z) => crate::platte::setze_zeit(pfad, z),
             None => Ok(()),
         }
     };
     ablage::probe_scheitern()
-        .and_then(|_| fs::copy(quelle, &hilfsdatei))
+        .and_then(|_| crate::platte::copy(quelle, &hilfsdatei))
         .and_then(|_| setze_zeit(&hilfsdatei))
-        .and_then(|_| fs::rename(&hilfsdatei, ziel))
+        .and_then(|_| crate::platte::rename(&hilfsdatei, ziel))
         .map_err(|quelle| {
-        let _ = fs::remove_file(&hilfsdatei);
+        let _ = crate::platte::remove_file(&hilfsdatei);
         Fehler::Datei { pfad: ziel.to_path_buf(), quelle }
     })
 }

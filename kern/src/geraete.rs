@@ -456,7 +456,7 @@ impl Datenordner {
     fn schreibe_geraete(&self, name: &str, wert: &impl Serialize) -> Ergebnis<()> {
         let d = self.geraete_datei(name);
         if let Some(o) = d.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(&d, &serde_json::to_vec(wert).expect("immer schreibbar"))
     }
@@ -477,7 +477,7 @@ impl Datenordner {
     /// Vergisst den Abgleich auf diesem Gerät (die Dateien bleiben).
     pub fn vergiss_geraeteabgleich(&self) {
         for n in [BASIS, INDEX] {
-            let _ = std::fs::remove_file(self.geraete_datei(n));
+            let _ = crate::platte::remove_file(self.geraete_datei(n));
         }
     }
 
@@ -676,7 +676,7 @@ impl Datenordner {
         }
         let ziel = self.wurzel.join(rel);
         if let Some(o) = ziel.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(&ziel, bytes)
     }
@@ -723,7 +723,7 @@ impl Datenordner {
         if let Some(i) = alle.iter().position(|e| e.id == id) {
             let e = alle.remove(i);
             if let Some(o) = self.wurzel.join(&e.ablage).parent() {
-                let _ = std::fs::remove_dir_all(o);
+                let _ = crate::platte::remove_dir_all(o);
             }
             self.schreibe_geraete(ERSETZT_LISTE, &alle)?;
         }
@@ -845,7 +845,7 @@ impl Datenordner {
         let schutz = schutz::aus_hex(&k.schutz).ok_or_else(|| Fehler::Dienst { grund: "Der Kasten ist beschädigt.".into() })?;
         self.stelle_wurzel_sicher()?;
         let ziel = self.wurzel.join(schutz::DATEI);
-        std::fs::write(&ziel, schutz).map_err(Fehler::datei(&ziel))?;
+        crate::platte::write(&ziel, schutz).map_err(Fehler::datei(&ziel))?;
         Ok(k.zugang)
     }
 

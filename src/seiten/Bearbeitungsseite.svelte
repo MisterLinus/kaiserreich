@@ -1709,7 +1709,7 @@
   }
   .menuehintergrund {
     position: fixed;
-    inset: 0;
+    inset: var(--testband) 0 0 0;
     z-index: 40;
   }
   .vorschlagsmenue {
@@ -1951,7 +1951,7 @@
   }
   .stufenhintergrund {
     position: fixed;
-    inset: 0;
+    inset: var(--testband) 0 0 0;
     z-index: 5;
   }
   .stufenliste {

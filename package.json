@@ -1,10 +1,11 @@
 {
   "name": "kaiserreich",
-  "version": "0.4.7",
+  "version": "0.5.0-test.1",
   "description": "Kaiserreich – lokale Wiki-App für Pen-&-Paper-Welten",
   "private": true,
   "type": "module",
   "scripts": {
+    "testversion": "node skripte/testversion-bauen.mjs",
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",

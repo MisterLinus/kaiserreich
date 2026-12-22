@@ -607,7 +607,7 @@
 <style>
   .decke {
     position: absolute;
-    inset: var(--leistenhoehe) 0 0 0;
+    inset: calc(var(--leistenhoehe) + var(--testband)) 0 0 0;
     z-index: 20;
     display: grid;
     /* Die Zeile darf nicht höher werden als das Fenster, sonst rutschen die Knöpfe unten hinaus. */

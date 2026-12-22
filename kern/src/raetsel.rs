@@ -930,7 +930,7 @@ impl Datenordner {
                 self.bereite_raetsel_fuer(&b, &bestand, heute).map(Some)
             };
             if !matches!(machen(), Ok(Some(_))) {
-                let _ = std::fs::remove_file(self.fassungspfad(&b));
+                let _ = crate::platte::remove_file(self.fassungspfad(&b));
             }
         }
         Ok(())
@@ -944,7 +944,7 @@ impl Datenordner {
         let (pfad, bytes) = (self.fassungspfad(bereich), fassung.als_datei());
         if ablage::lies_bytes(&pfad).ok().as_deref() != Some(bytes.as_slice()) {
             if let Some(o) = pfad.parent() {
-                std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
             }
             ablage::schreibe_atomar(&pfad, &bytes)?;
         }
@@ -982,7 +982,7 @@ impl Datenordner {
     pub fn schreibe_raetselstand(&self, konto: &str, stand: &Spielstand) -> Ergebnis<()> {
         let pfad = self.raetselstandpfad(konto);
         if let Some(o) = pfad.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(&pfad, &serde_json::to_vec(stand).expect("immer schreibbar"))
     }

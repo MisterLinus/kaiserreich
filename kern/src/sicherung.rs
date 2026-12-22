@@ -69,7 +69,7 @@ fn entferne_reste(ordner: &Path) -> usize {
         let pfad = eintrag.path();
         if pfad.is_dir() {
             entfernt += entferne_reste(&pfad);
-        } else if archiv::ist_hilfsdatei(&eintrag.file_name().to_string_lossy()) && fs::remove_file(&pfad).is_ok() {
+        } else if archiv::ist_hilfsdatei(&eintrag.file_name().to_string_lossy()) && crate::platte::remove_file(&pfad).is_ok() {
             entfernt += 1;
         }
     }
@@ -82,7 +82,7 @@ fn entferne_leere_ordner(ordner: &Path) {
         if pfad.is_dir() {
             entferne_leere_ordner(&pfad);
             // Schlägt fehl, wenn noch etwas darin liegt. Genau so soll es sein.
-            let _ = fs::remove_dir(&pfad);
+            let _ = crate::platte::remove_dir(&pfad);
         }
     }
 }
@@ -453,7 +453,7 @@ impl Datenordner {
             let gebraucht = stand.as_ref().is_some_and(|s| mit_stand.contains(&(d.rel.clone(), s.clone())))
                 || rel_ohne.contains(d.rel.as_str())
                 || (stand.is_none() && rel_mit.contains(d.rel.as_str()));
-            if !gebraucht && fs::remove_file(&d.pfad).is_ok() {
+            if !gebraucht && crate::platte::remove_file(&d.pfad).is_ok() {
                 liste.staende.remove(&d.rel);
                 entfernt += 1;
             }
@@ -469,7 +469,7 @@ impl Datenordner {
             let Ok(dateien) = archiv::sammle(&stand_ordner.path(), &|_| false) else { continue };
             for d in dateien {
                 let gebraucht = mit_stand.contains(&(d.rel.clone(), stand.clone())) || (stand.starts_with("alt-") && ohne_stand.contains(&(d.rel.clone(), d.groesse)));
-                if !gebraucht && fs::remove_file(&d.pfad).is_ok() {
+                if !gebraucht && crate::platte::remove_file(&d.pfad).is_ok() {
                     entfernt += 1;
                 }
             }
@@ -540,9 +540,9 @@ impl Datenordner {
                 let platz = fach.join(FASSUNGEN).join(&alt).join(&d.rel);
                 if !platz.exists() {
                     if let Some(o) = platz.parent() {
-                        fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                        crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
                     }
-                    fs::rename(&ziel, &platz).map_err(Fehler::datei(&ziel))?;
+                    crate::platte::rename(&ziel, &platz).map_err(Fehler::datei(&ziel))?;
                 }
             }
             archiv::kopiere(&d.pfad, &ziel)?;
@@ -553,7 +553,7 @@ impl Datenordner {
             }
         }
         if medien_kopiert > 0 || !fach.join(MEDIENLISTE).is_file() {
-            fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
+            crate::platte::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
             liste.speichere(&fach)?;
         }
 
@@ -586,21 +586,21 @@ impl Datenordner {
                 .collect(),
         };
         let stempel = erstellt.to_zoned_datetime(TimeZone::system()).strftime("%Y%m%d-%H%M%S").to_string();
-        fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
+        crate::platte::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
         let ziel = freier_pfad(&fach, &format!("{VORSATZ}{stempel}-{}", anlass.kuerzel()), "zip");
         let text = toml::to_string(&beleg).expect("Ein Beleg ist immer schreibbar");
         archiv::packe(&ziel, &texte, &[(BELEG, text.as_bytes())])?;
         drop(_gesperrt);
         // Selbsttest: Lässt sich das Archiv nicht vollständig lesen, zählt es nicht.
         if let Err(fehler) = archiv::pruefe(&ziel) {
-            let _ = fs::remove_file(&ziel);
+            let _ = crate::platte::remove_file(&ziel);
             return Err(fehler);
         }
 
         let mut entfernt = 0;
         let uebrig = self.archive(basis).into_iter().filter(|p| !schonen.iter().any(|s| s == p));
         for alt in uebrig.skip(behalten.clamp(1, BEHALTEN_MAX) as usize) {
-            if fs::remove_file(&alt).is_ok() {
+            if crate::platte::remove_file(&alt).is_ok() {
                 entfernt += 1;
             }
         }
@@ -678,7 +678,7 @@ impl Datenordner {
         let fach = self.sicherungsfach(basis)?;
         let beleg = lies_beleg(&archiv_pfad)?;
         let leer = fach.join(format!(".probe-{}", crate::kennung::AbsatzId::neu()));
-        fs::create_dir_all(&leer).map_err(Fehler::datei(&leer))?;
+        crate::platte::create_dir_all(&leer).map_err(Fehler::datei(&leer))?;
         let ergebnis = (|| -> Ergebnis<Probe> {
             let (texte, mut abweichungen) = archiv::probe_auspacken(&archiv_pfad, &leer, &[BELEG])?;
             if texte != beleg.texte {
@@ -699,14 +699,14 @@ impl Datenordner {
             }
             Ok(Probe { datei: datei.to_string(), texte, medien, vollstaendig: abweichungen.is_empty(), abweichungen })
         })();
-        let _ = fs::remove_dir_all(&leer);
+        let _ = crate::platte::remove_dir_all(&leer);
         ergebnis
     }
 
     /// Entfernt eine einzelne Sicherung.
     pub fn loesche_sicherung(&self, basis: &Path, datei: &str) -> Ergebnis<()> {
         let pfad = self.archiv_namens(basis, datei)?;
-        fs::remove_file(&pfad).map_err(Fehler::datei(&pfad))?;
+        crate::platte::remove_file(&pfad).map_err(Fehler::datei(&pfad))?;
         self.raeume_medien_auf(basis);
         Ok(())
     }

@@ -128,7 +128,7 @@ impl Papierkorb {
         let id = Kennung::neu();
         let fach = self.ordner().join(id.als_str());
         let inhalt = fach.join(INHALT);
-        fs::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
+        crate::platte::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
         let zettel =
             Zettel { formatversion: FORMATVERSION, id: id.clone(), art, name: name.to_string(), herkunft, geloescht: jetzt(), artikel: artikel.map(str::to_string), weitere: toml::Table::new() };
         let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
@@ -137,7 +137,7 @@ impl Papierkorb {
             .and_then(|()| crate::ablage::benenne_um(pfad, &ziel).map_err(Fehler::datei(pfad)))
             .inspect_err(|_| {
                 // Ließ sich nichts verschieben, bleibt auch kein leeres Fach zurück.
-                let _ = fs::remove_dir_all(&fach);
+                let _ = crate::platte::remove_dir_all(&fach);
             })?;
         Ok(id.to_string())
     }
@@ -152,7 +152,7 @@ impl Papierkorb {
         let id = Kennung::neu();
         let fach = self.ordner().join(id.als_str());
         let inhalt = fach.join(INHALT).join("bilder");
-        fs::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
+        crate::platte::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
         let zettel = Zettel { formatversion: FORMATVERSION, id: id.clone(), art: Art::Bilder, name: name.to_string(), herkunft, geloescht: jetzt(), artikel: None, weitere: toml::Table::new() };
         let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
         ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes())?;
@@ -160,7 +160,7 @@ impl Papierkorb {
         for bild in bilder {
             let (von, nach) = (medien.join(bild), inhalt.join(bild));
             let eltern = nach.parent().unwrap_or(&inhalt);
-            let ergebnis = fs::create_dir_all(eltern).and_then(|()| ablage::benenne_um(&von, &nach));
+            let ergebnis = crate::platte::create_dir_all(eltern).and_then(|()| ablage::benenne_um(&von, &nach));
             if let Err(quelle) = ergebnis {
                 // Nur wenn alles zurück ist, darf das Fach verschwinden.
                 let mut alle_zurueck = true;
@@ -168,7 +168,7 @@ impl Papierkorb {
                     alle_zurueck &= ablage::benenne_um(nach, von).is_ok();
                 }
                 if alle_zurueck {
-                    let _ = fs::remove_dir_all(&fach);
+                    let _ = crate::platte::remove_dir_all(&fach);
                 }
                 return Err(Fehler::Datei { pfad: von, quelle });
             }
@@ -184,12 +184,12 @@ impl Papierkorb {
         for d in crate::archiv::sammle(quelle, &|_| false)? {
             let wunsch = medien.join(&d.rel);
             let eltern = wunsch.parent().unwrap_or(&medien).to_path_buf();
-            fs::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
+            crate::platte::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
             let teil = |t: Option<&std::ffi::OsStr>| t.unwrap_or_default().to_string_lossy().into_owned();
             let ziel = if wunsch.exists() { freier_pfad(&eltern, &teil(wunsch.file_stem()), &teil(wunsch.extension())) } else { wunsch };
             ablage::benenne_um(&d.pfad, &ziel).map_err(Fehler::datei(&d.pfad))?;
         }
-        let _ = fs::remove_dir_all(self.ordner().join(id));
+        let _ = crate::platte::remove_dir_all(self.ordner().join(id));
         Ok(medien)
     }
 
@@ -199,7 +199,7 @@ impl Papierkorb {
         let id = Kennung::neu();
         let fach = self.ordner().join(id.als_str());
         let ordner = fach.join(INHALT);
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let zettel = Zettel {
             formatversion: FORMATVERSION,
             id: id.clone(),
@@ -214,7 +214,7 @@ impl Papierkorb {
         ablage::schreibe_atomar(&ordner.join(dateiname), inhalt.as_bytes())
             .and_then(|()| ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes()))
             .inspect_err(|_| {
-                let _ = fs::remove_dir_all(&fach);
+                let _ = crate::platte::remove_dir_all(&fach);
             })?;
         Ok(id.to_string())
     }
@@ -307,13 +307,13 @@ impl Papierkorb {
         }
         let wunsch = self.basis.join(&zettel.herkunft);
         let eltern = wunsch.parent().unwrap_or(&self.basis).to_path_buf();
-        fs::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
+        crate::platte::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
         let ist_datei = quelle.is_file();
         let stamm = if ist_datei { wunsch.file_stem() } else { wunsch.file_name() }.unwrap_or_default().to_string_lossy().into_owned();
         let endung = if ist_datei { wunsch.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
         let ziel = freier_pfad(&eltern, &stamm, &endung);
         crate::ablage::benenne_um(&quelle, &ziel).map_err(Fehler::datei(&quelle))?;
-        let _ = fs::remove_dir_all(self.ordner().join(id));
+        let _ = crate::platte::remove_dir_all(self.ordner().join(id));
         Ok(ziel)
     }
 
@@ -323,7 +323,7 @@ impl Papierkorb {
             return Err(Fehler::PapierkorbFehlt);
         }
         let fach = self.ordner().join(id);
-        fs::remove_dir_all(&fach).map_err(Fehler::datei(&fach))
+        crate::platte::remove_dir_all(&fach).map_err(Fehler::datei(&fach))
     }
 }
 

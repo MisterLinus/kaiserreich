@@ -66,7 +66,7 @@
 <style>
   .hintergrund {
     position: fixed;
-    inset: 0;
+    inset: var(--testband) 0 0 0;
     z-index: 70;
     display: flex;
     padding: var(--abstand-4);

@@ -58,7 +58,7 @@ fn agent(lang: bool) -> ureq::Agent {
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    ureq::Agent::config_builder()
+    crate::verbindung::agent(ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(true)
         .http_status_as_error(true)
@@ -71,8 +71,7 @@ fn agent(lang: bool) -> ureq::Agent {
         } else {
             30
         })))
-        .build()
-        .new_agent()
+        .build())
 }
 
 fn netzfehler(fehler: ureq::Error) -> Fehler {
@@ -84,6 +83,12 @@ fn netzfehler(fehler: ureq::Error) -> Fehler {
         andere => format!("Der Server ist nicht erreichbar ({andere})."),
     };
     Fehler::Dienst { grund }
+}
+
+/// Nur für die Probe der Testversion: klopft am Dienst an.
+#[cfg(all(test, feature = "testversion"))]
+pub(crate) fn probe_verbindung(adresse: &str) -> Result<(), Fehler> {
+    hole_uebersicht(&Dienstzugang { adresse: adresse.into(), schluessel: "x".into(), pflicht_aus: false }).map(|_| ())
 }
 
 fn hole_uebersicht(zugang: &Dienstzugang) -> Result<Uebersicht, Fehler> {
@@ -189,11 +194,11 @@ fn sichere_zurueck(zustand: &Zustand) -> Result<Ruecksicherung, Fehler> {
     let datei = problemdatei(&daten);
     match &ergebnis {
         Ok(_) => {
-            let _ = std::fs::remove_file(&datei);
+            let _ = kaiserreich_kern::platte::remove_file(&datei);
         }
         Err(f) => {
-            let _ = std::fs::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
-            let _ = std::fs::write(&datei, f.to_string());
+            let _ = kaiserreich_kern::platte::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
+            let _ = kaiserreich_kern::platte::write(&datei, f.to_string());
         }
     }
     ergebnis

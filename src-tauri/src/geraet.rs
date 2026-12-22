@@ -99,9 +99,9 @@ fn lege_ab(datei: &std::path::Path, mut zettel: Vec<u8>) -> Result<(), Fehler> {
     zettel.fill(0);
     let verschlossen = verschlossen.ok_or_else(|| geht_nicht("Windows konnte den Merkzettel nicht verschließen."))?;
     if let Some(ordner) = datei.parent() {
-        std::fs::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
+        kaiserreich_kern::platte::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
     }
-    std::fs::write(datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))
+    kaiserreich_kern::platte::write(datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))
 }
 
 /// Wie [`merke`], für einen angemeldeten Spieler.
@@ -133,7 +133,7 @@ pub(crate) fn versuche_spieler(zustand: &Zustand) -> Option<kaiserreich_kern::ko
             Some(anmeldung)
         }
         None => {
-            let _ = std::fs::remove_file(&datei);
+            let _ = kaiserreich_kern::platte::remove_file(&datei);
             None
         }
     }
@@ -157,7 +157,7 @@ pub(crate) fn sitzung(zustand: &Zustand, daten: &Datenordner) -> Option<String> 
 
 pub(crate) fn vergiss_sitzung(zustand: &Zustand, daten: &Datenordner) {
     if let Some(d) = sitzungsdatei(zustand, daten) {
-        let _ = std::fs::remove_file(d);
+        let _ = kaiserreich_kern::platte::remove_file(d);
     }
 }
 
@@ -170,9 +170,9 @@ pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldun
     zettel.fill(0);
     let verschlossen = verschlossen.ok_or_else(|| geht_nicht("Windows konnte den Merkzettel nicht verschließen."))?;
     if let Some(ordner) = datei.parent() {
-        std::fs::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
+        kaiserreich_kern::platte::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
     }
-    std::fs::write(&datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))?;
+    kaiserreich_kern::platte::write(&datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))?;
     *sperre(&zustand.merken_bis) = Some(ablauf);
     Ok(ablauf)
 }
@@ -181,7 +181,7 @@ pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldun
 pub(crate) fn vergiss(zustand: &Zustand) {
     if let Ok(daten) = zustand.datenordner_offen() {
         for datei in [merkdatei(zustand, &daten), spieler_merkdatei(zustand, &daten)].into_iter().flatten() {
-            let _ = std::fs::remove_file(datei);
+            let _ = kaiserreich_kern::platte::remove_file(datei);
         }
     }
     *sperre(&zustand.merken_bis) = None;
@@ -207,7 +207,7 @@ pub(crate) fn versuche(zustand: &Zustand) -> Option<Anmeldung> {
             Some(anmeldung)
         }
         None => {
-            let _ = std::fs::remove_file(&datei);
+            let _ = kaiserreich_kern::platte::remove_file(&datei);
             None
         }
     }
@@ -235,6 +235,9 @@ mod tests {
 /// Markiert einen Ordner in Windows als versteckt oder zeigt ihn wieder.
 /// Scheitert das, bleibt er, wie er ist; es ist nur eine Frage der Ordnung.
 pub(crate) fn setze_versteckt(ordner: &std::path::Path, versteckt: bool) {
+    if kaiserreich_kern::platte::erlaubt(ordner).is_err() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;

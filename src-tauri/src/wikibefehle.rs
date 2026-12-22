@@ -723,7 +723,7 @@ pub(crate) async fn bild_speichern(app: AppHandle, name: String, daten: String) 
     let Some(ziel) = wahl.and_then(|w| w.into_path().ok()) else {
         return Ok(None);
     };
-    std::fs::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    kaiserreich_kern::platte::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
@@ -750,7 +750,7 @@ pub(crate) async fn wiki_bild_sichern(app: AppHandle, zustand: State<'_, Zustand
     };
     // Entschlüsselt: Draußen soll ein ganz normales Bild liegen.
     let bytes = kaiserreich_kern::ablage::lies_bytes(&echt)?;
-    std::fs::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    kaiserreich_kern::platte::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 

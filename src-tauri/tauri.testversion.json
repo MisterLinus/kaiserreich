@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kaiserreich Testversion",
+  "identifier": "de.kaiserreich.testversion",
+  "bundle": {
+    "icon": [
+      "icons-test/32x32.png",
+      "icons-test/128x128.png",
+      "icons-test/icon.ico"
+    ]
+  }
+}

@@ -670,7 +670,7 @@ impl Datenordner {
         let text = toml::to_string(&akte).expect("Die Kontendatei ist immer schreibbar");
         // Offen geschrieben: Ohne sie meldet sich niemand an.
         let ziel = self.wurzel.join(SPIELERKONTO);
-        std::fs::write(&ziel, format!("{kopf}{text}")).map_err(Fehler::datei(&ziel))
+        crate::platte::write(&ziel, format!("{kopf}{text}")).map_err(Fehler::datei(&ziel))
     }
 
     /// Die Kennung und Generation des Kontos in `spielerkonto.toml`.

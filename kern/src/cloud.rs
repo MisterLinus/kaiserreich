@@ -549,7 +549,7 @@ impl Datenordner {
     fn schreibe_json(&self, name: &str, wert: &impl Serialize) -> Ergebnis<()> {
         let datei = self.cloud_datei(name);
         if let Some(o) = datei.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(&datei, &serde_json::to_vec(wert).unwrap_or_default())
     }
@@ -564,7 +564,7 @@ impl Datenordner {
 
     /// Vergisst den gemeinsamen Stand, etwa wenn die Cloud aus ist.
     pub fn vergiss_cloudbasis(&self) {
-        let _ = std::fs::remove_file(self.cloud_datei(BASIS));
+        let _ = crate::platte::remove_file(self.cloud_datei(BASIS));
     }
 
     /// Der eigene Stand auf diesem Gerät. Arbeitsbereiche, die es hier nicht

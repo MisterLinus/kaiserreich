@@ -33,7 +33,9 @@ mod medien;
 mod netz;
 mod raetselbefehle;
 mod schutzbefehle;
+mod testversion;
 mod updatebefehle;
+mod verbindung;
 
 use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
@@ -487,7 +489,9 @@ struct Sicherungsstand {
 /// Wohin gesichert wird: in den gewählten Ordner, sonst in den Standardordner.
 fn sicherungsbasis(zustand: &Zustand, einstellung: &Sicherungseinstellung) -> Result<std::path::PathBuf, Fehler> {
     let ort = zustand.ort().ok_or(Fehler::KeinDatenort)?;
-    Ok(einstellung.ordner.clone().unwrap_or_else(|| standard_sicherungsordner(&zustand.umgebung, &ort)))
+    // Die Testversion sichert immer in ihren eigenen Ordner.
+    let gewaehlt = einstellung.ordner.clone().filter(|_| !testversion::AN);
+    Ok(gewaehlt.unwrap_or_else(|| standard_sicherungsordner(&zustand.umgebung, &ort)))
 }
 
 /// Hier steht, warum die letzte Sicherung nicht geklappt hat. Die Datei
@@ -533,15 +537,15 @@ fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
     // Solange die Texte gepackt werden, schreibt niemand dazwischen.
     match daten.sichere_mit(&basis, anlass, &einstellung, Some(&zustand.schreibsperre), &[]) {
         Ok(lauf) => {
-            let _ = std::fs::remove_file(problemdatei(&daten));
+            let _ = kaiserreich_kern::platte::remove_file(problemdatei(&daten));
             verstecke_sicherungen(&daten, &basis, &einstellung);
             Ok(Some(lauf))
         }
         Err(Fehler::NichtsZuSichern) => Ok(None),
         Err(fehler) => {
             let datei = problemdatei(&daten);
-            let _ = std::fs::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
-            let _ = std::fs::write(&datei, fehler.to_string());
+            let _ = kaiserreich_kern::platte::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
+            let _ = kaiserreich_kern::platte::write(&datei, fehler.to_string());
             daten.fehlerbericht().melde(kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Sicherung hat nicht geklappt.", &fehler.to_string());
             Err(fehler)
         }
@@ -588,6 +592,9 @@ fn sicherung_einstellen(app: AppHandle, zustand: State<'_, Zustand>, einstellung
 #[tauri::command]
 async fn sicherungsordner_waehlen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Option<Sicherungsstand>, Fehler> {
     zustand.datenordner()?.lies_einstellungen()?;
+    if testversion::AN {
+        return Err(Fehler::Testwelt("Die Testversion sichert immer in ihren eigenen Ordner.".into()));
+    }
     let wahl = app.dialog().file().set_title("Ordner für die Sicherungen wählen").blocking_pick_folder();
     let Some(wahl) = wahl.and_then(|w| w.into_path().ok()) else {
         return Ok(None);
@@ -1202,7 +1209,7 @@ fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, z
     let name = format!("fenster-{}", zustand.zaehler.fetch_add(1, Ordering::Relaxed) + 1);
     let fehler = |e: tauri::Error| Fehler::Fenster { grund: e.to_string() };
     let mut bauer = WebviewWindowBuilder::new(app, &name, WebviewUrl::App("index.html".into()))
-        .title("Kaiserreich")
+        .title(if testversion::AN { "TESTVERSION Kaiserreich" } else { "Kaiserreich" })
         .inner_size(f64::from(inhalt.breite), f64::from(inhalt.hoehe))
         .min_inner_size(640.0, 480.0)
         .decorations(false)
@@ -1214,7 +1221,7 @@ fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, z
     if let Some((x, y)) = zeiger {
         bauer = bauer.position(x - 120.0, y - 20.0);
     }
-    if let Some(ordner) = zustand.ort().as_ref().and_then(fensterdaten) {
+    if let Some(ordner) = testversion::fensterdaten().or_else(|| zustand.ort().as_ref().and_then(fensterdaten)) {
         bauer = bauer.data_directory(ordner);
     }
     sperre(&zustand.geloest).insert(name.clone(), inhalt.clone());
@@ -1653,6 +1660,7 @@ fn starte_neu(app: &AppHandle, exe: &std::path::Path) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    testversion::sperre_ein();
     berichtbefehle::richte_absturzmeldung_ein();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1664,8 +1672,7 @@ pub fn run() {
             std::thread::spawn(move || antworter.respond(medien::beantworte(&app, &anfrage)));
         })
         .setup(|app| {
-            let umgebung = Umgebung::aus_system();
-            let ort = bestimme_datenort(&umgebung).ok();
+            let (umgebung, ort) = testversion::umgebung_und_ort();
             berichtbefehle::merke_ort(ort.as_ref().map(|o| o.pfad.clone()));
             berichtbefehle::merke_app(app.handle());
             let angaben = ort
@@ -1680,8 +1687,11 @@ pub fn run() {
             let mut bauer = WebviewWindowBuilder::from_config(app.handle(), &fenster)?
                 .inner_size(f64::from(angaben.breite), f64::from(angaben.hoehe))
                 .visible(false);
-            if let Some(ordner) = ort.as_ref().and_then(fensterdaten) {
+            if let Some(ordner) = testversion::fensterdaten().or_else(|| ort.as_ref().and_then(fensterdaten)) {
                 bauer = bauer.data_directory(ordner);
+            }
+            if testversion::AN {
+                bauer = bauer.title("TESTVERSION Kaiserreich");
             }
             let haupt = bauer.build()?;
             if let (Some(x), Some(y)) = (angaben.x, angaben.y) {
@@ -1860,6 +1870,12 @@ pub fn run() {
             }
         })
         .invoke_handler(mit_rollen(tauri::generate_handler![
+            testversion::testversion_stand,
+            testversion::testwelt_neustart,
+            testversion::testwelt_ausfuehren,
+            testversion::testwelt_abbrechen,
+            testversion::testprotokoll,
+            testversion::testprotokoll_speichern,
             dienstbefehle::dienst_stand,
             fernbefehle::konto_einladen,
             fernbefehle::dienst_konten,

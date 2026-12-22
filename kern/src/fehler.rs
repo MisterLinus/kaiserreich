@@ -8,6 +8,10 @@ pub type Ergebnis<T> = Result<T, Fehler>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Fehler {
+    /// Rund um die Testwelt der Testversion (0.5.0, Schritt 1).
+    #[error("{0}")]
+    Testwelt(String),
+
     #[error("„{wert}“ ist keine gültige {was}.")]
     UngueltigeKennung { was: &'static str, wert: String },
 
@@ -372,6 +376,7 @@ impl Fehler {
             Fehler::Abgebrochen => "abgebrochen",
             Fehler::ExportLaeuft => "export_laeuft",
             Fehler::Update { .. } => "update",
+            Fehler::Testwelt(_) => "testwelt",
             Fehler::Netz { .. } => "netz",
             Fehler::UpdateLaeuft => "update_laeuft",
             Fehler::Dienst { .. } => "dienst",

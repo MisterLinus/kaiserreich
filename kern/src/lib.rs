@@ -61,6 +61,7 @@ pub mod krypto;
 pub mod leseecke;
 pub mod nutzung;
 pub mod papierkorb;
+pub mod platte;
 pub mod praesentationen;
 pub mod profile;
 pub mod raetsel;
@@ -73,6 +74,7 @@ pub mod sicherung;
 pub mod sicht;
 pub mod staende;
 pub mod tausch;
+pub mod testwelt;
 pub mod update;
 pub mod wiki;
 pub mod zeit;
@@ -113,7 +115,8 @@ mod tests {
         let info = app_info();
         assert_eq!(info.name, "Kaiserreich");
         assert!(!info.version.is_empty());
-        assert_eq!(info.version.split('.').count(), 3, "Version hat die Form x.y.z");
+        let nummer = info.version.split('-').next().unwrap();
+        assert_eq!(nummer.split('.').count(), 3, "Version hat die Form x.y.z, dahinter höchstens „-test.n“");
     }
 
     #[test]

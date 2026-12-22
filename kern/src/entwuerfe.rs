@@ -7,7 +7,6 @@
 //! verschwindet erst, wenn der Editor erfolgreich gespeichert hat oder du ihn
 //! verwirfst. Ältere als 30 Tage räumt die App weg.
 
-use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -53,9 +52,9 @@ impl Datenordner {
             ablage::entferne(&datei).map_err(Fehler::datei(&datei))?;
         }
         if let Some(ordner) = datei.parent() {
-            let _ = fs::remove_dir(ordner);
+            let _ = crate::platte::remove_dir(ordner);
             if let Some(oben) = ordner.parent() {
-                let _ = fs::remove_dir(oben);
+                let _ = crate::platte::remove_dir(oben);
             }
         }
         Ok(())
@@ -71,6 +70,7 @@ impl Datenordner {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
 
     #[test]
