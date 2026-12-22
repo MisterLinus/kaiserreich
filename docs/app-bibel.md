@@ -92,9 +92,9 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
    (E-146).
 12. **Kein Fenster ungefragt.** Claude startet die App auf Linus' PC nur nach
    Rückfrage; Prüfungen laufen sonst im Hintergrund (E-165).
-12. **Server-Updates** nur, wenn gerade kein Abgleich läuft, und nur nach
+13. **Server-Updates** nur, wenn gerade kein Abgleich läuft, und nur nach
    einem automatischen Snapshot (die letzten drei bleiben stehen).
-13. **Versionen und Releases**: Jeder Schritt einer Phase kann eine eigene
+14. **Versionen und Releases**: Jeder Schritt einer Phase kann eine eigene
    Version werden (Phase 4: 0.4.2 bis 0.4.5, E-144). Das GitHub-Release legt
    Linus an, aber nicht für jede Version (E-155); Claude bereitet .exe,
    Patch-Notes und Anleitung vor und prüft das Release danach.
