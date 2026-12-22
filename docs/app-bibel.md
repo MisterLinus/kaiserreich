@@ -308,10 +308,10 @@ diese neun Regeln ein:
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant, Version 0.5.0 |
 | 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
-| 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent; ob das Beziehungsnetz hier bleibt oder mit der Karte wandert, ist offen | geplant |
+| 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |
 | 9 | Große Bugfix-Phase | geplant |
 | 1.0.0 | Version 1.0.0 | geplant |
 
 Danach als Updates, noch ohne Reihenfolge und teils in Phasen teilbar:
-Karte (E-148), Handy-App, Nachschlagewerk, Novel, Bildwerkstatt,
+Karte und Beziehungsnetz (E-148), Handy-App, Nachschlagewerk, Novel, Bildwerkstatt,
 Online-Spieltisch, Cinematic, Musik, Druck/PDF und Discord-Bot (E-107).
