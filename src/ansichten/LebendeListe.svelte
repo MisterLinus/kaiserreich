@@ -28,7 +28,8 @@
   let nach = $state(-1);
   let ab = $state(false);
 
-  const text = (werte: Feldwert[]) => werte.map((w) => (w.rolle ? `${w.text} (${w.rolle})` : w.text)).join(", ");
+  const zusatz = (w: Feldwert) => [w.rolle, w.ehemalig ? "ehemalig" : null].filter(Boolean).join(", ");
+  const text = (werte: Feldwert[]) => werte.map((w) => (zusatz(w) ? `${w.text} (${zusatz(w)})` : w.text)).join(", ");
   const vergleich = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
 
   const sortiert = $derived.by(() => {
@@ -110,7 +111,7 @@
                   {#each werte as w, j (j)}
                     {#if j > 0},{" "}{/if}
                     {#if w.verweis}{@render verweis(w.verweis.kennung, w.verweis.titel)}{:else}<span class:fehlt={w.fehlt}>{w.text}</span>{/if}
-                    {#if w.rolle}<span class="leise">{` (${w.rolle})`}</span>{/if}
+                    {#if zusatz(w)}<span class="leise">{` (${zusatz(w)})`}</span>{/if}
                     {#if w.zeit}<span class="leise klein">{` ${w.zeit}`}</span>{/if}
                     {#if w.nur_spielleitung}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
                   {/each}

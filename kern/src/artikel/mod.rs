@@ -14,6 +14,7 @@
 //! Abel Vollach wurde im Jahr 1186 geboren.
 //! ```
 
+pub mod ehemalig;
 pub mod kopf;
 pub mod text;
 
@@ -138,13 +139,15 @@ impl Artikel {
             return Err(Fehler::KopfUnlesbar("Der Kopfbereich muss aus Angaben der Form „name: wert“ bestehen".into()));
         };
         format::hebe_kopf_an(&mut map)?;
-        let kopf: Kopf = serde_json::from_value(Value::Object(map)).map_err(|e| Fehler::KopfUnlesbar(e.to_string()))?;
+        let mut kopf: Kopf = serde_json::from_value(Value::Object(map)).map_err(|e| Fehler::KopfUnlesbar(e.to_string()))?;
+        ehemalig::nimm_aus_kopf(&mut kopf);
         Ok(Self { kopf, absaetze: text::zerlege(rest) })
     }
 
     /// Erzeugt den Inhalt der Datei.
     pub fn schreibe(&self) -> Ergebnis<String> {
-        let wert = serde_json::to_value(&self.kopf).map_err(|e| Fehler::KopfUnlesbar(e.to_string()))?;
+        let mut wert = serde_json::to_value(&self.kopf).map_err(|e| Fehler::KopfUnlesbar(e.to_string()))?;
+        ehemalig::lege_in_kopf(&self.kopf, &mut wert);
         let yaml = serde_saphyr::to_string(&wert).map_err(|e| Fehler::KopfUnlesbar(e.to_string()))?;
         let mut aus = format!("---\n{}\n---\n", yaml.trim_end());
         let text = text::fuege_zusammen(&self.absaetze);

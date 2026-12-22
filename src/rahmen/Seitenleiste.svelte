@@ -256,8 +256,9 @@
               <button type="button" aria-expanded={offen} onclick={() => schalteGruppe("spiele")}>
                 <span class="zeichen"><Zeichen name="wuerfel" /></span>
                 <span class="name">Spiele</span>
+                <!-- Im Knopf, damit auch ein Klick auf den Pfeil auf- und zuklappt (0.4.8). -->
+                <span class="pfeil" class:auf={offen} aria-hidden="true"><span>▸</span></span>
               </button>
-              <span class="pfeil" class:auf={offen} aria-hidden="true"><span>▸</span></span>
             </div>
             {#if offen}
               <ul class="unter" aria-label="Spiele">

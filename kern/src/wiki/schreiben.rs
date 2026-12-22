@@ -40,6 +40,8 @@ pub struct Werteingabe {
     pub rolle: Option<String>,
     pub von: Option<String>,
     pub bis: Option<String>,
+    /// Eine Mitgliedschaft, die vorbei ist (0.4.8).
+    pub ehemalig: bool,
     pub nur_spielleitung: bool,
     /// Spieler und Gruppen, die den geheimen Wert trotzdem sehen (Schritt 9).
     pub freigabe: Option<Freigabe>,
@@ -103,6 +105,12 @@ pub struct Entwurf {
     pub zeitlos: bool,
     #[serde(default)]
     pub bild: Option<String>,
+    /// Der Bildausschnitt. Er gilt beim Speichern nur mit `bildmitte_neu`:
+    /// Ein älterer Entwurf ohne diese Angabe löscht ihn sonst.
+    #[serde(default)]
+    pub bildmitte: Option<super::verzeichnis::Bildmitte>,
+    #[serde(default)]
+    pub bildmitte_neu: bool,
     /// Beginn und Ende, wie sie eingegeben werden, etwa „3.7.200 v.d.g.K“.
     #[serde(default)]
     pub von: Option<String>,
@@ -242,6 +250,7 @@ impl Wiki<'_> {
                             rolle: a.rolle.clone(),
                             von: a.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
                             bis: a.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
+                            ehemalig: a.ehemalig,
                             nur_spielleitung: ist_geheim(a.sicht.as_ref()),
                             freigabe: a.sicht.as_ref().and_then(Sicht::freigabe),
                         })
@@ -290,6 +299,8 @@ impl Wiki<'_> {
             mitglieder_verbergen: k.mitglieder_verbergen,
             zeitlos: k.zeitlos,
             bild: k.bild.clone(),
+            bildmitte: super::verzeichnis::bildmitte(&artikel),
+            bildmitte_neu: false,
             von: k.zeit.as_ref().and_then(|z| z.von.as_ref()).map(datum_als_eingabe),
             bis: k.zeit.as_ref().and_then(|z| z.bis.as_ref()).map(datum_als_eingabe),
             kalender: k.zeit.as_ref().and_then(|z| z.kalender.as_ref()).map(|z| z.als_str().to_string()),
@@ -528,6 +539,9 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         k.schlagworte = super::verlinkung::sauber(&entwurf.schlagworte);
     }
     k.bild = entwurf.bild.clone().filter(|b| !b.trim().is_empty());
+    if entwurf.bildmitte_neu {
+        super::verzeichnis::lege_bildmitte(k, entwurf.bildmitte);
+    }
 
     let kalender = match entwurf.kalender.as_deref().filter(|k| !k.trim().is_empty()) {
         Some(kal) => Some(Kennung::parse(kal)?),
@@ -592,7 +606,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
             })?;
             zeiten.push(zeit);
         }
-        let schlicht = werte.iter().zip(&zeiten).all(|(w, z)| w.rolle.as_deref().is_none_or(|r| r.trim().is_empty()) && z.0.is_none() && z.1.is_none() && !w.nur_spielleitung);
+        let schlicht = werte.iter().zip(&zeiten).all(|(w, z)| w.rolle.as_deref().is_none_or(|r| r.trim().is_empty()) && z.0.is_none() && z.1.is_none() && !w.nur_spielleitung && !w.ehemalig);
         let feld = if schlicht && werte.len() == 1 && !def.is_some_and(|d| d.mehrfach) {
             Feld::Einfach(text_oder_zahl(art, &werte[0].wert))
         } else if schlicht && art != Some(Feldart::Zahl) {
@@ -611,6 +625,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
                     zeit: (von.is_some() || bis.is_some()).then(|| Zeitraum { von, bis, kalender: frueher.and_then(|a| a.zeit.as_ref()).and_then(|z| z.kalender.clone()) }),
                     sicht: Sicht::nach_wahl(alte_sicht, w.nur_spielleitung, w.freigabe.as_ref()),
                     rolle: w.rolle.as_ref().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
+                    ehemalig: w.ehemalig,
                 });
             }
             Feld::Angaben(angaben)

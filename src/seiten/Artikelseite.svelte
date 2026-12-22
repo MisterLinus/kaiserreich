@@ -5,12 +5,24 @@
   const kartenausschnitt = new Map<string, { zoom: number; x: number; y: number }>();
 </script>
 
+{#snippet mitgliedertabelle(liste: Mitglied[])}
+  {@const mitRolle = liste.some((m) => m.rolle)}
+  {@const mitZeit = liste.some((m) => m.zeit)}
+  <LebendeListe
+    {bereich}
+    spalten={["Über", ...(mitRolle ? ["Rolle"] : []), ...(mitZeit ? ["Zeit"] : [])]}
+    zeilen={mitgliederzeilen(liste, mitRolle, mitZeit)}
+    {gehe}
+  />
+{/snippet}
+
 <script lang="ts">
   // Die Leseansicht eines Artikels im Aufbau „Foliant“: links das
   // nummerierte Inhaltsverzeichnis, in der Mitte der Text, rechts Bild und
   // Steckbrief. Ist der Platz knapp, rutschen die Spalten untereinander.
   // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
   // der Text in die Breite geht.
+  import { bildbreite, bildlage } from "../lib/bildlage";
   import Bildansicht from "../ansichten/Bildansicht.svelte";
   import Datumsfenster from "../ansichten/Datumsfenster.svelte";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
@@ -36,6 +48,7 @@
     bildausschnitt,
     doppelseite,
     initiale,
+    istUeberblick,
     kategorieseite,
     merkeBesuch,
     platzhalterbild,
@@ -289,13 +302,20 @@
     leser.lesemodus = !leser.lesemodus;
   }
 
-  /** Setzt den ersten Buchstaben des ersten längeren Absatzes als Zierbuchstaben. */
+  /** Der Text eines Absatzes, mit einem Umbruch je sichtbarer Zeile. */
+  function zeilentext(absatz: HTMLElement): string {
+    const kopie = absatz.cloneNode(true) as HTMLElement;
+    kopie.querySelectorAll("br").forEach((br) => br.replaceWith("\u0000"));
+    return (kopie.textContent ?? "").replace(/\s+/g, " ").replaceAll("\u0000", "\n");
+  }
+
+  /** Setzt den ersten Buchstaben des ersten richtigen Textabsatzes als Zierbuchstaben. Ein Überblick davor bleibt ohne. */
   function zierbuchstabe(feld: HTMLElement, aktiv: boolean) {
     const setze = (an: boolean) => {
       feld.querySelector(".initiale")?.remove();
       feld.querySelector(".mit-initiale")?.classList.remove("mit-initiale");
       if (!an) return;
-      const absatz = feld.querySelector<HTMLParagraphElement>(".absatz > p");
+      const absatz = [...feld.querySelectorAll<HTMLParagraphElement>(".absatz > p")].find((p) => !istUeberblick(zeilentext(p)));
       const knoten = absatz?.firstChild;
       if (!absatz || !knoten || knoten.nodeType !== Node.TEXT_NODE) return;
       const z0 = initiale(knoten.textContent ?? "");
@@ -312,7 +332,7 @@
     return { update: (an: boolean) => setze(an) };
   }
 
-  const wertText = (w: Feldwert) => [w.rolle, w.zeit].filter(Boolean).join(", ");
+  const wertText = (w: Feldwert) => [w.rolle, w.ehemalig ? "ehemalig" : null, w.zeit].filter(Boolean).join(", ");
 
   // ---------- Karten ----------
   function karte(feld: HTMLElement, schluessel: string) {
@@ -594,17 +614,16 @@
         {/if}
 
         {#if a.mitglieder && a.mitglieder.length > 0}
-          {@const mitRolle = a.mitglieder.some((m) => m.rolle)}
-          {@const mitZeit = a.mitglieder.some((m) => m.zeit)}
+          {@const aktuelle = a.mitglieder.filter((m) => !m.ehemalig)}
+          {@const ehemalige = a.mitglieder.filter((m) => m.ehemalig)}
           <section class="mitglieder" aria-labelledby="mitglieder-titel">
             <span class="trennlinie" style:--bild={`url("${schmuckteil("trennlinie")}")`} aria-hidden="true"></span>
-            <h2 id="mitglieder-titel">Mitglieder <span class="zahl">{`· ${a.mitglieder.length}`}</span></h2>
-            <LebendeListe
-              {bereich}
-              spalten={["Über", ...(mitRolle ? ["Rolle"] : []), ...(mitZeit ? ["Zeit"] : [])]}
-              zeilen={mitgliederzeilen(a.mitglieder, mitRolle, mitZeit)}
-              {gehe}
-            />
+            <h2 id="mitglieder-titel">Mitglieder <span class="zahl">{`· ${aktuelle.length}`}</span></h2>
+            {#if aktuelle.length > 0}{@render mitgliedertabelle(aktuelle)}{:else}<p class="leise">Zurzeit keine.</p>{/if}
+            {#if ehemalige.length > 0}
+              <h3>Ehemalige Mitglieder <span class="zahl">{`· ${ehemalige.length}`}</span></h3>
+              {@render mitgliedertabelle(ehemalige)}
+            {/if}
           </section>
         {/if}
 
@@ -659,9 +678,9 @@
             {#if a.bild}
               <button type="button" class="vergroessern" aria-label={`Bild von ${a.titel} groß ansehen`} onclick={() => (grossbild = { pfad: a!.bild!, titel: a!.titel, ausschnitt: a!.bildmitte ?? { x: 50, y: 30 } })}>
                 <img
-                  src={dateiUrl(a.bild, 480)}
+                  src={dateiUrl(a.bild, bildbreite(480, a.bildmitte))}
                   alt={a.titel}
-                  style:object-position={a.bildmitte ? `${a.bildmitte.x}% ${a.bildmitte.y}%` : "50% 30%"}
+                  style={bildlage(a.bildmitte)}
                 />
               </button>
             {:else if platz}
@@ -1349,7 +1368,8 @@
   }
   .vergroessern {
     position: absolute;
-    inset: 0;
+    inset: var(--abstand-2);
+    overflow: hidden;
     padding: 0;
     border: 0;
     background: none;
@@ -1357,9 +1377,9 @@
   }
   .portraet img {
     position: absolute;
-    inset: var(--abstand-2);
-    width: calc(100% - 2 * var(--abstand-2));
-    height: calc(100% - 2 * var(--abstand-2));
+    inset: 0;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
     display: block;
   }

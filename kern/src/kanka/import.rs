@@ -424,6 +424,8 @@ pub fn fuehre_zusammen(alt: &Artikel, mut neu: Artikel) -> Artikel {
     for (schluessel, feld) in &a.felder {
         k.felder.entry(schluessel.clone()).or_insert_with(|| feld.clone());
     }
+    // „Ehemalig“ kennt Kanka nicht: Der Haken aus der App bleibt.
+    crate::artikel::ehemalig::setze(k, crate::artikel::ehemalig::sammle(a));
     // Beziehungen aus der App bleiben; neue aus Kanka kommen dazu, und was
     // Kanka geheim macht, wird auch hier geheim.
     let aus_kanka = std::mem::replace(&mut k.beziehungen, a.beziehungen.clone());
@@ -833,7 +835,7 @@ impl<'a> Kontext<'a> {
                 }
                 let rolle = element.and_then(|x| x["role"].as_str()).map(klartext).filter(|r| !r.is_empty());
                 let sicht = element.filter(|x| geheim(&x["is_private"])).map(|_| Sicht::Spielleiter);
-                angaben.push(Angabe { wert: Wert::Text(wert), zeit: None, sicht, rolle });
+                angaben.push(Angabe { wert: Wert::Text(wert), zeit: None, sicht, rolle, ehemalig: false });
             }
             if angaben.is_empty() {
                 continue;

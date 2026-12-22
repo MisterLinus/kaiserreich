@@ -8,6 +8,7 @@
   import vergangenheit from "../design/wiki/bilder/siegel-vergangenheit.webp";
   import verschollen from "../design/wiki/bilder/siegel-verschollen.webp";
   import zerstoert from "../design/wiki/bilder/siegel-zerstoert.webp";
+  import { bildbreite, bildlage } from "../lib/bildlage";
   import { dateiUrl, type Kachelzeichen, type Kurz } from "../lib/kern";
   import { artikelseite, platzhalterbild, standart, uebersichten } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -36,7 +37,6 @@
   /** 0.4.1: Lange Namen werden kleiner, damit jede Kachel einzeilig bleibt. */
   const laenge = $derived(artikel.titel.length > 26 ? "sehr-lang" : artikel.titel.length > 18 ? "lang" : "");
   const platzhalter = $derived(platzhalterbild(kategorie, uebersichten[bereich]?.kategorien.find((k) => k.name === kategorie)?.symbol));
-  const lage = $derived(artikel.bildmitte ? `${artikel.bildmitte.x}% ${artikel.bildmitte.y}%` : "50% 30%");
   let kaputt = $state(false);
 
   function gehe(ereignis: MouseEvent) {
@@ -67,7 +67,7 @@
 >
   <span class="bild">
     {#if artikel.bild && !kaputt}
-      <img src={dateiUrl(artikel.bild, 480)} alt="" loading="lazy" style:object-position={lage} onerror={() => (kaputt = true)} />
+      <img src={dateiUrl(artikel.bild, bildbreite(480, artikel.bildmitte))} alt="" loading="lazy" style={bildlage(artikel.bildmitte)} onerror={() => (kaputt = true)} />
     {:else if platzhalter}
       <span class="platzhalter" style:--bild={`url("${platzhalter}")`} aria-hidden="true"></span>
     {/if}

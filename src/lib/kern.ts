@@ -1375,6 +1375,8 @@ export const WIKI_VORGABEN: Wikieinstellungen = {
 export interface Bildmitte {
   x: number;
   y: number;
+  /** Wie nah der Ausschnitt ist, 1 bis 4 (0.4.8). Fehlt er, wie bisher. */
+  zoom?: number;
 }
 export interface Bezug {
   kennung: string;
@@ -1513,6 +1515,8 @@ export interface Feldwert {
   tag?: number | null;
   /** Passt nicht zum gewählten Weltjahr (dann blass). */
   ausser_zeit?: boolean;
+  /** Eine Mitgliedschaft, die vorbei ist (0.4.8). */
+  ehemalig?: boolean;
 }
 export interface Knoten {
   artikel: Kurz;
@@ -1706,6 +1710,8 @@ export interface Werteingabe {
   rolle: string | null;
   von: string | null;
   bis: string | null;
+  /** Eine Mitgliedschaft, die vorbei ist (0.4.8). */
+  ehemalig?: boolean;
   nur_spielleitung: boolean;
   /** Wer den geheimen Wert trotzdem sieht (Schritt 9). */
   freigabe?: Freigabe | null;
@@ -1751,6 +1757,9 @@ export interface Entwurf {
   /** Gilt in jedem Weltjahr. */
   zeitlos?: boolean;
   bild: string | null;
+  /** Der Bildausschnitt; gespeichert wird er nur mit `bildmitte_neu`. */
+  bildmitte?: Bildmitte | null;
+  bildmitte_neu?: boolean;
   /** Beginn und Ende wie eingetippt, etwa „3.7.200 v.d.g.K“. */
   von: string | null;
   bis: string | null;
@@ -2232,6 +2241,8 @@ export interface Mitglied {
   feld: string;
   rolle: string | null;
   zeit: string | null;
+  /** Die Mitgliedschaft ist vorbei. */
+  ehemalig?: boolean;
   nur_spielleitung: boolean;
 }
 export interface GespeicherteListe extends Abfrage {

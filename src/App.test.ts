@@ -3763,7 +3763,10 @@ describe("Wiki lesen", () => {
     await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
     await fireEvent.click(await screen.findByRole("button", { name: "Bild von Anna groß ansehen" }));
     const gross = within(screen.getByRole("dialog", { name: "Bild: Anna" }));
-    expect((gross.getByAltText("Anna") as HTMLImageElement).classList.contains("ausschnitt"), "erst derselbe Ausschnitt wie im Steckbrief").toBe(true);
+    const bild = () => gross.getByAltText("Anna") as HTMLImageElement;
+    expect(bild().classList.contains("ausschnitt"), "es öffnet als ganzes Bild (0.4.8)").toBe(false);
+    await fireEvent.click(gross.getByRole("button", { name: "Ausschnitt" }));
+    expect(bild().classList.contains("ausschnitt"), "derselbe Ausschnitt wie im Steckbrief").toBe(true);
     await fireEvent.click(gross.getByRole("button", { name: "Ganzes Bild" }));
     expect((gross.getByAltText("Anna") as HTMLImageElement).classList.contains("ausschnitt")).toBe(false);
     await fireEvent.click(gross.getByRole("button", { name: "Speichern unter …" }));
@@ -3962,6 +3965,27 @@ describe("Wiki lesen", () => {
       expect(within(mitglieder).getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼]/g, "").trim())).toEqual(["Titel", "Über", "Rolle"]);
       await fireEvent.click(within(mitglieder).getByRole("link", { name: "Bert" }));
       await waitFor(() => expect(ladeArtikelansicht).toHaveBeenLastCalledWith("abcdefgh12345", "bert00001"));
+    });
+
+    it("zeigt ehemalige Mitglieder getrennt unter den aktuellen (0.4.8)", async () => {
+      vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({
+        ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"),
+        felder: [{ kennung: "mitgliedschaft", name: "Mitgliedschaft", werte: [wert("Orden des Schutzes", { ehemalig: true })] }],
+        mitglieder: [
+          { artikel: anna, feld: "Mitgliedschaft", rolle: "Botin", zeit: null, ehemalig: true, nur_spielleitung: false },
+          { artikel: bert, feld: "Mitgliedschaft", rolle: null, zeit: null, nur_spielleitung: false },
+        ],
+      }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+      const bereichMitglieder = (await screen.findByRole("heading", { name: "Mitglieder · 1" })).parentElement!;
+      expect(within(bereichMitglieder).getByRole("heading", { name: "Ehemalige Mitglieder · 1" })).toBeTruthy();
+      const [aktuell, ehemalig] = within(bereichMitglieder).getAllByRole("table");
+      expect(within(aktuell).queryByRole("link", { name: "Anna" })).toBeNull();
+      expect(within(aktuell).getByRole("link", { name: "Bert" })).toBeTruthy();
+      expect(within(ehemalig).getByRole("link", { name: "Anna" })).toBeTruthy();
+      expect(within(screen.getByRole("complementary", { name: "Steckbrief" })).getByText("(ehemalig)")).toBeTruthy();
     });
 
     // B-30: Eine Spalte mit Daten ordnet nach dem Tag, über Epochen hinweg.
@@ -4760,6 +4784,34 @@ describe("Wiki lesen", () => {
       const zeile = screen.getByTestId("zeitfehler");
       expect(within(zeile).getByRole("textbox", { name: "Volk: von" })).toBeTruthy();
       expect(zeile.classList.contains("zeitfehler")).toBe(true);
+    });
+
+    it("merkt „Ehemalig“ an einer Mitgliedschaft und klappt den Zeitraum auf (0.4.8)", async () => {
+      vi.mocked(ladeFormular).mockResolvedValue({
+        felder: [{ kennung: "volk", name: "Mitgliedschaft", art: "verweis", optionen: [], ziel: ["organisationen"], mehrfach: true, mit_zeit: true, mit_rolle: true, geheim: false, vorschlaege: [] }],
+        staende: ["Altstand", "Neu"],
+      });
+      await oeffneEditor();
+      expect(screen.queryByRole("textbox", { name: "Mitgliedschaft: von" }), "die Daten sind eingeklappt").toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Zeitraum angeben" }));
+      await fireEvent.input(screen.getByRole("textbox", { name: "Mitgliedschaft: von" }), { target: { value: "1230" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Zeitraum: von 1230" }));
+      expect(screen.queryByRole("textbox", { name: "Mitgliedschaft: von" })).toBeNull();
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Mitgliedschaft: ehemalig" }));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].felder[0].werte[0]).toMatchObject({ ehemalig: true, von: "1230" });
+    });
+
+    it("ändert den Bildausschnitt gleich beim Bearbeiten, mit Zoom (0.4.8)", async () => {
+      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", { bild: "figuren/anna.png", bildmitte: { x: 40, y: 20 } }));
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Bildausschnitt ändern" }));
+      await fireEvent.input(screen.getByRole("slider", { name: "Zoom" }), { target: { value: "2" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Hineinzoomen" }));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1]).toMatchObject({ bildmitte: { x: 40, y: 20, zoom: 2.25 }, bildmitte_neu: true });
     });
 
     it("gibt einen geheimen Absatz für eine Gruppe frei, ohne den Text zu ändern (Schritt 9)", async () => {

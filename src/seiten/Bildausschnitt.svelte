@@ -1,12 +1,14 @@
 <script lang="ts">
   // Das Werkzeug für Bildausschnitte: Die Bilder kommen der Reihe nach.
-  // Ein Klick ins Bild setzt die Mitte des Ausschnitts, Enter speichert
+  // Ein Klick ins Bild setzt die Mitte, der Regler den Zoom, Enter speichert
   // und zeigt das nächste, S überspringt, Z nimmt den letzten Schritt
   // zurück. Rechts steht gleich, wie Kachel und Steckbrief aussehen.
+  import Ausschnittwahl from "../ansichten/Ausschnittwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { dateiUrl, fehlertext, ladeBilderliste, setzeBildmitte, type Bildmitte, type Kurz } from "../lib/kern";
+  import { VORGABE } from "../lib/bildlage";
+  import { fehlertext, ladeBilderliste, setzeBildmitte, type Bildmitte, type Kurz } from "../lib/kern";
   import { bildausschnitt, kategoriename, ladeUebersicht, uebersichten, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istVorn } from "../lib/tasten";
@@ -45,8 +47,6 @@
 
   const aktuell = $derived(bilder[stelle] ?? null);
   const fertig = $derived(bilder.filter((b) => b.bildmitte).length);
-  const lage = $derived(punkt ?? aktuell?.bildmitte ?? { x: 50, y: 30 });
-  const position = $derived(`${lage.x}% ${lage.y}%`);
 
   $effect(() => {
     void aktuell;
@@ -58,24 +58,9 @@
     return bilder.length;
   }
 
-  function klick(ereignis: MouseEvent) {
-    const bild = ereignis.currentTarget as HTMLImageElement;
-    const r = bild.getBoundingClientRect();
-    // Das Bild ist eingepasst: Nur der Teil zählt, wo es wirklich zu sehen ist.
-    const massstab = Math.min(r.width / bild.naturalWidth, r.height / bild.naturalHeight);
-    const breite = bild.naturalWidth * massstab;
-    const hoehe = bild.naturalHeight * massstab;
-    const links = r.left + (r.width - breite) / 2;
-    const oben = r.top + (r.height - hoehe) / 2;
-    const x = ((ereignis.clientX - links) / breite) * 100;
-    const y = ((ereignis.clientY - oben) / hoehe) * 100;
-    if (x < 0 || x > 100 || y < 0 || y > 100) return;
-    punkt = { x: Math.round(x), y: Math.round(y) };
-  }
-
   async function speichere() {
     if (!aktuell) return;
-    const mitte = punkt ?? aktuell.bildmitte ?? { x: 50, y: 30 };
+    const mitte = punkt ?? aktuell.bildmitte ?? VORGABE;
     try {
       await setzeBildmitte(bereich, aktuell.kennung, mitte);
       schritte = [...schritte, { stelle, kennung: aktuell.kennung, vorher: aktuell.bildmitte }];
@@ -112,7 +97,7 @@
   let anker = $state<HTMLElement | null>(null);
   function taste(ereignis: KeyboardEvent) {
     if (z.flaeche.aktiveSeite !== seite || !istVorn(anker) || ereignis.ctrlKey || ereignis.altKey || ereignis.metaKey) return;
-    if ((ereignis.target as HTMLElement | null)?.closest?.("input, textarea, select, button")) return;
+    if ((ereignis.target as HTMLElement | null)?.closest?.("input:not([type=range]), textarea, select, button")) return;
     const k = ereignis.key.toLowerCase();
     if (k === "enter") speichere();
     else if (k === "s") ueberspringe();
@@ -140,29 +125,23 @@
   </div>
 
   {#if aktuell}
-    <div class="werkbank">
-      <figure class="gross">
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <img src={dateiUrl(aktuell.bild ?? "")} alt={aktuell.titel} onclick={klick} />
-        <figcaption>
-          <strong>{aktuell.titel}</strong>
-          <span class="leise klein">{kategoriename(bereich, aktuell.typ)}{aktuell.unter ? ` › ${aktuell.unter}` : ""} · Bild {stelle + 1} von {bilder.length}</span>
-        </figcaption>
-      </figure>
-      <div class="vorschau">
-        <p class="klein leise">Kachel</p>
-        <div class="kachel"><img src={dateiUrl(aktuell.bild ?? "")} alt="" style:object-position={position} /></div>
-        <p class="klein leise">Steckbrief</p>
-        <div class="portraet"><img src={dateiUrl(aktuell.bild ?? "")} alt="" style:object-position={position} /></div>
-        <p class="klein leise">Mitte: {Math.round(lage.x)} %, {Math.round(lage.y)} %{punkt ? "" : aktuell.bildmitte ? " (gespeichert)" : " (Vorgabe)"}</p>
-      </div>
-    </div>
+    <Ausschnittwahl
+      bild={aktuell.bild ?? ""}
+      titel={aktuell.titel}
+      mitte={punkt ?? aktuell.bildmitte}
+      hinweis={punkt ? "" : aktuell.bildmitte ? " (gespeichert)" : " (Vorgabe)"}
+      onwahl={(m) => (punkt = m)}
+    >
+      {#snippet unterschrift()}
+        <strong>{aktuell.titel}</strong>
+        <span class="leise klein">{kategoriename(bereich, aktuell.typ)}{aktuell.unter ? ` › ${aktuell.unter}` : ""} · Bild {stelle + 1} von {bilder.length}</span>
+      {/snippet}
+    </Ausschnittwahl>
     <div class="knoepfe">
       <Knopf art="haupt" onclick={speichere}>Speichern und weiter (Enter)</Knopf>
       <Knopf onclick={ueberspringe}>Überspringen (S)</Knopf>
       <Knopf art="still" disabled={schritte.length === 0} onclick={zurueck}>Rückgängig (Z)</Knopf>
     </div>
-    <p class="leise klein">Klicke ins Bild auf die Stelle, die in der Mitte stehen soll, etwa ein Gesicht.</p>
   {:else}
     <Hinweis art="erfolg">Fertig: Alle Bilder dieser Reihe sind durchgesehen.</Hinweis>
     <div class="knoepfe">
@@ -189,63 +168,9 @@
   .stand p {
     margin: 0;
   }
-  .werkbank {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 12rem;
-    gap: var(--abstand-5);
-    align-items: start;
-  }
-  .gross {
-    margin: 0;
-  }
-  .gross img {
-    display: block;
-    width: 100%;
-    height: min(36rem, 62vh);
-    object-fit: contain;
-    background: var(--flaeche-3);
-    border-radius: var(--ecke-2);
-    cursor: crosshair;
-  }
-  figcaption {
-    display: flex;
-    flex-direction: column;
-    margin-top: var(--abstand-2);
-  }
-  .vorschau p {
-    margin: var(--abstand-2) 0 var(--abstand-1);
-  }
-  .kachel,
-  .portraet {
-    position: relative;
-    overflow: hidden;
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-1);
-    background: var(--flaeche-3);
-  }
-  .kachel {
-    aspect-ratio: 1;
-  }
-  .portraet {
-    aspect-ratio: 4 / 5;
-    width: 75%;
-  }
-  .vorschau img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
   .knoepfe {
     display: flex;
     flex-wrap: wrap;
     gap: var(--abstand-2);
-  }
-  @media (max-width: 50rem) {
-    .werkbank {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

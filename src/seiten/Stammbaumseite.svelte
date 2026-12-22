@@ -9,6 +9,7 @@
   // Person öffnet ihren Artikel, Ziehen verschiebt sie, Ziehen am Punkt
   // unter dem Rahmen knüpft eine Linie zu einer anderen Person. Über das
   // Zahnrad an einer Person geht alles auch ohne Ziehen.
+  import { bildbreite, bildlage } from "../lib/bildlage";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import KiExport from "../ansichten/KiExport.svelte";
   import Rahmenwahl from "../ansichten/Rahmenwahl.svelte";
@@ -857,7 +858,7 @@
             <span class="bildfeld" style:width="{RAHMEN_B}px" style:height="{RAHMEN_H}px">
               <span class="fenster" style:left="{r.oeffnung.x}%" style:top="{r.oeffnung.y}%" style:width="{r.oeffnung.b}%" style:height="{r.oeffnung.h}%">
                 {#if p.artikel?.bild}
-                  <img src={dateiUrl(p.artikel.bild, 240)} alt="" draggable="false" style:object-position={p.artikel.bildmitte ? `${p.artikel.bildmitte.x}% ${p.artikel.bildmitte.y}%` : "50% 30%"} />
+                  <img src={dateiUrl(p.artikel.bild, bildbreite(240, p.artikel.bildmitte))} alt="" draggable="false" style={bildlage(p.artikel.bildmitte)} />
                 {:else}
                   <span class="anfang" aria-hidden="true">{p.platzhalter ? "?" : p.titel.slice(0, 1).toUpperCase()}</span>
                 {/if}

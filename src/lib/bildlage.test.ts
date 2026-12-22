@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { bildbreite, bildlage, bildteil, ursprung } from "./bildlage";
+
+describe("Bildausschnitt", () => {
+  it("sieht ohne Zoom aus wie bisher", () => {
+    expect(bildlage(null)).toBe("object-position: 50% 30%;");
+    expect(bildlage({ x: 40, y: 20 })).toBe("object-position: 40% 20%;");
+    expect(bildlage({ x: 40, y: 20, zoom: 1 })).toBe("object-position: 40% 20%;");
+    expect(bildteil({ width: 200, height: 100 }, 50, 50, { x: 40, y: 20 })).toEqual({ x: 40, y: 0, b: 100, h: 100 });
+    expect(bildbreite(480, null)).toBe(480);
+  });
+  it("rückt den Punkt mit dem Zoom in die Mitte, ohne leeren Rand", () => {
+    // Ort des gewählten Punkts im Rahmen nach dem Vergrößern
+    const ort = (p: number, z: number) => ursprung(p, z) + z * (p - ursprung(p, z));
+    expect(ort(60, 2)).toBeCloseTo(50);
+    expect(ort(60, 1.01)).toBeCloseTo(59.6);
+    for (const p of [0, 10, 50, 97, 100]) for (const z of [1.1, 2, 4]) {
+      expect(ursprung(p, z)).toBeGreaterThanOrEqual(0);
+      expect(ursprung(p, z)).toBeLessThanOrEqual(100);
+    }
+    expect(bildlage({ x: 60, y: 0, zoom: 2 })).toBe("object-position: 60% 0%; transform: scale(2); transform-origin: 70% 0%;");
+  });
+  it("zeichnet denselben Teil auf die Leinwand", () => {
+    const t = bildteil({ width: 100, height: 100 }, 50, 50, { x: 60, y: 0, zoom: 2 });
+    expect(t).toEqual({ x: 35, y: 0, b: 50, h: 50 });
+    expect(bildteil({ width: 100, height: 100 }, 50, 50, { x: 100, y: 100, zoom: 4 })).toEqual({ x: 75, y: 75, b: 25, h: 25 });
+  });
+});

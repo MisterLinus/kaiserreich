@@ -149,7 +149,7 @@
         {#if stand.prueft}
           Sehe gerade nach …
         {:else if wann(stand.geprueft)}
-          Zuletzt nachgesehen: {wann(stand.geprueft)}. Es gibt keine neuere Version.
+          Zuletzt nachgesehen: {wann(stand.geprueft)}.{stand.fehler ? "" : " Es gibt keine neuere Version."}
         {:else}
           Seit dem Start der App wurde noch nicht nachgesehen.
         {/if}
@@ -163,7 +163,7 @@
       </details>
     {/if}
     {#if stand.fehler && !meldung && !angebot}
-      <Hinweis art="info" ruhig>Beim letzten Nachsehen kam keine Antwort: {stand.fehler}</Hinweis>
+      <Hinweis art="info" ruhig>Das letzte Nachsehen hat nicht geklappt: {stand.fehler}</Hinweis>
     {/if}
     <Schalter beschriftung="Beim Start nach Updates suchen" an={stand.beim_start} onchange={schalte} />
     <p class="leise klein">

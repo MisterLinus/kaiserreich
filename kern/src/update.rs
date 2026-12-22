@@ -151,8 +151,12 @@ pub fn werte_aus(antwort: &str, eigene: &str, vorsatz: &str) -> Ergebnis<Option<
         return Ok(None);
     }
     let eigene = Version::lies(eigene).ok_or_else(|| update("Die eigene Version ist nicht lesbar."))?;
-    // Eine Bezeichnung, die keine Version ist, gilt nicht als Update.
-    let Some(neue) = Version::lies(&v.tag_name) else { return Ok(None) };
+    // Eine Bezeichnung, die keine Version ist, gilt nicht als Update. Das
+    // steht aber da, statt „keine neuere Version“ zu behaupten (0.4.8).
+    let Some(neue) = Version::lies(&v.tag_name) else {
+        let tag: String = v.tag_name.trim().chars().take(40).collect();
+        return Err(update(format!("Die neueste Veröffentlichung auf GitHub heißt „{tag}“, und das ist keine lesbare Version. Richtig wäre zum Beispiel „v{eigene}“. Bitte sag der Spielleitung Bescheid.")));
+    };
     if neue <= eigene {
         return Ok(None);
     }
@@ -400,6 +404,12 @@ mod tests {
     }
 
     #[test]
+    fn unlesbare_bezeichnung_wird_gemeldet() {
+        let f = werte_aus(&antwort("v.0.4.7", &programm()), "0.4.6", VORSATZ).unwrap_err().to_string();
+        assert!(f.contains("„v.0.4.7“") && f.contains("„v0.4.6“"), "{f}");
+    }
+
+    #[test]
     fn versionen_lesen_und_vergleichen() {
         assert_eq!(Version::lies("v1.2.3"), Some(Version(1, 2, 3)));
         assert_eq!(Version::lies(" 0.10.0 "), Some(Version(0, 10, 0)));
@@ -429,7 +439,6 @@ mod tests {
         let inhalt = programm();
         assert_eq!(werte_aus(&antwort("v0.1.0", &inhalt), "0.1.0", VORSATZ).unwrap(), None);
         assert_eq!(werte_aus(&antwort("v0.0.9", &inhalt), "0.1.0", VORSATZ).unwrap(), None);
-        assert_eq!(werte_aus(&antwort("naechste-woche", &inhalt), "0.1.0", VORSATZ).unwrap(), None);
         let vorab = antwort("v9.0.0", &inhalt).replace("\"prerelease\":false", "\"prerelease\":true");
         assert_eq!(werte_aus(&vorab, "0.1.0", VORSATZ).unwrap(), None);
         assert!(matches!(werte_aus("<html>Wartung</html>", "0.1.0", VORSATZ), Err(Fehler::Update { .. })));

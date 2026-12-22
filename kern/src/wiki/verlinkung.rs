@@ -521,7 +521,7 @@ const FUELLWOERTER: &[&str] = &[
 ];
 
 /// Die gemeinsame Form gebeugter Wörter: „Kaiserreiches“ und „Kaiserreich“ gehören zusammen.
-fn stamm(form: &str) -> String {
+pub(super) fn stamm(form: &str) -> String {
     for endung in ["es", "en", "er", "s", "n", "e"] {
         if let Some(rest) = form.strip_suffix(endung)
             && rest.chars().count() >= 4
@@ -549,7 +549,8 @@ impl Kandidat {
 impl Wiki<'_> {
     /// Bis zu fünf Schlagworte für einen Artikel, ohne KI: bedeutungstragende
     /// Wörter des Textes, Feldwerte, die (Unter-)Kategorie und die Artikel,
-    /// auf die er verweist. Geheime Absätze zählen nicht mit.
+    /// auf die er verweist. Geheime Absätze zählen nicht mit und auch keine
+    /// Artikel, die nicht alle sehen dürfen: Ihr Titel stünde sonst beim Spieler.
     pub fn schlagworte(&self, artikel: &Artikel) -> Vec<String> {
         let k = &artikel.kopf;
         let mut kandidaten: HashMap<String, Kandidat> = HashMap::new();
@@ -601,7 +602,11 @@ impl Wiki<'_> {
                 Feld::Angaben(liste) => liste.iter().filter(|a| a.sicht.as_ref().is_none_or(|s| *s == Sicht::Alle)).flat_map(|a| wert_texte(&a.wert)).collect(),
             };
             for w in werte {
-                let w = self.verzeichnis.finde_str(&w).map_or(w.clone(), |e| e.titel.clone());
+                let w = match self.verzeichnis.finde_str(&w) {
+                    Some(e) if e.nur_spielleitung => continue,
+                    Some(e) => e.titel.clone(),
+                    None => w,
+                };
                 if w.split_whitespace().count() <= 3 && w.chars().any(char::is_alphabetic) {
                     nimm(&w, 3.0);
                 }
@@ -621,7 +626,7 @@ impl Wiki<'_> {
         // Artikel, auf die verwiesen wird, und ihre Unter-Kategorien.
         let mut ziele: Vec<String> = offen.iter().flat_map(|t| verweisziele(t)).collect();
         ziele.dedup();
-        for z in ziele.iter().filter_map(|z| self.verzeichnis.finde_str(z)).filter(|e| e.kennung != k.id) {
+        for z in ziele.iter().filter_map(|z| self.verzeichnis.finde_str(z)).filter(|e| e.kennung != k.id && !e.nur_spielleitung) {
             nimm(&z.titel, 2.0);
             if let Some(u) = &z.unter {
                 nimm(u, 0.5);

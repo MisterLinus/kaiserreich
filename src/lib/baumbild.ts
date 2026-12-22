@@ -1,6 +1,7 @@
 // Zeichnet einen Stammbaum als Bild (PNG), etwa zum Drucken oder zum
 // Zeigen am Spieltisch. Rahmen, Bilder, Namen und Linien wie in der App.
-import { dateiUrl, type Baumansicht } from "./kern";
+import { bildteil } from "./bildlage";
+import { dateiUrl, type Baumansicht, type Bildmitte } from "./kern";
 import { rahmen as rahmenVon, rahmenbild } from "./rahmen";
 import { RAHMEN_B, RAHMEN_H, linienstil, linienweg, umriss } from "./stammbaum";
 
@@ -15,13 +16,9 @@ function ladeBild(src: string): Promise<HTMLImageElement | null> {
 }
 
 /** Zeichnet ein Bild wie `object-fit: cover` mit gewählter Bildmitte. */
-function decke(ctx: CanvasRenderingContext2D, bild: HTMLImageElement, x: number, y: number, b: number, h: number, mitte = { x: 50, y: 30 }) {
-  const faktor = Math.max(b / bild.width, h / bild.height);
-  const qb = b / faktor;
-  const qh = h / faktor;
-  const qx = (bild.width - qb) * (mitte.x / 100);
-  const qy = (bild.height - qh) * (mitte.y / 100);
-  ctx.drawImage(bild, qx, qy, qb, qh, x, y, b, h);
+function decke(ctx: CanvasRenderingContext2D, bild: HTMLImageElement, x: number, y: number, b: number, h: number, mitte?: Bildmitte | null) {
+  const q = bildteil(bild, b, h, mitte);
+  ctx.drawImage(bild, q.x, q.y, q.b, q.h, x, y, b, h);
 }
 
 /** Das Bild als PNG in Base64. `farben` kommen aus dem Design (Hintergrund, Text, Linien). */
@@ -78,7 +75,7 @@ export async function baumAlsBild(baum: Baumansicht, farben: { grund: string; te
     const { portrait, rahmen } = bilder[i];
     if (portrait) {
       try {
-        decke(ctx, portrait, fx - 1, fy - 1, fb + 2, fh + 2, p.artikel?.bildmitte ?? undefined);
+        decke(ctx, portrait, fx - 1, fy - 1, fb + 2, fh + 2, p.artikel?.bildmitte);
       } catch {
         /* ein Bild, das nicht gezeichnet werden darf, bleibt weg */
       }

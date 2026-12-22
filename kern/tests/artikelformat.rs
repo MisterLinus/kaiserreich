@@ -173,6 +173,7 @@ fn alle_wertarten_in_feldern() {
                 zeit: Some(Zeitraum::von_bis(Some(Weltdatum::monat(1230, 2)), None)),
                 sicht: Some(Sicht::Auswahl { spieler: vec![k("annaanna")], gruppen: vec![k("heldenrunde")] }),
                 rolle: Some("Hüterin".into()),
+                ehemalig: false,
             }]),
         ),
     ]

@@ -773,7 +773,7 @@ impl<'a> Wiki<'a> {
                 continue;
             };
             let mut werte = Vec::new();
-            let mut nimm = |wert: &Wert, rolle: Option<&String>, zeit: Option<String>, geheim: bool, ausser_zeit: bool| {
+            let mut nimm = |wert: &Wert, rolle: Option<&String>, zeit: Option<String>, geheim: bool, ausser_zeit: bool, ehemalig: bool| {
                 for text in wert_texte(wert) {
                     let bezug = if verweis { Kennung::parse(&text).ok().and_then(|kn| self.bezug(&kn)) } else { None };
                     werte.push(Feldwert {
@@ -785,11 +785,12 @@ impl<'a> Wiki<'a> {
                         nur_spielleitung: geheim,
                         tag: None,
                         ausser_zeit,
+                        ehemalig,
                     });
                 }
             };
             match feld {
-                Feld::Einfach(w) => nimm(w, None, None, false, false),
+                Feld::Einfach(w) => nimm(w, None, None, false, false, false),
                 Feld::Angaben(liste) => {
                     for a in liste {
                         // Zeitfilter: ein Wert, dessen Zeit nicht passt, fehlt oder steht blass da.
@@ -798,7 +799,7 @@ impl<'a> Wiki<'a> {
                             continue;
                         }
                         let zeit = a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z));
-                        nimm(&a.wert, a.rolle.as_ref(), zeit, a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle), ausser_zeit);
+                        nimm(&a.wert, a.rolle.as_ref(), zeit, a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle), ausser_zeit, a.ehemalig);
                     }
                 }
             }
@@ -937,16 +938,7 @@ pub fn setze_bildmitte(verzeichnis: &Verzeichnis, kennung: &str, mitte: Option<B
     let kennung = Kennung::parse(kennung)?;
     let datei = verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()))?;
     let mut a = Artikel::lies_datei(&datei)?;
-    match mitte {
-        Some(m) => {
-            let x = (m.x.clamp(0.0, 100.0) * 10.0).round() / 10.0;
-            let y = (m.y.clamp(0.0, 100.0) * 10.0).round() / 10.0;
-            a.kopf.weitere.insert("bildmitte".into(), serde_json::json!({ "x": x, "y": y }));
-        }
-        None => {
-            a.kopf.weitere.remove("bildmitte");
-        }
-    }
+    verzeichnis::lege_bildmitte(&mut a.kopf, mitte);
     a.speichere_datei(&datei)
 }
 
@@ -1067,6 +1059,9 @@ pub struct Feldwert {
     /// Die Zeit des Werts passt nicht zum gewählten Weltjahr (dann blass).
     #[serde(default)]
     pub ausser_zeit: bool,
+    /// Eine Mitgliedschaft, die vorbei ist (0.4.8).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ehemalig: bool,
     /// Der Tag in der Welt, nach dem eine Liste diesen Wert ordnet (B-30):
     /// bei einem Datumsfeld das Datum, sonst der Beginn der Zeit.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -9,6 +9,7 @@
   // Erkannte Artikelnamen sind in den formatierten Absätzen leise
   // unterstrichen; ein Klick setzt den Verweis, bei gleichen Namen steht die
   // Wahl in einem kleinen Menü, mit Rechtsklick auch „nie vorschlagen“.
+  import Ausschnittwahl from "../ansichten/Ausschnittwahl.svelte";
   import Datumsauswahl from "../ansichten/Datumsauswahl.svelte";
   import { getContext, onDestroy, onMount, untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
@@ -871,6 +872,15 @@
   }
   const leererWert = (geheim = false): Werteingabe => ({ wert: "", rolle: null, von: null, bis: null, nur_spielleitung: geheim });
 
+  /** Eine Mitgliedschaft: ein Verweis auf Organisationen. Sie trägt den Haken „Ehemalig“ (0.4.8). */
+  const istMitgliedschaft = (d: Formularfeld) => d.art === "verweis" && d.ziel.includes("organisationen");
+  /** Bei welchen Mitgliedschaften „Zeitraum angeben“ aufgeklappt ist. */
+  let offeneZeiten = $state<Record<string, boolean>>({});
+  const zeitraumtext = (w: Werteingabe) => (w.von || w.bis ? `Zeitraum: ${[w.von && `von ${w.von}`, w.bis && `bis ${w.bis}`].filter(Boolean).join(" ")}` : "Zeitraum angeben");
+
+  /** Der Bildausschnitt gleich am Bild (0.4.8). */
+  let ausschnittOffen = $state(false);
+
   function setzeVerweis(d: Formularfeld, i: number, a: Kurz) {
     const f = feld(d.kennung);
     e!.namen[a.kennung] = a.titel;
@@ -902,7 +912,10 @@
   async function bildWaehlen() {
     try {
       const pfad = await waehleBild(bereich);
-      if (pfad && e) e.bild = pfad;
+      if (pfad && e && pfad !== e.bild) {
+        // Der alte Ausschnitt passt nicht zum neuen Bild.
+        Object.assign(e, { bild: pfad, bildmitte: null, bildmitte_neu: true });
+      }
     } catch (f) {
       z.melde(`Das Bild ließ sich nicht übernehmen: ${fehlertext(f)}`);
     }
@@ -1315,8 +1328,23 @@
                 onmouseenter={() => e && e.bild && zeigeBildstellen(e.bild)}>{e.bild}</span
               >{/if}
             <Knopf art="still" onclick={bildWaehlen}><Zeichen name="bild" /> {e.bild ? "Anderes Bild" : "Bild wählen"}</Knopf>
-            {#if e.bild}<Knopf art="still" onclick={() => (e!.bild = null)}>Entfernen</Knopf>{/if}
+            {#if e.bild}
+              <Knopf art="still" aria-expanded={ausschnittOffen} onclick={() => (ausschnittOffen = !ausschnittOffen)}>Bildausschnitt ändern</Knopf>
+              <Knopf art="still" onclick={() => (e!.bild = null)}>Entfernen</Knopf>
+            {/if}
           </span>
+          {#if e.bild && ausschnittOffen}
+            <div class="ausschnittwahl">
+              <Ausschnittwahl
+                bild={e.bild}
+                titel={e.titel}
+                mitte={e.bildmitte ?? null}
+                hinweis={e.bildmitte ? "" : " (Vorgabe)"}
+                onwahl={(m) => Object.assign(e!, { bildmitte: m, bildmitte_neu: true })}
+              />
+              <p class="leise klein">Der Ausschnitt gilt, sobald du den Artikel speicherst.</p>
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -1392,7 +1420,21 @@
                         oninput={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).rolle = (x.target as HTMLInputElement).value || null)}
                       />
                     {/if}
-                    {#if d.mit_zeit}
+                    {#if istMitgliedschaft(d) && w.wert}
+                      <label class="haken">
+                        <input
+                          type="checkbox"
+                          aria-label={`${d.name}: ehemalig`}
+                          checked={!!w.ehemalig}
+                          onchange={(x) => ((feld(d.kennung).werte[i] ??= leererWert(d.geheim)).ehemalig = (x.target as HTMLInputElement).checked)}
+                        />
+                        Ehemalig
+                      </label>
+                    {/if}
+                    {#if d.mit_zeit && istMitgliedschaft(d)}
+                      <Knopf art="still" aria-expanded={!!offeneZeiten[`${d.kennung}:${i}`] || zeitfehler} onclick={() => (offeneZeiten[`${d.kennung}:${i}`] = !offeneZeiten[`${d.kennung}:${i}`])}>{zeitraumtext(w)}</Knopf>
+                    {/if}
+                    {#if d.mit_zeit && (!istMitgliedschaft(d) || offeneZeiten[`${d.kennung}:${i}`] || zeitfehler)}
                       <input
                         class="klein"
                         aria-label={`${d.name}: von`}
@@ -1915,6 +1957,12 @@
     flex-wrap: wrap;
     gap: var(--abstand-1);
     align-items: center;
+  }
+  .ausschnittwahl {
+    margin-top: var(--abstand-2);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
   }
   .schloss {
     display: inline-flex;

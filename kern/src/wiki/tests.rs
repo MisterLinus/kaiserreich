@@ -194,7 +194,7 @@ fn verzeichnis_folgt_den_dateien() {
     assert_eq!(v.anzahl(), 10);
     let berta = v.finde_str("berta0001").unwrap();
     assert_eq!((berta.titel.as_str(), berta.unter.as_deref(), berta.teils_geheim), ("Berta", Some("NPC"), true));
-    assert_eq!(berta.bildmitte, Some(Bildmitte { x: 40.0, y: 20.0 }));
+    assert_eq!(berta.bildmitte, Some(Bildmitte { x: 40.0, y: 20.0, zoom: None }));
     assert_eq!(berta.beginn, Some(Weltdatum::tag(-200, 2, 3)));
 
     fs::remove_file(ort.path().join("Lebewesen/Sonstiges/Zora.md")).unwrap();
@@ -331,13 +331,52 @@ fn ansicht_eines_artikels() {
 #[test]
 fn bildmitte_setzen() {
     let (_ort, mut v, aufbau) = welt();
-    setze_bildmitte(&v, "eishafen1", Some(Bildmitte { x: 120.0, y: 33.33 })).unwrap();
+    setze_bildmitte(&v, "eishafen1", Some(Bildmitte { x: 120.0, y: 33.33, zoom: Some(9.0) })).unwrap();
     v.aktualisiere().unwrap();
-    assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, Some(Bildmitte { x: 100.0, y: 33.3 }));
+    assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, Some(Bildmitte { x: 100.0, y: 33.3, zoom: Some(4.0) }));
+    // Der Ausschnitt gleich beim Bearbeiten (0.4.8): Nur eine neue Wahl zählt.
+    let medien = _ort.path().join("medien");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("eishafen1").unwrap();
+    assert_eq!(e.bildmitte.and_then(|m| m.zoom), Some(4.0));
+    e.bildmitte = None;
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    assert!(v.finde_str("eishafen1").unwrap().bildmitte.is_some(), "ein alter Entwurf löscht den Ausschnitt nicht");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("eishafen1").unwrap();
+    (e.bildmitte, e.bildmitte_neu) = (Some(Bildmitte { x: 10.0, y: 20.0, zoom: Some(1.0) }), true);
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, Some(Bildmitte { x: 10.0, y: 20.0, zoom: None }));
     setze_bildmitte(&v, "eishafen1", None).unwrap();
     v.aktualisiere().unwrap();
     assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, None);
-    let _ = aufbau;
+}
+
+/// 0.4.8: Der Haken „Ehemalig“ geht durch Editor, Steckbrief, Mitgliederliste und KI-Export.
+#[test]
+fn ehemalige_mitgliedschaft() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    let f = e.felder.iter_mut().find(|f| f.kennung == "mitgliedschaft").unwrap();
+    f.werte.truncate(1);
+    f.werte[0].rolle = None;
+    f.werte[0].ehemalig = true;
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let wieder = w.entwurf("berta0001").unwrap();
+    assert!(wieder.felder.iter().find(|f| f.kennung == "mitgliedschaft").unwrap().werte[0].ehemalig);
+    let a = w.ansicht("berta0001", &Wikieinstellungen::default()).unwrap();
+    assert!(a.felder.iter().find(|f| f.kennung == "mitgliedschaft").unwrap().werte[0].ehemalig);
+    let mitglieder = w.mitglieder(&Kennung::parse("eisvolk01").unwrap());
+    let berta: Vec<_> = mitglieder.iter().filter(|m| m.artikel.titel == "Berta").map(|m| (m.feld.clone(), m.ehemalig)).collect();
+    assert!(berta.contains(&("Mitgliedschaft".to_string(), true)), "{berta:?}");
+    // Haken wieder weg: Die Datei sieht aus wie vorher.
+    let mut e = wieder;
+    e.felder.iter_mut().find(|f| f.kennung == "mitgliedschaft").unwrap().werte[0].ehemalig = false;
+    w.speichere(&e, false).unwrap();
+    assert!(!fs::read_to_string(v.datei(&Kennung::parse("berta0001").unwrap()).unwrap()).unwrap().contains("ehemalig"));
 }
 
 // ---------- Dashboard ----------
@@ -2515,7 +2554,7 @@ fn unlesbare_feldzeit_wird_nicht_still_verworfen() {
     let vorher = fs::read(&datei).unwrap();
     let w = Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&kalendereinst());
     let mut e = w.entwurf("zwerg0001").unwrap();
-    let zeile = |von: &str| super::schreiben::Werteingabe { wert: "eisvolk01".into(), rolle: None, von: Some(von.into()), bis: None, nur_spielleitung: false, freigabe: None };
+    let zeile = |von: &str| super::schreiben::Werteingabe { wert: "eisvolk01".into(), ehemalig: false, rolle: None, von: Some(von.into()), bis: None, nur_spielleitung: false, freigabe: None };
     let feld = |e: &mut super::schreiben::Entwurf| -> usize {
         if let Some(i) = e.felder.iter().position(|f| f.kennung == "mitgliedschaft") {
             i
@@ -3357,4 +3396,35 @@ fn geheime_monde_und_feste_fuer_einzelne_spieler() {
     assert!(!k.contains("nur_spielleitung") && !k.contains("annaanna"), "die Freigabe selbst verrät nichts: {k}");
     let k = kalender(&runde);
     assert!(!k.contains("xylofantmond") && k.contains("xylofantfest"), "{k}");
+}
+
+/// 0.4.8: Der Titel eines geheimen Artikels kommt nie als Schlagwort zu Spielern.
+#[test]
+fn schlagworte_verraten_keine_geheimen_artikel() {
+    use crate::sicht::Betrachter;
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let geheim = |id: &str, titel: &str| artikel(id, titel, "lebewesen", "NPC", "", "Streng geheim.").replace("sicht: alle", "sicht: spielleiter");
+    let ort_npc = |n: &str| format!("Lebewesen/NPC/{n}.md");
+    schreibe(ort.path(), &ort_npc("Geheim"), &geheim("geheim001", "Drachenkult"));
+    schreibe(ort.path(), &ort_npc("Volk"), &geheim("geheim002", "Nebelvolk"));
+    schreibe(ort.path(), &ort_npc("Offen"), &artikel("offen0001", "Schenke", "lebewesen", "NPC", "felder:\n  volk:\n  - geheim002\n", "Hier trifft sich [eine Runde](artikel:geheim001) am Abend."));
+    // Ein alter Stand mit dem Leck, einer mit selbst festgelegten Worten, einer nennt den Namen offen.
+    schreibe(ort.path(), &ort_npc("Alt"), &artikel("altalt001", "Altar", "lebewesen", "NPC", "schlagworte: [Drachenkult, Stein]\n", "Ein Stein."));
+    schreibe(ort.path(), &ort_npc("Fest"), &artikel("festfest1", "Kerker", "lebewesen", "NPC", "schlagworte: [Drachenkult]\nschlagworte_fest: true\n", "Dunkel."));
+    schreibe(ort.path(), &ort_npc("Nennt"), &artikel("nennt0001", "Markt", "lebewesen", "NPC", "schlagworte: [Drachenkult]\n", "Man flüstert vom Drachenkult."));
+    v.aktualisiere().unwrap();
+    let worte = |v: &Verzeichnis, k: &str| v.fuer(&Betrachter::Zuschauer).lies(&Kennung::parse(k).unwrap()).unwrap().kopf.schlagworte;
+    assert_eq!(worte(&v, "altalt001"), ["Stein"], "auch ohne neues Erzeugen");
+    assert_eq!(worte(&v, "festfest1"), ["Drachenkult"], "selbst festgelegte bleiben");
+    assert_eq!(worte(&v, "nennt0001"), ["Drachenkult"], "steht ohnehin offen da");
+
+    Wiki::neu(&v, &aufbau, &medien).erzeuge_schlagworte().unwrap();
+    v.aktualisiere().unwrap();
+    let roh = |k: &str| v.lies(&Kennung::parse(k).unwrap()).unwrap().kopf.schlagworte;
+    for k in ["offen0001", "altalt001"] {
+        assert!(!roh(k).iter().any(|w| w == "Drachenkult" || w == "Nebelvolk"), "{k}: {:?}", roh(k));
+    }
+    assert!(roh("offen0001").contains(&"Runde".to_string()));
+    assert_eq!(roh("festfest1"), ["Drachenkult"]);
 }

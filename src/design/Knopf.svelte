@@ -35,7 +35,8 @@
       border-color var(--tempo),
       transform var(--tempo);
   }
-  .knopf:hover:not(:disabled):not(.holz) {
+  /* `:where` zählt nicht mit: Sonst gewänne diese Regel gegen die Farben von „haupt“ und „gefahr“ unten. */
+  .knopf:hover:not(:disabled):where(:not(.holz)) {
     background: var(--flaeche-3);
   }
   .knopf:active:not(:disabled) {

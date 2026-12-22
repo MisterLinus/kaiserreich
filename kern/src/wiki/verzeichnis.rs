@@ -40,6 +40,31 @@ use std::sync::Arc;
 pub struct Bildmitte {
     pub x: f32,
     pub y: f32,
+    /// Wie nah der Ausschnitt ist (0.4.8): 1 bis 4. Fehlt er, füllt das Bild
+    /// den Rahmen gerade aus wie bisher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
+}
+
+/// Näher als vierfach zeigt nur noch Bildpunkte.
+pub const HOECHSTER_ZOOM: f32 = 4.0;
+
+fn sauberer_zoom(zoom: Option<f32>) -> Option<f32> {
+    zoom.filter(|z| z.is_finite()).map(|z| (z.clamp(1.0, HOECHSTER_ZOOM) * 100.0).round() / 100.0).filter(|z| *z > 1.0)
+}
+
+/// Schreibt den Bildausschnitt in den Kopf oder entfernt ihn.
+pub fn lege_bildmitte(kopf: &mut crate::artikel::Kopf, mitte: Option<Bildmitte>) {
+    let Some(m) = mitte else {
+        kopf.weitere.remove("bildmitte");
+        return;
+    };
+    let rund = |w: f32| (w.clamp(0.0, 100.0) * 10.0).round() / 10.0;
+    let mut wert = serde_json::json!({ "x": rund(m.x), "y": rund(m.y) });
+    if let Some(z) = sauberer_zoom(m.zoom) {
+        wert["zoom"] = serde_json::json!(z);
+    }
+    kopf.weitere.insert("bildmitte".into(), wert);
 }
 
 /// Was das Verzeichnis über einen Artikel weiß.
@@ -235,12 +260,12 @@ fn wert_ist_tot(w: &crate::artikel::Wert) -> bool {
     }
 }
 
-/// Die Bildmitte aus dem Kopf (`bildmitte: { x: 50, y: 30 }`, in Prozent).
+/// Die Bildmitte aus dem Kopf (`bildmitte: { x: 50, y: 30, zoom: 1.5 }`, x und y in Prozent).
 pub fn bildmitte(artikel: &Artikel) -> Option<Bildmitte> {
     let wert = artikel.kopf.weitere.get("bildmitte")?;
     let x = wert["x"].as_f64()?;
     let y = wert["y"].as_f64()?;
-    ((0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y)).then_some(Bildmitte { x: x as f32, y: y as f32 })
+    ((0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y)).then_some(Bildmitte { x: x as f32, y: y as f32, zoom: sauberer_zoom(wert["zoom"].as_f64().map(|z| z as f32)) })
 }
 
 struct Stand {
@@ -482,9 +507,19 @@ impl Verzeichnis {
             }
         }
         let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { aufgegangen.get(k).copied() };
+        // Automatische Schlagworte können noch den Namen eines Artikels tragen,
+        // der inzwischen geheim ist (0.4.8). Selbst festgelegte bleiben.
+        let form = |w: &str| super::verlinkung::stamm(&super::suche::grundform(w.trim()));
+        let geheime_namen: std::collections::HashSet<String> =
+            roh.iter().filter(|(_, a)| !sichtbar.contains(a.kopf.id.als_str())).flat_map(|(_, a)| std::iter::once(&a.kopf.titel).chain(&a.kopf.namen)).map(|n| form(n)).collect();
         let mut aus = Verzeichnis { ordner: self.ordner.clone(), stand_nr: self.stand_nr, gefiltert: Some(HashMap::new()), ..Default::default() };
         for (pfad, artikel) in roh {
-            let Some(gefiltert) = artikel.fuer_im(betrachter, &sicht) else { continue };
+            let Some(mut gefiltert) = artikel.fuer_im(betrachter, &sicht) else { continue };
+            if !betrachter.ist_spielleiter() && !gefiltert.kopf.schlagworte_fest {
+                let absaetze = &gefiltert.absaetze;
+                let im_text = |w: &str| absaetze.iter().any(|x| super::suche::grundform(&x.text).contains(&super::suche::grundform(w)));
+                gefiltert.kopf.schlagworte.retain(|w| !geheime_namen.contains(&form(w)) || im_text(w));
+            }
             let mut eintrag = Eintrag::aus(&gefiltert, pfad.clone());
             // Interne Angaben, die nie die Oberfläche erreichen, aus dem Ganzen.
             if let Some(ganz) = self.finde(&artikel.kopf.id) {

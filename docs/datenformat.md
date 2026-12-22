@@ -763,7 +763,8 @@ In Wahrheit arbeitete er für die Marquise.
 | `stand` | Bearbeitungsstand, frei |
 | `uebergeordnet` | Kennung des übergeordneten Artikels |
 | `bild`, `kopfbild` | Hauptbild und breites Kopfbild, als Pfad im Ordner `medien` des Arbeitsbereichs |
-| `bildmitte` | Bildausschnitt für Kacheln und runde Bilder: `{ x: 40, y: 20 }` in Prozent von links und oben. Bleibt bei einem erneuten Kanka-Import erhalten |
+| `ehemalig` | seit 0.4.8: vergangene Mitgliedschaften, je Eintrag `feld`, `wert` und wenn vorhanden `rolle`. Steht im Kopf statt an der Angabe, damit 0.4.7 und älter den Haken beim Speichern nicht verlieren. Wird beim Schreiben aus den Angaben erzeugt; Spieler bekommen nur, was zu ihren sichtbaren Angaben gehört |
+| `bildmitte` | Bildausschnitt für Kacheln und runde Bilder: `{ x: 40, y: 20 }` in Prozent von links und oben, seit 0.4.8 dazu `zoom` von 1 bis 4 (fehlt er, gilt 1). Bleibt bei einem erneuten Kanka-Import erhalten |
 | `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender`. Ein Datum ist `Jahr-Monat-Tag`, `Jahr-Monat` oder `Jahr`; ein Jahr vor der Zeitenwende ist negativ, ein Jahr 0 gibt es dort nicht. In einem Kalender mit Epochen steht die Epoche dahinter: `425-03-22 3E`. Fehlt sie, gilt die Epoche, die der Kalender dafür nennt |
 | `kalender` | nur bei Kalender-Artikeln: die Regeln des Kalenders (siehe „Kalender“). Fehlen sie, gelten die Kanka-Daten unter `herkunft` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |

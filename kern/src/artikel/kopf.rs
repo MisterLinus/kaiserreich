@@ -182,6 +182,10 @@ pub struct Angabe {
     /// Rolle, etwa „Hohepriester“ bei einer Mitgliedschaft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rolle: Option<String>,
+    /// Eine Mitgliedschaft, die vorbei ist (0.4.8). Steht in der Datei nicht
+    /// hier, sondern gesammelt im Kopf, siehe [`super::ehemalig`].
+    #[serde(skip)]
+    pub ehemalig: bool,
 }
 
 /// Ein Artikel, der beim Zusammenführen in einem anderen aufging.

@@ -10,6 +10,7 @@
   // „Bearbeiten“ legt die Spielleitung Balken an (Doppelklick, langer
   // Fingerdruck, Knopf), zieht sie und verknüpft sie im kleinen Feld. Den
   // Artikel ändert die App nur über „Artikel anpassen“.
+  import { bildbreite, bildlage } from "../lib/bildlage";
   import Balkenfeld from "../ansichten/Balkenfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -928,10 +929,10 @@
                 {#if m.art === "geburt" || m.art === "tod"}
                   {#if m.bild}
                     <img
-                      src={dateiUrl(m.bild, 96)}
+                      src={dateiUrl(m.bild, bildbreite(96, m.bildmitte))}
                       alt=""
                       draggable="false"
-                      style:object-position={m.bildmitte ? `${m.bildmitte.x}% ${m.bildmitte.y}%` : "50% 30%"}
+                      style={bildlage(m.bildmitte)}
                     />
                   {:else}
                     <span class="initiale">{anfangsbuchstabe(m.titel)}</span>

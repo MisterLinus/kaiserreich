@@ -84,7 +84,7 @@ const EIGENE_NOTIZEN: &str = include_str!(concat!("../../docs/patchnotes/", env!
 /// Frühere Patch-Notes, die neueste zuerst. Nicht jede Version wird
 /// veröffentlicht (E-155); wer mehrere überspringt, sieht nach dem Update
 /// alle. Jede neue Version trägt hier ihre Vorgängerin ein, ein Test achtet darauf.
-const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.6", include_str!("../../docs/patchnotes/0.4.6.md")), ("0.4.5", include_str!("../../docs/patchnotes/0.4.5.md")), ("0.4.4", include_str!("../../docs/patchnotes/0.4.4.md")), ("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
+const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.7", include_str!("../../docs/patchnotes/0.4.7.md")), ("0.4.6", include_str!("../../docs/patchnotes/0.4.6.md")), ("0.4.5", include_str!("../../docs/patchnotes/0.4.5.md")), ("0.4.4", include_str!("../../docs/patchnotes/0.4.4.md")), ("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
 
 /// Die letzte veröffentlichte Version, die beim Update noch nicht notierte,
 /// woher es kam.
@@ -289,11 +289,10 @@ fn spiele_ein(app: &AppHandle, zustand: &Zustand, angebot: &Angebot) -> Result<P
 /// Befehl kehrt sofort zurück; der Fortschritt kommt über „updatelauf“.
 #[tauri::command]
 pub(crate) async fn update_einspielen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<(), Fehler> {
-    // Gesperrt wird nichts eingespielt.
-    match zustand.datenordner() {
-        Ok(_) | Err(Fehler::KeinDatenort) => {}
-        Err(fehler) => return Err(fehler),
-    }
+    // Das geht auch gesperrt (0.4.8): Verlangt die Spielleitung eine neuere
+    // Version, kommt ein Spieler sonst nie an der Anmeldung vorbei. Geladen
+    // wird nur die geprüfte .exe, und die Sicherung davor nimmt die Daten so,
+    // wie sie auf der Platte liegen.
     if cfg!(debug_assertions) {
         return Err(Fehler::Update { grund: "Die Entwicklerfassung tauscht sich nicht selbst aus.".into() });
     }

@@ -105,12 +105,12 @@ impl Suchdaten {
         let mut angaben = Vec::new();
         for (feld, inhalt) in &k.felder {
             match inhalt {
-                Feld::Einfach(w) => angaben.extend(wert_texte(w).into_iter().map(|wert| Feldangabe { feld: feld.clone(), wert, rolle: None, zeit: None, geheim: false })),
+                Feld::Einfach(w) => angaben.extend(wert_texte(w).into_iter().map(|wert| Feldangabe { feld: feld.clone(), wert, rolle: None, zeit: None, geheim: false, ehemalig: false })),
                 Feld::Angaben(liste) => {
                     for a in liste {
                         let geheim = a.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle);
                         let rolle = a.rolle.clone().filter(|r| !r.trim().is_empty());
-                        angaben.extend(wert_texte(&a.wert).into_iter().map(|wert| Feldangabe { feld: feld.clone(), wert, rolle: rolle.clone(), zeit: a.zeit.clone(), geheim }));
+                        angaben.extend(wert_texte(&a.wert).into_iter().map(|wert| Feldangabe { feld: feld.clone(), wert, rolle: rolle.clone(), zeit: a.zeit.clone(), geheim, ehemalig: a.ehemalig }));
                     }
                 }
             }
@@ -149,6 +149,8 @@ pub struct Feldangabe {
     pub rolle: Option<String>,
     pub zeit: Option<Zeitraum>,
     pub geheim: bool,
+    /// Eine Mitgliedschaft, die vorbei ist.
+    pub ehemalig: bool,
 }
 
 // ---------- Der Index ----------

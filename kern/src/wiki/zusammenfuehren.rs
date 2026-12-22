@@ -250,7 +250,7 @@ fn enger(a: Option<&Sicht>, b: Option<&Sicht>) -> Option<Sicht> {
 fn angaben(feld: &Feld) -> Vec<Angabe> {
     let mut liste = match feld {
         Feld::Angaben(l) => l.clone(),
-        Feld::Einfach(w) => vec![Angabe { wert: w.clone(), zeit: None, sicht: None, rolle: None }],
+        Feld::Einfach(w) => vec![Angabe { wert: w.clone(), zeit: None, sicht: None, rolle: None, ehemalig: false }],
     };
     liste.retain(|a| !wert_texte(&a.wert).is_empty());
     liste
@@ -268,7 +268,7 @@ fn feldtexte(f: &Feldanzeige) -> Vec<String> {
     f.werte
         .iter()
         .map(|w| {
-            let zusatz: Vec<&str> = [w.rolle.as_deref(), w.zeit.as_deref()].into_iter().flatten().filter(|t| !t.is_empty()).collect();
+            let zusatz: Vec<&str> = [w.rolle.as_deref(), w.ehemalig.then_some("ehemalig"), w.zeit.as_deref()].into_iter().flatten().filter(|t| !t.is_empty()).collect();
             if zusatz.is_empty() { w.text.clone() } else { format!("{} ({})", w.text, zusatz.join(", ")) }
         })
         .collect()
@@ -718,8 +718,8 @@ fn vereine(w: &Wiki, auftrag: &Auftrag, b: Beide) -> Artikel {
                     }
                     Some(alt) => {
                         let mut l = angaben(alt);
-                        let da: Vec<_> = l.iter().map(|x| (wert_texte(&x.wert), x.rolle.clone(), x.zeit.clone())).collect();
-                        l.extend(angaben(&neu).into_iter().filter(|x| !da.contains(&(wert_texte(&x.wert), x.rolle.clone(), x.zeit.clone()))));
+                        let da: Vec<_> = l.iter().map(|x| (wert_texte(&x.wert), x.rolle.clone(), x.zeit.clone(), x.ehemalig)).collect();
+                        l.extend(angaben(&neu).into_iter().filter(|x| !da.contains(&(wert_texte(&x.wert), x.rolle.clone(), x.zeit.clone(), x.ehemalig))));
                         Feld::Angaben(l)
                     }
                     None => neu,

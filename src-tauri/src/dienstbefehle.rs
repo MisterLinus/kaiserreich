@@ -206,11 +206,19 @@ fn sichere_zurueck(zustand: &Zustand) -> Result<Ruecksicherung, Fehler> {
 pub(crate) fn starte_taegliche_ruecksicherung(app: AppHandle) {
     std::thread::spawn(move || {
         let mut fehlschlag: Option<Instant> = None;
+        let mut schlagworte_versucht = false;
         loop {
             std::thread::sleep(Duration::from_secs(60));
             let zustand = app.state::<Zustand>();
             if zustand.endet.load(Ordering::Relaxed) {
                 return;
+            }
+            if !schlagworte_versucht && als_spielleitung(&zustand).is_ok() {
+                // Ein Versuch je Start der App genügt.
+                schlagworte_versucht = true;
+                if let Err(f) = crate::wikibefehle::erneuere_schlagworte_einmal(&zustand) {
+                    crate::berichtbefehle::halte_fest(&zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Schlagworte ließen sich nicht neu erzeugen.", &f.to_string());
+                }
             }
             // Konten zum Server (Schritt 12b), unabhängig von der Rück-Sicherung.
             crate::fernbefehle::gleiche_ab_falls_noetig(&app);

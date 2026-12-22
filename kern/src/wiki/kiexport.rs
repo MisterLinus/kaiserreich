@@ -82,7 +82,7 @@ impl Wiki<'_> {
                 .filter(|w| !w.fehlt)
                 .map(|w| {
                     let geheim = w.nur_spielleitung || w.verweis.as_ref().is_some_and(|b| b.nur_spielleitung);
-                    mit_zusatz(self.ohne_kennungen(&w.text, &mut genannt), &[w.rolle.clone(), w.zeit.clone()], geheim)
+                    mit_zusatz(self.ohne_kennungen(&w.text, &mut genannt), &[w.rolle.clone(), w.ehemalig.then(|| "ehemalig".to_string()), w.zeit.clone()], geheim)
                 })
                 .collect();
             if !werte.is_empty() {

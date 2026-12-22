@@ -147,6 +147,8 @@ pub struct Mitglied {
     pub feld: String,
     pub rolle: Option<String>,
     pub zeit: Option<String>,
+    /// Die Mitgliedschaft ist vorbei.
+    pub ehemalig: bool,
     /// Die Zugehörigkeit oder der Artikel ist nur für die Spielleitung.
     pub nur_spielleitung: bool,
 }
@@ -180,6 +182,7 @@ impl Wiki<'_> {
             fehlt: verweis && bezug.is_none(),
             verweis: bezug,
             rolle: a.rolle.clone(),
+            ehemalig: a.ehemalig,
             zeit: a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
             nur_spielleitung: a.geheim || self.felddef(&e.typ, &a.feld).is_some_and(|d| d.geheim),
             tag: self.sortiertag(e, a),
@@ -258,6 +261,7 @@ impl Wiki<'_> {
                     artikel: self.kurz(e),
                     feld: self.feldname(Some(&e.typ), &a.feld),
                     rolle: a.rolle.clone(),
+                    ehemalig: a.ehemalig,
                     zeit: a.zeit.as_ref().map(|z| self.zeitraum_im_kalender(z)),
                     nur_spielleitung: e.nur_spielleitung || a.geheim || self.felddef(&e.typ, &a.feld).is_some_and(|d| d.geheim),
                 })

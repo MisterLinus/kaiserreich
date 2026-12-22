@@ -993,6 +993,28 @@ pub(crate) async fn wiki_schlagworte_erzeugen(zustand: State<'_, Zustand>, id: S
     mit_bereich(&zustand, &id, |w, _, _| w.erzeuge_schlagworte())
 }
 
+/// Erzeugt die automatischen Schlagworte aller Wikis einmal je Datenordner und
+/// Gerät neu (0.4.8). Festgelegte bleiben. `true`, wenn nichts mehr zu tun ist.
+/// Nur mit angemeldeter Spielleitung aufrufen.
+pub(crate) fn erneuere_schlagworte_einmal(zustand: &Zustand) -> Result<bool, Fehler> {
+    let daten = zustand.datenordner()?;
+    let merker = daten.wurzel.join(".app").join("schlagworte-0.4.8.txt");
+    if merker.is_file() {
+        return Ok(true);
+    }
+    // Weder ein Geräteabgleich noch ein Speichern darf dazwischenkommen.
+    let _abgleich = crate::sperre(&zustand.geraetesperre);
+    let _schreiben = crate::sperre(&zustand.schreibsperre);
+    for eintrag in daten.arbeitsbereiche()? {
+        let Ok(bereich) = eintrag.ergebnis else { continue };
+        if bereich.artikel_ordner().is_dir() {
+            mit_bereich(zustand, bereich.angaben.id.als_str(), |w, _, _| w.erzeuge_schlagworte())?;
+        }
+    }
+    kaiserreich_kern::ablage::schreibe_atomar(&merker, b"Die automatischen Schlagworte sind neu erzeugt.\n")?;
+    Ok(true)
+}
+
 // ---------- Schreiben ----------
 
 /// Ein Artikel als Entwurf für den Editor.

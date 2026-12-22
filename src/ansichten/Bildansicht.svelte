@@ -1,19 +1,20 @@
 <script lang="ts">
   // Ein Bild groß über der Seite, etwa dreimal so groß wie im Steckbrief.
-  // Kommt es aus dem Steckbrief, zeigt es denselben Ausschnitt; „Ganzes Bild“
-  // zeigt alles, ein Klick darauf die volle Größe zum Verschieben. „Speichern unter …“ legt eine
-  // Kopie an einem Ort nach Wahl ab. Esc oder ein Klick daneben schließt.
+  // Es öffnet immer als ganzes Bild (0.4.8), ein Klick darauf zeigt die volle
+  // Größe zum Verschieben. Kommt es aus dem Steckbrief, zeigt „Ausschnitt“
+  // denselben Ausschnitt wie dort. „Speichern unter …“ legt eine Kopie an einem
+  // Ort nach Wahl ab. Esc oder ein Klick daneben schließt.
   import Knopf from "../design/Knopf.svelte";
-  import { dateiUrl, fehlertext, sichereBild } from "../lib/kern";
+  import { bildlage } from "../lib/bildlage";
+  import { dateiUrl, fehlertext, sichereBild, type Bildmitte } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  type Props = { bereich: string; pfad: string; titel: string; ausschnitt?: { x: number; y: number } | null; onschliessen: () => void };
+  type Props = { bereich: string; pfad: string; titel: string; ausschnitt?: Bildmitte | null; onschliessen: () => void };
   let { bereich, pfad, titel, ausschnitt = null, onschliessen }: Props = $props();
   const z = holeZustand();
 
   let voll = $state(false);
-  // svelte-ignore state_referenced_locally
-  let ganz = $state(!ausschnitt);
+  let ganz = $state(true);
   let fenster = $state<HTMLElement | null>(null);
 
   $effect(() => {
@@ -57,7 +58,7 @@
       {#if ganz}
         <img src={dateiUrl(pfad)} alt={titel} onclick={() => (voll = !voll)} />
       {:else}
-        <img class="ausschnitt" src={dateiUrl(pfad)} alt={titel} style:object-position="{ausschnitt!.x}% {ausschnitt!.y}%" />
+        <span class="ausschnitt"><img class="ausschnitt" src={dateiUrl(pfad)} alt={titel} style={bildlage(ausschnitt)} /></span>
       {/if}
     </div>
   </div>
@@ -111,11 +112,21 @@
     cursor: zoom-in;
     box-shadow: var(--bildschleier-schatten);
   }
-  .buehne img.ausschnitt {
+  .buehne span.ausschnitt {
+    display: block;
+    overflow: hidden;
     width: min(48rem, 100%, (100svh - 9rem) * 0.8);
-    height: auto;
     aspect-ratio: 4 / 5;
+    box-shadow: var(--bildschleier-schatten);
+  }
+  .buehne img.ausschnitt {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
     object-fit: cover;
+    box-shadow: none;
     cursor: default;
   }
   .buehne.voll {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artikelseite, bereichDerSeite, initiale, kategorieseite, kurzform, leseWikiseite, platzhalterbild, standart, symbol } from "./wiki.svelte";
+import { artikelseite, bereichDerSeite, initiale, kategorieseite, kurzform, leseWikiseite, platzhalterbild, standart, symbol, istUeberblick } from "./wiki.svelte";
 
 describe("Wiki-Hilfen", () => {
   it("bildet Kurzformen wie die Dateinamen der Symbole", () => {
@@ -28,6 +28,11 @@ describe("Wiki-Hilfen", () => {
     expect(bereichDerSeite("bereich:abc")).toBe("abc");
     expect(bereichDerSeite("wikieinstellungen:abc")).toBe("abc");
     expect(bereichDerSeite("start")).toBeNull();
+  });
+
+  it("erkennt den Überblick vor dem ersten richtigen Absatz (0.4.8)", () => {
+    for (const t of ["Lebenserwartung — ~120 Jahre", "Körpergröße — 1,50 m bis 1,90 m", "Nachkommen pro Familie: 2-3.", "Volk: Kreggler\nHeimat: Moosbart", "Nur Spielleitung", ""]) expect(istUeberblick(t), t).toBe(true);
+    for (const t of ["Ein altes Haus.", "„Komm mit!“", "Die Kreggler sind das Volk, das auf dem Rücken des Titanen Moosbart entstanden ist.", "Ein langer Satz ohne Punkt, der trotzdem weit über eine kurze Zeile hinausgeht und deshalb Text ist und bleibt"]) expect(istUeberblick(t), t).toBe(false);
   });
 
   it("hat Zierbuchstaben nur für Buchstaben", () => {

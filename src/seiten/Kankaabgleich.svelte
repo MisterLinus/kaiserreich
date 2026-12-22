@@ -97,7 +97,7 @@
   const feldtext = (a: Ansicht, kennung: string) =>
     a.felder
       .find((f) => f.kennung === kennung)
-      ?.werte.map((w) => [w.text, w.rolle, w.zeit, w.nur_spielleitung ? "geheim" : ""].join("|"))
+      ?.werte.map((w) => [w.text, w.rolle, w.ehemalig ? "ehemalig" : "", w.zeit, w.nur_spielleitung ? "geheim" : ""].join("|"))
       .join(";") ?? "";
   const beziehungstext = (a: Ansicht) => a.beziehungen.map((b) => [b.art, b.name, b.ziel.kennung, b.zeit, b.nur_spielleitung].join("|")).join(";");
   const zeittext = (a: Ansicht) => a.zeit.map((t) => `${t.art} ${t.text}`).join(";");
@@ -170,7 +170,7 @@
                       {#each a.felder as f (f.kennung)}
                         <div class:anders={!!b && feldtext(b, f.kennung) !== feldtext(a, f.kennung)}>
                           <dt>{f.name}</dt>
-                          <dd>{f.werte.map((w) => w.text + (w.rolle ? ` (${w.rolle})` : "") + (w.zeit ? `, ${w.zeit}` : "")).join(", ")}</dd>
+                          <dd>{f.werte.map((w) => w.text + (w.rolle ? ` (${w.rolle})` : "") + (w.ehemalig ? " (ehemalig)" : "") + (w.zeit ? `, ${w.zeit}` : "")).join(", ")}</dd>
                         </div>
                       {/each}
                     </dl>

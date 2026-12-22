@@ -70,6 +70,18 @@ export const schmuckteil = (teil: "kapitelmarke" | "trennlinie" | "rahmen-ecke" 
 
 const UMLAUTE: Record<string, string> = { Ä: "AE", Ö: "OE", Ü: "UE" };
 
+/**
+ * Gehört ein Absatz zum Überblick am Anfang eines Artikels, also zu kurzen
+ * Zeilen wie „Lebenserwartung — ~120 Jahre“ (0.4.8)? `text` hat je Zeile einen Umbruch.
+ */
+export function istUeberblick(text: string): boolean {
+  const zeilen = text
+    .split("\n")
+    .map((zeile) => zeile.trim())
+    .filter(Boolean);
+  return zeilen.every((zeile) => zeile.length < 100 && (!/[.!?…][“”"»«)]*$/.test(zeile) || /^[^.!?]{1,40}(\s[—–-]\s|:\s)/.test(zeile)));
+}
+
 /** Zierbuchstabe für den ersten Buchstaben eines Textes, oder null bei Ziffer, Zeichen und ß. */
 export function initiale(text: string): { url: string; buchstabe: string; verhaeltnis: number } | null {
   const erster = text.trimStart().charAt(0).toUpperCase();
