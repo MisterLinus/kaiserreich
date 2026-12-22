@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Ein Kalender zum Durchblättern. Die Jahresansicht zeigt je Jahr alle
+  // Ein Kalender zum Durchblättern. Er öffnet im aktuellen Monat (E-190),
+  // ohne Weltdatum in der Jahresansicht. Die Jahresansicht zeigt je Jahr alle
   // Monate als kleine Raster und lädt beim Scrollen zehn Jahre nach; ein
   // Klick auf einen Monat öffnet die Monatsansicht mit Wochentagen,
   // Vollmonden, Festen und den Artikeln, die an einem Tag beginnen oder
@@ -52,6 +53,9 @@
     return ladeKalenderblatt(bereich, kennung, ab, anzahl, vorlieben.termine, spielleitung);
   }
 
+  /** Der Kalender, der schon einmal geöffnet wurde. Ein anderer beginnt frisch. */
+  let geoeffnet: string | null = null;
+
   // Neu laden, wenn der Kalender, die Rolle, die Gegenwart oder der Schalter für Ereignisse wechselt.
   $effect(() => {
     void [kennung, spielleitung, vorlieben.termine, einst.gegenwart];
@@ -62,6 +66,15 @@
       .then((b) => {
         if (!aktuell) return;
         blatt = b;
+        if (geoeffnet !== kennung) {
+          geoeffnet = kennung;
+          markiert = null;
+          monat = null;
+          monatsblatt = null;
+          jahre = b.jahre;
+          void heute();
+          return;
+        }
         if (monat) {
           zeigeMonat(monat.jahr, monat.nummer, monat.tag);
         } else if (markiert && !b.jahre.some((j) => j.jahr === markiert!.jahr)) {
@@ -160,7 +173,7 @@
 
   async function heute() {
     if (!blatt?.jahr_heute) return;
-    const j = (await lade(blatt.jahr_heute, 1)).jahre[0];
+    const j = jahre.find((x) => x.jahr === blatt!.jahr_heute) ?? (await lade(blatt.jahr_heute, 1)).jahre[0];
     const m = j?.monate.find((x) => blatt!.heute! >= x.start && blatt!.heute! < x.start + x.tage);
     if (m) await zeigeMonat(j.jahr, m.nummer, blatt.heute! - m.start + 1);
   }

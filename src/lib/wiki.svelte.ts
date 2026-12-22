@@ -97,7 +97,7 @@ export const praesentationenseite = (bereich: string) => `praesentationen:${bere
 /** Doppelte Artikel zusammenführen (0.4.3), wahlweise gleich mit einem davon. */
 export const doppelseite = (bereich: string, kennung?: string) => `doppel:${bereich}${kennung ? `:${kennung}` : ""}`;
 export const statistikseite = (bereich: string) => `statistik:${bereich}`;
-/** Das Spiel „Kaiserreich-dle“ (0.4.6). */
+/** Das Spiel „Kaiserle“ (0.4.6). */
 export const raetselseite = (bereich: string) => `raetsel:${bereich}`;
 export const praesentationsseite = (bereich: string, id: string) => `praesentation:${bereich}:${id}`;
 /** Die Sprecheransicht einer Präsentation, für ein eigenes Fenster. */

@@ -770,3 +770,71 @@ fn eine_freigabe_meldet_nur_den_freigegebenen_artikel() {
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(titel(&e).len(), 2, "{:?}", titel(&e));
 }
+
+/// 0.4.7: Alle Stücke der Menümusik reisen mit, und was Linus entfernt,
+/// verschwindet auch beim Spieler.
+#[test]
+fn die_menuemusik_kommt_beim_spieler_an() {
+    let w = welt();
+    let ordner = w.daten.menue_musik_ordner();
+    std::fs::create_dir_all(&ordner).unwrap();
+    crate::ablage::schreibe_atomar(&ordner.join("Aufbruch.mp3"), b"erstes Lied").unwrap();
+    crate::ablage::schreibe_atomar(&ordner.join("Rast.ogg"), b"zweites Lied").unwrap();
+    std::fs::write(ordner.join("Notiz.txt"), b"keine Musik").unwrap();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let namen = |d: &Datenordner| d.menue_musik().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    assert_eq!(namen(&sp), ["Aufbruch.mp3", "Rast.ogg"]);
+    assert_eq!(crate::ablage::lies_bytes(&sp.menue_musik()[0]).unwrap(), b"erstes Lied");
+    assert!(!sp.menue_musik_ordner().join("Notiz.txt").exists());
+
+    std::fs::remove_file(ordner.join("Rast.ogg")).unwrap();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(namen(&sp), ["Aufbruch.mp3"]);
+}
+
+/// 0.4.7: Das Weltdatum aus Kanka kommt an, ohne dass es jemand einträgt;
+/// gemerkte Suchen der Spielleitung kommen nicht an (E-191).
+#[test]
+fn weltdatum_kommt_an_gemerkte_suchen_nicht() {
+    for sicht in ["alle", "spielleiter"] {
+        let w = welt();
+        let kalender = artikel(
+            "aaazeit01",
+            "Zeitlauf",
+            "welt-zeit",
+            "Kalender",
+            "herkunft:\n  daten:\n    date: 1252-3-22\nkalender:\n  monate:\n  - { name: Eins, tage: 30 }\n  - { name: Zwei, tage: 30 }\n  - { name: Drei, tage: 30 }\n",
+            "",
+        )
+        .replace("sicht: alle", &format!("sicht: {sicht}"));
+        let ziel = w.bereich.artikel_ordner().join("Welt-Zeit/Kalender/Zeitlauf.md");
+        std::fs::create_dir_all(ziel.parent().unwrap()).unwrap();
+        crate::ablage::schreibe_atomar(&ziel, kalender.as_bytes()).unwrap();
+        let alt = w.daten.arbeitsbereich(w.bereich.angaben.id.als_str()).unwrap().angaben;
+        let mut angaben = alt.einstellungen;
+        angaben.wiki.standardkalender = Some("aaazeit01".into());
+        angaben.wiki.suchen.push(crate::wiki::GemerkteSuche { name: "Verräter im Rat".into(), anfrage: Default::default(), alle_bereiche: false });
+        w.daten.aendere_arbeitsbereich(alt.id.als_str(), &alt.name, alt.art, angaben).unwrap();
+        let mut server = Server::default();
+        server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+        let sp = spielerordner(&w, &w.konto, "Bei Bena");
+        server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+        let bei_ihm = sp.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
+        let einst = &bei_ihm.angaben.einstellungen.wiki;
+        assert!(einst.suchen.is_empty());
+        let mut v = crate::wiki::Verzeichnis::neu(bei_ihm.artikel_ordner());
+        v.aktualisiere().unwrap();
+        let aufbau = bei_ihm.aufbau().unwrap();
+        let medien = bei_ihm.medien_ordner();
+        let datum = crate::wiki::Wiki::neu(&v, &aufbau, &medien).gegenwart(einst).map(|(d, _)| d);
+        let erwartet = (sicht == "alle").then(|| crate::zeit::Weltdatum::tag(1252, 3, 22));
+        assert_eq!(datum, erwartet, "ein geheimer Kalender verrät nichts");
+        // Bei der Spielleitung bleibt alles, wie es war.
+        let hier = w.daten.arbeitsbereich(w.bereich.angaben.id.als_str()).unwrap().angaben.einstellungen.wiki;
+        assert_eq!((hier.suchen.len(), hier.gegenwart), (1, None));
+    }
+}

@@ -34,6 +34,11 @@
   const bild = $derived(r.lage === "geloest" ? geloest : r.lage === "verloren" ? verloren : r.art === "charakter" ? charakter : ort);
   const uebrig = $derived(r.versuche - r.tipps.length);
 
+  /** Aufgeklappt ist nur der neueste Tipp, bis jemand einen anderen anklickt (E-186). */
+  let geklickt = $state<Record<number, boolean>>({});
+  const istOffen = (i: number) => geklickt[i] ?? i === r.tipps.length - 1;
+  const inWorten = (l: Raetselansicht["tipps"][number]["vergleich"]) => l.map((v) => `${v.name}: ${WORT[v.ergebnis].text}`).join(", ");
+
   let text = $state("");
   let wahl = $state<Raetselvorschlag | null>(null);
   let vorschlaege = $state<Raetselvorschlag[]>([]);
@@ -71,6 +76,7 @@
     if (!meldung) {
       wahl = null;
       text = "";
+      geklickt = {};
       feld?.focus();
     }
   }
@@ -161,10 +167,26 @@
 
     {#if r.tipps.length}
       <ol class="tipps" aria-label="Deine Tipps">
-        {#each r.tipps as t, i (i)}
+        <!-- Der neueste steht oben, gleich unter der Eingabe. -->
+        {#each r.tipps.map((t, i) => ({ t, i })).reverse() as { t, i } (i)}
           <li class:richtig={t.richtig}>
-            <h3>{i + 1}. {t.titel}{" "}{#if t.richtig}<span class="treffer"> ✓ richtig</span>{/if}</h3>
-            {#if !t.richtig}
+            <h3>
+              {#if t.richtig}
+                {i + 1}. {t.titel} <span class="treffer">✓ richtig</span>
+              {:else}
+                <button type="button" class="tippkopf" aria-expanded={istOffen(i)} onclick={() => (geklickt[i] = !istOffen(i))}>
+                  <span class="winkel" class:offen={istOffen(i)} aria-hidden="true">▸</span>
+                  <span class="tippname">{i + 1}. {t.titel}</span>
+                  {#if !istOffen(i)}
+                    <span class="kurz" title={inWorten(t.vergleich)}>
+                      <span class="unsichtbar">{inWorten(t.vergleich)}</span>
+                      {#each t.vergleich as v (v.name)}<span class={v.ergebnis} aria-hidden="true">{WORT[v.ergebnis].zeichen}</span>{/each}
+                    </span>
+                  {/if}
+                </button>
+              {/if}
+            </h3>
+            {#if !t.richtig && istOffen(i)}
               <dl>
                 {#each t.vergleich as v (v.name)}
                   <div class={v.ergebnis}>
@@ -357,6 +379,54 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-2);
+  }
+  /* Ein älterer Tipp ist eine Zeile: Name und je Angabe ein Zeichen. */
+  .tippkopf {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
+    width: 100%;
+    min-height: 2rem;
+    padding: 0 var(--abstand-1);
+    border: 0;
+    border-radius: var(--ecke-1);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tippkopf:hover {
+    background: var(--flaeche-2);
+  }
+  .tippname {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .winkel {
+    font-size: 0.8em;
+    transition: transform var(--tempo);
+  }
+  .winkel.offen {
+    transform: rotate(90deg);
+  }
+  .kurz {
+    display: flex;
+    flex: none;
+    gap: var(--abstand-2);
+  }
+  .kurz > :global([aria-hidden]) {
+    width: 1rem;
+    text-align: center;
+  }
+  .kurz .teilweise,
+  .kurz .mehr,
+  .kurz .weniger {
+    color: var(--warnung);
+  }
+  .kurz .anders {
+    color: var(--text-leise);
   }
   .tipps dl {
     display: grid;

@@ -1,4 +1,4 @@
-//! Kaiserreich-dle (0.4.6): jeden Tag ein Ort und ein Charakter zum Raten.
+//! Kaiserle (0.4.6): jeden Tag ein Ort und ein Charakter zum Raten.
 //!
 //! Die App der Spielleitung legt die Lösungen mindestens 90 Tage im Voraus
 //! fest ([`Raetselplan`], `raetselplan.dat` im Arbeitsbereich). Jeder Spieler

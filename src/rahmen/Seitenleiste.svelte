@@ -199,7 +199,7 @@
     <div class="suche" role="search">
       <Suchfeld bereich={bereich.id} />
     </div>
-    {#if einst.suchen?.length}
+    {#if z.darfVerwalten && einst.suchen?.length}
       <ul class="gemerkt" aria-label="Gemerkte Suchen">
         {#each einst.suchen as s (s.name)}
           <li>
@@ -207,9 +207,7 @@
               <span class="zeichen"><Zeichen name="stern" /></span>
               <span class="name">{s.name}</span>
             </button>
-            {#if z.darfVerwalten}
-              <button type="button" class="weg" title="Gemerkte Suche „{s.name}“ vergessen" aria-label="Gemerkte Suche „{s.name}“ vergessen" onclick={() => vergissSuche(s.name)}>×</button>
-            {/if}
+            <button type="button" class="weg" title="Gemerkte Suche „{s.name}“ vergessen" aria-label="Gemerkte Suche „{s.name}“ vergessen" onclick={() => vergissSuche(s.name)}>×</button>
           </li>
         {/each}
       </ul>
@@ -251,6 +249,23 @@
             </ul>
           {/if}
         </li>
+        {#if einst.raetsel !== false && uebersicht?.kategorien.some((k) => k.kennung === "lebewesen" || k.kennung === "welt")}
+          {@const offen = gruppeOffen("spiele")}
+          <li>
+            <div class="zeile">
+              <button type="button" aria-expanded={offen} onclick={() => schalteGruppe("spiele")}>
+                <span class="zeichen"><Zeichen name="wuerfel" /></span>
+                <span class="name">Spiele</span>
+              </button>
+              <span class="pfeil" class:auf={offen} aria-hidden="true"><span>▸</span></span>
+            </div>
+            {#if offen}
+              <ul class="unter" aria-label="Spiele">
+                {@render eintrag(raetselseite(id), "Kaiserle", "", "wuerfel")}
+              </ul>
+            {/if}
+          </li>
+        {/if}
         {#if z.darfVerwalten || (praesentationszahl[id] ?? 0) > 0}
           {@render eintrag(praesentationenseite(id), "Präsentationen", "", "tafel")}
         {/if}
@@ -295,15 +310,6 @@
           </li>
         {/each}
       </ul>
-    {/if}
-
-    {#if einst.raetsel !== false && uebersicht?.kategorien.some((k) => k.kennung === "lebewesen" || k.kennung === "welt")}
-      {@render kopf("Spiele", gruppeOffen("spiele"), () => schalteGruppe("spiele"))}
-      {#if gruppeOffen("spiele")}
-        <ul aria-label="Spiele">
-          {@render eintrag(raetselseite(id), "Kaiserreich-dle", "", "wuerfel")}
-        </ul>
-      {/if}
     {/if}
 
     {#if z.darfVerwalten}
@@ -608,6 +614,11 @@
     display: inline-block;
     transition: transform var(--tempo);
   }
+  span.pfeil {
+    display: flex;
+    pointer-events: none;
+  }
+  .pfeil.auf span,
   .pfeil[aria-expanded="true"] span {
     transform: rotate(90deg);
   }

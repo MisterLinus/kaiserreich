@@ -371,7 +371,7 @@ pub(crate) struct Teilnehmer {
     pub platz_gelesen: usize,
     pub platz_entdeckt: usize,
     pub spielleitung: bool,
-    /// Kaiserreich-dle (0.4.6).
+    /// Kaiserle (0.4.6).
     pub raetsel: Option<kaiserreich_kern::raetsel::Raetseljahr>,
     /// Ließ sich nicht öffnen (Konto gelöscht oder Schlüssel fehlt).
     pub unlesbar: bool,

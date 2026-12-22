@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Kaiserreich-dle in den Wiki-Einstellungen: an oder aus, und welche
+  // Kaiserle in den Wiki-Einstellungen: an oder aus, und welche
   // Artikel nie Lösung sein sollen (0.4.6). Nur für die Spielleitung.
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
@@ -35,7 +35,7 @@
   }
 </script>
 
-<Karte titel="Kaiserreich-dle">
+<Karte titel="Kaiserle">
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   <Schalter beschriftung="Jeden Tag ein Rätsel für alle in diesem Arbeitsbereich" {an} onchange={setze} />
   {#if liste.length > 0}

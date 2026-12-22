@@ -46,7 +46,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "kalenderansicht") return `Kalender: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "leseecke") return "Lese-Ecke";
   if (w?.art === "statistik") return "Statistiken";
-  if (w?.art === "raetsel") return "Kaiserreich-dle";
+  if (w?.art === "raetsel") return "Kaiserle";
   if (w?.art === "praesentationen") return "Präsentationen";
   if (w?.art === "praesentation") return praesentationsnamen[w.kennung] ?? "Präsentation";
   if (w?.art === "sprecher") return `Sprecheransicht: ${praesentationsnamen[w.kennung] ?? "Präsentation"}`;
@@ -83,7 +83,7 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
         { seite: leseeckenseite(b.id), titel: `Lese-Ecke ${b.name}` },
         { seite: praesentationenseite(b.id), titel: `Präsentationen ${b.name}` },
         { seite: statistikseite(b.id), titel: `Statistiken ${b.name}` },
-        ...(b.einstellungen?.wiki?.raetsel === false ? [] : [{ seite: raetselseite(b.id), titel: `Kaiserreich-dle ${b.name}` }]),
+        ...(b.einstellungen?.wiki?.raetsel === false ? [] : [{ seite: raetselseite(b.id), titel: `Kaiserle ${b.name}` }]),
         { seite: stammbaeumeziel(b.id), titel: `Stammbäume ${b.name}` },
         { seite: historikziel(b.id), titel: `Historikbäume ${b.name}` },
       ];

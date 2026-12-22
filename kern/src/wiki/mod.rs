@@ -119,7 +119,7 @@ pub struct Wikieinstellungen {
     /// Zierbuchstabe am Anfang langer Artikel.
     #[serde(default = "wahr")]
     pub initialen: bool,
-    /// Das Spiel „Kaiserreich-dle“ (0.4.6), für alle in diesem Arbeitsbereich.
+    /// Das Spiel „Kaiserle“ (0.4.6), für alle in diesem Arbeitsbereich.
     #[serde(default = "wahr")]
     pub raetsel: bool,
     /// Ob der Lesemodus Bild und Steckbrief trotzdem zeigt.

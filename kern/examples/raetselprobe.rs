@@ -1,5 +1,5 @@
 //! Zählt an einer Kopie eines Datenordners, wie viele Artikel für das
-//! Kaiserreich-dle (0.4.6) in Frage kommen. Liest nur.
+//! Kaiserle (0.4.6) in Frage kommen. Liest nur.
 //!
 //! ```text
 //! cargo run -p kaiserreich-kern --release --example raetselprobe -- <Kopie des Datenordners>

@@ -76,7 +76,7 @@ pub(crate) struct Lage {
     /// Schritt 12g: das Feedback der Spieler, bis die Spielleitung es abholt.
     pub(crate) feedback: std::sync::Mutex<()>,
     pub(crate) zaehler: std::sync::Mutex<()>,
-    /// Ergebnisse von Kaiserreich-dle (0.4.6).
+    /// Ergebnisse von Kaiserle (0.4.6).
     pub(crate) raetsel: std::sync::Mutex<()>,
 }
 

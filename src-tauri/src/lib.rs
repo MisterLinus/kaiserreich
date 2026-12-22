@@ -396,7 +396,7 @@ fn arbeitsbereich_aendern(
 
 /// Schickt allen Fenstern den frischen Stand des Hauptmenüs und des
 /// Bildschirmschoners, etwa nachdem Hintergründe dazukamen oder verschwanden.
-fn melde_menue(app: &AppHandle, daten: &Datenordner) {
+pub(crate) fn melde_menue(app: &AppHandle, daten: &Datenordner) {
     let e = daten.lies_einstellungen().unwrap_or_default();
     melde(app, "hauptmenue", "app", menue_antwort(app, daten, e.hauptmenue));
     melde(app, "schoner", "app", schoner_antwort(app, daten, e.bildschirmschoner));

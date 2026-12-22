@@ -66,7 +66,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "feedback_ausgang_stand",
     // Wiki-Statistiken (Schritt 13): die Seite und die Listen dahinter.
     // Werkstatt-Listen lehnt der Befehl für Spieler selbst ab.
-    // Kaiserreich-dle (0.4.6): spielen, nicht ausschließen.
+    // Kaiserle (0.4.6): spielen, nicht ausschließen.
     "raetsel_seite",
     "raetsel_raten",
     "raetsel_abgleichen",

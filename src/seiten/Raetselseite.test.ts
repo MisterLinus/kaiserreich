@@ -44,7 +44,7 @@ beforeEach(() => {
   ]);
 });
 
-describe("Kaiserreich-dle", () => {
+describe("Kaiserle", () => {
   it("rät ganz mit der Tastatur, und ein Vorschlag kostet noch keinen Versuch", async () => {
     render(Raetselseite, { bereich: "w" });
     const feld = await screen.findByRole("combobox", { name: "Charakter raten" });
@@ -67,6 +67,22 @@ describe("Kaiserreich-dle", () => {
     expect(tipps.textContent).toMatch(/Typ\s*Gottheit\s*✗ anders/);
     expect(tipps.textContent).toMatch(/Wörter\s*90\s*▲ Lösung hat mehr/);
     expect(screen.getByText("Noch 4 Versuche")).toBeTruthy();
+  });
+
+  it("klappt nur den neuesten Tipp aus, oben, und ältere auf Klick (0.4.7)", async () => {
+    const tipp = (titel: string) => ({ titel, richtig: false, vergleich: [{ name: "Typ", wert: `Typ von ${titel}`, ergebnis: "gleich" as const }, { name: "Volk", wert: "Elf", ergebnis: "anders" as const }] });
+    vi.mocked(ladeRaetsel).mockResolvedValue(seite({ weitere: 2, tipps: [tipp("Alma"), tipp("Bruno"), tipp("Carla")] }));
+    render(Raetselseite, { bereich: "w" });
+    const liste = within(await screen.findByRole("list", { name: "Deine Tipps" }));
+    const knoepfe = () => liste.getAllByRole("button");
+    expect(knoepfe().map((k) => k.querySelector(".tippname")!.textContent)).toEqual(["3. Carla", "2. Bruno", "1. Alma"]);
+    expect(knoepfe().map((k) => k.getAttribute("aria-expanded"))).toEqual(["true", "false", "false"]);
+    expect(liste.queryByText("Typ von Alma")).toBeNull();
+    // Zusammengeklappt stehen die Zeichen da, zum Vorlesen auch in Worten.
+    expect(knoepfe()[2].textContent).toContain("Typ: stimmt, Volk: anders");
+    expect([...knoepfe()[2].querySelectorAll(".kurz [aria-hidden]")].map((x) => x.textContent)).toEqual(["✓", "✗"]);
+    await fireEvent.click(knoepfe()[2]);
+    expect(liste.getByText("Typ von Alma")).toBeTruthy();
   });
 
   it("nennt die Lösung erst am Ende und öffnet dann den Artikel", async () => {

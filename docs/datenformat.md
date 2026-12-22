@@ -1308,7 +1308,7 @@ Beim Spieler: die Dateien wie aus dem Paket, `archivstand.toml` (Stand und Teile
 
 Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile/`; neben jedem Stand nennt `<Stand>.teile` die Teile, die zu ihm gehören.
 
-## Kaiserreich-dle (0.4.6)
+## Kaiserle (0.4.6)
 
 - `raetselplan.dat` im Arbeitsbereich, nur bei der Spielleitung: die Lösungen je Tag mindestens 90 Tage im Voraus, was schon dran war, ausgeschlossene Artikel und der Schlüssel für die Ergebnisse. Fehlt die Datei, beginnt ein neuer Plan; eine beschädigte wird nie überschrieben.
 - `raetsel.dat` im Arbeitsbereich, nur beim Spieler, kommt mit dem Abgleich oder dem Spielerpaket: die Tage mit ihren Hinweisen und die Angaben aller ratbaren Artikel, nur aus dem, was alle sehen dürfen.

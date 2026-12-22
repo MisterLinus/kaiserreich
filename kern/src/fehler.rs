@@ -174,7 +174,7 @@ pub enum Fehler {
 
     #[error("Dieses Spielerkonto gibt es nicht (mehr).")]
     KontoFehlt,
-    /// Ein Tipp im Kaiserreich-dle, der nicht zählt (0.4.6).
+    /// Ein Tipp im Kaiserle, der nicht zählt (0.4.6).
     #[error("{grund}")]
     Raetsel { grund: String },
 

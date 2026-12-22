@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Kaiserreich-dle (0.4.6): jeden Tag ein Charakter und ein Ort zum Raten.
+  // Kaiserle (0.4.6): jeden Tag ein Charakter und ein Ort zum Raten.
   // Die Lösung kommt erst aus dem Kern, wenn das Rätsel beendet ist.
   import Hinweis from "../design/Hinweis.svelte";
   import kopf from "../design/wiki/raetsel/kopf.webp";
@@ -76,7 +76,7 @@
 <div class="raetsel">
   <header style:--kopf={`url("${kopf}")`}>
     <div>
-      <h1>Kaiserreich-dle</h1>
+      <h1>Kaiserle</h1>
       {#if seite}<p>{tagform.format(new Date(`${seite.tag}T00:00:00Z`))}</p>{/if}
       <p>Errate jeden Tag einen Charakter und einen Ort. Du hast je fünf Versuche.</p>
     </div>

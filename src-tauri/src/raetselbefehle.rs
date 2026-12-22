@@ -1,4 +1,4 @@
-//! Kaiserreich-dle (0.4.6): die Spielseite, das Raten und der Haken
+//! Kaiserle (0.4.6): die Spielseite, das Raten und der Haken
 //! „Nicht als Rätsel verwenden“. Die Regeln stehen in `kaiserreich_kern::raetsel`.
 //!
 //! Die Lösung verlässt den Kern erst, wenn das Rätsel beendet ist, auch bei
@@ -35,7 +35,15 @@ fn heute() -> String {
 }
 
 fn konto(zustand: &Zustand) -> Result<String, Fehler> {
-    wer(zustand).ok_or(Fehler::NurSpielleitung)
+    if let Some(konto) = wer(zustand) {
+        return Ok(konto);
+    }
+    // Ohne Admin-Passwort meldet sich niemand an; dann spielt die Spielleitung (0.4.7).
+    if spielt_ohne_anmeldung(&zustand.datenordner()?) { Ok("spielleitung".into()) } else { Err(Fehler::NurSpielleitung) }
+}
+
+fn spielt_ohne_anmeldung(daten: &Datenordner) -> bool {
+    !daten.ist_geschuetzt() && !daten.ist_spielerordner()
 }
 
 /// Ein Spieler hat seine Fassung aus dem Abgleich. Die Spielleitung nimmt
@@ -254,7 +262,16 @@ fn uebernimm(stand: &mut Spielstand, bereich: &str, f: &Fassung, arten: &BTreeMa
 
 /// Wie der angemeldete Mensch in den Ergebnissen heißt.
 fn anzeigename(zustand: &Zustand) -> String {
-    sperre(&zustand.spieler).as_ref().map_or_else(|| "Spielleitung".to_string(), |s| if s.anzeigename.trim().is_empty() { s.name.clone() } else { s.anzeigename.clone() })
+    match sperre(&zustand.spieler).as_ref() {
+        Some(s) if s.anzeigename.trim().is_empty() => s.name.clone(),
+        Some(s) => s.anzeigename.clone(),
+        None => name_der_spielleitung(zustand.datenordner().ok().as_ref()),
+    }
+}
+
+/// Der Anzeigename aus den Einstellungen, ohne einen „Spielleitung“ (0.4.7).
+pub(crate) fn name_der_spielleitung(daten: Option<&Datenordner>) -> String {
+    daten.and_then(|d| d.spielleitung().ok().flatten()).map(|s| s.anzeigename).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Spielleitung".into())
 }
 
 #[derive(Debug, Serialize)]

@@ -1337,7 +1337,7 @@ export interface Wikieinstellungen {
   /** Der heutige Tag der Welt im Standardkalender, für das Alter. */
   gegenwart?: string | number | null;
   initialen: boolean;
-  /** Das Spiel „Kaiserreich-dle“ (0.4.6). */
+  /** Das Spiel „Kaiserle“ (0.4.6). */
   raetsel?: boolean;
   /** Ob der Lesemodus Bild und Steckbrief trotzdem zeigt. */
   steckbrief_im_lesemodus?: boolean;
@@ -2977,7 +2977,7 @@ export const ladeStatistikliste = (id: string, auswahl: Statistikauswahl) => inv
 /** KI-Export: `text` fehlt, wenn ohne Geheimes nichts übrig bleibt. */
 export const ladeKiExport = (id: string, kennung: string, teil: "artikel" | "beitraege", mitGeheimem: boolean) =>
   invoke<{ text: string | null; ausgelassen: boolean }>("wiki_ki_export", { id, kennung, teil, mitGeheimem });
-// ---------- Kaiserreich-dle (0.4.6) ----------
+// ---------- Kaiserle (0.4.6) ----------
 
 export type Raetselart = "charakter" | "ort";
 export type Vergleich = "gleich" | "teilweise" | "anders" | "mehr" | "weniger";
@@ -3051,7 +3051,7 @@ export interface Teilnehmer {
   platz_entdeckt: number;
   spielleitung: boolean;
   unlesbar: boolean;
-  /** Kaiserreich-dle (0.4.6); fehlt, wenn niemand gespielt hat. */
+  /** Kaiserle (0.4.6); fehlt, wenn niemand gespielt hat. */
   raetsel?: { gespielt: number; geloest: number; versuche: number | null; laengste: number } | null;
 }
 export interface Rueckblick {

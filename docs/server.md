@@ -56,7 +56,7 @@ Seit Schritt 12g liegt unter `/var/lib/kaiserreich/daten/feedback/<konto>/<kennu
 
 Seit Schritt 13 liegt unter `/var/lib/kaiserreich/daten/zaehler/` je Spielerkonto eine Datei `<konto>.txt` und für die Spielleitung `spielleitung.txt`: der ganze Zählerstand einer Person, verschlossen (Spieler mit dem Kontoschlüssel, Spielleitung mit ihrem Cloudschlüssel), der Dienst kann ihn nicht lesen. `sammeln.json` hält den Schalter der Spielleitung. Spieler holen und ersetzen nur ihren eigenen Stand (`GET`/`PUT /spieler/zaehler`, mit Sitzung, höchstens 8 MB) und erfahren dabei den Schalter. Die App der Spielleitung liest alle Stände (`GET /admin/zaehler`), ersetzt ihren eigenen (`PUT /admin/zaehler/eigen`) und schaltet (`PUT /admin/zaehler/sammeln`).
 
-## Ergebnisse von Kaiserreich-dle
+## Ergebnisse von Kaiserle
 
 Seit 0.4.6 liegt unter `/var/lib/kaiserreich/daten/raetsel/<Arbeitsbereich>-<ort|charakter>/<Tag>.json` je Konto ein verschlossenes Spiel (`daten`, Hex) und ob es beendet ist (`fertig`). Der Schlüssel liegt nur in den Apps, die mit dem Abgleich eine Rätseldatei bekommen haben; der Dienst kennt weder Lösung noch Tipps, nur Konto, Tag und „beendet“. Apps fragen und senden mit `POST /spieler/raetsel` (mit Sitzung) oder `POST /admin/raetsel` (Spielleitung).
 

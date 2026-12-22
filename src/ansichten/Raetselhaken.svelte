@@ -19,7 +19,7 @@
     const wert = (e.currentTarget as HTMLInputElement).checked;
     try {
       aus = (await schliesseRaetselAus(bereich, kennung, wert)).some((a) => a.kennung === kennung);
-      z.melde(wert ? "Dieser Artikel wird keine Lösung in Kaiserreich-dle mehr. Ein Rätsel von heute bleibt." : "Dieser Artikel kann wieder Lösung in Kaiserreich-dle sein.");
+      z.melde(wert ? "Dieser Artikel wird keine Lösung in Kaiserle mehr. Ein Rätsel von heute bleibt." : "Dieser Artikel kann wieder Lösung in Kaiserle sein.");
     } catch (f) {
       aus = !wert;
       z.melde(`Das hat nicht geklappt: ${fehlertext(f)}`);

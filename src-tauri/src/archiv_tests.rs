@@ -557,3 +557,14 @@ fn die_raetsel_reisen_mit_und_verschwinden_beim_ausschalten() {
     assert!(welt().raetselfassung().is_none());
     assert!(!welt().angaben.einstellungen.wiki.raetsel);
 }
+
+/// 0.4.7: Hintergründe und Musik kommen erst mit dem Abgleich. Danach muss
+/// das Hauptmenü neu geladen werden, sonst zeigt es sie erst nach einem
+/// Neustart. Der Abgleich braucht ein echtes Fenster, darum prüft das hier
+/// nur, dass die Meldung im Ablauf steht.
+#[test]
+fn nach_dem_abgleich_laedt_das_hauptmenue_neu() {
+    let quelle = include_str!("archivbefehle.rs");
+    let ablauf = quelle.split("fn gleiche_wiki_ab(").nth(1).unwrap().split("pub(crate) fn").next().unwrap();
+    assert!(ablauf.contains("melde_menue(app, &daten)"));
+}

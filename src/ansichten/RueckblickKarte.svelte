@@ -72,7 +72,7 @@
             <th>Notizen</th>
             <th>Gespeichert</th>
             <th>Kalendertage</th>
-            <th title="Kaiserreich-dle: gelöst von gespielt, Versuche im Schnitt, längste Serie">Rätsel</th>
+            <th title="Kaiserle: gelöst von gespielt, Versuche im Schnitt, längste Serie">Rätsel</th>
             <th>Liest am meisten</th>
           </tr>
         </thead>

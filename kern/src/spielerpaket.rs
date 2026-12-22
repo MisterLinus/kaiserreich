@@ -69,6 +69,38 @@ pub const NEU_FUER_DICH: &str = "neu-fuer-dich.toml";
 /// von keinem Paket angefasst.
 const EIGENES: &[&str] = &["lese-ecke"];
 
+/// Größe und Zeit einer Datei als Prüfwert, ohne sie zu lesen.
+fn dateistempel(pfad: &Path) -> Option<String> {
+    let info = fs::metadata(pfad).ok()?;
+    let stempel = info
+        .modified()
+        .ok()
+        .and_then(|z| z.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |z| z.as_nanos());
+    Some(format!("{}-{stempel}", info.len()))
+}
+
+/// Ohne Eintrag in den Einstellungen gilt als Weltdatum das aus Kanka, und
+/// als Standardkalender der meistgenutzte. Beides kann ein Spieler nicht
+/// selbst herausfinden: Die Herkunft fehlt in seinen Artikeln, und er sieht
+/// nur einen Teil davon. Darum steht es bei ihm ausdrücklich da (0.4.7).
+fn weltdatum_fuer_spieler(
+    bereich: &Arbeitsbereich,
+    verzeichnis: &Verzeichnis,
+    sichtbar: &dyn Fn(&Kennung) -> bool,
+    angaben: &mut crate::datenordner::Angaben,
+) -> Ergebnis<()> {
+    let aufbau = bereich.aufbau()?;
+    let medien = bereich.medien_ordner();
+    let wiki = crate::wiki::Wiki::neu(verzeichnis, &aufbau, &medien);
+    let einst = &mut angaben.einstellungen.wiki;
+    if let Some(k) = wiki.standardkalender(einst).filter(|k| sichtbar(k)) {
+        einst.standardkalender = Some(k.als_str().to_string());
+        einst.gegenwart = wiki.gegenwart(einst).map(|(d, _)| d);
+    }
+    Ok(())
+}
+
 /// Die Kennung, unter der der Kontoschlüssel im Schlüsselbund liegt.
 /// Nach einem Zwangs-Reset ist es ein anderer Schlüssel, also eine andere Kennung.
 pub fn schluessel_id(konto: &Kennung, generation: u32) -> SchluesselId {
@@ -307,6 +339,7 @@ impl Datenordner {
             self.entwurf_fuer(&bereich, betrachter, &mut entwurf)?;
         }
         self.menue_fuer_spieler(&mut entwurf);
+        self.menuemusik_fuer_spieler(&mut entwurf);
         // Schritt 15: Die Vorgaben für den Spieler-Assistenten reisen in
         // jeder Welt mit, die er bekommt. Fehlen sie, gilt bei ihm der
         // Werkszustand.
@@ -320,6 +353,24 @@ impl Datenordner {
             }
         }
         Ok(entwurf)
+    }
+
+    /// 0.4.7: Alle Stücke der Menümusik reisen mit (E-185), in denselben
+    /// Ordner wie bei der Spielleitung.
+    fn menuemusik_fuer_spieler(&self, entwurf: &mut Entwurf) {
+        for pfad in self.menue_musik() {
+            let Ok(rel) = pfad.strip_prefix(&self.wurzel) else {
+                continue;
+            };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if let Some(pruefwert) = dateistempel(&pfad) {
+                let quelle = Quelle::Medium {
+                    pfad,
+                    gesperrt: false,
+                };
+                entwurf.dateien.insert(rel, (pruefwert, quelle));
+            }
+        }
     }
 
     /// 0.4.1: Die eingeschalteten Hauptmenü-Hintergründe reisen mit, samt
@@ -341,19 +392,13 @@ impl Datenordner {
                 dazu.push((format!("{name}{}", crate::effekte::ENDUNG), effekte));
             }
             for (datei, pfad) in dazu {
-                let Ok(info) = fs::metadata(&pfad) else {
+                let Some(pruefwert) = dateistempel(&pfad) else {
                     continue;
                 };
-                let stempel = info
-                    .modified()
-                    .ok()
-                    .and_then(|z| z.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|z| z.as_nanos())
-                    .unwrap_or(0);
                 entwurf.dateien.insert(
                     format!("{ordner}/{datei}"),
                     (
-                        format!("{}-{stempel}", info.len()),
+                        pruefwert,
                         Quelle::Medium {
                             pfad,
                             gesperrt: false,
@@ -398,7 +443,11 @@ impl Datenordner {
         };
 
         let mut angaben = bereich.angaben.clone();
+        // Doppel und gemerkte Suchen (E-191) gehören der Spielleitung.
         angaben.einstellungen.wiki.keine_doppel.clear();
+        angaben.einstellungen.wiki.suchen.clear();
+        let sichtbar_ist = |k: &Kennung| fassungen.iter().any(|(_, a)| a.kopf.id == *k);
+        weltdatum_fuer_spieler(bereich, &verzeichnis, &sichtbar_ist, &mut angaben)?;
         let angaben = toml::to_string(&angaben).expect("Angaben sind immer schreibbar");
         text("arbeitsbereich.toml".into(), angaben.into_bytes());
         // Bearbeitungsstände sieht nur die Spielleitung.
@@ -430,7 +479,7 @@ impl Datenordner {
             text(rel, inhalt.into_bytes());
         }
 
-        // Kaiserreich-dle (0.4.6): für alle dieselbe Datei.
+        // Kaiserle (0.4.6): für alle dieselbe Datei.
         if let Some(bytes) = self.raetselfassung_bytes(bereich) {
             text(crate::raetsel::SPIELERDATEI.into(), bytes);
         }

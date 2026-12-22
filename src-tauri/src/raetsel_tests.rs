@@ -124,3 +124,23 @@ fn der_jahresrueckblick_rechnet_je_konto() {
     }
     assert!(!werte.contains_key("spielleitung"));
 }
+
+/// 0.4.7: Die Spielleitung heißt bei den anderen, wie sie sich nennt, und
+/// ohne Admin-Passwort lässt sich trotzdem spielen.
+#[test]
+fn die_spielleitung_spielt_unter_ihrem_namen_und_auch_ohne_passwort() {
+    let w = starte();
+    let d = &w.spielleitung;
+    assert_eq!(name_der_spielleitung(Some(d)), "Spielleitung");
+    d.benenne_spielleitung("mira", "Mira").unwrap();
+    assert_eq!(name_der_spielleitung(Some(d)), "Mira");
+    assert!(!spielt_ohne_anmeldung(d), "mit Passwort braucht es die Anmeldung");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let offen = Datenordner::neu(tmp.path().join("offen"));
+    offen.lege_arbeitsbereich_an("Probe", kaiserreich_kern::datenordner::Art::Welt).unwrap();
+    assert!(spielt_ohne_anmeldung(&offen));
+    assert_eq!(name_der_spielleitung(Some(&offen)), "Spielleitung");
+    let s = w.spieler("bena");
+    assert!(!spielt_ohne_anmeldung(&s.daten), "am PC eines Spielers nicht");
+}

@@ -1,4 +1,4 @@
-//! Die Ergebnisse von „Kaiserreich-dle“ (0.4.6).
+//! Die Ergebnisse von „Kaiserle“ (0.4.6).
 //!
 //! Jede App schickt ihr Spiel verschlossen her, auch ein angefangenes, damit
 //! ein zweites Gerät weiterspielen kann. Der Dienst kann nichts davon lesen;
