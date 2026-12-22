@@ -48,7 +48,8 @@ unverändert in die Beschreibung des Release.
   darum steht oben in 0.4.0 eine kurze Zusammenfassung). Nach dem Update
   zeigt sie ihre eigenen, fest eingebauten Patch-Notes.
 - Spieler suchen und spielen Updates genauso ein (seit 0.4.0). Der Server
-  verlangt von ihnen mindestens die Version der Spielleitung.
+  verlangt von ihnen mindestens die Version der Spielleitung, aber nie mehr
+  als die neueste auf GitHub veröffentlichte.
 - Vor dem Austausch merkt sie sich die Patch-Notes im Datenordner
   (`.app/neuigkeiten.json`), damit sie sie nach dem Neustart ohne Internet
   zeigen kann.
