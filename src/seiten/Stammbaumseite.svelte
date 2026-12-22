@@ -10,6 +10,7 @@
   // unter dem Rahmen knüpft eine Linie zu einer anderen Person. Über das
   // Zahnrad an einer Person geht alles auch ohne Ziehen.
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  import KiExport from "../ansichten/KiExport.svelte";
   import Rahmenwahl from "../ansichten/Rahmenwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -773,6 +774,9 @@
       </Knopf>
       {/if}
       <Knopf art="still" onclick={alsBild} disabled={!baum?.personen.length || exportiert}>Als Bild speichern</Knopf>
+      {#if z.darfVerwalten && baum}
+        <span class="zoom"><KiExport {bereich} {kennung} /></span>
+      {/if}
       <span class="zoom">
         <Knopf art="still" aria-label="Kleiner" onclick={() => zoome(1 / 1.2)}>−</Knopf>
         <span class="leise klein" aria-live="polite">{Math.round(s * 100)} %</span>

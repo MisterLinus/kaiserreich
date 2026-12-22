@@ -90,6 +90,39 @@ pub struct Artikel {
     pub absaetze: Vec<Absatz>,
 }
 
+/// Welche Absätze zum Hauptartikel gehören: alles vor dem ersten Beitrag.
+///
+/// Immer aus dem ganzen Artikel gebildet, nie aus einer gefilterten Fassung:
+/// Dort kann der geheime Anfang eines Beitrags schon fehlen, und der Rest
+/// sähe aus wie Haupttext.
+#[derive(Debug, Clone, Default)]
+pub struct Hauptteil {
+    ids: std::collections::HashSet<crate::kennung::AbsatzId>,
+}
+
+impl Hauptteil {
+    pub fn von(ganz: &Artikel) -> Self {
+        let ist_beitrag = |a: &&Absatz| a.id.as_ref().and_then(|id| ganz.kopf.absaetze.get(id)).is_some_and(|x| x.beitrag);
+        Self { ids: ganz.absaetze.iter().take_while(|a| !ist_beitrag(a)).filter_map(|a| a.id.clone()).collect() }
+    }
+
+    /// Je Absatz einer Fassung, ob er zum Hauptartikel gehört. Ein Absatz
+    /// ohne Kennung gehört dahin, wo der vorige steht.
+    pub fn teile(&self, fassung: &Artikel) -> Vec<bool> {
+        let mut im_haupt = true;
+        fassung
+            .absaetze
+            .iter()
+            .map(|a| {
+                if let Some(id) = &a.id {
+                    im_haupt = self.ids.contains(id);
+                }
+                im_haupt
+            })
+            .collect()
+    }
+}
+
 impl Artikel {
     pub fn neu(titel: impl Into<String>, typ: impl Into<String>) -> Self {
         Self { kopf: Kopf::neu(titel, typ), absaetze: Vec::new() }

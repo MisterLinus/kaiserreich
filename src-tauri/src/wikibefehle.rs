@@ -31,7 +31,9 @@ use kaiserreich_kern::wiki::zusammenfuehren::{self, Auftrag, Paar, Rueckweg, Vor
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
 use kaiserreich_kern::wiki::zeitfilter::{Weltwahl, Weltzeit, ZEITFILTER_AN};
 use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
+use kaiserreich_kern::artikel::Hauptteil;
 use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::wiki::kiexport::KiTeil;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -230,7 +232,7 @@ pub(crate) async fn wiki_artikel(zustand: State<'_, Zustand>, id: String, kennun
 /// Der KI-Export eines Artikels (0.4.5), nur für die Spielleitung.
 #[derive(serde::Serialize)]
 pub(crate) struct KiExport {
-    /// Fehlt, wenn der ganze Artikel geheim ist und Geheimes nicht mitsoll.
+    /// Fehlt, wenn ohne Geheimes nichts übrig bleibt.
     text: Option<String>,
     /// Etwas Geheimes blieb draußen.
     ausgelassen: bool,
@@ -239,20 +241,23 @@ pub(crate) struct KiExport {
 /// Der Artikel als Text für die Zwischenablage. Ohne `mit_geheimem` liest er
 /// die Welt wie ein Zuschauer: Geheimes kommt darin nicht vor.
 #[tauri::command]
-pub(crate) async fn wiki_ki_export(zustand: State<'_, Zustand>, id: String, kennung: String, mit_geheimem: bool) -> Result<KiExport, Fehler> {
-    let alles = mit_wiki(&zustand, &id, |w, e| w.ki_export(&kennung, e))?;
+pub(crate) async fn wiki_ki_export(zustand: State<'_, Zustand>, id: String, kennung: String, teil: KiTeil, mit_geheimem: bool) -> Result<KiExport, Fehler> {
+    let (alles, haupt) = mit_wiki(&zustand, &id, |w, e| {
+        let haupt = Hauptteil::von(&w.verzeichnis.lies(&Kennung::parse(&kennung)?)?);
+        Ok((w.ki_export(&kennung, e, teil, &haupt)?, haupt))
+    })?;
     if mit_geheimem {
-        return Ok(KiExport { text: Some(alles), ausgelassen: false });
+        return Ok(KiExport { text: alles, ausgelassen: false });
     }
     let offen = mit_bereich(&zustand, &id, |w, e, b| {
         let sicht = zustand.wiki.sicht(&b.artikel_ordner(), &kaiserreich_kern::sicht::Betrachter::Zuschauer, w.verzeichnis);
-        match Wiki::neu(&sicht, w.aufbau, w.medien).mit_einstellungen(e).ki_export(&kennung, e) {
-            Ok(text) => Ok(Some(text)),
+        match Wiki::neu(&sicht, w.aufbau, w.medien).mit_einstellungen(e).ki_export(&kennung, e, teil, &haupt) {
+            Ok(text) => Ok(text),
             Err(Fehler::ArtikelFehlt(_)) => Ok(None),
             Err(f) => Err(f),
         }
     })?;
-    Ok(KiExport { ausgelassen: offen.as_ref() != Some(&alles), text: offen })
+    Ok(KiExport { ausgelassen: offen != alles, text: offen })
 }
 
 /// Ein Treffer mit dem Arbeitsbereich, in dem er steht.

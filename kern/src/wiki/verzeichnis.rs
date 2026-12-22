@@ -187,13 +187,12 @@ impl Eintrag {
 
 /// Die Wörter im Text, ohne Markdown-Zeichen und Verweisziele.
 fn woerter(artikel: &Artikel) -> u32 {
-    let mut n: u32 = 0;
-    for a in &artikel.absaetze {
-        // Ein Verweis „[Name](artikel:kennung)“ zählt nur mit seinem Namen.
-        let woerter = a.text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric) && !w.starts_with("](") && !w.starts_with("(artikel:"));
-        n = n.saturating_add(woerter.count() as u32);
-    }
-    n
+    artikel.absaetze.iter().fold(0, |n, a| n.saturating_add(absatzwoerter(&a.text)))
+}
+
+pub(crate) fn absatzwoerter(text: &str) -> u32 {
+    // Ein Verweis „[Name](artikel:kennung)“ zählt nur mit seinem Namen.
+    text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric) && !w.starts_with("](") && !w.starts_with("(artikel:")).count() as u32
 }
 
 /// Ein Lebewesen mit Status „lebendig“ (und ohne Todesdatum).

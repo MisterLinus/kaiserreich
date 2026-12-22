@@ -2959,9 +2959,9 @@ export type Statistikauswahl =
 
 export const ladeStatistik = (id: string) => invoke<Statistik>("wiki_statistik", { id });
 export const ladeStatistikliste = (id: string, auswahl: Statistikauswahl) => invoke<Kurz[]>("wiki_statistik_liste", { id, auswahl });
-/** KI-Export: `text` fehlt, wenn der ganze Artikel geheim ist und Geheimes nicht mitsoll. */
-export const ladeKiExport = (id: string, kennung: string, mitGeheimem: boolean) =>
-  invoke<{ text: string | null; ausgelassen: boolean }>("wiki_ki_export", { id, kennung, mitGeheimem });
+/** KI-Export: `text` fehlt, wenn ohne Geheimes nichts übrig bleibt. */
+export const ladeKiExport = (id: string, kennung: string, teil: "artikel" | "beitraege", mitGeheimem: boolean) =>
+  invoke<{ text: string | null; ausgelassen: boolean }>("wiki_ki_export", { id, kennung, teil, mitGeheimem });
 export const ladeStatistiktext = (id: string) => invoke<string>("wiki_statistik_text", { id });
 export const setzeStatistikkacheln = (kacheln: string[] | null) => invoke<Allgemein>("statistikkacheln_setzen", { kacheln });
 

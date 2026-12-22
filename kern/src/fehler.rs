@@ -174,6 +174,9 @@ pub enum Fehler {
 
     #[error("Dieses Spielerkonto gibt es nicht (mehr).")]
     KontoFehlt,
+    /// Ein Tipp im Kaiserreich-dle, der nicht zählt (0.4.6).
+    #[error("{grund}")]
+    Raetsel { grund: String },
 
     #[error("Diese Gruppe gibt es nicht (mehr).")]
     GruppeFehlt,
@@ -356,6 +359,7 @@ impl Fehler {
             Fehler::PaketPasstNicht => "paket_passt_nicht",
             Fehler::PaketFremd => "paket_fremd",
             Fehler::KeinSpielerordner(_) => "kein_spielerordner",
+            Fehler::Raetsel { .. } => "raetsel",
             Fehler::KontoFehlt => "konto_fehlt",
             Fehler::GruppeFehlt => "gruppe_fehlt",
             Fehler::UngueltigeEmail(_) => "ungueltige_email",

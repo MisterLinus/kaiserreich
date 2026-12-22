@@ -1,7 +1,7 @@
 # Abnahmekriterien für 0.4.6 (Kaiserreich-dle und KI-Export)
 
-**Entwurf vom 22.12.2026, noch ohne Bau-Go** (E-177, E-178). Nach Linus' Go ändert oder
-schwächt nur er sie ab.
+**Freigegeben zum Bau von Linus am 22.12.2026** (E-177 bis E-180). Nur er ändert oder
+schwächt sie ab.
 Reihenfolge: 1. KI-Export; 2. Spiel ohne Server, Testversion; 3. Ergebnisse über den
 Server; 4. Statistik und Jahresrückblick; 5. Abschluss.
 
@@ -12,12 +12,12 @@ Server; 4. Statistik und Jahresrückblick; 5. Abschluss.
 - S3: Der Tag wechselt um Mitternacht deutscher Zeit, auch bei Sommerzeit und in anderen Zeitzonen.
 - S4: Der Vorrat reicht mindestens 90 Tage. Ist er leer, sagt die App das, und keine Serie reißt dadurch.
 - S5: Eine Lösung wiederholt sich erst, wenn alle geeigneten Artikel ihrer Art dran waren.
-- S6: Nach jedem Tipp zeigt die App Hinweis und Vergleich. Der Vergleich stimmt mit den Artikeln überein, geprüft an Beispielen für jede Angabe.
+- S6: Wortzahl und Verlinkungen stehen von Anfang an da. Jeder Fehler schaltet den nächsten Hinweis frei: Status, Typ, Volk oder Land, Anfangsbuchstabe. Nach jedem Tipp zeigt die App Hinweis und Vergleich. Der Vergleich stimmt mit den Artikeln überein, geprüft an Beispielen für jede Angabe.
 - S7: Ein angefangenes Rätsel geht nach einem Neustart weiter. Ein beendetes lässt sich nicht noch einmal spielen, auch nicht auf einem zweiten Gerät mit Verbindung.
 
 ## Nichts Geheimes
 
-- S8: Als Lösung kommen nur Artikel vor, die für alle freigegeben sind und genug Text haben. Geheime, einzeln freigegebene, ausgeschlossene und gelöschte Artikel kommen nie vor.
+- S8: Als Lösung kommen nur Artikel vor, die für alle freigegeben sind, mindestens 50 Wörter im Haupttext haben und in mindestens drei anderen Artikeln offen erwähnt sind: NPC, Spieler-Charaktere, Gottheiten, Tiefenwesen und Drachen, dazu Länder, Orte und Mystisches. Geheime, einzeln freigegebene, ausgeschlossene und gelöschte Artikel kommen nie vor.
 - S9: Wortzahl, Verlinkungen, Status, Typ, Volk, Land und Vergleich beruhen nur auf dem, was alle sehen dürfen. Geheime Absätze und Angaben ändern keine Zahl.
 - S10: Die Vorschläge bei der Eingabe enthalten nur Artikel, die der Spieler selbst sehen darf.
 - S11: Die Oberfläche erfährt die Lösung erst, wenn das Rätsel beendet ist. Das gilt auch für die Spielleitung.

@@ -1,4 +1,6 @@
 //! KI-Export (0.4.5): ein Artikel als lesbarer Text für die Zwischenablage.
+//! Seit 0.4.6 getrennt: der Hauptartikel (bei Stammbäumen samt Personen und
+//! Verbindungen) oder nur seine Beiträge.
 //!
 //! Namen statt Kennungen, keine Dateipfade, keine technischen Angaben.
 //! Was nicht hineindarf, entscheidet nicht dieses Modul: Ohne Geheimes läuft
@@ -7,8 +9,17 @@
 
 use super::*;
 use super::darstellung::link;
+use crate::artikel::Hauptteil;
 
 const GEHEIM: &str = "[GEHEIM]";
+
+/// Was in den Export soll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KiTeil {
+    Artikel,
+    Beitraege,
+}
 
 /// Eine Angabe mit Zusätzen in Klammern, etwa „Nordbund (Botin, seit 1200) [GEHEIM]“.
 fn mit_zusatz(text: String, zusatz: &[Option<String>], geheim: bool) -> String {
@@ -24,9 +35,20 @@ fn mit_zusatz(text: String, zusatz: &[Option<String>], geheim: bool) -> String {
 }
 
 impl Wiki<'_> {
-    /// Der Artikel, so wie dieses Wiki ihn sieht, als Markdown.
-    pub fn ki_export(&self, kennung: &str, einst: &Wikieinstellungen) -> Ergebnis<String> {
+    /// Der Artikel oder seine Beiträge, so wie dieses Wiki sie sieht, als
+    /// Markdown. `None`, wenn es keine sichtbaren Beiträge gibt. `haupt`
+    /// stammt immer aus dem ganzen Artikel.
+    pub fn ki_export(&self, kennung: &str, einst: &Wikieinstellungen, teil: KiTeil, haupt: &Hauptteil) -> Ergebnis<Option<String>> {
         let artikel = self.verzeichnis.lies(&Kennung::parse(kennung)?)?;
+        if teil == KiTeil::Beitraege {
+            let mut genannt = HashSet::new();
+            let text = self.ki_text(&artikel, haupt, false, &mut genannt);
+            if text.is_empty() {
+                return Ok(None);
+            }
+            let geheim = if artikel.kopf.sicht == Sicht::Alle { String::new() } else { format!("{GEHEIM} Der ganze Artikel ist nur für die Spielleitung.\n\n") };
+            return Ok(Some(format!("# {}: Beiträge\n\n{geheim}{text}\n", artikel.kopf.titel)));
+        }
         let a = self.ansicht_von(&artikel, einst);
         let mut genannt = HashSet::new();
         let mut aus = format!("# {}\n\n", a.titel);
@@ -79,12 +101,24 @@ impl Wiki<'_> {
             }
         }
 
+        if artikel.kopf.stammbaum.is_some() {
+            aus.push_str(&self.ki_stammbaum(kennung)?);
+        }
+        let text = self.ki_text(&artikel, haupt, true, &mut genannt);
+        if !text.is_empty() {
+            aus.push_str(&format!("\n## Text\n\n{text}\n"));
+        }
+        Ok(Some(aus))
+    }
+
+    /// Der Haupttext oder die Beiträge, Geheimes zwischen Marken.
+    fn ki_text(&self, artikel: &crate::artikel::Artikel, haupt: &Hauptteil, im_haupt: bool, genannt: &mut HashSet<String>) -> String {
         let mut text = Vec::new();
         let mut im_geheimen = false;
-        for absatz in &artikel.absaetze {
+        for (absatz, _) in artikel.absaetze.iter().zip(haupt.teile(artikel)).filter(|(_, h)| *h == im_haupt) {
             let angaben = absatz.id.as_ref().and_then(|id| artikel.kopf.absaetze.get(id));
             let geheim = angaben.and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
-            let inhalt = if listen::ist_liste(&absatz.text) { self.liste_als_text(&absatz.text) } else { self.ohne_kennungen(&absatz.text, &mut genannt) };
+            let inhalt = if listen::ist_liste(&absatz.text) { self.liste_als_text(&absatz.text) } else { self.ohne_kennungen(&absatz.text, genannt) };
             if inhalt.trim().is_empty() {
                 continue;
             }
@@ -97,8 +131,50 @@ impl Wiki<'_> {
         if im_geheimen {
             text.push("[GEHEIM: Ende]".to_string());
         }
-        if !text.is_empty() {
-            aus.push_str(&format!("\n## Text\n\n{}\n", text.join("\n\n")));
+        text.join("\n\n")
+    }
+
+    /// Personen mit Lebensdaten und Zugehörigkeit, dann die Verbindungen.
+    fn ki_stammbaum(&self, kennung: &str) -> Ergebnis<String> {
+        let b = self.stammbaum(kennung)?;
+        let geheim_im_baum = |id: &str| b.roh.personen.iter().any(|p| p.id == id && p.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
+        let mut aus = String::new();
+        if let Some(f) = &b.familie {
+            aus.push_str(&format!("\n- Familie: {}\n", mit_zusatz(f.titel.clone(), &[], f.nur_spielleitung)));
+        }
+        let mut namen: HashMap<&str, String> = HashMap::new();
+        let mut zeilen = Vec::new();
+        for p in &b.personen {
+            let k = p.artikel.as_ref();
+            let geheim = geheim_im_baum(&p.id) || k.is_some_and(|k| k.nur_spielleitung);
+            namen.insert(&p.id, p.titel.clone());
+            let leben = k.map(|k| [k.beginn.as_ref().map(|t| format!("geboren {t}")), k.ende.as_ref().map(|t| format!("gestorben {t}"))]).unwrap_or_default();
+            let tot = k.filter(|k| k.tot && k.ende.is_none()).map(|_| "verstorben".to_string());
+            let oberhaupt = (b.roh.oberhaupt.as_deref() == Some(p.id.as_str())).then(|| "Oberhaupt der Familie".to_string());
+            let papierkorb = p.im_papierkorb.then(|| "im Papierkorb".to_string());
+            let [geboren, gestorben] = leben;
+            let mut zusatz = vec![geboren, gestorben, tot, oberhaupt, papierkorb];
+            zusatz.extend(p.symbole.iter().map(|s| Some(format!("{}: {}", s.feld, s.titel))));
+            zeilen.push(format!("- {}", mit_zusatz(p.titel.clone(), &zusatz, geheim)));
+        }
+        if !zeilen.is_empty() {
+            zeilen.sort_by(|a, b| vergleich(a, b));
+            aus.push_str(&format!("\n## Personen im Stammbaum\n\n{}\n", zeilen.join("\n")));
+        }
+        let mut linien: Vec<String> = b
+            .linien
+            .iter()
+            .filter_map(|l| {
+                let (von, nach) = (namen.get(l.von.as_str())?, namen.get(l.nach.as_str())?);
+                let art = l.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&l.artname);
+                let geheim = l.nur_spielleitung || [&l.von, &l.nach].iter().any(|p| geheim_im_baum(p) || self.verzeichnis.finde_str(p).is_some_and(|e| e.nur_spielleitung));
+                Some(format!("- {}", mit_zusatz(format!("{von} – {art} – {nach}"), &[], geheim)))
+            })
+            .collect();
+        if !linien.is_empty() {
+            linien.sort_by(|a, b| vergleich(a, b));
+            linien.dedup();
+            aus.push_str(&format!("\n## Verbindungen im Stammbaum\n\nGelesen von links nach rechts: Die Angabe in der Mitte sagt, was die zweite Person für die erste ist.\n\n{}\n", linien.join("\n")));
         }
         Ok(aus)
     }
@@ -164,10 +240,10 @@ mod tests {
     use crate::sicht::Betrachter;
     use std::fs;
 
-    const KOPF: &str = "uebergeordnet: geheimbund1\nnamen: [Die Alte]\nfelder:\n  status: lebt\n  mitgliedschaft:\n  - wert: eisvolk01\n    rolle: Botin\n  - wert: geheimbund1\n    rolle: Spitzel\n  titel:\n  - wert: Fürstin\n  - wert: Verräterin der Krone\n    sicht: spielleiter\nbeziehungen:\n- art: ehe\n  ziel: berta0001\n- art: elternteil\n  ziel: zora00001\n  sicht: spielleiter\nabsaetze:\n  ab0002:\n    sicht: spielleiter\n  ab0003:\n    sicht:\n      spieler: [konto0001]\n  ab0004:\n    beitrag: true\n";
-    const TEXT: &str = "Vera traf [die Heilerin](artikel:berta0001) und [einen Bund](artikel:geheimbund1). ![Wappen](figuren/geheimpfad.png)\n\n<!--^ab0002-->\nSie plant den Umsturz.\n\n<!--^ab0003-->\nNur Anna weiß vom Dolch.\n\n<!--^ab0004-->\n## Jugend\n\nSie wuchs in [Eishafen](artikel:eishafen1) auf.";
+    const KOPF: &str = "uebergeordnet: geheimbund1\nnamen: [Die Alte]\nfelder:\n  status: lebt\n  mitgliedschaft:\n  - wert: eisvolk01\n    rolle: Botin\n  - wert: geheimbund1\n    rolle: Spitzel\n  titel:\n  - wert: Fürstin\n  - wert: Verräterin der Krone\n    sicht: spielleiter\nbeziehungen:\n- art: ehe\n  ziel: berta0001\n- art: elternteil\n  ziel: zora00001\n  sicht: spielleiter\nabsaetze:\n  ab0002:\n    sicht: spielleiter\n  ab0003:\n    sicht:\n      spieler: [konto0001]\n  ab0004:\n    beitrag: true\n  ab0005:\n    beitrag: true\n    sicht: spielleiter\n";
+    const TEXT: &str = "Vera traf [die Heilerin](artikel:berta0001) und [einen Bund](artikel:geheimbund1). ![Wappen](figuren/geheimpfad.png)\n\n<!--^ab0002-->\nSie plant den Umsturz.\n\n<!--^ab0003-->\nNur Anna weiß vom Dolch.\n\n<!--^ab0004-->\n## Jugend\n\nSie wuchs in [Eishafen](artikel:eishafen1) auf.\n\n<!--^ab0005-->\n## Plan\n\n<!--^ab0006-->\nOffener Rest.";
     /// Nichts davon darf ohne Haken im Export stehen.
-    const VERBOTEN: [&str; 9] = ["Schattenbund", "Spitzel", "Verräterin", "Umsturz", "Dolch", "Zora", "GEHEIM", "Rächer", "geheimpfad"];
+    const VERBOTEN: [&str; 10] = ["## Plan", "Schattenbund", "Spitzel", "Verräterin", "Umsturz", "Dolch", "Zora", "GEHEIM", "Rächer", "geheimpfad"];
 
     #[test]
     fn geheimes_steht_nur_mit_haken_im_export() {
@@ -182,27 +258,70 @@ mod tests {
         let (aufbau, medien, einst) = (b.aufbau().unwrap(), b.medien_ordner(), Wikieinstellungen::default());
 
         let sicht = v.fuer(&Betrachter::Zuschauer);
-        let offen = Wiki::neu(&sicht, &aufbau, &medien).ki_export("vera00001", &einst).unwrap();
+        let haupt = |k: &str| Hauptteil::von(&v.lies(&Kennung::parse(k).unwrap()).unwrap());
+        let nimm = |w: &Wiki, teil: KiTeil| w.ki_export("vera00001", &einst, teil, &haupt("vera00001")).unwrap();
+        let offenes_wiki = Wiki::neu(&sicht, &aufbau, &medien);
+        let offen = nimm(&offenes_wiki, KiTeil::Artikel).unwrap();
+        let offene_beitraege = nimm(&offenes_wiki, KiTeil::Beitraege).unwrap();
         for wort in VERBOTEN {
             assert!(!offen.contains(wort), "„{wort}“ ist geheim:\n{offen}");
+            assert!(!offene_beitraege.contains(wort), "„{wort}“ ist geheim:\n{offene_beitraege}");
         }
-        for wort in ["# Vera", "Lebewesen › Held", "Die Alte", "Fürstin", "(Botin", "die Heilerin (Artikel: Berta)", "einen Bund.", "[Bild: Wappen]", "## Jugend", "Eishafen auf"] {
+        for wort in ["# Vera", "Lebewesen › Held", "Die Alte", "Fürstin", "(Botin", "die Heilerin (Artikel: Berta)", "einen Bund.", "[Bild: Wappen]"] {
             assert!(offen.contains(wort), "„{wort}“ fehlt:\n{offen}");
         }
+        // S23, S24: getrennt. Der geheime Anfang eines Beitrags macht aus
+        // seinem offenen Rest keinen Haupttext.
+        for wort in ["## Jugend", "Eishafen", "Offener Rest"] {
+            assert!(!offen.contains(wort), "„{wort}“ gehört zu den Beiträgen:\n{offen}");
+            assert!(offene_beitraege.contains(wort), "„{wort}“ fehlt:\n{offene_beitraege}");
+        }
+        assert!(offene_beitraege.starts_with("# Vera: Beiträge\n\n") && !offene_beitraege.contains("Steckbrief") && !offene_beitraege.contains("Heilerin"));
         // Ein ganz geheimer Artikel kommt ohne Haken gar nicht heraus.
-        assert!(matches!(Wiki::neu(&sicht, &aufbau, &medien).ki_export("geheimbund1", &einst), Err(Fehler::ArtikelFehlt(_))));
+        assert!(matches!(offenes_wiki.ki_export("geheimbund1", &einst, KiTeil::Artikel, &haupt("geheimbund1")), Err(Fehler::ArtikelFehlt(_))));
 
         let voll = Wiki::neu(&v, &aufbau, &medien);
-        let alles = voll.ki_export("vera00001", &einst).unwrap();
-        for wort in ["Schattenbund [GEHEIM]", "Verräterin der Krone [GEHEIM]", "[GEHEIM: Anfang, nur für die Spielleitung]\n\nSie plant den Umsturz.\n\nNur Anna weiß vom Dolch.\n\n[GEHEIM: Ende]\n\n## Jugend", "Rächer [GEHEIM]"] {
+        let alles = nimm(&voll, KiTeil::Artikel).unwrap();
+        let alle_beitraege = nimm(&voll, KiTeil::Beitraege).unwrap();
+        assert!(alle_beitraege.contains("[GEHEIM: Anfang, nur für die Spielleitung]\n\n## Plan\n\n[GEHEIM: Ende]\n\nOffener Rest"), "{alle_beitraege}");
+        assert!(!alle_beitraege.contains("Umsturz"));
+        for wort in ["Schattenbund [GEHEIM]", "Verräterin der Krone [GEHEIM]", "[GEHEIM: Anfang, nur für die Spielleitung]\n\nSie plant den Umsturz.\n\nNur Anna weiß vom Dolch.\n\n[GEHEIM: Ende]", "Rächer [GEHEIM]"] {
             assert!(alles.contains(wort), "„{wort}“ fehlt:\n{alles}");
         }
-        assert!(voll.ki_export("geheimbund1", &einst).unwrap().contains("[GEHEIM] Der ganze Artikel"));
+        let bund = |teil| voll.ki_export("geheimbund1", &einst, teil, &haupt("geheimbund1")).unwrap();
+        assert!(bund(KiTeil::Artikel).unwrap().contains("[GEHEIM] Der ganze Artikel"));
+        assert_eq!(bund(KiTeil::Beitraege), None, "ohne Beiträge gibt es nichts");
         // Namen statt Kennungen, in beiden Fassungen.
-        for text in [&offen, &alles] {
+        for text in [&offen, &alles, &offene_beitraege, &alle_beitraege] {
             for technisch in ["artikel:", "berta0001", "geheimbund1", "eisvolk01", "eishafen1", "vera00001", "<!--", "figuren/", "konto0001"] {
                 assert!(!text.contains(technisch), "„{technisch}“ ist technisch:\n{text}");
             }
+        }
+    }
+    #[test]
+    fn stammbaum_mit_personen_daten_und_verbindungen() {
+        let (_ort, b, mut v) = bereich_mit_welt();
+        let ordner = b.artikel_ordner();
+        let person = |k: &str, name: &str, kopf: &str| fs::write(ordner.join(format!("{name}.md")), artikel(k, name, "lebewesen", "Held", kopf, "")).unwrap();
+        person("vater0001", "Otto", "zeit:\n  von: \"1200\"\n  bis: \"1250\"\n");
+        person("kind00001", "Lena", "beziehungen:\n- art: eltern\n  ziel: vater0001\n- art: ehe\n  ziel: heimlich1\n  sicht: spielleiter\n");
+        person("heimlich1", "Kuno", "");
+        let kopf = "stammbaum:\n  rahmen: gold\n  oberhaupt: vater0001\n  personen:\n  - id: vater0001\n    x: 0\n    y: 0\n  - id: kind00001\n    x: 0\n    y: 1\n  - id: heimlich1\n    x: 1\n    y: 1\n    sicht: spielleiter\n";
+        fs::write(ordner.join("Baum.md"), artikel("baum00001", "Haus Otto", "welt-zeit", "Stammbäume", kopf, "Ein altes Haus.")).unwrap();
+        v.aktualisiere().unwrap();
+        let (aufbau, medien, einst) = (b.aufbau().unwrap(), b.medien_ordner(), Wikieinstellungen::default());
+        let haupt = Hauptteil::von(&v.lies(&Kennung::parse("baum00001").unwrap()).unwrap());
+        let nimm = |v: &Verzeichnis| Wiki::neu(v, &aufbau, &medien).ki_export("baum00001", &einst, KiTeil::Artikel, &haupt).unwrap().unwrap();
+        let offen = nimm(&v.fuer(&Betrachter::Zuschauer));
+        for wort in ["# Haus Otto", "## Personen im Stammbaum", "Otto (geboren 1200", "gestorben 1250", "Oberhaupt der Familie", "- Lena", "Lena – ", " – Otto", "Ein altes Haus."] {
+            assert!(offen.contains(wort), "„{wort}“ fehlt:\n{offen}");
+        }
+        assert!(!offen.contains("Kuno") && !offen.contains("GEHEIM"), "{offen}");
+        let alles = nimm(&v);
+        assert!(alles.contains("- Kuno [GEHEIM]"), "{alles}");
+        assert!(alles.lines().any(|z| z.contains("Lena") && z.contains("Kuno") && z.ends_with("[GEHEIM]")), "{alles}");
+        for technisch in ["vater0001", "kind00001", "heimlich1", "baum00001"] {
+            assert!(!alles.contains(technisch), "{alles}");
         }
     }
 }

@@ -106,7 +106,7 @@ describe("KI-Export (0.4.5)", () => {
   it("nimmt Geheimes nur mit Haken mit, und der Haken gilt nur einmal (D29, D30)", async () => {
     const kopiert = vi.fn(async (_t: string) => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText: kopiert }, configurable: true });
-    vi.mocked(ladeKiExport).mockImplementation(async (_b, _k, geheim) => (geheim ? { text: "mit [GEHEIM]", ausgelassen: false } : { text: "offen", ausgelassen: true }));
+    vi.mocked(ladeKiExport).mockImplementation(async (_b, _k, _t, geheim) => (geheim ? { text: "mit [GEHEIM]", ausgelassen: false } : { text: "offen", ausgelassen: true }));
     const z = zustand("admin");
     const melde = vi.spyOn(z, "melde");
     render(MitSeite, { zustand: z, seite: "artikel:bereich1:anna00001" });
@@ -116,7 +116,7 @@ describe("KI-Export (0.4.5)", () => {
     expect(haken.checked).toBe(false);
     knopf.click();
     await waitFor(() => expect(kopiert).toHaveBeenLastCalledWith("offen"));
-    expect(ladeKiExport).toHaveBeenLastCalledWith("bereich1", "anna00001", false);
+    expect(ladeKiExport).toHaveBeenLastCalledWith("bereich1", "anna00001", "artikel", false);
     expect(melde).toHaveBeenLastCalledWith(expect.stringContaining("Geheimes ist nicht dabei"));
     haken.click();
     knopf.click();

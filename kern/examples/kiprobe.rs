@@ -10,8 +10,10 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
+use kaiserreich_kern::artikel::Hauptteil;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::sicht::{Betrachter, Sicht};
+use kaiserreich_kern::wiki::kiexport::KiTeil;
 use kaiserreich_kern::wiki::{Verzeichnis, Wiki};
 
 fn main() {
@@ -33,10 +35,16 @@ fn main() {
         let mut langsamster = 0.0f64;
         for k in &kennungen {
             let t = Instant::now();
-            let alles = voll.ki_export(k, &einst).expect("Export gelungen");
+            let haupt = Hauptteil::von(&v.lies(&kaiserreich_kern::kennung::Kennung::parse(k).unwrap()).unwrap());
+            // Hauptartikel und Beiträge hintereinander, wie bis 0.4.5.
+            let beide = |w: &Wiki| {
+                let a = w.ki_export(k, &einst, KiTeil::Artikel, &haupt).ok()??;
+                Some(a + &w.ki_export(k, &einst, KiTeil::Beitraege, &haupt).expect("Export gelungen").unwrap_or_default())
+            };
+            let alles = beide(&voll).expect("Export gelungen");
             langsamster = langsamster.max(t.elapsed().as_secs_f64());
             groesste = groesste.max(alles.chars().count());
-            let ohne = offen.ki_export(k, &einst).ok();
+            let ohne = beide(&offen);
             for text in [Some(&alles), ohne.as_ref()].into_iter().flatten() {
                 if text.contains("artikel:") || text.split(|c: char| !c.is_alphanumeric()).any(|w| kennungen.contains(w)) {
                     technisch += 1;
