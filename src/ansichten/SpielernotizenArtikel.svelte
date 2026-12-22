@@ -4,8 +4,9 @@
   // Antworten kommen mit den Chaträumen.
   import { hoere, ladeCloudkonten, ladeKonten, type Spielercloud } from "../lib/kern";
 
-  type Props = { bereich: string; kennung: string };
-  let { bereich, kennung }: Props = $props();
+  /** `frueher`: Kennungen von Artikeln, die in diesem aufgegangen sind. */
+  type Props = { bereich: string; kennung: string; frueher?: string[] };
+  let { bereich, kennung, frueher = [] }: Props = $props();
 
   let cloud = $state<Record<string, Spielercloud>>({});
   let namen = $state<Record<string, string>>({});
@@ -30,7 +31,7 @@
 
   const notizen = $derived(
     Object.entries(cloud)
-      .flatMap(([konto, c]) => c.notizen.filter((n) => n.bereich === bereich && n.notiz.artikel === kennung).map((n) => ({ konto, notiz: n.notiz })))
+      .flatMap(([konto, c]) => c.notizen.filter((n) => n.bereich === bereich && (n.notiz.artikel === kennung || frueher.includes(n.notiz.artikel))).map((n) => ({ konto, notiz: n.notiz })))
       .sort((a, b) => b.notiz.geaendert.localeCompare(a.notiz.geaendert)),
   );
   const zeit = (iso: string) => new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });

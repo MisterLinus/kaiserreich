@@ -72,6 +72,10 @@ pub enum Fehler {
     #[error("„{0}“ ist keine Präsentation, die die App annimmt (erlaubt: PPTX und PDF). Alte PPT-Dateien bitte einmal als PPTX speichern.")]
     KeinePraesentation(String),
 
+    /// Zwei Artikel lassen sich nicht zusammenführen, oder nicht mehr zurück.
+    #[error("{0}")]
+    Zusammenfuehren(String),
+
     #[error("Diese Präsentation gibt es nicht (mehr).")]
     PraesentationFehlt,
 
@@ -319,6 +323,7 @@ impl Fehler {
             Fehler::PrueffallFehlt => "prueffall_fehlt",
             Fehler::ArtikelFehlt(_) => "artikel_fehlt",
             Fehler::KeinePraesentation(_) => "keine_praesentation",
+            Fehler::Zusammenfuehren(_) => "zusammenfuehren",
             Fehler::PraesentationFehlt => "praesentation_fehlt",
             Fehler::KankaImportLaeuft => "kanka_import_laeuft",
             Fehler::KeinDatenort => "kein_datenort",

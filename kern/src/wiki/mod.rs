@@ -25,10 +25,13 @@ pub mod suche;
 #[cfg(test)]
 mod aufraeumen_tests;
 #[cfg(test)]
+mod zusammenfuehren_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 pub mod verzeichnis;
 pub mod weltdaten;
 pub mod zeitfilter;
+pub mod zusammenfuehren;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -126,6 +129,9 @@ pub struct Wikieinstellungen {
     /// Gemerkte Suchen mit Filtern und Sortierung (C-03), in der Seitenleiste.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suchen: Vec<GemerkteSuche>,
+    /// Artikelpaare, die als „kein Doppel“ abgehakt sind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keine_doppel: Vec<String>,
 }
 
 /// Eine gemerkte Suche: Name, Suchtext und Filter.
@@ -158,6 +164,7 @@ impl Default for Wikieinstellungen {
             allgemein_offen: false,
             offen: Vec::new(),
             suchen: Vec::new(),
+            keine_doppel: Vec::new(),
         }
     }
 }
@@ -262,7 +269,7 @@ impl<'a> Wiki<'a> {
     pub fn neu(verzeichnis: &'a Verzeichnis, aufbau: &'a Aufbau, medien: &'a Path) -> Self {
         let mut kinder: HashMap<&Kennung, Vec<&Eintrag>> = HashMap::new();
         for e in verzeichnis.eintraege() {
-            if let Some(p) = &e.uebergeordnet
+            if let Some(p) = e.uebergeordnet.as_ref().map(|p| verzeichnis.echt(p))
                 && p != &e.kennung
             {
                 kinder.entry(p).or_default().push(e);
@@ -467,7 +474,7 @@ impl<'a> Wiki<'a> {
         let mut kinder: HashMap<&Kennung, Vec<&Eintrag>> = HashMap::new();
         let mut oben = Vec::new();
         for e in &menge {
-            match &e.uebergeordnet {
+            match e.uebergeordnet.as_ref().map(|p| self.verzeichnis.echt(p)) {
                 Some(p) if p != &e.kennung && drin.contains(p) => kinder.entry(p).or_default().push(e),
                 _ => oben.push(*e),
             }
@@ -502,7 +509,7 @@ impl<'a> Wiki<'a> {
         let kacheln = ausschnitt
             .into_iter()
             .map(|e| {
-                let gehoert_zu = e.uebergeordnet.as_ref().filter(|p| !drin.contains(p) || !erreicht.contains(&e.kennung)).and_then(|p| self.bezug(p));
+                let gehoert_zu = e.uebergeordnet.as_ref().map(|p| self.verzeichnis.echt(p)).filter(|p| !drin.contains(p) || !erreicht.contains(&e.kennung)).and_then(|p| self.bezug(p));
                 self.kachel(e, &kinder, anfrage.sortierung, gehoert_zu, &mut besucht)
             })
             .collect();
@@ -694,6 +701,7 @@ impl<'a> Wiki<'a> {
             tags: k.tags.clone(),
             schlagworte: k.schlagworte.clone(),
             namen: k.namen.clone(),
+            frueher: k.frueher.iter().map(|f| f.kennung.als_str().to_string()).collect(),
             pfad,
             zeit,
             felder: self.felder(artikel),
@@ -1143,6 +1151,8 @@ pub struct Ansicht {
     pub schlagworte: Vec<String>,
     /// Weitere Namen des Artikels.
     pub namen: Vec<String>,
+    /// Kennungen von Artikeln, die in diesem aufgegangen sind.
+    pub frueher: Vec<String>,
     /// Oberartikel vom obersten bis zum direkten.
     pub pfad: Vec<Bezug>,
     pub zeit: Vec<Zeitzeile>,

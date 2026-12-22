@@ -27,6 +27,7 @@ use kaiserreich_kern::wiki::bezuege::{self, Bezuege, Umzug};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
+use kaiserreich_kern::wiki::zusammenfuehren::{self, Auftrag, Paar, Rueckweg, Vorschau};
 use kaiserreich_kern::wiki::weltdaten::{self, Weltdatenplan, Weltuebernahme};
 use kaiserreich_kern::wiki::zeitfilter::{Weltwahl, Weltzeit, ZEITFILTER_AN};
 use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
@@ -431,6 +432,51 @@ pub(crate) async fn wiki_zusammenlegen_zurueck(app: tauri::AppHandle, zustand: S
     mit_bereich(&zustand, &id, |w, _, b| bezuege::nimm_zurueck(b, w.verzeichnis, &rueckweg.bezuege))?;
     nach_dem_umzug(&app, &zustand, &rueckweg.bezuege);
     Ok(n)
+}
+
+// ---------- Doppelartikel (0.4.3) ----------
+
+/// Mögliche Doppel, ohne die als „kein Doppel“ abgehakten.
+#[tauri::command]
+pub(crate) async fn wiki_doppel(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Paar>, Fehler> {
+    mit_wiki(&zustand, &id, |w, e| Ok(w.moegliche_doppel(&e.keine_doppel)))
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_zusammenfuehren_vorschau(zustand: State<'_, Zustand>, id: String, auftrag: Auftrag) -> Result<Vorschau, Fehler> {
+    mit_bereich(&zustand, &id, |w, _, b| w.zusammenfuehren_vorschau(b, &auftrag))
+}
+
+/// Führt zwei Artikel zusammen. Liefert die Nummer für Strg+Z; der Rückweg
+/// selbst bleibt hier, solange die App läuft.
+#[tauri::command]
+pub(crate) async fn wiki_zusammenfuehren(app: AppHandle, zustand: State<'_, Zustand>, id: String, auftrag: Auftrag) -> Result<usize, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let rueck = mit_bereich(&zustand, &id, |w, _, b| w.fuehre_zusammen(b, &auftrag))?;
+    nach_dem_zusammenfuehren(&app, &zustand, &rueck);
+    let mut alle = crate::sperre(&zustand.zusammenfuehrungen);
+    alle.push((id, rueck));
+    Ok(alle.len() - 1)
+}
+
+#[tauri::command]
+pub(crate) async fn wiki_zusammenfuehren_zurueck(app: AppHandle, zustand: State<'_, Zustand>, nummer: usize) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let (id, rueck) = crate::sperre(&zustand.zusammenfuehrungen).get(nummer).cloned().ok_or(Fehler::PapierkorbFehlt)?;
+    mit_bereich(&zustand, &id, |_, _, b| zusammenfuehren::nimm_zurueck(b, &rueck))?;
+    nach_dem_zusammenfuehren(&app, &zustand, &rueck);
+    Ok(())
+}
+
+/// Für die Spieler ist das keine Neuigkeit, und die Fenster laden die
+/// gemerkten Suchen neu.
+fn nach_dem_zusammenfuehren(app: &AppHandle, zustand: &State<'_, Zustand>, rueck: &Rueckweg) {
+    if let Ok(daten) = zustand.datenordner() {
+        for kennung in rueck.artikel().chain([rueck.weg.as_str()]) {
+            let _ = daten.merke_leise(kennung, true, crate::geraet::jetzt());
+        }
+    }
+    melde(app, "arbeitsbereiche", "app", ());
 }
 
 fn merke_still(zustand: &State<'_, Zustand>, rueck: &Zusammenrueckweg) {

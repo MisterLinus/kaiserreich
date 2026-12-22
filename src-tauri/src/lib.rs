@@ -116,6 +116,8 @@ struct Zustand {
     feedback: Mutex<feedbackbefehle::Feedbacklage>,
     /// Schritt 13: der Datensammler für den Jahresrückblick.
     sammler: Mutex<sammlerbefehle::Sammlerlage>,
+    /// Zusammengeführte Artikel, für Strg+Z (0.4.3): Arbeitsbereich und Rückweg.
+    zusammenfuehrungen: Mutex<Vec<(String, kaiserreich_kern::wiki::zusammenfuehren::Rueckweg)>>,
     /// Gesetzt, solange die Spielleitung angemeldet ist.
     anmeldung: Mutex<Option<Anmeldung>>,
     /// Falsche Passwörter und Codes in Folge und der Zeitpunkt des letzten.
@@ -1580,6 +1582,7 @@ pub fn run() {
                 geraetesperre: Mutex::new(()),
                 feedback: Mutex::new(Default::default()),
                 sammler: Mutex::new(Default::default()),
+                zusammenfuehrungen: Mutex::new(Vec::new()),
                 anmeldung: Mutex::new(None),
                 fehlversuche: Mutex::new((0, None)),
                 zweifaktor_entwurf: Mutex::new(None),
@@ -1877,6 +1880,10 @@ pub fn run() {
             wikibefehle::wiki_zusammenlegen_vorschau,
             wikibefehle::wiki_zusammenlegen,
             wikibefehle::wiki_zusammenlegen_zurueck,
+            wikibefehle::wiki_doppel,
+            wikibefehle::wiki_zusammenfuehren_vorschau,
+            wikibefehle::wiki_zusammenfuehren,
+            wikibefehle::wiki_zusammenfuehren_zurueck,
             wikibefehle::wiki_artikel_umhaengen,
             wikibefehle::wiki_vorschlaege,
             wikibefehle::wiki_verlinkung,

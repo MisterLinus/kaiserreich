@@ -101,6 +101,9 @@ pub struct Eintrag {
     /// Der ganze Artikel ist einzelnen Spielern oder Gruppen freigegeben.
     #[serde(skip)]
     pub auswahl: bool,
+    /// Kennungen von Artikeln, die in diesem aufgegangen sind.
+    #[serde(skip)]
+    pub frueher: Vec<Kennung>,
 }
 
 /// Ein Verweis im Text eines Artikels auf einen anderen.
@@ -173,6 +176,7 @@ impl Eintrag {
             lebendig: ist_lebendig(artikel),
             auswahl: matches!(k.sicht, Sicht::Auswahl { .. }),
             erstellt: k.erstellt,
+            frueher: k.frueher.iter().map(|f| f.kennung.clone()).collect(),
             such: Arc::new(Suchdaten::aus(artikel)),
         }
     }
@@ -255,6 +259,9 @@ pub struct Verzeichnis {
     ordner: PathBuf,
     dateien: HashMap<PathBuf, Stand>,
     nach_kennung: HashMap<Kennung, PathBuf>,
+    /// Alte Kennungen zusammengeführter Artikel und wohin sie heute führen.
+    /// Gibt es zu einer Kennung wieder einen Artikel, gilt der.
+    aufgegangen: HashMap<Kennung, Kennung>,
     /// Je Ziel die Artikel, die im Text darauf verweisen, mit dem Geheimvermerk.
     rueckverweise: HashMap<Kennung, Vec<(Kennung, bool)>>,
     suchindex: Suchindex,
@@ -387,6 +394,7 @@ impl Verzeichnis {
         self.dateien = neu;
         self.unlesbar = unlesbar;
         self.nach_kennung = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (e.kennung.clone(), p.clone()))).collect();
+        self.baue_aufgegangene();
         if !geaendert {
             // Nichts neu gelesen und nichts fort: Verweise und Suchindex stimmen noch.
             return Ok(());
@@ -396,13 +404,39 @@ impl Verzeichnis {
         Ok(())
     }
 
+    fn baue_aufgegangene(&mut self) {
+        self.aufgegangen = self
+            .dateien
+            .values()
+            .filter_map(|s| s.eintrag.as_ref())
+            .flat_map(|e| e.frueher.iter().map(|f| (f, &e.kennung)))
+            .filter(|(f, _)| !self.nach_kennung.contains_key(*f))
+            .map(|(f, k)| (f.clone(), k.clone()))
+            .collect();
+    }
+
+    /// Die Kennung, unter der ein Artikel heute steht: die eines
+    /// zusammengeführten Artikels führt zu dem, in dem er aufging.
+    pub fn echt<'k>(&'k self, kennung: &'k Kennung) -> &'k Kennung {
+        self.aufgegangen.get(kennung).unwrap_or(kennung)
+    }
+
     /// Das Verzeichnis der Verweise entsteht nach jeder Änderung ganz neu aus
     /// den Einträgen; es braucht keine eigene Datei und kann nie veralten.
     fn baue_verweise_und_suche(&mut self) {
         let mut rueck: HashMap<Kennung, Vec<(Kennung, bool)>> = HashMap::new();
         for e in self.dateien.values().filter_map(|s| s.eintrag.as_ref()) {
             for v in &e.verweise {
-                rueck.entry(v.ziel.clone()).or_default().push((e.kennung.clone(), v.geheim));
+                let ziel = self.echt(&v.ziel);
+                if *ziel == e.kennung {
+                    continue;
+                }
+                // Alte und heutige Kennung im selben Text zählen einmal.
+                let von = rueck.entry(ziel.clone()).or_default();
+                match von.iter_mut().find(|(k, _)| *k == e.kennung) {
+                    Some((_, geheim)) => *geheim &= v.geheim,
+                    None => von.push((e.kennung.clone(), v.geheim)),
+                }
             }
         }
         self.rueckverweise = rueck;
@@ -437,7 +471,15 @@ impl Verzeichnis {
         let sichtbar: std::collections::HashSet<String> =
             roh.iter().filter(|(_, a)| betrachter.darf_sehen(&a.kopf.sicht)).map(|(_, a)| a.kopf.id.als_str().to_string()).collect();
         let alle: std::collections::HashSet<String> = roh.iter().map(|(_, a)| a.kopf.id.als_str().to_string()).collect();
-        let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { None };
+        // Ein Verweis auf einen aufgegangenen Artikel gilt nur dem, der ihn sehen durfte.
+        let mut aufgegangen: HashMap<String, bool> = HashMap::new();
+        for (_, a) in &roh {
+            for f in a.kopf.frueher.iter().filter(|f| !alle.contains(f.kennung.als_str())) {
+                let sieht = sichtbar.contains(a.kopf.id.als_str()) && f.sicht.as_ref().is_none_or(|s| betrachter.darf_sehen(s));
+                aufgegangen.insert(f.kennung.als_str().to_string(), sieht);
+            }
+        }
+        let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { aufgegangen.get(k).copied() };
         let mut aus = Verzeichnis { ordner: self.ordner.clone(), stand_nr: self.stand_nr, gefiltert: Some(HashMap::new()), ..Default::default() };
         for (pfad, artikel) in roh {
             let Some(gefiltert) = artikel.fuer_im(betrachter, &sicht) else { continue };
@@ -453,6 +495,7 @@ impl Verzeichnis {
                 m.insert(gefiltert.kopf.id.clone(), gefiltert);
             }
         }
+        aus.baue_aufgegangene();
         aus.baue_verweise_und_suche();
         aus
     }
@@ -504,7 +547,7 @@ impl Verzeichnis {
     }
 
     pub fn finde(&self, kennung: &Kennung) -> Option<&Eintrag> {
-        self.dateien.get(self.nach_kennung.get(kennung)?)?.eintrag.as_ref()
+        self.dateien.get(self.nach_kennung.get(self.echt(kennung))?)?.eintrag.as_ref()
     }
 
     pub fn finde_str(&self, kennung: &str) -> Option<&Eintrag> {
@@ -513,7 +556,7 @@ impl Verzeichnis {
 
     /// Die Artikel, die im Text auf diesen verweisen, mit dem Geheimvermerk.
     pub fn rueckverweise(&self, kennung: &Kennung) -> &[(Kennung, bool)] {
-        self.rueckverweise.get(kennung).map_or(&[], Vec::as_slice)
+        self.rueckverweise.get(self.echt(kennung)).map_or(&[], Vec::as_slice)
     }
 
     /// Der Index aller Wörter für die Suche.
@@ -557,14 +600,14 @@ impl Verzeichnis {
         if self.gefiltert.is_some() {
             return None;
         }
-        self.nach_kennung.get(kennung).map(|p| self.ordner.join(p))
+        self.nach_kennung.get(self.echt(kennung)).map(|p| self.ordner.join(p))
     }
 
     /// Liest einen Artikel ganz, in der Sicht eines Betrachters so, wie er
     /// ihn sehen darf.
     pub fn lies(&self, kennung: &Kennung) -> Ergebnis<Artikel> {
         if let Some(m) = &self.gefiltert {
-            return m.get(kennung).cloned().ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()));
+            return m.get(self.echt(kennung)).cloned().ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()));
         }
         let datei = self.datei(kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.als_str().to_string()))?;
         Artikel::lies_datei(&datei)

@@ -7,7 +7,7 @@
   // Allgemein und ganz unten Debug. Jede Gruppe lässt sich einklappen; das
   // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { suchseite, suchvorlage, aendereWiki, aufbauseite, kalenderansicht, leseeckenseite, praesentationenseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, praesentationenseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -307,6 +307,7 @@
           {@render eintrag(aufbauseite(id), "Kategorien und Felder", "", "raster")}
           {@render eintrag(listenseite(id), "Listen", "", "liste")}
           {@render eintrag(verlinkungsseite(id), "Verlinkung", "", "verweis")}
+          {@render eintrag(doppelseite(id), "Doppelte Artikel", "", "fenster")}
           {#if einst.standardkalender}
             {@render eintrag(kalenderansicht(id, einst.standardkalender), "Kalender", "", "kalender")}
           {/if}

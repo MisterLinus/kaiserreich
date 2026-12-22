@@ -410,6 +410,10 @@ impl Wiki<'_> {
         });
         self.baum_lesen(kennung)?;
         self.aendere_artikel(kennung, |a| {
+            // Die Sicht einer Person kennt die Oberfläche nicht; sie bleibt.
+            for p in neu.personen.iter_mut().filter(|p| p.sicht.is_none()) {
+                p.sicht = a.kopf.stammbaum.iter().flat_map(|b| &b.personen).find(|x| x.id == p.id).and_then(|x| x.sicht.clone());
+            }
             let alt = a.kopf.stammbaum.replace(neu.clone());
             alt.as_ref() != Some(&neu)
         })?;
@@ -527,7 +531,7 @@ impl Wiki<'_> {
         let personen = mitglieder
             .into_iter()
             .enumerate()
-            .map(|(i, id)| Baumperson { id, name: None, rahmen: None, x: (i % 6) as f64 * 200.0, y: (i / 6) as f64 * 320.0 })
+            .map(|(i, id)| Baumperson { id, name: None, rahmen: None, sicht: None, x: (i % 6) as f64 * 200.0, y: (i / 6) as f64 * 320.0 })
             .collect();
         // Die Kachel des Baums zeigt das Wappen der Familie.
         let bild = familie.as_ref().and_then(|f| self.verzeichnis.finde(f)).and_then(|e| e.bild.clone());

@@ -396,7 +396,9 @@ impl Datenordner {
             );
         };
 
-        let angaben = toml::to_string(&bereich.angaben).expect("Angaben sind immer schreibbar");
+        let mut angaben = bereich.angaben.clone();
+        angaben.einstellungen.wiki.keine_doppel.clear();
+        let angaben = toml::to_string(&angaben).expect("Angaben sind immer schreibbar");
         text("arbeitsbereich.toml".into(), angaben.into_bytes());
         // Bearbeitungsstände sieht nur die Spielleitung.
         let mut aufbau = bereich.aufbau()?;

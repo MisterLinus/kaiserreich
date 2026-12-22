@@ -407,7 +407,7 @@ pub fn uebernimm_familien(wiki: &Wiki, personen: &[Familienperson]) -> Ergebnis<
                 .chain(platz.iter().map(|n| (platzkennung(n), Some(n.clone()))))
                 .filter(|(id, _)| !da.contains(id.as_str()))
                 .enumerate()
-                .map(|(i, (id, name))| Baumperson { id, name, rahmen: None, x: (i % 8) as f64 * RASTER_X, y: start + (i / 8) as f64 * RASTER_Y })
+                .map(|(i, (id, name))| Baumperson { id, name, rahmen: None, sicht: None, x: (i % 8) as f64 * RASTER_X, y: start + (i / 8) as f64 * RASTER_Y })
                 .collect()
         };
         match &plan.vorhanden {

@@ -1294,6 +1294,8 @@ export interface Wikieinstellungen {
   offen: string[];
   /** Gemerkte Suchen mit Filtern (C-03), in der Seitenleiste. */
   suchen?: GemerkteSuche[];
+  /** Artikelpaare „a+b“, die kein Doppel sind (0.4.3). */
+  keine_doppel?: string[];
 }
 /** Eine gemerkte Suche: Name, Suchtext und Filter. */
 export interface GemerkteSuche {
@@ -1529,6 +1531,8 @@ export interface Ansicht {
   schlagworte?: string[];
   /** Weitere Namen des Artikels. */
   namen?: string[];
+  /** Kennungen von Artikeln, die in diesem aufgegangen sind (0.4.3). */
+  frueher?: string[];
   pfad: Bezug[];
   zeit: Zeitzeile[];
   felder: { kennung: string; name: string; werte: Feldwert[] }[];
@@ -2303,6 +2307,59 @@ export type Zusammenrueckweg = { kategorie: string; [weiteres: string]: unknown 
 export const zusammenlegenVorschau = (id: string, auftrag: Zusammenlegung) => invoke<Zusammenvorschau>("wiki_zusammenlegen_vorschau", { id, auftrag });
 export const legeZusammen = (id: string, auftrag: Zusammenlegung) => invoke<Zusammenrueckweg>("wiki_zusammenlegen", { id, auftrag });
 export const nimmZusammenlegungZurueck = (id: string, rueckweg: Zusammenrueckweg) => invoke<number>("wiki_zusammenlegen_zurueck", { id, rueckweg });
+// ---------- Doppelartikel (0.4.3) ----------
+
+export type Doppelgrund = "gleicher_name" | "weiterer_name" | "aehnlicher_name";
+export type Doppelwahl = "bleibt" | "weg" | "beide";
+export interface Doppelseite {
+  kennung: string;
+  titel: string;
+  kategorie: string;
+  unter: string | null;
+  woerter: number;
+}
+export interface Doppelpaar {
+  grund: Doppelgrund;
+  a: Doppelseite;
+  b: Doppelseite;
+}
+export interface Fuehrungsseite extends Doppelseite {
+  bild: string | null;
+  nur_spielleitung: boolean;
+  auszug: string;
+}
+/** Eine Stelle, an der sich beide unterscheiden. */
+export interface Fuehrungszeile {
+  schluessel: string;
+  name: string;
+  bleibt: string;
+  weg: string;
+  beide: boolean;
+  /** Der Wert des anderen ist geheim und lässt sich hier nicht übernehmen. */
+  fest: boolean;
+  vorschlag: Doppelwahl;
+  bild_bleibt: string | null;
+  bild_weg: string | null;
+}
+export interface Fuehrungsvorschau {
+  bleibt: Fuehrungsseite;
+  weg: Fuehrungsseite;
+  zeilen: Fuehrungszeile[];
+  betroffen: number;
+  hindernis: string | null;
+  hinweise: string[];
+}
+export interface Fuehrungsauftrag {
+  bleibt: string;
+  weg: string;
+  wahl: Record<string, Doppelwahl>;
+}
+export const ladeDoppel = (id: string) => invoke<Doppelpaar[]>("wiki_doppel", { id });
+export const zusammenfuehrenVorschau = (id: string, auftrag: Fuehrungsauftrag) => invoke<Fuehrungsvorschau>("wiki_zusammenfuehren_vorschau", { id, auftrag });
+/** Liefert die Nummer, mit der es sich zurücknehmen lässt. */
+export const fuehreZusammen = (id: string, auftrag: Fuehrungsauftrag) => invoke<number>("wiki_zusammenfuehren", { id, auftrag });
+export const nimmZusammenfuehrenZurueck = (nummer: number) => invoke<void>("wiki_zusammenfuehren_zurueck", { nummer });
+
 export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, unter: string | null) =>
   invoke<number>("wiki_artikel_umhaengen", { id, kennungen, typ, unter });
 

@@ -22,6 +22,7 @@
   import Bildausschnitt from "./Bildausschnitt.svelte";
   import Kankaabgleich from "./Kankaabgleich.svelte";
   import Dashboard from "./Dashboard.svelte";
+  import Doppelseite from "./Doppelseite.svelte";
   import Einstellungen from "./Einstellungen.svelte";
   import Gesichertes from "./Gesichertes.svelte";
   import Feedbackseite from "./Feedbackseite.svelte";
@@ -38,7 +39,7 @@
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -91,6 +92,8 @@
     <Wikieinstellungen bereich={wiki.bereich} />
   {:else if wiki?.art === "bildausschnitt"}
     <Bildausschnitt bereich={wiki.bereich} kennung={wiki.kennung} />
+  {:else if wiki?.art === "doppel"}
+    {#key seite}<Doppelseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "kankaabgleich"}
     <Kankaabgleich bereich={wiki.bereich} />
   {:else if wiki?.art === "suche"}

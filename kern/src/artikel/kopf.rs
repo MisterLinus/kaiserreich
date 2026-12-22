@@ -91,6 +91,10 @@ pub struct Kopf {
     /// Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub absaetze: BTreeMap<AbsatzId, AbsatzAngaben>,
+    /// Artikel, die in diesem aufgegangen sind (0.4.3). Verweise auf ihre
+    /// alten Kennungen führen hierher.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frueher: Vec<Frueher>,
     /// Woher der Artikel stammt, zum Beispiel die Kanka-Nummern.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub herkunft: Map<String, Value>,
@@ -133,6 +137,7 @@ impl Kopf {
             stammbaum: None,
             historik: None,
             absaetze: BTreeMap::new(),
+            frueher: Vec::new(),
             herkunft: Map::new(),
             erstellt: jetzt,
             geaendert: jetzt,
@@ -177,6 +182,17 @@ pub struct Angabe {
     /// Rolle, etwa „Hohepriester“ bei einer Mitgliedschaft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rolle: Option<String>,
+}
+
+/// Ein Artikel, der beim Zusammenführen in einem anderen aufging.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Frueher {
+    pub kennung: Kennung,
+    pub titel: String,
+    /// War er geheimer als der Artikel, in dem er aufging, steht hier seine
+    /// Sicht: Wer ihn nicht sehen durfte, erfährt auch jetzt nichts von ihm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sicht: Option<Sicht>,
 }
 
 /// Eine Verbindung zu einem anderen Artikel, etwa Elternteil oder Ehe.
@@ -301,6 +317,9 @@ pub struct Baumperson {
     pub rahmen: Option<String>,
     pub x: f64,
     pub y: f64,
+    /// Fehlt die Angabe, gilt die Sichtbarkeit des Baums (0.4.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sicht: Option<Sicht>,
 }
 
 /// Eine Linie zu einem Platzhalter. Gelesen wie eine Beziehung: `nach` ist

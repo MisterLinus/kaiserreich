@@ -204,11 +204,15 @@ impl Artikel {
         if a.kopf.uebergeordnet.as_ref().is_some_and(|o| verborgen(o.als_str())) {
             a.kopf.uebergeordnet = None;
         }
+        // Was in diesem Artikel aufging, kennt nur, wer es vorher sehen durfte.
+        a.kopf.frueher.retain(|f| darf(&f.sicht));
+        a.kopf.frueher.iter_mut().for_each(|f| f.sicht = None);
         if let Some(baum) = &mut a.kopf.stammbaum {
             if baum.familie.as_ref().is_some_and(|f| verborgen(f.als_str())) {
                 baum.familie = None;
             }
-            baum.personen.retain(|p| !verborgen(&p.id));
+            baum.personen.retain(|p| darf(&p.sicht) && !verborgen(&p.id));
+            baum.personen.iter_mut().for_each(|p| p.sicht = None);
             let da: Vec<String> = baum.personen.iter().map(|p| p.id.clone()).collect();
             baum.linien.retain(|l| darf(&l.sicht) && da.contains(&l.von) && da.contains(&l.nach));
             baum.linien.iter_mut().for_each(|l| l.sicht = None);

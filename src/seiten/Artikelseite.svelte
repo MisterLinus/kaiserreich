@@ -32,6 +32,7 @@
     kalenderansicht,
     besucht,
     bildausschnitt,
+    doppelseite,
     initiale,
     kategorieseite,
     merkeBesuch,
@@ -52,12 +53,14 @@
   import { istAktiv, Lesezaehler } from "../lib/lesezaehler";
   import { meldeGelesen } from "../lib/kern";
 
-  let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  let { bereich, kennung: gefragt }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
   const einst = $derived(wikieinstellungenVon(z.bereiche.find((b) => b.id === bereich)));
+  let a = $state<Ansicht | null>(null);
+  // Ein zusammengeführter Artikel (0.4.3) erscheint als der, in dem er aufging.
+  const kennung = $derived(a?.frueher?.includes(gefragt) ? a.kennung : gefragt);
   const seite = $derived(artikelseite(bereich, kennung));
 
-  let a = $state<Ansicht | null>(null);
   let fehler = $state<string | null>(null);
   let textfeld = $state<HTMLElement | null>(null);
   /** So viele Erwähnungen stehen zuerst da; der Rest lässt sich aufklappen. */
@@ -457,6 +460,7 @@
                 {#if a.bild}
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(bildausschnitt(bereich, kennung), e))}>Bildausschnitt ändern</Knopf>
                 {/if}
+                <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(doppelseite(bereich, kennung), e))}>Mit anderem Artikel zusammenführen</Knopf>
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
                 <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(true))}>Leeren und aus Zwischenablage einfügen</Knopf>
               </div>
@@ -631,8 +635,8 @@
           </section>
         {/if}
 
-        {#if z.rolle === "admin"}<SpielernotizenArtikel {bereich} {kennung} />{/if}
-        <LeseeckeArtikel {bereich} {kennung} titel={a.titel} />
+        {#if z.rolle === "admin"}<SpielernotizenArtikel {bereich} {kennung} frueher={a.frueher} />{/if}
+        <LeseeckeArtikel {bereich} {kennung} frueher={a.frueher} titel={a.titel} />
       </article>
 
       {#if steckbriefDa}

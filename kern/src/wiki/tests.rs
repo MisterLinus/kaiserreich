@@ -1218,9 +1218,9 @@ fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
 
     // Kurt, Zora und ein Platzhalter kommen dazu; die Ehe Berta–Kurt steht schon bei Berta.
     let mut roh = a.roh.clone();
-    roh.personen.push(Baumperson { id: "kurt00001".into(), name: None, rahmen: None, x: 200.0, y: 0.0 });
-    roh.personen.push(Baumperson { id: "zora00001".into(), name: None, rahmen: None, x: 100.0, y: 320.0 });
-    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some(" Unbekannte Mutter ".into()), rahmen: None, x: 0.0, y: -320.0 });
+    roh.personen.push(Baumperson { id: "kurt00001".into(), name: None, sicht: None, rahmen: None, x: 200.0, y: 0.0 });
+    roh.personen.push(Baumperson { id: "zora00001".into(), name: None, sicht: None, rahmen: None, x: 100.0, y: 320.0 });
+    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some(" Unbekannte Mutter ".into()), sicht: None, rahmen: None, x: 0.0, y: -320.0 });
     roh.oberhaupt = Some("kurt00001".into());
     w.speichere_stammbaum(&baum, roh).unwrap();
     let w = wiki!();
@@ -2889,8 +2889,8 @@ fn platzhalter_behaelt_seinen_rahmen_und_pfeile_folgen_den_personen() {
     v.aktualisiere().unwrap();
     let w = Wiki::neu(&v, &aufbau, &medien);
     let mut roh = w.stammbaum(baum.als_str()).unwrap().roh;
-    roh.personen.push(Baumperson { id: "berta0001".into(), name: None, rahmen: None, x: 0.0, y: 0.0 });
-    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some("Unbekannt".into()), rahmen: Some("kleiner-adel-rot".into()), x: 200.0, y: 0.0 });
+    roh.personen.push(Baumperson { id: "berta0001".into(), name: None, sicht: None, rahmen: None, x: 0.0, y: 0.0 });
+    roh.personen.push(Baumperson { id: "platz-1".into(), name: Some("Unbekannt".into()), sicht: None, rahmen: Some("kleiner-adel-rot".into()), x: 200.0, y: 0.0 });
     roh.weiter.push(Baumverweis { personen: vec!["berta0001".into(), "platz-1".into()], baum: ziel.clone() });
     roh.weiter.push(Baumverweis { personen: vec!["weg000001".into()], baum: ziel.clone() });
     roh.textgroesse = Some(900);

@@ -8,7 +8,8 @@
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { bereich, kennung, titel }: { bereich: string; kennung: string; titel: string } = $props();
+  /** `frueher`: Kennungen von Artikeln, die in diesem aufgegangen sind. */
+  let { bereich, kennung, frueher = [], titel }: { bereich: string; kennung: string; frueher?: string[]; titel: string } = $props();
   const z = holeZustand();
 
   $effect(() => {
@@ -17,7 +18,7 @@
 
   const ecke = $derived(leseecken[bereich]);
   const ordner = $derived(ecke?.ordner ?? []);
-  const notizen = $derived((ecke?.notiz ?? []).filter((n) => n.artikel === kennung).sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
+  const notizen = $derived((ecke?.notiz ?? []).filter((n) => n.artikel === kennung || frueher.includes(n.artikel)).sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
   const spitznamen = $derived(ecke?.spitznamen?.[kennung] ?? []);
 
   /** Die Notiz, die gerade geschrieben wird: "neu" oder ihre Kennung. */
