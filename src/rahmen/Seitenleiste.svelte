@@ -7,7 +7,7 @@
   // Allgemein und ganz unten Debug. Jede Gruppe lässt sich einklappen; das
   // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, praesentationenseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -295,6 +295,15 @@
           </li>
         {/each}
       </ul>
+    {/if}
+
+    {#if einst.raetsel !== false && uebersicht?.kategorien.some((k) => k.kennung === "lebewesen" || k.kennung === "welt")}
+      {@render kopf("Spiele", gruppeOffen("spiele"), () => schalteGruppe("spiele"))}
+      {#if gruppeOffen("spiele")}
+        <ul aria-label="Spiele">
+          {@render eintrag(raetselseite(id), "Kaiserreich-dle", "", "wuerfel")}
+        </ul>
+      {/if}
     {/if}
 
     {#if z.darfVerwalten}

@@ -48,7 +48,7 @@ pub(crate) struct Verzeichnisse(pub(crate) Mutex<HashMap<PathBuf, Arc<Mutex<Verz
 impl Verzeichnisse {
     /// Die Sicht des Betrachters auf das Verzeichnis (P-14). Sie wird neu
     /// gebildet, sobald sich das Verzeichnis geändert hat.
-    fn sicht(&self, ordner: &std::path::Path, betrachter: &kaiserreich_kern::sicht::Betrachter, ganz: &Verzeichnis) -> Arc<Verzeichnis> {
+    pub(crate) fn sicht(&self, ordner: &std::path::Path, betrachter: &kaiserreich_kern::sicht::Betrachter, ganz: &Verzeichnis) -> Arc<Verzeichnis> {
         let schluessel = (ordner.to_path_buf(), format!("{betrachter:?}"));
         let mut sichten = self.1.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = sichten.get(&schluessel).filter(|s| s.stand_nr() == ganz.stand_nr()) {

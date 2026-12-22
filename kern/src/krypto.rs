@@ -135,6 +135,22 @@ pub fn versiegle(schluessel: &Schluessel, klartext: &[u8], zusatz: &[u8]) -> Vec
     aus
 }
 
+/// Wie [`versiegle`], aber derselbe Inhalt ergibt immer dieselben Bytes: Der
+/// Einmalwert entsteht aus Schlüssel, Zweck und Inhalt. Für Dateien, die nur
+/// neu verschickt werden sollen, wenn sich etwas geändert hat.
+pub fn versiegle_stetig(schluessel: &Schluessel, klartext: &[u8], zusatz: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for teil in [schluessel.bytes().as_slice(), zusatz, klartext] {
+        h.update((teil.len() as u64).to_le_bytes());
+        h.update(teil);
+    }
+    let nonce: [u8; NONCE] = h.finalize()[..NONCE].try_into().expect("24 von 32 Bytes");
+    let mut aus = nonce.to_vec();
+    aus.extend(schluessel.chiffre().encrypt(&XNonce::from(nonce), Payload { msg: klartext, aad: zusatz }).expect("Versiegeln im Speicher gelingt immer"));
+    aus
+}
+
 /// Öffnet, was [`versiegle`] geschrieben hat. Passt der Schlüssel nicht
 /// oder wurde etwas verändert, kommt nichts zurück.
 pub fn entsiegle(schluessel: &Schluessel, daten: &[u8], zusatz: &[u8]) -> Option<Vec<u8>> {

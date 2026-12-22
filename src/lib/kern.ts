@@ -1330,6 +1330,8 @@ export interface Wikieinstellungen {
   /** Der heutige Tag der Welt im Standardkalender, für das Alter. */
   gegenwart?: string | number | null;
   initialen: boolean;
+  /** Das Spiel „Kaiserreich-dle“ (0.4.6). */
+  raetsel?: boolean;
   /** Ob der Lesemodus Bild und Steckbrief trotzdem zeigt. */
   steckbrief_im_lesemodus?: boolean;
   allgemein_offen: boolean;
@@ -1358,6 +1360,7 @@ export const WIKI_VORGABEN: Wikieinstellungen = {
   anzeigekalender: null,
   gegenwart: null,
   initialen: true,
+  raetsel: true,
   steckbrief_im_lesemodus: false,
   allgemein_offen: false,
   offen: [],
@@ -2962,6 +2965,44 @@ export const ladeStatistikliste = (id: string, auswahl: Statistikauswahl) => inv
 /** KI-Export: `text` fehlt, wenn ohne Geheimes nichts übrig bleibt. */
 export const ladeKiExport = (id: string, kennung: string, teil: "artikel" | "beitraege", mitGeheimem: boolean) =>
   invoke<{ text: string | null; ausgelassen: boolean }>("wiki_ki_export", { id, kennung, teil, mitGeheimem });
+// ---------- Kaiserreich-dle (0.4.6) ----------
+
+export type Raetselart = "charakter" | "ort";
+export type Vergleich = "gleich" | "teilweise" | "anders" | "mehr" | "weniger";
+export interface Raetselstatistik {
+  gespielt: number;
+  geloest: number;
+  /** Wie oft mit 1, 2, … Versuchen gelöst. */
+  verteilung: number[];
+  serie: number;
+  laengste: number;
+}
+export interface Raetselansicht {
+  art: Raetselart;
+  lage: "offen" | "geloest" | "verloren" | "entfaellt" | "leer";
+  versuche: number;
+  hinweise: { name: string; wert: string }[];
+  weitere: number;
+  tipps: { titel: string; richtig: boolean; vergleich: { name: string; wert: string; ergebnis: Vergleich }[] }[];
+  /** Erst, wenn das Rätsel beendet ist. */
+  loesung: { kennung: string; titel: string } | null;
+  statistik: Raetselstatistik;
+}
+export interface Raetselseite {
+  tag: string;
+  raetsel: Raetselansicht[] | null;
+}
+export interface Raetselvorschlag {
+  kennung: string;
+  titel: string;
+  typ: string;
+}
+export const ladeRaetsel = (id: string) => invoke<Raetselseite>("raetsel_seite", { id });
+export const rate = (id: string, tag: string, art: Raetselart, kennung: string) => invoke<Raetselseite>("raetsel_raten", { id, tag, art, kennung });
+export const ladeRaetselvorschlaege = (id: string, art: Raetselart, text: string) => invoke<Raetselvorschlag[]>("raetsel_vorschlaege", { id, art, text });
+export const ladeRaetselausschluss = (id: string) => invoke<{ kennung: string; titel: string }[]>("raetsel_ausschluss", { id });
+export const schliesseRaetselAus = (id: string, kennung: string, aus: boolean) => invoke<{ kennung: string; titel: string }[]>("raetsel_ausschliessen", { id, kennung, aus });
+
 export const ladeStatistiktext = (id: string) => invoke<string>("wiki_statistik_text", { id });
 export const setzeStatistikkacheln = (kacheln: string[] | null) => invoke<Allgemein>("statistikkacheln_setzen", { kacheln });
 

@@ -48,7 +48,7 @@ pub(crate) struct Sammlerlage {
 
 /// Für wen gerade gezählt wird: die Kennung des Spielerkontos oder
 /// „spielleitung“. Ohne Anmeldung wird nicht gezählt.
-fn wer(zustand: &Zustand) -> Option<String> {
+pub(crate) fn wer(zustand: &Zustand) -> Option<String> {
     if let Some(s) = sperre(&zustand.spieler).as_ref() {
         return Some(s.konto.als_str().to_string());
     }

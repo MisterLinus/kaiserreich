@@ -70,6 +70,7 @@ pub(crate) fn lade_wiki_hoch(
     jetzt: u64,
     schritt: &mut dyn FnMut(usize, usize),
 ) -> Result<Hochgeladen, Fehler> {
+    daten.bereite_raetsel(&kaiserreich_kern::raetsel::heute(kaiserreich_kern::nutzung::jetzt()))?;
     let plan = daten.plane_spielerarchiv(jetzt)?;
     let ids: Vec<String> = plan.teile.iter().map(|t| t.id.clone()).collect();
     let fehlende: std::collections::BTreeSet<String> = fk::fehlende_teile(fern, zugang, &ids)?

@@ -501,3 +501,59 @@ fn live_geheimes_bleibt_still_sichtbares_kommt_mit_genau_einem_hinweis() {
     assert_eq!((e.geaendert, e.neuigkeiten.len()), (1, 0));
     assert!(w.spielleitung.offene_aenderungen(&w.spielleitung.plane_spielerarchiv(jetzt()).unwrap()) == Some(0));
 }
+
+#[test]
+fn die_raetsel_reisen_mit_und_verschwinden_beim_ausschalten() {
+    use kaiserreich_kern::raetsel::{Raetselart, heute};
+    let w = starte();
+    let kategorie = |k: &str, n: &str, u: &str| format!("[[kategorie]]\nkennung = \"{k}\"\nname = \"{n}\"\nunter = [\"{u}\"]\n\n");
+    let aufbau = format!("formatversion = 1\n\n{}{}", kategorie("lebewesen", "Lebewesen", "NPC"), kategorie("welt", "Welt", "Orte"));
+    w.bereich.speichere_aufbau(&kaiserreich_kern::aufbau::Aufbau::aus_toml(&aufbau).unwrap()).unwrap();
+    let a = w.bereich.artikel_ordner().join("Lebewesen");
+    std::fs::create_dir_all(&a).unwrap();
+    let wort = "Wort ".repeat(60);
+    let schreibe = |i: usize, sicht: &str| {
+        let links: String = (0..6).filter(|j| *j != i).map(|j| format!("[Figur {j}](artikel:figur{j:04}) ")).collect();
+        let text = artikel(&format!("figur{i:04}"), &format!("Figur Nummer {i}"), &format!("sicht: {sicht}"), "", &format!("<!--^fg{i:04}-->\n{wort}{links}")).replace("typ: welt\nunter: Orte", "typ: lebewesen\nunter: NPC");
+        ablage::schreibe_atomar(&a.join(format!("f{i}.md")), text.as_bytes()).unwrap();
+    };
+    (0..5).for_each(|i| schreibe(i, "alle"));
+    schreibe(5, "spielleiter");
+    let bena = w.spieler("bena");
+    let welt = || bena.daten.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
+    w.hochladen();
+    w.hole(&bena);
+
+    let tag = heute(kaiserreich_kern::nutzung::jetzt());
+    let f = welt().raetselfassung().expect("die Rätsel sind da");
+    let ratbar = &f.artikel[&Raetselart::Charakter];
+    assert_eq!(ratbar.keys().collect::<Vec<_>>(), ["figur0000", "figur0001", "figur0002", "figur0003", "figur0004"], "nichts Geheimes");
+    assert_eq!(ratbar["figur0000"].verlinkungen, 4, "der Verweis auf den geheimen zählt nicht");
+    assert_eq!(w.spielleitung.bereitgelegte_raetsel(&w.bereich).unwrap(), f, "alle spielen dasselbe");
+    let bei_bena = alles(&bena.daten.wurzel);
+    assert!(!bei_bena.contains("figur nummer 5"));
+
+    // Ohne Änderung geht nichts noch einmal hoch.
+    let h = w.hochladen();
+    assert_eq!((h.konten, h.unveraendert, h.neue_teile), (0, 1, 0));
+
+    // Wird eine Lösung geheim, kennt die nächste Fassung sie nirgends mehr.
+    let morgen = kaiserreich_kern::raetsel::tag_plus(&tag, 1);
+    let k = f.tage[&morgen][&Raetselart::Charakter].kennung.clone();
+    let n: usize = k["figur".len()..].parse().unwrap();
+    schreibe(n, "spielleiter");
+    w.hochladen();
+    w.hole(&bena);
+    let f = welt().raetselfassung().unwrap();
+    assert!(!f.artikel[&Raetselart::Charakter].contains_key(&k));
+    assert!(f.tage.values().flat_map(|t| t.values()).all(|l| l.kennung != k));
+
+    // Ausgeschaltet verschwindet das Spiel überall.
+    let mut angaben = w.bereich.angaben.clone();
+    angaben.einstellungen.wiki.raetsel = false;
+    w.spielleitung.aendere_arbeitsbereich(angaben.id.als_str(), &angaben.name, angaben.art, angaben.einstellungen).unwrap();
+    w.hochladen();
+    w.hole(&bena);
+    assert!(welt().raetselfassung().is_none());
+    assert!(!welt().angaben.einstellungen.wiki.raetsel);
+}

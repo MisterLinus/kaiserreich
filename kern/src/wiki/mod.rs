@@ -119,6 +119,9 @@ pub struct Wikieinstellungen {
     /// Zierbuchstabe am Anfang langer Artikel.
     #[serde(default = "wahr")]
     pub initialen: bool,
+    /// Das Spiel „Kaiserreich-dle“ (0.4.6), für alle in diesem Arbeitsbereich.
+    #[serde(default = "wahr")]
+    pub raetsel: bool,
     /// Ob der Lesemodus Bild und Steckbrief trotzdem zeigt.
     #[serde(default)]
     pub steckbrief_im_lesemodus: bool,
@@ -162,6 +165,7 @@ impl Default for Wikieinstellungen {
             anzeigekalender: None,
             gegenwart: None,
             initialen: true,
+            raetsel: true,
             steckbrief_im_lesemodus: false,
             allgemein_offen: false,
             offen: Vec::new(),

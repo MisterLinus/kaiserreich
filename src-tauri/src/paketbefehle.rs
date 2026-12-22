@@ -59,6 +59,7 @@ pub(crate) async fn paket_erstellen(
     let jetzt = geraet::jetzt();
     let ganz = ganz.unwrap_or(false);
     let erstellt = tauri::async_runtime::spawn_blocking(move || {
+        daten.bereite_raetsel(&kaiserreich_kern::raetsel::heute(kaiserreich_kern::nutzung::jetzt()))?;
         daten.erstelle_spielerpaket(&konto, &ordner, ganz, jetzt)
     })
     .await

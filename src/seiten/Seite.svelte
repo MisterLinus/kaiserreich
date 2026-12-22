@@ -8,6 +8,7 @@
   import Aufbauseite from "./Aufbauseite.svelte";
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
   import Leseecke from "./Leseecke.svelte";
+  import Raetselseite from "./Raetselseite.svelte";
   import Statistikseite from "./Statistikseite.svelte";
   import Praesentationen from "./Praesentationen.svelte";
   import Praesentationsseite from "./Praesentationsseite.svelte";
@@ -40,7 +41,7 @@
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -85,6 +86,8 @@
     {#key seite}<Leseecke bereich={wiki.bereich} ordner={wiki.ordner} />{/key}
   {:else if wiki?.art === "statistik"}
     {#key seite}<Statistikseite bereich={wiki.bereich} />{/key}
+  {:else if wiki?.art === "raetsel"}
+    {#key seite}<Raetselseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "listen"}
     {#key seite}<Listenseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "verlinkung"}

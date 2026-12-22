@@ -31,6 +31,7 @@ mod wikibefehle;
 mod geraet;
 mod medien;
 mod netz;
+mod raetselbefehle;
 mod schutzbefehle;
 mod updatebefehle;
 
@@ -2044,6 +2045,11 @@ pub fn run() {
             sammlerbefehle::jahresrueckblick,
             sammlerbefehle::jahresrueckblick_sammeln,
             sammlerbefehle::zaehler_ansicht,
+            raetselbefehle::raetsel_seite,
+            raetselbefehle::raetsel_raten,
+            raetselbefehle::raetsel_vorschlaege,
+            raetselbefehle::raetsel_ausschluss,
+            raetselbefehle::raetsel_ausschliessen,
             sammlerbefehle::wiki_statistik,
             sammlerbefehle::wiki_statistik_liste,
             sammlerbefehle::wiki_statistik_text,

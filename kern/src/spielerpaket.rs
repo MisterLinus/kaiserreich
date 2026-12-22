@@ -430,6 +430,11 @@ impl Datenordner {
             text(rel, inhalt.into_bytes());
         }
 
+        // Kaiserreich-dle (0.4.6): für alle dieselbe Datei.
+        if let Some(bytes) = self.raetselfassung_bytes(bereich) {
+            text(crate::raetsel::SPIELERDATEI.into(), bytes);
+        }
+
         // Präsentationen, die er sehen darf (Schritt 11): PowerPoint ohne
         // ausgeblendete Folien, Sprechernotizen und Kommentare, Verweise nur
         // auf Artikel, die er sieht. Wer sie sonst sehen darf, verrät die

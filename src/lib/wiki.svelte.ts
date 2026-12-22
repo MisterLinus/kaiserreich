@@ -97,6 +97,8 @@ export const praesentationenseite = (bereich: string) => `praesentationen:${bere
 /** Doppelte Artikel zusammenführen (0.4.3), wahlweise gleich mit einem davon. */
 export const doppelseite = (bereich: string, kennung?: string) => `doppel:${bereich}${kennung ? `:${kennung}` : ""}`;
 export const statistikseite = (bereich: string) => `statistik:${bereich}`;
+/** Das Spiel „Kaiserreich-dle“ (0.4.6). */
+export const raetselseite = (bereich: string) => `raetsel:${bereich}`;
 export const praesentationsseite = (bereich: string, id: string) => `praesentation:${bereich}:${id}`;
 /** Die Sprecheransicht einer Präsentation, für ein eigenes Fenster. */
 export const sprecherseite = (bereich: string, id: string) => `sprecher:${bereich}:${id}`;
@@ -133,6 +135,7 @@ export type Wikiseite =
   | { art: "listen"; bereich: string }
   | { art: "leseecke"; bereich: string; ordner?: string }
   | { art: "statistik"; bereich: string }
+  | { art: "raetsel"; bereich: string }
   | { art: "bildausschnitt"; bereich: string; kennung?: string }
   | { art: "doppel"; bereich: string; kennung?: string }
   | { art: "kankaabgleich"; bereich: string }
@@ -149,7 +152,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
   if ((art === "artikel" || art === "bearbeiten" || art === "stammbaum" || art === "historik" || art === "kalender" || art === "kalenderansicht" || art === "praesentation" || art === "sprecher") && teile[2]) return { art, bereich, kennung: teile[2] };
   if ((art === "bildausschnitt" || art === "doppel") && teile[2]) return { art, bereich, kennung: teile[2] };
   if (art === "leseecke" && teile[2] !== undefined) return { art, bereich, ordner: decodeURIComponent(teile.slice(2).join(":")) };
-  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen" || art === "statistik" || art === "doppel") return { art, bereich };
+  if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen" || art === "statistik" || art === "raetsel" || art === "doppel") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }

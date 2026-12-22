@@ -21,6 +21,7 @@
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Raetselhaken from "../ansichten/Raetselhaken.svelte";
   import KiExport from "../ansichten/KiExport.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Merkwahl from "../ansichten/Merkwahl.svelte";
@@ -468,6 +469,9 @@
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(doppelseite(bereich, kennung), e))}>Mit anderem Artikel zusammenführen</Knopf>
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(true))}>Leeren und aus Zwischenablage einfügen</Knopf>
+                {/if}
+                {#if einst.raetsel !== false && (a.typ === "lebewesen" || a.typ === "welt")}
+                  <Raetselhaken {bereich} {kennung} offen={menueOffen} />
                 {/if}
                 <KiExport {bereich} {kennung} beitraege={a.absaetze.some((x) => x.beitrag)} offen={menueOffen} onfertig={() => (menueOffen = false)} />
               </div>

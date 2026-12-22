@@ -231,6 +231,14 @@ impl Raetselplan {
     /// Festgelegte Tage bleiben, solange ihr Artikel für alle sichtbar ist.
     pub fn pflege(&mut self, bestand: &Bestand, heute: &str) {
         let leer = BTreeMap::new();
+        // Vergangene Tage nennen nichts, was inzwischen geheim ist.
+        for (_, t) in self.tage.range_mut(..heute.to_string()) {
+            for (art, l) in t.iter_mut().filter(|(_, l)| l.werte != Werte::default()) {
+                if !bestand.get(art).is_some_and(|a| a.contains_key(&l.kennung)) {
+                    l.werte = Werte::default();
+                }
+            }
+        }
         for art in ARTEN {
             let alle = bestand.get(&art).unwrap_or(&leer);
             let betroffen: Vec<String> = self.tage.range(heute.to_string()..).map(|(t, _)| t.clone()).collect();
@@ -380,7 +388,7 @@ pub struct Vorschlag {
 
 /// Verschließt eine der beiden Dateien. Der Schlüssel steckt in der App.
 fn verschliesse<T: Serialize>(inhalt: &T, datei: &str) -> Vec<u8> {
-    krypto::versiegle(&dateischluessel(), &serde_json::to_vec(inhalt).expect("immer schreibbar"), datei.as_bytes())
+    krypto::versiegle_stetig(&dateischluessel(), &serde_json::to_vec(inhalt).expect("immer schreibbar"), datei.as_bytes())
 }
 
 fn oeffne_datei<T: serde::de::DeserializeOwned>(bytes: &[u8], datei: &str) -> Option<T> {
@@ -805,7 +813,71 @@ pub fn raetseljahr(spiele: &BTreeMap<(Raetselart, String), Ergebnisbrief>, fassu
 
 // ---------- Auf diesem Gerät ----------
 
+/// Zwei Fäden pflegen einen Plan nie zugleich.
+static PFLEGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Datenordner {
+    fn fassungspfad(&self, bereich: &Arbeitsbereich) -> PathBuf {
+        self.wurzel.join(".app").join("raetsel").join(format!("fassung-{}.dat", bereich.angaben.id))
+    }
+
+    /// Pflegt die Pläne aller Arbeitsbereiche mit eingeschaltetem Spiel. Vor
+    /// jedem Senden nötig, damit nichts inzwischen Geheimes hinausgeht. Ein
+    /// Fehler hält das Senden nicht auf; der Bereich hat dann kein Rätsel.
+    pub fn bereite_raetsel(&self, heute: &str) -> Ergebnis<()> {
+        for b in self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()) {
+            let machen = || {
+                if !b.angaben.einstellungen.wiki.raetsel {
+                    return Ok(None);
+                }
+                let mut v = Verzeichnis::neu(b.artikel_ordner());
+                v.aktualisiere()?;
+                let bestand = bestand(&v, &v.fuer(&crate::sicht::Betrachter::Zuschauer), &b.aufbau()?);
+                self.bereite_raetsel_fuer(&b, &bestand, heute).map(Some)
+            };
+            if !matches!(machen(), Ok(Some(_))) {
+                let _ = std::fs::remove_file(self.fassungspfad(&b));
+            }
+        }
+        Ok(())
+    }
+
+    /// Pflegt den Plan eines Arbeitsbereichs und legt die Fassung bereit, die
+    /// Spieler bekommen und mit der auch die Spielleitung spielt.
+    pub fn bereite_raetsel_fuer(&self, bereich: &Arbeitsbereich, bestand: &Bestand, heute: &str) -> Ergebnis<Fassung> {
+        let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
+        let fassung = bereich.pflege_raetsel(bestand, heute)?.fassung(bestand);
+        let (pfad, bytes) = (self.fassungspfad(bereich), fassung.als_datei());
+        if ablage::lies_bytes(&pfad).ok().as_deref() != Some(bytes.as_slice()) {
+            if let Some(o) = pfad.parent() {
+                std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            }
+            ablage::schreibe_atomar(&pfad, &bytes)?;
+        }
+        Ok(fassung)
+    }
+
+    /// Die bereitgelegte Fassung für das Paket eines Spielers.
+    pub(crate) fn raetselfassung_bytes(&self, bereich: &Arbeitsbereich) -> Option<Vec<u8>> {
+        if !bereich.angaben.einstellungen.wiki.raetsel {
+            return None;
+        }
+        ablage::lies_bytes(&self.fassungspfad(bereich)).ok()
+    }
+
+    /// Dieselbe Fassung zum Spielen, ohne den Plan neu zu pflegen.
+    pub fn bereitgelegte_raetsel(&self, bereich: &Arbeitsbereich) -> Option<Fassung> {
+        oeffne_datei(&self.raetselfassung_bytes(bereich)?, SPIELERDATEI)
+    }
+
+    /// Ändert den Haken „Nicht als Rätsel verwenden“ und meldet, was gilt.
+    pub fn schliesse_raetsel_aus(&self, bereich: &Arbeitsbereich, kennung: &str, aus: bool) -> Ergebnis<()> {
+        let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut plan = bereich.raetselplan()?;
+        let geaendert = if aus { plan.ausgeschlossen.insert(kennung.to_string()) } else { plan.ausgeschlossen.remove(kennung) };
+        if geaendert { bereich.speichere_raetselplan(&plan) } else { Ok(()) }
+    }
+
     fn raetselstandpfad(&self, konto: &str) -> PathBuf {
         self.wurzel.join(".app").join("raetsel").join(format!("{konto}.json"))
     }

@@ -1,0 +1,65 @@
+<script lang="ts">
+  // Kaiserreich-dle in den Wiki-Einstellungen: an oder aus, und welche
+  // Artikel nie Lösung sein sollen (0.4.6). Nur für die Spielleitung.
+  import Hinweis from "../design/Hinweis.svelte";
+  import Karte from "../design/Karte.svelte";
+  import Knopf from "../design/Knopf.svelte";
+  import Schalter from "../design/Schalter.svelte";
+  import { fehlertext, ladeRaetselausschluss, schliesseRaetselAus } from "../lib/kern";
+  import { aendereWiki, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
+
+  let { bereich: id }: { bereich: string } = $props();
+  const z = holeZustand();
+  const bereich = $derived(z.bereiche.find((b) => b.id === id) ?? null);
+  const an = $derived(wikieinstellungenVon(bereich).raetsel !== false);
+  let liste = $state<{ kennung: string; titel: string }[]>([]);
+  let fehler = $state<string | null>(null);
+
+  $effect(() => {
+    ladeRaetselausschluss(id)
+      .then((l) => (liste = l ?? []))
+      .catch((f) => (fehler = fehlertext(f)));
+  });
+
+  async function setze(wert: boolean) {
+    if (bereich) fehler = await aendereWiki(bereich, { raetsel: wert });
+  }
+  async function erlaube(kennung: string) {
+    try {
+      liste = await schliesseRaetselAus(id, kennung, false);
+      fehler = null;
+    } catch (f) {
+      fehler = fehlertext(f);
+    }
+  }
+</script>
+
+<Karte titel="Kaiserreich-dle">
+  {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
+  <Schalter beschriftung="Jeden Tag ein Rätsel für alle in diesem Arbeitsbereich" {an} onchange={setze} />
+  {#if liste.length > 0}
+    <p class="leise klein">Diese Artikel werden nie Lösung:</p>
+    <ul>
+      {#each liste as a (a.kennung)}
+        <li><span>{a.titel}</span><Knopf art="still" aria-label={`${a.titel} wieder erlauben`} onclick={() => erlaube(a.kennung)}>Erlauben</Knopf></li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="leise klein">Soll ein Artikel nie Lösung sein, hakst du bei ihm im Menü „…“ „Nicht als Rätsel verwenden“ an. Er steht dann hier.</p>
+  {/if}
+</Karte>
+
+<style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-2);
+  }
+</style>

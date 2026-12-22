@@ -4,6 +4,7 @@
   // Art, Kanka-Import, Speichern und Löschen des Bereichs.
   import Bereichsverwaltung from "../ansichten/Bereichsverwaltung.svelte";
   import KalenderKarte from "../ansichten/KalenderKarte.svelte";
+  import RaetselKarte from "../ansichten/RaetselKarte.svelte";
   import WikiLesenKarte from "../ansichten/WikiLesenKarte.svelte";
   import Einstellungsrahmen from "../ansichten/Einstellungsrahmen.svelte";
   import Auswahl from "../design/Auswahl.svelte";
@@ -117,6 +118,8 @@
       </fieldset>
     {/each}
   </Karte>
+
+  <RaetselKarte bereich={id} />
 
   <Karte titel="Bildausschnitte">
     <p class="leise">Legt für jedes Bild fest, welcher Teil in Kacheln und Steckbrief zu sehen ist.</p>

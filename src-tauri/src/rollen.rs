@@ -66,6 +66,10 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "feedback_ausgang_stand",
     // Wiki-Statistiken (Schritt 13): die Seite und die Listen dahinter.
     // Werkstatt-Listen lehnt der Befehl für Spieler selbst ab.
+    // Kaiserreich-dle (0.4.6): spielen, nicht ausschließen.
+    "raetsel_seite",
+    "raetsel_raten",
+    "raetsel_vorschlaege",
     "wiki_statistik",
     "wiki_statistik_liste",
     "wiki_statistik_text",
@@ -233,6 +237,8 @@ mod tests {
             "dienst_zurueckspielen",
             // Der KI-Export (0.4.5) kann Geheimes enthalten.
             "wiki_ki_export",
+            "raetsel_ausschluss",
+            "raetsel_ausschliessen",
         ] {
             assert!(alle_befehle().iter().any(|x| x == b), "„{b}“ gibt es nicht");
             assert!(!darf(&spieler(), b), "„{b}“ ist für Spieler zu");
