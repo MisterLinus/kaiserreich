@@ -3,6 +3,7 @@
   // sich nie von selbst.
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
+  import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, holeAusPapierkorb, ladePapierkorb, leerePapierkorb, loescheEndgueltig, type Papierkorbeintrag } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -66,7 +67,7 @@
   {#if eintraege === null}
     <p class="leise">Lade …</p>
   {:else if eintraege.length === 0}
-    <p data-testid="papierkorb-leer">Der Papierkorb ist leer.</p>
+    <Leerbild bild="papierkorb"><p data-testid="papierkorb-leer">Der Papierkorb ist leer.</p></Leerbild>
   {:else}
     <ul>
       {#each eintraege as e (e.id)}

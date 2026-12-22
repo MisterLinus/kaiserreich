@@ -984,6 +984,8 @@ export interface Menuehintergrund {
   markierung: string;
   /** Die bewegten Effekte zu diesem Bild, aus der Effektdatei daneben. */
   effekte?: Effekt[];
+  /** Bei einem Video: das Bild, das der Sparmodus und die Spieler zeigen. */
+  standbild?: string | null;
 }
 
 export interface MenueAntwort {
@@ -1013,6 +1015,10 @@ export const speichereHauptmenue = (einstellung: Menueeinstellung) =>
 /** Öffnet den Dateidialog und liefert, wie viele Hintergründe dazugekommen sind. */
 export const fuegeMenueHintergruendeHinzu = (markierung?: string) =>
   invoke<number>("menue_hintergruende_hinzufuegen", { markierung: markierung ?? null });
+/** Öffnet den Dateidialog für das Standbild eines Videos. Liefert, ob eins gewählt wurde. */
+export const waehleStandbild = (pfad: string) => invoke<boolean>("menue_standbild_waehlen", { pfad });
+/** Legt das Standbild eines Videos in den Papierkorb. */
+export const entferneStandbild = (pfad: string) => invoke<void>("menue_standbild_entfernen", { pfad });
 /** Ein Hintergrund in der Liste: Reihenfolge, an oder aus, Markierung. */
 export interface Hintergrundeintrag {
   datei: string;

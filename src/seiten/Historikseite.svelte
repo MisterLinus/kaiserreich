@@ -502,7 +502,7 @@
   <header class="kopf">
     <div>
       <p class="leise klein">Historikbaum</p>
-      <h1>{baum?.titel ?? "…"}</h1>
+      <h1 class="titelschrift">{baum?.titel ?? "…"}</h1>
     </div>
     <div class="werkzeuge">
       {#if kalender.length > 1 && spielleitung}

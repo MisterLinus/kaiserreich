@@ -89,6 +89,9 @@
   let s = $state(1);
   const KLEINST = 0.15;
   const GROESST = 3;
+  /** Breite einer Kachel des Hintergrundmusters bei 100 %. */
+  const KACHEL = 800;
+  const rest = (v: number) => (((v % (KACHEL * s)) + KACHEL * s) % (KACHEL * s)) - KACHEL * s;
 
   function zoome(faktor: number, um?: { x: number; y: number }) {
     const r = flaeche?.getBoundingClientRect();
@@ -701,7 +704,7 @@
     <div class="titelblock">
       {#if baum?.wappen}<img class="grosswappen" src={dateiUrl(baum.wappen, 240)} alt="Wappen {baum.familie?.titel ?? ''}" />{/if}
       <div>
-      <h1>{baum?.titel ?? "Stammbaum"}</h1>
+      <h1 class="titelschrift">{baum?.titel ?? "Stammbaum"}</h1>
       {#if baum?.familie}
         <p class="leise klein">
           Familie: <a href="#{artikelseite(bereich, baum.familie.kennung)}" onclick={(e) => (e.preventDefault(), z.flaeche.zeige(artikelseite(bereich, baum!.familie!.kennung)))}>{baum.familie.titel}</a>
@@ -780,7 +783,14 @@
     onwheel={rad}
     onkeydown={taste}
   >
+    <!-- Das Muster hängt am Baum: Es wandert und wächst mit. Verschoben wird nur
+         ein Rest der Kachel, so bleibt die Fläche klein und das Ziehen flüssig. -->
+    <div class="muster" aria-hidden="true" style:--kachel="{KACHEL * s}px" style:transform="translate({rest(tx)}px, {rest(ty)}px)"></div>
     <div class="ebene" style:transform="translate({tx}px, {ty}px) scale({s})" style:--baumschrift={(baum?.roh.textgroesse ?? 100) / 100}>
+      <!-- Der Schein liegt unter den Linien, sonst verblassten ihre Enden. -->
+      {#each baum?.personen ?? [] as p (p.id)}
+        <span class="schein" style:left="{p.x - RAHMEN_B / 2}px" style:top="{p.y}px" style:width="{RAHMEN_B}px" style:height="{RAHMEN_H}px"></span>
+      {/each}
       <svg class="linien" aria-hidden="true">
         {#each baum?.linien ?? [] as l (`${l.von}-${l.art}-${l.nach}-${l.name ?? ""}`)}
           {@const von = ort.get(l.von)}
@@ -1141,13 +1151,23 @@
     overflow: hidden;
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-2);
-    background: radial-gradient(circle at 50% 30%, var(--flaeche-1), var(--flaeche-0));
+    background: var(--flaeche-0);
     cursor: grab;
     touch-action: none;
     user-select: none;
   }
   .flaeche.schwenkt {
     cursor: grabbing;
+  }
+  .muster {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(100% + var(--kachel));
+    height: calc(100% + var(--kachel));
+    background: var(--baummuster) 0 0 / var(--kachel) var(--kachel) repeat;
+    will-change: transform;
+    pointer-events: none;
   }
   .ebene {
     position: absolute;
@@ -1167,7 +1187,7 @@
     stroke: var(--text-leise);
   }
   .linie.ehe .spur {
-    stroke: var(--akzent);
+    stroke: var(--baum-ehe);
   }
   .linie .innen {
     fill: none;
@@ -1188,7 +1208,11 @@
   }
   .linie text {
     font-size: 13px;
-    fill: var(--text-leise);
+    fill: var(--text);
+    stroke: color-mix(in oklab, var(--flaeche-0) 75%, transparent);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    paint-order: stroke;
   }
   .linien .neu {
     stroke: var(--akzent);
@@ -1239,6 +1263,14 @@
     color: var(--text);
     font: inherit;
   }
+  /* Ein warmer Schein hebt auch schwarze Rahmen vom Grund ab. */
+  .schein {
+    position: absolute;
+    border-radius: var(--ecke-2);
+    background: var(--baum-schein);
+    box-shadow: 0 0 18px 10px var(--baum-schein);
+    pointer-events: none;
+  }
   .karte {
     display: flex;
     flex-direction: column;
@@ -1285,6 +1317,8 @@
     pointer-events: none;
   }
   .name {
+    position: relative;
+    text-shadow: var(--baum-halo);
     max-width: calc(170px * var(--baumschrift, 1));
     margin-top: 6px;
     font-family: var(--schrift-titel);
@@ -1351,7 +1385,7 @@
   }
   .platzhalter .name {
     font-style: italic;
-    color: var(--text-leise);
+    color: color-mix(in oklab, var(--text) 80%, var(--text-leise));
   }
   .titelblock {
     display: flex;
@@ -1473,7 +1507,7 @@
     stroke-linecap: round;
   }
   .legende .l-ehe {
-    stroke: var(--akzent);
+    stroke: var(--baum-ehe);
     stroke-width: 6;
   }
   .legende .l-ehe-innen {

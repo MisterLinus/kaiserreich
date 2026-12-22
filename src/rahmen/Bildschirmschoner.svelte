@@ -5,8 +5,8 @@
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
   import { ebenenpfad } from "../lib/effekte";
-  import { dateiUrl } from "../lib/kern";
-  import { mische } from "../lib/menue";
+  import { dateiUrl, type Menuehintergrund } from "../lib/kern";
+  import { mische, ohneVideos } from "../lib/menue";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -15,9 +15,10 @@
 
   // Eigene Bilder, wenn gewünscht und vorhanden, sonst die des Hauptmenüs.
   const bilder = $derived.by(() => {
-    const eigene = z.schoner?.eigene ?? [];
+    const still = (l: Menuehintergrund[]) => (sparmodus ? ohneVideos(l) : l);
+    const eigene = still(z.schoner?.eigene ?? []);
     const liste = z.menue?.hintergruende ?? [];
-    const menue = z.menue?.einstellung.zufaellig ? mische(liste) : liste;
+    const menue = still(z.menue?.einstellung.zufaellig ? mische(liste) : liste);
     return e?.quelle === "eigene" && eigene.length > 0 ? eigene : menue.length > 0 ? menue : eigene;
   });
   const takt = $derived(Math.max(3, z.menue?.einstellung.takt ?? 10) * 1000);

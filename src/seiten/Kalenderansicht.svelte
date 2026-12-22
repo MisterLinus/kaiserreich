@@ -205,7 +205,7 @@
 <div class="kalenderansicht" class:mit-artikel={vorlieben.artikel && artikel}>
   <section class="haupt" aria-label="Kalender">
     <header class="kopf">
-      <h1>{blatt?.name ?? artikel?.titel ?? "Kalender"}</h1>
+      <h1 class="titelschrift">{blatt?.name ?? artikel?.titel ?? "Kalender"}</h1>
       <div class="werkzeuge">
         {#if kalender.length > 1}
           <label class="feld">

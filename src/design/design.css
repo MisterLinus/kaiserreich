@@ -365,6 +365,23 @@
   --rand: light-dark(oklch(0.62 0.07 70), oklch(0.45 0.05 66));
 }
 
+/* Der Hintergrund der Stammbäume: ein nahtloses Muster je Design. */
+:root {
+  --baummuster: url("./wiki/bilder/stammbaum-dunkel.webp");
+  --baum-ehe: light-dark(oklch(0.46 0.1 62), var(--akzent));
+  --baum-schein: light-dark(#fff3d0b3, #d59a4a59);
+  --baum-halo: 0 0 4px var(--flaeche-0), 0 0 8px var(--flaeche-0);
+  --kopfbild-schleier: linear-gradient(90deg, #0d0a10d9, #0d0a1099 45%, transparent 75%);
+}
+:root[data-design="hell"] {
+  --baummuster: url("./wiki/bilder/stammbaum-hell.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-design]) {
+    --baummuster: url("./wiki/bilder/stammbaum-hell.webp");
+  }
+}
+
 /* Das Ornament als Trenner unter dem Titel und über dem Steckbrief. */
 .foliant-ornament {
   display: block;

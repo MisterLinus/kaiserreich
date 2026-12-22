@@ -105,6 +105,12 @@ Bereichs wird ihre Markierung; hatte der Bereich seine Hintergründe
 abgeschaltet (`menue_hintergruende = false` in `arbeitsbereich.toml`), sind sie
 danach aus. Andere Dateien in dem alten Ordner bleiben liegen.
 
+Ab 0.4.4 kann ein Video ein Standbild haben. Es liegt unter
+`hauptmenue/standbilder/` und heißt wie das Video mit angehängter Bild-Endung,
+etwa `Sturm.webm.png`. Der Sparmodus zeigt nur dieses Bild. Spieler bekommen es
+anstelle des Videos als gewöhnliches Hintergrundbild; Videos ohne Standbild
+stehen bei ihnen nicht in der Liste.
+
 ## Effekte über einem Hintergrundbild
 
 Zu jedem Bild im Ordner `hauptmenue` des Datenordners und im Ordner

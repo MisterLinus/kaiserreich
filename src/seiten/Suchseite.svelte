@@ -4,6 +4,7 @@
   // Ohne Suchtext zeigen die Filter allein alle passenden Artikel.
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -341,6 +342,9 @@
           {/if}
         {/if}
       </div>
+      {#if gesamt === 0 && !laedt}
+        <Leerbild bild="treffer"><p class="leise">Dazu steht nichts im Wiki. Ein kürzeres Wort oder weniger Filter helfen oft.</p></Leerbild>
+      {/if}
       <ol class="liste">
         {#each treffer as t (`${t.bereich}:${t.artikel.kennung}`)}
           <li>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { menuepunkte, mische } from "./menue";
+import { menuepunkte, mische, ohneVideos } from "./menue";
 
 const namen = (liste: { name: string }[]) => liste.map((p) => p.name);
 
@@ -38,5 +38,19 @@ describe("Zufällige Reihenfolge", () => {
     const vorher = mische(bilder, 0.7).map((b) => b.pfad);
     const nachher = mische([...bilder, { pfad: "neu.png" }], 0.7).map((b) => b.pfad).filter((p) => p !== "neu.png");
     expect(nachher).toEqual(vorher);
+  });
+});
+
+describe("Sparmodus", () => {
+  it("zeigt statt eines Videos sein Standbild und lässt Videos ohne Standbild weg", () => {
+    const liste = [
+      { pfad: "a.mp4", art: "video" as const, standbild: null },
+      { pfad: "b.webm", art: "video" as const, standbild: "standbilder/b.webm.png" },
+      { pfad: "c.png", art: "bild" as const },
+    ];
+    expect(ohneVideos(liste).map((h) => [h.pfad, h.art])).toEqual([
+      ["standbilder/b.webm.png", "bild"],
+      ["c.png", "bild"],
+    ]);
   });
 });

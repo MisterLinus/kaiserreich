@@ -490,7 +490,7 @@
             {#each STUFEN as s (s)}
               {@const l = schritteDer(rolle, anpassung, s, umgebung)}
               <button type="button" class="stufe" data-stufe={s} onclick={() => waehleStufe(s)}>
-                <Bildplatz kennung={bild(s)} groesse="5rem" />
+                <Bildplatz kennung={bild(s)} groesse="8rem" />
                 <strong>{STUFENNAME[s]}</strong>
                 <span>{l.length} {l.length === 1 ? "Einstellung" : "Einstellungen"}, {dauertext(l)}</span>
                 <span class="leise klein">{STUFENTEXT[s]}</span>
@@ -545,7 +545,7 @@
         {:else if phase === "fertig"}
           <Karte titel="Alles bereit">
             <div class="fertig">
-              <Bildplatz kennung="abschluss" groesse="5rem" />
+              <Bildplatz kennung="abschluss" groesse="8rem" />
               <div>
                 {#if abschluss}
                   <p>{abschluss}</p>
@@ -652,13 +652,17 @@
     font-weight: 600;
   }
   .band {
-    height: 0.25rem;
+    padding: var(--abstand-2) 0;
     background: var(--flaeche-1);
   }
+  /* Nur die Mitte des Bandes dehnt sich, die gespaltene Spitze bleibt, wie sie ist. */
   .band span {
     display: block;
-    height: 100%;
-    background: var(--verlauf-akzent);
+    height: 1.25rem;
+    min-width: 2rem;
+    border-style: solid;
+    border-width: 0 1rem 0 0.25rem;
+    border-image: url("/einrichtung/lesezeichen.webp") 0 48 0 12 fill / 0 1rem 0 0.25rem stretch;
     transition: width var(--tempo);
   }
   .koerper {
@@ -754,6 +758,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--abstand-3);
+  }
+  .schrittkopf > div {
+    flex: 1 1 16rem;
+    min-width: 0;
   }
   .schrittkopf h2 {
     margin: 0;

@@ -1,8 +1,7 @@
-// Die festen Bildplätze des Einrichtungsassistenten (Schritt 15). Die
-// Grafik-Phase füllt sie mit DALL-E-Artworks: Bild als
-// `public/einrichtung/<kennung>.webp` ablegen und die Kennung unter
-// VORHANDEN eintragen. Fehlt ein Bild, sieht der Assistent trotzdem fertig
-// aus: Der Platz zeigt dann das Logo oder bleibt leer.
+// Die festen Bildplätze des Einrichtungsassistenten (Schritt 15), seit 0.4.4
+// alle gefüllt. Ein Bild liegt als `public/einrichtung/<kennung>.webp`. Ein
+// neuer Platz ohne Bild gehört nicht in VORHANDEN; er zeigt dann das Logo
+// oder bleibt leer.
 
 export interface Bildplatz {
   kennung: string;
@@ -33,7 +32,7 @@ export const BILDPLAETZE: Bildplatz[] = [
 ];
 
 /** Kennungen der Plätze, für die es schon ein Bild gibt. */
-export const VORHANDEN: string[] = [];
+export const VORHANDEN: string[] = BILDPLAETZE.map((p) => p.kennung);
 
 /** Die Adresse des Bildes, oder null, wenn es noch keins gibt. */
 export function bildFuer(kennung: string, vorhanden: string[] = VORHANDEN): string | null {

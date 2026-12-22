@@ -158,15 +158,16 @@ describe("Spieler-Assistent", () => {
 
 describe("Bildplätze", () => {
   it("sieht ohne Bilder fertig aus und nimmt sie auf, sobald es sie gibt", () => {
-    expect(fehlendeBilder()).toHaveLength(BILDPLAETZE.length);
+    // Seit 0.4.4 sind alle Bilder da (tests/bilder.test.ts); ein neuer Platz darf trotzdem leer sein.
+    expect(fehlendeBilder([])).toHaveLength(BILDPLAETZE.length);
     expect(new Set(BILDPLAETZE.map((p) => p.kennung)).size, "jede Kennung einmal").toBe(BILDPLAETZE.length);
-    expect(bildFuer("stufe-klein")).toBeNull();
+    expect(bildFuer("stufe-klein", [])).toBeNull();
     expect(bildFuer("stufe-klein", ["stufe-klein"])).toBe("/einrichtung/stufe-klein.webp");
 
-    const { container, unmount } = render(Bildplatz, { kennung: "stufe-klein" });
+    const { container, unmount } = render(Bildplatz, { kennung: "stufe-klein", vorhanden: [] });
     expect(container.querySelector("img"), "ohne Bild bleibt der Platz leer").toBeNull();
     unmount();
-    const mitLogo = render(Bildplatz, { kennung: "willkommen", rueckfall: "logo" });
+    const mitLogo = render(Bildplatz, { kennung: "willkommen", rueckfall: "logo", vorhanden: [] });
     expect(mitLogo.container.querySelector("img")?.getAttribute("src")).toBe("/logo.png");
     mitLogo.unmount();
     const mitBild = render(Bildplatz, { kennung: "abschluss", vorhanden: ["abschluss"] });

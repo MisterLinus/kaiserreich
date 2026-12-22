@@ -7,7 +7,7 @@ zuerst eine Probe, an kopierten Daten); 4. Abschluss.
 
 ## Grafik
 
-- C1: App-Name, Hauptmenü und Artikelüberschriften in der Titelschrift, sonst nichts. Suchen und Kopieren liefern den normalen Text.
+- C1: App-Name, Hauptmenü, Artikelüberschriften, dazu die Überschriften von Anmeldung, Stammbaum, Historikbaum und Kalender (Linus, 22.12.2026) in der Titelschrift, sonst nichts. Suchen und Kopieren liefern den normalen Text.
 - C2: Kein Zeichen in einem Titel fehlt, geprüft mit allen Titeln des alten Exports und erfundenen Sonderfällen.
 - C3: Der längste Titel (47 Zeichen) bricht sauber um und ragt nirgends hinaus, auch bei 200 % Schriftgröße.
 - C4: Holzknöpfe haben in jeder Breite unverzerrte Ecken. Normal, Mauszeiger darüber, gedrückt, gesperrt und Tastaturauswahl sind unterscheidbar.

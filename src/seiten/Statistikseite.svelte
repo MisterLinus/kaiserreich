@@ -115,9 +115,9 @@
 
 <div class="statistik">
   <header>
-    <div>
+    <div class="kopfbild">
       <h2>Statistiken</h2>
-      <p class="leise klein">
+      <p class="klein">
         {#if sl}Alle Zahlen über diesen Arbeitsbereich, wie du ihn als Spielleitung siehst.{:else}Zahlen über das, was du in diesem Arbeitsbereich sehen kannst.{/if}
         {#if stat}<span data-testid="ladezeit">Berechnet in {dauerMs} ms.</span>{/if}
       </p>
@@ -365,6 +365,29 @@
   h2 {
     margin: 0;
     font-family: var(--schrift-titel);
+  }
+  /* Das gemalte Kopfbild; die Schrift steht auf der ruhigen linken Hälfte. */
+  .kopfbild {
+    display: flex;
+    flex: 1 0 100%;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--abstand-2);
+    min-height: 10rem;
+    padding: var(--abstand-4) var(--abstand-5);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+    background:
+      var(--kopfbild-schleier),
+      url("../design/wiki/bilder/statistik-kopf.webp") 100% 55% / cover;
+    color: var(--holz-text);
+    text-shadow: var(--holz-schatten);
+  }
+  .kopfbild h2 {
+    color: var(--holz-text);
+  }
+  .kopfbild p {
+    max-width: min(28rem, 60%);
   }
   h3 {
     margin: 0;

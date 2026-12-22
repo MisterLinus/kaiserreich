@@ -2,6 +2,7 @@
   // Der Inhalt der Lese-Ecke eines Arbeitsbereichs: Favoriten, eigene
   // Ordner, Notizen, Spitznamen und der Platz für Pinnwände. Dient für die
   // Lese-Ecke eines Arbeitsbereichs und für die große Lese-Ecke.
+  import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Artikelwahl from "./Artikelwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -156,6 +157,9 @@
             <span class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}</span>
           </summary>
           <div class="hinein"><Artikelwahl {bereich} beschriftung={`Artikel in Ordner „${o.name}“ legen`} platzhalter="Artikel suchen und hineinlegen …" ohne={o.artikel} ohneText="liegt schon darin" onwahl={(a) => inOrdner(o, a)} /></div>
+          {#if o.artikel.length === 0}
+            <Leerbild bild="ordner"><p class="leise klein">Dieser Ordner ist noch leer. Such oben einen Artikel und leg ihn hinein.</p></Leerbild>
+          {/if}
           <ul class="liste">
             {#each o.artikel as k (k)}<li>{@render verweis(k)} {@render weg(`${artikel(k)?.titel ?? "Artikel"} aus Ordner „${o.name}“ entfernen`, () => ausOrdner(o, k))}</li>{/each}
           </ul>

@@ -3,9 +3,16 @@
   // auf einer Fläche. Fehlt das Bild, steht das Platzhalterbild der
   // Kategorie da. Stand und Sichtbarkeit stehen als Wort und Farbe darauf.
   import Zeichen from "../design/Zeichen.svelte";
-  import { dateiUrl, type Kurz } from "../lib/kern";
+  import aufgeloest from "../design/wiki/bilder/siegel-aufgeloest.webp";
+  import ausgeloescht from "../design/wiki/bilder/siegel-ausgeloescht.webp";
+  import vergangenheit from "../design/wiki/bilder/siegel-vergangenheit.webp";
+  import verschollen from "../design/wiki/bilder/siegel-verschollen.webp";
+  import zerstoert from "../design/wiki/bilder/siegel-zerstoert.webp";
+  import { dateiUrl, type Kachelzeichen, type Kurz } from "../lib/kern";
   import { artikelseite, platzhalterbild, standart, uebersichten } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+
+  const SIEGEL: Record<Kachelzeichen, string> = { aufgeloest, ausgeloescht, vergangenheit, verschollen, zerstoert };
 
   type Props = {
     bereich: string;
@@ -66,7 +73,7 @@
     {/if}
     {#if zusatz}<span class="zusatz" class:neben={!!artikel.zeichen}>{zusatz}</span>{/if}
     {#if artikel.zeichen && !gesperrt}
-      <span class="zustand" title={artikel.zeichen.text}><Zeichen name={artikel.zeichen.zeichen} /><span class="unsichtbar">{artikel.zeichen.text}</span></span>
+      <span class="zustand" title={artikel.zeichen.text}><img src={SIEGEL[artikel.zeichen.zeichen]} alt="" draggable="false" /><span class="unsichtbar">{artikel.zeichen.text}</span></span>
     {/if}
     <span class="plaketten">
       {#if artikel.nur_spielleitung}
@@ -226,24 +233,20 @@
     transition: opacity var(--tempo);
   }
   .zusatz.neben {
-    padding-left: 2.6rem;
+    padding-left: 3.25rem;
   }
-  /* 0.4.2: aufgelöst, zerstört, ausgelöscht … als kleines Siegel oben links. */
+  /* Aufgelöst, zerstört, ausgelöscht … als Metallsiegel oben links (0.4.2, gemalt seit 0.4.4). */
   .zustand {
     position: absolute;
     z-index: 1;
     top: var(--abstand-2);
     left: var(--abstand-2);
-    display: inline-flex;
-    padding: 0.25rem;
-    border: var(--rahmen) solid var(--akzent);
-    border-radius: var(--ecke-rund);
-    background: color-mix(in oklab, var(--flaeche-0) 85%, transparent);
-    color: var(--akzent-text);
+    width: max(2.25rem, 32px);
+    height: max(2.25rem, 32px);
+    filter: drop-shadow(0 1px 3px var(--schatten-farbe));
   }
-  .zustand :global(svg) {
-    width: 1.15rem;
-    height: 1.15rem;
+  .zustand img {
+    object-fit: contain;
   }
   .unsichtbar {
     position: absolute;

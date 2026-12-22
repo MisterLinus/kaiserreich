@@ -5,6 +5,7 @@
   // hat es gelesen. Bilder öffnen sich groß mit einem Klick.
   import { onDestroy } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import {
@@ -30,6 +31,8 @@
   let offen = $state<string | null>(null);
   let fehler = $state<string | null>(null);
   let holt = $state(false);
+  /** Das letzte Abholen kam nicht durch: Ist die Liste leer, sagt das die ganze Seite. */
+  let ohneServer = $state(false);
   let geladen = $state(false);
   let loeschen = $state<Feedbackeingang | null>(null);
   /** Blob-Adressen der Bilder je Feedback, solange die Seite steht. */
@@ -57,8 +60,10 @@
     try {
       liste = await holeFeedbackAb();
       fehler = null;
+      ohneServer = false;
     } catch (f) {
       fehler = `Abholen ging gerade nicht: ${fehlertext(f)}`;
+      ohneServer = true;
     } finally {
       holt = false;
     }
@@ -135,7 +140,9 @@
 
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
-  {#if geladen && sichtbar.length === 0}
+  {#if geladen && liste.length === 0 && ohneServer}
+    <Leerbild bild="server"><p class="leise">Der Server ist gerade nicht erreichbar. Die App versucht es weiter. Sobald er antwortet, erscheint hier neues Feedback.</p></Leerbild>
+  {:else if geladen && sichtbar.length === 0}
     <p class="leise" data-testid="feedback-leer">{liste.length === 0 ? "Noch kein Feedback." : "Hier ist gerade nichts."}</p>
   {/if}
 

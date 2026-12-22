@@ -12,6 +12,7 @@
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import Freigabewahl from "../design/Freigabewahl.svelte";
@@ -364,7 +365,7 @@
     <p class="leise">Noch kein Historikbaum. Ein Historikbaum zeigt Länder, Dynastien und Organisationen als Balken auf einem Zeitstrahl.</p>
   </div>
 {:else if liste && liste.kacheln.length === 0}
-  <p class="leer leise">In dieser Auswahl steht kein Artikel.</p>
+  <Leerbild bild="treffer"><p class="leise">In dieser Auswahl steht kein Artikel.</p></Leerbild>
 {:else if liste}
   <div class="raster">
     {#each liste.kacheln as k (k.artikel.kennung)}
@@ -622,10 +623,6 @@
     width: min(36rem, 100%);
     border-radius: var(--ecke-2);
     box-shadow: var(--schatten-2);
-  }
-  .leer {
-    text-align: center;
-    padding: var(--abstand-6);
   }
   .kalenderleiste {
     display: flex;

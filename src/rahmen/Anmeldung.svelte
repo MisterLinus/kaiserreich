@@ -206,7 +206,7 @@
 <main class="anmeldung" class:buehne={tor.bereit}>
   <form class="fenster" onsubmit={sende} aria-labelledby="anmeldung-titel">
     <img src="/logo.png" alt="" width="72" height="72" />
-    <h1 id="anmeldung-titel">{titel}</h1>
+    <h1 id="anmeldung-titel" class="titelschrift">{titel}</h1>
 
     {#if z.schutz?.problem}
       <Hinweis art="fehler">{z.schutz.problem}</Hinweis>

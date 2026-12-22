@@ -675,6 +675,34 @@ fn die_hauptmenue_hintergruende_kommen_beim_spieler_an() {
 }
 
 #[test]
+fn spieler_bekommen_statt_eines_videos_nur_das_standbild() {
+    let w = welt();
+    let lege = |name: &str, inhalt: &[u8]| {
+        let p = w._tmp.path().join(name);
+        std::fs::write(&p, inhalt).unwrap();
+        p
+    };
+    w.daten.uebernimm_menue_hintergrund(&lege("Ohne.mp4", b"film ohne"), "").unwrap();
+    let video = w.daten.uebernimm_menue_hintergrund(&lege("Sturm.webm", b"film"), "Kampagne").unwrap();
+    w.daten.uebernimm_menue_hintergrund(&lege("Burg.png", b"burg"), "").unwrap();
+    w.daten.setze_standbild(&video, &lege("still.jpg", b"still")).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &plan);
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let bei_ihm: Vec<_> = sp
+        .alle_menue_hintergruende()
+        .into_iter()
+        .map(|h| (h.pfad.file_name().unwrap().to_string_lossy().into_owned(), h.art, h.markierung))
+        .collect();
+    let bild = crate::hauptmenue::Medienart::Bild;
+    assert_eq!(bei_ihm, [("Sturm.webm.jpg".to_string(), bild, "Kampagne".to_string()), ("Burg.png".to_string(), bild, String::new())]);
+    let liste = String::from_utf8(crate::ablage::lies_bytes(&sp.menue_ordner().join("hintergruende.toml")).unwrap()).unwrap();
+    assert!(!liste.contains("Ohne.mp4") && !liste.contains("\"Sturm.webm\""), "{liste}");
+}
+
+#[test]
 fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
     let w = welt();
     let mut server = Server::default();

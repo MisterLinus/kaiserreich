@@ -325,16 +325,18 @@ impl Datenordner {
     /// 0.4.1: Die eingeschalteten Hauptmenü-Hintergründe reisen mit, samt
     /// ihrer Reihenfolge und ihren Effekten, damit das Menü beim Spieler so
     /// aussieht wie bei der Spielleitung. Beim Spieler landen sie in seinem
-    /// Ordner `hauptmenue/`.
+    /// Ordner `hauptmenue/`. Videos bleiben hier, bis Linus sie freigibt;
+    /// statt ihrer reist das Standbild (0.4.4).
     fn menue_fuer_spieler(&self, entwurf: &mut Entwurf) {
         let ordner = crate::hauptmenue::MENUE_ORDNER;
         let mut mit = false;
-        for h in self.alle_menue_hintergruende().into_iter().filter(|h| h.an) {
-            let Some(name) = h.pfad.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        let (hintergruende, liste) = self.menue_hintergruende_fuer_spieler();
+        for h in hintergruende {
+            let Some(name) = h.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
-            let mut dazu = vec![(name.clone(), h.pfad.clone())];
-            let effekte = crate::effekte::datei_zu(&h.pfad);
+            let mut dazu = vec![(name.clone(), h.clone())];
+            let effekte = crate::effekte::datei_zu(&h);
             if effekte.is_file() {
                 dazu.push((format!("{name}{}", crate::effekte::ENDUNG), effekte));
             }
@@ -361,8 +363,7 @@ impl Datenordner {
                 mit = true;
             }
         }
-        let liste = self.menue_ordner().join("hintergruende.toml");
-        if mit && let Ok(bytes) = fs::read(&liste) {
+        if mit && let Some(bytes) = liste {
             entwurf.dateien.insert(
                 format!("{ordner}/hintergruende.toml"),
                 (pruefsumme(&bytes), Quelle::Text(bytes)),

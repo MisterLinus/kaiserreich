@@ -4,6 +4,7 @@
   // hineinzieht. Die Reihenfolge ändert sich per Ziehen oder mit den
   // Pfeil-Knöpfen, die auch mit der Tastatur gehen.
   import Hinweis from "../design/Hinweis.svelte";
+  import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import {
@@ -275,7 +276,9 @@
           {/if}
         </div>
         {#if o.praesentationen.length === 0}
-          <p class="leer leise klein" ondragover={(e) => e.preventDefault()} ondrop={(e) => fallen(e, o.name, null)}>Leer. Präsentationen hierher ziehen.</p>
+          <div class="leer leise klein" role="group" aria-label="Leerer Ordner {o.name}" ondragover={(e) => e.preventDefault()} ondrop={(e) => fallen(e, o.name, null)}>
+            <Leerbild bild="ordner"><p>{verwalten ? "Leer. Präsentationen hierher ziehen." : "Dieser Ordner ist leer."}</p></Leerbild>
+          </div>
         {:else}
           {@render zeilen(o.praesentationen, o.name)}
         {/if}

@@ -52,3 +52,11 @@ function streuwert(text: string, wurf: number): number {
 export function mische<T extends { pfad: string }>(liste: readonly T[], wurf = STARTWURF): T[] {
   return [...liste].sort((a, b) => streuwert(a.pfad, wurf) - streuwert(b.pfad, wurf) || a.pfad.localeCompare(b.pfad));
 }
+
+/**
+ * Was der Sparmodus zeigt: keine Videos, sondern ihre Standbilder. Ein Video
+ * ohne Standbild fällt weg. So lädt die App dort nie eine Videodatei.
+ */
+export function ohneVideos<T extends { pfad: string; art: "bild" | "video"; standbild?: string | null }>(liste: readonly T[]): T[] {
+  return liste.flatMap((h) => (h.art === "bild" ? [h] : h.standbild ? [{ ...h, pfad: h.standbild, art: "bild" as const, effekte: [] }] : []));
+}

@@ -1347,15 +1347,17 @@ struct Hintergrund {
     markierung: String,
     /// Die bewegten Effekte zu diesem Bild, falls es welche gibt.
     effekte: Vec<kaiserreich_kern::effekte::Effekt>,
+    /// Bei einem Video: das Bild für den Sparmodus.
+    standbild: Option<String>,
 }
 
 impl Hintergrund {
     fn neu(pfad: &std::path::Path, art: Medienart, an: bool, markierung: String) -> Self {
-        Self { pfad: pfad.to_string_lossy().into_owned(), art, an, markierung, effekte: kaiserreich_kern::effekte::lies(pfad) }
+        Self { pfad: pfad.to_string_lossy().into_owned(), art, an, markierung, effekte: kaiserreich_kern::effekte::lies(pfad), standbild: None }
     }
 
     fn aus(h: kaiserreich_kern::hauptmenue::Menuehintergrund) -> Self {
-        Self::neu(&h.pfad, h.art, h.an, h.markierung)
+        Self { standbild: h.standbild.as_ref().map(|p| p.to_string_lossy().into_owned()), ..Self::neu(&h.pfad, h.art, h.an, h.markierung) }
     }
 }
 
@@ -1445,6 +1447,37 @@ async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<
         melde_menue(app, &daten);
     }
     Ok(anzahl)
+}
+
+/// Lässt den Nutzer das Standbild zu einem Video wählen. Liefert, ob er eins gewählt hat.
+#[tauri::command]
+async fn menue_standbild_waehlen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<bool, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let wahl = app
+        .dialog()
+        .file()
+        .set_title("Standbild für das Video wählen")
+        .add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"])
+        .blocking_pick_file();
+    let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(false) };
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.setze_standbild(std::path::Path::new(&pfad), &quelle)?;
+    }
+    melde_menue(app, &daten);
+    Ok(true)
+}
+
+#[tauri::command]
+fn menue_standbild_entfernen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<(), Fehler> {
+    let daten = zustand.datenordner()?;
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.entferne_standbild(std::path::Path::new(&pfad))?;
+    }
+    melde_menue(fenster.app_handle(), &daten);
+    Ok(())
 }
 
 /// Übernimmt Reihenfolge, an und aus und die Markierungen der Hintergründe.
@@ -2011,6 +2044,8 @@ pub fn run() {
             hauptmenue_speichern,
             menue_hintergruende_hinzufuegen,
             menue_hintergruende_ordnen,
+            menue_standbild_waehlen,
+            menue_standbild_entfernen,
             effekte_speichern,
             sitzung,
             sitzung_speichern,

@@ -8,6 +8,8 @@
 //! hauptmenue/                    Bilder und Videos, die das Menü zeigt
 //!   hintergruende.toml           Reihenfolge, an oder aus, Markierung
 //!   <Bild>.effekte.toml          bewegte Effekte zu einem Bild
+//!   standbilder/<Video>.<Endung> das Standbild zu einem Video, etwa
+//!                                Sturm.webm.png
 //! musik/hauptmenue/              Musikstücke für das Menü
 //! sitzung.toml                   zuletzt offene Tabs
 //! ```
@@ -32,6 +34,7 @@ pub const MENUE_ORDNER: &str = "hauptmenue";
 /// Ausweichname, falls ein Arbeitsbereich schon den Ordner „hauptmenue“ belegt.
 const MENUE_ORDNER_AUSWEICH: &str = "hauptmenue-hintergruende";
 const LISTE_DATEI: &str = "hintergruende.toml";
+const STANDBILD_ORDNER: &str = "standbilder";
 /// So lang darf eine Markierung höchstens sein.
 pub const MARKIERUNG_MAX: usize = 60;
 const MUSIK_ORDNER: [&str; 2] = ["musik", "hauptmenue"];
@@ -127,6 +130,8 @@ pub struct Menuehintergrund {
     pub an: bool,
     /// Frei gewählt, etwa der Name einer Kampagne. Leer: keine.
     pub markierung: String,
+    /// Bei einem Video: das Bild, das der Sparmodus und die Spieler zeigen.
+    pub standbild: Option<PathBuf>,
 }
 
 /// Ein Hintergrund in der Liste: Reihenfolge, an oder aus, Markierung.
@@ -356,12 +361,14 @@ impl Datenordner {
             if let Some(stelle) = dateien.iter().position(|p| vergleichsform(&p.file_name().unwrap_or_default().to_string_lossy()) == gesucht) {
                 let pfad = dateien.remove(stelle);
                 let art = medienart(&pfad).expect("oben gefiltert");
-                liste.push(Menuehintergrund { pfad, art, an: eintrag.an, markierung: markierung(&eintrag.markierung) });
+                let standbild = self.standbild_zu(&pfad);
+                liste.push(Menuehintergrund { pfad, art, an: eintrag.an, markierung: markierung(&eintrag.markierung), standbild });
             }
         }
         liste.extend(dateien.into_iter().map(|pfad| {
             let art = medienart(&pfad).expect("oben gefiltert");
-            Menuehintergrund { pfad, art, an: true, markierung: String::new() }
+            let standbild = self.standbild_zu(&pfad);
+            Menuehintergrund { pfad, art, an: true, markierung: String::new(), standbild }
         }));
         liste
     }
@@ -393,6 +400,78 @@ impl Datenordner {
         liste.push(Listeneintrag::neu(&name, true, markierung));
         self.schreibe_liste(&liste)?;
         Ok(ziel)
+    }
+
+    /// Das Standbild zu einem Video. Es liegt in einem Unterordner und trägt
+    /// den ganzen Namen des Videos; so taucht es nie selbst als Hintergrund
+    /// auf und findet nach dem Zurückholen des Videos wieder zu ihm.
+    pub fn standbild_zu(&self, video: &Path) -> Option<PathBuf> {
+        if medienart(video) != Some(Medienart::Video) {
+            return None;
+        }
+        let gesucht = vergleichsform(&video.file_name()?.to_string_lossy());
+        dateien(&self.menue_ordner().join(STANDBILD_ORDNER))
+            .into_iter()
+            .filter(|p| medienart(p) == Some(Medienart::Bild))
+            .find(|p| p.file_stem().is_some_and(|s| vergleichsform(&s.to_string_lossy()) == gesucht))
+    }
+
+    /// Nur Videos aus dem Ordner der Hintergründe bekommen ein Standbild.
+    fn pruefe_menue_video(&self, video: &Path) -> Ergebnis<()> {
+        let bekannt = video.parent() == Some(self.menue_ordner().as_path()) && video.is_file() && medienart(video) == Some(Medienart::Video);
+        if bekannt { Ok(()) } else { Err(Fehler::KeinHintergrund) }
+    }
+
+    /// Kopiert ein Bild als Standbild zu einem Video. Ein bisheriges kommt
+    /// in den Papierkorb, die Ursprungsdatei bleibt unberührt.
+    pub fn setze_standbild(&self, video: &Path, quelle: &Path) -> Ergebnis<PathBuf> {
+        self.pruefe_menue_video(video)?;
+        if !quelle.is_file() || medienart(quelle) != Some(Medienart::Bild) {
+            return Err(Fehler::KeinBild(quelle.to_path_buf()));
+        }
+        let ordner = self.menue_ordner().join(STANDBILD_ORDNER);
+        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        let name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Erst die Kopie, dann der Tausch: Scheitert sie, bleibt das alte Standbild.
+        let neu = ordner.join(format!("{name}.neu"));
+        ablage::uebernimm(quelle, &neu, ablage::Zustand::WieAmPlatz)?;
+        if let Err(f) = self.entferne_standbild(video) {
+            let _ = fs::remove_file(&neu);
+            return Err(f);
+        }
+        let ziel = ordner.join(format!("{name}.{}", endung(quelle)));
+        fs::rename(&neu, &ziel).map_err(Fehler::datei(&ziel))?;
+        Ok(ziel)
+    }
+
+    /// Legt das Standbild eines Videos in den Papierkorb. Hat es keins, geschieht nichts.
+    pub fn entferne_standbild(&self, video: &Path) -> Ergebnis<()> {
+        self.pruefe_menue_video(video)?;
+        if let Some(alt) = self.standbild_zu(video) {
+            self.wirf_weg(&alt, crate::papierkorb::Art::Hintergrund)?;
+        }
+        Ok(())
+    }
+
+    /// Die Hintergründe, wie Spieler sie bekommen: Bilder unverändert, statt
+    /// eines Videos sein Standbild, Videos ohne Standbild gar nicht (0.4.4).
+    /// Dazu die passende Liste, falls es eine gibt.
+    pub(crate) fn menue_hintergruende_fuer_spieler(&self) -> (Vec<PathBuf>, Option<Vec<u8>>) {
+        let alle = self.alle_menue_hintergruende();
+        let dateien = alle.iter().filter(|h| h.an).filter_map(|h| if h.art == Medienart::Video { h.standbild.clone() } else { Some(h.pfad.clone()) }).collect();
+        let datei = self.menue_ordner().join(LISTE_DATEI);
+        if !alle.iter().any(|h| h.art == Medienart::Video) {
+            return (dateien, fs::read(&datei).ok());
+        }
+        let eintraege = alle
+            .iter()
+            .filter_map(|h| {
+                let pfad = if h.art == Medienart::Video { h.standbild.as_ref()? } else { &h.pfad };
+                Some(Listeneintrag::neu(&pfad.file_name()?.to_string_lossy(), h.an, &h.markierung))
+            })
+            .collect();
+        let liste = Liste { formatversion: FORMATVERSION, eintraege, weitere: toml::Table::new() };
+        (dateien, Some(toml::to_string(&liste).expect("Eine Liste ist immer schreibbar").into_bytes()))
     }
 
     /// Die Liste so, wie sie gerade gilt, samt Dateien ohne Eintrag.
@@ -679,5 +758,45 @@ mod tests {
         let leer = Sitzung { formatversion: 1, bereiche: vec![], fokus: 0, anteil: 50, fenster: vec![] };
         daten.speichere_sitzung(&leer).unwrap();
         assert_eq!(daten.lies_sitzung(), None, "eine leere Sitzung überschreibt nichts");
+    }
+
+    #[test]
+    fn standbild_waehlen_tauschen_entfernen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        let lege = |name: &str, inhalt: &[u8]| {
+            let p = tmp.path().join(name);
+            fs::write(&p, inhalt).unwrap();
+            p
+        };
+        let video = daten.uebernimm_menue_hintergrund(&lege("Sturm.webm", b"film"), "Kampagne").unwrap();
+        let burg = daten.uebernimm_menue_hintergrund(&lege("Burg.png", b"burg"), "").unwrap();
+        assert_eq!(daten.alle_menue_hintergruende()[0].standbild, None);
+
+        daten.setze_standbild(&video, &lege("erstes.png", b"eins")).unwrap();
+        let zweites = daten.setze_standbild(&video, &lege("zweites.jpg", b"zwei")).unwrap();
+        let alle = daten.alle_menue_hintergruende();
+        assert_eq!(alle.len(), 2, "das Standbild ist kein eigener Hintergrund");
+        assert_eq!(alle[0].standbild.as_deref(), Some(zweites.as_path()));
+        assert_eq!(fs::read(&zweites).unwrap(), b"zwei");
+        assert_eq!(daten.papierkorb().unwrap().len(), 1, "das alte liegt im Papierkorb");
+
+        // Bilder bekommen keins, Videos und Fremdes taugen nicht dazu.
+        assert!(daten.setze_standbild(&burg, &lege("x.png", b"x")).is_err());
+        assert!(daten.setze_standbild(&video, &lege("y.mp4", b"y")).is_err());
+        assert_eq!(daten.standbild_zu(&video), Some(zweites));
+
+        // Ordnen und Umschalten lassen es stehen.
+        daten.ordne_menue_hintergruende(vec![Listeneintrag::neu("Burg.png", true, ""), Listeneintrag::neu("Sturm.webm", false, "")]).unwrap();
+        assert!(daten.alle_menue_hintergruende()[1].standbild.is_some());
+        // Nach dem Löschen und Zurückholen des Videos gehört es wieder dazu.
+        let id = daten.loesche_menue_hintergrund(&video).unwrap();
+        assert_eq!(daten.alle_menue_hintergruende().len(), 1);
+        daten.stelle_wieder_her(&id).unwrap();
+        assert!(daten.standbild_zu(&video).is_some());
+
+        daten.entferne_standbild(&video).unwrap();
+        daten.entferne_standbild(&video).unwrap();
+        assert_eq!(daten.standbild_zu(&video), None);
     }
 }

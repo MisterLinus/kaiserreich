@@ -7,7 +7,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { dateiUrl, fehlertext, fuegeMenueHintergruendeHinzu, type Menuehintergrund } from "../lib/kern";
+  import { dateiUrl, entferneStandbild, fehlertext, fuegeMenueHintergruendeHinzu, waehleStandbild, type Menuehintergrund } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
   import EffektEditor from "./EffektEditor.svelte";
 
@@ -64,6 +64,16 @@
       meldung = { art: "fehler", text: fehlertext(fehler) };
     }
   }
+  async function standbild(h: Menuehintergrund, weg = false) {
+    try {
+      if (weg) await entferneStandbild(h.pfad);
+      else if (!(await waehleStandbild(h.pfad))) return;
+      await z.ladeMenue();
+      meldung = { art: "erfolg", text: weg ? "Das Standbild liegt jetzt im Papierkorb." : `„${dateiname(h.pfad)}“ hat jetzt ein Standbild.` };
+    } catch (fehler) {
+      meldung = { art: "fehler", text: fehlertext(fehler) };
+    }
+  }
   async function entferne(pfad: string) {
     try {
       if (effektbild === pfad) effektbild = null;
@@ -101,7 +111,10 @@
         {#each alle as h, i (h.pfad)}
           <li class:aus={!h.an}>
             <span class="vorschau">
-              {#if h.art === "bild"}<img src={dateiUrl(h.pfad)} alt="" loading="lazy" />{:else}<span class="video">Video</span>{/if}
+              {#if h.art === "bild"}<img src={dateiUrl(h.pfad)} alt="" loading="lazy" />{:else}
+                {#if h.standbild}<img src={dateiUrl(h.standbild)} alt="" loading="lazy" />{/if}
+                <span class="video" class:auf={!!h.standbild}>Video</span>
+              {/if}
             </span>
             <span class="angaben">
               <span class="name">{dateiname(h.pfad)}</span>
@@ -126,6 +139,13 @@
                 <Knopf art="still" aria-label={`Effekte für ${dateiname(h.pfad)} einrichten`} onclick={() => (effektbild = effektbild === h.pfad ? null : h.pfad)}>
                   {(h.effekte?.length ?? 0) > 0 ? `Effekte (${h.effekte?.length})` : "Effekte …"}
                 </Knopf>
+              {:else}
+                <Knopf art="still" aria-label={`Standbild für ${dateiname(h.pfad)} ${h.standbild ? "tauschen" : "wählen"}`} onclick={() => standbild(h)}>
+                  {h.standbild ? "Standbild tauschen …" : "Standbild wählen …"}
+                </Knopf>
+                {#if h.standbild}
+                  <Knopf art="still" aria-label={`Standbild von ${dateiname(h.pfad)} entfernen`} onclick={() => standbild(h, true)}>Standbild entfernen</Knopf>
+                {/if}
               {/if}
               <Knopf art="still" aria-label={`${dateiname(h.pfad)} entfernen`} onclick={() => entferne(h.pfad)}>Entfernen</Knopf>
             </span>
@@ -142,6 +162,10 @@
       Bilder und Videos werden in diesen Ordner kopiert; die Ursprungsdateien bleiben, wo sie sind. Liegt neben einem Bild eine Effektdatei
       (Bildname mit dem Zusatz „.effekte.toml“), kommt sie mit. Ist oben eine Markierung gewählt, bekommen neue Hintergründe sie gleich.
       Entferntes liegt im Papierkorb.
+    </p>
+    <p class="leise klein">
+      Ein Video sehen vorerst nur Geräte der Spielleitung. Spieler bekommen stattdessen sein Standbild, und auch der Sparmodus zeigt nur
+      dieses Bild. Ohne Standbild fehlt der Hintergrund dort.
     </p>
     <p class="klein"><code>{z.menue.ordner}</code></p>
   {:else}
@@ -191,6 +215,15 @@
   .video {
     font-size: var(--text-klein);
     color: var(--text-leise);
+  }
+  /* Mit Standbild steht das Wort klein in der Ecke. */
+  .vorschau > :global(*) {
+    grid-area: 1 / 1;
+  }
+  .video.auf {
+    place-self: end start;
+    padding: 0 var(--abstand-1);
+    background: var(--flaeche-0);
   }
   .angaben {
     display: flex;
