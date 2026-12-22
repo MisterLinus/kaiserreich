@@ -891,13 +891,39 @@
     .spalten.ohne-inhalt,
     .spalten.ohne-steckbrief {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-areas: "steckbrief" "inhalt" "text";
+      grid-template-areas: none;
+      row-gap: 0;
     }
-    .spalten.ohne-steckbrief {
-      grid-template-areas: "inhalt" "text";
+    /* Erst der Titel, dann der Steckbrief mit kleinem Bild, dann der Text (0.4.7). */
+    .spalten > .text {
+      display: contents;
     }
-    .spalten.ohne-inhalt {
-      grid-template-areas: "steckbrief" "text";
+    .spalten > .text > :global(*) {
+      order: 4;
+      min-width: 0;
+    }
+    .spalten > .text > .titelkopf {
+      order: 1;
+    }
+    .spalten > .steckbrief {
+      grid-area: auto;
+      order: 2;
+      margin-bottom: var(--abstand-5);
+    }
+    .spalten > .inhalt {
+      grid-area: auto;
+      order: 3;
+      margin-bottom: var(--abstand-5);
+      padding-right: 0;
+    }
+    .steckbrief .portraet {
+      float: left;
+      width: min(9rem, 38%);
+      box-sizing: border-box;
+      margin: 0 var(--abstand-4) var(--abstand-3) 0;
+    }
+    .steckbrief .steckbriefzier {
+      display: none;
     }
   }
 
@@ -920,6 +946,7 @@
   /* Nummer und Text stehen in zwei Spalten, damit lange Titel sauber umbrechen. */
   .inhalt li {
     display: grid;
+    break-inside: avoid;
     grid-template-columns: 2em minmax(0, 1fr);
     gap: var(--abstand-1);
     margin-bottom: var(--abstand-1);

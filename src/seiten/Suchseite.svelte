@@ -237,7 +237,7 @@
       <legend>Worin suchen</legend>
       <label><input type="radio" bind:group={umfang} value="nur_titel" /> Nur Titel</label>
       <label><input type="radio" bind:group={umfang} value="titel_und_text" /> Titel und Text</label>
-      <label class="spaeter"><input type="radio" bind:group={umfang} value="mit_notizen" disabled /> Titel, Text und Notizen <span class="leise klein">(kommt mit den Notizen)</span></label>
+      <label><input type="radio" bind:group={umfang} value="mit_notizen" /> Titel, Text und Notizen <span class="leise klein">(nur deine eigenen)</span></label>
     </fieldset>
 
     <Auswahl
@@ -439,9 +439,6 @@
   }
   legend {
     font-size: var(--text-klein);
-    color: var(--text-leise);
-  }
-  .spaeter {
     color: var(--text-leise);
   }
   .tags {

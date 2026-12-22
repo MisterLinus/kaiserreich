@@ -206,7 +206,7 @@
     top: calc(100% + var(--abstand-1));
     left: 0;
     right: 0;
-    min-width: 16rem;
+    overflow-wrap: anywhere;
     max-height: 60vh;
     overflow-y: auto;
     margin: 0;

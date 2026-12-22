@@ -255,7 +255,7 @@ pub enum Umfang {
     NurTitel,
     #[default]
     TitelUndText,
-    /// Mit den Notizen der Leser; bis es sie gibt, wie `TitelUndText`.
+    /// Dazu die eigenen Notizen aus der Lese-Ecke (0.4.7).
     MitNotizen,
 }
 
@@ -339,12 +339,14 @@ pub(super) const HOECHSTE_WERTE: usize = 300;
 
 impl Wiki<'_> {
     pub fn suche(&self, anfrage: &Suchanfrage) -> Suchergebnis {
-        self.suche_mit(anfrage, &BTreeMap::new())
+        self.suche_mit(anfrage, &BTreeMap::new(), &BTreeMap::new())
     }
 
     /// Wie [`suche`](Self::suche), dazu eigene Spitznamen je Artikel aus der
-    /// Lese-Ecke. Sie zählen wie der Titel.
-    pub fn suche_mit(&self, anfrage: &Suchanfrage, spitznamen: &BTreeMap<String, Vec<String>>) -> Suchergebnis {
+    /// Lese-Ecke. Sie zählen wie der Titel. Die eigenen `notizen` je Artikel
+    /// zählen nur, wenn die Anfrage sie verlangt.
+    pub fn suche_mit(&self, anfrage: &Suchanfrage, spitznamen: &BTreeMap<String, Vec<String>>, notizen: &BTreeMap<String, Vec<String>>) -> Suchergebnis {
+        let notizen_von = |e: &Eintrag| notizen.get(e.kennung.als_str()).filter(|_| anfrage.umfang == Umfang::MitNotizen).map_or(&[][..], Vec::as_slice);
         let suchwoerter: Vec<String> = woerter(&anfrage.text).collect();
         // Der ganze Suchtext ohne Satzzeichen: „Simour I.“ passt genau auf „Simour I“.
         let ganz = suchwoerter.join(" ");
@@ -382,6 +384,7 @@ impl Wiki<'_> {
                     (g, w)
                 })
                 .collect();
+            let notizform: Vec<String> = notizen_von(e).iter().map(|n| grundform(n)).collect();
             let mut punkte = 0.0;
             let mut im_titel = true;
             let mut passt = true;
@@ -391,6 +394,9 @@ impl Wiki<'_> {
                     beste.max(titelguete(g, &woerter, w))
                 });
                 let text = im_text.get(i).and_then(|(m, _)| m.get(&e.kennung)).copied().unwrap_or(0.0);
+                // Wie im Text: Wortanfang, und erst ab zwei Buchstaben.
+                let in_notiz = w.chars().count() > 1 && notizform.iter().any(|n| n.split(|c: char| !c.is_alphanumeric()).any(|x| x.starts_with(w.as_str())));
+                let text = if in_notiz { text.max(1.0) } else { text };
                 if titel == 0.0 && text == 0.0 {
                     passt = false;
                     break;
@@ -422,6 +428,10 @@ impl Wiki<'_> {
             .take(anzahl)
             .map(|(_, e, im_titel)| {
                 let fund = if mit_text { ausschnitt(&e.such.absaetze, &suchwoerter, &gefundene) } else { None };
+                let fund = fund.or_else(|| {
+                    let eigene: Vec<(String, bool)> = notizen_von(e).iter().map(|n| (n.clone(), false)).collect();
+                    ausschnitt(&eigene, &suchwoerter, &[]).map(|(html, g)| (format!("Deine Notiz: {html}"), g))
+                });
                 Treffer {
                     artikel: self.kurz(e),
                     kategorie: self.aufbau.kategorie(&e.typ).map(|c| c.name.clone()),

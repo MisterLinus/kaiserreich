@@ -297,11 +297,11 @@ pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage:
     for b in bereiche {
         let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
         let ergebnis = bereich_wiki(&zustand, &b, true, |w, _, bereich| {
-            // Spitznamen gelten nur für den, der sie vergeben hat: für die
+            // Spitznamen und Notizen gelten nur für den, der sie vergeben hat: für die
             // Spielleitung ihre, für einen angemeldeten Spieler seine
             // (Schritt 11). In der Spieleransicht gilt keiner.
-            let spitznamen = match spitznamen_von(&zustand) { Some(nutzer) => bereich.lese_ecke(&nutzer).map(|l| l.spitznamen).unwrap_or_default(), None => Default::default() };
-            Ok(w.suche_mit(&teil, &spitznamen))
+            let ecke = spitznamen_von(&zustand).and_then(|nutzer| bereich.lese_ecke(&nutzer).ok()).unwrap_or_default();
+            Ok(w.suche_mit(&teil, &ecke.spitznamen, &ecke.notizen_je_artikel()))
         })?;
         gesamt += ergebnis.gesamt;
         treffer.extend(ergebnis.treffer.into_iter().map(|t| Bereichstreffer { bereich: b.clone(), bereichsname: name.clone(), treffer: t }));

@@ -94,6 +94,15 @@ fn ohne_doppelte(liste: &mut Vec<String>) {
 }
 
 impl LeseEcke {
+    /// Die Texte der eigenen Notizen je Artikel, für die Suche.
+    pub fn notizen_je_artikel(&self) -> BTreeMap<String, Vec<String>> {
+        let mut aus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for n in self.notizen.iter().filter(|n| !n.artikel.is_empty()) {
+            aus.entry(n.artikel.clone()).or_default().push(n.text.clone());
+        }
+        aus
+    }
+
     /// Leeres fällt weg, Doppeltes auch. Eine Notiz behält ihren Zeitpunkt,
     /// solange sich Text und Freigabe nicht ändern.
     pub fn bereinigt(mut self, vorher: &LeseEcke) -> Self {

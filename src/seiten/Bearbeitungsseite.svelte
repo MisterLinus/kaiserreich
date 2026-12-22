@@ -1093,8 +1093,9 @@
         <span class="unsichtbar">Titel</span>
         <input bind:value={e.titel} aria-label="Titel" placeholder="Titel" />
       </label>
+      <!-- Neben dem Titel und mit fester Breite: Sonst schöbe der längere Text die Knöpfe in eine neue Zeile (0.4.7). -->
+      <p class="status" class:fehler={status === "fehler"} role="status" aria-live="polite">{statustext}</p>
       <div class="knoepfe">
-        <p class="status" class:fehler={status === "fehler"} role="status" aria-live="polite">{statustext}</p>
         <Knopf art="still" disabled={!kannZurueck} onclick={() => springe(-1)} aria-label="Im Editor rückgängig"><Zeichen name="zurueck" /></Knopf>
         <Knopf art="still" disabled={!kannWieder} onclick={() => springe(1)} aria-label="Im Editor wiederholen"><Zeichen name="wieder" /></Knopf>
         {#if z.darfVerwalten}
@@ -1788,7 +1789,10 @@
     align-items: center;
   }
   .status {
+    flex: none;
+    width: 12rem;
     margin: 0;
+    text-align: right;
     font-size: var(--text-klein);
     color: var(--text-leise);
   }
@@ -1822,7 +1826,7 @@
     gap: var(--abstand-3);
     margin-bottom: var(--abstand-3);
   }
-  .raster > label,
+  .raster > label:not(.haken),
   .zeit label,
   .feldgruppe {
     display: flex;

@@ -1238,9 +1238,30 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
     assert!(ansicht.artikel.contains_key("berta0001") && !ansicht.artikel.contains_key("weg000001"), "Gelöschtes fehlt nur in der Anzeige");
     let anfrage = suche::Suchanfrage { text: "Bär".into(), ..Default::default() };
     assert!(w.suche(&anfrage).treffer.is_empty());
-    let treffer = w.suche_mit(&anfrage, &gespeichert.spitznamen).treffer;
+    let treffer = w.suche_mit(&anfrage, &gespeichert.spitznamen, &BTreeMap::new()).treffer;
     assert_eq!(treffer.iter().map(|t| t.artikel.titel.as_str()).collect::<Vec<_>>(), ["Kurt"]);
     assert!(treffer[0].im_titel);
+}
+
+/// 0.4.7: „Titel, Text und Notizen“ findet auch, was nur in einer eigenen
+/// Notiz steht; die anderen Umfänge finden es nicht.
+#[test]
+fn die_suche_findet_eigene_notizen_nur_auf_wunsch() {
+    use crate::leseecke::{ADMIN, LeseEcke, Notiz};
+    use std::collections::BTreeMap;
+    let (_ort, b, v) = bereich_mit_welt();
+    let notiz = |artikel: &str, text: &str| Notiz { id: String::new(), artikel: artikel.into(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin: false, geaendert: "2026-01-01T00:00:00Z".parse().unwrap() };
+    let ecke = b.speichere_lese_ecke(ADMIN, LeseEcke { notizen: vec![notiz("kurt00001", "Schuldet uns <b>Xylofone</b>"), notiz("", "Xylofon ohne Artikel")], ..LeseEcke::default() }).unwrap();
+    let notizen = ecke.notizen_je_artikel();
+    let (aufbau, medien) = (b.aufbau().unwrap(), b.medien_ordner());
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let suche = |text: &str, umfang| w.suche_mit(&suche::Suchanfrage { text: text.into(), umfang, ..Default::default() }, &BTreeMap::new(), &notizen).treffer;
+    assert!(suche("xylofon", suche::Umfang::TitelUndText).is_empty());
+    assert!(suche("xylofon", suche::Umfang::NurTitel).is_empty());
+    let treffer = suche("Kurt xylofon", suche::Umfang::MitNotizen);
+    assert_eq!(treffer.iter().map(|t| t.artikel.titel.as_str()).collect::<Vec<_>>(), ["Kurt"]);
+    assert!(!treffer[0].im_titel);
+    assert_eq!(suche("xylofon", suche::Umfang::MitNotizen)[0].ausschnitt.as_deref(), Some("Deine Notiz: Schuldet uns &lt;b&gt;<mark>Xylofon</mark>e&lt;/b&gt;"));
 }
 
 #[test]

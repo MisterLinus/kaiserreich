@@ -42,7 +42,8 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
   hauptmenue/                 Bilder und Videos, die das Hauptmenü zeigt, samt
                               Effektdateien (siehe „Hintergründe des Hauptmenüs“)
     hintergruende.toml        Reihenfolge, an oder aus, Markierung
-  musik/hauptmenue/           Musik für das Hauptmenü
+  musik/hauptmenue/           Musik für das Hauptmenü; reist seit 0.4.7 mit zu
+                              den Spielern
   bildschirmschoner/          eigene Bilder und Videos des Bildschirmschoners
   entwuerfe/                  ungespeicherte Stände des Editors, je Arbeitsbereich
                               und Artikel (<Bereich>/<Kennung>.json; siehe
@@ -788,7 +789,8 @@ ausgeblendet = []        # Kennungen der Kategorien, die in der Seitenleiste feh
 unterkategorien = true   # aus: über den Kacheln steht kein Verzeichnis der Unter-Kategorien
 standardkalender = "kanka123"  # wahlweise; fehlt er, gilt der meistgenutzte Kalender
 anzeigekalender = "kanka456"   # wahlweise: Daten erscheinen in diesem Kalender statt in dem des Artikels
-gegenwart = "1252-03-22"       # wahlweise: der heutige Tag im Standardkalender, für das Alter; fehlt er, gilt das Kanka-Datum
+gegenwart = "1252-03-22"       # wahlweise: der heutige Tag im Standardkalender, für das Alter; fehlt er, gilt das Kanka-Datum.
+                               # Spieler bekommen beides immer ausgeschrieben, sofern sie den Kalender sehen (0.4.7)
 initialen = true         # Zierbuchstabe am Anfang langer Artikel
 steckbrief_im_lesemodus = false  # Bild und Steckbrief auch im Lesemodus zeigen
 allgemein_offen = false  # „Allgemein“ in der Seitenleiste aufgeklappt
@@ -1310,7 +1312,7 @@ Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile
 
 ## Kaiserle (0.4.6)
 
-- `raetselplan.dat` im Arbeitsbereich, nur bei der Spielleitung: die Lösungen je Tag mindestens 90 Tage im Voraus, was schon dran war, ausgeschlossene Artikel und der Schlüssel für die Ergebnisse. Fehlt die Datei, beginnt ein neuer Plan; eine beschädigte wird nie überschrieben.
+- `raetselplan.dat` im Arbeitsbereich, nur bei der Spielleitung: die Lösungen je Tag mindestens 90 Tage im Voraus, was schon dran war, ausgeschlossene Artikel (seit 0.4.7 mit `hakenzeit`, damit zwei Geräte ihre Haken vereinen) und der Schlüssel für die Ergebnisse. Fehlt die Datei, beginnt ein neuer Plan; eine beschädigte wird nie überschrieben.
 - `raetsel.dat` im Arbeitsbereich, nur beim Spieler, kommt mit dem Abgleich oder dem Spielerpaket: die Tage mit ihren Hinweisen und die Angaben aller ratbaren Artikel, nur aus dem, was alle sehen dürfen.
 - `.app/raetsel/fassung-<Arbeitsbereich>.dat`, nur bei der Spielleitung: dieselbe Datei, bereitgelegt zum Versand.
 - `.app/raetsel/<Konto>.json`: was dieses Konto auf diesem Gerät gespielt hat, je Arbeitsbereich, Tag und Art, dazu Tage ohne Rätsel und der letzte Abgleich mit dem Server.

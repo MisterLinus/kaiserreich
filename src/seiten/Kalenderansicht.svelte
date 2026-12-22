@@ -13,7 +13,7 @@
   import Schalter from "../design/Schalter.svelte";
   import { dateiUrl, fehlertext, ladeArtikelansicht, ladeKalenderblatt, ladeWikiuebersicht, liesKalenderdatum, meldeKalender, type Ansicht, type Bezug, type Blattjahr, type Blattmonat, type Kalenderblatt, type Termin } from "../lib/kern";
   import { leseVorlieben, merkeVorlieben, monatsfarbe, monatsraster } from "../lib/kalenderansicht";
-  import { artikelseite, kalenderansicht, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { artikelseite, artikeltitel, kalenderansicht, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -66,6 +66,8 @@
       .then((b) => {
         if (!aktuell) return;
         blatt = b;
+        // Der Tab heißt wie der Kalender, auch wenn sein Artikel nie offen war.
+        artikeltitel[artikelseite(bereich, kennung)] = b.name;
         if (geoeffnet !== kennung) {
           geoeffnet = kennung;
           markiert = null;
@@ -464,6 +466,22 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-1);
+  }
+  .feld > span {
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .feld input {
+    box-sizing: border-box;
+    width: 21rem;
+    max-width: 100%;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
   }
   .sprung {
     display: flex;

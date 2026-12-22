@@ -598,9 +598,13 @@
     flex: 1;
     min-width: 0;
   }
+  /* Schmaler Pfeil, wenig Rand: So passt „Organisationen“ auch neben einen Rollbalken. */
+  .zeile > button:first-child {
+    padding-right: var(--abstand-1);
+  }
   .pfeil {
     flex: none;
-    width: 2rem;
+    width: 1.5rem;
     justify-content: center;
     padding: 0;
     color: var(--text-leise);
@@ -608,7 +612,7 @@
   /* Ohne Unter-Kategorien bleibt der Platz frei, damit die Zahlen fluchten. */
   .luecke {
     flex: none;
-    width: 2rem;
+    width: 1.5rem;
   }
   .pfeil span {
     display: inline-block;
