@@ -164,6 +164,9 @@
   .titel {
     font-weight: 600;
   }
+  .ort {
+    white-space: nowrap;
+  }
   .ort,
   .leer {
     font-size: var(--text-klein);

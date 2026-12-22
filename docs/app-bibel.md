@@ -90,6 +90,8 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
    Fehler dürfen mit behoben werden; die Meldung nennt sie. Für alles, was
    man in der App sieht, und alles an Linus' Daten bleibt das Go Pflicht
    (E-146).
+12. **Kein Fenster ungefragt.** Claude startet die App auf Linus' PC nur nach
+   Rückfrage; Prüfungen laufen sonst im Hintergrund (E-165).
 12. **Server-Updates** nur, wenn gerade kein Abgleich läuft, und nur nach
    einem automatischen Snapshot (die letzten drei bleiben stehen).
 13. **Versionen und Releases**: Jeder Schritt einer Phase kann eine eigene

@@ -186,8 +186,11 @@
     white-space: nowrap;
   }
   .zeit {
-    flex-wrap: nowrap;
     align-items: flex-end;
+  }
+  /* Ein ganzes Datum passt hinein; ist es eng, rutschen die Felder untereinander. */
+  .zeit .angabe {
+    flex: 1 1 9.5rem;
   }
   .angabe {
     display: flex;

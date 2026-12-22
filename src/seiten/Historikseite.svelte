@@ -969,6 +969,7 @@
     position: absolute;
     z-index: 6;
     overflow: auto;
+    scrollbar-width: thin;
     border-radius: var(--ecke-2);
     pointer-events: auto;
   }
