@@ -84,7 +84,7 @@ const EIGENE_NOTIZEN: &str = include_str!(concat!("../../docs/patchnotes/", env!
 /// Frühere Patch-Notes, die neueste zuerst. Nicht jede Version wird
 /// veröffentlicht (E-155); wer mehrere überspringt, sieht nach dem Update
 /// alle. Jede neue Version trägt hier ihre Vorgängerin ein, ein Test achtet darauf.
-const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
+const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
 
 /// Die letzte veröffentlichte Version, die beim Update noch nicht notierte,
 /// woher es kam.

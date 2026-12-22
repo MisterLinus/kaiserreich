@@ -3059,6 +3059,9 @@ fn historikbaum_mit_reihen_und_eigenem_zeitstrahl() {
     let alt = w.historikbaum("althist01", &einst).unwrap();
     let reihen = |h: &super::historik::Historikansicht| h.zeilen.iter().map(|z| (z.id.clone(), z.reihe)).collect::<Vec<_>>();
     assert_eq!(reihen(&alt), [("a".into(), 0), ("c".into(), 1), ("b".into(), 2)], "ohne Reihe gilt die alte Reihenfolge");
+    let balken = |id: &str| alt.zeilen.iter().find(|z| z.id == id).unwrap();
+    assert_eq!((balken("b").unter.as_deref(), balken("b").ebene, balken("c").farbe.as_deref()), (Some("c"), 1, Some("rot")));
+    assert!(alt.zeilen.iter().all(|z| (z.von, z.bis) == (Some(0), Some(400))));
     assert_eq!(fs::read(&datei).unwrap(), vorher, "Öffnen schreibt nichts");
 
     // Leer: 100 Jahre vor und nach der Gegenwart, dann die eingetragenen Jahre.
