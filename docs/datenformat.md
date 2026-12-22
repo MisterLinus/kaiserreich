@@ -240,6 +240,10 @@ zurück an seinen Platz schieben.
   samt Absatz-Kennungen in den Artikel zurück; Beiträge bleiben, wie sie
   jetzt sind. Steht inzwischen neuer Haupttext da, wandert der seinerseits als
   früherer Text in den Papierkorb.
+- `art = "bilder"` (ab 0.4.3) sind mehrere Bilder des Medienordners in einem
+  Eintrag („Doppelte Bilder“): `inhalt/bilder/<Pfad im Medienordner>`,
+  `herkunft` nennt den Medienordner. Wiederherstellen legt jedes an seinen
+  alten Platz und überschreibt dabei nichts.
 - Wird ein Artikel endgültig gelöscht, der in Stammbäumen steht, wird er dort
   zum Platzhalter (`platz-<Kennung>`) mit seinem Namen, seinem Rahmen und
   seinen Linien.
@@ -750,6 +754,7 @@ In Wahrheit arbeitete er für die Marquise.
 | `kalender` | nur bei Kalender-Artikeln: die Regeln des Kalenders (siehe „Kalender“). Fehlen sie, gelten die Kanka-Daten unter `herkunft` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
 | `beziehungen` | Verbindungen zu anderen Artikeln: `art` (aus dem Aufbau), `ziel` (Kennung), wahlweise `name`, `zeit`, `sicht` |
+| `frueher` | ab 0.4.3: Artikel, die in diesem aufgegangen sind, je mit `kennung`, `titel` und wahlweise `sicht`. Wer noch die alte Kennung nennt, landet hier. `sicht` steht da, wenn der andere geheimer war; ohne diese Rechte bleibt der Eintrag verborgen |
 | `absaetze` | Geheimnisstufe und Gültigkeit einzelner Absätze, nach Absatz-ID. `beitrag: true` lässt hier einen Beitrag beginnen (etwa aus Kanka); er reicht bis zum nächsten Beitrag oder zur nächsten Überschrift derselben oder einer höheren Ebene und steht beim Lesen eingeklappt in einem Kasten |
 | `stand`, `schlagworte` beim Einlesen der Weltdaten | Das Weltdatum wird zum `stand`; abgeschlossene Artikel bekommen das Schlagwort `abgeschlossen` und `schlagworte_fest: true`. Der Änderungszeitpunkt bleibt |
 | `karten` | Kennungen der Karten, die unter dem Artikel stehen. Fehlt die Angabe, gelten die Karten aus Kanka (über die Ort-Nummer). Sie steht erst da, wenn im Editor Karten verknüpft oder gelöst wurden |
@@ -940,6 +945,9 @@ Gemerkte Suchen (`suchen` in den Einstellungen des Arbeitsbereichs) können
 unter `anfrage` zusätzlich `merkmale` tragen: `stand`, `bild` und `datum`
 (wahr oder falsch) und `felder` (Feld und Wert). Alles muss zugleich gelten.
 
+`keine_doppel` (ab 0.4.3, ebenda) nennt Artikelpaare als `"a+b"` (Kennungen
+sortiert), die von Hand als kein Doppel abgehakt sind. Im Spielerpaket fehlt es.
+
 Felder können zusätzlich `art = "datum"` (ein Weltdatum) und `geheim = true` (neue
 Werte zuerst nur für die Spielleitung) haben. Eine Kategorie oder
 Unter-Kategorie lässt sich nur löschen, wenn kein Artikel mehr darin steht.
@@ -1080,6 +1088,8 @@ stammbaum:
     - { personen: [kanka1234567, platz-k3j9], baum: kanka7777777 }
 ```
 
+- Eine Person kann `sicht` tragen (ab 0.4.3): Beim Zusammenführen mit einem
+  geheimeren Artikel bleibt sie im Baum für dieselben Leute verborgen wie vorher.
 - Ein Platzhalter kann `rahmen` tragen. Wird er ein Artikel, wird daraus der
   `rahmen` des Artikels.
 - `weiter` nennt eine Person oder ein Paar und den Stammbaum, in dem die Linie
@@ -1253,6 +1263,8 @@ konto = "…"
 - `resetfach`: der Kontoschlüssel, verschlossen mit einem zufälligen Geheimnis, das zusammen mit dem Fach auf dem Server liegt. Damit kann der Server bei „Passwort vergessen per Mail“ den Schlüssel herausgeben (E-110).
 
 Auf dem Server liegt `/var/lib/kaiserreich/daten/konten.json`. Je Konto stehen dort Name, Anzeigename, Gruppen, Status, E-Mail, die Akte (verschlüsselt, der Server kann sie nicht öffnen) und nur Fingerabdrücke von Prüfwert, Einladung, Rückhol-Codes, Mail-Code und Sitzungen. Der Prüfwert ist Argon2id über Passwort und ein eigenes Salz; ihn rechnet die App des Spielers, das Passwort selbst verlässt nie seinen PC. Das Geheimnis der Authenticator-App liegt dort im Klartext, sonst könnte der Server den Code nicht prüfen. `konten.json` gehört zur Rück-Sicherung, der Mailzugang (`mail.json`, `msmtp.conf`) nicht.
+
+Ab 0.4.3 räumt der Dienst alle sechs Stunden auf: Von Konten, die gelöscht sind oder fehlen, entfernt er nach 30 Tagen `cloud/<Konto>/` und `zaehler/<Konto>.txt`. Den Beginn der Frist hält `geloeschte.json` fest. Kommt ein Konto vorher zurück, verfällt sie. Ist `konten.json` unlesbar oder leer, räumt er nichts weg.
 
 ### Gemeinsames Archiv (Schritt 12c)
 

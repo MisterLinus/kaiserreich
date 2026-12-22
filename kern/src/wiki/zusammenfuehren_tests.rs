@@ -63,7 +63,7 @@ fn doppelwelt(sicht: &str) -> (tempfile::TempDir, Arbeitsbereich, Verzeichnis) {
             "",
         ),
     );
-    lege(&a, "Welt/Orte/Zeitstrahl.md", &artikel("strahl001", "Zeitstrahl", "welt", "Orte", "historik:\n  zeilen:\n  - {id: z1, artikel: nordreich1, eintraege: [bertha001, berta0001]}\n", ""));
+    lege(&a, "Welt/Orte/Zeitstrahl.md", &artikel("strahl001", "Zeitstrahl", "welt", "Orte", "historik:\n  zeilen:\n  - {id: z1, artikel: nordreich1, eintraege: [bertha001, berta0001]}\n  - {id: z2, artikel: bertha001}\n", ""));
     v.aktualisiere().unwrap();
     let ecke = LeseEcke {
         favoriten: vec![WEG.into(), BLEIBT.into()],
@@ -185,7 +185,9 @@ fn alles_zeigt_auf_den_bleibenden_und_strg_z_stellt_alles_her() {
     assert_eq!(emil.absaetze[0].text, "Emil kennt [Bertha](artikel:berta0001) und [Berta](artikel:berta0001).");
     let baum = lies(&v, "baum00001").kopf.stammbaum.unwrap();
     assert_eq!((baum.personen[0].id.as_str(), baum.linien[0].von.as_str(), baum.oberhaupt.as_deref()), (BLEIBT, BLEIBT, Some(BLEIBT)));
-    assert_eq!(lies(&v, "strahl001").kopf.historik.unwrap().zeilen[0].eintraege.len(), 1, "steht nur einmal da");
+    let strahl = lies(&v, "strahl001").kopf.historik.unwrap();
+    assert_eq!(strahl.zeilen[0].eintraege.len(), 1, "steht nur einmal da");
+    assert_eq!(strahl.zeilen[1].artikel.as_ref().unwrap().als_str(), BLEIBT, "auch der Balken selbst zieht um");
     let ecke = b.lese_ecke(ADMIN).unwrap();
     assert_eq!((ecke.favoriten, ecke.spitznamen[BLEIBT].clone()), (vec![BLEIBT.to_string()], vec!["Berti".to_string()]));
 

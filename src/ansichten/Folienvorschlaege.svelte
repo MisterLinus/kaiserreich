@@ -167,6 +167,9 @@
   }
   select {
     max-width: 100%;
+    min-height: 2rem;
+    font: inherit;
+    font-size: var(--text-klein);
   }
   .geheim {
     color: var(--akzent);
