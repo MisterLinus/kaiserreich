@@ -5,6 +5,7 @@
   // auch beim Vorführen da sind und den Artikel in einem Tab öffnen.
   import { onDestroy, untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  import Folienvorschlaege from "../ansichten/Folienvorschlaege.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Freigabewahl from "../design/Freigabewahl.svelte";
@@ -252,6 +253,8 @@
   /** Die Text-Verweise der aktuellen Folie; sie stecken in der Datei selbst. */
   let texte = $state<dc.Textverweis[]>([]);
   let textfolie = -1;
+  /** Die Liste der Vorschläge neben der Präsentation ist offen (0.4.3). */
+  let vorschlaege = $state(false);
 
   async function ladeTexte() {
     const d = dc.api(rahmen);
@@ -469,6 +472,7 @@
         {#if verwalten}
           <Knopf art="still" onclick={oeffneSprecher} disabled={!geladen}>Sprecheransicht</Knopf>
           <Knopf art={setzen ? "haupt" : "still"} aria-pressed={setzen} onclick={verweisKnopf} disabled={!geladen}><Zeichen name="verweis" /> Verweis setzen</Knopf>
+          <Knopf art={vorschlaege ? "haupt" : "still"} aria-pressed={vorschlaege} onclick={() => (vorschlaege = !vorschlaege)} disabled={!geladen || lage.vorfuehrung}>Verweise vorschlagen</Knopf>
         {/if}
       {/if}
       <Knopf art="still" onclick={alsPdf} disabled={!p || druckt || (p.art === "pptx" && !geladen)}>Als PDF speichern</Knopf>
@@ -500,36 +504,48 @@
     <iframe class="rahmen" title="PDF {p.name}" src={dateiUrl(p.datei)} bind:this={rahmen}></iframe>
     <p class="leise klein">Bei PDF-Dateien gibt es keine Verweise auf Folien und keine Bearbeitung.</p>
   {:else if p}
-    <div class="buehne" class:vollbild bind:this={buehne}>
-      <iframe class="rahmen" title="Präsentations-Editor" src={dc.DECKCRAFT_ADRESSE} allow="fullscreen; clipboard-read; clipboard-write" bind:this={rahmen}></iframe>
-      <div class="ebene" class:setzen>
-        {#if setzen}
-          <button type="button" class="klickflaeche" aria-label="Stelle für den Verweis wählen. Mit der Eingabetaste kommt die Marke in die Mitte der Folie." onclick={klickAufFolie}></button>
-        {/if}
-        {#each hierVerweise as { v, i } (i)}
-          {@const ort = marke(v)}
-          {@const a = p.artikel[v.artikel]}
-          {#if ort}
-            <button
-              type="button"
-              class="marke"
-              class:verwaist={!a}
-              style:left="{ort.left}px"
-              style:top="{ort.top}px"
-              title={a ? a.titel : "gelöschter Artikel"}
-              aria-label={a ? `Zum Artikel ${a.titel}` : "Verweis auf einen gelöschten Artikel"}
-              onclick={() => a && oeffneArtikel(v.artikel)}
-            >
-              {#if a?.bild}<img src={dateiUrl(a.bild, 240)} alt="" />{:else}{(a?.titel ?? "?").slice(0, 1).toUpperCase()}{/if}
-            </button>
+    <div class="flaeche">
+      <div class="buehne" class:vollbild bind:this={buehne}>
+        <iframe class="rahmen" title="Präsentations-Editor" src={dc.DECKCRAFT_ADRESSE} allow="fullscreen; clipboard-read; clipboard-write" bind:this={rahmen}></iframe>
+        <div class="ebene" class:setzen>
+          {#if setzen}
+            <button type="button" class="klickflaeche" aria-label="Stelle für den Verweis wählen. Mit der Eingabetaste kommt die Marke in die Mitte der Folie." onclick={klickAufFolie}></button>
           {/if}
-        {/each}
+          {#each hierVerweise as { v, i } (i)}
+            {@const ort = marke(v)}
+            {@const a = p.artikel[v.artikel]}
+            {#if ort}
+              <button
+                type="button"
+                class="marke"
+                class:verwaist={!a}
+                style:left="{ort.left}px"
+                style:top="{ort.top}px"
+                title={a ? a.titel : "gelöschter Artikel"}
+                aria-label={a ? `Zum Artikel ${a.titel}` : "Verweis auf einen gelöschten Artikel"}
+                onclick={() => a && oeffneArtikel(v.artikel)}
+              >
+                {#if a?.bild}<img src={dateiUrl(a.bild, 240)} alt="" />{:else}{(a?.titel ?? "?").slice(0, 1).toUpperCase()}{/if}
+              </button>
+            {/if}
+          {/each}
+        </div>
       </div>
+      {#if vorschlaege && verwalten && geladen && !lage.vorfuehrung}
+        <Folienvorschlaege
+          {bereich}
+          editor={() => dc.api(rahmen)}
+          ongesetzt={(text) => z.melde(text)}
+          ongelesen={() => void ladeTexte()}
+          onspringe={(folie) => void springe(folie)}
+          onschliessen={() => (vorschlaege = false)}
+        />
+      {/if}
     </div>
     <section class="verweise" aria-label="Verweise auf dieser Folie">
       <span class="leise klein">Folie {lage.folie + 1}:</span>
       {#if hierVerweise.length === 0 && texte.length === 0}<span class="leise klein">keine Verweise</span>{/if}
-      {#each texte as t (`${t.form}:${t.von}`)}
+      {#each texte as t (`${t.form}:${t.zelle ?? ""}:${t.von}`)}
         <span class="verweis">
           <span class="leise">„{t.text.trim()}“</span>
           <a href="#{artikelseite(bereich, t.kennung)}" onclick={(e) => (e.preventDefault(), oeffneArtikel(t.kennung))}>{t.titel || "Artikel"}</a>
@@ -679,9 +695,16 @@
     gap: var(--abstand-2);
     align-items: center;
   }
+  .flaeche {
+    display: flex;
+    flex: 1;
+    gap: var(--abstand-3);
+    min-height: 0;
+  }
   .buehne {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
   }
   .rahmen {

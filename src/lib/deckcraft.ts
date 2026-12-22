@@ -202,6 +202,8 @@ export function kennungAus(adresse: string): string | null {
 /** Eine markierte Textstelle im Editor. Stellen sind [Absatz, Zeichen]. */
 export interface Textstelle {
   form: number;
+  /** Bei einer Tabelle die Zelle: [Zeile, Spalte]. */
+  zelle?: [number, number];
   von: [number, number];
   bis: [number, number];
   text: string;
@@ -229,9 +231,10 @@ function textZwischen(absaetze: Absatz[], von: [number, number], bis: [number, n
   return teile.join("\n");
 }
 
-async function absaetze(d: DeckcraftApi, form: number): Promise<Absatz[]> {
-  const r = await d.execute("shape.inspect", { id: form });
-  return (r?.shape?.text?.paragraphs ?? []) as Absatz[];
+async function absaetze(d: DeckcraftApi, form: number, zelle?: [number, number]): Promise<Absatz[]> {
+  const s = (await d.execute("shape.inspect", { id: form }))?.shape;
+  const text = zelle ? s?.kind?.rows?.[zelle[0]]?.cells?.[zelle[1]]?.text : s?.text;
+  return (text?.paragraphs ?? []) as Absatz[];
 }
 
 /** Die markierte Textstelle im Editor, oder null, wenn kein Text markiert ist. */
@@ -242,13 +245,14 @@ export async function markierterText(d: DeckcraftApi): Promise<Textstelle | null
   const c = t.caret as [number, number];
   if (a[0] === c[0] && a[1] === c[1]) return null;
   const [von, bis] = frueher(a, c) ? [a, c] : [c, a];
-  const text = textZwischen(await absaetze(d, t.shape), von, bis);
-  return text.trim() ? { form: Number(t.shape), von, bis, text } : null;
+  const zelle = Array.isArray(t.cell) ? (t.cell as [number, number]) : undefined;
+  const text = textZwischen(await absaetze(d, t.shape, zelle), von, bis);
+  return text.trim() ? { form: Number(t.shape), ...(zelle ? { zelle } : {}), von, bis, text } : null;
 }
 
 /** Markiert eine Textstelle im Editor. */
 async function markiere(d: DeckcraftApi, s: Textstelle) {
-  await d.execute("text.edit", { id: s.form, at: s.von });
+  await d.execute("text.edit", { id: s.form, ...(s.zelle ? { cell: s.zelle } : {}), at: s.von });
   await d.execute("text.select", { anchor: s.von, caret: s.bis });
 }
 
@@ -269,18 +273,48 @@ export async function entlinke(d: DeckcraftApi, s: Textstelle) {
   await d.execute("text.exit", {});
 }
 
-/** Alle Text-Verweise einer Folie, in der Reihenfolge der Formen. */
-export async function textverweise(d: DeckcraftApi, folie: number): Promise<Textverweis[]> {
-  const formen = ((await d.execute("slide.inspect", { index: folie }))?.shapes ?? []) as { id: number }[];
-  const liste: Textverweis[] = [];
-  for (const f of formen) {
-    let abs: Absatz[];
-    try {
-      abs = await absaetze(d, f.id);
-    } catch {
-      continue;
+/** Ein Textfeld einer Folie: eine Form oder eine Zelle einer Tabelle. */
+interface Textfeld {
+  form: number;
+  zelle?: [number, number];
+  absaetze: Absatz[];
+}
+
+type Formangabe = { id: number; children?: Formangabe[] };
+
+/** Alle Textfelder der gezeigten Folie, auch in Gruppen und Tabellen. */
+async function textfelder(d: DeckcraftApi, folie: number): Promise<Textfeld[]> {
+  const formen = ((await d.execute("slide.inspect", { index: folie }))?.shapes ?? []) as Formangabe[];
+  const felder: Textfeld[] = [];
+  const nimm = async (f: Formangabe) => {
+    if (f.children) {
+      for (const k of f.children) await nimm(k);
+      return;
     }
-    abs.forEach((a, ai) => {
+    let form;
+    try {
+      form = (await d.execute("shape.inspect", { id: f.id }))?.shape;
+    } catch {
+      return;
+    }
+    if (form?.text?.paragraphs) felder.push({ form: f.id, absaetze: form.text.paragraphs });
+    ((form?.kind?.rows ?? []) as { cells?: { text?: { paragraphs?: Absatz[] } }[] }[]).forEach((r, y) =>
+      (r.cells ?? []).forEach((c, x) => c.text?.paragraphs && felder.push({ form: f.id, zelle: [y, x], absaetze: c.text.paragraphs })),
+    );
+  };
+  for (const f of formen) await nimm(f);
+  return felder;
+}
+
+/** Alle Text-Verweise der gezeigten Folie, in der Reihenfolge der Formen. */
+export async function textverweise(d: DeckcraftApi, folie: number): Promise<Textverweis[]> {
+  return verweiseIn(await textfelder(d, folie));
+}
+
+function verweiseIn(felder: Textfeld[]): Textverweis[] {
+  const liste: Textverweis[] = [];
+  for (const f of felder) {
+    f.absaetze.forEach((a, ai) => {
       let stelle = 0;
       let offen = null as Textverweis | null;
       for (const l of a.runs ?? []) {
@@ -290,7 +324,7 @@ export async function textverweise(d: DeckcraftApi, folie: number): Promise<Text
           offen.bis = [ai, stelle + text.length];
           offen.text += text;
         } else if (kennung) {
-          offen = { form: f.id, von: [ai, stelle], bis: [ai, stelle + text.length], text, kennung, titel: l.props?.link?.tooltip ?? "" };
+          offen = { form: f.form, ...(f.zelle ? { zelle: f.zelle } : {}), von: [ai, stelle], bis: [ai, stelle + text.length], text, kennung, titel: l.props?.link?.tooltip ?? "" };
           liste.push(offen);
         } else offen = null;
         stelle += text.length;
@@ -298,6 +332,39 @@ export async function textverweise(d: DeckcraftApi, folie: number): Promise<Text
     });
   }
   return liste;
+}
+
+/** Ein Absatz einer Folie. */
+export interface Folienabsatz {
+  form: number;
+  zelle?: [number, number];
+  absatz: number;
+  text: string;
+  /** Der Text gleicher Länge, mit Leerzeichen, wo schon ein Link liegt. */
+  frei: string;
+}
+
+/**
+ * Zeigt die Folie im Editor (nur von der gezeigten gibt er die Texte heraus)
+ * und liefert ihre Absätze und die Artikel, auf die sie schon verweist.
+ */
+export async function folientexte(d: DeckcraftApi, folie: number): Promise<{ absaetze: Folienabsatz[]; verlinkt: string[] }> {
+  await d.execute("slide.go", { index: folie });
+  const felder = await textfelder(d, folie);
+  const absaetze = felder.flatMap((f) =>
+    f.absaetze.map((a, absatz) => {
+      const laeufe = a.runs ?? [];
+      return {
+        form: f.form,
+        ...(f.zelle ? { zelle: f.zelle } : {}),
+        absatz,
+        text: laeufe.map((l) => l.text ?? "").join(""),
+        // Zeilenumbrüche im Absatz zählen wie Leerzeichen.
+        frei: laeufe.map((l) => (l.props?.link ? " ".repeat((l.text ?? "").length) : (l.text ?? "").replace(/[\n\r\v]/g, " "))).join(""),
+      };
+    }),
+  );
+  return { absaetze: absaetze.filter((a) => a.frei.trim()), verlinkt: [...new Set(verweiseIn(felder).map((v) => v.kennung))] };
 }
 
 /**
