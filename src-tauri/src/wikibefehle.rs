@@ -1006,15 +1006,24 @@ pub(crate) fn erneuere_schlagworte_einmal(zustand: &Zustand) -> Result<bool, Feh
     // erst nach einem ganzen Abgleich: Auf einem veralteten Gerät entstünden
     // sonst Konflikte mit neueren Fassungen des anderen.
     let _abgleich = crate::sperre(&zustand.geraetesperre);
-    if !crate::geraetebefehle::ist_auf_stand(zustand, &daten) {
+    if !crate::geraetebefehle::ist_auf_stand(zustand) {
         return Ok(false);
     }
     let _schreiben = crate::sperre(&zustand.schreibsperre);
+    // Wer beim Warten auf „ansehen als …“ wechselt, bekommt die gefilterte
+    // Sicht, in der sich nichts schreiben lässt: Dann zählt der Lauf nicht.
+    let spielleitung = || crate::dienstbefehle::als_spielleitung(zustand).is_ok();
+    if !spielleitung() {
+        return Ok(false);
+    }
     for eintrag in daten.arbeitsbereiche()? {
         let Ok(bereich) = eintrag.ergebnis else { continue };
         if bereich.artikel_ordner().is_dir() {
             mit_bereich(zustand, bereich.angaben.id.als_str(), |w, _, _| w.erzeuge_schlagworte())?;
         }
+    }
+    if !spielleitung() {
+        return Ok(false);
     }
     kaiserreich_kern::ablage::schreibe_atomar(&merker, b"Die automatischen Schlagworte sind neu erzeugt.\n")?;
     Ok(true)

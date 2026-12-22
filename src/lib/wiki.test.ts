@@ -31,7 +31,7 @@ describe("Wiki-Hilfen", () => {
   });
 
   it("erkennt den Überblick vor dem ersten richtigen Absatz (0.4.8)", () => {
-    for (const t of ["Lebenserwartung — ~120 Jahre", "Körpergröße — 1,50 m bis 1,90 m", "Nachkommen pro Familie: 2-3.", "Volk: Kreggler\nHeimat: Moosbart", "Nur Spielleitung", ""]) expect(istUeberblick(t), t).toBe(true);
+    for (const t of ["Lebenserwartung — ~120 Jahre", "Körpergröße — 1,50 m bis 1,90 m", "Nachkommen pro Familie: 2-3.", "Körpergröße: 1,50 m bis 1,90 m.", "Volk: Kreggler\nHeimat: Moosbart", "Nur Spielleitung", ""]) expect(istUeberblick(t), t).toBe(true);
     for (const t of ["Er war ein guter Mann: treu, tapfer und klug.", "Anna ist tot – ermordet, im eigenen Haus.", "Ein altes Haus.", "„Komm mit!“", "Die Kreggler sind das Volk, das auf dem Rücken des Titanen Moosbart entstanden ist.", "Ein langer Satz ohne Punkt, der trotzdem weit über eine kurze Zeile hinausgeht und deshalb Text ist und bleibt"]) expect(istUeberblick(t), t).toBe(false);
   });
 

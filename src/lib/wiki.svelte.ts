@@ -80,7 +80,7 @@ export function istUeberblick(text: string): boolean {
     .split("\n")
     .map((zeile) => zeile.trim())
     .filter(Boolean);
-  return zeilen.every((zeile) => zeile.length < 100 && (!/[.!?…][“”"»«)]*$/.test(zeile) || /^[^\s.!?]+(\s[^\s.!?]+){0,2}(\s[—–-]\s|:\s)[^,]*$/.test(zeile)));
+  return zeilen.every((zeile) => zeile.length < 100 && (!/[.!?…][“”"»«)]*$/.test(zeile) || /^[^\s.!?]+(\s[^\s.!?]+){0,2}(\s[—–-]\s|:\s)(?:[^,]|,(?=\d))*$/.test(zeile)));
 }
 
 /** Zierbuchstabe für den ersten Buchstaben eines Textes, oder null bei Ziffer, Zeichen und ß. */

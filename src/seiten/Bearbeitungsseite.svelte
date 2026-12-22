@@ -448,6 +448,7 @@
         ...alt,
         kennung: neueKennung,
         basis: frisch.basis,
+        bildmitte_neu: !!alt.bildmitte,
         titel,
         absaetze: alt.absaetze.map((a) => ({ ...a, id: null })),
         namen: {},
@@ -511,7 +512,8 @@
     const alt = JSON.parse(verlauf[ziel]) as Entwurf;
     springt = true;
     // Der Ausschnitt kann schon gespeichert sein: Dann muss auch der alte wieder in die Datei.
-    const bildmitte_neu = !!alt.bildmitte_neu || !!e!.bildmitte_neu;
+    const anders = alt.bild !== e!.bild || JSON.stringify(alt.bildmitte ?? null) !== JSON.stringify(e!.bildmitte ?? null);
+    const bildmitte_neu = !!alt.bildmitte_neu || !!e!.bildmitte_neu || anders;
     e = { ...alt, bildmitte_neu, basis: e!.basis, namen: e!.namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");

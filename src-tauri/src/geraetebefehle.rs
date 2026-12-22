@@ -224,11 +224,14 @@ fn hat_fremdes(l: &Lage) -> Result<bool, Fehler> {
     Ok(v["version"].as_u64().unwrap_or(0) != l.daten.geraetebasis().version || !l.daten.geraeteabgleich_eingerichtet())
 }
 
-/// Hat dieses Gerät in dieser Sitzung schon ganz abgeglichen? Ohne
-/// eingerichteten Abgleich ist es immer auf dem Stand.
-pub(crate) fn ist_auf_stand(zustand: &Zustand, daten: &Datenordner) -> bool {
+/// Hat dieses Gerät in dieser Sitzung schon ganz abgeglichen? Wo kein
+/// Abgleich möglich ist, etwa ohne Server, ist es immer auf dem Stand.
+pub(crate) fn ist_auf_stand(zustand: &Zustand) -> bool {
+    if lage(zustand).is_err() {
+        return true;
+    }
     let g = sperre(&zustand.geraete);
-    !daten.geraeteabgleich_eingerichtet() || (g.letzter_ganzer.is_some() && g.problem.is_none())
+    g.letzter_ganzer.is_some() && g.problem.is_none()
 }
 
 fn ansicht(zustand: &Zustand) -> Geraeteansicht {
