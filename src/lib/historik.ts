@@ -1,11 +1,11 @@
 // Rechnet für Historikbäume (Schritt 6): Zeitachse, Einrasten und das
 // Zurücknehmen eines Schritts. Ohne Oberfläche, damit es sich prüfen lässt.
-import type { Historikbaum, Historikzeile } from "./kern";
+import type { Historikbalken, Historikbaum, Historikzeile } from "./kern";
 import { MONATSFARBEN } from "./kalenderansicht";
 import { fuehreZusammen } from "./stammbaum";
 
-/** Höhe einer Zeile in Bildpunkten. */
-export const ZEILE_H = 52;
+/** Höhe einer Reihe in Bildpunkten. */
+export const ZEILE_H = 64;
 /** Einrasten reicht so viele Bildpunkte weit, gleich wie stark gezoomt ist. */
 export const RASTER_PX = 8;
 /** Zoom in Bildpunkten je Jahr: vom Jahrtausend bis zum einzelnen Jahr. */
@@ -63,19 +63,41 @@ export function verschiebe(zeile: Pick<Historikzeile, "von" | "bis">, teil: "gan
   return { von, bis: bis === null ? null : Math.max(bis + delta, von + 1) };
 }
 
-/** Die Zeilen in Anzeigereihenfolge verschoben: eine Zeile mit allem, was unter ihr hängt, eine Stelle hoch oder runter unter ihren Geschwistern. */
-export function rueckeZeile(zeilen: Historikzeile[], id: string, richtung: -1 | 1): Historikzeile[] {
-  const z = zeilen.find((x) => x.id === id);
-  if (!z) return zeilen;
-  const geschwister = zeilen.filter((x) => (x.unter ?? null) === (z.unter ?? null));
-  const i = geschwister.indexOf(z);
-  const nachbar = geschwister[i + richtung];
-  if (!nachbar) return zeilen;
-  const aus = [...zeilen];
-  const a = aus.indexOf(z);
-  const b = aus.indexOf(nachbar);
-  [aus[a], aus[b]] = [aus[b], aus[a]];
-  return aus;
+type Lage = Pick<Historikbalken, "id" | "reihe" | "von" | "bis">;
+
+/** Von wann bis wann ein Balken seine Reihe belegt. Ohne Zeit belegt er sie ganz. */
+function belegt(z: Pick<Lage, "von" | "bis">, heute: number | null): [number, number] {
+  if (z.von === null) return [-Infinity, Infinity];
+  return [z.von, z.bis ?? (heute === null ? Infinity : Math.max(z.von + 1, heute))];
+}
+
+/**
+ * Die nächste freie Reihe ab `ab`, damit sich Balken nie überdecken. Wo ein
+ * Balken endet, darf der nächste beginnen.
+ */
+export function freieReihe(alle: Lage[], balken: Lage, heute: number | null): number {
+  const [von, bis] = belegt(balken, heute);
+  const voll = new Set<number>();
+  for (const z of alle) {
+    if (z.id === balken.id) continue;
+    const [a, b] = belegt(z, heute);
+    if (a < bis && b > von) voll.add(z.reihe);
+  }
+  let r = Math.max(0, balken.reihe);
+  while (voll.has(r)) r++;
+  return r;
+}
+
+/** Schreibt jedem Balken die Reihe fest, in der er gerade zu sehen ist. */
+export function mitReihen(b: Historikbaum, balken: Lage[]): Historikbaum {
+  const reihe = new Map(balken.map((z) => [z.id, z.reihe]));
+  return { ...b, zeilen: (b.zeilen ?? []).map((z) => ({ ...z, reihe: reihe.get(z.id) ?? z.reihe })) };
+}
+
+/** Macht über einem Balken eine Reihe frei: Er und alles darunter rücken eine tiefer. */
+export function reiheDarueber(b: Historikbaum, id: string): Historikbaum {
+  const ab = b.zeilen?.find((z) => z.id === id)?.reihe ?? 0;
+  return { ...b, zeilen: (b.zeilen ?? []).map((z) => ((z.reihe ?? 0) >= ab ? { ...z, reihe: (z.reihe ?? 0) + 1 } : z)) };
 }
 
 /**
@@ -86,7 +108,7 @@ export function rueckeZeile(zeilen: Historikzeile[], id: string, richtung: -1 | 
 export function nimmHistorikSchrittZurueck(aktuell: Historikbaum, von: Historikbaum, nach: Historikbaum): Historikbaum {
   const gleich = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const aus: Historikbaum = { ...aktuell };
-  for (const feld of ["lebensdaten_aus", "einrasten_aus", "kalender"] as const) {
+  for (const feld of ["lebensdaten_aus", "einrasten_aus", "kalender", "anfang", "ende"] as const) {
     if (gleich(aktuell[feld], von[feld])) (aus as Record<string, unknown>)[feld] = nach[feld];
   }
   aus.zeilen = fuehreZusammen(aktuell.zeilen ?? [], von.zeilen ?? [], nach.zeilen ?? [], (z) => z.id);

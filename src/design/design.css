@@ -382,6 +382,27 @@
   }
 }
 
+/* Das Buch der Historikbäume: Rahmen und Seite liegen fest, nur die Jahre
+   und Balken laufen darüber. So bleibt es bei jedem Zoom scharf. */
+:root {
+  --buchrahmen: url("./wiki/historik/buch-dunkel.webp");
+  --buchseite: url("./wiki/historik/seite-dunkel.webp");
+  --buchband: url("./wiki/historik/band.webp");
+  --buch-falz: light-dark(#5a300a2e, #00000047);
+  --band-text: light-dark(#1c0d03, #fff6e2);
+  --band-toenung: light-dark(#ffffff, #000000);
+}
+:root[data-design="hell"] {
+  --buchrahmen: url("./wiki/historik/buch-hell.webp");
+  --buchseite: url("./wiki/historik/seite-hell.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-design]) {
+    --buchrahmen: url("./wiki/historik/buch-hell.webp");
+    --buchseite: url("./wiki/historik/seite-hell.webp");
+  }
+}
+
 /* Das Ornament als Trenner unter dem Titel und über dem Steckbrief. */
 .foliant-ornament {
   display: block;

@@ -162,8 +162,10 @@ diese neun Regeln ein:
   Ziehen ein; Verweis-Pfeile führen in den Baum, in dem eine Linie weitergeht
   (E-082).
 - **Historikbäume** sind Artikel unter Welt-Zeit › Historikbäume: Balken auf
-  einem Zeitstrahl in durchgezählten Tagen. Ein Balken ändert seinen Artikel
-  nur nach ausdrücklicher Rückfrage (E-082).
+  einem Zeitstrahl in durchgezählten Tagen, auf den Seiten eines Buchs. Erst
+  „Bearbeiten“ macht sie beweglich. Jeder Balken hat höchstens einen
+  Hauptartikel aus einer beliebigen Kategorie; dessen Zeit ändert nur der Knopf
+  „Artikel anpassen“ (E-163, ersetzt dazu E-082).
 - **Daten von außen** (Schlagworte, Weltdaten, Familien) kommen als Datei mit
   Vorschau; erst ein Klick übernimmt, Strg+Z nimmt zurück (E-015).
 - **Rückgängig** nimmt genau den eigenen Schritt zurück und lässt alles

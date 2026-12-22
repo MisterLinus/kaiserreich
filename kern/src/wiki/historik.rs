@@ -34,6 +34,8 @@ pub fn ist_historikbaum(kopf: &crate::artikel::kopf::Kopf) -> bool {
 const MARKEN: i64 = 6000;
 /// Rand vor dem ersten und nach dem letzten Balken, in Jahren.
 const RAND: i64 = 25;
+/// Ein leerer Baum zeigt so viele Jahre vor und nach der Gegenwart.
+const LEER: i64 = 100;
 
 /// Der Historikbaum zum Anzeigen.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,6 +57,9 @@ pub struct Historikansicht {
     /// Der Bereich, den die Achse zeigt.
     pub von: i64,
     pub bis: i64,
+    /// Das eingetragene Anfangs- und Endjahr des Strahls, in Worten.
+    pub anfang_text: Option<String>,
+    pub ende_text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -76,6 +81,10 @@ pub struct Historikbalken {
     pub artikel_von: Option<i64>,
     pub artikel_bis: Option<i64>,
     pub marken: Vec<Historikmarke>,
+    /// Alle weiteren Artikel des Balkens, auch die ohne Zeit.
+    pub eintraege: Vec<Bezug>,
+    /// Die Reihe, in der der Balken liegt, von oben gezählt.
+    pub reihe: u32,
     /// Der Artikel der Zeile ist gelöscht.
     pub fehlt: bool,
     pub nur_spielleitung: bool,
@@ -245,9 +254,16 @@ impl Wiki<'_> {
         }
         haenge(&baum.zeilen, None, 0, &ids, &mut reihe);
 
+        // Ohne eigene Reihe liegt ein Balken unter allen, die eine haben; hat
+        // keiner eine (Bäume bis 0.4.3), gilt damit die alte Reihenfolge.
+        let mut naechste = reihe.iter().filter_map(|(_, z)| z.reihe).max().map_or(0, |r| r.saturating_add(1));
         let zeilen: Vec<Historikbalken> = reihe
             .into_iter()
             .map(|(ebene, z)| {
+                let hoehe = z.reihe.unwrap_or_else(|| {
+                    naechste = naechste.saturating_add(1);
+                    naechste - 1
+                });
                 let eintrag = z.artikel.as_ref().and_then(|k| self.verzeichnis.finde(k));
                 let (artikel_von, artikel_bis) =
                     eintrag.map_or((None, None), |e| self.artikeltage(e));
@@ -284,6 +300,8 @@ impl Wiki<'_> {
                     artikel_von,
                     artikel_bis,
                     marken,
+                    eintraege: z.eintraege.iter().filter_map(|k| self.bezug(k)).collect(),
+                    reihe: hoehe,
                     fehlt,
                     nur_spielleitung: z.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle)
                         || eintrag.is_some_and(|e| e.nur_spielleitung),
@@ -303,10 +321,23 @@ impl Wiki<'_> {
             })
             .collect();
         tage.extend(gegenwart);
+        let ohne_balken = tage.len() <= usize::from(gegenwart.is_some());
+        let rand = if ohne_balken { LEER } else { RAND } * laenge;
         let (von, bis) = match (tage.iter().min(), tage.iter().max()) {
-            (Some(a), Some(b)) => (a - RAND * laenge, b + RAND * laenge),
-            _ => (-100 * laenge, 100 * laenge),
+            (Some(a), Some(b)) => {
+                // Ein eingetragener Anfang gilt; ein Balken davor bleibt trotzdem zu sehen.
+                let ohne_heute = || tage.iter().filter(|t| Some(**t) != gegenwart);
+                (
+                    baum.anfang.map_or(a - rand, |s| ohne_heute().min().map_or(s, |t| s.min(*t))),
+                    baum.ende.map_or(b + rand, |s| ohne_heute().max().map_or(s, |t| s.max(*t))),
+                )
+            }
+            _ => (baum.anfang.unwrap_or(-rand), baum.ende.unwrap_or(rand)),
         };
+        // Nur eine Seite eingetragen, und sie liegt hinter der anderen.
+        let bis = if bis <= von { von + 2 * rand } else { bis };
+        let jahr_text = |tag: i64| kal.and_then(|k| Some(k.jahr_in_worten(&k.datum(tag)?)));
+        let (anfang_text, ende_text) = (baum.anfang.and_then(jahr_text), baum.ende.and_then(jahr_text));
         let jahre = kal.map(|k| jahresmarken(k, von, bis)).unwrap_or_default();
 
         Ok(Historikansicht {
@@ -322,6 +353,8 @@ impl Wiki<'_> {
             gegenwart,
             von,
             bis,
+            anfang_text,
+            ende_text,
         })
     }
 
@@ -343,6 +376,11 @@ impl Wiki<'_> {
 
     /// Speichert Zeilen, Kalender und Schalter eines Historikbaums.
     pub fn speichere_historikbaum(&self, kennung: &str, mut neu: Historikbaum) -> Ergebnis<()> {
+        if let (Some(a), Some(e)) = (neu.anfang, neu.ende)
+            && e < a
+        {
+            return Err(Fehler::Kalender("Das Ende des Zeitstrahls liegt vor seinem Anfang.".into()));
+        }
         let mut gesehen = HashSet::new();
         neu.zeilen
             .retain(|z| !z.id.trim().is_empty() && gesehen.insert(z.id.clone()));
@@ -510,6 +548,37 @@ impl Wiki<'_> {
         let d = kal.lies(text).map_err(Fehler::Kalender)?;
         kal.pruefe(&d).map_err(Fehler::Kalender)?;
         kal.spanne(&d).map_err(Fehler::Kalender)
+    }
+
+    /// Nach dem endgültigen Löschen eines Artikels: Seine Balken behalten
+    /// seinen Namen. War er geheim, bleibt es der Balken auch. Liefert die
+    /// Zahl der geänderten Bäume.
+    pub fn balken_ohne_artikel(&self, artikel: &crate::artikel::Artikel) -> Ergebnis<usize> {
+        let weg = &artikel.kopf.id;
+        let mut geaendert = 0;
+        let baeume: Vec<Kennung> = self.verzeichnis.eintraege().filter(|e| e.ist_historik).map(|e| e.kennung.clone()).collect();
+        for baum in baeume {
+            let trifft = |h: &Historikbaum| h.zeilen.iter().any(|z| z.artikel.as_ref() == Some(weg));
+            if !self.verzeichnis.lies(&baum)?.kopf.historik.as_ref().is_some_and(trifft) {
+                continue;
+            }
+            geaendert += usize::from(self.aendere_artikel(baum.als_str(), |a| {
+                let Some(h) = a.kopf.historik.as_mut() else { return false };
+                for z in h.zeilen.iter_mut().filter(|z| z.artikel.as_ref() == Some(weg)) {
+                    z.artikel = None;
+                    z.name = Some(artikel.kopf.titel.clone());
+                    if artikel.kopf.sicht != Sicht::Alle {
+                        // Zwei verschiedene Freigaben: im Zweifel sieht ihn niemand.
+                        z.sicht = Some(match z.sicht.take() {
+                            Some(s) if s != Sicht::Alle && s != artikel.kopf.sicht => Sicht::Spielleiter,
+                            _ => artikel.kopf.sicht.clone(),
+                        });
+                    }
+                }
+                true
+            })?);
+        }
+        Ok(geaendert)
     }
 
     /// Schreibt die Zeit eines Artikels, etwa für „Rückgängig“.

@@ -77,6 +77,8 @@ pub struct Eintrag {
     /// Ist selbst ein Kalender (mit Regeln im Kopf oder aus Kanka).
     #[serde(skip)]
     pub ist_kalender: bool,
+    /// Trägt einen Historikbaum.
+    pub ist_historik: bool,
     /// Ein Lebewesen mit Status „tot“ oder einem Todesdatum.
     #[serde(skip)]
     pub tot: bool,
@@ -168,6 +170,7 @@ impl Eintrag {
             kanka: kanka_ordner.zip(kanka_nummer),
             karte_zu_ort,
             kalender: k.zeit.as_ref().and_then(|z| z.kalender.clone()),
+            ist_historik: k.historik.is_some(),
             ist_kalender: k.weitere.contains_key("kalender") || k.herkunft.get("daten").is_some_and(crate::kalender::ist_kanka_kalender),
             tot: ist_tot(artikel),
             zeitlos: k.zeitlos,

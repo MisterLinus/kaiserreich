@@ -273,6 +273,12 @@ pub struct Historikbaum {
     /// Der Kalender der Zeitachse; fehlt er, gilt der Standardkalender.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kalender: Option<Kennung>,
+    /// Erster Tag des Zeitstrahls; ohne Angabe richtet er sich nach den Balken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anfang: Option<i64>,
+    /// Letzter Tag des Zeitstrahls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ende: Option<i64>,
 }
 
 /// Eine Zeile im Historikbaum. Zeiten sind durchgezählte Tage (wie im Kern
@@ -300,6 +306,10 @@ pub struct Historikzeile {
     /// Von Hand zugeordnete Ereignisse und Personen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub eintraege: Vec<Kennung>,
+    /// Die Höhe des Balkens: 0 ist die oberste Reihe, mehrere Balken teilen
+    /// sich eine. Fehlt sie, gilt die Reihenfolge der Zeilen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reihe: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sicht: Option<Sicht>,
 }

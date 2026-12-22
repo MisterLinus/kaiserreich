@@ -1912,6 +1912,8 @@ export interface Historikzeile {
   von?: number | null;
   bis?: number | null;
   eintraege?: string[];
+  /** Die Reihe von oben; fehlt sie, gilt die Reihenfolge der Zeilen. */
+  reihe?: number | null;
   sicht?: unknown;
 }
 export interface Historikbaum {
@@ -1919,6 +1921,9 @@ export interface Historikbaum {
   lebensdaten_aus?: boolean;
   einrasten_aus?: boolean;
   kalender?: string | null;
+  /** Erster und letzter Tag des Zeitstrahls. */
+  anfang?: number | null;
+  ende?: number | null;
 }
 export interface Historikmarke {
   kennung: string;
@@ -1944,6 +1949,9 @@ export interface Historikbalken {
   artikel_von: number | null;
   artikel_bis: number | null;
   marken: Historikmarke[];
+  /** Alle weiteren Artikel, auch die ohne Zeit. */
+  eintraege: Bezug[];
+  reihe: number;
   fehlt: boolean;
   nur_spielleitung: boolean;
 }
@@ -1958,6 +1966,8 @@ export interface Historikansicht {
   gegenwart: number | null;
   von: number;
   bis: number;
+  anfang_text: string | null;
+  ende_text: string | null;
 }
 export const ladeHistorikbaum = (id: string, kennung: string) => invoke<Historikansicht>("wiki_historikbaum", { id, kennung });
 export const speichereHistorikbaum = (id: string, kennung: string, baum: Historikbaum) => invoke<void>("wiki_historikbaum_speichern", { id, kennung, baum });

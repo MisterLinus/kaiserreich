@@ -238,6 +238,14 @@ impl Artikel {
                 z.sicht = None;
                 z.eintraege.retain(|k| !verborgen(k.als_str()));
             }
+            // Leere Reihen fallen weg: Eine Lücke verriete, dass dort ein
+            // geheimer Balken liegt.
+            let mut reihen: Vec<u32> = h.zeilen.iter().filter_map(|z| z.reihe).collect();
+            reihen.sort_unstable();
+            reihen.dedup();
+            for z in &mut h.zeilen {
+                z.reihe = z.reihe.and_then(|r| reihen.binary_search(&r).ok()).map(|i| i as u32);
+            }
         }
 
         // In der Fassung eines Spielers ist alles, was darin steht, für ihn

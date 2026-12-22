@@ -3039,6 +3039,89 @@ fn historikbaum_anlegen_zeigen_und_speichern() {
     assert!(w.historik_tage(None, "45. G1 1211", &einst).is_err());
 }
 
+/// Umbau in 0.4.4 (H2, H5, H10, H11): Reihen, Anfang und Ende des Strahls,
+/// gelöschte Artikel. Ein Baum aus älteren Fassungen bleibt, wie er ist.
+#[test]
+fn historikbaum_mit_reihen_und_eigenem_zeitstrahl() {
+    use crate::artikel::kopf::Historikzeile;
+    let (ort, mut v, aufbau) = historikwelt();
+    let medien = ort.path().join("medien");
+    let einst = kalendereinst();
+    schreibe(
+        ort.path(),
+        "Welt-Zeit/Alt.md",
+        &artikel("althist01", "Alt", "welt-zeit", "Historikbäume", "historik:\n  zeilen:\n  - { id: a, name: A, von: 0, bis: 400 }\n  - { id: b, name: B, unter: c, von: 0, bis: 400 }\n  - { id: c, name: C, von: 0, bis: 400, farbe: rot }\n", ""),
+    );
+    v.aktualisiere().unwrap();
+    let datei = v.datei(&Kennung::parse("althist01").unwrap()).unwrap().to_path_buf();
+    let vorher = fs::read(&datei).unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let alt = w.historikbaum("althist01", &einst).unwrap();
+    let reihen = |h: &super::historik::Historikansicht| h.zeilen.iter().map(|z| (z.id.clone(), z.reihe)).collect::<Vec<_>>();
+    assert_eq!(reihen(&alt), [("a".into(), 0), ("c".into(), 1), ("b".into(), 2)], "ohne Reihe gilt die alte Reihenfolge");
+    assert_eq!(fs::read(&datei).unwrap(), vorher, "Öffnen schreibt nichts");
+
+    // Leer: 100 Jahre vor und nach der Gegenwart, dann die eingetragenen Jahre.
+    let k = w.lege_historikbaum_an("Reihen").unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let leer = w.historikbaum(k.als_str(), &einst).unwrap();
+    let heute = leer.gegenwart.unwrap();
+    assert_eq!((leer.von, leer.bis), (heute - 100 * leer.jahreslaenge, heute + 100 * leer.jahreslaenge));
+    assert!(leer.anfang_text.is_none());
+    let mut baum = leer.roh.clone();
+    let (anfang, _) = w.historik_tage(None, "900", &einst).unwrap();
+    let (_, ende) = w.historik_tage(None, "1100", &einst).unwrap();
+    (baum.anfang, baum.ende) = (Some(anfang), Some(ende));
+    let reich = |id: &str, von: &str, bis: &str| {
+        let t = |x: &str| w.historik_tage(None, x, &einst).unwrap();
+        Historikzeile { id: id.into(), artikel: Some(Kennung::parse("reich0001").unwrap()), von: Some(t(von).0), bis: Some(t(bis).1), reihe: Some(3), ..Default::default() }
+    };
+    baum.zeilen = vec![reich("erst", "910", "950"), reich("neu", "1000", "1050"), Historikzeile { id: "ohne".into(), name: Some("Ohne Reihe".into()), eintraege: vec![Kennung::parse("fest00001").unwrap()], ..Default::default() }];
+    w.speichere_historikbaum(k.als_str(), baum.clone()).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let h = w.historikbaum(k.als_str(), &einst).unwrap();
+    assert_eq!(reihen(&h), [("erst".into(), 3), ("neu".into(), 3), ("ohne".into(), 4)], "derselbe Artikel zweimal in einer Reihe");
+    assert_eq!(h.zeilen[2].eintraege[0].titel, "Krönung");
+    assert_eq!((h.von, h.anfang_text.is_some(), h.ende_text.is_some()), (anfang, true, true));
+    // Der angezeigte Text lässt sich wieder eintragen und meint dasselbe Jahr.
+    assert_eq!(w.historik_tage(None, h.anfang_text.as_deref().unwrap(), &einst).unwrap().0, anfang);
+    assert_eq!(w.historik_tage(None, h.ende_text.as_deref().unwrap(), &einst).unwrap().1, ende);
+    (baum.anfang, baum.ende) = (Some(ende), Some(anfang));
+    assert!(w.speichere_historikbaum(k.als_str(), baum).is_err(), "das Ende liegt nie vor dem Anfang");
+
+    // Endgültig gelöscht: Der Balken behält den Namen. War der Artikel
+    // geheim, bleibt auch der Balken geheim.
+    let mut reich = v.lies(&Kennung::parse("reich0001").unwrap()).unwrap();
+    reich.kopf.sicht = crate::sicht::Sicht::Spielleiter;
+    fs::remove_file(v.datei(&reich.kopf.id).unwrap()).unwrap();
+    v.aktualisiere().unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    assert_eq!(w.balken_ohne_artikel(&reich).unwrap(), 1);
+    v.aktualisiere().unwrap();
+    let h = Wiki::neu(&v, &aufbau, &medien).historikbaum(k.als_str(), &einst).unwrap();
+    assert!(h.zeilen[..2].iter().all(|z| z.titel == "Altes Reich" && z.artikel.is_none() && !z.fehlt && z.nur_spielleitung));
+}
+
+/// H11: Weder der Balken noch die Lücke, die er ließe, noch die gespeicherte
+/// Reihe verraten Spielern einen geheimen Balken.
+#[test]
+fn spieler_sehen_keine_leeren_reihen() {
+    let (ort, mut v, aufbau) = historikwelt();
+    schreibe(
+        ort.path(),
+        "Welt-Zeit/Luecke.md",
+        &artikel("luecke001", "Lücke", "welt-zeit", "Historikbäume", "historik:\n  zeilen:\n  - { id: a, name: A, von: 0, bis: 400, reihe: 1 }\n  - { id: g, name: G, von: 0, bis: 400, reihe: 2, sicht: spielleiter }\n  - { id: b, name: B, von: 0, bis: 100, reihe: 5 }\n  - { id: c, name: C, von: 200, bis: 400, reihe: 5 }\n", ""),
+    );
+    v.aktualisiere().unwrap();
+    let anna = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("annaanna").unwrap(), gruppen: vec![] };
+    let sicht = v.fuer(&anna);
+    let h = Wiki::neu(&sicht, &aufbau, &ort.path().join("medien")).historikbaum("luecke001", &kalendereinst()).unwrap();
+    assert_eq!(h.zeilen.iter().map(|z| (z.id.as_str(), z.reihe)).collect::<Vec<_>>(), [("a", 0), ("b", 1), ("c", 1)]);
+    assert_eq!(h.roh.zeilen.iter().map(|z| z.reihe).collect::<Vec<_>>(), [Some(0), Some(1), Some(1)]);
+}
+
 #[test]
 fn artikelzeit_aus_dem_balken_behaelt_die_genauigkeit_und_laesst_sich_zuruecknehmen() {
     let (ort, mut v, aufbau) = historikwelt();

@@ -196,6 +196,9 @@ pub(crate) fn nach_endgueltigem_loeschen(zustand: &Zustand, geloescht: Vec<(Stri
         if let Err(f) = mit_bereich(zustand, &bereich, |w, _, _| w.mache_zu_platzhalter(&artikel)) {
             crate::berichtbefehle::halte_fest(zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, &format!("„{}“ ließ sich in den Stammbäumen nicht zum Platzhalter machen.", artikel.kopf.titel), &f.to_string());
         }
+        if let Err(f) = mit_bereich(zustand, &bereich, |w, _, _| w.balken_ohne_artikel(&artikel)) {
+            crate::berichtbefehle::halte_fest(zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, &format!("Die Balken von „{}“ konnten in den Historikbäumen den Namen nicht behalten.", artikel.kopf.titel), &f.to_string());
+        }
     }
 }
 

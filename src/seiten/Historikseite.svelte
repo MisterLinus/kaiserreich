@@ -4,21 +4,17 @@
 </script>
 
 <script lang="ts">
-  // Ein Historikbaum (Schritt 6): Länder, Dynastien und Organisationen als
-  // Balken auf einem waagerechten Zeitstrahl. Mausrad zoomt vom Jahrtausend
-  // bis zum Jahr, Ziehen auf freier Fläche verschiebt. Die Spielleitung zieht
-  // Balken und ihre Enden; sie rasten an Jahren, Ereignissen und anderen
-  // Balken ein. Danach fragt die App, ob der Artikel die Zeit mitbekommt.
-  import Artikelwahl from "../ansichten/Artikelwahl.svelte";
+  // Ein Historikbaum als aufgeschlagenes Buch (Umbau in 0.4.4): Balken auf
+  // einem waagerechten Zeitstrahl. Mausrad zoomt vom Jahrtausend bis zum
+  // Jahr, Ziehen auf freier Fläche verschiebt in alle Richtungen. Nur nach
+  // „Bearbeiten“ legt die Spielleitung Balken an (Doppelklick, langer
+  // Fingerdruck, Knopf), zieht sie und verknüpft sie im kleinen Feld. Den
+  // Artikel ändert die App nur über „Artikel anpassen“.
+  import Balkenfeld from "../ansichten/Balkenfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import Freigabewahl from "../design/Freigabewahl.svelte";
-  import { alsFreigabe, ausFreigabe } from "../lib/freigaben.svelte";
-  import chronikbild from "../design/wiki/historik/chronik.jpg";
   import ereignisbild from "../design/wiki/historik/ereignis.png";
   import kriegbild from "../design/wiki/historik/krieg.png";
-  import pergamentDunkel from "../design/wiki/historik/pergament-dunkel.jpg";
-  import pergamentHell from "../design/wiki/historik/pergament-hell.jpg";
   import siegelbild from "../design/wiki/historik/siegel.png";
   import {
     dateiUrl,
@@ -38,18 +34,19 @@
     type Historikzeile,
     type Kurz,
   } from "../lib/kern";
-  import { MONATSFARBEN } from "../lib/kalenderansicht";
   import {
     GROESST,
     KLEINST,
     RASTER_PX,
     ZEILE_H,
     balkenfarbe,
+    freieReihe,
     jahresschritt,
+    mitReihen,
     neueZeilenId,
     nimmHistorikSchrittZurueck,
     rasteTagEin,
-    rueckeZeile,
+    reiheDarueber,
     verschiebe,
     type Rastziel,
   } from "../lib/historik";
@@ -80,6 +77,7 @@
         const alt = ausschnitte.get(`${bereich}:${kennung}`);
         if (alt) ({ links, pxJeJahr } = alt);
         else einpassen();
+        steht = true;
       }),
     );
     ladeWikiuebersicht(bereich)
@@ -87,35 +85,28 @@
       .catch(() => {});
   });
 
-  // ---------- Hell oder dunkel ----------
+  // ---------- Bearbeiten ----------
 
-  let dunkel = $state(false);
-  $effect(() => {
-    const wurzel = document.documentElement;
-    const medien = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
-    const pruefe = () => {
-      const d = wurzel.dataset.design;
-      dunkel = d === "dunkel" || (d !== "hell" && !!medien?.matches);
-    };
-    pruefe();
-    medien?.addEventListener?.("change", pruefe);
-    const beobachter = typeof MutationObserver === "function" ? new MutationObserver(pruefe) : null;
-    beobachter?.observe(wurzel, { attributes: true, attributeFilter: ["data-design"] });
-    return () => {
-      medien?.removeEventListener?.("change", pruefe);
-      beobachter?.disconnect();
-    };
-  });
+  let bearbeiten = $state(false);
+  let gewaehlt = $state<string | null>(null);
+  /** Gerade angelegt und die Zeit noch nicht selbst gesetzt: Verknüpfen übernimmt die des Artikels. */
+  let frisch = $state<string | null>(null);
+
+  function schalteBearbeiten() {
+    bearbeiten = !bearbeiten;
+    gewaehlt = null;
+    frisch = null;
+  }
 
   // ---------- Zeitachse: verschieben und zoomen ----------
 
-  /** Breite der Namensspalte links. */
-  const SPALTE = 230;
   let flaeche = $state<HTMLDivElement | null>(null);
   let breite = $state(900);
   /** Der Tag am linken Rand der Zeitachse. */
   let links = $state(0);
   let pxJeJahr = $state(4);
+  /** Erst wenn der Ausschnitt steht, merkt ihn sich die Seite. */
+  let steht = $state(false);
   const jahreslaenge = $derived(Math.max(1, baum?.jahreslaenge ?? 365));
   const pxJeTag = $derived(pxJeJahr / jahreslaenge);
   const xVon = (tag: number) => (tag - links) * pxJeTag;
@@ -132,19 +123,26 @@
   });
 
   $effect(() => {
-    if (baum) ausschnitte.set(`${bereich}:${kennung}`, { links, pxJeJahr });
+    if (baum && steht) ausschnitte.set(`${bereich}:${kennung}`, { links, pxJeJahr });
   });
 
   function einpassen() {
     if (!baum) return;
-    const w = Math.max(200, (flaeche?.clientWidth ?? 900) - SPALTE);
+    const w = Math.max(200, flaeche?.clientWidth || 900);
     const tage = Math.max(jahreslaenge, baum.bis - baum.von);
     pxJeJahr = Math.min(GROESST, Math.max(KLEINST, (w / tage) * jahreslaenge));
     links = baum.von;
   }
 
+  /** Verschiebt die Ansicht, aber nie so weit, dass der Strahl ganz verschwindet. */
+  function schiebeNach(tag: number) {
+    if (!baum) return;
+    const halb = breite / pxJeTag / 2;
+    links = Math.min(Math.max(tag, baum.von - halb), Math.max(baum.bis - halb, baum.von - halb));
+  }
+
   function zoome(faktor: number, umX?: number) {
-    const x = umX ?? (breite - SPALTE) / 2;
+    const x = umX ?? breite / 2;
     const tag = tagBei(x);
     pxJeJahr = Math.min(GROESST, Math.max(KLEINST, pxJeJahr * faktor));
     links = tag - x / (pxJeJahr / jahreslaenge);
@@ -153,9 +151,9 @@
   function rad(e: WheelEvent) {
     e.preventDefault();
     const r = flaeche?.getBoundingClientRect();
-    const x = r ? e.clientX - r.left - SPALTE : undefined;
+    const x = r ? e.clientX - r.left : undefined;
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      links += (e.shiftKey ? e.deltaY : e.deltaX) / pxJeTag;
+      schiebeNach(links + (e.shiftKey ? e.deltaY : e.deltaX) / pxJeTag);
       return;
     }
     zoome(e.deltaY < 0 ? 1.2 : 1 / 1.2, x);
@@ -164,8 +162,10 @@
   function taste(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const schritt = 80 / pxJeTag;
-    if (e.key === "ArrowLeft") links -= schritt;
-    else if (e.key === "ArrowRight") links += schritt;
+    if (e.key === "ArrowLeft") schiebeNach(links - schritt);
+    else if (e.key === "ArrowRight") schiebeNach(links + schritt);
+    else if (e.key === "ArrowUp" && flaeche) flaeche.scrollTop -= ZEILE_H;
+    else if (e.key === "ArrowDown" && flaeche) flaeche.scrollTop += ZEILE_H;
     else if (e.key === "+" || e.key === "=") zoome(1.25);
     else if (e.key === "-") zoome(0.8);
     else if (e.key === "0") einpassen();
@@ -177,7 +177,7 @@
   // Sie zeigt, wo die Ansicht im ganzen Zeitraum des Baums steht. Der Schieber
   // lässt sich ziehen, ein Klick in die Leiste springt an diese Stelle.
 
-  const sichtbar = $derived(Math.max(1, (breite - SPALTE) / pxJeTag));
+  const sichtbar = $derived(Math.max(1, breite / pxJeTag));
   /** Der ganze Zeitraum mit etwas Rand, dazu immer der sichtbare Ausschnitt. */
   const spanne = $derived.by(() => {
     if (!baum) return { von: 0, bis: 1 };
@@ -222,7 +222,7 @@
   const striche = $derived.by(() => {
     if (!baum) return [];
     const von = tagBei(-40);
-    const bis = tagBei(breite - SPALTE + 40);
+    const bis = tagBei(breite + 40);
     const passend = baum.jahre.filter((j) => j.tag >= von && j.tag <= bis);
     const mitSchritt = passend.filter((j) => j.jahr % schrittJahre === 0);
     // Zu lange Spannen: Der Kern schickt dann nur jedes zehnte oder hundertste Jahr.
@@ -259,10 +259,23 @@
     }
   }
 
-  const aendereZeile = (id: string, aendern: (z: Historikzeile) => Historikzeile) => (b: Historikbaum) => ({
+  /** Ändert Balken. Dabei bekommt jeder die Reihe fest, in der er zu sehen ist. */
+  const aendereBalken = (name: string, aendern: (b: Historikbaum) => Historikbaum) => {
+    const da = baum?.zeilen ?? [];
+    return aendere(name, (b) => aendern(mitReihen(b, da)));
+  };
+
+  /** Setzt Angaben eines Balkens und sucht ihm eine freie Reihe, wenn er sonst einen anderen verdeckt. */
+  const mitAngaben = (id: string, felder: Partial<Historikzeile>) => (b: Historikbaum) => ({
     ...b,
-    zeilen: (b.zeilen ?? []).map((z) => (z.id === id ? aendern(z) : z)),
+    zeilen: (b.zeilen ?? []).map((z) => {
+      if (z.id !== id) return z;
+      const neu = { ...z, ...felder };
+      return { ...neu, reihe: frei({ id, reihe: neu.reihe ?? 0, von: neu.von ?? null, bis: neu.bis ?? null }) };
+    }),
   });
+
+  const frei = (balken: { id: string; reihe: number; von: number | null; bis: number | null }) => freieReihe(baum?.zeilen ?? [], balken, baum?.gegenwart ?? null);
 
   // ---------- Balken ziehen ----------
 
@@ -270,15 +283,19 @@
     id: string;
     teil: "ganz" | "anfang" | "ende";
     startX: number;
+    startY: number;
+    reihe: number;
     von: number | null;
     bis: number | null;
     bewegt: boolean;
   };
   let ziehen = $state<Ziehen | null>(null);
   /** Vorschau während des Ziehens. */
-  let vorschau = $state<{ id: string; von: number | null; bis: number | null } | null>(null);
+  let vorschau = $state<{ id: string; reihe: number; von: number | null; bis: number | null } | null>(null);
   let hilfe = $state<number | null>(null);
-  let schwenk: { x: number; links: number } | null = null;
+  let schwenk: { x: number; y: number; links: number; oben: number } | null = null;
+  /** Langer Fingerdruck auf freier Fläche legt einen Balken an. */
+  let druck: ReturnType<typeof setTimeout> | undefined;
   let schwenkt = $state(false);
 
   function rastziele(ohne: string): Rastziel[] {
@@ -304,25 +321,32 @@
   }
 
   function balkenRunter(e: PointerEvent, z: Historikbalken, teil: Ziehen["teil"]) {
-    if (!spielleitung || e.button !== 0 || z.von === null) return;
+    if (!bearbeiten || e.button !== 0 || z.von === null) return;
     e.stopPropagation();
     fange(e);
-    ziehen = { id: z.id, teil, startX: e.clientX, von: z.von, bis: z.bis, bewegt: false };
+    ziehen = { id: z.id, teil, startX: e.clientX, startY: e.clientY, reihe: z.reihe, von: z.von, bis: z.bis, bewegt: false };
   }
 
   function bewege(e: PointerEvent) {
     if (schwenk) {
-      links = schwenk.links - (e.clientX - schwenk.x) / pxJeTag;
+      const [dx, dy] = [e.clientX - schwenk.x, e.clientY - schwenk.y];
+      if (Math.hypot(dx, dy) > 8) clearTimeout(druck);
+      schiebeNach(schwenk.links - dx / pxJeTag);
+      if (flaeche) flaeche.scrollTop = schwenk.oben - dy;
       return;
     }
     if (!ziehen || !baum) return;
-    const dx = e.clientX - ziehen.startX;
-    if (!ziehen.bewegt && Math.abs(dx) < 3) return;
+    let dx = e.clientX - ziehen.startX;
+    const dy = e.clientY - ziehen.startY;
+    if (!ziehen.bewegt && Math.abs(dx) < 3 && Math.abs(dy) < 6) return;
     ziehen.bewegt = true;
+    const reihe = ziehen.teil === "ganz" ? Math.max(0, ziehen.reihe + Math.round(dy / ZEILE_H)) : ziehen.reihe;
+    // Nur in eine andere Reihe gezogen: Ein kleiner Schlenker ändert die Zeit nicht.
+    if (reihe !== ziehen.reihe && Math.abs(dx) < RASTER_PX * 2 && !e.altKey) dx = 0;
     const delta = Math.round(dx / pxJeTag);
     let neu = verschiebe({ von: ziehen.von, bis: ziehen.bis }, ziehen.teil, delta);
     hilfe = null;
-    if (!e.altKey && !baum.roh.einrasten_aus) {
+    if (dx !== 0 && !e.altKey && !baum.roh.einrasten_aus) {
       const reichweite = RASTER_PX / pxJeTag;
       const ziele = rastziele(ziehen.id);
       // Ganz verschoben: Es rastet das Ende ein, das näher an einem Ziel liegt.
@@ -340,10 +364,11 @@
         hilfe = best.tag;
       }
     }
-    vorschau = { id: ziehen.id, ...neu };
+    vorschau = { id: ziehen.id, ...neu, reihe: frei({ id: ziehen.id, reihe, ...neu }) };
   }
 
   async function loslassen() {
+    clearTimeout(druck);
     if (schwenk) {
       schwenk = null;
       schwenkt = false;
@@ -352,33 +377,66 @@
     const z = ziehen;
     const v = vorschau;
     ziehen = null;
-    vorschau = null;
     hilfe = null;
-    if (!z?.bewegt || !v || !baum) return;
-    if (v.von === z.von && v.bis === z.bis) return;
-    const zeile = baum.zeilen.find((x) => x.id === z.id);
-    await aendere("Balken verschoben", aendereZeile(z.id, (x) => ({ ...x, von: v.von, bis: v.bis })));
-    // Hat die Zeile einen Artikel, dessen Zeit nun abweicht: nachfragen.
-    if (zeile?.artikel && !zeile.fehlt && (v.von !== zeile.artikel_von || v.bis !== zeile.artikel_bis)) {
-      artikelFrage = { kennung: zeile.artikel.kennung, titel: zeile.artikel.titel, von: v.von, bis: v.bis };
+    if (z && !z.bewegt) gewaehlt = z.id;
+    if (z?.bewegt && v && (v.von !== z.von || v.bis !== z.bis || v.reihe !== z.reihe)) {
+      if (v.von !== z.von || v.bis !== z.bis) frisch = null;
+      await aendereBalken("Balken verschoben", mitAngaben(z.id, { von: v.von, bis: v.bis, reihe: v.reihe }));
     }
+    vorschau = null;
   }
 
   function flaecheRunter(e: PointerEvent) {
     if (e.button !== 0) return;
-    schwenk = { x: e.clientX, links };
+    schwenk = { x: e.clientX, y: e.clientY, links, oben: flaeche?.scrollTop ?? 0 };
     schwenkt = true;
     fange(e);
+    clearTimeout(druck);
+    if (bearbeiten && e.pointerType === "touch") {
+      const ort = stelle(e);
+      druck = setTimeout(() => {
+        schwenk = null;
+        schwenkt = false;
+        void legeAn(ort.tag, ort.reihe);
+      }, 550);
+    }
   }
+
+  // ---------- Balken anlegen ----------
+
+  /** Tag und Reihe unter dem Zeiger. */
+  function stelle(e: MouseEvent) {
+    const r = blatt?.getBoundingClientRect();
+    return { tag: tagBei(e.clientX - (r?.left ?? 0)), reihe: Math.max(0, Math.floor((e.clientY - (r?.top ?? 0)) / ZEILE_H)) };
+  }
+  let blatt = $state<HTMLDivElement | null>(null);
+
+  async function legeAn(tag: number, reihe: number) {
+    if (!baum) return;
+    const jahre = baum.jahre.map((j) => ({ tag: j.tag, art: "jahr" as const }));
+    const zumJahr = (t: number) => (baum!.roh.einrasten_aus ? Math.round(t) : rasteTagEin(Math.round(t), jahre, Math.max(jahreslaenge, 60 / pxJeTag)).tag);
+    // Vor dem ersten Tag eines Kalenders gibt es kein Datum.
+    const erster = jahre.length && jahre[0].tag > baum.von + jahreslaenge ? jahre[0].tag : -Infinity;
+    const von = Math.max(erster, zumJahr(tag));
+    const dauer = Math.max(1, Math.round(140 / pxJeJahr)) * jahreslaenge;
+    const bis = Math.max(von + 1, zumJahr(von + dauer) - 1);
+    const id = neueZeilenId();
+    const farbe = null;
+    await aendereBalken("Balken angelegt", (b) => ({ ...b, zeilen: [...(b.zeilen ?? []), { id, von, bis, farbe, reihe: frei({ id, reihe, von, bis }) }] }));
+    if (!baum?.zeilen.some((z) => z.id === id)) return;
+    frisch = id;
+    gewaehlt = id;
+  }
+
+  /** Der Knopf „Balken“: mitten in die Ansicht, in die erste freie Reihe. */
+  const legeInDieMitte = () => legeAn(tagBei(breite / 2 - 70), Math.ceil((flaeche?.scrollTop ?? 0) / ZEILE_H));
 
   // ---------- Artikel mitändern ----------
 
-  let artikelFrage = $state<{ kennung: string; titel: string; von: number | null; bis: number | null } | null>(null);
-
-  async function artikelMitaendern() {
-    const f = artikelFrage;
-    artikelFrage = null;
-    if (!f) return;
+  /** Gibt dem Artikel die Zeit seines Balkens. Nur auf ausdrücklichen Klick (H12). */
+  async function passeArtikelAn(b: Historikbalken) {
+    if (!b.artikel) return;
+    const f = { kennung: b.artikel.kennung, titel: b.artikel.titel, von: b.von, bis: b.bis };
     try {
       const alt = await setzeArtikelzeitAusTagen(bereich, f.kennung, f.von, f.bis);
       await lade();
@@ -393,79 +451,91 @@
     }
   }
 
-  // ---------- Zeilen ----------
+  // ---------- Das kleine Feld ----------
 
-  let hinzufuegen = $state(false);
-  let neuerName = $state("");
-  let gewaehlt = $state<string | null>(null);
   const zeile = $derived(gewaehlt ? (baum?.zeilen.find((x) => x.id === gewaehlt) ?? null) : null);
   const rohzeile = $derived(gewaehlt ? (baum?.roh.zeilen?.find((x) => x.id === gewaehlt) ?? null) : null);
-  let zeitVon = $state("");
-  let zeitBis = $state("");
-  let zeitFehler = $state<string | null>(null);
+  let rollt = $state(0);
 
-  $effect(() => {
-    void gewaehlt;
-    zeitFehler = null;
-    const t = zeile?.zeit_text ?? "";
-    // Vorbelegt mit dem, was der Balken jetzt zeigt.
-    const m = /^(.*) bis (.*)$/.exec(t);
-    zeitVon = m ? m[1] : t.startsWith("seit ") ? t.slice(5) : "";
-    zeitBis = m ? m[2] : t.startsWith("bis ") ? t.slice(4) : "";
+  /** Unter dem Balken, sonst darüber; ist beides zu knapp, auf der anderen Seite. */
+  const feldort = $derived.by(() => {
+    if (!zeile) return "";
+    const hoehe = flaeche?.clientHeight || 600;
+    const w = Math.min(340, breite - 16);
+    const oben = ACHSE + (vorschau?.id === zeile.id ? vorschau.reihe : zeile.reihe) * ZEILE_H - rollt;
+    const x1 = zeile.von === null ? 0 : xVon(zeile.von);
+    const x2 = zeile.von === null ? 200 : xVon(balkenEnde(zeile, zeile) ?? zeile.von);
+    const drunter = hoehe - oben - ZEILE_H - 8;
+    const drueber = oben - 8;
+    const x = Math.max(8, Math.min(x1, breite - w - 8));
+    if (drunter >= 380 || (drunter >= 300 && drunter >= drueber)) return `left:${x}px;width:${w}px;top:${Math.max(8, oben + ZEILE_H)}px;max-height:${Math.min(hoehe - 16, drunter)}px`;
+    if (drueber >= 300) return `left:${x}px;width:${w}px;bottom:${Math.max(8, hoehe - oben)}px;max-height:${Math.min(hoehe - 16, drueber)}px`;
+    const mitte = (Math.max(0, x1) + Math.min(breite, x2)) / 2;
+    return `${mitte < breite / 2 ? "right" : "left"}:8px;width:${w}px;top:8px;max-height:${hoehe - 16}px`;
   });
 
-  async function nimmArtikelAuf(a: Kurz) {
-    hinzufuegen = false;
+  async function verknuepfe(b: Historikbalken, a: Kurz) {
     try {
-      const neu = await neueHistorikzeile(bereich, a.kennung);
-      await aendere(`„${a.titel}“ aufgenommen`, (b) => ({ ...b, zeilen: [...(b.zeilen ?? []), neu] }));
-      if (neu.von == null && neu.bis == null) z.melde(`„${a.titel}“ hat noch keine Zeit. Über das Zahnrad an der Zeile lässt sie sich eintragen.`);
+      const vom = await neueHistorikzeile(bereich, a.kennung);
+      // Ein frischer Balken springt auf die Zeit des Artikels, eine selbst gesetzte bleibt.
+      const springt = vom.von != null && (frisch === b.id || b.von === null);
+      await aendereBalken(`„${a.titel}“ verknüpft`, mitAngaben(b.id, { artikel: a.kennung, ...(springt ? { von: vom.von, bis: vom.bis ?? null } : {}) }));
+      if (springt) (zeige(vom.von!, vom.bis ?? null), (frisch = null));
     } catch (f) {
       z.melde(fehlertext(f));
     }
   }
 
-  async function neueZeileMitNamen() {
-    const name = neuerName.trim();
-    if (!name) return;
-    hinzufuegen = false;
-    neuerName = "";
-    await aendere(`„${name}“ aufgenommen`, (b) => ({ ...b, zeilen: [...(b.zeilen ?? []), { id: neueZeilenId(), name }] }));
+  /** Rückt die Ansicht nur dann, wenn der Balken sonst nicht zu sehen wäre. */
+  function zeige(von: number, bis: number | null) {
+    if (xVon(von) > breite - 60 || xVon(bis ?? baum?.gegenwart ?? von) < 60) schiebeNach(von - (breite * 0.25) / pxJeTag);
   }
 
-  async function setzeZeit(id: string) {
-    if (!baum) return;
+  const loese = (b: Historikbalken) => aendereBalken("Verknüpfung gelöst", mitAngaben(b.id, { artikel: null, name: b.fehlt ? (rohzeile?.name ?? null) : b.titel }));
+
+  const achsenkalender = () => baum?.roh.kalender ?? baum?.kalender?.kennung ?? null;
+
+  /** Liefert, was an der Eingabe nicht stimmt, sonst nichts. */
+  async function setzeZeit(id: string, textVon: string, textBis: string): Promise<string | null> {
     try {
-      const von = zeitVon.trim() ? await historikTage(bereich, baum.roh.kalender ?? baum.kalender?.kennung ?? null, zeitVon) : null;
-      const bis = zeitBis.trim() ? await historikTage(bereich, baum.roh.kalender ?? baum.kalender?.kennung ?? null, zeitBis) : null;
-      zeitFehler = null;
-      await aendere("Zeit eines Balkens geändert", aendereZeile(id, (x) => ({ ...x, von: von?.[0] ?? null, bis: bis?.[1] ?? null })));
+      const von = textVon.trim() ? await historikTage(bereich, achsenkalender(), textVon) : null;
+      const bis = textBis.trim() ? await historikTage(bereich, achsenkalender(), textBis) : null;
+      if (von && bis && bis[1] < von[0]) return "Das Ende liegt vor dem Anfang.";
+      frisch = null;
+      await aendereBalken("Zeit eines Balkens geändert", mitAngaben(id, { von: von?.[0] ?? null, bis: bis?.[1] ?? null }));
+      if (von) zeige(von[0], bis?.[1] ?? null);
+      return null;
     } catch (f) {
-      zeitFehler = fehlertext(f);
+      return fehlertext(f);
     }
   }
 
-  function zeitVomArtikel(z: Historikbalken) {
-    void aendere("Zeit vom Artikel übernommen", aendereZeile(z.id, (x) => ({ ...x, von: z.artikel_von, bis: z.artikel_bis })));
-  }
-
-  function entferneZeile(id: string) {
+  function entferne(id: string) {
     gewaehlt = null;
-    void aendere("Zeile entfernt", (b) => ({
+    void aendereBalken("Balken entfernt", (b) => ({
       ...b,
       zeilen: (b.zeilen ?? []).filter((x) => x.id !== id).map((x) => (x.unter === id ? { ...x, unter: null } : x)),
     }));
   }
 
-  function nimmEintragAuf(id: string, a: Kurz) {
-    void aendere(`„${a.titel}“ zugeordnet`, aendereZeile(id, (x) => ({ ...x, eintraege: [...(x.eintraege ?? []).filter((k) => k !== a.kennung), a.kennung] })));
+  // ---------- Von wann bis wann der Strahl reicht ----------
+
+  let strahlFehler = $state<string | null>(null);
+  async function setzeStrahl(feld: "anfang" | "ende", text: string) {
+    strahlFehler = null;
+    try {
+      const tage = text.trim() ? await historikTage(bereich, achsenkalender(), text) : null;
+      const wert = tage ? tage[feld === "anfang" ? 0 : 1] : null;
+      const [a, b] = feld === "anfang" ? [wert, baum?.roh.ende] : [baum?.roh.anfang, wert];
+      if (a != null && b != null && b < a) throw { meldung: "Das Ende des Zeitstrahls liegt vor seinem Anfang." };
+      await aendere(feld === "anfang" ? "Anfang des Zeitstrahls gesetzt" : "Ende des Zeitstrahls gesetzt", (x) => ({ ...x, [feld]: wert }));
+      einpassen();
+    } catch (f) {
+      strahlFehler = fehlertext(f);
+    }
   }
 
-  function loeseEintrag(id: string, k: string) {
-    void aendere("Zuordnung gelöst", aendereZeile(id, (x) => ({ ...x, eintraege: (x.eintraege ?? []).filter((e) => e !== k) })));
-  }
-
-  /** Mögliche Oberzeilen: alle außer der Zeile selbst und denen, die schon unter ihr hängen. */
+  /** Mögliche Balken darüber: alle außer dem Balken selbst und denen, die schon unter ihr hängen. */
   function moeglicheOberzeilen(id: string): Historikbalken[] {
     const roh = baum?.roh.zeilen ?? [];
     const darunter = new Set([id]);
@@ -493,6 +563,59 @@
   }
 
   const markenbild = (m: Historikmarke) => (m.art === "krieg" ? kriegbild : ereignisbild);
+  const reihenzahl = $derived(Math.max(0, ...zeilen.map((z) => z.reihe + 1), (vorschau?.reihe ?? -1) + 1) + (bearbeiten ? 3 : 0));
+  /** Höhe der Achse mit den Jahren. */
+  const ACHSE = 44;
+
+  /** Was zu sehen ist, mit fertigen Orten: Nur das zeichnet die App, damit auch 200 Balken flüssig bleiben. */
+  const gezeichnet = $derived.by(() => {
+    const aus = zeilen.map((z, i) => {
+      const v = vorschau?.id === z.id ? vorschau : { reihe: z.reihe, von: z.von, bis: z.bis };
+      const ende = balkenEnde(z, v);
+      const ort = v.von === null || ende === null ? null : { x1: xVon(v.von), x2: Math.max(xVon(v.von) + 4, xVon(ende)) };
+      return { z, farbe: balkenfarbe(z.farbe, i), offen: v.bis === null, reihe: v.reihe, ort };
+    });
+    return aus
+      .filter((b) => !b.ort || (b.ort.x2 > -400 && b.ort.x1 < breite + 40) || b.z.marken.some((m) => xVon(m.bis ?? m.tag) > -40 && xVon(m.tag) < breite + 40))
+      .map((b) => {
+        if (!b.ort) return { ...b, links: 0, rechts: 0, innen: true, platz: 0 };
+        // Über den Rand hinaus gekürzt; so bleibt der Name beim Verschieben am Rand stehen.
+        const links = Math.max(b.ort.x1, -60);
+        const rechts = Math.max(links + 4, Math.min(b.ort.x2, breite + 60));
+        const sichtbar = Math.min(b.ort.x2, breite) - Math.max(b.ort.x1, 0) - 32;
+        const noetig = b.z.titel.length * 8.5 + (b.z.unter ? 18 : 0);
+        const naechster = Math.min(breite, ...aus.filter((x) => x.reihe === b.reihe && x.ort && x.ort.x1 >= b.ort!.x2 - 1 && x.z.id !== b.z.id).map((x) => x.ort!.x1));
+        const daneben = naechster - b.ort.x2 - 34;
+        return { ...b, links, rechts, innen: sichtbar >= noetig || daneben < Math.max(40, sichtbar), platz: daneben };
+      });
+  });
+
+  /** Tastatur auf einem Balken: Pfeile rücken ihn um ein Jahr oder eine Reihe, mit Umschalt nur sein Ende. */
+  function balkenTaste(e: KeyboardEvent, b: Historikbalken) {
+    if (!bearbeiten) return;
+    const jahr = e.key === "ArrowLeft" ? -jahreslaenge : e.key === "ArrowRight" ? jahreslaenge : 0;
+    if (jahr && b.von !== null) {
+      const neu = verschiebe(b, e.shiftKey ? "ende" : "ganz", jahr);
+      frisch = null;
+      void aendereBalken("Balken verschoben", mitAngaben(b.id, neu));
+    } else if (e.key === "ArrowDown") void aendereBalken("Balken verschoben", mitAngaben(b.id, { reihe: b.reihe + 1 }));
+    else if (e.key === "ArrowUp") {
+      // Nach oben in die nächste Reihe, in der Platz ist.
+      let r = b.reihe - 1;
+      while (r >= 0 && frei({ ...b, reihe: r }) !== r) r--;
+      if (r >= 0) void aendereBalken("Balken verschoben", mitAngaben(b.id, { reihe: r }));
+    } else if (e.key === "Delete") entferne(b.id);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function balkenKlick(e: MouseEvent, b: Historikbalken) {
+    if (!bearbeiten) {
+      if (b.artikel) oeffne(b.artikel.kennung, e);
+    } else if (e.detail === 0 || b.von === null) gewaehlt = b.id; // Tastatur; die Maus wählt beim Loslassen.
+  }
+
   const anfangsbuchstabe = (t: string) => t.trim().charAt(0).toUpperCase() || "?";
 </script>
 
@@ -505,7 +628,7 @@
       <h1 class="titelschrift">{baum?.titel ?? "…"}</h1>
     </div>
     <div class="werkzeuge">
-      {#if kalender.length > 1 && spielleitung}
+      {#if kalender.length > 1 && bearbeiten}
         <label class="feld leise klein">
           <span>Kalender</span>
           <select
@@ -522,24 +645,10 @@
       {:else if baum?.kalender}
         <span class="leise klein">{baum.kalender.titel}</span>
       {/if}
-      {#if spielleitung}
-        <Knopf
-          art="still"
-          aria-pressed={!baum?.roh.lebensdaten_aus}
-          onclick={() => void aendere(baum?.roh.lebensdaten_aus ? "Geburten und Tode eingeblendet" : "Geburten und Tode ausgeblendet", (b) => ({ ...b, lebensdaten_aus: !b.lebensdaten_aus }))}
-        >
-          {baum?.roh.lebensdaten_aus ? "Geburten und Tode zeigen" : "Geburten und Tode ausblenden"}
-        </Knopf>
-        <Knopf
-          art="still"
-          aria-pressed={!baum?.roh.einrasten_aus}
-          title="Beim Ziehen an Jahren, Ereignissen und anderen Balken einrasten. Alt gedrückt halten schaltet es kurz aus."
-          onclick={() => void aendere(baum?.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", (b) => ({ ...b, einrasten_aus: !b.einrasten_aus }))}
-        >
-          {baum?.roh.einrasten_aus ? "Einrasten einschalten" : "Einrasten ausschalten"}
-        </Knopf>
+      {#if spielleitung && baum}
+        {#if bearbeiten}<Knopf art="neben" onclick={legeInDieMitte}>Balken</Knopf>{/if}
+        <Knopf art={bearbeiten ? "haupt" : "neben"} onclick={schalteBearbeiten}>{bearbeiten ? "Fertig" : "Bearbeiten"}</Knopf>
         <label class="haken leise klein"><input type="checkbox" bind:checked={blassAus} /> Geheimes ausblenden</label>
-        <Knopf art="neben" onclick={() => (hinzufuegen = true)}>Zeile hinzufügen</Knopf>
       {/if}
       <div class="zoom">
         <Knopf art="still" aria-label="Verkleinern" onclick={() => zoome(0.8)}>−</Knopf>
@@ -549,97 +658,134 @@
     </div>
   </header>
 
+  {#if bearbeiten && baum}
+    <div class="werkzeuge zeitstrahl">
+      <label class="feld klein"><span>Zeitstrahl von</span><input value={baum.anfang_text ?? ""} aria-label="Der Zeitstrahl beginnt" placeholder="von selbst" onchange={(e) => setzeStrahl("anfang", e.currentTarget.value)} /></label>
+      <label class="feld klein"><span>bis</span><input value={baum.ende_text ?? ""} aria-label="Der Zeitstrahl endet" placeholder="von selbst" onchange={(e) => setzeStrahl("ende", e.currentTarget.value)} /></label>
+      <Knopf
+        art="still"
+        aria-pressed={!baum?.roh.lebensdaten_aus}
+        onclick={() => void aendere(baum?.roh.lebensdaten_aus ? "Geburten und Tode eingeblendet" : "Geburten und Tode ausgeblendet", (b) => ({ ...b, lebensdaten_aus: !b.lebensdaten_aus }))}
+      >
+        {baum?.roh.lebensdaten_aus ? "Geburten und Tode zeigen" : "Geburten und Tode ausblenden"}
+      </Knopf>
+      <Knopf
+        art="still"
+        aria-pressed={!baum?.roh.einrasten_aus}
+        title="Beim Ziehen an Jahren, Ereignissen und anderen Balken einrasten. Alt gedrückt halten schaltet es kurz aus."
+        onclick={() => void aendere(baum?.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", (b) => ({ ...b, einrasten_aus: !b.einrasten_aus }))}
+      >
+        {baum?.roh.einrasten_aus ? "Einrasten einschalten" : "Einrasten ausschalten"}
+      </Knopf>
+    </div>
+    {#if strahlFehler}<Hinweis art="fehler">{strahlFehler}</Hinweis>{/if}
+  {/if}
+
   {#if fehler}
     <Hinweis art="fehler">{fehler}</Hinweis>
-  {:else if baum && baum.zeilen.length === 0}
-    <div class="leer">
-      <img src={chronikbild} alt="" />
-      <p>Dieser Historikbaum ist noch leer.</p>
-      {#if spielleitung}
-        <p class="leise klein">Mit „Zeile hinzufügen“ nimmst du ein Land, eine Dynastie oder eine Organisation auf. Ein Balken übernimmt die Zeit aus seinem Artikel.</p>
-        <Knopf art="haupt" onclick={() => (hinzufuegen = true)}>Erste Zeile hinzufügen</Knopf>
-      {/if}
-    </div>
   {:else if baum}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-    <div
-      class="flaeche"
-      id="historik-{kennung}"
-      class:schwenkt
-      bind:this={flaeche}
-      style:background-image="url({dunkel ? pergamentDunkel : pergamentHell})"
-      style:--spalte="{SPALTE}px"
-      style:--zeile="{ZEILE_H}px"
-      tabindex="0"
-      role="region"
-      aria-label="Zeitstrahl. Mausrad zoomt, Ziehen verschiebt, Pfeiltasten blättern."
-      onwheel={rad}
-      onkeydown={taste}
-    >
-      <div class="achse" onpointerdown={flaecheRunter} role="presentation">
-        {#each striche as j (j.tag)}
-          <span class="strich" style:left="{SPALTE + xVon(j.tag)}px">{j.text}</span>
-        {/each}
-      </div>
-      <div class="zeilen" onpointerdown={flaecheRunter} role="presentation">
-        {#each striche as j (j.tag)}
-          <span class="gitter" style:left="{SPALTE + xVon(j.tag)}px"></span>
-        {/each}
-        {#if baum.gegenwart != null}
-          <span class="gegenwart" style:left="{SPALTE + xVon(baum.gegenwart)}px" title="Gegenwart"></span>
-        {/if}
-        {#if hilfe != null}
-          <span class="hilfslinie" style:left="{SPALTE + xVon(hilfe)}px"></span>
-        {/if}
-        {#each zeilen as z, i (z.id)}
-          {@const v = vorschau?.id === z.id ? vorschau : { von: z.von, bis: z.bis }}
-          {@const ende = balkenEnde(z, v)}
-          {@const farbe = balkenfarbe(z.farbe, i)}
-          <div class="zeile" class:geheim={z.nur_spielleitung} class:fehlt={z.fehlt}>
-            <div class="name" style:padding-left="{8 + z.ebene * 16}px">
-              {#if z.artikel}
-                <button type="button" class="titel" data-seite={artikelseite(bereich, z.artikel.kennung)} onclick={(e) => oeffne(z.artikel!.kennung, e)} onauxclick={(e) => e.button === 1 && oeffne(z.artikel!.kennung, e)}>{z.titel}</button>
-              {:else}
-                <span class="titel">{z.titel}</span>
-              {/if}
-              {#if spielleitung}
-                <button type="button" class="zahnrad" aria-label="Einstellungen für {z.titel}" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlt = z.id)}>⚙</button>
-              {/if}
-            </div>
-            {#if v.von !== null && ende !== null}
-              {@const x1 = xVon(v.von)}
-              {@const x2 = xVon(ende)}
-              <div
-                class="balken"
-                class:offen={v.bis === null}
-                class:ziehbar={spielleitung}
-                style:left="{SPALTE + x1}px"
-                style:width="{Math.max(4, x2 - x1)}px"
-                style:--farbe={farbe}
-                title="{z.titel}: {z.zeit_text}"
-                role="presentation"
-                onpointerdown={(e) => balkenRunter(e, z, "ganz")}
-              >
-                {#if spielleitung}
-                  <span class="griff links" role="presentation" onpointerdown={(e) => balkenRunter(e, z, "anfang")}></span>
-                  {#if v.bis !== null}<span class="griff rechts" role="presentation" onpointerdown={(e) => balkenRunter(e, z, "ende")}></span>{/if}
+    <div class="buch">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="flaeche"
+        id="historik-{kennung}"
+        class:schwenkt
+        bind:this={flaeche}
+        style:--zeile="{ZEILE_H}px"
+        style:--achse="{ACHSE}px"
+        tabindex="0"
+        role="region"
+        aria-label="Zeitstrahl. Mausrad zoomt, Ziehen verschiebt, Pfeiltasten blättern."
+        onwheel={rad}
+        onkeydown={taste}
+        onscroll={() => (rollt = flaeche?.scrollTop ?? 0)}
+      >
+        <div class="achse" onpointerdown={flaecheRunter} role="presentation">
+          <span class="strahl" style:left="{Math.max(-10, xVon(baum.von))}px" style:right="{Math.max(-10, breite - xVon(baum.bis))}px"></span>
+          {#each striche as j (j.tag)}
+            <span class="strich" style:left="{xVon(j.tag)}px">{j.text}</span>
+          {/each}
+        </div>
+        <!-- Für die Tastatur gibt es den Knopf „Balken“. -->
+        <div
+          class="blatt"
+          bind:this={blatt}
+          style:height="{reihenzahl * ZEILE_H}px"
+          onpointerdown={flaecheRunter}
+          ondblclick={(e) => {
+            const o = stelle(e);
+            if (bearbeiten && !(e.target as Element).closest(".balken, .ohnezeit, .marke")) void legeAn(o.tag, o.reihe);
+          }}
+          role="presentation"
+        >
+          {#each striche as j (j.tag)}
+            <span class="gitter" style:left="{xVon(j.tag)}px"></span>
+          {/each}
+          {#if baum.gegenwart != null}
+            <span class="gegenwart" style:left="{xVon(baum.gegenwart)}px" title="Gegenwart"></span>
+          {/if}
+          {#if hilfe != null}
+            <span class="hilfslinie" style:left="{xVon(hilfe)}px"></span>
+          {/if}
+          {#each gezeichnet as { z, farbe, offen, reihe, ort, links: x1, rechts: x2, innen, platz } (z.id)}
+            {@const oben = reihe * ZEILE_H}
+            {@const klickbar = bearbeiten || !!z.artikel}
+            {@const seite = z.artikel && !bearbeiten ? artikelseite(bereich, z.artikel.kennung) : undefined}
+            {@const hinweis = `${z.titel}: ${z.zeit_text}${z.unter ? `, unter ${baum.zeilen.find((o) => o.id === z.unter)?.titel ?? ""}` : ""}`}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <svelte:element
+              this={klickbar ? "button" : "div"}
+              type={klickbar ? "button" : undefined}
+              class={ort ? "balken" : "ohnezeit"}
+              class:ziehbar={bearbeiten}
+              class:klickbar
+              class:gewaehlt={bearbeiten && gewaehlt === z.id}
+              class:geheim={z.nur_spielleitung}
+              class:fehlt={z.fehlt}
+              style:left="{ort ? x1 : 12}px"
+              style:width={ort ? `${x2 - x1}px` : undefined}
+              style:top="{oben + 28}px"
+              style:--farbe={farbe}
+              title={hinweis}
+              aria-label={bearbeiten ? `${z.titel} bearbeiten` : klickbar ? z.titel : undefined}
+              data-seite={seite}
+              onpointerdown={(e: PointerEvent) => balkenRunter(e, z, "ganz")}
+              onclick={(e: MouseEvent) => balkenKlick(e, z)}
+              onauxclick={(e: MouseEvent) => e.button === 1 && balkenKlick(e, z)}
+              onkeydown={(e: KeyboardEvent) => balkenTaste(e, z)}
+            >
+              {#if ort}
+                <span class="band" class:offen={offen && ort.x2 <= breite} style:background-position-x="{ort.x1 - x1}px"></span>
+                {#if innen}
+                  <span class="titel" style:left="{Math.max(0, -x1) + (ort.x1 > -16 ? 18 : 8)}px" style:right="{Math.max(0, x2 - breite) + (offen ? 4 : 16)}px">{#if z.unter}<span aria-hidden="true">↳ </span>{/if}{z.titel}</span>
                 {/if}
-              </div>
-              <span class="siegel" style:left="{SPALTE + x1}px" style:--farbe={farbe}><span class="toenung" style:mask-image="url({siegelbild})"></span><img src={siegelbild} alt="" draggable="false" /></span>
-              {#if v.bis !== null}
-                <span class="siegel" style:left="{SPALTE + x2}px" style:--farbe={farbe}><span class="toenung" style:mask-image="url({siegelbild})"></span><img src={siegelbild} alt="" draggable="false" /></span>
+                {#if bearbeiten}
+                  <span class="griff links" role="presentation" onpointerdown={(e) => balkenRunter(e, z, "anfang")}></span>
+                  {#if !offen}<span class="griff rechts" role="presentation" onpointerdown={(e) => balkenRunter(e, z, "ende")}></span>{/if}
+                {/if}
+              {:else}
+                {z.titel} · noch ohne Zeit
               {/if}
-            {:else}
-              <span class="ohnezeit leise klein" style:left="{SPALTE + 12}px">noch ohne Zeit</span>
+            </svelte:element>
+            {#if ort}
+              {#if !innen}
+                <span class="titel daneben" class:fehlt={z.fehlt} style:left="{ort.x2 + 18}px" style:top="{oben + 28}px" style:max-width="{platz}px">{#if z.unter}<span aria-hidden="true">↳ </span>{/if}{z.titel}</span>
+              {/if}
+              {#each offen ? [ort.x1] : [ort.x1, ort.x2] as x, i (i)}
+                {#if x > -20 && x < breite + 20}
+                  <span class="siegel" style:left="{x}px" style:top="{oben + 29}px" style:--farbe={farbe}><span class="toenung" style:mask-image="url({siegelbild})"></span><img src={siegelbild} alt="" draggable="false" /></span>
+                {/if}
+              {/each}
             {/if}
             {#each z.marken as m (`${m.kennung}:${m.art}`)}
               {#if m.bis != null}
-                <span class="dauer" style:left="{SPALTE + xVon(m.tag)}px" style:width="{Math.max(2, xVon(m.bis) - xVon(m.tag))}px"></span>
+                <span class="dauer" style:left="{Math.max(-10, xVon(m.tag))}px" style:top="{oben + 23}px" style:width="{Math.max(2, Math.min(breite + 10, xVon(m.bis)) - Math.max(-10, xVon(m.tag)))}px"></span>
               {/if}
               <button
                 type="button"
                 class="marke {m.art}"
-                style:left="{SPALTE + xVon(m.tag)}px"
+                style:left="{xVon(m.tag)}px"
+                style:top="{oben + 3}px"
                 title="{m.titel}: {m.text}"
                 aria-label="{m.titel}: {m.text}"
                 data-seite={artikelseite(bereich, m.kennung)}
@@ -663,15 +809,47 @@
                 {/if}
               </button>
             {/each}
-          </div>
-        {/each}
+          {/each}
+        </div>
       </div>
+      {#if baum.zeilen.length === 0}
+        <div class="leer">
+          <p>{bearbeiten ? "Doppelklick auf eine freie Stelle legt einen Balken an. Mit dem Finger hältst du sie gedrückt." : "Dieser Historikbaum ist noch leer."}</p>
+          {#if spielleitung && !bearbeiten}<p>Mit „Bearbeiten“ legst du Balken an und verknüpfst sie mit Artikeln.</p>{/if}
+        </div>
+      {/if}
+      <div class="rahmen"></div>
+      {#if bearbeiten && zeile && rohzeile && !ziehen}
+        {@const b = zeile}
+        <div class="feldplatz">
+          <div class="feldhalter" style={feldort}>
+            {#key b.id}
+              <Balkenfeld
+                {bereich}
+                balken={b}
+                roh={rohzeile}
+                oberzeilen={moeglicheOberzeilen(b.id)}
+                neu={frisch === b.id}
+                onaendern={(name, felder) => void aendereBalken(name, mitAngaben(b.id, felder))}
+                onzeit={(von, bis) => setzeZeit(b.id, von, bis)}
+                onverknuepfe={(a) => verknuepfe(b, a)}
+                onloese={() => void loese(b)}
+                onzeitvomartikel={() => void aendereBalken("Zeit vom Artikel übernommen", mitAngaben(b.id, { von: b.artikel_von, bis: b.artikel_bis }))}
+                onartikelanpassen={() => void passeArtikelAn(b)}
+                onoeffne={(e) => b.artikel && oeffne(b.artikel.kennung, e)}
+                onplatz={() => void aendereBalken("Reihe frei gemacht", (x) => reiheDarueber(x, b.id))}
+                onentferne={() => entferne(b.id)}
+                onschliesse={() => (gewaehlt = null)}
+              />
+            {/key}
+          </div>
+        </div>
+      {/if}
     </div>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="leiste"
       bind:this={leiste}
-      style:margin-left="{SPALTE}px"
       role="scrollbar"
       aria-label="Position im Zeitraum"
       aria-controls="historik-{kennung}"
@@ -697,142 +875,11 @@
         onpointercancel={() => (leistenzug = null)}
       ></span>
     </div>
-    <p class="leise klein">
-      Mausrad zoomt, Umschalt und Mausrad oder Ziehen auf freier Fläche verschiebt.{spielleitung ? " Balken und ihre Enden lassen sich ziehen; Alt gedrückt halten verhindert das Einrasten." : ""}
+    <p class="leise klein hilfe">
+      Mausrad zoomt, Umschalt und Mausrad oder Ziehen auf freier Fläche verschiebt.{bearbeiten ? " Doppelklick legt einen Balken an. Balken und ihre Enden lassen sich ziehen; Alt gedrückt halten verhindert das Einrasten." : ""}
     </p>
   {/if}
 </div>
-
-{#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet)}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="hintergrund" onkeydown={(e) => e.key === "Escape" && schliessen()}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label={titel}>
-      <div class="dialogkopf">
-        <h2>{titel}</h2>
-        <Knopf art="still" aria-label="Schließen" onclick={schliessen}>×</Knopf>
-      </div>
-      {@render inhalt()}
-    </div>
-  </div>
-{/snippet}
-
-{#if hinzufuegen}
-  {#snippet hinzu()}
-    <Artikelwahl
-      {bereich}
-      beschriftung="Land, Dynastie oder Organisation suchen"
-      ohne={(baum?.zeilen ?? []).flatMap((x) => (x.artikel ? [x.artikel.kennung] : []))}
-      ohneText="steht schon im Baum"
-      onwahl={nimmArtikelAuf}
-    />
-    <form class="spalte" onsubmit={(e) => (e.preventDefault(), neueZeileMitNamen())}>
-      <label class="zeile"><span>Oder eine Zeile nur mit Namen</span><input bind:value={neuerName} aria-label="Name der neuen Zeile" /></label>
-      <div class="reihe">
-        <Knopf art="neben" type="submit" disabled={!neuerName.trim()}>Zeile anlegen</Knopf>
-      </div>
-    </form>
-  {/snippet}
-  {@render dialog("Zeile hinzufügen", () => (hinzufuegen = false), hinzu)}
-{/if}
-
-{#if zeile && rohzeile}
-  {#snippet einstellungen()}
-    {@const z = zeile!}
-    {@const r = rohzeile!}
-    <div class="spalte">
-      {#if z.artikel}
-        <div class="reihe">
-          <Knopf art="neben" data-seite={artikelseite(bereich, z.artikel!.kennung)} onclick={(e: MouseEvent) => ((gewaehlt = null), oeffne(z.artikel!.kennung, e))}>Artikel öffnen</Knopf>
-          {#if z.artikel_von !== null && (z.artikel_von !== z.von || z.artikel_bis !== z.bis)}
-            <Knopf art="still" onclick={() => zeitVomArtikel(z)}>Zeit vom Artikel übernehmen</Knopf>
-          {/if}
-        </div>
-      {:else}
-        <label class="zeile"><span>Name</span><input value={r.name ?? ""} aria-label="Name der Zeile" onchange={(e) => { const n = e.currentTarget.value; void aendere("Zeile umbenannt", aendereZeile(z.id, (x) => ({ ...x, name: n }))); }} /></label>
-      {/if}
-      <fieldset>
-        <legend>Zeit</legend>
-        <div class="reihe">
-          <label class="zeile"><span>Von</span><input bind:value={zeitVon} aria-label="Beginn" placeholder="etwa 788" /></label>
-          <label class="zeile"><span>Bis (leer: läuft noch)</span><input bind:value={zeitBis} aria-label="Ende" placeholder="etwa 3. Demes 1211" /></label>
-          <Knopf art="neben" onclick={() => setzeZeit(z.id)}>Übernehmen</Knopf>
-        </div>
-        {#if zeitFehler}<Hinweis art="fehler">{zeitFehler}</Hinweis>{/if}
-        <p class="leise klein">Das ändert nur den Balken. Den Artikel ändert die App nur, wenn du beim Ziehen „Ja“ sagst.</p>
-      </fieldset>
-      <div class="reihe">
-        <label class="zeile">
-          <span>Hängt unter</span>
-          <select value={r.unter ?? ""} aria-label="Hängt unter" onchange={(e) => { const u = e.currentTarget.value || null; void aendere("Zeile eingeordnet", aendereZeile(z.id, (x) => ({ ...x, unter: u }))); }}>
-            <option value="">Keiner anderen Zeile</option>
-            {#each moeglicheOberzeilen(z.id) as o (o.id)}<option value={o.id}>{o.titel}</option>{/each}
-          </select>
-        </label>
-        <label class="zeile">
-          <span>Farbe</span>
-          <select value={r.farbe ?? ""} aria-label="Farbe des Balkens" onchange={(e) => { const f = e.currentTarget.value || null; void aendere("Farbe geändert", aendereZeile(z.id, (x) => ({ ...x, farbe: f }))); }}>
-            <option value="">Von selbst</option>
-            {#each MONATSFARBEN as f (f.wert)}<option value={f.wert}>{f.name}</option>{/each}
-          </select>
-        </label>
-        <div class="zeile">
-          <span>Verschieben</span>
-          <div class="reihe">
-            <Knopf art="still" aria-label="Nach oben" onclick={() => void aendere("Zeile verschoben", (b) => ({ ...b, zeilen: rueckeZeile(b.zeilen ?? [], z.id, -1) }))}>↑</Knopf>
-            <Knopf art="still" aria-label="Nach unten" onclick={() => void aendere("Zeile verschoben", (b) => ({ ...b, zeilen: rueckeZeile(b.zeilen ?? [], z.id, 1) }))}>↓</Knopf>
-          </div>
-        </div>
-      </div>
-      <label class="haken">
-        <input
-          type="checkbox"
-          checked={!!r.sicht && r.sicht !== "alle"}
-          onchange={(e) => { const geheim = e.currentTarget.checked; void aendere(geheim ? "Zeile geheim" : "Zeile für alle", aendereZeile(z.id, (x) => ({ ...x, sicht: geheim ? "spielleiter" : null }))); }}
-        />
-        Nur für die Spielleitung
-      </label>
-      <Freigabewahl
-        geheim={!!r.sicht && r.sicht !== "alle"}
-        freigabe={alsFreigabe(r.sicht)}
-        beschriftung="Die Zeile trotzdem sehen"
-        onaendern={(fg) => void aendere("Freigabe der Zeile geändert", aendereZeile(z.id, (x) => ({ ...x, sicht: ausFreigabe(fg) })))}
-      />
-      <fieldset>
-        <legend>Ereignisse auf diesem Balken</legend>
-        {#if (r.eintraege ?? []).length === 0}<p class="leise klein">Noch keine. Kriege, Ereignisse und Personen ordnest du hier von Hand zu.</p>{/if}
-        <ul class="liste">
-          {#each r.eintraege ?? [] as k (k)}
-            {@const m = z.marken.find((x) => x.kennung === k)}
-            <li>
-              <span>{m?.titel ?? artikeltitel[`artikel:${bereich}:${k}`] ?? k}{m ? ` · ${m.text}` : " · ohne Zeit oder ausgeblendet"}</span>
-              <Knopf art="still" onclick={() => loeseEintrag(z.id, k)}>Lösen</Knopf>
-            </li>
-          {/each}
-        </ul>
-        <Artikelwahl {bereich} beschriftung="Ereignis, Krieg oder Person zuordnen" ohne={r.eintraege ?? []} ohneText="schon zugeordnet" onwahl={(a) => nimmEintragAuf(z.id, a)} />
-      </fieldset>
-      <div class="reihe">
-        <Knopf art="still" onclick={() => entferneZeile(z.id)}>Aus dem Historikbaum nehmen</Knopf>
-      </div>
-    </div>
-  {/snippet}
-  {@render dialog(zeile.titel, () => (gewaehlt = null), einstellungen)}
-{/if}
-
-{#if artikelFrage}
-  {#snippet frage()}
-    {@const f = artikelFrage!}
-    <div class="spalte">
-      <p>Soll der Artikel „{f.titel}“ die neue Zeit des Balkens auch bekommen?</p>
-      <p class="leise klein">Er behält dabei seine Genauigkeit: Stand dort nur ein Jahr, steht danach wieder nur ein Jahr. Strg+Z nimmt es zurück.</p>
-      <div class="reihe ende">
-        <Knopf art="still" onclick={() => (artikelFrage = null)}>Nein, nur der Balken</Knopf>
-        <Knopf art="haupt" onclick={artikelMitaendern}>Ja, Artikel ändern</Knopf>
-      </div>
-    </div>
-  {/snippet}
-  {@render dialog("Artikel mitändern?", () => (artikelFrage = null), frage)}
-{/if}
 
 <style>
   .historik {
@@ -854,50 +901,99 @@
     font-family: var(--schrift-titel);
     font-size: var(--text-gross);
   }
-  h2 {
-    margin: 0;
-    font-family: var(--schrift-titel);
-  }
   p {
     margin: 0;
   }
   .werkzeuge,
-  .zoom,
-  .reihe {
+  .zoom {
     display: flex;
     flex-wrap: wrap;
     gap: var(--abstand-2);
     align-items: center;
-  }
-  .reihe.ende {
-    justify-content: flex-end;
   }
   .feld {
     display: inline-flex;
     gap: var(--abstand-1);
     align-items: center;
   }
-  .leer {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-3);
-    align-items: center;
-    padding: var(--abstand-5);
-    text-align: center;
+  .hilfe {
+    user-select: none;
   }
-  .leer img {
-    width: min(40rem, 100%);
-    border-radius: var(--ecke-2);
-    box-shadow: var(--schatten-2);
+  .feld input {
+    width: 9rem;
   }
-  .flaeche {
+  .zeitstrahl {
+    padding-block: var(--abstand-1);
+  }
+  /* Das Buch liegt fest: Kachel unten, Rahmen oben, dazwischen Jahre und Balken. */
+  .buch {
+    --falz: linear-gradient(90deg, transparent calc(50% - 45px), var(--buch-falz) 50%, transparent calc(50% + 45px));
+    --dicke: 0.5;
+    --seite: 52px;
+    --kopf: 17px;
+    --fuss: 25px;
     position: relative;
     flex: 1;
-    overflow: hidden auto;
-    border: var(--rahmen) solid var(--rand);
+    min-height: 0;
+    overflow: hidden;
+    border-radius: var(--ecke-1);
+    background:
+      var(--falz),
+      var(--buchseite) 0 0 / 512px;
+    box-shadow: var(--schatten-2);
+  }
+  .rahmen {
+    position: absolute;
+    inset: 0;
+    border: 0 solid transparent;
+    border-image: var(--buchrahmen) 150 190 / calc(150px * var(--dicke)) calc(190px * var(--dicke)) round;
+    pointer-events: none;
+  }
+  @media (max-width: 900px) {
+    .buch {
+      --dicke: 0.28;
+      --seite: 28px;
+      --kopf: 9px;
+      --fuss: 14px;
+    }
+  }
+  .flaeche,
+  .feldplatz {
+    position: absolute;
+    inset: var(--kopf) var(--seite) var(--fuss);
+  }
+  .feldplatz {
+    pointer-events: none;
+  }
+  .feldhalter {
+    position: absolute;
+    z-index: 6;
+    overflow: auto;
     border-radius: var(--ecke-2);
-    background-repeat: repeat;
-    background-size: 512px;
+    pointer-events: auto;
+  }
+  /* Vorschläge stehen im Feld, statt an seinem Rand abgeschnitten zu werden. */
+  .feldhalter :global(.wahl .liste) {
+    position: static;
+    max-height: 11rem;
+    margin-top: var(--abstand-1);
+    box-shadow: none;
+  }
+  .leer {
+    position: absolute;
+    inset: 40% 15% auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    font-size: var(--text-gross);
+    text-align: center;
+    pointer-events: none;
+  }
+  .flaeche {
+    /* Bleibt samt Achse unter dem Buchrahmen. */
+    z-index: 0;
+    overflow: hidden auto;
+    scrollbar-width: thin;
     touch-action: none;
     user-select: none;
   }
@@ -940,29 +1036,42 @@
     position: sticky;
     top: 0;
     z-index: 3;
-    height: 2rem;
-    border-bottom: var(--rahmen) solid var(--rand);
-    background: color-mix(in srgb, var(--flaeche-1) 80%, transparent);
+    overflow: hidden;
+    height: var(--achse);
+    background:
+      var(--falz),
+      var(--buchseite) calc(-1 * var(--seite)) calc(-1 * var(--kopf)) / 512px;
     cursor: grab;
+  }
+  .strahl {
+    position: absolute;
+    bottom: 5px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--text);
   }
   .strich {
     position: absolute;
-    top: 0.35rem;
-    padding-left: 4px;
-    border-left: var(--rahmen) solid var(--akzent);
+    bottom: 5px;
+    height: 26px;
+    padding-left: 5px;
+    border-left: 2px solid var(--text);
     font-size: var(--text-klein);
+    line-height: 1;
     white-space: nowrap;
   }
-  .zeilen {
+  .blatt {
     position: relative;
-    min-height: 100%;
+    box-sizing: border-box;
+    min-height: calc(100% - var(--achse));
+    overflow: hidden;
     cursor: grab;
   }
   .gitter {
     position: absolute;
     top: 0;
     bottom: 0;
-    border-left: var(--rahmen) solid color-mix(in srgb, var(--rand) 50%, transparent);
+    border-left: var(--rahmen) solid color-mix(in srgb, var(--text) 16%, transparent);
     pointer-events: none;
   }
   .gegenwart {
@@ -981,90 +1090,94 @@
     border-left: 1.5px dashed var(--akzent);
     pointer-events: none;
   }
-  .zeile {
-    position: relative;
-    height: var(--zeile);
-    border-bottom: var(--rahmen) solid color-mix(in srgb, var(--rand) 40%, transparent);
-  }
-  .zeile.geheim .balken {
-    background-image: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--warnung) 30%, transparent) 8px 10px);
-  }
-  .name {
-    position: sticky;
-    left: 0;
-    z-index: 3;
-    display: flex;
-    gap: var(--abstand-1);
-    align-items: center;
-    width: var(--spalte);
-    height: 100%;
-    padding-right: var(--abstand-2);
-    border-right: var(--rahmen) solid var(--rand);
-    background: color-mix(in srgb, var(--flaeche-1) 88%, transparent);
-  }
-  .titel {
-    overflow: hidden;
-    flex: 1;
+  .balken {
+    position: absolute;
+    height: 28px;
     padding: 0;
     border: none;
     background: none;
-    color: inherit;
-    font-family: var(--schrift-titel);
-    font-weight: 600;
+    color: var(--band-text);
+    font: inherit;
     text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    cursor: inherit;
   }
-  button.titel {
+  .klickbar {
     cursor: pointer;
-  }
-  button.titel:hover {
-    text-decoration: underline;
-  }
-  .zeile.fehlt .titel {
-    color: var(--text-leise);
-    font-style: italic;
-  }
-  .zahnrad {
-    padding: 0 var(--abstand-1);
-    border: none;
-    background: none;
-    color: var(--text-leise);
-    cursor: pointer;
-  }
-  .balken {
-    position: absolute;
-    top: calc(var(--zeile) / 2 - 9px);
-    height: 18px;
-    border: 1.5px solid var(--akzent);
-    border-radius: 3px;
-    background-color: var(--farbe);
-    box-shadow: var(--schatten-1);
   }
   .balken.ziehbar {
-    cursor: ew-resize;
+    cursor: move;
   }
-  .balken.offen {
-    border-right: none;
-    border-radius: 3px 0 0 3px;
+  .band {
+    position: absolute;
+    inset: 0;
+    background: var(--buchband) 0 0 / auto 28px repeat-x;
+    background-color: color-mix(in oklab, var(--farbe) 72%, var(--band-toenung));
+    box-shadow: var(--schatten-1);
+  }
+  .geheim .band {
+    background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--band-text) 13%, transparent) 9px 11px), var(--buchband);
+    background-size: auto, auto 28px;
+  }
+  .band.offen {
     mask-image: linear-gradient(90deg, black calc(100% - 40px), transparent);
+  }
+  .klickbar:hover .band {
+    filter: brightness(1.08);
+  }
+  .gewaehlt .band,
+  .balken:focus-visible .band {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  .balken:focus-visible {
+    outline: none;
+  }
+  .titel {
+    position: absolute;
+    top: 0;
+    overflow: hidden;
+    font-family: var(--schrift-titel);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 28px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .titel.daneben {
+    color: var(--text);
+  }
+  .fehlt,
+  .fehlt .titel {
+    font-style: italic;
+  }
+  .ohnezeit {
+    position: absolute;
+    height: 28px;
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) dashed var(--text);
+    border-radius: var(--ecke-1);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-klein);
+    line-height: 26px;
   }
   .griff {
     position: absolute;
     top: -4px;
     bottom: -4px;
-    width: 8px;
+    width: 14px;
     cursor: col-resize;
   }
   .griff.links {
-    left: -4px;
+    left: -7px;
   }
   .griff.rechts {
-    right: -4px;
+    right: -7px;
   }
   .siegel {
     position: absolute;
-    top: calc(var(--zeile) / 2 - 13px);
     width: 26px;
     height: 26px;
     margin-left: -13px;
@@ -1087,13 +1200,8 @@
     mix-blend-mode: multiply;
     opacity: 0.9;
   }
-  .ohnezeit {
-    position: absolute;
-    top: calc(var(--zeile) / 2 - 0.6em);
-  }
   .dauer {
     position: absolute;
-    top: calc(var(--zeile) / 2 + 11px);
     height: 3px;
     border-radius: 2px;
     background: var(--warnung);
@@ -1102,13 +1210,12 @@
   }
   .marke {
     position: absolute;
-    top: calc(var(--zeile) / 2 - 14px);
     z-index: 2;
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    margin-left: -14px;
+    width: 26px;
+    height: 26px;
+    margin-left: -13px;
     padding: 0;
     border: none;
     border-radius: 50%;
@@ -1148,50 +1255,6 @@
     font-size: 13px;
     font-weight: 700;
   }
-  .hintergrund {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    display: grid;
-    place-items: center;
-    padding: var(--abstand-4);
-    background: color-mix(in srgb, var(--flaeche-0) 60%, transparent);
-  }
-  .dialog {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-3);
-    width: min(44rem, 100%);
-    max-height: 100%;
-    overflow: auto;
-    padding: var(--abstand-5);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-2);
-    background: var(--flaeche-1);
-    box-shadow: var(--schatten-2);
-  }
-  .dialogkopf {
-    display: flex;
-    gap: var(--abstand-2);
-    align-items: center;
-    justify-content: space-between;
-  }
-  .spalte {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-3);
-  }
-  .dialog .zeile {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-1);
-    height: auto;
-    border: none;
-  }
-  .dialog .zeile > span {
-    font-size: var(--text-klein);
-    color: var(--text-leise);
-  }
   input:not([type="checkbox"]):not([type="radio"]),
   select {
     min-height: var(--ziel);
@@ -1202,38 +1265,10 @@
     color: var(--text);
     font: inherit;
   }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-2);
-    margin: 0;
-    padding: var(--abstand-3);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-1);
-  }
-  legend {
-    padding: 0 var(--abstand-1);
-    font-weight: 600;
-  }
   .haken {
     display: inline-flex;
     gap: var(--abstand-2);
     align-items: center;
     cursor: pointer;
-  }
-  .liste {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-1);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .liste li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--abstand-2);
-    align-items: center;
-    justify-content: space-between;
   }
 </style>

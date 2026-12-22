@@ -362,7 +362,7 @@
 {:else if liste && liste.kacheln.length === 0 && historik}
   <div class="historikleer">
     <img src={chronikbild} alt="" />
-    <p class="leise">Noch kein Historikbaum. Ein Historikbaum zeigt Länder, Dynastien und Organisationen als Balken auf einem Zeitstrahl.</p>
+    <p class="leise">Noch kein Historikbaum. Ein Historikbaum zeigt Länder, Herrscher, Bauwerke oder was du willst als Balken auf einem Zeitstrahl.</p>
   </div>
 {:else if liste && liste.kacheln.length === 0}
   <Leerbild bild="treffer"><p class="leise">In dieser Auswahl steht kein Artikel.</p></Leerbild>

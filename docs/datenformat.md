@@ -1133,23 +1133,33 @@ historik:
   kalender: kanka1111111          # Kalender der Achse; ohne Angabe der Standardkalender
   lebensdaten_aus: true           # nur wenn Geburten und Tode ausgeblendet sind
   einrasten_aus: true             # nur wenn beim Ziehen nichts einrastet
+  anfang: 1825000                 # erster Tag des Zeitstrahls; ohne Angabe nach den Balken
+  ende: 2100000                   # letzter Tag des Zeitstrahls
   zeilen:
     - id: zeile-18f2679
-      artikel: kanka2222222       # das Land, die Dynastie, die Organisation
+      artikel: kanka2222222       # ein Artikel aus einer beliebigen Kategorie, auch mehrmals
       von: 1840220                # erster Tag
       bis: 2010455                # letzter Tag; fehlt er, läuft der Balken bis heute
       farbe: rot                  # eine der Monatsfarben; ohne Angabe der Reihe nach
+      reihe: 0                    # Höhe des Balkens von oben (seit 0.4.4); mehrere teilen sich eine Reihe
       eintraege: [kanka3333333]   # von Hand zugeordnete Kriege, Ereignisse, Personen
     - { id: zeile-1a, name: Nordprovinz, unter: zeile-18f2679, von: 1900000, sicht: spielleiter }
 ```
 
 - Eine neue Zeile übernimmt die Zeit ihres Artikels. Danach bestimmt der Baum,
   wo der Balken steht; den Artikel ändert die App nur, wenn die Spielleitung
-  es beim Ziehen bestätigt.
+  „Artikel anpassen“ anklickt.
+- `reihe`, `anfang` und `ende` sind freiwillig. Ohne `reihe` gilt die
+  Reihenfolge der Zeilen; die App schreibt sie erst fest, wenn jemand einen
+  Balken ändert. Fassungen bis 0.4.3 lassen die drei Angaben beim Speichern
+  weg, Namen, Zeiten und Verknüpfungen bleiben.
+- Wird der Artikel eines Balkens endgültig gelöscht, bekommt der Balken dessen
+  Titel als `name`. War der Artikel geheim, wird es auch der Balken.
 - `unter` hängt eine Zeile unter eine andere. Ringe löst die App beim
   Speichern auf.
 - Geheime Zeilen fehlen für Spieler samt allem, was unter ihnen hängt, ebenso
-  Zeilen und Einträge zu geheimen Artikeln.
+  Zeilen und Einträge zu geheimen Artikeln. Leere Reihen fallen für sie weg,
+  auch in der gespeicherten Fassung: Eine Lücke verriete einen geheimen Balken.
 
 ### Familien-Datei
 
