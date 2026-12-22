@@ -439,20 +439,20 @@
         {/if}
         <Merkwahl {bereich} {kennung} />
         {#if a.ist_stammbaum}
-          <Knopf art="haupt" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
+          <Knopf art="holz" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
         {:else if a.ist_historik}
-          <Knopf art="haupt" data-seite={historikseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(historikseite(bereich, kennung), e)}>Historikbaum öffnen</Knopf>
+          <Knopf art="holz" data-seite={historikseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(historikseite(bereich, kennung), e)}>Historikbaum öffnen</Knopf>
         {:else if a.typ === "familien" && !leser.lesemodus && z.darfVerwalten}
           <Knopf art="still" onclick={() => (baumAnlegen = true)}><Zeichen name="baum" /> Stammbaum anlegen</Knopf>
         {/if}
         {#if a.ist_kalender}
-          <Knopf art="haupt" data-seite={kalenderansicht(bereich, kennung)} onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, kennung), e)}>Kalender öffnen</Knopf>
+          <Knopf art="holz" data-seite={kalenderansicht(bereich, kennung)} onclick={(e: MouseEvent) => gehe(kalenderansicht(bereich, kennung), e)}>Kalender öffnen</Knopf>
         {/if}
         {#if a.ist_kalender && z.darfVerwalten && !leser.lesemodus}
           <Knopf art="still" data-seite={kalenderseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(kalenderseite(bereich, kennung), e)}>Kalender bearbeiten</Knopf>
         {/if}
         {#if !leser.lesemodus && z.darfVerwalten}
-          <Knopf art="neben" data-seite={bearbeitungsseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
+          <Knopf art="holz" data-seite={bearbeitungsseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}><Zeichen name="stift" /> Bearbeiten</Knopf>
           {#if z.darfVerwalten && !a.ist_stammbaum}
             <details class="mehr">
               <summary aria-label="Weitere Schritte für diesen Artikel" title="Mehr">…</summary>
@@ -467,7 +467,7 @@
             </details>
           {/if}
         {/if}
-        <Knopf art={leser.lesemodus ? "haupt" : "neben"} aria-pressed={leser.lesemodus} onclick={schalteLesemodus}>
+        <Knopf art="holz" aria-pressed={leser.lesemodus} onclick={schalteLesemodus}>
           {leser.lesemodus ? "Lesemodus beenden" : "Lesemodus"}
         </Knopf>
       </div>
@@ -502,7 +502,7 @@
 
       <article class="text" style:font-size="calc(var(--text-normal) * var(--lesegrad))">
         <header class="titelkopf">
-          <h1>{a.titel}</h1>
+          <h1 class="titelschrift">{a.titel}</h1>
           {#if untertitel}<p class="untertitel">{untertitel}</p>{/if}
           {#if a.namen?.length}<p class="auch">Auch: {a.namen.join(", ")}</p>{/if}
           {#if a.zeithinweis}<p class="zeithinweis" role="note">Im gewählten Weltjahr gibt es dies nicht: {a.zeithinweis}</p>{/if}

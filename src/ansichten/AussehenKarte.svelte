@@ -50,6 +50,10 @@
     { wert: "serife", anzeige: "Mit Serifen (Georgia)" },
     { wert: "breit", anzeige: "Breit (Verdana)" },
   ];
+  const SEITENLEISTEN: { wert: "gemalt" | "gezeichnet"; anzeige: string }[] = [
+    { wert: "gemalt", anzeige: "Gemalt (Holz und Pergament)" },
+    { wert: "gezeichnet", anzeige: "Gezeichnet (wie bisher)" },
+  ];
   // Hochgeladene Schriften stehen in derselben Auswahl, als „eigen:<Datei>“.
   const EIGEN = "eigen:";
   const schriften = $derived([
@@ -140,6 +144,15 @@
     <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
+    <Auswahl
+      beschriftung="Seitenleiste"
+      wert={aussehen.seitenleiste ?? "gemalt"}
+      moeglichkeiten={SEITENLEISTEN}
+      onchange={(e) => {
+        aussehen.seitenleiste = e.currentTarget.value as "gemalt" | "gezeichnet";
+        speichere();
+      }}
+    />
   </div>
 
   {#if spielleitung}

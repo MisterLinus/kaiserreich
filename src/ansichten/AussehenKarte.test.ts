@@ -63,6 +63,15 @@ describe("Aussehen einstellen", () => {
     expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("");
   });
 
+  it("wählt zwischen gemalter und gezeichneter Seitenleiste", async () => {
+    render(AussehenKarte, { start });
+    const wahl = screen.getByLabelText("Seitenleiste") as HTMLSelectElement;
+    expect(wahl.value).toBe("gemalt");
+    await fireEvent.change(wahl, { target: { value: "gezeichnet" } });
+    expect(wurzel.dataset.seitenleiste).toBe("gezeichnet");
+    expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, seitenleiste: "gezeichnet" });
+  });
+
   it("schaltet den Sparmodus", async () => {
     render(AussehenKarte, { start });
     await fireEvent.click(screen.getByRole("switch", { name: /Sparmodus/ }));

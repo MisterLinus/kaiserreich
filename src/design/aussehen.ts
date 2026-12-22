@@ -30,6 +30,12 @@ export function wendeAussehenAn(
     delete wurzel.dataset.sparmodus;
   }
 
+  if (aussehen.seitenleiste === "gezeichnet") {
+    wurzel.dataset.seitenleiste = "gezeichnet";
+  } else {
+    delete wurzel.dataset.seitenleiste;
+  }
+
   // Eine eigene Schrift kommt vor die gewählte; fehlen ihr Zeichen, springt
   // die gewählte ein.
   meldeSchriftAn(wurzel, schriftUrl);

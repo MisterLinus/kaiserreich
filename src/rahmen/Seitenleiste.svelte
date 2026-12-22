@@ -194,7 +194,7 @@
 {/snippet}
 
 <div class="leistenrahmen" bind:this={leiste} style:--breite={breite ? `${breite}rem` : null}>
-<nav aria-label="Seitenleiste">
+<nav class="leistengemalt" aria-label="Seitenleiste">
   {#if bereich?.id}
     <div class="suche" role="search">
       <Suchfeld bereich={bereich.id} />
@@ -417,7 +417,7 @@
     z-index: 2;
     margin: calc(-1 * var(--abstand-3)) calc(-1 * var(--abstand-2)) var(--abstand-2);
     padding: var(--abstand-3) var(--abstand-3) var(--abstand-2);
-    background: color-mix(in oklab, var(--akzent) 7%, var(--flaeche-0));
+    background: var(--suchgrund, color-mix(in oklab, var(--akzent) 7%, var(--flaeche-0)));
     border-bottom: var(--rahmen) solid color-mix(in oklab, var(--akzent) 45%, var(--rand));
     box-shadow: var(--schatten-1);
   }

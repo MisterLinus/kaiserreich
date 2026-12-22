@@ -94,7 +94,7 @@
   <header class="ecke">
     <img src="/logo.png" alt="Kaiserreich-Logo" width="64" height="64" />
     <div>
-      <h1>{z.info?.name ?? "Kaiserreich"}</h1>
+      <h1 class="titelschrift">{z.info?.name ?? "Kaiserreich"}</h1>
       {#if z.info}
         <p class="leise klein" data-testid="version">Version {z.info.version}</p>
       {/if}
@@ -104,11 +104,11 @@
     {#if rolle === "spielleitung"}
     <div class="ecke-knoepfe">
       <!-- Schritt 12g: das Feedback der Spieler, mit der Zahl des neuen. -->
-      <button type="button" class="truhe" title="Feedback der Spieler" onclick={() => z.oeffneSeite(FEEDBACK)}>
+      <button type="button" class="truhe holztafel" title="Feedback der Spieler" onclick={() => z.oeffneSeite(FEEDBACK)}>
         <Zeichen name="sprechblase" /> <span>Feedback</span>
         {#if z.feedbackNeu > 0}<span class="zahl" data-testid="feedback-neu">{z.feedbackNeu} neu</span>{/if}
       </button>
-      <button type="button" class="truhe" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
+      <button type="button" class="truhe holztafel" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
         <Zeichen name="truhe" /> <span>Gesichertes</span>
       </button>
     </div>
@@ -118,8 +118,8 @@
   <nav aria-label="Hauptmenü">
     {#each punkte as punkt (punkt.id)}
       {@const wartet = punkt.id === "weiter" && z.wikiVorgelesen === "laeuft"}
-      <button type="button" class:haupt={punkt.id === "weiter"} disabled={wartet} onclick={() => waehle(punkt)}>
-        <span>{punkt.name}</span>
+      <button type="button" class="holztafel gross" class:leuchtet={punkt.id === "weiter" && !wartet} disabled={wartet} onclick={() => waehle(punkt)}>
+        <span class="titelschrift">{punkt.name}</span>
         {#if wartet}
           <span class="zusatz" data-testid="weiter-wartet">
             {z.wikiLaden ? `Wiki wird gelesen: ${z.wikiLaden.fertig.toLocaleString("de-DE")} von ${z.wikiLaden.gesamt.toLocaleString("de-DE")}` : "Wiki wird gelesen …"}
@@ -140,7 +140,7 @@
   <footer>
     <div class="musik">
       {#if stuecke.length > 0}
-        <button type="button" class="klein-knopf" aria-pressed={!!einstellung?.musik} onclick={schalteMusik}>
+        <button type="button" class="klein-knopf holztafel" aria-pressed={!!einstellung?.musik} onclick={schalteMusik}>
           Musik {einstellung?.musik ? "an" : "aus"}
         </button>
         <span class="leise klein" data-testid="musikstand">
@@ -225,18 +225,9 @@
     gap: var(--abstand-2);
     margin-left: auto;
     min-height: var(--ziel);
-    padding: 0 var(--abstand-4);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-rund);
-    background: color-mix(in oklab, var(--flaeche-1) 82%, transparent);
-    color: var(--text);
-    font: inherit;
+    padding: 0 var(--abstand-5);
+    font: 600 var(--text-normal) var(--schrift-foliant);
     cursor: pointer;
-    box-shadow: var(--schatten-1);
-    transition: border-color var(--tempo);
-  }
-  .truhe:hover {
-    border-color: var(--akzent);
   }
   .ecke-knoepfe {
     display: flex;
@@ -250,15 +241,16 @@
   .zahl {
     padding: 0 var(--abstand-2);
     border-radius: var(--ecke-rund);
-    background: var(--akzent);
-    color: var(--auf-akzent);
+    background: var(--holz-schein);
+    color: var(--auf-holz-schein);
+    text-shadow: none;
     font-size: 0.85em;
     font-weight: 600;
   }
   .truhe :global(svg) {
     width: 1.5rem;
     height: 1.5rem;
-    color: var(--akzent);
+    color: var(--holz-text);
   }
   .neuigkeiten {
     position: absolute;
@@ -280,7 +272,8 @@
     width: min(24rem, 100%);
     max-height: 100%;
     overflow-y: auto;
-    padding: var(--abstand-2) var(--abstand-6);
+    /* Oben und unten Platz für den Schein um „Weiter“. */
+    padding: var(--abstand-5) var(--abstand-6);
   }
   nav button {
     display: flex;
@@ -288,37 +281,20 @@
     justify-content: center;
     gap: var(--abstand-1);
     min-height: 4rem;
-    padding: var(--abstand-3) var(--abstand-5);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-2);
-    background: color-mix(in oklab, var(--flaeche-1) 82%, transparent);
-    color: var(--text);
+    padding: var(--abstand-3) var(--abstand-6);
     font: inherit;
-    font-family: var(--schrift-titel);
-    font-size: var(--text-gross);
+    font-size: 1.4rem;
+    line-height: 1.15;
     text-align: left;
     cursor: pointer;
-    box-shadow: var(--schatten-1);
-    transition:
-      background var(--tempo),
-      transform var(--tempo),
-      border-color var(--tempo);
+    transition: transform var(--tempo);
   }
   nav button:hover:not(:disabled) {
-    background: var(--flaeche-2);
-    border-color: var(--akzent);
     transform: translateX(var(--abstand-1));
-  }
-  nav button.haupt {
-    background: var(--verlauf-akzent);
-    border-color: transparent;
-    color: var(--auf-akzent);
   }
   /* Bis das Wiki vorgelesen ist, wartet „Weiter“ (Schritt 11). */
   nav button:disabled {
     cursor: progress;
-    filter: grayscale(0.9);
-    opacity: 0.65;
     transform: none;
   }
   .vorlesefehler {
@@ -329,9 +305,8 @@
     font-size: var(--text-klein);
   }
   .zusatz {
-    font-family: var(--schrift-text);
+    font-family: var(--schrift-foliant);
     font-size: var(--text-klein);
-    opacity: 0.85;
   }
   footer {
     display: flex;
@@ -350,16 +325,8 @@
   }
   .klein-knopf {
     min-height: var(--ziel);
-    padding: 0 var(--abstand-4);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-rund);
-    background: color-mix(in oklab, var(--flaeche-1) 82%, transparent);
-    color: var(--text);
-    font: inherit;
-    font-size: var(--text-klein);
+    padding: 0 var(--abstand-5);
+    font: 600 var(--text-normal) var(--schrift-foliant);
     cursor: pointer;
-  }
-  .klein-knopf:hover {
-    border-color: var(--akzent);
   }
 </style>

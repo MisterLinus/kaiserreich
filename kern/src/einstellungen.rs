@@ -55,6 +55,23 @@ pub enum Schrift {
     Breit,
 }
 
+/// Wie die Seitenleiste aussieht (Phase 4, Schritt C).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Seitenleiste {
+    /// Holz bei Dunkel, Pergament bei Hell, als Bild.
+    #[default]
+    Gemalt,
+    /// Die Darstellung aus 0.4.2.
+    Gezeichnet,
+}
+
+impl Seitenleiste {
+    fn ist_vorgabe(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Eine Farbe in der Form `#rrggbb`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -118,6 +135,9 @@ pub struct Aussehen {
     /// Keine Bewegung und keine aufwendigen Effekte.
     #[serde(default)]
     pub sparmodus: bool,
+    /// Steht nur in der Datei, wenn sie von der Vorgabe abweicht.
+    #[serde(default, skip_serializing_if = "Seitenleiste::ist_vorgabe")]
+    pub seitenleiste: Seitenleiste,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -133,6 +153,7 @@ impl Default for Aussehen {
             eigene_schrift: None,
             schriftgrad: standard_schriftgrad(),
             sparmodus: false,
+            seitenleiste: Seitenleiste::default(),
             weitere: toml::Table::new(),
         }
     }
@@ -549,6 +570,18 @@ mod tests {
         assert_eq!(gelesen, e);
         assert_eq!(gelesen.aussehen.fensterfarbe.unwrap().als_str(), "#3a5f8c");
         assert!(tmp.path().join("kaiserreich.toml").is_file(), "der Datenordner ist als solcher gekennzeichnet");
+    }
+
+    #[test]
+    fn seitenleiste_steht_nur_gewaehlt_in_der_datei() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut e = Einstellungen::default();
+        daten.speichere_einstellungen(&e).unwrap();
+        assert!(!fs::read_to_string(tmp.path().join(DATEI)).unwrap().contains("gemalt"));
+        e.aussehen.seitenleiste = Seitenleiste::Gezeichnet;
+        daten.speichere_einstellungen(&e).unwrap();
+        assert_eq!(daten.lies_einstellungen().unwrap().aussehen.seitenleiste, Seitenleiste::Gezeichnet);
     }
 
     #[test]

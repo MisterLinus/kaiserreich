@@ -3,14 +3,14 @@
   import type { HTMLButtonAttributes } from "svelte/elements";
 
   type Props = HTMLButtonAttributes & {
-    /** haupt: die eine wichtigste Handlung. neben: alles andere. still: unauffällig. gefahr: löschen und Ähnliches. */
-    art?: "haupt" | "neben" | "still" | "gefahr";
+    /** haupt: die eine wichtigste Handlung. neben: alles andere. still: unauffällig. gefahr: löschen und Ähnliches. holz: Holztafel mit Goldrand, nur an den vereinbarten Stellen (Phase 4, Schritt C). */
+    art?: "haupt" | "neben" | "still" | "gefahr" | "holz";
     children: Snippet;
   };
   let { art = "neben", type = "button", children, ...rest }: Props = $props();
 </script>
 
-<button class="knopf {art}" {type} {...rest}>{@render children()}</button>
+<button class="knopf {art}" class:holztafel={art === "holz"} {type} {...rest}>{@render children()}</button>
 
 <style>
   .knopf {
@@ -35,7 +35,7 @@
       border-color var(--tempo),
       transform var(--tempo);
   }
-  .knopf:hover:not(:disabled) {
+  .knopf:hover:not(:disabled):not(.holz) {
     background: var(--flaeche-3);
   }
   .knopf:active:not(:disabled) {
@@ -53,6 +53,10 @@
   }
   .haupt:hover:not(:disabled) {
     background: var(--akzent-stark);
+  }
+  .holz {
+    padding: 0 var(--abstand-5);
+    font-family: var(--schrift-foliant);
   }
   .still {
     border-color: transparent;

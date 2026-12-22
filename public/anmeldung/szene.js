@@ -1,5 +1,5 @@
 /* Anmelde-Szene „Graugraben III“, von Linus mit ChatGPT erstellt (19.12.2026),
-   übernommen, seit 0.4.2 ohne Arvids Blinzeln. Eingebunden über src/rahmen/Torszene.svelte. */
+   übernommen, seit 0.4.2 ohne Arvids Blinzeln, seit 0.4.4 auch ohne das der Wachen. Eingebunden über src/rahmen/Torszene.svelte. */
 /* Graugraben III | 1672 × 941 world coordinates -> 1920 × 1080 */
 (()=>{
 'use strict';
@@ -108,10 +108,7 @@ window.Graugraben=async function(canvas,{onBlack=()=>{},reduced=matchMedia('(pre
      let shade=g.createRadialGradient(0,0,5,0,0,108);shade.addColorStop(0,'#000c');shade.addColorStop(1,'transparent');
      g.fillStyle=shade;g.fillRect(-108,-108,216,216);g.restore();
      g.drawImage(images[name],x,304);
-     let b=sat(1-abs(((t+(x===378?2:0))%(x===378?5.8:7.3))-.11)/.11);
-     if(b&&!reduced)for(let k of [-6,6]){
-       g.fillStyle='#160f10';g.beginPath();g.ellipse(eyes+k,443,5,2.4*b,0,0,tau);g.fill()
-     }
+     // Auch die Wachen blinzeln nicht mehr (Linus, 22.12.2026).
      glow(eyes+(x===378?26:-26),505,39,'#ff771f',.09+.06*sin(t*4+x)+.03*cos(t*9),1.4);
    }
  }

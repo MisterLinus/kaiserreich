@@ -15,6 +15,14 @@ describe("Aussehen anwenden", () => {
     expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("0.35");
   });
 
+  it("zeigt die Seitenleiste gemalt, außer die gezeichnete ist gewählt", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn({ ...standard, seitenleiste: "gezeichnet" }, null, wurzel);
+    expect(wurzel.dataset.seitenleiste).toBe("gezeichnet");
+    wendeAussehenAn({ ...standard, seitenleiste: "gemalt" }, null, wurzel);
+    expect(wurzel.dataset.seitenleiste).toBeUndefined();
+  });
+
   it("überträgt alle Einstellungen", () => {
     const wurzel = document.createElement("div");
     wendeAussehenAn(

@@ -268,6 +268,103 @@
   border-image: url("./wiki/bilder/kopfleiste.jpg") 44 52 fill / 12px 16px stretch;
   color: var(--text);
 }
+/* ---------- 3c. Titelschrift, Holztafeln, gemalte Seitenleiste (Phase 4, Schritt C) ---------- */
+/* Die Titelschrift aus Linus' DALL-E-Bögen: nur für den App-Namen, das
+   Hauptmenü und Artikelüberschriften. Was ihr fehlt, kommt aus Alegreya. */
+@font-face {
+  font-family: "Kaiserreich Titel";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./wiki/schrift/kaiserreich-titel.woff2") format("woff2");
+}
+.titelschrift.titelschrift {
+  font-family: "Kaiserreich Titel", var(--schrift-foliant);
+  font-weight: 500;
+  /* Ein Buchstabenabstand schaltete den verzierten Anfang ab. */
+  letter-spacing: 0;
+}
+/* Hinter dem unsichtbaren Zeichen U+2060 wird der erste Buchstabe verziert.
+   Es steht nur in der Gestaltung: Suchen und Kopieren liefern den reinen Titel. */
+.titelschrift::before {
+  content: "\2060";
+  content: "\2060" / "";
+}
+
+/* Knöpfe als Holztafel mit Goldrand. Die Tafel liegt hinter dem Text; die
+   Ecken bleiben in jeder Breite unverzerrt, nur die Mitte dehnt sich. */
+:root {
+  --holz-text: #fff3d6;
+  --holz-schatten: 0 1px 2px #1a0c04;
+  --holz-schein: #ffd46e;
+  --auf-holz-schein: #3a1d08;
+}
+.holztafel.holztafel.holztafel {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--holz-text);
+  text-shadow: var(--holz-schatten);
+}
+.holztafel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-style: solid;
+  border-width: 0.7rem;
+  border-image: url("./wiki/bilder/holztafel-klein.webp") 52 fill / 0.7rem stretch;
+  filter: drop-shadow(0 2px 3px #0006);
+  transition: filter var(--tempo);
+}
+.holztafel.gross::after {
+  border-width: 1.15rem 1.5rem;
+  border-image: url("./wiki/bilder/holztafel.webp") 82 107 fill / 1.15rem 1.5rem stretch;
+}
+.holztafel:hover:not(:disabled)::after {
+  filter: brightness(1.1) drop-shadow(0 0 5px var(--holz-schein));
+}
+/* Der wichtigste Knopf und ein eingeschalteter leuchten golden. */
+.holztafel.leuchtet::after,
+.holztafel[aria-pressed="true"]::after {
+  filter: drop-shadow(0 0 4px var(--holz-schein)) drop-shadow(0 0 10px color-mix(in oklab, var(--holz-schein) 60%, transparent));
+}
+.holztafel.leuchtet:hover:not(:disabled)::after,
+.holztafel[aria-pressed="true"]:hover:not(:disabled)::after {
+  filter: brightness(1.1) drop-shadow(0 0 5px var(--holz-schein)) drop-shadow(0 0 14px var(--holz-schein));
+}
+.holztafel:active:not(:disabled)::after {
+  filter: brightness(0.78);
+}
+.holztafel:disabled::after {
+  filter: grayscale(0.85) brightness(0.8);
+}
+
+/* Die gemalte Seitenleiste: Holz bei Dunkel, Pergament bei Hell. In den
+   Einstellungen lässt sich die gezeichnete aus 0.4.2 wählen. */
+.foliant-farben {
+  --leistenbild: url("./wiki/bilder/leiste-holz.webp");
+}
+:root[data-design="hell"] .foliant-farben {
+  --leistenbild: url("./wiki/bilder/leiste-pergament.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-design]) .foliant-farben {
+    --leistenbild: url("./wiki/bilder/leiste-pergament.webp");
+  }
+}
+:root:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
+  --leistengrund: var(--leistenbild) 0 0 / 26rem repeat;
+  --suchgrund: linear-gradient(light-dark(#7a521a24, #0000004d), light-dark(#7a521a24, #0000004d)), var(--leistenbild) 0 0 / 26rem repeat;
+  --text-leise: light-dark(oklch(0.4 0.045 60), oklch(0.8 0.035 78));
+  --akzent-text: light-dark(oklch(0.42 0.095 62), oklch(0.83 0.11 80));
+  --akzent-stark: light-dark(oklch(0.38 0.09 58), oklch(0.88 0.11 84));
+  --akzent: light-dark(oklch(0.5 0.1 66), oklch(0.78 0.115 78));
+  --rand: light-dark(oklch(0.62 0.07 70), oklch(0.45 0.05 66));
+}
+
 /* Das Ornament als Trenner unter dem Titel und über dem Steckbrief. */
 .foliant-ornament {
   display: block;

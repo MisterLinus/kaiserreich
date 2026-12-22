@@ -864,6 +864,8 @@ export interface Aussehen {
   /** Prozent, 50 bis 200 */
   schriftgrad: number;
   sparmodus: boolean;
+  /** Fehlt sie, gilt „gemalt“ (seit 0.4.4). */
+  seitenleiste?: "gemalt" | "gezeichnet";
   /** Angaben, die diese Oberfläche nicht kennt, wandern unverändert zurück. */
   [weitere: string]: unknown;
 }

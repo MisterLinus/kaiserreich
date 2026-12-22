@@ -291,7 +291,7 @@
     {/if}
 
     <div class="reihe">
-      <Knopf art="haupt" type="submit" disabled={!bereit || beschaeftigt || !!pflicht}>
+      <Knopf art="holz" type="submit" disabled={!bereit || beschaeftigt || !!pflicht}>
         {beschaeftigt ? "Prüfe …" : weg === "passwort" ? "Anmelden" : weg === "erstes" ? "Passwort setzen und anmelden" : "Neues Passwort setzen"}
       </Knopf>
       {#if nurKlick}
