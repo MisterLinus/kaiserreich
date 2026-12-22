@@ -4,7 +4,7 @@
 import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
-import { bereichsseite, EINSTELLUNGEN, GROSSE_LESEECKE, START } from "./seiten";
+import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, START } from "./seiten";
 import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
 import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
@@ -112,6 +112,8 @@ export class Zustand {
   meldung = $state<string | null>(null);
   /** Kurze Nachricht über etwas, das geklappt hat, etwa „Rückgängig: …“. */
   notiz = $state<string | null>(null);
+  /** Was ein Klick auf die Nachricht öffnet (0.4.3), etwa die Liste des Feedbacks. */
+  notizZiel = $state<{ text: string; tu: () => void } | null>(null);
   /** Rückgängig und Wiederholen für dieses Fenster. */
   verlauf = new Verlauf();
   /** Einstellungen und eigene Bilder des Bildschirmschoners. */
@@ -410,7 +412,7 @@ export class Zustand {
         this.feedbackNeu = n.inhalt.neu;
         const namen = [...new Set(n.inhalt.namen)];
         if (namen.length && this.hauptfenster && this.rolle === "admin") {
-          this.melde(`Neues Feedback von ${namen.join(", ")}. Du findest es im Hauptmenü unter „Feedback“.`);
+          this.melde(`Neues Feedback von ${namen.join(", ")}.`, { text: "Feedback öffnen", tu: () => this.oeffneSeite(FEEDBACK) });
         }
       }),
       hoere<AussehenAntwort>("aussehen", (n) => {
@@ -590,8 +592,9 @@ export class Zustand {
   }
 
   /** Zeigt kurz eine Nachricht über etwas, das geklappt hat. */
-  melde(text: string) {
+  melde(text: string, ziel: { text: string; tu: () => void } | null = null) {
     this.notiz = text;
+    this.notizZiel = ziel;
     if (this.#notizUhr) clearTimeout(this.#notizUhr);
     this.#notizUhr = setTimeout(() => (this.notiz = null), 8000);
   }

@@ -1932,6 +1932,7 @@ pub fn run() {
             wikibefehle::wiki_listen,
             wikibefehle::wiki_listen_speichern,
             wikibefehle::wiki_entwurf,
+            wikibefehle::wiki_basis,
             wikibefehle::wiki_formular,
             wikibefehle::wiki_vorschau,
             wikibefehle::wiki_speichern,

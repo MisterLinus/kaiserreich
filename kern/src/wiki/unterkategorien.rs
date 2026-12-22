@@ -136,6 +136,9 @@ pub struct Zusammenrueckweg {
     /// Möglichkeiten, die dem schon vorhandenen Feld dazugegeben wurden.
     pub optionen_dazu: Vec<String>,
     pub artikel: Vec<Rueckartikel>,
+    /// Suchen, Listen und Zufallsplätze, die mitgezogen sind (0.4.3).
+    #[serde(default)]
+    pub bezuege: super::bezuege::Bezuege,
 }
 
 fn finde_feld<'a>(kat: &'a Kategorie, name: &str) -> Option<&'a Felddef> {
@@ -215,6 +218,7 @@ pub fn lege_zusammen(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis, z: &Zu
         feld_neu: finde_feld(kat, &z.feld).is_none(),
         optionen_dazu: Vec::new(),
         artikel: Vec::new(),
+        bezuege: Default::default(),
     };
     rueck.feld = match finde_feld(kat, &z.feld) {
         Some(f) => f.kennung.clone(),

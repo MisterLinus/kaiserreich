@@ -190,6 +190,16 @@ pub(crate) fn basis_von(datei: &Path) -> Ergebnis<String> {
     Ok(format!("{:016x}", crate::archiv::pruefwert(&crate::ablage::lies_bytes(datei)?)))
 }
 
+/// Der Fingerabdruck der Datei eines Artikels, wie er gerade ist. `None`,
+/// wenn es ihn nicht mehr gibt. Damit merkt der Editor, dass ein anderes
+/// Gerät inzwischen eine neue Fassung gebracht hat (0.4.3).
+pub fn aktuelle_basis(verzeichnis: &Verzeichnis, kennung: &str) -> Ergebnis<Option<String>> {
+    match verzeichnis.datei(&Kennung::parse(kennung)?) {
+        Some(datei) if datei.is_file() => basis_von(&datei).map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// Titel, Absätze und wo Beiträge beginnen: was „Kürzlich geändert“ zählt.
 fn inhalt_von(a: &Artikel) -> (String, Vec<String>, Vec<bool>) {
     let beitrag = |x: &Absatz| x.id.as_ref().and_then(|i| a.kopf.absaetze.get(i)).is_some_and(|g| g.beitrag);

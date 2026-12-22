@@ -1,6 +1,6 @@
 <script lang="ts">
   // Die Filterleiste über den Kacheln einer Kategorie oder Unter-Kategorie
-  // (0.4.2). Welche Filter es gibt und wie viele Artikel sie treffen, sagt
+  // (0.4.2), eingeklappt, bis man sie öffnet (0.4.3). Welche Filter es gibt und wie viele Artikel sie treffen, sagt
   // der Kern; Spielern zählt er nur, was sie sehen dürfen.
   import Auswahl from "../design/Auswahl.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -23,9 +23,9 @@
   const OFFEN = "kaiserreich.filterleiste";
   const lies = () => {
     try {
-      return localStorage.getItem(OFFEN) !== "zu";
+      return localStorage.getItem(OFFEN) === "auf";
     } catch {
-      return true;
+      return false;
     }
   };
   let offen = $state(lies());

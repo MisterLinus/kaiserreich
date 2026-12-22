@@ -289,7 +289,9 @@
       <!-- Schwebt unten, damit beim Erscheinen nichts verrutscht. -->
       <div class="meldungsleiste notiz" data-testid="notiz">
         <Hinweis art="erfolg">{z.notiz}</Hinweis>
-        {#if z.verlauf.naechsterZurueck && !z.notiz.startsWith("Rückgängig")}
+        {#if z.notizZiel}
+          <Knopf art="haupt" onclick={() => ((z.notiz = null), z.notizZiel?.tu())}>{z.notizZiel.text}</Knopf>
+        {:else if z.verlauf.naechsterZurueck && !z.notiz.startsWith("Rückgängig")}
           <Knopf art="still" onclick={() => z.zurueck()}>Rückgängig</Knopf>
         {/if}
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>

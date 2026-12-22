@@ -261,3 +261,104 @@ fn zusammenlegen_achtet_vorhandene_werte_und_lehnt_unsinn_ab() {
     assert_eq!(b.aufbau().unwrap(), aufbau);
     assert_eq!(abbild(&b)["nebel0001"], vorher["nebel0001"]);
 }
+
+// ---------- 0.4.3: Suchen, Listen und Zufallsplätze ziehen mit ----------
+
+mod mitziehen {
+    use super::super::bezuege::{Umzug, nimm_zurueck, ziehe_mit};
+    use super::super::listen::{Abfrage, Gespeicherte};
+    use super::*;
+
+    fn frisch(b: &Arbeitsbereich) -> Verzeichnis {
+        let mut v = Verzeichnis::neu(&b.ordner.join("artikel"));
+        v.aktualisiere().unwrap();
+        v
+    }
+
+    fn neu_gelesen(b: &Arbeitsbereich) -> Arbeitsbereich {
+        Arbeitsbereich::lies(&b.ordner).unwrap()
+    }
+
+    fn suche(kategorie: &str, unter: Option<&str>) -> GemerkteSuche {
+        let anfrage = suche::Suchanfrage { kategorie: Some(kategorie.into()), unter: unter.map(Into::into), ..Default::default() };
+        GemerkteSuche { name: format!("{kategorie} {unter:?}"), anfrage, alle_bereiche: false }
+    }
+
+    fn abfrage(kategorie: &str, unter: &str) -> Abfrage {
+        Abfrage { kategorie: Some(kategorie.into()), unter: Some(unter.into()), ..Default::default() }
+    }
+
+    /// Ein Wiki mit Suchen, Zufallsplätzen und Listen auf Held und NPC.
+    fn vorbereitet() -> (tempfile::TempDir, Arbeitsbereich) {
+        let (ort, mut b, _) = bereich_mit_welt();
+        let w = &mut b.angaben.einstellungen.wiki;
+        w.suchen = vec![suche("lebewesen", Some("Held")), suche("lebewesen", None), suche("voelker", Some("Held"))];
+        w.zufall = vec![Zufallsquelle { kategorie: "lebewesen".into(), unter: Some("Held".into()), frage: Some("Wer?".into()) }];
+        b.speichere().unwrap();
+        b.speichere_listen(&[Gespeicherte { name: "Helden".into(), abfrage: abfrage("lebewesen", "Held") }]).unwrap();
+        let block = abfrage("lebewesen", "Held").als_block().unwrap();
+        lege(&b.ordner, "artikel/Lebewesen/Held/Listig.md", &artikel("listig001", "Listig", "lebewesen", "Held", "", &format!("Davor.\n\n{block}\n\nDanach.")));
+        let b = neu_gelesen(&b);
+        (ort, b)
+    }
+
+    #[test]
+    fn umbenannt_und_zurueck() {
+        let (_ort, b) = vorbereitet();
+        // Nur die Texte: Beim ersten Speichern bekommen Absätze ihre Kennung.
+        let texte = |b: &Arbeitsbereich| -> Vec<String> { frisch(b).lies(&Kennung::parse("listig001").unwrap()).unwrap().absaetze.into_iter().map(|a| a.text).collect() };
+        let vorher = (b.angaben.einstellungen.wiki.clone(), b.listen().unwrap(), texte(&b));
+        let g = ziehe_mit(&b, &frisch(&b), &[Umzug::neu("lebewesen", "Held", "welt", "Recken")]).unwrap();
+        assert_eq!((g.suchen.len(), g.zufall.len(), g.listen.len(), g.absaetze.len()), (1, 1, 1, 1));
+        let b = neu_gelesen(&b);
+        let w = &b.angaben.einstellungen.wiki;
+        assert_eq!((w.suchen[0].anfrage.kategorie.as_deref(), w.suchen[0].anfrage.unter.as_deref()), (Some("welt"), Some("Recken")));
+        assert_eq!(w.suchen[1..], vorher.0.suchen[1..], "andere bleiben");
+        assert_eq!((w.zufall[0].unter.as_deref(), w.zufall[0].frage.as_deref()), (Some("Recken"), Some("Wer?")));
+        assert_eq!(b.listen().unwrap()[0].abfrage, abfrage("welt", "Recken"));
+        let text = texte(&b);
+        assert_eq!(Abfrage::lies(&text[1]).unwrap(), abfrage("welt", "Recken"));
+        assert_eq!((&text[0], &text[2]), (&vorher.2[0], &vorher.2[2]));
+
+        nimm_zurueck(&b, &frisch(&b), &g).unwrap();
+        let b = neu_gelesen(&b);
+        assert_eq!((b.angaben.einstellungen.wiki.clone(), b.listen().unwrap(), texte(&b)), vorher);
+    }
+
+    /// Nach dem Zusammenlegen zeigt jede Suche dieselben Artikel wie vorher.
+    #[test]
+    fn beim_zusammenlegen_haelt_das_feld_die_suche_genau() {
+        let (_ort, b) = vorbereitet();
+        let (von, bis) = ("Held", "Schurke");
+        let mut aufbau = b.aufbau().unwrap();
+        let kat = aufbau.kategorien.iter_mut().find(|k| k.kennung == "lebewesen").unwrap();
+        for u in [von, bis] {
+            if !kat.unter.iter().any(|x| x == u) {
+                kat.unter.push(u.into());
+            }
+        }
+        b.speichere_aufbau(&aufbau).unwrap();
+        lege(&b.ordner, "artikel/Lebewesen/Schurke/Schuft.md", &artikel("schuft001", "Schuft", "lebewesen", "Schurke", "", "Ein Schuft."));
+        let mut mit = b.clone();
+        mit.angaben.einstellungen.wiki.suchen = vec![suche("lebewesen", Some(von)), suche("lebewesen", Some(bis))];
+        mit.speichere().unwrap();
+        let b = neu_gelesen(&b);
+        let titel = |b: &Arbeitsbereich| -> Vec<Vec<String>> {
+            let (v, aufbau) = (frisch(b), b.aufbau().unwrap());
+            let w = Wiki::neu(&v, &aufbau, Path::new("M"));
+            b.angaben.einstellungen.wiki.suchen.iter().map(|s| {
+                let mut t: Vec<String> = w.suche(&suche::Suchanfrage { anzahl: 500, ..s.anfrage.clone() }).treffer.into_iter().map(|t| t.artikel.titel).collect();
+                t.sort();
+                t
+            }).collect()
+        };
+        let vorher = titel(&b);
+        assert!(vorher.iter().all(|t| !t.is_empty()) && vorher[0] != vorher[1], "{vorher:?}");
+        let z = Zusammenlegung { kategorie: "lebewesen".into(), bleibt: bis.into(), weg: von.into(), feld: "Seite".into(), wert_bleibt: "böse".into(), wert_weg: "gut".into() };
+        let r = lege_zusammen(&b, &frisch(&b), &z).unwrap();
+        ziehe_mit(&b, &frisch(&b), &Umzug::zusammenlegung(&r, "böse", "gut")).unwrap();
+        let b = neu_gelesen(&b);
+        assert_eq!(titel(&b), vorher);
+        assert_eq!(b.angaben.einstellungen.wiki.zufall[0].unter.as_deref(), Some(bis));
+    }
+}

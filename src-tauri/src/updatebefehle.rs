@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use kaiserreich_kern::fehlerbericht::Quelle as Fehlerquelle;
 use kaiserreich_kern::sicherung::Anlass;
-use kaiserreich_kern::update::{self, Angebot};
+use kaiserreich_kern::update::{self, Angebot, Version};
 use kaiserreich_kern::{APP_VERSION, Fehler};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -55,6 +55,10 @@ pub(crate) struct Neuigkeiten {
     notizen: String,
     #[serde(default)]
     veroeffentlicht: Option<String>,
+    /// Welche Version das Update eingespielt hat (0.4.3). Fehlt sie, war es
+    /// eine App vor 0.4.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    von: Option<String>,
 }
 
 fn neuigkeitendatei(zustand: &Zustand) -> Option<PathBuf> {
@@ -64,7 +68,7 @@ fn neuigkeitendatei(zustand: &Zustand) -> Option<PathBuf> {
 /// Merkt sich die Patch-Notes der Version, die gleich eingespielt wird.
 fn merke_neuigkeiten(zustand: &Zustand, angebot: &Angebot) {
     let Some(datei) = neuigkeitendatei(zustand) else { return };
-    let neu = Neuigkeiten { version: angebot.version.clone(), name: angebot.name.clone(), notizen: angebot.notizen.clone(), veroeffentlicht: angebot.veroeffentlicht.clone() };
+    let neu = Neuigkeiten { version: angebot.version.clone(), name: angebot.name.clone(), notizen: angebot.notizen.clone(), veroeffentlicht: angebot.veroeffentlicht.clone(), von: Some(APP_VERSION.to_string()) };
     if let (Some(ordner), Ok(text)) = (datei.parent(), serde_json::to_string_pretty(&neu)) {
         let _ = std::fs::create_dir_all(ordner);
         let _ = std::fs::write(&datei, text);
@@ -77,11 +81,35 @@ fn merke_neuigkeiten(zustand: &Zustand, angebot: &Angebot) {
 /// Version muss `docs/patchnotes/<Version>.md` bestehen, sonst baut sie nicht.
 const EIGENE_NOTIZEN: &str = include_str!(concat!("../../docs/patchnotes/", env!("CARGO_PKG_VERSION"), ".md"));
 
+/// Frühere Patch-Notes, die neueste zuerst. Nicht jede Version wird
+/// veröffentlicht (E-155); wer mehrere überspringt, sieht nach dem Update
+/// alle. Jede neue Version trägt hier ihre Vorgängerin ein, ein Test achtet darauf.
+const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
+
+/// Die letzte veröffentlichte Version, die beim Update noch nicht notierte,
+/// woher es kam.
+const OHNE_HERKUNFT: &str = "0.4.1";
+
+/// Der eigene Text, dahinter die Notizen aller Versionen nach `von`.
+fn mit_uebersprungenen(eigene_version: &str, eigene: &str, fruehere: &[(&str, &str)], von: &str) -> String {
+    let Some(von) = Version::lies(von) else { return eigene.to_string() };
+    let dazu: Vec<_> = fruehere.iter().filter(|(v, _)| Version::lies(v).is_some_and(|v| v > von)).collect();
+    if dazu.is_empty() || eigene.trim().is_empty() {
+        return eigene.to_string();
+    }
+    let mut text = format!("# Version {eigene_version}\n\n{}", eigene.trim());
+    for (v, notizen) in dazu {
+        text.push_str(&format!("\n\n# Version {v}\n\n{}", notizen.trim()));
+    }
+    text
+}
+
 /// Die gemerkten Patch-Notes, sofern sie zur laufenden Version gehören.
 fn lies_neuigkeiten(zustand: &Zustand) -> Option<Neuigkeiten> {
     let text = std::fs::read_to_string(neuigkeitendatei(zustand)?).ok()?;
     let neu: Neuigkeiten = serde_json::from_str(&text).ok()?;
-    vollstaendig(neu, EIGENE_NOTIZEN)
+    let von = neu.von.clone().unwrap_or_else(|| OHNE_HERKUNFT.to_string());
+    vollstaendig(neu, &mit_uebersprungenen(APP_VERSION, EIGENE_NOTIZEN, FRUEHERE_NOTIZEN, &von))
 }
 
 /// Gehören die gemerkten Notizen zu dieser Version, gilt der eigene Text.
@@ -317,7 +345,7 @@ mod tests {
     use super::*;
 
     fn gemerkt(version: &str, notizen: &str) -> Neuigkeiten {
-        Neuigkeiten { version: version.into(), name: format!("Version {version}"), notizen: notizen.into(), veroeffentlicht: None }
+        Neuigkeiten { version: version.into(), name: format!("Version {version}"), notizen: notizen.into(), veroeffentlicht: None, von: None }
     }
 
     #[test]
@@ -327,6 +355,31 @@ mod tests {
         assert_eq!(voll.notizen, "## Neu\n- Erster Punkt\n- Zweiter Punkt");
         assert!(vollstaendig(gemerkt("0.0.1", "alt"), "neu").is_none(), "fremde Version");
         assert_eq!(vollstaendig(gemerkt(APP_VERSION, "vom Release"), "").unwrap().notizen, "vom Release");
+    }
+
+    #[test]
+    fn uebersprungene_versionen_stehen_mit_dabei() {
+        let fruehere = [("0.4.4", "## Neu\n- vier"), ("0.4.3", "## Neu\n- drei"), ("0.4.2", "## Neu\n- zwei")];
+        let text = mit_uebersprungenen("0.4.5", "## Neu\n- fünf", &fruehere, "0.4.2");
+        assert_eq!(text, "# Version 0.4.5\n\n## Neu\n- fünf\n\n# Version 0.4.4\n\n## Neu\n- vier\n\n# Version 0.4.3\n\n## Neu\n- drei");
+        assert_eq!(mit_uebersprungenen("0.4.5", "eigene", &fruehere, "0.4.4"), "eigene", "nichts übersprungen, keine Überschrift");
+        assert_eq!(mit_uebersprungenen("0.4.5", "eigene", &fruehere, "Unsinn"), "eigene");
+    }
+
+    /// Jede Datei nach 0.4.0 muss eingetragen sein, sonst fehlt sie Spielern,
+    /// die Versionen überspringen.
+    #[test]
+    fn alle_frueheren_notizen_sind_eingetragen() {
+        let ordner = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/patchnotes");
+        let (ab, eigene) = (Version::lies("0.4.0").unwrap(), Version::lies(APP_VERSION).unwrap());
+        let mut soll: Vec<Version> = std::fs::read_dir(ordner)
+            .unwrap()
+            .filter_map(|d| Version::lies(d.unwrap().path().file_stem()?.to_str()?))
+            .filter(|v| *v > ab && *v < eigene)
+            .collect();
+        soll.sort_by(|a, b| b.cmp(a));
+        let ist: Vec<Version> = FRUEHERE_NOTIZEN.iter().map(|(v, _)| Version::lies(v).unwrap()).filter(|v| *v < eigene).collect();
+        assert_eq!(ist, soll);
     }
 
     #[test]

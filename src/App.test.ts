@@ -128,6 +128,8 @@ vi.mock("./lib/kern", async (original) => ({
   speichereEntwurf: vi.fn(),
   merkeEntwurf: vi.fn(),
   holeEntwurf: vi.fn(),
+  ladeBasis: vi.fn(),
+  ladeFeedback: vi.fn(async () => []),
   vergissEntwurf: vi.fn(),
   legeArtikelAn: vi.fn(),
   loescheArtikel: vi.fn(),
@@ -295,6 +297,7 @@ import {
   speichereEntwurf,
   merkeEntwurf,
   holeEntwurf,
+  ladeBasis,
   vergissEntwurf,
   legeArtikelAn,
   loescheArtikel,
@@ -2914,6 +2917,16 @@ describe("Debug-Menü", () => {
   });
 });
 
+it("öffnet mit einem Klick auf den Feedback-Hinweis die Liste (0.4.3)", async () => {
+  await bereit();
+  vi.mocked(hoere).mock.calls.filter((c) => c[0] === "feedback").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt: { namen: ["Ben"], neu: 1 } }));
+  const notiz = within(await screen.findByTestId("notiz"));
+  expect(notiz.getByText("Neues Feedback von Ben.")).toBeTruthy();
+  await fireEvent.click(notiz.getByRole("button", { name: "Feedback öffnen" }));
+  await waitFor(() => expect(tabs()).toContain("Feedback"));
+  expect(screen.queryByTestId("notiz")).toBeNull();
+});
+
 describe("Updates", () => {
   const angebot = { version: "10.0.0", name: "Winterausgabe", notizen: "- Neu: Wiki\n- Behoben: Kleinigkeiten", seite: "https://github.com/MisterLinus/kaiserreich/releases/tag/v10.0.0", groesse: 8 * 1024 * 1024, veroeffentlicht: "2026-12-20T10:00:00Z" };
   const mitUpdate: Updatestand = { ...keinUpdate, geprueft: "2026-12-21T08:00:00Z", angebot };
@@ -3328,6 +3341,7 @@ describe("Wiki lesen", () => {
       return within(await screen.findByRole("region", { name: "Filter" }));
     };
     beforeEach(() => {
+      localStorage.removeItem("kaiserreich.filterleiste");
       const zerfallen = { ...anna, zeichen: { zeichen: "aufgeloest" as const, text: "aufgelöst" } };
       vi.mocked(ladeWikiliste).mockClear().mockResolvedValue({ kacheln: [{ artikel: zerfallen, gehoert_zu: null, kinder: [] }], gesamt: 1, artikel: 1, seite: 1, seiten: 1, filter });
     });
@@ -3337,6 +3351,10 @@ describe("Wiki lesen", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
       const leiste = await oeffne();
       const gewaehlt = () => vi.mocked(ladeWikiliste).mock.lastCall![1].merkmale;
+      // 0.4.3: eingeklappt, bis man sie öffnet; das Gerät merkt es sich.
+      expect(leiste.queryByLabelText("Volk")).toBeNull();
+      await fireEvent.click(leiste.getByRole("button", { name: "Filter" }));
+      expect(localStorage.getItem("kaiserreich.filterleiste")).toBe("auf");
       expect(leiste.getByRole("option", { name: "Elfen (2)" })).toBeTruthy();
       expect(leiste.queryByLabelText("Datum"), "alle ohne Datum, nichts zu wählen").toBeNull();
       await fireEvent.change(leiste.getByLabelText("Volk"), { target: { value: "elfen0001" } });
@@ -4764,6 +4782,23 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled(), { timeout: 4000 });
       expect(vergissEntwurf, "nach einem Fehler bleibt der Entwurf").not.toHaveBeenCalled();
       expect(localStorage.length, "nichts liegt offen im Fenster").toBe(0);
+    });
+
+    it("weist beim Bearbeiten auf eine neue Fassung von einem anderen Gerät hin (0.4.3)", async () => {
+      const abgleich = () => vi.mocked(hoere).mock.calls.filter((c) => c[0] === "arbeitsbereiche").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt: null }));
+      await oeffneEditor();
+      const basis = (await vi.mocked(ladeEntwurf).mock.results.at(-1)!.value).basis;
+      vi.mocked(ladeBasis).mockClear().mockResolvedValue(basis);
+      abgleich();
+      await waitFor(() => expect(ladeBasis).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
+      expect(screen.queryByText(/ist gerade eine neue Fassung/), "unverändert, kein Hinweis").toBeNull();
+      vi.mocked(ladeBasis).mockResolvedValue("2027-01-01T10:00:00Z");
+      abgleich();
+      expect(await screen.findByText(/ist gerade eine neue Fassung/)).toBeTruthy();
+      vi.mocked(ladeEntwurf).mockResolvedValue(entwurf("anna00001", "Anna vom Laptop", { basis: "2027-01-01T10:00:00Z" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Neue Fassung laden" }));
+      await waitFor(() => expect((screen.getByRole("textbox", { name: "Titel" }) as HTMLInputElement).value).toBe("Anna vom Laptop"));
+      expect(screen.queryByText(/ist gerade eine neue Fassung/)).toBeNull();
     });
 
     it("bietet einen Entwurf zu einer inzwischen geänderten Datei zum Vergleich an (B-20)", async () => {

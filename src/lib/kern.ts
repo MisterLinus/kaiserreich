@@ -2310,6 +2310,8 @@ export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, un
 export type Neuziel = { typ: string; unter: string | null; name: string };
 
 export const ladeEntwurf = (id: string, kennung: string) => invoke<Entwurf>("wiki_entwurf", { id, kennung });
+/** Der Fingerabdruck der Datei, wie sie gerade ist; null, wenn es den Artikel nicht mehr gibt. */
+export const ladeBasis = (id: string, kennung: string) => invoke<string | null>("wiki_basis", { id, kennung });
 /** Rettungsentwurf des Editors: liegt im Datenordner, in einer verschlüsselten Welt verschlüsselt. */
 export const merkeEntwurf = (id: string, kennung: string, inhalt: string) => invoke<void>("entwurf_merken", { id, kennung, inhalt });
 export const holeEntwurf = (id: string, kennung: string) => invoke<string | null>("entwurf_holen", { id, kennung });

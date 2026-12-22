@@ -23,6 +23,7 @@ use kaiserreich_kern::zeit::Zeitraum;
 use kaiserreich_kern::wiki::stammbaum::Baumansicht;
 use kaiserreich_kern::wiki::listen::{Abfrage, Gespeicherte, Listenergebnis};
 use kaiserreich_kern::wiki::verlinkung::{self, Erwaehnungen, Schlagwortplan, Setzung, Uebernahme, Verlinkung, Vorschlaege};
+use kaiserreich_kern::wiki::bezuege::{self, Bezuege, Umzug};
 use kaiserreich_kern::wiki::schreiben::{self, Entwurf, Formular, Gespeichert};
 use kaiserreich_kern::wiki::{self, Ansicht, Bildmitte, Kurz, Liste, Listenanfrage, Uebersicht, Verzeichnis, Wiki, Wikieinstellungen, Zufallskarte};
 use kaiserreich_kern::wiki::familien::{self, Familienperson, Familienplan, Familienprotokoll};
@@ -365,16 +366,45 @@ pub(crate) async fn wiki_aufbau_speichern(fenster: WebviewWindow, zustand: State
 
 /// Benennt eine Unter-Kategorie samt ihren Artikeln um.
 #[tauri::command]
-pub(crate) async fn wiki_unter_umbenennen(zustand: State<'_, Zustand>, id: String, typ: String, alt: String, neu: String) -> Result<usize, Fehler> {
+pub(crate) async fn wiki_unter_umbenennen(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String, typ: String, alt: String, neu: String) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_bereich(&zustand, &id, |w, _, b| aufbauen::benenne_unter_um(b, w.verzeichnis, &typ, &alt, &neu))
+    let n = mit_bereich(&zustand, &id, |w, _, b| aufbauen::benenne_unter_um(b, w.verzeichnis, &typ, &alt, &neu))?;
+    // Gespeichert ist der Name ohne doppelte Leerzeichen.
+    let neu = neu.split_whitespace().collect::<Vec<_>>().join(" ");
+    ziehe_mit(&app, &zustand, &id, &[Umzug::neu(&typ, &alt, &typ, &neu)])?;
+    Ok(n)
+}
+
+/// Gemerkte Suchen, Listen und Zufallsplätze ziehen mit (0.4.3). Für die
+/// Spieler ist das keine Neuigkeit.
+fn ziehe_mit(app: &tauri::AppHandle, zustand: &State<'_, Zustand>, id: &str, umzuege: &[Umzug]) -> Result<Bezuege, Fehler> {
+    let b = mit_bereich(zustand, id, |w, _, b| bezuege::ziehe_mit(b, w.verzeichnis, umzuege))?;
+    nach_dem_umzug(app, zustand, &b);
+    Ok(b)
+}
+
+fn nach_dem_umzug(app: &tauri::AppHandle, zustand: &State<'_, Zustand>, b: &Bezuege) {
+    if b.anzahl() == 0 {
+        return;
+    }
+    if let Ok(daten) = zustand.datenordner() {
+        for (kennung, ..) in &b.absaetze {
+            let _ = daten.merke_leise(kennung, true, crate::geraet::jetzt());
+        }
+    }
+    // Auch das eigene Fenster lädt neu, sonst speicherte es die alten Suchen zurück.
+    melde(app, "arbeitsbereiche", "app", ());
 }
 
 /// Zieht eine Unter-Kategorie samt ihren Artikeln in eine andere Kategorie.
 #[tauri::command]
-pub(crate) async fn wiki_unter_verschieben(zustand: State<'_, Zustand>, id: String, von: String, unter: String, nach: String, stelle: Option<usize>) -> Result<usize, Fehler> {
+pub(crate) async fn wiki_unter_verschieben(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String, von: String, unter: String, nach: String, stelle: Option<usize>) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_bereich(&zustand, &id, |w, _, b| unterkategorien::verschiebe_unter(b, w.verzeichnis, &von, &unter, &nach, stelle))
+    let n = mit_bereich(&zustand, &id, |w, _, b| unterkategorien::verschiebe_unter(b, w.verzeichnis, &von, &unter, &nach, stelle))?;
+    if von != nach {
+        ziehe_mit(&app, &zustand, &id, &[Umzug::neu(&von, &unter, &nach, &unter)])?;
+    }
+    Ok(n)
 }
 
 #[tauri::command]
@@ -385,18 +415,21 @@ pub(crate) async fn wiki_zusammenlegen_vorschau(zustand: State<'_, Zustand>, id:
 /// Legt zwei Unter-Kategorien zusammen. Für die Spieler ist das keine
 /// Neuigkeit: Die Artikel kommen an, aber ohne Hinweis.
 #[tauri::command]
-pub(crate) async fn wiki_zusammenlegen(zustand: State<'_, Zustand>, id: String, auftrag: Zusammenlegung) -> Result<Zusammenrueckweg, Fehler> {
+pub(crate) async fn wiki_zusammenlegen(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String, auftrag: Zusammenlegung) -> Result<Zusammenrueckweg, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    let rueck = mit_bereich(&zustand, &id, |w, _, b| unterkategorien::lege_zusammen(b, w.verzeichnis, &auftrag))?;
+    let mut rueck = mit_bereich(&zustand, &id, |w, _, b| unterkategorien::lege_zusammen(b, w.verzeichnis, &auftrag))?;
     merke_still(&zustand, &rueck);
+    rueck.bezuege = ziehe_mit(&app, &zustand, &id, &Umzug::zusammenlegung(&rueck, &auftrag.wert_bleibt, &auftrag.wert_weg))?;
     Ok(rueck)
 }
 
 #[tauri::command]
-pub(crate) async fn wiki_zusammenlegen_zurueck(zustand: State<'_, Zustand>, id: String, rueckweg: Zusammenrueckweg) -> Result<usize, Fehler> {
+pub(crate) async fn wiki_zusammenlegen_zurueck(app: tauri::AppHandle, zustand: State<'_, Zustand>, id: String, rueckweg: Zusammenrueckweg) -> Result<usize, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let n = mit_bereich(&zustand, &id, |w, _, b| unterkategorien::nimm_zusammenlegung_zurueck(b, w.verzeichnis, &rueckweg))?;
     merke_still(&zustand, &rueckweg);
+    mit_bereich(&zustand, &id, |w, _, b| bezuege::nimm_zurueck(b, w.verzeichnis, &rueckweg.bezuege))?;
+    nach_dem_umzug(&app, &zustand, &rueckweg.bezuege);
     Ok(n)
 }
 
@@ -884,6 +917,12 @@ pub(crate) async fn wiki_schlagworte_erzeugen(zustand: State<'_, Zustand>, id: S
 #[tauri::command]
 pub(crate) async fn wiki_entwurf(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Entwurf, Fehler> {
     mit_wiki(&zustand, &id, |w, _| w.entwurf(&kennung))
+}
+
+/// Welche Fassung eines Artikels gerade auf der Platte liegt.
+#[tauri::command]
+pub(crate) async fn wiki_basis(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| schreiben::aktuelle_basis(w.verzeichnis, &kennung))
 }
 
 /// Markdown-Absätze als HTML, für die Vorschau im Editor.

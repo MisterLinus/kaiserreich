@@ -10,7 +10,7 @@
   // unterstrichen; ein Klick setzt den Verweis, bei gleichen Namen steht die
   // Wahl in einem kleinen Menü, mit Rechtsklick auch „nie vorschlagen“.
   import Datumsauswahl from "../ansichten/Datumsauswahl.svelte";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Listenformular from "../ansichten/Listenformular.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
@@ -33,6 +33,8 @@
     type Abfrage,
     speichereVerlinkung,
     ladeEntwurf,
+    ladeBasis,
+    hoere,
     ladeFormular,
     ladeVorschau,
     ladeWikiuebersicht,
@@ -284,6 +286,7 @@
       // Kategorie oder Unter-Kategorie gewechselt: Die Zahlen der Seitenleiste stimmen nicht mehr.
       if (g.verschoben) ladeUebersicht(bereich).catch(() => {});
       konflikt = false;
+      fremd = null;
       speicherfehler = null;
       status = stand() === gespeichertStand ? "gespeichert" : "ungespeichert";
       if (status === "gespeichert") vergiss();
@@ -331,6 +334,7 @@
       const mein = e && stand() !== gespeichertStand ? stand() : null;
       const neu = await ladeEntwurf(bereich, kennung);
       konflikt = false;
+      fremd = null;
       speicherfehler = null;
       status = "gespeichert";
       uebernimm(neu);
@@ -339,6 +343,22 @@
       speicherfehler = fehlertext(f);
     }
   }
+
+  // Kommt über den Abgleich eine neue Fassung von einem anderen Gerät,
+  // sagt der Editor es sofort und nicht erst beim Speichern (0.4.3).
+  let fremd = $state<"neu" | "weg" | null>(null);
+  async function pruefeFassung() {
+    if (!e || laeuft || konflikt) return;
+    const meine = e.basis;
+    const jetzt = await ladeBasis(bereich, kennung).catch(() => undefined);
+    // Hat der Editor inzwischen selbst gespeichert, sagt die Antwort nichts.
+    if (jetzt === undefined || laeuft || e?.basis !== meine) return;
+    fremd = jetzt === null ? "weg" : jetzt !== meine ? "neu" : null;
+  }
+  onMount(() => {
+    const ab = hoere<null>("arbeitsbereiche", () => void pruefeFassung());
+    return () => void ab?.then((f) => f?.()).catch(() => {});
+  });
 
   function dateiBehalten() {
     konfliktEntwurf = null;
@@ -1087,6 +1107,15 @@
       <Hinweis art="erfolg">
         Dein Entwurf steht jetzt als eigener Artikel „{kopie.titel}“.
         <Knopf art="neben" data-seite={kopie ? bearbeitungsseite(bereich, kopie.kennung) : undefined} onclick={() => kopie && z.flaeche.oeffne(bearbeitungsseite(bereich, kopie.kennung))}>Öffnen</Knopf>
+      </Hinweis>
+    {/if}
+    {#if fremd && !speicherfehler}
+      <Hinweis art="warnung">
+        {fremd === "neu"
+          ? "Von einem anderen Gerät ist gerade eine neue Fassung dieses Artikels gekommen. Du siehst hier noch die vorige."
+          : "Diesen Artikel gibt es nicht mehr: Er wurde auf einem anderen Gerät weggeräumt. Dein Text steht noch hier."}
+        {#if fremd === "neu"}<Knopf art="neben" onclick={neuLaden}>Neue Fassung laden</Knopf>{/if}
+        <Knopf art="still" onclick={() => (fremd = null)}>Später</Knopf>
       </Hinweis>
     {/if}
     {#if speicherfehler}

@@ -1,5 +1,5 @@
 // Phase 4, Schritt A (0.4.2): Die Filterleiste bei Spielern.
-import { render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import Filterleiste from "../src/ansichten/Filterleiste.svelte";
 import { zeichenFuer } from "../src/lib/kern";
@@ -18,8 +18,11 @@ function zeige(rolle: Zustand["rolle"]) {
 }
 
 describe("Filterleiste", () => {
-  it("zeigt Spielern weder den Stand noch „Als Suche merken“", () => {
+  it("zeigt Spielern weder den Stand noch „Als Suche merken“", async () => {
+    localStorage.removeItem("kaiserreich.filterleiste");
     zeige("spieler");
+    expect(screen.queryByLabelText("Volk"), "zuerst eingeklappt").toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Filter · 1 gewählt" }));
     expect((screen.getByLabelText("Volk") as HTMLSelectElement).value).toBe("elfen0001");
     expect(screen.getByRole("button", { name: "Filter zurücksetzen" })).toBeTruthy();
     expect(screen.queryByLabelText("Stand")).toBeNull();
