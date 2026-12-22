@@ -486,7 +486,7 @@
           seine Authenticator-App und seine Rückhol-Codes gelten danach nicht mehr, und er bekommt ein neues Startkennwort.
         </p>
       {:else if frage.art === "loeschen"}
-        <p>„{frage.konto.anzeigename}“ in den Papierkorb legen? Das Konto meldet sich nicht mehr an. Seine Freigaben bleiben bis zum endgültigen Löschen.</p>
+        <p>„{frage.konto.anzeigename}“ in den Papierkorb legen? Das Konto meldet sich nicht mehr an. Seine Freigaben bleiben bis zum endgültigen Löschen. Sein Fach auf dem Server verschwindet nach 30 Tagen.</p>
       {:else}
         <p>„{frage.konto.anzeigename}“ endgültig löschen? Das lässt sich nicht rückgängig machen.</p>
       {/if}

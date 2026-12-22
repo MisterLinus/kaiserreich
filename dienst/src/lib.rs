@@ -28,6 +28,7 @@
 //! Einstellungsdatei); wer die Datei liest, kann sich damit nicht anmelden.
 
 pub mod archiv;
+pub mod aufraeumen;
 pub mod cloud;
 pub mod einstellungen;
 pub mod feedback;

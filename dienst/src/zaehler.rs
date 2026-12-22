@@ -38,7 +38,7 @@ struct Stand {
     daten: String,
 }
 
-fn ist_kontoname(k: &str) -> bool {
+pub(crate) fn ist_kontoname(k: &str) -> bool {
     (1..=64).contains(&k.len())
         && k != SPIELLEITUNG
         && k.bytes()

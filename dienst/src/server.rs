@@ -114,6 +114,14 @@ pub async fn laufe(
         feedback: std::sync::Mutex::new(()),
         zaehler: std::sync::Mutex::new(()),
     });
+    let fuers_aufraeumen = Arc::downgrade(&lage);
+    tokio::spawn(async move {
+        // Endet mit dem Dienst: Dann gibt es die Lage nicht mehr.
+        while let Some(lage) = fuers_aufraeumen.upgrade() {
+            let _ = tokio::task::spawn_blocking(move || crate::aufraeumen::durchgang(&lage, jetzt())).await;
+            tokio::time::sleep(crate::aufraeumen::ABSTAND).await;
+        }
+    });
     let annehmen = async {
         loop {
             let Ok((strom, _)) = listener.accept().await else {
