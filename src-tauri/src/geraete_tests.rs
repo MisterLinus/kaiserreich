@@ -248,3 +248,96 @@ fn ein_getrennt_eingerichtetes_geraet_ueberschreibt_nichts() {
     let a = ab(&pc1);
     assert_eq!(a.hochgeladen, 0);
 }
+
+/// 0.4.7: Was hier gespeichert wird, während der Abgleich läuft, bleibt.
+#[test]
+fn waehrend_des_abgleichs_gespeichertes_wird_nicht_ueberschrieben() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    ab(&pc2);
+    let alt = text(&hafen(&pc1));
+    let fern = alt.replace("Der Hafen ist offen.", "Fassung vom Haupt-PC.");
+    let hier = alt.replace("Der Hafen ist offen.", "Gerade eben am Zweit-PC gespeichert.");
+    schreibe(&hafen(&pc1), &fern);
+    let krone = |l: &Lage| hafen(l).with_file_name("Krone.md");
+    let kronentext = format!("{}\n\nAm Zweit-PC ergänzt.", text(&krone(&pc2)));
+    ablage::entferne(&krone(&pc1)).unwrap();
+    ab(&pc1);
+
+    // Der Fortschritt meldet sich nach dem Planen: Genau dann wird gespeichert.
+    let mut einmal = true;
+    let a = gleiche_ab_mit(&pc2, jetzt(), &mut |_, _| {
+        if std::mem::take(&mut einmal) {
+            schreibe(&hafen(&pc2), &hier);
+            schreibe(&krone(&pc2), &kronentext);
+        }
+    })
+    .unwrap();
+    assert_eq!(text(&hafen(&pc2)), hier, "die eigene Fassung bleibt");
+    assert_eq!(text(&krone(&pc2)), kronentext, "Geändertes wird nicht gelöscht");
+    assert_eq!(a.angewandt.konflikte.len(), 1);
+    let k = pc2.daten.geraetekonflikte();
+    assert_eq!((k.len(), k[0].fern.as_str()), (1, fern.as_str()), "die andere wartet");
+    let gs = kaiserreich_kern::geraete::Geraeteschluessel::aus(&pc2.haupt);
+    assert!(pc2.daten.geraete_abweichung(&gs).unwrap(), "ein weiterer Abgleich steht an");
+    ab(&pc2);
+    assert!(!pc2.daten.geraete_abweichung(&gs).unwrap());
+    ab(&pc1);
+    assert_eq!(text(&hafen(&pc1)), hier);
+    assert_eq!(text(&krone(&pc1)), kronentext);
+}
+
+/// Auch beim Hochladen: Die neue Fassung geht gleich mit hinaus.
+#[test]
+fn beim_hochladen_geaendertes_plant_neu_statt_zu_scheitern() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let alt = text(&hafen(&pc1));
+    schreibe(&hafen(&pc1), &alt.replace("ist offen", "ist zu"));
+    let neu = alt.replace("ist offen", "ist wieder offen");
+    let mut einmal = true;
+    gleiche_ab_mit(&pc1, jetzt(), &mut |_, _| {
+        if std::mem::take(&mut einmal) {
+            schreibe(&hafen(&pc1), &neu);
+        }
+    })
+    .unwrap();
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    ab(&pc2);
+    assert_eq!(text(&hafen(&pc2)), neu);
+}
+
+/// 0.4.7: „Nicht als Rätsel verwenden“ von zwei Geräten bleibt beides stehen,
+/// gleich welcher Plan gewinnt.
+#[test]
+fn raetselhaken_von_zwei_geraeten_bleiben_alle() {
+    for pc1_aelter in [true, false] {
+        let w = starte();
+        let (pc1, _) = erster_pc(&w);
+        let bereich = |l: &Lage| l.daten.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
+        let haken = |l: &Lage, k: &str, an: bool| {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            l.daten.schliesse_raetsel_aus(&bereich(l), k, an).unwrap();
+        };
+        let stand = |l: &Lage| bereich(l).raetselplan().unwrap().ausgeschlossen.into_iter().collect::<Vec<_>>();
+        haken(&pc1, "alt", true);
+        ab(&pc1);
+        let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+        ab(&pc2);
+        haken(&pc1, "eins", true);
+        haken(&pc2, "zwei", true);
+        haken(&pc2, "alt", false);
+        let aelter = if pc1_aelter { &pc1 } else { &pc2 };
+        let datei = bereich(aelter).ordner.join(kaiserreich_kern::raetsel::PLANDATEI);
+        std::fs::File::options().write(true).open(datei).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        for l in [&pc1, &pc2, &pc1, &pc2, &pc1] {
+            ab(l);
+        }
+        assert_eq!(stand(&pc1), ["eins", "zwei"]);
+        assert_eq!(stand(&pc2), ["eins", "zwei"]);
+        assert_eq!(ab(&pc1).hochgeladen, 0, "danach ist Ruhe");
+    }
+}

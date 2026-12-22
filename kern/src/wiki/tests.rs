@@ -620,6 +620,65 @@ fn quelltext_behaelt_ids_gleicher_und_ersetzter_absaetze() {
 }
 
 #[test]
+fn quelltext_laesst_geheimes_geheim() {
+    const G: &str = "Unter dem Turm liegt seit alter Zeit ein versiegelter Gang zum Fluss.";
+    const A: &str = "Die Burg steht auf einem Felsen über dem Tal.";
+    const B: &str = "Im Sommer kommen viele Händler aus dem Süden.";
+    let kopf = "absaetze:\n  ab0002:\n    sicht: spielleiter\n";
+    let text = format!("<!--^ab0001-->\n{A}\n\n<!--^ab0002-->\n{G}\n\n<!--^ab0003-->\n{B}");
+    // Je Fall: die Fassungen, die nacheinander gespeichert werden. Am Ende
+    // zählt, welche Absätze offen sind.
+    let anders = "Vom Keller führt ein geheimer Weg bis ans Wasser hinunter.";
+    let faelle: Vec<(&str, Vec<String>, Vec<&str>)> = vec![
+        ("ans Ende", vec![format!("{A}\n\n{B}\n\n{G}")], vec![A, B]),
+        ("an den Anfang", vec![format!("{G}\n\n{A}\n\n{B}")], vec![A, B]),
+        ("ausgeschnitten, gespeichert, eingefügt", vec![format!("{A}\n\n{B}"), format!("{A}\n\n{B}\n\n{G}")], vec![A, B]),
+        ("Absatz davor gelöscht und geändert", vec![format!("{G} Niemand kennt ihn.\n\n{B}")], vec![B]),
+        ("Absatz davor gelöscht und neu geschrieben", vec![format!("{anders}\n\n{B}")], vec![B]),
+        ("verschoben und geändert", vec![format!("{A}\n\n{B}\n\n{G} Niemand kennt ihn.")], vec![A, B]),
+        ("nur ein Stück verschoben", vec![format!("{A}\n\n{B}\n\nein versiegelter Gang zum Fluss.")], vec![A, B]),
+        ("an einen offenen Absatz gehängt", vec![format!("{A}\n\n{B} {G}")], vec![A]),
+        ("gelöscht", vec![format!("{A}\n\n{B}")], vec![A, B]),
+        ("offener Absatz geändert", vec![format!("{A} Sie ist alt.\n\n{G}\n\n{B}")], vec!["Die Burg steht auf einem Felsen über dem Tal. Sie ist alt.", B]),
+    ];
+    for (name, fassungen, offen) in faelle {
+        let (ort, mut v, aufbau) = welt();
+        let medien = ort.path().join("medien");
+        schreibe(ort.path(), "Welt/Orte/Burg.md", &artikel("burg00001", "Burg", "welt", "Orte", kopf, &text));
+        v.aktualisiere().unwrap();
+        // Was der Editor sich seit dem Öffnen merkt.
+        let mut gemerkt = vec![G.to_string()];
+        for f in fassungen {
+            let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("burg00001").unwrap();
+            e.quelltext = Some(f);
+            e.geheime_texte = gemerkt.clone();
+            let g = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+            gemerkt.extend(g.geheime_texte);
+            v.aktualisiere().unwrap();
+        }
+        let e = Wiki::neu(&v, &aufbau, &medien).entwurf("burg00001").unwrap();
+        let ist: Vec<_> = e.absaetze.iter().filter(|a| !a.nur_spielleitung).map(|a| a.text.trim()).collect();
+        assert_eq!(ist, offen, "{name}");
+    }
+}
+
+#[test]
+fn geoeffnetes_schloss_bleibt_im_quelltext_offen() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    let frueher = e.absaetze[1].text.clone();
+    e.absaetze[1].nur_spielleitung = false;
+    Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    v.aktualisiere().unwrap();
+    let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("berta0001").unwrap();
+    e.quelltext = Some(format!("Neu am Anfang.\n\n{frueher} Ergänzt."));
+    e.geheime_texte = vec![frueher];
+    let g = Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+    assert!(g.geheime_texte.is_empty(), "{:?}", g.geheime_texte);
+}
+
+#[test]
 fn anlegen_zufallsdatum_und_karten() {
     let (ort, mut v, aufbau) = welt();
     let medien = ort.path().join("medien");

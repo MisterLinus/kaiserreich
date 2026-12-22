@@ -262,7 +262,12 @@ fn zeit_ns(m: Option<std::time::SystemTime>) -> u128 {
 pub struct Lokal {
     pub eintrag: Eintrag,
     pub pfad: PathBuf,
+    /// Größe und Zeit beim Lesen, um spätere Änderungen zu bemerken.
+    stand: Dateistand,
 }
+
+/// Größe und Änderungszeit einer Datei.
+type Dateistand = (u64, u128);
 
 /// Alle Dateien dieses Geräts, dazu zu große und unlesbare.
 pub type Bestand = (BTreeMap<String, Lokal>, Vec<String>, Vec<String>);
@@ -294,6 +299,9 @@ pub struct Geraeteplan {
     pub zu_gross: Vec<String>,
     /// Nicht lesbar (etwa mit einem fremden Schlüssel verschlüsselt).
     pub unlesbar: Vec<String>,
+    /// Wie die Dateien aus `holen` und `loeschen` hier beim Planen waren
+    /// (`None`: gab es nicht).
+    stand: BTreeMap<String, Option<Dateistand>>,
 }
 
 impl Geraeteplan {
@@ -504,7 +512,7 @@ impl Datenordner {
                 }
             };
             neu_index.dateien.insert(d.rel.clone(), Indexeintrag { groesse: d.groesse, zeit_ns: ns, eintrag: e.clone() });
-            aus.insert(d.rel, Lokal { eintrag: e, pfad: d.pfad });
+            aus.insert(d.rel, Lokal { eintrag: e, pfad: d.pfad, stand: (d.groesse, ns) });
         }
         if geaendert || !index.dateien.is_empty() {
             self.schreibe_geraete(INDEX, &neu_index)?;
@@ -525,15 +533,36 @@ impl Datenordner {
             p.holen.retain(|(r, _)| r != rel);
             p.loeschen.retain(|r| r != rel);
         }
+        p.stand = p.holen.iter().map(|(r, _)| r).chain(&p.loeschen).map(|r| (r.clone(), lokal.get(r).map(|l| l.stand))).collect();
         p.zu_gross = zu_gross;
         p.unlesbar = unlesbar;
         Ok(p)
     }
 
+    /// Weicht hier etwas vom letzten gemeinsamen Stand ab, etwa weil während
+    /// des Abgleichs gespeichert wurde?
+    pub fn geraete_abweichung(&self, gs: &Geraeteschluessel) -> Ergebnis<bool> {
+        let basis = self.geraetebasis();
+        let (lokal, _, _) = self.geraetedateien(gs)?;
+        Ok(lokal.iter().any(|(rel, l)| basis.dateien.get(rel) != Some(&l.eintrag.teil)) || basis.dateien.keys().any(|rel| !self.wurzel.join(rel).exists()))
+    }
+
+    /// Hat sich die Datei seit dem Planen geändert? Dann gilt sie als eigene
+    /// Änderung und wird weder überschrieben noch gelöscht.
+    fn seither_geaendert(&self, plan: &Geraeteplan, rel: &str) -> bool {
+        let jetzt = std::fs::metadata(self.wurzel.join(rel)).ok().map(|m| (m.len(), zeit_ns(m.modified().ok())));
+        // Inzwischen gelöscht: Dann gilt wie sonst die Änderung des anderen Geräts.
+        jetzt.is_some() && plan.stand.get(rel).is_some_and(|s| *s != jetzt)
+    }
+
     /// Bytes einer Datei für das Hochladen, verschlossen. Hat sie sich seit
     /// dem Planen geändert, scheitert das.
     pub fn geraeteteil(&self, gs: &Geraeteschluessel, rel: &str, e: &Eintrag) -> Ergebnis<Vec<u8>> {
-        let bytes = ablage::lies_bytes(&self.wurzel.join(rel))?;
+        let pfad = self.wurzel.join(rel);
+        if !pfad.exists() {
+            return Err(Fehler::TeilGeaendert(rel.to_string()));
+        }
+        let bytes = ablage::lies_bytes(&pfad)?;
         let (id, verschlossen) = gs.verschliesse(&bytes);
         if id != e.teil {
             return Err(Fehler::TeilGeaendert(rel.to_string()));
@@ -557,15 +586,30 @@ impl Datenordner {
 
         // Ältere Fassungen dieses Geräts beiseitelegen, bevor sie überschrieben werden.
         for rel in &plan.ersetzt_hier {
-            let id = neue_id(&mut nummer);
-            let ablage_rel = format!("{ORDNER}/{ERSETZT}/{id}/{}", dateiname_von(rel));
             if let Ok(b) = ablage::lies_bytes(&self.wurzel.join(rel)) {
-                self.schreibe_datei(&ablage_rel, &b)?;
-                ersetzt.push(Ersetzt { id, pfad: rel.clone(), ablage: ablage_rel, zeit: jetzt, von_hier: true });
+                ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &b, jetzt, true)?);
             }
         }
         for (rel, e) in &plan.holen {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
+            let geaendert = self.seither_geaendert(plan, rel);
+            if ist_raetselplan(rel) && (geaendert || plan.ersetzt_hier.contains(rel)) && crate::raetsel::vereine_plandatei(&self.wurzel.join(rel), &bytes, geaendert)? {
+                index.dateien.remove(rel);
+                a.geholt.push(rel.clone());
+                continue;
+            }
+            if geaendert {
+                // Während des Abgleichs hier gespeichert: Diese Fassung bleibt,
+                // die andere wartet.
+                if ist_artikel(rel) {
+                    merke_konflikt(&mut konflikte, neue_id(&mut nummer), rel, e, &bytes, jetzt);
+                    a.konflikte.push(rel.clone());
+                } else {
+                    ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &bytes, jetzt, false)?);
+                    a.ersetzt += 1;
+                }
+                continue;
+            }
             self.schreibe_datei(rel, &bytes)?;
             if let Ok(m) = std::fs::metadata(self.wurzel.join(rel)) {
                 index.dateien.insert(rel.clone(), Indexeintrag { groesse: m.len(), zeit_ns: zeit_ns(m.modified().ok()), eintrag: e.clone() });
@@ -573,6 +617,9 @@ impl Datenordner {
             a.geholt.push(rel.clone());
         }
         for rel in &plan.loeschen {
+            if self.seither_geaendert(plan, rel) {
+                continue;
+            }
             let p = self.wurzel.join(rel);
             if p.is_file() {
                 ablage::entferne(&p).map_err(Fehler::datei(&p))?;
@@ -582,21 +629,19 @@ impl Datenordner {
         }
         for (rel, e) in &plan.konflikte {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            konflikte.retain(|k| !(k.pfad == *rel && k.fern == text));
-            konflikte.push(Konflikt { id: neue_id(&mut nummer), pfad: rel.clone(), fern: text, fern_zeit: e.zeit, erkannt: jetzt });
+            merke_konflikt(&mut konflikte, neue_id(&mut nummer), rel, e, &bytes, jetzt);
             a.konflikte.push(rel.clone());
         }
         for (rel, e) in &plan.ersetzt_fern {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
-            let id = neue_id(&mut nummer);
-            let ablage_rel = format!("{ORDNER}/{ERSETZT}/{id}/{}", dateiname_von(rel));
-            self.schreibe_datei(&ablage_rel, &bytes)?;
-            ersetzt.push(Ersetzt { id, pfad: rel.clone(), ablage: ablage_rel, zeit: jetzt, von_hier: false });
+            ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &bytes, jetzt, false)?);
+            if ist_raetselplan(rel) {
+                crate::raetsel::vereine_plandatei(&self.wurzel.join(rel), &bytes, true)?;
+            }
         }
-        a.ersetzt = plan.ersetzt_hier.len() + plan.ersetzt_fern.len();
+        a.ersetzt += plan.ersetzt_hier.len() + plan.ersetzt_fern.len();
         self.schreibe_geraete(INDEX, &index)?;
-        if !plan.konflikte.is_empty() {
+        if !a.konflikte.is_empty() {
             self.schreibe_geraete(KONFLIKTE, &konflikte)?;
         }
         if a.ersetzt > 0 {
@@ -616,6 +661,13 @@ impl Datenordner {
         b.dateien = bund.dateien.iter().map(|(k, e)| (k.clone(), e.teil.clone())).collect();
         b.zuletzt = Some(jetzt);
         self.speichere_geraetebasis(&b)
+    }
+
+    /// Legt eine Fassung beiseite, die gegen eine andere verlor.
+    fn lege_beiseite(&self, id: String, rel: &str, bytes: &[u8], zeit: u64, von_hier: bool) -> Ergebnis<Ersetzt> {
+        let ablage = format!("{ORDNER}/{ERSETZT}/{id}/{}", dateiname_von(rel));
+        self.schreibe_datei(&ablage, bytes)?;
+        Ok(Ersetzt { id, pfad: rel.to_string(), ablage, zeit, von_hier })
     }
 
     fn schreibe_datei(&self, rel: &str, bytes: &[u8]) -> Ergebnis<()> {
@@ -813,6 +865,16 @@ impl Datenordner {
     }
 }
 
+fn ist_raetselplan(rel: &str) -> bool {
+    dateiname_von(rel) == crate::raetsel::PLANDATEI
+}
+
+fn merke_konflikt(konflikte: &mut Vec<Konflikt>, id: String, rel: &str, e: &Eintrag, bytes: &[u8], jetzt: u64) {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    konflikte.retain(|k| !(k.pfad == rel && k.fern == text));
+    konflikte.push(Konflikt { id, pfad: rel.to_string(), fern: text, fern_zeit: e.zeit, erkannt: jetzt });
+}
+
 fn dateiname_von(rel: &str) -> String {
     rel.rsplit('/').next().unwrap_or(rel).to_string()
 }
@@ -835,7 +897,7 @@ mod tests {
     }
 
     fn lokal(paare: &[(&str, &str, u64)]) -> BTreeMap<String, Lokal> {
-        paare.iter().map(|(r, t, z)| (r.to_string(), Lokal { eintrag: e(t, *z), pfad: PathBuf::new() })).collect()
+        paare.iter().map(|(r, t, z)| (r.to_string(), Lokal { eintrag: e(t, *z), pfad: PathBuf::new(), stand: (0, 0) })).collect()
     }
 
     fn bund(paare: &[(&str, &str, u64)]) -> Bund {

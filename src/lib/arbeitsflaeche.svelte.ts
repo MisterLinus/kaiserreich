@@ -2,6 +2,7 @@
 // jeder mit eigenen Tabs. Hier steht nur das Modell; gezeichnet wird es in
 // App.svelte und den Bausteinen unter src/rahmen.
 import type { Sitzung } from "./kern";
+import { ungespeichert } from "./ungespeichert.svelte";
 
 export interface Tab {
   /** Laufende Nummer, eindeutig innerhalb des Fensters. */
@@ -50,6 +51,15 @@ export class Arbeitsflaeche {
     return { tabs: [tab], aktiv: tab.nr };
   }
 
+  /** Ist in einem dieser Tabs etwas ungespeichert, wird erst gespeichert oder
+      gefragt und danach `tu` ausgeführt. Liefert dann wahr. */
+  #erst(tabs: Tab[], tu: () => void): boolean {
+    const nummern = tabs.map((t) => t.nr);
+    if (ungespeichert.offen(nummern).length === 0) return false;
+    void ungespeichert.pruefe(nummern).then((frei) => frei && tu());
+    return true;
+  }
+
   get geteilt(): boolean {
     return this.bereiche.length > 1;
   }
@@ -71,6 +81,7 @@ export class Arbeitsflaeche {
       b.aktiv = offen.nr;
     } else {
       const tab = this.aktiverTab(bereich);
+      if (this.#erst([tab], () => this.zeige(seite, bereich))) return;
       tab.zurueck = [...tab.zurueck, tab.seite].slice(-VERLAUF_MAX);
       tab.vor = [];
       tab.seite = seite;
@@ -83,6 +94,7 @@ export class Arbeitsflaeche {
     const tab = this.aktiverTab(bereich);
     const von = richtung < 0 ? tab.zurueck : tab.vor;
     if (von.length === 0) return false;
+    if (this.#erst([tab], () => this.blaettere(richtung, bereich))) return true;
     const ziel = von[von.length - 1];
     if (richtung < 0) {
       tab.zurueck = tab.zurueck.slice(0, -1);
@@ -132,7 +144,9 @@ export class Arbeitsflaeche {
     return tab.seite;
   }
 
-  schliesse(bereich: number = this.fokus, nr?: number) {
+  schliesse(bereich: number = this.fokus, nr: number = this.aktiverTab(bereich).nr) {
+    const tab = this.bereiche[bereich]?.tabs.filter((t) => t.nr === nr) ?? [];
+    if (this.#erst(tab, () => this.schliesse(bereich, nr))) return;
     this.entnimm(bereich, nr);
   }
 
@@ -149,6 +163,7 @@ export class Arbeitsflaeche {
     if (this.geteilt) return;
     const links = this.bereiche[0];
     if (links.tabs.length > 1) {
+      if (this.#erst([this.aktiverTab(0)], () => this.teile())) return;
       const seite = this.entnimm(0)!;
       this.bereiche.push(this.#neuerBereich(seite));
     } else {
@@ -160,6 +175,7 @@ export class Arbeitsflaeche {
   /** Führt beide Bereiche wieder zu einem zusammen. Kein Tab geht verloren. */
   vereine() {
     if (!this.geteilt) return;
+    if (this.#erst(this.bereiche[1].tabs, () => this.vereine())) return;
     const aktiv = this.aktiverTab().nr;
     const [links, rechts] = this.bereiche;
     links.tabs.push(...rechts.tabs);
@@ -182,6 +198,7 @@ export class Arbeitsflaeche {
     }
     const ziel = bereich === 0 ? 1 : 0;
     const zielbereich = this.bereiche[ziel];
+    if (this.#erst(this.bereiche[bereich].tabs.filter((t) => t.nr === nr), () => this.hinueber(bereich, nr))) return;
     const seite = this.entnimm(bereich, nr);
     if (seite === null) return;
     const tab = this.#neuerTab(seite);
@@ -193,7 +210,8 @@ export class Arbeitsflaeche {
   /** Lädt die Seite eines Tabs neu. */
   ladeNeu(bereich: number = this.fokus, nr: number = this.aktiverTab(bereich).nr) {
     const tab = this.bereiche[bereich]?.tabs.find((t) => t.nr === nr);
-    if (tab) tab.stand++;
+    if (!tab || this.#erst([tab], () => this.ladeNeu(bereich, nr))) return;
+    tab.stand++;
   }
 
   /** Setzt einen Tab an eine andere Stelle, im selben oder im anderen
@@ -211,6 +229,7 @@ export class Arbeitsflaeche {
       this.fokus = von;
       return;
     }
+    if (this.#erst([quelle.tabs[alt]], () => this.verschiebe(von, nr, nach, stelle))) return;
     const { seite, stand, zurueck, vor } = quelle.tabs[alt];
     const tab: Tab = { nr: this.#naechste++, seite, stand, zurueck, vor };
     ziel.tabs.splice(Math.max(0, Math.min(ziel.tabs.length, stelle)), 0, tab);

@@ -91,6 +91,11 @@ struct Zustand {
     /// Wahr, sobald die gelösten Fenster vom letzten Mal wieder offen sind.
     /// Bis dahin bleiben sie in der Sitzungsdatei unangetastet.
     wiederhergestellt: AtomicBool,
+    /// Fenster mit ungespeicherten Änderungen. Die Zeit steht dabei, solange
+    /// eine Frage vor dem Schließen dort noch nicht angekommen ist.
+    ungespeichert: Mutex<HashMap<String, Option<Instant>>>,
+    /// Die App soll enden, sobald in keinem Fenster mehr etwas offen ist.
+    will_enden: AtomicBool,
     /// Wahr, sobald das Hauptfenster schließt. Danach wird nichts mehr gemerkt.
     endet: AtomicBool,
     geloeste_merken: AtomicBool,
@@ -1106,8 +1111,82 @@ enum Fensteraktion {
     Schliessen,
 }
 
+/// Ein Fenster meldet, ob es ungespeicherte Änderungen hat.
 #[tauri::command]
-fn fenster_aktion(fenster: WebviewWindow, aktion: Fensteraktion) {
+fn fenster_ungespeichert(fenster: WebviewWindow, zustand: State<'_, Zustand>, offen: bool) {
+    let mut liste = sperre(&zustand.ungespeichert);
+    if offen {
+        liste.insert(fenster.label().to_string(), None);
+    } else {
+        liste.remove(fenster.label());
+    }
+}
+
+/// Ob ein anderes Fenster als dieses noch ungespeicherte Änderungen hat.
+#[tauri::command]
+fn fenster_anderswo_ungespeichert(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> bool {
+    sperre(&zustand.ungespeichert).keys().any(|name| name != fenster.label())
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Schliessantwort {
+    /// Die Frage ist angekommen, der Mensch entscheidet noch.
+    Gehoert,
+    Ja,
+    Nein,
+}
+
+/// Die Antwort eines Fensters auf „schliessen_bitte“.
+#[tauri::command]
+fn fenster_schliessfrage(fenster: WebviewWindow, zustand: State<'_, Zustand>, antwort: Schliessantwort) {
+    match antwort {
+        Schliessantwort::Gehoert => {
+            if let Some(gefragt) = sperre(&zustand.ungespeichert).get_mut(fenster.label()) {
+                *gefragt = None;
+            }
+        }
+        Schliessantwort::Nein => zustand.will_enden.store(false, Ordering::Relaxed),
+        Schliessantwort::Ja => {
+            let leer = {
+                let mut liste = sperre(&zustand.ungespeichert);
+                liste.remove(fenster.label());
+                liste.is_empty()
+            };
+            if !zustand.will_enden.load(Ordering::Relaxed) {
+                let _ = fenster.close();
+            } else if leer && let Some(haupt) = fenster.app_handle().get_webview_window(HAUPTFENSTER) {
+                let _ = haupt.close();
+            }
+        }
+    }
+}
+
+/// So lange hat ein Fenster Zeit, die Frage vor dem Schließen anzunehmen.
+/// Antwortet es nicht, hängt es, und das nächste Schließen gilt.
+const ANTWORTZEIT: Duration = Duration::from_secs(3);
+
+/// Welche Fenster vor dem Schließen von `name` gefragt werden müssen. Leer
+/// heißt: Es darf schließen. Mit dem Hauptfenster endet die ganze App,
+/// deshalb zählen dort alle.
+fn zu_fragen(liste: &mut HashMap<String, Option<Instant>>, name: &str, jetzt: Instant) -> Vec<String> {
+    let mut namen: Vec<String> = liste.keys().filter(|n| name == HAUPTFENSTER || *n == name).cloned().collect();
+    namen.sort();
+    if namen.iter().any(|n| liste[n].is_some_and(|seit| jetzt.duration_since(seit) > ANTWORTZEIT)) {
+        return Vec::new();
+    }
+    for n in &namen {
+        liste.entry(n.clone()).and_modify(|seit| *seit = seit.or(Some(jetzt)));
+    }
+    namen
+}
+
+#[tauri::command]
+fn fenster_aktion(fenster: WebviewWindow, zustand: State<'_, Zustand>, aktion: Fensteraktion) {
+    // Vor „Schließen“ hat das Fenster selbst schon gespeichert oder gefragt.
+    if matches!(aktion, Fensteraktion::Schliessen) {
+        sperre(&zustand.ungespeichert).remove(fenster.label());
+    }
     let _ = match aktion {
         Fensteraktion::Minimieren => fenster.minimize(),
         Fensteraktion::Maximieren if fenster.is_maximized().unwrap_or(false) => fenster.unmaximize(),
@@ -1297,6 +1376,7 @@ fn fenster_andocken(fenster: WebviewWindow, seiten: Vec<String>) {
         return;
     }
     let app = fenster.app_handle();
+    sperre(&app.state::<Zustand>().ungespeichert).remove(fenster.label());
     let seiten: Vec<String> = seiten.into_iter().filter(|s| seite_gueltig(s)).take(50).collect();
     melde(app, "andocken", fenster.label(), seiten);
     if let Some(haupt) = app.get_webview_window(HAUPTFENSTER) {
@@ -1625,6 +1705,8 @@ pub fn run() {
                 modus: Mutex::new((Fenstermodus::Fenster, Instant::now())),
                 haupt_sitzung: Mutex::new(None),
                 wiederhergestellt: AtomicBool::new(false),
+                ungespeichert: Mutex::new(HashMap::new()),
+                will_enden: AtomicBool::new(false),
                 endet: AtomicBool::new(false),
                 geloeste_merken: AtomicBool::new(angaben.geloeste_merken),
                 reihenfolge: Mutex::new(Vec::new()),
@@ -1716,6 +1798,23 @@ pub fn run() {
         })
         .on_window_event(|fenster, ereignis| {
             let app = fenster.app_handle();
+            // Ist etwas ungespeichert, fragt erst das Fenster nach (0.4.7).
+            if let WindowEvent::CloseRequested { api, .. } = ereignis {
+                let zustand = app.state::<Zustand>();
+                if !zustand.endet.load(Ordering::Relaxed) {
+                    let fragen = zu_fragen(&mut sperre(&zustand.ungespeichert), fenster.label(), Instant::now());
+                    if !fragen.is_empty() {
+                        api.prevent_close();
+                        zustand.will_enden.store(fenster.label() == HAUPTFENSTER, Ordering::Relaxed);
+                        if let Some(erstes) = app.get_webview_window(&fragen[0]) {
+                            let _ = erstes.unminimize();
+                            let _ = erstes.set_focus();
+                        }
+                        melde(app, "schliessen_bitte", "app", fragen);
+                        return;
+                    }
+                }
+            }
             match ereignis {
                 // Beim Schließen des Hauptfensters Platz und Größe aller Fenster
                 // für das nächste Mal merken.
@@ -1749,6 +1848,7 @@ pub fn run() {
                 WindowEvent::Resized(_) if fenster.label() == HAUPTFENSTER => pruefe_randlos(app),
                 WindowEvent::Destroyed => {
                     let zustand = app.state::<Zustand>();
+                    sperre(&zustand.ungespeichert).remove(fenster.label());
                     sperre(&zustand.reihenfolge).retain(|name| name != fenster.label());
                     // Ein von Hand geschlossenes Fenster kommt beim nächsten Start
                     // nicht wieder. Endet die ganze App, bleibt alles gemerkt.
@@ -2068,6 +2168,9 @@ pub fn run() {
             bedienung,
             fenstermodus_setzen,
             fenster_aktion,
+            fenster_ungespeichert,
+            fenster_anderswo_ungespeichert,
+            fenster_schliessfrage,
             fenster_loesen,
             fenster_andocken,
             tastenkuerzel_speichern,
@@ -2121,7 +2224,25 @@ fn mit_rollen<R: tauri::Runtime>(befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool
 
 #[cfg(test)]
 mod tests {
+    use super::{ANTWORTZEIT, HAUPTFENSTER, zu_fragen};
     use kaiserreich_kern::hauptmenue::seite_gueltig;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn vor_dem_schliessen_wird_gefragt() {
+        let jetzt = Instant::now();
+        let mut liste = HashMap::from([("fenster-1".to_string(), None)]);
+        assert!(zu_fragen(&mut liste, "fenster-2", jetzt).is_empty(), "nur das eigene Fenster zählt");
+        assert_eq!(zu_fragen(&mut liste, HAUPTFENSTER, jetzt), ["fenster-1"], "mit dem Hauptfenster endet alles");
+        // Noch einmal gedrückt, die Frage ist noch unterwegs: weiter warten.
+        assert_eq!(zu_fragen(&mut liste, HAUPTFENSTER, jetzt + Duration::from_secs(1)), ["fenster-1"]);
+        // Ein hängendes Fenster hält die App nicht für immer offen.
+        assert!(zu_fragen(&mut liste, HAUPTFENSTER, jetzt + ANTWORTZEIT + Duration::from_secs(1)).is_empty());
+        // Hat es die Frage angenommen, darf der Mensch sich Zeit lassen.
+        liste.insert("fenster-1".into(), None);
+        assert_eq!(zu_fragen(&mut liste, "fenster-1", jetzt + Duration::from_secs(60)), ["fenster-1"]);
+    }
 
     #[test]
     fn seitennamen() {

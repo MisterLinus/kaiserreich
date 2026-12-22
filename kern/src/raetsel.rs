@@ -214,11 +214,15 @@ pub struct Raetselplan {
     runde: BTreeMap<Raetselart, BTreeSet<String>>,
     #[serde(default)]
     pub ausgeschlossen: BTreeSet<String>,
+    /// Wann der Haken zuletzt gesetzt oder entfernt wurde (Millisekunden),
+    /// damit zwei Geräte ihre Haken vereinen können.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    hakenzeit: BTreeMap<String, u64>,
 }
 
 impl Default for Raetselplan {
     fn default() -> Self {
-        Self { schluessel: hex(&krypto::zufall::<32>()), tage: BTreeMap::new(), runde: BTreeMap::new(), ausgeschlossen: BTreeSet::new() }
+        Self { schluessel: hex(&krypto::zufall::<32>()), tage: BTreeMap::new(), runde: BTreeMap::new(), ausgeschlossen: BTreeSet::new(), hakenzeit: BTreeMap::new() }
     }
 }
 
@@ -227,6 +231,31 @@ fn wuerfle(n: usize) -> usize {
 }
 
 impl Raetselplan {
+    /// Setzt oder entfernt „Nicht als Rätsel verwenden“. Wahr, wenn sich etwas änderte.
+    fn setze_haken(&mut self, kennung: &str, aus: bool, zeit: u64) -> bool {
+        let geaendert = if aus { self.ausgeschlossen.insert(kennung.to_string()) } else { self.ausgeschlossen.remove(kennung) };
+        if geaendert {
+            self.hakenzeit.insert(kennung.to_string(), zeit);
+        }
+        geaendert
+    }
+
+    /// Übernimmt die Haken eines anderen Geräts: Je Artikel gilt die letzte
+    /// Änderung; ist sie auf beiden Seiten unbekannt, bleibt jeder Haken.
+    fn vereine_haken(&mut self, andere: &Raetselplan) {
+        let alle: BTreeSet<String> = andere.ausgeschlossen.iter().chain(andere.hakenzeit.keys()).cloned().collect();
+        for k in alle {
+            let zeit = |p: &Raetselplan| p.hakenzeit.get(&k).copied().unwrap_or(0);
+            let (hier, dort) = (zeit(self), zeit(andere));
+            if dort > hier {
+                self.hakenzeit.insert(k.clone(), dort);
+                if andere.ausgeschlossen.contains(&k) { self.ausgeschlossen.insert(k) } else { self.ausgeschlossen.remove(&k) };
+            } else if (hier, dort) == (0, 0) {
+                self.ausgeschlossen.insert(k);
+            }
+        }
+    }
+
     /// Bringt den Plan auf den Stand des Bestands und füllt den Vorrat auf.
     /// Festgelegte Tage bleiben, solange ihr Artikel für alle sichtbar ist.
     pub fn pflege(&mut self, bestand: &Bestand, heute: &str) {
@@ -831,6 +860,54 @@ pub fn raetseljahr(spiele: &BTreeMap<(Raetselart, String), Ergebnisbrief>, fassu
 // ---------- Auf diesem Gerät ----------
 
 /// Zwei Fäden pflegen einen Plan nie zugleich.
+/// Zwei Geräte haben den Plan verschieden geändert: Einer gilt, die Haken
+/// kommen von beiden. Falsch, wenn einer der Pläne nicht lesbar ist; dann
+/// bleibt die Datei, wie sie ist.
+pub(crate) fn vereine_plandatei(pfad: &std::path::Path, fremd: &[u8], hier_gilt: bool) -> Ergebnis<bool> {
+    let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
+    let lies = |b: &[u8]| oeffne_datei::<Raetselplan>(b, PLANDATEI);
+    let (Some(hier), Some(dort)) = (ablage::lies_bytes(pfad).ok().and_then(|b| lies(&b)), lies(fremd)) else {
+        return Ok(false);
+    };
+    let (mut neu, andere) = if hier_gilt { (hier.clone(), &dort) } else { (dort.clone(), &hier) };
+    neu.vereine_haken(andere);
+    if neu != hier {
+        ablage::schreibe_atomar(pfad, &verschliesse(&neu, PLANDATEI))?;
+    }
+    Ok(true)
+}
+
+fn jetzt_ms() -> u64 {
+    jiff::Timestamp::now().as_millisecond().max(1) as u64
+}
+
+impl Arbeitsbereich {
+    /// Ein Artikel geht in einem anderen auf: Sein Haken „Nicht als Rätsel
+    /// verwenden“ gilt danach für den bleibenden. Liefert, ob der den Haken
+    /// dabei neu bekam; `None`, wenn es nichts zu tun gab.
+    pub(crate) fn ziehe_raetselhaken_um(&self, weg: &str, bleibt: &str) -> Ergebnis<Option<bool>> {
+        let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut plan = self.raetselplan()?;
+        if !plan.ausgeschlossen.contains(weg) {
+            return Ok(None);
+        }
+        plan.setze_haken(weg, false, jetzt_ms());
+        let neu = plan.setze_haken(bleibt, true, jetzt_ms());
+        self.speichere_raetselplan(&plan)?;
+        Ok(Some(neu))
+    }
+
+    pub(crate) fn nimm_raetselhaken_zurueck(&self, weg: &str, bleibt: &str, war_neu: bool) -> Ergebnis<()> {
+        let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut plan = self.raetselplan()?;
+        plan.setze_haken(weg, true, jetzt_ms());
+        if war_neu {
+            plan.setze_haken(bleibt, false, jetzt_ms());
+        }
+        self.speichere_raetselplan(&plan)
+    }
+}
+
 static PFLEGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Datenordner {
@@ -891,8 +968,7 @@ impl Datenordner {
     pub fn schliesse_raetsel_aus(&self, bereich: &Arbeitsbereich, kennung: &str, aus: bool) -> Ergebnis<()> {
         let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
         let mut plan = bereich.raetselplan()?;
-        let geaendert = if aus { plan.ausgeschlossen.insert(kennung.to_string()) } else { plan.ausgeschlossen.remove(kennung) };
-        if geaendert { bereich.speichere_raetselplan(&plan) } else { Ok(()) }
+        if plan.setze_haken(kennung, aus, jetzt_ms()) { bereich.speichere_raetselplan(&plan) } else { Ok(()) }
     }
 
     fn raetselstandpfad(&self, konto: &str) -> PathBuf {

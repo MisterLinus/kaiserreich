@@ -3,7 +3,6 @@
   // weiterarbeiten, ins Hauptmenü, zu den Einstellungen oder die App
   // schließen. Esc oder ein Klick daneben schließt es wieder.
   import Knopf from "../design/Knopf.svelte";
-  import { fensterAktion } from "../lib/kern";
   import { EINSTELLUNGEN } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -25,9 +24,9 @@
     z.flaeche.zeige(EINSTELLUNGEN);
   }
 
-  async function beenden() {
-    await z.sichereSitzung();
-    fensterAktion("schliessen").catch(() => {});
+  function beenden() {
+    onschliessen();
+    void z.schliesseFenster();
   }
 </script>
 

@@ -367,6 +367,22 @@ export async function folientexte(d: DeckcraftApi, folie: number): Promise<{ abs
   return { absaetze: absaetze.filter((a) => a.frei.trim()), verlinkt: [...new Set(verweiseIn(felder).map((v) => v.kennung))] };
 }
 
+/** Dieses Ereignis am Fenster heißt: Im Editor wird gearbeitet. */
+export const REGUNG = "kaiserreich:regung";
+
+/** Maus und Tasten im Rahmen kommen auf der Seite nicht an. Hier werden sie
+    weitergesagt, damit der Bildschirmschoner nicht mitten in der Arbeit kommt. */
+export function meldeRegung(rahmen: HTMLIFrameElement) {
+  const fenster = rahmen.contentWindow;
+  let zuletzt = 0;
+  const sage = () => {
+    if (Date.now() - zuletzt < 500) return;
+    zuletzt = Date.now();
+    window.dispatchEvent(new Event(REGUNG));
+  };
+  for (const art of ["pointermove", "pointerdown", "wheel", "keydown", "touchstart"]) fenster?.addEventListener(art, sage, { capture: true, passive: true });
+}
+
 /**
  * Fängt Links ab, die DeckCraft öffnen will (Klick in der Vorführung oder
  * im Editor). Verweise gehen an `artikel`, alles andere an `sonst`.

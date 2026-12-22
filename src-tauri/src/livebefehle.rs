@@ -49,6 +49,24 @@ pub(crate) struct Livelage {
     letzter_blick: Option<Instant>,
 }
 
+impl Livelage {
+    /// Alles, was vor `begonnen` geändert wurde, ist erledigt. Eine Änderung
+    /// während des Sendens war vielleicht noch nicht dabei und geht mit dem
+    /// nächsten hinaus. Vorgemerkt wird kurz vor dem Schreiben, daher der
+    /// kleine Vorlauf; ein überzähliges Senden schickt nichts.
+    fn erledigt_bis(&mut self, begonnen: Instant) {
+        if self
+            .letzte
+            .is_some_and(|l| l + Duration::from_secs(2) >= begonnen)
+        {
+            self.erste = self.letzte;
+        } else {
+            self.letzte = None;
+            self.erste = None;
+        }
+    }
+}
+
 /// Was die Oberfläche über das Senden erfährt.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Livestand {
@@ -164,15 +182,19 @@ fn melde_stand(app: &AppHandle) {
 }
 
 /// Nach jedem Senden, auch über den Knopf: Was wartete, ist jetzt oben.
-pub(crate) fn nach_dem_senden(app: &AppHandle, ergebnis: &Result<Hochgeladen, Fehler>) {
+/// `begonnen` ist der Beginn des Sendens: Was seither geändert wurde, wartet weiter.
+pub(crate) fn nach_dem_senden(
+    app: &AppHandle,
+    ergebnis: &Result<Hochgeladen, Fehler>,
+    begonnen: Instant,
+) {
     let zustand = app.state::<Zustand>();
     {
         let mut l = sperre(&zustand.live);
         l.sendet = false;
         match ergebnis {
             Ok(_) => {
-                l.letzte = None;
-                l.erste = None;
+                l.erledigt_bis(begonnen);
                 l.nicht_vor = None;
                 l.offen = Some(0);
                 l.problem = None;
@@ -241,13 +263,13 @@ pub(crate) fn starte_sender(app: AppHandle) {
                 l.erste = None;
                 continue;
             }
+            let begonnen = Instant::now();
             if erst_auf_klick(&zustand) {
                 let gezaehlt = archivbefehle::zaehle_offene(&app);
                 {
                     let mut l = sperre(&zustand.live);
                     l.sendet = false;
-                    l.letzte = None;
-                    l.erste = None;
+                    l.erledigt_bis(begonnen);
                     match gezaehlt {
                         Ok(n) => l.offen = n,
                         Err(f) => l.problem = Some(f.to_string()),
@@ -257,7 +279,7 @@ pub(crate) fn starte_sender(app: AppHandle) {
             } else {
                 melde_stand(&app);
                 let ergebnis = archivbefehle::lade_jetzt_hoch(&app);
-                nach_dem_senden(&app, &ergebnis);
+                nach_dem_senden(&app, &ergebnis, begonnen);
             }
         }
     });
@@ -336,6 +358,20 @@ mod tests {
         l.nicht_vor = Some(t0 + Duration::from_secs(300));
         assert!(!faellig(&l, t0 + Duration::from_secs(299)));
         assert!(faellig(&l, t0 + Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn was_waehrend_des_sendens_geaendert_wird_geht_mit_dem_naechsten_hinaus() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut l = Livelage { letzte: Some(t0), erste: Some(t0), ..Default::default() };
+        l.erledigt_bis(t0 + s(30));
+        assert!(l.letzte.is_none() && l.erste.is_none(), "alles ist oben");
+        // Zehn Sekunden nach Beginn des Sendens wird gespeichert.
+        (l.letzte, l.erste) = (Some(t0 + s(40)), Some(t0));
+        l.erledigt_bis(t0 + s(30));
+        assert!(!faellig(&l, t0 + s(69)));
+        assert!(faellig(&l, t0 + s(70)), "eine halbe Minute nach der Änderung");
     }
 
     #[test]

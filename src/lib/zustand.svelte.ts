@@ -3,6 +3,7 @@
 // holen ihn sich mit holeZustand().
 import { getContext, setContext } from "svelte";
 import { wendeAussehenAn } from "../design/aussehen";
+import { ungespeichert } from "./ungespeichert.svelte";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, START } from "./seiten";
 import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
@@ -53,6 +54,8 @@ import {
   merkeSeitenleiste,
   nimmStandardordner,
   schliesseEinrichtungAb,
+  anderswoUngespeichert,
+  beantworteSchliessen,
   fensterAktion,
   stelleFensterWiederHer,
   waehleDatenordner,
@@ -448,6 +451,9 @@ export class Zustand {
         this.betrete();
         for (const seite of n.inhalt) this.flaeche.oeffne(seite);
       }),
+      hoere<string[]>("schliessen_bitte", (n) => {
+        if (n.inhalt.includes(this.fenstername)) void this.#schliessenVonAussen();
+      }),
       // Ein Speicherplatz wurde geladen: Darstellung des Fensters und Schalter.
       hoere<Fensterangaben>("bedienung", (n) => {
         this.geloesteMerken = n.inhalt.geloeste_merken;
@@ -667,12 +673,40 @@ export class Zustand {
     }
   }
 
+  /** Vor allem, was die ganze Arbeitsfläche neu aufbaut oder schließt:
+      speichert oder fragt nach. Falsch heißt: hier bleiben. */
+  async darfVerlassen(): Promise<boolean> {
+    if (!(await ungespeichert.pruefe())) return false;
+    if (this.hauptfenster && (await Promise.resolve(anderswoUngespeichert()).catch(() => false)) === true) {
+      ungespeichert.behalteAlles();
+      this.melde("In einem anderen Fenster der App gibt es ungespeicherte Änderungen. Speichere sie dort zuerst.");
+      return false;
+    }
+    return true;
+  }
+
+  /** Schließt dieses Fenster, beim Hauptfenster die App. */
+  async schliesseFenster() {
+    if (!(await ungespeichert.pruefe())) return;
+    await this.sichereSitzung();
+    await Promise.resolve(fensterAktion("schliessen")).catch(() => {});
+  }
+
+  /** Das Fenster soll von außen schließen (Alt+F4, Taskleiste). */
+  async #schliessenVonAussen() {
+    void Promise.resolve(beantworteSchliessen("gehoert")).catch(() => {});
+    const frei = await ungespeichert.pruefe();
+    if (frei) await this.sichereSitzung();
+    await Promise.resolve(beantworteSchliessen(frei ? "ja" : "nein")).catch(() => {});
+  }
+
   /** Sperrt die App. Ohne Admin-Schutz gibt es nichts zu sperren. */
   async sperre() {
     if (!this.schutz?.eingerichtet) {
       this.melde("Zum Sperren richte zuerst unter Einstellungen › Sicherheit ein Admin-Passwort ein.");
       return;
     }
+    if (!(await this.darfVerlassen())) return;
     await this.sichereSitzung();
     await this.#versuche(async () => {
       await sperreApp();
@@ -686,6 +720,7 @@ export class Zustand {
    * offenen Tabs bleiben und zeigen danach die neue Sicht.
    */
   async zeigeAls(ziel: Ansichtsziel | null) {
+    if (!(await this.darfVerlassen())) return;
     await this.sichereSitzung();
     const offen = this.begonnen;
     await this.#versuche(async () => {
@@ -933,7 +968,7 @@ export class Zustand {
     return this.#versuche(async () => {
       const tab = nr ?? this.flaeche.aktiverTab(bereich).nr;
       const seite = this.flaeche.bereiche[bereich]?.tabs.find((t) => t.nr === tab)?.seite;
-      if (!seite) return;
+      if (!seite || !(await ungespeichert.pruefe([tab]))) return;
       const letzter = this.flaeche.alleSeiten.length === 1;
       await loeseFenster(seite, ort);
       // Erst entfernen, wenn der Tab wirklich woanders angekommen ist.
@@ -1019,6 +1054,7 @@ export class Zustand {
   /** Stellt die App auf einen anderen Datenordner um und beginnt dort frisch.
       Liefert false, wenn der Nutzer den Dialog abbricht. */
   async wechsleDatenordner(wie: "waehlen" | "standard"): Promise<boolean> {
+    if (!(await this.darfVerlassen())) return false;
     const neu = wie === "waehlen" ? await waehleDatenordner() : await nimmStandardordner();
     if (!neu) return false;
     await this.#beginneFrisch();
@@ -1128,7 +1164,9 @@ export class Zustand {
   /** Gibt alle Tabs dieses gelösten Fensters ans Hauptfenster zurück. */
   dockeAn() {
     if (this.hauptfenster) return Promise.resolve();
-    return this.#versuche(() => dockeFensterAn(this.flaeche.alleSeiten));
+    return this.#versuche(async () => {
+      if (await ungespeichert.pruefe()) await dockeFensterAn(this.flaeche.alleSeiten);
+    });
   }
 
   /** Lädt den aktiven Tab neu und holt dafür frische Daten vom Kern. */

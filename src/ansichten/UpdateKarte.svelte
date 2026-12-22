@@ -64,6 +64,7 @@
   }
 
   async function spieleEin() {
+    if (!(await z.darfVerlassen())) return;
     meldung = null;
     lauf = { phase: "sicherung", fertig: 0, gesamt: 0, laeuft: true, fehler: null, abgebrochen: false };
     try {

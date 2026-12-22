@@ -960,6 +960,13 @@ export type Fensteraktion = "minimieren" | "maximieren" | "schliessen";
 
 export const ladeBedienung = () => invoke<Bedienung>("bedienung");
 export const setzeFenstermodus = (modus: Fenstermodus) => invoke<Fenstermodus>("fenstermodus_setzen", { modus });
+/** Meldet, ob dieses Fenster ungespeicherte Änderungen hat. Dann fragt der
+    Kern hier nach, bevor er es schließt. */
+export const meldeUngespeichert = (offen: boolean) => invoke<void>("fenster_ungespeichert", { offen });
+/** Antwort auf „schliessen_bitte“: angekommen, darf schließen oder bleibt offen. */
+export const beantworteSchliessen = (antwort: "gehoert" | "ja" | "nein") => invoke<void>("fenster_schliessfrage", { antwort });
+/** Ob ein anderes Fenster der App noch ungespeicherte Änderungen hat. */
+export const anderswoUngespeichert = () => invoke<boolean>("fenster_anderswo_ungespeichert");
 export const fensterAktion = (aktion: Fensteraktion) => invoke<void>("fenster_aktion", { aktion });
 /** Wohin ein gelöster Tab gewandert ist: in ein neues Fenster oder in ein
     anderes Fenster der App, über dem er losgelassen wurde. */
@@ -1752,6 +1759,8 @@ export interface Entwurf {
   absaetze: Absatzeingabe[];
   /** Der ganze Text aus der Quelltext-Ansicht; ersetzt dann die Absätze. */
   quelltext: string | null;
+  /** Texte, die seit dem Öffnen geheim waren; nur mit `quelltext`. */
+  geheime_texte?: string[];
   karten: string[];
   /** Titel der Artikel, auf die der Entwurf zeigt, nach Kennung. Nur zur Anzeige. */
   namen: Record<string, string>;
@@ -1783,6 +1792,8 @@ export interface Gespeichert {
   verschoben: boolean;
   /** Je Absatz des Entwurfs seine ID nach dem Speichern. */
   ids: (string | null)[];
+  /** Die Texte der Absätze, die nur für die Spielleitung sind. */
+  geheime_texte?: string[];
   /** Die Schlagworte nach dem Speichern. */
   schlagworte?: string[];
 }
@@ -2741,6 +2752,7 @@ export function hoere<T>(
     | "tastenkuerzel"
     | "arbeitsbereiche"
     | "andocken"
+    | "schliessen_bitte"
     | "fenstermodus"
     | "hauptmenue"
     | "tabgabe"

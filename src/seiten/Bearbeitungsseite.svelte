@@ -10,7 +10,7 @@
   // unterstrichen; ein Klick setzt den Verweis, bei gleichen Namen steht die
   // Wahl in einem kleinen Menü, mit Rechtsklick auch „nie vorschlagen“.
   import Datumsauswahl from "../ansichten/Datumsauswahl.svelte";
-  import { onMount, untrack } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Listenformular from "../ansichten/Listenformular.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
@@ -63,6 +63,7 @@
   import { medienbilder } from "../lib/medienbilder";
   import { bereiteVor, einfuegetext, ersteFundstellen, lohntAufbau } from "../lib/einfuegen";
   import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende, ZEITFILTER_AN } from "../lib/wiki.svelte";
+  import { ungespeichert } from "../lib/ungespeichert.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istVorn, SCHREIBBEFEHLE, tasteAus, tasteFuer, type Format } from "../lib/tasten";
 
@@ -148,6 +149,22 @@
   let schreibfelder = $state<Record<number, Schreibfeld | undefined>>({});
   let quellfeld = $state<Schreibfeld | undefined>();
 
+  // Was seit dem Öffnen nur für die Spielleitung war. Im Quelltext hängt das
+  // Geheimnis am Text: Der Kern hält damit auch geheim, was ausgeschnitten,
+  // gespeichert und erst danach wieder eingefügt wurde.
+  let geheime = $state.raw<string[]>([]);
+  /** Was nach dem letzten Speichern geheim ist, zum Anzeigen im Quelltext. */
+  let geheimeJetzt = $state.raw<string[]>([]);
+  function merkeGeheime(texte: string[]) {
+    geheimeJetzt = texte;
+    const neu = texte.filter((t) => t.trim() && !geheime.includes(t));
+    if (neu.length) geheime = [...geheime, ...neu];
+  }
+  const anfang = (t: string) => {
+    const eins = t.replace(/\s+/g, " ").trim();
+    return eins.length > 70 ? `${eins.slice(0, 70)} …` : eins;
+  };
+
   // ---------- Laden ----------
 
   function uebernimm(neu: Entwurf) {
@@ -157,6 +174,7 @@
     namenText = (neu.weitere_namen ?? []).join(", ");
     schlagworteText = (neu.schlagworte ?? []).join(", ");
     quelltext = bloecke.map((b) => b.text).join("\n\n");
+    merkeGeheime(neu.absaetze.filter((a) => a.nur_spielleitung).map((a) => a.text));
     gespeichertStand = stand();
     artikeltitel[artikelseite(bereich, kennung)] = neu.titel;
   }
@@ -243,6 +261,7 @@
       schlagworte: liste(schlagworteText),
       absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung, freigabe: b.freigabe, beitrag: b.beitrag })),
       quelltext: modus === "quelltext" ? quelltext : null,
+      geheime_texte: modus === "quelltext" ? geheime : [],
       namen: {},
     };
   }
@@ -252,13 +271,44 @@
 
   let laeuft = false;
   let nochmal = false;
+  let lauf: Promise<void> = Promise.resolve();
 
-  async function speichere(erzwingen = false) {
-    if (!e) return;
+  function speichere(erzwingen = false): Promise<void> {
     if (laeuft) {
       nochmal = true;
-      return;
+      return lauf;
     }
+    lauf = schreibe(erzwingen);
+    return lauf;
+  }
+
+  /** Speichert alles, was jetzt dasteht, auch wenn gerade schon eins läuft. */
+  async function speichereAlles(): Promise<boolean> {
+    for (let i = 0; i < 5; i++) {
+      await (laeuft ? lauf : speichere());
+      if (!laeuft && stand() === gespeichertStand) return true;
+      if (status === "fehler") break;
+    }
+    // Wenigstens der Entwurf ist auf dem letzten Stand.
+    if (e) await merkeEntwurf(bereich, kennung, stand()).catch(() => {});
+    return false;
+  }
+
+  // Beim Verlassen der Seite und beim Schließen wird noch gespeichert (0.4.7).
+  let verlassen = false;
+  const abmelden = ungespeichert.melde(getContext<number>("tab") ?? 0, {
+    name: () => `Artikel „${e?.titel ?? ""}“`,
+    offen: () => !verlassen && !!e && (status !== "gespeichert" || stand() !== gespeichertStand),
+    sichere: speichereAlles,
+    still: true,
+  });
+  onDestroy(() => {
+    abmelden();
+    clearTimeout(merkUhrEntwurf);
+  });
+
+  async function schreibe(erzwingen: boolean) {
+    if (!e) return;
     const last = nutzlast();
     const json = JSON.stringify(last);
     if (json === gespeichertStand && !erzwingen) {
@@ -281,7 +331,8 @@
       if (!e.schlagworte_fest && worte && liste(schlagworteText).join(",") === (last.schlagworte ?? []).join(",")) {
         schlagworteText = worte.join(", ");
       }
-      gespeichertStand = JSON.stringify({ ...last, schlagworte: worte, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
+      if (g.geheime_texte) merkeGeheime(g.geheime_texte);
+      gespeichertStand = JSON.stringify({ ...last, geheime_texte: last.quelltext === null ? [] : geheime, schlagworte: worte, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
       artikeltitel[artikelseite(bereich, kennung)] = last.titel;
       // Kategorie oder Unter-Kategorie gewechselt: Die Zahlen der Seitenleiste stimmen nicht mehr.
       if (g.verschoben) ladeUebersicht(bereich).catch(() => {});
@@ -423,8 +474,7 @@
   }
 
   async function fertig() {
-    await speichere();
-    if (status === "gespeichert") z.flaeche.zeige(artikelseite(bereich, kennung));
+    if (await speichereAlles()) z.flaeche.zeige(artikelseite(bereich, kennung));
   }
 
   // ---------- Rückgängig im Editor ----------
@@ -652,13 +702,14 @@
   /** Wechselt zwischen formatierter Ansicht und Quelltext. */
   async function schalteModus() {
     if (modus === "bloecke") {
+      // Erst speichern: Schlösser aus den Absätzen gelten auch im Quelltext.
       aktiv = null;
+      if (!(await speichereAlles())) return;
       quelltext = bloecke.map((b) => b.text).join("\n\n");
       modus = "quelltext";
     } else {
       // Zurück in die Absätze: speichern, damit jeder Absatz seine ID bekommt.
-      await speichere();
-      if (status !== "gespeichert") return;
+      if (!(await speichereAlles())) return;
       modus = "bloecke";
       await neuLaden();
     }
@@ -1003,6 +1054,7 @@
     try {
       await speichere();
       const eintrag = await loescheArtikel(bereich, kennung);
+      verlassen = true;
       localStorage.removeItem(ablage);
       let wieder = eintrag;
       z.verlauf.merke({
@@ -1485,6 +1537,17 @@
           return lohntAufbau(text) ? bereiteVor(text, (k) => e?.namen?.[k] ?? null) : text === t ? null : text;
         }}
       />
+      <div class="geheimliste" data-testid="geheim-im-quelltext">
+        {#if geheimeJetzt.length}
+          <p><Zeichen name="schloss" /> <strong>{geheimeJetzt.length === 1 ? "1 Absatz ist" : `${geheimeJetzt.length} Absätze sind`} nur für die Spielleitung</strong></p>
+          <ul>
+            {#each geheimeJetzt as t, i (i)}<li>{anfang(t)}</li>{/each}
+          </ul>
+          <p class="leise klein">Sie bleiben geheim, auch wenn du sie verschiebst oder änderst. Freigeben kannst du sie in der Absatzansicht am Schloss.</p>
+        {:else}
+          <p class="leise klein">Kein Absatz ist nur für die Spielleitung. Einzelne Absätze sperrst du in der Absatzansicht am Schloss.</p>
+        {/if}
+      </div>
     {:else}
       <div class="text" use:medienbilder={html}>
         {#each bloecke as b, i (b.schluessel)}
@@ -2061,5 +2124,17 @@
   .wert.zeitfehler input.klein {
     border-color: var(--gefahr);
     background: color-mix(in srgb, var(--gefahr) 10%, transparent);
+  }
+  .geheimliste {
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+  }
+  .geheimliste p,
+  .geheimliste ul {
+    margin: 0;
+  }
+  .geheimliste ul {
+    padding: var(--abstand-2) 0 var(--abstand-2) var(--abstand-5);
   }
 </style>

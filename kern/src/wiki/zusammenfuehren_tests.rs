@@ -312,3 +312,22 @@ fn ring_von_oberartikeln_entsteht_nicht() {
     assert_eq!(lies(&v, BLEIBT).kopf.uebergeordnet.unwrap().als_str(), "eishafen1");
     assert_eq!(lies(&v, BLEIBT).kopf.sicht, Sicht::Alle);
 }
+
+/// 0.4.7: „Nicht als Rätsel verwenden“ gilt nach dem Zusammenführen für den
+/// bleibenden Artikel, und Strg+Z stellt beide Haken wieder her.
+#[test]
+fn der_raetselhaken_zieht_mit_um() {
+    for vorher_schon in [false, true] {
+        let (_ort, b, v) = doppelwelt("alle");
+        let mut plan = b.raetselplan().unwrap();
+        plan.ausgeschlossen.insert(WEG.to_string());
+        if vorher_schon {
+            plan.ausgeschlossen.insert(BLEIBT.to_string());
+        }
+        b.speichere_raetselplan(&plan).unwrap();
+        let rueck = mit(&b, &v, |w| w.fuehre_zusammen(&b, &auftrag(&[]))).unwrap();
+        assert_eq!(b.raetselplan().unwrap().ausgeschlossen.into_iter().collect::<Vec<_>>(), [BLEIBT]);
+        nimm_zurueck(&b, &rueck).unwrap();
+        assert_eq!(b.raetselplan().unwrap().ausgeschlossen, plan.ausgeschlossen);
+    }
+}

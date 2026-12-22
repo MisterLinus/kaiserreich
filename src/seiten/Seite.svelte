@@ -1,6 +1,7 @@
 <script lang="ts">
   // Zeigt zu einem Seitennamen die passende Seite. Die Seiten des Wikis
   // bekommen mehr Breite als die übrigen.
+  import { setContext, untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import { EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, PAPIERKORB, START, TESTANSICHT } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
@@ -35,7 +36,9 @@
   import Wikieinstellungen from "./Wikieinstellungen.svelte";
   import Weltjahrleiste from "../ansichten/Weltjahrleiste.svelte";
 
-  let { seite }: { seite: string } = $props();
+  let { seite, tab = 0 }: { seite: string; tab?: number } = $props();
+  // Seiten, auf denen man schreibt, melden Ungespeichertes für ihren Tab an.
+  setContext("tab", untrack(() => tab));
   const wiki = $derived(leseWikiseite(seite));
   // Das Weltjahr steht über den Seiten, die den Stand der Welt zeigen.
   const zeitbereich = $derived(

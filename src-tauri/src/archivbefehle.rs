@@ -191,8 +191,9 @@ fn spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
 #[tauri::command]
 pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehler> {
     tauri::async_runtime::spawn_blocking(move || {
+        let begonnen = Instant::now();
         let ergebnis = lade_jetzt_hoch(&app);
-        crate::livebefehle::nach_dem_senden(&app, &ergebnis);
+        crate::livebefehle::nach_dem_senden(&app, &ergebnis, begonnen);
         ergebnis
     })
     .await

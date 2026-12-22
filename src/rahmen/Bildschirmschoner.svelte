@@ -4,6 +4,7 @@
   // Die erste Bewegung oder Taste beendet ihn.
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
+  import { REGUNG } from "../lib/deckcraft";
   import { ebenenpfad } from "../lib/effekte";
   import { dateiUrl, type Menuehintergrund } from "../lib/kern";
   import { mische, ohneVideos } from "../lib/menue";
@@ -35,7 +36,11 @@
     if (uhr) clearTimeout(uhr);
     uhr = null;
     if (!e?.an || z.schonerAktiv || !z.bereit || z.einrichtung) return;
-    uhr = setTimeout(() => (z.schonerAktiv = true), Math.max(1, e.minuten) * 60_000);
+    uhr = setTimeout(() => {
+      // Während einer Vorführung im Vollbild kommt er nie.
+      if (document.fullscreenElement) stelleUhr();
+      else z.schonerAktiv = true;
+    }, Math.max(1, e.minuten) * 60_000);
   }
 
   $effect(() => {
@@ -55,6 +60,12 @@
     const fest = z.aussehen?.aussehen.gestaltung?.bewegung === "aus";
     const wechsel = setInterval(() => !fest && (stelle = (stelle + 1) % bilder.length), takt);
     return () => clearInterval(wechsel);
+  });
+
+  // Auch im Präsentations-Editor wird gearbeitet; er meldet es selbst.
+  $effect(() => {
+    window.addEventListener(REGUNG, regung);
+    return () => window.removeEventListener(REGUNG, regung);
   });
 
   function regung() {

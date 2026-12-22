@@ -132,7 +132,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
     let gs = Geraeteschluessel::aus(&l.haupt);
     let b = bearer(&l.zugang);
     let mut aus = Abgleich::default();
-    for _ in 0..4 {
+    'runde: for _ in 0..4 {
         #[derive(Deserialize)]
         struct Fernbund {
             version: u64,
@@ -180,7 +180,11 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             if !fehlende.contains(&e.teil) || !gesendet.insert(e.teil.clone()) {
                 continue;
             }
-            let inhalt = l.daten.geraeteteil(&gs, rel, e)?;
+            let inhalt = match l.daten.geraeteteil(&gs, rel, e) {
+                // Gerade erst geändert: mit der neuen Fassung noch einmal planen.
+                Err(Fehler::TeilGeaendert(_)) => continue 'runde,
+                r => r?,
+            };
             aus.bytes += inhalt.len() as u64;
             fk::lade_teil_hoch(&l.fern, &l.zugang, &e.teil, &inhalt)?;
             aus.hochgeladen += 1;
@@ -270,10 +274,15 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
             melde(app, "geraete", "app", ansicht(&zustand));
         }
     });
+    // Was während des Abgleichs gespeichert wurde, kommt mit dem nächsten.
+    let abweichung = ergebnis.is_ok() && l.daten.geraete_abweichung(&Geraeteschluessel::aus(&l.haupt)).unwrap_or(false);
     {
         let mut g = sperre(&zustand.geraete);
         let jetzt = Instant::now();
         g.laeuft = false;
+        if abweichung {
+            g.geaendert_seit = Some(jetzt);
+        }
         g.letzter_blick = Some(jetzt);
         // Was der Abgleich selbst schrieb, ist keine neue Änderung.
         g.gesehen = Some(kaiserreich_kern::ablage::aenderungen());

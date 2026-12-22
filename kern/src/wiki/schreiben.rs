@@ -119,6 +119,11 @@ pub struct Entwurf {
     /// gleich geblieben sind oder an ihrer Stelle stehen.
     #[serde(default)]
     pub quelltext: Option<String>,
+    /// Texte, die seit dem Öffnen des Editors geheim waren, auch wenn sie
+    /// gerade nicht im Artikel stehen. Nur zusammen mit `quelltext`: Taucht
+    /// einer davon wieder auf, bleibt er geheim.
+    #[serde(default)]
+    pub geheime_texte: Vec<String>,
     /// Kennungen der Karten unter dem Artikel.
     #[serde(default)]
     pub karten: Vec<String>,
@@ -159,6 +164,9 @@ pub struct Gespeichert {
     /// Quelltext-Ansicht leer). So behält ein neuer Absatz beim nächsten
     /// Speichern seine ID.
     pub ids: Vec<Option<String>>,
+    /// Die Texte der Absätze, die nur für die Spielleitung sind. Die
+    /// Quelltext-Ansicht zeigt sie an, denn dort gibt es kein Schloss.
+    pub geheime_texte: Vec<String>,
     /// Die Schlagworte nach dem Speichern.
     pub schlagworte: Vec<String>,
 }
@@ -288,6 +296,7 @@ impl Wiki<'_> {
             felder,
             absaetze,
             quelltext: None,
+            geheime_texte: Vec::new(),
             karten,
             namen,
         })
@@ -361,8 +370,47 @@ fn text_oder_zahl(art: Option<Feldart>, wert: &str) -> Wert {
     Wert::Text(wert.to_string())
 }
 
-/// Ordnet neuen Absätzen die IDs alter zu: gleicher Text behält seine ID,
-/// ein geänderter Absatz die ID des alten an derselben Stelle.
+/// Die Wortpaare eines Textes; ein einzelnes Wort zählt für sich.
+fn wortpaare(text: &str) -> BTreeSet<String> {
+    let worte: Vec<String> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    if worte.len() == 1 { worte.into_iter().collect() } else { worte.windows(2).map(|p| p.join(" ")).collect() }
+}
+
+/// Welcher Teil von `a` auch in `b` steckt, von 0 bis 1.
+fn anteil(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
+    if a.is_empty() { 0.0 } else { a.intersection(b).count() as f64 / a.len() as f64 }
+}
+
+/// Steckt der eine Text wenigstens zur Hälfte im anderen?
+fn verwandt(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    anteil(a, b) >= 0.5 || anteil(b, a) >= 0.5
+}
+
+/// Welche Texte aus der Quelltext-Ansicht geheim bleiben müssen: alles, was
+/// einem geheimen Text gleicht, ein Stück davon ist oder ihn enthält. Was
+/// vorher schon offen dastand, bleibt offen.
+fn bleibt_geheim(teile: &[String], offene: &[&str], geheime: &[&str]) -> Vec<bool> {
+    let offene_paare: Vec<_> = offene.iter().map(|t| wortpaare(t)).collect();
+    let geheime_paare: Vec<_> = geheime.iter().map(|t| wortpaare(t)).filter(|p| !offene_paare.iter().any(|o| verwandt(p, o))).collect();
+    teile
+        .iter()
+        .map(|t| {
+            let t = t.trim();
+            if offene.iter().any(|o| o.trim() == t) {
+                return false;
+            }
+            if geheime.iter().any(|g| g.trim() == t) {
+                return true;
+            }
+            let p = wortpaare(t);
+            geheime_paare.iter().any(|g| verwandt(&p, g))
+        })
+        .collect()
+}
+
+/// Ordnet neuen Absätzen die IDs alter zu: Gleicher Text behält seine ID,
+/// auch wenn er an anderer Stelle steht, ein ähnlicher die des ähnlichsten,
+/// und sonst ein geänderter Absatz die ID des alten an derselben Stelle.
 pub fn ordne_ids(alt: &[Absatz], neu: &[String]) -> Vec<Option<AbsatzId>> {
     let (n, m) = (alt.len(), neu.len());
     // Längste gemeinsame Folge gleicher Texte.
@@ -372,20 +420,16 @@ pub fn ordne_ids(alt: &[Absatz], neu: &[String]) -> Vec<Option<AbsatzId>> {
             l[i][j] = if alt[i].text.trim() == neu[j].trim() { l[i + 1][j + 1] + 1 } else { l[i + 1][j].max(l[i][j + 1]) };
         }
     }
-    let mut ids = vec![None; m];
+    // Je neuem Absatz der alte, zu dem er gehört.
+    let mut zu: Vec<Option<usize>> = vec![None; m];
     let (mut i, mut j) = (0, 0);
+    // Die Lücken zwischen den gleich gebliebenen Absätzen.
+    let mut luecken: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
     let (mut frei_alt, mut frei_neu) = (Vec::new(), Vec::new());
-    let verteile = |frei_alt: &mut Vec<usize>, frei_neu: &mut Vec<usize>, ids: &mut Vec<Option<AbsatzId>>| {
-        for (a, b) in frei_alt.drain(..).zip(frei_neu.drain(..)) {
-            ids[b] = alt[a].id.clone();
-        }
-        frei_alt.clear();
-        frei_neu.clear();
-    };
     while i < n && j < m {
         if alt[i].text.trim() == neu[j].trim() {
-            verteile(&mut frei_alt, &mut frei_neu, &mut ids);
-            ids[j] = alt[i].id.clone();
+            luecken.push((std::mem::take(&mut frei_alt), std::mem::take(&mut frei_neu)));
+            zu[j] = Some(i);
             i += 1;
             j += 1;
         } else if l[i + 1][j] >= l[i][j + 1] {
@@ -398,8 +442,44 @@ pub fn ordne_ids(alt: &[Absatz], neu: &[String]) -> Vec<Option<AbsatzId>> {
     }
     frei_alt.extend(i..n);
     frei_neu.extend(j..m);
-    verteile(&mut frei_alt, &mut frei_neu, &mut ids);
-    ids
+    luecken.push((frei_alt, frei_neu));
+    let mut vergeben: BTreeSet<usize> = zu.iter().flatten().copied().collect();
+    // Verschoben: derselbe Text an anderer Stelle.
+    for b in 0..m {
+        if zu[b].is_none()
+            && let Some(a) = (0..n).find(|a| !vergeben.contains(a) && alt[*a].text.trim() == neu[b].trim())
+        {
+            zu[b] = Some(a);
+            vergeben.insert(a);
+        }
+    }
+    // Verschoben und geändert: das ähnlichste Paar zuerst.
+    let mut paare: Vec<(f64, usize, usize)> = Vec::new();
+    for b in (0..m).filter(|b| zu[*b].is_none()) {
+        let p = wortpaare(&neu[b]);
+        for a in (0..n).filter(|a| !vergeben.contains(a)) {
+            let q = wortpaare(&alt[a].text);
+            let naehe = anteil(&p, &q).min(anteil(&q, &p));
+            if naehe >= 0.5 {
+                paare.push((naehe, a, b));
+            }
+        }
+    }
+    paare.sort_by(|x, y| y.0.total_cmp(&x.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+    for (_, a, b) in paare {
+        if zu[b].is_none() && vergeben.insert(a) {
+            zu[b] = Some(a);
+        }
+    }
+    // Der Rest nach der Stelle.
+    for (alte, neue) in luecken {
+        let frei: Vec<usize> = alte.into_iter().filter(|a| !vergeben.contains(a)).collect();
+        for (a, b) in frei.into_iter().zip(neue.into_iter().filter(|b| zu[*b].is_none()).collect::<Vec<_>>()) {
+            zu[b] = Some(a);
+            vergeben.insert(a);
+        }
+    }
+    zu.into_iter().map(|a| a.and_then(|a| alt[a].id.clone())).collect()
 }
 
 impl Wiki<'_> {
@@ -556,9 +636,29 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         Some(q) => {
             let teile: Vec<String> = text::zerlege(q).into_iter().map(|a| a.text).collect();
             let ids = ordne_ids(&alte_absaetze, &teile);
+            let war_geheim = |i: &AbsatzId| alte_angaben.get(i).is_some_and(|a| ist_geheim(a.sicht.as_ref()));
+            let (alt_geheim, alt_offen): (Vec<&Absatz>, Vec<&Absatz>) = alte_absaetze.iter().partition(|a| a.id.as_ref().is_some_and(war_geheim));
+            let geheime: Vec<&str> = alt_geheim.iter().map(|a| a.text.as_str()).chain(entwurf.geheime_texte.iter().map(String::as_str)).collect();
+            let offene: Vec<&str> = alt_offen.iter().map(|a| a.text.as_str()).collect();
+            // Das Geheimnis hängt am Text, nicht nur am Platz.
+            let mut am_text = bleibt_geheim(&teile, &offene, &geheime);
+            // Ist ein geheimer Absatz ganz verschwunden, kann jeder Text, der
+            // keinem offenen ähnelt, seine umgeschriebene Fassung sein.
+            let teilpaare: Vec<_> = teile.iter().map(|t| wortpaare(t)).collect();
+            let verschwunden = alt_geheim.iter().any(|a| {
+                let p = wortpaare(&a.text);
+                !teile.iter().any(|t| t.trim() == a.text.trim()) && !teilpaare.iter().any(|t| verwandt(t, &p))
+            });
+            if verschwunden {
+                let offene_paare: Vec<_> = offene.iter().map(|t| wortpaare(t)).collect();
+                for (i, t) in teile.iter().enumerate() {
+                    let bekannt = offene.iter().any(|o| o.trim() == t.trim()) || offene_paare.iter().any(|o| verwandt(o, &teilpaare[i]));
+                    am_text[i] |= !bekannt;
+                }
+            }
             let mut geheim_je: Vec<Option<bool>> = Vec::new();
-            for (t, id) in teile.into_iter().zip(ids) {
-                let geheim = id.as_ref().map(|i| alte_angaben.get(i).is_some_and(|a| ist_geheim(a.sicht.as_ref())));
+            for ((t, id), am_text) in teile.into_iter().zip(ids).zip(am_text) {
+                let geheim = if am_text { Some(true) } else { id.as_ref().map(war_geheim) };
                 geheim_je.push(geheim);
                 neue.push((Absatz { id, text: t }, geheim.unwrap_or(false), None, None));
             }
@@ -621,7 +721,13 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     for (block, stelle) in erste {
         ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
     }
-    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: basis_von(&neue_datei)?, verschoben, ids, schlagworte: artikel.kopf.schlagworte.clone() })
+    let geheime_texte = artikel
+        .absaetze
+        .iter()
+        .filter(|a| a.id.as_ref().and_then(|i| artikel.kopf.absaetze.get(i)).is_some_and(|x| ist_geheim(x.sicht.as_ref())))
+        .map(|a| a.text.clone())
+        .collect();
+    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: basis_von(&neue_datei)?, verschoben, ids, geheime_texte, schlagworte: artikel.kopf.schlagworte.clone() })
 }
 
 /// Speichert einen Artikel. Mit `umziehen` an den Platz, der zu Titel,

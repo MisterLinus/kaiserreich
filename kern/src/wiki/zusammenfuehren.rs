@@ -660,6 +660,10 @@ pub struct Rueckweg {
     aenderungen: Vec<Aenderung>,
     papierkorb: String,
     pub weg: String,
+    bleibt: String,
+    /// Zog der Haken „Nicht als Rätsel verwenden“ um? Wahr, wenn der
+    /// bleibende Artikel ihn dabei neu bekam.
+    raetselhaken: Option<bool>,
 }
 
 impl Rueckweg {
@@ -978,7 +982,11 @@ impl Wiki<'_> {
         let aenderungen = plane(self, bereich, auftrag)?;
         schreibe_alle(&aenderungen, |a| &a.nachher, |a| &a.vorher)?;
         match self.wirf_artikel_weg(&auftrag.weg) {
-            Ok(papierkorb) => Ok(Rueckweg { aenderungen, papierkorb, weg: auftrag.weg.clone() }),
+            Ok(papierkorb) => {
+                // Ein unlesbarer Rätselplan hält das Zusammenführen nicht auf.
+                let raetselhaken = bereich.ziehe_raetselhaken_um(&auftrag.weg, &auftrag.bleibt).unwrap_or(None);
+                Ok(Rueckweg { aenderungen, papierkorb, weg: auftrag.weg.clone(), bleibt: auftrag.bleibt.clone(), raetselhaken })
+            }
             Err(f) => {
                 schreibe_alle(&aenderungen, |a| &a.vorher, |a| &a.nachher)?;
                 Err(f)
@@ -1007,6 +1015,9 @@ pub fn nimm_zurueck(bereich: &Arbeitsbereich, r: &Rueckweg) -> Ergebnis<()> {
     if let Err(f) = korb.stelle_wieder_her(&r.papierkorb) {
         schreibe_alle(&gleich, |a| &a.nachher, |a| &a.vorher)?;
         return Err(f);
+    }
+    if let Some(war_neu) = r.raetselhaken {
+        let _ = bereich.nimm_raetselhaken_zurueck(&r.weg, &r.bleibt, war_neu);
     }
     Ok(())
 }

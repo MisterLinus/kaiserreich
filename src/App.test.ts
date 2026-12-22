@@ -12,6 +12,9 @@ vi.mock("./lib/kern", async (original) => ({
   ladeBedienung: vi.fn(),
   setzeFenstermodus: vi.fn(),
   fensterAktion: vi.fn(),
+  meldeUngespeichert: vi.fn(),
+  beantworteSchliessen: vi.fn(),
+  anderswoUngespeichert: vi.fn(),
   loeseFenster: vi.fn(),
   dockeFensterAn: vi.fn(),
   speichereTastenkuerzel: vi.fn(),
@@ -356,6 +359,8 @@ import {
   ladeGrosseLeseEcke,
   ladePraesentationen,
   ladePraesentation,
+  meldeUngespeichert,
+  beantworteSchliessen,
   speicherePraesentationsordnung,
   speicherePraesentation,
   aenderePraesentation,
@@ -1797,7 +1802,7 @@ describe("Fenster und Tasten", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Minimieren" }));
     await fireEvent.click(screen.getByRole("button", { name: "Maximieren oder verkleinern" }));
     await fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(vi.mocked(fensterAktion).mock.calls.map((c) => c[0])).toEqual(["minimieren", "maximieren", "schliessen"]);
+    await waitFor(() => expect(vi.mocked(fensterAktion).mock.calls.map((c) => c[0])).toEqual(["minimieren", "maximieren", "schliessen"]));
   });
 
   it("behält in Randlos die Leiste und wechselt mit F11 ins Vollbild und zurück", async () => {
@@ -2269,6 +2274,29 @@ describe("Bildschirmschoner", () => {
       expect(tabs()).toEqual(["Übersicht"]);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("kommt nicht während der Arbeit an Folien und nicht während einer Vorführung (0.4.7)", async () => {
+    await bereit();
+    uhren();
+    let voll: Element | null = null;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => voll });
+    try {
+      await fireEvent.pointerMove(window);
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+      window.dispatchEvent(new Event("kaiserreich:regung"));
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+      expect(screen.queryByTestId("bildschirmschoner"), "die Arbeit an Folien zählt").toBeNull();
+      voll = document.body;
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(screen.queryByTestId("bildschirmschoner"), "nicht in der Vorführung").toBeNull();
+      voll = null;
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(screen.getByTestId("bildschirmschoner")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      Reflect.deleteProperty(document, "fullscreenElement");
     }
   });
 
@@ -3116,7 +3144,7 @@ describe("Updates", () => {
     expect(screen.getByText(/Die App sichert zuerst deine Daten/)).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
-    expect(spieleUpdateEin).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(spieleUpdateEin).toHaveBeenCalledTimes(1));
     expect((await screen.findByTestId("update-lauf")).textContent).toContain("Schritt 1 von 3: Deine Daten werden gesichert.");
     expect(screen.queryByRole("button", { name: "Jetzt aktualisieren" })).toBeNull();
     melde("updatelauf", { phase: "laden", fertig: 2 * 1024 * 1024, gesamt: 8 * 1024 * 1024, laeuft: true, fehler: null, abgebrochen: false });
@@ -3131,14 +3159,16 @@ describe("Updates", () => {
 
   it("zeigt, warum ein Update nicht geklappt hat, und lässt es neu versuchen", async () => {
     vi.mocked(ladeUpdate).mockResolvedValue(mitUpdate);
-    vi.mocked(spieleUpdateEin).mockResolvedValue();
+    vi.mocked(spieleUpdateEin).mockClear().mockResolvedValue();
     await oeffne();
     await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
+    await waitFor(() => expect(spieleUpdateEin).toHaveBeenCalledTimes(1));
     melde("updatelauf", { phase: "", fertig: 0, gesamt: 0, laeuft: false, fehler: "Das Update hat nicht geklappt: Die Prüfsumme der geladenen Datei stimmt nicht. Sie wurde verworfen.", abgebrochen: false });
     expect(await screen.findByText(/Die Prüfsumme der geladenen Datei stimmt nicht/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Jetzt aktualisieren" })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: "Jetzt aktualisieren" }));
+    await waitFor(() => expect(spieleUpdateEin).toHaveBeenCalledTimes(2));
     melde("updatelauf", { phase: "", fertig: 0, gesamt: 0, laeuft: false, fehler: null, abgebrochen: true });
     expect(await screen.findByText(/Das Update wurde abgebrochen. Es wurde nichts verändert./)).toBeTruthy();
 
@@ -4548,10 +4578,12 @@ describe("Wiki lesen", () => {
         if (befehl === "shape.inspect") return { shape: { text: { paragraphs: [{ runs: [{ text: "Bert kommt.", props: {} }] }] } } };
         return null;
       });
+      const ruhig = { showing: null as unknown, slideRect: [0, 0, 200, 100] };
+      let auskunft = async () => ruhig;
       Object.assign(fenster, {
         deckcraft: {
           execute: ausfuehren,
-          uiInspect: async () => ({ showing: null, slideRect: [0, 0, 200, 100] }),
+          uiInspect: () => auskunft(),
           docInspect: async () => ({ selection: { slide: 0, text: auswahl }, slideSize: [720, 405], slides: [{ title: "Eins", notes: "" }] }),
         },
       });
@@ -4595,9 +4627,48 @@ describe("Wiki lesen", () => {
       await fireEvent.input(textwahl.getByRole("combobox", { name: "Artikel für den Verweis" }), { target: { value: "Be" } });
       await fireEvent.click(await textwahl.findByRole("option", { name: /Bert/ }));
       await waitFor(() => expect(ausfuehren).toHaveBeenCalledWith("insert.hyperlink", { url: "https://kaiserreich.invalid/artikel/bert00001", tooltip: "Bert" }));
-      // Ein Klick auf den Link in DeckCraft öffnet den Artikel in einem Tab.
+      // Ein Klick auf den Link in der Vorführung öffnet den Artikel in einem
+      // Tab. Vollbild und Vorführung enden vorher, sonst hinge die App.
+      let voll: Element | null = null;
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => voll });
+      const verlasse = vi.fn(async () => void (voll = null));
+      Object.defineProperty(document, "exitFullscreen", { configurable: true, value: verlasse });
+      const bitte = vi.fn(async function (this: Element) {
+        voll = this;
+      });
+      Object.defineProperty(Element.prototype, "requestFullscreen", { configurable: true, value: bitte });
+      // Eine Auskunft von vor dem Start kommt erst danach an. Sie darf das
+      // Vollbild nicht gleich wieder beenden (0.4.7).
+      let antworte!: (x: typeof ruhig) => void;
+      let gefragt = false;
+      auskunft = () => new Promise((r) => ((antworte = r), (gefragt = true)));
+      await waitFor(() => expect(gefragt).toBe(true), { timeout: 2000 });
+      auskunft = async () => ({ ...ruhig, showing: { slide: 0 } });
+      await fireEvent.click(screen.getByRole("button", { name: /^Vorführen/ }));
+      await waitFor(() => expect(bitte).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 50));
+      antworte(ruhig);
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(verlasse, "das Vollbild bleibt").not.toHaveBeenCalled();
       fenster.open("https://kaiserreich.invalid/artikel/bert00001", "_blank");
       expect(await screen.findByRole("heading", { name: "Bert" })).toBeTruthy();
+      expect(verlasse).toHaveBeenCalled();
+      Reflect.deleteProperty(document, "fullscreenElement");
+      Reflect.deleteProperty(document, "exitFullscreen");
+      Reflect.deleteProperty(Element.prototype, "requestFullscreen");
+      auskunft = async () => ruhig;
+
+      // Ungespeicherte Folien: Die Seite wechselt erst nach einer Antwort.
+      await fireEvent.click(screen.getByRole("tab", { name: /Wer bin ich/ }));
+      melde({ type: "deckcraft:dirty", dirty: true });
+      await waitFor(() => expect(meldeUngespeichert).toHaveBeenLastCalledWith(true));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: /Präsentationen/ }));
+      const frage = within(await screen.findByRole("alertdialog", { name: "Änderungen speichern?" }));
+      expect(frage.getByText("Präsentation „Wer bin ich“")).toBeTruthy();
+      await fireEvent.click(frage.getByRole("button", { name: "Speichern" }));
+      melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: new ArrayBuffer(8) });
+      await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(2));
+      expect(await screen.findByRole("link", { name: "Caerlaea" })).toBeTruthy();
       vi.unstubAllGlobals();
     });
 
@@ -4929,6 +5000,43 @@ describe("Wiki lesen", () => {
       await fireEvent.click(feld.getByRole("button", { name: "Alle 1 ersetzen" }));
       await waitFor(() => expect(quelle.value).toContain("Anna mahlt Mehl."));
       await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].quelltext).toContain("Anna mahlt Mehl."), { timeout: 4000 });
+    });
+
+    it("speichert beim Verlassen sofort, ohne „Fertig“ (0.4.7)", async () => {
+      await oeffneEditor();
+      await fireEvent.input(screen.getByRole("textbox", { name: "Titel" }), { target: { value: "Anna die Müllerin" } });
+      vi.mocked(speichereEntwurf).mockClear();
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: /Präsentationen/ }));
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(1), { timeout: 500 });
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].titel).toBe("Anna die Müllerin");
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Titel" })).toBeNull());
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("speichert vor dem Schließen von außen und antwortet dem Kern (0.4.7)", async () => {
+      await oeffneEditor();
+      await fireEvent.input(screen.getByRole("textbox", { name: "Titel" }), { target: { value: "Anna die Müllerin" } });
+      await waitFor(() => expect(meldeUngespeichert).toHaveBeenLastCalledWith(true));
+      const name = (await vi.mocked(ladeBedienung).mock.results[0].value).fenstername;
+      empfaenger<string[]>("schliessen_bitte")({ von: "app", inhalt: [name] });
+      await waitFor(() => expect(vi.mocked(beantworteSchliessen).mock.calls.map((c) => c[0])).toEqual(["gehoert", "ja"]));
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].titel).toBe("Anna die Müllerin");
+    });
+
+    it("zeigt im Quelltext, was geheim ist, und gibt es beim Speichern mit (0.4.7)", async () => {
+      vi.mocked(ladeEntwurf).mockImplementation(async () => {
+        const x = entwurf("anna00001", "Anna");
+        return { ...x, absaetze: x.absaetze.map((a, i) => ({ ...a, nur_spielleitung: i === 1 })) };
+      });
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Quelltext" }));
+      const liste = await screen.findByTestId("geheim-im-quelltext");
+      expect(liste.textContent).toContain("1 Absatz ist");
+      expect(liste.textContent).toContain("Anna mahlt Korn.");
+      const quelle = screen.getByRole("textbox", { name: "Quelltext" });
+      await fireEvent.input(quelle, { target: { value: "Neu." } });
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].quelltext).toBe("Neu."), { timeout: 4000 });
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].geheime_texte).toEqual(["Anna mahlt Korn."]);
     });
 
     it("behält den Rettungsentwurf, wenn das Speichern scheitert (B-19), im Datenordner (B-18)", async () => {

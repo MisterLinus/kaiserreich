@@ -16,10 +16,9 @@
   // Schritt 12g: Feedback an die Spielleitung, nur für Spieler (E-125).
   const feedbackMoeglich = $derived(!!z.schutz?.spieler && z.bereit && !z.gesperrt);
   let feedbackOffen = $state(false);
-  // Vor dem Schließen noch festhalten, welche Tabs offen sind.
-  const aktion = async (art: Fensteraktion) => {
-    if (art === "schliessen") await z.sichereSitzung();
-    fensterAktion(art).catch(() => {});
+  const aktion = (art: Fensteraktion) => {
+    if (art === "schliessen") void z.schliesseFenster();
+    else fensterAktion(art).catch(() => {});
   };
 </script>
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Der Rahmen der App: Fensterleiste oben, Seitenleiste links, daneben die
   // Arbeitsfläche mit Tabs und, wenn geteilt, zwei Hälften.
+  import { tick } from "svelte";
   import Hinweis from "./design/Hinweis.svelte";
   import Knopf from "./design/Knopf.svelte";
   import Anmeldung from "./rahmen/Anmeldung.svelte";
@@ -20,12 +21,14 @@
   import Seite from "./seiten/Seite.svelte";
   import Seitensuche from "./ansichten/Seitensuche.svelte";
   import Suchfeld from "./ansichten/Suchfeld.svelte";
+  import Ungespeichertfrage from "./ansichten/Ungespeichertfrage.svelte";
   import TauschMeldung from "./ansichten/TauschMeldung.svelte";
-  import { meldeFehler, setzeNutzungsbereich } from "./lib/kern";
+  import { meldeFehler, meldeUngespeichert, setzeNutzungsbereich } from "./lib/kern";
   import { anzahltext } from "./lib/livehinweise";
   import { alleSeiten, seitentitel } from "./lib/seiten";
   import { artikelseite, bereichDerSeite, spielergeraet } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
+  import { ungespeichert } from "./lib/ungespeichert.svelte";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
   const z = setzeZustand(new Zustand());
@@ -57,6 +60,23 @@
   });
   $effect(() => {
     document.title = titel;
+  });
+
+  // Der Kern fragt vor dem Schließen nur nach, wenn hier etwas offen ist.
+  const etwasOffen = $derived(ungespeichert.offen().length > 0);
+  let gemeldetOffen = false;
+  $effect(() => {
+    if (etwasOffen === gemeldetOffen) return;
+    gemeldetOffen = etwasOffen;
+    Promise.resolve(meldeUngespeichert(etwasOffen)).catch(() => {});
+  });
+
+  // Ein Vollbild in einem verdeckten Tab fängt sonst alle Klicks ab.
+  $effect(() => {
+    void [z.ansicht, ...f.bereiche.map((b) => b.aktiv)];
+    void tick().then(() => {
+      if (document.fullscreenElement?.closest("[hidden]")) void document.exitFullscreen?.();
+    });
   });
 
   // Für die Nutzungszeit: welcher Arbeitsbereich in diesem Fenster vorn ist.
@@ -405,7 +425,7 @@
                   />
                 {/if}
                 {#key `${tab.seite} ${tab.stand}`}
-                  <Seite seite={tab.seite} />
+                  <Seite seite={tab.seite} tab={tab.nr} />
                 {/key}
               </div>
             {/each}
@@ -428,6 +448,7 @@
       <Einrichtung />
     {/if}
     <Bildschirmschoner />
+    <Ungespeichertfrage />
   {/if}
 </div>
 

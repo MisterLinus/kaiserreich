@@ -7,7 +7,7 @@
   import { ebenenpfad } from "../lib/effekte";
   import Zeichen from "../design/Zeichen.svelte";
   import NeuFuerDich from "../ansichten/NeuFuerDich.svelte";
-  import { dateiUrl, fensterAktion } from "../lib/kern";
+  import { dateiUrl } from "../lib/kern";
   import { menuepunkte, mische, ohneVideos, type Menuepunkt, type Rolle } from "../lib/menue";
   import { FEEDBACK, seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
@@ -57,7 +57,7 @@
       case "einstellungen":
         return z.oeffneSeite("einstellungen");
       case "schliessen":
-        return void z.sichereSitzung().then(() => fensterAktion("schliessen").catch(() => {}));
+        return void z.schliesseFenster();
     }
   }
 

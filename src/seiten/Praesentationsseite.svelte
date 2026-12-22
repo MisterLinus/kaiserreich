@@ -3,7 +3,7 @@
   // Dateien laufen in DeckCraft, PDF im eingebauten Betrachter. Auf die
   // Folien lassen sich Verweise zu Wiki-Artikeln setzen: kleine Marken, die
   // auch beim Vorführen da sind und den Artikel in einem Tab öffnen.
-  import { onDestroy, untrack } from "svelte";
+  import { getContext, onDestroy, untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Folienvorschlaege from "../ansichten/Folienvorschlaege.svelte";
   import Hinweis from "../design/Hinweis.svelte";
@@ -29,6 +29,7 @@
   } from "../lib/kern";
   import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { ungespeichert as waechter } from "../lib/ungespeichert.svelte";
   import { sprecherkanal, type Sprechernachricht } from "../lib/sprecher";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
 
@@ -84,7 +85,10 @@
   const aufhoeren = dc.lausche(() => rahmen, {
     bereit: () => {
       bereit = true;
-      if (rahmen) dc.fangeLinks(rahmen, oeffneArtikel, oeffneFremdenLink);
+      if (rahmen) {
+        dc.fangeLinks(rahmen, (k) => void oeffneArtikel(k), oeffneFremdenLink);
+        dc.meldeRegung(rahmen);
+      }
     },
     geaendert: (u) => {
       ungespeichert = u;
@@ -102,12 +106,42 @@
       }
       speichert = true;
       speicherePraesentation(bereich, kennung, daten)
-        .then(() => z.melde(`„${p?.name}“ ist gespeichert.`))
+        .then(() => {
+          z.melde(`„${p?.name}“ ist gespeichert.`);
+          gesichert(true);
+        })
         .catch((f) => {
           ungespeichert = true;
+          gesichert(false);
           z.melde(`Die Präsentation ließ sich nicht speichern: ${fehlertext(f)}`);
         })
         .finally(() => (speichert = false));
+    },
+  });
+
+  // Vor dem Verlassen fragt die App nach, solange Folien ungespeichert sind (0.4.7).
+  let warten: ((ok: boolean) => void)[] = [];
+  function gesichert(ok: boolean) {
+    const alle = warten;
+    warten = [];
+    for (const w of alle) w(ok);
+  }
+  let weggeworfen = false;
+  const abmelden = waechter.melde(getContext<number>("tab") ?? 0, {
+    name: () => `Präsentation „${p?.name ?? ""}“`,
+    offen: () => verwalten && !weggeworfen && (ungespeichert || speichert),
+    sichere: async () => {
+      const fertig = new Promise<boolean>((r) => {
+        warten.push(r);
+        setTimeout(() => r(false), 60_000);
+      });
+      if (!speichert) await speichere();
+      const ok = await fertig;
+      if (ok) {
+        ungespeichert = false;
+        speichert = false;
+      }
+      return ok;
     },
   });
 
@@ -117,11 +151,15 @@
 
   // Wo der Editor steht, für die Marken und die Sprecheransicht.
   let fragt = false;
+  /** Zählt die Starts. Eine Auskunft von vor dem Start sagt nichts über die Vorführung. */
+  let starts = 0;
+  let startet = false;
   let mass: [number, number] | null = null;
   async function frageLage() {
     const d = dc.api(rahmen);
     if (!d || !geladen || fragt || document.hidden) return;
     fragt = true;
+    const beiStart = startet ? -1 : starts;
     try {
       mass ??= await dc.foliengroesse(d);
       const neu = await dc.lage(d, { breite: rahmen!.clientWidth, hoehe: rahmen!.clientHeight }, mass);
@@ -129,7 +167,7 @@
       if (wechsel || JSON.stringify(neu.folienfeld) !== JSON.stringify(lage.folienfeld)) lage = neu;
       if (wechsel) void sendeStand();
       if (neu.folie !== textfolie) void ladeTexte();
-      if (!neu.vorfuehrung && vollbild) beendeVollbild();
+      if (!neu.vorfuehrung && vollbild && !startet && beiStart === starts) beendeVollbild();
     } catch {
       // Der Editor ist gerade beschäftigt; beim nächsten Mal.
     } finally {
@@ -144,6 +182,8 @@
 
   async function fuehreVor() {
     if (!p) return;
+    starts++;
+    startet = p.art === "pptx";
     // Nicht auf das Vollbild warten: Manche Umgebungen beantworten die
     // Bitte nie. Die Vorführung startet so oder so.
     (p.art === "pdf" ? rahmen : buehne)
@@ -152,10 +192,25 @@
       .catch(() => {});
     const d = dc.api(rahmen);
     if (p.art === "pptx" && d) {
-      await dc.fuehreVor(d, lage.folie);
+      try {
+        await dc.fuehreVor(d, lage.folie);
+      } finally {
+        startet = false;
+      }
       dc.fokussiere(rahmen);
       void frageLage();
-    }
+    } else startet = false;
+  }
+
+  /** Beendet Vorführung und Vollbild, bevor ein Artikel aufgeht. Sonst nähme
+      das Vollbild im verdeckten Tab alle Klicks an (0.4.7). */
+  async function verlasseVorfuehrung() {
+    if (lage.vorfuehrung) await Promise.resolve(dc.api(rahmen)?.execute("show.end", {})).catch(() => {});
+    vollbild = false;
+    lage = { ...lage, vorfuehrung: false };
+    if (!document.fullscreenElement) return;
+    // Manche Umgebungen beantworten die Bitte nie; länger als eine halbe Sekunde wartet niemand.
+    await Promise.race([Promise.resolve(document.exitFullscreen?.()).catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
   }
 
   function beendeVollbild() {
@@ -239,6 +294,7 @@
   }
 
   onDestroy(() => {
+    abmelden();
     aufhoeren();
     clearInterval(takt);
     kanal.close();
@@ -364,7 +420,8 @@
     void aendere(p.name, p.nur_spielleitung, p.verweise.filter((_, j) => j !== i), `Verweis auf „${titel}“ entfernt`);
   }
 
-  function oeffneArtikel(kennung: string) {
+  async function oeffneArtikel(kennung: string) {
+    if (lage.vorfuehrung || document.fullscreenElement) await verlasseVorfuehrung();
     z.flaeche.oeffne(artikelseite(bereich, kennung));
   }
 
@@ -383,6 +440,7 @@
     const name = p.name;
     try {
       const eintrag = await wirfPraesentationWeg(bereich, kennung);
+      weggeworfen = true;
       z.verlauf.merke({ name: `„${name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(() => {}), wieder: async () => {} });
       z.melde(`„${name}“ liegt im Papierkorb.`);
       z.flaeche.zeige(praesentationenseite(bereich));
