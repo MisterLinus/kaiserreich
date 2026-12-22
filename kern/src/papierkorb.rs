@@ -44,6 +44,9 @@ pub enum Art {
     /// Der frühere Text eines Artikels („Artikel leeren“). Zurückgeholt
     /// wird er in seinen Artikel, nicht als eigene Datei.
     Text,
+    /// Mehrere Bilder des Medienordners in einem Eintrag (0.4.3). Jedes
+    /// kommt beim Zurückholen an seinen alten Platz.
+    Bilder,
     /// Etwas, das erst eine neuere App-Version kennt.
     #[serde(other)]
     Unbekannt,
@@ -137,6 +140,57 @@ impl Papierkorb {
                 let _ = fs::remove_dir_all(&fach);
             })?;
         Ok(id.to_string())
+    }
+
+    /// Verschiebt mehrere Bilder aus dem Medienordner in einen gemeinsamen
+    /// Eintrag. Klappt eines nicht, liegen alle wieder am alten Platz.
+    pub fn wirf_bilder_weg(&self, medien: &Path, bilder: &[String], name: &str) -> Ergebnis<String> {
+        let herkunft = medien.strip_prefix(&self.basis).map_err(|_| Fehler::NichtLoeschbar)?.to_string_lossy().replace('\\', "/");
+        if !ist_harmlos(&herkunft) || bilder.is_empty() || !bilder.iter().all(|b| ist_harmlos(b)) {
+            return Err(Fehler::NichtLoeschbar);
+        }
+        let id = Kennung::neu();
+        let fach = self.ordner().join(id.als_str());
+        let inhalt = fach.join(INHALT).join("bilder");
+        fs::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
+        let zettel = Zettel { formatversion: FORMATVERSION, id: id.clone(), art: Art::Bilder, name: name.to_string(), herkunft, geloescht: jetzt(), artikel: None, weitere: toml::Table::new() };
+        let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
+        ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes())?;
+        let mut verschoben: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for bild in bilder {
+            let (von, nach) = (medien.join(bild), inhalt.join(bild));
+            let eltern = nach.parent().unwrap_or(&inhalt);
+            let ergebnis = fs::create_dir_all(eltern).and_then(|()| ablage::benenne_um(&von, &nach));
+            if let Err(quelle) = ergebnis {
+                // Nur wenn alles zurück ist, darf das Fach verschwinden.
+                let mut alle_zurueck = true;
+                for (von, nach) in &verschoben {
+                    alle_zurueck &= ablage::benenne_um(nach, von).is_ok();
+                }
+                if alle_zurueck {
+                    let _ = fs::remove_dir_all(&fach);
+                }
+                return Err(Fehler::Datei { pfad: von, quelle });
+            }
+            verschoben.push((von, nach));
+        }
+        Ok(id.to_string())
+    }
+
+    /// Legt die Bilder eines Bündels an ihre alten Plätze. Ist einer
+    /// inzwischen belegt, bekommt das Bild dort einen freien Namen.
+    fn hole_bilder_zurueck(&self, id: &str, quelle: &Path, herkunft: &str) -> Ergebnis<PathBuf> {
+        let medien = self.basis.join(herkunft);
+        for d in crate::archiv::sammle(quelle, &|_| false)? {
+            let wunsch = medien.join(&d.rel);
+            let eltern = wunsch.parent().unwrap_or(&medien).to_path_buf();
+            fs::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
+            let teil = |t: Option<&std::ffi::OsStr>| t.unwrap_or_default().to_string_lossy().into_owned();
+            let ziel = if wunsch.exists() { freier_pfad(&eltern, &teil(wunsch.file_stem()), &teil(wunsch.extension())) } else { wunsch };
+            ablage::benenne_um(&d.pfad, &ziel).map_err(Fehler::datei(&d.pfad))?;
+        }
+        let _ = fs::remove_dir_all(self.ordner().join(id));
+        Ok(medien)
     }
 
     /// Legt einen Text als neuen Eintrag ab, ohne dass dafür eine Datei
@@ -247,6 +301,9 @@ impl Papierkorb {
         let quelle = self.inhalt_von(id).ok_or(Fehler::PapierkorbFehlt)?;
         if !ist_harmlos(&zettel.herkunft) {
             return Err(Fehler::PapierkorbFehlt);
+        }
+        if zettel.art == Art::Bilder {
+            return self.hole_bilder_zurueck(id, &quelle, &zettel.herkunft);
         }
         let wunsch = self.basis.join(&zettel.herkunft);
         let eltern = wunsch.parent().unwrap_or(&self.basis).to_path_buf();

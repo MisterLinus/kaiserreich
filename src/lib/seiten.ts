@@ -47,7 +47,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "praesentation") return praesentationsnamen[w.kennung] ?? "Präsentation";
   if (w?.art === "sprecher") return `Sprecheransicht: ${praesentationsnamen[w.kennung] ?? "Präsentation"}`;
   if (w?.art === "bildausschnitt") return "Bildausschnitte";
-  if (w?.art === "doppel") return "Doppelte Artikel";
+  if (w?.art === "doppel") return "Doppeltes aufräumen";
   if (w?.art === "kankaabgleich") return "Kanka-Abgleich";
   if (w?.art === "suche") return w.text ? `Suche: ${w.text}` : "Suche";
   return "Unbekannte Seite";

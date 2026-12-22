@@ -1953,6 +1953,8 @@ pub fn run() {
             wikibefehle::wiki_kalenderblatt,
             wikibefehle::wiki_vorwaermen,
             wikibefehle::wiki_bildverwendungen,
+            wikibefehle::wiki_bilddoppel,
+            wikibefehle::wiki_bilddoppel_wegraeumen,
             wikibefehle::wiki_bildstellen,
             wikibefehle::entwurf_merken,
             wikibefehle::entwurf_holen,

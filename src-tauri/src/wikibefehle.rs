@@ -1306,6 +1306,22 @@ pub(crate) async fn wiki_bildverwendungen(zustand: State<'_, Zustand>, id: Strin
     Ok((*bildverwendungen_von(&zustand, &id)?).clone())
 }
 
+/// Bilder, die es doppelt gibt und die nirgends benutzt werden (0.4.3). Liest nur.
+#[tauri::command]
+pub(crate) async fn wiki_bilddoppel(zustand: State<'_, Zustand>, id: String) -> Result<Vec<kaiserreich_kern::wiki::bilddoppel::Bilddoppel>, Fehler> {
+    let daten = zustand.datenordner()?;
+    mit_bereich(&zustand, &id, |w, _, b| w.bilddoppel(b, Some(&daten.wurzel)))
+}
+
+/// Legt die gezeigten Bilddoppel in den Papierkorb, zusammen als ein
+/// Eintrag. Liefert ihn und die Zahl der Bilder.
+#[tauri::command]
+pub(crate) async fn wiki_bilddoppel_wegraeumen(zustand: State<'_, Zustand>, id: String, bilder: Vec<String>) -> Result<Option<(String, usize)>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    let daten = zustand.datenordner()?;
+    mit_bereich(&zustand, &id, |w, _, b| w.raeume_bilddoppel(b, Some(&daten.wurzel), &bilder))
+}
+
 /// Wo dieses eine Bild benutzt wird.
 #[tauri::command]
 pub(crate) async fn wiki_bildstellen(zustand: State<'_, Zustand>, id: String, bild: String) -> Result<Vec<kaiserreich_kern::wiki::bilder::Stelle>, Fehler> {

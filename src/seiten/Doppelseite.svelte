@@ -3,6 +3,7 @@
   // Zusammenführen. Von selbst geschieht nichts, und Strg+Z nimmt es ganz
   // zurück, solange die App offen ist.
   import { untrack } from "svelte";
+  import Bilddoppel from "../ansichten/Bilddoppel.svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -169,7 +170,7 @@
 
 <div class="doppelseite">
   <header>
-    <h2>Doppelte Artikel</h2>
+    <h2>Doppeltes aufräumen</h2>
     <p class="leise klein">Aus zwei Artikeln wird einer. Alle Verweise, Beziehungen, Stammbäume und Lese-Ordner zeigen danach auf den, der bleibt. Der andere kommt in den Papierkorb.</p>
   </header>
 
@@ -278,6 +279,8 @@
   {:else if !fehler}
     <p class="leise">Sucht …</p>
   {/if}
+
+  {#if !links && !rechts}<Bilddoppel {bereich} />{/if}
 </div>
 
 <style>

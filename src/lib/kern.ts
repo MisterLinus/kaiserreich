@@ -716,7 +716,7 @@ export const ladeVonPlatz = (platz: number) => invoke<void>("speicherplatz_laden
 
 // ---------- Papierkorb ----------
 
-export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "unbekannt";
+export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "bilder" | "unbekannt";
 
 export interface Papierkorbeintrag {
   id: string;
@@ -2581,6 +2581,17 @@ export interface Bildverwendungen {
   unbenutzt: [string, number][];
 }
 
+/** Ein überzähliges Bild und das gleiche, das bleibt (0.4.3). */
+export interface Bilddoppel {
+  bild: string;
+  bleibt: string;
+  /** Volle Lage des bleibenden Bilds, für die Vorschau. */
+  vorschau: string;
+  groesse: number;
+}
+export const ladeBilddoppel = (id: string) => invoke<Bilddoppel[]>("wiki_bilddoppel", { id });
+/** Liefert den Eintrag im Papierkorb und die Zahl der Bilder; null, wenn nichts mehr wegzuräumen war. */
+export const raeumeBilddoppel = (id: string, bilder: string[]) => invoke<[string, number] | null>("wiki_bilddoppel_wegraeumen", { id, bilder });
 export const ladeBildverwendungen = (id: string) => invoke<Bildverwendungen>("wiki_bildverwendungen", { id });
 export const ladeBildstellen = (id: string, bild: string) => invoke<Bildstelle[]>("wiki_bildstellen", { id, bild });
 

@@ -5,6 +5,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 vi.mock("../src/lib/kern", async (echt) => ({
   ...(await echt<typeof import("../src/lib/kern")>()),
   ladeDoppel: vi.fn(),
+  ladeBilddoppel: vi.fn(),
+  raeumeBilddoppel: vi.fn(),
+  holeAusPapierkorb: vi.fn(async () => []),
   zusammenfuehrenVorschau: vi.fn(),
   fuehreZusammen: vi.fn(),
   nimmZusammenfuehrenZurueck: vi.fn(async () => {}),
@@ -15,7 +18,7 @@ vi.mock("../src/lib/kern", async (echt) => ({
 }));
 
 import MitKomponente from "./hilfen/MitKomponente.svelte";
-import { fuehreZusammen, ladeDoppel, nimmZusammenfuehrenZurueck, zusammenfuehrenVorschau } from "../src/lib/kern";
+import { fuehreZusammen, holeAusPapierkorb, ladeBilddoppel, ladeDoppel, nimmZusammenfuehrenZurueck, raeumeBilddoppel, zusammenfuehrenVorschau } from "../src/lib/kern";
 import Doppelseite from "../src/seiten/Doppelseite.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
 
@@ -60,4 +63,20 @@ it("zeigt ein Hindernis statt des Knopfs", async () => {
   await fireEvent.click(await screen.findByRole("button", { name: /vergleichen$/ }));
   expect(await screen.findByText("Beide sind ein Stammbaum.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Zusammenführen" })).toBeNull();
+});
+
+it("legt doppelte Bilder erst auf Knopfdruck in den Papierkorb und holt sie zurück", async () => {
+  vi.mocked(ladeBilddoppel).mockResolvedValue([{ bild: "a-2.png", bleibt: "a.png", vorschau: "C:/a.png", groesse: 3e6 }, { bild: "b-2.png", bleibt: "b.png", vorschau: "C:/b.png", groesse: 2e6 }]);
+  vi.mocked(raeumeBilddoppel).mockResolvedValue(["korb1", 2]);
+  const z = new Zustand();
+  render(MitKomponente, { zustand: z, komponente: Doppelseite, eigenschaften: { bereich: "welt00001" } } as never);
+  await fireEvent.click(await screen.findByRole("button", { name: "Doppelte Bilder suchen" }));
+  expect(await screen.findByText("bleibt: a.png")).toBeTruthy();
+  expect(screen.getByText(/zusammen 5 MB/)).toBeTruthy();
+  expect(raeumeBilddoppel).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole("button", { name: "2 doppelte Bilder in den Papierkorb" }));
+  await waitFor(() => expect(raeumeBilddoppel).toHaveBeenCalledWith("welt00001", ["a-2.png", "b-2.png"]));
+  await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
+  await z.verlauf.zurueck();
+  expect(holeAusPapierkorb).toHaveBeenCalledWith("korb1");
 });

@@ -67,7 +67,7 @@ pub(crate) fn medienpfade(text: &str) -> Vec<String> {
     aus
 }
 
-fn ist_bild(pfad: &str) -> bool {
+pub(super) fn ist_bild(pfad: &str) -> bool {
     Path::new(pfad).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| BILDENDUNGEN.contains(&e.as_str()))
 }
 

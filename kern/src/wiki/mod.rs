@@ -7,6 +7,7 @@
 
 pub mod aufbauen;
 pub mod bezuege;
+pub mod bilddoppel;
 pub mod bilder;
 pub mod listen;
 pub mod pruefung;

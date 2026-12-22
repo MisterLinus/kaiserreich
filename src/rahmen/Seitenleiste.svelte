@@ -307,7 +307,7 @@
           {@render eintrag(aufbauseite(id), "Kategorien und Felder", "", "raster")}
           {@render eintrag(listenseite(id), "Listen", "", "liste")}
           {@render eintrag(verlinkungsseite(id), "Verlinkung", "", "verweis")}
-          {@render eintrag(doppelseite(id), "Doppelte Artikel", "", "fenster")}
+          {@render eintrag(doppelseite(id), "Doppeltes aufräumen", "", "fenster")}
           {#if einst.standardkalender}
             {@render eintrag(kalenderansicht(id, einst.standardkalender), "Kalender", "", "kalender")}
           {/if}

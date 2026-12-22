@@ -15,6 +15,7 @@
     artikel: "Artikel",
     praesentation: "Präsentation",
     text: "Früherer Text eines Artikels",
+    bilder: "Doppelte Bilder",
     unbekannt: "Unbekannt",
   };
 
