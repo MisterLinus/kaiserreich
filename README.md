@@ -1,9 +1,10 @@
 # Kaiserreich
 
 Lokale Wiki-App für Pen-&-Paper-Welten. Läuft als einzelne Windows-Anwendung
-vom USB-Stick, ohne Konto und ohne Internetzwang.
+auf dem PC oder vom USB-Stick und geht ohne Internet. Spielerkonten, Cloud und
+Geräteabgleich laufen auf Wunsch über einen eigenen Server (`dienst/`).
 
-Stand: Phase 3, Fehlerblock A (Version 0.4.0 in Arbeit). Das Wiki mit Editor, Stammbäumen, Kalendern, Sicherungen, Verschlüsselung und Debug-Menü ist fertig. Den genauen Stand jedes Schritts nennt `docs/entscheidungen.md`, die Neuerungen stehen in `docs/patchnotes/`.
+Stand: Version 0.4.1, Phase 3 abgeschlossen, Phase 4 (Aufräumen und Grafik) beginnt. Was gilt, steht in `docs/app-bibel.md`. Den genauen Stand jedes Schritts nennt `docs/entscheidungen.md`, die Neuerungen stehen in `docs/patchnotes/`.
 
 ## Aufbau
 
@@ -11,6 +12,7 @@ Stand: Phase 3, Fehlerblock A (Version 0.4.0 in Arbeit). Das Wiki mit Editor, St
 | --- | --- |
 | `kern/` | Rust-Kern mit der gesamten Fachlogik. Weiß nichts von Fenstern, ist voll testbar. |
 | `src-tauri/` | Dünne Fensterhülle (Tauri 2). Reicht Anfragen der Oberfläche an den Kern weiter. |
+| `dienst/` | Der Server-Dienst für Konten, Einladungen, Spieler-Wiki, Cloud und Geräteabgleich (`docs/server.md`). |
 | `src/` | Oberfläche (Svelte 5, TypeScript). Spricht nur über `src/lib/kern.ts` mit dem Kern. |
 | `src/design/` | Designsystem: `design.css` ist die eine Stelle für Farben, Schriften und Abstände; daneben die Grundbausteine. |
 | `src/rahmen/` | Rahmen der App: eigene Fensterleiste, Seitenleiste, Tabs und der Teiler der geteilten Ansicht. |
@@ -27,6 +29,7 @@ Weltdaten liegen nie in diesem Repository.
 npm install          Abhängigkeiten holen
 npm run tauri dev    App im Entwicklungsmodus starten
 npm run test:alles   Alle Prüfungen (Typen, Oberfläche, Rust-Kern)
+npm run test:messen  Alle Prüfungen mit Zeitmessung (docs/testdauer.csv)
 npm run tauri build -- --no-bundle   Fertige .exe bauen (target/release/kaiserreich.exe)
 ```
 

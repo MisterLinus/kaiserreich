@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 21.12.2026, Version 0.4.0
+Stand: 22.12.2026, Version 0.4.1
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -23,14 +23,17 @@ einer KI ist bis dahin „Offen“.
 | [Patch-Notes](patchnotes/) | was jede Version geändert hat |
 | [Veröffentlichen](veroeffentlichen.md) | wie eine Version auf GitHub kommt |
 | [Kanka-Prüfung](kanka-pruefung.md) | Prüflauf und Zuordnung des Kanka-Exports |
-| Fahrplan (Claude Doc „Kaiserreich Phase 2“) | Phasen, Schritte, offene Fragen |
+| [Server](server.md) | eigener Server: Dienst, Einrichtung, Sicherung |
+| Fahrplan | Abschnitt 10 dieser Seite; Pläne und Abnahmekriterien der Schritte im Entscheidungsarchiv |
 | Gesamtkonzept (Claude Doc) | das Ziel der App über alle Phasen |
 
 ## 1. Ziele
 
 - Eine **lokale Wiki-App** für die Welt „World of Empire“, die Kanka ersetzt
-  (E-001). Alles liegt auf dem eigenen Rechner oder Stick, nichts in einer
-  fremden Cloud.
+  (E-001). Das Wiki liegt auf dem eigenen Rechner oder Stick und geht
+  auch ganz ohne Internet. Spielerkonten, Cloud und Geräteabgleich laufen
+  auf Linus' eigenem Server (Netcup); Wiki-Inhalte liegen dort nur
+  verschlüsselt. Einen fremden Cloud-Dienst gibt es nicht.
 - Es gibt **ein Wiki**. Novel und Nachschlagewerk sind getrennt. Pen & Paper
   ist ein eigener Arbeitsbereich, aber immer mit dem Wiki verbunden (E-020).
 - Die App wächst in Phasen. Jede Phase hat Schritte; jeder Schritt braucht
@@ -47,7 +50,8 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
    Beheben.
 2. **Abnahmekriterien vor dem Bau.** Vor jedem Schritt stehen die
    Abnahmekriterien fest: was am Ende nachweisbar gehen muss und welche Inhalte
-   unverändert bleiben müssen. Sie stehen im Fahrplan beim Schritt.
+   unverändert bleiben müssen. Sie stehen im Plan des Schritts und im
+   Entscheidungsarchiv.
 3. **Kriterien sind geschützt.** Wer baut, darf Prüfungen ergänzen, aber die
    vereinbarten Abnahmekriterien nicht abschwächen oder streichen. Eine
    Änderung daran wird begründet, alt und neu nebeneinander gezeigt und erst
@@ -66,22 +70,32 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
    und Unsichere getrennt), unveränderte Inhalte (Namen, Daten, Beziehungen,
    Regelwerte), tatsächliche Funktion (ganzer Ablauf, auch Rückgängig) und
    bestehende Funktionen (alle automatischen Prüfungen grün).
-6. **Testdauer** in jeder Meldung: `npm run test:messen`, warm und nach
-   frischem Übersetzen (E-004).
+6. **Testdauer**: `npm run test:messen` misst sie bei jedem Lauf. Genannt
+   wird sie nur, wenn sie auffällig steigt (E-147, ersetzt E-004).
 7. **Ehrliche Schwächen** in jeder Schritt-Meldung: ein eigener Abschnitt
    mit Schwachstellen, fehlenden Funktionen und Grenzen des Gebauten, auch
    wenn alle Prüfungen grün sind. Jede Schwäche mit Vorschlag, ob und wann sie
    behoben wird (E-055).
-7. **Echte Daten sind tabu.** Der echte Datenordner wird nie von einer KI
+8. **Echte Daten sind tabu.** Der echte Datenordner wird nie von einer KI
    beschrieben und die App nie mit ihm gestartet. Proben laufen an
    Wegwerf-Kopien; Weltdaten kommen nie ins Repo, Tests nutzen erfundene
    Daten (E-005). Der Ordner `C:\Users\linus\Desktop\Nachschlagewerk` wird nie
    bearbeitet.
-8. **Hochladen** macht Linus selbst in GitHub Desktop („Push origin“). Kein
+9. **Hochladen** macht Linus selbst in GitHub Desktop („Push origin“). Kein
    Pull Request.
-9. **Prototypen** entstehen an Kopien oder Testdaten. Jeder Versuch hält die
+10. **Prototypen** entstehen an Kopien oder Testdaten. Jeder Versuch hält die
    Frage, die getestete Fassung und Linus' Beobachtung fest; Linus übernimmt,
    überarbeitet, stellt zurück oder verwirft (E-043).
+11. **Kleine Fehler im laufenden Schritt**: Tippfehler und eindeutige kleine
+   Fehler dürfen mit behoben werden; die Meldung nennt sie. Für alles, was
+   man in der App sieht, und alles an Linus' Daten bleibt das Go Pflicht
+   (E-146).
+12. **Server-Updates** nur, wenn gerade kein Abgleich läuft, und nur nach
+   einem automatischen Snapshot (die letzten drei bleiben stehen).
+13. **Versionen und Releases**: Jeder Schritt einer Phase kann eine eigene
+   Version werden (Phase 4: 0.4.2 bis 0.4.5, E-144). Das GitHub-Release legt
+   Linus an; Claude bereitet .exe, Patch-Notes und Anleitung vor und prüft
+   das Release danach.
 
 ## 3. Gestaltung
 
@@ -198,8 +212,11 @@ diese neun Regeln ein:
 
 ## 6. Benutzerrechte
 
-- Bis Phase 3 gibt es nur die Spielleitung (Admin) (E-021). Ab Schritt 8
-  gibt es **Spielerkonten** (E-087).
+- Bis Phase 3 gab es nur die Spielleitung (Admin) (E-021). Seit Schritt 8
+  gibt es **Spielerkonten** (E-087). Seit Schritt 12 laufen Konten,
+  Einladungslink, Anmeldung, das Wiki der Spieler und ihre Cloud über
+  Linus' eigenen Server (E-111 ff.); das Spielerpaket bleibt der Weg ohne
+  Server.
 - **Begriffe** (E-086): Ein **Spieler** ist ein Konto in der Kaiserreich-App
   und regelt Freigaben und Persönliches. Ein **Spieler-Charakter** ist eine
   Kategorie im Wiki. Ein **freier Charakter** ist ein unbelegter Platz in
@@ -210,7 +227,7 @@ diese neun Regeln ein:
   Lese-Ecke. Gruppen von Spielern sind nur Namen für Freigaben und gehören
   weder zu einem Wiki noch zu einer Kampagne; die App legt keine von selbst an.
 - **Spielerkonten** (E-087): Startkennwort (7 Tage, einmal), eigenes Passwort,
-  Zwei-Faktor mit Rückhol-Codes, E-Mail (Reset-Mail erst ab Schritt 12).
+  Zwei-Faktor mit Rückhol-Codes, E-Mail (Reset-Mail über den Server seit Schritt 12).
   Die Spielleitung kann jedes Konto zwangsweise zurücksetzen. In
   `konten.toml` stehen nie Passwörter oder Codes.
 - **Spielerpaket** (E-096 bis E-099): Ein Spieler bekommt nie die Welt der
@@ -284,17 +301,17 @@ diese neun Regeln ein:
 | Phase | Inhalt | Stand |
 |---|---|---|
 | 1 | Grundgerüst, Fenster, Sicherheit, Updates | abgenommen (0.2.0) |
-| 2 | Wiki aus Kanka | 0.3.0 gebaut |
-| 2.5 | Nachbesserungen, Foliant, Familien | 0.3.1 gebaut, Abnahme bei Linus |
-| 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026) |
-| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | geplant |
-| 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant |
+| 2 | Wiki aus Kanka | abgeschlossen (0.3.0) |
+| 2.5 | Nachbesserungen, Foliant, Familien | abgeschlossen (0.3.1) |
+| 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
+| 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2, B Technik und Doppelartikel 0.4.3, C Grafik 0.4.4, D Gestaltungsmenü und Testansicht 0.4.5 |
+| 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant, Version 0.5.0 |
 | 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
-| 8 | Karte mit Beziehungsnetz, öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |
+| 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent; ob das Beziehungsnetz hier bleibt oder mit der Karte wandert, ist offen | geplant |
 | 9 | Große Bugfix-Phase | geplant |
 | 1.0.0 | Version 1.0.0 | geplant |
 
 Danach als Updates, noch ohne Reihenfolge und teils in Phasen teilbar:
-Handy-App, Nachschlagewerk, Novel, Bildwerkstatt, Online-Spieltisch,
-Cinematic, Musik, Druck/PDF und Discord-Bot (E-107).
+Karte (E-148), Handy-App, Nachschlagewerk, Novel, Bildwerkstatt,
+Online-Spieltisch, Cinematic, Musik, Druck/PDF und Discord-Bot (E-107).
