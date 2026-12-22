@@ -26,6 +26,16 @@ Was Linus im laufenden Gespräch sagt, gilt vor diesen Dateien.
 - Meldungen auf Deutsch, ohne Emojis, mit geprüft / ungeprüft und einem
   Abschnitt „Ehrliche Schwächen“.
 
+## Zwei Code-Fassungen (E-196)
+
+- `Wiki-App-Arbeit/kaiserreich` (Zweig `main`): 0.4.X, was die Spieler haben.
+- `Wiki-App-Arbeit/kaiserreich-0.5` (Zweig `phase-5`): 0.5.0, nur als
+  Testversion.
+- Jede Korrektur entsteht zuerst auf `main` und kommt dann mit
+  `git merge main` nach `phase-5`. Nie umgekehrt, bis 0.5.0 fertig ist.
+- `npm run testversion` baut im Ordner `kaiserreich-0.5` und hält an, wenn
+  eine Korrektur fehlt.
+
 ## Befehle
 
 ```
