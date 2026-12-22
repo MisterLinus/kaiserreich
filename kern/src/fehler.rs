@@ -12,6 +12,10 @@ pub enum Fehler {
     #[error("{0}")]
     Testwelt(String),
 
+    /// Rund um die Künstliche Intelligenz (0.5.0, Schritt 2).
+    #[error(transparent)]
+    Ki(#[from] crate::ki::Kifehler),
+
     #[error("„{wert}“ ist keine gültige {was}.")]
     UngueltigeKennung { was: &'static str, wert: String },
 
@@ -377,6 +381,7 @@ impl Fehler {
             Fehler::ExportLaeuft => "export_laeuft",
             Fehler::Update { .. } => "update",
             Fehler::Testwelt(_) => "testwelt",
+            Fehler::Ki(_) => "ki",
             Fehler::Netz { .. } => "netz",
             Fehler::UpdateLaeuft => "update_laeuft",
             Fehler::Dienst { .. } => "dienst",

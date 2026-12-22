@@ -10,16 +10,18 @@
     fehlertext,
     fuehreTestauftragAus,
     hoere,
+    ladeTestlaeufe,
     ladeTestprotokoll,
     speichereTestprotokoll,
     starteTestweltNeu,
     type Testauftrag,
+    type Testeintrag,
     type Testlauf,
     type Testpunkt,
     type Testprotokoll,
     type Teststand,
   } from "../lib/kern";
-  import { PRUEFPUNKTE } from "./punkte";
+  import { laufZu, PRUEFPUNKTE } from "./punkte";
   import { groesse, zeitpunkt } from "./texte";
 
   let { stand, onschliessen }: { stand: Teststand; onschliessen?: () => void } = $props();
@@ -30,8 +32,11 @@
   let bricht = $state(false);
   let fehler = $state<string | null>(null);
   let protokoll = $state<Testprotokoll | null>(null);
+  let laeufe = $state<Testeintrag[]>([]);
   let gespeichert = $state<"ja" | "offen" | "nein">("ja");
   let uhr: ReturnType<typeof setTimeout> | null = null;
+
+  const AUSGANG: Record<Testeintrag["ausgang"], string> = { laeuft: "läuft noch", fertig: "fertig", abgebrochen: "abgebrochen", gescheitert: "nicht ausgeführt", unterbrochen: "unterbrochen, die App endete vorher" };
 
   const anteil = $derived(lauf && lauf.gesamt > 0 ? Math.floor((100 * lauf.fertig) / lauf.gesamt) : 0);
 
@@ -91,6 +96,9 @@
   onMount(() => {
     ladeTestprotokoll()
       .then((p) => (protokoll = p))
+      .catch((e) => (fehler = fehlertext(e)));
+    ladeTestlaeufe()
+      .then((l) => (laeufe = l))
       .catch((e) => (fehler = fehlertext(e)));
     const ab = hoere<Testlauf>("testweltlauf", (n) => (lauf = n.inhalt));
     // Nach dem Neustart wartet der Auftrag schon.
@@ -172,10 +180,20 @@
       <ul>
         {#each PRUEFPUNKTE as p (p.kennung)}
           {@const jetzt = punkt(p.kennung)}
+          {@const gelaufen = laufZu(p, laeufe)}
           <li>
             <div class="text">
               <strong>{p.titel}</strong>
               <span class="leise">{p.so}</span>
+              {#if p.lauf}
+                <span class="lauf-stand" class:offen={!gelaufen.belegt} data-testid={`lauf-${p.kennung}`}>
+                  {#if gelaufen.lauf}
+                    {gelaufen.belegt ? "Gelaufen" : "Noch nicht so gelaufen. Zuletzt"} am {zeitpunkt(gelaufen.lauf.wann)}: {AUSGANG[gelaufen.lauf.ausgang]}. {gelaufen.lauf.angaben}
+                  {:else}
+                    Noch nicht gelaufen
+                  {/if}
+                </span>
+              {/if}
             </div>
             <div class="wahl" role="group" aria-label={p.titel}>
               <button type="button" class="geht" aria-pressed={jetzt.geht === true} onclick={() => setze(p.kennung, { geht: jetzt.geht === true ? null : true })}>Geht</button>
@@ -268,6 +286,12 @@
   .text {
     display: flex;
     flex-direction: column;
+  }
+  .lauf-stand {
+    font-size: var(--text-klein);
+  }
+  .lauf-stand.offen {
+    color: var(--warnung, var(--text-leise));
   }
   .wahl {
     display: flex;

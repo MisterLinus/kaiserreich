@@ -9,17 +9,18 @@ vi.mock("../src/lib/kern", async (original) => ({
   starteTestweltNeu: vi.fn(async () => {}),
   fuehreTestauftragAus: vi.fn(async () => {}),
   brichTestauftragAb: vi.fn(async () => {}),
+  ladeTestlaeufe: vi.fn(async () => []),
   ladeTestprotokoll: vi.fn(async () => ({ punkte: {}, sonstiges: "" })),
   speichereTestprotokoll: vi.fn(async () => {}),
 }));
 vi.mock("../src/App.svelte", async () => await import("./hilfen/Appstatt.svelte"));
 
-import { brichTestauftragAb, fuehreTestauftragAus, speichereTestprotokoll, starteTestweltNeu, type Teststand } from "../src/lib/kern";
+import { brichTestauftragAb, fuehreTestauftragAus, ladeTestlaeufe, speichereTestprotokoll, starteTestweltNeu, type Testeintrag, type Teststand } from "../src/lib/kern";
 import Testrahmen from "../src/testversion/Testrahmen.svelte";
 import { groesse } from "../src/testversion/texte";
 
 const kopie = { vom: "2026-12-22T15:40:00Z", dateien: 4706, bytes: 5 * 1024 ** 3 };
-const leer: Teststand = { schritt: 1, version: "0.5.0-test.1", ordner: "C:/Test", quelle: "C:/Echt", auftrag: null, testwelt: null, anfang: null, offen: false };
+const leer: Teststand = { schritt: 1, version: "0.5.0-test.2", ordner: "C:/Test", quelle: "C:/Echt", auftrag: null, testwelt: null, anfang: null, offen: false };
 const da: Teststand = { ...leer, testwelt: kopie, anfang: kopie, offen: true };
 const knopf = (name: string) => screen.getByRole("button", { name });
 
@@ -86,6 +87,21 @@ describe("Testversion", () => {
     await fireEvent.input(screen.getByLabelText("Was dir sonst auffällt"), { target: { value: "alles gut" } });
     await waitFor(() => expect(speichereTestprotokoll).toHaveBeenLastCalledWith({ punkte: { zuruecksetzen: { geht: false, notiz: "dauert lange" } }, sonstiges: "alles gut" }));
     await screen.findByText("Gespeichert.");
+  });
+
+  it("zeigt je Punkt, ob er wirklich gelaufen ist", async () => {
+    const l = (was: string, ausgang: Testeintrag["ausgang"], angaben = "") => ({ id: was + ausgang, was, wann: "2026-12-22T17:00:00Z", ausgang, angaben });
+    vi.mocked(ladeTestlaeufe).mockResolvedValueOnce([l("testfrage", "gescheitert", "Nicht gestartet: Der Auftrag könnte bis zu 0,01 $ kosten."), l("testfrage", "fertig", "Sonnet 5.6, 0,0003 $"), l("auffrischen", "abgebrochen")]);
+    render(Testrahmen, { stand: { ...da, offen: false } });
+    await waitFor(() => expect(screen.getByTestId("lauf-testfrage").textContent).toMatch(/Gelaufen am .*fertig\. Sonnet/));
+    expect(screen.getByTestId("lauf-limit").textContent).toMatch(/Gelaufen am .*Nicht gestartet/);
+    expect(screen.getByTestId("lauf-auffrischen").textContent).toMatch(/Noch nicht so gelaufen.*abgebrochen/s);
+    const nie = screen.getByTestId("lauf-verbindung");
+    expect(nie.textContent!.trim()).toBe("Noch nicht gelaufen");
+    // Abhaken geht trotzdem, der Vermerk bleibt stehen.
+    await fireEvent.click(screen.getByRole("group", { name: "Verbindung prüfen" }).querySelector(".geht")!);
+    expect(nie.textContent!.trim()).toBe("Noch nicht gelaufen");
+    expect(screen.queryByTestId("lauf-schluessel")).toBeNull();
   });
 
   it("nennt Größen lesbar", () => {

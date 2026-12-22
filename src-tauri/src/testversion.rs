@@ -3,7 +3,7 @@
 //!
 //! Drei Sperren schützen die echte Welt und die Spieler: Zugänge kommen
 //! nicht mit in die Kopie (`kern/src/testwelt.rs`), Verbindungen führen
-//! nirgendwohin (`verbindung.rs`), und geschrieben wird nur im eigenen
+//! nur zu Claude (`verbindung.rs`, seit Schritt 2), und geschrieben wird nur im eigenen
 //! Ordner (`kern/src/platte.rs`). Kopiert wird immer in einem frischen Start,
 //! bevor eine Welt offen ist.
 
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kaiserreich_kern::datenordner::{Datenort, Ortsart, Umgebung, bestimme_datenort};
+use kaiserreich_kern::testlaeufe::{Ausgang, Lauf as Testlauf, Laufbuch};
 use kaiserreich_kern::testwelt::{ANFANG, Auftrag, Protokoll, TESTWELT, Testordner};
 use kaiserreich_kern::{APP_VERSION, Fehler, platte};
 use serde::Serialize;
@@ -21,7 +22,7 @@ use crate::{Zustand, melde};
 /// Ob das hier die Testversion ist. Steht seit dem Bauen fest.
 pub(crate) const AN: bool = cfg!(feature = "testversion");
 /// Welcher Schritt von 0.5.0 gerade geprüft wird.
-const SCHRITT: u32 = 1;
+pub(crate) const SCHRITT: u32 = 2;
 
 static ABBRUCH: AtomicBool = AtomicBool::new(false);
 static LAEUFT: AtomicBool = AtomicBool::new(false);
@@ -57,6 +58,9 @@ pub(crate) fn umgebung_und_ort() -> (Umgebung, Option<Datenort>) {
     if AN {
         let t = ordner().expect("`sperre_ein` hat den Ordner schon gefunden");
         let _ = t.raeume_auf();
+        // Was beim letzten Mal mitten im Lauf endete, bekommt seinen Vermerk.
+        let _ = Laufbuch::neu(&t.wurzel).raeume_auf();
+        let _ = crate::kibefehle::kostenbuch(&t).raeume_auf();
         return (umgebung_in(&t), ort_in(&t));
     }
     let umgebung = Umgebung::aus_system();
@@ -111,7 +115,7 @@ fn stand_von(t: &Testordner, quelle: Option<PathBuf>, offen: bool) -> Teststand 
     }
 }
 
-fn nur_hier() -> Result<Testordner, Fehler> {
+pub(crate) fn nur_hier() -> Result<Testordner, Fehler> {
     AN.then(ordner).flatten().ok_or_else(|| Fehler::Testwelt("Das gibt es nur in der Testversion.".into()))
 }
 
@@ -139,6 +143,48 @@ struct Lauf {
     gesamt: u64,
 }
 
+/// Hält einen Lauf im Testprotokoll fest, vom Beginn bis zum Ausgang. Lässt
+/// sich das Protokoll nicht schreiben, läuft er trotzdem.
+pub(crate) fn mit_protokoll<T>(t: &Testordner, was: &str, tu: impl FnOnce() -> Result<(T, String), Fehler>) -> Result<T, Fehler> {
+    let buch = Laufbuch::neu(&t.wurzel);
+    let id = buch.beginne(SCHRITT, was).ok();
+    let ergebnis = tu();
+    let (ausgang, angaben) = match &ergebnis {
+        Ok((_, angaben)) => (Ausgang::Fertig, angaben.clone()),
+        Err(Fehler::Abgebrochen) => (Ausgang::Abgebrochen, String::new()),
+        Err(f) => (Ausgang::Gescheitert, f.to_string()),
+    };
+    if let Some(id) = id {
+        let _ = buch.beende(&id, ausgang, &angaben);
+    }
+    ergebnis.map(|(wert, _)| wert)
+}
+
+/// Führt den Auftrag aus und vermerkt, was er an den Dateien geändert hat.
+fn fuehre_aus_mit_protokoll(t: &Testordner, quelle: Option<PathBuf>, auftrag: Auftrag, melde: &mut dyn FnMut(&'static str, u64, u64)) -> Result<(), Fehler> {
+    let alt = t.herkunft(ANFANG);
+    let was = match auftrag {
+        Auftrag::Zuruecksetzen => "zuruecksetzen",
+        Auftrag::Auffrischen if t.herkunft(TESTWELT).is_none() => "anlegen",
+        Auftrag::Auffrischen => "auffrischen",
+    };
+    mit_protokoll(t, was, || {
+        let abweichungen = if auftrag == Auftrag::Zuruecksetzen { t.abweichungen().ok() } else { None };
+        fuehre_aus(t, quelle, auftrag, melde)?;
+        let neu = t.herkunft(ANFANG);
+        let angaben = match (auftrag, alt, neu) {
+            (Auftrag::Zuruecksetzen, ..) => abweichungen.map(|n| format!("Geänderte Dateien zurückgeholt: {n}")).unwrap_or_default(),
+            (_, Some(alt), Some(neu)) => {
+                let (dazu, anders, weg) = neu.seit(&alt);
+                format!("Dateien aus der echten Welt: {dazu} neu, {anders} geändert, {weg} entfernt")
+            }
+            (_, _, Some(neu)) => format!("{} Dateien kopiert", neu.dateien.len()),
+            _ => String::new(),
+        };
+        Ok(((), angaben))
+    })
+}
+
 fn fuehre_aus(t: &Testordner, quelle: Option<PathBuf>, auftrag: Auftrag, melde: &mut dyn FnMut(&'static str, u64, u64)) -> Result<(), Fehler> {
     let quelle = match (quelle, auftrag) {
         (Some(q), _) => q,
@@ -162,7 +208,7 @@ pub(crate) async fn testwelt_ausfuehren(app: AppHandle, zustand: State<'_, Zusta
     let ergebnis = tauri::async_runtime::spawn_blocking(move || {
         // Tausende kleine Dateien sollen das Fenster nicht mit Meldungen fluten.
         let mut zuletzt = std::time::Instant::now();
-        fuehre_aus(&t, echte_welt(&Umgebung::aus_system()), auftrag, &mut |was, fertig, gesamt| {
+        fuehre_aus_mit_protokoll(&t, echte_welt(&Umgebung::aus_system()), auftrag, &mut |was, fertig, gesamt| {
             if fertig == 0 || fertig == gesamt || zuletzt.elapsed().as_millis() > 100 {
                 zuletzt = std::time::Instant::now();
                 melde(&app, "testweltlauf", "app", Lauf { was, fertig, gesamt });
@@ -189,6 +235,12 @@ pub(crate) fn testprotokoll_speichern(protokoll: Protokoll) -> Result<(), Fehler
     nur_hier()?.speichere_protokoll(SCHRITT, &protokoll)
 }
 
+/// Was in diesem Schritt wirklich gelaufen ist, das Neueste zuerst.
+#[tauri::command]
+pub(crate) fn testlaeufe() -> Result<Vec<Testlauf>, Fehler> {
+    Laufbuch::neu(&nur_hier()?.wurzel).laeufe(SCHRITT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,8 +260,17 @@ mod tests {
         assert_eq!(echte_welt(&system), Some(echt.clone()));
 
         assert_eq!(ort_in(&t), None);
-        assert!(fuehre_aus(&t, None, Auftrag::Auffrischen, &mut |_, _, _| {}).is_err());
-        fuehre_aus(&t, echte_welt(&system), Auftrag::Auffrischen, &mut |_, _, _| {}).unwrap();
+        assert!(fuehre_aus_mit_protokoll(&t, None, Auftrag::Auffrischen, &mut |_, _, _| {}).is_err());
+        ABBRUCH.store(true, Ordering::Relaxed);
+        assert!(fuehre_aus_mit_protokoll(&t, echte_welt(&system), Auftrag::Auffrischen, &mut |_, _, _| {}).is_err());
+        ABBRUCH.store(false, Ordering::Relaxed);
+        fuehre_aus_mit_protokoll(&t, echte_welt(&system), Auftrag::Auffrischen, &mut |_, _, _| {}).unwrap();
+        std::fs::write(echt.join("Probe/neu.md"), "neu").unwrap();
+        fuehre_aus_mit_protokoll(&t, echte_welt(&system), Auftrag::Auffrischen, &mut |_, _, _| {}).unwrap();
+        let laeufe: Vec<_> = Laufbuch::neu(&t.wurzel).laeufe(SCHRITT).unwrap().into_iter().rev().map(|l| (l.was, l.ausgang)).collect();
+        let soll = [("anlegen", Ausgang::Gescheitert), ("anlegen", Ausgang::Abgebrochen), ("anlegen", Ausgang::Fertig), ("auffrischen", Ausgang::Fertig)];
+        assert_eq!(laeufe, soll.map(|(w, a)| (w.to_string(), a)));
+        assert_eq!(Laufbuch::neu(&t.wurzel).laeufe(SCHRITT).unwrap()[0].angaben, "Dateien aus der echten Welt: 1 neu, 0 geändert, 0 entfernt");
         let ort = ort_in(&t).unwrap();
         assert_eq!(ort.pfad, t.testwelt());
 
@@ -250,7 +311,7 @@ mod tests {
 
         // Auch ein von Hand hineinkopierter Zugang hilft nicht.
         assert!(crate::dienstbefehle::probe_verbindung(&adresse).is_err());
-        assert!(crate::dienstbefehle::probe_verbindung("https://localhost").unwrap_err().to_string().contains("verbindet sich mit niemandem"));
+        assert!(crate::dienstbefehle::probe_verbindung("https://localhost").unwrap_err().to_string().contains("verbindet sich nur mit Claude"));
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(server.accept().is_err(), "niemand hat angeklopft");
     }

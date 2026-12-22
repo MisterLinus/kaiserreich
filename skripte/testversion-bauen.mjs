@@ -30,9 +30,16 @@ if (fehlend.status !== 0) halt("Der Zweig main ist nicht zu finden.");
 if (fehlend.stdout.trim()) halt(`Diese Korrekturen aus 0.4.X fehlen hier noch (git merge main):\n${fehlend.stdout}`);
 console.log("Jede Korrektur aus 0.4.X ist enthalten.");
 
+// Ein echter Schlüssel zu Claude gehört nie in den Code. Die Fundstelle wird
+// genannt, der Schlüssel selbst nicht.
+const schluessel = git("grep", "-lE", "sk-ant-(api|admin|oat)[0-9]{2}-[A-Za-z0-9_-]{20,}");
+if (schluessel.status === 0) halt(`Hier steht etwas, das wie ein Schlüssel zu Claude aussieht:\n${schluessel.stdout}`);
+if (schluessel.status !== 1) halt("Die Suche nach Schlüsseln ist gescheitert.");
+console.log("Im Code steht kein Schlüssel zu Claude.");
+
 if (!process.argv.includes("--pruefen")) {
   // Die Sperren werden genau so geprüft, wie sie gleich gebaut werden.
-  lauf("cargo test --offline -p kaiserreich --features testversion --lib -- testversion verbindung");
+  lauf("cargo test --offline -p kaiserreich --features testversion --lib -- testversion verbindung kibefehle rollen");
   lauf("cargo test --offline -p kaiserreich-kern --test schreibsperre");
   lauf("npm run tauri build -- --no-bundle --features testversion --config src-tauri/tauri.testversion.json", { KAISERREICH_TESTBAU: "ja" });
 }

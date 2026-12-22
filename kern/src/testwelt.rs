@@ -97,6 +97,16 @@ impl Herkunft {
     pub fn bytes(&self) -> u64 {
         self.dateien.values().map(|b| b.groesse).sum()
     }
+
+    /// Was sich seit einer früheren Kopie getan hat: neue, geänderte und
+    /// entfernte Dateien. Was die Testversion selbst anpasst, zählt nicht.
+    pub fn seit(&self, alt: &Herkunft) -> (usize, usize, usize) {
+        let zaehlt = |rel: &&String| ![DATENORDNER_DATEI, EINSTELLUNGEN].contains(&rel.as_str());
+        let neu = self.dateien.keys().filter(zaehlt).filter(|r| !alt.dateien.contains_key(*r)).count();
+        let geaendert = self.dateien.iter().filter(|(r, _)| zaehlt(r)).filter(|(r, b)| alt.dateien.get(*r).is_some_and(|a| a != *b)).count();
+        let weg = alt.dateien.keys().filter(zaehlt).filter(|r| !self.dateien.contains_key(*r)).count();
+        (neu, geaendert, weg)
+    }
 }
 
 /// Ein Prüfpunkt im Testprotokoll. Leer heißt: noch nicht ausprobiert.
@@ -384,6 +394,15 @@ impl Testordner {
         self.tausche(TESTWELT)
     }
 
+    /// Wie viele Dateien der Testwelt vom Anfang abweichen, nach Größe und
+    /// Änderungszeit. Was die App nur für sich ablegt, zählt nicht.
+    pub fn abweichungen(&self) -> Ergebnis<usize> {
+        let stand = |name: &str| -> Ergebnis<BTreeMap<String, (u64, Option<SystemTime>)>> { Ok(sammle(&self.wurzel.join(name), BLEIBT_DRAUSSEN)?.into_iter().map(|f| (f.rel, (f.groesse, f.geaendert))).collect()) };
+        let (anfang, welt) = (stand(ANFANG)?, stand(TESTWELT)?);
+        let anders = welt.iter().filter(|(rel, w)| anfang.get(*rel) != Some(*w)).count();
+        Ok(anders + anfang.keys().filter(|rel| !welt.contains_key(*rel)).count())
+    }
+
     /// Führt einen Auftrag aus und hakt ihn ab, wenn er gelungen ist.
     pub fn fuehre_aus(&self, auftrag: Auftrag, quelle: &Path, abbruch: &AtomicBool, melde: Melder) -> Ergebnis<()> {
         if auftrag == Auftrag::Auffrischen {
@@ -540,9 +559,11 @@ mod tests {
         lege(&t.testwelt(), "Probe/artikel/Neu.md", "neu");
         fs::remove_dir_all(t.testwelt().join("Probe/artikel/Größe")).unwrap();
         assert_ne!(abdruck(&t.testwelt()), am_anfang);
+        assert_eq!(t.abweichungen().unwrap(), 3);
         // Der Weg zurück liest die echte Welt nicht einmal.
         t.fuehre_aus(Auftrag::Zuruecksetzen, Path::new("gibt es nicht"), &NIE, &mut |_, _, _| {}).unwrap();
         assert_eq!(abdruck(&t.testwelt()), am_anfang);
+        assert_eq!(t.abweichungen().unwrap(), 0);
         assert_eq!(abdruck(&t.wurzel.join(ANFANG)), am_anfang);
         assert_eq!(abdruck(&echt), vorher);
         assert_eq!(t.protokoll(1).unwrap(), protokoll, "das Protokoll überlebt");
@@ -550,7 +571,9 @@ mod tests {
         // Neues aus der echten Welt kommt erst mit dem Auffrischen.
         lege(&echt, "Probe/artikel/Frisch.md", "frisch");
         assert!(!t.testwelt().join("Probe/artikel/Frisch.md").exists());
+        let alt = t.herkunft(ANFANG).unwrap();
         auffrischen(&t, &echt).unwrap();
+        assert_eq!(t.herkunft(ANFANG).unwrap().seit(&alt), (1, 0, 0));
         assert!(t.testwelt().join("Probe/artikel/Frisch.md").exists());
         assert_eq!(t.protokoll(1).unwrap(), protokoll);
 

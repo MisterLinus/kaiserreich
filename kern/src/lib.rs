@@ -57,6 +57,7 @@ pub mod fernkonto;
 pub mod feedback;
 pub mod geraete;
 pub mod konten;
+pub mod ki;
 pub mod krypto;
 pub mod leseecke;
 pub mod nutzung;
@@ -74,6 +75,7 @@ pub mod sicherung;
 pub mod sicht;
 pub mod staende;
 pub mod tausch;
+pub mod testlaeufe;
 pub mod testwelt;
 pub mod update;
 pub mod wiki;
@@ -96,6 +98,9 @@ pub struct AppInfo {
     pub name: String,
     pub version: String,
     pub formatversion: u32,
+    /// Ob es die KI in dieser App schon gibt. Bis 0.5.0 fertig ist, nur in
+    /// der Testversion; die Hülle setzt das.
+    pub ki: bool,
 }
 
 pub fn app_info() -> AppInfo {
@@ -103,6 +108,7 @@ pub fn app_info() -> AppInfo {
         name: APP_NAME.to_string(),
         version: APP_VERSION.to_string(),
         formatversion: format::FORMATVERSION,
+        ki: false,
     }
 }
 

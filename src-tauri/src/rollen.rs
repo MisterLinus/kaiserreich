@@ -174,6 +174,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "testwelt_abbrechen",
     "testprotokoll",
     "testprotokoll_speichern",
+    "testlaeufe",
 ];
 
 /// Darf der Betrachter diesen Befehl aufrufen?
@@ -297,6 +298,16 @@ mod tests {
             let offen =
                 ["praesentationen", "praesentation", "praesentation_als_pdf"].contains(&b.as_str());
             assert_eq!(darf(&spieler(), b), offen, "{b}");
+        }
+    }
+
+    /// 0.5.0, Schritt 2: Weder Schlüssel noch Kosten gehen Spieler etwas an.
+    #[test]
+    fn spieler_duerfen_nichts_mit_der_ki() {
+        let ki: Vec<String> = alle_befehle().into_iter().filter(|b| b.starts_with("ki_")).collect();
+        assert!(ki.len() >= 7, "{ki:?}");
+        for b in &ki {
+            assert!(!darf(&spieler(), b), "{b}");
         }
     }
 

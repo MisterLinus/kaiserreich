@@ -275,6 +275,11 @@ export class Zustand {
     return this.rolle === "admin";
   }
 
+  /** Die KI ist nur für den Admin, und vorerst nur in der Testversion. */
+  get mitKi(): boolean {
+    return this.info?.ki === true && this.rolle === "admin" && !this.gesperrt && !this.schutz?.ansicht;
+  }
+
   /** Das Debug-Menü ist nur für den Admin. Spieler sehen es nie. */
   get darfDebug(): boolean {
     return this.rolle === "admin" && !this.gesperrt;

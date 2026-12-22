@@ -44,6 +44,8 @@ export interface AppInfo {
   name: string;
   version: string;
   formatversion: number;
+  /** Ob es die KI in dieser App schon gibt (0.5.0; vorerst nur die Testversion). */
+  ki?: boolean;
 }
 
 export type Ortsart = "stick" | "gewaehlt" | "standard" | "vorgabe";
@@ -2830,6 +2832,66 @@ export const fuehreTestauftragAus = (auftrag: Testauftrag) => invoke<void>("test
 export const brichTestauftragAb = () => invoke<void>("testwelt_abbrechen");
 export const ladeTestprotokoll = () => invoke<Testprotokoll>("testprotokoll");
 export const speichereTestprotokoll = (protokoll: Testprotokoll) => invoke<void>("testprotokoll_speichern", { protokoll });
+
+/** Was die Testversion selbst über ihre Läufe festhält. */
+export interface Testeintrag {
+  id: string;
+  was: string;
+  wann: string;
+  ausgang: "laeuft" | "fertig" | "abgebrochen" | "gescheitert" | "unterbrochen";
+  angaben: string;
+}
+export const ladeTestlaeufe = () => invoke<Testeintrag[]>("testlaeufe");
+
+/* KI: Zugang und Kosten (0.5.0, Schritt 2). Beträge sind Milliardstel Dollar. */
+export interface Kimodell {
+  id: string;
+  name: string;
+  eingabe: string;
+  ausgabe: string;
+}
+export interface Kieintrag {
+  id: string;
+  wann: string;
+  zweck: string;
+  modell: string;
+  ausgang: "laeuft" | "fertig" | "abgebrochen" | "gescheitert";
+  hoechstens: number;
+  kosten: number;
+}
+export interface Kilimits {
+  monat: number;
+  auftrag: number;
+}
+export interface Kistand {
+  /** Nur die letzten vier Zeichen, sonst nichts. */
+  schluessel: string | null;
+  unlesbar: boolean;
+  modelle: Kimodell[];
+  preisstand: string;
+  testfrage: string;
+  kosten: { limits: Kilimits; verbraucht: number; reserviert: number; frei: number; hinweis: number | null; eintraege: Kieintrag[] };
+  hoechstes_monatslimit: number;
+  hoechstes_auftragslimit: number;
+}
+export interface Kitestantwort {
+  text: string;
+  ende: "fertig" | "abgeschnitten" | "abgelehnt";
+  kosten: number;
+  hoechstens: number;
+}
+export interface Kiprobezeile {
+  was: string;
+  meldung: string;
+  gut: boolean;
+}
+export const ladeKistand = () => invoke<Kistand>("ki_stand");
+export const speichereKischluessel = (schluessel: string) => invoke<Kistand>("ki_schluessel_speichern", { schluessel });
+export const entferneKischluessel = () => invoke<Kistand>("ki_schluessel_entfernen");
+export const setzeKilimits = (limits: Kilimits) => invoke<Kistand>("ki_limits_setzen", { limits });
+export const pruefeKiverbindung = () => invoke<{ modelle: string[]; fehlen: string[] }>("ki_verbindung_pruefen");
+export const stelleKitestfrage = (modell: string) => invoke<Kitestantwort>("ki_testfrage", { modell });
+export const machKiprobelauf = () => invoke<Kiprobezeile[]>("ki_probelauf");
 
 /* Vermittlungsdienst (Schritt 12a): Server-Übersicht und Rück-Sicherungen. */
 export interface Dienstuebersicht {

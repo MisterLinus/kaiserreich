@@ -114,7 +114,7 @@ fn problemdatei(daten: &Datenordner) -> std::path::PathBuf {
 }
 
 /// Der Datenordner, wenn die Spielleitung angemeldet ist.
-fn als_spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
+pub(crate) fn als_spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
     if !sperre(&zustand.betrachter).ist_spielleiter() || sperre(&zustand.spieler).is_some() {
         return Err(Fehler::NurSpielleitung);
     }

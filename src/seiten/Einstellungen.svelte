@@ -21,6 +21,7 @@
   import RueckfrageKarte from "../ansichten/RueckfrageKarte.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import ServerKarte from "../ansichten/ServerKarte.svelte";
+  import KiKarte from "../ansichten/KiKarte.svelte";
   import CloudKarte from "../ansichten/CloudKarte.svelte";
   import GeraeteKarte from "../ansichten/GeraeteKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
@@ -49,6 +50,7 @@
     { id: "spielerkonten", name: "Spielerkonten" },
     { id: "sicherung", name: "Sicherung" },
     { id: "server", name: "Server" },
+    { id: "ki", name: "KI: Zugang und Kosten" },
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
     { id: "statistiken", name: "Statistiken" },
@@ -66,7 +68,7 @@
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
         KATEGORIEN.filter((k) => NUR_SPIELER.includes(k.id) && !(k.id === "konto" && z.schutz?.ansicht))
-      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug)),
+      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug) && (k.id !== "ki" || z.mitKi)),
   );
 
   // Was früher eine eigene Kategorie war, steht jetzt als Abschnitt in einer anderen.
@@ -190,6 +192,8 @@
       <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
       <ZaehlerKarte />
     {/if}
+  {:else if id === "ki"}
+    {#if z.mitKi}<KiKarte />{/if}
   {:else if id === "testansicht"}
     <Karte titel="Testansicht">
       <p class="leise">Hier probierst du neue Ideen an Beispieldaten aus, bevor sie in die App kommen. Dein Wiki bleibt unberührt.</p>

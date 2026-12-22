@@ -34,6 +34,8 @@ mod netz;
 mod raetselbefehle;
 mod schutzbefehle;
 mod testversion;
+mod kibefehle;
+mod kiverbindung;
 mod updatebefehle;
 mod verbindung;
 
@@ -301,7 +303,7 @@ impl From<Eintrag> for ArbeitsbereichZeile {
 
 #[tauri::command]
 fn app_info() -> AppInfo {
-    kaiserreich_kern::app_info()
+    AppInfo { ki: testversion::AN, ..kaiserreich_kern::app_info() }
 }
 
 #[tauri::command]
@@ -1876,6 +1878,14 @@ pub fn run() {
             testversion::testwelt_abbrechen,
             testversion::testprotokoll,
             testversion::testprotokoll_speichern,
+            testversion::testlaeufe,
+            kibefehle::ki_stand,
+            kibefehle::ki_schluessel_speichern,
+            kibefehle::ki_schluessel_entfernen,
+            kibefehle::ki_limits_setzen,
+            kibefehle::ki_verbindung_pruefen,
+            kibefehle::ki_testfrage,
+            kibefehle::ki_probelauf,
             dienstbefehle::dienst_stand,
             fernbefehle::konto_einladen,
             fernbefehle::dienst_konten,
