@@ -1,5 +1,8 @@
 # Abnahme 0.5.0, Schritt 1: Testversion und Testwelt
 
+Freigegeben von Linus am 22.12.2026 (E-197). T8 an der echten Welt wird beim
+Test von Schritt 2 mitgeprüft.
+
 Go von Linus am 22.12.2026 (E-195, E-196). Noch ohne Künstliche Intelligenz.
 
 | Nr. | Kriterium | Stand |
