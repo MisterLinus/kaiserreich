@@ -398,6 +398,7 @@ impl Wiki<'_> {
         if neu.oberhaupt.as_ref().is_some_and(|o| !gesehen.contains(o)) {
             neu.oberhaupt = None;
         }
+        neu.start = neu.start.filter(|s| s.brauchbar());
         neu.textgroesse = neu.textgroesse.map(|t| t.clamp(50, 200)).filter(|t| *t != 100);
         for p in &mut neu.personen {
             p.name = p.name.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty());

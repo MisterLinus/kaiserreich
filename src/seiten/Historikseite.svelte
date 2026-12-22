@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** Der zuletzt gezeigte Ausschnitt je Baum: „Zurück“ landet wieder dort. */
-  const ausschnitte = new Map<string, { links: number; pxJeJahr: number }>();
+  const ausschnitte = new Map<string, { links: number; pxJeJahr: number; oben: number }>();
 </script>
 
 <script lang="ts">
@@ -37,7 +37,9 @@
   import {
     GROESST,
     KLEINST,
+    NAME_BREIT,
     RASTER_PX,
+    UEBER_BALKEN,
     ZEILE_H,
     balkenfarbe,
     freieReihe,
@@ -45,23 +47,42 @@
     mitReihen,
     neueZeilenId,
     nimmHistorikSchrittZurueck,
+    ordneNamen,
     rasteTagEin,
     reiheDarueber,
+    reihenlage,
     verschiebe,
+    type Hindernis,
+    type Kurzbalken,
+    type Namensfassung,
     type Rastziel,
   } from "../lib/historik";
+  import { textbreite, vergissTextbreiten } from "../lib/textbreite";
+  import { tick } from "svelte";
   import { artikelseite, artikeltitel } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { bereich, kennung }: { bereich: string; kennung: string } = $props();
+  type Props = {
+    bereich: string;
+    kennung: string;
+    /** Nur für die Testansicht: ein erfundener Baum. Dann wird nichts gelesen oder gespeichert. */
+    probe?: Historikansicht;
+    /** Wie Namen über kurzen Balken stehen. */
+    fassung?: Namensfassung;
+  };
+  let { bereich, kennung, probe, fassung = "versetzt" }: Props = $props();
   const z = holeZustand();
-  const spielleitung = $derived(z.darfVerwalten);
+  const spielleitung = $derived(z.darfVerwalten && !probe);
 
   let baum = $state<Historikansicht | null>(null);
   let fehler = $state<string | null>(null);
   let kalender = $state<Bezug[]>([]);
 
   async function lade() {
+    if (probe) {
+      baum = probe;
+      return;
+    }
     try {
       baum = await ladeHistorikbaum(bereich, kennung);
       artikeltitel[`artikel:${bereich}:${kennung}`] = baum.titel;
@@ -75,11 +96,20 @@
     void lade().then(() =>
       requestAnimationFrame(() => {
         const alt = ausschnitte.get(`${bereich}:${kennung}`);
-        if (alt) ({ links, pxJeJahr } = alt);
-        else einpassen();
+        const start = baum?.roh.start;
+        let oben = 0;
+        if (alt) ({ links, pxJeJahr, oben } = alt);
+        else if (start) {
+          // Der gemerkte Standard: dieselbe Mitte, auch in einem anders breiten Fenster.
+          pxJeJahr = Math.min(GROESST, Math.max(KLEINST, start.zoom));
+          links = start.x - (flaeche?.clientWidth || breite) / pxJeTag / 2;
+          oben = lage.y(Math.max(0, start.y));
+        } else einpassen();
         steht = true;
+        if (oben) void tick().then(() => flaeche && (flaeche.scrollTop = oben));
       }),
     );
+    if (probe) return;
     ladeWikiuebersicht(bereich)
       .then((u) => (kalender = u.kalender.filter((k) => spielleitung || !k.nur_spielleitung)))
       .catch(() => {});
@@ -102,6 +132,10 @@
 
   let flaeche = $state<HTMLDivElement | null>(null);
   let breite = $state(900);
+  /** Eine Zeile Text in Bildpunkten und die Schrift der Namen, zum Ausmessen. */
+  let rem = $state(16);
+  let schrift = $state("");
+  let schriftstand = $state(0);
   /** Der Tag am linken Rand der Zeitachse. */
   let links = $state(0);
   let pxJeJahr = $state(4);
@@ -116,14 +150,28 @@
   $effect(() => {
     const f = flaeche;
     if (!f) return;
-    const miss = () => (breite = f.clientWidth || 900);
+    const miss = () => {
+      breite = f.clientWidth || 900;
+      rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      schrift = `600 ${rem}px ${getComputedStyle(f).getPropertyValue("--schrift-titel").trim() || "serif"}`;
+    };
     miss();
     window.addEventListener("resize", miss);
-    return () => window.removeEventListener("resize", miss);
+    let da = true;
+    // Kommt die Schrift erst jetzt an, sind die Namen anders breit.
+    document.fonts?.ready.then(() => {
+      if (!da) return;
+      vergissTextbreiten();
+      schriftstand++;
+    });
+    return () => {
+      da = false;
+      window.removeEventListener("resize", miss);
+    };
   });
 
   $effect(() => {
-    if (baum && steht) ausschnitte.set(`${bereich}:${kennung}`, { links, pxJeJahr });
+    if (baum && steht) ausschnitte.set(`${bereich}:${kennung}`, { links, pxJeJahr, oben: rollt });
   });
 
   function einpassen() {
@@ -132,6 +180,17 @@
     const tage = Math.max(jahreslaenge, baum.bis - baum.von);
     pxJeJahr = Math.min(GROESST, Math.max(KLEINST, (w / tage) * jahreslaenge));
     links = baum.von;
+    // Fähnchen am rechten Ende brauchen Platz hinter dem letzten Balken.
+    const ganz = tage * pxJeTag;
+    const drueber = Math.max(0, ...kurze.map((k) => (namen.get(k.id)?.x ?? 0) + k.breit)) - ganz;
+    if (drueber > 0) pxJeJahr = Math.max(KLEINST, (pxJeJahr * Math.max(w / 2, w - drueber - 8)) / w);
+  }
+
+  /** Merkt Zoom und Stelle im Baum: So öffnet er sich künftig für alle (0.4.5). */
+  async function merkeStandard() {
+    const start = { x: tagBei(breite / 2), y: lage.stelle(flaeche?.scrollTop ?? 0), zoom: pxJeJahr };
+    await aendere("Standard-Ansicht gemerkt", (b) => ({ ...b, start }));
+    if (baum?.roh.start?.zoom === start.zoom) z.melde("Dieser Historikbaum öffnet sich ab jetzt so, wie du ihn gerade siehst.");
   }
 
   /** Verschiebt die Ansicht, aber nie so weit, dass der Strahl ganz verschwindet. */
@@ -340,7 +399,7 @@
     const dy = e.clientY - ziehen.startY;
     if (!ziehen.bewegt && Math.abs(dx) < 3 && Math.abs(dy) < 6) return;
     ziehen.bewegt = true;
-    const reihe = ziehen.teil === "ganz" ? Math.max(0, ziehen.reihe + Math.round(dy / ZEILE_H)) : ziehen.reihe;
+    const reihe = ziehen.teil === "ganz" ? lage.naechste(lage.oben(ziehen.reihe) + dy) : ziehen.reihe;
     // Nur in eine andere Reihe gezogen: Ein kleiner Schlenker ändert die Zeit nicht.
     if (reihe !== ziehen.reihe && Math.abs(dx) < RASTER_PX * 2 && !e.altKey) dx = 0;
     const delta = Math.round(dx / pxJeTag);
@@ -407,7 +466,7 @@
   /** Tag und Reihe unter dem Zeiger. */
   function stelle(e: MouseEvent) {
     const r = blatt?.getBoundingClientRect();
-    return { tag: tagBei(e.clientX - (r?.left ?? 0)), reihe: Math.max(0, Math.floor((e.clientY - (r?.top ?? 0)) / ZEILE_H)) };
+    return { tag: tagBei(e.clientX - (r?.left ?? 0)), reihe: Math.floor(lage.stelle(Math.max(0, e.clientY - (r?.top ?? 0)))) };
   }
   let blatt = $state<HTMLDivElement | null>(null);
 
@@ -429,7 +488,7 @@
   }
 
   /** Der Knopf „Balken“: mitten in die Ansicht, in die erste freie Reihe. */
-  const legeInDieMitte = () => legeAn(tagBei(breite / 2 - 70), Math.ceil((flaeche?.scrollTop ?? 0) / ZEILE_H));
+  const legeInDieMitte = () => legeAn(tagBei(breite / 2 - 70), Math.ceil(lage.stelle(flaeche?.scrollTop ?? 0)));
 
   // ---------- Artikel mitändern ----------
 
@@ -462,7 +521,7 @@
     if (!zeile) return "";
     const hoehe = flaeche?.clientHeight || 600;
     const w = Math.min(340, breite - 16);
-    const oben = ACHSE + (vorschau?.id === zeile.id ? vorschau.reihe : zeile.reihe) * ZEILE_H - rollt;
+    const oben = ACHSE + lage.oben(vorschau?.id === zeile.id ? vorschau.reihe : zeile.reihe) - rollt;
     const x1 = zeile.von === null ? 0 : xVon(zeile.von);
     const x2 = zeile.von === null ? 200 : xVon(balkenEnde(zeile, zeile) ?? zeile.von);
     const drunter = hoehe - oben - ZEILE_H - 8;
@@ -567,8 +626,52 @@
   /** Höhe der Achse mit den Jahren. */
   const ACHSE = 44;
 
+  // ---------- Namen über kurzen Balken (0.4.5) ----------
+  // Gerechnet wird ab dem Anfang des Baums statt ab dem linken Rand der
+  // Ansicht: Beim Verschieben bleibt alles stehen, nur der Zoom ordnet neu.
+
+  const stufenhoehe = $derived(Math.round(Math.max(20, rem * 1.25)));
+  const namensbreite = (b: Historikbalken) => (void schriftstand, Math.ceil(textbreite((b.unter ? "↳ " : "") + b.titel, schrift)) + 2);
+  /** Alle Balken, auf die ihr Name nicht passt. */
+  const kurze = $derived.by((): Kurzbalken[] => {
+    const nullpunkt = baum?.von ?? 0;
+    return zeilen.flatMap((b) => {
+      const ende = b.bis ?? baum?.gegenwart ?? null;
+      if (b.von === null || ende === null) return [];
+      const breit = Math.max(4, (Math.max(b.von + 1, ende) - b.von) * pxJeTag);
+      const name = namensbreite(b);
+      if (breit - 34 >= name) return [];
+      return [{ id: b.id, reihe: b.reihe, x: (b.von - nullpunkt) * pxJeTag + breit / 2, breit: Math.min(NAME_BREIT, name) + (fassung === "linie" ? 5 : 0) }];
+    });
+  });
+  const namen = $derived.by(() => {
+    if (!baum || !kurze.length) return new Map<string, { x: number; stufe: number }>();
+    const [von, px] = [baum.von, pxJeTag];
+    const reihen = new Set(kurze.map((k) => k.reihe));
+    const zeichen: Hindernis[] = zeilen
+      .filter((b) => reihen.has(b.reihe))
+      .flatMap((b) =>
+        b.marken.flatMap((m) => {
+          const x = (m.tag - von) * px;
+          const mitte = { reihe: b.reihe, von: x - 15, bis: x + 15, hoch: 26 };
+          return m.bis === null ? [mitte] : [mitte, { reihe: b.reihe, von: x, bis: (m.bis - von) * px, hoch: 6 }];
+        }),
+      );
+    return ordneNamen(kurze, zeichen, stufenhoehe, [0, (baum.bis - von) * px], fassung);
+  });
+  const lage = $derived.by(() => {
+    const zusatz = new Map<number, number>();
+    for (const k of kurze) {
+      const n = (namen.get(k.id)?.stufe ?? 0) + 1;
+      zusatz.set(k.reihe, Math.max(zusatz.get(k.reihe) ?? 0, n * stufenhoehe + 6 - UEBER_BALKEN));
+    }
+    return reihenlage(zusatz);
+  });
+  const kurzeNachId = $derived(new Map(kurze.map((k) => [k.id, k])));
+
   /** Was zu sehen ist, mit fertigen Orten: Nur das zeichnet die App, damit auch 200 Balken flüssig bleiben. */
   const gezeichnet = $derived.by(() => {
+    const links0 = links;
     const aus = zeilen.map((z, i) => {
       const v = vorschau?.id === z.id ? vorschau : { reihe: z.reihe, von: z.von, bis: z.bis };
       const ende = balkenEnde(z, v);
@@ -576,17 +679,25 @@
       return { z, farbe: balkenfarbe(z.farbe, i), offen: v.bis === null, reihe: v.reihe, ort };
     });
     return aus
-      .filter((b) => !b.ort || (b.ort.x2 > -400 && b.ort.x1 < breite + 40) || b.z.marken.some((m) => xVon(m.bis ?? m.tag) > -40 && xVon(m.tag) < breite + 40))
+      .filter((b) => !b.ort || (b.ort.x2 > -400 && b.ort.x1 < breite + 200) || b.z.marken.some((m) => xVon(m.bis ?? m.tag) > -40 && xVon(m.tag) < breite + 40))
       .map((b) => {
-        if (!b.ort) return { ...b, links: 0, rechts: 0, innen: true, platz: 0 };
+        if (!b.ort) return { ...b, links: 0, rechts: 0, innen: true, platz: 0, drueber: null };
         // Über den Rand hinaus gekürzt; so bleibt der Name beim Verschieben am Rand stehen.
         const links = Math.max(b.ort.x1, -60);
         const rechts = Math.max(links + 4, Math.min(b.ort.x2, breite + 60));
         const sichtbar = Math.min(b.ort.x2, breite) - Math.max(b.ort.x1, 0) - 32;
-        const noetig = b.z.titel.length * 8.5 + (b.z.unter ? 18 : 0);
+        const kurz = kurzeNachId.get(b.z.id);
+        const name = namen.get(b.z.id);
+        if (kurz && name && baum) {
+          // Beim Ziehen wandert der Name mit seinem Balken.
+          const weg = (b.ort.x1 + b.ort.x2) / 2 - ((baum.von - links0) * pxJeTag + kurz.x);
+          const x = (baum.von - links0) * pxJeTag + name.x + weg;
+          return { ...b, links, rechts, innen: false, platz: 0, drueber: { x, stufe: name.stufe, breit: kurz.breit } };
+        }
+        const noetig = namensbreite(b.z);
         const naechster = Math.min(breite, ...aus.filter((x) => x.reihe === b.reihe && x.ort && x.ort.x1 >= b.ort!.x2 - 1 && x.z.id !== b.z.id).map((x) => x.ort!.x1));
         const daneben = naechster - b.ort.x2 - 34;
-        return { ...b, links, rechts, innen: sichtbar >= noetig || daneben < Math.max(40, sichtbar), platz: daneben };
+        return { ...b, drueber: null, links, rechts, innen: sichtbar >= noetig || daneben < Math.max(40, sichtbar), platz: daneben };
       });
   });
 
@@ -621,7 +732,7 @@
 
 <svelte:window onpointermove={bewege} onpointerup={loslassen} onpointercancel={loslassen} />
 
-<div class="historik">
+<div class="historik" class:probe>
   <header class="kopf">
     <div>
       <p class="leise klein">Historikbaum</p>
@@ -654,6 +765,10 @@
         <Knopf art="still" aria-label="Verkleinern" onclick={() => zoome(0.8)}>−</Knopf>
         <Knopf art="still" aria-label="Vergrößern" onclick={() => zoome(1.25)}>+</Knopf>
         <Knopf art="still" onclick={einpassen}>Alles zeigen</Knopf>
+        {#if spielleitung && baum}
+          <Knopf art="still" title="Dieser Baum öffnet sich dann für alle mit diesem Zoom an dieser Stelle" onclick={() => void merkeStandard()}>Als Standard merken</Knopf>
+          {#if baum.roh.start}<Knopf art="still" onclick={() => void aendere("Standard-Ansicht entfernt", (b) => ({ ...b, start: null }))}>Standard entfernen</Knopf>{/if}
+        {/if}
       </div>
     </div>
   </header>
@@ -710,11 +825,11 @@
         <div
           class="blatt"
           bind:this={blatt}
-          style:height="{reihenzahl * ZEILE_H}px"
+          style:height="{lage.hoehe(reihenzahl)}px"
           onpointerdown={flaecheRunter}
           ondblclick={(e) => {
             const o = stelle(e);
-            if (bearbeiten && !(e.target as Element).closest(".balken, .ohnezeit, .marke")) void legeAn(o.tag, o.reihe);
+            if (bearbeiten && !(e.target as Element).closest(".balken, .ohnezeit, .marke, .drueber")) void legeAn(o.tag, o.reihe);
           }}
           role="presentation"
         >
@@ -727,8 +842,8 @@
           {#if hilfe != null}
             <span class="hilfslinie" style:left="{xVon(hilfe)}px"></span>
           {/if}
-          {#each gezeichnet as { z, farbe, offen, reihe, ort, links: x1, rechts: x2, innen, platz } (z.id)}
-            {@const oben = reihe * ZEILE_H}
+          {#each gezeichnet as { z, farbe, offen, reihe, ort, links: x1, rechts: x2, innen, platz, drueber } (z.id)}
+            {@const oben = lage.oben(reihe)}
             {@const klickbar = bearbeiten || !!z.artikel}
             {@const seite = z.artikel && !bearbeiten ? artikelseite(bereich, z.artikel.kennung) : undefined}
             {@const hinweis = `${z.titel}: ${z.zeit_text}${z.unter ? `, unter ${baum.zeilen.find((o) => o.id === z.unter)?.titel ?? ""}` : ""}`}
@@ -768,7 +883,24 @@
               {/if}
             </svelte:element>
             {#if ort}
-              {#if !innen}
+              {#if drueber}
+                {@const top = oben + UEBER_BALKEN - 2 - (drueber.stufe + 1) * stufenhoehe}
+                {#if fassung === "linie"}<span class="faden" style:left="{drueber.x}px" style:top="{top + 3}px" style:height="{(drueber.stufe + 1) * stufenhoehe - 1}px"></span>{/if}
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <span
+                  class="titel drueber"
+                  class:fehlt={z.fehlt}
+                  class:klickbar
+                  title={hinweis}
+                  data-seite={seite}
+                  style:left="{drueber.x + (fassung === "linie" ? 5 : 0)}px"
+                  style:top="{top}px"
+                  style:line-height="{stufenhoehe}px"
+                  style:max-width="{NAME_BREIT}px"
+                  onpointerdown={(e) => balkenRunter(e, z, "ganz")}
+                  onclick={(e) => balkenKlick(e, z)}
+                  onauxclick={(e) => e.button === 1 && balkenKlick(e, z)}>{#if z.unter}<span aria-hidden="true">↳ </span>{/if}{z.titel}</span>
+              {:else if !innen}
                 <span class="titel daneben" class:fehlt={z.fehlt} style:left="{ort.x2 + 18}px" style:top="{oben + 28}px" style:max-width="{platz}px">{#if z.unter}<span aria-hidden="true">↳ </span>{/if}{z.titel}</span>
               {/if}
               {#each offen ? [ort.x1] : [ort.x1, ort.x2] as x, i (i)}
@@ -888,6 +1020,9 @@
     gap: var(--abstand-3);
     height: calc(100svh - 9rem);
     min-height: 28rem;
+  }
+  .historik.probe {
+    height: 48rem;
   }
   .kopf {
     display: flex;
@@ -1147,6 +1282,16 @@
   }
   .titel.daneben {
     color: var(--text);
+  }
+  .titel.drueber {
+    z-index: 2;
+    color: var(--text);
+    pointer-events: auto;
+  }
+  .faden {
+    position: absolute;
+    border-left: 1.5px solid color-mix(in srgb, var(--text) 60%, transparent);
+    pointer-events: none;
   }
   .fehlt,
   .fehlt .titel {

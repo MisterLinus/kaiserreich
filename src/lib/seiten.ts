@@ -11,6 +11,8 @@ export const PAPIERKORB = "papierkorb";
 export const GROSSE_LESEECKE = "lese-ecke";
 /** Schritt 12g: das Feedback der Spieler, nur für die Spielleitung. */
 export const FEEDBACK = "feedback";
+/** 0.4.5: neue Ideen an Beispieldaten ausprobieren, nur für die Spielleitung. */
+export const TESTANSICHT = "testansicht";
 
 export const bereichsseite = (bereich: Arbeitsbereich): string | null => (bereich.id ? `bereich:${bereich.id}` : null);
 
@@ -28,6 +30,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (seite === PAPIERKORB) return "Papierkorb";
   if (seite === GROSSE_LESEECKE) return "Große Lese-Ecke";
   if (seite === FEEDBACK) return "Feedback";
+  if (seite === TESTANSICHT) return "Testansicht";
   if (seite.startsWith("bereich:")) return bereichVon(seite, bereiche)?.name ?? "Unbekannter Arbeitsbereich";
   const w = leseWikiseite(seite);
   if (w?.art === "artikel") return artikeltitel[seite] ?? "Artikel";

@@ -3126,6 +3126,38 @@ fn spieler_sehen_keine_leeren_reihen() {
 }
 
 #[test]
+fn die_gemerkte_startansicht_bleibt_je_baum_und_verraet_spielern_nichts() {
+    use crate::artikel::kopf::Startansicht;
+    let (ort, mut v, aufbau) = historikwelt();
+    schreibe(
+        ort.path(),
+        "Welt-Zeit/Luecke.md",
+        &artikel("luecke001", "Lücke", "welt-zeit", "Historikbäume", "historik:\n  zeilen:\n  - { id: g, name: G, von: 0, bis: 400, reihe: 0, sicht: spielleiter }\n  - { id: h, name: H, von: 0, bis: 400, reihe: 1, sicht: spielleiter }\n  - { id: a, name: A, von: 0, bis: 400, reihe: 2 }\n  - { id: b, name: B, von: 0, bis: 400, reihe: 3 }\n", ""),
+    );
+    v.aktualisiere().unwrap();
+    let medien = ort.path().join("medien");
+    let k = Kennung::parse("luecke001").unwrap();
+    let start = Startansicht { x: 200.5, y: 3.25, zoom: 12.5 };
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let mut baum = w.historikbaum("luecke001", &kalendereinst()).unwrap().roh;
+    assert_eq!(baum.start, None, "ohne eigene Einstellung bleibt es dabei");
+    baum.start = Some(start);
+    w.speichere_historikbaum("luecke001", baum.clone()).unwrap();
+    v.aktualisiere().unwrap();
+    assert_eq!(v.lies(&k).unwrap().kopf.historik.unwrap().start, Some(start), "steht so in der Datei");
+    let anna = crate::sicht::Betrachter::Spieler { konto: Kennung::parse("annaanna").unwrap(), gruppen: vec![] };
+    let gefiltert = v.fuer(&anna).lies(&k).unwrap().kopf.historik.unwrap().start.unwrap();
+    assert_eq!((gefiltert.x, gefiltert.zoom), (200.5, 12.5), "Spieler öffnen den Baum genauso");
+    assert_eq!(gefiltert.y, 1.0, "die beiden geheimen Reihen zählen nicht mit");
+    // Unsinn kommt nicht in die Datei, Entfernen räumt die Angabe weg.
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    baum.start = Some(Startansicht { zoom: 0.0, ..start });
+    w.speichere_historikbaum("luecke001", baum).unwrap();
+    v.aktualisiere().unwrap();
+    assert!(!std::fs::read_to_string(v.datei(&k).unwrap()).unwrap().contains("start:"));
+}
+
+#[test]
 fn artikelzeit_aus_dem_balken_behaelt_die_genauigkeit_und_laesst_sich_zuruecknehmen() {
     let (ort, mut v, aufbau) = historikwelt();
     let medien = ort.path().join("medien");

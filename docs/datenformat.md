@@ -1090,6 +1090,7 @@ stammbaum:
   textgroesse: 140                # Schriftgröße der Namen in Prozent (50 bis 200), fehlt bei 100
   einrasten_aus: true             # nur wenn beim Ziehen nichts einrastet
   oberhaupt: kanka1234567         # Familienoberhaupt: Spieler öffnen den Baum bei ihm
+  start: { x: 420.0, y: 180.0, zoom: 0.8 }  # gemerkter Standard (seit 0.4.5): Mitte der Ansicht, 1 = 100 %
   weiter:                         # Verweis-Pfeile: hier geht die Linie in einem anderen Baum weiter
     - { personen: [kanka1234567, platz-k3j9], baum: kanka7777777 }
 ```
@@ -1135,6 +1136,7 @@ historik:
   einrasten_aus: true             # nur wenn beim Ziehen nichts einrastet
   anfang: 1825000                 # erster Tag des Zeitstrahls; ohne Angabe nach den Balken
   ende: 2100000                   # letzter Tag des Zeitstrahls
+  start: { x: 1900000.0, y: 0.0, zoom: 4.0 }  # gemerkter Standard (seit 0.4.5): Tag in der Mitte, oberste Reihe, Bildpunkte je Jahr
   zeilen:
     - id: zeile-18f2679
       artikel: kanka2222222       # ein Artikel aus einer beliebigen Kategorie, auch mehrmals
@@ -1155,6 +1157,9 @@ historik:
   weg, Namen, Zeiten und Verknüpfungen bleiben.
 - Wird der Artikel eines Balkens endgültig gelöscht, bekommt der Balken dessen
   Titel als `name`. War der Artikel geheim, wird es auch der Balken.
+- `start` ist freiwillig, in Historikbäumen und Stammbäumen. Es geht dem
+  Familienoberhaupt vor. Fassungen bis 0.4.4 lassen es beim Speichern weg. In
+  der Fassung für Spieler zählt `y` geheime Reihen nicht mit.
 - `unter` hängt eine Zeile unter eine andere. Ringe löst die App beim
   Speichern auf.
 - Geheime Zeilen fehlen für Spieler samt allem, was unter ihnen hängt, ebenso

@@ -243,6 +243,11 @@ impl Artikel {
             let mut reihen: Vec<u32> = h.zeilen.iter().filter_map(|z| z.reihe).collect();
             reihen.sort_unstable();
             reihen.dedup();
+            // Auch die gemerkte Stelle zählt nur die Reihen, die übrig sind.
+            if let Some(s) = &mut h.start {
+                let ab = s.y.max(0.0) as u32;
+                s.y = if h.zeilen.iter().any(|z| z.reihe.is_none()) { 0.0 } else { reihen.partition_point(|r| *r < ab) as f64 };
+            }
             for z in &mut h.zeilen {
                 z.reihe = z.reihe.and_then(|r| reihen.binary_search(&r).ok()).map(|i| i as u32);
             }

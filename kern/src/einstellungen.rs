@@ -346,6 +346,30 @@ pub struct Cloudeinstellung {
 /// Welche Befehle es gibt, weiß die Oberfläche; der Kern bewahrt nur auf.
 pub type Tastenkuerzel = BTreeMap<String, String>;
 
+/// Was in der Testansicht zu einem Versuch festgehalten ist (E-043).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Versuch {
+    /// Die zuletzt angesehene Fassung.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fassung: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub beobachtung: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entscheidung: Option<Versuchsentscheidung>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Versuchsentscheidung {
+    Uebernehmen,
+    Ueberarbeiten,
+    Zurueckstellen,
+    Verwerfen,
+}
+
+/// Kennung des Versuchs → was dazu festgehalten ist.
+pub type Versuche = BTreeMap<String, Versuch>;
+
 fn bereinige_tastenkuerzel(kuerzel: Tastenkuerzel) -> Tastenkuerzel {
     kuerzel
         .into_iter()
@@ -379,6 +403,9 @@ pub struct Einstellungen {
     pub cloud: Cloudeinstellung,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tastenkuerzel: Tastenkuerzel,
+    /// Was die Spielleitung in der Testansicht festgehalten hat (0.4.5).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versuche: Versuche,
     /// Einstellungen, die diese App-Version nicht kennt. Bleiben erhalten.
     #[serde(flatten)]
     pub weitere: toml::Table,
@@ -399,6 +426,7 @@ impl Default for Einstellungen {
             live: Liveeinstellung::default(),
             cloud: Cloudeinstellung::default(),
             tastenkuerzel: Tastenkuerzel::new(),
+            versuche: Versuche::new(),
             weitere: toml::Table::new(),
         }
     }
@@ -415,6 +443,9 @@ impl Einstellungen {
         self.bildschirmschoner = self.bildschirmschoner.bereinigt();
         self.export = self.export.bereinigt();
         self.tastenkuerzel = bereinige_tastenkuerzel(self.tastenkuerzel);
+        for v in self.versuche.values_mut() {
+            v.beobachtung = v.beobachtung.chars().take(4000).collect();
+        }
         self
     }
 }
@@ -570,6 +601,21 @@ mod tests {
         assert_eq!(gelesen, e);
         assert_eq!(gelesen.aussehen.fensterfarbe.unwrap().als_str(), "#3a5f8c");
         assert!(tmp.path().join("kaiserreich.toml").is_file(), "der Datenordner ist als solcher gekennzeichnet");
+    }
+
+    #[test]
+    fn versuche_bleiben_und_kein_speicherplatz_verstellt_sie() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        daten.speichere_einstellungen(&Einstellungen::default()).unwrap();
+        assert!(!fs::read_to_string(tmp.path().join(DATEI)).unwrap().contains("versuche"));
+        daten.speichere_auf_platz(1, "leer").unwrap();
+        let mut e = Einstellungen::default();
+        let v = Versuch { fassung: Some("b".into()), beobachtung: "Gut lesbar.\nZweite Zeile".into(), entscheidung: Some(Versuchsentscheidung::Uebernehmen) };
+        e.versuche.insert("namen".into(), v.clone());
+        daten.speichere_einstellungen(&e).unwrap();
+        assert_eq!(daten.lies_einstellungen().unwrap().versuche["namen"], v);
+        assert_eq!(daten.lade_von_platz(1).unwrap().versuche["namen"], v);
     }
 
     #[test]

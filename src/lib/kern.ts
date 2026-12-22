@@ -954,6 +954,15 @@ export interface Tabgabe {
 export const dockeFensterAn = (seiten: string[]) => invoke<void>("fenster_andocken", { seiten });
 export const speichereTastenkuerzel = (kuerzel: Tastenkuerzel) =>
   invoke<Tastenkuerzel>("tastenkuerzel_speichern", { kuerzel });
+/** Was in der Testansicht zu einem Versuch festgehalten ist (0.4.5). */
+export interface Versuch {
+  fassung?: string | null;
+  beobachtung?: string;
+  entscheidung?: "uebernehmen" | "ueberarbeiten" | "zurueckstellen" | "verwerfen" | null;
+}
+export type Versuche = Record<string, Versuch>;
+export const ladeVersuche = () => invoke<Versuche>("versuche_laden");
+export const speichereVersuch = (id: string, versuch: Versuch) => invoke<Versuche>("versuch_speichern", { id, versuch });
 export const merkeSeitenleiste = (offen: boolean) => invoke<void>("seitenleiste_merken", { offen });
 
 // ---------- Hauptmenü ----------
@@ -1836,6 +1845,13 @@ export interface Stammbaum {
   einrasten_aus?: boolean;
   /** Verweis-Pfeile: Hier geht die Linie in einem anderen Baum weiter. */
   weiter?: Baumverweis[];
+  start?: Startansicht | null;
+}
+/** Womit sich ein Baum öffnet (0.4.5). Stammbaum: Mitte der Ansicht, zoom 1 = 100 %. Historikbaum: Tag in der Mitte, oberste Reihe, Bildpunkte je Jahr. */
+export interface Startansicht {
+  x: number;
+  y: number;
+  zoom: number;
 }
 export interface Baumverweis {
   personen: string[];
@@ -1924,6 +1940,7 @@ export interface Historikbaum {
   /** Erster und letzter Tag des Zeitstrahls. */
   anfang?: number | null;
   ende?: number | null;
+  start?: Startansicht | null;
 }
 export interface Historikmarke {
   kennung: string;

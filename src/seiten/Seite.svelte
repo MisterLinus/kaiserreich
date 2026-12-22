@@ -2,7 +2,7 @@
   // Zeigt zu einem Seitennamen die passende Seite. Die Seiten des Wikis
   // bekommen mehr Breite als die übrigen.
   import Hinweis from "../design/Hinweis.svelte";
-  import { EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, PAPIERKORB, START } from "../lib/seiten";
+  import { EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, PAPIERKORB, START, TESTANSICHT } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import Artikelseite from "./Artikelseite.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
@@ -29,6 +29,7 @@
   import Kategorieseite from "./Kategorieseite.svelte";
   import Papierkorb from "./Papierkorb.svelte";
   import Start from "./Start.svelte";
+  import Testansicht from "./Testansicht.svelte";
   import Suchseite from "./Suchseite.svelte";
   import Wikieinstellungen from "./Wikieinstellungen.svelte";
   import Weltjahrleiste from "../ansichten/Weltjahrleiste.svelte";
@@ -39,7 +40,7 @@
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "wikieinstellungen" ? "breit" : wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -54,6 +55,8 @@
     <Papierkorb />
   {:else if seite === FEEDBACK}
     <Feedbackseite />
+  {:else if seite === TESTANSICHT}
+    <Testansicht />
   {:else if seite === GROSSE_LESEECKE}
     <GrosseLeseecke />
   {:else if seite.startsWith("bereich:")}

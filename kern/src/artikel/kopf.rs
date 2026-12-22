@@ -245,6 +245,26 @@ pub struct Stammbaum {
     /// beim Öffnen in der Mitte steht. Eine Personen-ID des Baums.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oberhaupt: Option<String>,
+    /// Wie sich der Baum öffnet, wenn die Spielleitung es gemerkt hat (0.4.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Startansicht>,
+}
+
+/// Zoom und Stelle, mit denen sich ein Baum öffnet. Im Stammbaum sind `x`
+/// und `y` die Mitte der Ansicht und `zoom` 1 für 100 %. Im Historikbaum ist
+/// `x` der Tag in der Mitte, `y` die oberste sichtbare Reihe und `zoom`
+/// Bildpunkte je Jahr.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Startansicht {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+impl Startansicht {
+    pub fn brauchbar(&self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.zoom.is_finite() && self.zoom > 0.0
+    }
 }
 
 /// Unter einer Person oder einem Paar geht die Linie in einem anderen
@@ -279,6 +299,9 @@ pub struct Historikbaum {
     /// Letzter Tag des Zeitstrahls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ende: Option<i64>,
+    /// Wie sich der Baum öffnet, wenn die Spielleitung es gemerkt hat (0.4.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Startansicht>,
 }
 
 /// Eine Zeile im Historikbaum. Zeiten sind durchgezählte Tage (wie im Kern

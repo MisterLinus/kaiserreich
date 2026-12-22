@@ -38,7 +38,7 @@ use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
     vergiss_datenort,
 };
-use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Startseite, Tastenkuerzel};
+use kaiserreich_kern::einstellungen::{Allgemein, Aussehen, Design, Einstellungen, Fenster, Fenstermodus, Startseite, Tastenkuerzel, Versuch, Versuche};
 use kaiserreich_kern::fensterplatz::{Rechteck, bildschirm_fuer, fenster_unter, sichtbarer_platz};
 use kaiserreich_kern::hauptmenue::{Hauptmenue, Medienart, Sitzung, Sitzungsfenster, seite_gueltig};
 use kaiserreich_kern::papierkorb::Eintrag as Papierkorbeintrag;
@@ -1320,6 +1320,21 @@ fn pruefe_randlos(app: &AppHandle) {
     melde(app, "fenstermodus", "app", Fenstermodus::Fenster);
 }
 
+/// Was in der Testansicht festgehalten ist. Nur für die Spielleitung.
+#[tauri::command]
+fn versuche_laden(zustand: State<'_, Zustand>) -> Result<Versuche, Fehler> {
+    Ok(zustand.datenordner()?.lies_einstellungen()?.versuche)
+}
+
+#[tauri::command]
+fn versuch_speichern(zustand: State<'_, Zustand>, id: String, versuch: Versuch) -> Result<Versuche, Fehler> {
+    Ok(zustand
+        .aendere(|e| {
+            e.versuche.insert(id, versuch);
+        })?
+        .versuche)
+}
+
 #[tauri::command]
 fn tastenkuerzel_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, kuerzel: Tastenkuerzel) -> Result<Tastenkuerzel, Fehler> {
     let neu = zustand.aendere(|e| e.tastenkuerzel = kuerzel)?.tastenkuerzel;
@@ -2039,6 +2054,8 @@ pub fn run() {
             fenster_loesen,
             fenster_andocken,
             tastenkuerzel_speichern,
+            versuche_laden,
+            versuch_speichern,
             seitenleiste_merken,
             hauptmenue,
             hauptmenue_speichern,

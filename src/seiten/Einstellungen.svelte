@@ -28,6 +28,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { tick } from "svelte";
+  import { TESTANSICHT } from "../lib/seiten";
   import { statistikseite, wikieinstellungen } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -48,6 +49,7 @@
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
     { id: "statistiken", name: "Statistiken" },
+    { id: "testansicht", name: "Testansicht" },
     { id: "sonstiges", name: "Sonstiges" },
     { id: "debug", name: "Debug" },
   ] as const;
@@ -189,6 +191,11 @@
       <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
       <ZaehlerKarte />
     {/if}
+  {:else if gewaehlt === "testansicht"}
+    <Karte titel="Testansicht">
+      <p class="leise">Hier probierst du neue Ideen an Beispieldaten aus, bevor sie in die App kommen. Dein Wiki bleibt unberührt.</p>
+      <div><Knopf art="neben" data-seite={TESTANSICHT} onclick={() => z.flaeche.zeige(TESTANSICHT)}>Testansicht öffnen</Knopf></div>
+    </Karte>
   {:else if gewaehlt === "server"}
     <ServerKarte />
     <GeraeteKarte />

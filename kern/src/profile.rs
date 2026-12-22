@@ -110,6 +110,8 @@ impl Datenordner {
         neu.fenster.y = bisher.fenster.y;
         // Wohin und wann gesichert wird, soll kein Speicherplatz verstellen.
         neu.sicherung = bisher.sicherung;
+        // Ebenso wenig, was in der Testansicht festgehalten ist.
+        neu.versuche = bisher.versuche;
         self.speichere_einstellungen(&neu)?;
         Ok(neu)
     }

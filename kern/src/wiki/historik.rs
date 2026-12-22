@@ -381,6 +381,7 @@ impl Wiki<'_> {
         {
             return Err(Fehler::Kalender("Das Ende des Zeitstrahls liegt vor seinem Anfang.".into()));
         }
+        neu.start = neu.start.filter(|s| s.brauchbar());
         let mut gesehen = HashSet::new();
         neu.zeilen
             .retain(|z| !z.id.trim().is_empty() && gesehen.insert(z.id.clone()));

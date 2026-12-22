@@ -15,6 +15,10 @@ vi.mock("./lib/kern", async (original) => ({
   loeseFenster: vi.fn(),
   dockeFensterAn: vi.fn(),
   speichereTastenkuerzel: vi.fn(),
+  ladeVersuche: vi.fn(async () => ({})),
+  speichereVersuch: vi.fn(),
+  ladeHistorikbaum: vi.fn(),
+  speichereHistorikbaum: vi.fn(),
   merkeSeitenleiste: vi.fn(),
   hoere: vi.fn(),
   merkeLeise: vi.fn(),
@@ -388,6 +392,10 @@ import {
   merkeSeitenleiste,
   setzeFenstermodus,
   speichereTastenkuerzel,
+  ladeVersuche,
+  speichereVersuch,
+  ladeHistorikbaum,
+  speichereHistorikbaum,
   type Arbeitsbereich,
   type Aussehen,
   type AussehenAntwort,
@@ -979,7 +987,7 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Sonstiges", "Debug"]);
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Testansicht", "Sonstiges", "Debug"]);
     expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
     expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
     expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einrichtungsassistent anpassen", "Datenordner", "Einstellungen je Arbeitsbereich"]);
@@ -993,6 +1001,7 @@ describe("Einstellungen in Kategorien", () => {
       ["Spielerkonten", ["Spielerkonten", "Gruppen"]],
       ["Sicherung", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
       ["Debug", ["Debug", "Hinweise und Protokoll", "Fehlerbericht", "Zähler für den Jahresrückblick"]],
+      ["Testansicht", ["Testansicht"]],
       ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
     ];
     for (const [name, karten] of erwartet) {
@@ -1016,6 +1025,25 @@ describe("Einstellungen in Kategorien", () => {
     expect(screen.queryByLabelText("Schriftgröße")).toBeNull();
     await fireEvent.click(screen.getByLabelText(/Sparmodus/));
     await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125, sparmodus: true }));
+  });
+
+  it("hält in der Testansicht fest, was auffällt, ohne das Wiki anzufassen (D14 bis D16)", async () => {
+    let gemerkt: import("./lib/kern").Versuche = {};
+    vi.mocked(ladeVersuche).mockImplementation(async () => gemerkt);
+    vi.mocked(speichereVersuch).mockImplementation(async (id, v) => (gemerkt = { ...gemerkt, [id]: v }));
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Testansicht");
+    await fireEvent.click(flaeche().getByRole("button", { name: "Testansicht öffnen" }));
+    expect(await screen.findByRole("heading", { name: "Herrscher der Beispielwelt" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Als Standard merken" }), "am Beispiel gibt es nichts zu speichern").toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Mit feiner Linie" }));
+    await fireEvent.change(screen.getByLabelText("Was fällt dir auf?"), { target: { value: "Gut lesbar" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
+    expect(gemerkt).toEqual({ "namen-kurzer-balken": { fassung: "linie", beobachtung: "Gut lesbar", entscheidung: "uebernehmen" } });
+    expect(ladeHistorikbaum).not.toHaveBeenCalled();
+    expect(speichereHistorikbaum).not.toHaveBeenCalled();
+    expect(ladeWikiuebersicht).not.toHaveBeenCalled();
   });
 
   it("wandert mit den Pfeiltasten durch die Kategorien", async () => {
@@ -3889,6 +3917,23 @@ describe("Wiki lesen", () => {
       await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum öffnen/ }));
       expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
     }
+
+    it("merkt Zoom und Stelle als Standard, Strg+Z nimmt das zurück (D3, D5)", async () => {
+      const b = baum();
+      await oeffneBaum(b);
+      vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, neu) => void (b.roh = JSON.parse(JSON.stringify(neu))));
+      expect(screen.queryByRole("button", { name: "Standard entfernen" })).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Als Standard merken" }));
+      expect(await screen.findByText(/öffnet sich ab jetzt so/)).toBeTruthy();
+      const start = b.roh.start!;
+      expect(start.zoom).toBeGreaterThan(0);
+      await fireEvent.click(screen.getByRole("button", { name: "Standard entfernen" }));
+      await waitFor(() => expect(b.roh.start ?? null).toBeNull());
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(b.roh.start).toEqual(start));
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(b.roh.start ?? null).toBeNull());
+    });
 
     it("zeigt eine Person, deren Artikel im Papierkorb liegt, blass mit Hinweis", async () => {
       const b = baum();

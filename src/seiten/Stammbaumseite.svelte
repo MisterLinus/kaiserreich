@@ -64,7 +64,15 @@
         // Spieler öffnen den Baum immer beim Familienoberhaupt, die
         // Spielleitung an der Stelle, an der sie zuletzt war.
         const oberhaupt = baum?.roh.oberhaupt && ort.get(baum.roh.oberhaupt) ? baum.roh.oberhaupt : null;
-        if (alt && !(oberhaupt && z.rolle === "spieler")) ({ tx, ty, s } = alt);
+        const start = baum?.roh.start;
+        if (alt && (start || !(oberhaupt && z.rolle === "spieler"))) ({ tx, ty, s } = alt);
+        else if (start) {
+          // Der gemerkte Standard: dieselbe Mitte, auch in einem anders großen Fenster.
+          const r = flaeche?.getBoundingClientRect();
+          s = Math.min(GROESST, Math.max(KLEINST, start.zoom));
+          tx = (r?.width || 800) / 2 - start.x * s;
+          ty = (r?.height || 600) / 2 - start.y * s;
+        }
         else if (oberhaupt) zentriere(oberhaupt);
         else einpassen(true);
         ausschnittSteht = true;
@@ -101,6 +109,14 @@
     tx = px - ((px - tx) * neu) / s;
     ty = py - ((py - ty) * neu) / s;
     s = neu;
+  }
+
+  /** Merkt Zoom und Stelle im Baum: So öffnet er sich künftig für alle (0.4.5). */
+  async function merkeStandard() {
+    const r = flaeche?.getBoundingClientRect();
+    const start = { x: ((r?.width || 800) / 2 - tx) / s, y: ((r?.height || 600) / 2 - ty) / s, zoom: s };
+    await aendereBaum("Standard-Ansicht gemerkt", (b) => ({ ...b, start }));
+    if (baum?.roh.start?.zoom === start.zoom) z.melde("Dieser Stammbaum öffnet sich ab jetzt so, wie du ihn gerade siehst.");
   }
 
   /** Zeigt eine Person groß genug in der Mitte und hebt sie kurz hervor. */
@@ -762,6 +778,10 @@
         <span class="leise klein" aria-live="polite">{Math.round(s * 100)} %</span>
         <Knopf art="still" aria-label="Größer" onclick={() => zoome(1.2)}>+</Knopf>
         <Knopf art="still" onclick={() => einpassen()}>Ganzer Baum</Knopf>
+        {#if z.darfVerwalten && baum}
+          <Knopf art="still" title="Dieser Baum öffnet sich dann für alle mit diesem Zoom an dieser Stelle" onclick={() => void merkeStandard()}>Als Standard merken</Knopf>
+          {#if baum.roh.start}<Knopf art="still" onclick={() => void aendereBaum("Standard-Ansicht entfernt", (b) => ({ ...b, start: null }))}>Standard entfernen</Knopf>{/if}
+        {/if}
       </span>
     </div>
   </header>
