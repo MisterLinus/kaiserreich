@@ -80,6 +80,7 @@ vi.mock("./lib/kern", async (original) => ({
   sperreApp: vi.fn(),
   setzeRueckfrageLaden: vi.fn(),
   setzeStartseite: vi.fn(),
+  setzeEinstellungsliste: vi.fn(),
   ladeExport: vi.fn(),
   waehleExportordner: vi.fn(),
   starteExport: vi.fn(),
@@ -241,6 +242,7 @@ import {
   sperreApp,
   setzeRueckfrageLaden,
   setzeStartseite,
+  setzeEinstellungsliste,
   ladeExport,
   waehleExportordner,
   starteExport,
@@ -1044,6 +1046,59 @@ describe("Einstellungen in Kategorien", () => {
     expect(ladeHistorikbaum).not.toHaveBeenCalled();
     expect(speichereHistorikbaum).not.toHaveBeenCalled();
     expect(ladeWikiuebersicht).not.toHaveBeenCalled();
+  });
+
+  const ansichtswahl = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "Ansicht der Einstellungen" })).getByRole("button", { name }));
+  /** Alles mit einem Namen, was in den Karten steckt: Titel, Schalter, Felder, Knöpfe. */
+  const bestand = () =>
+    [...document.querySelectorAll(".inhalt .karte")].flatMap((k) => [
+      `Karte ${k.querySelector("h2")?.textContent?.trim()}`,
+      ...[...k.querySelectorAll(".innen label, .innen button, .innen legend")].map((e) => `${k.querySelector("h2")?.textContent?.trim()}: ${e.textContent?.trim()}`),
+    ]);
+
+  it.each(["admin", "spieler"])("zeigt in der Liste genau dieselben Einstellungen wie in den Fenstern: %s (D22, D26)", async (rolle) => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    vi.mocked(setzeEinstellungsliste).mockResolvedValue({ eingerichtet: true });
+    if (rolle === "spieler") vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, spieler: { konto: "konto0001", name: "anna", anzeigename: "Anna" } });
+    render(App);
+    await screen.findByRole("button", { name: /^Weiter/ });
+    await druecke(",", { ctrlKey: true });
+    const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
+    const fenster = new Set<string>();
+    for (const k of nav.getAllByRole("button")) {
+      await fireEvent.click(k);
+      await new Promise((r) => setTimeout(r, 0));
+      for (const b of bestand()) fenster.add(b);
+    }
+    await ansichtswahl("Liste");
+    expect(setzeEinstellungsliste).toHaveBeenCalledWith(true);
+    await waitFor(() => expect([...new Set(bestand())].sort()).toEqual([...fenster].sort()));
+    expect(fenster.size, "die Prüfung vergleicht wirklich etwas").toBeGreaterThan(rolle === "admin" ? 60 : 20);
+  });
+
+  it("findet Einstellungen über ihren Namen und ändert sie in der Liste (D23, D27)", async () => {
+    vi.mocked(setzeEinstellungsliste).mockResolvedValue({ eingerichtet: true });
+    vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    const zeigt = () => [...document.querySelectorAll<HTMLElement>(".inhalt .karte:not([hidden]) h2")].map((h) => h.textContent?.trim());
+    const suche = (value: string) => fireEvent.input(screen.getByLabelText("Einstellung suchen"), { target: { value } });
+    await suche("schriftgröße");
+    await waitFor(() => expect(zeigt()).toEqual(["Aussehen"]));
+    await ansichtswahl("Liste");
+    await waitFor(() => expect(zeigt()).toEqual(["Aussehen"]));
+    await fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "125" } });
+    // Die andere Karte desselben Aussehens darf das nicht mit Altem überschreiben.
+    await suche("sparmodus (");
+    await waitFor(() => expect(zeigt()).toEqual(["Leistung"]));
+    await fireEvent.click(screen.getByLabelText(/Sparmodus/));
+    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125, sparmodus: true }));
+    await suche("gibtesnicht");
+    expect(await screen.findByText(/Keine Einstellung gefunden/)).toBeTruthy();
+    await suche("");
+    await ansichtswahl("Fenster");
+    await kategorie("Darstellung");
+    expect((screen.getByLabelText("Schriftgröße") as HTMLSelectElement).value).toBe("125");
   });
 
   it("wandert mit den Pfeiltasten durch die Kategorien", async () => {

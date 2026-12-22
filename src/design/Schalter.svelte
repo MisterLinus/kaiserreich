@@ -7,7 +7,7 @@
   let { beschriftung, an = $bindable(false), onchange }: Props = $props();
 </script>
 
-<label class="schalter">
+<label class="schalter zeile">
   <input type="checkbox" role="switch" bind:checked={an} onchange={() => onchange?.(an)} />
   <span class="bahn" aria-hidden="true"></span>
   <span>{beschriftung}</span>
@@ -22,6 +22,16 @@
     gap: var(--abstand-3);
     min-height: var(--ziel);
     cursor: pointer;
+  }
+  /* In der Liste der Einstellungen steht der Name links, der Schalter rechts. */
+  :global(.alsliste:not(.offen):not(.gross) .innen) .schalter.schalter.schalter {
+    grid-template-columns: minmax(0, 1fr) auto 14.75rem;
+  }
+  :global(.alsliste:not(.offen):not(.gross)) .bahn {
+    order: 1;
+  }
+  :global(.alsliste:not(.offen):not(.gross)) .zustand {
+    order: 2;
   }
   .zustand {
     flex: none;

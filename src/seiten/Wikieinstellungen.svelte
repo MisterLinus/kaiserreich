@@ -5,6 +5,7 @@
   import Bereichsverwaltung from "../ansichten/Bereichsverwaltung.svelte";
   import KalenderKarte from "../ansichten/KalenderKarte.svelte";
   import WikiLesenKarte from "../ansichten/WikiLesenKarte.svelte";
+  import Einstellungsrahmen from "../ansichten/Einstellungsrahmen.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
@@ -52,14 +53,16 @@
 </script>
 
 {#if bereich}
-  <h2>Wiki-Einstellungen</h2>
+  <Einstellungsrahmen titel="Wiki-Einstellungen">
+  {#snippet kopf()}
   <p class="leise">
     Für den Arbeitsbereich „{bereich.name}“. Änderungen gelten sofort.{#if !z.darfVerwalten}
       Was du hier einstellst, gilt nur auf diesem Gerät.{/if}
   </p>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
-  <div class="karten">
+  {/snippet}
+  {#snippet children()}
   <WikiLesenKarte bereich={id} />
 
   {#if z.darfVerwalten}
@@ -77,7 +80,7 @@
     {/if}
   </Karte>
 
-  <Karte titel="Zufallsplätze auf dem Dashboard">
+  <Karte gross titel="Zufallsplätze auf dem Dashboard">
     <p class="leise klein">Jeder Platz zeigt bei jedem Öffnen einen zufälligen Artikel aus seiner Kategorie. Die Überschrift ist frei wählbar.</p>
     {#each plaetze as platz, i (i)}
       <fieldset class="platz">
@@ -122,30 +125,13 @@
 
   <Bereichsverwaltung seite={`bereich:${id}`} />
   {/if}
-  </div>
+  {/snippet}
+  </Einstellungsrahmen>
 {:else}
   <Hinweis art="warnung">Diesen Arbeitsbereich gibt es nicht (mehr). Vielleicht liegt er im Papierkorb.</Hinweis>
 {/if}
 
 <style>
-  h2 {
-    margin: 0;
-    font-family: var(--schrift-titel);
-    font-size: var(--text-haupttitel);
-    font-weight: 600;
-  }
-  h2 + p {
-    margin: calc(-1 * var(--abstand-3)) 0 0;
-  }
-  /* Ist genug Platz, stehen die Karten in zwei Spalten nebeneinander. */
-  .karten {
-    columns: 2 30rem;
-    column-gap: var(--abstand-4);
-  }
-  .karten > :global(*) {
-    break-inside: avoid;
-    margin-bottom: var(--abstand-4);
-  }
   .spalten {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));

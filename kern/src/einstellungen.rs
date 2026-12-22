@@ -272,6 +272,9 @@ pub struct Allgemein {
     /// (Schritt 13). Fehlt die Angabe, gilt die Auswahl ab Werk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statistikkacheln: Option<Vec<String>>,
+    /// Ob die Einstellungen als Liste statt als Fenster erscheinen (0.4.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub einstellungsliste: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -300,7 +303,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, weitere: toml::Table::new() }
     }
 }
 
@@ -719,6 +722,7 @@ mod tests {
         e.fenster.x = Some(-1500);
         e.fenster.y = Some(200);
         e.fenster.geloeste_merken = false;
+        e.allgemein.einstellungsliste = true;
         daten.speichere_einstellungen(&e).unwrap();
         assert_eq!(daten.lies_einstellungen().unwrap(), e);
 

@@ -836,6 +836,14 @@ fn startseite_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, starts
     Ok(neu)
 }
 
+/// Zeigt die Einstellungen als Liste oder als Fenster.
+#[tauri::command]
+fn einstellungsliste_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, an: bool) -> Result<Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| e.allgemein.einstellungsliste = an)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
 /// Hält fest, dass der Einrichtungsassistent durchlaufen ist.
 #[tauri::command]
 fn einrichtung_abschliessen(zustand: State<'_, Zustand>) -> Result<Allgemein, Fehler> {
@@ -1848,6 +1856,7 @@ pub fn run() {
             debugbefehle::protokoll_melden,
             debugbefehle::fehlerhinweis_setzen,
             startseite_setzen,
+            einstellungsliste_setzen,
             schutzbefehle::schutz_stand,
             schutzbefehle::schutz_einrichten,
             schutzbefehle::schutz_anmelden,

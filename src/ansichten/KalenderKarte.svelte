@@ -62,7 +62,7 @@
   }
 </script>
 
-<Karte titel="Kalender">
+<Karte gross titel="Kalender">
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   <div class="reihe">
     <Auswahl

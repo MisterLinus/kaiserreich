@@ -6,6 +6,7 @@
   import FehlerberichtKarte from "./FehlerberichtKarte.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import { holeAnsicht } from "../lib/einstellungsansicht.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
@@ -47,6 +48,9 @@
   ] as const;
   type Reiter = (typeof REITER)[number]["id"];
   let reiter = $state<Reiter>("fehler");
+  // Bei einer Suche in den Einstellungen zeigen sich alle Reiter zugleich.
+  const ansicht = holeAnsicht();
+  const zeigt = (r: Reiter) => reiter === r || !!ansicht?.wort;
 
   let meldung = $state<{ art: "erfolg" | "fehler" | "info"; text: string } | null>(null);
   const zeige = (art: "erfolg" | "fehler" | "info", text: string) => (meldung = { art, text });
@@ -236,7 +240,7 @@
     }
   }
   $effect(() => {
-    if (reiter === "werkzeuge") void ladeSicherungen();
+    if (zeigt("werkzeuge")) void ladeSicherungen();
   });
 
   async function bilderNeu() {
@@ -262,7 +266,7 @@
 
   let system = $state<Systemangaben | null>(null);
   $effect(() => {
-    if (reiter !== "system") return;
+    if (!zeigt("system")) return;
     Promise.resolve(ladeSystemangaben())
       .then((s) => (system = s ?? null))
       .catch(scheitert);
@@ -300,7 +304,7 @@
 {/if}
 
 <div class="feld" role="tabpanel" aria-label={REITER.find((r) => r.id === reiter)?.name}>
-  {#if reiter === "fehler"}
+  {#if zeigt("fehler")}
     <Karte titel="Hinweise und Protokoll">
       <Schalter beschriftung="Unten rechts auf neue Fehler hinweisen" an={z.fehlerhinweis} onchange={(an) => z.setzeFehlerhinweis(an)} />
       <Schalter beschriftung="Ausführliches Protokoll für diese Sitzung" an={z.protokoll} onchange={(an) => z.setzeProtokoll(an)} />
@@ -311,8 +315,8 @@
       </p>
     </Karte>
     <FehlerberichtKarte />
-  {:else if reiter === "bericht"}
-    <Karte titel="Fehlerbericht erstellen">
+  {/if}{#if zeigt("bericht")}
+    <Karte gross titel="Fehlerbericht erstellen">
       <p class="leise">
         Packt eine Zip-Datei mit der Fehlerliste, der Version, der Windows-Version, deinen Einstellungen ohne Geheimnisse und den Größen der
         Ordner. Artikel, Passwörter, Schlüssel und Zwei-Faktor-Codes sind nie dabei. Vor dem Speichern siehst du hier genau, was darin steht.
@@ -336,8 +340,8 @@
         </ul>
       {/if}
     </Karte>
-  {:else if reiter === "pruefung"}
-    <Karte titel="Datenprüfung">
+  {/if}{#if zeigt("pruefung")}
+    <Karte gross titel="Datenprüfung">
       <p class="leise">
         Sucht nach Verweisen ins Leere, doppelten Kennungen, Artikeln ohne gültige Kategorie, fehlenden Bildern und Fehlern in Stammbäumen. Sie
         ändert nichts. Ein Klick auf einen Fund öffnet den Artikel oder Baum in einem neuen Tab.
@@ -373,8 +377,8 @@
         {/each}
       {/if}
     </Karte>
-  {:else if reiter === "werkzeuge"}
-    <Karte titel="Suchindex">
+  {/if}{#if zeigt("werkzeuge")}
+    <Karte gross titel="Suchindex">
       <p class="leise">Liest alle Artikel eines Arbeitsbereichs neu ein und baut den Suchindex neu auf. Kein Artikel wird verändert.</p>
       {#if wikis.length > 0}
         <div class="reihe unten">
@@ -383,11 +387,11 @@
         </div>
       {/if}
     </Karte>
-    <Karte titel="Verkleinerte Bilder">
+    <Karte gross titel="Verkleinerte Bilder">
       <p class="leise">Vergisst die verkleinerten Bilder für Stammbäume, Kacheln und Listen. Sie entstehen beim nächsten Ansehen neu.</p>
       <div><Knopf onclick={bilderNeu}>Verkleinerte Bilder neu erzeugen</Knopf></div>
     </Karte>
-    <Karte titel="Bildverwendungen">
+    <Karte gross titel="Bildverwendungen">
       <p class="leise">Zeigt, wo jedes Bild benutzt wird, und welche Bilder nirgends vorkommen. Gelöscht wird nichts.</p>
       {#if wikis.length > 0}
         <div class="reihe unten">
@@ -427,7 +431,7 @@
         {/if}
       {/if}
     </Karte>
-    <Karte titel="Umzugsnachweis aus Kanka">
+    <Karte gross titel="Umzugsnachweis aus Kanka">
       <p class="leise">
         Vergleicht den zuletzt eingelesenen Kanka-Export mit der App: Ist jeder Artikel angekommen, mit Titel, Text, Bild, Feldern, Beziehungen und
         Beiträgen? Der Export wird nur gelesen, geändert wird nichts.
@@ -456,7 +460,7 @@
         {/if}
       {/if}
     </Karte>
-    <Karte titel="Probe-Rücksicherung">
+    <Karte gross titel="Probe-Rücksicherung">
       <p class="leise">Spielt eine Sicherung testweise in einen leeren Ordner und vergleicht alles. Deine Daten bleiben unberührt.</p>
       {#if sicherungen.length > 0}
         <div class="reihe unten">
@@ -477,15 +481,15 @@
         {/if}
       {/if}
     </Karte>
-    <Karte titel="Ordner der App">
+    <Karte gross titel="Ordner der App">
       <div class="reihe">
         <Knopf onclick={() => ordner("daten")}>Datenordner öffnen</Knopf>
         <Knopf onclick={() => ordner("sicherungen")}>Sicherungsordner öffnen</Knopf>
         <Knopf onclick={() => ordner("bericht")}>Ordner des Fehlerberichts öffnen</Knopf>
       </div>
     </Karte>
-  {:else}
-    <Karte titel="System">
+  {/if}{#if zeigt("system")}
+    <Karte gross titel="System">
       {#if system}
         <dl class="angaben" data-testid="systemangaben">
           <dt>Version</dt>
@@ -551,9 +555,20 @@
     font-weight: 600;
   }
   .feld {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(auto-fill, var(--quadrat, 100%));
+    align-items: start;
     gap: var(--abstand-4);
+  }
+  :global(.inhalt.liste) .feld {
+    grid-template-columns: 100%;
+    gap: var(--abstand-2);
+  }
+  h2,
+  h2 + p,
+  .reiter {
+    grid-column: 1 / -1;
   }
   .reihe {
     display: flex;

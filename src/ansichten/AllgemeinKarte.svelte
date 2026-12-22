@@ -46,7 +46,7 @@
         Schritten, die du noch nie gesehen hast.
       </p>
       <div class="reihe">
-        <Auswahl beschriftung="Nur eine Gruppe einrichten" wert={gruppe} moeglichkeiten={gruppen} onchange={(e) => (gruppe = e.currentTarget.value)} />
+        <Auswahl nebenbei beschriftung="Nur eine Gruppe einrichten" wert={gruppe} moeglichkeiten={gruppen} onchange={(e) => (gruppe = e.currentTarget.value)} />
         <div class="unten"><Knopf onclick={() => z.oeffneEinrichtung({ art: "gruppe", gruppe })}>Nur diese Gruppe</Knopf></div>
       </div>
     {/if}

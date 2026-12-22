@@ -76,7 +76,7 @@
   {/if}
 
   {#if bereich.einstellungen}
-    <Karte titel="Name und Art">
+    <Karte gross titel="Name und Art">
       <form onsubmit={speichere}>
         <div class="breit">
           <Textfeld beschriftung="Name des Arbeitsbereichs" bind:wert={name} maxlength={100} required />

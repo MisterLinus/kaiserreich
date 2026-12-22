@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
@@ -38,6 +39,18 @@
   let aussehen = $state<Aussehen>({ ...start.aussehen });
   // svelte-ignore state_referenced_locally
   let fehler = $state<string | null>(start.warnung);
+
+  // Darstellung und Leistung können zugleich zu sehen sein (0.4.5). Was die
+  // eine Karte speichert, übernimmt die andere, sonst schriebe sie Altes zurück.
+  $effect(() => {
+    const neu = stand;
+    if (!neu) return;
+    untrack(() => {
+      if (JSON.stringify(neu.aussehen) === JSON.stringify(antwort.aussehen)) return;
+      antwort = neu;
+      aussehen = { ...neu.aussehen };
+    });
+  });
 
   const STANDARDFARBE = "#6b5a45";
   const DESIGNS: { wert: Design; anzeige: string }[] = [
@@ -179,7 +192,7 @@
   {/if}
 
   <div class="reihe">
-    <label class="farbe">
+    <label class="farbe zeile">
       <span class="leise klein">Fensterfarbe</span>
       <input
         type="color"
@@ -198,7 +211,7 @@
     {#if spielleitung || aussehen.hintergrund}<Knopf onclick={bildWaehlen} disabled={!spielleitung}>Hintergrundbild wählen …</Knopf>{/if}
     {#if aussehen.hintergrund}
       <Knopf art="still" onclick={bildEntfernen}>Bild entfernen</Knopf>
-      <label class="regler">
+      <label class="regler zeile">
         <span class="leise klein">Stärke des Bildes: {aussehen.hintergrund_staerke} %</span>
         <input type="range" min="5" max="100" step="5" bind:value={aussehen.hintergrund_staerke} oninput={zeige} onchange={speichere} />
       </label>

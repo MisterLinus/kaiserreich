@@ -57,6 +57,8 @@
 
   /* Kleinste Fläche, die man treffen können muss. */
   --ziel: 2.75rem;
+  /* Kantenlänge der Fenster in den Einstellungen (0.4.5). */
+  --quadrat: min(100%, 25rem);
   --rahmen: 1px;
   --fokusbreite: 3px;
 

@@ -110,7 +110,7 @@
   }
 </script>
 
-<Karte titel={bereich ? `Speicherplätze von „${bereich.name}“` : "Speicherplätze für Einstellungen"}>
+<Karte gross titel={bereich ? `Speicherplätze von „${bereich.name}“` : "Speicherplätze für Einstellungen"}>
   {#if bereich}
     <p class="leise">
       Lege den jetzigen Stand dieses Arbeitsbereichs auf einem von fünf Plätzen ab, etwa vor einem großen Umbau, und lade ihn später wieder.

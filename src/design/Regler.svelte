@@ -16,7 +16,7 @@
   const anteil = $derived(((zeige - min) / Math.max(1, max - min)) * 100);
 </script>
 
-<label class="regler">
+<label class="regler zeile">
   <span class="kopf"><span>{beschriftung}</span><output>{zeige}{einheit ? ` ${einheit}` : ""}</output></span>
   <input
     type="range"

@@ -147,7 +147,7 @@
   const alsText = (wert: unknown) => JSON.stringify(wert ?? null);
 </script>
 
-<Karte titel="Einrichtungsassistent anpassen">
+<Karte gross titel="Einrichtungsassistent anpassen">
   <div class="reiter" role="group" aria-label="Für wen">
     <button type="button" aria-pressed={fuer === "admin"} onclick={() => (fuer = "admin")}>Für dich</button>
     <button type="button" aria-pressed={fuer === "spieler"} onclick={() => (fuer = "spieler")}>Für Spieler</button>

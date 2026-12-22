@@ -120,6 +120,8 @@ export interface Allgemein {
   hinweisdauer?: number;
   /** Kacheln der Statistik-Seite in ihrer Reihenfolge (Schritt 13); fehlt die Angabe, gilt die Auswahl ab Werk. */
   statistikkacheln?: string[] | null;
+  /** Die Einstellungen als Liste statt als Fenster (0.4.5). */
+  einstellungsliste?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -128,6 +130,7 @@ export const HINWEISDAUERN = [1, 3, 5, 10, 30, 0] as const;
 export const setzeHinweisdauer = (sekunden: number) => invoke<Allgemein>("hinweisdauer_setzen", { sekunden });
 
 export type Startseite = "hauptmenue" | "wiki" | "leseecke" | "tabs";
+export const setzeEinstellungsliste = (an: boolean) => invoke<Allgemein>("einstellungsliste_setzen", { an });
 export const setzeStartseite = (startseite: Startseite) => invoke<Allgemein>("startseite_setzen", { startseite });
 
 export const schliesseEinrichtungAb = () => invoke<Allgemein>("einrichtung_abschliessen");

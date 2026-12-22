@@ -25,6 +25,7 @@
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
   import TastenKarte from "../ansichten/TastenKarte.svelte";
   import UpdateKarte from "../ansichten/UpdateKarte.svelte";
+  import Einstellungsrahmen from "../ansichten/Einstellungsrahmen.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { tick } from "svelte";
@@ -83,13 +84,19 @@
     const ziel = z.einstellungenZiel;
     if (!ziel) return;
     z.einstellungenZiel = null;
-    if (sichtbar.some((k) => k.id === ziel)) gewaehlt = ziel as Kategorie;
+    if (sichtbar.some((k) => k.id === ziel)) zeigeKategorie(ziel as Kategorie);
     else if (ABSCHNITTE[ziel] && sichtbar.some((k) => k.id === ABSCHNITTE[ziel])) {
       gewaehlt = ABSCHNITTE[ziel];
       // Erst wenn die Kategorie gezeichnet ist, lässt sich zum Abschnitt rollen.
-      tick().then(() => inhalt?.querySelector<HTMLElement>(`[data-abschnitt="${ziel}"]`)?.scrollIntoView?.({ block: "start" }));
+      tick().then(() => inhalt?.querySelector<HTMLElement>(`[data-abschnitt="${ziel}"] .karte`)?.scrollIntoView?.({ block: "start" }));
     }
   });
+
+  /** Als Fenster zeigt sich nur eine Kategorie; in der Liste rollt es zu ihr. */
+  function zeigeKategorie(id: Kategorie) {
+    gewaehlt = id;
+    if (z.einstellungsliste) tick().then(() => inhalt?.querySelector<HTMLElement>(`[data-kategorieziel="${id}"] > h2`)?.scrollIntoView?.({ block: "start" }));
+  }
 
   /** Pfeiltasten wandern durch die Kategorien. */
   function taste(ereignis: KeyboardEvent) {
@@ -103,24 +110,8 @@
   }
 </script>
 
-<h2>Einstellungen</h2>
-
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<nav class="kategorien" aria-label="Kategorien der Einstellungen" onkeydown={taste}>
-  {#each sichtbar as kategorie (kategorie.id)}
-    <button
-      type="button"
-      data-kategorie={kategorie.id}
-      aria-current={gewaehlt === kategorie.id ? "page" : undefined}
-      onclick={() => (gewaehlt = kategorie.id)}
-    >
-      {kategorie.name}
-    </button>
-  {/each}
-</nav>
-
-<div class="inhalt" bind:this={inhalt}>
-  {#if gewaehlt === "allgemeines"}
+{#snippet karten(id: Kategorie)}
+  {#if id === "allgemeines"}
     <AllgemeinKarte />
     {#if z.rolle === "admin"}
     <EinrichtungAnpassenKarte />
@@ -141,33 +132,33 @@
       {/if}
     </Karte>
     {/if}
-  {:else if gewaehlt === "darstellung" || gewaehlt === "leistung"}
+  {:else if id === "darstellung" || id === "leistung"}
     {#if z.aussehen}
       <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
-      {#key `${z.aussehenFremd} ${gewaehlt}`}
-        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={gewaehlt} />
+      {#key z.aussehenFremd}
+        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={id} />
       {/key}
     {/if}
-    {#if gewaehlt === "darstellung"}
+    {#if id === "darstellung"}
       <div class="abschnitt" data-abschnitt="fenster"><FensterKarte /></div>
       {#if z.rolle === "admin"}<div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>{/if}
     {/if}
-  {:else if gewaehlt === "hauptmenue"}
+  {:else if id === "hauptmenue"}
     <MenueKarte />
     {#if z.rolle === "admin"}<HintergrundKarte />{/if}
-  {:else if gewaehlt === "tasten"}
+  {:else if id === "tasten"}
     <TastenKarte />
-  {:else if gewaehlt === "sicherheit"}
+  {:else if id === "sicherheit"}
     <SchutzKarte />
-  {:else if gewaehlt === "spielerkonten"}
+  {:else if id === "spielerkonten"}
     <SpielerkontenKarte />
-  {:else if gewaehlt === "konto"}
+  {:else if id === "konto"}
     <MeinKontoKarte />
-  {:else if gewaehlt === "updates"}
+  {:else if id === "updates"}
     <UpdateKarte />
-  {:else if gewaehlt === "nutzung"}
+  {:else if id === "nutzung"}
     <NutzungKarte />
-  {:else if gewaehlt === "statistiken"}
+  {:else if id === "statistiken"}
     <Karte titel="Wiki-Statistiken">
       {#if z.bereiche.some((b) => b.id)}
         <p class="leise">Zahlen über einen Arbeitsbereich: Artikel, Wörter, Verweise, Zeitdaten und mehr. Du findest sie auch in der Seitenleiste.</p>
@@ -186,21 +177,21 @@
     {#if z.rolle === "admin" && !z.schutz?.ansicht}
       <div class="abschnitt" data-abschnitt="jahresrueckblick"><RueckblickKarte /></div>
     {/if}
-  {:else if gewaehlt === "debug"}
+  {:else if id === "debug"}
     {#if z.darfDebug}
       <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
       <ZaehlerKarte />
     {/if}
-  {:else if gewaehlt === "testansicht"}
+  {:else if id === "testansicht"}
     <Karte titel="Testansicht">
       <p class="leise">Hier probierst du neue Ideen an Beispieldaten aus, bevor sie in die App kommen. Dein Wiki bleibt unberührt.</p>
       <div><Knopf art="neben" data-seite={TESTANSICHT} onclick={() => z.flaeche.zeige(TESTANSICHT)}>Testansicht öffnen</Knopf></div>
     </Karte>
-  {:else if gewaehlt === "server"}
+  {:else if id === "server"}
     <ServerKarte />
     <GeraeteKarte />
     <CloudKarte />
-  {:else if gewaehlt === "sicherung"}
+  {:else if id === "sicherung"}
     <SicherungKarte teil="einstellungen" />
     <div class="abschnitt" data-abschnitt="speicher">
     <RueckfrageKarte />
@@ -219,7 +210,40 @@
     </Karte>
     <BausteineKarte />
   {/if}
-</div>
+{/snippet}
+
+<Einstellungsrahmen titel="Einstellungen">
+  {#snippet kopf()}
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<nav class="kategorien" aria-label="Kategorien der Einstellungen" onkeydown={taste}>
+  {#each sichtbar as kategorie (kategorie.id)}
+    <button
+      type="button"
+      data-kategorie={kategorie.id}
+      aria-current={gewaehlt === kategorie.id ? "page" : undefined}
+      onclick={() => zeigeKategorie(kategorie.id)}
+    >
+      {kategorie.name}
+    </button>
+  {/each}
+</nav>
+
+  {/snippet}
+  {#snippet children(ansicht)}
+    <div class="huelle" bind:this={inhalt}>
+      {#if ansicht.liste || ansicht.wort}
+        {#each sichtbar as k (k.id)}
+          <div class="gruppe" data-gruppe={k.name} data-kategorieziel={k.id}>
+            <h2>{k.name}</h2>
+            {@render karten(k.id)}
+          </div>
+        {/each}
+      {:else}
+        {#key gewaehlt}{@render karten(gewaehlt)}{/key}
+      {/if}
+    </div>
+  {/snippet}
+</Einstellungsrahmen>
 
 <style>
   .kategorien {
@@ -249,42 +273,8 @@
     color: var(--auf-akzent);
     font-weight: 600;
   }
-  /* Die Einstellungen sind kompakter als der Rest der App, damit mehr auf
-     einen Bildschirm passt. Mit dem Finger bleiben die Flächen groß genug. */
-  .inhalt {
-    --abstand-5: 1rem;
-    --abstand-4: 0.75rem;
-    --abstand-3: 0.5rem;
-    --ziel: 2.25rem;
-    --text-titel: 1.2rem;
-  }
-  @media (pointer: coarse) {
-    .inhalt {
-      --ziel: 3rem;
-    }
-  }
-  /* Auswahlfelder und Regler müssen nicht über die ganze Breite reichen. */
-  .inhalt :global(.feld),
-  .inhalt :global(.regler) {
-    max-width: 32rem;
-  }
-  .abschnitt {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-4);
-  }
-  /* Ist genug Platz, stehen die Karten in zwei Spalten nebeneinander. Dann
-     werden die Einstellungen weniger hoch. */
-  .inhalt {
-    columns: 2 30rem;
-    column-gap: var(--abstand-4);
-  }
-  .inhalt > :global(*) {
-    break-inside: avoid;
-    margin-bottom: var(--abstand-4);
-  }
-  .abschnitt > :global(*) {
-    break-inside: avoid;
+  .huelle {
+    display: contents;
   }
   .reihe {
     display: flex;

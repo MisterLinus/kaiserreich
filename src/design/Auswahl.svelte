@@ -5,11 +5,13 @@
     beschriftung: string;
     wert: W;
     moeglichkeiten: { wert: W; anzeige: string }[];
+    /** Keine Einstellung, sondern Teil eines Ablaufs: bekommt keine eigene Zeile in der Liste der Einstellungen. */
+    nebenbei?: boolean;
   };
-  let { beschriftung, wert = $bindable(), moeglichkeiten, ...rest }: Props = $props();
+  let { beschriftung, wert = $bindable(), moeglichkeiten, nebenbei = false, ...rest }: Props = $props();
 </script>
 
-<label class="feld">
+<label class="feld" class:zeile={!nebenbei}>
   <span>{beschriftung}</span>
   <select bind:value={wert} {...rest}>
     {#each moeglichkeiten as m (m.wert)}

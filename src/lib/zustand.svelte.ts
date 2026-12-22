@@ -82,6 +82,7 @@ import {
   neueMedienrunde,
   setzeRueckfrageLaden,
   setzeStartseite,
+  setzeEinstellungsliste,
   setzeFehlerhinweis,
   setzeProtokoll,
   ladeProtokoll,
@@ -225,6 +226,8 @@ export class Zustand {
   begonnen = $state(false);
   /** Ob gelöste Fenster beim nächsten Start wieder aufgehen. */
   geloesteMerken = $state(true);
+  /** Ob die Einstellungen als Liste erscheinen (0.4.5). */
+  einstellungsliste = $state(false);
   /** Wahr, solange der Einrichtungsassistent zu sehen ist. */
   einrichtung = $state(false);
   /** Wahr, wenn der Assistent zum ersten Mal läuft. */
@@ -274,6 +277,7 @@ export class Zustand {
     this.fehlerhinweis = bedienung.allgemein.fehlerhinweis !== false;
     this.hinweisdauer = bedienung.allgemein.hinweisdauer ?? 5;
     this.statistikkacheln = bedienung.allgemein.statistikkacheln ?? null;
+    this.einstellungsliste = bedienung.allgemein.einstellungsliste === true;
   }
 
   /** Nach dem Start: gleich zur gewählten Startseite statt ins Hauptmenü. */
@@ -466,6 +470,7 @@ export class Zustand {
         this.fehlerhinweis = n.inhalt.fehlerhinweis !== false;
         this.hinweisdauer = n.inhalt.hinweisdauer ?? 5;
         this.statistikkacheln = n.inhalt.statistikkacheln ?? null;
+        this.einstellungsliste = n.inhalt.einstellungsliste === true;
       }),
       hoere<boolean>("protokoll", (n) => this.#uebernimmProtokoll(n.inhalt === true)),
       hoere<null>("fehlerbericht", () => void this.#zaehleNeueFehler()),
@@ -683,6 +688,11 @@ export class Zustand {
     return this.#versuche(async () => {
       this.startseite = (await setzeStartseite(startseite)).startseite ?? "hauptmenue";
     });
+  }
+
+  setzeEinstellungsliste(an: boolean) {
+    this.einstellungsliste = an;
+    return this.#versuche(async () => void (await setzeEinstellungsliste(an)));
   }
 
   setzeFehlerhinweis(an: boolean) {

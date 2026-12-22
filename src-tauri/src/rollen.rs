@@ -148,6 +148,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "aussehen_speichern",
     "hauptmenue_speichern",
     "startseite_setzen",
+    "einstellungsliste_setzen",
     // App-Updates (Schritt 14): Der Server verlangt von Spielern mindestens
     // die Version der Spielleitung, also müssen sie selbst aktualisieren
     // können. Das tauscht nur die .exe auf diesem Gerät, nie die Welt.
@@ -316,6 +317,7 @@ mod tests {
             "aussehen_speichern",
             "hauptmenue_speichern",
             "startseite_setzen",
+            "einstellungsliste_setzen",
             // App-Updates dieses Geräts (Schritt 14).
             "update_stand",
             "update_pruefen",
