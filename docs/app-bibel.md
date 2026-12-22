@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 22.12.2026, Version 0.4.4 (gebaut, wartet auf Freigabe; auf GitHub: 0.4.1)
+Stand: 22.12.2026, Version 0.4.4 (freigegeben; auf GitHub: 0.4.1), 0.4.5 im Bau
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
