@@ -2,7 +2,8 @@
   // Die Lese-Ecke eines Arbeitsbereichs: alles Persönliche zu seinen Artikeln.
   import Leseeckeinhalt from "../ansichten/Leseeckeinhalt.svelte";
 
-  let { bereich }: { bereich: string } = $props();
+  // Mit `ordner` (aus der Seitenleiste) springt sie zu diesem Ordner.
+  let { bereich, ordner }: { bereich: string; ordner?: string } = $props();
 </script>
 
 <div class="seite-lesecke">
@@ -10,7 +11,7 @@
     <h2>Lese-Ecke</h2>
     <p class="leise klein">Nur für dich: Favoriten, eigene Ordner, Notizen und Spitznamen. Kein Import ändert etwas daran; mit der persönlichen Cloud ist sie auf all deinen Geräten gleich.</p>
   </header>
-  <Leseeckeinhalt {bereich} />
+  <Leseeckeinhalt {bereich} zielordner={ordner} />
 </div>
 
 <style>

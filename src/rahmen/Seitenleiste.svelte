@@ -1,13 +1,16 @@
 <script lang="ts">
   // Die Seitenleiste führt zu den Seiten der App. Ein Klick zeigt die Seite
   // im aktuellen Tab; mit Strg oder der mittleren Maustaste entsteht ein
-  // neuer Tab. Ist ein Arbeitsbereich vorn, stehen seine Kategorien hier.
-  // Ein Klick auf den Namen öffnet die Übersicht, der Pfeil klappt die
-  // Unter-Kategorien auf. Was aufgeklappt ist, merkt sich der Bereich.
+  // neuer Tab. Phase 4, Schritt A (Probe): feste Ordnung in Gruppen –
+  // Suche, Wiki (Dashboard, Lese-Ecke mit Ordnern, Präsentationen,
+  // Statistiken, Kategorien), Werkzeuge (nur Spielleitung), Arbeitsbereiche,
+  // Allgemein und ganz unten Debug. Jede Gruppe lässt sich einklappen; das
+  // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { suchseite, suchvorlage, aendereWiki, aufbauseite, leseeckenseite, praesentationenseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { suchseite, suchvorlage, aendereWiki, aufbauseite, kalenderansicht, leseeckenseite, praesentationenseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
   import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
   import { ladePraesentationen } from "../lib/kern";
@@ -111,9 +114,61 @@
     const offen = einst.offen.includes(kennung) ? einst.offen.filter((k) => k !== kennung) : [...einst.offen, kennung];
     aendereWiki(bereich, { offen });
   }
+
+  /** Ist eine Gruppe offen? Ab Werk ja; das Gerät merkt sich, was zu ist. */
+  const gruppeOffen = (name: string) => geraet[`gruppe:${name}`] ?? true;
+  const schalteGruppe = (name: string) => merke(`gruppe:${name}`, !gruppeOffen(name));
+  const leseeckeOffen = $derived(!!bereich?.id && (geraet[`${bereich.id}:leseecke`] ?? false));
+  const leseordner = $derived(bereich?.id ? (leseecken[bereich.id]?.ordner ?? []) : []);
+
+  // ---------- Breite ----------
+  const BREITE = "kaiserreich.seitenleiste.breite";
+  const MIN = 12;
+  const MAX = 28;
+  function liesBreite(): number | null {
+    try {
+      const w = Number(localStorage.getItem(BREITE));
+      return w >= MIN && w <= MAX ? w : null;
+    } catch {
+      return null;
+    }
+  }
+  let breite = $state<number | null>(liesBreite());
+  let leiste: HTMLElement | undefined = $state();
+  function setzeBreite(rem: number) {
+    breite = Math.round(Math.min(MAX, Math.max(MIN, rem)) * 4) / 4;
+    try {
+      localStorage.setItem(BREITE, String(breite));
+    } catch {
+      // Ohne Speicher gilt es bis zum Neustart.
+    }
+  }
+  const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  function ziehe(e: PointerEvent) {
+    if (!leiste) return;
+    const griff = e.currentTarget as HTMLElement;
+    griff.setPointerCapture?.(e.pointerId);
+    const links = leiste.getBoundingClientRect().left;
+    const bewege = (m: PointerEvent) => setzeBreite((m.clientX - links) / remPx());
+    const ende = () => {
+      griff.removeEventListener("pointermove", bewege);
+      griff.removeEventListener("pointerup", ende);
+    };
+    griff.addEventListener("pointermove", bewege);
+    griff.addEventListener("pointerup", ende);
+  }
+  function tasteGriff(e: KeyboardEvent) {
+    const jetzt = breite ?? (leiste ? leiste.getBoundingClientRect().width / remPx() : 15);
+    if (e.key === "ArrowLeft") setzeBreite(jetzt - 0.5);
+    else if (e.key === "ArrowRight") setzeBreite(jetzt + 0.5);
+    else if (e.key === "Home") setzeBreite(MIN);
+    else if (e.key === "End") setzeBreite(MAX);
+    else return;
+    e.preventDefault();
+  }
 </script>
 
-{#snippet eintrag(seite: string, titel: string, zusatz: string, bild?: string)}
+{#snippet eintrag(seite: string, titel: string, zusatz: string | number, zeichen?: import("svelte").ComponentProps<typeof Zeichen>["name"], bild?: string)}
   <li>
     <button
       type="button"
@@ -122,13 +177,23 @@
       onclick={(e) => gehe(seite, e)}
       onauxclick={(e) => e.button === 1 && gehe(seite, e)}
     >
-      {#if bild}<span class="symbol" style:--bild={`url("${bild}")`} aria-hidden="true"></span>{/if}
+      {#if bild}<span class="symbol" style:--bild={`url("${bild}")`} aria-hidden="true"></span>
+      {:else if zeichen}<span class="zeichen"><Zeichen name={zeichen} /></span>{/if}
       <span class="name">{titel}</span>
-      {#if zusatz}<span class="zusatz">{zusatz}</span>{/if}
+      {#if zusatz}<span class="zusatz" aria-hidden={typeof zusatz === "number" ? "true" : undefined}>{zusatz}</span>{/if}
     </button>
   </li>
 {/snippet}
 
+{#snippet kopf(titel: string, offen: boolean, onclick: () => void, davor = "")}
+  <h2 class="gruppe">
+    <button type="button" aria-expanded={offen} {onclick}>
+      <span class="name">{#if davor}<span class="unsichtbar">{davor}</span>{/if}{titel}</span><span class="winkel" aria-hidden="true">▸</span>
+    </button>
+  </h2>
+{/snippet}
+
+<div class="leistenrahmen" bind:this={leiste} style:--breite={breite ? `${breite}rem` : null}>
 <nav aria-label="Seitenleiste">
   {#if bereich?.id}
     <div class="suche" role="search">
@@ -139,6 +204,7 @@
         {#each einst.suchen as s (s.name)}
           <li>
             <button type="button" onclick={(e) => oeffneSuche(s, e)}>
+              <span class="zeichen"><Zeichen name="stern" /></span>
               <span class="name">{s.name}</span>
             </button>
             {#if z.darfVerwalten}
@@ -149,115 +215,136 @@
       </ul>
     {/if}
   {/if}
-  {#if bereich?.id}
-    {@const anzahl = leseecken[bereich.id]?.favoriten?.length ?? 0}
-    <ul class="lesecke" aria-label="Lese-Ecke">
-      {@render eintrag(leseeckenseite(bereich.id), "Lese-Ecke", anzahl ? `${anzahl} gemerkt` : "")}
-      {#if z.darfVerwalten || (praesentationszahl[bereich.id] ?? 0) > 0}
-        {@render eintrag(praesentationenseite(bereich.id), "Präsentationen", "")}
-      {/if}
-    </ul>
-  {/if}
-  {#if bereich}
-    <h2 class="klappbar">
-      <button type="button" class="pfeil-links" aria-expanded={allgemeinOffen} onclick={schalteAllgemein}>
-        <span class="name">Allgemein</span><span aria-hidden="true">{allgemeinOffen ? "▾" : "▸"}</span>
-      </button>
-    </h2>
-  {:else}
-    <h2>Allgemein</h2>
-  {/if}
-  {#if allgemeinOffen}
-    <ul>
-      <li><button type="button" onclick={() => z.zumMenue()}><span class="name">Hauptmenü</span></button></li>
-      {@render eintrag(START, "Übersicht", "")}
-      {@render eintrag(EINSTELLUNGEN, "Einstellungen", "")}
-      {#if z.darfVerwalten}
-        {@render eintrag(GESICHERTES, "Gesichertes", "")}
-        {@render eintrag(PAPIERKORB, "Papierkorb", "")}
-      {/if}
-      {#if z.rolle === "admin"}
-        {@render eintrag(FEEDBACK, "Feedback", z.feedbackNeu > 0 ? `${z.feedbackNeu} neu` : "")}
-      {/if}
-    </ul>
-  {/if}
 
   {#if bereich?.id}
     {@const id = bereich.id}
-    <h2 class="bereichsname klappbar">
-      <button type="button" class="pfeil-links" aria-expanded={wikiOffen} onclick={() => merke(`${id}:wiki`, !wikiOffen)}>
-        <span class="name"><span class="unsichtbar">Wiki von </span>{bereich.name}</span><span aria-hidden="true">{wikiOffen ? "▾" : "▸"}</span>
-      </button>
-    </h2>
+    {@render kopf(bereich.name, wikiOffen, () => merke(`${id}:wiki`, !wikiOffen), "Wiki von ")}
     {#if wikiOffen}
-    {#if uebersicht && z.darfVerwalten}
-      <div class="neu"><NeuerEintrag bereich={id} kategorien={uebersicht.kategorien.filter((k) => !k.ausgeblendet)} /></div>
-    {/if}
-    <ul aria-label="Wiki">
-      {@render eintrag(`bereich:${id}`, "Dashboard", "")}
-      {#each kategorien as k (k.kennung)}
-        {@const seite = kategorieseite(id, k.kennung)}
-        {@const offen = istOffen(k.kennung)}
-        {@const unter = k.unter.filter((u) => u.anzahl > 0 || immerDa(u.name))}
+      {@const anzahl = leseecken[id]?.favoriten?.length ?? 0}
+      <ul aria-label="Wiki">
+        {@render eintrag(`bereich:${id}`, "Dashboard", "", "haus")}
         <li>
           <div class="zeile">
             <button
               type="button"
-              aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined}
-              data-seite={seite}
-              onclick={(e) => gehe(seite, e)}
-              onauxclick={(e) => e.button === 1 && gehe(seite, e)}
+              aria-current={z.flaeche.aktiveSeite === leseeckenseite(id) ? "page" : undefined}
+              data-seite={leseeckenseite(id)}
+              onclick={(e) => gehe(leseeckenseite(id), e)}
+              onauxclick={(e) => e.button === 1 && gehe(leseeckenseite(id), e)}
             >
-              <span class="symbol" style:--bild={`url("${symbol(k.name, null, k.symbol)}")`} aria-hidden="true"></span>
-              <span class="name">{k.name}</span>
+              <span class="zeichen"><Zeichen name="buch" /></span>
+              <span class="name">Lese-Ecke</span>
+              {#if anzahl}<span class="zusatz">{anzahl} gemerkt</span>{/if}
             </button>
-            {#if unter.length > 0}
-              <button type="button" class="pfeil" aria-expanded={offen} aria-label={`Unter-Kategorien von ${k.name}`} onclick={() => schalteKategorie(k.kennung)}>
+            {#if leseordner.length > 0}
+              <button type="button" class="pfeil" aria-expanded={leseeckeOffen} aria-label="Eigene Ordner" onclick={() => merke(`${id}:leseecke`, !leseeckeOffen)}>
                 <span aria-hidden="true">▸</span>
               </button>
             {/if}
           </div>
-          {#if offen && unter.length > 0}
-            <ul class="unter">
-              {#each unter as u (u.name)}
-                {@render eintrag(kategorieseite(id, k.kennung, u.name), u.name, "", symbol(k.name, u.name, u.symbol))}
+          {#if leseeckeOffen && leseordner.length > 0}
+            <ul class="unter" aria-label="Eigene Ordner">
+              {#each leseordner as o (o.name)}
+                {@render eintrag(leseeckenseite(id, o.name), o.name, o.artikel.length, "ordner")}
               {/each}
             </ul>
           {/if}
         </li>
-      {/each}
-      {#if z.darfVerwalten}
-        {@render eintrag(aufbauseite(id), "Kategorien und Felder", "")}
-        {@render eintrag(listenseite(id), "Listen", "")}
+        {#if z.darfVerwalten || (praesentationszahl[id] ?? 0) > 0}
+          {@render eintrag(praesentationenseite(id), "Präsentationen", "", "tafel")}
+        {/if}
+        {@render eintrag(statistikseite(id), "Statistiken", "", "balken")}
+        {#if !z.darfVerwalten}{@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "", "zahnrad")}{/if}
+      </ul>
+
+      <h3 class="untertitel"><span>Kategorien</span></h3>
+      <ul aria-label="Kategorien">
+        {#each kategorien as k (k.kennung)}
+          {@const seite = kategorieseite(id, k.kennung)}
+          {@const offen = istOffen(k.kennung)}
+          {@const unter = k.unter.filter((u) => u.anzahl > 0 || immerDa(u.name))}
+          <li>
+            <div class="zeile">
+              <button
+                type="button"
+                aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined}
+                data-seite={seite}
+                onclick={(e) => gehe(seite, e)}
+                onauxclick={(e) => e.button === 1 && gehe(seite, e)}
+              >
+                <span class="symbol" style:--bild={`url("${symbol(k.name, null, k.symbol)}")`} aria-hidden="true"></span>
+                <span class="name">{k.name}</span>
+                <span class="zusatz zahl" aria-hidden="true">{k.anzahl}</span>
+              </button>
+              {#if unter.length > 0}
+                <button type="button" class="pfeil" aria-expanded={offen} aria-label={`Unter-Kategorien von ${k.name}`} onclick={() => schalteKategorie(k.kennung)}>
+                  <span aria-hidden="true">▸</span>
+                </button>
+              {:else}
+                <span class="luecke"></span>
+              {/if}
+            </div>
+            {#if offen && unter.length > 0}
+              <ul class="unter">
+                {#each unter as u (u.name)}
+                  {@render eintrag(kategorieseite(id, k.kennung, u.name), u.name, u.anzahl, undefined, symbol(k.name, u.name, u.symbol))}
+                {/each}
+              </ul>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    {#if z.darfVerwalten}
+      {@render kopf("Werkzeuge", gruppeOffen("werkzeuge"), () => schalteGruppe("werkzeuge"))}
+      {#if gruppeOffen("werkzeuge")}
+        {#if uebersicht}
+          <div class="neu"><NeuerEintrag bereich={id} kategorien={uebersicht.kategorien.filter((k) => !k.ausgeblendet)} /></div>
+        {/if}
+        <ul aria-label="Werkzeuge">
+          {@render eintrag(aufbauseite(id), "Kategorien und Felder", "", "raster")}
+          {@render eintrag(listenseite(id), "Listen", "", "liste")}
+          {@render eintrag(verlinkungsseite(id), "Verlinkung", "", "verweis")}
+          {#if einst.standardkalender}
+            {@render eintrag(kalenderansicht(id, einst.standardkalender), "Kalender", "", "kalender")}
+          {/if}
+          {#if !kategorien.some((k) => k.unter.some((u) => grundform(u.name) === "historikbaume"))}
+            <!-- Gibt es die Unter-Kategorie noch nicht, legt dieser Eintrag sie an (Schritt 10). -->
+            {@render eintrag(historikziel(id), "Historikbäume", "", "baum")}
+          {/if}
+          {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "", "zahnrad")}
+        </ul>
       {/if}
-      {#if z.darfVerwalten && !kategorien.some((k) => k.unter.some((u) => grundform(u.name) === "historikbaume"))}
-        <!-- Gibt es die Unter-Kategorie noch nicht, legt dieser Eintrag sie an (Schritt 10). -->
-        {@render eintrag(historikziel(id), "Historikbäume", "")}
-      {/if}
-      {#if z.darfVerwalten}
-        {@render eintrag(verlinkungsseite(id), "Verlinkung", "")}
-      {/if}
-      <!-- 0.4.1: unter „Verlinkung“, wie Linus es wollte. -->
-      {@render eintrag(statistikseite(id), "Statistiken", "")}
-      {@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "")}
-    </ul>
     {/if}
   {/if}
 
-  <h2 class="klappbar">
-    <button type="button" class="pfeil-links" aria-expanded={bereicheOffen} onclick={() => merke("arbeitsbereiche", !bereicheOffen)}>
-      <span class="name">Arbeitsbereiche</span><span aria-hidden="true">{bereicheOffen ? "▾" : "▸"}</span>
-    </button>
-  </h2>
+  {@render kopf("Arbeitsbereiche", bereicheOffen, () => merke("arbeitsbereiche", !bereicheOffen))}
   {#if !bereicheOffen}
     <!-- zugeklappt -->
   {:else if offene.length === 0}
     <p class="leise klein">Noch keiner vorhanden.</p>
   {:else}
-    <ul>
+    <ul aria-label="Arbeitsbereiche">
       {#each offene as o (o.seite)}
-        {@render eintrag(o.seite, o.titel, o.zusatz)}
+        {@render eintrag(o.seite, o.titel, o.zusatz, "karte")}
       {/each}
+    </ul>
+  {/if}
+
+  {@render kopf("Allgemein", allgemeinOffen, schalteAllgemein)}
+  {#if allgemeinOffen}
+    <ul aria-label="Allgemein">
+      <li><button type="button" onclick={() => z.zumMenue()}><span class="zeichen"><Zeichen name="tor" /></span><span class="name">Hauptmenü</span></button></li>
+      {@render eintrag(START, "Übersicht", "", "raster")}
+      {@render eintrag(EINSTELLUNGEN, "Einstellungen", "", "zahnrad")}
+      {#if z.darfVerwalten}
+        {@render eintrag(GESICHERTES, "Gesichertes", "", "truhe")}
+        {@render eintrag(PAPIERKORB, "Papierkorb", "", "papierkorb")}
+      {/if}
+      {#if z.rolle === "admin"}
+        {@render eintrag(FEEDBACK, "Feedback", z.feedbackNeu > 0 ? `${z.feedbackNeu} neu` : "", "sprechblase")}
+      {/if}
     </ul>
   {/if}
 
@@ -266,19 +353,72 @@
     <ul class="debug">
       <li>
         <button type="button" onclick={() => z.oeffneDebug()}>
+          <span class="zeichen"><Zeichen name="kaefer" /></span>
           <span class="name">Debug</span>
           {#if z.neueFehler > 0}<span class="zusatz">{z.neueFehler === 1 ? "1 neuer Fehler" : `${z.neueFehler} neue Fehler`}</span>{/if}
         </button>
       </li>
     </ul>
   {/if}
+
 </nav>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<div
+  class="griff"
+  role="separator"
+  aria-orientation="vertical"
+  aria-label="Breite der Seitenleiste"
+  aria-valuemin={MIN}
+  aria-valuemax={MAX}
+  aria-valuenow={breite ?? 15}
+  tabindex="0"
+  title="Ziehen ändert die Breite"
+  onpointerdown={ziehe}
+  onkeydown={tasteGriff}
+  ondblclick={() => {
+    breite = null;
+    try {
+      localStorage.removeItem(BREITE);
+    } catch {
+      // egal
+    }
+  }}
+></div>
+</div>
 
 <style>
+  /* Phase 4, Schritt A (Probe): ein erster Fantasy-Look in den Farben des
+     Folianten. Hell auf Pergament, dunkel wie altes Holz; Goldlinien
+     trennen die Gruppen, jedes Ziel hat sein Zeichen. */
+  .leistenrahmen {
+    position: relative;
+    flex: none;
+    display: flex;
+    width: min(var(--breite, var(--seitenleiste)), 45vw);
+  }
+  nav {
+    flex: 1;
+    min-width: 0;
+    padding: var(--abstand-3) var(--abstand-2) var(--abstand-4);
+    overflow-y: auto;
+    background: var(--leistengrund);
+    border-right: 3px double color-mix(in oklab, var(--akzent) 70%, var(--rand));
+    font-family: var(--schrift-foliant);
+  }
   .neu {
-    margin: var(--abstand-1) 0 var(--abstand-2);
+    margin: var(--abstand-1) var(--abstand-1) var(--abstand-2);
   }
   /* Die Suche steht für sich oben und bleibt beim Rollen stehen. */
+  .suche {
+    position: sticky;
+    top: calc(-1 * var(--abstand-3));
+    z-index: 2;
+    margin: calc(-1 * var(--abstand-3)) calc(-1 * var(--abstand-2)) var(--abstand-2);
+    padding: var(--abstand-3) var(--abstand-3) var(--abstand-2);
+    background: color-mix(in oklab, var(--akzent) 7%, var(--flaeche-0));
+    border-bottom: var(--rahmen) solid color-mix(in oklab, var(--akzent) 45%, var(--rand));
+    box-shadow: var(--schatten-1);
+  }
   .gemerkt li {
     display: flex;
     align-items: center;
@@ -292,34 +432,74 @@
     padding: 0 var(--abstand-2);
     color: var(--text-leise);
   }
-  .suche {
-    position: sticky;
-    top: calc(-1 * var(--abstand-3));
-    z-index: 2;
-    margin: calc(-1 * var(--abstand-3)) calc(-1 * var(--abstand-2)) var(--abstand-2);
-    padding: var(--abstand-3) var(--abstand-3) var(--abstand-2);
-    background: var(--flaeche-1);
-    border-bottom: var(--rahmen) solid var(--rand);
-    box-shadow: var(--schatten-1);
+  /* Gruppenköpfe: Kapitälchen in Gold, darunter eine feine Goldlinie mit
+     einer Raute in der Mitte. */
+  h2.gruppe {
+    position: relative;
+    margin: var(--abstand-4) 0 var(--abstand-1);
+    padding-bottom: 0.35rem;
+    font: inherit;
   }
-  nav {
-    flex: none;
-    width: min(var(--seitenleiste), 40vw);
-    padding: var(--abstand-3) var(--abstand-2);
-    overflow-y: auto;
-    background: color-mix(in oklab, var(--flaeche-1) 80%, transparent);
-    border-right: var(--rahmen) solid var(--rand);
+  h2.gruppe:first-of-type {
+    margin-top: var(--abstand-1);
   }
-  h2 {
+  h2.gruppe::before {
+    content: "";
+    position: absolute;
+    left: var(--abstand-2);
+    right: var(--abstand-2);
+    bottom: 3px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--akzent) 20% calc(50% - 9px), transparent calc(50% - 9px) calc(50% + 9px), var(--akzent) calc(50% + 9px) 80%, transparent);
+    opacity: 0.75;
+  }
+  h2.gruppe::after {
+    content: "";
+    position: absolute;
+    left: calc(50% - 3px);
+    bottom: 0;
+    width: 6px;
+    height: 6px;
+    background: var(--akzent);
+    transform: rotate(45deg);
+  }
+  h2.gruppe button {
+    min-height: 2rem;
+    padding: var(--abstand-1) var(--abstand-2);
+    font-variant: small-caps;
+    font-weight: 700;
+    font-size: 1.02rem;
+    letter-spacing: 0.08em;
+    color: var(--akzent-text);
+  }
+  h2.gruppe button:hover {
+    background: transparent;
+    color: var(--akzent-stark);
+  }
+  .winkel {
+    display: inline-block;
+    font-size: 0.8em;
+    transition: transform var(--tempo);
+  }
+  h2.gruppe button[aria-expanded="true"] .winkel {
+    transform: rotate(90deg);
+  }
+  .untertitel {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
     margin: var(--abstand-3) var(--abstand-2) var(--abstand-1);
-    font-family: var(--schrift-text);
+    font: inherit;
     font-size: var(--text-klein);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-style: italic;
     color: var(--text-leise);
   }
-  h2:first-child {
-    margin-top: 0;
+  .untertitel::before,
+  .untertitel::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: color-mix(in oklab, var(--akzent) 40%, transparent);
   }
   ul {
     list-style: none;
@@ -330,45 +510,68 @@
   .debug {
     margin-top: var(--abstand-4);
     padding-top: var(--abstand-2);
-    border-top: var(--rahmen) solid var(--rand);
+    border-top: var(--rahmen) dashed color-mix(in oklab, var(--akzent) 45%, var(--rand));
   }
   p {
     margin: 0 var(--abstand-2);
   }
   button {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--abstand-2);
     width: 100%;
-    min-height: var(--ziel);
+    min-height: 2.35rem;
     padding: var(--abstand-1) var(--abstand-3);
     border: 0;
     border-radius: var(--ecke-1);
     background: transparent;
     color: var(--text);
     font: inherit;
+    font-size: 1.02rem;
     text-align: left;
     cursor: pointer;
-    transition: background var(--tempo);
+    transition: background var(--tempo), color var(--tempo);
   }
   button:hover {
-    background: var(--flaeche-2);
+    background: color-mix(in oklab, var(--akzent) 12%, transparent);
   }
+  /* Der aktive Punkt: warme Fläche, Goldleiste links mit Raute. */
   button[aria-current="page"] {
-    background: var(--flaeche-3);
+    background: linear-gradient(90deg, color-mix(in oklab, var(--akzent) 24%, transparent), color-mix(in oklab, var(--akzent) 6%, transparent));
     box-shadow: inset 3px 0 0 var(--akzent);
+    font-weight: 600;
+  }
+  button[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    left: -3px;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    background: var(--akzent-stark);
+    transform: translateY(-50%) rotate(45deg);
   }
   .name {
     flex: 1;
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+  .zeichen,
   .symbol {
     flex: none;
+    display: inline-flex;
     width: 1.15rem;
     height: 1.15rem;
+    align-items: center;
+    justify-content: center;
+    color: var(--akzent);
+  }
+  .symbol {
     background: currentColor;
     mask: var(--bild) center / contain no-repeat;
-    color: var(--akzent);
   }
   .zeile {
     display: flex;
@@ -380,10 +583,15 @@
   }
   .pfeil {
     flex: none;
-    width: var(--ziel);
+    width: 2rem;
     justify-content: center;
     padding: 0;
     color: var(--text-leise);
+  }
+  /* Ohne Unter-Kategorien bleibt der Platz frei, damit die Zahlen fluchten. */
+  .luecke {
+    flex: none;
+    width: 2rem;
   }
   .pfeil span {
     display: inline-block;
@@ -393,34 +601,34 @@
     transform: rotate(90deg);
   }
   .unter {
-    margin-left: var(--abstand-4);
-    border-left: var(--rahmen) solid var(--rand);
+    margin: 0 0 var(--abstand-1) 1.4rem;
+    border-left: 1px solid color-mix(in oklab, var(--akzent) 45%, transparent);
   }
   .unter button {
-    min-height: 2.25rem;
-    font-size: var(--text-klein);
-  }
-  h2.klappbar {
-    margin: var(--abstand-3) 0 var(--abstand-1);
-  }
-  h2.klappbar button {
     min-height: 2rem;
-    padding: var(--abstand-1) var(--abstand-2);
-    font-size: inherit;
-    letter-spacing: inherit;
-    text-transform: inherit;
-    color: inherit;
-  }
-  h2.bereichsname {
-    font-family: var(--schrift-titel);
-    font-size: var(--text-normal);
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--text);
+    font-size: var(--text-klein);
   }
   .zusatz {
     font-size: var(--text-klein);
     color: var(--text-leise);
     white-space: nowrap;
+  }
+  .zahl {
+    font-variant-numeric: oldstyle-nums;
+  }
+  /* Der Griff am rechten Rand ändert die Breite; Doppelklick setzt sie zurück. */
+  .griff {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .griff:hover,
+  .griff:focus-visible {
+    background: color-mix(in oklab, var(--akzent) 45%, transparent);
+    outline: none;
   }
 </style>

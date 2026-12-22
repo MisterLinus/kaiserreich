@@ -10,8 +10,14 @@
   import { artikelseite, praesentationsseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { bereich, stufe = 3 }: { bereich: string; stufe?: 2 | 3 } = $props();
+  let { bereich, stufe = 3, zielordner }: { bereich: string; stufe?: 2 | 3; zielordner?: string } = $props();
   const z = holeZustand();
+  // Aus der Seitenleiste: zum gewählten Ordner springen und ihn hervorheben.
+  $effect(() => {
+    if (!zielordner || !ecke) return;
+    const el = document.querySelector(`[data-ordner="${CSS.escape(zielordner)}"]`);
+    if (el instanceof HTMLElement) { el.scrollIntoView?.({ block: "start" }); el.focus?.(); }
+  });
 
   $effect(() => {
     if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
@@ -140,7 +146,7 @@
       <svelte:element this={`h${stufe}`}><Zeichen name="buch" /> Ordner <span class="zahl">· {ordner.length}</span></svelte:element>
       {#if ordner.length === 0}<p class="leise klein">Noch keine. Artikel legst du unten in einem Artikel unter „Meine Lese-Ecke“ hinein.</p>{/if}
       {#each ordner as o (o.name)}
-        <details class="ordner" open>
+        <details class="ordner" open data-ordner={o.name} class:ziel={o.name === zielordner} tabindex="-1">
           <summary>
             <strong>{o.name}</strong>
             <span class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}</span>
@@ -333,6 +339,10 @@
     padding: var(--abstand-2) var(--abstand-3);
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
+  }
+  .ordner.ziel {
+    border-color: var(--akzent);
+    box-shadow: 0 0 0 1px var(--akzent);
   }
   .ordner summary {
     display: flex;

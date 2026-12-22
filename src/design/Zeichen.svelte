@@ -33,6 +33,16 @@
     links: "M10 3L5 8l5 5",
     rechts: "M6 3l5 5-5 5",
     baum: "M8 2.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM8 6.5v3M4 9.5h8M4 9.5v2M12 9.5v2M4 11.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 11.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z",
+    // Seitenleiste (Phase 4, Schritt A)
+    haus: "M2.5 7.5L8 3l5.5 4.5M4 6.5v7h8v-7M6.5 13.5V10h3v3.5",
+    ordner: "M2 4.5h4l1.5 1.5H14v7H2z",
+    balken: "M2.5 13.5h11M4 13.5V8h2v5.5M7 13.5V4.5h2v9M10 13.5V6.5h2v7",
+    tafel: "M2.5 3h11v7.5h-11zM8 10.5V13M5.5 13.5h5",
+    kalender: "M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3",
+    tor: "M3 13.5V6.5a5 5 0 0 1 10 0v7M3 13.5h10M6 13.5v-4a2 2 0 0 1 4 0v4",
+    kaefer: "M5.5 6.5h5v4a2.5 2.5 0 0 1-5 0zM6.5 6.5a1.5 1.5 0 0 1 3 0M2.5 8h3M10.5 8h3M3 11.5l2.5-1M13 11.5l-2.5-1M8 6.5v6",
+    karte: "M2 4l4-1.5 4 1.5 4-1.5v9.5l-4 1.5-4-1.5-4 1.5zM6 2.5V12M10 4v9.5",
+    raster: "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z",
   } as const;
 
   let { name }: { name: keyof typeof PFADE } = $props();

@@ -1523,12 +1523,12 @@ describe("Seitenleiste und Tabs", () => {
 describe("Geteilte Ansicht und gelöste Fenster", () => {
   it("teilt die Ansicht, verschiebt den Teiler und führt wieder zusammen", async () => {
     await bereit();
-    expect(screen.queryByRole("separator")).toBeNull();
+    expect(screen.queryByRole("separator", { name: "Breite der beiden Hälften" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Ansicht teilen" }));
     expect(screen.getByTestId("bereich-1")).toBeTruthy();
     expect(screen.getAllByRole("tablist").map((l) => l.getAttribute("aria-label"))).toEqual(["Tabs links", "Tabs rechts"]);
 
-    const teiler = screen.getByRole("separator");
+    const teiler = screen.getByRole("separator", { name: "Breite der beiden Hälften" });
     expect(teiler.getAttribute("aria-valuenow")).toBe("50");
     await fireEvent.keyDown(teiler, { key: "ArrowRight" });
     expect(teiler.getAttribute("aria-valuenow")).toBe("52");
@@ -4052,10 +4052,10 @@ describe("Wiki lesen", () => {
     it("merkt Artikel, legt sie in Ordner und hält Notiz und Spitznamen fest", async () => {
       await bereit();
       await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
-      // Die Lese-Ecke steht oben in der Seitenleiste.
+      // Die Lese-Ecke steht im Wiki gleich unter dem Dashboard (E-145).
       const leiste = seitenleiste();
       const eintraege = leiste.getAllByRole("button").map((b) => b.textContent?.trim());
-      expect(eintraege.findIndex((t) => t?.startsWith("Lese-Ecke")), "gleich nach der Suche").toBe(1);
+      expect(eintraege.findIndex((t) => t?.startsWith("Lese-Ecke")), "gleich unter dem Dashboard").toBe(eintraege.indexOf("Dashboard") + 1);
       expect(await leiste.findByText("1 gemerkt")).toBeTruthy();
 
       await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);

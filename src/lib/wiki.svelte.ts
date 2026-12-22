@@ -91,7 +91,7 @@ export const aufbauseite = (bereich: string) => `aufbau:${bereich}`;
 /** Unverlinkte Erwähnungen, Ausnahmen, Umschreibliste und Schlagworte. */
 export const verlinkungsseite = (bereich: string) => `verlinkung:${bereich}`;
 export const listenseite = (bereich: string) => `listen:${bereich}`;
-export const leseeckenseite = (bereich: string) => `leseecke:${bereich}`;
+export const leseeckenseite = (bereich: string, ordner?: string) => (ordner ? `leseecke:${bereich}:${encodeURIComponent(ordner)}` : `leseecke:${bereich}`);
 export const praesentationenseite = (bereich: string) => `praesentationen:${bereich}`;
 /** Die Wiki-Statistiken eines Arbeitsbereichs (Schritt 13). */
 export const statistikseite = (bereich: string) => `statistik:${bereich}`;
@@ -129,7 +129,7 @@ export type Wikiseite =
   | { art: "aufbau"; bereich: string }
   | { art: "verlinkung"; bereich: string }
   | { art: "listen"; bereich: string }
-  | { art: "leseecke"; bereich: string }
+  | { art: "leseecke"; bereich: string; ordner?: string }
   | { art: "statistik"; bereich: string }
   | { art: "bildausschnitt"; bereich: string; kennung?: string }
   | { art: "kankaabgleich"; bereich: string }
@@ -145,6 +145,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
   }
   if ((art === "artikel" || art === "bearbeiten" || art === "stammbaum" || art === "historik" || art === "kalender" || art === "kalenderansicht" || art === "praesentation" || art === "sprecher") && teile[2]) return { art, bereich, kennung: teile[2] };
   if (art === "bildausschnitt" && teile[2]) return { art, bereich, kennung: teile[2] };
+  if (art === "leseecke" && teile[2] !== undefined) return { art, bereich, ordner: decodeURIComponent(teile.slice(2).join(":")) };
   if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen" || art === "statistik") return { art, bereich };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;

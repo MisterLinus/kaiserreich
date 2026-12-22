@@ -230,6 +230,10 @@
   --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
   /* Hervorgehoben wie im Entwurf: goldener Rahmen um eine warme Fläche. */
   --foliant-wahl: light-dark(oklch(0.89 0.06 82), oklch(0.27 0.035 70));
+  /* Die Seitenleiste: hell durchscheinendes Pergament, dunkel feine Holzmaserung. */
+  --leistengrund:
+    repeating-linear-gradient(91deg, light-dark(oklch(0.8 0.05 78 / 0.02), oklch(0.23 0.026 55 / 0.55)) 0 3px, light-dark(oklch(0.8 0.05 78 / 0), oklch(0.18 0.018 50 / 0.55)) 3px 8px),
+    linear-gradient(180deg, light-dark(oklch(0.93 0.032 82 / 0.75), oklch(0.215 0.022 58)), light-dark(oklch(0.96 0.022 84 / 0.6), oklch(0.175 0.015 55)));
 
   --schrift-titel: var(--schrift-foliant);
   --schrift-text: var(--schrift-eigen) var(--schrift-foliant);

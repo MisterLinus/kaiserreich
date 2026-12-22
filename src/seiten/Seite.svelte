@@ -78,7 +78,7 @@
   {:else if wiki?.art === "sprecher"}
     {#key seite}<Sprecherseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "leseecke"}
-    <Leseecke bereich={wiki.bereich} />
+    {#key seite}<Leseecke bereich={wiki.bereich} ordner={wiki.ordner} />{/key}
   {:else if wiki?.art === "statistik"}
     {#key seite}<Statistikseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "listen"}
