@@ -4814,6 +4814,22 @@ describe("Wiki lesen", () => {
       expect(vi.mocked(speichereEntwurf).mock.lastCall![1]).toMatchObject({ bildmitte: { x: 40, y: 20, zoom: 2.25 }, bildmitte_neu: true });
     });
 
+    it("schreibt den alten Bildausschnitt nach Rückgängig wieder in die Datei (0.4.8)", async () => {
+      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", { bild: "figuren/anna.png", bildmitte: { x: 40, y: 20 } }));
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Bildausschnitt ändern" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Hineinzoomen" }));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
+      const zurueck = screen.getByRole("button", { name: "Im Editor rückgängig" }) as HTMLButtonElement;
+      await waitFor(() => expect(zurueck.disabled).toBe(false), { timeout: 2000 });
+      await fireEvent.click(zurueck);
+      await waitFor(() => expect((screen.getByRole("button", { name: "Im Editor wiederholen" }) as HTMLButtonElement).disabled).toBe(false));
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall![1]).toMatchObject({ bildmitte: { x: 40, y: 20 }, bildmitte_neu: true }));
+      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].bildmitte!.zoom).toBeUndefined();
+    });
+
     it("gibt einen geheimen Absatz für eine Gruppe frei, ohne den Text zu ändern (Schritt 9)", async () => {
       vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [{ kennung: "gruppe0001", name: "Runde Dienstag" }] });
       await oeffneEditor();

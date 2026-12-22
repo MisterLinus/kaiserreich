@@ -10,7 +10,7 @@
   // „Bearbeiten“ legt die Spielleitung Balken an (Doppelklick, langer
   // Fingerdruck, Knopf), zieht sie und verknüpft sie im kleinen Feld. Den
   // Artikel ändert die App nur über „Artikel anpassen“.
-  import { bildbreite, bildlage } from "../lib/bildlage";
+  import { bildbreite, bildlage, zoomVon } from "../lib/bildlage";
   import Balkenfeld from "../ansichten/Balkenfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -932,6 +932,7 @@
                       src={dateiUrl(m.bild, bildbreite(96, m.bildmitte))}
                       alt=""
                       draggable="false"
+                      class:nah={zoomVon(m.bildmitte) > 1}
                       style={bildlage(m.bildmitte)}
                     />
                   {:else}
@@ -1389,6 +1390,11 @@
   .marke.geburt img,
   .marke.tod img {
     object-fit: cover;
+  }
+  /* Mit Zoom muss das Bild genau so groß sein wie sein Rahmen. */
+  .marke img.nah {
+    position: absolute;
+    inset: 0;
   }
   .marke.geburt {
     border: 2px solid var(--auf-akzent);

@@ -27,8 +27,14 @@ export function bildlage(mitte?: Bildmitte | null): string {
   return `${lage} transform: scale(${zoom}); transform-origin: ${rund(ursprung(m.x, zoom))}% ${rund(ursprung(m.y, zoom))}%;`;
 }
 
-/** Herangezoomte Bilder kommen in größerer Auflösung, damit sie scharf bleiben. */
-export const bildbreite = (breite: number, mitte?: Bildmitte | null) => Math.ceil(breite * zoomVon(mitte));
+/**
+ * Herangezoomte Bilder kommen in größerer Auflösung, damit sie scharf bleiben.
+ * Verkleinert gibt es sie nur bis 960 Punkte, darüber kommt das ganze Bild.
+ */
+export function bildbreite(breite: number, mitte?: Bildmitte | null): number | undefined {
+  const noetig = Math.ceil(breite * zoomVon(mitte));
+  return noetig > 960 ? undefined : noetig;
+}
 
 /** Der Teil des Bildes, der im Rahmen steht: für das Zeichnen auf eine Leinwand. */
 export function bildteil(bild: { width: number; height: number }, b: number, h: number, mitte?: Bildmitte | null) {

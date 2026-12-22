@@ -214,11 +214,12 @@ pub(crate) fn starte_taegliche_ruecksicherung(app: AppHandle) {
                 return;
             }
             if !schlagworte_versucht && als_spielleitung(&zustand).is_ok() {
-                // Ein Versuch je Start der App genügt.
-                schlagworte_versucht = true;
-                if let Err(f) = crate::wikibefehle::erneuere_schlagworte_einmal(&zustand) {
+                // `false`: Der Geräteabgleich war noch nicht durch, später wieder.
+                // Nach einem Fehler genügt ein Versuch je Start der App.
+                schlagworte_versucht = crate::wikibefehle::erneuere_schlagworte_einmal(&zustand).unwrap_or_else(|f| {
                     crate::berichtbefehle::halte_fest(&zustand, kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Schlagworte ließen sich nicht neu erzeugen.", &f.to_string());
-                }
+                    true
+                });
             }
             // Konten zum Server (Schritt 12b), unabhängig von der Rück-Sicherung.
             crate::fernbefehle::gleiche_ab_falls_noetig(&app);

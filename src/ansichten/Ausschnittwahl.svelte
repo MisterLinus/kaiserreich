@@ -46,7 +46,7 @@
     <div class="kachel"><img src={dateiUrl(bild)} alt="" style={bildlage(lage)} /></div>
     <p class="klein leise">Steckbrief</p>
     <div class="portraet"><img src={dateiUrl(bild)} alt="" style={bildlage(lage)} /></div>
-    <div class="zoom">
+    <div class="zoom" data-zoom>
       <Knopf art="still" aria-label="Herauszoomen" disabled={zoom <= 1} onclick={() => waehle(lage.x, lage.y, zoom - 0.25)}>−</Knopf>
       <input type="range" aria-label="Zoom" min="1" max={HOECHSTER_ZOOM} step="0.05" value={zoom} oninput={(e) => waehle(lage.x, lage.y, Number(e.currentTarget.value))} />
       <Knopf art="still" aria-label="Hineinzoomen" disabled={zoom >= HOECHSTER_ZOOM} onclick={() => waehle(lage.x, lage.y, zoom + 0.25)}>+</Knopf>

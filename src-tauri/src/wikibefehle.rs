@@ -1002,8 +1002,13 @@ pub(crate) fn erneuere_schlagworte_einmal(zustand: &Zustand) -> Result<bool, Feh
     if merker.is_file() {
         return Ok(true);
     }
-    // Weder ein Geräteabgleich noch ein Speichern darf dazwischenkommen.
+    // Weder ein Geräteabgleich noch ein Speichern darf dazwischenkommen. Und
+    // erst nach einem ganzen Abgleich: Auf einem veralteten Gerät entstünden
+    // sonst Konflikte mit neueren Fassungen des anderen.
     let _abgleich = crate::sperre(&zustand.geraetesperre);
+    if !crate::geraetebefehle::ist_auf_stand(zustand, &daten) {
+        return Ok(false);
+    }
     let _schreiben = crate::sperre(&zustand.schreibsperre);
     for eintrag in daten.arbeitsbereiche()? {
         let Ok(bereich) = eintrag.ergebnis else { continue };

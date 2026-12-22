@@ -97,7 +97,9 @@
   let anker = $state<HTMLElement | null>(null);
   function taste(ereignis: KeyboardEvent) {
     if (z.flaeche.aktiveSeite !== seite || !istVorn(anker) || ereignis.ctrlKey || ereignis.altKey || ereignis.metaKey) return;
-    if ((ereignis.target as HTMLElement | null)?.closest?.("input:not([type=range]), textarea, select, button")) return;
+    const ziel = ereignis.target as HTMLElement | null;
+    // Die Zoomknöpfe behalten nach dem Klick den Fokus; Enter speichert trotzdem.
+    if (!ziel?.closest?.("[data-zoom]") && ziel?.closest?.("input, textarea, select, button")) return;
     const k = ereignis.key.toLowerCase();
     if (k === "enter") speichere();
     else if (k === "s") ueberspringe();

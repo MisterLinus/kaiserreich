@@ -418,11 +418,14 @@
   }
 
   /** Übernimmt den Entwurf auf den Stand der Datei; das nächste Speichern schreibt ihn. */
+  /** Einem Entwurf ohne eigene Wahl gilt der Ausschnitt aus der Datei, sofern das Bild dasselbe ist. */
+  const ausschnittVon = (alt: Entwurf) => (alt.bildmitte_neu || !e || alt.bild !== e.bild ? {} : { bildmitte: e.bildmitte ?? null });
+
   function entwurfUebernehmen() {
     if (!konfliktEntwurf || !e) return;
     const alt = JSON.parse(konfliktEntwurf) as Entwurf;
     konfliktEntwurf = null;
-    e = { ...alt, basis: e.basis, namen: e.namen };
+    e = { ...alt, ...ausschnittVon(alt), basis: e.basis, namen: e.namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
@@ -463,7 +466,7 @@
     const alt = JSON.parse(wiederherstellbar) as Entwurf;
     wiederherstellbar = null;
     const namen = e?.namen ?? {};
-    e = { ...alt, namen };
+    e = { ...alt, ...ausschnittVon(alt), namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
@@ -507,7 +510,9 @@
     schritt = ziel;
     const alt = JSON.parse(verlauf[ziel]) as Entwurf;
     springt = true;
-    e = { ...alt, basis: e!.basis, namen: e!.namen };
+    // Der Ausschnitt kann schon gespeichert sein: Dann muss auch der alte wieder in die Datei.
+    const bildmitte_neu = !!alt.bildmitte_neu || !!e!.bildmitte_neu;
+    e = { ...alt, bildmitte_neu, basis: e!.basis, namen: e!.namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");

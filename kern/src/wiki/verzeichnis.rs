@@ -507,18 +507,41 @@ impl Verzeichnis {
             }
         }
         let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { aufgegangen.get(k).copied() };
-        // Automatische Schlagworte können noch den Namen eines Artikels tragen,
-        // der inzwischen geheim ist (0.4.8). Selbst festgelegte bleiben.
-        let form = |w: &str| super::verlinkung::stamm(&super::suche::grundform(w.trim()));
+        // Automatische Schlagworte zeigen nur, was der Betrachter kennt (0.4.8).
+        // Selbst festgelegte bleiben. Listen mit „abgeschlossen“ hat das
+        // Einlesen der Weltdaten aus automatischen festgeschrieben.
+        let form = |w: &str| {
+            let worte = w.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+            worte.map(|w| super::verlinkung::stamm(&super::suche::grundform(w))).collect::<Vec<_>>().join(" ")
+        };
+        let titel: HashMap<String, String> = roh.iter().filter(|(_, a)| sichtbar.contains(a.kopf.id.als_str())).map(|(_, a)| (a.kopf.id.als_str().to_string(), a.kopf.titel.clone())).collect();
         let geheime_namen: std::collections::HashSet<String> =
-            roh.iter().filter(|(_, a)| !sichtbar.contains(a.kopf.id.als_str())).flat_map(|(_, a)| std::iter::once(&a.kopf.titel).chain(&a.kopf.namen)).map(|n| form(n)).collect();
+            roh.iter().filter(|(_, a)| !sichtbar.contains(a.kopf.id.als_str())).flat_map(|(_, a)| std::iter::once(&a.kopf.titel).chain(&a.kopf.namen))
+                .chain(roh.iter().flat_map(|(_, a)| &a.kopf.frueher).filter(|f| aufgegangen.get(f.kennung.als_str()) == Some(&false)).map(|f| &f.titel))
+                .map(|n| form(n))
+                .collect();
         let mut aus = Verzeichnis { ordner: self.ordner.clone(), stand_nr: self.stand_nr, gefiltert: Some(HashMap::new()), ..Default::default() };
         for (pfad, artikel) in roh {
             let Some(mut gefiltert) = artikel.fuer_im(betrachter, &sicht) else { continue };
-            if !betrachter.ist_spielleiter() && !gefiltert.kopf.schlagworte_fest {
-                let absaetze = &gefiltert.absaetze;
-                let im_text = |w: &str| absaetze.iter().any(|x| super::suche::grundform(&x.text).contains(&super::suche::grundform(w)));
-                gefiltert.kopf.schlagworte.retain(|w| !geheime_namen.contains(&form(w)) || im_text(w));
+            let k = &gefiltert.kopf;
+            let selbst_gewaehlt = k.schlagworte_fest && !k.schlagworte.iter().any(|w| w.eq_ignore_ascii_case(super::weltdaten::ABGESCHLOSSEN));
+            if !betrachter.ist_spielleiter() && !selbst_gewaehlt && k.schlagworte.iter().any(|w| geheime_namen.contains(&form(w))) {
+                // Was offen im Artikel steht, darf auch Schlagwort sein.
+                let mut offen: Vec<String> = k.unter.iter().map(|u| form(u)).collect();
+                for x in &gefiltert.absaetze {
+                    offen.push(form(&super::darstellung::klartext(&x.text)));
+                    offen.extend(super::darstellung::verweisziele(&x.text).iter().filter_map(|z| titel.get(z.as_str())).map(|t| form(t)));
+                }
+                for feld in k.felder.values() {
+                    let werte = match feld {
+                        crate::artikel::Feld::Einfach(w) => super::wert_texte(w),
+                        crate::artikel::Feld::Angaben(l) => l.iter().flat_map(|a| super::wert_texte(&a.wert)).collect(),
+                    };
+                    offen.extend(werte.iter().map(|w| form(titel.get(w.trim()).unwrap_or(w))));
+                }
+                let steht_da = |w: &str| offen.iter().any(|o| format!(" {o} ").contains(&format!(" {w} ")));
+                let bleibt: Vec<String> = k.schlagworte.iter().filter(|w| !geheime_namen.contains(&form(w)) || steht_da(&form(w))).cloned().collect();
+                gefiltert.kopf.schlagworte = bleibt;
             }
             let mut eintrag = Eintrag::aus(&gefiltert, pfad.clone());
             // Interne Angaben, die nie die Oberfläche erreichen, aus dem Ganzen.

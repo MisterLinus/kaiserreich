@@ -549,11 +549,13 @@ impl Kandidat {
 impl Wiki<'_> {
     /// Bis zu fünf Schlagworte für einen Artikel, ohne KI: bedeutungstragende
     /// Wörter des Textes, Feldwerte, die (Unter-)Kategorie und die Artikel,
-    /// auf die er verweist. Geheime Absätze zählen nicht mit und auch keine
-    /// Artikel, die nicht alle sehen dürfen: Ihr Titel stünde sonst beim Spieler.
+    /// auf die er verweist. Es zählt nur, was alle sehen dürfen.
     pub fn schlagworte(&self, artikel: &Artikel) -> Vec<String> {
         let k = &artikel.kopf;
         let mut kandidaten: HashMap<String, Kandidat> = HashMap::new();
+        // Ein Verweis über eine frühere Kennung zählt nicht: Er blieb beim
+        // Zusammenführen nur stehen, wenn die Verbindung nicht offen ist.
+        let direkt = |e: &super::verzeichnis::Eintrag, ziel: &str| !e.nur_spielleitung && e.kennung.als_str() == ziel.trim();
         let mut nimm = |wort: &str, punkte: f32| {
             let wort = wort.split_whitespace().collect::<Vec<_>>().join(" ");
             if wort.is_empty() {
@@ -603,7 +605,7 @@ impl Wiki<'_> {
             };
             for w in werte {
                 let w = match self.verzeichnis.finde_str(&w) {
-                    Some(e) if e.nur_spielleitung => continue,
+                    Some(e) if !direkt(e, &w) => continue,
                     Some(e) => e.titel.clone(),
                     None => w,
                 };
@@ -626,7 +628,7 @@ impl Wiki<'_> {
         // Artikel, auf die verwiesen wird, und ihre Unter-Kategorien.
         let mut ziele: Vec<String> = offen.iter().flat_map(|t| verweisziele(t)).collect();
         ziele.dedup();
-        for z in ziele.iter().filter_map(|z| self.verzeichnis.finde_str(z)).filter(|e| e.kennung != k.id && !e.nur_spielleitung) {
+        for z in ziele.iter().filter_map(|z| self.verzeichnis.finde_str(z).filter(|e| direkt(e, z))).filter(|e| e.kennung != k.id) {
             nimm(&z.titel, 2.0);
             if let Some(u) = &z.unter {
                 nimm(u, 0.5);

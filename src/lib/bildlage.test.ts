@@ -8,6 +8,8 @@ describe("Bildausschnitt", () => {
     expect(bildlage({ x: 40, y: 20, zoom: 1 })).toBe("object-position: 40% 20%;");
     expect(bildteil({ width: 200, height: 100 }, 50, 50, { x: 40, y: 20 })).toEqual({ x: 40, y: 0, b: 100, h: 100 });
     expect(bildbreite(480, null)).toBe(480);
+    expect(bildbreite(480, { x: 1, y: 1, zoom: 2 })).toBe(960);
+    expect(bildbreite(480, { x: 1, y: 1, zoom: 3 })).toBeUndefined();
   });
   it("rückt den Punkt mit dem Zoom in die Mitte, ohne leeren Rand", () => {
     // Ort des gewählten Punkts im Rahmen nach dem Vergrößern

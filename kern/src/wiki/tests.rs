@@ -3398,9 +3398,9 @@ fn geheime_monde_und_feste_fuer_einzelne_spieler() {
     assert!(!k.contains("xylofantmond") && k.contains("xylofantfest"), "{k}");
 }
 
-/// 0.4.8: Der Titel eines geheimen Artikels kommt nie als Schlagwort zu Spielern.
+/// 0.4.8: Schlagworte beachten, was für wen sichtbar ist.
 #[test]
-fn schlagworte_verraten_keine_geheimen_artikel() {
+fn schlagworte_beachten_die_sicht() {
     use crate::sicht::Betrachter;
     let (ort, mut v, aufbau) = welt();
     let medien = ort.path().join("medien");
@@ -3409,15 +3409,25 @@ fn schlagworte_verraten_keine_geheimen_artikel() {
     schreibe(ort.path(), &ort_npc("Geheim"), &geheim("geheim001", "Drachenkult"));
     schreibe(ort.path(), &ort_npc("Volk"), &geheim("geheim002", "Nebelvolk"));
     schreibe(ort.path(), &ort_npc("Offen"), &artikel("offen0001", "Schenke", "lebewesen", "NPC", "felder:\n  volk:\n  - geheim002\n", "Hier trifft sich [eine Runde](artikel:geheim001) am Abend."));
-    // Ein alter Stand mit dem Leck, einer mit selbst festgelegten Worten, einer nennt den Namen offen.
+    // Ein alter Stand, einer mit selbst festgelegten Worten, einer nennt den Namen offen.
     schreibe(ort.path(), &ort_npc("Alt"), &artikel("altalt001", "Altar", "lebewesen", "NPC", "schlagworte: [Drachenkult, Stein]\n", "Ein Stein."));
     schreibe(ort.path(), &ort_npc("Fest"), &artikel("festfest1", "Kerker", "lebewesen", "NPC", "schlagworte: [Drachenkult]\nschlagworte_fest: true\n", "Dunkel."));
     schreibe(ort.path(), &ort_npc("Nennt"), &artikel("nennt0001", "Markt", "lebewesen", "NPC", "schlagworte: [Drachenkult]\n", "Man flüstert vom Drachenkult."));
+    schreibe(ort.path(), &ort_npc("Daten"), &artikel("daten0001", "Turm", "lebewesen", "NPC", "schlagworte: [Drachenkult, abgeschlossen]\nschlagworte_fest: true\n", "Hoch."));
+    // Gleichnamig: offen im Feld ist offen, „graben“ ist aber kein „Rabe“.
+    schreibe(ort.path(), &ort_npc("Magier"), &geheim("geheim003", "Magier"));
+    schreibe(ort.path(), &ort_npc("Rabe"), &geheim("geheim004", "Rabe"));
+    schreibe(ort.path(), &ort_npc("Feld"), &artikel("feld00001", "Hof", "lebewesen", "NPC", "schlagworte: [Magier, Rabe]\nfelder:\n  beruf: Magier\n", "Sie graben tief."));
+    // In einem offenen Artikel aufgegangen, die Verbindung ist geheim.
+    schreibe(ort.path(), &ort_npc("Leandro"), &artikel("leandro01", "Leandro", "lebewesen", "NPC", "frueher:\n- kennung: maske0001\n  titel: Der Maskierte\n  sicht: spielleiter\n", "Ein Händler."));
+    schreibe(ort.path(), &ort_npc("Gasse"), &artikel("gasse0001", "Gasse", "lebewesen", "NPC", "felder:\n  volk:\n  - maske0001\n", "Hier wartet [jemand](artikel:maske0001)."));
     v.aktualisiere().unwrap();
     let worte = |v: &Verzeichnis, k: &str| v.fuer(&Betrachter::Zuschauer).lies(&Kennung::parse(k).unwrap()).unwrap().kopf.schlagworte;
     assert_eq!(worte(&v, "altalt001"), ["Stein"], "auch ohne neues Erzeugen");
     assert_eq!(worte(&v, "festfest1"), ["Drachenkult"], "selbst festgelegte bleiben");
     assert_eq!(worte(&v, "nennt0001"), ["Drachenkult"], "steht ohnehin offen da");
+    assert_eq!(worte(&v, "daten0001"), ["abgeschlossen"], "beim Einlesen festgeschrieben");
+    assert_eq!(worte(&v, "feld00001"), ["Magier"]);
 
     Wiki::neu(&v, &aufbau, &medien).erzeuge_schlagworte().unwrap();
     v.aktualisiere().unwrap();
@@ -3426,5 +3436,6 @@ fn schlagworte_verraten_keine_geheimen_artikel() {
         assert!(!roh(k).iter().any(|w| w == "Drachenkult" || w == "Nebelvolk"), "{k}: {:?}", roh(k));
     }
     assert!(roh("offen0001").contains(&"Runde".to_string()));
+    assert!(!roh("gasse0001").iter().any(|w| w == "Leandro"), "{:?}", roh("gasse0001"));
     assert_eq!(roh("festfest1"), ["Drachenkult"]);
 }
