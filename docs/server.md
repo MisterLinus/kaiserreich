@@ -145,6 +145,20 @@ beantwortet der Dienst andere Anfragen mit 503, danach arbeitet er ohne Neustart
 mit dem neuen Stand. Fällt er mittendrin aus, bringt er beim nächsten Start
 entweder den bisherigen oder den geprüften neuen Stand an seinen Platz.
 
+Persönliche Clouds und der Bund der Geräte beim Zurückspielen:
+
+- Lief die Cloud eines Kontos auf dem Dienst seit der Sicherung weiter oder ist
+  sie inzwischen ausgeschaltet, bleibt ihr heutiges Fach samt Freigabe.
+- Jedes andere Fach und der Bund der Geräte kommen aus der Sicherung und tragen
+  eine neue Kennung (`stamm`). Daran erkennt die App, dass dort nur etwas fehlt
+  und nichts gelöscht wurde, und führt beides zusammen. Was seit der Sicherung
+  gelöscht wurde, kann dabei wieder auftauchen.
+- Eine App vor 0.4.9 kann das nicht. Sie bekommt für einen so gekennzeichneten
+  Stand 426 und gleicht ihn erst nach dem Aktualisieren wieder ab. Alles Übrige
+  geht weiter.
+
+Wer noch etwas sendet, während der geprüfte Stand eingesetzt wird, bekommt 503.
+
 Die beiseitegelegten Daten von Hand zurückholen:
 
 ```

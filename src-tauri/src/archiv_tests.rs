@@ -133,6 +133,24 @@ pub(crate) struct Spieler {
 }
 
 impl Welt {
+    /// Eine ganze Rück-Sicherung des Dienstes.
+    pub(crate) fn sicherung(&self) -> Vec<u8> {
+        let mut r = ureq::get(format!("{}/admin/sicherung", self.adresse))
+            .header("Authorization", format!("Bearer {}", self.zugang.schluessel))
+            .call()
+            .unwrap();
+        r.body_mut().read_to_vec().unwrap()
+    }
+
+    /// Spielt sie zurück; was dort liegt, kommt beiseite.
+    pub(crate) fn ersetze(&self, sicherung: &[u8]) {
+        let r = ureq::put(format!("{}/admin/sicherung/ersetzen", self.adresse))
+            .header("Authorization", format!("Bearer {}", self.zugang.schluessel))
+            .send(sicherung)
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+    }
+
     pub(crate) fn fern(&self) -> Fern {
         Fern::probe(&self.adresse, kaiserreich_kern::APP_VERSION)
     }

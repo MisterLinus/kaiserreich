@@ -287,3 +287,56 @@ fn ersetzen_legt_vorhandenes_beiseite_und_aendert_bei_einem_fehler_nichts() {
     assert!(String::from_utf8(konten).unwrap().contains("0.4.7"));
     assert_eq!(holen(&p, "/admin/sicherung", Some(SCHLUESSEL)).1, archiv_daten);
 }
+
+/// Eine App vor 0.4.9 hielte für gelöscht, was einem zurückgespielten Stand
+/// fehlt. Sie bekommt ihn erst nach dem Aktualisieren.
+#[test]
+fn eine_alte_app_bekommt_einen_zurueckgespielten_stand_nicht() {
+    let quelle = starte(|d| {
+        for o in ["cloud-spielleitung", "geraete"] {
+            fs::create_dir_all(d.join(o)).unwrap();
+        }
+        fs::write(d.join("cloud-spielleitung/fach.json"), r#"{"version":5,"geaendert":7,"daten":"{}"}"#).unwrap();
+        fs::write(d.join("geraete/stand.json"), r#"{"version":5,"teile":[]}"#).unwrap();
+        fs::write(d.join("geraete/bund.txt"), "ab").unwrap();
+    });
+    let wege = ["/admin/cloud/eigene", "/admin/geraete/bund"];
+    for weg in wege {
+        assert_eq!(holen(&quelle, weg, Some(SCHLUESSEL)).0, 200, "ohne Zurückspielen wie bisher");
+    }
+    let archiv_daten = holen(&quelle, "/admin/sicherung", Some(SCHLUESSEL)).1;
+    let p = starte(|_| {});
+    assert_eq!(senden(&p, &archiv_daten, true).0, 200);
+    for weg in wege {
+        assert_eq!(holen(&p, weg, Some(SCHLUESSEL)).0, 426, "{weg}");
+        let mut r = agent()
+            .get(format!("{}{weg}", p.adresse))
+            .header("Authorization", format!("Bearer {SCHLUESSEL}"))
+            .header("X-Kaiserreich-Stamm", "1")
+            .call()
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert!(r.body_mut().read_to_string().unwrap().contains("\"stamm\""));
+    }
+}
+
+/// Wer beim Zurückspielen noch langsam sendet, hält es nicht auf.
+#[test]
+fn eine_langsame_anfrage_haelt_das_zurueckspielen_nicht_auf() {
+    use std::io::{Read, Write};
+    let p = starte(fuelle_lesbar);
+    let archiv_daten = holen(&p, "/admin/sicherung", Some(SCHLUESSEL)).1;
+    let mut langsam = std::net::TcpStream::connect(p.adresse.trim_start_matches("http://")).unwrap();
+    langsam
+        .write_all(b"POST /geraete/kasten HTTP/1.1\r\nContent-Length: 1000\r\n\r\n{")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let anfang = std::time::Instant::now();
+    assert_eq!(ersetzen(&p, &archiv_daten).0, 200);
+    assert!(anfang.elapsed().as_secs() < 30, "{:?}", anfang.elapsed());
+    let mut antwort = String::new();
+    langsam.read_to_string(&mut antwort).unwrap();
+    assert!(antwort.starts_with("HTTP/1.1 503"), "{antwort}");
+    // Danach nimmt der Dienst wieder alles an.
+    assert_eq!(ersetzen(&p, &archiv_daten).0, 200);
+}

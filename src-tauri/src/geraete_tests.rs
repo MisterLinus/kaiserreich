@@ -702,3 +702,37 @@ fn ein_server_mit_aelterem_stand_loescht_auf_dem_geraet_nichts() {
     assert_eq!(text(&hafen(&pc2)), heute);
     assert!(hafen(&pc2).with_file_name("Neu.md").exists());
 }
+
+/// Der Server ist neu aufgesetzt, dieser PC hat schon wieder abgeglichen, und
+/// erst dann kommt die Rück-Sicherung. Ihre Fassung ist höher als die hier.
+#[test]
+fn eine_ruecksicherung_auf_einen_frischen_dienst_loescht_auf_dem_geraet_nichts() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let damals = text(&hafen(&pc1));
+    for t in ["Zwischendurch eins.", "Zwischendurch zwei."] {
+        schreibe(&hafen(&pc1), &damals.replace("Der Hafen ist offen.", t));
+        ab(&pc1);
+    }
+    let sicherung = w.sicherung();
+    let neu = hafen(&pc1).with_file_name("Neu.md");
+    schreibe(&neu, &damals.replace("Der Hafen ist offen.", "Erst später geschrieben."));
+    let heute = damals.replace("Der Hafen ist offen.", "Der Hafen ist gesperrt.");
+    schreibe(&hafen(&pc1), &heute);
+    std::fs::remove_dir_all(w.dienstdaten.join("geraete")).unwrap();
+    ab(&pc1);
+    assert_eq!(pc1.daten.geraetebasis().version, 1);
+
+    w.ersetze(&sicherung);
+    assert!(hat_fremdes(&pc1).unwrap());
+    let a = ab(&pc1);
+    assert!(a.angewandt.geloescht.is_empty(), "{:?}", a.angewandt.geloescht);
+    assert!(neu.exists());
+    assert_eq!(text(&hafen(&pc1)), heute);
+    assert!(!hat_fremdes(&pc1).unwrap());
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    ab(&pc2);
+    assert_eq!(text(&hafen(&pc2)), heute);
+    assert!(hafen(&pc2).with_file_name("Neu.md").exists());
+}

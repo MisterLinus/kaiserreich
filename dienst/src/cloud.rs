@@ -24,7 +24,7 @@
 
 use crate::server::{Anfrage, Antwort, Lage, jetzt};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, BufReader};
 
@@ -57,6 +57,11 @@ pub struct Fach {
     /// Lesbares JSON oder, verschlüsselt, Hex. Der Dienst liest es nie.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daten: Option<String>,
+    /// Kam das Fach aus einer Rück-Sicherung, steht hier eine Kennung für
+    /// dieses Zurückspielen. Kennt eine App sie noch nicht, darf sie aus dem,
+    /// was hier fehlt, nicht schließen, ein anderes Gerät habe es gelöscht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamm: Option<String>,
 }
 
 /// Was ein Spieler der Spielleitung freigibt: verschlossen mit seinem
@@ -134,6 +139,76 @@ fn lies<T: Default + serde::de::DeserializeOwned>(pfad: &Path) -> T {
         .unwrap_or_default()
 }
 
+/// Wie [`lies`], unterscheidet aber: nicht da oder unlesbar ist `None`, ein
+/// Fehler des Datenträgers bleibt einer.
+fn lies_fach(ordner: &Path) -> std::io::Result<Option<Fach>> {
+    match std::fs::read(ordner.join(FACH)) {
+        Ok(b) => Ok(serde_json::from_slice(&b).ok()),
+        Err(f) if f.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(f) => Err(f),
+    }
+}
+
+/// Bereitet die Fächer einer ausgepackten Rück-Sicherung (`neu`) vor, bevor
+/// sie die bisherigen Daten (`alt`) ablöst. Lief die Cloud eines Kontos hier
+/// seit der Sicherung weiter, bleibt ihr heutiges Fach samt Freigabe; ebenso,
+/// wenn sie inzwischen ausgeschaltet ist. Alle anderen Fächer bekommen die
+/// Kennung `stamm`, damit die Apps ihren Stand nur dazulegen.
+pub fn nach_ruecksicherung(alt: &Path, neu: &Path, stamm: &str) -> std::io::Result<()> {
+    let mut faecher = BTreeSet::from([PathBuf::from(ORDNER_SPIELLEITUNG)]);
+    for wurzel in [alt, neu] {
+        let eintraege = match std::fs::read_dir(wurzel.join(ORDNER)) {
+            Ok(e) => e,
+            Err(f) if f.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(f) => return Err(f),
+        };
+        for e in eintraege {
+            let name = e?.file_name().to_string_lossy().into_owned();
+            if ist_kontoname(&name) {
+                faecher.insert(Path::new(ORDNER).join(name));
+            }
+        }
+    }
+    for rel in faecher {
+        let (hier, dort) = (alt.join(&rel), neu.join(&rel));
+        let (heute, damals) = (lies_fach(&hier)?, lies_fach(&dort)?);
+        let bleibt = heute.as_ref().is_some_and(|h| {
+            damals
+                .as_ref()
+                .is_none_or(|d| h.geaendert >= d.geaendert && (h.aus || h.version >= d.version))
+        });
+        if bleibt {
+            for name in [FACH, FUER_SPIELLEITUNG, FEED] {
+                match std::fs::read(hier.join(name)) {
+                    Ok(b) => crate::spielerarchiv::schreibe_atomar(&dort.join(name), &b)?,
+                    Err(f) if f.kind() == std::io::ErrorKind::NotFound => {
+                        // Eine zurückgenommene Freigabe kommt nicht wieder.
+                        if dort.join(name).exists() {
+                            std::fs::remove_file(dort.join(name))?;
+                        }
+                    }
+                    Err(f) => return Err(f),
+                }
+            }
+        } else if let Some(mut d) = damals {
+            // Höher als beide: Jede App sieht, dass sich etwas getan hat.
+            d.version = d.version.max(heute.map_or(0, |h| h.version)) + 1;
+            d.stamm = Some(stamm.into());
+            let b = serde_json::to_vec(&d).map_err(std::io::Error::other)?;
+            crate::spielerarchiv::schreibe_atomar(&dort.join(FACH), &b)?;
+        }
+    }
+    Ok(())
+}
+
+/// Eine App vor 0.4.9 hielte für gelöscht, was einem zurückgespielten Fach
+/// fehlt. Sie wartet darum, bis sie aktualisiert ist.
+fn gib_heraus(anfrage: &Anfrage, ordner: &Path) -> Result<Antwort, Antwort> {
+    let fach: Fach = lies(&ordner.join(FACH));
+    anfrage.pruefe_stamm(fach.stamm.as_deref())?;
+    Ok(Antwort::json(200, &fach))
+}
+
 fn schreibe(pfad: &Path, wert: &impl Serialize) -> Result<(), Antwort> {
     let b = serde_json::to_vec(wert).unwrap_or_default();
     crate::spielerarchiv::schreibe_atomar(pfad, &b)
@@ -177,9 +252,10 @@ pub(crate) fn vermerke(lage: &Lage, konto: &str, art: &str, anzahl: u32) {
 }
 
 /// Schreibt ins Fach, wenn die genannte Fassung noch gilt.
-fn schreibe_fach(ordner: &Path, s: Schreiben) -> Result<Antwort, Antwort> {
+fn schreibe_fach(anfrage: &Anfrage, ordner: &Path, s: Schreiben) -> Result<Antwort, Antwort> {
     let pfad = ordner.join(FACH);
     let mut fach: Fach = lies(&pfad);
+    anfrage.pruefe_stamm(fach.stamm.as_deref())?;
     if s.basis != fach.version {
         return Err(Antwort::json(
             409,
@@ -230,17 +306,17 @@ async fn weg_spieler(
             let fach: Fach = lies(&ordner.join(FACH));
             Ok(Antwort::json(
                 200,
-                &serde_json::json!({ "version": fach.version, "aus": fach.aus }),
+                &serde_json::json!({ "version": fach.version, "aus": fach.aus, "stamm": fach.stamm }),
             ))
         }
         ("GET", "/spieler/cloud") => {
             let _s = sperre(lage);
-            Ok(Antwort::json(200, &lies::<Fach>(&ordner.join(FACH))))
+            gib_heraus(anfrage, &ordner)
         }
         ("POST", "/spieler/cloud") => {
             let s: Schreiben = json(anfrage, leser).await?;
             let _s = sperre(lage);
-            schreibe_fach(&ordner, s)
+            schreibe_fach(anfrage, &ordner, s)
         }
         ("POST", "/spieler/cloud/aus") => {
             let _s = sperre(lage);
@@ -251,6 +327,7 @@ async fn weg_spieler(
                 version: alt.version + 1,
                 aus: true,
                 geaendert: Some(jetzt()),
+                stamm: alt.stamm,
                 ..Fach::default()
             };
             schreibe(&pfad, &fach)?;
@@ -345,17 +422,17 @@ pub(crate) async fn admin(
             let fach: Fach = lies(&eigene.join(FACH));
             Ok(Antwort::json(
                 200,
-                &serde_json::json!({ "version": fach.version, "aus": fach.aus }),
+                &serde_json::json!({ "version": fach.version, "aus": fach.aus, "stamm": fach.stamm }),
             ))
         }
         ("GET", "/admin/cloud/eigene") => {
             let _s = sperre(lage);
-            Ok(Antwort::json(200, &lies::<Fach>(&eigene.join(FACH))))
+            gib_heraus(anfrage, &eigene)
         }
         ("POST", "/admin/cloud/eigene") => match json::<Schreiben>(anfrage, leser).await {
             Ok(s) => {
                 let _s = sperre(lage);
-                schreibe_fach(&eigene, s)
+                schreibe_fach(anfrage, &eigene, s)
             }
             Err(a) => Err(a),
         },
@@ -367,6 +444,7 @@ pub(crate) async fn admin(
                 version: alt.version + 1,
                 aus: true,
                 geaendert: Some(jetzt()),
+                stamm: alt.stamm,
                 ..Fach::default()
             };
             schreibe(&pfad, &fach).map(|()| {
@@ -397,10 +475,57 @@ mod tests {
             aus: false,
             geaendert: Some(7),
             daten: Some("abcd".into()),
+            stamm: None,
         };
         assert!(schreibe(&p, &f).is_ok());
         assert_eq!(lies::<Fach>(&p), f);
         assert_eq!(lies::<Fach>(&tmp.path().join("fehlt")), Fach::default());
+    }
+
+    #[test]
+    fn beim_zurueckspielen_bleibt_das_heutige_fach_oder_das_alte_ist_gekennzeichnet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (alt, neu) = (tmp.path().join("alt"), tmp.path().join("neu"));
+        let lege = |wurzel: &Path, konto: &str, version: u64, zeit: u64, aus: bool| {
+            let f = Fach {
+                version,
+                aus,
+                geaendert: Some(zeit),
+                daten: (!aus).then(|| format!("{konto}-{zeit}")),
+                ..Fach::default()
+            };
+            assert!(schreibe(&kontoordner(wurzel, konto).join(FACH), &f).is_ok());
+        };
+        // weiter: lief seither weiter. frisch: Der Dienst fing neu an zu zählen.
+        // aus: inzwischen ausgeschaltet. nurneu und nuralt gibt es nur einmal.
+        for (konto, heute, damals) in [
+            ("weiter", Some((9, 200, false)), Some((5, 100, false))),
+            ("frisch", Some((1, 200, false)), Some((5, 100, false))),
+            ("aus", Some((1, 200, true)), Some((5, 100, false))),
+            ("nurneu", None, Some((5, 100, false))),
+            ("nuralt", Some((3, 200, false)), None),
+        ] {
+            for (wurzel, f) in [(&alt, heute), (&neu, damals)] {
+                if let Some((v, z, a)) = f {
+                    lege(wurzel, konto, v, z, a);
+                }
+            }
+        }
+        // Die Freigabe ist seit der Sicherung zurückgenommen.
+        let freigabe = kontoordner(&neu, "weiter").join(FUER_SPIELLEITUNG);
+        std::fs::write(&freigabe, "{}").unwrap();
+        nach_ruecksicherung(&alt, &neu, "s1").unwrap();
+        let stand = |konto: &str| {
+            let f: Fach = lies(&kontoordner(&neu, konto).join(FACH));
+            (f.version, f.daten, f.stamm)
+        };
+        let s1 = Some("s1".to_string());
+        assert_eq!(stand("weiter"), (9, Some("weiter-200".into()), None));
+        assert_eq!(stand("frisch"), (6, Some("frisch-100".into()), s1.clone()));
+        assert_eq!(stand("aus"), (1, None, None));
+        assert_eq!(stand("nurneu"), (6, Some("nurneu-100".into()), s1));
+        assert_eq!(stand("nuralt"), (3, Some("nuralt-200".into()), None));
+        assert!(!freigabe.exists());
     }
 
     #[test]

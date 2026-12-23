@@ -48,6 +48,9 @@ pub struct Stand {
     pub teile: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geaendert: Option<u64>,
+    /// Kennung des Zurückspielens, aus dem dieser Stand kam (siehe `cloud.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamm: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -68,6 +71,19 @@ pub fn lies_stand(daten: &Path) -> Stand {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
+}
+
+/// Kennzeichnet den Bund einer ausgepackten Rück-Sicherung (`neu`), bevor sie
+/// die bisherigen Daten (`alt`) ablöst: Was ihm fehlt, hat kein Gerät gelöscht.
+pub fn nach_ruecksicherung(alt: &Path, neu: &Path, stamm: &str) -> std::io::Result<()> {
+    if !ordner(neu).join(STAND).is_file() {
+        return Ok(());
+    }
+    let mut s = lies_stand(neu);
+    s.version = s.version.max(lies_stand(alt).version) + 1;
+    s.stamm = Some(stamm.into());
+    let b = serde_json::to_vec(&s).map_err(std::io::Error::other)?;
+    crate::spielerarchiv::schreibe_atomar(&ordner(neu).join(STAND), &b)
 }
 
 /// Die Teile, die der Bund der Geräte braucht.
@@ -198,16 +214,17 @@ async fn weg_admin(
             let s = lies_stand(&daten);
             Ok(Antwort::json(
                 200,
-                &serde_json::json!({ "version": s.version, "teile": s.teile.len(), "geaendert": s.geaendert, "kasten": lies_kasten(&daten).is_some() }),
+                &serde_json::json!({ "version": s.version, "teile": s.teile.len(), "geaendert": s.geaendert, "stamm": s.stamm, "kasten": lies_kasten(&daten).is_some() }),
             ))
         }
         ("GET", "/admin/geraete/bund") => {
             let _s = sperre(lage);
             let s = lies_stand(&daten);
+            anfrage.pruefe_stamm(s.stamm.as_deref())?;
             let bund = std::fs::read_to_string(o.join(BUND)).ok();
             Ok(Antwort::json(
                 200,
-                &serde_json::json!({ "version": s.version, "bund": bund }),
+                &serde_json::json!({ "version": s.version, "bund": bund, "stamm": s.stamm }),
             ))
         }
         ("PUT", "/admin/geraete/bund") => {
@@ -236,6 +253,7 @@ async fn weg_admin(
             }
             let _s = sperre(lage);
             let alt = lies_stand(&daten);
+            anfrage.pruefe_stamm(alt.stamm.as_deref())?;
             if h.basis != alt.version {
                 return Err(Antwort::json(
                     409,
@@ -246,6 +264,7 @@ async fn weg_admin(
                 version: alt.version + 1,
                 teile: h.teile,
                 geaendert: Some(jetzt()),
+                stamm: alt.stamm,
             };
             crate::spielerarchiv::schreibe_atomar(&o.join(BUND), h.bund.as_bytes())
                 .map_err(fehler500)?;

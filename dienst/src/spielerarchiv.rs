@@ -152,7 +152,10 @@ pub(crate) async fn koerper(
     };
     koerper_nach(anfrage, leser, &mut g)
         .await
-        .map_err(|_| Antwort::fehler(413, "Die Anfrage ist zu groß oder unvollständig."))?;
+        .map_err(|f| match f.kind() {
+            std::io::ErrorKind::ConnectionAborted => Antwort::fehler(503, &f.to_string()),
+            _ => Antwort::fehler(413, "Die Anfrage ist zu groß oder unvollständig."),
+        })?;
     Ok(g.innen)
 }
 

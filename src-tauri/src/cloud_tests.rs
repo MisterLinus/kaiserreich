@@ -275,3 +275,98 @@ fn eine_notiz_fuer_die_spielleitung_ist_in_unter_einer_minute_da() {
     }
     assert!(!aendert_persoenliches("wiki_artikel"));
 }
+
+/// Nach dem Zurückspielen einer Rück-Sicherung verliert kein Spieler Notizen,
+/// die er danach geschrieben hat.
+#[test]
+fn eine_ruecksicherung_loescht_keine_neueren_notizen() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), K);
+    let ab = |s: &Spieler| gleiche_ab_mit(&lage_fuer(&w, s, an(true)), jetzt()).unwrap().unwrap();
+    schreibe_notizen(&bena, vec![notiz("n1", "Von damals", true)]);
+    ab(&bena);
+    let sicherung = w.sicherung();
+    schreibe_notizen(&bena, vec![notiz("n2", NUR_FUER_MICH, false)]);
+    ab(&bena);
+    schreibe_notizen(&bena, vec![notiz("n3", AN_DIE_SPIELLEITUNG, true)]);
+    ab(&bena);
+    let alle = texte(&bena);
+    assert_eq!(alle.len(), 3);
+
+    // Der Dienst lief weiter: Das neuere Fach bleibt dort, samt Freigabe.
+    w.ersetze(&sicherung);
+    assert!(!ab(&bena).hochgeladen, "auf dem Server liegt noch der heutige Stand");
+    assert_eq!(texte(&bena), alle);
+    let (konten, _) = hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap();
+    assert_eq!(konten[bena.kennung.als_str()].notizen.len(), 2);
+
+    // Der Dienst hatte das Fach verloren, und niemand glich seither ab.
+    let cloud = w.dienstdaten.join("cloud");
+    std::fs::remove_dir_all(&cloud).unwrap();
+    w.ersetze(&sicherung);
+    assert!(ab(&bena).hochgeladen);
+    assert_eq!(texte(&bena), alle);
+    let (konten, _) = hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap();
+    assert_eq!(konten[bena.kennung.als_str()].notizen.len(), 2, "die Freigabe geht neu hinauf");
+    ab(&bena);
+    assert!(!ab(&bena).hochgeladen, "danach ist Ruhe");
+}
+
+/// Der Server ist neu aufgesetzt, die Apps haben schon wieder abgeglichen,
+/// und erst dann kommt die Rück-Sicherung.
+#[test]
+fn eine_ruecksicherung_auf_einen_frischen_dienst_fuehrt_beides_zusammen() {
+    let w = starte();
+    let pc1 = spieler_mit_welt(&w, "bena");
+    let ab = |s: &Spieler| gleiche_ab_mit(&lage_fuer(&w, s, an(false)), jetzt()).unwrap().unwrap();
+    for (id, text) in [("n1", "Eins"), ("n2", "Zwei"), ("n3", "Drei")] {
+        schreibe_notizen(&pc1, vec![notiz(id, text, true)]);
+        ab(&pc1);
+    }
+    // Schon angemeldet, aber noch nie abgeglichen.
+    let pc2 = zweites_geraet(&w, "bena");
+    let sicherung = w.sicherung();
+    schreibe_notizen(&pc1, vec![notiz("n4", "Vier", true)]);
+    std::fs::remove_dir_all(w.dienstdaten.join("cloud")).unwrap();
+    // Auf dem frischen Server meldet sich zuerst ein neuer PC.
+    schreibe_notizen(&pc2, vec![notiz("n5", "Fünf", true)]);
+    ab(&pc2);
+    w.ersetze(&sicherung);
+    ab(&pc2);
+    assert_eq!(texte(&pc2), ["Drei", "Eins", "Fünf", "Zwei"], "die alten Notizen kommen dazu");
+    ab(&pc1);
+    ab(&pc2);
+    for s in [&pc1, &pc2] {
+        assert_eq!(texte(s), ["Drei", "Eins", "Fünf", "Vier", "Zwei"]);
+    }
+    // Löschen geht danach wieder wie sonst.
+    let b = bereich(&pc1);
+    let mut e = b.lese_ecke(&nutzer(&pc1)).unwrap();
+    e.notizen.retain(|n| n.id != "n1");
+    b.speichere_lese_ecke(&nutzer(&pc1), e).unwrap();
+    ab(&pc1);
+    ab(&pc2);
+    assert_eq!(texte(&pc2), ["Drei", "Fünf", "Vier", "Zwei"]);
+}
+
+/// War die Cloud zur Zeit der Sicherung unverschlüsselt, schaltet das
+/// Zurückspielen die Verschlüsselung nicht wieder aus.
+#[test]
+fn eine_ruecksicherung_schaltet_die_verschluesselung_nicht_aus() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    schreibe_notizen(&bena, vec![notiz("n1", "Von damals", true)]);
+    gleiche_ab_mit(&lage_fuer(&w, &bena, an(false)), jetzt()).unwrap();
+    let sicherung = w.sicherung();
+    for id in ["n2", "n3"] {
+        schreibe_notizen(&bena, vec![notiz(id, "Von heute", true)]);
+        gleiche_ab_mit(&lage_fuer(&w, &bena, an(true)), jetzt()).unwrap();
+    }
+    std::fs::remove_dir_all(w.dienstdaten.join("cloud")).unwrap();
+    w.ersetze(&sicherung);
+    let fach = || std::fs::read_to_string(w.dienstdaten.join("cloud").join(bena.kennung.als_str()).join("fach.json")).unwrap();
+    assert!(fach().contains("Von damals"));
+    gleiche_ab_mit(&lage_fuer(&w, &bena, an(true)), jetzt()).unwrap();
+    assert!(!fach().contains("Von damals"));
+}

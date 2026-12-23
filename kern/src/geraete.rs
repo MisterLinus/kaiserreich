@@ -231,6 +231,9 @@ pub struct Basis {
     /// Abgleich: Dieser Stand soll auf allen Geräten gelten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub zurueckgespielt: bool,
+    /// Aus welchem Zurückspielen auf dem Server der gemeinsame Stand kam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamm: Option<String>,
 }
 
 /// Hält einen Abgleich und den Rest der App auseinander: Jede Datei wird
@@ -880,19 +883,25 @@ impl Datenordner {
         })
     }
 
-    /// Steht der Server hinter dem letzten gemeinsamen Stand, wurde er neu
-    /// aufgesetzt oder auf eine Rück-Sicherung zurückgesetzt. Was dort fehlt
+    /// Steht der Server hinter dem letzten gemeinsamen Stand oder nennt er eine
+    /// andere Kennung (`stamm`), wurde er neu aufgesetzt oder auf eine
+    /// Rück-Sicherung zurückgesetzt. Was dort fehlt
     /// oder älter ist, hat dann kein anderes Gerät geändert: Es gilt wie nach
     /// dem Zurückspielen einer Sicherung der Stand dieses Geräts, und auch der
     /// Kasten geht neu hinauf.
-    pub fn beachte_ruecksprung(&self, fern_version: u64, wache: &Wache) -> Ergebnis<()> {
+    pub fn beachte_ruecksprung(&self, fern_version: u64, stamm: Option<&str>, wache: &Wache) -> Ergebnis<()> {
         self.schreibe_unter(wache, false, || {
             let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
-            if fern_version >= b.version || (b.zurueckgespielt && b.kasten.is_none()) {
+            let neuer_stamm = b.stamm.as_deref() != stamm;
+            if !neuer_stamm && (fern_version >= b.version || (b.zurueckgespielt && b.kasten.is_none())) {
                 return Ok(());
             }
-            b.zurueckgespielt = true;
-            b.kasten = None;
+            // Ein Gerät ohne gemeinsamen Stand holt wie sonst alles.
+            if b.version > 0 {
+                b.zurueckgespielt = true;
+                b.kasten = None;
+            }
+            b.stamm = stamm.map(str::to_string);
             self.speichere_geraetebasis(&b)
         })
     }

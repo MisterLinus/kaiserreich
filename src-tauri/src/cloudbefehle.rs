@@ -108,6 +108,8 @@ struct Fach {
     aus: bool,
     #[serde(default)]
     daten: Option<String>,
+    #[serde(default)]
+    stamm: Option<String>,
 }
 
 /// Wer gerade abgleicht und womit.
@@ -170,9 +172,14 @@ pub(crate) struct Abgleich {
 fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     let mut basis = l.daten.cloudbasis()?;
     let fach: Fach = l.weg.json("GET", "", None)?;
+    // Kommt das Fach aus einem anderen Zurückspielen als der letzte gemeinsame
+    // Stand oder steht es dahinter, wurde der Server zurückgesetzt oder neu
+    // aufgesetzt. Dann hat kein anderes Gerät gelöscht, was dort fehlt.
+    let ruecksprung = basis.zuletzt.is_some() && (fach.stamm != basis.stamm || fach.version < basis.version);
+    let anders = ruecksprung || fach.version != basis.version;
     let mut einstellung = l.einstellung.clone();
     // Ein anderes Gerät hat die Cloud ausgeschaltet: Das gilt für das Konto.
-    if fach.aus && fach.version != basis.version && !basis.eingeschaltet {
+    if fach.aus && anders && !basis.eingeschaltet {
         l.wache.unter(|| {
             let mut e = l.daten.lies_einstellungen()?;
             e.cloud.aus = true;
@@ -183,8 +190,9 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         return Ok(Some(Abgleich { aus: true, ..Abgleich::default() }));
     }
     // Hat ein anderes Gerät die Verschlüsselung umgestellt, gilt das hier auch,
-    // außer jemand hat sie an diesem Gerät selbst umgestellt.
-    if fach.daten.is_some() && fach.version != basis.version && einstellung.verschluesselt == basis.verschluesselt && fach.verschluesselt != basis.verschluesselt {
+    // außer jemand hat sie an diesem Gerät selbst umgestellt. Ein
+    // zurückgesetzter Server schaltet sie nie aus.
+    if fach.daten.is_some() && anders && (fach.verschluesselt || !ruecksprung) && einstellung.verschluesselt == basis.verschluesselt && fach.verschluesselt != basis.verschluesselt {
         einstellung.verschluesselt = fach.verschluesselt;
         l.wache.unter(|| {
             let mut e = l.daten.lies_einstellungen()?;
@@ -196,9 +204,9 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     let lokal = l.daten.cloudstand(&l.wer, &basis.stand)?;
     let entpackt = fach.daten.as_deref().and_then(|d| l.bund.entpacke(fach.verschluesselt, d));
     let gemischt = match &entpackt {
-        Some(e) if fach.version != basis.version => {
+        Some(e) if anders => {
             let fern = l.bund.fern_stand(e, &basis.stand);
-            let mut gemeinsam = basis.stand.clone();
+            let mut gemeinsam = if ruecksprung { cloud::noch_gemeinsam(&basis.stand, &fern) } else { basis.stand.clone() };
             // Ein Gerät, das noch nie abgeglichen hat, übernimmt die Einstellungen
             // aus der Cloud: Seine eigenen sind nur die Vorgaben.
             if basis.zuletzt.is_none() {
@@ -226,7 +234,12 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         version = w["version"].as_u64().unwrap_or(fach.version + 1);
         basis.eingeschaltet = false;
     }
+    if ruecksprung {
+        // Auch die Freigabe dort ist vielleicht die von damals.
+        basis.freigabe_gesendet = false;
+    }
     basis.version = version;
+    basis.stamm = fach.stamm;
     // Gemeinsam ist nur, was wirklich in der Cloud steht: „Nur für mich“, die
     // zu Hause blieben, zählen nicht, sonst gälten sie später als gelöscht.
     basis.stand = soll;
@@ -293,7 +306,7 @@ fn hat_fremdes(zustand: &Zustand) -> Result<bool, Fehler> {
     }
     let w: Value = l.weg.json("GET", "/stand", None)?;
     let basis = l.daten.cloudbasis()?;
-    Ok(w["version"].as_u64().unwrap_or(0) != basis.version || basis.zuletzt.is_none())
+    Ok(w["version"].as_u64().unwrap_or(0) != basis.version || w["stamm"].as_str() != basis.stamm.as_deref() || basis.zuletzt.is_none())
 }
 
 /// Sagt der Oberfläche, was sich durch die Cloud geändert hat.

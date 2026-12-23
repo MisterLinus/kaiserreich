@@ -225,7 +225,8 @@
                 {:else if u.kann_ersetzen}
                   <span class="klein">
                     Auf dem Server liegen schon Daten. Sie werden dort beiseitegelegt und bleiben 30 Tage erhalten. Danach gilt für alle der
-                    Stand vom {wann(r.zeit)}.
+                    Stand vom {wann(r.zeit)}; neuere Notizen und Einstellungen in der Cloud bleiben. Solange die Übertragung läuft, erreichen
+                    die Spieler den Server nicht.
                   </span>
                   <Knopf art="gefahr" onclick={() => spieleZurueck(r.datei, true)} disabled={arbeitet !== ""}>Ja, beiseitelegen und zurückspielen</Knopf>
                 {:else}
