@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use crate::ablage;
 use crate::archiv;
 use crate::artikel::kopf::jetzt;
 use crate::dateiname::freier_pfad;
@@ -89,6 +90,15 @@ pub enum Form {
     /// Verschlüsselte Dateien werden entschlüsselt, der Admin-Schutz bleibt
     /// draußen. Der Export lässt sich dann ohne Kaiserreich öffnen.
     Klartext,
+}
+
+/// Eine Datei, die nur während des Exports neben ihm liegt.
+struct Zwischendatei(PathBuf);
+
+impl Drop for Zwischendatei {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// Zählt mit, was aus einer Datei gelesen wird, und bricht auf Wunsch ab.
@@ -173,6 +183,8 @@ impl Datenordner {
         let hilfsdatei = zielordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()));
         let archivfehler = |e: zip::result::ZipError| Fehler::Archiv { pfad: ziel.clone(), grund: e.to_string() };
 
+        let eigener = self.schluessel_kennung();
+
         let mut schreiben = || -> Ergebnis<()> {
             let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
             let mut zip = ZipWriter::new(std::io::BufWriter::with_capacity(PUFFER, datei));
@@ -180,7 +192,17 @@ impl Datenordner {
             let mut fertig: u64 = 0;
             melde(0, umfang);
             for d in &dateien {
-                let verschluesselt = krypto::datei_ist_verschluesselt(&d.pfad);
+                let mut verschluesselt = krypto::datei_ist_verschluesselt(&d.pfad);
+                // In einem Speicherplatz sind auch die Texte im Archiv einzeln
+                // verschlüsselt. Er wird dafür neben dem Export neu gepackt.
+                let mut kopie = None;
+                if form == Form::Klartext && crate::staende::ist_platzarchiv(&d.rel) && (verschluesselt || archiv::hat_verschluesseltes(&d.pfad)?) {
+                    let k = kopie.insert(Zwischendatei(zielordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu()))));
+                    ablage::uebernimm(&d.pfad, &k.0, ablage::Zustand::Offen)?;
+                    archiv::mache_offen(&k.0, eigener, Some(abbruch))?;
+                    verschluesselt = false;
+                }
+                let pfad = kopie.as_ref().map_or(&d.pfad, |k| &k.0);
                 if verschluesselt && form == Form::Klartext {
                     let art = SimpleFileOptions::default()
                         .compression_method(if ist_dicht(&d.rel) { CompressionMethod::Stored } else { CompressionMethod::Deflated })
@@ -206,7 +228,7 @@ impl Datenordner {
                     .compression_method(if dicht { CompressionMethod::Stored } else { CompressionMethod::Deflated })
                     .large_file(d.groesse >= 0xffff_0000);
                 zip.start_file(d.rel.as_str(), art).map_err(archivfehler)?;
-                let mut quelle = fs::File::open(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
+                let mut quelle = fs::File::open(pfad).map_err(Fehler::datei(&d.pfad))?;
                 loop {
                     if abbruch.load(Ordering::Relaxed) {
                         return Err(Fehler::Abgebrochen);
@@ -375,5 +397,44 @@ mod tests {
         let export = daten.exportiere_als(Form::Klartext, &tmp.path().join("Exporte"), &[], &AtomicBool::new(false), &mut |_, _| {}).unwrap();
         assert!(!export.klartext);
         assert!(!export.datei.to_string_lossy().contains("unverschluesselt"));
+    }
+
+    #[test]
+    fn speicherplaetze_im_klartext_export_lassen_sich_laden() {
+        let (tmp, daten) = aufbau();
+        let (anmeldung, _) = daten.richte_schutz_ein_mit("Rabe mit Krone 1252", krypto::Kosten::PROBE, krypto::Kosten::PROBE).unwrap();
+        daten.schliesse_auf(&anmeldung);
+        daten.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let welt = daten.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+        for platz in 1..=5 {
+            welt.speichere_auf_platz(platz, "Vor dem Umbau").unwrap();
+        }
+        let zip = welt.ordner.join("speicherplaetze/platz-1.zip");
+        let vorher = fs::read(&zip).unwrap();
+        let ziel = tmp.path().join("Exporte");
+        let export = daten.exportiere_als(Form::Klartext, &ziel, &[], &AtomicBool::new(false), &mut |f, g| assert!(f <= g)).unwrap();
+        assert_eq!(fs::read(&zip).unwrap(), vorher, "im Datenordner bleibt der Platz verschlüsselt");
+        assert_eq!(fs::read_dir(&ziel).unwrap().count(), 1, "keine Zwischendatei bleibt zurück");
+
+        // Der Export ergibt einen Datenordner ohne Schutz, dessen Plätze laden.
+        let neu = Datenordner::neu(tmp.path().join("Neu"));
+        archiv::entpacke_strom(&export.datei, &neu.wurzel, &|_| true, &mut |_| {}).unwrap();
+        let welt = neu.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+        for platz in 1..=5 {
+            assert!(!archiv::hat_verschluesseltes(&welt.ordner.join(format!("speicherplaetze/platz-{platz}.zip"))).unwrap());
+            fs::write(welt.artikel_ordner().join("Kaiser.md"), "anders").unwrap();
+            welt.lade_von_platz(platz).unwrap();
+            assert_eq!(fs::read_to_string(welt.artikel_ordner().join("Kaiser.md")).unwrap(), "Der Kaiser. ".repeat(5000));
+        }
+
+        // Scheitert es mittendrin, bleibt nichts Offenes liegen.
+        for n in 0..5 {
+            crate::ablage::scheitere_nach(Some(n));
+            let ergebnis = daten.exportiere_als(Form::Klartext, &ziel, &[], &AtomicBool::new(false), &mut |_, _| {});
+            crate::ablage::scheitere_nach(None);
+            assert!(ergebnis.is_err());
+            assert_eq!(fs::read_dir(&ziel).unwrap().count(), 1);
+        }
+        daten.schliesse_ab();
     }
 }

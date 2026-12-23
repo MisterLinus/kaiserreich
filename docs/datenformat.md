@@ -295,10 +295,16 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
   getauscht. Scheitert ein Schritt, etwa weil der Datenträger voll ist, bleibt
   der vorige Stand ganz erhalten. Vor dem ersten Schritt legt der Tausch dort
   `plan.json` ab (`neu`: was an seinen Platz kommt, `entfernen`: was
-  verschwindet). Bricht die App mittendrin ab, liegen in `alt/` die
+  verschwindet, seit 0.4.9 auch `vorher`: was es davon schon gab). Bricht die App mittendrin ab, liegen in `alt/` die
   verdrängten Dateien und in `neu/` die noch nicht getauschten. Beim nächsten
   Start fragt die App, ob sie zurückholen oder (nur mit Plan) zu Ende führen
-  soll.
+  soll. Beides verschiebt nur zwischen `neu/` und `alt/` und lässt sich nach
+  einem Fehler wiederholen. Beim Zurückholen verschwindet nur, was es laut
+  `vorher` noch nicht gab; fehlt die Angabe, bleibt eine Datei ohne Gegenstück
+  in `alt/` stehen. Nach einem gelungenen Tausch heißt der Nebenordner zuerst
+  in einem Schritt `.app/erledigt-<Kennung>` und wird dann gelöscht. Geht das
+  Umbenennen nicht, zeigt eine Datei `fertig` darin, dass er erledigt ist.
+  Reste löscht die App später.
 - Passt die Verschlüsselung einer Sicherung nicht zum Datenordner, gleicht
   die App beim Zurückspielen an: In einer verschlüsselten Welt landet nichts
   offen, ohne Verschlüsselung kommt alles offen zurück. Wird der Admin-Schutz
@@ -333,7 +339,8 @@ unter `[export]` in `einstellungen.toml`.
 Ist die Verschlüsselung an, lässt sich wahlweise **unverschlüsselt** exportieren.
 Das verlangt das Admin-Passwort. Die Datei heißt dann
 `Kaiserreich-Export-JJJJMMTT-HHMMSS-unverschluesselt.zip`, alle Inhalte stehen
-im Klartext darin und `schutz.toml` fehlt. Entpackt ergibt sie einen
+im Klartext darin und `schutz.toml` fehlt. Auch die Archive der Speicherplätze
+packt die App dafür neu, ohne Verschlüsselung. Entpackt ergibt sie einen
 Datenordner ohne Admin-Schutz. Im Datenordner selbst ändert der Export nichts.
 Die letzte Wahl steht als `klartext` unter `[export]`.
 
@@ -757,6 +764,15 @@ und Exporte.
 - **Arbeitsbereich:** `<Arbeitsbereich>/speicherplaetze/platz-N.zip` mit allen
   Textdateien des Arbeitsbereichs und einem Beleg `speicherplatz.toml`. Medien
   sind nicht enthalten. Beim Laden behält der Arbeitsbereich Name und Kennung.
+  Die Dateien liegen im Archiv so, wie sie auf der Platte lagen, also bei
+  eingeschalteter Verschlüsselung verschlüsselt. Wird die Verschlüsselung
+  ausgeschaltet oder der Admin-Schutz entfernt, packt die App jedes Archiv neu,
+  auch im Papierkorb: erst als Datei daneben, dann in einem Schritt an seinen
+  Platz. Vor dem Laden prüft sie jede Datei im Archiv. Lässt sich eine nicht
+  lesen, sagt sie das und ändert nichts. Geladen wird über denselben
+  Nebenordner wie beim Zurückspielen, ganz oder gar nicht. Einen Platz, dessen
+  Schlüssel es nicht mehr gibt, zeigt sie mit Namen und Hinweis; laden lässt er
+  sich nicht.
 
 ## Die zwei Grundpfeiler
 

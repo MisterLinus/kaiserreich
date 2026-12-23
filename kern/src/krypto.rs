@@ -289,6 +289,14 @@ pub fn schluessel_bekannt(kopf: &[u8]) -> bool {
     leseschluessel(&id).is_some()
 }
 
+/// Zu welchem Schlüssel ein verschlüsselter Inhalt gehört. `kopf` ist sein Anfang.
+pub(crate) fn schluessel_von(kopf: &[u8]) -> Option<SchluesselId> {
+    if !hat_kopf(kopf) {
+        return None;
+    }
+    kopf[MAGIE.len()..MAGIE.len() + 8].try_into().ok()
+}
+
 /// Ob die Datei an diesem Pfad verschlüsselt ist.
 pub fn datei_ist_verschluesselt(pfad: &Path) -> bool {
     let mut kopf = [0u8; KOPF];

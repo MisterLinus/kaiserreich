@@ -88,6 +88,9 @@ pub enum Fehler {
     #[error("Der Speicherplatz {0} ist leer oder es gibt ihn nicht.")]
     SpeicherplatzFehlt(u8),
 
+    #[error("Speicherplatz {0} lässt sich nicht mehr lesen: Seine Texte sind mit einem früheren Admin-Schutz verschlüsselt, den es hier nicht mehr gibt. Der Arbeitsbereich bleibt, wie er ist.")]
+    SpeicherplatzUnlesbar(u8),
+
     #[error("Die Effektdatei {pfad} ist nicht lesbar: {grund}")]
     Effektdatei { pfad: PathBuf, grund: String },
 
@@ -357,6 +360,7 @@ impl Fehler {
             Fehler::PapierkorbFehlt => "papierkorb_fehlt",
             Fehler::NichtLoeschbar => "nicht_loeschbar",
             Fehler::SpeicherplatzFehlt(_) => "speicherplatz_fehlt",
+            Fehler::SpeicherplatzUnlesbar(_) => "speicherplatz_unlesbar",
             Fehler::DatenortFest { .. } => "datenort_fest",
             Fehler::Fenster { .. } => "fenster",
             Fehler::Gesperrt => "gesperrt",

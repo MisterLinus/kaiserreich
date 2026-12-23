@@ -10,6 +10,14 @@
 //!
 //! Die Nebenordner liegen unter `.app` im Datenordner. Dieser Ordner kommt
 //! in keine Sicherung und keinen Export.
+//!
+//! Ist ein Tausch fertig, bekommt sein Ordner zuerst in einem Schritt einen
+//! anderen Namen (`erledigt-…`) und wird erst dann gelöscht. So gilt ein
+//! Tausch, bei dem nur das Aufräumen hängt, nie als halb.
+//!
+//! Auch das Auflösen eines halben Tauschs verschiebt nur und löscht nichts:
+//! Was seinen Platz verlässt, liegt danach im anderen Nebenordner. Scheitert
+//! es unterwegs, lässt es sich beliebig oft neu versuchen, in beide Richtungen.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,11 +32,19 @@ const VORSATZ: &str = "tausch-";
 /// Was ein Tausch vorhat, bevor er die erste Datei bewegt. Bricht die App
 /// mittendrin ab, lässt sich damit jeder Schritt zurück- oder zu Ende führen.
 const PLAN: &str = "plan.json";
+/// So beginnt der Ordner eines fertigen Tauschs, bis er gelöscht ist.
+const ERLEDIGT: &str = "erledigt-";
+/// Ließ sich der Ordner nicht umbenennen, sagt diese Datei darin dasselbe.
+const FERTIG: &str = "fertig";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Plan {
     neu: Vec<String>,
     entfernen: Vec<String>,
+    /// Was aus `neu` vor dem Tausch schon da war. Pläne von früher nennen es
+    /// nicht; dann bleibt im Zweifel jede Datei stehen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vorher: Option<Vec<String>>,
 }
 
 /// Ein Tausch, der nicht zu Ende kam, etwa wegen eines Stromausfalls.
@@ -54,6 +70,9 @@ fn dateien(ordner: &Path) -> Vec<archiv::Datei> {
 /// Ob ein Tausch-Ordner einen halben Stand hinterlassen hat: Es liegt
 /// Verdrängtes da, oder sein Plan zeigt, dass schon Neues an seinem Platz ist.
 fn ist_offen(ordner: &Path) -> bool {
+    if ordner.join(FERTIG).is_file() {
+        return false;
+    }
     if !dateien(&ordner.join("alt")).is_empty() {
         return true;
     }
@@ -99,8 +118,69 @@ fn setze(von: &Path, nach: &Path) -> Ergebnis<()> {
     fs::rename(von, nach).map_err(Fehler::datei(nach))
 }
 
+/// Verschiebt `hier` nach `ablage`, dann `ersatz` an den freien Platz. Geht
+/// das Zweite nicht, kommt das Erste zurück.
+fn wechsle(hier: &Path, ablage: &Path, ersatz: &Path) -> Ergebnis<()> {
+    setze(hier, ablage)?;
+    setze(ersatz, hier).inspect_err(|_| {
+        let _ = fs::rename(ablage, hier);
+    })
+}
+
+/// Erklärt einen Tausch für fertig und räumt seinen Ordner weg. Gelöscht wird
+/// erst, wenn er nicht mehr als offen gelten kann.
+fn raeume_fertigen_weg(ordner: &Path) {
+    let name = ordner.file_name().unwrap_or_default().to_string_lossy();
+    let erledigt = ordner.with_file_name(format!("{ERLEDIGT}{name}"));
+    // Hält gerade ein anderes Programm eine Datei darin offen, lässt Windows
+    // das Umbenennen nicht zu. Meist ist das nach einem Augenblick vorbei.
+    for versuch in 0..5 {
+        if versuch > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        if fs::rename(ordner, &erledigt).is_ok() {
+            let _ = fs::remove_dir_all(&erledigt);
+            return;
+        }
+    }
+    if fs::write(ordner.join(FERTIG), b"").is_ok() {
+        loesche_markierten(ordner);
+    }
+}
+
+/// Löscht einen Ordner mit der Datei [`FERTIG`]; sie selbst geht zuletzt.
+fn loesche_markierten(ordner: &Path) {
+    let _ = fs::remove_dir_all(ordner.join("alt"));
+    let _ = fs::remove_dir_all(ordner.join("neu"));
+    if !ordner.join("alt").exists() && !ordner.join("neu").exists() {
+        let _ = fs::remove_file(ordner.join(PLAN));
+        let _ = fs::remove_dir_all(ordner);
+    }
+}
+
+/// Räumt weg, was von fertigen Tauschen noch daliegt. Offene bleiben.
+pub fn raeume_reste(wurzel: &Path) {
+    let app = wurzel.join(".app");
+    let mut etwas = false;
+    for e in fs::read_dir(&app).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(ERLEDIGT) {
+            etwas = true;
+            let _ = fs::remove_dir_all(e.path());
+        } else if name.starts_with(VORSATZ) && e.path().join(FERTIG).is_file() {
+            etwas = true;
+            loesche_markierten(&e.path());
+        }
+    }
+    if etwas {
+        let _ = fs::remove_dir(app);
+    }
+}
+
 /// Löst einen offenen Tausch auf. `zurueck`: Der vorige Stand kommt
-/// vollständig zurück, und alles Neue verschwindet. Sonst wird der Tausch zu
+/// vollständig zurück, und was laut Plan vorher nicht da war, verschwindet.
+/// Sagt ein Plan von früher das nicht, bleibt eine Datei ohne Gegenstück in
+/// `alt` stehen: Es könnte die alte sein. Sonst wird der Tausch zu
 /// Ende geführt (nur mit Plan). Danach ist der Datenordner wieder in einem
 /// ganzen Stand.
 pub fn loese(wurzel: &Path, id: &str, zurueck: bool) -> Ergebnis<()> {
@@ -117,9 +197,12 @@ pub fn loese(wurzel: &Path, id: &str, zurueck: bool) -> Ergebnis<()> {
                 if neu.join(rel).is_file() || !hier.is_file() {
                     continue;
                 }
-                match alt.join(rel) {
-                    a if a.is_file() => setze(&a, &hier)?,
-                    _ => fs::remove_file(&hier).map_err(Fehler::datei(&hier))?,
+                ablage::probe_scheitern().map_err(Fehler::datei(&hier))?;
+                let a = alt.join(rel);
+                if a.is_file() {
+                    wechsle(&hier, &neu.join(rel), &a)?;
+                } else if p.vorher.as_ref().is_some_and(|v| !v.contains(rel)) {
+                    setze(&hier, &neu.join(rel))?;
                 }
             }
         }
@@ -133,7 +216,14 @@ pub fn loese(wurzel: &Path, id: &str, zurueck: bool) -> Ergebnis<()> {
             ));
         };
         for d in dateien(&neu) {
-            setze(&d.pfad, &wurzel.join(&d.rel))?;
+            ablage::probe_scheitern().map_err(Fehler::datei(&d.pfad))?;
+            let (hier, dort) = (wurzel.join(&d.rel), alt.join(&d.rel));
+            // Liegt hier noch die alte Datei, kommt sie erst beiseite.
+            if hier.is_file() && !dort.is_file() {
+                wechsle(&hier, &dort, &d.pfad)?;
+            } else {
+                setze(&d.pfad, &hier)?;
+            }
         }
         // Unterscheidet sich ein Name nur in Groß- und Kleinschreibung von
         // einem neuen, ist es unter Windows dieselbe Datei: Sie bleibt.
@@ -151,7 +241,8 @@ pub fn loese(wurzel: &Path, id: &str, zurueck: bool) -> Ergebnis<()> {
         }
     }
     ablage::vermerke_aenderung();
-    fs::remove_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+    raeume_fertigen_weg(&ordner);
+    raeume_reste(wurzel);
     let _ = fs::remove_dir(wurzel.join(".app"));
     Ok(())
 }
@@ -165,6 +256,7 @@ impl Tausch {
     /// Legt die Nebenordner an. Reste eines früheren, abgebrochenen
     /// Tauschs, in denen nichts Verdrängtes liegt, räumt er dabei weg.
     pub(crate) fn beginne(wurzel: &Path) -> Ergebnis<Self> {
+        raeume_reste(wurzel);
         let app = wurzel.join(".app");
         for alt in fs::read_dir(&app).into_iter().flatten().flatten() {
             let name = alt.file_name().to_string_lossy().into_owned();
@@ -202,6 +294,7 @@ impl Tausch {
         let plan = Plan {
             neu: neu.iter().map(|d| d.rel.clone()).collect(),
             entfernen: entfernen.to_vec(),
+            vorher: Some(neu.iter().filter(|d| self.wurzel.join(&d.rel).is_file()).map(|d| d.rel.clone()).collect()),
         };
         ablage::schreibe_atomar(
             &self.ordner.join(PLAN),
@@ -255,7 +348,7 @@ impl Tausch {
             }
             return Err(fehler);
         }
-        let _ = fs::remove_dir_all(&self.ordner);
+        raeume_fertigen_weg(&self.ordner);
         // Hat erst der Tausch den Ordner .app angelegt, verschwindet er wieder.
         if let Some(app) = self.ordner.parent() {
             let _ = fs::remove_dir(app);
@@ -348,6 +441,7 @@ mod tests {
             let plan = Plan {
                 neu: vec!["a/eins.md".into(), "drei.md".into()],
                 entfernen: vec!["weg.md".into()],
+                vorher: Some(vec!["a/eins.md".into()]),
             };
             fs::write(t.join(PLAN), serde_json::to_string(&plan).unwrap()).unwrap();
         }
@@ -404,6 +498,7 @@ mod tests {
         let plan = Plan {
             neu: vec!["ähre.md".into()],
             entfernen: vec!["weg.md".into(), "Ähre.md".into()],
+            vorher: None,
         };
         fs::write(t.join(PLAN), serde_json::to_string(&plan).unwrap()).unwrap();
         loese(&w, &id, false).unwrap();
@@ -472,11 +567,166 @@ mod tests {
         let plan = Plan {
             neu: vec!["eins.md".into(), "zwei.md".into()],
             entfernen: vec![],
+            vorher: Some(vec![]),
         };
         fs::write(t.join(PLAN), serde_json::to_string(&plan).unwrap()).unwrap();
         drop(Tausch::beginne(&w).unwrap());
         assert_eq!(offene(&w).len(), 1);
         loese(&w, &format!("{VORSATZ}nur-neu"), true).unwrap();
         assert!(!w.join("eins.md").exists() && !w.join("zwei.md").exists());
+    }
+
+    /// Ein ganzer Tausch, bei dem nur das Aufräumen fehlt: a und b haben eine
+    /// neue Fassung, c ist neu, weg ist verdrängt.
+    fn getauscht_ohne_aufraeumen(w: &Path, vorher: Option<Vec<String>>) -> String {
+        let t = w.join(".app").join(format!("{VORSATZ}ganz"));
+        fs::create_dir_all(t.join("alt")).unwrap();
+        fs::create_dir_all(t.join("neu")).unwrap();
+        for (rel, text) in [("a.md", "alt a"), ("b.md", "alt b"), ("weg.md", "alt weg")] {
+            fs::write(t.join("alt").join(rel), text).unwrap();
+        }
+        for rel in ["a.md", "b.md", "c.md"] {
+            fs::write(w.join(rel), format!("neu {rel}")).unwrap();
+        }
+        let plan = Plan { neu: vec!["a.md".into(), "b.md".into(), "c.md".into()], entfernen: vec!["weg.md".into()], vorher };
+        fs::write(t.join(PLAN), serde_json::to_string(&plan).unwrap()).unwrap();
+        format!("{VORSATZ}ganz")
+    }
+
+    /// Zweimal zurückholen mit einem Fehler dazwischen, an jeder Stelle:
+    /// Keine Datei geht verloren, und auch „zu Ende führen“ geht danach noch.
+    #[test]
+    fn zurueckholen_mit_fehler_dazwischen_verliert_nichts() {
+        for nach in 0..3 {
+            for dann_zurueck in [true, false] {
+                let tmp = tempfile::tempdir().unwrap();
+                let w = tmp.path().join("Daten");
+                let id = getauscht_ohne_aufraeumen(&w, Some(vec!["a.md".into(), "b.md".into()]));
+                ablage::scheitere_nach(Some(nach));
+                let erster = loese(&w, &id, true);
+                ablage::scheitere_nach(None);
+                assert!(erster.is_err());
+                assert_eq!(offene(&w).len(), 1);
+                loese(&w, &id, dann_zurueck).unwrap();
+                if dann_zurueck {
+                    assert_eq!([lies(&w.join("a.md")), lies(&w.join("b.md")), lies(&w.join("weg.md"))], ["alt a", "alt b", "alt weg"]);
+                    assert!(!w.join("c.md").exists(), "was vorher nicht da war, verschwindet");
+                } else {
+                    assert_eq!([lies(&w.join("a.md")), lies(&w.join("b.md")), lies(&w.join("c.md"))], ["neu a.md", "neu b.md", "neu c.md"]);
+                    assert!(!w.join("weg.md").exists());
+                }
+                assert!(!w.join(".app").exists());
+            }
+        }
+    }
+
+    /// Zu Ende führen, Fehler, dann doch zurück: Auch das verliert nichts.
+    #[test]
+    fn zu_ende_fuehren_mit_fehler_dazwischen_laesst_sich_zuruecknehmen() {
+        for nach in 0..2 {
+            let tmp = tempfile::tempdir().unwrap();
+            let w = tmp.path().join("Daten");
+            let t = w.join(".app").join(format!("{VORSATZ}anfang"));
+            fs::create_dir_all(t.join("neu")).unwrap();
+            fs::create_dir_all(t.join("alt")).unwrap();
+            fs::write(t.join("alt/weg.md"), "alt weg").unwrap();
+            for rel in ["a.md", "b.md"] {
+                fs::write(w.join(rel), format!("alt {rel}")).unwrap();
+                fs::write(t.join("neu").join(rel), format!("neu {rel}")).unwrap();
+            }
+            let plan = Plan { neu: vec!["a.md".into(), "b.md".into()], entfernen: vec!["weg.md".into()], vorher: Some(vec!["a.md".into(), "b.md".into()]) };
+            fs::write(t.join(PLAN), serde_json::to_string(&plan).unwrap()).unwrap();
+            let id = format!("{VORSATZ}anfang");
+            ablage::scheitere_nach(Some(nach));
+            let erster = loese(&w, &id, false);
+            ablage::scheitere_nach(None);
+            assert!(erster.is_err());
+            loese(&w, &id, true).unwrap();
+            assert_eq!([lies(&w.join("a.md")), lies(&w.join("b.md")), lies(&w.join("weg.md"))], ["alt a.md", "alt b.md", "alt weg"]);
+        }
+    }
+
+    /// Eine wirklich gesperrte Datei, wie von einem Virenscanner.
+    #[cfg(windows)]
+    #[test]
+    fn eine_gesperrte_datei_haelt_das_zurueckholen_nur_auf() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("Daten");
+        let id = getauscht_ohne_aufraeumen(&w, Some(vec!["a.md".into(), "b.md".into()]));
+        let gesperrt = fs::OpenOptions::new().read(true).share_mode(1).open(w.join("b.md")).unwrap();
+        assert!(loese(&w, &id, true).is_err());
+        assert_eq!(lies(&w.join("a.md")), "alt a");
+        drop(gesperrt);
+        loese(&w, &id, true).unwrap();
+        assert_eq!([lies(&w.join("a.md")), lies(&w.join("b.md"))], ["alt a", "alt b"]);
+    }
+
+    /// Hängt nach einem gelungenen Tausch nur das Aufräumen, gilt er nicht
+    /// als offen. Der Rest verschwindet beim nächsten Mal.
+    #[cfg(windows)]
+    #[test]
+    fn haengt_nur_das_aufraeumen_gilt_der_tausch_als_fertig() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("Daten");
+        let id = getauscht_ohne_aufraeumen(&w, Some(vec!["a.md".into(), "b.md".into()]));
+        let ordner = w.join(".app").join(&id);
+        let gesperrt = fs::OpenOptions::new().read(true).share_mode(1).open(ordner.join("alt/b.md")).unwrap();
+        raeume_fertigen_weg(&ordner);
+        assert!(ordner.join("alt/b.md").exists(), "die gesperrte Datei liegt noch da");
+        assert!(offene(&w).is_empty(), "trotzdem wird nichts zum Zurückholen angeboten");
+        drop(gesperrt);
+        raeume_reste(&w);
+        assert!(!w.join(".app").exists());
+        assert_eq!(lies(&w.join("a.md")), "neu a.md");
+    }
+
+    #[test]
+    fn reste_fertiger_tausche_verschwinden_offene_bleiben() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("Daten");
+        let id = getauscht_ohne_aufraeumen(&w, None);
+        let rest = w.join(".app").join(format!("{ERLEDIGT}{VORSATZ}frueher"));
+        fs::create_dir_all(rest.join("alt")).unwrap();
+        fs::write(rest.join("alt/x.md"), "x").unwrap();
+        assert_eq!(offene(&w).len(), 1);
+        drop(Tausch::beginne(&w).unwrap());
+        assert!(!rest.exists());
+        assert_eq!(offene(&w)[0].id, id);
+    }
+
+    /// Pläne von früher sagen nicht, was vorher da war. Eine Datei ohne
+    /// Gegenstück könnte die alte sein und bleibt darum stehen.
+    #[test]
+    fn ein_plan_von_frueher_loescht_nichts_ohne_gegenstueck() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("Daten");
+        let id = getauscht_ohne_aufraeumen(&w, None);
+        // a ist schon beim ersten Versuch zurückgekommen.
+        fs::rename(w.join(".app").join(&id).join("alt/a.md"), w.join("a.md")).unwrap();
+        let text = fs::read_to_string(w.join(".app").join(&id).join(PLAN)).unwrap();
+        assert!(!text.contains("vorher"));
+        loese(&w, &id, true).unwrap();
+        assert_eq!([lies(&w.join("a.md")), lies(&w.join("b.md")), lies(&w.join("c.md"))], ["alt a", "alt b", "neu c.md"]);
+    }
+
+    #[test]
+    fn der_plan_nennt_was_vorher_da_war() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("Daten");
+        fs::create_dir_all(&w).unwrap();
+        fs::write(w.join("eins.md"), "alt").unwrap();
+        let t = Tausch::beginne(&w).unwrap();
+        fs::write(t.platz("eins.md"), "neu").unwrap();
+        fs::write(t.platz("zwei.md"), "neu").unwrap();
+        let ordner = t.ordner.clone();
+        // Der Plan liegt schon da, wenn der erste Schritt scheitert.
+        ablage::scheitere_nach(Some(1));
+        fs::create_dir_all(ordner.join("alt")).unwrap();
+        fs::write(ordner.join("alt/halt.md"), "damit der Ordner liegen bleibt").unwrap();
+        assert!(t.vollziehe(&[]).is_err());
+        ablage::scheitere_nach(None);
+        assert_eq!(lies_plan(&ordner).unwrap().vorher, Some(vec!["eins.md".to_string()]));
     }
 }

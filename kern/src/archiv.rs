@@ -279,7 +279,20 @@ pub fn entpacke_strom_nach(archiv: &Path, ziel: &Path, schreibort: &Path, nimm: 
 
 /// Liest eine einzelne Datei aus dem Archiv. Fehlt sie, kommt nichts zurück.
 pub fn lies_eintrag(archiv: &Path, name: &str) -> Ergebnis<Option<Vec<u8>>> {
+    lies_eintrag_aus(&mut oeffne(archiv)?, archiv, name)
+}
+
+/// Wie [`lies_eintrag`], für mehrere Dateien auf einmal.
+pub(crate) fn lies_eintraege<const N: usize>(archiv: &Path, namen: [&str; N]) -> Ergebnis<[Option<Vec<u8>>; N]> {
     let mut zip = oeffne(archiv)?;
+    let mut aus = [const { None }; N];
+    for (platz, name) in aus.iter_mut().zip(namen) {
+        *platz = lies_eintrag_aus(&mut zip, archiv, name)?;
+    }
+    Ok(aus)
+}
+
+fn lies_eintrag_aus(zip: &mut ZipArchive<Quelle>, archiv: &Path, name: &str) -> Ergebnis<Option<Vec<u8>>> {
     let mut eintrag = match zip.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
@@ -290,24 +303,133 @@ pub fn lies_eintrag(archiv: &Path, name: &str) -> Ergebnis<Option<Vec<u8>>> {
     Ok(Some(inhalt))
 }
 
-/// Packt das Archiv nach `ziel` aus und ersetzt dort gleichnamige Dateien.
-/// Namen in `ausser` bleiben im Archiv. Einträge, die aus `ziel` hinaus
-/// zeigen, werden übergangen. Liefert die Pfade der ausgepackten Dateien.
-pub fn entpacke(archiv: &Path, ziel: &Path, ausser: &[&str]) -> Ergebnis<Vec<String>> {
+/// Liest jede Datei des Archivs einmal ganz und reicht sie weiter, so wie sie
+/// darin liegt. Dabei prüft es die Prüfsummen. Ein Fehler von `sieh` beendet
+/// das Lesen.
+pub fn sieh_durch(archiv: &Path, sieh: &mut dyn FnMut(&str, Vec<u8>) -> Ergebnis<()>) -> Ergebnis<()> {
     let mut zip = oeffne(archiv)?;
-    let mut namen = Vec::new();
     for i in 0..zip.len() {
         let mut eintrag = zip.by_index(i).map_err(archivfehler(archiv))?;
-        if eintrag.is_dir() || ausser.contains(&eintrag.name()) {
+        if eintrag.is_dir() {
             continue;
         }
-        let Some(rel) = eintrag.enclosed_name() else { continue };
+        let name = eintrag.name().to_string();
+        let kaputt = |grund: String| Fehler::Archiv { pfad: archiv.to_path_buf(), grund };
+        if eintrag.enclosed_name().is_none() {
+            return Err(kaputt(format!("„{name}“ zeigt aus dem Ordner hinaus")));
+        }
         let mut inhalt = Vec::new();
-        eintrag.read_to_end(&mut inhalt).map_err(|e| Fehler::Archiv { pfad: archiv.to_path_buf(), grund: e.to_string() })?;
-        ablage::schreibe_atomar(&ziel.join(&rel), &inhalt)?;
-        namen.push(eintrag.name().to_string());
+        eintrag.read_to_end(&mut inhalt).map_err(|e| kaputt(format!("„{name}“ ist beschädigt ({e})")))?;
+        sieh(&name, inhalt)?;
     }
-    Ok(namen)
+    Ok(())
+}
+
+/// Der Anfang eines Eintrags, gerade so viel, dass sich eine Verschlüsselung zeigt.
+fn anfang(zip: &mut ZipArchive<Quelle>, i: usize) -> Vec<u8> {
+    let mut kopf = Vec::new();
+    if let Ok(eintrag) = zip.by_index(i) {
+        let _ = eintrag.take(crate::krypto::KOPF as u64).read_to_end(&mut kopf);
+    }
+    kopf
+}
+
+/// Ob in diesem Archiv verschlüsselte Dateien liegen. Ein Archiv, das sich
+/// nicht öffnen lässt, weil es kein Archiv oder beschädigt ist, hat keine.
+pub(crate) fn hat_verschluesseltes(archiv: &Path) -> Ergebnis<bool> {
+    let mut zip = match oeffne(archiv) {
+        Ok(z) => z,
+        Err(Fehler::Archiv { .. }) => return Ok(false),
+        Err(f) => return Err(f),
+    };
+    Ok((0..zip.len()).any(|i| crate::krypto::ist_verschluesselt(&anfang(&mut zip, i))))
+}
+
+/// Packt ein Archiv neu, sodass seine verschlüsselten Dateien offen darin
+/// stehen. Es selbst muss schon offen auf der Platte liegen. Das neue Archiv
+/// entsteht daneben, wird zurückgelesen und tritt erst dann in einem Schritt
+/// an die Stelle des alten; bis dahin bleibt das alte ganz.
+///
+/// Was mit einem fremden, hier unbekannten Schlüssel verschlüsselt oder
+/// beschädigt ist, bleibt unverändert darin: Es ließe sich auch vorher nicht
+/// lesen. Fehlt dagegen der Schlüssel `eigener`, bricht es ab, ohne etwas zu
+/// ändern. Liefert, ob neu gepackt wurde.
+pub(crate) fn mache_offen(archiv: &Path, eigener: Option<crate::krypto::SchluesselId>, abbruch: Option<&std::sync::atomic::AtomicBool>) -> Ergebnis<bool> {
+    use crate::krypto;
+    if !hat_verschluesseltes(archiv)? {
+        return Ok(false);
+    }
+    let hilfsdatei = ablage::hilfsdatei_fuer(archiv)?;
+    let schreiben = || -> Ergebnis<bool> {
+        let mut zip = oeffne(archiv)?;
+        let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+        let mut neu = ZipWriter::new(std::io::BufWriter::new(datei));
+        let art = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let mut geoeffnet: Vec<String> = Vec::new();
+        for i in 0..zip.len() {
+            if abbruch.is_some_and(|a| a.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err(Fehler::Abgebrochen);
+            }
+            let kopf = anfang(&mut zip, i);
+            if let Some(id) = krypto::schluessel_von(&kopf) {
+                if krypto::schluessel_bekannt(&kopf) {
+                    // Es sind Texte: Einer nach dem anderen passt in den Speicher.
+                    let mut eintrag = zip.by_index(i).map_err(archivfehler(archiv))?;
+                    let name = eintrag.name().to_string();
+                    let mut inhalt = Vec::new();
+                    let klar = eintrag.read_to_end(&mut inhalt).ok().and_then(|_| krypto::entschluessle(&inhalt, archiv).ok());
+                    if let Some(klar) = klar {
+                        neu.start_file(name.as_str(), art).map_err(archivfehler(archiv))?;
+                        neu.write_all(&klar).map_err(Fehler::datei(archiv))?;
+                        geoeffnet.push(name);
+                        continue;
+                    }
+                } else if eigener == Some(id) {
+                    return Err(Fehler::Gesperrt);
+                }
+            }
+            neu.raw_copy_file(zip.by_index_raw(i).map_err(archivfehler(archiv))?).map_err(archivfehler(archiv))?;
+        }
+        ablage::probe_scheitern().map_err(Fehler::datei(archiv))?;
+        let datei = neu.finish().map_err(archivfehler(archiv))?.into_inner().map_err(|e| Fehler::Datei { pfad: archiv.to_path_buf(), quelle: e.into_error() })?;
+        datei.sync_all().map_err(Fehler::datei(archiv))?;
+        drop(datei);
+        if geoeffnet.is_empty() {
+            return Ok(false);
+        }
+        // Erst wenn sich das Neue lesen lässt, verschwindet das Alte.
+        let anzahl = zip.len();
+        drop(zip);
+        let mut probe = oeffne(&hilfsdatei)?;
+        if probe.len() != anzahl {
+            return Err(Fehler::Archiv { pfad: archiv.to_path_buf(), grund: "Beim Neupacken fehlte etwas.".into() });
+        }
+        for name in &geoeffnet {
+            let mut eintrag = probe.by_name(name).map_err(archivfehler(archiv))?;
+            std::io::copy(&mut eintrag, &mut std::io::sink()).map_err(Fehler::datei(archiv))?;
+        }
+        drop(probe);
+        ablage::benenne_um(&hilfsdatei, archiv).map_err(Fehler::datei(archiv))?;
+        Ok(true)
+    };
+    let ergebnis = schreiben();
+    if !matches!(ergebnis, Ok(true)) {
+        let _ = fs::remove_file(&hilfsdatei);
+    }
+    ergebnis
+}
+
+/// Entfernt halbe Fassungen dieses Archivs, die ein abgebrochenes Schreiben
+/// daneben hinterlassen hat.
+pub(crate) fn raeume_halbe_weg(archiv: &Path) {
+    let (Some(ordner), Some(name)) = (archiv.parent(), archiv.file_name()) else { return };
+    let vorsatz = format!(".{}.", name.to_string_lossy());
+    for e in fs::read_dir(ordner).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with(&vorsatz) && n.ends_with(".tmp") {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Packt alle Dateien so aus, wie sie im Archiv liegen, ohne etwas zu ver-
@@ -432,7 +554,7 @@ mod tests {
         let ziel = tmp.path().join("neu");
         fs::create_dir_all(ziel.join("artikel/Größe")).unwrap();
         fs::write(ziel.join("artikel/Größe/Ödland.md"), "alt").unwrap();
-        let ausgepackt = entpacke(&archiv, &ziel, &["beleg.toml"]).unwrap();
+        let ausgepackt = entpacke_strom(&archiv, &ziel, &|n| n != "beleg.toml", &mut |_| {}).unwrap();
         assert_eq!(ausgepackt.len(), 2);
         assert_eq!(fs::read_to_string(ziel.join("artikel/Größe/Ödland.md")).unwrap(), "äöü");
         assert!(!ziel.join("beleg.toml").exists());
