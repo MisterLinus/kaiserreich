@@ -629,7 +629,7 @@ fn sperren_waehrend_des_sendens_schreibt_nichts_offen() {
     let datei = pc1.daten.wurzel.join("spielerpakete/archiv.toml");
     let vorher = std::fs::read(&datei).unwrap();
     crate::schutzbefehle::vergiss_anmeldung(&z);
-    assert!(pc1.daten.plane_spielerarchiv(jetzt()).is_err());
+    assert!(pc1.daten.plane_spielerarchiv(jetzt(), &Default::default()).is_err());
     assert_eq!(std::fs::read(&datei).unwrap(), vorher);
 }
 
@@ -663,4 +663,153 @@ fn offen_liegendes_wird_nachtraeglich_verschluesselt() {
     pc1.daten.setze_verschluesselung(&a, false, &mut |_, _| {}).unwrap();
     assert_eq!(pc1.daten.verschluessle_offene(&Wache::default()).unwrap(), (0, true));
     assert!(alles(&pc1.daten.wurzel).contains("hafen ist offen"));
+}
+
+/// Alle Artikeldateien einer Kennung auf einem Gerät.
+fn dateien_zu(l: &Lage, kennung: &str) -> Vec<std::path::PathBuf> {
+    let mut aus = Vec::new();
+    let mut stapel = vec![l.daten.wurzel.clone()];
+    while let Some(o) = stapel.pop() {
+        for p in std::fs::read_dir(o).into_iter().flatten().flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                stapel.push(p);
+            } else if p.extension().is_some_and(|x| x == "md") && p.components().any(|c| c.as_os_str() == "artikel") && text(&p).contains(&format!("id: {kennung}\n")) {
+                aus.push(p);
+            }
+        }
+    }
+    aus
+}
+
+/// Ein Gerät benennt einen Artikel um und macht ihn geheim, das andere hat
+/// daran eine Änderung, die noch nicht abgeglichen ist. Es bleibt ein
+/// Artikel, und die Spieler bekommen ihn nicht wieder.
+#[test]
+fn umbenannt_und_anderswo_geaendert_bleibt_ein_geheimer_artikel() {
+    for (neuer_titel, erst_umbenannt) in [("Anleger", true), ("Zollhafen", true), ("hafen", true), ("Anleger", false), ("Zollhafen", false), ("hafen", false)] {
+        let fall = format!("{neuer_titel}, {erst_umbenannt}");
+        let w = starte();
+        let cora = w.spieler("cora");
+        let (pc1, _) = erster_pc(&w);
+        let z1 = app(&w, &pc1);
+        laufe(&z1).unwrap();
+        sende_artikel(&w, &z1, &pc1).unwrap();
+        w.hole(&cora);
+        assert!(hat_hafen(&cora), "{fall}");
+        let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+        let z2 = app(&w, &pc2);
+        laufe(&z2).unwrap();
+
+        // PC 1 benennt um und macht geheim, PC 2 ändert den Text.
+        let alt = text(&hafen(&pc1));
+        let titel = alt.lines().find(|z| z.starts_with("titel: ")).unwrap().to_string();
+        let geheim = alt.replacen("sicht: alle", "sicht: spielleiter", 1).replacen(&titel, &format!("titel: {neuer_titel}"), 1);
+        ablage::entferne(&hafen(&pc1)).unwrap();
+        schreibe(&hafen(&pc1).with_file_name(format!("{neuer_titel}.md")), &geheim);
+        schreibe(&hafen(&pc2), &alt.replace("Der Hafen ist offen.", "Der Hafen hat einen Kran."));
+
+        let reihe = if erst_umbenannt { [(&z1, &pc1), (&z2, &pc2)] } else { [(&z2, &pc2), (&z1, &pc1)] };
+        for _ in 0..2 {
+            for (z, l) in reihe {
+                laufe(z).unwrap();
+                sende_artikel(&w, z, l).unwrap();
+            }
+        }
+        w.hole(&cora);
+        assert!(!hat_hafen(&cora), "{fall}: Cora hat den Artikel nicht mehr");
+        for l in [&pc1, &pc2] {
+            let da = dateien_zu(l, "hafen0001");
+            assert_eq!(da.len(), 1, "{fall}: {da:?}");
+            assert!(!text(&da[0]).contains("sicht: alle"), "{fall}");
+        }
+        let konflikte = pc1.daten.geraetekonflikte().len() + pc2.daten.geraetekonflikte().len();
+        assert_eq!(konflikte, 1, "{fall}: eine Fassung wartet auf die Wahl");
+    }
+}
+
+/// Zwei offene Geräte senden abwechselnd, ohne dass sich etwas ändert: Dann
+/// steht auch auf dem Server nichts Neues.
+#[test]
+fn zwei_offene_geraete_kommen_zur_ruhe() {
+    let w = starte();
+    w.spieler("cora");
+    let (pc1, _) = erster_pc(&w);
+    let z1 = app(&w, &pc1);
+    laufe(&z1).unwrap();
+    sende_artikel(&w, &z1, &pc1).unwrap();
+    laufe(&z1).unwrap();
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    let z2 = app(&w, &pc2);
+    laufe(&z2).unwrap();
+    let version = pc2.daten.geraetebasis().version;
+    for runde in 0..3 {
+        for (z, l) in [(&z2, &pc2), (&z1, &pc1)] {
+            let r = sende_artikel(&w, z, l).unwrap();
+            assert_eq!(r.konten, 0, "{runde}");
+            let a = laufe(z).unwrap();
+            assert_eq!((a.hochgeladen, &a.angewandt), (0, &Angewandt::default()), "{runde}");
+            assert_eq!(l.daten.geraetebasis().version, version, "{runde}");
+        }
+    }
+    let nur_listen = Angewandt { geholt: vec!["spielerpakete/archiv.toml".into()], ..Default::default() };
+    assert!(!betrifft_spieler(&nur_listen));
+    assert!(betrifft_spieler(&Angewandt { geloescht: vec!["Welt/artikel/a.md".into()], ..Default::default() }));
+}
+
+/// Das Planen schreibt seine Listen nur, solange niemand die Schreibsperre
+/// hält und der Lauf noch gilt.
+#[test]
+fn das_planen_schreibt_unter_der_schreibsperre() {
+    let w = starte();
+    w.spieler("cora");
+    let (pc1, _) = erster_pc(&w);
+    let z = app(&w, &pc1);
+    laufe(&z).unwrap();
+    let ordner = pc1.daten.wurzel.join("spielerpakete");
+    let namen = || {
+        let mut l: Vec<String> = std::fs::read_dir(&ordner).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        l.sort();
+        l
+    };
+    let vorher = namen();
+    let wa = wache(&z);
+    std::thread::scope(|s| {
+        let halten = sperre(&z.schreibsperre);
+        let faden = s.spawn(|| pc1.daten.plane_spielerarchiv(jetzt(), &wa).map(|_| ()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(namen(), vorher, "solange jemand schreibt, wartet das Planen");
+        beende_abgleich(&z);
+        drop(halten);
+        assert!(matches!(faden.join().unwrap(), Err(Fehler::Abgebrochen)));
+    });
+    assert_eq!(namen(), vorher);
+    pc1.daten.plane_spielerarchiv(jetzt(), &wache(&z)).unwrap();
+    assert!(namen().contains(&"archiv-medien.json".to_string()));
+}
+
+/// Auf jedem PC trägt ein anderer Artikel denselben Dateinamen, nur anders
+/// groß geschrieben: Beide kommen auf beiden an.
+#[test]
+fn zwei_artikel_mit_fast_gleichem_namen_bleiben_auf_beiden_pcs() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let pc2 = neuer_pc(&w, "PC 2", PASSWORT, None).unwrap();
+    ab(&pc2);
+    let alt = text(&hafen(&pc1));
+    let kennung = kaiserreich_kern::artikel::Artikel::lies(&alt).unwrap().kopf.id.to_string();
+    let neuer = alt.replace(&kennung, "neuer0001");
+    let ordner = |l: &Lage| hafen(l).parent().unwrap().to_path_buf();
+    std::fs::rename(hafen(&pc1), ordner(&pc1).join("haus am See.md")).unwrap();
+    schreibe(&ordner(&pc2).join("Haus am See.md"), &neuer);
+    for l in [&pc1, &pc2, &pc1, &pc2] {
+        ab(l);
+    }
+    for l in [&pc1, &pc2] {
+        let texte: Vec<String> = std::fs::read_dir(ordner(l)).unwrap().map(|e| text(&e.unwrap().path())).collect();
+        for t in [&alt, &neuer] {
+            assert_eq!(texte.iter().filter(|x| *x == t).count(), 1);
+        }
+        assert!(l.daten.geraetekonflikte().is_empty());
+    }
 }

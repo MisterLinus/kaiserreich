@@ -97,7 +97,7 @@ pub(crate) fn welt() -> Welt {
 }
 
 /// Öffnet ein Paket mit dem Kontoschlüssel und liefert jeden Eintrag mit Inhalt.
-fn auspacken(w: &Welt, paket: &Path) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn auspacken(w: &Welt, paket: &Path) -> Vec<(String, Vec<u8>)> {
     let pk = w.daten.paketkonto(&w.konto).unwrap();
     let (_, start) = lies_kopf(paket).unwrap();
     let roh = fs::read(paket).unwrap();
@@ -114,7 +114,7 @@ fn auspacken(w: &Welt, paket: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-fn als_text(eintraege: &[(String, Vec<u8>)]) -> String {
+pub(crate) fn als_text(eintraege: &[(String, Vec<u8>)]) -> String {
     eintraege
         .iter()
         .map(|(n, b)| format!("== {n}\n{}\n", String::from_utf8_lossy(b)))
@@ -702,4 +702,239 @@ fn die_vorgaben_fuer_den_spieler_assistenten_reisen_im_paket_mit() {
     assert_eq!(spieler.spielervorgabe(), Some(spieler_vorgabe));
     // Die Anpassung des Admin-Assistenten der Spielleitung bleibt bei ihr.
     assert_eq!(spieler.lies_einrichtung().unwrap().admin, Anpassung::default());
+}
+
+// ---------- Geheimes bleibt geheim: Ansicht und Paket ----------
+
+fn lege(w: &Welt, rel: &str, inhalt: &str) {
+    let pfad = w.bereich.artikel_ordner().join(rel);
+    fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+    ablage::schreibe_atomar(&pfad, inhalt.as_bytes()).unwrap();
+}
+
+/// Alles, was ein Betrachter in der App lesen kann, in Kleinbuchstaben.
+fn gelesen(w: &Welt, betrachter: &crate::sicht::Betrachter) -> String {
+    let mut v = Verzeichnis::neu(w.bereich.artikel_ordner());
+    v.aktualisiere().unwrap();
+    let sicht = v.fuer(betrachter);
+    let aufbau = w.bereich.aufbau().unwrap();
+    let medien = w.bereich.medien_ordner();
+    let mut einst = crate::wiki::tests::kalendereinst();
+    let bereich = w.daten.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+    einst.zufall = bereich.angaben.einstellungen.wiki.zufall.clone();
+    let wiki = crate::wiki::Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst);
+    let mut aus = crate::wiki::tests::alles_lesbare(&wiki, &einst);
+    aus.push_str(&serde_json::to_string(&wiki.zufall(&einst.zufall)).unwrap().to_lowercase());
+    for e in sicht.eintraege() {
+        aus.push_str(&sicht.lies(&e.kennung).unwrap().schreibe().unwrap().to_lowercase());
+    }
+    aus
+}
+
+/// Was Bena in der App liest und was in ihrem Paket liegt.
+fn ansicht_und_paket(w: &Welt) -> [(&'static str, String); 2] {
+    let bena = crate::sicht::Betrachter::Spieler { konto: w.konto.clone(), gruppen: vec![] };
+    let ziel = w._tmp.path().join("Pakete");
+    let paket = w.daten.erstelle_spielerpaket(&w.konto, &ziel, true, JETZT).unwrap();
+    [("Ansicht", gelesen(w, &bena)), ("Paket", als_text(&auspacken(w, &paket.datei)))]
+}
+
+fn ohne(w: &Welt, worte: &[&str]) -> [(&'static str, String); 2] {
+    let beide = ansicht_und_paket(w);
+    for (wo, text) in &beide {
+        for wort in worte {
+            if let Some(p) = text.find(wort) {
+                let davor: String = text[..p].chars().rev().take(200).collect::<Vec<_>>().into_iter().rev().collect();
+                panic!("{wo}: „{wort}“ nach …{davor}");
+            }
+        }
+    }
+    beide
+}
+
+#[test]
+fn ein_offener_codeblock_nimmt_den_geheimen_absatz_danach_nicht_mit() {
+    let w = welt();
+    let kopf = "absaetze:\n  cb0002:\n    sicht: spielleiter\n";
+    for (nr, code) in ["```\nOffener Code", "```Code``` und Text"].into_iter().enumerate() {
+        lege(
+            &w,
+            "Welt/Code.md",
+            &artikel("codeort01", "Codeort", "welt", "Orte", kopf, &format!("<!--^cb0001-->\n{code}\n\n<!--^cb0002-->\nDer Kanzler plant Verrat.\n\n<!--^cb0003-->\nDer Marktplatz ist offen.")),
+        );
+        assert!(gelesen(&w, &crate::sicht::Betrachter::Spielleiter).contains("kanzler"), "{nr}: die Spielleitung liest ihn");
+        for (wo, text) in ohne(&w, &["kanzler", "cb0002"]) {
+            assert!(text.contains("marktplatz ist offen"), "{nr} {wo}: Offenes bleibt");
+        }
+    }
+    // Ein geschlossener Block mit einer Leerzeile bleibt ein Absatz.
+    lege(&w, "Welt/Code.md", &artikel("codeort01", "Codeort", "welt", "Orte", "", "<!--^cb0001-->\n```\nZeile A\n\nZeile B\n```\n\n<!--^cb0003-->\nDer Marktplatz ist offen."));
+    let paket = &ansicht_und_paket(&w)[1].1;
+    assert!(paket.contains("<!--^cb0001-->\n```\nzeile a\n\nzeile b\n```\n\n<!--^cb0003-->"), "unverändert");
+}
+
+#[test]
+fn verweise_auf_geloeschtes_hinterlassen_bei_spielern_nichts() {
+    let w = welt();
+    let ordner = w.bereich.artikel_ordner();
+    lege(
+        &w,
+        "Lebewesen/NPC/Zeuge.md",
+        &artikel(
+            "zeuge0001",
+            "Zeuge",
+            "lebewesen",
+            "NPC",
+            "felder:\n  volk: xylofantvolk\n  mitgliedschaft:\n  - wert: xylofantvolk\n    rolle: Schattenbote\nbeziehungen:\n- art: ehe\n  ziel: xylofantkind\n  name: Schattenbund\n",
+            "<!--^ze0001-->\nEr kennt [den Fremden](artikel:xylofantkind).\n\n<!--^ze0002-->\n```liste\nkategorie = \"lebewesen\"\n\n[[bedingung]]\nfeld = \"volk\"\nwert = \"xylofantvolk\"\n```",
+        ),
+    );
+    let geheime = [("Volk", "xylofantvolk"), ("Kind", "xylofantkind"), ("Rat", "xylofantrat"), ("Vater", "xylofantvater"), ("Karte", "xylofantkarte"), ("Geheimbaum", "xylofbaum")];
+    let verboten = [CODEWORT, "xylof", "schattenbote", "schattenbund", "artikel fehlt", "zeile-volk"];
+    let pfad = |name: &str| if name == "Geheimbaum" { ordner.join("Familien/Geheimbaum.md") } else { ordner.join(format!("Geheim/{name}.md")) };
+    ohne(&w, &verboten);
+    // Im Papierkorb, danach ganz gelöscht: beides Mal bleibt nichts zurück.
+    let mut korb = Vec::new();
+    for (name, kennung) in geheime {
+        korb.push(w.bereich.papierkorb().wirf_artikel_weg(&pfad(name), name, kennung).unwrap());
+    }
+    for runde in ["Papierkorb", "gelöscht"] {
+        for (wo, text) in ohne(&w, &verboten) {
+            assert!(text.contains("er kennt den fremden."), "{runde} {wo}: der Satz bleibt als Text");
+            assert!(text.contains("offenes reich") && text.contains("platz-1"), "{runde} {wo}: Offenes bleibt");
+        }
+        let leitung = gelesen(&w, &crate::sicht::Betrachter::Spielleiter);
+        assert!(leitung.contains("artikel fehlt") && leitung.contains("schattenbote"), "{runde}: die Spielleitung sieht die Lücke");
+        for id in &korb {
+            let _ = fs::remove_dir_all(w.bereich.ordner.join(crate::papierkorb::ORDNER).join(id));
+        }
+    }
+}
+
+/// Schlagworte verraten nicht, wie ein geheimer oder gelöschter Artikel heißt.
+#[test]
+fn schlagworte_verraten_nichts_geloeschtes() {
+    let w = welt();
+    let kult = |sicht: &str| artikel("kult00001", "Drachenkult", "lebewesen", "NPC", "namen: [Schlangenbund]\n", "Ein Kult.").replace("sicht: alle", sicht);
+    lege(&w, "Welt/Kult.md", &kult("sicht: alle"));
+    lege(&w, "Welt/Schenke.md", &artikel("schenke01", "Schenke", "lebewesen", "NPC", "felder:\n  volk: kult00001\n", "Hier trifft sich [eine Runde](artikel:kult00001) am Abend."));
+    // Beim Einlesen der Weltdaten festgeschrieben, einmal schon mit Kennung.
+    lege(&w, "Welt/Turm.md", &artikel("turm00001", "Turm", "lebewesen", "NPC", "schlagworte: [Drachenkult, Schlangenbund, kult00001, Handel, abgeschlossen]\nschlagworte_fest: true\n", "Hoch."));
+    // Hier steht der Name offen im Text.
+    lege(&w, "Welt/Markt.md", &artikel("markt0001", "Markt", "lebewesen", "NPC", "schlagworte: [Marktgeruecht, Zeltplatz]\n", "Ein Marktgeruecht geht um."));
+    let aufbau = w.bereich.aufbau().unwrap();
+    let medien = w.bereich.medien_ordner();
+    let verzeichnis = || {
+        let mut v = Verzeichnis::neu(w.bereich.artikel_ordner());
+        v.aktualisiere().unwrap();
+        v
+    };
+    let erzeuge = |mit_korb: bool| {
+        let v = verzeichnis();
+        let wiki = crate::wiki::Wiki::neu(&v, &aufbau, &medien);
+        if mit_korb { wiki.mit_papierkorb(w.bereich.papierkorb()) } else { wiki }.erzeuge_schlagworte().unwrap();
+    };
+    let roh = |k: &str| verzeichnis().lies(&crate::kennung::Kennung::parse(k).unwrap()).unwrap().kopf.schlagworte;
+    erzeuge(true);
+    assert!(roh("schenke01").contains(&"Drachenkult".to_string()), "solange er offen ist: {:?}", roh("schenke01"));
+
+    let verboten = ["drachenkult", "schlangenbund", "kult00001"];
+    lege(&w, "Welt/Kult.md", &kult("sicht: spielleiter"));
+    ohne(&w, &verboten);
+    let eintrag = w.bereich.papierkorb().wirf_artikel_weg(&w.bereich.artikel_ordner().join("Welt/Kult.md"), "Drachenkult", "kult00001").unwrap();
+    for (wo, text) in ohne(&w, &verboten) {
+        assert!(text.contains("handel") && text.contains("abgeschlossen") && text.contains("marktgeruecht"), "{wo}: andere bleiben");
+    }
+    // Endgültig gelöscht: Den Namen kennt danach niemand mehr.
+    let v = verzeichnis();
+    let kopie = Artikel::lies_datei(&w.bereich.papierkorb().inhalt_von(&eintrag).unwrap()).unwrap();
+    w.bereich.papierkorb().loesche_endgueltig(&eintrag).unwrap();
+    crate::wiki::Wiki::neu(&v, &aufbau, &medien).vergiss_schlagworte_von(&kopie).unwrap();
+    ohne(&w, &verboten);
+    assert_eq!(roh("turm00001"), ["Handel", "abgeschlossen"]);
+    assert!(!roh("schenke01").contains(&"Drachenkult".to_string()));
+    // Neu erzeugt wird aus der Lücke kein Schlagwort.
+    for mit_korb in [true, false] {
+        erzeuge(mit_korb);
+        assert!(!roh("schenke01").iter().any(|w| w == "kult00001"), "{:?}", roh("schenke01"));
+        ohne(&w, &verboten);
+    }
+    // Ein früherer Stand mit der Kennung als Schlagwort.
+    lege(&w, "Welt/Schenke.md", &artikel("schenke01", "Schenke", "lebewesen", "NPC", "schlagworte: [Drachenkult, kult00001]\n", "Hier trifft sich eine Runde."));
+    ohne(&w, &verboten);
+}
+
+#[test]
+fn unterkategorien_ohne_sichtbaren_artikel_nennt_niemand_den_spielern() {
+    let w = welt();
+    let mut aufbau = w.bereich.aufbau().unwrap();
+    let k = aufbau.kategorien.iter_mut().find(|k| k.kennung == "lebewesen").unwrap();
+    k.unter.push("Kanzlerverrat".into());
+    k.symbole.insert("Kanzlerverrat".into(), "krone".into());
+    k.unter_frueher.insert("Kanzlerplan".into(), "Kanzlerverrat".into());
+    w.bereich.speichere_aufbau(&aufbau).unwrap();
+    lege(&w, "Geheim/Kanzler.md", &artikel("geheimk01", "Der Kanzler", "lebewesen", "Kanzlerverrat", "", "Kanzler.").replace("sicht: alle", "sicht: spielleiter"));
+    let mut bereich = w.daten.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+    let platz = |unter: &str, frage: &str| crate::wiki::Zufallsquelle { kategorie: "lebewesen".into(), unter: Some(unter.into()), frage: Some(frage.into()) };
+    bereich.angaben.einstellungen.wiki.zufall = vec![platz("Kanzlerverrat", "Wer folgt dem Kanzler?"), platz("NPC", "Wer kommt vorbei?")];
+    bereich.speichere().unwrap();
+
+    let leitung = gelesen(&w, &crate::sicht::Betrachter::Spielleiter);
+    assert!(leitung.contains("kanzlerverrat") && leitung.contains("wer folgt dem kanzler?"));
+    for (wo, text) in ohne(&w, &["kanzler"]) {
+        assert!(text.contains("wer kommt vorbei?") && text.contains("npc"), "{wo}: belegte Plätze bleiben");
+    }
+}
+
+#[test]
+fn zwei_dateien_mit_einer_kennung_zeigen_nur_was_beide_erlauben() {
+    let w = welt();
+    let offen = |zeit: &str, sicht: &str, text: &str| artikel("doppel001", "Doppelort", "welt", "Orte", "", text).replace("sicht: alle", sicht).replace("2026-01-02T", zeit);
+    // Die offene Datei ist einmal die neuere, einmal die ältere, und liegt
+    // einmal vor, einmal hinter der geheimen.
+    for (a, b) in [("2026-02-01T", "2026-03-01T"), ("2026-03-01T", "2026-02-01T"), ("2026-02-01T", "2026-02-01T")] {
+        for (erste, zweite) in [("Welt/A.md", "Welt/Z.md"), ("Welt/Z.md", "Welt/A.md")] {
+            lege(&w, erste, &offen(a, "sicht: alle", "Doppelmarke offen."));
+            lege(&w, zweite, &offen(b, "sicht: spielleiter", "Doppelmarke geheim."));
+            ohne(&w, &["doppelmarke", "doppel001", "doppelort"]);
+        }
+        // Und derselbe Absatz, in einer der Dateien geheim.
+        let kopf = "absaetze:\n  dp0002:\n    sicht: spielleiter\n";
+        let text = "<!--^dp0001-->\nOffene Doppelmarke.\n\n<!--^dp0002-->\nVerborgene Spur.";
+        lege(&w, "Welt/A.md", &artikel("doppel001", "Doppelort", "welt", "Orte", "", text).replace("2026-01-02T", a));
+        lege(&w, "Welt/Z.md", &artikel("doppel001", "Doppelort", "welt", "Orte", kopf, text).replace("2026-01-02T", b));
+        for (wo, t) in ohne(&w, &["verborgene spur"]) {
+            assert!(t.contains("offene doppelmarke"), "{wo}");
+        }
+    }
+}
+
+/// Ein ganzes Paket nach einem älteren: Was nicht mehr dazugehört, geht,
+/// auch wenn das Paket es nicht nennt. Eigenes bleibt.
+#[test]
+fn nach_einem_ganzen_paket_bleibt_nichts_altes_liegen() {
+    let w = welt();
+    let ziel = w._tmp.path().join("Pakete");
+    lege(&w, "Welt/Turm.md", &artikel("turmort01", "Turmort", "welt", "Orte", "bild: orte/turm.png\n", "Turmtext."));
+    ablage::schreibe_atomar(&w.bereich.medien_ordner().join("orte/turm.png"), b"Turmbild").unwrap();
+    let erstes = w.daten.erstelle_spielerpaket(&w.konto, &ziel, true, JETZT).unwrap();
+    let kopie = w._tmp.path().join("erstes.kaiserreich-paket");
+    fs::copy(&erstes.datei, &kopie).unwrap();
+    let sp = Datenordner::neu(w._tmp.path().join("Bei Bena").join("Kaiserreich-Daten"));
+    krypto::merke_schluessel(schluessel_id(&w.konto, 0), w.daten.paketkonto(&w.konto).unwrap().schluessel);
+    sp.lies_spielerpaket_ein(&kopie, Some(&w.startkennwort), JETZT).unwrap();
+    let bereich = sp.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+    let artikeldatei = bereich.artikel_ordner().join("turmort01.md");
+    let bild = bereich.medien_ordner().join("orte/turm.png");
+    assert!(artikeldatei.is_file() && bild.is_file());
+    let eigenes = bereich.ordner.join("lese-ecke/meins.toml");
+    ablage::schreibe_atomar(&eigenes, b"eigen = true").unwrap();
+
+    fs::remove_file(w.bereich.artikel_ordner().join("Welt/Turm.md")).unwrap();
+    let zweites = w.daten.erstelle_spielerpaket(&w.konto, &ziel, true, JETZT + 60).unwrap();
+    assert!(zweites.ganz);
+    sp.lies_spielerpaket_ein(&zweites.datei, Some(&w.startkennwort), JETZT + 60).unwrap();
+    assert!(!artikeldatei.exists() && !bild.exists());
+    assert!(eigenes.is_file(), "Eigenes bleibt");
+    assert!(bereich.artikel_ordner().join("graf00001.md").is_file());
 }

@@ -735,6 +735,18 @@ wurde (`paket`, `erstellt`, `generation`, je Datei ein Fingerabdruck,
 `gesperrt`). `spielerpakete/bildschluessel.toml` hält die Schlüssel der
 verschlossenen Bilder. Beides ist verschlüsselt wie die Welt.
 
+Verweise auf Artikel, die der Spieler nicht sieht, stehen nicht im Paket. Ob
+es den Artikel nicht gibt, ob er im Papierkorb liegt oder geheim ist, macht
+seit 0.4.9 keinen Unterschied: Feldwerte, Beziehungen, Balken im
+Historikbaum und Personen im Stammbaum fehlen, Verweise im Text sind
+gewöhnlicher Text. Auch Unter-Kategorien ohne einen Artikel für ihn fehlen im
+Aufbau und bei den Plätzen der Startseite.
+
+Nach einem ganzen Paket und nach jedem Abgleich über den Server liegt in den
+Ordnern `artikel/`, `medien/` und `praesentationen/` seiner Welten genau das,
+was dazugehört; alles andere darin wird entfernt. Eigenes, etwa `lese-ecke/`,
+rührt die App dabei nicht an.
+
 Beim Spieler entsteht beim ersten Start am gewählten Ort der Ordner
 `Kaiserreich-Daten`. Alles darin ist mit seinem Kontoschlüssel verschlüsselt;
 nur `spielerkonto.toml` bleibt offen, damit er sich anmelden kann. Ein neues
@@ -911,7 +923,15 @@ umbenannt wird.
 
 **Absätze** sind durch Leerzeilen getrennte Blöcke: Text, Überschrift, Liste,
 Tabelle oder Codeblock. Fehlt eine Absatz-ID, vergibt die App sie beim
-nächsten Speichern.
+nächsten Speichern. Ein Codeblock reicht bis zu seinem Ende (```` ``` ````),
+auch über Leerzeilen hinweg. Fehlt das Ende, hört er seit 0.4.9 vor dem
+nächsten Absatz auf, den der Kopf mit seiner ID nennt, und beim Speichern
+bekommt er sein Ende. Steht in der ersten Zeile hinter den Zeichen noch
+einmal eines davon, ist es Code in der Zeile und kein Block.
+
+**Tragen mehrere Dateien dieselbe Kennung**, zeigt die App die zuletzt
+geänderte (bei gleicher Zeit die mit dem ersten Pfad), und die Datenprüfung
+nennt sie. Für Spieler gilt so lange die engste Sichtbarkeit aller Dateien.
 
 ## Kalender
 
@@ -1081,7 +1101,15 @@ nicht. Der Text ändert sich nur, wenn ein Vorschlag bestätigt wird.
 Schlagworte entstehen ohne KI aus großgeschriebenen Wörtern des Textes,
 Feldwerten, der Unter-Kategorie (sonst der Kategorie) und den Titeln der
 Artikel, auf die verwiesen wird. Geheime Absätze und Angaben zählen nicht
-mit. Festgeschriebene Schlagworte ändert das Skript nicht.
+mit, ebenso Verweise auf Artikel, die es nicht gibt oder die im Papierkorb
+liegen. Festgeschriebene Schlagworte ändert das Skript nicht.
+
+Spieler sehen seit 0.4.9 ein automatisches Schlagwort nur, wenn es auch offen
+für sie im Artikel steht. Aus Listen, die beim Einlesen der Weltdaten
+festgeschrieben wurden, fehlen für sie die Namen geheimer Artikel und solcher
+im Papierkorb. Von Hand festgelegte bleiben. Beim endgültigen Löschen eines
+Artikels verschwinden seine Kennung und seine Namen aus den Schlagworten der
+anderen; Namen bleiben, wo sie offen im Text stehen oder von Hand gesetzt sind.
 
 Schlagworte lassen sich auch aus Dateien einlesen (Seite „Verlinkung“), etwa
 von einer KI. Jede Zeile ist ein JSON-Objekt (JSON Lines):
@@ -1398,12 +1426,15 @@ Ab 0.4.9 gilt:
 
 - Nach dem Zurückspielen einer Sicherung und nach dem Einspielen gilt der Stand dieses Geräts auf allen Geräten. Was dort anders war, geht nicht verloren: Artikel warten als Konflikt, andere Dateien liegen bei den ersetzten Fassungen. Was dieses Gerät noch nie kannte, kommt wie sonst dazu.
 - Ändern zwei Geräte denselben Artikel und ist er in beiden Fassungen verschieden sichtbar, gilt bis zur Wahl die engere Sichtbarkeit. Wer „Diese Fassung behalten“ wählt, bekommt seine Fassung unverändert zurück.
+- Ein Artikel ist beim Abgleich derselbe, solange seine Kennung dieselbe ist, auch unter einem neuen Titel oder an einem neuen Platz. Wird er auf einem Gerät umbenannt und auf einem anderen geändert, ist das ein Konflikt dieses einen Artikels; eine zweite Datei entsteht nicht.
+- Zwei verschiedene Artikel bleiben immer beide erhalten, auch wenn sich ihre Dateinamen nur in Groß- und Kleinschreibung unterscheiden. Ist der Platz hier belegt, bekommt der Artikel vom Server einen freien Namen („Name (2)“). Bei anderen Dateien bleibt in diesem Fall die eigene, die andere liegt bei den ersetzten Fassungen.
+- Kommen vom Server nur Dateien aus `spielerpakete/`, sendet dieses Gerät deshalb nichts an die Spieler.
 - Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht. Der erste Abgleich nach einer Anmeldung verschlüsselt dazu, was eine frühere Version offen liegen ließ.
 - Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`. Die `ruecksicherungssperre` kommt vor allen dreien.
 
 ### Gemeinsames Archiv (Schritt 12c)
 
-Bei der Spielleitung steht `spielerpakete/archiv.toml` (verschlüsselt wie alles im Datenordner): das Geheimnis für Teilkennungen und -schlüssel, ein Merkzettel je Bild (Prüfwert, Teil, Schlüssel) und je Konto der Fingerabdruck und Stand des letzten Bundes.
+Bei der Spielleitung steht `spielerpakete/archiv.toml` (verschlüsselt wie alles im Datenordner): das Geheimnis für Teilkennungen und -schlüssel und je Konto der Fingerabdruck und Stand des letzten Bundes. Der Merkzettel je Bild (Prüfwert, Teil, Schlüssel) liegt seit 0.4.9 in `spielerpakete/archiv-medien.json`. Er gilt nur auf diesem Gerät, weil der Prüfwert Größe und Zeit der Datei nennt, und geht nicht an die anderen Geräte; fehlt er, entsteht er neu.
 
 Ein Teil heißt nach den ersten 16 Bytes von HMAC-SHA256(Geheimnis, `kaiserreich/teil\0` + Inhalt), als 32 Hex-Zeichen; sein Schlüssel ist HMAC-SHA256(Geheimnis, `kaiserreich/teilschluessel\0` + Inhalt). Gleicher Inhalt ergibt also denselben Teil, ohne dass der Server den Inhalt erraten kann.
 
@@ -1411,7 +1442,7 @@ Der Bund eines Kontos (JSON, verschlossen mit dem Kontoschlüssel) nennt Konto, 
 
 Auf dem Server unter `daten/spielerarchiv/`: `teile/<teil>`, `buende/<konto>.bin` und `zugriff.json` (je Konto Stand und erlaubte Teile).
 
-Beim Spieler: die Dateien wie aus dem Paket, `archivstand.toml` (Stand und Teile je Datei) und unter `gesperrt/<teil>` die noch verschlossenen Bilder.
+Beim Spieler: die Dateien wie aus dem Paket, `archivstand.toml` (Stand und Teile je Datei, dazu während des Ladens unter `angefangen`, was gerade entsteht; so räumt der nächste Abgleich auch nach einem Abbruch auf) und unter `gesperrt/<teil>` die noch verschlossenen Bilder.
 
 Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile/`; neben jedem Stand nennt `<Stand>.teile` die Teile, die zu ihm gehören.
 
@@ -1451,7 +1482,13 @@ Prüfliste. Wäre ein Eintrag nach „Übernehmen“ genau wie jetzt in der App,
 kommt er nicht auf die Liste. „Übernehmen“ behält Kategorie, Unter-Kategorie,
 übergeordneten Artikel, Stand, Tags, Schlagworte, Rahmen, Stammbaum und alle
 weiteren Angaben (`karten`, `bildmitte`, `kalender` …) aus der App, dazu
-Felder und Beziehungen, die es nur hier gibt, und jeden geheimen Absatz. Fehlt
+Felder und Beziehungen, die es nur hier gibt, und jeden geheimen Absatz. Ob
+ein Absatz geheim ist, hängt seit 0.4.9 an seinem Text und nicht an seiner
+Nummer. Findet sich ein geheimer Absatz in der neuen Fassung nicht sicher
+wieder, bleibt jeder Text geheim, der seiner sein könnte, und unter
+`unterschiede` steht „Geheime Absätze“. Das steht dort auch, wenn ein
+geheimer Absatz so nicht mehr in Kanka ist: Sein Inhalt kann dort in einem
+offenen Absatz weiterleben. Fehlt
 in Kanka Bild oder Zeit, bleibt der Wert der App. Eine Beziehung, die Kanka
 geheim macht, wird auch hier geheim. Stammen Beginn und Ende aus verschiedenen
 Kalendern, wird das Ende in den Kalender des Beginns umgerechnet; das

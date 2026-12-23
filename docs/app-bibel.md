@@ -319,6 +319,10 @@ diese neun Regeln ein:
 - **Pforte für Befehle** (E-077): Spieler dürfen nur die Befehle aus
   `src-tauri/src/rollen.rs` aufrufen. Jeder neue Befehl ist zuerst nur für
   die Spielleitung, bis er dort steht und über die Sicht liest.
+- **Kein Hinweis auf Fehlendes:** Spieler sehen keinen Verweis auf Artikel,
+  die es für sie nicht gibt, gleich ob geheim, gelöscht oder nie angelegt.
+  Unter-Kategorien ohne sichtbaren Artikel nennt ihnen weder die Statistik
+  noch die Startseite. Die Spielleitung sieht weiter „Artikel fehlt“.
 - Das **Debug-Menü** ist nur für den Admin: Spieler sehen es weder in den
   Einstellungen noch in der Seitenleiste, und Strg+Umschalt+D tut für sie
   nichts. Gesperrt ist es auch für den Admin zu (E-051).

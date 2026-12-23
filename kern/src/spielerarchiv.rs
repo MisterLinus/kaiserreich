@@ -17,8 +17,9 @@
 //!
 //! **Beim Spieler:** Die App holt den Bund, lädt nur die Teile, die ihr
 //! fehlen, und legt jede Datei mit seinem Kontoschlüssel verschlüsselt in
-//! seinen Datenordner, wie beim Einlesen eines Pakets. Was nicht mehr im
-//! Bund steht, verschwindet. Bricht das Laden ab, geht es beim nächsten Mal
+//! seinen Datenordner, wie beim Einlesen eines Pakets. Was nicht im Bund
+//! steht, verschwindet am Ende, auch nach einem abgebrochenen Laden; nur das
+//! Eigene des Spielers bleibt. Bricht das Laden ab, geht es beim nächsten Mal
 //! weiter: Fertige Dateien erkennt die App an ihrer Prüfsumme.
 //!
 //! **Live (Schritt 12d):** Die Zeiten im Kopf eines Artikels ändern sich in
@@ -43,6 +44,7 @@ use crate::ablage;
 use crate::artikel::Artikel;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::geraete::Wache;
 use crate::kennung::Kennung;
 use crate::krypto::{self, Schluessel, SchluesselId};
 use crate::schutz;
@@ -55,6 +57,10 @@ const MERKDATEI: &str = "archiv.toml";
 /// Bei der Spielleitung: je Konto und Artikel, wann er sich für dieses Konto
 /// zuletzt sichtbar geändert hat, und was zuletzt gesendet wurde (12d).
 const ZEITEN: &str = "archiv-zeiten.json";
+/// Bei der Spielleitung, nur auf diesem Gerät: welche Mediendatei zu welchem
+/// Teil gehört. Größe und Zeit gelten nur hier; reiste die Liste mit, änderte
+/// sie jedes Gerät für sich, und zwei Geräte sendeten sie ohne Ende hin und her.
+pub(crate) const MEDIEN: &str = "archiv-medien.json";
 /// Bei der Spielleitung: Artikel mit „Kleine Änderung, kein Hinweis“, die
 /// noch nicht gesendet sind (12d).
 const LEISE: &str = "archiv-leise.toml";
@@ -174,8 +180,9 @@ impl Bund {
 struct Merkliste {
     #[serde(default)]
     geheimnis: String,
-    /// Je Mediendatei (Pfad beim Spieler): Teil, solange sie sich nicht ändert.
-    #[serde(default)]
+    /// Bis 0.4.8 stand die Liste der Medien hier; seither liegt sie in
+    /// [`MEDIEN`]. Gelesen wird sie noch einmal, geschrieben nicht mehr.
+    #[serde(default, skip_serializing)]
     medien: BTreeMap<String, Medienteil>,
     /// Je Konto: was zuletzt hochgeladen wurde.
     #[serde(default)]
@@ -380,6 +387,29 @@ impl Datenordner {
             .unwrap_or_default()
     }
 
+    /// Wie [`Self::lies_merkliste`], aber nur eine fehlende Datei gilt als leer.
+    fn lies_merkliste_sicher(&self) -> Ergebnis<Merkliste> {
+        let pfad = self.merkdatei();
+        if !pfad.exists() {
+            return Ok(Merkliste::default());
+        }
+        toml::from_str(&ablage::lies_text(&pfad)?).map_err(|e| Fehler::EinstellungUnlesbar {
+            pfad,
+            grund: e.to_string(),
+        })
+    }
+
+    fn mediendatei(&self) -> PathBuf {
+        self.wurzel.join(spielerpaket::ORDNER).join(MEDIEN)
+    }
+
+    /// Je Mediendatei (Pfad beim Spieler): Teil, solange sie sich nicht ändert.
+    fn lies_medienteile(&self) -> Option<BTreeMap<String, Medienteil>> {
+        ablage::lies_bytes(&self.mediendatei())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+    }
+
     fn schreibe_merkliste(&self, m: &Merkliste) -> Ergebnis<()> {
         // Wurde mitten im Senden gesperrt, entsteht hier nichts Offenes.
         self.pruefe_noch_offen(false)?;
@@ -483,20 +513,29 @@ impl Datenordner {
 
     /// Plant das Hochladen: je Konto, was es sehen darf, als Teile und Bund.
     /// Geht nur, solange die Spielleitung angemeldet ist.
-    pub fn plane_spielerarchiv(&self, jetzt: u64) -> Ergebnis<Archivplan> {
+    ///
+    /// Was es sich merkt, schreibt es unter der Schreibsperre der `wache`:
+    /// frisch gelesen, geprüft und geschrieben in einem Zug. Der Aufrufer darf
+    /// die Sperre nicht selbst halten.
+    pub fn plane_spielerarchiv(&self, jetzt: u64, wache: &Wache) -> Ergebnis<Archivplan> {
+        let brauchbar = |m: &Merkliste| schutz::aus_hex(&m.geheimnis).filter(|g| g.len() == 32);
         let mut merk = self.lies_merkliste();
-        let mut merk_geaendert = false;
-        let geheimnis = match schutz::aus_hex(&merk.geheimnis).filter(|g| g.len() == 32) {
-            Some(g) => g,
-            None => {
-                let g = krypto::zufall::<32>().to_vec();
-                merk.geheimnis = schutz::hex(&g);
-                // Sofort sichern: Ohne dasselbe Geheimnis wäre beim nächsten
-                // Mal jeder Teil neu.
-                self.schreibe_merkliste(&merk)?;
-                g
-            }
-        };
+        if brauchbar(&merk).is_none() {
+            // Sofort sichern: Ohne dasselbe Geheimnis wäre beim nächsten Mal
+            // jeder Teil neu.
+            merk = self.schreibe_unter(wache, false, || {
+                let mut m = self.lies_merkliste_sicher()?;
+                if brauchbar(&m).is_none() {
+                    m.geheimnis = schutz::hex(&krypto::zufall::<32>());
+                    self.schreibe_merkliste(&m)?;
+                }
+                Ok(m)
+            })?;
+        }
+        let geheimnis = brauchbar(&merk).ok_or(Fehler::Gesperrt)?;
+        let gemerkte_medien = self.lies_medienteile();
+        let mut medien_geaendert = gemerkte_medien.is_none();
+        let mut medien = gemerkte_medien.unwrap_or_else(|| std::mem::take(&mut merk.medien));
         let geheimnis = Arc::new(geheimnis);
         let mut plan = Archivplan {
             teile: Vec::new(),
@@ -506,6 +545,7 @@ impl Datenordner {
             artikel: BTreeMap::new(),
         };
         let mut zeiten = self.lies_zeiten();
+        let zeiten_vorher = zeiten.konten.clone();
         let mut neue_zeiten: BTreeMap<String, BTreeMap<String, Sichtzeit>> = BTreeMap::new();
         let leise = self.lies_leise();
         let mut je_artikel: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -557,8 +597,7 @@ impl Datenordner {
                         (e, false, Teilquelle::Text(bytes))
                     }
                     Quelle::Medium { pfad, gesperrt } => {
-                        let bekannt = merk
-                            .medien
+                        let bekannt = medien
                             .get(&rel)
                             .filter(|m| m.pruefwert == pruefwert)
                             .cloned();
@@ -580,8 +619,8 @@ impl Datenordner {
                                     schluessel: schutz::hex(s.bytes()),
                                     summe: summe(&bytes),
                                 };
-                                merk.medien.insert(rel.clone(), m.clone());
-                                merk_geaendert = true;
+                                medien.insert(rel.clone(), m.clone());
+                                medien_geaendert = true;
                                 m
                             }
                         };
@@ -656,13 +695,17 @@ impl Datenordner {
                 fingerabdruck,
             });
         }
-        // Medien, die es nicht mehr gibt, vergisst die Merkliste.
+        // Medien, die es nicht mehr gibt, vergisst die Liste.
         let gebraucht: BTreeSet<&String> = teile.values().map(|t| &t.pfad).collect();
-        let vorher = merk.medien.len();
-        merk.medien
-            .retain(|rel, m| gebraucht.contains(rel) || teile.contains_key(&m.teil));
-        if merk_geaendert || merk.medien.len() != vorher {
-            self.schreibe_merkliste(&merk)?;
+        let vorher = medien.len();
+        medien.retain(|rel, m| gebraucht.contains(rel) || teile.contains_key(&m.teil));
+        if medien_geaendert || medien.len() != vorher {
+            self.schreibe_unter(wache, false, || {
+                ablage::schreibe_atomar(
+                    &self.mediendatei(),
+                    &serde_json::to_vec(&medien).expect("immer schreibbar"),
+                )
+            })?;
         }
         plan.teile = teile.into_values().collect();
         plan.artikel = je_artikel
@@ -673,21 +716,23 @@ impl Datenordner {
             })
             .collect();
         // Konten und Artikel, die es nicht mehr gibt, fallen aus der Liste.
-        let alt = self.lies_zeiten();
-        if alt.konten != neue_zeiten {
-            let mut z = alt;
-            z.konten = neue_zeiten;
-            if let Some(o) = self.zeitendatei().parent() {
-                std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
-            }
-            self.schreibe_zeiten(&z)?;
+        // Kam sie inzwischen von einem anderen Gerät, gilt dessen Stand.
+        if zeiten_vorher != neue_zeiten {
+            self.schreibe_unter(wache, false, || {
+                let mut z = self.lies_zeiten();
+                if z.konten == zeiten_vorher {
+                    z.konten = neue_zeiten;
+                    self.schreibe_zeiten(&z)?;
+                }
+                Ok(())
+            })?;
         }
         Ok(plan)
     }
 
     /// Nach dem Hochladen eines Bundes: Er gilt als aktuell.
     pub fn merke_spielerarchiv(&self, bund: &Archivbund) -> Ergebnis<()> {
-        let mut merk = self.lies_merkliste();
+        let mut merk = self.lies_merkliste_sicher()?;
         merk.buende.insert(
             bund.konto.clone(),
             Hochgeladen {
@@ -719,6 +764,13 @@ struct Archivstand {
     dateien: BTreeMap<String, String>,
     #[serde(default)]
     gesperrt: BTreeSet<String>,
+    /// Was seit dem letzten vollständigen Stand zu laden begonnen wurde: Pfade
+    /// und verschlossene Teile. Bricht das Laden ab, weiß der nächste
+    /// Abgleich, was schon hier liegen kann.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    angefangen: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    angefangen_gesperrt: BTreeSet<String>,
 }
 
 /// Was ein Abgleich gebracht hat.
@@ -761,6 +813,35 @@ impl Datenordner {
             .unwrap_or_default()
     }
 
+    fn schreibe_archivstand(&self, stand: &Archivstand) -> Ergebnis<()> {
+        ablage::schreibe_atomar(
+            &self.wurzel.join(STAND),
+            toml::to_string(stand).expect("immer schreibbar").as_bytes(),
+        )
+    }
+
+    /// Welt → Ordner ab dem Datenordner.
+    fn orte_als_text(&self, orte: &HashMap<String, PathBuf>) -> BTreeMap<String, String> {
+        orte.iter()
+            .filter_map(|(w, o)| {
+                o.strip_prefix(&self.wurzel)
+                    .ok()
+                    .map(|r| (w.clone(), r.to_string_lossy().replace('\\', "/")))
+            })
+            .collect()
+    }
+
+    /// Ein Paket hat hier etwas entfernt: Der nächste Abgleich sieht jede
+    /// Datei wieder nach, auch wenn sich auf dem Server nichts getan hat.
+    pub(crate) fn archivstand_nachsehen(&self) -> Ergebnis<()> {
+        let mut stand = self.lies_archivstand();
+        if stand.stand.is_empty() {
+            return Ok(());
+        }
+        stand.stand = "nachsehen".into();
+        self.schreibe_archivstand(&stand)
+    }
+
     /// Der Stand, den dieser Spieler zuletzt vollständig geladen hat.
     pub fn archivstand(&self) -> Option<String> {
         Some(self.lies_archivstand().stand).filter(|s| !s.is_empty())
@@ -783,7 +864,7 @@ impl Datenordner {
             return Err(Fehler::ArchivPasstNicht);
         }
         let orte = self.welt_orte(&bund.welten)?;
-        let alt = self.lies_archivstand();
+        let mut alt = self.lies_archivstand();
         let mut bedarf: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut freigaben = Vec::new();
         for (pfad, e) in &bund.dateien {
@@ -820,6 +901,24 @@ impl Datenordner {
             .symmetric_difference(&kennungen(&mut alt.dateien.keys()))
             .cloned()
             .collect();
+        // Vor dem ersten Schreiben merken, was gleich entsteht.
+        let vorher = (alt.angefangen.len(), alt.angefangen_gesperrt.len());
+        for pfad in bedarf.values().flatten().chain(&freigaben) {
+            if !alt.dateien.contains_key(pfad) {
+                alt.angefangen.insert(pfad.clone());
+            }
+        }
+        for (teil, _) in bedarf.iter().filter(|(_, pfade)| pfade.is_empty()) {
+            if !alt.gesperrt.contains(teil) {
+                alt.angefangen_gesperrt.insert(teil.clone());
+            }
+        }
+        if vorher != (alt.angefangen.len(), alt.angefangen_gesperrt.len()) {
+            for (welt, ort) in self.orte_als_text(&orte) {
+                alt.orte.entry(welt).or_insert(ort);
+            }
+            self.schreibe_archivstand(&alt)?;
+        }
         Ok(Archivabgleich {
             bund,
             alt,
@@ -964,21 +1063,30 @@ impl Archivabgleich {
                 .entry(welt.clone())
                 .or_insert_with(|| daten.wurzel.join(ort));
         }
+        let soll: std::collections::HashSet<String> = self
+            .bund
+            .dateien
+            .keys()
+            .filter_map(|p| daten.ziel_in(&self.orte, p))
+            .map(|z| spielerpaket::vergleichspfad(&z))
+            .collect();
         let mut entfernt = 0;
-        for pfad in self.alt.dateien.keys() {
-            if self.bund.dateien.contains_key(pfad) {
-                continue;
-            }
+        for pfad in self.alt.dateien.keys().chain(&self.alt.angefangen) {
             if let Some(ziel) = daten.ziel_in(&alte_orte, pfad)
+                && !soll.contains(&spielerpaket::vergleichspfad(&ziel))
                 && ziel.is_file()
             {
                 ablage::entferne(&ziel).map_err(Fehler::datei(&ziel))?;
                 entfernt += 1;
             }
         }
+        // Dazu alles, was frühere Versionen nach einem Abbruch liegen ließen.
+        let orte: BTreeSet<&PathBuf> = alte_orte.values().collect();
+        entfernt += daten.raeume_welten_auf(orte.into_iter(), &soll)?;
         let offen: BTreeSet<&String> = self.bund.dateien.values().map(|e| &e.teil).collect();
-        for teil in self.alt.gesperrt.iter().chain(&geoeffnet) {
-            if !self.bund.gesperrt.contains(teil) || offen.contains(teil) {
+        let liegt = daten.gesperrte_ohne_paket();
+        for teil in self.alt.gesperrt.iter().chain(&self.alt.angefangen_gesperrt).chain(&geoeffnet).chain(&liegt) {
+            if ist_teilname(teil) && (!self.bund.gesperrt.contains(teil) || offen.contains(teil)) {
                 let p = daten.gesperrt_pfad(teil);
                 if p.is_file() {
                     ablage::entferne(&p).map_err(Fehler::datei(&p))?;
@@ -986,17 +1094,9 @@ impl Archivabgleich {
             }
         }
 
-        let stand = Archivstand {
+        daten.schreibe_archivstand(&Archivstand {
             stand: self.bund.stand.clone(),
-            orte: self
-                .orte
-                .iter()
-                .filter_map(|(w, o)| {
-                    o.strip_prefix(&daten.wurzel)
-                        .ok()
-                        .map(|r| (w.clone(), r.to_string_lossy().replace('\\', "/")))
-                })
-                .collect(),
+            orte: daten.orte_als_text(&self.orte),
             dateien: self
                 .bund
                 .dateien
@@ -1004,13 +1104,8 @@ impl Archivabgleich {
                 .map(|(p, e)| (p.clone(), e.teil.clone()))
                 .collect(),
             gesperrt: self.bund.gesperrt.clone(),
-        };
-        ablage::schreibe_atomar(
-            &daten.wurzel.join(STAND),
-            toml::to_string(&stand)
-                .expect("immer schreibbar")
-                .as_bytes(),
-        )?;
+            ..Archivstand::default()
+        })?;
         let mut neuigkeiten = std::mem::take(&mut self.neu);
         for n in &mut neuigkeiten {
             n.zeit = jetzt;

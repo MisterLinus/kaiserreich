@@ -499,6 +499,13 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
     ergebnis
 }
 
+/// Kam etwas, das die Spieler betreffen kann? Die Merklisten des
+/// Spielerarchivs zählen nicht: Sie ändern sich mit jedem Senden, und zwei
+/// offene Geräte schickten einander sonst ohne Ende an.
+fn betrifft_spieler(x: &Angewandt) -> bool {
+    x.geholt.iter().chain(&x.geloescht).any(|rel| rel.split('/').next() != Some(kaiserreich_kern::spielerpaket::ORDNER))
+}
+
 /// Sagt der Oberfläche, was ein Abgleich getan hat, und schickt hinaus, was
 /// auf ihn gewartet hat.
 fn nach_dem_abgleich(app: &AppHandle, x: &Angewandt) {
@@ -511,7 +518,7 @@ fn nach_dem_abgleich(app: &AppHandle, x: &Angewandt) {
         melde(app, "geraetekonflikte", "app", x.clone());
     }
     melde(app, "geraete", "app", ansicht(&zustand));
-    if neues {
+    if betrifft_spieler(x) {
         // Sandte dieses Gerät gerade noch den Stand davor, berichtigt es das gleich.
         zustand.abgleich_noetig.store(true, Ordering::SeqCst);
         crate::livebefehle::vormerken(&zustand);
@@ -693,7 +700,7 @@ pub(crate) fn geraete_konflikte(zustand: State<'_, Zustand>) -> Result<Vec<Konfl
         .geraetekonflikte()
         .into_iter()
         .map(|k| {
-            let mut hier = kaiserreich_kern::ablage::lies_text(&daten.wurzel.join(&k.pfad)).unwrap_or_default();
+            let mut hier = kaiserreich_kern::ablage::lies_text(&daten.wurzel.join(daten.konfliktpfad(&k))).unwrap_or_default();
             // Gilt bis zur Wahl die engere Sichtbarkeit, zeigt die Ansicht die
             // eigene Fassung: So steht sie nach „Diese behalten“ wieder da.
             if k.verengt.as_deref() == Some(hier.as_str()) && let Some(eigene) = &k.hier {

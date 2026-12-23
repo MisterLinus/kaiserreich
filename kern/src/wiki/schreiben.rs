@@ -382,7 +382,7 @@ fn text_oder_zahl(art: Option<Feldart>, wert: &str) -> Wert {
 }
 
 /// Die Wortpaare eines Textes; ein einzelnes Wort zählt für sich.
-fn wortpaare(text: &str) -> BTreeSet<String> {
+pub(crate) fn wortpaare(text: &str) -> BTreeSet<String> {
     let worte: Vec<String> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
     if worte.len() == 1 { worte.into_iter().collect() } else { worte.windows(2).map(|p| p.join(" ")).collect() }
 }
@@ -393,14 +393,14 @@ fn anteil(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
 }
 
 /// Steckt der eine Text wenigstens zur Hälfte im anderen?
-fn verwandt(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+pub(crate) fn verwandt(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
     anteil(a, b) >= 0.5 || anteil(b, a) >= 0.5
 }
 
 /// Welche Texte aus der Quelltext-Ansicht geheim bleiben müssen: alles, was
 /// einem geheimen Text gleicht, ein Stück davon ist oder ihn enthält. Was
 /// vorher schon offen dastand, bleibt offen.
-fn bleibt_geheim(teile: &[String], offene: &[&str], geheime: &[&str]) -> Vec<bool> {
+pub(crate) fn bleibt_geheim(teile: &[String], offene: &[&str], geheime: &[&str]) -> Vec<bool> {
     let offene_paare: Vec<_> = offene.iter().map(|t| wortpaare(t)).collect();
     let geheime_paare: Vec<_> = geheime.iter().map(|t| wortpaare(t)).filter(|p| !offene_paare.iter().any(|o| verwandt(p, o))).collect();
     teile

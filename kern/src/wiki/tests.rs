@@ -1648,6 +1648,9 @@ fn datenpruefung_findet_jeden_fehler_und_aendert_nichts() {
     assert!(hat(Fundart::Stammbaum, Some("baum00001"), "doppelt"), "{alle}");
     assert!(hat(Fundart::Stammbaum, Some("baum00001"), "platz-9"), "{alle}");
     assert!(hat(Fundart::Stammbaum, Some("baum00001"), "haus00001"), "{alle}");
+    let platz: Vec<_> = bericht.funde.iter().filter(|f| f.art == Fundart::PlatzhalterSichtbar).collect();
+    assert_eq!(platz.len(), 1, "je Baum ein Hinweis\n{alle}");
+    assert!(platz[0].stammbaum && platz[0].kennung.as_deref() == Some("baum00001") && platz[0].text.contains("„Mutter“"), "mit Verweis auf den Baum");
     assert!(bericht.funde.iter().any(|f| f.art == Fundart::Unlesbar && f.datei.as_deref() == Some("Kaputt/Kaputt.md")), "{alle}");
     // Ein Klick öffnet den richtigen Artikel oder Baum.
     let baumfund = bericht.funde.iter().find(|f| f.kennung.as_deref() == Some("baum00001")).unwrap();
@@ -2005,7 +2008,7 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
     (ort, v, aufbau)
 }
 
-fn kalendereinst() -> Wikieinstellungen {
+pub(crate) fn kalendereinst() -> Wikieinstellungen {
     Wikieinstellungen { standardkalender: Some("grund0001".into()), gegenwart: Some(Weltdatum::tag(1252, 3, 22)), ..Default::default() }
 }
 
@@ -2832,10 +2835,11 @@ pub(crate) fn codewortwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
 /// zurück, in Kleinbuchstaben. Die Spielleitung darf mit `spielleitung`
 /// auch das Kalenderblatt mit Geheimem verlangen; ein Spieler verlangt es
 /// genauso, bekommt es aber nicht.
-fn alles_lesbare(w: &Wiki, einst: &Wikieinstellungen) -> String {
+pub(crate) fn alles_lesbare(w: &Wiki, einst: &Wikieinstellungen) -> String {
     let j = |x: serde_json::Result<String>| x.unwrap();
     let mut aus = Vec::new();
     aus.push(j(serde_json::to_string(&w.uebersicht(einst))));
+    aus.push(j(serde_json::to_string(&w.statistik(false, None))));
     aus.push(j(serde_json::to_string(&w.kalenderliste())));
     aus.push(format!("{:?}", w.standardkalender(einst)));
     aus.push(j(serde_json::to_string(&w.bilder())));

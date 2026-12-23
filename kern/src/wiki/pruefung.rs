@@ -10,7 +10,10 @@
 //! - Bildern im Kopf eines Artikels, deren Datei fehlt,
 //! - Fehlern in Stammbäumen (Personen ohne Artikel, Linien ins Leere,
 //!   doppelte Zeichen an einer Person wie im Fall Garvius),
-//! - Dateien, die sich nicht lesen lassen.
+//! - Dateien, die sich nicht lesen lassen,
+//! - Platzhaltern in Stammbäumen, die Spieler sehen können (ein Hinweis zum
+//!   Nachsehen, kein Fehler: Ob ihr Name etwas verrät, weiß nur die
+//!   Spielleitung).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -22,6 +25,7 @@ use super::stammbaum::ist_platzhalter;
 use super::verzeichnis::Eintrag;
 use crate::aufbau::Feldart;
 use crate::kennung::Kennung;
+use crate::sicht::Sicht;
 
 /// Was für ein Fehler gefunden wurde.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -33,6 +37,8 @@ pub enum Fundart {
     BildFehlt,
     Stammbaum,
     Unlesbar,
+    /// Kein Fehler, nur zum Nachsehen.
+    PlatzhalterSichtbar,
 }
 
 /// Ein gefundener Fehler.
@@ -196,8 +202,8 @@ impl Wiki<'_> {
     }
 
     fn pruefe_stammbaum(&self, e: &Eintrag, funde: &mut Vec<Fund>) {
-        let baum = match self.baum_lesen(e.kennung.als_str()) {
-            Ok((_, _, baum)) => baum,
+        let (sicht, baum) = match self.baum_lesen(e.kennung.als_str()) {
+            Ok((_, artikel, baum)) => (artikel.kopf.sicht, baum),
             Err(f) => {
                 funde.push(self.fund(Fundart::Stammbaum, e, format!("Der Baum lässt sich nicht lesen: {f}")));
                 return;
@@ -207,6 +213,19 @@ impl Wiki<'_> {
             && !self.gibt_es(familie.als_str())
         {
             funde.push(self.fund(Fundart::Stammbaum, e, format!("Die Familie „{}“ des Baums gibt es nicht.", familie.als_str())));
+        }
+        let fuer_spieler = |s: &Sicht| *s != Sicht::Spielleiter;
+        if fuer_spieler(&sicht) {
+            let namen: Vec<String> = baum
+                .personen
+                .iter()
+                .filter(|p| ist_platzhalter(&p.id) && p.sicht.as_ref().is_none_or(fuer_spieler))
+                .map(|p| format!("„{}“", p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Unbekannt")))
+                .collect();
+            if !namen.is_empty() {
+                let was = if namen.len() == 1 { "diesen Platzhalter" } else { "diese Platzhalter" };
+                funde.push(self.fund(Fundart::PlatzhalterSichtbar, e, format!("Spieler können {was} sehen: {}. Bitte prüfen, ob das so sein soll.", namen.join(", "))));
+            }
         }
         let mut ids: HashSet<&str> = HashSet::new();
         for p in &baum.personen {

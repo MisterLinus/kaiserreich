@@ -3065,12 +3065,13 @@ describe("Debug-Menü", () => {
         { art: "kaputter_verweis", kennung: "kurt00001", titel: "Kurt", stammbaum: false, text: "Verweis auf „fehlt0001“ führt ins Leere.", datei: "Personen/Kurt.md" },
         { art: "stammbaum", kennung: "baum00001", titel: "Haus Algavia", stammbaum: true, text: "Person garv kommt doppelt vor.", datei: null },
         { art: "unlesbar", kennung: null, titel: "Kaputt.md", stammbaum: false, text: "Die Datei lässt sich nicht lesen.", datei: "Kaputt/Kaputt.md" },
+        { art: "platzhalter_sichtbar", kennung: "baum00002", titel: "Haus Nord", stammbaum: true, text: "Spieler können diesen Platzhalter sehen: „Mutter“.", datei: null },
       ],
     });
     await oeffne("Datenprüfung");
     expect(pruefeWiki, "die Prüfung läuft nicht von selbst").not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Prüfung starten" }));
-    expect((await screen.findByTestId("pruefung-ergebnis")).textContent).toContain("12 Artikel geprüft, 3 Funde.");
+    expect((await screen.findByTestId("pruefung-ergebnis")).textContent).toContain("12 Artikel geprüft, 4 Funde.");
     expect(pruefeWiki).toHaveBeenCalledWith(welt.id);
     expect(screen.getByRole("region", { name: "Verweise ins Leere" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Reparieren/ }), "nur ein Bericht, kein Reparieren").toBeNull();
@@ -3082,6 +3083,10 @@ describe("Debug-Menü", () => {
     await fireEvent.click(screen.getByRole("tab", { name: "Einstellungen" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Haus Algavia (Stammbaum)" }));
     await waitFor(() => expect(arbeitstabs().length).toBe(vorher + 2));
+    await fireEvent.click(screen.getByRole("tab", { name: "Einstellungen" }));
+    expect(await screen.findByRole("region", { name: "Platzhalter, die Spieler sehen" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Haus Nord (Stammbaum)" }));
+    await waitFor(() => expect(arbeitstabs().length).toBe(vorher + 3));
   });
 
   it("baut den Suchindex neu und erneuert die verkleinerten Bilder", async () => {
@@ -3976,6 +3981,18 @@ describe("Wiki lesen", () => {
     const archiv = within(await flaeche().findByRole("region", { name: "Aus dem Archiv" }));
     expect(await archiv.findByText("Anna kennt Bert."), "die Vorschau ist Text, kein HTML").toBeTruthy();
     expect(archiv.queryByText(/data-artikel/)).toBeNull();
+  });
+
+  it("zeigt Spielern nur Plätze, für die es etwas gibt", async () => {
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...mitSchutz, spieler: { konto: "konto0001", name: "anna", anzeigename: "Anna" } });
+    vi.mocked(ladeZufall).mockResolvedValue([{ quelle: "Lebewesen › NPC", frage: null, artikel: anna, anriss: "" }]);
+    vi.mocked(ladePraesentationen).mockResolvedValue({ ordner: [], ohne_ordner: [] } as never);
+    await bereit();
+    await fireEvent.click(await screen.findByRole("button", { name: "Öffnen" }));
+    const archiv = within(await flaeche().findByRole("region", { name: "Aus dem Archiv" }));
+    expect(await archiv.findByText("Lebewesen › NPC")).toBeTruthy();
+    expect(archiv.queryByText(/steht noch kein Artikel/)).toBeNull();
+    expect(archiv.queryByRole("button", { name: /Freier Platz/ })).toBeNull();
   });
 
   describe("lebende Listen", () => {

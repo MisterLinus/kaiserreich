@@ -94,7 +94,10 @@ pub(crate) fn lade_wiki_hoch(
 ) -> Result<Hochgeladen, Fehler> {
     let fassung = (freigabe.fassung)()?;
     freigabe.schreibe(|| daten.bereite_raetsel(&kaiserreich_kern::raetsel::heute(kaiserreich_kern::nutzung::jetzt())))?;
-    let plan = daten.plane_spielerarchiv(jetzt)?;
+    let plan = daten.plane_spielerarchiv(jetzt, &freigabe.wache.clone().unwrap_or_default()).map_err(|f| match f {
+        Fehler::Abgebrochen => Fehler::GeraeteZuerst,
+        f => f,
+    })?;
     let ids: Vec<String> = plan.teile.iter().map(|t| t.id.clone()).collect();
     let fehlende: std::collections::BTreeSet<String> = fk::fehlende_teile(fern, zugang, &ids)?
         .into_iter()
@@ -299,12 +302,14 @@ pub(crate) fn lade_jetzt_hoch(app: &AppHandle, trotzdem: bool) -> Result<Hochgel
 /// „Erst nach Klick auf Senden“). Lädt nichts hoch.
 pub(crate) fn zaehle_offene(app: &AppHandle) -> Result<Option<usize>, Fehler> {
     let zustand = app.state::<Zustand>();
+    // Vor allem anderen: Wird danach gesperrt, schreibt das Zählen nichts mehr.
+    let wache = crate::geraetebefehle::wache(&zustand);
     let daten = spielleitung(&zustand)?;
     if daten.dienstzugang()?.is_none() {
         return Ok(None);
     }
     let _sperre = sperre(&zustand.ruecksicherungssperre);
-    let plan = daten.plane_spielerarchiv(geraet::jetzt())?;
+    let plan = daten.plane_spielerarchiv(geraet::jetzt(), &wache)?;
     Ok(daten.offene_aenderungen(&plan))
 }
 

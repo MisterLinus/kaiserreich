@@ -27,6 +27,8 @@
   let fehler = $state<string | null>(null);
   let fuss = $state<HTMLElement | null>(null);
 
+  // Wer nichts einstellen darf, sieht nur die Plätze, für die es etwas gibt.
+  const nurLesen = $derived(!z.darfVerwalten);
   const quellen = $derived(wikieinstellungenVon(bereich).zufall);
   const kategorien = $derived(uebersicht?.kategorien.filter((k) => k.anzahl > 0).length ?? 0);
   const altstand = $derived(uebersicht?.staende.filter((s) => standart(s.name) === "alt").reduce((n, s) => n + s.anzahl, 0) ?? 0);
@@ -128,18 +130,19 @@
       </p>
     {/if}
 
+    {#if !nurLesen || zufall.length > 0}
     <section class="zufall" aria-labelledby="zufall-titel">
       <div class="abschnittkopf">
         <h3 id="zufall-titel">Aus dem Archiv</h3>
         {#if quellen.some((q) => q.kategorie)}<Knopf art="still" onclick={wuerfle}>Neu ziehen</Knopf>{/if}
       </div>
       <div class="plaetze">
-        {#each Array.from({ length: PLAETZE }, (_, i) => i) as i (i)}
+        {#each Array.from({ length: nurLesen ? zufall.length : PLAETZE }, (_, i) => i) as i (i)}
           {@const karte = zufall[i]}
           <div class="platz">
-            {#if quellen[i]?.kategorie && !karte}
+            {#if !nurLesen && quellen[i]?.kategorie && !karte}
               <p class="leise klein">Lade …</p>
-            {:else if quellen[i]?.kategorie && karte}
+            {:else if (nurLesen || quellen[i]?.kategorie) && karte}
               <h4 title={karte.frage ?? karte.quelle}>{karte.frage ?? karte.quelle}</h4>
               {#if karte.artikel}
                 <Kachel bereich={id} artikel={karte.artikel} kategorie={kategoriename(id, karte.artikel.typ)} ohneTod />
@@ -157,6 +160,7 @@
         {/each}
       </div>
     </section>
+    {/if}
 
     <section aria-labelledby="zuletzt-titel">
       <h3 id="zuletzt-titel">Kürzlich geändert</h3>

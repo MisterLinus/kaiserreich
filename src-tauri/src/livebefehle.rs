@@ -293,6 +293,8 @@ pub(crate) fn starte_sender(app: AppHandle) {
                     l.erledigt_bis(begonnen);
                     match gezaehlt {
                         Ok(n) => l.offen = n,
+                        // Gesperrt oder gewechselt: Es wird später neu gezählt.
+                        Err(Fehler::Abgebrochen) => {}
                         Err(f) => l.problem = Some(f.to_string()),
                     }
                 }

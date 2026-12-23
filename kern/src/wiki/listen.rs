@@ -179,7 +179,7 @@ impl Wiki<'_> {
         let bezug = if verweis { Kennung::parse(&a.wert).ok().and_then(|k| self.bezug(&k)) } else { None };
         Feldwert {
             text: bezug.as_ref().map_or_else(|| a.wert.clone(), |b| b.titel.clone()),
-            fehlt: verweis && bezug.is_none(),
+            fehlt: verweis && bezug.is_none() && !self.verzeichnis.ist_sicht(),
             verweis: bezug,
             rolle: a.rolle.clone(),
             ehemalig: a.ehemalig,

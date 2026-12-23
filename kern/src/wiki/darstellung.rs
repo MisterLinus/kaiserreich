@@ -263,6 +263,15 @@ impl<'a> Darsteller<'a> {
                 i += 2;
                 continue;
             }
+            // Mehrere ` hintereinander enden erst bei ebenso vielen.
+            let striche = z[i..].iter().take_while(|c| **c == '`').count();
+            if striche > 1
+                && let Some(ende) = (i + striche..z.len()).find(|j| z[*j] == '`' && z[j - 1] != '`' && z[*j..].iter().take_while(|c| **c == '`').count() == striche)
+            {
+                aus.push_str(&format!("<code>{}</code>", esc(z[i + striche..ende].iter().collect::<String>().trim())));
+                i = ende + striche;
+                continue;
+            }
             if c == '`'
                 && let Some(ende) = finde(&z, i + 1, &['`'])
             {
@@ -401,7 +410,8 @@ fn ist_linie(zeile: &str) -> bool {
 
 fn zaun(zeile: &str) -> Option<&'static str> {
     if zeile.starts_with("```") {
-        Some("```")
+        // „```Code``` und Text“ ist Code in der Zeile, kein Codeblock.
+        crate::artikel::text::zaun_auf(zeile).map(|_| "```")
     } else if zeile.starts_with("~~~") {
         Some("~~~")
     } else {
@@ -581,7 +591,8 @@ pub fn verweisziele(text: &str) -> Vec<String> {
     let mut ziele: Vec<String> = Vec::new();
     let mut im_code = false;
     for zeile in text.lines() {
-        if zeile.trim_start().starts_with("```") {
+        let roh = zeile.trim_start();
+        if if im_code { roh.starts_with("```") } else { zaun(roh) == Some("```") } {
             im_code = !im_code;
             continue;
         }
