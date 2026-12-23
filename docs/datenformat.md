@@ -572,8 +572,9 @@ merken = { kennung = "…", siegel = "…" }       # „Angemeldet bleiben“
 
 Haben zwei Geräte der Spielleitung die Datei seit dem letzten Abgleich beide
 geändert, vereint die App sie (ab 0.4.9): Alle Konten und Gruppen bleiben, nur
-endgültig Gelöschtes nicht. Eine Sperre und der Papierkorb gelten, wenn eines
-der Geräte sie gesetzt hat. In einer Gruppe, die beide kennen, bleibt nur, wer
+endgültig Gelöschtes nicht. Dafür merkt sich die Datei `geloeschte` (Konten)
+und `geloeschte_gruppen`, je eine Liste von Kennungen. Eine Sperre und der
+Papierkorb gelten, wenn eines der Geräte sie gesetzt hat. In einer Gruppe, die beide kennen, bleibt nur, wer
 auf beiden darin ist. Im Zweifel sieht also niemand mehr als vorher, und die
 Spielleitung setzt nach, was fehlt.
 
@@ -1324,8 +1325,8 @@ Ab 0.4.9 gilt:
 
 - Nach dem Zurückspielen einer Sicherung und nach dem Einspielen gilt der Stand dieses Geräts auf allen Geräten. Was dort anders war, geht nicht verloren: Artikel warten als Konflikt, andere Dateien liegen bei den ersetzten Fassungen. Was dieses Gerät noch nie kannte, kommt wie sonst dazu.
 - Ändern zwei Geräte denselben Artikel und ist er in beiden Fassungen verschieden sichtbar, gilt bis zur Wahl die engere Sichtbarkeit. Wer „Diese Fassung behalten“ wählt, bekommt seine Fassung unverändert zurück.
-- Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht.
-- Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`.
+- Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht. Der erste Abgleich nach einer Anmeldung verschlüsselt dazu, was eine frühere Version offen liegen ließ.
+- Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`. Die `ruecksicherungssperre` kommt vor allen dreien.
 
 ### Gemeinsames Archiv (Schritt 12c)
 

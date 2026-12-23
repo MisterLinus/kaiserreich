@@ -321,7 +321,9 @@ impl Datenordner {
             let _ = fs::remove_file(&hilfe);
             return Err(f);
         }
-        for alt in self.ruecksicherungen(basis).iter().skip(BEHALTEN) {
+        // Stände mit einem Datum in der Zukunft nehmen den echten keinen Platz weg.
+        let (kuenftige, echte): (Vec<_>, Vec<_>) = self.ruecksicherungen(basis).into_iter().partition(|r| r.zeit > jetzt);
+        for alt in echte.iter().skip(BEHALTEN).chain(kuenftige.iter().skip(BEHALTEN)) {
             // Der eben geschriebene bleibt, auch neben Ständen aus der Zukunft.
             if alt.datei == datei {
                 continue;

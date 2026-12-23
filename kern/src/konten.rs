@@ -163,6 +163,10 @@ struct Akte {
     /// hier steht, löscht auch der Server; ein Konto, das bloß fehlt, bleibt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     geloeschte: Vec<Kennung>,
+    /// Gelöschte Gruppen (0.4.9), damit sie beim Vereinen zweier Geräte nicht
+    /// samt Mitgliedern zurückkommen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    geloeschte_gruppen: Vec<Kennung>,
 }
 
 /// Als wen die Spielleitung das Wiki ansieht (Schritt 9).
@@ -516,6 +520,21 @@ impl Akte {
             konten: Vec::new(),
             spielleitung_gruppen: Vec::new(),
             geloeschte: Vec::new(),
+            geloeschte_gruppen: Vec::new(),
+        }
+    }
+
+    /// Entfernt Gruppen samt allen Verweisen auf sie.
+    fn entferne_gruppen(&mut self, weg: &[Kennung]) {
+        self.gruppen.retain(|g| !weg.contains(&g.kennung));
+        for k in &mut self.konten {
+            k.gruppen.retain(|g| !weg.contains(g));
+        }
+        self.spielleitung_gruppen.retain(|g| !weg.contains(g));
+        for g in weg {
+            if !self.geloeschte_gruppen.contains(g) {
+                self.geloeschte_gruppen.push(g.clone());
+            }
         }
     }
 
@@ -617,6 +636,8 @@ fn vereine(mut gilt: Akte, andere: Akte) -> Akte {
     let weg = std::mem::take(&mut gilt.geloeschte);
     gilt.konten.retain(|k| !weg.contains(&k.kennung));
     gilt.geloeschte = weg;
+    let weg = [std::mem::take(&mut gilt.geloeschte_gruppen), andere.geloeschte_gruppen].concat();
+    gilt.entferne_gruppen(&weg);
     // Zwei Geräte haben denselben Namen vergeben: Das spätere Konto bekommt
     // eine Zahl dazu, sonst käme eines von beiden nicht mehr herein.
     for i in 1..gilt.konten.len() {
@@ -703,6 +724,7 @@ impl Datenordner {
             konten: vec![eigenes],
             spielleitung_gruppen: Vec::new(),
             geloeschte: Vec::new(),
+            geloeschte_gruppen: Vec::new(),
         };
         Ok(Paketkonto {
             betrachter: Betrachter::Spieler {
@@ -922,6 +944,7 @@ impl Datenordner {
                             konten: vec![eigenes],
                             spielleitung_gruppen: Vec::new(),
                             geloeschte: Vec::new(),
+                            geloeschte_gruppen: Vec::new(),
                         };
                         Some(crate::fernkonto::Einladungsdaten {
                             beweis: v.beweis.clone(),
@@ -1208,6 +1231,11 @@ impl Datenordner {
         self.schreibe_konten(&akte)
     }
 
+    /// Ob es das Konto hier gibt, auch im Papierkorb.
+    pub fn kennt_konto(&self, kennung: &Kennung) -> bool {
+        self.lies_konten().ok().flatten().is_some_and(|a| a.konten.iter().any(|k| &k.kennung == kennung))
+    }
+
     /// Die endgültig gelöschten Konten, wie sie zum Server gehen.
     pub fn geloeschte_konten(&self) -> Ergebnis<Vec<String>> {
         Ok(self.lies_konten()?.map(|a| a.geloeschte.iter().map(|k| k.to_string()).collect()).unwrap_or_default())
@@ -1238,15 +1266,10 @@ impl Datenordner {
     /// Entfernt eine Gruppe; ihre Mitglieder bleiben, nur ohne sie.
     pub fn loesche_gruppe(&self, kennung: &Kennung) -> Ergebnis<()> {
         let mut akte = self.konten_akte()?;
-        let vorher = akte.gruppen.len();
-        akte.gruppen.retain(|g| &g.kennung != kennung);
-        if akte.gruppen.len() == vorher {
+        if !akte.gruppen.iter().any(|g| &g.kennung == kennung) {
             return Err(Fehler::GruppeFehlt);
         }
-        for k in &mut akte.konten {
-            k.gruppen.retain(|g| g != kennung);
-        }
-        akte.spielleitung_gruppen.retain(|g| g != kennung);
+        akte.entferne_gruppen(std::slice::from_ref(kennung));
         self.schreibe_konten(&akte)
     }
 
@@ -1656,13 +1679,16 @@ mod tests {
         for hier_gilt in [false, true] {
             let ((_t1, haupt), (_t2, zweit)) = (ordner(), ordner());
             let runde = haupt.lege_gruppe_an("Runde").unwrap().kennung;
+            let alte = haupt.lege_gruppe_an("Alte Runde").unwrap().kennung;
             let k = |n: &str| lege_an(&haupt, n).konto.kennung;
             let (bena, cora, dora, emil) = (k("bena"), k("cora"), k("dora"), k("emil"));
             haupt.aendere_konto(&bena, "Bena", std::slice::from_ref(&runde)).unwrap();
+            haupt.aendere_konto(&dora, "Dora", std::slice::from_ref(&alte)).unwrap();
             let kopie = || std::fs::read(haupt.konten_datei()).unwrap();
             std::fs::write(zweit.konten_datei(), kopie()).unwrap();
 
             // Am Haupt-PC: gesperrt, aus der Gruppe, zurückgesetzt, gelöscht, neu.
+            haupt.loesche_gruppe(&alte).unwrap();
             haupt.sperre_konto(&cora, true).unwrap();
             haupt.aendere_konto(&bena, "Bena", &[]).unwrap();
             haupt.setze_konto_zurueck(&dora, JETZT).unwrap();
@@ -1682,7 +1708,8 @@ mod tests {
             assert!(konto(&emil).is_none() && a.geloeschte.contains(&emil));
             let namen: std::collections::BTreeSet<String> = [&neu, &hier].iter().map(|k| konto(k).unwrap().name.to_lowercase()).collect();
             assert_eq!(namen.len(), 2, "beide neuen Konten sind da, mit eigenem Namen");
-            assert_eq!(a.gruppen.len(), 2);
+            assert_eq!(a.gruppen.iter().map(|g| g.name.as_str()).collect::<std::collections::BTreeSet<_>>(), ["Nur hier", "Runde"].into(), "die gelöschte Gruppe bleibt weg");
+            assert!(konto(&dora).unwrap().gruppen.is_empty(), "und niemand ist noch darin");
             assert_eq!(zweit.geloeschte_konten().unwrap(), [emil.to_string()]);
             // Unlesbares lässt die Datei, wie sie ist.
             assert!(!vereine_kontendatei(&zweit.konten_datei(), b"kaputt = ", hier_gilt).unwrap());

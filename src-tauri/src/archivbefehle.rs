@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
+use kaiserreich_kern::geraete::Wache;
 use kaiserreich_kern::spielerarchiv::Archivergebnis;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -69,6 +70,17 @@ pub(crate) struct Freigabe<'a> {
     pub fassung: &'a dyn Fn() -> Result<Option<u64>, Fehler>,
     /// Bünde von Konten entfernen, die dieses Gerät nicht (mehr) kennt.
     pub aufraeumen: bool,
+    /// Wird mitten im Senden gesperrt, schreibt es hier nichts mehr.
+    pub wache: Option<Wache>,
+}
+
+impl Freigabe<'_> {
+    fn schreibe<T>(&self, tat: impl FnOnce() -> Result<T, Fehler>) -> Result<T, Fehler> {
+        match &self.wache {
+            Some(w) => w.unter(tat).map_err(|_| Fehler::GeraeteZuerst)?,
+            None => tat(),
+        }
+    }
 }
 
 /// Lädt hoch, was sich geändert hat. `schritt` bekommt (fertig, gesamt).
@@ -81,7 +93,7 @@ pub(crate) fn lade_wiki_hoch(
     schritt: &mut dyn FnMut(usize, usize),
 ) -> Result<Hochgeladen, Fehler> {
     let fassung = (freigabe.fassung)()?;
-    daten.bereite_raetsel(&kaiserreich_kern::raetsel::heute(kaiserreich_kern::nutzung::jetzt()))?;
+    freigabe.schreibe(|| daten.bereite_raetsel(&kaiserreich_kern::raetsel::heute(kaiserreich_kern::nutzung::jetzt())))?;
     let plan = daten.plane_spielerarchiv(jetzt)?;
     let ids: Vec<String> = plan.teile.iter().map(|t| t.id.clone()).collect();
     let fehlende: std::collections::BTreeSet<String> = fk::fehlende_teile(fern, zugang, &ids)?
@@ -110,7 +122,7 @@ pub(crate) fn lade_wiki_hoch(
     }
     for b in &neue {
         fk::lade_bund_hoch(fern, zugang, &b.konto, &b.inhalt)?;
-        daten.merke_spielerarchiv(b)?;
+        freigabe.schreibe(|| daten.merke_spielerarchiv(b))?;
         fertig += 1;
         schritt(fertig, gesamt);
     }
@@ -118,8 +130,10 @@ pub(crate) fn lade_wiki_hoch(
     let entfernte_teile = if freigabe.aufraeumen { fk::raeume_archiv_auf(fern, zugang, &konten)? } else { 0 };
     // Alles ist oben (12d): Ab hier zählt „Änderungen senden (n)“ neu, und
     // kleine Änderungen bis jetzt sind unterwegs.
-    daten.merke_gesendet(&plan)?;
-    daten.vergiss_leise(jetzt)?;
+    freigabe.schreibe(|| {
+        daten.merke_gesendet(&plan)?;
+        daten.vergiss_leise(jetzt)
+    })?;
     Ok(Hochgeladen {
         konten: neue.len(),
         unveraendert: plan.buende.len() - neue.len(),
@@ -225,17 +239,20 @@ pub(crate) async fn archiv_hochladen(app: AppHandle, trotzdem: Option<bool>) -> 
 pub(crate) fn lade_jetzt_hoch(app: &AppHandle, trotzdem: bool) -> Result<Hochgeladen, Fehler> {
     {
         let zustand = app.state::<Zustand>();
+        let wache = crate::geraetebefehle::wache(&zustand);
         let daten = spielleitung(&zustand)?;
         let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
-        let auf_stand = crate::geraetebefehle::pruefe_auf_stand(&zustand);
+        // Was hier noch wartet, geht zuerst zu den eigenen Geräten.
+        let auf_stand = crate::geraetebefehle::bringe_auf_stand(&zustand);
         if let (Err(Fehler::GeraeteZuerst), false) = (&auf_stand, trotzdem) {
             return Err(Fehler::GeraeteZuerst);
         }
         // Mit `trotzdem` auf dem Stand: ein gewöhnliches Senden.
         let trotzdem = trotzdem && auf_stand.is_err();
         let freigabe = Freigabe {
-            fassung: &|| if trotzdem { Ok(None) } else { crate::geraetebefehle::pruefe_auf_stand(&zustand) },
+            fassung: &|| if trotzdem { Ok(None) } else { crate::geraetebefehle::bringe_auf_stand(&zustand) },
             aufraeumen: !trotzdem,
+            wache: Some(wache),
         };
         // Nicht zugleich mit der Rück-Sicherung: Die soll einen ganzen Stand sehen.
         let _sperre = sperre(&zustand.ruecksicherungssperre);
@@ -246,14 +263,21 @@ pub(crate) fn lade_jetzt_hoch(app: &AppHandle, trotzdem: bool) -> Result<Hochgel
                 ..Default::default()
             }
         });
-        let ergebnis = lade_wiki_hoch(
-            &Fern::neu(&zugang.adresse),
-            &daten,
-            &zugang,
-            geraet::jetzt(),
-            &freigabe,
-            &mut melder(app, &zustand),
-        );
+        let hoch = || {
+            lade_wiki_hoch(
+                &Fern::neu(&zugang.adresse),
+                &daten,
+                &zugang,
+                geraet::jetzt(),
+                &freigabe,
+                &mut melder(app, &zustand),
+            )
+        };
+        let mut ergebnis = hoch();
+        // Brachte der Abgleich dabei etwas Neues mit, gleich noch einmal planen.
+        if matches!(ergebnis, Err(Fehler::GeraeteZuerst)) && crate::geraetebefehle::ist_auf_stand(&zustand) && spielleitung(&zustand).is_ok() {
+            ergebnis = hoch();
+        }
         setze(&zustand, |l| {
             l.laeuft = None;
             l.problem = ergebnis.as_ref().err().filter(|f| !matches!(f, Fehler::GeraeteZuerst)).map(|f| f.to_string());

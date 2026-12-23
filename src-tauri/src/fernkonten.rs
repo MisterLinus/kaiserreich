@@ -747,18 +747,34 @@ pub(crate) fn setze_email(fern: &Fern, sitzung: &str, email: &str) -> Result<Kon
 
 // ---------- Spielleitung ----------
 
+/// Die Konten, wie sie zum Server gehen: ein fester Stand.
+#[derive(Clone)]
+pub(crate) struct Kontenliste {
+    konten: Vec<kaiserreich_kern::fernkonto::Abgleichskonto>,
+    geloeschte: Vec<String>,
+}
+
+pub(crate) fn kontenliste(daten: &Datenordner) -> Result<Kontenliste, Fehler> {
+    Ok(Kontenliste { konten: daten.kontenabgleich()?, geloeschte: daten.geloeschte_konten()? })
+}
+
+/// Liest die Konten und schickt sie gleich.
+#[cfg(test)]
+pub(crate) fn gleiche_ab(fern: &Fern, daten: &Datenordner, zugang: &Dienstzugang, mindestversion: Option<String>) -> Result<Serverkonten, Fehler> {
+    sende_konten(fern, zugang, &kontenliste(daten)?, mindestversion)
+}
+
 /// Schickt alle Konten zum Server und liefert, wie sie dort stehen. Was die
 /// Spielleitung endgültig gelöscht hat, nennt die App ausdrücklich. Ein
 /// älterer Server löscht dagegen alles, was in der Liste fehlt: Kennt er
 /// Konten, von denen dieses Gerät nichts weiß, bekommt er keine Liste.
-pub(crate) fn gleiche_ab(
+pub(crate) fn sende_konten(
     fern: &Fern,
-    daten: &Datenordner,
     zugang: &Dienstzugang,
+    liste: &Kontenliste,
     mindestversion: Option<String>,
 ) -> Result<Serverkonten, Fehler> {
-    let konten = daten.kontenabgleich()?;
-    let geloeschte = daten.geloeschte_konten()?;
+    let Kontenliste { konten, geloeschte } = liste;
     let dort = serverkonten(fern, zugang)?;
     let anzahl = dort.konten.iter().filter(|d| !konten.iter().any(|k| k.kennung == d.kennung) && !geloeschte.contains(&d.kennung)).count();
     if !dort.kennt_geloeschte && anzahl > 0 {

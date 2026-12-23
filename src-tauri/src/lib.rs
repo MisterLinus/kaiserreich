@@ -776,8 +776,7 @@ async fn bereichsplatz_laden(app: AppHandle, zustand: State<'_, Zustand>, id: St
     let daten = zustand.datenordner()?;
     let bereich = daten.arbeitsbereich(&id)?;
     {
-        geraetebefehle::beende_abgleich(&zustand);
-        let _abgleich = sperre(&zustand.geraetesperre);
+        let _abgleich = geraetebefehle::halte_abgleich_an(&zustand);
         sichere(&zustand, Anlass::Vorher)?;
         let _schreiben = sperre(&zustand.schreibsperre);
         zustand.datenordner()?;

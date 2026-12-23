@@ -353,12 +353,19 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, 
     let liste: Liste = serde_json::from_str(&text).map_err(|e| Fehler::Dienst { grund: format!("Die Antwort ist unlesbar ({e}).") })?;
     let mut neu = Vec::new();
     let mut abgeholt = Vec::new();
+    // Ein Konto, das dieser PC nur nicht kennt, etwa nach dem Zurückspielen
+    // einer älteren Sicherung: Sein Feedback bleibt beim Server.
+    let geloeschte = daten.geloeschte_konten()?;
+    let unbekannt = |konto: &str| Kennung::parse(konto).is_ok_and(|k| !daten.kennt_konto(&k)) && !geloeschte.iter().any(|g| g == konto);
     for b in liste.eingaenge {
         if !feedback::ist_kennung(&b.id) {
             continue;
         }
         if daten.hat_feedback(&b.id) {
             abgeholt.push(json!({ "konto": b.konto, "id": b.id }));
+            continue;
+        }
+        if unbekannt(&b.konto) {
             continue;
         }
         let (status, text) = fern.rufe_roh("GET", &format!("/admin/feedback/{}/{}", b.konto, b.id), anmeldung(), None)?;
@@ -369,7 +376,7 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, 
         let geoeffnet = Kennung::parse(&b.konto).map_err(|_| Fehler::KontoFehlt).and_then(|k| daten.oeffne_feedback(&k, &b.id, &v.daten).map(|o| (k, o)));
         let eingang = match geoeffnet {
             Ok((k, (f, name))) => wache.unter(|| daten.speichere_feedback(&b.id, &k, &name, &f))??,
-            // Das Konto gibt es hier nicht mehr oder sein Schlüssel fehlt: Das
+            // Das Konto ist gelöscht oder sein Schlüssel fehlt: Das
             // wird nie mehr lesbar. Ein Vermerk bleibt, damit nichts still verschwindet.
             Err(Fehler::KontoFehlt | Fehler::PaketOhneSchluessel) => {
                 let k = Kennung::parse(&b.konto).unwrap_or_else(|_| Kennung::neu());

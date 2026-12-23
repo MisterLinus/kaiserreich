@@ -54,6 +54,10 @@ fn als_spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
 /// Was Spieler mindestens brauchen. Fragt GitHub höchstens alle sechs
 /// Stunden; ohne Antwort bleibt der Wert auf dem Server, wie er ist.
 fn mindestversion() -> Option<String> {
+    // Tests fragen niemanden außerhalb dieses PCs.
+    if cfg!(test) {
+        return None;
+    }
     type Merk = Mutex<Option<(Instant, Option<String>)>>;
     static MERK: OnceLock<Merk> = OnceLock::new();
     let merk = MERK.get_or_init(|| Mutex::new(None));
@@ -79,34 +83,45 @@ fn mindestversion() -> Option<String> {
 /// Schickt die Konten zum Server, falls ein Zugang eingerichtet ist. Nur von
 /// einem Gerät auf dem Stand der anderen: Sonst kämen alte Angaben hinauf,
 /// etwa ein Konto ohne seine Sperre. Bis dahin [`Fehler::GeraeteZuerst`]; der
-/// Abgleich der Geräte schickt sie, sobald er gelungen ist.
+/// Abgleich der Geräte schickt sie, sobald er gelungen ist. Umgekehrt geht
+/// nur hinauf, was die anderen Geräte schon bekommen können.
 pub(crate) fn gleiche_konten_ab(zustand: &Zustand) -> Result<Option<Serverkonten>, Fehler> {
     let daten = als_spielleitung(zustand)?;
     let Some(zugang) = daten.dienstzugang()? else {
         return Ok(None);
     };
-    let fassung = crate::geraetebefehle::pruefe_auf_stand(zustand)?;
-    // Fehlt einem Konto das Reset-Fach, entsteht es hier und wird gespeichert.
-    // Danach liest das Senden nur noch.
-    {
-        let _schreiben = sperre(&zustand.schreibsperre);
-        daten.kontenabgleich()?;
-    }
+    let mut fassung = crate::geraetebefehle::bringe_auf_stand(zustand)?;
     let mindestversion = mindestversion();
-    // Das kann gedauert haben: Ein Abgleich dazwischen ist gut, ein neuer
-    // Stand auf dem Server nicht.
-    if fassung.is_some() {
-        crate::geraetebefehle::pruefe_auf_stand(zustand)?;
+    for _ in 0..3 {
+        // Was ab jetzt geändert wird, merkt ein neues Senden vor.
+        zustand.abgleich_noetig.store(false, Ordering::SeqCst);
+        let ergebnis = (|| {
+            // Fehlt einem Konto das Reset-Fach, entsteht es hier und wird gespeichert.
+            let liste = {
+                let _schreiben = sperre(&zustand.schreibsperre);
+                fk::kontenliste(&daten)?
+            };
+            // Erst muss genau dieser Stand bei den Geräten sein. Kam dabei
+            // etwas von einem anderen dazu, wird neu gelesen.
+            let danach = crate::geraetebefehle::bringe_auf_stand(zustand)?;
+            if std::mem::replace(&mut fassung, danach) != danach {
+                return Ok(None);
+            }
+            fk::sende_konten(&Fern::neu(&zugang.adresse), &zugang, &liste, mindestversion.clone()).map(Some)
+        })();
+        match ergebnis {
+            Ok(Some(stand)) => {
+                *sperre(&zustand.letzter_abgleich) = Some(Instant::now());
+                return Ok(Some(stand));
+            }
+            Ok(None) => zustand.abgleich_noetig.store(true, Ordering::SeqCst),
+            Err(f) => {
+                zustand.abgleich_noetig.store(true, Ordering::SeqCst);
+                return Err(f);
+            }
+        }
     }
-    let stand = fk::gleiche_ab(
-        &Fern::neu(&zugang.adresse),
-        &daten,
-        &zugang,
-        mindestversion,
-    )?;
-    zustand.abgleich_noetig.store(false, Ordering::SeqCst);
-    *sperre(&zustand.letzter_abgleich) = Some(Instant::now());
-    Ok(Some(stand))
+    Err(Fehler::GeraeteZuerst)
 }
 
 /// Für die Wache im Hintergrund: abgleichen, wenn sich etwas geändert hat
@@ -131,14 +146,32 @@ pub(crate) struct Einladungsbrief {
     pub auf_server: bool,
 }
 
-pub(crate) fn mit_link(zustand: &Zustand, brief: Startbrief) -> Einladungsbrief {
+/// So lange wartet ein neuer Einladungslink darauf, dass der Server ihn
+/// kennt. Danach geht es im Hintergrund weiter.
+const LINKFRIST: Duration = Duration::from_secs(20);
+
+pub(crate) fn mit_link(app: &AppHandle, brief: Startbrief) -> Einladungsbrief {
+    let zustand = app.state::<Zustand>();
     zustand.abgleich_noetig.store(true, Ordering::SeqCst);
     let adresse = zustand
         .datenordner()
         .ok()
         .and_then(|d| d.dienstzugang().ok().flatten())
         .map(|z| z.adresse);
-    let auf_server = adresse.is_some() && gleiche_konten_ab(zustand).is_ok();
+    let auf_server = adresse.is_some() && {
+        // Vorher gleichen sich die Geräte ab. Das kann dauern, wenn gerade
+        // Großes unterwegs ist.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let ergebnis = gleiche_konten_ab(&app.state::<Zustand>());
+            let _ = tx.send(matches!(ergebnis, Ok(Some(_))));
+            if let Ok(Some(stand)) = ergebnis {
+                melde(&app, "serverkonten", "app", stand);
+            }
+        });
+        rx.recv_timeout(LINKFRIST).unwrap_or(false)
+    };
     Einladungsbrief {
         link: adresse.map(|a| format!("{a}/einladung#{}", brief.startkennwort)),
         brief,
@@ -151,12 +184,13 @@ pub(crate) async fn konto_einladen(
     app: AppHandle,
     konto: Kennung,
 ) -> Result<Einladungsbrief, Fehler> {
+    let a = app.clone();
     blockierend(&app, move |z| {
         let brief = {
             let _schreiben = sperre(&z.schreibsperre);
             als_spielleitung(z)?.neue_einladung(&konto, jetzt())?
         };
-        Ok(mit_link(z, brief))
+        Ok(mit_link(&a, brief))
     })
     .await
 }

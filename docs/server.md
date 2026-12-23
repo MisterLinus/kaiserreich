@@ -50,7 +50,9 @@ Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der 
 
 ### Erst abgleichen, dann senden (0.4.9)
 
-Hat die Spielleitung einen Server verbunden, schickt ein PC den Spielern von selbst erst etwas, wenn er seit der Anmeldung einmal ganz abgeglichen hat und der Server keinen neueren Stand der Geräte kennt. Das gilt für Konten, für Artikel und für das Abholen von Feedback; danach geht alles von selbst weiter. Nur „Änderungen senden“ und „Wiki für Spieler hochladen“ gehen nach einer Rückfrage auch vorher. Konten gehen dabei nie mit, und der Server behält dann auch Stände von Konten, die dieser PC nicht kennt. Ohne verbundenen Server ändert sich nichts.
+Hat die Spielleitung einen Server verbunden, schickt ein PC den Spielern von selbst erst etwas, wenn er seit der Anmeldung einmal ganz abgeglichen hat und der Server keinen neueren Stand der Geräte kennt. Das gilt für Konten, für Artikel und für das Abholen von Feedback; danach geht alles von selbst weiter. Nur „Änderungen senden“ und „Wiki für Spieler hochladen“ gehen nach einer Rückfrage auch vorher. Liegt auf dem PC noch etwas, das die anderen Geräte nicht haben, gleicht er vor jedem Senden zuerst selbst ab, auch beim Knopf: erst die eigenen Geräte, dann die Spieler. So kann kein anderes Gerät später einen älteren Stand schicken, ohne es zu merken. Gelingt dieser Abgleich nicht, geht von selbst nichts hinaus. Konten gehen bei „Trotzdem senden“ nie mit, und der Server behält dann auch Stände von Konten, die dieser PC nicht kennt. Ohne verbundenen Server ändert sich nichts.
+
+Feedback von einem Konto, das dieser PC nicht kennt und das nicht gelöscht ist, bleibt auf dem Server, bis ein PC es öffnen kann.
 
 Sperren, ein anderer Datenordner, Zurückspielen und Einspielen beenden einen laufenden Abgleich vor seiner nächsten Datei; auf einen Download wartet dabei niemand. Der nächste Abgleich macht dort weiter.
 

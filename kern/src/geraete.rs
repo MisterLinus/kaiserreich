@@ -632,7 +632,7 @@ impl Datenordner {
     /// Darf hier geschrieben werden? Ob verschlüsselt gehört, sagt die
     /// Schutzdatei: Sie gilt auch, wenn der Schlüssel schon vergessen ist.
     /// `verschluesselt`: So wurde beim Planen geschrieben.
-    fn pruefe_noch_offen(&self, verschluesselt: bool) -> Ergebnis<()> {
+    pub(crate) fn pruefe_noch_offen(&self, verschluesselt: bool) -> Ergebnis<()> {
         let soll = verschluesselt || self.schutzstand()?.verschluesselung;
         if soll && !self.schreibt_verschluesselt() { Err(Fehler::Gesperrt) } else { Ok(()) }
     }
@@ -649,9 +649,51 @@ impl Datenordner {
     /// Weicht hier etwas vom letzten gemeinsamen Stand ab, etwa weil während
     /// des Abgleichs gespeichert wurde?
     pub fn geraete_abweichung(&self, gs: &Geraeteschluessel, wache: &Wache) -> Ergebnis<bool> {
+        self.weicht_ab(gs, wache, &|_| true)
+    }
+
+    /// Wartet hier etwas, das die anderen Geräte noch nicht haben und das die
+    /// Spieler betreffen kann? Die Merklisten des Spielerarchivs zählen nicht:
+    /// Sie ändern sich mit jedem Senden und zeigen niemandem etwas.
+    pub fn wartet_auf_geraete(&self, gs: &Geraeteschluessel, wache: &Wache) -> Ergebnis<bool> {
+        self.weicht_ab(gs, wache, &|rel| rel.split('/').next() != Some(crate::spielerpaket::ORDNER))
+    }
+
+    fn weicht_ab(&self, gs: &Geraeteschluessel, wache: &Wache, zaehlt: &dyn Fn(&str) -> bool) -> Ergebnis<bool> {
         let basis: Basis = self.lies_geraete_sicher(BASIS)?;
         let (lokal, _, _) = self.geraetedateien(gs, wache)?;
-        Ok(lokal.iter().any(|(rel, l)| basis.dateien.get(rel) != Some(&l.eintrag.teil)) || basis.dateien.keys().any(|rel| !self.wurzel.join(rel).exists()))
+        Ok(lokal.iter().any(|(rel, l)| zaehlt(rel) && basis.dateien.get(rel) != Some(&l.eintrag.teil))
+            || basis.dateien.keys().any(|rel| zaehlt(rel) && !self.wurzel.join(rel).exists()))
+    }
+
+    /// Verschlüsselt nachträglich, was trotz eingeschalteter Verschlüsselung
+    /// offen liegt. Jede Datei für sich unter der Schreibsperre; ihr Datum
+    /// bleibt. Was gerade nicht geht, kommt beim nächsten Mal dran. Liefert,
+    /// wie viele es waren und ob nichts übrig blieb.
+    pub fn verschluessle_offene(&self, wache: &Wache) -> Ergebnis<(usize, bool)> {
+        if !self.schutzstand()?.verschluesselung {
+            return Ok((0, true));
+        }
+        let gemeint = |rel: &str| gehoert_dazu(rel) || [ORDNER, crate::cloud::ORDNER].contains(&rel.split('/').next().unwrap_or("")) || rel.split('/').any(|t| t == "lese-ecke");
+        let (mut anzahl, mut alle) = (0, true);
+        for d in archiv::sammle(&self.wurzel, &|rel| rel != crate::spielerpaket::ORDNER && !gemeint(rel))? {
+            wache.pruefe()?;
+            if !gemeint(&d.rel) || krypto::ist_ausgenommen(Path::new(&d.rel)) || krypto::datei_ist_verschluesselt(&d.pfad) {
+                continue;
+            }
+            let r = self.schreibe_unter(wache, true, || {
+                let zeit = std::fs::metadata(&d.pfad).and_then(|m| m.modified()).map_err(Fehler::datei(&d.pfad))?;
+                ablage::uebernimm(&d.pfad, &d.pfad, ablage::Zustand::WieAmPlatz)?;
+                let _ = std::fs::File::options().write(true).open(&d.pfad).and_then(|f| f.set_modified(zeit));
+                Ok(())
+            });
+            match r {
+                Ok(()) => anzahl += 1,
+                Err(f @ (Fehler::Gesperrt | Fehler::Abgebrochen)) => return Err(f),
+                Err(_) => alle = false,
+            }
+        }
+        Ok((anzahl, alle))
     }
 
     /// Hat sich die Datei seit dem Planen geändert? Dann gilt sie als eigene

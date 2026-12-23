@@ -132,7 +132,8 @@
     <div class="frage" role="alertdialog" aria-label="Rückfrage vor dem Senden">
       <Hinweis art="warnung">
         Dieser PC ist noch nicht mit deinen anderen Geräten abgeglichen. Sendest du trotzdem, bekommen die Spieler den Stand dieses PCs. Fehlt
-        hier eine neuere Änderung, können sie Artikel wieder sehen, die inzwischen geheim sind. Spielerkonten gehen erst nach dem Abgleich mit.
+        hier eine neuere Änderung, können sie Artikel wieder sehen, die inzwischen geheim sind. Lass die App danach offen, bis der Abgleich fertig ist: Bis dahin wissen deine
+        anderen Geräte nichts von deinen Änderungen. Spielerkonten gehen erst nach dem Abgleich mit.
       </Hinweis>
       <div class="reihe">
         <Knopf art="haupt" onclick={() => (trotzdemFrage = false)}>Auf den Abgleich warten</Knopf>

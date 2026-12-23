@@ -188,7 +188,7 @@ pub(crate) async fn konto_anlegen(
         mit_schutz(&zustand)?.lege_konto_an(&name, &anzeigename, &gruppen, jetzt())?
     };
     melde_konten(&app);
-    Ok(mit_link(&zustand, brief))
+    Ok(mit_link(&app, brief))
 }
 
 #[tauri::command]
@@ -232,7 +232,7 @@ pub(crate) async fn konto_zuruecksetzen(
         zustand.datenordner()?.setze_konto_zurueck(&konto, jetzt())?
     };
     melde_konten(&app);
-    Ok(mit_link(&zustand, brief))
+    Ok(mit_link(&app, brief))
 }
 
 #[tauri::command]

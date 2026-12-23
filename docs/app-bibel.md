@@ -246,7 +246,8 @@ diese neun Regeln ein:
   `konten.toml` stehen nie Passwörter oder Codes. Auf dem Server verschwindet
   ein Konto nur, wenn die Spielleitung es ausdrücklich löscht (0.4.9).
 - **Mehrere Geräte der Spielleitung**: Ein PC, der noch nicht abgeglichen ist,
-  schickt den Spielern von selbst nichts. Nach dem Zurückspielen einer
+  schickt den Spielern von selbst nichts. Vor jedem Senden bekommen erst die
+  eigenen Geräte, was neu ist, dann die Spieler. Nach dem Zurückspielen einer
   Sicherung gilt deren Stand auf allen Geräten (0.4.9).
 - **Spielerpaket** (E-096 bis E-099): Ein Spieler bekommt nie die Welt der
   Spielleitung, sondern ein Paket mit seiner Fassung, verschlüsselt mit seinem

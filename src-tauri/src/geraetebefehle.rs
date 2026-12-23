@@ -62,6 +62,10 @@ pub(crate) struct Geraetelage {
     /// Zählt, wie oft sich der Datenordner von außen geändert hat: durch
     /// einen Abgleich, der etwas holte, oder weil einer enden musste.
     fremdes: u64,
+    /// Was Abgleiche vor dem Senden taten und die Oberfläche noch nicht weiß.
+    zu_melden: Option<Angewandt>,
+    /// Ob seit der Anmeldung nachgesehen ist, dass nichts offen liegt.
+    offenes_geprueft: bool,
 }
 
 /// Was die Oberfläche erfährt.
@@ -138,23 +142,30 @@ pub(crate) fn beende_abgleich(zustand: &Zustand) {
     let mut g = sperre(&zustand.geraete);
     (g.letzter_ganzer, g.letzter_blick, g.nicht_vor, g.problem) = (None, None, None, None);
     g.fremdes += 1;
+    g.offenes_geprueft = false;
+}
+
+/// Beendet einen laufenden Abgleich und lässt keinen neuen beginnen, solange
+/// das Ergebnis lebt.
+pub(crate) fn halte_abgleich_an(zustand: &Zustand) -> MutexGuard<'_, ()> {
+    loop {
+        // Bei jedem Versuch neu: Auch einer, der gerade erst beginnt, endet.
+        beende_abgleich(zustand);
+        match zustand.geraetesperre.try_lock() {
+            Ok(g) => return g,
+            Err(std::sync::TryLockError::Poisoned(g)) => return g.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
 }
 
 /// Hält Abgleich, Sicherung und Speichern an, solange das Ergebnis lebt: für
 /// alles, was den ganzen Datenordner tauscht. Einen laufenden Abgleich
 /// beendet es, statt auf ihn zu warten. Die Reihenfolge der Sperren ist
 /// überall dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`.
+/// Die `ruecksicherungssperre` kommt, wo sie dazugehört, vor allen dreien.
 pub(crate) fn halte_alles_an(zustand: &Zustand) -> [MutexGuard<'_, ()>; 3] {
-    let geraete = loop {
-        // Bei jedem Versuch neu: Auch einer, der gerade erst beginnt, endet.
-        beende_abgleich(zustand);
-        match zustand.geraetesperre.try_lock() {
-            Ok(g) => break g,
-            Err(std::sync::TryLockError::Poisoned(g)) => break g.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
-    let halt = [geraete, sperre(&zustand.sicherungssperre), sperre(&zustand.schreibsperre)];
+    let halt = [halte_abgleich_an(zustand), sperre(&zustand.sicherungssperre), sperre(&zustand.schreibsperre)];
     // Einer, der inzwischen fertig wurde, zählt auch nicht mehr.
     beende_abgleich(zustand);
     halt
@@ -318,14 +329,15 @@ pub(crate) fn ist_auf_stand(zustand: &Zustand) -> bool {
     lage(zustand).is_err() || sperre(&zustand.geraete).ist_frisch(Instant::now())
 }
 
-/// Darf dieses Gerät den Spielern von selbst etwas schicken (0.4.9)? Nur, wenn
+/// Ist dieses Gerät auf dem Stand der anderen (0.4.9)? Nur, wenn
 /// es auf dem Stand ist und der Server das bestätigt; sonst
 /// [`Fehler::GeraeteZuerst`]. Liefert, wie oft sich der Datenordner bis jetzt
 /// von außen geändert hat: Ist das beim Senden mehr, passt das Geplante nicht
 /// mehr. `None`, wo es keinen Abgleich gibt.
 pub(crate) fn pruefe_auf_stand(zustand: &Zustand) -> Result<Option<u64>, Fehler> {
     let Ok(l) = lage(zustand) else {
-        return Ok(None);
+        // Inzwischen gesperrt ist etwas anderes als „kein Abgleich möglich“.
+        return if sperre(&zustand.anmeldung).is_some() { Ok(None) } else { Err(Fehler::GeraeteZuerst) };
     };
     let fremdes = {
         let g = sperre(&zustand.geraete);
@@ -341,6 +353,42 @@ pub(crate) fn pruefe_auf_stand(zustand: &Zustand) -> Result<Option<u64>, Fehler>
     }
     l.wache.pruefe().map_err(|_| Fehler::GeraeteZuerst)?;
     Ok(Some(fremdes))
+}
+
+/// Vor allem, was dieses Gerät den Spielern schickt: Erst bekommen die eigenen
+/// Geräte, was hier noch wartet, dann die Spieler. Sonst wüsste ein anderes
+/// Gerät nichts davon und schickte später wieder seinen älteren Stand. Gleicht
+/// dafür selbst ab, wenn es nötig ist, und liefert dasselbe wie
+/// [`pruefe_auf_stand`]. Nicht aufrufen, während eine der Sperren von
+/// [`halte_alles_an`] gehalten wird.
+pub(crate) fn bringe_auf_stand(zustand: &Zustand) -> Result<Option<u64>, Fehler> {
+    let laeuft_wie_immer = {
+        let g = sperre(&zustand.geraete);
+        g.laeuft && g.problem.is_none() && g.letzter_ganzer.is_some_and(|z| z.elapsed() < FRISCH)
+    };
+    if laeuft_wie_immer {
+        // Ein gewöhnlicher Abgleich zwischendurch: sein Ende abwarten.
+        drop(sperre(&zustand.geraetesperre));
+    }
+    let Some(fassung) = pruefe_auf_stand(zustand)? else {
+        return Ok(None);
+    };
+    let l = lage(zustand).map_err(|_| Fehler::GeraeteZuerst)?;
+    if !l.daten.wartet_auf_geraete(&Geraeteschluessel::aus(&l.haupt), &l.wache).map_err(|_| Fehler::GeraeteZuerst)? {
+        return Ok(Some(fassung));
+    }
+    let ergebnis = laufe_ab(zustand, &mut || {});
+    let mut g = sperre(&zustand.geraete);
+    // Der Faden des Abgleichs sagt es der Oberfläche.
+    let neu = g.zu_melden.get_or_insert_default();
+    let Ok(Some(a)) = ergebnis else {
+        return Err(Fehler::GeraeteZuerst);
+    };
+    neu.geholt.extend(a.angewandt.geholt);
+    neu.geloescht.extend(a.angewandt.geloescht);
+    neu.konflikte.extend(a.angewandt.konflikte);
+    neu.ersetzt += a.angewandt.ersetzt;
+    Ok(Some(g.fremdes))
 }
 
 fn ansicht(zustand: &Zustand) -> Geraeteansicht {
@@ -383,6 +431,11 @@ fn laufe_ab(zustand: &Zustand, fortschritt: &mut dyn FnMut()) -> Result<Option<A
         (g.fertig, g.gesamt) = (0, 0);
     }
     fortschritt();
+    if !sperre(&zustand.geraete).offenes_geprueft {
+        // Eine frühere Version kann beim Sperren etwas offen liegen gelassen haben.
+        let fertig = matches!(l.daten.verschluessle_offene(&l.wache), Ok((_, true)));
+        sperre(&zustand.geraete).offenes_geprueft = fertig && l.wache.pruefe().is_ok();
+    }
     let mut zuletzt: Option<Instant> = None;
     let ergebnis = gleiche_ab_mit(&l, crate::geraet::jetzt(), &mut |fertig, gesamt| {
         {
@@ -439,25 +492,33 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
     let zustand = app.state::<Zustand>();
     let ergebnis = laufe_ab(&zustand, &mut || melde(app, "geraete", "app", ansicht(&zustand)));
     if let Ok(Some(a)) = &ergebnis {
-        let x = &a.angewandt;
-        if !x.geholt.is_empty() || !x.geloescht.is_empty() {
-            melde(app, "arbeitsbereiche", "app", ());
-        }
-        if !x.konflikte.is_empty() || x.ersetzt > 0 {
-            melde(app, "geraetekonflikte", "app", x.clone());
-        }
-    }
-    melde(app, "geraete", "app", ansicht(&zustand));
-    if let Ok(Some(a)) = &ergebnis {
-        // Was auf den Abgleich gewartet hat, geht jetzt gleich hinaus.
-        if !a.angewandt.geholt.is_empty() || !a.angewandt.geloescht.is_empty() {
-            crate::livebefehle::vormerken(&zustand);
-        }
-        crate::livebefehle::nach_dem_abgleich(&zustand);
-        let app = app.clone();
-        std::thread::spawn(move || crate::fernbefehle::gleiche_ab_falls_noetig(&app));
+        nach_dem_abgleich(app, &a.angewandt);
+    } else {
+        melde(app, "geraete", "app", ansicht(&zustand));
     }
     ergebnis
+}
+
+/// Sagt der Oberfläche, was ein Abgleich getan hat, und schickt hinaus, was
+/// auf ihn gewartet hat.
+fn nach_dem_abgleich(app: &AppHandle, x: &Angewandt) {
+    let zustand = app.state::<Zustand>();
+    let neues = !x.geholt.is_empty() || !x.geloescht.is_empty();
+    if neues {
+        melde(app, "arbeitsbereiche", "app", ());
+    }
+    if !x.konflikte.is_empty() || x.ersetzt > 0 {
+        melde(app, "geraetekonflikte", "app", x.clone());
+    }
+    melde(app, "geraete", "app", ansicht(&zustand));
+    if neues {
+        // Sandte dieses Gerät gerade noch den Stand davor, berichtigt es das gleich.
+        zustand.abgleich_noetig.store(true, Ordering::SeqCst);
+        crate::livebefehle::vormerken(&zustand);
+    }
+    crate::livebefehle::nach_dem_abgleich(&zustand);
+    let app = app.clone();
+    std::thread::spawn(move || crate::fernbefehle::gleiche_ab_falls_noetig(&app));
 }
 
 /// Startet den Faden des Abgleichs. Läuft, bis die App endet.
@@ -472,6 +533,14 @@ pub(crate) fn starte_wache(app: AppHandle) {
             let Ok(l) = lage(&zustand) else {
                 continue;
             };
+            let zu_melden = sperre(&zustand.geraete).zu_melden.take();
+            if let Some(x) = zu_melden {
+                if sperre(&zustand.geraete).problem.is_some() {
+                    melde(&app, "geraete", "app", ansicht(&zustand));
+                } else {
+                    nach_dem_abgleich(&app, &x);
+                }
+            }
             let jetzt = Instant::now();
             let zaehler = kaiserreich_kern::ablage::aenderungen();
             let (abgleichen, blick) = {

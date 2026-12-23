@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 pub(crate) const K: Kosten = Kosten::PROBE;
 /// Ein einzelner PC: Nichts hält das Senden auf.
-pub(crate) const FREI: Freigabe = Freigabe { fassung: &|| Ok(None), aufraeumen: true };
+pub(crate) const FREI: Freigabe = Freigabe { fassung: &|| Ok(None), aufraeumen: true, wache: None };
 /// Geheimes, das nie auf den Server darf, nicht einmal verschlüsselt lesbar.
 const GEHEIM: [&str; 3] = ["schattenkrone", "nachtbild", "geheimer absatz"];
 

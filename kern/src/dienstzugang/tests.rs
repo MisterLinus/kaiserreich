@@ -131,6 +131,8 @@ fn staende_aus_der_zukunft_halten_die_sicherung_nicht_an() {
         assert!(daten.ruecksicherungen(&basis).iter().any(|x| x.datei == r.datei));
         assert!(!daten.ruecksicherung_faellig(&basis, jetzt + 60), "Tag {tag}");
     }
+    let echte = daten.ruecksicherungen(&basis).iter().filter(|r| r.zeit < START + 10 * TAG).count();
+    assert_eq!(echte, 3, "auch die älteren echten bleiben");
 }
 
 #[test]

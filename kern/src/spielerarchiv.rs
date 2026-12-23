@@ -381,6 +381,8 @@ impl Datenordner {
     }
 
     fn schreibe_merkliste(&self, m: &Merkliste) -> Ergebnis<()> {
+        // Wurde mitten im Senden gesperrt, entsteht hier nichts Offenes.
+        self.pruefe_noch_offen(false)?;
         ablage::schreibe_atomar(
             &self.merkdatei(),
             toml::to_string(m).expect("immer schreibbar").as_bytes(),
@@ -399,6 +401,7 @@ impl Datenordner {
     }
 
     fn schreibe_zeiten(&self, z: &Zeitenliste) -> Ergebnis<()> {
+        self.pruefe_noch_offen(false)?;
         ablage::schreibe_atomar(
             &self.zeitendatei(),
             &serde_json::to_vec(z).expect("immer schreibbar"),
@@ -440,6 +443,7 @@ impl Datenordner {
 
     /// Nach dem Senden: Was bis `bis` leise gespeichert wurde, ist unterwegs.
     pub fn vergiss_leise(&self, bis: u64) -> Ergebnis<()> {
+        self.pruefe_noch_offen(false)?;
         let mut l = self.lies_leise();
         let vorher = l.artikel.len();
         l.artikel.retain(|_, zeit| *zeit > bis);

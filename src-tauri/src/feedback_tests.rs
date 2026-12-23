@@ -89,6 +89,37 @@ fn offline_geschriebenes_kommt_nach_und_nur_einmal() {
     assert_eq!(hole_mit(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap().len(), 1);
 }
 
+/// 0.4.9: Kennt dieser PC das Konto nur nicht, bleibt das Feedback beim Server.
+#[test]
+fn feedback_eines_unbekannten_kontos_bleibt_beim_server() {
+    let w = starte();
+    let vorher = std::fs::read(w.spielleitung.wurzel.join("konten.toml")).ok();
+    let bena = w.spieler("bena");
+    schicke(&bena, vec![], None);
+    sende_ausgang_mit(&bena.daten, &w.fern(), &bena.sitzung).unwrap();
+    let hole = || hole_mit(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap();
+    // Wie nach dem Zurückspielen einer Sicherung von vor Benas Konto.
+    let datei = w.spielleitung.wurzel.join("konten.toml");
+    let mit_bena = std::fs::read(&datei).unwrap();
+    match vorher {
+        Some(v) => std::fs::write(&datei, v).unwrap(),
+        None => std::fs::remove_file(&datei).unwrap(),
+    }
+    assert!(hole().is_empty());
+    assert_eq!(auf_dem_server(&w), 1);
+    // Ist das Konto wieder da, kommt es an.
+    std::fs::write(&datei, mit_bena).unwrap();
+    assert_eq!(hole()[0].text, TEXT);
+    assert_eq!(auf_dem_server(&w), 0);
+    // Von einem gelöschten Konto bleibt nur ein Vermerk.
+    schicke(&bena, vec![], None);
+    sende_ausgang_mit(&bena.daten, &w.fern(), &bena.sitzung).unwrap();
+    w.spielleitung.loesche_konto(&bena.kennung, jetzt()).unwrap();
+    w.spielleitung.loesche_konto_endgueltig(&bena.kennung).unwrap();
+    assert!(hole()[0].text.contains("ließ sich nicht öffnen"));
+    assert_eq!(auf_dem_server(&w), 0);
+}
+
 #[test]
 fn kein_spieler_sieht_feedback() {
     let w = starte();

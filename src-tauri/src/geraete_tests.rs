@@ -388,7 +388,7 @@ fn nur_ein_abgeglichenes_geraet_schickt_den_spielern_etwas() {
     laufe(&z2).unwrap();
     crate::fernbefehle::gleiche_konten_ab(&z2).unwrap();
     assert_eq!(status(), "gesperrt", "die Sperre kam mit");
-    assert!(text(&hafen(&pc2)).contains("sicht: spielleiter"));
+    assert!(!text(&hafen(&pc2)).contains("sicht: alle"));
 }
 
 /// Ändert ein Abgleich mitten im Senden etwas, gilt der alte Plan nicht mehr.
@@ -402,7 +402,7 @@ fn ein_ueberholter_plan_erreicht_die_spieler_nicht() {
         n.set(n.get() + 1);
         Ok(Some(n.get()))
     };
-    let f = Freigabe { fassung: &fassung, aufraeumen: true };
+    let f = Freigabe { fassung: &fassung, aufraeumen: true, wache: None };
     let r = lade_wiki_hoch(&w.fern(), &w.spielleitung, &w.zugang, jetzt(), &f, &mut |_, _| {});
     assert!(matches!(r, Err(Fehler::GeraeteZuerst)));
     assert!(w.hole(&s).0.is_none(), "beim Spieler kommt nichts an");
@@ -501,4 +501,166 @@ fn eine_zurueckgespielte_sicherung_gilt_auf_beiden_geraeten() {
         assert_eq!(text(&hafen(l)), gut);
         assert!(hafen(l).with_file_name("Krone.md").is_file());
     }
+}
+
+/// Sendet die Artikel wie die App, mit der echten Prüfung.
+fn sende_artikel(w: &Welt, z: &Zustand, l: &Lage) -> Result<crate::archivbefehle::Hochgeladen, Fehler> {
+    use crate::archivbefehle::{Freigabe, lade_wiki_hoch};
+    let f = Freigabe { fassung: &|| bringe_auf_stand(z), aufraeumen: true, wache: Some(wache(z)) };
+    lade_wiki_hoch(&w.fern(), &l.daten, &w.zugang, jetzt(), &f, &mut |_, _| {})
+}
+
+fn hat_hafen(s: &crate::archivbefehle::tests::Spieler) -> bool {
+    let welten = s.daten.arbeitsbereiche().unwrap().into_iter().filter_map(|e| e.ergebnis.ok());
+    welten.map(|b| b.artikel_ordner().join("hafen0001.md")).any(|p| p.is_file())
+}
+
+/// 0.4.9: Was ein Gerät den Spielern schickt, haben vorher die anderen Geräte.
+/// Sonst schickte ein zweites später wieder seinen älteren Stand.
+#[test]
+fn erst_die_geraete_dann_die_spieler() {
+    for nur_konten in [false, true] {
+        let w = starte();
+        let bena = w.spieler("bena");
+        let cora = w.spieler("cora");
+        let (pc1, _) = erster_pc(&w);
+        let z1 = app(&w, &pc1);
+        laufe(&z1).unwrap();
+        sende_artikel(&w, &z1, &pc1).unwrap();
+        w.hole(&cora);
+        assert!(hat_hafen(&cora));
+        let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+        let z2 = app(&w, &pc2);
+        laufe(&z2).unwrap();
+        crate::fernbefehle::gleiche_konten_ab(&z2).unwrap();
+        sende_artikel(&w, &z2, &pc2).unwrap();
+
+        // PC 1 sperrt Bena, macht den Hafen geheim und sendet sofort. Danach
+        // wird er gesperrt, ohne dass sein eigener Faden je abglich.
+        pc1.daten.sperre_konto(&bena.kennung, true).unwrap();
+        schreibe(&hafen(&pc1), &text(&hafen(&pc1)).replacen("sicht: alle", "sicht: spielleiter", 1));
+        if nur_konten {
+            crate::fernbefehle::gleiche_konten_ab(&z1).unwrap().unwrap();
+        } else {
+            sende_artikel(&w, &z1, &pc1).unwrap();
+            crate::fernbefehle::gleiche_konten_ab(&z1).unwrap().unwrap();
+        }
+        assert!(sperre(&z1.geraete).zu_melden.is_some(), "die Oberfläche erfährt davon");
+        crate::schutzbefehle::vergiss_anmeldung(&z1);
+
+        // PC 2 startet, gleicht ab und sendet.
+        let a = pc2.daten.melde_an(PASSWORT, None, jetzt()).unwrap();
+        pc2.daten.schliesse_auf(&a);
+        laufe(&z2).unwrap();
+        crate::fernbefehle::gleiche_konten_ab(&z2).unwrap();
+        sende_artikel(&w, &z2, &pc2).unwrap();
+        let stand = crate::fernkonten::serverkonten(&w.fern(), &w.zugang).unwrap();
+        let status = stand.konten.iter().find(|k| k.kennung == bena.kennung.to_string()).unwrap().status.clone();
+        assert_eq!(status, "gesperrt");
+        w.hole(&cora);
+        assert!(!hat_hafen(&cora), "Cora sieht den Hafen nicht wieder");
+    }
+}
+
+/// Geht der eigene Abgleich nicht, bekommen auch die Spieler nichts.
+#[test]
+fn ohne_eigenen_abgleich_geht_nichts_hinaus() {
+    let w = starte();
+    let bena = w.spieler("bena");
+    let (pc1, _) = erster_pc(&w);
+    let z = app(&w, &pc1);
+    laufe(&z).unwrap();
+    crate::fernbefehle::gleiche_konten_ab(&z).unwrap();
+    pc1.daten.sperre_konto(&bena.kennung, true).unwrap();
+    // Ein anderes Gerät mit eigenem Schlüssel hat den Stand ersetzt: Der
+    // Abgleich scheitert, sobald er den Stand lesen will.
+    let version = pc1.daten.geraetebasis().version;
+    let fremd = Geraeteschluessel::aus(&Schluessel::neu()).versiegle_bund(&Bund::default());
+    let (s, _) = pc1.fern.rufe_roh("PUT", "/admin/geraete/bund", bearer(&pc1.zugang), Some(json!({ "basis": version, "teile": [], "bund": fremd }))).unwrap();
+    assert_eq!(s, 200);
+    // Als wüsste dieses Gerät schon davon.
+    let mut b = pc1.daten.geraetebasis();
+    b.version = version + 1;
+    pc1.daten.speichere_geraetebasis(&b).unwrap();
+    assert!(pruefe_auf_stand(&z).is_ok());
+    assert!(matches!(crate::fernbefehle::gleiche_konten_ab(&z), Err(Fehler::GeraeteZuerst)));
+    assert!(matches!(sende_artikel(&w, &z, &pc1), Err(Fehler::GeraeteZuerst)));
+    assert!(z.abgleich_noetig.load(Ordering::SeqCst) || !ist_auf_stand(&z));
+    assert_eq!(crate::fernkonten::serverkonten(&w.fern(), &w.zugang).unwrap().konten[0].status, "aktiv");
+    // Gesperrt ist nicht dasselbe wie „kein Abgleich eingerichtet“.
+    crate::schutzbefehle::vergiss_anmeldung(&z);
+    assert!(matches!(pruefe_auf_stand(&z), Err(Fehler::GeraeteZuerst)));
+}
+
+/// Was während des Sendens gespeichert wird, geht erst zu den Geräten.
+#[test]
+fn eine_aenderung_mitten_im_senden_kommt_zuerst_zu_den_geraeten() {
+    use crate::archivbefehle::{Freigabe, lade_wiki_hoch};
+    let w = starte();
+    w.spieler("bena");
+    let (pc1, _) = erster_pc(&w);
+    let z = app(&w, &pc1);
+    laufe(&z).unwrap();
+    let n = std::cell::Cell::new(0);
+    let fassung = || {
+        n.set(n.get() + 1);
+        if n.get() == 2 {
+            schreibe(&hafen(&pc1), &text(&hafen(&pc1)).replacen("sicht: alle", "sicht: spielleiter", 1));
+        }
+        bringe_auf_stand(&z)
+    };
+    let f = Freigabe { fassung: &fassung, aufraeumen: true, wache: None };
+    lade_wiki_hoch(&w.fern(), &pc1.daten, &w.zugang, jetzt(), &f, &mut |_, _| {}).unwrap();
+    assert_eq!(n.get(), 2);
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    ab(&pc2);
+    assert!(!text(&hafen(&pc2)).contains("sicht: alle"), "die Geräte wissen mindestens so viel wie die Spieler");
+}
+
+/// Wird mitten im Senden gesperrt, bleiben die Merklisten, wie sie sind.
+#[test]
+fn sperren_waehrend_des_sendens_schreibt_nichts_offen() {
+    let w = starte();
+    w.spieler("bena");
+    let (pc1, _) = erster_pc(&w);
+    let z = app(&w, &pc1);
+    laufe(&z).unwrap();
+    sende_artikel(&w, &z, &pc1).unwrap();
+    let datei = pc1.daten.wurzel.join("spielerpakete/archiv.toml");
+    let vorher = std::fs::read(&datei).unwrap();
+    crate::schutzbefehle::vergiss_anmeldung(&z);
+    assert!(pc1.daten.plane_spielerarchiv(jetzt()).is_err());
+    assert_eq!(std::fs::read(&datei).unwrap(), vorher);
+}
+
+/// Was eine frühere Version offen liegen ließ, wird nachträglich verschlüsselt.
+#[test]
+fn offen_liegendes_wird_nachtraeglich_verschluesselt() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    let z = app(&w, &pc1);
+    laufe(&z).unwrap();
+    let (pfad, inhalt) = (hafen(&pc1), text(&hafen(&pc1)));
+    let basis = pc1.daten.wurzel.join("geraete/basis.json");
+    let basistext = text(&basis);
+    let alt = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::write(&pfad, &inhalt).unwrap();
+    std::fs::File::options().write(true).open(&pfad).unwrap().set_modified(alt).unwrap();
+    std::fs::write(&basis, &basistext).unwrap();
+    assert!(alles(&pc1.daten.wurzel).contains("hafen ist offen"));
+    // Nach der nächsten Anmeldung, mit dem ersten Abgleich.
+    beende_abgleich(&z);
+    let a = laufe(&z).unwrap();
+    assert_eq!((a.hochgeladen, a.angewandt), (0, Angewandt::default()), "für die anderen Geräte ändert sich nichts");
+    let da = alles(&pc1.daten.wurzel);
+    assert!(!da.contains("hafen ist offen") && !da.contains("\"dateien\""));
+    assert_eq!(text(&pfad), inhalt);
+    let zeit = std::fs::metadata(&pfad).unwrap().modified().unwrap();
+    assert!(zeit.duration_since(alt).unwrap_or_default() < Duration::from_secs(2), "das Datum bleibt");
+    assert!(sperre(&z.geraete).offenes_geprueft);
+    // Ohne eingeschaltete Verschlüsselung bleibt alles offen.
+    let a = pc1.daten.melde_an(PASSWORT, None, jetzt()).unwrap();
+    pc1.daten.setze_verschluesselung(&a, false, &mut |_, _| {}).unwrap();
+    assert_eq!(pc1.daten.verschluessle_offene(&Wache::default()).unwrap(), (0, true));
+    assert!(alles(&pc1.daten.wurzel).contains("hafen ist offen"));
 }
