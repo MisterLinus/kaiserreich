@@ -267,8 +267,11 @@ impl Wiki<'_> {
             let mut rest: Vec<Posten> = zahlen.into_iter().map(|(name, anzahl)| Posten { name, anzahl }).collect();
             rest.sort_by(|a, b| vergleich(&a.name, &b.name));
             unter.extend(rest);
-            // Spieler sehen nur Unter-Kategorien, in denen etwas für sie steht.
+            // Spieler sehen nur Kategorien und Unter-Kategorien, in denen etwas für sie steht.
             if self.verzeichnis.ist_sicht() {
+                if anzahl == 0 {
+                    continue;
+                }
                 unter.retain(|p| p.anzahl > 0);
             }
             if ohne > 0 {

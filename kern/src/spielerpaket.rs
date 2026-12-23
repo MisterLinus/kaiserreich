@@ -462,22 +462,30 @@ impl Datenordner {
         angaben.einstellungen.wiki.suchen.clear();
         let sichtbar_ist = |k: &Kennung| fassungen.iter().any(|(_, a)| a.kopf.id == *k);
         weltdatum_fuer_spieler(bereich, &verzeichnis, &sichtbar_ist, &mut angaben)?;
-        // Unter-Kategorien ohne einen Artikel für ihn reisen nicht mit, auch
-        // nicht als Platz auf der Startseite.
+        // Kategorien und Unter-Kategorien ohne einen Artikel für ihn reisen
+        // nicht mit, auch nicht als Platz auf der Startseite.
+        let belegte_kategorien: BTreeSet<&str> = fassungen.iter().map(|(_, a)| a.kopf.typ.as_str()).collect();
         let belegt: BTreeSet<(&str, &str)> = fassungen
             .iter()
             .filter_map(|(_, a)| Some((a.kopf.typ.as_str(), a.kopf.unter.as_deref()?)))
             .collect();
         angaben.einstellungen.wiki.zufall.retain(|q| match &q.unter {
             Some(u) => belegt.contains(&(q.kategorie.as_str(), u.as_str())),
-            None => fassungen.iter().any(|(_, a)| a.kopf.typ == q.kategorie),
+            None => belegte_kategorien.contains(q.kategorie.as_str()),
         });
+        angaben.einstellungen.wiki.ausgeblendet.retain(|k| belegte_kategorien.contains(k.as_str()));
+        angaben.einstellungen.wiki.offen.retain(|k| belegte_kategorien.contains(k.as_str()));
         let angaben = toml::to_string(&angaben).expect("Angaben sind immer schreibbar");
         text("arbeitsbereich.toml".into(), angaben.into_bytes());
         // Bearbeitungsstände sieht nur die Spielleitung.
         let mut aufbau = bereich.aufbau()?;
         aufbau.staende.clear();
+        aufbau.kategorien.retain(|k| belegte_kategorien.contains(k.kennung.as_str()));
         for k in &mut aufbau.kategorien {
+            // Auch kein Feld nennt eine, die fehlt.
+            for f in &mut k.felder {
+                f.ziel.retain(|z| belegte_kategorien.contains(z.as_str()));
+            }
             let bleibt = |u: &str| belegt.contains(&(k.kennung.as_str(), u));
             k.unter.retain(|u| bleibt(u));
             k.symbole.retain(|u, _| bleibt(u));

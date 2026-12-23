@@ -887,6 +887,27 @@ fn unterkategorien_ohne_sichtbaren_artikel_nennt_niemand_den_spielern() {
 }
 
 #[test]
+fn kategorien_ohne_sichtbaren_artikel_nennt_niemand_den_spielern() {
+    let w = welt();
+    let mut aufbau = w.bereich.aufbau().unwrap();
+    aufbau.kategorien.push(crate::aufbau::Kategorie { kennung: "geheimbuende".into(), name: "Geheimbünde".into(), ..Default::default() });
+    let k = aufbau.kategorien.iter_mut().find(|k| k.kennung == "lebewesen").unwrap();
+    k.felder.push(crate::aufbau::Felddef { kennung: "treue".into(), name: "Treue".into(), art: crate::aufbau::Feldart::Verweis, ziel: vec!["geheimbuende".into(), "lebewesen".into()], ..Default::default() });
+    w.bereich.speichere_aufbau(&aufbau).unwrap();
+    lege(&w, "Geheim/Bund.md", &artikel("geheimb01", "Der Bund", "geheimbuende", "Orden", "", "Bund.").replace("sicht: alle", "sicht: spielleiter"));
+    let mut bereich = w.daten.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+    bereich.angaben.einstellungen.wiki.ausgeblendet = vec!["geheimbuende".into()];
+    bereich.angaben.einstellungen.wiki.offen = vec!["geheimbuende".into(), "lebewesen".into()];
+    bereich.speichere().unwrap();
+
+    let leitung = gelesen(&w, &crate::sicht::Betrachter::Spielleiter);
+    assert!(leitung.contains("geheimbuende") && leitung.contains("geheimbünde"));
+    for (wo, text) in ohne(&w, &["geheimbuende", "geheimbünde"]) {
+        assert!(text.contains("lebewesen"), "{wo}: belegte Kategorien bleiben");
+    }
+}
+
+#[test]
 fn zwei_dateien_mit_einer_kennung_zeigen_nur_was_beide_erlauben() {
     let w = welt();
     let offen = |zeit: &str, sicht: &str, text: &str| artikel("doppel001", "Doppelort", "welt", "Orte", "", text).replace("sicht: alle", sicht).replace("2026-01-02T", zeit);

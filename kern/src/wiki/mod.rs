@@ -405,6 +405,10 @@ impl<'a> Wiki<'a> {
             // Artikel. Die Bäume hat jede Welt.
             if self.verzeichnis.ist_sicht() {
                 unter.retain(|u| u.anzahl > 0 || [stammbaum::UNTER, historik::UNTER].contains(&u.name.as_str()));
+                // Und von einer Kategorie ebenso.
+                if anzahl == 0 && unter.is_empty() {
+                    continue;
+                }
             }
             kategorien.push(Kategorieinfo {
                 kennung: kat.kennung.clone(),
