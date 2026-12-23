@@ -1,6 +1,6 @@
 {
   "name": "kaiserreich",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Kaiserreich – lokale Wiki-App für Pen-&-Paper-Welten",
   "private": true,
   "type": "module",
