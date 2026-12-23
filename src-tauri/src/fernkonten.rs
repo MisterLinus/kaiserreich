@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Ein Weg zum Dienst. Außer in Prüfungen nur über HTTPS.
+#[derive(Clone)]
 pub(crate) struct Fern {
     agent: ureq::Agent,
     /// Für große Teile des Archivs (Schritt 12c): mehr Geduld.
@@ -80,12 +81,24 @@ pub(crate) struct Kontostand {
     pub einladung_bis: Option<u64>,
     pub geraete: Vec<Geraet>,
     pub resetfach: bool,
+    /// Erst ein Server ab 0.4.9 nennt Name und Fehlen.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub anzeigename: String,
+    /// Seit wann das Konto in der Liste der Spielleitung fehlt.
+    #[serde(default)]
+    pub fehlt_seit: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Serverkonten {
     pub konten: Vec<Kontostand>,
     pub mindestversion: Option<String>,
+    /// Der Server löscht nur, was ausdrücklich als gelöscht genannt ist
+    /// (ab 0.4.9). Ältere löschen jedes Konto, das in der Liste fehlt.
+    #[serde(default)]
+    pub kennt_geloeschte: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -161,9 +174,11 @@ pub(crate) fn absage(status: u16, text: &str) -> Fehler {
 
 impl Fern {
     pub(crate) fn neu(basis: &str) -> Self {
+        // Nur in Prüfungen: ein Dienst auf diesem PC, ohne HTTPS.
+        let https = !(cfg!(test) && basis.starts_with("http://127.0.0.1:"));
         Self {
-            agent: agent(true),
-            lang: agent_mit(true, 30 * 60),
+            agent: agent(https),
+            lang: agent_mit(https, 30 * 60),
             basis: basis.trim_end_matches('/').to_string(),
             version: kaiserreich_kern::APP_VERSION.to_string(),
         }
@@ -732,7 +747,10 @@ pub(crate) fn setze_email(fern: &Fern, sitzung: &str, email: &str) -> Result<Kon
 
 // ---------- Spielleitung ----------
 
-/// Schickt alle Konten zum Server und liefert, wie sie dort stehen.
+/// Schickt alle Konten zum Server und liefert, wie sie dort stehen. Was die
+/// Spielleitung endgültig gelöscht hat, nennt die App ausdrücklich. Ein
+/// älterer Server löscht dagegen alles, was in der Liste fehlt: Kennt er
+/// Konten, von denen dieses Gerät nichts weiß, bekommt er keine Liste.
 pub(crate) fn gleiche_ab(
     fern: &Fern,
     daten: &Datenordner,
@@ -740,11 +758,17 @@ pub(crate) fn gleiche_ab(
     mindestversion: Option<String>,
 ) -> Result<Serverkonten, Fehler> {
     let konten = daten.kontenabgleich()?;
+    let geloeschte = daten.geloeschte_konten()?;
+    let dort = serverkonten(fern, zugang)?;
+    let anzahl = dort.konten.iter().filter(|d| !konten.iter().any(|k| k.kennung == d.kennung) && !geloeschte.contains(&d.kennung)).count();
+    if !dort.kennt_geloeschte && anzahl > 0 {
+        return Err(Fehler::KontenUnbekannt { anzahl });
+    }
     fern.admin(
         zugang,
         "PUT",
         "/admin/konten",
-        Some(json!({ "konten": konten, "pflicht": !zugang.pflicht_aus, "mindestversion": mindestversion })),
+        Some(json!({ "konten": konten, "geloeschte": geloeschte, "pflicht": !zugang.pflicht_aus, "mindestversion": mindestversion })),
     )
 }
 

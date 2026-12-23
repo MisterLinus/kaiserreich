@@ -362,6 +362,11 @@ Der Ablauf:
    dann wird ausgepackt. Bilder, Musik und Videos aus der Datei kommen dazu
    oder ersetzen gleichnamige; andere bleiben liegen.
 
+Der Ordner `geraete/` und `cloud/basis.json` gehören zu diesem Gerät: Sie
+sagen, was es zuletzt mit anderen gemeinsam hatte. Einspielen und Zurückspielen
+packen sie nicht aus und entfernen sie auch nicht (ab 0.4.9). Siehe „Geräte der
+Spielleitung“.
+
 Danach trägt der Datenordner die Kennung aus der Datei: Es ist derselbe
 Datenordner wie auf dem anderen Gerät. Was zum Gerät gehört, kommt nicht aus
 der Datei: Sicherungsordner, Exportordner und die Maße des Fensters.
@@ -542,6 +547,7 @@ Code, nur verschlossene Fächer wie beim Admin-Schutz:
 formatversion = 1
 kosten = { ... }            # Argon2id für Passwörter
 kosten_codes = { ... }      # Argon2id für Startkennwörter und Rückhol-Codes
+geloeschte = ["…"]          # ab 0.4.9: endgültig gelöschte Konten, für den Server
 
 [[gruppen]]
 kennung = "…"
@@ -563,6 +569,13 @@ zweifaktor = { geheimnis = "…", letzter_schritt = 0 }  # mit dem Kontoschlüss
 rueckhol = [{ salz = "…", tresor = "…" }, …]  # je Rückhol-Code ein Fach
 merken = { kennung = "…", siegel = "…" }       # „Angemeldet bleiben“
 ```
+
+Haben zwei Geräte der Spielleitung die Datei seit dem letzten Abgleich beide
+geändert, vereint die App sie (ab 0.4.9): Alle Konten und Gruppen bleiben, nur
+endgültig Gelöschtes nicht. Eine Sperre und der Papierkorb gelten, wenn eines
+der Geräte sie gesetzt hat. In einer Gruppe, die beide kennen, bleibt nur, wer
+auf beiden darin ist. Im Zweifel sieht also niemand mehr als vorher, und die
+Spielleitung setzt nach, was fehlt.
 
 ### Freigaben (Schritt 9)
 
@@ -1296,6 +1309,23 @@ konto = "…"
 Auf dem Server liegt `/var/lib/kaiserreich/daten/konten.json`. Je Konto stehen dort Name, Anzeigename, Gruppen, Status, E-Mail, die Akte (verschlüsselt, der Server kann sie nicht öffnen) und nur Fingerabdrücke von Prüfwert, Einladung, Rückhol-Codes, Mail-Code und Sitzungen. Der Prüfwert ist Argon2id über Passwort und ein eigenes Salz; ihn rechnet die App des Spielers, das Passwort selbst verlässt nie seinen PC. Das Geheimnis der Authenticator-App liegt dort im Klartext, sonst könnte der Server den Code nicht prüfen. `konten.json` gehört zur Rück-Sicherung, der Mailzugang (`mail.json`, `msmtp.conf`) nicht.
 
 Ab 0.4.3 räumt der Dienst alle sechs Stunden auf: Von Konten, die gelöscht sind oder fehlen, entfernt er nach 30 Tagen `cloud/<Konto>/` und `zaehler/<Konto>.txt`, ab 0.4.6 auch seine Einträge unter `raetsel/`. Den Beginn der Frist hält `geloeschte.json` fest. Kommt ein Konto vorher zurück, verfällt sie. Ist `konten.json` unlesbar oder leer, räumt er nichts weg.
+
+Ab 0.4.9 löscht der Dienst ein Konto nur noch, wenn es ausdrücklich als gelöscht genannt ist. Fehlt es bloß in der Liste, bekommt es in `konten.json` `fehlt_seit` und, wenn die Liste von einer App bis 0.4.8 kam, `ruht = true`. Was das heißt, steht in `docs/server.md` unter „Konten: Was der Dienst löscht“.
+
+### Geräte der Spielleitung (Schritt 12f)
+
+Im Datenordner der Spielleitung liegt `geraete/`, wie das übrige Wiki verschlüsselt, wenn die Verschlüsselung an ist:
+
+- `basis.json`: der letzte gemeinsame Stand mit den anderen Geräten: Fassung auf dem Server und je Datei ihr Teil. Nur dagegen erkennt der Abgleich, wer etwas geändert oder gelöscht hat. `zurueckgespielt` (ab 0.4.9) steht darin vom Zurückspielen oder Einspielen bis zum nächsten ganzen Abgleich.
+- `index.json`: Größe, Zeit und Prüfsumme je Datei, damit nicht jedes Mal alles gelesen wird. Darf fehlen.
+- die Listen der offenen Konflikte und der ersetzten Fassungen und die Angaben für den Kasten eines neuen Geräts.
+
+Ab 0.4.9 gilt:
+
+- Nach dem Zurückspielen einer Sicherung und nach dem Einspielen gilt der Stand dieses Geräts auf allen Geräten. Was dort anders war, geht nicht verloren: Artikel warten als Konflikt, andere Dateien liegen bei den ersetzten Fassungen. Was dieses Gerät noch nie kannte, kommt wie sonst dazu.
+- Ändern zwei Geräte denselben Artikel und ist er in beiden Fassungen verschieden sichtbar, gilt bis zur Wahl die engere Sichtbarkeit. Wer „Diese Fassung behalten“ wählt, bekommt seine Fassung unverändert zurück.
+- Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht.
+- Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`.
 
 ### Gemeinsames Archiv (Schritt 12c)
 

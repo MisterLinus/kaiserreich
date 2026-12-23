@@ -18,7 +18,7 @@ fn erster_pc(w: &Welt) -> (Lage, Vec<String>) {
     let codes = d.erneuere_notfallcodes(&haupt).unwrap();
     d.merke_codes_fuer_kasten(&codes).unwrap();
     assert!(d.merke_passwort_fuer_kasten(PASSWORT, KASTENKOSTEN, true).unwrap());
-    (Lage { daten: d, fern: w.fern(), zugang: w.zugang.clone(), haupt }, codes)
+    (Lage { daten: d, fern: w.fern(), zugang: w.zugang.clone(), haupt, wache: Wache::default() }, codes)
 }
 
 /// „Von meinem anderen PC holen“ auf einem frischen PC.
@@ -32,7 +32,7 @@ fn neuer_pc(w: &Welt, name: &str, eingabe: &str, neues: Option<&str>) -> Result<
     };
     d.schliesse_auf(&a);
     let zugang = d.uebernimm_zugang_aus_kasten(&a.schluessel, &versiegelt)?;
-    Ok(Lage { daten: d, fern: w.fern(), zugang, haupt: a.schluessel })
+    Ok(Lage { daten: d, fern: w.fern(), zugang, haupt: a.schluessel, wache: Wache::default() })
 }
 
 fn ab(l: &Lage) -> Abgleich {
@@ -179,7 +179,7 @@ fn ein_abgebrochener_erster_download_macht_beim_naechsten_mal_weiter() {
     let (s, t) = pc2.fern.rufe_roh("GET", "/admin/geraete/bund", bearer(&pc2.zugang), None).unwrap();
     let v: Value = antwort(s, &t).unwrap();
     let bund = gs.oeffne_bund(v["bund"].as_str().unwrap()).unwrap();
-    let plan = pc2.daten.plane_geraeteabgleich(&gs, v["version"].as_u64().unwrap(), &bund).unwrap();
+    let plan = pc2.daten.plane_geraeteabgleich(&gs, v["version"].as_u64().unwrap(), &bund, &pc2.wache).unwrap();
     let gesamt = plan.holen.len();
     assert!(gesamt > 3);
     let mut n = 0;
@@ -241,7 +241,7 @@ fn ein_getrennt_eingerichtetes_geraet_ueberschreibt_nichts() {
     let d = Datenordner::neu(w._tmp.path().join("eigener"));
     let (a, _) = d.richte_schutz_ein_mit("Anderes Passwort 1", K, K).unwrap();
     d.schliesse_auf(&a);
-    let fremd = Lage { daten: d, fern: w.fern(), zugang: w.zugang.clone(), haupt: a.schluessel };
+    let fremd = Lage { daten: d, fern: w.fern(), zugang: w.zugang.clone(), haupt: a.schluessel, wache: Wache::default() };
     let f = gleiche_ab_mit(&fremd, jetzt(), &mut |_, _| {}).unwrap_err();
     assert!(f.to_string().contains("anderen Admin-Schlüssel"), "{f}");
     // Der Haupt-PC gleicht weiter ab.
@@ -281,9 +281,9 @@ fn waehrend_des_abgleichs_gespeichertes_wird_nicht_ueberschrieben() {
     let k = pc2.daten.geraetekonflikte();
     assert_eq!((k.len(), k[0].fern.as_str()), (1, fern.as_str()), "die andere wartet");
     let gs = kaiserreich_kern::geraete::Geraeteschluessel::aus(&pc2.haupt);
-    assert!(pc2.daten.geraete_abweichung(&gs).unwrap(), "ein weiterer Abgleich steht an");
+    assert!(pc2.daten.geraete_abweichung(&gs, &pc2.wache).unwrap(), "ein weiterer Abgleich steht an");
     ab(&pc2);
-    assert!(!pc2.daten.geraete_abweichung(&gs).unwrap());
+    assert!(!pc2.daten.geraete_abweichung(&gs, &pc2.wache).unwrap());
     ab(&pc1);
     assert_eq!(text(&hafen(&pc1)), hier);
     assert_eq!(text(&krone(&pc1)), kronentext);
@@ -339,5 +339,166 @@ fn raetselhaken_von_zwei_geraeten_bleiben_alle() {
         assert_eq!(stand(&pc1), ["eins", "zwei"]);
         assert_eq!(stand(&pc2), ["eins", "zwei"]);
         assert_eq!(ab(&pc1).hochgeladen, 0, "danach ist Ruhe");
+    }
+}
+
+/// Die ganze App eines Geräts, ohne Fenster: für alles, was an den Sperren
+/// und an der Frage hängt, ob das Gerät auf dem Stand ist.
+fn app(w: &Welt, l: &Lage) -> Zustand {
+    let zugang = Dienstzugang { adresse: w.adresse.clone(), ..l.zugang.clone() };
+    l.daten.speichere_dienstzugang(&zugang).unwrap();
+    let ort = kaiserreich_kern::datenordner::Datenort { pfad: l.daten.wurzel.clone(), art: kaiserreich_kern::datenordner::Ortsart::Gewaehlt };
+    let z = Zustand::neu(Default::default(), Some(ort), false);
+    *sperre(&z.anmeldung) = Some(l.daten.melde_an(PASSWORT, None, jetzt()).unwrap());
+    z
+}
+
+fn laufe(z: &Zustand) -> Option<Abgleich> {
+    laufe_ab(z, &mut || {}).unwrap()
+}
+
+/// 0.4.9: Ein Gerät, das nicht auf dem Stand ist, schickt keine Konten und
+/// keine Artikel und holt kein Feedback. Nach dem Abgleich geht es.
+#[test]
+fn nur_ein_abgeglichenes_geraet_schickt_den_spielern_etwas() {
+    let w = starte();
+    let bena = w.spieler("bena");
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    let z2 = app(&w, &pc2);
+    // Frisch eingerichtet kennt es kein Konto und schickt auch nichts.
+    assert!(matches!(pruefe_auf_stand(&z2), Err(Fehler::GeraeteZuerst)));
+    assert!(matches!(crate::fernbefehle::gleiche_konten_ab(&z2), Err(Fehler::GeraeteZuerst)));
+    laufe(&z2).unwrap();
+    let k = crate::fernbefehle::gleiche_konten_ab(&z2).unwrap().unwrap();
+    assert_eq!(k.konten.iter().map(|k| k.kennung.clone()).collect::<Vec<_>>(), [bena.kennung.to_string()]);
+
+    // Der erste PC sperrt Bena und macht den Hafen geheim.
+    pc1.daten.sperre_konto(&bena.kennung, true).unwrap();
+    crate::fernkonten::gleiche_ab(&w.fern(), &pc1.daten, &w.zugang, None).unwrap();
+    schreibe(&hafen(&pc1), &text(&hafen(&pc1)).replacen("sicht: alle", "sicht: spielleiter", 1));
+    ab(&pc1);
+    // Der zweite weiß davon noch nichts und merkt es, bevor etwas hinausgeht.
+    assert!(ist_auf_stand(&z2));
+    assert!(matches!(crate::fernbefehle::gleiche_konten_ab(&z2), Err(Fehler::GeraeteZuerst)));
+    assert!(!ist_auf_stand(&z2), "der nächste Abgleich kommt gleich");
+    let status = || crate::fernkonten::serverkonten(&w.fern(), &w.zugang).unwrap().konten[0].status.clone();
+    assert_eq!(status(), "gesperrt");
+    laufe(&z2).unwrap();
+    crate::fernbefehle::gleiche_konten_ab(&z2).unwrap();
+    assert_eq!(status(), "gesperrt", "die Sperre kam mit");
+    assert!(text(&hafen(&pc2)).contains("sicht: spielleiter"));
+}
+
+/// Ändert ein Abgleich mitten im Senden etwas, gilt der alte Plan nicht mehr.
+#[test]
+fn ein_ueberholter_plan_erreicht_die_spieler_nicht() {
+    use crate::archivbefehle::{Freigabe, lade_wiki_hoch};
+    let w = starte();
+    let s = w.spieler("bena");
+    let n = std::cell::Cell::new(0);
+    let fassung = || {
+        n.set(n.get() + 1);
+        Ok(Some(n.get()))
+    };
+    let f = Freigabe { fassung: &fassung, aufraeumen: true };
+    let r = lade_wiki_hoch(&w.fern(), &w.spielleitung, &w.zugang, jetzt(), &f, &mut |_, _| {});
+    assert!(matches!(r, Err(Fehler::GeraeteZuerst)));
+    assert!(w.hole(&s).0.is_none(), "beim Spieler kommt nichts an");
+    assert_eq!(w.hochladen().konten, 1, "danach geht es wie immer");
+}
+
+/// Wird mitten im ersten Abgleich gesperrt, liegt nichts offen da.
+#[test]
+fn sperren_waehrend_des_abgleichs_laesst_nichts_offen_liegen() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    // Einmal gleich zu Beginn, einmal, wenn schon etwas da ist.
+    for (name, nach) in [("sofort", 1), ("mittendrin", 3)] {
+        let pc2 = neuer_pc(&w, name, PASSWORT, None).unwrap();
+        let z = app(&w, &pc2);
+        let mut n = 0;
+        let r = laufe_ab(&z, &mut || {
+            n += 1;
+            std::thread::sleep(Duration::from_millis(310));
+            if n == nach {
+                crate::schutzbefehle::vergiss_anmeldung(&z);
+            }
+        });
+        assert!(n >= nach, "{name}: {n}");
+        assert!(matches!(r, Ok(None)), "{name}");
+        assert!(laufe(&z).is_none(), "gesperrt gibt es keinen Abgleich");
+        let da = alles(&pc2.daten.wurzel);
+        for wort in ["schattenkrone", "hafen ist offen", "nachtbild"] {
+            assert!(!da.contains(wort), "{name}: „{wort}“ liegt offen da");
+        }
+        // Nach der Anmeldung geht es weiter.
+        let a = pc2.daten.melde_an(PASSWORT, None, jetzt()).unwrap();
+        pc2.daten.schliesse_auf(&a);
+        *sperre(&z.anmeldung) = Some(a);
+        laufe(&z).unwrap();
+        assert_eq!(text(&hafen(&pc2)), text(&hafen(&pc1)));
+    }
+}
+
+/// Antwortet der Server nicht, wartet trotzdem niemand auf ihn.
+#[test]
+fn niemand_wartet_auf_einen_haengenden_download() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    let z = app(&w, &pc1);
+    // Ein Server, der annimmt und schweigt.
+    let stumm = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let zugang = Dienstzugang { adresse: format!("http://{}", stumm.local_addr().unwrap()), ..w.zugang.clone() };
+    pc1.daten.speichere_dienstzugang(&zugang).unwrap();
+    for sperren in [true, false] {
+        std::thread::scope(|s| {
+            let faden = s.spawn(|| laufe(&z));
+            let _offen = stumm.accept().unwrap();
+            let begonnen = Instant::now();
+            if sperren {
+                crate::schutzbefehle::vergiss_anmeldung(&z);
+            } else {
+                drop(halte_alles_an(&z));
+            }
+            assert!(faden.join().unwrap().is_none());
+            assert!(begonnen.elapsed() < Duration::from_secs(5), "{:?}", begonnen.elapsed());
+        });
+        let a = pc1.daten.melde_an(PASSWORT, None, jetzt()).unwrap();
+        pc1.daten.schliesse_auf(&a);
+        *sperre(&z.anmeldung) = Some(a);
+    }
+}
+
+/// 0.4.9: Nach dem Zurückspielen gilt der Stand der Sicherung auf allen Geräten.
+#[test]
+fn eine_zurueckgespielte_sicherung_gilt_auf_beiden_geraeten() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    ab(&pc2);
+    let gut = text(&hafen(&pc1));
+    let basis = w._tmp.path().join("sicherungen");
+    let regeln = kaiserreich_kern::sicherung::Sicherungseinstellung::default();
+    let sicherung = pc1.daten.sichere(&basis, kaiserreich_kern::sicherung::Anlass::Hand, &regeln).unwrap().neu.unwrap();
+
+    // Danach geht etwas schief, und beide Geräte haben es.
+    schreibe(&hafen(&pc2), &gut.replace("Der Hafen ist offen.", "Aus Versehen überschrieben."));
+    ablage::entferne(&hafen(&pc2).with_file_name("Krone.md")).unwrap();
+    ab(&pc2);
+    ab(&pc1);
+    assert!(text(&hafen(&pc1)).contains("Aus Versehen"));
+
+    pc1.daten.spiele_sicherung_zurueck(&basis, &sicherung.datei, &regeln).unwrap();
+    assert_eq!(text(&hafen(&pc1)), gut);
+    for l in [&pc1, &pc2] {
+        ab(l);
+    }
+    for l in [&pc1, &pc2] {
+        assert_eq!(text(&hafen(l)), gut);
+        assert!(hafen(l).with_file_name("Krone.md").is_file());
     }
 }

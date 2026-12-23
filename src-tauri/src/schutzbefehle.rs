@@ -132,8 +132,9 @@ struct Umstellung {
 /// Stellt alle Dateien auf verschlüsselt oder offen um und meldet dabei
 /// den Fortschritt. Währenddessen ruhen Speichern und Sichern.
 fn stelle_um(app: &AppHandle, zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldung, an: bool) -> Result<(), Fehler> {
-    let _sichern = sperre(&zustand.sicherungssperre);
-    let _schreiben = sperre(&zustand.schreibsperre);
+    let _halt = crate::geraetebefehle::halte_alles_an(zustand);
+    // Beim Warten kann gesperrt worden sein.
+    angemeldet(zustand)?;
     let mut zuletzt = Instant::now() - Duration::from_secs(1);
     daten.setze_verschluesselung(anmeldung, an, &mut |fertig, gesamt| {
         if fertig == gesamt || zuletzt.elapsed() >= Duration::from_millis(120) {
@@ -370,8 +371,10 @@ pub(crate) async fn schutz_verschluesselung(app: AppHandle, zustand: State<'_, Z
 #[tauri::command]
 pub(crate) async fn schutz_entfernen(app: AppHandle, zustand: State<'_, Zustand>, passwort: String) -> Result<Schutzantwort, Fehler> {
     pruefe_ruhe(&zustand)?;
-    let _schreiben = sperre(&zustand.schreibsperre);
-    mit_passwort(&zustand, &passwort)?.entferne_schutz(&passwort)?;
+    {
+        let _halt = crate::geraetebefehle::halte_alles_an(&zustand);
+        mit_passwort(&zustand, &passwort)?.entferne_schutz(&passwort)?;
+    }
     geraet::vergiss(&zustand);
     vergiss_anmeldung(&zustand);
     Ok(melde_schutz(&app, &zustand))
@@ -392,9 +395,15 @@ pub(crate) fn pruefe_ruhe(zustand: &Zustand) -> Result<(), Fehler> {
     }
 }
 
-/// Lässt Schlüssel und Anmeldung fallen, ohne Fenster anzufassen.
+/// Lässt Schlüssel und Anmeldung fallen, ohne Fenster anzufassen. Ein
+/// laufender Abgleich zwischen den Geräten endet vor seiner nächsten Datei;
+/// auf das, was er gerade holt, wartet hier niemand. Wer gerade eine Datei
+/// schreibt, schreibt sie noch mit dem Schlüssel zu Ende. Nicht aufrufen,
+/// während die `schreibsperre` gehalten wird.
 pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     zustand.export_abbruch.store(true, Ordering::Relaxed);
+    crate::geraetebefehle::beende_abgleich(zustand);
+    let _schreiben = sperre(&zustand.schreibsperre);
     if let Ok(daten) = zustand.datenordner_offen() {
         daten.schliesse_ab();
         daten.schliesse_spielerordner_ab();
@@ -403,6 +412,8 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     *sperre(&zustand.zweifaktor_entwurf) = None;
     *sperre(&zustand.bereit) = None;
     crate::kontenbefehle::vergiss_spieler(zustand);
+    // Einer, der dazwischen noch mit der alten Anmeldung begann, endet auch.
+    crate::geraetebefehle::beende_abgleich(zustand);
 }
 
 /// Sperrt die App: Der Schlüssel wird vergessen, gelöste Fenster schließen,
@@ -414,8 +425,6 @@ pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sch
         return Err(Fehler::SchutzFehlt);
     }
     pruefe_ruhe(&zustand)?;
-    // Wer gerade schreibt, schreibt noch mit dem Schlüssel zu Ende.
-    drop(sperre(&zustand.schreibsperre));
     schreibe_sitzung(&app, &zustand);
     // Wer von Hand sperrt, will beim nächsten Mal nach dem Passwort gefragt werden.
     geraet::vergiss(&zustand);

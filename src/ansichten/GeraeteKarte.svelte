@@ -177,6 +177,9 @@
               <span class="platz"></span>
               <Knopf art="still" onclick={() => oeffne(k)}>{offen === k.id ? "Schließen" : "Vergleichen"}</Knopf>
             </div>
+            {#if k.verengt}
+              <p class="leise klein" data-testid="konflikt-sicht">Die beiden Fassungen sind verschieden sichtbar. Bis du wählst, gilt für die Spieler die engere Sichtbarkeit.</p>
+            {/if}
             {#if offen === k.id}
               <div class="vergleich">
                 <label>

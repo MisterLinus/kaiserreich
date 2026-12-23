@@ -9,6 +9,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import {
+    fehlerart,
     fehlertext,
     holeFeedbackAb,
     hoere,
@@ -65,7 +66,7 @@
       ohneServer = false;
     } catch (f) {
       fehler = `Abholen ging gerade nicht: ${fehlertext(f)}`;
-      ohneServer = true;
+      ohneServer = fehlerart(f) !== "geraete_zuerst";
     } finally {
       holt = false;
     }

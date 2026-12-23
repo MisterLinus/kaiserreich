@@ -227,7 +227,8 @@ impl Datenordner {
         // Alles kommt erst in einen Nebenordner und wird dann in einem Zug
         // getauscht. Ist unterwegs der Datenträger voll, bleibt alles, wie es war.
         let tausch = crate::tausch::Tausch::beginne(&self.wurzel)?;
-        let bleibt = |rel: &str| rel == schutz::DATEI && war_geschuetzt;
+        // Der gemeinsame Stand mit anderen Geräten bleibt wie beim Zurückspielen.
+        let bleibt = |rel: &str| (rel == schutz::DATEI && war_geschuetzt) || sicherung::gehoert_zum_abgleich(rel);
         let mut fertig = 0u64;
         melde(Phase::Entpacken, 0, umfang);
         let ausgepackt = archiv::entpacke_strom_nach(archiv, &self.wurzel, &tausch.neu(), &|name| name != sicherung::BELEG && !bleibt(name), &mut |n| {
@@ -241,7 +242,7 @@ impl Datenordner {
         if let Some(beleg) = &beleg {
             let fach = archiv.parent().unwrap_or(Path::new("."));
             let liste = sicherung::Medienliste::lies(fach);
-            for m in &beleg.medien {
+            for m in beleg.medien.iter().filter(|m| !sicherung::gehoert_zum_abgleich(&m.pfad)) {
                 let hier = self.wurzel.join(&m.pfad);
                 match sicherung::fundort(fach, &liste, m).filter(|_| harmlos(&m.pfad)) {
                     Some(dort) => {
@@ -287,7 +288,7 @@ impl Datenordner {
             }
             crate::einstellungen::schreibe_einstellungen(&vorbereitet.einstellungen_datei(), &neu)?;
         }
-        tausch.vollziehe(&entfernen)?;
+        self.tausche_zurueckgespieltes(tausch, &entfernen)?;
 
         Ok(Eingespielt { art: vorschau.art, dateien: ausgepackt.len(), medien, medien_fehlen, vorher, gesperrt: !war_geschuetzt && self.ist_geschuetzt() })
     }

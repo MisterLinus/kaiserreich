@@ -421,7 +421,7 @@ pub(crate) async fn admin(
     let stand = |b: &Kontenbuch| {
         Antwort::json(
             200,
-            &serde_json::json!({ "konten": b.kontenstand(jetzt()), "mindestversion": b.mindestversion }),
+            &serde_json::json!({ "konten": b.kontenstand(jetzt()), "mindestversion": b.mindestversion, "kennt_geloeschte": true }),
         )
     };
     match (anfrage.methode.as_str(), anfrage.pfad.as_str()) {
@@ -435,7 +435,7 @@ pub(crate) async fn admin(
                 Err(a) => return a,
             };
             let mut b = buch(lage);
-            if let Err(a) = b.gleiche_ab(abgleich) {
+            if let Err(a) = b.gleiche_ab(abgleich, jetzt()) {
                 return absage(a);
             }
             if let Err(a) = speichere(lage, &b) {

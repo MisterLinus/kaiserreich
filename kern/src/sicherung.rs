@@ -57,6 +57,15 @@ const VORSATZ: &str = "sicherung-";
 const FLUECHTIG: &[&str] = &["sitzung.toml", crate::schutz::DATEI, crate::nutzung::DATEI];
 const VIDEO_ENDUNGEN: &[&str] = &["mp4", "webm", "mkv", "mov", "avi", "m4v", "wmv", "mpg", "mpeg"];
 
+/// Der gemeinsame Stand mit den anderen Geräten und mit der persönlichen
+/// Cloud. Er beschreibt, was der Server zuletzt hatte, nicht die Daten: Beim
+/// Zurückspielen und Einspielen bleibt er, wie er hier ist, und kommt auch
+/// nicht aus der Datei. Nur so gilt das Zurückgespielte als neue Änderung und
+/// kommt auf alle Geräte, statt vom vorigen Stand überschrieben zu werden.
+pub(crate) fn gehoert_zum_abgleich(rel: &str) -> bool {
+    rel.split('/').next() == Some(crate::geraete::ORDNER) || rel == "cloud/basis.json"
+}
+
 fn ist_video(rel: &str) -> bool {
     Path::new(rel).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| VIDEO_ENDUNGEN.contains(&e.as_str()))
 }
@@ -619,6 +628,10 @@ impl Datenordner {
     /// hat wieder den Stand von damals. Alles wird erst in einen Nebenordner
     /// ausgepackt und dann in einem Zug getauscht; scheitert etwas, bleibt
     /// der jetzige Stand. Liefert die Sicherung des Standes von vorher.
+    ///
+    /// Der gemeinsame Stand mit den anderen Geräten bleibt, wie er ist
+    /// ([`gehoert_zum_abgleich`]): Der nächste Abgleich bringt das
+    /// Zurückgespielte auf alle Geräte.
     pub fn spiele_sicherung_zurueck(&self, basis: &Path, datei: &str, regeln: &Sicherungseinstellung) -> Ergebnis<Option<Sicherung>> {
         let archiv_pfad = self.archiv_namens(basis, datei)?;
         let beleg = lies_beleg(&archiv_pfad)?;
@@ -637,16 +650,16 @@ impl Datenordner {
         let entfernen: Vec<String> = self
             .dateien_zum_sichern(basis)?
             .into_iter()
-            .filter(|d| d.ist_text() && !enthalten.contains(&d.rel) && d.rel != schutz)
+            .filter(|d| d.ist_text() && !enthalten.contains(&d.rel) && d.rel != schutz && !gehoert_zum_abgleich(&d.rel))
             .map(|d| d.rel)
             .collect();
         let tausch = crate::tausch::Tausch::beginne(&self.wurzel)?;
-        archiv::entpacke_strom_nach(&archiv_pfad, &self.wurzel, &tausch.neu(), &|name| !ausser.contains(&name), &mut |_| {})?;
+        archiv::entpacke_strom_nach(&archiv_pfad, &self.wurzel, &tausch.neu(), &|name| !ausser.contains(&name) && !gehoert_zum_abgleich(name), &mut |_| {})?;
         let fach = self.sicherungsfach(basis)?;
         let liste = Medienliste::lies(&fach);
         for m in &beleg.medien {
             let harmlos = Path::new(&m.pfad).components().all(|c| matches!(c, std::path::Component::Normal(_)));
-            if !harmlos {
+            if !harmlos || gehoert_zum_abgleich(&m.pfad) {
                 continue;
             }
             let hier = self.wurzel.join(&m.pfad);
@@ -663,8 +676,20 @@ impl Datenordner {
                 hole_medium(&dort, &tausch.platz(&m.pfad), &hier)?;
             }
         }
-        tausch.vollziehe(&entfernen)?;
+        self.tausche_zurueckgespieltes(tausch, &entfernen)?;
         Ok(vorher)
+    }
+
+    /// Tauscht den Stand aus einer Datei ein und merkt sich, dass er auf
+    /// allen Geräten gelten soll. Scheitert der Tausch, gilt das nicht.
+    pub(crate) fn tausche_zurueckgespieltes(&self, tausch: crate::tausch::Tausch, entfernen: &[String]) -> Ergebnis<()> {
+        let vorher = self.merke_zurueckgespielt(true);
+        if let Err(f) = tausch.vollziehe(entfernen) {
+            self.merke_zurueckgespielt(vorher);
+            return Err(f);
+        }
+        self.vergiss_geraeteindex();
+        Ok(())
     }
 
     /// Spielt eine Sicherung probehalber in einen leeren Ordner ein und
@@ -967,6 +992,44 @@ mod tests {
         daten.spiele_sicherung_zurueck(&basis, &vorher.datei, &regeln(30)).unwrap();
         assert_eq!(fs::read_to_string(&artikel).unwrap(), "verdorben");
         assert!(daten.arbeitsbereich(&spaeter.angaben.id.to_string()).is_ok());
+    }
+
+    /// Der gemeinsame Stand mit den anderen Geräten und der Cloud beschreibt
+    /// den Server, nicht die Daten: Er kommt nicht zurück und verschwindet nicht.
+    #[test]
+    fn der_gemeinsame_stand_bleibt_beim_zurueckspielen_und_einspielen() {
+        for einspielen in [false, true] {
+            let (_tmp, daten, basis) = aufbau();
+            let datei = |rel: &str| daten.wurzel.join(rel);
+            let schreibe = |rel: &str, t: &str| {
+                fs::create_dir_all(datei(rel).parent().unwrap()).unwrap();
+                fs::write(datei(rel), t).unwrap();
+            };
+            let stand = |v: u32| format!(r#"{{"version":{v},"dateien":{{}}}}"#);
+            schreibe("geraete/basis.json", &stand(1));
+            schreibe("geraete/index.json", "{}");
+            schreibe("geraete/konflikte.json", "[]");
+            schreibe("cloud/basis.json", "alt");
+            schreibe("cloud/privat.json", "damals");
+            let regeln = Sicherungseinstellung::default();
+            let sicherung = daten.sichere(&basis, Anlass::Hand, &regeln).unwrap().neu.unwrap();
+            schreibe("geraete/basis.json", &stand(7));
+            schreibe("geraete/ersetzt.json", "[]");
+            schreibe("cloud/basis.json", "neu");
+            schreibe("cloud/privat.json", "heute");
+            fs::remove_file(datei("geraete/konflikte.json")).unwrap();
+            if einspielen {
+                let archiv = daten.sicherungsfach(&basis).unwrap().join(&sicherung.datei);
+                daten.spiele_ein(&archiv, &basis, &regeln, &std::sync::atomic::AtomicBool::new(false), &mut |_, _, _| {}).unwrap();
+            } else {
+                daten.spiele_sicherung_zurueck(&basis, &sicherung.datei, &regeln).unwrap();
+            }
+            let b = daten.geraetebasis();
+            assert_eq!((b.version, b.zurueckgespielt), (7, true));
+            assert!(datei("geraete/ersetzt.json").is_file() && !datei("geraete/konflikte.json").exists());
+            assert_eq!(fs::read_to_string(datei("cloud/basis.json")).unwrap(), "neu");
+            assert_eq!(fs::read_to_string(datei("cloud/privat.json")).unwrap(), "damals");
+        }
     }
 
     #[test]

@@ -85,6 +85,10 @@ export interface KernFehler {
   meldung: string;
 }
 
+/** Welcher Fehler es ist, etwa „geraete_zuerst“. */
+export const fehlerart = (fehler: unknown): string | null =>
+  typeof fehler === "object" && fehler !== null && "art" in fehler ? String((fehler as KernFehler).art) : null;
+
 /** Macht aus jedem Fehler einen Satz, den man anzeigen kann. */
 export function fehlertext(fehler: unknown): string {
   if (typeof fehler === "object" && fehler !== null && "meldung" in fehler) {
@@ -453,6 +457,8 @@ export interface Livestand {
   wartet: boolean;
   sendet: boolean;
   problem: string | null;
+  /** Dieser PC ist noch nicht mit den anderen Geräten abgeglichen; danach sendet er von selbst. */
+  wartet_auf_geraete?: boolean;
 }
 export const ladeLivestand = () => invoke<Livestand>("live_stand");
 export const stelleLiveEin = (erstAufKlick: boolean) => invoke<Livestand>("live_einstellen", { erstAufKlick });
@@ -515,6 +521,8 @@ export interface Geraetekonflikt {
   erkannt: number;
   /** Die Fassung dieses Geräts. */
   hier: string;
+  /** Gesetzt, wenn bis zur Wahl die engere Sichtbarkeit beider Fassungen gilt. */
+  verengt?: string | null;
 }
 
 /** Eine ältere Fassung, die gegen eine neuere verlor. */
@@ -2853,9 +2861,16 @@ export interface Serverkonto {
   einladung_bis: number | null;
   geraete: Geraet[];
   resetfach: boolean;
+  /** Name und Fehlen nennt erst ein Server ab 0.4.9. */
+  name?: string;
+  anzeigename?: string;
+  /** Seit wann es in der Liste der Spielleitung fehlt. */
+  fehlt_seit?: number | null;
 }
 export interface Serverkonten {
   konten: Serverkonto[];
+  /** Falsch oder leer: Der Server ist älter als 0.4.9. */
+  kennt_geloeschte?: boolean;
   /** Ohne Wert müssen Spieler nicht nachziehen. */
   mindestversion: string | null;
 }
@@ -2867,6 +2882,8 @@ export interface Mailstand {
   absender: string;
 }
 export const ladeServerkonten = () => invoke<Serverkonten | null>("dienst_konten");
+/** Löscht ein Konto, das es nur noch auf dem Server gibt. */
+export const loescheServerkonto = (konto: string) => invoke<Serverkonten | null>("dienst_konto_loeschen", { konto });
 export const gleicheKontenAb = () => invoke<Serverkonten | null>("dienst_konten_abgleichen");
 export const setzePflichtUpdate = (an: boolean) => invoke<Serverkonten | null>("dienst_pflicht", { an });
 export const ladeMailstand = () => invoke<Mailstand>("dienst_mail");
@@ -2917,7 +2934,8 @@ export interface Archivergebnis {
   entfernt: number;
 }
 export const ladeArchivlage = () => invoke<Archivlage>("archiv_lage");
-export const ladeWikiHoch = () => invoke<Hochgeladen>("archiv_hochladen");
+/** `trotzdem`: auch wenn dieser PC nicht mit den anderen Geräten abgeglichen ist, nach Rückfrage. */
+export const ladeWikiHoch = (trotzdem = false) => invoke<Hochgeladen>("archiv_hochladen", { trotzdem });
 export const gleicheWikiAb = () => invoke<Archivergebnis | null>("spieler_archiv_abgleichen");
 
 // ---------- Wiki-Statistiken und Datensammler (Schritt 13) ----------

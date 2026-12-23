@@ -115,6 +115,7 @@ pub(crate) fn spielleitung_benennen(
     name: String,
     anzeigename: String,
 ) -> Result<Kontenstand, Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     let daten = mit_schutz(&zustand)?;
     daten.benenne_spielleitung(&name, &anzeigename)?;
     melde_konten(&app);
@@ -129,6 +130,7 @@ pub(crate) fn spielleitung_gruppen(
     zustand: State<'_, Zustand>,
     gruppen: Vec<Kennung>,
 ) -> Result<Kontenstand, Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     let daten = mit_schutz(&zustand)?;
     daten.spielleitungskennung()?;
     daten.setze_spielleitungsgruppen(&gruppen)?;
@@ -181,7 +183,10 @@ pub(crate) async fn konto_anlegen(
     anzeigename: String,
     gruppen: Vec<Kennung>,
 ) -> Result<Einladungsbrief, Fehler> {
-    let brief = mit_schutz(&zustand)?.lege_konto_an(&name, &anzeigename, &gruppen, jetzt())?;
+    let brief = {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        mit_schutz(&zustand)?.lege_konto_an(&name, &anzeigename, &gruppen, jetzt())?
+    };
     melde_konten(&app);
     Ok(mit_link(&zustand, brief))
 }
@@ -194,6 +199,7 @@ pub(crate) fn konto_aendern(
     anzeigename: String,
     gruppen: Vec<Kennung>,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand
         .datenordner()?
         .aendere_konto(&konto, &anzeigename, &gruppen)?;
@@ -208,6 +214,7 @@ pub(crate) fn konto_sperren(
     konto: Kennung,
     gesperrt: bool,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.sperre_konto(&konto, gesperrt)?;
     melde_konten(&app);
     Ok(())
@@ -220,9 +227,10 @@ pub(crate) async fn konto_zuruecksetzen(
     zustand: State<'_, Zustand>,
     konto: Kennung,
 ) -> Result<Einladungsbrief, Fehler> {
-    let brief = zustand
-        .datenordner()?
-        .setze_konto_zurueck(&konto, jetzt())?;
+    let brief = {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        zustand.datenordner()?.setze_konto_zurueck(&konto, jetzt())?
+    };
     melde_konten(&app);
     Ok(mit_link(&zustand, brief))
 }
@@ -233,6 +241,7 @@ pub(crate) fn konto_loeschen(
     zustand: State<'_, Zustand>,
     konto: Kennung,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.loesche_konto(&konto, jetzt())?;
     melde_konten(&app);
     Ok(())
@@ -244,6 +253,7 @@ pub(crate) fn konto_wiederherstellen(
     zustand: State<'_, Zustand>,
     konto: Kennung,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.stelle_konto_wieder_her(&konto)?;
     melde_konten(&app);
     Ok(())
@@ -255,6 +265,7 @@ pub(crate) fn konto_endgueltig_loeschen(
     zustand: State<'_, Zustand>,
     konto: Kennung,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.loesche_konto_endgueltig(&konto)?;
     melde_konten(&app);
     Ok(())
@@ -266,6 +277,7 @@ pub(crate) fn gruppe_anlegen(
     zustand: State<'_, Zustand>,
     name: String,
 ) -> Result<Gruppe, Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     let gruppe = mit_schutz(&zustand)?.lege_gruppe_an(&name)?;
     melde_konten(&app);
     Ok(gruppe)
@@ -278,6 +290,7 @@ pub(crate) fn gruppe_umbenennen(
     gruppe: Kennung,
     name: String,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.benenne_gruppe_um(&gruppe, &name)?;
     melde_konten(&app);
     Ok(())
@@ -289,6 +302,7 @@ pub(crate) fn gruppe_loeschen(
     zustand: State<'_, Zustand>,
     gruppe: Kennung,
 ) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.loesche_gruppe(&gruppe)?;
     melde_konten(&app);
     Ok(())

@@ -84,8 +84,8 @@ pub(crate) async fn einspielen_starten(app: AppHandle, zustand: State<'_, Zustan
         let mut vorige = "";
         let ergebnis = {
             // Währenddessen läuft keine Sicherung, und niemand sonst schreibt Einstellungen.
-            let _sichern = sperre(&zustand.sicherungssperre);
-            let _schreiben = sperre(&zustand.schreibsperre);
+            // Ein laufender Abgleich zwischen den Geräten endet vorher.
+            let _halt = crate::geraetebefehle::halte_alles_an(&zustand);
             daten.spiele_ein_wie(&datei, Some(&gesehen), &basis, &regeln, &zustand.einspielen_abbruch, &mut |phase, fertig, gesamt| {
                 let phase = match phase {
                     Phase::Pruefen => "pruefen",

@@ -243,7 +243,11 @@ diese neun Regeln ein:
 - **Spielerkonten** (E-087): Startkennwort (7 Tage, einmal), eigenes Passwort,
   Zwei-Faktor mit Rückhol-Codes, E-Mail (Reset-Mail über den Server seit Schritt 12).
   Die Spielleitung kann jedes Konto zwangsweise zurücksetzen. In
-  `konten.toml` stehen nie Passwörter oder Codes.
+  `konten.toml` stehen nie Passwörter oder Codes. Auf dem Server verschwindet
+  ein Konto nur, wenn die Spielleitung es ausdrücklich löscht (0.4.9).
+- **Mehrere Geräte der Spielleitung**: Ein PC, der noch nicht abgeglichen ist,
+  schickt den Spielern von selbst nichts. Nach dem Zurückspielen einer
+  Sicherung gilt deren Stand auf allen Geräten (0.4.9).
 - **Spielerpaket** (E-096 bis E-099): Ein Spieler bekommt nie die Welt der
   Spielleitung, sondern ein Paket mit seiner Fassung, verschlüsselt mit seinem
   Konto. Geheimes ist herausgeschnitten. Noch nicht freigegebene Bilder liegen

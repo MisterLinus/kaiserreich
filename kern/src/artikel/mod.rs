@@ -124,6 +124,72 @@ impl Hauptteil {
     }
 }
 
+/// Zwei Fassungen eines Artikels, von denen noch eine gewählt wird: `hier`
+/// mit der engeren Sichtbarkeit beider. `None`, wenn `hier` schon höchstens
+/// das zeigt, was auch `dort` erlaubt, oder eine Fassung nicht lesbar ist.
+pub fn mit_engerer_sicht(hier: &str, dort: &str) -> Option<String> {
+    let mut a = Artikel::lies(hier).ok()?;
+    let b = Artikel::lies(dort).ok()?;
+    let vorher = (a.kopf.sicht.clone(), a.kopf.absaetze.clone());
+    a.kopf.sicht = a.kopf.sicht.engere(&b.kopf.sicht);
+    for id in a.absaetze.iter().filter_map(|x| x.id.as_ref()) {
+        if let Some(dort) = b.kopf.absaetze.get(id).and_then(|x| x.sicht.as_ref()) {
+            let e = a.kopf.absaetze.entry(id.clone()).or_default();
+            e.sicht = Some(e.sicht.as_ref().map_or_else(|| dort.clone(), |s| s.engere(dort)));
+        }
+    }
+    // Einzelne Angaben und Verbindungen haben keine Kennung, an der sie sich
+    // zuordnen ließen. Hält `dort` davon etwas geheim, das hier anders
+    // aussieht, bleibt der ganze Artikel solange bei der Spielleitung.
+    let einzelnes = |k: &Kopf| {
+        serde_json::json!([k.felder, k.beziehungen, k.frueher, k.stammbaum.as_ref().map(|s| (&s.personen, &s.linien)), k.historik.as_ref().map(|h| &h.zeilen)])
+    };
+    let (e1, e2) = (einzelnes(&a.kopf), einzelnes(&b.kopf));
+    if e1 != e2 && hat_sicht(&e2) {
+        a.kopf.sicht = Sicht::Spielleiter;
+    }
+    if (&a.kopf.sicht, &a.kopf.absaetze) == (&vorher.0, &vorher.1) {
+        return None;
+    }
+    a.schreibe().ok()
+}
+
+/// Trägt darin irgendetwas eine eigene Sichtbarkeit?
+fn hat_sicht(w: &Value) -> bool {
+    match w {
+        Value::Object(m) => m.get("sicht").is_some_and(|s| !s.is_null()) || m.values().any(hat_sicht),
+        Value::Array(l) => l.iter().any(hat_sicht),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod engere_sicht {
+    use super::mit_engerer_sicht;
+
+    fn a(kopf: &str) -> String {
+        format!("---\nkaiserreich: 1\nid: hafen0001\ntitel: Hafen\ntyp: welt\n{kopf}\nerstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-02T00:00:00Z\"\n---\n\n<!--^gr0001-->\nEins.\n\n<!--^gr0002-->\nZwei.\n")
+    }
+
+    #[test]
+    fn nimmt_je_artikel_und_absatz_die_engere() {
+        let offen = a("sicht: alle");
+        assert_eq!(mit_engerer_sicht(&offen, &offen), None);
+        assert_eq!(mit_engerer_sicht(&a("sicht: spielleiter"), &offen), None);
+        let neu = mit_engerer_sicht(&offen, &a("sicht: alle\nabsaetze:\n  gr0002:\n    sicht: spielleiter")).unwrap();
+        let k = super::Artikel::lies(&neu).unwrap().kopf;
+        assert_eq!(k.sicht, super::Sicht::Alle);
+        assert_eq!(k.absaetze.len(), 1);
+        // Zwei verschiedene Auswahlen ohne gemeinsame Leute: niemand.
+        let neu = mit_engerer_sicht(&a("sicht:\n  spieler: [annaanna]"), &a("sicht:\n  spieler: [benbenben]")).unwrap();
+        assert_eq!(super::Artikel::lies(&neu).unwrap().kopf.sicht, super::Sicht::Spielleiter);
+        // Eine einzelne Angabe, die dort geheim ist: solange der ganze Artikel.
+        let neu = mit_engerer_sicht(&a("sicht: alle\nfelder:\n  titel: Herzog"), &a("sicht: alle\nfelder:\n  titel:\n    - wert: Herzog\n      sicht: spielleiter")).unwrap();
+        assert_eq!(super::Artikel::lies(&neu).unwrap().kopf.sicht, super::Sicht::Spielleiter);
+        assert_eq!(mit_engerer_sicht("kein Kopf", &offen), None);
+    }
+}
+
 impl Artikel {
     pub fn neu(titel: impl Into<String>, typ: impl Into<String>) -> Self {
         Self { kopf: Kopf::neu(titel, typ), absaetze: Vec::new() }

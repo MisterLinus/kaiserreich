@@ -907,3 +907,76 @@ fn schlaegt_der_server_fehl_bleibt_das_eigene_konto_wie_es_war() {
         "und beim Server"
     );
 }
+
+/// 0.4.9: Ein Gerät, das ein Konto nicht kennt, löscht es nicht. Gelöscht
+/// wird nur, was die Spielleitung ausdrücklich löscht.
+#[test]
+fn der_server_loescht_nur_was_die_spielleitung_loescht() {
+    let w = starte();
+    let (bena, code) = w.konto("bena", jetzt());
+    w.gleiche_ab();
+    let (_, sitzung) = w.tritt_bei("bena", &code, "Benas Passwort 1");
+    let angemeldet = || w.fern().rufe_roh("GET", "/spieler/konto", format!("Sitzung {sitzung}"), None).unwrap().0;
+    let vorher = angemeldet();
+    // Ein anderer Datenordner derselben Spielleitung, noch ohne Bena.
+    let leer = Datenordner::neu(w._tmp.path().join("leer"));
+    let (a, _) = leer.richte_schutz_ein_mit("Admin Passwort 1", K, K).unwrap();
+    leer.schliesse_auf(&a);
+    let stand = gleiche_ab(&w.fern(), &leer, &w.zugang, None).unwrap();
+    assert!(stand.kennt_geloeschte);
+    assert_eq!((stand.konten.len(), stand.konten[0].name.as_str(), stand.konten[0].fehlt_seit.is_some()), (1, "bena", true));
+    assert_eq!(angemeldet(), vorher, "Bena merkt nichts");
+    w.gleiche_ab();
+    assert_eq!(w.status(&bena).fehlt_seit, None);
+    // Endgültig gelöscht ist es auch auf dem Server weg.
+    w.spielleitung.loesche_konto(&bena, jetzt()).unwrap();
+    w.spielleitung.loesche_konto_endgueltig(&bena).unwrap();
+    assert!(w.gleiche_ab().konten.is_empty());
+}
+
+/// Ein Server vor 0.4.9 löscht, was in der Liste fehlt: Dann geht keine hinauf.
+#[test]
+fn ein_aelterer_server_bekommt_keine_unvollstaendige_liste() {
+    use std::io::{Read, Write};
+    let w = starte();
+    let (bena, _) = w.konto("bena", jetzt());
+    let fremd = Kennung::neu();
+    let laeufe = |dort: Vec<String>| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let adresse = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { return };
+                let (mut t, mut puffer) = (Vec::new(), [0u8; 4096]);
+                loop {
+                    let n = s.read(&mut puffer).unwrap_or(0);
+                    t.extend_from_slice(&puffer[..n]);
+                    let text = String::from_utf8_lossy(&t).to_string();
+                    let laenge = text.to_lowercase().split("content-length: ").nth(1).and_then(|r| r.split("\r\n").next()?.parse::<usize>().ok()).unwrap_or(0);
+                    if n == 0 || text.find("\r\n\r\n").is_some_and(|k| t.len() >= k + 4 + laenge) {
+                        break;
+                    }
+                }
+                let _ = tx.send(String::from_utf8_lossy(&t).split(' ').next().unwrap_or("").to_string());
+                let konten: Vec<_> = dort
+                    .iter()
+                    .map(|k| json!({ "kennung": k, "status": "aktiv", "zweifaktor": false, "email": false, "letzte_anmeldung": null, "einladung_bis": null, "geraete": [], "resetfach": false }))
+                    .collect();
+                let k = json!({ "konten": konten, "mindestversion": null }).to_string();
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{k}", k.len());
+            }
+        });
+        let r = gleiche_ab(&Fern::probe(&adresse, kaiserreich_kern::APP_VERSION), &w.spielleitung, &w.zugang, None);
+        (r, rx.try_iter().collect::<Vec<_>>())
+    };
+    let (r, wege) = laeufe(vec![bena.to_string(), fremd.to_string()]);
+    assert!(matches!(r, Err(Fehler::KontenUnbekannt { anzahl: 1 })));
+    assert_eq!(wege, ["GET"], "nichts ging hinauf");
+    // Kennt er nur Bekanntes oder ausdrücklich Gelöschtes, geht es wie bisher.
+    let (r, wege) = laeufe(vec![bena.to_string()]);
+    assert!(r.is_ok() && wege == ["GET", "PUT"], "{wege:?}");
+    w.spielleitung.loesche_serverkonto(&fremd).unwrap();
+    let (r, _) = laeufe(vec![bena.to_string(), fremd.to_string()]);
+    assert!(r.is_ok());
+}

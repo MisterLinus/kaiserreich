@@ -80,6 +80,35 @@ describe("Wiki für Spieler hochladen", () => {
   });
 });
 
+describe("Senden, solange dieser PC nicht abgeglichen ist", () => {
+  const zuerst = { art: "geraete_zuerst", meldung: "Dieser PC ist noch nicht abgeglichen." };
+  const knopf = (name: string) => screen.getByRole("button", { name });
+
+  it("fragt erst und sendet nur nach „Trotzdem senden“", async () => {
+    vi.mocked(ladeWikiHoch).mockRejectedValueOnce(zuerst);
+    vi.mocked(ladeWikiHoch).mockResolvedValue({ konten: 1, unveraendert: 0, neue_teile: 1, bytes: 10, entfernte_teile: 0, zu_gross: [], ohne_schluessel: [] });
+    render(WikiHochladenKarte);
+    await fireEvent.click(knopf("Wiki für Spieler hochladen"));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("inzwischen geheim");
+    expect(ladeWikiHoch).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(ladeWikiHoch).mock.calls[0]).toEqual([]);
+    await fireEvent.click(knopf("Trotzdem senden"));
+    expect(await screen.findByText(/Hochgeladen:/)).toBeTruthy();
+    expect(vi.mocked(ladeWikiHoch).mock.calls[1]).toEqual([true]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("sendet nichts, wer auf den Abgleich wartet", async () => {
+    vi.mocked(ladeWikiHoch).mockRejectedValue(zuerst);
+    render(WikiHochladenKarte);
+    await fireEvent.click(knopf("Wiki für Spieler hochladen"));
+    await screen.findByRole("alertdialog");
+    await fireEvent.click(knopf("Auf den Abgleich warten"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ladeWikiHoch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("Wiki vom Server beim Spieler", () => {
   it("sieht auf Wunsch nach und sagt, was neu ist", async () => {
     vi.mocked(ladeArchivlage).mockResolvedValue({ ...ruhe, zuletzt: 1_797_750_000 });

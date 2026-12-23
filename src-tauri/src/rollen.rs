@@ -420,6 +420,7 @@ mod tests {
             "konto_loeschen",
             "konto_wiederherstellen",
             "konto_endgueltig_loeschen",
+            "dienst_konto_loeschen",
             "gruppe_anlegen",
             "gruppe_umbenennen",
             "gruppe_loeschen",

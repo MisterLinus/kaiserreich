@@ -52,7 +52,7 @@ use kaiserreich_kern::{AppInfo, Fehler};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -79,7 +79,7 @@ struct Zustand {
     /// Der Datenordner. Er lässt sich im Betrieb wechseln.
     ort: RwLock<Option<Datenort>>,
     /// Verhindert, dass zwei Fenster die Einstellungen gleichzeitig schreiben.
-    schreibsperre: Mutex<()>,
+    schreibsperre: Arc<Mutex<()>>,
     /// Die gelösten Fenster: ihre Tabs und ihr zuletzt bekannter Platz.
     geloest: Mutex<HashMap<String, Sitzungsfenster>>,
     zaehler: AtomicU32,
@@ -118,6 +118,9 @@ struct Zustand {
     /// Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f).
     geraete: Mutex<geraetebefehle::Geraetelage>,
     geraetesperre: Mutex<()>,
+    /// Zählt weiter, wenn ein laufender Abgleich der Geräte enden soll:
+    /// beim Sperren, beim Wechsel des Datenordners und beim Zurückspielen.
+    geraetelauf: Arc<std::sync::atomic::AtomicU64>,
     /// Feedback der Spieler (Schritt 12g): Entwurf und Stand des Sendens.
     feedback: Mutex<feedbackbefehle::Feedbacklage>,
     /// Schritt 13: der Datensammler für den Jahresrückblick.
@@ -202,6 +205,72 @@ struct Zustand {
 type Bildstand = (Instant, u64, std::sync::Arc<kaiserreich_kern::wiki::bilder::Bildverwendungen>);
 
 impl Zustand {
+    fn neu(umgebung: Umgebung, ort: Option<Datenort>, geloeste_merken: bool) -> Self {
+        Self {
+            umgebung,
+            ort: RwLock::new(ort),
+            schreibsperre: Default::default(),
+            geloest: Mutex::new(HashMap::new()),
+            zaehler: AtomicU32::new(0),
+            modus: Mutex::new((Fenstermodus::Fenster, Instant::now())),
+            haupt_sitzung: Mutex::new(None),
+            wiederhergestellt: AtomicBool::new(false),
+            ungespeichert: Mutex::new(HashMap::new()),
+            will_enden: AtomicBool::new(false),
+            endet: AtomicBool::new(false),
+            geloeste_merken: AtomicBool::new(geloeste_merken),
+            reihenfolge: Mutex::new(Vec::new()),
+            sicherungssperre: Mutex::new(()),
+            ruecksicherungssperre: Mutex::new(()),
+            archiv: Mutex::new(Default::default()),
+            archiv_laeuft: AtomicBool::new(false),
+            live: Mutex::new(Default::default()),
+            cloud: Mutex::new(Default::default()),
+            cloudsperre: Mutex::new(()),
+            geraete: Mutex::new(Default::default()),
+            geraetesperre: Mutex::new(()),
+            geraetelauf: Default::default(),
+            feedback: Mutex::new(Default::default()),
+            sammler: Mutex::new(Default::default()),
+            zusammenfuehrungen: Mutex::new(Vec::new()),
+            anmeldung: Mutex::new(None),
+            fehlversuche: Mutex::new((0, None)),
+            zweifaktor_entwurf: Mutex::new(None),
+            export_laeuft: AtomicBool::new(false),
+            export_abbruch: AtomicBool::new(false),
+            merken_bis: Mutex::new(None),
+            update: Mutex::new(updatebefehle::Stand::default()),
+            update_laeuft: AtomicBool::new(false),
+            update_abbruch: AtomicBool::new(false),
+            einspiel_datei: Mutex::new(None),
+            einspielen_laeuft: AtomicBool::new(false),
+            einspielen_abbruch: AtomicBool::new(false),
+            einspiel_ergebnis: Mutex::new(None),
+            kanka_laeuft: AtomicBool::new(false),
+            kanka_abbruch: AtomicBool::new(false),
+            wiki: Default::default(),
+            betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
+            spieler: Mutex::new(None),
+            spieler_entwurf: Mutex::new(None),
+            abgleich_noetig: AtomicBool::new(true),
+            letzter_abgleich: Mutex::new(None),
+            pflicht_update: Mutex::new(None),
+            einladung: Mutex::new(None),
+            ansicht: Mutex::new(None),
+            bereit: Mutex::new(None),
+            weltwahl: Default::default(),
+            sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
+            nutzung_uhr: Mutex::new(Instant::now()),
+            nutzung_bereiche: Mutex::new(HashMap::new()),
+            fehler_gemeldet: AtomicU32::new(0),
+            protokoll: AtomicBool::new(false),
+            protokolliert: AtomicU32::new(0),
+            wiki_bereit: AtomicBool::new(false),
+            startzeiten: Mutex::new(Default::default()),
+            bildverwendungen: Mutex::new(HashMap::new()),
+        }
+    }
+
     fn ort(&self) -> Option<Datenort> {
         self.ort.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -649,8 +718,13 @@ async fn sicherung_zurueckspielen(app: AppHandle, zustand: State<'_, Zustand>, d
     let einstellung = daten.lies_einstellungen().map(|e| e.sicherung).unwrap_or_default();
     let basis = sicherungsbasis(&zustand, &einstellung)?;
     {
-        let _sichern = sperre(&zustand.sicherungssperre);
-        let _schreiben = sperre(&zustand.schreibsperre);
+        // Ein laufender Abgleich endet; der nächste bringt den
+        // zurückgespielten Stand auf alle Geräte.
+        let _halt = geraetebefehle::halte_alles_an(&zustand);
+        // Beim Warten kann gesperrt oder der Ordner gewechselt worden sein.
+        if zustand.datenordner()?.wurzel != daten.wurzel {
+            return Err(Fehler::Abgebrochen);
+        }
         daten.spiele_sicherung_zurueck(&basis, &datei, &einstellung)?;
     }
     beginne_frisch(&app, &zustand);
@@ -701,8 +775,14 @@ fn bereichsplatz_leeren(app: AppHandle, zustand: State<'_, Zustand>, id: String,
 async fn bereichsplatz_laden(app: AppHandle, zustand: State<'_, Zustand>, id: String, platz: u8) -> Result<(), Fehler> {
     let daten = zustand.datenordner()?;
     let bereich = daten.arbeitsbereich(&id)?;
-    sichere(&zustand, Anlass::Vorher)?;
-    bereich.lade_von_platz(platz)?;
+    {
+        geraetebefehle::beende_abgleich(&zustand);
+        let _abgleich = sperre(&zustand.geraetesperre);
+        sichere(&zustand, Anlass::Vorher)?;
+        let _schreiben = sperre(&zustand.schreibsperre);
+        zustand.datenordner()?;
+        bereich.lade_von_platz(platz)?;
+    }
     melde(&app, "arbeitsbereiche", "app", ());
     melde(&app, "sicherung", "app", sicherungsstand(&zustand)?);
     melde_menue(&app, &daten);
@@ -1696,68 +1776,7 @@ pub fn run() {
             let _ = haupt.show();
             let _ = haupt.set_focus();
 
-            app.manage(Zustand {
-                umgebung,
-                ort: RwLock::new(ort),
-                schreibsperre: Mutex::new(()),
-                geloest: Mutex::new(HashMap::new()),
-                zaehler: AtomicU32::new(0),
-                modus: Mutex::new((Fenstermodus::Fenster, Instant::now())),
-                haupt_sitzung: Mutex::new(None),
-                wiederhergestellt: AtomicBool::new(false),
-                ungespeichert: Mutex::new(HashMap::new()),
-                will_enden: AtomicBool::new(false),
-                endet: AtomicBool::new(false),
-                geloeste_merken: AtomicBool::new(angaben.geloeste_merken),
-                reihenfolge: Mutex::new(Vec::new()),
-                sicherungssperre: Mutex::new(()),
-                ruecksicherungssperre: Mutex::new(()),
-                archiv: Mutex::new(Default::default()),
-                archiv_laeuft: AtomicBool::new(false),
-                live: Mutex::new(Default::default()),
-                cloud: Mutex::new(Default::default()),
-                cloudsperre: Mutex::new(()),
-                geraete: Mutex::new(Default::default()),
-                geraetesperre: Mutex::new(()),
-                feedback: Mutex::new(Default::default()),
-                sammler: Mutex::new(Default::default()),
-                zusammenfuehrungen: Mutex::new(Vec::new()),
-                anmeldung: Mutex::new(None),
-                fehlversuche: Mutex::new((0, None)),
-                zweifaktor_entwurf: Mutex::new(None),
-                export_laeuft: AtomicBool::new(false),
-                export_abbruch: AtomicBool::new(false),
-                merken_bis: Mutex::new(None),
-                update: Mutex::new(updatebefehle::Stand::default()),
-                update_laeuft: AtomicBool::new(false),
-                update_abbruch: AtomicBool::new(false),
-                einspiel_datei: Mutex::new(None),
-                einspielen_laeuft: AtomicBool::new(false),
-                einspielen_abbruch: AtomicBool::new(false),
-                einspiel_ergebnis: Mutex::new(None),
-                kanka_laeuft: AtomicBool::new(false),
-                kanka_abbruch: AtomicBool::new(false),
-                wiki: Default::default(),
-                betrachter: Mutex::new(kaiserreich_kern::sicht::Betrachter::Spielleiter),
-                spieler: Mutex::new(None),
-                spieler_entwurf: Mutex::new(None),
-                abgleich_noetig: AtomicBool::new(true),
-                letzter_abgleich: Mutex::new(None),
-                pflicht_update: Mutex::new(None),
-                einladung: Mutex::new(None),
-                ansicht: Mutex::new(None),
-                bereit: Mutex::new(None),
-                weltwahl: Default::default(),
-                sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
-                nutzung_uhr: Mutex::new(Instant::now()),
-                nutzung_bereiche: Mutex::new(HashMap::new()),
-                fehler_gemeldet: AtomicU32::new(0),
-                protokoll: AtomicBool::new(false),
-                protokolliert: AtomicU32::new(0),
-                wiki_bereit: AtomicBool::new(false),
-                startzeiten: Mutex::new(Default::default()),
-                bildverwendungen: Mutex::new(HashMap::new()),
-            });
+            app.manage(Zustand::neu(umgebung, ort, angaben.geloeste_merken));
             {
                 let zustand = app.state::<Zustand>();
                 // Bleibt dieses Gerät angemeldet, ist die App offen, bevor das Fenster fragt.
@@ -1864,6 +1883,7 @@ pub fn run() {
             fernbefehle::konto_einladen,
             fernbefehle::dienst_konten,
             fernbefehle::dienst_konten_abgleichen,
+            fernbefehle::dienst_konto_loeschen,
             fernbefehle::dienst_pflicht,
             fernbefehle::dienst_mail,
             fernbefehle::dienst_mail_speichern,

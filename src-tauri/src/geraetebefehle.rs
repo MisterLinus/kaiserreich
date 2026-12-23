@@ -9,12 +9,14 @@
 //! Dazu der Kasten für ein neues Gerät und „Von meinem anderen PC holen“.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
-use kaiserreich_kern::geraete::{self, Angewandt, Bund, Ersetzt, Geraeteschluessel, Konflikt};
+use kaiserreich_kern::geraete::{self, Angewandt, Bund, Ersetzt, Geraeteschluessel, Konflikt, Wache};
 use kaiserreich_kern::krypto::{Kosten, Schluessel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +31,10 @@ const RUHE: Duration = Duration::from_secs(30);
 const BLICK: Duration = Duration::from_secs(180);
 /// So oft ein ganzer Abgleich, auch ohne bemerkte Änderung.
 const GANZ: Duration = Duration::from_secs(600);
+/// Länger als so her gilt ein Abgleich nicht mehr als frisch genug, um den
+/// Spielern von selbst etwas zu schicken. Etwas mehr als [`GANZ`], damit ein
+/// laufender Betrieb nie wartet.
+const FRISCH: Duration = Duration::from_secs(15 * 60);
 /// Nach einem Fehler erst wieder nach dieser Zeit.
 const NACH_FEHLER: Duration = Duration::from_secs(120);
 
@@ -53,6 +59,9 @@ pub(crate) struct Geraetelage {
     fertig: usize,
     gesamt: usize,
     zuletzt: Option<Angewandt>,
+    /// Zählt, wie oft sich der Datenordner von außen geändert hat: durch
+    /// einen Abgleich, der etwas holte, oder weil einer enden musste.
+    fremdes: u64,
 }
 
 /// Was die Oberfläche erfährt.
@@ -94,6 +103,61 @@ pub(crate) struct Lage {
     pub fern: Fern,
     pub zugang: Dienstzugang,
     pub haupt: Schluessel,
+    /// Hält Schreiben und Sperren auseinander und beendet den Abgleich.
+    pub wache: Wache,
+}
+
+impl Lage {
+    /// Etwas über das Netz, das dauern kann. Endet der Abgleich, etwa weil
+    /// gesperrt wird, wartet niemand mehr darauf: Was noch unterwegs ist,
+    /// kommt an und wird vergessen.
+    fn netz<T: Send + 'static>(&self, tat: impl FnOnce(&Fern, &Dienstzugang) -> Result<T, Fehler> + Send + 'static) -> Result<T, Fehler> {
+        self.wache.pruefe()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (fern, zugang) = (self.fern.clone(), self.zugang.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(tat(&fern, &zugang));
+        });
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(r) => {
+                    self.wache.pruefe()?;
+                    return r;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => self.wache.pruefe()?,
+                Err(e) => return Err(Fehler::Dienst { grund: e.to_string() }),
+            }
+        }
+    }
+}
+
+/// Beendet einen laufenden Abgleich vor seiner nächsten Datei. Danach gilt
+/// dieses Gerät erst nach einem neuen Abgleich wieder als auf dem Stand.
+pub(crate) fn beende_abgleich(zustand: &Zustand) {
+    zustand.geraetelauf.fetch_add(1, Ordering::SeqCst);
+    let mut g = sperre(&zustand.geraete);
+    (g.letzter_ganzer, g.letzter_blick, g.nicht_vor, g.problem) = (None, None, None, None);
+    g.fremdes += 1;
+}
+
+/// Hält Abgleich, Sicherung und Speichern an, solange das Ergebnis lebt: für
+/// alles, was den ganzen Datenordner tauscht. Einen laufenden Abgleich
+/// beendet es, statt auf ihn zu warten. Die Reihenfolge der Sperren ist
+/// überall dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`.
+pub(crate) fn halte_alles_an(zustand: &Zustand) -> [MutexGuard<'_, ()>; 3] {
+    let geraete = loop {
+        // Bei jedem Versuch neu: Auch einer, der gerade erst beginnt, endet.
+        beende_abgleich(zustand);
+        match zustand.geraetesperre.try_lock() {
+            Ok(g) => break g,
+            Err(std::sync::TryLockError::Poisoned(g)) => break g.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let halt = [geraete, sperre(&zustand.sicherungssperre), sperre(&zustand.schreibsperre)];
+    // Einer, der inzwischen fertig wurde, zählt auch nicht mehr.
+    beende_abgleich(zustand);
+    halt
 }
 
 fn bearer(zugang: &Dienstzugang) -> String {
@@ -107,8 +171,16 @@ fn antwort<T: serde::de::DeserializeOwned>(status: u16, text: &str) -> Result<T,
     serde_json::from_str(text).map_err(|e| Fehler::Dienst { grund: format!("Die Antwort ist unlesbar ({e}).") })
 }
 
+/// Für alles, was nach einem Weg über das Netz in den Datenordner schreibt.
+/// Vor allem anderen holen: Wird danach gesperrt oder gewechselt, schreibt es
+/// nichts mehr.
+pub(crate) fn wache(zustand: &Zustand) -> Wache {
+    Wache::neu(Arc::clone(&zustand.schreibsperre), Arc::clone(&zustand.geraetelauf))
+}
+
 /// Warum es hier keinen Abgleich gibt, oder die Lage dafür.
 fn lage(zustand: &Zustand) -> Result<Lage, String> {
+    let wache = wache(zustand);
     if sperre(&zustand.spieler).is_some() {
         return Err("Nur für die Spielleitung.".into());
     }
@@ -123,7 +195,7 @@ fn lage(zustand: &Zustand) -> Result<Lage, String> {
         Ok(Some(z)) => z,
         _ => return Err("Der Abgleich braucht einen verbundenen Server (Einstellungen › Server).".into()),
     };
-    Ok(Lage { fern: Fern::neu(&zugang.adresse), daten, zugang, haupt: anmeldung.schluessel })
+    Ok(Lage { fern: Fern::neu(&zugang.adresse), daten, zugang, haupt: anmeldung.schluessel, wache })
 }
 
 /// Ein ganzer Abgleich: holen, was dort neu ist, senden, was hier neu ist.
@@ -138,20 +210,21 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             version: u64,
             bund: Option<String>,
         }
-        let (s, t) = l.fern.rufe_roh("GET", "/admin/geraete/bund", b.clone(), None)?;
+        let b2 = b.clone();
+        let (s, t) = l.netz(move |f, _| f.rufe_roh("GET", "/admin/geraete/bund", b2, None))?;
         let f: Fernbund = antwort(s, &t)?;
         let fern_bund = match &f.bund {
             None => Bund::default(),
             Some(t) => gs.oeffne_bund(t).ok_or_else(|| Fehler::Dienst { grund: FREMDER_SCHLUESSEL.into() })?,
         };
-        let plan = l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund)?;
+        let plan = l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund, &l.wache)?;
         aus.zu_gross = plan.zu_gross.clone();
         aus.unlesbar = plan.unlesbar.clone();
 
         // Was dem Server fehlt, steht erst nach dem Fragen fest.
         let mut ids: Vec<String> = plan.hochladen.iter().map(|(_, e)| e.teil.clone()).collect::<BTreeSet<_>>().into_iter().collect();
         if !ids.is_empty() {
-            ids = fk::fehlende_teile(&l.fern, &l.zugang, &ids)?;
+            ids = l.netz(move |f, z| fk::fehlende_teile(f, z, &ids))?;
         }
         let fehlende: BTreeSet<String> = ids.into_iter().collect();
         let gesamt = plan.holen.len() + plan.konflikte.len() + plan.ersetzt_fern.len() + fehlende.len();
@@ -160,7 +233,8 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
 
         // Erst holen: Dann steht hier, was dort neu ist.
         let ergebnis = l.daten.wende_geraeteplan_an(&plan, jetzt, &mut |id| {
-            let teil = fk::hole_sicherungsteil(&l.fern, &l.zugang, id)?.ok_or(Fehler::ArchivUnvollstaendig);
+            let id = id.to_string();
+            let teil = l.netz(move |f, z| fk::hole_sicherungsteil(f, z, &id))?.ok_or(Fehler::ArchivUnvollstaendig);
             fertig += 1;
             schritt(fertig, gesamt);
             teil
@@ -169,6 +243,10 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         aus.angewandt.geloescht.extend(ergebnis.geloescht);
         aus.angewandt.konflikte.extend(ergebnis.konflikte);
         aus.angewandt.ersetzt += ergebnis.ersetzt;
+        if ergebnis.neu_planen {
+            // Hier steht jetzt eine Fassung, die der Plan nicht kennt.
+            continue;
+        }
 
         if !plan.aendert_fern() {
             l.daten.merke_geraeteabgleich(f.version, &plan, jetzt)?;
@@ -186,13 +264,15 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
                 r => r?,
             };
             aus.bytes += inhalt.len() as u64;
-            fk::lade_teil_hoch(&l.fern, &l.zugang, &e.teil, &inhalt)?;
+            let teil = e.teil.clone();
+            l.netz(move |f, z| fk::lade_teil_hoch(f, z, &teil, &inhalt))?;
             aus.hochgeladen += 1;
             fertig += 1;
             schritt(fertig, gesamt);
         }
         let koerper = json!({ "basis": f.version, "teile": plan.neu.teile(), "bund": gs.versiegle_bund(&plan.neu) });
-        let (s, t) = l.fern.rufe_roh("PUT", "/admin/geraete/bund", b.clone(), Some(koerper))?;
+        let b2 = b.clone();
+        let (s, t) = l.netz(move |f, _| f.rufe_roh("PUT", "/admin/geraete/bund", b2, Some(koerper)))?;
         if s == 409 {
             // Ein anderes Gerät war schneller, oder ein Teil fehlt: neu planen.
             continue;
@@ -211,9 +291,10 @@ fn sende_kasten(l: &Lage) -> Result<bool, Fehler> {
     let Some((salz, pruefwerte, inhalt, summe)) = l.daten.kasten_zum_senden(&l.haupt)? else {
         return Ok(false);
     };
-    let (s, t) = l.fern.rufe_roh("PUT", "/admin/geraete/kasten", bearer(&l.zugang), Some(json!({ "salz": salz, "pruefwerte": pruefwerte, "inhalt": inhalt })))?;
+    let koerper = json!({ "salz": salz, "pruefwerte": pruefwerte, "inhalt": inhalt });
+    let (s, t) = l.netz(move |f, z| f.rufe_roh("PUT", "/admin/geraete/kasten", bearer(z), Some(koerper)))?;
     let _: Value = antwort(s, &t)?;
-    l.daten.merke_kasten_gesendet(&summe)?;
+    l.daten.merke_kasten_gesendet(&summe, &l.wache)?;
     Ok(true)
 }
 
@@ -224,14 +305,42 @@ fn hat_fremdes(l: &Lage) -> Result<bool, Fehler> {
     Ok(v["version"].as_u64().unwrap_or(0) != l.daten.geraetebasis().version || !l.daten.geraeteabgleich_eingerichtet())
 }
 
-/// Hat dieses Gerät in dieser Sitzung schon ganz abgeglichen? Wo kein
-/// Abgleich möglich ist, etwa ohne Server, ist es immer auf dem Stand.
-pub(crate) fn ist_auf_stand(zustand: &Zustand) -> bool {
-    if lage(zustand).is_err() {
-        return true;
+impl Geraetelage {
+    fn ist_frisch(&self, jetzt: Instant) -> bool {
+        !self.laeuft && self.problem.is_none() && self.letzter_ganzer.is_some_and(|g| jetzt.duration_since(g) < FRISCH)
     }
-    let g = sperre(&zustand.geraete);
-    g.letzter_ganzer.is_some() && g.problem.is_none()
+}
+
+/// Hat dieses Gerät seit der Anmeldung ganz abgeglichen, und ist das nicht zu
+/// lange her? Wo kein Abgleich möglich ist, etwa ohne Server, ist es immer
+/// auf dem Stand.
+pub(crate) fn ist_auf_stand(zustand: &Zustand) -> bool {
+    lage(zustand).is_err() || sperre(&zustand.geraete).ist_frisch(Instant::now())
+}
+
+/// Darf dieses Gerät den Spielern von selbst etwas schicken (0.4.9)? Nur, wenn
+/// es auf dem Stand ist und der Server das bestätigt; sonst
+/// [`Fehler::GeraeteZuerst`]. Liefert, wie oft sich der Datenordner bis jetzt
+/// von außen geändert hat: Ist das beim Senden mehr, passt das Geplante nicht
+/// mehr. `None`, wo es keinen Abgleich gibt.
+pub(crate) fn pruefe_auf_stand(zustand: &Zustand) -> Result<Option<u64>, Fehler> {
+    let Ok(l) = lage(zustand) else {
+        return Ok(None);
+    };
+    let fremdes = {
+        let g = sperre(&zustand.geraete);
+        if !g.ist_frisch(Instant::now()) {
+            return Err(Fehler::GeraeteZuerst);
+        }
+        g.fremdes
+    };
+    if hat_fremdes(&l)? {
+        // Der Faden des Abgleichs holt das gleich.
+        sperre(&zustand.geraete).letzter_ganzer = None;
+        return Err(Fehler::GeraeteZuerst);
+    }
+    l.wache.pruefe().map_err(|_| Fehler::GeraeteZuerst)?;
+    Ok(Some(fremdes))
 }
 
 fn ansicht(zustand: &Zustand) -> Geraeteansicht {
@@ -259,20 +368,21 @@ fn ansicht(zustand: &Zustand) -> Geraeteansicht {
     }
 }
 
-/// Gleicht jetzt ab, wenn es geht, und meldet Fortschritt und Ergebnis.
-fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
-    let zustand = app.state::<Zustand>();
-    let Ok(l) = lage(&zustand) else {
+/// Ein ganzer Abgleich samt Buchführung. `fortschritt` heißt: Der Stand hat
+/// sich geändert. `None`, wenn es keinen gibt oder er von außen beendet wurde.
+fn laufe_ab(zustand: &Zustand, fortschritt: &mut dyn FnMut()) -> Result<Option<Abgleich>, Fehler> {
+    let _eins = sperre(&zustand.geraetesperre);
+    // Erst jetzt: Beim Warten kann gesperrt oder der Ordner gewechselt worden sein.
+    let Ok(l) = lage(zustand) else {
         return Ok(None);
     };
-    let _eins = sperre(&zustand.geraetesperre);
     {
         let mut g = sperre(&zustand.geraete);
         g.laeuft = true;
         g.geaendert_seit = None;
         (g.fertig, g.gesamt) = (0, 0);
     }
-    melde(app, "geraete", "app", ansicht(&zustand));
+    fortschritt();
     let mut zuletzt: Option<Instant> = None;
     let ergebnis = gleiche_ab_mit(&l, crate::geraet::jetzt(), &mut |fertig, gesamt| {
         {
@@ -281,22 +391,31 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
         }
         if fertig == gesamt || zuletzt.is_none_or(|z| z.elapsed() > Duration::from_millis(300)) {
             zuletzt = Some(Instant::now());
-            melde(app, "geraete", "app", ansicht(&zustand));
+            fortschritt();
         }
     });
     // Was während des Abgleichs gespeichert wurde, kommt mit dem nächsten.
-    let abweichung = ergebnis.is_ok() && l.daten.geraete_abweichung(&Geraeteschluessel::aus(&l.haupt)).unwrap_or(false);
+    let abweichung = ergebnis.is_ok() && l.daten.geraete_abweichung(&Geraeteschluessel::aus(&l.haupt), &l.wache).unwrap_or(false);
     {
         let mut g = sperre(&zustand.geraete);
         let jetzt = Instant::now();
         g.laeuft = false;
+        // Wurde er von außen beendet, sagt er nichts über den Stand jetzt.
+        let gilt = l.wache.pruefe().is_ok();
         if abweichung {
             g.geaendert_seit = Some(jetzt);
         }
-        g.letzter_blick = Some(jetzt);
-        // Was der Abgleich selbst schrieb, ist keine neue Änderung.
-        g.gesehen = Some(kaiserreich_kern::ablage::aenderungen());
+        if gilt {
+            g.letzter_blick = Some(jetzt);
+            // Was der Abgleich selbst schrieb, ist keine neue Änderung.
+            g.gesehen = Some(kaiserreich_kern::ablage::aenderungen());
+        }
+        // Auch ein abgebrochener kann schon etwas geholt haben.
+        if !matches!(&ergebnis, Ok(a) if a.angewandt == Angewandt::default()) {
+            g.fremdes += 1;
+        }
         match &ergebnis {
+            _ if !gilt => {}
             Ok(a) => {
                 g.letzter_ganzer = Some(jetzt);
                 g.problem = None;
@@ -308,8 +427,18 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
                 g.nicht_vor = Some(jetzt + NACH_FEHLER);
             }
         }
+        if !gilt {
+            return Ok(None);
+        }
     }
-    if let Ok(a) = &ergebnis {
+    ergebnis.map(Some)
+}
+
+/// Gleicht jetzt ab, wenn es geht, und meldet Fortschritt und Ergebnis.
+fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
+    let zustand = app.state::<Zustand>();
+    let ergebnis = laufe_ab(&zustand, &mut || melde(app, "geraete", "app", ansicht(&zustand)));
+    if let Ok(Some(a)) = &ergebnis {
         let x = &a.angewandt;
         if !x.geholt.is_empty() || !x.geloescht.is_empty() {
             melde(app, "arbeitsbereiche", "app", ());
@@ -319,7 +448,16 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
         }
     }
     melde(app, "geraete", "app", ansicht(&zustand));
-    ergebnis.map(Some)
+    if let Ok(Some(a)) = &ergebnis {
+        // Was auf den Abgleich gewartet hat, geht jetzt gleich hinaus.
+        if !a.angewandt.geholt.is_empty() || !a.angewandt.geloescht.is_empty() {
+            crate::livebefehle::vormerken(&zustand);
+        }
+        crate::livebefehle::nach_dem_abgleich(&zustand);
+        let app = app.clone();
+        std::thread::spawn(move || crate::fernbefehle::gleiche_ab_falls_noetig(&app));
+    }
+    ergebnis
 }
 
 /// Startet den Faden des Abgleichs. Läuft, bis die App endet.
@@ -486,7 +624,12 @@ pub(crate) fn geraete_konflikte(zustand: State<'_, Zustand>) -> Result<Vec<Konfl
         .geraetekonflikte()
         .into_iter()
         .map(|k| {
-            let hier = kaiserreich_kern::ablage::lies_text(&daten.wurzel.join(&k.pfad)).unwrap_or_default();
+            let mut hier = kaiserreich_kern::ablage::lies_text(&daten.wurzel.join(&k.pfad)).unwrap_or_default();
+            // Gilt bis zur Wahl die engere Sichtbarkeit, zeigt die Ansicht die
+            // eigene Fassung: So steht sie nach „Diese behalten“ wieder da.
+            if k.verengt.as_deref() == Some(hier.as_str()) && let Some(eigene) = &k.hier {
+                hier = eigene.clone();
+            }
             Konfliktansicht { konflikt: k, hier }
         })
         .collect())
@@ -504,8 +647,10 @@ pub(crate) struct Konfliktansicht {
 /// die dieses Geräts.
 #[tauri::command]
 pub(crate) fn geraete_konflikt_loesen(app: AppHandle, zustand: State<'_, Zustand>, id: String, text: Option<String>) -> Result<(), Fehler> {
+    let schreiben = sperre(&zustand.schreibsperre);
     let daten = zustand.datenordner()?;
-    if daten.loese_geraetekonflikt(&id, text.as_deref())?.is_some() && text.is_some() {
+    if daten.loese_geraetekonflikt(&id, text.as_deref())?.is_some() {
+        drop(schreiben);
         melde(&app, "arbeitsbereiche", "app", ());
     }
     melde(&app, "geraete", "app", ansicht(&zustand));
@@ -519,6 +664,7 @@ pub(crate) fn geraete_ersetzt(zustand: State<'_, Zustand>) -> Result<Vec<Ersetzt
 
 #[tauri::command]
 pub(crate) fn geraete_ersetzt_zurueck(app: AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     let daten = zustand.datenordner()?;
     if daten.stelle_ersetzt_wieder_her(&id)?.is_some() {
         daten.vergiss_ersetzt(&id)?;
@@ -530,6 +676,7 @@ pub(crate) fn geraete_ersetzt_zurueck(app: AppHandle, zustand: State<'_, Zustand
 
 #[tauri::command]
 pub(crate) fn geraete_ersetzt_vergessen(app: AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<(), Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
     zustand.datenordner()?.vergiss_ersetzt(&id)?;
     melde(&app, "geraete", "app", ansicht(&zustand));
     Ok(())

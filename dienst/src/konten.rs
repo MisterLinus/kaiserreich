@@ -254,13 +254,22 @@ pub struct Konto {
     pub reset_gesendet: Option<u64>,
     #[serde(default)]
     pub letzte_anmeldung: Option<u64>,
+    /// Seit wann das Konto in der Liste der Spielleitung fehlt, ohne dass sie
+    /// es gelöscht hat. Es bleibt mit allem, was dazugehört.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fehlt_seit: Option<u64>,
+    /// Es fehlte in der Liste einer App, die Gelöschtes nicht nennen kann
+    /// (vor 0.4.9). Vielleicht war es gelöscht: Bis eine Liste es wieder
+    /// enthält, kommt damit niemand herein.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ruht: bool,
 }
 
 impl Konto {
     fn darf_hinein(&self) -> Ergebnis<()> {
         if self.geloescht {
             Err(Absage::Falsch)
-        } else if self.gesperrt {
+        } else if self.gesperrt || self.ruht {
             Err(Absage::Gesperrt)
         } else {
             Ok(())
@@ -341,7 +350,9 @@ impl Konto {
     }
 
     fn status(&self, jetzt: u64) -> &'static str {
-        if self.gesperrt {
+        if self.ruht {
+            "ruht"
+        } else if self.gesperrt {
             "gesperrt"
         } else if self.pruefwert.is_some() {
             "aktiv"
@@ -438,6 +449,10 @@ pub struct Abgleichskonto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Abgleich {
     pub konten: Vec<Abgleichskonto>,
+    /// Die Konten, die die Spielleitung endgültig gelöscht hat (0.4.9). Nur
+    /// sie löscht der Dienst. Apps davor schicken das Feld nicht.
+    #[serde(default)]
+    pub geloeschte: Option<Vec<String>>,
     /// Falsch: Spieler müssen nicht nachziehen.
     #[serde(default)]
     pub pflicht: bool,
@@ -459,6 +474,13 @@ pub struct Kontostand {
     pub geraete: Vec<Geraeteansicht>,
     /// Ob „Passwort vergessen“ per Mail für dieses Konto bereitsteht.
     pub resetfach: bool,
+    /// Name und seit wann es in der Liste der Spielleitung fehlt (0.4.9).
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub anzeigename: String,
+    #[serde(default)]
+    pub fehlt_seit: Option<u64>,
 }
 
 /// Eine Reset-Mail, die der Dienst verschicken soll.
@@ -545,9 +567,12 @@ impl Kontenbuch {
 
     fn nach_name(&mut self, name: &str) -> Option<&mut Konto> {
         let name = name.trim().to_lowercase();
+        // Fehlt ein Konto in der Liste, kann sein Name neu vergeben sein:
+        // Dann gilt das Konto, das die Spielleitung kennt.
         self.konten
             .iter_mut()
-            .find(|k| !k.geloescht && k.name.to_lowercase() == name)
+            .filter(|k| !k.geloescht && k.name.to_lowercase() == name)
+            .min_by_key(|k| k.fehlt_seit.is_some())
     }
 
     fn nach_kennung(&mut self, kennung: &str) -> Ergebnis<&mut Konto> {
@@ -567,7 +592,11 @@ impl Kontenbuch {
 
     // ---------- Spielleitung ----------
 
-    pub fn gleiche_ab(&mut self, abgleich: Abgleich) -> Ergebnis<()> {
+    /// Übernimmt die Konten der Spielleitung. Gelöscht wird nur, was sie
+    /// ausdrücklich als gelöscht nennt. Ein Konto, das bloß fehlt, etwa weil
+    /// ein Gerät noch nicht auf dem Stand ist, bleibt vermerkt stehen und ist
+    /// mit der nächsten Liste, die es enthält, wieder wie vorher.
+    pub fn gleiche_ab(&mut self, abgleich: Abgleich, jetzt: u64) -> Ergebnis<()> {
         for a in &abgleich.konten {
             if a.kennung.trim().is_empty() || kuerze(&a.name).is_empty() {
                 return Err(Absage::Ungueltig(
@@ -599,6 +628,8 @@ impl Kontenbuch {
                 resetfach: None,
                 reset_gesendet: None,
                 letzte_anmeldung: None,
+                fehlt_seit: None,
+                ruht: false,
             };
             let k = match self.konten.iter().position(|k| k.kennung == a.kennung) {
                 Some(i) => &mut self.konten[i],
@@ -625,6 +656,7 @@ impl Kontenbuch {
             k.gesperrt = a.gesperrt;
             k.geloescht = a.geloescht;
             k.generation = a.generation.max(k.generation);
+            (k.fehlt_seit, k.ruht) = (None, false);
             if let Some(f) = a
                 .resetfach
                 .filter(|f| !f.trim().is_empty() && f.len() <= AKTE_HOECHSTENS)
@@ -641,9 +673,22 @@ impl Kontenbuch {
                 }
             }
         }
-        // Was die Spielleitung endgültig gelöscht hat, fehlt in der Liste.
-        let bleibt: Vec<String> = abgleich.konten.iter().map(|a| a.kennung.clone()).collect();
-        self.konten.retain(|k| bleibt.contains(&k.kennung));
+        // Was nicht in der Liste steht: weg, wenn es ausdrücklich gelöscht
+        // wurde, sonst nur vermerkt. Steht ein Konto in beidem, bleibt es.
+        let da: std::collections::HashSet<&str> = abgleich.konten.iter().map(|a| a.kennung.as_str()).collect();
+        let nennt_geloeschte = abgleich.geloeschte.is_some();
+        let geloeschte = abgleich.geloeschte.unwrap_or_default();
+        self.konten.retain_mut(|k| {
+            if da.contains(k.kennung.as_str()) {
+                return true;
+            }
+            if geloeschte.contains(&k.kennung) {
+                return false;
+            }
+            k.fehlt_seit.get_or_insert(jetzt);
+            k.ruht |= !nennt_geloeschte;
+            true
+        });
         if !abgleich.pflicht {
             self.mindestversion = None;
         } else if let Some(v) = abgleich.mindestversion {
@@ -668,6 +713,9 @@ impl Kontenbuch {
                     .map(|e| e.ablauf),
                 geraete: geraeteansicht(k, None),
                 resetfach: k.resetfach.is_some(),
+                name: k.name.clone(),
+                anzeigename: k.anzeigename.clone(),
+                fehlt_seit: k.fehlt_seit,
             })
             .collect()
     }
@@ -842,6 +890,7 @@ impl Kontenbuch {
     pub fn fordere_reset_an(&mut self, name: &str, jetzt: u64) -> Option<Resetmail> {
         let k = self.nach_name(name)?;
         if k.gesperrt
+            || k.ruht
             || k.resetfach.is_none()
             || k.akte.is_none()
             || k.reset_gesendet.is_some_and(|t| t + 10 * 60 > jetzt)
@@ -938,7 +987,7 @@ impl Kontenbuch {
                 if k.geloescht {
                     return Err(Absage::Sitzung);
                 }
-                if k.gesperrt {
+                if k.gesperrt || k.ruht {
                     return Err(Absage::Gesperrt);
                 }
                 let g = &mut k.geraete[j];
@@ -1167,6 +1216,64 @@ mod tests {
         let g = b"12345678901234567890";
         assert_eq!(totp(g, 59 / 30), 287_082);
         assert_eq!(totp(g, 1_234_567_890 / 30), 5_924);
+    }
+
+    fn liste(konten: &[&str], geloeschte: Option<&[&str]>) -> Abgleich {
+        let konten = konten.iter().map(|k| serde_json::json!({ "kennung": k, "name": k, "anzeigename": k })).collect::<Vec<_>>();
+        let mut w = serde_json::json!({ "konten": konten });
+        if let Some(g) = geloeschte {
+            w["geloeschte"] = serde_json::json!(g);
+        }
+        serde_json::from_value(w).unwrap()
+    }
+
+    fn mit_sitzung(b: &mut Kontenbuch, kennung: &str) -> String {
+        let k = b.nach_kennung(kennung).unwrap();
+        (k.akte, k.email) = (Some("Akte".into()), Some("a@b.test".into()));
+        k.neues_geraet("PC", 1).0
+    }
+
+    #[test]
+    fn geloescht_wird_nur_was_ausdruecklich_geloescht_ist() {
+        let mut b = Kontenbuch::default();
+        b.gleiche_ab(liste(&["anna", "bena", "cora"], Some(&[])), 10).unwrap();
+        let s = mit_sitzung(&mut b, "bena");
+        // Ein Gerät mit altem Stand kennt Bena und Cora nicht: Alles bleibt.
+        b.gleiche_ab(liste(&["anna"], Some(&[])), 20).unwrap();
+        b.gleiche_ab(liste(&["anna"], Some(&[])), 30).unwrap();
+        let k = b.kontenstand(30);
+        assert_eq!(k.iter().map(|k| k.fehlt_seit).collect::<Vec<_>>(), [None, Some(20), Some(20)]);
+        assert!(b.sitzung(&s, 30).is_ok(), "Bena spielt weiter");
+        // Cora ist gelöscht. Wer in beiden Listen steht, bleibt.
+        b.gleiche_ab(liste(&["anna", "bena"], Some(&["cora", "anna"])), 40).unwrap();
+        assert_eq!(b.konten.iter().map(|k| (k.kennung.as_str(), k.fehlt_seit)).collect::<Vec<_>>(), [("anna", None), ("bena", None)]);
+        assert!(b.sitzung(&s, 40).is_ok());
+    }
+
+    /// Apps vor 0.4.9 nennen Gelöschtes nicht. Was bei ihnen fehlt, kann
+    /// gelöscht sein: Es bleibt vollständig, aber niemand kommt damit herein.
+    #[test]
+    fn was_bei_einer_aelteren_app_fehlt_ruht_bis_es_wieder_genannt_wird() {
+        let mut b = Kontenbuch::default();
+        b.gleiche_ab(liste(&["anna", "bena"], None), 10).unwrap();
+        let s = mit_sitzung(&mut b, "bena");
+        b.gleiche_ab(liste(&["anna"], None), 20).unwrap();
+        assert_eq!(b.sitzung(&s, 21), Err(Absage::Gesperrt));
+        assert_eq!(b.kontenstand(21)[1].status, "ruht");
+        b.nach_kennung("bena").unwrap().resetfach = Some("Fach".into());
+        assert!(b.fordere_reset_an("bena", 21).is_none());
+        // Auch eine neuere App, die es nicht kennt, ändert daran nichts.
+        b.gleiche_ab(liste(&["anna"], Some(&[])), 30).unwrap();
+        assert_eq!(b.sitzung(&s, 31), Err(Absage::Gesperrt));
+        // Sein Name ist frei: Ein neues Konto damit hat Vorrang.
+        let mut neu = liste(&["anna", "neu1"], Some(&[]));
+        neu.konten[1].name = "Bena".into();
+        b.gleiche_ab(neu, 40).unwrap();
+        assert_eq!(b.nach_name("bena").unwrap().kennung, "neu1");
+        // Das nächste Gerät auf dem Stand bringt es zurück, mit allem.
+        b.gleiche_ab(liste(&["anna", "bena"], None), 50).unwrap();
+        assert!(b.sitzung(&s, 51).is_ok());
+        assert_eq!(b.konten.iter().find(|k| k.kennung == "bena").unwrap().akte.as_deref(), Some("Akte"));
     }
 
     #[test]

@@ -239,6 +239,14 @@ pub enum Fehler {
     #[error("Dieser Code wurde schon benutzt.")]
     CodeBenutzt,
 
+    /// Nur ein Gerät auf dem Stand der anderen schickt den Spielern etwas (0.4.9).
+    #[error("Dieser PC ist noch nicht mit deinen anderen Geräten abgeglichen. Sobald der Abgleich durch ist, geht es von selbst weiter.")]
+    GeraeteZuerst,
+
+    /// Ein Server vor 0.4.9 würde diese Konten löschen, weil sie hier fehlen.
+    #[error("Auf dem Server gibt es {anzahl} Spielerkonten, die dieser PC nicht kennt, und der Server ist noch zu alt, um sie zu behalten. Aktualisiere den Server, oder lösche sie unter Spielerkonten ausdrücklich.")]
+    KontenUnbekannt { anzahl: usize },
+
     #[error("Der Wiki-Stand vom Server passt nicht zu deinem Konto. Bitte melde dich ab und wieder an. Hilft das nicht, frag deine Spielleitung.")]
     ArchivPasstNicht,
 
@@ -381,6 +389,8 @@ impl Fehler {
             Fehler::Abgemeldet => "abgemeldet",
             Fehler::CodeAbgelaufen => "code_abgelaufen",
             Fehler::CodeBenutzt => "code_benutzt",
+            Fehler::GeraeteZuerst => "geraete_zuerst",
+            Fehler::KontenUnbekannt { .. } => "konten_unbekannt",
             Fehler::ArchivPasstNicht => "archiv_passt_nicht",
             Fehler::ArchivUnvollstaendig => "archiv_unvollstaendig",
             Fehler::TeilGeaendert(_) => "teil_geaendert",

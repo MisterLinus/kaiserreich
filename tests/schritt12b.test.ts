@@ -13,6 +13,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladePaketstand: vi.fn(async () => ({ letztes: null, geaendert: 0, braucht_neues: false, moeglich: true })),
   ladeServerkonten: vi.fn(),
   ladeKontoEin: vi.fn(),
+  loescheServerkonto: vi.fn(async () => null),
   richteSpielerordnerEin: vi.fn(),
   pruefeEinladung: vi.fn(),
   nimmEinladungAn: vi.fn(),
@@ -38,6 +39,7 @@ import {
   ladePflichtversion,
   ladeServerkonten,
   ladeSpielerserver,
+  loescheServerkonto,
   meldeGeraeteAb,
   meldeSpielerAn,
   nimmEinladungAn,
@@ -206,7 +208,19 @@ describe("Einladungen der Spielleitung", () => {
     expect(stand.textContent).toContain("1 Gerät");
     await fireEvent.click(screen.getByRole("button", { name: "Neuer Einladungslink" }));
     expect((await screen.findByTestId("einladungslink")).textContent).toBe("https://kaiserreich.test/einladung#ABCD-EFGH-IJKL-MNOP");
-    expect(screen.queryByText(/nicht erreichbar/)).toBeNull();
+    expect(screen.queryByText(/noch nicht auf dem Server/)).toBeNull();
+  });
+
+  it("zeigt Konten, die nur der Server kennt, und löscht sie erst nach Rückfrage", async () => {
+    vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [], spielleitung: null } as never);
+    const nurDort = { kennung: "konto00009", name: "cora", anzeigename: "Cora", fehlt_seit: 1_797_750_000, status: "ruht", zweifaktor: false, email: false, letzte_anmeldung: null, einladung_bis: null, geraete: [], resetfach: false };
+    vi.mocked(ladeServerkonten).mockResolvedValue({ konten: [nurDort], mindestversion: null, kennt_geloeschte: true });
+    render(MitKomponente, { zustand: zustand(offen), komponente: SpielerkontenKarte });
+    expect((await screen.findByTestId("nur-server")).textContent).toContain("Cora");
+    await fireEvent.click(screen.getByText("Vom Server löschen"));
+    expect(loescheServerkonto).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Endgültig löschen" }));
+    await waitFor(() => expect(loescheServerkonto).toHaveBeenCalledWith("konto00009"));
   });
 
   it("warnt, wenn der Server die Einladung noch nicht kennt", async () => {
@@ -216,6 +230,6 @@ describe("Einladungen der Spielleitung", () => {
     render(MitKomponente, { zustand: zustand(offen), komponente: SpielerkontenKarte });
     expect((await screen.findByTestId("serverstand")).textContent).toContain("noch nicht dort");
     await fireEvent.click(screen.getByRole("button", { name: "Neuer Einladungslink" }));
-    expect(await screen.findByText(/nicht erreichbar/)).toBeTruthy();
+    expect(await screen.findByText(/noch nicht auf dem Server/)).toBeTruthy();
   });
 });

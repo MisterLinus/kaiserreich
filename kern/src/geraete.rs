@@ -18,6 +18,16 @@
 //! - **Alles andere** (Kalender, Stammbaum-Anordnung …): Die neuere gewinnt.
 //!   Die ältere wandert nach `geraete/ersetzt/`, mit Hinweis (Linus, 21.12.).
 //! - Gegen ein Löschen gewinnt immer die Änderung.
+//! - **Spielerkonten** werden vereint: Kein Konto geht verloren, eine Sperre
+//!   bleibt bestehen (siehe `konten::vereine_kontendatei`).
+//! - Bis ein Konflikt gelöst ist, gilt für den Artikel die engere
+//!   Sichtbarkeit beider Fassungen.
+//! - Nach dem Zurückspielen einer Sicherung gilt bis zum nächsten gelungenen
+//!   Abgleich immer die Fassung dieses Geräts ([`Basis::zurueckgespielt`]).
+//!
+//! Geschrieben wird immer unter der Schreibsperre der App, je Datei einzeln
+//! und nie, während etwas vom Server kommt ([`Wache`]). Wird gesperrt oder der
+//! Datenordner gewechselt, hört der Abgleich vor der nächsten Datei auf.
 //!
 //! Nicht abgeglichen wird, was zum Gerät gehört: die Erkennungsdatei, die
 //! Schutzdatei (jedes Gerät hat ihr eigenes Fach; ein neues bekommt sie über
@@ -40,6 +50,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -215,6 +227,46 @@ pub struct Basis {
     /// Änderungen neu hinaufgeht.
     #[serde(default)]
     pub kasten: Option<String>,
+    /// Hier wurde eine Sicherung zurückgespielt, seither gab es keinen ganzen
+    /// Abgleich: Dieser Stand soll auf allen Geräten gelten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zurueckgespielt: bool,
+}
+
+/// Hält einen Abgleich und den Rest der App auseinander: Jede Datei wird
+/// unter der Schreibsperre geprüft und geschrieben, und nur, solange der
+/// Abgleich noch gilt. Zählt jemand `lauf` weiter, endet er.
+#[derive(Clone, Default)]
+pub struct Wache {
+    sperre: Arc<Mutex<()>>,
+    lauf: Arc<AtomicU64>,
+    gilt: u64,
+}
+
+impl Wache {
+    pub fn neu(sperre: Arc<Mutex<()>>, lauf: Arc<AtomicU64>) -> Self {
+        let gilt = lauf.load(Ordering::SeqCst);
+        Self { sperre, lauf, gilt }
+    }
+
+    /// Gilt der Abgleich noch? Sonst [`Fehler::Abgebrochen`].
+    pub fn pruefe(&self) -> Ergebnis<()> {
+        if self.lauf.load(Ordering::SeqCst) == self.gilt { Ok(()) } else { Err(Fehler::Abgebrochen) }
+    }
+
+    /// Schreibt etwas, das über das Netz kam: unter der Schreibsperre, und
+    /// nur, solange niemand gesperrt oder den Datenordner gewechselt hat.
+    pub fn unter<T>(&self, tat: impl FnOnce() -> T) -> Ergebnis<T> {
+        let _sperre = self.sperre.lock().unwrap_or_else(|e| e.into_inner());
+        self.pruefe()?;
+        Ok(tat())
+    }
+}
+
+impl std::fmt::Debug for Wache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Wache")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,6 +291,12 @@ pub struct Konflikt {
     pub fern: String,
     pub fern_zeit: u64,
     pub erkannt: u64,
+    /// Die Fassung dieses Geräts, falls ihre Sichtbarkeit bis zur Wahl
+    /// enger gestellt ist, und die Fassung, die solange gilt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verengt: Option<String>,
 }
 
 /// Eine ältere Fassung, die gegen eine neuere verlor.
@@ -304,6 +362,9 @@ pub struct Geraeteplan {
     stand: BTreeMap<String, Option<Dateistand>>,
     /// Beim Planen wurde hier verschlüsselt geschrieben.
     verschluesselt: bool,
+    /// Eine Sicherung wurde zurückgespielt: Dieses Gerät gewinnt.
+    zurueckgespielt: bool,
+    wache: Wache,
 }
 
 impl Geraeteplan {
@@ -318,7 +379,7 @@ impl Geraeteplan {
 
 /// Der Kern des Abgleichs: je Datei Basis, hier und dort vergleichen.
 pub fn plane(basis: &Basis, lokal: &BTreeMap<String, Lokal>, fern_version: u64, fern: &Bund) -> Geraeteplan {
-    let mut p = Geraeteplan { fern_version, fern: fern.clone(), neu: Bund { formatversion: FORMATVERSION, dateien: BTreeMap::new() }, ..Default::default() };
+    let mut p = Geraeteplan { fern_version, fern: fern.clone(), neu: Bund { formatversion: FORMATVERSION, dateien: BTreeMap::new() }, zurueckgespielt: basis.zurueckgespielt, ..Default::default() };
     let alle: BTreeSet<&String> = basis.dateien.keys().chain(lokal.keys()).chain(fern.dateien.keys()).collect();
     for rel in alle {
         let b = basis.dateien.get(rel);
@@ -341,7 +402,7 @@ pub fn plane(basis: &Basis, lokal: &BTreeMap<String, Lokal>, fern_version: u64, 
         } else if rt == b {
             // Nur hier geändert (oder hier gelöscht).
             nimm_lokal(&mut p);
-        } else if lt == b {
+        } else if lt == b && !(basis.zurueckgespielt && l.is_some()) {
             // Nur dort geändert.
             match r {
                 Some(e) => {
@@ -363,7 +424,7 @@ pub fn plane(basis: &Basis, lokal: &BTreeMap<String, Lokal>, fern_version: u64, 
                     p.konflikte.push((rel.clone(), re.clone()));
                 }
                 (Some(le), Some(re)) => {
-                    if re.zeit > le.zeit {
+                    if re.zeit > le.zeit && !basis.zurueckgespielt {
                         p.neu.dateien.insert(rel.clone(), re.clone());
                         p.holen.push((rel.clone(), re.clone()));
                         p.ersetzt_hier.push(rel.clone());
@@ -488,6 +549,11 @@ impl Datenordner {
         self.geraete_datei(BASIS).is_file()
     }
 
+    /// Nach einem Tausch vieler Dateien: Beim nächsten Mal wird alles neu gelesen.
+    pub(crate) fn vergiss_geraeteindex(&self) {
+        let _ = std::fs::remove_file(self.geraete_datei(INDEX));
+    }
+
     /// Vergisst den Abgleich auf diesem Gerät (die Dateien bleiben).
     pub fn vergiss_geraeteabgleich(&self) {
         for n in [BASIS, INDEX] {
@@ -497,7 +563,7 @@ impl Datenordner {
 
     /// Alle Dateien, die zum Abgleich gehören, mit Teil. Was sich seit dem
     /// letzten Mal nicht geändert hat (Größe und Zeit), wird nicht neu gelesen.
-    pub fn geraetedateien(&self, gs: &Geraeteschluessel) -> Ergebnis<Bestand> {
+    pub fn geraetedateien(&self, gs: &Geraeteschluessel, wache: &Wache) -> Ergebnis<Bestand> {
         let mut index: Index = self.lies_geraete(INDEX);
         let dateien = archiv::sammle(&self.wurzel, &|rel| rel != crate::spielerpaket::ORDNER && !gehoert_dazu(rel))?;
         let mut aus = BTreeMap::new();
@@ -508,6 +574,7 @@ impl Datenordner {
             if !gehoert_dazu(&d.rel) {
                 continue;
             }
+            wache.pruefe()?;
             let ns = zeit_ns(d.geaendert);
             let e = match index.dateien.remove(&d.rel) {
                 Some(i) if i.groesse == d.groesse && i.zeit_ns == ns => i.eintrag,
@@ -529,16 +596,18 @@ impl Datenordner {
             aus.insert(d.rel, Lokal { eintrag: e, pfad: d.pfad, stand: (d.groesse, ns) });
         }
         if geaendert || !index.dateien.is_empty() {
-            self.schreibe_geraete(INDEX, &neu_index)?;
+            self.schreibe_unter(wache, false, || self.schreibe_geraete(INDEX, &neu_index))?;
         }
         Ok((aus, zu_gross, unlesbar))
     }
 
-    /// Plant den Abgleich gegen den Bund des Servers.
-    pub fn plane_geraeteabgleich(&self, gs: &Geraeteschluessel, fern_version: u64, fern: &Bund) -> Ergebnis<Geraeteplan> {
+    /// Plant den Abgleich gegen den Bund des Servers. Die `wache` gilt auch
+    /// für alles, was der Plan später schreibt.
+    pub fn plane_geraeteabgleich(&self, gs: &Geraeteschluessel, fern_version: u64, fern: &Bund, wache: &Wache) -> Ergebnis<Geraeteplan> {
+        self.pruefe_noch_offen(false)?;
         let verschluesselt = self.schreibt_verschluesselt();
         let basis: Basis = self.lies_geraete_sicher(BASIS)?;
-        let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs)?;
+        let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs, wache)?;
         let mut p = plane(&basis, &lokal, fern_version, fern);
         // Was hier nicht lesbar oder zu groß ist, darf dort nicht als gelöscht gelten.
         for rel in zu_gross.iter().chain(&unlesbar) {
@@ -552,6 +621,7 @@ impl Datenordner {
         p.zu_gross = zu_gross;
         p.unlesbar = unlesbar;
         p.verschluesselt = verschluesselt;
+        p.wache = wache.clone();
         Ok(p)
     }
 
@@ -559,16 +629,28 @@ impl Datenordner {
         krypto::schreibschluessel(&self.geraete_datei(BASIS)).is_some()
     }
 
-    /// Wurde seit dem Planen gesperrt? Dann hört das Anwenden auf.
-    fn pruefe_noch_offen(&self, plan: &Geraeteplan) -> Ergebnis<()> {
-        if plan.verschluesselt && !self.schreibt_verschluesselt() { Err(Fehler::Gesperrt) } else { Ok(()) }
+    /// Darf hier geschrieben werden? Ob verschlüsselt gehört, sagt die
+    /// Schutzdatei: Sie gilt auch, wenn der Schlüssel schon vergessen ist.
+    /// `verschluesselt`: So wurde beim Planen geschrieben.
+    fn pruefe_noch_offen(&self, verschluesselt: bool) -> Ergebnis<()> {
+        let soll = verschluesselt || self.schutzstand()?.verschluesselung;
+        if soll && !self.schreibt_verschluesselt() { Err(Fehler::Gesperrt) } else { Ok(()) }
+    }
+
+    /// Prüft und schreibt in einem Zug unter der Schreibsperre. Dazwischen
+    /// kann niemand sperren und niemand anderes speichern.
+    fn schreibe_unter<T>(&self, wache: &Wache, verschluesselt: bool, tat: impl FnOnce() -> Ergebnis<T>) -> Ergebnis<T> {
+        let _sperre = wache.sperre.lock().unwrap_or_else(|e| e.into_inner());
+        wache.pruefe()?;
+        self.pruefe_noch_offen(verschluesselt)?;
+        tat()
     }
 
     /// Weicht hier etwas vom letzten gemeinsamen Stand ab, etwa weil während
     /// des Abgleichs gespeichert wurde?
-    pub fn geraete_abweichung(&self, gs: &Geraeteschluessel) -> Ergebnis<bool> {
+    pub fn geraete_abweichung(&self, gs: &Geraeteschluessel, wache: &Wache) -> Ergebnis<bool> {
         let basis: Basis = self.lies_geraete_sicher(BASIS)?;
-        let (lokal, _, _) = self.geraetedateien(gs)?;
+        let (lokal, _, _) = self.geraetedateien(gs, wache)?;
         Ok(lokal.iter().any(|(rel, l)| basis.dateien.get(rel) != Some(&l.eintrag.teil)) || basis.dateien.keys().any(|rel| !self.wurzel.join(rel).exists()))
     }
 
@@ -601,119 +683,187 @@ impl Datenordner {
     /// Dateien, die hier nicht zu lesen waren. Wird dabei gesperrt, bricht es
     /// ab; der nächste Abgleich macht weiter.
     pub fn wende_geraeteplan_an(&self, plan: &Geraeteplan, jetzt: u64, hole: &mut dyn FnMut(&str) -> Ergebnis<Vec<u8>>) -> Ergebnis<Angewandt> {
-        self.pruefe_noch_offen(plan)?;
-        let mut hole = |teil: &str| {
-            let bytes = hole(teil)?;
-            // Das Holen kann dauern.
-            self.pruefe_noch_offen(plan)?;
-            Ok::<_, Fehler>(bytes)
-        };
+        self.pruefe_noch_offen(plan.verschluesselt)?;
         let mut a = Angewandt::default();
         let mut index: Index = self.lies_geraete(INDEX);
         // Vor dem ersten Schreiben: Ist eine der Listen nicht lesbar, bleibt alles, wie es ist.
-        let mut konflikte: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
-        let mut ersetzt: Vec<Ersetzt> = self.lies_geraete_sicher(ERSETZT_LISTE)?;
-        let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+        let _: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
+        let _: Vec<Ersetzt> = self.lies_geraete_sicher(ERSETZT_LISTE)?;
+        let _: Basis = self.lies_geraete_sicher(BASIS)?;
         let mut nummer = 0u32;
         // Ein Abgleich kann mit derselben Zeit neu planen; der zufällige Teil
         // hält die Kennungen auch dann auseinander.
-        let neue_id = |n: &mut u32| {
-            *n += 1;
-            format!("{jetzt}-{n}-{}", crate::kennung::AbsatzId::neu())
+        let mut neue_id = || {
+            nummer += 1;
+            format!("{jetzt}-{nummer}-{}", crate::kennung::AbsatzId::neu())
         };
 
         for (rel, e) in &plan.holen {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
-            // Die ältere Fassung dieses Geräts beiseitelegen, bevor sie
-            // überschrieben wird. Die Liste gleich mit: Reißt danach die
-            // Verbindung ab, bleibt die Fassung auffindbar. Lässt sie sich
-            // nicht lesen, wird sie auch nicht überschrieben.
-            if plan.ersetzt_hier.contains(rel) {
-                match ablage::lies_bytes(&self.wurzel.join(rel)) {
-                    Ok(alt) => {
-                        ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &alt, jetzt, true)?);
-                        self.schreibe_geraete(ERSETZT_LISTE, &ersetzt)?;
+            let id = neue_id();
+            // Prüfen und Schreiben in einem Zug: Speichert jemand gleichzeitig,
+            // ist seine Fassung vorher fertig und gilt als eigene Änderung.
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                // Die ältere Fassung dieses Geräts beiseitelegen, bevor sie
+                // überschrieben wird. Lässt sie sich nicht lesen, wird sie auch
+                // nicht überschrieben.
+                if plan.ersetzt_hier.contains(rel) {
+                    match ablage::lies_bytes(&self.wurzel.join(rel)) {
+                        Ok(alt) => self.lege_beiseite(format!("{id}-hier"), rel, &alt, jetzt, true)?,
+                        Err(Fehler::Datei { quelle, .. }) if quelle.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(f) => return Err(f),
                     }
-                    Err(Fehler::Datei { quelle, .. }) if quelle.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(f) => return Err(f),
                 }
-            }
-            let geaendert = self.seither_geaendert(plan, rel);
-            if ist_raetselplan(rel) && (geaendert || plan.ersetzt_hier.contains(rel)) && crate::raetsel::vereine_plandatei(&self.wurzel.join(rel), &bytes, geaendert)? {
-                index.dateien.remove(rel);
+                let geaendert = self.seither_geaendert(plan, rel);
+                if (geaendert || plan.ersetzt_hier.contains(rel)) && self.vereine(plan, rel, &bytes, geaendert, &mut a)? {
+                    index.dateien.remove(rel);
+                    a.geholt.push(rel.clone());
+                    return Ok(());
+                }
+                if geaendert {
+                    // Während des Abgleichs hier gespeichert: Diese Fassung bleibt,
+                    // die andere wartet.
+                    if ist_artikel(rel) {
+                        self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, &mut a)?;
+                    } else {
+                        self.lege_beiseite(id, rel, &bytes, jetzt, false)?;
+                        a.ersetzt += 1;
+                    }
+                    return Ok(());
+                }
+                self.schreibe_datei(rel, &bytes)?;
+                if let Ok(m) = std::fs::metadata(self.wurzel.join(rel)) {
+                    index.dateien.insert(rel.clone(), Indexeintrag { groesse: m.len(), zeit_ns: zeit_ns(m.modified().ok()), eintrag: e.clone() });
+                }
                 a.geholt.push(rel.clone());
-                continue;
-            }
-            if geaendert {
-                // Während des Abgleichs hier gespeichert: Diese Fassung bleibt,
-                // die andere wartet.
-                if ist_artikel(rel) {
-                    merke_konflikt(&mut konflikte, neue_id(&mut nummer), rel, e, &bytes, jetzt);
-                    a.konflikte.push(rel.clone());
-                } else {
-                    ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &bytes, jetzt, false)?);
-                    a.ersetzt += 1;
-                }
-                continue;
-            }
-            self.schreibe_datei(rel, &bytes)?;
-            if let Ok(m) = std::fs::metadata(self.wurzel.join(rel)) {
-                index.dateien.insert(rel.clone(), Indexeintrag { groesse: m.len(), zeit_ns: zeit_ns(m.modified().ok()), eintrag: e.clone() });
-            }
-            a.geholt.push(rel.clone());
+                Ok(())
+            })?;
         }
         for rel in &plan.loeschen {
-            if self.seither_geaendert(plan, rel) {
-                continue;
-            }
-            let p = self.wurzel.join(rel);
-            if p.is_file() {
-                ablage::entferne(&p).map_err(Fehler::datei(&p))?;
-            }
-            index.dateien.remove(rel);
-            a.geloescht.push(rel.clone());
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                if self.seither_geaendert(plan, rel) {
+                    return Ok(());
+                }
+                let p = self.wurzel.join(rel);
+                if p.is_file() {
+                    ablage::entferne(&p).map_err(Fehler::datei(&p))?;
+                }
+                index.dateien.remove(rel);
+                a.geloescht.push(rel.clone());
+                Ok(())
+            })?;
         }
         for (rel, e) in &plan.konflikte {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
-            merke_konflikt(&mut konflikte, neue_id(&mut nummer), rel, e, &bytes, jetzt);
-            a.konflikte.push(rel.clone());
+            let id = neue_id();
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, &mut a))?;
         }
         for (rel, e) in &plan.ersetzt_fern {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
-            ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &bytes, jetzt, false)?);
-            if ist_raetselplan(rel) {
-                crate::raetsel::vereine_plandatei(&self.wurzel.join(rel), &bytes, true)?;
-            }
+            let id = neue_id();
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                self.lege_beiseite(id, rel, &bytes, jetzt, false)?;
+                self.vereine(plan, rel, &bytes, true, &mut a).map(|_| ())
+            })?;
         }
         a.ersetzt += plan.ersetzt_hier.len() + plan.ersetzt_fern.len();
-        self.pruefe_noch_offen(plan)?;
-        self.schreibe_geraete(INDEX, &index)?;
-        if !a.konflikte.is_empty() {
-            self.schreibe_geraete(KONFLIKTE, &konflikte)?;
-        }
-        if a.ersetzt > 0 {
-            self.schreibe_geraete(ERSETZT_LISTE, &ersetzt)?;
-        }
-        b.version = plan.fern_version;
-        b.dateien = gemeinsame_dateien(&b, plan, &plan.fern);
-        self.speichere_geraetebasis(&b)?;
+        self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+            self.schreibe_geraete(INDEX, &index)?;
+            let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+            b.version = plan.fern_version;
+            b.dateien = gemeinsame_dateien(&b, plan, &plan.fern);
+            self.speichere_geraetebasis(&b)
+        })?;
         Ok(a)
+    }
+
+    /// Dateien, die sich vereinen lassen: der Rätselplan und die
+    /// Spielerkonten. Falsch, wenn es dafür nichts zu tun gibt; dann gilt eine
+    /// der beiden Fassungen ganz.
+    fn vereine(&self, plan: &Geraeteplan, rel: &str, fremd: &[u8], hier_gilt: bool, a: &mut Angewandt) -> Ergebnis<bool> {
+        let pfad = self.wurzel.join(rel);
+        if ist_raetselplan(rel) {
+            return crate::raetsel::vereine_plandatei(&pfad, fremd, hier_gilt);
+        }
+        if rel == crate::konten::DATEI && !plan.zurueckgespielt {
+            let vereint = crate::konten::vereine_kontendatei(&pfad, fremd, hier_gilt)?;
+            a.neu_planen |= vereint;
+            return Ok(vereint);
+        }
+        Ok(false)
+    }
+
+    /// Die Fassung eines anderen Geräts wartet auf die Wahl. Damit bis dahin
+    /// kein Gerät mehr zeigt, als beide Fassungen erlauben, gilt solange die
+    /// engere Sichtbarkeit.
+    #[allow(clippy::too_many_arguments)]
+    fn merke_konflikt(&self, plan: &Geraeteplan, id: String, rel: &str, e: &Eintrag, bytes: &[u8], jetzt: u64, a: &mut Angewandt) -> Ergebnis<()> {
+        let fern = String::from_utf8_lossy(bytes).into_owned();
+        let mut k = Konflikt { id, pfad: rel.to_string(), fern, fern_zeit: e.zeit, erkannt: jetzt, hier: None, verengt: None };
+        let mut alle: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
+        if !plan.zurueckgespielt
+            && let Ok(hier) = ablage::lies_text(&self.wurzel.join(rel))
+            && let Some(eng) = crate::artikel::mit_engerer_sicht(&hier, &k.fern)
+        {
+            // Wartet hier schon ein Konflikt, bleibt dessen ursprüngliche Fassung gemerkt.
+            let vorher = alle.iter().find(|x| x.pfad == rel && x.verengt.as_deref() == Some(hier.as_str())).and_then(|x| x.hier.clone());
+            for x in alle.iter_mut().filter(|x| x.pfad == rel && x.verengt.as_deref() == Some(hier.as_str())) {
+                x.verengt = Some(eng.clone());
+            }
+            k.hier = Some(vorher.unwrap_or(hier));
+            k.verengt = Some(eng);
+        }
+        let eng = k.verengt.clone();
+        alle.retain(|x| !(x.pfad == rel && x.fern == k.fern));
+        alle.push(k);
+        // Erst die Liste: Reißt es danach ab, ist die eigene Fassung noch da.
+        self.schreibe_geraete(KONFLIKTE, &alle)?;
+        if let Some(eng) = eng {
+            self.schreibe_datei(rel, eng.as_bytes())?;
+            a.neu_planen = true;
+        }
+        a.konflikte.push(rel.to_string());
+        Ok(())
     }
 
     /// Der Server steht jetzt auf dem neuen Bund des Plans.
     pub fn merke_geraeteabgleich(&self, version: u64, plan: &Geraeteplan, jetzt: u64) -> Ergebnis<()> {
-        let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
-        b.version = version;
-        b.dateien = gemeinsame_dateien(&b, plan, &plan.neu);
-        b.zuletzt = Some(jetzt);
-        self.speichere_geraetebasis(&b)
+        self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+            let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+            b.version = version;
+            b.dateien = gemeinsame_dateien(&b, plan, &plan.neu);
+            b.zuletzt = Some(jetzt);
+            b.zurueckgespielt = false;
+            self.speichere_geraetebasis(&b)
+        })
+    }
+
+    /// Vor dem Zurückspielen einer Sicherung: Der neue Stand soll danach auf
+    /// allen Geräten gelten. Nur wo es schon einen gemeinsamen Stand gibt.
+    /// Liefert, was vorher galt.
+    pub(crate) fn merke_zurueckgespielt(&self, an: bool) -> bool {
+        if !self.geraeteabgleich_eingerichtet() {
+            return false;
+        }
+        let Ok(mut b) = self.lies_geraete_sicher::<Basis>(BASIS) else {
+            return false;
+        };
+        let vorher = std::mem::replace(&mut b.zurueckgespielt, an);
+        if vorher != an {
+            let _ = self.speichere_geraetebasis(&b);
+        }
+        vorher
     }
 
     /// Legt eine Fassung beiseite, die gegen eine andere verlor.
-    fn lege_beiseite(&self, id: String, rel: &str, bytes: &[u8], zeit: u64, von_hier: bool) -> Ergebnis<Ersetzt> {
+    /// Die Liste gleich mit: Reißt danach die Verbindung ab, bleibt sie
+    /// auffindbar.
+    fn lege_beiseite(&self, id: String, rel: &str, bytes: &[u8], zeit: u64, von_hier: bool) -> Ergebnis<()> {
         let ablage = format!("{ORDNER}/{ERSETZT}/{id}/{}", dateiname_von(rel));
+        let mut alle: Vec<Ersetzt> = self.lies_geraete_sicher(ERSETZT_LISTE)?;
         self.schreibe_datei(&ablage, bytes)?;
-        Ok(Ersetzt { id, pfad: rel.to_string(), ablage, zeit, von_hier })
+        alle.push(Ersetzt { id, pfad: rel.to_string(), ablage, zeit, von_hier });
+        self.schreibe_geraete(ERSETZT_LISTE, &alle)
     }
 
     fn schreibe_datei(&self, rel: &str, bytes: &[u8]) -> Ergebnis<()> {
@@ -736,11 +886,17 @@ impl Datenordner {
     /// Löst einen Konflikt: `text` ist die Fassung, die gelten soll (`None`:
     /// die dieses Geräts bleibt).
     pub fn loese_geraetekonflikt(&self, id: &str, text: Option<&str>) -> Ergebnis<Option<String>> {
-        let mut alle: Vec<Konflikt> = self.lies_geraete(KONFLIKTE);
+        let mut alle: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
         let Some(k) = alle.iter().position(|k| k.id == id).map(|i| alle.remove(i)) else {
             return Ok(None);
         };
-        if let Some(t) = text {
+        // Die Fassung dieses Geräts bleibt: mit ihrer eigenen Sichtbarkeit,
+        // außer für den Artikel wartet noch eine andere Fassung oder er wurde
+        // inzwischen geändert.
+        let eigene = k.hier.as_deref().filter(|_| {
+            !alle.iter().any(|x| x.pfad == k.pfad) && ablage::lies_text(&self.wurzel.join(&k.pfad)).ok() == k.verengt
+        });
+        if let Some(t) = text.or(eigene) {
             self.schreibe_datei(&k.pfad, t.as_bytes())?;
         }
         self.schreibe_geraete(KONFLIKTE, &alle)?;
@@ -765,7 +921,7 @@ impl Datenordner {
     }
 
     pub fn vergiss_ersetzt(&self, id: &str) -> Ergebnis<()> {
-        let mut alle: Vec<Ersetzt> = self.lies_geraete(ERSETZT_LISTE);
+        let mut alle: Vec<Ersetzt> = self.lies_geraete_sicher(ERSETZT_LISTE)?;
         if let Some(i) = alle.iter().position(|e| e.id == id) {
             let e = alle.remove(i);
             if let Some(o) = self.wurzel.join(&e.ablage).parent() {
@@ -783,6 +939,7 @@ impl Datenordner {
     }
 
     pub fn speichere_kastenangaben(&self, k: &Kastenangaben) -> Ergebnis<()> {
+        self.pruefe_noch_offen(false)?;
         ablage::schreibe_atomar(&self.wurzel.join(KASTENDATEI), &serde_json::to_vec(k).expect("immer schreibbar"))
     }
 
@@ -856,10 +1013,12 @@ impl Datenordner {
         Ok(Some((k.salz, pruefwerte, inhalt, gesamt)))
     }
 
-    pub fn merke_kasten_gesendet(&self, summe: &str) -> Ergebnis<()> {
-        let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
-        b.kasten = Some(summe.to_string());
-        self.speichere_geraetebasis(&b)
+    pub fn merke_kasten_gesendet(&self, summe: &str, wache: &Wache) -> Ergebnis<()> {
+        self.schreibe_unter(wache, false, || {
+            let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+            b.kasten = Some(summe.to_string());
+            self.speichere_geraetebasis(&b)
+        })
     }
 
     /// Der Inhalt des Kastens, und seine Prüfsumme (ändert sie sich, muss er
@@ -929,12 +1088,6 @@ fn ist_raetselplan(rel: &str) -> bool {
     dateiname_von(rel) == crate::raetsel::PLANDATEI
 }
 
-fn merke_konflikt(konflikte: &mut Vec<Konflikt>, id: String, rel: &str, e: &Eintrag, bytes: &[u8], jetzt: u64) {
-    let text = String::from_utf8_lossy(bytes).into_owned();
-    konflikte.retain(|k| !(k.pfad == rel && k.fern == text));
-    konflikte.push(Konflikt { id, pfad: rel.to_string(), fern: text, fern_zeit: e.zeit, erkannt: jetzt });
-}
-
 fn dateiname_von(rel: &str) -> String {
     rel.rsplit('/').next().unwrap_or(rel).to_string()
 }
@@ -946,6 +1099,10 @@ pub struct Angewandt {
     pub geloescht: Vec<String>,
     pub konflikte: Vec<String>,
     pub ersetzt: usize,
+    /// Dabei entstand hier eine vereinte oder engere Fassung: Vor dem Senden
+    /// noch einmal planen, damit gleich sie hinaufgeht.
+    #[serde(skip)]
+    pub neu_planen: bool,
 }
 
 #[cfg(test)]
@@ -1022,7 +1179,7 @@ mod tests {
         }
 
         fn plan(&self, fern: &Bund) -> Ergebnis<Geraeteplan> {
-            self.d.plane_geraeteabgleich(&self.gs, 2, fern)
+            self.d.plane_geraeteabgleich(&self.gs, 2, fern, &Wache::default())
         }
 
         fn wende_an(&self, plan: &Geraeteplan) -> Ergebnis<Angewandt> {
@@ -1065,7 +1222,7 @@ mod tests {
         assert!(g.plan(&fern).is_err());
         assert!(g.wende_an(&p).is_err());
         assert!(g.d.merke_geraeteabgleich(2, &p, 7).is_err());
-        assert!(g.d.merke_kasten_gesendet("summe").is_err());
+        assert!(g.d.merke_kasten_gesendet("summe", &Wache::default()).is_err());
         assert_eq!(g.text(A), "alt");
         assert_eq!(std::fs::read(g.d.wurzel.join("geraete/basis.json")).unwrap(), vorher);
     }
@@ -1181,6 +1338,132 @@ mod tests {
             assert_eq!(g.text(&e[0].ablage), "k hier");
             krypto::vergiss_schluessel(id);
         }
+    }
+
+    /// Die Schutzdatei verlangt Verschlüsselung, der Schlüssel ist aber schon
+    /// vergessen: Auch der erste Abgleich schreibt dann nichts, schon gar nicht offen.
+    #[test]
+    fn gesperrt_schreibt_auch_der_erste_abgleich_nichts() {
+        let mut g = Probe::neu();
+        let (a, _) = g.d.richte_schutz_ein_mit("Probe Passwort 1", Kosten::PROBE, Kosten::PROBE).unwrap();
+        g.d.schliesse_auf(&a);
+        g.d.setze_verschluesselung(&a, true, &mut |_, _| {}).unwrap();
+        let fern = g.bund(&[(A, "a dort"), (K, "k dort")]);
+        g.d.schliesse_ab();
+        assert!(matches!(g.plan(&fern), Err(Fehler::Gesperrt)));
+        assert!(!g.d.wurzel.join("geraete").exists(), "auch kein Verzeichnis der Dateien");
+
+        g.d.schliesse_auf(&schutz::Anmeldung { verschluesselung: true, ..a });
+        let p = g.plan(&fern).unwrap();
+        g.d.schliesse_ab();
+        assert!(matches!(g.wende_an(&p), Err(Fehler::Gesperrt)));
+        assert!(matches!(g.d.merke_geraeteabgleich(2, &p, 7), Err(Fehler::Gesperrt)));
+        assert!(matches!(g.d.merke_kasten_gesendet("x", &Wache::default()), Err(Fehler::Gesperrt)));
+        assert!(!g.d.wurzel.join("W").exists());
+    }
+
+    /// Geholt wird ohne die Schreibsperre, geschrieben nur mit ihr; wer
+    /// sperrt, wartet also nie auf den Server.
+    #[test]
+    fn beim_holen_ist_die_schreibsperre_frei_und_ein_neuer_lauf_beendet_den_abgleich() {
+        let mut g = Probe::neu();
+        let z = "W/zuletzt.toml";
+        let fern = g.bund(&[(K, "k dort"), (z, "z dort")]);
+        let (sperre, lauf) = (Arc::new(Mutex::new(())), Arc::new(AtomicU64::new(0)));
+        let p = g.d.plane_geraeteabgleich(&g.gs, 2, &fern, &Wache::neu(sperre.clone(), lauf.clone())).unwrap();
+        let mut n = 0;
+        let r = g.d.wende_geraeteplan_an(&p, 7, &mut |id| {
+            assert!(sperre.try_lock().is_ok(), "beim Holen ist sie frei");
+            n += 1;
+            if n == 2 {
+                lauf.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(g.teile[id].clone())
+        });
+        assert!(matches!(r, Err(Fehler::Abgebrochen)));
+        assert_eq!(g.text(K), "k dort");
+        assert!(!g.d.wurzel.join(z).exists());
+        assert!(!g.d.geraeteabgleich_eingerichtet(), "nicht als fertig vermerkt");
+
+        // Hält jemand die Schreibsperre, wartet der Abgleich vor der Datei.
+        let p = g.d.plane_geraeteabgleich(&g.gs, 2, &fern, &Wache::neu(sperre.clone(), lauf.clone())).unwrap();
+        let halt = sperre.lock().unwrap();
+        std::thread::scope(|s| {
+            let f = s.spawn(|| g.wende_an(&p));
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            assert!(!g.d.wurzel.join(z).exists());
+            // Während er wartet, wird gesperrt: Danach schreibt er nichts mehr.
+            lauf.fetch_add(1, Ordering::SeqCst);
+            drop(halt);
+            assert!(matches!(f.join().unwrap(), Err(Fehler::Abgebrochen)));
+        });
+        assert!(!g.d.wurzel.join(z).exists());
+    }
+
+    #[test]
+    fn ein_geloester_konflikt_kommt_nach_dem_abgleich_nicht_wieder() {
+        let mut g = Probe::neu();
+        let (eins, zwei) = ("W/artikel/eins.md", "W/artikel/zwei.md");
+        g.gemeinsam(&[(eins, "1"), (zwei, "2")]);
+        g.schreibe(eins, "1 hier");
+        let fern = g.bund(&[(eins, "1 dort"), (zwei, "2")]);
+        g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+        g.schreibe(zwei, "2 hier");
+        let fern = g.bund(&[(eins, "1 dort"), (zwei, "2 dort")]);
+        let p = g.plan(&fern).unwrap();
+        // Während die andere Fassung kommt, wird der erste Konflikt gelöst.
+        g.d.wende_geraeteplan_an(&p, 8, &mut |id| {
+            let k = g.d.geraetekonflikte().into_iter().find(|k| k.pfad == eins).unwrap();
+            g.d.loese_geraetekonflikt(&k.id, None).unwrap();
+            Ok(g.teile[id].clone())
+        })
+        .unwrap();
+        assert_eq!(g.d.geraetekonflikte().iter().map(|k| k.pfad.as_str()).collect::<Vec<_>>(), [zwei]);
+    }
+
+    fn artikel(sicht: &str, text: &str) -> String {
+        format!("---\nkaiserreich: 1\nid: hafen0001\ntitel: Hafen\ntyp: welt\nsicht: {sicht}\nerstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-02T00:00:00Z\"\n---\n\n{text}\n")
+    }
+
+    /// Dort inzwischen geheim, hier nur am Text geändert: Bis zur Wahl zeigt
+    /// auch dieses Gerät nicht mehr als dort.
+    #[test]
+    fn bis_zur_wahl_gilt_die_engere_sichtbarkeit() {
+        let mut g = Probe::neu();
+        let (alt, hier, dort) = (artikel("alle", "Alt."), artikel("alle", "Hier."), artikel("spielleiter", "Alt."));
+        g.gemeinsam(&[(A, &alt)]);
+        g.schreibe(A, &hier);
+        let fern = g.bund(&[(A, &dort)]);
+        let a = g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+        assert!(a.neu_planen, "die engere Fassung geht gleich mit hinauf");
+        assert!(g.text(A).contains("sicht: spielleiter") && g.text(A).contains("Hier."));
+        let p = g.plan(&fern).unwrap();
+        assert!(p.konflikte.is_empty() && p.hochladen.len() == 1);
+        // Die Spielleitung behält ihre Fassung: Sie gilt wieder, wie sie war.
+        let k = g.d.geraetekonflikte();
+        assert_eq!((k.len(), k[0].fern.as_str()), (1, dort.as_str()));
+        g.d.loese_geraetekonflikt(&k[0].id, None).unwrap();
+        assert_eq!(g.text(A), hier);
+
+        // Ist hier schon weniger zu sehen, bleibt die Datei, wie sie ist.
+        let mut g = Probe::neu();
+        g.gemeinsam(&[(A, &alt)]);
+        g.schreibe(A, &dort);
+        let fern = g.bund(&[(A, &hier)]);
+        assert!(!g.wende_an(&g.plan(&fern).unwrap()).unwrap().neu_planen);
+        assert_eq!(g.text(A), dort);
+    }
+
+    #[test]
+    fn nach_dem_zurueckspielen_gewinnt_dieses_geraet() {
+        let b = Basis { zurueckgespielt: true, ..basis(&[(A, "1"), (K, "1"), ("W/weg.md", "w")]) };
+        // Dort ist alles weiter und neuer; hier steht der Stand der Sicherung.
+        let p = plane(&b, &lokal(&[(A, "1", 1), (K, "0", 1), ("W/weg.md", "w", 1)]), 5, &bund(&[(A, "2", 9), (K, "2", 9), ("W/neu.md", "n", 9)]));
+        assert_eq!((p.neu.dateien[A].teil.as_str(), p.neu.dateien[K].teil.as_str(), p.neu.dateien["W/weg.md"].teil.as_str()), ("1", "0", "w"));
+        assert_eq!(p.konflikte.len(), 1, "die neuere Fassung von dort wartet");
+        assert_eq!(p.ersetzt_fern.len(), 1);
+        assert_eq!(p.holen.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["W/neu.md"], "was hier nie bekannt war, geht nicht verloren");
+        assert!(p.loeschen.is_empty());
     }
 
     #[test]

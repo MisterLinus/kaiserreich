@@ -20,6 +20,7 @@ use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
 use kaiserreich_kern::feedback::{self, BILDER_HOECHSTENS, Eingang, Feedback, Status, TEXT_HOECHSTENS};
 use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::geraete::Wache;
 use kaiserreich_kern::krypto::Schluessel;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -343,7 +344,7 @@ pub(crate) fn feedback_ausgang_stand(zustand: State<'_, Zustand>) -> Ausgang {
 
 /// Holt ab, was beim Dienst wartet, legt es hier ab und nimmt es dort weg.
 /// Gibt die neu angekommenen.
-pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang) -> Result<Vec<Eingang>, Fehler> {
+pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, wache: &Wache) -> Result<Vec<Eingang>, Fehler> {
     let anmeldung = || format!("Bearer {}", zugang.schluessel);
     let (status, text) = fern.rufe_roh("GET", "/admin/feedback", anmeldung(), None)?;
     if status != 200 {
@@ -367,7 +368,7 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang) 
         let Ok(v) = serde_json::from_str::<Verschlossen>(&text) else { continue };
         let geoeffnet = Kennung::parse(&b.konto).map_err(|_| Fehler::KontoFehlt).and_then(|k| daten.oeffne_feedback(&k, &b.id, &v.daten).map(|o| (k, o)));
         let eingang = match geoeffnet {
-            Ok((k, (f, name))) => daten.speichere_feedback(&b.id, &k, &name, &f)?,
+            Ok((k, (f, name))) => wache.unter(|| daten.speichere_feedback(&b.id, &k, &name, &f))??,
             // Das Konto gibt es hier nicht mehr oder sein Schlüssel fehlt: Das
             // wird nie mehr lesbar. Ein Vermerk bleibt, damit nichts still verschwindet.
             Err(Fehler::KontoFehlt | Fehler::PaketOhneSchluessel) => {
@@ -377,7 +378,7 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang) 
                     text: "Dieses Feedback ließ sich nicht öffnen: Das Konto gibt es auf diesem PC nicht (mehr), oder sein Schlüssel fehlt.".into(),
                     ..Feedback::default()
                 };
-                daten.speichere_feedback(&b.id, &k, &b.konto, &f)?
+                wache.unter(|| daten.speichere_feedback(&b.id, &k, &b.konto, &f))??
             }
             Err(_) => continue,
         };
@@ -406,10 +407,13 @@ fn ist_spielleitung_mit_server(zustand: &Zustand) -> Option<(Datenordner, Dienst
 fn hole_jetzt(app: &AppHandle) -> Result<Vec<Eingang>, Fehler> {
     let zustand = app.state::<Zustand>();
     sperre(&zustand.feedback).letzter_blick = Some(Instant::now());
+    let wache = crate::geraetebefehle::wache(&zustand);
     let Some((daten, zugang)) = ist_spielleitung_mit_server(&zustand) else {
         return Ok(Vec::new());
     };
-    let neu = hole_mit(&daten, &Fern::neu(&zugang.adresse), &zugang)?;
+    // Erst mit allen Konten der anderen Geräte lässt sich alles öffnen (0.4.9).
+    crate::geraetebefehle::pruefe_auf_stand(&zustand)?;
+    let neu = hole_mit(&daten, &Fern::neu(&zugang.adresse), &zugang, &wache)?;
     if !neu.is_empty() {
         let namen: Vec<String> = neu.iter().map(|e| e.name.clone()).collect();
         let offen = daten.feedback_eingaenge().iter().filter(|e| e.status == Status::Neu).count();

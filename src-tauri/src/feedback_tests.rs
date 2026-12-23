@@ -52,7 +52,7 @@ fn ein_feedback_mit_zwei_bildschirmfotos_kommt_verschlossen_bei_der_spielleitung
         assert!(!roh.contains(&String::from_utf8_lossy(&b[..32]).to_lowercase()));
     }
 
-    let neu = hole_mit(&w.spielleitung, &w.fern(), &w.zugang).unwrap();
+    let neu = hole_mit(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap();
     assert_eq!(neu.len(), 1);
     let e = &neu[0];
     assert_eq!((e.id.as_str(), e.name.as_str(), e.art.as_str(), e.text.as_str(), e.seite.as_str()), (id.as_str(), "bena", "fehler", TEXT, "Übersicht"));
@@ -66,7 +66,7 @@ fn ein_feedback_mit_zwei_bildschirmfotos_kommt_verschlossen_bei_der_spielleitung
 
     // Abgeholt ist es beim Server weg, und ein zweites Abholen bringt nichts Neues.
     assert_eq!(auf_dem_server(&w), 0);
-    assert!(hole_mit(&w.spielleitung, &w.fern(), &w.zugang).unwrap().is_empty());
+    assert!(hole_mit(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap().is_empty());
     assert_eq!(w.spielleitung.feedback_eingaenge().len(), 1);
 }
 
@@ -86,7 +86,7 @@ fn offline_geschriebenes_kommt_nach_und_nur_einmal() {
     bena.daten.lege_feedback_bereit(&id, &verschlossen).unwrap();
     assert_eq!(sende_ausgang_mit(&bena.daten, &w.fern(), &bena.sitzung).unwrap(), 1);
     assert_eq!(auf_dem_server(&w), 1, "dasselbe Feedback bleibt eines");
-    assert_eq!(hole_mit(&w.spielleitung, &w.fern(), &w.zugang).unwrap().len(), 1);
+    assert_eq!(hole_mit(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap().len(), 1);
 }
 
 #[test]

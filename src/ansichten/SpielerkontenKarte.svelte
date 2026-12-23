@@ -33,7 +33,9 @@
     type Paketstand,
     ladeKontoEin,
     ladeServerkonten,
+    loescheServerkonto,
     type Serverkonten,
+    type Serverkonto,
     ladeCloudkonten,
     type Spielercloud,
   } from "../lib/kern";
@@ -121,7 +123,18 @@
   let server = $state<Serverkonten | null>(null);
   let serverProblem = $state<string | null>(null);
   const aufServer = (kennung: string) => server?.konten.find((k) => k.kennung === kennung) ?? null;
-  const SERVERSTATUS: Record<string, string> = { wartet: "Einladung offen", aktiv: "angemeldet", gesperrt: "gesperrt" };
+  const SERVERSTATUS: Record<string, string> = { wartet: "Einladung offen", aktiv: "angemeldet", gesperrt: "gesperrt", ruht: "ruht, bis es in der Kontenliste steht" };
+
+  /** Konten, die nur der Server kennt: Dieser PC hat sie nicht (mehr). */
+  const nurServer = $derived(stand && server ? server.konten.filter((s) => !stand!.konten.some((k) => k.kennung === s.kennung)) : []);
+  const nameVon = (s: Serverkonto) => s.anzeigename || s.name || `Konto ${s.kennung}`;
+  let serverfrage = $state<Serverkonto | null>(null);
+
+  function loescheAufServer() {
+    const s = serverfrage;
+    serverfrage = null;
+    if (s) tu(async () => void (await loescheServerkonto(s.kennung)), `„${nameVon(s)}“ ist vom Server gelöscht.`);
+  }
 
   async function ladeServer() {
     try {
@@ -330,7 +343,7 @@
           zeigt den Download der App und einen Code. Mit dem Code wählt er beim ersten Start ein eigenes Passwort.
         </p>
         {#if !brief.auf_server}
-          <Hinweis art="warnung">Der Server war gerade nicht erreichbar. Die App schickt die Einladung nach, sobald er antwortet. Erst dann gilt der Link.</Hinweis>
+          <Hinweis art="warnung">Die Einladung ist noch nicht auf dem Server. Die App schickt sie nach, sobald er antwortet und dieser PC mit deinen anderen Geräten abgeglichen ist. Erst dann gilt der Link.</Hinweis>
         {/if}
         <p class="leise klein">Ohne Server geht es auch mit einem Spielerpaket und diesem Startkennwort: <code data-testid="startkennwort">{brief.startkennwort}</code></p>
       {:else}
@@ -510,6 +523,33 @@
         {/each}
       </ul>
     </details>
+  {/if}
+
+  {#if nurServer.length > 0}
+    <details data-testid="nur-server">
+      <summary>Nur auf dem Server ({nurServer.length})</summary>
+      <p class="leise klein">
+        Diese Konten kennt dieser PC nicht, etwa weil du eine ältere Sicherung zurückgespielt hast. Der Server behält sie, bis du sie hier löschst.
+        {#if !server?.kennt_geloeschte}Dein Server ist noch älter als 0.4.9: Solange sie hier stehen, schickt die App ihm keine Konten.{/if}
+      </p>
+      <ul class="papierkorb">
+        {#each nurServer as s (s.kennung)}
+          <li>
+            {nameVon(s)} <span class="klein leise">({SERVERSTATUS[s.status] ?? s.status}{s.fehlt_seit ? `, fehlt seit ${zeit(s.fehlt_seit)}` : ""})</span>
+            <Knopf art="still" onclick={() => (serverfrage = s)} disabled={beschaeftigt}>Vom Server löschen</Knopf>
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+  {#if serverfrage}
+    <div class="frage" role="alertdialog" aria-label="Rückfrage zum Server">
+      <p>„{nameVon(serverfrage)}“ endgültig vom Server löschen? Der Spieler kommt damit nicht mehr herein, und sein Fach dort verschwindet. Das lässt sich nicht rückgängig machen.</p>
+      <div class="reihe">
+        <Knopf art="haupt" onclick={loescheAufServer}>Endgültig löschen</Knopf>
+        <Knopf art="still" onclick={() => (serverfrage = null)}>Abbrechen</Knopf>
+      </div>
+    </div>
   {/if}
 </Karte>
 

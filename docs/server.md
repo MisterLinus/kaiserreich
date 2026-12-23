@@ -48,6 +48,26 @@ Seit Schritt 12e hat jedes Spielerkonto unter `/var/lib/kaiserreich/daten/cloud/
 
 Seit Schritt 12f liegt unter `/var/lib/kaiserreich/daten/geraete/` der Bund der Geräte der Spielleitung (`bund.txt`, mit dem Admin-Hauptschlüssel versiegelt), sein Stand (`stand.json`: Fassung und gebrauchte Teile) und der Kasten für ein neues Gerät (`kasten.json`: Salz, Fingerabdrücke der Prüfwerte, Schutzdatei und versiegelter Zugang). Die Teile selbst liegen bei denen des Spielerarchivs; das Aufräumen dort lässt sie stehen, und Teile, die jünger als ein Tag sind, auch dann, wenn noch kein Bund sie nennt (ein laufendes Hochladen nennt sie erst am Ende). Der Dienst kann nichts davon lesen. Ohne Anmeldung erreichbar sind nur `GET /geraete/salz` und `POST /geraete/kasten`, mit Bremse gegen Raten.
 
+### Erst abgleichen, dann senden (0.4.9)
+
+Hat die Spielleitung einen Server verbunden, schickt ein PC den Spielern von selbst erst etwas, wenn er seit der Anmeldung einmal ganz abgeglichen hat und der Server keinen neueren Stand der Geräte kennt. Das gilt für Konten, für Artikel und für das Abholen von Feedback; danach geht alles von selbst weiter. Nur „Änderungen senden“ und „Wiki für Spieler hochladen“ gehen nach einer Rückfrage auch vorher. Konten gehen dabei nie mit, und der Server behält dann auch Stände von Konten, die dieser PC nicht kennt. Ohne verbundenen Server ändert sich nichts.
+
+Sperren, ein anderer Datenordner, Zurückspielen und Einspielen beenden einen laufenden Abgleich vor seiner nächsten Datei; auf einen Download wartet dabei niemand. Der nächste Abgleich macht dort weiter.
+
+## Konten: Was der Dienst löscht (0.4.9)
+
+Die App schickt mit `PUT /admin/konten` immer alle Konten (`konten`) und dazu die Kennungen der endgültig gelöschten (`geloeschte`). Der Dienst löscht nur, was in `geloeschte` steht und nicht zugleich in `konten`. `GET` und `PUT` antworten mit `kennt_geloeschte: true`.
+
+| Ein Konto fehlt in `konten` | Was der Dienst tut |
+|---|---|
+| und steht in `geloeschte` | Er löscht es. Was sonst noch von ihm daliegt, geht nach 30 Tagen. |
+| Liste mit `geloeschte` (ab 0.4.9) | Er behält es und vermerkt `fehlt_seit`. Für den Spieler ändert sich nichts. |
+| Liste ohne `geloeschte` (App bis 0.4.8) | Er behält es, vermerkt `fehlt_seit` und lässt es ruhen (`ruht`): Es bleibt vollständig, aber niemand meldet sich damit an. Bei diesen Apps heißt Fehlen auch „gelöscht“. |
+
+Steht das Konto wieder in einer Liste, entfallen beide Vermerke, und es ist wie vorher. Wird sein Name inzwischen neu vergeben, gilt bei der Anmeldung das Konto, das die Spielleitung kennt. Konten, die nur der Server kennt, zeigt die App unter Einstellungen › Spielerkonten als „Nur auf dem Server“; dort lassen sie sich ausdrücklich löschen. So wird auch endgültig, was mit einer App bis 0.4.8 gelöscht wurde.
+
+Ein Dienst bis 0.4.8 löscht jedes Konto, das in der Liste fehlt. Darum fragt die App ab 0.4.9 vorher nach: Kennt ein solcher Dienst Konten, die hier weder da noch ausdrücklich gelöscht sind, schickt sie ihm keine Liste und sagt das. Am besten zuerst den Dienst aktualisieren, dann die App.
+
 ## Feedback der Spieler
 
 Seit Schritt 12g liegt unter `/var/lib/kaiserreich/daten/feedback/<konto>/<kennung>.json` Feedback, das Spieler über den Knopf in der Fensterleiste schicken: mit dem Kontoschlüssel verschlossen, der Dienst kann es nicht lesen. Spieler können nur abgeben (`POST /spieler/feedback`, mit Sitzung), nie lesen. Die App der Spielleitung holt es alle 30 Sekunden ab (`GET /admin/feedback`, `GET /admin/feedback/<konto>/<kennung>`) und lässt es danach entfernen (`POST /admin/feedback/abgeholt`). Je Konto warten höchstens 40 Stück oder 200 MB; dieselbe Kennung zweimal bleibt eines.

@@ -83,6 +83,21 @@ impl Freigabe {
 }
 
 impl Sicht {
+    /// Was beide erlauben: Wer es danach sieht, durfte es vorher in beiden.
+    /// Bei verschiedenen Auswahlen bleibt nur, wer in beiden genannt ist;
+    /// bleibt niemand, sieht es nur die Spielleitung.
+    pub fn engere(&self, andere: &Sicht) -> Sicht {
+        match (self, andere) {
+            (Sicht::Alle, s) | (s, Sicht::Alle) => s.clone(),
+            (Sicht::Spielleiter, _) | (_, Sicht::Spielleiter) => Sicht::Spielleiter,
+            (Sicht::Auswahl { spieler: s1, gruppen: g1 }, Sicht::Auswahl { spieler: s2, gruppen: g2 }) => {
+                let beide = |a: &[Kennung], b: &[Kennung]| a.iter().filter(|k| b.contains(k)).cloned().collect::<Vec<_>>();
+                let (spieler, gruppen) = (beide(s1, s2), beide(g1, g2));
+                if spieler.is_empty() && gruppen.is_empty() { Sicht::Spielleiter } else { Sicht::Auswahl { spieler, gruppen } }
+            }
+        }
+    }
+
     /// Für wen außer der Spielleitung freigegeben ist; `None`, wenn niemand.
     pub fn freigabe(&self) -> Option<Freigabe> {
         match self {

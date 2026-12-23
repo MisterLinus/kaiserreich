@@ -159,6 +159,10 @@ struct Akte {
     /// Die Gruppen der Spielleitung, wenn sie als Spieler schaut (Schritt 9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     spielleitung_gruppen: Vec<Kennung>,
+    /// Konten, die die Spielleitung endgültig gelöscht hat (0.4.9). Nur was
+    /// hier steht, löscht auch der Server; ein Konto, das bloß fehlt, bleibt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    geloeschte: Vec<Kennung>,
 }
 
 /// Als wen die Spielleitung das Wiki ansieht (Schritt 9).
@@ -511,6 +515,13 @@ impl Akte {
             gruppen: Vec::new(),
             konten: Vec::new(),
             spielleitung_gruppen: Vec::new(),
+            geloeschte: Vec::new(),
+        }
+    }
+
+    fn merke_geloescht(&mut self, kennung: &Kennung) {
+        if !self.geloeschte.contains(kennung) {
+            self.geloeschte.push(kennung.clone());
         }
     }
 
@@ -554,6 +565,73 @@ impl Akte {
         ))
     }
 }
+
+/// Zwei Geräte haben die Spielerkonten verschieden geändert. Statt dass eine
+/// Datei ganz gewinnt, werden beide vereint, im Zweifel auf der sicheren Seite:
+///
+/// - Kein Konto geht verloren, außer ein Gerät hat es endgültig gelöscht.
+/// - Eine Sperre und der Papierkorb gelten, wenn sie auf einem Gerät gelten.
+/// - In einer Gruppe, die beide kennen, ist nur, wer es in beiden ist.
+/// - Sonst gilt je Konto der spätere Zwangs-Reset, dann die geltende Datei.
+///
+/// `hier_gilt`: Die Datei dieses Geräts ist die geltende. Falsch, wenn eine
+/// der beiden nicht lesbar ist; dann bleibt die Datei, wie sie ist.
+pub(crate) fn vereine_kontendatei(pfad: &std::path::Path, fremd: &[u8], hier_gilt: bool) -> Ergebnis<bool> {
+    let lies = |t: &str| toml::from_str::<Akte>(t).ok().filter(|a| format::pruefe_version(a.formatversion).is_ok());
+    let (Some(hier), Some(dort)) = (ablage::lies_text(pfad).ok().and_then(|t| lies(&t)), std::str::from_utf8(fremd).ok().and_then(lies)) else {
+        return Ok(false);
+    };
+    let als_text = |a: &Akte| toml::to_string(a).expect("Die Kontendatei ist immer schreibbar");
+    let vorher = als_text(&hier);
+    let neu = als_text(&if hier_gilt { vereine(hier, dort) } else { vereine(dort, hier) });
+    if neu != vorher {
+        ablage::schreibe_atomar(pfad, format!("{KONTENKOPF}{neu}").as_bytes())?;
+    }
+    Ok(true)
+}
+
+fn vereine(mut gilt: Akte, andere: Akte) -> Akte {
+    for k in &andere.geloeschte {
+        gilt.merke_geloescht(k);
+    }
+    let gruppen_gilt: Vec<Kennung> = gilt.gruppen.iter().map(|g| g.kennung.clone()).collect();
+    let gruppen_andere: Vec<Kennung> = andere.gruppen.iter().map(|g| g.kennung.clone()).collect();
+    for g in andere.gruppen {
+        if !gruppen_gilt.contains(&g.kennung) {
+            gilt.gruppen.push(g);
+        }
+    }
+    for k in andere.konten {
+        let Some(mein) = gilt.konten.iter_mut().find(|m| m.kennung == k.kennung) else {
+            gilt.konten.push(k);
+            continue;
+        };
+        let mut gruppen: Vec<Kennung> = mein.gruppen.iter().filter(|g| k.gruppen.contains(g) || !gruppen_andere.contains(g)).cloned().collect();
+        gruppen.extend(k.gruppen.iter().filter(|g| !gruppen_gilt.contains(g)).cloned());
+        let (gesperrt, geloescht) = (mein.gesperrt || k.gesperrt, mein.geloescht.or(k.geloescht));
+        if k.generation > mein.generation {
+            *mein = k;
+        }
+        (mein.gruppen, mein.gesperrt, mein.geloescht) = (gruppen, gesperrt, geloescht);
+    }
+    let weg = std::mem::take(&mut gilt.geloeschte);
+    gilt.konten.retain(|k| !weg.contains(&k.kennung));
+    gilt.geloeschte = weg;
+    // Zwei Geräte haben denselben Namen vergeben: Das spätere Konto bekommt
+    // eine Zahl dazu, sonst käme eines von beiden nicht mehr herein.
+    for i in 1..gilt.konten.len() {
+        let name = gilt.konten[i].name.clone();
+        let vergeben = |n: &str, konten: &[Konto]| konten.iter().enumerate().any(|(j, k)| j != i && k.geloescht.is_none() && k.name.to_lowercase() == n.to_lowercase());
+        if gilt.konten[i].geloescht.is_some() || !vergeben(&name, &gilt.konten[..i]) {
+            continue;
+        }
+        let neu = (2..).map(|n| format!("{name}{n}")).find(|n| !vergeben(n, &gilt.konten)).expect("es gibt genug Zahlen");
+        gilt.konten[i].name = neu;
+    }
+    gilt
+}
+
+const KONTENKOPF: &str = "# Spielerkonten von Kaiserreich. Enthält keine Passwörter, nur verschlossene Fächer.\n";
 
 impl Datenordner {
     fn konten_datei(&self) -> PathBuf {
@@ -624,6 +702,7 @@ impl Datenordner {
                 .collect(),
             konten: vec![eigenes],
             spielleitung_gruppen: Vec::new(),
+            geloeschte: Vec::new(),
         };
         Ok(Paketkonto {
             betrachter: Betrachter::Spieler {
@@ -708,9 +787,8 @@ impl Datenordner {
 
     fn schreibe_konten(&self, akte: &Akte) -> Ergebnis<()> {
         let text = toml::to_string(akte).expect("Die Kontendatei ist immer schreibbar");
-        let kopf = "# Spielerkonten von Kaiserreich. Enthält keine Passwörter, nur verschlossene Fächer.\n";
         self.stelle_wurzel_sicher()?;
-        ablage::schreibe_atomar(&self.konten_datei(), format!("{kopf}{text}").as_bytes())
+        ablage::schreibe_atomar(&self.konten_datei(), format!("{KONTENKOPF}{text}").as_bytes())
     }
 
     /// Ob es mindestens ein Spielerkonto gibt, das sich anmelden kann.
@@ -843,6 +921,7 @@ impl Datenordner {
                                 .collect(),
                             konten: vec![eigenes],
                             spielleitung_gruppen: Vec::new(),
+                            geloeschte: Vec::new(),
                         };
                         Some(crate::fernkonto::Einladungsdaten {
                             beweis: v.beweis.clone(),
@@ -1114,7 +1193,24 @@ impl Datenordner {
         if akte.konten.len() == vorher {
             return Err(Fehler::KontoFehlt);
         }
+        akte.merke_geloescht(kennung);
         self.schreibe_konten(&akte)
+    }
+
+    /// Ein Konto, das es nur noch auf dem Server gibt, soll dort weg. Hier
+    /// bekannte Konten gehen nur über den Papierkorb.
+    pub fn loesche_serverkonto(&self, kennung: &Kennung) -> Ergebnis<()> {
+        let mut akte = self.konten_akte()?;
+        if let Some(k) = akte.konten.iter().find(|k| &k.kennung == kennung) {
+            return Err(Fehler::KontoVorhanden(k.name.clone()));
+        }
+        akte.merke_geloescht(kennung);
+        self.schreibe_konten(&akte)
+    }
+
+    /// Die endgültig gelöschten Konten, wie sie zum Server gehen.
+    pub fn geloeschte_konten(&self) -> Ergebnis<Vec<String>> {
+        Ok(self.lies_konten()?.map(|a| a.geloeschte.iter().map(|k| k.to_string()).collect()).unwrap_or_default())
     }
 
     pub fn lege_gruppe_an(&self, name: &str) -> Ergebnis<Gruppe> {
@@ -1551,6 +1647,57 @@ mod tests {
         daten
             .lege_konto_an_mit(name, "", &[], JETZT, Kosten::PROBE, Kosten::PROBE)
             .unwrap()
+    }
+
+    /// Ein Gerät mit altem Stand hebt keine Sperre auf und verliert kein
+    /// Konto, gleich welche der beiden Dateien die neuere ist.
+    #[test]
+    fn kontendateien_zweier_geraete_werden_vereint() {
+        for hier_gilt in [false, true] {
+            let ((_t1, haupt), (_t2, zweit)) = (ordner(), ordner());
+            let runde = haupt.lege_gruppe_an("Runde").unwrap().kennung;
+            let k = |n: &str| lege_an(&haupt, n).konto.kennung;
+            let (bena, cora, dora, emil) = (k("bena"), k("cora"), k("dora"), k("emil"));
+            haupt.aendere_konto(&bena, "Bena", std::slice::from_ref(&runde)).unwrap();
+            let kopie = || std::fs::read(haupt.konten_datei()).unwrap();
+            std::fs::write(zweit.konten_datei(), kopie()).unwrap();
+
+            // Am Haupt-PC: gesperrt, aus der Gruppe, zurückgesetzt, gelöscht, neu.
+            haupt.sperre_konto(&cora, true).unwrap();
+            haupt.aendere_konto(&bena, "Bena", &[]).unwrap();
+            haupt.setze_konto_zurueck(&dora, JETZT).unwrap();
+            haupt.loesche_konto(&emil, JETZT).unwrap();
+            haupt.loesche_konto_endgueltig(&emil).unwrap();
+            let neu = k("Fred");
+            // Der Zweit-PC weiß davon nichts und legt selbst etwas an.
+            let hier = lege_an(&zweit, "fred").konto.kennung;
+            zweit.lege_gruppe_an("Nur hier").unwrap();
+
+            assert!(vereine_kontendatei(&zweit.konten_datei(), &kopie(), hier_gilt).unwrap());
+            let a = zweit.konten_akte().unwrap();
+            let konto = |k: &Kennung| a.konten.iter().find(|x| &x.kennung == k);
+            assert!(konto(&cora).unwrap().gesperrt, "die Sperre bleibt");
+            assert!(konto(&bena).unwrap().gruppen.is_empty(), "nicht zurück in die Gruppe");
+            assert_eq!(konto(&dora).unwrap().generation, 1, "der Zwangs-Reset gilt");
+            assert!(konto(&emil).is_none() && a.geloeschte.contains(&emil));
+            let namen: std::collections::BTreeSet<String> = [&neu, &hier].iter().map(|k| konto(k).unwrap().name.to_lowercase()).collect();
+            assert_eq!(namen.len(), 2, "beide neuen Konten sind da, mit eigenem Namen");
+            assert_eq!(a.gruppen.len(), 2);
+            assert_eq!(zweit.geloeschte_konten().unwrap(), [emil.to_string()]);
+            // Unlesbares lässt die Datei, wie sie ist.
+            assert!(!vereine_kontendatei(&zweit.konten_datei(), b"kaputt = ", hier_gilt).unwrap());
+        }
+    }
+
+    #[test]
+    fn ein_konto_vom_server_loescht_man_nur_wenn_es_hier_keines_ist() {
+        let (_t, daten) = ordner();
+        let bena = lege_an(&daten, "bena").konto.kennung;
+        assert!(daten.loesche_serverkonto(&bena).is_err());
+        let fremd = Kennung::neu();
+        daten.loesche_serverkonto(&fremd).unwrap();
+        daten.loesche_serverkonto(&fremd).unwrap();
+        assert_eq!(daten.geloeschte_konten().unwrap(), [fremd.to_string()]);
     }
 
     fn code_zu(geheimnis: &[u8], zeit: u64) -> String {

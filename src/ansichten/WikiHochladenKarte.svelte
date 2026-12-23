@@ -8,6 +8,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import {
+    fehlerart,
     fehlertext,
     hoere,
     ladeArchivlage,
@@ -23,6 +24,8 @@
   let ergebnis = $state<Hochgeladen | null>(null);
   let fehler = $state<string | null>(null);
   let laeuft = $state(false);
+  /** Rückfrage: senden, obwohl dieser PC nicht abgeglichen ist? */
+  let trotzdemFrage = $state(false);
   let live = $state<Livestand | null>(null);
   let erstAufKlick = $state(false);
 
@@ -63,14 +66,16 @@
     }
   }
 
-  async function hochladen() {
+  async function hochladen(trotzdem = false) {
     laeuft = true;
     fehler = null;
     ergebnis = null;
+    trotzdemFrage = false;
     try {
-      ergebnis = await ladeWikiHoch();
+      ergebnis = await (trotzdem ? ladeWikiHoch(true) : ladeWikiHoch());
     } catch (e) {
-      fehler = fehlertext(e);
+      if (!trotzdem && fehlerart(e) === "geraete_zuerst") trotzdemFrage = true;
+      else fehler = fehlertext(e);
     } finally {
       laeuft = false;
     }
@@ -123,6 +128,22 @@
       Gespeicherte Änderungen gehen etwa 30 Sekunden nach dem letzten Speichern von selbst an die Spieler, solange diese App läuft.
     {/if}
   </p>
+  {#if trotzdemFrage}
+    <div class="frage" role="alertdialog" aria-label="Rückfrage vor dem Senden">
+      <Hinweis art="warnung">
+        Dieser PC ist noch nicht mit deinen anderen Geräten abgeglichen. Sendest du trotzdem, bekommen die Spieler den Stand dieses PCs. Fehlt
+        hier eine neuere Änderung, können sie Artikel wieder sehen, die inzwischen geheim sind. Spielerkonten gehen erst nach dem Abgleich mit.
+      </Hinweis>
+      <div class="reihe">
+        <Knopf art="haupt" onclick={() => (trotzdemFrage = false)}>Auf den Abgleich warten</Knopf>
+        <Knopf art="still" onclick={() => hochladen(true)}>Trotzdem senden</Knopf>
+      </div>
+    </div>
+  {:else if live?.wartet_auf_geraete}
+    <p class="leise klein" data-testid="live-geraete">
+      Dieser PC ist noch nicht mit deinen anderen Geräten abgeglichen. Bis dahin schickt er den Spielern von selbst nichts, danach geht es von selbst weiter.
+    </p>
+  {/if}
   {#if live?.problem}
     <Hinweis art="warnung">Das automatische Senden hat nicht geklappt ({live.problem}). Die App versucht es in zwei Minuten noch einmal.</Hinweis>
   {/if}
@@ -130,7 +151,7 @@
     <p data-testid="hochladen-fortschritt">Lade hoch: {lage.fertig.toLocaleString("de-DE")} von {lage.gesamt.toLocaleString("de-DE")}</p>
   {/if}
   <div class="reihe">
-    <Knopf art="haupt" onclick={hochladen} disabled={laeuft || live?.sendet}>{laeuft || live?.sendet ? "Lädt hoch …" : knopftext}</Knopf>
+    <Knopf art="haupt" onclick={() => hochladen()} disabled={laeuft || live?.sendet}>{laeuft || live?.sendet ? "Lädt hoch …" : knopftext}</Knopf>
     {#if !erstAufKlick && live?.wartet && !live.sendet}
       <span class="leise klein" data-testid="live-wartet">Eine Änderung wird gleich gesendet.</span>
     {:else if erstAufKlick && live?.offen === 0}
@@ -143,6 +164,11 @@
 </Karte>
 
 <style>
+  .frage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+  }
   .reihe {
     display: flex;
     align-items: center;

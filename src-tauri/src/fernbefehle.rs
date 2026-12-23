@@ -76,17 +76,33 @@ fn mindestversion() -> Option<String> {
     wert
 }
 
-/// Schickt die Konten zum Server, falls ein Zugang eingerichtet ist.
+/// Schickt die Konten zum Server, falls ein Zugang eingerichtet ist. Nur von
+/// einem Gerät auf dem Stand der anderen: Sonst kämen alte Angaben hinauf,
+/// etwa ein Konto ohne seine Sperre. Bis dahin [`Fehler::GeraeteZuerst`]; der
+/// Abgleich der Geräte schickt sie, sobald er gelungen ist.
 pub(crate) fn gleiche_konten_ab(zustand: &Zustand) -> Result<Option<Serverkonten>, Fehler> {
     let daten = als_spielleitung(zustand)?;
     let Some(zugang) = daten.dienstzugang()? else {
         return Ok(None);
     };
+    let fassung = crate::geraetebefehle::pruefe_auf_stand(zustand)?;
+    // Fehlt einem Konto das Reset-Fach, entsteht es hier und wird gespeichert.
+    // Danach liest das Senden nur noch.
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.kontenabgleich()?;
+    }
+    let mindestversion = mindestversion();
+    // Das kann gedauert haben: Ein Abgleich dazwischen ist gut, ein neuer
+    // Stand auf dem Server nicht.
+    if fassung.is_some() {
+        crate::geraetebefehle::pruefe_auf_stand(zustand)?;
+    }
     let stand = fk::gleiche_ab(
         &Fern::neu(&zugang.adresse),
         &daten,
         &zugang,
-        mindestversion(),
+        mindestversion,
     )?;
     zustand.abgleich_noetig.store(false, Ordering::SeqCst);
     *sperre(&zustand.letzter_abgleich) = Some(Instant::now());
@@ -136,7 +152,10 @@ pub(crate) async fn konto_einladen(
     konto: Kennung,
 ) -> Result<Einladungsbrief, Fehler> {
     blockierend(&app, move |z| {
-        let brief = als_spielleitung(z)?.neue_einladung(&konto, jetzt())?;
+        let brief = {
+            let _schreiben = sperre(&z.schreibsperre);
+            als_spielleitung(z)?.neue_einladung(&konto, jetzt())?
+        };
         Ok(mit_link(z, brief))
     })
     .await
@@ -161,6 +180,26 @@ pub(crate) async fn dienst_konten_abgleichen(
     blockierend(&app, gleiche_konten_ab).await
 }
 
+/// Löscht ein Konto, das es nur noch auf dem Server gibt (0.4.9), etwa nach
+/// dem Zurückspielen einer älteren Sicherung. Geht erst hinauf, wenn dieses
+/// Gerät auf dem Stand ist; bis dahin ist es vorgemerkt.
+#[tauri::command]
+pub(crate) async fn dienst_konto_loeschen(
+    app: AppHandle,
+    konto: Kennung,
+) -> Result<Option<Serverkonten>, Fehler> {
+    blockierend(&app, move |z| {
+        crate::geraetebefehle::pruefe_auf_stand(z)?;
+        {
+            let _schreiben = sperre(&z.schreibsperre);
+            als_spielleitung(z)?.loesche_serverkonto(&konto)?;
+        }
+        z.abgleich_noetig.store(true, Ordering::SeqCst);
+        gleiche_konten_ab(z)
+    })
+    .await
+}
+
 /// Pflicht-Update ein- oder ausschalten.
 #[tauri::command]
 pub(crate) async fn dienst_pflicht(
@@ -171,7 +210,11 @@ pub(crate) async fn dienst_pflicht(
         let daten = als_spielleitung(z)?;
         let mut zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
         zugang.pflicht_aus = !an;
-        daten.speichere_dienstzugang(&zugang)?;
+        {
+            let _schreiben = sperre(&z.schreibsperre);
+            daten.speichere_dienstzugang(&zugang)?;
+        }
+        z.abgleich_noetig.store(true, Ordering::SeqCst);
         gleiche_konten_ab(z)
     })
     .await

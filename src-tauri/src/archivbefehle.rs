@@ -62,14 +62,25 @@ pub(crate) struct Hochgeladen {
     pub ohne_schluessel: Vec<String>,
 }
 
+/// Ob und wie gesendet werden darf, solange mehrere Geräte im Spiel sind (0.4.9).
+pub(crate) struct Freigabe<'a> {
+    /// Wird vor dem Planen und noch einmal gefragt, bevor die Spieler etwas
+    /// Neues bekommen: Dieselbe Fassung, sonst ist der Plan überholt.
+    pub fassung: &'a dyn Fn() -> Result<Option<u64>, Fehler>,
+    /// Bünde von Konten entfernen, die dieses Gerät nicht (mehr) kennt.
+    pub aufraeumen: bool,
+}
+
 /// Lädt hoch, was sich geändert hat. `schritt` bekommt (fertig, gesamt).
 pub(crate) fn lade_wiki_hoch(
     fern: &Fern,
     daten: &Datenordner,
     zugang: &Dienstzugang,
     jetzt: u64,
+    freigabe: &Freigabe,
     schritt: &mut dyn FnMut(usize, usize),
 ) -> Result<Hochgeladen, Fehler> {
+    let fassung = (freigabe.fassung)()?;
     daten.bereite_raetsel(&kaiserreich_kern::raetsel::heute(kaiserreich_kern::nutzung::jetzt()))?;
     let plan = daten.plane_spielerarchiv(jetzt)?;
     let ids: Vec<String> = plan.teile.iter().map(|t| t.id.clone()).collect();
@@ -93,6 +104,10 @@ pub(crate) fn lade_wiki_hoch(
         fertig += 1;
         schritt(fertig, gesamt);
     }
+    // Die Teile sind verschlossen; erst ein Bund zeigt den Spielern etwas.
+    if !neue.is_empty() && (freigabe.fassung)()? != fassung {
+        return Err(Fehler::GeraeteZuerst);
+    }
     for b in &neue {
         fk::lade_bund_hoch(fern, zugang, &b.konto, &b.inhalt)?;
         daten.merke_spielerarchiv(b)?;
@@ -100,7 +115,7 @@ pub(crate) fn lade_wiki_hoch(
         schritt(fertig, gesamt);
     }
     let konten: Vec<String> = plan.buende.iter().map(|b| b.konto.clone()).collect();
-    let entfernte_teile = fk::raeume_archiv_auf(fern, zugang, &konten)?;
+    let entfernte_teile = if freigabe.aufraeumen { fk::raeume_archiv_auf(fern, zugang, &konten)? } else { 0 };
     // Alles ist oben (12d): Ab hier zählt „Änderungen senden (n)“ neu, und
     // kleine Änderungen bis jetzt sind unterwegs.
     daten.merke_gesendet(&plan)?;
@@ -187,12 +202,15 @@ fn spielleitung(zustand: &Zustand) -> Result<Datenordner, Fehler> {
     zustand.datenordner()
 }
 
-/// „Wiki für Spieler hochladen“ und „Änderungen senden“.
+/// „Wiki für Spieler hochladen“ und „Änderungen senden“. Ist dieser PC nicht
+/// mit den anderen Geräten abgeglichen, scheitert es mit
+/// [`Fehler::GeraeteZuerst`]; nach der Rückfrage kommt der Aufruf noch einmal
+/// mit `trotzdem`. Konten gehen auch dann nicht mit.
 #[tauri::command]
-pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehler> {
+pub(crate) async fn archiv_hochladen(app: AppHandle, trotzdem: Option<bool>) -> Result<Hochgeladen, Fehler> {
     tauri::async_runtime::spawn_blocking(move || {
         let begonnen = Instant::now();
-        let ergebnis = lade_jetzt_hoch(&app);
+        let ergebnis = lade_jetzt_hoch(&app, trotzdem == Some(true));
         crate::livebefehle::nach_dem_senden(&app, &ergebnis, begonnen);
         ergebnis
     })
@@ -204,11 +222,21 @@ pub(crate) async fn archiv_hochladen(app: AppHandle) -> Result<Hochgeladen, Fehl
 
 /// Lädt hoch, was sich geändert hat; für den Knopf und für das
 /// automatische Senden (12d).
-pub(crate) fn lade_jetzt_hoch(app: &AppHandle) -> Result<Hochgeladen, Fehler> {
+pub(crate) fn lade_jetzt_hoch(app: &AppHandle, trotzdem: bool) -> Result<Hochgeladen, Fehler> {
     {
         let zustand = app.state::<Zustand>();
         let daten = spielleitung(&zustand)?;
         let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
+        let auf_stand = crate::geraetebefehle::pruefe_auf_stand(&zustand);
+        if let (Err(Fehler::GeraeteZuerst), false) = (&auf_stand, trotzdem) {
+            return Err(Fehler::GeraeteZuerst);
+        }
+        // Mit `trotzdem` auf dem Stand: ein gewöhnliches Senden.
+        let trotzdem = trotzdem && auf_stand.is_err();
+        let freigabe = Freigabe {
+            fassung: &|| if trotzdem { Ok(None) } else { crate::geraetebefehle::pruefe_auf_stand(&zustand) },
+            aufraeumen: !trotzdem,
+        };
         // Nicht zugleich mit der Rück-Sicherung: Die soll einen ganzen Stand sehen.
         let _sperre = sperre(&zustand.ruecksicherungssperre);
         setze(&zustand, |l| {
@@ -223,11 +251,12 @@ pub(crate) fn lade_jetzt_hoch(app: &AppHandle) -> Result<Hochgeladen, Fehler> {
             &daten,
             &zugang,
             geraet::jetzt(),
+            &freigabe,
             &mut melder(app, &zustand),
         );
         setze(&zustand, |l| {
             l.laeuft = None;
-            l.problem = ergebnis.as_ref().err().map(|f| f.to_string());
+            l.problem = ergebnis.as_ref().err().filter(|f| !matches!(f, Fehler::GeraeteZuerst)).map(|f| f.to_string());
             if ergebnis.is_ok() {
                 l.zuletzt = Some(geraet::jetzt());
             }

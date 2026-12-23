@@ -18,6 +18,7 @@ use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
 use kaiserreich_kern::einstellungen::Cloudeinstellung;
 use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::geraete::Wache;
 use kaiserreich_kern::krypto::{Kosten, Schluessel};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -116,9 +117,12 @@ struct Lage {
     weg: Weg,
     bund: Cloudschluessel,
     einstellung: Cloudeinstellung,
+    /// Wer inzwischen sperrt, bekommt nichts mehr in den Datenordner.
+    wache: Wache,
 }
 
 fn lage(zustand: &Zustand) -> Result<Option<Lage>, Fehler> {
+    let wache = crate::geraetebefehle::wache(zustand);
     let daten = zustand.datenordner()?;
     let einstellung = daten.lies_einstellungen()?.cloud;
     if let Some(a) = sperre(&zustand.spieler).clone() {
@@ -133,6 +137,7 @@ fn lage(zustand: &Zustand) -> Result<Option<Lage>, Fehler> {
             wer,
             daten,
             einstellung,
+            wache,
         }));
     }
     if sperre(&zustand.anmeldung).is_none() {
@@ -148,6 +153,7 @@ fn lage(zustand: &Zustand) -> Result<Option<Lage>, Fehler> {
         wer: Wer::Spielleitung,
         daten,
         einstellung,
+        wache,
     }))
 }
 
@@ -167,19 +173,24 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     let mut einstellung = l.einstellung.clone();
     // Ein anderes Gerät hat die Cloud ausgeschaltet: Das gilt für das Konto.
     if fach.aus && fach.version != basis.version && !basis.eingeschaltet {
-        let mut e = l.daten.lies_einstellungen()?;
-        e.cloud.aus = true;
-        l.daten.speichere_einstellungen(&e)?;
-        l.daten.vergiss_cloudbasis();
+        l.wache.unter(|| {
+            let mut e = l.daten.lies_einstellungen()?;
+            e.cloud.aus = true;
+            l.daten.speichere_einstellungen(&e)?;
+            l.daten.vergiss_cloudbasis();
+            Ok::<_, Fehler>(())
+        })??;
         return Ok(Some(Abgleich { aus: true, ..Abgleich::default() }));
     }
     // Hat ein anderes Gerät die Verschlüsselung umgestellt, gilt das hier auch,
     // außer jemand hat sie an diesem Gerät selbst umgestellt.
     if fach.daten.is_some() && fach.version != basis.version && einstellung.verschluesselt == basis.verschluesselt && fach.verschluesselt != basis.verschluesselt {
         einstellung.verschluesselt = fach.verschluesselt;
-        let mut e = l.daten.lies_einstellungen()?;
-        e.cloud.verschluesselt = fach.verschluesselt;
-        l.daten.speichere_einstellungen(&e)?;
+        l.wache.unter(|| {
+            let mut e = l.daten.lies_einstellungen()?;
+            e.cloud.verschluesselt = fach.verschluesselt;
+            l.daten.speichere_einstellungen(&e)
+        })??;
     }
     let verschluesseln = einstellung.verschluesselt && l.bund.haupt.is_some();
     let lokal = l.daten.cloudstand(&l.wer, &basis.stand)?;
@@ -197,7 +208,7 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         }
         _ => lokal.clone(),
     };
-    let uebernommen = if gemischt != lokal { l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal)? } else { Uebernommen::default() };
+    let uebernommen = if gemischt != lokal { l.wache.unter(|| l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal))?? } else { Uebernommen::default() };
     let soll = l.bund.sichtbar(&gemischt, verschluesseln);
     let gleich = entpackt.as_ref().is_some_and(|e| {
         l.bund.wie_hochgeladen(e) == soll
@@ -232,7 +243,7 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
             basis.freigabe_gesendet = true;
         }
     }
-    l.daten.speichere_cloudbasis(&basis)?;
+    l.wache.unter(|| l.daten.speichere_cloudbasis(&basis))??;
     Ok(Some(Abgleich { uebernommen, hochgeladen: !gleich || fach.aus, aus: false }))
 }
 
@@ -345,7 +356,8 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
         c.laeuft = false;
         c.letzter_blick = Some(Instant::now());
         match &ergebnis {
-            Ok(_) => {
+            // Abgebrochen hat ihn das Sperren: kein Fehlschlag.
+            Ok(_) | Err(Fehler::Abgebrochen) => {
                 c.problem = None;
                 c.nicht_vor = None;
             }
@@ -420,7 +432,7 @@ pub(crate) fn nach_anmeldung(zustand: &Zustand, passwort: &str, kosten: Kosten) 
     // einen neuen Kontoschlüssel, mit dem die alte nicht mehr aufgeht.
     if let Ok(mut b) = l.daten.cloudbasis() {
         b.freigabe_gesendet = false;
-        let _ = l.daten.speichere_cloudbasis(&b);
+        let _ = l.wache.unter(|| l.daten.speichere_cloudbasis(&b));
     }
     vormerken(zustand);
 }
@@ -448,7 +460,7 @@ fn nach_anmeldung_mit(l: &Lage, passwort: &str, kosten: Kosten) -> bool {
             (p, f)
         }
     };
-    l.daten.speichere_privatschluessel(&p, Some(&fach)).is_ok()
+    matches!(l.wache.unter(|| l.daten.speichere_privatschluessel(&p, Some(&fach))), Ok(Ok(())))
 }
 
 /// Nach einem neuen Passwort: Das Fach für „Nur für mich“ öffnet ab jetzt
@@ -557,14 +569,15 @@ fn hole_spielerkonten_mit(zustand: &Zustand) -> Result<(BTreeMap<String, Spieler
     if sperre(&zustand.anmeldung).is_none() || sperre(&zustand.spieler).is_some() {
         return Err(Fehler::NurSpielleitung);
     }
+    let wache = crate::geraetebefehle::wache(zustand);
     let daten = zustand.datenordner()?;
     let Some(zugang) = daten.dienstzugang()? else {
         return Ok((BTreeMap::new(), false));
     };
-    hole_spielerkonten_fuer(&daten, &Fern::neu(&zugang.adresse), &zugang)
+    hole_spielerkonten_fuer(&daten, &Fern::neu(&zugang.adresse), &zugang, &wache)
 }
 
-fn hole_spielerkonten_fuer(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang) -> Result<(BTreeMap<String, Spielercloud>, bool), Fehler> {
+fn hole_spielerkonten_fuer(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, wache: &Wache) -> Result<(BTreeMap<String, Spielercloud>, bool), Fehler> {
     let (status, text) = fern.rufe_roh("GET", "/admin/cloud/uebersicht", format!("Bearer {}", zugang.schluessel), None)?;
     let w: Value = lies_antwort(status, &text)?;
     let fern: BTreeMap<String, Kontoblick> = serde_json::from_value(w["konten"].clone()).unwrap_or_default();
@@ -590,7 +603,7 @@ fn hole_spielerkonten_fuer(daten: &Datenordner, fern: &Fern, zugang: &Dienstzuga
     let geaendert = neu != alt;
     if geaendert {
         let werte = neu.iter().map(|(k, v)| (k.clone(), serde_json::to_value(v).unwrap_or(Value::Null))).collect();
-        daten.speichere_spielerkonten_cloud(&werte)?;
+        wache.unter(|| daten.speichere_spielerkonten_cloud(&werte))??;
     }
     Ok((neu, geaendert))
 }

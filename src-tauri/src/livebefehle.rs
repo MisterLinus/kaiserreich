@@ -27,6 +27,8 @@ const WARTEN: Duration = Duration::from_secs(30);
 const HOECHSTENS: Duration = Duration::from_secs(180);
 /// Klappte das Senden nicht, so lange bis zum nächsten Versuch.
 const NOCHMAL: Duration = Duration::from_secs(120);
+/// Wartet das Senden auf den Abgleich der Geräte, wird so oft nachgesehen.
+const GERAETETAKT: Duration = Duration::from_secs(10);
 /// Auch ohne bemerkte Änderung schaut der Faden so oft nach (für Dateien,
 /// die von außen geändert wurden). Findet er nichts, sendet er nichts.
 const SICHERHEITSNETZ: Duration = Duration::from_secs(10 * 60);
@@ -44,6 +46,9 @@ pub(crate) struct Livelage {
     offen: Option<usize>,
     sendet: bool,
     problem: Option<String>,
+    /// Dieser PC ist noch nicht mit den anderen Geräten abgeglichen (0.4.9).
+    /// Bis dahin schickt er von selbst nichts; das ist kein Fehlschlag.
+    wartet_auf_geraete: bool,
     /// War die Spielleitung beim letzten Blick angemeldet?
     angemeldet: bool,
     letzter_blick: Option<Instant>,
@@ -77,6 +82,8 @@ pub(crate) struct Livestand {
     pub wartet: bool,
     pub sendet: bool,
     pub problem: Option<String>,
+    /// Es wartet, bis dieser PC mit den anderen Geräten abgeglichen ist.
+    pub wartet_auf_geraete: bool,
 }
 
 /// Ändert dieser Befehl womöglich, was Spieler sehen? Lieber einmal zu oft:
@@ -173,6 +180,15 @@ fn stand(zustand: &Zustand) -> Livestand {
         wartet: l.letzte.is_some(),
         sendet: l.sendet,
         problem: l.problem.clone(),
+        wartet_auf_geraete: l.wartet_auf_geraete,
+    }
+}
+
+/// Der Abgleich der Geräte ist gelungen: Was darauf wartet, geht gleich hinaus.
+pub(crate) fn nach_dem_abgleich(zustand: &Zustand) {
+    let mut l = sperre(&zustand.live);
+    if l.wartet_auf_geraete {
+        l.nicht_vor = None;
     }
 }
 
@@ -198,6 +214,11 @@ pub(crate) fn nach_dem_senden(
                 l.nicht_vor = None;
                 l.offen = Some(0);
                 l.problem = None;
+                l.wartet_auf_geraete = false;
+            }
+            Err(Fehler::GeraeteZuerst) => {
+                l.wartet_auf_geraete = true;
+                l.nicht_vor = Some(Instant::now() + GERAETETAKT);
             }
             Err(f) => {
                 l.problem = Some(f.to_string());
@@ -277,8 +298,19 @@ pub(crate) fn starte_sender(app: AppHandle) {
                 }
                 melde_stand(&app);
             } else {
+                if !crate::geraetebefehle::ist_auf_stand(&zustand) {
+                    let schon = std::mem::replace(&mut sperre(&zustand.live).wartet_auf_geraete, true);
+                    let mut l = sperre(&zustand.live);
+                    l.sendet = false;
+                    l.nicht_vor = Some(Instant::now() + GERAETETAKT);
+                    drop(l);
+                    if !schon {
+                        melde_stand(&app);
+                    }
+                    continue;
+                }
                 melde_stand(&app);
-                let ergebnis = archivbefehle::lade_jetzt_hoch(&app);
+                let ergebnis = archivbefehle::lade_jetzt_hoch(&app, false);
                 nach_dem_senden(&app, &ergebnis, begonnen);
             }
         }

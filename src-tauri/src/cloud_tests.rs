@@ -23,6 +23,7 @@ fn lage_fuer(w: &Welt, s: &Spieler, einstellung: Cloudeinstellung) -> Lage {
         },
         wer,
         einstellung,
+        wache: Wache::default(),
     }
 }
 
@@ -156,7 +157,7 @@ fn nur_fuer_mich_erscheint_nie_bei_der_spielleitung_und_aus_loescht_alles() {
     let server = alles(&w.dienstdaten);
     assert!(server.contains("brücke") && !server.contains("spinnennetz"));
 
-    let (konten, neu) = hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang).unwrap();
+    let (konten, neu) = hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap();
     assert!(neu);
     let k = &konten[bena.kennung.als_str()];
     assert_eq!(k.notizen.iter().map(|n| n.notiz.text.as_str()).collect::<Vec<_>>(), vec![AN_DIE_SPIELLEITUNG]);
@@ -165,14 +166,14 @@ fn nur_fuer_mich_erscheint_nie_bei_der_spielleitung_und_aus_loescht_alles() {
     let alles_bei_der_spielleitung = serde_json::to_string(&konten).unwrap().to_lowercase() + &alles(&w.spielleitung.wurzel);
     assert!(!alles_bei_der_spielleitung.contains("spinnennetz"), "„Nur für mich“ kommt nie zur Spielleitung");
     // Ein zweiter Blick ändert nichts, solange nichts Neues kam.
-    assert!(!hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang).unwrap().1);
+    assert!(!hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap().1);
 
     // Cloud aus: Beim Dienst liegt nichts mehr, und der Abgleich tut nichts.
     let l = lage_fuer(&w, &bena, an(false));
     melde_aus(&l).unwrap();
     let server = alles(&w.dienstdaten);
     assert!(!server.contains("brücke") && !server.contains("hafen0001\""));
-    let (konten, _) = hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang).unwrap();
+    let (konten, _) = hole_spielerkonten_fuer(&w.spielleitung, &w.fern(), &w.zugang, &Wache::default()).unwrap();
     assert!(konten[bena.kennung.als_str()].aus && konten[bena.kennung.als_str()].notizen.is_empty());
     let vorher = alles(&w.dienstdaten);
     schreibe_notizen(&bena, vec![notiz("n3", "Noch eine Frage", true)]);
@@ -254,6 +255,7 @@ fn die_spielleitung_hat_ihre_eigene_cloud() {
         weg: Weg::Spielleitung { fern: w.fern(), zugang: w.zugang.clone() },
         bund: Cloudschluessel { wer: Wer::Spielleitung, haupt, privat: None },
         einstellung: an(true),
+        wache: Wache::default(),
     };
     assert!(gleiche_ab_mit(&l, jetzt()).unwrap().unwrap().hochgeladen);
     assert!(!alles(&w.dienstdaten).contains("drachenangriff"));
