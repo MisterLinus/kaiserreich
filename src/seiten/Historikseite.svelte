@@ -304,10 +304,13 @@
   async function aendere(name: string, aendern: (b: Historikbaum) => Historikbaum) {
     if (!baum) return;
     const vorher = $state.snapshot(baum.roh) as Historikbaum;
-    const nachher = aendern(structuredClone(vorher));
+    let nachher = aendern(structuredClone(vorher));
     try {
       await speichereHistorikbaum(bereich, kennung, nachher);
       await lade();
+      // Der Kern lässt leere Angaben weg. Verglichen wird später mit dem,
+      // was wirklich in der Datei steht.
+      if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Historikbaum;
       z.verlauf.merke({
         name,
         zurueck: async () => speichereHistorikbaum(bereich, kennung, nimmHistorikSchrittZurueck(await jetzigerBaum(), nachher, vorher)).then(lade),

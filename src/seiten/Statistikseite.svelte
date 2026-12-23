@@ -163,7 +163,7 @@
       {#if liste.artikel.length}
         <ul>
           {#each liste.artikel as a (a.kennung)}
-            <li><button type="button" class="verweis" onclick={(e) => oeffne(a.kennung, e)} onauxclick={(e) => oeffne(a.kennung, e)}>{a.titel}</button></li>
+            <li><button type="button" class="verweis" onclick={(e) => oeffne(a.kennung, e)} onauxclick={(e) => e.button === 1 && oeffne(a.kennung, e)}>{a.titel}</button></li>
           {/each}
         </ul>
       {:else}

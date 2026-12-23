@@ -6,10 +6,12 @@ import { wendeAussehenAn } from "../design/aussehen";
 import { ungespeichert } from "./ungespeichert.svelte";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, START } from "./seiten";
-import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten } from "./wiki.svelte";
+import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
+import { neueAnmelderunde } from "./anmelderunde";
+import { wartendesEinfuegen } from "./leeren";
 import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
-import { ladeLeseecke, leseecken } from "./leseecke.svelte";
+import { ladeLeseecke, leseecken, vergissLeseecken } from "./leseecke.svelte";
 import type { Effekt } from "./effekte";
 import type { Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit, Spielercloud } from "./kern";
 import { neueNotizen, notizsatz } from "./spielernotizen";
@@ -248,6 +250,8 @@ export class Zustand {
   nachtragHinweis = $state(false);
   #vorVollbild: Fenstermodus = "fenster";
   #abmelden: (() => void)[] = [];
+  /** Zählt jedes Abmelden, damit späte Anmeldungen nicht übrig bleiben. */
+  #hoerrunde = 0;
 
   get bereit(): boolean {
     return this.info !== null && this.ort !== null;
@@ -503,14 +507,17 @@ export class Zustand {
         if (this.hauptfenster) this.modus = n.inhalt;
       }),
     ];
+    const runde = this.#hoerrunde;
     for (const anmeldung of anmeldungen) {
       Promise.resolve(anmeldung)
-        .then((ab) => this.#abmelden.push(ab))
+        // Wurde inzwischen schon abgemeldet, gilt das auch für diese.
+        .then((ab) => (runde === this.#hoerrunde ? void this.#abmelden.push(ab) : ab()))
         .catch(() => {});
     }
   }
 
   beende() {
+    this.#hoerrunde++;
     for (const ab of this.#abmelden.splice(0)) ab();
   }
 
@@ -622,6 +629,14 @@ export class Zustand {
     this.#notizUhr = setTimeout(() => (this.notiz = null), 8000);
   }
 
+  /** Vergisst, was dieses Fenster für die bisherige Anmeldung gemerkt hat. */
+  #vergissGemerktes() {
+    neueAnmelderunde();
+    vergissLeseecken();
+    vergissWikistand();
+    wartendesEinfuegen.clear();
+  }
+
   /** Lädt nach einem großen Wechsel der Daten alles neu und zeigt das Hauptmenü. */
   #beginneFrisch(): Promise<void> {
     // Kommt die Aufforderung, während schon neu geladen wird, folgt danach
@@ -632,6 +647,7 @@ export class Zustand {
     }
     this.#frisch = (async () => {
       this.beende();
+      this.#vergissGemerktes();
       this.verlauf.leere();
       this.flaeche = new Arbeitsflaeche();
       this.sitzung = null;
@@ -648,6 +664,7 @@ export class Zustand {
       while (this.#nochmal) {
         this.#nochmal = false;
         this.beende();
+        this.#vergissGemerktes();
         await this.lade();
       }
     })().finally(() => (this.#frisch = null));
@@ -685,11 +702,21 @@ export class Zustand {
     return true;
   }
 
+  /** Tut, wofür gerade gefragt wurde. Scheitert es, gilt auch Verworfenes wieder als offen. */
+  async #verlasse<T>(tat: () => Promise<T>): Promise<T> {
+    try {
+      return await tat();
+    } catch (e) {
+      ungespeichert.behalteAlles();
+      throw e;
+    }
+  }
+
   /** Schließt dieses Fenster, beim Hauptfenster die App. */
   async schliesseFenster() {
     if (!(await ungespeichert.pruefe())) return;
     await this.sichereSitzung();
-    await Promise.resolve(fensterAktion("schliessen")).catch(() => {});
+    await this.#verlasse(async () => fensterAktion("schliessen")).catch(() => {});
   }
 
   /** Das Fenster soll von außen schließen (Alt+F4, Taskleiste). */
@@ -709,7 +736,7 @@ export class Zustand {
     if (!(await this.darfVerlassen())) return;
     await this.sichereSitzung();
     await this.#versuche(async () => {
-      await sperreApp();
+      await this.#verlasse(sperreApp);
       await this.#beginneFrisch();
     });
   }
@@ -724,7 +751,7 @@ export class Zustand {
     await this.sichereSitzung();
     const offen = this.begonnen;
     await this.#versuche(async () => {
-      this.schutz = await zeigeAlsImKern(ziel);
+      this.schutz = await this.#verlasse(() => zeigeAlsImKern(ziel));
       await this.#beginneFrisch();
       if (offen) this.weiter();
     });
@@ -970,7 +997,7 @@ export class Zustand {
       const seite = this.flaeche.bereiche[bereich]?.tabs.find((t) => t.nr === tab)?.seite;
       if (!seite || !(await ungespeichert.pruefe([tab]))) return;
       const letzter = this.flaeche.alleSeiten.length === 1;
-      await loeseFenster(seite, ort);
+      await this.#verlasse(() => loeseFenster(seite, ort));
       // Erst entfernen, wenn der Tab wirklich woanders angekommen ist.
       this.flaeche.entnimm(bereich, tab);
       // Ein gelöstes Fenster ohne Tabs hat nichts mehr zu zeigen.
@@ -1055,8 +1082,11 @@ export class Zustand {
       Liefert false, wenn der Nutzer den Dialog abbricht. */
   async wechsleDatenordner(wie: "waehlen" | "standard"): Promise<boolean> {
     if (!(await this.darfVerlassen())) return false;
-    const neu = wie === "waehlen" ? await waehleDatenordner() : await nimmStandardordner();
-    if (!neu) return false;
+    const neu = await this.#verlasse(() => (wie === "waehlen" ? waehleDatenordner() : nimmStandardordner()));
+    if (!neu) {
+      ungespeichert.behalteAlles();
+      return false;
+    }
     await this.#beginneFrisch();
     return true;
   }
@@ -1165,7 +1195,7 @@ export class Zustand {
   dockeAn() {
     if (this.hauptfenster) return Promise.resolve();
     return this.#versuche(async () => {
-      if (await ungespeichert.pruefe()) await dockeFensterAn(this.flaeche.alleSeiten);
+      if (await ungespeichert.pruefe()) await this.#verlasse(() => dockeFensterAn(this.flaeche.alleSeiten));
     });
   }
 

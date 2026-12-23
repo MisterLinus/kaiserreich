@@ -495,17 +495,23 @@
   function merkeSchritt(jetzt: string) {
     if (springt) return;
     clearTimeout(merkUhr);
-    merkUhr = setTimeout(() => {
-      if (verlauf[schritt] === jetzt) return;
-      verlauf = [...verlauf.slice(0, schritt + 1), jetzt].slice(-(SCHRITTE + 1));
-      schritt = verlauf.length - 1;
-      kannZurueck = schritt > 0;
-      kannWieder = false;
-    }, 700);
+    merkUhr = setTimeout(() => halteSchrittFest(jetzt), 700);
+  }
+
+  function halteSchrittFest(jetzt: string) {
+    clearTimeout(merkUhr);
+    merkUhr = undefined;
+    if (verlauf[schritt] === jetzt) return;
+    verlauf = [...verlauf.slice(0, schritt + 1), jetzt].slice(-(SCHRITTE + 1));
+    schritt = verlauf.length - 1;
+    kannZurueck = schritt > 0;
+    kannWieder = false;
   }
 
   function springe(richtung: -1 | 1) {
-    clearTimeout(merkUhr);
+    // Frisch Getipptes wird erst zum eigenen Schritt. Nur solange die Uhr läuft:
+    // Nach dem Speichern sieht der Stand auch ohne neue Eingabe anders aus.
+    if (merkUhr !== undefined) halteSchrittFest(stand());
     const ziel = schritt + richtung;
     if (ziel < 0 || ziel >= verlauf.length) return;
     schritt = ziel;

@@ -36,10 +36,12 @@
     const l = liste;
     ergebnis = null;
     if (!l) return;
+    let aktuell = true;
     ladeLebendeListe(bereich, l).then(
-      (e) => (ergebnis = e),
-      (f) => (fehler = fehlertext(f)),
+      (e) => aktuell && (ergebnis = e),
+      (f) => aktuell && (fehler = fehlertext(f)),
     );
+    return () => (aktuell = false);
   });
 
   async function speichere(neu: GespeicherteListe[], waehle: string | null) {

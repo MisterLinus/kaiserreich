@@ -20,11 +20,13 @@
   let token = $state("");
   let probe = $state("");
   let pflichtAn = $state(true);
+  /** Was auf dem Server gilt: Dorthin springt der Schalter nach einem Fehler zurück. */
+  let pflichtGilt = true;
   let beschaeftigt = $state(false);
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
 
   $effect(() => {
-    pflichtAn = pflicht;
+    pflichtAn = pflichtGilt = pflicht;
   });
 
   $effect(() => {
@@ -73,7 +75,12 @@
 
   function schalte(an: boolean) {
     tu(async () => {
-      await setzePflichtUpdate(an);
+      try {
+        await setzePflichtUpdate(an);
+        pflichtGilt = an;
+      } finally {
+        pflichtAn = pflichtGilt;
+      }
     }, an ? "Spieler müssen wieder auf deine Version nachziehen." : "Spieler dürfen vorerst mit älteren Versionen weiterspielen.");
   }
 </script>

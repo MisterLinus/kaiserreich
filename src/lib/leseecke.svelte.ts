@@ -2,6 +2,7 @@
 // geteilt: Artikelseite, Seitenleiste und die Seite „Lese-Ecke“ zeigen
 // denselben Stand. Jede Änderung wird sofort gespeichert und lässt sich mit
 // Strg+Z zurücknehmen.
+import { anmelderunde } from "./anmelderunde";
 import { ladeLeseEcke, speichereLeseEcke, type LeseEcke, type Leseansicht } from "./kern";
 
 export const leseecken = $state<Record<string, Leseansicht>>({});
@@ -10,11 +11,25 @@ const laufend = new Map<string, Promise<Leseansicht>>();
 export function ladeLeseecke(bereich: string): Promise<Leseansicht> {
   const schon = laufend.get(bereich);
   if (schon) return schon;
-  const anfrage = Promise.resolve(ladeLeseEcke(bereich))
-    .then((e) => (leseecken[bereich] = e))
-    .finally(() => laufend.delete(bereich));
+  const runde = anmelderunde();
+  const anfrage: Promise<Leseansicht> = Promise.resolve(ladeLeseEcke(bereich))
+    // Eine Antwort aus der vorigen Anmeldung zählt nicht: neu fragen.
+    .then((e) => (runde === anmelderunde() ? (leseecken[bereich] = e) : ladeLeseecke(bereich)))
+    .finally(() => laufend.get(bereich) === anfrage && laufend.delete(bereich));
   laufend.set(bereich, anfrage);
   return anfrage;
+}
+
+/** Vergisst alle Lese-Ecken, wenn die Anmeldung wechselt. Vorher `neueAnmelderunde` rufen. */
+export function vergissLeseecken() {
+  for (const k of Object.keys(leseecken)) delete leseecken[k];
+  laufend.clear();
+  warteschlange.clear();
+}
+
+/** Bricht eine Änderung ab, die noch zur vorigen Anmeldung gehört. */
+function pruefeRunde(runde: number) {
+  if (runde !== anmelderunde()) throw { art: "anmeldung_gewechselt", meldung: "Die Anmeldung hat inzwischen gewechselt." };
 }
 
 /** Nur die gespeicherten Angaben, ohne die Artikel zur Anzeige. */
@@ -44,9 +59,14 @@ const danach = new WeakMap<LeseEcke, LeseEcke>();
 
 /** Ändert die Lese-Ecke und speichert sie. Liefert den Stand davor. */
 export function aendereLeseecke(bereich: string, aendern: (e: LeseEcke) => LeseEcke): Promise<LeseEcke> {
+  const runde = anmelderunde();
   return nacheinander(bereich, async () => {
+    pruefeRunde(runde);
     const vorher = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
-    leseecken[bereich] = await speichereLeseEcke(bereich, aendern(structuredClone(vorher)));
+    pruefeRunde(runde);
+    const gespeichert = await speichereLeseEcke(bereich, aendern(structuredClone(vorher)));
+    pruefeRunde(runde);
+    leseecken[bereich] = gespeichert;
     danach.set(vorher, rohe(leseecken[bereich]));
     return vorher;
   });
@@ -95,9 +115,14 @@ export function nimmZurueck(jetzt: LeseEcke, von: LeseEcke, nach: LeseEcke): Les
  * `aendereLeseecke`, wird nur diese eine Änderung zurückgenommen.
  */
 export function setzeLeseecke(bereich: string, stand: LeseEcke): Promise<void> {
+  const runde = anmelderunde();
   return nacheinander(bereich, async () => {
+    pruefeRunde(runde);
     const nach = danach.get(stand);
     const ziel = nach ? nimmZurueck(rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich))), nach, stand) : stand;
-    leseecken[bereich] = await speichereLeseEcke(bereich, ziel);
+    pruefeRunde(runde);
+    const gespeichert = await speichereLeseEcke(bereich, ziel);
+    pruefeRunde(runde);
+    leseecken[bereich] = gespeichert;
   });
 }

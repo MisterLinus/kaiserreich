@@ -7,6 +7,7 @@
   import Patchnotes from "../design/Patchnotes.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { brecheUpdateAb, fehlertext, hoere, ladeUpdate, pruefeUpdate, spieleUpdateEin, stelleUpdateEin, type Updatelauf } from "../lib/kern";
+  import { ungespeichert } from "../lib/ungespeichert.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -44,6 +45,8 @@
       return;
     }
     lauf = null;
+    // Die App bleibt offen: Was für das Update verworfen werden durfte, gilt wieder.
+    ungespeichert.behalteAlles();
     if (l.fehler) meldung = { art: "fehler", text: l.fehler };
     else if (l.abgebrochen) meldung = { art: "info", text: "Das Update wurde abgebrochen. Es wurde nichts verändert." };
   }
@@ -70,6 +73,7 @@
     try {
       await spieleUpdateEin();
     } catch (e) {
+      ungespeichert.behalteAlles();
       lauf = null;
       meldung = { art: "fehler", text: fehlertext(e) };
     }

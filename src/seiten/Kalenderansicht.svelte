@@ -78,6 +78,8 @@
           return;
         }
         if (monat) {
+          // Zuerst die neuen Jahre: Der offene Monat wird aus ihnen gebaut.
+          jahre = b.jahre;
           zeigeMonat(monat.jahr, monat.nummer, monat.tag);
         } else if (markiert && !b.jahre.some((j) => j.jahr === markiert!.jahr)) {
           lade(markiert.jahr, SCHUB).then((x) => aktuell && (jahre = x.jahre));

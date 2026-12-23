@@ -54,6 +54,17 @@ describe("Feedback der Spieler (Schritt 12g)", () => {
     expect(screen.getByRole("dialog", { name: "Bild groß" })).toBeTruthy();
   });
 
+  it("lässt Aufgeklapptes unter „Neu“ stehen, bis man es zuklappt", async () => {
+    render(Feedbackseite);
+    await screen.findAllByTestId("feedback-eintrag");
+    await fireEvent.click(screen.getByRole("button", { name: /Neu \(1\)/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /Bena/ }));
+    expect(await screen.findByRole("button", { name: /Neu \(0\)/ })).toBeTruthy();
+    expect(screen.getByText("Zeile aus dem Bericht")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /Bena/, expanded: true }));
+    await waitFor(() => expect(screen.queryAllByTestId("feedback-eintrag")).toHaveLength(0));
+  });
+
   it("erledigt, filtert und löscht erst nach Rückfrage", async () => {
     render(Feedbackseite);
     await screen.findAllByTestId("feedback-eintrag");
