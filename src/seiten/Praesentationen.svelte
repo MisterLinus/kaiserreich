@@ -3,6 +3,7 @@
   // geordnet. Hinzu kommen sie über den Knopf oder indem man Dateien
   // hineinzieht. Die Reihenfolge ändert sich per Ziehen oder mit den
   // Pfeil-Knöpfen, die auch mit der Tastatur gehen.
+  import { untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -19,7 +20,8 @@
     type Praesentation,
     type Praesentationsuebersicht,
   } from "../lib/kern";
-  import { praesentationsnamen, praesentationsseite } from "../lib/wiki.svelte";
+  import { lesestand, praesentationsnamen, praesentationsseite } from "../lib/wiki.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -31,15 +33,20 @@
   let fehler = $state<string | null>(null);
 
   async function lade() {
+    const gilt = dieseAnmeldung();
     try {
       liste = await ladePraesentationen(bereich);
-      for (const p of alle(liste)) praesentationsnamen[p.id] = p.name;
+      if (gilt()) for (const p of alle(liste)) praesentationsnamen[p.id] = p.name;
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);
     }
   }
-  void lade();
+  // Auch nach dem Wegwerfen oder Zurückholen auf der Seite einer Präsentation.
+  $effect(() => {
+    void lesestand(bereich);
+    untrack(() => void lade());
+  });
 
   const alle = (l: Praesentationsuebersicht) => [...l.ordner.flatMap((o) => o.praesentationen), ...l.ohne_ordner];
 
@@ -159,9 +166,9 @@
 
   async function wirfWeg(p: Praesentation) {
     try {
-      const eintrag = await wirfPraesentationWeg(bereich, p.id);
+      let eintrag = await wirfPraesentationWeg(bereich, p.id);
       await lade();
-      z.verlauf.merke({ name: `„${p.name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(lade), wieder: async () => {} });
+      z.verlauf.merke({ name: `„${p.name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(lade), wieder: async () => ((eintrag = await wirfPraesentationWeg(bereich, p.id)), await lade()) });
       z.melde(`„${p.name}“ liegt im Papierkorb. Strg+Z holt sie zurück.`);
     } catch (f) {
       z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`);

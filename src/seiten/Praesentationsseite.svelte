@@ -27,11 +27,13 @@
     type Kurz,
     type Praesentationsansicht,
   } from "../lib/kern";
-  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite } from "../lib/wiki.svelte";
+  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite, stosseLesenAn } from "../lib/wiki.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { Notizfeld } from "../lib/notizfeld.svelte";
   import { ungespeichert as waechter } from "../lib/ungespeichert.svelte";
   import { sprecherkanal, type Sprechernachricht } from "../lib/sprecher";
-  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
@@ -43,9 +45,10 @@
   let fehler = $state<string | null>(null);
 
   async function lade() {
+    const gilt = dieseAnmeldung();
     try {
       p = await ladePraesentation(bereich, kennung);
-      praesentationsnamen[kennung] = p.name;
+      if (gilt()) praesentationsnamen[kennung] = p.name;
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);
@@ -387,9 +390,10 @@
   async function aendere(name: string, nurSpielleitung: boolean, verweise: Folienverweis[], beschreibung: string, freigabe?: Freigabe | null) {
     if (!p) return;
     const vorher = { name: p.name, nur: p.nur_spielleitung, verweise: $state.snapshot(p.verweise) as Folienverweis[], freigabe: p.freigabe ?? { spieler: [], gruppen: [] } };
+    const gilt = dieseAnmeldung();
     const tun = async () => {
       p = await aenderePraesentation(bereich, kennung, name, nurSpielleitung, verweise, freigabe ?? null);
-      praesentationsnamen[kennung] = p.name;
+      if (gilt()) praesentationsnamen[kennung] = p.name;
     };
     try {
       await tun();
@@ -397,7 +401,7 @@
         name: beschreibung,
         zurueck: async () => {
           p = await aenderePraesentation(bereich, kennung, vorher.name, vorher.nur, vorher.verweise, vorher.freigabe);
-          praesentationsnamen[kennung] = p.name;
+          if (gilt()) praesentationsnamen[kennung] = p.name;
         },
         wieder: tun,
       });
@@ -439,9 +443,22 @@
     if (!p) return;
     const name = p.name;
     try {
-      const eintrag = await wirfPraesentationWeg(bereich, kennung);
+      let eintrag = await wirfPraesentationWeg(bereich, kennung);
       weggeworfen = true;
-      z.verlauf.merke({ name: `„${name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(() => {}), wieder: async () => {} });
+      z.verlauf.merke({
+        name: `„${name}“ in den Papierkorb gelegt`,
+        zurueck: async () => {
+          await holeAusPapierkorb(eintrag);
+          weggeworfen = false;
+          stosseLesenAn(bereich);
+        },
+        wieder: async () => {
+          eintrag = await wirfPraesentationWeg(bereich, kennung);
+          weggeworfen = true;
+          stosseLesenAn(bereich);
+        },
+      });
+      stosseLesenAn(bereich);
       z.melde(`„${name}“ liegt im Papierkorb.`);
       z.flaeche.zeige(praesentationenseite(bereich));
     } catch (f) {
@@ -480,7 +497,9 @@
   // ---------- Notiz zur Folie (Schritt 11) ----------
 
   let notizOffen = $state(false);
-  let notizText = $state("");
+  // Eine angefangene Notiz speichert die App beim Verlassen von selbst; nur „Abbrechen“ verwirft sie.
+  const notizfeld = new Notizfeld("Deine Notiz zu einer Präsentation");
+  const notizZeigen = $derived(notizOffen && notizfeld.offen !== null);
   let nurFuerMich = $state(true);
   $effect(() => {
     if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
@@ -489,20 +508,27 @@
   const notizfolie = $derived(p?.art === "pptx" ? lage.folie : null);
   const hierNotizen = $derived((leseecken[bereich]?.notiz ?? []).filter((n) => n.praesentation === kennung && (n.folie ?? null) === notizfolie));
 
-  async function speichereFolienNotiz(e: SubmitEvent) {
-    e.preventDefault();
-    const text = notizText.trim();
-    if (!text) return;
+  /** Klappt das Notizfeld auf oder zu. Zugeklappt behält es, was darin steht. */
+  function schalteNotiz() {
+    notizOffen = !notizZeigen;
+    if (notizOffen && notizfeld.offen === null) void notizfeld.oeffne("neu", {}, speichereFolienNotiz);
+  }
+
+  /** Liefert, ob die Notiz gespeichert ist. */
+  async function speichereFolienNotiz(): Promise<boolean> {
+    const gilt = dieseAnmeldung();
+    const text = notizfeld.text.trim();
     const neu = { id: "", artikel: "", praesentation: kennung, folie: notizfolie, text, fuer_admin: z.schutz?.spieler ? !nurFuerMich : false, geaendert: new Date().toISOString() };
     const aendern = (ecke: import("../lib/kern").LeseEcke) => ({ ...ecke, notiz: [...(ecke.notiz ?? []), neu] });
     try {
       const vorher = await aendereLeseecke(bereich, aendern);
-      z.verlauf.merke({ name: "Notiz zur Folie angelegt", zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
-      notizOffen = false;
-      notizText = "";
+      if (!gilt()) return true;
+      z.verlauf.merke({ name: "Notiz zur Folie angelegt", zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => wiederholeLeseecke(bereich, vorher) });
       z.melde("Die Notiz liegt in deiner Lese-Ecke.");
+      return true;
     } catch (f) {
-      z.melde(`Die Notiz ließ sich nicht speichern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Die Notiz ließ sich nicht speichern: ${fehlertext(f)}`);
+      return false;
     }
   }
 </script>
@@ -534,20 +560,20 @@
         {/if}
       {/if}
       <Knopf art="still" onclick={alsPdf} disabled={!p || druckt || (p.art === "pptx" && !geladen)}>Als PDF speichern</Knopf>
-      <Knopf art={notizOffen ? "haupt" : "still"} aria-pressed={notizOffen} onclick={() => (notizOffen = !notizOffen)} disabled={!p}><Zeichen name="stift" /> {p?.art === "pptx" ? "Notiz zur Folie" : "Notiz"}</Knopf>
+      <Knopf art={notizZeigen ? "haupt" : "still"} aria-pressed={notizZeigen} onclick={schalteNotiz} disabled={!p}><Zeichen name="stift" /> {p?.art === "pptx" ? "Notiz zur Folie" : "Notiz"}</Knopf>
       {#if verwalten}<Knopf art="still" onclick={oeffneEinstellungen} disabled={!p}>Name und Sichtbarkeit</Knopf>{/if}
     </div>
   </header>
 
   {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
-  {#if notizOffen && p}
-    <form class="folienotiz" onsubmit={speichereFolienNotiz} aria-label="Notiz zur Folie">
+  {#if notizZeigen && p}
+    <form class="folienotiz" onsubmit={(e) => (e.preventDefault(), void notizfeld.speichere())} aria-label="Notiz zur Folie">
       <label class="klein" for="folienotiz-text">{notizfolie === null ? `Notiz zu „${p.name}“` : `Notiz zu Folie ${notizfolie + 1}`}, sie kommt in deine Lese-Ecke</label>
-      <textarea id="folienotiz-text" bind:value={notizText} rows="3" placeholder="Deine Notiz …"></textarea>
+      <textarea id="folienotiz-text" bind:value={notizfeld.text} readonly={notizfeld.speichert} rows="3" placeholder="Deine Notiz …"></textarea>
       <div class="reihe">
         {#if z.schutz?.spieler}<label class="haken klein"><input type="checkbox" bind:checked={nurFuerMich} /> Nur für mich</label>{/if}
-        <Knopf art="haupt" type="submit" disabled={!notizText.trim()}>In die Lese-Ecke</Knopf>
-        <Knopf art="still" onclick={() => (notizOffen = false)}>Abbrechen</Knopf>
+        <Knopf art="haupt" type="submit" disabled={!notizfeld.text.trim() || notizfeld.speichert}>In die Lese-Ecke</Knopf>
+        <Knopf art="still" onclick={() => notizfeld.schliesse()}>Abbrechen</Knopf>
       </div>
       {#if hierNotizen.length}
         <ul class="hiernotizen klein">

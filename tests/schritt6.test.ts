@@ -268,7 +268,8 @@ describe("Historikbaum ansehen", () => {
 
   it("schaltet Geburten und Tode aus und lässt sich zurücknehmen", async () => {
     const z = zustand();
-    kern.speichere.mockImplementationOnce(async () => void kern.lade.mockImplementation(async () => historik({ lebensdaten_aus: true })));
+    const speichere = async (_b: string, _k: string, b: { lebensdaten_aus?: boolean }) => void kern.lade.mockImplementation(async () => historik({ lebensdaten_aus: !!b.lebensdaten_aus }));
+    kern.speichere.mockImplementationOnce(speichere).mockImplementationOnce(speichere);
     render(MitSeite, { zustand: z, seite: "historik:bereich1:hist00001" });
     await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await fireEvent.click(screen.getByRole("button", { name: "Geburten und Tode ausblenden" }));

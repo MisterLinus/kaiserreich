@@ -1,7 +1,7 @@
 // Mehrere Artikel auf einmal in den Papierkorb, mit Rückgängig. Genutzt von
 // der Mehrfachauswahl einer Kategorie und von den Suchergebnissen.
 import { fehlertext, holeAusPapierkorb, loescheViele, type Kurz } from "./kern";
-import { ladeUebersicht } from "./wiki.svelte";
+import { ladeUebersicht, stosseLesenAn } from "./wiki.svelte";
 import type { Zustand } from "./zustand.svelte";
 
 /** So viele Titel nennt die Rückfrage, der Rest steht als Zahl da. */
@@ -25,6 +25,7 @@ export async function wirfWeg(z: Zustand, bereich: string, artikel: Kurz[], nach
   const kennungen = artikel.map((a) => a.kennung);
   const name = artikel.length === 1 ? `„${artikel[0].titel}“ in den Papierkorb gelegt` : `${artikel.length} Artikel in den Papierkorb gelegt`;
   const danach = async () => {
+    stosseLesenAn(bereich);
     await ladeUebersicht(bereich).catch(() => {});
     await nach();
   };

@@ -5,6 +5,14 @@ import type { Bildmitte } from "./kern";
 export const VORGABE: Bildmitte = { x: 50, y: 30 };
 export const HOECHSTER_ZOOM = 4;
 
+/**
+ * Ob der Bilderrahmen quadratisch ist (0.4.9): bei Bildern, deren Breite und
+ * Höhe sich um höchstens 5 % der längeren Seite unterscheiden. Alle anderen
+ * und Bilder ohne bekanntes Maß stehen im Verhältnis 4 zu 5.
+ */
+export const istQuadratisch = (mass?: readonly [number, number] | null) =>
+  !!mass && mass[0] > 0 && mass[1] > 0 && Math.abs(mass[0] - mass[1]) * 20 <= Math.max(mass[0], mass[1]);
+
 /** Der Zoom, immer zwischen 1 und 4. */
 export const zoomVon = (m?: Bildmitte | null) => Math.min(HOECHSTER_ZOOM, Math.max(1, m?.zoom ?? 1));
 

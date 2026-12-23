@@ -4,7 +4,7 @@
   // Steckbrief aussehen. Dient im Werkzeug „Bildausschnitte“ und beim
   // Bearbeiten eines Artikels.
   import Knopf from "../design/Knopf.svelte";
-  import { bildlage, HOECHSTER_ZOOM, VORGABE, zoomVon } from "../lib/bildlage";
+  import { bildlage, istQuadratisch, HOECHSTER_ZOOM, VORGABE, zoomVon } from "../lib/bildlage";
   import { dateiUrl, type Bildmitte } from "../lib/kern";
   import type { Snippet } from "svelte";
 
@@ -13,6 +13,15 @@
 
   const lage = $derived(mitte ?? VORGABE);
   const zoom = $derived(zoomVon(mitte));
+
+  // Der Rahmen erscheint mit dem Bild und gleich in seiner Form.
+  let geladen = $state.raw<{ bild: string; mass: [number, number] | null } | null>(null);
+  const mass = $derived(geladen?.bild === bild ? geladen.mass : undefined);
+
+  function miss(ereignis: Event) {
+    const { naturalWidth, naturalHeight } = ereignis.currentTarget as HTMLImageElement;
+    geladen = { bild, mass: [naturalWidth, naturalHeight] };
+  }
 
   function waehle(x: number, y: number, z: number) {
     const rund = Math.round(Math.min(HOECHSTER_ZOOM, Math.max(1, z)) * 100) / 100;
@@ -38,14 +47,16 @@
 <div class="werkbank">
   <figure class="gross">
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-    <img src={dateiUrl(bild)} alt={titel} onclick={klick} />
+    <img src={dateiUrl(bild)} alt={titel} onclick={klick} onload={miss} onerror={() => (geladen = { bild, mass: null })} />
     {#if unterschrift}<figcaption>{@render unterschrift()}</figcaption>{/if}
   </figure>
   <div class="vorschau">
     <p class="klein leise">Kachel</p>
     <div class="kachel"><img src={dateiUrl(bild)} alt="" style={bildlage(lage)} /></div>
     <p class="klein leise">Steckbrief</p>
-    <div class="portraet"><img src={dateiUrl(bild)} alt="" style={bildlage(lage)} /></div>
+    <div class="portraetplatz">
+      <div class="portraet" class:quadrat={istQuadratisch(mass)} class:wartet={mass === undefined}><img src={dateiUrl(bild)} alt="" style={bildlage(lage)} /></div>
+    </div>
     <div class="zoom" data-zoom>
       <Knopf art="still" aria-label="Herauszoomen" disabled={zoom <= 1} onclick={() => waehle(lage.x, lage.y, zoom - 0.25)}>−</Knopf>
       <input type="range" aria-label="Zoom" min="1" max={HOECHSTER_ZOOM} step="0.05" value={zoom} oninput={(e) => waehle(lage.x, lage.y, Number(e.currentTarget.value))} />
@@ -94,9 +105,19 @@
   .kachel {
     aspect-ratio: 1;
   }
-  .portraet {
+  /* Der Platz ist immer gleich hoch, damit der Regler darunter nicht springt. */
+  .portraetplatz {
     aspect-ratio: 4 / 5;
     width: 75%;
+  }
+  .portraet {
+    aspect-ratio: 4 / 5;
+  }
+  .portraet.quadrat {
+    aspect-ratio: 1;
+  }
+  .portraet.wartet {
+    visibility: hidden;
   }
   .vorschau img {
     position: absolute;

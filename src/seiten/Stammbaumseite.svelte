@@ -31,6 +31,7 @@
     wandlePlatzhalter,
     type Baumansicht,
     type Baumknoten,
+    type Baumperson,
     type Baumpfeil,
     type Baumverbindung,
     type Freigabe,
@@ -42,6 +43,8 @@
   import pfeilbild from "../design/wiki/historik/pfeil.png";
   import { PERSON_H, RAHMEN_B, RAHMEN_H, baumMarken, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, rasteEin, umriss, type Hilfslinie } from "../lib/stammbaum";
   import { artikelseite, artikeltitel, ladeUebersicht, stammbaumseite, uebersichten } from "../lib/wiki.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
+  import { nacheinander, UNVERAENDERT } from "../lib/reihe";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -51,9 +54,10 @@
   let fehler = $state<string | null>(null);
 
   async function lade() {
+    const gilt = dieseAnmeldung();
     try {
       baum = await ladeStammbaum(bereich, kennung);
-      artikeltitel[`artikel:${bereich}:${kennung}`] = baum.titel;
+      if (gilt()) artikeltitel[`artikel:${bereich}:${kennung}`] = baum.titel;
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);
@@ -278,7 +282,7 @@
 
   // ---------- Personen verschieben, Linien ziehen ----------
 
-  let verschieben = $state<{ id: string; dx: number; dy: number; start: { x: number; y: number }; bewegt: boolean } | null>(null);
+  let verschieben = $state<{ id: string; dx: number; dy: number; start: { x: number; y: number }; ort: { x: number; y: number } | null } | null>(null);
   let knuepfen = $state<{ von: string; x: number; y: number } | null>(null);
   /** Nach einem Ziehen löst das Loslassen keinen Klick aus. */
   let gezogen = false;
@@ -292,7 +296,7 @@
     if (e.button !== 0 || !z.darfVerwalten) return;
     e.stopPropagation();
     const w = welt(e.clientX, e.clientY);
-    verschieben = { id: p.id, dx: w.x - p.x, dy: w.y - p.y, start: { x: e.clientX, y: e.clientY }, bewegt: false };
+    verschieben = { id: p.id, dx: w.x - p.x, dy: w.y - p.y, start: { x: e.clientX, y: e.clientY }, ort: null };
     gezogen = false;
     flaeche?.setPointerCapture?.(e.pointerId);
   }
@@ -311,8 +315,7 @@
       return;
     }
     if (!verschieben || !baum) return;
-    if (!verschieben.bewegt && Math.hypot(e.clientX - verschieben.start.x, e.clientY - verschieben.start.y) < 4) return;
-    verschieben.bewegt = true;
+    if (!verschieben.ort && Math.hypot(e.clientX - verschieben.start.x, e.clientY - verschieben.start.y) < 4) return;
     const p = baum.personen.find((x) => x.id === verschieben!.id);
     if (p) {
       const roh = { x: Math.round(w.x - verschieben.dx), y: Math.round(w.y - verschieben.dy) };
@@ -327,6 +330,7 @@
         p.x = Math.round(r.x);
         p.y = Math.round(r.y);
       }
+      verschieben.ort = { x: p.x, y: p.y };
     }
   }
   function loslassen(e: PointerEvent) {
@@ -338,9 +342,11 @@
       return;
     }
     hilfen = [];
-    if (verschieben?.bewegt) {
+    if (verschieben?.ort) {
       gezogen = true;
-      void speichereAnordnung("Person verschoben");
+      const { id, ort } = verschieben;
+      const { x, y } = ort;
+      void aendereBaum("Person verschoben", (b) => ({ ...b, personen: (b.personen ?? []).map((p) => (p.id === id ? { ...p, x, y } : p)) }));
     }
     verschieben = null;
   }
@@ -380,55 +386,66 @@
 
   // ---------- Speichern mit Rückgängig ----------
 
-  function rohMitOrten(): Stammbaum {
-    const roh = $state.snapshot(baum!.roh) as Stammbaum;
-    const orte = new Map(baum!.personen.map((p) => [p.id, p]));
-    return { ...roh, personen: (roh.personen ?? []).map((p) => ({ ...p, x: orte.get(p.id)?.x ?? p.x, y: orte.get(p.id)?.y ?? p.y })) };
-  }
-
-  async function schritt(name: string, tun: () => Promise<unknown>, zurueck: () => Promise<unknown>) {
-    try {
-      await tun();
+  /** Alles, was diesen Baum ändert, läuft nacheinander, auch Rückgängig. Danach zeigt die Seite den neuen Stand. */
+  const reihe = $derived(`stammbaum:${bereich}:${kennung}`);
+  /** Nimmt einen Schritt zurück oder wiederholt ihn. Ändert sich dabei nichts, ist das ein Fehler und kein Erfolg. */
+  const inReihe = (arbeit: () => Promise<unknown>) =>
+    nacheinander(reihe, async () => {
+      const davor = JSON.stringify(await ladeStammbaum(bereich, kennung));
+      await arbeit();
       await lade();
-      z.verlauf.merke({ name, zurueck: () => zurueck().then(lade), wieder: () => tun().then(lade) });
+      if (!fehler && JSON.stringify(baum) === davor) throw UNVERAENDERT;
+    });
+
+  /**
+   * `tun` liefert `false`, wenn es nichts zu ändern gab: Dann entsteht kein
+   * Schritt. `danach` läuft, wenn die Seite den neuen Stand geladen hat.
+   */
+  async function schritt(name: string, tun: () => Promise<unknown>, zurueck: () => Promise<unknown>, wieder = tun, danach = () => {}) {
+    const gilt = dieseAnmeldung();
+    try {
+      await nacheinander(reihe, async () => {
+        if ((await tun()) === false) return;
+        if (gilt()) z.verlauf.merke({ name, zurueck: () => inReihe(zurueck), wieder: () => inReihe(wieder) });
+        await lade();
+        danach();
+      });
     } catch (f) {
-      z.melde(`Der Stammbaum ließ sich nicht ändern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Der Stammbaum ließ sich nicht ändern: ${fehlertext(f)}`);
       await lade();
     }
   }
 
   /** Der Baum, wie er gerade gespeichert ist. */
-  async function jetzigerBaum(): Promise<Stammbaum> {
-    await lade();
-    return $state.snapshot(baum!.roh) as Stammbaum;
-  }
+  const jetzigerBaum = async () => structuredClone((await ladeStammbaum(bereich, kennung)).roh);
+  const speichere = (b: Stammbaum) => speichereStammbaum(bereich, kennung, b);
 
+  /**
+   * Ändert den Baum, wie er jetzt in der Datei steht, nicht die Anzeige: Sie
+   * kann älter sein. Rückgängig und Wiederholen fassen nur diesen Schritt an;
+   * was sonst am Baum geändert wurde, bleibt stehen.
+   */
   async function aendereBaum(name: string, aendern: (b: Stammbaum) => Stammbaum) {
     if (!baum) return;
-    let vorher = $state.snapshot(baum.roh) as Stammbaum;
-    let nachher = aendern(rohMitOrten());
-    let erstesMal = true;
-    // Rückgängig nimmt nur diesen Schritt zurück: Was danach am Baum
-    // geändert wurde, bleibt stehen.
+    let vorher: Stammbaum;
+    let nachher: Stammbaum;
     await schritt(
       name,
       async () => {
-        const jetzt = await jetzigerBaum();
-        const ziel = nimmSchrittZurueck(jetzt, vorher, nachher);
-        // Der Baum kann inzwischen woanders geändert worden sein. Beide Stände
-        // enthalten das dann, damit Rückgängig und Wiederholen es stehen lassen.
-        if (erstesMal) [vorher, nachher, erstesMal] = [jetzt, ziel, false];
-        await speichereStammbaum(bereich, kennung, ziel);
+        vorher = await jetzigerBaum();
+        const ziel = aendern(structuredClone(vorher));
+        if (JSON.stringify(ziel) === JSON.stringify(vorher)) return false;
+        await speichere(ziel);
+        nachher = ziel;
       },
-      async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)),
+      async () => speichere(nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)),
+      async () => speichere(nimmSchrittZurueck(await jetzigerBaum(), vorher, nachher)),
+      // Der Kern räumt beim Speichern auf (Linien ohne Person, leere Angaben).
+      // Verglichen wird später mit dem, was wirklich in der Datei steht.
+      () => {
+        if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Stammbaum;
+      },
     );
-    // Der Kern räumt beim Speichern auf (Linien ohne Person, leere Angaben).
-    // Verglichen wird später mit dem, was wirklich in der Datei steht.
-    if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Stammbaum;
-  }
-
-  async function speichereAnordnung(name: string) {
-    await aendereBaum(name, (b) => b);
   }
 
   // ---------- Werkzeuge ----------
@@ -453,7 +470,8 @@
     const frei = (baum?.personen ?? []).filter((p) => Math.abs(p.y - m.y) < 100).length;
     await aendereBaum(name ? "Platzhalter angelegt" : "Person aufgenommen", (b) => ({
       ...b,
-      personen: [...(b.personen ?? []).filter((p) => p.id !== id), { id, name, x: Math.round(m.x + (frei % 4) * 30), y: Math.round(m.y + (frei % 4) * 30) }],
+      // Hat ein anderes Fenster die Person schon aufgenommen, bleibt sie, wie sie ist.
+      personen: b.personen?.some((p) => p.id === id) ? b.personen : [...(b.personen ?? []), { id, name, x: Math.round(m.x + (frei % 4) * 30), y: Math.round(m.y + (frei % 4) * 30) }],
     }));
   }
 
@@ -503,7 +521,12 @@
   function ordne() {
     if (!baum) return;
     const neu = new Map(ordneNachGenerationen($state.snapshot(baum.roh.personen ?? []), baum.linien).map((p) => [p.id, p]));
-    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map((p) => neu.get(p.id) ?? p) })).then(() => requestAnimationFrame(() => einpassen()));
+    // Nur der Platz kommt aus der Anzeige. Namen und Rahmen kann ein anderes Fenster inzwischen geändert haben.
+    const anPlatz = (p: Baumperson) => {
+      const da = neu.get(p.id);
+      return da ? { ...p, x: da.x, y: da.y } : p;
+    };
+    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map(anPlatz) })).then(() => requestAnimationFrame(() => einpassen()));
   }
 
   function waehleStandard(r: string | null) {
@@ -515,6 +538,12 @@
   /** Der Rahmen eines Platzhalters steht im Baum; beim Umwandeln wird er der Rahmen des Artikels. */
   function waehlePlatzhalterRahmen(p: Baumknoten, r: string | null) {
     void aendereBaum("Rahmen geändert", (b) => ({ ...b, personen: (b.personen ?? []).map((x) => (x.id === p.id ? { ...x, rahmen: r } : x)) }));
+  }
+
+  /** Schaltet um, was die Anzeige gerade zeigt; so steht es auch auf dem Knopf. */
+  function mitSchalter(feld: "wappen_aus" | "namen_aus" | "einrasten_aus") {
+    const aus = !baum?.roh[feld];
+    return (b: Stammbaum) => ({ ...b, [feld]: aus });
   }
 
   function setzeTextgroesse(t: number) {
@@ -603,21 +632,24 @@
 
   async function wandleUm(p: Baumknoten) {
     if (!charakterkategorie) return;
-    try {
-      const vorher = $state.snapshot(baum!.roh) as Stammbaum;
-      const id = await wandlePlatzhalter(bereich, kennung, p.id, charakterkategorie.kennung, null);
-      gewaehlt = id;
-      await lade();
-      const nachher = $state.snapshot(baum!.roh) as Stammbaum;
-      z.melde(`„${p.titel}“ ist jetzt ein Artikel unter „${charakterkategorie.name}“.`);
-      z.verlauf.merke({
-        name: "Platzhalter umgewandelt",
-        zurueck: async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)).then(lade),
-        wieder: async () => {},
-      });
-    } catch (f) {
-      z.melde(`Der Platzhalter ließ sich nicht umwandeln: ${fehlertext(f)}`);
-    }
+    const typ = charakterkategorie;
+    let vorher: Stammbaum;
+    let nachher: Stammbaum;
+    let id = "";
+    await schritt(
+      "Platzhalter umgewandelt",
+      async () => {
+        vorher = await jetzigerBaum();
+        id = await wandlePlatzhalter(bereich, kennung, p.id, typ.kennung, null);
+        nachher = await jetzigerBaum();
+      },
+      async () => speichere(nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)),
+      // Den Artikel gibt es nach dem Rückgängig noch: Er kommt wieder an die Stelle des Platzhalters.
+      async () => speichere(nimmSchrittZurueck(await jetzigerBaum(), vorher, nachher)),
+    );
+    if (!id) return;
+    gewaehlt = id;
+    z.melde(`„${p.titel}“ ist jetzt ein Artikel unter „${typ.name}“.`);
   }
 
   // ---------- Linien ----------
@@ -761,12 +793,12 @@
       <Knopf art="still" onclick={ordne} disabled={!baum?.personen.length}>Nach Generationen ordnen</Knopf>
       <Knopf art="still" onclick={() => (standardWahl = true)}>Standardrahmen</Knopf>
       {#if baum?.personen.some((p) => p.haus)}
-        <Knopf art="still" aria-pressed={!baum.roh.wappen_aus} onclick={() => void aendereBaum(baum!.roh.wappen_aus ? "Wappen eingeblendet" : "Wappen ausgeblendet", (b) => ({ ...b, wappen_aus: !b.wappen_aus }))}>
+        <Knopf art="still" aria-pressed={!baum.roh.wappen_aus} onclick={() => void aendereBaum(baum!.roh.wappen_aus ? "Wappen eingeblendet" : "Wappen ausgeblendet", mitSchalter("wappen_aus"))}>
           {baum.roh.wappen_aus ? "Wappen zeigen" : "Wappen ausblenden"}
         </Knopf>
       {/if}
       {#if baum?.linien.some((l) => l.name)}
-        <Knopf art="still" aria-pressed={!baum.roh.namen_aus} onclick={() => void aendereBaum(baum!.roh.namen_aus ? "Namen an Linien eingeblendet" : "Namen an Linien ausgeblendet", (b) => ({ ...b, namen_aus: !b.namen_aus }))}>
+        <Knopf art="still" aria-pressed={!baum.roh.namen_aus} onclick={() => void aendereBaum(baum!.roh.namen_aus ? "Namen an Linien eingeblendet" : "Namen an Linien ausgeblendet", mitSchalter("namen_aus"))}>
           {baum.roh.namen_aus ? "Namen an Linien zeigen" : "Namen an Linien ausblenden"}
         </Knopf>
       {/if}
@@ -780,7 +812,7 @@
         art="still"
         aria-pressed={!baum?.roh.einrasten_aus}
         title="Beim Ziehen an Reihen, Eltern und Geschwistern einrasten. Alt gedrückt halten schaltet es kurz aus."
-        onclick={() => void aendereBaum(baum!.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", (b) => ({ ...b, einrasten_aus: !b.einrasten_aus }))}
+        onclick={() => void aendereBaum(baum!.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", mitSchalter("einrasten_aus"))}
       >
         {baum?.roh.einrasten_aus ? "Einrasten einschalten" : "Einrasten ausschalten"}
       </Knopf>

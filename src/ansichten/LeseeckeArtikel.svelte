@@ -4,8 +4,10 @@
   // Änderung wird sofort gespeichert; Strg+Z nimmt sie zurück.
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { fehlertext, type LeseEcke } from "../lib/kern";
-  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
+  import { Notizfeld } from "../lib/notizfeld.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   /** `frueher`: Kennungen von Artikeln, die in diesem aufgegangen sind. */
@@ -21,10 +23,7 @@
   const notizen = $derived((ecke?.notiz ?? []).filter((n) => n.artikel === kennung || frueher.includes(n.artikel)).sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
   const spitznamen = $derived(ecke?.spitznamen?.[kennung] ?? []);
 
-  /** Die Notiz, die gerade geschrieben wird: "neu" oder ihre Kennung. */
-  let offen = $state<string | null>(null);
-  let notizText = $state("");
-  let fuerAdmin = $state(false);
+  const feld = new Notizfeld("Deine Notiz zu einem Artikel");
   let spitzText = $state("");
   let neuerOrdner = $state("");
   // Das Feld übernimmt den gespeicherten Stand, wenn er sich ändert.
@@ -32,17 +31,22 @@
     spitzText = spitznamen.join(", ");
   });
 
-  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string) {
+  /** Liefert, ob das Speichern geklappt hat. */
+  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string, welt = bereich): Promise<boolean> {
+    const gilt = dieseAnmeldung();
     try {
-      const vorher = await aendereLeseecke(bereich, aendern);
+      const vorher = await aendereLeseecke(welt, aendern);
+      if (!gilt()) return true;
       z.verlauf.merke({
         name,
-        zurueck: () => setzeLeseecke(bereich, vorher),
-        wieder: () => aendereLeseecke(bereich, aendern).then(() => {}),
+        zurueck: () => setzeLeseecke(welt, vorher),
+        wieder: () => wiederholeLeseecke(welt, vorher),
       });
       if (meldung) z.melde(meldung);
+      return true;
     } catch (f) {
-      z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+      return false;
     }
   }
 
@@ -74,20 +78,11 @@
 
   function oeffne(id: string) {
     const n = notizen.find((x) => x.id === id);
-    offen = id;
-    notizText = n?.text ?? "";
-    fuerAdmin = n?.fuer_admin ?? false;
-  }
-
-  function speichereNotiz(ev: SubmitEvent) {
-    ev.preventDefault();
-    const id = offen === "neu" ? "" : (offen ?? "");
-    offen = null;
-    if (!notizText.trim()) return;
-    const neu = { id, artikel: kennung, text: notizText, fuer_admin: fuerAdmin, geaendert: new Date().toISOString() };
-    void aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => {
-      const alle = e.notiz ?? [];
-      return { ...e, notiz: id ? alle.map((n) => (n.id === id ? { ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
+    // Gespeichert wird vielleicht erst, wenn hier schon die nächste Seite steht.
+    const [welt, artikel] = [bereich, kennung];
+    void feld.oeffne(id, { text: n?.text, fuerAdmin: n?.fuer_admin }, (id) => {
+      const neu = { id, artikel, text: feld.text, fuer_admin: feld.fuerAdmin, geaendert: new Date().toISOString() };
+      return aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => mitNotiz(e, neu), undefined, welt);
     });
   }
 
@@ -122,27 +117,27 @@
   </label>
 
   {#snippet schreibfeld()}
-    <form class="schreiben" onsubmit={speichereNotiz}>
-      <textarea bind:value={notizText} rows="4" aria-label="Meine Notiz" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
+    <form class="schreiben" onsubmit={(ev) => (ev.preventDefault(), void feld.speichere())}>
+      <textarea bind:value={feld.text} readonly={feld.speichert} rows="4" aria-label="Meine Notiz" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
       <div class="reihe">
-        {#if z.schutz?.spieler}<label class="haken"><input type="checkbox" checked={!fuerAdmin} onchange={(e) => (fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
-        <Knopf art="neben" type="submit" disabled={!notizText.trim()}>Notiz speichern</Knopf>
-        <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>
+        {#if z.schutz?.spieler}<label class="haken"><input type="checkbox" checked={!feld.fuerAdmin} onchange={(e) => (feld.fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
+        <Knopf art="neben" type="submit" disabled={!feld.text.trim() || feld.speichert}>Notiz speichern</Knopf>
+        <Knopf art="still" onclick={() => feld.schliesse()}>Abbrechen</Knopf>
       </div>
-      {#if fuerAdmin && z.schutz?.spieler}<p class="leise klein">Die Spielleitung sieht diese Notiz spätestens eine Minute nach dem Speichern, solange deine persönliche Cloud an ist.</p>{/if}
+      {#if feld.fuerAdmin && z.schutz?.spieler}<p class="leise klein">Die Spielleitung sieht diese Notiz spätestens eine Minute nach dem Speichern, solange deine persönliche Cloud an ist.</p>{/if}
     </form>
   {/snippet}
 
   <div class="feld">
     <div class="reihe">
       <span class="beschriftung">Meine Notizen{notizen.length ? ` · ${notizen.length}` : ""}</span>
-      {#if offen !== "neu"}<Knopf art="still" onclick={() => oeffne("neu")}><Zeichen name="plus" /> Neue Notiz</Knopf>{/if}
+      {#if feld.offen !== "neu"}<Knopf art="still" onclick={() => oeffne("neu")}><Zeichen name="plus" /> Neue Notiz</Knopf>{/if}
     </div>
-    {#if offen === "neu"}{@render schreibfeld()}{/if}
+    {#if feld.offen === "neu"}{@render schreibfeld()}{/if}
     <ul class="notizen">
       {#each notizen as n (n.id)}
         <li>
-          {#if offen === n.id}
+          {#if feld.offen === n.id}
             {@render schreibfeld()}
           {:else}
             <p class="notiztext">{n.text}</p>

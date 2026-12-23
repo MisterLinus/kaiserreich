@@ -3,19 +3,17 @@
   // auf einer Seite, je Arbeitsbereich ein Abschnitt.
   import Leseeckeinhalt from "../ansichten/Leseeckeinhalt.svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import { fehlertext, ladeGrosseLeseEcke, type Bereichsecke } from "../lib/kern";
-  import { leseecken } from "../lib/leseecke.svelte";
+  import { fehlertext, type Bereichsecke } from "../lib/kern";
+  import { ladeAlleLeseecken } from "../lib/leseecke.svelte";
 
   let bereiche = $state<Bereichsecke[] | null>(null);
   let fehler = $state<string | null>(null);
 
   $effect(() => {
     let aktuell = true;
-    ladeGrosseLeseEcke().then(
+    ladeAlleLeseecken().then(
       (alle) => {
-        if (!aktuell) return;
-        for (const b of alle) leseecken[b.id] = b.ecke;
-        bereiche = alle;
+        if (aktuell) bereiche = alle;
       },
       (f) => aktuell && (fehler = fehlertext(f)),
     );

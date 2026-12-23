@@ -487,7 +487,11 @@ jeder Änderung in `entwuerfe/<Bereich-Kennung>/<Artikel-Kennung>.json` fest:
 den ganzen Stand des Editors als JSON, samt dem Fingerabdruck der Datei, auf
 die er sich bezieht (`basis`). Ist die Verschlüsselung an, ist auch diese
 Datei verschlüsselt. Sie verschwindet erst, wenn das Speichern geklappt hat
-oder du den Entwurf verwirfst; scheitert das Speichern, bleibt sie. Ältere
+oder du den Entwurf verwirfst; scheitert das Speichern, bleibt sie. Steht
+beim Öffnen noch die Frage nach einem früheren Entwurf offen, bleibt er, bis du
+entschieden hast (0.4.9): Was du inzwischen schreibst, kommt in derselben Datei
+unter `weitere` dazu, einer Liste von Entwürfen. Der älteste steht immer vorn,
+so wie sonst der einzelne, und nach ihm wird zuerst gefragt. Ältere
 Entwürfe als 30 Tage räumt die App beim Öffnen des Editors weg. Passt ein
 Entwurf nicht mehr zur Datei, weil sie inzwischen geändert wurde, zeigt der
 Editor beide nebeneinander: „Datei behalten“, „Entwurf übernehmen“ oder „Beide
@@ -778,7 +782,7 @@ In Wahrheit arbeitete er für die Marquise.
 | `uebergeordnet` | Kennung des übergeordneten Artikels |
 | `bild`, `kopfbild` | Hauptbild und breites Kopfbild, als Pfad im Ordner `medien` des Arbeitsbereichs |
 | `ehemalig` | seit 0.4.8: vergangene Mitgliedschaften, je Eintrag `feld`, `wert` und wenn vorhanden `rolle`, `zeit` und `sicht`. Kommt der Wert im Feld mehrfach vor, nennt `stelle` die Nummer ab 0 und die Anzahl. Ist die Zuordnung nach einer Änderung in einer älteren App nicht mehr eindeutig, fällt der Haken weg. Steht im Kopf statt an der Angabe, damit 0.4.7 und älter den Haken beim Speichern nicht verlieren. Wird beim Schreiben aus den Angaben erzeugt; Spieler bekommen nur, was zu ihren sichtbaren Angaben gehört |
-| `bildmitte` | Bildausschnitt für Kacheln und runde Bilder: `{ x: 40, y: 20 }` in Prozent von links und oben, seit 0.4.8 dazu `zoom` von 1 bis 4 (fehlt er, gilt 1). Bleibt bei einem erneuten Kanka-Import erhalten |
+| `bildmitte` | Bildausschnitt für Kacheln und runde Bilder: `{ x: 40, y: 20 }` in Prozent von links und oben, seit 0.4.8 dazu `zoom` von 1 bis 4 (fehlt er, gilt 1). Bleibt bei einem erneuten Kanka-Import erhalten. Die Form des Rahmens steht nicht im Artikel: Die App liest Breite und Höhe aus dem Kopf der Bilddatei. Unterscheiden sie sich um höchstens 5 %, ist der Rahmen im Steckbrief quadratisch, sonst 4 zu 5 |
 | `zeit` | wann es den Gegenstand in der Welt gibt: `von`, `bis`, wahlweise `kalender`. Ein Datum ist `Jahr-Monat-Tag`, `Jahr-Monat` oder `Jahr`; ein Jahr vor der Zeitenwende ist negativ, ein Jahr 0 gibt es dort nicht. In einem Kalender mit Epochen steht die Epoche dahinter: `425-03-22 3E`. Fehlt sie, gilt die Epoche, die der Kalender dafür nennt |
 | `kalender` | nur bei Kalender-Artikeln: die Regeln des Kalenders (siehe „Kalender“). Fehlen sie, gelten die Kanka-Daten unter `herkunft` |
 | `felder` | frei definierbare Angaben. Schlichter Wert oder Liste von Angaben mit eigener `zeit`, `sicht` und `rolle` |
@@ -1052,6 +1056,10 @@ ihn aus.
 
 Als eigene Ansicht gespeicherte Listen stehen in `listen.toml` im
 Arbeitsbereich, je Liste ein `[[liste]]` mit `name` und denselben Angaben.
+Jeder Name kommt nur einmal vor, Groß, Klein und Akzente zählen dabei nicht.
+Holt Rückgängig eine Liste zurück, deren Name inzwischen vergeben ist, bleiben
+beide: Die zurückgeholte bekommt den Zusatz „(wiederhergestellt)“. Eine neue
+oder umbenannte Liste bekommt in dem Fall eine Nummer, etwa „Orden (2)“.
 
 Familien und Organisationen zeigen unten ihre Mitglieder: alle Artikel, die
 über ein Verweisfeld auf sie zeigen, mit Feld, Rolle und Zeit.

@@ -20,6 +20,8 @@ export class Verlauf {
   zurueckgenommen = $state<Schritt[]>([]);
   /** Wahr, solange gerade ein Schritt zurückgenommen oder wiederholt wird. */
   arbeitet = $state(false);
+  /** Zählt jedes Vergessen: Ein Schritt, der dabei noch lief, kommt nicht zurück. */
+  #neu = 0;
 
   get naechsterZurueck(): Schritt | null {
     return this.getan.at(-1) ?? null;
@@ -43,8 +45,10 @@ export class Verlauf {
     if (!schritt || this.arbeitet) return null;
     this.arbeitet = true;
     this.getan = this.getan.slice(0, -1);
+    const neu = this.#neu;
     try {
       await schritt.zurueck();
+      if (neu !== this.#neu) return null;
       this.zurueckgenommen = [...this.zurueckgenommen, schritt];
       return schritt;
     } finally {
@@ -58,8 +62,10 @@ export class Verlauf {
     if (!schritt || this.arbeitet) return null;
     this.arbeitet = true;
     this.zurueckgenommen = this.zurueckgenommen.slice(0, -1);
+    const neu = this.#neu;
     try {
       await schritt.wieder();
+      if (neu !== this.#neu) return null;
       this.getan = [...this.getan, schritt].slice(-SCHRITTE_MAX);
       return schritt;
     } finally {
@@ -69,6 +75,7 @@ export class Verlauf {
 
   /** Vergisst alles, etwa nach dem Wechsel des Datenordners. */
   leere() {
+    this.#neu++;
     this.getan = [];
     this.zurueckgenommen = [];
   }

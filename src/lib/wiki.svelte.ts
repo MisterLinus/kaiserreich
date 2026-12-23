@@ -199,9 +199,22 @@ export const weltjahr = $state<{ wahl: import("./kern").Weltwahl; stand: number 
 export const suchvorlage = $state<{ bereich: string; suche: import("./kern").GemerkteSuche | null }>({ bereich: "", suche: null });
 
 export const textstaende: Record<string, number> = $state({});
+/** Der Text eines Artikels hat sich ohne den Editor geändert: Auch ein offener Editor lädt neu. */
 export function stosseTextAn(bereich: string, kennung: string) {
   const k = `${bereich}:${kennung}`;
   textstaende[k] = (textstaende[k] ?? 0) + 1;
+  stosseLesenAn(bereich);
+}
+
+/**
+ * Zählt je Arbeitsbereich jedes Speichern, Löschen und Zurückholen. Seiten,
+ * die nur anzeigen, laden dann neu. Ein offener Editor hört nicht darauf.
+ */
+const lesestaende: Record<string, number> = $state({});
+export const lesestand = (bereich: string) => (lesestaende[bereich] ?? 0) + (lesestaende[""] ?? 0);
+/** Ohne Angabe gilt es für alle Arbeitsbereiche. */
+export function stosseLesenAn(bereich = "") {
+  lesestaende[bereich] = (lesestaende[bereich] ?? 0) + 1;
 }
 
 export const artikeltitel = $state<Record<string, string>>({});

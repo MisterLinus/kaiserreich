@@ -5,7 +5,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, type LeseEcke } from "../lib/kern";
-  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -26,7 +26,7 @@
   async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke) {
     try {
       const vorher = await aendereLeseecke(bereich, aendern);
-      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
+      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => wiederholeLeseecke(bereich, vorher) });
     } catch (f) {
       z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
     }

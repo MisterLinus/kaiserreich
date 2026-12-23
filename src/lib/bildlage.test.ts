@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { bildbreite, bildlage, bildteil, ursprung } from "./bildlage";
+import { bildbreite, bildlage, bildteil, istQuadratisch, ursprung } from "./bildlage";
+
+describe("Form des Rahmens", () => {
+  it("ist quadratisch bis 5 % Unterschied, sonst 4 zu 5", () => {
+    for (const mass of [[1000, 1000], [1000, 1040], [1040, 1000], [950, 1000], [1000, 950]] as const) expect(istQuadratisch(mass), String(mass)).toBe(true);
+    for (const mass of [[1000, 1100], [1100, 1000], [949, 1000], [800, 1000], [0, 0], [0, 10]] as const) expect(istQuadratisch(mass), String(mass)).toBe(false);
+    expect(istQuadratisch(null)).toBe(false);
+    expect(istQuadratisch(undefined), "Pakete ohne Maß").toBe(false);
+  });
+});
 
 describe("Bildausschnitt", () => {
   it("sieht ohne Zoom aus wie bisher", () => {

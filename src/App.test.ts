@@ -3780,6 +3780,25 @@ describe("Wiki lesen", () => {
     expect(screen.getByRole("dialog", { name: "Bild: Karte" })).toBeTruthy();
   });
 
+  it.each([
+    [[1000, 1000], true],
+    [[1000, 1040], true],
+    [[1000, 1100], false],
+    [undefined, false],
+  ] as const)("rahmt ein Bild mit dem Maß %s passend (0.4.9)", async (mass, quadrat) => {
+    vi.mocked(ladeArtikelansicht).mockResolvedValue({ ...ansicht(anna, "<p>Text</p>"), bild: "C:/welt/medien/anna.png", bildmitte: { x: 40, y: 20, zoom: 2 }, bildmass: mass && [...mass] });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    const knopf = await screen.findByRole("button", { name: "Bild von Anna groß ansehen" });
+    // Schon bevor das Bild geladen ist.
+    expect(knopf.closest(".portraet")!.classList.contains("quadrat")).toBe(quadrat);
+    expect(knopf.querySelector("img")!.style.transform, "der Zoom gilt weiter").toBe("scale(2)");
+    await fireEvent.click(knopf);
+    await fireEvent.click(screen.getByRole("button", { name: "Ausschnitt" }));
+    expect(document.querySelector("span.ausschnitt")!.classList.contains("quadrat")).toBe(quadrat);
+  });
+
   it("zeigt im Lesemodus auf Wunsch Bild und Steckbrief", async () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([{ ...welt, einstellungen: { menue_hintergruende: true, wiki: { ...WIKI_VORGABEN, steckbrief_im_lesemodus: true } } }]);
     await bereit();
@@ -4009,8 +4028,9 @@ describe("Wiki lesen", () => {
     });
 
     it("speichert Listen als eigene Ansicht, bearbeitet und löscht sie", async () => {
-      vi.mocked(ladeListen).mockResolvedValue([{ name: "Elfen", kategorie: "lebewesen", form: "aufzaehlung" }]);
-      vi.mocked(speichereListen).mockImplementation(async (_id, l) => [...l].sort((a, b) => a.name.localeCompare(b.name)));
+      let gespeichert: Awaited<ReturnType<typeof ladeListen>> = [{ name: "Elfen", kategorie: "lebewesen", form: "aufzaehlung" }];
+      vi.mocked(ladeListen).mockImplementation(async () => structuredClone(gespeichert));
+      vi.mocked(speichereListen).mockImplementation(async (_id, l) => (gespeichert = [...l].sort((a, b) => a.name.localeCompare(b.name))));
       vi.mocked(ladeLebendeListe).mockImplementation(async (_id, a) => ergebnis(a));
       vi.mocked(ladeFormular).mockResolvedValue({ felder: [{ kennung: "beruf", name: "Beruf", art: "text", optionen: [], ziel: [], mehrfach: false, mit_zeit: false, mit_rolle: false, geheim: false, vorschlaege: [] }], staende: [] });
       await bereit();
@@ -4041,7 +4061,7 @@ describe("Wiki lesen", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Löschen" }));
       await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Elfen"]));
       await druecke("z", { ctrlKey: true });
-      await waitFor(() => expect(vi.mocked(speichereListen).mock.lastCall![1].map((l) => l.name)).toEqual(["Bäcker", "Elfen"]));
+      await waitFor(() => expect(gespeichert.map((l) => l.name)).toEqual(["Bäcker", "Elfen"]));
     });
   });
 
@@ -4361,7 +4381,7 @@ describe("Wiki lesen", () => {
       // Beliebig viele Notizen je Artikel. Die Spielleitung schreibt immer nur
       // für sich; „Nur für mich“ gibt es nur für Spieler (Schritt 10).
       for (const text of ["Weiß mehr, als sie sagt.", "Hat einen Hund."]) {
-        await fireEvent.click(ecke.getByRole("button", { name: "Neue Notiz" }));
+        await fireEvent.click(await ecke.findByRole("button", { name: "Neue Notiz" }));
         await fireEvent.input(ecke.getByRole("textbox", { name: "Meine Notiz" }), { target: { value: text } });
         expect(ecke.queryByRole("checkbox", { name: "Nur für mich" })).toBeNull();
         await fireEvent.click(ecke.getByRole("button", { name: "Notiz speichern" }));
@@ -4742,6 +4762,7 @@ describe("Wiki lesen", () => {
       ],
       quelltext: null,
       karten: [],
+      schlagworte_fest: false,
       namen: { elfen0001: "Elfen" },
       ...extra,
     });
@@ -5149,7 +5170,7 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(legeArtikelAn).toHaveBeenCalledWith("abcdefgh12345", "Anna im Entwurf (Entwurf)", "lebewesen", "NPC"));
       await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.calls.some(([, e]) => e.kennung === "kopie0001" && e.absaetze[0].text === "Mein ungespeicherter Text.")).toBe(true));
       expect(screen.queryByTestId("entwurf-vergleich")).toBeNull();
-      expect(vergissEntwurf).toHaveBeenCalledWith("abcdefgh12345", "anna00001");
+      await waitFor(() => expect(vergissEntwurf).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
       expect(screen.getByText("Anna mahlt Korn."), "die Datei bleibt, wie sie ist").toBeTruthy();
     });
 

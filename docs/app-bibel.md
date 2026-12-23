@@ -179,6 +179,16 @@ diese neun Regeln ein:
   stehen, was danach geändert wurde. Wer einen Schritt baut, vergleicht beim
   Zurücknehmen mit dem Stand direkt nach dem Schritt, nie blind „alles wie
   vorher“ (E-071).
+  Auch die Änderung selbst beginnt mit dem Stand der Datei und nicht mit der
+  Anzeige. Änderungen am selben Baum oder an derselben Lese-Ecke laufen
+  nacheinander (`src/lib/reihe.ts`). Aus der Anzeige kommt nur, was der Befehl
+  ändert, nie die ganze Person oder der ganze Balken. Ließ sich nichts
+  zurücknehmen, wirft der Schritt einen Fehler (`UNVERAENDERT`): „Rückgängig
+  gemacht“ steht nur da, wenn es stimmt. Dasselbe gilt für Wiederholen.
+- **Eine Anmeldung, ein Stand:** Nach Sperren, Anmelden, einer anderen Ansicht
+  oder einem anderen Datenordner beginnt das Fenster leer. Was nach einer
+  Anfrage in den gemeinsamen Stand schreibt, fragt vorher `dieseAnmeldung()`
+  (`src/lib/anmelderunde.ts`), ob die Antwort noch gilt.
 - **Kaiserle** (0.4.6): täglich ein Ort und ein Charakter mit je 5 Versuchen, für alle dasselbe, Tageswechsel um Mitternacht deutscher Zeit. Lösung wird nur, was alle sehen dürfen, 50 Wörter im Haupttext hat und in mindestens drei anderen Artikeln offen erwähnt ist; ein Haken am Artikel schließt aus. Lösung und Ergebnisse der anderen gibt es erst, wenn das eigene Rätsel beendet ist, auch für die Spielleitung (E-178, E-179). Nur der neueste Tipp ist aufgeklappt und steht oben; die Spielleitung erscheint mit ihrem Anzeigenamen (E-189).
 - **KI-Export** (nur Spielleitung): Hauptartikel und Beiträge getrennt, dazu Stammbäume. Geheimes nur mit Haken und markiert (E-174, E-177).
 - **Tastenkürzel:** Was einen Inhalt ändert (Speichern, Rückgängig auf einer
@@ -192,7 +202,15 @@ diese neun Regeln ein:
   im Datenordner, verschlüsselt wie die Welt, und verschwindet erst nach
   erfolgreichem Speichern (E-071) oder nach 30 Tagen. Beim Verlassen des
   Editors und beim Schließen speichert die App; ungespeicherte Folien gehen
-  nur nach einer Rückfrage verloren (0.4.7).
+  nur nach einer Rückfrage verloren (0.4.7). Angefangene Notizen speichert sie
+  ebenso still, nur „Abbrechen“ verwirft sie. Ein Rettungsentwurf, nach dem die
+  App noch fragt, wird durch neue Arbeit nicht verdrängt. Der Editor schaut
+  nach ihm, bevor man schreiben kann. Lässt sich seine Datei gerade nicht
+  lesen, bleibt sie unberührt, und der Editor sagt es.
+- **Offene Seiten zeigen den heutigen Stand.** Nach Speichern, Löschen und
+  Zurückholen ruft der Code `stosseLesenAn(bereich)`; Artikel- und
+  Kategorieseiten laden dann neu. Ein offener Editor hört nicht darauf, nur auf
+  `stosseTextAn`, wenn sich sein eigener Text von außen ändert.
 - **„Kürzlich geändert“** zählt nur Titel, Text und Beiträge (E-071).
 
 ## 5. Weltdaten

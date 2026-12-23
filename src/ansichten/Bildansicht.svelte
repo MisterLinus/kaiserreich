@@ -9,8 +9,8 @@
   import { dateiUrl, fehlertext, sichereBild, type Bildmitte } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  type Props = { bereich: string; pfad: string; titel: string; ausschnitt?: Bildmitte | null; onschliessen: () => void };
-  let { bereich, pfad, titel, ausschnitt = null, onschliessen }: Props = $props();
+  type Props = { bereich: string; pfad: string; titel: string; ausschnitt?: Bildmitte | null; quadrat?: boolean; onschliessen: () => void };
+  let { bereich, pfad, titel, ausschnitt = null, quadrat = false, onschliessen }: Props = $props();
   const z = holeZustand();
 
   let voll = $state(false);
@@ -58,7 +58,7 @@
       {#if ganz}
         <img src={dateiUrl(pfad)} alt={titel} onclick={() => (voll = !voll)} />
       {:else}
-        <span class="ausschnitt"><img class="ausschnitt" src={dateiUrl(pfad)} alt={titel} style={bildlage(ausschnitt)} /></span>
+        <span class="ausschnitt" class:quadrat><img class="ausschnitt" src={dateiUrl(pfad)} alt={titel} style={bildlage(ausschnitt)} /></span>
       {/if}
     </div>
   </div>
@@ -118,6 +118,10 @@
     width: min(48rem, 100%, (100svh - 9rem) * 0.8);
     aspect-ratio: 4 / 5;
     box-shadow: var(--bildschleier-schatten);
+  }
+  .buehne span.ausschnitt.quadrat {
+    width: min(48rem, 100%, 100svh - 9rem);
+    aspect-ratio: 1;
   }
   .buehne img.ausschnitt {
     display: block;

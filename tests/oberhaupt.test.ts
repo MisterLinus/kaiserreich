@@ -73,7 +73,8 @@ beforeEach(() => {
 describe("Familienoberhaupt", () => {
   it("setzt die Spielleitung am Zahnrad, mit Krone, und nimmt es mit Strg+Z zurück", async () => {
     kern.lade.mockResolvedValue(baum(null));
-    kern.speichere.mockImplementationOnce(async () => void kern.lade.mockResolvedValue(baum("bert00001")));
+    const speichere = async (_b: string, _k: string, b: Stammbaum) => void kern.lade.mockResolvedValue(baum(b.oberhaupt ?? null));
+    kern.speichere.mockImplementationOnce(speichere).mockImplementationOnce(speichere);
     const z = zustand("admin");
     render(MitSeite, { zustand: z, seite: "stammbaum:bereich1:baum00001" });
     await fireEvent.click(await screen.findByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));

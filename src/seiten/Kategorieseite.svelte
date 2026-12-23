@@ -18,7 +18,7 @@
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import { ausFreigabe } from "../lib/freigaben.svelte";
   import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, setzeSichten, type Freigabe, type Kurz, type Liste, type Merkmale, type Sortierung } from "../lib/kern";
-  import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, lesestand, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -84,6 +84,7 @@
 
   $effect(() => {
     void runde;
+    void lesestand(bereich);
     void weltjahr.stand;
     const anfrage = { kategorie, unter, merkmale: $state.snapshot(merkmale), sortierung, seite, je_seite: jeSeite };
     let aktuell = true;
