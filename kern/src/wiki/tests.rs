@@ -1422,7 +1422,22 @@ fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
     assert!(ehen!().is_empty());
     let w = wiki!();
     w.knuepfe_neu(&baum, "kurt00001", "ehe", "berta0001", None, false, None, Some(zeit.clone())).unwrap();
-    assert_eq!(ehen!(), [("kurt00001".to_string(), false, Some(zeit))]);
+    assert_eq!(ehen!(), [("kurt00001".to_string(), false, Some(zeit.clone()))]);
+    // Zwei Ehen derselben Personen behalten beim Umstellen beide Zeiträume.
+    let zweite = Zeitraum::von_bis(Some(Weltdatum::jahr(1240)), None);
+    let w = wiki!();
+    w.aendere_artikel("berta0001", |a| {
+        let ziel = Kennung::parse("kurt00001").unwrap();
+        a.kopf.beziehungen.push(crate::artikel::kopf::Beziehung { art: "ehe".into(), ziel, name: None, zeit: Some(zweite.clone()), sicht: None });
+        true
+    })
+    .unwrap();
+    v.aktualisiere().unwrap();
+    let w = wiki!();
+    w.knuepfe(&baum, "kurt00001", "ehe", "berta0001", None, true).unwrap();
+    v.aktualisiere().unwrap();
+    let ehen: Vec<_> = v.finde_str("kurt00001").unwrap().such.beziehungen.iter().filter(|b| b.art == "ehe").map(|b| (b.zeit.clone(), b.sicht.is_some())).collect();
+    assert_eq!(ehen, [(Some(zeit), true), (Some(zweite), true)]);
     let w = wiki!();
     w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap();
     let w = wiki!();

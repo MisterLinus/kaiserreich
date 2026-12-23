@@ -22,6 +22,7 @@
   } from "../lib/kern";
   import { lesestand, praesentationsnamen, praesentationsseite } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
+  import { grundform } from "../lib/grundform";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -140,7 +141,8 @@
     void ordne(`Ordner „${name}“ angelegt`, (o) => ({ ...o, ordner: [...o.ordner, { name, praesentationen: [] }] }));
   }
 
-  const gleicherName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  // Wie im Kern: Der legte gleich benannte Ordner sonst zusammen.
+  const gleicherName = (a: string, b: string) => grundform(a.trim()) === grundform(b.trim());
 
   function benenneOrdner(alt: string, feld: HTMLInputElement) {
     const name = feld.value.trim();

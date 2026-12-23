@@ -106,6 +106,15 @@ describe("Präsentationen für Spieler", () => {
     expect(z.notiz).toContain("gibt es schon");
     expect(feld.value).toBe("Karten");
     expect(speicherePraesentationsordnung).not.toHaveBeenCalled();
+    // Der Kern hält auch Umlaute und Akzente für gleich.
+    await fireEvent.change(feld, { target: { value: "Sítzüngen" } });
+    expect(feld.value).toBe("Karten");
+    expect(speicherePraesentationsordnung).not.toHaveBeenCalled();
+    const neu = screen.getByRole("textbox", { name: "Name des neuen Ordners" });
+    await fireEvent.input(neu, { target: { value: "Kärten" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Ordner anlegen" }));
+    expect(z.notiz).toContain("„Kärten“ gibt es schon");
+    expect(speicherePraesentationsordnung).not.toHaveBeenCalled();
     await fireEvent.change(feld, { target: { value: "Pläne" } });
     await waitFor(() => expect(speicherePraesentationsordnung).toHaveBeenCalledTimes(1));
     expect(vi.mocked(speicherePraesentationsordnung).mock.calls[0][1].ordner.map((o) => o.name)).toEqual(["Sitzungen", "Pläne"]);

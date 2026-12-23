@@ -11,7 +11,8 @@ vi.mock("../lib/kern", async (original) => ({
   ladeFeedbackausgang: vi.fn(),
 }));
 const melde = vi.fn();
-vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => ({ melde }) }));
+const wer = vi.hoisted(() => ({ konto: "anna" }));
+vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => ({ melde, schutz: { spieler: { konto: wer.konto } } }) }));
 
 import FeedbackFenster from "./FeedbackFenster.svelte";
 import { ladeFeedbackausgang, nimmBildschirmfotoAuf, sendeFeedback, verwirfFeedbackentwurf } from "../lib/kern";
@@ -88,5 +89,37 @@ describe("Feedback an die Spielleitung (Schritt 12g)", () => {
     await fireEvent.click(screen.getAllByRole("button", { name: "Abbrechen" }).at(-1)!);
     expect(verwirfFeedbackentwurf).toHaveBeenCalled();
     expect(zu).toHaveBeenCalled();
+  });
+
+  it("hebt den Text auf, wenn die Anmeldung mittendrin endet, nur für dasselbe Konto (0.4.9)", async () => {
+    const feld = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+    const auf = () => render(FeedbackFenster, { seite: "Hafen", version: "0.4.9", onschliessen: vi.fn() });
+    let f = auf();
+    await fireEvent.click(screen.getByLabelText("Wunsch"));
+    await fireEvent.input(feld(), { target: { value: "Halb fertig" } });
+    f.unmount();
+
+    wer.konto = "bert";
+    f = auf();
+    expect(feld().value, "ein anderes Konto sieht nichts davon").toBe("");
+    f.unmount();
+
+    wer.konto = "anna";
+    f = auf();
+    expect(feld().value).toBe("Halb fertig");
+    expect((screen.getByLabelText("Wunsch") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/angefangener Text ist noch da/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Senden" }));
+    await waitFor(() => expect(sendeFeedback).toHaveBeenCalled());
+    f.unmount();
+
+    f = auf();
+    expect(feld().value, "Gesendetes kommt nicht wieder").toBe("");
+    await fireEvent.input(feld(), { target: { value: "Doch nicht" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Verwerfen" }));
+    f.unmount();
+    auf();
+    expect(feld().value, "Verworfenes auch nicht").toBe("");
   });
 });

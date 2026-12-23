@@ -140,7 +140,8 @@ pub struct Linienart {
 #[derive(Debug, Default)]
 struct Geloest {
     geheim: bool,
-    zeit: Option<Zeitraum>,
+    /// Jeder Zeitraum einmal, etwa bei zwei Ehen derselben Personen.
+    zeiten: Vec<Zeitraum>,
 }
 
 /// Der Schlüssel einer Linie, unabhängig davon, von welcher Seite sie
@@ -512,9 +513,12 @@ impl Wiki<'_> {
             })?;
         } else {
             let ziel = Kennung::parse(nach)?;
-            let zeit = alt.and_then(|a| a.zeit).or(zeit);
+            let mut zeiten: Vec<_> = alt.map(|a| a.zeiten).unwrap_or_default().into_iter().map(Some).collect();
+            if zeiten.is_empty() {
+                zeiten.push(zeit);
+            }
             self.aendere_artikel(von, |a| {
-                a.kopf.beziehungen.push(Beziehung { art: art.into(), ziel, name, zeit, sicht });
+                a.kopf.beziehungen.extend(zeiten.into_iter().map(|zeit| Beziehung { art: art.into(), ziel: ziel.clone(), name: name.clone(), zeit, sicht: sicht.clone() }));
                 true
             })?;
         }
@@ -533,8 +537,8 @@ impl Wiki<'_> {
         let mut merke = |sicht: Option<&Sicht>, zeit: Option<&Zeitraum>| {
             let g = gefunden.get_or_insert_default();
             g.geheim |= sicht.is_some_and(|s| *s != Sicht::Alle);
-            if g.zeit.is_none() {
-                g.zeit = zeit.cloned();
+            if let Some(z) = zeit.filter(|z| !g.zeiten.contains(z)) {
+                g.zeiten.push(z.clone());
             }
         };
         for traeger in [von, nach] {

@@ -1,3 +1,9 @@
+<script module lang="ts">
+  /** Angefangenes je Konto, wenn die Anmeldung mitten im Schreiben endet.
+      Liegt nur im Speicher der App und nur für dasselbe Konto. */
+  const angefangen = new Map<string, { art: Feedbackart; text: string }>();
+</script>
+
 <script lang="ts">
   // Feedback an die Spielleitung (Schritt 12g), nur für Spieler: Art, Text
   // und bis zu fünf Bilder. „Bildschirmfoto der App“ nimmt die App auf, wie
@@ -6,7 +12,7 @@
   // Version und geöffnete Seite gehen von selbst mit, der Fehlerbericht nur
   // mit Häkchen (ab Werk aus, E-125). Alles geht mit dem Kontoschlüssel
   // verschlossen hinaus; ohne Netz wartet es und geht später.
-  import { tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import {
@@ -27,8 +33,19 @@
   let { seite, version, onschliessen }: { seite: string; version: string; onschliessen: () => void } = $props();
   const z = holeZustand();
 
-  let art = $state<Feedbackart>("fehler");
-  let text = $state("");
+  const konto = untrack(() => z.schutz?.spieler?.konto ?? "");
+  const vorher = angefangen.get(konto);
+  angefangen.delete(konto);
+  // Seine Bilder sind nicht mehr dabei; im Kern sollen sie nicht mitzählen.
+  if (vorher) verwirfFeedbackentwurf().catch(() => {});
+
+  let art = $state<Feedbackart>(vorher?.art ?? "fehler");
+  let text = $state(vorher?.text ?? "");
+  /** Gesendet oder verworfen: Dann bleibt nichts aufgehoben. */
+  let erledigt = false;
+  onDestroy(() => {
+    if (konto && !erledigt && text.trim()) angefangen.set(konto, { art, text });
+  });
   let bericht = $state(false);
   let bilder = $state<Entwurfsbild[]>([]);
   let fehler = $state<string | null>(null);
@@ -124,6 +141,7 @@
   }
 
   function verwirf() {
+    erledigt = true;
     verwirfFeedbackentwurf().catch(() => {});
     onschliessen();
   }
@@ -140,6 +158,8 @@
         bericht,
         bilder.map((b) => b.id),
       );
+      erledigt = true;
+      angefangen.delete(konto);
       z.melde(a.gesendet ? "Danke! Dein Feedback ist bei der Spielleitung angekommen." : "Danke! Dein Feedback ist gespeichert und geht hinaus, sobald der Server erreichbar ist.");
       onschliessen();
     } catch (f) {
@@ -166,6 +186,8 @@
 >
   <div class="fenster" role="dialog" aria-modal="true" aria-labelledby="feedback-titel">
     <h2 id="feedback-titel">Feedback an die Spielleitung</h2>
+
+    {#if vorher}<p class="leise klein" role="status">Dein angefangener Text ist noch da. Bilder hänge bitte neu an.</p>{/if}
 
     <fieldset class="arten">
       <legend>Worum geht es?</legend>
