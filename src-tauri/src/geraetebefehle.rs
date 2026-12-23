@@ -220,8 +220,6 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         struct Fernbund {
             version: u64,
             bund: Option<String>,
-            #[serde(default)]
-            stamm: Option<String>,
         }
         let b2 = b.clone();
         let (s, t) = l.netz(move |f, _| f.rufe_roh("GET", "/admin/geraete/bund", b2, None))?;
@@ -230,7 +228,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             None => Bund::default(),
             Some(t) => gs.oeffne_bund(t).ok_or_else(|| Fehler::Dienst { grund: FREMDER_SCHLUESSEL.into() })?,
         };
-        l.daten.beachte_ruecksprung(f.version, f.stamm.as_deref(), &l.wache)?;
+        l.daten.beachte_ruecksprung(f.version, &l.wache)?;
         let plan = l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund, &l.wache)?;
         aus.zu_gross = plan.zu_gross.clone();
         aus.unlesbar = plan.unlesbar.clone();
@@ -316,8 +314,7 @@ fn sende_kasten(l: &Lage) -> Result<bool, Fehler> {
 fn hat_fremdes(l: &Lage) -> Result<bool, Fehler> {
     let (s, t) = l.fern.rufe_roh("GET", "/admin/geraete/stand", bearer(&l.zugang), None)?;
     let v: Value = antwort(s, &t)?;
-    let basis = l.daten.geraetebasis();
-    Ok(v["version"].as_u64().unwrap_or(0) != basis.version || v["stamm"].as_str() != basis.stamm.as_deref() || !l.daten.geraeteabgleich_eingerichtet())
+    Ok(v["version"].as_u64().unwrap_or(0) != l.daten.geraetebasis().version || !l.daten.geraeteabgleich_eingerichtet())
 }
 
 impl Geraetelage {

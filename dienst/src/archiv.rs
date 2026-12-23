@@ -125,7 +125,7 @@ pub fn ist_leer(wurzel: &Path) -> bool {
 }
 
 /// Hierhin wird ausgepackt. Was hier liegt, ist vielleicht unvollständig.
-pub fn auspackort(wurzel: &Path) -> PathBuf {
+fn auspackort(wurzel: &Path) -> PathBuf {
     wurzel.with_extension("zurueck")
 }
 

@@ -246,8 +246,7 @@ impl Fern {
 
     /// Für die Cloud (Schritt 12e): Status und Antwort, ohne sie zu deuten.
     /// Ein Konflikt (409) ist dort kein Fehler, sondern heißt: erst
-    /// zusammenführen. `X-Kaiserreich-Stamm` sagt dem Dienst, dass diese App
-    /// einen zurückgespielten Stand erkennt.
+    /// zusammenführen.
     pub(crate) fn rufe_roh(
         &self,
         methode: &str,
@@ -260,7 +259,6 @@ impl Fern {
             self.agent
                 .get(&adresse)
                 .header("X-Kaiserreich-Version", &self.version)
-                .header("X-Kaiserreich-Stamm", "1")
                 .header("Authorization", &anmeldung)
                 .call()
                 .map_err(weg)?
@@ -276,7 +274,6 @@ impl Fern {
                 self.agent.post(&adresse)
             }
                 .header("X-Kaiserreich-Version", &self.version)
-                .header("X-Kaiserreich-Stamm", "1")
                 .header("Authorization", &anmeldung)
                 .header("Content-Type", "application/json")
                 .send(koerper)

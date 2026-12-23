@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 /// Was der Dienst über sich festhält, außerhalb der gesicherten Daten.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -87,9 +87,6 @@ pub(crate) struct Lage {
     betrieb: Arc<tokio::sync::RwLock<()>>,
     /// Wahr, solange eine Rück-Sicherung zurückgespielt wird.
     spielt_zurueck: AtomicBool,
-    /// Wahr, sobald eine Rück-Sicherung geprüft bereitliegt: Wer dann noch
-    /// etwas empfängt, bricht ab, damit das Einsetzen nicht warten muss.
-    schluss: watch::Sender<bool>,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -133,7 +130,6 @@ pub async fn laufe(
         raetsel: std::sync::Mutex::new(()),
         betrieb: Arc::new(tokio::sync::RwLock::new(())),
         spielt_zurueck: AtomicBool::new(false),
-        schluss: watch::Sender::new(false),
     });
     let fuers_aufraeumen = Arc::downgrade(&lage);
     tokio::spawn(async move {
@@ -186,8 +182,6 @@ pub(crate) struct Anfrage {
     pub(crate) methode: String,
     pub(crate) pfad: String,
     pub(crate) kopf: HashMap<String, String>,
-    /// Siehe [`Lage::schluss`].
-    schluss: watch::Receiver<bool>,
 }
 
 impl Anfrage {
@@ -198,22 +192,6 @@ impl Anfrage {
             .unwrap_or("")
     }
 
-    /// Trägt ein Stand die Kennung eines Zurückspielens, muss die App damit
-    /// umgehen können. Eine vor 0.4.9 löschte sonst, was diesem Stand fehlt.
-    pub(crate) fn pruefe_stamm(&self, stamm: Option<&str>) -> Result<(), Antwort> {
-        if stamm.is_none() || self.kopf.contains_key("x-kaiserreich-stamm") {
-            return Ok(());
-        }
-        Err(Antwort::json(
-            426,
-            &serde_json::json!({
-                "fehler": "Der Server steht auf einem zurückgespielten Stand. Bitte erst die App aktualisieren.",
-                "art": "veraltet",
-                "mindestversion": "0.4.9",
-            }),
-        ))
-    }
-
     fn hat_koerper(&self) -> bool {
         self.kopf.contains_key("content-length") || self.kopf.contains_key("transfer-encoding")
     }
@@ -221,7 +199,6 @@ impl Anfrage {
 
 async fn lies_kopf(
     leser: &mut BufReader<impl AsyncRead + Unpin>,
-    schluss: watch::Receiver<bool>,
 ) -> std::io::Result<Option<Anfrage>> {
     let mut zeilen = Vec::new();
     let mut gesamt = 0;
@@ -257,7 +234,6 @@ async fn lies_kopf(
         methode,
         pfad,
         kopf,
-        schluss,
     }))
 }
 
@@ -265,7 +241,7 @@ async fn verbindung(lage: &Lage, strom: TcpStream) -> std::io::Result<()> {
     let (lesen, mut schreiben) = strom.into_split();
     let mut leser = BufReader::new(lesen);
     let Ok(Ok(Some(anfrage))) =
-        tokio::time::timeout(Duration::from_secs(20), lies_kopf(&mut leser, lage.schluss.subscribe())).await
+        tokio::time::timeout(Duration::from_secs(20), lies_kopf(&mut leser)).await
     else {
         return Ok(());
     };
@@ -506,32 +482,8 @@ async fn nicht_ewig<T>(warten: impl std::future::Future<Output = std::io::Result
 }
 
 /// Liest den Körper einer Anfrage in eine Datei, mit `Content-Length` oder
-/// in Stücken. Endet mit [`std::io::ErrorKind::ConnectionAborted`], sobald
-/// eine Rück-Sicherung eingesetzt wird.
+/// in Stücken.
 pub(crate) async fn koerper_nach(
-    anfrage: &Anfrage,
-    leser: &mut BufReader<impl AsyncRead + Unpin>,
-    ziel: &mut impl Write,
-) -> std::io::Result<()> {
-    let mut schluss = anfrage.schluss.clone();
-    let mut schluss = std::pin::pin!(schluss.wait_for(|s| *s));
-    let mut lesen = std::pin::pin!(koerper_ganz(anfrage, leser, ziel));
-    std::future::poll_fn(|cx| {
-        if let std::task::Poll::Ready(e) = lesen.as_mut().poll(cx) {
-            return std::task::Poll::Ready(e);
-        }
-        schluss.as_mut().poll(cx).map(|_| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::ConnectionAborted,
-                "Der Server spielt gerade eine Rück-Sicherung zurück.",
-            ))
-        })
-    })
-    .await
-}
-
-/// Wie [`koerper_nach`], liest aber in jedem Fall zu Ende.
-async fn koerper_ganz(
     anfrage: &Anfrage,
     leser: &mut BufReader<impl AsyncRead + Unpin>,
     ziel: &mut impl Write,
@@ -584,12 +536,11 @@ async fn koerper_ganz(
 }
 
 /// Gilt, solange eine Rück-Sicherung zurückgespielt wird.
-struct Zurueckspielen<'a>(&'a Lage);
+struct Zurueckspielen<'a>(&'a AtomicBool);
 
 impl Drop for Zurueckspielen<'_> {
     fn drop(&mut self) {
-        self.0.schluss.send_replace(false);
-        self.0.spielt_zurueck.store(false, Ordering::SeqCst);
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -621,7 +572,7 @@ async fn betritt(
     }
     if anfrage.hat_koerper() {
         // Sonst bricht die Verbindung ab, bevor die Antwort ankommt.
-        let _ = koerper_ganz(anfrage, leser, &mut Hoechstens(1024 * 1024)).await;
+        let _ = koerper_nach(anfrage, leser, &mut Hoechstens(1024 * 1024)).await;
     }
     Err(Antwort::fehler(503, "Der Server spielt gerade eine Rück-Sicherung zurück. Bitte versuche es gleich noch einmal."))
 }
@@ -642,17 +593,17 @@ async fn zurueckspielen(
     if !ersetzen && !archiv::ist_leer(&e.daten) {
         // Den Körper trotzdem lesen, sonst bricht die Verbindung ab, bevor
         // die Antwort ankommt.
-        let _ = koerper_ganz(anfrage, leser, &mut std::io::sink()).await;
+        let _ = koerper_nach(anfrage, leser, &mut std::io::sink()).await;
         return Antwort::fehler(
             409,
             "Der Dienst hat schon Daten. Zurückgespielt wird nur auf einen leeren Dienst.",
         );
     }
     if lage.spielt_zurueck.swap(true, Ordering::SeqCst) {
-        let _ = koerper_ganz(anfrage, leser, &mut std::io::sink()).await;
+        let _ = koerper_nach(anfrage, leser, &mut std::io::sink()).await;
         return Antwort::fehler(503, "Es wird schon eine Rück-Sicherung zurückgespielt.");
     }
-    let _laeuft = Zurueckspielen(lage);
+    let _laeuft = Zurueckspielen(&lage.spielt_zurueck);
     // Erst ganz empfangen, dann prüfen und auspacken.
     let tmp = archiv::empfangsort(&e.daten);
     let ergebnis = async {
@@ -660,7 +611,7 @@ async fn zurueckspielen(
             std::fs::create_dir_all(o)?;
         }
         let mut datei = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-        koerper_ganz(anfrage, leser, &mut datei).await?;
+        koerper_nach(anfrage, leser, &mut datei).await?;
         datei.flush()
     }
     .await;
@@ -686,21 +637,11 @@ async fn zurueckspielen(
         Ok(n) => n,
         Err(f) => return Antwort::fehler(400, &f.to_string()),
     };
-    // Neue Anfragen kommen nicht mehr herein; die letzten laufen aus. Wer noch
-    // sendet, bricht ab und versucht es später wieder.
-    lage.schluss.send_replace(true);
+    // Neue Anfragen kommen nicht mehr herein; die letzten laufen aus.
     let Ok(_allein) = tokio::time::timeout(WARTEN_HOECHSTENS, lage.betrieb.write()).await else {
         archiv::verwirf(&e.daten);
         return Antwort::fehler(503, "Der Server ist noch mit anderen Anfragen beschäftigt. Es wurde nichts geändert.");
     };
-    let neu = archiv::auspackort(&e.daten);
-    let stamm = format!("{}-{}", jetzt(), crate::konten::zufall_hex::<8>());
-    if let Err(f) = crate::cloud::nach_ruecksicherung(&e.daten, &neu, &stamm)
-        .and_then(|()| crate::geraete::nach_ruecksicherung(&e.daten, &neu, &stamm))
-    {
-        archiv::verwirf(&e.daten);
-        return Antwort::fehler(500, &format!("Es wurde nichts geändert: {f}"));
-    }
     let beiseite = match archiv::setze_ein(&e.daten, ersetzen, jetzt()) {
         Ok(b) => b,
         Err(f) if f.kind() == std::io::ErrorKind::AlreadyExists => return Antwort::fehler(409, &f.to_string()),

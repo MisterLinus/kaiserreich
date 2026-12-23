@@ -265,23 +265,6 @@ pub fn fuehre_zusammen(basis: &Cloudstand, lokal: &Cloudstand, fern: &Cloudstand
     Cloudstand { ecken, einstellungen }.geordnet()
 }
 
-/// Der Teil von `basis`, der auch in `fern` so steht. Wurde der Server auf
-/// einen älteren Stand zurückgesetzt, ist nur das noch gemeinsam: Was dort
-/// fehlt oder anders ist, hat kein anderes Gerät gelöscht oder geändert.
-pub fn noch_gemeinsam(basis: &Cloudstand, fern: &Cloudstand) -> Cloudstand {
-    let mut b = basis.clone();
-    let leer = LeseEcke::default();
-    for (k, e) in &mut b.ecken {
-        let f = fern.ecken.get(k).unwrap_or(&leer);
-        e.favoriten.retain(|x| f.favoriten.contains(x));
-        e.spitznamen.retain(|k, n| f.spitznamen.get(k) == Some(n));
-        e.ordner.retain(|o| f.ordner.contains(o));
-        e.notizen.retain(|n| f.notizen.contains(n));
-    }
-    b.einstellungen.retain(|k, w| fern.einstellungen.get(k) == Some(w));
-    b
-}
-
 // ---------- Verpacken ----------
 
 /// Der Schlüssel für die Notizen „Nur für mich“, verschlossen mit dem
@@ -464,9 +447,6 @@ pub struct Basis {
     /// hat: Dann gilt ein „aus“ beim Dienst als veraltet.
     #[serde(default)]
     pub eingeschaltet: bool,
-    /// Aus welchem Zurückspielen auf dem Server das Fach kam, sonst nichts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stamm: Option<String>,
 }
 
 /// Der Schlüssel für „Nur für mich“ auf diesem Gerät.
