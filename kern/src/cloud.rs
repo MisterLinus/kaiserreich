@@ -656,7 +656,19 @@ impl Datenordner {
         Some((s?, d.fach))
     }
 
+    /// Ist es ein anderer Schlüssel als bisher, zählen „Nur für mich“ nicht
+    /// mehr als gemeinsamer Stand: Was mit dem neuen in der Cloud liegt, kennt
+    /// die Notizen von hier vielleicht nicht, und sie gälten sonst als
+    /// gelöscht. Der nächste Abgleich vereint dann nur.
     pub fn speichere_privatschluessel(&self, schluessel: &Schluessel, fach: Option<&Privatfach>) -> Ergebnis<()> {
+        if !self.privatschluessel().is_some_and(|(p, _)| p.ist_gleich(schluessel)) {
+            // Zuerst der Stand, dann der Schlüssel: So schadet kein Abbruch.
+            let mut basis = self.cloudbasis()?;
+            if !basis.stand.private().is_empty() {
+                basis.stand = basis.stand.ohne_private();
+                self.speichere_cloudbasis(&basis)?;
+            }
+        }
         self.schreibe_json(PRIVAT, &Privatdatei { schluessel: hex(schluessel.bytes()), fach: fach.cloned() })
     }
 

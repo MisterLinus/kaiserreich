@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ablage;
 use crate::archiv;
-use crate::cloud::{self, Cloudschluessel, Wer};
+use crate::cloud::{self, Cloudschluessel, Privatfach, Wer};
 use crate::datenordner::{Arbeitsbereich, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
@@ -457,6 +457,20 @@ impl Datenordner {
             .collect()
     }
 
+    /// Die Fächer für „Nur für mich“ in den aufgehobenen Kopien, soweit sich
+    /// die Kopie selbst öffnen lässt. Nach „Passwort vergessen“ bleibt der
+    /// Kontoschlüssel gleich; dann führt nur dieses Fach zum alten Passwort.
+    fn faecher_der_kopien(&self, konto: &Kennung, jetzige: SchluesselId) -> Vec<Privatfach> {
+        let merker = self.lies_merker(&self.wurzel.join(MERKER));
+        let alte = merker.iter().flat_map(|m| m.schluessel.values()).filter_map(|s| Schluessel::aus(&aus_hex(s)?));
+        let bunde: Vec<Cloudschluessel> = krypto::bekannter_schluessel(&jetzige)
+            .into_iter()
+            .chain(alte)
+            .map(|haupt| Cloudschluessel { wer: Wer::Spieler(konto.clone()), haupt: Some(haupt), privat: None })
+            .collect();
+        self.fachkopien(konto).iter().filter_map(|(_, k)| bunde.iter().find_map(|b| b.entpacke(true, &k.daten))?.fach).collect()
+    }
+
     /// Versucht aufgehobene Fächer aus der Cloud mit den alten Schlüsseln und
     /// übernimmt Notizen und Favoriten daraus.
     fn oeffne_fachkopien(&self, konto: &Kennung, bund: &Bund, altes: Option<&str>) -> Ergebnis<usize> {
@@ -511,14 +525,16 @@ impl Datenordner {
             let ecken = archiv::sammle(&ordner, &|_| false).unwrap_or_default().iter().filter(|d| ist_leseecke(&d.rel) && d.rel.ends_with(&nutzer)).count();
             aus.dateien += ecken;
         }
-        aus.oeffenbar = self.alte_kontodateien().iter().any(|t| konten::akte_angaben(t).is_some_and(|(k, _)| k == konto));
+        aus.oeffenbar = self.alte_kontodateien().iter().any(|t| konten::akte_angaben(t).is_some_and(|(k, _)| k == konto))
+            || !self.faecher_der_kopien(&konto, jetzige).is_empty();
         (aus.dateien > 0).then_some(aus)
     }
 
     /// Öffnet später mit dem alten Passwort, was beiseiteliegt.
     pub fn oeffne_alte_daten(&self, altes: &str) -> Ergebnis<Schluesselwechsel> {
-        let (konto, _) = self.eigenes_spielerkonto().ok_or_else(|| Fehler::KeinSpielerordner(self.wurzel.clone()))?;
-        let passt = self.alte_kontodateien().iter().any(|t| konten::schluessel_aus_akte(t, altes).is_some_and(|(k, _, _)| k == konto));
+        let (konto, generation) = self.eigenes_spielerkonto().ok_or_else(|| Fehler::KeinSpielerordner(self.wurzel.clone()))?;
+        let passt = self.alte_kontodateien().iter().any(|t| konten::schluessel_aus_akte(t, altes).is_some_and(|(k, _, _)| k == konto))
+            || self.faecher_der_kopien(&konto, schluessel_id(&konto, generation)).iter().any(|f| f.oeffne(altes).is_some());
         if !passt {
             return Err(Fehler::FalschesPasswort);
         }

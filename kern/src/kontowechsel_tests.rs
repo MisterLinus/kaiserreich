@@ -301,3 +301,44 @@ fn ein_fach_aus_der_cloud_oeffnet_spaeter_der_alte_schluessel() {
     assert_eq!(f.texte(), vec![GEHEIM, "nur in der Cloud"]);
     assert_eq!(f.spieler.alte_daten(), None);
 }
+
+#[test]
+fn ein_anderer_schluessel_fuer_private_notizen_macht_den_gemeinsamen_stand_nicht_zum_loeschgrund() {
+    let f = fall();
+    let ecke = LeseEcke { notizen: vec![notiz("p", GEHEIM), Notiz { fuer_admin: true, ..notiz("s", "für die Spielleitung") }], ..LeseEcke::default() };
+    let stand = cloud::Cloudstand { ecken: BTreeMap::from([("welt".to_string(), ecke)]), einstellungen: BTreeMap::new() };
+    f.spieler.speichere_cloudbasis(&cloud::Basis { version: 7, stand: stand.clone(), ..Default::default() }).unwrap();
+    // Derselbe Schlüssel mit neuem Fach ändert nichts daran.
+    let (p, _) = f.spieler.privatschluessel().unwrap();
+    f.spieler.speichere_privatschluessel(&p, None).unwrap();
+    assert_eq!(f.spieler.cloudbasis().unwrap().stand, stand);
+    // Ein anderer schon: Die private Notiz zählt nicht mehr als gemeinsam.
+    f.spieler.speichere_privatschluessel(&Schluessel::neu(), None).unwrap();
+    let b = f.spieler.cloudbasis().unwrap();
+    assert_eq!((b.version, b.stand), (7, stand.ohne_private()));
+}
+
+#[test]
+fn eine_kopie_aus_der_cloud_oeffnet_das_alte_passwort_auch_ohne_alte_kontodatei() {
+    let f = fall();
+    let haupt = krypto::bekannter_schluessel(&f.id(0)).unwrap();
+    let p = Schluessel::neu();
+    let fach = Privatfach::neu(&p, "Noch früheres Passwort", crate::krypto::Kosten::PROBE).unwrap();
+    let id = f.welt().angaben.id.als_str().to_string();
+    let mit = Cloudschluessel { wer: Wer::Spieler(f.konto.clone()), haupt: Some(haupt), privat: Some((p, fach)) };
+    let ecke = LeseEcke { notizen: vec![notiz("n9", "nur in der Cloud")], ..LeseEcke::default() };
+    let stand = cloud::Cloudstand { ecken: BTreeMap::from([(id, ecke)]), einstellungen: BTreeMap::new() };
+    let (_, daten) = mit.packe(&stand, true).unwrap();
+    f.spieler.hebe_cloudfach_auf(&f.konto, 4, &daten).unwrap();
+    assert_eq!(f.spieler.alte_daten(), Some(AlteDaten { dateien: 1, oeffenbar: true }));
+    assert!(matches!(f.spieler.oeffne_alte_daten(ALT), Err(Fehler::FalschesPasswort)));
+    assert_eq!(f.alte_dateien(), vec!["cloud/4.json"], "ein falsches Passwort ändert nichts");
+    f.spieler.oeffne_alte_daten("Noch früheres Passwort").unwrap();
+    assert_eq!(f.texte(), vec![GEHEIM, "nur in der Cloud"]);
+    assert_eq!(f.spieler.alte_daten(), None);
+    // Eine Kopie, die niemand mehr öffnen kann, gibt sich nicht als offen aus.
+    let fremd = Cloudschluessel { haupt: Some(Schluessel::neu()), ..mit };
+    let (_, daten) = fremd.packe(&stand, true).unwrap();
+    f.spieler.hebe_cloudfach_auf(&f.konto, 5, &daten).unwrap();
+    assert_eq!(f.spieler.alte_daten(), Some(AlteDaten { dateien: 1, oeffenbar: false }));
+}

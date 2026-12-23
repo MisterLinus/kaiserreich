@@ -650,6 +650,14 @@ alte-daten/
                              konnte, bevor es einen neuen hochlud
 ```
 
+Nach „Passwort vergessen“ mit Rückhol-Code oder Mail bleibt der Kontoschlüssel
+gleich. Auf einem neuen Gerät geht aber „Nur für mich“ aus der Cloud nicht auf:
+Die App hebt die verschlossene Kopie auf und beginnt dort mit einem neuen
+Schlüssel. Auch diese Kopie öffnet das alte Passwort unter „Mein Konto“.
+Übernimmt ein anderes Gerät den neuen Schlüssel, streicht es „Nur für mich“ aus
+seinem letzten gemeinsamen Stand. Der nächste Abgleich vereint dann beide
+Seiten, statt etwas zu löschen.
+
 Eine Datei, die sich nicht lesen lässt, ersetzt die App nie durch eine leere.
 Antwortet der Server auf die Annahme einer Einladung mit Nein oder gar nicht,
 bleibt ein vorhandener Ordner, wie er war.

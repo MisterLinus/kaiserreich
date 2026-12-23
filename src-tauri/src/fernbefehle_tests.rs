@@ -254,3 +254,80 @@ fn ohne_sitzung_beim_server_laesst_sich_am_konto_nichts_aendern() {
     tritt_ein(&z, &s.daten, a, Some(&brief.sitzung), ALT, None);
     assert!(pruefe_sitzung(&z).is_ok() && !lage(&z).unwrap().server_da);
 }
+
+/// Passwort vergessen auf einem frischen Gerät, mit Rückhol-Code oder mit dem
+/// Code aus der Mail. Der Kontoschlüssel bleibt, aber „Nur für mich“ geht dort
+/// nicht auf. Auf dem alten PC darf davon nichts verschwinden.
+#[test]
+fn passwort_vergessen_auf_einem_neuen_geraet_loescht_keine_privaten_notizen() {
+    for per_mail in [false, true] {
+        let w = starte();
+        let (s, z) = bena(&w, true);
+        schreibe(&s.daten, "n1b", "noch eine private");
+        gleiche_ab(&z, jetzt()).unwrap().unwrap();
+        let d2 = Datenordner::neu(w._tmp.path().join("pc2-daten"));
+        let (a2, brief, zweiter) = if per_mail {
+            fk::setze_email(&w.fern(), &s.sitzung, "bena@example.org").unwrap();
+            fk::fordere_reset_an(&w.fern(), "bena").unwrap();
+            let mail = std::fs::read_dir(w._tmp.path().join("briefkasten")).unwrap().flatten().next().unwrap().path();
+            let mail = std::fs::read_to_string(mail).unwrap();
+            let code = mail.lines().find_map(|z| z.strip_prefix("Dein Code: ")).unwrap();
+            let (a, b) = fk::setze_zurueck(&w.fern(), &d2, "bena", code, None, NEU, K, jetzt()).unwrap();
+            (a, b, None)
+        } else {
+            let (geheimnis, _) = s.daten.beginne_spieler_zweifaktor(&s.kennung).unwrap();
+            let schritt = jetzt() / 30;
+            let totp = |schritt| format!("{:06}", kaiserreich_dienst::konten::totp(&geheimnis, schritt));
+            let codes = fk::richte_zweifaktor_ein(&w.fern(), &s.daten, &s.sitzung, &s.anmeldung, &geheimnis, &totp(schritt), jetzt()).unwrap();
+            let (a, b) = fk::hole_zurueck(&w.fern(), &d2, "bena", &codes[0], Some(&totp(schritt + 1)), NEU, K, jetzt()).unwrap();
+            (a, b, Some(codes[1].clone()))
+        };
+        assert!(a2.schluessel.ist_gleich(&s.anmeldung.schluessel), "der Kontoschlüssel bleibt");
+        let z2 = app(&w, &d2, "pc2");
+        tritt_ein(&z2, &d2, a2.clone(), Some(&brief.sitzung), NEU, None);
+        w.hole(&Spieler { daten: d2.clone(), sitzung: brief.sitzung, kennung: a2.konto.clone(), anmeldung: a2.clone() });
+        gleiche_ab(&z2, jetzt()).unwrap().unwrap();
+        schreibe(&d2, "n2", DANACH);
+        gleiche_ab(&z2, jetzt()).unwrap().unwrap();
+        assert_eq!(texte(&d2), vec![DANACH]);
+
+        // Dort liegt eine verschlossene Kopie; das alte Passwort öffnet sie.
+        let alte = lage(&z2).unwrap().alte_daten.expect("die App sagt es");
+        assert!(alte.dateien == 1 && alte.oeffenbar, "{alte:?}");
+        assert!(matches!(oeffne_alte_daten(&z2, "vertippt"), Err(Fehler::AltesPasswortFalsch)));
+        assert!(matches!(oeffne_alte_daten(&z2, NEU), Err(Fehler::AltesPasswortFalsch)));
+        assert!(lage(&z2).unwrap().alte_daten.is_some());
+
+        // Der alte PC meldet sich mit dem neuen Passwort an.
+        crate::schutzbefehle::vergiss_anmeldung(&z);
+        let (a, brief) = fk::melde_an(&w.fern(), &s.daten, "bena", NEU, zweiter.as_deref(), K, jetzt()).unwrap();
+        tritt_ein(&z, &s.daten, a, Some(&brief.sitzung), NEU, None);
+        // Beide Geräte teilen sich hier einen Prozess und damit den
+        // Schlüsselbund: Das Abmelden am einen schloss auch das andere zu.
+        d2.schliesse_spielerordner_auf(&a2);
+        gleiche_ab(&z, jetzt()).unwrap().unwrap();
+        let alle = vec![PRIVAT, DANACH, "noch eine private"];
+        assert_eq!(texte(&s.daten), alle, "auf dem alten PC verschwindet nichts");
+        gleiche_ab(&z, jetzt()).unwrap().unwrap();
+        assert_eq!(texte(&s.daten), alle);
+
+        oeffne_alte_daten(&z2, ALT).unwrap();
+        assert_eq!(lage(&z2).unwrap().alte_daten, None);
+        assert_eq!(texte(&d2), alle, "die Kopie ist offen");
+        gleiche_ab(&z2, jetzt()).unwrap().unwrap();
+        gleiche_ab(&z, jetzt()).unwrap().unwrap();
+        assert_eq!(texte(&s.daten), alle);
+        assert_eq!(texte(&d2), alle);
+
+        // Mit gemeinsamem Schlüssel gilt ein Löschen wieder auf beiden Geräten.
+        let b = d2.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
+        let mut e = b.lese_ecke(&nutzer(&d2)).unwrap();
+        e.notizen.retain(|n| n.id != "n2");
+        b.speichere_lese_ecke(&nutzer(&d2), e).unwrap();
+        gleiche_ab(&z2, jetzt()).unwrap().unwrap();
+        gleiche_ab(&z, jetzt()).unwrap().unwrap();
+        assert_eq!(texte(&s.daten), vec![PRIVAT, "noch eine private"]);
+        nichts_offen(&s.daten);
+        nichts_offen(&d2);
+    }
+}
