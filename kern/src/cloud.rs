@@ -24,6 +24,9 @@
 //!   andere hat es inzwischen geändert; dann bleibt es, damit nichts
 //!   verloren geht. Dafür merkt sich jedes Gerät den letzten gemeinsamen
 //!   Stand (`cloud/basis.json`).
+//! - **„Nur für mich“ löschen** darf ein Abgleich nur, wenn der Teil in der
+//!   Cloud nachweislich aus dem hervorging, was dieses Gerät zuletzt
+//!   mittrug ([`Basis::ist_vorgaenger_von`]). Sonst vereint er nur.
 //!
 //! ```text
 //! <Datenordner>/cloud/basis.json            letzter gemeinsamer Stand
@@ -308,6 +311,24 @@ pub struct Privatteil {
     pub fach: Privatfach,
     /// Hex, verschlossen mit dem Schlüssel aus dem Fach.
     pub notizen: String,
+    /// Kennungen aller Fassungen, die in dieser stecken, die eigene zuletzt.
+    /// Wer eine Fassung ersetzt, ohne sie zu lesen, führt sie hier nicht. Bis
+    /// 0.4.8 fehlt die Folge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folge: Vec<String>,
+}
+
+/// So viele Fassungen führt eine Folge. War ein Gerät länger weg, vereint
+/// sein nächster Abgleich nur.
+const FOLGE_HOECHSTENS: usize = 500;
+
+/// Die Folge einer neuen Fassung, in der diese beiden stecken.
+pub fn neue_folge(hier: &[String], dort: &[String]) -> Vec<String> {
+    let mut aus = hier.to_vec();
+    aus.extend(dort.iter().filter(|x| !hier.contains(x)).cloned());
+    aus.push(hex(&krypto::zufall::<6>()));
+    aus.drain(..aus.len().saturating_sub(FOLGE_HOECHSTENS));
+    aus
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -321,6 +342,7 @@ struct Inhalt {
 }
 
 /// Womit die App eine Cloud verschließt und öffnet.
+#[derive(Clone)]
 pub struct Cloudschluessel {
     pub wer: Wer,
     /// Der Kontoschlüssel eines Spielers oder der Schlüssel der
@@ -364,7 +386,7 @@ impl Cloudschluessel {
 
     /// Verpackt einen Stand für die Cloud: `(verschlüsselt, Daten)`.
     pub fn packe(&self, stand: &Cloudstand, verschluesseln: bool) -> Ergebnis<(bool, String)> {
-        self.packe_mit(stand, verschluesseln, None)
+        self.packe_mit(stand, verschluesseln, None, Vec::new()).map(|(v, daten, _)| (v, daten))
     }
 
     /// Ob der Teil „Nur für mich“ aus der Cloud ungeöffnet wieder mitgeht:
@@ -373,9 +395,17 @@ impl Cloudschluessel {
         self.wer.ist_spieler() && verschluesseln && self.haupt.is_some() && self.privat.is_none()
     }
 
-    /// Wie [`Self::packe`]. Fehlt hier der Schlüssel für „Nur für mich“, geht
-    /// der Teil aus der Cloud (`bisher`) unverändert wieder mit.
-    pub fn packe_mit(&self, stand: &Cloudstand, verschluesseln: bool, bisher: Option<&Privatteil>) -> Ergebnis<(bool, String)> {
+    /// Öffnet den Teil „Nur für mich“ mit dem Schlüssel dieses Geräts.
+    fn oeffne_privatteil(&self, teil: &Privatteil) -> Option<BTreeMap<String, Vec<Notiz>>> {
+        let (p, _) = self.privat.as_ref()?;
+        serde_json::from_slice(&krypto::entsiegle(p, &aus_hex(&teil.notizen)?, &self.wer.zweck("privat"))?).ok()
+    }
+
+    /// Wie [`Self::packe`]. Fehlt hier der Schlüssel für „Nur für mich“ oder
+    /// hat sich darin nichts geändert, geht der Teil aus der Cloud (`bisher`)
+    /// unverändert wieder mit; ein neuer bekommt `folge`. Dazu die Folge, die
+    /// jetzt in der Cloud steht.
+    pub fn packe_mit(&self, stand: &Cloudstand, verschluesseln: bool, bisher: Option<&Privatteil>, folge: Vec<String>) -> Ergebnis<(bool, String, Vec<String>)> {
         let haupt = match (verschluesseln, &self.haupt) {
             (true, Some(h)) => Some(h),
             (true, None) => return Err(Fehler::Gesperrt),
@@ -388,14 +418,19 @@ impl Cloudschluessel {
                 inhalt.privat = bisher.cloned();
             }
             if let (Some(_), Some((p, fach))) = (haupt, &self.privat) {
-                let klar = serde_json::to_vec(&stand.private()).unwrap_or_default();
-                inhalt.privat = Some(Privatteil { fach: fach.clone(), notizen: hex(&krypto::versiegle(p, &klar, &self.wer.zweck("privat"))) });
+                let private = stand.private();
+                let gleich = |t: &&Privatteil| t.fach == *fach && !t.folge.is_empty() && self.oeffne_privatteil(t).as_ref() == Some(&private);
+                inhalt.privat = Some(bisher.filter(gleich).cloned().unwrap_or_else(|| {
+                    let klar = serde_json::to_vec(&private).unwrap_or_default();
+                    Privatteil { fach: fach.clone(), notizen: hex(&krypto::versiegle(p, &klar, &self.wer.zweck("privat"))), folge }
+                }));
             }
         }
+        let folge = inhalt.privat.as_ref().map(|t| t.folge.clone()).unwrap_or_default();
         let json = serde_json::to_string(&inhalt).map_err(|e| Fehler::Dienst { grund: e.to_string() })?;
         Ok(match haupt {
-            Some(h) => (true, hex(&krypto::versiegle(h, json.as_bytes(), &self.wer.zweck("daten")))),
-            None => (false, json),
+            Some(h) => (true, hex(&krypto::versiegle(h, json.as_bytes(), &self.wer.zweck("daten"))), folge),
+            None => (false, json, folge),
         })
     }
 
@@ -409,12 +444,7 @@ impl Cloudschluessel {
             daten.to_string()
         };
         let inhalt: Inhalt = serde_json::from_str(&json).ok()?;
-        let mut private = None;
-        if let (Some(teil), Some((p, _))) = (&inhalt.privat, &self.privat) {
-            private = aus_hex(&teil.notizen)
-                .and_then(|b| krypto::entsiegle(p, &b, &self.wer.zweck("privat")))
-                .and_then(|b| serde_json::from_slice::<BTreeMap<String, Vec<Notiz>>>(&b).ok());
-        }
+        let private = inhalt.privat.as_ref().and_then(|t| self.oeffne_privatteil(t));
         Some(Entpackt { stand: inhalt.stand.geordnet(), private, fach: inhalt.privat.as_ref().map(|t| t.fach.clone()), privatteil: inhalt.privat })
     }
 }
@@ -470,6 +500,38 @@ pub struct Basis {
     /// hat: Dann gilt ein „aus“ beim Dienst als veraltet.
     #[serde(default)]
     pub eingeschaltet: bool,
+    /// Die Folge der Fassung „Nur für mich“, die dieses Gerät zuletzt mittrug
+    /// (siehe [`Privatteil::folge`]). Zu ihr gehören die privaten Notizen in
+    /// `stand`, auch wenn sie gerade nicht mit in die Cloud gehen.
+    #[serde(default)]
+    pub folge: Vec<String>,
+    /// Das Siegel des Fachs in der Cloud bei `version`, wenn dieses Gerät
+    /// „Nur für mich“ dort mittrug.
+    #[serde(default)]
+    pub fach: Option<String>,
+    /// In der Cloud liegt ein Fach, das hier erst das Passwort öffnet. Bis
+    /// dahin bleiben „Nur für mich“ auf diesem Gerät.
+    #[serde(default)]
+    pub private_warten: bool,
+}
+
+impl Basis {
+    /// Ob „Nur für mich“ in der Cloud (Fassung `version` beim Dienst) aus dem
+    /// hervorgingen, was dieses Gerät zuletzt mittrug. Nur dann heißt „fehlt
+    /// dort“ auch „gelöscht“.
+    ///
+    /// Eine App bis 0.4.8 schreibt keine Folge. Ihr Stand gilt nur, wenn er
+    /// direkt auf den gemeinsamen folgt und dasselbe Fach hat: Dann konnte sie
+    /// ihn lesen.
+    pub fn ist_vorgaenger_von(&self, dort: &Entpackt, version: u64) -> bool {
+        let (Some(_), Some(teil)) = (&dort.private, &dort.privatteil) else {
+            return false;
+        };
+        if teil.folge.is_empty() {
+            return version == self.version + 1 && self.fach.as_ref() == Some(&teil.fach.siegel);
+        }
+        self.folge.last().is_some_and(|x| teil.folge.contains(x))
+    }
 }
 
 /// Der Schlüssel für „Nur für mich“ auf diesem Gerät.
@@ -478,6 +540,8 @@ struct Privatdatei {
     schluessel: String,
     #[serde(default)]
     fach: Option<Privatfach>,
+    #[serde(default)]
+    ueberholt: Vec<String>,
 }
 
 fn eigener_wert<T: Serialize>(w: &T) -> Value {
@@ -656,20 +720,15 @@ impl Datenordner {
         Some((s?, d.fach))
     }
 
-    /// Ist es ein anderer Schlüssel als bisher, zählen „Nur für mich“ nicht
-    /// mehr als gemeinsamer Stand: Was mit dem neuen in der Cloud liegt, kennt
-    /// die Notizen von hier vielleicht nicht, und sie gälten sonst als
-    /// gelöscht. Der nächste Abgleich vereint dann nur.
-    pub fn speichere_privatschluessel(&self, schluessel: &Schluessel, fach: Option<&Privatfach>) -> Ergebnis<()> {
-        if !self.privatschluessel().is_some_and(|(p, _)| p.ist_gleich(schluessel)) {
-            // Zuerst der Stand, dann der Schlüssel: So schadet kein Abbruch.
-            let mut basis = self.cloudbasis()?;
-            if !basis.stand.private().is_empty() {
-                basis.stand = basis.stand.ohne_private();
-                self.speichere_cloudbasis(&basis)?;
-            }
-        }
-        self.schreibe_json(PRIVAT, &Privatdatei { schluessel: hex(schluessel.bytes()), fach: fach.cloned() })
+    /// Die Siegel der Fächer, die das jetzige Passwort nachweislich nicht mehr
+    /// öffnet. Nur ein solches Fach ersetzt dieses Gerät in der Cloud, und
+    /// jedes nur einmal. Jedes andere gilt für alle Geräte.
+    pub fn ueberholte_faecher(&self) -> Vec<String> {
+        ablage::lies_text(&self.cloud_datei(PRIVAT)).ok().and_then(|t| serde_json::from_str::<Privatdatei>(&t).ok()).map(|d| d.ueberholt).unwrap_or_default()
+    }
+
+    pub fn speichere_privatschluessel(&self, schluessel: &Schluessel, fach: Option<&Privatfach>, ueberholt: &[String]) -> Ergebnis<()> {
+        self.schreibe_json(PRIVAT, &Privatdatei { schluessel: hex(schluessel.bytes()), fach: fach.cloned(), ueberholt: ueberholt.to_vec() })
     }
 
     /// Bei der Spielleitung: was zuletzt über die Spieler kam.
@@ -747,6 +806,39 @@ mod tests {
         // Mit einem anderen Kontoschlüssel lässt sich nichts öffnen.
         let fremd = Cloudschluessel { wer: Wer::Spieler(konto), haupt: Some(Schluessel::neu()), privat: None };
         assert!(fremd.entpacke(true, &daten).is_none());
+    }
+
+    /// Nur eine Fassung, in der die eigene steckt, darf private Notizen löschen.
+    #[test]
+    fn nur_eine_folgefassung_darf_private_notizen_loeschen() {
+        let p = Schluessel::neu();
+        let fach = |pw: &str| Privatfach::neu(&p, pw, Kosten::PROBE).unwrap();
+        let bund = |f: &Privatfach| Cloudschluessel { wer: Wer::Spieler(Kennung::neu()), haupt: Some(Schluessel::neu()), privat: Some((p.clone(), f.clone())) };
+        let (f1, f2) = (fach("eins"), fach("zwei"));
+        let b = bund(&f1);
+        let s = stand(&[], vec![notiz("n1", "privat", false, 10)]);
+        let (_, daten, a) = b.packe_mit(&s, true, None, neue_folge(&[], &[])).unwrap();
+        let e1 = b.entpacke(true, &daten).unwrap();
+        let basis = Basis { version: 3, folge: a.clone(), fach: Some(f1.siegel.clone()), ..Basis::default() };
+        // Ohne Änderung bleibt die Fassung dieselbe, auch in einem neuen Stand.
+        let (_, daten, gleich) = b.packe_mit(&stand(&["a"], s.ecken["welt"].notizen.clone()), true, e1.privatteil.as_ref(), neue_folge(&a, &a)).unwrap();
+        assert_eq!(gleich, a);
+        assert!(basis.ist_vorgaenger_von(&b.entpacke(true, &daten).unwrap(), 9));
+        // Eine Folgefassung darf, eine unabhängige nicht.
+        let leer = stand(&["a"], vec![]);
+        let packe = |b: &Cloudschluessel, folge| b.entpacke(true, &b.packe_mit(&leer, true, None, folge).unwrap().1).unwrap();
+        let danach = packe(&b, neue_folge(&a, &[]));
+        assert!(basis.ist_vorgaenger_von(&danach, 9));
+        assert!(!basis.ist_vorgaenger_von(&packe(&b, neue_folge(&[], &[])), 4));
+        assert!(!Basis::default().ist_vorgaenger_von(&danach, 1));
+        assert!(!basis.ist_vorgaenger_von(&Entpackt { private: None, ..danach }, 9), "was zu bleibt, beweist nichts");
+        // Ohne Folge (0.4.8) nur direkt danach und mit demselben Fach.
+        assert!(basis.ist_vorgaenger_von(&packe(&b, vec![]), 4));
+        assert!(!basis.ist_vorgaenger_von(&packe(&b, vec![]), 5));
+        assert!(!basis.ist_vorgaenger_von(&packe(&bund(&f2), vec![]), 4));
+        // Die Folge wächst nicht ohne Ende, die eigene Kennung bleibt.
+        let lang = (0..700).fold(vec![], |f: Vec<String>, _| neue_folge(&f, &a));
+        assert_eq!(lang.len(), FOLGE_HOECHSTENS);
     }
 
     #[test]

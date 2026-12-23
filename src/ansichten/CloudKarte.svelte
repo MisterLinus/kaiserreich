@@ -77,6 +77,8 @@
           Verschlossen: Der Server kann nichts davon lesen.
           {#if stand.spielleitung}
             Der Schlüssel hängt an deinem Admin-Passwort.
+          {:else if !stand.private_dabei && stand.zuletzt}
+            Notizen „Nur für mich“ bleiben gerade auf diesem Gerät. Melde dich hier einmal ab und mit deinem Passwort wieder an, dann reisen sie mit.
           {:else}
             Auch Notizen „Nur für mich“ reisen mit, mit einem eigenen Schlüssel aus deinem Passwort, den auch die Spielleitung nicht hat.
             Setzt die Spielleitung dein Passwort zurück, brauchst du dein altes Passwort, um sie wieder zu öffnen.

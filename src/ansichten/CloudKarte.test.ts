@@ -77,6 +77,14 @@ describe("Persönliche Cloud (Schritt 12e)", () => {
     await waitFor(() => expect(screen.getByTestId("cloud-erklaerung").textContent).toContain("Der Server kann nichts davon lesen"));
   });
 
+  it("sagt, wenn „Nur für mich“ erst nach einer Anmeldung mit Passwort mitgehen", async () => {
+    vi.mocked(ladeCloudstand).mockResolvedValue({ ...spieler, verschluesselt: true, private_dabei: false });
+    render(CloudKarte);
+    const text = (await screen.findByTestId("cloud-erklaerung")).textContent ?? "";
+    expect(text).toContain("bleiben gerade auf diesem Gerät");
+    expect(text).not.toContain("reisen mit, mit einem eigenen Schlüssel");
+  });
+
   it("ausgeschaltet sagt sie, dass außer der Anmeldung nichts den PC verlässt", async () => {
     render(CloudKarte);
     vi.mocked(stelleCloudEin).mockResolvedValue({ ...spieler, aus: true });

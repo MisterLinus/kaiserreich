@@ -665,9 +665,25 @@ Nach „Passwort vergessen“ mit Rückhol-Code oder Mail bleibt der Kontoschlü
 gleich. Auf einem neuen Gerät geht aber „Nur für mich“ aus der Cloud nicht auf:
 Die App hebt die verschlossene Kopie auf und beginnt dort mit einem neuen
 Schlüssel. Auch diese Kopie öffnet das alte Passwort unter „Mein Konto“.
-Übernimmt ein anderes Gerät den neuen Schlüssel, streicht es „Nur für mich“ aus
-seinem letzten gemeinsamen Stand. Der nächste Abgleich vereint dann beide
-Seiten, statt etwas zu löschen.
+Derselbe private Teil wird nur einmal aufgehoben.
+
+Für „Nur für mich“ gelten beim Abgleich zwei feste Regeln:
+
+- **Gelöscht wird nur mit Nachweis.** Der private Teil in der Cloud führt in
+  `privat.folge` die Kennungen aller Fassungen, die in ihm stecken (höchstens
+  500, die eigene zuletzt). Wer ihn ersetzt, ohne ihn lesen zu können, übernimmt
+  dessen Kennungen nicht. Nur wenn die letzte Kennung von hier
+  (`cloud/basis.json`, `folge`) darin vorkommt und der Teil sich öffnen lässt,
+  gilt eine fehlende Notiz als gelöscht. Sonst wird nur vereint. Eine App bis
+  0.4.8 schreibt keine Folge; ihr Stand zählt als Nachweis nur, wenn er direkt
+  auf den gemeinsamen folgt und dasselbe Fach hat.
+- **Das Fach in der Cloud gilt für alle.** Bei jeder Anmeldung schaut die App
+  nach: Öffnet das Passwort das Fach dort, übernimmt sie es samt Schlüssel und
+  vereint ihre Notizen damit. Sonst merkt sie sich in `cloud/privat.json` unter
+  `ueberholt` sein Siegel und ersetzt es einmal. Ein Fach, das nicht überholt
+  ist, ersetzt kein Gerät. Geht es ohne Passwort nicht auf, bleibt es liegen,
+  und die eigenen Notizen „Nur für mich“ warten bis zur nächsten Anmeldung mit
+  Passwort auf dem Gerät (`private_warten` in `cloud/basis.json`).
 
 Eine Datei, die sich nicht lesen lässt, ersetzt die App nie durch eine leere.
 Antwortet der Server auf die Annahme einer Einladung mit Nein oder gar nicht,
