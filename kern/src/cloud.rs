@@ -57,7 +57,7 @@ const PRIVAT: &str = "privat.json";
 const SPIELERKONTEN: &str = "spielerkonten.json";
 
 /// Die Einstellungen, die mit dem Konto reisen.
-pub const PERSOENLICHE: [&str; 5] = ["aussehen", "tastenkuerzel", "hauptmenue", "startseite", "hinweisdauer"];
+pub const PERSOENLICHE: [&str; 6] = ["aussehen", "tastenkuerzel", "hauptmenue", "startseite", "hinweisdauer", "statistikkacheln"];
 
 /// Wessen Cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -758,6 +758,13 @@ mod tests {
     fn stand(fav: &[&str], notizen: Vec<Notiz>) -> Cloudstand {
         let e = LeseEcke { favoriten: fav.iter().map(|s| s.to_string()).collect(), notizen, ..LeseEcke::default() };
         Cloudstand { ecken: BTreeMap::from([("welt".to_string(), e)]), einstellungen: BTreeMap::new() }
+    }
+
+    /// Was ein Gerät mitschickt, muss auch das Zusammenführen kennen.
+    #[test]
+    fn jede_mitgeschickte_einstellung_uebersteht_das_zusammenfuehren() {
+        let e = persoenliche(&Einstellungen::default());
+        assert!(e.keys().map(String::as_str).eq({ let mut l = PERSOENLICHE; l.sort_unstable(); l }));
     }
 
     #[test]
