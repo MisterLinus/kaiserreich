@@ -302,6 +302,8 @@ pub struct Geraeteplan {
     /// Wie die Dateien aus `holen` und `loeschen` hier beim Planen waren
     /// (`None`: gab es nicht).
     stand: BTreeMap<String, Option<Dateistand>>,
+    /// Beim Planen wurde hier verschlüsselt geschrieben.
+    verschluesselt: bool,
 }
 
 impl Geraeteplan {
@@ -534,6 +536,7 @@ impl Datenordner {
 
     /// Plant den Abgleich gegen den Bund des Servers.
     pub fn plane_geraeteabgleich(&self, gs: &Geraeteschluessel, fern_version: u64, fern: &Bund) -> Ergebnis<Geraeteplan> {
+        let verschluesselt = self.schreibt_verschluesselt();
         let basis: Basis = self.lies_geraete_sicher(BASIS)?;
         let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs)?;
         let mut p = plane(&basis, &lokal, fern_version, fern);
@@ -548,7 +551,17 @@ impl Datenordner {
         p.stand = p.holen.iter().map(|(r, _)| r).chain(&p.loeschen).map(|r| (r.clone(), lokal.get(r).map(|l| l.stand))).collect();
         p.zu_gross = zu_gross;
         p.unlesbar = unlesbar;
+        p.verschluesselt = verschluesselt;
         Ok(p)
+    }
+
+    fn schreibt_verschluesselt(&self) -> bool {
+        krypto::schreibschluessel(&self.geraete_datei(BASIS)).is_some()
+    }
+
+    /// Wurde seit dem Planen gesperrt? Dann hört das Anwenden auf.
+    fn pruefe_noch_offen(&self, plan: &Geraeteplan) -> Ergebnis<()> {
+        if plan.verschluesselt && !self.schreibt_verschluesselt() { Err(Fehler::Gesperrt) } else { Ok(()) }
     }
 
     /// Weicht hier etwas vom letzten gemeinsamen Stand ab, etwa weil während
@@ -585,8 +598,16 @@ impl Datenordner {
     /// Wendet den Plan hier an: holt, löscht, legt Konflikte und ältere
     /// Fassungen beiseite. `hole` liefert einen Teil vom Server, verschlossen.
     /// Danach gilt der Stand des Servers als gemeinsamer Stand, außer für
-    /// Dateien, die hier nicht zu lesen waren.
+    /// Dateien, die hier nicht zu lesen waren. Wird dabei gesperrt, bricht es
+    /// ab; der nächste Abgleich macht weiter.
     pub fn wende_geraeteplan_an(&self, plan: &Geraeteplan, jetzt: u64, hole: &mut dyn FnMut(&str) -> Ergebnis<Vec<u8>>) -> Ergebnis<Angewandt> {
+        self.pruefe_noch_offen(plan)?;
+        let mut hole = |teil: &str| {
+            let bytes = hole(teil)?;
+            // Das Holen kann dauern.
+            self.pruefe_noch_offen(plan)?;
+            Ok::<_, Fehler>(bytes)
+        };
         let mut a = Angewandt::default();
         let mut index: Index = self.lies_geraete(INDEX);
         // Vor dem ersten Schreiben: Ist eine der Listen nicht lesbar, bleibt alles, wie es ist.
@@ -605,12 +626,17 @@ impl Datenordner {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
             // Die ältere Fassung dieses Geräts beiseitelegen, bevor sie
             // überschrieben wird. Die Liste gleich mit: Reißt danach die
-            // Verbindung ab, bleibt die Fassung auffindbar.
-            if plan.ersetzt_hier.contains(rel)
-                && let Ok(alt) = ablage::lies_bytes(&self.wurzel.join(rel))
-            {
-                ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &alt, jetzt, true)?);
-                self.schreibe_geraete(ERSETZT_LISTE, &ersetzt)?;
+            // Verbindung ab, bleibt die Fassung auffindbar. Lässt sie sich
+            // nicht lesen, wird sie auch nicht überschrieben.
+            if plan.ersetzt_hier.contains(rel) {
+                match ablage::lies_bytes(&self.wurzel.join(rel)) {
+                    Ok(alt) => {
+                        ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &alt, jetzt, true)?);
+                        self.schreibe_geraete(ERSETZT_LISTE, &ersetzt)?;
+                    }
+                    Err(Fehler::Datei { quelle, .. }) if quelle.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(f) => return Err(f),
+                }
             }
             let geaendert = self.seither_geaendert(plan, rel);
             if ist_raetselplan(rel) && (geaendert || plan.ersetzt_hier.contains(rel)) && crate::raetsel::vereine_plandatei(&self.wurzel.join(rel), &bytes, geaendert)? {
@@ -660,6 +686,7 @@ impl Datenordner {
             }
         }
         a.ersetzt += plan.ersetzt_hier.len() + plan.ersetzt_fern.len();
+        self.pruefe_noch_offen(plan)?;
         self.schreibe_geraete(INDEX, &index)?;
         if !a.konflikte.is_empty() {
             self.schreibe_geraete(KONFLIKTE, &konflikte)?;
@@ -1107,6 +1134,77 @@ mod tests {
         let e = g.d.geraete_ersetzt();
         assert_eq!(e.iter().map(|e| e.pfad.as_str()).collect::<Vec<_>>(), [K]);
         assert_eq!(g.text(&e[0].ablage), "k hier");
+    }
+
+    #[test]
+    fn sperren_waehrend_des_holens_ueberschreibt_nichts() {
+        // Mit und ohne gemeinsamen Stand (der erste Abgleich eines Geräts).
+        for erster in [false, true] {
+            let mut g = Probe::neu();
+            let (id, s) = (krypto::zufall(), Schluessel::neu());
+            let oeffne = |g: &Probe| {
+                krypto::merke_schluessel(id, s.clone());
+                krypto::verschluessle_unter(&g.d.wurzel, id);
+            };
+            oeffne(&g);
+            if !erster {
+                g.gemeinsam(&[(K, "k")]);
+            }
+            g.schreibe(K, "k hier");
+            let z = "W/zuletzt.toml";
+            let fern = g.bund(&[(A, "a dort"), (K, "k dort"), (z, "z dort")]);
+            let p = g.plan(&fern).unwrap();
+            assert_eq!(p.ersetzt_hier, vec![K]);
+            let vorher = std::fs::read(g.d.wurzel.join(K)).unwrap();
+            // Gesperrt wird, während der Teil für K kommt; A ist dann schon da.
+            let k_teil = &fern.dateien[K].teil;
+            let r = g.d.wende_geraeteplan_an(&p, 7, &mut |teil| {
+                if teil == k_teil {
+                    krypto::vergiss_schluessel(id);
+                }
+                Ok(g.teile[teil].clone())
+            });
+            assert!(matches!(r, Err(Fehler::Gesperrt)), "{r:?}");
+            assert_eq!(std::fs::read(g.d.wurzel.join(K)).unwrap(), vorher, "die eigene Fassung bleibt");
+            assert!(krypto::datei_ist_verschluesselt(&g.d.wurzel.join(A)));
+            assert!(!g.d.wurzel.join(z).exists());
+            // Schon vor dem Anwenden gesperrt: Es wird nichts geschrieben.
+            assert!(matches!(g.wende_an(&p), Err(Fehler::Gesperrt)));
+            assert!(!g.d.wurzel.join(z).exists());
+
+            // Nach der Anmeldung geht es weiter, und die eigene Fassung bleibt auffindbar.
+            oeffne(&g);
+            g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+            assert_eq!(g.text(K), "k dort");
+            let e = g.d.geraete_ersetzt();
+            assert_eq!(e.len(), 1);
+            assert_eq!(g.text(&e[0].ablage), "k hier");
+            krypto::vergiss_schluessel(id);
+        }
+    }
+
+    #[test]
+    fn eine_nicht_lesbare_eigene_fassung_wird_nicht_ueberschrieben() {
+        let mut g = Probe::neu();
+        g.gemeinsam(&[(K, "k")]);
+        g.schreibe(K, "k hier");
+        let fern = g.bund(&[(K, "k dort")]);
+        let p = g.plan(&fern).unwrap();
+        // Erst während des Holens wird sie unlesbar.
+        let mut zu = Vec::new();
+        let r = g.d.wende_geraeteplan_an(&p, 7, &mut |teil| {
+            zu = g.verriegle(K);
+            Ok(g.teile[teil].clone())
+        });
+        assert!(r.is_err());
+        assert_eq!(std::fs::read(g.d.wurzel.join(K)).unwrap(), zu);
+
+        // Fehlt sie nur, kommt die andere.
+        g.schreibe(K, "k hier");
+        let p = g.plan(&fern).unwrap();
+        std::fs::remove_file(g.d.wurzel.join(K)).unwrap();
+        g.wende_an(&p).unwrap();
+        assert_eq!(g.text(K), "k dort");
     }
 
     #[test]
