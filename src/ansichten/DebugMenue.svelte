@@ -134,6 +134,7 @@
     bild_fehlt: "Fehlende Bilder",
     stammbaum: "Stammbäume",
     unlesbar: "Unlesbare Dateien",
+    platzhalter_sichtbar: "Platzhalter, die Spieler sehen",
   };
   const ergebnis = $derived.by(() => {
     if (!bericht) return "";

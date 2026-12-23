@@ -130,25 +130,9 @@ impl Hauptteil {
 pub fn mit_engerer_sicht(hier: &str, dort: &str) -> Option<String> {
     let mut a = Artikel::lies(hier).ok()?;
     let b = Artikel::lies(dort).ok()?;
-    let vorher = (a.kopf.sicht.clone(), a.kopf.absaetze.clone());
-    a.kopf.sicht = a.kopf.sicht.engere(&b.kopf.sicht);
-    for id in a.absaetze.iter().filter_map(|x| x.id.as_ref()) {
-        if let Some(dort) = b.kopf.absaetze.get(id).and_then(|x| x.sicht.as_ref()) {
-            let e = a.kopf.absaetze.entry(id.clone()).or_default();
-            e.sicht = Some(e.sicht.as_ref().map_or_else(|| dort.clone(), |s| s.engere(dort)));
-        }
-    }
-    // Einzelne Angaben und Verbindungen haben keine Kennung, an der sie sich
-    // zuordnen ließen. Hält `dort` davon etwas geheim, das hier anders
-    // aussieht, bleibt der ganze Artikel solange bei der Spielleitung.
-    let einzelnes = |k: &Kopf| {
-        serde_json::json!([k.felder, k.beziehungen, k.frueher, k.stammbaum.as_ref().map(|s| (&s.personen, &s.linien)), k.historik.as_ref().map(|h| &h.zeilen)])
-    };
-    let (e1, e2) = (einzelnes(&a.kopf), einzelnes(&b.kopf));
-    if e1 != e2 && hat_sicht(&e2) {
-        a.kopf.sicht = Sicht::Spielleiter;
-    }
-    if (&a.kopf.sicht, &a.kopf.absaetze) == (&vorher.0, &vorher.1) {
+    let vorher = (a.kopf.sicht.clone(), a.kopf.absaetze.clone(), a.kopf.mitglieder_verbergen);
+    a.verenge_nach(&b);
+    if (&a.kopf.sicht, &a.kopf.absaetze, a.kopf.mitglieder_verbergen) == (&vorher.0, &vorher.1, vorher.2) {
         return None;
     }
     a.schreibe().ok()
@@ -157,7 +141,7 @@ pub fn mit_engerer_sicht(hier: &str, dort: &str) -> Option<String> {
 /// Trägt darin irgendetwas eine eigene Sichtbarkeit?
 fn hat_sicht(w: &Value) -> bool {
     match w {
-        Value::Object(m) => m.get("sicht").is_some_and(|s| !s.is_null()) || m.values().any(hat_sicht),
+        Value::Object(m) => m.get("sicht").is_some_and(|s| !s.is_null()) || m.get("nur_spielleitung") == Some(&Value::Bool(true)) || m.values().any(hat_sicht),
         Value::Array(l) => l.iter().any(hat_sicht),
         _ => false,
     }
@@ -207,7 +191,8 @@ impl Artikel {
         format::hebe_kopf_an(&mut map)?;
         let mut kopf: Kopf = serde_json::from_value(Value::Object(map)).map_err(|e| Fehler::KopfUnlesbar(e.to_string()))?;
         ehemalig::nimm_aus_kopf(&mut kopf);
-        Ok(Self { kopf, absaetze: text::zerlege(rest) })
+        let absaetze = text::zerlege_mit(rest, &|id| kopf.absaetze.contains_key(id));
+        Ok(Self { kopf, absaetze })
     }
 
     /// Erzeugt den Inhalt der Datei.
@@ -250,11 +235,38 @@ impl Artikel {
         self.kopf.absaetze.retain(|id, angaben| vorhanden.contains(id) && !angaben.ist_leer());
     }
 
+    /// Verengt die Sichtbarkeit auf das, was auch die andere Fassung desselben
+    /// Artikels erlaubt.
+    pub fn verenge_nach(&mut self, dort: &Artikel) {
+        self.kopf.sicht = self.kopf.sicht.engere(&dort.kopf.sicht);
+        self.kopf.mitglieder_verbergen |= dort.kopf.mitglieder_verbergen;
+        // Absätze finden sich über ihre ID, ersatzweise über denselben Text.
+        for absatz in &self.absaetze {
+            let Some(id) = &absatz.id else { continue };
+            let gleicher_text = dort.absaetze.iter().filter(|b| b.text.trim() == absatz.text.trim()).filter_map(|b| b.id.as_ref());
+            for sicht in std::iter::once(id).chain(gleicher_text).filter_map(|i| dort.kopf.absaetze.get(i)?.sicht.as_ref()) {
+                let e = self.kopf.absaetze.entry(id.clone()).or_default();
+                e.sicht = Some(e.sicht.as_ref().map_or_else(|| sicht.clone(), |s| s.engere(sicht)));
+            }
+        }
+        // Einzelne Angaben und Verbindungen haben keine Kennung, an der sie sich
+        // zuordnen ließen. Hält `dort` davon etwas geheim, das hier anders
+        // aussieht, bleibt der ganze Artikel solange bei der Spielleitung.
+        let einzelnes = |k: &Kopf| {
+            let kalender = crate::kalender::Kalenderregeln::aus_kopf(&k.weitere, &k.herkunft);
+            serde_json::json!([k.felder, k.beziehungen, k.frueher, k.stammbaum.as_ref().map(|s| (&s.personen, &s.linien)), k.historik.as_ref().map(|h| &h.zeilen), kalender])
+        };
+        let (e1, e2) = (einzelnes(&self.kopf), einzelnes(&dort.kopf));
+        if e1 != e2 && hat_sicht(&e2) {
+            self.kopf.sicht = Sicht::Spielleiter;
+        }
+    }
+
     /// Der Artikel so, wie ihn der Betrachter sehen darf. `None`, wenn er ihn
     /// gar nicht sehen darf. Geheime Absätze und Angaben fehlen im Ergebnis
     /// vollständig, ebenso jeder Hinweis darauf, wer sonst was sieht.
     pub fn fuer(&self, betrachter: &Betrachter) -> Option<Artikel> {
-        self.fuer_im(betrachter, &|_| None)
+        self.fuer_mit(betrachter, &|_| None, &|_, _| false, false)
     }
 
     /// Wie [`Artikel::fuer`], im Zusammenhang der ganzen Welt (P-14).
@@ -265,10 +277,23 @@ impl Artikel {
     /// Für Spieler gilt dann zusätzlich: Ein Verweis im Text auf einen
     /// Artikel, den sie nicht sehen, wird zu gewöhnlichem Text. Beziehungen,
     /// Feldwerte, Oberartikel, Familie und Kartenverweise auf solche Artikel
-    /// fehlen, ebenso Personen im Stammbaum samt ihren Linien. Von den
+    /// fehlen, ebenso Personen im Stammbaum samt ihren Linien und Balken im
+    /// Historikbaum. Ob es den Artikel nicht gibt, ob er im Papierkorb liegt
+    /// oder geheim ist, macht keinen Unterschied. Von den
     /// Zusatzangaben bleiben nur Bildausschnitt, Kalenderregeln (ohne
     /// geheime Monde und Feste) und Kartenverweise.
     pub fn fuer_im(&self, betrachter: &Betrachter, sicht: &dyn Fn(&str) -> Option<bool>) -> Option<Artikel> {
+        self.fuer_mit(betrachter, sicht, &|_, _| false, true)
+    }
+
+    /// Wie [`Artikel::fuer_im`]. `verweisfeld` sagt zu Kategorie und Feld, ob
+    /// darin Artikel stehen; ohne Kategorie gilt es für irgendeine.
+    pub(crate) fn fuer_welt(&self, betrachter: &Betrachter, sicht: &dyn Fn(&str) -> Option<bool>, verweisfeld: &dyn Fn(Option<&str>, &str) -> bool) -> Option<Artikel> {
+        self.fuer_mit(betrachter, sicht, verweisfeld, true)
+    }
+
+    /// `streng`: Die ganze Welt ist bekannt, was `sicht` nicht kennt, gibt es nicht.
+    fn fuer_mit(&self, betrachter: &Betrachter, sicht: &dyn Fn(&str) -> Option<bool>, verweisfeld: &dyn Fn(Option<&str>, &str) -> bool, streng: bool) -> Option<Artikel> {
         if !betrachter.darf_sehen(&self.kopf.sicht) {
             return None;
         }
@@ -278,6 +303,23 @@ impl Artikel {
         let darf = |sicht: &Option<Sicht>| sicht.as_ref().is_none_or(|s| betrachter.darf_sehen(s));
         let mut a = self.clone();
 
+        // Für Stellen, an denen immer ein Artikel steht.
+        let verborgen = |k: &str| match sicht(k.trim()) {
+            Some(s) => !s,
+            None => streng,
+        };
+        // Ein Feldwert kann auch freier Text sein: Als Verweis zählt er nur in
+        // Verweisfeldern und nur, wenn er die Form einer Kennung hat.
+        let wert_verborgen = |typ: Option<&str>, feld: &str, w: &str| {
+            let w = w.trim();
+            sicht(w) == Some(false) || (verborgen(w) && crate::kennung::Kennung::parse(w).is_ok() && verweisfeld(typ, feld))
+        };
+        let typ = self.kopf.typ.as_str();
+        // Eine Liste, die nach einem solchen Artikel fragt, fände nichts.
+        a.absaetze.retain(|absatz| {
+            !crate::wiki::listen::ist_liste(&absatz.text)
+                || crate::wiki::listen::Abfrage::lies(&absatz.text).map_or(true, |l| !l.bedingungen.iter().any(|b| wert_verborgen(l.kategorie.as_deref(), &b.feld, &b.wert)))
+        });
         a.absaetze.retain(|absatz| match &absatz.id {
             Some(id) => self.kopf.absaetze.get(id).is_none_or(|angaben| darf(&angaben.sicht)),
             None => true,
@@ -289,14 +331,13 @@ impl Artikel {
         }
         a.kopf.absaetze.retain(|_, angaben| !angaben.ist_leer());
 
-        let verborgen = |k: &str| sicht(k.trim()) == Some(false);
         for absatz in &mut a.absaetze {
             absatz.text = entlinke(&absatz.text, sicht);
         }
-        a.kopf.felder.retain(|_, feld| match feld {
-            Feld::Einfach(w) => entlinke_wert(w, sicht, &verborgen),
+        a.kopf.felder.retain(|name, feld| match feld {
+            Feld::Einfach(w) => entlinke_wert(w, sicht, &|t| wert_verborgen(Some(typ), name, t)),
             Feld::Angaben(liste) => {
-                liste.retain_mut(|angabe| darf(&angabe.sicht) && entlinke_wert(&mut angabe.wert, sicht, &verborgen));
+                liste.retain_mut(|angabe| darf(&angabe.sicht) && entlinke_wert(&mut angabe.wert, sicht, &|t| wert_verborgen(Some(typ), name, t)));
                 liste.iter_mut().for_each(|angabe| angabe.sicht = None);
                 !liste.is_empty()
             }
@@ -313,7 +354,7 @@ impl Artikel {
             if baum.familie.as_ref().is_some_and(|f| verborgen(f.als_str())) {
                 baum.familie = None;
             }
-            baum.personen.retain(|p| darf(&p.sicht) && !verborgen(&p.id));
+            baum.personen.retain(|p| darf(&p.sicht) && (crate::wiki::stammbaum::ist_platzhalter(&p.id) || !verborgen(&p.id)));
             baum.personen.iter_mut().for_each(|p| p.sicht = None);
             let da: Vec<String> = baum.personen.iter().map(|p| p.id.clone()).collect();
             baum.linien.retain(|l| darf(&l.sicht) && da.contains(&l.von) && da.contains(&l.nach));

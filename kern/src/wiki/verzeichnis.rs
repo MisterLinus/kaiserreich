@@ -420,7 +420,11 @@ impl Verzeichnis {
         let geaendert = !zu_lesen_leer || neu.len() != vorher || self.nach_kennung.is_empty();
         self.dateien = neu;
         self.unlesbar = unlesbar;
-        self.nach_kennung = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (e.kennung.clone(), p.clone()))).collect();
+        // Tragen mehrere Dateien eine Kennung, gilt die mit der neuesten
+        // Änderung, bei gleicher Zeit der erste Pfad.
+        let mut eintraege: Vec<(&PathBuf, &Eintrag)> = self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (p, e))).collect();
+        eintraege.sort_by(|(p, a), (q, b)| a.geaendert.cmp(&b.geaendert).then_with(|| q.cmp(p)));
+        self.nach_kennung = eintraege.into_iter().map(|(p, e)| (e.kennung.clone(), p.clone())).collect();
         self.baue_aufgegangene();
         if !geaendert {
             // Nichts neu gelesen und nichts fort: Verweise und Suchindex stimmen noch.
@@ -480,6 +484,32 @@ impl Verzeichnis {
         self.gefiltert.is_some()
     }
 
+    /// Alle Artikel ganz, mit ihrem Pfad: der Stoff, aus dem die Sicht eines
+    /// Betrachters entsteht. Tragen mehrere Dateien eine Kennung, zählt für
+    /// Spieler die engste Sichtbarkeit aller.
+    fn auswahl_fuer(&self, betrachter: &crate::sicht::Betrachter) -> Vec<(PathBuf, Artikel)> {
+        let mut weitere: HashMap<&Kennung, Vec<&PathBuf>> = HashMap::new();
+        if !betrachter.ist_spielleiter() && !self.ist_sicht() {
+            for (pfad, e) in self.dateien.iter().filter_map(|(p, s)| s.eintrag.as_ref().map(|e| (p, e))) {
+                if self.nach_kennung.get(&e.kennung) != Some(pfad) {
+                    weitere.entry(&e.kennung).or_default().push(pfad);
+                }
+            }
+        }
+        let mut aus = Vec::new();
+        for (kennung, pfad) in &self.nach_kennung {
+            let Ok(mut a) = self.lies(kennung) else { continue };
+            for andere in weitere.get(kennung).into_iter().flatten() {
+                match Artikel::lies_datei(&self.ordner.join(andere)) {
+                    Ok(b) => a.verenge_nach(&b),
+                    Err(_) => a.kopf.sicht = Sicht::Spielleiter,
+                }
+            }
+            aus.push((pfad.clone(), a));
+        }
+        aus
+    }
+
     /// Der Sichtfilter für alles (P-14): das Verzeichnis, so wie der
     /// Betrachter die Welt sehen darf. Artikel, die er nicht sieht, fehlen
     /// ganz; die übrigen sind nach [`Artikel::fuer_im`] gefiltert, und alles,
@@ -489,12 +519,7 @@ impl Verzeichnis {
     /// Die Sicht liest nichts mehr von der Platte nach und gibt keine
     /// Dateipfade heraus; schreiben lässt sich über sie nichts.
     pub fn fuer(&self, betrachter: &crate::sicht::Betrachter) -> Verzeichnis {
-        let mut roh: Vec<(PathBuf, Artikel)> = Vec::new();
-        for (kennung, pfad) in &self.nach_kennung {
-            if let Ok(a) = self.lies(kennung) {
-                roh.push((pfad.clone(), a));
-            }
-        }
+        let roh = self.auswahl_fuer(betrachter);
         let sichtbar: std::collections::HashSet<String> =
             roh.iter().filter(|(_, a)| betrachter.darf_sehen(&a.kopf.sicht)).map(|(_, a)| a.kopf.id.als_str().to_string()).collect();
         let alle: std::collections::HashSet<String> = roh.iter().map(|(_, a)| a.kopf.id.als_str().to_string()).collect();
@@ -506,7 +531,20 @@ impl Verzeichnis {
                 aufgegangen.insert(f.kennung.als_str().to_string(), sieht);
             }
         }
-        let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { aufgegangen.get(k).copied() };
+        // Was im Papierkorb liegt, ist für Spieler wie geheim. In welchen
+        // Feldern Artikel stehen, sagt der Aufbau neben dem Artikelordner.
+        let bereich = if betrachter.ist_spielleiter() { None } else { self.ordner.parent() };
+        let im_korb: std::collections::HashSet<String> =
+            bereich.map(|b| crate::papierkorb::Papierkorb::neu(b).eintraege()).unwrap_or_default().into_iter().filter_map(|e| e.artikel).collect();
+        let aufbau = bereich
+            .and_then(|b| crate::ablage::lies_text(&b.join(crate::aufbau::DATEI)).ok())
+            .and_then(|t| crate::aufbau::Aufbau::aus_toml(&t).ok())
+            .unwrap_or_default();
+        let verweisfeld = |typ: Option<&str>, feld: &str| {
+            let mut kategorien = aufbau.kategorien.iter().filter(|k| typ.is_none_or(|t| k.kennung == t));
+            kategorien.any(|k| k.felder.iter().any(|f| f.kennung == feld && f.art == crate::aufbau::Feldart::Verweis))
+        };
+        let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { aufgegangen.get(k).copied().or_else(|| im_korb.contains(k).then_some(false)) };
         // Automatische Schlagworte zeigen nur, was der Betrachter kennt (0.4.8).
         // Selbst festgelegte bleiben. Listen mit „abgeschlossen“ hat das
         // Einlesen der Weltdaten aus automatischen festgeschrieben.
@@ -522,7 +560,7 @@ impl Verzeichnis {
                 .collect();
         let mut aus = Verzeichnis { ordner: self.ordner.clone(), stand_nr: self.stand_nr, gefiltert: Some(HashMap::new()), ..Default::default() };
         for (pfad, artikel) in roh {
-            let Some(mut gefiltert) = artikel.fuer_im(betrachter, &sicht) else { continue };
+            let Some(mut gefiltert) = artikel.fuer_welt(betrachter, &sicht, &verweisfeld) else { continue };
             let k = &gefiltert.kopf;
             let selbst_gewaehlt = k.schlagworte_fest && !k.schlagworte.iter().any(|w| w.eq_ignore_ascii_case(super::weltdaten::ABGESCHLOSSEN));
             if !betrachter.ist_spielleiter() && !selbst_gewaehlt && k.schlagworte.iter().any(|w| geheime_namen.contains(&form(w))) {
@@ -576,8 +614,7 @@ impl Verzeichnis {
     pub fn freigaben_fuer(&self, betrachter: &crate::sicht::Betrachter) -> Vec<Freigabeeintrag> {
         let frei = |s: &Sicht| matches!(s, Sicht::Auswahl { .. }) && betrachter.darf_sehen(s);
         let mut aus = Vec::new();
-        for kennung in self.nach_kennung.keys() {
-            let Ok(a) = self.lies(kennung) else { continue };
+        for (_, a) in self.auswahl_fuer(betrachter) {
             if !betrachter.darf_sehen(&a.kopf.sicht) {
                 continue;
             }
@@ -594,7 +631,7 @@ impl Verzeichnis {
                 .sum::<usize>()
                 + a.kopf.beziehungen.iter().filter(|b| b.sicht.as_ref().is_some_and(frei)).count();
             if artikel || absaetze > 0 || werte > 0 {
-                aus.push(Freigabeeintrag { kennung: kennung.clone(), titel: a.kopf.titel.clone(), typ: a.kopf.typ.clone(), artikel, absaetze, werte });
+                aus.push(Freigabeeintrag { kennung: a.kopf.id.clone(), titel: a.kopf.titel.clone(), typ: a.kopf.typ.clone(), artikel, absaetze, werte });
             }
         }
         aus.sort_by_key(|e| e.titel.to_lowercase());

@@ -17,6 +17,9 @@
 //!   verloren.
 //! - **Alles andere** (Kalender, Stammbaum-Anordnung …): Die neuere gewinnt.
 //!   Die ältere wandert nach `geraete/ersetzt/`, mit Hinweis (Linus, 21.12.).
+//!   Artikel gehören über ihre Kennung zusammen, nicht über den Pfad: Wurde
+//!   einer auf der einen Seite umbenannt oder verschoben und auf der anderen
+//!   geändert, ist das ein Konflikt desselben Artikels ([`Artikelort`]).
 //! - Gegen ein Löschen gewinnt immer die Änderung.
 //! - **Spielerkonten** werden vereint: Kein Konto geht verloren, eine Sperre
 //!   bleibt bestehen (siehe `konten::vereine_kontendatei`).
@@ -62,6 +65,7 @@ use crate::archiv;
 use crate::datenordner::Datenordner;
 use crate::dienstzugang::Dienstzugang;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::kennung::Kennung;
 use crate::krypto::{self, Kosten, Schluessel, SchluesselId};
 use crate::schutz;
 
@@ -120,6 +124,43 @@ pub fn gehoert_dazu(rel: &str) -> bool {
 
 pub fn ist_artikel(rel: &str) -> bool {
     rel.contains("/artikel/") && rel.ends_with(".md")
+}
+
+/// Die Kennung, die im Kopf eines Artikels steht.
+fn artikelkennung(text: &str) -> Option<Kennung> {
+    crate::artikel::Artikel::lies(text).ok().map(|a| a.kopf.id)
+}
+
+/// Der Artikelordner, in dem ein Artikel liegt, ab dem Datenordner.
+fn artikelordner(rel: &str) -> Option<String> {
+    rel.split_once("/artikel/").map(|(w, _)| format!("{w}/artikel"))
+}
+
+/// Sind das zwei Schreibweisen derselben Datei? Windows unterscheidet nicht
+/// zwischen Groß und Klein.
+fn dieselbe_datei(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
+/// Artikel dieses Geräts, die der Server an ihrem Pfad nicht so hat, mit
+/// ihrer Kennung. Kommt ein Artikel vom Server, zeigt sich hier, ob es ihn
+/// auf diesem Gerät schon unter einem anderen Pfad gibt.
+#[derive(Default)]
+struct Eigene {
+    /// Zähler der App nach der letzten eigenen Änderung.
+    zaehler: Option<u64>,
+    ordner: BTreeMap<String, BTreeMap<String, (Dateistand, Option<Kennung>)>>,
+}
+
+/// Wo ein Artikel vom Server auf diesem Gerät hingehört.
+#[derive(Debug, PartialEq)]
+enum Artikelort {
+    /// Es gibt ihn hier nicht, oder nur an demselben Pfad.
+    Neu,
+    /// Er liegt hier unverändert an diesem alten Pfad und zieht um.
+    Umzug(String),
+    /// Er liegt hier an diesem Pfad, geändert oder umbenannt.
+    Konflikt(String),
 }
 
 // ---------- Schlüssel ----------
@@ -639,7 +680,7 @@ impl Datenordner {
 
     /// Prüft und schreibt in einem Zug unter der Schreibsperre. Dazwischen
     /// kann niemand sperren und niemand anderes speichern.
-    fn schreibe_unter<T>(&self, wache: &Wache, verschluesselt: bool, tat: impl FnOnce() -> Ergebnis<T>) -> Ergebnis<T> {
+    pub(crate) fn schreibe_unter<T>(&self, wache: &Wache, verschluesselt: bool, tat: impl FnOnce() -> Ergebnis<T>) -> Ergebnis<T> {
         let _sperre = wache.sperre.lock().unwrap_or_else(|e| e.into_inner());
         wache.pruefe()?;
         self.pruefe_noch_offen(verschluesselt)?;
@@ -674,7 +715,8 @@ impl Datenordner {
         if !self.schutzstand()?.verschluesselung {
             return Ok((0, true));
         }
-        let gemeint = |rel: &str| gehoert_dazu(rel) || [ORDNER, crate::cloud::ORDNER].contains(&rel.split('/').next().unwrap_or("")) || rel.split('/').any(|t| t == "lese-ecke");
+        let gemeint = |rel: &str| gehoert_dazu(rel) || [ORDNER, crate::cloud::ORDNER].contains(&rel.split('/').next().unwrap_or("")) || rel.split('/').any(|t| t == "lese-ecke")
+            || rel.split_once('/') == Some((crate::spielerpaket::ORDNER, crate::spielerarchiv::MEDIEN));
         let (mut anzahl, mut alle) = (0, true);
         for d in archiv::sammle(&self.wurzel, &|rel| rel != crate::spielerpaket::ORDNER && !gemeint(rel))? {
             wache.pruefe()?;
@@ -699,7 +741,12 @@ impl Datenordner {
     /// Hat sich die Datei seit dem Planen geändert? Dann gilt sie als eigene
     /// Änderung und wird weder überschrieben noch gelöscht.
     fn seither_geaendert(&self, plan: &Geraeteplan, rel: &str) -> bool {
-        let jetzt = std::fs::metadata(self.wurzel.join(rel)).ok().map(|m| (m.len(), zeit_ns(m.modified().ok())));
+        let pfad = self.wurzel.join(rel);
+        let jetzt = std::fs::metadata(&pfad).ok().map(|m| (m.len(), zeit_ns(m.modified().ok())));
+        // Windows findet eine Datei auch in anderer Schreibweise; das ist sie nicht.
+        if pfad.canonicalize().is_ok_and(|p| p.file_name() != pfad.file_name()) {
+            return false;
+        }
         // Inzwischen gelöscht: Dann gilt wie sonst die Änderung des anderen Geräts.
         jetzt.is_some() && plan.stand.get(rel).is_some_and(|s| *s != jetzt)
     }
@@ -740,6 +787,9 @@ impl Datenordner {
             format!("{jetzt}-{nummer}-{}", crate::kennung::AbsatzId::neu())
         };
 
+        let mut eigene = Eigene::default();
+        let mut umgezogen: BTreeSet<String> = BTreeSet::new();
+
         for (rel, e) in &plan.holen {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
             let id = neue_id();
@@ -756,7 +806,39 @@ impl Datenordner {
                         Err(f) => return Err(f),
                     }
                 }
-                let geaendert = self.seither_geaendert(plan, rel);
+                // Dort nur in Groß und Klein umbenannt: Hier ist es dieselbe Datei.
+                let schreibweise = plan.loeschen.iter().find(|r| *r != rel && r.to_lowercase() == rel.to_lowercase() && dieselbe_datei(&self.wurzel.join(r), &self.wurzel.join(rel)));
+                let geaendert = self.seither_geaendert(plan, rel) || !ist_artikel(rel) && schreibweise.is_some_and(|r| self.seither_geaendert(plan, r));
+                if !geaendert && (ist_artikel(rel) || schreibweise.is_some()) {
+                    let ort = match schreibweise {
+                        Some(alt) if !ist_artikel(rel) => Artikelort::Umzug(alt.clone()),
+                        _ => self.artikelort(plan, rel, &bytes, &mut eigene)?,
+                    };
+                    match ort {
+                        Artikelort::Neu => {}
+                        Artikelort::Umzug(alt) => {
+                            self.ziehe_um(&alt, rel, &bytes)?;
+                            index.dateien.remove(&alt);
+                            index.dateien.remove(rel);
+                            eigene.zaehler = Some(ablage::aenderungen());
+                            a.geholt.push(rel.clone());
+                            a.geloescht.push(alt.clone());
+                            umgezogen.insert(alt);
+                            return Ok(());
+                        }
+                        Artikelort::Konflikt(hier) => {
+                            self.merke_konflikt(plan, id, &hier, e, &bytes, jetzt, &mut a)?;
+                            // Dieselbe Kennung bleibt nur an einem Platz.
+                            let p = self.wurzel.join(rel);
+                            if p.is_file() && !dieselbe_datei(&p, &self.wurzel.join(&hier)) {
+                                ablage::entferne(&p).map_err(Fehler::datei(&p))?;
+                            }
+                            index.dateien.remove(rel);
+                            a.neu_planen = true;
+                            return Ok(());
+                        }
+                    }
+                }
                 if (geaendert || plan.ersetzt_hier.contains(rel)) && self.vereine(plan, rel, &bytes, geaendert, &mut a)? {
                     index.dateien.remove(rel);
                     a.geholt.push(rel.clone());
@@ -774,6 +856,9 @@ impl Datenordner {
                     return Ok(());
                 }
                 self.schreibe_datei(rel, &bytes)?;
+                if eigene.zaehler.is_some() {
+                    eigene.zaehler = Some(ablage::aenderungen());
+                }
                 if let Ok(m) = std::fs::metadata(self.wurzel.join(rel)) {
                     index.dateien.insert(rel.clone(), Indexeintrag { groesse: m.len(), zeit_ns: zeit_ns(m.modified().ok()), eintrag: e.clone() });
                 }
@@ -781,7 +866,7 @@ impl Datenordner {
                 Ok(())
             })?;
         }
-        for rel in &plan.loeschen {
+        for rel in plan.loeschen.iter().filter(|r| !umgezogen.contains(*r)) {
             self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
                 if self.seither_geaendert(plan, rel) {
                     return Ok(());
@@ -798,7 +883,31 @@ impl Datenordner {
         for (rel, e) in &plan.konflikte {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
             let id = neue_id();
-            self.schreibe_unter(&plan.wache, plan.verschluesselt, || self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, &mut a))?;
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                // Liegt dort inzwischen ein anderer Artikel, ist es kein
+                // Konflikt: Beide gelten, der vom Server bekommt einen freien Platz.
+                let hier = ablage::lies_text(&self.wurzel.join(rel)).ok().and_then(|t| artikelkennung(&t));
+                let dort = artikelkennung(&String::from_utf8_lossy(&bytes));
+                if hier.is_none() || dort.is_none() || hier == dort {
+                    return self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, &mut a);
+                }
+                a.neu_planen = true;
+                match self.artikelort(plan, rel, &bytes, &mut eigene)? {
+                    Artikelort::Konflikt(ort) => self.merke_konflikt(plan, id, &ort, e, &bytes, jetzt, &mut a),
+                    ort => {
+                        let ziel = self.wurzel.join(rel);
+                        let name = ziel.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                        let frei = crate::dateiname::freier_pfad(ziel.parent().unwrap_or(&self.wurzel), &name, "md");
+                        let frei = frei.strip_prefix(&self.wurzel).unwrap_or(&frei).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                        match ort {
+                            Artikelort::Umzug(alt) => self.ziehe_um(&alt, &frei, &bytes)?,
+                            _ => self.schreibe_datei(&frei, &bytes)?,
+                        }
+                        a.geholt.push(frei);
+                        Ok(())
+                    }
+                }
+            })?;
         }
         for (rel, e) in &plan.ersetzt_fern {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
@@ -817,6 +926,59 @@ impl Datenordner {
             self.speichere_geraetebasis(&b)
         })?;
         Ok(a)
+    }
+
+    /// Wo der Artikel, der als `rel` vom Server kommt, auf diesem Gerät liegt.
+    /// Gesucht wird über die Kennung und nur unter Dateien, die der Server an
+    /// ihrem Pfad nicht so hat.
+    fn artikelort(&self, plan: &Geraeteplan, rel: &str, bytes: &[u8], eigene: &mut Eigene) -> Ergebnis<Artikelort> {
+        let Some(ordner) = artikelordner(rel) else { return Ok(Artikelort::Neu) };
+        // Neu nachsehen nur, wenn seither jemand anderes geschrieben hat.
+        let jetzt = Some(ablage::aenderungen());
+        if eigene.zaehler != jetzt || !eigene.ordner.contains_key(&ordner) {
+            let vorher = eigene.ordner.remove(&ordner).unwrap_or_default();
+            if eigene.zaehler != jetzt {
+                eigene.ordner.clear();
+            }
+            let mut neu = BTreeMap::new();
+            for d in archiv::sammle(&self.wurzel.join(&ordner), &|_| false)? {
+                let pfad = format!("{ordner}/{}", d.rel);
+                if !ist_artikel(&pfad) || plan.fern.dateien.contains_key(&pfad) && !plan.hochladen.iter().any(|(r, _)| *r == pfad) {
+                    continue;
+                }
+                let stand = (d.groesse, zeit_ns(d.geaendert));
+                let kennung = match vorher.get(&pfad) {
+                    Some((s, k)) if *s == stand => k.clone(),
+                    _ => ablage::lies_text(&d.pfad).ok().and_then(|t| artikelkennung(&t)),
+                };
+                neu.insert(pfad, (stand, kennung));
+            }
+            eigene.ordner.insert(ordner.clone(), neu);
+            eigene.zaehler = jetzt;
+        }
+        let liste = &eigene.ordner[&ordner];
+        if liste.is_empty() {
+            return Ok(Artikelort::Neu);
+        }
+        let Some(kennung) = artikelkennung(&String::from_utf8_lossy(bytes)) else { return Ok(Artikelort::Neu) };
+        let hier: Vec<&String> = liste.iter().filter(|(p, (_, k))| *p != rel && k.as_ref() == Some(&kennung) && self.wurzel.join(p).is_file()).map(|(p, _)| p).collect();
+        let zieht_um = |p: &String| plan.loeschen.contains(p) && !self.seither_geaendert(plan, p);
+        Ok(match hier.iter().find(|p| !zieht_um(p)) {
+            Some(p) => Artikelort::Konflikt(p.to_string()),
+            None => hier.first().map_or(Artikelort::Neu, |p| Artikelort::Umzug(p.to_string())),
+        })
+    }
+
+    /// Ein Artikel wechselt den Pfad. Gelesen wird er danach nur vom neuen.
+    fn ziehe_um(&self, alt: &str, neu: &str, bytes: &[u8]) -> Ergebnis<()> {
+        let (von, nach) = (self.wurzel.join(alt), self.wurzel.join(neu));
+        if dieselbe_datei(&von, &nach) {
+            // Nur Groß- und Kleinschreibung: erst weg, dann neu.
+            ablage::entferne(&von).map_err(Fehler::datei(&von))?;
+            return self.schreibe_datei(neu, bytes);
+        }
+        self.schreibe_datei(neu, bytes)?;
+        ablage::entferne(&von).map_err(Fehler::datei(&von))
     }
 
     /// Dateien, die sich vereinen lassen: der Rätselplan und die
@@ -843,13 +1005,22 @@ impl Datenordner {
         let fern = String::from_utf8_lossy(bytes).into_owned();
         let mut k = Konflikt { id, pfad: rel.to_string(), fern, fern_zeit: e.zeit, erkannt: jetzt, hier: None, verengt: None };
         let mut alle: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
+        // Riss der letzte Abgleich danach ab, steht dieser Konflikt schon da.
+        let jetzt_hier = ablage::lies_text(&self.wurzel.join(rel)).ok();
+        if alle.iter().any(|x| x.pfad == rel && x.fern == k.fern && x.verengt.is_some() && x.verengt == jetzt_hier) {
+            a.konflikte.push(rel.to_string());
+            a.neu_planen = true;
+            return Ok(());
+        }
+        let kennung = artikelkennung(&k.fern);
+        let selber = |x: &Konflikt| x.pfad == rel || kennung.is_some() && artikelkennung(&x.fern) == kennung;
         if !plan.zurueckgespielt
-            && let Ok(hier) = ablage::lies_text(&self.wurzel.join(rel))
+            && let Some(hier) = jetzt_hier
             && let Some(eng) = crate::artikel::mit_engerer_sicht(&hier, &k.fern)
         {
             // Wartet hier schon ein Konflikt, bleibt dessen ursprüngliche Fassung gemerkt.
-            let vorher = alle.iter().find(|x| x.pfad == rel && x.verengt.as_deref() == Some(hier.as_str())).and_then(|x| x.hier.clone());
-            for x in alle.iter_mut().filter(|x| x.pfad == rel && x.verengt.as_deref() == Some(hier.as_str())) {
+            let vorher = alle.iter().find(|x| selber(x) && x.verengt.as_deref() == Some(hier.as_str())).and_then(|x| x.hier.clone());
+            for x in alle.iter_mut().filter(|x| selber(x) && x.verengt.as_deref() == Some(hier.as_str())) {
                 x.verengt = Some(eng.clone());
             }
             k.hier = Some(vorher.unwrap_or(hier));
@@ -932,17 +1103,33 @@ impl Datenordner {
         let Some(k) = alle.iter().position(|k| k.id == id).map(|i| alle.remove(i)) else {
             return Ok(None);
         };
+        // Der Artikel kann seither umgezogen sein; er behält seinen Platz.
+        let pfad = self.konfliktpfad(&k);
+        let kennung = artikelkennung(&k.fern);
+        let selber = |x: &Konflikt| x.pfad == k.pfad || kennung.is_some() && artikelkennung(&x.fern) == kennung;
         // Die Fassung dieses Geräts bleibt: mit ihrer eigenen Sichtbarkeit,
         // außer für den Artikel wartet noch eine andere Fassung oder er wurde
         // inzwischen geändert.
         let eigene = k.hier.as_deref().filter(|_| {
-            !alle.iter().any(|x| x.pfad == k.pfad) && ablage::lies_text(&self.wurzel.join(&k.pfad)).ok() == k.verengt
+            !alle.iter().any(selber) && ablage::lies_text(&self.wurzel.join(&pfad)).ok() == k.verengt
         });
         if let Some(t) = text.or(eigene) {
-            self.schreibe_datei(&k.pfad, t.as_bytes())?;
+            self.schreibe_datei(&pfad, t.as_bytes())?;
         }
         self.schreibe_geraete(KONFLIKTE, &alle)?;
-        Ok(Some(k.pfad))
+        Ok(Some(pfad))
+    }
+
+    /// Wo der Artikel eines Konflikts heute liegt. Gesucht wird über seine
+    /// Kennung; gibt es ihn nicht mehr, gilt der gemerkte Pfad.
+    pub fn konfliktpfad(&self, k: &Konflikt) -> String {
+        let (Some(kennung), Some(ordner)) = (artikelkennung(&k.fern), artikelordner(&k.pfad)) else { return k.pfad.clone() };
+        let ist_er = |p: &Path| ablage::lies_text(p).ok().and_then(|t| artikelkennung(&t)) == Some(kennung.clone());
+        if ist_er(&self.wurzel.join(&k.pfad)) {
+            return k.pfad.clone();
+        }
+        let dateien = archiv::sammle(&self.wurzel.join(&ordner), &|_| false).unwrap_or_default();
+        dateien.iter().find(|d| ist_artikel(&format!("{ordner}/{}", d.rel)) && ist_er(&d.pfad)).map_or_else(|| k.pfad.clone(), |d| format!("{ordner}/{}", d.rel))
     }
 
     pub fn geraete_ersetzt(&self) -> Vec<Ersetzt> {
@@ -1465,6 +1652,129 @@ mod tests {
 
     fn artikel(sicht: &str, text: &str) -> String {
         format!("---\nkaiserreich: 1\nid: hafen0001\ntitel: Hafen\ntyp: welt\nsicht: {sicht}\nerstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-02T00:00:00Z\"\n---\n\n{text}\n")
+    }
+
+    /// Alle Artikeldateien dieses Geräts.
+    fn artikeldateien(g: &Probe) -> Vec<String> {
+        archiv::sammle(&g.d.wurzel, &|_| false).unwrap().into_iter().map(|d| d.rel).filter(|r| ist_artikel(r)).collect()
+    }
+
+    /// Neue Plätze für `HAFEN`: vor und hinter dem alten Namen, in einem
+    /// anderen Ordner und nur in anderer Schreibweise.
+    const HAFEN: &str = "W/artikel/Orte/Hafen.md";
+    const NEUE_PLAETZE: [&str; 5] = ["W/artikel/Orte/Anleger.md", "W/artikel/Orte/Zollhafen.md", "W/artikel/Karten/Hafen.md", "W/artikel/Orte/hafen.md", "W/artikel/Hafen.md"];
+
+    #[test]
+    fn dort_umbenannt_hier_geaendert_ist_ein_konflikt_desselben_artikels() {
+        for neu in NEUE_PLAETZE {
+            let mut g = Probe::neu();
+            g.gemeinsam(&[(HAFEN, &artikel("alle", "Alt."))]);
+            let (dort, hier) = (artikel("spielleiter", "Dort umbenannt."), artikel("alle", "Hier geändert."));
+            let fern = g.bund(&[(neu, &dort)]);
+            g.schreibe(HAFEN, &hier);
+            let p = g.plan(&fern).unwrap();
+            let a = g.wende_an(&p).unwrap();
+            assert_eq!((a.konflikte.as_slice(), a.neu_planen), ([HAFEN.to_string()].as_slice(), true), "{neu}");
+            assert_eq!(artikeldateien(&g), [HAFEN], "{neu}: nur eine Datei je Kennung");
+            let jetzt = crate::artikel::Artikel::lies(&g.text(HAFEN)).unwrap();
+            assert_eq!((jetzt.kopf.sicht, jetzt.absaetze[0].text.as_str()), (crate::sicht::Sicht::Spielleiter, "Hier geändert."), "{neu}");
+            let k = g.d.geraetekonflikte();
+            assert_eq!((k.len(), k[0].fern.as_str(), k[0].hier.as_deref()), (1, dort.as_str(), Some(hier.as_str())), "{neu}");
+            // Danach steht der Artikel auch auf dem Server nur einmal.
+            let p = g.plan(&fern).unwrap();
+            assert!(p.holen.is_empty() && p.konflikte.is_empty(), "{neu}: {p:?}");
+            assert_eq!(p.neu.dateien.keys().collect::<Vec<_>>(), [HAFEN], "{neu}");
+            // Die Wahl der anderen Fassung lässt es bei einer Datei.
+            assert!(g.d.loese_geraetekonflikt(&k[0].id, Some(&k[0].fern)).unwrap().is_some());
+            assert_eq!((artikeldateien(&g), g.text(HAFEN)), (vec![HAFEN.to_string()], dort), "{neu}");
+        }
+    }
+
+    #[test]
+    fn hier_umbenannt_dort_geaendert_ist_ein_konflikt_desselben_artikels() {
+        for neu in NEUE_PLAETZE {
+            let mut g = Probe::neu();
+            g.gemeinsam(&[(HAFEN, &artikel("alle", "Alt."))]);
+            let (dort, hier) = (artikel("alle", "Dort geändert."), artikel("spielleiter", "Hier umbenannt."));
+            let fern = g.bund(&[(HAFEN, &dort)]);
+            std::fs::remove_file(g.d.wurzel.join(HAFEN)).unwrap();
+            g.schreibe(neu, &hier);
+            for runde in 0..2 {
+                let p = g.plan(&fern).unwrap();
+                let a = g.wende_an(&p).unwrap();
+                assert_eq!(artikeldateien(&g), [neu], "{neu} {runde}");
+                assert_eq!(g.text(neu), hier, "{neu}: der Artikel bleibt geheim");
+                assert_eq!(a.neu_planen, runde == 0 , "{neu}");
+            }
+            let k = g.d.geraetekonflikte();
+            assert_eq!((k.len(), k[0].fern.as_str()), (1, dort.as_str()), "{neu}");
+            assert_eq!(g.plan(&fern).unwrap().neu.dateien.keys().collect::<Vec<_>>(), [neu], "{neu}");
+        }
+    }
+
+    #[test]
+    fn auf_beiden_seiten_anders_umbenannt_bleibt_ein_artikel() {
+        for (a, b) in [(0, 1), (1, 0), (2, 3), (3, 4)] {
+            let (dort, hier) = (NEUE_PLAETZE[a], NEUE_PLAETZE[b]);
+            let mut g = Probe::neu();
+            g.gemeinsam(&[(HAFEN, &artikel("alle", "Alt."))]);
+            let fern = g.bund(&[(dort, &artikel("spielleiter", "Dort."))]);
+            std::fs::remove_file(g.d.wurzel.join(HAFEN)).unwrap();
+            g.schreibe(hier, &artikel("alle", "Hier."));
+            let p = g.plan(&fern).unwrap();
+            g.wende_an(&p).unwrap();
+            assert_eq!(artikeldateien(&g), [hier]);
+            assert!(g.text(hier).contains("sicht: spielleiter"), "{dort} {hier}");
+            // Umgezogen, während der Konflikt wartet: Er findet den Artikel.
+            let k = g.d.geraetekonflikte().remove(0);
+            g.schreibe("W/artikel/Neuer Ort.md", &g.text(hier));
+            std::fs::remove_file(g.d.wurzel.join(hier)).unwrap();
+            assert_eq!(g.d.loese_geraetekonflikt(&k.id, None).unwrap().as_deref(), Some("W/artikel/Neuer Ort.md"));
+            assert_eq!(artikeldateien(&g), ["W/artikel/Neuer Ort.md"]);
+            assert!(g.text("W/artikel/Neuer Ort.md").contains("sicht: alle"), "die eigene Fassung gilt wieder ganz");
+        }
+    }
+
+    #[test]
+    fn ein_blosser_umzug_geht_ohne_konflikt_hinueber() {
+        for neu in NEUE_PLAETZE {
+            let mut g = Probe::neu();
+            g.gemeinsam(&[(HAFEN, &artikel("alle", "Alt."))]);
+            let dort = artikel("spielleiter", "Neu.");
+            let fern = g.bund(&[(neu, &dort)]);
+            let p = g.plan(&fern).unwrap();
+            let a = g.wende_an(&p).unwrap();
+            assert_eq!((a.konflikte.len(), a.neu_planen, artikeldateien(&g)), (0, false, vec![neu.to_string()]));
+            assert_eq!(g.text(neu), dort);
+            assert!(g.plan(&fern).unwrap().ist_leer(), "{neu}");
+        }
+    }
+
+    #[test]
+    fn ein_bild_in_neuer_schreibweise_bleibt_da() {
+        let mut g = Probe::neu();
+        g.gemeinsam(&[("W/medien/Hafen.png", "bild")]);
+        let fern = g.bund(&[("W/medien/hafen.png", "bild")]);
+        let p = g.plan(&fern).unwrap();
+        g.wende_an(&p).unwrap();
+        assert_eq!(archiv::sammle(&g.d.wurzel.join("W"), &|_| false).unwrap().iter().map(|d| d.rel.as_str()).collect::<Vec<_>>(), ["medien/hafen.png"]);
+        assert!(g.plan(&fern).unwrap().ist_leer());
+    }
+
+    /// Dort liegt am alten Platz inzwischen ein anderer Artikel.
+    #[test]
+    fn verschiedene_artikel_am_selben_platz_sind_kein_konflikt() {
+        let mut g = Probe::neu();
+        g.gemeinsam(&[(HAFEN, &artikel("alle", "Alt."))]);
+        let anderer = artikel("alle", "Ein anderer.").replace("hafen0001", "kran00001");
+        let fern = g.bund(&[(HAFEN, &anderer), (NEUE_PLAETZE[0], &artikel("spielleiter", "Umgezogen."))]);
+        g.schreibe(HAFEN, &artikel("alle", "Hier geändert."));
+        let p = g.plan(&fern).unwrap();
+        g.wende_an(&p).unwrap();
+        assert_eq!(artikeldateien(&g), ["W/artikel/Orte/Hafen (2).md", HAFEN]);
+        assert_eq!(g.text("W/artikel/Orte/Hafen (2).md"), anderer);
+        assert!(g.text(HAFEN).contains("sicht: spielleiter") && g.text(HAFEN).contains("Hier geändert."));
+        assert_eq!(g.d.geraetekonflikte().len(), 1);
     }
 
     /// Dort inzwischen geheim, hier nur am Text geändert: Bis zur Wahl zeigt

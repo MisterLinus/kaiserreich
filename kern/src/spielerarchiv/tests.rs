@@ -135,7 +135,7 @@ fn aendere(w: &Welt, rel: &str, von: &str, nach: &str) {
 fn auf_dem_server_steht_kein_geheimnis_und_jedes_bild_nur_einmal() {
     let w = welt();
     let carl = zweites_konto(&w);
-    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap();
     assert_eq!(plan.buende.len(), 2);
     let mut server = Server::default();
     server.lade_hoch(&w.daten, &plan);
@@ -177,7 +177,7 @@ fn auf_dem_server_steht_kein_geheimnis_und_jedes_bild_nur_einmal() {
     assert!(!plan.teile.iter().any(|t| t.pfad.contains("unbenutzt")));
 
     // Ein zweites Hochladen ohne Änderung schickt nichts Neues.
-    let nochmal = w.daten.plane_spielerarchiv(JETZT + 10).unwrap();
+    let nochmal = w.daten.plane_spielerarchiv(JETZT + 10, &Default::default()).unwrap();
     assert!(nochmal.buende.iter().all(|b| b.unveraendert));
     let vorher = server.hochgeladen;
     server.lade_hoch(&w.daten, &nochmal);
@@ -204,7 +204,7 @@ fn ein_spieler_kann_fremde_teile_nicht_oeffnen() {
         ),
     )
     .unwrap();
-    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap();
     let bena = offener_bund(&w, bund_von(&plan, &w.konto));
     let carls = offener_bund(&w, bund_von(&plan, &carl));
     let brief = &bena
@@ -240,7 +240,7 @@ fn ein_spieler_kann_fremde_teile_nicht_oeffnen() {
 fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
 
     // Erst-Download: alles.
@@ -288,7 +288,7 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
         "treu und kennt",
         "treu und fürchtet",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 100).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap();
     assert!(!bund_von(&plan, &w.konto).unveraendert);
     server.lade_hoch(&w.daten, &plan);
     let fehlend = server.fehlende(&sp, &w.konto);
@@ -316,7 +316,7 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
 
     // Die Karte wird frei: Das Bild ist schon da, nur der Schlüssel kommt.
     aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
-    let plan = w.daten.plane_spielerarchiv(JETZT + 200).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 200, &Default::default()).unwrap();
     let bild = medienteil(&plan, "medien/karten/xylofant.png");
     server.lade_hoch(&w.daten, &plan);
     let fehlend = server.fehlende(&sp, &w.konto);
@@ -335,7 +335,7 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
     );
 
     // Entzug: Der Graf ist wieder geheim.
-    let graf_vorher = bund_von(&w.daten.plane_spielerarchiv(JETZT + 250).unwrap(), &w.konto)
+    let graf_vorher = bund_von(&w.daten.plane_spielerarchiv(JETZT + 250, &Default::default()).unwrap(), &w.konto)
         .teile
         .clone();
     aendere(
@@ -344,7 +344,7 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
         "sicht: alle",
         "sicht: spielleiter",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 300).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 300, &Default::default()).unwrap();
     server.lade_hoch(&w.daten, &plan);
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert!(e.entfernt >= 1);
@@ -356,7 +356,7 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
         "treu und fürchtet",
         "treu und hasst",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 400).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 400, &Default::default()).unwrap();
     let erlaubt = &bund_von(&plan, &w.konto).teile;
     let neue_teile: Vec<&Archivteil> = plan
         .teile
@@ -372,7 +372,7 @@ fn erst_alles_dann_nur_aenderungen_freigaben_und_entzug() {
 fn ein_abgebrochener_download_geht_weiter_ohne_fertiges_neu_zu_laden() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     let alle = server.fehlende(&sp, &w.konto);
     // Abbruch nach drei Teilen.
@@ -393,7 +393,7 @@ fn ein_abgebrochener_download_geht_weiter_ohne_fertiges_neu_zu_laden() {
 fn ein_fremder_oder_veraenderter_bund_wird_abgelehnt() {
     let w = welt();
     let carl = zweites_konto(&w);
-    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap();
     let mut server = Server::default();
     server.lade_hoch(&w.daten, &plan);
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
@@ -451,7 +451,7 @@ fn speichere_wie_editor(w: &Welt, rel: &str, von: &str, nach: &str) {
 fn eine_aenderung_nur_an_geheimem_ergibt_fuer_spieler_nichts_neues() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     let erst = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert!(erst.erster, "der erste Abgleich braucht keinen Hinweis");
@@ -464,7 +464,7 @@ fn eine_aenderung_nur_an_geheimem_ergibt_fuer_spieler_nichts_neues() {
         "plant den Umsturz",
         "plant die Krönung",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 100).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap();
     assert!(
         bund_von(&plan, &w.konto).unveraendert,
         "für Bena ist nichts anders, auch nicht die Zeit im Kopf"
@@ -480,7 +480,7 @@ fn eine_aenderung_nur_an_geheimem_ergibt_fuer_spieler_nichts_neues() {
         "treu und kennt",
         "treu und fürchtet",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 200).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 200, &Default::default()).unwrap();
     assert!(!bund_von(&plan, &w.konto).unveraendert);
     server.lade_hoch(&w.daten, &plan);
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
@@ -507,7 +507,7 @@ fn eine_aenderung_nur_an_geheimem_ergibt_fuer_spieler_nichts_neues() {
 fn eine_kleine_aenderung_kommt_an_aber_ohne_hinweis() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     let vorher = sp.neu_fuer_dich().eintraege.len();
@@ -519,7 +519,7 @@ fn eine_kleine_aenderung_kommt_an_aber_ohne_hinweis() {
         "treu und kennt",
         "treu und kent",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 100).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap();
     server.lade_hoch(&w.daten, &plan);
     w.daten.vergiss_leise(JETZT + 100).unwrap();
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
@@ -534,7 +534,7 @@ fn eine_kleine_aenderung_kommt_an_aber_ohne_hinweis() {
         "treu und kent",
         "treu und kennt",
     );
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200, &Default::default()).unwrap());
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(e.neuigkeiten.len(), 1);
     // Ein normales Speichern hebt ein leises auf.
@@ -549,7 +549,7 @@ fn eine_kleine_aenderung_kommt_an_aber_ohne_hinweis() {
 fn neu_fuer_dich_sammelt_und_zeigt_nur_was_er_sehen_darf() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
 
@@ -559,10 +559,10 @@ fn neu_fuer_dich_sammelt_und_zeigt_nur_was_er_sehen_darf() {
         "treu und kennt",
         "treu und fürchtet",
     );
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap());
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200, &Default::default()).unwrap());
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     let liste = sp.neu_fuer_dich();
     // Die Karte und der Graf, der jetzt auf sie verweist, kamen zuletzt.
@@ -591,7 +591,7 @@ fn neu_fuer_dich_sammelt_und_zeigt_nur_was_er_sehen_darf() {
         "sicht: alle",
         "sicht: spielleiter",
     );
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 300).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 300, &Default::default()).unwrap());
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     let liste = sp.neu_fuer_dich();
     assert!(
@@ -606,12 +606,12 @@ fn neu_fuer_dich_sammelt_und_zeigt_nur_was_er_sehen_darf() {
 fn die_zahl_offener_aenderungen_zaehlt_artikel_seit_dem_letzten_senden() {
     let w = welt();
     let carl = zweites_konto(&w);
-    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap();
     assert_eq!(w.daten.offene_aenderungen(&plan), None, "noch nie gesendet");
     w.daten.merke_gesendet(&plan).unwrap();
     assert_eq!(
         w.daten
-            .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 1).unwrap()),
+            .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 1, &Default::default()).unwrap()),
         Some(0)
     );
 
@@ -634,14 +634,14 @@ fn die_zahl_offener_aenderungen_zaehlt_artikel_seit_dem_letzten_senden() {
         "plant den Umsturz",
         "plant die Krönung",
     );
-    let plan = w.daten.plane_spielerarchiv(JETZT + 2).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 2, &Default::default()).unwrap();
     assert_eq!(
         w.daten.offene_aenderungen(&plan),
         Some(1),
         "ein Artikel, auch für zwei Konten"
     );
     aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
-    let plan = w.daten.plane_spielerarchiv(JETZT + 3).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT + 3, &Default::default()).unwrap();
     // Die Karte wird frei; der Graf war schon offen geändert und verweist jetzt
     // zusätzlich sichtbar auf sie: zusammen zwei Artikel.
     assert_eq!(w.daten.offene_aenderungen(&plan), Some(2));
@@ -649,7 +649,7 @@ fn die_zahl_offener_aenderungen_zaehlt_artikel_seit_dem_letzten_senden() {
     w.daten.merke_gesendet(&plan).unwrap();
     assert_eq!(
         w.daten
-            .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 4).unwrap()),
+            .offene_aenderungen(&w.daten.plane_spielerarchiv(JETZT + 4, &Default::default()).unwrap()),
         Some(0)
     );
 }
@@ -661,7 +661,7 @@ fn die_hauptmenue_hintergruende_kommen_beim_spieler_an() {
     std::fs::write(&quelle, b"kein echtes Bild, nur Bytes").unwrap();
     w.daten.uebernimm_menue_hintergrund(&quelle, "Kampagne").unwrap();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     assert!(server.gleiche_ab(&sp, &w.konto, usize::MAX).is_some());
     let bei_ihm = sp.alle_menue_hintergruende();
@@ -686,7 +686,7 @@ fn spieler_bekommen_statt_eines_videos_nur_das_standbild() {
     let video = w.daten.uebernimm_menue_hintergrund(&lege("Sturm.webm", b"film"), "Kampagne").unwrap();
     w.daten.uebernimm_menue_hintergrund(&lege("Burg.png", b"burg"), "").unwrap();
     w.daten.setze_standbild(&video, &lege("still.jpg", b"still")).unwrap();
-    let plan = w.daten.plane_spielerarchiv(JETZT).unwrap();
+    let plan = w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap();
     let mut server = Server::default();
     server.lade_hoch(&w.daten, &plan);
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
@@ -706,7 +706,7 @@ fn spieler_bekommen_statt_eines_videos_nur_das_standbild() {
 fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
 
@@ -716,14 +716,14 @@ fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
     a.kopf.schlagworte = vec!["Graf".into(), "treu".into()];
     a.kopf.geaendert = jiff::Timestamp::from_second(1_700_000_000).unwrap();
     a.speichere_datei(&pfad).unwrap();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap());
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(e.geaendert, 1, "die Tags kommen an");
     assert!(e.neuigkeiten.is_empty(), "aber ohne Hinweis: {:?}", e.neuigkeiten);
 
     // Eine echte Änderung meldet sich weiter.
     speichere_wie_editor(&w, "Lebewesen/NPC/Graf.md", "treu und kennt", "treu und kannte");
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200, &Default::default()).unwrap());
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(e.neuigkeiten.len(), 1);
 }
@@ -732,7 +732,7 @@ fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
 fn eine_freigabe_meldet_nur_den_freigegebenen_artikel() {
     let w = welt();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     let titel = |e: &Archivergebnis| {
@@ -745,7 +745,7 @@ fn eine_freigabe_meldet_nur_den_freigegebenen_artikel() {
     // Der Graf verweist auf die Karte. Wird sie frei, bekommt er einen
     // sichtbaren Verweis, aber neu ist nur die Karte (E-143).
     aendere(&w, "Geheim/Karte.md", "sicht: spielleiter", "sicht: alle");
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap());
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!((e.neu, e.geaendert), (1, 1), "der neue Verweis kommt an");
     let neu = titel(&e);
@@ -754,7 +754,7 @@ fn eine_freigabe_meldet_nur_den_freigegebenen_artikel() {
 
     // Ebenso, wenn sie wieder verschwindet.
     aendere(&w, "Geheim/Karte.md", "sicht: alle", "sicht: spielleiter");
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 200, &Default::default()).unwrap());
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert!(titel(&e).is_empty(), "{:?}", titel(&e));
 
@@ -766,7 +766,7 @@ fn eine_freigabe_meldet_nur_den_freigegebenen_artikel() {
         "treu und kennt",
         "treu und kannte",
     );
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 300).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 300, &Default::default()).unwrap());
     let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(titel(&e).len(), 2, "{:?}", titel(&e));
 }
@@ -782,7 +782,7 @@ fn die_menuemusik_kommt_beim_spieler_an() {
     crate::ablage::schreibe_atomar(&ordner.join("Rast.ogg"), b"zweites Lied").unwrap();
     std::fs::write(ordner.join("Notiz.txt"), b"keine Musik").unwrap();
     let mut server = Server::default();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
     let sp = spielerordner(&w, &w.konto, "Bei Bena");
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     let namen = |d: &Datenordner| d.menue_musik().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
@@ -791,7 +791,7 @@ fn die_menuemusik_kommt_beim_spieler_an() {
     assert!(!sp.menue_musik_ordner().join("Notiz.txt").exists());
 
     std::fs::remove_file(ordner.join("Rast.ogg")).unwrap();
-    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100).unwrap());
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 100, &Default::default()).unwrap());
     server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
     assert_eq!(namen(&sp), ["Aufbruch.mp3"]);
 }
@@ -820,7 +820,7 @@ fn weltdatum_kommt_an_gemerkte_suchen_nicht() {
         angaben.wiki.suchen.push(crate::wiki::GemerkteSuche { name: "Verräter im Rat".into(), anfrage: Default::default(), alle_bereiche: false });
         w.daten.aendere_arbeitsbereich(alt.id.als_str(), &alt.name, alt.art, angaben).unwrap();
         let mut server = Server::default();
-        server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT).unwrap());
+        server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
         let sp = spielerordner(&w, &w.konto, "Bei Bena");
         server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
         let bei_ihm = sp.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
@@ -837,4 +837,80 @@ fn weltdatum_kommt_an_gemerkte_suchen_nicht() {
         let hier = w.daten.arbeitsbereich(w.bereich.angaben.id.als_str()).unwrap().angaben.einstellungen.wiki;
         assert_eq!((hier.suchen.len(), hier.gegenwart), (1, None));
     }
+}
+
+/// Bricht ein Laden ab und wird danach etwas geheim, liegt am Ende nichts
+/// davon mehr beim Spieler. Seine eigenen Dateien bleiben.
+#[test]
+fn nach_einem_abgebrochenen_laden_bleibt_nichts_uebrig() {
+    for schon_einmal_geladen in [false, true] {
+        let w = welt();
+        let sp = spielerordner(&w, &w.konto, "Bena");
+        let mut server = Server::default();
+        if schon_einmal_geladen {
+            server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
+            server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+        }
+        let turm = w.bereich.artikel_ordner().join("Welt/Turm.md");
+        ablage::schreibe_atomar(&turm, artikel("turmort01", "Turmort", "welt", "Orte", "bild: orte/turm.png\n", "Turmtext.").as_bytes()).unwrap();
+        ablage::schreibe_atomar(&w.bereich.medien_ordner().join("orte/turm.png"), b"Turmbild").unwrap();
+        server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
+
+        // Alles kommt an, nur das letzte Teil nicht: Das Laden bricht ab.
+        let welt = w.bereich.ordnername();
+        let (artikeldatei, bild) = (sp.wurzel.join(&welt).join("artikel/turmort01.md"), sp.wurzel.join(&welt).join("medien/orte/turm.png"));
+        let bund = &server.buende[w.konto.als_str()].2;
+        let mut a = sp.beginne_archivabgleich(bund).unwrap();
+        let mut offen = a.fehlende();
+        let mitte = offen.len() - 1;
+        for id in offen.drain(..) {
+            if artikeldatei.is_file() && bild.is_file() || a.fehlende().len() == 1 {
+                break;
+            }
+            a.lege_ab(&sp, &id, &server.teile[&id]).unwrap();
+        }
+        drop(a);
+        assert!(artikeldatei.is_file() || bild.is_file(), "{mitte}: etwas liegt schon da");
+        let eigen = [sp.wurzel.join(&welt).join("lese-ecke/meins.toml"), sp.wurzel.join("entwurf-eigen.txt")];
+        for e in &eigen {
+            ablage::schreibe_atomar(e, b"eigen").unwrap();
+        }
+
+        // Inzwischen ist der Turm geheim.
+        aendere(&w, "Welt/Turm.md", "sicht: alle", "sicht: spielleiter");
+        server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
+        server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+        assert!(!artikeldatei.exists() && !bild.exists(), "{schon_einmal_geladen}");
+        for e in &eigen {
+            assert!(e.is_file(), "Eigenes bleibt");
+        }
+        // Genau die Dateien des Bundes liegen da.
+        let plan = w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap();
+        let bund = offener_bund(&w, bund_von(&plan, &w.konto));
+        for ordner in ["artikel", "medien"] {
+            for d in crate::archiv::sammle(&sp.wurzel.join(&welt).join(ordner), &|_| false).unwrap() {
+                assert!(bund.dateien.contains_key(&format!("{welt}/{ordner}/{}", d.rel)), "{ordner}/{}", d.rel);
+            }
+        }
+        assert!(sp.lies_archivstand().angefangen.is_empty());
+    }
+}
+
+/// Verschwindet eine ganze Welt nach einem abgebrochenen ersten Laden,
+/// bleibt auch von ihr nichts.
+#[test]
+fn eine_verschwundene_welt_hinterlaesst_nichts() {
+    let w = welt();
+    let sp = spielerordner(&w, &w.konto, "Bena");
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
+    assert!(server.gleiche_ab(&sp, &w.konto, 8).is_none(), "abgebrochen");
+    for d in crate::archiv::sammle(&w.bereich.artikel_ordner(), &|_| false).unwrap() {
+        let t = ablage::lies_text(&d.pfad).unwrap();
+        ablage::schreibe_atomar(&d.pfad, t.replace("sicht: alle", "sicht: spielleiter").as_bytes()).unwrap();
+    }
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let uebrig = crate::archiv::sammle(&sp.wurzel, &|_| false).unwrap();
+    assert!(!uebrig.iter().any(|d| d.rel.contains("/artikel/") || d.rel.contains("/medien/") || d.rel.starts_with("gesperrt/")), "{:?}", uebrig.iter().map(|d| &d.rel).collect::<Vec<_>>());
 }

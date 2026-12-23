@@ -378,13 +378,91 @@ fn ist_geheim(sicht: Option<&Sicht>) -> bool {
     sicht.is_some_and(|s| *s != Sicht::Alle)
 }
 
+/// Die laufende Nummer in einer Absatz-ID, die der Import vergeben hat.
+fn kankanummer(id: &AbsatzId) -> Option<u32> {
+    id.als_str().strip_prefix("ka").filter(|n| n.len() >= 4 && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok())
+}
+
+/// Gibt den Absätzen aus Kanka die IDs, die ihr Text in der App schon hat,
+/// und hält geheim, was dort geheim ist. Der Import nummeriert die Absätze
+/// nur der Reihe nach; kommt in Kanka einer dazu oder fällt einer weg, sagt
+/// die Nummer nichts mehr. Darum zählt der Text. Ist ein geheimer Absatz
+/// nicht sicher wiederzufinden, bleibt jeder Text geheim, der seiner sein
+/// könnte.
+fn ordne_absaetze(alt: &Artikel, neu: &mut Artikel) {
+    use crate::wiki::schreiben::{bleibt_geheim, ordne_ids, verwandt, wortpaare};
+    let teile: Vec<String> = neu.absaetze.iter().map(|x| x.text.clone()).collect();
+    let steht_da = |t: &str| teile.iter().any(|x| x.trim() == t.trim());
+    let sicht_von = |id: &AbsatzId| alt.kopf.absaetze.get(id).and_then(|x| x.sicht.as_ref()).filter(|s| **s != Sicht::Alle);
+    // Was es nur in der App gibt, tauscht seine ID nicht gegen Text aus Kanka.
+    let aus_kanka: Vec<Absatz> = alt.absaetze.iter().filter(|x| x.id.as_ref().is_some_and(|id| kankanummer(id).is_some()) || steht_da(&x.text)).cloned().collect();
+    let ids = ordne_ids(&aus_kanka, &teile);
+
+    let ist = |x: &&Absatz| x.id.as_ref().and_then(&sicht_von).is_some();
+    let geheime: Vec<&str> = alt.absaetze.iter().filter(ist).map(|x| x.text.as_str()).collect();
+    let offene: Vec<&str> = alt.absaetze.iter().filter(|x| !ist(x)).map(|x| x.text.as_str()).collect();
+    let paare: Vec<_> = teile.iter().map(|t| wortpaare(t)).collect();
+    let offene_paare: Vec<_> = offene.iter().map(|t| wortpaare(t)).collect();
+    let mut geheim = bleibt_geheim(&teile, &offene, &geheime);
+    let verschwunden: Vec<_> = aus_kanka
+        .iter()
+        .filter(ist)
+        .filter(|x| !steht_da(&x.text))
+        // Auch in Kanka geheim und nur umgeschrieben: wiedergefunden.
+        .filter(|x| !ids.iter().zip(&neu.absaetze).any(|(id, n)| id == &x.id && n.id.as_ref().and_then(|i| neu.kopf.absaetze.get(i)).is_some_and(|a| ist_geheim(a.sicht.as_ref()))))
+        .map(|x| wortpaare(&x.text))
+        .filter(|p| !paare.iter().zip(&geheim).any(|(t, g)| *g && verwandt(t, p)))
+        .collect();
+    if !verschwunden.is_empty() {
+        for (i, t) in teile.iter().enumerate() {
+            let gleich = offene.iter().any(|o| o.trim() == t.trim());
+            let aehnlich = offene_paare.iter().any(|o| verwandt(o, &paare[i])) && !verschwunden.iter().any(|p| verwandt(p, &paare[i]));
+            geheim[i] |= !gleich && !aehnlich;
+        }
+    }
+    for (g, id) in geheim.iter_mut().zip(&ids) {
+        *g |= id.as_ref().and_then(&sicht_von).is_some();
+    }
+    // Ein neuer Absatz neben einem geheimen, dessen Text sich geändert hat,
+    // kann von ihm abgetrennt sein.
+    let geteilt = |i: usize| ids[i].is_some() && geheim[i] && !geheime.iter().any(|g| g.trim() == teile[i].trim());
+    let daneben: Vec<bool> = (0..teile.len())
+        .map(|i| {
+            let bekannt = |j: &usize| ids[*j].is_some();
+            ids[i].is_none() && ((0..i).rev().find(bekannt).is_some_and(&geteilt) || (i + 1..teile.len()).find(bekannt).is_some_and(&geteilt))
+        })
+        .collect();
+    geheim.iter_mut().zip(daneben).for_each(|(g, d)| *g |= d);
+
+    let mut naechste = alt.absaetze.iter().filter_map(|x| x.id.as_ref()).filter_map(kankanummer).max().unwrap_or(0) + 1;
+    let mut angaben = std::mem::take(&mut neu.kopf.absaetze);
+    for (i, absatz) in neu.absaetze.iter_mut().enumerate() {
+        let mut x = absatz.id.as_ref().and_then(|id| angaben.remove(id)).unwrap_or_default();
+        let id = ids[i].clone().unwrap_or_else(|| {
+            naechste += 1;
+            AbsatzId::parse(&format!("ka{:04}", naechste - 1)).expect("gültige Absatz-ID")
+        });
+        if geheim[i] && !ist_geheim(x.sicht.as_ref()) {
+            // Eine Freigabe an Einzelne gilt nur für den Text, den die
+            // Spielleitung kannte.
+            let kennt = alt.absaetze.iter().find(|a| a.id.as_ref() == Some(&id)).is_some_and(|a| a.text.trim() == absatz.text.trim() || verwandt(&wortpaare(&a.text), &paare[i]));
+            x.sicht = sicht_von(&id).filter(|_| kennt).cloned().or(Some(Sicht::Spielleiter));
+        }
+        if !x.ist_leer() {
+            neu.kopf.absaetze.insert(id.clone(), x);
+        }
+        absatz.id = Some(id);
+    }
+}
+
 /// Die Fassung aus Kanka, wie sie nach „Übernehmen“ in der Datei stünde.
 ///
 /// Was in der App festgelegt oder ergänzt ist, bleibt (B-05): Kategorie,
 /// Gruppierung, Oberartikel, Stand, Tags, Schlagworte, Alternativnamen,
 /// Rahmen, Stammbaum, Kartenverweise, Bildausschnitt und Kalenderregeln,
 /// Felder, die Kanka nicht kennt, Beziehungen aus der App und geheime
-/// Absätze, die es nur in der App gibt. Was eine Seite geheim macht, bleibt
+/// Absätze, die es nur in der App gibt. Ob ein Absatz geheim ist, hängt an
+/// seinem Text, nicht an seiner Nummer. Was eine Seite geheim macht, bleibt
 /// geheim, auch eine Beziehung, die erst in Kanka geheim wurde (B-06).
 pub fn fuehre_zusammen(alt: &Artikel, mut neu: Artikel) -> Artikel {
     let a = &alt.kopf;
@@ -439,18 +517,10 @@ pub fn fuehre_zusammen(alt: &Artikel, mut neu: Artikel) -> Artikel {
             None => k.beziehungen.push(b),
         }
     }
-    // Absätze: Was die App an einem Kanka-Absatz geheim gemacht hat, bleibt
-    // geheim. Geheime Absätze, die es nur in der App gibt, bleiben hinter
-    // ihrem Vorgänger stehen.
+    ordne_absaetze(alt, &mut neu);
+    // Geheime Absätze, die Kanka nicht (mehr) kennt, bleiben hinter ihrem
+    // Vorgänger stehen.
     let ids: HashSet<AbsatzId> = neu.absaetze.iter().filter_map(|x| x.id.clone()).collect();
-    for (id, angaben) in &a.absaetze {
-        if ids.contains(id) && ist_geheim(angaben.sicht.as_ref()) {
-            let ziel = k.absaetze.entry(id.clone()).or_default();
-            if !ist_geheim(ziel.sicht.as_ref()) {
-                ziel.sicht = angaben.sicht.clone();
-            }
-        }
-    }
     let mut vorgaenger: Option<AbsatzId> = None;
     for absatz in &alt.absaetze {
         let Some(id) = &absatz.id else { continue };
@@ -490,8 +560,21 @@ pub fn unterschiede(alt: &Artikel, neu: &Artikel) -> Vec<String> {
     let ((ta, ba), (tn, bn)) = (teile(alt), teile(neu));
     teil(ta != tn, "Text");
     teil(ba != bn, "Beiträge");
-    let geheim = |x: &Artikel| x.kopf.absaetze.iter().filter(|(_, y)| ist_geheim(y.sicht.as_ref())).map(|(id, _)| id.clone()).collect::<Vec<_>>();
-    if !liste.iter().any(|x| x == "Text" || x == "Beiträge") && geheim(alt) != geheim(neu) {
+    // Verglichen wird der Text: Kommt einer dazu, der vorsichtshalber geheim
+    // bleibt, soll die Liste es sagen, auch wenn sich ohnehin „Text“ ändert.
+    let geheim = |x: &Artikel| {
+        let mut l: Vec<(String, String)> = x
+            .absaetze
+            .iter()
+            .filter_map(|b| {
+                let s = x.kopf.absaetze.get(b.id.as_ref()?)?.sicht.as_ref().filter(|s| **s != Sicht::Alle)?;
+                Some((b.text.trim().to_string(), format!("{s:?}")))
+            })
+            .collect();
+        l.sort();
+        l
+    };
+    if geheim(alt) != geheim(neu) {
         liste.push("Geheime Absätze".into());
     }
     if liste.is_empty() {
@@ -1869,6 +1952,70 @@ mod tests {
         assert_eq!(eigen, 1, "an seiner Stelle hinter dem Vorgänger");
         assert_eq!(anna.kopf.absaetze[&eigener].sicht, Some(Sicht::Spielleiter));
         assert_eq!(anna.kopf.absaetze[&zweiter].sicht, Some(Sicht::Spielleiter), "der hier geheim gemachte Kanka-Absatz bleibt geheim");
+    }
+
+    /// Wie ein Absatz in Kanka auch wandert: Was hier geheim ist, bleibt es,
+    /// in der Ansicht eines Spielers und in seinem Paket.
+    #[test]
+    fn geheimer_absatz_bleibt_geheim_wenn_sich_in_kanka_etwas_verschiebt() {
+        const PROBE: crate::krypto::Kosten = crate::krypto::Kosten::PROBE;
+        use crate::spielerpaket::tests::{ADMIN, JETZT, Welt, als_text, auspacken};
+        const VORHER: &str = "<p>Anna lebt am Fluss.</p><p>Anna ist in Wahrheit die Kaiserin.</p><p>Sie mag Birnen.</p>";
+        // Der neue Text, was offen bleiben muss, was geheim sein muss, und ob
+        // die Liste geheime Absätze nennt.
+        let faelle: [(&str, &str, &[&str], &[&str], bool); 6] = [
+            ("davor kommt einer dazu", "<p>Anna lebt am Fluss.</p><p>Sie kocht gut.</p><p>Anna ist in Wahrheit die Kaiserin.</p><p>Sie mag Birnen.</p>", &["am fluss", "sie kocht gut", "sie mag birnen"], &["kaiserin"], false),
+            ("davor fällt einer weg", "<p>Anna ist in Wahrheit die Kaiserin.</p><p>Sie mag Birnen.</p>", &["sie mag birnen"], &["kaiserin"], false),
+            ("er wandert ans Ende", "<p>Sie mag Birnen.</p><p>Anna lebt am Fluss.</p><p>Anna ist in Wahrheit die Kaiserin.</p>", &["am fluss", "sie mag birnen"], &["kaiserin"], false),
+            ("er wird geteilt", "<p>Anna lebt am Fluss.</p><p>Anna ist in Wahrheit</p><p>die Kaiserin.</p><p>Sie mag Birnen.</p>", &["am fluss", "sie mag birnen"], &["kaiserin", "in wahrheit"], true),
+            ("er wird ergänzt", "<p>Neu davor.</p><p>Anna lebt am Fluss.</p><p>Anna ist in Wahrheit die Kaiserin des Nordens.</p><p>Sie mag Birnen.</p>", &["am fluss", "neu davor", "sie mag birnen"], &["kaiserin"], true),
+            ("er ist nicht wiederzufinden", "<p>Etwas ganz Neues hier.</p><p>Anna lebt am Fluss.</p><p>Der Thron gehört ihr.</p><p>Sie mag Birnen.</p>", &["am fluss", "sie mag birnen"], &["kaiserin", "thron", "ganz neues"], true),
+        ];
+        for (fall, nachher, offen, geheim, genannt) in faelle {
+            let tmp = tempfile::tempdir().unwrap();
+            let b = bereich(tmp.path());
+            let ordner = tmp.path().join("export");
+            importiere(&b, &export(&ordner, VORHER, true));
+            let p = pfad(&b, "kanka100");
+            let mut anna = Artikel::lies_datei(&p).unwrap();
+            let zweiter = anna.absaetze[1].id.clone().unwrap();
+            assert!(anna.absaetze[1].text.contains("Kaiserin"));
+            anna.kopf.absaetze.entry(zweiter).or_default().sicht = Some(Sicht::Spielleiter);
+            anna.speichere_datei(&p).unwrap();
+
+            importiere(&b, &export(&ordner, nachher, true));
+            let liste = b.kanka_pruefliste().unwrap();
+            assert_eq!(liste.len(), 1, "{fall}");
+            assert_eq!(liste[0].unterschiede.iter().any(|u| u == "Geheime Absätze"), genannt, "{fall}: {:?}", liste[0].unterschiede);
+            b.kanka_entscheide("kanka100", true).unwrap();
+
+            let daten = Datenordner::neu(tmp.path().join("Daten"));
+            daten.richte_schutz_ein_mit(ADMIN, PROBE, PROBE).map(|(a, _)| daten.schliesse_auf(&a)).unwrap();
+            let brief = daten.lege_konto_an_mit("bena", "Bena", &[], JETZT, PROBE, PROBE).unwrap();
+            let w = Welt { _tmp: tmp, daten, bereich: b, konto: brief.konto.kennung, startkennwort: brief.startkennwort };
+            let mut v = crate::wiki::verzeichnis::Verzeichnis::neu(w.bereich.artikel_ordner());
+            v.aktualisiere().unwrap();
+            let bena = crate::sicht::Betrachter::Spieler { konto: w.konto.clone(), gruppen: vec![] };
+            let sicht = v.fuer(&bena);
+            let ansicht = sicht.lies(&Kennung::parse("kanka100").unwrap()).unwrap().schreibe().unwrap().to_lowercase();
+            let paket = w.daten.erstelle_spielerpaket(&w.konto, &w._tmp.path().join("Pakete"), true, JETZT).unwrap();
+            let paket = als_text(&auspacken(&w, &paket.datei));
+            for (wo, text) in [("Ansicht", &ansicht), ("Paket", &paket)] {
+                for g in geheim {
+                    assert!(!text.contains(g), "{fall}, {wo}: „{g}“ ist geheim\n{ansicht}");
+                }
+                for o in offen {
+                    assert!(text.contains(o), "{fall}, {wo}: „{o}“ bleibt offen\n{ansicht}");
+                }
+            }
+            // Derselbe Export noch einmal bringt nichts Neues.
+            let ex = export(&w._tmp.path().join("export"), nachher, true);
+            importiere(&w.bereich, &ex);
+            assert!(w.bereich.kanka_pruefliste().unwrap().is_empty(), "{fall}");
+            let a = lies(&w.bereich, "kanka100");
+            let v = fuehre_zusammen(&a, a.clone());
+            assert_eq!(vergleichsabdruck(&v), vergleichsabdruck(&a), "{fall}: dieselbe Fassung ändert nichts");
+        }
     }
 
     #[test]

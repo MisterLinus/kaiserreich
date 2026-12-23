@@ -401,6 +401,11 @@ impl<'a> Wiki<'a> {
             let mut rest: Vec<_> = unter_zahlen.into_iter().collect();
             rest.sort_by(|a, b| vergleich(&a.0, &b.0));
             unter.extend(rest.into_iter().map(|(name, anzahl)| Unterinfo { name, anzahl, symbol: None }));
+            // Spieler erfahren von einer Unter-Kategorie erst mit ihrem ersten
+            // Artikel. Die Bäume hat jede Welt.
+            if self.verzeichnis.ist_sicht() {
+                unter.retain(|u| u.anzahl > 0 || [stammbaum::UNTER, historik::UNTER].contains(&u.name.as_str()));
+            }
             kategorien.push(Kategorieinfo {
                 kennung: kat.kennung.clone(),
                 name: kat.name.clone(),
@@ -568,12 +573,16 @@ impl<'a> Wiki<'a> {
         quellen
             .iter()
             .take(5)
-            .map(|q| {
+            .filter_map(|q| {
                 let mut kandidaten: Vec<&Eintrag> = self
                     .verzeichnis
                     .eintraege()
                     .filter(|e| e.typ == q.kategorie && q.unter.as_ref().is_none_or(|u| e.unter.as_deref() == Some(u.as_str())))
                     .collect();
+                // Ein Platz ohne sichtbaren Artikel entfällt für Spieler ganz.
+                if kandidaten.is_empty() && self.verzeichnis.ist_sicht() {
+                    return None;
+                }
                 kandidaten.sort_by(|a, b| a.kennung.cmp(&b.kennung));
                 let name = self.aufbau.kategorie(&q.kategorie).map_or_else(|| q.kategorie.clone(), |k| k.name.clone());
                 let quelle = match &q.unter {
@@ -582,7 +591,7 @@ impl<'a> Wiki<'a> {
                 };
                 let gewaehlt = (!kandidaten.is_empty()).then(|| kandidaten[zufallszahl() % kandidaten.len()]);
                 let anriss = gewaehlt.map(|e| self.anriss(&e.kennung)).unwrap_or_default();
-                Zufallskarte { quelle, frage: q.frage.clone(), artikel: gewaehlt.map(|e| self.kurz(e)), anriss }
+                Some(Zufallskarte { quelle, frage: q.frage.clone(), artikel: gewaehlt.map(|e| self.kurz(e)), anriss })
             })
             .collect()
     }
@@ -759,6 +768,12 @@ impl<'a> Wiki<'a> {
         liste.into_iter().map(|(e, _)| e).collect()
     }
 
+    /// Ein Verweis auf einen Artikel, den es nicht gibt: Spieler sehen davon
+    /// nichts, auch nicht, dass er fehlt. Freier Text im Feld ist keiner.
+    pub(super) fn zielloser_verweis(&self, verweis: bool, text: &str, bezug: &Option<Bezug>) -> bool {
+        self.verzeichnis.ist_sicht() && verweis && bezug.is_none() && Kennung::parse(text.trim()).is_ok()
+    }
+
     fn felder(&self, artikel: &Artikel) -> Vec<Feldanzeige> {
         let k = &artikel.kopf;
         let kal = k.zeit.as_ref().and_then(|z| z.kalender.as_ref());
@@ -779,10 +794,13 @@ impl<'a> Wiki<'a> {
             let mut nimm = |wert: &Wert, rolle: Option<&String>, zeit: Option<String>, geheim: bool, ausser_zeit: bool, ehemalig: bool| {
                 for text in wert_texte(wert) {
                     let bezug = if verweis { Kennung::parse(&text).ok().and_then(|kn| self.bezug(&kn)) } else { None };
+                    if self.zielloser_verweis(verweis, &text, &bezug) {
+                        continue;
+                    }
                     werte.push(Feldwert {
                         text: bezug.as_ref().map_or_else(|| text.clone(), |b| b.titel.clone()),
+                        fehlt: verweis && bezug.is_none() && !self.verzeichnis.ist_sicht(),
                         verweis: bezug,
-                        fehlt: verweis && Kennung::parse(&text).ok().and_then(|kn| self.verzeichnis.finde(&kn)).is_none(),
                         rolle: rolle.cloned().filter(|r| !r.trim().is_empty()),
                         zeit: zeit.clone(),
                         nur_spielleitung: geheim,

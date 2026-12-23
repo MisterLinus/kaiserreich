@@ -507,7 +507,7 @@ fn live_geheimes_bleibt_still_sichtbares_kommt_mit_genau_einem_hinweis() {
     w.hochladen();
     let e = w.hole(&bena).0.unwrap();
     assert_eq!((e.geaendert, e.neuigkeiten.len()), (1, 0));
-    assert!(w.spielleitung.offene_aenderungen(&w.spielleitung.plane_spielerarchiv(jetzt()).unwrap()) == Some(0));
+    assert!(w.spielleitung.offene_aenderungen(&w.spielleitung.plane_spielerarchiv(jetzt(), &Default::default()).unwrap()) == Some(0));
 }
 
 #[test]

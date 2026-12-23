@@ -68,6 +68,14 @@ pub const NEU_FUER_DICH: &str = "neu-fuer-dich.toml";
 /// Diese Ordner eines Arbeitsbereichs gehören dem Spieler selbst und werden
 /// von keinem Paket angefasst.
 const EIGENES: &[&str] = &["lese-ecke"];
+/// In diesen Ordnern einer Welt liegt beim Spieler nur, was die Spielleitung
+/// geschickt hat. Nur hier wird nach Übriggebliebenem gesucht.
+const GESCHICKTES: &[&str] = &["artikel", "medien", crate::praesentationen::ORDNER];
+
+/// Ein Pfad zum Vergleichen: Windows unterscheidet nicht zwischen Groß und Klein.
+pub(crate) fn vergleichspfad(pfad: &Path) -> String {
+    pfad.to_string_lossy().replace('\\', "/").to_lowercase()
+}
 
 /// Größe und Zeit einer Datei als Prüfwert, ohne sie zu lesen.
 fn dateistempel(pfad: &Path) -> Option<String> {
@@ -97,6 +105,9 @@ fn weltdatum_fuer_spieler(
     if let Some(k) = wiki.standardkalender(einst).filter(|k| sichtbar(k)) {
         einst.standardkalender = Some(k.als_str().to_string());
         einst.gegenwart = wiki.gegenwart(einst).map(|(d, _)| d);
+    } else {
+        // Einen Kalender, den er nicht sieht, nennt seine Kopie nicht.
+        einst.standardkalender = None;
     }
     Ok(())
 }
@@ -283,6 +294,9 @@ struct Spielerstand {
     paket: String,
     erstellt: u64,
     generation: u32,
+    /// Die Ordner der Welten aus dem letzten Paket.
+    #[serde(default)]
+    orte: BTreeSet<String>,
 }
 
 /// Eine Datei, die ins Paket gehört.
@@ -448,11 +462,29 @@ impl Datenordner {
         angaben.einstellungen.wiki.suchen.clear();
         let sichtbar_ist = |k: &Kennung| fassungen.iter().any(|(_, a)| a.kopf.id == *k);
         weltdatum_fuer_spieler(bereich, &verzeichnis, &sichtbar_ist, &mut angaben)?;
+        // Unter-Kategorien ohne einen Artikel für ihn reisen nicht mit, auch
+        // nicht als Platz auf der Startseite.
+        let belegt: BTreeSet<(&str, &str)> = fassungen
+            .iter()
+            .filter_map(|(_, a)| Some((a.kopf.typ.as_str(), a.kopf.unter.as_deref()?)))
+            .collect();
+        angaben.einstellungen.wiki.zufall.retain(|q| match &q.unter {
+            Some(u) => belegt.contains(&(q.kategorie.as_str(), u.as_str())),
+            None => fassungen.iter().any(|(_, a)| a.kopf.typ == q.kategorie),
+        });
         let angaben = toml::to_string(&angaben).expect("Angaben sind immer schreibbar");
         text("arbeitsbereich.toml".into(), angaben.into_bytes());
         // Bearbeitungsstände sieht nur die Spielleitung.
         let mut aufbau = bereich.aufbau()?;
         aufbau.staende.clear();
+        for k in &mut aufbau.kategorien {
+            let bleibt = |u: &str| belegt.contains(&(k.kennung.as_str(), u));
+            k.unter.retain(|u| bleibt(u));
+            k.symbole.retain(|u, _| bleibt(u));
+            // Frühere Namen braucht nur ein Import.
+            k.unter_frueher.clear();
+            k.frueher.clear();
+        }
         text(
             crate::aufbau::DATEI.into(),
             toml::to_string(&aufbau)
@@ -996,6 +1028,7 @@ impl Datenordner {
 
         let mut neu: Vec<Neuigkeit> = Vec::new();
         let (mut zahl_neu, mut zahl_anders) = (0, 0);
+        let mut soll = std::collections::HashSet::new();
         for i in 0..zip.len() {
             let mut eintrag = zip
                 .by_index(i)
@@ -1009,6 +1042,7 @@ impl Datenordner {
                 continue;
             };
             let Some(ziel) = ziel else { continue };
+            soll.insert(vergleichspfad(&ziel));
             let mut bytes = Vec::new();
             eintrag
                 .read_to_end(&mut bytes)
@@ -1058,6 +1092,18 @@ impl Datenordner {
                 entfernt += 1;
             }
         }
+        // Ein ganzes Paket bringt alles mit: Was sonst noch da liegt, gehört
+        // nicht mehr dazu, auch in Welten, die er nicht mehr sieht.
+        let stand_vorher: Option<Spielerstand> = ablage::lies_text(&self.wurzel.join(STAND)).ok().and_then(|t| toml::from_str(&t).ok());
+        let mut weltorte: BTreeSet<PathBuf> = orte.values().cloned().collect();
+        if kopf.basis.is_none() {
+            weltorte.extend(stand_vorher.iter().flat_map(|s| &s.orte).map(|o| self.wurzel.join(o)));
+            let uebrig = self.raeume_welten_auf(weltorte.iter(), &soll)?;
+            if uebrig > 0 {
+                self.archivstand_nachsehen()?;
+            }
+            entfernt += uebrig;
+        }
         for f in &inhalt.freigaben {
             let (Some(ziel), Some(quelle)) = (ziel_von(&f.pfad), gesperrt_von(&f.name)) else {
                 continue;
@@ -1093,6 +1139,7 @@ impl Datenordner {
             paket: kopf.paket.clone(),
             erstellt: kopf.erstellt,
             generation: kopf.generation,
+            orte: orte.values().filter_map(|o| o.strip_prefix(&self.wurzel).ok()).map(|r| r.to_string_lossy().replace('\\', "/")).collect(),
         };
         ablage::schreibe_atomar(
             &self.wurzel.join(STAND),
@@ -1157,6 +1204,33 @@ impl Datenordner {
             .cloned()
             .unwrap_or_else(|| self.wurzel.join(crate::dateiname::dateiname(welt)));
         Some(ort.join(rest))
+    }
+
+    /// Entfernt in diesen Welten eines Spielers, was dort liegt, aber nicht in
+    /// `soll` steht ([`vergleichspfad`]). Nur in den Ordnern, die ganz von der
+    /// Spielleitung kommen; Eigenes des Spielers bleibt.
+    pub(crate) fn raeume_welten_auf<'a>(&self, orte: impl Iterator<Item = &'a PathBuf>, soll: &std::collections::HashSet<String>) -> Ergebnis<usize> {
+        let mut entfernt = 0;
+        for ort in orte.filter(|o| o.starts_with(&self.wurzel) && **o != self.wurzel) {
+            for ordner in GESCHICKTES {
+                for d in archiv::sammle(&ort.join(ordner), &|_| false)? {
+                    if !soll.contains(&vergleichspfad(&d.pfad)) {
+                        ablage::entferne(&d.pfad).map_err(Fehler::datei(&d.pfad))?;
+                        entfernt += 1;
+                    }
+                }
+            }
+        }
+        Ok(entfernt)
+    }
+
+    /// Die verschlossenen Bilder, die hier liegen. Leer, wenn hier schon ein
+    /// Paket eingelesen wurde: Dessen Bilder warten auf das nächste Paket.
+    pub(crate) fn gesperrte_ohne_paket(&self) -> Vec<String> {
+        if self.wurzel.join(STAND).is_file() {
+            return Vec::new();
+        }
+        archiv::sammle(&self.wurzel.join(GESPERRT), &|_| false).unwrap_or_default().into_iter().map(|d| d.rel).collect()
     }
 
     /// „Neu für dich“ aus dem letzten Paket.

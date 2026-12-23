@@ -2699,7 +2699,7 @@ export interface Berichtsdatei {
   inhalt: string;
 }
 
-export type Fundart = "kaputter_verweis" | "doppelte_kennung" | "ohne_kategorie" | "bild_fehlt" | "stammbaum" | "unlesbar";
+export type Fundart = "kaputter_verweis" | "doppelte_kennung" | "ohne_kategorie" | "bild_fehlt" | "stammbaum" | "unlesbar" | "platzhalter_sichtbar";
 
 export interface Fund {
   art: Fundart;
