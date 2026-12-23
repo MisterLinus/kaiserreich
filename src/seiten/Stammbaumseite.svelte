@@ -406,7 +406,7 @@
   async function aendereBaum(name: string, aendern: (b: Stammbaum) => Stammbaum) {
     if (!baum) return;
     const vorher = $state.snapshot(baum.roh) as Stammbaum;
-    const nachher = aendern(rohMitOrten());
+    let nachher = aendern(rohMitOrten());
     // Rückgängig nimmt nur diesen Schritt zurück: Was danach am Baum
     // geändert wurde, bleibt stehen.
     await schritt(
@@ -414,6 +414,9 @@
       async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), vorher, nachher)),
       async () => speichereStammbaum(bereich, kennung, nimmSchrittZurueck(await jetzigerBaum(), nachher, vorher)),
     );
+    // Der Kern räumt beim Speichern auf (Linien ohne Person, leere Angaben).
+    // Verglichen wird später mit dem, was wirklich in der Datei steht.
+    if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Stammbaum;
   }
 
   async function speichereAnordnung(name: string) {

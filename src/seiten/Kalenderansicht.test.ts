@@ -58,6 +58,21 @@ describe("Kalender", () => {
     expect(screen.queryByRole("button", { name: "Zur Jahresansicht" })).toBeNull();
   });
 
+  it("blendet Ereignisse auch im offenen Monat aus und wieder ein", async () => {
+    vi.mocked(ladeKalenderblatt).mockImplementation(async (_b, _k, _ab, _n, termine) => {
+      const b = blatt(true);
+      if (termine) b.jahre[0].monate[1].termine = [{ tag: 3, kennung: "fest00001", titel: "Probefest", art: "Beginn", nur_spielleitung: false }];
+      return b;
+    });
+    render(Kalenderansicht, { bereich: "w", kennung: "kal000001" });
+    expect((await screen.findAllByText(/Probefest/)).length).toBeGreaterThan(0);
+    await fireEvent.click(screen.getByRole("switch", { name: /^Ereignisse zeigen/ }));
+    await waitFor(() => expect(screen.queryAllByText(/Probefest/)).toHaveLength(0));
+    expect(screen.getByRole("heading", { name: "Mitte 1252 n.X." }), "der Monat bleibt offen").toBeTruthy();
+    await fireEvent.click(screen.getByRole("switch", { name: /^Ereignisse zeigen/ }));
+    expect((await screen.findAllByText(/Probefest/)).length).toBeGreaterThan(0);
+  });
+
   it("zeigt ohne Weltdatum die Jahresansicht", async () => {
     vi.mocked(ladeKalenderblatt).mockResolvedValue(blatt(false));
     render(Kalenderansicht, { bereich: "w", kennung: "kal000001" });

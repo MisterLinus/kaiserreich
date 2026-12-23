@@ -116,6 +116,10 @@
     };
   }
 
+  /** Die Suche, zu der die Treffer gehören; null, solange eine neue läuft. */
+  let gezeigteSuche: object | null = null;
+  let laedtWeitere = false;
+
   // Bei jeder Änderung wird neu gesucht, beim Tippen kurz danach.
   $effect(() => {
     const a = anfrage(0);
@@ -123,6 +127,7 @@
     void runde;
     void weltjahr.stand;
     let aktuell = true;
+    gezeigteSuche = null;
     const warten = setTimeout(() => {
       laedt = true;
       Promise.resolve(sucheImWiki(bereich, a, alle))
@@ -130,6 +135,7 @@
           if (!aktuell) return;
           treffer = e?.treffer ?? [];
           gesamt = e?.gesamt ?? 0;
+          gezeigteSuche = a;
           fehler = null;
         })
         .catch((e) => aktuell && (fehler = fehlertext(e)))
@@ -142,11 +148,17 @@
   });
 
   async function weitere() {
+    const suche = gezeigteSuche;
+    if (laedtWeitere || !suche) return;
+    laedtWeitere = true;
     try {
       const e = await sucheImWiki(bereich, anfrage(treffer.length), alleBereiche);
-      treffer = [...treffer, ...e.treffer];
+      // Inzwischen anders gesucht: Diese Treffer gehören nicht mehr dazu.
+      if (suche === gezeigteSuche) treffer = [...treffer, ...e.treffer];
     } catch (e) {
-      fehler = fehlertext(e);
+      if (suche === gezeigteSuche) fehler = fehlertext(e);
+    } finally {
+      laedtWeitere = false;
     }
   }
 

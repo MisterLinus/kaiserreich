@@ -10,13 +10,16 @@
   let fehler = $state<string | null>(null);
 
   $effect(() => {
+    let aktuell = true;
     ladeGrosseLeseEcke().then(
       (alle) => {
+        if (!aktuell) return;
         for (const b of alle) leseecken[b.id] = b.ecke;
         bereiche = alle;
       },
-      (f) => (fehler = fehlertext(f)),
+      (f) => aktuell && (fehler = fehlertext(f)),
     );
+    return () => (aktuell = false);
   });
 </script>
 

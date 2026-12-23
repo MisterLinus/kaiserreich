@@ -74,7 +74,12 @@ describe("Statistik-Seite (Schritt 13)", () => {
     const verwaist = document.querySelector<HTMLElement>('[data-kachel="verwaist"]')!;
     await fireEvent.click(within(verwaist).getByRole("button", { name: "2" }));
     expect(ladeStatistikliste).toHaveBeenCalledWith("b", { art: "verwaist" });
-    expect(await screen.findByText("Vergessener Turm")).toBeTruthy();
+    const artikel = await screen.findByText("Vergessener Turm");
+    // Nur die mittlere Maustaste öffnet, die rechte nicht.
+    await fireEvent(artikel, new MouseEvent("auxclick", { bubbles: true, button: 2 }));
+    expect(zeige).not.toHaveBeenCalled();
+    await fireEvent(artikel, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(z.flaeche.oeffne).toHaveBeenCalledWith("artikel:b:v");
     await fireEvent.click(screen.getByRole("button", { name: "Welt" }));
     expect(zeige).toHaveBeenCalledWith("kategorie:b:welt");
   });

@@ -58,30 +58,39 @@
     return bilder.length;
   }
 
+  /** Solange gespeichert wird, wechselt das Bild nicht, auch bei gehaltenem Enter. */
+  let speichert = false;
+
   async function speichere() {
-    if (!aktuell) return;
-    const mitte = punkt ?? aktuell.bildmitte ?? VORGABE;
+    if (!aktuell || speichert) return;
+    const bild = aktuell;
+    const hier = stelle;
+    const mitte = punkt ?? bild.bildmitte ?? VORGABE;
+    speichert = true;
     try {
-      await setzeBildmitte(bereich, aktuell.kennung, mitte);
-      schritte = [...schritte, { stelle, kennung: aktuell.kennung, vorher: aktuell.bildmitte }];
-      bilder[stelle] = { ...aktuell, bildmitte: mitte };
+      await setzeBildmitte(bereich, bild.kennung, mitte);
+      schritte = [...schritte, { stelle: hier, kennung: bild.kennung, vorher: bild.bildmitte }];
+      bilder[hier] = { ...bild, bildmitte: mitte };
       fehler = null;
-      stelle = naechste(stelle + 1);
+      stelle = naechste(hier + 1);
     } catch (e) {
       fehler = fehlertext(e);
+    } finally {
+      speichert = false;
     }
   }
 
   function ueberspringe() {
-    if (!aktuell) return;
+    if (!aktuell || speichert) return;
     schritte = [...schritte, { stelle, kennung: aktuell.kennung, vorher: aktuell.bildmitte }];
     stelle = naechste(stelle + 1);
   }
 
   async function zurueck() {
     const letzter = schritte.at(-1);
-    if (!letzter) return;
+    if (!letzter || speichert) return;
     const bild = bilder[letzter.stelle];
+    speichert = true;
     try {
       if (bild && bild.bildmitte !== letzter.vorher) {
         await setzeBildmitte(bereich, letzter.kennung, letzter.vorher);
@@ -91,6 +100,8 @@
       stelle = letzter.stelle;
     } catch (e) {
       fehler = fehlertext(e);
+    } finally {
+      speichert = false;
     }
   }
 

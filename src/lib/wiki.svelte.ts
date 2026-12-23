@@ -3,6 +3,7 @@
 // src/design/wiki und lassen sich dort einzeln austauschen.
 
 import initialmasse from "../design/wiki/initialen/initialen.json";
+import { anmelderunde } from "./anmelderunde";
 import { fehlertext, ladeWikiuebersicht, speichereWikieinstellungen, WIKI_VORGABEN, type Arbeitsbereich, type Uebersicht, type Wikieinstellungen } from "./kern";
 
 const symbole = import.meta.glob("../design/wiki/symbole/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
@@ -243,14 +244,26 @@ const laufend = new Map<string, Promise<Uebersicht>>();
 export function ladeUebersicht(bereich: string): Promise<Uebersicht> {
   const schon = laufend.get(bereich);
   if (schon) return schon;
-  const anfrage = Promise.resolve(ladeWikiuebersicht(bereich))
+  const runde = anmelderunde();
+  const anfrage: Promise<Uebersicht> = Promise.resolve(ladeWikiuebersicht(bereich))
     .then((u) => {
+      // Eine Antwort aus der vorigen Anmeldung zählt nicht: neu fragen.
+      if (runde !== anmelderunde()) return ladeUebersicht(bereich);
       if (u) uebersichten[bereich] = u;
       return u;
     })
-    .finally(() => laufend.delete(bereich));
+    .finally(() => laufend.get(bereich) === anfrage && laufend.delete(bereich));
   laufend.set(bereich, anfrage);
   return anfrage;
+}
+
+/** Vergisst, was dieses Fenster vom Wiki gemerkt hat, wenn die Anmeldung wechselt. Vorher `neueAnmelderunde` rufen. */
+export function vergissWikistand() {
+  for (const merker of [uebersichten, artikeltitel, praesentationsnamen]) for (const k of Object.keys(merker)) delete merker[k];
+  besucht.splice(0);
+  suchvorlage.bereich = "";
+  suchvorlage.suche = null;
+  laufend.clear();
 }
 
 /**

@@ -29,6 +29,8 @@
   let liste = $state<Feedbackeingang[]>([]);
   let filter = $state<Filter>("offen");
   let offen = $state<string | null>(null);
+  /** Unter „Neu“ aufgeklappt: bleibt dort stehen, bis man es zuklappt. */
+  let geradeGelesen = $state<string | null>(null);
   let fehler = $state<string | null>(null);
   let holt = $state(false);
   /** Das letzte Abholen kam nicht durch: Ist die Liste leer, sagt das die ganze Seite. */
@@ -40,7 +42,7 @@
   let gross = $state<string | null>(null);
 
   const sichtbar = $derived(
-    liste.filter((e) => (filter === "alle" ? true : filter === "offen" ? e.status !== "erledigt" : e.status === filter)),
+    liste.filter((e) => (filter === "alle" ? true : filter === "offen" ? e.status !== "erledigt" : e.status === filter || (filter === "neu" && e.status === "gelesen" && e.id === geradeGelesen))),
   );
   const zahl = (s: Feedbackstatus) => liste.filter((e) => e.status === s).length;
 
@@ -97,6 +99,7 @@
 
   async function klappe(e: Feedbackeingang) {
     offen = offen === e.id ? null : e.id;
+    geradeGelesen = filter === "neu" ? offen : null;
     if (offen !== e.id) return;
     if (e.status === "neu") await setze(e, "gelesen");
     if (e.bilder > 0 && !bilder[e.id]) {
@@ -134,7 +137,7 @@
 
   <div class="filter" role="group" aria-label="Zeigen">
     {#each [["offen", `Offen (${zahl("neu") + zahl("gelesen")})`], ["neu", `Neu (${zahl("neu")})`], ["erledigt", `Erledigt (${zahl("erledigt")})`], ["alle", `Alle (${liste.length})`]] as [wert, name] (wert)}
-      <button type="button" aria-pressed={filter === wert} onclick={() => (filter = wert as Filter)}>{name}</button>
+      <button type="button" aria-pressed={filter === wert} onclick={() => ((filter = wert as Filter), (geradeGelesen = null))}>{name}</button>
     {/each}
   </div>
 
