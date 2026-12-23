@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::artikel::{Artikel, Feld, Wert};
 use crate::aufbau::{Aufbau, Feldart};
+use crate::bildmass::{Bildmass, bildmass};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::sicht::Sicht;
@@ -692,6 +693,7 @@ impl<'a> Wiki<'a> {
             zeilen
         });
         let alter = self.alter(artikel, einst);
+        let bild = self.bildpfad(&k.bild);
 
         Ansicht {
             kennung: k.id.als_str().to_string(),
@@ -701,7 +703,8 @@ impl<'a> Wiki<'a> {
             unter: k.unter.clone(),
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
-            bild: self.bildpfad(&k.bild),
+            bildmass: bild.as_ref().and_then(|b| bildmass(Path::new(b))),
+            bild,
             bildmitte: verzeichnis::bildmitte(artikel),
             kopfbild: self.bildpfad(&k.kopfbild),
             tags: k.tags.clone(),
@@ -1146,6 +1149,8 @@ pub struct Ansicht {
     pub stand: Option<String>,
     pub nur_spielleitung: bool,
     pub bild: Option<String>,
+    /// Breite und Höhe des Bildes. Fehlt, wenn es sich nicht lesen lässt.
+    pub bildmass: Option<Bildmass>,
     pub bildmitte: Option<Bildmitte>,
     pub kopfbild: Option<String>,
     pub tags: Vec<String>,

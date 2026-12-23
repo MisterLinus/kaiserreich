@@ -3780,6 +3780,25 @@ describe("Wiki lesen", () => {
     expect(screen.getByRole("dialog", { name: "Bild: Karte" })).toBeTruthy();
   });
 
+  it.each([
+    [[1000, 1000], true],
+    [[1000, 1040], true],
+    [[1000, 1100], false],
+    [undefined, false],
+  ] as const)("rahmt ein Bild mit dem Maß %s passend (0.4.9)", async (mass, quadrat) => {
+    vi.mocked(ladeArtikelansicht).mockResolvedValue({ ...ansicht(anna, "<p>Text</p>"), bild: "C:/welt/medien/anna.png", bildmitte: { x: 40, y: 20, zoom: 2 }, bildmass: mass && [...mass] });
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    const knopf = await screen.findByRole("button", { name: "Bild von Anna groß ansehen" });
+    // Schon bevor das Bild geladen ist.
+    expect(knopf.closest(".portraet")!.classList.contains("quadrat")).toBe(quadrat);
+    expect(knopf.querySelector("img")!.style.transform, "der Zoom gilt weiter").toBe("scale(2)");
+    await fireEvent.click(knopf);
+    await fireEvent.click(screen.getByRole("button", { name: "Ausschnitt" }));
+    expect(document.querySelector("span.ausschnitt")!.classList.contains("quadrat")).toBe(quadrat);
+  });
+
   it("zeigt im Lesemodus auf Wunsch Bild und Steckbrief", async () => {
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([{ ...welt, einstellungen: { menue_hintergruende: true, wiki: { ...WIKI_VORGABEN, steckbrief_im_lesemodus: true } } }]);
     await bereit();

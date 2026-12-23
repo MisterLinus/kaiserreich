@@ -352,6 +352,24 @@ fn bildmitte_setzen() {
     assert_eq!(v.finde_str("eishafen1").unwrap().bildmitte, None);
 }
 
+/// 0.4.9: Das Maß kommt mit dem Artikel, damit der Rahmen beim Laden nicht springt.
+#[test]
+fn bildmass_kommt_mit_dem_artikel() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    std::fs::create_dir_all(&medien).unwrap();
+    std::fs::write(medien.join("hafen.png"), crate::bildmass::tests::png(1000, 1040)).unwrap();
+    std::fs::write(medien.join("kaputt.png"), b"kein Bild").unwrap();
+    for (bild, mass) in [(Some("hafen.png"), Some((1000, 1040))), (Some("kaputt.png"), None), (Some("fehlt.png"), None), (None, None)] {
+        let mut e = Wiki::neu(&v, &aufbau, &medien).entwurf("eishafen1").unwrap();
+        e.bild = bild.map(String::from);
+        Wiki::neu(&v, &aufbau, &medien).speichere(&e, false).unwrap();
+        v.aktualisiere().unwrap();
+        let a = Wiki::neu(&v, &aufbau, &medien).ansicht("eishafen1", &Wikieinstellungen::default()).unwrap();
+        assert_eq!((a.bild.is_some(), a.bildmass), (bild.is_some(), mass), "{bild:?}");
+    }
+}
+
 /// 0.4.8: Der Haken „Ehemalig“ geht durch Editor, Steckbrief, Mitgliederliste und KI-Export.
 #[test]
 fn ehemalige_mitgliedschaft() {

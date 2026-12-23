@@ -1581,6 +1581,8 @@ export interface Ansicht {
   stand: string | null;
   nur_spielleitung: boolean;
   bild: string | null;
+  /** Breite und Höhe des Bildes. Fehlt, wenn es sich nicht lesen lässt. */
+  bildmass?: [number, number] | null;
   bildmitte: Bildmitte | null;
   kopfbild: string | null;
   tags: string[];

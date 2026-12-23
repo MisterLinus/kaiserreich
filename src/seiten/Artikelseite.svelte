@@ -22,7 +22,7 @@
   // Steckbrief. Ist der Platz knapp, rutschen die Spalten untereinander.
   // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
   // der Text in die Breite geht.
-  import { bildbreite, bildlage } from "../lib/bildlage";
+  import { bildbreite, bildlage, istQuadratisch } from "../lib/bildlage";
   import Bildansicht from "../ansichten/Bildansicht.svelte";
   import Datumsfenster from "../ansichten/Datumsfenster.svelte";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
@@ -180,7 +180,7 @@
   /** Der Dialog „Neuer Stammbaum“ ist offen. */
   let baumAnlegen = $state(false);
   /** Das Bild, das gerade groß zu sehen ist. */
-  let grossbild = $state<{ pfad: string; titel: string; ausschnitt?: { x: number; y: number } } | null>(null);
+  let grossbild = $state<{ pfad: string; titel: string; ausschnitt?: { x: number; y: number }; quadrat?: boolean } | null>(null);
 
   // ---------- Lese-Ecke ----------
   $effect(() => {
@@ -671,12 +671,12 @@
 
       {#if steckbriefDa}
         <aside class="steckbrief" aria-label="Steckbrief">
-          <div class="portraet">
+          <div class="portraet" class:quadrat={a.bild && istQuadratisch(a.bildmass)}>
             {#each ["lo", "ro", "lu", "ru"] as ecke (ecke)}
               <span class="ecke {ecke}" style:--bild={`url("${schmuckteil("rahmen-ecke")}")`} aria-hidden="true"></span>
             {/each}
             {#if a.bild}
-              <button type="button" class="vergroessern" aria-label={`Bild von ${a.titel} groß ansehen`} onclick={() => (grossbild = { pfad: a!.bild!, titel: a!.titel, ausschnitt: a!.bildmitte ?? { x: 50, y: 30 } })}>
+              <button type="button" class="vergroessern" aria-label={`Bild von ${a.titel} groß ansehen`} onclick={() => (grossbild = { pfad: a!.bild!, titel: a!.titel, ausschnitt: a!.bildmitte ?? { x: 50, y: 30 }, quadrat: istQuadratisch(a!.bildmass) })}>
                 <img
                   src={dateiUrl(a.bild, bildbreite(480, a.bildmitte))}
                   alt={a.titel}
@@ -741,7 +741,7 @@
     />
   {/if}
   {#if grossbild}
-    <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} ausschnitt={grossbild.ausschnitt ?? null} onschliessen={() => (grossbild = null)} />
+    <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} ausschnitt={grossbild.ausschnitt ?? null} quadrat={grossbild.quadrat} onschliessen={() => (grossbild = null)} />
   {/if}
   {#if baumAnlegen}
     <StammbaumAnlegen
@@ -1365,6 +1365,9 @@
     padding: var(--abstand-2);
     border: 4px double var(--akzent);
     background: var(--flaeche-3);
+  }
+  .portraet.quadrat {
+    aspect-ratio: 1;
   }
   .vergroessern {
     position: absolute;

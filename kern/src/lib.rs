@@ -27,6 +27,7 @@
 //! * [`artikel`]: das Artikelformat mit Kopfbereich und Absätzen
 //! * [`sicht`]: Geheimnisstufen und wer was sehen darf
 //! * [`zeit`]: Daten und Zeiträume der Spielwelt
+//! * [`bildmass`]: Breite und Höhe eines Bildes aus dem Kopf der Datei
 //! * [`format`]: Formatversion und Anpassung älterer Daten
 //! * [`ablage`], [`dateiname`]: sicheres Schreiben und erlaubte Dateinamen
 
@@ -35,6 +36,7 @@ pub mod archiv;
 pub mod cloud;
 pub mod aufbau;
 pub mod artikel;
+pub mod bildmass;
 pub mod dateiname;
 pub mod datenordner;
 pub mod debug;
