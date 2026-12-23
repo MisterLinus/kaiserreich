@@ -77,7 +77,7 @@ fn fall() -> Fall {
     let e = LeseEcke { favoriten: vec!["hafen0001".into()], notizen: vec![notiz("n1", GEHEIM)], ..LeseEcke::default() };
     f.welt().speichere_lese_ecke(&f.nutzer(), e).unwrap();
     f.spieler.speichere_cloudbasis(&cloud::Basis { version: 7, ..Default::default() }).unwrap();
-    f.spieler.speichere_privatschluessel(&Schluessel::neu(), None).unwrap();
+    f.spieler.speichere_privatschluessel(&Schluessel::neu(), None, &[]).unwrap();
     ablage::schreibe_atomar(&f.spieler.wurzel.join(crate::spielerarchiv::STAND), b"stand = \"alt\"").unwrap();
     f
 }
@@ -303,22 +303,6 @@ fn ein_fach_aus_der_cloud_oeffnet_spaeter_der_alte_schluessel() {
 }
 
 #[test]
-fn ein_anderer_schluessel_fuer_private_notizen_macht_den_gemeinsamen_stand_nicht_zum_loeschgrund() {
-    let f = fall();
-    let ecke = LeseEcke { notizen: vec![notiz("p", GEHEIM), Notiz { fuer_admin: true, ..notiz("s", "für die Spielleitung") }], ..LeseEcke::default() };
-    let stand = cloud::Cloudstand { ecken: BTreeMap::from([("welt".to_string(), ecke)]), einstellungen: BTreeMap::new() };
-    f.spieler.speichere_cloudbasis(&cloud::Basis { version: 7, stand: stand.clone(), ..Default::default() }).unwrap();
-    // Derselbe Schlüssel mit neuem Fach ändert nichts daran.
-    let (p, _) = f.spieler.privatschluessel().unwrap();
-    f.spieler.speichere_privatschluessel(&p, None).unwrap();
-    assert_eq!(f.spieler.cloudbasis().unwrap().stand, stand);
-    // Ein anderer schon: Die private Notiz zählt nicht mehr als gemeinsam.
-    f.spieler.speichere_privatschluessel(&Schluessel::neu(), None).unwrap();
-    let b = f.spieler.cloudbasis().unwrap();
-    assert_eq!((b.version, b.stand), (7, stand.ohne_private()));
-}
-
-#[test]
 fn eine_kopie_aus_der_cloud_oeffnet_das_alte_passwort_auch_ohne_alte_kontodatei() {
     let f = fall();
     let haupt = krypto::bekannter_schluessel(&f.id(0)).unwrap();
@@ -331,6 +315,11 @@ fn eine_kopie_aus_der_cloud_oeffnet_das_alte_passwort_auch_ohne_alte_kontodatei(
     let (_, daten) = mit.packe(&stand, true).unwrap();
     f.spieler.hebe_cloudfach_auf(&f.konto, 4, &daten).unwrap();
     assert_eq!(f.spieler.alte_daten(), Some(AlteDaten { dateien: 1, oeffenbar: true }));
+    // Derselbe private Teil in einem anderen Stand braucht keine zweite Kopie.
+    let teil = mit.entpacke(true, &daten).unwrap().privatteil.unwrap();
+    assert!(f.spieler.hat_kopie_von(&mit, &f.konto, &teil));
+    let anderer = mit.entpacke(true, &mit.packe(&stand, true).unwrap().1).unwrap().privatteil.unwrap();
+    assert!(!f.spieler.hat_kopie_von(&mit, &f.konto, &anderer));
     assert!(matches!(f.spieler.oeffne_alte_daten(ALT), Err(Fehler::FalschesPasswort)));
     assert_eq!(f.alte_dateien(), vec!["cloud/4.json"], "ein falsches Passwort ändert nichts");
     f.spieler.oeffne_alte_daten("Noch früheres Passwort").unwrap();

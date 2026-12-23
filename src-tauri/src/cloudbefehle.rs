@@ -225,11 +225,38 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
             l.daten.gleiche_schluessel_an(None, &[])
         })??.zurueck > 0;
     }
+    // Das Fach in der Cloud gilt für alle Geräte, außer es ist überholt:
+    // Dann ersetzt dieses Gerät es, und zwar einmal.
+    let mut bund = l.bund.clone();
+    let mut private_warten = false;
+    let mut ueberholt = l.daten.ueberholte_faecher();
+    if let (Some(e), Some((p, eigenes))) = (&entpackt, &l.bund.privat)
+        && let Some(dort) = e.fach.as_ref().filter(|f| *f != eigenes && !ueberholt.contains(&f.siegel))
+    {
+        if e.private.is_some() {
+            // Derselbe Schlüssel in einem anderen Fach.
+            l.wache.unter(|| l.daten.speichere_privatschluessel(p, Some(dort), &ueberholt))??;
+            bund.privat = Some((p.clone(), dort.clone()));
+        } else {
+            bund.privat = None;
+            private_warten = verschluesseln;
+        }
+    }
+    let ist_spieler = l.wer.ist_spieler();
+    let mit_privaten = ist_spieler && bund.mit_privaten(verschluesseln);
     let lokal = l.daten.cloudstand(&l.wer, &basis.stand)?;
+    // Auch ohne neue Fassung: Ein Gerät, das „Nur für mich“ erst jetzt öffnen
+    // kann, kennt sie noch nicht.
+    let ungesehen = entpackt.as_ref().and_then(|e| e.private.as_ref()).is_some_and(|p| *p != basis.stand.private());
     let gemischt = match &entpackt {
-        Some(e) if fach.version != basis.version => {
-            let fern = l.bund.fern_stand(e, &basis.stand);
+        Some(e) if fach.version != basis.version || ungesehen => {
             let mut gemeinsam = basis.stand.clone();
+            // Ist nicht sicher, dass die Cloud den Stand von hier kannte, gilt
+            // dort nichts als gelöscht: Dann wird nur vereint.
+            if ist_spieler && !basis.ist_vorgaenger_von(e, fach.version) {
+                gemeinsam = gemeinsam.ohne_private();
+            }
+            let fern = bund.fern_stand(e, &gemeinsam);
             // Ein Gerät, das noch nie abgeglichen hat, übernimmt die Einstellungen
             // aus der Cloud: Seine eigenen sind nur die Vorgaben.
             if basis.zuletzt.is_none() {
@@ -243,21 +270,27 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     if zurueck {
         uebernommen.ecken = gemischt.ecken.keys().cloned().collect();
     }
-    let soll = l.bund.sichtbar(&gemischt, verschluesseln);
+    let soll = bund.sichtbar(&gemischt, verschluesseln);
     let gleich = entpackt.as_ref().is_some_and(|e| {
-        l.bund.wie_hochgeladen(e) == soll
+        bund.wie_hochgeladen(e) == soll
             && fach.verschluesselt == verschluesseln
-            && (!l.bund.mit_privaten(verschluesseln) || !l.wer.ist_spieler() || e.fach.as_ref() == l.bund.privat.as_ref().map(|(_, f)| f))
+            && (!mit_privaten || (e.fach.as_ref() == bund.privat.as_ref().map(|(_, f)| f) && e.privatteil.as_ref().is_some_and(|t| !t.folge.is_empty())))
     });
+    let teil = entpackt.as_ref().and_then(|e| e.privatteil.as_ref());
+    let mut folge = teil.map(|t| t.folge.clone()).unwrap_or_default();
     let mut version = fach.version;
     if !gleich || fach.aus {
         // „Nur für mich“ aus der Cloud, die hier niemand öffnen kann: Sie
         // gehen ungeöffnet wieder mit, oder ihre Kopie bleibt auf dem PC.
-        let zu = entpackt.as_ref().filter(|e| e.private.is_none()).and_then(|e| e.privatteil.as_ref());
-        if let (Some(_), false, Wer::Spieler(konto), Some(d)) = (zu, l.bund.reicht_weiter(verschluesseln), &l.wer, &fach.daten) {
+        let gelesen = entpackt.as_ref().is_some_and(|e| e.private.is_some());
+        if let (Some(t), false, false, Wer::Spieler(konto), Some(d)) = (teil, gelesen, bund.reicht_weiter(verschluesseln), &l.wer, &fach.daten)
+            && !l.daten.hat_kopie_von(&bund, konto, t)
+        {
             l.wache.unter(|| l.daten.hebe_cloudfach_auf(konto, fach.version, d))??;
         }
-        let (v, daten) = l.bund.packe_mit(&gemischt, verschluesseln, zu)?;
+        let neue = cloud::neue_folge(&basis.folge, if gelesen { &folge } else { &[] });
+        let (v, daten, f) = bund.packe_mit(&gemischt, verschluesseln, teil, neue)?;
+        folge = f;
         let (status, text) = l.weg.ruf("POST", "", Some(json!({ "basis": fach.version, "verschluesselt": v, "daten": daten })))?;
         if status == 409 {
             return Ok(None);
@@ -265,11 +298,26 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         let w: Value = lies_antwort(status, &text)?;
         version = w["version"].as_u64().unwrap_or(fach.version + 1);
         basis.eingeschaltet = false;
+        if mit_privaten
+            && let (Some((p, eigenes)), Some(t)) = (&bund.privat, teil)
+            && t.fach != *eigenes
+        {
+            ueberholt.retain(|s| *s != t.fach.siegel);
+            l.wache.unter(|| l.daten.speichere_privatschluessel(p, Some(eigenes), &ueberholt))??;
+        }
     }
     basis.version = version;
-    // Gemeinsam ist nur, was wirklich in der Cloud steht: „Nur für mich“, die
-    // zu Hause blieben, zählen nicht, sonst gälten sie später als gelöscht.
-    basis.stand = soll;
+    // Gemeinsam ist nur, was wirklich in der Cloud steht. Gingen „Nur für
+    // mich“ nicht mit, gilt für sie weiter der Stand, zu dem die Folge gehört.
+    if mit_privaten {
+        basis.stand = soll;
+        basis.folge = folge;
+        basis.fach = bund.privat.as_ref().map(|(_, f)| f.siegel.clone());
+    } else {
+        basis.stand = if ist_spieler { soll.mit_privaten(&basis.stand.private()) } else { soll };
+        basis.fach = None;
+    }
+    basis.private_warten = private_warten;
     basis.verschluesselt = verschluesseln;
     basis.zuletzt = Some(jetzt);
     if let (Wer::Spieler(konto), Some(haupt)) = (&l.wer, &l.bund.haupt) {
@@ -368,7 +416,7 @@ fn melde_uebernommen(app: &AppHandle, zustand: &Zustand, u: &Uebernommen) {
 fn ansicht(zustand: &Zustand) -> Cloudansicht {
     let l = lage(zustand).ok().flatten();
     let c = sperre(&zustand.cloud);
-    let zuletzt = l.as_ref().and_then(|l| l.daten.cloudbasis().ok()).and_then(|b| b.zuletzt);
+    let basis = l.as_ref().and_then(|l| l.daten.cloudbasis().ok()).unwrap_or_default();
     match l {
         Some(l) => Cloudansicht {
             moeglich: true,
@@ -377,8 +425,8 @@ fn ansicht(zustand: &Zustand) -> Cloudansicht {
             aus_offen: l.aus_offen(),
             verschluesselt: l.einstellung.verschluesselt,
             verschluesselung_moeglich: l.bund.haupt.is_some(),
-            private_dabei: l.wer.ist_spieler() && l.bund.mit_privaten(l.einstellung.verschluesselt),
-            zuletzt,
+            private_dabei: l.wer.ist_spieler() && l.bund.mit_privaten(l.einstellung.verschluesselt) && !basis.private_warten,
+            zuletzt: basis.zuletzt,
             problem: c.problem.clone(),
             laeuft: c.laeuft,
         },
@@ -507,9 +555,11 @@ fn loese_wartendes(zustand: &Zustand, l: &Lage, kosten: Kosten) -> Result<bool, 
     Ok(true)
 }
 
-/// Legt den Schlüssel für „Nur für mich“ bereit. Auf einem neuen Gerät holt
-/// ihn die App aus der Cloud und öffnet ihn mit dem Passwort; liegt dort
-/// keiner, entsteht einer. Antwortet die Cloud nicht, ist das ein Fehler und
+/// Legt den Schlüssel für „Nur für mich“ bereit. Öffnet das Passwort das Fach
+/// in der Cloud, gilt es auch hier, selbst wenn dieses Gerät schon ein
+/// passendes hat: So einigen sich alle auf eines. Öffnet es das nicht, ist es
+/// überholt, und das von hier tritt an seine Stelle; fehlt eines, entsteht es.
+/// Antwortet die Cloud nicht, ist das ein Fehler und
 /// kein „es gibt keinen“: Dann ändert sich nichts. Liefert wahr, wenn ein
 /// Schlüssel oder sein Fach neu bereitliegt.
 fn nach_anmeldung_mit(l: &Lage, passwort: &str, fruehere: &[Geheimtext], kosten: Kosten) -> Result<bool, Fehler> {
@@ -517,29 +567,45 @@ fn nach_anmeldung_mit(l: &Lage, passwort: &str, fruehere: &[Geheimtext], kosten:
         return Ok(false);
     }
     let hier = l.daten.privatschluessel();
-    if let Some((p, Some(f))) = &hier
-        && f.oeffne(passwort).is_some_and(|x| x.ist_gleich(p))
-    {
-        return Ok(false);
-    }
     let antwort: Fach = l.weg.json("GET", "", None)?;
     let dort: Option<Privatfach> = antwort.daten.as_deref().and_then(|d| l.bund.entpacke(antwort.verschluesselt, d)).and_then(|e| e.fach);
-    let (p, fach) = match dort {
-        Some(f) if let Some(p) = f.oeffne(passwort) => (p, Some(f)),
-        Some(f) if let Some(p) = fruehere.iter().find_map(|a| f.oeffne(a.als_str())) => (p, None),
-        _ => (hier.map(|(p, _)| p).unwrap_or_else(Schluessel::neu), None),
+    if let Some(f) = &dort
+        && let Some(p) = f.oeffne(passwort)
+    {
+        if hier.is_some_and(|(q, g)| q.ist_gleich(&p) && g.as_ref() == Some(f)) {
+            return Ok(false);
+        }
+        l.wache.unter(|| l.daten.speichere_privatschluessel(&p, Some(f), &[]))??;
+        return Ok(true);
+    }
+    // Das Fach in der Cloud passt nicht zum Passwort. Den Schlüssel darin
+    // behalten, wenn ein früheres Passwort es öffnet.
+    let (hier, eigenes) = hier.map_or((None, None), |(p, f)| (Some(p), f));
+    let passt = eigenes.as_ref().is_some_and(|f| f.oeffne(passwort).is_some_and(|x| hier.as_ref().is_some_and(|p| p.ist_gleich(&x))));
+    if passt && dort.is_none() {
+        return Ok(false);
+    }
+    let aus_cloud = dort.as_ref().and_then(|f| fruehere.iter().find_map(|a| f.oeffne(a.als_str())));
+    let behalten = passt && aus_cloud.as_ref().is_none_or(|p| hier.as_ref().is_some_and(|h| h.ist_gleich(p)));
+    let p = aus_cloud.or(hier).unwrap_or_else(Schluessel::neu);
+    let mut ueberholt = l.daten.ueberholte_faecher();
+    ueberholt.extend(dort.map(|f| f.siegel));
+    let fach = match eigenes {
+        Some(f) if behalten => f,
+        altes => {
+            ueberholt.extend(altes.filter(|_| !passt).map(|f| f.siegel));
+            Privatfach::neu(&p, passwort, kosten)?
+        }
     };
-    let fach = match fach {
-        Some(f) => f,
-        None => Privatfach::neu(&p, passwort, kosten)?,
-    };
-    l.wache.unter(|| l.daten.speichere_privatschluessel(&p, Some(&fach)))??;
-    Ok(true)
+    ueberholt.sort();
+    ueberholt.dedup();
+    l.wache.unter(|| l.daten.speichere_privatschluessel(&p, Some(&fach), &ueberholt))??;
+    Ok(!behalten)
 }
 
 /// Nach einem neuen Passwort: Das Fach für „Nur für mich“ öffnet ab jetzt
-/// das neue. Fehlt der Schlüssel hier noch, fragt erst der nächste Abgleich
-/// die Cloud danach.
+/// das neue. Der nächste Abgleich fragt damit die Cloud; fehlt der Schlüssel
+/// hier noch, holt er ihn dort.
 pub(crate) fn neues_passwort(zustand: &Zustand, altes: &str, neues: &str, kosten: Kosten) {
     let Ok(daten) = zustand.datenordner() else {
         return;
@@ -547,14 +613,19 @@ pub(crate) fn neues_passwort(zustand: &Zustand, altes: &str, neues: &str, kosten
     let Some(konto) = sperre(&zustand.spieler).as_ref().map(|a| a.konto.clone()) else {
         return;
     };
-    let mut wartet = sperre(&zustand.cloud).wartet.take();
-    let fertig = wartet.is_none()
-        && daten.privatschluessel().is_some_and(|(p, _)| Privatfach::neu(&p, neues, kosten).is_ok_and(|f| daten.speichere_privatschluessel(&p, Some(&f)).is_ok()));
-    if !fertig {
-        let mut fruehere = wartet.take().map(|w| w.fruehere).unwrap_or_default();
-        fruehere.insert(0, Geheimtext::neu(altes));
-        sperre(&zustand.cloud).wartet = Some(Wartend { konto, passwort: Geheimtext::neu(neues), fruehere });
+    let wartet = sperre(&zustand.cloud).wartet.take();
+    // Gleich hier ablegen, falls die App vor dem nächsten Abgleich endet.
+    if wartet.is_none()
+        && let Some((p, f)) = daten.privatschluessel()
+        && let Ok(neu) = Privatfach::neu(&p, neues, kosten)
+    {
+        let mut ueberholt = daten.ueberholte_faecher();
+        ueberholt.extend(f.map(|f| f.siegel));
+        let _ = daten.speichere_privatschluessel(&p, Some(&neu), &ueberholt);
     }
+    let mut fruehere = wartet.map(|w| w.fruehere).unwrap_or_default();
+    fruehere.insert(0, Geheimtext::neu(altes));
+    sperre(&zustand.cloud).wartet = Some(Wartend { konto, passwort: Geheimtext::neu(neues), fruehere });
     vormerken(zustand);
 }
 
@@ -768,4 +839,4 @@ pub(crate) struct Cloudkonten {
 
 #[cfg(test)]
 #[path = "cloud_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -348,6 +348,13 @@ fn ein_geraet_ohne_schluessel_reicht_private_notizen_weiter() {
     nach_anmeldung_mit(&lage_fuer(&w, &pc3, an(true)), &passwort("bena"), &[], K).unwrap();
     gleiche_ab_mit(&lage_fuer(&w, &pc3, an(true)), jetzt()).unwrap();
     assert_eq!(texte(&pc3), vec![AN_DIE_SPIELLEITUNG, NUR_FUER_MICH]);
+    // Bekommt es den Schlüssel später, holt es sie, auch ohne neue Fassung.
+    let pc4 = zweites_geraet_in(&w, "bena", "vierter");
+    gleiche_ab_mit(&lage_fuer(&w, &pc4, an(true)), jetzt()).unwrap();
+    assert_eq!(texte(&pc4), vec![AN_DIE_SPIELLEITUNG]);
+    nach_anmeldung_mit(&lage_fuer(&w, &pc4, an(true)), &passwort("bena"), &[], K).unwrap();
+    assert!(!gleiche_ab_mit(&lage_fuer(&w, &pc4, an(true)), jetzt()).unwrap().unwrap().hochgeladen);
+    assert_eq!(texte(&pc4), vec![AN_DIE_SPIELLEITUNG, NUR_FUER_MICH]);
 }
 
 /// 0.4.9: Der Wunsch „aus“ übersteht einen Neustart.
@@ -398,4 +405,54 @@ fn ein_neues_passwort_erzeugt_keinen_zweiten_schluessel() {
     assert_eq!(texte(&pc2), vec![NUR_FUER_MICH]);
     let (p, f) = pc2.daten.privatschluessel().unwrap();
     assert!(f.unwrap().oeffne("bena Passwort 2").unwrap().ist_gleich(&p));
+}
+
+// ---------- Für die Tests in fernbefehle_tests.rs ----------
+
+/// Ein Takt der Wache: Nur wenn sich etwas tat, gleicht die App ab. Wahr,
+/// wenn sie dabei hochlud.
+pub(crate) fn takt(z: &Zustand) -> bool {
+    hat_fremdes(z).unwrap() && gleiche_ab(z, jetzt()).unwrap().unwrap().hochgeladen
+}
+
+/// Der Schlüssel für „Nur für mich“ liegt bereit, dann endet die App, bevor
+/// sie etwas hochlädt.
+pub(crate) fn lege_schluessel_bereit(z: &Zustand) {
+    let l = lage(z).unwrap().unwrap();
+    loese_wartendes(z, &l, K).unwrap();
+}
+
+/// Das Passwort ist geändert, dann endet die App, bevor sie hochlädt.
+pub(crate) fn aendere_nur_hier(z: &Zustand, altes: &str, neues: &str) {
+    neues_passwort(z, altes, neues, K);
+}
+
+pub(crate) fn private_dabei(z: &Zustand) -> bool {
+    ansicht(z).private_dabei
+}
+
+/// Ein Abgleich, wie ihn 0.4.8 macht: Alles, was es in der Cloud nicht lesen
+/// kann, ersetzt es, und „Nur für mich“ schreibt es ohne Folge.
+pub(crate) fn takt_048(z: &Zustand) -> bool {
+    let l = lage(z).unwrap().unwrap();
+    let mut basis = l.daten.cloudbasis().unwrap();
+    let fach: Fach = l.weg.json("GET", "", None).unwrap();
+    let lokal = l.daten.cloudstand(&l.wer, &basis.stand).unwrap();
+    // Wie bei der Wache: nur bei einer neuen Fassung oder einer eigenen Änderung.
+    if fach.version == basis.version && lokal.ecken == basis.stand.ecken {
+        return false;
+    }
+    let e = l.bund.entpacke(true, fach.daten.as_deref().unwrap()).unwrap();
+    let gemischt = if fach.version == basis.version { lokal.clone() } else { cloud::fuehre_zusammen(&basis.stand, &lokal, &l.bund.fern_stand(&e, &basis.stand)) };
+    l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal).unwrap();
+    let gleich = l.bund.wie_hochgeladen(&e) == gemischt && e.fach.as_ref() == l.bund.privat.as_ref().map(|(_, f)| f);
+    basis.version = fach.version;
+    if !gleich {
+        let (v, daten) = l.bund.packe(&gemischt, true).unwrap();
+        let w: Value = l.weg.json("POST", "", Some(json!({ "basis": fach.version, "verschluesselt": v, "daten": daten }))).unwrap();
+        basis.version = w["version"].as_u64().unwrap();
+    }
+    basis.stand = gemischt;
+    l.daten.speichere_cloudbasis(&basis).unwrap();
+    !gleich
 }

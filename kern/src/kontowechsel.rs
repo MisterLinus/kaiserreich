@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ablage;
 use crate::archiv;
-use crate::cloud::{self, Cloudschluessel, Privatfach, Wer};
+use crate::cloud::{self, Cloudschluessel, Privatfach, Privatteil, Wer};
 use crate::datenordner::{Arbeitsbereich, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
@@ -442,6 +442,14 @@ impl Datenordner {
             }
         }
         Ok(())
+    }
+
+    /// Ob „Nur für mich“ aus diesem Teil schon in einer Kopie liegen.
+    pub fn hat_kopie_von(&self, bund: &Cloudschluessel, konto: &Kennung, teil: &Privatteil) -> bool {
+        self.fachkopien(konto)
+            .iter()
+            .filter_map(|(_, k)| bund.entpacke(true, &k.daten)?.privatteil)
+            .any(|t| t.notizen == teil.notizen && t.fach == teil.fach)
     }
 
     fn lies_fachkopie(&self, pfad: &Path) -> Option<Fachkopie> {
