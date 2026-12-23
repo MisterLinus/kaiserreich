@@ -82,9 +82,8 @@ describe("Server-Übersicht", () => {
   });
 
   it("sichert auf Knopfdruck und spielt erst nach Rückfrage zurück", async () => {
-    const leer = { ...verbunden, uebersicht: { ...verbunden.uebersicht!, dateien: 0 } };
-    vi.mocked(ladeDienststand).mockResolvedValue(leer);
-    vi.mocked(sichereDienstZurueck).mockResolvedValue(leer);
+    vi.mocked(ladeDienststand).mockResolvedValue(verbunden);
+    vi.mocked(sichereDienstZurueck).mockResolvedValue(verbunden);
     vi.mocked(spieleDienstZurueck).mockResolvedValue(verbunden);
     render(MitKomponente, { zustand: new Zustand(), komponente: ServerKarte });
     await fireEvent.click(await screen.findByText("Jetzt sichern"));
@@ -92,29 +91,7 @@ describe("Server-Übersicht", () => {
     await fireEvent.click(screen.getByText("Auf den Server zurückspielen"));
     expect(spieleDienstZurueck).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByText("Ja, zurückspielen"));
-    expect(spieleDienstZurueck).toHaveBeenCalledWith("server-20261220-083000.krs", false);
-  });
-
-  it("legt vorhandene Daten auf dem Server nur nach Bestätigung beiseite", async () => {
-    const gefuellt = { ...verbunden, uebersicht: { ...verbunden.uebersicht!, kann_ersetzen: true } };
-    vi.mocked(ladeDienststand).mockResolvedValue(gefuellt);
-    vi.mocked(spieleDienstZurueck).mockResolvedValue(gefuellt);
-    render(MitKomponente, { zustand: new Zustand(), komponente: ServerKarte });
-    await fireEvent.click(await screen.findByText("Auf den Server zurückspielen"));
-    expect(screen.queryByText("Ja, zurückspielen")).toBeNull();
-    expect(screen.getByText(/liegen schon Daten/)).toBeTruthy();
-    expect(spieleDienstZurueck).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByText("Ja, beiseitelegen und zurückspielen"));
-    expect(spieleDienstZurueck).toHaveBeenCalledWith("server-20261220-083000.krs", true);
-    expect(await screen.findByText(/30 Tage beiseitegelegt/)).toBeTruthy();
-  });
-
-  it("bietet bei einem älteren Dienst mit Daten kein Zurückspielen an", async () => {
-    vi.mocked(ladeDienststand).mockResolvedValue(verbunden);
-    render(MitKomponente, { zustand: new Zustand(), komponente: ServerKarte });
-    await fireEvent.click(await screen.findByText("Auf den Server zurückspielen"));
-    expect(screen.getByText(/erst den Dienst/)).toBeTruthy();
-    expect(screen.queryByText(/^Ja,/)).toBeNull();
+    expect(spieleDienstZurueck).toHaveBeenCalledWith("server-20261220-083000.krs");
   });
 
   it("steht für die Spielleitung als eigene Kategorie in den Einstellungen", async () => {

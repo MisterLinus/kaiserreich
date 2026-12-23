@@ -116,11 +116,8 @@ fn gebremst<T>(
         Err(_) => {}
     }
     drop(bremse);
-    // Auch ein verbrauchter Code der Authenticator-App ist eine Änderung. Ein
-    // Dienst ohne Konten bleibt nach einem abgelehnten Versuch dagegen leer.
-    if ergebnis.is_ok() || !b.konten.is_empty() {
-        speichere(lage, &b)?;
-    }
+    // Auch ein verbrauchter Code der Authenticator-App ist eine Änderung.
+    speichere(lage, &b)?;
     ergebnis.map_err(absage)
 }
 

@@ -880,23 +880,6 @@ impl Datenordner {
         })
     }
 
-    /// Steht der Server hinter dem letzten gemeinsamen Stand, wurde er neu
-    /// aufgesetzt oder auf eine Rück-Sicherung zurückgesetzt. Was dort fehlt
-    /// oder älter ist, hat dann kein anderes Gerät geändert: Es gilt wie nach
-    /// dem Zurückspielen einer Sicherung der Stand dieses Geräts, und auch der
-    /// Kasten geht neu hinauf.
-    pub fn beachte_ruecksprung(&self, fern_version: u64, wache: &Wache) -> Ergebnis<()> {
-        self.schreibe_unter(wache, false, || {
-            let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
-            if fern_version >= b.version || (b.zurueckgespielt && b.kasten.is_none()) {
-                return Ok(());
-            }
-            b.zurueckgespielt = true;
-            b.kasten = None;
-            self.speichere_geraetebasis(&b)
-        })
-    }
-
     /// Vor dem Zurückspielen einer Sicherung: Der neue Stand soll danach auf
     /// allen Geräten gelten. Nur wo es schon einen gemeinsamen Stand gibt.
     /// Liefert, was vorher galt.

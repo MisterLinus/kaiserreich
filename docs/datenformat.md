@@ -1314,8 +1314,6 @@ SHA-256 über alles davor (32 Byte)
 
 Die App behält einen Stand erst, wenn sie ihn nach dem Schreiben ganz zurückgelesen und den Fingerabdruck geprüft hat. Es bleiben die 14 neuesten.
 
-Ob der Dienst beim Zurückspielen vorhandene Daten beiseitelegen kann, sagt er seit 0.4.9 in `/admin/uebersicht` mit `kann_ersetzen` (siehe `docs/server.md`). Fehlt die Angabe, spielt die App nur auf einen leeren Dienst zurück.
-
 ### Spielerkonten auf dem Server (Schritt 12b)
 
 `dienst.toml` der Spielleitung kann zusätzlich `pflicht_aus = true` tragen: Dann müssen Spieler nicht auf ihre Version nachziehen.
@@ -1350,7 +1348,6 @@ Im Datenordner der Spielleitung liegt `geraete/`, wie das übrige Wiki verschlü
 Ab 0.4.9 gilt:
 
 - Nach dem Zurückspielen einer Sicherung und nach dem Einspielen gilt der Stand dieses Geräts auf allen Geräten. Was dort anders war, geht nicht verloren: Artikel warten als Konflikt, andere Dateien liegen bei den ersetzten Fassungen. Was dieses Gerät noch nie kannte, kommt wie sonst dazu.
-- Meldet der Server eine kleinere Fassung als die in `basis.json`, wurde er neu aufgesetzt oder auf eine Rück-Sicherung zurückgesetzt. Dann gilt dasselbe (seit 0.4.9), und der Kasten geht neu hinauf.
 - Ändern zwei Geräte denselben Artikel und ist er in beiden Fassungen verschieden sichtbar, gilt bis zur Wahl die engere Sichtbarkeit. Wer „Diese Fassung behalten“ wählt, bekommt seine Fassung unverändert zurück.
 - Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht. Der erste Abgleich nach einer Anmeldung verschlüsselt dazu, was eine frühere Version offen liegen ließ.
 - Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`. Die `ruecksicherungssperre` kommt vor allen dreien.

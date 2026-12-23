@@ -228,7 +228,6 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             None => Bund::default(),
             Some(t) => gs.oeffne_bund(t).ok_or_else(|| Fehler::Dienst { grund: FREMDER_SCHLUESSEL.into() })?,
         };
-        l.daten.beachte_ruecksprung(f.version, &l.wache)?;
         let plan = l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund, &l.wache)?;
         aus.zu_gross = plan.zu_gross.clone();
         aus.unlesbar = plan.unlesbar.clone();

@@ -124,41 +124,4 @@ Er gehört nach `admin = "…"` in `/etc/kaiserreich/dienst.toml`, danach
 1. Server wie oben einrichten (die Dateien in `dienst/einrichtung/`).
 2. Fingerabdruck eintragen, `apt install msmtp`.
 3. In der App unter Einstellungen › Server bei einem Stand „Auf den Server
-   zurückspielen“. Liegen auf dem Server schon Daten, fragt die App vorher
-   nach; dann kommen sie beiseite (siehe unten).
-
-### Zurückspielen auf einen Dienst mit Daten
-
-Seit 0.4.9 gibt es zwei Wege, beide nur mit dem Admin-Schlüssel:
-
-- `PUT /admin/sicherung` nimmt eine Rück-Sicherung nur an, solange im
-  Datenordner keine Datei liegt, sonst 409. Eine abgelehnte Anmeldung legt auf
-  einem leeren Dienst nichts an.
-- `PUT /admin/sicherung/ersetzen` nimmt sie auch bei vorhandenen Daten an. Die
-  App benutzt ihn nur nach einer Bestätigung.
-
-In beiden Fällen empfängt der Dienst das Archiv ganz, prüft Fingerabdruck und
-Konten und tauscht erst dann. Bis dahin ändert sich nichts. Vorhandene Daten
-heißen danach `/var/lib/kaiserreich/daten.beiseite-<Unixzeit>` und werden nach
-30 Tagen gelöscht; so lange brauchen sie Platz. Während des Zurückspielens
-beantwortet der Dienst andere Anfragen mit 503, danach arbeitet er ohne Neustart
-mit dem neuen Stand. Fällt er mittendrin aus, bringt er beim nächsten Start
-entweder den bisherigen oder den geprüften neuen Stand an seinen Platz.
-
-Die beiseitegelegten Daten von Hand zurückholen:
-
-```
-systemctl stop kaiserreich-dienst
-mv /var/lib/kaiserreich/daten /var/lib/kaiserreich/daten-weg
-mv /var/lib/kaiserreich/daten.beiseite-<Unixzeit> /var/lib/kaiserreich/daten
-systemctl start kaiserreich-dienst
-```
-
-- Nach dem Zurückspielen gelten Konten, Passwörter und Sperren aus dem Stand,
-  bis die App der Spielleitung ihre Kontenliste neu geschickt hat. Das tut sie
-  von selbst.
-- Dienst bis 0.4.8, App ab 0.4.9: Auf einen leeren Dienst geht es wie bisher.
-  Liegen dort Daten, sendet die App nichts und sagt, dass zuerst der Dienst
-  aktualisiert werden muss.
-- Dienst ab 0.4.9, App bis 0.4.8: Sie kennt nur den ersten Weg und bekommt bei
-  vorhandenen Daten wie bisher eine Absage.
+   zurückspielen“. Der Dienst nimmt ihn nur an, solange er leer ist.
