@@ -15,11 +15,12 @@ use std::time::{Duration, Instant};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::cloud::{self, Cloudschluessel, Privatfach, Spielernotiz, Uebernommen, Wer};
 use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::fernkonto::PRUEFKOSTEN;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
 use kaiserreich_kern::einstellungen::Cloudeinstellung;
 use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::geraete::Wache;
-use kaiserreich_kern::krypto::{Kosten, Schluessel};
+use kaiserreich_kern::krypto::{Geheimtext, Kosten, Schluessel};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,11 +45,21 @@ pub(crate) struct Cloudlage {
     nicht_vor: Option<Instant>,
     problem: Option<String>,
     laeuft: bool,
-    /// Das Ausschalten hat den Dienst noch nicht erreicht.
-    aus_offen: bool,
+    /// Nach einer Anmeldung: Womit der Schlüssel für „Nur für mich“ in der
+    /// Cloud zu öffnen ist. Bleibt hier, bis die Cloud geantwortet hat; bis
+    /// dahin gleicht die App nicht ab. Nur im Speicher, nie in einer Datei.
+    wartet: Option<Wartend>,
     /// Bei der Spielleitung: wann zuletzt Feed und Freigaben kamen.
     konten_blick: Option<Instant>,
     konten_problem: Option<String>,
+}
+
+#[derive(Clone)]
+struct Wartend {
+    konto: Kennung,
+    passwort: Geheimtext,
+    /// Frühere Passwörter, die noch zum Fach in der Cloud passen könnten.
+    fruehere: Vec<Geheimtext>,
 }
 
 /// Was die Oberfläche über die eigene Cloud erfährt.
@@ -58,6 +69,8 @@ pub(crate) struct Cloudansicht {
     moeglich: bool,
     spielleitung: bool,
     aus: bool,
+    /// Ausgeschaltet, aber der Server weiß es noch nicht.
+    aus_offen: bool,
     verschluesselt: bool,
     /// Ob sich verschlüsseln lässt (bei der Spielleitung nur mit Admin-Passwort).
     verschluesselung_moeglich: bool,
@@ -119,6 +132,13 @@ struct Lage {
     einstellung: Cloudeinstellung,
     /// Wer inzwischen sperrt, bekommt nichts mehr in den Datenordner.
     wache: Wache,
+}
+
+impl Lage {
+    /// Ob dieses Konto die Cloud ausgeschaltet hat, ohne dass der Dienst es weiß.
+    fn aus_offen(&self) -> bool {
+        self.einstellung.aus && self.einstellung.aus_offen.as_deref() == Some(self.wer.nutzer().as_str())
+    }
 }
 
 fn lage(zustand: &Zustand) -> Result<Option<Lage>, Fehler> {
@@ -193,8 +213,19 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         })??;
     }
     let verschluesseln = einstellung.verschluesselt && l.bund.haupt.is_some();
-    let lokal = l.daten.cloudstand(&l.wer, &basis.stand)?;
     let entpackt = fach.daten.as_deref().and_then(|d| l.bund.entpacke(fach.verschluesselt, d));
+    // Mit dem Kontoschlüssel von vor einem Zwangs-Reset verschlossen: erst
+    // aufheben, dann mit einem alten Schlüssel versuchen.
+    let mut zurueck = false;
+    if entpackt.is_none()
+        && let (Wer::Spieler(konto), Some(d)) = (&l.wer, &fach.daten)
+    {
+        zurueck = l.wache.unter(|| {
+            l.daten.hebe_cloudfach_auf(konto, fach.version, d)?;
+            l.daten.gleiche_schluessel_an(None, &[])
+        })??.zurueck > 0;
+    }
+    let lokal = l.daten.cloudstand(&l.wer, &basis.stand)?;
     let gemischt = match &entpackt {
         Some(e) if fach.version != basis.version => {
             let fern = l.bund.fern_stand(e, &basis.stand);
@@ -208,7 +239,10 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         }
         _ => lokal.clone(),
     };
-    let uebernommen = if gemischt != lokal { l.wache.unter(|| l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal))?? } else { Uebernommen::default() };
+    let mut uebernommen = if gemischt != lokal { l.wache.unter(|| l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal))?? } else { Uebernommen::default() };
+    if zurueck {
+        uebernommen.ecken = gemischt.ecken.keys().cloned().collect();
+    }
     let soll = l.bund.sichtbar(&gemischt, verschluesseln);
     let gleich = entpackt.as_ref().is_some_and(|e| {
         l.bund.wie_hochgeladen(e) == soll
@@ -217,7 +251,13 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     });
     let mut version = fach.version;
     if !gleich || fach.aus {
-        let (v, daten) = l.bund.packe(&gemischt, verschluesseln)?;
+        // „Nur für mich“ aus der Cloud, die hier niemand öffnen kann: Sie
+        // gehen ungeöffnet wieder mit, oder ihre Kopie bleibt auf dem PC.
+        let zu = entpackt.as_ref().filter(|e| e.private.is_none()).and_then(|e| e.privatteil.as_ref());
+        if let (Some(_), false, Wer::Spieler(konto), Some(d)) = (zu, l.bund.reicht_weiter(verschluesseln), &l.wer, &fach.daten) {
+            l.wache.unter(|| l.daten.hebe_cloudfach_auf(konto, fach.version, d))??;
+        }
+        let (v, daten) = l.bund.packe_mit(&gemischt, verschluesseln, zu)?;
         let (status, text) = l.weg.ruf("POST", "", Some(json!({ "basis": fach.version, "verschluesselt": v, "daten": daten })))?;
         if status == 409 {
             return Ok(None);
@@ -251,15 +291,20 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
 /// nicht angemeldet) oder sie aus ist.
 pub(crate) fn gleiche_ab(zustand: &Zustand, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     let _eins = zustand.cloudsperre.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(l) = lage(zustand)? else {
+    let Some(mut l) = lage(zustand)? else {
         return Ok(None);
     };
     if l.einstellung.aus {
-        if sperre(&zustand.cloud).aus_offen {
+        if l.aus_offen() {
             melde_aus(&l)?;
-            sperre(&zustand.cloud).aus_offen = false;
         }
         return Ok(None);
+    }
+    if loese_wartendes(zustand, &l, PRUEFKOSTEN)? {
+        l = match lage(zustand)? {
+            Some(l) => l,
+            None => return Ok(None),
+        };
     }
     gleiche_ab_mit(&l, jetzt)
 }
@@ -277,10 +322,15 @@ fn gleiche_ab_mit(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     Err(Fehler::Dienst { grund: "Ein anderes Gerät ändert gerade fortlaufend. Die App versucht es gleich noch einmal.".into() })
 }
 
+/// Lässt den Dienst das Fach löschen. Erst danach gilt der Wunsch als erfüllt.
 fn melde_aus(l: &Lage) -> Result<(), Fehler> {
     l.weg.json::<Value>("POST", "/aus", None)?;
-    l.daten.vergiss_cloudbasis();
-    Ok(())
+    l.wache.unter(|| {
+        l.daten.vergiss_cloudbasis();
+        let mut e = l.daten.lies_einstellungen()?;
+        e.cloud.aus_offen = None;
+        l.daten.speichere_einstellungen(&e)
+    })?
 }
 
 /// Nur ein kurzer Blick: Hat ein anderes Gerät etwas geändert?
@@ -289,7 +339,10 @@ fn hat_fremdes(zustand: &Zustand) -> Result<bool, Fehler> {
         return Ok(false);
     };
     if l.einstellung.aus {
-        return Ok(sperre(&zustand.cloud).aus_offen);
+        return Ok(l.aus_offen());
+    }
+    if sperre(&zustand.cloud).wartet.is_some() {
+        return Ok(true);
     }
     let w: Value = l.weg.json("GET", "/stand", None)?;
     let basis = l.daten.cloudbasis()?;
@@ -321,6 +374,7 @@ fn ansicht(zustand: &Zustand) -> Cloudansicht {
             moeglich: true,
             spielleitung: !l.wer.ist_spieler(),
             aus: l.einstellung.aus,
+            aus_offen: l.aus_offen(),
             verschluesselt: l.einstellung.verschluesselt,
             verschluesselung_moeglich: l.bund.haupt.is_some(),
             private_dabei: l.wer.ist_spieler() && l.bund.mit_privaten(l.einstellung.verschluesselt),
@@ -332,6 +386,7 @@ fn ansicht(zustand: &Zustand) -> Cloudansicht {
             moeglich: false,
             spielleitung: false,
             aus: false,
+            aus_offen: false,
             verschluesselt: false,
             verschluesselung_moeglich: false,
             private_dabei: false,
@@ -420,64 +475,87 @@ pub(crate) fn starte_wache(app: AppHandle) {
 
 // ---------- Beim Anmelden und bei neuem Passwort ----------
 
-/// Nach einer Anmeldung mit Passwort: den Schlüssel für „Nur für mich“
-/// bereitlegen. Auf einem neuen Gerät holt ihn die App aus der Cloud und
-/// öffnet ihn mit dem Passwort; gibt es keinen, entsteht einer.
-pub(crate) fn nach_anmeldung(zustand: &Zustand, passwort: &str, kosten: Kosten) {
-    let Ok(Some(l)) = lage(zustand) else {
-        return;
-    };
-    nach_anmeldung_mit(&l, passwort, kosten);
-    // Die Freigabe für die Spielleitung neu senden: Nach einem Reset gibt es
-    // einen neuen Kontoschlüssel, mit dem die alte nicht mehr aufgeht.
-    if let Ok(mut b) = l.daten.cloudbasis() {
-        b.freigabe_gesendet = false;
-        let _ = l.wache.unter(|| l.daten.speichere_cloudbasis(&b));
-    }
-    vormerken(zustand);
+/// Merkt sich nach einer Anmeldung das Passwort, bis die Cloud geantwortet
+/// hat. `altes` ist das Passwort von vor einem Zwangs-Reset.
+pub(crate) fn merke_passwort(zustand: &Zustand, konto: &Kennung, passwort: &str, altes: Option<&str>) {
+    sperre(&zustand.cloud).wartet = Some(Wartend {
+        konto: konto.clone(),
+        passwort: Geheimtext::neu(passwort),
+        fruehere: altes.filter(|a| !a.trim().is_empty()).map(Geheimtext::neu).into_iter().collect(),
+    });
 }
 
-/// Liefert wahr, wenn ein Schlüssel für „Nur für mich“ neu bereitliegt.
-fn nach_anmeldung_mit(l: &Lage, passwort: &str, kosten: Kosten) -> bool {
-    if !l.wer.ist_spieler() {
-        return false;
-    }
-    if l.daten.privatschluessel().is_some_and(|(_, f)| f.is_some()) {
-        return false;
-    }
-    let aus_cloud = l.weg.json::<Fach>("GET", "", None).ok().and_then(|fach| {
-        let e = l.bund.entpacke(fach.verschluesselt, fach.daten.as_deref()?)?;
-        let f = e.fach?;
-        f.oeffne(passwort).map(|p| (p, f))
-    });
-    let (p, fach) = match aus_cloud {
-        Some(x) => x,
-        None => {
-            let p = l.daten.privatschluessel().map(|(p, _)| p).unwrap_or_else(Schluessel::neu);
-            let Ok(f) = Privatfach::neu(&p, passwort, kosten) else {
-                return false;
-            };
-            (p, f)
-        }
+pub(crate) fn vergiss_passwort(zustand: &Zustand) {
+    sperre(&zustand.cloud).wartet = None;
+}
+
+/// Legt mit dem wartenden Passwort den Schlüssel für „Nur für mich“ bereit.
+/// Antwortet die Cloud nicht, wartet es weiter. Wahr, wenn etwas geschah.
+fn loese_wartendes(zustand: &Zustand, l: &Lage, kosten: Kosten) -> Result<bool, Fehler> {
+    let Some(w) = sperre(&zustand.cloud).wartet.clone() else {
+        return Ok(false);
     };
-    matches!(l.wache.unter(|| l.daten.speichere_privatschluessel(&p, Some(&fach))), Ok(Ok(())))
+    if l.wer == Wer::Spieler(w.konto) {
+        nach_anmeldung_mit(l, w.passwort.als_str(), &w.fruehere, kosten)?;
+        // Die Freigabe für die Spielleitung neu senden: Nach einem Reset gibt es
+        // einen neuen Kontoschlüssel, mit dem die alte nicht mehr aufgeht.
+        let mut b = l.daten.cloudbasis()?;
+        b.freigabe_gesendet = false;
+        l.wache.unter(|| l.daten.speichere_cloudbasis(&b))??;
+    }
+    vergiss_passwort(zustand);
+    Ok(true)
+}
+
+/// Legt den Schlüssel für „Nur für mich“ bereit. Auf einem neuen Gerät holt
+/// ihn die App aus der Cloud und öffnet ihn mit dem Passwort; liegt dort
+/// keiner, entsteht einer. Antwortet die Cloud nicht, ist das ein Fehler und
+/// kein „es gibt keinen“: Dann ändert sich nichts. Liefert wahr, wenn ein
+/// Schlüssel oder sein Fach neu bereitliegt.
+fn nach_anmeldung_mit(l: &Lage, passwort: &str, fruehere: &[Geheimtext], kosten: Kosten) -> Result<bool, Fehler> {
+    if !l.wer.ist_spieler() {
+        return Ok(false);
+    }
+    let hier = l.daten.privatschluessel();
+    if let Some((p, Some(f))) = &hier
+        && f.oeffne(passwort).is_some_and(|x| x.ist_gleich(p))
+    {
+        return Ok(false);
+    }
+    let antwort: Fach = l.weg.json("GET", "", None)?;
+    let dort: Option<Privatfach> = antwort.daten.as_deref().and_then(|d| l.bund.entpacke(antwort.verschluesselt, d)).and_then(|e| e.fach);
+    let (p, fach) = match dort {
+        Some(f) if let Some(p) = f.oeffne(passwort) => (p, Some(f)),
+        Some(f) if let Some(p) = fruehere.iter().find_map(|a| f.oeffne(a.als_str())) => (p, None),
+        _ => (hier.map(|(p, _)| p).unwrap_or_else(Schluessel::neu), None),
+    };
+    let fach = match fach {
+        Some(f) => f,
+        None => Privatfach::neu(&p, passwort, kosten)?,
+    };
+    l.wache.unter(|| l.daten.speichere_privatschluessel(&p, Some(&fach)))??;
+    Ok(true)
 }
 
 /// Nach einem neuen Passwort: Das Fach für „Nur für mich“ öffnet ab jetzt
-/// das neue.
-pub(crate) fn neues_passwort(zustand: &Zustand, passwort: &str, kosten: Kosten) {
+/// das neue. Fehlt der Schlüssel hier noch, fragt erst der nächste Abgleich
+/// die Cloud danach.
+pub(crate) fn neues_passwort(zustand: &Zustand, altes: &str, neues: &str, kosten: Kosten) {
     let Ok(daten) = zustand.datenordner() else {
         return;
     };
-    if sperre(&zustand.spieler).is_none() {
+    let Some(konto) = sperre(&zustand.spieler).as_ref().map(|a| a.konto.clone()) else {
         return;
+    };
+    let mut wartet = sperre(&zustand.cloud).wartet.take();
+    let fertig = wartet.is_none()
+        && daten.privatschluessel().is_some_and(|(p, _)| Privatfach::neu(&p, neues, kosten).is_ok_and(|f| daten.speichere_privatschluessel(&p, Some(&f)).is_ok()));
+    if !fertig {
+        let mut fruehere = wartet.take().map(|w| w.fruehere).unwrap_or_default();
+        fruehere.insert(0, Geheimtext::neu(altes));
+        sperre(&zustand.cloud).wartet = Some(Wartend { konto, passwort: Geheimtext::neu(neues), fruehere });
     }
-    let p = daten.privatschluessel().map(|(p, _)| p).unwrap_or_else(Schluessel::neu);
-    if let Ok(f) = Privatfach::neu(&p, passwort, kosten)
-        && daten.speichere_privatschluessel(&p, Some(&f)).is_ok()
-    {
-        vormerken(zustand);
-    }
+    vormerken(zustand);
 }
 
 // ---------- Die Spielleitung sieht die Spieler ----------
@@ -616,6 +694,21 @@ pub(crate) fn cloud_stand(zustand: State<'_, Zustand>) -> Cloudansicht {
     ansicht(&zustand)
 }
 
+/// Merkt sich die Einstellung. Der Wunsch „aus“ steht in der Datei, bevor
+/// der Dienst davon erfährt: So holt die App ihn auch nach einem Neustart nach.
+fn stelle_ein(l: &Lage, aus: bool, verschluesselt: bool) -> Result<(), Fehler> {
+    let mut e = l.daten.lies_einstellungen()?;
+    let neu_aus = aus && !e.cloud.aus;
+    let aus_offen = if neu_aus { Some(l.wer.nutzer()) } else { e.cloud.aus_offen.take().filter(|_| aus) };
+    e.cloud = Cloudeinstellung { aus, verschluesselt, aus_offen };
+    l.daten.speichere_einstellungen(&e)?;
+    if neu_aus {
+        // Sofort beim Dienst löschen; geht das gerade nicht, später.
+        let _ = melde_aus(l);
+    }
+    Ok(())
+}
+
 /// Schaltet die Cloud an oder aus und die Verschlüsselung um.
 #[tauri::command]
 pub(crate) async fn cloud_einstellen(app: AppHandle, aus: bool, verschluesselt: bool) -> Result<Cloudansicht, Fehler> {
@@ -626,21 +719,13 @@ pub(crate) async fn cloud_einstellen(app: AppHandle, aus: bool, verschluesselt: 
             return Err(Fehler::Gesperrt);
         }
         let war_aus = l.einstellung.aus;
-        let mut e = l.daten.lies_einstellungen()?;
-        e.cloud = Cloudeinstellung { aus, verschluesselt };
-        l.daten.speichere_einstellungen(&e)?;
-        if aus && !war_aus {
-            // Sofort beim Dienst löschen; geht das gerade nicht, später.
-            if melde_aus(&l).is_err() {
-                sperre(&zustand.cloud).aus_offen = true;
-            }
-        } else if !aus {
+        stelle_ein(&l, aus, verschluesselt)?;
+        if !aus {
             if war_aus {
                 let mut b = l.daten.cloudbasis()?;
                 b.eingeschaltet = true;
                 l.daten.speichere_cloudbasis(&b)?;
             }
-            sperre(&zustand.cloud).aus_offen = false;
             let _ = gleiche_jetzt_ab(&app);
         }
         melde(&app, "cloud", "app", ansicht(&zustand));

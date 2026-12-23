@@ -621,6 +621,43 @@ generation = 1     # zählt jeden Zwangs-Reset; ein Paket einer älteren
 Konten aus der Zeit vor Schritt 10 haben kein `paket`. Für sie gibt es erst
 nach „Passwort zurücksetzen“ ein Spielerpaket.
 
+### Wenn sich der Kontoschlüssel ändert (ab 0.4.9)
+
+Nach einem Zwangs-Reset kommt der Spieler mit einer neuen Einladung wieder in
+seinen bisherigen Datenordner: auf der Anmeldeseite mit „Ich habe eine neue
+Einladung“. Hat er sie auf einem anderen Gerät angenommen, genügt am alten PC
+das neue Passwort. In beiden Fällen gleicht die App den Ordner an den neuen
+Schlüssel an:
+
+- Kennt sie den alten Schlüssel, schreibt sie Lese-Ecke, Notizen, Favoriten,
+  Cloud-Stand und die übrigen eigenen Dateien mit dem neuen neu. Sie bekommt ihn
+  über das alte Passwort; ist es falsch, lehnt sie ab, bevor sie den Server
+  fragt, damit die Einladung gültig bleibt.
+- Sonst legt sie diese Dateien beiseite, unverändert und weiter verschlossen.
+  Unter „Mein Konto“ lassen sie sich später mit dem alten Passwort öffnen; dann
+  werden alte und neue Notizen vereint.
+- Bricht etwas mittendrin ab, macht die nächste Anmeldung weiter. Dafür stehen
+  die alten Schlüssel, verschlossen mit dem neuen, in
+  `cloud/alte-schluessel.json`.
+
+```text
+alte-daten/
+  <Schlüsselkennung>/
+    spielerkonto.toml        das frühere Konto (weitere: spielerkonto-2.toml …);
+                             nur verschlossene Fächer, kein Schlüssel im Klartext
+    …                        die Dateien, verschlossen, mit ihrem Pfad
+  cloud/<Fassung>.json       ein Cloud-Stand, den dieses Gerät nicht öffnen
+                             konnte, bevor es einen neuen hochlud
+```
+
+Eine Datei, die sich nicht lesen lässt, ersetzt die App nie durch eine leere.
+Antwortet der Server auf die Annahme einer Einladung mit Nein oder gar nicht,
+bleibt ein vorhandener Ordner, wie er war.
+
+Die Einstellungen `[cloud]` haben dazu `aus_offen`: die Kennung des Kontos, das
+die Cloud ohne Verbindung zum Server ausgeschaltet hat. Beim nächsten Kontakt
+löscht die App den Stand auf dem Server und entfernt das Feld.
+
 ## Spielerpaket
 
 Die Spielleitung erstellt je Konto eine Datei `<Anzeigename>.kaiserreich-paket`

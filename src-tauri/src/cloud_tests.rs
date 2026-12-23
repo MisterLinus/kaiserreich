@@ -28,7 +28,7 @@ fn lage_fuer(w: &Welt, s: &Spieler, einstellung: Cloudeinstellung) -> Lage {
 }
 
 fn an(verschluesselt: bool) -> Cloudeinstellung {
-    Cloudeinstellung { aus: false, verschluesselt }
+    Cloudeinstellung { aus: false, verschluesselt, aus_offen: None }
 }
 
 fn passwort(name: &str) -> String {
@@ -37,7 +37,11 @@ fn passwort(name: &str) -> String {
 
 /// Derselbe Spieler auf einem zweiten, frischen Gerät.
 fn zweites_geraet(w: &Welt, name: &str) -> Spieler {
-    let d = Datenordner::neu(w._tmp.path().join(format!("{name}-zweiter-pc")));
+    zweites_geraet_in(w, name, "zweiter")
+}
+
+fn zweites_geraet_in(w: &Welt, name: &str, pc: &str) -> Spieler {
+    let d = Datenordner::neu(w._tmp.path().join(format!("{name}-{pc}-pc")));
     let (a, brief) = melde_an(&w.fern(), &d, name, &passwort(name), None, K, jetzt()).unwrap();
     d.schliesse_spielerordner_auf(&a);
     let s = Spieler { daten: d, sitzung: brief.sitzung, kennung: a.konto.clone(), anmeldung: a };
@@ -97,7 +101,7 @@ fn texte(s: &Spieler) -> Vec<String> {
 fn ein_neues_geraet_holt_alles_zurueck_und_verschluesselt_ist_nichts_lesbar() {
     let w = starte();
     let bena = spieler_mit_welt(&w, "bena");
-    assert!(nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), K), "der Schlüssel für „Nur für mich“ entsteht");
+    assert!(nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), &[], K).unwrap(), "der Schlüssel für „Nur für mich“ entsteht");
     schreibe_notizen(&bena, vec![notiz("n1", NUR_FUER_MICH, false), notiz("n2", AN_DIE_SPIELLEITUNG, true)]);
     let mut e = bena.daten.lies_einstellungen().unwrap();
     e.allgemein.hinweisdauer = 30;
@@ -118,7 +122,7 @@ fn ein_neues_geraet_holt_alles_zurueck_und_verschluesselt_ist_nichts_lesbar() {
     let pc2 = zweites_geraet(&w, "bena");
     assert_eq!(texte(&pc2), Vec::<String>::new());
     // Der frische PC weiß noch nichts von der Verschlüsselung; er übernimmt sie.
-    assert!(nach_anmeldung_mit(&lage_fuer(&w, &pc2, an(false)), &passwort("bena"), K));
+    assert!(nach_anmeldung_mit(&lage_fuer(&w, &pc2, an(false)), &passwort("bena"), &[], K).unwrap());
     let a2 = gleiche_ab_mit(&lage_fuer(&w, &pc2, an(false)), jetzt()).unwrap().unwrap();
     assert!(a2.uebernommen.einstellungen && !a2.uebernommen.ecken.is_empty(), "{a2:?} {:?}", pc2.daten.cloudbasis().unwrap());
     assert_eq!(ecke(&pc2), ecke(&bena), "Favoriten und beide Notizen sind da");
@@ -131,13 +135,13 @@ fn ein_neues_geraet_holt_alles_zurueck_und_verschluesselt_ist_nichts_lesbar() {
 fn mit_falschem_passwort_bleibt_nur_fuer_mich_zu() {
     let w = starte();
     let bena = spieler_mit_welt(&w, "bena");
-    assert!(nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), K));
+    assert!(nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), &[], K).unwrap());
     schreibe_notizen(&bena, vec![notiz("n1", NUR_FUER_MICH, false)]);
     gleiche_ab_mit(&lage_fuer(&w, &bena, an(true)), jetzt()).unwrap();
     let pc2 = zweites_geraet(&w, "bena");
     // Nach einem Zwangs-Reset passt das alte Passwort nicht mehr zum Fach:
     // Es entsteht ein neuer Schlüssel, die alte Notiz bleibt in der Cloud zu.
-    assert!(nach_anmeldung_mit(&lage_fuer(&w, &pc2, an(true)), "ein ganz neues Passwort", K));
+    assert!(nach_anmeldung_mit(&lage_fuer(&w, &pc2, an(true)), "ein ganz neues Passwort", &[], K).unwrap());
     gleiche_ab_mit(&lage_fuer(&w, &pc2, an(true)), jetzt()).unwrap();
     assert!(!texte(&pc2).contains(&NUR_FUER_MICH.to_string()));
     // Auf dem alten PC bleibt sie.
@@ -149,7 +153,7 @@ fn mit_falschem_passwort_bleibt_nur_fuer_mich_zu() {
 fn nur_fuer_mich_erscheint_nie_bei_der_spielleitung_und_aus_loescht_alles() {
     let w = starte();
     let bena = spieler_mit_welt(&w, "bena");
-    nach_anmeldung_mit(&lage_fuer(&w, &bena, an(false)), &passwort("bena"), K);
+    nach_anmeldung_mit(&lage_fuer(&w, &bena, an(false)), &passwort("bena"), &[], K).unwrap();
     schreibe_notizen(&bena, vec![notiz("n1", NUR_FUER_MICH, false), notiz("n2", AN_DIE_SPIELLEITUNG, true)]);
     gleiche_ab_mit(&lage_fuer(&w, &bena, an(false)), jetzt()).unwrap();
 
@@ -177,7 +181,7 @@ fn nur_fuer_mich_erscheint_nie_bei_der_spielleitung_und_aus_loescht_alles() {
     assert!(konten[bena.kennung.als_str()].aus && konten[bena.kennung.als_str()].notizen.is_empty());
     let vorher = alles(&w.dienstdaten);
     schreibe_notizen(&bena, vec![notiz("n3", "Noch eine Frage", true)]);
-    let l = lage_fuer(&w, &bena, Cloudeinstellung { aus: true, verschluesselt: false });
+    let l = lage_fuer(&w, &bena, Cloudeinstellung { aus: true, verschluesselt: false, aus_offen: None });
     assert_eq!(gleiche_ab_mit(&l, jetzt()).unwrap(), None);
     assert_eq!(alles(&w.dienstdaten), vorher, "außer der Anmeldung verlässt nichts den PC");
 }
@@ -234,9 +238,9 @@ fn zwei_geraete_offline_verlieren_keine_notiz() {
     assert_eq!(texte(&pc2), vec!["Vom ersten PC", "Vom zweiten PC"]);
 
     // Mit Verschlüsselung und dem Schlüssel für „Nur für mich“ kommt auch sie hinüber.
-    nach_anmeldung_mit(&lage_fuer(&w, &pc1, an(true)), &passwort("bena"), K);
+    nach_anmeldung_mit(&lage_fuer(&w, &pc1, an(true)), &passwort("bena"), &[], K).unwrap();
     gleiche_ab_mit(&lage_fuer(&w, &pc1, an(true)), jetzt()).unwrap();
-    assert!(nach_anmeldung_mit(&lage_fuer(&w, &pc2, an(true)), &passwort("bena"), K));
+    assert!(nach_anmeldung_mit(&lage_fuer(&w, &pc2, an(true)), &passwort("bena"), &[], K).unwrap());
     gleiche_ab_mit(&lage_fuer(&w, &pc2, an(true)), jetzt()).unwrap();
     gleiche_ab_mit(&lage_fuer(&w, &pc1, an(true)), jetzt()).unwrap();
     assert_eq!(texte(&pc1), vec!["Vom ersten PC", "Vom zweiten PC"]);
@@ -274,4 +278,124 @@ fn eine_notiz_fuer_die_spielleitung_ist_in_unter_einer_minute_da() {
         assert!(aendert_persoenliches(b), "{b}");
     }
     assert!(!aendert_persoenliches("wiki_artikel"));
+}
+
+/// Ein Weg zu einem Dienst, der nicht antwortet.
+fn ohne_netz(mut l: Lage) -> Lage {
+    if let Weg::Spieler { fern, .. } = &mut l.weg {
+        *fern = Fern::probe("http://127.0.0.1:1", kaiserreich_kern::APP_VERSION);
+    }
+    l
+}
+
+fn app(w: &Welt, s: &Spieler) -> Zustand {
+    use kaiserreich_kern::datenordner::{Datenort, Ortsart, Umgebung};
+    let umgebung = Umgebung { merkdatei: Some(w._tmp.path().join("app").join("ort.toml")), ..Default::default() };
+    let z = Zustand::neu(umgebung, Some(Datenort { pfad: s.daten.wurzel.clone(), art: Ortsart::Gewaehlt }), false);
+    crate::kontenbefehle::uebernimm_spieler(&z, s.anmeldung.clone(), None);
+    crate::geraet::lege_sitzung_ab(&z, &s.daten, &s.sitzung).unwrap();
+    z
+}
+
+fn setze_adresse(s: &Spieler, adresse: &str) {
+    let z = s.daten.spielerzugang().unwrap();
+    s.daten.speichere_spielerzugang(&kaiserreich_kern::dienstzugang::Spielerzugang { adresse: adresse.into(), ..z }).unwrap();
+}
+
+/// 0.4.9: Eine gescheiterte Abfrage heißt nicht, dass es keinen Schlüssel gibt.
+#[test]
+fn nach_einer_gescheiterten_abfrage_entsteht_kein_neuer_schluessel() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), &[], K).unwrap();
+    schreibe_notizen(&bena, vec![notiz("n1", NUR_FUER_MICH, false)]);
+    gleiche_ab_mit(&lage_fuer(&w, &bena, an(true)), jetzt()).unwrap();
+
+    let pc2 = zweites_geraet(&w, "bena");
+    assert!(matches!(nach_anmeldung_mit(&ohne_netz(lage_fuer(&w, &pc2, an(true))), &passwort("bena"), &[], K), Err(Fehler::ServerWeg { .. })));
+    assert!(pc2.daten.privatschluessel().is_none());
+
+    // Dasselbe in der App: Sie gleicht nicht ab, bis die Abfrage gelingt.
+    let z = app(&w, &pc2);
+    merke_passwort(&z, &pc2.kennung, &passwort("bena"), None);
+    setze_adresse(&pc2, "http://127.0.0.1:1");
+    assert!(matches!(gleiche_ab(&z, jetzt()), Err(Fehler::ServerWeg { .. })));
+    assert!(pc2.daten.privatschluessel().is_none() && sperre(&z.cloud).wartet.is_some());
+    setze_adresse(&pc2, &w.adresse);
+    assert!(hat_fremdes(&z).unwrap());
+    gleiche_ab(&z, jetzt()).unwrap().unwrap();
+    assert_eq!(texte(&pc2), vec![NUR_FUER_MICH]);
+    assert!(sperre(&z.cloud).wartet.is_none());
+    // Beim Sperren ist ein wartendes Passwort weg.
+    merke_passwort(&z, &pc2.kennung, &passwort("bena"), None);
+    crate::schutzbefehle::vergiss_anmeldung(&z);
+    assert!(sperre(&z.cloud).wartet.is_none());
+}
+
+/// Ohne den Schlüssel für „Nur für mich“ (etwa mit einer gemerkten
+/// Anmeldung) gleicht ein Gerät ab, ohne die Notizen anderer zu verlieren.
+#[test]
+fn ein_geraet_ohne_schluessel_reicht_private_notizen_weiter() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), &[], K).unwrap();
+    schreibe_notizen(&bena, vec![notiz("n1", NUR_FUER_MICH, false)]);
+    gleiche_ab_mit(&lage_fuer(&w, &bena, an(true)), jetzt()).unwrap();
+    let pc2 = zweites_geraet(&w, "bena");
+    schreibe_notizen(&pc2, vec![notiz("n2", AN_DIE_SPIELLEITUNG, true)]);
+    assert!(gleiche_ab_mit(&lage_fuer(&w, &pc2, an(true)), jetzt()).unwrap().unwrap().hochgeladen);
+    let pc3 = zweites_geraet_in(&w, "bena", "dritter");
+    nach_anmeldung_mit(&lage_fuer(&w, &pc3, an(true)), &passwort("bena"), &[], K).unwrap();
+    gleiche_ab_mit(&lage_fuer(&w, &pc3, an(true)), jetzt()).unwrap();
+    assert_eq!(texte(&pc3), vec![AN_DIE_SPIELLEITUNG, NUR_FUER_MICH]);
+}
+
+/// 0.4.9: Der Wunsch „aus“ übersteht einen Neustart.
+#[test]
+fn ohne_netz_ausgeschaltet_loescht_der_dienst_beim_naechsten_mal() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    schreibe_notizen(&bena, vec![notiz("n2", AN_DIE_SPIELLEITUNG, true)]);
+    gleiche_ab_mit(&lage_fuer(&w, &bena, an(false)), jetzt()).unwrap();
+    assert!(alles(&w.dienstdaten).contains("brücke"));
+    setze_adresse(&bena, "http://127.0.0.1:1");
+    {
+        let z = app(&w, &bena);
+        stelle_ein(&lage(&z).unwrap().unwrap(), true, false).unwrap();
+        assert!(ansicht(&z).aus && ansicht(&z).aus_offen);
+        assert!(gleiche_ab(&z, jetzt()).is_err());
+    }
+    // Neu gestartet, der Dienst ist wieder da.
+    setze_adresse(&bena, &w.adresse);
+    let z = app(&w, &bena);
+    assert!(ansicht(&z).aus_offen && hat_fremdes(&z).unwrap());
+    assert_eq!(gleiche_ab(&z, jetzt()).unwrap(), None);
+    assert!(!ansicht(&z).aus_offen && ansicht(&z).aus && !hat_fremdes(&z).unwrap());
+    assert!(!alles(&w.dienstdaten).contains("brücke"));
+    assert_eq!(texte(&bena), vec![AN_DIE_SPIELLEITUNG], "auf dem PC bleibt alles");
+
+    // Vor der Verbindung wieder eingeschaltet: Dann gilt der Wunsch nicht mehr.
+    stelle_ein(&ohne_netz(lage(&z).unwrap().unwrap()), false, false).unwrap();
+    stelle_ein(&ohne_netz(lage(&z).unwrap().unwrap()), true, false).unwrap();
+    assert!(ansicht(&z).aus_offen);
+    stelle_ein(&ohne_netz(lage(&z).unwrap().unwrap()), false, false).unwrap();
+    assert!(!ansicht(&z).aus_offen && !ansicht(&z).aus);
+}
+
+/// Ein neues Passwort, bevor dieses Gerät den Schlüssel je geholt hat.
+#[test]
+fn ein_neues_passwort_erzeugt_keinen_zweiten_schluessel() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    nach_anmeldung_mit(&lage_fuer(&w, &bena, an(true)), &passwort("bena"), &[], K).unwrap();
+    schreibe_notizen(&bena, vec![notiz("n1", NUR_FUER_MICH, false)]);
+    gleiche_ab_mit(&lage_fuer(&w, &bena, an(true)), jetzt()).unwrap();
+    let pc2 = zweites_geraet(&w, "bena");
+    let z = app(&w, &pc2);
+    neues_passwort(&z, &passwort("bena"), "bena Passwort 2", K);
+    assert!(pc2.daten.privatschluessel().is_none());
+    gleiche_ab(&z, jetzt()).unwrap().unwrap();
+    assert_eq!(texte(&pc2), vec![NUR_FUER_MICH]);
+    let (p, f) = pc2.daten.privatschluessel().unwrap();
+    assert!(f.unwrap().oeffne("bena Passwort 2").unwrap().ist_gleich(&p));
 }

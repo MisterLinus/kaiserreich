@@ -119,6 +119,25 @@ pub fn schreibe_atomar(pfad: &Path, inhalt: &[u8]) -> Ergebnis<()> {
     })
 }
 
+/// Wie [`schreibe_atomar`], aber nie verschlüsselt: für Dateien, die schon
+/// für sich verschlossen sind und mit keinem Schlüssel veralten sollen.
+pub(crate) fn schreibe_offen(pfad: &Path, inhalt: &[u8]) -> Ergebnis<()> {
+    let hilfsdatei = hilfsdatei_fuer(pfad)?;
+    vermerke_aenderung();
+    let schreiben = || -> std::io::Result<()> {
+        probe_scheitern()?;
+        let mut datei = fs::File::create(&hilfsdatei)?;
+        datei.write_all(inhalt)?;
+        datei.sync_all()?;
+        drop(datei);
+        fs::rename(&hilfsdatei, pfad)
+    };
+    schreiben().map_err(|quelle| {
+        let _ = fs::remove_file(&hilfsdatei);
+        Fehler::Datei { pfad: pfad.to_path_buf(), quelle }
+    })
+}
+
 /// Liest den Inhalt einer Datei, gleich ob sie verschlüsselt ist.
 pub fn lies_bytes(pfad: &Path) -> Ergebnis<Vec<u8>> {
     let bytes = fs::read(pfad).map_err(Fehler::datei(pfad))?;

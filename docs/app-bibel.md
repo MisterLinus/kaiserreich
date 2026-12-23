@@ -260,7 +260,11 @@ diese neun Regeln ein:
   weder zu einem Wiki noch zu einer Kampagne; die App legt keine von selbst an.
 - **Spielerkonten** (E-087): Startkennwort (7 Tage, einmal), eigenes Passwort,
   Zwei-Faktor mit Rückhol-Codes, E-Mail (Reset-Mail über den Server seit Schritt 12).
-  Die Spielleitung kann jedes Konto zwangsweise zurücksetzen. In
+  Die Spielleitung kann jedes Konto zwangsweise zurücksetzen. Der Spieler kommt
+  dann mit einer neuen Einladung in denselben Ordner; mit dem alten Passwort
+  bleiben Notizen und Favoriten lesbar, ohne es liegen sie verschlossen bereit
+  (0.4.9). Am Konto ändern lässt sich nur etwas mit einer Anmeldung beim Server.
+  War er beim Anmelden nicht erreichbar, sagt die App, wann er wieder da ist. In
   `konten.toml` stehen nie Passwörter oder Codes. Auf dem Server verschwindet
   ein Konto nur, wenn die Spielleitung es ausdrücklich löscht (0.4.9).
 - **Mehrere Geräte der Spielleitung**: Ein PC, der noch nicht abgeglichen ist,

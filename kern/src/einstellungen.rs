@@ -417,6 +417,10 @@ pub struct Cloudeinstellung {
     /// Wahr: alles in der Cloud mit dem Kontoschlüssel verschlossen. Ab Werk falsch.
     #[serde(default)]
     pub verschluesselt: bool,
+    /// Für wen das Ausschalten den Server noch nicht erreicht hat (0.4.9).
+    /// Steht hier jemand, holt die App es bei seiner nächsten Verbindung nach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aus_offen: Option<String>,
 }
 
 /// Eigene Tastenkürzel: Name des Befehls → Taste, zum Beispiel

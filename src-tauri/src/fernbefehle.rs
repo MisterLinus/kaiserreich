@@ -331,6 +331,8 @@ fn angemeldeter(zustand: &Zustand) -> Result<Spieleranmeldung, Fehler> {
 }
 
 /// Nach einer Anmeldung über den Server: hereinlassen und die Sitzung merken.
+/// `altes` ist das Passwort von vor einem Zwangs-Reset.
+#[allow(clippy::too_many_arguments)]
 fn hinein(
     app: &AppHandle,
     zustand: &Zustand,
@@ -339,22 +341,21 @@ fn hinein(
     sitzung: &str,
     merken: bool,
     passwort: &str,
+    altes: Option<&str>,
 ) -> Spielerantwort {
     *sperre(&zustand.pflicht_update) = None;
-    let antwort = nach_anmeldung(app, zustand, daten, anmeldung, merken);
+    // Der Abgleich der Cloud wartet, bis er das Passwort kennt.
+    let cloud = sperre(&zustand.cloudsperre);
+    let konto = anmeldung.konto.clone();
+    let antwort = nach_anmeldung(app, zustand, daten, anmeldung, merken, altes);
+    crate::cloudbefehle::merke_passwort(zustand, &konto, passwort, altes);
+    drop(cloud);
     let _ = geraet::lege_sitzung_ab(zustand, daten, sitzung);
     // Gleich nach der Anmeldung den neuen Wiki-Stand holen (Schritt 12c).
     crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(app);
-    // Die persönliche Cloud (Schritt 12e): den Schlüssel für „Nur für mich“
-    // bereitlegen und gleich abgleichen, im Hintergrund.
-    let griff = app.clone();
-    let passwort = passwort.to_string();
-    std::thread::spawn(move || {
-        let z = griff.state::<Zustand>();
-        crate::cloudbefehle::nach_anmeldung(&z, &passwort, PRUEFKOSTEN);
-        drop(passwort);
-        crate::cloudbefehle::vormerken(&z);
-    });
+    // Die persönliche Cloud (Schritt 12e): Der nächste Abgleich legt erst den
+    // Schlüssel für „Nur für mich“ bereit.
+    crate::cloudbefehle::vormerken(zustand);
     antwort
 }
 
@@ -389,6 +390,7 @@ pub(crate) async fn spieler_einladung_pruefen(
 pub(crate) async fn spieler_einladung_annehmen(
     app: AppHandle,
     neues: String,
+    altes: Option<String>,
 ) -> Result<Spielerantwort, Fehler> {
     let griff = app.clone();
     blockierend(&app, move |z| {
@@ -400,6 +402,8 @@ pub(crate) async fn spieler_einladung_annehmen(
         {
             return Err(Fehler::KeinSpielerordner(daten.wurzel.clone()));
         }
+        // Ein falsches altes Passwort zählt wie jeder Fehlversuch.
+        zaehle(z, fk::pruefe_einladung(&daten, &blick, altes.as_deref()))?;
         let (anmeldung, brief) = fk::nimm_einladung_an(
             &Fern::neu(&adresse),
             &daten,
@@ -410,7 +414,7 @@ pub(crate) async fn spieler_einladung_annehmen(
             jetzt(),
         )?;
         *sperre(&z.einladung) = None;
-        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false, &neues))
+        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false, &neues, altes.as_deref()))
     })
     .await
 }
@@ -438,6 +442,7 @@ pub(crate) fn melde_ueber_server_an(
             &brief.sitzung,
             merken,
             passwort,
+            None,
         ))),
         Err(Fehler::ServerWeg { .. }) => None,
         Err(f) => {
@@ -447,7 +452,8 @@ pub(crate) fn melde_ueber_server_an(
     }
 }
 
-/// Passwort vergessen mit Rückhol-Code über den Server; `None` wie oben.
+/// Passwort vergessen mit Rückhol-Code über den Server; `None`, wenn dieser
+/// Datenordner zu keinem Server gehört.
 pub(crate) fn hole_ueber_server_zurueck(
     app: &AppHandle,
     zustand: &Zustand,
@@ -476,8 +482,10 @@ pub(crate) fn hole_ueber_server_zurueck(
             &brief.sitzung,
             false,
             neues,
+            None,
         ))),
-        Err(Fehler::ServerWeg { .. }) => None,
+        // Nur auf diesem PC gälte das neue Passwort bis zur nächsten
+        // Verbindung, dann wieder das alte.
         Err(f) => Some(Err(f)),
     }
 }
@@ -516,7 +524,7 @@ pub(crate) async fn spieler_reset(
             jetzt(),
         );
         let (anmeldung, brief) = zaehle(z, ergebnis)?;
-        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false, &neues))
+        Ok(hinein(&griff, z, &daten, anmeldung, &brief.sitzung, false, &neues, None))
     })
     .await
 }
@@ -562,6 +570,80 @@ pub(crate) async fn spieler_geraete_abmelden(
     .await
 }
 
+/// Ob dieser Datenordner zu einem Server gehört, die Anmeldung aber nur auf
+/// diesem PC gilt, weil der Server beim Anmelden nicht erreichbar war.
+fn ist_nur_hier(zustand: &Zustand) -> bool {
+    sperre(&zustand.spieler).is_some()
+        && zustand
+            .datenordner()
+            .is_ok_and(|d| d.spielerzugang().is_some() && geraet::sitzung(zustand, &d).is_none())
+}
+
+/// Vor jeder Änderung am Konto: Ohne Sitzung beim Server gälte sie nur hier
+/// und ginge bei der nächsten Anmeldung verloren.
+pub(crate) fn pruefe_sitzung(zustand: &Zustand) -> Result<(), Fehler> {
+    if ist_nur_hier(zustand) { Err(Fehler::ServerAnmeldungNoetig) } else { Ok(()) }
+}
+
+/// Was ein Spieler über seine Anmeldung und seinen Ordner wissen sollte.
+#[derive(Debug, Serialize)]
+pub(crate) struct Spielerlage {
+    /// Nur auf diesem PC angemeldet, obwohl es einen Server gibt.
+    nur_hier: bool,
+    /// Dabei wahr, sobald der Server wieder antwortet.
+    server_da: bool,
+    /// Eigenes, das mit einem früheren Passwort verschlossen beiseiteliegt.
+    alte_daten: Option<kaiserreich_kern::kontowechsel::AlteDaten>,
+}
+
+fn lage(zustand: &Zustand) -> Result<Spielerlage, Fehler> {
+    angemeldeter(zustand)?;
+    let nur_hier = ist_nur_hier(zustand);
+    Ok(Spielerlage {
+        nur_hier,
+        server_da: nur_hier && zustand.server_wieder.load(Ordering::SeqCst),
+        alte_daten: zustand.datenordner()?.alte_daten(),
+    })
+}
+
+#[tauri::command]
+pub(crate) fn spieler_lage(zustand: State<'_, Zustand>) -> Result<Spielerlage, Fehler> {
+    lage(&zustand)
+}
+
+/// Öffnet mit dem alten Passwort, was nach einem neuen Kontoschlüssel
+/// beiseiteliegt, und führt es mit dem Heutigen zusammen.
+#[tauri::command]
+pub(crate) async fn spieler_alte_daten_oeffnen(app: AppHandle, altes: String) -> Result<Spielerlage, Fehler> {
+    let griff = app.clone();
+    blockierend(&app, move |z| {
+        pruefe_wartezeit(z)?;
+        oeffne_alte_daten(z, &altes)?;
+        let bereiche: Vec<String> = z
+            .datenordner()?
+            .arbeitsbereiche()?
+            .into_iter()
+            .filter_map(|e| e.ergebnis.ok())
+            .map(|b| b.angaben.id.to_string())
+            .collect();
+        melde(&griff, "arbeitsbereiche", "app", ());
+        melde(&griff, "leseecken", "app", bereiche);
+        lage(z)
+    })
+    .await
+}
+
+fn oeffne_alte_daten(zustand: &Zustand, altes: &str) -> Result<(), Fehler> {
+    angemeldeter(zustand)?;
+    let daten = zustand.datenordner()?;
+    let wache = crate::geraetebefehle::wache(zustand);
+    let _cloud = sperre(&zustand.cloudsperre);
+    let ergebnis = wache.unter(|| daten.oeffne_alte_daten(altes))?;
+    zaehle(zustand, ergebnis.map_err(|f| if matches!(f, Fehler::FalschesPasswort) { Fehler::AltesPasswortFalsch } else { f }))?;
+    crate::cloudbefehle::vormerken(zustand);
+    Ok(())
+}
+
 /// Die Befehle für das eigene Konto (Schritt 8) gehen über den Server,
 /// wenn dieser Datenordner zu einem gehört. Liefert `None` sonst.
 pub(crate) fn mit_server(
@@ -591,7 +673,7 @@ pub(crate) fn passwort_ueber_server(
     );
     if ergebnis.is_ok() {
         // „Nur für mich“ in der Cloud öffnet ab jetzt das neue Passwort (Schritt 12e).
-        crate::cloudbefehle::neues_passwort(zustand, neues, PRUEFKOSTEN);
+        crate::cloudbefehle::neues_passwort(zustand, altes, neues, PRUEFKOSTEN);
     }
     Some(ergebnis)
 }
@@ -652,6 +734,22 @@ pub(crate) fn pflichtversion(zustand: State<'_, Zustand>) -> Option<String> {
     sperre(&zustand.pflicht_update).clone()
 }
 
+/// Wahr genau einmal je Anmeldung ohne Server: wenn er wieder antwortet.
+fn server_ist_wieder_da(zustand: &Zustand) -> bool {
+    if !ist_nur_hier(zustand) {
+        zustand.server_wieder.store(false, Ordering::SeqCst);
+        return false;
+    }
+    if zustand.server_wieder.load(Ordering::SeqCst) {
+        return false;
+    }
+    let da = zustand.datenordner().ok().and_then(|d| d.spielerzugang()).is_some_and(|z| Fern::neu(&z.adresse).ist_da());
+    if da {
+        zustand.server_wieder.store(true, Ordering::SeqCst);
+    }
+    da
+}
+
 /// Die Wache für Spieler: Alle 30 Sekunden fragt die App beim Server nach.
 /// Ist das Konto gesperrt, dieses Gerät abgemeldet oder die App zu alt,
 /// endet die Anmeldung hier sofort.
@@ -666,8 +764,12 @@ pub(crate) fn starte_wache(app: AppHandle) {
                 return;
             }
             let Some((daten, fern, s, a)) = mit_server(&zustand) else {
+                if server_ist_wieder_da(&zustand) {
+                    melde(&app, "serverwieder", "app", ());
+                }
                 continue;
             };
+            zustand.server_wieder.store(false, Ordering::SeqCst);
             match fk::frage_nach(&fern, &daten, &s) {
                 Ok(info) => {
                     // Alle 30 Sekunden: Gibt es einen neuen Wiki-Stand
@@ -705,3 +807,7 @@ pub(crate) fn starte_wache(app: AppHandle) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "fernbefehle_tests.rs"]
+mod tests;

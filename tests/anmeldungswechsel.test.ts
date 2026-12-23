@@ -37,6 +37,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   holeEinspielergebnis: vi.fn(async () => null),
   ladeEinrichtung: vi.fn(async () => Promise.reject("fehlt")),
   ladeFeedback: vi.fn(async () => []),
+  ladeSpielerlage: vi.fn(async () => ({ nur_hier: false, server_da: false, alte_daten: null })),
   anderswoUngespeichert: vi.fn(async () => false),
   sperreApp: vi.fn(async () => {}),
   zeigeAls: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   fensterAktion: vi.fn(async () => {}),
 }));
 
-import { hoere, ladeArbeitsbereiche, ladeFeedback, ladeKonten, ladeLeseEcke, ladeStammbaum, ladeSchutz, ladeWikiuebersicht, loeseFenster, speichereLeseEcke, sperreApp, waehleDatenordner, zeigeAls, type Leseansicht, type Schutz, type Uebersicht } from "../src/lib/kern";
+import { hoere, ladeArbeitsbereiche, ladeFeedback, ladeKonten, ladeLeseEcke, ladeStammbaum, ladeSchutz, ladeSpielerlage, ladeWikiuebersicht, loeseFenster, speichereLeseEcke, sperreApp, waehleDatenordner, zeigeAls, type Leseansicht, type Schutz, type Uebersicht } from "../src/lib/kern";
 import UpdateKarte from "../src/ansichten/UpdateKarte.svelte";
 import { freigabeliste, ladeFreigabeliste, vergissFreigaben } from "../src/lib/freigaben.svelte";
 import { wartendesEinfuegen } from "../src/lib/leeren";
@@ -289,5 +290,29 @@ describe("Verworfenes gilt wieder als offen, wenn das Verlassen nicht zustande k
     expect(ungespeichert.offen()).toHaveLength(1);
     ab();
     z.beende();
+  });
+});
+
+describe("Hinweise nach der Anmeldung eines Spielers (0.4.9)", () => {
+  const spieler: Schutz = { ...offen, spielerordner: true, spieler: { konto: "konto00001", name: "bena", anzeigename: "Bena" } } as Schutz;
+  const melde = async (schutz: Schutz) => {
+    const z = new Zustand();
+    z.melde = vi.fn();
+    vi.mocked(ladeSchutz).mockResolvedValue(schutz);
+    await z.nachAnmeldung({ schutz, rueckholcode_benutzt: false });
+    await new Promise((r) => setTimeout(r, 10));
+    return vi.mocked(z.melde).mock.calls.map((c) => c[0]);
+  };
+
+  it("sagt, dass alte Notizen verschlossen auf diesem PC liegen", async () => {
+    vi.mocked(ladeSpielerlage).mockResolvedValueOnce({ nur_hier: false, server_da: false, alte_daten: { dateien: 2, oeffenbar: true } });
+    expect((await melde(spieler)).some((t) => t.includes("noch verschlossen auf diesem PC"))).toBe(true);
+  });
+
+  it("sagt sonst nichts und fragt bei der Spielleitung gar nicht", async () => {
+    expect((await melde(spieler)).some((t) => t.includes("verschlossen"))).toBe(false);
+    vi.mocked(ladeSpielerlage).mockClear();
+    await melde(offen);
+    expect(ladeSpielerlage).not.toHaveBeenCalled();
   });
 });

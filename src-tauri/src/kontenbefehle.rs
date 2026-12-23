@@ -45,11 +45,24 @@ pub(crate) fn spielerinfo(zustand: &Zustand) -> Option<Spielerinfo> {
 
 /// Hält einen angemeldeten Spieler fest. Ab jetzt sieht die App die Welt
 /// mit seinen Augen.
-pub(crate) fn uebernimm_spieler(zustand: &Zustand, anmeldung: Spieleranmeldung) {
+pub(crate) fn uebernimm_spieler(zustand: &Zustand, anmeldung: Spieleranmeldung, altes: Option<&str>) {
     // An seinem eigenen PC öffnet erst die Anmeldung seine Daten (Schritt 10).
     if let Ok(daten) = zustand.datenordner_offen() {
+        let _schreiben = sperre(&zustand.schreibsperre);
         daten.schliesse_spielerordner_auf(&anmeldung);
+        // Gilt seit dem letzten Mal ein neuer Kontoschlüssel, bekommt ihn
+        // jetzt alles im Ordner. Misslingt das, geht es beim nächsten Mal
+        // weiter; bis dahin ersetzt die App nichts, was sie nicht lesen kann.
+        if let Err(fehler) = daten.gleiche_schluessel_an(altes, &[]) {
+            halte_fest(
+                zustand,
+                kaiserreich_kern::fehlerbericht::Quelle::Kern,
+                "Alte Dateien ließen sich noch nicht auf den neuen Kontoschlüssel umstellen.",
+                &fehler.to_string(),
+            );
+        }
     }
+    zustand.server_wieder.store(false, std::sync::atomic::Ordering::SeqCst);
     *sperre(&zustand.betrachter) = anmeldung.betrachter();
     *sperre(&zustand.spieler) = Some(anmeldung);
 }
@@ -57,6 +70,7 @@ pub(crate) fn uebernimm_spieler(zustand: &Zustand, anmeldung: Spieleranmeldung) 
 /// Vergisst den Spieler. Gesperrt sieht ohnehin niemand etwas.
 pub(crate) fn vergiss_spieler(zustand: &Zustand) {
     *sperre(&zustand.spieler) = None;
+    crate::cloudbefehle::vergiss_passwort(zustand);
     *sperre(&zustand.spieler_entwurf) = None;
     *sperre(&zustand.ansicht) = None;
     *sperre(&zustand.betrachter) = Betrachter::Spielleiter;
@@ -323,6 +337,7 @@ pub(crate) fn nach_anmeldung(
     daten: &Datenordner,
     anmeldung: Spieleranmeldung,
     merken: bool,
+    altes: Option<&str>,
 ) -> Spielerantwort {
     let rueckholcode_benutzt = anmeldung.rueckholcode_benutzt;
     // Wer als Spieler hereinkommt, tritt an die Stelle jeder Anmeldung davor.
@@ -336,7 +351,7 @@ pub(crate) fn nach_anmeldung(
             &fehler.to_string(),
         );
     }
-    uebernimm_spieler(zustand, anmeldung);
+    uebernimm_spieler(zustand, anmeldung, altes);
     Spielerantwort {
         schutz: melde_schutz(app, zustand),
         rueckholcode_benutzt,
@@ -371,16 +386,23 @@ pub(crate) async fn spieler_anmelden(
     {
         return zaehle(&zustand, e);
     }
+    let ohne_server = || Fehler::ServerWeg { grund: "Dein eigenes Passwort lässt sich nur mit dem Server wählen.".into() };
+    let mit_server = daten.spielerzugang().is_some();
+    if mit_server && neues.is_some() {
+        return Err(ohne_server());
+    }
     let anmeldung = zaehle(
         &zustand,
         daten.melde_spieler_an(&name, &passwort, code.as_deref(), neues.as_deref(), jetzt()),
-    )?;
+    )
+    .map_err(|f| if mit_server && matches!(f, Fehler::NeuesPasswortNoetig) { ohne_server() } else { f })?;
     Ok(nach_anmeldung(
         &app,
         &zustand,
         &daten,
         anmeldung,
         merken == Some(true),
+        None,
     ))
 }
 
@@ -411,7 +433,7 @@ pub(crate) async fn spieler_passwort_vergessen(
         &zustand,
         daten.spieler_passwort_vergessen(&name, &rueckholcode, code.as_deref(), &neues, jetzt()),
     )?;
-    Ok(nach_anmeldung(&app, &zustand, &daten, anmeldung, false))
+    Ok(nach_anmeldung(&app, &zustand, &daten, anmeldung, false, None))
 }
 
 /// Legt beim Start die gemerkte Anmeldung eines Spielers bereit, falls
@@ -436,6 +458,7 @@ pub(crate) async fn spieler_passwort_aendern(
 ) -> Result<(), Fehler> {
     pruefe_wartezeit(&zustand)?;
     let a = angemeldeter(&zustand)?;
+    fb::pruefe_sitzung(&zustand)?;
     if let Some(e) = fb::passwort_ueber_server(&zustand, &altes, &neues) {
         zaehle(&zustand, e)?;
         geraet::vergiss(&zustand);
@@ -454,6 +477,7 @@ pub(crate) async fn spieler_passwort_aendern(
 #[tauri::command]
 pub(crate) fn spieler_email(zustand: State<'_, Zustand>, email: String) -> Result<Eigenes, Fehler> {
     let a = angemeldeter(&zustand)?;
+    fb::pruefe_sitzung(&zustand)?;
     let daten = zustand.datenordner()?;
     if let Some(e) = fb::email_ueber_server(&zustand, &email) {
         e?;
@@ -467,6 +491,7 @@ pub(crate) async fn spieler_zweifaktor_beginnen(
     zustand: State<'_, Zustand>,
 ) -> Result<Zweifaktorentwurf, Fehler> {
     let a = angemeldeter(&zustand)?;
+    fb::pruefe_sitzung(&zustand)?;
     let (geheimnis, entwurf) = zustand
         .datenordner()?
         .beginne_spieler_zweifaktor(&a.konto)?;
@@ -481,6 +506,7 @@ pub(crate) async fn spieler_zweifaktor_bestaetigen(
     code: String,
 ) -> Result<Vec<String>, Fehler> {
     let a = angemeldeter(&zustand)?;
+    fb::pruefe_sitzung(&zustand)?;
     let geheimnis = sperre(&zustand.spieler_entwurf)
         .clone()
         .ok_or(Fehler::FalscherCode)?;
@@ -506,6 +532,7 @@ pub(crate) async fn spieler_zweifaktor_entfernen(
 ) -> Result<Eigenes, Fehler> {
     pruefe_wartezeit(&zustand)?;
     let a = angemeldeter(&zustand)?;
+    fb::pruefe_sitzung(&zustand)?;
     if let Some(e) = fb::zweifaktor_weg_ueber_server(&zustand, &passwort) {
         return zaehle(&zustand, e);
     }

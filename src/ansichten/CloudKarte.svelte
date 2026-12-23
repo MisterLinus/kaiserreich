@@ -79,7 +79,7 @@
             Der Schlüssel hängt an deinem Admin-Passwort.
           {:else}
             Auch Notizen „Nur für mich“ reisen mit, mit einem eigenen Schlüssel aus deinem Passwort, den auch die Spielleitung nicht hat.
-            Setzt die Spielleitung dein Passwort zurück, sind sie in der Cloud nicht mehr lesbar; auf deinen Geräten bleiben sie.
+            Setzt die Spielleitung dein Passwort zurück, brauchst du dein altes Passwort, um sie wieder zu öffnen.
           {/if}
         {:else}
           Unverschlüsselt: Wer den Server betreibt, könnte es lesen.
@@ -95,7 +95,12 @@
       <div><Knopf art="neben" onclick={abgleichen} disabled={beschaeftigt}>Jetzt abgleichen</Knopf></div>
     {:else}
       <p class="leise klein" data-testid="cloud-erklaerung">
-        Aus: Außer der Anmeldung verlässt nichts diesen PC. Was schon in der Cloud lag, ist dort gelöscht.{#if !stand.spielleitung}
+        Aus: Außer der Anmeldung verlässt nichts diesen PC.
+        {#if stand.aus_offen}
+          Der Server ist gerade nicht erreichbar. Was dort noch liegt, löscht er bei der nächsten Verbindung, auch nach einem Neustart der App.
+        {:else}
+          Was schon in der Cloud lag, ist dort gelöscht.
+        {/if}{#if !stand.spielleitung}
           Deine Spielleitung sieht „Cloud aus“ und bekommt auch keine Notizen von dir.{/if}
       </p>
     {/if}

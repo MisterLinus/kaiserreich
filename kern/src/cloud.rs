@@ -241,6 +241,12 @@ fn ecke(b: &LeseEcke, l: &LeseEcke, f: &LeseEcke) -> LeseEcke {
     LeseEcke { formatversion: FORMATVERSION, favoriten, spitznamen, ordner, notizen }
 }
 
+/// Vereint zwei Lese-Ecken ohne gemeinsamen Stand: Nichts fällt weg, bei
+/// derselben Notiz gilt die neuere.
+pub(crate) fn vereine_ecken(hier: &LeseEcke, andere: &LeseEcke) -> LeseEcke {
+    ecke(&LeseEcke::default(), hier, andere)
+}
+
 /// Führt die Stände zweier Geräte zusammen. `basis` ist der letzte Stand,
 /// den beide kannten.
 pub fn fuehre_zusammen(basis: &Cloudstand, lokal: &Cloudstand, fern: &Cloudstand) -> Cloudstand {
@@ -358,6 +364,18 @@ impl Cloudschluessel {
 
     /// Verpackt einen Stand für die Cloud: `(verschlüsselt, Daten)`.
     pub fn packe(&self, stand: &Cloudstand, verschluesseln: bool) -> Ergebnis<(bool, String)> {
+        self.packe_mit(stand, verschluesseln, None)
+    }
+
+    /// Ob der Teil „Nur für mich“ aus der Cloud ungeöffnet wieder mitgeht:
+    /// Diesem Gerät fehlt der Schlüssel dafür.
+    pub fn reicht_weiter(&self, verschluesseln: bool) -> bool {
+        self.wer.ist_spieler() && verschluesseln && self.haupt.is_some() && self.privat.is_none()
+    }
+
+    /// Wie [`Self::packe`]. Fehlt hier der Schlüssel für „Nur für mich“, geht
+    /// der Teil aus der Cloud (`bisher`) unverändert wieder mit.
+    pub fn packe_mit(&self, stand: &Cloudstand, verschluesseln: bool, bisher: Option<&Privatteil>) -> Ergebnis<(bool, String)> {
         let haupt = match (verschluesseln, &self.haupt) {
             (true, Some(h)) => Some(h),
             (true, None) => return Err(Fehler::Gesperrt),
@@ -366,6 +384,9 @@ impl Cloudschluessel {
         let mut inhalt = Inhalt { formatversion: FORMATVERSION, stand: stand.clone(), privat: None };
         if self.wer.ist_spieler() {
             inhalt.stand = stand.ohne_private();
+            if self.reicht_weiter(verschluesseln) {
+                inhalt.privat = bisher.cloned();
+            }
             if let (Some(_), Some((p, fach))) = (haupt, &self.privat) {
                 let klar = serde_json::to_vec(&stand.private()).unwrap_or_default();
                 inhalt.privat = Some(Privatteil { fach: fach.clone(), notizen: hex(&krypto::versiegle(p, &klar, &self.wer.zweck("privat"))) });
@@ -394,7 +415,7 @@ impl Cloudschluessel {
                 .and_then(|b| krypto::entsiegle(p, &b, &self.wer.zweck("privat")))
                 .and_then(|b| serde_json::from_slice::<BTreeMap<String, Vec<Notiz>>>(&b).ok());
         }
-        Some(Entpackt { stand: inhalt.stand.geordnet(), private, fach: inhalt.privat.map(|t| t.fach) })
+        Some(Entpackt { stand: inhalt.stand.geordnet(), private, fach: inhalt.privat.as_ref().map(|t| t.fach.clone()), privatteil: inhalt.privat })
     }
 }
 
@@ -407,6 +428,8 @@ pub struct Entpackt {
     pub private: Option<BTreeMap<String, Vec<Notiz>>>,
     /// Das Fach mit dem Schlüssel dafür, wenn es eines gab.
     pub fach: Option<Privatfach>,
+    /// Der verschlossene Teil „Nur für mich“, wie er kam.
+    pub privatteil: Option<Privatteil>,
 }
 
 /// Verschließt die Notizen für die Spielleitung mit dem Kontoschlüssel.
@@ -551,11 +574,22 @@ impl Datenordner {
         if let Some(o) = datei.parent() {
             std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
+        // Was mit einem fremden Schlüssel verschlossen ist, ersetzt nichts.
+        // Der Wechsel des Kontoschlüssels räumt es vorher weg.
+        if krypto::datei_ist_verschluesselt(&datei) && matches!(ablage::lies_bytes(&datei), Err(Fehler::NichtEntschluesselbar(_))) {
+            let daneben = datei.with_file_name(format!("{}-{name}", crate::kennung::AbsatzId::neu()));
+            ablage::benenne_um(&datei, &daneben).map_err(Fehler::datei(&datei))?;
+        }
         ablage::schreibe_atomar(&datei, &serde_json::to_vec(wert).unwrap_or_default())
     }
 
+    /// Lässt er sich nicht lesen, beginnt der gemeinsame Stand neu. Das
+    /// löscht nichts: Ohne ihn führt der Abgleich beide Seiten zusammen.
     pub fn cloudbasis(&self) -> Ergebnis<Basis> {
-        self.lies_json(BASIS)
+        match self.lies_json(BASIS) {
+            Err(Fehler::NichtEntschluesselbar(_) | Fehler::EinstellungUnlesbar { .. } | Fehler::KeinUtf8(_)) => Ok(Basis::default()),
+            sonst => sonst,
+        }
     }
 
     pub fn speichere_cloudbasis(&self, basis: &Basis) -> Ergebnis<()> {

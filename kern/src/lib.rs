@@ -59,6 +59,7 @@ pub mod fernkonto;
 pub mod feedback;
 pub mod geraete;
 pub mod konten;
+pub mod kontowechsel;
 pub mod krypto;
 pub mod leseecke;
 pub mod nutzung;

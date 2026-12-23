@@ -188,7 +188,7 @@ pub(crate) async fn spielerpaket_einlesen(
         let start = passwort.unwrap_or_default();
         match daten.melde_spieler_an(&eingelesen.name, &start, None, neues.as_deref(), jetzt) {
             Ok(a) => {
-                crate::kontenbefehle::nach_anmeldung(&app, &zustand, &daten, a, false);
+                crate::kontenbefehle::nach_anmeldung(&app, &zustand, &daten, a, false, None);
             }
             Err(_) => anmelden = true,
         }

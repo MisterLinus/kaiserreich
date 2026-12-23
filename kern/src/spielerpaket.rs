@@ -62,7 +62,7 @@ const MAGIE: &[u8; 8] = b"KRPAKET\x01";
 pub const ORDNER: &str = "spielerpakete";
 const BILDSCHLUESSEL: &str = "bildschluessel.toml";
 /// Beim Spieler: welches Paket zuletzt eingelesen wurde.
-const STAND: &str = "spielerstand.toml";
+pub(crate) const STAND: &str = "spielerstand.toml";
 /// Beim Spieler: was das letzte Paket neu oder geändert brachte.
 pub const NEU_FUER_DICH: &str = "neu-fuer-dich.toml";
 /// Diese Ordner eines Arbeitsbereichs gehören dem Spieler selbst und werden
@@ -958,24 +958,15 @@ impl Datenordner {
             .map(|(k, g)| schluessel_id(&k, g));
         self.stelle_wurzel_sicher()?;
         if self.eigenes_spielerkonto().is_none() || neuer_schluessel {
-            self.lege_spielerkonto_ab(&kopf.kontoakte)?;
+            self.uebernimm_spielerakte(&kopf.kontoakte)?;
         }
         krypto::merke_schluessel(id, schluessel.clone());
         krypto::verschluessle_unter(&self.wurzel, id);
-        if alte_id.is_some() {
-            // Nach einem Zwangs-Reset: Alles Vorhandene bekommt den neuen
-            // Schlüssel. Der alte liegt dafür noch im Bund, wenn der Spieler
-            // angemeldet war.
-            for d in archiv::sammle(&self.wurzel, &|rel| {
-                krypto::ist_ausgenommen(Path::new(rel)) || rel == ".app" || rel == GESPERRT
-            })? {
-                if krypto::datei_ist_verschluesselt(&d.pfad) {
-                    // Lesen öffnet mit dem alten, Schreiben schließt mit dem neuen.
-                    let offen = ablage::lies_bytes(&d.pfad)?;
-                    ablage::schreibe_atomar(&d.pfad, &offen)?;
-                }
-            }
-        }
+        // Nach einem Zwangs-Reset: Alles Vorhandene bekommt den neuen
+        // Schlüssel. Der alte liegt noch im Bund, wenn der Spieler angemeldet
+        // war; sonst kommt das Eigene beiseite (siehe `kontowechsel.rs`).
+        let alter = alte_id.and_then(|a| Some((a, krypto::bekannter_schluessel(&a)?)));
+        self.gleiche_schluessel_an(None, &alter.into_iter().collect::<Vec<_>>())?;
 
         let orte = self.welt_orte(&inhalt.welten)?;
         // Ein Eintrag im Archiv oder in `entfernt`: `welten/<Welt>/…` oder

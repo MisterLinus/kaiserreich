@@ -58,6 +58,14 @@ describe("Persönliche Cloud (Schritt 12e)", () => {
     expect(container.textContent?.trim()).toBe("");
   });
 
+  it("behauptet kein Löschen, solange der Server nichts davon weiß", async () => {
+    vi.mocked(ladeCloudstand).mockResolvedValue({ ...spieler, aus: true, aus_offen: true });
+    render(CloudKarte);
+    const text = (await screen.findByTestId("cloud-erklaerung")).textContent ?? "";
+    expect(text).toContain("löscht er bei der nächsten Verbindung");
+    expect(text).not.toContain("ist dort gelöscht");
+  });
+
   it("ist ab Werk an und unverschlüsselt; Verschlüsselung nimmt „Nur für mich“ mit", async () => {
     render(CloudKarte);
     const cloud = await screen.findByRole("switch", { name: /Cloud nutzen/ });

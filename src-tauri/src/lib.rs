@@ -167,6 +167,9 @@ struct Zustand {
     letzter_abgleich: Mutex<Option<Instant>>,
     /// Gesetzt, wenn der Server eine neuere App verlangt (Mindestversion).
     pflicht_update: Mutex<Option<String>>,
+    /// Wahr, sobald der Server wieder antwortet, während ein Spieler nur auf
+    /// diesem PC angemeldet ist (0.4.9).
+    server_wieder: AtomicBool,
     /// Eine geöffnete Einladung: Adresse, Code und was der Server dazu sagt.
     einladung: Mutex<Option<(String, String, fernkonten::Einladungsblick)>>,
     /// Als wen die angemeldete Spielleitung gerade schaut (Schritt 9).
@@ -227,6 +230,7 @@ impl Zustand {
             live: Mutex::new(Default::default()),
             cloud: Mutex::new(Default::default()),
             cloudsperre: Mutex::new(()),
+            server_wieder: AtomicBool::new(false),
             geraete: Mutex::new(Default::default()),
             geraetesperre: Mutex::new(()),
             geraetelauf: Default::default(),
@@ -1899,6 +1903,8 @@ pub fn run() {
             fernbefehle::spieler_geraete,
             fernbefehle::spieler_geraet_umbenennen,
             fernbefehle::spieler_geraete_abmelden,
+            fernbefehle::spieler_lage,
+            fernbefehle::spieler_alte_daten_oeffnen,
             fernbefehle::pflichtversion,
             archivbefehle::archiv_hochladen,
             archivbefehle::archiv_lage,
