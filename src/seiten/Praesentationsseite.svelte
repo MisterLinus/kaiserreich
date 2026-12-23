@@ -28,6 +28,7 @@
     type Praesentationsansicht,
   } from "../lib/kern";
   import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite } from "../lib/wiki.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
   import { ungespeichert as waechter } from "../lib/ungespeichert.svelte";
   import { sprecherkanal, type Sprechernachricht } from "../lib/sprecher";
@@ -43,9 +44,10 @@
   let fehler = $state<string | null>(null);
 
   async function lade() {
+    const gilt = dieseAnmeldung();
     try {
       p = await ladePraesentation(bereich, kennung);
-      praesentationsnamen[kennung] = p.name;
+      if (gilt()) praesentationsnamen[kennung] = p.name;
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);
@@ -387,9 +389,10 @@
   async function aendere(name: string, nurSpielleitung: boolean, verweise: Folienverweis[], beschreibung: string, freigabe?: Freigabe | null) {
     if (!p) return;
     const vorher = { name: p.name, nur: p.nur_spielleitung, verweise: $state.snapshot(p.verweise) as Folienverweis[], freigabe: p.freigabe ?? { spieler: [], gruppen: [] } };
+    const gilt = dieseAnmeldung();
     const tun = async () => {
       p = await aenderePraesentation(bereich, kennung, name, nurSpielleitung, verweise, freigabe ?? null);
-      praesentationsnamen[kennung] = p.name;
+      if (gilt()) praesentationsnamen[kennung] = p.name;
     };
     try {
       await tun();
@@ -397,7 +400,7 @@
         name: beschreibung,
         zurueck: async () => {
           p = await aenderePraesentation(bereich, kennung, vorher.name, vorher.nur, vorher.verweise, vorher.freigabe);
-          praesentationsnamen[kennung] = p.name;
+          if (gilt()) praesentationsnamen[kennung] = p.name;
         },
         wieder: tun,
       });

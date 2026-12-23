@@ -2764,6 +2764,7 @@ export function hoere<T>(
     | "arbeitsbereiche"
     | "andocken"
     | "schliessen_bitte"
+    | "schliessen_abgebrochen"
     | "fenstermodus"
     | "hauptmenue"
     | "tabgabe"

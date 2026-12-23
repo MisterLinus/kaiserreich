@@ -179,6 +179,13 @@ diese neun Regeln ein:
   stehen, was danach geändert wurde. Wer einen Schritt baut, vergleicht beim
   Zurücknehmen mit dem Stand direkt nach dem Schritt, nie blind „alles wie
   vorher“ (E-071).
+  Auch die Änderung selbst beginnt mit dem Stand der Datei und nicht mit der
+  Anzeige. Änderungen am selben Baum oder an derselben Lese-Ecke laufen
+  nacheinander (`src/lib/reihe.ts`).
+- **Eine Anmeldung, ein Stand:** Nach Sperren, Anmelden, einer anderen Ansicht
+  oder einem anderen Datenordner beginnt das Fenster leer. Was nach einer
+  Anfrage in den gemeinsamen Stand schreibt, fragt vorher `dieseAnmeldung()`
+  (`src/lib/anmelderunde.ts`), ob die Antwort noch gilt.
 - **Kaiserle** (0.4.6): täglich ein Ort und ein Charakter mit je 5 Versuchen, für alle dasselbe, Tageswechsel um Mitternacht deutscher Zeit. Lösung wird nur, was alle sehen dürfen, 50 Wörter im Haupttext hat und in mindestens drei anderen Artikeln offen erwähnt ist; ein Haken am Artikel schließt aus. Lösung und Ergebnisse der anderen gibt es erst, wenn das eigene Rätsel beendet ist, auch für die Spielleitung (E-178, E-179). Nur der neueste Tipp ist aufgeklappt und steht oben; die Spielleitung erscheint mit ihrem Anzeigenamen (E-189).
 - **KI-Export** (nur Spielleitung): Hauptartikel und Beiträge getrennt, dazu Stammbäume. Geheimes nur mit Haken und markiert (E-174, E-177).
 - **Tastenkürzel:** Was einen Inhalt ändert (Speichern, Rückgängig auf einer

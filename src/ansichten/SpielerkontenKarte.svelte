@@ -38,6 +38,7 @@
     type Spielercloud,
   } from "../lib/kern";
   import SpielercloudKarte from "./SpielercloudKarte.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { uebernimmKonten } from "../lib/freigaben.svelte";
   import WikiHochladenKarte from "./WikiHochladenKarte.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -145,10 +146,11 @@
 
   async function lade() {
     ladeServer();
+    const gilt = dieseAnmeldung();
     try {
       stand = await ladeKonten();
       ladePakete(stand.konten);
-      uebernimmKonten(stand);
+      if (gilt()) uebernimmKonten(stand);
       const s = stand.spielleitung;
       if (s) {
         slName = s.eigener_name ? s.name : "";

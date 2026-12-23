@@ -7,3 +7,13 @@ export const anmelderunde = () => runde;
 export function neueAnmelderunde() {
   runde++;
 }
+
+/**
+ * Merkt sich die jetzige Anmeldung. Die Antwort sagt später, ob sie noch gilt.
+ * Alles, was erst nach einer Anfrage in den gemeinsamen Stand des Fensters
+ * schreibt (Titel, Listen, Meldungen, Verlauf), fragt vorher hier nach.
+ */
+export function dieseAnmeldung(): () => boolean {
+  const jetzt = runde;
+  return () => jetzt === runde;
+}

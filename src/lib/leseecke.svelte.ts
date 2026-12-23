@@ -3,6 +3,7 @@
 // denselben Stand. Jede Änderung wird sofort gespeichert und lässt sich mit
 // Strg+Z zurücknehmen.
 import { anmelderunde } from "./anmelderunde";
+import { nacheinander } from "./reihe";
 import { ladeLeseEcke, speichereLeseEcke, type LeseEcke, type Leseansicht } from "./kern";
 
 export const leseecken = $state<Record<string, Leseansicht>>({});
@@ -24,8 +25,14 @@ export function ladeLeseecke(bereich: string): Promise<Leseansicht> {
 export function vergissLeseecken() {
   for (const k of Object.keys(leseecken)) delete leseecken[k];
   laufend.clear();
-  warteschlange.clear();
 }
+
+/**
+ * Änderungen laufen je Arbeitsbereich nacheinander: Jede baut auf dem
+ * gespeicherten Ergebnis der vorigen auf. So überschreiben sich zwei schnelle
+ * Änderungen (etwa zwei Notizen kurz hintereinander) nicht gegenseitig.
+ */
+const inEcke = (bereich: string) => `leseecke:${bereich}`;
 
 /** Bricht eine Änderung ab, die noch zur vorigen Anmeldung gehört. */
 function pruefeRunde(runde: number) {
@@ -40,27 +47,13 @@ export function rohe(e: Leseansicht | undefined): LeseEcke {
   return rest;
 }
 
-/**
- * Änderungen laufen je Arbeitsbereich nacheinander: Jede baut auf dem
- * gespeicherten Ergebnis der vorigen auf. So überschreiben sich zwei schnelle
- * Änderungen (etwa zwei Notizen kurz hintereinander) nicht gegenseitig.
- */
-const warteschlange = new Map<string, Promise<unknown>>();
-function nacheinander<T>(bereich: string, arbeit: () => Promise<T>): Promise<T> {
-  const davor = warteschlange.get(bereich) ?? Promise.resolve();
-  const diese = davor.catch(() => {}).then(arbeit);
-  warteschlange.set(bereich, diese);
-  diese.finally(() => warteschlange.get(bereich) === diese && warteschlange.delete(bereich)).catch(() => {});
-  return diese;
-}
-
 /** Zu jedem „Stand davor“ der Stand, den die Änderung hinterließ. */
 const danach = new WeakMap<LeseEcke, LeseEcke>();
 
 /** Ändert die Lese-Ecke und speichert sie. Liefert den Stand davor. */
 export function aendereLeseecke(bereich: string, aendern: (e: LeseEcke) => LeseEcke): Promise<LeseEcke> {
   const runde = anmelderunde();
-  return nacheinander(bereich, async () => {
+  return nacheinander(inEcke(bereich), async () => {
     pruefeRunde(runde);
     const vorher = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
     pruefeRunde(runde);
@@ -116,7 +109,7 @@ export function nimmZurueck(jetzt: LeseEcke, von: LeseEcke, nach: LeseEcke): Les
  */
 export function setzeLeseecke(bereich: string, stand: LeseEcke): Promise<void> {
   const runde = anmelderunde();
-  return nacheinander(bereich, async () => {
+  return nacheinander(inEcke(bereich), async () => {
     pruefeRunde(runde);
     const nach = danach.get(stand);
     const ziel = nach ? nimmZurueck(rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich))), nach, stand) : stand;

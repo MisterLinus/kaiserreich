@@ -13,6 +13,11 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeWikiuebersicht: vi.fn(async () => ({ kategorien: [], ohne_kategorie: 0, gesamt: 0, staende: [], unlesbar: 0, kalender: [], standardkalender: null })),
   ladeStammbaum: vi.fn(async () => stammansicht()),
   speichereStammbaum: vi.fn(async (_b: string, _k: string, b: Stammbaum) => void (datei.stamm = raeumeStammbaumAuf(b))),
+  wandlePlatzhalter: vi.fn(async (_b: string, _k: string, platz: string) => {
+    const b = datei.stamm as Stammbaum;
+    datei.stamm = { ...b, personen: b.personen?.map((p) => (p.id === platz ? { id: "neuer0001", x: p.x, y: p.y } : p)) };
+    return "neuer0001";
+  }),
   ladeHistorikbaum: vi.fn(async () => historikansicht()),
   speichereHistorikbaum: vi.fn(async (_b: string, _k: string, b: Historikbaum) => void (datei.historik = raeumeHistorikAuf(b))),
   ladeEntwurf: vi.fn(async () => structuredClone(entwurf)),
@@ -25,7 +30,8 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeVorschlaege: vi.fn(async () => ({ vorschlaege: [], html: {} })),
 }));
 
-import { speichereEntwurf } from "../src/lib/kern";
+import { ladeStammbaum, ladeWikiuebersicht, speichereEntwurf, speichereStammbaum, wandlePlatzhalter } from "../src/lib/kern";
+import { uebersichten } from "../src/lib/wiki.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
 import MitSeite from "./hilfen/MitSeite.svelte";
 
@@ -38,7 +44,7 @@ function ohneLeeres(x: object, ordnung: string[]): Record<string, unknown> {
 function raeumeStammbaumAuf(b: Stammbaum) {
   const da = new Set((b.personen ?? []).map((p) => p.id));
   return structuredClone({
-    ...ohneLeeres({ ...b, oberhaupt: b.oberhaupt && da.has(b.oberhaupt) ? b.oberhaupt : null }, ["rahmen", "oberhaupt", "einrasten_aus"]),
+    ...ohneLeeres({ ...b, oberhaupt: b.oberhaupt && da.has(b.oberhaupt) ? b.oberhaupt : null }, ["rahmen", "oberhaupt", "textgroesse", "einrasten_aus"]),
     personen: (b.personen ?? []).map((p) => ohneLeeres(p, ["id", "name", "rahmen", "x", "y"])),
     linien: (b.linien ?? []).filter((l) => da.has(l.von) && da.has(l.nach)).map((l) => ohneLeeres(l, ["von", "art", "nach", "name", "sicht"])),
     weiter: (b.weiter ?? []).filter((w) => w.personen.every((p) => da.has(p))),
@@ -199,7 +205,98 @@ describe("Rückgängig im Stammbaum", () => {
   });
 });
 
+describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
+  const anfang = {
+    personen: [
+      { id: "anna00001", x: 0, y: 0 },
+      { id: "platz-b", name: "Bote", x: 100, y: 0 },
+    ],
+    linien: [],
+    weiter: [],
+  };
+  const ids = () => (datei.stamm as Stammbaum).personen?.map((p) => p.id).sort();
+
+  it("wandelt einen Platzhalter um, nimmt es zurück und wiederholt es, ohne Fremdes anzufassen", async () => {
+    delete uebersichten["w"];
+    vi.mocked(ladeWikiuebersicht).mockResolvedValueOnce({ kategorien: [{ kennung: "lebewesen", name: "Lebewesen", unter: [] }] } as never);
+    datei.stamm = structuredClone(anfang);
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bote: Rahmen, Linien und mehr" }));
+    datei.stamm = { ...structuredClone(anfang), personen: [...anfang.personen, { id: "platz-f", name: "Fremd", x: 300, y: 0 }] };
+    await fireEvent.click(await screen.findByRole("button", { name: /umwandeln/ }));
+    await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
+    await z.verlauf.zurueck();
+    expect(ids()).toEqual(["anna00001", "platz-b", "platz-f"]);
+    await z.verlauf.wieder();
+    expect(ids(), "derselbe Artikel kommt wieder an die Stelle").toEqual(["anna00001", "neuer0001", "platz-f"]);
+    expect(wandlePlatzhalter, "es entsteht kein zweiter Artikel").toHaveBeenCalledTimes(1);
+  });
+
+  it("speichert zwei schnelle Änderungen beide", async () => {
+    datei.stamm = structuredClone(anfang);
+    const langsam = () => new Promise((r) => setTimeout(r, 15));
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await screen.findByText("Bote");
+    vi.mocked(ladeStammbaum).mockImplementation(async () => {
+      const stand = stammansicht();
+      await langsam();
+      return stand;
+    });
+    const einrasten = screen.getByRole("button", { name: "Einrasten ausschalten" });
+    await fireEvent.change(screen.getByRole("combobox", { name: "Schriftgröße im Baum" }), { target: { value: "140" } });
+    await fireEvent.click(einrasten);
+    await waitFor(() => expect(z.verlauf.getan).toHaveLength(2));
+    expect(datei.stamm).toMatchObject({ textgroesse: 140, einrasten_aus: true });
+    await z.verlauf.zurueck();
+    expect((datei.stamm as Stammbaum).einrasten_aus).toBeFalsy();
+    expect((datei.stamm as Stammbaum).textgroesse).toBe(140);
+    vi.mocked(ladeStammbaum).mockImplementation(async () => stammansicht());
+  });
+
+  it("speichert nichts, wenn sich der Baum nicht lesen lässt", async () => {
+    datei.stamm = structuredClone(anfang);
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await screen.findByText("Bote");
+    vi.mocked(ladeStammbaum).mockRejectedValueOnce({ meldung: "Die Datei ist gesperrt." });
+    await fireEvent.click(screen.getByRole("button", { name: "Einrasten ausschalten" }));
+    await waitFor(() => expect(z.notiz).toMatch(/gesperrt/));
+    expect(speichereStammbaum).not.toHaveBeenCalled();
+    expect(z.verlauf.naechsterZurueck).toBeNull();
+  });
+});
+
 describe("Rückgängig im Historikbaum", () => {
+  it("lässt schon beim Ändern stehen, was ein anderes Fenster angelegt hat", async () => {
+    const reich = { id: "zeile-reich", name: "Reich", von: 0, bis: 4000, reihe: 0 };
+    datei.historik = { zeilen: [reich] };
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "historik:w:hist00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    datei.historik = { zeilen: [reich, { id: "fremd", name: "Fremd", von: 400, bis: 800, reihe: 3 }] };
+    await fireEvent.click(screen.getByRole("button", { name: "Balken" }));
+    await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
+    const zeilen = () => (datei.historik as Historikbaum).zeilen!;
+    expect(zeilen()).toHaveLength(3);
+    expect(zeilen().find((x) => x.id === "fremd")?.reihe, "auch seine Reihe bleibt").toBe(3);
+    await z.verlauf.zurueck();
+    expect(zeilen().map((x) => x.id)).toEqual(["zeile-reich", "fremd"]);
+  });
+
+  it("zählt jeden Tastendruck beim Verschieben", async () => {
+    datei.historik = { zeilen: [{ id: "zeile-reich", name: "Reich", von: 0, bis: 400, reihe: 0 }] };
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "historik:w:hist00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    const balken = screen.getByRole("button", { name: "Reich bearbeiten" });
+    void fireEvent.keyDown(balken, { key: "ArrowRight" });
+    void fireEvent.keyDown(balken, { key: "ArrowRight" });
+    await waitFor(() => expect(z.verlauf.getan).toHaveLength(2));
+    expect((datei.historik as Historikbaum).zeilen![0].von).toBe(800);
+  });
+
   it("nimmt einen neuen Balken wieder weg", async () => {
     datei.historik = { zeilen: [{ id: "zeile-reich", name: "Reich", von: 0, bis: 4000, reihe: 0 }] };
     const z = zustand();
@@ -230,6 +327,21 @@ describe("Rückgängig im Editor", () => {
     expect(titel().value, "nur ein Schritt zurück").toBe("Alt Eins");
     await fireEvent.click(knopf("Im Editor wiederholen"));
     expect(titel().value).toBe("Alt Eins Zwei");
+  });
+
+  it("wiederholt auch, was während des Speicherns zurückgenommen wurde", async () => {
+    let fertig!: (wert: unknown) => void;
+    vi.mocked(speichereEntwurf).mockImplementationOnce(() => new Promise((r) => (fertig = r)) as never);
+    render(MitSeite, { zustand: zustand(), seite: "bearbeiten:w:anna00001" });
+    await screen.findByRole("textbox", { name: "Titel" });
+    await tippe("Alt Eins");
+    await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled(), { timeout: 4000 });
+    await fireEvent.click(knopf("Im Editor rückgängig"));
+    expect(titel().value).toBe("Alt");
+    fertig({ basis: "b1", ids: ["a1"], verschoben: false });
+    await screen.findByText("Ungespeicherte Änderungen");
+    await fireEvent.click(knopf("Im Editor wiederholen"));
+    expect(titel().value).toBe("Alt Eins");
   });
 
   it("macht aus dem Speichern keinen eigenen Schritt", async () => {

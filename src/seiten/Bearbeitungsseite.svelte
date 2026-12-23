@@ -65,6 +65,7 @@
   import { bereiteVor, einfuegetext, ersteFundstellen, lohntAufbau } from "../lib/einfuegen";
   import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { ungespeichert } from "../lib/ungespeichert.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istVorn, SCHREIBBEFEHLE, tasteAus, tasteFuer, type Format } from "../lib/tasten";
 
@@ -85,6 +86,12 @@
     }
   }
   const z = holeZustand();
+  /** Ob noch die Anmeldung gilt, unter der dieser Editor aufging. */
+  const gilt = dieseAnmeldung();
+  /** Der Name im Tab. Antwortet der Kern erst nach einem Wechsel der Anmeldung, bleibt er weg. */
+  const merkeTitel = (titel: string) => {
+    if (gilt()) artikeltitel[artikelseite(bereich, kennung)] = titel;
+  };
   // Die Seite entsteht für jeden Artikel neu (siehe Seite.svelte).
   const ablage = untrack(() => `kaiserreich.entwurf:${bereich}:${kennung}`);
   /** So viele Schritte lassen sich im Editor zurücknehmen. */
@@ -177,7 +184,7 @@
     quelltext = bloecke.map((b) => b.text).join("\n\n");
     merkeGeheime(neu.absaetze.filter((a) => a.nur_spielleitung).map((a) => a.text));
     gespeichertStand = stand();
-    artikeltitel[artikelseite(bereich, kennung)] = neu.titel;
+    merkeTitel(neu.titel);
   }
 
   $effect(() => {
@@ -321,6 +328,8 @@
     status = "speichert";
     try {
       const g = await speichereEntwurf(bereich, last, erzwingen, leise && z.darfVerwalten);
+      // Steht hier genau der letzte Schritt, ändert das Speichern nur seine Angaben.
+      const imSchritt = verlauf[schritt] === stand();
       e.basis = g.basis;
       // Neue Absätze behalten ihre ID beim nächsten Speichern.
       gesendet.forEach((s, i) => {
@@ -334,7 +343,8 @@
       }
       if (g.geheime_texte) merkeGeheime(g.geheime_texte);
       gespeichertStand = JSON.stringify({ ...last, geheime_texte: last.quelltext === null ? [] : geheime, schlagworte: worte, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
-      artikeltitel[artikelseite(bereich, kennung)] = last.titel;
+      if (imSchritt) verlauf[schritt] = stand();
+      merkeTitel(last.titel);
       // Kategorie oder Unter-Kategorie gewechselt: Die Zahlen der Seitenleiste stimmen nicht mehr.
       if (g.verschoben) ladeUebersicht(bereich).catch(() => {});
       konflikt = false;
@@ -486,15 +496,16 @@
 
   let verlauf: string[] = [];
   let schritt = 0;
-  let springt = false;
   let merkUhr: ReturnType<typeof setTimeout> | undefined;
   let kannZurueck = $state(false);
   let kannWieder = $state(false);
 
   /** Hält einen Stand fest, sobald eine Weile nichts geändert wurde. */
   function merkeSchritt(jetzt: string) {
-    if (springt) return;
     clearTimeout(merkUhr);
+    merkUhr = undefined;
+    // Nach einem Sprung und nach dem Speichern steht hier noch derselbe Schritt.
+    if (verlauf[schritt] === jetzt) return;
     merkUhr = setTimeout(() => halteSchrittFest(jetzt), 700);
   }
 
@@ -509,14 +520,12 @@
   }
 
   function springe(richtung: -1 | 1) {
-    // Frisch Getipptes wird erst zum eigenen Schritt. Nur solange die Uhr läuft:
-    // Nach dem Speichern sieht der Stand auch ohne neue Eingabe anders aus.
+    // Frisch Getipptes wird erst zum eigenen Schritt.
     if (merkUhr !== undefined) halteSchrittFest(stand());
     const ziel = schritt + richtung;
     if (ziel < 0 || ziel >= verlauf.length) return;
     schritt = ziel;
     const alt = JSON.parse(verlauf[ziel]) as Entwurf;
-    springt = true;
     // Der Ausschnitt kann schon gespeichert sein: Dann muss auch der alte wieder in die Datei.
     const anders = alt.bild !== e!.bild || JSON.stringify(alt.bildmitte ?? null) !== JSON.stringify(e!.bildmitte ?? null);
     const bildmitte_neu = !!alt.bildmitte_neu || !!e!.bildmitte_neu || anders;
@@ -527,7 +536,8 @@
     schlagworteText = (alt.schlagworte ?? []).join(", ");
     if (alt.quelltext !== null) quelltext = alt.quelltext;
     aktiv = null;
-    queueMicrotask(() => (springt = false));
+    // Fingerabdruck und Namen sind die von jetzt: So ist es derselbe Schritt und kein neuer.
+    verlauf[schritt] = stand();
     kannZurueck = schritt > 0;
     kannWieder = schritt < verlauf.length - 1;
   }

@@ -43,16 +43,22 @@ vi.mock("../src/lib/kern", async (original) => ({
   waehleDatenordner: vi.fn(),
   loeseFenster: vi.fn(),
   spieleUpdateEin: vi.fn(async () => {}),
+  ladeKonten: vi.fn(),
+  ladeStammbaum: vi.fn(),
+  beantworteSchliessen: vi.fn(async () => {}),
+  fensterAktion: vi.fn(async () => {}),
 }));
 
-import { hoere, ladeLeseEcke, ladeSchutz, ladeWikiuebersicht, loeseFenster, speichereLeseEcke, sperreApp, waehleDatenordner, zeigeAls, type Leseansicht, type Schutz, type Uebersicht } from "../src/lib/kern";
+import { hoere, ladeArbeitsbereiche, ladeFeedback, ladeKonten, ladeLeseEcke, ladeStammbaum, ladeSchutz, ladeWikiuebersicht, loeseFenster, speichereLeseEcke, sperreApp, waehleDatenordner, zeigeAls, type Leseansicht, type Schutz, type Uebersicht } from "../src/lib/kern";
 import UpdateKarte from "../src/ansichten/UpdateKarte.svelte";
+import { freigabeliste, ladeFreigabeliste, vergissFreigaben } from "../src/lib/freigaben.svelte";
 import { wartendesEinfuegen } from "../src/lib/leeren";
 import { aendereLeseecke, ladeLeseecke, leseecken } from "../src/lib/leseecke.svelte";
 import { ungespeichert } from "../src/lib/ungespeichert.svelte";
 import { artikeltitel, besucht, ladeUebersicht, merkeBesuch, praesentationsnamen, suchvorlage, uebersichten } from "../src/lib/wiki.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
 import MitKomponente from "./hilfen/MitKomponente.svelte";
+import MitSeite from "./hilfen/MitSeite.svelte";
 
 const offen: Schutz = { eingerichtet: true, zweifaktor: false, verschluesselung: true, umstellung: false, notfallcodes: 0, gesperrt: false, problem: null };
 const notiz = (text: string) => ({ id: text, artikel: "anna00001", text, geaendert: "2026-12-18T10:00:00Z" });
@@ -70,6 +76,7 @@ async function wechsleAnmeldung(z: Zustand) {
 beforeEach(() => {
   vi.clearAllMocks();
   kern.lauscher = [];
+  vergissFreigaben();
   for (const merker of [leseecken, uebersichten]) for (const k of Object.keys(merker)) delete merker[k];
   vi.mocked(ladeSchutz).mockResolvedValue(offen);
   vi.mocked(hoere).mockImplementation((async (name: string) => {
@@ -137,6 +144,92 @@ describe("Neue Anmeldung im selben Fenster", () => {
     antworte(ecke("alt"));
     await abgelehnt;
     expect(speichereLeseEcke).not.toHaveBeenCalled();
+    z.beende();
+  });
+});
+
+describe("Vom Stand der vorigen Anmeldung bleibt nichts", () => {
+  /** Meldet dem Fenster etwas, als käme es vom Kern. */
+  const melde = (name: string, inhalt: unknown) => (vi.mocked(hoere).mock.calls.filter(([n]) => n === name).at(-1)![1] as (n: unknown) => void)({ von: "app", inhalt });
+  const konten = (name: string) => ({ konten: [{ kennung: name, anzeigename: name, geloescht: null }], gruppen: [], spielleitung: null }) as never;
+  const spaeter = <T,>() => {
+    let antworte!: (wert: T) => void;
+    return { antwort: new Promise<T>((r) => (antworte = r)), antworte: (wert: T) => antworte(wert) };
+  };
+
+  it("die Namen der Spieler werden neu geholt", async () => {
+    const z = await geladen();
+    vi.mocked(ladeKonten).mockResolvedValueOnce(konten("Alter Spieler")).mockResolvedValue(konten("Neuer Spieler"));
+    await ladeFreigabeliste();
+    expect(freigabeliste.spieler.map((s) => s.name)).toEqual(["Alter Spieler"]);
+    await wechsleAnmeldung(z);
+    expect(freigabeliste.spieler).toEqual([]);
+    await ladeFreigabeliste();
+    expect(freigabeliste.spieler.map((s) => s.name)).toEqual(["Neuer Spieler"]);
+    z.beende();
+  });
+
+  it("späte Antworten schreiben nichts mehr", async () => {
+    const z = await geladen();
+    const [namen, baum, bereiche, feedback] = [spaeter<never>(), spaeter<never>(), spaeter<never>(), spaeter<never>()];
+    vi.mocked(ladeKonten).mockReturnValueOnce(namen.antwort).mockResolvedValue(konten("Neuer Spieler"));
+    vi.mocked(ladeStammbaum).mockReturnValueOnce(baum.antwort);
+    const liste = ladeFreigabeliste();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    vi.mocked(ladeArbeitsbereiche).mockReturnValueOnce(bereiche.antwort);
+    const lauf = z.ladeBereiche();
+    vi.mocked(ladeFeedback).mockReturnValueOnce(feedback.antwort);
+    z.ladeFeedbackzahl();
+    await wechsleAnmeldung(z);
+    namen.antworte(konten("Alter Spieler"));
+    baum.antworte({ titel: "Geheimer Titel", roh: {}, personen: [], linien: [], arten: [], baeume: [] } as never);
+    bereiche.antworte([{ id: "g", name: "Geheime Welt", art: "welt" }] as never);
+    feedback.antworte([{ status: "neu" }] as never);
+    await Promise.all([liste, lauf]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(freigabeliste.spieler.map((s) => s.name)).toEqual(["Neuer Spieler"]);
+    expect(Object.values(artikeltitel)).toEqual([]);
+    expect(z.bereiche).toEqual([]);
+    expect(z.feedbackNeu).toBe(0);
+    z.beende();
+  });
+
+  it("nach dem Sperren steht keine Nachricht mehr da, und es kommt keine neue", async () => {
+    const z = await geladen();
+    melde("feedback", { namen: ["Berta"], neu: 3 });
+    expect(z.notiz).toMatch(/Berta/);
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...offen, gesperrt: true });
+    await z.sperre();
+    expect([z.notiz, z.notizZiel, z.meldung, z.feedbackNeu]).toEqual([null, null, null, 0]);
+    melde("feedback", { namen: ["Berta"], neu: 4 });
+    expect([z.notiz, z.feedbackNeu]).toEqual([null, 0]);
+    z.beende();
+  });
+
+  it("ein Schritt, der beim Wechsel noch zurückgenommen wird, lässt sich danach nicht wiederholen", async () => {
+    const z = await geladen();
+    const lauf = spaeter<void>();
+    z.verlauf.merke({ name: "Alt", zurueck: () => lauf.antwort, wieder: async () => {} });
+    const zurueck = z.zurueck();
+    await wechsleAnmeldung(z);
+    lauf.antworte();
+    await zurueck;
+    expect(z.verlauf.naechsterWieder).toBeNull();
+    expect(z.notiz).toBeNull();
+    z.beende();
+  });
+
+  it("Verworfenes gilt wieder als offen, wenn ein anderes Fenster offen bleiben will", async () => {
+    const z = await geladen();
+    const ab = ungespeichert.melde(z.flaeche.aktiverTab().nr, { name: () => "Präsentation „Eins“", offen: () => true, sichere: async () => false });
+    const weg = z.schliesseFenster();
+    await vi.waitFor(() => expect(ungespeichert.frage).not.toBeNull());
+    ungespeichert.frage!.antworte("verwerfen");
+    await weg;
+    expect(ungespeichert.offen()).toHaveLength(0);
+    melde("schliessen_abgebrochen", null);
+    expect(ungespeichert.offen()).toHaveLength(1);
+    ab();
     z.beende();
   });
 });

@@ -7,7 +7,7 @@ import { ungespeichert } from "./ungespeichert.svelte";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, START } from "./seiten";
 import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
-import { neueAnmelderunde } from "./anmelderunde";
+import { dieseAnmeldung, neueAnmelderunde } from "./anmelderunde";
 import { wartendesEinfuegen } from "./leeren";
 import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
@@ -15,7 +15,7 @@ import { ladeLeseecke, leseecken, vergissLeseecken } from "./leseecke.svelte";
 import type { Effekt } from "./effekte";
 import type { Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit, Spielercloud } from "./kern";
 import { neueNotizen, notizsatz } from "./spielernotizen";
-import { freigabeliste, ladeFreigabeliste } from "./freigaben.svelte";
+import { freigabeliste, ladeFreigabeliste, vergissFreigaben } from "./freigaben.svelte";
 import { KATALOG, neueSchritte, OHNE_UMGEBUNG, type Rolle } from "./einrichtung/katalog";
 import {
   ladeEinrichtung,
@@ -309,6 +309,8 @@ export class Zustand {
   }
 
   async lade() {
+    // Was erst nach einem Wechsel der Anmeldung eintrifft, gehört nicht mehr hierher.
+    const gilt = dieseAnmeldung();
     // Das Aussehen zuerst, damit die App gleich im richtigen Design erscheint.
     ladeAussehen()
       .then((a) => this.uebernimmAussehen(a))
@@ -316,12 +318,17 @@ export class Zustand {
     try {
       this.schutz = (await ladeSchutz()) ?? null;
       if (this.gesperrt) {
+        // Vor dem Tor bleibt keine Nachricht aus der vorigen Anmeldung stehen.
+        this.notiz = null;
+        this.notizZiel = null;
+        this.meldung = null;
         // Gesperrt gibt der Kern nichts aus den Welten heraus. Geladen wird
         // nur, was das Fenster für die Anmeldung braucht.
         const [info, ort, bedienung] = await Promise.all([ladeAppInfo(), ladeDatenort(), ladeBedienung()]);
         this.#uebernimmBedienung(bedienung);
         this.bereiche = [];
         this.menue = null;
+        this.schoner = null;
         this.info = info;
         this.ort = ort;
         this.#hoereZu();
@@ -367,17 +374,17 @@ export class Zustand {
       if (bedienung.hauptfenster && this.rolle === "admin") {
         // Hat die letzte Sicherung nicht geklappt, soll das nicht untergehen.
         Promise.resolve(ladeSicherung())
-          .then((stand) => this.#pruefeSicherung(stand))
+          .then((stand) => gilt() && this.#pruefeSicherung(stand))
           .catch(() => {});
         Promise.resolve(ladeUpdate())
           .then((stand) => this.#uebernimmUpdate(stand))
           .catch(() => {});
         Promise.resolve(ladeFehlerbericht())
-          .then((stand) => (this.absturzHinweis = (stand?.neue_abstuerze ?? 0) > 0))
+          .then((stand) => gilt() && (this.absturzHinweis = (stand?.neue_abstuerze ?? 0) > 0))
           .catch(() => {});
         this.#fehlerNeuAb = Date.now();
         Promise.resolve(holeEinspielergebnis())
-          .then((ergebnis) => this.#meldeEingespielt(ergebnis))
+          .then((ergebnis) => gilt() && this.#meldeEingespielt(ergebnis))
           .catch(() => {});
       }
       this.info = info;
@@ -422,16 +429,20 @@ export class Zustand {
       }),
       // 0.4.1: Ein Spieler hat der Spielleitung eine Notiz geschrieben.
       hoere<Record<string, Spielercloud>>("cloudkonten", (n) => {
-        if (!this.hauptfenster || this.rolle !== "admin") return;
+        if (!this.hauptfenster || this.gesperrt || this.rolle !== "admin") return;
         const wer = neueNotizen(n.inhalt);
         if (!wer.length) return;
+        const gilt = dieseAnmeldung();
         ladeFreigabeliste().then(() => {
+          if (!gilt()) return;
           const namen = wer.map((k) => freigabeliste.spieler.find((s) => s.kennung === k)?.name ?? "Ein Spieler");
           this.melde(notizsatz([...new Set(namen)]));
         });
       }),
       // Schritt 12g: Neues Feedback der Spieler ist da, oder die Zahl hat sich geändert.
       hoere<{ namen: string[]; neu: number }>("feedback", (n) => {
+        // Vor dem Tor weiß niemand, wer gleich davorsitzt.
+        if (this.gesperrt) return;
         this.feedbackNeu = n.inhalt.neu;
         const namen = [...new Set(n.inhalt.namen)];
         if (namen.length && this.hauptfenster && this.rolle === "admin") {
@@ -458,6 +469,9 @@ export class Zustand {
       hoere<string[]>("schliessen_bitte", (n) => {
         if (n.inhalt.includes(this.fenstername)) void this.#schliessenVonAussen();
       }),
+      // Ein anderes Fenster bleibt offen, also auch die App: Was hier schon
+      // verworfen war, gilt wieder als offen.
+      hoere<null>("schliessen_abgebrochen", () => ungespeichert.behalteAlles()),
       // Ein Speicherplatz wurde geladen: Darstellung des Fensters und Schalter.
       hoere<Fensterangaben>("bedienung", (n) => {
         this.geloesteMerken = n.inhalt.geloeste_merken;
@@ -527,7 +541,9 @@ export class Zustand {
   }
 
   async ladeBereiche() {
-    this.bereiche = await ladeArbeitsbereiche();
+    const gilt = dieseAnmeldung();
+    const bereiche = await ladeArbeitsbereiche();
+    if (gilt()) this.bereiche = bereiche;
   }
 
   #uebernimmUpdate(stand: Updatestand | null | undefined) {
@@ -616,9 +632,11 @@ export class Zustand {
       this.feedbackNeu = 0;
       return;
     }
+    const gilt = dieseAnmeldung();
     ladeFeedback()
-      .then((l) => (this.feedbackNeu = l.filter((e) => e.status === "neu").length))
-      .catch(() => (this.feedbackNeu = 0));
+      .then((l) => l.filter((e) => e.status === "neu").length)
+      .catch(() => 0)
+      .then((neu) => gilt() && (this.feedbackNeu = neu));
   }
 
   /** Zeigt kurz eine Nachricht über etwas, das geklappt hat. */
@@ -634,6 +652,9 @@ export class Zustand {
     neueAnmelderunde();
     vergissLeseecken();
     vergissWikistand();
+    vergissFreigaben();
+    this.feedbackNeu = 0;
+    this.neueFehler = 0;
     wartendesEinfuegen.clear();
   }
 
@@ -800,8 +821,9 @@ export class Zustand {
   async #zaehleNeueFehler() {
     if (!this.hauptfenster || !this.fehlerhinweis || !this.darfDebug) return;
     if (this.berichtOffen > 0) return void (this.neueFehler = 0);
+    const gilt = dieseAnmeldung();
     const stand = await Promise.resolve(ladeFehlerbericht()).catch(() => null);
-    if (!stand) return;
+    if (!stand || !gilt()) return;
     const gesehen = stand.gesehen_bis ? Date.parse(stand.gesehen_bis) : 0;
     const ab = Math.max(this.#fehlerNeuAb, Number.isNaN(gesehen) ? 0 : gesehen);
     this.neueFehler = stand.eintraege.filter((e) => e.quelle !== "protokoll" && Date.parse(e.zeit) > ab).length;
@@ -828,26 +850,41 @@ export class Zustand {
   // ---------- Rückgängig ----------
 
   async zurueck() {
+    const gilt = dieseAnmeldung();
     try {
       const schritt = await this.verlauf.zurueck();
       if (schritt) this.melde(`Rückgängig gemacht: ${schritt.name}`);
     } catch (e) {
-      this.meldung = `Das ließ sich nicht rückgängig machen: ${fehlertext(e)}`;
+      if (gilt()) this.meldung = `Das ließ sich nicht rückgängig machen: ${fehlertext(e)}`;
     }
   }
 
   async wiederhole() {
+    const gilt = dieseAnmeldung();
     try {
       const schritt = await this.verlauf.wieder();
       if (schritt) this.melde(`Wiederholt: ${schritt.name}`);
     } catch (e) {
-      this.meldung = `Das ließ sich nicht wiederholen: ${fehlertext(e)}`;
+      if (gilt()) this.meldung = `Das ließ sich nicht wiederholen: ${fehlertext(e)}`;
     }
   }
 
   async #nachBereichen() {
     await this.ladeBereiche();
-    this.menue = await ladeHauptmenue().catch(() => this.menue);
+    await this.#ladeMenueNeu();
+  }
+
+  /** Holt die Bilder des Hauptmenüs neu; klappt es nicht, bleibt der alte Stand. */
+  async #ladeMenueNeu() {
+    const gilt = dieseAnmeldung();
+    const menue = await ladeHauptmenue().catch(() => this.menue);
+    if (gilt()) this.menue = menue;
+  }
+
+  async #ladeSchonerNeu() {
+    const gilt = dieseAnmeldung();
+    const schoner = await Promise.resolve(ladeSchoner()).catch(() => this.schoner);
+    if (gilt()) this.schoner = schoner;
   }
 
   /** Legt einen Arbeitsbereich an. Rückgängig legt ihn in den Papierkorb. */
@@ -918,8 +955,8 @@ export class Zustand {
   async loescheBild(pfad: string, wovon: "hauptmenue" | "schoner") {
     const loesche = wovon === "hauptmenue" ? loescheMenueHintergrund : loescheSchonerBild;
     const nachher = async () => {
-      this.menue = await ladeHauptmenue().catch(() => this.menue);
-      this.schoner = await Promise.resolve(ladeSchoner()).catch(() => this.schoner);
+      await this.#ladeMenueNeu();
+      await this.#ladeSchonerNeu();
     };
     let eintrag = await loesche(pfad);
     await nachher();
@@ -960,11 +997,12 @@ export class Zustand {
   }
 
   async #versuche(tat: () => Promise<void>) {
+    const gilt = dieseAnmeldung();
     try {
       await tat();
-      this.meldung = null;
+      if (gilt()) this.meldung = null;
     } catch (e) {
-      this.meldung = fehlertext(e);
+      if (gilt()) this.meldung = fehlertext(e);
     }
   }
 
@@ -1180,8 +1218,8 @@ export class Zustand {
   /** Speichert die Effekte eines Hintergrundbildes und lädt die Bilder neu. */
   async speichereEffekte(pfad: string, effekte: Effekt[]) {
     const gespeichert = await speichereEffekte(pfad, effekte);
-    this.menue = await ladeHauptmenue().catch(() => this.menue);
-    this.schoner = await Promise.resolve(ladeSchoner()).catch(() => this.schoner);
+    await this.#ladeMenueNeu();
+    await this.#ladeSchonerNeu();
     return gespeichert;
   }
 

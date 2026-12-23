@@ -20,6 +20,7 @@
     type Praesentationsuebersicht,
   } from "../lib/kern";
   import { praesentationsnamen, praesentationsseite } from "../lib/wiki.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -31,9 +32,10 @@
   let fehler = $state<string | null>(null);
 
   async function lade() {
+    const gilt = dieseAnmeldung();
     try {
       liste = await ladePraesentationen(bereich);
-      for (const p of alle(liste)) praesentationsnamen[p.id] = p.name;
+      if (gilt()) for (const p of alle(liste)) praesentationsnamen[p.id] = p.name;
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);

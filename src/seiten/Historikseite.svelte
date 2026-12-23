@@ -61,6 +61,8 @@
   import { textbreite, vergissTextbreiten } from "../lib/textbreite";
   import { tick } from "svelte";
   import { artikelseite, artikeltitel } from "../lib/wiki.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
+  import { nacheinander } from "../lib/reihe";
   import { holeZustand } from "../lib/zustand.svelte";
 
   type Props = {
@@ -84,9 +86,10 @@
       baum = probe;
       return;
     }
+    const gilt = dieseAnmeldung();
     try {
       baum = await ladeHistorikbaum(bereich, kennung);
-      artikeltitel[`artikel:${bereich}:${kennung}`] = baum.titel;
+      if (gilt()) artikeltitel[`artikel:${bereich}:${kennung}`] = baum.titel;
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);
@@ -296,37 +299,52 @@
 
   // ---------- Speichern mit Rückgängig ----------
 
-  async function jetzigerBaum(): Promise<Historikbaum> {
-    await lade();
-    return $state.snapshot(baum!.roh) as Historikbaum;
-  }
+  /** Alles, was diesen Baum ändert, läuft nacheinander, auch Rückgängig. */
+  const inReihe = <T,>(arbeit: () => Promise<T>) => nacheinander(`historik:${bereich}:${kennung}`, arbeit);
 
+  /** Der Baum, wie er gerade gespeichert ist. Die Anzeige zieht gleich mit, denn freie Reihen richten sich nach ihr. */
+  async function jetzigerBaum(): Promise<Historikbaum> {
+    baum = await ladeHistorikbaum(bereich, kennung);
+    return $state.snapshot(baum.roh) as Historikbaum;
+  }
+  const speichere = (b: Historikbaum) => speichereHistorikbaum(bereich, kennung, b);
+
+  /** Ändert den Baum, wie er jetzt in der Datei steht: Die Anzeige kann älter sein. */
   async function aendere(name: string, aendern: (b: Historikbaum) => Historikbaum) {
-    if (!baum) return;
-    const vorher = $state.snapshot(baum.roh) as Historikbaum;
-    let nachher = aendern(structuredClone(vorher));
+    if (!baum || probe) return;
+    const gilt = dieseAnmeldung();
     try {
-      await speichereHistorikbaum(bereich, kennung, nachher);
-      await lade();
-      // Der Kern lässt leere Angaben weg. Verglichen wird später mit dem,
-      // was wirklich in der Datei steht.
-      if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Historikbaum;
-      z.verlauf.merke({
-        name,
-        zurueck: async () => speichereHistorikbaum(bereich, kennung, nimmHistorikSchrittZurueck(await jetzigerBaum(), nachher, vorher)).then(lade),
-        wieder: async () => speichereHistorikbaum(bereich, kennung, nimmHistorikSchrittZurueck(await jetzigerBaum(), vorher, nachher)).then(lade),
+      await inReihe(async () => {
+        const vorher = await jetzigerBaum();
+        const ziel = aendern(structuredClone(vorher));
+        if (JSON.stringify(ziel) === JSON.stringify(vorher)) return;
+        await speichere(ziel);
+        let nachher = ziel;
+        if (gilt())
+          z.verlauf.merke({
+            name,
+            zurueck: () => inReihe(async () => speichere(nimmHistorikSchrittZurueck(await jetzigerBaum(), nachher, vorher)).then(lade)),
+            wieder: () => inReihe(async () => speichere(nimmHistorikSchrittZurueck(await jetzigerBaum(), vorher, nachher)).then(lade)),
+          });
+        // Der Kern lässt leere Angaben weg. Verglichen wird später mit dem,
+        // was wirklich in der Datei steht.
+        await lade();
+        if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Historikbaum;
       });
     } catch (f) {
-      z.melde(`Der Historikbaum ließ sich nicht ändern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Der Historikbaum ließ sich nicht ändern: ${fehlertext(f)}`);
       await lade();
     }
   }
 
+  /** Schaltet um, was die Anzeige gerade zeigt; so steht es auch auf dem Knopf. */
+  function mitSchalter(feld: "lebensdaten_aus" | "einrasten_aus") {
+    const aus = !baum?.roh[feld];
+    return (b: Historikbaum) => ({ ...b, [feld]: aus });
+  }
+
   /** Ändert Balken. Dabei bekommt jeder die Reihe fest, in der er zu sehen ist. */
-  const aendereBalken = (name: string, aendern: (b: Historikbaum) => Historikbaum) => {
-    const da = baum?.zeilen ?? [];
-    return aendere(name, (b) => aendern(mitReihen(b, da)));
-  };
+  const aendereBalken = (name: string, aendern: (b: Historikbaum) => Historikbaum) => aendere(name, (b) => aendern(mitReihen(b, baum?.zeilen ?? [])));
 
   /** Setzt Angaben eines Balkens und sucht ihm eine freie Reihe, wenn er sonst einen anderen verdeckt. */
   const mitAngaben = (id: string, felder: Partial<Historikzeile>) => (b: Historikbaum) => ({
@@ -337,6 +355,12 @@
       return { ...neu, reihe: frei({ id, reihe: neu.reihe ?? 0, von: neu.von ?? null, bis: neu.bis ?? null }) };
     }),
   });
+
+  /** Rückt einen Balken von dort, wo er gerade gespeichert ist. So zählt jeder Tastendruck, auch bei gehaltener Taste. */
+  const gerueckt = (id: string, rueckt: (z: Historikzeile) => Partial<Historikzeile>) => (b: Historikbaum) => {
+    const da = b.zeilen?.find((z) => z.id === id);
+    return da ? mitAngaben(id, rueckt(da))(b) : b;
+  };
 
   const frei = (balken: { id: string; reihe: number; von: number | null; bis: number | null }) => freieReihe(baum?.zeilen ?? [], balken, baum?.gegenwart ?? null);
 
@@ -710,15 +734,18 @@
     if (!bearbeiten) return;
     const jahr = e.key === "ArrowLeft" ? -jahreslaenge : e.key === "ArrowRight" ? jahreslaenge : 0;
     if (jahr && b.von !== null) {
-      const neu = verschiebe(b, e.shiftKey ? "ende" : "ganz", jahr);
+      const teil = e.shiftKey ? "ende" : "ganz";
       frisch = null;
-      void aendereBalken("Balken verschoben", mitAngaben(b.id, neu));
-    } else if (e.key === "ArrowDown") void aendereBalken("Balken verschoben", mitAngaben(b.id, { reihe: b.reihe + 1 }));
+      void aendereBalken("Balken verschoben", gerueckt(b.id, (x) => verschiebe({ von: x.von ?? null, bis: x.bis ?? null }, teil, jahr)));
+    } else if (e.key === "ArrowDown") void aendereBalken("Balken verschoben", gerueckt(b.id, (x) => ({ reihe: (x.reihe ?? b.reihe) + 1 })));
     else if (e.key === "ArrowUp") {
       // Nach oben in die nächste Reihe, in der Platz ist.
-      let r = b.reihe - 1;
-      while (r >= 0 && frei({ ...b, reihe: r }) !== r) r--;
-      if (r >= 0) void aendereBalken("Balken verschoben", mitAngaben(b.id, { reihe: r }));
+      const darueber = (reihe: number) => {
+        let r = reihe - 1;
+        while (r >= 0 && frei({ ...b, reihe: r }) !== r) r--;
+        return r >= 0 ? r : reihe;
+      };
+      if (darueber(b.reihe) !== b.reihe) void aendereBalken("Balken verschoben", gerueckt(b.id, (x) => ({ reihe: darueber(x.reihe ?? b.reihe) })));
     } else if (e.key === "Delete") entferne(b.id);
     else return;
     e.preventDefault();
@@ -784,7 +811,7 @@
       <Knopf
         art="still"
         aria-pressed={!baum?.roh.lebensdaten_aus}
-        onclick={() => void aendere(baum?.roh.lebensdaten_aus ? "Geburten und Tode eingeblendet" : "Geburten und Tode ausgeblendet", (b) => ({ ...b, lebensdaten_aus: !b.lebensdaten_aus }))}
+        onclick={() => void aendere(baum?.roh.lebensdaten_aus ? "Geburten und Tode eingeblendet" : "Geburten und Tode ausgeblendet", mitSchalter("lebensdaten_aus"))}
       >
         {baum?.roh.lebensdaten_aus ? "Geburten und Tode zeigen" : "Geburten und Tode ausblenden"}
       </Knopf>
@@ -792,7 +819,7 @@
         art="still"
         aria-pressed={!baum?.roh.einrasten_aus}
         title="Beim Ziehen an Jahren, Ereignissen und anderen Balken einrasten. Alt gedrückt halten schaltet es kurz aus."
-        onclick={() => void aendere(baum?.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", (b) => ({ ...b, einrasten_aus: !b.einrasten_aus }))}
+        onclick={() => void aendere(baum?.roh.einrasten_aus ? "Einrasten eingeschaltet" : "Einrasten ausgeschaltet", mitSchalter("einrasten_aus"))}
       >
         {baum?.roh.einrasten_aus ? "Einrasten einschalten" : "Einrasten ausschalten"}
       </Knopf>

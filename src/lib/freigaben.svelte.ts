@@ -2,6 +2,7 @@
 // Liste der Spieler und Gruppen für die Freigabewahl. Sie wird einmal
 // geladen und neu geholt, wenn sich die Konten ändern. Nur die Spielleitung
 // bekommt sie; für alle anderen bleibt sie leer.
+import { dieseAnmeldung } from "./anmelderunde";
 import { hoere, ladeKonten, type Freigabe, type Kontenstand } from "./kern";
 
 export interface Empfaenger {
@@ -33,13 +34,27 @@ export function ladeFreigabeliste(neu = false): Promise<void> {
     hoere<null>("konten", () => void ladeFreigabeliste(true))?.catch(() => {});
   }
   if (freigabeliste.geladen && !neu) return Promise.resolve();
-  laeuft ??= ladeKonten()
-    .then(uebernimmKonten)
+  if (laeuft) return laeuft;
+  const gilt = dieseAnmeldung();
+  const anfrage: Promise<void> = ladeKonten()
+    // Eine Antwort aus der vorigen Anmeldung zählt nicht: neu fragen.
+    .then((stand) => (gilt() ? uebernimmKonten(stand) : ladeFreigabeliste()))
     .catch(() => {
-      freigabeliste.geladen = true;
+      if (gilt()) freigabeliste.geladen = true;
     })
-    .finally(() => (laeuft = null));
-  return laeuft;
+    .finally(() => {
+      if (laeuft === anfrage) laeuft = null;
+    });
+  laeuft = anfrage;
+  return anfrage;
+}
+
+/** Vergisst Spieler und Gruppen, wenn die Anmeldung wechselt. Vorher `neueAnmelderunde` rufen. */
+export function vergissFreigaben() {
+  freigabeliste.spieler = [];
+  freigabeliste.gruppen = [];
+  freigabeliste.geladen = false;
+  laeuft = null;
 }
 
 /** Wie viele Spieler und Gruppen eine Freigabe nennt. */

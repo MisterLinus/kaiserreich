@@ -1146,7 +1146,11 @@ fn fenster_schliessfrage(fenster: WebviewWindow, zustand: State<'_, Zustand>, an
                 *gefragt = None;
             }
         }
-        Schliessantwort::Nein => zustand.will_enden.store(false, Ordering::Relaxed),
+        Schliessantwort::Nein => {
+            zustand.will_enden.store(false, Ordering::Relaxed);
+            // Die App bleibt offen: Was andere Fenster schon verworfen haben, gilt dort wieder als offen.
+            melde(fenster.app_handle(), "schliessen_abgebrochen", "app", ());
+        }
         Schliessantwort::Ja => {
             let leer = {
                 let mut liste = sperre(&zustand.ungespeichert);
