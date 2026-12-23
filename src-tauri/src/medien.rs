@@ -19,7 +19,6 @@ use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::krypto;
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{AppHandle, Manager};
 
 use crate::{Zustand, sperre};
 
@@ -87,8 +86,7 @@ fn teilbereich(kopf: &str, gesamt: u64) -> Option<(u64, u64)> {
 }
 
 /// Die Datei, die eine Adresse meint, sofern das Fenster sie laden darf.
-fn erlaubte_datei(app: &AppHandle, adresse: &str) -> Result<PathBuf, StatusCode> {
-    let zustand = app.state::<Zustand>();
+fn erlaubte_datei(zustand: &Zustand, adresse: &str) -> Result<PathBuf, StatusCode> {
     let wurzel = zustand.ort().ok_or(StatusCode::NOT_FOUND)?.pfad;
     let pfad = PathBuf::from(entschluessle_adresse(adresse.trim_start_matches('/')).ok_or(StatusCode::BAD_REQUEST)?);
     let harmlos = pfad.is_absolute() && !pfad.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir));
@@ -199,8 +197,8 @@ fn leer(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(status).header("Cache-Control", "no-store").body(Vec::new()).expect("Eine leere Antwort ist immer gültig")
 }
 
-pub(crate) fn beantworte(app: &AppHandle, anfrage: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let pfad = match erlaubte_datei(app, anfrage.uri().path()) {
+pub(crate) fn beantworte(zustand: &Zustand, anfrage: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let pfad = match erlaubte_datei(zustand, anfrage.uri().path()) {
         Ok(pfad) => pfad,
         Err(status) => return leer(status),
     };

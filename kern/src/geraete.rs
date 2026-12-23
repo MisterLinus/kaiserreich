@@ -27,6 +27,13 @@
 //!   Sichtbarkeit beider Fassungen.
 //! - Nach dem Zurückspielen einer Sicherung gilt bis zum nächsten gelungenen
 //!   Abgleich immer die Fassung dieses Geräts ([`Basis::zurueckgespielt`]).
+//! - Passt der Bund auf dem Server nicht zum letzten gemeinsamen Stand, weil
+//!   der Server leer ist oder auf einem älteren Stand steht, gilt der
+//!   gemeinsame Stand nicht mehr ([`Basis::passt_zu`]): Es wird vereint wie
+//!   beim ersten Abgleich, und hier verschwindet nichts.
+//! - Was die KI zu einem Arbeitsbereich ablegte, verschwindet nur mit ihm.
+//!   Holt ein Gerät ihn aus dem Papierkorb, während ein anderes ihn endgültig
+//!   löscht, bleiben auch seine Berichte.
 //!
 //! Geschrieben wird immer unter der Schreibsperre der App, je Datei einzeln
 //! und nie, während etwas vom Server kommt ([`Wache`]). Wird gesperrt oder der
@@ -62,9 +69,11 @@ use sha2::{Digest, Sha256};
 
 use crate::ablage;
 use crate::archiv;
-use crate::datenordner::Datenordner;
+use crate::datenordner::{ARBEITSBEREICH_DATEI, Datenordner};
 use crate::dienstzugang::Dienstzugang;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::ki::ordner::{Kiordner, ist_verwaltung};
+use crate::ki::{akte, bildangaben};
 use crate::kennung::Kennung;
 use crate::krypto::{self, Kosten, Schluessel, SchluesselId};
 use crate::schutz;
@@ -307,15 +316,48 @@ pub struct Eintrag {
     pub groesse: u64,
 }
 
+/// So viele Fassungen nennt der Bund höchstens in seinem Verlauf.
+#[cfg(not(test))]
+const VERLAUF_HOECHSTENS: usize = 1000;
+#[cfg(test)]
+const VERLAUF_HOECHSTENS: usize = 12;
+
+/// Eine Fassung des Bundes. Die Nummer des Servers genügt nicht: Steht er
+/// wieder auf einem älteren Stand, vergibt er dieselben Nummern noch einmal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fassung {
+    /// Die Fassung des Servers, auf der sie aufbaut.
+    pub auf: u64,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Bund {
     #[serde(default)]
     pub formatversion: u32,
     #[serde(default)]
     pub dateien: BTreeMap<String, Eintrag>,
+    /// Die letzten Fassungen, die neueste hinten (ab 0.5.0). Leer, wenn eine
+    /// ältere App zuletzt gesendet hat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verlauf: Vec<Fassung>,
+    /// Kennung des letzten Neuanfangs (ab 0.5.0): Damals war der Server leer
+    /// oder passte nicht zum gemeinsamen Stand des Geräts. Bleibt auch, wenn
+    /// der Verlauf nicht mehr so weit zurückreicht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anfang: Option<String>,
 }
 
 impl Bund {
+    /// Hat noch kein Gerät etwas auf diesen Server gelegt?
+    fn ist_unbenutzt(&self) -> bool {
+        self.dateien.is_empty() && self.verlauf.is_empty()
+    }
+
+    fn stand(&self) -> Option<String> {
+        self.verlauf.last().map(|f| f.id.clone())
+    }
+
     pub fn teile(&self) -> BTreeSet<String> {
         self.dateien.values().map(|e| e.teil.clone()).collect()
     }
@@ -340,6 +382,42 @@ pub struct Basis {
     /// Abgleich: Dieser Stand soll auf allen Geräten gelten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub zurueckgespielt: bool,
+    /// Die Kennung der Fassung aus dem Verlauf des Bundes (ab 0.5.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand: Option<String>,
+    /// Der letzte Neuanfang, von dem dieses Gerät weiß ([`Bund::anfang`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anfang: Option<String>,
+    /// Der Server passte nicht zum gemeinsamen Stand, und der nächste Bund
+    /// von hier sagt das den anderen Geräten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neuanfang: bool,
+}
+
+impl Basis {
+    /// Dieses Gerät kennt jetzt diese Fassung des Bundes. Eine App bis 0.4.9
+    /// lässt den Neuanfang beim Senden weg; dann bleibt der bekannte.
+    fn steht_auf(&mut self, bund: &Bund) {
+        self.stand = bund.stand();
+        self.anfang = bund.anfang.clone().or(self.anfang.take());
+    }
+
+    /// Baut der Bund des Servers auf dem letzten gemeinsamen Stand auf? Sonst
+    /// ist der Server neu aufgesetzt oder steht auf einem älteren Stand: Was
+    /// dort fehlt oder anders ist, hat dann niemand gelöscht oder geändert.
+    fn passt_zu(&self, fern_version: u64, fern: &Bund) -> bool {
+        if self.dateien.is_empty() {
+            return true;
+        }
+        if fern_version < self.version || fern.ist_unbenutzt() {
+            return false;
+        }
+        // Ohne Kennung oder Verlauf (Apps bis 0.4.9) zählt nur die Nummer.
+        let (Some(stand), Some(erste)) = (&self.stand, fern.verlauf.first()) else { return true };
+        // Älter als der Verlauf zurückreicht: Dann gilt die Nummer, aber nur,
+        // wenn es seither keinen Neuanfang gab. Danach zählt der Server anders.
+        fern.verlauf.iter().any(|f| f.id == *stand) || self.anfang == fern.anfang && self.version <= erste.auf
+    }
 }
 
 /// Hält einen Abgleich und den Rest der App auseinander: Jede Datei wird
@@ -474,6 +552,8 @@ pub struct Geraeteplan {
     verschluesselt: bool,
     /// Eine Sicherung wurde zurückgespielt: Dieses Gerät gewinnt.
     zurueckgespielt: bool,
+    /// Der Server passte nicht zum gemeinsamen Stand ([`Basis::passt_zu`]).
+    neuanfang: bool,
     wache: Wache,
 }
 
@@ -489,7 +569,7 @@ impl Geraeteplan {
 
 /// Der Kern des Abgleichs: je Datei Basis, hier und dort vergleichen.
 pub fn plane(basis: &Basis, lokal: &BTreeMap<String, Lokal>, fern_version: u64, fern: &Bund) -> Geraeteplan {
-    let mut p = Geraeteplan { fern_version, fern: fern.clone(), neu: Bund { formatversion: FORMATVERSION, dateien: BTreeMap::new() }, zurueckgespielt: basis.zurueckgespielt, ..Default::default() };
+    let mut p = Geraeteplan { fern_version, fern: fern.clone(), neu: Bund { formatversion: FORMATVERSION, ..Bund::default() }, zurueckgespielt: basis.zurueckgespielt, ..Default::default() };
     let alle: BTreeSet<&String> = basis.dateien.keys().chain(lokal.keys()).chain(fern.dateien.keys()).collect();
     for rel in alle {
         let b = basis.dateien.get(rel);
@@ -641,7 +721,7 @@ impl Datenordner {
     fn schreibe_geraete(&self, name: &str, wert: &impl Serialize) -> Ergebnis<()> {
         let d = self.geraete_datei(name);
         if let Some(o) = d.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(&d, &serde_json::to_vec(wert).expect("immer schreibbar"))
     }
@@ -661,13 +741,13 @@ impl Datenordner {
 
     /// Nach einem Tausch vieler Dateien: Beim nächsten Mal wird alles neu gelesen.
     pub(crate) fn vergiss_geraeteindex(&self) {
-        let _ = std::fs::remove_file(self.geraete_datei(INDEX));
+        let _ = crate::platte::remove_file(self.geraete_datei(INDEX));
     }
 
     /// Vergisst den Abgleich auf diesem Gerät (die Dateien bleiben).
     pub fn vergiss_geraeteabgleich(&self) {
         for n in [BASIS, INDEX] {
-            let _ = std::fs::remove_file(self.geraete_datei(n));
+            let _ = crate::platte::remove_file(self.geraete_datei(n));
         }
     }
 
@@ -719,9 +799,19 @@ impl Datenordner {
         let mut basis: Basis = self.lies_geraete_sicher(BASIS)?;
         let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs, wache)?;
         let mut namen = Ordnernamen::neu(&self.wurzel);
-        let fern = &Bund { formatversion: fern.formatversion, dateien: namen.stelle_um(fern.dateien.clone()) };
-        basis.dateien = namen.stelle_um(basis.dateien);
+        let fern = &Bund { formatversion: fern.formatversion, dateien: namen.stelle_um(fern.dateien.clone()), ..fern.clone() };
+        let neuanfang = !basis.passt_zu(fern_version, fern);
+        basis.dateien = if neuanfang { BTreeMap::new() } else { namen.stelle_um(basis.dateien) };
         let mut p = plane(&basis, &lokal, fern_version, fern);
+        p.neuanfang = neuanfang;
+        // Der Verlauf geht auch nach einem Neuanfang weiter: Die neue Fassung
+        // baut auf der des Servers auf. Finge er neu an, fehlte darin der Stand
+        // der anderen Geräte, und sie begännen einander ohne Ende neu.
+        let id = hex(&krypto::zufall::<8>());
+        p.neu.anfang = if neuanfang || basis.neuanfang || fern.ist_unbenutzt() { Some(id.clone()) } else { fern.anfang.clone().or(basis.anfang) };
+        p.neu.verlauf = fern.verlauf[(fern.verlauf.len() + 1).saturating_sub(VERLAUF_HOECHSTENS)..].to_vec();
+        p.neu.verlauf.push(Fassung { auf: fern_version, id });
+        self.behalte_ki(&mut p, &lokal);
         // Was hier nicht lesbar oder zu groß ist, darf dort nicht als gelöscht gelten.
         for rel in zu_gross.iter().chain(&unlesbar) {
             if let Some(e) = fern.dateien.get(rel) {
@@ -736,6 +826,31 @@ impl Datenordner {
         p.verschluesselt = verschluesselt;
         p.wache = wache.clone();
         Ok(p)
+    }
+
+    /// Dort endgültig gelöscht, hier aber aus dem Papierkorb geholt: Dann
+    /// bleibt, was die KI zu dem Arbeitsbereich ablegte, und geht wieder hinauf.
+    fn behalte_ki(&self, p: &mut Geraeteplan, lokal: &BTreeMap<String, Lokal>) {
+        for bereich in geloeschte_kibereiche(p.loeschen.iter()) {
+            let geht = |o: &Path| o.strip_prefix(&self.wurzel).is_ok_and(|o| p.loeschen.contains(&format!("{}/{ARBEITSBEREICH_DATEI}", ab_wurzel(o))));
+            if !self.kennt_bereich(&bereich, &geht) {
+                continue;
+            }
+            let (bleiben, loeschen) = std::mem::take(&mut p.loeschen).into_iter().partition(|r| kibereich(r).as_ref() == Some(&bereich));
+            p.loeschen = loeschen;
+            for (rel, l) in Vec::into_iter(bleiben).filter_map(|r| lokal.get(&r).map(|l| (r, l))) {
+                p.neu.dateien.insert(rel.clone(), l.eintrag.clone());
+                p.hochladen.push((rel, l.eintrag.clone()));
+            }
+        }
+    }
+
+    /// Umgekehrt: hier endgültig gelöscht, dort aus dem Papierkorb geholt und
+    /// jetzt wieder da. Liefert, was von der KI dazu noch einmal kommen muss.
+    fn fehlende_ki(&self, plan: &Geraeteplan) -> Vec<String> {
+        let weg: Vec<&String> = plan.fern.dateien.keys().filter(|r| !plan.neu.dateien.contains_key(*r)).collect();
+        let da: Vec<Kennung> = geloeschte_kibereiche(weg.iter().copied()).into_iter().filter(|b| self.kennt_bereich(b, &|_| false)).collect();
+        weg.into_iter().filter(|r| kibereich(r).is_some_and(|b| da.contains(&b))).cloned().collect()
     }
 
     fn schreibt_verschluesselt(&self) -> bool {
@@ -767,9 +882,10 @@ impl Datenordner {
 
     /// Wartet hier etwas, das die anderen Geräte noch nicht haben und das die
     /// Spieler betreffen kann? Die Merklisten des Spielerarchivs zählen nicht:
-    /// Sie ändern sich mit jedem Senden und zeigen niemandem etwas.
+    /// Sie ändern sich mit jedem Senden und zeigen niemandem etwas. Auch die
+    /// Verwaltung der KI sieht nie ein Spieler.
     pub fn wartet_auf_geraete(&self, gs: &Geraeteschluessel, wache: &Wache) -> Ergebnis<bool> {
-        self.weicht_ab(gs, wache, &|rel| rel.split('/').next() != Some(crate::spielerpaket::ORDNER))
+        self.weicht_ab(gs, wache, &|rel| rel.split('/').next() != Some(crate::spielerpaket::ORDNER) && !ist_verwaltung(rel))
     }
 
     fn weicht_ab(&self, gs: &Geraeteschluessel, wache: &Wache, zaehlt: &dyn Fn(&str) -> bool) -> Ergebnis<bool> {
@@ -798,7 +914,7 @@ impl Datenordner {
             let r = self.schreibe_unter(wache, true, || {
                 let zeit = std::fs::metadata(&d.pfad).and_then(|m| m.modified()).map_err(Fehler::datei(&d.pfad))?;
                 ablage::uebernimm(&d.pfad, &d.pfad, ablage::Zustand::WieAmPlatz)?;
-                let _ = std::fs::File::options().write(true).open(&d.pfad).and_then(|f| f.set_modified(zeit));
+                let _ = crate::platte::setze_zeit(&d.pfad, zeit);
                 Ok(())
             });
             match r {
@@ -974,6 +1090,11 @@ impl Datenordner {
                     }
                 }
                 if (geaendert || plan.ersetzt_hier.contains(rel)) && self.vereine(plan, rel, &bytes, geaendert, &mut a)? {
+                    // Von zwei Akten bleibt auch die hier unterlegene erhalten.
+                    if geaendert && akte::ist_akte(rel) {
+                        self.lege_beiseite(id, rel, &bytes, jetzt, false)?;
+                        a.ersetzt += 1;
+                    }
                     index.dateien.remove(rel);
                     a.geholt.push(rel.clone());
                     return Ok(());
@@ -1047,8 +1168,17 @@ impl Datenordner {
         self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
             self.schreibe_geraete(INDEX, &index)?;
             let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+            if plan.neuanfang {
+                // Auch der Kasten muss wieder hinauf.
+                (b.dateien, b.kasten, b.anfang, b.neuanfang) = (BTreeMap::new(), None, None, true);
+            }
             b.version = plan.fern_version;
+            b.steht_auf(&plan.fern);
             b.dateien = gemeinsame_dateien(&b, plan, &plan.fern);
+            for rel in self.fehlende_ki(plan) {
+                b.dateien.remove(&rel);
+                a.neu_planen = true;
+            }
             self.speichere_geraetebasis(&b)
         })?;
         Ok(a)
@@ -1128,9 +1258,9 @@ impl Datenordner {
         ablage::entferne(&von).map_err(Fehler::datei(&von))
     }
 
-    /// Dateien, die sich vereinen lassen: der Rätselplan und die
-    /// Spielerkonten. Falsch, wenn es dafür nichts zu tun gibt; dann gilt eine
-    /// der beiden Fassungen ganz.
+    /// Dateien, die sich vereinen lassen: der Rätselplan, die
+    /// Spielerkonten, die Bildangaben und die Akten der KI. Falsch, wenn es
+    /// dafür nichts zu tun gibt; dann gilt eine der beiden Fassungen ganz.
     fn vereine(&self, plan: &Geraeteplan, rel: &str, fremd: &[u8], hier_gilt: bool, a: &mut Angewandt) -> Ergebnis<bool> {
         let pfad = self.wurzel.join(rel);
         if ist_raetselplan(rel) {
@@ -1140,6 +1270,13 @@ impl Datenordner {
             let vereint = crate::konten::vereine_kontendatei(&pfad, fremd, hier_gilt)?;
             a.neu_planen |= vereint;
             return Ok(vereint);
+        }
+        if bildangaben::ist_bildangaben(rel) && !plan.zurueckgespielt {
+            // Gehört der Ordner einem Arbeitsbereich, sind es keine Bildangaben.
+            return Kiordner::neu(self).map_or(Ok(false), |ordner| bildangaben::vereine_datei(&ordner, &pfad, fremd));
+        }
+        if akte::ist_akte(rel) && !plan.zurueckgespielt {
+            return Kiordner::neu(self).map_or(Ok(false), |ordner| akte::vereine_datei(&ordner, &pfad, fremd));
         }
         Ok(false)
     }
@@ -1196,6 +1333,8 @@ impl Datenordner {
         self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
             let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
             b.version = version;
+            b.steht_auf(if plan.aendert_fern() { &plan.neu } else { &plan.fern });
+            b.neuanfang = false;
             b.dateien = gemeinsame_dateien(&b, plan, &plan.neu);
             b.zuletzt = Some(jetzt);
             b.zurueckgespielt = false;
@@ -1237,7 +1376,7 @@ impl Datenordner {
         }
         let ziel = self.wurzel.join(rel);
         if let Some(o) = ziel.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::schreibe_atomar(&ziel, bytes)
     }
@@ -1306,7 +1445,7 @@ impl Datenordner {
         if let Some(i) = alle.iter().position(|e| e.id == id) {
             let e = alle.remove(i);
             if let Some(o) = self.wurzel.join(&e.ablage).parent() {
-                let _ = std::fs::remove_dir_all(o);
+                let _ = crate::platte::remove_dir_all(o);
             }
             self.schreibe_geraete(ERSETZT_LISTE, &alle)?;
         }
@@ -1431,7 +1570,7 @@ impl Datenordner {
         let schutz = schutz::aus_hex(&k.schutz).ok_or_else(|| Fehler::Dienst { grund: "Der Kasten ist beschädigt.".into() })?;
         self.stelle_wurzel_sicher()?;
         let ziel = self.wurzel.join(schutz::DATEI);
-        std::fs::write(&ziel, schutz).map_err(Fehler::datei(&ziel))?;
+        crate::platte::write(&ziel, schutz).map_err(Fehler::datei(&ziel))?;
         Ok(k.zugang)
     }
 
@@ -1463,6 +1602,23 @@ fn gemeinsame_dateien(bisher: &Basis, plan: &Geraeteplan, bund: &Bund) -> BTreeM
         };
     }
     neu
+}
+
+/// Zu welchem Arbeitsbereich eine Datei der KI gehört.
+fn kibereich(rel: &str) -> Option<Kennung> {
+    match rel.split('/').collect::<Vec<_>>()[..] {
+        [crate::ki::ordner::ORDNER, "bereiche", b, _, ..] => Kennung::parse(b).ok(),
+        _ => None,
+    }
+}
+
+/// Arbeitsbereiche, zu denen unter diesen gelöschten Dateien welche der KI
+/// sind, die nur mit dem ganzen Arbeitsbereich verschwinden. Einzeln löscht
+/// die App nur Einträge im Protokoll.
+fn geloeschte_kibereiche<'a>(geloescht: impl Iterator<Item = &'a String>) -> Vec<Kennung> {
+    let mut alle: Vec<Kennung> = geloescht.filter(|r| r.split('/').nth(3) != Some("protokoll")).filter_map(|r| kibereich(r)).collect();
+    alle.dedup();
+    alle
 }
 
 fn ist_raetselplan(rel: &str) -> bool {
@@ -1499,7 +1655,7 @@ mod tests {
     }
 
     fn bund(paare: &[(&str, &str, u64)]) -> Bund {
-        Bund { formatversion: 1, dateien: paare.iter().map(|(r, t, z)| (r.to_string(), e(t, *z))).collect() }
+        Bund { formatversion: 1, dateien: paare.iter().map(|(r, t, z)| (r.to_string(), e(t, *z))).collect(), ..Bund::default() }
     }
 
     fn basis(paare: &[(&str, &str)]) -> Basis {
@@ -2000,7 +2156,7 @@ mod tests {
     }
 
     /// Ein Server für mehrere Geräte mit demselben Schlüssel.
-    #[derive(Default)]
+    #[derive(Default, Clone)]
     struct Dienst {
         bund: Bund,
         teile: BTreeMap<String, Vec<u8>>,
@@ -2368,5 +2524,548 @@ mod tests {
     fn notfallcodes_gelten_mit_und_ohne_striche() {
         assert_eq!(pruefwert_code("abcd-efgh-jklm-npqr", b"s"), pruefwert_code("ABCDEFGHJKLMNPQR", b"s"));
         assert_ne!(pruefwert_code("ABCDEFGHJKLMNPQR", b"s"), pruefwert_code("ABCDEFGHJKLMNPQR", b"t"));
+    }
+
+    /// Ein Server im Speicher: Fassung, Bund und Teile.
+    type Server = (u64, Bund, BTreeMap<String, Vec<u8>>);
+
+    fn gleiche_ab(d: &Datenordner, gs: &Geraeteschluessel, server: &mut Server) -> Angewandt {
+        let plan = d.plane_geraeteabgleich(gs, server.0, &server.1, &Wache::default()).unwrap();
+        for (rel, e) in &plan.hochladen {
+            server.2.insert(e.teil.clone(), d.geraeteteil(gs, rel, e).unwrap());
+        }
+        let a = d.wende_geraeteplan_an(&plan, 1, &mut |id| Ok(server.2[id].clone())).unwrap();
+        if plan.aendert_fern() {
+            (server.0, server.1) = (server.0 + 1, plan.neu.clone());
+        }
+        d.merke_geraeteabgleich(server.0, &plan, 1).unwrap();
+        a
+    }
+
+    #[test]
+    fn bildangaben_zweier_geraete_gehen_nicht_verloren() {
+        // Einmal ist die Datei des ersten Geräts die neuere, einmal die des zweiten.
+        for erstes_spaeter in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let pcs = ["eins", "zwei"].map(|n| Datenordner::neu(tmp.path().join(n)));
+            pcs.iter().for_each(|d| std::fs::create_dir_all(&d.wurzel).unwrap());
+            let gs = Geraeteschluessel::aus(&Schluessel::neu());
+            let mut server = Server::default();
+            let bereich = crate::kennung::Kennung::parse("bereich000001").unwrap();
+            let ordner = pcs.each_ref().map(|d| Kiordner::neu(d).unwrap());
+            let beschreibe = |pc: usize, bild: &str| {
+                let angabe = serde_json::from_value(serde_json::json!({
+                    "pruefwert": "aa", "beschreibung": format!("{bild} von {pc}"), "schlagworte": [], "artikel": [], "modell": null, "akte": null, "geaendert": jiff::Timestamp::now()
+                }));
+                bildangaben::uebernimm(&ordner[pc], &bereich, bild, angabe.unwrap()).unwrap();
+            };
+            let stelle_uhr = |pc: usize, sekunden: u64| {
+                let zeit = std::time::UNIX_EPOCH + std::time::Duration::from_secs(sekunden);
+                crate::platte::setze_zeit(ordner[pc].bildangaben(&bereich), zeit).unwrap();
+            };
+            beschreibe(0, "beide.png");
+            gleiche_ab(&pcs[0], &gs, &mut server);
+            gleiche_ab(&pcs[1], &gs, &mut server);
+
+            beschreibe(0, "eins.png");
+            beschreibe(0, "beide.png");
+            bildangaben::entferne(&ordner[1], &bereich, "beide.png").unwrap();
+            beschreibe(1, "zwei.png");
+            stelle_uhr(0, if erstes_spaeter { 2_000_000_000 } else { 1_900_000_000 });
+            stelle_uhr(1, 1_950_000_000);
+            for pc in [0, 1, 1, 0] {
+                gleiche_ab(&pcs[pc], &gs, &mut server);
+            }
+            let [a, b] = ordner.each_ref().map(|o| bildangaben::lies(o, &bereich).unwrap());
+            assert_eq!(a, b, "{erstes_spaeter}");
+            assert_eq!(a.bilder.keys().collect::<Vec<_>>(), ["beide.png", "eins.png", "zwei.png"]);
+            assert!(a.bilder["beide.png"].entfernt, "die jüngere Änderung am Bild gilt, nicht die jüngere Datei");
+            // Danach ist Ruhe.
+            for pc in &pcs {
+                let plan = pc.plane_geraeteabgleich(&gs, server.0, &server.1, &Wache::default()).unwrap();
+                assert!(plan.ist_leer(), "{erstes_spaeter}");
+            }
+        }
+    }
+
+    /// Eine Akte mit zwei Funden, als Datei.
+    fn akte(stand: &str, funde: [(&str, Option<&str>); 2]) -> serde_json::Value {
+        let fund = |i: usize| serde_json::json!({ "nr": i + 1, "stufe": "unklar", "titel": "t", "erklaerung": "e", "stellen": [], "bescheid": funde[i].0, "bescheid_am": funde[i].1 });
+        let bericht = serde_json::json!({ "modell": "m", "zusammenfassung": "z", "funde": [fund(0), fund(1)], "vorschlaege": [], "bilder": [], "bauauftrag": null, "verworfen": { "stellen": 0, "funde": 0, "vorschlaege": 0 } });
+        serde_json::json!({
+            "format": 1, "id": "aktea00000001", "profil_name": "Wiki-Lektor", "anbieter": "Claude", "modell": "m", "blick": "alles",
+            "wunsch": { "bereich": "bereich000001", "art": "widerspruch", "profil": "wiki-lektor" }, "begonnen": "2026-12-22T12:00:00Z",
+            "beendet": (stand == "fertig").then_some("2026-12-22T12:01:00Z"), "stand": stand, "hoechstens": 5, "artikel": [], "ausgelassen": [], "entscheidungen": [],
+            "bericht": (stand == "fertig").then_some(bericht)
+        })
+    }
+
+    #[test]
+    fn akten_zweier_geraete_werden_vereint() {
+        const AKTE: &str = "ki-verwaltung/bereiche/bereich000001/auftraege/aktea00000001.json";
+        let offen = ("offen", None);
+        let (frueh, spaet) = (Some("2026-12-22T13:00:00Z"), Some("2026-12-22T14:00:00Z"));
+        // Was die Geräte zuletzt gemeinsam hatten, was jedes daraus machte, und
+        // welcher Bescheid danach auf beiden gilt.
+        let faelle = [
+            (akte("fertig", [offen, offen]), akte("fertig", [("nicht_wichtig", frueh), offen]), akte("fertig", [("zurueckgestellt", spaet), ("falsch_verstanden", frueh)]), ["zurueckgestellt", "falsch_verstanden"]),
+            (akte("begonnen", [offen, offen]), akte("fertig", [("nicht_wichtig", frueh), offen]), akte("gescheitert", [offen, offen]), ["nicht_wichtig", "offen"]),
+            (akte("fertig", [("nicht_wichtig", frueh), offen]), akte("fertig", [("offen", spaet), offen]), akte("fertig", [("nicht_wichtig", frueh), ("zurueckgestellt", spaet)]), ["offen", "zurueckgestellt"]),
+        ];
+        for (i, (vorher, eins, zwei, soll)) in faelle.into_iter().enumerate() {
+            for erstes_spaeter in [true, false] {
+                let fall = format!("{i} {erstes_spaeter}");
+                let tmp = tempfile::tempdir().unwrap();
+                let pcs = ["eins", "zwei"].map(|n| Datenordner::neu(tmp.path().join(n)));
+                pcs.iter().for_each(|d| std::fs::create_dir_all(&d.wurzel).unwrap());
+                let gs = Geraeteschluessel::aus(&Schluessel::neu());
+                let mut server = Server::default();
+                let schreibe = |pc: usize, wert: &serde_json::Value, sekunden: u64| {
+                    let pfad = pcs[pc].wurzel.join(AKTE);
+                    let wert: crate::ki::akte::Akte = serde_json::from_value(wert.clone()).unwrap();
+                    Kiordner::neu(&pcs[pc]).unwrap().schreibe(&pfad, &wert).unwrap();
+                    crate::platte::setze_zeit(&pfad, std::time::UNIX_EPOCH + std::time::Duration::from_secs(sekunden)).unwrap();
+                };
+                schreibe(0, &vorher, 1_800_000_000);
+                gleiche_ab(&pcs[0], &gs, &mut server);
+                gleiche_ab(&pcs[1], &gs, &mut server);
+                schreibe(0, &eins, if erstes_spaeter { 2_000_000_000 } else { 1_900_000_000 });
+                schreibe(1, &zwei, 1_950_000_000);
+                for pc in [0, 1, 1, 0] {
+                    gleiche_ab(&pcs[pc], &gs, &mut server);
+                }
+                let [a, b] = pcs.each_ref().map(|d| std::fs::read_to_string(d.wurzel.join(AKTE)).unwrap());
+                assert_eq!(a, b, "{fall}");
+                let da: serde_json::Value = serde_json::from_str(&a).unwrap();
+                assert_eq!([0, 1].map(|n| da["bericht"]["funde"][n]["bescheid"].as_str().unwrap().to_string()), soll, "{fall}");
+                // Vereint hat das zweite Gerät. Was dabei unterlag, liegt dort.
+                let beiseite: Vec<serde_json::Value> = pcs[1].geraete_ersetzt().iter().map(|e| serde_json::from_slice(&ablage::lies_bytes(&pcs[1].wurzel.join(&e.ablage)).unwrap()).unwrap()).collect();
+                assert_eq!(beiseite.len(), 1, "{fall}");
+                let unterlegen = if erstes_spaeter { &zwei } else { &eins };
+                assert_eq!(beiseite[0]["bericht"], unterlegen["bericht"], "{fall}");
+                for pc in &pcs {
+                    assert!(pc.plane_geraeteabgleich(&gs, server.0, &server.1, &Wache::default()).unwrap().ist_leer(), "{fall}: danach ist Ruhe");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn waehrend_des_abgleichs_beschieden_geht_kein_bescheid_verloren() {
+        const AKTE: &str = "ki-verwaltung/bereiche/bereich000001/auftraege/aktea00000001.json";
+        let offen = ("offen", None);
+        let text = |funde| akte("fertig", funde).to_string();
+        let mut g = Probe::neu();
+        g.gemeinsam(&[(AKTE, &text([offen, offen]))]);
+        let dort = text([("nicht_wichtig", Some("2026-12-22T13:00:00Z")), offen]);
+        let fern = g.bund(&[(AKTE, &dort)]);
+        let p = g.plan(&fern).unwrap();
+        g.schreibe(AKTE, &text([offen, ("zurueckgestellt", Some("2026-12-22T13:00:00Z"))]));
+        let a = g.wende_an(&p).unwrap();
+        let da: serde_json::Value = serde_json::from_str(&g.text(AKTE)).unwrap();
+        assert_eq!([0, 1].map(|n| da["bericht"]["funde"][n]["bescheid"].as_str().unwrap().to_string()), ["nicht_wichtig", "zurueckgestellt"]);
+        assert_eq!((a.ersetzt, g.d.geraete_ersetzt().len()), (1, 1));
+        assert_eq!(g.text(&g.d.geraete_ersetzt()[0].ablage), dort);
+    }
+
+    #[test]
+    fn nach_dem_zurueckspielen_gilt_die_akte_dieses_geraets() {
+        const AKTE: &str = "ki-verwaltung/bereiche/bereich000001/auftraege/aktea00000001.json";
+        let offen = ("offen", None);
+        let mut g = Probe::neu();
+        let hier = akte("fertig", [offen, offen]).to_string();
+        g.gemeinsam(&[(AKTE, "{}")]);
+        g.schreibe(AKTE, &hier);
+        assert!(!g.d.merke_zurueckgespielt(true));
+        let fern = g.bund(&[(AKTE, &akte("fertig", [("nicht_wichtig", Some("2026-12-22T13:00:00Z")), offen]).to_string())]);
+        g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+        assert_eq!(g.text(AKTE), hier);
+        assert_eq!(g.d.geraete_ersetzt().len(), 1);
+    }
+
+    #[test]
+    fn die_ki_haelt_das_senden_an_spieler_nicht_auf() {
+        let g = Probe::neu();
+        g.gemeinsam(&[(A, "alt"), ("ki-verwaltung/profile/alt.json", "{}")]);
+        let wartet = || {
+            let w = Wache::default();
+            (g.d.wartet_auf_geraete(&g.gs, &w).unwrap(), g.d.geraete_abweichung(&g.gs, &w).unwrap())
+        };
+        assert_eq!(wartet(), (false, false));
+        g.schreibe("ki-verwaltung/bereiche/bereich000001/auftraege/a.json", "{}");
+        std::fs::remove_file(g.d.wurzel.join("ki-verwaltung/profile/alt.json")).unwrap();
+        assert_eq!(wartet(), (false, true), "die anderen Geräte bekommen es trotzdem");
+        g.schreibe(A, "neu");
+        assert_eq!(wartet(), (true, true));
+        g.schreibe(A, "alt");
+        // Ein alter Arbeitsbereich, der so heißt, geht die Spieler an.
+        g.schreibe("ki-verwaltung/artikel/a.md", "neu");
+        assert_eq!(wartet(), (true, true));
+    }
+
+    /// Der Server ist leer oder steht auf einem älteren Stand: Kein Gerät
+    /// löscht oder überschreibt deshalb etwas, auch wenn die Nummer des
+    /// Servers die alte wieder erreicht. Danach gilt Löschen wie sonst.
+    #[test]
+    fn ein_zurueckgesetzter_server_nimmt_den_geraeten_nichts() {
+        const NEU: &str = "W/artikel/neu.md";
+        let kran = |t: &str| artikel("alle", t).replace("hafen0001", "kran00001");
+        for fall in ["leer", "ohne Bund", "älter", "älter, ein drittes Gerät zuerst"] {
+            let [eins, zwei] = zwei_geraete();
+            let drei = Probe { gs: eins.gs.clone(), ..Probe::neu() };
+            let mut dienst = Dienst::default();
+            eins.schreibe(A, &artikel("alle", "Alt."));
+            eins.schreibe(K, "alt");
+            for g in [&eins, &zwei, &drei] {
+                dienst.gleiche_ab(g);
+            }
+            let sicherung = dienst.clone();
+            eins.schreibe(A, &artikel("alle", "Neuer Text."));
+            eins.schreibe(K, "neu und länger");
+            dienst.gleiche_ab(&eins);
+            eins.schreibe(NEU, &kran("Seither dazu."));
+            dienst.gleiche_ab(&eins);
+            dienst.gleiche_ab(&zwei);
+            match fall {
+                "leer" => dienst = Dienst::default(),
+                "ohne Bund" => dienst.bund = Bund::default(),
+                _ => dienst = sicherung,
+            }
+            if fall.ends_with("zuerst") {
+                // Ihm fällt nichts auf, und die Nummern holen die alten ein.
+                for i in 0..4 {
+                    drei.schreibe("W/listen.toml", &"x".repeat(i + 1));
+                    dienst.gleiche_ab(&drei);
+                }
+                assert!(dienst.version > eins.d.geraetebasis().version);
+            }
+            for g in [&eins, &zwei, &eins, &zwei] {
+                dienst.gleiche_ab(g);
+            }
+            for g in [&eins, &zwei] {
+                assert!(g.text(A).contains("Neuer Text."), "{fall}");
+                assert!(g.text(NEU).contains("Seither dazu."), "{fall}");
+                assert_eq!(g.text(K), "neu und länger", "{fall}");
+                assert!(!dienst.gleiche_ab(g), "{fall}: danach ist Ruhe");
+            }
+            std::fs::remove_file(eins.d.wurzel.join(NEU)).unwrap();
+            dienst.gleiche_ab(&eins);
+            dienst.gleiche_ab(&zwei);
+            assert!(!zwei.d.wurzel.join(NEU).exists(), "{fall}: Gelöschtes bleibt gelöscht");
+        }
+    }
+
+    /// Eine App bis 0.4.9 lässt den Verlauf im Bund und die Kennung in der
+    /// Basis weg. Dann zählt die Nummer, und Löschen gilt wie bisher.
+    #[test]
+    fn ohne_verlauf_zaehlt_die_nummer() {
+        for ohne in ["Bund", "Basis"] {
+            let [eins, zwei] = zwei_geraete();
+            let mut dienst = Dienst::default();
+            eins.schreibe(A, "a");
+            eins.schreibe(K, "k");
+            for g in [&eins, &zwei] {
+                dienst.gleiche_ab(g);
+            }
+            std::fs::remove_file(eins.d.wurzel.join(A)).unwrap();
+            dienst.gleiche_ab(&eins);
+            if ohne == "Bund" {
+                altes_geraet_sendet(&mut dienst);
+            } else {
+                let b = zwei.d.geraetebasis();
+                zwei.d.speichere_geraetebasis(&Basis { version: b.version, dateien: b.dateien, ..Basis::default() }).unwrap();
+            }
+            dienst.gleiche_ab(&zwei);
+            assert!(!zwei.d.wurzel.join(A).exists(), "{ohne}");
+        }
+    }
+
+    /// Ein PC löscht einen Arbeitsbereich endgültig, der andere holt ihn aus
+    /// dem Papierkorb, beides vor dem Abgleich: Es gibt ihn weiter, also
+    /// bleibt auch, was die KI zu ihm ablegte.
+    #[test]
+    fn aus_dem_papierkorb_geholt_bleiben_die_berichte_der_ki() {
+        for holt_ihn_zurueck in [true, false] {
+            for loescher_zuerst in [true, false] {
+                let fall = format!("{holt_ihn_zurueck} {loescher_zuerst}");
+                let [eins, zwei] = zwei_geraete();
+                let mut dienst = Dienst::default();
+                let welt = eins.d.lege_arbeitsbereich_an("Welt", crate::datenordner::Art::Welt).unwrap().angaben.id;
+                let ki = format!("ki-verwaltung/bereiche/{welt}");
+                let dateien = [format!("{ki}/auftraege/a.json"), format!("{ki}/protokoll/p.json"), format!("{ki}/bildangaben.json")];
+                for d in &dateien {
+                    eins.schreibe(d, "{}");
+                }
+                let eintrag = eins.d.loesche_arbeitsbereich(welt.als_str()).unwrap();
+                for g in [&eins, &zwei] {
+                    dienst.gleiche_ab(g);
+                }
+                eins.d.loesche_endgueltig(&eintrag).unwrap();
+                assert!(!eins.d.wurzel.join(&ki).exists());
+                if holt_ihn_zurueck {
+                    zwei.d.stelle_wieder_her(&eintrag).unwrap();
+                }
+                let (a, b) = if loescher_zuerst { (&eins, &zwei) } else { (&zwei, &eins) };
+                dienst.gleiche_ab(a);
+                dienst.gleiche_ab(b);
+                for d in &dateien {
+                    // Danach meldet sich ein PC vielleicht wochenlang nicht.
+                    assert_eq!(dienst.bund.dateien.contains_key(d), holt_ihn_zurueck, "{fall}: {d} auf dem Server");
+                }
+                dienst.gleiche_ab(a);
+                dienst.gleiche_ab(b);
+                for g in [&eins, &zwei] {
+                    assert_eq!(g.d.arbeitsbereiche().unwrap().len(), usize::from(holt_ihn_zurueck), "{fall}");
+                    for d in &dateien {
+                        assert_eq!(g.d.wurzel.join(d).is_file(), holt_ihn_zurueck, "{fall}: {d}");
+                    }
+                    assert!(!dienst.gleiche_ab(g), "{fall}: danach ist Ruhe");
+                }
+            }
+        }
+    }
+
+    // ---------- Der Server wurde zurückgesetzt, und die Geräte sind verschieden ----------
+
+    const NOTIZ: &str = "W/artikel/notiz.md";
+
+    /// Drei Geräte auf demselben Stand, dazu der Server.
+    fn drei_geraete() -> ([Probe; 3], Dienst) {
+        let [a, b] = zwei_geraete();
+        let c = Probe { gs: a.gs.clone(), ..Probe::neu() };
+        let mut dienst = Dienst::default();
+        a.schreibe(A, &artikel("alle", "Alt."));
+        a.schreibe(NOTIZ, &artikel("alle", "Notiz.").replace("hafen0001", "notiz0001"));
+        for g in [&a, &b, &c] {
+            dienst.gleiche_ab(g);
+        }
+        ([a, b, c], dienst)
+    }
+
+    /// Eine App bis 0.4.9 ändert etwas: Im Bund fehlt danach, was sie nicht kennt.
+    fn altes_geraet_sendet(dienst: &mut Dienst) {
+        dienst.bund = Bund { formatversion: dienst.bund.formatversion, dateien: dienst.bund.dateien.clone(), ..Bund::default() };
+        dienst.version += 1;
+    }
+
+    /// Ein Gerät ändert so oft etwas, dass der Verlauf mehrfach voll wird.
+    fn fuelle_verlauf(dienst: &mut Dienst, g: &Probe) {
+        for i in 0..2 * VERLAUF_HOECHSTENS + 5 {
+            g.schreibe("W/listen.toml", &"x".repeat(i % 7 + 1));
+            dienst.gleiche_ab(g);
+        }
+    }
+
+    /// Diese Fassung steht noch auf einem Gerät oder wartet dort auf die Wahl.
+    fn ist_auffindbar(geraete: &[&Probe], text: &str) -> bool {
+        geraete.iter().any(|g| ablage::lies_text(&g.d.wurzel.join(A)).is_ok_and(|t| t.contains(text)) || g.d.geraetekonflikte().iter().any(|k| k.fern.contains(text)))
+    }
+
+    /// Nach einer Runde, in der jedes Gerät abglich, entsteht keine Fassung
+    /// mehr. Danach gelten Wahl, Löschen und neue Änderungen wie sonst.
+    fn kommt_zur_ruhe(fall: &str, dienst: &mut Dienst, geraete: &[&Probe]) {
+        let runde = |dienst: &mut Dienst| geraete.iter().for_each(|g| {
+            dienst.gleiche_ab(g);
+        });
+        let ruhig = |dienst: &mut Dienst, was: &str| {
+            runde(dienst);
+            let (version, konflikte) = (dienst.version, geraete.iter().map(|g| g.d.geraetekonflikte().len()).collect::<Vec<_>>());
+            runde(dienst);
+            for g in geraete {
+                assert!(!dienst.gleiche_ab(g), "{fall}, {was}: es bewegt sich noch etwas");
+                assert_eq!(g.text(A), geraete[0].text(A), "{fall}, {was}: alle gleich");
+            }
+            assert_eq!(dienst.version, version, "{fall}, {was}: keine neue Fassung");
+            assert_eq!(geraete.iter().map(|g| g.d.geraetekonflikte().len()).collect::<Vec<_>>(), konflikte, "{fall}, {was}: kein neuer Konflikt");
+        };
+        ruhig(dienst, "erste Runde");
+        for g in geraete {
+            // Einmal die eigene, sonst die andere Fassung.
+            while let Some(k) = g.d.geraetekonflikte().first().cloned() {
+                let andere = (k.id.len() + geraete.len()) % 2 == 0;
+                g.d.loese_geraetekonflikt(&k.id, andere.then_some(k.fern.as_str())).unwrap();
+                let gewaehlt = g.text(A);
+                ruhig(dienst, "nach der Wahl");
+                assert_eq!(geraete[0].text(A), gewaehlt, "{fall}: die Wahl gilt überall");
+            }
+        }
+        let [erstes, .., letztes] = geraete else { panic!("mindestens zwei Geräte") };
+        std::fs::remove_file(erstes.d.wurzel.join(NOTIZ)).unwrap();
+        ruhig(dienst, "nach dem Löschen");
+        letztes.schreibe(A, &artikel("alle", "Ganz neu geschrieben."));
+        ruhig(dienst, "nach dem Ändern");
+        for g in geraete {
+            assert!(!g.d.wurzel.join(NOTIZ).exists(), "{fall}: Gelöschtes bleibt gelöscht");
+            assert!(g.text(A).contains("Ganz neu geschrieben."), "{fall}: Neues kommt an");
+            assert!(g.d.geraetekonflikte().is_empty(), "{fall}");
+        }
+    }
+
+    /// Jedes Gerät hat eine andere Fassung, wenn der Server zurückgesetzt wird.
+    #[test]
+    fn verschiedene_fassungen_kommen_nach_dem_zuruecksetzen_zur_ruhe() {
+        for anzahl in [2, 3] {
+            for server in ["leer", "älter", "leer, 0.4.9 dazwischen", "älter, 0.4.9 dazwischen"] {
+                for rueckwaerts in [false, true] {
+                    let fall = format!("{anzahl} Geräte, {server}, {rueckwaerts}");
+                    let ([a, b, c], mut dienst) = drei_geraete();
+                    let sicherung = dienst.clone();
+                    a.schreibe(A, &artikel("alle", "Fassung von a."));
+                    dienst.gleiche_ab(&a);
+                    // Ohne Verlauf (0.4.9) zählt die Nummer: Sie darf nicht aufholen.
+                    for i in 1..5 {
+                        a.schreibe(K, &"k".repeat(i));
+                        dienst.gleiche_ab(&a);
+                    }
+                    a.schreibe(A, &artikel("alle", "Neue Fassung von a."));
+                    dienst.gleiche_ab(&a);
+                    b.schreibe(A, &artikel("alle", "Die von b."));
+                    c.schreibe(A, &artikel("alle", "Und c."));
+                    dienst = if server.starts_with("leer") { Dienst::default() } else { sicherung };
+                    let mut geraete = vec![&a, &b, &c];
+                    geraete.truncate(anzahl);
+                    if rueckwaerts {
+                        geraete.reverse();
+                    }
+                    if server.ends_with("dazwischen") {
+                        dienst.gleiche_ab(geraete[0]);
+                        altes_geraet_sendet(&mut dienst);
+                    }
+                    for g in &geraete {
+                        dienst.gleiche_ab(g);
+                    }
+                    for t in &["Neue Fassung von a.", "Die von b.", "Und c."][..anzahl] {
+                        assert!(ist_auffindbar(&geraete, t), "{fall}: {t}");
+                    }
+                    kommt_zur_ruhe(&fall, &mut dienst, &geraete);
+                }
+            }
+        }
+    }
+
+    /// Der Server wird zweimal zurückgesetzt, einmal davon auf leer, und ein
+    /// Gerät war die ganze Zeit aus. Die Sicherung ist aus der Zeit, als schon
+    /// viele Fassungen gezählt waren: Die Nummern der Geräte sind kleiner.
+    #[test]
+    fn zweimal_zurueckgesetzt_geht_nichts_verloren() {
+        for zuletzt in ["leer", "alte Sicherung", "alte Sicherung aus 0.4.9", "Sicherung von dazwischen"] {
+            for voll in [false, true] {
+                let fall = format!("{zuletzt}, Verlauf voll: {voll}");
+                let ([a, b, c], mut dienst) = drei_geraete();
+                if zuletzt.ends_with("0.4.9") {
+                    dienst.version = 800;
+                    altes_geraet_sendet(&mut dienst);
+                    a.schreibe(K, "k");
+                } else {
+                    fuelle_verlauf(&mut dienst, &a);
+                }
+                for g in [&a, &b, &c] {
+                    dienst.gleiche_ab(g);
+                }
+                let sicherung = dienst.clone();
+                c.schreibe(A, &artikel("alle", "Und c."));
+                // Auf leer: a und b füllen ihn neu.
+                dienst = Dienst::default();
+                a.schreibe(A, &artikel("alle", "Neue Fassung von a."));
+                a.schreibe("W/artikel/seither.md", &artikel("alle", "Seither.").replace("hafen0001", "seither01"));
+                dienst.gleiche_ab(&a);
+                let dazwischen = dienst.clone();
+                for g in [&b, &a, &b] {
+                    dienst.gleiche_ab(g);
+                }
+                b.schreibe(A, &artikel("alle", "Danach von b."));
+                dienst.gleiche_ab(&b);
+                dienst.gleiche_ab(&a);
+                match zuletzt {
+                    "leer" => dienst = Dienst::default(),
+                    "Sicherung von dazwischen" => dienst = dazwischen,
+                    _ => dienst = sicherung,
+                }
+                dienst.gleiche_ab(&a);
+                if voll {
+                    fuelle_verlauf(&mut dienst, &a);
+                }
+                for g in [&b, &c] {
+                    dienst.gleiche_ab(g);
+                }
+                for t in ["Danach von b.", "Und c."] {
+                    assert!(ist_auffindbar(&[&a, &b, &c], t), "{fall}: {t}");
+                }
+                for g in [&a, &b, &c] {
+                    dienst.gleiche_ab(g);
+                    assert!(g.d.wurzel.join("W/artikel/seither.md").is_file(), "{fall}: gelöscht hat es niemand");
+                }
+                kommt_zur_ruhe(&fall, &mut dienst, &[&a, &b, &c]);
+            }
+        }
+    }
+
+    /// Wer den Stand des zurückgesetzten Servers kennt, gleicht weiter ab wie
+    /// sonst: Seine ältere Fassung schlägt die neue nicht, und was er löschte,
+    /// bleibt gelöscht. Dasselbe gilt für ein Gerät, das nur lange aus war.
+    #[test]
+    fn wer_den_verlauf_kennt_vereint_nicht_neu() {
+        for fall in ["älterer Server", "lange aus"] {
+            let ([a, b, c], mut dienst) = drei_geraete();
+            let sicherung = dienst.clone();
+            a.schreibe(A, &artikel("alle", "Neue Fassung von a."));
+            dienst.gleiche_ab(&a);
+            if fall == "älterer Server" {
+                dienst.gleiche_ab(&b);
+                dienst = sicherung;
+                dienst.gleiche_ab(&a);
+                dienst.gleiche_ab(&b);
+            } else {
+                fuelle_verlauf(&mut dienst, &a);
+            }
+            std::fs::remove_file(c.d.wurzel.join(NOTIZ)).unwrap();
+            for g in [&c, &b, &a] {
+                dienst.gleiche_ab(g);
+            }
+            for g in [&a, &b, &c] {
+                assert!(g.text(A).contains("Neue Fassung von a."), "{fall}");
+                assert!(!dienst.gleiche_ab(g), "{fall}: danach ist Ruhe");
+            }
+            // Nur a sah den alten Stand des Servers gegen seinen eigenen.
+            assert!(b.d.geraetekonflikte().is_empty() && c.d.geraetekonflikte().is_empty(), "{fall}");
+            assert!(!c.d.wurzel.join(NOTIZ).exists() && !a.d.wurzel.join(NOTIZ).exists(), "{fall}");
+        }
+    }
+
+    /// Nach einem Neuanfang sendet eine App bis 0.4.9, und dann ein Gerät, das
+    /// den Neuanfang kennt: Für das andere gilt Löschen weiter.
+    #[test]
+    fn ein_altes_geraet_macht_den_neuanfang_nicht_vergessen() {
+        let ([a, b, _], mut dienst) = drei_geraete();
+        dienst = Dienst { teile: dienst.teile, ..Dienst::default() };
+        for g in [&a, &b, &a] {
+            dienst.gleiche_ab(g);
+        }
+        altes_geraet_sendet(&mut dienst);
+        std::fs::remove_file(a.d.wurzel.join(NOTIZ)).unwrap();
+        for g in [&a, &b] {
+            dienst.gleiche_ab(g);
+            assert!(!g.d.wurzel.join(NOTIZ).exists());
+        }
+        assert!(!dienst.gleiche_ab(&a) && !dienst.gleiche_ab(&b));
+    }
+
+    /// Ein neues Gerät füllt den leeren Server, und erst dann kommt die alte
+    /// Sicherung darauf, mit weit höheren Nummern: Sie überschreibt nichts.
+    #[test]
+    fn eine_alte_sicherung_nach_dem_ersten_abgleich_ueberschreibt_nichts() {
+        let ([a, b, _], mut dienst) = drei_geraete();
+        dienst.version = 800;
+        altes_geraet_sendet(&mut dienst);
+        a.schreibe(K, "k");
+        dienst.gleiche_ab(&a);
+        // Neu eingerichtet: Es kennt noch keinen gemeinsamen Stand.
+        b.d.vergiss_geraeteabgleich();
+        b.schreibe(A, &artikel("alle", "Danach von b."));
+        Dienst::default().gleiche_ab(&b);
+        dienst.gleiche_ab(&b);
+        assert!(b.text(A).contains("Danach von b."));
+        dienst.gleiche_ab(&a);
+        kommt_zur_ruhe("neues Gerät", &mut dienst, &[&a, &b]);
     }
 }

@@ -288,7 +288,7 @@ impl Arbeitsbereich {
     pub fn speichere_praesentationsordnung(&self, ordnung: Ordnung) -> Ergebnis<Ordnung> {
         let ordnung = ordnung.bereinigt();
         let ordner = self.praesentationen_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let datei = ordner.join(ORDNUNG);
         let text = toml::to_string(&ordnung).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
         ablage::schreibe_atomar(&datei, text.as_bytes())?;
@@ -348,7 +348,7 @@ impl Arbeitsbereich {
         let art = Dateiart::erkenne(name, daten).ok_or_else(|| Fehler::KeinePraesentation(name.to_string()))?;
         let id = Kennung::neu().als_str().to_string();
         let ziel = self.praesentationen_ordner().join(&id);
-        fs::create_dir_all(&ziel).map_err(Fehler::datei(&ziel))?;
+        crate::platte::create_dir_all(&ziel).map_err(Fehler::datei(&ziel))?;
         let anzeige = name.rsplit_once('.').map(|(n, _)| n).unwrap_or(name).trim();
         let angaben = Angaben {
             formatversion: FORMATVERSION,
@@ -362,7 +362,7 @@ impl Arbeitsbereich {
         };
         ablage::schreibe_atomar(&ziel.join(format!("{DATEI}.{}", art.endung())), daten).and_then(|()| self.schreibe_angaben(&id, &angaben)).inspect_err(
             |_| {
-                let _ = fs::remove_dir_all(&ziel);
+                let _ = crate::platte::remove_dir_all(&ziel);
             },
         )?;
         let mut ordnung = self.praesentationsordnung()?;

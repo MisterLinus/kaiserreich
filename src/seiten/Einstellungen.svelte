@@ -21,6 +21,7 @@
   import RueckfrageKarte from "../ansichten/RueckfrageKarte.svelte";
   import SicherungKarte from "../ansichten/SicherungKarte.svelte";
   import ServerKarte from "../ansichten/ServerKarte.svelte";
+  import KiKarte from "../ansichten/KiKarte.svelte";
   import CloudKarte from "../ansichten/CloudKarte.svelte";
   import GeraeteKarte from "../ansichten/GeraeteKarte.svelte";
   import SpeicherKarte from "../ansichten/SpeicherKarte.svelte";
@@ -29,7 +30,7 @@
   import Einstellungsrahmen from "../ansichten/Einstellungsrahmen.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { TESTANSICHT } from "../lib/seiten";
   import { statistikseite, wikieinstellungen } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -49,6 +50,7 @@
     { id: "spielerkonten", name: "Spielerkonten" },
     { id: "sicherung", name: "Sicherung" },
     { id: "server", name: "Server" },
+    { id: "ki", name: "KI: Zugang und Kosten" },
     { id: "updates", name: "Updates" },
     { id: "nutzung", name: "Nutzungszeit" },
     { id: "statistiken", name: "Statistiken" },
@@ -66,7 +68,7 @@
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
         KATEGORIEN.filter((k) => NUR_SPIELER.includes(k.id) && !(k.id === "konto" && z.schutz?.ansicht))
-      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug)),
+      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug) && (k.id !== "ki" || z.mitKischalter)),
   );
 
   // Was früher eine eigene Kategorie war, steht jetzt als Abschnitt in einer anderen.
@@ -76,10 +78,20 @@
     schoner: "darstellung",
     speicher: "sicherung",
     fehlerbericht: "debug",
+    messung: "ki",
   };
   let inhalt = $state<HTMLElement>();
 
+  /** Jeder Sprung ist ein neuer, auch zum selben Abschnitt. */
+  let abschnitt = $state.raw<{ ziel: string } | null>(null);
   let gewaehlt = $state<Kategorie>(z.rolle === "spieler" ? (z.schutz?.ansicht ? "sonstiges" : "konto") : "allgemeines");
+
+  // Seit dem letzten Mal kann ein Server dazugekommen oder der Schutz weg sein.
+  onMount(() => void z.ladeKischalter());
+  // Verschwindet die offene Kategorie, etwa ohne Server die der KI, geht es vorn weiter.
+  $effect(() => {
+    if (!sichtbar.some((k) => k.id === gewaehlt)) gewaehlt = sichtbar[0].id;
+  });
 
   // Ein Hinweis kann die Einstellungen gleich in einer Kategorie öffnen.
   $effect(() => {
@@ -89,6 +101,7 @@
     if (sichtbar.some((k) => k.id === ziel)) zeigeKategorie(ziel as Kategorie);
     else if (ABSCHNITTE[ziel] && sichtbar.some((k) => k.id === ABSCHNITTE[ziel])) {
       gewaehlt = ABSCHNITTE[ziel];
+      abschnitt = { ziel };
       // Erst wenn die Kategorie gezeichnet ist, lässt sich zum Abschnitt rollen.
       tick().then(() => inhalt?.querySelector<HTMLElement>(`[data-abschnitt="${ziel}"] .karte`)?.scrollIntoView?.({ block: "start" }));
     }
@@ -190,13 +203,15 @@
       <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
       <ZaehlerKarte />
     {/if}
+  {:else if id === "ki"}
+    {#if z.mitKischalter}<KiKarte schalter={z.kischalter} onschalter={(s) => (z.kischalter = s)} />{/if}
   {:else if id === "testansicht"}
     <Karte titel="Testansicht">
       <p class="leise">Hier probierst du neue Ideen an Beispieldaten aus, bevor sie in die App kommen. Dein Wiki bleibt unberührt.</p>
       <div><Knopf art="neben" data-seite={TESTANSICHT} onclick={() => z.flaeche.zeige(TESTANSICHT)}>Testansicht öffnen</Knopf></div>
     </Karte>
   {:else if id === "server"}
-    <ServerKarte />
+    <ServerKarte onzugang={() => void z.ladeKischalter()} />
     <GeraeteKarte />
     <CloudKarte />
   {:else if id === "sicherung"}
@@ -220,7 +235,7 @@
   {/if}
 {/snippet}
 
-<Einstellungsrahmen titel="Einstellungen">
+<Einstellungsrahmen titel="Einstellungen" {abschnitt}>
   {#snippet kopf()}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <nav class="kategorien" aria-label="Kategorien der Einstellungen" onkeydown={taste}>

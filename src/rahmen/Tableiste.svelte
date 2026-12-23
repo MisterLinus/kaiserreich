@@ -84,7 +84,7 @@
       <button
         type="button"
         aria-label="Eine Seite zurück"
-        title={tipp("tab.zurueck", aktiv.zurueck.length ? `Zurück zu „${seitentitel(aktiv.zurueck[aktiv.zurueck.length - 1], z.bereiche)}“` : "Eine Seite zurück")}
+        title={tipp("tab.zurueck", aktiv.zurueck.length ? `Zurück zu „${seitentitel(aktiv.zurueck[aktiv.zurueck.length - 1], z.bereiche, z.mitKi)}“` : "Eine Seite zurück")}
         disabled={aktiv.zurueck.length === 0}
         onclick={() => f.blaettere(-1, index)}
       >
@@ -93,7 +93,7 @@
       <button
         type="button"
         aria-label="Eine Seite vor"
-        title={tipp("tab.vor", aktiv.vor.length ? `Vor zu „${seitentitel(aktiv.vor[aktiv.vor.length - 1], z.bereiche)}“` : "Eine Seite vor")}
+        title={tipp("tab.vor", aktiv.vor.length ? `Vor zu „${seitentitel(aktiv.vor[aktiv.vor.length - 1], z.bereiche, z.mitKi)}“` : "Eine Seite vor")}
         disabled={aktiv.vor.length === 0}
         onclick={() => f.blaettere(1, index)}
       >
@@ -103,7 +103,7 @@
   {/if}
   <div class="tabs" role="tablist" aria-label={f.geteilt ? `Tabs ${seite}` : "Tabs"}>
     {#each bereich.tabs as tab, stelle (tab.nr)}
-      {@const titel = seitentitel(tab.seite, z.bereiche)}
+      {@const titel = seitentitel(tab.seite, z.bereiche, z.mitKi)}
       <div
         class="tab"
         class:aktiv={tab.nr === bereich.aktiv}

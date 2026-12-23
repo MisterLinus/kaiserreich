@@ -26,22 +26,19 @@ Was Linus im laufenden Gespräch sagt, gilt vor diesen Dateien.
 - Meldungen auf Deutsch, ohne Emojis, mit geprüft / ungeprüft und einem
   Abschnitt „Ehrliche Schwächen“.
 
-## Zwei Code-Fassungen (E-196)
+## Eine Code-Fassung
 
-- `Wiki-App-Arbeit/kaiserreich` (Zweig `main`): 0.4.X, was die Spieler haben.
-- `Wiki-App-Arbeit/kaiserreich-0.5` (Zweig `phase-5`): 0.5.0, nur als
-  Testversion.
-- Jede Korrektur entsteht zuerst auf `main` und kommt dann mit
-  `git merge main` nach `phase-5`. Nie umgekehrt, bis 0.5.0 fertig ist.
-- `npm run testversion` baut im Ordner `kaiserreich-0.5` und hält an, wenn
-  eine Korrektur fehlt.
+- Mit 0.5.0 enden die zwei Fassungen aus E-196: `main` ist wieder der einzige
+  Stand, auf dem weitergebaut wird. `phase-5` zeigt auf dasselbe.
+- `npm run testversion` baut die Testversion, `npm run veroeffentlichen` die
+  gewöhnliche App.
 
 ## Befehle
 
 ```
 npm run test:messen                  alle Prüfungen mit Zeitmessung
 npx svelte-check --threshold error   Typprüfung der Oberfläche
-npm run tauri build -- --no-bundle   .exe bauen (target/release/kaiserreich.exe)
+npm run veroeffentlichen             prüfen, testen, .exe bauen (target/release/kaiserreich.exe)
 ```
 
 Die Version steht in `Cargo.toml` (`[workspace.package]`), `package.json`

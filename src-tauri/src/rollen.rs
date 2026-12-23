@@ -167,6 +167,16 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "update_einstellen",
     "update_einspielen",
     "update_abbrechen",
+    // Die Testversion (0.5.0, Schritt 1): Diese Befehle gibt es in der
+    // gewöhnlichen App nicht. Sie betreffen nur die Testwelt, und die Seite
+    // „Testwelt“ muss auch vor der Anmeldung und als Spieler gehen.
+    "testversion_stand",
+    "testwelt_neustart",
+    "testwelt_ausfuehren",
+    "testwelt_abbrechen",
+    "testprotokoll",
+    "testprotokoll_speichern",
+    "testlaeufe",
 ];
 
 /// Darf der Betrachter diesen Befehl aufrufen?
@@ -293,6 +303,16 @@ mod tests {
         }
     }
 
+    /// 0.5.0: Weder Schlüssel noch Kosten noch Berichte gehen Spieler etwas an.
+    #[test]
+    fn spieler_duerfen_nichts_mit_der_ki() {
+        let ki: Vec<String> = alle_befehle().into_iter().filter(|b| b.starts_with("ki_")).collect();
+        assert!(ki.len() >= 36, "{ki:?}");
+        for b in &ki {
+            assert!(!darf(&spieler(), b), "{b}");
+        }
+    }
+
     #[test]
     fn spieler_duerfen_nur_lesen() {
         let alle = alle_befehle();
@@ -302,6 +322,11 @@ mod tests {
         // Was nach Schreiben klingt, ist für Spieler zu. Ausnahmen betreffen
         // nur dieses Gerät (Fenster, Tabs, Seitenleiste), nie die Welt.
         let nur_geraet = [
+            // Nur in der Testversion, nur für die Testwelt.
+            "testwelt_neustart",
+            "testwelt_ausfuehren",
+            "testwelt_abbrechen",
+            "testprotokoll_speichern",
             "weltjahr_setzen",
             "fenster_merken",
             "fenstermodus_setzen",

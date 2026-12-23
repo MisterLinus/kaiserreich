@@ -2,7 +2,7 @@
 // einen kurzen Namen wie "start" oder "bereich:<Kennung>". Mit dem Wiki
 // kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
 import type { Arbeitsbereich } from "./kern";
-import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, raetselseite, statistikseite, suchseite } from "./wiki.svelte";
+import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, profilnamen, raetselseite, statistikseite, suchseite } from "./wiki.svelte";
 
 export const START = "start";
 export const EINSTELLUNGEN = "einstellungen";
@@ -22,8 +22,11 @@ export function bereichVon(seite: string, bereiche: Arbeitsbereich[]): Arbeitsbe
   return bereiche.find((b) => b.id === seite.slice("bereich:".length)) ?? null;
 }
 
+/** Die Unterseiten der KI (0.5.0). Leer ist die Übersicht. */
+const KISEITEN: Record<string, string> = { "": "KI-Übersicht", posteingang: "KI-Posteingang", entscheidungen: "KI-Entscheidungen", verlauf: "KI-Verlauf", bildangaben: "KI-Bildangaben" };
+
 /** Überschrift einer Seite, wie sie im Tab und in der Fensterleiste steht. */
-export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
+export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = true): string {
   if (seite === START) return "Übersicht";
   if (seite === EINSTELLUNGEN) return "Einstellungen";
   if (seite === GESICHERTES) return "Gesichertes";
@@ -53,6 +56,13 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[]): string {
   if (w?.art === "bildausschnitt") return "Bildausschnitte";
   if (w?.art === "doppel") return "Doppeltes aufräumen";
   if (w?.art === "kankaabgleich") return "Kanka-Abgleich";
+  // Wer die KI nicht hat, liest auch in einem gemerkten Tab nichts von ihr.
+  if (w?.art === "ki" && !mitKi) return "Unbekannte Seite";
+  if (w?.art === "ki" && w.unter?.startsWith("profil-")) {
+    const name = profilnamen[w.unter.slice("profil-".length)];
+    return name ? `KI-Profil: ${name}` : "KI-Profil";
+  }
+  if (w?.art === "ki") return w.unter?.startsWith("bericht-") ? "KI-Bericht" : (KISEITEN[w.unter ?? ""] ?? "KI-Aufträge");
   if (w?.art === "suche") return w.text ? `Suche: ${w.text}` : "Suche";
   return "Unbekannte Seite";
 }
@@ -64,7 +74,8 @@ export const stammbaeumeziel = (bereich: string) => `stammbaeume:${bereich}`;
 /** Ebenso für die Historikbäume einer Welt; fehlt die Unter-Kategorie, legt die Spielleitung sie an. */
 export const historikziel = (bereich: string) => `historikbaeume:${bereich}`;
 
-/** Alle Seiten, die man derzeit direkt ansteuern kann. */
+/** Alle Seiten, die man derzeit direkt ansteuern kann. Die zur KI fehlt mit
+    Absicht: Sonst stünde sie Spielern in den Tastenkürzeln offen. */
 export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: string }[] {
   return [
     { seite: START, titel: "Übersicht" },

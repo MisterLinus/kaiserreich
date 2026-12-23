@@ -10,7 +10,6 @@
 //! Sicherung bleiben beim Laden, wie sie sind. Platz und Größe der Fenster gehören zum
 //! jeweiligen PC und bleiben beim Laden, wie sie sind.
 
-use std::fs;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
@@ -153,7 +152,7 @@ impl Datenordner {
     /// Leert einen Speicherplatz.
     pub fn leere_platz(&self, platz: u8) -> Ergebnis<()> {
         let datei = self.profil_datei(platz)?;
-        match fs::remove_file(&datei) {
+        match crate::platte::remove_file(&datei) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Fehler::datei(&datei)(e)),
             _ => Ok(()),
         }
@@ -162,6 +161,7 @@ impl Datenordner {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
     use crate::einstellungen::{Design, Fenstermodus};
 

@@ -16,12 +16,9 @@ use kaiserreich_kern::schutz::Anmeldung;
 use crate::{Zustand, sperre};
 
 #[cfg(windows)]
-mod system {
+pub(crate) mod system {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
-
-    /// Bindet das Verschlossene an diesen Zweck.
-    const ZUSATZ: &[u8] = b"Kaiserreich/angemeldet-bleiben";
 
     fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
         CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr().cast_mut() }
@@ -39,16 +36,17 @@ mod system {
         }
     }
 
-    pub fn verschliesse(klar: &[u8]) -> Option<Vec<u8>> {
-        let (ein, zusatz) = (blob(klar), blob(ZUSATZ));
+    /// `zweck` bindet das Verschlossene an eine Verwendung.
+    pub fn verschliesse(zweck: &[u8], klar: &[u8]) -> Option<Vec<u8>> {
+        let (ein, zusatz) = (blob(klar), blob(zweck));
         let mut aus = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
         // Sicher, weil alle Zeiger auf gültige, für die Dauer des Aufrufs lebende Daten zeigen.
         let ok = unsafe { CryptProtectData(&ein, std::ptr::null(), &zusatz, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut aus) };
         (ok != 0 && !aus.pbData.is_null()).then(|| nimm(aus))
     }
 
-    pub fn oeffne(verschlossen: &[u8]) -> Option<Vec<u8>> {
-        let (ein, zusatz) = (blob(verschlossen), blob(ZUSATZ));
+    pub fn oeffne(zweck: &[u8], verschlossen: &[u8]) -> Option<Vec<u8>> {
+        let (ein, zusatz) = (blob(verschlossen), blob(zweck));
         let mut aus = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
         // Sicher aus demselben Grund wie oben.
         let ok = unsafe { CryptUnprotectData(&ein, std::ptr::null_mut(), &zusatz, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut aus) };
@@ -57,14 +55,17 @@ mod system {
 }
 
 #[cfg(not(windows))]
-mod system {
-    pub fn verschliesse(_klar: &[u8]) -> Option<Vec<u8>> {
+pub(crate) mod system {
+    pub fn verschliesse(_zweck: &[u8], _klar: &[u8]) -> Option<Vec<u8>> {
         None
     }
-    pub fn oeffne(_verschlossen: &[u8]) -> Option<Vec<u8>> {
+    pub fn oeffne(_zweck: &[u8], _verschlossen: &[u8]) -> Option<Vec<u8>> {
         None
     }
 }
+
+/// Zweck des Merkzettels. Wer ihn ändert, macht alle vorhandenen unlesbar.
+const ZUSATZ: &[u8] = b"Kaiserreich/angemeldet-bleiben";
 
 /// Ob dieses Gerät „Angemeldet bleiben“ kann.
 pub(crate) fn moeglich(zustand: &Zustand) -> bool {
@@ -95,13 +96,13 @@ fn merkdatei_fuer(zustand: &Zustand, daten: &Datenordner, zusatz: &str) -> Optio
 /// Legt einen Merkzettel verschlossen ab.
 fn lege_ab(datei: &std::path::Path, mut zettel: Vec<u8>) -> Result<(), Fehler> {
     let geht_nicht = |grund: &str| Fehler::Fenster { grund: format!("„Angemeldet bleiben“ geht auf diesem Gerät nicht: {grund}") };
-    let verschlossen = system::verschliesse(&zettel);
+    let verschlossen = system::verschliesse(ZUSATZ, &zettel);
     zettel.fill(0);
     let verschlossen = verschlossen.ok_or_else(|| geht_nicht("Windows konnte den Merkzettel nicht verschließen."))?;
     if let Some(ordner) = datei.parent() {
-        std::fs::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
+        kaiserreich_kern::platte::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
     }
-    std::fs::write(datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))
+    kaiserreich_kern::platte::write(datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))
 }
 
 /// Wie [`merke`], für einen angemeldeten Spieler.
@@ -122,7 +123,7 @@ pub(crate) fn versuche_spieler(zustand: &Zustand) -> Option<kaiserreich_kern::ko
     }
     let datei = spieler_merkdatei(zustand, &daten)?;
     let verschlossen = std::fs::read(&datei).ok()?;
-    let ergebnis = system::oeffne(&verschlossen).and_then(|mut zettel| {
+    let ergebnis = system::oeffne(ZUSATZ, &verschlossen).and_then(|mut zettel| {
         let ergebnis = daten.melde_spieler_an_gemerkt(&zettel, jetzt()).ok();
         zettel.fill(0);
         ergebnis
@@ -133,7 +134,7 @@ pub(crate) fn versuche_spieler(zustand: &Zustand) -> Option<kaiserreich_kern::ko
             Some(anmeldung)
         }
         None => {
-            let _ = std::fs::remove_file(&datei);
+            let _ = kaiserreich_kern::platte::remove_file(&datei);
             None
         }
     }
@@ -152,12 +153,12 @@ pub(crate) fn lege_sitzung_ab(zustand: &Zustand, daten: &Datenordner, sitzung: &
 
 pub(crate) fn sitzung(zustand: &Zustand, daten: &Datenordner) -> Option<String> {
     let verschlossen = std::fs::read(sitzungsdatei(zustand, daten)?).ok()?;
-    String::from_utf8(system::oeffne(&verschlossen)?).ok()
+    String::from_utf8(system::oeffne(ZUSATZ, &verschlossen)?).ok()
 }
 
 pub(crate) fn vergiss_sitzung(zustand: &Zustand, daten: &Datenordner) {
     if let Some(d) = sitzungsdatei(zustand, daten) {
-        let _ = std::fs::remove_file(d);
+        let _ = kaiserreich_kern::platte::remove_file(d);
     }
 }
 
@@ -166,13 +167,13 @@ pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldun
     let geht_nicht = |grund: &str| Fehler::Fenster { grund: format!("„Angemeldet bleiben“ geht auf diesem Gerät nicht: {grund}") };
     let datei = merkdatei(zustand, daten).ok_or_else(|| geht_nicht("Es gibt hier keinen Platz dafür."))?;
     let (mut zettel, ablauf) = daten.merke_anmeldung(anmeldung, jetzt())?;
-    let verschlossen = system::verschliesse(&zettel);
+    let verschlossen = system::verschliesse(ZUSATZ, &zettel);
     zettel.fill(0);
     let verschlossen = verschlossen.ok_or_else(|| geht_nicht("Windows konnte den Merkzettel nicht verschließen."))?;
     if let Some(ordner) = datei.parent() {
-        std::fs::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
+        kaiserreich_kern::platte::create_dir_all(ordner).map_err(|e| geht_nicht(&e.to_string()))?;
     }
-    std::fs::write(&datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))?;
+    kaiserreich_kern::platte::write(&datei, verschlossen).map_err(|e| geht_nicht(&e.to_string()))?;
     *sperre(&zustand.merken_bis) = Some(ablauf);
     Ok(ablauf)
 }
@@ -181,7 +182,7 @@ pub(crate) fn merke(zustand: &Zustand, daten: &Datenordner, anmeldung: &Anmeldun
 pub(crate) fn vergiss(zustand: &Zustand) {
     if let Ok(daten) = zustand.datenordner_offen() {
         for datei in [merkdatei(zustand, &daten), spieler_merkdatei(zustand, &daten)].into_iter().flatten() {
-            let _ = std::fs::remove_file(datei);
+            let _ = kaiserreich_kern::platte::remove_file(datei);
         }
     }
     *sperre(&zustand.merken_bis) = None;
@@ -196,7 +197,7 @@ pub(crate) fn versuche(zustand: &Zustand) -> Option<Anmeldung> {
     }
     let datei = merkdatei(zustand, &daten)?;
     let verschlossen = std::fs::read(&datei).ok()?;
-    let ergebnis = system::oeffne(&verschlossen).and_then(|mut zettel| {
+    let ergebnis = system::oeffne(ZUSATZ, &verschlossen).and_then(|mut zettel| {
         let ergebnis = daten.melde_an_gemerkt(&zettel, jetzt()).ok();
         zettel.fill(0);
         ergebnis
@@ -207,7 +208,7 @@ pub(crate) fn versuche(zustand: &Zustand) -> Option<Anmeldung> {
             Some(anmeldung)
         }
         None => {
-            let _ = std::fs::remove_file(&datei);
+            let _ = kaiserreich_kern::platte::remove_file(&datei);
             None
         }
     }
@@ -215,26 +216,30 @@ pub(crate) fn versuche(zustand: &Zustand) -> Option<Anmeldung> {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use super::ZUSATZ;
     use super::system::{oeffne, verschliesse};
 
     #[test]
     fn windows_verschliesst_und_oeffnet_wieder() {
         let klar = b"Hauptschluessel und Ablaufdatum".to_vec();
-        let verschlossen = verschliesse(&klar).expect("Windows verschließt");
+        let verschlossen = verschliesse(ZUSATZ, &klar).expect("Windows verschließt");
         assert_ne!(verschlossen, klar);
         assert!(!verschlossen.windows(klar.len()).any(|f| f == klar.as_slice()), "der Klartext steckt nicht lesbar darin");
-        assert_eq!(oeffne(&verschlossen).unwrap(), klar);
+        assert_eq!(oeffne(ZUSATZ, &verschlossen).unwrap(), klar);
         let mut kaputt = verschlossen.clone();
         let mitte = kaputt.len() / 2;
         kaputt[mitte] ^= 0xff;
-        assert_eq!(oeffne(&kaputt), None, "Verändertes öffnet sich nicht");
-        assert_eq!(oeffne(b"gar kein Merkzettel"), None);
+        assert_eq!(oeffne(ZUSATZ, &kaputt), None, "Verändertes öffnet sich nicht");
+        assert_eq!(oeffne(ZUSATZ, b"gar kein Merkzettel"), None);
     }
 }
 
 /// Markiert einen Ordner in Windows als versteckt oder zeigt ihn wieder.
 /// Scheitert das, bleibt er, wie er ist; es ist nur eine Frage der Ordnung.
 pub(crate) fn setze_versteckt(ordner: &std::path::Path, versteckt: bool) {
+    if kaiserreich_kern::platte::erlaubt(ordner).is_err() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;

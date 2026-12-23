@@ -99,6 +99,8 @@ export function initiale(text: string): { url: string; buchstabe: string; verhae
 export const kategorieseite = (bereich: string, kategorie: string, unter?: string | null) =>
   `kategorie:${bereich}:${kategorie}${unter ? `:${encodeURIComponent(unter)}` : ""}`;
 export const artikelseite = (bereich: string, kennung: string) => `artikel:${bereich}:${kennung}`;
+/** Der Bereich „KI“ (0.5.0): `auftraege`, `verlauf`, `bericht-<id>` und weitere, ohne `unter` der Anfang. */
+export const kiseite = (bereich: string, unter?: string) => `ki:${bereich}${unter ? `:${unter}` : ""}`;
 /** Der Editor eines Artikels. */
 /** Kategorien, Unter-Kategorien und Felder eines Arbeitsbereichs. */
 export const aufbauseite = (bereich: string) => `aufbau:${bereich}`;
@@ -153,6 +155,7 @@ export type Wikiseite =
   | { art: "bildausschnitt"; bereich: string; kennung?: string }
   | { art: "doppel"; bereich: string; kennung?: string }
   | { art: "kankaabgleich"; bereich: string }
+  | { art: "ki"; bereich: string; unter: string | null }
   | { art: "suche"; bereich: string; text: string };
 
 /** Liest einen Seitennamen des Wikis. Andere Seiten ergeben null. */
@@ -167,6 +170,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
   if ((art === "bildausschnitt" || art === "doppel") && teile[2]) return { art, bereich, kennung: teile[2] };
   if (art === "leseecke" && teile[2] !== undefined) return { art, bereich, ordner: decodeURIComponent(teile.slice(2).join(":")) };
   if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen" || art === "statistik" || art === "raetsel" || art === "doppel") return { art, bereich };
+  if (art === "ki") return { art, bereich, unter: teile[2] || null };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;
 }
@@ -221,6 +225,8 @@ export const artikeltitel = $state<Record<string, string>>({});
 
 /** Merkt sich die Namen geöffneter Präsentationen für die Tabs. */
 export const praesentationsnamen = $state<Record<string, string>>({});
+/** Ebenso die Namen geöffneter KI-Profile. */
+export const profilnamen = $state<Record<string, string>>({});
 
 /** Die zuletzt besuchten Artikel dieses Fensters, der neueste zuletzt. */
 export const besucht = $state<{ seite: string; titel: string }[]>([]);

@@ -8,6 +8,14 @@ pub type Ergebnis<T> = Result<T, Fehler>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Fehler {
+    /// Rund um die Testwelt der Testversion (0.5.0, Schritt 1).
+    #[error("{0}")]
+    Testwelt(String),
+
+    /// Rund um die Künstliche Intelligenz (0.5.0, Schritt 2).
+    #[error(transparent)]
+    Ki(#[from] crate::ki::Kifehler),
+
     #[error("„{wert}“ ist keine gültige {was}.")]
     UngueltigeKennung { was: &'static str, wert: String },
 
@@ -32,6 +40,9 @@ pub enum Fehler {
 
     #[error("Es gibt bereits einen Arbeitsbereich mit dem Namen „{0}“.")]
     NameVergeben(String),
+
+    #[error("Den Namen „{0}“ braucht die App selbst. Wähle einen anderen.")]
+    NameReserviert(String),
 
     #[error("Die Einstellungsdatei {pfad} ist nicht lesbar: {grund}")]
     EinstellungUnlesbar { pfad: PathBuf, grund: String },
@@ -334,6 +345,7 @@ impl Fehler {
             Fehler::FormatZuNeu { .. } => "format_zu_neu",
             Fehler::NameLeer => "name_leer",
             Fehler::NameVergeben(_) => "name_vergeben",
+            Fehler::NameReserviert(_) => "name_reserviert",
             Fehler::EinstellungUnlesbar { .. } => "einstellung_unlesbar",
             Fehler::KeinUtf8(_) => "kein_utf8",
             Fehler::UngueltigeFarbe(_) => "ungueltige_farbe",
@@ -394,6 +406,9 @@ impl Fehler {
             Fehler::Abgebrochen => "abgebrochen",
             Fehler::ExportLaeuft => "export_laeuft",
             Fehler::Update { .. } => "update",
+            Fehler::Testwelt(_) => "testwelt",
+            Fehler::Ki(f @ crate::ki::Kifehler::BildangabenBeschaedigt) => f.art(),
+            Fehler::Ki(_) => "ki",
             Fehler::Netz { .. } => "netz",
             Fehler::UpdateLaeuft => "update_laeuft",
             Fehler::Dienst { .. } => "dienst",

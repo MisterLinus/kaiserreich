@@ -107,6 +107,11 @@ fn systemangaben(zustand: &Zustand) -> Result<Systemangaben, Fehler> {
     })
 }
 
+#[cfg(all(test, windows, not(feature = "testversion")))]
+pub(crate) fn probe_berichtsinhalt(zustand: &Zustand) -> Result<Vec<Berichtsdatei>, Fehler> {
+    Ok(debug::berichtsinhalt(&zustand.datenordner()?, &systemangaben(zustand)?))
+}
+
 #[tauri::command]
 pub(crate) fn debug_system(zustand: State<'_, Zustand>) -> Result<Systemangaben, Fehler> {
     systemangaben(&zustand)

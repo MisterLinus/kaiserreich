@@ -131,6 +131,9 @@ pub struct Eintrag {
     /// Kennungen von Artikeln, die in diesem aufgegangen sind.
     #[serde(skip)]
     pub frueher: Vec<Kennung>,
+    /// Ihre Titel, in derselben Reihenfolge.
+    #[serde(skip)]
+    pub fruehere_titel: Vec<String>,
 }
 
 /// Ein Verweis im Text eines Artikels auf einen anderen.
@@ -205,6 +208,7 @@ impl Eintrag {
             auswahl: matches!(k.sicht, Sicht::Auswahl { .. }),
             erstellt: k.erstellt,
             frueher: k.frueher.iter().map(|f| f.kennung.clone()).collect(),
+            fruehere_titel: k.frueher.iter().map(|f| f.titel.clone()).collect(),
             such: Arc::new(Suchdaten::aus(artikel)),
         }
     }
@@ -312,6 +316,7 @@ pub(super) fn offene_worte(a: &Artikel, aufbau: &crate::aufbau::Aufbau, ziel: &d
     aus
 }
 
+#[derive(Clone)]
 struct Stand {
     groesse: u64,
     zeit: Option<SystemTime>,
@@ -325,7 +330,7 @@ pub struct Unlesbar {
     pub grund: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Verzeichnis {
     ordner: PathBuf,
     dateien: HashMap<PathBuf, Stand>,

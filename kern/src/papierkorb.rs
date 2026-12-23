@@ -10,9 +10,12 @@
 //!   <Kennung>/
 //!     eintrag.toml     was es war, woher es kam, wann es gelöscht wurde
 //!     inhalt/<Name>    die Datei oder der Ordner selbst
+//!     ki/              nur während des endgültigen Löschens: was die KI zu
+//!                      diesem Arbeitsbereich abgelegt hat
 //! ```
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Timestamp;
@@ -21,14 +24,16 @@ use serde::{Deserialize, Serialize};
 use crate::ablage;
 use crate::artikel::kopf::jetzt;
 use crate::dateiname::{freier_pfad, vergleichsform};
-use crate::datenordner::{Arbeitsbereich, Datenordner};
+use crate::datenordner::{ARBEITSBEREICH_DATEI, Arbeitsbereich, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::FORMATVERSION;
 use crate::kennung::Kennung;
+use crate::ki::ordner::Kiordner;
 
 pub const ORDNER: &str = "papierkorb";
 const EINTRAG_DATEI: &str = "eintrag.toml";
 const INHALT: &str = "inhalt";
+const KI: &str = "ki";
 
 /// Was im Papierkorb liegt. Mit dem Wiki kommen Artikel dazu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +87,9 @@ pub struct Eintrag {
     /// Name des Arbeitsbereichs, aus dem der Eintrag stammt. Fehlt bei
     /// gelöschten Arbeitsbereichen und Dateien des Datenordners.
     pub bereich: Option<String>,
+    /// Mit diesem Arbeitsbereich verschwinden beim endgültigen Löschen auch
+    /// die Berichte und Entscheidungen der KI dazu.
+    pub mit_ki: bool,
     /// Gesetzt, wenn der Eintrag beschädigt ist.
     pub problem: Option<String>,
 }
@@ -128,7 +136,7 @@ impl Papierkorb {
         let id = Kennung::neu();
         let fach = self.ordner().join(id.als_str());
         let inhalt = fach.join(INHALT);
-        fs::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
+        crate::platte::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
         let zettel =
             Zettel { formatversion: FORMATVERSION, id: id.clone(), art, name: name.to_string(), herkunft, geloescht: jetzt(), artikel: artikel.map(str::to_string), weitere: toml::Table::new() };
         let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
@@ -137,7 +145,7 @@ impl Papierkorb {
             .and_then(|()| crate::ablage::benenne_um(pfad, &ziel).map_err(Fehler::datei(pfad)))
             .inspect_err(|_| {
                 // Ließ sich nichts verschieben, bleibt auch kein leeres Fach zurück.
-                let _ = fs::remove_dir_all(&fach);
+                let _ = crate::platte::remove_dir_all(&fach);
             })?;
         Ok(id.to_string())
     }
@@ -152,7 +160,7 @@ impl Papierkorb {
         let id = Kennung::neu();
         let fach = self.ordner().join(id.als_str());
         let inhalt = fach.join(INHALT).join("bilder");
-        fs::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
+        crate::platte::create_dir_all(&inhalt).map_err(Fehler::datei(&inhalt))?;
         let zettel = Zettel { formatversion: FORMATVERSION, id: id.clone(), art: Art::Bilder, name: name.to_string(), herkunft, geloescht: jetzt(), artikel: None, weitere: toml::Table::new() };
         let text = toml::to_string(&zettel).expect("Ein Zettel ist immer schreibbar");
         ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes())?;
@@ -160,7 +168,7 @@ impl Papierkorb {
         for bild in bilder {
             let (von, nach) = (medien.join(bild), inhalt.join(bild));
             let eltern = nach.parent().unwrap_or(&inhalt);
-            let ergebnis = fs::create_dir_all(eltern).and_then(|()| ablage::benenne_um(&von, &nach));
+            let ergebnis = crate::platte::create_dir_all(eltern).and_then(|()| ablage::benenne_um(&von, &nach));
             if let Err(quelle) = ergebnis {
                 // Nur wenn alles zurück ist, darf das Fach verschwinden.
                 let mut alle_zurueck = true;
@@ -168,7 +176,7 @@ impl Papierkorb {
                     alle_zurueck &= ablage::benenne_um(nach, von).is_ok();
                 }
                 if alle_zurueck {
-                    let _ = fs::remove_dir_all(&fach);
+                    let _ = crate::platte::remove_dir_all(&fach);
                 }
                 return Err(Fehler::Datei { pfad: von, quelle });
             }
@@ -184,12 +192,12 @@ impl Papierkorb {
         for d in crate::archiv::sammle(quelle, &|_| false)? {
             let wunsch = medien.join(&d.rel);
             let eltern = wunsch.parent().unwrap_or(&medien).to_path_buf();
-            fs::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
+            crate::platte::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
             let teil = |t: Option<&std::ffi::OsStr>| t.unwrap_or_default().to_string_lossy().into_owned();
             let ziel = if wunsch.exists() { freier_pfad(&eltern, &teil(wunsch.file_stem()), &teil(wunsch.extension())) } else { wunsch };
             ablage::benenne_um(&d.pfad, &ziel).map_err(Fehler::datei(&d.pfad))?;
         }
-        let _ = fs::remove_dir_all(self.ordner().join(id));
+        let _ = crate::platte::remove_dir_all(self.ordner().join(id));
         Ok(medien)
     }
 
@@ -199,7 +207,7 @@ impl Papierkorb {
         let id = Kennung::neu();
         let fach = self.ordner().join(id.als_str());
         let ordner = fach.join(INHALT);
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let zettel = Zettel {
             formatversion: FORMATVERSION,
             id: id.clone(),
@@ -214,7 +222,7 @@ impl Papierkorb {
         ablage::schreibe_atomar(&ordner.join(dateiname), inhalt.as_bytes())
             .and_then(|()| ablage::schreibe_atomar(&fach.join(EINTRAG_DATEI), text.as_bytes()))
             .inspect_err(|_| {
-                let _ = fs::remove_dir_all(&fach);
+                let _ = crate::platte::remove_dir_all(&fach);
             })?;
         Ok(id.to_string())
     }
@@ -273,7 +281,7 @@ impl Papierkorb {
             .unwrap_or_default()
             .into_iter()
             .map(|id: String| match self.lies_zettel(&id) {
-                Ok(z) => Eintrag { id, art: z.art, name: z.name, herkunft: z.herkunft, geloescht: Some(z.geloescht), artikel: z.artikel, bereich: None, problem: None },
+                Ok(z) => Eintrag { id, art: z.art, name: z.name, herkunft: z.herkunft, geloescht: Some(z.geloescht), artikel: z.artikel, bereich: None, mit_ki: false, problem: None },
                 Err(fehler) => Eintrag {
                     name: self.inhalt_von(&id).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| id.clone()),
                     id,
@@ -282,6 +290,7 @@ impl Papierkorb {
                     geloescht: None,
                     artikel: None,
                     bereich: None,
+                    mit_ki: false,
                     problem: Some(fehler.to_string()),
                 },
             })
@@ -307,13 +316,13 @@ impl Papierkorb {
         }
         let wunsch = self.basis.join(&zettel.herkunft);
         let eltern = wunsch.parent().unwrap_or(&self.basis).to_path_buf();
-        fs::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
+        crate::platte::create_dir_all(&eltern).map_err(Fehler::datei(&eltern))?;
         let ist_datei = quelle.is_file();
         let stamm = if ist_datei { wunsch.file_stem() } else { wunsch.file_name() }.unwrap_or_default().to_string_lossy().into_owned();
         let endung = if ist_datei { wunsch.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
         let ziel = freier_pfad(&eltern, &stamm, &endung);
         crate::ablage::benenne_um(&quelle, &ziel).map_err(Fehler::datei(&quelle))?;
-        let _ = fs::remove_dir_all(self.ordner().join(id));
+        let _ = crate::platte::remove_dir_all(self.ordner().join(id));
         Ok(ziel)
     }
 
@@ -323,7 +332,7 @@ impl Papierkorb {
             return Err(Fehler::PapierkorbFehlt);
         }
         let fach = self.ordner().join(id);
-        fs::remove_dir_all(&fach).map_err(Fehler::datei(&fach))
+        crate::platte::remove_dir_all(&fach).map_err(Fehler::datei(&fach))
     }
 }
 
@@ -346,6 +355,9 @@ impl Datenordner {
     /// Arbeitsbereich. Das zuletzt Gelöschte steht oben.
     pub fn papierkorb(&self) -> Ergebnis<Vec<Eintrag>> {
         let mut liste = self.eigener_papierkorb().eintraege();
+        for e in &mut liste {
+            e.mit_ki = self.ki_im_eintrag(&e.id).is_some();
+        }
         for bereich in self.bereiche()? {
             liste.extend(bereich.papierkorb().eintraege().into_iter().map(|e| Eintrag { bereich: Some(bereich.angaben.name.clone()), ..e }));
         }
@@ -414,9 +426,61 @@ impl Datenordner {
         Ok(ziel)
     }
 
-    /// Löscht einen Eintrag endgültig.
+    /// Löscht einen Eintrag endgültig, bei einem Arbeitsbereich auch, was die
+    /// KI zu ihm abgelegt hat. Nur unter der Schreibsperre aufrufen.
+    ///
+    /// Der Ordner der KI wandert dafür zuerst in einem Schritt zum Eintrag.
+    /// Lässt er sich nicht bewegen, ist nichts geschehen.
     pub fn loesche_endgueltig(&self, id: &str) -> Ergebnis<()> {
-        self.korb_mit(id)?.loesche_endgueltig(id)
+        let korb = self.korb_mit(id)?;
+        let Some(ki) = self.ki_im_eintrag(id) else { return korb.loesche_endgueltig(id) };
+        let dort = korb.ordner().join(id).join(KI);
+        ablage::benenne_um(&ki, &dort).map_err(Fehler::datei(&ki))?;
+        korb.loesche_endgueltig(id).inspect_err(|_| {
+            // Lässt sich der Arbeitsbereich noch zurückholen, gehört auch das
+            // wieder an seinen Platz. Sonst nimmt es der nächste Versuch mit.
+            if korb.inhalt_von(id).is_some_and(|p| Arbeitsbereich::lies(&p).is_ok()) {
+                let _ = ablage::benenne_um(&dort, &ki);
+            }
+        })
+    }
+
+    /// Der Ordner der KI, der mit diesem Eintrag verschwindet: Darin liegt ein
+    /// lesbarer Arbeitsbereich, und keinen zweiten mit seiner Kennung gibt es.
+    fn ki_im_eintrag(&self, id: &str) -> Option<PathBuf> {
+        let korb = self.eigener_papierkorb();
+        let inhalt = Some(id).filter(|id| korb.enthaelt(id)).and_then(|id| korb.inhalt_von(id))?;
+        let bereich = Arbeitsbereich::lies(&inhalt).ok()?.angaben.id;
+        let ki = Kiordner::neu(self).ok()?.bereich(&bereich);
+        (ki.is_dir() && !self.kennt_bereich(&bereich, &|p| p == inhalt)).then_some(ki)
+    }
+
+    /// Ob es, außer in den Ordnern `ausser`, einen Arbeitsbereich mit dieser
+    /// Kennung gibt oder geben könnte, auch im Papierkorb. Was sich nicht lesen
+    /// lässt, gilt als dieser, solange nicht sicher ist, dass er es nicht ist.
+    pub fn kennt_bereich(&self, bereich: &Kennung, ausser: &dyn Fn(&Path) -> bool) -> bool {
+        let unterordner = |o: &Path| match fs::read_dir(o) {
+            Ok(l) => Ok(l.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>()),
+            Err(e) if e.kind() == ErrorKind::NotFound && o != self.wurzel => Ok(Vec::new()),
+            Err(e) => Err(e),
+        };
+        let alle = || -> std::io::Result<Vec<PathBuf>> {
+            let mut alle = unterordner(&self.wurzel)?;
+            for fach in unterordner(&self.eigener_papierkorb().ordner())? {
+                alle.extend(unterordner(&fach.join(INHALT))?);
+            }
+            Ok(alle)
+        };
+        // Ist etwa der Stick gerade fort, lässt sich nichts ausschließen.
+        let Ok(alle) = alle() else { return true };
+        alle.into_iter().filter(|p| !ausser(p)).any(|p| {
+            let datei = p.join(ARBEITSBEREICH_DATEI);
+            datei.exists()
+                && match Arbeitsbereich::lies(&p) {
+                    Ok(b) => b.angaben.id == *bereich,
+                    Err(_) => ablage::lies_text(&datei).map_or(true, |t| t.trim().is_empty() || t.contains(bereich.als_str())),
+                }
+        })
     }
 
     /// Leert alle Papierkörbe. Liefert, wie viele Einträge es waren.
@@ -461,6 +525,95 @@ mod tests {
         assert_eq!(daten.arbeitsbereich(&neu.angaben.id.to_string()).unwrap().angaben.name, "World of Empire");
         assert!(daten.papierkorb().unwrap().is_empty());
         assert!(matches!(daten.stelle_wieder_her(&eintrag), Err(Fehler::PapierkorbFehlt)));
+    }
+
+    /// Ein Arbeitsbereich mit einem Bericht der KI, schon im Papierkorb.
+    /// Liefert den Eintrag und den Ordner der KI.
+    fn weggeworfen(daten: &Datenordner, name: &str) -> (String, PathBuf) {
+        let welt = daten.lege_arbeitsbereich_an(name, Bereichsart::Welt).unwrap();
+        let ordner = Kiordner::neu(daten).unwrap();
+        ordner.schreibe_bytes(&ordner.auftraege(&welt.angaben.id).join("aktea00000001.json"), b"{}").unwrap();
+        (daten.loesche_arbeitsbereich(welt.angaben.id.als_str()).unwrap(), ordner.bereich(&welt.angaben.id))
+    }
+
+    fn mit_ki(daten: &Datenordner, id: &str) -> bool {
+        daten.papierkorb().unwrap().iter().find(|e| e.id == id).unwrap().mit_ki
+    }
+
+    #[test]
+    fn mit_dem_arbeitsbereich_verschwindet_was_die_ki_dazu_hat() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let ((eins, ki_eins), (zwei, ki_zwei)) = (weggeworfen(&daten, "Eins"), weggeworfen(&daten, "Zwei"));
+        // Einen Bereich, den hier niemand kennt, brachte ein anderes Gerät mit.
+        let fremd = ki_eins.with_file_name("fremder000001");
+        let profile = Kiordner::neu(&daten).unwrap().profile();
+        for o in [&fremd, &profile] {
+            fs::create_dir_all(o).unwrap();
+        }
+        assert!(ki_eins.is_dir() && mit_ki(&daten, &eins), "im Papierkorb bleibt alles, und die Rückfrage weiß davon");
+
+        // Wer ihn zurückholt, hat auch seine Berichte wieder.
+        let zurueck = daten.stelle_wieder_her(&eins).unwrap();
+        assert!(ki_eins.join("auftraege/aktea00000001.json").is_file());
+        let eins = daten.loesche_arbeitsbereich(Arbeitsbereich::lies(&zurueck).unwrap().angaben.id.als_str()).unwrap();
+
+        daten.loesche_endgueltig(&eins).unwrap();
+        assert!(!ki_eins.exists() && ki_zwei.is_dir());
+        assert_eq!(daten.leere_papierkorb().unwrap(), 1, "{zwei}");
+        assert!(!ki_zwei.exists() && fremd.is_dir() && profile.is_dir());
+        assert_eq!(fs::read_dir(tmp.path().join(ORDNER)).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn im_zweifel_bleibt_was_die_ki_hat() {
+        for fall in ["kaputt", "neuer", "Kopie", "beschädigte Kopie", "Kopie im Papierkorb", "ohne Angaben"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let daten = Datenordner::neu(tmp.path());
+            let (id, ki) = weggeworfen(&daten, "Welt");
+            let datei = daten.eigener_papierkorb().inhalt_von(&id).unwrap().join(ARBEITSBEREICH_DATEI);
+            let text = fs::read_to_string(&datei).unwrap();
+            let kopie = |ort: PathBuf, text: &str| {
+                fs::create_dir_all(&ort).unwrap();
+                fs::write(ort.join(ARBEITSBEREICH_DATEI), text).unwrap();
+            };
+            match fall {
+                "kaputt" => fs::write(&datei, format!("{text}\n=")).unwrap(),
+                "neuer" => fs::write(&datei, text.replace("formatversion = ", "formatversion = 9")).unwrap(),
+                "Kopie" => kopie(tmp.path().join("Welt - Kopie"), &text),
+                "beschädigte Kopie" => kopie(tmp.path().join("Welt - Kopie"), &format!("{text}\n=")),
+                "Kopie im Papierkorb" => kopie(tmp.path().join(ORDNER).join("eintrag000001").join(INHALT).join("Welt"), &text),
+                _ => fs::remove_file(&datei).unwrap(),
+            }
+            assert!(!mit_ki(&daten, &id), "{fall}");
+            daten.loesche_endgueltig(&id).unwrap();
+            assert!(ki.join("auftraege/aktea00000001.json").is_file(), "{fall}");
+            assert!(!tmp.path().join(ORDNER).join(&id).exists(), "{fall}: gelöscht wird der Eintrag trotzdem");
+        }
+    }
+
+    #[test]
+    fn klemmt_das_loeschen_bleibt_beides_beisammen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let (id, ki) = weggeworfen(&daten, "Welt");
+        // Ein anderes Programm hält einen Bericht offen: Der Ordner lässt sich nicht bewegen.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let offen = fs::OpenOptions::new().read(true).share_mode(1).open(ki.join("auftraege/aktea00000001.json")).unwrap();
+            assert!(daten.loesche_endgueltig(&id).is_err());
+            assert!(ki.join("auftraege/aktea00000001.json").is_file() && mit_ki(&daten, &id), "nichts ist geschehen");
+            drop(offen);
+            // Dasselbe mit der Datei, die den Arbeitsbereich beschreibt.
+            let datei = daten.eigener_papierkorb().inhalt_von(&id).unwrap().join(ARBEITSBEREICH_DATEI);
+            let offen = fs::OpenOptions::new().read(true).share_mode(1).open(datei).unwrap();
+            assert!(daten.loesche_endgueltig(&id).is_err());
+            assert!(mit_ki(&daten, &id), "was sich noch zurückholen lässt, behält seine Berichte");
+            drop(offen);
+        }
+        daten.loesche_endgueltig(&id).unwrap();
+        assert!(!ki.exists() && daten.papierkorb().unwrap().is_empty());
     }
 
     #[test]

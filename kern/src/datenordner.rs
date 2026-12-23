@@ -126,7 +126,7 @@ pub fn datenordner_in(wahl: &Path) -> PathBuf {
 /// Vergisst den selbst gewählten Datenordner. Ab dann gilt wieder der
 /// Standardordner in den Dokumenten.
 pub fn vergiss_datenort(merkdatei: &Path) -> Ergebnis<()> {
-    match fs::remove_file(merkdatei) {
+    match crate::platte::remove_file(merkdatei) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Fehler::datei(merkdatei)(e)),
         _ => Ok(()),
     }
@@ -254,7 +254,7 @@ impl Arbeitsbereich {
             return Ok(());
         };
         let ziel = freier_pfad(&eltern, &dateiname(&self.angaben.name), "");
-        fs::rename(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
+        crate::platte::rename(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
         self.ordner = ziel;
         Ok(())
     }
@@ -305,6 +305,10 @@ impl Datenordner {
         if name.is_empty() {
             return Err(Fehler::NameLeer);
         }
+        // Dort legt die KI ihre Dateien ab, und Windows unterscheidet Groß und Klein nicht.
+        if vergleichsform(&dateiname(&name)) == crate::ki::ordner::ORDNER {
+            return Err(Fehler::NameReserviert(name));
+        }
         let schon_da = self
             .arbeitsbereiche()?
             .iter()
@@ -353,7 +357,7 @@ impl Datenordner {
         let ordner = freier_pfad(&self.wurzel, &dateiname(&name), "");
         for unterordner in UNTERORDNER {
             let pfad = ordner.join(unterordner);
-            fs::create_dir_all(&pfad).map_err(Fehler::datei(&pfad))?;
+            crate::platte::create_dir_all(&pfad).map_err(Fehler::datei(&pfad))?;
         }
         let bereich = Arbeitsbereich {
             ordner,
@@ -373,7 +377,7 @@ impl Datenordner {
 
     /// Legt den Datenordner mit seiner Erkennungsdatei an, falls er fehlt.
     pub(crate) fn stelle_wurzel_sicher(&self) -> Ergebnis<()> {
-        fs::create_dir_all(&self.wurzel).map_err(Fehler::datei(&self.wurzel))?;
+        crate::platte::create_dir_all(&self.wurzel).map_err(Fehler::datei(&self.wurzel))?;
         let datei = self.wurzel.join(DATENORDNER_DATEI);
         if datei.is_file() {
             let unlesbar = |grund: String| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund };
@@ -613,5 +617,22 @@ mod tests {
         assert!(matches!(liste[1].ergebnis, Err(Fehler::EinstellungUnlesbar { .. })));
         assert!(matches!(liste[2].ergebnis, Err(Fehler::FormatZuNeu { gefunden: 99, .. })));
         assert_eq!(ablage::lies_text(&datei).unwrap(), text, "zu neue Daten bleiben unberührt");
+    }
+
+    #[test]
+    fn ki_verwaltung_ist_als_name_vergeben() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let id = welt.angaben.id.to_string();
+        for name in ["ki-verwaltung", "KI-Verwaltung", "  ki-verwaltung. ", "KI/Verwaltung"] {
+            let fehler = daten.lege_arbeitsbereich_an(name, Art::Welt).unwrap_err();
+            assert_eq!(fehler.art(), "name_reserviert", "{name}");
+            assert!(matches!(daten.aendere_arbeitsbereich(&id, name, Art::Welt, Default::default()), Err(Fehler::NameReserviert(_))), "{name}");
+        }
+        assert_eq!(daten.lege_arbeitsbereich_an("KI-Verwaltung", Art::Welt).unwrap_err().to_string(), "Den Namen „KI-Verwaltung“ braucht die App selbst. Wähle einen anderen.");
+        assert!(!tmp.path().join("ki-verwaltung").exists());
+        assert_eq!(daten.arbeitsbereiche().unwrap().len(), 1);
+        daten.lege_arbeitsbereich_an("KI Verwaltung", Art::Welt).unwrap();
     }
 }

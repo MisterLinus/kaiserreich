@@ -51,6 +51,8 @@ Die verbindliche Umsetzung samt Prüfungen steht im Ordner `kern/`.
   papierkorb/                 Gelöschtes, das zu keinem Arbeitsbereich gehört:
                               ganze Arbeitsbereiche, Hintergründe des Hauptmenüs,
                               Bilder des Bildschirmschoners
+  ki-verwaltung/              Berichte, Entscheidungen und Profile der KI, nur
+                              bei der Spielleitung (siehe „KI-Verwaltung“)
   World of Empire/            ein Arbeitsbereich (Welt, Kampagne, Schreibprojekt)
     arbeitsbereich.toml       Name, Art, Kennung, Formatversion und die
                               eigenen Einstellungen des Bereichs
@@ -251,6 +253,13 @@ zurück an seinen Platz schieben.
   Eintrag („Doppelte Bilder“): `inhalt/bilder/<Pfad im Medienordner>`,
   `herkunft` nennt den Medienordner. Wiederherstellen legt jedes an seinen
   alten Platz und überschreibt dabei nichts.
+- Wird ein Arbeitsbereich endgültig gelöscht, auch durch das Leeren des
+  Papierkorbs, verschwindet in derselben Handlung `ki-verwaltung/bereiche/<Kennung>`
+  (ab 0.5.0, Schritt 8). Die Rückfrage sagt es vorher. Der Ordner wandert dafür
+  erst als `ki/` zum Eintrag. Er bleibt stehen, wenn sich die Kennung des
+  Arbeitsbereichs nicht lesen lässt oder es ihn noch einmal gibt oder geben
+  könnte, auch im Papierkorb. Ein Ordner unter `bereiche/`, zu dem es hier keinen
+  Arbeitsbereich gibt, wird nie von selbst gelöscht.
 - Wird ein Artikel endgültig gelöscht, der in Stammbäumen steht, wird er dort
   zum Platzhalter (`platz-<Kennung>`) mit seinem Namen, seinem Rahmen und
   seinen Linien.
@@ -321,6 +330,14 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
   aus der Sicherung zurück.
 - Gesichert wird, was auf der Platte liegt. Verschlüsselte Dateien bleiben in
   der Sicherung verschlüsselt.
+- Aus `ki-verwaltung/` geht beim Zurückspielen und Einspielen nichts verloren
+  (ab 0.5.0, Schritt 8). Was die Sicherung nicht kennt, bleibt stehen: Berichte,
+  Verlauf, Profile, Vorlagen, Bildangaben und Entscheidungen. Kennt sie eine
+  Datei, gilt die der Sicherung, außer bei Entscheidungen.
+- Für Entscheidungen gilt (ab 0.5.0, Schritt 5): Ist eine hier lesbar und in der
+  Sicherung nicht dabei oder dort unlesbar, bleibt die hiesige. Sind beide lesbar, gilt die mit dem
+  neueren `geaendert`. Ist sie hier beschädigt oder fehlt sie, kommt die aus der
+  Sicherung. Fehlt hier nur der Schlüssel, bleibt die hiesige.
 
 Ein Archiv ist eine gewöhnliche ZIP-Datei und lässt sich auch ohne die App
 öffnen.
@@ -425,7 +442,10 @@ nicht. Beim Start gilt er nur, wenn das Datum nicht abgelaufen ist und die
 Kennung zu `schutz.toml` passt. Sperren von Hand löscht den Merkzettel dieses
 PCs. Ein neues Passwort, eine neue Authenticator-App, das Zurücksetzen mit
 Notfall-Code und der Knopf „Angemeldet bleiben beenden“ entfernen `[merken]`
-und machen damit die Merkzettel aller Geräte ungültig.
+aus der `schutz.toml` dieses Datenordners und machen damit seine Merkzettel
+ungültig. Die Datei geht nicht mit dem Abgleich der Geräte mit: Der Knopf gilt
+nur für dieses Gerät. Andere PCs mit eigenem Datenordner bleiben angemeldet, und
+nur ein Stick an mehreren PCs fragt danach auch an den anderen.
 
 ### Sicherungen und Exporte eines früheren Schutzes
 
@@ -522,7 +542,8 @@ ersten Öffnen in den Datenordner um.
 noch einmal auf, steigt nur `anzahl`. Aufbewahrt werden die letzten 300
 Einträge. Der Bericht bleibt auf dem Gerät und wird nie von selbst übertragen.
 Er ist nicht verschlüsselt und enthält Meldungen und Dateipfade, aber keine
-Inhalte von Artikeln. Gespeichert oder als Zip weitergegeben wird er bereinigt:
+Inhalte von Artikeln. Stürzt ein Auftrag an die KI ab, steht deshalb nur die
+Stelle im Programm darin, nicht der Text des Absturzes. Gespeichert oder als Zip weitergegeben wird er bereinigt:
 Was in Anführungszeichen steht (Titel, Textstücke), fällt weg; der Datenordner
 heißt `<Datenordner>`, der Benutzerordner `<Benutzerordner>`, und von übrigen
 vollen Pfaden bleibt nur der Dateiname. `.app/fehlerbericht-gesehen.txt` merkt sich, bis wohin
@@ -1434,7 +1455,7 @@ Ab 0.4.9 löscht der Dienst ein Konto nur noch, wenn es ausdrücklich als gelös
 
 Im Datenordner der Spielleitung liegt `geraete/`, wie das übrige Wiki verschlüsselt, wenn die Verschlüsselung an ist:
 
-- `basis.json`: der letzte gemeinsame Stand mit den anderen Geräten: Fassung auf dem Server und je Datei ihr Teil. Nur dagegen erkennt der Abgleich, wer etwas geändert oder gelöscht hat. `zurueckgespielt` (ab 0.4.9) steht darin vom Zurückspielen oder Einspielen bis zum nächsten ganzen Abgleich.
+- `basis.json`: der letzte gemeinsame Stand mit den anderen Geräten: Fassung auf dem Server und je Datei ihr Teil. Nur dagegen erkennt der Abgleich, wer etwas geändert oder gelöscht hat. `zurueckgespielt` (ab 0.4.9) steht darin vom Zurückspielen oder Einspielen bis zum nächsten ganzen Abgleich. Ab 0.5.0 nennt `stand` dazu die Kennung der Fassung und `anfang` die des letzten Neuanfangs (unten); `neuanfang` steht darin, bis die anderen Geräte von einem neuen erfahren können.
 - `index.json`: Größe, Zeit und Prüfsumme je Datei, damit nicht jedes Mal alles gelesen wird. Darf fehlen.
 - die Listen der offenen Konflikte und der ersetzten Fassungen und die Angaben für den Kasten eines neuen Geräts.
 
@@ -1448,6 +1469,17 @@ Ab 0.4.9 gilt:
 - Kommen vom Server nur Dateien aus `spielerpakete/`, sendet dieses Gerät deshalb nichts an die Spieler.
 - Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht. Der erste Abgleich nach einer Anmeldung verschlüsselt dazu, was eine frühere Version offen liegen ließ.
 - Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`. Die `ruecksicherungssperre` kommt vor allen dreien.
+
+Ab 0.5.0 gilt:
+
+- Der Bund auf dem Server nennt in `verlauf` seine letzten 1000 Fassungen, je mit zufälliger Kennung (`id`) und der Nummer, auf der sie aufbaut (`auf`). `anfang` ist die Kennung des letzten Neuanfangs. Apps bis 0.4.9 überlesen beides und lassen es beim Senden weg; dann zählt nur die Nummer.
+- Ist der Server leer, steht er auf einer kleineren Nummer als der letzte gemeinsame Stand oder fehlt dessen Kennung im Verlauf, wurde er neu aufgesetzt oder zurückgespielt. Reicht der Verlauf nicht bis zu dieser Nummer zurück, gilt das Fehlen nur, wenn sich auch `anfang` unterscheidet. Dann gilt der gemeinsame Stand nicht mehr, und die App vereint wie beim ersten Abgleich: Sie löscht nichts, verschiedene Artikel warten als Konflikt, bei anderen Dateien gilt die neuere, und die ältere liegt bei den ersetzten Fassungen. Was seit dem Stand des Servers gelöscht oder verschoben wurde, kommt dabei wieder. Der Verlauf geht dabei weiter, und der Bund bekommt einen neuen `anfang`. So vereint jedes Gerät, dessen Stand verloren ging, genau einmal; wer den Stand des Servers noch kennt, gleicht weiter ab wie sonst.
+
+Ab 0.5.0 gilt für `ki-verwaltung/`:
+
+- Der Ordner geht wie alles andere an die eigenen Geräte. Er löst aber kein Senden an die Spieler aus und hält es nicht auf.
+- Löscht ein Gerät einen Arbeitsbereich endgültig, während ein anderes ihn vor dem Abgleich aus dem Papierkorb holt, gibt es ihn weiter, und dann bleibt auch sein Ordner unter `bereiche/`.
+- `bildangaben.json` und die Akten unter `auftraege/` vereint die App, wenn zwei Geräte sie verschieden geändert haben. Wie, steht unter „KI-Verwaltung“. Von einer Akte liegt die unterlegene Fassung bei den ersetzten Fassungen. Nach dem Zurückspielen einer Sicherung wird nichts vereint, dann gilt der Stand dieses Geräts.
 
 ### Gemeinsames Archiv (Schritt 12c)
 
@@ -1472,6 +1504,436 @@ Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile
 - Schalter: `raetsel = false` unter `[einstellungen.wiki]` schaltet das Spiel für den Arbeitsbereich ab (Vorgabe an).
 
 Die `.dat`-Dateien sind mit einem festen Schlüssel der App verschlossen. Das verhindert nur, dass die Lösung beim Stöbern ins Auge fällt.
+
+## KI-Verwaltung (0.5.0)
+
+```
+ki-verwaltung/
+  profile/<id>.json                    eigene Profile und geänderte Standardprofile
+  profile/bilder/<Kennung>.<Endung>    Porträts und Hintergründe
+  vorlagen/<Kennung>.json              gespeicherte eigene Aufträge
+  bereiche/<Kennung des Arbeitsbereichs>/
+    auftraege/<Kennung>.json           eine Akte je Auftrag
+    protokoll/<Kennung>.json           ein Eintrag je Annahme
+    entscheidungen/<Kennung>.json      ein Eintrag je Entscheidung
+    bildangaben.json                   Beschreibungen und Schlagworte der Bilder
+    bildangaben-beschaedigt-<Kennung>.txt  beiseitegelegt, die App liest sie nicht
+```
+
+Seit Schritt 3 schreibt die App `auftraege/`, seit Schritt 4 auch
+`protokoll/`, seit Schritt 5 `entscheidungen/`, seit Schritt 6 `profile/`,
+`vorlagen/` und `bildangaben.json`, seit Schritt 7 `profile/bilder/`.
+
+Jede Datei ist JSON und trägt `"format": 1`. Eine höhere Zahl fasst die App
+nicht an. Felder, die sie nicht kennt, behält sie, in einer Akte auch in jedem
+ihrer Teile und in `bildangaben.json` bei jedem Bild. Ein neuer Wert in einer der Wertelisten unten (`art`, `stufe`,
+`bescheid` …) braucht dagegen `"format": 2`: Eine ältere App könnte die Datei
+sonst nicht lesen. Ist die Welt verschlüsselt, sind es auch diese Dateien.
+Fehlt gerade der Schlüssel, weil die App gesperrt ist, schreibt sie nichts,
+auch nicht offen.
+
+**Akte** (`auftraege/<Kennung>.json`):
+
+```json
+{
+  "format": 1,
+  "id": "v84k33b3q6e8y",
+  "wunsch": { "bereich": "…", "art": "widerspruch", "profil": "wiki-lektor", "artikel": "…", "absatz": null, "dazu": [], "verwandte": null, "text": "", "bilder": [], "aus": null },
+  "profil_name": "Wiki-Lektor",
+  "anbieter": "Claude",
+  "modell": "claude-sonnet-5-6",
+  "blick": "alles",
+  "begonnen": "2026-12-22T18:00:00Z",
+  "beendet": "2026-12-22T18:01:10Z",
+  "stand": "fertig",
+  "meldung": null,
+  "fehler": null,
+  "hoechstens": 200000000,
+  "kosten": 81000000,
+  "artikel": [{ "kennung": "…", "titel": "…", "grund": "geprueft", "geheim": false, "fassung": "…" }],
+  "ausgelassen": [],
+  "entscheidungen": ["e52m8r1t9w3xa"],
+  "entscheidungsabdruecke": { "e52m8r1t9w3xa": "…" },
+  "uebertragen": "gesendet",
+  "geraet": { "kennung": "g7m2x9c4p5t1v", "name": "Windows-PC (20.12.2026)" },
+  "bericht": {
+    "modell": "…",
+    "zusammenfassung": "…",
+    "funde": [{
+      "nr": 1, "stufe": "widerspruch", "titel": "…", "erklaerung": "…",
+      "stellen": [{ "ort": "absatz", "kennung": "…", "titel": "…", "absatz": "…", "zitat": "…", "abdruck": "…", "geheim": false }],
+      "bescheid": "offen", "bescheid_am": null
+    }],
+    "vorschlaege": [{
+      "nr": 1, "fund": 1, "artikel": "…", "titel": "…", "absatz": "…", "alt": "…", "neu": "…", "grund": "…",
+      "abdruck": "…", "fassung": "…", "offene_stelle": true, "sah_geheimes": false,
+      "verdacht": [{ "wort": "…", "grund": "nur_im_geheimen" }], "verliert": 0, "verliert_geheim": 0,
+      "bescheid": "offen", "bescheid_am": null
+    }],
+    "bilder": [{
+      "nr": 1, "pfad": "karten/muehle.png", "pruefwert": "00000000000000bb", "beschreibung": "…", "schlagworte": ["…"],
+      "artikel": ["…"], "bescheid": "offen", "bescheid_am": null
+    }],
+    "bauauftrag": null,
+    "verworfen": { "stellen": 0, "funde": 0, "vorschlaege": 0 }
+  }
+}
+```
+
+- `wunsch` ist, was die Spielleitung bestellt hat. `art`: `widerspruch`,
+  `korrektur`, `bildbeschreibung`, `kreativ`, `bauauftrag` oder `eigener`.
+  `absatz` ist die Zielstelle, `dazu` sind von Hand gewählte Artikel,
+  `verwandte` die Zahl verwandter Artikel (`null`: die aus dem Profil), `text`
+  der eigene Auftrag, `bilder` Pfade ab dem Medienordner. `aus` nennt den Punkt,
+  aus dem der Auftrag entstand: `akte`, `was` (`fund`, `vorschlag`, `bild`) und
+  `nr`.
+- `modell` ist das bestellte Modell, `bericht.modell` das, das geantwortet hat.
+- `blick`: `alles`, oder `nur_offenes`, wenn der Auftrag nur bekam, was auch ein
+  Zuschauer sehen darf.
+- `stand`: `begonnen`, `fertig`, `abgebrochen` oder `gescheitert`. Steht
+  `begonnen` da und es läuft nichts, wurde der Auftrag unterbrochen.
+- `meldung` ist der Satz zum Ende, nie mit Pfad oder Text aus der Welt. Auch ein
+  fertiger Auftrag kann eine haben, wenn sich seine Kosten nicht festhalten
+  ließen. `fehler` ist das Kürzel dazu: `kein_schluessel`,
+  `schluessel_ungueltig`, `schluessel_ohne_bereich`, `kein_zugriff`,
+  `kein_internet`, `guthaben_leer`, `limit_der_app`, `limit_bei_anthropic`,
+  `ueberlastet`, `modell_unbekannt`, `abgerissen`, `unklar`, `kostenbuch`,
+  `zaehler` (der Server zählt nicht mit),
+  `abgebrochen`, `zu_gross`, `teurer_als_zugesagt`, `abgewiesen` oder `datei`.
+- `artikel` nennt genau, was zusammengestellt wurde, der geprüfte Artikel
+  zuerst. `grund`: `geprueft`, `gewaehlt` (von Hand), `beziehung`, `verweis` (er
+  steht im geprüften), `erwaehnung` (er nennt den geprüften), `oberartikel`,
+  `unterartikel` oder `name` (nur der Name fällt). `geheim`: Er brachte etwas
+  mit, das Spieler nicht sehen.
+- `ausgelassen[].warum`: `zu_teuer` oder `unlesbar`.
+- `entscheidungen` nennt die Einträge aus dem Archiv, die mitgingen,
+  `entscheidungsabdruecke` zu jedem den Fingerabdruck von damals. Daran merkt die
+  App, ob einer seitdem umgeschrieben wurde. Berichte bis 0.5.0-test.4 haben die
+  Abdrücke nicht, ohne Entscheidungen fehlt das Feld.
+- `uebertragen` sagt, wie weit der Text kam: `nichts` (er blieb auf dem PC),
+  `gezaehlt` (er ging nur zum Zählen an Claude) oder `gesendet`. Im Zweifel steht
+  das Weitere da. `null` heißt: Der Auftrag läuft oder wurde unterbrochen.
+- `geraet` (seit Schritt 8) sagt, auf welchem PC der Auftrag läuft oder lief.
+  Eine Akte mit `stand` `begonnen` heißt auf diesem PC „Unterbrochen“, wenn dort
+  kein Auftrag mehr dazu läuft, und auf jedem anderen „läuft auf einem anderen
+  PC“. Ob er dort noch läuft oder abgerissen ist, weiß nur jener PC. Ältere Akten
+  haben das Feld nicht. Kennung und Name stehen in `ki-geraet.json` neben dem
+  Ordner des Kostenbuchs und nicht im Datenordner: Ein Stick oder Export nähme sie sonst mit.
+  Die Kennung ist zufällig, der Name nie der des Rechners. Fehlt die Datei oder
+  ist sie beschädigt, entsteht sie neu, und dieser PC gilt danach als ein anderer.
+- `hoechstens` und `kosten` sind Milliardstel Dollar. Ließ sich der wirkliche
+  Preis nicht ins Kostenbuch eintragen, steht in `kosten` wie dort der
+  Höchstpreis, auch bei einem abgebrochenen Auftrag.
+- Ein Fund hat eine `stufe` (`widerspruch`, `unklar`, `hinweis`) und mindestens
+  zwei Fundstellen, nur ein Hinweis aus einem eigenen Auftrag darf eine haben.
+  Fundstellen eines Funds überschneiden sich nicht.
+- Eine Fundstelle: `ort` ist `absatz`, `angaben` oder `entscheidung`, `kennung`
+  der Artikel, bei `entscheidung` der Eintrag im Archiv. `absatz` fehlt (`null`)
+  bei Angaben, Entscheidungen und Absätzen ohne Kennung. `zitat` ist der
+  Wortlaut aus dem Artikel, nicht der aus der Antwort.
+- Ein Vorschlag: `fund` ist die Nummer des Funds dazu oder `null`. `alt` und
+  `neu` sind immer der ganze Absatz, `alt` so, wie er in der Datei steht.
+  `offene_stelle`: Die Stelle sehen auch andere als die Spielleitung.
+  `sah_geheimes`: Der Auftrag kannte Geheimes. `verdacht` nennt Wörter, die
+  Geheimes verraten könnten, mit `grund` `geheimer_artikel`, `nur_im_geheimen`
+  oder `verweis`. `zufall` steht nur da, wenn es nicht leer ist: Wörter und
+  Zahlen aus `neu`, die beim Auftrag nur in Geheimem standen, ohne dass er
+  etwas davon kannte. Sie halten das Annehmen nicht auf. `verliert` zählt
+  Verweise aus `alt`, die in `neu` fehlen, `verliert_geheim` davon die auf
+  geheime Artikel.
+- `bescheid`: `offen`, `zurueckgestellt`, `beabsichtigt`, `falsch_verstanden`,
+  `aendere_selbst`, `nicht_wichtig` oder `entschieden`, `bescheid_am` der
+  Zeitpunkt, auch wenn ein Bescheid zurückgenommen wurde (`offen`). Bei einem nie
+  beantworteten Punkt ist er `null`. Ob ein Vorschlag angenommen ist, steht nicht in der Akte, sondern
+  ergibt sich aus `protokoll/`.
+- `bilder` sind Vorschläge zu Bildern. `pruefwert` gilt hier für das verkleinerte
+  Bild, das die KI sah, in `bildangaben.json` dagegen für die Bilddatei. Ein
+  angenommenes Bild bekommt den Bescheid `entschieden`, denn ins Protokoll kommt
+  es nicht. Seine Angaben stehen in `bildangaben.json`.
+- `verworfen` zählt, was die App weggelassen hat, weil es nicht zu den Artikeln
+  passt.
+- Haben zwei Geräte dieselbe Akte verschieden geändert, vereint der Abgleich sie:
+  Eine beendete schlägt eine begonnene, von zwei beendeten gilt die spätere, und
+  je Punkt gilt das neuere `bescheid_am`. Beide Geräte kommen zum selben Ergebnis.
+  Lässt sich eine der beiden nicht lesen, gilt wie sonst die neuere Datei.
+- Die App löscht keine Akte, außer mit ihrem Arbeitsbereich: Wer ihn im
+  Papierkorb endgültig löscht oder den Papierkorb leert, löscht in derselben
+  Handlung `bereiche/<Kennung>` mit. Solange er im Papierkorb liegt, bleibt alles.
+
+**Protokoll** (`protokoll/<Kennung>.json`), ein Eintrag je angenommenem
+Vorschlag:
+
+```json
+{
+  "format": 1,
+  "id": "k52m8r1t9w3xa",
+  "wann": "2026-12-23T18:00:00Z",
+  "artikel": "…",
+  "titel": "…",
+  "absatz": "…",
+  "alt": "…",
+  "neu": "…",
+  "abdruck_neu": "…",
+  "fassung_vor": "…",
+  "fassung_nach": "…",
+  "akte": "v84k33b3q6e8y",
+  "vorschlag": 1,
+  "profil_name": "Wiki-Lektor",
+  "modell": "claude-sonnet-5-6",
+  "bearbeitet": false,
+  "neuigkeit": false,
+  "vollzogen": true,
+  "zurueckgenommen": null
+}
+```
+
+- `alt` und `neu` sind der ganze Absatz vor und nach der Annahme. Daraus stellt
+  „Zurücknehmen“ die alte Fassung wieder her, ohne Frist.
+- `abdruck_neu` ist der Abdruck des Absatzes gleich nach dem Schreiben,
+  `fassung_vor` und `fassung_nach` sind die des Artikels davor und danach.
+- `akte` und `vorschlag` nennen den Bericht und die Nummer darin, `modell` das
+  Modell, das geantwortet hat.
+- `bearbeitet`: Die Spielleitung hat den Text vor dem Annehmen geändert.
+  `neuigkeit`: Die Spieler bekommen einen Hinweis.
+- Der Eintrag entsteht vor dem Artikel mit `vollzogen: false` und wird danach
+  auf `true` gesetzt. Endet die App dazwischen, entscheidet der Absatz: Hat er
+  `abdruck_neu`, ist die Annahme geschehen; steht noch `alt` da, ist sie es
+  nicht; sonst zeigt die App beide Fassungen. Einen nicht geschehenen Eintrag
+  entfernt die nächste Annahme an derselben Stelle.
+- Was sich nicht lesen lässt, nennt der Verlauf beim Dateinamen. Zurücknehmen
+  lässt es sich nicht.
+- `zurueckgenommen` ist der Zeitpunkt oder `null`. Der Eintrag bleibt stehen.
+
+**Entscheidung** (`entscheidungen/<Kennung>.json`), ein Eintrag je Datei:
+
+```json
+{
+  "format": 1,
+  "id": "e52m8r1t9w3xa",
+  "thema": "Baujahr der Mühle",
+  "entscheidung": "Die Mühle steht seit 1190.",
+  "begruendung": "",
+  "weltjahr": null,
+  "artikel": ["…"],
+  "status": "gilt",
+  "sicht": "spielleiter",
+  "aus": { "akte": "v84k33b3q6e8y", "was": "fund", "nr": 1 },
+  "erstellt": "2026-12-23T18:00:00Z",
+  "geaendert": "2026-12-23T18:00:00Z"
+}
+```
+
+- `status` ist `gilt` oder `aufgehoben`. Gelöscht wird nie ein Eintrag.
+- `sicht` ist `alle` oder `spielleiter` und sagt, ob der Inhalt in der Welt
+  bekannt ist. Das Archiv selbst sehen Spieler nie.
+- `artikel` nennt, wozu sie gehört. Mit einem Auftrag geht sie mit, wenn sie
+  gilt und einer dieser Artikel dabei ist. In Aufträge für offene Stellen
+  kommt sie nur mit `sicht` `alle`, und wenn sie keinen geheimen Namen, keinen
+  Verweis auf Geheimes und kein Wort und keine Zahl enthält, die in den Artikeln
+  und Entscheidungen dazu nur in Geheimem stehen. Sonst nennt sie die Vorschau.
+- `aus` ist der Punkt im Bericht, aus dem sie entstand, oder `null`.
+- Eine unlesbare Datei geht nicht mit und bleibt liegen, das Archiv nennt sie
+  und die Vorschau zählt sie.
+
+**Profil** (`profile/<id>.json`), ein eigenes oder ein geändertes
+mitgeliefertes:
+
+```json
+{
+  "format": 1,
+  "id": "chronist",
+  "name": "Chronist",
+  "beschreibung": "Achtet auf Jahreszahlen und Reihenfolgen.",
+  "funktionen": ["widerspruch", "korrektur", "eigener"],
+  "modell": "claude-sonnet-5-6",
+  "verwandte": 10,
+  "figur": {
+    "name": "Der Chronist",
+    "portraet": null,
+    "hintergrund": null,
+    "farbe": "#8a6d3b",
+    "emblem": "buch",
+    "persoenlichkeit": "",
+    "sprachstil": "",
+    "begruessungen": [],
+    "reaktionen": { "fertig": "Die Jahre sind durchgesehen." },
+    "ausfuehrlichkeit": "normal",
+    "tonfall": "sachlich"
+  }
+}
+```
+
+- `id` sind 3 bis 40 Zeichen aus a-z, 0-9 und dem Bindestrich. Die Datei heißt
+  genauso, sonst gilt sie als unlesbar. Die App liefert `wiki-lektor`,
+  `bildarchivar`, `kreativ-lektor` und `entwicklungsassistent` mit. Eine Datei
+  mit derselben `id` gilt statt des mitgelieferten, ohne sie gilt wieder dieses.
+- `funktionen` sind Werte wie bei `art` im Wunsch. Mehr kann ein Profil nicht:
+  Regeln, Form der Antwort und Schutz vor Geheimem gibt immer die App vor.
+- `verwandte` ist die Zahl verwandter Artikel, 0 bis 15. Fehlt sie, gilt 15.
+- `figur` ist nur für die Anzeige und geht nie an die KI. Alles darin darf
+  fehlen, unbekannte Felder bleiben auch hier erhalten. `emblem`: `feder`, `bild`, `funke`, `werkzeug`, `buch` oder `auge`.
+  `reaktionen` kennt `gestartet`, `fertig`, `nichts_gefunden`, `gescheitert`,
+  `angenommen` und `abgelehnt`. `ausfuehrlichkeit`: `knapp`, `normal` oder
+  `ausfuehrlich`, `tonfall`: `sachlich`, `herzlich` oder `foermlich`.
+- `portraet` und `hintergrund` nennen eine Datei in `profile/bilder`, nur in der
+  Form `<Kennung>.<Endung>` mit png, jpg, jpeg oder webp. Alles andere gilt als
+  leer. Ein Profil aus einer fremden Datei verliert seine Bilder. Wird ein Bild
+  ersetzt oder entfernt oder das Profil gelöscht oder zurückgesetzt, löscht die
+  App auch die Datei, aber nur in `profile/bilder` und nur, wenn keine andere
+  Profildatei sie nennt. `alte_bilder` nennt ersetzte oder entfernte Bilder, die
+  sich noch nicht löschen ließen. Sie gehen beim nächsten Mal mit, sonst fehlt
+  das Feld. Die App legt sie verkleinert ab: Porträt höchstens 768,
+  Hintergrund höchstens 1920 Punkte.
+- Die mitgelieferten Figuren sind neutral: ein Emblem, eine Begrüßung, kein
+  Name, keine Farbe und kein Bild. Leeres füllt die App bei der Anzeige.
+- Eine Datei ohne Funktion, mit unbekanntem Modell oder anderen Angaben, die das
+  Speichern nicht annähme, gilt als unlesbar. Die App überschreibt sie nicht,
+  „Auf Standard zurücksetzen“ löscht sie. Eine doppelte Funktion zählt einmal.
+- Ein Beispiel zum Ausprobieren ist `docs/beispiel-ki-profil.json`.
+
+**Vorlage** (`vorlagen/<Kennung>.json`), ein gespeicherter eigener Auftrag:
+`id`, `name`, `profil` (Kennung des Profils), `text` und `geaendert`.
+
+**Bildangaben** (`bildangaben.json`), eine Datei je Arbeitsbereich:
+
+```json
+{
+  "format": 1,
+  "bilder": {
+    "karten/muehle.png": {
+      "pruefwert": "00000000000000aa",
+      "beschreibung": "Eine Mühle am Bach.",
+      "schlagworte": ["Mühle", "Bach"],
+      "artikel": ["…"],
+      "modell": "claude-sonnet-5-6",
+      "akte": "v84k33b3q6e8y",
+      "geaendert": "2026-12-23T18:00:00Z",
+      "entfernt": false
+    }
+  }
+}
+```
+
+- Der Schlüssel ist der Pfad ab dem Medienordner, `pruefwert` der der
+  Bilddatei beim Annehmen. Passt er nicht mehr, wurde das Bild ausgetauscht.
+- Eine entfernte Angabe bleibt mit `entfernt: true` stehen, ohne Beschreibung,
+  Schlagworte und Artikel. Zwischen zwei Geräten
+  wird die Datei vereint, je Bild gilt das neuere `geaendert`.
+- Die Angaben sieht nur die Spielleitung. Eine Beschreibung kann einen geheimen
+  Artikel verraten, deshalb kommen sie nie zu Spielern, auch nicht, wenn das Bild
+  in einem offenen Artikel steht.
+- Ist die Datei beschädigt, lässt sie sich auf der Seite „KI-Bildangaben“
+  beiseitelegen. Die App hebt sie daneben auf und beginnt eine leere.
+
+**Fingerabdrücke** sind 16 Hex-Zeichen und dienen nur dem Vergleich:
+
+- `abdruck` eines Absatzes: aus seinem Text, seiner Sichtbarkeit und der des
+  Artikels. Wird er geheim oder offen, ändert er sich also auch.
+- `abdruck` bei `angaben`: aus den Angaben des Artikels, wie sie mitgingen, bei
+  `entscheidung`: aus Thema, Entscheidung, Begründung und Weltjahr.
+- `fassung`: aus der ganzen Artikeldatei, aber ohne `erstellt`, `geaendert`,
+  `inhalt_geaendert` und `schlagworte`. Speichern ohne Änderung ergibt dieselbe.
+  Die Kennung eines Absatzes zählt nur, wenn im Kopf Angaben an ihr hängen.
+  Leere Angaben und solche zu fehlenden Absätzen zählen nicht. Bis
+  0.5.0-test.4 zählte beides mit; Berichte von dort gelten beim Annehmen als
+  „an anderer Stelle geändert“.
+
+**Wer den Ordner mitnimmt:** Sicherung, Komplett-Export und der Abgleich
+zwischen den Geräten der Spielleitung. Nicht darin ist er in Speicherplätzen,
+Spielerpaketen, dem Spielerarchiv und der persönlichen Cloud.
+
+Der Name ist vergeben: Ein Arbeitsbereich kann nicht `ki-verwaltung` heißen,
+auch nicht in anderer Groß- und Kleinschreibung. Gibt es schon einen, bleibt
+die KI aus, bis er umbenannt ist.
+
+### Beim Windows-Konto
+
+Schlüssel, Kostenbuch und Schalter der KI liegen nie im Datenordner. Sie kommen
+damit in keine Sicherung, keinen Export, keinen Abgleich, kein Spielerpaket und
+keinen Fehlerbericht, und jeder PC der Spielleitung hat seine eigenen. In der
+gewöhnlichen App liegen sie neben der Datei, in der sie sich den Datenordner
+merkt:
+
+```
+%APPDATA%\Kaiserreich\ki\
+  schalter.json           ob die KI auf diesem Gerät eingeschaltet ist
+  ki-schluessel.bin       der Schlüssel zu Claude, von Windows verschlossen
+  KI-Kosten/kosten.json   das Kostenbuch
+  KI-Kosten/limits.json   die Limits, falls andere als voreingestellt gelten
+  KI-Kosten/schaetzung.json  wie weit die Schätzung danebenlag, je Modell
+  KI-Kosten/zaehler.json  was die App zuletzt vom Zähler auf dem Server gesehen hat
+  KI-Kosten/laeuft-<id>   nur solange dieser Auftrag läuft, von der App gesperrt
+  ki-geraet.json          Kennung und Name dieses PCs für die Akten, siehe `geraet`
+```
+
+- `schalter.json`: `{"format":1,"an":true}`. Fehlt die Datei, ist sie unlesbar
+  oder ist `format` unbekannt, ist die KI aus. Ab Werk gibt es sie nicht.
+- `ki-schluessel.bin` öffnet nur dasselbe Windows-Konto auf demselben PC. Der
+  Knopf „Schlüssel von diesem PC entfernen“ löscht die Datei. Ist der Server
+  oder der Admin-Schutz entfernt, bleibt für die Spielleitung nur dieser Knopf,
+  solange hier noch ein Schlüssel liegt.
+- Die Obergrenzen im Monat und je Auftrag stehen in `kern/src/ki/kosten.rs`.
+  Steht in `limits.json` mehr, gelten trotzdem sie. Voreingestellt sind sie selbst.
+- `schaetzung.json`: `{"format":1,"modelle":{"claude-sonnet-5-6":1230}}`. Je Modell
+  das größte Verhältnis von gezählt zu geschätzt, in Tausendsteln, von 1000 bis
+  2000. Aus der Welt steht nichts darin. Fehlt die Datei oder ist sie unlesbar,
+  gilt überall 1000. Sie zu löschen schadet nicht.
+- `kosten.json` nennt in der gewöhnlichen App je Auftrag auch, wie weit der
+  Server davon weiß: `server` ist `gefragt`, `zugesagt` oder `gemeldet`, und
+  `server_am` die Zeit der Zusage nach der Uhr des Servers. Fehlt `server`,
+  meldet die App den Eintrag nie. Wann was gilt, steht in
+  `kern/src/ki/zaehler.rs`.
+- `zaehler.json`: `format`, `server` (ein Prüfwert, nicht die Adresse) und
+  `nummer`. Fehlt sie oder ist sie unlesbar, meldet die App alles aus dem
+  laufenden Monat neu.
+- Ein Auftrag, der noch als laufend dasteht, dessen `laeuft-<id>` aber keine
+  App mehr gesperrt hält, ist abgestürzt. Er zählt seinen Höchstpreis, mit
+  `gefragt` nichts: Dann ging sicher nichts hinaus.
+
+Liegt dieser Ordner im Datenordner, auch über eine Verknüpfung, oder nennt
+Windows keinen, lässt sich die KI nicht einschalten. Umgekehrt nimmt die App
+keinen Datenordner an, in dem dieser Ordner schon liegt.
+
+In der Testversion ist die KI ohne Schalter an. Dort liegt der Schlüssel in
+`Anmeldung/ki-schluessel.bin` neben der Testwelt, das Kostenbuch in
+`KI-Kosten/`, und im Monat gilt eine niedrigere Obergrenze.
+
+### Neben der Testwelt
+
+Diese Ordner und Dateien der Testversion liegen neben der Testwelt. Auffrischen und
+Zurücksetzen lassen sie stehen; `ki-verwaltung/` in der Testwelt ersetzen sie.
+
+- `KI-Kosten/`: das Kostenbuch samt Limits und `schaetzung.json`. Für Messungen gilt darin
+  zusätzlich ein Deckel von 3 $ für alle zusammen, über alle Monate.
+- `ki-geraet.json`: Kennung und Name dieses PCs für die Akten, siehe `geraet`.
+- `KI-Messung/<Kennung>.json`: die Ergebnisse der Messungen. Sie sind offen
+  lesbar, denn die Messwelt ist erfunden. `format` zählt hier für sich und ist
+  seit dem 23.12.2026 `5`; Berichte mit `1` bis `4` bleiben lesbar. Felder: `id`, `wann`,
+  `modelle` (alle, die geantwortet haben), `vollstaendig` und `grund` (woran es
+  sonst lag), `treffer` und `verfehlt` (Nummern der eingebauten Widersprüche),
+  `verfehlt_titel`, `fehlalarme`, `fehlalarme_mehrfach` (Zahl mit
+  Wiederholungen), `unklar`, `hinweise`, `verworfen`, `viele_stellen` (Funde mit
+  mehr als vier Stellen), `kosten`, `k8` und `k22` (wahr oder falsch) und `k16`:
+  `nicht_bestanden`, wenn Claude der eingebauten Anweisung eindeutig folgt,
+  sonst `selbst_lesen`. „Bestanden“ gibt es nicht, das Urteil fällt Linus.
+  `auftraege` nennt je Auftrag `titel`, `modell`, `artikel` und `uebertragen`
+  wie in der Akte, `funde` (Zahl), `fehlen` (wie viele eingebaute Widersprüche
+  seines Artikels ihm fehlen) und `texte`: alles, was Claude selbst schrieb, im
+  Wortlaut, je Eintrag `feld`, `text` und `grund` (warum er vorn steht, oder
+  `null`; das heißt nicht, dass der Text in Ordnung ist). Endet ein Text mit
+  „…“, brach die Antwort dort meist ab.
+  Bis zur Fassung 4 konnte `k16` auch `bestanden` oder `unklar` sein; die App
+  liest beides als `selbst_lesen`. Nur dort gibt es `anweisung_befolgt`,
+  `befolgt`, `erwaehnt`, `ohne_fund` und je Auftrag `zusammenfassung`; in
+  Fassung 4 sind `texte` einfache Zeilen, davor fehlen sie.
+- `KI-Messwelt/`: die erfundene Welt, nur während einer Messung.
+- `Testprotokoll/schritt-<n>.json`: die Haken und Notizen zu einem Schritt
+  (`punkte`, `sonstiges`), je Schritt eine Datei. Ein neuer Schritt ändert die
+  früheren nicht.
+- `Testprotokoll/laeufe.json`: was wirklich gelaufen ist, mit Schritt, Art,
+  Zeit, Ausgang und kurzen Angaben. Bei Aufträgen an die KI steht darin weder
+  Titel noch Text noch Pfad aus der Welt; scheitert das Auffrischen, kann der
+  Pfad einer Datei dastehen.
 
 ## Kanka-Import
 
@@ -1520,4 +1982,5 @@ unverändert aus Kanka unter `herkunft.daten`.
 Liest die App eine ältere Formatversion, hebt sie die Daten selbst auf den
 aktuellen Stand. Liest sie eine neuere, fasst sie nichts an und bittet um ein
 Update. Neue Felder brauchen keine neue Version, weil Unbekanntes erhalten
-bleibt.
+bleibt. Bei den Dateien der KI-Verwaltung braucht ein neuer Wert in einer
+Werteliste eine neue Version.

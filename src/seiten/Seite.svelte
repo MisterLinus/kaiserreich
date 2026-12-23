@@ -14,6 +14,7 @@
   import Praesentationen from "./Praesentationen.svelte";
   import Praesentationsseite from "./Praesentationsseite.svelte";
   import Sprecherseite from "./Sprecherseite.svelte";
+  import Kiseite from "./Kiseite.svelte";
   import Listenseite from "./Listenseite.svelte";
   import Stammbaumseite from "./Stammbaumseite.svelte";
   import Historikseite from "./Historikseite.svelte";
@@ -44,7 +45,7 @@
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" ? "breit" : "");
+  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -105,6 +106,8 @@
     {#key seite}<Doppelseite bereich={wiki.bereich} kennung={wiki.kennung} />{/key}
   {:else if wiki?.art === "kankaabgleich"}
     <Kankaabgleich bereich={wiki.bereich} />
+  {:else if wiki?.art === "ki"}
+    {#key seite}<Kiseite bereich={wiki.bereich} unter={wiki.unter} />{/key}
   {:else if wiki?.art === "suche"}
     <Suchseite bereich={wiki.bereich} anfangstext={wiki.text} />
   {:else}

@@ -49,8 +49,18 @@
       ? "Kaiserreich"
       : z.gesperrt
         ? "Kaiserreich – Anmeldung"
-        : `Kaiserreich – ${z.ansicht === "menue" ? "Hauptmenü" : seitentitel(f.aktiveSeite, z.bereiche)}`,
+        : `Kaiserreich – ${z.ansicht === "menue" ? "Hauptmenü" : seitentitel(f.aktiveSeite, z.bereiche, z.mitKi)}`,
   );
+
+  // Das Testprotokoll liegt außerhalb der App und führt von dort zu einer Karte.
+  $effect(() => {
+    const beiZiel = (e: Event) => {
+      if (z.mitKi) z.oeffneEinstellungen((e as CustomEvent<string>).detail);
+      else z.melde("Das geht nur angemeldet und nicht in der Spieleransicht.", null, "info");
+    };
+    window.addEventListener("kaiserreich-einstellung", beiZiel);
+    return () => window.removeEventListener("kaiserreich-einstellung", beiZiel);
+  });
 
   // Merkt sich kurz nach jeder Änderung, welche Tabs offen sind.
   $effect(() => {
@@ -321,7 +331,7 @@
     {#if z.notiz}
       <!-- Schwebt unten, damit beim Erscheinen nichts verrutscht. -->
       <div class="meldungsleiste notiz" data-testid="notiz">
-        <Hinweis art="erfolg">{z.notiz}</Hinweis>
+        <Hinweis art={z.notizArt}>{z.notiz}</Hinweis>
         {#if z.notizZiel}
           <Knopf art="haupt" onclick={() => ((z.notiz = null), z.notizZiel?.tu())}>{z.notizZiel.text}</Knopf>
         {:else if z.verlauf.naechsterZurueck && !z.notiz.startsWith("Rückgängig")}
@@ -429,7 +439,7 @@
           >
             <Tableiste {index} />
             {#each bereich.tabs as tab (tab.nr)}
-              <div class="inhalt" role="tabpanel" data-welt={bereichDerSeite(tab.seite)} aria-label={seitentitel(tab.seite, z.bereiche)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
+              <div class="inhalt" role="tabpanel" data-welt={bereichDerSeite(tab.seite)} aria-label={seitentitel(tab.seite, z.bereiche, z.mitKi)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
                 {#if z.seitensuche && tab.nr === bereich.aktiv && (f.fokus === index || !f.geteilt)}
                   <Seitensuche
                     wurzel={() => document.querySelector<HTMLElement>(`[data-bereich="${index}"] > .inhalt:not([hidden]) > .seite`)}
@@ -468,7 +478,7 @@
 <style>
   .ladebalken {
     position: fixed;
-    top: 0;
+    top: var(--testband);
     left: 0;
     right: 0;
     z-index: 50;
@@ -495,7 +505,7 @@
   }
   .schleier {
     position: fixed;
-    inset: 0;
+    inset: var(--testband) 0 0 0;
     z-index: 50;
     display: flex;
     justify-content: center;
@@ -515,7 +525,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: calc(100vh - var(--testband));
     overflow: hidden;
   }
   .meldung {

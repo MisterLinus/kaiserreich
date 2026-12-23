@@ -81,6 +81,9 @@ import {
   type Tastenkuerzel,
   ladeSchutz,
   ladeFeedback,
+  ladeKiauftraege,
+  ladeKischalter,
+  type Kischalter,
   ladeSpielerlage,
   holeEinspielergebnis,
   ladeFehlerbericht,
@@ -117,8 +120,9 @@ export class Zustand {
   fehler = $state<string | null>(null);
   /** Kurze Meldung über etwas, das gerade nicht geklappt hat. */
   meldung = $state<string | null>(null);
-  /** Kurze Nachricht über etwas, das geklappt hat, etwa „Rückgängig: …“. */
+  /** Kurze Nachricht, meist über etwas, das geklappt hat, etwa „Rückgängig: …“. */
   notiz = $state<string | null>(null);
+  notizArt = $state<"erfolg" | "info" | "fehler">("erfolg");
   /** Was ein Klick auf die Nachricht öffnet (0.4.3), etwa die Liste des Feedbacks. */
   notizZiel = $state<{ text: string; tu: () => void } | null>(null);
   /** Rückgängig und Wiederholen für dieses Fenster. */
@@ -167,6 +171,10 @@ export class Zustand {
   geraeteLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /** Schritt 12g: wie viel Feedback der Spieler die Spielleitung noch nicht gelesen hat. */
   feedbackNeu = $state(0);
+  /** 0.5.0: offene Punkte aus den Berichten der KI, je Arbeitsbereich. */
+  kioffen = $state<Record<string, number>>({});
+  /** 0.5.0: der Schalter der KI. `null` in der Testversion und für alle, die ihn nicht haben. */
+  kischalter = $state<Kischalter | null>(null);
   /**
    * Live-Inhalte beim Spieler (Schritt 12d): Artikel für die Leiste „Neue
    * Inhalte verfügbar“. Sie verschwindet nie von selbst.
@@ -195,6 +203,8 @@ export class Zustand {
   #fehlerNeuAb = Date.now();
   /** Die Kategorie, mit der die Einstellungen das nächste Mal aufgehen. */
   einstellungenZiel = $state<string | null>(null);
+  /** Zu diesem Absatz rollt die Artikelseite, sobald sie geladen ist. */
+  absatzziel = $state<{ seite: string; absatz: string } | null>(null);
   #updateGemeldet = false;
   #frisch: Promise<void> | null = null;
   #nochmal = false;
@@ -281,6 +291,35 @@ export class Zustand {
   get darfVerwalten(): boolean {
     return this.rolle === "admin";
   }
+
+  get #darfKi(): boolean {
+    return this.rolle === "admin" && !this.gesperrt && !this.schutz?.ansicht;
+  }
+
+  /** Die KI ist nur für den Admin: in der Testversion immer, sonst erst, wenn er sie auf diesem Gerät einschaltet. */
+  get mitKi(): boolean {
+    return this.#darfKi && (this.info?.ki === true || (this.kischalter?.sichtbar === true && this.kischalter.an));
+  }
+
+  /** Ob die Einstellungen die Kategorie der KI zeigen: Dort steht auch der Schalter. Ohne ihn bleibt sie, solange hier noch ein Schlüssel liegt. */
+  get mitKischalter(): boolean {
+    return this.mitKi || (this.#darfKi && (this.kischalter?.sichtbar === true || this.kischalter?.schluessel === true));
+  }
+
+  /** Fragt nach, ob es den Schalter der KI hier gibt. Wer ihn nicht haben darf, fragt gar nicht erst. */
+  async ladeKischalter() {
+    const runde = ++this.#schalterrunde;
+    let stand: Kischalter | null = null;
+    if (this.#darfKi && this.info && !this.info.ki) {
+      try {
+        stand = (await ladeKischalter()) ?? null;
+      } catch {
+        // Dann gibt es sie hier nicht.
+      }
+    }
+    if (runde === this.#schalterrunde) this.kischalter = stand;
+  }
+  #schalterrunde = 0;
 
   /** Das Debug-Menü ist nur für den Admin. Spieler sehen es nie. */
   get darfDebug(): boolean {
@@ -392,6 +431,7 @@ export class Zustand {
       }
       this.info = info;
       this.ort = ort;
+      void this.ladeKischalter();
       this.#beginneMitStartseite();
     } catch (e) {
       this.fehler = fehlertext(e);
@@ -510,7 +550,9 @@ export class Zustand {
       hoere<Schutz>("schutz", (n) => {
         // Sperren und Entsperren laufen über „datenwechsel“ und die Anmeldung selbst.
         if (!this.gesperrt && !n.inhalt.gesperrt) this.schutz = n.inhalt;
+        void this.ladeKischalter();
       }),
+      hoere<null>("kischalter", () => void this.ladeKischalter()),
       // Der Server hat die Anmeldung beendet. Gleich folgt „datenwechsel“ und
       // zeigt die Anmeldung; bis dahin wird Angefangenes noch still gespeichert.
       hoere<string>("abgemeldet", (n) => {
@@ -656,9 +698,26 @@ export class Zustand {
       .then((neu) => gilt() && (this.feedbackNeu = neu));
   }
 
-  /** Zeigt kurz eine Nachricht über etwas, das geklappt hat. */
-  melde(text: string, ziel: { text: string; tu: () => void } | null = null) {
+  /** Zählt, was in den Berichten der KI noch offen ist. Gezählt hat es der Kern. */
+  ladeKioffen(bereich: string) {
+    if (!this.mitKi) {
+      this.kioffen = {};
+      return;
+    }
+    const runde = (this.#kirunde[bereich] = (this.#kirunde[bereich] ?? 0) + 1);
+    ladeKiauftraege(bereich)
+      .then((l) => {
+        // Inzwischen kann neu gezählt werden, oder die App ist gesperrt.
+        if (runde === this.#kirunde[bereich] && this.mitKi) this.kioffen[bereich] = l.akten.reduce((n, a) => n + a.offen, 0);
+      })
+      .catch(() => {});
+  }
+  #kirunde: Record<string, number> = {};
+
+  /** Zeigt kurz eine Nachricht, meist über etwas, das geklappt hat. */
+  melde(text: string, ziel: { text: string; tu: () => void } | null = null, art: "erfolg" | "info" | "fehler" = "erfolg") {
     this.notiz = text;
+    this.notizArt = art;
     this.notizZiel = ziel;
     if (this.#notizUhr) clearTimeout(this.#notizUhr);
     this.#notizUhr = setTimeout(() => (this.notiz = null), 8000);
@@ -672,6 +731,8 @@ export class Zustand {
     vergissFreigaben();
     this.feedbackNeu = 0;
     this.neueFehler = 0;
+    this.#schalterrunde++;
+    this.kischalter = null;
     wartendesEinfuegen.clear();
   }
 

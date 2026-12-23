@@ -32,6 +32,10 @@
     font: inherit;
     font-size: var(--text-normal);
   }
+  input:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
   input::placeholder {
     color: var(--text-leise);
     opacity: 0.7;

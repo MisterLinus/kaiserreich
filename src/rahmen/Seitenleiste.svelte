@@ -7,10 +7,11 @@
   // Allgemein und ganz unten Debug. Jede Gruppe lässt sich einklappen; das
   // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, kiseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Zeichen from "../design/Zeichen.svelte";
+  import { istEnde, lausche } from "../ansichten/ki/texte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
   import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
   import { ladePraesentationen } from "../lib/kern";
@@ -66,6 +67,16 @@
     const id = bereich?.id;
     if (id && !uebersichten[id]) ladeUebersicht(id).catch(() => {});
     if (id && !leseecken[id]) ladeLeseecke(id).catch(() => {});
+  });
+
+  // Die Zahl am Posteingang der KI (0.5.0). Ohne KI fragt niemand danach.
+  $effect(() => {
+    const id = bereich?.id;
+    if (!id || !z.mitKi) return;
+    z.ladeKioffen(id);
+    return lausche((n) => {
+      if (n.bereich === id && istEnde(n)) z.ladeKioffen(id);
+    });
   });
 
   // Spieler sehen „Präsentationen“ nur, wenn ihnen eine freigegeben ist
@@ -168,11 +179,11 @@
   }
 </script>
 
-{#snippet eintrag(seite: string, titel: string, zusatz: string | number, zeichen?: import("svelte").ComponentProps<typeof Zeichen>["name"], bild?: string)}
+{#snippet eintrag(seite: string, titel: string, zusatz: string | number, zeichen?: import("svelte").ComponentProps<typeof Zeichen>["name"], bild?: string, unterseiten?: string)}
   <li>
     <button
       type="button"
-      aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined}
+      aria-current={z.flaeche.aktiveSeite === seite ? "page" : unterseiten && z.flaeche.aktiveSeite.startsWith(unterseiten) ? "true" : undefined}
       data-seite={seite}
       onclick={(e) => gehe(seite, e)}
       onauxclick={(e) => e.button === 1 && gehe(seite, e)}
@@ -271,6 +282,29 @@
           {@render eintrag(praesentationenseite(id), "Präsentationen", "", "tafel")}
         {/if}
         {@render eintrag(statistikseite(id), "Statistiken", "", "balken")}
+        {#if z.mitKi}
+          {@const offen = gruppeOffen("ki")}
+          {@const punkte = z.kioffen[id] ?? 0}
+          <li>
+            <div class="zeile">
+              <button type="button" aria-expanded={offen} onclick={() => schalteGruppe("ki")}>
+                <span class="zeichen"><Zeichen name="ki" /></span>
+                <span class="name">KI</span>
+                <span class="pfeil" class:auf={offen} aria-hidden="true"><span>▸</span></span>
+              </button>
+            </div>
+            {#if offen}
+              <ul class="unter" aria-label="KI">
+                {@render eintrag(kiseite(id), "Übersicht", "", undefined, undefined, kiseite(id, "profil-"))}
+                {@render eintrag(kiseite(id, "auftraege"), "Aufträge", "")}
+                {@render eintrag(kiseite(id, "posteingang"), "Posteingang", punkte ? `${punkte} offen` : "")}
+                {@render eintrag(kiseite(id, "entscheidungen"), "Entscheidungen", "")}
+                {@render eintrag(kiseite(id, "verlauf"), "Verlauf", "")}
+                {@render eintrag(kiseite(id, "bildangaben"), "Bildangaben", "")}
+              </ul>
+            {/if}
+          </li>
+        {/if}
         {#if !z.darfVerwalten}{@render eintrag(wikieinstellungen(id), "Wiki-Einstellungen", "", "zahnrad")}{/if}
       </ul>
 
@@ -555,12 +589,12 @@
     background: color-mix(in oklab, var(--akzent) 12%, transparent);
   }
   /* Der aktive Punkt: warme Fläche, Goldleiste links mit Raute. */
-  button[aria-current="page"] {
+  button[aria-current] {
     background: linear-gradient(90deg, color-mix(in oklab, var(--akzent) 24%, transparent), color-mix(in oklab, var(--akzent) 6%, transparent));
     box-shadow: inset 3px 0 0 var(--akzent);
     font-weight: 600;
   }
-  button[aria-current="page"]::before {
+  button[aria-current]::before {
     content: "";
     position: absolute;
     left: -3px;

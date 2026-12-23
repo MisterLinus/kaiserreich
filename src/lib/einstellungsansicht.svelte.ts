@@ -8,6 +8,8 @@ import { SvelteSet } from "svelte/reactivity";
 export class Einstellungsansicht {
   liste = $state(false);
   suche = $state("");
+  /** Zu diesem Abschnitt führt ein Knopf. Seine Karte geht in der Liste auf. */
+  ziel = $state<string | null>(null);
   /** Die Karten, die zur Suche passen. */
   treffer = new SvelteSet<string>();
   /** Das gesuchte Wort, klein geschrieben; leer heißt: keine Suche. */

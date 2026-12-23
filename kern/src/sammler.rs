@@ -404,7 +404,7 @@ impl Datenordner {
     pub fn schreibe_zaehler(&self, d: &Zaehlerdatei) -> Ergebnis<()> {
         let pfad = self.zaehlerpfad();
         if let Some(o) = pfad.parent() {
-            std::fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         let json = serde_json::to_vec(d).map_err(|e| Fehler::Dienst { grund: e.to_string() })?;
         crate::ablage::schreibe_atomar(&pfad, &json)

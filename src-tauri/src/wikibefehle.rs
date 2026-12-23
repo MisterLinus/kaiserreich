@@ -34,6 +34,7 @@ use kaiserreich_kern::kalender::{self, Kalenderregeln, Kalendervorlage};
 use kaiserreich_kern::artikel::Hauptteil;
 use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::wiki::kiexport::KiTeil;
+use kaiserreich_kern::ki::plan::Weltworte;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -42,8 +43,9 @@ use crate::{Zustand, melde};
 
 /// Die Verzeichnisse der Arbeitsbereiche, nach ihrem Artikelordner, und
 /// die Sichten einzelner Betrachter darauf, mit dem Stand, aus dem sie entstanden.
+/// Dazu, was die KI sich von den Wörtern jeder Welt merkt.
 #[derive(Default)]
-pub(crate) struct Verzeichnisse(pub(crate) Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>, Mutex<HashMap<(PathBuf, String), Arc<Verzeichnis>>>);
+pub(crate) struct Verzeichnisse(pub(crate) Mutex<HashMap<PathBuf, Arc<Mutex<Verzeichnis>>>>, Mutex<HashMap<(PathBuf, String), Arc<Verzeichnis>>>, Mutex<HashMap<PathBuf, Arc<Weltworte>>>);
 
 impl Verzeichnisse {
     /// Die Sicht des Betrachters auf das Verzeichnis (P-14). Sie wird neu
@@ -58,6 +60,14 @@ impl Verzeichnisse {
         sichten.insert(schluessel, neu.clone());
         neu
     }
+
+    pub(crate) fn weltworte(&self, ordner: &std::path::Path) -> Arc<Weltworte> {
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).entry(ordner.to_path_buf()).or_default().clone()
+    }
+
+    pub(crate) fn vergiss_weltworte(&self) {
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).values().for_each(|w| w.vergiss());
+    }
 }
 
 /// Gleicht das Verzeichnis des Bereichs mit den Dateien ab und ruft `f` damit auf.
@@ -69,12 +79,18 @@ fn mit_wiki<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellu
 /// Nur was der Leser sieht, läuft hierüber; Bearbeiten, Abgleich und
 /// Prüfungen sehen immer den ganzen Artikel.
 fn im_weltjahr<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen) -> Result<T, Fehler>) -> Result<T, Fehler> {
-    bereich_wiki(zustand, id, true, |w, e, _| f(w, e))
+    bereich_wiki(zustand, id, true, false, |w, e, _| f(w, e))
 }
 
 /// Wie [`mit_wiki`], mit dem Arbeitsbereich dazu (etwa für seinen Papierkorb).
 pub(crate) fn mit_bereich<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
-    bereich_wiki(zustand, id, false, f)
+    bereich_wiki(zustand, id, false, false, f)
+}
+
+/// Wie [`mit_bereich`], auf einer Kopie des Verzeichnisses. Solange `f`
+/// rechnet, wartet sonst niemand. Danach kann es schon ein neueres geben.
+pub(crate) fn mit_kopie<T>(zustand: &Zustand, id: &str, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    bereich_wiki(zustand, id, false, true, f)
 }
 
 /// Die Weltjahr-Wahl, die ein Lesen anwendet: keine, wenn der Befehl ohne
@@ -83,7 +99,7 @@ fn anzuwendende_wahl(zeitfilter: bool, an: bool, gesetzt: &Weltwahl) -> Weltwahl
     if zeitfilter && an { gesetzt.clone() } else { Weltwahl::default() }
 }
 
-fn bereich_wiki<T>(zustand: &Zustand, id: &str, zeitfilter: bool, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
+fn bereich_wiki<T>(zustand: &Zustand, id: &str, zeitfilter: bool, als_kopie: bool, f: impl FnOnce(&Wiki, &Wikieinstellungen, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
     let bereich: Arbeitsbereich = zustand.datenordner()?.arbeitsbereich(id)?;
     let ordner = bereich.artikel_ordner();
     let eintrag = {
@@ -104,7 +120,15 @@ fn bereich_wiki<T>(zustand: &Zustand, id: &str, zeitfilter: bool, f: impl FnOnce
         drop(verzeichnis);
         return f(&Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst).mit_weltwahl(&wahl, &einst), &einst, &bereich);
     }
-    f(&Wiki::neu(&verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()).mit_einstellungen(&einst).mit_weltwahl(&wahl, &einst), &einst, &bereich)
+    let kopie;
+    let verzeichnis: &Verzeichnis = if als_kopie {
+        kopie = verzeichnis.clone();
+        drop(verzeichnis);
+        &kopie
+    } else {
+        &verzeichnis
+    };
+    f(&Wiki::neu(verzeichnis, &aufbau, &medien).mit_papierkorb(bereich.papierkorb()).mit_einstellungen(&einst).mit_weltwahl(&wahl, &einst), &einst, &bereich)
 }
 
 /// Was oben im Wiki als Weltjahr gewählt ist, gelesen in diesem Wiki.
@@ -299,7 +323,7 @@ pub(crate) async fn wiki_suche(zustand: State<'_, Zustand>, id: String, anfrage:
     let mut gesamt = 0;
     for b in bereiche {
         let name = zustand.datenordner()?.arbeitsbereich(&b)?.angaben.name;
-        let ergebnis = bereich_wiki(&zustand, &b, true, |w, _, bereich| {
+        let ergebnis = bereich_wiki(&zustand, &b, true, false, |w, _, bereich| {
             // Spitznamen und Notizen gelten nur für den, der sie vergeben hat: für die
             // Spielleitung ihre, für einen angemeldeten Spieler seine
             // (Schritt 11). In der Spieleransicht gilt keiner.
@@ -745,7 +769,7 @@ pub(crate) async fn bild_speichern(app: AppHandle, name: String, daten: String) 
     let Some(ziel) = wahl.and_then(|w| w.into_path().ok()) else {
         return Ok(None);
     };
-    std::fs::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    kaiserreich_kern::platte::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
@@ -772,7 +796,7 @@ pub(crate) async fn wiki_bild_sichern(app: AppHandle, zustand: State<'_, Zustand
     };
     // Entschlüsselt: Draußen soll ein ganz normales Bild liegen.
     let bytes = kaiserreich_kern::ablage::lies_bytes(&echt)?;
-    std::fs::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    kaiserreich_kern::platte::write(&ziel, bytes).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 

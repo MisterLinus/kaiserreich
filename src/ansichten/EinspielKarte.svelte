@@ -156,7 +156,7 @@
             {#if vorschau.ersetzt_daten}
               <Hinweis art="warnung" ruhig>
                 Alle Texte und Einstellungen in diesem Datenordner werden durch den Stand der Datei ersetzt. Davor sichert die App den jetzigen Stand,
-                damit du zurück kannst. Sicherungsordner, Exportordner und die Maße des Fensters bleiben, wie sie hier sind.
+                damit du zurück kannst. Sicherungsordner, Exportordner und die Maße des Fensters bleiben, wie sie hier sind.{z.mitKi ? " Was die Datei an Berichten und Profilen der KI nicht kennt, bleibt ebenfalls." : ""}
               </Hinweis>
             {/if}
           {/if}

@@ -1,10 +1,11 @@
 import { defineConfig } from "vitest/config";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { svelteTesting } from "@testing-library/svelte/vite";
+import { istTestbau, ohneTestseiten } from "./skripte/testseiten.ts";
 
 // Tauri erwartet die Oberfläche während der Entwicklung auf einem festen Port.
 export default defineConfig({
-  plugins: [svelte(), svelteTesting()],
+  plugins: [istTestbau() ? null : ohneTestseiten(), svelte(), svelteTesting()],
   clearScreen: false,
   server: {
     port: 1420,

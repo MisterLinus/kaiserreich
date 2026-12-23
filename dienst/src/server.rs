@@ -78,7 +78,14 @@ pub(crate) struct Lage {
     pub(crate) zaehler: std::sync::Mutex<()>,
     /// Ergebnisse von Kaiserle (0.4.6).
     pub(crate) raetsel: std::sync::Mutex<()>,
+    /// Der Zähler der KI-Kosten (0.5.0): immer nur einer liest und schreibt.
+    pub(crate) ki: Arc<std::sync::Mutex<()>>,
+    /// Die Uhr dieses Zählers. Tests stellen sie.
+    pub(crate) uhr: Uhr,
 }
+
+/// Liefert die Zeit in Unix-Sekunden.
+pub type Uhr = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 pub(crate) fn jetzt() -> u64 {
     SystemTime::now()
@@ -92,6 +99,17 @@ pub(crate) fn jetzt() -> u64 {
 pub async fn laufe(
     listener: TcpListener,
     einstellungen: Einstellungen,
+    ende: impl std::future::Future<Output = ()>,
+) {
+    laufe_mit_uhr(listener, einstellungen, Arc::new(jetzt), ende).await;
+}
+
+/// Wie [`laufe`], aber der Zähler der KI-Kosten geht nach dieser Uhr. Nur für
+/// Tests, etwa zum Monatswechsel.
+pub async fn laufe_mit_uhr(
+    listener: TcpListener,
+    einstellungen: Einstellungen,
+    uhr: Uhr,
     ende: impl std::future::Future<Output = ()>,
 ) {
     let (buch, kaputt) = match Kontenbuch::lies(&einstellungen.daten) {
@@ -116,6 +134,8 @@ pub async fn laufe(
         feedback: std::sync::Mutex::new(()),
         zaehler: std::sync::Mutex::new(()),
         raetsel: std::sync::Mutex::new(()),
+        ki: Arc::default(),
+        uhr,
     });
     let fuers_aufraeumen = Arc::downgrade(&lage);
     tokio::spawn(async move {
@@ -223,7 +243,15 @@ async fn verbindung(lage: &Lage, strom: TcpStream) -> std::io::Result<()> {
     };
     let antwort = beantworte(lage, &anfrage, &mut leser).await;
     antwort.sende(&mut schreiben).await?;
-    schreiben.shutdown().await
+    schreiben.shutdown().await?;
+    // Eine Absage kommt oft, bevor der Körper gelesen ist. Wer dann sofort
+    // schließt, bricht die Verbindung ab, und die Antwort kann verloren gehen.
+    let mut rest = [0u8; 4096];
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while leser.read(&mut rest).await.is_ok_and(|n| n > 0) {}
+    })
+    .await;
+    Ok(())
 }
 
 pub(crate) enum Antwort {
@@ -375,7 +403,7 @@ async fn beantworte(
         // Ohne die Teile des Archivs: Die holt die App einzeln und nur neue.
         ("GET", "/admin/sicherung/klein") => sicherung(e.clone(), true),
         ("PUT", "/admin/sicherung") => {
-            let antwort = zurueckspielen(e, anfrage, leser).await;
+            let antwort = zurueckspielen(lage, anfrage, leser).await;
             // Die zurückgespielten Konten gelten ab sofort.
             if matches!(antwort, Antwort::Voll { status: 200, .. }) {
                 match Kontenbuch::lies(&e.daten) {
@@ -394,6 +422,7 @@ async fn beantworte(
         (_, p) if p == "/admin/zaehler" || p.starts_with("/admin/zaehler/") => {
             crate::zaehler::admin(lage, anfrage, leser).await
         }
+        (_, p) if p.starts_with("/admin/ki/") => crate::ki::admin(lage, anfrage, leser).await,
         (_, p) if p == "/admin/raetsel" || p.starts_with("/admin/raetsel/") => {
             crate::raetsel::admin(lage, anfrage, leser).await
         }
@@ -500,10 +529,11 @@ pub(crate) async fn koerper_nach(
 }
 
 async fn zurueckspielen(
-    e: &Einstellungen,
+    lage: &Lage,
     anfrage: &Anfrage,
     leser: &mut BufReader<impl AsyncRead + Unpin>,
 ) -> Antwort {
+    let e = &lage.einstellungen;
     if !archiv::ist_leer(&e.daten) {
         // Den Körper trotzdem lesen, sonst bricht die Verbindung ab, bevor
         // die Antwort ankommt.
@@ -528,8 +558,11 @@ async fn zurueckspielen(
         let _ = std::fs::remove_file(&tmp);
         return Antwort::fehler(400, &f.to_string());
     }
-    let (daten, tmp2) = (e.daten.clone(), tmp.clone());
+    let (daten, tmp2, ki) = (e.daten.clone(), tmp.clone(), lage.ki.clone());
     let ergebnis = tokio::task::spawn_blocking(move || {
+        // Sonst schriebe eine gleichzeitige Anfrage ihren leeren Zähler über
+        // den zurückgespielten.
+        let _ki = ki.lock().unwrap_or_else(|x| x.into_inner());
         let mut f = std::io::BufReader::new(std::fs::File::open(&tmp2)?);
         let n = archiv::lies(&mut f, &daten)?;
         // Nichts darf hinter dem Fingerabdruck stehen.

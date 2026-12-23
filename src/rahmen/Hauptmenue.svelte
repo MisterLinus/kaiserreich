@@ -40,10 +40,10 @@
 
   /** Was „Weiter“ wieder öffnet, in Worten. */
   const zuletzt = $derived.by(() => {
-    if (z.begonnen) return seitentitel(z.flaeche.aktiveSeite, z.bereiche);
+    if (z.begonnen) return seitentitel(z.flaeche.aktiveSeite, z.bereiche, z.mitKi);
     const b = z.sitzung?.bereiche[z.sitzung.fokus] ?? z.sitzung?.bereiche[0];
     const seite = b?.tabs[b.aktiv];
-    return seite ? seitentitel(seite, z.bereiche) : null;
+    return seite ? seitentitel(seite, z.bereiche, z.mitKi) : null;
   });
 
   function waehle(punkt: Menuepunkt) {

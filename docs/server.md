@@ -7,7 +7,7 @@ Spielleitung täglich auf ihren PC (siehe `datenformat.md`, „Server“).
 | | |
 |---|---|
 | Adresse | https://kaiserreich-pen-and-paper.de |
-| IPv4 | 89.58.35.102 |
+| IPv4 | steht nicht hier, siehe unten |
 | Von außen offen | 22 (Verwaltung, nur mit Schlüssel), 443 (HTTPS) |
 
 ## Was darauf läuft
@@ -34,7 +34,7 @@ dem Server in der ersten Zeile.
 
 ## Firewall bei Netcup
 
-Netcup sperrt ab Werk ausgehende Mail-Anschlüsse (Regelgruppe „netcup Mail block“ im Server Control Panel unter Firewall). Linus hat sie am 20.12.2026 gelöscht, damit die Reset-Mails über smtp.protonmail.ch:587 hinausgehen. Nach einem Neuaufsetzen dort nachsehen.
+Netcup sperrt ab Werk ausgehende Mail-Anschlüsse (Regelgruppe „netcup Mail block“ im Server Control Panel unter Firewall). Sie ist gelöscht, damit die Reset-Mails hinausgehen. Nach einem Neuaufsetzen dort nachsehen.
 
 ## Das gemeinsame Archiv
 
@@ -78,6 +78,32 @@ Seit Schritt 12g liegt unter `/var/lib/kaiserreich/daten/feedback/<konto>/<kennu
 
 Seit Schritt 13 liegt unter `/var/lib/kaiserreich/daten/zaehler/` je Spielerkonto eine Datei `<konto>.txt` und für die Spielleitung `spielleitung.txt`: der ganze Zählerstand einer Person, verschlossen (Spieler mit dem Kontoschlüssel, Spielleitung mit ihrem Cloudschlüssel), der Dienst kann ihn nicht lesen. `sammeln.json` hält den Schalter der Spielleitung. Spieler holen und ersetzen nur ihren eigenen Stand (`GET`/`PUT /spieler/zaehler`, mit Sitzung, höchstens 8 MB) und erfahren dabei den Schalter. Die App der Spielleitung liest alle Stände (`GET /admin/zaehler`), ersetzt ihren eigenen (`PUT /admin/zaehler/eigen`) und schaltet (`PUT /admin/zaehler/sammeln`).
 
+## Zähler der KI-Kosten
+
+Ab 0.5.0 zählt der Dienst die KI-Kosten aller Geräte der Spielleitung gemeinsam, in `/var/lib/kaiserreich/daten/ki/kosten.json`. Vor jedem Auftrag reserviert die App den Höchstpreis, danach meldet sie den wirklichen. Der Dienst sieht nur Kennung, Betrag, Monat und Zustand, keine Titel, Texte oder Modelle. Alle Wege verlangen den Admin-Schlüssel. Beträge sind ganze Milliardstel Dollar.
+
+| Weg | Anfrage | Antwort |
+|---|---|---|
+| `GET /admin/ki/stand` | | der Stand: `nummer`, `jetzt`, `monat`, `limit`, `verbraucht`, `reserviert`, `frei` |
+| `POST /admin/ki/reservieren` | `id`, `wann`, `hoechstens` | `zugesagt`, `grund` (`null`, `monat`, `betrag`, `abgeschlossen`), `stand` |
+| `POST /admin/ki/melden` | `eintraege` mit `id`, `wann`, `hoechstens`, `kosten`, `zustand` (`laeuft`, `fertig`, `abgebrochen`, `frei`) | `stand` |
+| `PUT /admin/ki/limit` | `limit` | `stand` |
+
+- Zugesagt wird nur, wenn Verbrauchtes, Reserviertes und der neue Höchstpreis zusammen ins Limit passen. Die Obergrenze des Limits ist fest eingebaut und gilt ab Werk.
+- Dieselbe Kennung mit demselben Betrag bekommt dieselbe Zusage und zählt einmal. Mit anderem Betrag heißt es `betrag`, nach dem Ende des Auftrags `abgeschlossen`, auch wenn die Freigabe vor der Reservierung ankam.
+- Eine Meldung wird nie abgelehnt, auch nicht über Limit oder Höchstpreis oder mit unbekannter Kennung. Von zwei Endpreisen bleibt der höhere. `abgebrochen` zählt den Höchstpreis, `frei` nichts.
+- Es zählt der Monat der Reservierung in Weltzeit nach der Uhr des Servers. Nur bei nachgemeldeten unbekannten Kennungen gilt `wann`, aber nie ein künftiger Monat. Einträge, die älter als 13 Monate sind, verschwinden bei der nächsten Zusage.
+- Geantwortet wird erst, wenn Datei und Ordner sicher auf der Platte sind.
+- Ist die Datei beschädigt oder von einem neueren Dienst, antwortet er mit Fehler 500 und lässt sie unangetastet. Dann startet kein Auftrag. Nicht löschen, sondern aufheben und beiseitelegen. Ohne sie beginnt der Zähler bei null und beim Limit ab Werk; er stimmt erst wieder, wenn jedes Gerät seine Aufträge des Monats nachgemeldet hat.
+- `nummer` steigt mit jeder Änderung. Ist sie kleiner als zuletzt gesehen, etwa nach einem zurückgespielten Snapshot, meldet eine App ihre Aufträge aus dem laufenden Monat neu. Das tut sie auch beim ersten Kontakt nach jedem Start, bei einem anderen Server und wenn der Dienst weniger zählt, als sie ihm schon gemeldet hat.
+- Ein älterer Dienst antwortet auf diese Wege mit 404. Darum zuerst den Dienst erneuern, dann die App.
+
+Die Uhr des Servers muss stimmen; `timedatectl` zeigt, ob sie abgeglichen wird.
+
+## Was in der Rück-Sicherung liegt
+
+Alles unter `/var/lib/kaiserreich/daten/`: `konten.json`, `spielerarchiv/`, `cloud/`, `cloud-spielleitung/`, `geraete/`, `feedback/`, `zaehler/`, `raetsel/`, `ki/` und `geloeschte.json`. Nicht dabei sind `zustand.toml` und der Mailzugang daneben sowie `/etc/kaiserreich/dienst.toml`.
+
 ## Ergebnisse von Kaiserle
 
 Seit 0.4.6 liegt unter `/var/lib/kaiserreich/daten/raetsel/<Arbeitsbereich>-<ort|charakter>/<Tag>.json` je Konto ein verschlossenes Spiel (`daten`, Hex) und ob es beendet ist (`fertig`). Der Schlüssel liegt nur in den Apps, die mit dem Abgleich eine Rätseldatei bekommen haben; der Dienst kennt weder Lösung noch Tipps, nur Konto, Tag und „beendet“. Apps fragen und senden mit `POST /spieler/raetsel` (mit Sitzung) oder `POST /admin/raetsel` (Spielleitung).
@@ -95,19 +121,15 @@ Seit 0.4.3 sieht der Dienst beim Start und alle sechs Stunden nach, ob von gelö
 
 ```
 cargo build --release -p kaiserreich-dienst --target x86_64-unknown-linux-musl
-scp target/x86_64-unknown-linux-musl/release/kaiserreich-dienst root@89.58.35.102:/root/
-ssh root@89.58.35.102 "install -m 755 /root/kaiserreich-dienst /usr/local/bin/ && systemctl restart kaiserreich-dienst"
+scp target/x86_64-unknown-linux-musl/release/kaiserreich-dienst root@<server>:/root/
+ssh root@<server> "install -m 755 /root/kaiserreich-dienst /usr/local/bin/ && systemctl restart kaiserreich-dienst"
 ```
 
-Vor jeder Änderung am Server entsteht ein Snapshot. Seit dem 21.12.2026 automatisch:
-`python -I C:\Users\linus\.kaiserreich-bau\snapshot.py vor-<schritt>` legt über die
-SCP-REST-API einen Snapshot im laufenden Betrieb an (Name `auto-…`) und endet nur mit 0,
-wenn er fertig ist; sonst wird nicht eingespielt. Der Zugang (Refresh-Token, Gerätefreigabe
-für den Client `scp`) liegt mit Windows-DPAPI verschlüsselt daneben, nie im Repo. Er gilt,
-solange er mindestens alle 30 Tage benutzt wird; sonst `netcup_login.py` erneut ausführen
-und den Link bestätigen. Widerruf im Netcup-Konto unter Anwendungen › scp. Von den
-automatischen Snapshots bleiben die letzten 3, ältere automatische löscht das Skript;
-eigene Snapshots fasst es nie an (Linus, 21.12.2026).
+Vor jeder Änderung am Server entsteht ein Snapshot, seit dem 21.12.2026 automatisch
+über ein Skript, das nur mit 0 endet, wenn er fertig ist; sonst wird nicht
+eingespielt. Von den automatischen Snapshots bleiben die letzten 3, eigene fasst es
+nie an (Linus, 21.12.2026). Skript, Zugang und Adresse liegen nur auf dem PC der
+Spielleitung, nie im Repository.
 
 Auf einem neuen PC braucht es dafür einmal `rustup target add x86_64-unknown-linux-musl`.
 Die vorige Fassung bleibt als `/usr/local/bin/kaiserreich-dienst-vor-<schritt>` liegen;
@@ -121,7 +143,25 @@ Er gehört nach `admin = "…"` in `/etc/kaiserreich/dienst.toml`, danach
 
 ## Nach einem Neuaufsetzen
 
+Vorher die App auf allen anderen PCs der Spielleitung schließen und hier eine
+Sicherung anlegen. Ab 0.5.0 löscht oder überschreibt der Abgleich nichts, wenn
+der Server leer ist oder auf einem älteren Stand steht; er vereint. Eine App bis
+0.4.9 hält dagegen für gelöscht, was dem Server fehlt, und Altes für neu: Sie
+bleibt geschlossen, bis sie aktualisiert ist.
+
 1. Server wie oben einrichten (die Dateien in `dienst/einrichtung/`).
 2. Fingerabdruck eintragen, `apt install msmtp`.
 3. In der App unter Einstellungen › Server bei einem Stand „Auf den Server
    zurückspielen“. Der Dienst nimmt ihn nur an, solange er leer ist.
+4. Erst danach KI-Aufträge starten. Den Stand des KI-Zählers abzufragen legt
+   nichts an, aber schon eine Reservierung oder Meldung füllt den Dienst, und
+   das Zurückspielen geht nicht mehr. Dasselbe gilt für die Kontenliste, die
+   die App der Spielleitung von selbst schickt, für den Abgleich zwischen den
+   Geräten und für das Nachmelden der KI-Kosten, sobald sie den neuen Server
+   erreicht: Schritt 3 darum gleich nach dem Eintragen des Fingerabdrucks
+   erledigen.
+5. Der KI-Zähler steht dann auf dem Stand der Sicherung. Was seither
+   ausgegeben wurde, melden die Geräte nach, jedes seinen Teil.
+6. Danach auf jedem PC der Spielleitung die Konflikte und die ersetzten Fassungen
+   durchsehen. Was seit dem Stand der Sicherung gelöscht oder verschoben wurde,
+   ist wieder da.

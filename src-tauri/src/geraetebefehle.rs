@@ -17,6 +17,7 @@ use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
 use kaiserreich_kern::geraete::{self, Angewandt, Bund, Ersetzt, Geraeteschluessel, Konflikt, Wache};
+use kaiserreich_kern::ki::ordner::ist_verwaltung;
 use kaiserreich_kern::krypto::{Kosten, Schluessel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -464,7 +465,7 @@ fn laufe_ab(zustand: &Zustand, fortschritt: &mut dyn FnMut()) -> Result<Option<A
             g.gesehen = Some(kaiserreich_kern::ablage::aenderungen());
         }
         // Auch ein abgebrochener kann schon etwas geholt haben.
-        if !matches!(&ergebnis, Ok(a) if a.angewandt == Angewandt::default()) {
+        if !matches!(&ergebnis, Ok(a) if nur_ki(&a.angewandt)) {
             g.fremdes += 1;
         }
         match &ergebnis {
@@ -501,9 +502,15 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
 
 /// Kam etwas, das die Spieler betreffen kann? Die Merklisten des
 /// Spielerarchivs zählen nicht: Sie ändern sich mit jedem Senden, und zwei
-/// offene Geräte schickten einander sonst ohne Ende an.
+/// offene Geräte schickten einander sonst ohne Ende an. Auch die Verwaltung der
+/// KI sieht nie ein Spieler.
 fn betrifft_spieler(x: &Angewandt) -> bool {
-    x.geholt.iter().chain(&x.geloescht).any(|rel| rel.split('/').next() != Some(kaiserreich_kern::spielerpaket::ORDNER))
+    x.geholt.iter().chain(&x.geloescht).any(|rel| rel.split('/').next() != Some(kaiserreich_kern::spielerpaket::ORDNER) && !ist_verwaltung(rel))
+}
+
+/// Kamen nur Dateien der KI? Ein Senden, das gerade läuft, ist davon nicht veraltet.
+fn nur_ki(x: &Angewandt) -> bool {
+    x.konflikte.is_empty() && x.ersetzt == 0 && x.geholt.iter().chain(&x.geloescht).all(|rel| ist_verwaltung(rel))
 }
 
 /// Sagt der Oberfläche, was ein Abgleich getan hat, und schickt hinaus, was
@@ -656,7 +663,7 @@ pub(crate) async fn geraete_einrichten(
         Ok(a) => a,
         Err(f) => {
             // Ohne Anmeldung bleibt der Ordner, wie er war.
-            let _ = std::fs::remove_file(daten.wurzel.join(kaiserreich_kern::schutz::DATEI));
+            let _ = kaiserreich_kern::platte::remove_file(daten.wurzel.join(kaiserreich_kern::schutz::DATEI));
             return Err(f);
         }
     };
@@ -760,4 +767,4 @@ pub(crate) fn geraete_ersetzt_vergessen(app: AppHandle, zustand: State<'_, Zusta
 
 #[cfg(test)]
 #[path = "geraete_tests.rs"]
-mod tests;
+pub(crate) mod tests;

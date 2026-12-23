@@ -34,6 +34,7 @@
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Raetselhaken from "../ansichten/Raetselhaken.svelte";
+  import Auftragsdialog from "../ansichten/ki/Auftragsdialog.svelte";
   import KiExport from "../ansichten/KiExport.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Merkwahl from "../ansichten/Merkwahl.svelte";
@@ -63,6 +64,7 @@
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import { imBereich } from "../lib/imbereich";
   import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import { medienbilder } from "../lib/medienbilder";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -137,6 +139,15 @@
     leerfrage = { text };
   }
 
+  /** Bis die Zwischenablage gelesen ist, hätte der Fokus im zugeklappten Menü
+      keinen Platz mehr, und die Rückfrage wüsste nicht, wohin zurück. */
+  function leereUndFuegeEin(e: MouseEvent) {
+    const menue = (e.currentTarget as HTMLElement).closest("details")!;
+    menue.open = false;
+    menue.querySelector("summary")!.focus();
+    void frageLeeren(true);
+  }
+
   /** Leert den Haupttext und öffnet den Editor, beim Ersetzen mit dem neuen Text. */
   async function leereText() {
     const frage = leerfrage;
@@ -186,6 +197,7 @@
   /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
   /** Der Dialog „Neuer Stammbaum“ ist offen. */
   let baumAnlegen = $state(false);
+  let kiauftrag = $state(false);
   /** Das Bild, das gerade groß zu sehen ist. */
   let grossbild = $state<{ pfad: string; titel: string; ausschnitt?: { x: number; y: number }; quadrat?: boolean } | null>(null);
 
@@ -257,12 +269,26 @@
 
   function springe(anker: string) {
     sichtbar = anker;
-    const ziel = textfeld?.querySelector(`#${CSS.escape(anker)}`);
+    rolleZu(`#${CSS.escape(anker)}`, "start");
+  }
+
+  function rolleZu(auswahl: string, block: ScrollLogicalPosition) {
+    const ziel = textfeld?.querySelector(auswahl);
     // Liegt das Ziel in einem eingeklappten Beitrag, klappt er auf.
     const beitrag = ziel?.closest("details");
     if (beitrag) beitrag.open = true;
-    ziel?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    ziel?.scrollIntoView?.({ behavior: "smooth", block });
   }
+
+  // Eine Fundstelle der KI führt gleich zu ihrem Absatz.
+  $effect(() => {
+    const ziel = z.absatzziel;
+    if (!ziel || !textfeld || ziel.seite !== artikelseite(bereich, gefragt)) return;
+    // Beim Wechsel steht hier kurz noch der vorige Artikel.
+    if (a?.kennung !== gefragt && !a?.frueher?.includes(gefragt)) return;
+    z.absatzziel = null;
+    rolleZu(`[data-absatz="${CSS.escape(ziel.absatz)}"]`, "center");
+  });
 
   /** Die Absätze, zu Beiträgen gebündelt. Ein Beitrag reicht bis zum
       nächsten Beitrag oder zur nächsten mindestens gleich hohen Überschrift. */
@@ -422,7 +448,7 @@
 {/snippet}
 
 {#snippet absatz(x: Absatzanzeige)}
-  <section class="absatz" class:geheim={x.nur_spielleitung} class:ausser-zeit={x.ausser_zeit != null}>
+  <section class="absatz" data-absatz={x.id} class:geheim={x.nur_spielleitung} class:ausser-zeit={x.ausser_zeit != null}>
     {#if x.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
     {#if x.ausser_zeit != null}<p class="zeit-marke">Nicht im gewählten Weltjahr{x.ausser_zeit ? ` (${x.ausser_zeit})` : ""}</p>{/if}
     {#if x.liste}
@@ -488,17 +514,22 @@
           {#if z.darfVerwalten}
             <details class="mehr" bind:open={menueOffen}>
               <summary aria-label="Weitere Schritte für diesen Artikel" title="Mehr">…</summary>
-              <div class="mehrliste foliant-farben">
+              <div class="mehrliste foliant-farben" use:imBereich={menueOffen}>
                 {#if !a.ist_stammbaum}
                   {#if a.bild}
                     <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(bildausschnitt(bereich, kennung), e))}>Bildausschnitt ändern</Knopf>
                   {/if}
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, gehe(doppelseite(bereich, kennung), e))}>Mit anderem Artikel zusammenführen</Knopf>
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
-                  <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(true))}>Leeren und aus Zwischenablage einfügen</Knopf>
+                  <Knopf art="still" onclick={leereUndFuegeEin}>Leeren und aus Zwischenablage einfügen</Knopf>
                 {/if}
                 {#if einst.raetsel !== false && (a.typ === "lebewesen" || a.typ === "welt")}
                   <Raetselhaken {bereich} {kennung} offen={menueOffen} />
+                {/if}
+                {#if z.mitKi}
+                  <Knopf art="still" onclick={() => ((menueOffen = false), (kiauftrag = true))}>KI-Auftrag …</Knopf>
+                  <!-- „Geheimes mitnehmen“ gilt nur für den Export darunter. -->
+                  <hr />
                 {/if}
                 <KiExport {bereich} {kennung} beitraege={a.absaetze.some((x) => x.beitrag)} offen={menueOffen} onfertig={() => (menueOffen = false)} />
               </div>
@@ -557,7 +588,7 @@
         <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze} use:verfolge={a.absaetze}>
           {#each stuecke as s (s.i)}
             {#if s.beitrag}
-              <details class="beitrag" class:geheim={(s.kopf ?? s.teile[0]?.x)?.nur_spielleitung} ontoggle={(e) => (offeneBeitraege = { ...offeneBeitraege, [s.i]: e.currentTarget.open })}>
+              <details class="beitrag" data-absatz={s.kopf?.id} class:geheim={(s.kopf ?? s.teile[0]?.x)?.nur_spielleitung} ontoggle={(e) => (offeneBeitraege = { ...offeneBeitraege, [s.i]: e.currentTarget.open })}>
                 <summary>
                   {#if s.kopf}
                     {@html s.kopf.html}
@@ -746,6 +777,9 @@
       onja={leereText}
       onnein={() => (leerfrage = null)}
     />
+  {/if}
+  {#if kiauftrag && z.mitKi}
+    <Auftragsdialog {bereich} wunsch={{ artikel: kennung }} artikeltitel={a?.titel} onschliessen={() => (kiauftrag = false)} />
   {/if}
   {#if grossbild}
     <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} ausschnitt={grossbild.ausschnitt ?? null} quadrat={grossbild.quadrat} onschliessen={() => (grossbild = null)} />
@@ -1104,13 +1138,24 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    min-width: max-content;
+    box-sizing: border-box;
+    width: max-content;
     padding: var(--abstand-1);
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
     background: var(--flaeche-1);
     color: var(--text);
     box-shadow: var(--schatten-2);
+  }
+  .mehrliste hr {
+    width: 100%;
+    margin: var(--abstand-1) 0;
+    border: 0;
+    border-top: var(--rahmen) solid var(--rand);
+  }
+  /* Neben der Seitenleiste ist bei großer Schrift wenig Platz. */
+  .mehrliste :global(.knopf) {
+    white-space: normal;
   }
   .beitrag {
     margin: var(--abstand-4) 0;

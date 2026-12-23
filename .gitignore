@@ -24,3 +24,14 @@ Thumbs.db
 world-of-empire*/
 *kanka*export*/
 *.kaiserreich
+
+# Eigenes der Spielleitung zur KI und die Ordner der Testversion.
+ki-verwaltung/
+KI-Kosten/
+KI-Messung/
+KI-Probelauf/
+ki-schluessel.bin
+ki-geraet.json
+Testwelt/
+Anfang/
+Testprotokoll/

@@ -176,7 +176,7 @@ impl Arbeitsbereich {
         let text = toml::to_string(&ecke).map_err(|e| Fehler::EinstellungUnlesbar { pfad: self.lese_ecke_datei(nutzer), grund: e.to_string() })?;
         let datei = self.lese_ecke_datei(nutzer);
         if let Some(eltern) = datei.parent() {
-            std::fs::create_dir_all(eltern).map_err(Fehler::datei(eltern))?;
+            crate::platte::create_dir_all(eltern).map_err(Fehler::datei(eltern))?;
         }
         ablage::schreibe_atomar(&datei, text.as_bytes())?;
         Ok(ecke)
@@ -190,13 +190,13 @@ impl Arbeitsbereich {
         self.lese_ecke(nutzer)?;
         if ecke == &LeseEcke::default() {
             if datei.is_file() {
-                std::fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
+                crate::platte::remove_file(&datei).map_err(Fehler::datei(&datei))?;
             }
             return Ok(());
         }
         let text = toml::to_string(ecke).map_err(|e| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund: e.to_string() })?;
         if let Some(eltern) = datei.parent() {
-            std::fs::create_dir_all(eltern).map_err(Fehler::datei(eltern))?;
+            crate::platte::create_dir_all(eltern).map_err(Fehler::datei(eltern))?;
         }
         ablage::schreibe_atomar(&datei, text.as_bytes())
     }

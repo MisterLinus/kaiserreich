@@ -8,7 +8,6 @@
 //! Hat sich die Datei seit dem Lesen geändert, wird nicht überschrieben.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -752,7 +751,7 @@ pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel
     let k = &artikel.kopf;
     let ziel = if umziehen {
         let ordner = ordner_fuer(artikel_ordner, aufbau, &k.typ, k.unter.as_deref());
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         freier_pfad(&ordner, &dateiname(&k.titel), "md")
     } else {
         datei.to_path_buf()
@@ -800,7 +799,7 @@ pub fn lege_an_mit(
         None => None,
     };
     let ordner = ordner_fuer(verzeichnis.ordner(), aufbau, typ, artikel.kopf.unter.as_deref());
-    fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+    crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
     let pfad = freier_pfad(&ordner, &dateiname(&titel), "md");
     dazu(&mut artikel.kopf);
     let kennung = artikel.kopf.id.clone();
@@ -828,7 +827,7 @@ pub fn lege_bild_ab(medien: &Path, name: &str, daten: &[u8]) -> Ergebnis<String>
     }
     let stamm = pfad.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ordner = medien.join(BILDORDNER);
-    fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+    crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
     // Ohne Leerzeichen, damit der Pfad im Markdown-Verweis heil bleibt.
     let stamm: String = dateiname(&stamm).split_whitespace().collect::<Vec<_>>().join("-");
     let ziel = (1..)

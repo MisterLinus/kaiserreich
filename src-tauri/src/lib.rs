@@ -33,7 +33,16 @@ mod medien;
 mod netz;
 mod raetselbefehle;
 mod schutzbefehle;
+mod testversion;
+mod kiauftraege;
+mod kibilder;
+mod kiverwaltung;
+mod kibefehle;
+mod kizaehler;
+mod kiplatz;
+mod kiverbindung;
 mod updatebefehle;
+mod verbindung;
 
 use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
@@ -55,7 +64,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, Runtime, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -123,6 +132,10 @@ struct Zustand {
     geraetelauf: Arc<std::sync::atomic::AtomicU64>,
     /// Feedback der Spieler (Schritt 12g): Entwurf und Stand des Sendens.
     feedback: Mutex<feedbackbefehle::Feedbacklage>,
+    /// Aufträge an die KI, die gerade laufen (0.5.0, Schritt 3).
+    ki: kiauftraege::Laufende,
+    /// Zuletzt geöffnete Bilder für die KI. Beim Sperren ist er leer.
+    kibilder: kibilder::Bildspeicher,
     /// Schritt 13: der Datensammler für den Jahresrückblick.
     sammler: Mutex<sammlerbefehle::Sammlerlage>,
     /// Zusammengeführte Artikel, für Strg+Z (0.4.3): Arbeitsbereich und Rückweg.
@@ -208,6 +221,7 @@ struct Zustand {
 type Bildstand = (Instant, u64, std::sync::Arc<kaiserreich_kern::wiki::bilder::Bildverwendungen>);
 
 impl Zustand {
+    /// So beginnt die App.
     fn neu(umgebung: Umgebung, ort: Option<Datenort>, geloeste_merken: bool) -> Self {
         Self {
             umgebung,
@@ -235,6 +249,8 @@ impl Zustand {
             geraetesperre: Mutex::new(()),
             geraetelauf: Default::default(),
             feedback: Mutex::new(Default::default()),
+            ki: Default::default(),
+            kibilder: Default::default(),
             sammler: Mutex::new(Default::default()),
             zusammenfuehrungen: Mutex::new(Vec::new()),
             anmeldung: Mutex::new(None),
@@ -321,7 +337,7 @@ struct Nachricht<T: Serialize + Clone> {
     inhalt: T,
 }
 
-fn melde<T: Serialize + Clone>(app: &AppHandle, ereignis: &str, von: &str, inhalt: T) {
+fn melde<T: Serialize + Clone, R: Runtime>(app: &AppHandle<R>, ereignis: &str, von: &str, inhalt: T) {
     let _ = app.emit(ereignis, Nachricht { von: von.to_string(), inhalt });
 }
 
@@ -372,7 +388,7 @@ impl From<Eintrag> for ArbeitsbereichZeile {
 
 #[tauri::command]
 fn app_info() -> AppInfo {
-    kaiserreich_kern::app_info()
+    AppInfo { ki: testversion::AN, ..kaiserreich_kern::app_info() }
 }
 
 #[tauri::command]
@@ -384,8 +400,9 @@ fn datenort(zustand: State<'_, Zustand>) -> Result<Datenort, Fehler> {
 /// kommen mit, falls dort noch keine liegen. Arbeitsbereiche werden nicht
 /// verschoben. Gelöste Fenster schließen, weil ihre Tabs zum alten Ordner
 /// gehören.
-pub(crate) fn wechsle_datenort(app: &AppHandle, zustand: &Zustand, neu: Datenort) -> Result<Datenort, Fehler> {
+pub(crate) fn wechsle_datenort<R: Runtime>(app: &AppHandle<R>, zustand: &Zustand, neu: Datenort) -> Result<Datenort, Fehler> {
     schutzbefehle::pruefe_ruhe(zustand)?;
+    kiplatz::pruefe_datenort(&zustand.umgebung, &neu.pfad)?;
     let ziel = Datenordner::neu(&neu.pfad);
     if ziel.hat_einstellungen() {
         // Passt der Ordner nicht zu dieser App-Version, bleibt alles beim Alten.
@@ -512,23 +529,32 @@ fn papierkorb_wiederherstellen(fenster: WebviewWindow, zustand: State<'_, Zustan
     nach_papierkorb(&fenster, &daten)
 }
 
-/// Löscht einen Eintrag endgültig. Das lässt sich nicht zurücknehmen.
+/// Löscht einen Eintrag endgültig oder alle. Mit einem Arbeitsbereich
+/// verschwindet in derselben Handlung, was die KI zu ihm abgelegt hat.
+fn loesche_endgueltig(zustand: &Zustand, nur: Option<&str>) -> Result<Datenordner, Fehler> {
+    let daten = zustand.datenordner()?;
+    let geloescht = wikibefehle::vor_endgueltigem_loeschen(&daten, nur);
+    {
+        // Das Nacharbeiten nimmt die Sperre selbst.
+        let _schreiben = sperre(&zustand.schreibsperre);
+        match nur {
+            Some(id) => daten.loesche_endgueltig(id)?,
+            None => drop(daten.leere_papierkorb()?),
+        }
+    }
+    wikibefehle::nach_endgueltigem_loeschen(zustand, geloescht);
+    Ok(daten)
+}
+
+/// Das lässt sich nicht zurücknehmen.
 #[tauri::command]
 fn papierkorb_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<Vec<Papierkorbeintrag>, Fehler> {
-    let daten = zustand.datenordner()?;
-    let geloescht = wikibefehle::vor_endgueltigem_loeschen(&daten, Some(&id));
-    daten.loesche_endgueltig(&id)?;
-    wikibefehle::nach_endgueltigem_loeschen(&zustand, geloescht);
-    nach_papierkorb(&fenster, &daten)
+    nach_papierkorb(&fenster, &loesche_endgueltig(&zustand, Some(&id))?)
 }
 
 #[tauri::command]
 fn papierkorb_leeren(fenster: WebviewWindow, zustand: State<'_, Zustand>) -> Result<Vec<Papierkorbeintrag>, Fehler> {
-    let daten = zustand.datenordner()?;
-    let geloescht = wikibefehle::vor_endgueltigem_loeschen(&daten, None);
-    daten.leere_papierkorb()?;
-    wikibefehle::nach_endgueltigem_loeschen(&zustand, geloescht);
-    nach_papierkorb(&fenster, &daten)
+    nach_papierkorb(&fenster, &loesche_endgueltig(&zustand, None)?)
 }
 
 /// Verschiebt einen Hintergrund des Hauptmenüs in den Papierkorb.
@@ -560,7 +586,9 @@ struct Sicherungsstand {
 /// Wohin gesichert wird: in den gewählten Ordner, sonst in den Standardordner.
 fn sicherungsbasis(zustand: &Zustand, einstellung: &Sicherungseinstellung) -> Result<std::path::PathBuf, Fehler> {
     let ort = zustand.ort().ok_or(Fehler::KeinDatenort)?;
-    Ok(einstellung.ordner.clone().unwrap_or_else(|| standard_sicherungsordner(&zustand.umgebung, &ort)))
+    // Die Testversion sichert immer in ihren eigenen Ordner.
+    let gewaehlt = einstellung.ordner.clone().filter(|_| !testversion::AN);
+    Ok(gewaehlt.unwrap_or_else(|| standard_sicherungsordner(&zustand.umgebung, &ort)))
 }
 
 /// Hier steht, warum die letzte Sicherung nicht geklappt hat. Die Datei
@@ -606,15 +634,15 @@ fn sichere(zustand: &Zustand, anlass: Anlass) -> Result<Option<Lauf>, Fehler> {
     // Solange die Texte gepackt werden, schreibt niemand dazwischen.
     match daten.sichere_mit(&basis, anlass, &einstellung, Some(&zustand.schreibsperre), &[]) {
         Ok(lauf) => {
-            let _ = std::fs::remove_file(problemdatei(&daten));
+            let _ = kaiserreich_kern::platte::remove_file(problemdatei(&daten));
             verstecke_sicherungen(&daten, &basis, &einstellung);
             Ok(Some(lauf))
         }
         Err(Fehler::NichtsZuSichern) => Ok(None),
         Err(fehler) => {
             let datei = problemdatei(&daten);
-            let _ = std::fs::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
-            let _ = std::fs::write(&datei, fehler.to_string());
+            let _ = kaiserreich_kern::platte::create_dir_all(datei.parent().unwrap_or(&daten.wurzel));
+            let _ = kaiserreich_kern::platte::write(&datei, fehler.to_string());
             daten.fehlerbericht().melde(kaiserreich_kern::fehlerbericht::Quelle::Kern, "Die Sicherung hat nicht geklappt.", &fehler.to_string());
             Err(fehler)
         }
@@ -661,6 +689,9 @@ fn sicherung_einstellen(app: AppHandle, zustand: State<'_, Zustand>, einstellung
 #[tauri::command]
 async fn sicherungsordner_waehlen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Option<Sicherungsstand>, Fehler> {
     zustand.datenordner()?.lies_einstellungen()?;
+    if testversion::AN {
+        return Err(Fehler::Testwelt("Die Testversion sichert immer in ihren eigenen Ordner.".into()));
+    }
     let wahl = app.dialog().file().set_title("Ordner für die Sicherungen wählen").blocking_pick_folder();
     let Some(wahl) = wahl.and_then(|w| w.into_path().ok()) else {
         return Ok(None);
@@ -693,7 +724,7 @@ fn sicherung_loeschen(app: AppHandle, zustand: State<'_, Zustand>, datei: String
 /// Nach einem großen Wechsel der Daten (anderer Ordner, Sicherung
 /// zurückgespielt) beginnt die App frisch: Gelöste Fenster schließen, das
 /// Hauptfenster lädt alles neu.
-fn beginne_frisch(app: &AppHandle, zustand: &Zustand) {
+fn beginne_frisch<R: Runtime>(app: &AppHandle<R>, zustand: &Zustand) {
     *sperre(&zustand.haupt_sitzung) = None;
     zustand.wiederhergestellt.store(false, Ordering::Relaxed);
     let namen: Vec<String> = sperre(&zustand.geloest).drain().map(|(name, _)| name).collect();
@@ -1151,7 +1182,7 @@ fn erfasse_groesse(fenster: &WebviewWindow, angaben: &mut Fenster) {
     }
 }
 
-fn wende_modus_an(fenster: &WebviewWindow, modus: Fenstermodus, maximiert: bool) {
+fn wende_modus_an<R: Runtime>(fenster: &WebviewWindow<R>, modus: Fenstermodus, maximiert: bool) {
     // Im Vollbild gibt es keinen Rand zum Ziehen. So erreicht die Maus den
     // oberen Bildschirmrand, an dem die Fensterleiste hervorkommt.
     let _ = fenster.set_resizable(modus != Fenstermodus::Vollbild);
@@ -1291,7 +1322,7 @@ fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, z
     let name = format!("fenster-{}", zustand.zaehler.fetch_add(1, Ordering::Relaxed) + 1);
     let fehler = |e: tauri::Error| Fehler::Fenster { grund: e.to_string() };
     let mut bauer = WebviewWindowBuilder::new(app, &name, WebviewUrl::App("index.html".into()))
-        .title("Kaiserreich")
+        .title(if testversion::AN { "TESTVERSION Kaiserreich" } else { "Kaiserreich" })
         .inner_size(f64::from(inhalt.breite), f64::from(inhalt.hoehe))
         .min_inner_size(640.0, 480.0)
         .decorations(false)
@@ -1303,7 +1334,7 @@ fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, z
     if let Some((x, y)) = zeiger {
         bauer = bauer.position(x - 120.0, y - 20.0);
     }
-    if let Some(ordner) = zustand.ort().as_ref().and_then(fensterdaten) {
+    if let Some(ordner) = testversion::fensterdaten().or_else(|| zustand.ort().as_ref().and_then(fensterdaten)) {
         bauer = bauer.data_directory(ordner);
     }
     sperre(&zustand.geloest).insert(name.clone(), inhalt.clone());
@@ -1326,7 +1357,7 @@ fn oeffne_geloest(app: &AppHandle, zustand: &Zustand, inhalt: Sitzungsfenster, z
 
 /// Die gelösten Fenster, wie sie jetzt sind: Tabs aus ihrer letzten Meldung,
 /// Platz und Größe frisch abgelesen.
-fn aktuelle_fenster(app: &AppHandle, zustand: &Zustand) -> Vec<Sitzungsfenster> {
+fn aktuelle_fenster<R: Runtime>(app: &AppHandle<R>, zustand: &Zustand) -> Vec<Sitzungsfenster> {
     let mut geloest = sperre(&zustand.geloest);
     let mut namen: Vec<String> = geloest.keys().cloned().collect();
     let nummer = |name: &String| name.rsplit('-').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
@@ -1358,7 +1389,7 @@ fn aktuelle_fenster(app: &AppHandle, zustand: &Zustand) -> Vec<Sitzungsfenster> 
 /// Schreibt die Sitzung: die Tabs des Hauptfensters und die gelösten Fenster.
 /// Solange die Fenster vom letzten Mal noch nicht wieder offen sind, bleiben
 /// sie in der Datei, wie sie waren.
-fn schreibe_sitzung(app: &AppHandle, zustand: &Zustand) {
+fn schreibe_sitzung<R: Runtime>(app: &AppHandle<R>, zustand: &Zustand) {
     let Some(mut sitzung) = sperre(&zustand.haupt_sitzung).clone() else {
         return;
     };
@@ -1742,6 +1773,7 @@ fn starte_neu(app: &AppHandle, exe: &std::path::Path) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    testversion::sperre_ein();
     berichtbefehle::richte_absturzmeldung_ein();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1750,11 +1782,10 @@ pub fn run() {
         // Bilder, Videos und Musik aus dem Datenordner, bei Bedarf entschlüsselt.
         .register_asynchronous_uri_scheme_protocol("medien", |umfeld, anfrage, antworter| {
             let app = umfeld.app_handle().clone();
-            std::thread::spawn(move || antworter.respond(medien::beantworte(&app, &anfrage)));
+            std::thread::spawn(move || antworter.respond(medien::beantworte(&app.state::<Zustand>(), &anfrage)));
         })
         .setup(|app| {
-            let umgebung = Umgebung::aus_system();
-            let ort = bestimme_datenort(&umgebung).ok();
+            let (umgebung, ort) = testversion::umgebung_und_ort();
             berichtbefehle::merke_ort(ort.as_ref().map(|o| o.pfad.clone()));
             berichtbefehle::merke_app(app.handle());
             let angaben = ort
@@ -1769,8 +1800,11 @@ pub fn run() {
             let mut bauer = WebviewWindowBuilder::from_config(app.handle(), &fenster)?
                 .inner_size(f64::from(angaben.breite), f64::from(angaben.hoehe))
                 .visible(false);
-            if let Some(ordner) = ort.as_ref().and_then(fensterdaten) {
+            if let Some(ordner) = testversion::fensterdaten().or_else(|| ort.as_ref().and_then(fensterdaten)) {
                 bauer = bauer.data_directory(ordner);
+            }
+            if testversion::AN {
+                bauer = bauer.title("TESTVERSION Kaiserreich");
             }
             let haupt = bauer.build()?;
             if let (Some(x), Some(y)) = (angaben.x, angaben.y) {
@@ -1801,6 +1835,7 @@ pub fn run() {
             geraetebefehle::starte_wache(app.handle().clone());
             feedbackbefehle::starte_wache(app.handle().clone());
             sammlerbefehle::starte(app.handle().clone());
+            kizaehler::starte_nachmelden(app.handle().clone());
 
             // Die Sicherung beim Start läuft nebenher, damit das Fenster sofort
             // da ist. Sie wartet, bis die Wikis gelesen sind (höchstens eine
@@ -1888,6 +1923,53 @@ pub fn run() {
             }
         })
         .invoke_handler(mit_rollen(tauri::generate_handler![
+            testversion::testversion_stand,
+            testversion::testwelt_neustart,
+            testversion::testwelt_ausfuehren,
+            testversion::testwelt_abbrechen,
+            testversion::testprotokoll,
+            testversion::testprotokoll_speichern,
+            testversion::testlaeufe,
+            kibefehle::ki_stand,
+            kibefehle::ki_schluessel_speichern,
+            kibefehle::ki_schluessel_entfernen,
+            kibefehle::ki_limits_setzen,
+            kibefehle::ki_verbindung_pruefen,
+            kibefehle::ki_testfrage,
+            kibefehle::ki_probelauf,
+            kibefehle::ki_schalter,
+            kibefehle::ki_einschalten,
+            kizaehler::ki_zaehler,
+            kizaehler::ki_gemeinsames_limit,
+            kiauftraege::ki_vorschau,
+            kiauftraege::ki_starten,
+            kiauftraege::ki_abbrechen,
+            kiauftraege::ki_auftraege,
+            kiauftraege::ki_akte,
+            kiauftraege::ki_annehmen,
+            kiauftraege::ki_zuruecknehmen,
+            kiauftraege::ki_bescheid,
+            kiauftraege::ki_protokoll,
+            kiauftraege::ki_messen,
+            kiauftraege::ki_messstand,
+            kiverwaltung::ki_uebersicht,
+            kiverwaltung::ki_entscheidungen,
+            kiverwaltung::ki_entscheidung_speichern,
+            kiverwaltung::ki_pruefstand,
+            kiverwaltung::ki_profile,
+            kiverwaltung::ki_profil_speichern,
+            kiverwaltung::ki_profil_entfernen,
+            kiverwaltung::ki_profil_aus_datei,
+            kiverwaltung::ki_vorlagen,
+            kiverwaltung::ki_vorlage_speichern,
+            kiverwaltung::ki_vorlage_entfernen,
+            kibilder::ki_artikelbilder,
+            kibilder::ki_bildangaben,
+            kibilder::ki_bild_annehmen,
+            kibilder::ki_bildangabe_entfernen,
+            kibilder::ki_bildangaben_beiseitelegen,
+            kibilder::ki_figurbild_waehlen,
+            kibilder::ki_figurbild_entfernen,
             dienstbefehle::dienst_stand,
             fernbefehle::konto_einladen,
             fernbefehle::dienst_konten,

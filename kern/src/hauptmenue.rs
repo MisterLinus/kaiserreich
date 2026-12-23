@@ -342,7 +342,7 @@ impl Datenordner {
     fn schreibe_liste(&self, eintraege: &[Listeneintrag]) -> Ergebnis<()> {
         self.stelle_wurzel_sicher()?;
         let ordner = self.menue_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let liste = Liste { formatversion: FORMATVERSION, eintraege: eintraege.to_vec(), weitere: toml::Table::new() };
         let text = toml::to_string(&liste).expect("Eine Liste ist immer schreibbar");
         ablage::schreibe_atomar(&ordner.join(LISTE_DATEI), text.as_bytes())
@@ -389,7 +389,7 @@ impl Datenordner {
         }
         self.stelle_wurzel_sicher()?;
         let ordner = self.menue_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
         ablage::uebernimm(quelle, &ziel, ablage::Zustand::WieAmPlatz)?;
@@ -430,17 +430,17 @@ impl Datenordner {
             return Err(Fehler::KeinBild(quelle.to_path_buf()));
         }
         let ordner = self.menue_ordner().join(STANDBILD_ORDNER);
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // Erst die Kopie, dann der Tausch: Scheitert sie, bleibt das alte Standbild.
         let neu = ordner.join(format!("{name}.neu"));
         ablage::uebernimm(quelle, &neu, ablage::Zustand::WieAmPlatz)?;
         if let Err(f) = self.entferne_standbild(video) {
-            let _ = fs::remove_file(&neu);
+            let _ = crate::platte::remove_file(&neu);
             return Err(f);
         }
         let ziel = ordner.join(format!("{name}.{}", endung(quelle)));
-        fs::rename(&neu, &ziel).map_err(Fehler::datei(&ziel))?;
+        crate::platte::rename(&neu, &ziel).map_err(Fehler::datei(&ziel))?;
         Ok(ziel)
     }
 
@@ -515,23 +515,23 @@ impl Datenordner {
             let alt = bereich.menue_ordner();
             for pfad in dateien(&alt).into_iter().filter(|p| medienart(p).is_some()) {
                 let ordner = self.menue_ordner();
-                fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+                crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
                 let stamm = pfad.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let ziel = freier_pfad(&ordner, &stamm, &endung(&pfad));
-                fs::rename(&pfad, &ziel).map_err(Fehler::datei(&pfad))?;
+                crate::platte::rename(&pfad, &ziel).map_err(Fehler::datei(&pfad))?;
                 let effekte = crate::effekte::datei_zu(&pfad);
                 if effekte.is_file() {
-                    let _ = fs::rename(&effekte, crate::effekte::datei_zu(&ziel));
+                    let _ = crate::platte::rename(&effekte, crate::effekte::datei_zu(&ziel));
                 }
                 let ebenen = crate::effekte::ebenen_zu(&pfad);
                 if ebenen.is_dir() {
-                    let _ = fs::rename(&ebenen, crate::effekte::ebenen_zu(&ziel));
+                    let _ = crate::platte::rename(&ebenen, crate::effekte::ebenen_zu(&ziel));
                 }
                 let name = ziel.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 neu.push(Listeneintrag::neu(&name, bereich.angaben.einstellungen.menue_hintergruende, &bereich.angaben.name));
             }
             // Ein leer gewordener Ordner verschwindet; liegt noch etwas darin, bleibt er.
-            let _ = fs::remove_dir(&alt);
+            let _ = crate::platte::remove_dir(&alt);
         }
         if neu.is_empty() {
             return Ok(0);

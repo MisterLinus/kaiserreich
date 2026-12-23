@@ -44,6 +44,8 @@ export interface AppInfo {
   name: string;
   version: string;
   formatversion: number;
+  /** Ob die KI ohne Schalter da ist, also in der Testversion. Sonst siehe `ladeKischalter`. */
+  ki?: boolean;
 }
 
 export type Ortsart = "stick" | "gewaehlt" | "standard" | "vorgabe";
@@ -287,7 +289,7 @@ export const richteSchutzEin = (passwort: string) => invoke<{ schutz: Schutz; co
 /** Meldet an. Mit `merken` bleibt dieses Gerät danach 30 Tage angemeldet. */
 export const meldeAn = (passwort: string, code: string | null, merken = false) =>
   invoke<Anmeldeantwort>("schutz_anmelden", { passwort, code, merken });
-/** Beendet „Angemeldet bleiben“ auf allen Geräten. */
+/** Beendet „Angemeldet bleiben“ für dieses Gerät. Jedes hat dafür seine eigene Einstellung. */
 export const beendeAngemeldetBleiben = () => invoke<Schutz>("schutz_merken_beenden");
 export const setzePasswortZurueck = (notfallcode: string, code: string | null, neues: string) =>
   invoke<Anmeldeantwort>("schutz_passwort_vergessen", { notfallcode, code, neues });
@@ -744,6 +746,8 @@ export interface Papierkorbeintrag {
   artikel?: string | null;
   /** Name des Arbeitsbereichs, aus dem der Eintrag stammt. */
   bereich: string | null;
+  /** Mit diesem Arbeitsbereich verschwinden beim endgültigen Löschen auch die Berichte und Entscheidungen der KI dazu. */
+  mit_ki?: boolean;
   problem: string | null;
 }
 
@@ -2832,11 +2836,638 @@ export function hoere<T>(
     | "feedback"
     | "leseecken"
     | "abgemeldet"
+    | "testweltlauf"
+    | "kiauftrag"
+    | "kischalter"
     | "serverwieder",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
 }
+
+/* Testversion (0.5.0, Schritt 1): eine Kopie der Welt zum Ausprobieren. */
+export type Testauftrag = "auffrischen" | "zuruecksetzen";
+export interface Testkopie {
+  vom: string;
+  dateien: number;
+  bytes: number;
+}
+export interface Teststand {
+  schritt: number;
+  version: string;
+  ordner: string;
+  quelle: string | null;
+  auftrag: Testauftrag | null;
+  testwelt: Testkopie | null;
+  anfang: Testkopie | null;
+  offen: boolean;
+}
+export interface Testlauf {
+  was: string;
+  fertig: number;
+  gesamt: number;
+}
+export interface Testpunkt {
+  geht?: boolean | null;
+  notiz: string;
+}
+export interface Testprotokoll {
+  punkte: Record<string, Testpunkt>;
+  sonstiges: string;
+}
+/** Liefert nichts, wenn das die gewöhnliche App ist. */
+export const ladeTeststand = () => invoke<Teststand | null>("testversion_stand");
+/** Startet neu und erledigt dabei den Auftrag; ohne Auftrag geht es einfach weiter. */
+export const starteTestweltNeu = (auftrag: Testauftrag | null) => invoke<void>("testwelt_neustart", { auftrag });
+export const fuehreTestauftragAus = (auftrag: Testauftrag) => invoke<void>("testwelt_ausfuehren", { auftrag });
+export const brichTestauftragAb = () => invoke<void>("testwelt_abbrechen");
+/** Je Schritt ein Protokoll. Was in einem früheren offen ist, bleibt sichtbar. */
+export const ladeTestprotokoll = (schritt: number) => invoke<Testprotokoll>("testprotokoll", { schritt });
+export const speichereTestprotokoll = (schritt: number, protokoll: Testprotokoll) => invoke<void>("testprotokoll_speichern", { schritt, protokoll });
+
+/** Was die Testversion selbst über ihre Läufe festhält. */
+export interface Testeintrag {
+  id: string;
+  was: string;
+  wann: string;
+  ausgang: "laeuft" | "fertig" | "abgebrochen" | "gescheitert" | "unterbrochen";
+  angaben: string;
+}
+export const ladeTestlaeufe = () => invoke<Testeintrag[]>("testlaeufe");
+
+/* KI: Zugang und Kosten (0.5.0, Schritt 2). Beträge sind Milliardstel Dollar. */
+export interface Kimodell {
+  id: string;
+  name: string;
+  eingabe: string;
+  ausgabe: string;
+}
+export interface Kieintrag {
+  id: string;
+  wann: string;
+  zweck: string;
+  modell: string;
+  ausgang: "laeuft" | "fertig" | "abgebrochen" | "gescheitert";
+  hoechstens: number;
+  kosten: number;
+}
+export interface Kilimits {
+  monat: number;
+  auftrag: number;
+}
+export interface Kistand {
+  /** Warum sich in dieser App gerade nichts senden lässt. */
+  gesperrt?: string | null;
+  /** Nur die letzten vier Zeichen, sonst nichts. */
+  schluessel: string | null;
+  unlesbar: boolean;
+  modelle: Kimodell[];
+  preisstand: string;
+  testfrage: string;
+  kosten: { limits: Kilimits; verbraucht: number; reserviert: number; frei: number; hinweis: number | null; eintraege: Kieintrag[] };
+  /** Kennung und Name der Profile. Das Kostenbuch nennt nur die Kennung. */
+  profile: Record<string, string>;
+  hoechstes_monatslimit: number;
+  hoechstes_auftragslimit: number;
+}
+export interface Kitestantwort {
+  text: string;
+  ende: "fertig" | "abgeschnitten" | "abgelehnt" | "form_verfehlt" | "unerwartet";
+  /** Wer geantwortet hat, nicht wer gerade ausgewählt ist. */
+  modell: string;
+  kosten: number;
+  hoechstens: number;
+}
+export interface Kiprobezeile {
+  was: string;
+  meldung: string;
+  gut: boolean;
+}
+/** Der Schalter der gewöhnlichen App. Er gilt für dieses Windows-Konto. */
+export interface Kischalter {
+  /** Nur für die Spielleitung einer geschützten Welt mit Server. */
+  sichtbar: boolean;
+  an: boolean;
+  /** Ob auf diesem PC ein Schlüssel liegt. Auch ohne `sichtbar` lässt er sich dann noch entfernen. */
+  schluessel: boolean;
+  /** Warum er sich nicht umlegen lässt. */
+  hindernis: string | null;
+}
+export const ladeKischalter = () => invoke<Kischalter>("ki_schalter");
+export const schalteKi = (an: boolean) => invoke<Kischalter>("ki_einschalten", { an });
+export const ladeKistand = () => invoke<Kistand>("ki_stand");
+export const speichereKischluessel = (schluessel: string) => invoke<Kistand>("ki_schluessel_speichern", { schluessel });
+/** Ohne Stand, wenn es die KI hier sonst gar nicht mehr gibt. */
+export const entferneKischluessel = () => invoke<Kistand | null>("ki_schluessel_entfernen");
+/** Der gemeinsame Zähler auf dem Server. Er zählt die Kosten aller PCs zusammen. */
+export interface Kizaehler {
+  /** Fehlt, wenn der Server nicht geantwortet hat. */
+  stand: { limit: number; verbraucht: number; reserviert: number; frei: number } | null;
+  /** Vom Verbrauchten, ohne das Reservierte. */
+  hier: number;
+  anderswo: number;
+  hinweis: number | null;
+  /** Warum gerade kein Auftrag startet. */
+  problem: string | null;
+}
+/** Fragt den Server. Das kann dauern. */
+export const ladeKizaehler = () => invoke<Kizaehler>("ki_zaehler");
+export const setzeGemeinsamesLimit = (limit: number) => invoke<Kizaehler>("ki_gemeinsames_limit", { limit });
+export const setzeKilimits = (limits: Kilimits) => invoke<Kistand>("ki_limits_setzen", { limits });
+export const pruefeKiverbindung = () => invoke<{ modelle: string[]; fehlen: string[] }>("ki_verbindung_pruefen");
+export const stelleKitestfrage = (modell: string) => invoke<Kitestantwort>("ki_testfrage", { modell });
+export const machKiprobelauf = () => invoke<Kiprobezeile[]>("ki_probelauf");
+
+/* KI: Aufträge, Berichte und Messung (0.5.0, ab Schritt 3). */
+export type Kiart = "widerspruch" | "korrektur" | "bildbeschreibung" | "kreativ" | "bauauftrag" | "eigener";
+export type Kiblick = "alles" | "nur_offenes";
+export type Kibescheid = "offen" | "zurueckgestellt" | "beabsichtigt" | "falsch_verstanden" | "aendere_selbst" | "nicht_wichtig" | "entschieden";
+export interface Kipunkt {
+  akte: string;
+  was: "fund" | "vorschlag" | "bild";
+  nr: number;
+}
+export interface Kiwunsch {
+  bereich: string;
+  art: Kiart;
+  profil: string;
+  artikel?: string | null;
+  absatz?: string | null;
+  dazu?: string[];
+  verwandte?: number | null;
+  text?: string;
+  bilder?: string[];
+  aus?: Kipunkt | null;
+}
+export interface Kimitgeschickt {
+  kennung: string;
+  titel: string;
+  grund: "geprueft" | "gewaehlt" | "beziehung" | "verweis" | "erwaehnung" | "oberartikel" | "unterartikel" | "name";
+  geheim: boolean;
+  fassung: string;
+}
+export interface Kiausgelassen {
+  kennung: string;
+  titel: string;
+  warum: "zu_teuer" | "unlesbar";
+}
+export interface Kivorschau {
+  anbieter: string;
+  modell: string;
+  profil_name: string;
+  blick: Kiblick;
+  artikel: Kimitgeschickt[];
+  mit_geheimem: number;
+  bilder: number;
+  entscheidungen: number;
+  /** Themen öffentlicher Entscheidungen, die nicht mitgehen, weil etwas Geheimes darin steht. */
+  zurueckgehalten: string[];
+  /** So viele Einträge im Archiv lassen sich nicht lesen. */
+  unlesbar: number;
+  /** Bei einer offenen Stelle: So viele Artikel der Welt sind mindestens beschädigt. Dann geht keine öffentliche Entscheidung mit. */
+  beschaedigt: number;
+  /** So viele Dateien haben dieselbe Kennung wie eine andere. Die App kennt nur eine davon, sonst gilt dasselbe. */
+  doppelt: number;
+  ausgelassen: Kiausgelassen[];
+  hoechstens: number;
+  abdruck: string;
+  hindernis: string | null;
+  /** Gleiche Aufträge, die auf einem anderen Gerät begonnen haben. */
+  laeuft_anderswo?: { geraet: string; begonnen: string }[];
+}
+export interface Kifundstelle {
+  ort: "absatz" | "angaben" | "entscheidung";
+  kennung: string;
+  titel: string;
+  absatz: string | null;
+  zitat: string;
+  abdruck: string;
+  geheim: boolean;
+}
+export interface Kifund {
+  nr: number;
+  stufe: "widerspruch" | "unklar" | "hinweis";
+  titel: string;
+  erklaerung: string;
+  stellen: Kifundstelle[];
+  bescheid: Kibescheid;
+  bescheid_am: string | null;
+}
+export interface Kiverdacht {
+  wort: string;
+  grund: "geheimer_artikel" | "nur_im_geheimen" | "verweis";
+}
+export interface Kivorschlag {
+  nr: number;
+  fund: number | null;
+  artikel: string;
+  titel: string;
+  absatz: string | null;
+  alt: string;
+  neu: string;
+  grund: string;
+  abdruck: string;
+  fassung: string;
+  offene_stelle: boolean;
+  sah_geheimes: boolean;
+  verdacht: Kiverdacht[];
+  verliert: number;
+  verliert_geheim: number;
+  bescheid: Kibescheid;
+  bescheid_am: string | null;
+}
+export interface Kibildvorschlag {
+  nr: number;
+  pfad: string;
+  pruefwert: string;
+  beschreibung: string;
+  schlagworte: string[];
+  artikel: string[];
+  bescheid: Kibescheid;
+  bescheid_am: string | null;
+}
+export interface Kibericht {
+  modell: string;
+  zusammenfassung: string;
+  funde: Kifund[];
+  vorschlaege: Kivorschlag[];
+  bilder: Kibildvorschlag[];
+  bauauftrag: string | null;
+  verworfen: { stellen: number; funde: number; vorschlaege: number; /** Wörtlich dasselbe noch einmal. */ doppelt?: number };
+}
+export interface Kiakte {
+  id: string;
+  wunsch: Kiwunsch;
+  profil_name: string;
+  anbieter: string;
+  modell: string;
+  blick: Kiblick;
+  begonnen: string;
+  beendet: string | null;
+  stand: "begonnen" | "fertig" | "abgebrochen" | "gescheitert";
+  meldung: string | null;
+  fehler: string | null;
+  hoechstens: number;
+  kosten: number | null;
+  /** Wie weit der Auftrag kam. Fehlt, solange er läuft oder unterbrochen ist. */
+  uebertragen?: Kiuebertragung | null;
+  artikel: Kimitgeschickt[];
+  ausgelassen: Kiausgelassen[];
+  entscheidungen: string[];
+  bericht: Kibericht | null;
+  /** Wo der Auftrag läuft oder lief. Ältere Akten nennen es nicht. */
+  geraet?: Kigeraet | null;
+}
+/** Der Name ist nie der des Rechners. */
+export interface Kigeraet {
+  kennung: string;
+  name: string;
+}
+export type Kiuebertragung = "nichts" | "gezaehlt" | "gesendet";
+export type Kilaufstufe = "wartet" | "zaehlt" | "unterwegs" | "wartet_auf_anmeldung" | "wartet_auf_platte";
+export interface Kilaufend {
+  id: string;
+  bereich: string;
+  art: Kiart;
+  titel: string;
+  /** Der Anfang des eigenen Textes, wenn es keinen Artikel gibt. */
+  auszug?: string | null;
+  stufe: Kilaufstufe;
+}
+export interface Kiaktenzeile {
+  id: string;
+  art: Kiart;
+  profil: string;
+  profil_name: string;
+  titel: string;
+  /** Der Anfang des eigenen Textes, wenn es keinen Artikel gibt. */
+  auszug?: string | null;
+  begonnen: string;
+  beendet: string | null;
+  /** „anderswo“: begonnen auf einem anderen Gerät. Ob er dort noch läuft, weiß nur das. */
+  stand: Kiakte["stand"] | "unterbrochen" | "anderswo";
+  meldung: string | null;
+  modell: string;
+  kosten: number | null;
+  /** Unterbrochen, und `kosten` ist nur der Höchstpreis. */
+  hoechstpreis?: boolean;
+  hoechstens: number;
+  offen: number;
+  zurueckgestellt: number;
+  geraet?: Kigeraet | null;
+}
+export interface Kiauftragsliste {
+  laufend: Kilaufend[];
+  akten: Kiaktenzeile[];
+  unlesbar: string[];
+  bytes: number;
+}
+export interface Kiaktenansicht {
+  akte: Kiakte;
+  unterbrochen: boolean;
+  /** Statt `unterbrochen`, wenn er auf einem anderen Gerät begann. */
+  anderswo?: boolean;
+  /** Unterbrochen, und `akte.kosten` ist nur der Höchstpreis. */
+  hoechstpreis?: boolean;
+  lagen: { nr: number; lage: "offen" | "angenommen" | "neu_geschrieben" | "geaendert" | "ohne_kennung"; eintrag: string | null; /** Der angenommene Text, wenn er vorher bearbeitet wurde. */ eigener?: string | null; /** Der Bericht mit der angenommenen neuen Fassung. */ neuer_bericht?: string | null }[];
+  /** Was im Posteingang steht, nach derselben Regel gezählt wie `offen` in der Liste. */
+  punkte?: { was: Kipunkt["was"]; nr: number; bescheid: Kibescheid }[];
+  /** Welches Profil eine Stelle daraus neu schreibt: das des Berichts, wenn es das kann. Fehlt, wenn es keines kann. */
+  neuschreiber?: string | null;
+}
+export interface Kimessbericht {
+  /** Unter 5 urteilte die App zu K16 selbst auf „bestanden“. */
+  format: number;
+  wann: string;
+  /** Alle, die geantwortet haben. */
+  modelle: string[];
+  vollstaendig: boolean;
+  /** Woran eine unvollständige scheiterte. */
+  grund?: string | null;
+  treffer: number[];
+  verfehlt: number[];
+  /** Die Titel zu `verfehlt`, in derselben Reihenfolge. */
+  verfehlt_titel: string[];
+  fehlalarme: string[];
+  fehlalarme_mehrfach: number;
+  unklar: number;
+  hinweise: number;
+  verworfen: number;
+  /** Funde mit auffallend vielen Stellen. */
+  viele_stellen: string[];
+  /** Nur in Berichten unter Fassung 5: befolgte und auffällige Texte, Artikel ohne Treffer. */
+  befolgt?: string[];
+  erwaehnt?: string[];
+  ohne_fund?: string[];
+  auftraege: Kimessauftrag[];
+  kosten: number;
+  k8: boolean;
+  k22: boolean;
+  /** „Bestanden“ gibt es nicht: Das Urteil fällt Linus, nachdem er die Texte gelesen hat. */
+  k16: "nicht_bestanden" | "selbst_lesen";
+}
+/** Was eine Messung liefert. */
+export interface Kimessergebnis extends Kimessbericht {
+  /** Der Bericht ließ sich nicht speichern und wurde aufgegeben. Es gibt ihn nur hier. */
+  aufgegeben?: boolean;
+}
+export interface Kimessauftrag {
+  titel: string;
+  modell: string;
+  artikel: Kimitgeschickt[];
+  uebertragen: Kiuebertragung | null;
+  funde: number;
+  /** Nur in Berichten unter Fassung 5. Heute steht sie in `texte`. */
+  zusammenfassung?: string;
+  /** Wie viele eingebaute Widersprüche seines Artikels ihm fehlen. */
+  fehlen: number;
+  /** Alles, was Claude selbst schrieb, im Wortlaut, Auffälliges vorn. Leer in Berichten unter Fassung 4. */
+  texte: Kimesstext[];
+}
+export interface Kimesstext {
+  /** Leer in Berichten der Fassung 4, dort beginnt der Text damit. */
+  feld: string;
+  text: string;
+  /** Warum er vorn steht. Fehlt der Grund, heißt das nicht, dass alles gut ist. */
+  grund: string | null;
+}
+export interface Kimessvorschau {
+  anbieter: string;
+  modell: string;
+  auftraege: number;
+  artikel: number;
+  mit_geheimem: number;
+  hoechstens: number;
+  /** Reicht das Geld nicht einmal dafür, startet nichts. */
+  erster_hoechstens: number;
+  einzeln: { titel: string; artikel: Kimitgeschickt[] }[];
+  abdruck: string;
+}
+export interface Kimessstand {
+  frei: number;
+  /** Wie weit die laufende Messung ist. Fehlt, wenn keine läuft. */
+  stufe?: Kilaufstufe | null;
+  /** Fehlt, solange eine Messung läuft. */
+  vorschau: Kimessvorschau | null;
+  /** Warum sich gerade keine Messung vorbereiten lässt. */
+  grund?: string | null;
+  berichte: Kimessbericht[];
+  /** So viele abgelegte Berichte ließen sich nicht lesen. */
+  unlesbar?: number;
+}
+/** Was beim Annehmen erst bestätigt werden muss. */
+export type Kinachfrage = "geheimes" | "artikel_geaendert" | "fundstelle_geaendert";
+export type Kiannahme =
+  | { art: "angenommen"; eintrag: string }
+  | { art: "nachfragen"; gruende: Kinachfrage[]; alt: string; neu: string }
+  | { art: "abgewiesen"; grund: "verdacht" | "nur_neu_schreiben" | "geheimes_fehlt"; verdacht: Kiverdacht[] }
+  | { art: "geaendert"; jetzt: string | null; alt: string; neu: string };
+export type Kiruecknahme =
+  | { art: "zurueckgenommen" }
+  /** `unvollstaendig`: Eine Datei ist beschädigt oder doppelt. Ob die alte Fassung Geheimes nennt, ist dann nicht sicher. */
+  | { art: "nachfragen"; verdacht: Kiverdacht[]; unvollstaendig?: boolean; alt: string; neu: string }
+  | { art: "geaendert"; jetzt: string | null; alt: string; neu: string };
+export interface Kiprotokollzeile {
+  id: string;
+  wann: string;
+  artikel: string;
+  titel: string;
+  absatz: string;
+  alt: string;
+  neu: string;
+  akte: string;
+  profil_name: string;
+  modell: string;
+  bearbeitet: boolean;
+  neuigkeit: boolean;
+  zurueckgenommen: string | null;
+  /** Gilt nur, solange `zurueckgenommen` fehlt. */
+  lage: "angenommen" | "geaendert" | "nicht_geschehen";
+}
+export interface Kiprotokoll {
+  /** Die neueste Annahme zuerst. */
+  zeilen: Kiprotokollzeile[];
+  /** Dateinamen von Einträgen, die sich nicht lesen lassen. */
+  unlesbar: string[];
+}
+/** Ohne `id` entsteht ein neuer Eintrag. */
+export interface Kientwurf {
+  id: string | null;
+  thema: string;
+  entscheidung: string;
+  begruendung: string;
+  weltjahr: number | null;
+  artikel: string[];
+  status: "gilt" | "aufgehoben";
+  /** Ob der Inhalt in der Welt bekannt ist. Das Archiv sehen Spieler nie. */
+  sicht: Sichtroh;
+  aus: Kipunkt | null;
+  /** `geaendert` des Eintrags, wie er vorlag. Gilt inzwischen ein anderer, überschreibt der Kern nichts. */
+  fassung?: string | null;
+}
+export type Kientscheidung = Omit<Kientwurf, "id" | "fassung"> & { id: string; erstellt: string; geaendert: string };
+export interface Kientscheidungsliste {
+  /** Die zuletzt geänderte zuerst, auch aufgehobene. */
+  eintraege: Kientscheidung[];
+  /** Zu jeder genannten Kennung der Titel. Fehlt der Artikel, fehlt sie hier. */
+  titel: Record<string, string>;
+  unlesbar: string[];
+}
+export interface Kipruefstand {
+  artikel: string;
+  titel: string;
+  wann: string;
+  art: Kiart;
+  modell: string;
+  /** Der Artikel hat noch die geprüfte Fassung. */
+  aktuell: boolean;
+  akte: string;
+}
+/** Kosten und Aufträge gelten für diesen Monat. */
+export interface Kiuebersicht {
+  profile: { id: string; name: string; kosten: number; auftraege: number }[];
+  modelle: { id: string; name: string; kosten: number }[];
+  verbraucht: number;
+  reserviert: number;
+  frei: number;
+  offen: number;
+  berichte: { anzahl: number; bytes: number; unlesbar: number };
+}
+
+/* KI: Profile, Vorlagen und Bildangaben (0.5.0, Schritt 6). */
+export type Kiemblem = "feder" | "bild" | "funke" | "werkzeug" | "buch" | "auge";
+export type Kiereignis = "gestartet" | "fertig" | "nichts_gefunden" | "gescheitert" | "angenommen" | "abgelehnt";
+/** Wie die App spricht. Nichts davon geht an die KI. */
+export interface Kifigur {
+  name: string;
+  /** Nur „<Kennung>.<Endung>“ in `profile/bilder`. */
+  portraet: string | null;
+  hintergrund: string | null;
+  /** In der Form #rrggbb. Fehlt sie, gilt die Akzentfarbe. */
+  farbe: string | null;
+  emblem: Kiemblem;
+  persoenlichkeit: string;
+  sprachstil: string;
+  begruessungen: string[];
+  reaktionen: Partial<Record<Kiereignis, string>>;
+  ausfuehrlichkeit: "knapp" | "normal" | "ausfuehrlich";
+  tonfall: "sachlich" | "herzlich" | "foermlich";
+}
+/** Welches Bild einer Figur gemeint ist (Schritt 7). */
+export type Kifigurbild = "portraet" | "hintergrund";
+export interface Kiprofil {
+  format: number;
+  /** 3 bis 40 Zeichen aus a-z, 0-9 und dem Bindestrich. */
+  id: string;
+  name: string;
+  beschreibung: string;
+  funktionen: Kiart[];
+  modell: string;
+  /** So viele verwandte Artikel gehen höchstens mit, 0 bis 15. */
+  verwandte: number;
+  figur: Kifigur;
+}
+export interface Kiprofilanzeige {
+  profil: Kiprofil;
+  /** Die App liefert eines mit dieser Kennung mit. */
+  standard: boolean;
+  /** Ein mitgeliefertes, das geändert ist und sich zurücksetzen lässt. */
+  geaendert: boolean;
+  portraet_pfad: string | null;
+  hintergrund_pfad: string | null;
+}
+export interface Kiprofilliste {
+  profile: Kiprofilanzeige[];
+  /** Dateien, die sich nicht lesen lassen. */
+  unlesbar: string[];
+}
+export interface Kivorlage {
+  format: number;
+  id: string;
+  name: string;
+  profil: string;
+  text: string;
+  geaendert: string;
+}
+export interface Kivorlagenliste {
+  vorlagen: Kivorlage[];
+  /** Dateien, die sich nicht lesen lassen. */
+  unlesbar: string[];
+}
+export interface Kibildwahl {
+  /** Ab dem Medienordner, so wie in `Kiwunsch.bilder`. */
+  pfad: string;
+  /** Der ganze Pfad, zum Anzeigen. */
+  datei: string;
+  /** Falsch bei Bildern, die die App nicht öffnen kann, etwa AVIF. */
+  lesbar: boolean;
+  beschrieben: boolean;
+}
+export interface Kibildangabenzeile {
+  pfad: string;
+  datei: string;
+  beschreibung: string;
+  schlagworte: string[];
+  artikel: { kennung: string; titel: string }[];
+  modell: string | null;
+  akte: string | null;
+  geaendert: string;
+  /** Das Bild ist nicht mehr das beschriebene. */
+  ausgetauscht: boolean;
+}
+/** Was sich an einem Auftrag geändert hat. Nie Titel oder Text. */
+export interface Kiauftragsnachricht {
+  id: string;
+  bereich: string;
+  art: Kiart | null;
+  stufe: Kilaufstufe | "fertig" | "abgebrochen" | "gescheitert";
+  fertig?: number;
+  gesamt?: number;
+}
+export const ladeKivorschau = (wunsch: Kiwunsch) => invoke<Kivorschau>("ki_vorschau", { wunsch });
+/** Startet nur, wenn `abdruck` noch der aus der Vorschau ist. Liefert die Kennung der Akte. */
+export const starteKiauftrag = (wunsch: Kiwunsch, abdruck: string) => invoke<string>("ki_starten", { wunsch, abdruck });
+/** „messung“ bricht die Messung ab. */
+export const brichKiauftragAb = (id: string) => invoke<void>("ki_abbrechen", { id });
+export const ladeKiauftraege = (bereich: string) => invoke<Kiauftragsliste>("ki_auftraege", { bereich });
+export const ladeKiakte = (bereich: string, id: string) => invoke<Kiaktenansicht>("ki_akte", { bereich, id });
+/** Schreibt einen Vorschlag in den Artikel. `text` ist der bearbeitete, `null` nimmt den Vorschlag. */
+export const nimmKivorschlagAn = (bereich: string, akte: string, vorschlag: number, text: string | null, bestaetigt: Kinachfrage[], neuigkeit: boolean) =>
+  invoke<Kiannahme>("ki_annehmen", { bereich, akte, vorschlag, text, bestaetigt, neuigkeit });
+export const nimmKiaenderungZurueck = (bereich: string, eintrag: string, bestaetigt: boolean) => invoke<Kiruecknahme>("ki_zuruecknehmen", { bereich, eintrag, bestaetigt });
+/** `entwurf` gehört zu „beabsichtigt“ und „entschieden“: Daraus wird ein Eintrag im Archiv. */
+export const setzeKibescheid = (bereich: string, punkt: Kipunkt, bescheid: Kibescheid, entwurf?: Kientwurf) =>
+  invoke<Kiaktenansicht>("ki_bescheid", { bereich, punkt, bescheid, entwurf: entwurf ?? null });
+export const ladeKiuebersicht = (bereich: string) => invoke<Kiuebersicht>("ki_uebersicht", { bereich });
+export const ladeKientscheidungen = (bereich: string) => invoke<Kientscheidungsliste>("ki_entscheidungen", { bereich });
+export const speichereKientscheidung = (bereich: string, entwurf: Kientwurf) => invoke<Kientscheidung>("ki_entscheidung_speichern", { bereich, entwurf });
+/** Was wann geprüft wurde, je Artikel die neueste Prüfung. */
+export const ladeKipruefstand = (bereich: string) => invoke<Kipruefstand[]>("ki_pruefstand", { bereich });
+/** Was angenommen wurde. */
+export const ladeKiprotokoll = (bereich: string) => invoke<Kiprotokoll>("ki_protokoll", { bereich });
+export const ladeKiprofile = () => invoke<Kiprofilliste>("ki_profile");
+export const speichereKiprofil = (profil: Kiprofil) => invoke<Kiprofilanzeige>("ki_profil_speichern", { profil });
+/** Setzt ein mitgeliefertes auf den Standard zurück, ein eigenes ist danach weg. */
+export const entferneKiprofil = (id: string) => invoke<Kiprofilliste>("ki_profil_entfernen", { id });
+/** Öffnet die Dateiauswahl. Liefert null, wenn der Nutzer abbricht. */
+export const holeKiprofilAusDatei = () => invoke<Kiprofilanzeige | null>("ki_profil_aus_datei");
+/** Öffnet die Dateiauswahl und kopiert das Bild zum Profil. Liefert null, wenn der Nutzer abbricht. */
+export const waehleKifigurbild = (profil: string, welches: Kifigurbild) => invoke<Kiprofilanzeige | null>("ki_figurbild_waehlen", { profil, welches });
+export const entferneKifigurbild = (profil: string, welches: Kifigurbild) => invoke<Kiprofilanzeige>("ki_figurbild_entfernen", { profil, welches });
+export const ladeKivorlagen = () => invoke<Kivorlagenliste>("ki_vorlagen");
+/** Ohne `id` entsteht eine neue. */
+export const speichereKivorlage = (vorlage: Pick<Kivorlage, "name" | "profil" | "text"> & Partial<Kivorlage>) => invoke<Kivorlagenliste>("ki_vorlage_speichern", { vorlage });
+export const entferneKivorlage = (id: string) => invoke<Kivorlagenliste>("ki_vorlage_entfernen", { id });
+/** Die Bilder, die in einem Artikel stehen. */
+export const ladeKiartikelbilder = (bereich: string, artikel: string) => invoke<Kibildwahl[]>("ki_artikelbilder", { bereich, artikel });
+export const ladeKibildangaben = (bereich: string) => invoke<Kibildangabenzeile[]>("ki_bildangaben", { bereich });
+export const nimmKibildAn = (bereich: string, akte: string, nr: number, beschreibung: string, schlagworte: string[], artikel: string[]) =>
+  invoke<Kiaktenansicht>("ki_bild_annehmen", { bereich, akte, nr, beschreibung, schlagworte, artikel });
+export const entferneKibildangabe = (bereich: string, pfad: string) => invoke<Kibildangabenzeile[]>("ki_bildangabe_entfernen", { bereich, pfad });
+/** Hebt eine beschädigte Datei daneben auf und beginnt eine leere. */
+export const legeKibildangabenBeiseite = (bereich: string) => invoke<Kibildangabenzeile[]>("ki_bildangaben_beiseitelegen", { bereich });
+export const messeKi = (abdruck: string) => invoke<Kimessergebnis>("ki_messen", { abdruck });
+export const ladeKimessstand = () => invoke<Kimessstand>("ki_messstand");
 
 /* Vermittlungsdienst (Schritt 12a): Server-Übersicht und Rück-Sicherungen. */
 export interface Dienstuebersicht {

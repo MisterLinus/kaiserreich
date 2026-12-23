@@ -16,6 +16,9 @@
     type Dienststand,
   } from "../lib/kern";
 
+  /** Der Zugang zum Server ist neu oder entfernt. */
+  let { onzugang }: { onzugang?: () => void } = $props();
+
   let stand = $state<Dienststand | null>(null);
   let adresse = $state("");
   let laedt = $state(false);
@@ -58,6 +61,7 @@
     meldung = null;
     try {
       nimm(await richteDienstEin(adresse, ersetzen));
+      onzugang?.();
       if (ersetzen || !stand?.uebersicht) meldung = { art: "info", text: "Gib den Fingerabdruck unten an Claude weiter. Erst wenn er auf dem Server steht, erkennt der Dienst diese App." };
     } catch (e) {
       meldung = { art: "fehler", text: fehlertext(e) };
@@ -68,6 +72,7 @@
     frage = "";
     try {
       nimm(await entferneDienst());
+      onzugang?.();
       meldung = { art: "info", text: "Der Zugang ist entfernt. Die Stände auf diesem PC bleiben liegen." };
     } catch (e) {
       meldung = { art: "fehler", text: fehlertext(e) };

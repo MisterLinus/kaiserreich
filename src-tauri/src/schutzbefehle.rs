@@ -11,7 +11,7 @@ use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::schutz::{Anmeldung, Schutzstand, Zweifaktorentwurf};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::berichtbefehle::halte_fest;
 use crate::{Zustand, beginne_frisch, geraet, melde, schreibe_sitzung, sperre};
@@ -266,7 +266,8 @@ pub(crate) fn schutz_gemerkt_anmelden(app: AppHandle, zustand: State<'_, Zustand
     }
 }
 
-/// Beendet „Angemeldet bleiben“ auf allen Geräten.
+/// Beendet „Angemeldet bleiben“ für diesen Datenordner und damit für dieses
+/// Gerät. Die anderen Geräte haben ihre eigene Schutzdatei.
 #[tauri::command]
 pub(crate) fn schutz_merken_beenden(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Schutzantwort, Fehler> {
     zustand.datenordner()?.vergiss_gemerkte()?;
@@ -411,6 +412,8 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     *sperre(&zustand.anmeldung) = None;
     *sperre(&zustand.zweifaktor_entwurf) = None;
     *sperre(&zustand.bereit) = None;
+    zustand.kibilder.vergiss();
+    zustand.wiki.vergiss_weltworte();
     crate::kontenbefehle::vergiss_spieler(zustand);
     // Einer, der dazwischen noch mit der alten Anmeldung begann, endet auch.
     crate::geraetebefehle::beende_abgleich(zustand);
@@ -419,7 +422,7 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
 /// Sperrt die App: Der Schlüssel wird vergessen, gelöste Fenster schließen,
 /// das Hauptfenster zeigt die Anmeldung.
 #[tauri::command]
-pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Schutzantwort, Fehler> {
+pub(crate) fn sperren<R: Runtime>(app: AppHandle<R>, zustand: State<'_, Zustand>) -> Result<Schutzantwort, Fehler> {
     let daten = zustand.datenordner_offen()?;
     if !daten.ist_geschuetzt() {
         return Err(Fehler::SchutzFehlt);
@@ -433,3 +436,7 @@ pub(crate) fn sperren(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Sch
     beginne_frisch(&app, &zustand);
     Ok(schutzantwort(&zustand))
 }
+
+#[cfg(test)]
+#[path = "schutz_tests.rs"]
+mod tests;

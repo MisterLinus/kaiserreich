@@ -74,7 +74,8 @@
     margin-top: -0.4375rem;
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-rund);
-    background: var(--flaeche-1);
+    /* Im dunklen Design hell, sonst verschwindet er auf dem dunklen Grund. */
+    background: light-dark(var(--flaeche-1), var(--text));
     box-shadow: var(--schatten-1);
   }
   input::-moz-range-track {
@@ -92,6 +93,6 @@
     height: 1.25rem;
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-rund);
-    background: var(--flaeche-1);
+    background: light-dark(var(--flaeche-1), var(--text));
   }
 </style>

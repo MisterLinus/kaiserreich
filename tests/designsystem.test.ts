@@ -32,6 +32,21 @@ describe("Designsystem", () => {
     expect(verstoesse).toEqual([]);
   });
 
+  it("lässt dem Hauptknopf unter dem Mauszeiger seine Farbe", () => {
+    const stil = readFileSync(join(src, "design", "Knopf.svelte"), "utf8");
+    const regel = (anfang: string) => {
+      const selektor = stil.split("\n").find((z) => z.trimStart().startsWith(anfang) && z.includes("{"))!;
+      // `:where` zählt nicht mit, `:not` nur mit seinem Inhalt.
+      const zaehlt = selektor.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, "").replace(/:not\(/g, "(");
+      return { gewicht: zaehlt.match(/[.:][a-z]/g)!.length, stelle: stil.indexOf(selektor) };
+    };
+    const allgemein = regel(".knopf:hover");
+    for (const art of [".haupt:hover", ".gefahr:hover"]) {
+      expect(regel(art).gewicht, art).toBeGreaterThanOrEqual(allgemein.gewicht);
+      expect(regel(art).stelle, art).toBeGreaterThan(allgemein.stelle);
+    }
+  });
+
   it("verwendet nur Variablen, die es gibt", () => {
     const definiert = new Set([...design.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
     const fehlend = new Set<string>();

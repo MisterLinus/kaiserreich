@@ -202,6 +202,7 @@ import App from "./App.svelte";
 import { leseecken } from "./lib/leseecke.svelte";
 import { freigabeliste } from "./lib/freigaben.svelte";
 import { besucht } from "./lib/wiki.svelte";
+import { Zustand } from "./lib/zustand.svelte";
 import {
   beendeAngemeldetBleiben,
   waehleEinspieldatei,
@@ -577,6 +578,23 @@ async function bereit() {
   render(App);
   await fireEvent.click(await screen.findByRole("button", { name: /^Weiter/ }));
 }
+
+it("nennt eine schlechte Nachricht nicht „Erledigt“ (0.5.0)", async () => {
+  const lade = vi.spyOn(Zustand.prototype, "lade");
+  await bereit();
+  const z = lade.mock.contexts[0] as Zustand;
+  lade.mockRestore();
+  z.melde("Der Auftrag ist gescheitert.", null, "fehler");
+  await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Fehler: Der Auftrag ist gescheitert."));
+  z.melde("Der Bericht ist da.");
+  await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Erledigt: Der Bericht ist da."));
+});
+
+it("sagt aus dem Testprotokoll ohne KI-Recht nicht „Erledigt“ (0.5.0)", async () => {
+  await bereit();
+  window.dispatchEvent(new CustomEvent("kaiserreich-einstellung", { detail: "messung" }));
+  await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Hinweis: Das geht nur angemeldet"));
+});
 
 describe("Startseite", () => {
   it("zeigt Version und Arbeitsbereiche, aber keinen Datenordner", async () => {
@@ -2111,6 +2129,24 @@ describe("Papierkorb und Rückgängig", () => {
     expect(await screen.findByTestId("papierkorb-leer")).toBeTruthy();
   });
 
+  it("sagt vor dem endgültigen Löschen, dass die Berichte der KI mitgehen", async () => {
+    vi.mocked(ladePapierkorb).mockResolvedValue([{ ...korb[0], mit_ki: true }, { ...korb[0], id: "eintrag3", name: "Leere Welt", mit_ki: false }, { ...korb[0], id: "eintrag4", name: "Neue Welt", mit_ki: true }]);
+    await bereit();
+    await fireEvent.click(seitenleiste().getByRole("button", { name: "Papierkorb" }));
+    const [mit, ohne] = await screen.findAllByTestId("papierkorb-eintrag");
+    const satz = /verschwinden auch alle Berichte, Entscheidungen und Bildangaben der KI/;
+    expect(screen.queryByText(satz)).toBeNull();
+    await fireEvent.click(within(ohne).getByRole("button", { name: "Endgültig löschen" }));
+    expect(screen.queryByText(satz)).toBeNull();
+    await fireEvent.click(within(mit).getByRole("button", { name: "Endgültig löschen" }));
+    expect(within(mit).getByText(satz).textContent).toContain("Mit „Alte Welt“");
+    await fireEvent.click(screen.getByRole("button", { name: "Papierkorb leeren" }));
+    expect(within(mit).queryByText(satz)).toBeNull();
+    expect(screen.getByText(satz).textContent).not.toContain("Leere Welt");
+    expect(screen.getByText(satz).textContent).toContain("Mit „Alte Welt“ und „Neue Welt“ verschwinden");
+    expect(loescheEndgueltig).not.toHaveBeenCalled();
+  });
+
   it("leert den Papierkorb nur nach Rückfrage", async () => {
     vi.mocked(ladePapierkorb).mockResolvedValue(korb);
     vi.mocked(leerePapierkorb).mockResolvedValue([]);
@@ -2819,7 +2855,9 @@ describe("Angemeldet bleiben", () => {
     await waitFor(() => expect(beendeAngemeldetBleiben).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByTestId("merken-stand").textContent).toContain("bleibt nicht angemeldet"));
     expect(screen.queryByRole("button", { name: "Angemeldet bleiben beenden" })).toBeNull();
-    expect(screen.getByText(/Steckst du den Stick an einen anderen PC, fragt die App dort nach dem Passwort/)).toBeTruthy();
+    const erklaerung = screen.getByText(/Steckst du den Stick an einen anderen PC, fragt die App dort nach dem Passwort/).textContent ?? "";
+    expect(erklaerung).toContain("beendet es nur für dieses Gerät");
+    expect(erklaerung).not.toContain("auf allen Geräten");
   });
 
   it("warnt beim Entfernen des Schutzes vor unlesbaren älteren Sicherungen", async () => {
@@ -3536,6 +3574,194 @@ describe("Wiki lesen", () => {
         ? ansicht(anna, `<p>Anna kennt <a class="verweis" href="#" data-artikel="bert00001">Bert</a> und <a class="verweis fehlt" href="#" data-artikel="weg000001">Niemand</a>.</p>`)
         : ansicht(bert, "<p>Bert.</p>"),
     );
+  });
+
+  describe("Rückfrage aus dem Menü „…“ (0.5.0)", () => {
+    const frage = (name = "Haupttext leeren?") => screen.queryByRole("alertdialog", { name, hidden: true });
+    /** Wahr heißt: Niemand hat die Taste geschluckt. */
+    const frei = (key: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...extra });
+    async function menue(eintrag: string) {
+      const griff = await screen.findByLabelText("Weitere Schritte für diesen Artikel");
+      (griff.parentElement as HTMLDetailsElement).open = true;
+      const knopf = await screen.findByText(eintrag, { selector: "button" });
+      knopf.focus();
+      await fireEvent.click(knopf);
+      return griff;
+    }
+    let z: Zustand;
+    beforeEach(async () => {
+      const lade = vi.spyOn(Zustand.prototype, "lade");
+      await bereit();
+      z = lade.mock.contexts[0] as Zustand;
+      lade.mockRestore();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
+    });
+
+    it("bleibt offen, wenn Esc nur den Bildschirmschoner beendet", async () => {
+      await menue("Artikel leeren");
+      z.schonerAktiv = true;
+      await frei("Escape");
+      expect([z.schonerAktiv, !!frage()]).toEqual([false, true]);
+      await frei("Escape");
+      expect(frage()).toBeNull();
+    });
+
+    it("lässt in einem verdeckten Tab und hinter dem Hauptmenü die Tasten in Ruhe", async () => {
+      await menue("Artikel leeren");
+      await waitFor(() => expect(frage()!.contains(document.activeElement)).toBe(true));
+      await druecke("t", { ctrlKey: true });
+      expect(frage()!.closest("[hidden]"), "sie bleibt eingehängt").toBeTruthy();
+      (document.activeElement as HTMLElement).blur();
+      expect([await frei("Tab"), await frei("Tab", { shiftKey: true })]).toEqual([true, true]);
+      // Esc gehört dem, was zu sehen ist, und beantwortet nichts Verdecktes.
+      await frei("Escape");
+      expect(await screen.findByRole("dialog", { name: "Kaiserreich" })).toBeTruthy();
+      await frei("Escape");
+      expect(frage()).toBeTruthy();
+
+      await druecke("Tab", { ctrlKey: true });
+      await waitFor(() => expect(frage()!.closest("[hidden]")).toBeNull());
+      expect(await frei("Tab"), "wieder zu sehen, nimmt sie die Tasten").toBe(false);
+      expect(frage()!.contains(document.activeElement)).toBe(true);
+
+      await druecke("H", { ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(frage()!.closest("[hidden]")).toBeTruthy());
+      (document.activeElement as HTMLElement).blur();
+      expect(await frei("Tab")).toBe(true);
+      await frei("Escape");
+      expect(frage()).toBeTruthy();
+    });
+
+    const dialog = (name: string) => screen.queryByRole("dialog", { name });
+    const imFokus = () => document.activeElement as HTMLElement;
+
+    it("überlässt Tab und Esc dem Esc-Menü, das über ihr liegt", async () => {
+      await menue("Artikel leeren");
+      await waitFor(() => expect(frage()!.contains(imFokus())).toBe(true));
+      await druecke("t", { ctrlKey: true });
+      imFokus().blur();
+      await frei("Escape");
+      await waitFor(() => expect(imFokus().textContent).toContain("Weiterarbeiten"));
+      await druecke("Tab", { ctrlKey: true });
+      await waitFor(() => expect(frage()!.closest("[hidden]")).toBeNull());
+
+      expect(await frei("Tab", { shiftKey: true })).toBe(false);
+      expect(imFokus().textContent, "nicht in die verdeckte Rückfrage").toContain("Kaiserreich schließen");
+      expect(await frei("Tab")).toBe(false);
+      expect(imFokus().textContent).toContain("Weiterarbeiten");
+      await frei("Escape");
+      expect([dialog("Kaiserreich"), !!frage()]).toEqual([null, true]);
+      expect(frage()!.contains(imFokus()), "jetzt ist sie vorn").toBe(true);
+      await frei("Escape");
+      expect(frage()).toBeNull();
+    });
+
+    it("kommt auch dann nicht vor das Esc-Menü, wenn sie erst im verdeckten Tab aufgeht", async () => {
+      let lies!: (text: string) => void;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => new Promise<string>((r) => (lies = r)) } });
+      await menue("Leeren und aus Zwischenablage einfügen");
+      await waitFor(() => expect(lies).toBeTruthy());
+      await druecke("t", { ctrlKey: true });
+      imFokus().blur();
+      await frei("Escape");
+      expect(dialog("Kaiserreich")).toBeTruthy();
+      lies("Neu.");
+      await waitFor(() => expect(frage("Haupttext ersetzen?")).toBeTruthy());
+      await druecke("Tab", { ctrlKey: true });
+      await waitFor(() => expect(frage("Haupttext ersetzen?")!.closest("[hidden]")).toBeNull());
+      await frei("Escape");
+      expect([dialog("Kaiserreich"), !!frage("Haupttext ersetzen?")]).toEqual([null, true]);
+    });
+
+    it("nimmt dem Esc-Menü nichts, wenn sie erst danach im selben Tab aufgeht", async () => {
+      let lies!: (text: string) => void;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => new Promise<string>((r) => (lies = r)) } });
+      const griff = await menue("Leeren und aus Zwischenablage einfügen");
+      await waitFor(() => expect(lies).toBeTruthy());
+      griff.focus();
+      await frei("Escape");
+      await waitFor(() => expect(imFokus().textContent).toContain("Weiterarbeiten"));
+      lies("Neu.");
+      await waitFor(() => expect(frage("Haupttext ersetzen?")).toBeTruthy());
+      await new Promise((r) => setTimeout(r));
+      expect(imFokus().textContent, "der Fokus bleibt im Menü").toContain("Weiterarbeiten");
+      expect(await frei("Tab", { shiftKey: true })).toBe(false);
+      expect(imFokus().textContent, "Tab auch").toContain("Kaiserreich schließen");
+      await frei("Escape");
+      expect([dialog("Kaiserreich"), !!frage("Haupttext ersetzen?")], "Esc schließt, was oben liegt").toEqual([null, true]);
+      expect(frage("Haupttext ersetzen?")!.contains(imFokus()), "jetzt ist sie vorn").toBe(true);
+      await frei("Escape");
+      expect(frage("Haupttext ersetzen?")).toBeNull();
+      expect(imFokus(), "zurück an den Griff, nicht in das geschlossene Menü").toBe(griff);
+    });
+
+    it("lässt keine Schnellsuche hinter sich aufgehen oder stehen", async () => {
+      await menue("Artikel leeren");
+      await druecke("k", { ctrlKey: true });
+      expect([dialog("Schnellsuche"), z.schnellsuche]).toEqual([null, false]);
+      await frei("Escape");
+      expect(frage()).toBeNull();
+      await druecke("k", { ctrlKey: true });
+      expect(await screen.findByRole("dialog", { name: "Schnellsuche" }), "ohne Rückfrage geht sie auf").toBeTruthy();
+      await frei("Escape");
+
+      // Im anderen Tab geöffnet, läge sie nach dem Wechsel unter der Rückfrage.
+      await menue("Artikel leeren");
+      z.flaeche.oeffne("wiki:abcdefgh12345");
+      await waitFor(() => expect(frage()!.closest("[hidden]")).toBeTruthy());
+      await druecke("k", { ctrlKey: true });
+      await screen.findByRole("dialog", { name: "Schnellsuche" });
+      await druecke("Tab", { ctrlKey: true });
+      await waitFor(() => expect(dialog("Schnellsuche")).toBeNull());
+      await waitFor(() => expect(frage()!.contains(imFokus())).toBe(true));
+    });
+
+    it("Esc-Menü und Schnellsuche halten Tab fest, schließen mit Esc und geben den Fokus zurück", async () => {
+      const griff = await screen.findByLabelText("Weitere Schritte für diesen Artikel");
+      griff.focus();
+      await frei("Escape");
+      await waitFor(() => expect(imFokus().textContent).toContain("Weiterarbeiten"));
+      within(dialog("Kaiserreich")!).getByRole("button", { name: "Kaiserreich schließen" }).focus();
+      expect(await frei("Tab")).toBe(false);
+      expect(imFokus().textContent).toContain("Weiterarbeiten");
+      await frei("Escape");
+      expect([dialog("Kaiserreich"), imFokus()]).toEqual([null, griff]);
+
+      await druecke("k", { ctrlKey: true });
+      const suche = within(await screen.findByRole("dialog", { name: "Schnellsuche" }));
+      const feld = suche.getByRole("combobox");
+      await waitFor(() => expect(imFokus()).toBe(feld));
+      // Von den runden Schaltern erreicht Tab nur den gewählten, hier den ersten.
+      await fireEvent.click(suche.getByRole("radio", { name: "Nur Titel" }));
+      expect(await frei("Tab", { shiftKey: true })).toBe(false);
+      expect(imFokus()).toBe(suche.getByRole("radio", { name: "Nur Titel" }));
+      expect(await frei("Tab")).toBe(false);
+      expect(imFokus()).toBe(feld);
+      suche.getByRole("button", { name: "Suche mit Filtern" }).focus();
+      await frei("Escape");
+      expect([dialog("Schnellsuche"), imFokus()]).toEqual([null, griff]);
+    });
+
+    it("gibt den Fokus an den Griff des zugeklappten Menüs zurück", async () => {
+      let lies!: (text: string) => void;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => new Promise<string>((r) => (lies = r)) } });
+      const zurueck = async (titel: string, griff: HTMLElement) => {
+        await waitFor(() => expect(frage(titel)?.contains(document.activeElement)).toBe(true));
+        await frei("Escape");
+        await waitFor(() => expect(frage(titel)).toBeNull());
+        expect(document.activeElement, titel).toBe(griff);
+      };
+      await zurueck("Haupttext leeren?", await menue("Artikel leeren"));
+
+      const griff = await menue("Leeren und aus Zwischenablage einfügen");
+      // Der echte Browser nimmt einem Knopf im zugeklappten Menü den Fokus beim nächsten Zeichnen.
+      const da = document.activeElement as HTMLElement;
+      if (da.closest("details:not([open])") && da !== griff) da.blur();
+      await waitFor(() => expect(lies).toBeTruthy());
+      lies("Neu.");
+      await zurueck("Haupttext ersetzen?", griff);
+    });
   });
 
   describe("Filterleiste (0.4.2)", () => {

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::artikel::kopf::jetzt;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::ki::schwaerze;
 
 pub const DATEI: &str = "fehlerbericht.jsonl";
 const GESEHEN: &str = "fehlerbericht-gesehen.txt";
@@ -32,6 +33,29 @@ const DETAILS_MAX: usize = 8_000;
 
 /// Sorgt dafür, dass zwei Fäden die Datei nicht zugleich umschreiben.
 static SCHREIBEN: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    static OHNE_INHALT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Lässt `tu` mit Text aus der Welt arbeiten. Stürzt es ab, steht im Bericht
+/// nur die Stelle im Programm: Rust zitiert im Absturztext sonst, woran es
+/// gerade war. Gilt für diesen Faden, nicht für neue, die `tu` startet.
+pub fn ohne_inhalt<T>(tu: impl FnOnce() -> T) -> T {
+    struct Zurueck(bool);
+    impl Drop for Zurueck {
+        fn drop(&mut self) {
+            OHNE_INHALT.with(|o| o.set(self.0));
+        }
+    }
+    let _zurueck = Zurueck(OHNE_INHALT.with(|o| o.replace(true)));
+    tu()
+}
+
+/// Ob dieser Faden gerade in [`ohne_inhalt`] arbeitet.
+pub fn ist_ohne_inhalt() -> bool {
+    OHNE_INHALT.try_with(|o| o.get()).unwrap_or(false)
+}
 
 /// Woher ein Fehler stammt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +137,7 @@ impl Fehlerbericht {
     }
 
     fn schreibe(&self, eintraege: &[Eintrag]) -> std::io::Result<()> {
-        fs::create_dir_all(&self.ordner)?;
+        crate::platte::create_dir_all(&self.ordner)?;
         let mut text = String::new();
         // In der Datei steht der älteste Eintrag oben.
         for eintrag in eintraege.iter().rev() {
@@ -123,11 +147,11 @@ impl Fehlerbericht {
             }
         }
         let hilfsdatei = self.ordner.join(format!(".{DATEI}.tmp"));
-        let mut datei = fs::File::create(&hilfsdatei)?;
+        let mut datei = crate::platte::erstelle(&hilfsdatei)?;
         datei.write_all(text.as_bytes())?;
         datei.sync_all()?;
         drop(datei);
-        fs::rename(&hilfsdatei, self.datei())
+        crate::platte::rename(&hilfsdatei, self.datei())
     }
 
     /// Hält einen Fehler fest. Tritt derselbe Fehler direkt noch einmal
@@ -139,7 +163,7 @@ impl Fehlerbericht {
             return;
         }
         let _sperre = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
-        let (meldung, details) = (gekuerzt(meldung, MELDUNG_MAX), gekuerzt(details, DETAILS_MAX));
+        let (meldung, details) = (gekuerzt(&schwaerze(meldung), MELDUNG_MAX), gekuerzt(&schwaerze(details), DETAILS_MAX));
         if meldung.is_empty() && details.is_empty() {
             return;
         }
@@ -159,7 +183,7 @@ impl Fehlerbericht {
     pub fn leere(&self) -> Ergebnis<()> {
         let _sperre = SCHREIBEN.lock().unwrap_or_else(|e| e.into_inner());
         let datei = self.datei();
-        match fs::remove_file(&datei) {
+        match crate::platte::remove_file(&datei) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(quelle) => Err(Fehler::Datei { pfad: datei, quelle }),
@@ -180,7 +204,7 @@ impl Fehlerbericht {
     /// Merkt sich, dass der Bericht bis jetzt angesehen wurde.
     pub fn merke_gesehen(&self) {
         if self.ordner.is_dir() {
-            let _ = fs::write(self.ordner.join(GESEHEN), jetzt().to_string());
+            let _ = crate::platte::write(self.ordner.join(GESEHEN), jetzt().to_string());
         }
     }
 
@@ -215,7 +239,7 @@ impl Fehlerbericht {
 
     /// Speichert den Bericht bereinigt als Textdatei an einen gewählten Ort.
     pub fn speichere_als(&self, ziel: &Path) -> Ergebnis<()> {
-        fs::write(ziel, self.als_text_bereinigt()).map_err(Fehler::datei(ziel))
+        crate::platte::write(ziel, self.als_text_bereinigt()).map_err(Fehler::datei(ziel))
     }
 }
 
@@ -267,7 +291,7 @@ pub fn ohne_pfade(text: &str, datenordner: Option<&Path>) -> String {
 pub fn bereinige(text: &str, datenordner: Option<&Path>) -> String {
     let mut aus = String::with_capacity(text.len());
     let mut innen: Option<char> = None;
-    for c in ohne_pfade(text, datenordner).chars() {
+    for c in schwaerze(&ohne_pfade(text, datenordner)).chars() {
         match (innen, c) {
             (None, '„') => {
                 aus.push_str("„…");
@@ -310,6 +334,32 @@ mod tests {
         fs::create_dir_all(&daten.wurzel).unwrap();
         let bericht = daten.fehlerbericht();
         (tmp, bericht)
+    }
+
+    #[test]
+    fn ein_schluessel_zu_claude_kommt_nie_hinein() {
+        let (_tmp, b) = aufbau();
+        for art in ["api03", "usr", "neu99"] {
+            let s = format!("sk-ant-{art}-{}", "a1B2_-".repeat(9));
+            b.melde(Quelle::Oberflaeche, &format!("Fehler bei {s}."), &format!("key={s}\nweiter"));
+            assert!(!bereinige(&s, None).contains("a1B2"));
+        }
+        let datei = fs::read_to_string(b.datei()).unwrap();
+        assert!(!datei.contains("sk-ant") && !datei.contains("a1B2"), "{datei}");
+        assert!(datei.contains("weiter"));
+    }
+
+    #[test]
+    fn ohne_inhalt_gilt_je_faden_und_endet_auch_nach_einem_absturz() {
+        assert!(!ist_ohne_inhalt());
+        ohne_inhalt(|| {
+            ohne_inhalt(|| {});
+            assert!(ist_ohne_inhalt(), "gilt weiter, wenn ein inneres endet");
+            assert!(!std::thread::spawn(ist_ohne_inhalt).join().unwrap());
+        });
+        assert!(!ist_ohne_inhalt());
+        assert!(std::panic::catch_unwind(|| ohne_inhalt(|| panic!("Probe"))).is_err());
+        assert!(!ist_ohne_inhalt());
     }
 
     #[test]

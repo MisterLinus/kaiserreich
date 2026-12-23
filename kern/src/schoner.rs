@@ -3,7 +3,6 @@
 //! Einstellungen auf und verwaltet die eigenen Bilder im Ordner
 //! `bildschirmschoner` des Datenordners.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -84,7 +83,7 @@ impl Datenordner {
         }
         self.stelle_wurzel_sicher()?;
         let ordner = self.schoner_ordner();
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ziel = freier_pfad(&ordner, &dateiname(&stamm), &endung(quelle));
         crate::ablage::uebernimm(quelle, &ziel, crate::ablage::Zustand::WieAmPlatz)?;
@@ -113,6 +112,7 @@ impl Datenordner {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
 
     #[test]

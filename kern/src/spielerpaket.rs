@@ -774,11 +774,11 @@ impl Datenordner {
             }
         }
 
-        fs::create_dir_all(zielordner).map_err(Fehler::datei(zielordner))?;
+        crate::platte::create_dir_all(zielordner).map_err(Fehler::datei(zielordner))?;
         let ziel = archiv_freier_name(zielordner, &crate::dateiname::dateiname(&pk.anzeigename));
         let zwischen = zielordner.join(format!(".{}.tmp", versand.paket));
         let ergebnis = (|| -> Ergebnis<()> {
-            let datei = fs::File::create(&zwischen).map_err(Fehler::datei(&zwischen))?;
+            let datei = crate::platte::erstelle(&zwischen).map_err(Fehler::datei(&zwischen))?;
             let mut zip = ZipWriter::new(BufWriter::new(datei));
             let text = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
             let roh = SimpleFileOptions::default()
@@ -842,7 +842,7 @@ impl Datenordner {
             };
             let kopf = serde_json::to_vec(&kopf).expect("Der Kopf ist immer schreibbar");
             let teil = ziel.with_extension("teil");
-            let mut aus = BufWriter::new(fs::File::create(&teil).map_err(Fehler::datei(&teil))?);
+            let mut aus = BufWriter::new(crate::platte::erstelle(&teil).map_err(Fehler::datei(&teil))?);
             aus.write_all(MAGIE).map_err(Fehler::datei(&teil))?;
             aus.write_all(&(kopf.len() as u32).to_le_bytes())
                 .map_err(Fehler::datei(&teil))?;
@@ -858,9 +858,9 @@ impl Datenordner {
             .map_err(Fehler::datei(&teil))?;
             aus.flush().map_err(Fehler::datei(&teil))?;
             drop(aus);
-            fs::rename(&teil, &ziel).map_err(Fehler::datei(&ziel))
+            crate::platte::rename(&teil, &ziel).map_err(Fehler::datei(&ziel))
         })();
-        let _ = fs::remove_file(&zwischen);
+        let _ = crate::platte::remove_file(&zwischen);
         ergebnis?;
 
         drop(schluessel_zu);
@@ -945,7 +945,7 @@ impl Datenordner {
             .wurzel
             .join(".app")
             .join(format!("paket-{}.tmp", kopf.paket));
-        fs::create_dir_all(zwischen.parent().expect("hat einen Ordner"))
+        crate::platte::create_dir_all(zwischen.parent().expect("hat einen Ordner"))
             .map_err(Fehler::datei(&zwischen))?;
         krypto::merke_schluessel(id, schluessel.clone());
         let entpackt = (|| -> Ergebnis<()> {
@@ -953,20 +953,20 @@ impl Datenordner {
             ein.seek(std::io::SeekFrom::Start(start))
                 .map_err(Fehler::datei(paket))?;
             let mut aus =
-                BufWriter::new(fs::File::create(&zwischen).map_err(Fehler::datei(&zwischen))?);
+                BufWriter::new(crate::platte::erstelle(&zwischen).map_err(Fehler::datei(&zwischen))?);
             krypto::entschluessle_strom(&mut ein, &mut aus, paket)
                 .map_err(|_| Fehler::FalschesPasswort)?;
             aus.flush().map_err(Fehler::datei(&zwischen))
         })();
         if let Err(e) = entpackt {
-            let _ = fs::remove_file(&zwischen);
+            let _ = crate::platte::remove_file(&zwischen);
             if bisher.is_none() {
                 krypto::vergiss_schluessel(id);
             }
             return Err(e);
         }
         let ergebnis = self.lege_paket_ab(&zwischen, &kopf, &schluessel, neuer_schluessel, jetzt);
-        let _ = fs::remove_file(&zwischen);
+        let _ = crate::platte::remove_file(&zwischen);
         ergebnis
     }
 
@@ -1070,7 +1070,7 @@ impl Datenordner {
                 }
             }
             if let Some(ordner) = ziel.parent() {
-                fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+                crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
             }
             ablage::schreibe_atomar(&ziel, &bytes)?;
         }
@@ -1122,7 +1122,7 @@ impl Datenordner {
             krypto::vergiss_schluessel(bid);
             if let Ok(offen) = offen {
                 if let Some(ordner) = ziel.parent() {
-                    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+                    crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
                 }
                 ablage::schreibe_atomar(&ziel, &offen)?;
                 ablage::entferne(&quelle).map_err(Fehler::datei(&quelle))?;

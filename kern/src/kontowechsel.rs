@@ -114,7 +114,7 @@ fn entferne_leere(ordner: &Path) {
             entferne_leere(&e.path());
         }
     }
-    let _ = fs::remove_dir(ordner);
+    let _ = crate::platte::remove_dir(ordner);
 }
 
 impl Datenordner {
@@ -231,7 +231,7 @@ impl Datenordner {
             .find(|z| !z.exists())
             .expect("irgendwo ist Platz");
         if let Some(o) = ziel.parent() {
-            fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+            crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
         }
         ablage::benenne_um(pfad, &ziel).map_err(Fehler::datei(pfad))
     }
@@ -402,7 +402,7 @@ impl Datenordner {
         }
         // Liegt nur noch die Kontodatei da, ist alles zurück.
         if archiv::sammle(ordner, &|_| false)?.iter().all(|d| ist_kontodatei(&d.rel)) {
-            fs::remove_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+            crate::platte::remove_dir_all(ordner).map_err(Fehler::datei(ordner))?;
         }
         Ok(zurueck)
     }

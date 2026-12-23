@@ -73,6 +73,10 @@
 
   /* Rahmen der App: Fensterleiste oben, Seitenleiste links. */
   --leistenhoehe: 2.5rem;
+  /* Höhe des Bands der Testversion; in der gewöhnlichen App gibt es keins. */
+  --testband: 0px;
+  --testfarbe: oklch(0.55 0.23 330);
+  --auf-testfarbe: oklch(1 0 0);
   --seitenleiste: 15rem;
 
   /* Breite der Scrollleisten, die man mit der Maus greifen kann. */

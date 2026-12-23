@@ -12,12 +12,10 @@
 
   type Props = {
     bereich: string;
-    /** Das Feld bekommt sofort den Fokus (Schnellsuche). */
-    autofokus?: boolean;
     /** Wird nach dem Öffnen eines Treffers oder mit Esc gerufen. */
     onfertig?: () => void;
   };
-  let { bereich, autofokus = false, onfertig }: Props = $props();
+  let { bereich, onfertig }: Props = $props();
 
   const z = holeZustand();
   const ANZAHL = 8;
@@ -28,12 +26,7 @@
   let gesamt = $state(0);
   let gewaehlt = $state(0);
   let offen = $state(false);
-  let feld = $state<HTMLInputElement | null>(null);
   let nummer = 0;
-
-  $effect(() => {
-    if (autofokus) feld?.focus();
-  });
 
   // Kurz nach dem letzten Tastendruck wird gesucht; ältere Antworten zählen nicht mehr.
   $effect(() => {
@@ -102,7 +95,6 @@
 <div class="suchfeld">
   <div class="reihe">
     <input
-      bind:this={feld}
       bind:value={text}
       type="search"
       role="combobox"

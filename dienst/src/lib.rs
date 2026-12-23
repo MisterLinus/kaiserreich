@@ -23,6 +23,9 @@
 //! Ab 12e hat jedes Konto dort seine persönliche Cloud: Lese-Ecke, Notizen
 //! und Einstellungen, dazu den Feed für die Spielleitung (siehe `cloud`).
 //!
+//! Ab 0.5.0 zählt er die KI-Kosten aller Geräte der Spielleitung gemeinsam
+//! (siehe `ki`).
+//!
 //! Den Admin-Schlüssel kennt nur die App der Spielleitung. Der Dienst
 //! speichert nur seinen SHA-256-Fingerabdruck (`admin` in der
 //! Einstellungsdatei); wer die Datei liest, kann sich damit nicht anmelden.
@@ -33,6 +36,7 @@ pub mod cloud;
 pub mod einstellungen;
 pub mod feedback;
 pub mod geraete;
+pub mod ki;
 pub mod konten;
 pub mod mail;
 pub mod seite;

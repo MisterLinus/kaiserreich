@@ -270,7 +270,7 @@
       {#if schutz.merken_moeglich}
         Einschalten kannst du das bei der Anmeldung, mit dem Schalter „Auf diesem Gerät 30 Tage angemeldet bleiben“. Es gilt nur für diesen PC
         und dein Windows-Konto. Steckst du den Stick an einen anderen PC, fragt die App dort nach dem Passwort. Sperren von Hand, ein neues
-        Passwort oder eine neue Authenticator-App beenden es. Der Knopf oben beendet es auf allen Geräten.
+        Passwort oder eine neue Authenticator-App beenden es. Der Knopf oben beendet es nur für dieses Gerät, nicht für deine anderen PCs mit eigenem Datenordner.
       {:else}
         Auf diesem Gerät lässt sich „Angemeldet bleiben“ nicht einrichten.
       {/if}

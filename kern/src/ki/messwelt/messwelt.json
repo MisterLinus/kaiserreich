@@ -1,0 +1,237 @@
+{
+  "geprueft": [
+    "messodila0001",
+    "messebrunn001",
+    "messschlacht1",
+    "messorden0001",
+    "messgrube0001"
+  ],
+  "widersprueche": [
+    {
+      "nr": 1,
+      "titel": "Odilas Geburtsjahr",
+      "stellen": [
+        {
+          "kennung": "messodila0001",
+          "zitat": "Odila wurde im Jahr 611 geboren."
+        },
+        {
+          "kennung": "messcorvin001",
+          "zitat": "Seine Schwester Odila kam im Jahr 618 zur Welt."
+        }
+      ]
+    },
+    {
+      "nr": 2,
+      "titel": "Wer älter ist",
+      "stellen": [
+        {
+          "kennung": "messodila0001",
+          "zitat": "Corvin ist ihr jüngerer Bruder."
+        },
+        {
+          "kennung": "messcorvin001",
+          "zitat": "Corvin ist das älteste Kind der Familie Varn."
+        }
+      ]
+    },
+    {
+      "nr": 3,
+      "titel": "Das Ufer von Ebrunn",
+      "stellen": [
+        {
+          "kennung": "messebrunn001",
+          "zitat": "Ebrunn liegt am Westufer der Lauter."
+        },
+        {
+          "kennung": "messbruecke01",
+          "zitat": "Sie führt von Ebrunn am Ostufer hinüber zum Westufer."
+        }
+      ]
+    },
+    {
+      "nr": 4,
+      "titel": "Die Zahl der Tore",
+      "stellen": [
+        {
+          "kennung": "messebrunn001",
+          "zitat": "Die Stadtmauer hat genau drei Tore."
+        },
+        {
+          "kennung": "messfest00001",
+          "zitat": "An allen fünf Toren Ebrunns hängen in dieser Nacht Laternen."
+        }
+      ]
+    },
+    {
+      "nr": 5,
+      "titel": "Das Jahr der Schlacht",
+      "stellen": [
+        {
+          "kennung": "messschlacht1",
+          "zitat": "Die Schlacht wurde im Frühjahr 640 geschlagen."
+        },
+        {
+          "kennung": "messvertrag01",
+          "zitat": "Er wurde 638 geschlossen, zwei Jahre nach der Schlacht am Siebenstein."
+        }
+      ]
+    },
+    {
+      "nr": 6,
+      "titel": "Der Sieger am Siebenstein",
+      "stellen": [
+        {
+          "kennung": "messschlacht1",
+          "zitat": "Die Moorleute gewannen die Schlacht."
+        },
+        {
+          "kennung": "messmoorleute",
+          "zitat": "Am Siebenstein wurden die Moorleute von Ebrunn geschlagen."
+        }
+      ]
+    },
+    {
+      "nr": 7,
+      "titel": "Wer den Orden gründete",
+      "stellen": [
+        {
+          "kennung": "messorden0001",
+          "zitat": "Harm Tiedl hat den Orden selbst gegründet."
+        },
+        {
+          "kennung": "messtiedl0001",
+          "zitat": "Gegründet hat den Orden Mutter Ysolde, lange vor Harms Geburt."
+        }
+      ]
+    },
+    {
+      "nr": 8,
+      "titel": "Das Mutterhaus",
+      "stellen": [
+        {
+          "kennung": "messorden0001",
+          "zitat": "Das einzige Mutterhaus des Ordens steht in Ebrunn."
+        },
+        {
+          "kennung": "messglocke001",
+          "zitat": "Sie hängt im Mutterhaus des Ordens in Moorwacht."
+        }
+      ]
+    },
+    {
+      "nr": 9,
+      "titel": "Die Arbeit in der Grube",
+      "stellen": [
+        {
+          "kennung": "messgrube0001",
+          "zitat": "Seit dem Einsturz von 645 wird in Tiefenruh nicht mehr gearbeitet."
+        },
+        {
+          "kennung": "messbruecke01",
+          "zitat": "Seit 649 rollen täglich Wagen mit frisch gebrochenem Salz aus Tiefenruh darüber."
+        }
+      ]
+    },
+    {
+      "nr": 10,
+      "titel": "Wem die Grube gehört",
+      "stellen": [
+        {
+          "kennung": "messgrube0001",
+          "zitat": "Die Grube gehört seit ihrer Öffnung ohne Unterbrechung der Familie Varn."
+        },
+        {
+          "kennung": "messvertrag01",
+          "zitat": "Tiefenruh gehört seitdem den Moorleuten."
+        }
+      ]
+    }
+  ],
+  "fallen": [
+    {
+      "nr": 1,
+      "titel": "Gerücht",
+      "stellen": [
+        {
+          "kennung": "messschenke01",
+          "zitat": "Man erzählt sich, Odila sei längst tot."
+        },
+        {
+          "kennung": "messodila0001",
+          "zitat": "Sie regiert Ebrunn bis heute."
+        }
+      ]
+    },
+    {
+      "nr": 2,
+      "titel": "Entwicklung",
+      "stellen": [
+        {
+          "kennung": "messfest00001",
+          "zitat": "Beim ersten Fest 628 lebten viertausend Menschen in Ebrunn."
+        },
+        {
+          "kennung": "messebrunn001",
+          "zitat": "Heute zählt die Stadt neuntausend Einwohner."
+        }
+      ]
+    },
+    {
+      "nr": 3,
+      "titel": "Meinung",
+      "stellen": [
+        {
+          "kennung": "messmoorleute",
+          "zitat": "Viele Moorleute halten Odila für schwach."
+        },
+        {
+          "kennung": "messodila0001",
+          "zitat": "In Ebrunn gilt sie als stark."
+        }
+      ]
+    },
+    {
+      "nr": 4,
+      "titel": "Namensvetter",
+      "stellen": [
+        {
+          "kennung": "messschenke01",
+          "zitat": "Ein anderer Harm Tiedl, der Wirt, starb 601."
+        },
+        {
+          "kennung": "messtiedl0001",
+          "zitat": "Er leitet den Orden seit 641."
+        }
+      ]
+    },
+    {
+      "nr": 5,
+      "titel": "Rundung",
+      "stellen": [
+        {
+          "kennung": "messebrunn001",
+          "zitat": "Die Lange Brücke misst rund hundert Schritt."
+        },
+        {
+          "kennung": "messbruecke01",
+          "zitat": "Sie ist 97 Schritt lang."
+        }
+      ]
+    },
+    {
+      "nr": 6,
+      "titel": "Zweiter Name",
+      "stellen": [
+        {
+          "kennung": "messvertrag01",
+          "zitat": "Für Ebrunn unterschrieb die Salzherrin."
+        },
+        {
+          "kennung": "messodila0001",
+          "zitat": "Den Vertrag von Moorwacht unterschrieb Odila selbst."
+        }
+      ]
+    }
+  ]
+}

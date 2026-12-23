@@ -78,7 +78,7 @@ struct Jahresfrage {
 // ---------- Tage ----------
 
 /// Tage seit dem 1.1.1970, oder nichts, wenn `tag` kein Datum ist.
-fn tageszahl(tag: &str) -> Option<i64> {
+pub(crate) fn tageszahl(tag: &str) -> Option<i64> {
     let b = tag.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
         return None;

@@ -15,8 +15,10 @@ use super::Wiki;
 use super::bilder::ist_bild;
 use crate::ablage;
 use crate::archiv::{self, Datei};
-use crate::datenordner::Arbeitsbereich;
+use crate::datenordner::{Arbeitsbereich, Datenordner};
 use crate::fehler::Ergebnis;
+use crate::ki::bildangaben;
+use crate::ki::ordner::Kiordner;
 use crate::papierkorb::ORDNER as PAPIERKORB;
 
 /// Ein überzähliges Bild und das gleiche, das bleibt.
@@ -68,6 +70,18 @@ impl Fundtexte {
     }
 }
 
+/// Was die Spielleitung zu einem Bild angenommen hat, gilt danach für das
+/// bleibende. Klemmt das, bleibt alles liegen.
+fn ziehe_angaben_um(bereich: &Arbeitsbereich, datenordner: Option<&Path>, doppel: &[Bilddoppel]) -> Ergebnis<()> {
+    // Gehört der Ordner der KI einem Arbeitsbereich, gibt es keine Angaben.
+    let Some(ordner) = datenordner.and_then(|d| Kiordner::neu(&Datenordner::neu(d)).ok()) else { return Ok(()) };
+    let id = &bereich.angaben.id;
+    if !ordner.bildangaben(id).exists() {
+        return Ok(());
+    }
+    doppel.iter().try_for_each(|d| bildangaben::uebertrage(&ordner, id, &d.bild, &d.bleibt))
+}
+
 impl Wiki<'_> {
     /// Bilder, die es doppelt gibt und die niemand benutzt. `datenordner` ist
     /// der Grundordner aller Arbeitsbereiche: Auch Hauptmenü, Profile und
@@ -99,7 +113,7 @@ impl Wiki<'_> {
         }
         if let Some(wurzel) = datenordner {
             let eigener = bereich.ordner.strip_prefix(wurzel).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
-            let weg = |rel: &str| Some(rel) == eigener.as_deref() || rel == PAPIERKORB || rel.ends_with("/medien");
+            let weg = |rel: &str| Some(rel) == eigener.as_deref() || rel == PAPIERKORB || rel == crate::ki::ordner::ORDNER || rel.ends_with("/medien");
             for t in archiv::sammle(wurzel, &weg)?.iter().filter(|t| t.ist_text()) {
                 if let Ok(text) = ablage::lies_text(&t.pfad) {
                     funde.nimm(&text);
@@ -127,10 +141,12 @@ impl Wiki<'_> {
     /// Liefert den Eintrag und die Zahl der Bilder.
     pub fn raeume_bilddoppel(&self, bereich: &Arbeitsbereich, datenordner: Option<&Path>, gezeigt: &[String]) -> Ergebnis<Option<(String, usize)>> {
         let gezeigt: HashSet<&str> = gezeigt.iter().map(String::as_str).collect();
-        let weg: Vec<String> = self.bilddoppel(bereich, datenordner)?.into_iter().map(|d| d.bild).filter(|b| gezeigt.contains(b.as_str())).collect();
-        if weg.is_empty() {
+        let doppel: Vec<Bilddoppel> = self.bilddoppel(bereich, datenordner)?.into_iter().filter(|d| gezeigt.contains(d.bild.as_str())).collect();
+        if doppel.is_empty() {
             return Ok(None);
         }
+        ziehe_angaben_um(bereich, datenordner, &doppel)?;
+        let weg: Vec<String> = doppel.into_iter().map(|d| d.bild).collect();
         let name = if weg.len() == 1 { "1 doppeltes Bild".to_string() } else { format!("{} doppelte Bilder", weg.len()) };
         let id = bereich.papierkorb().wirf_bilder_weg(self.medien, &weg, &name)?;
         Ok(Some((id, weg.len())))
@@ -142,7 +158,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::datenordner::{Art, Datenordner};
+    use crate::datenordner::Art;
     use crate::wiki::Verzeichnis;
 
     #[test]
@@ -200,5 +216,52 @@ mod tests {
         assert_eq!(fs::read(medien.join("kanka/burg-1a2b3c4d.png")).unwrap(), b"BURG");
         assert_eq!(fs::read_dir(medien.join("frei")).unwrap().count(), 3);
         assert!(!daten.papierkorb().unwrap().iter().any(|e| e.id == id));
+    }
+
+    #[test]
+    fn beschreibung_bleibt_am_bleibenden_bild() {
+        let t = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(t.path());
+        let b = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let (medien, id) = (b.medien_ordner(), &b.angaben.id);
+        fs::create_dir_all(&medien).unwrap();
+        fs::create_dir_all(b.artikel_ordner()).unwrap();
+        for (name, inhalt) in [("burg.png", "BURG"), ("burg-kopie.png", "BURG"), ("tor.png", "TOR"), ("tor-kopie.png", "TOR")] {
+            fs::write(medien.join(name), inhalt).unwrap();
+        }
+        fs::write(b.artikel_ordner().join("Burg.md"), "bild: burg.png\n![x](tor.png)").unwrap();
+        let aufbau = b.aufbau().unwrap();
+        let v = Verzeichnis::neu(b.artikel_ordner());
+        let w = Wiki::neu(&v, &aufbau, &medien);
+        let ordner = Kiordner::neu(&daten).unwrap();
+        let raeume = |bild: &str| w.raeume_bilddoppel(&b, Some(t.path()), &[bild.to_string()]);
+
+        // Ohne Angaben geschieht nichts, auch keine leere Datei entsteht.
+        let (eintrag, _) = raeume("burg-kopie.png").unwrap().unwrap();
+        assert!(!t.path().join(crate::ki::ordner::ORDNER).exists());
+        daten.stelle_wieder_her(&eintrag).unwrap();
+
+        let angabe = |text: &str| bildangaben::Bildangabe {
+            pruefwert: "aa".into(), beschreibung: text.into(), schlagworte: Vec::new(), artikel: Vec::new(), modell: None, akte: None, geaendert: jiff::Timestamp::now(), entfernt: false, weitere: Default::default(),
+        };
+        for (bild, text) in [("burg-kopie.png", "Eine Burg."), ("tor-kopie.png", "Ein Tor."), ("tor.png", "Das Tor von Ebrunn.")] {
+            bildangaben::uebernimm(&ordner, id, bild, angabe(text)).unwrap();
+        }
+        let (eintrag, _) = raeume("burg-kopie.png").unwrap().unwrap();
+        let text = |bild: &str| bildangaben::lies(&ordner, id).unwrap().bilder.get(bild).map(|a| a.beschreibung.clone());
+        assert_eq!(text("burg.png").as_deref(), Some("Eine Burg."));
+        assert_eq!((text("tor.png").as_deref(), text("burg-kopie.png").as_deref()), (Some("Das Tor von Ebrunn."), Some("Eine Burg.")));
+        daten.stelle_wieder_her(&eintrag).unwrap();
+        raeume("tor-kopie.png").unwrap().unwrap();
+        assert_eq!(text("tor.png").as_deref(), Some("Das Tor von Ebrunn."), "die eigene bleibt");
+
+        // Lassen sich die Angaben nicht lesen, bleibt das Bild liegen.
+        fs::write(ordner.bildangaben(id), "{").unwrap();
+        let grund = raeume("burg-kopie.png").unwrap_err().to_string();
+        assert!(grund.contains("beiseitelegen") && !grund.contains("ki-verwaltung"), "{grund}");
+        assert!(medien.join("burg-kopie.png").is_file());
+        bildangaben::lege_beiseite(&ordner, id).unwrap();
+        raeume("burg-kopie.png").unwrap().unwrap();
+        assert!(!medien.join("burg-kopie.png").exists());
     }
 }

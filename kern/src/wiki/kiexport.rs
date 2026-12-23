@@ -34,6 +34,14 @@ fn mit_zusatz(text: String, zusatz: &[Option<String>], geheim: bool) -> String {
     aus
 }
 
+/// Die Angaben über dem Text, jeweils Name und Wert.
+#[derive(Default)]
+struct Kopfteil {
+    angaben: Vec<(String, String)>,
+    steckbrief: Vec<(String, String)>,
+    beziehungen: Vec<(String, String)>,
+}
+
 impl Wiki<'_> {
     /// Der Artikel oder seine Beiträge, so wie dieses Wiki sie sieht, als
     /// Markdown. `None`, wenn es keine sichtbaren Beiträge gibt. `haupt`
@@ -49,55 +57,17 @@ impl Wiki<'_> {
             let geheim = if artikel.kopf.sicht == Sicht::Alle { String::new() } else { format!("{GEHEIM} Der ganze Artikel ist nur für die Spielleitung.\n\n") };
             return Ok(Some(format!("# {}: Beiträge\n\n{geheim}{text}\n", artikel.kopf.titel)));
         }
-        let a = self.ansicht_von(&artikel, einst);
         let mut genannt = HashSet::new();
-        let mut aus = format!("# {}\n\n", a.titel);
-        if a.nur_spielleitung {
+        let kopf = self.kopfteil(&artikel, einst, &mut genannt, true);
+        let mut aus = format!("# {}\n\n", artikel.kopf.titel);
+        if artikel.kopf.sicht != Sicht::Alle {
             aus.push_str(&format!("{GEHEIM} Der ganze Artikel ist nur für die Spielleitung.\n\n"));
         }
-        let mut zeile = |name: &str, wert: String| {
-            if !wert.trim().is_empty() {
-                aus.push_str(&format!("- {name}: {}\n", wert.trim()));
-            }
-        };
-        zeile("Kategorie", [a.kategorie.clone().or(Some(gross(&a.typ))), a.unter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" › "));
-        zeile("Gehört zu", a.pfad.iter().map(|b| mit_zusatz(b.titel.clone(), &[], b.nur_spielleitung)).collect::<Vec<_>>().join(" › "));
-        zeile("Bearbeitungsstand", a.stand.clone().unwrap_or_default());
-        zeile("Weitere Namen", a.namen.join(", "));
-        zeile("Tags", a.tags.join(", "));
-
-        let mut steckbrief = Vec::new();
-        for z in &a.zeit {
-            steckbrief.push(format!("- {}: {}", z.art, z.text));
-        }
-        if let Some(alter) = &a.alter {
-            let ungefaehr = if alter.ungefaehr { "etwa " } else { "" };
-            steckbrief.push(format!("- {}: {ungefaehr}{} Jahre", if alter.beim_tod { "Alter beim Tod" } else { "Alter" }, alter.jahre));
-        }
-        for f in &a.felder {
-            // Ein Verweis ins Leere trägt nur eine Kennung; die hilft niemandem.
-            let werte: Vec<String> = f
-                .werte
-                .iter()
-                .filter(|w| !w.fehlt)
-                .map(|w| {
-                    let geheim = w.nur_spielleitung || w.verweis.as_ref().is_some_and(|b| b.nur_spielleitung);
-                    mit_zusatz(self.ohne_kennungen(&w.text, &mut genannt), &[w.rolle.clone(), w.ehemalig.then(|| "ehemalig".to_string()), w.zeit.clone()], geheim)
-                })
-                .collect();
-            if !werte.is_empty() {
-                steckbrief.push(format!("- {}: {}", f.name, werte.join("; ")));
-            }
-        }
-        if !steckbrief.is_empty() {
-            aus.push_str(&format!("\n## Steckbrief\n\n{}\n", steckbrief.join("\n")));
-        }
-        if !a.beziehungen.is_empty() {
-            aus.push_str("\n## Beziehungen\n\n");
-            for b in &a.beziehungen {
-                let art = b.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&b.art);
-                let ziel = mit_zusatz(b.ziel.titel.clone(), &[b.zeit.clone()], b.nur_spielleitung || b.ziel.nur_spielleitung);
-                aus.push_str(&format!("- {art}: {ziel}\n"));
+        let zeilen = |liste: &[(String, String)]| liste.iter().map(|(name, wert)| format!("- {name}: {wert}\n")).collect::<String>();
+        aus.push_str(&zeilen(&kopf.angaben));
+        for (titel, liste) in [("Steckbrief", &kopf.steckbrief), ("Beziehungen", &kopf.beziehungen)] {
+            if !liste.is_empty() {
+                aus.push_str(&format!("\n## {titel}\n\n{}", zeilen(liste)));
             }
         }
 
@@ -111,6 +81,68 @@ impl Wiki<'_> {
         Ok(Some(aus))
     }
 
+    /// Die Angaben eines Artikels für einen Auftrag an die KI: je Angabe eine
+    /// Zeile, ohne Marken für Geheimes und ohne den Bearbeitungsstand. Der ist
+    /// eine Angabe der Spielleitung.
+    pub fn ki_angaben(&self, kennung: &str, einst: &Wikieinstellungen) -> Ergebnis<Vec<String>> {
+        let mut artikel = self.verzeichnis.lies(&Kennung::parse(kennung)?)?;
+        // Der Text spielt hier keine Rolle, und seine Listen kosten Zeit.
+        artikel.absaetze.clear();
+        let mut kopf = self.kopfteil(&artikel, einst, &mut HashSet::new(), false);
+        // Die Beziehungen anderer Artikel kommen in keiner festen Reihenfolge.
+        kopf.beziehungen.sort_by(|a, b| vergleich(&a.0, &b.0).then_with(|| vergleich(&a.1, &b.1)).then_with(|| a.cmp(b)));
+        let zeile = |(name, wert): (String, String)| format!("{name}: {wert}").split_whitespace().collect::<Vec<_>>().join(" ");
+        Ok([kopf.angaben, kopf.steckbrief, kopf.beziehungen].into_iter().flatten().map(zeile).collect())
+    }
+
+    /// Alles, was über dem Text steht. `export` setzt die Marken für Geheimes
+    /// und nennt den Bearbeitungsstand.
+    fn kopfteil(&self, artikel: &Artikel, einst: &Wikieinstellungen, genannt: &mut HashSet<String>, export: bool) -> Kopfteil {
+        let a = self.ansicht_von(artikel, einst);
+        let mut aus = Kopfteil::default();
+        let mut zeile = |name: &str, wert: String| {
+            if !wert.trim().is_empty() {
+                aus.angaben.push((name.to_string(), wert.trim().to_string()));
+            }
+        };
+        zeile("Kategorie", [a.kategorie.clone().or(Some(gross(&a.typ))), a.unter.clone()].into_iter().flatten().collect::<Vec<_>>().join(" › "));
+        zeile("Gehört zu", a.pfad.iter().map(|b| mit_zusatz(b.titel.clone(), &[], export && b.nur_spielleitung)).collect::<Vec<_>>().join(" › "));
+        if export {
+            zeile("Bearbeitungsstand", a.stand.clone().unwrap_or_default());
+        }
+        zeile("Weitere Namen", a.namen.join(", "));
+        zeile("Tags", a.tags.join(", "));
+
+        for z in &a.zeit {
+            aus.steckbrief.push((z.art.clone(), z.text.clone()));
+        }
+        if let Some(alter) = &a.alter {
+            let ungefaehr = if alter.ungefaehr { "etwa " } else { "" };
+            aus.steckbrief.push((if alter.beim_tod { "Alter beim Tod" } else { "Alter" }.to_string(), format!("{ungefaehr}{} Jahre", alter.jahre)));
+        }
+        for f in &a.felder {
+            // Ein Verweis ins Leere trägt nur eine Kennung; die hilft niemandem.
+            let werte: Vec<String> = f
+                .werte
+                .iter()
+                .filter(|w| !w.fehlt)
+                .map(|w| {
+                    let geheim = w.nur_spielleitung || w.verweis.as_ref().is_some_and(|b| b.nur_spielleitung);
+                    mit_zusatz(self.ohne_kennungen(&w.text, genannt, export), &[w.rolle.clone(), w.ehemalig.then(|| "ehemalig".to_string()), w.zeit.clone()], export && geheim)
+                })
+                .collect();
+            if !werte.is_empty() {
+                aus.steckbrief.push((f.name.clone(), werte.join("; ")));
+            }
+        }
+        for b in &a.beziehungen {
+            let art = b.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&b.art);
+            let ziel = mit_zusatz(b.ziel.titel.clone(), &[b.zeit.clone()], export && (b.nur_spielleitung || b.ziel.nur_spielleitung));
+            aus.beziehungen.push((art.to_string(), ziel));
+        }
+        aus
+    }
+
     /// Der Haupttext oder die Beiträge, Geheimes zwischen Marken.
     fn ki_text(&self, artikel: &crate::artikel::Artikel, haupt: &Hauptteil, im_haupt: bool, genannt: &mut HashSet<String>) -> String {
         let mut text = Vec::new();
@@ -118,7 +150,7 @@ impl Wiki<'_> {
         for (absatz, _) in artikel.absaetze.iter().zip(haupt.teile(artikel)).filter(|(_, h)| *h == im_haupt) {
             let angaben = absatz.id.as_ref().and_then(|id| artikel.kopf.absaetze.get(id));
             let geheim = angaben.and_then(|x| x.sicht.as_ref()).is_some_and(|s| *s != Sicht::Alle);
-            let inhalt = if listen::ist_liste(&absatz.text) { self.liste_als_text(&absatz.text) } else { self.ohne_kennungen(&absatz.text, genannt) };
+            let inhalt = if listen::ist_liste(&absatz.text) { self.liste_als_text(&absatz.text) } else { self.ohne_kennungen(&absatz.text, genannt, true) };
             if inhalt.trim().is_empty() {
                 continue;
             }
@@ -189,7 +221,7 @@ impl Wiki<'_> {
 
     /// Text ohne Verweise auf Kennungen und Dateien. Heißt der Artikel anders
     /// als die Stelle im Text, steht sein Titel beim ersten Mal dahinter.
-    fn ohne_kennungen(&self, text: &str, genannt: &mut HashSet<String>) -> String {
+    fn ohne_kennungen(&self, text: &str, genannt: &mut HashSet<String>, marken: bool) -> String {
         let z: Vec<char> = text.chars().collect();
         let mut aus = String::with_capacity(text.len());
         let mut i = 0;
@@ -209,19 +241,20 @@ impl Wiki<'_> {
                     let alt = darstellung::klartext(&innen);
                     aus.push_str(&if alt.is_empty() { "[Bild]".to_string() } else { format!("[Bild: {alt}]") });
                 } else if let Some(k) = ziel.strip_prefix("artikel:") {
-                    aus.push_str(&self.ohne_kennungen(&innen, genannt));
+                    aus.push_str(&self.ohne_kennungen(&innen, genannt, marken));
                     if let Some(e) = self.verzeichnis.finde_str(k.trim())
                         && genannt.insert(e.kennung.als_str().to_string())
                     {
                         let anders = !darstellung::klartext(&innen).to_lowercase().contains(&e.titel.to_lowercase());
-                        if anders || e.nur_spielleitung {
-                            aus.push_str(&format!(" (Artikel: {})", mit_zusatz(e.titel.clone(), &[], e.nur_spielleitung)));
+                        let geheim = marken && e.nur_spielleitung;
+                        if anders || geheim {
+                            aus.push_str(&format!(" (Artikel: {})", mit_zusatz(e.titel.clone(), &[], geheim)));
                         }
                     }
                 } else if darstellung::adresse_erlaubt(&ziel) {
                     aus.extend(&z[von..ende]);
                 } else {
-                    aus.push_str(&self.ohne_kennungen(&innen, genannt));
+                    aus.push_str(&self.ohne_kennungen(&innen, genannt, marken));
                 }
                 i = ende;
                 continue;
@@ -322,6 +355,50 @@ mod tests {
         assert!(alles.lines().any(|z| z.contains("Lena") && z.contains("Kuno") && z.ends_with("[GEHEIM]")), "{alles}");
         for technisch in ["vater0001", "kind00001", "heimlich1", "baum00001"] {
             assert!(!alles.contains(technisch), "{alles}");
+        }
+    }
+
+    /// Der Kopfteil dient auch den Aufträgen an die KI. Am Export darf sich
+    /// dadurch kein Zeichen ändern.
+    #[test]
+    fn export_bleibt_zeichen_fuer_zeichen_gleich() {
+        let (_ort, b, mut v) = bereich_mit_welt();
+        let ordner = b.artikel_ordner();
+        let kopf = KOPF.replace("felder:\n", "tags: [Rat, Norden]\nzeit:\n  von: \"1200\"\n  bis: \"1250\"\nfelder:\n  motto: \"[Freund](artikel:berta0001) der [Nacht](artikel:geheimbund1)\"\n");
+        fs::write(ordner.join("Vera.md"), artikel("vera00001", "Vera", "lebewesen", "Held", &kopf, TEXT)).unwrap();
+        fs::write(ordner.join("Bund.md"), artikel("geheimbund1", "Schattenbund", "organisationen", "Kulte", "", "Ein Bund.").replace("sicht: alle\nstand", "sicht: spielleiter\nstand")).unwrap();
+        v.aktualisiere().unwrap();
+        let (aufbau, medien, einst) = (b.aufbau().unwrap(), b.medien_ordner(), Wikieinstellungen::default());
+        let haupt = Hauptteil::von(&v.lies(&Kennung::parse("vera00001").unwrap()).unwrap());
+        let nimm = |v: &Verzeichnis| Wiki::neu(v, &aufbau, &medien).ki_export("vera00001", &einst, KiTeil::Artikel, &haupt).unwrap().unwrap();
+        assert_eq!(nimm(&v), "# Vera\n\n- Kategorie: Lebewesen › Held\n- Gehört zu: Schattenbund [GEHEIM]\n- Bearbeitungsstand: Altstand\n- Weitere Namen: Die Alte\n- Tags: Rat, Norden\n\n## Steckbrief\n\n- Geboren: 1200 n.d.g.K\n- Gestorben: 1250 n.d.g.K\n- Alter beim Tod: etwa 50 Jahre\n- Status: lebt\n- Mitgliedschaft: Eisvolk (Botin); Schattenbund (Spitzel) [GEHEIM]\n- Motto: Freund (Artikel: Berta) der Nacht (Artikel: Schattenbund [GEHEIM])\n- Titel: Fürstin; Verräterin der Krone [GEHEIM]\n\n## Beziehungen\n\n- Ehe: Berta\n- Elternteil: Zora [GEHEIM]\n\n## Text\n\nVera traf die Heilerin und einen Bund. [Bild: Wappen]\n\n[GEHEIM: Anfang, nur für die Spielleitung]\n\nSie plant den Umsturz.\n\nNur Anna weiß vom Dolch.\n\n[GEHEIM: Ende]\n");
+        assert_eq!(nimm(&v.fuer(&Betrachter::Zuschauer)), "# Vera\n\n- Kategorie: Lebewesen › Held\n- Bearbeitungsstand: Altstand\n- Weitere Namen: Die Alte\n- Tags: Rat, Norden\n\n## Steckbrief\n\n- Geboren: 1200 n.d.g.K\n- Gestorben: 1250 n.d.g.K\n- Alter beim Tod: etwa 50 Jahre\n- Status: lebt\n- Mitgliedschaft: Eisvolk (Botin)\n- Motto: Freund (Artikel: Berta) der Nacht\n- Titel: Fürstin\n\n## Beziehungen\n\n- Ehe: Berta\n\n## Text\n\nVera traf die Heilerin und einen Bund. [Bild: Wappen]\n");
+    }
+
+    #[test]
+    fn ki_angaben_sind_flach_ohne_marken_und_ohne_bearbeitungsstand() {
+        let (_ort, b, mut v) = bereich_mit_welt();
+        let ordner = b.artikel_ordner();
+        fs::write(ordner.join("Vera.md"), artikel("vera00001", "Vera", "lebewesen", "Held", KOPF, TEXT)).unwrap();
+        fs::write(ordner.join("Bund.md"), artikel("geheimbund1", "Schattenbund", "organisationen", "Kulte", "", "Ein Bund.").replace("sicht: alle\nstand", "sicht: spielleiter\nstand")).unwrap();
+        // Viele Beziehungen von außen: Ihre Reihenfolge im Verzeichnis ist Zufall.
+        for i in 0..12 {
+            fs::write(ordner.join(format!("K{i}.md")), artikel(&format!("kind{i:05}"), &format!("Kind {i}"), "lebewesen", "Held", "beziehungen:\n- art: elternteil\n  ziel: vera00001\n", "")).unwrap();
+        }
+        v.aktualisiere().unwrap();
+        let (aufbau, medien, einst) = (b.aufbau().unwrap(), b.medien_ordner(), Wikieinstellungen::default());
+        let nimm = |v: &Verzeichnis| Wiki::neu(v, &aufbau, &medien).ki_angaben("vera00001", &einst).unwrap();
+        let alles = nimm(&v);
+        for zeile in ["Kategorie: Lebewesen › Held", "Gehört zu: Schattenbund", "Mitgliedschaft: Eisvolk (Botin); Schattenbund (Spitzel)", "Ehe: Berta"] {
+            assert!(alles.iter().any(|z| z == zeile), "„{zeile}“ fehlt: {alles:?}");
+        }
+        assert!(!alles.iter().any(|z| z.contains("GEHEIM") || z.contains("Altstand") || z.contains('#') || z.contains('\n')), "{alles:?}");
+        let offen = nimm(&v.fuer(&Betrachter::Zuschauer));
+        assert!(!offen.iter().any(|z| VERBOTEN.iter().any(|w| z.contains(w))), "{offen:?}");
+        for _ in 0..5 {
+            let mut frisch = Verzeichnis::neu(&ordner);
+            frisch.aktualisiere().unwrap();
+            assert_eq!(nimm(&frisch), alles, "die Reihenfolge steht fest");
         }
     }
 }

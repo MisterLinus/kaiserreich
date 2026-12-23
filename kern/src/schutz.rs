@@ -30,7 +30,6 @@
 //! die Dateien in die Hand bekommt, steht nur vor der Verschlüsselung, und
 //! die ist so stark wie das Passwort und die Notfall-Codes.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -359,6 +358,15 @@ impl Datenordner {
         })
     }
 
+    /// Die nächste Anmeldung verschlüsselt, was noch offen daliegt. Ohne
+    /// Schutz oder ohne Verschlüsselung ändert sich nichts.
+    pub(crate) fn verlange_umstellung(&self) -> Ergebnis<()> {
+        match self.lies_akte()? {
+            Some(akte) if akte.verschluesselung && !akte.umstellung => self.schreibe_akte(&Akte { umstellung: true, ..akte }),
+            _ => Ok(()),
+        }
+    }
+
     fn neue_notfallcodes(haupt: &Schluessel, kosten: Kosten) -> Ergebnis<(Vec<Fach>, Vec<String>)> {
         let codes: Vec<String> = (0..NOTFALLCODES).map(|_| neuer_code()).collect();
         let faecher = codes.iter().map(|c| Fach::neu(c.as_bytes(), kosten, haupt, ZWECK_NOTFALL)).collect::<Ergebnis<Vec<_>>>()?;
@@ -612,8 +620,8 @@ impl Datenordner {
         Ok(k)
     }
 
-    /// Beendet „Angemeldet bleiben“ auf allen Geräten: Kein ausgestellter
-    /// Merkzettel gilt danach noch.
+    /// Beendet „Angemeldet bleiben“ für diesen Datenordner: Kein dafür
+    /// ausgestellter Merkzettel gilt danach noch.
     pub fn vergiss_gemerkte(&self) -> Ergebnis<()> {
         let mut akte = self.akte()?;
         if akte.merken.take().is_some() {
@@ -654,7 +662,7 @@ impl Datenordner {
             }
         }
         let datei = self.schutz_datei();
-        fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;
+        crate::platte::remove_file(&datei).map_err(Fehler::datei(&datei))?;
         krypto::vergiss_schluessel(id);
         Ok(())
     }
@@ -720,6 +728,7 @@ impl Datenordner {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
     use crate::datenordner::Art;
 

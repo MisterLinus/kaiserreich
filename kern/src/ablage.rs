@@ -45,13 +45,13 @@ pub fn vermerke_aenderung() {
 /// Entfernt eine Datei und vermerkt das.
 pub fn entferne(pfad: &Path) -> std::io::Result<()> {
     vermerke_aenderung();
-    fs::remove_file(pfad)
+    crate::platte::remove_file(pfad)
 }
 
 /// Benennt eine Datei oder einen Ordner um und vermerkt das.
 pub fn benenne_um(von: &Path, nach: &Path) -> std::io::Result<()> {
     vermerke_aenderung();
-    fs::rename(von, nach)
+    crate::platte::rename(von, nach)
 }
 
 #[cfg(test)]
@@ -88,7 +88,7 @@ pub(crate) fn probe_scheitern() -> std::io::Result<()> {
 
 pub(crate) fn hilfsdatei_fuer(pfad: &Path) -> Ergebnis<PathBuf> {
     let ordner = pfad.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    fs::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
+    crate::platte::create_dir_all(ordner).map_err(Fehler::datei(ordner))?;
     let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(ordner.join(format!(".{name}.{}.tmp", crate::kennung::AbsatzId::neu())))
 }
@@ -107,14 +107,14 @@ pub fn schreibe_atomar(pfad: &Path, inhalt: &[u8]) -> Ergebnis<()> {
     vermerke_aenderung();
     let schreiben = || -> std::io::Result<()> {
         probe_scheitern()?;
-        let mut datei = fs::File::create(&hilfsdatei)?;
+        let mut datei = crate::platte::erstelle(&hilfsdatei)?;
         datei.write_all(&inhalt)?;
         datei.sync_all()?;
         drop(datei);
-        fs::rename(&hilfsdatei, pfad)
+        crate::platte::rename(&hilfsdatei, pfad)
     };
     schreiben().map_err(|quelle| {
-        let _ = fs::remove_file(&hilfsdatei);
+        let _ = crate::platte::remove_file(&hilfsdatei);
         Fehler::Datei { pfad: pfad.to_path_buf(), quelle }
     })
 }
@@ -126,14 +126,14 @@ pub(crate) fn schreibe_offen(pfad: &Path, inhalt: &[u8]) -> Ergebnis<()> {
     vermerke_aenderung();
     let schreiben = || -> std::io::Result<()> {
         probe_scheitern()?;
-        let mut datei = fs::File::create(&hilfsdatei)?;
+        let mut datei = crate::platte::erstelle(&hilfsdatei)?;
         datei.write_all(inhalt)?;
         datei.sync_all()?;
         drop(datei);
-        fs::rename(&hilfsdatei, pfad)
+        crate::platte::rename(&hilfsdatei, pfad)
     };
     schreiben().map_err(|quelle| {
-        let _ = fs::remove_file(&hilfsdatei);
+        let _ = crate::platte::remove_file(&hilfsdatei);
         Fehler::Datei { pfad: pfad.to_path_buf(), quelle }
     })
 }
@@ -163,7 +163,7 @@ pub fn uebernimm(quelle: &Path, ziel: &Path, zustand: Zustand) -> Ergebnis<()> {
     let schluessel = if zustand == Zustand::WieAmPlatz { krypto::schreibschluessel(ziel) } else { None };
     let kopieren = || -> Ergebnis<()> {
         let mut ein = std::io::BufReader::new(fs::File::open(quelle).map_err(Fehler::datei(quelle))?);
-        let aus = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+        let aus = crate::platte::erstelle(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
         let mut aus = std::io::BufWriter::new(aus);
         match (ist, schluessel) {
             (false, Some((id, s))) => krypto::verschluessle_strom(&s, id, &mut ein, &mut aus).map_err(Fehler::datei(ziel))?,
@@ -176,10 +176,10 @@ pub fn uebernimm(quelle: &Path, ziel: &Path, zustand: Zustand) -> Ergebnis<()> {
         let datei = aus.into_inner().map_err(|e| Fehler::Datei { pfad: ziel.to_path_buf(), quelle: e.into_error() })?;
         datei.sync_all().map_err(Fehler::datei(ziel))?;
         drop(datei);
-        fs::rename(&hilfsdatei, ziel).map_err(Fehler::datei(ziel))
+        crate::platte::rename(&hilfsdatei, ziel).map_err(Fehler::datei(ziel))
     };
     kopieren().inspect_err(|_| {
-        let _ = fs::remove_file(&hilfsdatei);
+        let _ = crate::platte::remove_file(&hilfsdatei);
     })
 }
 
@@ -208,7 +208,7 @@ pub fn uebertrage(quelle: &mut dyn std::io::Read, schreibort: &Path, platz: &Pat
         kopf.truncate(gelesen);
         let ist = krypto::ist_verschluesselt(&kopf);
         let mut ganz = std::io::Cursor::new(kopf.clone()).chain(quelle);
-        let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+        let datei = crate::platte::erstelle(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
         let mut aus = std::io::BufWriter::with_capacity(256 * 1024, datei);
         match krypto::schreibschluessel(platz) {
             Some((id, schluessel)) if !ist => krypto::verschluessle_strom(&schluessel, id, &mut ganz, &mut aus).map_err(Fehler::datei(platz))?,
@@ -221,11 +221,11 @@ pub fn uebertrage(quelle: &mut dyn std::io::Read, schreibort: &Path, platz: &Pat
         datei.sync_all().map_err(Fehler::datei(platz))?;
         let laenge = datei.metadata().map(|m| m.len()).unwrap_or(0);
         drop(datei);
-        fs::rename(&hilfsdatei, schreibort).map_err(Fehler::datei(schreibort))?;
+        crate::platte::rename(&hilfsdatei, schreibort).map_err(Fehler::datei(schreibort))?;
         Ok(laenge)
     };
     schreiben().inspect_err(|_| {
-        let _ = fs::remove_file(&hilfsdatei);
+        let _ = crate::platte::remove_file(&hilfsdatei);
     })
 }
 

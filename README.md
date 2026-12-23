@@ -30,7 +30,7 @@ npm install          Abhängigkeiten holen
 npm run tauri dev    App im Entwicklungsmodus starten
 npm run test:alles   Alle Prüfungen (Typen, Oberfläche, Rust-Kern)
 npm run test:messen  Alle Prüfungen mit Zeitmessung (docs/testdauer.csv)
-npm run tauri build -- --no-bundle   Fertige .exe bauen (target/release/kaiserreich.exe)
+npm run veroeffentlichen   Prüfen, testen und die fertige .exe bauen (target/release/kaiserreich.exe)
 ```
 
 Die Versionsnummer steht an zwei Stellen und muss gleich sein: `package.json`

@@ -78,7 +78,7 @@ fn entferne_reste(ordner: &Path) -> usize {
         let pfad = eintrag.path();
         if pfad.is_dir() {
             entfernt += entferne_reste(&pfad);
-        } else if archiv::ist_hilfsdatei(&eintrag.file_name().to_string_lossy()) && fs::remove_file(&pfad).is_ok() {
+        } else if archiv::ist_hilfsdatei(&eintrag.file_name().to_string_lossy()) && crate::platte::remove_file(&pfad).is_ok() {
             entfernt += 1;
         }
     }
@@ -91,7 +91,7 @@ fn entferne_leere_ordner(ordner: &Path) {
         if pfad.is_dir() {
             entferne_leere_ordner(&pfad);
             // Schlägt fehl, wenn noch etwas darin liegt. Genau so soll es sein.
-            let _ = fs::remove_dir(&pfad);
+            let _ = crate::platte::remove_dir(&pfad);
         }
     }
 }
@@ -462,7 +462,7 @@ impl Datenordner {
             let gebraucht = stand.as_ref().is_some_and(|s| mit_stand.contains(&(d.rel.clone(), s.clone())))
                 || rel_ohne.contains(d.rel.as_str())
                 || (stand.is_none() && rel_mit.contains(d.rel.as_str()));
-            if !gebraucht && fs::remove_file(&d.pfad).is_ok() {
+            if !gebraucht && crate::platte::remove_file(&d.pfad).is_ok() {
                 liste.staende.remove(&d.rel);
                 entfernt += 1;
             }
@@ -478,7 +478,7 @@ impl Datenordner {
             let Ok(dateien) = archiv::sammle(&stand_ordner.path(), &|_| false) else { continue };
             for d in dateien {
                 let gebraucht = mit_stand.contains(&(d.rel.clone(), stand.clone())) || (stand.starts_with("alt-") && ohne_stand.contains(&(d.rel.clone(), d.groesse)));
-                if !gebraucht && fs::remove_file(&d.pfad).is_ok() {
+                if !gebraucht && crate::platte::remove_file(&d.pfad).is_ok() {
                     entfernt += 1;
                 }
             }
@@ -549,9 +549,9 @@ impl Datenordner {
                 let platz = fach.join(FASSUNGEN).join(&alt).join(&d.rel);
                 if !platz.exists() {
                     if let Some(o) = platz.parent() {
-                        fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                        crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
                     }
-                    fs::rename(&ziel, &platz).map_err(Fehler::datei(&ziel))?;
+                    crate::platte::rename(&ziel, &platz).map_err(Fehler::datei(&ziel))?;
                 }
             }
             archiv::kopiere(&d.pfad, &ziel)?;
@@ -562,7 +562,7 @@ impl Datenordner {
             }
         }
         if medien_kopiert > 0 || !fach.join(MEDIENLISTE).is_file() {
-            fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
+            crate::platte::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
             liste.speichere(&fach)?;
         }
 
@@ -595,21 +595,21 @@ impl Datenordner {
                 .collect(),
         };
         let stempel = erstellt.to_zoned_datetime(TimeZone::system()).strftime("%Y%m%d-%H%M%S").to_string();
-        fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
+        crate::platte::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
         let ziel = freier_pfad(&fach, &format!("{VORSATZ}{stempel}-{}", anlass.kuerzel()), "zip");
         let text = toml::to_string(&beleg).expect("Ein Beleg ist immer schreibbar");
         archiv::packe(&ziel, &texte, &[(BELEG, text.as_bytes())])?;
         drop(_gesperrt);
         // Selbsttest: Lässt sich das Archiv nicht vollständig lesen, zählt es nicht.
         if let Err(fehler) = archiv::pruefe(&ziel) {
-            let _ = fs::remove_file(&ziel);
+            let _ = crate::platte::remove_file(&ziel);
             return Err(fehler);
         }
 
         let mut entfernt = 0;
         let uebrig = self.archive(basis).into_iter().filter(|p| !schonen.iter().any(|s| s == p));
         for alt in uebrig.skip(behalten.clamp(1, BEHALTEN_MAX) as usize) {
-            if fs::remove_file(&alt).is_ok() {
+            if crate::platte::remove_file(&alt).is_ok() {
                 entfernt += 1;
             }
         }
@@ -627,7 +627,9 @@ impl Datenordner {
     /// entsprechen alle Texte der Sicherung, und jedes Bild, das sie nennt,
     /// hat wieder den Stand von damals. Alles wird erst in einen Nebenordner
     /// ausgepackt und dann in einem Zug getauscht; scheitert etwas, bleibt
-    /// der jetzige Stand. Liefert die Sicherung des Standes von vorher.
+    /// der jetzige Stand. Aus der Verwaltung der KI bleibt, was die Sicherung
+    /// nicht kennt, und jede Entscheidung, die hier neuer ist. Liefert die
+    /// Sicherung des Standes von vorher.
     ///
     /// Der gemeinsame Stand mit den anderen Geräten bleibt, wie er ist
     /// ([`gehoert_zum_abgleich`]): Der nächste Abgleich bringt das
@@ -647,7 +649,7 @@ impl Datenordner {
         // ihn ließen sich verschlüsselte Dateien daraus nicht öffnen.
         let schutz = crate::schutz::DATEI;
         let ausser: &[&str] = if self.ist_geschuetzt() { &[BELEG, schutz] } else { &[BELEG] };
-        let entfernen: Vec<String> = self
+        let mut entfernen: Vec<String> = self
             .dateien_zum_sichern(basis)?
             .into_iter()
             .filter(|d| d.ist_text() && !enthalten.contains(&d.rel) && d.rel != schutz && !gehoert_zum_abgleich(&d.rel))
@@ -676,6 +678,7 @@ impl Datenordner {
                 hole_medium(&dort, &tausch.platz(&m.pfad), &hier)?;
             }
         }
+        crate::ki::entscheidungen::behalte(self, &tausch.neu(), &mut entfernen)?;
         self.tausche_zurueckgespieltes(tausch, &entfernen)?;
         Ok(vorher)
     }
@@ -703,7 +706,7 @@ impl Datenordner {
         let fach = self.sicherungsfach(basis)?;
         let beleg = lies_beleg(&archiv_pfad)?;
         let leer = fach.join(format!(".probe-{}", crate::kennung::AbsatzId::neu()));
-        fs::create_dir_all(&leer).map_err(Fehler::datei(&leer))?;
+        crate::platte::create_dir_all(&leer).map_err(Fehler::datei(&leer))?;
         let ergebnis = (|| -> Ergebnis<Probe> {
             let (texte, mut abweichungen) = archiv::probe_auspacken(&archiv_pfad, &leer, &[BELEG])?;
             if texte != beleg.texte {
@@ -724,14 +727,14 @@ impl Datenordner {
             }
             Ok(Probe { datei: datei.to_string(), texte, medien, vollstaendig: abweichungen.is_empty(), abweichungen })
         })();
-        let _ = fs::remove_dir_all(&leer);
+        let _ = crate::platte::remove_dir_all(&leer);
         ergebnis
     }
 
     /// Entfernt eine einzelne Sicherung.
     pub fn loesche_sicherung(&self, basis: &Path, datei: &str) -> Ergebnis<()> {
         let pfad = self.archiv_namens(basis, datei)?;
-        fs::remove_file(&pfad).map_err(Fehler::datei(&pfad))?;
+        crate::platte::remove_file(&pfad).map_err(Fehler::datei(&pfad))?;
         self.raeume_medien_auf(basis);
         Ok(())
     }
@@ -807,6 +810,152 @@ mod tests {
         daten.schliesse_auf(&wieder);
         assert_eq!(crate::ablage::lies_bytes(&artikel).unwrap(), b"Der Kaiser von damals");
         daten.schliesse_ab();
+    }
+
+    /// Schreibt eine erfundene Entscheidung und liefert ihre Datei.
+    fn entscheidung(daten: &Datenordner, id: &str, text: &str, tag: u32) -> PathBuf {
+        let ordner = crate::ki::ordner::Kiordner::neu(daten).unwrap();
+        let datei = ordner.entscheidungen(&crate::kennung::Kennung::parse("bereich000001").unwrap()).join(format!("{id}.json"));
+        let wann = format!("2026-12-{tag:02}T00:00:00Z");
+        ordner.schreibe(&datei, &serde_json::json!({ "format": 1, "id": id, "thema": "Tore", "entscheidung": text, "status": "gilt", "erstellt": "2026-12-01T00:00:00Z", "geaendert": wann })).unwrap();
+        datei
+    }
+
+    fn text_in(datei: &Path) -> String {
+        crate::ki::ordner::lies::<crate::ki::entscheidungen::Entscheidung>(datei).map(|e| e.entscheidung).unwrap_or_default()
+    }
+
+    #[test]
+    fn entscheidungen_ueberstehen_das_zurueckspielen() {
+        let (_tmp, daten, basis) = aufbau();
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let artikel = welt.artikel_ordner().join("Kaiser.md");
+        fs::write(&artikel, "damals").unwrap();
+        let geloescht = entscheidung(&daten, "entscheid0001", "von damals", 1);
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+
+        fs::write(&artikel, "heute").unwrap();
+        fs::remove_file(&geloescht).unwrap();
+        let neu = entscheidung(&daten, "entscheid0002", "kam später", 2);
+        let akte = neu.parent().unwrap().parent().unwrap().join("auftraege").join("aktea00000001.json");
+        fs::create_dir_all(akte.parent().unwrap()).unwrap();
+        fs::write(&akte, "{}").unwrap();
+        let bytes = fs::read(&neu).unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        assert_eq!(fs::read_to_string(&artikel).unwrap(), "damals");
+        assert_eq!(fs::read(&neu).unwrap(), bytes, "was die Sicherung nicht kennt, bleibt");
+        assert_eq!(text_in(&geloescht), "von damals", "was hier fehlt, kommt zurück");
+        assert_eq!(fs::read_to_string(&akte).unwrap(), "{}", "auch ein Bericht, den die Sicherung nicht kennt");
+    }
+
+    #[test]
+    fn die_verwaltung_der_ki_uebersteht_das_zurueckspielen() {
+        let (_tmp, daten, basis) = aufbau();
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let ki = daten.wurzel.join("ki-verwaltung");
+        let lege = |rel: &str, text: &str| {
+            let p = ki.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, text).unwrap();
+        };
+        let bekannt = ["bereiche/b/auftraege/alt.json", "bereiche/b/bildangaben.json", "profile/lektor.json"];
+        bekannt.iter().for_each(|rel| lege(rel, "damals"));
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+
+        bekannt.iter().for_each(|rel| lege(rel, "heute"));
+        let unbekannt = ["bereiche/b/auftraege/neu.json", "bereiche/b/protokoll/neu.json", "bereiche/neu/bildangaben.json", "profile/meins.json", "profile/bilder/figur.png", "vorlagen/v.json"];
+        unbekannt.iter().for_each(|rel| lege(rel, "heute"));
+        let weg = welt.artikel_ordner().join("Neu.md");
+        fs::write(&weg, "heute").unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        for rel in unbekannt {
+            assert_eq!(fs::read_to_string(ki.join(rel)).unwrap(), "heute", "{rel}: kennt die Sicherung nicht");
+        }
+        for rel in bekannt {
+            assert_eq!(fs::read_to_string(ki.join(rel)).unwrap(), "damals", "{rel}: gilt wie in der Sicherung");
+        }
+        assert!(!weg.exists(), "das Wiki entspricht der Sicherung");
+    }
+
+    /// Vor 0.5.0 durfte ein Arbeitsbereich so heißen wie der Ordner der KI.
+    #[test]
+    fn ein_arbeitsbereich_namens_ki_verwaltung_entspricht_der_sicherung() {
+        let (_tmp, daten, basis) = aufbau();
+        let welt = daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let ki = daten.wurzel.join("ki-verwaltung");
+        fs::rename(&welt.ordner, &ki).unwrap();
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        let neu = ki.join("artikel").join("Neu.md");
+        fs::write(&neu, "heute").unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        assert!(!neu.exists());
+    }
+
+    #[test]
+    fn neuere_entscheidung_gilt() {
+        let (_tmp, daten, basis) = aufbau();
+        daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        entscheidung(&daten, "entscheid0001", "alt", 1);
+        entscheidung(&daten, "entscheid0002", "in der Sicherung neuer", 9);
+        let von_morgen = entscheidung(&daten, "entscheid0003", "alt", 1);
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        let eins = entscheidung(&daten, "entscheid0001", "hier neuer", 5);
+        let zwei = entscheidung(&daten, "entscheid0002", "hier älter", 5);
+        // Eine neuere App schrieb sie: Diese hier versteht nur, dass sie neuer ist.
+        let text = r#"{ "format": 99, "geaendert": "2026-12-05T00:00:00Z", "ganz": "anders" }"#;
+        fs::write(&von_morgen, text).unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        assert_eq!((text_in(&eins), text_in(&zwei)), ("hier neuer".into(), "in der Sicherung neuer".into()));
+        assert_eq!(fs::read_to_string(&von_morgen).unwrap(), text);
+    }
+
+    #[test]
+    fn beschaedigte_entscheidung_kommt_aus_der_sicherung() {
+        let (_tmp, daten, basis) = aufbau();
+        daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let eins = entscheidung(&daten, "entscheid0001", "heil", 1);
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        fs::write(&eins, "{ kaputt").unwrap();
+        // Diese kennt die Sicherung nicht. Sie bleibt liegen, vielleicht lässt sie sich noch retten.
+        let zwei = eins.with_file_name("entscheid0002.json");
+        fs::write(&zwei, "{ auch kaputt").unwrap();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        assert_eq!((text_in(&eins).as_str(), fs::read_to_string(&zwei).unwrap().as_str()), ("heil", "{ auch kaputt"));
+    }
+
+    #[test]
+    fn behaltene_entscheidung_wird_mit_fremdem_schutz_verschluesselt() {
+        use crate::krypto::{Kosten, datei_ist_verschluesselt};
+        let (_tmp, daten, basis) = aufbau();
+        daten.lege_arbeitsbereich_an("Welt", Art::Welt).unwrap();
+        let eins = entscheidung(&daten, "entscheid0001", "geschützt", 1);
+        let (anmeldung, _) = daten.richte_schutz_ein_mit("Rabe mit Krone 1252", Kosten::PROBE, Kosten::PROBE).unwrap();
+        daten.schliesse_auf(&anmeldung);
+        daten.setze_verschluesselung(&anmeldung, true, &mut |_, _| {}).unwrap();
+        let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
+        daten.setze_verschluesselung(&anmeldung, false, &mut |_, _| {}).unwrap();
+        daten.entferne_schutz("Rabe mit Krone 1252").unwrap();
+        daten.schliesse_ab();
+        let neu = entscheidung(&daten, "entscheid0002", "offen geschrieben", 2);
+        assert!(!datei_ist_verschluesselt(&neu));
+
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        assert!(daten.ist_geschuetzt() && neu.is_file());
+        // So macht es auch die Hülle beim Anmelden.
+        let wieder = daten.melde_an("Rabe mit Krone 1252", None, 1_800_000_000).unwrap();
+        daten.schliesse_auf(&wieder);
+        assert!(wieder.umstellung, "die Anmeldung weiß, dass noch etwas offen daliegt");
+        daten.setze_verschluesselung(&wieder, true, &mut |_, _| {}).unwrap();
+        assert!(datei_ist_verschluesselt(&neu) && datei_ist_verschluesselt(&eins));
+        assert_eq!((text_in(&neu), text_in(&eins)), ("offen geschrieben".into(), "geschützt".into()));
+        assert!(!daten.melde_an("Rabe mit Krone 1252", None, 1_800_000_100).unwrap().umstellung);
+
+        // Gesperrt lässt sich nicht vergleichen: Die hiesige Fassung bleibt.
+        let bytes = { entscheidung(&daten, "entscheid0001", "neuer", 7); fs::read(&eins).unwrap() };
+        daten.schliesse_ab();
+        daten.spiele_sicherung_zurueck(&basis, &alt.datei, &regeln(30)).unwrap();
+        assert!(datei_ist_verschluesselt(&eins) && datei_ist_verschluesselt(&neu));
+        assert!(fs::read(&eins).unwrap() == bytes);
     }
 
     #[test]

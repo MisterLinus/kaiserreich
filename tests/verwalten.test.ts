@@ -62,6 +62,8 @@ vi.mock("../src/lib/kern", async (original) => ({
     }),
   ),
   ladeKiExport: vi.fn(),
+  ladeKivorschau: vi.fn(),
+  ladeKiauftraege: vi.fn(),
   ladeEntwurf: vi.fn(
     async (): Promise<Partial<Entwurf>> => ({
       kennung: "anna00001",
@@ -91,7 +93,9 @@ vi.mock("../src/lib/kern", async (original) => ({
   sucheImWiki: vi.fn(async () => ({ treffer: [], gesamt: 0 })),
 }));
 
-import { ladeKiExport } from "../src/lib/kern";
+import { ladeKiauftraege, ladeKiExport, ladeKivorschau, type Arbeitsbereich } from "../src/lib/kern";
+import { alleSeiten, seitentitel } from "../src/lib/seiten";
+import { kiseite, leseWikiseite, profilnamen } from "../src/lib/wiki.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
 import MitSeite from "./hilfen/MitSeite.svelte";
 
@@ -127,6 +131,118 @@ describe("KI-Export (0.4.5)", () => {
     knopf.click();
     await waitFor(() => expect(melde).toHaveBeenLastCalledWith(expect.stringContaining("ganz geheim")));
     expect(kopiert).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Seiten der KI (0.5.0)", () => {
+  const mitKi = (rolle: "admin" | "spieler", ki = true) => {
+    const z = zustand(rolle);
+    z.info = { ki } as Zustand["info"];
+    return z;
+  };
+  /** Die gewöhnliche App, in der die KI auf diesem Gerät eingeschaltet ist oder nicht. */
+  const inDerApp = (rolle: "admin" | "spieler", an = true) => {
+    const z = mitKi(rolle, false);
+    z.kischalter = { sichtbar: true, an, schluessel: true, hindernis: null };
+    return z;
+  };
+
+  it("bietet „KI-Auftrag …“ am Artikel nur der Spielleitung an, in der gewöhnlichen App nur eingeschaltet", async () => {
+    vi.mocked(ladeKivorschau).mockRejectedValue({ art: "ki", meldung: "noch nicht gebaut" });
+    for (const z of [mitKi("spieler"), mitKi("admin", false), inDerApp("spieler"), inDerApp("admin", false)]) {
+      const { unmount } = render(MitSeite, { zustand: z, seite: "artikel:bereich1:anna00001" });
+      await screen.findByText("Anna mahlt Korn.");
+      expect(screen.queryByText("KI-Auftrag …")).toBeNull();
+      unmount();
+    }
+    const app = render(MitSeite, { zustand: inDerApp("admin"), seite: "artikel:bereich1:anna00001" });
+    await screen.findByText("KI-Auftrag …");
+    app.unmount();
+    render(MitSeite, { zustand: mitKi("admin"), seite: "artikel:bereich1:anna00001" });
+    (await screen.findByText("KI-Auftrag …")).click();
+    await screen.findByRole("dialog", { name: "KI-Auftrag" });
+    await screen.findByText(/noch nicht gebaut/);
+    expect(ladeKivorschau).toHaveBeenLastCalledWith({ bereich: "bereich1", art: "widerspruch", profil: "wiki-lektor", artikel: "anna00001" });
+    screen.getByRole("button", { name: "Abbrechen" }).click();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "KI-Auftrag" })).toBeNull());
+  });
+
+  it("Spieler und die Spieleransicht sehen nichts von der KI", async () => {
+    vi.mocked(ladeKiauftraege).mockClear();
+    vi.mocked(ladeKiauftraege).mockResolvedValue({ laufend: [], akten: [{ offen: 2 }, { offen: 1 }] as never, unlesbar: [], bytes: 0 });
+    const { default: Seitenleiste } = await import("../src/rahmen/Seitenleiste.svelte");
+    const { default: MitKomponente } = await import("./hilfen/MitKomponente.svelte");
+    const mitSchutz = (z: Zustand, schutz: object) => {
+      z.schutz = schutz as never;
+      return z;
+    };
+    // Beide Fassungen: die Testversion und die gewöhnliche App.
+    const zu = [mitKi, inDerApp].flatMap((neu) => [neu("spieler"), mitSchutz(neu("admin"), { ansicht: { name: "Anna" } }), mitSchutz(neu("admin"), { gesperrt: true }), neu("admin", false)]);
+    expect([zu[2].gesperrt, zu[6].gesperrt]).toEqual([true, true]);
+    for (const z of [...zu, mitKi("admin"), inDerApp("admin")]) {
+      const sieht = z.mitKi;
+      expect(sieht).toBe(!zu.includes(z));
+      vi.mocked(ladeKiauftraege).mockClear();
+      z.bereiche = [{ id: "bereich1", name: "Welt", einstellungen: { wiki: {} } } as never];
+      z.flaeche.zeige("bereich:bereich1");
+      const leiste = render(MitKomponente, { zustand: z, komponente: Seitenleiste });
+      await screen.findByText("Statistiken");
+      expect(!!screen.queryByRole("button", { name: "KI" }), "Seitenleiste").toBe(sieht);
+      expect(!!screen.queryByText("Posteingang"), "Seitenleiste").toBe(sieht);
+      if (sieht) await screen.findByRole("button", { name: "Posteingang 3 offen" });
+      else expect(ladeKiauftraege).not.toHaveBeenCalled();
+      leiste.unmount();
+      // Das Menü „…“ am Artikel.
+      const artikel = render(MitSeite, { zustand: z, seite: "artikel:bereich1:anna00001" });
+      await screen.findByText("Anna mahlt Korn.");
+      expect(!!screen.queryByText("KI-Auftrag …"), "Menü").toBe(sieht);
+      artikel.unmount();
+      // Ein wiederhergestellter Tab.
+      for (const unter of [undefined, "auftraege", "posteingang", "entscheidungen", "verlauf", "bildangaben", "profil-bildarchivar", "bericht-akte00001"]) {
+        if (sieht) continue;
+        const tab = render(MitSeite, { zustand: z, seite: kiseite("bereich1", unter) });
+        await screen.findByText("Diese Seite gibt es nur für die Spielleitung.");
+        expect(screen.queryByRole("heading"), unter).toBeNull();
+        tab.unmount();
+      }
+    }
+  });
+
+  it("führt zu jeder Unterseite", async () => {
+    for (const [unter, titel] of [[undefined, "KI-Übersicht"], ["posteingang", "KI-Posteingang"], ["entscheidungen", "KI-Entscheidungen"], ["bildangaben", "KI-Bildangaben"], ["profil-bildarchivar", "KI-Profil"]] as const) {
+      const { unmount } = render(MitSeite, { zustand: mitKi("admin"), seite: kiseite("bereich1", unter) });
+      await screen.findByRole("heading", { name: titel });
+      expect(seitentitel(kiseite("bereich1", unter), [])).toBe(titel);
+      unmount();
+    }
+    expect(seitentitel(kiseite("bereich1", "auftraege"), [])).toBe("KI-Aufträge");
+    // Spieler, Spieleransicht und ausgeschaltete KI: kein Hinweis auf sie.
+    for (const unter of ["auftraege", "posteingang", "profil-bildarchivar", "bericht-a"]) {
+      expect(seitentitel(kiseite("bereich1", unter), [], false)).toBe("Unbekannte Seite");
+    }
+    profilnamen["bildarchivar"] = "Bildarchivar";
+    expect(seitentitel(kiseite("bereich1", "profil-bildarchivar"), [])).toBe("KI-Profil: Bildarchivar");
+    delete profilnamen["bildarchivar"];
+  });
+
+  it("zeigt Spielern auf der Seite nichts und steht in keiner Liste", async () => {
+    vi.mocked(ladeKiauftraege).mockResolvedValue({ laufend: [], akten: [], unlesbar: [], bytes: 0 });
+    const { unmount } = render(MitSeite, { zustand: mitKi("spieler"), seite: kiseite("bereich1") });
+    await screen.findByText(/Diese Seite gibt es nur für die Spielleitung\./);
+    expect(ladeKiauftraege).not.toHaveBeenCalled();
+    unmount();
+    const verwaltung = mitKi("admin");
+    const { unmount: ab } = render(MitSeite, { zustand: verwaltung, seite: kiseite("bereich1", "auftraege") });
+    await screen.findByText("Noch gibt es keinen Auftrag.");
+    (await screen.findByRole("button", { name: "Verlauf" })).click();
+    expect(verwaltung.flaeche.aktiveSeite).toBe(kiseite("bereich1", "verlauf"));
+    ab();
+    render(MitSeite, { zustand: mitKi("admin"), seite: kiseite("bereich1", "verlauf") });
+    await screen.findByRole("heading", { name: "KI-Verlauf" });
+    expect(seitentitel(kiseite("bereich1", "verlauf"), [])).toBe("KI-Verlauf");
+    expect(leseWikiseite(kiseite("bereich1", "bericht-akte00001"))).toEqual({ art: "ki", bereich: "bereich1", unter: "bericht-akte00001" });
+    const welt = { id: "bereich1", name: "Welt", art: "welt", ordner: "Welt" } as Arbeitsbereich;
+    expect(alleSeiten([welt]).some((s) => s.seite.startsWith("ki:"))).toBe(false);
   });
 });
 

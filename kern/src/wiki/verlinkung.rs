@@ -17,7 +17,6 @@
 //! den Artikeln, auf die verwiesen wird.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
 
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +81,7 @@ impl Arbeitsbereich {
             u.name = u.name.split_whitespace().collect::<Vec<_>>().join(" ");
         }
         let text = toml::to_string_pretty(&v).map_err(|e| Fehler::AufbauUngueltig(e.to_string()))?;
-        fs::create_dir_all(&self.ordner).map_err(Fehler::datei(&self.ordner))?;
+        crate::platte::create_dir_all(&self.ordner).map_err(Fehler::datei(&self.ordner))?;
         ablage::schreibe_atomar(&self.ordner.join(DATEI), text.as_bytes())
     }
 }
@@ -100,7 +99,7 @@ pub(crate) fn sauber(liste: &[String]) -> Vec<String> {
 // ---------- Namen erkennen ----------
 
 /// Endungen, mit denen ein Name gebeugt im Text stehen darf.
-const ENDUNGEN: &[&str] = &["ens", "ern", "es", "en", "er", "ns", "s", "e", "n", ""];
+pub(crate) const ENDUNGEN: &[&str] = &["ens", "ern", "es", "en", "er", "ns", "s", "e", "n", ""];
 
 struct Name {
     /// Der Name in Vergleichsform, Zeichen für Zeichen.
@@ -505,7 +504,7 @@ pub const SCHLAGWORTE: usize = 5;
 
 /// Wörter, die nie Schlagworte werden: Füllwörter und Wörter, die oft groß
 /// am Satzanfang stehen.
-const FUELLWOERTER: &[&str] = &[
+pub(crate) const FUELLWOERTER: &[&str] = &[
     "aber", "alle", "allem", "allen", "aller", "alles", "also", "andere", "anderen", "anderem", "anderer", "anderes", "auch", "auf", "aus", "bei", "beim", "bereits",
     "bis", "bisher", "damit", "dann", "darauf", "daraus", "darin", "darum", "dass", "dabei", "dadurch", "dafur", "dagegen", "daher", "danach", "davon", "dazu", "dein",
     "deine", "dem", "den", "denen", "denn", "der", "deren", "des", "dessen", "dich", "die", "dies", "diese", "diesem", "diesen", "dieser", "dieses", "doch", "dort",

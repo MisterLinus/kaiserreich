@@ -270,7 +270,7 @@ impl Write for Pruefer<'_> {
 pub fn lade(quelle: &dyn Quelle, angebot: &Angebot, exe: &Path, abbruch: &AtomicBool, melde: &mut dyn FnMut(u64, u64)) -> Ergebnis<PathBuf> {
     let ziel = ladeplatz(exe);
     let mut laden = || -> Ergebnis<()> {
-        let mut datei = fs::File::create(&ziel).map_err(|e| update(format!("Neben der App lässt sich nichts speichern ({e}). Liegt sie in einem geschützten Ordner?")))?;
+        let mut datei = crate::platte::erstelle(&ziel).map_err(|e| update(format!("Neben der App lässt sich nichts speichern ({e}). Liegt sie in einem geschützten Ordner?")))?;
         let mut pruefer = Pruefer { datei: &mut datei, summe: Sha256::new(), bytes: 0 };
         melde(0, angebot.groesse);
         quelle.lade(&angebot.adresse, &mut pruefer, &mut |fertig| {
@@ -301,7 +301,7 @@ pub fn lade(quelle: &dyn Quelle, angebot: &Angebot, exe: &Path, abbruch: &Atomic
             Ok(ziel)
         }
         Err(fehler) => {
-            let _ = fs::remove_file(&ziel);
+            let _ = crate::platte::remove_file(&ziel);
             Err(if abbruch.load(Ordering::Relaxed) { Fehler::Abgebrochen } else { fehler })
         }
     }
@@ -313,11 +313,11 @@ pub fn lade(quelle: &dyn Quelle, angebot: &Angebot, exe: &Path, abbruch: &Atomic
 pub fn tausche(exe: &Path, neu: &Path) -> Ergebnis<()> {
     let alt = altplatz(exe);
     if alt.exists() {
-        fs::remove_file(&alt).map_err(|e| update(format!("Die vorherige Version ließ sich nicht wegräumen ({e}).")))?;
+        crate::platte::remove_file(&alt).map_err(|e| update(format!("Die vorherige Version ließ sich nicht wegräumen ({e}).")))?;
     }
-    fs::rename(exe, &alt).map_err(|e| update(format!("Die App ließ sich nicht austauschen ({e}).")))?;
-    if let Err(e) = fs::rename(neu, exe) {
-        let _ = fs::rename(&alt, exe);
+    crate::platte::rename(exe, &alt).map_err(|e| update(format!("Die App ließ sich nicht austauschen ({e}).")))?;
+    if let Err(e) = crate::platte::rename(neu, exe) {
+        let _ = crate::platte::rename(&alt, exe);
         return Err(update(format!("Die neue Version ließ sich nicht einsetzen ({e}). Die bisherige läuft weiter.")));
     }
     Ok(())
@@ -327,9 +327,9 @@ pub fn tausche(exe: &Path, neu: &Path) -> Ergebnis<()> {
 /// Rest verschwinden. Gibt zurück, ob eine vorherige Version dalag, also
 /// gerade ein Update eingespielt wurde.
 pub fn raeume_auf(exe: &Path) -> bool {
-    let _ = fs::remove_file(ladeplatz(exe));
+    let _ = crate::platte::remove_file(ladeplatz(exe));
     let alt = altplatz(exe);
-    alt.is_file() && fs::remove_file(&alt).is_ok()
+    alt.is_file() && crate::platte::remove_file(&alt).is_ok()
 }
 
 #[cfg(test)]

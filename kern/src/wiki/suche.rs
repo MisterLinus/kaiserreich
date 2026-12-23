@@ -156,7 +156,7 @@ pub struct Feldangabe {
 // ---------- Der Index ----------
 
 /// Alle Wörter der Texte mit den Artikeln, in denen sie stehen.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Suchindex {
     artikel: Vec<Kennung>,
     woerter: BTreeMap<String, Vec<u32>>,

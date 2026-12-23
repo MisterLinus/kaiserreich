@@ -110,12 +110,12 @@ pub fn offene(wurzel: &Path) -> Vec<OffenerTausch> {
 /// Ersetzt eine Datei durch eine andere, auch wenn das Ziel schon da ist.
 fn setze(von: &Path, nach: &Path) -> Ergebnis<()> {
     if let Some(o) = nach.parent() {
-        fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+        crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
     }
     if nach.is_file() {
-        fs::remove_file(nach).map_err(Fehler::datei(nach))?;
+        crate::platte::remove_file(nach).map_err(Fehler::datei(nach))?;
     }
-    fs::rename(von, nach).map_err(Fehler::datei(nach))
+    crate::platte::rename(von, nach).map_err(Fehler::datei(nach))
 }
 
 /// Verschiebt `hier` nach `ablage`, dann `ersatz` an den freien Platz. Geht
@@ -123,7 +123,7 @@ fn setze(von: &Path, nach: &Path) -> Ergebnis<()> {
 fn wechsle(hier: &Path, ablage: &Path, ersatz: &Path) -> Ergebnis<()> {
     setze(hier, ablage)?;
     setze(ersatz, hier).inspect_err(|_| {
-        let _ = fs::rename(ablage, hier);
+        let _ = crate::platte::rename(ablage, hier);
     })
 }
 
@@ -138,23 +138,23 @@ fn raeume_fertigen_weg(ordner: &Path) {
         if versuch > 0 {
             std::thread::sleep(std::time::Duration::from_millis(60));
         }
-        if fs::rename(ordner, &erledigt).is_ok() {
-            let _ = fs::remove_dir_all(&erledigt);
+        if crate::platte::rename(ordner, &erledigt).is_ok() {
+            let _ = crate::platte::remove_dir_all(&erledigt);
             return;
         }
     }
-    if fs::write(ordner.join(FERTIG), b"").is_ok() {
+    if crate::platte::write(ordner.join(FERTIG), b"").is_ok() {
         loesche_markierten(ordner);
     }
 }
 
 /// Löscht einen Ordner mit der Datei [`FERTIG`]; sie selbst geht zuletzt.
 fn loesche_markierten(ordner: &Path) {
-    let _ = fs::remove_dir_all(ordner.join("alt"));
-    let _ = fs::remove_dir_all(ordner.join("neu"));
+    let _ = crate::platte::remove_dir_all(ordner.join("alt"));
+    let _ = crate::platte::remove_dir_all(ordner.join("neu"));
     if !ordner.join("alt").exists() && !ordner.join("neu").exists() {
-        let _ = fs::remove_file(ordner.join(PLAN));
-        let _ = fs::remove_dir_all(ordner);
+        let _ = crate::platte::remove_file(ordner.join(PLAN));
+        let _ = crate::platte::remove_dir_all(ordner);
     }
 }
 
@@ -166,14 +166,14 @@ pub fn raeume_reste(wurzel: &Path) {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with(ERLEDIGT) {
             etwas = true;
-            let _ = fs::remove_dir_all(e.path());
+            let _ = crate::platte::remove_dir_all(e.path());
         } else if name.starts_with(VORSATZ) && e.path().join(FERTIG).is_file() {
             etwas = true;
             loesche_markierten(&e.path());
         }
     }
     if etwas {
-        let _ = fs::remove_dir(app);
+        let _ = crate::platte::remove_dir(app);
     }
 }
 
@@ -243,7 +243,7 @@ pub fn loese(wurzel: &Path, id: &str, zurueck: bool) -> Ergebnis<()> {
     ablage::vermerke_aenderung();
     raeume_fertigen_weg(&ordner);
     raeume_reste(wurzel);
-    let _ = fs::remove_dir(wurzel.join(".app"));
+    let _ = crate::platte::remove_dir(wurzel.join(".app"));
     Ok(())
 }
 
@@ -265,11 +265,11 @@ impl Tausch {
                 .map(|d| d.is_empty())
                 .unwrap_or(false);
             if name.starts_with(VORSATZ) && leer && !ist_offen(&alt.path()) {
-                let _ = fs::remove_dir_all(alt.path());
+                let _ = crate::platte::remove_dir_all(alt.path());
             }
         }
         let ordner = app.join(format!("{VORSATZ}{}", crate::kennung::AbsatzId::neu()));
-        fs::create_dir_all(ordner.join("neu")).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(ordner.join("neu")).map_err(Fehler::datei(&ordner))?;
         Ok(Self {
             wurzel: wurzel.to_path_buf(),
             ordner,
@@ -317,20 +317,20 @@ impl Tausch {
                     continue;
                 }
                 if let Some(o) = dort.parent() {
-                    fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                    crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
                 }
                 ablage::probe_scheitern()
-                    .and_then(|_| fs::rename(&hier, &dort))
+                    .and_then(|_| crate::platte::rename(&hier, &dort))
                     .map_err(Fehler::datei(&hier))?;
                 weg.push((hier, dort));
             }
             for d in &neu {
                 let hier = self.wurzel.join(&d.rel);
                 if let Some(o) = hier.parent() {
-                    fs::create_dir_all(o).map_err(Fehler::datei(o))?;
+                    crate::platte::create_dir_all(o).map_err(Fehler::datei(o))?;
                 }
                 ablage::probe_scheitern()
-                    .and_then(|_| fs::rename(&d.pfad, &hier))
+                    .and_then(|_| crate::platte::rename(&d.pfad, &hier))
                     .map_err(Fehler::datei(&hier))?;
                 her.push((d.pfad.clone(), hier));
             }
@@ -341,17 +341,17 @@ impl Tausch {
         if let Err(fehler) = ergebnis {
             // Zurück auf den Stand von vorher, in umgekehrter Reihenfolge.
             for (dort, hier) in her.iter().rev() {
-                let _ = fs::rename(hier, dort);
+                let _ = crate::platte::rename(hier, dort);
             }
             for (hier, dort) in weg.iter().rev() {
-                let _ = fs::rename(dort, hier);
+                let _ = crate::platte::rename(dort, hier);
             }
             return Err(fehler);
         }
         raeume_fertigen_weg(&self.ordner);
         // Hat erst der Tausch den Ordner .app angelegt, verschwindet er wieder.
         if let Some(app) = self.ordner.parent() {
-            let _ = fs::remove_dir(app);
+            let _ = crate::platte::remove_dir(app);
         }
         Ok(())
     }
@@ -367,10 +367,10 @@ impl Drop for Tausch {
             .map(|d| d.is_empty())
             .unwrap_or(true);
         if leer {
-            let _ = fs::remove_dir_all(&self.ordner);
+            let _ = crate::platte::remove_dir_all(&self.ordner);
             // Hat erst der Tausch den Ordner .app angelegt, verschwindet er wieder.
             if let Some(app) = self.ordner.parent() {
-                let _ = fs::remove_dir(app);
+                let _ = crate::platte::remove_dir(app);
             }
         }
     }

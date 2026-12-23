@@ -161,11 +161,3 @@ fn leeres_und_zu_viel_wird_nicht_verschickt() {
     assert!(verkleinere(b"kein bild").is_err());
     assert_eq!(bena.daten.feedback_wartend(), 0);
 }
-
-#[test]
-fn base64_wie_ueblich() {
-    assert_eq!(base64(b""), "");
-    assert_eq!(base64(b"f"), "Zg==");
-    assert_eq!(base64(b"fo"), "Zm8=");
-    assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-}

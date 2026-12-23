@@ -7,11 +7,11 @@ use crate::archivbefehle::tests::{K, Welt, alles, jetzt, starte};
 use kaiserreich_kern::ablage;
 use kaiserreich_kern::datenordner::Datenordner;
 
-const PASSWORT: &str = "Admin Passwort 1";
+pub(crate) const PASSWORT: &str = "Admin Passwort 1";
 
 /// Die Spielleitung auf ihrem ersten PC, bereit für den Abgleich. Liefert
 /// die Notfall-Codes dazu.
-fn erster_pc(w: &Welt) -> (Lage, Vec<String>) {
+pub(crate) fn erster_pc(w: &Welt) -> (Lage, Vec<String>) {
     let d = w.spielleitung.clone();
     let haupt = d.hauptschluessel().expect("angemeldet");
     d.speichere_dienstzugang(&w.zugang).unwrap();
@@ -22,7 +22,7 @@ fn erster_pc(w: &Welt) -> (Lage, Vec<String>) {
 }
 
 /// „Von meinem anderen PC holen“ auf einem frischen PC.
-fn neuer_pc(w: &Welt, name: &str, eingabe: &str, neues: Option<&str>) -> Result<Lage, kaiserreich_kern::Fehler> {
+pub(crate) fn neuer_pc(w: &Welt, name: &str, eingabe: &str, neues: Option<&str>) -> Result<Lage, kaiserreich_kern::Fehler> {
     let d = Datenordner::neu(w._tmp.path().join(name));
     let inhalt = hole_kasten(&w.fern(), eingabe, KASTENKOSTEN)?;
     let versiegelt = d.richte_aus_kasten_ein(&inhalt)?;
@@ -44,11 +44,11 @@ fn hafen(l: &Lage) -> std::path::PathBuf {
     b.artikel_ordner().join("Welt/Hafen.md")
 }
 
-fn text(p: &std::path::Path) -> String {
+pub(crate) fn text(p: &std::path::Path) -> String {
     ablage::lies_text(p).unwrap()
 }
 
-fn schreibe(p: &std::path::Path, t: &str) {
+pub(crate) fn schreibe(p: &std::path::Path, t: &str) {
     ablage::schreibe_atomar(p, t.as_bytes()).unwrap();
 }
 
@@ -353,7 +353,7 @@ fn app(w: &Welt, l: &Lage) -> Zustand {
     z
 }
 
-fn laufe(z: &Zustand) -> Option<Abgleich> {
+pub(crate) fn laufe(z: &Zustand) -> Option<Abgleich> {
     laufe_ab(z, &mut || {}).unwrap()
 }
 
@@ -445,6 +445,7 @@ fn sperren_waehrend_des_abgleichs_laesst_nichts_offen_liegen() {
 
 /// Antwortet der Server nicht, wartet trotzdem niemand auf ihn.
 #[test]
+#[cfg_attr(feature = "testversion", ignore = "Die Testversion verbindet sich mit keinem Server, der Test wartete ohne Ende.")]
 fn niemand_wartet_auf_einen_haengenden_download() {
     let w = starte();
     let (pc1, _) = erster_pc(&w);
@@ -754,6 +755,61 @@ fn zwei_offene_geraete_kommen_zur_ruhe() {
     let nur_listen = Angewandt { geholt: vec!["spielerpakete/archiv.toml".into()], ..Default::default() };
     assert!(!betrifft_spieler(&nur_listen));
     assert!(betrifft_spieler(&Angewandt { geloescht: vec!["Welt/artikel/a.md".into()], ..Default::default() }));
+    let ki = |rel: &str| Angewandt { geholt: vec![rel.into()], geloescht: vec!["ki-verwaltung/vorlagen/v.json".into()], ..Default::default() };
+    assert!(!betrifft_spieler(&ki("ki-verwaltung/bereiche/b/auftraege/a.json")));
+    assert!(betrifft_spieler(&ki("Welt/artikel/a.md")));
+    assert!(betrifft_spieler(&ki("ki-verwaltung/artikel/a.md")), "so hieß einmal ein Arbeitsbereich");
+}
+
+/// Berichte der KI gehen über den Dienst an das andere Gerät und werden dort
+/// vereint. Den Weg zu den Spielern stören sie dabei nicht.
+#[test]
+fn berichte_der_ki_kommen_an_und_lassen_die_spieler_in_ruhe() {
+    use kaiserreich_kern::ki::akte::{Akte, Bescheid, Punkt, Punktart};
+    use kaiserreich_kern::ki::entscheidungen::setze_bescheid;
+    use kaiserreich_kern::ki::ordner::{Kiordner, lies};
+    let w = starte();
+    w.spieler("cora");
+    let (pc1, _) = erster_pc(&w);
+    let z1 = app(&w, &pc1);
+    laufe(&z1).unwrap();
+    sende_artikel(&w, &z1, &pc1).unwrap();
+    laufe(&z1).unwrap();
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    let z2 = app(&w, &pc2);
+    laufe(&z2).unwrap();
+
+    let fund = |nr: u32| json!({ "nr": nr, "stufe": "unklar", "titel": "t", "erklaerung": "e", "stellen": [], "bescheid": "offen", "bescheid_am": null });
+    let akte: Akte = serde_json::from_value(json!({
+        "format": 1, "id": "aktea00000001", "profil_name": "Wiki-Lektor", "anbieter": "Claude", "modell": "m", "blick": "alles",
+        "wunsch": { "bereich": "bereich000001", "art": "widerspruch", "profil": "wiki-lektor" }, "begonnen": "2026-12-22T12:00:00Z", "beendet": "2026-12-22T12:01:00Z",
+        "stand": "fertig", "hoechstens": 5, "artikel": [], "ausgelassen": [], "entscheidungen": [],
+        "bericht": { "modell": "m", "zusammenfassung": "z", "bauauftrag": null, "verworfen": { "stellen": 0, "funde": 0, "vorschlaege": 0 }, "funde": [fund(1), fund(2)], "vorschlaege": [], "bilder": [] }
+    }))
+    .unwrap();
+    let ki = |l: &Lage| Kiordner::neu(&l.daten).unwrap();
+    let datei = |l: &Lage| ki(l).auftraege(&akte.wunsch.bereich).join("aktea00000001.json");
+    ki(&pc1).schreibe(&datei(&pc1), &akte).unwrap();
+    assert!(!pc1.daten.wartet_auf_geraete(&Geraeteschluessel::aus(&pc1.haupt), &pc1.wache).unwrap(), "das Senden wartet nicht darauf");
+    laufe(&z1).unwrap();
+    let fremdes = sperre(&z2.geraete).fremdes;
+    let a = laufe(&z2).unwrap().angewandt;
+    assert_eq!(a.geholt, ["ki-verwaltung/bereiche/bereich000001/auftraege/aktea00000001.json"]);
+    assert!(!betrifft_spieler(&a));
+    assert_eq!(sperre(&z2.geraete).fremdes, fremdes, "ein laufendes Senden bleibt gültig");
+
+    for (l, nr, bescheid) in [(&pc1, 1, Bescheid::NichtWichtig), (&pc2, 2, Bescheid::Zurueckgestellt)] {
+        let punkt = Punkt { akte: akte.id.clone(), was: Punktart::Fund, nr, weitere: Default::default() };
+        setze_bescheid(&ki(l), &akte.wunsch.bereich, &punkt, bescheid, None).unwrap();
+    }
+    for z in [&z1, &z2, &z1] {
+        laufe(z).unwrap();
+    }
+    let [da1, da2] = [&pc1, &pc2].map(|l| lies::<Akte>(&datei(l)).unwrap());
+    assert_eq!(da1, da2);
+    assert_eq!(da1.bericht.unwrap().funde.iter().map(|f| f.bescheid).collect::<Vec<_>>(), [Bescheid::NichtWichtig, Bescheid::Zurueckgestellt]);
+    let server = alles(&w.dienstdaten);
+    assert!(!server.contains("Wiki-Lektor") && !server.contains("ki-verwaltung"), "der Server liest nichts davon");
 }
 
 /// Das Planen schreibt seine Listen nur, solange niemand die Schreibsperre

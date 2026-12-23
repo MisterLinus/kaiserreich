@@ -1,0 +1,16 @@
+formatversion = 1
+
+[[kategorie]]
+kennung = "lebewesen"
+name = "Lebewesen"
+unter = ["NPC"]
+
+[[kategorie]]
+kennung = "welt"
+name = "Welt"
+unter = ["Orte", "Bauwerke", "Gruppen", "Gegenstände"]
+
+[[kategorie]]
+kennung = "geschichte"
+name = "Geschichte"
+unter = ["Ereignisse", "Feste"]

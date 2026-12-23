@@ -70,8 +70,8 @@ fn merke_neuigkeiten(zustand: &Zustand, angebot: &Angebot) {
     let Some(datei) = neuigkeitendatei(zustand) else { return };
     let neu = Neuigkeiten { version: angebot.version.clone(), name: angebot.name.clone(), notizen: angebot.notizen.clone(), veroeffentlicht: angebot.veroeffentlicht.clone(), von: Some(APP_VERSION.to_string()) };
     if let (Some(ordner), Ok(text)) = (datei.parent(), serde_json::to_string_pretty(&neu)) {
-        let _ = std::fs::create_dir_all(ordner);
-        let _ = std::fs::write(&datei, text);
+        let _ = kaiserreich_kern::platte::create_dir_all(ordner);
+        let _ = kaiserreich_kern::platte::write(&datei, text);
     }
 }
 
@@ -84,7 +84,7 @@ const EIGENE_NOTIZEN: &str = include_str!(concat!("../../docs/patchnotes/", env!
 /// Frühere Patch-Notes, die neueste zuerst. Nicht jede Version wird
 /// veröffentlicht (E-155); wer mehrere überspringt, sieht nach dem Update
 /// alle. Jede neue Version trägt hier ihre Vorgängerin ein, ein Test achtet darauf.
-const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.8", include_str!("../../docs/patchnotes/0.4.8.md")), ("0.4.7", include_str!("../../docs/patchnotes/0.4.7.md")), ("0.4.6", include_str!("../../docs/patchnotes/0.4.6.md")), ("0.4.5", include_str!("../../docs/patchnotes/0.4.5.md")), ("0.4.4", include_str!("../../docs/patchnotes/0.4.4.md")), ("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
+const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.4.9", include_str!("../../docs/patchnotes/0.4.9.md")), ("0.4.8", include_str!("../../docs/patchnotes/0.4.8.md")), ("0.4.7", include_str!("../../docs/patchnotes/0.4.7.md")), ("0.4.6", include_str!("../../docs/patchnotes/0.4.6.md")), ("0.4.5", include_str!("../../docs/patchnotes/0.4.5.md")), ("0.4.4", include_str!("../../docs/patchnotes/0.4.4.md")), ("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
 
 /// Die letzte veröffentlichte Version, die beim Update noch nicht notierte,
 /// woher es kam.
@@ -221,6 +221,9 @@ fn pruefe(app: &AppHandle, zustand: &Zustand) -> Stand {
 
 /// Sieht beim Start nach einer neueren Version, falls das eingeschaltet ist.
 pub(crate) fn pruefe_beim_start(app: &AppHandle) {
+    if crate::testversion::AN {
+        return;
+    }
     let griff = app.clone();
     std::thread::spawn(move || {
         let zustand = griff.state::<Zustand>();
@@ -239,6 +242,9 @@ pub(crate) fn update_stand(zustand: State<'_, Zustand>) -> Stand {
 /// „Jetzt nach Updates suchen“.
 #[tauri::command]
 pub(crate) async fn update_pruefen(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Stand, Fehler> {
+    if crate::testversion::AN {
+        return Err(Fehler::Testwelt("Die Testversion sucht nicht nach Updates. Eine neue legt Claude in ihren Ordner.".into()));
+    }
     Ok(pruefe(&app, &zustand))
 }
 
@@ -280,7 +286,7 @@ fn spiele_ein(app: &AppHandle, zustand: &Zustand, angebot: &Angebot) -> Result<P
     schritt("austausch", 0, 0);
     merke_neuigkeiten(zustand, angebot);
     update::tausche(&exe, &neu).inspect_err(|_| {
-        let _ = std::fs::remove_file(&neu);
+        let _ = kaiserreich_kern::platte::remove_file(&neu);
     })?;
     Ok(exe)
 }
@@ -370,7 +376,7 @@ mod tests {
     #[test]
     fn alle_frueheren_notizen_sind_eingetragen() {
         let ordner = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/patchnotes");
-        let (ab, eigene) = (Version::lies("0.4.0").unwrap(), Version::lies(APP_VERSION).unwrap());
+        let (ab, eigene) = (Version::lies("0.4.0").unwrap(), Version::lies(APP_VERSION.split('-').next().unwrap()).unwrap());
         let mut soll: Vec<Version> = std::fs::read_dir(ordner)
             .unwrap()
             .filter_map(|d| Version::lies(d.unwrap().path().file_stem()?.to_str()?))

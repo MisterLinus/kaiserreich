@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import { holeAnsicht } from "../lib/einstellungsansicht.svelte";
 
   type Props = {
     titel?: string;
     /** In der Liste der Einstellungen: nur eine Zeile mit „Öffnen“, weil der Inhalt für einzelne Zeilen zu groß ist. */
     gross?: boolean;
+    /** Die letzte Meldung in der Karte. Kommt eine neue, während ein Teil verdeckt ist, geht das Fenster auf. */
+    meldung?: unknown;
     children: Snippet;
   };
-  let { titel, gross = false, children }: Props = $props();
+  let { titel, gross = false, meldung, children }: Props = $props();
   const id = $props.id();
   // Nur in den Einstellungen gesetzt (0.4.5).
   const ansicht = holeAnsicht();
@@ -20,10 +22,14 @@
   let offen = $state(false);
   let erklaert = $state(false);
   let zuHoch = $state(false);
+  /** Der untere Rand geht mitten durch etwas hindurch. */
+  let schneidet = $state(false);
   let hatMehr = $state(false);
   let hatErklaerung = $state(false);
   let passt = $state(true);
   let trefferUnten = $state(false);
+  /** Ein Knopf führte hierher. */
+  let gesucht = $state(false);
   /** Bei diesem Suchwort hat jemand das Fenster von Hand eingeklappt. */
   let zuBei = "";
   const zeigtAlles = $derived(offen || trefferUnten);
@@ -36,7 +42,11 @@
     if (!ansicht || !karte || !innen) return;
     hatErklaerung = !!innen.querySelector("p.leise");
     hatMehr = gross || [...innen.querySelectorAll("*")].some((e) => !e.closest(".zeile, p.leise") && !e.querySelector(".zeile, p.leise"));
-    if (quadrat && !zeigtAlles) zuHoch = innen.scrollHeight > innen.clientHeight + 2;
+    if (quadrat && !zeigtAlles) {
+      zuHoch = innen.scrollHeight > innen.clientHeight + 2;
+      const unten = innen.getBoundingClientRect().bottom;
+      schneidet = [...innen.children].map((k) => k.getBoundingClientRect()).some((k) => k.top < unten && k.bottom > unten + 1);
+    }
     const wort = ansicht.wort;
     const alles = !wort || (titel ?? "").toLocaleLowerCase("de").includes(wort) || (karte.closest("[data-gruppe]")?.getAttribute("data-gruppe") ?? "").toLocaleLowerCase("de").includes(wort);
     const funde = alles ? [] : [...innen.querySelectorAll(NAMEN)].filter((e) => nameVon(e).includes(wort));
@@ -73,6 +83,25 @@
     };
   });
 
+  $effect(() => {
+    if (!ansicht?.ziel || karte?.closest("[data-abschnitt]")?.getAttribute("data-abschnitt") !== ansicht.ziel) return;
+    ansicht.ziel = null;
+    gesucht = true;
+  });
+  // In der Liste geht sie auf, als Fenster nur, wenn nicht alles hineinpasst.
+  $effect(() => {
+    if (!gesucht || !(liste || zuHoch)) return;
+    gesucht = false;
+    offen = true;
+  });
+
+  $effect(() => {
+    if (!meldung || !quadrat || !zuHoch) return;
+    offen = true;
+    // Aufgeklappt sitzt die Karte woanders.
+    void tick().then(() => innen?.querySelector('[role="alert"], [role="status"]')?.scrollIntoView?.({ block: "nearest" }));
+  });
+
   /** Wandert die Tastatur in den verdeckten Teil, geht das Fenster auf. */
   function fokus(e: FocusEvent) {
     if (!quadrat || zeigtAlles || !innen) return;
@@ -102,6 +131,7 @@
     bind:this={karte}
     class="karte"
     class:quadrat
+    class:gekuerzt={quadrat && schneidet && !zeigtAlles}
     class:alsliste={liste}
     class:offen={zeigtAlles}
     class:gross
@@ -182,6 +212,10 @@
     flex: 1 1 0;
     min-height: 0;
     overflow: hidden;
+  }
+  /* Läuft unten aus, statt Zeilen mittendurch zu schneiden. */
+  .gekuerzt .innen {
+    mask-image: linear-gradient(to top, transparent, black 1.5rem);
   }
   .quadrat .innen > :global(*) {
     flex-shrink: 0;

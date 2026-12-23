@@ -58,7 +58,7 @@ pub(crate) async fn praesentation_als_pdf(app: AppHandle, zustand: State<'_, Zus
         return Ok(None);
     };
     let ziel = ziel.into_path().map_err(|_| Fehler::PraesentationFehlt)?;
-    std::fs::write(&ziel, daten).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    kaiserreich_kern::platte::write(&ziel, daten).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
     Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
-use kaiserreich_kern::fehlerbericht::{Eintrag, Quelle};
+use kaiserreich_kern::fehlerbericht::{Eintrag, Quelle, ist_ohne_inhalt};
 use kaiserreich_kern::nutzung::{self, Sitzungszeit};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -27,6 +27,10 @@ const MELDUNGEN_JE_START: u32 = 200;
 /// des gewöhnlichen Zustands, deshalb steht er hier eigens.
 static ABSTURZ_ORT: RwLock<Option<PathBuf>> = RwLock::new(None);
 
+/// Wer in einem Test den Ort für Abstürze setzt, hält das hier.
+#[cfg(test)]
+pub(crate) static ABSTURZPROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Merkt sich, wohin ein Absturz zu schreiben ist.
 pub(crate) fn merke_ort(ort: Option<PathBuf>) {
     *ABSTURZ_ORT.write().unwrap_or_else(|e| e.into_inner()) = ort;
@@ -37,9 +41,16 @@ pub(crate) fn richte_absturzmeldung_ein() {
     let bisher = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let ort = ABSTURZ_ORT.read().map(|o| o.clone()).unwrap_or(None);
+        let wo = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        // Hier zitiert Rust, woran es gerade war. Dann zählt nur die Stelle.
+        if ist_ohne_inhalt() {
+            if let Some(ort) = ort {
+                Datenordner::neu(ort).fehlerbericht().melde(Quelle::Absturz, "Ein Auftrag an die KI ist abgestürzt.", &format!("Stelle: {wo}"));
+            }
+            return;
+        }
         if let Some(ort) = ort {
             let was = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
-            let wo = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
             let faden = std::thread::current().name().unwrap_or("ohne Namen").to_string();
             Datenordner::neu(ort).fehlerbericht().melde(Quelle::Absturz, &format!("Die App ist abgestürzt: {was}"), &format!("Stelle: {wo}\nFaden: {faden}"));
         }
@@ -244,4 +255,35 @@ pub(crate) fn nutzung(zustand: State<'_, Zustand>) -> Result<Nutzungsstand, Fehl
         bereiche,
         sitzungen: n.sitzungen.iter().rev().take(10).cloned().collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kaiserreich_kern::fehlerbericht::ohne_inhalt;
+
+    #[test]
+    fn absturz_mit_weltinhalt_nennt_nur_die_stelle() {
+        let _allein = sperre(&ABSTURZPROBE);
+        let tmp = tempfile::tempdir().unwrap();
+        merke_ort(Some(tmp.path().into()));
+        richte_absturzmeldung_ein();
+        // Rust zitiert hier, was im Fehler steckt.
+        let absatz = "Süßwäldchen birgt das Quarzgeheimnis.";
+        let stuerze = move || Err::<(), _>(absatz).unwrap();
+        assert!(std::thread::spawn(move || ohne_inhalt(stuerze)).join().is_err());
+        let bericht = Datenordner::neu(tmp.path()).fehlerbericht();
+        let datei = std::fs::read_to_string(bericht.datei()).unwrap();
+        let eintrag = bericht.lies().into_iter().find(|e| e.meldung == "Ein Auftrag an die KI ist abgestürzt.").unwrap();
+        // Die Gegenprobe: Ohne den Schutz stünde der Absatz da.
+        assert!(std::thread::spawn(stuerze).join().is_err());
+        let ungeschuetzt = std::fs::read_to_string(bericht.datei()).unwrap();
+        merke_ort(None);
+        drop(std::panic::take_hook());
+
+        assert!(!datei.contains("Quarzgeheimnis") && !datei.contains("Süßw"), "{datei}");
+        let stelle = eintrag.details.strip_prefix("Stelle: ").unwrap();
+        assert!(stelle.contains("berichtbefehle.rs:") && stelle.rsplit(':').next().unwrap().parse::<u32>().is_ok(), "{stelle}");
+        assert!(ungeschuetzt.contains("Quarzgeheimnis"), "{ungeschuetzt}");
+    }
 }

@@ -31,7 +31,6 @@
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 use serde::{Deserialize, Serialize};
 
@@ -311,7 +310,7 @@ impl Arbeitsbereich {
         if !maengel.is_empty() {
             return Err(Fehler::AufbauUngueltig(maengel.join(" ")));
         }
-        fs::create_dir_all(&self.ordner).map_err(Fehler::datei(&self.ordner))?;
+        crate::platte::create_dir_all(&self.ordner).map_err(Fehler::datei(&self.ordner))?;
         let mut aufbau = aufbau.clone();
         aufbau.formatversion = FORMATVERSION;
         ablage::schreibe_atomar(&self.ordner.join(DATEI), aufbau.zu_toml().as_bytes())

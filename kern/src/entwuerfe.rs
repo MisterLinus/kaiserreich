@@ -8,7 +8,6 @@
 //! verwirfst, gleich wie alt er ist. Eine beschädigte Datei lässt sich beiseite
 //! legen; gelöscht wird sie nie von selbst.
 
-use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,9 +52,9 @@ impl Datenordner {
             ablage::entferne(&datei).map_err(Fehler::datei(&datei))?;
         }
         if let Some(ordner) = datei.parent() {
-            let _ = fs::remove_dir(ordner);
+            let _ = crate::platte::remove_dir(ordner);
             if let Some(oben) = ordner.parent() {
-                let _ = fs::remove_dir(oben);
+                let _ = crate::platte::remove_dir(oben);
             }
         }
         Ok(())
@@ -84,6 +83,7 @@ impl Datenordner {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
 
     #[test]

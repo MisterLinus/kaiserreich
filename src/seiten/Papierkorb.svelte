@@ -35,6 +35,12 @@
       .catch((e) => (meldung = { art: "fehler", text: fehlertext(e) }));
   });
 
+  /** Was mit einem Arbeitsbereich sonst noch verschwindet. */
+  const aufzaehlung = new Intl.ListFormat("de");
+  const kisatz = (namen: string[]) =>
+    `Mit ${aufzaehlung.format(namen.map((n) => `„${n}“`))} verschwinden auch alle Berichte, Entscheidungen und Bildangaben der KI dazu. Das gilt auch für deine anderen Geräte, sobald sie abgleichen.`;
+  const mitKi = $derived((eintraege ?? []).filter((e) => e.mit_ki).map((e) => e.name));
+
   const zeit = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
   const wann = (text: string | null) => {
     const datum = text ? new Date(text) : null;
@@ -83,6 +89,7 @@
           {#if e.problem}
             <Hinweis art="warnung">Dieser Eintrag ist beschädigt und lässt sich nicht zurückholen: {e.problem}</Hinweis>
           {/if}
+          {#if frage === e.id && e.mit_ki}<div role="status"><Hinweis art="warnung" ruhig>{kisatz([e.name])}</Hinweis></div>{/if}
           <div class="reihe">
             {#if !e.problem}
               <Knopf onclick={() => tue(() => holeAusPapierkorb(e.id), `„${e.name}“ ist wieder da.`)} disabled={beschaeftigt}>Wiederherstellen</Knopf>
@@ -101,6 +108,7 @@
         </li>
       {/each}
     </ul>
+    {#if frage === "alle" && mitKi.length}<div role="status"><Hinweis art="warnung" ruhig>{kisatz(mitKi)}</Hinweis></div>{/if}
     <div class="reihe">
       <Knopf
         art={frage === "alle" ? "gefahr" : "neben"}

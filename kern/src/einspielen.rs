@@ -9,7 +9,9 @@
 //! Vor dem Einspielen wird die Datei einmal ganz gelesen und geprüft, und
 //! der jetzige Stand wird gesichert. Danach entsprechen alle Texte der
 //! Datei. Bilder, Musik und Videos aus der Datei kommen dazu oder ersetzen
-//! gleichnamige; andere bleiben liegen.
+//! gleichnamige; andere bleiben liegen. Aus der Verwaltung der KI geht nichts
+//! verloren: Was in der Datei fehlt, bleibt, und ebenso jede Entscheidung, die
+//! hier neuer ist.
 //!
 //! Der Admin-Schutz: Gibt es hier schon einen, bleibt er. Gibt es hier
 //! keinen und die Datei bringt einen mit, gilt danach das Passwort der
@@ -263,7 +265,7 @@ impl Datenordner {
         }
 
         // Texte, die es in der Datei nicht gibt, gehören nicht zu ihrem Stand.
-        let entfernen: Vec<String> = self
+        let mut entfernen: Vec<String> = self
             .dateien_zum_sichern(basis)?
             .into_iter()
             .filter(|d| d.ist_text() && !enthalten.contains(&d.rel) && !bleibt(&d.rel))
@@ -288,6 +290,7 @@ impl Datenordner {
             }
             crate::einstellungen::schreibe_einstellungen(&vorbereitet.einstellungen_datei(), &neu)?;
         }
+        crate::ki::entscheidungen::behalte(self, &tausch.neu(), &mut entfernen)?;
         self.tausche_zurueckgespieltes(tausch, &entfernen)?;
 
         Ok(Eingespielt { art: vorschau.art, dateien: ausgepackt.len(), medien, medien_fehlen, vorher, gesperrt: !war_geschuetzt && self.ist_geschuetzt() })
@@ -382,6 +385,32 @@ mod tests {
         assert_eq!(zurueck.art, Art::Sicherung);
         assert_eq!(hier.kennung().unwrap(), kennung_vorher);
         assert_eq!(fs::read_to_string(&notiz).unwrap(), "bleibt in der Sicherung");
+    }
+
+    #[test]
+    fn entscheidungen_bleiben() {
+        let (tmp, hier) = aufbau("Hier");
+        let ordner = crate::ki::ordner::Kiordner::neu(&hier).unwrap();
+        let platz = |id: &str| ordner.entscheidungen(&crate::kennung::Kennung::parse("bereich000001").unwrap()).join(format!("{id}.json"));
+        let lege = |id: &str, text: &str, tag: u32| {
+            let e = serde_json::json!({ "format": 1, "id": id, "thema": "Tore", "entscheidung": text, "status": "gilt", "erstellt": "2026-12-01T00:00:00Z", "geaendert": format!("2026-12-{tag:02}T00:00:00Z") });
+            ordner.schreibe(&platz(id), &e).unwrap();
+        };
+        lege("entscheid0001", "alt", 1);
+        lege("entscheid0002", "heil", 1);
+        lege("entscheid0003", "im Export neuer", 9);
+        let archiv = export_von(&hier, &tmp.path().join("Exporte"));
+        lege("entscheid0001", "hier neuer", 5);
+        fs::write(platz("entscheid0002"), "{").unwrap();
+        lege("entscheid0003", "hier älter", 5);
+        lege("entscheid0004", "kam später", 5);
+        let akte = ordner.auftraege(&crate::kennung::Kennung::parse("bereich000001").unwrap()).join("aktea00000001.json");
+        ordner.schreibe_bytes(&akte, b"{}").unwrap();
+
+        ein(&hier, &archiv, &tmp.path().join("Sicherungen")).unwrap();
+        let texte: Vec<String> = (1..=4).map(|i| crate::ki::ordner::lies::<crate::ki::entscheidungen::Entscheidung>(&platz(&format!("entscheid000{i}"))).unwrap().entscheidung).collect();
+        assert_eq!(texte, ["hier neuer", "heil", "im Export neuer", "kam später"]);
+        assert!(akte.is_file(), "auch ein Bericht, den die Datei nicht kennt");
     }
 
     #[test]

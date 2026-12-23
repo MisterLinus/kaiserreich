@@ -142,6 +142,9 @@ const AENDERND: &[&str] = &[
     "spielleitung_benennen",
     // Die Vorgaben des Spieler-Assistenten reisen mit dem Wiki (Schritt 15).
     "einrichtung_anpassen",
+    // Vorschläge der KI landen im Artikel (0.5.0, Schritt 4).
+    "ki_annehmen",
+    "ki_zuruecknehmen",
 ];
 
 /// Merkt ein Senden vor: eine halbe Minute nach dieser Änderung.
@@ -421,6 +424,8 @@ mod tests {
             "kanka_import_starten",
             "praesentation_speichern",
             "bild_speichern",
+            "ki_annehmen",
+            "ki_zuruecknehmen",
         ] {
             assert!(aendert_wiki(b), "{b}");
         }
@@ -428,6 +433,20 @@ mod tests {
             "wiki_artikel",
             "wiki_freigaben_fuer",
             "wiki_verlinkung",
+            "ki_starten",
+            "ki_auftraege",
+            "ki_bescheid",
+            "ki_protokoll",
+            "ki_entscheidung_speichern",
+            "ki_uebersicht",
+            // Bildangaben und Profile sieht kein Spieler, also geht nichts hinaus.
+            "ki_bild_annehmen",
+            "ki_bildangabe_entfernen",
+            "ki_bildangaben_beiseitelegen",
+            "ki_profil_speichern",
+            "ki_figurbild_waehlen",
+            "ki_figurbild_entfernen",
+            "ki_vorlage_speichern",
             "konten_stand",
             "archiv_hochladen",
             "live_stand",

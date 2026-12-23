@@ -87,7 +87,7 @@ impl Datenordner {
             "# Zu welchem Kaiserreich-Server dieses Spielerkonto gehört. Enthält nichts Geheimes.\n{}",
             toml::to_string(z).expect("immer schreibbar")
         );
-        std::fs::write(&ziel, text).map_err(Fehler::datei(&ziel))
+        crate::platte::write(&ziel, text).map_err(Fehler::datei(&ziel))
     }
 }
 
@@ -273,7 +273,7 @@ impl Datenordner {
         jetzt: i64,
     ) -> Ergebnis<Ruecksicherung> {
         let fach = self.ruecksicherungsfach(basis)?;
-        fs::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
+        crate::platte::create_dir_all(&fach).map_err(Fehler::datei(&fach))?;
         let stempel = Timestamp::from_second(jetzt)
             .map_err(|e| Fehler::UngueltigesDatum(e.to_string()))?
             .to_zoned_datetime(TimeZone::system())
@@ -283,7 +283,7 @@ impl Datenordner {
         let ziel = fach.join(&datei);
         let hilfe = ablage::hilfsdatei_fuer(&ziel)?;
         let mut schreiben = || -> Ergebnis<()> {
-            let aus = fs::File::create(&hilfe).map_err(Fehler::datei(&hilfe))?;
+            let aus = crate::platte::erstelle(&hilfe).map_err(Fehler::datei(&hilfe))?;
             let mut aus = std::io::BufWriter::with_capacity(256 * 1024, aus);
             // Verschlüsselt wie der Datenordner selbst.
             match krypto::schreibschluessel(&self.dienstdatei()) {
@@ -315,10 +315,10 @@ impl Datenordner {
                         .into(),
                 });
             }
-            fs::rename(&hilfe, &ziel).map_err(Fehler::datei(&ziel))
+            crate::platte::rename(&hilfe, &ziel).map_err(Fehler::datei(&ziel))
         };
         if let Err(f) = schreiben() {
-            let _ = fs::remove_file(&hilfe);
+            let _ = crate::platte::remove_file(&hilfe);
             return Err(f);
         }
         // Stände mit einem Datum in der Zukunft nehmen den echten keinen Platz weg.
@@ -328,8 +328,8 @@ impl Datenordner {
             if alt.datei == datei {
                 continue;
             }
-            let _ = fs::remove_file(fach.join(&alt.datei));
-            let _ = fs::remove_file(fach.join(format!("{}{TEILLISTE}", alt.datei)));
+            let _ = crate::platte::remove_file(fach.join(&alt.datei));
+            let _ = crate::platte::remove_file(fach.join(format!("{}{TEILLISTE}", alt.datei)));
         }
         let groesse = fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0);
         Ok(Ruecksicherung {
@@ -411,11 +411,11 @@ impl Datenordner {
             return Err(Fehler::SicherungFehlt);
         }
         let ordner = self.ruecksicherungsfach(basis)?.join(TEILEFACH);
-        fs::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let ziel = ordner.join(id);
         let hilfe = ordner.join(format!("{id}.teil"));
-        fs::write(&hilfe, bytes).map_err(Fehler::datei(&hilfe))?;
-        fs::rename(&hilfe, &ziel).map_err(Fehler::datei(&ziel))
+        crate::platte::write(&hilfe, bytes).map_err(Fehler::datei(&hilfe))?;
+        crate::platte::rename(&hilfe, &ziel).map_err(Fehler::datei(&ziel))
     }
 
     /// Merkt sich zu einem Stand, welche Teile zu ihm gehören, und räumt
@@ -428,7 +428,7 @@ impl Datenordner {
     ) -> Ergebnis<()> {
         let fach = self.ruecksicherungsfach(basis)?;
         let liste = fach.join(format!("{datei}{TEILLISTE}"));
-        fs::write(&liste, teile.join("\n")).map_err(Fehler::datei(&liste))?;
+        crate::platte::write(&liste, teile.join("\n")).map_err(Fehler::datei(&liste))?;
         let mut gebraucht = std::collections::BTreeSet::new();
         for r in self.ruecksicherungen(basis) {
             gebraucht.extend(lies_teilliste(
@@ -442,7 +442,7 @@ impl Datenordner {
         {
             let name = e.file_name().to_string_lossy().into_owned();
             if !gebraucht.contains(&name) {
-                let _ = fs::remove_file(e.path());
+                let _ = crate::platte::remove_file(e.path());
             }
         }
         Ok(())

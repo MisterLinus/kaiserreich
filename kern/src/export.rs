@@ -97,7 +97,7 @@ struct Zwischendatei(PathBuf);
 
 impl Drop for Zwischendatei {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = crate::platte::remove_file(&self.0);
     }
 }
 
@@ -172,7 +172,7 @@ impl Datenordner {
             return Err(Fehler::NichtsZuSichern);
         }
         let umfang: u64 = dateien.iter().map(|d| d.groesse).sum();
-        fs::create_dir_all(zielordner).map_err(Fehler::datei(zielordner))?;
+        crate::platte::create_dir_all(zielordner).map_err(Fehler::datei(zielordner))?;
         let erstellt = jetzt();
         let stempel = erstellt.to_zoned_datetime(TimeZone::system()).strftime("%Y%m%d-%H%M%S").to_string();
         // Ein offener Export aus einem geschützten Ordner sagt das im Namen.
@@ -186,7 +186,7 @@ impl Datenordner {
         let eigener = self.schluessel_kennung();
 
         let mut schreiben = || -> Ergebnis<()> {
-            let datei = fs::File::create(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
+            let datei = crate::platte::erstelle(&hilfsdatei).map_err(Fehler::datei(&hilfsdatei))?;
             let mut zip = ZipWriter::new(std::io::BufWriter::with_capacity(PUFFER, datei));
             let mut puffer = vec![0u8; PUFFER];
             let mut fertig: u64 = 0;
@@ -247,10 +247,10 @@ impl Datenordner {
             let datei = puffer.into_inner().map_err(|e| Fehler::Datei { pfad: ziel.clone(), quelle: e.into_error() })?;
             datei.sync_all().map_err(Fehler::datei(&ziel))?;
             drop(datei);
-            fs::rename(&hilfsdatei, &ziel).map_err(Fehler::datei(&ziel))
+            crate::platte::rename(&hilfsdatei, &ziel).map_err(Fehler::datei(&ziel))
         };
         schreiben().inspect_err(|_| {
-            let _ = fs::remove_file(&hilfsdatei);
+            let _ = crate::platte::remove_file(&hilfsdatei);
         })?;
         melde(umfang, umfang);
         let groesse = fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0);

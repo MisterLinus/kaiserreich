@@ -5,12 +5,24 @@
   import { Einstellungsansicht, setzeAnsicht } from "../lib/einstellungsansicht.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  type Props = { titel: string; kopf?: Snippet; children: Snippet<[Einstellungsansicht]> };
-  let { titel, kopf, children }: Props = $props();
+  type Props = {
+    titel: string;
+    kopf?: Snippet;
+    /** Dorthin führt gerade ein Knopf. */
+    abschnitt?: { ziel: string } | null;
+    children: Snippet<[Einstellungsansicht]>;
+  };
+  let { titel, kopf, abschnitt = null, children }: Props = $props();
   const z = holeZustand();
   const ansicht = setzeAnsicht(new Einstellungsansicht());
   $effect.pre(() => {
     ansicht.liste = z.einstellungsliste;
+  });
+  $effect.pre(() => {
+    if (!abschnitt) return;
+    // Eine Suche von vorhin könnte die Karte verstecken.
+    ansicht.suche = "";
+    ansicht.ziel = abschnitt.ziel;
   });
 </script>
 

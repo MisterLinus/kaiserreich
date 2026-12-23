@@ -5,6 +5,7 @@
 //! aus den Artikeldateien selbst aktuell hält. Die Oberfläche bekommt fertige
 //! Daten: aufgelöste Verweise, Zeitangaben in Worten und sicheres HTML.
 
+pub mod absatz;
 pub mod aufbauen;
 pub mod bezuege;
 pub mod bilddoppel;
@@ -262,9 +263,9 @@ pub struct Wiki<'a> {
     /// Der Papierkorb des Arbeitsbereichs, wenn bekannt.
     korb: Option<crate::papierkorb::Papierkorb>,
     /// Die Artikel darin (Kennung, Titel, Datei); erst bei Bedarf gelesen.
-    geloescht: std::cell::OnceCell<HashMap<String, (String, std::path::PathBuf)>>,
+    geloescht: std::sync::OnceLock<HashMap<String, (String, std::path::PathBuf)>>,
     /// Alle Kalender; erst bei Bedarf gelesen.
-    kalenderwerk: std::cell::OnceCell<crate::kalender::Kalenderwerk>,
+    kalenderwerk: std::sync::OnceLock<crate::kalender::Kalenderwerk>,
     /// Der in den Wiki-Einstellungen gewählte Standardkalender (B-25): Lesen,
     /// Prüfen und Speichern nehmen denselben wie die Anzeige.
     pub(crate) gewaehlter_standard: Option<String>,
@@ -282,7 +283,7 @@ impl<'a> Wiki<'a> {
                 kinder.entry(p).or_default().push(e);
             }
         }
-        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::cell::OnceCell::new(), kalenderwerk: std::cell::OnceCell::new(), gewaehlter_standard: None, weltzeit: None }
+        Self { verzeichnis, aufbau, medien, kinder, korb: None, geloescht: std::sync::OnceLock::new(), kalenderwerk: std::sync::OnceLock::new(), gewaehlter_standard: None, weltzeit: None }
     }
 
     /// Mit den Wiki-Einstellungen: der dort gewählte Standardkalender gilt überall.

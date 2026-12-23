@@ -95,7 +95,7 @@ pub(crate) async fn spielerordner_einrichten(
     {
         return Err(Fehler::KeinSpielerordner(pfad));
     }
-    std::fs::create_dir_all(&pfad).map_err(|quelle| Fehler::Datei {
+    kaiserreich_kern::platte::create_dir_all(&pfad).map_err(|quelle| Fehler::Datei {
         pfad: pfad.clone(),
         quelle,
     })?;

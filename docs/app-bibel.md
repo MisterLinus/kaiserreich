@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 23.12.2026, Version 0.4.9 (gebaut, noch nicht freigegeben)
+Stand: 23.12.2026, Version 0.5.0. Veröffentlicht ist 0.4.9.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -349,6 +349,14 @@ diese neun Regeln ein:
   Oberfläche Svelte 5 ohne SvelteKit (E-006).
 - Die Oberfläche spricht nur über `src/lib/kern.ts` mit Rust.
 - Version steht in `package.json` und der obersten `Cargo.toml`.
+- Geschrieben wird nur über `kern/src/platte.rs`, verbunden nur über
+  `src-tauri/src/verbindung.rs`. Dort sitzen die Sperren der Testversion
+  (E-195); Tests achten darauf, dass niemand daran vorbeigeht. Die einzige
+  Ausnahme ist der Weg zu `api.anthropic.com` (E-198).
+- **KI** (E-198): Alles rund um Claude liegt in `kern/src/ki/`. Jeder Auftrag
+  geht durch `ablauf::fuehre_aus`: zählen, Höchstpreis reservieren, senden,
+  abrechnen. Der Anbieter steckt hinter `Anbieter` und lässt sich nachstellen.
+  Befehle `ki_*` sind für Spieler gesperrt.
 - Rust-Code ist von Hand formatiert; `cargo fmt` läuft nie über das Ganze.
 - **Fehler und Diagnose** (E-051): Fehler aus Oberfläche, Kern und Abstürzen
   landen im Fehlerbericht unter `.app/`. Das Debug-Menü zeigt sie, packt einen
@@ -365,7 +373,7 @@ diese neun Regeln ein:
 | 2.5 | Nachbesserungen, Foliant, Familien | abgeschlossen (0.3.1) |
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
 | 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (freigegeben 22.12.2026), B Technik und Doppelartikel 0.4.3 (freigegeben 22.12.2026), C Grafik und neue Historikbäume 0.4.4 (freigegeben, `abnahme-0.4.4.md`), D 0.4.5 (freigegeben 22.12.2026, `abnahme-0.4.5.md`): Gestaltungsmenü, Testansicht, aufgeräumte Einstellungen, Namen kurzer Balken und Standard-Zoom je Baum, KI-Export (E-164 bis E-174); dazu 0.4.6 (freigegeben 22.12.2026, `abnahme-0.4.6.md`): Kaiserle und getrennter KI-Export (E-177 bis E-182); 0.4.7 (freigegeben 22.12.2026, `abnahme-0.4.7.md`): Fehler aus dem Prüfbericht vor Phase 5 (E-183 bis E-193) |
-| 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | geplant, Version 0.5.0 |
+| 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | läuft in acht Schritten, Version 0.5.0. Schritt 1 (Testversion und Testwelt, E-195) freigegeben 22.12.2026 (E-197): `abnahme-0.5.0-schritt-1.md`. Schritt 2 (Zugang zu Claude und Kosten, E-198) freigegeben 22.12.2026 (E-201): `abnahme-0.5.0-schritt-2.md`. Schritte 3 bis 7 (E-199, E-200, E-208) freigegeben 23.12.2026 (E-221): `abnahme-0.5.0-schritt-3.md` bis `-7.md`. Von Schritt 8 (Umstieg auf die echte Welt) sind die Teile A und B freigegeben, Umstieg und Veröffentlichung haben das Go (E-226). Teil D entfällt, Linus testet im laufenden Betrieb. Bauplan: `ki-bauplan.md` |
 | 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | geplant |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
 | 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |

@@ -114,12 +114,12 @@ fn agent(nur_https: bool) -> ureq::Agent {
     agent_mit(nur_https, 30)
 }
 
-fn agent_mit(nur_https: bool, sekunden: u64) -> ureq::Agent {
+pub(crate) fn agent_mit(nur_https: bool, sekunden: u64) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    ureq::Agent::config_builder()
+    crate::verbindung::agent(ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(nur_https)
         .http_status_as_error(false)
@@ -128,8 +128,7 @@ fn agent_mit(nur_https: bool, sekunden: u64) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(sekunden)))
         .timeout_recv_body(Some(Duration::from_secs(sekunden)))
-        .build()
-        .new_agent()
+        .build())
 }
 
 fn weg(e: ureq::Error) -> Fehler {

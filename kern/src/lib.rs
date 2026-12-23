@@ -36,6 +36,7 @@ pub mod archiv;
 pub mod cloud;
 pub mod aufbau;
 pub mod artikel;
+pub mod base64;
 pub mod bildmass;
 pub mod dateiname;
 pub mod datenordner;
@@ -59,11 +60,13 @@ pub mod fernkonto;
 pub mod feedback;
 pub mod geraete;
 pub mod konten;
+pub mod ki;
 pub mod kontowechsel;
 pub mod krypto;
 pub mod leseecke;
 pub mod nutzung;
 pub mod papierkorb;
+pub mod platte;
 pub mod praesentationen;
 pub mod profile;
 pub mod raetsel;
@@ -76,6 +79,8 @@ pub mod sicherung;
 pub mod sicht;
 pub mod staende;
 pub mod tausch;
+pub mod testlaeufe;
+pub mod testwelt;
 pub mod update;
 pub mod wiki;
 pub mod zeit;
@@ -97,6 +102,9 @@ pub struct AppInfo {
     pub name: String,
     pub version: String,
     pub formatversion: u32,
+    /// Ob die KI ohne Schalter da ist, also in der Testversion; die Hülle setzt
+    /// das. In der gewöhnlichen App sagt es der Befehl `ki_schalter`.
+    pub ki: bool,
 }
 
 pub fn app_info() -> AppInfo {
@@ -104,6 +112,7 @@ pub fn app_info() -> AppInfo {
         name: APP_NAME.to_string(),
         version: APP_VERSION.to_string(),
         formatversion: format::FORMATVERSION,
+        ki: false,
     }
 }
 
@@ -116,7 +125,8 @@ mod tests {
         let info = app_info();
         assert_eq!(info.name, "Kaiserreich");
         assert!(!info.version.is_empty());
-        assert_eq!(info.version.split('.').count(), 3, "Version hat die Form x.y.z");
+        let nummer = info.version.split('-').next().unwrap();
+        assert_eq!(nummer.split('.').count(), 3, "Version hat die Form x.y.z, dahinter höchstens „-test.n“");
     }
 
     #[test]

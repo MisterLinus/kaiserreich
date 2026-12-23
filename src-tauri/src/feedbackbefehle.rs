@@ -84,20 +84,6 @@ struct Verschlossen {
 
 // ---------- Bilder ----------
 
-/// Kodiert Bytes als Base64, für die Vorschau im Fenster.
-fn base64(b: &[u8]) -> String {
-    const Z: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut aus = String::with_capacity(b.len().div_ceil(3) * 4);
-    for s in b.chunks(3) {
-        let n = (u32::from(s[0]) << 16) | (u32::from(*s.get(1).unwrap_or(&0)) << 8) | u32::from(*s.get(2).unwrap_or(&0));
-        aus.push(Z[(n >> 18) as usize & 63] as char);
-        aus.push(Z[(n >> 12) as usize & 63] as char);
-        aus.push(if s.len() > 1 { Z[(n >> 6) as usize & 63] as char } else { '=' });
-        aus.push(if s.len() > 2 { Z[n as usize & 63] as char } else { '=' });
-    }
-    aus
-}
-
 fn als_jpeg(bild: &image::DynamicImage, kante: u32, guete: u8) -> Result<Vec<u8>, Fehler> {
     let bild = if bild.width() > kante || bild.height() > kante { bild.resize(kante, kante, image::imageops::FilterType::Triangle) } else { bild.clone() };
     let mut aus = Vec::new();
@@ -125,7 +111,7 @@ fn lege_in_entwurf(zustand: &Zustand, roh: &[u8]) -> Result<Entwurfsbild, Fehler
     }
     let id = feedback::neue_kennung();
     l.entwurf.push((id.clone(), bild));
-    Ok(Entwurfsbild { id, vorschau: format!("data:image/jpeg;base64,{}", base64(&vorschau)) })
+    Ok(Entwurfsbild { id, vorschau: format!("data:image/jpeg;base64,{}", kaiserreich_kern::base64::kodiere(&vorschau)) })
 }
 
 /// Nimmt den Inhalt der WebView als PNG auf: die ganze App, so wie sie
