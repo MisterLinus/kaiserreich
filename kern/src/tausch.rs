@@ -135,7 +135,14 @@ pub fn loese(wurzel: &Path, id: &str, zurueck: bool) -> Ergebnis<()> {
         for d in dateien(&neu) {
             setze(&d.pfad, &wurzel.join(&d.rel))?;
         }
+        // Unterscheidet sich ein Name nur in Groß- und Kleinschreibung von
+        // einem neuen, ist es unter Windows dieselbe Datei: Sie bleibt.
+        let bleibt: std::collections::HashSet<String> =
+            p.neu.iter().map(|rel| rel.to_lowercase()).collect();
         for rel in &p.entfernen {
+            if bleibt.contains(&rel.to_lowercase()) {
+                continue;
+            }
             let hier = wurzel.join(rel);
             if hier.is_file() && !alt.join(rel).is_file() {
                 let ziel = alt.join(rel);
@@ -381,6 +388,27 @@ mod tests {
         assert_eq!(lies(&w.join("drei.md")), "neu drei");
         assert!(!w.join("weg.md").exists());
         assert!(!w.join(".app").exists());
+    }
+
+    #[test]
+    fn zu_ende_fuehren_behaelt_eine_nur_anders_geschriebene_datei() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("Daten");
+        let id = format!("{VORSATZ}schreibweise");
+        let t = w.join(".app").join(&id);
+        fs::create_dir_all(t.join("neu")).unwrap();
+        fs::write(t.join("neu/ähre.md"), "neu").unwrap();
+        fs::write(w.join("Ähre.md"), "alt").unwrap();
+        fs::create_dir_all(t.join("alt")).unwrap();
+        fs::write(t.join("alt/weg.md"), "verschwindet").unwrap();
+        let plan = Plan {
+            neu: vec!["ähre.md".into()],
+            entfernen: vec!["weg.md".into(), "Ähre.md".into()],
+        };
+        fs::write(t.join(PLAN), serde_json::to_string(&plan).unwrap()).unwrap();
+        loese(&w, &id, false).unwrap();
+        assert_eq!(lies(&w.join("ähre.md")), "neu");
+        assert!(!w.join("weg.md").exists());
     }
 
     #[test]

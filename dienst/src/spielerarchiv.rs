@@ -246,6 +246,24 @@ pub fn teile(daten: &Path) -> Vec<(String, u64)> {
     aus
 }
 
+/// Entfernt Reste abgebrochener Uploads (`<Teil>.empfang-<Zeit>`), etwa nach
+/// einem Neustart mittendrin. Was noch ankommen kann, bleibt.
+fn raeume_empfangsreste(daten: &Path) {
+    for e in std::fs::read_dir(daten.join(ORDNER).join(TEILE))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ist_rest = name
+            .split_once(".empfang-")
+            .is_some_and(|(id, _)| ist_teilname(id));
+        if ist_rest && !ist_frisch(&e.path()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 pub(crate) async fn admin(
     lage: &Lage,
     anfrage: &Anfrage,
@@ -398,6 +416,7 @@ async fn weg_admin(
                     entfernt += 1;
                 }
             }
+            raeume_empfangsreste(&daten);
             ok(serde_json::json!({ "konten": weg.len(), "teile": entfernt }))
         }
         _ => Err(Antwort::fehler(404, "Gibt es nicht.")),

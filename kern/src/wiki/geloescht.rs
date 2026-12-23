@@ -20,6 +20,7 @@ use crate::artikel::{Absatz, Artikel};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::{AbsatzId, Kennung};
 use crate::papierkorb::Art;
+use crate::sicht::Sicht;
 
 /// Die Ebene einer Überschrift (`## Titel` hat 2), sonst `None`.
 fn ueberschrift(text: &str) -> Option<usize> {
@@ -216,6 +217,7 @@ impl Wiki<'_> {
 
     /// Nach dem endgültigen Löschen eines Artikels: In jedem Stammbaum wird
     /// er zum Platzhalter mit seinem Namen, seinen Linien und seinem Rahmen.
+    /// War er nicht für alle sichtbar, ist es der Platzhalter auch nicht.
     /// Liefert die Zahl der geänderten Bäume.
     pub fn mache_zu_platzhalter(&self, artikel: &Artikel) -> Ergebnis<usize> {
         let kennung = artikel.kopf.id.als_str().to_string();
@@ -239,6 +241,13 @@ impl Wiki<'_> {
                 p.id = pid.clone();
                 p.name = Some(artikel.kopf.titel.clone());
                 p.rahmen = artikel.kopf.rahmen.clone().filter(|r| !r.trim().is_empty());
+                if artikel.kopf.sicht != Sicht::Alle {
+                    // Zwei verschiedene Freigaben: im Zweifel sieht ihn niemand.
+                    p.sicht = Some(match p.sicht.take() {
+                        Some(s) if s != Sicht::Alle && s != artikel.kopf.sicht => Sicht::Spielleiter,
+                        _ => artikel.kopf.sicht.clone(),
+                    });
+                }
                 for l in &mut b.linien {
                     if l.von == kennung {
                         l.von = pid.clone();

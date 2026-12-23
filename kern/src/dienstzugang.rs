@@ -255,10 +255,12 @@ impl Datenordner {
     }
 
     /// Ob ein neuer Stand fällig ist: Es gibt keinen, oder der neueste ist
-    /// mindestens einen Tag alt.
+    /// mindestens einen Tag alt. Stände mit einem Datum in der Zukunft (die
+    /// Uhr ging einmal falsch) zählen dabei nicht.
     pub fn ruecksicherung_faellig(&self, basis: &Path, jetzt: i64) -> bool {
         self.ruecksicherungen(basis)
-            .first()
+            .iter()
+            .find(|r| r.zeit <= jetzt)
             .is_none_or(|r| jetzt - r.zeit >= ABSTAND)
     }
 
@@ -320,6 +322,10 @@ impl Datenordner {
             return Err(f);
         }
         for alt in self.ruecksicherungen(basis).iter().skip(BEHALTEN) {
+            // Der eben geschriebene bleibt, auch neben Ständen aus der Zukunft.
+            if alt.datei == datei {
+                continue;
+            }
             let _ = fs::remove_file(fach.join(&alt.datei));
             let _ = fs::remove_file(fach.join(format!("{}{TEILLISTE}", alt.datei)));
         }

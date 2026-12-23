@@ -22,6 +22,16 @@ use std::path::{Path, PathBuf};
 
 pub const KENNUNG: &[u8] = b"KRSICHER1\n";
 
+/// `None`, wenn es die Datei oder den Ordner nicht mehr gibt: Der Dienst
+/// läuft weiter, während gelesen wird. Jeder andere Fehler bleibt einer.
+fn falls_da<T>(ergebnis: io::Result<T>) -> io::Result<Option<T>> {
+    match ergebnis {
+        Ok(wert) => Ok(Some(wert)),
+        Err(f) if f.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(f) => Err(f),
+    }
+}
+
 /// Alle Dateien unter `wurzel`, sortiert, mit Pfad relativ zu ihr.
 pub fn dateien(wurzel: &Path) -> io::Result<Vec<(String, PathBuf, u64)>> {
     let mut aus = Vec::new();
@@ -30,9 +40,14 @@ pub fn dateien(wurzel: &Path) -> io::Result<Vec<(String, PathBuf, u64)>> {
     }
     let mut offen = vec![wurzel.to_path_buf()];
     while let Some(ordner) = offen.pop() {
-        for e in fs::read_dir(&ordner)? {
+        let Some(eintraege) = falls_da(fs::read_dir(&ordner))? else {
+            continue;
+        };
+        for e in eintraege {
             let e = e?;
-            let art = e.file_type()?;
+            let Some(art) = falls_da(e.file_type())? else {
+                continue;
+            };
             if art.is_dir() {
                 offen.push(e.path());
             } else if art.is_file() {
@@ -42,7 +57,9 @@ pub fn dateien(wurzel: &Path) -> io::Result<Vec<(String, PathBuf, u64)>> {
                     .map_err(io::Error::other)?
                     .to_string_lossy()
                     .replace('\\', "/");
-                aus.push((rel, e.path(), e.metadata()?.len()));
+                if let Some(m) = falls_da(e.metadata())? {
+                    aus.push((rel, e.path(), m.len()));
+                }
             }
         }
     }
@@ -58,6 +75,7 @@ pub fn belegt(wurzel: &Path) -> u64 {
 }
 
 /// Schreibt alles unter `wurzel` als Archiv. Liefert die Zahl der Dateien.
+/// Was währenddessen verschwindet, fehlt darin.
 pub fn schreibe(wurzel: &Path, ziel: impl Write) -> io::Result<usize> {
     schreibe_ohne(wurzel, ziel, &|_| false)
 }
@@ -75,8 +93,11 @@ pub fn schreibe_ohne(
     ziel.write_all(KENNUNG)?;
     let mut liste = dateien(wurzel)?;
     liste.retain(|(rel, _, _)| !ohne(rel));
+    let mut anzahl = 0;
     for (rel, pfad, _) in &liste {
-        let mut datei = fs::File::open(pfad)?;
+        let Some(mut datei) = falls_da(fs::File::open(pfad))? else {
+            continue;
+        };
         let groesse = datei.metadata()?.len();
         let name = rel.as_bytes();
         let laenge = u16::try_from(name.len())
@@ -88,12 +109,13 @@ pub fn schreibe_ohne(
         if kopiert != groesse {
             return Err(io::Error::other(format!("{rel} wurde beim Sichern kürzer")));
         }
+        anzahl += 1;
     }
     ziel.write_all(&0u16.to_le_bytes())?;
     let summe = ziel.summe.finalize_reset();
     ziel.innen.write_all(&summe)?;
     ziel.innen.flush()?;
-    Ok(liste.len())
+    Ok(anzahl)
 }
 
 /// Ist der Ordner leer oder fehlt er?
@@ -253,6 +275,26 @@ mod tests {
         }
         assert_eq!(dateien(&b).unwrap().len(), 3);
         assert_eq!(belegt(&b), 300_005);
+    }
+
+    #[test]
+    fn was_waehrend_des_sicherns_verschwindet_wird_uebersprungen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        fuelle(&a);
+        let mut daten = Vec::new();
+        // Gefragt wird, wenn die Liste schon steht: Dann verschwindet eine Datei.
+        let n = schreibe_ohne(&a, &mut daten, &|rel| {
+            if rel == "archiv/leer" {
+                fs::remove_file(a.join(rel)).unwrap();
+            }
+            false
+        })
+        .unwrap();
+        assert_eq!(n, 2);
+        let b = tmp.path().join("b");
+        assert_eq!(lies(&daten[..], &b).unwrap(), 2, "das Archiv ist gültig");
+        assert!(b.join("konten.toml").exists() && !b.join("archiv/leer").exists());
     }
 
     #[test]

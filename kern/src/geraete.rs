@@ -453,6 +453,18 @@ impl Datenordner {
         ablage::lies_text(&d).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
+    /// Wie [`Self::lies_geraete`], aber nur eine fehlende Datei gilt als leer.
+    /// Lässt sie sich nicht lesen, etwa weil gerade gesperrt wurde, ist das
+    /// ein Fehler: Sonst ginge verloren, was darin steht.
+    fn lies_geraete_sicher<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> Ergebnis<T> {
+        let d = self.geraete_datei(name);
+        match ablage::lies_text(&d) {
+            Ok(t) => serde_json::from_str(&t).map_err(|e| Fehler::EinstellungUnlesbar { pfad: d, grund: e.to_string() }),
+            Err(Fehler::Datei { quelle, .. }) if quelle.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+            Err(f) => Err(f),
+        }
+    }
+
     fn schreibe_geraete(&self, name: &str, wert: &impl Serialize) -> Ergebnis<()> {
         let d = self.geraete_datei(name);
         if let Some(o) = d.parent() {
@@ -522,7 +534,7 @@ impl Datenordner {
 
     /// Plant den Abgleich gegen den Bund des Servers.
     pub fn plane_geraeteabgleich(&self, gs: &Geraeteschluessel, fern_version: u64, fern: &Bund) -> Ergebnis<Geraeteplan> {
-        let basis = self.geraetebasis();
+        let basis: Basis = self.lies_geraete_sicher(BASIS)?;
         let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs)?;
         let mut p = plane(&basis, &lokal, fern_version, fern);
         // Was hier nicht lesbar oder zu groß ist, darf dort nicht als gelöscht gelten.
@@ -542,7 +554,7 @@ impl Datenordner {
     /// Weicht hier etwas vom letzten gemeinsamen Stand ab, etwa weil während
     /// des Abgleichs gespeichert wurde?
     pub fn geraete_abweichung(&self, gs: &Geraeteschluessel) -> Ergebnis<bool> {
-        let basis = self.geraetebasis();
+        let basis: Basis = self.lies_geraete_sicher(BASIS)?;
         let (lokal, _, _) = self.geraetedateien(gs)?;
         Ok(lokal.iter().any(|(rel, l)| basis.dateien.get(rel) != Some(&l.eintrag.teil)) || basis.dateien.keys().any(|rel| !self.wurzel.join(rel).exists()))
     }
@@ -572,26 +584,34 @@ impl Datenordner {
 
     /// Wendet den Plan hier an: holt, löscht, legt Konflikte und ältere
     /// Fassungen beiseite. `hole` liefert einen Teil vom Server, verschlossen.
-    /// Danach gilt der Stand des Servers als gemeinsamer Stand.
+    /// Danach gilt der Stand des Servers als gemeinsamer Stand, außer für
+    /// Dateien, die hier nicht zu lesen waren.
     pub fn wende_geraeteplan_an(&self, plan: &Geraeteplan, jetzt: u64, hole: &mut dyn FnMut(&str) -> Ergebnis<Vec<u8>>) -> Ergebnis<Angewandt> {
         let mut a = Angewandt::default();
         let mut index: Index = self.lies_geraete(INDEX);
-        let mut konflikte: Vec<Konflikt> = self.lies_geraete(KONFLIKTE);
-        let mut ersetzt: Vec<Ersetzt> = self.lies_geraete(ERSETZT_LISTE);
+        // Vor dem ersten Schreiben: Ist eine der Listen nicht lesbar, bleibt alles, wie es ist.
+        let mut konflikte: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
+        let mut ersetzt: Vec<Ersetzt> = self.lies_geraete_sicher(ERSETZT_LISTE)?;
+        let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
         let mut nummer = 0u32;
+        // Ein Abgleich kann mit derselben Zeit neu planen; der zufällige Teil
+        // hält die Kennungen auch dann auseinander.
         let neue_id = |n: &mut u32| {
             *n += 1;
-            format!("{jetzt}-{n}")
+            format!("{jetzt}-{n}-{}", crate::kennung::AbsatzId::neu())
         };
 
-        // Ältere Fassungen dieses Geräts beiseitelegen, bevor sie überschrieben werden.
-        for rel in &plan.ersetzt_hier {
-            if let Ok(b) = ablage::lies_bytes(&self.wurzel.join(rel)) {
-                ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &b, jetzt, true)?);
-            }
-        }
         for (rel, e) in &plan.holen {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
+            // Die ältere Fassung dieses Geräts beiseitelegen, bevor sie
+            // überschrieben wird. Die Liste gleich mit: Reißt danach die
+            // Verbindung ab, bleibt die Fassung auffindbar.
+            if plan.ersetzt_hier.contains(rel)
+                && let Ok(alt) = ablage::lies_bytes(&self.wurzel.join(rel))
+            {
+                ersetzt.push(self.lege_beiseite(neue_id(&mut nummer), rel, &alt, jetzt, true)?);
+                self.schreibe_geraete(ERSETZT_LISTE, &ersetzt)?;
+            }
             let geaendert = self.seither_geaendert(plan, rel);
             if ist_raetselplan(rel) && (geaendert || plan.ersetzt_hier.contains(rel)) && crate::raetsel::vereine_plandatei(&self.wurzel.join(rel), &bytes, geaendert)? {
                 index.dateien.remove(rel);
@@ -647,18 +667,17 @@ impl Datenordner {
         if a.ersetzt > 0 {
             self.schreibe_geraete(ERSETZT_LISTE, &ersetzt)?;
         }
-        let mut b = self.geraetebasis();
         b.version = plan.fern_version;
-        b.dateien = plan.fern.dateien.iter().map(|(k, e)| (k.clone(), e.teil.clone())).collect();
+        b.dateien = gemeinsame_dateien(&b, plan, &plan.fern);
         self.speichere_geraetebasis(&b)?;
         Ok(a)
     }
 
-    /// Der Server hat den neuen Bund angenommen.
-    pub fn merke_geraeteabgleich(&self, version: u64, bund: &Bund, jetzt: u64) -> Ergebnis<()> {
-        let mut b = self.geraetebasis();
+    /// Der Server steht jetzt auf dem neuen Bund des Plans.
+    pub fn merke_geraeteabgleich(&self, version: u64, plan: &Geraeteplan, jetzt: u64) -> Ergebnis<()> {
+        let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
         b.version = version;
-        b.dateien = bund.dateien.iter().map(|(k, e)| (k.clone(), e.teil.clone())).collect();
+        b.dateien = gemeinsame_dateien(&b, plan, &plan.neu);
         b.zuletzt = Some(jetzt);
         self.speichere_geraetebasis(&b)
     }
@@ -811,7 +830,7 @@ impl Datenordner {
     }
 
     pub fn merke_kasten_gesendet(&self, summe: &str) -> Ergebnis<()> {
-        let mut b = self.geraetebasis();
+        let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
         b.kasten = Some(summe.to_string());
         self.speichere_geraetebasis(&b)
     }
@@ -865,6 +884,20 @@ impl Datenordner {
     }
 }
 
+/// Die Dateien des gemeinsamen Stands nach einem Abgleich mit `bund`. Was
+/// hier nicht zu lesen oder zu groß war, wurde nicht abgeglichen und behält
+/// seinen bisherigen Eintrag.
+fn gemeinsame_dateien(bisher: &Basis, plan: &Geraeteplan, bund: &Bund) -> BTreeMap<String, String> {
+    let mut neu: BTreeMap<String, String> = bund.dateien.iter().map(|(k, e)| (k.clone(), e.teil.clone())).collect();
+    for rel in plan.zu_gross.iter().chain(&plan.unlesbar) {
+        match bisher.dateien.get(rel) {
+            Some(teil) => neu.insert(rel.clone(), teil.clone()),
+            None => neu.remove(rel),
+        };
+    }
+    neu
+}
+
 fn ist_raetselplan(rel: &str) -> bool {
     dateiname_von(rel) == crate::raetsel::PLANDATEI
 }
@@ -910,6 +943,171 @@ mod tests {
 
     const A: &str = "W/artikel/a.md";
     const K: &str = "W/kalender.toml";
+
+    /// Ein Gerät mit leerem Datenordner und dem, was der Server hat.
+    struct Probe {
+        _tmp: tempfile::TempDir,
+        d: Datenordner,
+        gs: Geraeteschluessel,
+        teile: BTreeMap<String, Vec<u8>>,
+    }
+
+    impl Probe {
+        fn neu() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = Datenordner::neu(tmp.path().join("Daten"));
+            Self { _tmp: tmp, d, gs: Geraeteschluessel::aus(&Schluessel::neu()), teile: BTreeMap::new() }
+        }
+
+        /// Ein Bund des Servers mit diesen Dateien, alle neuer als die hiesigen.
+        fn bund(&mut self, dateien: &[(&str, &str)]) -> Bund {
+            let mut b = Bund { formatversion: 1, ..Bund::default() };
+            for (rel, text) in dateien {
+                let (teil, s) = self.gs.teil(text.as_bytes());
+                self.teile.insert(teil.clone(), self.gs.verschliesse(text.as_bytes()).1);
+                b.dateien.insert(rel.to_string(), Eintrag { teil, schluessel: hex(s.bytes()), zeit: 9_000_000_000, groesse: text.len() as u64 });
+            }
+            b
+        }
+
+        fn gemeinsam(&self, dateien: &[(&str, &str)]) {
+            for (rel, text) in dateien {
+                self.schreibe(rel, text);
+            }
+            let dateien = dateien.iter().map(|(r, t)| (r.to_string(), self.gs.teil(t.as_bytes()).0)).collect();
+            self.d.speichere_geraetebasis(&Basis { version: 1, dateien, ..Basis::default() }).unwrap();
+        }
+
+        fn schreibe(&self, rel: &str, text: &str) {
+            ablage::schreibe_atomar(&self.d.wurzel.join(rel), text.as_bytes()).unwrap();
+        }
+
+        fn text(&self, rel: &str) -> String {
+            ablage::lies_text(&self.d.wurzel.join(rel)).unwrap()
+        }
+
+        /// Verschlüsselt eine Datei mit einem Schlüssel, den hier niemand kennt.
+        fn verriegle(&self, rel: &str) -> Vec<u8> {
+            let p = self.d.wurzel.join(rel);
+            let zu = krypto::verschluessle(&Schluessel::neu(), krypto::zufall(), &std::fs::read(&p).unwrap());
+            std::fs::write(&p, &zu).unwrap();
+            zu
+        }
+
+        fn plan(&self, fern: &Bund) -> Ergebnis<Geraeteplan> {
+            self.d.plane_geraeteabgleich(&self.gs, 2, fern)
+        }
+
+        fn wende_an(&self, plan: &Geraeteplan) -> Ergebnis<Angewandt> {
+            self.d.wende_geraeteplan_an(plan, 7, &mut |id| Ok(self.teile[id].clone()))
+        }
+    }
+
+    #[test]
+    fn eine_unlesbare_datei_gilt_nicht_als_abgeglichen() {
+        for danach in ["alt", "hier geändert"] {
+            let mut g = Probe::neu();
+            g.gemeinsam(&[(A, "alt")]);
+            let fern = g.bund(&[(A, "neu von dort")]);
+            g.verriegle(A);
+            let p = g.plan(&fern).unwrap();
+            assert_eq!(p.unlesbar, vec![A]);
+            g.wende_an(&p).unwrap();
+            g.d.merke_geraeteabgleich(2, &p, 7).unwrap();
+
+            // Wieder lesbar: Die neue Fassung kommt, oder beide bleiben erhalten.
+            g.schreibe(A, danach);
+            let p = g.plan(&fern).unwrap();
+            if danach == "alt" {
+                assert!(p.hochladen.is_empty(), "die alte Fassung ist keine eigene Änderung");
+                g.wende_an(&p).unwrap();
+                assert_eq!(g.text(A), "neu von dort");
+            } else {
+                assert_eq!(p.konflikte.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn ohne_lesbaren_gemeinsamen_stand_gibt_es_keinen_abgleich() {
+        let mut g = Probe::neu();
+        g.gemeinsam(&[(A, "alt")]);
+        let fern = g.bund(&[(A, "neu von dort")]);
+        let p = g.plan(&fern).unwrap();
+        let vorher = g.verriegle("geraete/basis.json");
+        assert!(g.plan(&fern).is_err());
+        assert!(g.wende_an(&p).is_err());
+        assert!(g.d.merke_geraeteabgleich(2, &p, 7).is_err());
+        assert!(g.d.merke_kasten_gesendet("summe").is_err());
+        assert_eq!(g.text(A), "alt");
+        assert_eq!(std::fs::read(g.d.wurzel.join("geraete/basis.json")).unwrap(), vorher);
+    }
+
+    #[test]
+    fn unlesbare_listen_werden_nicht_neu_angefangen() {
+        for liste in ["geraete/konflikte.json", "geraete/ersetzt.json"] {
+            let mut g = Probe::neu();
+            let (eins, zwei) = ("W/artikel/eins.md", "W/artikel/zwei.md");
+            g.gemeinsam(&[(eins, "1"), (zwei, "2"), (K, "k")]);
+            g.schreibe(eins, "1 hier");
+            g.schreibe(K, "k hier");
+            let fern = g.bund(&[(eins, "1 dort"), (zwei, "2"), (K, "k dort")]);
+            g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+
+            g.schreibe(zwei, "2 hier");
+            g.schreibe(K, "k wieder hier");
+            let fern = g.bund(&[(eins, "1 dort"), (zwei, "2 dort"), (K, "k wieder dort")]);
+            let p = g.plan(&fern).unwrap();
+            let vorher = g.verriegle(liste);
+            assert!(g.wende_an(&p).is_err(), "{liste}");
+            assert_eq!(std::fs::read(g.d.wurzel.join(liste)).unwrap(), vorher, "{liste} bleibt");
+            assert_eq!(g.text(K), "k wieder hier", "vorher wird nichts geschrieben");
+        }
+    }
+
+    #[test]
+    fn konflikte_aus_zwei_runden_mit_derselben_zeit_bleiben_getrennt() {
+        let mut g = Probe::neu();
+        let (eins, zwei) = ("W/artikel/eins.md", "W/artikel/zwei.md");
+        g.gemeinsam(&[(eins, "1"), (zwei, "2")]);
+        g.schreibe(eins, "1 hier");
+        g.schreibe(zwei, "2 hier");
+        let fern = g.bund(&[(eins, "1 dort"), (zwei, "2")]);
+        g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+        let fern = g.bund(&[(eins, "1 dort"), (zwei, "2 dort")]);
+        g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+
+        let k = g.d.geraetekonflikte();
+        assert_eq!(k.len(), 2);
+        assert_ne!(k[0].id, k[1].id);
+        let z = k.iter().find(|k| k.pfad == zwei).unwrap();
+        g.d.loese_geraetekonflikt(&z.id, Some(&z.fern)).unwrap();
+        assert_eq!((g.text(eins), g.text(zwei)), ("1 hier".into(), "2 dort".into()));
+        assert_eq!(g.d.geraetekonflikte()[0].pfad, eins, "der andere wartet weiter");
+    }
+
+    #[test]
+    fn nach_einem_abbruch_steht_die_aeltere_fassung_in_der_liste() {
+        let mut g = Probe::neu();
+        let z = "W/zuletzt.toml";
+        g.gemeinsam(&[(K, "k"), (z, "z")]);
+        g.schreibe(K, "k hier");
+        let fern = g.bund(&[(K, "k dort"), (z, "z dort")]);
+        let p = g.plan(&fern).unwrap();
+        assert_eq!(p.ersetzt_hier, vec![K]);
+        // Nach dem ersten Teil reißt die Verbindung ab.
+        let mut n = 0;
+        let r = g.d.wende_geraeteplan_an(&p, 7, &mut |id| {
+            n += 1;
+            if n > 1 { Err(Fehler::ServerWeg { grund: "abgerissen".into() }) } else { Ok(g.teile[id].clone()) }
+        });
+        assert!(r.is_err());
+        assert_eq!(g.text(K), "k dort");
+        g.wende_an(&g.plan(&fern).unwrap()).unwrap();
+        let e = g.d.geraete_ersetzt();
+        assert_eq!(e.iter().map(|e| e.pfad.as_str()).collect::<Vec<_>>(), [K]);
+        assert_eq!(g.text(&e[0].ablage), "k hier");
+    }
 
     #[test]
     fn was_nur_eine_seite_aendert_geht_hinueber() {

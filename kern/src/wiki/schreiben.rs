@@ -747,6 +747,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
 
 /// Speichert einen Artikel. Mit `umziehen` an den Platz, der zu Titel,
 /// Kategorie und Unter-Kategorie passt; die alte Datei verschwindet dann.
+/// Lässt sie sich nicht entfernen, bleibt alles wie vorher.
 pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel: &mut Artikel, datei: &Path, umziehen: bool) -> Ergebnis<PathBuf> {
     let k = &artikel.kopf;
     let ziel = if umziehen {
@@ -757,8 +758,14 @@ pub(crate) fn speichere_am_platz(artikel_ordner: &Path, aufbau: &Aufbau, artikel
         datei.to_path_buf()
     };
     artikel.speichere_datei(&ziel)?;
-    if ziel != datei {
-        crate::ablage::entferne(datei).map_err(Fehler::datei(datei))?;
+    if ziel != datei
+        && let Err(f) = crate::ablage::entferne(datei)
+    {
+        // Nur solange die alte Datei noch da ist: Eine Fassung bleibt immer.
+        if datei.exists() {
+            let _ = crate::ablage::entferne(&ziel);
+        }
+        return Err(Fehler::datei(datei)(f));
     }
     Ok(ziel)
 }

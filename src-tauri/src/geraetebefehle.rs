@@ -171,7 +171,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         aus.angewandt.ersetzt += ergebnis.ersetzt;
 
         if !plan.aendert_fern() {
-            l.daten.merke_geraeteabgleich(f.version, &plan.fern, jetzt)?;
+            l.daten.merke_geraeteabgleich(f.version, &plan, jetzt)?;
             aus.kasten = sende_kasten(l)?;
             return Ok(aus);
         }
@@ -199,7 +199,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         }
         let neu: Value = antwort(s, &t)?;
         let version = neu["version"].as_u64().unwrap_or(f.version + 1);
-        l.daten.merke_geraeteabgleich(version, &plan.neu, jetzt)?;
+        l.daten.merke_geraeteabgleich(version, &plan, jetzt)?;
         aus.kasten = sende_kasten(l)?;
         return Ok(aus);
     }

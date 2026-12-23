@@ -1812,6 +1812,73 @@ fn geloeschte_person_im_stammbaum_blass_und_danach_platzhalter() {
     assert_eq!(paare(&danach), ersetzt(paare(&vorher)), "dieselben Linien, jetzt zum Platzhalter");
 }
 
+/// Wer eine Person nicht sehen durfte, sieht auch ihren Platzhalter nicht.
+#[test]
+fn platzhalter_behaelt_die_sichtbarkeit_des_artikels() {
+    use crate::sicht::{Betrachter, Sicht};
+    let konto = |k: &str| Kennung::parse(k).unwrap();
+    let nur = |k: &str| Sicht::Auswahl { spieler: vec![konto(k)], gruppen: vec![] };
+    // Sicht des Artikels, Sicht der Person im Baum, danach im Baum, sieht Anna sie?
+    let faelle = [
+        (Sicht::Alle, None, None, true),
+        (Sicht::Alle, Some(nur("bertbert")), Some(nur("bertbert")), false),
+        (Sicht::Spielleiter, None, Some(Sicht::Spielleiter), false),
+        (nur("annaanna"), None, Some(nur("annaanna")), true),
+        (nur("annaanna"), Some(Sicht::Alle), Some(nur("annaanna")), true),
+        (nur("annaanna"), Some(nur("bertbert")), Some(Sicht::Spielleiter), false),
+    ];
+    for (artikelsicht, im_baum, erwartet, anna_sieht) in faelle {
+        let (_ort, b, mut v) = bereich_mit_welt();
+        let personen = "  - id: berta0001\n    x: 0\n    \"y\": 0\n  - id: kurt00001\n    x: 200\n    \"y\": 0\n";
+        schreibe(&b.artikel_ordner(), "Welt/Orte/Baum.md", &artikel("baum00001", "Baum", "welt", "Orte", &format!("stammbaum:\n  rahmen: schlicht\n  personen:\n{personen}"), ""));
+        let aufbau = b.aufbau().unwrap();
+        let medien = b.medien_ordner();
+        v.aktualisiere().unwrap();
+        let mut kurt = v.lies(&konto("kurt00001")).unwrap();
+        kurt.kopf.sicht = artikelsicht.clone();
+        fs::remove_file(v.datei(&kurt.kopf.id).unwrap()).unwrap();
+        let w = Wiki::neu(&v, &aufbau, &medien);
+        w.aendere_artikel("baum00001", |a| {
+            a.kopf.stammbaum.as_mut().unwrap().personen[1].sicht = im_baum.clone();
+            true
+        })
+        .unwrap();
+        v.aktualisiere().unwrap();
+        assert_eq!(Wiki::neu(&v, &aufbau, &medien).mache_zu_platzhalter(&kurt).unwrap(), 1);
+        v.aktualisiere().unwrap();
+
+        let baum = v.lies(&konto("baum00001")).unwrap().kopf.stammbaum.unwrap();
+        assert_eq!(baum.personen[1].sicht, erwartet, "{artikelsicht:?} und {im_baum:?}");
+        let sicht = v.fuer(&Betrachter::Spieler { konto: konto("annaanna"), gruppen: vec![] });
+        let bei_anna = Wiki::neu(&sicht, &aufbau, &medien).stammbaum("baum00001").unwrap();
+        assert_eq!(bei_anna.personen.iter().any(|p| p.titel == "Kurt"), anna_sieht, "{artikelsicht:?} und {im_baum:?}");
+        assert_eq!(!bei_anna.linien.is_empty(), anna_sieht, "die Linie geht mit der Person");
+    }
+}
+
+/// Lässt sich die alte Datei nicht entfernen, bleibt es bei einem Artikel.
+#[cfg(windows)]
+#[test]
+fn umbenennen_mit_gesperrter_datei_hinterlaesst_kein_doppel() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (ort, v, aufbau) = welt();
+    let datei = v.datei(&Kennung::parse("kurt00001").unwrap()).unwrap().to_path_buf();
+    let vorher = fs::read(&datei).unwrap();
+    let ordner = datei.parent().unwrap().to_path_buf();
+    let zahl = || fs::read_dir(&ordner).unwrap().count();
+    let anzahl = zahl();
+    let mut kurt = crate::artikel::Artikel::lies_datei(&datei).unwrap();
+    kurt.kopf.titel = "Konrad".into();
+    // Andere dürfen lesen, aber nicht löschen.
+    let griff = fs::OpenOptions::new().read(true).share_mode(1).open(&datei).unwrap();
+    assert!(super::schreiben::speichere_am_platz(ort.path(), &aufbau, &mut kurt, &datei, true).is_err());
+    drop(griff);
+    assert_eq!((zahl(), fs::read(&datei).unwrap()), (anzahl, vorher), "alles wie vorher");
+    let neu = super::schreiben::speichere_am_platz(ort.path(), &aufbau, &mut kurt, &datei, true).unwrap();
+    assert!(neu.ends_with("Konrad.md") && !datei.exists());
+    assert_eq!(zahl(), anzahl);
+}
+
 // ---------- Kalender ----------
 
 /// Drei erfundene Kalender mit dem Aufbau der Weltkalender: einer zählt

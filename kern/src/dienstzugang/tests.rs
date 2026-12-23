@@ -113,6 +113,27 @@ fn faellig_ist_ein_stand_nach_einem_tag_und_es_bleiben_vierzehn() {
 }
 
 #[test]
+fn staende_aus_der_zukunft_halten_die_sicherung_nicht_an() {
+    let (_tmp, daten, basis) = ordner();
+    let sichere = |zeit: i64| {
+        daten
+            .speichere_ruecksicherung(&basis, &mut &archiv(b"Stand")[..], zeit)
+            .unwrap()
+    };
+    // Die Uhr ging vor, länger als Stände aufgehoben werden.
+    for tag in 0..=BEHALTEN as i64 {
+        sichere(START + (300 + tag) * TAG);
+    }
+    for tag in 0..3 {
+        let jetzt = START + tag * TAG;
+        assert!(daten.ruecksicherung_faellig(&basis, jetzt), "Tag {tag}");
+        let r = sichere(jetzt);
+        assert!(daten.ruecksicherungen(&basis).iter().any(|x| x.datei == r.datei));
+        assert!(!daten.ruecksicherung_faellig(&basis, jetzt + 60), "Tag {tag}");
+    }
+}
+
+#[test]
 fn ein_stand_kommt_verschluesselt_an_und_genau_so_zurueck() {
     let (_tmp, daten, basis) = ordner();
     let (schluessel, _) = daten

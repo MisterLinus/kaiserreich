@@ -221,11 +221,16 @@ fn ein_aufraeumen_waehrend_des_hochladens_nimmt_frische_teile_nicht() {
     let teil = w.dienstdaten.join("spielerarchiv/teile/0123456789abcdef0123456789abcdef");
     std::fs::create_dir_all(teil.parent().unwrap()).unwrap();
     std::fs::write(&teil, b"verschlossen").unwrap();
+    // Und ein Upload, der gerade noch läuft oder mittendrin abbrach.
+    let rest = teil.with_extension("empfang-1797000000");
+    std::fs::write(&rest, b"halb").unwrap();
     w.hochladen();
     assert!(teil.exists(), "frisch hochgeladen bleibt er");
+    assert!(rest.exists(), "ein laufender Upload bleibt");
     altere_teile(&w);
     w.hochladen();
     assert!(!teil.exists(), "nach einem Tag ohne Bund geht er");
+    assert!(!rest.exists(), "der Rest eines abgebrochenen Uploads auch");
 }
 
 fn teile_auf_dem_server(w: &Welt) -> usize {
