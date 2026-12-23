@@ -5,7 +5,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, holeAusPapierkorb, legeArtikelAn, loescheArtikel, type Kategorieinfo } from "../lib/kern";
-  import { bearbeitungsseite, leseWikiseite, ladeUebersicht } from "../lib/wiki.svelte";
+  import { bearbeitungsseite, leseWikiseite, ladeUebersicht, stosseLesenAn } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kategorien }: { bereich: string; kategorien: Kategorieinfo[] } = $props();
@@ -44,14 +44,17 @@
         name: `Artikel „${name}“ angelegt`,
         zurueck: async () => {
           eintrag = await loescheArtikel(bereich, kennung);
+          stosseLesenAn(bereich);
           await ladeUebersicht(bereich);
         },
         wieder: async () => {
           await holeAusPapierkorb(eintrag);
+          stosseLesenAn(bereich);
           await ladeUebersicht(bereich);
         },
       });
       offen = false;
+      stosseLesenAn(bereich);
       await ladeUebersicht(bereich).catch(() => {});
       z.flaeche.zeige(bearbeitungsseite(bereich, kennung));
     } catch (f) {

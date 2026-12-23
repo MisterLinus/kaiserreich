@@ -41,6 +41,7 @@
   import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
   import {
     artikelseite,
+    artikeltitel,
     bearbeitungsseite,
     kalenderseite,
     kalenderansicht,
@@ -56,7 +57,7 @@
     stammbaumseite,
     historikseite,
     standart,
-    textstaende,
+    lesestand,
     uebersichten,
     weltjahr,
     wikieinstellungenVon,
@@ -95,16 +96,22 @@
     };
   });
 
+  /** Die Seite, deren Öffnen schon als Besuch zählt. */
+  let besuchtAls = "";
   $effect(() => {
     let aktuell = true;
-    void textstaende[`${bereich}:${kennung}`];
+    void lesestand(bereich);
     void weltjahr.stand;
     Promise.resolve(ladeArtikelansicht(bereich, kennung))
       .then((ansicht) => {
         if (!aktuell || !ansicht) return;
-        a = ansicht;
+        // Meist hat sich ein anderer Artikel geändert: Dann bleibt hier alles, wie es ist.
+        if (JSON.stringify(ansicht) !== JSON.stringify(a)) a = ansicht;
         fehler = null;
-        merkeBesuch(seite, ansicht.titel);
+        // Nur das Öffnen ist ein Besuch, das Neuladen nicht.
+        if (besuchtAls !== seite) merkeBesuch(seite, ansicht.titel);
+        else artikeltitel[seite] = ansicht.titel;
+        besuchtAls = seite;
       })
       .catch((e) => aktuell && (fehler = fehlertext(e)));
     return () => (aktuell = false);

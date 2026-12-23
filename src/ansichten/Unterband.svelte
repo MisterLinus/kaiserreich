@@ -5,7 +5,7 @@
   import Kachel from "./Kachel.svelte";
   import Unterband from "./Unterband.svelte";
   import { fehlertext, ladeKinder, type Kurz } from "../lib/kern";
-  import { uebersichten, zahl } from "../lib/wiki.svelte";
+  import { lesestand, uebersichten, zahl } from "../lib/wiki.svelte";
 
   type Props = {
     bereich: string;
@@ -23,6 +23,7 @@
 
   $effect(() => {
     let aktuell = true;
+    void lesestand(bereich);
     ladeKinder(bereich, kennung)
       .then((k) => aktuell && (kinder = k))
       .catch((e) => aktuell && (fehler = fehlertext(e)));

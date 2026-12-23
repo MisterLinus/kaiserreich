@@ -7,7 +7,9 @@
   import Artikelwahl from "./Artikelwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, type Kurz, type LeseEcke, type Leseordner } from "../lib/kern";
-  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
+  import { Notizfeld } from "../lib/notizfeld.svelte";
   import { artikelseite, praesentationsseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -48,29 +50,15 @@
   const spitznamen = $derived(Object.entries(ecke?.spitznamen ?? {}));
 
   // ---------- Notizen direkt hier schreiben ----------
-  /** Welche Notiz gerade offen ist: "neu", eine Kennung oder keine. */
-  let offen = $state<string | null>(null);
-  let notizText = $state("");
-  let notizArtikel = $state<Kurz | null>(null);
-  let fuerAdmin = $state(false);
+  const feld = new Notizfeld("Deine Notiz in der Lese-Ecke");
 
   function oeffneNotiz(id: string) {
     const n = notizen.find((x) => x.id === id);
-    offen = id;
-    notizText = n?.text ?? "";
-    notizArtikel = n?.artikel ? (artikel(n.artikel) ?? null) : null;
-    fuerAdmin = n?.fuer_admin ?? false;
-  }
-
-  function speichereNotiz(ev: SubmitEvent) {
-    ev.preventDefault();
-    const id = offen === "neu" ? "" : (offen ?? "");
-    offen = null;
-    if (!notizText.trim()) return;
-    const neu = { id, artikel: notizArtikel?.kennung ?? "", text: notizText, fuer_admin: fuerAdmin, geaendert: new Date().toISOString() };
-    void aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => {
-      const alle = e.notiz ?? [];
-      return { ...e, notiz: id ? alle.map((n) => (n.id === id ? { ...n, ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
+    // Gespeichert wird vielleicht erst, wenn hier schon die nächste Seite steht.
+    const welt = bereich;
+    void feld.oeffne(id, { text: n?.text, fuerAdmin: n?.fuer_admin, artikel: n?.artikel ? artikel(n.artikel) : null }, (id) => {
+      const neu = { id, artikel: feld.artikel?.kennung ?? "", text: feld.text, fuer_admin: feld.fuerAdmin, geaendert: new Date().toISOString() };
+      return aendere(id ? "Notiz geändert" : "Notiz angelegt", (e) => mitNotiz(e, neu), undefined, welt);
     });
   }
   let neuerOrdner = $state("");
@@ -83,13 +71,18 @@
     else z.flaeche.zeige(s);
   }
 
-  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string) {
+  /** Liefert, ob das Speichern geklappt hat. */
+  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string, welt = bereich): Promise<boolean> {
+    const gilt = dieseAnmeldung();
     try {
-      const vorher = await aendereLeseecke(bereich, aendern);
-      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => aendereLeseecke(bereich, aendern).then(() => {}) });
+      const vorher = await aendereLeseecke(welt, aendern);
+      if (!gilt()) return true;
+      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(welt, vorher), wieder: () => aendereLeseecke(welt, aendern).then(() => {}) });
       if (meldung) z.melde(meldung);
+      return true;
     } catch (f) {
-      z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+      return false;
     }
   }
 
@@ -178,29 +171,29 @@
 
     <section data-ordner=":notizen" tabindex="-1">
       <svelte:element this={`h${stufe}`}><Zeichen name="stift" /> Notizen <span class="zahl">· {notizen.length}</span></svelte:element>
-      {#if notizen.length === 0 && offen !== "neu"}<p class="leise klein">Schreib hier eine Notiz, frei oder zu einem Artikel. Unten in jedem Artikel geht es auch.</p>{/if}
+      {#if notizen.length === 0 && feld.offen !== "neu"}<p class="leise klein">Schreib hier eine Notiz, frei oder zu einem Artikel. Unten in jedem Artikel geht es auch.</p>{/if}
       {#snippet notizfeld()}
-        <form class="notizform" onsubmit={speichereNotiz}>
-          <textarea bind:value={notizText} rows="4" aria-label="Text der Notiz" placeholder="Deine Notiz …"></textarea>
+        <form class="notizform" onsubmit={(ev) => (ev.preventDefault(), void feld.speichere())}>
+          <textarea bind:value={feld.text} readonly={feld.speichert} rows="4" aria-label="Text der Notiz" placeholder="Deine Notiz …"></textarea>
           <div class="notizartikel">
-            {#if notizArtikel}
-              <span class="klein">Zu <strong>{notizArtikel.titel}</strong></span>
-              <Knopf art="still" onclick={() => (notizArtikel = null)}>Ohne Artikel</Knopf>
+            {#if feld.artikel}
+              <span class="klein">Zu <strong>{feld.artikel.titel}</strong></span>
+              <Knopf art="still" onclick={() => (feld.artikel = null)}>Ohne Artikel</Knopf>
             {:else}
-              <Artikelwahl {bereich} beschriftung="Zu welchem Artikel (freiwillig)" platzhalter="Artikel wählen (freiwillig) …" onwahl={(a) => (notizArtikel = a)} />
+              <Artikelwahl {bereich} beschriftung="Zu welchem Artikel (freiwillig)" platzhalter="Artikel wählen (freiwillig) …" onwahl={(a) => (feld.artikel = a)} />
             {/if}
           </div>
-          {#if z.schutz?.spieler}<label class="haken klein"><input type="checkbox" checked={!fuerAdmin} onchange={(e) => (fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
+          {#if z.schutz?.spieler}<label class="haken klein"><input type="checkbox" checked={!feld.fuerAdmin} onchange={(e) => (feld.fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
           <div class="knoepfe">
-            <Knopf art="haupt" type="submit" disabled={!notizText.trim()}>Speichern</Knopf>
-            <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>
+            <Knopf art="haupt" type="submit" disabled={!feld.text.trim() || feld.speichert}>Speichern</Knopf>
+            <Knopf art="still" onclick={() => feld.schliesse()}>Abbrechen</Knopf>
           </div>
         </form>
       {/snippet}
-      {#if offen === "neu"}
+      {#if feld.offen === "neu"}
         {@render notizfeld()}
       {:else}
-        <div class="knoepfe"><Knopf art="neben" onclick={() => ((notizArtikel = null), oeffneNotiz("neu"))}><Zeichen name="plus" /> Neue Notiz</Knopf></div>
+        <div class="knoepfe"><Knopf art="neben" onclick={() => oeffneNotiz("neu")}><Zeichen name="plus" /> Neue Notiz</Knopf></div>
       {/if}
       <ul class="notizen">
         {#each notizgruppen as [k, liste] (k)}
@@ -219,14 +212,14 @@
             <ul class="gruppe">
               {#each liste as n (n.id)}
                 <li>
-                  {#if offen === n.id}
+                  {#if feld.offen === n.id}
                     {@render notizfeld()}
                   {:else}
                   <p class="notiztext">{#if n.praesentation && n.folie != null}<span class="folie leise klein">Folie {n.folie + 1}:</span> {/if}{n.text}</p>
                   {/if}
                   <div class="notizkopf leise klein">
                     {new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · für den Admin einsehbar" : ""}
-                    {#if offen !== n.id}<button type="button" class="bearbeiten" onclick={() => oeffneNotiz(n.id)}>Bearbeiten</button>{/if}
+                    {#if feld.offen !== n.id}<button type="button" class="bearbeiten" onclick={() => oeffneNotiz(n.id)}>Bearbeiten</button>{/if}
                     {@render weg(k.startsWith(PRAES) ? `Notiz zur Präsentation ${praesentationsname(k.slice(PRAES.length)) ?? ""} löschen` : k ? `Notiz zu ${artikel(k)?.titel ?? "Artikel"} löschen` : "Freie Notiz löschen", () => ohneNotiz(n.id))}
                   </div>
                 </li>

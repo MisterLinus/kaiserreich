@@ -2,23 +2,48 @@
 // geteilt: Artikelseite, Seitenleiste und die Seite „Lese-Ecke“ zeigen
 // denselben Stand. Jede Änderung wird sofort gespeichert und lässt sich mit
 // Strg+Z zurücknehmen.
-import { anmelderunde } from "./anmelderunde";
+import { anmelderunde, dieseAnmeldung } from "./anmelderunde";
 import { nacheinander } from "./reihe";
-import { ladeLeseEcke, speichereLeseEcke, type LeseEcke, type Leseansicht } from "./kern";
+import { ladeGrosseLeseEcke, ladeLeseEcke, speichereLeseEcke, type Bereichsecke, type LeseEcke, type Leseansicht } from "./kern";
 
 export const leseecken = $state<Record<string, Leseansicht>>({});
 const laufend = new Map<string, Promise<Leseansicht>>();
+/** Zählt je Arbeitsbereich jedes Speichern. Eine Antwort von davor ist überholt. */
+const gespeichert = new Map<string, number>();
+const zahl = (bereich: string) => gespeichert.get(bereich) ?? 0;
+function uebernimm(bereich: string, e: Leseansicht) {
+  gespeichert.set(bereich, zahl(bereich) + 1);
+  leseecken[bereich] = e;
+}
 
 export function ladeLeseecke(bereich: string): Promise<Leseansicht> {
   const schon = laufend.get(bereich);
   if (schon) return schon;
   const runde = anmelderunde();
+  const stand = zahl(bereich);
   const anfrage: Promise<Leseansicht> = Promise.resolve(ladeLeseEcke(bereich))
-    // Eine Antwort aus der vorigen Anmeldung zählt nicht: neu fragen.
-    .then((e) => (runde === anmelderunde() ? (leseecken[bereich] = e) : ladeLeseecke(bereich)))
+    .then((e) => {
+      if (runde === anmelderunde() && stand === zahl(bereich)) return (leseecken[bereich] = e);
+      // Aus der vorigen Anmeldung oder von vor dem letzten Speichern: neu fragen.
+      if (laufend.get(bereich) === anfrage) laufend.delete(bereich);
+      return ladeLeseecke(bereich);
+    })
     .finally(() => laufend.get(bereich) === anfrage && laufend.delete(bereich));
   laufend.set(bereich, anfrage);
   return anfrage;
+}
+
+/** Lädt die Lese-Ecken aller Arbeitsbereiche für die große Lese-Ecke. */
+export async function ladeAlleLeseecken(): Promise<Bereichsecke[]> {
+  const gilt = dieseAnmeldung();
+  const staende = new Map(gespeichert);
+  const alle = await ladeGrosseLeseEcke();
+  if (gilt())
+    for (const b of alle) {
+      if (zahl(b.id) === (staende.get(b.id) ?? 0)) leseecken[b.id] = b.ecke;
+      else ladeLeseecke(b.id).catch(() => {});
+    }
+  return alle;
 }
 
 /** Vergisst alle Lese-Ecken, wenn die Anmeldung wechselt. Vorher `neueAnmelderunde` rufen. */
@@ -57,12 +82,21 @@ export function aendereLeseecke(bereich: string, aendern: (e: LeseEcke) => LeseE
     pruefeRunde(runde);
     const vorher = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
     pruefeRunde(runde);
-    const gespeichert = await speichereLeseEcke(bereich, aendern(structuredClone(vorher)));
+    const neu = await speichereLeseEcke(bereich, aendern(structuredClone(vorher)));
     pruefeRunde(runde);
-    leseecken[bereich] = gespeichert;
+    uebernimm(bereich, neu);
     danach.set(vorher, rohe(leseecken[bereich]));
     return vorher;
   });
+}
+
+type Notiz = NonNullable<LeseEcke["notiz"]>[number];
+
+/** Legt eine Notiz an oder ändert sie. Wurde sie inzwischen gelöscht, entsteht sie neu: Geschriebenes geht nicht verloren. */
+export function mitNotiz(e: LeseEcke, neu: Notiz): LeseEcke {
+  const alle = e.notiz ?? [];
+  const da = neu.id !== "" && alle.some((n) => n.id === neu.id);
+  return { ...e, notiz: da ? alle.map((n) => (n.id === neu.id ? { ...n, ...neu, geaendert: n.geaendert } : n)) : [...alle, neu] };
 }
 
 const gleich = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -114,8 +148,8 @@ export function setzeLeseecke(bereich: string, stand: LeseEcke): Promise<void> {
     const nach = danach.get(stand);
     const ziel = nach ? nimmZurueck(rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich))), nach, stand) : stand;
     pruefeRunde(runde);
-    const gespeichert = await speichereLeseEcke(bereich, ziel);
+    const neu = await speichereLeseEcke(bereich, ziel);
     pruefeRunde(runde);
-    leseecken[bereich] = gespeichert;
+    uebernimm(bereich, neu);
   });
 }

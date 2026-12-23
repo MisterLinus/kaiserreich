@@ -181,7 +181,8 @@ diese neun Regeln ein:
   vorher“ (E-071).
   Auch die Änderung selbst beginnt mit dem Stand der Datei und nicht mit der
   Anzeige. Änderungen am selben Baum oder an derselben Lese-Ecke laufen
-  nacheinander (`src/lib/reihe.ts`).
+  nacheinander (`src/lib/reihe.ts`). Ließ sich nichts zurücknehmen, wirft der
+  Schritt einen Fehler: „Rückgängig gemacht“ steht nur da, wenn es stimmt.
 - **Eine Anmeldung, ein Stand:** Nach Sperren, Anmelden, einer anderen Ansicht
   oder einem anderen Datenordner beginnt das Fenster leer. Was nach einer
   Anfrage in den gemeinsamen Stand schreibt, fragt vorher `dieseAnmeldung()`
@@ -199,7 +200,13 @@ diese neun Regeln ein:
   im Datenordner, verschlüsselt wie die Welt, und verschwindet erst nach
   erfolgreichem Speichern (E-071) oder nach 30 Tagen. Beim Verlassen des
   Editors und beim Schließen speichert die App; ungespeicherte Folien gehen
-  nur nach einer Rückfrage verloren (0.4.7).
+  nur nach einer Rückfrage verloren (0.4.7). Angefangene Notizen speichert sie
+  ebenso still, nur „Abbrechen“ verwirft sie. Ein Rettungsentwurf, nach dem die
+  App noch fragt, wird durch neue Arbeit nicht verdrängt.
+- **Offene Seiten zeigen den heutigen Stand.** Nach Speichern, Löschen und
+  Zurückholen ruft der Code `stosseLesenAn(bereich)`; Artikel- und
+  Kategorieseiten laden dann neu. Ein offener Editor hört nicht darauf, nur auf
+  `stosseTextAn`, wenn sich sein eigener Text von außen ändert.
 - **„Kürzlich geändert“** zählt nur Titel, Text und Beiträge (E-071).
 
 ## 5. Weltdaten

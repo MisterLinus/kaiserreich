@@ -6,6 +6,8 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
+  import { dieseAnmeldung } from "../lib/anmelderunde";
+  import { nacheinander } from "../lib/reihe";
   import { fehlertext, ladeLebendeListe, ladeListen, speichereListen, type Abfrage, type GespeicherteListe, type Listenergebnis } from "../lib/kern";
   import { zahl } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -44,42 +46,76 @@
     return () => (aktuell = false);
   });
 
-  async function speichere(neu: GespeicherteListe[], waehle: string | null) {
-    try {
-      const vorher = $state.snapshot(listen) ?? [];
+  // Der Kern hält Namen für gleich, die sich nur in Groß, Klein und Akzenten unterscheiden.
+  const form = (name: string) => name.trim().normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[ßæøœ]/g, (c) => ({ ß: "s", æ: "a", ø: "o", œ: "o" })[c]!);
+  const gleich = (a: string, b: string) => form(a) === form(b);
+
+  /** Der Name selbst oder, wenn es ihn schon gibt, mit dem ersten freien Zusatz. */
+  function freierName(name: string, da: GespeicherteListe[], zusatz: (nr: number) => string) {
+    let frei = name;
+    for (let nr = 1; da.some((l) => gleich(l.name, frei)); nr++) frei = `${name} (${zusatz(nr)})`;
+    return frei;
+  }
+
+  /**
+   * Ändert die Listen, wie sie jetzt gespeichert sind, nicht wie sie hier
+   * gerade stehen. Änderungen laufen nacheinander. `waehle` ist danach gewählt.
+   */
+  const aendere = (aendern: (da: GespeicherteListe[]) => { neu: GespeicherteListe[]; waehle: string | null }) =>
+    nacheinander(`listen:${bereich}`, async () => {
+      const { neu, waehle } = aendern(await ladeListen(bereich));
       listen = await speichereListen(bereich, neu);
       gewaehlt = waehle;
       fehler = null;
-      return vorher;
-    } catch (f) {
-      fehler = fehlertext(f);
-      return null;
-    }
-  }
+    });
 
   async function fertig(abfrage: Abfrage, name: string) {
     const alt = formular?.alt ?? null;
     formular = null;
-    const uebrige = (listen ?? []).filter((l) => l.name !== alt && l.name.toLowerCase() !== name.toLowerCase());
-    await speichere([...uebrige, { ...abfrage, name }], name);
+    let heisst = name;
+    try {
+      await aendere((da) => {
+        const uebrige = da.filter((l) => l.name !== alt);
+        // Eine andere Liste mit diesem Namen wird nie still ersetzt.
+        heisst = freierName(name, uebrige, (nr) => String(nr + 1));
+        return { neu: [...uebrige, { ...abfrage, name: heisst }], waehle: heisst };
+      });
+      if (heisst !== name) z.melde(`Eine Liste „${name}“ gibt es schon. Diese heißt jetzt „${heisst}“.`);
+    } catch (f) {
+      fehler = fehlertext(f);
+    }
   }
 
+  const FEHLT = { art: "liste_fehlt", meldung: "Diese Liste gibt es nicht mehr." };
+
   async function loesche(l: GespeicherteListe) {
-    const vorher = await speichere(
-      (listen ?? []).filter((x) => x !== l),
-      null,
-    );
-    if (!vorher) return;
+    const gilt = dieseAnmeldung();
+    let weg = $state.snapshot(l) as GespeicherteListe;
+    /** Unter diesem Namen steht die Liste gerade da. */
+    let heisst = l.name;
+    const entferne = () =>
+      aendere((da) => {
+        const jetzt = da.find((x) => gleich(x.name, heisst));
+        if (!jetzt) throw FEHLT;
+        weg = { ...jetzt, name: l.name };
+        return { neu: da.filter((x) => x !== jetzt), waehle: null };
+      });
+    try {
+      await entferne();
+    } catch (f) {
+      fehler = fehlertext(f);
+      return;
+    }
+    if (!gilt()) return;
     z.verlauf.merke({
       name: `Liste „${l.name}“ gelöscht`,
-      zurueck: async () => {
-        listen = await speichereListen(bereich, vorher);
-        gewaehlt = l.name;
-      },
-      wieder: async () => {
-        listen = await speichereListen(bereich, vorher.filter((x) => x.name !== l.name));
-        gewaehlt = null;
-      },
+      zurueck: () =>
+        aendere((da) => {
+          // Heißt inzwischen eine andere so, bleiben beide.
+          heisst = freierName(l.name, da, (nr) => (nr === 1 ? "wiederhergestellt" : `wiederhergestellt ${nr}`));
+          return { neu: [...da, { ...weg, name: heisst }], waehle: heisst };
+        }),
+      wieder: entferne,
     });
     z.melde(`Die Liste „${l.name}“ ist gelöscht. Strg+Z holt sie zurück.`);
   }

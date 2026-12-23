@@ -63,9 +63,11 @@
   } from "../lib/kern";
   import { medienbilder } from "../lib/medienbilder";
   import { bereiteVor, einfuegetext, ersteFundstellen, lohntAufbau } from "../lib/einfuegen";
-  import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, textstaende, ZEITFILTER_AN } from "../lib/wiki.svelte";
+  import { artikelseite, artikeltitel, bearbeitungsseite, kategorieseite, ladeUebersicht, stosseLesenAn, stosseTextAn, textstaende, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { ungespeichert } from "../lib/ungespeichert.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
+  import { nacheinander } from "../lib/reihe";
+  import { packeEntwuerfe, zerlegeEntwuerfe } from "../lib/rettung";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istVorn, SCHREIBBEFEHLE, tasteAus, tasteFuer, type Format } from "../lib/tasten";
 
@@ -137,20 +139,31 @@
   // Eine Zeile, deren Zeit der Kern nicht lesen konnte, ist rot markiert (B-29).
   let konflikt = $state(false);
   let gespeichertStand = $state("");
-  let wiederherstellbar = $state<string | null>(null);
-  /** Ein Rettungsentwurf, der zu einer inzwischen geänderten Datei gehört. */
-  let konfliktEntwurf = $state<string | null>(null);
+  /** Rettungsentwürfe, über die noch nicht entschieden ist, der älteste zuerst. Gefragt wird nach dem ersten. */
+  let offene = $state.raw<string[]>([]);
+  /** Passt er zur Datei, lässt er sich einfach wiederherstellen. Hat sich die
+      Datei inzwischen geändert, wird verglichen, verworfen wird nichts. */
+  const passt = $derived(offene.length > 0 && (JSON.parse(offene[0]) as Entwurf).basis === e?.basis);
+  const wiederherstellbar = $derived(passt ? offene[0] : null);
+  const konfliktEntwurf = $derived(passt ? null : (offene[0] ?? null));
   /** Nach „Beide behalten“: die neu angelegte Kopie. */
   let kopie = $state<{ kennung: string; titel: string } | null>(null);
   let merkUhrEntwurf: ReturnType<typeof setTimeout> | undefined;
   /** Hält den ungespeicherten Stand kurz nach der letzten Änderung fest. */
-  function haltefest(jetzt: string) {
+  function haltefest() {
     clearTimeout(merkUhrEntwurf);
-    merkUhrEntwurf = setTimeout(() => void merkeEntwurf(bereich, kennung, jetzt).catch(() => {}), 400);
+    merkUhrEntwurf = setTimeout(() => void rette(), 400);
   }
-  function vergiss() {
+  /**
+   * Hält fest, was jetzt nirgends sonst steht: die Entwürfe, nach denen noch
+   * gefragt wird, und den ungespeicherten Stand. Gibt es beides nicht, ist
+   * auch kein Rettungsentwurf mehr nötig.
+   */
+  async function rette(): Promise<void> {
     clearTimeout(merkUhrEntwurf);
-    void vergissEntwurf(bereich, kennung).catch(() => {});
+    const paket = packeEntwuerfe([...offene, ...(e && stand() !== gespeichertStand ? [stand()] : [])]);
+    const tun = async () => (paket === null ? vergissEntwurf(bereich, kennung) : merkeEntwurf(bereich, kennung, paket));
+    await nacheinander(`entwurf:${bereich}:${kennung}`, tun).catch(() => {});
   }
   /** Der Text eines Entwurfs zum Vergleichen. */
   const textVon = (x: Entwurf) => (x.quelltext !== null && x.quelltext !== undefined ? x.quelltext : x.absaetze.map((a) => a.text).join("\n\n"));
@@ -193,9 +206,8 @@
         const [neu, u] = await Promise.all([ladeEntwurf(bereich, kennung), ladeWikiuebersicht(bereich)]);
         uebersicht = u;
         uebernimm(neu);
+        beginneVerlauf();
         formular = await ladeFormular(bereich, neu.typ);
-        verlauf = [gespeichertStand];
-        schritt = 0;
         // Frühere Fassungen hielten den Entwurf offen im Fenster fest. Er zieht
         // jetzt in den Datenordner um, wo er mitverschlüsselt wird.
         const lokal = localStorage.getItem(ablage);
@@ -207,12 +219,9 @@
             await merkeEntwurf(bereich, kennung, lokal).catch(() => {});
           }
         }
-        if (alt && alt !== gespeichertStand) {
-          // Passt er zur Datei, lässt er sich einfach wiederherstellen. Hat sich
-          // die Datei inzwischen geändert, wird verglichen, verworfen wird nichts.
-          if ((JSON.parse(alt) as Entwurf).basis === neu.basis) wiederherstellbar = alt;
-          else konfliktEntwurf = alt;
-        } else if (alt) vergiss();
+        const alle = zerlegeEntwuerfe(alt);
+        offene = alle.filter((x) => x !== gespeichertStand);
+        if (offene.length < alle.length) void rette();
         // „Leeren und aus Zwischenablage einfügen“ von der Artikelseite.
         const warten = wartendesEinfuegen.get(bearbeitungsseite(bereich, kennung));
         if (warten !== undefined) {
@@ -298,21 +307,26 @@
       if (status === "fehler") break;
     }
     // Wenigstens der Entwurf ist auf dem letzten Stand.
-    if (e) await merkeEntwurf(bereich, kennung, stand()).catch(() => {});
+    if (e) await rette();
     return false;
   }
 
   // Beim Verlassen der Seite und beim Schließen wird noch gespeichert (0.4.7).
-  let verlassen = false;
+  /** Der Stand, mit dem der Artikel in den Papierkorb kam. */
+  let geloeschtBei: string | null = null;
+  /** Der Editor ist zu; Rückgängig wirkt dann auf den gespeicherten Artikel. */
+  let zu = false;
   const abmelden = ungespeichert.melde(getContext<number>("tab") ?? 0, {
     name: () => `Artikel „${e?.titel ?? ""}“`,
-    offen: () => !verlassen && !!e && (status !== "gespeichert" || stand() !== gespeichertStand),
+    offen: () => !!e && stand() !== geloeschtBei && (status !== "gespeichert" || stand() !== gespeichertStand),
     sichere: speichereAlles,
     still: true,
   });
   onDestroy(() => {
+    zu = true;
     abmelden();
     clearTimeout(merkUhrEntwurf);
+    clearTimeout(merkUhr);
   });
 
   async function schreibe(erzwingen: boolean) {
@@ -329,6 +343,7 @@
     try {
       const g = await speichereEntwurf(bereich, last, erzwingen, leise && z.darfVerwalten);
       // Steht hier genau der letzte Schritt, ändert das Speichern nur seine Angaben.
+      if (merkUhr !== undefined && stand() === json) halteSchrittFest(json);
       const imSchritt = verlauf[schritt] === stand();
       e.basis = g.basis;
       // Neue Absätze behalten ihre ID beim nächsten Speichern.
@@ -351,7 +366,8 @@
       fremd = null;
       speicherfehler = null;
       status = stand() === gespeichertStand ? "gespeichert" : "ungespeichert";
-      if (status === "gespeichert") vergiss();
+      if (status === "gespeichert") void rette();
+      stosseLesenAn(bereich);
     } catch (f) {
       status = "fehler";
       konflikt = (f as KernFehler)?.art === "artikel_geaendert";
@@ -374,7 +390,7 @@
       if (status !== "fehler") status = "ungespeichert";
       merkeSchritt(jetzt);
     });
-    haltefest(jetzt);
+    haltefest();
     if (untrack(() => konflikt)) return;
     const uhr = setTimeout(() => void speichere(), 2000);
     return () => clearTimeout(uhr);
@@ -389,18 +405,39 @@
     void speichere();
   }
 
+  /** Holt den Artikel aus der Datei. Hat der Editor inzwischen selbst gespeichert, noch einmal. */
+  async function holeFassung(): Promise<Entwurf> {
+    for (;;) {
+      while (laeuft) await lauf;
+      const vorher = e?.basis;
+      const neu = await ladeEntwurf(bereich, kennung);
+      if (!laeuft && e?.basis === vorher) return neu;
+    }
+  }
+
   async function neuLaden() {
     try {
+      const neu = await holeFassung();
       // Was hier nicht gespeichert ist, geht beim Neuladen nicht verloren: Es
       // steht danach zum Vergleich bereit.
       const mein = e && stand() !== gespeichertStand ? stand() : null;
-      const neu = await ladeEntwurf(bereich, kennung);
       konflikt = false;
       fremd = null;
       speicherfehler = null;
+      if (mein && neu.basis === e?.basis) {
+        // In der Datei steht nichts Neues: Dann geht es hier einfach weiter.
+        status = "ungespeichert";
+        void speichere();
+        return;
+      }
       status = "gespeichert";
       uebernimm(neu);
-      if (mein && mein !== gespeichertStand) konfliktEntwurf = mein;
+      // Schritte von vorher würden die geladene Fassung überschreiben.
+      beginneVerlauf();
+      if (mein && mein !== gespeichertStand) {
+        offene = [...offene, mein];
+        void rette();
+      }
     } catch (f) {
       speicherfehler = fehlertext(f);
     }
@@ -422,28 +459,42 @@
     return () => void ab?.then((f) => f?.()).catch(() => {});
   });
 
-  function dateiBehalten() {
-    konfliktEntwurf = null;
-    vergiss();
+  /** Über den ersten Entwurf ist entschieden. Gibt es noch einen, folgt die Frage danach. */
+  function entschieden() {
+    offene = offene.slice(1);
+    void rette();
   }
 
-  /** Übernimmt den Entwurf auf den Stand der Datei; das nächste Speichern schreibt ihn. */
   /** Einem Entwurf ohne eigene Wahl gilt der Ausschnitt aus der Datei, sofern das Bild dasselbe ist. */
   const ausschnittVon = (alt: Entwurf) => (alt.bildmitte_neu || !e || alt.bild !== e.bild ? {} : { bildmitte: e.bildmitte ?? null });
 
-  function entwurfUebernehmen() {
-    if (!konfliktEntwurf || !e) return;
-    const alt = JSON.parse(konfliktEntwurf) as Entwurf;
-    konfliktEntwurf = null;
-    e = { ...alt, ...ausschnittVon(alt), basis: e.basis, namen: e.namen };
+  /**
+   * Zeigt einen früheren Stand des Editors, und zwar in der Ansicht, in der er
+   * entstand. Im Quelltext stehen Änderungen nur dort, in den Absätzen nur
+   * da: In der anderen Ansicht fehlten sie.
+   */
+  function zeigeStand(alt: Entwurf, dazu: Partial<Entwurf>) {
+    e = { ...alt, ...dazu, basis: e!.basis, namen: e!.namen };
     bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
     tagsText = alt.tags.join(", ");
     namenText = (alt.weitere_namen ?? []).join(", ");
     schlagworteText = (alt.schlagworte ?? []).join(", ");
-    if (alt.quelltext !== null && alt.quelltext !== undefined) {
-      modus = "quelltext";
-      quelltext = alt.quelltext;
-    }
+    const roh = alt.quelltext ?? null;
+    modus = roh === null ? "bloecke" : "quelltext";
+    quelltext = roh ?? bloecke.map((b) => b.text).join("\n\n");
+    const geheim = (alt.geheime_texte ?? []).filter((t) => !geheime.includes(t));
+    if (geheim.length) geheime = [...geheime, ...geheim];
+    aktiv = null;
+  }
+
+  /** Übernimmt den Entwurf auf den Stand der Datei; das nächste Speichern schreibt ihn. */
+  function entwurfUebernehmen() {
+    if (!offene.length || !e) return;
+    const alt = JSON.parse(offene[0]) as Entwurf;
+    // Was gerade dasteht, bleibt als Schritt zum Zurücknehmen.
+    halteSchrittFest(stand());
+    zeigeStand(alt, ausschnittVon(alt));
+    entschieden();
   }
 
   /** Legt den Entwurf als eigenen Artikel mit „(Entwurf)“ im Titel an; die Datei bleibt, wie sie ist. */
@@ -463,28 +514,12 @@
         absaetze: alt.absaetze.map((a) => ({ ...a, id: null })),
         namen: {},
       });
-      konfliktEntwurf = null;
-      vergiss();
+      entschieden();
+      stosseLesenAn(bereich);
       kopie = { kennung: neueKennung, titel };
       ladeUebersicht(bereich).catch(() => {});
     } catch (f) {
       speicherfehler = fehlertext(f);
-    }
-  }
-
-  function stelleWiederHer() {
-    if (!wiederherstellbar) return;
-    const alt = JSON.parse(wiederherstellbar) as Entwurf;
-    wiederherstellbar = null;
-    const namen = e?.namen ?? {};
-    e = { ...alt, ...ausschnittVon(alt), namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
-    tagsText = alt.tags.join(", ");
-    namenText = (alt.weitere_namen ?? []).join(", ");
-    schlagworteText = (alt.schlagworte ?? []).join(", ");
-    if (alt.quelltext !== null) {
-      modus = "quelltext";
-      quelltext = alt.quelltext;
     }
   }
 
@@ -499,6 +534,16 @@
   let merkUhr: ReturnType<typeof setTimeout> | undefined;
   let kannZurueck = $state(false);
   let kannWieder = $state(false);
+
+  /** Der Verlauf beginnt mit dem, was jetzt dasteht. */
+  function beginneVerlauf() {
+    clearTimeout(merkUhr);
+    merkUhr = undefined;
+    verlauf = [stand()];
+    schritt = 0;
+    kannZurueck = false;
+    kannWieder = false;
+  }
 
   /** Hält einen Stand fest, sobald eine Weile nichts geändert wurde. */
   function merkeSchritt(jetzt: string) {
@@ -529,13 +574,7 @@
     // Der Ausschnitt kann schon gespeichert sein: Dann muss auch der alte wieder in die Datei.
     const anders = alt.bild !== e!.bild || JSON.stringify(alt.bildmitte ?? null) !== JSON.stringify(e!.bildmitte ?? null);
     const bildmitte_neu = !!alt.bildmitte_neu || !!e!.bildmitte_neu || anders;
-    e = { ...alt, bildmitte_neu, basis: e!.basis, namen: e!.namen };
-    bloecke = alt.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
-    tagsText = alt.tags.join(", ");
-    namenText = (alt.weitere_namen ?? []).join(", ");
-    schlagworteText = (alt.schlagworte ?? []).join(", ");
-    if (alt.quelltext !== null) quelltext = alt.quelltext;
-    aktiv = null;
+    zeigeStand(alt, { bildmitte_neu });
     // Fingerabdruck und Namen sind die von jetzt: So ist es derselbe Schritt und kein neuer.
     verlauf[schritt] = stand();
     kannZurueck = schritt > 0;
@@ -723,19 +762,37 @@
     aktiv = null;
   }
 
-  /** Wechselt zwischen formatierter Ansicht und Quelltext. */
+  /**
+   * Wechselt zwischen formatierter Ansicht und Quelltext. Der Wechsel ist kein
+   * eigener Schritt: Der jetzige Schritt gilt danach in der neuen Ansicht.
+   */
   async function schalteModus() {
-    if (modus === "bloecke") {
-      // Erst speichern: Schlösser aus den Absätzen gelten auch im Quelltext.
-      aktiv = null;
-      if (!(await speichereAlles())) return;
+    const von = modus;
+    // Erst speichern: Schlösser aus den Absätzen gelten auch im Quelltext, und
+    // auf dem Rückweg bekommt jeder Absatz seine ID.
+    aktiv = null;
+    if (!(await speichereAlles()) || modus !== von) return;
+    if (von === "bloecke") {
       quelltext = bloecke.map((b) => b.text).join("\n\n");
       modus = "quelltext";
-    } else {
-      // Zurück in die Absätze: speichern, damit jeder Absatz seine ID bekommt.
-      if (!(await speichereAlles())) return;
+      verlauf[schritt] = stand();
+      return;
+    }
+    try {
+      let neu = await holeFassung();
+      // Wer inzwischen weitergeschrieben hat, verliert nichts.
+      while (stand() !== gespeichertStand) {
+        if (!(await speichereAlles())) return;
+        neu = await holeFassung();
+      }
+      if (modus !== von) return;
+      const eigene = neu.basis === e?.basis;
       modus = "bloecke";
-      await neuLaden();
+      uebernimm(neu);
+      if (eigene) verlauf[schritt] = stand();
+      else beginneVerlauf();
+    } catch (f) {
+      speicherfehler = fehlertext(f);
     }
   }
 
@@ -856,6 +913,7 @@
       const neu = await legeArtikelAn(bereich, titel, ziel?.typ ?? e.typ, ziel?.unter ?? null);
       merkeAnlegen(neu, titel);
       ladeUebersicht(bereich).catch(() => {});
+      stosseLesenAn(bereich);
       z.melde(`„${titel}“ ist angelegt.`);
       return { kennung: neu, titel } as Kurz;
     } catch (f) {
@@ -870,9 +928,11 @@
       name: `Artikel „${titel}“ angelegt`,
       zurueck: async () => {
         eintrag = await loescheArtikel(bereich, neu);
+        stosseLesenAn(bereich);
       },
       wieder: async () => {
         await holeAusPapierkorb(eintrag);
+        stosseLesenAn(bereich);
       },
     });
   }
@@ -981,9 +1041,44 @@
   /**
    * Setzt nur die Absätze von `von` auf `nach`, die seither unverändert
    * sind. So nimmt Rückgängig genau das Ersetzen zurück, spätere Arbeit bleibt.
+   * Ist der Editor zu, gilt das für den gespeicherten Artikel. Passt nichts
+   * mehr, sagt ein Fehler das: Rückgängig meldet nur, was wirklich geschah.
    */
-  function tauscheTexte(von: Map<number, string>, nach: Map<number, string>) {
-    for (const b of bloecke) if (nach.has(b.schluessel) && von.get(b.schluessel) === b.text) b.text = nach.get(b.schluessel)!;
+  async function tauscheTexte(von: Map<number, string>, nach: Map<number, string>) {
+    const neuerText = (schluessel: number | undefined, text: string) => {
+      const alt = schluessel === undefined ? undefined : von.get(schluessel);
+      return alt !== undefined && alt.trim() === text.trim() && nach.get(schluessel!) !== alt ? nach.get(schluessel!)! : null;
+    };
+    let getauscht = 0;
+    if (!zu && modus === "bloecke") {
+      for (const b of bloecke) {
+        const text = neuerText(b.schluessel, b.text);
+        if (text === null) continue;
+        b.text = text;
+        getauscht++;
+      }
+    } else if (zu) {
+      const nachId = new Map(bloecke.map((b) => [b.id, b.schluessel]));
+      const jetzt = await ladeEntwurf(bereich, kennung);
+      const absaetze = jetzt.absaetze.map((a) => {
+        const text = neuerText(a.id === null ? undefined : nachId.get(a.id), a.text);
+        if (text === null) return a;
+        getauscht++;
+        return { ...a, text };
+      });
+      if (getauscht) {
+        await speichereEntwurf(bereich, { ...jetzt, absaetze }, false, leise && z.darfVerwalten);
+        stosseTextAn(bereich, kennung);
+      }
+    }
+    if (!getauscht) throw ANDERS;
+  }
+  const ANDERS = { art: "seither_geaendert", meldung: "Der Text wurde seither geändert oder steht in einer anderen Ansicht." };
+
+  function tauscheQuelltext(von: string, nach: string) {
+    if (zu) throw { art: "editor_zu", meldung: "Im Quelltext geht das nur, solange der Editor offen ist." };
+    if (modus !== "quelltext" || quelltext !== von) throw ANDERS;
+    quelltext = nach;
   }
 
   function ersetze() {
@@ -999,13 +1094,8 @@
       quelltext = neu;
       z.verlauf.merke({
         name,
-        zurueck: async () => {
-          if (quelltext === neu) quelltext = alt;
-          else z.melde("Der Quelltext wurde seither weiter geändert. Das Ersetzen lässt sich hier nicht mehr allein zurücknehmen.");
-        },
-        wieder: async () => {
-          if (quelltext === alt) quelltext = neu;
-        },
+        zurueck: async () => tauscheQuelltext(neu, alt),
+        wieder: async () => tauscheQuelltext(alt, neu),
       });
       z.melde(`„${wort}“ an ${n === 1 ? "1 Stelle" : `${n} Stellen`} ersetzt. Strg+Z nimmt alles zurück.`);
       return;
@@ -1061,17 +1151,10 @@
     if (!e || !frage) return;
     await speichere();
     if (status !== "gespeichert") return;
-    const nachLaden = async () => {
-      await neuLaden();
-      verlauf = [gespeichertStand];
-      schritt = 0;
-      kannZurueck = false;
-      kannWieder = false;
-    };
     leertSelbst = true;
     try {
       const geleert = await leere(z, bereich, kennung, e.titel);
-      if (geleert) await nachLaden();
+      if (geleert) await neuLaden();
       if (frage.text !== null && (geleert || bloecke.every((b) => b.beitrag || !b.text.trim()))) {
         fuegeAlsHaupttextEin(frage.text);
         // Gleich speichern: Dann nimmt Strg+Z Leeren und Einfügen zusammen
@@ -1087,23 +1170,30 @@
     if (!e) return;
     const titel = e.titel;
     const typ = e.typ;
+    const nachher = () => {
+      ladeUebersicht(bereich).catch(() => {});
+      stosseLesenAn(bereich);
+    };
     try {
       await speichere();
       const eintrag = await loescheArtikel(bereich, kennung);
-      verlassen = true;
+      geloeschtBei = stand();
       localStorage.removeItem(ablage);
       let wieder = eintrag;
       z.verlauf.merke({
         name: `Artikel „${titel}“ gelöscht`,
         zurueck: async () => {
           await holeAusPapierkorb(wieder);
+          geloeschtBei = null;
+          nachher();
         },
         wieder: async () => {
           wieder = await loescheArtikel(bereich, kennung);
+          nachher();
         },
       });
       z.melde(`„${titel}“ liegt im Papierkorb. Strg+Z holt den Artikel zurück.`);
-      ladeUebersicht(bereich).catch(() => {});
+      nachher();
       z.flaeche.zeige(kategorieseite(bereich, typ));
     } catch (f) {
       z.melde(`Der Artikel ließ sich nicht löschen: ${fehlertext(f)}`);
@@ -1160,15 +1250,15 @@
     {#if wiederherstellbar}
       <Hinweis art="warnung">
         Hier gibt es Änderungen, die beim letzten Mal nicht mehr gespeichert wurden.
-        <Knopf art="neben" onclick={stelleWiederHer}>Wiederherstellen</Knopf>
-        <Knopf art="still" onclick={() => ((wiederherstellbar = null), vergiss())}>Verwerfen</Knopf>
+        <Knopf art="neben" onclick={entwurfUebernehmen}>Wiederherstellen</Knopf>
+        <Knopf art="still" onclick={entschieden}>Verwerfen</Knopf>
       </Hinweis>
     {/if}
     {#if konfliktEntwurf && e}
       {@const deiner = JSON.parse(konfliktEntwurf) as Entwurf}
       <section class="vergleich" aria-label="Entwurf vergleichen" data-testid="entwurf-vergleich">
         <p>
-          Hier liegt ein ungespeicherter Entwurf, aber die Datei wurde inzwischen an anderer Stelle geändert. Vergleiche und entscheide, was
+          Hier liegt ein ungespeicherter Entwurf, aber der Artikel wurde inzwischen geändert. Vergleiche und entscheide, was
           bleibt.
         </p>
         <div class="spalten">
@@ -1186,7 +1276,7 @@
           </div>
         </div>
         <div class="reihe">
-          <Knopf art="still" onclick={dateiBehalten}>Datei behalten</Knopf>
+          <Knopf art="still" onclick={entschieden}>Datei behalten</Knopf>
           <Knopf art="neben" onclick={entwurfUebernehmen}>Entwurf übernehmen</Knopf>
           <Knopf art="neben" onclick={beideBehalten}>Beide behalten</Knopf>
         </div>

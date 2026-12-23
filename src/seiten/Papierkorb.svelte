@@ -6,6 +6,7 @@
   import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, holeAusPapierkorb, ladePapierkorb, leerePapierkorb, loescheEndgueltig, type Papierkorbeintrag } from "../lib/kern";
+  import { stosseLesenAn } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -45,6 +46,7 @@
     frage = null;
     try {
       eintraege = await tat();
+      stosseLesenAn();
       await z.ladeBereiche();
       await z.ladeMenue().catch(() => {});
       await z.ladeSchoner().catch(() => {});

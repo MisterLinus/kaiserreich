@@ -27,7 +27,7 @@
     type Kurz,
     type Praesentationsansicht,
   } from "../lib/kern";
-  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite } from "../lib/wiki.svelte";
+  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite, stosseLesenAn } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
   import { ungespeichert as waechter } from "../lib/ungespeichert.svelte";
@@ -442,9 +442,22 @@
     if (!p) return;
     const name = p.name;
     try {
-      const eintrag = await wirfPraesentationWeg(bereich, kennung);
+      let eintrag = await wirfPraesentationWeg(bereich, kennung);
       weggeworfen = true;
-      z.verlauf.merke({ name: `„${name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(() => {}), wieder: async () => {} });
+      z.verlauf.merke({
+        name: `„${name}“ in den Papierkorb gelegt`,
+        zurueck: async () => {
+          await holeAusPapierkorb(eintrag);
+          weggeworfen = false;
+          stosseLesenAn(bereich);
+        },
+        wieder: async () => {
+          eintrag = await wirfPraesentationWeg(bereich, kennung);
+          weggeworfen = true;
+          stosseLesenAn(bereich);
+        },
+      });
+      stosseLesenAn(bereich);
       z.melde(`„${name}“ liegt im Papierkorb.`);
       z.flaeche.zeige(praesentationenseite(bereich));
     } catch (f) {
@@ -492,10 +505,19 @@
   const notizfolie = $derived(p?.art === "pptx" ? lage.folie : null);
   const hierNotizen = $derived((leseecken[bereich]?.notiz ?? []).filter((n) => n.praesentation === kennung && (n.folie ?? null) === notizfolie));
 
-  async function speichereFolienNotiz(e: SubmitEvent) {
-    e.preventDefault();
+  // Eine angefangene Notiz speichert die App beim Verlassen von selbst; nur „Abbrechen“ verwirft sie.
+  const notizAbmelden = waechter.melde(getContext<number>("tab") ?? 0, {
+    name: () => "Deine Notiz zu einer Präsentation",
+    offen: () => !!notizText.trim(),
+    sichere: speichereFolienNotiz,
+    still: true,
+  });
+  onDestroy(notizAbmelden);
+
+  /** Liefert, ob die Notiz gespeichert ist. */
+  async function speichereFolienNotiz(): Promise<boolean> {
     const text = notizText.trim();
-    if (!text) return;
+    if (!text) return true;
     const neu = { id: "", artikel: "", praesentation: kennung, folie: notizfolie, text, fuer_admin: z.schutz?.spieler ? !nurFuerMich : false, geaendert: new Date().toISOString() };
     const aendern = (ecke: import("../lib/kern").LeseEcke) => ({ ...ecke, notiz: [...(ecke.notiz ?? []), neu] });
     try {
@@ -504,8 +526,10 @@
       notizOffen = false;
       notizText = "";
       z.melde("Die Notiz liegt in deiner Lese-Ecke.");
+      return true;
     } catch (f) {
       z.melde(`Die Notiz ließ sich nicht speichern: ${fehlertext(f)}`);
+      return false;
     }
   }
 </script>
@@ -544,13 +568,13 @@
 
   {#if fehler}<Hinweis art="warnung">{fehler}</Hinweis>{/if}
   {#if notizOffen && p}
-    <form class="folienotiz" onsubmit={speichereFolienNotiz} aria-label="Notiz zur Folie">
+    <form class="folienotiz" onsubmit={(e) => (e.preventDefault(), void speichereFolienNotiz())} aria-label="Notiz zur Folie">
       <label class="klein" for="folienotiz-text">{notizfolie === null ? `Notiz zu „${p.name}“` : `Notiz zu Folie ${notizfolie + 1}`}, sie kommt in deine Lese-Ecke</label>
       <textarea id="folienotiz-text" bind:value={notizText} rows="3" placeholder="Deine Notiz …"></textarea>
       <div class="reihe">
         {#if z.schutz?.spieler}<label class="haken klein"><input type="checkbox" bind:checked={nurFuerMich} /> Nur für mich</label>{/if}
         <Knopf art="haupt" type="submit" disabled={!notizText.trim()}>In die Lese-Ecke</Knopf>
-        <Knopf art="still" onclick={() => (notizOffen = false)}>Abbrechen</Knopf>
+        <Knopf art="still" onclick={() => ((notizOffen = false), (notizText = ""))}>Abbrechen</Knopf>
       </div>
       {#if hierNotizen.length}
         <ul class="hiernotizen klein">

@@ -482,7 +482,11 @@ jeder Änderung in `entwuerfe/<Bereich-Kennung>/<Artikel-Kennung>.json` fest:
 den ganzen Stand des Editors als JSON, samt dem Fingerabdruck der Datei, auf
 die er sich bezieht (`basis`). Ist die Verschlüsselung an, ist auch diese
 Datei verschlüsselt. Sie verschwindet erst, wenn das Speichern geklappt hat
-oder du den Entwurf verwirfst; scheitert das Speichern, bleibt sie. Ältere
+oder du den Entwurf verwirfst; scheitert das Speichern, bleibt sie. Steht
+beim Öffnen noch die Frage nach einem früheren Entwurf offen, bleibt er, bis du
+entschieden hast (0.4.9): Was du inzwischen schreibst, kommt in derselben Datei
+unter `weitere` dazu, einer Liste von Entwürfen. Der älteste steht immer vorn,
+so wie sonst der einzelne, und nach ihm wird zuerst gefragt. Ältere
 Entwürfe als 30 Tage räumt die App beim Öffnen des Editors weg. Passt ein
 Entwurf nicht mehr zur Datei, weil sie inzwischen geändert wurde, zeigt der
 Editor beide nebeneinander: „Datei behalten“, „Entwurf übernehmen“ oder „Beide
@@ -1038,6 +1042,10 @@ ihn aus.
 
 Als eigene Ansicht gespeicherte Listen stehen in `listen.toml` im
 Arbeitsbereich, je Liste ein `[[liste]]` mit `name` und denselben Angaben.
+Jeder Name kommt nur einmal vor, Groß, Klein und Akzente zählen dabei nicht.
+Holt Rückgängig eine Liste zurück, deren Name inzwischen vergeben ist, bleiben
+beide: Die zurückgeholte bekommt den Zusatz „(wiederhergestellt)“. Eine neue
+oder umbenannte Liste bekommt in dem Fall eine Nummer, etwa „Orden (2)“.
 
 Familien und Organisationen zeigen unten ihre Mitglieder: alle Artikel, die
 über ein Verweisfeld auf sie zeigen, mit Feld, Rolle und Zeit.
