@@ -22,6 +22,7 @@
     type LeseEcke,
   } from "../lib/kern";
   import { aendereLeseecke, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { UNVERAENDERT } from "../lib/reihe";
   import { ordneNachGenerationen } from "../lib/stammbaum";
   import { ladeUebersicht } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -109,7 +110,11 @@
         name: `Familien für ${zahl(personen.length)} Personen eingelesen`,
         zurueck: async () => {
           await zuruecknehmen(protokoll);
-          if (eckeVorher) await setzeLeseecke(bereich, eckeVorher);
+          // Die Familien sind zurück, auch wenn der Prüfordner inzwischen anders aussieht.
+          if (eckeVorher)
+            await setzeLeseecke(bereich, eckeVorher).catch((f) => {
+              if (f !== UNVERAENDERT) throw f;
+            });
           await ladeUebersicht(bereich);
         },
         wieder: async () => {

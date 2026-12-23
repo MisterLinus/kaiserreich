@@ -6,7 +6,7 @@
   import Zeichen from "../design/Zeichen.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { fehlertext, type LeseEcke } from "../lib/kern";
-  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
   import { Notizfeld } from "../lib/notizfeld.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -40,7 +40,7 @@
       z.verlauf.merke({
         name,
         zurueck: () => setzeLeseecke(welt, vorher),
-        wieder: () => aendereLeseecke(welt, aendern).then(() => {}),
+        wieder: () => wiederholeLeseecke(welt, vorher),
       });
       if (meldung) z.melde(meldung);
       return true;

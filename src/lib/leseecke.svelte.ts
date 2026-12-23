@@ -3,7 +3,7 @@
 // denselben Stand. Jede Änderung wird sofort gespeichert und lässt sich mit
 // Strg+Z zurücknehmen.
 import { anmelderunde, dieseAnmeldung } from "./anmelderunde";
-import { nacheinander } from "./reihe";
+import { nacheinander, UNVERAENDERT } from "./reihe";
 import { ladeGrosseLeseEcke, ladeLeseEcke, speichereLeseEcke, type Bereichsecke, type LeseEcke, type Leseansicht } from "./kern";
 
 export const leseecken = $state<Record<string, Leseansicht>>({});
@@ -102,7 +102,7 @@ export function mitNotiz(e: LeseEcke, neu: Notiz): LeseEcke {
 const gleich = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Was seit `von` unverändert ist, wird zu `nach`; Späteres bleibt. Nach Schlüssel. */
-function liste<T>(jetzt: T[] = [], von: T[] = [], nach: T[] = [], schluessel: (x: T) => string): T[] {
+function liste<T>(jetzt: T[] = [], von: T[] = [], nach: T[] = [], schluessel: (x: T) => string, inhalt: (x: T) => unknown = (x) => x): T[] {
   const alt = new Map(von.map((x) => [schluessel(x), x]));
   const ziel = new Map(nach.map((x) => [schluessel(x), x]));
   const aus: T[] = [];
@@ -110,12 +110,16 @@ function liste<T>(jetzt: T[] = [], von: T[] = [], nach: T[] = [], schluessel: (x
   for (const x of jetzt) {
     const k = schluessel(x);
     gesehen.add(k);
-    if (!gleich(x, alt.get(k))) aus.push(x);
+    const davor = alt.get(k);
+    if (davor === undefined || !gleich(inhalt(x), inhalt(davor))) aus.push(x);
     else if (ziel.has(k)) aus.push(ziel.get(k)!);
   }
   for (const [k, x] of ziel) if (!gesehen.has(k) && !alt.has(k)) aus.push(x);
   return aus;
 }
+
+/** Der Kern stempelt eine zurückgeholte Notiz neu. Sie ist trotzdem dieselbe. */
+const ohneZeit = (n: Notiz) => ({ ...n, geaendert: null });
 
 /**
  * Nimmt genau eine Änderung zurück: Nur was seither niemand angefasst hat,
@@ -133,23 +137,36 @@ export function nimmZurueck(jetzt: LeseEcke, von: LeseEcke, nach: LeseEcke): Les
     favoriten: liste(jetzt.favoriten, von.favoriten, nach.favoriten, (k) => k),
     spitznamen,
     ordner: liste(jetzt.ordner, von.ordner, nach.ordner, (o) => o.name),
-    notiz: liste(jetzt.notiz, von.notiz, nach.notiz, (n) => n.id || `${n.artikel}|${n.text}`),
+    notiz: liste(jetzt.notiz, von.notiz, nach.notiz, (n) => n.id || `${n.artikel}|${n.text}`, ohneZeit),
   };
 }
 
 /**
- * Setzt einen früheren Stand wieder ein (für Strg+Z). Kommt der Stand von
- * `aendereLeseecke`, wird nur diese eine Änderung zurückgenommen.
+ * Bringt die Lese-Ecke von einem Stand zu einem anderen, ohne Späteres
+ * anzufassen. Ändert sich dabei nichts, ist das ein Fehler und kein Erfolg.
  */
-export function setzeLeseecke(bereich: string, stand: LeseEcke): Promise<void> {
+function wechsle(bereich: string, von: LeseEcke | undefined, nach: LeseEcke): Promise<void> {
   const runde = anmelderunde();
   return nacheinander(inEcke(bereich), async () => {
     pruefeRunde(runde);
-    const nach = danach.get(stand);
-    const ziel = nach ? nimmZurueck(rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich))), nach, stand) : stand;
+    let ziel = nach;
+    if (von) {
+      const jetzt = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
+      ziel = nimmZurueck(jetzt, von, nach);
+      if (gleich(ziel, nimmZurueck(jetzt, jetzt, jetzt))) throw UNVERAENDERT;
+    }
     pruefeRunde(runde);
     const neu = await speichereLeseEcke(bereich, ziel);
     pruefeRunde(runde);
     uebernimm(bereich, neu);
   });
 }
+
+/**
+ * Setzt einen früheren Stand wieder ein (für Strg+Z). Kommt der Stand von
+ * `aendereLeseecke`, wird nur diese eine Änderung zurückgenommen.
+ */
+export const setzeLeseecke = (bereich: string, stand: LeseEcke) => wechsle(bereich, danach.get(stand), stand);
+
+/** Wiederholt die Änderung, vor der `stand` galt. Eine Notiz behält dabei ihre Kennung. */
+export const wiederholeLeseecke = (bereich: string, stand: LeseEcke) => wechsle(bereich, stand, danach.get(stand) ?? stand);

@@ -31,6 +31,7 @@
     wandlePlatzhalter,
     type Baumansicht,
     type Baumknoten,
+    type Baumperson,
     type Baumpfeil,
     type Baumverbindung,
     type Freigabe,
@@ -43,7 +44,7 @@
   import { PERSON_H, RAHMEN_B, RAHMEN_H, baumMarken, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, rasteEin, umriss, type Hilfslinie } from "../lib/stammbaum";
   import { artikelseite, artikeltitel, ladeUebersicht, stammbaumseite, uebersichten } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
-  import { nacheinander } from "../lib/reihe";
+  import { nacheinander, UNVERAENDERT } from "../lib/reihe";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -387,7 +388,14 @@
 
   /** Alles, was diesen Baum ändert, läuft nacheinander, auch Rückgängig. Danach zeigt die Seite den neuen Stand. */
   const reihe = $derived(`stammbaum:${bereich}:${kennung}`);
-  const inReihe = (arbeit: () => Promise<unknown>) => nacheinander(reihe, () => arbeit().then(lade));
+  /** Nimmt einen Schritt zurück oder wiederholt ihn. Ändert sich dabei nichts, ist das ein Fehler und kein Erfolg. */
+  const inReihe = (arbeit: () => Promise<unknown>) =>
+    nacheinander(reihe, async () => {
+      const davor = JSON.stringify(await ladeStammbaum(bereich, kennung));
+      await arbeit();
+      await lade();
+      if (!fehler && JSON.stringify(baum) === davor) throw UNVERAENDERT;
+    });
 
   /**
    * `tun` liefert `false`, wenn es nichts zu ändern gab: Dann entsteht kein
@@ -462,7 +470,8 @@
     const frei = (baum?.personen ?? []).filter((p) => Math.abs(p.y - m.y) < 100).length;
     await aendereBaum(name ? "Platzhalter angelegt" : "Person aufgenommen", (b) => ({
       ...b,
-      personen: [...(b.personen ?? []).filter((p) => p.id !== id), { id, name, x: Math.round(m.x + (frei % 4) * 30), y: Math.round(m.y + (frei % 4) * 30) }],
+      // Hat ein anderes Fenster die Person schon aufgenommen, bleibt sie, wie sie ist.
+      personen: b.personen?.some((p) => p.id === id) ? b.personen : [...(b.personen ?? []), { id, name, x: Math.round(m.x + (frei % 4) * 30), y: Math.round(m.y + (frei % 4) * 30) }],
     }));
   }
 
@@ -512,7 +521,12 @@
   function ordne() {
     if (!baum) return;
     const neu = new Map(ordneNachGenerationen($state.snapshot(baum.roh.personen ?? []), baum.linien).map((p) => [p.id, p]));
-    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map((p) => neu.get(p.id) ?? p) })).then(() => requestAnimationFrame(() => einpassen()));
+    // Nur der Platz kommt aus der Anzeige. Namen und Rahmen kann ein anderes Fenster inzwischen geändert haben.
+    const anPlatz = (p: Baumperson) => {
+      const da = neu.get(p.id);
+      return da ? { ...p, x: da.x, y: da.y } : p;
+    };
+    void aendereBaum("Nach Generationen geordnet", (b) => ({ ...b, personen: (b.personen ?? []).map(anPlatz) })).then(() => requestAnimationFrame(() => einpassen()));
   }
 
   function waehleStandard(r: string | null) {

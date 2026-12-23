@@ -255,6 +255,49 @@ describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
     vi.mocked(ladeStammbaum).mockImplementation(async () => stammansicht());
   });
 
+  it("ordnet nach Generationen, ohne fremde Namen und Rahmen zu überschreiben", async () => {
+    datei.stamm = structuredClone(anfang);
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await screen.findByText("Bote");
+    datei.stamm = { ...structuredClone(anfang), personen: [anfang.personen[0], { id: "platz-b", name: "Botin", rahmen: "gold", x: 700, y: 900 }] };
+    await fireEvent.click(screen.getByRole("button", { name: "Nach Generationen ordnen" }));
+    await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
+    const botin = () => (datei.stamm as Stammbaum).personen?.find((p) => p.id === "platz-b");
+    expect(botin()).toMatchObject({ name: "Botin", rahmen: "gold" });
+    expect(botin()?.y, "geordnet ist trotzdem").not.toBe(900);
+    await z.verlauf.zurueck();
+    expect(botin()).toEqual({ id: "platz-b", name: "Botin", rahmen: "gold", x: 700, y: 900 });
+  });
+
+  it("meldet keinen Erfolg, wenn Rückgängig oder Wiederholen nichts ändert", async () => {
+    datei.stamm = structuredClone(anfang);
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await screen.findByText("Bote");
+    const setze = async (t: string) => {
+      const schon = z.verlauf.getan.length;
+      await fireEvent.change(screen.getByRole("combobox", { name: "Schriftgröße im Baum" }), { target: { value: t } });
+      await waitFor(() => expect(z.verlauf.getan).toHaveLength(schon + 1));
+    };
+    await setze("140");
+    datei.stamm = { ...(datei.stamm as Stammbaum), textgroesse: 120 };
+    await z.zurueck();
+    expect((datei.stamm as Stammbaum).textgroesse).toBe(120);
+    expect(z.notiz).toBeNull();
+    expect(z.meldung).toMatch(/ließ sich nicht rückgängig machen/);
+
+    await setze("140");
+    await z.zurueck();
+    expect(z.notiz, "ein echter Schritt meldet Erfolg").toMatch(/^Rückgängig gemacht/);
+    expect((datei.stamm as Stammbaum).textgroesse).toBe(120);
+    datei.stamm = { ...(datei.stamm as Stammbaum), textgroesse: 160 };
+    z.notiz = z.meldung = null;
+    await z.wiederhole();
+    expect(z.notiz).toBeNull();
+    expect(z.meldung).toMatch(/ließ sich nicht wiederholen/);
+  });
+
   it("speichert nichts, wenn sich der Baum nicht lesen lässt", async () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
@@ -295,6 +338,24 @@ describe("Rückgängig im Historikbaum", () => {
     void fireEvent.keyDown(balken, { key: "ArrowRight" });
     await waitFor(() => expect(z.verlauf.getan).toHaveLength(2));
     expect((datei.historik as Historikbaum).zeilen![0].von).toBe(800);
+  });
+
+  it("meldet keinen Erfolg, wenn der neue Balken schon woanders entfernt wurde", async () => {
+    // Die Reihe ist noch nicht festgeschrieben: Auch das zählt nicht als Änderung.
+    const reich = { id: "zeile-reich", name: "Reich", von: 0, bis: 4000 };
+    datei.historik = { zeilen: [reich] };
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "historik:w:hist00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Balken" }));
+    await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
+    const da = datei.historik as Historikbaum;
+    datei.historik = { ...da, zeilen: da.zeilen!.filter((x) => x.id === "zeile-reich") };
+    z.notiz = null;
+    await z.zurueck();
+    expect((datei.historik as Historikbaum).zeilen?.map((x) => x.id)).toEqual(["zeile-reich"]);
+    expect(z.notiz).toBeNull();
+    expect(z.meldung).toMatch(/ließ sich nicht rückgängig machen/);
   });
 
   it("nimmt einen neuen Balken wieder weg", async () => {

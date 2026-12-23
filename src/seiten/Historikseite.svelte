@@ -62,7 +62,7 @@
   import { tick } from "svelte";
   import { artikelseite, artikeltitel } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
-  import { nacheinander } from "../lib/reihe";
+  import { nacheinander, UNVERAENDERT } from "../lib/reihe";
   import { holeZustand } from "../lib/zustand.svelte";
 
   type Props = {
@@ -309,6 +309,21 @@
   }
   const speichere = (b: Historikbaum) => speichereHistorikbaum(bereich, kennung, b);
 
+  /**
+   * Nimmt einen Schritt zurück oder wiederholt ihn. Ist danach nichts anders zu
+   * sehen, ist das ein Fehler. Eine Reihe, die nur festgeschrieben wird, zählt nicht.
+   */
+  const nimm = (schritt: () => { von: Historikbaum; nach: Historikbaum }) =>
+    inReihe(async () => {
+      const sichtbar = () => JSON.stringify(baum && { ...baum, roh: mitReihen(baum.roh, baum.zeilen) });
+      const jetzt = await jetzigerBaum();
+      const davor = sichtbar();
+      const { von, nach } = schritt();
+      await speichere(nimmHistorikSchrittZurueck(jetzt, von, nach));
+      await lade();
+      if (!fehler && sichtbar() === davor) throw UNVERAENDERT;
+    });
+
   /** Ändert den Baum, wie er jetzt in der Datei steht: Die Anzeige kann älter sein. */
   async function aendere(name: string, aendern: (b: Historikbaum) => Historikbaum) {
     if (!baum || probe) return;
@@ -323,8 +338,8 @@
         if (gilt())
           z.verlauf.merke({
             name,
-            zurueck: () => inReihe(async () => speichere(nimmHistorikSchrittZurueck(await jetzigerBaum(), nachher, vorher)).then(lade)),
-            wieder: () => inReihe(async () => speichere(nimmHistorikSchrittZurueck(await jetzigerBaum(), vorher, nachher)).then(lade)),
+            zurueck: () => nimm(() => ({ von: nachher, nach: vorher })),
+            wieder: () => nimm(() => ({ von: vorher, nach: nachher })),
           });
         // Der Kern lässt leere Angaben weg. Verglichen wird später mit dem,
         // was wirklich in der Datei steht.

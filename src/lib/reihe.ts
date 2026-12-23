@@ -3,6 +3,9 @@
 // schnellen Klicks nichts verloren.
 import { anmelderunde } from "./anmelderunde";
 
+/** Ein Schritt ließ sich nicht zurücknehmen oder wiederholen, weil sich dabei nichts geändert hat. */
+export const UNVERAENDERT = { art: "unveraendert", meldung: "Es hat sich nichts geändert, denn die Stelle wurde inzwischen anders bearbeitet." };
+
 const reihen = new Map<string, Promise<unknown>>();
 
 /** Führt `arbeit` aus, sobald alles davor mit demselben Schlüssel fertig ist. */

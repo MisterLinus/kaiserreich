@@ -7,7 +7,7 @@
   import Artikelwahl from "./Artikelwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, type Kurz, type LeseEcke, type Leseordner } from "../lib/kern";
-  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { Notizfeld } from "../lib/notizfeld.svelte";
   import { artikelseite, praesentationsseite } from "../lib/wiki.svelte";
@@ -77,7 +77,7 @@
     try {
       const vorher = await aendereLeseecke(welt, aendern);
       if (!gilt()) return true;
-      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(welt, vorher), wieder: () => aendereLeseecke(welt, aendern).then(() => {}) });
+      z.verlauf.merke({ name, zurueck: () => setzeLeseecke(welt, vorher), wieder: () => wiederholeLeseecke(welt, vorher) });
       if (meldung) z.melde(meldung);
       return true;
     } catch (f) {

@@ -161,9 +161,34 @@
    */
   async function rette(): Promise<void> {
     clearTimeout(merkUhrEntwurf);
+    // Solange unbekannt ist, was in der Rettungsdatei steht, wird sie nicht überschrieben.
+    if (rettungUnlesbar && !(await leseRettung())) return;
     const paket = packeEntwuerfe([...offene, ...(e && stand() !== gespeichertStand ? [stand()] : [])]);
     const tun = async () => (paket === null ? vergissEntwurf(bereich, kennung) : merkeEntwurf(bereich, kennung, paket));
     await nacheinander(`entwurf:${bereich}:${kennung}`, tun).catch(() => {});
+  }
+  /** Die Rettungsdatei ließ sich nicht lesen. */
+  let rettungUnlesbar = $state(false);
+  /** Schaut nach früheren Rettungsentwürfen. Liefert, ob sich die Datei lesen ließ. */
+  async function leseRettung(): Promise<boolean> {
+    try {
+      // Frühere Fassungen hielten den Entwurf offen im Fenster fest. Er zieht
+      // jetzt in den Datenordner um, wo er mitverschlüsselt wird.
+      let alt = await holeEntwurf(bereich, kennung);
+      const lokal = localStorage.getItem(ablage);
+      if (lokal) {
+        localStorage.removeItem(ablage);
+        if (!alt) {
+          alt = lokal;
+          await merkeEntwurf(bereich, kennung, lokal).catch(() => {});
+        }
+      }
+      offene = [...new Set([...zerlegeEntwuerfe(alt), ...offene])];
+      rettungUnlesbar = false;
+    } catch {
+      rettungUnlesbar = true;
+    }
+    return !rettungUnlesbar;
   }
   /** Der Text eines Entwurfs zum Vergleichen. */
   const textVon = (x: Entwurf) => (x.quelltext !== null && x.quelltext !== undefined ? x.quelltext : x.absaetze.map((a) => a.text).join("\n\n"));
@@ -204,24 +229,16 @@
     untrack(async () => {
       try {
         const [neu, u] = await Promise.all([ladeEntwurf(bereich, kennung), ladeWikiuebersicht(bereich)]);
+        // Erst nach dem Rettungsentwurf schauen, dann lässt sich schreiben:
+        // Sonst könnte das erste Getippte ihn ersetzen.
+        await leseRettung();
         uebersicht = u;
         uebernimm(neu);
         beginneVerlauf();
-        formular = await ladeFormular(bereich, neu.typ);
-        // Frühere Fassungen hielten den Entwurf offen im Fenster fest. Er zieht
-        // jetzt in den Datenordner um, wo er mitverschlüsselt wird.
-        const lokal = localStorage.getItem(ablage);
-        let alt = await holeEntwurf(bereich, kennung).catch(() => null);
-        if (lokal) {
-          localStorage.removeItem(ablage);
-          if (!alt) {
-            alt = lokal;
-            await merkeEntwurf(bereich, kennung, lokal).catch(() => {});
-          }
-        }
-        const alle = zerlegeEntwuerfe(alt);
+        const alle = offene;
         offene = alle.filter((x) => x !== gespeichertStand);
         if (offene.length < alle.length) void rette();
+        formular = await ladeFormular(bereich, neu.typ);
         // „Leeren und aus Zwischenablage einfügen“ von der Artikelseite.
         const warten = wartendesEinfuegen.get(bearbeitungsseite(bereich, kennung));
         if (warten !== undefined) {
@@ -1247,6 +1264,9 @@
       />
     {/if}
 
+    {#if rettungUnlesbar}
+      <Hinweis art="warnung">Der Rettungsentwurf dieses Artikels lässt sich gerade nicht lesen. Er bleibt liegen; bis dahin hält die App keinen neuen fest. Gespeichert wird wie sonst.</Hinweis>
+    {/if}
     {#if wiederherstellbar}
       <Hinweis art="warnung">
         Hier gibt es Änderungen, die beim letzten Mal nicht mehr gespeichert wurden.

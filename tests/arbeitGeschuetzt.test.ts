@@ -51,7 +51,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   }),
 }));
 
-import { ladeEntwurf, speichereEntwurf, speichereLeseEcke } from "../src/lib/kern";
+import { holeEntwurf, ladeEntwurf, ladeFormular, speichereEntwurf, speichereLeseEcke } from "../src/lib/kern";
 import LeseeckeArtikel from "../src/ansichten/LeseeckeArtikel.svelte";
 import Leseeckeinhalt from "../src/ansichten/Leseeckeinhalt.svelte";
 import { vergissLeseecken } from "../src/lib/leseecke.svelte";
@@ -244,6 +244,42 @@ describe("Rettungsentwurf", () => {
   }, 15000);
 });
 
+describe("Rettungsentwurf beim Öffnen", () => {
+  const gerettet = () => JSON.stringify({ ...lies(), absaetze: [{ id: "a1", text: "Gerettet.", nur_spielleitung: false }] });
+  const oeffne = async () => {
+    const r = render(MitSeite, { zustand: zustand(EDITOR), seite: EDITOR });
+    await within(r.container).findByRole("textbox", { name: "Titel" });
+  };
+
+  it("wird nicht ersetzt, wenn man schreibt, bevor alles geladen ist", async () => {
+    ablage.rettung = gerettet();
+    vi.mocked(ladeFormular).mockImplementationOnce(() => warte(900).then(() => ({ felder: [], staende: [] }) as never));
+    await oeffne();
+    await tippe("Schnell getippt");
+    await warte(600);
+    expect(ablage.rettung).toContain("Gerettet.");
+    expect(ablage.rettung).toContain("Schnell getippt");
+    expect(screen.getByText(/nicht mehr gespeichert wurden/)).toBeTruthy();
+  });
+
+  it("bleibt liegen, solange sich seine Datei nicht lesen lässt, und wird danach angeboten", async () => {
+    ablage.rettung = gerettet();
+    const gesperrt = { meldung: "Die Datei ist gesperrt." };
+    vi.mocked(holeEntwurf).mockRejectedValueOnce(gesperrt).mockRejectedValueOnce(gesperrt);
+    await oeffne();
+    expect(screen.getByText(/lässt sich gerade nicht lesen/)).toBeTruthy();
+    await tippe("Eins");
+    await warte(600);
+    expect(ablage.rettung).toBe(gerettet());
+    await tippe("Zwei");
+    await warte(600);
+    expect(ablage.rettung).toContain("Gerettet.");
+    expect(ablage.rettung).toContain("Zwei");
+    expect(screen.queryByText(/lässt sich gerade nicht lesen/)).toBeNull();
+    expect(screen.getByText(/nicht mehr gespeichert wurden/)).toBeTruthy();
+  });
+});
+
 describe("Suchen und Ersetzen", () => {
   async function ersetze(z: Zustand) {
     z.ersetzenRuf++;
@@ -423,14 +459,56 @@ describe("Angefangene Notizen", () => {
 });
 
 describe("Eine angefangene Notiz zu einer Präsentation", () => {
-  it("speichert die App beim Verlassen still", async () => {
+  const notizen = () => ((ablage.ecke as LeseEcke).notiz ?? []).map((n) => n.text);
+  const feld = () => screen.getByPlaceholderText("Deine Notiz …") as HTMLTextAreaElement;
+  async function schreibeNotiz(wert: string) {
     const seite = "praesentation:w:karte001";
-    render(MitSeite, { zustand: zustand(seite), seite });
+    const z = zustand(seite);
+    const r = render(MitSeite, { zustand: z, seite });
     await waitFor(() => expect((knopf("Notiz") as HTMLButtonElement).disabled).toBe(false));
     await fireEvent.click(knopf("Notiz"));
-    await fireEvent.input(screen.getByPlaceholderText("Deine Notiz …"), { target: { value: "Halb fertig" } });
+    await fireEvent.input(feld(), { target: { value: wert } });
+    return { z, ...r };
+  }
+
+  it("speichert die App beim Verlassen still", async () => {
+    await schreibeNotiz("Halb fertig");
     expect(await ungespeichert.pruefe()).toBe(true);
-    expect((ablage.ecke as LeseEcke).notiz?.map((n) => n.text)).toEqual(["Halb fertig"]);
+    expect(notizen()).toEqual(["Halb fertig"]);
+  });
+
+  it("speichert die App nur einmal, wenn man gleich nach dem Knopf geht", async () => {
+    const { unmount } = await schreibeNotiz("Einmal");
+    const sofort = vi.mocked(speichereLeseEcke).getMockImplementation()!;
+    vi.mocked(speichereLeseEcke).mockImplementation(async (b, e) => (await warte(20), sofort(b, e)));
+    await fireEvent.click(knopf("In die Lese-Ecke"));
+    expect(await ungespeichert.pruefe()).toBe(true);
+    unmount();
+    await warte(60);
+    expect(notizen()).toEqual(["Einmal"]);
+  });
+
+  it("ist auch gespeichert, wenn die Seite einfach verschwindet, nach „Abbrechen“ aber nicht", async () => {
+    const { unmount } = await schreibeNotiz("Unterwegs");
+    unmount();
+    await waitFor(() => expect(notizen()).toEqual(["Unterwegs"]));
+    const zweite = await schreibeNotiz("Doch nicht");
+    await fireEvent.click(knopf("Abbrechen"));
+    zweite.unmount();
+    await warte(20);
+    expect(notizen()).toEqual(["Unterwegs"]);
+  });
+
+  it("bleibt stehen, wenn man das Feld zuklappt oder das Speichern scheitert", async () => {
+    const { z } = await schreibeNotiz("Lange Gedanken");
+    await fireEvent.click(knopf("Notiz"));
+    expect(screen.queryByPlaceholderText("Deine Notiz …")).toBeNull();
+    await fireEvent.click(knopf("Notiz"));
+    expect(feld().value).toBe("Lange Gedanken");
+    vi.mocked(speichereLeseEcke).mockRejectedValueOnce({ meldung: "Die Datei ist gesperrt." });
+    await fireEvent.click(knopf("In die Lese-Ecke"));
+    await waitFor(() => expect(z.notiz).toMatch(/gesperrt/));
+    expect(feld().value).toBe("Lange Gedanken");
   });
 });
 
