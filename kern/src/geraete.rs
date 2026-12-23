@@ -147,6 +147,69 @@ fn ab_wurzel(pfad: &Path) -> String {
     pfad.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
 }
 
+/// Die Ordner dieses Geräts in ihrer eigenen Schreibweise. Heißt ein Ordner
+/// anderswo „npc“ und hier „NPC“, ist es derselbe: Windows trennt sie nicht.
+struct Ordnernamen<'a> {
+    wurzel: &'a Path,
+    /// Je Ordner die Namen der Ordner darin.
+    darin: BTreeMap<String, Vec<String>>,
+    /// Schon übersetzte Ordner.
+    fertig: BTreeMap<String, String>,
+}
+
+impl<'a> Ordnernamen<'a> {
+    fn neu(wurzel: &'a Path) -> Self {
+        Self { wurzel, darin: BTreeMap::new(), fertig: BTreeMap::new() }
+    }
+
+    /// Der Ordner, wie er hier heißt. Gibt es ihn hier noch nicht, gilt die
+    /// erste Schreibweise, nach der gefragt wurde.
+    fn ordner(&mut self, ordner: &str) -> String {
+        if let Some(f) = self.fertig.get(ordner) {
+            return f.clone();
+        }
+        let mut hier = String::new();
+        for teil in ordner.split('/') {
+            let namen = self.darin.entry(hier.clone()).or_insert_with(|| {
+                let da = std::fs::read_dir(self.wurzel.join(&hier)).into_iter().flatten().flatten();
+                da.filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+            });
+            let klein = teil.to_lowercase();
+            let name = match namen.iter().find(|n| *n == teil).or_else(|| namen.iter().find(|n| n.to_lowercase() == klein)) {
+                Some(n) => n.clone(),
+                None => {
+                    namen.push(teil.to_string());
+                    teil.to_string()
+                }
+            };
+            hier = if hier.is_empty() { name } else { format!("{hier}/{name}") };
+        }
+        self.fertig.insert(ordner.to_string(), hier.clone());
+        hier
+    }
+
+    /// Stellt die Pfade auf die Ordner dieses Geräts um; der Dateiname bleibt.
+    /// Fielen dabei zwei zusammen, behält der zweite seinen Pfad und gilt als
+    /// eigene Datei, damit keiner verloren geht.
+    fn stelle_um<T>(&mut self, dateien: BTreeMap<String, T>) -> BTreeMap<String, T> {
+        let mut neu = BTreeMap::new();
+        let mut andere = Vec::new();
+        for (rel, wert) in dateien {
+            match rel.rsplit_once('/').map(|(o, name)| format!("{}/{name}", self.ordner(o))) {
+                Some(hier) if hier != rel => andere.push((hier, rel, wert)),
+                _ => {
+                    neu.insert(rel, wert);
+                }
+            }
+        }
+        for (hier, rel, wert) in andere {
+            let platz = if neu.contains_key(&hier) { rel } else { hier };
+            neu.insert(platz, wert);
+        }
+        neu
+    }
+}
+
 /// Artikel dieses Geräts, die der Server an ihrem Pfad nicht so hat, mit
 /// ihrer Kennung. Kommt ein Artikel vom Server, zeigt sich hier, ob es ihn
 /// auf diesem Gerät schon unter einem anderen Pfad gibt.
@@ -382,7 +445,8 @@ pub type Kastensendung = (String, Vec<String>, String, String);
 /// Was hinauf und herunter muss.
 #[derive(Debug, Clone, Default)]
 pub struct Geraeteplan {
-    /// Die Fassung des Servers, auf der der Plan aufbaut.
+    /// Die Fassung des Servers, auf der der Plan aufbaut. Die Ordner stehen im
+    /// ganzen Plan in der Schreibweise dieses Geräts.
     pub fern_version: u64,
     pub fern: Bund,
     /// Was danach im Bund steht.
@@ -652,8 +716,11 @@ impl Datenordner {
     pub fn plane_geraeteabgleich(&self, gs: &Geraeteschluessel, fern_version: u64, fern: &Bund, wache: &Wache) -> Ergebnis<Geraeteplan> {
         self.pruefe_noch_offen(false)?;
         let verschluesselt = self.schreibt_verschluesselt();
-        let basis: Basis = self.lies_geraete_sicher(BASIS)?;
+        let mut basis: Basis = self.lies_geraete_sicher(BASIS)?;
         let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs, wache)?;
+        let mut namen = Ordnernamen::neu(&self.wurzel);
+        let fern = &Bund { formatversion: fern.formatversion, dateien: namen.stelle_um(fern.dateien.clone()) };
+        basis.dateien = namen.stelle_um(basis.dateien);
         let mut p = plane(&basis, &lokal, fern_version, fern);
         // Was hier nicht lesbar oder zu groß ist, darf dort nicht als gelöscht gelten.
         for rel in zu_gross.iter().chain(&unlesbar) {
@@ -838,12 +905,18 @@ impl Datenordner {
                 // Was der Plan hier ohnehin ersetzt oder löscht, macht Platz.
                 let raeumt = |d: &str| if d == rel { !geaendert } else { plan.loeschen.iter().any(|l| l == d) && !self.seither_geaendert(plan, d) };
                 // Sonst behält ein anderer Artikel seinen Platz.
-                let belegt = ist_artikel(rel)
-                    && da.as_deref().filter(|d| !raeumt(d)).is_some_and(|d| {
-                        let hier = ablage::lies_text(&self.wurzel.join(d)).ok().and_then(|t| artikelkennung(&t));
-                        let dort = artikelkennung(&String::from_utf8_lossy(&bytes));
-                        hier != dort && (d != rel || hier.is_some() && dort.is_some())
-                    });
+                let mut belegt = false;
+                if let Some(d) = da.as_deref().filter(|d| ist_artikel(rel) && !raeumt(d)) {
+                    let hier = ablage::lies_text(&self.wurzel.join(d)).ok().and_then(|t| artikelkennung(&t));
+                    let dort = artikelkennung(&String::from_utf8_lossy(&bytes));
+                    if d != rel && hier.is_none() && dort.is_none() {
+                        // Beide ohne lesbare Kennung, nur anders geschrieben: ein
+                        // Konflikt wie bei gleichem Namen.
+                        a.neu_planen = true;
+                        return self.merke_konflikt(plan, id, d, e, &bytes, jetzt, &mut a);
+                    }
+                    belegt = hier != dort && (d != rel || hier.is_some() && dort.is_some());
+                }
                 if (!geaendert || belegt) && (ist_artikel(rel) || schreibweise.is_some()) {
                     let ort = match schreibweise {
                         Some(alt) if !ist_artikel(rel) => Artikelort::Umzug(alt.clone()),
@@ -1014,7 +1087,14 @@ impl Datenordner {
             return Ok(Artikelort::Neu);
         }
         let Some(kennung) = artikelkennung(&String::from_utf8_lossy(bytes)) else { return Ok(Artikelort::Neu) };
-        let hier: Vec<&String> = liste.iter().filter(|(p, (_, k))| *p != rel && k.as_ref() == Some(&kennung) && self.liegt_dort(p).as_ref() == Some(p)).map(|(p, _)| p).collect();
+        let mut hier: Vec<&String> = Vec::new();
+        for (p, _) in liste.iter().filter(|(p, (_, k))| *p != rel && k.as_ref() == Some(&kennung) && self.liegt_dort(p).as_ref() == Some(p)) {
+            // Die Liste kennt eigene Änderungen dieses Laufs nicht: Dort kann
+            // inzwischen ein anderer Artikel liegen.
+            if artikelkennung(&ablage::lies_text(&self.wurzel.join(p))?).as_ref() == Some(&kennung) {
+                hier.push(p);
+            }
+        }
         let zieht_um = |p: &String| plan.loeschen.contains(p) && !self.seither_geaendert(plan, p);
         Ok(match hier.iter().find(|p| !zieht_um(p)) {
             Some(p) => Artikelort::Konflikt(p.to_string()),
@@ -1919,12 +1999,169 @@ mod tests {
         }
     }
 
-    /// Zwei Geräte legen an, ändern und benennen um, wie es kommt, auch auf
-    /// Namen, die sich nur in Groß und Klein unterscheiden: Kein Artikel und
-    /// keine Fassung verschwindet spurlos.
+    /// Ein Server für mehrere Geräte mit demselben Schlüssel.
+    #[derive(Default)]
+    struct Dienst {
+        bund: Bund,
+        teile: BTreeMap<String, Vec<u8>>,
+        version: u64,
+    }
+
+    impl Dienst {
+        /// Ein ganzer Abgleich wie in der App. Liefert, ob sich dabei auf dem
+        /// Gerät oder auf dem Server etwas bewegt hat.
+        fn gleiche_ab(&mut self, p: &Probe) -> bool {
+            let mut bewegt = false;
+            for _ in 0..6 {
+                let plan = p.d.plane_geraeteabgleich(&p.gs, self.version, &self.bund, &Wache::default()).unwrap();
+                bewegt |= !plan.ist_leer();
+                if p.d.wende_geraeteplan_an(&plan, 7, &mut |id| Ok(self.teile[id].clone())).unwrap().neu_planen {
+                    continue;
+                }
+                let teile: Ergebnis<Vec<_>> = plan.hochladen.iter().map(|(rel, e)| Ok((e.teil.clone(), p.d.geraeteteil(&p.gs, rel, e)?))).collect();
+                match teile {
+                    Err(Fehler::TeilGeaendert(_)) => continue,
+                    t => self.teile.extend(t.unwrap()),
+                }
+                if plan.aendert_fern() {
+                    self.version += 1;
+                    self.bund = plan.neu.clone();
+                }
+                p.d.merke_geraeteabgleich(self.version, &plan, 7).unwrap();
+                return bewegt;
+            }
+            panic!("Das Gerät kommt nicht zur Ruhe");
+        }
+    }
+
+    /// Zwei Geräte mit demselben Schlüssel.
+    fn zwei_geraete() -> [Probe; 2] {
+        let a = Probe::neu();
+        let b = Probe { gs: a.gs.clone(), ..Probe::neu() };
+        [a, b]
+    }
+
+    fn benenne_um(g: &Probe, von: &str, nach: &str) {
+        std::fs::rename(g.d.wurzel.join(von), g.d.wurzel.join(nach)).unwrap();
+    }
+
+    /// Derselbe Ordner heißt auf einem Gerät „NPC“, auf dem anderen „npc“, und
+    /// zwei Artikel tauschen ihre Namen: Beide bleiben, ohne Konflikt.
+    #[test]
+    fn getauschte_namen_in_verschieden_geschriebenen_ordnern() {
+        for (hier, dort) in [("NPC", "npc"), ("npc", "NPC")] {
+            for geaendert in [false, true] {
+                let [eins, zwei] = zwei_geraete();
+                let mut dienst = Dienst::default();
+                let (a, b) = (artikel("alle", "Artikel A."), artikel("alle", "Der Artikel B.").replace("hafen0001", "kran00001"));
+                let pfad = |ordner: &str, name: &str| format!("W/artikel/{ordner}/{name}.md");
+                eins.schreibe(&pfad(hier, "Wache"), &a);
+                eins.schreibe(&pfad(hier, "Wache (2)"), &b);
+                std::fs::create_dir_all(zwei.d.wurzel.join("W/artikel").join(dort)).unwrap();
+                for g in [&eins, &zwei, &eins, &zwei] {
+                    dienst.gleiche_ab(g);
+                }
+                benenne_um(&eins, &pfad(hier, "Wache"), &pfad(hier, "x"));
+                benenne_um(&eins, &pfad(hier, "Wache (2)"), &pfad(hier, "Wache"));
+                benenne_um(&eins, &pfad(hier, "x"), &pfad(hier, "Wache (2)"));
+                let a = if geaendert { artikel("alle", "Artikel A, dazu geändert.") } else { a };
+                eins.schreibe(&pfad(hier, "Wache (2)"), &a);
+                for g in [&eins, &zwei, &eins, &zwei] {
+                    dienst.gleiche_ab(g);
+                }
+                for (g, ordner) in [(&eins, hier), (&zwei, dort)] {
+                    assert_eq!(artikeldateien(g), [pfad(ordner, "Wache (2)"), pfad(ordner, "Wache")], "{hier} {geaendert}: der Ordner behält seine Schreibweise");
+                    assert_eq!((g.text(&pfad(ordner, "Wache")), g.text(&pfad(ordner, "Wache (2)"))), (b.clone(), a.clone()), "{hier} {geaendert}");
+                    assert!(g.d.geraetekonflikte().is_empty(), "{hier} {geaendert}");
+                }
+            }
+        }
+    }
+
+    /// Verschieden geschriebene Ordner: Nach einer Runde bewegt sich nichts
+    /// mehr, und eine Umbenennung bleibt bestehen.
+    #[test]
+    fn verschieden_geschriebene_ordner_kommen_zur_ruhe() {
+        let [eins, zwei] = zwei_geraete();
+        let mut dienst = Dienst::default();
+        eins.schreibe("W/artikel/Lebewesen/NPC/Wache.md", &artikel("alle", "Wache."));
+        eins.schreibe("W/medien/Bilder/a.png", "bild a");
+        zwei.schreibe("W/artikel/lebewesen/npc/Koch.md", &artikel("alle", "Der Koch.").replace("hafen0001", "koch00001"));
+        zwei.schreibe("W/medien/bilder/b.png", "ein bild b");
+        let ruhig = |dienst: &mut Dienst| {
+            for g in [&eins, &zwei, &eins] {
+                dienst.gleiche_ab(g);
+            }
+            for g in [&eins, &zwei, &eins, &zwei] {
+                assert!(!dienst.gleiche_ab(g), "ohne Änderung bewegt sich nichts");
+            }
+        };
+        ruhig(&mut dienst);
+        assert_eq!(artikeldateien(&eins), ["W/artikel/Lebewesen/NPC/Koch.md", "W/artikel/Lebewesen/NPC/Wache.md"]);
+        assert_eq!(artikeldateien(&zwei), ["W/artikel/lebewesen/npc/Koch.md", "W/artikel/lebewesen/npc/Wache.md"]);
+        assert_eq!((eins.text("W/medien/Bilder/b.png"), zwei.text("W/medien/bilder/a.png")), ("ein bild b".into(), "bild a".into()));
+
+        // Umbenannt, einmal ganz und einmal nur in Groß und Klein.
+        benenne_um(&eins, "W/artikel/Lebewesen/NPC/Wache.md", "W/artikel/Lebewesen/NPC/Zofe.md");
+        benenne_um(&zwei, "W/artikel/lebewesen/npc/Koch.md", "W/artikel/lebewesen/npc/koch.md");
+        ruhig(&mut dienst);
+        assert_eq!(artikeldateien(&eins), ["W/artikel/Lebewesen/NPC/Zofe.md", "W/artikel/Lebewesen/NPC/koch.md"]);
+        assert_eq!(artikeldateien(&zwei), ["W/artikel/lebewesen/npc/Zofe.md", "W/artikel/lebewesen/npc/koch.md"]);
+        assert!(eins.d.geraetekonflikte().is_empty() && zwei.d.geraetekonflikte().is_empty());
+
+        // Gelöscht wird auch im anders geschriebenen Ordner.
+        std::fs::remove_file(eins.d.wurzel.join("W/artikel/Lebewesen/NPC/koch.md")).unwrap();
+        ruhig(&mut dienst);
+        assert_eq!(artikeldateien(&zwei), ["W/artikel/lebewesen/npc/Zofe.md"]);
+    }
+
+    /// Ein Stand, in dem derselbe Ordner schon zweimal vorkommt, mit zwei
+    /// Artikeln am selben Platz: Beide kommen an, danach ist Ruhe.
+    #[test]
+    fn ein_doppelt_geschriebener_ordner_auf_dem_server_verliert_nichts() {
+        let (a, b) = (artikel("alle", "Artikel A."), artikel("alle", "Der Artikel B.").replace("hafen0001", "kran00001"));
+        for vorhanden in [None, Some("NPC"), Some("npc")] {
+            let mut g = Probe::neu();
+            if let Some(o) = vorhanden {
+                std::fs::create_dir_all(g.d.wurzel.join("W/artikel").join(o)).unwrap();
+            }
+            let bund = g.bund(&[("W/artikel/NPC/Wache.md", &a), ("W/artikel/npc/Wache.md", &b)]);
+            let mut dienst = Dienst { bund, teile: g.teile.clone(), version: 1 };
+            dienst.gleiche_ab(&g);
+            let texte: BTreeSet<String> = artikeldateien(&g).iter().map(|r| g.text(r)).collect();
+            assert_eq!(texte, BTreeSet::from([a.clone(), b.clone()]), "{vorhanden:?}");
+            assert!(!dienst.gleiche_ab(&g), "{vorhanden:?}");
+        }
+    }
+
+    /// Dateien ohne lesbaren Kopf: Unterscheidet sich nur die Schreibweise des
+    /// Namens, wartet die andere Fassung wie bei gleichem Namen.
+    #[test]
+    fn ohne_kennung_wird_in_anderer_schreibweise_nichts_ueberschrieben() {
+        for dort in ["W/artikel/Haus.md", "W/artikel/haus.md"] {
+            let mut g = Probe::neu();
+            g.gemeinsam(&[(K, "k")]);
+            g.schreibe("W/artikel/Haus.md", "Von Hand abgelegt.");
+            let bund = g.bund(&[(K, "k"), (dort, "Etwas anderes von dort.")]);
+            let mut dienst = Dienst { bund, teile: g.teile.clone(), version: 2 };
+            dienst.gleiche_ab(&g);
+            assert_eq!(g.text("W/artikel/Haus.md"), "Von Hand abgelegt.", "{dort}");
+            if cfg!(windows) {
+                assert_eq!(artikeldateien(&g), ["W/artikel/Haus.md"], "{dort}");
+                let k = g.d.geraetekonflikte();
+                assert_eq!(k.iter().map(|k| (k.pfad.as_str(), k.fern.as_str())).collect::<Vec<_>>(), [("W/artikel/Haus.md", "Etwas anderes von dort.")], "{dort}");
+            }
+            assert!(!dienst.gleiche_ab(&g), "{dort}");
+        }
+    }
+
+    /// Zwei Geräte legen an, ändern, benennen um und tauschen Namen, wie es
+    /// kommt, auch auf Namen, die sich nur in Groß und Klein unterscheiden. In
+    /// jedem zweiten Lauf schreibt das zweite Gerät auch den Ordner anders.
+    /// Kein Artikel und keine Fassung verschwindet spurlos.
     #[test]
     fn zwei_geraete_verlieren_im_zufallslauf_keinen_artikel() {
-        const NAMEN: [&str; 7] = ["Haus", "haus", "HAUS", "Orte/Haus", "Turm", "turm", "Haus (2)"];
+        const NAMEN: [&str; 9] = ["Haus", "haus", "HAUS", "Orte/Haus", "Orte/haus", "Orte/Turm", "Turm", "turm", "Haus (2)"];
         for lauf in 0..12u64 {
             let mut zustand = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(lauf + 1);
             let mut wuerfel = |n: usize| {
@@ -1933,11 +2170,9 @@ mod tests {
                 zustand ^= zustand << 17;
                 (zustand >> 20) as usize % n
             };
-            let gs = Geraeteschluessel::aus(&Schluessel::neu());
-            let geraete: Vec<Probe> = (0..2).map(|_| Probe { gs: gs.clone(), ..Probe::neu() }).collect();
-            let mut server = Bund { formatversion: 1, ..Bund::default() };
-            let mut teile: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-            let mut version = 0;
+            let geraete = zwei_geraete();
+            let ordner = ["Orte", if lauf % 2 == 0 { "Orte" } else { "orte" }];
+            let mut dienst = Dienst::default();
             // Je Artikel die letzte Fassung, die auf jedem Gerät entstand.
             let mut letzte: BTreeMap<(String, usize), String> = BTreeMap::new();
             let mut nr = 0;
@@ -1950,7 +2185,7 @@ mod tests {
                 for _ in 0..1 + wuerfel(3) {
                     nr += 1;
                     let da = artikeldateien(&geraete[g]);
-                    let ziel = format!("W/artikel/{}.md", NAMEN[wuerfel(NAMEN.len())]);
+                    let ziel = format!("W/artikel/{}.md", NAMEN[wuerfel(NAMEN.len())].replace("Orte", ordner[g]));
                     let frei = !geraete[g].d.wurzel.join(&ziel).exists();
                     if da.len() < 3 || wuerfel(4) == 0 {
                         if frei {
@@ -1961,6 +2196,13 @@ mod tests {
                         continue;
                     }
                     let alt = &da[wuerfel(da.len())];
+                    let anderer = &da[wuerfel(da.len())];
+                    if alt != anderer && wuerfel(4) == 0 {
+                        for (von, nach) in [(alt.as_str(), "W/tausch"), (anderer, alt), ("W/tausch", anderer)] {
+                            benenne_um(&geraete[g], von, nach);
+                        }
+                        continue;
+                    }
                     let kennung = kennung_in(&geraete[g].text(alt));
                     let t = artikel("alle", &fassung(nr)).replace("hafen0001", &kennung);
                     let nur_schreibweise = dieselbe_datei(&geraete[g].d.wurzel.join(alt), &geraete[g].d.wurzel.join(&ziel));
@@ -1973,24 +2215,13 @@ mod tests {
                 }
                 // Ab und zu gleichen beide ab, am Ende bis zur Ruhe.
                 for i in if runde == 39 { vec![0, 1, 0, 1, 0, 1] } else if wuerfel(2) == 0 { vec![wuerfel(2)] } else { vec![] } {
-                    let p = &geraete[i];
-                    for n in 0.. {
-                        assert!(n < 6, "Lauf {lauf}: Gerät {i} kommt nicht zur Ruhe");
-                        let plan = p.d.plane_geraeteabgleich(&gs, version, &server, &Wache::default()).unwrap();
-                        if p.d.wende_geraeteplan_an(&plan, 7, &mut |id| Ok(teile[id].clone())).unwrap().neu_planen {
-                            continue;
-                        }
-                        for (rel, e) in &plan.hochladen {
-                            teile.insert(e.teil.clone(), p.d.geraeteteil(&gs, rel, e).unwrap());
-                        }
-                        version += 1;
-                        server = plan.neu.clone();
-                        p.d.merke_geraeteabgleich(version, &plan, 7).unwrap();
-                        break;
-                    }
+                    dienst.gleiche_ab(&geraete[i]);
                 }
             }
-            let [a, b] = [0, 1].map(|i| artikeldateien(&geraete[i]).into_iter().map(|r| (r.clone(), geraete[i].text(&r))).collect::<BTreeMap<_, _>>());
+            for g in &geraete {
+                assert!(!dienst.gleiche_ab(g), "Lauf {lauf}: am Ende ist Ruhe");
+            }
+            let [a, b] = [0, 1].map(|i| artikeldateien(&geraete[i]).into_iter().map(|r| (r.replace("/orte/", "/Orte/"), geraete[i].text(&r))).collect::<BTreeMap<_, _>>());
             assert_eq!(a, b, "Lauf {lauf}: beide Geräte gleich");
             let kennungen: Vec<String> = a.values().map(|t| kennung_in(t)).collect();
             assert_eq!(kennungen.iter().collect::<BTreeSet<_>>().len(), kennungen.len(), "Lauf {lauf}: jede Kennung einmal");
