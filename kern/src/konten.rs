@@ -337,6 +337,38 @@ pub(crate) fn oeffne_kontoakte(
     Ok((konto.kennung.clone(), s))
 }
 
+/// Wessen Akte das ist und der wievielte Kontoschlüssel dazugehört.
+pub(crate) fn akte_angaben(akte: &str) -> Option<(Kennung, u32)> {
+    let akte: Akte = toml::from_str(akte).ok()?;
+    akte.konten.first().map(|k| (k.kennung.clone(), k.generation))
+}
+
+/// Wessen Akte das ist.
+pub fn kennung_der_akte(akte: &str) -> Option<Kennung> {
+    akte_angaben(akte).map(|(k, _)| k)
+}
+
+/// Der Kontoschlüssel aus einer Akte, wenn dieses Passwort zu ihr gehört.
+pub(crate) fn schluessel_aus_akte(akte: &str, passwort: &str) -> Option<(Kennung, u32, Schluessel)> {
+    let akte: Akte = toml::from_str(akte).ok()?;
+    let konto = akte.konten.first()?;
+    let s = konto.passwort.as_ref()?.oeffne(passwort.as_bytes(), akte.kosten, ZWECK_PASSWORT)?;
+    Some((konto.kennung.clone(), konto.generation, s))
+}
+
+fn spielerakte_text(akte: &Akte) -> String {
+    let kopf = "# Dein Spielerkonto in Kaiserreich. Enthält kein Passwort, nur verschlossene Fächer.\n";
+    format!("{kopf}{}", toml::to_string(akte).expect("Die Kontendatei ist immer schreibbar"))
+}
+
+/// Setzt in der Akte einer Einladung das eigene Passwort, ohne etwas zu
+/// speichern: Erst wenn der Server zustimmt, kommt sie in den Datenordner.
+pub fn nimm_einladungsakte_an(akte: &str, name: &str, code: &str, neues: &str, jetzt: u64) -> Ergebnis<(String, Spieleranmeldung)> {
+    let mut akte: Akte = toml::from_str(akte).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
+    let anmeldung = akte.melde_an(name, code, None, Some(neues), jetzt)?;
+    Ok((spielerakte_text(&akte), anmeldung))
+}
+
 fn vermerk(code: &str, ablauf: u64) -> Einladungsvermerk {
     Einladungsvermerk {
         beweis: crate::fernkonto::abdruck(&crate::fernkonto::einladungsbeweis(code)),
@@ -522,6 +554,53 @@ impl Akte {
             geloeschte: Vec::new(),
             geloeschte_gruppen: Vec::new(),
         }
+    }
+
+    fn melde_an(&mut self, name: &str, passwort: &str, zweiter: Option<&str>, neues: Option<&str>, jetzt: u64) -> Ergebnis<Spieleranmeldung> {
+        let (kosten, kosten_codes) = (self.kosten, self.kosten_codes);
+        let konto = self.nach_name(name).ok_or(Fehler::SpielerOderPasswort)?;
+        let mit_passwort = konto
+            .passwort
+            .as_ref()
+            .and_then(|f| f.oeffne(passwort.as_bytes(), kosten, ZWECK_PASSWORT));
+        let (schluessel, vom_start) = match mit_passwort {
+            Some(s) => (s, false),
+            None => {
+                let start = konto
+                    .start
+                    .as_ref()
+                    .filter(|_| konto.passwort.is_none())
+                    .ok_or(Fehler::SpielerOderPasswort)?;
+                let code = schutz::saeubere(passwort);
+                let s = start
+                    .fach
+                    .oeffne(code.as_bytes(), kosten_codes, ZWECK_START)
+                    .ok_or(Fehler::SpielerOderPasswort)?;
+                if start.ablauf <= jetzt {
+                    return Err(Fehler::StartkennwortAbgelaufen);
+                }
+                (s, true)
+            }
+        };
+        if konto.gesperrt {
+            return Err(Fehler::KontoGesperrt);
+        }
+        let mut benutzt = false;
+        if vom_start {
+            let neues = neues.ok_or(Fehler::NeuesPasswortNoetig)?;
+            schutz::pruefe_passwort(neues)?;
+            konto.passwort = Some(Fach::neu(
+                neues.as_bytes(),
+                kosten,
+                &schluessel,
+                ZWECK_PASSWORT,
+            )?);
+            konto.start = None;
+        } else {
+            benutzt = konto.pruefe_zweiten(&schluessel, zweiter, jetzt, kosten_codes)?;
+        }
+        konto.letzte_anmeldung = Some(jetzt);
+        Ok(konto.anmeldung(schluessel, benutzt))
     }
 
     /// Entfernt Gruppen samt allen Verweisen auf sie.
@@ -767,11 +846,20 @@ impl Datenordner {
         let akte: Akte =
             toml::from_str(kontoakte).map_err(|e| Fehler::PaketUnlesbar(e.to_string()))?;
         self.stelle_wurzel_sicher()?;
-        let kopf = "# Dein Spielerkonto in Kaiserreich. Enthält kein Passwort, nur verschlossene Fächer.\n";
-        let text = toml::to_string(&akte).expect("Die Kontendatei ist immer schreibbar");
         // Offen geschrieben: Ohne sie meldet sich niemand an.
-        let ziel = self.wurzel.join(SPIELERKONTO);
-        std::fs::write(&ziel, format!("{kopf}{text}")).map_err(Fehler::datei(&ziel))
+        ablage::schreibe_offen(&self.wurzel.join(SPIELERKONTO), spielerakte_text(&akte).as_bytes())
+    }
+
+    /// Wem dieser Datenordner gehört; `None`, wenn er keinem Spieler gehört.
+    pub fn spielerkennung(&self) -> Option<Kennung> {
+        self.eigenes_spielerkonto().map(|(k, _)| k)
+    }
+
+    /// Nimmt ein Konto zurück, das der Server gerade abgelehnt hat.
+    pub fn verwirf_spielerkonto(&self) {
+        for name in [SPIELERKONTO, crate::dienstzugang::SPIELERZUGANG] {
+            let _ = ablage::entferne(&self.wurzel.join(name));
+        }
     }
 
     /// Die Kennung und Generation des Kontos in `spielerkonto.toml`.
@@ -1349,50 +1437,7 @@ impl Datenordner {
         jetzt: u64,
     ) -> Ergebnis<Spieleranmeldung> {
         let mut akte = self.lies_konten()?.ok_or(Fehler::SpielerOderPasswort)?;
-        let (kosten, kosten_codes) = (akte.kosten, akte.kosten_codes);
-        let konto = akte.nach_name(name).ok_or(Fehler::SpielerOderPasswort)?;
-        let mit_passwort = konto
-            .passwort
-            .as_ref()
-            .and_then(|f| f.oeffne(passwort.as_bytes(), kosten, ZWECK_PASSWORT));
-        let (schluessel, vom_start) = match mit_passwort {
-            Some(s) => (s, false),
-            None => {
-                let start = konto
-                    .start
-                    .as_ref()
-                    .filter(|_| konto.passwort.is_none())
-                    .ok_or(Fehler::SpielerOderPasswort)?;
-                let code = schutz::saeubere(passwort);
-                let s = start
-                    .fach
-                    .oeffne(code.as_bytes(), kosten_codes, ZWECK_START)
-                    .ok_or(Fehler::SpielerOderPasswort)?;
-                if start.ablauf <= jetzt {
-                    return Err(Fehler::StartkennwortAbgelaufen);
-                }
-                (s, true)
-            }
-        };
-        if konto.gesperrt {
-            return Err(Fehler::KontoGesperrt);
-        }
-        let mut benutzt = false;
-        if vom_start {
-            let neues = neues.ok_or(Fehler::NeuesPasswortNoetig)?;
-            schutz::pruefe_passwort(neues)?;
-            konto.passwort = Some(Fach::neu(
-                neues.as_bytes(),
-                kosten,
-                &schluessel,
-                ZWECK_PASSWORT,
-            )?);
-            konto.start = None;
-        } else {
-            benutzt = konto.pruefe_zweiten(&schluessel, zweiter, jetzt, kosten_codes)?;
-        }
-        konto.letzte_anmeldung = Some(jetzt);
-        let anmeldung = konto.anmeldung(schluessel, benutzt);
+        let anmeldung = akte.melde_an(name, passwort, zweiter, neues, jetzt)?;
         self.schreibe_konten(&akte)?;
         Ok(anmeldung)
     }

@@ -230,6 +230,16 @@ pub enum Fehler {
     #[error("{0}")]
     Feedback(String),
 
+    /// Ohne Sitzung beim Server gälte eine Änderung am Konto nur auf diesem PC.
+    #[error("Du bist gerade nur auf diesem PC angemeldet, ohne den Server. Am Konto lässt sich so nichts ändern. Sperre die App und melde dich neu an, sobald der Server erreichbar ist.")]
+    ServerAnmeldungNoetig,
+
+    #[error("Diese Einladung gehört zu einem anderen Spieler als dieser Datenordner.")]
+    EinladungFremd,
+
+    #[error("Das alte Passwort stimmt nicht. Lass das Feld leer, wenn du es nicht mehr weißt: Deine alten Notizen bleiben dann verschlossen auf diesem PC liegen.")]
+    AltesPasswortFalsch,
+
     #[error("Du wurdest abgemeldet. Bitte melde dich neu an.")]
     Abgemeldet,
 
@@ -386,6 +396,9 @@ impl Fehler {
             Fehler::DienstFehlt => "dienst_fehlt",
             Fehler::ServerWeg { .. } => "server_weg",
             Fehler::Feedback(_) => "feedback",
+            Fehler::ServerAnmeldungNoetig => "server_anmeldung_noetig",
+            Fehler::EinladungFremd => "einladung_fremd",
+            Fehler::AltesPasswortFalsch => "altes_passwort_falsch",
             Fehler::Abgemeldet => "abgemeldet",
             Fehler::CodeAbgelaufen => "code_abgelaufen",
             Fehler::CodeBenutzt => "code_benutzt",

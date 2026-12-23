@@ -117,7 +117,7 @@ pub(crate) fn zaehle<T>(zustand: &Zustand, ergebnis: Result<T, Fehler>) -> Resul
     let mut versuche = sperre(&zustand.fehlversuche);
     match &ergebnis {
         Ok(_) => *versuche = (0, None),
-        Err(Fehler::FalschesPasswort | Fehler::FalscherCode | Fehler::SpielerOderPasswort) => *versuche = (versuche.0.saturating_add(1), Some(Instant::now())),
+        Err(Fehler::FalschesPasswort | Fehler::AltesPasswortFalsch | Fehler::FalscherCode | Fehler::SpielerOderPasswort) => *versuche = (versuche.0.saturating_add(1), Some(Instant::now())),
         Err(_) => {}
     }
     ergebnis
@@ -260,7 +260,7 @@ pub(crate) fn schutz_gemerkt_anmelden(app: AppHandle, zustand: State<'_, Zustand
         Bereit::Admin(anmeldung) => uebernimm(&app, &zustand, &daten, anmeldung),
         Bereit::Spieler(anmeldung) => {
             vergiss_anmeldung(&zustand);
-            crate::kontenbefehle::uebernimm_spieler(&zustand, anmeldung);
+            crate::kontenbefehle::uebernimm_spieler(&zustand, anmeldung, None);
             Ok(Anmeldeantwort { schutz: melde_schutz(&app, &zustand), notfallcode_benutzt: false })
         }
     }

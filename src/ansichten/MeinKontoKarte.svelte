@@ -27,6 +27,7 @@
   import HinweiseKarte from "./HinweiseKarte.svelte";
   import WikiStandKarte from "./WikiStandKarte.svelte";
   import CloudKarte from "./CloudKarte.svelte";
+  import SpielerlageKarte from "./SpielerlageKarte.svelte";
 
   /** `konto`: nur das Konto selbst, ohne Wiki-Stand, Cloud und Hinweise; so
       zeigt es der Einrichtungsassistent, der diese eigens fragt (Schritt 15). */
@@ -172,6 +173,8 @@
     <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
   {/if}
 </Karte>
+
+<SpielerlageKarte />
 
 <Karte titel="Passwort ändern">
   <form class="spalte" onsubmit={passwort}>

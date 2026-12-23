@@ -469,6 +469,8 @@ export interface Cloudansicht {
   moeglich: boolean;
   spielleitung: boolean;
   aus: boolean;
+  /** Ausgeschaltet, aber der Server hat noch nichts gelöscht: Er war nicht erreichbar. */
+  aus_offen?: boolean;
   verschluesselt: boolean;
   /** Verschlüsseln geht nur mit Schlüssel (bei der Spielleitung: Admin-Passwort). */
   verschluesselung_moeglich: boolean;
@@ -2829,7 +2831,8 @@ export function hoere<T>(
     | "geraetekonflikte"
     | "feedback"
     | "leseecken"
-    | "abgemeldet",
+    | "abgemeldet"
+    | "serverwieder",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
@@ -2919,7 +2922,20 @@ export const schickeProbemail = (an: string) => invoke<void>("dienst_mail_probe"
 export const ladeSpielerserver = () => invoke<{ adresse: string; name: string } | null>("spieler_server");
 /** Liest den Einladungscode oder den ganzen Link und fragt den Server, wem er gehört. */
 export const pruefeEinladung = (eingabe: string) => invoke<{ name: string; anzeigename: string }>("spieler_einladung_pruefen", { eingabe });
-export const nimmEinladungAn = (neues: string) => invoke<Spielerantwort>("spieler_einladung_annehmen", { neues });
+/** `altes` ist das Passwort von vor einem Zwangs-Reset; damit bleiben die eigenen Notizen auf diesem PC lesbar. */
+export const nimmEinladungAn = (neues: string, altes: string | null = null) => invoke<Spielerantwort>("spieler_einladung_annehmen", { neues, altes });
+
+/** Was ein Spieler über seine Anmeldung und seinen Ordner wissen sollte (0.4.9). */
+export interface Spielerlage {
+  /** Nur auf diesem PC angemeldet, weil der Server nicht erreichbar war. */
+  nur_hier: boolean;
+  /** Dabei wahr, sobald der Server wieder antwortet. */
+  server_da: boolean;
+  /** Eigenes, das noch mit einem alten Passwort verschlossen beiseiteliegt. */
+  alte_daten: { dateien: number; oeffenbar: boolean } | null;
+}
+export const ladeSpielerlage = () => invoke<Spielerlage>("spieler_lage");
+export const oeffneAlteDaten = (altes: string) => invoke<Spielerlage>("spieler_alte_daten_oeffnen", { altes });
 export const fordereResetmailAn = (name: string) => invoke<void>("spieler_reset_anfordern", { name });
 export const setzeMitMailcodeZurueck = (name: string, mailcode: string, code: string | null, neues: string) =>
   invoke<Spielerantwort>("spieler_reset", { name, mailcode, code, neues });

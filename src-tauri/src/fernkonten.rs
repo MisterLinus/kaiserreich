@@ -289,6 +289,11 @@ impl Fern {
         Ok((status, text))
     }
 
+    /// Ob der Server antwortet. Kennt jeder Server, auch ein älterer.
+    pub(crate) fn ist_da(&self) -> bool {
+        matches!(self.rufe_offen("GET", "/gesund", None), Ok((200, _)))
+    }
+
     /// Ohne Anmeldung (Schritt 12f, Kasten für ein neues Gerät).
     pub(crate) fn rufe_offen(&self, methode: &str, pfad: &str, koerper: Option<Value>) -> Result<(u16, String), Fehler> {
         let adresse = format!("{}{pfad}", self.basis);
@@ -458,8 +463,26 @@ pub(crate) fn oeffne_einladung(
     Ok(blick)
 }
 
+/// Prüft vor dem Annehmen, was der Server nicht wissen kann: ob die
+/// Einladung zu diesem Datenordner gehört und ob das alte Passwort stimmt.
+/// Danach gäbe es keinen Weg zurück, denn eine Einladung gilt nur einmal.
+pub(crate) fn pruefe_einladung(daten: &Datenordner, blick: &Einladungsblick, altes: Option<&str>) -> Result<(), Fehler> {
+    let Some(eigene) = daten.spielerkennung() else {
+        return Ok(());
+    };
+    if konten::kennung_der_akte(&blick.akte).as_ref() != Some(&eigene) {
+        return Err(Fehler::EinladungFremd);
+    }
+    match altes.filter(|a| !a.trim().is_empty()) {
+        Some(a) => daten.pruefe_altes_passwort(a).map_err(|_| Fehler::AltesPasswortFalsch),
+        None => Ok(()),
+    }
+}
+
 /// Nimmt eine Einladung an: eigenes Passwort, und ab jetzt prüft der
-/// Server die Anmeldung.
+/// Server die Anmeldung. In einem Ordner, der schon einem Spieler gehört,
+/// ändert sich erst etwas, wenn der Server zugestimmt hat; reißt es danach
+/// ab, genügt die Anmeldung mit dem neuen Passwort.
 pub(crate) fn nimm_einladung_an(
     fern: &Fern,
     daten: &Datenordner,
@@ -469,24 +492,40 @@ pub(crate) fn nimm_einladung_an(
     kosten: Kosten,
     jetzt: u64,
 ) -> Result<(Spieleranmeldung, Sitzungsbrief), Fehler> {
-    kaiserreich_kern::schutz::pruefe_passwort(neues)?;
-    let alt = daten.spielerakte().ok();
-    mit_rueckfall(daten, alt, || {
-        daten.lege_spielerkonto_ab(&blick.akte)?;
-        let anmeldung = daten.melde_spieler_an(&blick.name, code, None, Some(neues), jetzt)?;
-        let brief: Sitzungsbrief = fern.spieler(
+    pruefe_einladung(daten, blick, None)?;
+    let (akte, anmeldung) = konten::nimm_einladungsakte_an(&blick.akte, &blick.name, code, neues, jetzt)?;
+    let pruefwert = pruefwert(neues, &blick.pruefsalz, kosten)?;
+    let frisch = !daten.ist_spielerordner();
+    if frisch {
+        // Ein leerer Ordner weiß sonst nach einem Abbruch nicht, zu welchem
+        // Server und Konto er gehört.
+        daten.lege_spielerkonto_ab(&akte)?;
+        daten.speichere_spielerzugang(&Spielerzugang {
+            adresse: fern.basis.clone(),
+            name: blick.name.clone(),
+            konto: anmeldung.konto.to_string(),
+        })?;
+    }
+    let brief: Sitzungsbrief = fern
+        .spieler(
             "/spieler/einladung/annehmen",
             json!({
                 "beweis": fernkonto::einladungsbeweis(code),
-                "akte": daten.spielerakte()?,
-                "pruefwert": pruefwert(neues, &blick.pruefsalz, kosten)?,
+                "akte": akte,
+                "pruefwert": pruefwert,
                 "geraet": geraetename(jetzt),
             }),
-        )?;
-        merke_zugang(daten, fern, &brief.konto)?;
-        uebernimm(daten, &brief.konto)?;
-        Ok((anmeldung, brief))
-    })
+        )
+        .inspect_err(|f| {
+            // Ohne Antwort ist offen, ob der Server zugestimmt hat.
+            if frisch && !matches!(f, Fehler::ServerWeg { .. }) {
+                daten.verwirf_spielerkonto();
+            }
+        })?;
+    daten.uebernimm_spielerakte(&akte)?;
+    merke_zugang(daten, fern, &brief.konto)?;
+    uebernimm(daten, &brief.konto)?;
+    Ok((anmeldung, brief))
 }
 
 fn salz(fern: &Fern, name: &str) -> Result<String, Fehler> {
@@ -515,7 +554,9 @@ pub(crate) fn melde_an(
         "/spieler/anmelden",
         json!({ "name": name, "pruefwert": pw, "code": totp, "rueckhol": rueckhol, "geraet": geraetename(jetzt) }),
     )?;
-    daten.lege_spielerkonto_ab(&brief.akte)?;
+    // Wurde die Einladung nach einem Reset auf einem anderen Gerät
+    // angenommen, gilt ab hier auch auf diesem PC ein neuer Kontoschlüssel.
+    daten.uebernimm_spielerakte(&brief.akte)?;
     uebernimm(daten, &brief.konto)?;
     let anmeldung = daten.melde_spieler_an(&brief.konto.name, passwort, code, None, jetzt)?;
     merke_zugang(daten, fern, &brief.konto)?;
@@ -546,7 +587,7 @@ pub(crate) fn hole_zurueck(
     );
     let alt = daten.spielerakte().ok();
     mit_rueckfall(daten, alt, || {
-        daten.lege_spielerkonto_ab(&akte)?;
+        daten.uebernimm_spielerakte(&akte)?;
         let anmeldung = daten.spieler_passwort_vergessen(name, rueckholcode, code, neues, jetzt)?;
         let brief: Sitzungsbrief = fern.spieler(
             "/spieler/rueckhol/abschliessen",
@@ -597,7 +638,7 @@ pub(crate) fn setze_zurueck(
     let schluessel = konten::oeffne_resetfach(&fach)?;
     let alt = daten.spielerakte().ok();
     mit_rueckfall(daten, alt, || {
-        daten.lege_spielerkonto_ab(&akte)?;
+        daten.uebernimm_spielerakte(&akte)?;
         let anmeldung = daten.setze_spielerpasswort_mit(schluessel, neues, jetzt)?;
         let brief: Sitzungsbrief = fern.spieler(
             "/spieler/reset/abschliessen",

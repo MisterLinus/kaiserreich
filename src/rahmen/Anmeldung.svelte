@@ -19,6 +19,8 @@
     meldeAn,
     meldeGemerktAn,
     meldeSpielerAn,
+    nimmEinladungAn,
+    pruefeEinladung,
     setzePasswortZurueck,
     setzeMitMailcodeZurueck,
     setzeSpielerpasswortZurueck,
@@ -90,8 +92,14 @@
     }
   }
 
-  /** „erstes“: Mit dem Startkennwort wählt der Spieler ein eigenes Passwort. */
-  let weg = $state<"passwort" | "vergessen" | "erstes">("passwort");
+  /** „erstes“: Mit dem Startkennwort wählt der Spieler ein eigenes Passwort.
+      „einladung“: Nach einem Zwangs-Reset führt nur eine neue Einladung hinein (0.4.9). */
+  let weg = $state<"passwort" | "vergessen" | "erstes" | "einladung">("passwort");
+  /** Einladungen nimmt nur der eigene Datenordner eines Spielers an. */
+  const mitEinladung = $derived(z.schutz?.spielerordner === true);
+  let einladung = $state("");
+  let eingeladen = $state<{ name: string; anzeigename: string } | null>(null);
+  let altes = $state("");
   let spielername = $state(zuletzt());
   let passwort = $state("");
   let code = $state("");
@@ -120,7 +128,11 @@
   const ungleich = $derived(nochmal !== "" && neues !== nochmal);
   const neuesPasst = $derived(neues.length >= 8 && neues === nochmal);
   const bereit = $derived(
-    nurKlick || (weg === "passwort" ? passwort !== "" : weg === "erstes" ? passwort !== "" && neuesPasst : notfallcode.trim() !== "" && neuesPasst),
+    weg === "einladung"
+      ? eingeladen
+        ? neuesPasst
+        : einladung.trim() !== ""
+      : nurKlick || (weg === "passwort" ? passwort !== "" : weg === "erstes" ? passwort !== "" && neuesPasst : notfallcode.trim() !== "" && neuesPasst),
   );
 
   async function sende(ereignis: SubmitEvent) {
@@ -130,7 +142,15 @@
     fehler = null;
     try {
       let antwort;
-      if (nurKlick) {
+      if (weg === "einladung") {
+        if (!eingeladen) {
+          eingeladen = await pruefeEinladung(einladung.trim());
+          return;
+        }
+        antwort = await nimmEinladungAn(neues, altes === "" ? null : altes);
+        merke(eingeladen.name);
+        neues = nochmal = altes = einladung = "";
+      } else if (nurKlick) {
         antwort = await meldeGemerktAn();
         merke(gemerkt ?? "");
       } else {
@@ -156,6 +176,17 @@
       await z.nachAnmeldung(antwort);
     } catch (e) {
       const art = (e as KernFehler)?.art;
+      if (weg === "einladung") {
+        fehler =
+          art === "code_benutzt"
+            ? "Diese Einladung wurde schon benutzt. Hast du dein neues Passwort schon gewählt, melde dich damit an. Sonst frag deine Spielleitung nach einer neuen."
+            : art === "spieler_oder_passwort"
+              ? "Diese Einladung kennt der Server nicht. Prüfe den Code oder frag deine Spielleitung nach einer neuen."
+              : fehlertext(e);
+        if (art === "update_noetig") pflicht = (await ladePflichtversion().catch(() => null)) ?? "neuer";
+        if (art === "altes_passwort_falsch") altes = "";
+        return;
+      }
       if (nurKlick) {
         // Die gemerkte Anmeldung gilt nicht mehr: Dann eben mit Passwort.
         anders = true;
@@ -191,7 +222,8 @@
     weg = neu;
     fehler = null;
     if (neu === "passwort") {
-      neues = nochmal = "";
+      neues = nochmal = altes = einladung = "";
+      eingeladen = null;
       perMail = false;
       mailHinweis = null;
     }
@@ -199,7 +231,7 @@
   }
 
   const titel = $derived(
-    weg === "erstes" ? "Eigenes Passwort wählen" : weg === "vergessen" ? "Passwort vergessen" : nurKlick ? `Willkommen zurück, ${gemerkt}` : "Anmelden",
+    weg === "einladung" ? "Neue Einladung" : weg === "erstes" ? "Eigenes Passwort wählen" : weg === "vergessen" ? "Passwort vergessen" : nurKlick ? `Willkommen zurück, ${gemerkt}` : "Anmelden",
   );
 </script>
 
@@ -212,7 +244,25 @@
       <Hinweis art="fehler">{z.schutz.problem}</Hinweis>
     {/if}
 
-    {#if nurKlick}
+    {#if weg === "einladung" && !eingeladen}
+      <p class="leise">
+        Hat die Spielleitung dein Konto zurückgesetzt, bekommst du von ihr einen neuen Einladungslink. Füge hier den Code oder den ganzen Link ein.
+      </p>
+      <!-- svelte-ignore a11y_autofocus -->
+      <Textfeld beschriftung="Code oder Link" bind:wert={einladung} autocomplete="off" autofocus />
+    {:else if weg === "einladung" && eingeladen}
+      <p class="leise">Die Einladung gehört {eingeladen.anzeigename} (Spielername „{eingeladen.name}“). Wähle jetzt ein neues Passwort.</p>
+      <Textfeld beschriftung="Neues Passwort (mindestens 8 Zeichen)" type="password" bind:wert={neues} autocomplete="new-password" />
+      <Textfeld beschriftung="Neues Passwort wiederholen" type="password" bind:wert={nochmal} autocomplete="new-password" />
+      {#if ungleich}
+        <p class="klein" role="status">Die beiden Passwörter stimmen noch nicht überein.</p>
+      {/if}
+      <Textfeld beschriftung="Dein altes Passwort (falls du es noch weißt)" type="password" bind:wert={altes} autocomplete="off" />
+      <p class="leise klein" data-testid="altes-hinweis">
+        Mit dem alten Passwort bleiben deine Notizen und Favoriten auf diesem PC lesbar. Ohne es kommst du trotzdem hinein; sie bleiben dann
+        verschlossen liegen, bis es dir wieder einfällt.
+      </p>
+    {:else if nurKlick}
       <p class="leise" data-testid="gemerkt">Dieses Gerät ist angemeldet. Ein Klick genügt.</p>
     {:else if weg === "erstes"}
       <p class="leise">
@@ -257,6 +307,7 @@
       {:else}
         <p class="leise">
           Mit einem deiner Rückhol-Codes vergibst du ein neues Passwort. Hast du keinen mehr, kann die Spielleitung dein Passwort zurücksetzen.
+          Dann bekommst du von ihr eine neue Einladung.
         </p>
         {#if server && istLeitung === false}
           <div class="reihe">
@@ -296,12 +347,15 @@
 
     <div class="reihe">
       <Knopf art="holz" type="submit" disabled={!bereit || beschaeftigt || !!pflicht}>
-        {beschaeftigt ? "Prüfe …" : weg === "passwort" ? "Anmelden" : weg === "erstes" ? "Passwort setzen und anmelden" : "Neues Passwort setzen"}
+        {beschaeftigt ? "Prüfe …" : weg === "einladung" ? (eingeladen ? "Passwort setzen und anmelden" : "Weiter") : weg === "passwort" ? "Anmelden" : weg === "erstes" ? "Passwort setzen und anmelden" : "Neues Passwort setzen"}
       </Knopf>
-      {#if nurKlick}
+      {#if nurKlick && weg !== "einladung"}
         <Knopf art="still" onclick={() => (anders = true)} disabled={beschaeftigt}>Anders anmelden</Knopf>
       {:else if weg === "passwort"}
         <Knopf art="still" onclick={() => wechsle("vergessen")} disabled={beschaeftigt}>Passwort vergessen</Knopf>
+        {#if mitEinladung}
+          <Knopf art="still" onclick={() => wechsle("einladung")} disabled={beschaeftigt}>Ich habe eine neue Einladung</Knopf>
+        {/if}
       {:else}
         <Knopf art="still" onclick={() => wechsle("passwort")} disabled={beschaeftigt}>Zurück zur Anmeldung</Knopf>
       {/if}

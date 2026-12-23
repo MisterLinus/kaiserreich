@@ -170,7 +170,8 @@ impl Arbeitsbereich {
     }
 
     pub fn speichere_lese_ecke(&self, nutzer: &str, ecke: LeseEcke) -> Ergebnis<LeseEcke> {
-        let vorher = self.lese_ecke(nutzer).unwrap_or_default();
+        // Lässt sich die alte nicht lesen, bleibt sie, wie sie ist.
+        let vorher = self.lese_ecke(nutzer)?;
         let ecke = ecke.bereinigt(&vorher);
         let text = toml::to_string(&ecke).map_err(|e| Fehler::EinstellungUnlesbar { pfad: self.lese_ecke_datei(nutzer), grund: e.to_string() })?;
         let datei = self.lese_ecke_datei(nutzer);
@@ -185,6 +186,8 @@ impl Arbeitsbereich {
     /// Die Zeitpunkte der Notizen bleiben, wie sie sind. Leer löscht die Datei.
     pub fn schreibe_lese_ecke(&self, nutzer: &str, ecke: &LeseEcke) -> Ergebnis<()> {
         let datei = self.lese_ecke_datei(nutzer);
+        // Eine unlesbare wird weder ersetzt noch gelöscht.
+        self.lese_ecke(nutzer)?;
         if ecke == &LeseEcke::default() {
             if datei.is_file() {
                 std::fs::remove_file(&datei).map_err(Fehler::datei(&datei))?;

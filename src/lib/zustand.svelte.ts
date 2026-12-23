@@ -81,6 +81,7 @@ import {
   type Tastenkuerzel,
   ladeSchutz,
   ladeFeedback,
+  ladeSpielerlage,
   holeEinspielergebnis,
   ladeFehlerbericht,
   ladeUpdate,
@@ -451,6 +452,14 @@ export class Zustand {
           this.melde(`Neues Feedback von ${namen.join(", ")}.`, { text: "Feedback öffnen", tu: () => this.oeffneSeite(FEEDBACK) });
         }
       }),
+      // 0.4.9: Nur auf diesem PC angemeldet, und der Server antwortet wieder.
+      hoere<null>("serverwieder", () => {
+        if (!this.hauptfenster || this.gesperrt) return;
+        this.melde("Der Server ist wieder erreichbar. Melde dich neu an, damit neue Inhalte und die Cloud wieder ankommen.", {
+          text: "Neu anmelden",
+          tu: () => void this.sperre(),
+        });
+      }),
       hoere<AussehenAntwort>("aussehen", (n) => {
         if (!fremd(n.von)) return;
         this.uebernimmAussehen(n.inhalt);
@@ -707,6 +716,7 @@ export class Zustand {
     this.meldung = null;
     this.abmeldegrund = null;
     await this.#beginneFrisch();
+    void this.#meldeAlteDaten().catch(() => {});
     if ("rueckholcode_benutzt" in antwort && antwort.rueckholcode_benutzt) {
       this.melde("Ein Rückhol-Code wurde verbraucht. Unter Einstellungen › Mein Konto siehst du, wie viele noch gelten.");
     }
@@ -718,6 +728,18 @@ export class Zustand {
           : "Dein letzter Notfall-Code ist verbraucht. Erzeuge unter Einstellungen › Sicherheit neue.",
       );
     }
+  }
+
+  /** Liegen nach einem neuen Kontoschlüssel alte Notizen verschlossen da, sagt die App das (0.4.9). */
+  async #meldeAlteDaten() {
+    if (!this.hauptfenster || !this.schutz?.spieler || !this.schutz.spielerordner) return;
+    const gilt = dieseAnmeldung();
+    const lage = await Promise.resolve(ladeSpielerlage()).catch(() => null);
+    if (!gilt() || !lage?.alte_daten) return;
+    this.melde("Deine alten Notizen und Favoriten liegen noch verschlossen auf diesem PC. Unter Einstellungen › Mein Konto steht, wie du sie öffnest.", {
+      text: "Mein Konto öffnen",
+      tu: () => this.oeffneEinstellungen("konto"),
+    });
   }
 
   /** Vor allem, was die ganze Arbeitsfläche neu aufbaut oder schließt:

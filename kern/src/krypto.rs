@@ -84,6 +84,33 @@ impl Drop for Schluessel {
     }
 }
 
+/// Ein Passwort, das bis zum nächsten Versuch im Speicher wartet. Es wird
+/// beim Wegwerfen gelöscht und nie ausgegeben.
+#[derive(Clone)]
+pub struct Geheimtext(String);
+
+impl Geheimtext {
+    pub fn neu(text: &str) -> Self {
+        Self(text.to_string())
+    }
+
+    pub fn als_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for Geheimtext {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl std::fmt::Debug for Geheimtext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Geheimtext(…)")
+    }
+}
+
 impl std::fmt::Debug for Schluessel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Schluessel(…)")
@@ -266,6 +293,13 @@ pub fn schluessel_bekannt(kopf: &[u8]) -> bool {
 pub fn datei_ist_verschluesselt(pfad: &Path) -> bool {
     let mut kopf = [0u8; KOPF];
     fs::File::open(pfad).and_then(|mut d| d.read_exact(&mut kopf)).is_ok() && hat_kopf(&kopf)
+}
+
+/// Mit welchem Schlüssel die Datei verschlüsselt ist; `None`, wenn sie offen liegt.
+pub(crate) fn dateischluessel(pfad: &Path) -> Option<SchluesselId> {
+    let mut kopf = [0u8; KOPF];
+    fs::File::open(pfad).and_then(|mut d| d.read_exact(&mut kopf)).ok()?;
+    hat_kopf(&kopf).then(|| kopf[MAGIE.len()..MAGIE.len() + 8].try_into().expect("Der Kopf ist lang genug"))
 }
 
 fn blocknonce(vorsatz: &[u8], nr: u32, letzter: bool) -> XNonce {

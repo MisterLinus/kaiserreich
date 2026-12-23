@@ -41,6 +41,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "spieler_geraete",
     "spieler_geraet_umbenennen",
     "spieler_geraete_abmelden",
+    "spieler_lage",
+    "spieler_alte_daten_oeffnen",
     "pflichtversion",
     // Das gemeinsame Archiv (Schritt 12c): den eigenen Stand vom Server
     // holen und sehen, wie weit das ist. Hochladen darf nur die Spielleitung.
