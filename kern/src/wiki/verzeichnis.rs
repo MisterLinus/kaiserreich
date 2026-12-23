@@ -268,6 +268,50 @@ pub fn bildmitte(artikel: &Artikel) -> Option<Bildmitte> {
     ((0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y)).then_some(Bildmitte { x: x as f32, y: y as f32, zoom: sauberer_zoom(wert["zoom"].as_f64().map(|z| z as f32)) })
 }
 
+/// Ein Name in der Form, in der Schlagworte verglichen werden.
+pub(super) fn wortform(w: &str) -> String {
+    let worte = w.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    worte.map(|w| super::verlinkung::stamm(&super::suche::grundform(w))).collect::<Vec<_>>().join(" ")
+}
+
+/// Steht der Name in einem dieser Texte? Beide als [`wortform`].
+pub(super) fn steht_da(offen: &[String], wort: &str) -> bool {
+    !wort.is_empty() && offen.iter().any(|o| format!(" {o} ").contains(&format!(" {wort} ")))
+}
+
+/// Hat die Spielleitung die Schlagworte selbst festgelegt? Listen mit
+/// „abgeschlossen“ hat das Einlesen der Weltdaten festgeschrieben.
+pub(super) fn selbst_gewaehlt(k: &crate::artikel::Kopf) -> bool {
+    k.schlagworte_fest && !k.schlagworte.iter().any(|w| w.eq_ignore_ascii_case(super::weltdaten::ABGESCHLOSSEN))
+}
+
+/// Alles, was offen in einem Artikel steht und darum auch Schlagwort sein
+/// darf, als [`wortform`]. `ziel` nennt zu einer Kennung Titel und
+/// Unter-Kategorie eines Artikels, den der Betrachter kennt.
+pub(super) fn offene_worte(a: &Artikel, aufbau: &crate::aufbau::Aufbau, ziel: &dyn Fn(&str) -> Option<(String, Option<String>)>) -> Vec<String> {
+    let k = &a.kopf;
+    let offen = |s: Option<&Sicht>| s.is_none_or(|s| *s == Sicht::Alle);
+    let mut aus = vec![match &k.unter {
+        Some(u) => wortform(u),
+        None => aufbau.kategorie(&k.typ).map(|c| wortform(&c.name)).unwrap_or_default(),
+    }];
+    for x in a.absaetze.iter().filter(|x| offen(x.id.as_ref().and_then(|id| k.absaetze.get(id)).and_then(|x| x.sicht.as_ref()))) {
+        aus.push(wortform(&darstellung::klartext(&x.text)));
+        for (titel, unter) in darstellung::verweisziele(&x.text).iter().filter_map(|z| ziel(z)) {
+            aus.push(wortform(&titel));
+            aus.extend(unter.map(|u| wortform(&u)));
+        }
+    }
+    for feld in k.felder.values() {
+        let werte = match feld {
+            crate::artikel::Feld::Einfach(w) => super::wert_texte(w),
+            crate::artikel::Feld::Angaben(l) => l.iter().filter(|a| offen(a.sicht.as_ref())).flat_map(|a| super::wert_texte(&a.wert)).collect(),
+        };
+        aus.extend(werte.iter().map(|w| wortform(&ziel(w.trim()).map_or_else(|| w.clone(), |(t, _)| t))));
+    }
+    aus
+}
+
 struct Stand {
     groesse: u64,
     zeit: Option<SystemTime>,
@@ -534,8 +578,15 @@ impl Verzeichnis {
         // Was im Papierkorb liegt, ist für Spieler wie geheim. In welchen
         // Feldern Artikel stehen, sagt der Aufbau neben dem Artikelordner.
         let bereich = if betrachter.ist_spielleiter() { None } else { self.ordner.parent() };
-        let im_korb: std::collections::HashSet<String> =
-            bereich.map(|b| crate::papierkorb::Papierkorb::neu(b).eintraege()).unwrap_or_default().into_iter().filter_map(|e| e.artikel).collect();
+        let korb = bereich.map(crate::papierkorb::Papierkorb::neu);
+        let mut im_korb: std::collections::HashSet<String> = korb.iter().flat_map(|k| k.eintraege()).filter_map(|e| e.artikel).collect();
+        let mut korbnamen: Vec<String> = Vec::new();
+        for (_, kennung, name, datei) in korb.iter().flat_map(|k| k.artikel()) {
+            let kopf = Artikel::lies_datei(&datei).ok().map(|a| a.kopf);
+            im_korb.extend(kennung.or_else(|| kopf.as_ref().map(|k| k.id.to_string())));
+            korbnamen.push(name);
+            korbnamen.extend(kopf.into_iter().flat_map(|k| std::iter::once(k.titel).chain(k.namen)));
+        }
         let aufbau = bereich
             .and_then(|b| crate::ablage::lies_text(&b.join(crate::aufbau::DATEI)).ok())
             .and_then(|t| crate::aufbau::Aufbau::aus_toml(&t).ok())
@@ -545,40 +596,42 @@ impl Verzeichnis {
             kategorien.any(|k| k.felder.iter().any(|f| f.kennung == feld && f.art == crate::aufbau::Feldart::Verweis))
         };
         let sicht = |k: &str| if sichtbar.contains(k) { Some(true) } else if alle.contains(k) { Some(false) } else { aufgegangen.get(k).copied().or_else(|| im_korb.contains(k).then_some(false)) };
-        // Automatische Schlagworte zeigen nur, was der Betrachter kennt (0.4.8).
-        // Selbst festgelegte bleiben. Listen mit „abgeschlossen“ hat das
-        // Einlesen der Weltdaten aus automatischen festgeschrieben.
-        let form = |w: &str| {
-            let worte = w.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
-            worte.map(|w| super::verlinkung::stamm(&super::suche::grundform(w))).collect::<Vec<_>>().join(" ")
-        };
-        let titel: HashMap<String, String> = roh.iter().filter(|(_, a)| sichtbar.contains(a.kopf.id.als_str())).map(|(_, a)| (a.kopf.id.als_str().to_string(), a.kopf.titel.clone())).collect();
-        let geheime_namen: std::collections::HashSet<String> =
-            roh.iter().filter(|(_, a)| !sichtbar.contains(a.kopf.id.als_str())).flat_map(|(_, a)| std::iter::once(&a.kopf.titel).chain(&a.kopf.namen))
-                .chain(roh.iter().flat_map(|(_, a)| &a.kopf.frueher).filter(|f| aufgegangen.get(f.kennung.als_str()) == Some(&false)).map(|f| &f.titel))
-                .map(|n| form(n))
-                .collect();
+        // Schlagworte zeigen nur, was der Betrachter kennt (0.4.8). Selbst
+        // festgelegte bleiben, automatische müssen offen dastehen (0.4.9).
+        // Beim Einlesen der Weltdaten festgeschriebene nennen keinen Artikel,
+        // der geheim ist oder im Papierkorb liegt.
+        let ziele: HashMap<String, (String, Option<String>)> =
+            roh.iter().filter(|(_, a)| sichtbar.contains(a.kopf.id.als_str())).map(|(_, a)| (a.kopf.id.to_string(), (a.kopf.titel.clone(), a.kopf.unter.clone()))).collect();
+        let ziel = |k: &str| ziele.get(k).cloned();
+        let mut geheime_namen: std::collections::HashSet<String> = Default::default();
+        if !betrachter.ist_spielleiter() {
+            let offene_titel: std::collections::HashSet<String> = ziele.values().map(|(t, _)| wortform(t)).collect();
+            geheime_namen.extend(korbnamen.iter().map(|n| wortform(n)).filter(|n| !offene_titel.contains(n)));
+            geheime_namen.extend(roh.iter().filter(|(_, a)| !sichtbar.contains(a.kopf.id.als_str())).flat_map(|(_, a)| std::iter::once(&a.kopf.titel).chain(&a.kopf.namen)).map(|n| wortform(n)));
+            geheime_namen.extend(roh.iter().flat_map(|(_, a)| &a.kopf.frueher).filter(|f| aufgegangen.get(f.kennung.als_str()) == Some(&false)).map(|f| wortform(&f.titel)));
+        }
         let mut aus = Verzeichnis { ordner: self.ordner.clone(), stand_nr: self.stand_nr, gefiltert: Some(HashMap::new()), ..Default::default() };
         for (pfad, artikel) in roh {
             let Some(mut gefiltert) = artikel.fuer_welt(betrachter, &sicht, &verweisfeld) else { continue };
-            let k = &gefiltert.kopf;
-            let selbst_gewaehlt = k.schlagworte_fest && !k.schlagworte.iter().any(|w| w.eq_ignore_ascii_case(super::weltdaten::ABGESCHLOSSEN));
-            if !betrachter.ist_spielleiter() && !selbst_gewaehlt && k.schlagworte.iter().any(|w| geheime_namen.contains(&form(w))) {
-                // Was offen im Artikel steht, darf auch Schlagwort sein.
-                let mut offen: Vec<String> = k.unter.iter().map(|u| form(u)).collect();
-                for x in &gefiltert.absaetze {
-                    offen.push(form(&super::darstellung::klartext(&x.text)));
-                    offen.extend(super::darstellung::verweisziele(&x.text).iter().filter_map(|z| titel.get(z.as_str())).map(|t| form(t)));
-                }
-                for feld in k.felder.values() {
-                    let werte = match feld {
-                        crate::artikel::Feld::Einfach(w) => super::wert_texte(w),
-                        crate::artikel::Feld::Angaben(l) => l.iter().flat_map(|a| super::wert_texte(&a.wert)).collect(),
-                    };
-                    offen.extend(werte.iter().map(|w| form(titel.get(w.trim()).unwrap_or(w))));
-                }
-                let steht_da = |w: &str| offen.iter().any(|o| format!(" {o} ").contains(&format!(" {w} ")));
-                let bleibt: Vec<String> = k.schlagworte.iter().filter(|w| !geheime_namen.contains(&form(w)) || steht_da(&form(w))).cloned().collect();
+            if !betrachter.ist_spielleiter() && !gefiltert.kopf.schlagworte.is_empty() {
+                let k = &gefiltert.kopf;
+                let selbst = selbst_gewaehlt(k);
+                let offen = if selbst { Vec::new() } else { offene_worte(&gefiltert, &aufbau, &ziel) };
+                let darf = |w: &String| {
+                    let t = w.trim();
+                    if t.eq_ignore_ascii_case(super::weltdaten::ABGESCHLOSSEN) {
+                        return true;
+                    }
+                    // Die Kennung eines Artikels, den er nicht sieht oder den
+                    // es nicht mehr gibt, ist nie ein Wort.
+                    let wie_kennung = !selbst && t.contains(|c: char| c.is_ascii_digit()) && Kennung::parse(t).is_ok();
+                    if sicht(t).map_or(wie_kennung, |s| !s) {
+                        return false;
+                    }
+                    let form = wortform(w);
+                    selbst || steht_da(&offen, &form) || k.schlagworte_fest && !geheime_namen.contains(&form)
+                };
+                let bleibt: Vec<String> = k.schlagworte.iter().filter(|w| darf(w)).cloned().collect();
                 gefiltert.kopf.schlagworte = bleibt;
             }
             let mut eintrag = Eintrag::aus(&gefiltert, pfad.clone());

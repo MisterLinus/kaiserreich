@@ -598,7 +598,8 @@ impl Wiki<'_> {
         }
 
         // Feldwerte; Verweise zählen mit dem Titel ihres Ziels.
-        for feld in k.felder.values() {
+        for (name, feld) in &k.felder {
+            let verweisfeld = self.aufbau.kategorie(&k.typ).is_some_and(|c| c.felder.iter().any(|f| f.kennung == *name && f.art == crate::aufbau::Feldart::Verweis));
             let werte = match feld {
                 Feld::Einfach(w) => wert_texte(w),
                 Feld::Angaben(liste) => liste.iter().filter(|a| a.sicht.as_ref().is_none_or(|s| *s == Sicht::Alle)).flat_map(|a| wert_texte(&a.wert)).collect(),
@@ -607,6 +608,8 @@ impl Wiki<'_> {
                 let w = match self.verzeichnis.finde_str(&w) {
                     Some(e) if !direkt(e, &w) => continue,
                     Some(e) => e.titel.clone(),
+                    // Die Kennung eines Artikels, den es nicht (mehr) gibt.
+                    None if self.im_papierkorb(&w).is_some() || verweisfeld && crate::kennung::Kennung::parse(&w).is_ok() => continue,
                     None => w,
                 };
                 if w.split_whitespace().count() <= 3 && w.chars().any(char::is_alphabetic) {
@@ -647,6 +650,37 @@ impl Wiki<'_> {
             kandidaten.into_iter().filter(|(s, k)| !schon.contains(s) && k.punkte >= 1.0).map(|(_, k)| (k.punkte, k.anzeige())).collect();
         liste.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| super::vergleich(&a.1, &b.1)));
         liste.into_iter().take(SCHLAGWORTE).map(|(_, w)| w).collect()
+    }
+
+    /// Beim endgültigen Löschen eines Artikels: Danach kennt niemand mehr
+    /// seinen Namen. Darum verlieren die Schlagworte der übrigen Artikel seine
+    /// Kennung und, wo sie nicht selbst festgelegt sind, seine Namen, außer
+    /// sie stehen dort offen im Artikel. Liefert die Zahl der geänderten.
+    pub fn vergiss_schlagworte_von(&self, geloescht: &Artikel) -> Ergebnis<usize> {
+        use super::verzeichnis::{offene_worte, selbst_gewaehlt, steht_da, wortform};
+        let g = &geloescht.kopf;
+        let namen: HashSet<String> = std::iter::once(&g.titel).chain(&g.namen).map(|n| wortform(n)).collect();
+        // Ein anderer Artikel mit demselben Titel, den alle sehen, darf bleiben.
+        let vergeben: HashSet<String> = self.verzeichnis.eintraege().filter(|e| !e.nur_spielleitung).map(|e| wortform(&e.titel)).collect();
+        let ziel = |k: &str| self.verzeichnis.finde_str(k).filter(|e| !e.nur_spielleitung).map(|e| (e.titel.clone(), e.unter.clone()));
+        let mut anzahl = 0;
+        for e in self.verzeichnis.eintraege() {
+            let betroffen = |w: &String| w.trim() == g.id.als_str() || namen.contains(&wortform(w)) && !vergeben.contains(&wortform(w));
+            if e.kennung == g.id || !e.such.schlagworte.iter().any(betroffen) {
+                continue;
+            }
+            let Some(datei) = self.verzeichnis.datei(&e.kennung) else { continue };
+            let Ok(mut artikel) = Artikel::lies_datei(&datei) else { continue };
+            let offen = offene_worte(&artikel, self.aufbau, &ziel);
+            let selbst = selbst_gewaehlt(&artikel.kopf);
+            let vorher = artikel.kopf.schlagworte.len();
+            artikel.kopf.schlagworte.retain(|w| !betroffen(w) || w.trim() != g.id.als_str() && (selbst || steht_da(&offen, &wortform(w))));
+            if artikel.kopf.schlagworte.len() != vorher {
+                ablage::schreibe_atomar(&datei, artikel.schreibe()?.as_bytes())?;
+                anzahl += 1;
+            }
+        }
+        Ok(anzahl)
     }
 
     /// Erzeugt die Schlagworte aller Artikel neu, deren Schlagworte nicht

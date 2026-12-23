@@ -811,6 +811,59 @@ fn verweise_auf_geloeschtes_hinterlassen_bei_spielern_nichts() {
     }
 }
 
+/// Schlagworte verraten nicht, wie ein geheimer oder gelöschter Artikel heißt.
+#[test]
+fn schlagworte_verraten_nichts_geloeschtes() {
+    let w = welt();
+    let kult = |sicht: &str| artikel("kult00001", "Drachenkult", "lebewesen", "NPC", "namen: [Schlangenbund]\n", "Ein Kult.").replace("sicht: alle", sicht);
+    lege(&w, "Welt/Kult.md", &kult("sicht: alle"));
+    lege(&w, "Welt/Schenke.md", &artikel("schenke01", "Schenke", "lebewesen", "NPC", "felder:\n  volk: kult00001\n", "Hier trifft sich [eine Runde](artikel:kult00001) am Abend."));
+    // Beim Einlesen der Weltdaten festgeschrieben, einmal schon mit Kennung.
+    lege(&w, "Welt/Turm.md", &artikel("turm00001", "Turm", "lebewesen", "NPC", "schlagworte: [Drachenkult, Schlangenbund, kult00001, Handel, abgeschlossen]\nschlagworte_fest: true\n", "Hoch."));
+    // Hier steht der Name offen im Text.
+    lege(&w, "Welt/Markt.md", &artikel("markt0001", "Markt", "lebewesen", "NPC", "schlagworte: [Marktgeruecht, Zeltplatz]\n", "Ein Marktgeruecht geht um."));
+    let aufbau = w.bereich.aufbau().unwrap();
+    let medien = w.bereich.medien_ordner();
+    let verzeichnis = || {
+        let mut v = Verzeichnis::neu(w.bereich.artikel_ordner());
+        v.aktualisiere().unwrap();
+        v
+    };
+    let erzeuge = |mit_korb: bool| {
+        let v = verzeichnis();
+        let wiki = crate::wiki::Wiki::neu(&v, &aufbau, &medien);
+        if mit_korb { wiki.mit_papierkorb(w.bereich.papierkorb()) } else { wiki }.erzeuge_schlagworte().unwrap();
+    };
+    let roh = |k: &str| verzeichnis().lies(&crate::kennung::Kennung::parse(k).unwrap()).unwrap().kopf.schlagworte;
+    erzeuge(true);
+    assert!(roh("schenke01").contains(&"Drachenkult".to_string()), "solange er offen ist: {:?}", roh("schenke01"));
+
+    let verboten = ["drachenkult", "schlangenbund", "kult00001"];
+    lege(&w, "Welt/Kult.md", &kult("sicht: spielleiter"));
+    ohne(&w, &verboten);
+    let eintrag = w.bereich.papierkorb().wirf_artikel_weg(&w.bereich.artikel_ordner().join("Welt/Kult.md"), "Drachenkult", "kult00001").unwrap();
+    for (wo, text) in ohne(&w, &verboten) {
+        assert!(text.contains("handel") && text.contains("abgeschlossen") && text.contains("marktgeruecht"), "{wo}: andere bleiben");
+    }
+    // Endgültig gelöscht: Den Namen kennt danach niemand mehr.
+    let v = verzeichnis();
+    let kopie = Artikel::lies_datei(&w.bereich.papierkorb().inhalt_von(&eintrag).unwrap()).unwrap();
+    w.bereich.papierkorb().loesche_endgueltig(&eintrag).unwrap();
+    crate::wiki::Wiki::neu(&v, &aufbau, &medien).vergiss_schlagworte_von(&kopie).unwrap();
+    ohne(&w, &verboten);
+    assert_eq!(roh("turm00001"), ["Handel", "abgeschlossen"]);
+    assert!(!roh("schenke01").contains(&"Drachenkult".to_string()));
+    // Neu erzeugt wird aus der Lücke kein Schlagwort.
+    for mit_korb in [true, false] {
+        erzeuge(mit_korb);
+        assert!(!roh("schenke01").iter().any(|w| w == "kult00001"), "{:?}", roh("schenke01"));
+        ohne(&w, &verboten);
+    }
+    // Ein früherer Stand mit der Kennung als Schlagwort.
+    lege(&w, "Welt/Schenke.md", &artikel("schenke01", "Schenke", "lebewesen", "NPC", "schlagworte: [Drachenkult, kult00001]\n", "Hier trifft sich eine Runde."));
+    ohne(&w, &verboten);
+}
+
 #[test]
 fn unterkategorien_ohne_sichtbaren_artikel_nennt_niemand_den_spielern() {
     let w = welt();

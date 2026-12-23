@@ -537,6 +537,24 @@ pub fn fuehre_zusammen(alt: &Artikel, mut neu: Artikel) -> Artikel {
     neu
 }
 
+/// Was „Übernehmen“ ändern würde, in Worten für die Liste. Steht ein
+/// geheimer Absatz so nicht mehr in Kanka, nennt sie das immer: Sein Inhalt
+/// kann dort in einen anderen Absatz gewandert sein.
+fn unterschiede_zu_kanka(alt: &Artikel, kanka: &Artikel) -> Vec<String> {
+    const GEHEIM: &str = "Geheime Absätze";
+    let neu = fuehre_zusammen(alt, kanka.clone());
+    let mut liste = unterschiede(alt, &neu);
+    let vermisst = neu.absaetze.iter().any(|x| {
+        let Some(id) = x.id.as_ref().filter(|id| kankanummer(id).is_some()) else { return false };
+        ist_geheim(neu.kopf.absaetze.get(id).and_then(|a| a.sicht.as_ref())) && !kanka.absaetze.iter().any(|k| k.text.trim() == x.text.trim())
+    });
+    if vermisst && !liste.iter().any(|u| u == GEHEIM) {
+        liste.retain(|u| u != "Kleinigkeiten");
+        liste.push(GEHEIM.into());
+    }
+    liste
+}
+
 /// Was sich zwischen zwei Fassungen unterscheidet, in Worten für die Liste.
 pub fn unterschiede(alt: &Artikel, neu: &Artikel) -> Vec<String> {
     let (a, n) = (&alt.kopf, &neu.kopf);
@@ -1232,7 +1250,7 @@ impl Arbeitsbereich {
                         _ => false,
                     };
                     let unterschiede = match &alt {
-                        Some(a) => unterschiede(a, &fuehre_zusammen(a, v.artikel.clone())),
+                        Some(a) => unterschiede_zu_kanka(a, &v.artikel),
                         None => vec!["In der App nicht mehr da".into()],
                     };
                     ablage::schreibe_atomar(&neu_ordner.join(format!("{kennung}.md")), v.artikel.schreibe()?.as_bytes())?;
@@ -2015,6 +2033,28 @@ mod tests {
             let a = lies(&w.bereich, "kanka100");
             let v = fuehre_zusammen(&a, a.clone());
             assert_eq!(vergleichsabdruck(&v), vergleichsabdruck(&a), "{fall}: dieselbe Fassung ändert nichts");
+        }
+    }
+
+    /// Verschwindet ein geheimer Absatz und ein offener wird länger, sagt es
+    /// die Liste: Vielleicht steht das Geheime jetzt dort.
+    #[test]
+    fn ein_verschwundener_geheimer_absatz_steht_immer_auf_der_liste() {
+        const LANG: &str = "Anna lebt seit vielen Jahren in einem kleinen Haus am Fluss und kennt dort jeden Fischer, jede Wirtin und jeden Weg";
+        for (dazu, genannt) in [(", denn sie war einst Kaiserin", true), ("", false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let b = bereich(tmp.path());
+            let ordner = tmp.path().join("export");
+            importiere(&b, &export(&ordner, &format!("<p>{LANG}.</p><p>Sie ist die Herrscherin.</p><p>Sie mag Birnen.</p>"), true));
+            let p = pfad(&b, "kanka100");
+            let mut anna = Artikel::lies_datei(&p).unwrap();
+            let id = anna.absaetze[1].id.clone().unwrap();
+            anna.kopf.absaetze.entry(id).or_default().sicht = Some(Sicht::Spielleiter);
+            anna.speichere_datei(&p).unwrap();
+            let rest = if genannt { "" } else { "<p>Sie ist die Herrscherin.</p>" };
+            importiere(&b, &export(&ordner, &format!("<p>{LANG}{dazu}.</p>{rest}<p>Sie mag Birnen sehr.</p>"), true));
+            let liste = b.kanka_pruefliste().unwrap();
+            assert_eq!(liste[0].unterschiede.iter().filter(|u| *u == "Geheime Absätze").count(), usize::from(genannt), "{:?}", liste[0].unterschiede);
         }
     }
 

@@ -1036,7 +1036,15 @@ nicht. Der Text ändert sich nur, wenn ein Vorschlag bestätigt wird.
 Schlagworte entstehen ohne KI aus großgeschriebenen Wörtern des Textes,
 Feldwerten, der Unter-Kategorie (sonst der Kategorie) und den Titeln der
 Artikel, auf die verwiesen wird. Geheime Absätze und Angaben zählen nicht
-mit. Festgeschriebene Schlagworte ändert das Skript nicht.
+mit, ebenso Verweise auf Artikel, die es nicht gibt oder die im Papierkorb
+liegen. Festgeschriebene Schlagworte ändert das Skript nicht.
+
+Spieler sehen seit 0.4.9 ein automatisches Schlagwort nur, wenn es auch offen
+für sie im Artikel steht. Aus Listen, die beim Einlesen der Weltdaten
+festgeschrieben wurden, fehlen für sie die Namen geheimer Artikel und solcher
+im Papierkorb. Von Hand festgelegte bleiben. Beim endgültigen Löschen eines
+Artikels verschwinden seine Kennung und seine Namen aus den Schlagworten der
+anderen; Namen bleiben, wo sie offen im Text stehen oder von Hand gesetzt sind.
 
 Schlagworte lassen sich auch aus Dateien einlesen (Seite „Verlinkung“), etwa
 von einer KI. Jede Zeile ist ein JSON-Objekt (JSON Lines):
@@ -1354,6 +1362,7 @@ Ab 0.4.9 gilt:
 - Nach dem Zurückspielen einer Sicherung und nach dem Einspielen gilt der Stand dieses Geräts auf allen Geräten. Was dort anders war, geht nicht verloren: Artikel warten als Konflikt, andere Dateien liegen bei den ersetzten Fassungen. Was dieses Gerät noch nie kannte, kommt wie sonst dazu.
 - Ändern zwei Geräte denselben Artikel und ist er in beiden Fassungen verschieden sichtbar, gilt bis zur Wahl die engere Sichtbarkeit. Wer „Diese Fassung behalten“ wählt, bekommt seine Fassung unverändert zurück.
 - Ein Artikel ist beim Abgleich derselbe, solange seine Kennung dieselbe ist, auch unter einem neuen Titel oder an einem neuen Platz. Wird er auf einem Gerät umbenannt und auf einem anderen geändert, ist das ein Konflikt dieses einen Artikels; eine zweite Datei entsteht nicht.
+- Zwei verschiedene Artikel bleiben immer beide erhalten, auch wenn sich ihre Dateinamen nur in Groß- und Kleinschreibung unterscheiden. Ist der Platz hier belegt, bekommt der Artikel vom Server einen freien Namen („Name (2)“). Bei anderen Dateien bleibt in diesem Fall die eigene, die andere liegt bei den ersetzten Fassungen.
 - Kommen vom Server nur Dateien aus `spielerpakete/`, sendet dieses Gerät deshalb nichts an die Spieler.
 - Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht. Der erste Abgleich nach einer Anmeldung verschlüsselt dazu, was eine frühere Version offen liegen ließ.
 - Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`. Die `ruecksicherungssperre` kommt vor allen dreien.
@@ -1412,7 +1421,9 @@ Felder und Beziehungen, die es nur hier gibt, und jeden geheimen Absatz. Ob
 ein Absatz geheim ist, hängt seit 0.4.9 an seinem Text und nicht an seiner
 Nummer. Findet sich ein geheimer Absatz in der neuen Fassung nicht sicher
 wieder, bleibt jeder Text geheim, der seiner sein könnte, und unter
-`unterschiede` steht „Geheime Absätze“. Fehlt
+`unterschiede` steht „Geheime Absätze“. Das steht dort auch, wenn ein
+geheimer Absatz so nicht mehr in Kanka ist: Sein Inhalt kann dort in einem
+offenen Absatz weiterleben. Fehlt
 in Kanka Bild oder Zeit, bleibt der Wert der App. Eine Beziehung, die Kanka
 geheim macht, wird auch hier geheim. Stammen Beginn und Ende aus verschiedenen
 Kalendern, wird das Ende in den Kalender des Beginns umgerechnet; das

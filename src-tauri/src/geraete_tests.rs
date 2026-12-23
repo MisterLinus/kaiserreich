@@ -786,3 +786,30 @@ fn das_planen_schreibt_unter_der_schreibsperre() {
     pc1.daten.plane_spielerarchiv(jetzt(), &wache(&z)).unwrap();
     assert!(namen().contains(&"archiv-medien.json".to_string()));
 }
+
+/// Auf jedem PC trägt ein anderer Artikel denselben Dateinamen, nur anders
+/// groß geschrieben: Beide kommen auf beiden an.
+#[test]
+fn zwei_artikel_mit_fast_gleichem_namen_bleiben_auf_beiden_pcs() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let pc2 = neuer_pc(&w, "PC 2", PASSWORT, None).unwrap();
+    ab(&pc2);
+    let alt = text(&hafen(&pc1));
+    let kennung = kaiserreich_kern::artikel::Artikel::lies(&alt).unwrap().kopf.id.to_string();
+    let neuer = alt.replace(&kennung, "neuer0001");
+    let ordner = |l: &Lage| hafen(l).parent().unwrap().to_path_buf();
+    std::fs::rename(hafen(&pc1), ordner(&pc1).join("haus am See.md")).unwrap();
+    schreibe(&ordner(&pc2).join("Haus am See.md"), &neuer);
+    for l in [&pc1, &pc2, &pc1, &pc2] {
+        ab(l);
+    }
+    for l in [&pc1, &pc2] {
+        let texte: Vec<String> = std::fs::read_dir(ordner(l)).unwrap().map(|e| text(&e.unwrap().path())).collect();
+        for t in [&alt, &neuer] {
+            assert_eq!(texte.iter().filter(|x| *x == t).count(), 1);
+        }
+        assert!(l.daten.geraetekonflikte().is_empty());
+    }
+}
