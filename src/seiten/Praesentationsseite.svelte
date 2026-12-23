@@ -7,6 +7,8 @@
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Folienvorschlaege from "../ansichten/Folienvorschlaege.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -434,6 +436,15 @@
   let einstellungen = $state(false);
   let neuerName = $state("");
 
+  let verwerfen = $state<(() => void) | null>(null);
+
+  /** Ein getippter Name geht nicht ohne Nachfrage verloren. */
+  function schliesseEinstellungen() {
+    const zu = () => void (einstellungen = false);
+    if (p && neuerName.trim() && neuerName.trim() !== p.name) verwerfen = zu;
+    else zu();
+  }
+
   function oeffneEinstellungen() {
     neuerName = p?.name ?? "";
     einstellungen = true;
@@ -651,14 +662,13 @@
 </div>
 
 {#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet, mitVorschlaegen = false)}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="hintergrund" onkeydown={(e) => e.key === "Escape" && schliessen()}>
+  <div class="hintergrund" use:dialogfokus={schliessen}>
     <div class="dialog" class:hoch={mitVorschlaegen} role="dialog" aria-modal="true" aria-label={titel}>
       <div class="dialogkopf">
         <h2>{titel}</h2>
         <Knopf art="still" aria-label="Schließen" onclick={schliessen}>×</Knopf>
       </div>
-      {@render inhalt()}
+      <div class="inhalt" data-zuerst>{@render inhalt()}</div>
     </div>
   </div>
 {/snippet}
@@ -723,7 +733,19 @@
       <Knopf art="still" onclick={() => ((einstellungen = false), wirfWeg())}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
     </div>
   {/snippet}
-  {@render dialog("Name und Sichtbarkeit", () => (einstellungen = false), einst)}
+  {@render dialog("Name und Sichtbarkeit", schliesseEinstellungen, einst)}
+{/if}
+
+{#if verwerfen}
+  <Rueckfrage
+    titel="Eingaben verwerfen?"
+    text="Der eingegebene Name ist noch nicht gespeichert."
+    knopf="Verwerfen"
+    nein="Weiter bearbeiten"
+    gefahr
+    onja={() => (verwerfen?.(), (verwerfen = null))}
+    onnein={() => (verwerfen = null)}
+  />
 {/if}
 
 <style>
@@ -915,6 +937,9 @@
      schneidet das Fenster schon den ersten Treffer ab. */
   .dialog.hoch {
     min-height: min(32rem, 100%);
+  }
+  .inhalt {
+    display: contents;
   }
   .dialogkopf {
     display: flex;

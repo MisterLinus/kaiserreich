@@ -136,13 +136,20 @@
     const name = neuerOrdner.trim();
     neuerOrdner = "";
     if (!name) return;
-    if (liste?.ordner.some((o) => o.name.toLowerCase() === name.toLowerCase())) return z.melde(`Den Ordner „${name}“ gibt es schon.`);
+    if (liste?.ordner.some((o) => gleicherName(o.name, name))) return z.melde(`Den Ordner „${name}“ gibt es schon.`);
     void ordne(`Ordner „${name}“ angelegt`, (o) => ({ ...o, ordner: [...o.ordner, { name, praesentationen: [] }] }));
   }
 
-  function benenneOrdner(alt: string, neu: string) {
-    const name = neu.trim();
-    if (!name || name === alt) return;
+  const gleicherName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+  function benenneOrdner(alt: string, feld: HTMLInputElement) {
+    const name = feld.value.trim();
+    const vergeben = liste?.ordner.some((o) => o.name !== alt && gleicherName(o.name, name));
+    if (!name || name === alt || vergeben) {
+      feld.value = alt;
+      if (vergeben) z.melde(`Den Ordner „${name}“ gibt es schon. „${alt}“ behält seinen Namen.`);
+      return;
+    }
     void ordne(`Ordner „${alt}“ umbenannt`, (o) => ({ ...o, ordner: o.ordner.map((x) => (x.name === alt ? { ...x, name } : x)) }));
   }
 
@@ -267,7 +274,7 @@
         <div class="ordnerkopf">
           <h2>
             {#if verwalten}
-              <input class="ordnername" value={o.name} aria-label="Name des Ordners {o.name}" onchange={(e) => benenneOrdner(o.name, e.currentTarget.value)} />
+              <input class="ordnername" value={o.name} aria-label="Name des Ordners {o.name}" onchange={(e) => benenneOrdner(o.name, e.currentTarget)} />
             {:else}
               <span class="ordnername">{o.name}</span>
             {/if}

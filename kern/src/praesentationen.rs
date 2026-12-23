@@ -170,26 +170,32 @@ fn gueltige_id(id: &str) -> Ergebnis<()> {
 }
 
 impl Ordnung {
-    /// Leere und doppelte Ordner fallen weg, jede Präsentation steht nur einmal.
+    /// Ordner ohne Namen fallen weg, gleich benannte werden zu einem, und jede
+    /// Präsentation steht nur einmal.
     fn bereinigt(mut self) -> Self {
         self.formatversion = FORMATVERSION;
         let mut gesehen: Vec<String> = Vec::new();
         let mut namen = Vec::new();
-        let mut ordner = Vec::new();
+        let mut ordner: Vec<Praesentationsordner> = Vec::new();
         for mut o in std::mem::take(&mut self.ordner) {
             o.name = o.name.trim().to_string();
-            let g = grundform(&o.name);
-            if o.name.is_empty() || namen.contains(&g) {
+            if o.name.is_empty() {
                 continue;
             }
-            namen.push(g);
             o.praesentationen.retain(|p| {
                 Kennung::parse(p).is_ok() && !gesehen.contains(p) && {
                     gesehen.push(p.clone());
                     true
                 }
             });
-            ordner.push(o);
+            let g = grundform(&o.name);
+            match namen.iter().position(|n| *n == g) {
+                Some(i) => ordner[i].praesentationen.append(&mut o.praesentationen),
+                None => {
+                    namen.push(g);
+                    ordner.push(o);
+                }
+            }
         }
         self.ordner = ordner;
         self.ohne_ordner.retain(|p| {
@@ -482,6 +488,19 @@ mod tests {
         assert_eq!(gespeichert.ordner.len(), 2);
         assert_eq!(gespeichert.ordner[0].praesentationen, [d.clone(), a.clone()]);
         assert!(gespeichert.ordner[1].praesentationen.is_empty(), "ein leerer Ordner bleibt");
+        // Gleich benannte Ordner werden zu einem; keine Präsentation verliert ihren Ordner.
+        let doppelt = Ordnung {
+            formatversion: 1,
+            ordner: vec![
+                Praesentationsordner { name: "Abende".into(), praesentationen: vec![a.clone()] },
+                Praesentationsordner { name: " abende ".into(), praesentationen: vec![d.clone(), a.clone()] },
+            ],
+            ohne_ordner: vec![c.clone()],
+        };
+        let eins = b.speichere_praesentationsordnung(doppelt).unwrap();
+        assert_eq!(eins.ordner, [Praesentationsordner { name: "Abende".into(), praesentationen: vec![a.clone(), d.clone()] }]);
+        assert_eq!(eins.ohne_ordner, [c.clone()]);
+        b.speichere_praesentationsordnung(gespeichert.clone()).unwrap();
         assert_eq!(gespeichert.ohne_ordner, std::slice::from_ref(&c));
 
         // Datei ersetzen, nur in derselben Art.

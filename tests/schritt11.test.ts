@@ -11,6 +11,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladePraesentationen: vi.fn(),
   ladePraesentation: vi.fn(),
   speicherePraesentationAlsPdf: vi.fn(),
+  speicherePraesentationsordnung: vi.fn(async (_b: string, o: unknown) => o),
   ladeLeseEcke: vi.fn(),
   speichereLeseEcke: vi.fn(),
   waermeWikiVor: vi.fn(),
@@ -23,6 +24,7 @@ import {
   ladePraesentationen,
   speichereLeseEcke,
   speicherePraesentationAlsPdf,
+  speicherePraesentationsordnung,
   type LeseEcke,
   type Leseansicht,
   type Praesentation,
@@ -93,6 +95,20 @@ describe("Präsentationen für Spieler", () => {
     expect(await screen.findByText("Karte von Verltria")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: /Name des Ordners Sitzungen/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Karte von Verltria in den Papierkorb/ })).toBeTruthy();
+  });
+
+  it("meldet einen vergebenen Ordnernamen, statt Ordner zusammenzuwerfen (0.4.9)", async () => {
+    vi.mocked(ladePraesentationen).mockResolvedValue({ ordner: [{ name: "Sitzungen", praesentationen: [karte] }, { name: "Karten", praesentationen: [] }], ohne_ordner: [] });
+    const z = zustand("admin");
+    render(MitKomponente, { zustand: z, komponente: Praesentationen, eigenschaften: { bereich: "welt" } });
+    const feld = (await screen.findByRole("textbox", { name: "Name des Ordners Karten" })) as HTMLInputElement;
+    await fireEvent.change(feld, { target: { value: " sitzungen " } });
+    expect(z.notiz).toContain("gibt es schon");
+    expect(feld.value).toBe("Karten");
+    expect(speicherePraesentationsordnung).not.toHaveBeenCalled();
+    await fireEvent.change(feld, { target: { value: "Pläne" } });
+    await waitFor(() => expect(speicherePraesentationsordnung).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(speicherePraesentationsordnung).mock.calls[0][1].ordner.map((o) => o.name)).toEqual(["Sitzungen", "Pläne"]);
   });
 
   it("speichert eine PDF für den Spieler und versteckt Name und Sichtbarkeit", async () => {

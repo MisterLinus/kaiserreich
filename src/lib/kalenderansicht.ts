@@ -53,3 +53,18 @@ export function merkeVorlieben(v: { termine: boolean; artikel: boolean }) {
     // Ohne Speicher gilt es nur bis zum Schließen.
   }
 }
+
+/**
+ * Ein getipptes Datum, nachdem der Monat `nr` aus dem Kalender genommen ist:
+ * Liegt es dahinter, rückt es einen Monat vor; liegt es darin, gibt es den
+ * Tag nicht mehr (null). Gelesen wird `2.5.0`, `5.0` und `0-05-02`, wie im Kern.
+ */
+export function ohneMonat(datum: string, nr: number): string | null {
+  const t = datum.trim();
+  const teile = /^(\d+\s*\.\s*)(\d+)(\s*\..*)$/.exec(t) ?? /^()(\d+)(\s*\.\s*-?\d.*)$/.exec(t) ?? /^(-?\d+-)(\d+)(.*)$/.exec(t);
+  if (!teile) return datum;
+  const [, davor, monat, danach] = teile;
+  if (Number(monat) === nr) return null;
+  if (Number(monat) < nr) return datum;
+  return `${davor}${String(Number(monat) - 1).padStart(monat.length, "0")}${danach}`;
+}

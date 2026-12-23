@@ -2,10 +2,12 @@
   // Legt einen neuen Stammbaum an: Titel und Standardrahmen. Aus einer
   // Familie heraus stehen ihre Mitglieder zum Start darin.
   import { untrack } from "svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, legeStammbaumAn } from "../lib/kern";
   import { STANDARDRAHMEN } from "../lib/rahmen";
   import Rahmenwahl from "./Rahmenwahl.svelte";
+  import Rueckfrage from "./Rueckfrage.svelte";
 
   let {
     bereich,
@@ -25,6 +27,13 @@
   let rahmen = $state(STANDARDRAHMEN);
   let fehler = $state<string | null>(null);
   let arbeitet = $state(false);
+  let verwerfen = $state(false);
+  /** Was schon eingegeben ist, geht nicht ohne Nachfrage verloren. */
+  function schliesse() {
+    if (arbeitet) return;
+    if (titel.trim() !== vorschlag.trim() || rahmen !== STANDARDRAHMEN) verwerfen = true;
+    else onabbrechen();
+  }
 
   async function anlegen(e: SubmitEvent) {
     e.preventDefault();
@@ -40,27 +49,37 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="hintergrund" onkeydown={(e) => e.key === "Escape" && onabbrechen()}>
+<div class="hintergrund" use:dialogfokus={schliesse}>
   <div class="fenster" role="dialog" aria-modal="true" aria-labelledby="baum-neu-titel">
     <form onsubmit={anlegen}>
       <h2 id="baum-neu-titel">Neuer Stammbaum</h2>
       {#if familie}<p class="leise">Die Mitglieder der Familie stehen zum Start im Baum, noch ohne Linien.</p>{/if}
-      <label class="zeile">
+      <label class="zeile" data-zuerst>
         <span>Titel</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={titel} autofocus />
+        <input bind:value={titel} />
       </label>
       <Rahmenwahl beschriftung="Standardrahmen für diesen Baum" wert={rahmen} onwahl={(r) => r && (rahmen = r)} />
       <p class="leise klein">Später lässt sich der Rahmen je Person ändern.</p>
       {#if fehler}<p class="fehler" role="alert">{fehler}</p>{/if}
       <div class="knoepfe">
-        <Knopf art="still" onclick={onabbrechen}>Abbrechen</Knopf>
+        <Knopf art="still" onclick={schliesse}>Abbrechen</Knopf>
         <Knopf art="haupt" type="submit" disabled={!titel.trim() || arbeitet}>Anlegen</Knopf>
       </div>
     </form>
   </div>
 </div>
+
+{#if verwerfen}
+  <Rueckfrage
+    titel="Eingaben verwerfen?"
+    text="Der neue Stammbaum ist noch nicht angelegt."
+    knopf="Verwerfen"
+    nein="Weiter bearbeiten"
+    gefahr
+    onja={onabbrechen}
+    onnein={() => (verwerfen = false)}
+  />
+{/if}
 
 <style>
   .hintergrund {

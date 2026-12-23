@@ -107,6 +107,8 @@ vi.mock("../src/lib/kern", async (original) => ({
   sucheImWiki: vi.fn(async () => ({ treffer: [], gesamt: 0 })),
 }));
 
+import { ohneMonat } from "../src/lib/kalenderansicht";
+import { ladeKalender } from "../src/lib/kern";
 import { Zustand } from "../src/lib/zustand.svelte";
 import MitSeite from "./hilfen/MitSeite.svelte";
 
@@ -209,6 +211,65 @@ describe("Kalender bearbeiten", () => {
     await screen.findByText(/Gespeichert\. Ein Datum passt jetzt nicht zum Kalender/);
     expect(kern.speichereKalender.mock.calls[1][4]).toBe(true);
     expect(screen.getByRole("button", { name: "Rückgängig" })).toBeTruthy();
+  });
+
+  it("fragt vor dem Entfernen eines Monats, nennt was mitgeht, und alles dahinter rückt vor (0.4.9)", async () => {
+    kern.speichereKalender.mockReset().mockResolvedValue({ gespeichert: true, betroffen: [] });
+    vi.mocked(ladeKalender).mockResolvedValue({
+      kennung: "grund0001",
+      name: "Grundkalender",
+      andere: [],
+      nutzer: 0,
+      regeln: {
+        ...regeln,
+        monate: [{ name: "Eins", tage: 41 }, { name: "Zwei", tage: 38 }, { name: "Drei", tage: 30 }],
+        erster_tag: "2.3.0",
+        jahreszeiten: [{ name: "Winter", monat: 1, tag: 1 }, { name: "Sommer", monat: 2, tag: 4 }, { name: "Herbst", monat: 3, tag: 5 }],
+        feste: [{ name: "Lichtfest", monat: 2, tag: 7, tage: 1, nur_spielleitung: false }, { name: "Erntefest", monat: 3, tag: 9, tage: 2, nur_spielleitung: false }],
+      },
+    });
+    render(MitSeite, { zustand: zustand(), seite: "kalender:bereich1:grund0001" });
+    const weg = await screen.findByRole("button", { name: "2. Monat entfernen" });
+    await fireEvent.click(weg);
+    const frage = screen.getByRole("alertdialog", { name: "„Zwei“ entfernen?" });
+    expect(within(frage).getAllByRole("listitem").map((x) => x.textContent)).toEqual(["Fest: Lichtfest, am 7.", "Jahreszeit: Sommer, ab dem 4."]);
+    await fireEvent.click(within(frage).getByRole("button", { name: "Abbrechen" }));
+    expect(screen.getByText("Monate · 109 Tage im Jahr"), "ohne Ja ändert sich nichts").toBeTruthy();
+    await fireEvent.click(weg);
+    await fireEvent.click(screen.getByRole("button", { name: "Monat entfernen" }));
+    expect(screen.getByText("Monate · 71 Tage im Jahr")).toBeTruthy();
+    expect((screen.getAllByRole("combobox", { name: "Monat" }) as HTMLSelectElement[]).map((s) => s.selectedOptions[0]?.textContent)).toEqual(["Eins", "Drei", "Drei"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByText("Gespeichert.");
+    const gesendet = kern.speichereKalender.mock.calls[0][3];
+    expect(gesendet.jahreszeiten).toEqual([{ name: "Winter", monat: 1, tag: 1 }, { name: "Herbst", monat: 2, tag: 5 }]);
+    expect(gesendet.feste.map((x: { name: string; monat: number; tag: number }) => [x.name, x.monat, x.tag])).toEqual([["Erntefest", 2, 9]]);
+    expect(gesendet.erster_tag).toBe("2.2.0");
+  });
+
+  it("rückt ein getipptes Datum mit, wenn ein Monat davor wegfällt", () => {
+    expect(["2.5.0", "5.12", "0-05-02", "-3-05", "2. 5. 10 v.d.g.K", "7", "200 v.d.g.K"].map((d) => ohneMonat(d, 2))).toEqual(["2.4.0", "4.12", "0-04-02", "-3-04", "2. 4. 10 v.d.g.K", "7", "200 v.d.g.K"]);
+    expect(["2.5.0", "5.12", "0-05-02"].map((d) => ohneMonat(d, 5)), "der Tag selbst fällt weg").toEqual([null, null, null]);
+    expect(ohneMonat("2.5.0", 6)).toBe("2.5.0");
+  });
+
+  it("meldet zwei Namen für dasselbe Jahr, statt einen zu verlieren (0.4.9)", async () => {
+    kern.speichereKalender.mockReset().mockResolvedValue({ gespeichert: true, betroffen: [] });
+    vi.mocked(ladeKalender).mockResolvedValue({ kennung: "grund0001", name: "Grundkalender", andere: [], nutzer: 0, regeln: { ...regeln, jahresnamen: { "1": "Siegesjahr" } } });
+    render(MitSeite, { zustand: zustand(), seite: "kalender:bereich1:grund0001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Jahresnamen hinzufügen" }));
+    await fireEvent.input(screen.getAllByRole("textbox", { name: "Name des Jahres" })[1], { target: { value: "Hungerjahr" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect((await screen.findByText(/Für das Jahr 1 stehen zwei Namen/)).textContent).toMatch(/Siegesjahr.*Hungerjahr/);
+    expect(kern.speichereKalender).not.toHaveBeenCalled();
+    const jahr = screen.getAllByRole("spinbutton", { name: "Jahr" })[1];
+    await fireEvent.input(jahr, { target: { value: "" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByText(/„Hungerjahr“ fehlt das Jahr/)).toBeTruthy();
+    await fireEvent.input(jahr, { target: { value: "2" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByText("Gespeichert.");
+    expect(kern.speichereKalender.mock.calls[0][3].jahresnamen).toEqual({ "1": "Siegesjahr", "2": "Hungerjahr" });
   });
 
   it("übernimmt Regeln und Namen aus einer Kalender-Datei ins Formular, ohne zu speichern", async () => {

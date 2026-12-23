@@ -5,11 +5,12 @@
 //! liegen im Datenordner unter `entwuerfe/<Arbeitsbereich>/<Kennung>.json`
 //! und werden in einer verschlüsselten Welt mitverschlüsselt. Ein Entwurf
 //! verschwindet erst, wenn der Editor erfolgreich gespeichert hat oder du ihn
-//! verwirfst. Ältere als 30 Tage räumt die App weg.
+//! verwirfst, gleich wie alt er ist. Eine beschädigte Datei lässt sich beiseite
+//! legen; gelöscht wird sie nie von selbst.
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ablage;
 use crate::datenordner::Datenordner;
@@ -17,7 +18,6 @@ use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 
 pub const ORDNER: &str = "entwuerfe";
-const HALTBAR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 impl Datenordner {
     fn entwurfsdatei(&self, bereich: &str, kennung: &str) -> Ergebnis<PathBuf> {
@@ -61,11 +61,24 @@ impl Datenordner {
         Ok(())
     }
 
-    /// Räumt Entwürfe weg, die älter als 30 Tage sind. Liefert, wie viele.
-    pub fn raeume_entwuerfe_auf(&self) -> usize {
-        let grenze = SystemTime::now().checked_sub(HALTBAR).unwrap_or(SystemTime::UNIX_EPOCH);
-        let Ok(dateien) = crate::archiv::sammle(&self.wurzel.join(ORDNER), &|_| false) else { return 0 };
-        dateien.into_iter().filter(|d| d.geaendert.is_some_and(|z| z < grenze)).filter(|d| ablage::entferne(&d.pfad).is_ok()).count()
+    /// Legt eine beschädigte Entwurfsdatei beiseite: Sie bleibt, wie sie ist,
+    /// unter `<Kennung>.beschaedigt-<Zeit>.json` im selben Ordner. Danach ist
+    /// Platz für einen neuen Entwurf. Liefert den neuen Ort.
+    pub fn lege_entwurf_beiseite(&self, bereich: &str, kennung: &str) -> Ergebnis<Option<PathBuf>> {
+        let datei = self.entwurfsdatei(bereich, kennung)?;
+        if !datei.is_file() {
+            return Ok(None);
+        }
+        let mut zeit = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let ziel = loop {
+            let ziel = datei.with_file_name(format!("{kennung}.beschaedigt-{zeit}.json"));
+            if !ziel.exists() {
+                break ziel;
+            }
+            zeit += 1;
+        };
+        ablage::benenne_um(&datei, &ziel).map_err(Fehler::datei(&datei))?;
+        Ok(Some(ziel))
     }
 }
 
@@ -87,15 +100,40 @@ mod tests {
     }
 
     #[test]
-    fn alte_entwuerfe_verschwinden_nach_30_tagen() {
+    fn auch_ein_alter_entwurf_bleibt_bis_zur_entscheidung() {
         let tmp = tempfile::tempdir().unwrap();
         let daten = Datenordner::neu(tmp.path().join("Daten"));
         daten.merke_entwurf("welt1", "alt000001", "alt").unwrap();
         daten.merke_entwurf("welt1", "neu000001", "neu").unwrap();
         let alt = daten.entwurfsdatei("welt1", "alt000001").unwrap();
-        fs::OpenOptions::new().write(true).open(&alt).unwrap().set_modified(SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60)).unwrap();
-        assert_eq!(daten.raeume_entwuerfe_auf(), 1);
-        assert!(daten.entwurf_von("welt1", "alt000001").unwrap().is_none());
-        assert!(daten.entwurf_von("welt1", "neu000001").unwrap().is_some());
+        fs::OpenOptions::new().write(true).open(&alt).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(400 * 24 * 60 * 60)).unwrap();
+        for k in ["neu000001", "alt000001"] {
+            assert!(daten.entwurf_von("welt1", k).unwrap().is_some(), "{k}");
+        }
+        assert!(alt.is_file());
+    }
+
+    #[test]
+    fn eine_beschaedigte_datei_wird_beiseitegelegt_und_nie_geloescht() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("Daten"));
+        assert_eq!(daten.lege_entwurf_beiseite("welt1", "kaiser001").unwrap(), None);
+        let datei = daten.entwurfsdatei("welt1", "kaiser001").unwrap();
+        fs::create_dir_all(datei.parent().unwrap()).unwrap();
+        let mut orte = Vec::new();
+        for kaputt in [&[0xff, 0xfe, 0x00][..], &[0xff, 0x01][..]] {
+            fs::write(&datei, kaputt).unwrap();
+            assert!(daten.entwurf_von("welt1", "kaiser001").is_err());
+            let ziel = daten.lege_entwurf_beiseite("welt1", "kaiser001").unwrap().unwrap();
+            assert_eq!(fs::read(&ziel).unwrap(), kaputt, "der Inhalt bleibt, wie er war");
+            assert!(!datei.exists());
+            orte.push(ziel);
+        }
+        assert_ne!(orte[0], orte[1], "keine verdrängt die andere");
+        // Danach geht es normal weiter, und die beiseitegelegten bleiben.
+        daten.merke_entwurf("welt1", "kaiser001", "neu").unwrap();
+        daten.vergiss_entwurf("welt1", "kaiser001").unwrap();
+        assert!(orte.iter().all(|o| o.is_file()));
+        assert!(daten.lege_entwurf_beiseite("../boese", "kaiser001").is_err());
     }
 }

@@ -1952,6 +1952,14 @@ export interface Baumverbindung {
   /** Wer die geheime Linie trotzdem sieht (Schritt 9). */
   freigabe?: Freigabe | null;
   im_baum: boolean;
+  /** Der Zeitraum der Beziehung, nur für die Spielleitung. */
+  zeit?: Linienzeit | null;
+}
+/** Der Zeitraum einer Beziehung, wie er in der Datei steht. */
+export interface Linienzeit {
+  von?: string | number | null;
+  bis?: string | number | null;
+  kalender?: string | null;
 }
 export interface Linienart {
   kennung: string;
@@ -2105,6 +2113,18 @@ export const speichereStammbaum = (id: string, kennung: string, baum: Stammbaum)
 export const legeStammbaumAn = (id: string, titel: string, rahmen: string, familie: string | null) => invoke<string>("wiki_stammbaum_anlegen", { id, titel, rahmen, familie });
 export const knuepfeLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null, geheim: boolean, freigabe: Freigabe | null = null) =>
   invoke<void>("wiki_linie_knuepfen", { id, baum, von, art, nach, name, geheim, freigabe });
+/** Knüpft eine Linie, die es noch nicht gibt. Steht sie schon da, bleibt sie, wie sie ist, und es kommt ein Fehler. */
+export const knuepfeNeueLinie = (
+  id: string,
+  baum: string,
+  von: string,
+  art: string,
+  nach: string,
+  name: string | null,
+  geheim: boolean,
+  freigabe: Freigabe | null = null,
+  zeit: Linienzeit | null = null,
+) => invoke<void>("wiki_linie_neu_knuepfen", { id, baum, von, art, nach, name, geheim, freigabe, zeit });
 export const loeseLinie = (id: string, baum: string, von: string, art: string, nach: string, name: string | null) =>
   invoke<boolean | null>("wiki_linie_loesen", { id, baum, von, art, nach, name });
 export const setzeRahmen = (id: string, kennung: string, rahmen: string | null) => invoke<void>("wiki_rahmen_setzen", { id, kennung, rahmen });
@@ -2468,6 +2488,8 @@ export const ladeBasis = (id: string, kennung: string) => invoke<string | null>(
 /** Rettungsentwurf des Editors: liegt im Datenordner, in einer verschlüsselten Welt verschlüsselt. */
 export const merkeEntwurf = (id: string, kennung: string, inhalt: string) => invoke<void>("entwurf_merken", { id, kennung, inhalt });
 export const holeEntwurf = (id: string, kennung: string) => invoke<string | null>("entwurf_holen", { id, kennung });
+/** Legt eine beschädigte Rettungsdatei beiseite, ohne sie zu löschen. Liefert ihren neuen Ort. */
+export const legeEntwurfBeiseite = (id: string, kennung: string) => invoke<string | null>("entwurf_beiseitelegen", { id, kennung });
 export const vergissEntwurf = (id: string, kennung: string) => invoke<void>("entwurf_vergessen", { id, kennung });
 /** Markdown-Absätze als HTML für die Vorschau im Editor. */
 export const ladeVorschau = (id: string, texte: string[]) => invoke<string[]>("wiki_vorschau", { id, texte });

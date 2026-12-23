@@ -16,6 +16,10 @@
   // Schritt 12g: Feedback an die Spielleitung, nur für Spieler (E-125).
   const feedbackMoeglich = $derived(!!z.schutz?.spieler && z.bereit && !z.gesperrt);
   let feedbackOffen = $state(false);
+  // Endet die Anmeldung, geht das Fenster beim nächsten Mal nicht von selbst wieder auf.
+  $effect(() => {
+    if (!feedbackMoeglich) feedbackOffen = false;
+  });
   const aktion = (art: Fensteraktion) => {
     if (art === "schliessen") void z.schliesseFenster();
     else fensterAktion(art).catch(() => {});

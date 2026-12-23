@@ -2,6 +2,7 @@
   // Beim Start: Kam ein Tausch nicht zu Ende (etwa ein Stromausfall mitten
   // im Zurückspielen einer Sicherung), fragt die App, was geschehen soll.
   // Sie tut nie selbst etwas, erst nach deiner Wahl.
+  import { dialogfokus } from "../design/dialogfokus";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, ladeOffeneTausche, loeseTausch, type OffenerTausch } from "../lib/kern";
@@ -35,7 +36,8 @@
 </script>
 
 {#if erster}
-  <div class="schleier">
+  <!-- Hier muss gewählt werden: Esc schließt die Frage nicht. -->
+  <div class="schleier" data-obenauf use:dialogfokus={() => {}}>
     <div class="fenster" role="alertdialog" aria-modal="true" aria-labelledby="tausch-titel" data-testid="tausch-meldung">
       <h2 id="tausch-titel">Unvollständiger Tausch gefunden</h2>
       <p>
@@ -59,7 +61,7 @@
     </div>
   </div>
 {:else if erledigt}
-  <div class="schleier">
+  <div class="schleier" data-obenauf use:dialogfokus={() => (erledigt = null)}>
     <div class="fenster" role="dialog" aria-modal="true" aria-label="Tausch erledigt">
       <Hinweis art="erfolg">{erledigt} Starte die App bitte einmal neu, damit alles frisch eingelesen wird.</Hinweis>
       <div class="reihe"><Knopf onclick={() => (erledigt = null)}>Schließen</Knopf></div>

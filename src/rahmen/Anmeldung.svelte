@@ -284,8 +284,12 @@
       </div>
     {/if}
 
+    {#if z.abmeldegrund && !pflicht}
+      <Hinweis art="warnung">{z.abmeldegrund}</Hinweis>
+    {/if}
     {#if pflicht}
       <Hinweis art="warnung">
+        {#if z.abmeldegrund}Du wurdest gerade abgemeldet.{/if}
         Deine Spielleitung verlangt eine neuere Version der App (mindestens {pflicht}). Aktualisiere sie unten, danach kannst du dich wieder anmelden.
       </Hinweis>
     {/if}

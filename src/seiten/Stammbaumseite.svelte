@@ -14,6 +14,8 @@
   import KiExport from "../ansichten/KiExport.svelte";
   import Rahmenwahl from "../ansichten/Rahmenwahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -22,6 +24,7 @@
     dateiUrl,
     fehlertext,
     knuepfeLinie,
+    knuepfeNeueLinie,
     ladeStammbaum,
     legeArtikelAn,
     loeseLinie,
@@ -513,7 +516,16 @@
     void aendereBaum(`„${p.titel}“ aus dem Baum genommen`, (b) => ({ ...b, personen: (b.personen ?? []).filter((x) => x.id !== p.id) }));
   }
 
+  /** Der Name eines Platzhalters, der im Feld steht und noch nicht gespeichert ist. */
+  let platzname: { p: Baumknoten; name: string } | null = null;
+  /** Schließt das Fenster einer Person. Ein gerade getippter Name wird dabei gespeichert. */
+  function schliessePerson() {
+    gewaehlt = null;
+    if (platzname) benenne(platzname.p, platzname.name);
+  }
+
   function benenne(p: Baumknoten, name: string) {
+    platzname = null;
     if (!name.trim() || name.trim() === p.titel) return;
     void aendereBaum("Platzhalter umbenannt", (b) => ({ ...b, personen: (b.personen ?? []).map((x) => (x.id === p.id ? { ...x, name: name.trim() } : x)) }));
   }
@@ -679,8 +691,32 @@
     }
   });
 
+  let verwerfen = $state<(() => void) | null>(null);
+  /** Ein getippter Name geht nicht ohne Nachfrage verloren. */
+  function schliesseNeueLinie() {
+    const zu = () => void (linieWaehlen = null);
+    if (linienname.trim()) verwerfen = zu;
+    else zu();
+  }
+
+  /** Die gewählte Linie, wenn sie schon im Baum steht, gleich von welcher Seite sie geknüpft ist. */
+  const schonDa = $derived.by(() => {
+    const w = linieWaehlen && moeglichkeiten(linieWaehlen.von, linieWaehlen.nach).find((m) => m.wert === linienart);
+    if (!w) return null;
+    const vergleich = (t: string | null) => (w.art.frei ? (t ?? "").trim().toLowerCase() : "");
+    const gegen = w.art.gegenstueck ?? w.wert;
+    return (
+      (baum?.linien ?? []).find(
+        (l) =>
+          ((l.von === w.von && l.nach === w.nach && l.art === w.wert) || (l.von === w.nach && l.nach === w.von && l.art === gegen)) &&
+          vergleich(l.name) === vergleich(linienname),
+      ) ?? null
+    );
+  });
+
   function knuepfe(e: SubmitEvent) {
     e.preventDefault();
+    if (schonDa) return;
     const w = linieWaehlen && moeglichkeiten(linieWaehlen.von, linieWaehlen.nach).find((m) => m.wert === linienart);
     linieWaehlen = null;
     if (!w) return;
@@ -689,7 +725,7 @@
     const fg = geheim ? freigabe : null;
     void schritt(
       `Linie „${w.art.name}“ geknüpft`,
-      () => knuepfeLinie(bereich, kennung, w.von, w.wert, w.nach, name, g, fg),
+      () => knuepfeNeueLinie(bereich, kennung, w.von, w.wert, w.nach, name, g, fg),
       () => loeseLinie(bereich, kennung, w.von, w.wert, w.nach, name),
     );
   }
@@ -698,8 +734,9 @@
     gewaehlteLinie = null;
     void schritt(
       `Linie „${l.artname}“ gelöst`,
-      () => loeseLinie(bereich, kennung, l.von, l.art, l.nach, l.name),
-      () => knuepfeLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung, l.freigabe ?? null),
+      // Der Kern liefert null, wenn es die Linie nicht mehr gab, sonst, ob sie geheim war.
+      async () => (await loeseLinie(bereich, kennung, l.von, l.art, l.nach, l.name)) !== null,
+      () => knuepfeNeueLinie(bereich, kennung, l.von, l.art, l.nach, l.name, l.nur_spielleitung, l.freigabe ?? null, l.zeit ?? null),
     );
   }
 
@@ -991,14 +1028,13 @@
 </div>
 
 {#snippet dialog(titel: string, schliessen: () => void, inhalt: import("svelte").Snippet)}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="hintergrund" onkeydown={(e) => e.key === "Escape" && schliessen()}>
+  <div class="hintergrund" use:dialogfokus={schliessen}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label={titel}>
       <div class="dialogkopf">
         <h2>{titel}</h2>
         <Knopf art="still" aria-label="Schließen" onclick={schliessen}>×</Knopf>
       </div>
-      {@render inhalt()}
+      <div class="inhalt" data-zuerst>{@render inhalt()}</div>
     </div>
   </div>
 {/snippet}
@@ -1041,7 +1077,7 @@
     {@const p = person!}
     <div class="spalte">
       {#if p.platzhalter}
-        <label class="zeile"><span>Name des Platzhalters</span><input value={p.titel} aria-label="Name des Platzhalters" onchange={(e) => benenne(p, e.currentTarget.value)} /></label>
+        <label class="zeile"><span>Name des Platzhalters</span><input value={p.titel} aria-label="Name des Platzhalters" oninput={(e) => (platzname = { p, name: e.currentTarget.value })} onchange={(e) => benenne(p, e.currentTarget.value)} /></label>
         <div class="reihe">
           <Knopf art="neben" onclick={() => wandleUm(p)} disabled={!charakterkategorie}>In einen Artikel umwandeln</Knopf>
         </div>
@@ -1111,7 +1147,7 @@
       </div>
     </div>
   {/snippet}
-  {@render dialog(person.titel, () => (gewaehlt = null), einstellungen)}
+  {@render dialog(person.titel, schliessePerson, einstellungen)}
 {/if}
 
 {#if kinderFrage}
@@ -1148,13 +1184,18 @@
       {#if art?.frei}<label class="zeile"><span>Name der Verbindung</span><input bind:value={linienname} aria-label="Name der Verbindung" placeholder="etwa Schwurbruder" /></label>{/if}
       <label class="haken"><input type="checkbox" bind:checked={geheim} /> Nur für die Spielleitung</label>
       <Freigabewahl {geheim} bind:freigabe beschriftung="Die Linie trotzdem sehen" />
+      {#if schonDa}
+        <Hinweis art="warnung">
+          Diese Linie gibt es schon{schonDa.nur_spielleitung ? ", nur für die Spielleitung" : ""}. Sie bleibt, wie sie ist; ändern oder lösen lässt sie sich über das Zahnrad an der Person.
+        </Hinweis>
+      {/if}
       <div class="reihe ende">
-        <Knopf art="still" onclick={() => (linieWaehlen = null)}>Abbrechen</Knopf>
-        <Knopf art="haupt" type="submit" disabled={!linienart}>Linie knüpfen</Knopf>
+        <Knopf art="still" onclick={schliesseNeueLinie}>Abbrechen</Knopf>
+        <Knopf art="haupt" type="submit" disabled={!linienart || !!schonDa}>Linie knüpfen</Knopf>
       </div>
     </form>
   {/snippet}
-  {@render dialog("Neue Linie", () => (linieWaehlen = null), neueLinie)}
+  {@render dialog("Neue Linie", schliesseNeueLinie, neueLinie)}
 {/if}
 
 {#if gewaehlteLinie && z.darfVerwalten}
@@ -1173,6 +1214,18 @@
     </div>
   {/snippet}
   {@render dialog("Linie", () => (gewaehlteLinie = null), linie)}
+{/if}
+
+{#if verwerfen}
+  <Rueckfrage
+    titel="Eingaben verwerfen?"
+    text="Der eingegebene Name ist noch nicht gespeichert."
+    knopf="Verwerfen"
+    nein="Weiter bearbeiten"
+    gefahr
+    onja={() => (verwerfen?.(), (verwerfen = null))}
+    onnein={() => (verwerfen = null)}
+  />
 {/if}
 
 <style>
@@ -1613,6 +1666,9 @@
     border-radius: var(--ecke-2);
     background: var(--flaeche-1);
     box-shadow: var(--schatten-2);
+  }
+  .inhalt {
+    display: contents;
   }
   .dialogkopf {
     display: flex;

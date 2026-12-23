@@ -3,6 +3,7 @@
   // Kategorie, Unter-Kategorie, Bedingungen „Feld = Wert“, Spalten und Form.
   // Unten steht laufend, wie viele Artikel passen.
   import { untrack } from "svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import {
@@ -18,6 +19,7 @@
   } from "../lib/kern";
   import { zahl } from "../lib/wiki.svelte";
   import Artikelwahl from "./Artikelwahl.svelte";
+  import Rueckfrage from "./Rueckfrage.svelte";
 
   let {
     bereich,
@@ -123,26 +125,26 @@
     onfertig($state.snapshot(aktuell), listenname.trim());
   }
 
-  function taste(e: KeyboardEvent) {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      onabbrechen();
-    }
+  const eingaben = () => JSON.stringify([aktuell, listenname.trim()]);
+  const zuBeginn = untrack(eingaben);
+  let verwerfen = $state(false);
+  /** Was schon eingegeben ist, geht nicht ohne Nachfrage verloren. */
+  function schliesse() {
+    if (eingaben() === zuBeginn) onabbrechen();
+    else verwerfen = true;
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="hintergrund" onkeydown={taste}>
+<div class="hintergrund" use:dialogfokus={schliesse}>
   <div class="formular" role="dialog" aria-modal="true" aria-labelledby="listenformular-titel">
-  <form onsubmit={fertig}>
+  <form data-zuerst onsubmit={fertig}>
     <h2 id="listenformular-titel">{titel}</h2>
     {#if fehler}<p class="fehler" role="alert">{fehler}</p>{/if}
 
     {#if name !== null}
       <label class="zeile">
         <span>Name der Liste</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={listenname} required autofocus />
+        <input bind:value={listenname} required />
       </label>
     {/if}
     <label class="zeile">
@@ -236,12 +238,24 @@
     </p>
 
     <div class="knoepfe">
-      <Knopf art="still" onclick={onabbrechen}>Abbrechen</Knopf>
+      <Knopf art="still" onclick={schliesse}>Abbrechen</Knopf>
       <Knopf art="haupt" type="submit" disabled={name !== null && !listenname.trim()}>{knopf}</Knopf>
     </div>
   </form>
   </div>
 </div>
+
+{#if verwerfen}
+  <Rueckfrage
+    titel="Eingaben verwerfen?"
+    text="Was du in diesem Formular gewählt und geschrieben hast, ist noch nicht übernommen."
+    knopf="Verwerfen"
+    nein="Weiter bearbeiten"
+    gefahr
+    onja={onabbrechen}
+    onnein={() => (verwerfen = false)}
+  />
+{/if}
 
 <style>
   .hintergrund {

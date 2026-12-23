@@ -652,9 +652,13 @@ pub(crate) fn pflichtversion(zustand: State<'_, Zustand>) -> Option<String> {
     sperre(&zustand.pflicht_update).clone()
 }
 
+/// So lange hat die Oberfläche, um Angefangenes zu speichern, bevor die
+/// Anmeldung von außen endet.
+const ZEIT_ZUM_SPEICHERN: Duration = Duration::from_secs(2);
+
 /// Die Wache für Spieler: Alle 30 Sekunden fragt die App beim Server nach.
 /// Ist das Konto gesperrt, dieses Gerät abgemeldet oder die App zu alt,
-/// endet die Anmeldung hier sofort.
+/// endet die Anmeldung hier, und die Anmeldung erscheint mit dem Grund.
 pub(crate) fn starte_wache(app: AppHandle) {
     std::thread::spawn(move || {
         let mut takt: u64 = 0;
@@ -694,11 +698,20 @@ pub(crate) fn starte_wache(app: AppHandle) {
                     f @ (Fehler::Abgemeldet | Fehler::KontoGesperrt | Fehler::UpdateNoetig { .. }),
                 ) => {
                     merke_update(&zustand, &f);
+                    // Erst der Grund: Die Oberfläche speichert dann still, was
+                    // noch offen ist, solange der Schlüssel noch da ist.
+                    melde(&app, "abgemeldet", "app", f.to_string());
+                    std::thread::sleep(ZEIT_ZUM_SPEICHERN);
+                    // Hat sich inzwischen jemand anderes angemeldet, bleibt er es.
+                    if sperre(&zustand.spieler).as_ref().is_none_or(|x| x.konto != a.konto) {
+                        continue;
+                    }
+                    crate::schreibe_sitzung(&app, &zustand);
                     geraet::vergiss_sitzung(&zustand, &daten);
                     geraet::vergiss(&zustand);
                     crate::schutzbefehle::vergiss_anmeldung(&zustand);
-                    melde(&app, "abgemeldet", "app", f.to_string());
-                    melde_schutz(&app, &zustand);
+                    // Schließt gelöste Fenster und zeigt die Anmeldung.
+                    crate::beginne_frisch(&app, &zustand);
                 }
                 Err(_) => {}
             }

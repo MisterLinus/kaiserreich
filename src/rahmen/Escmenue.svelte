@@ -2,17 +2,13 @@
   // Das Menü, das Esc in einem Arbeitsbereich in den Vordergrund holt:
   // weiterarbeiten, ins Hauptmenü, zu den Einstellungen oder die App
   // schließen. Esc oder ein Klick daneben schließt es wieder.
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import { EINSTELLUNGEN } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { onschliessen }: { onschliessen: () => void } = $props();
   const z = holeZustand();
-  let erster = $state<HTMLElement | null>(null);
-
-  $effect(() => {
-    erster?.querySelector<HTMLElement>("button")?.focus();
-  });
 
   function hauptmenue() {
     onschliessen();
@@ -31,10 +27,10 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="schleier" onclick={(e) => e.target === e.currentTarget && onschliessen()}>
+<div class="schleier" data-obenauf use:dialogfokus={onschliessen} onclick={(e) => e.target === e.currentTarget && onschliessen()}>
   <div class="menue" role="dialog" aria-modal="true" aria-labelledby="escmenue-titel">
     <h2 id="escmenue-titel">Kaiserreich</h2>
-    <div class="knoepfe" bind:this={erster}>
+    <div class="knoepfe">
       <Knopf art="haupt" onclick={onschliessen}>Weiterarbeiten</Knopf>
       <Knopf onclick={hauptmenue}>Hauptmenü</Knopf>
       <Knopf onclick={einstellungen}>Einstellungen</Knopf>

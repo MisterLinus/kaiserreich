@@ -2,6 +2,7 @@
   // Der Rahmen der App: Fensterleiste oben, Seitenleiste links, daneben die
   // Arbeitsfläche mit Tabs und, wenn geteilt, zwei Hälften.
   import { tick } from "svelte";
+  import { dialogfokus, sichtbar } from "./design/dialogfokus";
   import Hinweis from "./design/Hinweis.svelte";
   import Knopf from "./design/Knopf.svelte";
   import Anmeldung from "./rahmen/Anmeldung.svelte";
@@ -97,6 +98,16 @@
     }
   });
 
+  /** Ein Fenster, das zu sehen ist und Tasten für sich beansprucht. */
+  const offenesFenster = (ausser = "") => [...document.querySelectorAll(`[aria-modal=true]${ausser}`)].some(sichtbar);
+  // Kommt mit einem Tab ein Fenster zum Vorschein, läge die Schnellsuche darunter.
+  $effect(() => {
+    void f.bereiche.map((b) => b.aktiv);
+    void tick().then(() => {
+      if (z.schnellsuche && offenesFenster(":not(.schnellsuche)")) z.schnellsuche = false;
+    });
+  });
+
   // Fehler der Oberfläche landen im Fehlerbericht auf diesem Gerät.
   $effect(() => {
     let gemeldet = 0;
@@ -161,6 +172,8 @@
     if (schreibt && (befehl === "bearbeiten.zurueck" || befehl === "bearbeiten.wieder")) return;
     if (befehl) {
       ereignis.preventDefault();
+      // Hinter einem offenen Fenster geht keine Schnellsuche auf.
+      if (befehl === "wiki.suche" && offenesFenster()) return;
       if (!ereignis.repeat) z.fuehreAus(befehl);
     } else if (GESPERRT.has(gedrueckt)) {
       ereignis.preventDefault();
@@ -182,7 +195,7 @@
     if (document.fullscreenElement) return;
     const ziel = ereignis.target as HTMLElement | null;
     if (ziel?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=listbox], [role=menu], .hintergrund")) return;
-    if (document.querySelector("[role=dialog], [aria-modal=true], .hintergrund")) return;
+    if ([...document.querySelectorAll("[role=dialog], [aria-modal=true], .hintergrund")].some(sichtbar)) return;
     escMenue = true;
   }
 
@@ -435,9 +448,9 @@
     </div>
     {#if z.schnellsuche && suchbereich && z.ansicht === "arbeit"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="schleier" onclick={(e) => e.target === e.currentTarget && (z.schnellsuche = false)}>
-        <div class="schnellsuche" role="dialog" aria-modal="true" aria-label="Schnellsuche">
-          <Suchfeld bereich={suchbereich} autofokus onfertig={() => (z.schnellsuche = false)} />
+      <div class="schleier" use:dialogfokus={() => (z.schnellsuche = false)} onclick={(e) => e.target === e.currentTarget && (z.schnellsuche = false)}>
+        <div class="schnellsuche" data-zuerst role="dialog" aria-modal="true" aria-label="Schnellsuche">
+          <Suchfeld bereich={suchbereich} onfertig={() => (z.schnellsuche = false)} />
         </div>
       </div>
     {/if}

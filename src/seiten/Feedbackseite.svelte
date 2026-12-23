@@ -6,6 +6,7 @@
   import { onDestroy } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Leerbild from "../design/Leerbild.svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import {
@@ -208,8 +209,8 @@
     aria-modal="true"
     aria-label="Bild groß"
     tabindex="-1"
+    use:dialogfokus={() => (gross = null)}
     onclick={() => (gross = null)}
-    onkeydown={(ev) => ev.key === "Escape" && (gross = null)}
   >
     <img src={gross} alt="Bild groß" />
   </div>

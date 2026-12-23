@@ -609,6 +609,25 @@ pub(crate) async fn wiki_linie_knuepfen(
     mit_wiki(&zustand, &id, |w, _| w.knuepfe_frei(&baum, &von, &art, &nach, name.as_deref(), geheim, freigabe.as_ref()))
 }
 
+/// Knüpft eine neue Linie. Gibt es sie schon, bleibt sie, wie sie ist.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn wiki_linie_neu_knuepfen(
+    zustand: State<'_, Zustand>,
+    id: String,
+    baum: String,
+    von: String,
+    art: String,
+    nach: String,
+    name: Option<String>,
+    geheim: bool,
+    freigabe: Option<kaiserreich_kern::sicht::Freigabe>,
+    zeit: Option<kaiserreich_kern::zeit::Zeitraum>,
+) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.knuepfe_neu(&baum, &von, &art, &nach, name.as_deref(), geheim, freigabe.as_ref(), zeit))
+}
+
 /// Löst eine Linie. Liefert, ob es sie gab und ob sie geheim war.
 #[tauri::command]
 pub(crate) async fn wiki_linie_loesen(zustand: State<'_, Zustand>, id: String, baum: String, von: String, art: String, nach: String, name: Option<String>) -> Result<Option<bool>, Fehler> {
@@ -1410,9 +1429,14 @@ pub(crate) async fn entwurf_merken(zustand: State<'_, Zustand>, id: String, kenn
 
 #[tauri::command]
 pub(crate) async fn entwurf_holen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
-    let daten = zustand.datenordner()?;
-    daten.raeume_entwuerfe_auf();
-    daten.entwurf_von(&id, &kennung)
+    zustand.datenordner()?.entwurf_von(&id, &kennung)
+}
+
+/// Legt eine beschädigte Rettungsdatei beiseite und liefert ihren neuen Ort.
+#[tauri::command]
+pub(crate) async fn entwurf_beiseitelegen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
+    let ziel = zustand.datenordner()?.lege_entwurf_beiseite(&id, &kennung)?;
+    Ok(ziel.map(|z| z.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]

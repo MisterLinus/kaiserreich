@@ -1394,6 +1394,39 @@ fn stammbaum_mit_linien_platzhaltern_und_rahmen() {
     assert_eq!(w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap(), Some(false));
     assert_eq!(w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap(), None);
 
+    // Eine Linie, die es schon gibt, bleibt, wie sie ist; gleich von welcher Seite.
+    let w = wiki!();
+    use crate::zeit::{Weltdatum, Zeitraum};
+    let zeit = Zeitraum::von_bis(Some(Weltdatum::jahr(1210)), Some(Weltdatum::jahr(1230)));
+    w.knuepfe_neu(&baum, "berta0001", "ehe", "kurt00001", None, true, None, Some(zeit.clone())).unwrap();
+    macro_rules! ehen {
+        () => {{
+            v.aktualisiere().unwrap();
+            let linien = Wiki::neu(&v, &aufbau, &medien).stammbaum(&baum).unwrap().linien;
+            linien.into_iter().filter(|l| l.art == "ehe").map(|l| (l.von, l.nur_spielleitung, l.zeit)).collect::<Vec<_>>()
+        }};
+    }
+    let davor = ehen!();
+    assert_eq!(davor, [("berta0001".to_string(), true, Some(zeit.clone()))]);
+    let w = wiki!();
+    for (von, art, nach) in [("berta0001", "ehe", "kurt00001"), ("kurt00001", "ehe", "berta0001"), ("berta0001", "kind", "zora00001"), ("berta0001", "eltern", "platz-1")] {
+        assert!(w.knuepfe_neu(&baum, von, art, nach, None, false, None, None).is_err(), "{von} {art} {nach}");
+    }
+    assert_eq!(ehen!(), davor, "nichts ist ersetzt");
+    // Umstellen und lösen mit Zurückholen behalten den Zeitraum.
+    let w = wiki!();
+    w.knuepfe(&baum, "kurt00001", "ehe", "berta0001", None, false).unwrap();
+    assert_eq!(ehen!(), [("kurt00001".to_string(), false, Some(zeit.clone()))]);
+    let w = wiki!();
+    w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap();
+    assert!(ehen!().is_empty());
+    let w = wiki!();
+    w.knuepfe_neu(&baum, "kurt00001", "ehe", "berta0001", None, false, None, Some(zeit.clone())).unwrap();
+    assert_eq!(ehen!(), [("kurt00001".to_string(), false, Some(zeit))]);
+    let w = wiki!();
+    w.loese(&baum, "kurt00001", "ehe", "berta0001", None).unwrap();
+    let w = wiki!();
+
     // Eigener Rahmen.
     w.setze_rahmen("kurt00001", Some("kleiner-adel-rot")).unwrap();
     let w = wiki!();

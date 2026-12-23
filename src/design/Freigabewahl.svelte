@@ -21,6 +21,15 @@
   } = $props();
 
   let offen = $state(false);
+  let griff = $state<HTMLElement | null>(null);
+  /** Esc klappt erst die Liste zu, nicht gleich das Fenster darum. */
+  function taste(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !offen) return;
+    e.preventDefault();
+    e.stopPropagation();
+    offen = false;
+    griff?.focus();
+  }
   const zahl = $derived(anzahl(freigabe));
   const namen = $derived(namenVon(freigabe));
 
@@ -39,8 +48,10 @@
 </script>
 
 {#if geheim && (!leer || zahl > 0)}
-  <span class="freigabe">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <span class="freigabe" data-esc-selbst={offen || undefined} onkeydown={taste}>
     <button
+      bind:this={griff}
       type="button"
       class="knopf"
       class:an={zahl > 0}

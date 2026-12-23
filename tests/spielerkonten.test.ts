@@ -21,11 +21,14 @@ vi.mock("../src/lib/kern", async (original) => ({
   sperreKonto: vi.fn(async () => {}),
   loescheKonto: vi.fn(async () => {}),
   legeGruppeAn: vi.fn(),
+  benenneSpielleitung: vi.fn(async () => {}),
+  setzeSpielleitungsgruppen: vi.fn(async () => {}),
   ladeEigenesKonto: vi.fn(async () => ({ name: "bena", anzeigename: "Bena", email: null, zweifaktor: false, rueckhol_codes: 0 })),
   setzeSpielerEmail: vi.fn(),
 }));
 
 import {
+  benenneSpielleitung,
   ladeKonten,
   legeKontoAn,
   meldeAn,
@@ -193,6 +196,20 @@ describe("Anmeldeseite", () => {
 
 describe("Kontenübersicht der Spielleitung", () => {
   const admin = () => zustand({ ...gesperrt, gesperrt: false });
+
+  it("speichert den Anzeigenamen auch ohne neuen Spielernamen (0.4.9)", async () => {
+    const leitung = { kennung: null, name: "admin", anzeigename: "Spielleitung", eigener_name: false, gruppen: [] };
+    vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [], spielleitung: leitung } as never);
+    render(MitKomponente, { zustand: admin(), komponente: SpielerkontenKarte });
+    const form = (await screen.findByLabelText(/bisher „admin“/)).closest("form")!;
+    // Ohne Eingabe ändert sich am Namen nichts.
+    await fireEvent.submit(form);
+    await screen.findByText("Dein Konto ist gespeichert.");
+    expect(benenneSpielleitung).not.toHaveBeenCalled();
+    await fireEvent.input(within(form).getByLabelText("Anzeigename (frei)"), { target: { value: "Die Erzählerin" } });
+    await fireEvent.submit(form);
+    await waitFor(() => expect(benenneSpielleitung).toHaveBeenCalledWith("admin", "Die Erzählerin"));
+  });
 
   it("legt ein Konto an und zeigt das Startkennwort genau einmal", async () => {
     vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [{ kennung: "gruppe0001", name: "Runde Dienstag" }] });

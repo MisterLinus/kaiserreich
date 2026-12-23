@@ -12,6 +12,7 @@
   import Spielereinrichtung from "../ansichten/Spielereinrichtung.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import { jetzigerWert, laesstSichSetzen, setze } from "../lib/einrichtung/anwenden";
   import {
@@ -333,12 +334,13 @@
     schliesse();
   }
 
+  function beiEsc() {
+    if (vorschau || phase === "laden") schliesse();
+    else fragtAbbruch = !fragtAbbruch;
+  }
+
   function taste(ereignis: KeyboardEvent) {
-    if (ereignis.key === "Escape") {
-      ereignis.preventDefault();
-      if (vorschau || phase === "laden") schliesse();
-      else fragtAbbruch = !fragtAbbruch;
-    } else if (ereignis.key === "Enter" && phase === "schritt" && !fragtAbbruch) {
+    if (ereignis.key === "Enter" && phase === "schritt" && !fragtAbbruch) {
       // Enter heißt Weiter, solange nicht gerade in einem Feld geschrieben wird.
       const ziel = ereignis.target as HTMLElement | null;
       if (ziel === fenster) {
@@ -361,7 +363,7 @@
 
 <div class="decke">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="assistent" role="dialog" aria-modal="true" aria-labelledby="einrichtung-titel" tabindex="-1" bind:this={fenster} onkeydown={taste}>
+  <div class="assistent" role="dialog" aria-modal="true" aria-labelledby="einrichtung-titel" tabindex="-1" bind:this={fenster} use:dialogfokus={beiEsc} data-tasten-ruhen={z.nimmtTasteAuf || undefined} onkeydown={taste}>
     <header>
       <Bildplatz kennung="willkommen" rueckfall="logo" groesse="48px" />
       <div class="kopf">

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Fragt, was mit ungespeicherten Änderungen geschehen soll, bevor sie mit
   // einem Seitenwechsel oder dem Schließen verschwinden (0.4.7).
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import { ungespeichert } from "../lib/ungespeichert.svelte";
 
@@ -8,16 +9,7 @@
 </script>
 
 {#if f}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="hintergrund"
-    onkeydown={(e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      f.antworte("bleiben");
-    }}
-  >
+  <div class="hintergrund" data-obenauf use:dialogfokus={() => f.antworte("bleiben")}>
     <div class="fenster" role="alertdialog" aria-modal="true" aria-labelledby="ungespeichert-titel" aria-describedby="ungespeichert-text">
       <h2 id="ungespeichert-titel">{f.misslungen ? "Speichern hat nicht geklappt" : "Änderungen speichern?"}</h2>
       <p id="ungespeichert-text">
@@ -29,8 +21,7 @@
       <div class="knoepfe">
         <Knopf art="still" onclick={() => f.antworte("bleiben")}>Hier bleiben</Knopf>
         <Knopf art="gefahr" onclick={() => f.antworte("verwerfen")}>Nicht speichern</Knopf>
-        <!-- svelte-ignore a11y_autofocus -->
-        <Knopf art="haupt" onclick={() => f.antworte("speichern")} autofocus>{f.misslungen ? "Nochmal speichern" : "Speichern"}</Knopf>
+        <span data-zuerst><Knopf art="haupt" onclick={() => f.antworte("speichern")}>{f.misslungen ? "Nochmal speichern" : "Speichern"}</Knopf></span>
       </div>
     </div>
   </div>

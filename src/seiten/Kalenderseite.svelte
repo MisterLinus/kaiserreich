@@ -11,7 +11,7 @@
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { fehlertext, kalenderAusDatei, ladeKalender, speichereKalender, waehleBild, type Betroffen, type Bezug, type Fest, type Freigabe, type Kalenderregeln, type Mond } from "../lib/kern";
-  import { MONATSFARBEN, monatsfarbe } from "../lib/kalenderansicht";
+  import { MONATSFARBEN, monatsfarbe, ohneMonat } from "../lib/kalenderansicht";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import { artikelseite, ladeUebersicht } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -143,8 +143,59 @@
     lade();
   });
 
+  // ---------- Einen Monat entfernen ----------
+
+  /** Der Monat, nach dem gerade gefragt wird, ab 1. */
+  let monatWeg = $state<number | null>(null);
+  const monatsname = (nr: number) => f?.monate[nr - 1]?.name.trim() || `Monat ${nr}`;
+  /** Was mit diesem Monat aus dem Kalender ginge. */
+  const gehtMit = $derived.by(() => {
+    if (!f || monatWeg === null) return [];
+    const nr = monatWeg;
+    return [
+      ...f.feste.filter((x) => Number(x.monat) === nr).map((x) => `Fest: ${x.name.trim() || "ohne Namen"}, am ${x.tag}.`),
+      ...f.jahreszeiten.filter((j) => Number(j.monat) === nr).map((j) => `Jahreszeit: ${j.name.trim() || "ohne Namen"}, ab dem ${j.tag}.`),
+      ...(f.zaehlung === "vorwaerts" && f.erster_tag.trim() && ohneMonat(f.erster_tag, nr) === null ? [`Erster Tag des Kalenders: ${f.erster_tag.trim()}`] : []),
+    ];
+  });
+
+  /** Nimmt den Monat heraus, mit allem, was in ihm liegt. Was dahinter liegt, rückt einen Monat vor. */
+  function entferneMonat() {
+    if (!f || monatWeg === null) return;
+    const nr = monatWeg;
+    const ruecke = <T extends { monat: number }>(liste: T[]) => liste.filter((x) => Number(x.monat) !== nr).map((x) => (Number(x.monat) > nr ? { ...x, monat: Number(x.monat) - 1 } : x));
+    f = {
+      ...f,
+      monate: f.monate.filter((_, i) => i !== nr - 1),
+      feste: ruecke(f.feste),
+      jahreszeiten: ruecke(f.jahreszeiten),
+      erster_tag: ohneMonat(f.erster_tag, nr) ?? "",
+    };
+    monatWeg = null;
+  }
+
+  /** Was an den Jahresnamen noch nicht stimmt: Jedes Jahr trägt höchstens einen Namen. */
+  function jahresnamenFehler(liste: Formular["jahresnamen"]): string | null {
+    const je = new Map<number, string>();
+    for (const { jahr, name } of liste) {
+      const n = name.trim();
+      if (!n) continue;
+      if (typeof jahr !== "number" || !Number.isInteger(jahr)) return `Zum Jahresnamen „${n}“ fehlt das Jahr. Gespeichert ist noch nichts.`;
+      const da = je.get(jahr);
+      if (da !== undefined) return `Für das Jahr ${jahr} stehen zwei Namen da: „${da}“ und „${n}“. Ändere oder entferne einen davon; gespeichert ist noch nichts.`;
+      je.set(jahr, n);
+    }
+    return null;
+  }
+
   async function speichere(erzwingen: boolean) {
     if (!f || laeuft) return;
+    const falsch = jahresnamenFehler(f.jahresnamen);
+    if (falsch) {
+      meldung = betroffen = null;
+      fehler = falsch;
+      return;
+    }
     laeuft = true;
     fehler = meldung = null;
     try {
@@ -284,7 +335,7 @@
             <option value="">Farbe nach Reihe</option>
             {#each MONATSFARBEN as farbe (farbe.wert)}<option value={farbe.wert}>{farbe.name}</option>{/each}
           </select>
-          <Knopf art="still" aria-label={`${i + 1}. Monat entfernen`} onclick={() => f!.monate.splice(i, 1)}>Entfernen</Knopf>
+          <Knopf art="still" aria-label={`${i + 1}. Monat entfernen`} onclick={() => (monatWeg = i + 1)}>Entfernen</Knopf>
         </div>
       {/each}
       <div><Knopf art="still" onclick={() => f!.monate.push({ name: "", tage: 30 })}>Monat hinzufügen</Knopf></div>
@@ -406,6 +457,18 @@
     </Karte>
   </div>
 
+  {#if monatWeg !== null}
+    <Rueckfrage
+      titel={`„${monatsname(monatWeg)}“ entfernen?`}
+      text={gehtMit.length ? "Das liegt in diesem Monat und geht mit ihm:" : "In diesem Monat liegen keine Feste und keine Jahreszeiten."}
+      namen={gehtMit}
+      nachsatz="Was dahinter liegt, rückt einen Monat vor. Gespeichert wird erst mit „Speichern“."
+      knopf="Monat entfernen"
+      gefahr
+      onja={entferneMonat}
+      onnein={() => (monatWeg = null)}
+    />
+  {/if}
   {#if betroffen}
     <Rueckfrage
       titel="Daten, die dann nicht mehr passen"

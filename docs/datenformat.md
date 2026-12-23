@@ -491,8 +491,12 @@ oder du den Entwurf verwirfst; scheitert das Speichern, bleibt sie. Steht
 beim Öffnen noch die Frage nach einem früheren Entwurf offen, bleibt er, bis du
 entschieden hast (0.4.9): Was du inzwischen schreibst, kommt in derselben Datei
 unter `weitere` dazu, einer Liste von Entwürfen. Der älteste steht immer vorn,
-so wie sonst der einzelne, und nach ihm wird zuerst gefragt. Ältere
-Entwürfe als 30 Tage räumt die App beim Öffnen des Editors weg. Passt ein
+so wie sonst der einzelne, und nach ihm wird zuerst gefragt. Von selbst räumt
+die App keinen Entwurf weg, auch keinen alten. Lässt sich eine Rettungsdatei
+nicht lesen oder steht darin kein Entwurf, sagt der Editor das und bietet
+„Beiseitelegen“ an: Die Datei bleibt unverändert unter
+`<Artikel-Kennung>.beschaedigt-<Sekunden seit 1970>.json` im selben Ordner, und
+die App hält wieder neue Entwürfe fest. Passt ein
 Entwurf nicht mehr zur Datei, weil sie inzwischen geändert wurde, zeigt der
 Editor beide nebeneinander: „Datei behalten“, „Entwurf übernehmen“ oder „Beide
 behalten“ (der Entwurf wird ein eigener Artikel mit „(Entwurf)“ im Titel).

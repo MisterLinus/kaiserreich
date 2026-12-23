@@ -200,13 +200,28 @@ diese neun Regeln ein:
 - **Nichts wird still überschrieben**: Gespeichert wird gegen den Inhalt der
   Datei, nicht gegen ihre Uhrzeit. Ungespeichertes liegt als Rettungsentwurf
   im Datenordner, verschlüsselt wie die Welt, und verschwindet erst nach
-  erfolgreichem Speichern (E-071) oder nach 30 Tagen. Beim Verlassen des
+  erfolgreichem Speichern (E-071) oder wenn du ihn verwirfst. Beim Verlassen des
   Editors und beim Schließen speichert die App; ungespeicherte Folien gehen
   nur nach einer Rückfrage verloren (0.4.7). Angefangene Notizen speichert sie
   ebenso still, nur „Abbrechen“ verwirft sie. Ein Rettungsentwurf, nach dem die
   App noch fragt, wird durch neue Arbeit nicht verdrängt. Der Editor schaut
   nach ihm, bevor man schreiben kann. Lässt sich seine Datei gerade nicht
-  lesen, bleibt sie unberührt, und der Editor sagt es.
+  lesen, bleibt sie unberührt, und der Editor sagt es. Ist sie beschädigt,
+  lässt sie sich dort beiseitelegen; gelöscht wird sie nicht.
+- **Doppeltes wird gemeldet, nicht ersetzt** (0.4.9): Eine Linie im Stammbaum,
+  die es schon gibt, bleibt, wie sie ist (`knuepfe_neu`); ebenso ein Ordner der
+  Präsentationen und ein Jahr mit eigenem Namen im Kalender. Wer eine
+  bestehende Linie nur umstellt oder löst und zurückholt, behält ihren
+  Zeitraum. Einen Monat nimmt der Kalender erst nach einer Rückfrage heraus, die
+  seine Feste und Jahreszeiten nennt; was dahinter liegt, rückt einen Monat vor.
+- **Fenster über der Seite** nutzen `use:dialogfokus`
+  (`src/design/dialogfokus.ts`): Der Fokus kommt hinein, Tab bleibt darin, und
+  Esc schließt nur das oberste. Ist schon etwas eingegeben, fragt das Fenster
+  vor dem Schließen nach. Eine aufgeklappte Liste darin schließt sich zuerst
+  (`data-esc-selbst`).
+- **Endet eine Anmeldung von außen** (Konto gesperrt, Gerät abgemeldet,
+  Mindestversion), speichert die App Angefangenes still und zeigt sofort die
+  Anmeldung mit dem Grund; bei der Mindestversion samt „Aktualisieren“ (0.4.9).
 - **Offene Seiten zeigen den heutigen Stand.** Nach Speichern, Löschen und
   Zurückholen ruft der Code `stosseLesenAn(bereich)`; Artikel- und
   Kategorieseiten laden dann neu. Ein offener Editor hört nicht darauf, nur auf

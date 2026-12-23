@@ -22,6 +22,7 @@ use crate::artikel::kopf::{Baumlinie, Baumperson, Beziehung, Stammbaum, jetzt};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::sicht::Sicht;
+use crate::zeit::Zeitraum;
 
 /// So beginnt die Kennung eines Platzhalters.
 pub const PLATZHALTER: &str = "platz-";
@@ -120,6 +121,10 @@ pub struct Baumverbindung {
     pub freigabe: Option<crate::sicht::Freigabe>,
     /// Die Linie steht im Baum (zu einem Platzhalter), nicht bei einem Charakter.
     pub im_baum: bool,
+    /// Der Zeitraum der Beziehung, damit er beim Lösen und Zurücknehmen
+    /// erhalten bleibt. Nur für die Spielleitung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zeit: Option<Zeitraum>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -129,6 +134,13 @@ pub struct Linienart {
     pub gegenstueck: Option<String>,
     pub frei: bool,
     pub eltern: bool,
+}
+
+/// Was eine gelöste Linie mitbrachte.
+#[derive(Debug, Default)]
+struct Geloest {
+    geheim: bool,
+    zeit: Option<Zeitraum>,
 }
 
 /// Der Schlüssel einer Linie, unabhängig davon, von welcher Seite sie
@@ -249,7 +261,7 @@ impl Wiki<'_> {
         let mut personen = Vec::new();
         let mut linien = Vec::new();
         let mut gesehen = HashSet::new();
-        let mut linie = |w: &Self, von: &str, art: &str, nach: &str, name: Option<&String>, sicht: Option<&Sicht>, im_baum: bool, linien: &mut Vec<Baumverbindung>| {
+        let mut linie = |w: &Self, von: &str, art: &str, nach: &str, name: Option<&String>, sicht: Option<&Sicht>, zeit: Option<&Zeitraum>, im_baum: bool, linien: &mut Vec<Baumverbindung>| {
             if von == nach || !ids.contains(von) || !ids.contains(nach) || !gesehen.insert(w.schluessel(von, art, nach, name.map(String::as_str))) {
                 return;
             }
@@ -264,6 +276,7 @@ impl Wiki<'_> {
                 nur_spielleitung: sicht.is_some_and(|s| *s != Sicht::Alle),
                 freigabe: sicht.and_then(Sicht::freigabe),
                 im_baum,
+                zeit: zeit.filter(|_| !w.verzeichnis.ist_sicht()).cloned(),
             });
         };
         for p in &baum.personen {
@@ -288,7 +301,7 @@ impl Wiki<'_> {
                 if let Some((titel, datei)) = self.im_papierkorb(&p.id) {
                     let alt = crate::artikel::Artikel::lies_datei(datei).ok();
                     for b in alt.iter().flat_map(|a| &a.kopf.beziehungen) {
-                        linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), false, &mut linien);
+                        linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), b.zeit.as_ref(), false, &mut linien);
                     }
                     let eigener = alt.and_then(|a| a.kopf.rahmen).filter(|r| !r.is_empty());
                     personen.push(Baumknoten {
@@ -308,7 +321,7 @@ impl Wiki<'_> {
                 continue;
             };
             for b in &e.such.beziehungen {
-                linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), false, &mut linien);
+                linie(self, &p.id, &b.art, b.ziel.als_str(), b.name.as_ref(), b.sicht.as_ref(), b.zeit.as_ref(), false, &mut linien);
             }
             let mut symbole: Vec<Baumsymbol> = e
                 .such
@@ -339,7 +352,7 @@ impl Wiki<'_> {
             });
         }
         for l in &baum.linien {
-            linie(self, &l.von, &l.art, &l.nach, l.name.as_ref(), l.sicht.as_ref(), true, &mut linien);
+            linie(self, &l.von, &l.art, &l.nach, l.name.as_ref(), l.sicht.as_ref(), None, true, &mut linien);
         }
         let verweise = baum
             .weiter
@@ -430,19 +443,67 @@ impl Wiki<'_> {
     }
 
     /// Wie [`Wiki::knuepfe`]; eine geheime Linie sehen die Spieler und
-    /// Gruppen der Freigabe trotzdem (Schritt 9).
+    /// Gruppen der Freigabe trotzdem (Schritt 9). Wird eine Linie ersetzt,
+    /// bleibt ihr Zeitraum.
     #[allow(clippy::too_many_arguments)]
     pub fn knuepfe_frei(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>, geheim: bool, freigabe: Option<&crate::sicht::Freigabe>) -> Ergebnis<()> {
+        self.setze_linie(baum, von, art, nach, name, geheim, freigabe, None)
+    }
+
+    /// Knüpft eine Linie, die es noch nicht gibt. Steht sie schon da, bleibt
+    /// sie, wie sie ist, und es kommt ein Fehler. `zeit` bringt den Zeitraum
+    /// einer gelösten Linie zurück.
+    #[allow(clippy::too_many_arguments)]
+    pub fn knuepfe_neu(
+        &self,
+        baum: &str,
+        von: &str,
+        art: &str,
+        nach: &str,
+        name: Option<&str>,
+        geheim: bool,
+        freigabe: Option<&crate::sicht::Freigabe>,
+        zeit: Option<Zeitraum>,
+    ) -> Ergebnis<()> {
+        let gesucht = self.schluessel(von, art, nach, name);
+        let beim_charakter = [von, nach].into_iter().filter_map(|k| self.verzeichnis.finde_str(k)).any(|e| {
+            e.such.beziehungen.iter().any(|b| self.schluessel(e.kennung.als_str(), &b.art, b.ziel.als_str(), b.name.as_deref()) == gesucht)
+        });
+        if beim_charakter || self.stammbaum(baum)?.linien.iter().any(|l| self.schluessel(&l.von, &l.art, &l.nach, l.name.as_deref()) == gesucht) {
+            return Err(Fehler::AufbauUngueltig("Diese Linie gibt es schon. Sie bleibt, wie sie ist.".into()));
+        }
+        self.setze_linie(baum, von, art, nach, name, geheim, freigabe, zeit)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn setze_linie(
+        &self,
+        baum: &str,
+        von: &str,
+        art: &str,
+        nach: &str,
+        name: Option<&str>,
+        geheim: bool,
+        freigabe: Option<&crate::sicht::Freigabe>,
+        zeit: Option<Zeitraum>,
+    ) -> Ergebnis<()> {
         let Some(artdef) = self.aufbau.beziehungsarten.iter().find(|a| a.kennung == art) else {
             return Err(Fehler::AufbauUngueltig(format!("Die Beziehungsart „{art}“ gibt es nicht.")));
         };
         if von == nach {
             return Err(Fehler::AufbauUngueltig("Eine Linie braucht zwei verschiedene Personen.".into()));
         }
+        let im_baum = ist_platzhalter(von) || ist_platzhalter(nach);
+        // Erst prüfen, ob sich die Linie eintragen lässt, dann die alte lösen.
+        // Sonst wäre sie weg, etwa wenn `von` im Papierkorb liegt.
+        if !im_baum {
+            Kennung::parse(nach)?;
+            Kennung::parse(von).ok().and_then(|k| self.verzeichnis.datei(&k)).ok_or_else(|| Fehler::ArtikelFehlt(von.to_string()))?;
+        }
         let name = name.map(str::trim).filter(|n| !n.is_empty() && artdef.frei).map(str::to_string);
-        self.loese(baum, von, art, nach, name.as_deref())?;
+        let alt = self.nimm_linie(baum, von, art, nach, name.as_deref())?;
         let sicht = Sicht::nach_wahl(None, geheim, freigabe);
-        if ist_platzhalter(von) || ist_platzhalter(nach) {
+        if im_baum {
             let (_, _, mut b) = self.baum_lesen(baum)?;
             b.linien.push(Baumlinie { von: von.into(), art: art.into(), nach: nach.into(), name, sicht });
             self.aendere_artikel(baum, |a| {
@@ -451,8 +512,9 @@ impl Wiki<'_> {
             })?;
         } else {
             let ziel = Kennung::parse(nach)?;
+            let zeit = alt.and_then(|a| a.zeit).or(zeit);
             self.aendere_artikel(von, |a| {
-                a.kopf.beziehungen.push(Beziehung { art: art.into(), ziel, name, zeit: None, sicht });
+                a.kopf.beziehungen.push(Beziehung { art: art.into(), ziel, name, zeit, sicht });
                 true
             })?;
         }
@@ -462,8 +524,19 @@ impl Wiki<'_> {
     /// Löst eine Linie, gleich von welcher Seite sie gespeichert ist.
     /// Liefert, ob es sie gab und ob sie geheim war.
     pub fn loese(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>) -> Ergebnis<Option<bool>> {
+        Ok(self.nimm_linie(baum, von, art, nach, name)?.map(|l| l.geheim))
+    }
+
+    fn nimm_linie(&self, baum: &str, von: &str, art: &str, nach: &str, name: Option<&str>) -> Ergebnis<Option<Geloest>> {
         let gesucht = self.schluessel(von, art, nach, name);
-        let mut gefunden = None;
+        let mut gefunden: Option<Geloest> = None;
+        let mut merke = |sicht: Option<&Sicht>, zeit: Option<&Zeitraum>| {
+            let g = gefunden.get_or_insert_default();
+            g.geheim |= sicht.is_some_and(|s| *s != Sicht::Alle);
+            if g.zeit.is_none() {
+                g.zeit = zeit.cloned();
+            }
+        };
         for traeger in [von, nach] {
             if ist_platzhalter(traeger) || self.verzeichnis.finde_str(traeger).is_none() {
                 continue;
@@ -473,7 +546,7 @@ impl Wiki<'_> {
                 a.kopf.beziehungen.retain(|b| {
                     let weg = self.schluessel(traeger, &b.art, b.ziel.als_str(), b.name.as_deref()) == gesucht;
                     if weg {
-                        gefunden = Some(gefunden.unwrap_or(false) || b.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
+                        merke(b.sicht.as_ref(), b.zeit.as_ref());
                     }
                     !weg
                 });
@@ -487,7 +560,7 @@ impl Wiki<'_> {
                 b.linien.retain(|l| {
                     let weg = self.schluessel(&l.von, &l.art, &l.nach, l.name.as_deref()) == gesucht;
                     if weg {
-                        gefunden = Some(gefunden.unwrap_or(false) || l.sicht.as_ref().is_some_and(|s| *s != Sicht::Alle));
+                        merke(l.sicht.as_ref(), None);
                     }
                     !weg
                 });

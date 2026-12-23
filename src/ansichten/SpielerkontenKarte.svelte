@@ -254,7 +254,11 @@
   function speichereSpielleitung(ereignis: SubmitEvent) {
     ereignis.preventDefault();
     tu(async () => {
-      if (slName.trim() !== "" && (slName.trim() !== sl?.name || slAnzeige.trim() !== sl?.anzeigename)) await benenneSpielleitung(slName.trim(), slAnzeige.trim());
+      // Ohne neuen Spielernamen bleibt der bisherige; der Anzeigename zählt trotzdem.
+      const name = slName.trim() || sl?.name || "";
+      const anzeige = slAnzeige.trim();
+      const eingetragen = slName.trim() !== "" || anzeige !== "" || !!sl?.eigener_name;
+      if (eingetragen && (name !== sl?.name || anzeige !== sl?.anzeigename)) await benenneSpielleitung(name, anzeige);
       await setzeSpielleitungsgruppen(slGruppen);
       // Die Fensterleiste zeigt den neuen Namen.
       z.schutz = { ...z.schutz!, spielleitung: (await ladeKonten()).spielleitung ?? null };

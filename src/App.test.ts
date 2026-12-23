@@ -68,6 +68,7 @@ vi.mock("./lib/kern", async (original) => ({
   ladeSitzung: vi.fn(),
   speichereSitzung: vi.fn(),
   ladeSchutz: vi.fn(),
+  ladePflichtversion: vi.fn(async () => null),
   richteSchutzEin: vi.fn(),
   meldeAn: vi.fn(),
   istSpielleitung: vi.fn(),
@@ -180,6 +181,7 @@ vi.mock("./lib/kern", async (original) => ({
   speichereStammbaum: vi.fn(),
   legeStammbaumAn: vi.fn(),
   knuepfeLinie: vi.fn(),
+  knuepfeNeueLinie: vi.fn(),
   loeseLinie: vi.fn(),
   setzeRahmen: vi.fn(),
   wandlePlatzhalter: vi.fn(),
@@ -195,6 +197,7 @@ vi.mock("./lib/kern", async (original) => ({
   wirfPraesentationWeg: vi.fn(),
 }));
 
+import { ungespeichert } from "./lib/ungespeichert.svelte";
 import App from "./App.svelte";
 import { leseecken } from "./lib/leseecke.svelte";
 import { freigabeliste } from "./lib/freigaben.svelte";
@@ -231,6 +234,7 @@ import {
   type Nutzungsstand,
   type Updatestand,
   ladeSchutz,
+  ladePflichtversion,
   richteSchutzEin,
   meldeAn,
   istSpielleitung,
@@ -349,7 +353,7 @@ import {
   uebernimmWeltdaten,
   speichereStammbaum,
   legeStammbaumAn,
-  knuepfeLinie,
+  knuepfeNeueLinie,
   loeseLinie,
   setzeRahmen,
   wandlePlatzhalter,
@@ -2465,6 +2469,32 @@ describe("Admin-Schutz", () => {
     expect(sperreApp).not.toHaveBeenCalled();
   });
 
+  it("nennt nach dem Ende von außen gleich den Grund und bei einer Mindestversion den Weg zum Update (0.4.9)", async () => {
+    await bereit();
+    const sichere = vi.fn(async () => true);
+    const ab = ungespeichert.melde(1, { name: () => "Notiz", offen: () => true, sichere, still: true });
+    empfaenger<string>("abgemeldet")({ von: "app", inhalt: "Du wurdest abgemeldet. Bitte melde dich neu an." });
+    expect(sichere, "Angefangenes wird vorher still gespeichert").toHaveBeenCalledTimes(1);
+    ab();
+    vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+    empfaenger<null>("datenwechsel")({ von: "app", inhalt: null });
+    expect(await screen.findByRole("heading", { name: "Anmelden" })).toBeTruthy();
+    expect(screen.getByText("Du wurdest abgemeldet. Bitte melde dich neu an.")).toBeTruthy();
+    cleanup();
+    vi.mocked(hoere).mockClear();
+
+    vi.mocked(ladePflichtversion).mockResolvedValue("9.9.9");
+    vi.mocked(ladeSchutz).mockResolvedValue({ ...gesperrt, gesperrt: false });
+    render(App);
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    empfaenger<string>("abgemeldet")({ von: "app", inhalt: "Bitte aktualisiere die App auf Version 9.9.9 oder neuer." });
+    vi.mocked(ladeSchutz).mockResolvedValue(gesperrt);
+    empfaenger<null>("datenwechsel")({ von: "app", inhalt: null });
+    expect((await screen.findByText(/verlangt eine neuere Version der App \(mindestens 9\.9\.9\)/)).textContent).toContain("Du wurdest gerade abgemeldet.");
+    expect(screen.getByTestId("pflicht-update")).toBeTruthy();
+    vi.mocked(ladePflichtversion).mockResolvedValue(null);
+  });
+
   it("zeigt nach dem Sperren die Anmeldung", async () => {
     vi.mocked(ladeSchutz).mockResolvedValue(mitSchutz);
     vi.mocked(sperreApp).mockImplementation(async () => {
@@ -4191,7 +4221,7 @@ describe("Wiki lesen", () => {
       vi.mocked(ladeStammbaum).mockImplementation(async () => baum());
       let gespeichert: Stammbaum | null = null;
       vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, b) => void (gespeichert = b));
-      vi.mocked(knuepfeLinie).mockResolvedValue(undefined);
+      vi.mocked(knuepfeNeueLinie).mockResolvedValue(undefined);
       vi.mocked(loeseLinie).mockResolvedValue(false);
       vi.mocked(setzeRahmen).mockResolvedValue(undefined);
       await bereit();
@@ -4232,7 +4262,7 @@ describe("Wiki lesen", () => {
       await fireEvent.click(neu.getByRole("radio", { name: "Anna ist Elternteil von Bert" }));
       await fireEvent.click(neu.getByRole("checkbox", { name: "Nur für die Spielleitung" }));
       await fireEvent.click(neu.getByRole("button", { name: "Linie knüpfen" }));
-      await waitFor(() => expect(knuepfeLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null, true, null));
+      await waitFor(() => expect(knuepfeNeueLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null, true, null));
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(loeseLinie).toHaveBeenCalledWith("abcdefgh12345", "anna00001", "bert00001", "eltern", "anna00001", null));
 
@@ -4254,6 +4284,59 @@ describe("Wiki lesen", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Bert öffnen" }));
       await waitFor(() => expect(ladeArtikelansicht).toHaveBeenLastCalledWith("abcdefgh12345", "bert00001"));
     }, 15000);
+
+    it("meldet eine Linie, die es schon gibt, und verliert beim Schließen nichts Getipptes (0.4.9)", async () => {
+      const b = baum();
+      b.arten = [...b.arten, { kennung: "eigenes", name: "Eigenes", gegenstueck: null, frei: true, eltern: false }];
+      b.linien = b.linien.map((l) => (l.art === "ehe" ? { ...l, zeit: { von: 1210, bis: null } } : l));
+      vi.mocked(knuepfeNeueLinie).mockResolvedValue(undefined);
+      vi.mocked(loeseLinie).mockResolvedValue(false);
+      await oeffneBaum(b);
+      vi.mocked(knuepfeNeueLinie).mockClear();
+      await fireEvent.click(screen.getByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));
+      await fireEvent.change(screen.getByRole("combobox", { name: "Linie knüpfen zu" }), { target: { value: "anna00001" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+      const neu = within(await screen.findByRole("dialog", { name: "Neue Linie" }));
+      const knopf = neu.getByRole("button", { name: "Linie knüpfen" }) as HTMLButtonElement;
+      await fireEvent.click(neu.getByRole("radio", { name: /^Ehe/ }));
+      expect(neu.getByText(/Diese Linie gibt es schon/)).toBeTruthy();
+      expect(knopf.disabled).toBe(true);
+      await fireEvent.click(neu.getByRole("radio", { name: /^Eigenes/ }));
+      expect(neu.queryByText(/Diese Linie gibt es schon/)).toBeNull();
+      expect(knopf.disabled).toBe(false);
+      await fireEvent.input(neu.getByRole("textbox", { name: "Name der Verbindung" }), { target: { value: "Schwurbruder" } });
+      await druecke("Escape");
+      expect(screen.getByRole("alertdialog", { name: "Eingaben verwerfen?" })).toBeTruthy();
+      await druecke("Escape");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect((neu.getByRole("textbox", { name: "Name der Verbindung" }) as HTMLInputElement).value).toBe("Schwurbruder");
+      await fireEvent.click(neu.getByRole("button", { name: "Abbrechen" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Verwerfen" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(knuepfeNeueLinie).not.toHaveBeenCalled();
+
+      // Lösen und zurückholen bringt auch den Zeitraum zurück.
+      await fireEvent.click(screen.getByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Lösen" }));
+      await waitFor(() => expect(rueckKnopf().title).toContain("gelöst"));
+      await druecke("Escape");
+      vi.mocked(ladeStammbaum).mockResolvedValueOnce({ ...b, linien: [] });
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(knuepfeNeueLinie).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(knuepfeNeueLinie).mock.calls[0].at(-1)).toEqual({ von: 1210, bis: null });
+    }, 15000);
+
+    it("speichert den getippten Namen eines Platzhalters auch, wenn Esc das Fenster schließt (0.4.9)", async () => {
+      let gespeichert: Stammbaum | null = null;
+      vi.mocked(speichereStammbaum).mockImplementation(async (_id, _k, x) => void (gespeichert = x));
+      await oeffneBaum(baum());
+      await fireEvent.click(screen.getByRole("button", { name: "Platzhalter Unbekannte Mutter bearbeiten" }));
+      await fireEvent.input(screen.getByRole("textbox", { name: "Name des Platzhalters" }), { target: { value: "Mutter Ida" } });
+      await druecke("Escape");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(gespeichert?.personen?.find((p) => p.id === "platz-x1")?.name).toBe("Mutter Ida"));
+      expect(speichereStammbaum).toHaveBeenCalledTimes(1);
+    });
 
     it("legt aus einer Familie einen Baum an", async () => {
       vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({ ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"), typ: "familien" }));

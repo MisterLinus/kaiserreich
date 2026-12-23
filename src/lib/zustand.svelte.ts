@@ -201,6 +201,8 @@ export class Zustand {
 
   fenstername = $state("main");
   hauptfenster = $state(true);
+  /** Warum die Anmeldung mitten in der Sitzung von außen endete. Steht auf der Anmeldeseite. */
+  abmeldegrund = $state<string | null>(null);
   modus = $state<Fenstermodus>("fenster");
   seitenleiste = $state(true);
   /** Die Schnellsuche (Strg+K) ist offen. */
@@ -500,6 +502,12 @@ export class Zustand {
         // Sperren und Entsperren laufen über „datenwechsel“ und die Anmeldung selbst.
         if (!this.gesperrt && !n.inhalt.gesperrt) this.schutz = n.inhalt;
       }),
+      // Der Server hat die Anmeldung beendet. Gleich folgt „datenwechsel“ und
+      // zeigt die Anmeldung; bis dahin wird Angefangenes noch still gespeichert.
+      hoere<string>("abgemeldet", (n) => {
+        this.abmeldegrund = n.inhalt;
+        for (const w of ungespeichert.offen()) if (w.still) void w.sichere().catch(() => false);
+      }),
       hoere<Allgemein>("allgemein", (n) => {
         this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
         this.startseite = n.inhalt.startseite ?? "hauptmenue";
@@ -697,6 +705,7 @@ export class Zustand {
   /** Nach gelungener Anmeldung: alles laden, was vorher gesperrt war. */
   async nachAnmeldung(antwort: Anmeldeantwort | Spielerantwort) {
     this.meldung = null;
+    this.abmeldegrund = null;
     await this.#beginneFrisch();
     if ("rueckholcode_benutzt" in antwort && antwort.rueckholcode_benutzt) {
       this.melde("Ein Rückhol-Code wurde verbraucht. Unter Einstellungen › Mein Konto siehst du, wie viele noch gelten.");
@@ -756,6 +765,7 @@ export class Zustand {
     }
     if (!(await this.darfVerlassen())) return;
     await this.sichereSitzung();
+    this.abmeldegrund = null;
     await this.#versuche(async () => {
       await this.#verlasse(sperreApp);
       await this.#beginneFrisch();

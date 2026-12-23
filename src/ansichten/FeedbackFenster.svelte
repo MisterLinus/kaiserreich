@@ -7,6 +7,7 @@
   // mit Häkchen (ab Werk aus, E-125). Alles geht mit dem Kontoschlüssel
   // verschlossen hinaus; ohne Netz wartet es und geht später.
   import { tick } from "svelte";
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import {
     entferneFeedbackbild,
@@ -20,6 +21,7 @@
     type Feedbackart,
   } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
+  import Rueckfrage from "./Rueckfrage.svelte";
 
   const HOECHSTENS = 5;
   let { seite, version, onschliessen }: { seite: string; version: string; onschliessen: () => void } = $props();
@@ -113,8 +115,15 @@
     await entferneFeedbackbild(id).catch(() => {});
   }
 
+  let verwerfen = $state(false);
+  /** Text und Bilder gehen nicht ohne Nachfrage verloren. */
   function schliesse() {
     if (beschaeftigt) return;
+    if (leer) verwirf();
+    else verwerfen = true;
+  }
+
+  function verwirf() {
     verwirfFeedbackentwurf().catch(() => {});
     onschliessen();
   }
@@ -147,12 +156,9 @@
   class:versteckt
   data-testid="feedbackfenster"
   onpaste={eingefuegt}
+  use:dialogfokus={schliesse}
   onkeydown={(e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      schliesse();
-    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void sende();
     }
@@ -211,6 +217,18 @@
     </div>
   </div>
 </div>
+
+{#if verwerfen}
+  <Rueckfrage
+    titel="Eingaben verwerfen?"
+    text="Dein Feedback ist noch nicht gesendet."
+    knopf="Verwerfen"
+    nein="Weiter bearbeiten"
+    gefahr
+    onja={verwirf}
+    onnein={() => (verwerfen = false)}
+  />
+{/if}
 
 <style>
   .hintergrund {

@@ -58,6 +58,7 @@
     type Werteingabe,
     ladeBildstellen,
     merkeEntwurf,
+    legeEntwurfBeiseite,
     holeEntwurf,
     vergissEntwurf,
   } from "../lib/kern";
@@ -189,6 +190,28 @@
       rettungUnlesbar = true;
     }
     return !rettungUnlesbar;
+  }
+  let legtBeiseite = $state(false);
+  /**
+   * Der Ausweg bei einer beschädigten Rettungsdatei: Sie kommt beiseite und
+   * bleibt erhalten. Lässt sie sich inzwischen lesen, wird stattdessen
+   * nach ihren Entwürfen gefragt.
+   */
+  async function legeRettungBeiseite() {
+    if (legtBeiseite) return;
+    legtBeiseite = true;
+    try {
+      if (!(await leseRettung())) {
+        const ort = await nacheinander(`entwurf:${bereich}:${kennung}`, () => legeEntwurfBeiseite(bereich, kennung));
+        rettungUnlesbar = false;
+        if (ort) z.melde(`Die beschädigte Rettungsdatei ist nicht gelöscht. Sie liegt jetzt hier: ${ort}`);
+      }
+      await rette();
+    } catch (f) {
+      z.melde(`Die Rettungsdatei ließ sich nicht beiseitelegen: ${fehlertext(f)}`);
+    } finally {
+      legtBeiseite = false;
+    }
   }
   /** Der Text eines Entwurfs zum Vergleichen. */
   const textVon = (x: Entwurf) => (x.quelltext !== null && x.quelltext !== undefined ? x.quelltext : x.absaetze.map((a) => a.text).join("\n\n"));
@@ -1265,7 +1288,11 @@
     {/if}
 
     {#if rettungUnlesbar}
-      <Hinweis art="warnung">Der Rettungsentwurf dieses Artikels lässt sich gerade nicht lesen. Er bleibt liegen; bis dahin hält die App keinen neuen fest. Gespeichert wird wie sonst.</Hinweis>
+      <Hinweis art="warnung">
+        Der Rettungsentwurf dieses Artikels lässt sich gerade nicht lesen. Er bleibt liegen; bis dahin hält die App keinen neuen fest. Gespeichert wird wie sonst.
+        Bleibt das so, ist die Datei wohl beschädigt. Dann kannst du sie beiseitelegen; gelöscht wird sie nicht.
+        <Knopf art="neben" onclick={legeRettungBeiseite} disabled={legtBeiseite}>Beiseitelegen</Knopf>
+      </Hinweis>
     {/if}
     {#if wiederherstellbar}
       <Hinweis art="warnung">

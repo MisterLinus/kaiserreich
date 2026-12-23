@@ -28,6 +28,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   holeEntwurf: vi.fn(async () => ablage.rettung),
   merkeEntwurf: vi.fn(async (_b: string, _k: string, inhalt: string) => void (ablage.rettung = inhalt)),
   vergissEntwurf: vi.fn(async () => void (ablage.rettung = null)),
+  legeEntwurfBeiseite: vi.fn(async () => ((ablage.rettung = null), "D:/w/entwuerfe/welt/anna00001.beschaedigt-1.json")),
   ladeBasis: vi.fn(async () => `b${ablage.fassung}`),
   ladeFormular: vi.fn(async () => ({ felder: [], staende: [] })),
   ladeVorschau: vi.fn(async (_b: string, texte: string[]) => texte.map((t) => `<p>${t}</p>`)),
@@ -51,7 +52,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   }),
 }));
 
-import { holeEntwurf, ladeEntwurf, ladeFormular, speichereEntwurf, speichereLeseEcke } from "../src/lib/kern";
+import { holeEntwurf, ladeEntwurf, ladeFormular, legeEntwurfBeiseite, speichereEntwurf, speichereLeseEcke } from "../src/lib/kern";
 import LeseeckeArtikel from "../src/ansichten/LeseeckeArtikel.svelte";
 import Leseeckeinhalt from "../src/ansichten/Leseeckeinhalt.svelte";
 import { vergissLeseecken } from "../src/lib/leseecke.svelte";
@@ -277,6 +278,32 @@ describe("Rettungsentwurf beim Öffnen", () => {
     expect(ablage.rettung).toContain("Zwei");
     expect(screen.queryByText(/lässt sich gerade nicht lesen/)).toBeNull();
     expect(screen.getByText(/nicht mehr gespeichert wurden/)).toBeTruthy();
+  });
+
+  it("legt eine beschädigte Datei auf Wunsch beiseite und hält dann wieder Entwürfe fest", async () => {
+    ablage.rettung = "{halb geschr";
+    await oeffne();
+    expect(screen.getByText(/lässt sich gerade nicht lesen/)).toBeTruthy();
+    await tippe("Eins");
+    await warte(600);
+    expect(ablage.rettung, "von selbst geschieht der Datei nichts").toBe("{halb geschr");
+    await fireEvent.click(screen.getByRole("button", { name: "Beiseitelegen" }));
+    await waitFor(() => expect(screen.queryByText(/lässt sich gerade nicht lesen/)).toBeNull());
+    expect(legeEntwurfBeiseite).toHaveBeenCalledTimes(1);
+    await tippe("Zwei");
+    await warte(600);
+    expect(ablage.rettung).toContain("Zwei");
+  });
+
+  it("fragt statt beiseitezulegen, wenn sich die Datei wieder lesen lässt", async () => {
+    vi.mocked(legeEntwurfBeiseite).mockClear();
+    ablage.rettung = gerettet();
+    vi.mocked(holeEntwurf).mockRejectedValueOnce({ meldung: "Die Datei ist gesperrt." });
+    await oeffne();
+    await fireEvent.click(screen.getByRole("button", { name: "Beiseitelegen" }));
+    expect(await screen.findByText(/nicht mehr gespeichert wurden/)).toBeTruthy();
+    expect(legeEntwurfBeiseite).not.toHaveBeenCalled();
+    expect(ablage.rettung).toContain("Gerettet.");
   });
 });
 

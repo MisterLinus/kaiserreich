@@ -4,6 +4,7 @@
   // Größe zum Verschieben. Kommt es aus dem Steckbrief, zeigt „Ausschnitt“
   // denselben Ausschnitt wie dort. „Speichern unter …“ legt eine Kopie an einem
   // Ort nach Wahl ab. Esc oder ein Klick daneben schließt.
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
   import { bildlage } from "../lib/bildlage";
   import { dateiUrl, fehlertext, sichereBild, type Bildmitte } from "../lib/kern";
@@ -29,19 +30,11 @@
       z.melde(`Das Bild ließ sich nicht speichern: ${fehlertext(f)}`);
     }
   }
-
-  function taste(ereignis: KeyboardEvent) {
-    if (ereignis.key === "Escape") {
-      ereignis.preventDefault();
-      ereignis.stopPropagation();
-      onschliessen();
-    }
-  }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="hintergrund" onclick={(e) => e.target === e.currentTarget && onschliessen()} onkeydown={taste}>
-  <div class="fenster" role="dialog" aria-modal="true" aria-label={`Bild: ${titel}`} tabindex="-1" bind:this={fenster}>
+<div class="hintergrund" onclick={(e) => e.target === e.currentTarget && onschliessen()}>
+  <div class="fenster" use:dialogfokus={onschliessen} role="dialog" aria-modal="true" aria-label={`Bild: ${titel}`} tabindex="-1" bind:this={fenster}>
     <div class="leiste">
       <span class="titel">{titel}</span>
       {#if ausschnitt}

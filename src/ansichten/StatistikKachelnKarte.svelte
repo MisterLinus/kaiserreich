@@ -12,7 +12,8 @@
   const z = holeZustand();
   const sl = $derived(z.rolle === "admin");
   const sichtbar = $derived(sichtbareKacheln(z.statistikkacheln, sl));
-  const moeglich = $derived(KACHELN.filter((k) => sl || !k.nurSpielleitung));
+  // Was es vorerst nicht gibt, bekommt keinen Schalter: Er bliebe ohne Wirkung.
+  const moeglich = $derived(KACHELN.filter((k) => !k.vorerstAus && (sl || !k.nurSpielleitung)));
   let fehler = $state<string | null>(null);
 
   async function schalte(id: string, an: boolean) {

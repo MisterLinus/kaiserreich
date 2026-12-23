@@ -1,6 +1,7 @@
 <script lang="ts">
   // Eine Rückfrage vor einem Schritt, der viel ändert: Titel, ein Text, die
-  // ersten Namen einer Liste und zwei Knöpfe. Esc und „Abbrechen“ ändern nichts.
+  // ersten Namen einer Liste und zwei Knöpfe. Esc und der Nein-Knopf ändern nichts.
+  import { dialogfokus } from "../design/dialogfokus";
   import Knopf from "../design/Knopf.svelte";
 
   let {
@@ -8,7 +9,9 @@
     text,
     namen = [],
     weitere = 0,
+    nachsatz = "",
     knopf,
+    nein = "Abbrechen",
     gefahr = false,
     onja,
     onnein,
@@ -19,36 +22,32 @@
     namen?: string[];
     /** So viele mehr sind betroffen, ohne genannt zu sein. */
     weitere?: number;
+    /** Steht unter den Namen. */
+    nachsatz?: string;
     knopf: string;
+    /** Wo „Abbrechen“ selbst gefragt ist, muss hier etwas anderes stehen. */
+    nein?: string;
     gefahr?: boolean;
     onja: () => void;
     onnein: () => void;
   } = $props();
+  /** Zwei Rückfragen übereinander brauchen verschiedene Namen im Dokument. */
+  const id = $props.id();
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="hintergrund"
-  onkeydown={(e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onnein();
-    }
-  }}
->
-  <div class="fenster" role="alertdialog" aria-modal="true" aria-labelledby="rueckfrage-titel" aria-describedby="rueckfrage-text">
-    <h2 id="rueckfrage-titel">{titel}</h2>
-    <p id="rueckfrage-text">{text}</p>
+<div class="hintergrund" use:dialogfokus={onnein}>
+  <div class="fenster" role="alertdialog" aria-modal="true" aria-labelledby="{id}-titel" aria-describedby="{id}-text">
+    <h2 id="{id}-titel">{titel}</h2>
+    <p id="{id}-text">{text}</p>
     {#if namen.length}
       <ul class="namen" aria-label="Betroffen">
         {#each namen as n, i (i)}<li>{n}</li>{/each}
         {#if weitere > 0}<li class="leise">und {weitere} weitere</li>{/if}
       </ul>
     {/if}
+    {#if nachsatz}<p>{nachsatz}</p>{/if}
     <div class="knoepfe">
-      <!-- svelte-ignore a11y_autofocus -->
-      <Knopf art="still" onclick={onnein} autofocus>Abbrechen</Knopf>
+      <Knopf art="still" onclick={onnein}>{nein}</Knopf>
       <Knopf art={gefahr ? "gefahr" : "haupt"} onclick={onja}>{knopf}</Knopf>
     </div>
   </div>
