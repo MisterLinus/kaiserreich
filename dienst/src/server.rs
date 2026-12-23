@@ -8,9 +8,9 @@ use crate::konten::{Bremse, Kontenbuch, Vorgaenge};
 use crate::{Einstellungen, VERSION, archiv};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -54,6 +54,10 @@ pub struct Uebersicht {
     pub speicher_frei: Option<u64>,
     pub dateien: usize,
     pub letzte_rueck_sicherung: Option<u64>,
+    /// Ob dieser Dienst vorhandene Daten beim Zurückspielen beiseitelegen
+    /// kann (`PUT /admin/sicherung/ersetzen`, ab 0.4.9).
+    #[serde(default)]
+    pub kann_ersetzen: bool,
 }
 
 pub(crate) struct Lage {
@@ -78,6 +82,11 @@ pub(crate) struct Lage {
     pub(crate) zaehler: std::sync::Mutex<()>,
     /// Ergebnisse von Kaiserle (0.4.6).
     pub(crate) raetsel: std::sync::Mutex<()>,
+    /// Wer mit den Daten arbeitet, hält sie zum Lesen; wer sie austauscht,
+    /// allein.
+    betrieb: Arc<tokio::sync::RwLock<()>>,
+    /// Wahr, solange eine Rück-Sicherung zurückgespielt wird.
+    spielt_zurueck: AtomicBool,
 }
 
 pub(crate) fn jetzt() -> u64 {
@@ -94,6 +103,9 @@ pub async fn laufe(
     einstellungen: Einstellungen,
     ende: impl std::future::Future<Output = ()>,
 ) {
+    if let Err(f) = archiv::beim_start(&einstellungen.daten) {
+        eprintln!("Ein unterbrochenes Zurückspielen ließ sich nicht abschließen: {f}");
+    }
     let (buch, kaputt) = match Kontenbuch::lies(&einstellungen.daten) {
         Ok(b) => (b, false),
         Err(f) => {
@@ -116,12 +128,20 @@ pub async fn laufe(
         feedback: std::sync::Mutex::new(()),
         zaehler: std::sync::Mutex::new(()),
         raetsel: std::sync::Mutex::new(()),
+        betrieb: Arc::new(tokio::sync::RwLock::new(())),
+        spielt_zurueck: AtomicBool::new(false),
     });
     let fuers_aufraeumen = Arc::downgrade(&lage);
     tokio::spawn(async move {
         // Endet mit dem Dienst: Dann gibt es die Lage nicht mehr.
         while let Some(lage) = fuers_aufraeumen.upgrade() {
-            let _ = tokio::task::spawn_blocking(move || crate::aufraeumen::durchgang(&lage, jetzt())).await;
+            let schein = lage.betrieb.clone().read_owned().await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _schein = schein;
+                crate::aufraeumen::durchgang(&lage, jetzt());
+                archiv::raeume_beiseitegelegtes(&lage.einstellungen.daten, jetzt());
+            })
+            .await;
             tokio::time::sleep(crate::aufraeumen::ABSTAND).await;
         }
     });
@@ -170,6 +190,10 @@ impl Anfrage {
             .get("authorization")
             .and_then(|w| w.strip_prefix("Bearer "))
             .unwrap_or("")
+    }
+
+    fn hat_koerper(&self) -> bool {
+        self.kopf.contains_key("content-length") || self.kopf.contains_key("transfer-encoding")
     }
 }
 
@@ -253,6 +277,7 @@ fn text_zu(status: u16) -> &'static str {
         426 => "Upgrade Required",
         429 => "Too Many Requests",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     }
 }
@@ -332,10 +357,16 @@ async fn beantworte(
         };
     }
     if pfad.starts_with("/spieler/") {
-        return crate::wege::spieler(lage, anfrage, leser).await;
+        return match betritt(lage, anfrage, leser).await {
+            Ok(_schein) => crate::wege::spieler(lage, anfrage, leser).await,
+            Err(a) => a,
+        };
     }
     if pfad.starts_with("/geraete/") {
-        return crate::geraete::offen(lage, anfrage, leser).await;
+        return match betritt(lage, anfrage, leser).await {
+            Ok(_schein) => crate::geraete::offen(lage, anfrage, leser).await,
+            Err(a) => a,
+        };
     }
     if !pfad.starts_with("/admin/") {
         return Antwort::fehler(404, "Gibt es nicht.");
@@ -350,6 +381,13 @@ async fn beantworte(
     }
     lage.fehlversuche.store(0, Ordering::SeqCst);
     let e = &lage.einstellungen;
+    let schein = match (methode, pfad) {
+        ("GET", "/admin/uebersicht") | ("PUT", "/admin/sicherung" | "/admin/sicherung/ersetzen") => None,
+        _ => match betritt(lage, anfrage, leser).await {
+            Ok(s) => Some(s),
+            Err(a) => return a,
+        },
+    };
     match (methode, pfad) {
         ("GET", "/admin/uebersicht") => {
             let daten = e.daten.clone();
@@ -368,28 +406,17 @@ async fn beantworte(
                     speicher_frei: frei,
                     dateien: liste.len(),
                     letzte_rueck_sicherung: Zustand::lies(e).letzte_rueck_sicherung,
+                    kann_ersetzen: true,
                 },
             )
         }
-        ("GET", "/admin/sicherung") => sicherung(e.clone(), false),
+        ("GET", "/admin/sicherung") => sicherung(e.clone(), false, schein),
         // Ohne die Teile des Archivs: Die holt die App einzeln und nur neue.
-        ("GET", "/admin/sicherung/klein") => sicherung(e.clone(), true),
-        ("PUT", "/admin/sicherung") => {
-            let antwort = zurueckspielen(e, anfrage, leser).await;
-            // Die zurückgespielten Konten gelten ab sofort.
-            if matches!(antwort, Antwort::Voll { status: 200, .. }) {
-                match Kontenbuch::lies(&e.daten) {
-                    Ok(b) => {
-                        *crate::wege::buch(lage) = b;
-                        lage.buch_kaputt.store(false, Ordering::SeqCst);
-                    }
-                    Err(_) => lage.buch_kaputt.store(true, Ordering::SeqCst),
-                }
-                *lage.archiv.lock().unwrap_or_else(|x| x.into_inner()) =
-                    crate::spielerarchiv::Zugriff::lies(&e.daten);
-            }
-            antwort
-        }
+        ("GET", "/admin/sicherung/klein") => sicherung(e.clone(), true, schein),
+        ("PUT", "/admin/sicherung") => zurueckspielen(lage, anfrage, leser, false).await,
+        // Eigener Weg: Ein Dienst, der ihn nicht kennt, antwortet mit 404 und
+        // ändert nichts.
+        ("PUT", "/admin/sicherung/ersetzen") => zurueckspielen(lage, anfrage, leser, true).await,
         (_, p) if p.starts_with("/admin/cloud/") => crate::cloud::admin(lage, anfrage, leser).await,
         (_, p) if p == "/admin/zaehler" || p.starts_with("/admin/zaehler/") => {
             crate::zaehler::admin(lage, anfrage, leser).await
@@ -415,9 +442,11 @@ async fn beantworte(
 
 /// Streamt das Archiv, ohne Zwischendatei. Erst wenn es ganz geschrieben
 /// ist, gilt die Rück-Sicherung als abgeholt.
-fn sicherung(e: Einstellungen, ohne_teile: bool) -> Antwort {
+/// Bis dahin tauscht niemand die Daten aus (`schein`).
+fn sicherung(e: Einstellungen, ohne_teile: bool, schein: Option<Schein>) -> Antwort {
     let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>(8);
     tokio::task::spawn_blocking(move || {
+        let _schein = schein;
         let mut schreiber = std::io::BufWriter::with_capacity(256 * 1024, Kanal(tx.clone()));
         let teile = format!(
             "{}/{}/",
@@ -443,6 +472,15 @@ fn sicherung(e: Einstellungen, ohne_teile: bool) -> Antwort {
     Antwort::Strom { rx }
 }
 
+/// Kommt so lange nichts mehr an, gilt die Verbindung als abgerissen.
+const STILLE_HOECHSTENS: Duration = Duration::from_secs(120);
+
+async fn nicht_ewig<T>(warten: impl std::future::Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+    tokio::time::timeout(STILLE_HOECHSTENS, warten)
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("Es kommt nichts mehr an.")))
+}
+
 /// Liest den Körper einer Anfrage in eine Datei, mit `Content-Length` oder
 /// in Stücken.
 pub(crate) async fn koerper_nach(
@@ -459,17 +497,17 @@ pub(crate) async fn koerper_nach(
     {
         loop {
             let mut z = String::new();
-            leser.read_line(&mut z).await?;
+            nicht_ewig(leser.read_line(&mut z)).await?;
             let groesse = usize::from_str_radix(z.trim().split(';').next().unwrap_or(""), 16)
                 .map_err(|_| std::io::Error::other("Stückgröße unlesbar"))?;
             if groesse == 0 {
                 let mut rest = String::new();
-                leser.read_line(&mut rest).await?;
+                nicht_ewig(leser.read_line(&mut rest)).await?;
                 return Ok(());
             }
             let mut offen = groesse;
             while offen > 0 {
-                let n = leser.read(&mut puffer[..offen.min(PUFFER)]).await?;
+                let n = nicht_ewig(leser.read(&mut puffer[..offen.min(PUFFER)])).await?;
                 if n == 0 {
                     return Err(std::io::Error::other("Verbindung mitten im Körper beendet"));
                 }
@@ -477,7 +515,7 @@ pub(crate) async fn koerper_nach(
                 offen -= n;
             }
             let mut crlf = [0u8; 2];
-            leser.read_exact(&mut crlf).await?;
+            nicht_ewig(leser.read_exact(&mut crlf)).await?;
         }
     }
     let laenge: u64 = anfrage
@@ -487,9 +525,7 @@ pub(crate) async fn koerper_nach(
         .ok_or_else(|| std::io::Error::other("Länge fehlt"))?;
     let mut offen = laenge;
     while offen > 0 {
-        let n = leser
-            .read(&mut puffer[..(offen.min(PUFFER as u64)) as usize])
-            .await?;
+        let n = nicht_ewig(leser.read(&mut puffer[..(offen.min(PUFFER as u64)) as usize])).await?;
         if n == 0 {
             return Err(std::io::Error::other("Verbindung mitten im Körper beendet"));
         }
@@ -499,12 +535,62 @@ pub(crate) async fn koerper_nach(
     Ok(())
 }
 
-async fn zurueckspielen(
-    e: &Einstellungen,
+/// Gilt, solange eine Rück-Sicherung zurückgespielt wird.
+struct Zurueckspielen<'a>(&'a AtomicBool);
+
+impl Drop for Zurueckspielen<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Nimmt höchstens so viel an, wie eine gewöhnliche Anfrage groß ist.
+struct Hoechstens(usize);
+
+impl Write for Hoechstens {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.checked_sub(b.len()).ok_or_else(|| std::io::Error::other("zu groß"))?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+type Schein = tokio::sync::OwnedRwLockReadGuard<()>;
+
+/// Jede Anfrage, die mit den Daten arbeitet, holt sich vorher einen Schein.
+/// Solange einer aussteht, werden die Daten nicht ausgetauscht. Läuft gerade
+/// ein Zurückspielen, gibt es keinen: Was jetzt käme, ginge dabei verloren.
+async fn betritt(
+    lage: &Lage,
     anfrage: &Anfrage,
     leser: &mut BufReader<impl AsyncRead + Unpin>,
+) -> Result<Schein, Antwort> {
+    if !lage.spielt_zurueck.load(Ordering::SeqCst) {
+        return Ok(lage.betrieb.clone().read_owned().await);
+    }
+    if anfrage.hat_koerper() {
+        // Sonst bricht die Verbindung ab, bevor die Antwort ankommt.
+        let _ = koerper_nach(anfrage, leser, &mut Hoechstens(1024 * 1024)).await;
+    }
+    Err(Antwort::fehler(503, "Der Server spielt gerade eine Rück-Sicherung zurück. Bitte versuche es gleich noch einmal."))
+}
+
+/// So lange wartet das Einsetzen auf Anfragen, die noch laufen.
+const WARTEN_HOECHSTENS: Duration = Duration::from_secs(60);
+
+/// Spielt eine Rück-Sicherung zurück. Ohne `ersetzen` nur auf einen leeren
+/// Dienst; mit `ersetzen` kommen vorhandene Daten beiseite. Bis das Archiv
+/// ganz angekommen und geprüft ist, ändert sich nichts.
+async fn zurueckspielen(
+    lage: &Lage,
+    anfrage: &Anfrage,
+    leser: &mut BufReader<impl AsyncRead + Unpin>,
+    ersetzen: bool,
 ) -> Antwort {
-    if !archiv::ist_leer(&e.daten) {
+    let e = &lage.einstellungen;
+    if !ersetzen && !archiv::ist_leer(&e.daten) {
         // Den Körper trotzdem lesen, sonst bricht die Verbindung ab, bevor
         // die Antwort ankommt.
         let _ = koerper_nach(anfrage, leser, &mut std::io::sink()).await;
@@ -513,8 +599,13 @@ async fn zurueckspielen(
             "Der Dienst hat schon Daten. Zurückgespielt wird nur auf einen leeren Dienst.",
         );
     }
+    if lage.spielt_zurueck.swap(true, Ordering::SeqCst) {
+        let _ = koerper_nach(anfrage, leser, &mut std::io::sink()).await;
+        return Antwort::fehler(503, "Es wird schon eine Rück-Sicherung zurückgespielt.");
+    }
+    let _laeuft = Zurueckspielen(&lage.spielt_zurueck);
     // Erst ganz empfangen, dann prüfen und auspacken.
-    let tmp = e.daten.with_extension("empfang");
+    let tmp = archiv::empfangsort(&e.daten);
     let ergebnis = async {
         if let Some(o) = tmp.parent() {
             std::fs::create_dir_all(o)?;
@@ -529,29 +620,45 @@ async fn zurueckspielen(
         return Antwort::fehler(400, &f.to_string());
     }
     let (daten, tmp2) = (e.daten.clone(), tmp.clone());
-    let ergebnis = tokio::task::spawn_blocking(move || {
-        let mut f = std::io::BufReader::new(std::fs::File::open(&tmp2)?);
-        let n = archiv::lies(&mut f, &daten)?;
-        // Nichts darf hinter dem Fingerabdruck stehen.
-        if f.read(&mut [0u8; 1])? != 0 {
-            let _ = std::fs::remove_dir_all(&daten);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Hinter dem Archiv steht noch etwas.",
-            ));
+    let vorbereitet = tokio::task::spawn_blocking(move || {
+        let f = std::io::BufReader::new(std::fs::File::open(&tmp2)?);
+        let (neu, n) = archiv::bereite_vor(f, &daten)?;
+        // Mit unlesbaren Konten könnte sich danach niemand mehr anmelden.
+        if let Err(f) = Kontenbuch::lies(&neu) {
+            archiv::verwirf(&daten);
+            return Err(std::io::Error::other(format!("Die Konten in der Rück-Sicherung sind unlesbar: {f}")));
         }
         Ok(n)
     })
     .await
     .unwrap_or_else(|f| Err(std::io::Error::other(f.to_string())));
     let _ = std::fs::remove_file(&tmp);
-    match ergebnis {
-        Ok(n) => Antwort::json(200, &serde_json::json!({ "dateien": n })),
-        Err(f) if f.kind() == std::io::ErrorKind::AlreadyExists => {
-            Antwort::fehler(409, &f.to_string())
+    let n = match vorbereitet {
+        Ok(n) => n,
+        Err(f) => return Antwort::fehler(400, &f.to_string()),
+    };
+    // Neue Anfragen kommen nicht mehr herein; die letzten laufen aus.
+    let Ok(_allein) = tokio::time::timeout(WARTEN_HOECHSTENS, lage.betrieb.write()).await else {
+        archiv::verwirf(&e.daten);
+        return Antwort::fehler(503, "Der Server ist noch mit anderen Anfragen beschäftigt. Es wurde nichts geändert.");
+    };
+    let beiseite = match archiv::setze_ein(&e.daten, ersetzen, jetzt()) {
+        Ok(b) => b,
+        Err(f) if f.kind() == std::io::ErrorKind::AlreadyExists => return Antwort::fehler(409, &f.to_string()),
+        Err(f) => return Antwort::fehler(500, &f.to_string()),
+    };
+    // Ab sofort gilt das Zurückgespielte. Offene Vorgänge gehörten zu den
+    // Konten von vorher.
+    match Kontenbuch::lies(&e.daten) {
+        Ok(b) => {
+            *crate::wege::buch(lage) = b;
+            lage.buch_kaputt.store(false, Ordering::SeqCst);
         }
-        Err(f) => Antwort::fehler(400, &f.to_string()),
+        Err(_) => lage.buch_kaputt.store(true, Ordering::SeqCst),
     }
+    *lage.vorgaenge.lock().unwrap_or_else(|x| x.into_inner()) = Vorgaenge::default();
+    *lage.archiv.lock().unwrap_or_else(|x| x.into_inner()) = crate::spielerarchiv::Zugriff::lies(&e.daten);
+    Antwort::json(200, &serde_json::json!({ "dateien": n, "beiseite": beiseite }))
 }
 
 /// Größe und freier Platz des Dateisystems.

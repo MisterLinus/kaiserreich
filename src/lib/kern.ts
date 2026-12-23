@@ -2822,6 +2822,8 @@ export interface Dienstuebersicht {
   speicher_frei: number | null;
   dateien: number;
   letzte_rueck_sicherung: number | null;
+  /** Ob der Dienst vorhandene Daten beim Zurückspielen beiseitelegen kann (ab 0.4.9). */
+  kann_ersetzen?: boolean;
 }
 export interface Ruecksicherung {
   datei: string;
@@ -2844,7 +2846,8 @@ export const ladeDienststand = () => invoke<Dienststand>("dienst_stand");
 export const richteDienstEin = (adresse: string, ersetzen: boolean) => invoke<Dienststand>("dienst_einrichten", { adresse, ersetzen });
 export const entferneDienst = () => invoke<Dienststand>("dienst_entfernen");
 export const sichereDienstZurueck = () => invoke<Dienststand>("dienst_ruecksichern");
-export const spieleDienstZurueck = (datei: string) => invoke<Dienststand>("dienst_zurueckspielen", { datei });
+export const spieleDienstZurueck = (datei: string, ersetzen: boolean) =>
+  invoke<Dienststand>("dienst_zurueckspielen", { datei, ersetzen });
 
 /* Spielerkonten über den Server (Schritt 12b). */
 export interface Geraet {

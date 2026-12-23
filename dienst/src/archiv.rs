@@ -11,9 +11,9 @@
 //! ```
 //!
 //! Der Fingerabdruck am Ende verrät, ob das Archiv vollständig und
-//! unbeschädigt ist. Zurückgespielt wird nur in einen leeren Ordner, und
-//! erst, wenn alles gelesen und geprüft ist, tritt der neue Ordner an seine
-//! Stelle.
+//! unbeschädigt ist. Erst wenn alles gelesen und geprüft ist, tritt der neue
+//! Ordner an seine Stelle. Lagen dort schon Daten, geht das nur ausdrücklich;
+//! sie kommen dann beiseite und werden nicht überschrieben.
 
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -118,42 +118,143 @@ pub fn schreibe_ohne(
     Ok(anzahl)
 }
 
-/// Ist der Ordner leer oder fehlt er?
+/// Liegt hier keine einzige Datei? Lässt sich das nicht feststellen, gilt der
+/// Ordner als gefüllt.
 pub fn ist_leer(wurzel: &Path) -> bool {
-    !wurzel.exists()
-        || fs::read_dir(wurzel)
-            .map(|mut d| d.next().is_none())
-            .unwrap_or(false)
+    dateien(wurzel).map(|d| d.is_empty()).unwrap_or(false)
 }
 
-/// Spielt ein Archiv nach `wurzel` zurück, das leer sein muss. Liefert die
-/// Zahl der Dateien. Bei jedem Fehler bleibt `wurzel` unberührt.
-pub fn lies(quelle: impl Read, wurzel: &Path) -> io::Result<usize> {
-    if !ist_leer(wurzel) {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "Der Dienst hat schon Daten. Zurückgespielt wird nur auf einen leeren Dienst.",
-        ));
-    }
-    let neu = wurzel.with_extension("zurueck");
+/// Hierhin wird ausgepackt. Was hier liegt, ist vielleicht unvollständig.
+fn auspackort(wurzel: &Path) -> PathBuf {
+    wurzel.with_extension("zurueck")
+}
+
+/// Hier liegt ein ganz geprüfter Stand, der nur noch an seinen Platz muss.
+fn bereitort(wurzel: &Path) -> PathBuf {
+    wurzel.with_extension("bereit")
+}
+
+/// Hierhin empfängt der Dienst das Archiv.
+pub fn empfangsort(wurzel: &Path) -> PathBuf {
+    wurzel.with_extension("empfang")
+}
+
+/// Packt ein Archiv neben `wurzel` aus und prüft es ganz. An `wurzel` ändert
+/// sich nichts. Liefert den Ort und die Zahl der Dateien.
+pub fn bereite_vor(quelle: impl Read, wurzel: &Path) -> io::Result<(PathBuf, usize)> {
+    let neu = auspackort(wurzel);
     if neu.exists() {
         fs::remove_dir_all(&neu)?;
     }
     fs::create_dir_all(&neu)?;
-    let ergebnis = lies_nach(quelle, &neu);
-    match ergebnis {
-        Ok(n) => {
-            if wurzel.exists() {
-                fs::remove_dir(wurzel)?;
-            }
-            fs::rename(&neu, wurzel)?;
-            Ok(n)
-        }
+    match lies_nach(quelle, &neu) {
+        Ok(n) => Ok((neu, n)),
         Err(e) => {
             let _ = fs::remove_dir_all(&neu);
             Err(e)
         }
     }
+}
+
+/// Verwirft, was [`bereite_vor`] ausgepackt hat.
+pub fn verwirf(wurzel: &Path) {
+    let _ = fs::remove_dir_all(auspackort(wurzel));
+}
+
+/// Bringt einen vorbereiteten Stand an seinen Platz. Liegen dort schon Daten,
+/// geht das nur mit `ersetzen`: Sie kommen dann in einem Schritt beiseite,
+/// gelöscht wird nichts. Liefert den Namen des Ordners, in dem sie liegen.
+/// Scheitert ein Schritt, gelten die bisherigen Daten weiter.
+pub fn setze_ein(wurzel: &Path, ersetzen: bool, jetzt: u64) -> io::Result<Option<String>> {
+    let leer = ist_leer(wurzel);
+    if !leer && !ersetzen {
+        verwirf(wurzel);
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "Der Dienst hat schon Daten. Zurückgespielt wird nur auf einen leeren Dienst.",
+        ));
+    }
+    let bereit = bereitort(wurzel);
+    if bereit.exists() {
+        fs::remove_dir_all(&bereit)?;
+    }
+    fs::rename(auspackort(wurzel), &bereit)?;
+    let mut beiseite = None;
+    let ergebnis = (|| {
+        if leer {
+            if wurzel.exists() {
+                fs::remove_dir_all(wurzel)?;
+            }
+        } else {
+            let ziel = freier_platz_beiseite(wurzel, jetzt);
+            fs::rename(wurzel, &ziel)?;
+            beiseite = Some(ziel);
+        }
+        fs::rename(&bereit, wurzel)
+    })();
+    if let Err(f) = ergebnis {
+        if let Some(alt) = &beiseite {
+            fs::rename(alt, wurzel)?;
+        }
+        let _ = fs::remove_dir_all(&bereit);
+        return Err(f);
+    }
+    Ok(beiseite.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())))
+}
+
+/// Führt beim Start zu Ende, was ein Ausfall mitten im Zurückspielen offen
+/// ließ, und räumt halb Ausgepacktes weg.
+pub fn beim_start(wurzel: &Path) -> io::Result<()> {
+    let _ = fs::remove_file(empfangsort(wurzel));
+    verwirf(wurzel);
+    let bereit = bereitort(wurzel);
+    if !bereit.exists() {
+        return Ok(());
+    }
+    if !ist_leer(wurzel) {
+        // Der Ausfall kam vor dem ersten Schritt: Es gelten die bisherigen Daten.
+        return fs::remove_dir_all(&bereit);
+    }
+    if wurzel.exists() {
+        fs::remove_dir_all(wurzel)?;
+    }
+    fs::rename(&bereit, wurzel)
+}
+
+/// So lange bleiben beiseitegelegte Daten liegen.
+pub const BEISEITE_FRIST: u64 = 30 * 24 * 60 * 60;
+
+fn beiseite_vorsatz(wurzel: &Path) -> String {
+    let name = wurzel.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name}.beiseite-")
+}
+
+fn freier_platz_beiseite(wurzel: &Path, jetzt: u64) -> PathBuf {
+    let vorsatz = beiseite_vorsatz(wurzel);
+    (jetzt..)
+        .map(|t| wurzel.with_file_name(format!("{vorsatz}{t}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| wurzel.with_file_name(vorsatz))
+}
+
+/// Entfernt beiseitegelegte Daten, deren Frist um ist.
+pub fn raeume_beiseitegelegtes(wurzel: &Path, jetzt: u64) {
+    let vorsatz = beiseite_vorsatz(wurzel);
+    for e in wurzel.parent().and_then(|o| fs::read_dir(o).ok()).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let seit = name.strip_prefix(&vorsatz).and_then(|z| z.parse::<u64>().ok());
+        if seit.is_some_and(|s| jetzt.saturating_sub(s) >= BEISEITE_FRIST) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Spielt ein Archiv nach `wurzel` zurück, das leer sein muss. Liefert die
+/// Zahl der Dateien. Bei jedem Fehler bleibt `wurzel` unberührt.
+pub fn lies(quelle: impl Read, wurzel: &Path) -> io::Result<usize> {
+    let (_, n) = bereite_vor(quelle, wurzel)?;
+    setze_ein(wurzel, false, 0)?;
+    Ok(n)
 }
 
 fn lies_nach(quelle: impl Read, ziel: &Path) -> io::Result<usize> {
@@ -201,6 +302,10 @@ fn lies_nach(quelle: impl Read, ziel: &Path) -> io::Result<usize> {
         return Err(kaputt(
             "Der Fingerabdruck passt nicht: Das Archiv ist beschädigt.",
         ));
+    }
+    // Nichts darf hinter dem Fingerabdruck stehen.
+    if q.innen.read(&mut [0u8; 1])? != 0 {
+        return Err(kaputt("Hinter dem Archiv steht noch etwas."));
     }
     Ok(anzahl)
 }
@@ -310,6 +415,63 @@ mod tests {
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(fs::read_to_string(a.join("konten.toml")).unwrap(), "x = 2");
+    }
+
+    #[test]
+    fn ersetzen_legt_die_bisherigen_daten_beiseite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("daten"));
+        fuelle(&a);
+        let mut daten = Vec::new();
+        schreibe(&a, &mut daten).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(b.join("konten.toml"), "bisher").unwrap();
+
+        // Ein beschädigtes Archiv kommt gar nicht erst so weit.
+        assert!(bereite_vor(&daten[..daten.len() - 1], &b).is_err());
+        let mut mehr = daten.clone();
+        mehr.push(0);
+        assert!(bereite_vor(&mehr[..], &b).is_err());
+        assert_eq!(fs::read_to_string(b.join("konten.toml")).unwrap(), "bisher");
+
+        for runde in 0..2 {
+            bereite_vor(&daten[..], &b).unwrap();
+            let name = setze_ein(&b, true, 1000).unwrap().unwrap();
+            assert_eq!(name, format!("daten.beiseite-{}", 1000 + runde));
+            assert_eq!(dateien(&b).unwrap().len(), 3);
+        }
+        let alt = tmp.path().join("daten.beiseite-1000");
+        assert_eq!(fs::read_to_string(alt.join("konten.toml")).unwrap(), "bisher");
+        raeume_beiseitegelegtes(&b, 1000 + BEISEITE_FRIST - 1);
+        assert!(alt.exists());
+        raeume_beiseitegelegtes(&b, 1000 + BEISEITE_FRIST);
+        assert!(!alt.exists() && tmp.path().join("daten.beiseite-1001").exists());
+        assert_eq!(dateien(&b).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn ein_ausfall_beim_einsetzen_laesst_einen_ganzen_stand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("daten");
+        // Vor dem Beiseitelegen: Es gelten die bisherigen Daten.
+        fs::create_dir_all(&w).unwrap();
+        fs::write(w.join("x"), "bisher").unwrap();
+        fs::create_dir_all(bereitort(&w)).unwrap();
+        fs::write(bereitort(&w).join("x"), "neu").unwrap();
+        fs::create_dir_all(auspackort(&w)).unwrap();
+        fs::write(empfangsort(&w), "halb").unwrap();
+        beim_start(&w).unwrap();
+        assert_eq!(fs::read_to_string(w.join("x")).unwrap(), "bisher");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        // Danach: Der geprüfte Stand kommt an seinen Platz.
+        fs::rename(&w, tmp.path().join("daten.beiseite-5")).unwrap();
+        fs::create_dir_all(bereitort(&w)).unwrap();
+        fs::write(bereitort(&w).join("x"), "neu").unwrap();
+        beim_start(&w).unwrap();
+        assert_eq!(fs::read_to_string(w.join("x")).unwrap(), "neu");
+        assert!(tmp.path().join("daten.beiseite-5/x").exists());
+        beim_start(&w).unwrap();
+        assert_eq!(fs::read_to_string(w.join("x")).unwrap(), "neu");
     }
 
     #[test]

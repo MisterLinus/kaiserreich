@@ -775,6 +775,8 @@ fn bereichsplatz_leeren(app: AppHandle, zustand: State<'_, Zustand>, id: String,
 async fn bereichsplatz_laden(app: AppHandle, zustand: State<'_, Zustand>, id: String, platz: u8) -> Result<(), Fehler> {
     let daten = zustand.datenordner()?;
     let bereich = daten.arbeitsbereich(&id)?;
+    // Ein unlesbarer Platz löst weder eine Sicherung noch sonst etwas aus.
+    bereich.pruefe_platz(platz)?;
     {
         let _abgleich = geraetebefehle::halte_abgleich_an(&zustand);
         sichere(&zustand, Anlass::Vorher)?;

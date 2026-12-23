@@ -197,9 +197,15 @@ pub struct Arbeitsbereich {
 
 impl Arbeitsbereich {
     pub fn lies(ordner: &Path) -> Ergebnis<Self> {
+        let text = ablage::lies_text(&ordner.join(ARBEITSBEREICH_DATEI))?;
+        Self::aus_text(ordner, &text)
+    }
+
+    /// Wie [`Arbeitsbereich::lies`], aber mit dem Inhalt der Datei von anderswo.
+    pub(crate) fn aus_text(ordner: &Path, text: &str) -> Ergebnis<Self> {
         let datei = ordner.join(ARBEITSBEREICH_DATEI);
         let unlesbar = |grund: String| Fehler::EinstellungUnlesbar { pfad: datei.clone(), grund };
-        let tabelle: toml::Table = toml::from_str(&ablage::lies_text(&datei)?).map_err(|e| unlesbar(e.to_string()))?;
+        let tabelle: toml::Table = toml::from_str(text).map_err(|e| unlesbar(e.to_string()))?;
         let version = tabelle
             .get("formatversion")
             .and_then(|v| v.as_integer())
@@ -211,8 +217,12 @@ impl Arbeitsbereich {
     }
 
     pub fn speichere(&self) -> Ergebnis<()> {
-        let text = toml::to_string(&self.angaben).expect("Angaben sind immer schreibbar");
-        ablage::schreibe_atomar(&self.ordner.join(ARBEITSBEREICH_DATEI), text.as_bytes())
+        ablage::schreibe_atomar(&self.ordner.join(ARBEITSBEREICH_DATEI), self.als_text().as_bytes())
+    }
+
+    /// Der Inhalt von `arbeitsbereich.toml`.
+    pub(crate) fn als_text(&self) -> String {
+        toml::to_string(&self.angaben).expect("Angaben sind immer schreibbar")
     }
 
     pub fn artikel_ordner(&self) -> PathBuf {

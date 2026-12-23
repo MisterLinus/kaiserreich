@@ -31,6 +31,10 @@ pub(crate) struct Uebersicht {
     speicher_frei: Option<u64>,
     dateien: usize,
     letzte_rueck_sicherung: Option<u64>,
+    /// Ob der Dienst vorhandene Daten beim Zurückspielen beiseitelegen kann.
+    /// Einer vor 0.4.9 sagt dazu nichts.
+    #[serde(default)]
+    kann_ersetzen: bool,
 }
 
 /// Alles, was die Server-Übersicht zeigt.
@@ -60,12 +64,13 @@ fn agent(lang: bool) -> ureq::Agent {
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
-        .https_only(true)
+        // Nur in Prüfungen: ein Dienst auf diesem PC, ohne HTTPS.
+        .https_only(!cfg!(test))
         .http_status_as_error(true)
         .user_agent(format!("Kaiserreich/{}", kaiserreich_kern::APP_VERSION))
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(if lang { 120 } else { 20 })))
+        .timeout_recv_response(Some(Duration::from_secs(if lang { 15 * 60 } else { 20 })))
         .timeout_recv_body(Some(Duration::from_secs(if lang {
             6 * 60 * 60
         } else {
@@ -78,7 +83,8 @@ fn agent(lang: bool) -> ureq::Agent {
 fn netzfehler(fehler: ureq::Error) -> Fehler {
     let grund = match &fehler {
         ureq::Error::StatusCode(401) => "Der Server erkennt den Schlüssel dieser App nicht. Steht sein Fingerabdruck auf dem Server?".to_string(),
-        ureq::Error::StatusCode(409) => "Der Dienst hat schon Daten. Zurückgespielt wird nur auf einen leeren Dienst.".to_string(),
+        ureq::Error::StatusCode(409) => "Auf dem Server liegen schon Daten. Es wurde nichts geändert.".to_string(),
+        ureq::Error::StatusCode(503) => "Der Server ist gerade beschäftigt. Es wurde nichts geändert; bitte versuche es gleich noch einmal.".to_string(),
         ureq::Error::StatusCode(code) => format!("Der Server antwortet mit dem Fehler {code}."),
         ureq::Error::Timeout(_) => "Die Verbindung ist zu langsam oder abgerissen.".to_string(),
         andere => format!("Der Server ist nicht erreichbar ({andere})."),
@@ -296,38 +302,150 @@ pub(crate) async fn dienst_ruecksichern(app: AppHandle) -> Result<Dienststand, F
     })?
 }
 
-/// Spielt einen Stand auf den Dienst zurück. Der Dienst nimmt ihn nur an,
-/// wenn er leer ist, etwa nach einem Neuaufsetzen des Servers.
+/// Schickt einen Stand an den Dienst. Liegen dort schon Daten, geht das nur
+/// mit `ersetzen` und nur bei einem Dienst, der sie beiseitelegen kann. Sonst
+/// endet es, bevor etwas gesendet ist.
+fn sende_zurueck(daten: &Datenordner, zugang: &Dienstzugang, basis: &std::path::Path, datei: &str, ersetzen: bool) -> Result<(), Fehler> {
+    let u = hole_uebersicht(zugang)?;
+    if u.dateien > 0 {
+        let grund = if !u.kann_ersetzen {
+            format!(
+                "Auf dem Server liegen schon Daten, und seine Version ({}) kann sie noch nicht beiseitelegen. Bitte erst den Dienst aktualisieren. Es wurde nichts geändert.",
+                u.version
+            )
+        } else if !ersetzen {
+            "Auf dem Server liegen schon Daten. Sie kommen nur nach deiner Bestätigung beiseite. Es wurde nichts geändert.".into()
+        } else {
+            String::new()
+        };
+        if !grund.is_empty() {
+            return Err(Fehler::Dienst { grund });
+        }
+    }
+    let weg = if ersetzen && u.kann_ersetzen { "/admin/sicherung/ersetzen" } else { "/admin/sicherung" };
+    let (mut leser, mut schreiber) = std::io::pipe().map_err(|e| Fehler::Dienst {
+        grund: e.to_string(),
+    })?;
+    let (d, b, f) = (daten.clone(), basis.to_path_buf(), datei.to_string());
+    let entschluesseln =
+        std::thread::spawn(move || d.schreibe_ruecksicherung_nach(&b, &f, &mut schreiber));
+    let gesendet = agent(true)
+        .put(format!("{}{weg}", zugang.adresse))
+        .header("Authorization", format!("Bearer {}", zugang.schluessel))
+        .send(ureq::SendBody::from_reader(&mut leser as &mut dyn Read));
+    drop(leser);
+    let gelesen = entschluesseln.join().map_err(|_| Fehler::Dienst {
+        grund: "Das Entschlüsseln ist abgebrochen.".into(),
+    })?;
+    // Lehnt der Server ab, bricht auch das Lesen hier ab: Dann zählt sein Grund.
+    match gesendet {
+        Err(f @ ureq::Error::StatusCode(401 | 404 | 409 | 503)) => Err(netzfehler(f)),
+        g => {
+            gelesen?;
+            g.map(|_| ()).map_err(netzfehler)
+        }
+    }
+}
+
+/// Spielt einen Stand auf den Dienst zurück, etwa nach einem Neuaufsetzen des
+/// Servers. `ersetzen`: Die Spielleitung hat bestätigt, dass vorhandene Daten
+/// dort beiseitekommen.
 #[tauri::command]
 pub(crate) async fn dienst_zurueckspielen(
     app: AppHandle,
     datei: String,
+    ersetzen: bool,
 ) -> Result<Dienststand, Fehler> {
     tauri::async_runtime::spawn_blocking(move || {
         let zustand = app.state::<Zustand>();
         let daten = als_spielleitung(&zustand)?;
         let zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
         let basis = basis(&zustand, &daten)?;
-        let (mut leser, mut schreiber) = std::io::pipe().map_err(|e| Fehler::Dienst {
-            grund: e.to_string(),
-        })?;
-        let (d, b, f) = (daten.clone(), basis.clone(), datei.clone());
-        let entschluesseln =
-            std::thread::spawn(move || d.schreibe_ruecksicherung_nach(&b, &f, &mut schreiber));
-        let gesendet = agent(true)
-            .put(format!("{}/admin/sicherung", zugang.adresse))
-            .header("Authorization", format!("Bearer {}", zugang.schluessel))
-            .send(ureq::SendBody::from_reader(&mut leser as &mut dyn Read));
-        drop(leser);
-        let gelesen = entschluesseln.join().map_err(|_| Fehler::Dienst {
-            grund: "Das Entschlüsseln ist abgebrochen.".into(),
-        })?;
-        gelesen?;
-        gesendet.map_err(netzfehler)?;
+        {
+            let _sperre = sperre(&zustand.ruecksicherungssperre);
+            sende_zurueck(&daten, &zugang, &basis, &datei, ersetzen)?;
+        }
+        // Dort gelten wieder die Konten von damals: gleich neu abgleichen.
+        zustand.abgleich_noetig.store(true, Ordering::SeqCst);
         stand(&zustand, true)
     })
     .await
     .map_err(|e| Fehler::Dienst {
         grund: e.to_string(),
     })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archivbefehle::tests::{Welt, starte};
+    use std::io::Write;
+
+    fn mit_stand() -> (Welt, Dienstzugang, std::path::PathBuf, String) {
+        let w = starte();
+        std::fs::create_dir_all(w.dienstdaten.join("probe")).unwrap();
+        std::fs::write(w.dienstdaten.join("probe/x"), "damals").unwrap();
+        let zugang = Dienstzugang { adresse: w.adresse.clone(), ..w.zugang.clone() };
+        let basis = w._tmp.path().join("Sicherungen");
+        let mut antwort = agent(true)
+            .get(format!("{}/admin/sicherung/klein", zugang.adresse))
+            .header("Authorization", format!("Bearer {}", zugang.schluessel))
+            .call()
+            .unwrap();
+        let r = w.spielleitung.speichere_ruecksicherung(&basis, &mut antwort.body_mut().as_reader(), jetzt()).unwrap();
+        (w, zugang, basis, r.datei)
+    }
+
+    #[test]
+    fn zurueckspielen_auf_einen_leeren_und_nach_bestaetigung_auf_einen_gefuellten_dienst() {
+        let (w, zugang, basis, datei) = mit_stand();
+        let x = w.dienstdaten.join("probe/x");
+        std::fs::write(&x, "heute").unwrap();
+        let f = sende_zurueck(&w.spielleitung, &zugang, &basis, &datei, false).unwrap_err();
+        assert!(f.to_string().contains("nichts geändert"), "{f}");
+        assert_eq!(std::fs::read_to_string(&x).unwrap(), "heute");
+        sende_zurueck(&w.spielleitung, &zugang, &basis, &datei, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&x).unwrap(), "damals");
+        let beiseite = std::fs::read_dir(w.dienstdaten.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("daten.beiseite-"))
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(beiseite.path().join("probe/x")).unwrap(), "heute");
+
+        // Mit einem fremden Schlüssel geht beides nicht.
+        let fremd = Dienstzugang { schluessel: "x".repeat(40), ..zugang.clone() };
+        assert!(sende_zurueck(&w.spielleitung, &fremd, &basis, &datei, true).is_err());
+
+        std::fs::remove_dir_all(&w.dienstdaten).unwrap();
+        sende_zurueck(&w.spielleitung, &zugang, &basis, &datei, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&x).unwrap(), "damals");
+    }
+
+    /// Ein Dienst vor 0.4.9: Er nennt `kann_ersetzen` nicht. Die App sagt, was
+    /// zu tun ist, und schickt nichts.
+    #[test]
+    fn ein_alter_dienst_mit_daten_bekommt_nichts_geschickt() {
+        let (w, zugang, basis, datei) = mit_stand();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let alt = Dienstzugang { adresse: format!("http://{}", l.local_addr().unwrap()), ..zugang };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut puffer = [0u8; 4096];
+                let n = s.read(&mut puffer).unwrap();
+                tx.send(String::from_utf8_lossy(&puffer[..n]).lines().next().unwrap_or("").to_string()).unwrap();
+                let k = r#"{"version":"0.4.8","gestartet":1,"belegt":5,"speicher_gesamt":null,"speicher_frei":null,"dateien":1,"letzte_rueck_sicherung":null}"#;
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{k}", k.len()).unwrap();
+            }
+        });
+        for ersetzen in [false, true] {
+            let f = sende_zurueck(&w.spielleitung, &alt, &basis, &datei, ersetzen).unwrap_err().to_string();
+            assert!(f.contains("0.4.8") && f.contains("aktualisieren"), "{f}");
+        }
+        let anfragen: Vec<String> = rx.try_iter().collect();
+        assert_eq!(anfragen.len(), 2);
+        assert!(anfragen.iter().all(|a| a.starts_with("GET /admin/uebersicht")), "{anfragen:?}");
+    }
 }

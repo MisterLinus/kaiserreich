@@ -45,6 +45,7 @@ use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::format::{self, FORMATVERSION};
 use crate::krypto::{self, Kosten, Schluessel, SchluesselId};
+use crate::staende;
 
 pub const DATEI: &str = "schutz.toml";
 pub const PASSWORT_MIN: usize = 8;
@@ -641,10 +642,15 @@ impl Datenordner {
         // Ist trotz ausgeschalteter Verschlüsselung noch etwas verschlüsselt,
         // etwa aus einer zurückgespielten Sicherung, wird es jetzt offen.
         // Ohne den Schlüssel ließe es sich sonst nie wieder lesen.
+        // Das gilt auch für die Texte in den Archiven der Speicherplätze.
         krypto::merke_schluessel(id, haupt);
         for d in archiv::sammle(&self.wurzel, &|rel| krypto::ist_ausgenommen(Path::new(rel)))? {
             if krypto::datei_ist_verschluesselt(&d.pfad) {
                 ablage::uebernimm(&d.pfad, &d.pfad, Zustand::Offen)?;
+            }
+            if staende::ist_platzarchiv(&d.rel) {
+                archiv::raeume_halbe_weg(&d.pfad);
+                archiv::mache_offen(&d.pfad, Some(id), None)?;
             }
         }
         let datei = self.schutz_datei();
@@ -695,6 +701,14 @@ impl Datenordner {
         for d in &dateien {
             if krypto::datei_ist_verschluesselt(&d.pfad) != an {
                 ablage::uebernimm(&d.pfad, &d.pfad, if an { Zustand::WieAmPlatz } else { Zustand::Offen })?;
+            }
+            // Im Archiv eines Speicherplatzes können die Texte einzeln
+            // verschlüsselt sein. Auch sie werden offen.
+            if staende::ist_platzarchiv(&d.rel) {
+                archiv::raeume_halbe_weg(&d.pfad);
+                if !an {
+                    archiv::mache_offen(&d.pfad, Some(anmeldung.id), None)?;
+                }
             }
             fertig += d.groesse;
             melde(fertig, gesamt);

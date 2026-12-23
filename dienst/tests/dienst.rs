@@ -91,9 +91,17 @@ fn holen(p: &Probe, pfad: &str, schluessel: Option<&str>) -> (u16, Vec<u8>) {
 }
 
 fn senden(p: &Probe, daten: &[u8], laenge: bool) -> (u16, String) {
+    senden_an(p, "/admin/sicherung", SCHLUESSEL, daten, laenge)
+}
+
+fn ersetzen(p: &Probe, daten: &[u8]) -> (u16, String) {
+    senden_an(p, "/admin/sicherung/ersetzen", SCHLUESSEL, daten, true)
+}
+
+fn senden_an(p: &Probe, weg: &str, schluessel: &str, daten: &[u8], laenge: bool) -> (u16, String) {
     let mut a = agent()
-        .put(format!("{}/admin/sicherung", p.adresse))
-        .header("Authorization", format!("Bearer {SCHLUESSEL}"));
+        .put(format!("{}{weg}", p.adresse))
+        .header("Authorization", format!("Bearer {schluessel}"));
     if laenge {
         a = a.header("Content-Length", daten.len().to_string());
     }
@@ -190,4 +198,92 @@ fn ein_gefuellter_dienst_wird_nie_ueberschrieben_und_kaputtes_abgelehnt() {
         archiv::ist_leer(&leer.daten),
         "nach einem Fehler bleibt der Dienst leer"
     );
+}
+
+fn beiseite(p: &Probe) -> Vec<std::path::PathBuf> {
+    let mut l: Vec<_> = fs::read_dir(p.daten.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("daten."))
+        .collect();
+    l.sort();
+    l
+}
+
+/// Ein neu aufgesetzter Dienst bleibt leer, auch wenn sich schon jemand
+/// vergeblich anmelden wollte.
+#[test]
+fn eine_abgelehnte_anmeldung_fuellt_einen_leeren_dienst_nicht() {
+    let quelle = starte(fuelle_lesbar);
+    let archiv_daten = holen(&quelle, "/admin/sicherung", Some(SCHLUESSEL)).1;
+    let p = starte(|_| {});
+    let mut r = agent()
+        .post(format!("{}/spieler/anmelden", p.adresse))
+        .header("Content-Type", "application/json")
+        .send(r#"{"name":"bena","passwort":"Falsches Passwort","geraet":"PC","version":"0.4.9"}"#)
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 401, "{:?}", r.body_mut().read_to_string());
+    assert!(archiv::ist_leer(&p.daten));
+    assert_eq!(senden(&p, &archiv_daten, true).0, 200);
+}
+
+fn fuelle_lesbar(d: &Path) {
+    fuelle(d);
+    fs::remove_file(d.join("konten.toml")).unwrap();
+    fs::write(d.join("probe.txt"), "damals").unwrap();
+    fs::write(d.join("konten.json"), r#"{"mindestversion":"0.4.7"}"#).unwrap();
+}
+
+#[test]
+fn ersetzen_legt_vorhandenes_beiseite_und_aendert_bei_einem_fehler_nichts() {
+    let quelle = starte(fuelle_lesbar);
+    let archiv_daten = holen(&quelle, "/admin/sicherung", Some(SCHLUESSEL)).1;
+    let p = starte(|d| {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join("probe.txt"), "heute").unwrap();
+    });
+    let u: Uebersicht = serde_json::from_slice(&holen(&p, "/admin/uebersicht", Some(SCHLUESSEL)).1).unwrap();
+    assert!(u.kann_ersetzen);
+    let heute = |p: &Probe| {
+        assert_eq!(fs::read_to_string(p.daten.join("probe.txt")).unwrap(), "heute");
+        assert_eq!(archiv::dateien(&p.daten).unwrap().len(), 1);
+        assert!(beiseite(p).is_empty(), "{:?}", beiseite(p));
+    };
+
+    assert_eq!(senden_an(&p, "/admin/sicherung/ersetzen", "falsch", b"", true).0, 401);
+    // Der bisherige Weg ersetzt weiterhin nichts, so auch für eine ältere App.
+    assert_eq!(senden(&p, &archiv_daten, true).0, 409);
+    heute(&p);
+    let mut kaputt = archiv_daten.clone();
+    let mitte = kaputt.len() / 2;
+    kaputt[mitte] ^= 0xff;
+    let mut mehr = archiv_daten.clone();
+    mehr.push(7);
+    for falsch in [&kaputt[..], &mehr[..], &archiv_daten[..archiv_daten.len() - 5], b""] {
+        assert_eq!(ersetzen(&p, falsch).0, 400);
+        heute(&p);
+    }
+    // Mit unlesbaren Konten könnte sich danach niemand anmelden.
+    let unlesbar = starte(|d| {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join("konten.json"), "kein json [").unwrap();
+    });
+    let schlecht = holen(&unlesbar, "/admin/sicherung", Some(SCHLUESSEL)).1;
+    assert_eq!(ersetzen(&p, &schlecht).0, 400);
+    heute(&p);
+
+    let (status, antwort) = ersetzen(&p, &archiv_daten);
+    assert_eq!(status, 200, "{antwort}");
+    assert_eq!(fs::read_to_string(p.daten.join("probe.txt")).unwrap(), "damals");
+    assert_eq!(archiv::dateien(&p.daten).unwrap().len(), 3);
+    let alt = beiseite(&p);
+    assert_eq!(alt.len(), 1);
+    assert!(antwort.contains(&*alt[0].file_name().unwrap().to_string_lossy()));
+    assert_eq!(fs::read_to_string(alt[0].join("probe.txt")).unwrap(), "heute");
+    // Danach arbeitet der Dienst ohne Neustart mit den Konten von damals weiter.
+    let (status, konten) = holen(&p, "/admin/konten", Some(SCHLUESSEL));
+    assert_eq!(status, 200);
+    assert!(String::from_utf8(konten).unwrap().contains("0.4.7"));
+    assert_eq!(holen(&p, "/admin/sicherung", Some(SCHLUESSEL)).1, archiv_daten);
 }

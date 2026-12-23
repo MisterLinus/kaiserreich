@@ -12,6 +12,8 @@
 //!   Rück-Sicherung auf den PC der Spielleitung.
 //! - `PUT /admin/sicherung`: ein solches Archiv zurückspielen, aber nur auf
 //!   einen leeren Dienst. Einen gefüllten überschreibt er nie.
+//! - `PUT /admin/sicherung/ersetzen` (ab 0.4.9): dasselbe, aber vorhandene
+//!   Daten kommen vorher als Ganzes beiseite und bleiben 30 Tage liegen.
 //!
 //! Ab 12b führt er die Spielerkonten: Einladung, Anmeldung mit Bremse und
 //! zweitem Faktor, Geräte und Sitzungen, Sperre und Mindestversion, und

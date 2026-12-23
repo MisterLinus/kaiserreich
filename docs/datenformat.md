@@ -295,10 +295,16 @@ Stick-Modus `Kaiserreich-Sicherungen` neben der `kaiserreich.exe`.
   getauscht. Scheitert ein Schritt, etwa weil der Datenträger voll ist, bleibt
   der vorige Stand ganz erhalten. Vor dem ersten Schritt legt der Tausch dort
   `plan.json` ab (`neu`: was an seinen Platz kommt, `entfernen`: was
-  verschwindet). Bricht die App mittendrin ab, liegen in `alt/` die
+  verschwindet, seit 0.4.9 auch `vorher`: was es davon schon gab). Bricht die App mittendrin ab, liegen in `alt/` die
   verdrängten Dateien und in `neu/` die noch nicht getauschten. Beim nächsten
   Start fragt die App, ob sie zurückholen oder (nur mit Plan) zu Ende führen
-  soll.
+  soll. Beides verschiebt nur zwischen `neu/` und `alt/` und lässt sich nach
+  einem Fehler wiederholen. Beim Zurückholen verschwindet nur, was es laut
+  `vorher` noch nicht gab; fehlt die Angabe, bleibt eine Datei ohne Gegenstück
+  in `alt/` stehen. Nach einem gelungenen Tausch heißt der Nebenordner zuerst
+  in einem Schritt `.app/erledigt-<Kennung>` und wird dann gelöscht. Geht das
+  Umbenennen nicht, zeigt eine Datei `fertig` darin, dass er erledigt ist.
+  Reste löscht die App später.
 - Passt die Verschlüsselung einer Sicherung nicht zum Datenordner, gleicht
   die App beim Zurückspielen an: In einer verschlüsselten Welt landet nichts
   offen, ohne Verschlüsselung kommt alles offen zurück. Wird der Admin-Schutz
@@ -333,7 +339,8 @@ unter `[export]` in `einstellungen.toml`.
 Ist die Verschlüsselung an, lässt sich wahlweise **unverschlüsselt** exportieren.
 Das verlangt das Admin-Passwort. Die Datei heißt dann
 `Kaiserreich-Export-JJJJMMTT-HHMMSS-unverschluesselt.zip`, alle Inhalte stehen
-im Klartext darin und `schutz.toml` fehlt. Entpackt ergibt sie einen
+im Klartext darin und `schutz.toml` fehlt. Auch die Archive der Speicherplätze
+packt die App dafür neu, ohne Verschlüsselung. Entpackt ergibt sie einen
 Datenordner ohne Admin-Schutz. Im Datenordner selbst ändert der Export nichts.
 Die letzte Wahl steht als `klartext` unter `[export]`.
 
@@ -708,6 +715,15 @@ und Exporte.
 - **Arbeitsbereich:** `<Arbeitsbereich>/speicherplaetze/platz-N.zip` mit allen
   Textdateien des Arbeitsbereichs und einem Beleg `speicherplatz.toml`. Medien
   sind nicht enthalten. Beim Laden behält der Arbeitsbereich Name und Kennung.
+  Die Dateien liegen im Archiv so, wie sie auf der Platte lagen, also bei
+  eingeschalteter Verschlüsselung verschlüsselt. Wird die Verschlüsselung
+  ausgeschaltet oder der Admin-Schutz entfernt, packt die App jedes Archiv neu,
+  auch im Papierkorb: erst als Datei daneben, dann in einem Schritt an seinen
+  Platz. Vor dem Laden prüft sie jede Datei im Archiv. Lässt sich eine nicht
+  lesen, sagt sie das und ändert nichts. Geladen wird über denselben
+  Nebenordner wie beim Zurückspielen, ganz oder gar nicht. Einen Platz, dessen
+  Schlüssel es nicht mehr gibt, zeigt sie mit Namen und Hinweis; laden lässt er
+  sich nicht.
 
 ## Die zwei Grundpfeiler
 
@@ -1298,6 +1314,8 @@ SHA-256 über alles davor (32 Byte)
 
 Die App behält einen Stand erst, wenn sie ihn nach dem Schreiben ganz zurückgelesen und den Fingerabdruck geprüft hat. Es bleiben die 14 neuesten.
 
+Ob der Dienst beim Zurückspielen vorhandene Daten beiseitelegen kann, sagt er seit 0.4.9 in `/admin/uebersicht` mit `kann_ersetzen` (siehe `docs/server.md`). Fehlt die Angabe, spielt die App nur auf einen leeren Dienst zurück.
+
 ### Spielerkonten auf dem Server (Schritt 12b)
 
 `dienst.toml` der Spielleitung kann zusätzlich `pflicht_aus = true` tragen: Dann müssen Spieler nicht auf ihre Version nachziehen.
@@ -1332,6 +1350,7 @@ Im Datenordner der Spielleitung liegt `geraete/`, wie das übrige Wiki verschlü
 Ab 0.4.9 gilt:
 
 - Nach dem Zurückspielen einer Sicherung und nach dem Einspielen gilt der Stand dieses Geräts auf allen Geräten. Was dort anders war, geht nicht verloren: Artikel warten als Konflikt, andere Dateien liegen bei den ersetzten Fassungen. Was dieses Gerät noch nie kannte, kommt wie sonst dazu.
+- Meldet der Server eine kleinere Fassung als die in `basis.json`, wurde er neu aufgesetzt oder auf eine Rück-Sicherung zurückgesetzt. Dann gilt dasselbe (seit 0.4.9), und der Kasten geht neu hinauf.
 - Ändern zwei Geräte denselben Artikel und ist er in beiden Fassungen verschieden sichtbar, gilt bis zur Wahl die engere Sichtbarkeit. Wer „Diese Fassung behalten“ wählt, bekommt seine Fassung unverändert zurück.
 - Ob Dateien verschlüsselt sein müssen, sagt `schutz.toml`. Ist sie das und die App gesperrt, schreibt der Abgleich nichts. Er prüft das je Datei unter derselben Sperre, unter der auch gespeichert wird; während er etwas über das Netz holt, hält er sie nicht. Der erste Abgleich nach einer Anmeldung verschlüsselt dazu, was eine frühere Version offen liegen ließ.
 - Reihenfolge der Sperren im Programm, immer dieselbe: `geraetesperre`, `sicherungssperre`, `schreibsperre`. Die `ruecksicherungssperre` kommt vor allen dreien.

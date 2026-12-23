@@ -161,7 +161,7 @@
           <Knopf onclick={() => speichere(p)} disabled={beschaeftigt}>
             {fragtHier === "ersetzen" ? "Wirklich ersetzen" : p.name ? "Mit jetzigem Stand ersetzen" : "Hier speichern"}
           </Knopf>
-          {#if p.name}
+          {#if p.name && !p.problem}
             <Knopf art="haupt" onclick={() => lade(p)} disabled={beschaeftigt || (fragtHier === "laden" && gewaehlt.length === 0)}>{fragtHier === "laden" ? "Wirklich laden" : "Laden"}</Knopf>
             {#if !bereich && !z.rueckfrageLaden && fragtHier !== "laden"}<Knopf art="still" onclick={() => fragLaden(p)} disabled={beschaeftigt}>Auswählen, was gilt …</Knopf>{/if}
           {/if}

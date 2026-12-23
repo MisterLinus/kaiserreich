@@ -141,7 +141,10 @@ pub(crate) async fn debug_bericht_speichern(app: AppHandle, zustand: State<'_, Z
 /// im Zurückspielen einer Sicherung.
 #[tauri::command]
 pub(crate) fn taeusche_offen(zustand: State<'_, Zustand>) -> Result<Vec<kaiserreich_kern::tausch::OffenerTausch>, Fehler> {
-    Ok(kaiserreich_kern::tausch::offene(&zustand.datenordner()?.wurzel))
+    let wurzel = zustand.datenordner()?.wurzel;
+    // Was von fertigen Tauschen noch daliegt, verschwindet bei der Gelegenheit.
+    kaiserreich_kern::tausch::raeume_reste(&wurzel);
+    Ok(kaiserreich_kern::tausch::offene(&wurzel))
 }
 
 /// Löst einen offenen Tausch auf: zurück zum vorigen Stand oder zu Ende.

@@ -87,14 +87,19 @@
     }
   }
 
-  async function spieleZurueck(datei: string) {
+  async function spieleZurueck(datei: string, ersetzen: boolean) {
     frage = "";
     arbeitet = "zurueck";
     meldung = null;
     try {
-      nimm(await spieleDienstZurueck(datei));
-      meldung = { art: "erfolg", text: "Der Stand ist zurück auf dem Server." };
+      nimm(await spieleDienstZurueck(datei, ersetzen));
+      meldung = {
+        art: "erfolg",
+        text: "Der Stand ist zurück auf dem Server." + (ersetzen ? " Was dort vorher lag, bleibt 30 Tage beiseitegelegt." : ""),
+      };
     } catch (e) {
+      // Vielleicht liegt dort inzwischen etwas anderes als beim Fragen.
+      await frageAn();
       meldung = { art: "fehler", text: fehlertext(e) };
     } finally {
       arbeitet = "";
@@ -214,8 +219,21 @@
               <span>{wann(r.zeit)}</span>
               <span class="leise klein">{mb(r.groesse)}</span>
               {#if frage === r.datei}
-                <span class="klein">Nur auf einen leeren Server, etwa nach dem Neuaufsetzen.</span>
-                <Knopf onclick={() => spieleZurueck(r.datei)} disabled={arbeitet !== ""}>Ja, zurückspielen</Knopf>
+                {#if !u?.dateien}
+                  <span class="klein">Etwa nach dem Neuaufsetzen des Servers.</span>
+                  <Knopf onclick={() => spieleZurueck(r.datei, false)} disabled={arbeitet !== ""}>Ja, zurückspielen</Knopf>
+                {:else if u.kann_ersetzen}
+                  <span class="klein">
+                    Auf dem Server liegen schon Daten. Sie werden dort beiseitegelegt und bleiben 30 Tage erhalten. Danach gilt für alle der
+                    Stand vom {wann(r.zeit)}.
+                  </span>
+                  <Knopf art="gefahr" onclick={() => spieleZurueck(r.datei, true)} disabled={arbeitet !== ""}>Ja, beiseitelegen und zurückspielen</Knopf>
+                {:else}
+                  <span class="klein">
+                    Auf dem Server liegen schon Daten, und seine Version {u.version} kann sie noch nicht beiseitelegen. Bitte erst den Dienst
+                    aktualisieren.
+                  </span>
+                {/if}
                 <Knopf art="still" onclick={() => (frage = "")}>Abbrechen</Knopf>
               {:else}
                 <Knopf art="still" onclick={() => (frage = r.datei)} disabled={arbeitet !== ""}>Auf den Server zurückspielen</Knopf>
