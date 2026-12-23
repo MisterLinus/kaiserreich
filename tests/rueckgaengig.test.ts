@@ -170,6 +170,33 @@ describe("Rückgängig im Stammbaum", () => {
     await z.verlauf.zurueck();
     expect((datei.stamm as Stammbaum).einrasten_aus).toBe(true);
   });
+
+  it("lässt stehen, was inzwischen woanders dazukam", async () => {
+    datei.stamm = structuredClone(anfang);
+    const z = zustand();
+    render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await screen.findByText("Mutter");
+    // Ein anderes Fenster ergänzt den Baum, diese Seite zeigt noch den alten Stand.
+    const ergaenzt = {
+      ...structuredClone(anfang),
+      personen: [...anfang.personen, { id: "platz-vater", name: "Vater", x: 200, y: -200 }],
+      linien: [...anfang.linien, { von: "anna00001", art: "kind", nach: "platz-vater" }],
+      weiter: [...anfang.weiter, { personen: ["platz-vater"], baum: "baum00003" }],
+    };
+    datei.stamm = structuredClone(ergaenzt);
+    await fireEvent.click(screen.getByRole("button", { name: "Mutter: Rahmen, Linien und mehr" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Aus dem Baum nehmen" }));
+    await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
+    const ohneMutter = structuredClone(datei.stamm) as Stammbaum;
+    expect(ohneMutter.personen?.map((p) => p.id)).toEqual(["anna00001", "platz-vater"]);
+    expect(ohneMutter.linien).toEqual([ergaenzt.linien[1]]);
+
+    await z.verlauf.zurueck();
+    const nachOrdnung = (b: Stammbaum) => ({ ...b, personen: [...(b.personen ?? [])].sort((a, c) => a.id.localeCompare(c.id)), linien: [...(b.linien ?? [])].sort((a, c) => a.nach.localeCompare(c.nach)) });
+    expect(nachOrdnung(datei.stamm as Stammbaum)).toEqual(nachOrdnung(ergaenzt as unknown as Stammbaum));
+    await z.verlauf.wieder();
+    expect(datei.stamm).toEqual(ohneMutter);
+  });
 });
 
 describe("Rückgängig im Historikbaum", () => {
