@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 24.12.2026, Version 0.5.7, sie enthält alles ab 0.5.1. Veröffentlicht ist 0.5.0.
+Stand: 24.12.2026, Version 0.5.7, veröffentlicht am 24.12.2026. Sie enthält alles ab 0.5.1.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
