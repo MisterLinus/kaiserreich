@@ -8,7 +8,7 @@
   import Knopf from "../../design/Knopf.svelte";
   import { dateiUrl, fehlertext, holeKiprofilAusDatei, ladeKiprofile, ladeKiuebersicht, type Kiprofilliste, type Kiuebersicht } from "../../lib/kern";
   import { inDollar } from "../../lib/ki";
-  import { begruessung, figurname } from "../../lib/kifigur";
+  import { figurname, grusslage, mimik, mitVorrat, spruch } from "../../lib/kifigur";
   import { kiseite } from "../../lib/wiki.svelte";
   import { holeZustand } from "../../lib/zustand.svelte";
   import { groesse } from "../../testversion/texte";
@@ -38,7 +38,8 @@
   /** Porträts, die sich nicht zeigen lassen. Dafür steht das Emblem. */
   let bildfehlt = $state.raw<string[]>([]);
   // Bleibt beim Neuladen gleich, sonst wechselte die Begrüßung beim Lesen.
-  const wurf = Math.random();
+  const stelle = `gruss-${Math.random()}`;
+  const gruesst = grusslage();
   async function ladeProfile() {
     const meine = ++profilrunde;
     try {
@@ -102,6 +103,10 @@
     <dl>
       <dt>Ausgegeben</dt>
       <dd>{inDollar(stand.verbraucht)}</dd>
+      {#if stand.reaktionen}
+        <dt>Davon für Reaktionen der Figuren</dt>
+        <dd>{inDollar(stand.reaktionen)}</dd>
+      {/if}
       <dt>Reserviert</dt>
       <dd>{inDollar(stand.reserviert)}</dd>
       <dt>Noch frei</dt>
@@ -116,12 +121,13 @@
     {#if profilfehler}<Hinweis art="warnung">{profilfehler}</Hinweis>{/if}
     {#if profile}
       <ul>
-        {#each profile.profile as { profil: p, geaendert, portraet_pfad: bild } (p.id)}
+        {#each profile.profile as { profil: p, geaendert, vorrat, ...pfade } (p.id)}
           {@const s = kiseite(bereich, `profil-${p.id}`)}
-          {@const gruss = begruessung(p, wurf)}
+          {@const gruss = spruch(mitVorrat({ profil: p, vorrat }), gruesst, {}, stelle)}
+          {@const bild = mimik(pfade, gruesst, bildfehlt)}
           {@const eigenerName = figurname(p) !== p.name}
           <li style:--profilfarbe={p.figur.farbe}>
-            {#if bild && !bildfehlt.includes(bild)}<img src={dateiUrl(bild, 160)} alt="" loading="lazy" onerror={() => (bildfehlt = [...bildfehlt, bild])} />{:else}<Emblem name={p.figur.emblem} farbe={p.figur.farbe} />{/if}
+            {#if bild}<img src={dateiUrl(bild, 160)} alt="" loading="lazy" onerror={() => (bildfehlt = [...bildfehlt, bild])} />{:else}<Emblem name={p.figur.emblem} farbe={p.figur.farbe} />{/if}
             <div class="profil">
               <div><a href="#{s}" data-seite={s} onclick={(e) => (e.preventDefault(), z.flaeche.zeige(s))}>{p.name}</a>{geaendert ? " (geändert)" : ""}</div>
               {#if p.beschreibung}<span class="leise">{p.beschreibung}</span>{/if}

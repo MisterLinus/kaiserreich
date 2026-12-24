@@ -796,6 +796,7 @@ fn vorschau_mit_verweisen_und_bildern() {
     let pfad = darstellung::esc(&medien.join("bilder/a&b.png").to_string_lossy());
     assert!(html[0].contains(&format!("data-medien=\"bilder/a&amp;b.png\" data-pfad=\"{pfad}\"")), "{}", html[0]);
     assert_eq!(html[0].matches("data-pfad").count(), 1, "nichts außerhalb des Medienordners");
+    assert_eq!(wiki.bildpfad(&Some("../geheim.png".into())), None);
     assert!(html[1].starts_with("<h2"));
 }
 
@@ -842,7 +843,7 @@ fn kategorien_anlegen_umbenennen_und_nur_leer_loeschen() {
     });
     neu.kategorien[0].name = "Wesen".into();
     neu.kategorien[0].symbol = Some("lebewesen--drache".into());
-    let gespeichert = uebernimm_aufbau(&b, &v, neu).unwrap();
+    let gespeichert = uebernimm_aufbau(&b, &v, None, neu).unwrap();
     let goetter = gespeichert.kategorien.last().unwrap();
     assert_eq!((goetter.kennung.as_str(), goetter.felder[0].kennung.as_str()), ("goetter-geister", "groesste-tat"));
     let wesen = &gespeichert.kategorien[0];
@@ -862,22 +863,33 @@ fn kategorien_anlegen_umbenennen_und_nur_leer_loeschen() {
     // Volle Kategorien und Unter-Kategorien lassen sich nicht löschen, leere schon.
     let mut ohne = gespeichert.clone();
     ohne.kategorien.retain(|k| k.kennung != "voelker");
-    assert!(matches!(uebernimm_aufbau(&b, &v, ohne), Err(Fehler::KategorieNichtLeer { anzahl: 1, .. })));
+    assert!(matches!(uebernimm_aufbau(&b, &v, None, ohne), Err(Fehler::KategorieNichtLeer { anzahl: 1, .. })));
     let mut ohne = gespeichert.clone();
     ohne.kategorien[0].unter.retain(|u| u != "NPC");
-    assert!(matches!(uebernimm_aufbau(&b, &v, ohne), Err(Fehler::KategorieNichtLeer { anzahl: 2, .. })));
+    assert!(matches!(uebernimm_aufbau(&b, &v, None, ohne), Err(Fehler::KategorieNichtLeer { anzahl: 2, .. })));
     let mut ohne = gespeichert.clone();
     ohne.kategorien[0].unter.push("Leer".into());
-    let mit_leer = uebernimm_aufbau(&b, &v, ohne).unwrap();
+    let mit_leer = uebernimm_aufbau(&b, &v, None, ohne).unwrap();
     let mut ohne = mit_leer.clone();
     ohne.kategorien[0].unter.retain(|u| u != "Leer");
     ohne.kategorien[0].felder.retain(|f| f.kennung != "status");
-    let ohne_status = uebernimm_aufbau(&b, &v, ohne).unwrap();
+    let ohne_status = uebernimm_aufbau(&b, &v, None, ohne).unwrap();
     assert!(!ohne_status.kategorien[0].unter.contains(&"Leer".to_string()));
     // Das gelöschte Feld lässt seine Werte im Artikel stehen.
     v.aktualisiere().unwrap();
     let berta = v.lies(&Kennung::parse("berta0001").unwrap()).unwrap();
     assert!(berta.kopf.felder.contains_key("status"));
+
+    // 0.5.1: Zwei Fenster gehen vom selben Stand aus. Das zweite überschreibt
+    // die neue Kategorie des ersten nicht. Der Stand reist als JSON.
+    let gesehen: crate::aufbau::Aufbau = serde_json::from_str(&serde_json::to_string(&b.aufbau().unwrap()).unwrap()).unwrap();
+    let mut erstes = gesehen.clone();
+    erstes.kategorien.push(crate::aufbau::Kategorie { name: "Schiffe".into(), ..Default::default() });
+    let nach_dem_ersten = uebernimm_aufbau(&b, &v, Some(&gesehen), erstes).unwrap();
+    let mut zweites = gesehen.clone();
+    zweites.kategorien[0].unter.push("Zweites Fenster".into());
+    assert!(matches!(uebernimm_aufbau(&b, &v, Some(&gesehen), zweites), Err(Fehler::AufbauInzwischenAnders)));
+    assert_eq!(b.aufbau().unwrap(), nach_dem_ersten);
 }
 
 #[test]
@@ -1255,19 +1267,19 @@ fn lese_ecke_liegt_getrennt_und_spitznamen_finden_artikel() {
         favoriten: vec!["berta0001".into(), "berta0001".into(), "kein ziel".into(), "weg000001".into()],
         spitznamen: BTreeMap::from([("kurt00001".into(), vec![" Der Bär ".into(), "der bär".into()]), ("zora00001".into(), vec![" ".into()])]),
         ordner: vec![
-            Leseordner { name: " Spielabend ".into(), voruebergehend: true, artikel: vec!["kurt00001".into(), "kurt00001".into()] },
-            Leseordner { name: "spielabend".into(), voruebergehend: false, artikel: vec![] },
-            Leseordner { name: "".into(), voruebergehend: false, artikel: vec![] },
+            Leseordner { name: " Spielabend ".into(), voruebergehend: true, darin: None, artikel: vec!["kurt00001".into(), "kurt00001".into()], ..Leseordner::default() },
+            Leseordner { name: "spielabend".into(), voruebergehend: false, darin: None, artikel: vec![], ..Leseordner::default() },
+            Leseordner { name: "".into(), voruebergehend: false, darin: None, artikel: vec![], ..Leseordner::default() },
         ],
         notizen: vec![
-            Notiz { id: "".into(), artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), praesentation: String::new(), folie: None, fuer_admin: true, geaendert: alt },
-            Notiz { id: "".into(), artikel: "berta0001".into(), text: "Und hat einen Hund.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "kurt00001".into(), text: "  ".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "".into(), text: "Frei, ohne Artikel.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "kein ziel".into(), text: "Kaputt.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "berta0001".into(), text: " Wirkt verdächtig. ".into(), praesentation: String::new(), folie: None, fuer_admin: true, geaendert: alt, ..Notiz::default() },
+            Notiz { id: "".into(), artikel: "berta0001".into(), text: "Und hat einen Hund.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt, ..Notiz::default() },
+            Notiz { id: "".into(), artikel: "kurt00001".into(), text: "  ".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt, ..Notiz::default() },
+            Notiz { id: "".into(), artikel: "".into(), text: "Frei, ohne Artikel.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt, ..Notiz::default() },
+            Notiz { id: "".into(), artikel: "kein ziel".into(), text: "Kaputt.".into(), praesentation: String::new(), folie: None, fuer_admin: false, geaendert: alt, ..Notiz::default() },
             // Schritt 11: eine Notiz zu einer Folie, und eine mit unsinniger Präsentation.
-            Notiz { id: "".into(), artikel: "".into(), text: "Zu Folie 3.".into(), praesentation: " abend0001 ".into(), folie: Some(2), fuer_admin: false, geaendert: alt },
-            Notiz { id: "".into(), artikel: "".into(), text: "Wohin?".into(), praesentation: "../x".into(), folie: Some(1), fuer_admin: false, geaendert: alt },
+            Notiz { id: "".into(), artikel: "".into(), text: "Zu Folie 3.".into(), praesentation: " abend0001 ".into(), folie: Some(2), fuer_admin: false, geaendert: alt, ..Notiz::default() },
+            Notiz { id: "".into(), artikel: "".into(), text: "Wohin?".into(), praesentation: "../x".into(), folie: Some(1), fuer_admin: false, geaendert: alt, ..Notiz::default() },
         ],
         ..LeseEcke::default()
     };
@@ -1307,7 +1319,7 @@ fn die_suche_findet_eigene_notizen_nur_auf_wunsch() {
     use crate::leseecke::{ADMIN, LeseEcke, Notiz};
     use std::collections::BTreeMap;
     let (_ort, b, v) = bereich_mit_welt();
-    let notiz = |artikel: &str, text: &str| Notiz { id: String::new(), artikel: artikel.into(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin: false, geaendert: "2026-01-01T00:00:00Z".parse().unwrap() };
+    let notiz = |artikel: &str, text: &str| Notiz { id: String::new(), artikel: artikel.into(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin: false, geaendert: "2026-01-01T00:00:00Z".parse().unwrap(), ..Notiz::default() };
     let ecke = b.speichere_lese_ecke(ADMIN, LeseEcke { notizen: vec![notiz("kurt00001", "Schuldet uns <b>Xylofone</b>"), notiz("", "Xylofon ohne Artikel")], ..LeseEcke::default() }).unwrap();
     let notizen = ecke.notizen_je_artikel();
     let (aufbau, medien) = (b.aufbau().unwrap(), b.medien_ordner());
@@ -1570,6 +1582,36 @@ fn stammbaeume_ziehen_zu_den_familien() {
 }
 
 // ---------- Datenprüfung ----------
+
+/// Dieselben Fälle wie im Editor (src/lib/leereUeberschriften.test.ts).
+#[test]
+fn leere_ueberschriften_sind_genau_die_beschriebenen() {
+    use crate::artikel::text::Absatz;
+    use crate::kennung::Kennung;
+    use crate::sicht::Sicht;
+    let faelle: serde_json::Value = serde_json::from_str(include_str!("../../../src/lib/ueberschriftfaelle.json")).unwrap();
+    let sicht = |s: &str| match s.split_once(':') {
+        Some(("s", k)) => Sicht::Auswahl { spieler: vec![Kennung::parse(k).unwrap()], gruppen: vec![] },
+        Some((_, k)) => Sicht::Auswahl { spieler: vec![], gruppen: vec![Kennung::parse(k).unwrap()] },
+        None if s == "sl" => Sicht::Spielleiter,
+        None => Sicht::Alle,
+    };
+    for f in faelle.as_array().unwrap() {
+        let mut a = crate::artikel::Artikel::neu("Fall", "welt");
+        a.kopf.sicht = sicht(f["artikel"].as_str().unwrap_or("alle"));
+        for t in f["absaetze"].as_array().unwrap() {
+            let absatz = Absatz::neu(t[0].as_str().unwrap());
+            let s = sicht(t[1].as_str().unwrap());
+            let angaben = a.kopf.absaetze.entry(absatz.id.clone().unwrap()).or_default();
+            angaben.sicht = (s != Sicht::Alle).then_some(s);
+            angaben.beitrag = !t[2].is_null();
+            a.absaetze.push(absatz);
+        }
+        let leer: Vec<u64> = super::pruefung::leere_ueberschriften(&a).into_iter().map(|i| i as u64).collect();
+        let soll: Vec<u64> = f["leer"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
+        assert_eq!(leer, soll, "{}", f["name"]);
+    }
+}
 
 /// Alle Dateien eines Ordners mit Inhalt und Zeitstempel, um zu sehen, ob
 /// sich etwas geändert hat.
@@ -1991,7 +2033,7 @@ fn kalenderwelt() -> (tempfile::TempDir, Verzeichnis, Aufbau) {
             "Fünferkalender",
             "welt-zeit",
             "Kalender",
-            "kalender:\n  monate:\n  - { name: Paarung, tage: 118 }\n  - { name: Blüte, tage: 79 }\n  - { name: Sommer, tage: 121 }\n  - { name: Regen, tage: 82 }\n  - { name: Fest, tage: 3 }\n  zaehlung: vorwaerts\n  erster_tag: 0-05-01\n  beginnt: { kalender: grund0001, datum: 935-08-05 }\n  jahr: F-{}\n  feste:\n  - { name: Festzeit, monat: 5, tag: 1, tage: 3 }\n  - { name: Mondnacht, monat: 4, tag: 47 }\n  - { name: Geheimfest, monat: 1, tag: 2, nur_spielleitung: true }\n",
+            "kalender:\n  monate:\n  - { name: Paarung, tage: 118 }\n  - { name: Blüte, tage: 79 }\n  - { name: Sommer, tage: 121 }\n  - { name: Regen, tage: 82 }\n  - { name: Fest, tage: 3 }\n  zaehlung: vorwaerts\n  erster_tag: 0-05-01\n  beginnt: { kalender: grund0001, datum: 935-08-05 }\n  jahr: F-{}\n  feste:\n  - { name: Festzeit, monat: 5, tag: 1, tage: 3 }\n  - { name: Mondnacht, monat: 4, tag: 47 }\n  - { name: Zehnerfest, monat: 1, tag: 2, alle_jahre: 10, ab: 3 }\n  - { name: Geheimfest, monat: 1, tag: 2, nur_spielleitung: true }\n",
             "",
         ),
     );
@@ -2247,6 +2289,13 @@ fn kalenderblatt_mit_festen_und_terminen() {
     assert_eq!(f.jahre[0].monate[0].feste.iter().map(|x| (x.tag, x.name.as_str())).collect::<Vec<_>>(), [(1, "Festzeit"), (2, "Festzeit"), (3, "Festzeit")]);
     let mondnacht = f.jahre[1].monate[3].feste.iter().find(|x| x.name == "Mondnacht").unwrap();
     assert_eq!(mondnacht.tag, 47);
+    // Ein Fest alle zehn Jahre steht nur in seinen Jahren, auch im anderen Kalender (0.5.3).
+    let mit = |kalender: &str, von: i64| {
+        let b = w.kalenderblatt(kalender, Some(von as _), 25, false, true, &einst).unwrap();
+        b.jahre.iter().filter(|j| j.monate.iter().any(|m| m.feste.iter().any(|x| x.name.starts_with("Zehnerfest")))).map(|j| j.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(mit("fuenf0001", 1), ["F-3", "F-13"]);
+    assert_eq!(mit("grund0001", 930).len(), 2, "dieselben Tage im Grundkalender: {:?}", mit("grund0001", 930));
     let im_grund = w.kalenderblatt("grund0001", Some(936), 1, false, true, &einst).unwrap();
     assert!(im_grund.jahre[0].monate[6].feste.iter().any(|x| x.tag == 6 && x.name == "Mondnacht (Fünferkalender)"), "47. Regen ist der 6. Tag des 7. Monats");
     assert!(!w.kalenderblatt("fuenf0001", Some(1), 1, false, false, &einst).unwrap().jahre[0].monate[0].feste.iter().any(|x| x.name == "Geheimfest"));

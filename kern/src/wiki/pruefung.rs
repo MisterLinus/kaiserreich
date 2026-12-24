@@ -13,7 +13,9 @@
 //! - Dateien, die sich nicht lesen lassen,
 //! - Platzhaltern in Stammbäumen, die Spieler sehen können (ein Hinweis zum
 //!   Nachsehen, kein Fehler: Ob ihr Name etwas verrät, weiß nur die
-//!   Spielleitung).
+//!   Spielleitung),
+//! - sichtbaren Überschriften, unter denen alles geheim ist (ebenso nur ein
+//!   Hinweis, 0.5.6).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -21,11 +23,14 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::Wiki;
+use super::darstellung::ueberschrift;
 use super::stammbaum::ist_platzhalter;
 use super::verzeichnis::Eintrag;
+use crate::artikel::Artikel;
+use crate::artikel::text::Absatz;
 use crate::aufbau::Feldart;
 use crate::kennung::Kennung;
-use crate::sicht::Sicht;
+use crate::sicht::{Freigabe, Sicht};
 
 /// Was für ein Fehler gefunden wurde.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -39,6 +44,8 @@ pub enum Fundart {
     Unlesbar,
     /// Kein Fehler, nur zum Nachsehen.
     PlatzhalterSichtbar,
+    /// Kein Fehler, nur zum Nachsehen.
+    LeereUeberschrift,
 }
 
 /// Ein gefundener Fehler.
@@ -68,6 +75,51 @@ fn dateiname(e: &Eintrag) -> Option<String> {
     Some(e.datei.to_string_lossy().replace('\\', "/"))
 }
 
+/// Sieht jemand aus `oben` nichts von dem, was `unten` sehen darf?
+fn fehlt_jemand(oben: &Sicht, unten: &Freigabe) -> bool {
+    match oben {
+        Sicht::Alle => true,
+        Sicht::Spielleiter => false,
+        // Ob jemand über eine Gruppe dabei ist, steht hier nicht. Im Zweifel kein Fund.
+        Sicht::Auswahl { spieler, gruppen } => gruppen.iter().any(|g| !unten.gruppen.contains(g)) || (unten.gruppen.is_empty() && spieler.iter().any(|s| !unten.spieler.contains(s))),
+    }
+}
+
+/// Die Stellen der Überschriften, unter denen Spieler nichts sehen. Dieselbe
+/// Regel gilt im Editor (`src/lib/leereUeberschriften.ts`).
+pub(super) fn leere_ueberschriften(artikel: &Artikel) -> Vec<usize> {
+    let angaben = |a: &Absatz| a.id.as_ref().and_then(|id| artikel.kopf.absaetze.get(id));
+    let hoehe = |a: &Absatz| a.text.lines().next().and_then(ueberschrift).map(|(h, _)| h);
+    let mut aus = Vec::new();
+    'kopf: for (i, kopf) in artikel.absaetze.iter().enumerate() {
+        let Some(h) = hoehe(kopf) else { continue };
+        if kopf.text.lines().skip(1).any(|z| !z.trim().is_empty()) {
+            continue;
+        }
+        let oben = angaben(kopf).and_then(|a| a.sicht.as_ref()).filter(|s| **s != Sicht::Alle).unwrap_or(&artikel.kopf.sicht);
+        let mut unten = Freigabe::default();
+        let mut geheimes = false;
+        for a in &artikel.absaetze[i + 1..] {
+            if angaben(a).is_some_and(|x| x.beitrag) || hoehe(a).is_some_and(|t| t <= h) {
+                break;
+            }
+            match angaben(a).and_then(|x| x.sicht.as_ref()) {
+                None | Some(Sicht::Alle) => continue 'kopf,
+                Some(Sicht::Spielleiter) => {}
+                Some(Sicht::Auswahl { spieler, gruppen }) => {
+                    unten.spieler.extend(spieler.iter().cloned());
+                    unten.gruppen.extend(gruppen.iter().cloned());
+                }
+            }
+            geheimes = true;
+        }
+        if geheimes && fehlt_jemand(oben, &unten) {
+            aus.push(i);
+        }
+    }
+    aus
+}
+
 impl Wiki<'_> {
     fn fund(&self, art: Fundart, e: &Eintrag, text: String) -> Fund {
         Fund { art, kennung: Some(e.kennung.als_str().to_string()), titel: e.titel.clone(), stammbaum: e.such.stammbaum.is_some(), text, datei: dateiname(e) }
@@ -91,6 +143,7 @@ impl Wiki<'_> {
                 self.pruefe_stammbaum(e, &mut funde);
             }
             self.pruefe_zeichen(e, &mut funde);
+            self.pruefe_ueberschriften(e, &mut funde);
         }
 
         for (kennung, dateien) in self.verzeichnis.doppelte_kennungen() {
@@ -198,6 +251,20 @@ impl Wiki<'_> {
                 e,
                 format!("„{titel}“ steht {mal} Mal unter den Zeichen im Stammbaum. Das kann die Anzeige eines Baums stören, in dem die Person steht."),
             ));
+        }
+    }
+
+    /// Überschriften, die Spieler sehen, obwohl darunter alles geheim ist.
+    fn pruefe_ueberschriften(&self, e: &Eintrag, funde: &mut Vec<Fund>) {
+        // Was sich nicht lesen lässt, steht schon unter „Unlesbar“.
+        let Ok(artikel) = self.verzeichnis.lies(&e.kennung) else { return };
+        let namen: Vec<String> = leere_ueberschriften(&artikel)
+            .into_iter()
+            .filter_map(|i| ueberschrift(artikel.absaetze[i].text.lines().next()?).map(|(_, name)| format!("„{name}“")))
+            .collect();
+        if !namen.is_empty() {
+            let was = if namen.len() == 1 { "der Überschrift" } else { "den Überschriften" };
+            funde.push(self.fund(Fundart::LeereUeberschrift, e, format!("Unter {was} {} ist alles geheim oder nur für einzelne Spieler. Die übrigen sehen dort nichts. Im Editor lässt sich die Überschrift mit einem Klick anpassen.", namen.join(", "))));
         }
     }
 

@@ -33,6 +33,7 @@
   import { ausDollar, inDollar } from "../lib/ki";
   import { zeitpunkt } from "../testversion/texte";
   import Messung from "./ki/Messung.svelte";
+  import ReaktionenKarte from "./ki/ReaktionenKarte.svelte";
   import { modellname, zweckname } from "./ki/texte";
 
   /** `schalter` fehlt in der Testversion, dort ist die KI immer an. */
@@ -59,6 +60,8 @@
   let grenze = $state<Meldung | null>(null);
   /** Was alle PCs zusammen ausgeben, sagt in der gewöhnlichen App der Server. */
   let zaehler = $state<Kizaehler | null>(null);
+  /** Ohne den Zähler des Servers ginge ohnehin nichts hinaus. */
+  const ohneServer = $derived(!!schalter && !!zaehler && !zaehler.stand);
   let fragt = $state(false);
   let fragerunde = 0;
   let speichert = $state(false);
@@ -323,6 +326,11 @@
   <Karte titel="Schlüssel zu Claude" meldung={zugang}>
     {#if stand.schluessel}
       <p>Eingetragen, endet auf <strong>{stand.schluessel}</strong>.</p>
+      <div class="reihe">
+        <Knopf onclick={pruefe} disabled={arbeitet !== ""}>{arbeitet === "pruefen" ? "Wird geprüft …" : "Verbindung prüfen"}</Knopf>
+        <span class="leise">Das Prüfen kostet nichts.</span>
+      </div>
+      {#if zugang}<Hinweis art={zugang.art}>{zugang.text}</Hinweis>{/if}
     {:else if stand.unlesbar}
       <Hinweis art="warnung" ruhig>Hier liegt ein Schlüssel, aber dieses Windows-Konto kann ihn nicht öffnen. Trage ihn neu ein.</Hinweis>
       {#if schalter}<div class="reihe">{@render entfernen()}</div>{/if}
@@ -336,21 +344,18 @@
     {#if schalter}<p class="leise">Lege ihn in der Claude Console im Bereich „Kaiserreich“ an.</p>{/if}
     <p class="leise">Windows verschließt ihn auf diesem PC, {schalter ? "außerhalb deines Datenordners. Er kommt in keine Sicherung und auf keinen anderen PC." : "außerhalb der Testwelt."} Danach sind nur noch die letzten vier Zeichen zu sehen. Beim Kopieren merkt sich Windows ihn womöglich im Verlauf der Zwischenablage: Drücke danach Windows+V und lösche ihn dort.</p>
     {#if stand.schluessel}
-      <div class="reihe">
-        <Knopf onclick={pruefe} disabled={arbeitet !== ""}>{arbeitet === "pruefen" ? "Wird geprüft …" : "Verbindung prüfen"}</Knopf>
-        {@render entfernen()}
-      </div>
-      <p class="leise">Das Prüfen kostet nichts.</p>
+      <div class="reihe">{@render entfernen()}</div>
     {/if}
-    {#if zugang}<Hinweis art={zugang.art}>{zugang.text}</Hinweis>{/if}
+    {#if zugang && !stand.schluessel}<Hinweis art={zugang.art}>{zugang.text}</Hinweis>{/if}
   </Karte>
 
   <Karte titel="Testfrage" meldung={versuch}>
     <p>„{stand.testfrage}“</p>
     <p class="leise">Mehr geht nicht hinaus, auch nichts aus deiner Welt. Die Frage kostet höchstens einen Cent.</p>
     <Auswahl beschriftung="Modell" bind:wert={modell} moeglichkeiten={stand.modelle.map((m) => ({ wert: m.id, anzeige: m.name }))} nebenbei />
-    <div class="reihe"><Knopf art="haupt" onclick={frage} disabled={!stand.schluessel || !!stand.gesperrt || arbeitet !== ""}>{arbeitet === "frage" ? "Claude antwortet …" : "Testfrage senden"}</Knopf></div>
-    {#if !stand.schluessel}<p class="leise">Trage zuerst einen Schlüssel ein.</p>{/if}
+    <div class="reihe"><Knopf art="haupt" onclick={frage} disabled={!stand.schluessel || !!stand.gesperrt || ohneServer || arbeitet !== ""}>{arbeitet === "frage" ? "Claude antwortet …" : "Testfrage senden"}</Knopf></div>
+    {#if !stand.schluessel}<p class="leise">Trage zuerst einen Schlüssel ein.</p>
+    {:else if ohneServer}<p class="leise">Der Server antwortet gerade nicht. Ohne ihn startet kein Auftrag, weil er die Kosten aller PCs zählt.</p>{/if}
     {#if versuch}<Hinweis art={versuch.art}>{versuch.text}</Hinweis>{/if}
   </Karte>
 
@@ -423,6 +428,8 @@
       </table>
     </div>
   </Karte>
+
+  <ReaktionenKarte />
 
   {#if !schalter}
   <Karte titel="Probelauf ohne Kosten" meldung={probe ?? probefehler}>

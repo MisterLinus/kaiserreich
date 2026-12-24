@@ -9,7 +9,7 @@ use kaiserreich_kern::raetsel::{Loesung, Raetselplan, Werte, tag_plus};
 fn fassung_mit(tage: &[&str]) -> Fassung {
     let werte = |i: usize| Werte { titel: format!("Figur {i}"), typ: "NPC".into(), woerter: 100, ..Default::default() };
     let mut f = Raetselplan::default().fassung(&BTreeMap::new());
-    let l = Loesung { kennung: "f0".into(), werte: werte(0) };
+    let l = Loesung { kennung: "f0".into(), werte: werte(0), tipps: vec![] };
     f.tage = tage.iter().map(|t| (t.to_string(), ARTEN.map(|a| (a, l.clone())).into())).collect();
     f.artikel = ARTEN.map(|a| (a, (0..6).map(|i| (format!("f{i}"), werte(i))).collect())).into();
     f

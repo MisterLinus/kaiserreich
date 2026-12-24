@@ -24,6 +24,7 @@ mod kankabefehle;
 mod kontenbefehle;
 mod livebefehle;
 mod paketbefehle;
+mod postfachbefehle;
 mod praesentationsbefehle;
 mod rollen;
 mod sammlerbefehle;
@@ -43,6 +44,7 @@ mod kiplatz;
 mod kiverbindung;
 mod updatebefehle;
 mod verbindung;
+mod wikitextbefehle;
 
 use kaiserreich_kern::datenordner::{
     Art, Bereichseinstellungen, Datenordner, Datenort, Eintrag, Ortsart, Umgebung, bestimme_datenort, datenordner_in, merke_datenort,
@@ -127,6 +129,8 @@ struct Zustand {
     /// Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f).
     geraete: Mutex<geraetebefehle::Geraetelage>,
     geraetesperre: Mutex<()>,
+    /// Der Ordner „Wiki-Texte“ (0.5.5).
+    wikitexte: wikitextbefehle::Textlage,
     /// Zählt weiter, wenn ein laufender Abgleich der Geräte enden soll:
     /// beim Sperren, beim Wechsel des Datenordners und beim Zurückspielen.
     geraetelauf: Arc<std::sync::atomic::AtomicU64>,
@@ -247,6 +251,7 @@ impl Zustand {
             server_wieder: AtomicBool::new(false),
             geraete: Mutex::new(Default::default()),
             geraetesperre: Mutex::new(()),
+            wikitexte: Default::default(),
             geraetelauf: Default::default(),
             feedback: Mutex::new(Default::default()),
             ki: Default::default(),
@@ -474,7 +479,10 @@ fn arbeitsbereich_aendern(
 ) -> Result<ArbeitsbereichZeile, Fehler> {
     let app = fenster.app_handle();
     let daten = zustand.datenordner()?;
-    let aenderung = daten.aendere_arbeitsbereich(&id, &name, art, einstellungen)?;
+    let aenderung = {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.aendere_arbeitsbereich(&id, &name, art, einstellungen)?
+    };
     melde(app, "arbeitsbereiche", fenster.label(), ());
     // Name, Ordner und Schalter des Bereichs wirken auch auf das Hauptmenü.
     melde_menue(app, &daten);
@@ -500,7 +508,10 @@ pub(crate) fn melde_menue(app: &AppHandle, daten: &Datenordner) {
 fn arbeitsbereich_loeschen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<String, Fehler> {
     let app = fenster.app_handle();
     let daten = zustand.datenordner()?;
-    let eintrag = daten.loesche_arbeitsbereich(&id)?;
+    let eintrag = {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.loesche_arbeitsbereich(&id)?
+    };
     melde(app, "arbeitsbereiche", fenster.label(), ());
     melde(app, "papierkorb", fenster.label(), ());
     melde_menue(app, &daten);
@@ -524,6 +535,7 @@ fn nach_papierkorb(fenster: &WebviewWindow, daten: &Datenordner) -> Result<Vec<P
 fn papierkorb_wiederherstellen(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String) -> Result<Vec<Papierkorbeintrag>, Fehler> {
     let daten = zustand.datenordner()?;
     if !wikibefehle::hole_text_zurueck(&zustand, &daten, &id)? {
+        let _schreiben = sperre(&zustand.schreibsperre);
         daten.stelle_wieder_her(&id)?;
     }
     nach_papierkorb(&fenster, &daten)
@@ -939,7 +951,16 @@ fn speicherplatz_laden(fenster: WebviewWindow, zustand: State<'_, Zustand>, plat
     melde(app, "hauptmenue", "app", menue_antwort(app, &daten, neu.hauptmenue));
     melde(app, "tastenkuerzel", "app", neu.tastenkuerzel);
     melde(app, "bedienung", "app", neu.fenster);
+    melde(app, "allgemein", "app", neu.allgemein);
     Ok(())
+}
+
+/// „Nicht stören“: Meldungen über Spieler warten, bis es wieder aus ist.
+#[tauri::command]
+fn nicht_stoeren_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, an: bool) -> Result<Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| e.allgemein.nicht_stoeren = an)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
 }
 
 /// Schaltet die Rückfrage vor dem Laden eines Speicherplatzes ein oder aus.
@@ -958,10 +979,10 @@ fn startseite_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, starts
     Ok(neu)
 }
 
-/// Zeigt die Einstellungen als Liste oder als Fenster.
+/// Zeigt die Einstellungen als Liste, als Fenster oder als kleine Kacheln.
 #[tauri::command]
-fn einstellungsliste_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, an: bool) -> Result<Allgemein, Fehler> {
-    let neu = zustand.aendere(|e| e.allgemein.einstellungsliste = an)?.allgemein;
+fn einstellungsliste_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, an: bool, klein: Option<bool>) -> Result<Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| (e.allgemein.einstellungsliste, e.allgemein.einstellungen_klein) = (an, klein == Some(true)))?.allgemein;
     melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
     Ok(neu)
 }
@@ -984,7 +1005,10 @@ fn arbeitsbereich_anlegen(
     name: String,
     art: Art,
 ) -> Result<ArbeitsbereichZeile, Fehler> {
-    let bereich = zustand.datenordner()?.lege_arbeitsbereich_an(&name, art)?;
+    let bereich = {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        zustand.datenordner()?.lege_arbeitsbereich_an(&name, art)?
+    };
     melde(fenster.app_handle(), "arbeitsbereiche", fenster.label(), ());
     Ok(Eintrag { ordner: bereich.ordner.clone(), ergebnis: Ok(bereich) }.into())
 }
@@ -1573,15 +1597,29 @@ struct Hintergrund {
     effekte: Vec<kaiserreich_kern::effekte::Effekt>,
     /// Bei einem Video: das Bild für den Sparmodus.
     standbild: Option<String>,
+    /// Bei einem Video: seine Fassung in 4K (0.5.3).
+    vierk: Option<String>,
+    /// Ob Spieler dieses Video bekommen (0.5.3).
+    spieler: bool,
+    /// Größe der Datei in Byte, bei einem Video.
+    groesse: Option<u64>,
+    /// Die lange Fassung, wenn sie hier liegt (0.5.4).
+    lang: Option<kaiserreich_kern::hauptmenue::Langfassung>,
+    /// Beim Spieler: wie groß die lange Fassung ist, die er laden kann.
+    lang_angebot: Option<u64>,
+    /// Ob er sie haben will; geladen ist sie erst mit `lang`.
+    lang_gewuenscht: bool,
 }
 
 impl Hintergrund {
     fn neu(pfad: &std::path::Path, art: Medienart, an: bool, markierung: String) -> Self {
-        Self { pfad: pfad.to_string_lossy().into_owned(), art, an, markierung, effekte: kaiserreich_kern::effekte::lies(pfad), standbild: None }
+        Self { pfad: pfad.to_string_lossy().into_owned(), art, an, markierung, effekte: kaiserreich_kern::effekte::lies(pfad), standbild: None, vierk: None, spieler: false, groesse: None, lang: None, lang_angebot: None, lang_gewuenscht: false }
     }
 
     fn aus(h: kaiserreich_kern::hauptmenue::Menuehintergrund) -> Self {
-        Self { standbild: h.standbild.as_ref().map(|p| p.to_string_lossy().into_owned()), ..Self::neu(&h.pfad, h.art, h.an, h.markierung) }
+        let text = |p: &std::path::PathBuf| p.to_string_lossy().into_owned();
+        let groesse = (h.art == Medienart::Video).then(|| std::fs::metadata(&h.pfad).map(|m| m.len()).ok()).flatten();
+        Self { standbild: h.standbild.as_ref().map(text), vierk: h.vierk.as_ref().map(text), spieler: h.spieler, groesse, ..Self::neu(&h.pfad, h.art, h.an, h.markierung) }
     }
 }
 
@@ -1616,7 +1654,16 @@ struct MenueAntwort {
 fn menue_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Hauptmenue) -> MenueAntwort {
     let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
     let _ = app;
-    let alle: Vec<Hintergrund> = daten.alle_menue_hintergruende().into_iter().map(Hintergrund::aus).collect();
+    let angebote = daten.langfassungen_im_angebot();
+    let alle: Vec<Hintergrund> = daten
+        .alle_menue_hintergruende()
+        .into_iter()
+        .map(|h| {
+            let lang = daten.lang_zu(&h.pfad);
+            let angebot = h.pfad.file_name().and_then(|n| angebote.get(n.to_string_lossy().as_ref())).copied();
+            Hintergrund { lang, lang_angebot: angebot.map(|a| a.0), lang_gewuenscht: angebot.is_some_and(|a| a.1), ..Hintergrund::aus(h) }
+        })
+        .collect();
     let filter = kaiserreich_kern::dateiname::vergleichsform(&kaiserreich_kern::hauptmenue::markierung(&einstellung.markierung));
     let hintergruende =
         alle.iter().filter(|h| h.an && (filter.is_empty() || kaiserreich_kern::dateiname::vergleichsform(&h.markierung) == filter)).cloned().collect();
@@ -1699,6 +1746,59 @@ fn menue_standbild_entfernen(fenster: WebviewWindow, zustand: State<'_, Zustand>
     {
         let _schreiben = sperre(&zustand.schreibsperre);
         daten.entferne_standbild(std::path::Path::new(&pfad))?;
+    }
+    melde_menue(fenster.app_handle(), &daten);
+    Ok(())
+}
+
+/// Lässt den Nutzer die 4K-Fassung eines Videos wählen. Liefert, ob er eine gewählt hat.
+#[tauri::command]
+async fn menue_vierk_waehlen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<bool, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let wahl = app.dialog().file().set_title("4K-Fassung des Videos wählen").add_filter("Videos", &["mp4", "webm"]).blocking_pick_file();
+    let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(false) };
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.setze_vierk(std::path::Path::new(&pfad), &quelle)?;
+    }
+    melde_menue(app, &daten);
+    Ok(true)
+}
+
+#[tauri::command]
+fn menue_vierk_entfernen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<(), Fehler> {
+    let daten = zustand.datenordner()?;
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.entferne_vierk(std::path::Path::new(&pfad))?;
+    }
+    melde_menue(fenster.app_handle(), &daten);
+    Ok(())
+}
+
+/// Lässt den Nutzer den Ordner mit der langen Fassung eines Videos wählen
+/// (0.5.4). Liefert, ob er einen gewählt hat.
+#[tauri::command]
+async fn menue_lang_waehlen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<bool, Fehler> {
+    let app = fenster.app_handle();
+    let daten = zustand.datenordner()?;
+    let wahl = app.dialog().file().set_title("Ordner mit der langen Fassung wählen (darin film.mp4)").blocking_pick_folder();
+    let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(false) };
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.setze_lang(std::path::Path::new(&pfad), &quelle)?;
+    }
+    melde_menue(app, &daten);
+    Ok(true)
+}
+
+#[tauri::command]
+fn menue_lang_entfernen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<(), Fehler> {
+    let daten = zustand.datenordner()?;
+    {
+        let _schreiben = sperre(&zustand.schreibsperre);
+        daten.entferne_lang(std::path::Path::new(&pfad))?;
     }
     melde_menue(fenster.app_handle(), &daten);
     Ok(())
@@ -1834,6 +1934,7 @@ pub fn run() {
             cloudbefehle::starte_wache(app.handle().clone());
             geraetebefehle::starte_wache(app.handle().clone());
             feedbackbefehle::starte_wache(app.handle().clone());
+            wikitextbefehle::starte_wache(app.handle().clone());
             sammlerbefehle::starte(app.handle().clone());
             kizaehler::starte_nachmelden(app.handle().clone());
 
@@ -1970,6 +2071,10 @@ pub fn run() {
             kibilder::ki_bildangaben_beiseitelegen,
             kibilder::ki_figurbild_waehlen,
             kibilder::ki_figurbild_entfernen,
+            kibilder::ki_figurdatei_waehlen,
+            kibilder::ki_figurdatei_einlesen,
+            kiverwaltung::ki_reaktionen,
+            kiverwaltung::ki_reaktionen_setzen,
             dienstbefehle::dienst_stand,
             fernbefehle::konto_einladen,
             fernbefehle::dienst_konten,
@@ -1993,6 +2098,7 @@ pub fn run() {
             archivbefehle::archiv_hochladen,
             archivbefehle::archiv_lage,
             archivbefehle::spieler_archiv_abgleichen,
+            archivbefehle::spieler_langfassung,
             livebefehle::live_stand,
             livebefehle::live_einstellen,
             cloudbefehle::cloud_stand,
@@ -2007,6 +2113,9 @@ pub fn run() {
             geraetebefehle::geraete_ersetzt,
             geraetebefehle::geraete_ersetzt_zurueck,
             geraetebefehle::geraete_ersetzt_vergessen,
+            geraetebefehle::alte_ordner,
+            geraetebefehle::alter_ordner_vorschau,
+            geraetebefehle::alter_ordner_uebernehmen,
             feedbackbefehle::feedback_bildschirmfoto,
             feedbackbefehle::feedback_bild_einfuegen,
             feedbackbefehle::feedback_bild_entfernen,
@@ -2018,6 +2127,14 @@ pub fn run() {
             feedbackbefehle::feedback_bild,
             feedbackbefehle::feedback_status,
             feedbackbefehle::feedback_loeschen,
+            postfachbefehle::postfach_liste,
+            postfachbefehle::postfach_abholen,
+            postfachbefehle::postfach_notiz_status,
+            postfachbefehle::postfach_kommentar,
+            postfachbefehle::artikel_kommentare,
+            postfachbefehle::kommentar_freigaben,
+            postfachbefehle::kommentar_schreiben,
+            postfachbefehle::kommentar_loeschen,
             livebefehle::hinweisdauer_setzen,
             livebefehle::statistikkacheln_setzen,
             updatebefehle::app_versionsnotizen,
@@ -2058,6 +2175,7 @@ pub fn run() {
             einrichtungsbefehle::einrichtung_fortschritt,
             einrichtungsbefehle::einrichtung_anpassen,
             rueckfrage_laden_setzen,
+            nicht_stoeren_setzen,
             debugbefehle::debug_system,
             debugbefehle::debug_bericht_vorschau,
             debugbefehle::debug_bericht_speichern,
@@ -2213,6 +2331,7 @@ pub fn run() {
             wikibefehle::wiki_listen_speichern,
             wikibefehle::wiki_entwurf,
             wikibefehle::wiki_basis,
+            wikibefehle::wiki_bildpfad,
             wikibefehle::wiki_formular,
             wikibefehle::wiki_vorschau,
             wikibefehle::wiki_speichern,
@@ -2257,6 +2376,8 @@ pub fn run() {
             berichtbefehle::nutzung,
             sammlerbefehle::sammler_gelesen,
             sammlerbefehle::sammler_kalender,
+            sammlerbefehle::sammler_zuletzt,
+            sammlerbefehle::sammler_oft,
             sammlerbefehle::jahresrueckblick,
             sammlerbefehle::jahresrueckblick_sammeln,
             sammlerbefehle::zaehler_ansicht,
@@ -2266,6 +2387,11 @@ pub fn run() {
             raetselbefehle::raetsel_vorschlaege,
             raetselbefehle::raetsel_ausschluss,
             raetselbefehle::raetsel_ausschliessen,
+            raetselbefehle::raetsel_tippstand,
+            raetselbefehle::raetsel_tipps_einlesen,
+            wikitextbefehle::wikitexte_stand,
+            wikitextbefehle::wikitexte_einschalten,
+            wikitextbefehle::wikitexte_ausschalten,
             sammlerbefehle::wiki_statistik,
             sammlerbefehle::wiki_statistik_liste,
             sammlerbefehle::wiki_statistik_text,
@@ -2298,6 +2424,10 @@ pub fn run() {
             menue_hintergruende_ordnen,
             menue_standbild_waehlen,
             menue_standbild_entfernen,
+            menue_vierk_waehlen,
+            menue_vierk_entfernen,
+            menue_lang_waehlen,
+            menue_lang_entfernen,
             effekte_speichern,
             sitzung,
             sitzung_speichern,

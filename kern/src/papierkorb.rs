@@ -299,6 +299,13 @@ impl Papierkorb {
         liste
     }
 
+    /// Ob es zu einem Eintrag noch etwas gibt. Nach einem Abgleich kann ein
+    /// Zettel übrig sein, dessen Inhalt ein anderes Gerät schon zurückgeholt
+    /// hat. Unlesbare Einträge bleiben sichtbar.
+    fn hat_inhalt(&self, e: &Eintrag) -> bool {
+        e.problem.is_some() || self.inhalt_von(&e.id).is_some()
+    }
+
     pub fn enthaelt(&self, id: &str) -> bool {
         ist_harmlos(id) && !id.contains(['/', '\\']) && self.ordner().join(id).is_dir()
     }
@@ -342,6 +349,20 @@ impl Arbeitsbereich {
     }
 }
 
+/// Der Titel des Artikels, der im Wiki schon die Kennung dieser Datei trägt.
+/// Das kommt vor, wenn ein alter Ordner den gelöschten Artikel zurückgebracht
+/// hat. Zwei Artikel mit einer Kennung darf es nie geben.
+fn schon_da(bereich: &Arbeitsbereich, datei: &Path) -> Option<String> {
+    let kennung = crate::artikel::Artikel::lies_datei(datei).ok()?.kopf.id;
+    crate::archiv::sammle(&bereich.artikel_ordner(), &|_| false)
+        .ok()?
+        .into_iter()
+        .filter(|d| d.rel.ends_with(".md"))
+        .filter_map(|d| crate::artikel::Artikel::lies_datei(&d.pfad).ok())
+        .find(|a| a.kopf.id == kennung)
+        .map(|a| a.kopf.titel)
+}
+
 impl Datenordner {
     fn eigener_papierkorb(&self) -> Papierkorb {
         Papierkorb::neu(&self.wurzel)
@@ -354,12 +375,15 @@ impl Datenordner {
     /// Alles, was in den Papierkörben liegt: im Datenordner und in jedem
     /// Arbeitsbereich. Das zuletzt Gelöschte steht oben.
     pub fn papierkorb(&self) -> Ergebnis<Vec<Eintrag>> {
-        let mut liste = self.eigener_papierkorb().eintraege();
+        let eigener = self.eigener_papierkorb();
+        let mut liste = eigener.eintraege();
+        liste.retain(|e| eigener.hat_inhalt(e));
         for e in &mut liste {
             e.mit_ki = self.ki_im_eintrag(&e.id).is_some();
         }
         for bereich in self.bereiche()? {
-            liste.extend(bereich.papierkorb().eintraege().into_iter().map(|e| Eintrag { bereich: Some(bereich.angaben.name.clone()), ..e }));
+            let korb = bereich.papierkorb();
+            liste.extend(korb.eintraege().into_iter().filter(|e| korb.hat_inhalt(e)).map(|e| Eintrag { bereich: Some(bereich.angaben.name.clone()), ..e }));
         }
         liste.sort_by(|a, b| b.geloescht.cmp(&a.geloescht));
         Ok(liste)
@@ -382,17 +406,26 @@ impl Datenordner {
     /// Verschiebt einen Arbeitsbereich in den Papierkorb des Datenordners.
     pub fn loesche_arbeitsbereich(&self, id: &str) -> Ergebnis<String> {
         let bereich = self.arbeitsbereich(id)?;
-        self.eigener_papierkorb().wirf_weg(&bereich.ordner, Art::Arbeitsbereich, &bereich.angaben.name)
+        let eintrag = self.eigener_papierkorb().wirf_weg(&bereich.ordner, Art::Arbeitsbereich, &bereich.angaben.name)?;
+        let name = bereich.ordnername();
+        self.verlege_spuren(&name, &format!("{ORDNER}/{eintrag}/{INHALT}/{name}"));
+        Ok(eintrag)
     }
 
     /// Verschiebt einen Hintergrund des Hauptmenüs in den Papierkorb des
     /// Datenordners. Andere Dateien lassen sich hierüber nicht löschen. Seine
     /// Effektdatei bleibt liegen, damit er sie beim Zurückholen wieder hat.
+    /// Eine 4K-Fassung und eine lange Fassung sind groß; sie kommen als eigene
+    /// Einträge mit in den Papierkorb und finden beim Zurückholen an ihren Platz.
     pub fn loesche_menue_hintergrund(&self, pfad: &Path) -> Ergebnis<String> {
         let bekannt = pfad.parent() == Some(self.menue_ordner().as_path()) && crate::hauptmenue::medienart(pfad).is_some();
         if !bekannt || !pfad.is_file() {
             return Err(Fehler::NichtLoeschbar);
         }
+        if let Some(vierk) = self.vierk_zu(pfad) {
+            self.wirf_weg(&vierk, Art::Hintergrund)?;
+        }
+        self.entferne_lang(pfad).or_else(|f| if matches!(f, Fehler::KeinHintergrund) { Ok(()) } else { Err(f) })?;
         self.wirf_weg(pfad, Art::Hintergrund)
     }
 
@@ -406,9 +439,23 @@ impl Datenordner {
     /// dessen Name inzwischen vergeben ist, bekommt eine Nummer angehängt.
     pub fn stelle_wieder_her(&self, id: &str) -> Ergebnis<PathBuf> {
         let korb = self.korb_mit(id)?;
-        let art = korb.lies_zettel(id)?.art;
+        let zettel = korb.lies_zettel(id)?;
+        if zettel.art == Art::Artikel
+            && let Some(bereich) = self.bereich_mit_eintrag(id)
+            && let Some(titel) = korb.inhalt_von(id).and_then(|datei| schon_da(&bereich, &datei))
+        {
+            return Err(Fehler::ArtikelSchonDa(titel));
+        }
+        let bisher = korb.inhalt_von(id).and_then(|p| Some(format!("{ORDNER}/{id}/{INHALT}/{}", p.file_name()?.to_string_lossy())));
+        if zettel.art == Art::Arbeitsbereich && ist_harmlos(&zettel.herkunft) {
+            // Ein leerer Ordner mit seinem alten Namen soll ihm keine Nummer eintragen.
+            crate::geraete::raeume_leeren_ordner(&self.wurzel.join(&zettel.herkunft));
+        }
         let ziel = korb.stelle_wieder_her(id)?;
-        if art == Art::Arbeitsbereich {
+        if zettel.art == Art::Arbeitsbereich {
+            if let (Some(bisher), Some(name)) = (bisher, ziel.file_name()) {
+                self.verlege_spuren(&bisher, &name.to_string_lossy());
+            }
             if let Ok(mut bereich) = Arbeitsbereich::lies(&ziel) {
                 let andere: Vec<String> =
                     self.bereiche()?.iter().filter(|b| b.ordner != ziel).map(|b| vergleichsform(&b.angaben.name)).collect();
@@ -433,6 +480,9 @@ impl Datenordner {
     /// Lässt er sich nicht bewegen, ist nichts geschehen.
     pub fn loesche_endgueltig(&self, id: &str) -> Ergebnis<()> {
         let korb = self.korb_mit(id)?;
+        if korb.basis == self.wurzel {
+            self.sichere_wartende(&format!("{ORDNER}/{id}"), jetzt().as_second().max(0) as u64)?;
+        }
         let Some(ki) = self.ki_im_eintrag(id) else { return korb.loesche_endgueltig(id) };
         let dort = korb.ordner().join(id).join(KI);
         ablage::benenne_um(&ki, &dort).map_err(Fehler::datei(&ki))?;
@@ -525,6 +575,33 @@ mod tests {
         assert_eq!(daten.arbeitsbereich(&neu.angaben.id.to_string()).unwrap().angaben.name, "World of Empire");
         assert!(daten.papierkorb().unwrap().is_empty());
         assert!(matches!(daten.stelle_wieder_her(&eintrag), Err(Fehler::PapierkorbFehlt)));
+
+        // Ein Zettel, dessen Inhalt nach einem Abgleich fehlt, steht nicht mehr da.
+        let leer = daten.loesche_arbeitsbereich(&id).unwrap();
+        fs::remove_dir_all(daten.wurzel.join(ORDNER).join(&leer).join(INHALT)).unwrap();
+        assert!(daten.papierkorb().unwrap().is_empty());
+    }
+
+    /// Ein alter Ordner kann einen gelöschten Artikel zurückbringen. Aus dem
+    /// Papierkorb kommt er dann nicht ein zweites Mal.
+    #[test]
+    fn ein_artikel_kommt_nicht_doppelt_zurueck() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let welt = daten.lege_arbeitsbereich_an("Salztal", Bereichsart::Welt).unwrap();
+        let artikel = crate::artikel::Artikel::neu("Falk", "lebewesen");
+        let datei = welt.artikel_ordner().join("Falk.md");
+        let text = artikel.schreibe().unwrap();
+        fs::write(&datei, &text).unwrap();
+        let kennung = artikel.kopf.id.to_string();
+        let eintrag = welt.papierkorb().wirf_artikel_weg(&datei, "Falk", &kennung).unwrap();
+        // Unter einem anderen Dateinamen zurück: Es zählt die Kennung.
+        let wieder = welt.artikel_ordner().join("Falk der Alte.md");
+        fs::write(&wieder, &text).unwrap();
+        assert!(matches!(daten.stelle_wieder_her(&eintrag), Err(Fehler::ArtikelSchonDa(t)) if t == "Falk"));
+        assert!(!datei.exists() && welt.papierkorb().enthaelt(&eintrag), "der gelöschte Stand bleibt im Papierkorb");
+        fs::remove_file(&wieder).unwrap();
+        assert_eq!(daten.stelle_wieder_her(&eintrag).unwrap(), datei);
     }
 
     /// Ein Arbeitsbereich mit einem Bericht der KI, schon im Papierkorb.

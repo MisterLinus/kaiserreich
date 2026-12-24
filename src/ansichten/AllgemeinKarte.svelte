@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Allgemeines: womit die App beginnt, und der Einrichtungsassistent.
+  // Womit die App beginnt, und der Einrichtungsassistent.
   // Im Assistenten selbst (Schritt 15) steht nur die Startseite.
   import Auswahl from "../design/Auswahl.svelte";
   import Karte from "../design/Karte.svelte";
@@ -30,7 +30,7 @@
   };
 </script>
 
-<Karte titel="Allgemeines">
+<Karte titel={assistent ? "Startseite" : "Start und Assistent"}>
   {#if z.hauptfenster}
     <Auswahl
       beschriftung="Beim Start öffnen"

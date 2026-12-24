@@ -38,5 +38,5 @@ export function neueNotizen(cloud: Record<string, Spielercloud>): string[] {
 /** Der Satz für den Hinweis. */
 export function notizsatz(namen: string[]): string {
   const wer = namen.length === 1 ? namen[0] : namen.length === 2 ? `${namen[0]} und ${namen[1]}` : `${namen.slice(0, -1).join(", ")} und ${namen.at(-1)}`;
-  return `${wer} ${namen.length === 1 ? "hat" : "haben"} dir eine Notiz geschrieben. Du findest sie im Artikel unter „Notizen der Spieler“.`;
+  return `${wer} ${namen.length === 1 ? "hat" : "haben"} dir eine Notiz geschrieben. Du findest sie im Postfach und unter dem Artikel.`;
 }

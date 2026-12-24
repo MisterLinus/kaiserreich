@@ -79,7 +79,7 @@ describe("Vor dem Bauen", () => {
   });
 
   it("Eigenes der Spielleitung hält an, auch tief unten und anders geschrieben", () => {
-    const eigenes = ["ki-verwaltung/profile/x.json", "a/KI-Verwaltung/y", "KI-Kosten/2026-12.json", "x/KI-Messung/z.json", "x/KI-Probelauf/z.json", "ki-schluessel.bin", "Anmeldung/KI-Schluessel.bin", "ki-geraet.json", "Testwelt/kaiserreich.toml", "Anfang/a.md", "Testprotokoll/laeufe.json"];
+    const eigenes = ["ki-verwaltung/profile/x.json", "a/KI-Verwaltung/y", "KI-Kosten/2026-12.json", "x/KI-Messung/z.json", "x/KI-Probelauf/z.json", "ki-schluessel.bin", "Anmeldung/KI-Schluessel.bin", "ki-geraet.json", "Testwelt/kaiserreich.toml", "Anfang/a.md", "Testprotokoll/laeufe.json", "docs/figur.json", "figuren/Eva.ZIP", "x/eva-sprueche.json"];
     const erlaubt = ["kern/src/testwelt.rs", "src/testversion/Testweltseite.svelte", "kern/src/ki/messwelt/messwelt.json", "docs/beispiel-ki-profil.json", "public/anmeldung/bild.webp"];
     expect(eigenes.filter((p) => !istEigenes(p))).toEqual([]);
     expect(erlaubt.filter(istEigenes)).toEqual([]);

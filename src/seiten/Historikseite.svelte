@@ -10,6 +10,7 @@
   // „Bearbeiten“ legt die Spielleitung Balken an (Doppelklick, langer
   // Fingerdruck, Knopf), zieht sie und verknüpft sie im kleinen Feld. Den
   // Artikel ändert die App nur über „Artikel anpassen“.
+  import { sobaldSichtbar } from "../lib/sichtbar";
   import { bildbreite, bildlage, zoomVon } from "../lib/bildlage";
   import Balkenfeld from "../ansichten/Balkenfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
@@ -98,7 +99,7 @@
 
   $effect(() => {
     void lade().then(() =>
-      requestAnimationFrame(() => {
+      requestAnimationFrame(() => sobaldSichtbar(flaeche, () => {
         const alt = ausschnitte.get(`${bereich}:${kennung}`);
         const start = baum?.roh.start;
         let oben = 0;
@@ -111,7 +112,7 @@
         } else einpassen();
         steht = true;
         if (oben) void tick().then(() => flaeche && (flaeche.scrollTop = oben));
-      }),
+      })),
     );
     if (probe) return;
     ladeWikiuebersicht(bereich)
@@ -159,8 +160,13 @@
       rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       schrift = `600 ${rem}px ${getComputedStyle(f).getPropertyValue("--schrift-titel").trim() || "serif"}`;
     };
-    miss();
-    window.addEventListener("resize", miss);
+    // Im verdeckten Tab gibt es keine Breite: Dann wird beim Aufdecken noch einmal gemessen.
+    const neu = () => {
+      miss();
+      if (!f.clientWidth) sobaldSichtbar(f, miss);
+    };
+    neu();
+    window.addEventListener("resize", neu);
     let da = true;
     // Kommt die Schrift erst jetzt an, sind die Namen anders breit.
     document.fonts?.ready.then(() => {
@@ -170,7 +176,7 @@
     });
     return () => {
       da = false;
-      window.removeEventListener("resize", miss);
+      window.removeEventListener("resize", neu);
     };
   });
 
@@ -1121,7 +1127,7 @@
     border-radius: var(--ecke-1);
     background:
       var(--falz),
-      var(--buchseite) 0 0 / 512px;
+      var(--buchseite) 0 0 / 512px var(--buchgrund);
     box-shadow: var(--schatten-2);
   }
   .rahmen {
@@ -1230,7 +1236,7 @@
     height: var(--achse);
     background:
       var(--falz),
-      var(--buchseite) calc(-1 * var(--seite)) calc(-1 * var(--kopf)) / 512px;
+      var(--buchseite) calc(-1 * var(--seite)) calc(-1 * var(--kopf)) / 512px var(--buchgrund);
     cursor: grab;
   }
   .strahl {

@@ -47,7 +47,7 @@ use crate::format::FORMATVERSION;
 use crate::hauptmenue::Hauptmenue;
 use crate::kennung::Kennung;
 use crate::krypto::{self, Kosten, Schluessel};
-use crate::leseecke::{self, LeseEcke, Leseordner, Notiz};
+use crate::leseecke::{self, LeseEcke, Leseordner, Notiz, Weitere};
 use crate::schutz::{aus_hex, hex};
 use crate::wiki::suche::grundform;
 
@@ -182,12 +182,28 @@ fn drei<T: PartialEq + Clone>(b: Option<&T>, l: Option<&T>, f: Option<&T>, beide
     }
 }
 
+/// Eine einzelne Angabe, die beide Seiten geändert haben könnten: Es gilt die
+/// geänderte, bei zweien die von hier.
+fn angabe<T: PartialEq + Clone>(b: Option<&T>, l: &T, f: &T) -> T {
+    if b == Some(l) { f.clone() } else { l.clone() }
+}
+
+/// Unbekannte Angaben einer neueren Version, jede für sich.
+fn weitere(b: Option<&Weitere>, l: &Weitere, f: &Weitere) -> Weitere {
+    let leer = Weitere::default();
+    let b = b.unwrap_or(&leer);
+    let schluessel: std::collections::BTreeSet<&String> = l.0.keys().chain(f.0.keys()).collect();
+    Weitere(schluessel.into_iter().filter_map(|k| Some((k.clone(), drei(b.0.get(k), l.0.get(k), f.0.get(k), |l, _| l.clone())?))).collect())
+}
+
 /// Eine Liste: Was eine Seite hinzugefügt hat, kommt dazu; was eine Seite
-/// entfernt hat, fällt weg. Die Reihenfolge dieses Geräts gilt.
+/// entfernt hat, fällt weg. Die Reihenfolge dieses Geräts gilt, außer nur
+/// das andere hat umgeordnet (0.5.1).
 fn liste(b: &[String], l: &[String], f: &[String]) -> Vec<String> {
     let weg = |x: &String| b.contains(x) && (!l.contains(x) || !f.contains(x));
     let mut aus: Vec<String> = Vec::new();
-    for x in l.iter().chain(f) {
+    let (zuerst, danach) = if umgeordnet(b, f) && !umgeordnet(b, l) { (f, l) } else { (l, f) };
+    for x in zuerst.iter().chain(danach) {
         if !aus.contains(x) && !weg(x) {
             aus.push(x.clone());
         }
@@ -195,11 +211,18 @@ fn liste(b: &[String], l: &[String], f: &[String]) -> Vec<String> {
     aus
 }
 
+/// Ob die Einträge, die es schon vorher gab, jetzt anders gereiht sind.
+fn umgeordnet(b: &[String], jetzt: &[String]) -> bool {
+    let alt = b.iter().filter(|x| jetzt.contains(x));
+    let neu = jetzt.iter().filter(|x| b.contains(x));
+    !alt.eq(neu)
+}
+
 fn nach_schluessel<T>(liste: &[T], schluessel: impl Fn(&T) -> String) -> BTreeMap<String, &T> {
     liste.iter().map(|x| (schluessel(x), x)).collect()
 }
 
-fn ecke(b: &LeseEcke, l: &LeseEcke, f: &LeseEcke) -> LeseEcke {
+pub(crate) fn ecke(b: &LeseEcke, l: &LeseEcke, f: &LeseEcke) -> LeseEcke {
     let favoriten = liste(&b.favoriten, &l.favoriten, &f.favoriten);
     let mut spitznamen = BTreeMap::new();
     for k in l.spitznamen.keys().chain(f.spitznamen.keys()).chain(b.spitznamen.keys()) {
@@ -214,21 +237,35 @@ fn ecke(b: &LeseEcke, l: &LeseEcke, f: &LeseEcke) -> LeseEcke {
     let name = |o: &Leseordner| grundform(&o.name);
     let (ob, ol, of) = (nach_schluessel(&b.ordner, name), nach_schluessel(&l.ordner, name), nach_schluessel(&f.ordner, name));
     let mut ordner: Vec<Leseordner> = Vec::new();
-    for o in l.ordner.iter().chain(&f.ordner) {
-        let k = name(o);
-        if ordner.iter().any(|x| name(x) == k) {
-            continue;
+    let folge = |e: &LeseEcke| e.ordner.iter().map(name).collect::<Vec<_>>();
+    // Was hier gelöscht und dort geändert ist, bleibt, also zählt die ganze Reihe.
+    let mut reihe = liste(&folge(b), &folge(l), &folge(f));
+    for k in folge(l).into_iter().chain(folge(f)) {
+        if !reihe.contains(&k) {
+            reihe.push(k);
         }
+    }
+    for k in reihe {
         let basis = ob.get(&k).copied();
         let wert = drei(basis, ol.get(&k).copied(), of.get(&k).copied(), |l, f| Leseordner {
             name: l.name.clone(),
             voruebergehend: l.voruebergehend,
+            darin: angabe(basis.map(|b| &b.darin), &l.darin, &f.darin),
+            farbe: angabe(basis.map(|b| &b.farbe), &l.farbe, &f.farbe),
+            symbol: angabe(basis.map(|b| &b.symbol), &l.symbol, &f.symbol),
+            beschreibung: angabe(basis.map(|b| &b.beschreibung), &l.beschreibung, &f.beschreibung),
+            titelbild: angabe(basis.map(|b| &b.titelbild), &l.titelbild, &f.titelbild),
+            sortierung: angabe(basis.map(|b| &b.sortierung), &l.sortierung, &f.sortierung),
+            ansicht: angabe(basis.map(|b| &b.ansicht), &l.ansicht, &f.ansicht),
+            weitere: weitere(basis.map(|b| &b.weitere), &l.weitere, &f.weitere),
             artikel: liste(basis.map_or(&[][..], |b| &b.artikel), &l.artikel, &f.artikel),
         });
         if let Some(o) = wert {
             ordner.push(o);
         }
     }
+    // Haben zwei Geräte Ordner gegenläufig ineinandergelegt, entstünde ein Kreis.
+    leseecke::ordne_ebenen(&mut ordner);
     let id = |n: &Notiz| n.id.clone();
     let (nb, nl, nf) = (nach_schluessel(&b.notizen, id), nach_schluessel(&l.notizen, id), nach_schluessel(&f.notizen, id));
     let mut notizen: Vec<Notiz> = Vec::new();
@@ -241,7 +278,14 @@ fn ecke(b: &LeseEcke, l: &LeseEcke, f: &LeseEcke) -> LeseEcke {
             notizen.push(n);
         }
     }
-    LeseEcke { formatversion: FORMATVERSION, favoriten, spitznamen, ordner, notizen }
+    let kommentare = crate::kommentare::vereine(&l.kommentare, &f.kommentare);
+    LeseEcke { formatversion: FORMATVERSION, favoriten, spitznamen, ordner, notizen, kommentare,
+        // Eine Anordnung gilt als Ganzes: Halb hier, halb dort ergäbe keine Seite.
+        bausteine: angabe(Some(&b.bausteine), &l.bausteine, &f.bausteine),
+        startbausteine: angabe(Some(&b.startbausteine), &l.startbausteine, &f.startbausteine),
+        lesen: weitere(Some(&b.lesen), &l.lesen, &f.lesen),
+        weitere: weitere(Some(&b.weitere), &l.weitere, &f.weitere),
+    }
 }
 
 /// Vereint zwei Lese-Ecken ohne gemeinsamen Stand: Nichts fällt weg, bei
@@ -548,8 +592,13 @@ fn eigener_wert<T: Serialize>(w: &T) -> Value {
     serde_json::to_value(w).unwrap_or(Value::Null)
 }
 
-/// Die persönlichen Einstellungen als Werte.
+/// Die persönlichen Einstellungen als Werte. Was nur für dieses Gerät gilt,
+/// steht nicht darin: ob es Texturen zeigt und welche Fassung der Videos (0.5.3).
 pub fn persoenliche(e: &Einstellungen) -> BTreeMap<String, Value> {
+    let mut e = e.clone();
+    e.aussehen.gestaltung.texturen_aus = false;
+    e.hauptmenue.fassung = Default::default();
+    e.hauptmenue.lang = Vec::new();
     BTreeMap::from([
         ("aussehen".to_string(), eigener_wert(&e.aussehen)),
         ("tastenkuerzel".to_string(), eigener_wert(&e.tastenkuerzel)),
@@ -578,6 +627,7 @@ fn uebernimm_einstellungen(daten: &Datenordner, e: &mut Einstellungen, neu: &BTr
                     if a.eigene_schrift.as_deref().is_some_and(|n| daten.schrift_pfad(n).is_none()) {
                         a.eigene_schrift = e.aussehen.eigene_schrift.clone();
                     }
+                    a.gestaltung.texturen_aus = e.aussehen.gestaltung.texturen_aus;
                     e.aussehen = a;
                 }
             }
@@ -588,7 +638,7 @@ fn uebernimm_einstellungen(daten: &Datenordner, e: &mut Einstellungen, neu: &BTr
             }
             "hauptmenue" => {
                 if let Ok(h) = serde_json::from_value::<Hauptmenue>(w) {
-                    e.hauptmenue = h;
+                    e.hauptmenue = Hauptmenue { fassung: e.hauptmenue.fassung, lang: std::mem::take(&mut e.hauptmenue.lang), ..h };
                 }
             }
             "startseite" => {
@@ -688,11 +738,16 @@ impl Datenordner {
         Ok(Cloudstand { ecken, einstellungen: persoenliche(&self.lies_einstellungen()?) }.geordnet())
     }
 
-    /// Schreibt einen Stand aus der Cloud auf dieses Gerät.
-    pub fn uebernimm_cloudstand(&self, wer: &Wer, neu: &Cloudstand, lokal: &Cloudstand) -> Ergebnis<Uebernommen> {
+    /// Schreibt einen Stand aus der Cloud auf dieses Gerät. `None`, und
+    /// geschrieben ist nichts, wenn hier seit `lokal` etwas gespeichert wurde:
+    /// Sonst ginge etwa eine Notiz von eben verloren.
+    pub fn uebernimm_cloudstand(&self, wer: &Wer, neu: &Cloudstand, lokal: &Cloudstand) -> Ergebnis<Option<Uebernommen>> {
         let nutzer = wer.nutzer();
         let leer = LeseEcke::default();
         let mut aus = Uebernommen::default();
+        if self.cloudstand(wer, lokal)? != *lokal {
+            return Ok(None);
+        }
         for b in self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()) {
             let id = b.angaben.id.als_str().to_string();
             let soll = neu.ecken.get(&id).unwrap_or(&leer);
@@ -708,7 +763,7 @@ impl Datenordner {
                 aus.einstellungen = true;
             }
         }
-        Ok(aus)
+        Ok(Some(aus))
     }
 
     /// Der Schlüssel für „Nur für mich“ auf diesem Gerät, mit seinem Fach.
@@ -752,7 +807,7 @@ mod tests {
     use jiff::Timestamp;
 
     fn notiz(id: &str, text: &str, fuer_admin: bool, sek: i64) -> Notiz {
-        Notiz { id: id.into(), artikel: String::new(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin, geaendert: Timestamp::from_second(sek).unwrap() }
+        Notiz { id: id.into(), artikel: String::new(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin, geaendert: Timestamp::from_second(sek).unwrap(), ..Notiz::default() }
     }
 
     fn stand(fav: &[&str], notizen: Vec<Notiz>) -> Cloudstand {
@@ -762,9 +817,56 @@ mod tests {
 
     /// Was ein Gerät mitschickt, muss auch das Zusammenführen kennen.
     #[test]
+    fn texturen_und_fassung_der_videos_gelten_nur_fuer_dieses_geraet() {
+        use crate::hauptmenue::Fassung;
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let mut dort = Einstellungen::default();
+        dort.aussehen.gestaltung.texturen_aus = true;
+        dort.hauptmenue.fassung = Fassung::VierK;
+        assert_eq!(persoenliche(&dort), persoenliche(&Einstellungen::default()), "beides reist nicht");
+
+        let mut hier = Einstellungen::default();
+        hier.aussehen.gestaltung.texturen_aus = true;
+        hier.hauptmenue.fassung = Fassung::Standbild;
+        dort.hauptmenue.takt = 60;
+        dort.aussehen.hintergrund_staerke = 12;
+        assert!(uebernimm_einstellungen(&daten, &mut hier, &persoenliche(&dort)));
+        assert_eq!((hier.hauptmenue.takt, hier.hauptmenue.fassung), (60, Fassung::Standbild));
+        assert_eq!((hier.aussehen.hintergrund_staerke, hier.aussehen.gestaltung.texturen_aus), (12, true));
+    }
+
+    #[test]
     fn jede_mitgeschickte_einstellung_uebersteht_das_zusammenfuehren() {
         let e = persoenliche(&Einstellungen::default());
         assert!(e.keys().map(String::as_str).eq({ let mut l = PERSOENLICHE; l.sort_unstable(); l }));
+    }
+
+    #[test]
+    fn eine_notiz_von_eben_wird_nicht_ueberschrieben() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = Datenordner::neu(tmp.path().to_path_buf());
+        let b = d.lege_arbeitsbereich_an("Probe", crate::datenordner::Art::Welt).unwrap();
+        let id = b.angaben.id.als_str().to_string();
+        let wer = Wer::Spielleitung;
+        let mit = |n: Vec<Notiz>| LeseEcke { notizen: n, ..LeseEcke::default() };
+        b.schreibe_lese_ecke(&wer.nutzer(), &mit(vec![notiz("a", "Alt", false, 1)])).unwrap();
+        let lokal = d.cloudstand(&wer, &Cloudstand::default()).unwrap();
+        let mut gemischt = lokal.clone();
+        gemischt.ecken.insert(id, mit(vec![notiz("a", "Alt", false, 1), notiz("b", "Vom anderen PC", false, 2)]));
+
+        // Zwischen Lesen und Schreiben kommt hier eine Notiz dazu.
+        let eben = mit(vec![notiz("a", "Alt", false, 1), notiz("c", "Eben geschrieben", false, 3)]);
+        b.schreibe_lese_ecke(&wer.nutzer(), &eben).unwrap();
+        assert!(d.uebernimm_cloudstand(&wer, &gemischt, &lokal).unwrap().is_none());
+        assert_eq!(b.lese_ecke(&wer.nutzer()).unwrap().notizen.len(), 2);
+        assert!(b.lese_ecke(&wer.nutzer()).unwrap().notizen.iter().any(|n| n.text == "Eben geschrieben"));
+
+        // Der nächste Versuch kennt sie und verliert nichts.
+        let jetzt = d.cloudstand(&wer, &Cloudstand::default()).unwrap();
+        let alle = fuehre_zusammen(&lokal, &jetzt, &gemischt);
+        assert!(d.uebernimm_cloudstand(&wer, &alle, &jetzt).unwrap().is_some());
+        assert_eq!(b.lese_ecke(&wer.nutzer()).unwrap().notizen.len(), 3);
     }
 
     #[test]
@@ -778,6 +880,47 @@ mod tests {
         assert_eq!(e.favoriten, vec!["a", "b", "c"]);
         let texte: Vec<&str> = e.notizen.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(texte, vec!["eins", "zwei", "neu dort"], "die neuere Fassung von n1 gewinnt, nichts geht verloren");
+    }
+
+    fn ordner(name: &str, darin: Option<&str>, artikel: &[&str]) -> Leseordner {
+        Leseordner { name: name.into(), voruebergehend: false, darin: darin.map(Into::into), artikel: artikel.iter().map(|s| s.to_string()).collect(), ..Leseordner::default() }
+    }
+    fn mit_ordnern(o: Vec<Leseordner>) -> Cloudstand {
+        let mut s = stand(&["a", "b", "c"], vec![]);
+        s.ecken.get_mut("welt").unwrap().ordner = o;
+        s
+    }
+
+    #[test]
+    fn eine_neue_reihenfolge_kommt_auf_dem_anderen_geraet_an() {
+        let b = mit_ordnern(vec![ordner("Eins", None, &["a", "b"]), ordner("Zwei", None, &[])]);
+        let mut f = mit_ordnern(vec![ordner("Zwei", None, &[]), ordner("Eins", None, &["b", "a"])]);
+        f.ecken.get_mut("welt").unwrap().favoriten = vec!["c".into(), "a".into(), "b".into()];
+        // Hier ist nichts geschehen: Es gilt genau, was von dort kommt.
+        assert_eq!(fuehre_zusammen(&b, &b, &f), f);
+        assert_eq!(fuehre_zusammen(&b, &f, &b), f);
+        // Hier kam inzwischen ein Favorit dazu: Die neue Reihe gilt trotzdem.
+        let mut l = b.clone();
+        l.ecken.get_mut("welt").unwrap().favoriten.push("d".into());
+        assert_eq!(fuehre_zusammen(&b, &l, &f).ecken["welt"].favoriten, vec!["c", "a", "b", "d"]);
+    }
+
+    #[test]
+    fn gegenlaeufig_verschachtelte_ordner_bleiben_sichtbar() {
+        let b = mit_ordnern(vec![ordner("Eins", None, &["a"]), ordner("Zwei", None, &["b"])]);
+        let l = mit_ordnern(vec![ordner("Eins", Some("Zwei"), &["a"]), ordner("Zwei", None, &["b"])]);
+        let f = mit_ordnern(vec![ordner("Eins", None, &["a"]), ordner("Zwei", Some("Eins"), &["b"])]);
+        for m in [fuehre_zusammen(&b, &l, &f), fuehre_zusammen(&b, &f, &l)] {
+            let o = &m.ecken["welt"].ordner;
+            assert_eq!(o.len(), 2);
+            assert_eq!(o.iter().filter(|o| o.darin.is_none()).count(), 1, "einer liegt oben, einer darin: {o:?}");
+        }
+        // Eine ältere Version speichert ohne die Ebenen: Ordner und Artikel bleiben alle.
+        let alt = fuehre_zusammen(&l, &l, &b);
+        assert_eq!(alt.ecken["welt"].ordner, b.ecken["welt"].ordner);
+        // Löscht ein Gerät den äußeren Ordner, rückt der innere nach oben.
+        let weg = mit_ordnern(vec![ordner("Eins", None, &["a"])]);
+        assert_eq!(fuehre_zusammen(&l, &weg, &l).ecken["welt"].ordner, weg.ecken["welt"].ordner);
     }
 
     #[test]
@@ -859,5 +1002,25 @@ mod tests {
         assert_eq!(oeffne_freigabe_mit(&k, &konto, &d).unwrap(), f);
         assert!(oeffne_freigabe_mit(&Schluessel::neu(), &konto, &d).is_none());
         assert!(oeffne_freigabe_mit(&k, &Kennung::neu(), &d).is_none(), "an das Konto gebunden");
+    }
+
+    #[test]
+    fn anordnung_und_ordnerangaben_wandern_einzeln() {
+        use crate::leseecke::Baustein;
+        let o = |farbe: &str, ansicht: &str| Leseordner { name: "Abend".into(), farbe: farbe.into(), ansicht: ansicht.into(), ..Leseordner::default() };
+        let bau = |art: &str| Some(vec![Baustein { id: art.into(), art: art.into(), ..Baustein::default() }]);
+        let mit = |ordner, bausteine| LeseEcke { ordner: vec![ordner], bausteine, ..LeseEcke::default() };
+        let b = mit(o("", ""), None);
+        // Hier die Farbe, dort die Ansicht und die Anordnung: Alles gilt.
+        let m = ecke(&b, &mit(o("rot", ""), None), &mit(o("", "liste"), bau("oft")));
+        assert_eq!((m.ordner[0].farbe.as_str(), m.ordner[0].ansicht.as_str()), ("rot", "liste"));
+        assert_eq!(m.bausteine, bau("oft"));
+        // An beiden umgebaut: Es gilt das Gerät, das gerade abgleicht.
+        assert_eq!(ecke(&b, &mit(o("", ""), bau("oft")), &mit(o("", ""), bau("text"))).bausteine, bau("oft"));
+        // Auf Standard gesetzt kommt auch drüben an.
+        let alt = mit(o("", ""), bau("oft"));
+        assert_eq!(ecke(&alt, &alt, &b).bausteine, None);
+        let neu = |k: &str| LeseEcke { weitere: Weitere([(k.to_string(), Value::from(1))].into()), ..LeseEcke::default() };
+        assert_eq!(ecke(&LeseEcke::default(), &neu("a"), &neu("b")).weitere.0.len(), 2);
     }
 }

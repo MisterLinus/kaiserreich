@@ -31,7 +31,7 @@
   }
 </script>
 
-<Karte titel="Lesen">
+<Karte titel="Lesen" eintrag="Lesen im Wiki">
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   <Regler beschriftung="Schriftgröße der Artikel" wert={einst.schriftgrad} min={50} max={200} schritt={5} einheit="%" onchange={(w) => setze({ schriftgrad: w })} />
   <div class="reihe">

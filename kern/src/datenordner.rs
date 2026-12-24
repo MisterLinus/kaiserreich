@@ -253,8 +253,9 @@ impl Arbeitsbereich {
         let Some(eltern) = self.ordner.parent().map(Path::to_path_buf) else {
             return Ok(());
         };
+        crate::geraete::raeume_leeren_ordner(&eltern.join(dateiname(&self.angaben.name)));
         let ziel = freier_pfad(&eltern, &dateiname(&self.angaben.name), "");
-        crate::platte::rename(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
+        ablage::benenne_um(&self.ordner, &ziel).map_err(Fehler::datei(&self.ordner))?;
         self.ordner = ziel;
         Ok(())
     }
@@ -337,7 +338,9 @@ impl Datenordner {
         bereich.angaben.art = art;
         bereich.angaben.einstellungen = einstellungen;
         bereich.speichere()?;
+        let vorher = bereich.ordnername();
         let ordner_blieb = bereich.gleiche_ordner_an().err().map(|e| e.to_string());
+        self.verlege_spuren(&vorher, &bereich.ordnername());
         Ok(Aenderung { bereich, ordner_blieb })
     }
 
@@ -354,6 +357,7 @@ impl Datenordner {
         let name = self.pruefe_namen(name, None)?;
 
         self.stelle_wurzel_sicher()?;
+        crate::geraete::raeume_leeren_ordner(&self.wurzel.join(dateiname(&name)));
         let ordner = freier_pfad(&self.wurzel, &dateiname(&name), "");
         for unterordner in UNTERORDNER {
             let pfad = ordner.join(unterordner);
@@ -527,6 +531,7 @@ mod tests {
 
         // Ist der Zielname schon vergeben, bekommt der Ordner eine Nummer.
         fs::create_dir(tmp.path().join("Belegt")).unwrap();
+        fs::write(tmp.path().join("Belegt").join("Notiz.txt"), b"x").unwrap();
         let belegt = daten.aendere_arbeitsbereich(&a.angaben.id.to_string(), "Belegt", Art::Kampagne, e).unwrap();
         assert_eq!(belegt.bereich.ordnername(), "Belegt (2)");
         assert!(belegt.bereich.ordner_passt());

@@ -21,13 +21,11 @@
 
   // `stand` meldet den jeweils gespeicherten Stand nach außen, damit die
   // Karte beim nächsten Öffnen dort weitermacht.
-  // `teil` wählt, was die Karte zeigt: die Darstellung, die Leistung oder beides.
   let {
     start,
     stand = $bindable(),
-    teil = "alles",
     mitSeitenleiste = true,
-  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; teil?: "alles" | "darstellung" | "leistung"; mitSeitenleiste?: boolean } = $props();
+  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; mitSeitenleiste?: boolean } = $props();
 
   // Eigene Schrift und Hintergrundbild legen Dateien im Datenordner ab; das
   // darf nur die Spielleitung (Schritt 15: Spieler sehen die Karte jetzt auch).
@@ -41,7 +39,7 @@
   // svelte-ignore state_referenced_locally
   let fehler = $state<string | null>(start.warnung);
 
-  // Darstellung und Leistung können zugleich zu sehen sein (0.4.5). Was die
+  // Neben dieser Karte stehen „Lesen“, „Grafik“ und „Bewegung“. Was die
   // eine Karte speichert, übernimmt die andere, sonst schriebe sie Altes zurück.
   $effect(() => {
     const neu = stand;
@@ -152,8 +150,7 @@
   }
 </script>
 
-<Karte titel={teil === "leistung" ? "Leistung" : "Aussehen"}>
-  {#if teil !== "leistung"}
+<Karte titel="Farben und Schrift">
   <div class="reihe">
     <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
@@ -207,6 +204,11 @@
     </label>
     <Knopf art="still" onclick={farbeZuruecksetzen} disabled={!aussehen.fensterfarbe}>Standardfarbe</Knopf>
   </div>
+  <Schalter beschriftung="Texturen zeigen" an={!aussehen.gestaltung?.texturen_aus} onchange={(an) => {
+    aussehen.gestaltung = { ...aussehen.gestaltung, texturen_aus: !an };
+    speichere();
+  }} />
+  <p class="leise klein">Aus heißt: kein Pergament, Holz und Leder. Dann färbt die Fensterfarbe das ganze Wiki. Siegel und Bilder bleiben.</p>
 
   <div class="reihe">
     {#if spielleitung || aussehen.hintergrund}<Knopf onclick={bildWaehlen} disabled={!spielleitung}>Hintergrundbild wählen …</Knopf>{/if}
@@ -220,17 +222,6 @@
   </div>
   {#if aussehen.hintergrund}
     <p class="leise klein" data-testid="hintergrundname">Aktuelles Bild: {aussehen.hintergrund}</p>
-  {/if}
-
-  {/if}
-  {#if teil !== "darstellung"}
-    <Schalter beschriftung="Sparmodus (keine Bewegung)" bind:an={aussehen.sparmodus} onchange={speichere} />
-    {#if teil === "leistung"}
-      <p class="leise">
-        Der Sparmodus schaltet Übergänge und Bewegung ab. Das Hauptmenü zeigt dann ein ruhiges Bild, statt zu wechseln, und Videos
-        im Hintergrund bleiben stehen. Das schont schwächere Rechner und den Akku.
-      </p>
-    {/if}
   {/if}
 
   {#if fehler}

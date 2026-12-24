@@ -703,6 +703,104 @@ fn spieler_bekommen_statt_eines_videos_nur_das_standbild() {
 }
 
 #[test]
+fn ein_freigeschaltetes_video_kommt_an_die_4k_fassung_nie() {
+    use crate::hauptmenue::Listeneintrag;
+    let w = welt();
+    let lege = |name: &str, inhalt: &[u8]| {
+        let p = w._tmp.path().join(name);
+        std::fs::write(&p, inhalt).unwrap();
+        p
+    };
+    let offen = w.daten.uebernimm_menue_hintergrund(&lege("Offen.mp4", b"film offen"), "").unwrap();
+    let zu = w.daten.uebernimm_menue_hintergrund(&lege("Geheim.mp4", b"film geheim"), "").unwrap();
+    for (v, n) in [(&offen, "o"), (&zu, "z")] {
+        w.daten.setze_standbild(v, &lege(&format!("{n}.jpg"), n.as_bytes())).unwrap();
+        w.daten.setze_vierk(v, &lege(&format!("{n}4k.mp4"), b"film in 4k")).unwrap();
+    }
+    let schalte = |an: bool| {
+        w.daten.ordne_menue_hintergruende(vec![Listeneintrag { spieler: an, ..Listeneintrag::neu("Offen.mp4", true, "") }]).unwrap();
+    };
+    schalte(true);
+    let mut server = Server::default();
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT, &Default::default()).unwrap());
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let bei_ihm = || {
+        sp.alle_menue_hintergruende()
+            .into_iter()
+            .map(|h| (h.pfad.file_name().unwrap().to_string_lossy().into_owned(), h.standbild.is_some(), h.vierk.is_some()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bei_ihm(), [("Offen.mp4".to_string(), true, false), ("Geheim.mp4.jpg".to_string(), false, false)]);
+    assert!(!sp.menue_ordner().join("4k").exists() && !sp.menue_ordner().join("Geheim.mp4").exists());
+
+    // Wieder abgeschaltet, verschwindet das Video beim nächsten Abgleich.
+    schalte(false);
+    server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(JETZT + 1, &Default::default()).unwrap());
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(bei_ihm(), [("Offen.mp4.jpg".to_string(), false, false), ("Geheim.mp4.jpg".to_string(), false, false)]);
+    assert!(!sp.menue_ordner().join("Offen.mp4").exists());
+}
+
+#[test]
+fn eine_lange_fassung_laedt_ein_spieler_nur_auf_wunsch() {
+    use crate::hauptmenue::Listeneintrag;
+    let w = welt();
+    let film = w._tmp.path().join("Offen.mp4");
+    std::fs::write(&film, b"kurzer film").unwrap();
+    let video = w.daten.uebernimm_menue_hintergrund(&film, "").unwrap();
+    let ordner = w._tmp.path().join("Lang");
+    std::fs::create_dir(&ordner).unwrap();
+    for (n, i) in [("film.mp4", "langer film"), ("film-4k.mp4", "langer film in 4k"), ("szene.json", "{}"), ("bild.png", "blatt")] {
+        std::fs::write(ordner.join(n), i).unwrap();
+    }
+    w.daten.setze_lang(&video, &ordner).unwrap();
+    let schalte = |an: bool| {
+        w.daten.ordne_menue_hintergruende(vec![Listeneintrag { spieler: an, ..Listeneintrag::neu("Offen.mp4", true, "") }]).unwrap();
+    };
+    let mut server = Server::default();
+    let sende = |jetzt: u64, server: &mut Server| server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(jetzt, &Default::default()).unwrap());
+    sende(JETZT, &mut server);
+    let sp = spielerordner(&w, &w.konto, "Bei Bena");
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(sp.langfassungen_im_angebot().is_empty(), "nicht freigeschaltet, nicht angeboten");
+    assert!(sp.wuensche_langfassung("Offen.mp4", true).is_err());
+
+    schalte(true);
+    sende(JETZT + 1, &mut server);
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    let hier = sp.menue_ordner().join("Offen.mp4");
+    assert!(hier.is_file() && sp.lang_zu(&hier).is_none(), "ungefragt kommt nur die kurze");
+    assert_eq!(sp.langfassungen_im_angebot(), BTreeMap::from([("Offen.mp4".to_string(), (18, false))]));
+
+    // Auf Wunsch: alles außer der 4K-Fassung, und der Stand gilt danach wieder.
+    sp.wuensche_langfassung("Offen.mp4", true).unwrap();
+    assert_eq!(server.fehlende(&sp, &w.konto).len(), 3);
+    let e = server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert_eq!(sp.archivstand(), Some(e.stand));
+    let lang = sp.lang_zu(&hier).unwrap();
+    assert_eq!((crate::ablage::lies_bytes(&lang.film).unwrap(), lang.vierk, lang.szene.is_some()), (b"langer film".to_vec(), None, true));
+    assert!(server.fehlende(&sp, &w.konto).is_empty());
+
+    // Ein Wunsch während eines Abgleichs geht nicht verloren.
+    let a = sp.beginne_archivabgleich(&server.buende[w.konto.als_str()].2).unwrap();
+    sp.wuensche_langfassung("Offen.mp4", false).unwrap();
+    a.schliesse(&sp, JETZT).unwrap();
+    assert_eq!(sp.archivstand().as_deref(), Some("nachsehen"));
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(sp.lang_zu(&hier).is_none() && hier.is_file());
+
+    // Nimmt die Spielleitung das Video zurück, verschwindet auch die lange.
+    sp.wuensche_langfassung("Offen.mp4", true).unwrap();
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    schalte(false);
+    sende(JETZT + 2, &mut server);
+    server.gleiche_ab(&sp, &w.konto, usize::MAX).unwrap();
+    assert!(!sp.menue_ordner().join("lang/Offen.mp4/film.mp4").exists());
+    assert!(sp.langfassungen_im_angebot().is_empty());
+}
+
+#[test]
 fn nur_neue_tags_oder_schlagworte_ergeben_keinen_hinweis() {
     let w = welt();
     let mut server = Server::default();

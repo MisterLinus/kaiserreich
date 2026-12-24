@@ -30,7 +30,7 @@ fn main() {
             println!("    mit Status {}, mit Volk/Land {}, mit Art {}, ohne Verlinkung {}", mit(|w| w.status.is_some()), mit(|w| !w.zugehoerig.is_empty()), mit(|w| w.art.is_some()), mit(|w| w.verlinkungen == 0));
         }
         let mut p = Raetselplan::default();
-        p.pflege(&bestand, "2026-12-22");
+        p.pflege(&bestand, &raetsel::Tipplage::default(), "2026-12-22");
         println!("  Fassung für Spieler: {} Bytes", p.fassung(&bestand).als_datei().len());
     }
 }

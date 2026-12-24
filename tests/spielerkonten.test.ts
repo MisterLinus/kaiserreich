@@ -17,6 +17,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   setzeSpielerpasswortZurueck: vi.fn(),
   ladeKonten: vi.fn(),
   legeKontoAn: vi.fn(),
+  aendereKonto: vi.fn(async () => {}),
   setzeKontoZurueck: vi.fn(),
   sperreKonto: vi.fn(async () => {}),
   loescheKonto: vi.fn(async () => {}),
@@ -28,6 +29,7 @@ vi.mock("../src/lib/kern", async (original) => ({
 }));
 
 import {
+  aendereKonto,
   benenneSpielleitung,
   ladeKonten,
   legeKontoAn,
@@ -211,6 +213,19 @@ describe("Kontenübersicht der Spielleitung", () => {
     await waitFor(() => expect(benenneSpielleitung).toHaveBeenCalledWith("admin", "Die Erzählerin"));
   });
 
+  it("ändert an einem Konto nur, was hier geändert wurde (0.5.1)", async () => {
+    const gruppen = [{ kennung: "gruppe0001", name: "Runde Dienstag" }, { kennung: "gruppe0002", name: "Eingeweihte" }, { kennung: "gruppe0003", name: "Neulinge" }];
+    vi.mocked(ladeKonten).mockResolvedValue({ konten: [konto({ gruppen: ["gruppe0001", "gruppe0002"] })], gruppen } as never);
+    render(MitKomponente, { zustand: admin(), komponente: SpielerkontenKarte });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    const form = within(screen.getByRole("group", { name: "Konto bearbeiten" }));
+    await fireEvent.click(form.getByRole("checkbox", { name: "Neulinge" }));
+    // Ein anderes Fenster nimmt den Spieler inzwischen aus einer Gruppe und nennt ihn anders.
+    vi.mocked(ladeKonten).mockResolvedValue({ konten: [konto({ anzeigename: "Bena II", gruppen: ["gruppe0001"] })], gruppen } as never);
+    await fireEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await waitFor(() => expect(aendereKonto).toHaveBeenCalledWith("konto00001", "Bena II", ["gruppe0001", "gruppe0003"]));
+  });
+
   it("legt ein Konto an und zeigt das Startkennwort genau einmal", async () => {
     vi.mocked(ladeKonten).mockResolvedValue({ konten: [], gruppen: [{ kennung: "gruppe0001", name: "Runde Dienstag" }] });
     render(MitKomponente, { zustand: admin(), komponente: SpielerkontenKarte });
@@ -257,7 +272,7 @@ describe("Einstellungen je Rolle", () => {
     admin.ansicht = "arbeit";
     const { unmount } = render(MitZustand, { zustand: admin });
     let kategorien = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(kategorien.getByRole("button", { name: "Spielerkonten" })).toBeTruthy();
+    expect(kategorien.getByRole("button", { name: "Spieler" })).toBeTruthy();
     expect(kategorien.queryByRole("button", { name: "Mein Konto" })).toBeNull();
     unmount();
 
@@ -270,8 +285,8 @@ describe("Einstellungen je Rolle", () => {
     kategorien = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
     expect(kategorien.getByRole("button", { name: "Mein Konto" })).toBeTruthy();
     // Schritt 14: Der Server verlangt die Version der Spielleitung, also aktualisiert der Spieler selbst.
-    expect(kategorien.getByRole("button", { name: "Updates" })).toBeTruthy();
-    for (const zu of ["Spielerkonten", "Sicherheit", "Sicherung", "Debug"]) {
+    expect(kategorien.getByRole("button", { name: "Über die App" })).toBeTruthy();
+    for (const zu of ["Spieler", "Sicherheit", "Sicherung und Daten", "Server und Geräte", "Tastenkürzel"]) {
       expect(kategorien.queryByRole("button", { name: zu }), zu).toBeNull();
     }
     expect(await screen.findByText(/Angemeldet als/)).toBeTruthy();

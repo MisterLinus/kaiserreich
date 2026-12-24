@@ -417,10 +417,10 @@ pub(crate) async fn wiki_aufbau(zustand: State<'_, Zustand>, id: String) -> Resu
 
 /// Übernimmt den in der App geänderten Aufbau.
 #[tauri::command]
-pub(crate) async fn wiki_aufbau_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String, aufbau: Aufbau) -> Result<Aufbaustand, Fehler> {
+pub(crate) async fn wiki_aufbau_speichern(fenster: WebviewWindow, zustand: State<'_, Zustand>, id: String, aufbau: Aufbau, vorher: Option<Aufbau>) -> Result<Aufbaustand, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let stand = mit_bereich(&zustand, &id, |w, _, b| {
-        aufbauen::uebernimm_aufbau(b, w.verzeichnis, aufbau)?;
+        aufbauen::uebernimm_aufbau(b, w.verzeichnis, vorher.as_ref(), aufbau)?;
         Ok(())
     });
     stand?;
@@ -838,14 +838,17 @@ pub(crate) async fn lese_ecke(zustand: State<'_, Zustand>, id: String) -> Result
 }
 
 #[tauri::command]
-pub(crate) async fn lese_ecke_speichern(zustand: State<'_, Zustand>, id: String, ecke: LeseEcke) -> Result<Leseansicht, Fehler> {
+pub(crate) async fn lese_ecke_speichern(fenster: tauri::WebviewWindow, zustand: State<'_, Zustand>, id: String, ecke: LeseEcke, vorher: Option<LeseEcke>) -> Result<Leseansicht, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let nutzer = lesender(&zustand);
     let betrachter = crate::sperre(&zustand.betrachter).clone();
     let (ansicht, neu) = mit_bereich(&zustand, &id, |w, _, b| {
-        let vorher = b.lese_ecke(&nutzer).unwrap_or_default();
-        let gespeichert = b.speichere_lese_ecke(&nutzer, ecke)?;
-        let neu = kaiserreich_kern::sammler::neu_in_lese_ecke(&vorher, &gespeichert);
+        let alt = b.lese_ecke(&nutzer).unwrap_or_default();
+        let gespeichert = match &vorher {
+            Some(v) => b.aendere_lese_ecke(&nutzer, v, ecke)?,
+            None => b.speichere_lese_ecke(&nutzer, ecke)?,
+        };
+        let neu = kaiserreich_kern::sammler::neu_in_lese_ecke(&alt, &gespeichert);
         Ok((w.leseansicht(gespeichert).mit_praesentationen(b, &betrachter), neu))
     })?;
     // Schritt 13: Neue Notizen und gespeicherte Artikel für den Jahresrückblick.
@@ -855,6 +858,8 @@ pub(crate) async fn lese_ecke_speichern(zustand: State<'_, Zustand>, id: String,
     for _ in 0..neu.1 {
         crate::sammlerbefehle::zaehle(&zustand, kaiserreich_kern::sammler::Ereignis::Gespeichert);
     }
+    // Andere Fenster zeigen sonst weiter den alten Stand.
+    crate::melde(tauri::Manager::app_handle(&fenster), "leseecken", fenster.label(), vec![id]);
     Ok(ansicht)
 }
 
@@ -1081,6 +1086,13 @@ pub(crate) fn erneuere_schlagworte_einmal(zustand: &Zustand) -> Result<bool, Feh
 #[tauri::command]
 pub(crate) async fn wiki_entwurf(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Entwurf, Fehler> {
     mit_wiki(&zustand, &id, |w, _| w.entwurf(&kennung))
+}
+
+/// Wo das Bild eines Entwurfs liegt, damit der Editor es zeigen kann (0.5.1).
+/// Der Entwurf selbst nennt es so, wie es in der Datei steht.
+#[tauri::command]
+pub(crate) async fn wiki_bildpfad(zustand: State<'_, Zustand>, id: String, bild: String) -> Result<Option<String>, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| Ok(w.bildpfad(&Some(bild.clone()))))
 }
 
 /// Welche Fassung eines Artikels gerade auf der Platte liegt.

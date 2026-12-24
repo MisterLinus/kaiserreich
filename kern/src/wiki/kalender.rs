@@ -466,7 +466,7 @@ impl Wiki<'_> {
                 // Die Jahre von `k`, in denen das Fest den Monat berühren kann.
                 let jahr = |t: i64| k.datum(t).map(|d| k.index(k.jahr_von(&d)));
                 let (Some(a), Some(e)) = (jahr(start - i64::from(f.tage)).or(jahr(start)).or(k.erster_tag().and_then(jahr)), jahr(ende)) else { continue };
-                for index in a..=e {
+                for index in (a..=e).filter(|i| k.ist_festjahr(f, *i)) {
                     let beginn = k.tageszahl_roh(k.jahr_aus_index(index), f.monat, f.tag);
                     for t in beginn..beginn + i64::from(f.tage.max(1)) {
                         if (start..=ende).contains(&t) && k.erster_tag().is_none_or(|x| t >= x) {

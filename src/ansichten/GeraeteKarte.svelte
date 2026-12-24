@@ -113,7 +113,7 @@
 {#if teil === "aeltere"}
   {#if ersetzt.length > 0}
     <Karte titel="Ältere Fassungen von deinen Geräten">
-      <p class="leise klein">Diese Dateien (keine Artikel) wurden auf zwei Geräten geändert. Die neuere gilt, die ältere liegt hier.</p>
+      <p class="leise klein">Diese Dateien wurden auf zwei Geräten geändert, oder ihr Arbeitsbereich wurde anderswo endgültig gelöscht. Hier liegt die Fassung, die nicht mehr gilt.</p>
       <ul class="liste" data-testid="geraete-ersetzt">
         {#each ersetzt as e (e.id)}
           <li class="zeile">

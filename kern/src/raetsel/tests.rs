@@ -9,12 +9,12 @@ fn werte(titel: &str, n: u32) -> Werte {
 }
 
 /// `n` Charaktere und halb so viele Orte, alle geeignet.
-fn erfunden(n: u32) -> Bestand {
+pub(super) fn erfunden(n: u32) -> Bestand {
     let viele = |vorne: &str, n: u32| (0..n).map(|i| (format!("{vorne}{i:05}"), Kandidat { werte: werte(&format!("{vorne} {i}"), 100 + i), geeignet: true })).collect();
     BTreeMap::from([(Raetselart::Charakter, viele("figur", n)), (Raetselart::Ort, viele("ort", n / 2))])
 }
 
-fn loesung(p: &Raetselplan, tag: &str, art: Raetselart) -> Option<String> {
+pub(super) fn loesung(p: &Raetselplan, tag: &str, art: Raetselart) -> Option<String> {
     p.tage.get(tag)?.get(&art).map(|l| l.kennung.clone())
 }
 
@@ -34,15 +34,15 @@ fn der_tag_wechselt_um_mitternacht_in_deutschland() {
 fn der_vorrat_reicht_90_tage_und_festgelegtes_bleibt() {
     let b = erfunden(300);
     let mut p = Raetselplan::default();
-    p.pflege(&b, "2026-12-22");
+    p.pflege(&b, &Tipplage::default(), "2026-12-22");
     assert!(p.tage.contains_key("2026-12-22") && p.tage.contains_key(&tag_plus("2026-12-22", 97)));
     let alt = p.clone();
     // Eine Woche lang ändert sich nichts, dann kommen Tage dazu.
     for n in 0..=7 {
-        p.pflege(&b, &tag_plus("2026-12-22", n));
+        p.pflege(&b, &Tipplage::default(), &tag_plus("2026-12-22", n));
         assert_eq!(p, alt, "Tag {n}");
     }
-    p.pflege(&b, &tag_plus("2026-12-22", 8));
+    p.pflege(&b, &Tipplage::default(), &tag_plus("2026-12-22", 8));
     assert!(p.tage.len() > alt.tage.len());
     assert!(p.tage.contains_key(&tag_plus("2026-12-30", VORRAT)));
     for (t, x) in &alt.tage {
@@ -54,7 +54,7 @@ fn der_vorrat_reicht_90_tage_und_festgelegtes_bleibt() {
 fn wiederholt_wird_erst_wenn_alle_dran_waren() {
     let b = erfunden(40); // 20 Orte
     let mut p = Raetselplan::default();
-    p.pflege(&b, "2027-01-01");
+    p.pflege(&b, &Tipplage::default(), "2027-01-01");
     let orte: Vec<String> = p.tage.values().map(|t| t[&Raetselart::Ort].kennung.clone()).collect();
     for runde in orte.chunks_exact(20) {
         assert_eq!(runde.iter().collect::<HashSet<_>>().len(), 20);
@@ -70,14 +70,14 @@ fn geheim_ausgeschlossen_oder_geloescht() {
     let h = "2026-12-22";
     let mut b = erfunden(300);
     let mut p = Raetselplan::default();
-    p.pflege(&b, h);
+    p.pflege(&b, &Tipplage::default(), h);
     let (heute_c, morgen_c) = (loesung(&p, h, Raetselart::Charakter).unwrap(), loesung(&p, "2026-12-23", Raetselart::Charakter).unwrap());
     let ort = loesung(&p, h, Raetselart::Ort).unwrap();
     // Ausschließen tauscht nur künftige Tage.
     p.ausgeschlossen.extend([ort.clone(), morgen_c.clone()]);
     // Verschwindet der Artikel von heute, entfällt das Rätsel.
     b.get_mut(&Raetselart::Charakter).unwrap().remove(&heute_c);
-    p.pflege(&b, h);
+    p.pflege(&b, &Tipplage::default(), h);
     assert_eq!(loesung(&p, h, Raetselart::Charakter), None);
     assert_eq!(loesung(&p, h, Raetselart::Ort), Some(ort));
     assert_ne!(loesung(&p, "2026-12-23", Raetselart::Charakter), Some(morgen_c.clone()));
@@ -86,7 +86,7 @@ fn geheim_ausgeschlossen_oder_geloescht() {
     let a = ansicht(&f, &Spielstand::default(), "w", h, Raetselart::Charakter);
     assert_eq!((a.lage, a.loesung, a.hinweise.len()), (Lage::Entfaellt, None, 0));
     // Entfallen bleibt entfallen.
-    p.pflege(&b, h);
+    p.pflege(&b, &Tipplage::default(), h);
     assert_eq!(loesung(&p, h, Raetselart::Charakter), None);
 }
 
@@ -100,7 +100,7 @@ fn kleine_fassung() -> Fassung {
     alle.get_mut("figur1").unwrap().zugehoerig = vec!["Elfen".into()];
     alle.insert("loesung".into(), l.clone());
     artikel.insert(Raetselart::Charakter, alle);
-    let tag = |k: &str, w: &Werte| Tag::from([(Raetselart::Charakter, Loesung { kennung: k.into(), werte: w.clone() })]);
+    let tag = |k: &str, w: &Werte| Tag::from([(Raetselart::Charakter, Loesung { kennung: k.into(), werte: w.clone(), tipps: vec![] })]);
     Fassung { schluessel: hex(&[7; 32]), tage: BTreeMap::from([("2026-12-22".into(), tag("loesung", &l)), ("2026-12-23".into(), Tag::new())]), artikel }
 }
 
@@ -220,7 +220,7 @@ fn bestand_nur_aus_dem_was_alle_sehen() {
     assert!(!nun[&Raetselart::Ort]["knapp0001"].geeignet, "49 Wörter reichen nicht");
 
     // Der Plan übersteht Speichern und Lesen und ist nicht im Klartext lesbar.
-    let p = b.pflege_raetsel(&nun, "2026-12-22").unwrap();
+    let p = b.pflege_raetsel(&nun, &Tipplage::default(), "2026-12-22").unwrap();
     assert_eq!(b.raetselplan().unwrap(), p);
     let roh = fs::read(b.ordner.join(PLANDATEI)).unwrap();
     assert!(!String::from_utf8_lossy(&roh).contains("Eisstadt"));
@@ -231,6 +231,6 @@ fn bestand_nur_aus_dem_was_alle_sehen() {
     assert_eq!((v("EISST", true), v("stadt", true), v("eis", false), v("knapp", true), v(" ", true)), (1, 1, 0, 0, 0));
     // Eine beschädigte Datei wird nicht durch einen neuen Plan ersetzt.
     fs::write(b.ordner.join(PLANDATEI), b"kaputt").unwrap();
-    assert!(b.pflege_raetsel(&nun, "2026-12-22").is_err());
+    assert!(b.pflege_raetsel(&nun, &Tipplage::default(), "2026-12-22").is_err());
     assert_eq!(fs::read(b.ordner.join(PLANDATEI)).unwrap(), b"kaputt");
 }

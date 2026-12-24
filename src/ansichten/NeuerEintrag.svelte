@@ -2,6 +2,7 @@
   // „Neuen Eintrag anlegen“ in der Seitenleiste: Titel, Kategorie und
   // Unter-Kategorie, dann öffnet sich der neue Artikel im Editor.
   // Rückgängig legt ihn in den Papierkorb.
+  import { untrack } from "svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, holeAusPapierkorb, legeArtikelAn, loescheArtikel, type Kategorieinfo } from "../lib/kern";
@@ -30,6 +31,13 @@
     offen = true;
     queueMicrotask(() => feld?.focus());
   }
+
+  // Über das Tastenkürzel (0.5.7).
+  $effect(() => {
+    if (!z.neuWunsch) return;
+    z.neuWunsch = false;
+    if (!untrack(() => offen)) oeffne();
+  });
 
   const kategorie = $derived(kategorien.find((k) => k.kennung === typ));
 

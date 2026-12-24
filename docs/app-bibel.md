@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 23.12.2026, Version 0.5.0. Veröffentlicht ist 0.4.9.
+Stand: 24.12.2026, Version 0.5.7, sie enthält alles ab 0.5.1. Veröffentlicht ist 0.5.0.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -110,6 +110,7 @@ Diese Regeln gelten für jeden Auftrag (E-002, E-003, E-040).
   `src/design/design.css`; ein Test verbietet Farbwerte anderswo (E-010).
 - **Foliant:** Das Wiki hat ein festes Foliant-Aussehen in Braun und Gold.
   Es richtet sich nur nach Hell oder Dunkel, nicht nach der Fensterfarbe.
+  Ausnahme: Die Seite „Einstellungen“ nimmt eine gewählte Fensterfarbe an (E-235).
   Schrift Alegreya. Bei Hell Pergament, Kopfleiste aus Holz mit Goldrahmen,
   Ornament als Trenner (E-030, E-034).
 - **Bildmaterial** für Gestaltung entsteht bevorzugt mit DALL-E; Vorschläge
@@ -190,6 +191,22 @@ diese neun Regeln ein:
   Anfrage in den gemeinsamen Stand schreibt, fragt vorher `dieseAnmeldung()`
   (`src/lib/anmelderunde.ts`), ob die Antwort noch gilt.
 - **Kaiserle** (0.4.6): täglich ein Ort und ein Charakter mit je 5 Versuchen, für alle dasselbe, Tageswechsel um Mitternacht deutscher Zeit. Lösung wird nur, was alle sehen dürfen, 50 Wörter im Haupttext hat und in mindestens drei anderen Artikeln offen erwähnt ist; ein Haken am Artikel schließt aus. Lösung und Ergebnisse der anderen gibt es erst, wenn das eigene Rätsel beendet ist, auch für die Spielleitung (E-178, E-179). Nur der neueste Tipp ist aufgeklappt und steht oben; die Spielleitung erscheint mit ihrem Anzeigenamen (E-189).
+  Seit 0.5.5 (E-250) kommen die Hinweise als vier Tipps aus dem Artikel; die
+  Spielleitung liest sie ein und sieht nur Anzahlen. Tipps sind Weltdaten und
+  stehen nie im Quelltext.
+- **Wiki-Texte** (E-251, ab 0.5.5, nur Spielleitung): Ordner neben dem
+  Datenordner mit jedem Artikel als Markdown, auch Geheimes, unverschlüsselt
+  und markiert. Ab Werk aus, je PC. Geheimes daraus darf nie in etwas, das
+  Spieler sehen, auch nicht in Tipps für Kaiserle.
+- **Einstellungen** (E-252, ab 0.5.6): neun Kategorien, vier für Spieler. Eine
+  neue Karte braucht einen Eintrag in `src/lib/einstellungskarten.ts`.
+- **Figuren der KI** (E-254, E-255, ab 0.5.6): eigene Figuren, Bilder und
+  Sprüche sind Weltdaten und stehen nie im Quelltext, in Tests oder in einem
+  Release. Tests nehmen erfundene Figuren und nie den echten Anbieter.
+- **Lese-Ecke** (E-256, E-257, ab 0.5.7): Bausteine, die jeder für sich
+  anordnet, auch auf der Startseite des Wikis. Die Anordnung und die
+  Leseeinstellungen gehören zur Lese-Ecke und wandern mit der persönlichen
+  Cloud. Ein neues Feld dort muss jedes Speichern überstehen (`weitere`).
 - **KI-Export** (nur Spielleitung): Hauptartikel und Beiträge getrennt, dazu Stammbäume. Geheimes nur mit Haken und markiert (E-174, E-177).
 - **Tastenkürzel:** Was einen Inhalt ändert (Speichern, Rückgängig auf einer
   Seite, Ersetzen), wirkt nur im Tab, der vorn ist, und in der geteilten
@@ -295,6 +312,17 @@ diese neun Regeln ein:
   Paket ersetzt das Wiki, nie seine Lese-Ecke, Notizen, Favoriten oder
   Einstellungen. Notizen sind ab Werk „Nur für mich“ und verlassen dann nie
   seinen PC.
+- **Postfach und Kommentare** (E-237, E-239, E-240, ab 0.5.3): Die Spielleitung
+  findet Feedback, freigegebene Notizen und Kommentare im Postfach. Einen
+  Kommentar sehen andere Spieler erst nach ihrer Freigabe, und nur, wer den
+  Artikel sieht. Notizen „Nur für mich“ kommen nie dorthin.
+- **Videos im Hauptmenü** (E-242, E-247, ab 0.5.3): 4K, 1080p und Standbild sind
+  ein Eintrag, jeder PC wählt für sich. Spieler bekommen ein Video nur, wenn die
+  Spielleitung es freischaltet, und nie in 4K.
+- **Lange Fassung eines Videos** (E-248, ab 0.5.4): eigener Ordner mit Film,
+  Musik und Szene. Ab Werk läuft die kurze Fassung; jeder PC wählt für sich.
+  Spieler laden die lange erst auf Wunsch. Der Aufbau von `szene.json` steht
+  in `src/lib/szene/ablauf.ts`.
 - **Anmelde-Szene** (E-088): Hinter der Anmeldung steht das Tor von
   Graugraben; es öffnet sich nach der Anmeldung. Esc überspringt, Ton ab Werk
   an und abschaltbar, Sparmodus mit Standbild. Weitere Töne kommen später.

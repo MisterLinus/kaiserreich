@@ -407,7 +407,7 @@
     {#if ladefehler}<Hinweis art="fehler">{ladefehler}</Hinweis>{/if}
     {#if ohneSchluessel}
       <Hinweis art="warnung">Trage zuerst einen Schlüssel ein.</Hinweis>
-      <div><Knopf onclick={zumSchluessel}>Zu „KI: Zugang und Kosten“</Knopf></div>
+      <div><Knopf onclick={zumSchluessel}>Zu Schlüssel und Kosten</Knopf></div>
     {/if}
     {#if vorschau}
       {@const v = vorschau}
@@ -433,7 +433,7 @@
         {#if v.laeuft_anderswo?.length}{@const a = v.laeuft_anderswo[0]}<div class="vorschau" class:alt={laedt}><Hinweis art="warnung">Derselbe Auftrag läuft schon auf einem anderen PC{a.geraet ? `: ${a.geraet}` : ""}. Er begann am {zeitpunkt(a.begonnen)}. Startest du ihn hier noch einmal, kostet er auch noch einmal.</Hinweis></div>{/if}
         {#if v.hindernis}<div class="vorschau" class:alt={laedt}><Hinweis art="warnung">{v.hindernis}</Hinweis></div>{/if}
         <p class="vorschau" class:alt={laedt} data-testid="kivorschau">
-          Geht an {v.anbieter} ({modellname(v.modell)}): {v.artikel.length ? `${v.artikel.length} Artikel, davon ${v.mit_geheimem || "keiner"} mit Geheimem` : "kein Artikel"}{v.bilder ? `${v.artikel.length ? "," : ""} und ${mehrzahl(v.bilder, "Bild", "Bilder")}` : ""}, höchstens {inDollar(v.hoechstens)}.
+          Geht an {v.anbieter} ({modellname(v.modell)}): {v.artikel.length ? `${v.artikel.length} Artikel, davon ${v.mit_geheimem || "keiner"} mit Geheimem` : "kein Artikel"}{v.bilder ? `${v.artikel.length ? "," : ""} und ${mehrzahl(v.bilder, "Bild", "Bilder")}` : ""}, höchstens {inDollar(v.hoechstens)}{v.reaktion ? `, dazu höchstens ${inDollar(v.reaktion)} für die Reaktionen der Figur` : ""}.
         </p>
       {/if}
       <div class="knoepfe">

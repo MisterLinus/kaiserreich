@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::ablage;
 use crate::artikel::kopf::jetzt;
@@ -24,20 +25,191 @@ pub const ORDNER: &str = "lese-ecke";
 /// Der Nutzer der Adminversion.
 pub const ADMIN: &str = "admin";
 
+/// Angaben, die diese Version nicht kennt (0.5.7). Sie bleiben beim Speichern
+/// erhalten, damit eine ältere App nichts löscht, was eine neuere angelegt hat.
+/// Leere Werte fallen weg, denn TOML kennt sie nicht.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Weitere(pub BTreeMap<String, Value>);
+
+impl Weitere {
+    fn ist_leer(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Verweise in Notizen und Texten stehen als `[[Titel|kennung]]` (0.5.7).
+/// Liefert zu jedem Stück Text den Verweis, der darauf folgt.
+fn stuecke(text: &str) -> Vec<(&str, Option<(&str, &str)>)> {
+    let mut aus = Vec::new();
+    let (mut rest, mut ab) = (text, 0);
+    while let Some(i) = rest[ab..].find("[[").map(|i| i + ab) {
+        let Some(ende) = rest[i..].find("]]").map(|j| i + j) else { break };
+        match rest[i + 2..ende].rsplit_once('|') {
+            Some((titel, k)) if !titel.contains("[[") && Kennung::parse(k).is_ok() => {
+                aus.push((&rest[..i], Some((titel, k))));
+                rest = &rest[ende + 2..];
+                ab = 0;
+            }
+            _ => ab = i + 2,
+        }
+    }
+    aus.push((rest, None));
+    aus
+}
+
+/// Die Artikel, auf die ein Text verweist.
+pub fn verweise(text: &str) -> Vec<String> {
+    stuecke(text).into_iter().filter_map(|(_, v)| v.map(|(_, k)| k.to_string())).collect()
+}
+
+/// Der Text, wie man ihn liest: Statt der Verweise stehen ihre Titel da.
+pub fn lesbar(text: &str) -> String {
+    stuecke(text).into_iter().flat_map(|(t, v)| [t, v.map_or("", |(titel, _)| titel)]).collect()
+}
+
+impl<'de> Deserialize<'de> for Weitere {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        fn ohne_leere(w: Value) -> Option<Value> {
+            match w {
+                Value::Null => None,
+                Value::Array(a) => Some(Value::Array(a.into_iter().filter_map(ohne_leere).collect())),
+                Value::Object(o) => Some(Value::Object(o.into_iter().filter_map(|(k, w)| Some((k, ohne_leere(w)?))).collect())),
+                w => Some(w),
+            }
+        }
+        let alle = BTreeMap::<String, Value>::deserialize(d)?;
+        Ok(Self(alle.into_iter().filter_map(|(k, w)| Some((k, ohne_leere(w)?))).collect()))
+    }
+}
+
+/// Ein Baustein der Lese-Ecke oder der Startseite des Wikis (0.5.7). Art,
+/// Breite und Darstellung sind Text: Was eine neuere Version dazu erfindet,
+/// macht die Datei hier nicht unlesbar.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Baustein {
+    pub id: String,
+    /// `favoriten`, `ordner` (alle), `ordnerinhalt` (einer), `notizen`,
+    /// `spitznamen`, `zuletzt`, `oft`, `neu` oder `text`.
+    pub art: String,
+    /// `ganz`, sonst halb.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub breite: String,
+    /// `klein` oder `gross` für Kacheln, sonst eine Liste.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub darstellung: String,
+    /// So viele Einträge höchstens, 0 heißt alle.
+    #[serde(skip_serializing_if = "ist_null")]
+    pub anzahl: u32,
+    /// Eigene Überschrift, leer für die übliche.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub titel: String,
+    /// Eingeklappt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub zu: bool,
+    /// Der Name des Ordners bei `ordnerinhalt`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ordner: String,
+    /// Der Inhalt bei `text`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(flatten)]
+    pub weitere: Weitere,
+}
+
+fn ist_null(n: &u32) -> bool {
+    *n == 0
+}
+
+/// So viele Bausteine hat eine Seite höchstens.
+pub const HOECHSTENS_BAUSTEINE: usize = 12;
+
+fn saubere_bausteine(liste: &mut Vec<Baustein>) {
+    let kuerze = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
+    let mut gesehen: Vec<String> = Vec::new();
+    liste.retain_mut(|b| {
+        b.titel = kuerze(&b.titel, 80);
+        b.text = kuerze(&b.text, 4000);
+        b.ordner = b.ordner.trim().to_string();
+        // Jeden Baustein gibt es einmal, nur Texte und verschiedene Ordner mehrfach.
+        if b.id.trim().is_empty() || gesehen.contains(&b.id) {
+            b.id = Kennung::neu().als_str().to_string();
+        }
+        let schluessel = match b.art.as_str() {
+            "text" => b.id.clone(),
+            "ordnerinhalt" => format!("ordnerinhalt:{}", grundform(&b.ordner)),
+            art => format!("art:{art}"),
+        };
+        !b.art.is_empty() && !gesehen.contains(&schluessel) && {
+            gesehen.push(schluessel);
+            gesehen.push(b.id.clone());
+            true
+        }
+    });
+    liste.truncate(HOECHSTENS_BAUSTEINE);
+}
+
 /// Ein eigener Ordner mit Artikeln.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Leseordner {
     pub name: String,
     /// Nur für eine Weile, etwa für einen Spielabend; lässt sich mit einem
     /// Klick auflösen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub voruebergehend: bool,
+    /// Der Name des Ordners, in dem dieser liegt (0.5.1). Ältere Versionen
+    /// kennen die Angabe nicht; speichern sie, stehen alle Ordner wieder auf
+    /// einer Ebene.
+    #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
+    pub darin: Option<String>,
     #[serde(default)]
     pub artikel: Vec<String>,
+    /// Wie der Ordner aussieht (0.5.7): Farbe und Symbol des Zeichens.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub farbe: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub symbol: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub beschreibung: String,
+    /// Der Artikel im Ordner, dessen Bild ihn schmückt.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub titelbild: String,
+    /// `name` oder `geaendert`, sonst die eigene Reihenfolge.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sortierung: String,
+    /// `liste`, sonst Kacheln.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ansicht: String,
+    #[serde(flatten)]
+    pub weitere: Weitere,
+}
+
+/// Bringt die Verschachtelung in Ordnung: Jeder Ordner liegt höchstens in
+/// einem, den es gibt, und nie in sich selbst, auch nicht über Umwege. Was
+/// nicht stimmt, rückt auf die oberste Ebene, damit nichts unsichtbar wird.
+pub fn ordne_ebenen(ordner: &mut [Leseordner]) {
+    let namen: BTreeMap<String, String> = ordner.iter().map(|o| (grundform(&o.name), o.name.clone())).collect();
+    for o in ordner.iter_mut() {
+        o.darin = o.darin.take().and_then(|d| namen.get(&grundform(d.trim())).cloned());
+    }
+    for i in 0..ordner.len() {
+        let mut gesehen = vec![grundform(&ordner[i].name)];
+        let mut oben = ordner[i].darin.clone();
+        while let Some(d) = oben {
+            let g = grundform(&d);
+            if gesehen.contains(&g) {
+                ordner[i].darin = None;
+                break;
+            }
+            oben = ordner.iter().find(|o| grundform(&o.name) == g).and_then(|o| o.darin.clone());
+            gesehen.push(g);
+        }
+    }
 }
 
 /// Eine eigene Notiz zu einem Artikel. Ein Artikel kann beliebig viele haben.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Notiz {
     /// Feste Kennung der Notiz; fehlt sie, vergibt die App eine.
     #[serde(default)]
@@ -57,6 +229,11 @@ pub struct Notiz {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fuer_admin: bool,
     pub geaendert: Timestamp,
+    /// Steht in der Lese-Ecke immer oben (0.5.7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oben: bool,
+    #[serde(flatten)]
+    pub weitere: Weitere,
 }
 
 /// Alles, was in der Lese-Ecke eines Nutzers liegt.
@@ -73,6 +250,22 @@ pub struct LeseEcke {
     pub ordner: Vec<Leseordner>,
     #[serde(default, rename = "notiz", skip_serializing_if = "Vec::is_empty")]
     pub notizen: Vec<Notiz>,
+    /// Die eigenen Kommentare eines Spielers (0.5.3). Ändern lassen sie sich
+    /// nur über [`Arbeitsbereich::merke_eigenen_kommentar`].
+    #[serde(default, rename = "kommentar", skip_serializing_if = "Vec::is_empty")]
+    pub kommentare: Vec<crate::kommentare::Eigener>,
+    /// Die eigene Anordnung der Lese-Ecke (0.5.7). Fehlt sie, gilt die übliche.
+    #[serde(default, rename = "baustein", skip_serializing_if = "Option::is_none")]
+    pub bausteine: Option<Vec<Baustein>>,
+    /// Die eigenen Bausteine auf der Startseite des Wikis.
+    #[serde(default, rename = "startbaustein", skip_serializing_if = "Option::is_none")]
+    pub startbausteine: Option<Vec<Baustein>>,
+    /// Was der Nutzer fürs Lesen in dieser Welt eingestellt hat (0.5.7), etwa
+    /// Schriftgröße und Sortierung. Steht hier, damit es mit ihm reist.
+    #[serde(default, skip_serializing_if = "Weitere::ist_leer")]
+    pub lesen: Weitere,
+    #[serde(flatten)]
+    pub weitere: Weitere,
 }
 
 fn formatversion() -> u32 {
@@ -81,7 +274,7 @@ fn formatversion() -> u32 {
 
 impl Default for LeseEcke {
     fn default() -> Self {
-        Self { formatversion: FORMATVERSION, favoriten: Vec::new(), spitznamen: BTreeMap::new(), ordner: Vec::new(), notizen: Vec::new() }
+        Self { formatversion: FORMATVERSION, favoriten: Vec::new(), spitznamen: BTreeMap::new(), ordner: Vec::new(), notizen: Vec::new(), kommentare: Vec::new(), bausteine: None, startbausteine: None, lesen: Weitere::default(), weitere: Weitere::default() }
     }
 }
 
@@ -98,7 +291,7 @@ impl LeseEcke {
     pub fn notizen_je_artikel(&self) -> BTreeMap<String, Vec<String>> {
         let mut aus: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for n in self.notizen.iter().filter(|n| !n.artikel.is_empty()) {
-            aus.entry(n.artikel.clone()).or_default().push(n.text.clone());
+            aus.entry(n.artikel.clone()).or_default().push(lesbar(&n.text));
         }
         aus
     }
@@ -127,6 +320,17 @@ impl LeseEcke {
                 true
             }
         });
+        ordne_ebenen(&mut self.ordner);
+        for o in &mut self.ordner {
+            o.beschreibung = o.beschreibung.trim().chars().take(300).collect();
+            // Ein Titelbild kommt nur aus dem Ordner selbst.
+            if !o.artikel.contains(&o.titelbild) {
+                o.titelbild.clear();
+            }
+        }
+        for liste in [&mut self.bausteine, &mut self.startbausteine].into_iter().flatten() {
+            saubere_bausteine(liste);
+        }
         let mut notizen: Vec<Notiz> = Vec::new();
         for mut n in std::mem::take(&mut self.notizen) {
             n.text = n.text.trim().to_string();
@@ -149,6 +353,7 @@ impl LeseEcke {
             notizen.push(n);
         }
         self.notizen = notizen;
+        self.kommentare = vorher.kommentare.clone();
         self
     }
 }
@@ -182,6 +387,17 @@ impl Arbeitsbereich {
         Ok(ecke)
     }
 
+    /// Speichert, was ein Fenster aus dem Stand `vorher` gemacht hat. Haben ein
+    /// anderes Fenster oder die Cloud inzwischen etwas geändert, bleibt beides:
+    /// Sonst löschte ein Fenster still die Notiz aus dem anderen.
+    pub fn aendere_lese_ecke(&self, nutzer: &str, vorher: &LeseEcke, ecke: LeseEcke) -> Ergebnis<LeseEcke> {
+        let jetzt = self.lese_ecke(nutzer)?;
+        // Kommentare ändert das Fenster hier nie.
+        let vorher = LeseEcke { formatversion: jetzt.formatversion, kommentare: jetzt.kommentare.clone(), ..vorher.clone() };
+        let ecke = if vorher == jetzt { ecke } else { crate::cloud::ecke(&vorher, &ecke, &jetzt) };
+        self.speichere_lese_ecke(nutzer, ecke)
+    }
+
     /// Schreibt eine Lese-Ecke, wie sie aus der Cloud kommt (Schritt 12e):
     /// Die Zeitpunkte der Notizen bleiben, wie sie sind. Leer löscht die Datei.
     pub fn schreibe_lese_ecke(&self, nutzer: &str, ecke: &LeseEcke) -> Ergebnis<()> {
@@ -209,6 +425,9 @@ pub struct Leseansicht {
     #[serde(flatten)]
     pub ecke: LeseEcke,
     pub artikel: BTreeMap<String, Kurz>,
+    /// Die Schlagworte der Artikel in Ordnern, für den Filter ihrer Seite
+    /// (0.5.1); nur die, die der Betrachter sehen darf.
+    pub schlagworte: BTreeMap<String, Vec<String>>,
     /// Die Namen der Präsentationen, zu deren Folien es Notizen gibt.
     pub praesentationen: BTreeMap<String, String>,
 }
@@ -232,7 +451,132 @@ impl Wiki<'_> {
             .chain(ecke.ordner.iter().flat_map(|o| &o.artikel))
             .chain(ecke.notizen.iter().map(|n| &n.artikel).filter(|k| !k.is_empty()))
             .chain(ecke.spitznamen.keys());
+        let texte = ecke.notizen.iter().map(|n| &n.text).chain([&ecke.bausteine, &ecke.startbausteine].into_iter().flatten().flatten().map(|b| &b.text));
+        let genannt: Vec<String> = texte.flat_map(|t| verweise(t)).collect();
+        let kennungen = kennungen.chain(&genannt);
         let artikel = kennungen.filter_map(|k| self.verzeichnis.finde_str(k).map(|e| (k.clone(), self.kurz(e)))).collect();
-        Leseansicht { ecke, artikel, praesentationen: BTreeMap::new() }
+        let schlagworte = ecke
+            .ordner
+            .iter()
+            .flat_map(|o| &o.artikel)
+            .filter_map(|k| self.verzeichnis.finde_str(k).map(|e| (k.clone(), e.such.schlagworte.clone())))
+            .filter(|(_, s)| !s.is_empty())
+            .collect();
+        Leseansicht { ecke, artikel, schlagworte, praesentationen: BTreeMap::new() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ordner(name: &str, darin: Option<&str>) -> Leseordner {
+        Leseordner { name: name.into(), voruebergehend: false, darin: darin.map(Into::into), artikel: vec!["hafen0001".into()], ..Leseordner::default() }
+    }
+
+    #[test]
+    fn ordner_liegen_nie_in_sich_selbst_und_nie_im_leeren() {
+        let ecke = LeseEcke {
+            ordner: vec![ordner("A", Some("c")), ordner("B", Some("A")), ordner("C", Some("B")), ordner("D", Some("D")), ordner("E", Some("weg")), ordner("F", Some(" e"))],
+            ..LeseEcke::default()
+        }
+        .bereinigt(&LeseEcke::default());
+        let ebenen: Vec<_> = ecke.ordner.iter().map(|o| (o.name.as_str(), o.darin.as_deref())).collect();
+        assert_eq!(ebenen, [("A", None), ("B", Some("A")), ("C", Some("B")), ("D", None), ("E", None), ("F", Some("E"))]);
+        assert!(ecke.ordner.iter().all(|o| o.artikel.len() == 1));
+    }
+
+    #[test]
+    fn zwei_fenster_loeschen_sich_keine_notiz() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::datenordner::Datenordner::neu(tmp.path().to_path_buf());
+        let b = d.lege_arbeitsbereich_an("Probe", crate::datenordner::Art::Welt).unwrap();
+        let notiz = |text: &str| Notiz { id: String::new(), artikel: "hafen0001".into(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin: false, geaendert: jetzt(), ..Notiz::default() };
+        let texte = |e: &LeseEcke| e.notizen.iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        let anfang = b.aendere_lese_ecke(ADMIN, &LeseEcke::default(), LeseEcke { notizen: vec![notiz("Alt")], ..LeseEcke::default() }).unwrap();
+
+        // Fenster 1 schreibt eine Notiz, Fenster 2 kennt sie nicht und merkt einen Artikel.
+        let mut eins = anfang.clone();
+        eins.notizen.push(notiz("Aus Fenster 1"));
+        b.aendere_lese_ecke(ADMIN, &anfang, eins).unwrap();
+        let zwei = LeseEcke { favoriten: vec!["hafen0001".into()], ..anfang.clone() };
+        let stand = b.aendere_lese_ecke(ADMIN, &anfang, zwei).unwrap();
+        assert_eq!(texte(&stand), ["Alt", "Aus Fenster 1"]);
+        assert_eq!(stand.favoriten, ["hafen0001"]);
+
+        // Was ein Fenster selbst löscht, ist weg, auch wenn es veraltet ist.
+        let stand = b.aendere_lese_ecke(ADMIN, &anfang, LeseEcke { notizen: Vec::new(), ..anfang.clone() }).unwrap();
+        assert_eq!(texte(&stand), ["Aus Fenster 1"]);
+        assert_eq!(b.lese_ecke(ADMIN).unwrap(), stand);
+    }
+
+    /// So liest und schreibt 0.5.0: ohne die Angabe „in“.
+    #[derive(Serialize, Deserialize)]
+    struct AlterOrdner {
+        name: String,
+        #[serde(default)]
+        artikel: Vec<String>,
+    }
+    #[derive(Serialize, Deserialize)]
+    struct AlteEcke {
+        formatversion: u32,
+        ordner: Vec<AlterOrdner>,
+    }
+
+    #[test]
+    fn eine_aeltere_version_verliert_nur_die_ebenen() {
+        let neu = LeseEcke { ordner: vec![ordner("A", None), ordner("B", Some("A"))], ..LeseEcke::default() };
+        let alt: AlteEcke = toml::from_str(&toml::to_string(&neu).unwrap()).unwrap();
+        let zurueck: LeseEcke = toml::from_str(&toml::to_string(&alt).unwrap()).unwrap();
+        assert_eq!(zurueck.ordner, vec![ordner("A", None), ordner("B", None)]);
+    }
+
+    #[test]
+    fn bausteine_ordner_und_unbekanntes_ueberstehen_das_speichern() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = crate::datenordner::Datenordner::neu(tmp.path().to_path_buf()).lege_arbeitsbereich_an("Probe", crate::datenordner::Art::Welt).unwrap();
+        std::fs::create_dir_all(b.ordner.join(ORDNER)).unwrap();
+        // So könnte eine neuere Version schreiben.
+        let datei = b.ordner.join(ORDNER).join("admin.toml");
+        std::fs::write(&datei, "formatversion = 1\nzukunft = \"bleibt\"\n[[ordner]]\nname = \"Abend\"\nartikel = [\"hafen0001\"]\nfarbe = \"#aa3300\"\nsymbol = \"stern\"\ntitelbild = \"hafen0001\"\nduft = 7\n[ordner.tiefer]\nwert = true\n[[notiz]]\nid = \"n1\"\ntext = \"Hallo\"\ngeaendert = \"2026-12-20T10:00:00Z\"\noben = true\nlaut = 3\n[[baustein]]\nid = \"b1\"\nart = \"kristallkugel\"\nbreite = \"drittel\"\nglanz = \"matt\"\n").unwrap();
+        let mut e = b.lese_ecke(ADMIN).unwrap();
+        assert!(e.notizen[0].oben);
+        e.favoriten.push("hafen0001".into());
+        // Der Weg über die Oberfläche ist JSON.
+        let e: LeseEcke = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        b.speichere_lese_ecke(ADMIN, e.clone()).unwrap();
+        let da = b.lese_ecke(ADMIN).unwrap();
+        assert_eq!(da, e, "nichts geht verloren");
+        assert_eq!(da.weitere.0["zukunft"], "bleibt");
+        assert_eq!((&da.ordner[0].weitere.0["duft"], &da.ordner[0].weitere.0["tiefer"]["wert"]), (&Value::from(7), &Value::from(true)));
+        assert_eq!(da.bausteine.as_ref().unwrap()[0].weitere.0["glanz"], "matt");
+        // Ein leerer Wert, den TOML nicht kennt, hält das Speichern nicht auf.
+        let mut j = serde_json::to_value(&da).unwrap();
+        j["leer"] = Value::Null;
+        b.speichere_lese_ecke(ADMIN, serde_json::from_value(j).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn verweise_in_notizen_werden_gefunden_und_lesbar() {
+        let t = "Frag [[Der [alte] Müller|hafen0001]] nach [[nichts]] und [[Burg|x y]], dann [[Tor|berta0001]].";
+        assert_eq!(verweise(t), ["hafen0001", "berta0001"]);
+        assert_eq!(lesbar(t), "Frag Der [alte] Müller nach [[nichts]] und [[Burg|x y]], dann Tor.");
+        assert_eq!(lesbar("ä [[ offen [[Tor|berta0001]]"), "ä [[ offen Tor");
+        assert_eq!(lesbar("[["), "[[");
+    }
+
+    #[test]
+    fn bausteine_werden_bereinigt_und_eine_leere_anordnung_bleibt_leer() {
+        let art = |art: &str| Baustein { art: art.into(), ..Baustein::default() };
+        let ordner = |o: &str| Baustein { ordner: o.into(), ..art("ordnerinhalt") };
+        let e = LeseEcke { bausteine: Some(vec![art("favoriten"), art("favoriten"), ordner("A"), ordner(" a "), ordner("B"), art("text"), art("text"), art("")]), startbausteine: Some(Vec::new()), ..LeseEcke::default() };
+        let e = e.bereinigt(&LeseEcke::default());
+        let arten: Vec<_> = e.bausteine.as_ref().unwrap().iter().map(|b| b.art.as_str()).collect();
+        assert_eq!(arten, ["favoriten", "ordnerinhalt", "ordnerinhalt", "text", "text"]);
+        let text = toml::to_string(&e).unwrap();
+        let wieder: LeseEcke = toml::from_str(&text).unwrap();
+        assert_eq!(wieder.startbausteine, Some(Vec::new()), "alles ausgeblendet ist etwas anderes als die übliche Anordnung");
+        let viele = LeseEcke { bausteine: Some(vec![art("text"); 30]), ..LeseEcke::default() }.bereinigt(&LeseEcke::default());
+        assert_eq!(viele.bausteine.unwrap().len(), HOECHSTENS_BAUSTEINE);
     }
 }

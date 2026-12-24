@@ -11,8 +11,11 @@
   import { fehlertext, ladeSuchfilter, LEERE_SUCHE, merkmaleLeer, sucheImWiki, type Merkmale, type Sichtfilter, type Suchfilter, type Suchtreffer, type Suchumfang } from "../lib/kern";
   import { aendereWiki, artikelseite, ladeUebersicht, suchvorlage, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
   import { untrack } from "svelte";
+  import { seitengedaechtnis } from "../lib/ort";
   import { holeZustand } from "../lib/zustand.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
+  import Sammelordner from "../ansichten/Sammelordner.svelte";
+  import { gemeint } from "../lib/mehrfach";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
   let { bereich, anfangstext }: { bereich: string; anfangstext: string } = $props();
@@ -55,6 +58,24 @@
       suchvorlage.suche = null;
     });
   });
+
+  // Wer aus einem Treffer zurückkommt, findet seine Suche wieder (0.5.3).
+  type Stand = { text: string; umfang: Suchumfang; kategorie: string; unter: string; tags: string[]; sicht: Sichtfilter; feld: string; wert: string; merkmale: Merkmale; alleBereiche: boolean };
+  const gedaechtnis = seitengedaechtnis<Stand>(z.flaeche, "suche");
+  const frueher = gedaechtnis.alt;
+  if (frueher && !suchvorlage.suche) {
+    text = frueher.text;
+    umfang = frueher.umfang;
+    kategorie = frueher.kategorie;
+    unter = frueher.unter;
+    tags = frueher.tags;
+    sicht = frueher.sicht;
+    feld = frueher.feld;
+    wert = frueher.wert;
+    merkmale = frueher.merkmale;
+    alleBereiche = frueher.alleBereiche;
+  }
+  $effect(() => gedaechtnis.merke($state.snapshot({ text, umfang, kategorie, unter, tags, sicht, feld, wert, merkmale, alleBereiche }) as Stand));
 
   // ---------- Suche merken (C-03) ----------
 
@@ -207,11 +228,25 @@
   /** Nach dem Löschen und beim Rückgängig: gleiche Suche noch einmal. */
   let runde = $state(0);
 
-  function kreuze(t: Suchtreffer, an: boolean) {
+  const schluessel = (t: Suchtreffer) => `${t.bereich}:${t.artikel.kennung}`;
+  /** Der zuletzt angeklickte Treffer, für „bis hierher“ mit der Umschalttaste (0.5.7). */
+  let zuletzt: string | null = null;
+  const alleHier = $derived(treffer.length > 0 && treffer.every((t) => gewaehlt[schluessel(t)]));
+  /** Ein Ordner gehört zu einem Arbeitsbereich: Aus zweien zugleich geht es nicht. */
+  const ausBereichen = $derived([...new Set(Object.values(gewaehlt).map((t) => t.bereich))]);
+  function kreuzeAlle(welche: Suchtreffer[], an: boolean) {
     const neu = { ...gewaehlt };
-    if (an) neu[`${t.bereich}:${t.artikel.kennung}`] = t;
-    else delete neu[`${t.bereich}:${t.artikel.kennung}`];
+    for (const t of welche) {
+      if (an) neu[schluessel(t)] = t;
+      else delete neu[schluessel(t)];
+    }
     gewaehlt = neu;
+  }
+  function kreuze(t: Suchtreffer, e: MouseEvent) {
+    const an = !gewaehlt[schluessel(t)];
+    const welche = gemeint(treffer.map(schluessel), zuletzt, schluessel(t), e.shiftKey);
+    kreuzeAlle(treffer.filter((x) => welche.includes(schluessel(x))), an);
+    zuletzt = schluessel(t);
   }
 
   async function wirfGewaehlteWeg() {
@@ -346,11 +381,18 @@
     {:else}
       <div class="zeile">
         <p class="zahl" role="status">{gesamt === 1 ? "1 Treffer" : `${zahl(gesamt)} Treffer`}</p>
-        {#if z.darfVerwalten && treffer.length}
-          <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={() => ((auswaehlen = !auswaehlen), (gewaehlt = {}))}>Auswählen</Knopf>
+        {#if treffer.length}
+          <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={() => ((auswaehlen = !auswaehlen), (gewaehlt = {}), (zuletzt = null))}>Auswählen</Knopf>
           {#if auswaehlen}
             <span class="leise">{anzahlGewaehlt === 1 ? "1 Artikel" : `${anzahlGewaehlt} Artikel`} gewählt.</span>
-            <Knopf art="gefahr" disabled={anzahlGewaehlt === 0} onclick={() => (wegfrage = Object.values(gewaehlt))}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
+            <Knopf art="still" onclick={() => kreuzeAlle(treffer, !alleHier)}>{alleHier ? "Keinen auf dieser Seite" : "Alle auf dieser Seite"}</Knopf>
+            <span class="leise klein">Umschalt und Klick wählt alles bis dorthin.</span>
+            {#if ausBereichen.length > 1}
+              <span class="leise klein">In einen Ordner lassen sich nur Artikel aus einem Arbeitsbereich zugleich legen.</span>
+            {:else}
+              {#key ausBereichen[0] ?? bereich}<Sammelordner bereich={ausBereichen[0] ?? bereich} artikel={Object.values(gewaehlt).map((t) => t.artikel.kennung)} onfertig={() => (gewaehlt = {})} />{/key}
+            {/if}
+            {#if z.darfVerwalten}<Knopf art="gefahr" disabled={anzahlGewaehlt === 0} onclick={() => (wegfrage = Object.values(gewaehlt))}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>{/if}
           {/if}
         {/if}
       </div>
@@ -362,7 +404,7 @@
           <li>
             {#if auswaehlen}
               <label class="haken"
-                ><input type="checkbox" checked={!!gewaehlt[`${t.bereich}:${t.artikel.kennung}`]} onchange={(e) => kreuze(t, e.currentTarget.checked)} />
+                ><input type="checkbox" checked={!!gewaehlt[`${t.bereich}:${t.artikel.kennung}`]} onclick={(e) => kreuze(t, e)} />
                 <span class="unsichtbar">{t.artikel.titel} auswählen</span></label
               >
             {/if}

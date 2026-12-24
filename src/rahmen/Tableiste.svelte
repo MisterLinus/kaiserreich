@@ -106,6 +106,7 @@
       {@const titel = seitentitel(tab.seite, z.bereiche, z.mitKi)}
       <div
         class="tab"
+        class:angeheftet={tab.angeheftet}
         class:aktiv={tab.nr === bereich.aktiv}
         class:zieht={zug?.laeuft && zug.nr === tab.nr}
         class:davor={fallstelle === stelle}
@@ -128,14 +129,30 @@
         >
           {titel}
         </button>
-        <button type="button" class="zu" aria-label={`Tab „${titel}“ schließen`} title={tipp("tab.schliessen", "Tab schließen")} onclick={() => f.schliesse(index, tab.nr)}>
-          <Zeichen name="schliessen" />
-        </button>
+        {#if tab.angeheftet}
+          <button type="button" class="zu nadel" aria-label={`Tab „${titel}“ lösen`} title="Angeheftet. Klick löst den Tab wieder." onclick={() => f.hefte(index, tab.nr)}>
+            <Zeichen name="nadel" />
+          </button>
+        {:else}
+          <button type="button" class="zu" aria-label={`Tab „${titel}“ schließen`} title={tipp("tab.schliessen", "Tab schließen")} onclick={() => f.schliesse(index, tab.nr)}>
+            <Zeichen name="schliessen" />
+          </button>
+        {/if}
       </div>
     {/each}
   </div>
 
   <div class="knoepfe">
+    <button
+      type="button"
+      class="schmal"
+      aria-label="Geschlossenen Tab wieder öffnen"
+      title={tipp("tab.wiederoeffnen", f.geschlossen.length ? `„${seitentitel(f.geschlossen[f.geschlossen.length - 1].tab.seite, z.bereiche, z.mitKi)}“ wieder öffnen` : "Geschlossenen Tab wieder öffnen")}
+      disabled={f.geschlossen.length === 0}
+      onclick={() => f.oeffneGeschlossenen()}
+    >
+      <Zeichen name="tabzurueck" />
+    </button>
     <button type="button" aria-label="Neuer Tab" title={tipp("tab.neu", "Neuer Tab")} onclick={() => f.oeffne("start", index)}>
       <Zeichen name="plus" />
     </button>
@@ -202,6 +219,13 @@
     color: var(--text);
     box-shadow: inset 0 -2px 0 var(--akzent);
   }
+  .tab.angeheftet {
+    flex-basis: 10rem;
+  }
+  .nadel {
+    color: var(--akzent);
+    opacity: 1;
+  }
   .tab.zieht {
     opacity: 0.5;
   }
@@ -255,6 +279,14 @@
   }
   .knoepfe button {
     min-width: var(--ziel);
+  }
+  .knoepfe .schmal {
+    min-width: 2rem;
+  }
+  @media (pointer: coarse) {
+    .knoepfe .schmal {
+      min-width: var(--ziel);
+    }
   }
   .knoepfe button:disabled {
     opacity: 0.35;

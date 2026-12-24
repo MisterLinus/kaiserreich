@@ -133,7 +133,7 @@ describe("Wer den Schalter der KI sieht", () => {
     await screen.findByRole("switch", { name: /KI benutzen/ });
     // Fällt die Kategorie weg, während sie offen ist, bleibt keine leere Seite.
     z.kischalter = null;
-    await waitFor(() => expect(mit.container.querySelector('[data-kategorie="allgemeines"]')!.getAttribute("aria-selected") ?? "true").toBe("true"));
+    await waitFor(() => expect(mit.container.querySelector('[data-kategorie="aussehen"]')!.getAttribute("aria-current")).toBe("page"));
     expect(screen.queryByRole("switch", { name: /KI benutzen/ })).toBeNull();
   });
 });
@@ -247,12 +247,17 @@ describe("Der gemeinsame Zähler", () => {
     render(KiKarte, { schalter: an });
     await screen.findByText("Dein Server ist nicht erreichbar.");
     expect(screen.queryByTestId("ki-frei")).toBeNull();
+    // Ohne den Zähler geht nichts hinaus: Der Knopf ist grau und sagt, warum.
+    const senden = screen.getByRole("button", { name: "Testfrage senden" }) as HTMLButtonElement;
+    expect(senden.disabled).toBe(true);
+    screen.getByText(/Ohne ihn startet kein Auftrag/);
     // Das leere, gesperrte Feld sagt, wo sein Wert steht.
     expect(feld(/Limit im Monat für alle PCs/).placeholder).toBe("Steht auf dem Server");
     vi.mocked(kern.ladeKizaehler).mockResolvedValue(beide);
     await fireEvent.click(screen.getByRole("button", { name: "Aktualisieren" }));
     expect(await text("ki-frei")).toContain("28,00");
     expect(screen.queryByText("Dein Server ist nicht erreichbar.")).toBeNull();
+    expect(senden.disabled).toBe(false);
   });
 
   it("stellt das Monatslimit auf dem Server und das je Auftrag hier", async () => {

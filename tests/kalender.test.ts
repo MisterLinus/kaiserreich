@@ -213,6 +213,36 @@ describe("Kalender bearbeiten", () => {
     expect(screen.getByRole("button", { name: "Rückgängig" })).toBeTruthy();
   });
 
+  it("überschreibt einen Kalender nicht still, den ein anderes Fenster inzwischen geändert hat (0.5.1)", async () => {
+    kern.speichereKalender.mockReset().mockResolvedValue({ gespeichert: true, betroffen: [] });
+    render(MitSeite, { zustand: zustand(), seite: "kalender:bereich1:grund0001" });
+    await screen.findByRole("spinbutton", { name: "Tage des 2. Monats" });
+    const da = { kennung: "grund0001", name: "Grundkalender", andere: [], nutzer: 0, regeln };
+    vi.mocked(ladeKalender).mockResolvedValue({ ...da, regeln: { ...regeln, wochentage: ["Neutag"] } });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByText(/Der Kalender wurde inzwischen anderswo geändert/);
+    expect(kern.speichereKalender).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByText("Gespeichert.");
+    expect(kern.speichereKalender).toHaveBeenCalledTimes(1);
+    vi.mocked(ladeKalender).mockResolvedValue(da);
+  });
+
+  it("nimmt mit „Rückgängig“ nicht zurück, was ein anderes Fenster danach gespeichert hat (0.5.1)", async () => {
+    kern.speichereKalender.mockReset().mockResolvedValue({ gespeichert: true, betroffen: [] });
+    const da = { kennung: "grund0001", name: "Grundkalender", andere: [], nutzer: 0, regeln };
+    vi.mocked(ladeKalender).mockResolvedValue(da);
+    render(MitSeite, { zustand: zustand(), seite: "kalender:bereich1:grund0001" });
+    await screen.findByRole("spinbutton", { name: "Tage des 2. Monats" });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByText("Gespeichert.");
+    vi.mocked(ladeKalender).mockResolvedValue({ ...da, regeln: { ...regeln, wochentage: ["Neutag"] } });
+    await fireEvent.click(screen.getByRole("button", { name: "Rückgängig" }));
+    await screen.findByText(/Zurückgenommen ist nichts/);
+    expect(kern.speichereKalender).toHaveBeenCalledTimes(1);
+    vi.mocked(ladeKalender).mockResolvedValue(da);
+  });
+
   it("fragt vor dem Entfernen eines Monats, nennt was mitgeht, und alles dahinter rückt vor (0.4.9)", async () => {
     kern.speichereKalender.mockReset().mockResolvedValue({ gespeichert: true, betroffen: [] });
     vi.mocked(ladeKalender).mockResolvedValue({

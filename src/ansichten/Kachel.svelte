@@ -3,6 +3,7 @@
   // auf einer Fläche. Fehlt das Bild, steht das Platzhalterbild der
   // Kategorie da. Stand und Sichtbarkeit stehen als Wort und Farbe darauf.
   import Zeichen from "../design/Zeichen.svelte";
+  import Kachelmenue from "./Kachelmenue.svelte";
   import aufgeloest from "../design/wiki/bilder/siegel-aufgeloest.webp";
   import ausgeloescht from "../design/wiki/bilder/siegel-ausgeloescht.webp";
   import vergangenheit from "../design/wiki/bilder/siegel-vergangenheit.webp";
@@ -26,7 +27,7 @@
     /** Im Auswählmodus öffnet ein Klick den Artikel nicht. */
     gesperrt?: boolean;
     /** Statt zu öffnen: was ein Klick im Auswählmodus tut. */
-    onwahl?: () => void;
+    onwahl?: (ereignis: MouseEvent) => void;
     /** Tote nicht ausgrauen, etwa in „Aus dem Archiv“. */
     ohneTod?: boolean;
   };
@@ -40,12 +41,13 @@
   let kaputt = $state(false);
 
   function gehe(ereignis: MouseEvent) {
-    if (gesperrt) return onwahl?.();
+    if (gesperrt) return onwahl?.(ereignis);
     if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }
 </script>
 
+<div class="huelle">
 <a
   class="kachel"
   class:klein
@@ -91,8 +93,17 @@
     {#if artikel.zeithinweis}<span class="zeithinweis">{artikel.zeithinweis}</span>{/if}
   </span>
 </a>
+<!-- Neben dem Verweis, nicht darin: Ein Klick auf die Punkte öffnet den Artikel nie. -->
+{#if !gesperrt}<Kachelmenue {bereich} kennung={artikel.kennung} titel={artikel.titel} />{/if}
+</div>
 
 <style>
+  .huelle {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
   /* Verstorbene Charaktere stehen grau und blass da. */
   .kachel.tot .bild {
     filter: grayscale(1);
@@ -201,7 +212,8 @@
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
-    padding: var(--abstand-2) var(--abstand-3);
+    /* Rechts bleibt Platz für die drei Punkte. */
+    padding: var(--abstand-2) 2.1rem var(--abstand-2) var(--abstand-3);
     border-top: var(--rahmen) solid var(--rand);
   }
   /* 0.4.1: Der Name steht in einer Zeile, lange Namen kleiner und notfalls

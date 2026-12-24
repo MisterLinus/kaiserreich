@@ -240,7 +240,7 @@ describe("Auftrag geben", () => {
     await screen.findByText(/Trage zuerst einen Schlüssel ein/);
     await screen.findByTestId("kivorschau");
     expect(knopf("Starten").disabled).toBe(true);
-    await fireEvent.click(knopf("Zu „KI: Zugang und Kosten“"));
+    await fireEvent.click(knopf("Zu Schlüssel und Kosten"));
     expect(onschliessen).toHaveBeenCalled();
     expect(z.einstellungenZiel).toBe("ki");
   });

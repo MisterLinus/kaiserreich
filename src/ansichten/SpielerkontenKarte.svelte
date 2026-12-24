@@ -59,7 +59,7 @@
   let neueGruppen = $state<string[]>([]);
   let gruppenname = $state("");
   /** Das Konto, das gerade bearbeitet wird. */
-  let bearbeitet = $state<{ kennung: string; anzeigename: string; gruppen: string[] } | null>(null);
+  let bearbeitet = $state<{ kennung: string; anzeigename: string; gruppen: string[]; vorher: { anzeigename: string; gruppen: string[] } } | null>(null);
   /** Rückfrage vor Reset und Löschen. */
   let frage = $state<{ art: "zuruecksetzen" | "loeschen" | "endgueltig"; konto: Kontoansicht } | null>(null);
 
@@ -246,7 +246,11 @@
     if (!bearbeitet) return;
     const b = bearbeitet;
     tu(async () => {
-      await aendereKonto(b.kennung, b.anzeigename, b.gruppen);
+      // Nur was hier geändert wurde, auf den frischen Stand: Sonst käme ein
+      // Spieler in eine Gruppe zurück, aus der er inzwischen heraus ist.
+      const jetzt = (await ladeKonten()).konten.find((k) => k.kennung === b.kennung) ?? b.vorher;
+      const gruppen = [...jetzt.gruppen.filter((g) => b.gruppen.includes(g) || !b.vorher.gruppen.includes(g)), ...b.gruppen.filter((g) => !b.vorher.gruppen.includes(g) && !jetzt.gruppen.includes(g))];
+      await aendereKonto(b.kennung, b.anzeigename === b.vorher.anzeigename ? jetzt.anzeigename : b.anzeigename, gruppen);
       bearbeitet = null;
     }, "Gespeichert.");
   }
@@ -431,7 +435,7 @@
                     })} disabled={beschaeftigt}>Neuer Einladungslink</Knopf>
               {/if}
               <Knopf art="still" onclick={() => paket(k)} disabled={beschaeftigt || pakete[k.kennung]?.moeglich === false}>Spielerpaket erstellen …</Knopf>
-              <Knopf art="still" onclick={() => (bearbeitet = { kennung: k.kennung, anzeigename: k.anzeigename, gruppen: [...k.gruppen] })} disabled={beschaeftigt}>Bearbeiten</Knopf>
+              <Knopf art="still" onclick={() => (bearbeitet = { kennung: k.kennung, anzeigename: k.anzeigename, gruppen: [...k.gruppen], vorher: { anzeigename: k.anzeigename, gruppen: [...k.gruppen] } })} disabled={beschaeftigt}>Bearbeiten</Knopf>
               <Knopf art="still" onclick={() => schaue(k.anzeigename, { art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Was sieht {k.anzeigename}?</Knopf>
               <Knopf art="still" onclick={() => z.zeigeAls({ art: "konto", kennung: k.kennung })} disabled={beschaeftigt}>Ansehen</Knopf>
               {#if k.status === "gesperrt"}

@@ -2,6 +2,7 @@
   // Die Testansicht (0.4.5, E-043): Die Spielleitung sieht neue Ideen an
   // Beispieldaten, hält fest, was ihr auffällt, und entscheidet. Übernommen
   // wird nichts von selbst.
+  import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -80,6 +81,7 @@
       </Karte>
     {/each}
   {/if}
+  <BausteineKarte />
 {/if}
 
 <style>

@@ -4,9 +4,13 @@
 // Strg+Z zurücknehmen.
 import { anmelderunde, dieseAnmeldung } from "./anmelderunde";
 import { nacheinander, UNVERAENDERT } from "./reihe";
-import { ladeGrosseLeseEcke, ladeLeseEcke, speichereLeseEcke, type Bereichsecke, type LeseEcke, type Leseansicht } from "./kern";
+import { FAVORITEN, legeArtikel, legeOrdner, liesGezogenes, moeglicheZiele, schritt } from "./leseordner";
+import type { Verlauf } from "./verlauf.svelte";
+import { fehlertext, ladeGrosseLeseEcke, ladeLeseEcke, speichereLeseEcke, type Bereichsecke, type LeseEcke, type Leseansicht } from "./kern";
 
 export const leseecken = $state<Record<string, Leseansicht>>({});
+/** Der Ordner, aus dem zuletzt gelesen wurde: für „Vorheriger“ und „Nächster“ am Artikel (0.5.7). */
+export const lesefolge = $state<{ ordner: { bereich: string; name: string } | null }>({ ordner: null });
 const laufend = new Map<string, Promise<Leseansicht>>();
 /** Zählt je Arbeitsbereich jedes Speichern. Eine Antwort von davor ist überholt. */
 const gespeichert = new Map<string, number>();
@@ -49,6 +53,7 @@ export async function ladeAlleLeseecken(): Promise<Bereichsecke[]> {
 /** Vergisst alle Lese-Ecken, wenn die Anmeldung wechselt. Vorher `neueAnmelderunde` rufen. */
 export function vergissLeseecken() {
   for (const k of Object.keys(leseecken)) delete leseecken[k];
+  lesefolge.ordner = null;
   laufend.clear();
 }
 
@@ -68,7 +73,7 @@ function pruefeRunde(runde: number) {
 export function rohe(e: Leseansicht | undefined): LeseEcke {
   if (!e) return {};
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { artikel: _, praesentationen: __, ...rest } = $state.snapshot(e);
+  const { artikel: _, praesentationen: __, schlagworte: ___, ...rest } = $state.snapshot(e);
   return rest;
 }
 
@@ -82,12 +87,58 @@ export function aendereLeseecke(bereich: string, aendern: (e: LeseEcke) => LeseE
     pruefeRunde(runde);
     const vorher = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
     pruefeRunde(runde);
-    const neu = await speichereLeseEcke(bereich, aendern(structuredClone(vorher)));
+    const neu = await speichereLeseEcke(bereich, aendern(structuredClone(vorher)), vorher);
     pruefeRunde(runde);
     uebernimm(bereich, neu);
     danach.set(vorher, rohe(leseecken[bereich]));
     return vorher;
   });
+}
+
+/** Was eine Ansicht dafür vom Zustand der App braucht. */
+interface Meldestelle {
+  verlauf: Verlauf;
+  melde(text: string): void;
+}
+
+/** Ändert die Lese-Ecke so, dass Strg+Z es zurücknimmt, und meldet einen Fehler. Liefert, ob es geklappt hat. */
+export async function merkeAenderung(z: Meldestelle, bereich: string, name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string): Promise<boolean> {
+  const gilt = dieseAnmeldung();
+  try {
+    const vorher = await aendereLeseecke(bereich, aendern);
+    if (!gilt()) return true;
+    z.verlauf.merke({ name, zurueck: () => setzeLeseecke(bereich, vorher), wieder: () => wiederholeLeseecke(bereich, vorher) });
+    if (meldung) z.melde(meldung);
+    return true;
+  } catch (f) {
+    if (gilt()) z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+    return false;
+  }
+}
+
+/**
+ * Legt ab, was die Maus trägt. Ein Artikel kommt in den Ordner `nach` (oder
+ * die Favoriten), auf einem Artikel abgelegt an dessen Stelle; ein Ordner
+ * kommt in den Ordner `nach`, mit `null` auf die oberste Ebene.
+ */
+export function legeAb(z: Meldestelle, bereich: string, ereignis: DragEvent, nach: string | null, auf: string | null = null) {
+  const was = liesGezogenes(ereignis, bereich);
+  if (!was) return;
+  const ecke = rohe(leseecken[bereich]);
+  if ("ordner" in was) {
+    if (nach === was.ordner || nach === FAVORITEN) return;
+    if (nach !== null && !moeglicheZiele(ecke.ordner ?? [], was.ordner).some((x) => x.ordner.name === nach)) return z.melde("Ein Ordner lässt sich nicht in sich selbst legen.");
+    return void merkeAenderung(z, bereich, `Ordner „${was.ordner}“ verschoben`, (e) => legeOrdner(e, was.ordner, nach));
+  }
+  if (nach === null || was.artikel === auf) return;
+  let vor = auf;
+  if (was.von === nach) {
+    if (auf === null) return;
+    // Nach unten gezogen: hinter den Artikel, auf dem er abgelegt wurde.
+    const liste = (nach === FAVORITEN ? ecke.favoriten : ecke.ordner?.find((o) => o.name === nach)?.artikel) ?? [];
+    if (liste.indexOf(was.artikel) < liste.indexOf(auf)) vor = schritt(liste, auf, 1) === undefined ? null : liste[liste.indexOf(auf) + 1];
+  }
+  void merkeAenderung(z, bereich, was.von === nach ? "Reihenfolge geändert" : nach === FAVORITEN ? "Gemerkt" : `In Ordner „${nach}“ gelegt`, (e) => legeArtikel(e, was.artikel, was.von, nach, vor));
 }
 
 type Notiz = NonNullable<LeseEcke["notiz"]>[number];
@@ -115,7 +166,12 @@ function liste<T>(jetzt: T[] = [], von: T[] = [], nach: T[] = [], schluessel: (x
     else if (ziel.has(k)) aus.push(ziel.get(k)!);
   }
   for (const [k, x] of ziel) if (!gesehen.has(k) && !alt.has(k)) aus.push(x);
-  return aus;
+  // Hat seither niemand umgeordnet, gilt auch die Reihenfolge von `nach` (0.5.1).
+  const folge = (l: T[], mit: Map<string, T> | Set<string>) => l.map(schluessel).filter((k) => mit.has(k));
+  if (!gleich(folge(jetzt, alt), folge(von, gesehen))) return aus;
+  const platz = [...ziel.keys()];
+  const alte = aus.filter((x) => ziel.has(schluessel(x))).sort((a, b) => platz.indexOf(schluessel(a)) - platz.indexOf(schluessel(b)));
+  return aus.map((x) => (ziel.has(schluessel(x)) ? alte.shift()! : x));
 }
 
 /** Der Kern stempelt eine zurückgeholte Notiz neu. Sie ist trotzdem dieselbe. */
@@ -138,6 +194,9 @@ export function nimmZurueck(jetzt: LeseEcke, von: LeseEcke, nach: LeseEcke): Les
     spitznamen,
     ordner: liste(jetzt.ordner, von.ordner, nach.ordner, (o) => o.name),
     notiz: liste(jetzt.notiz, von.notiz, nach.notiz, (n) => n.id || `${n.artikel}|${n.text}`, ohneZeit),
+    // Eine Anordnung kehrt nur als Ganzes zurück (0.5.7).
+    ...(gleich(jetzt.baustein, von.baustein) ? { baustein: nach.baustein } : {}),
+    ...(gleich(jetzt.startbaustein, von.startbaustein) ? { startbaustein: nach.startbaustein } : {}),
   };
 }
 
@@ -150,13 +209,13 @@ function wechsle(bereich: string, von: LeseEcke | undefined, nach: LeseEcke): Pr
   return nacheinander(inEcke(bereich), async () => {
     pruefeRunde(runde);
     let ziel = nach;
+    const jetzt = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
     if (von) {
-      const jetzt = rohe(leseecken[bereich] ?? (await ladeLeseecke(bereich)));
       ziel = nimmZurueck(jetzt, von, nach);
       if (gleich(ziel, nimmZurueck(jetzt, jetzt, jetzt))) throw UNVERAENDERT;
     }
     pruefeRunde(runde);
-    const neu = await speichereLeseEcke(bereich, ziel);
+    const neu = await speichereLeseEcke(bereich, ziel, jetzt);
     pruefeRunde(runde);
     uebernimm(bereich, neu);
   });

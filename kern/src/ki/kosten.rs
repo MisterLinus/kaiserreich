@@ -37,6 +37,7 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use super::preise::{Betrag, DOLLAR, in_dollar};
+use super::reaktionen;
 use super::zaehler::{Serverstand, Zaehler, vergiss_abgleich};
 use crate::ablage;
 use crate::kennung::Kennung;
@@ -123,8 +124,13 @@ pub(super) struct Buch {
 }
 
 impl Buch {
-    fn frei_fuer(&self, zweck: &str, deckel: Betrag) -> Betrag {
-        deckel.saturating_sub(self.eintraege.iter().filter(|e| e.zweck == zweck).map(|e| e.kosten).sum())
+    /// Über alle Monate, bei den Reaktionen der Figuren nur in diesem.
+    fn frei_fuer(&self, jetzt: Timestamp, zweck: &str, deckel: Betrag) -> Betrag {
+        deckel.saturating_sub(if zweck == reaktionen::ZWECK { self.im_monat(jetzt, zweck) } else { self.eintraege.iter().filter(|e| e.zweck == zweck).map(|e| e.kosten).sum() })
+    }
+
+    fn im_monat(&self, jetzt: Timestamp, zweck: &str) -> Betrag {
+        self.eintraege.iter().filter(|e| e.zweck == zweck && monat(e.wann) == monat(jetzt)).map(|e| e.kosten).sum()
     }
 }
 
@@ -134,7 +140,8 @@ pub enum Limitgrund {
     Auftrag { hoechstens: Betrag, limit: Betrag },
     Monat { hoechstens: Betrag, frei: Betrag },
     Gleichzeitig,
-    /// Der Deckel für alles mit demselben Zweck, bisher nur für die Messung.
+    /// Der Deckel für alles mit demselben Zweck: für die Messung und, ohne
+    /// dass es jemand liest, für die Reaktionen der Figuren.
     Zweck { hoechstens: Betrag, frei: Betrag },
     /// Das Limit auf dem Server, für alle PCs zusammen.
     Gemeinsam { hoechstens: Betrag, frei: Betrag },
@@ -429,7 +436,12 @@ impl Kostenbuch {
 
     /// Was unter `deckel` für diesen Zweck noch frei ist, über alle Monate.
     pub fn frei_fuer(&self, zweck: &str, deckel: Betrag) -> Buchergebnis<Betrag> {
-        self.allein(|| Ok(self.lies_buch()?.frei_fuer(zweck, deckel)))
+        self.allein(|| Ok(self.lies_buch()?.frei_fuer(self.jetzt(), zweck, deckel)))
+    }
+
+    /// Was in diesem Monat für diesen Zweck gebucht ist.
+    pub fn im_monat(&self, zweck: &str) -> Buchergebnis<Betrag> {
+        self.allein(|| Ok(self.lies_buch()?.im_monat(self.jetzt(), zweck)))
     }
 
     /// Das Buch, wenn ein Auftrag zu diesem Preis jetzt beginnen dürfte.
@@ -439,7 +451,9 @@ impl Kostenbuch {
         if hoechstens > limits.auftrag {
             return Err(Buchfehler::Limit(Limitgrund::Auftrag { hoechstens, limit: limits.auftrag }));
         }
-        if buch.eintraege.iter().filter(|e| e.ausgang == Ausgang::Laeuft).count() >= GLEICHZEITIG {
+        // Die Reaktionen der Figuren belegen keinen Platz und warten auf keinen.
+        let auftrag = |z: &str| z != reaktionen::ZWECK;
+        if auftrag(zweck) && buch.eintraege.iter().filter(|e| e.ausgang == Ausgang::Laeuft && auftrag(&e.zweck)).count() >= GLEICHZEITIG {
             return Err(Buchfehler::Limit(Limitgrund::Gleichzeitig));
         }
         let belegt: Betrag = buch.eintraege.iter().filter(|e| monat(e.wann) == monat(jetzt)).map(|e| e.kosten).sum();
@@ -447,7 +461,7 @@ impl Kostenbuch {
         if hoechstens > frei {
             return Err(Buchfehler::Limit(Limitgrund::Monat { hoechstens, frei }));
         }
-        if let Some(frei) = deckel.map(|d| buch.frei_fuer(zweck, d)).filter(|frei| hoechstens > *frei) {
+        if let Some(frei) = deckel.map(|d| buch.frei_fuer(jetzt, zweck, d)).filter(|frei| hoechstens > *frei) {
             return Err(Buchfehler::Limit(Limitgrund::Zweck { hoechstens, frei }));
         }
         Ok(buch)

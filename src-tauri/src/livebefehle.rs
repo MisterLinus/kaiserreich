@@ -92,7 +92,7 @@ pub(crate) fn aendert_wiki(befehl: &str) -> bool {
     if rollen::FUER_SPIELER.contains(&befehl) || NUR_LESEND.contains(&befehl) {
         return false;
     }
-    ["wiki_", "konto_", "gruppe_", "arbeitsbereich_", "praesentation"]
+    ["wiki_", "konto_", "gruppe_", "arbeitsbereich_", "praesentation", "menue_"]
         .iter()
         .any(|v| befehl.starts_with(v))
         || AENDERND.contains(&befehl)
@@ -102,6 +102,7 @@ pub(crate) fn aendert_wiki(befehl: &str) -> bool {
 const NUR_LESEND: &[&str] = &[
     "wiki_aufbau",
     "wiki_bilder",
+    "wiki_bildpfad",
     "wiki_bildstellen",
     "wiki_bilddoppel",
     "wiki_bildverwendungen",
@@ -145,6 +146,10 @@ const AENDERND: &[&str] = &[
     // Vorschläge der KI landen im Artikel (0.5.0, Schritt 4).
     "ki_annehmen",
     "ki_zuruecknehmen",
+    // Ein freigegebener oder zurückgezogener Kommentar (0.5.3).
+    "postfach_kommentar",
+    // Neue Tipps ändern die Rätsel ab morgen (0.5.5).
+    "raetsel_tipps_einlesen",
 ];
 
 /// Merkt ein Senden vor: eine halbe Minute nach dieser Änderung.
@@ -426,6 +431,7 @@ mod tests {
             "bild_speichern",
             "ki_annehmen",
             "ki_zuruecknehmen",
+            "postfach_kommentar",
         ] {
             assert!(aendert_wiki(b), "{b}");
         }
@@ -447,6 +453,8 @@ mod tests {
             "ki_figurbild_waehlen",
             "ki_figurbild_entfernen",
             "ki_vorlage_speichern",
+            "postfach_liste",
+            "postfach_notiz_status",
             "konten_stand",
             "archiv_hochladen",
             "live_stand",

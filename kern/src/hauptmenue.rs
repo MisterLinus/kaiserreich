@@ -10,6 +10,12 @@
 //!   <Bild>.effekte.toml          bewegte Effekte zu einem Bild
 //!   standbilder/<Video>.<Endung> das Standbild zu einem Video, etwa
 //!                                Sturm.webm.png
+//!   4k/<Video>.<Endung>          die 4K-Fassung eines Videos, etwa
+//!                                Sturm.mp4.mp4
+//!   lang/<Video>/                eine lange Fassung mit eigenem Ton, die man
+//!                                statt des Videos wählen kann: film.mp4,
+//!                                wahlweise film-4k.mp4, szene.json und die
+//!                                Bilder und Klänge dazu
 //! musik/hauptmenue/              Musikstücke für das Menü
 //! sitzung.toml                   zuletzt offene Tabs
 //! ```
@@ -35,6 +41,12 @@ pub const MENUE_ORDNER: &str = "hauptmenue";
 const MENUE_ORDNER_AUSWEICH: &str = "hauptmenue-hintergruende";
 const LISTE_DATEI: &str = "hintergruende.toml";
 const STANDBILD_ORDNER: &str = "standbilder";
+const VIERK_ORDNER: &str = "4k";
+const LANG_ORDNER: &str = "lang";
+/// Die feste Benennung in einer langen Fassung (0.5.4).
+const LANG_FILM: &str = "film.mp4";
+const LANG_VIERK: &str = "film-4k.mp4";
+const LANG_SZENE: &str = "szene.json";
 /// So lang darf eine Markierung höchstens sein.
 pub const MARKIERUNG_MAX: usize = 60;
 const MUSIK_ORDNER: [&str; 2] = ["musik", "hauptmenue"];
@@ -57,6 +69,19 @@ fn standard_lautstaerke() -> u8 {
     40
 }
 
+/// Womit dieser PC ein Video zeigt (0.5.3). Fehlt eine Fassung oder startet
+/// sie nicht, nimmt die Oberfläche die nächste: 4K, 1080p, Standbild.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Fassung {
+    #[serde(rename = "4k")]
+    VierK,
+    #[default]
+    #[serde(rename = "1080p")]
+    FullHd,
+    #[serde(rename = "standbild")]
+    Standbild,
+}
+
 /// Einstellungen des Hauptmenüs, Abschnitt `[hauptmenue]` der Einstellungen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hauptmenue {
@@ -66,8 +91,12 @@ pub struct Hauptmenue {
     /// Sekunden, bis der nächste Hintergrund erscheint.
     #[serde(default = "standard_takt")]
     pub takt: u32,
+    /// Ob die Musik im Hauptmenü läuft.
     #[serde(default = "wahr")]
     pub musik: bool,
+    /// Ob dieselben Stücke auch im Wiki laufen (0.5.1).
+    #[serde(default)]
+    pub musik_wiki: bool,
     /// 0 bis 100
     #[serde(default = "standard_lautstaerke")]
     pub lautstaerke: u8,
@@ -81,6 +110,13 @@ pub struct Hauptmenue {
     /// einmal beim Start der App; bis zum nächsten Start bleibt es dabei.
     #[serde(default)]
     pub zufaellig: bool,
+    /// Gilt nur für diesen PC und reist nicht mit dem Konto (0.5.3).
+    #[serde(default)]
+    pub fassung: Fassung,
+    /// Videos (Dateinamen), statt derer dieser PC die lange Fassung zeigt.
+    /// Reist ebenfalls nicht mit dem Konto (0.5.4).
+    #[serde(default)]
+    pub lang: Vec<String>,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -91,10 +127,13 @@ impl Default for Hauptmenue {
             wechsel: true,
             takt: standard_takt(),
             musik: true,
+            musik_wiki: false,
             lautstaerke: standard_lautstaerke(),
             effekte: true,
             markierung: String::new(),
             zufaellig: false,
+            fassung: Fassung::default(),
+            lang: Vec::new(),
             weitere: toml::Table::new(),
         }
     }
@@ -110,6 +149,8 @@ impl Hauptmenue {
         self.takt = self.takt.clamp(TAKT_MIN, TAKT_MAX);
         self.lautstaerke = self.lautstaerke.min(100);
         self.markierung = markierung(&self.markierung);
+        self.lang.sort();
+        self.lang.dedup();
         self
     }
 }
@@ -121,6 +162,18 @@ pub enum Medienart {
     Video,
 }
 
+/// Die lange Fassung eines Videos (0.5.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Langfassung {
+    pub ordner: PathBuf,
+    pub film: PathBuf,
+    pub vierk: Option<PathBuf>,
+    /// Was über dem Film läuft und klingt. Die App deutet es in der Oberfläche.
+    pub szene: Option<serde_json::Value>,
+    /// Alles zusammen ohne die 4K-Fassung, in Byte: So viel lädt ein Spieler.
+    pub groesse: u64,
+}
+
 /// Ein Hintergrund des Hauptmenüs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menuehintergrund {
@@ -130,8 +183,12 @@ pub struct Menuehintergrund {
     pub an: bool,
     /// Frei gewählt, etwa der Name einer Kampagne. Leer: keine.
     pub markierung: String,
-    /// Bei einem Video: das Bild, das der Sparmodus und die Spieler zeigen.
+    /// Bei einem Video: das Bild für den Sparmodus und für Spieler ohne Video.
     pub standbild: Option<PathBuf>,
+    /// Bei einem Video: seine Fassung in 4K (0.5.3).
+    pub vierk: Option<PathBuf>,
+    /// Ob Spieler das Video bekommen; sonst nur das Standbild (0.5.3).
+    pub spieler: bool,
 }
 
 /// Ein Hintergrund in der Liste: Reihenfolge, an oder aus, Markierung.
@@ -143,13 +200,20 @@ pub struct Listeneintrag {
     pub an: bool,
     #[serde(default)]
     pub markierung: String,
+    /// Bei einem Video: ob Spieler es bekommen (0.5.3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spieler: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
 
 impl Listeneintrag {
     pub fn neu(datei: &str, an: bool, markierung: &str) -> Self {
-        Self { datei: datei.to_string(), an, markierung: self::markierung(markierung), weitere: toml::Table::new() }
+        Self { datei: datei.to_string(), an, markierung: self::markierung(markierung), spieler: false, weitere: toml::Table::new() }
+    }
+
+    fn zu(h: &Menuehintergrund) -> Self {
+        Self { spieler: h.spieler, ..Self::neu(&h.pfad.file_name().unwrap_or_default().to_string_lossy(), h.an, &h.markierung) }
     }
 }
 
@@ -177,6 +241,16 @@ pub(crate) fn medienart(pfad: &Path) -> Option<Medienart> {
     }
 }
 
+/// Was in einer langen Fassung liegen darf (0.5.4).
+fn gehoert_zur_langfassung(pfad: &Path) -> bool {
+    let name = pfad.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    [LANG_FILM, LANG_VIERK, LANG_SZENE].contains(&name.as_str()) || medienart(pfad) == Some(Medienart::Bild) || MUSIK_ENDUNGEN.contains(&endung(pfad).as_str())
+}
+
+fn ist_lang_vierk(pfad: &Path) -> bool {
+    pfad.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(LANG_VIERK))
+}
+
 /// Die Dateien eines Ordners, nach Namen sortiert. Fehlt er, ist die Liste leer.
 pub(crate) fn dateien(ordner: &Path) -> Vec<PathBuf> {
     let mut liste: Vec<PathBuf> =
@@ -202,6 +276,13 @@ pub struct Sitzungsbereich {
     /// Stelle des Tabs, der zu sehen war.
     #[serde(default)]
     pub aktiv: usize,
+    /// So viele Tabs von links sind angeheftet (0.5.3).
+    #[serde(default, skip_serializing_if = "keine")]
+    pub angeheftet: usize,
+}
+
+fn keine(n: &usize) -> bool {
+    *n == 0
 }
 
 fn halb() -> u8 {
@@ -260,7 +341,7 @@ impl Sitzungsfenster {
     /// Ein frisch gelöstes Fenster mit einer einzigen Seite.
     pub fn mit_seite(seite: &str) -> Self {
         Self {
-            bereiche: vec![Sitzungsbereich { tabs: vec![seite.to_string()], aktiv: 0 }],
+            bereiche: vec![Sitzungsbereich { tabs: vec![seite.to_string()], aktiv: 0, angeheftet: 0 }],
             fokus: 0,
             anteil: halb(),
             x: None,
@@ -309,6 +390,7 @@ impl Sitzung {
         self.formatversion = FORMATVERSION;
         for bereich in &mut self.bereiche {
             let aktiv = bereich.tabs.get(bereich.aktiv).cloned();
+            bereich.angeheftet = bereich.tabs.iter().take(bereich.angeheftet).filter(|s| seite_gueltig(s)).count().min(50);
             bereich.tabs.retain(|s| seite_gueltig(s));
             bereich.tabs.truncate(50);
             bereich.aktiv = aktiv.and_then(|a| bereich.tabs.iter().position(|s| *s == a)).unwrap_or(0);
@@ -360,17 +442,17 @@ impl Datenordner {
             let gesucht = vergleichsform(&eintrag.datei);
             if let Some(stelle) = dateien.iter().position(|p| vergleichsform(&p.file_name().unwrap_or_default().to_string_lossy()) == gesucht) {
                 let pfad = dateien.remove(stelle);
-                let art = medienart(&pfad).expect("oben gefiltert");
-                let standbild = self.standbild_zu(&pfad);
-                liste.push(Menuehintergrund { pfad, art, an: eintrag.an, markierung: markierung(&eintrag.markierung), standbild });
+                liste.push(self.hintergrund(pfad, eintrag.an, markierung(&eintrag.markierung), eintrag.spieler));
             }
         }
-        liste.extend(dateien.into_iter().map(|pfad| {
-            let art = medienart(&pfad).expect("oben gefiltert");
-            let standbild = self.standbild_zu(&pfad);
-            Menuehintergrund { pfad, art, an: true, markierung: String::new(), standbild }
-        }));
+        liste.extend(dateien.into_iter().map(|pfad| self.hintergrund(pfad, true, String::new(), false)));
         liste
+    }
+
+    fn hintergrund(&self, pfad: PathBuf, an: bool, markierung: String, spieler: bool) -> Menuehintergrund {
+        let art = medienart(&pfad).unwrap_or(Medienart::Bild);
+        let (standbild, vierk) = (self.standbild_zu(&pfad), self.vierk_zu(&pfad));
+        Menuehintergrund { pfad, art, an, markierung, standbild, vierk, spieler: spieler && art == Medienart::Video }
     }
 
     /// Die Hintergründe, die das Hauptmenü zeigt: eingeschaltet und, wenn
@@ -406,17 +488,112 @@ impl Datenordner {
     /// den ganzen Namen des Videos; so taucht es nie selbst als Hintergrund
     /// auf und findet nach dem Zurückholen des Videos wieder zu ihm.
     pub fn standbild_zu(&self, video: &Path) -> Option<PathBuf> {
+        self.beigabe(video, STANDBILD_ORDNER, Medienart::Bild)
+    }
+
+    /// Die 4K-Fassung eines Videos, abgelegt wie sein Standbild (0.5.3).
+    pub fn vierk_zu(&self, video: &Path) -> Option<PathBuf> {
+        self.beigabe(video, VIERK_ORDNER, Medienart::Video)
+    }
+
+    fn beigabe(&self, video: &Path, ordner: &str, art: Medienart) -> Option<PathBuf> {
         if medienart(video) != Some(Medienart::Video) {
             return None;
         }
         let gesucht = vergleichsform(&video.file_name()?.to_string_lossy());
-        dateien(&self.menue_ordner().join(STANDBILD_ORDNER))
+        dateien(&self.menue_ordner().join(ordner))
             .into_iter()
-            .filter(|p| medienart(p) == Some(Medienart::Bild))
+            .filter(|p| medienart(p) == Some(art))
             .find(|p| p.file_stem().is_some_and(|s| vergleichsform(&s.to_string_lossy()) == gesucht))
     }
 
-    /// Nur Videos aus dem Ordner der Hintergründe bekommen ein Standbild.
+    /// Der Ordner mit der langen Fassung eines Videos.
+    fn lang_ordner(&self, video: &Path) -> Option<PathBuf> {
+        if medienart(video) != Some(Medienart::Video) {
+            return None;
+        }
+        let gesucht = vergleichsform(&video.file_name()?.to_string_lossy());
+        fs::read_dir(self.menue_ordner().join(LANG_ORDNER))
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir() && p.file_name().is_some_and(|n| vergleichsform(&n.to_string_lossy()) == gesucht))
+    }
+
+    /// Die lange Fassung eines Videos (0.5.4). Ohne `film.mp4` gibt es keine.
+    pub fn lang_zu(&self, video: &Path) -> Option<Langfassung> {
+        let ordner = self.lang_ordner(video)?;
+        let film = Some(ordner.join(LANG_FILM)).filter(|p| p.is_file())?;
+        let szene = ablage::lies_text(&ordner.join(LANG_SZENE)).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let groesse = dateien(&ordner).iter().filter(|p| gehoert_zur_langfassung(p) && !ist_lang_vierk(p)).filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum();
+        Some(Langfassung { vierk: Some(ordner.join(LANG_VIERK)).filter(|p| p.is_file()), ordner, film, szene, groesse })
+    }
+
+    /// Kopiert einen Ordner als lange Fassung zu einem Video. Er muss
+    /// `film.mp4` enthalten; übernommen werden nur Bilder, Klänge, die Filme
+    /// und `szene.json`. Eine bisherige Fassung kommt in den Papierkorb.
+    pub fn setze_lang(&self, video: &Path, quelle: &Path) -> Ergebnis<Langfassung> {
+        self.pruefe_menue_video(video)?;
+        if !quelle.join(LANG_FILM).is_file() {
+            return Err(Fehler::KeineLangfassung(quelle.to_path_buf()));
+        }
+        if let Ok(text) = ablage::lies_text(&quelle.join(LANG_SZENE))
+            && serde_json::from_str::<serde_json::Value>(&text).is_err()
+        {
+            return Err(Fehler::KeineLangfassung(quelle.to_path_buf()));
+        }
+        let unter = self.menue_ordner().join(LANG_ORDNER);
+        let name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Erst die Kopie, dann der Tausch: Scheitert sie, bleibt die bisherige.
+        let neu = unter.join(format!("{name}.neu"));
+        let kopiere = || -> Ergebnis<()> {
+            let _ = crate::platte::remove_dir_all(&neu);
+            crate::platte::create_dir_all(&neu).map_err(Fehler::datei(&neu))?;
+            for datei in dateien(quelle).iter().filter(|p| gehoert_zur_langfassung(p)) {
+                ablage::uebernimm(datei, &neu.join(datei.file_name().unwrap_or_default()), ablage::Zustand::WieAmPlatz)?;
+            }
+            self.entferne_lang(video)
+        };
+        if let Err(f) = kopiere() {
+            let _ = crate::platte::remove_dir_all(&neu);
+            return Err(f);
+        }
+        let ziel = unter.join(&name);
+        ablage::benenne_um(&neu, &ziel).map_err(Fehler::datei(&ziel))?;
+        self.lang_zu(video).ok_or(Fehler::KeinHintergrund)
+    }
+
+    /// Legt die lange Fassung eines Videos in den Papierkorb.
+    pub fn entferne_lang(&self, video: &Path) -> Ergebnis<()> {
+        self.pruefe_menue_video(video)?;
+        if let Some(alt) = self.lang_ordner(video) {
+            self.wirf_weg(&alt, crate::papierkorb::Art::Hintergrund)?;
+        }
+        Ok(())
+    }
+
+    /// Die langen Fassungen, die Spieler auf Wunsch laden können: die der
+    /// eingeschalteten und freigeschalteten Videos, ohne 4K. Je Video die
+    /// Dateien mit ihrem Platz im Ordner der Hintergründe.
+    pub(crate) fn langfassungen_fuer_spieler(&self) -> Vec<(String, Vec<(String, PathBuf)>)> {
+        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.alle_menue_hintergruende()
+            .iter()
+            .filter(|h| h.an && h.spieler)
+            .filter_map(|h| {
+                let ordner = self.lang_ordner(&h.pfad).filter(|o| o.join(LANG_FILM).is_file())?;
+                let video = name(&h.pfad);
+                let alles = dateien(&ordner)
+                    .into_iter()
+                    .filter(|p| gehoert_zur_langfassung(p) && !ist_lang_vierk(p))
+                    .map(|p| (format!("{LANG_ORDNER}/{video}/{}", name(&p)), p))
+                    .collect();
+                Some((video, alles))
+            })
+            .collect()
+    }
+
+    /// Nur Videos aus dem Ordner der Hintergründe bekommen ein Standbild oder eine 4K-Fassung.
     fn pruefe_menue_video(&self, video: &Path) -> Ergebnis<()> {
         let bekannt = video.parent() == Some(self.menue_ordner().as_path()) && video.is_file() && medienart(video) == Some(Medienart::Video);
         if bekannt { Ok(()) } else { Err(Fehler::KeinHintergrund) }
@@ -425,17 +602,26 @@ impl Datenordner {
     /// Kopiert ein Bild als Standbild zu einem Video. Ein bisheriges kommt
     /// in den Papierkorb, die Ursprungsdatei bleibt unberührt.
     pub fn setze_standbild(&self, video: &Path, quelle: &Path) -> Ergebnis<PathBuf> {
+        self.setze_beigabe(video, quelle, STANDBILD_ORDNER, Medienart::Bild)
+    }
+
+    /// Kopiert ein Video als 4K-Fassung zu einem Video.
+    pub fn setze_vierk(&self, video: &Path, quelle: &Path) -> Ergebnis<PathBuf> {
+        self.setze_beigabe(video, quelle, VIERK_ORDNER, Medienart::Video)
+    }
+
+    fn setze_beigabe(&self, video: &Path, quelle: &Path, unter: &str, art: Medienart) -> Ergebnis<PathBuf> {
         self.pruefe_menue_video(video)?;
-        if !quelle.is_file() || medienart(quelle) != Some(Medienart::Bild) {
+        if !quelle.is_file() || medienart(quelle) != Some(art) {
             return Err(Fehler::KeinBild(quelle.to_path_buf()));
         }
-        let ordner = self.menue_ordner().join(STANDBILD_ORDNER);
+        let ordner = self.menue_ordner().join(unter);
         crate::platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
         let name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        // Erst die Kopie, dann der Tausch: Scheitert sie, bleibt das alte Standbild.
+        // Erst die Kopie, dann der Tausch: Scheitert sie, bleibt das Bisherige.
         let neu = ordner.join(format!("{name}.neu"));
         ablage::uebernimm(quelle, &neu, ablage::Zustand::WieAmPlatz)?;
-        if let Err(f) = self.entferne_standbild(video) {
+        if let Err(f) = self.entferne_beigabe(video, unter, art) {
             let _ = crate::platte::remove_file(&neu);
             return Err(f);
         }
@@ -446,19 +632,39 @@ impl Datenordner {
 
     /// Legt das Standbild eines Videos in den Papierkorb. Hat es keins, geschieht nichts.
     pub fn entferne_standbild(&self, video: &Path) -> Ergebnis<()> {
+        self.entferne_beigabe(video, STANDBILD_ORDNER, Medienart::Bild)
+    }
+
+    /// Legt die 4K-Fassung eines Videos in den Papierkorb.
+    pub fn entferne_vierk(&self, video: &Path) -> Ergebnis<()> {
+        self.entferne_beigabe(video, VIERK_ORDNER, Medienart::Video)
+    }
+
+    fn entferne_beigabe(&self, video: &Path, unter: &str, art: Medienart) -> Ergebnis<()> {
         self.pruefe_menue_video(video)?;
-        if let Some(alt) = self.standbild_zu(video) {
+        if let Some(alt) = self.beigabe(video, unter, art) {
             self.wirf_weg(&alt, crate::papierkorb::Art::Hintergrund)?;
         }
         Ok(())
     }
 
-    /// Die Hintergründe, wie Spieler sie bekommen: Bilder unverändert, statt
-    /// eines Videos sein Standbild, Videos ohne Standbild gar nicht (0.4.4).
-    /// Dazu die passende Liste, falls es eine gibt.
-    pub(crate) fn menue_hintergruende_fuer_spieler(&self) -> (Vec<PathBuf>, Option<Vec<u8>>) {
+    /// Die Hintergründe, wie Spieler sie bekommen: Bilder unverändert, ein
+    /// freigeschaltetes Video samt Standbild (0.5.3), sonst statt des Videos
+    /// nur sein Standbild und ohne Standbild gar nichts (0.4.4). Die
+    /// 4K-Fassung bleibt immer hier. Jede Datei mit ihrem Platz im Ordner der
+    /// Hintergründe, dazu die passende Liste, falls es eine gibt.
+    pub(crate) fn menue_hintergruende_fuer_spieler(&self) -> (Vec<(String, PathBuf)>, Option<Vec<u8>>) {
         let alle = self.alle_menue_hintergruende();
-        let dateien = alle.iter().filter(|h| h.an).filter_map(|h| if h.art == Medienart::Video { h.standbild.clone() } else { Some(h.pfad.clone()) }).collect();
+        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut dateien = Vec::new();
+        for h in alle.iter().filter(|h| h.an) {
+            if h.art == Medienart::Bild || h.spieler {
+                dateien.push((name(&h.pfad), h.pfad.clone()));
+                dateien.extend(h.standbild.iter().map(|s| (format!("{STANDBILD_ORDNER}/{}", name(s)), s.clone())));
+            } else {
+                dateien.extend(h.standbild.iter().map(|s| (name(s), s.clone())));
+            }
+        }
         let datei = self.menue_ordner().join(LISTE_DATEI);
         if !alle.iter().any(|h| h.art == Medienart::Video) {
             return (dateien, fs::read(&datei).ok());
@@ -466,8 +672,8 @@ impl Datenordner {
         let eintraege = alle
             .iter()
             .filter_map(|h| {
-                let pfad = if h.art == Medienart::Video { h.standbild.as_ref()? } else { &h.pfad };
-                Some(Listeneintrag::neu(&pfad.file_name()?.to_string_lossy(), h.an, &h.markierung))
+                let pfad = if h.art == Medienart::Video && !h.spieler { h.standbild.as_ref()? } else { &h.pfad };
+                Some(Listeneintrag::neu(&name(pfad), h.an, &h.markierung))
             })
             .collect();
         let liste = Liste { formatversion: FORMATVERSION, eintraege, weitere: toml::Table::new() };
@@ -478,7 +684,7 @@ impl Datenordner {
     fn liste_wie_gezeigt(&self) -> Vec<Listeneintrag> {
         self.alle_menue_hintergruende()
             .iter()
-            .map(|h| Listeneintrag::neu(&h.pfad.file_name().unwrap_or_default().to_string_lossy(), h.an, &h.markierung))
+            .map(Listeneintrag::zu)
             .collect()
     }
 
@@ -494,7 +700,7 @@ impl Datenordner {
             if liste.iter().any(|e| vergleichsform(&e.datei) == gesucht) {
                 continue;
             }
-            liste.push(Listeneintrag { datei: alt.datei.clone(), an: eintrag.an, markierung: markierung(&eintrag.markierung), weitere: eintrag.weitere });
+            liste.push(Listeneintrag { datei: alt.datei.clone(), an: eintrag.an, markierung: markierung(&eintrag.markierung), spieler: eintrag.spieler, weitere: eintrag.weitere });
         }
         for alt in vorhanden {
             if !liste.iter().any(|e| vergleichsform(&e.datei) == vergleichsform(&alt.datei)) {
@@ -691,6 +897,80 @@ mod tests {
     }
 
     #[test]
+    fn eine_4k_fassung_gehoert_zu_ihrem_video_und_zaehlt_nicht_selbst() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("daten"));
+        let lege = |name: &str, inhalt: &[u8]| {
+            let p = tmp.path().join(name);
+            fs::write(&p, inhalt).unwrap();
+            p
+        };
+        let video = daten.uebernimm_menue_hintergrund(&lege("Sturm.mp4", b"klein"), "").unwrap();
+        let burg = daten.uebernimm_menue_hintergrund(&lege("Burg.png", b"burg"), "").unwrap();
+        assert!(daten.setze_vierk(&burg, &lege("x.mp4", b"x")).is_err(), "nur zu einem Video");
+        assert!(daten.setze_vierk(&video, &lege("y.png", b"y")).is_err(), "nur ein Video");
+        daten.setze_vierk(&video, &lege("erstes.mp4", b"eins")).unwrap();
+        let vierk = daten.setze_vierk(&video, &lege("zweites.webm", b"zwei")).unwrap();
+        let alle = daten.alle_menue_hintergruende();
+        assert_eq!(alle.len(), 2, "beides zusammen ist ein Eintrag");
+        assert_eq!((alle[0].vierk.as_ref(), alle[0].standbild.as_ref(), alle[0].spieler), (Some(&vierk), None, false));
+
+        // Der Schalter für Spieler hält, an einem Bild bewirkt er nichts.
+        let an = |datei: &str| Listeneintrag { spieler: true, ..Listeneintrag::neu(datei, true, "") };
+        let alle = daten.ordne_menue_hintergruende(vec![an("Burg.png"), an("Sturm.mp4")]).unwrap();
+        assert_eq!((alle[0].spieler, alle[1].spieler), (false, true));
+        daten.uebernimm_menue_hintergrund(&lege("Neu.png", b"neu"), "").unwrap();
+        assert!(daten.alle_menue_hintergruende()[1].spieler, "auch wenn etwas dazukommt");
+
+        // Mit dem Video geht auch seine 4K-Fassung und kommt wieder an ihren Platz.
+        daten.loesche_menue_hintergrund(&video).unwrap();
+        assert!(!video.exists() && !vierk.exists());
+        for e in daten.papierkorb().unwrap().into_iter().filter(|e| e.name != "Sturm.mp4.mp4") {
+            daten.stelle_wieder_her(&e.id).unwrap();
+        }
+        let wieder = daten.alle_menue_hintergruende().into_iter().find(|h| h.pfad == video).unwrap();
+        assert_eq!(fs::read(wieder.vierk.unwrap()).unwrap(), b"zwei");
+        daten.entferne_vierk(&video).unwrap();
+        assert_eq!(daten.vierk_zu(&video), None);
+    }
+
+    #[test]
+    fn eine_lange_fassung_kommt_als_ordner_und_nimmt_nur_passendes_mit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path().join("daten"));
+        let quelle = tmp.path().join("Sturm.mp4");
+        fs::write(&quelle, b"kurz").unwrap();
+        let video = daten.uebernimm_menue_hintergrund(&quelle, "").unwrap();
+        let ordner = tmp.path().join("Lang");
+        fs::create_dir(&ordner).unwrap();
+        assert!(matches!(daten.setze_lang(&video, &ordner), Err(Fehler::KeineLangfassung(_))), "ohne film.mp4");
+        for (name, inhalt) in [("film.mp4", "lang"), ("film-4k.mp4", "lang in 4k"), ("bild.png", "b"), ("wind.ogg", "w"), ("Skript.exe", "x"), ("szene.json", "kaputt")] {
+            fs::write(ordner.join(name), inhalt).unwrap();
+        }
+        assert!(matches!(daten.setze_lang(&video, &ordner), Err(Fehler::KeineLangfassung(_))), "mit beschädigter Szene");
+        fs::write(ordner.join("szene.json"), "{\"dauer\":108}").unwrap();
+        let lang = daten.setze_lang(&video, &ordner).unwrap();
+        assert_eq!(lang.szene.as_ref().unwrap()["dauer"], 108);
+        assert_eq!(lang.groesse, 4 + 1 + 1 + 13, "ohne 4K");
+        assert!(lang.vierk.is_some() && !lang.ordner.join("Skript.exe").exists());
+        assert_eq!(daten.alle_menue_hintergruende().len(), 1, "sie ist kein eigener Hintergrund");
+
+        // Eine neue ersetzt die alte; mit dem Video geht sie und kommt zurück.
+        fs::remove_file(ordner.join("film-4k.mp4")).unwrap();
+        assert_eq!(daten.setze_lang(&video, &ordner).unwrap().vierk, None);
+        daten.loesche_menue_hintergrund(&video).unwrap();
+        assert!(!lang.ordner.exists());
+        let juengste = daten.papierkorb().unwrap();
+        assert_eq!(juengste.len(), 3);
+        for e in juengste.iter().filter(|e| !e.id.is_empty()) {
+            daten.stelle_wieder_her(&e.id).unwrap();
+        }
+        assert!(video.is_file() && daten.lang_zu(&video).is_some());
+        daten.entferne_lang(&video).unwrap();
+        assert_eq!(daten.lang_zu(&video), None);
+    }
+
+    #[test]
     fn findet_menuemusik() {
         let tmp = tempfile::tempdir().unwrap();
         let daten = Datenordner::neu(tmp.path());
@@ -721,9 +1001,9 @@ mod tests {
         let sitzung = Sitzung {
             formatversion: 1,
             bereiche: vec![
-                Sitzungsbereich { tabs: vec!["start".into(), "../böse".into(), "einstellungen".into()], aktiv: 2 },
-                Sitzungsbereich { tabs: vec!["Nicht Erlaubt".into()], aktiv: 0 },
-                Sitzungsbereich { tabs: vec!["bereich:abc".into()], aktiv: 7 },
+                Sitzungsbereich { tabs: vec!["start".into(), "../böse".into(), "einstellungen".into()], aktiv: 2, angeheftet: 2 },
+                Sitzungsbereich { tabs: vec!["Nicht Erlaubt".into()], aktiv: 0, angeheftet: 0 },
+                Sitzungsbereich { tabs: vec!["bereich:abc".into()], aktiv: 7, angeheftet: 0 },
             ],
             fokus: 2,
             anteil: 95,
@@ -737,8 +1017,8 @@ mod tests {
         assert_eq!(
             gelesen.bereiche,
             [
-                Sitzungsbereich { tabs: vec!["start".into(), "einstellungen".into()], aktiv: 1 },
-                Sitzungsbereich { tabs: vec!["bereich:abc".into()], aktiv: 0 },
+                Sitzungsbereich { tabs: vec!["start".into(), "einstellungen".into()], aktiv: 1, angeheftet: 1 },
+                Sitzungsbereich { tabs: vec!["bereich:abc".into()], aktiv: 0, angeheftet: 0 },
             ]
         );
         assert_eq!((gelesen.fokus, gelesen.anteil), (1, 80));

@@ -20,6 +20,7 @@ use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
 use kaiserreich_kern::feedback::{self, BILDER_HOECHSTENS, Eingang, Feedback, Status, TEXT_HOECHSTENS};
 use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::kommentare;
 use kaiserreich_kern::geraete::Wache;
 use kaiserreich_kern::krypto::Schluessel;
 use serde::{Deserialize, Serialize};
@@ -234,7 +235,7 @@ fn spielerweg(zustand: &Zustand, daten: &Datenordner) -> Option<(Fern, String)> 
 }
 
 /// Leert den Ausgang, wenn es geht, und merkt sich, was dabei schiefging.
-fn sende_jetzt(zustand: &Zustand) -> Result<usize, Fehler> {
+pub(crate) fn sende_jetzt(zustand: &Zustand) -> Result<usize, Fehler> {
     let daten = zustand.datenordner()?;
     sperre(&zustand.feedback).letzter_versuch = Some(Instant::now());
     if daten.feedback_wartend() == 0 {
@@ -329,8 +330,16 @@ pub(crate) fn feedback_ausgang_stand(zustand: State<'_, Zustand>) -> Ausgang {
 // ---------- Bei der Spielleitung ----------
 
 /// Holt ab, was beim Dienst wartet, legt es hier ab und nimmt es dort weg.
-/// Gibt die neu angekommenen.
+/// Gibt die neu angekommenen. Ein Kommentar (0.5.3) kommt zu seinem Artikel
+/// statt zum Feedback und steht hier nur mit Name und Art.
+#[cfg(test)]
 pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, wache: &Wache) -> Result<Vec<Eingang>, Fehler> {
+    hole_alles(daten, fern, zugang, wache).map(|(neu, _)| neu)
+}
+
+/// Wie `hole_mit`, dazu: Löschte ein Spieler einen eigenen Kommentar? Dann
+/// soll das Wiki bald neu hinaus, damit er auch bei den anderen verschwindet.
+pub(crate) fn hole_alles(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, wache: &Wache) -> Result<(Vec<Eingang>, bool), Fehler> {
     let anmeldung = || format!("Bearer {}", zugang.schluessel);
     let (status, text) = fern.rufe_roh("GET", "/admin/feedback", anmeldung(), None)?;
     if status != 200 {
@@ -339,6 +348,7 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, 
     let liste: Liste = serde_json::from_str(&text).map_err(|e| Fehler::Dienst { grund: format!("Die Antwort ist unlesbar ({e}).") })?;
     let mut neu = Vec::new();
     let mut abgeholt = Vec::new();
+    let mut geloescht = false;
     // Ein Konto, das dieser PC nur nicht kennt, etwa nach dem Zurückspielen
     // einer älteren Sicherung: Sein Feedback bleibt beim Server.
     let geloeschte = daten.geloeschte_konten()?;
@@ -361,7 +371,17 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, 
         let Ok(v) = serde_json::from_str::<Verschlossen>(&text) else { continue };
         let geoeffnet = Kennung::parse(&b.konto).map_err(|_| Fehler::KontoFehlt).and_then(|k| daten.oeffne_feedback(&k, &b.id, &v.daten).map(|o| (k, o)));
         let eingang = match geoeffnet {
-            Ok((k, (f, name))) => wache.unter(|| daten.speichere_feedback(&b.id, &k, &name, &f))??,
+            Ok((k, (f, name))) => match nimm_kommentar(daten, wache, &k, &name, &f)? {
+                Kommentarweg::Keiner => wache.unter(|| daten.speichere_feedback(&b.id, &k, &name, &f))??,
+                Kommentarweg::Angekommen(neues) => {
+                    abgeholt.push(json!({ "konto": b.konto, "id": b.id }));
+                    geloescht |= neues.is_none();
+                    neu.extend(neues);
+                    continue;
+                }
+                Kommentarweg::Spaeter => continue,
+                Kommentarweg::Heimatlos(f) => wache.unter(|| daten.speichere_feedback(&b.id, &k, &name, &f))??,
+            },
             // Das Konto ist gelöscht oder sein Schlüssel fehlt: Das
             // wird nie mehr lesbar. Ein Vermerk bleibt, damit nichts still verschwindet.
             Err(Fehler::KontoFehlt | Fehler::PaketOhneSchluessel) => {
@@ -384,7 +404,52 @@ pub(crate) fn hole_mit(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang, 
             return Err(crate::fernkonten::absage(status, &text));
         }
     }
-    Ok(neu)
+    Ok((neu, geloescht))
+}
+
+/// Was aus einem geöffneten Feedback wurde, wenn es ein Kommentar ist.
+enum Kommentarweg {
+    Keiner,
+    /// Abgelegt; `Some`, wenn die Spielleitung davon erfahren soll.
+    Angekommen(Option<Eingang>),
+    /// Er lässt sich nicht zu seinem Artikel legen: Der Text bleibt als Feedback.
+    Heimatlos(Feedback),
+    /// Eine Löschung, die gerade nicht geht: Sie wartet weiter beim Server.
+    Spaeter,
+}
+
+fn nimm_kommentar(daten: &Datenordner, wache: &Wache, konto: &Kennung, name: &str, f: &Feedback) -> Result<Kommentarweg, Fehler> {
+    let Some(s) = kommentare::sendung(f) else {
+        return Ok(Kommentarweg::Keiner);
+    };
+    let heimatlos = |warum: &str| {
+        Kommentarweg::Heimatlos(Feedback { art: "sonstiges".into(), text: format!("{warum}\n\n{}", s.text), version: f.version.clone(), zeit: f.zeit, ..Feedback::default() })
+    };
+    let Some(bereich) = daten.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).find(|b| b.angaben.id.als_str() == s.bereich) else {
+        if s.weg {
+            return Ok(Kommentarweg::Angekommen(None));
+        }
+        return Ok(heimatlos("Kommentar zu einem Artikel, dessen Arbeitsbereich es auf diesem PC nicht gibt:"));
+    };
+    // Ein einzelner, etwa mit beschädigter Datei, hält das übrige Feedback nicht auf.
+    let neu = match wache.unter(|| bereich.nimm_kommentar_an(konto, name, f.zeit, &s))? {
+        Ok(neu) => neu,
+        Err(_) if s.weg => return Ok(Kommentarweg::Spaeter),
+        Err(_) => return Ok(heimatlos("Kommentar, der sich nicht zu seinem Artikel legen ließ:")),
+    };
+    Ok(Kommentarweg::Angekommen(neu.then(|| Eingang {
+        id: s.id,
+        konto: konto.als_str().to_string(),
+        name: name.into(),
+        art: kommentare::ART.into(),
+        text: s.text,
+        version: f.version.clone(),
+        seite: String::new(),
+        zeit: f.zeit,
+        bericht: None,
+        bilder: 0,
+        status: Status::Neu,
+    })))
 }
 
 fn ist_spielleitung_mit_server(zustand: &Zustand) -> Option<(Datenordner, Dienstzugang)> {
@@ -397,7 +462,7 @@ fn ist_spielleitung_mit_server(zustand: &Zustand) -> Option<(Datenordner, Dienst
 }
 
 /// Holt ab und meldet neues Feedback allen Fenstern.
-fn hole_jetzt(app: &AppHandle) -> Result<Vec<Eingang>, Fehler> {
+pub(crate) fn hole_jetzt(app: &AppHandle) -> Result<Vec<Eingang>, Fehler> {
     let zustand = app.state::<Zustand>();
     sperre(&zustand.feedback).letzter_blick = Some(Instant::now());
     let wache = crate::geraetebefehle::wache(&zustand);
@@ -406,11 +471,14 @@ fn hole_jetzt(app: &AppHandle) -> Result<Vec<Eingang>, Fehler> {
     };
     // Erst mit allen Konten der anderen Geräte lässt sich alles öffnen (0.4.9).
     crate::geraetebefehle::pruefe_auf_stand(&zustand)?;
-    let neu = hole_mit(&daten, &Fern::neu(&zugang.adresse), &zugang, &wache)?;
+    let (neu, geloescht) = hole_alles(&daten, &Fern::neu(&zugang.adresse), &zugang, &wache)?;
+    if geloescht {
+        crate::livebefehle::vormerken(&zustand);
+        melde_zahl(app, &zustand);
+    }
     if !neu.is_empty() {
-        let namen: Vec<String> = neu.iter().map(|e| e.name.clone()).collect();
-        let offen = daten.feedback_eingaenge().iter().filter(|e| e.status == Status::Neu).count();
-        melde(app, "feedback", "app", json!({ "namen": namen, "neu": offen }));
+        let namen = |kommentar: bool| -> Vec<String> { neu.iter().filter(|e| (e.art == kommentare::ART) == kommentar).map(|e| e.name.clone()).collect() };
+        melde(app, "feedback", "app", json!({ "namen": namen(false), "kommentare": namen(true), "neu": daten.post_neu() }));
     }
     Ok(neu)
 }
@@ -451,10 +519,10 @@ pub(crate) fn feedback_loeschen(app: AppHandle, zustand: State<'_, Zustand>, id:
     Ok(())
 }
 
-/// Sagt allen Fenstern, wie viel Feedback neu ist (für die Zahl im Hauptmenü).
-fn melde_zahl(app: &AppHandle, zustand: &Zustand) {
-    let offen = zustand.datenordner().map(|d| d.feedback_eingaenge().iter().filter(|e| e.status == Status::Neu).count()).unwrap_or(0);
-    melde(app, "feedback", "app", json!({ "namen": [], "neu": offen }));
+/// Sagt allen Fenstern, wie viel im Postfach neu ist (für die Zahl im Hauptmenü).
+pub(crate) fn melde_zahl(app: &AppHandle, zustand: &Zustand) {
+    let neu = zustand.datenordner().map(|d| d.post_neu()).unwrap_or(0);
+    melde(app, "feedback", "app", json!({ "namen": [], "kommentare": [], "neu": neu }));
 }
 
 /// Startet den Faden fürs Feedback. Läuft, bis die App endet.

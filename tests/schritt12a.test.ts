@@ -97,7 +97,7 @@ describe("Server-Übersicht", () => {
   it("steht für die Spielleitung als eigene Kategorie in den Einstellungen", async () => {
     vi.mocked(ladeDienststand).mockResolvedValue(verbunden);
     render(MitKomponente, { zustand: new Zustand(), komponente: Einstellungen });
-    await fireEvent.click(screen.getByRole("button", { name: "Server" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Server und Geräte" }));
     expect(await screen.findByTestId("dienst-speicher")).toBeTruthy();
   });
 
@@ -105,7 +105,7 @@ describe("Server-Übersicht", () => {
     const z = new Zustand();
     z.rolle = "spieler";
     render(MitKomponente, { zustand: z, komponente: Einstellungen });
-    expect(screen.queryByText("Server")).toBeNull();
+    expect(screen.queryByText("Server und Geräte")).toBeNull();
     expect(ladeDienststand).not.toHaveBeenCalled();
   });
 });

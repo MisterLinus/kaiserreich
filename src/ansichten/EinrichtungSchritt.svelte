@@ -10,6 +10,7 @@
   import FehlerhinweisKarte from "./FehlerhinweisKarte.svelte";
   import FensterKarte from "./FensterKarte.svelte";
   import GeraeteKarte from "./GeraeteKarte.svelte";
+  import GestaltungKarte from "./GestaltungKarte.svelte";
   import HintergrundKarte from "./HintergrundKarte.svelte";
   import HinweiseKarte from "./HinweiseKarte.svelte";
   import KalenderKarte from "./KalenderKarte.svelte";
@@ -49,10 +50,12 @@
   {/if}
 {:else if karte === "sicherung"}
   <SicherungKarte teil="einstellungen" />
-{:else if karte === "aussehen" || karte === "leistung"}
+{:else if karte === "bewegung"}
+  <GestaltungKarte teil="bewegung" />
+{:else if karte === "aussehen"}
   {#if z.aussehen}
     {#key z.aussehenFremd}
-      <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={karte === "aussehen" ? "darstellung" : "leistung"} />
+      <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} />
     {/key}
   {/if}
 {:else if karte === "updates"}

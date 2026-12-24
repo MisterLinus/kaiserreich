@@ -18,7 +18,11 @@
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import { ausFreigabe } from "../lib/freigaben.svelte";
   import { fehlertext, haengeArtikelUm, legeHistorikbaumAn, ladeWikiliste, setzeSichten, type Freigabe, type Kurz, type Liste, type Merkmale, type Sortierung } from "../lib/kern";
-  import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, lesestand, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { historikseite, kalenderansicht, kategorieseite, ladeUebersicht, lesestand, merkeLesewahl, artikelseite, stammbaumseite, symbol, uebersichten, weltjahr, wikieinstellungenVon, zahl } from "../lib/wiki.svelte";
+  import { seitengedaechtnis } from "../lib/ort";
+  import { gemeint } from "../lib/mehrfach";
+  import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
+  import Sammelordner from "../ansichten/Sammelordner.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -59,24 +63,48 @@
   let merkmale = $state<Merkmale>({});
   // Eine andere Kategorie oder Unter-Kategorie beginnt ohne Filter.
   const ort = $derived(`${bereich}/${kategorie}/${unter ?? ""}`);
+  // Wer zurückkommt, findet Blatt, Filter, Reihenfolge und Bänder wieder (0.5.3).
+  const gemerkt = seitengedaechtnis<{ seite: number; merkmale: Merkmale; sortierung: Sortierung; offen: Record<string, boolean> }>(z.flaeche, "kategorie");
+  let zuerst = true;
   $effect.pre(() => {
     void ort;
-    merkmale = {};
+    merkmale = zuerst ? (gemerkt.alt?.merkmale ?? {}) : {};
+    zuerst = false;
   });
-  let seite = $state(1);
+  let seite = $state(gemerkt.alt?.seite ?? 1);
   let liste = $state<Liste | null>(null);
   let kopf = $state<HTMLElement | null>(null);
   let fehler = $state<string | null>(null);
   /** Artikel, deren Untereinträge gerade aufgeklappt sind. */
-  let offen = $state<Record<string, boolean>>({});
+  let offen = $state<Record<string, boolean>>(gemerkt.alt?.offen ?? {});
   /** Nach dem Umhängen wird die Liste neu geladen. */
   let runde = $state(0);
 
-  // Die Sortierung beginnt mit der aus den Wiki-Einstellungen.
-  const vorgabe = $derived(einst.sortierung);
-  $effect.pre(() => {
-    sortierung = vorgabe;
+  // Die Sortierung beginnt mit der, die für diese Kategorie gemerkt ist, sonst
+  // mit der ihrer Ober-Kategorie, sonst mit der aus den Wiki-Einstellungen (0.5.7).
+  $effect(() => {
+    if (!leseecken[bereich]) ladeLeseecke(bereich).catch(() => {});
   });
+  const schluessel = $derived(`sortierung:${kategorie}${unter ? `/${unter}` : ""}`);
+  const lesen = $derived(leseecken[bereich]?.lesen ?? {});
+  const bekannt = (x: unknown): Sortierung | null => SORTIERUNGEN.find((s) => s.wert === x)?.wert ?? null;
+  const vorgabe = $derived(bekannt(lesen[schluessel]) ?? bekannt(lesen[`sortierung:${kategorie}`]) ?? einst.sortierung);
+  const dicht = $derived(lesen.kategorieansicht === "liste");
+  async function merke(werte: Record<string, unknown>) {
+    const f = await merkeLesewahl(bereich, werte);
+    if (f) z.melde(`Das ließ sich nicht merken: ${f}`);
+  }
+  function sortiere(neu: Sortierung) {
+    waehle(() => (sortierung = neu));
+    void merke({ [schluessel]: neu });
+  }
+  let vorgabeZuerst = true;
+  $effect.pre(() => {
+    const v = vorgabe;
+    sortierung = (vorgabeZuerst ? gemerkt.alt?.sortierung : undefined) ?? v;
+    vorgabeZuerst = false;
+  });
+  $effect(() => gemerkt.merke({ seite, merkmale: $state.snapshot(merkmale), sortierung, offen: $state.snapshot(offen) }));
 
   $effect(() => {
     if (!uebersichten[bereich]) ladeUebersicht(bereich).catch((e) => (fehler = fehlertext(e)));
@@ -128,6 +156,7 @@
 
   function schalteAuswahl() {
     auswaehlen = !auswaehlen;
+    zuletzt = null;
     gewaehlt = {};
     zielKategorie = kategorie;
     zielUnter = "";
@@ -147,11 +176,23 @@
       gewaehlt = {};
   }
 
-  function kreuze(a: Kurz, an: boolean) {
+  /** Der zuletzt angeklickte Artikel, für „bis hierher“ mit der Umschalttaste. */
+  let zuletzt: string | null = null;
+  const hier = $derived(liste?.kacheln.map((k) => k.artikel) ?? []);
+  const alleHier = $derived(hier.length > 0 && hier.every((a) => gewaehlt[a.kennung]));
+  function kreuzeAlle(artikel: Kurz[], an: boolean) {
     const neu = { ...gewaehlt };
-    if (an) neu[a.kennung] = a;
-    else delete neu[a.kennung];
+    for (const a of artikel) {
+      if (an) neu[a.kennung] = a;
+      else delete neu[a.kennung];
+    }
     gewaehlt = neu;
+  }
+  function kreuze(a: Kurz, e: MouseEvent) {
+    const an = !gewaehlt[a.kennung];
+    const welche = gemeint(hier.map((x) => x.kennung), zuletzt, a.kennung, e.shiftKey);
+    kreuzeAlle(hier.filter((x) => welche.includes(x.kennung)), an);
+    zuletzt = a.kennung;
   }
 
   /** Sichtbarkeit für die Mehrfachauswahl (Schritt 9). */
@@ -289,8 +330,9 @@
 {/if}
 
 <div class="werkzeuge">
-  <Auswahl beschriftung="Sortierung" wert={sortierung} moeglichkeiten={SORTIERUNGEN} onchange={(e) => waehle(() => (sortierung = (e.currentTarget as HTMLSelectElement).value as Sortierung))} />
-  {#if z.darfVerwalten}<Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>{/if}
+  <Auswahl beschriftung="Sortierung" wert={sortierung} moeglichkeiten={SORTIERUNGEN} onchange={(e) => sortiere((e.currentTarget as HTMLSelectElement).value as Sortierung)} />
+  <Auswahl beschriftung="Ansicht" wert={dicht ? "liste" : "kacheln"} moeglichkeiten={[{ wert: "kacheln", anzeige: "Kacheln" }, { wert: "liste", anzeige: "Dichte Liste" }]} onchange={(e) => void merke({ kategorieansicht: (e.currentTarget as HTMLSelectElement).value })} />
+  <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>
   {#if baeume && z.darfVerwalten}<Knopf art="neben" onclick={() => (baumAnlegen = true)}>Neuer Stammbaum</Knopf>{/if}
   {#if historik && z.darfVerwalten}
     {#if historikName === null}
@@ -318,8 +360,12 @@
 {/if}
 
 {#if auswaehlen}
-  <div class="umhaengen" role="region" aria-label="Umhängen">
+  <div class="umhaengen" role="region" aria-label={z.darfVerwalten ? "Umhängen" : "Auswahl"}>
     <span>{anzahlGewaehlt === 1 ? "1 Artikel" : `${anzahlGewaehlt} Artikel`} gewählt.</span>
+    <Knopf art="still" disabled={hier.length === 0} onclick={() => kreuzeAlle(hier, !alleHier)}>{alleHier ? "Keinen auf dieser Seite" : "Alle auf dieser Seite"}</Knopf>
+    <span class="leise klein">Umschalt und Klick wählt alles bis dorthin.</span>
+    <Sammelordner {bereich} artikel={Object.keys(gewaehlt)} onfertig={() => (gewaehlt = {})} />
+    {#if z.darfVerwalten}
     <label>
       <span>Nach</span>
       <select bind:value={zielKategorie} aria-label="Ziel-Kategorie">
@@ -334,7 +380,6 @@
       </datalist>
     </label>
     <Knopf art="haupt" disabled={anzahlGewaehlt === 0} onclick={() => haengeUm(Object.values(gewaehlt), zielKategorie || kategorie, zielUnter.trim() || null)}>Umhängen</Knopf>
-    {#if z.darfVerwalten}
       <span class="sichtwahl" role="group" aria-label="Freigabe setzen">
         <label>
           <span>Sichtbarkeit</span>
@@ -348,8 +393,8 @@
       </span>
       <Knopf art="gefahr" disabled={anzahlGewaehlt === 0} onclick={() => (wegfrage = Object.values(gewaehlt))}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>
     {/if}
-    {#if !unter && info && info.unter.some((u) => u.anzahl > 0)}
-      <span class="leise klein">Oder die Kacheln auf eine Unter-Kategorie oben ziehen.</span>
+    {#if z.darfVerwalten && !unter && info && info.unter.some((u) => u.anzahl > 0)}
+      <span class="leise klein">Oder die Artikel auf eine Unter-Kategorie oben ziehen.</span>
     {/if}
   </div>
 {/if}
@@ -368,12 +413,44 @@
 {:else if liste && liste.kacheln.length === 0}
   <Leerbild bild="treffer"><p class="leise">In dieser Auswahl steht kein Artikel.</p></Leerbild>
 {:else if liste}
+  {#if dicht}
+  <ul class="dicht" aria-label="Artikel">
+    {#each liste.kacheln as k (k.artikel.kennung)}
+      {@const s = artikelseite(bereich, k.artikel.kennung)}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <li class:gewaehlt={!!gewaehlt[k.artikel.kennung]} draggable={auswaehlen && z.darfVerwalten} ondragstart={(e) => ziehe(e, k.artikel)}>
+        {#if auswaehlen}
+          <input type="checkbox" checked={!!gewaehlt[k.artikel.kennung]} aria-label={`${k.artikel.titel} auswählen`} onclick={(e) => kreuze(k.artikel, e)} />
+        {/if}
+        <a
+          class="name"
+          class:blass={k.artikel.tot || !!k.artikel.zeithinweis}
+          href="#{s}"
+          onclick={(e) => (e.preventDefault(), auswaehlen ? kreuze(k.artikel, e) : gehe(s, e))}
+          onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(s, e))}>{k.artikel.titel}</a
+        >
+        <span class="leise klein">
+          {[unter ? null : k.artikel.unter, k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : null, k.artikel.tot ? "verstorben" : null, k.artikel.zeichen?.text, k.artikel.zeithinweis].filter(Boolean).join(" · ")}
+        </span>
+        {#if k.artikel.nur_spielleitung}<span class="leise klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+        {#if k.artikel.untereintraege > 0}
+          <button type="button" class="mehr" aria-expanded={!!offen[k.artikel.kennung]} onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}>
+            {offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(k.artikel.untereintraege)} ${k.artikel.untereintraege === 1 ? "Untereintrag" : "Untereinträge"}`}
+          </button>
+        {/if}
+      </li>
+      {#if offen[k.artikel.kennung]}
+        <li class="band"><Unterband {bereich} kennung={k.artikel.kennung} titel={k.artikel.titel} gesperrt={auswaehlen} /></li>
+      {/if}
+    {/each}
+  </ul>
+  {:else}
   <div class="raster">
     {#each liste.kacheln as k (k.artikel.kennung)}
       {@const n = k.artikel.untereintraege}
-      <div class="platz" class:gewaehlt={!!gewaehlt[k.artikel.kennung]} draggable={auswaehlen} ondragstart={(e) => ziehe(e, k.artikel)} role="group" aria-label={k.artikel.titel}>
+      <div class="platz" class:gewaehlt={!!gewaehlt[k.artikel.kennung]} draggable={auswaehlen && z.darfVerwalten} ondragstart={(e) => ziehe(e, k.artikel)} role="group" aria-label={k.artikel.titel}>
         {#if auswaehlen}
-          <label class="haken"><input type="checkbox" checked={!!gewaehlt[k.artikel.kennung]} onchange={(e) => kreuze(k.artikel, e.currentTarget.checked)} /> <span class="unsichtbar">{k.artikel.titel} auswählen</span></label>
+          <label class="haken"><input type="checkbox" checked={!!gewaehlt[k.artikel.kennung]} onclick={(e) => kreuze(k.artikel, e)} /> <span class="unsichtbar">{k.artikel.titel} auswählen</span></label>
         {/if}
         <Kachel
           {bereich}
@@ -381,7 +458,7 @@
           kategorie={name}
           zusatz={k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : ""}
           gesperrt={auswaehlen}
-          onwahl={() => kreuze(k.artikel, !gewaehlt[k.artikel.kennung])}
+          onwahl={(e) => kreuze(k.artikel, e)}
         />
         {#if n > 0}
           <!-- 0.4.1: Klein unten rechts im Bild statt als Knopf unter der Kachel,
@@ -405,6 +482,7 @@
       {/if}
     {/each}
   </div>
+  {/if}
 
   {#if liste.seiten > 1}
     <nav class="blaettern" aria-label="Seiten">
@@ -483,6 +561,53 @@
     flex-wrap: wrap;
     gap: var(--abstand-3);
     align-items: end;
+  }
+  .dicht {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .dicht li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-1) var(--abstand-3);
+    padding: var(--abstand-1) var(--abstand-2);
+    border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .dicht li.gewaehlt {
+    background: var(--flaeche-2);
+  }
+  .dicht li.band {
+    display: block;
+  }
+  .dicht .name {
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .dicht .name:hover {
+    text-decoration: underline;
+  }
+  .dicht .name.blass {
+    color: var(--text-leise);
+  }
+  .dicht input {
+    width: 1.2rem;
+    height: 1.2rem;
+    accent-color: var(--akzent);
+  }
+  .dicht .mehr {
+    margin-left: auto;
+    border: 0;
+    background: none;
+    color: var(--text-leise);
+    font: inherit;
+    font-size: var(--text-klein);
+    text-decoration: underline;
+    cursor: pointer;
   }
   .raster {
     display: grid;

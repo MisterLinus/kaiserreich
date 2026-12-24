@@ -4,8 +4,8 @@
   import AllgemeinKarte from "../ansichten/AllgemeinKarte.svelte";
   import EinrichtungAnpassenKarte from "../ansichten/EinrichtungAnpassenKarte.svelte";
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
-  import BausteineKarte from "../ansichten/BausteineKarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
+  import WikitexteKarte from "../ansichten/WikitexteKarte.svelte";
   import DebugMenue from "../ansichten/DebugMenue.svelte";
   import GestaltungKarte from "../ansichten/GestaltungKarte.svelte";
   import FensterKarte from "../ansichten/FensterKarte.svelte";
@@ -13,6 +13,7 @@
   import MenueKarte from "../ansichten/MenueKarte.svelte";
   import NutzungKarte from "../ansichten/NutzungKarte.svelte";
   import RueckblickKarte from "../ansichten/RueckblickKarte.svelte";
+  import StoerungKarte from "../ansichten/StoerungKarte.svelte";
   import ZaehlerKarte from "../ansichten/ZaehlerKarte.svelte";
   import SchonerKarte from "../ansichten/SchonerKarte.svelte";
   import SchutzKarte from "../ansichten/SchutzKarte.svelte";
@@ -32,59 +33,28 @@
   import Knopf from "../design/Knopf.svelte";
   import { onMount, tick } from "svelte";
   import { TESTANSICHT } from "../lib/seiten";
-  import { statistikseite, wikieinstellungen } from "../lib/wiki.svelte";
+  import { ABSCHNITTE, KATEGORIEN, NUR_SPIELER, type Kategorie } from "../lib/einstellungskategorien";
+  import { wikieinstellungen } from "../lib/wiki.svelte";
+  import { seitengedaechtnis } from "../lib/ort";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
 
-  // Neue Kategorien kommen hier dazu.
-  const KATEGORIEN = [
-    { id: "konto", name: "Mein Konto" },
-    { id: "allgemeines", name: "Allgemeines" },
-    { id: "darstellung", name: "Darstellung" },
-    { id: "gestaltung", name: "Gestaltung" },
-    { id: "leistung", name: "Performance" },
-    { id: "hauptmenue", name: "Hauptmenü" },
-    { id: "tasten", name: "Hotkeys" },
-    { id: "sicherheit", name: "Sicherheit" },
-    { id: "spielerkonten", name: "Spielerkonten" },
-    { id: "sicherung", name: "Sicherung" },
-    { id: "server", name: "Server" },
-    { id: "ki", name: "KI: Zugang und Kosten" },
-    { id: "updates", name: "Updates" },
-    { id: "nutzung", name: "Nutzungszeit" },
-    { id: "statistiken", name: "Statistiken" },
-    { id: "testansicht", name: "Testansicht" },
-    { id: "sonstiges", name: "Sonstiges" },
-    { id: "debug", name: "Debug" },
-  ] as const;
-  type Kategorie = (typeof KATEGORIEN)[number]["id"];
-  /** Ein Spieler sieht sein Konto und was nur sein Gerät betrifft (Schritt 15:
-      auch Allgemeines, Darstellung, Performance und Hauptmenü); das
-      Debug-Menü gibt es nur für den Admin. Updates (Schritt 14) brauchen
-      Spieler, weil der Server mindestens die Version der Spielleitung verlangt. */
-  const NUR_SPIELER = ["konto", "allgemeines", "darstellung", "gestaltung", "leistung", "hauptmenue", "updates", "statistiken", "sonstiges"];
   const sichtbar = $derived(
     z.rolle === "spieler"
       ? // In der Spieleransicht gibt es kein eigenes Spielerkonto zu pflegen.
         KATEGORIEN.filter((k) => NUR_SPIELER.includes(k.id) && !(k.id === "konto" && z.schutz?.ansicht))
-      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "debug" || z.darfDebug) && (k.id !== "ki" || z.mitKischalter)),
+      : KATEGORIEN.filter((k) => k.id !== "konto" && (k.id !== "ki" || z.mitKischalter)),
   );
 
-  // Was früher eine eigene Kategorie war, steht jetzt als Abschnitt in einer anderen.
-  const ABSCHNITTE: Record<string, Kategorie> = {
-    daten: "allgemeines",
-    fenster: "darstellung",
-    schoner: "darstellung",
-    speicher: "sicherung",
-    fehlerbericht: "debug",
-    messung: "ki",
-  };
+  const welten = $derived(z.bereiche.filter((b) => b.id));
   let inhalt = $state<HTMLElement>();
 
   /** Jeder Sprung ist ein neuer, auch zum selben Abschnitt. */
   let abschnitt = $state.raw<{ ziel: string } | null>(null);
-  let gewaehlt = $state<Kategorie>(z.rolle === "spieler" ? (z.schutz?.ansicht ? "sonstiges" : "konto") : "allgemeines");
+  const gedaechtnis = seitengedaechtnis<Kategorie>(z.flaeche, "kategorie");
+  let gewaehlt = $state<Kategorie>(gedaechtnis.alt ?? (z.rolle === "spieler" ? (z.schutz?.ansicht ? "aussehen" : "konto") : "aussehen"));
+  $effect(() => gedaechtnis.merke(gewaehlt));
 
   // Seit dem letzten Mal kann ein Server dazugekommen oder der Schutz weg sein.
   onMount(() => void z.ladeKischalter());
@@ -126,119 +96,83 @@
 </script>
 
 {#snippet karten(id: Kategorie)}
-  {#if id === "allgemeines"}
-    <AllgemeinKarte />
-    {#if z.rolle === "admin"}
-    <EinrichtungAnpassenKarte />
-    <div class="abschnitt" data-abschnitt="daten"><DatenKarte /></div>
-    <Karte titel="Einstellungen je Arbeitsbereich">
-      {#if z.bereiche.some((b) => b.id)}
-        <p class="leise">Name, Art und eigene Einstellungen eines Arbeitsbereichs stehen in seinen Wiki-Einstellungen.</p>
-        <div class="reihe">
-          {#each z.bereiche as bereich (bereich.ordner)}
-            {@const seite = bereich.id ? wikieinstellungen(bereich.id) : null}
-            {#if seite}
-              <Knopf art="still" data-seite={seite} onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
-            {/if}
-          {/each}
-        </div>
-      {:else}
-        <p class="leise">Sobald du einen Arbeitsbereich angelegt hast, findest du seine eigenen Einstellungen in seinen Wiki-Einstellungen.</p>
-      {/if}
-    </Karte>
-    {/if}
-  {:else if id === "leistung" || id === "gestaltung"}
-    {#if id === "gestaltung"}<GestaltungKarte teil="vorschau" />{/if}
+  {#if id === "konto"}
+    <MeinKontoKarte />
+  {:else if id === "aussehen"}
+    <GestaltungKarte teil="vorschau" />
     {#if z.aussehen}
       <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
       {#key z.aussehenFremd}
         <!-- Die Spielleitung findet die Seitenleiste unter „Grafik“. -->
-        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} teil={id === "leistung" ? "leistung" : "darstellung"} mitSeitenleiste={z.rolle === "spieler"} />
+        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} mitSeitenleiste={z.rolle === "spieler"} />
       {/key}
     {/if}
-    {#if id === "gestaltung"}
-      <GestaltungKarte teil="lesen" />
-      {#if z.rolle === "admin"}<GestaltungKarte teil="grafik" />{/if}
-      <GestaltungKarte teil="bewegung" />
-    {/if}
-  {:else if id === "darstellung"}
+    <GestaltungKarte teil="lesen" />
+    {#if z.rolle === "admin"}<GestaltungKarte teil="grafik" />{/if}
+    <GestaltungKarte teil="bewegung" />
     <div class="abschnitt" data-abschnitt="fenster"><FensterKarte /></div>
-    {#if z.rolle === "admin"}<div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>{/if}
-  {:else if id === "hauptmenue"}
+  {:else if id === "start"}
+    <AllgemeinKarte />
     <MenueKarte />
-    {#if z.rolle === "admin"}<HintergrundKarte />{/if}
+    {#if z.rolle === "admin"}
+      <HintergrundKarte />
+      <div class="abschnitt" data-abschnitt="schoner"><SchonerKarte /></div>
+    {/if}
   {:else if id === "tasten"}
     <TastenKarte />
-  {:else if id === "sicherheit"}
-    <SchutzKarte />
-  {:else if id === "spielerkonten"}
-    <SpielerkontenKarte />
-  {:else if id === "konto"}
-    <MeinKontoKarte />
-  {:else if id === "updates"}
-    <UpdateKarte />
-  {:else if id === "nutzung"}
-    <NutzungKarte />
-  {:else if id === "statistiken"}
-    <Karte titel="Wiki-Statistiken">
-      {#if z.bereiche.some((b) => b.id)}
-        <p class="leise">Zahlen über einen Arbeitsbereich: Artikel, Wörter, Verweise, Zeitdaten und mehr. Du findest sie auch in der Seitenleiste.</p>
-        <div class="reihe">
-          {#each z.bereiche as bereich (bereich.ordner)}
-            {@const seite = bereich.id ? statistikseite(bereich.id) : null}
-            {#if seite}
-              <Knopf art="still" data-seite={seite} onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</Knopf>
-            {/if}
-          {/each}
-        </div>
-      {:else}
-        <p class="leise">Sobald es einen Arbeitsbereich gibt, stehen hier seine Statistiken.</p>
-      {/if}
-    </Karte>
-    {#if z.rolle === "admin" && !z.schutz?.ansicht}
-      <div class="abschnitt" data-abschnitt="jahresrueckblick"><RueckblickKarte /></div>
-    {/if}
-  {:else if id === "debug"}
-    {#if z.darfDebug}
-      <div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div>
-      <ZaehlerKarte />
-    {/if}
-  {:else if id === "ki"}
-    {#if z.mitKischalter}<KiKarte schalter={z.kischalter} onschalter={(s) => (z.kischalter = s)} />{/if}
-  {:else if id === "testansicht"}
-    <Karte titel="Testansicht">
-      <p class="leise">Hier probierst du neue Ideen an Beispieldaten aus, bevor sie in die App kommen. Dein Wiki bleibt unberührt.</p>
-      <div><Knopf art="neben" data-seite={TESTANSICHT} onclick={() => z.flaeche.zeige(TESTANSICHT)}>Testansicht öffnen</Knopf></div>
-    </Karte>
+  {:else if id === "daten"}
+    <div class="abschnitt" data-abschnitt="sicherung"><SicherungKarte teil="einstellungen" /></div>
+    <div class="abschnitt" data-abschnitt="speicher">
+      <RueckfrageKarte />
+      <SpeicherKarte />
+      <Karte titel="Speicherplätze je Arbeitsbereich">
+        <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>
+        <div><Knopf art="still" data-seite="gesichertes" onclick={() => z.flaeche.zeige("gesichertes")}>Zu „Gesichertes“</Knopf></div>
+      </Karte>
+    </div>
+    <div class="abschnitt" data-abschnitt="datenordner"><DatenKarte /></div>
+    <WikitexteKarte />
   {:else if id === "server"}
     <ServerKarte onzugang={() => void z.ladeKischalter()} />
     <GeraeteKarte />
     <CloudKarte />
-  {:else if id === "sicherung"}
-    <SicherungKarte teil="einstellungen" />
-    <div class="abschnitt" data-abschnitt="speicher">
-    <RueckfrageKarte />
-    <SpeicherKarte />
-    <Karte titel="Speicherplätze je Arbeitsbereich">
-      <p class="leise">Jeder Arbeitsbereich hat fünf eigene Speicherplätze. Du findest sie zusammen mit den Sicherungen unter „Gesichertes“.</p>
-      <div><Knopf art="still" data-seite="gesichertes" onclick={() => z.flaeche.zeige("gesichertes")}>Zu „Gesichertes“</Knopf></div>
-    </Karte>
-    </div>
+  {:else if id === "spieler"}
+    <StoerungKarte />
+    <SpielerkontenKarte />
+    <EinrichtungAnpassenKarte />
+    {#if !z.schutz?.ansicht}
+      <div class="abschnitt" data-abschnitt="jahresrueckblick"><RueckblickKarte /></div>
+    {/if}
+  {:else if id === "sicherheit"}
+    <SchutzKarte />
+  {:else if id === "ki"}
+    {#if z.mitKischalter}<KiKarte schalter={z.kischalter} onschalter={(s) => (z.kischalter = s)} />{/if}
   {:else}
+    <div class="abschnitt" data-abschnitt="updates"><UpdateKarte /></div>
     <Karte titel="Über Kaiserreich">
       {#if z.info}
         <p>{z.info.name}, Version {z.info.version}</p>
         <p class="leise klein">Datenformat {z.info.formatversion}</p>
       {/if}
     </Karte>
-    <BausteineKarte />
+    {#if z.rolle === "admin"}
+      <NutzungKarte />
+      <Karte titel="Testansicht">
+        <p class="leise">Hier probierst du neue Ideen an Beispieldaten aus, bevor sie in die App kommen. Dein Wiki bleibt unberührt.</p>
+        <div><Knopf art="neben" data-seite={TESTANSICHT} onclick={() => z.flaeche.zeige(TESTANSICHT)}>Testansicht öffnen</Knopf></div>
+      </Karte>
+    {/if}
+    {#if z.darfDebug}
+      <div class="abschnitt" data-abschnitt="debug"><div class="abschnitt" data-abschnitt="fehlerbericht"><DebugMenue /></div></div>
+      <ZaehlerKarte />
+    {/if}
   {/if}
 {/snippet}
 
 <Einstellungsrahmen titel="Einstellungen" {abschnitt}>
-  {#snippet kopf()}
+  {#snippet spalte(breit)}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<nav class="kategorien" aria-label="Kategorien der Einstellungen" onkeydown={taste}>
+<nav class="kategorien" class:senkrecht={breit} aria-label="Kategorien der Einstellungen" onkeydown={taste}>
   {#each sichtbar as kategorie (kategorie.id)}
     <button
       type="button"
@@ -250,7 +184,15 @@
     </button>
   {/each}
 </nav>
-
+{#if z.rolle === "admin" && welten.length > 0}
+  <div class="kategorien welten" class:senkrecht={breit} role="group" aria-labelledby="wikieinstellungen-titel">
+    <h3 id="wikieinstellungen-titel">Wiki-Einstellungen</h3>
+    {#each welten as bereich (bereich.ordner)}
+      {@const seite = wikieinstellungen(bereich.id!)}
+      <button type="button" data-seite={seite} onclick={() => z.flaeche.zeige(seite)}>{bereich.name}</button>
+    {/each}
+  </div>
+{/if}
   {/snippet}
   {#snippet children(ansicht)}
     <div class="huelle" bind:this={inhalt}>
@@ -296,12 +238,34 @@
     color: var(--auf-akzent);
     font-weight: 600;
   }
+  /* Neben den Karten stehen die Kategorien untereinander. */
+  .senkrecht {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: var(--abstand-1);
+  }
+  .senkrecht button {
+    width: 100%;
+    padding: var(--abstand-1) var(--abstand-3);
+    border-radius: var(--ecke-1);
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .welten {
+    align-items: center;
+    margin-top: var(--abstand-3);
+  }
+  .welten.senkrecht {
+    align-items: stretch;
+    padding-top: var(--abstand-3);
+    border-top: var(--rahmen) solid var(--rand);
+  }
+  .welten h3 {
+    margin: 0;
+    color: var(--text-leise);
+    font-size: var(--text-klein);
+  }
   .huelle {
     display: contents;
-  }
-  .reihe {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--abstand-2);
   }
 </style>

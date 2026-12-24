@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  angebot,
   dauer,
   empfehlung,
   fuer,
@@ -24,6 +25,11 @@ describe("Schrittkatalog ab Werk", () => {
       expect(schritte(rolle, {}, "gross"), rolle).toHaveLength(10);
       expect(schritte(rolle, {}, "voll").length, rolle).toBe(fuer(rolle).length);
     }
+  });
+
+  it("bietet nur Stufen an, die mehr zeigen als die davor", () => {
+    expect(angebot("admin", {})).toEqual(["klein", "gross", "voll"]);
+    expect(angebot("spieler", {})).toEqual(["klein", "gross"]);
   });
 
   it("jede Kennung gibt es einmal, und jeder Schritt kennt seine Gruppe", () => {

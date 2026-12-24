@@ -2,7 +2,7 @@
 //! verwandten Artikeln. Vier liefert die App mit, weitere und geänderte sind
 //! Dateien unter `ki-verwaltung/profile`.
 //!
-//! Eine Figur ändert nur, wie die App mit der Spielleitung spricht. Sie geht nie an die KI.
+//! Eine Figur ändert nur, wie die App mit der Spielleitung spricht. In einen Auftrag geht nichts von ihr.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +66,15 @@ pub struct Figur {
     pub sprachstil: String,
     pub begruessungen: Vec<String>,
     pub reaktionen: BTreeMap<Ereignis, String>,
+    /// Je Lage ein eigenes Bild, benannt wie das Porträt (0.5.6). Die Lagen
+    /// stehen als Text da, nicht in [`Ereignis`]: Apps bis 0.5.5 könnten ein
+    /// Profil mit einem unbekannten Ereignis nicht mehr lesen.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mimiken: BTreeMap<String, String>,
+    /// Je Lage mehrere Sprüche (0.5.6). Fehlt die Angabe, stammt die Datei aus
+    /// einer älteren App, und es gelten die mitgelieferten.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sprueche: Option<BTreeMap<String, Vec<String>>>,
     pub ausfuehrlichkeit: Ausfuehrlichkeit,
     pub tonfall: Tonfall,
     #[serde(flatten)]
@@ -85,6 +94,8 @@ impl Default for Figur {
             sprachstil: String::new(),
             begruessungen: Vec::new(),
             reaktionen: BTreeMap::new(),
+            mimiken: BTreeMap::new(),
+            sprueche: None,
             ausfuehrlichkeit: Ausfuehrlichkeit::Normal,
             tonfall: Tonfall::Sachlich,
             weitere: Map::new(),
@@ -130,12 +141,34 @@ pub enum Tonfall {
     Foermlich,
 }
 
+/// Die Lagen, in denen eine Figur ein eigenes Bild und eigene Sprüche hat
+/// (0.5.6). Dieselbe Liste steht in `src/lib/kifigur.ts`.
+pub const LAGEN: [&str; 16] = [
+    "begruessung", "gestartet", "fertig", "viele_widersprueche", "widerspruch", "unklar", "hinweis", "nichts_gefunden", "gescheitert", "angenommen", "abgelehnt", "falsch_verstanden", "aendere_selbst",
+    "eigener_artikel", "dritte_ablehnung", "nach_mitternacht",
+];
+
+/// Das Ereignis aus [`Ereignis`], zu dem eine Lage gehört.
+fn ereignis_der(lage: &str) -> Option<Ereignis> {
+    Some(match lage {
+        "gestartet" | "eigener_artikel" => Ereignis::Gestartet,
+        "fertig" | "viele_widersprueche" | "widerspruch" | "unklar" | "hinweis" => Ereignis::Fertig,
+        "nichts_gefunden" => Ereignis::NichtsGefunden,
+        "gescheitert" => Ereignis::Gescheitert,
+        "angenommen" => Ereignis::Angenommen,
+        "abgelehnt" | "falsch_verstanden" | "aendere_selbst" | "dritte_ablehnung" => Ereignis::Abgelehnt,
+        _ => return None,
+    })
+}
+
 /// Welches Bild einer Figur gemeint ist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Figurbild {
     Portraet,
     Hintergrund,
+    /// Zu einer Lage aus [`LAGEN`].
+    Mimik(String),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -151,7 +184,7 @@ const NAME: usize = 60;
 const SATZ: usize = 300;
 const TEXT: usize = 2000;
 /// So viele Begrüßungen hat eine Figur höchstens.
-const BEGRUESSUNGEN: usize = 20;
+pub(super) const BEGRUESSUNGEN: usize = 20;
 
 fn standard(id: &str) -> Option<Profil> {
     STANDARD.iter().find(|(k, _)| *k == id).map(|(_, text)| serde_json::from_str(text).expect("mitgelieferte Profile sind lesbar"))
@@ -164,7 +197,7 @@ pub fn alle(ordner: Option<&Kiordner>) -> Ergebnis<Profile> {
     let Some(ordner) = ordner else { return Ok(aus) };
     let dateien = lies_benannte(&ordner.profile(), |p: &Profil| if ist_kennung(&p.id) { &p.id } else { "" })?;
     aus.unlesbar = dateien.unlesbar;
-    for p in dateien.werte.into_iter().map(entschaerft) {
+    for p in dateien.werte.into_iter().map(entschaerft).map(ergaenze_sprueche) {
         if pruefe(&p).is_err() {
             aus.unlesbar.push(format!("{}.json", p.id));
             continue;
@@ -178,6 +211,18 @@ pub fn alle(ordner: Option<&Kiordner>) -> Ergebnis<Profile> {
     Ok(aus)
 }
 
+/// Eine Datei aus 0.5.0 bis 0.5.5 kennt noch keine Sprüche. Sie bekommt die
+/// mitgelieferten, aber nur, wo sie keinen eigenen Satz hat.
+fn ergaenze_sprueche(mut p: Profil) -> Profil {
+    if p.figur.sprueche.is_none()
+        && let Some(mut da) = standard(&p.id).and_then(|s| s.figur.sprueche)
+    {
+        da.retain(|lage, _| ereignis_der(lage).is_none_or(|e| p.figur.reaktionen.get(&e).is_none_or(|t| t.trim().is_empty())));
+        p.figur.sprueche = Some(da);
+    }
+    p
+}
+
 /// Was von einer Datei stammt, die jeder geschrieben haben kann: Ungültige
 /// Bildnamen und Farben gelten als leer, jede Funktion zählt einmal.
 fn entschaerft(mut p: Profil) -> Profil {
@@ -187,6 +232,7 @@ fn entschaerft(mut p: Profil) -> Profil {
     for bild in [&mut p.figur.portraet, &mut p.figur.hintergrund] {
         bild.take_if(|b| !ist_bildname(b));
     }
+    p.figur.mimiken.retain(|_, b| ist_bildname(b));
     p.figur.alte_bilder.retain(|b| ist_bildname(b));
     p.figur.farbe.take_if(|f| !ist_farbe(f));
     if p.name.trim().is_empty() {
@@ -252,7 +298,11 @@ fn pruefe(p: &Profil) -> Ergebnis<()> {
     laenge("Der Sprachstil", &f.sprachstil, TEXT)?;
     verlange(f.begruessungen.len() <= BEGRUESSUNGEN, format!("Mehr als {BEGRUESSUNGEN} Begrüßungen gehen nicht."))?;
     f.begruessungen.iter().try_for_each(|t| laenge("Eine Begrüßung", t, SATZ))?;
-    f.reaktionen.values().try_for_each(|t| laenge("Eine Reaktion", t, SATZ))
+    f.reaktionen.values().try_for_each(|t| laenge("Eine Reaktion", t, SATZ))?;
+    f.sprueche.iter().flat_map(|s| s.values()).try_for_each(|liste| {
+        verlange(liste.len() <= BEGRUESSUNGEN, format!("Mehr als {BEGRUESSUNGEN} Sprüche je Lage gehen nicht."))?;
+        liste.iter().try_for_each(|t| laenge("Ein Spruch", t, SATZ))
+    })
 }
 
 /// Legt ein Profil an oder ändert das mit seiner Kennung. Was eine neuere App
@@ -286,9 +336,12 @@ fn lege_ab(ordner: &Kiordner, mut profil: Profil, bilder_bleiben: bool) -> Ergeb
         ergaenze(&mut profil.weitere, alt.weitere);
         da = alt.figur;
         ergaenze(&mut profil.figur.weitere, std::mem::take(&mut da.weitere));
+        if profil.figur.sprueche.is_none() {
+            profil.figur.sprueche = da.sprueche.take();
+        }
     }
     if bilder_bleiben {
-        (profil.figur.portraet, profil.figur.hintergrund, profil.figur.alte_bilder) = (da.portraet, da.hintergrund, da.alte_bilder);
+        (profil.figur.portraet, profil.figur.hintergrund, profil.figur.mimiken, profil.figur.alte_bilder) = (da.portraet, da.hintergrund, da.mimiken, da.alte_bilder);
     }
     ordner.schreibe(&datei, &profil)?;
     Ok(profil)
@@ -349,37 +402,97 @@ fn loesche(bild: &Path) -> Ergebnis<()> {
 /// Profil, dann geht das Bild: Klemmt das Schreiben, ist noch alles da. Klemmt
 /// das Löschen, steht das Bild in `alte_bilder` und geht beim nächsten Mal mit.
 pub fn setze_bild(ordner: &Kiordner, id: &str, welches: Figurbild, bild: Option<(&str, &[u8])>) -> Ergebnis<Profil> {
-    let datei = datei(ordner, id)?;
     let mut profil = finde(Some(ordner), id)?;
+    if matches!(&welches, Figurbild::Mimik(lage) if !LAGEN.contains(&lage.as_str())) {
+        return Err(abgewiesen("Diese Lage kennt die App nicht."));
+    }
     let name = bild.map(|(endung, _)| format!("{}.{endung}", Kennung::neu()));
     if name.as_deref().is_some_and(|n| !ist_bildname(n)) {
         return Err(abgewiesen("Diese Art Bild geht hier nicht."));
     }
     let f = &mut profil.figur;
-    let alt = std::mem::replace(if welches == Figurbild::Portraet { &mut f.portraet } else { &mut f.hintergrund }, name.clone());
+    let alt = match (welches, &name) {
+        (Figurbild::Portraet, _) => std::mem::replace(&mut f.portraet, name.clone()),
+        (Figurbild::Hintergrund, _) => std::mem::replace(&mut f.hintergrund, name.clone()),
+        (Figurbild::Mimik(lage), Some(n)) => f.mimiken.insert(lage, n.clone()),
+        (Figurbild::Mimik(lage), None) => f.mimiken.remove(&lage),
+    };
     if name.is_none() && alt.is_none() && f.alte_bilder.is_empty() {
         return Ok(profil);
     }
+    let neu = name.zip(bild).map(|(n, (_, inhalt))| (n, inhalt));
+    tausche(ordner, profil, alt.into_iter().collect(), neu.as_slice())
+}
+
+/// Schreibt neue Bilder und das Profil, dann gehen die ersetzten.
+fn tausche(ordner: &Kiordner, mut profil: Profil, ersetzt: Vec<String>, neue: &[(String, &[u8])]) -> Ergebnis<Profil> {
+    let datei = datei(ordner, &profil.id)?;
+    let f = &mut profil.figur;
     let mut weg = std::mem::take(&mut f.alte_bilder);
-    weg.extend(alt);
+    weg.extend(ersetzt);
     // Nennt die Figur es zweimal, bleibt es für die andere Stelle.
-    weg.retain(|b| ![&f.portraet, &f.hintergrund].contains(&&Some(b.clone())));
-    let mut alte = if hat_datei(ordner, id) { eigene_bilder(ordner, &datei)? } else { Vec::new() };
+    weg.retain(|b| !f.portraet.iter().chain(&f.hintergrund).chain(f.mimiken.values()).any(|da| da == b));
+    let mut alte = if hat_datei(ordner, &profil.id) { eigene_bilder(ordner, &datei)? } else { Vec::new() };
     alte.retain(|b| weg.iter().any(|w| b.ends_with(w)));
 
-    let neu = name.map(|n| bilder(ordner).join(n));
-    if let (Some(neu), Some((_, inhalt))) = (&neu, bild) {
-        ordner.schreibe_bytes(neu, inhalt)?;
-    }
-    let mut profil = lege_ab(ordner, profil, false).inspect_err(|_| {
-        let _ = neu.as_deref().map(platte::remove_file);
-    })?;
+    let raeume = || neue.iter().for_each(|(n, _)| drop(platte::remove_file(bilder(ordner).join(n))));
+    neue.iter().try_for_each(|(n, inhalt)| ordner.schreibe_bytes(&bilder(ordner).join(n), inhalt)).inspect_err(|_| raeume())?;
+    let mut profil = lege_ab(ordner, profil, false).inspect_err(|_| raeume())?;
     alte.retain(|b| loesche(b).is_err());
     if !alte.is_empty() {
         profil.figur.alte_bilder = alte.iter().filter_map(|b| Some(b.file_name()?.to_str()?.to_string())).collect();
         profil = lege_ab(ordner, profil, false)?;
     }
     Ok(profil)
+}
+
+/// Ersetzt die Figur eines Profils ganz oder gar nicht, mit den Bildern als
+/// Stelle, Endung und Inhalt. Das Profil selbst bleibt, wie es ist.
+pub fn ersetze_figur(ordner: &Kiordner, id: &str, neu: Figur, inhalte: &[(Figurbild, &str, Vec<u8>)]) -> Ergebnis<Profil> {
+    let mut profil = finde(Some(ordner), id)?;
+    let alt = std::mem::replace(&mut profil.figur, Figur { portraet: None, hintergrund: None, mimiken: BTreeMap::new(), alte_bilder: Vec::new(), ..neu });
+    profil.figur.sprueche.get_or_insert_default();
+    let mut neue = Vec::new();
+    for (stelle, endung, inhalt) in inhalte {
+        let name = format!("{}.{endung}", Kennung::neu());
+        if !ist_bildname(&name) || matches!(stelle, Figurbild::Mimik(l) if !LAGEN.contains(&l.as_str())) {
+            return Err(abgewiesen("Eines der Bilder geht hier nicht."));
+        }
+        match stelle {
+            Figurbild::Portraet => profil.figur.portraet = Some(name.clone()),
+            Figurbild::Hintergrund => profil.figur.hintergrund = Some(name.clone()),
+            Figurbild::Mimik(lage) => drop(profil.figur.mimiken.insert(lage.clone(), name.clone())),
+        }
+        neue.push((name, inhalt.as_slice()));
+    }
+    profil.figur.alte_bilder = alt.alte_bilder;
+    let ersetzt = alt.portraet.into_iter().chain(alt.hintergrund).chain(alt.mimiken.into_values()).collect();
+    tausche(ordner, profil, ersetzt, &neue)
+}
+
+/// Nimmt nur Sprüche dazu, die es in der Figur noch nicht gibt. Alles andere
+/// bleibt, auch die Bilder. Die Zahl sagt, wie viele dazukamen; was über die
+/// Höchstzahl einer Lage geht, bleibt draußen.
+pub fn nimm_sprueche_dazu(ordner: &Kiordner, id: &str, neu: &Figur) -> Ergebnis<(Profil, usize)> {
+    let mut profil = finde(Some(ordner), id)?;
+    let mut dazu = 0;
+    let mut mische = |da: &mut Vec<String>, neue: &[String]| {
+        for t in neue {
+            if da.len() < BEGRUESSUNGEN && !da.iter().any(|d| d.trim() == t.trim()) {
+                da.push(t.clone());
+                dazu += 1;
+            }
+        }
+    };
+    mische(&mut profil.figur.begruessungen, &neu.begruessungen);
+    let sprueche = profil.figur.sprueche.get_or_insert_default();
+    for (lage, neue) in neu.sprueche.iter().flatten() {
+        mische(sprueche.entry(lage.clone()).or_default(), neue);
+    }
+    if dazu == 0 {
+        return Ok((profil, 0));
+    }
+    Ok((speichere(ordner, profil)?, dazu))
 }
 
 /// Ein mitgeliefertes ist danach wieder, wie es war. Die Bilder der Figur
@@ -465,7 +578,15 @@ mod tests {
         for p in &alle {
             let f = &p.figur;
             assert_eq!((&f.portraet, &f.hintergrund, &f.farbe, f.name.as_str()), (&None, &None, &None, ""), "{}", p.id);
-            assert_eq!((f.ausfuehrlichkeit, f.tonfall), (Ausfuehrlichkeit::Normal, Tonfall::Sachlich));
+            // Stimmen haben nur die drei mit Sprüchen. Den Wiki-Lektor spricht eine eigene Figur.
+            let stimme = f.sprueche.is_some();
+            assert_eq!((stimme, f.tonfall), (p.id != "wiki-lektor", Tonfall::Sachlich));
+            assert_eq!(f.ausfuehrlichkeit, if stimme { Ausfuehrlichkeit::Ausfuehrlich } else { Ausfuehrlichkeit::Normal });
+            if let Some(s) = &f.sprueche {
+                // F4: mindestens sechs je Lage, die bei ihm vorkommt.
+                let lagen = ["gestartet", "fertig", "nichts_gefunden", "gescheitert", "angenommen", "abgelehnt", "falsch_verstanden", "aendere_selbst"];
+                assert!(s.len() == lagen.len() && lagen.iter().all(|l| s[*l].len() >= 6) && f.begruessungen.len() >= 6, "{}", p.id);
+            }
             assert!(!f.begruessungen.is_empty() && f.reaktionen.is_empty() && f.weitere.is_empty(), "{:?}", f.weitere);
             pruefe(p).unwrap();
         }
@@ -473,6 +594,65 @@ mod tests {
         let mut namen: Vec<String> = dateien.map(|d| d.unwrap().file_name().into_string().unwrap()).collect();
         namen.sort();
         assert_eq!(namen, ["bildarchivar.json", "entwicklungsassistent.json", "kreativ-lektor.json", "wiki-lektor.json"], "genau vier und kein Bild");
+    }
+
+    /// F11: Eigene Sätze aus einer älteren App gelten weiter, neue kommen nur dazu.
+    #[test]
+    fn altes_profil_behaelt_seine_saetze() {
+        let (_tmp, ordner) = leer();
+        let mut p = standard("bildarchivar").unwrap();
+        (p.figur.sprueche, p.figur.begruessungen) = (None, vec!["Meine.".into()]);
+        p.figur.reaktionen.insert(Ereignis::Abgelehnt, "Mein Nein.".into());
+        speichere(&ordner, p).unwrap();
+        let f = finde(Some(&ordner), "bildarchivar").unwrap().figur;
+        assert_eq!((f.begruessungen, f.reaktionen.len()), (vec!["Meine.".to_string()], 1));
+        let s = f.sprueche.unwrap();
+        assert!(s.contains_key("fertig") && !s.contains_key("abgelehnt") && !s.contains_key("falsch_verstanden"));
+    }
+
+    /// F12: Eine App bis 0.5.5 liest die Datei und behält beim Speichern, was sie nicht kennt.
+    #[test]
+    fn aeltere_app_zerstoert_nichts() {
+        #[derive(Serialize, Deserialize)]
+        struct AlteFigur {
+            name: String,
+            portraet: Option<String>,
+            reaktionen: BTreeMap<Ereignis, String>,
+            #[serde(flatten)]
+            weitere: Map<String, Value>,
+        }
+        let (_tmp, ordner) = leer();
+        setze_bild(&ordner, "wiki-lektor", Figurbild::Mimik("unklar".into()), Some(("png", b"x"))).unwrap();
+        let neu = Figur { sprueche: Some([("unklar".to_string(), vec!["Hm.".to_string()])].into()), ..Figur::default() };
+        let p = nimm_sprueche_dazu(&ordner, "wiki-lektor", &neu).unwrap().0;
+        let alt: AlteFigur = serde_json::from_value(serde_json::to_value(&p.figur).unwrap()).unwrap();
+        assert_eq!(serde_json::from_value::<Figur>(serde_json::to_value(alt).unwrap()).unwrap(), p.figur);
+    }
+
+    /// F8 und F9: ganz oder gar nicht, und dazunehmen lässt alles stehen.
+    #[test]
+    fn figur_ersetzen_und_sprueche_dazunehmen() {
+        let (_tmp, ordner) = leer();
+        let zahl = || std::fs::read_dir(bilder(&ordner)).map_or(0, |d| d.count());
+        let mimik = |l: &str| Figurbild::Mimik(l.into());
+        let neu = |satz: &str| Figur { name: "Tinka".into(), sprueche: Some([("fertig".to_string(), vec![satz.to_string()])].into()), ..Figur::default() };
+        let p = ersetze_figur(&ordner, "wiki-lektor", neu("Eins."), &[(Figurbild::Portraet, "png", b"a".to_vec()), (mimik("fertig"), "png", b"b".to_vec())]).unwrap();
+        assert_eq!((p.name.as_str(), p.figur.name.as_str(), p.figur.mimiken.len(), zahl()), ("Wiki-Lektor", "Tinka", 1, 2));
+
+        // Ein Bild geht nicht: Die alte Figur bleibt, und nichts liegt herum.
+        assert!(ersetze_figur(&ordner, "wiki-lektor", neu("Zwei."), &[(Figurbild::Portraet, "png", b"c".to_vec()), (mimik("froh"), "png", b"d".to_vec())]).is_err());
+        assert!(ersetze_figur(&ordner, "wiki-lektor", Figur { farbe: Some("rot".into()), ..neu("Zwei.") }, &[(Figurbild::Portraet, "png", b"c".to_vec())]).is_err());
+        assert_eq!((finde(Some(&ordner), "wiki-lektor").unwrap(), zahl()), (p.clone(), 2));
+
+        let (dazu, n) = nimm_sprueche_dazu(&ordner, "wiki-lektor", &Figur { name: "Anders".into(), begruessungen: vec!["Hallo.".into()], ..neu("Zwei.") }).unwrap();
+        assert_eq!((n, dazu.figur.name.as_str(), &dazu.figur.portraet, &dazu.figur.mimiken), (2, "Tinka", &p.figur.portraet, &p.figur.mimiken));
+        assert_eq!(dazu.figur.sprueche.unwrap()["fertig"], ["Eins.", "Zwei."]);
+        assert_eq!(nimm_sprueche_dazu(&ordner, "wiki-lektor", &neu("Zwei.")).unwrap().1, 0, "doppelt zählt nicht");
+
+        let p = ersetze_figur(&ordner, "wiki-lektor", neu("Drei."), &[(mimik("unklar"), "png", b"e".to_vec())]).unwrap();
+        assert_eq!((p.figur.portraet, p.figur.mimiken.len(), zahl()), (None, 1, 1), "die alten Bilder sind weg");
+        entferne(&ordner, "wiki-lektor").unwrap();
+        assert_eq!(zahl(), 0);
     }
 
     #[test]
@@ -793,8 +973,8 @@ mod tests {
     fn mit_dem_profil_gehen_nur_seine_bilder() {
         let (tmp, ordner) = leer();
         aus_datei(&ordner, BEISPIEL).unwrap();
-        let bild = |id: &str, welches| {
-            let f = setze_bild(&ordner, id, welches, Some(("png", b"x"))).unwrap().figur;
+        let bild = |id: &str, welches: Figurbild| {
+            let f = setze_bild(&ordner, id, welches.clone(), Some(("png", b"x"))).unwrap().figur;
             if welches == Figurbild::Portraet { f.portraet.unwrap() } else { f.hintergrund.unwrap() }
         };
         bild("chronist", Figurbild::Portraet);

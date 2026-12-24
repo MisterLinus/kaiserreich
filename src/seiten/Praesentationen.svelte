@@ -23,6 +23,7 @@
   import { lesestand, praesentationsnamen, praesentationsseite } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { grundform } from "../lib/grundform";
+  import { nacheinander, UNVERAENDERT } from "../lib/reihe";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -51,21 +52,52 @@
 
   const alle = (l: Praesentationsuebersicht) => [...l.ordner.flatMap((o) => o.praesentationen), ...l.ohne_ordner];
 
-  /** Die Ordnung, wie sie gerade zu sehen ist. */
-  function ordnungJetzt(): Ordnung {
+  /** Die Ordnung, wie sie jetzt gespeichert ist. Was hier zu sehen ist, kann älter sein. */
+  async function ordnungJetzt(): Promise<Ordnung> {
+    const l = await ladePraesentationen(bereich);
     return {
-      ordner: (liste?.ordner ?? []).map((o) => ({ name: o.name, praesentationen: o.praesentationen.map((p) => p.id) })),
-      ohne_ordner: (liste?.ohne_ordner ?? []).map((p) => p.id),
+      ordner: l.ordner.map((o) => ({ name: o.name, praesentationen: o.praesentationen.map((p) => p.id) })),
+      ohne_ordner: l.ohne_ordner.map((p) => p.id),
     };
   }
 
+  const kennungen = (o: Ordnung) => [...o.ordner.flatMap((x) => x.praesentationen), ...o.ohne_ordner];
+  /** Die Ordnung ohne alles, was `andere` nicht kennt. */
+  function nurAus(o: Ordnung, andere: Ordnung): Ordnung {
+    const da = new Set(kennungen(andere));
+    const nur = (ids: string[]) => ids.filter((id) => da.has(id));
+    return { ordner: o.ordner.map((x) => ({ name: x.name, praesentationen: nur(x.praesentationen) })), ohne_ordner: nur(o.ohne_ordner) };
+  }
+
   async function ordne(name: string, aendern: (o: Ordnung) => Ordnung) {
-    const vorher = ordnungJetzt();
-    const nachher = aendern(structuredClone(vorher));
+    const inReihe = (arbeit: () => Promise<void>) => nacheinander(`praesentationsordnung:${bereich}`, arbeit);
     const tun = (o: Ordnung) => speicherePraesentationsordnung(bereich, o).then(lade);
+    // Rückgängig und Wiederholen nur, solange niemand anders umgeordnet hat.
+    // Was seither dazukam oder im Papierkorb liegt, hindert daran nicht.
+    const wechsle = (von: Ordnung, nach: Ordnung) =>
+      inReihe(async () => {
+        const jetzt = await ordnungJetzt();
+        if (JSON.stringify(nurAus(jetzt, von)) !== JSON.stringify(nurAus(von, jetzt))) {
+          await lade();
+          throw UNVERAENDERT;
+        }
+        const ziel = structuredClone(nach);
+        const da = new Set(kennungen(nach));
+        for (const id of jetzt.ohne_ordner) if (!da.has(id)) ziel.ohne_ordner.push(id);
+        for (const o of jetzt.ordner)
+          for (const id of o.praesentationen) if (!da.has(id)) (ziel.ordner.find((x) => x.name === o.name)?.praesentationen ?? ziel.ohne_ordner).push(id);
+        await tun(ziel);
+      });
+    const gilt = dieseAnmeldung();
     try {
-      await tun(nachher);
-      z.verlauf.merke({ name, zurueck: () => tun(vorher), wieder: () => tun(nachher) });
+      await inReihe(async () => {
+        const vorher = await ordnungJetzt();
+        await speicherePraesentationsordnung(bereich, aendern(structuredClone(vorher)));
+        // Der Kern räumt beim Speichern auf. Verglichen wird mit dem, was wirklich dasteht.
+        const nachher = await ordnungJetzt();
+        if (gilt()) z.verlauf.merke({ name, zurueck: () => wechsle(nachher, vorher), wieder: () => wechsle(vorher, nachher) });
+        await lade();
+      });
     } catch (f) {
       z.melde(`Die Ordnung ließ sich nicht speichern: ${fehlertext(f)}`);
     }

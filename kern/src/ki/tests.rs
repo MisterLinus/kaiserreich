@@ -253,7 +253,7 @@ fn jeder_fehler_bekommt_seinen_eigenen_grund() {
     };
     assert_eq!(f(401, "authentication_error", "invalid x-api-key", ""), Kifehler::SchluesselUngueltig);
     // Der Satz steht auch dort, wo es kein Feld für den Schlüssel gibt.
-    assert!(Kifehler::SchluesselUngueltig.to_string().ends_with("trage ihn in den Einstellungen unter „KI: Zugang und Kosten“ ein."));
+    assert!(Kifehler::SchluesselUngueltig.to_string().ends_with("trage ihn in den Einstellungen unter „KI“ ein."));
     assert_eq!(f(402, "billing_error", "…", ""), Kifehler::GuthabenLeer);
     assert_eq!(f(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API.", ""), Kifehler::GuthabenLeer);
     assert_eq!(f(400, "invalid_request_error", "You have reached your specified API usage limits.", ""), Kifehler::LimitBeiAnthropic);

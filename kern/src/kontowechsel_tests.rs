@@ -17,7 +17,7 @@ struct Fall {
 }
 
 fn notiz(id: &str, text: &str) -> Notiz {
-    Notiz { id: id.into(), artikel: String::new(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin: false, geaendert: crate::artikel::kopf::jetzt() }
+    Notiz { id: id.into(), artikel: String::new(), praesentation: String::new(), folie: None, text: text.into(), fuer_admin: false, geaendert: crate::artikel::kopf::jetzt(), ..Notiz::default() }
 }
 
 impl Fall {

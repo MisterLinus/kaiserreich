@@ -90,13 +90,13 @@ pub fn auftragstext(wunsch: &Wunsch, gesendet: &[Gesendet]) -> String {
 
 /// Ein Objekt mit genau diesen Feldern, in dieser Reihenfolge. Das letzte
 /// Feld ist überall kurz.
-fn objekt(felder: &[(&str, Value)]) -> Value {
+pub(super) fn objekt(felder: &[(&str, Value)]) -> Value {
     let namen: Vec<&str> = felder.iter().map(|(n, _)| *n).collect();
     let felder: serde_json::Map<String, Value> = felder.iter().map(|(n, v)| (n.to_string(), v.clone())).collect();
     json!({ "type": "object", "properties": felder, "required": namen, "additionalProperties": false })
 }
 
-fn liste(von: Value) -> Value {
+pub(super) fn liste(von: Value) -> Value {
     json!({ "type": "array", "items": von })
 }
 

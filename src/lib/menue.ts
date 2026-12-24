@@ -60,3 +60,20 @@ export function mische<T extends { pfad: string }>(liste: readonly T[], wurf = S
 export function ohneVideos<T extends { pfad: string; art: "bild" | "video"; standbild?: string | null }>(liste: readonly T[]): T[] {
   return liste.flatMap((h) => (h.art === "bild" ? [h] : h.standbild ? [{ ...h, pfad: h.standbild, art: "bild" as const, effekte: [] }] : []));
 }
+
+/** Der Dateiname eines Hintergrunds. */
+export const hintergrundname = (pfad: string) => pfad.split(/[\\/]/).pop() ?? pfad;
+
+/** Ob dieser PC statt des Videos seine lange Fassung zeigt (0.5.4). */
+export function zeigtLang(h: { pfad: string; art: "bild" | "video"; lang?: unknown }, gewaehlt: readonly string[] | undefined): boolean {
+  return h.art === "video" && !!h.lang && !!gewaehlt?.includes(hintergrundname(h.pfad));
+}
+
+/**
+ * Die Videodateien, die für eine gewählte Fassung in Frage kommen, die beste
+ * zuerst. Startet keine, bleibt das Standbild (0.5.3).
+ */
+export function filmstufen(film: { pfad: string; vierk?: string | null }, fassung: "4k" | "1080p" | "standbild"): string[] {
+  if (fassung === "standbild") return [];
+  return fassung === "4k" && film.vierk ? [film.vierk, film.pfad] : [film.pfad];
+}

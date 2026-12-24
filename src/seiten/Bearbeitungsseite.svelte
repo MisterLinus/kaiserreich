@@ -56,6 +56,7 @@
     type Vorschlaege,
     type Vorschlag,
     type Werteingabe,
+    ladeBildpfad,
     ladeBildstellen,
     merkeEntwurf,
     legeEntwurfBeiseite,
@@ -70,6 +71,7 @@
   import { nacheinander } from "../lib/reihe";
   import { packeEntwuerfe, zerlegeEntwuerfe } from "../lib/rettung";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { leereUeberschriften } from "../lib/leereUeberschriften";
   import { istVorn, SCHREIBBEFEHLE, tasteAus, tasteFuer, type Format } from "../lib/tasten";
 
   let { bereich, kennung }: { bereich: string; kennung: string } = $props();
@@ -113,6 +115,8 @@
 
   let e = $state<Entwurf | null>(null);
   let bloecke = $state<Block[]>([]);
+  /** Überschriften, unter denen Spieler nichts sehen (0.5.6). */
+  const leereKoepfe = $derived(e ? leereUeberschriften({ nur_spielleitung: e.nur_spielleitung, freigabe: e.freigabe ?? null }, bloecke) : new Map());
   let tagsText = $state("");
   let namenText = $state("");
   let schlagworteText = $state("");
@@ -1003,6 +1007,17 @@
 
   /** Der Bildausschnitt gleich am Bild (0.4.8). */
   let ausschnittOffen = $state(false);
+  /** Der volle Pfad des Bilds: Mit der Angabe aus dem Entwurf allein lädt es nicht (0.5.1). */
+  let ausschnittbild = $state.raw<{ bild: string; pfad: string | null } | null>(null);
+  $effect(() => {
+    const bild = e?.bild;
+    if (!ausschnittOffen || !bild) return;
+    ladeBildpfad(bereich, bild)
+      .catch(() => null)
+      .then((pfad) => {
+        if (e?.bild === bild) ausschnittbild = { bild, pfad };
+      });
+  });
 
   function setzeVerweis(d: Formularfeld, i: number, a: Kurz) {
     const f = feld(d.kennung);
@@ -1495,14 +1510,20 @@
           </span>
           {#if e.bild && ausschnittOffen}
             <div class="ausschnittwahl">
-              <Ausschnittwahl
-                bild={e.bild}
-                titel={e.titel}
-                mitte={e.bildmitte ?? null}
-                hinweis={e.bildmitte ? "" : " (Vorgabe)"}
-                onwahl={(m) => Object.assign(e!, { bildmitte: m, bildmitte_neu: true })}
-              />
-              <p class="leise klein">Der Ausschnitt gilt, sobald du den Artikel speicherst.</p>
+              {#if ausschnittbild?.bild !== e.bild}
+                <p class="leise klein">Lade das Bild …</p>
+              {:else if !ausschnittbild.pfad}
+                <p class="leise klein">Dieses Bild lässt sich nicht laden.</p>
+              {:else}
+                <Ausschnittwahl
+                  bild={ausschnittbild.pfad}
+                  titel={e.titel}
+                  mitte={e.bildmitte ?? null}
+                  hinweis={e.bildmitte ? "" : " (Vorgabe)"}
+                  onwahl={(m) => Object.assign(e!, { bildmitte: m, bildmitte_neu: true })}
+                />
+                <p class="leise klein">Der Ausschnitt gilt, sobald du den Artikel speicherst.</p>
+              {/if}
             </div>
           {/if}
         </div>
@@ -1812,6 +1833,16 @@
               </button>
               {/if}
             {/if}
+            {#if leereKoepfe.has(i)}
+              {@const fuer = leereKoepfe.get(i)}
+              <div class="leerkopf" role="note">
+                <span>{fuer ? "Nicht alle Spieler sehen, was darunter steht. Die übrigen sehen nur diese Überschrift." : "Alles darunter ist geheim. Spieler sehen nur diese Überschrift."}</span>
+                <Knopf
+                  onmousedown={(x: MouseEvent) => x.preventDefault()}
+                  onclick={() => ((b.freigabe = fuer ? $state.snapshot(fuer) : null), (b.nur_spielleitung = true))}
+                >{fuer ? "Überschrift genauso freigeben" : "Überschrift auch geheim halten"}</Knopf>
+              </div>
+            {/if}
             <button type="button" class="einfuegen" aria-label={`Neuer Absatz nach Absatz ${i + 1}`} onclick={() => neuerBlock(i + 1)}><Zeichen name="plus" /></button>
           </section>
         {/each}
@@ -2118,6 +2149,10 @@
     gap: var(--abstand-1);
     align-items: center;
   }
+  /* Die Wahl des Ausschnitts braucht die ganze Breite, sonst bleibt vom Bild nur ein Streifen. */
+  .feldgruppe:has(> .ausschnittwahl) {
+    grid-column: 1 / -1;
+  }
   .ausschnittwahl {
     margin-top: var(--abstand-2);
     padding: var(--abstand-3);
@@ -2299,6 +2334,15 @@
     gap: var(--abstand-1);
     align-items: center;
     margin-top: var(--abstand-1);
+  }
+  .leerkopf {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-2) var(--abstand-3);
+    padding: var(--abstand-1) var(--abstand-3);
+    border-left: 3px solid var(--warnung);
+    font-size: var(--text-klein);
   }
   .sl-marke {
     display: inline-flex;

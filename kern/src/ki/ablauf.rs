@@ -12,7 +12,7 @@ use std::time::Duration;
 use super::kosten::{Buchfehler, Kostenbuch, Limitgrund, Reservierung, monat};
 use super::preise::{self, Betrag};
 use super::zaehler::{Abgleichfehler, Absage, Stand, Zaehler, Zaehlerfehler, uhr_stimmt};
-use super::{Anbieter, Antwort, Auftrag, Kifehler, material};
+use super::{Anbieter, Antwort, Auftrag, Kifehler, material, reaktionen};
 
 /// So oft wird nach einer Überlastung höchstens noch einmal gefragt.
 const NOCHMAL: u32 = 2;
@@ -229,7 +229,10 @@ pub fn fuehre_aus(anbieter: &dyn Anbieter, buch: &Kostenbuch, auftrag: &Auftrag,
         None => None,
     };
     let gezaehlt = mit_geduld(rahmen, || anbieter.zaehle(auftrag))?;
-    material::merke_zaehlung(buch, auftrag, gezaehlt);
+    // Eine kleine Anfrage voller Form verriete nichts über die großen Aufträge.
+    if rahmen.zweck != reaktionen::ZWECK {
+        material::merke_zaehlung(buch, auftrag, gezaehlt);
+    }
     let (laengste_antwort, hoechstens) = zuschnitt(auftrag, gezaehlt, rahmen.zugesagt)?;
     // Ab hier gilt nur noch der zugeschnittene Auftrag.
     let auftrag = &Auftrag { laengste_antwort, ..auftrag.clone() };

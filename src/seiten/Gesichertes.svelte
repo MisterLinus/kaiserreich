@@ -2,6 +2,7 @@
   // „Gesichertes“: alles an einer Stelle, was sich speichern und wieder
   // laden lässt. Die Sicherungen des ganzen Datenordners, die Speicherplätze
   // der Einstellungen und die Speicherplätze jedes Arbeitsbereichs.
+  import AlteOrdnerKarte from "../ansichten/AlteOrdnerKarte.svelte";
   import EinspielKarte from "../ansichten/EinspielKarte.svelte";
   import ExportKarte from "../ansichten/ExportKarte.svelte";
   import GeraeteKarte from "../ansichten/GeraeteKarte.svelte";
@@ -19,7 +20,10 @@
 <h2>Gesichertes</h2>
 
 <SicherungKarte teil="liste" />
-{#if z.rolle !== "spieler"}<GeraeteKarte teil="aeltere" />{/if}
+{#if z.rolle !== "spieler"}
+  <GeraeteKarte teil="aeltere" />
+  <AlteOrdnerKarte />
+{/if}
 <ExportKarte />
 <EinspielKarte />
 <SpeicherKarte />

@@ -10,12 +10,14 @@
   import { nacheinander } from "../lib/reihe";
   import { fehlertext, ladeLebendeListe, ladeListen, speichereListen, type Abfrage, type GespeicherteListe, type Listenergebnis } from "../lib/kern";
   import { zahl } from "../lib/wiki.svelte";
+  import { seitengedaechtnis } from "../lib/ort";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
   const z = holeZustand();
 
   let listen = $state<GespeicherteListe[] | null>(null);
+  const gedaechtnis = seitengedaechtnis<string | null>(z.flaeche, "liste");
   let gewaehlt = $state<string | null>(null);
   let ergebnis = $state<Listenergebnis | null>(null);
   let fehler = $state<string | null>(null);
@@ -26,10 +28,14 @@
     ladeListen(bereich).then(
       (l) => {
         listen = l;
-        gewaehlt = l[0]?.name ?? null;
+        gewaehlt = l.find((x) => x.name === gedaechtnis.alt)?.name ?? l[0]?.name ?? null;
       },
       (f) => (fehler = fehlertext(f)),
     );
+  });
+
+  $effect(() => {
+    if (gewaehlt) gedaechtnis.merke(gewaehlt);
   });
 
   const liste = $derived(listen?.find((l) => l.name === gewaehlt) ?? null);

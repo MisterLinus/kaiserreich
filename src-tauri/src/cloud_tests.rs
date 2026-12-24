@@ -73,7 +73,7 @@ fn notiz(id: &str, text: &str, fuer_admin: bool) -> Notiz {
         folie: None,
         text: text.into(),
         fuer_admin,
-        geaendert: kaiserreich_kern::artikel::kopf::jetzt(),
+        geaendert: kaiserreich_kern::artikel::kopf::jetzt(), ..Notiz::default()
     }
 }
 
@@ -389,6 +389,31 @@ fn ohne_netz_ausgeschaltet_loescht_der_dienst_beim_naechsten_mal() {
     assert!(!ansicht(&z).aus_offen && !ansicht(&z).aus);
 }
 
+/// 0.5.1: Speichert ein anderes Fenster gerade seine Einstellungen, wartet der
+/// Schalter der Cloud darauf und nimmt sie mit.
+#[test]
+fn der_schalter_der_cloud_ueberschreibt_keine_anderen_einstellungen() {
+    let w = starte();
+    let bena = spieler_mit_welt(&w, "bena");
+    let z = app(&w, &bena);
+    let l = ohne_netz(lage(&z).unwrap().unwrap());
+    let vorher = bena.daten.lies_einstellungen().unwrap();
+    let mut anders = vorher.clone();
+    anders.allgemein.rueckfrage_laden = !vorher.allgemein.rueckfrage_laden;
+    std::thread::scope(|s| {
+        let halt = sperre(&z.schreibsperre);
+        let schalter = s.spawn(|| stelle_ein(&l, true, false));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!bena.daten.lies_einstellungen().unwrap().cloud.aus, "er wartet");
+        bena.daten.speichere_einstellungen(&anders).unwrap();
+        drop(halt);
+        schalter.join().unwrap().unwrap();
+    });
+    let nachher = bena.daten.lies_einstellungen().unwrap();
+    assert!(nachher.cloud.aus);
+    assert_eq!(nachher.allgemein.rueckfrage_laden, anders.allgemein.rueckfrage_laden, "die andere Einstellung bleibt");
+}
+
 /// Ein neues Passwort, bevor dieses Gerät den Schlüssel je geholt hat.
 #[test]
 fn ein_neues_passwort_erzeugt_keinen_zweiten_schluessel() {
@@ -444,7 +469,7 @@ pub(crate) fn takt_048(z: &Zustand) -> bool {
     }
     let e = l.bund.entpacke(true, fach.daten.as_deref().unwrap()).unwrap();
     let gemischt = if fach.version == basis.version { lokal.clone() } else { cloud::fuehre_zusammen(&basis.stand, &lokal, &l.bund.fern_stand(&e, &basis.stand)) };
-    l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal).unwrap();
+    l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal).unwrap().unwrap();
     let gleich = l.bund.wie_hochgeladen(&e) == gemischt && e.fach.as_ref() == l.bund.privat.as_ref().map(|(_, f)| f);
     basis.version = fach.version;
     if !gleich {

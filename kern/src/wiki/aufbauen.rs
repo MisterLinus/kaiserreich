@@ -35,8 +35,13 @@ fn zaehle(verzeichnis: &Verzeichnis) -> (HashMap<String, usize>, HashMap<(String
 }
 
 /// Übernimmt einen in der App geänderten Aufbau. Liefert, was gespeichert wurde.
-pub fn uebernimm_aufbau(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis, mut neu: Aufbau) -> Ergebnis<Aufbau> {
+/// `vorher` ist der Stand, von dem die Änderung ausging. Gilt inzwischen ein
+/// anderer, etwa aus einem zweiten Fenster, wird nichts überschrieben.
+pub fn uebernimm_aufbau(bereich: &Arbeitsbereich, verzeichnis: &Verzeichnis, vorher: Option<&Aufbau>, mut neu: Aufbau) -> Ergebnis<Aufbau> {
     let alt = bereich.aufbau()?;
+    if vorher.is_some_and(|v| *v != alt) {
+        return Err(Fehler::AufbauInzwischenAnders);
+    }
     // Neue Kategorien und Felder bekommen ihre Kennung aus dem Namen.
     let mut vergeben: Vec<String> = neu.kategorien.iter().map(|k| k.kennung.clone()).filter(|k| !k.is_empty()).collect();
     for k in neu.kategorien.iter_mut().filter(|k| k.kennung.is_empty()) {

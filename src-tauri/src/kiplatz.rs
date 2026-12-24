@@ -28,7 +28,7 @@ const SCHALTER: &str = "schalter.json";
 const FORMAT: u32 = 1;
 
 const NICHT_HIER: &str = "Die KI gibt es nur für die angemeldete Spielleitung einer geschützten Welt mit eingerichtetem Server.";
-const AUS: &str = "Die KI ist auf diesem Gerät ausgeschaltet. Du schaltest sie in den Einstellungen unter „KI: Zugang und Kosten“ ein.";
+const AUS: &str = "Die KI ist auf diesem Gerät ausgeschaltet. Du schaltest sie in den Einstellungen unter „KI“ ein.";
 const KEIN_ORT: &str = "Windows nennt keinen Ordner für die Angaben dieser App. Ohne ihn lassen sich Schlüssel und Kosten hier nicht aufbewahren.";
 const IM_DATENORDNER: &str = "Dein Datenordner enthält den Ordner, in dem die App Schlüssel und Kosten der KI aufbewahrt. So kämen sie in Sicherungen und in den Abgleich. Wähle einen anderen Datenordner, dann lässt sich die KI hier einschalten.";
 

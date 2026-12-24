@@ -5,6 +5,7 @@
   import Karte from "../design/Karte.svelte";
   import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Auswahl from "../design/Auswahl.svelte";
   import { fehlertext, holeAusPapierkorb, ladePapierkorb, leerePapierkorb, loescheEndgueltig, type Papierkorbeintrag } from "../lib/kern";
   import { stosseLesenAn } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -23,12 +24,27 @@
 
   let eintraege = $state<Papierkorbeintrag[] | null>(null);
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
+  // Suchen und nach Art filtern (0.5.7). „Papierkorb leeren“ meint weiter alles.
+  let suche = $state("");
+  let art = $state("");
+  const arten = $derived([...new Set((eintraege ?? []).map((e) => e.art))]);
+  const nurArt = $derived((arten as string[]).includes(art) ? art : "");
+  const gezeigt = $derived(
+    (eintraege ?? []).filter((e) => {
+      const wort = suche.trim().toLowerCase();
+      return (!nurArt || e.art === nurArt) && (!wort || `${e.name} ${e.bereich ?? ""}`.toLowerCase().includes(wort));
+    }),
+  );
+
   /** Kennung des Eintrags, bei dem gerade nachgefragt wird, oder "alle". */
   let frage = $state<string | null>(null);
   let beschaeftigt = $state(false);
 
   $effect(() => {
     void z.gesichertesStand;
+    // Löschen und Rückgängig in diesem Fenster melden sich nur im Verlauf. Die Seite kann dabei als Tab offen stehen.
+    void z.verlauf.getan;
+    void z.verlauf.zurueckgenommen;
     void z.bereiche;
     ladePapierkorb()
       .then((liste) => (eintraege = liste))
@@ -77,8 +93,18 @@
   {:else if eintraege.length === 0}
     <Leerbild bild="papierkorb"><p data-testid="papierkorb-leer">Der Papierkorb ist leer.</p></Leerbild>
   {:else}
+    {#if eintraege.length > 1}
+      <div class="finden">
+        <label><span>Suchen</span><input type="search" bind:value={suche} placeholder="Name oder Arbeitsbereich …" autocomplete="off" spellcheck="false" /></label>
+        {#if arten.length > 1}
+          <Auswahl beschriftung="Art" wert={nurArt} moeglichkeiten={[{ wert: "", anzeige: "Alles" }, ...arten.map((a) => ({ wert: a, anzeige: ARTEN[a] ?? ARTEN.unbekannt }))]} onchange={(e) => (art = (e.currentTarget as HTMLSelectElement).value)} />
+        {/if}
+        <p class="leise klein" role="status">{gezeigt.length} von {eintraege.length}</p>
+      </div>
+    {/if}
+    {#if gezeigt.length === 0}<p class="leise">Dazu liegt nichts im Papierkorb.</p>{/if}
     <ul>
-      {#each eintraege as e (e.id)}
+      {#each gezeigt as e (e.id)}
         <li data-testid="papierkorb-eintrag">
           <div class="kopf">
             <strong>{e.name}</strong>
@@ -128,6 +154,26 @@
 </Karte>
 
 <style>
+  .finden {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--abstand-3);
+  }
+  .finden label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-1);
+  }
+  .finden input {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+    color: var(--text);
+    font: inherit;
+  }
   ul {
     list-style: none;
     margin: 0;

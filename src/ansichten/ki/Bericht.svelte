@@ -10,10 +10,10 @@
   import Textfeld from "../../design/Textfeld.svelte";
   import {
     dateiUrl, fehlertext, ladeKiakte, ladeKiartikelbilder, ladeKibildangaben, ladeKiprofile, nimmKibildAn, setzeKibescheid,
-    type Kiaktenansicht, type Kibescheid, type Kibildangabenzeile, type Kibildvorschlag, type Kiereignis, type Kiprofilanzeige, type Kipunkt,
+    type Kiaktenansicht, type Kibescheid, type Kibildangabenzeile, type Kibildvorschlag, type Kilage, type Kiprofilanzeige, type Kipunkt,
   } from "../../lib/kern";
   import { inDollar } from "../../lib/ki";
-  import { berichtsereignis, figurname, reaktion, satz, type Reaktion } from "../../lib/kifigur";
+  import { berichtslage, berichtsspruch, figurname, mimik, mitVorrat, reaktion, WARTEZEIT, type Reaktion } from "../../lib/kifigur";
   import { artikelseite, kiseite } from "../../lib/wiki.svelte";
   import { holeZustand } from "../../lib/zustand.svelte";
   import { zeitpunkt } from "../../testversion/texte";
@@ -50,7 +50,7 @@
   $effect(() => {
     const [b, akte] = [bereich, id];
     untrack(() => {
-      [ansicht, entschieden] = [null, null];
+      [ansicht, entschieden, neins] = [null, null, []];
       void lade(b, akte);
     });
     return lausche((n) => {
@@ -218,25 +218,52 @@
   /** Zu einem gelöschten Profil gibt es keine. */
   const figur = $derived(akte ? profile.find((p) => p.profil.id === akte.wunsch.profil) : undefined);
   const da = (pfad: string | null | undefined) => (pfad && !bildfehlt.includes(pfad) ? pfad : null);
-  const portraet = $derived(da(figur?.portraet_pfad));
   const hintergrund = $derived(da(figur?.hintergrund_pfad));
-  function sage(ereignis: Kiereignis | null): string | null {
-    if (!figur || !ereignis) return null;
+  /** Der Bericht, bei dem das Warten auf den Satz von Claude vorbei ist. */
+  let genugGewartet = $state<string | null>(null);
+  $effect(() => {
+    if (!ansicht?.reagiert) return;
+    const { id: hier, beendet } = ansicht.akte;
+    const rest = WARTEZEIT - (Date.now() - Date.parse(beendet ?? ""));
+    const uhr = setTimeout(() => (genugGewartet = hier), Math.min(Math.max(rest || 0, 0), WARTEZEIT));
+    return () => clearTimeout(uhr);
+  });
+  function sage(lage: Kilage | null, wo: "bericht" | Pick<Reaktion, "was" | "nr">): string | null {
+    if (!figur || !lage || !ansicht) return null;
     const anzahl = funde.length + lose.length + bilder.length;
-    return satz(figur.profil, ereignis, {
+    return berichtsspruch(mitVorrat(figur), ansicht, lage, wo, {
       artikel: titel,
       // Eine Null stünde neben einer Antwort, die nur aus Text besteht.
-      anzahl: anzahl || ereignis === "nichts_gefunden" ? anzahl : undefined,
+      anzahl: anzahl || lage === "nichts_gefunden" ? anzahl : undefined,
       kosten: akte?.kosten != null ? inDollar(akte.kosten) : undefined,
-    });
+    }, genugGewartet !== id);
   }
-  const zumBericht = $derived(ansicht ? sage(berichtsereignis(ansicht, !!leer)) : null);
+  /** Prüft die Figur einen Artikel über sich selbst? */
+  const eigener = $derived(!!figur && !!titel && titel.trim().toLowerCase() === figurname(figur.profil).toLowerCase());
+  const lage = $derived(ansicht ? berichtslage(ansicht, !!leer, eigener) : null);
+  const zumBericht = $derived(sage(lage, "bericht"));
+  const portraet = $derived(figur ? mimik(figur, lage, bildfehlt) : null);
+  /** Wie oft hier zuletzt hintereinander abgelehnt wurde. */
+  let neins = $state.raw<string[]>([]);
+  $effect(() => {
+    if (!antwort) return;
+    const hier = `${antwort.was}${antwort.nr}`;
+    const nein = antwort.ereignis === "abgelehnt";
+    untrack(() => {
+      if (!nein) neins = [];
+      else if (!neins.includes(hier)) neins = [...neins, hier];
+    });
+  });
+  const antwortlage = $derived(antwort?.lage === "abgelehnt" && neins.length && neins.length % 3 === 0 ? "dritte_ablehnung" : (antwort?.lage ?? null));
   const weggelassen = $derived(bericht ? bericht.verworfen.stellen + bericht.verworfen.funde : 0);
 </script>
 
 {#snippet antwortet(was: Reaktion["was"], nr: number)}
-  {@const text = antwort?.was === was && antwort.nr === nr ? sage(antwort.ereignis) : null}
-  {#if text && figur}<p class="antwort" style:--profilfarbe={figur.profil.figur.farbe}><strong>{figurname(figur.profil)}:</strong> {text}</p>{/if}
+  {@const text = antwort?.was === was && antwort.nr === nr ? sage(antwortlage, { was, nr }) : null}
+  {#if text && figur}
+    {@const bild = mimik(figur, antwortlage, bildfehlt)}
+    <p class="antwort" style:--profilfarbe={figur.profil.figur.farbe}>{#if bild}<img src={dateiUrl(bild, 160)} alt="" onerror={() => (bildfehlt = [...bildfehlt, bild])} />{/if}<span><strong>{figurname(figur.profil)}:</strong> {text}</span></p>
+  {/if}
 {/snippet}
 
 <div class="kopf">
@@ -249,7 +276,7 @@
   {#if figur}
     <div class="figur" style:--profilfarbe={figur.profil.figur.farbe}>
       {#if hintergrund}<img class="hintergrund" src={dateiUrl(hintergrund, 960)} alt="" onerror={() => (bildfehlt = [...bildfehlt, hintergrund])} />{/if}
-      {#if portraet}<img class="portraet" src={dateiUrl(portraet, 240)} alt="" onerror={() => (bildfehlt = [...bildfehlt, portraet])} />{:else}<Emblem name={figur.profil.figur.emblem} farbe={figur.profil.figur.farbe} />{/if}
+      {#if portraet}<img class="portraet" src={dateiUrl(portraet, 480)} alt="" onerror={() => (bildfehlt = [...bildfehlt, portraet])} />{:else}<Emblem name={figur.profil.figur.emblem} farbe={figur.profil.figur.farbe} />{/if}
       <p><strong>{figurname(figur.profil)}</strong>{#if zumBericht}<span class="satz">{zumBericht}</span>{/if}</p>
     </div>
   {/if}
@@ -426,17 +453,29 @@
   }
   .figur .portraet {
     flex: none;
-    width: 5rem;
-    height: 5rem;
-    border: var(--rahmen) solid var(--profilfarbe, var(--rand));
+    width: clamp(7rem, 28%, 12.5rem);
+    aspect-ratio: 1;
     border-radius: var(--ecke-1);
-    object-fit: cover;
+    /* Ganz, damit keine Geste abgeschnitten wird. */
+    object-fit: contain;
   }
   .antwort {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-3);
     margin: 0;
     padding-left: var(--abstand-3);
     border-left: var(--rahmen) solid var(--profilfarbe, var(--rand));
     overflow-wrap: anywhere;
+  }
+  .antwort span {
+    min-width: 0;
+  }
+  .antwort img {
+    flex: none;
+    width: 4.5rem;
+    height: 4.5rem;
+    object-fit: contain;
   }
   .kopf {
     display: flex;

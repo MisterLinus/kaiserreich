@@ -251,14 +251,12 @@ describe("Verwalten nur für den Admin", () => {
     const sieht = rolle === "admin";
     it(`${sieht ? "zeigt" : "verbirgt"} „In den Papierkorb“ in der Auswahl für ${rolle === "admin" ? "den Admin" : "Spieler"}`, async () => {
       render(MitSeite, { zustand: zustand(rolle), seite: "kategorie:bereich1:lebewesen" });
-      // 0.4.1: Spieler bekommen das Auswählen gar nicht erst.
-      if (!sieht) {
-        await screen.findAllByRole("link");
-        expect(screen.queryByRole("button", { name: "Auswählen" })).toBeNull();
-        return;
-      }
+      // 0.5.7: Spieler wählen aus, um Artikel in ihre Ordner zu legen. Alles andere sehen sie nicht.
       (await screen.findByRole("button", { name: "Auswählen" })).click();
-      await screen.findByRole("region", { name: "Umhängen" });
+      await screen.findByRole("region", { name: sieht ? "Umhängen" : "Auswahl" });
+      expect(screen.getByRole("form", { name: "In die Lese-Ecke legen" })).toBeTruthy();
+      expect(!!screen.queryByRole("button", { name: "Umhängen" })).toBe(sieht);
+      expect(!!screen.queryByRole("button", { name: "Freigabe setzen" })).toBe(sieht);
       expect(!!screen.queryByRole("button", { name: "In den Papierkorb" })).toBe(sieht);
     });
 

@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich"
-version = "0.5.0"
+version = "0.5.7"
 dependencies = [
  "image",
  "kaiserreich-dienst",
@@ -2058,11 +2058,12 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-sys 0.101.0",
+ "zip",
 ]
 
 [[package]]
 name = "kaiserreich-dienst"
-version = "0.5.0"
+version = "0.5.7"
 dependencies = [
  "getrandom 0.4.4",
  "hmac",
@@ -2080,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-kern"
-version = "0.5.0"
+version = "0.5.7"
 dependencies = [
  "argon2",
  "chacha20poly1305",

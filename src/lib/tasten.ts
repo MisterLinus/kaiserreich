@@ -15,9 +15,14 @@ export const BEFEHLE: Befehl[] = [
   { id: "bearbeiten.zurueck", name: "Rückgängig", gruppe: "Bearbeiten", vorgabe: "Strg+Z" },
   { id: "bearbeiten.wieder", name: "Wiederholen", gruppe: "Bearbeiten", vorgabe: "Strg+Y" },
   { id: "bearbeiten.sichern", name: "Jetzt sichern", gruppe: "Bearbeiten", vorgabe: "Strg+Umschalt+B" },
+  { id: "artikel.bearbeiten", name: "Artikel bearbeiten", gruppe: "Bearbeiten", vorgabe: "Strg+E" },
+  { id: "artikel.neu", name: "Neuer Eintrag", gruppe: "Bearbeiten", vorgabe: "Strg+N" },
+  { id: "artikel.favorit", name: "Artikel merken oder nicht mehr merken (Favorit)", gruppe: "Bearbeiten", vorgabe: "Strg+D" },
   { id: "app.sperren", name: "App sperren", gruppe: "Bearbeiten", vorgabe: "Strg+L" },
   { id: "tab.neu", name: "Neuer Tab", gruppe: "Tabs", vorgabe: "Strg+T" },
   { id: "tab.schliessen", name: "Tab schließen", gruppe: "Tabs", vorgabe: "Strg+W" },
+  { id: "tab.wiederoeffnen", name: "Geschlossenen Tab wieder öffnen", gruppe: "Tabs", vorgabe: "Strg+Umschalt+T" },
+  { id: "tab.anheften", name: "Tab anheften oder lösen", gruppe: "Tabs", vorgabe: "" },
   { id: "tab.naechster", name: "Nächster Tab", gruppe: "Tabs", vorgabe: "Strg+Tab" },
   { id: "tab.voriger", name: "Voriger Tab", gruppe: "Tabs", vorgabe: "Strg+Umschalt+Tab" },
   { id: "tab.zurueck", name: "Im Tab eine Seite zurück", gruppe: "Tabs", vorgabe: "Alt+Links" },
@@ -32,11 +37,15 @@ export const BEFEHLE: Befehl[] = [
   { id: "ansicht.wechseln", name: "In die andere Hälfte wechseln", gruppe: "Ansicht", vorgabe: "F6" },
   { id: "ansicht.seitenleiste", name: "Seitenleiste ein- oder ausblenden", gruppe: "Ansicht", vorgabe: "Strg+B" },
   { id: "ansicht.hauptmenue", name: "Hauptmenü zeigen oder verlassen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+H" },
+  { id: "ansicht.lesemodus", name: "Lesemodus ein oder aus", gruppe: "Ansicht", vorgabe: "F9" },
   { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
   { id: "wiki.suche", name: "Schnellsuche im Wiki", gruppe: "Ansicht", vorgabe: "Strg+K" },
   { id: "seite.suchen", name: "Auf der Seite suchen", gruppe: "Ansicht", vorgabe: "Strg+F" },
   { id: "editor.ersetzen", name: "Im Editor suchen und ersetzen", gruppe: "Bearbeiten", vorgabe: "Strg+H" },
   { id: "debug.oeffnen", name: "Debug-Menü öffnen (nur Admin)", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+D" },
+  { id: "meldungen.ruhe", name: "Nicht stören ein oder aus (nur Admin)", gruppe: "Ansicht", vorgabe: "" },
+  // Fünf Speicherplätze der Einstellungen, etwa einer für den Spielabend (0.5.6).
+  ...[1, 2, 3, 4, 5].map((n): Befehl => ({ id: `platz.laden:${n}`, name: `Speicherplatz ${n} der Einstellungen laden (nur Admin)`, gruppe: "Ansicht", vorgabe: `Strg+Umschalt+${n}` })),
 ];
 
 /** Wie die Werkzeugleiste im Editor formatiert. */
@@ -129,12 +138,16 @@ export function tasteFuer(befehl: Befehl, eigene: Tastenkuerzel): string {
   return befehl.id in eigene ? eigene[befehl.id] : befehl.vorgabe;
 }
 
-/** Tabelle Taste → Befehl. Bei doppelter Belegung gewinnt der frühere Befehl. */
+/** Tabelle Taste → Befehl. Bei doppelter Belegung gewinnt die selbst vergebene, sonst der frühere Befehl. */
 export function belegung(befehle: Befehl[], eigene: Tastenkuerzel): Map<string, string> {
   const tabelle = new Map<string, string>();
-  for (const befehl of befehle) {
-    const taste = tasteFuer(befehl, eigene);
-    if (taste && !tabelle.has(taste)) tabelle.set(taste, befehl.id);
+  // Selbst vergebene Tasten zuerst: Eine neue Vorgabe nimmt niemandem seine Taste weg (0.5.6).
+  for (const selbst of [true, false]) {
+    for (const befehl of befehle) {
+      if (befehl.id in eigene !== selbst) continue;
+      const taste = tasteFuer(befehl, eigene);
+      if (taste && !tabelle.has(taste)) tabelle.set(taste, befehl.id);
+    }
   }
   return tabelle;
 }

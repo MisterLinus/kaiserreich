@@ -6,9 +6,10 @@
 <script lang="ts">
   // Ein Stammbaum zum Ansehen und Bearbeiten. Die Fläche lässt sich mit
   // Maus, Tastatur und Finger verschieben und zoomen. Ein Klick auf eine
-  // Person öffnet ihren Artikel, Ziehen verschiebt sie, Ziehen am Punkt
+  // Person öffnet ihren Artikel. Nach „Bearbeiten“ verschiebt Ziehen sie, Ziehen am Punkt
   // unter dem Rahmen knüpft eine Linie zu einer anderen Person. Über das
   // Zahnrad an einer Person geht alles auch ohne Ziehen.
+  import { sobaldSichtbar } from "../lib/sichtbar";
   import { bildbreite, bildlage, zoomVon } from "../lib/bildlage";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import KiExport from "../ansichten/KiExport.svelte";
@@ -68,7 +69,9 @@
   }
   $effect(() => {
     void lade().then(() =>
-      requestAnimationFrame(() => {
+      requestAnimationFrame(() => sobaldSichtbar(flaeche, () => {
+        // Ein leerer Baum ist gerade angelegt: Da geht es gleich ans Bearbeiten.
+        if (baum && baum.personen.length === 0) bearbeiten = true;
         const alt = ausschnitte.get(`${bereich}:${kennung}`);
         // Spieler öffnen den Baum immer beim Familienoberhaupt, die
         // Spielleitung an der Stelle, an der sie zuletzt war.
@@ -91,10 +94,14 @@
           baumMarken.delete(`${bereich}:${kennung}`);
           zeigePaar(marke, 6000);
         }
-      }),
+      })),
     );
     if (!uebersichten[bereich]) ladeUebersicht(bereich).catch(() => {});
   });
+
+  /** Verschoben und geändert wird erst nach „Bearbeiten“, wie im Historikbaum (0.5.1). */
+  let bearbeiten = $state(false);
+  const aendert = $derived(z.darfVerwalten && bearbeiten);
 
   const ort = $derived(new Map((baum?.personen ?? []).map((p) => [p.id, p])));
 
@@ -229,9 +236,13 @@
   let zange: { abstand: number; s: number } | null = null;
 
   function flaecheRunter(e: PointerEvent) {
-    if (e.target !== flaeche && !(e.target as HTMLElement).classList?.contains("ebene")) return;
+    const frei = e.target === flaeche || (e.target as HTMLElement).classList?.contains("ebene");
+    // Beim Lesen fasst man den Baum überall an, auch auf einer Person.
+    if (!frei && (aendert || e.button !== 0)) return;
+    gezogen = false;
     zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    flaeche?.setPointerCapture?.(e.pointerId);
+    // Auf einer Person erst nach dem ersten Ruck festhalten, sonst käme der Klick nicht an.
+    if (frei) flaeche?.setPointerCapture?.(e.pointerId);
     if (zeiger.size === 1) schwenk = { x: e.clientX, y: e.clientY, tx, ty };
     if (zeiger.size === 2) {
       const [a, b] = [...zeiger.values()];
@@ -249,6 +260,9 @@
       const mitte = { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
       zoome((zange.s * Math.hypot(a.x - b.x, a.y - b.y)) / zange.abstand / s, mitte);
     } else if (schwenk) {
+      if (!gezogen && Math.hypot(e.clientX - schwenk.x, e.clientY - schwenk.y) < 4) return;
+      if (!gezogen) flaeche?.setPointerCapture?.(e.pointerId);
+      gezogen = true;
       tx = schwenk.tx + e.clientX - schwenk.x;
       ty = schwenk.ty + e.clientY - schwenk.y;
     }
@@ -258,6 +272,8 @@
     zeiger.delete(e.pointerId);
     if (zeiger.size < 2) zange = null;
     if (zeiger.size === 0) schwenk = null;
+    // Der Klick folgt sofort auf das Loslassen; alles Spätere zählt wieder.
+    if (gezogen) setTimeout(() => (gezogen = false));
   }
   function rad(e: WheelEvent) {
     e.preventDefault();
@@ -296,7 +312,7 @@
 
   function personRunter(e: PointerEvent, p: Baumknoten) {
     // 0.4.1: Spieler sehen den Baum nur an; ziehen und ändern kann die Spielleitung.
-    if (e.button !== 0 || !z.darfVerwalten) return;
+    if (e.button !== 0 || !aendert) return;
     e.stopPropagation();
     const w = welt(e.clientX, e.clientY);
     verschieben = { id: p.id, dx: w.x - p.x, dy: w.y - p.y, start: { x: e.clientX, y: e.clientY }, ort: null };
@@ -304,7 +320,7 @@
     flaeche?.setPointerCapture?.(e.pointerId);
   }
   function griffRunter(e: PointerEvent, p: Baumknoten) {
-    if (!z.darfVerwalten) return;
+    if (!aendert) return;
     e.stopPropagation();
     e.preventDefault();
     const w = welt(e.clientX, e.clientY);
@@ -367,7 +383,8 @@
       return;
     }
     if (p.platzhalter) {
-      gewaehlt = p.id;
+      if (aendert) gewaehlt = p.id;
+      else if (z.darfVerwalten) z.melde(`„${p.titel}“ ist ein Platzhalter ohne Artikel. Mit „Bearbeiten“ kannst du ihn ändern.`);
       return;
     }
     if (p.im_papierkorb) {
@@ -825,7 +842,10 @@
           <span class="leise klein" aria-live="polite">{baumtreffer.length ? "" : "Niemand im Baum heißt so"}</span>
         {/if}
       </form>
-      {#if z.darfVerwalten}
+      {#if z.darfVerwalten && baum}
+        <Knopf art={bearbeiten ? "haupt" : "neben"} onclick={() => (bearbeiten = !bearbeiten)}>{bearbeiten ? "Fertig" : "Bearbeiten"}</Knopf>
+      {/if}
+      {#if aendert}
       <Knopf art="neben" onclick={() => (hinzufuegen = true)}><Zeichen name="plus" /> Person hinzufügen</Knopf>
       <Knopf art="still" onclick={ordne} disabled={!baum?.personen.length}>Nach Generationen ordnen</Knopf>
       <Knopf art="still" onclick={() => (standardWahl = true)}>Standardrahmen</Knopf>
@@ -863,7 +883,7 @@
         <span class="leise klein" aria-live="polite">{Math.round(s * 100)} %</span>
         <Knopf art="still" aria-label="Größer" onclick={() => zoome(1.2)}>+</Knopf>
         <Knopf art="still" onclick={() => einpassen()}>Ganzer Baum</Knopf>
-        {#if z.darfVerwalten && baum}
+        {#if aendert && baum}
           <Knopf art="still" title="Dieser Baum öffnet sich dann für alle mit diesem Zoom an dieser Stelle" onclick={() => void merkeStandard()}>Als Standard merken</Knopf>
           {#if baum.roh.start}<Knopf art="still" onclick={() => void aendereBaum("Standard-Ansicht entfernt", (b) => ({ ...b, start: null }))}>Standard entfernen</Knopf>{/if}
         {/if}
@@ -877,6 +897,7 @@
   <div
     class="flaeche"
     class:schwenkt={!!schwenk}
+    class:liest={!aendert}
     bind:this={flaeche}
     tabindex="0"
     role="application"
@@ -906,7 +927,7 @@
             <g class="linie" class:geheim={l.nur_spielleitung} class:ehe={l.art === "ehe"}>
               <path d={weg} class="spur" stroke-width={stil.doppelt ? stil.breite * 3 : stil.breite} stroke-dasharray={stil.muster} stroke-linecap={stil.muster === "1 6" ? "round" : "butt"} />
               {#if stil.doppelt}<path d={weg} class="innen" stroke-width={stil.breite} />{/if}
-              <path d={weg} class="treffer" role="presentation" onpointerdown={(e) => e.stopPropagation()} onclick={() => z.darfVerwalten && (gewaehlteLinie = l)} />
+              <path d={weg} class="treffer" role="presentation" onpointerdown={(e) => aendert && e.stopPropagation()} onclick={() => aendert && (gewaehlteLinie = l)} />
               {#if l.name && !baum?.roh.namen_aus}
                 {@const m = linienmitte(l, von, nach)}
                 <text x={m.x} y={m.y - 6} text-anchor="middle">{l.name}</text>
@@ -929,7 +950,7 @@
           <button
             type="button"
             class="karte"
-            aria-label={p.platzhalter ? `Platzhalter ${p.titel} bearbeiten` : p.im_papierkorb ? `${p.titel}, im Papierkorb` : `${p.titel} öffnen`}
+            aria-label={p.platzhalter ? `Platzhalter ${p.titel}${aendert ? " bearbeiten" : ""}` : p.im_papierkorb ? `${p.titel}, im Papierkorb` : `${p.titel} öffnen`}
             data-seite={p.platzhalter || p.im_papierkorb ? undefined : artikelseite(bereich, p.id)}
             onpointerdown={(e) => personRunter(e, p)}
             onclick={(e) => oeffne(p, e)}
@@ -977,7 +998,7 @@
               {/each}
             </span>
           {/if}
-          {#if !p.im_papierkorb && z.darfVerwalten}
+          {#if !p.im_papierkorb && aendert}
           <button type="button" class="zahnrad" aria-label="{p.titel}: Rahmen, Linien und mehr" title="Rahmen, Linien und mehr" onpointerdown={(e) => e.stopPropagation()} onclick={() => (gewaehlt = p.id)}>
             <Zeichen name="zahnrad" />
           </button>
@@ -1013,7 +1034,7 @@
       {/each}
     </div>
     {#if baum && baum.personen.length === 0}
-      <p class="leer leise">Noch niemand im Baum. Über „Person hinzufügen“ kommen Charaktere oder Platzhalter dazu.</p>
+      <p class="leer leise">Noch niemand im Baum.{#if z.darfVerwalten} {aendert ? "Über" : "Nach „Bearbeiten“ kommen über"} „Person hinzufügen“ {aendert ? "kommen " : ""}Charaktere oder Platzhalter dazu.{/if}</p>
     {/if}
   </div>
 
@@ -1023,7 +1044,7 @@
     <span><svg width="36" height="10"><path d="M0 5 H36" class="l-unehelich" /></svg> unehelich</span>
     <span><svg width="36" height="10"><path d="M0 5 H36" class="l-ehe" /><path d="M0 5 H36" class="l-ehe-innen" /></svg> Ehe</span>
     <span><svg width="36" height="10"><path d="M0 5 H36" class="l-geheim" /></svg> nur für die Spielleitung</span>
-    <span>Klick öffnet den Artikel · Ziehen verschiebt · Punkt unter dem Rahmen auf eine andere Person ziehen knüpft eine Linie</span>
+    <span>Klick öffnet den Artikel · {aendert ? "Ziehen verschiebt die Person · Punkt unter dem Rahmen auf eine andere Person ziehen knüpft eine Linie" : "Ziehen verschiebt den Ausschnitt"}</span>
   </footer>
 </div>
 
@@ -1072,7 +1093,7 @@
   {@render dialog("Standardrahmen", () => (standardWahl = false), standard)}
 {/if}
 
-{#if person && z.darfVerwalten}
+{#if person && aendert}
   {#snippet einstellungen()}
     {@const p = person!}
     <div class="spalte">
@@ -1198,7 +1219,7 @@
   {@render dialog("Neue Linie", schliesseNeueLinie, neueLinie)}
 {/if}
 
-{#if gewaehlteLinie && z.darfVerwalten}
+{#if gewaehlteLinie && aendert}
   {#snippet linie()}
     {@const l = gewaehlteLinie!}
     <div class="spalte">
@@ -1324,6 +1345,9 @@
     stroke-width: 14;
     cursor: pointer;
     pointer-events: stroke;
+  }
+  .liest .treffer {
+    cursor: inherit;
   }
   .linie:hover .spur {
     stroke: var(--akzent);

@@ -53,9 +53,13 @@ impl Kiordner {
         self.daten.wurzel.join(ORDNER)
     }
 
+    pub(super) fn bereiche(&self) -> PathBuf {
+        self.wurzel().join("bereiche")
+    }
+
     /// Alles, was zu einem Arbeitsbereich gehört.
     pub(crate) fn bereich(&self, bereich: &Kennung) -> PathBuf {
-        self.wurzel().join("bereiche").join(bereich.als_str())
+        self.bereiche().join(bereich.als_str())
     }
 
     pub fn auftraege(&self, bereich: &Kennung) -> PathBuf {

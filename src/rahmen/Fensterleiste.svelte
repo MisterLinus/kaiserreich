@@ -74,6 +74,11 @@
         <Zeichen name="sichern" />
       </button>
       {/if}
+      {#if z.nichtStoeren && z.rolle === "admin"}
+        <button type="button" class="knopf" aria-label="Nicht stören ausschalten" title="Nicht stören ist an: Meldungen über Spieler warten im Postfach" onclick={() => z.setzeNichtStoeren(false)}>
+          <Zeichen name="mond" />
+        </button>
+      {/if}
       {#if z.hauptfenster}
         <Namensknopf />
       {/if}

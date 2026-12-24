@@ -306,8 +306,54 @@ pub(crate) async fn sammler_gelesen(zustand: State<'_, Zustand>, bereich: String
     }
     let angaben = crate::wikibefehle::mit_bereich(&zustand, &bereich, |w, _, _| Ok(w.verzeichnis.finde_str(&kennung).map(|e| (e.titel.clone(), e.typ.clone(), e.unter.clone()))))?;
     let Some((titel, typ, unter)) = angaben else { return Ok(()) };
+    if neu {
+        mit_datei(&zustand, |d, geaendert| {
+            d.merke_gelesen(&bereich, &kennung);
+            *geaendert = true;
+        });
+    }
     zaehle(&zustand, Ereignis::Gelesen { bereich, kennung, titel, typ, unter, sekunden, neu });
     Ok(())
+}
+
+/// Ein zuletzt gelesener Artikel für die Schnellsuche.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Zuletzt {
+    artikel: kaiserreich_kern::wiki::Kurz,
+    kategorie: Option<String>,
+}
+
+/// Was man in einem Wiki zuletzt gelesen hat. Es zeigt nur, was der gerade
+/// Angemeldete jetzt sehen darf.
+#[tauri::command]
+pub(crate) async fn sammler_zuletzt(zustand: State<'_, Zustand>, bereich: String) -> Result<Vec<Zuletzt>, Fehler> {
+    let kennungen = mit_datei(&zustand, |d, _| d.zuletzt.get(&bereich).cloned()).flatten().unwrap_or_default();
+    crate::wikibefehle::mit_bereich(&zustand, &bereich, |w, _, _| {
+        Ok(kennungen
+            .iter()
+            .filter_map(|k| w.verzeichnis.finde_str(k))
+            .map(|e| Zuletzt { artikel: w.kurz(e), kategorie: w.aufbau.kategorie(&e.typ).map(|c| c.name.clone()) })
+            .collect())
+    })
+}
+
+/// Die eigenen meistgelesenen Artikel eines Wikis für den Baustein „Oft
+/// besucht“ (0.5.7), auch hier nur, was man jetzt sehen darf.
+#[tauri::command]
+pub(crate) async fn sammler_oft(zustand: State<'_, Zustand>, bereich: String) -> Result<Vec<Zuletzt>, Fehler> {
+    let kennungen: Vec<String> = mit_datei(&zustand, |d, _| {
+        let meist = d.stand.alles().werte("alle", usize::MAX).meistgelesen;
+        meist.into_iter().filter(|g| g.bereich == bereich).map(|g| g.kennung).collect()
+    })
+    .unwrap_or_default();
+    crate::wikibefehle::mit_bereich(&zustand, &bereich, |w, _, _| {
+        Ok(kennungen
+            .iter()
+            .filter_map(|k| w.verzeichnis.finde_str(k))
+            .take(sammler::ZULETZT_MAX)
+            .map(|e| Zuletzt { artikel: w.kurz(e), kategorie: w.aufbau.kategorie(&e.typ).map(|c| c.name.clone()) })
+            .collect())
+    })
 }
 
 /// Der Kalender wurde geöffnet.

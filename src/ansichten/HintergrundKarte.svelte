@@ -7,7 +7,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { dateiUrl, entferneStandbild, fehlertext, fuegeMenueHintergruendeHinzu, waehleStandbild, type Menuehintergrund } from "../lib/kern";
+  import { dateiUrl, entferneLang, entferneStandbild, entferneVierk, fehlertext, fuegeMenueHintergruendeHinzu, waehleLang, waehleStandbild, waehleVierk, type Menuehintergrund } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
   import EffektEditor from "./EffektEditor.svelte";
 
@@ -34,7 +34,7 @@
 
   async function ordne(neu: Menuehintergrund[], erfolg?: string) {
     try {
-      await z.ordneHintergruende(neu.map((h) => ({ datei: dateiname(h.pfad), an: h.an, markierung: h.markierung })));
+      await z.ordneHintergruende(neu.map((h) => ({ datei: dateiname(h.pfad), an: h.an, markierung: h.markierung, ...(h.spieler ? { spieler: true } : {}) })));
       meldung = erfolg ? { art: "erfolg", text: erfolg } : null;
     } catch (fehler) {
       meldung = { art: "fehler", text: fehlertext(fehler) };
@@ -50,6 +50,15 @@
   function schalte(stelle: number, an: boolean) {
     ordne(alle.map((h, i) => (i === stelle ? { ...h, an } : h)));
   }
+  /** Ob Spieler ein Video bekommen. Ohne Freischaltung sehen sie sein Standbild (0.5.3). */
+  function gibFrei(stelle: number, spieler: boolean) {
+    const h = alle[stelle];
+    ordne(
+      alle.map((x, i) => (i === stelle ? { ...x, spieler } : x)),
+      spieler ? `Spieler bekommen „${dateiname(h.pfad)}“ mit dem nächsten Senden${h.groesse ? `. Jeder lädt dafür ${megabyte(h.groesse)}` : ""}.` : `Spieler sehen von „${dateiname(h.pfad)}“ nur noch das Standbild.`,
+    );
+  }
+  const megabyte = (n: number) => `${Math.max(1, Math.round(n / 1_000_000)).toLocaleString("de-DE")} MB`;
   function markiere(stelle: number, text: string) {
     if (text.trim() === alle[stelle]?.markierung) return;
     ordne(alle.map((h, i) => (i === stelle ? { ...h, markierung: text.trim() } : h)));
@@ -70,6 +79,29 @@
       else if (!(await waehleStandbild(h.pfad))) return;
       await z.ladeMenue();
       meldung = { art: "erfolg", text: weg ? "Das Standbild liegt jetzt im Papierkorb." : `„${dateiname(h.pfad)}“ hat jetzt ein Standbild.` };
+    } catch (fehler) {
+      meldung = { art: "fehler", text: fehlertext(fehler) };
+    }
+  }
+  async function vierk(h: Menuehintergrund, weg = false) {
+    try {
+      if (weg) await entferneVierk(h.pfad);
+      else if (!(await waehleVierk(h.pfad))) return;
+      await z.ladeMenue();
+      meldung = { art: "erfolg", text: weg ? "Die 4K-Fassung liegt jetzt im Papierkorb." : `„${dateiname(h.pfad)}“ hat jetzt eine 4K-Fassung.` };
+    } catch (fehler) {
+      meldung = { art: "fehler", text: fehlertext(fehler) };
+    }
+  }
+  async function lang(h: Menuehintergrund, weg = false) {
+    try {
+      if (weg) await entferneLang(h.pfad);
+      else {
+        meldung = { art: "erfolg", text: "Die Dateien der langen Fassung werden kopiert. Das kann einen Moment dauern." };
+        if (!(await waehleLang(h.pfad))) return void (meldung = null);
+      }
+      await z.ladeMenue();
+      meldung = { art: "erfolg", text: weg ? "Die lange Fassung liegt jetzt im Papierkorb." : `„${dateiname(h.pfad)}“ hat jetzt eine lange Fassung. Oben beim Hauptmenü wählst du, welche dieser PC zeigt.` };
     } catch (fehler) {
       meldung = { art: "fehler", text: fehlertext(fehler) };
     }
@@ -146,6 +178,22 @@
                 {#if h.standbild}
                   <Knopf art="still" aria-label={`Standbild von ${dateiname(h.pfad)} entfernen`} onclick={() => standbild(h, true)}>Standbild entfernen</Knopf>
                 {/if}
+                <Knopf art="still" aria-label={`4K-Fassung für ${dateiname(h.pfad)} ${h.vierk ? "tauschen" : "wählen"}`} onclick={() => vierk(h)}>
+                  {h.vierk ? "4K tauschen …" : "4K wählen …"}
+                </Knopf>
+                {#if h.vierk}
+                  <Knopf art="still" aria-label={`4K-Fassung von ${dateiname(h.pfad)} entfernen`} onclick={() => vierk(h, true)}>4K entfernen</Knopf>
+                {/if}
+                <Knopf art="still" aria-label={`Lange Fassung für ${dateiname(h.pfad)} ${h.lang ? "tauschen" : "wählen"}`} onclick={() => lang(h)}>
+                  {h.lang ? `Lange Fassung (${megabyte(h.lang.groesse)}) tauschen …` : "Lange Fassung wählen …"}
+                </Knopf>
+                {#if h.lang}
+                  <Knopf art="still" aria-label={`Lange Fassung von ${dateiname(h.pfad)} entfernen`} onclick={() => lang(h, true)}>Lange Fassung entfernen</Knopf>
+                {/if}
+                <label class="haken">
+                  <input type="checkbox" checked={h.spieler === true} aria-label={`Spieler bekommen das Video ${dateiname(h.pfad)}`} onchange={(ev) => gibFrei(i, ev.currentTarget.checked)} />
+                  <span>Video für Spieler</span>
+                </label>
               {/if}
               <Knopf art="still" aria-label={`${dateiname(h.pfad)} entfernen`} onclick={() => entferne(h.pfad)}>Entfernen</Knopf>
             </span>
@@ -164,8 +212,13 @@
       Entferntes liegt im Papierkorb.
     </p>
     <p class="leise klein">
-      Ein Video sehen vorerst nur Geräte der Spielleitung. Spieler bekommen stattdessen sein Standbild, und auch der Sparmodus zeigt nur
-      dieses Bild. Ohne Standbild fehlt der Hintergrund dort.
+      Ein Video sehen Spieler nur, wenn du „Video für Spieler“ ankreuzt. Sonst bekommen sie sein Standbild, und auch die Bewegung „Aus“ zeigt nur
+      dieses Bild. Ohne Standbild fehlt der Hintergrund dort. Eine 4K-Fassung bleibt immer bei dir. Welche Fassung dieser PC zeigt, steht oben
+      beim Hauptmenü.
+    </p>
+    <p class="leise klein">
+      Eine lange Fassung ist ein Ordner mit „film.mp4“ und allem, was dazugehört. Sie bringt eigene Musik mit und läuft nur, wo jemand sie
+      statt der kurzen wählt. Spieler laden sie erst dann.
     </p>
     <p class="klein"><code>{z.menue.ordner}</code></p>
   {:else}

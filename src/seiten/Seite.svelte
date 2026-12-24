@@ -28,7 +28,7 @@
   import Doppelseite from "./Doppelseite.svelte";
   import Einstellungen from "./Einstellungen.svelte";
   import Gesichertes from "./Gesichertes.svelte";
-  import Feedbackseite from "./Feedbackseite.svelte";
+  import Postfachseite from "./Postfachseite.svelte";
   import Kategorieseite from "./Kategorieseite.svelte";
   import Papierkorb from "./Papierkorb.svelte";
   import Start from "./Start.svelte";
@@ -40,6 +40,7 @@
   let { seite, tab = 0 }: { seite: string; tab?: number } = $props();
   // Seiten, auf denen man schreibt, melden Ungespeichertes für ihren Tab an.
   setContext("tab", untrack(() => tab));
+  setContext("seite", untrack(() => seite));
   const wiki = $derived(leseWikiseite(seite));
   // Das Weltjahr steht über den Seiten, die den Stand der Welt zeigen.
   const zeitbereich = $derived(
@@ -59,7 +60,7 @@
   {:else if seite === PAPIERKORB}
     <Papierkorb />
   {:else if seite === FEEDBACK}
-    <Feedbackseite />
+    <Postfachseite />
   {:else if seite === TESTANSICHT}
     <Testansicht />
   {:else if seite === GROSSE_LESEECKE}

@@ -15,7 +15,27 @@ export interface Tab {
   zurueck: string[];
   /** Die Seiten, von denen man zurückgegangen ist, die nächste zuletzt. */
   vor: string[];
+  /** Steht links und schließt sich nicht (0.5.3). */
+  angeheftet: boolean;
 }
+
+/** Wo man auf einer Seite war (0.5.3): der Bildlauf und was die Seite selbst
+    sich merkt, etwa Filter und Blatt einer Kategorie. */
+export interface Ort {
+  oben: number;
+  teile: Record<string, unknown>;
+}
+
+/** Ein geschlossener Tab, zum Wiederöffnen. */
+interface Geschlossen {
+  tab: Tab;
+  bereich: number;
+  stelle: number;
+  orte: Map<string, Ort> | undefined;
+}
+
+/** So viele geschlossene Tabs lassen sich zurückholen. */
+const GESCHLOSSEN_MAX = 20;
 
 /** So viele Seiten merkt sich ein Tab zum Zurückgehen. */
 const VERLAUF_MAX = 50;
@@ -36,14 +56,50 @@ export class Arbeitsflaeche {
   fokus = $state(0);
   /** Breite des linken Bereichs in Prozent, wenn geteilt ist. */
   anteil = $state(50);
+  /** Die geschlossenen Tabs, der jüngste zuletzt. */
+  geschlossen = $state.raw<Geschlossen[]>([]);
   #naechste = 1;
+  #orte = new Map<number, Map<string, Ort>>();
 
   constructor(seite: string = STARTSEITE) {
     this.bereiche = [this.#neuerBereich(seite)];
   }
 
   #neuerTab(seite: string): Tab {
-    return { nr: this.#naechste++, seite, stand: 0, zurueck: [], vor: [] };
+    return { nr: this.#naechste++, seite, stand: 0, zurueck: [], vor: [], angeheftet: false };
+  }
+
+  /** Derselbe Tab unter neuer Nummer, mit Verlauf und gemerkten Orten. */
+  #abschrift(tab: Tab, orte = this.#orte.get(tab.nr)): Tab {
+    const neu = { ...tab, nr: this.#naechste++ };
+    if (orte) this.#orte.set(neu.nr, orte);
+    return neu;
+  }
+
+  /** Angeheftete Tabs stehen immer links. */
+  #ordne(b: Bereich) {
+    if (b.tabs.some((t, i) => t.angeheftet && i > 0 && !b.tabs[i - 1].angeheftet)) b.tabs = [...b.tabs.filter((t) => t.angeheftet), ...b.tabs.filter((t) => !t.angeheftet)];
+  }
+
+  /** Was sich der Tab zu dieser Seite gemerkt hat. */
+  ort(nr: number, seite: string): Ort | undefined {
+    return this.#orte.get(nr)?.get(seite);
+  }
+
+  #ortFuer(nr: number, seite: string): Ort {
+    let orte = this.#orte.get(nr);
+    if (!orte) this.#orte.set(nr, (orte = new Map()));
+    let ort = orte.get(seite);
+    if (!ort) orte.set(seite, (ort = { oben: 0, teile: {} }));
+    return ort;
+  }
+
+  merkeOben(nr: number, seite: string, oben: number) {
+    this.#ortFuer(nr, seite).oben = oben;
+  }
+
+  merkeTeil(nr: number, seite: string, name: string, wert: unknown) {
+    this.#ortFuer(nr, seite).teile[name] = wert;
   }
 
   #neuerBereich(seite: string): Bereich {
@@ -82,6 +138,8 @@ export class Arbeitsflaeche {
     } else {
       const tab = this.aktiverTab(bereich);
       if (this.#erst([tab], () => this.zeige(seite, bereich))) return;
+      // Wer dorthin zurückkehrt, woher er eben kam, landet an derselben Stelle.
+      if (tab.zurueck[tab.zurueck.length - 1] !== seite) this.#orte.get(tab.nr)?.delete(seite);
       tab.zurueck = [...tab.zurueck, tab.seite].slice(-VERLAUF_MAX);
       tab.vor = [];
       tab.seite = seite;
@@ -115,6 +173,47 @@ export class Arbeitsflaeche {
     if (vorn) b.aktiv = tab.nr;
   }
 
+  /** Öffnet eine Seite in der anderen Hälfte. Ungeteilt entsteht sie dafür. */
+  daneben(seite: string) {
+    if (!this.geteilt) {
+      this.bereiche.push(this.#neuerBereich(seite));
+      this.fokus = 1;
+      return;
+    }
+    this.fokus = this.fokus === 0 ? 1 : 0;
+    const offen = this.bereiche[this.fokus].tabs.find((t) => t.seite === seite);
+    if (offen) this.waehle(this.fokus, offen.nr);
+    else this.oeffne(seite);
+  }
+
+  /** Heftet einen Tab an oder löst ihn wieder. */
+  hefte(bereich: number = this.fokus, nr: number = this.aktiverTab(bereich).nr) {
+    const b = this.bereiche[bereich];
+    const tab = b?.tabs.find((t) => t.nr === nr);
+    if (!b || !tab) return;
+    const an = !tab.angeheftet;
+    tab.angeheftet = an;
+    // Beides landet an der Grenze: als letzter der angehefteten, als erster der übrigen.
+    const rest = b.tabs.filter((t) => t.nr !== nr);
+    const grenze = rest.filter((t) => t.angeheftet).length;
+    b.tabs = [...rest.slice(0, grenze), tab, ...rest.slice(grenze)];
+  }
+
+  /** Öffnet den zuletzt geschlossenen Tab wieder, samt Verlauf und Stelle. */
+  oeffneGeschlossenen() {
+    const letzter = this.geschlossen[this.geschlossen.length - 1];
+    if (!letzter) return;
+    this.geschlossen = this.geschlossen.slice(0, -1);
+    const bereich = Math.min(letzter.bereich, this.bereiche.length - 1);
+    const b = this.bereiche[bereich];
+    const tab = this.#abschrift(letzter.tab, letzter.orte);
+    // Gibt es seine Hälfte nicht mehr, kommt er hinten dazu.
+    b.tabs.splice(bereich === letzter.bereich ? Math.min(letzter.stelle, b.tabs.length) : b.tabs.length, 0, tab);
+    this.#ordne(b);
+    b.aktiv = tab.nr;
+    this.fokus = bereich;
+  }
+
   waehle(bereich: number, nr: number) {
     const b = this.bereiche[bereich];
     if (b?.tabs.some((t) => t.nr === nr)) {
@@ -129,6 +228,7 @@ export class Arbeitsflaeche {
     const stelle = b?.tabs.findIndex((t) => t.nr === nr) ?? -1;
     if (!b || stelle < 0) return null;
     const [tab] = b.tabs.splice(stelle, 1);
+    this.#orte.delete(nr);
     if (b.tabs.length === 0) {
       if (this.geteilt) {
         this.bereiche.splice(bereich, 1);
@@ -145,9 +245,33 @@ export class Arbeitsflaeche {
   }
 
   schliesse(bereich: number = this.fokus, nr: number = this.aktiverTab(bereich).nr) {
-    const tab = this.bereiche[bereich]?.tabs.filter((t) => t.nr === nr) ?? [];
-    if (this.#erst(tab, () => this.schliesse(bereich, nr))) return;
+    const tabs = this.bereiche[bereich]?.tabs ?? [];
+    const stelle = tabs.findIndex((t) => t.nr === nr);
+    const tab = tabs[stelle];
+    // Angeheftete schließen sich nicht aus Versehen.
+    if (!tab || tab.angeheftet) return;
+    if (this.#erst([tab], () => this.schliesse(bereich, nr))) return;
+    // Eine leere Übersicht zurückzuholen, hülfe niemandem.
+    if (tab.seite !== STARTSEITE || tab.zurueck.length > 0) {
+      this.geschlossen = [...this.geschlossen, { tab: { ...tab }, bereich, stelle, orte: this.#orte.get(nr) }].slice(-GESCHLOSSEN_MAX);
+    }
     this.entnimm(bereich, nr);
+  }
+
+  /** Die Tabs, die „Andere schließen“ oder „Rechts davon schließen“ träfe. Angeheftete bleiben (0.5.7). */
+  schliessbar(bereich: number, nr: number, welche: "andere" | "rechts"): Tab[] {
+    const tabs = this.bereiche[bereich]?.tabs ?? [];
+    const stelle = tabs.findIndex((t) => t.nr === nr);
+    return stelle < 0 ? [] : tabs.filter((t, i) => !t.angeheftet && (welche === "rechts" ? i > stelle : i !== stelle));
+  }
+
+  /** Schließt sie. Jeder lässt sich einzeln wieder öffnen; Ungespeichertes fragt einmal vorher. */
+  schliesseMehrere(bereich: number, nr: number, welche: "andere" | "rechts") {
+    const weg = this.schliessbar(bereich, nr, welche);
+    if (weg.length === 0) return;
+    if (this.#erst(weg, () => this.schliesseMehrere(bereich, nr, welche))) return;
+    this.bereiche[bereich].aktiv = weg.some((t) => t.nr === this.bereiche[bereich].aktiv) ? nr : this.bereiche[bereich].aktiv;
+    for (const t of weg) this.schliesse(bereich, t.nr);
   }
 
   /** Wechselt zum nächsten (1) oder vorigen (-1) Tab des aktiven Bereichs. */
@@ -164,8 +288,9 @@ export class Arbeitsflaeche {
     const links = this.bereiche[0];
     if (links.tabs.length > 1) {
       if (this.#erst([this.aktiverTab(0)], () => this.teile())) return;
-      const seite = this.entnimm(0)!;
-      this.bereiche.push(this.#neuerBereich(seite));
+      const tab = this.#abschrift(this.aktiverTab(0));
+      this.entnimm(0);
+      this.bereiche.push({ tabs: [tab], aktiv: tab.nr });
     } else {
       this.bereiche.push(this.#neuerBereich(links.tabs[0].seite));
     }
@@ -179,6 +304,7 @@ export class Arbeitsflaeche {
     const aktiv = this.aktiverTab().nr;
     const [links, rechts] = this.bereiche;
     links.tabs.push(...rechts.tabs);
+    this.#ordne(links);
     links.aktiv = aktiv;
     this.bereiche.splice(1, 1);
     this.fokus = 0;
@@ -199,10 +325,12 @@ export class Arbeitsflaeche {
     const ziel = bereich === 0 ? 1 : 0;
     const zielbereich = this.bereiche[ziel];
     if (this.#erst(this.bereiche[bereich].tabs.filter((t) => t.nr === nr), () => this.hinueber(bereich, nr))) return;
-    const seite = this.entnimm(bereich, nr);
-    if (seite === null) return;
-    const tab = this.#neuerTab(seite);
+    const alt = this.bereiche[bereich].tabs.find((t) => t.nr === nr);
+    if (!alt) return;
+    const tab = this.#abschrift(alt);
+    this.entnimm(bereich, nr);
     zielbereich.tabs.push(tab);
+    this.#ordne(zielbereich);
     zielbereich.aktiv = tab.nr;
     this.fokus = this.bereiche.indexOf(zielbereich);
   }
@@ -225,14 +353,15 @@ export class Arbeitsflaeche {
       const [tab] = quelle.tabs.splice(alt, 1);
       const neu = Math.max(0, Math.min(quelle.tabs.length, stelle > alt ? stelle - 1 : stelle));
       quelle.tabs.splice(neu, 0, tab);
+      this.#ordne(quelle);
       quelle.aktiv = nr;
       this.fokus = von;
       return;
     }
     if (this.#erst([quelle.tabs[alt]], () => this.verschiebe(von, nr, nach, stelle))) return;
-    const { seite, stand, zurueck, vor } = quelle.tabs[alt];
-    const tab: Tab = { nr: this.#naechste++, seite, stand, zurueck, vor };
+    const tab = this.#abschrift(quelle.tabs[alt]);
     ziel.tabs.splice(Math.max(0, Math.min(ziel.tabs.length, stelle)), 0, tab);
+    this.#ordne(ziel);
     ziel.aktiv = tab.nr;
     this.entnimm(von, nr);
     this.fokus = this.bereiche.indexOf(ziel);
@@ -268,6 +397,7 @@ export class Arbeitsflaeche {
       bereiche: this.bereiche.map((b) => ({
         tabs: b.tabs.map((t) => t.seite),
         aktiv: Math.max(0, b.tabs.findIndex((t) => t.nr === b.aktiv)),
+        ...(b.tabs[0]?.angeheftet ? { angeheftet: b.tabs.filter((t) => t.angeheftet).length } : {}),
       })),
       fokus: this.fokus,
       anteil: this.anteil,
@@ -280,7 +410,7 @@ export class Arbeitsflaeche {
     const bereiche = sitzung.bereiche.filter((b) => b.tabs.length > 0).slice(0, 2);
     if (bereiche.length === 0) return f;
     f.bereiche = bereiche.map((b) => {
-      const tabs = b.tabs.map((seite) => f.#neuerTab(seite));
+      const tabs = b.tabs.map((seite, i) => ({ ...f.#neuerTab(seite), angeheftet: i < (b.angeheftet ?? 0) }));
       return { tabs, aktiv: (tabs[b.aktiv] ?? tabs[0]).nr };
     });
     f.fokus = Math.min(Math.max(0, sitzung.fokus), bereiche.length - 1);

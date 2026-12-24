@@ -61,6 +61,13 @@ describe("Tastenkürzel", () => {
     expect(tabelle.get("F11")).toBe("ansicht.vollbild");
   });
 
+  it("lässt eine selbst vergebene Taste gegen eine neue Vorgabe gewinnen", () => {
+    // Strg+Umschalt+1 gehört ab Werk dem ersten Speicherplatz (0.5.6).
+    const platz = BEFEHLE.find((b) => b.id === "platz.laden:1")!;
+    expect(belegung(BEFEHLE, {}).get(platz.vorgabe)).toBe(platz.id);
+    expect(belegung(BEFEHLE, { "ansicht.vollbild": platz.vorgabe }).get(platz.vorgabe)).toBe("ansicht.vollbild");
+  });
+
   it("speichert nur Abweichungen von der Vorgabe", () => {
     const neu = BEFEHLE.find((b) => b.id === "tab.neu")!;
     expect(mitTaste({}, neu, "F8")).toEqual({ "tab.neu": "F8" });

@@ -48,6 +48,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // holen und sehen, wie weit das ist. Hochladen darf nur die Spielleitung.
     "archiv_lage",
     "spieler_archiv_abgleichen",
+    // Lädt oder entfernt die lange Fassung eines Hintergrunds, nur bei sich (0.5.4).
+    "spieler_langfassung",
     // Live-Inhalte (Schritt 12d): wie lange Hinweise stehen bleiben (nur
     // dieses Gerät) und die Neuerungen der App-Version für „Neu für dich“.
     "hinweisdauer_setzen",
@@ -66,6 +68,13 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "feedback_entwurf_verwerfen",
     "feedback_senden",
     "feedback_ausgang_stand",
+    // Kommentare unter Artikeln (0.5.3): lesen, was er sehen darf, und die
+    // eigenen schreiben oder löschen. Freigeben (`postfach_…`) darf nur die
+    // Spielleitung.
+    "artikel_kommentare",
+    "kommentar_freigaben",
+    "kommentar_schreiben",
+    "kommentar_loeschen",
     // Wiki-Statistiken (Schritt 13): die Seite und die Listen dahinter.
     // Werkstatt-Listen lehnt der Befehl für Spieler selbst ab.
     // Kaiserle (0.4.6): spielen, nicht ausschließen.
@@ -81,6 +90,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // der Spielleitung.
     "sammler_gelesen",
     "sammler_kalender",
+    "sammler_zuletzt",
+    "sammler_oft",
     // Ein Formular für alle (Schritt 9): wohin ein Name gehört, und die
     // Anmeldung, die mit „Angemeldet bleiben“ bereitliegt.
     "schutz_ist_spielleitung",
@@ -255,6 +266,12 @@ mod tests {
             "wiki_ki_export",
             "raetsel_ausschluss",
             "raetsel_ausschliessen",
+            "raetsel_tippstand",
+            "raetsel_tipps_einlesen",
+            // Der Ordner „Wiki-Texte“ (0.5.5) enthält Geheimes.
+            "wikitexte_stand",
+            "wikitexte_einschalten",
+            "wikitexte_ausschalten",
         ] {
             assert!(alle_befehle().iter().any(|x| x == b), "„{b}“ gibt es nicht");
             assert!(!darf(&spieler(), b), "„{b}“ ist für Spieler zu");
@@ -350,6 +367,8 @@ mod tests {
             "feedback_bild_einfuegen",
             "feedback_bild_entfernen",
             "feedback_entwurf_verwerfen",
+            // Der eigene Kommentar (0.5.3), nie der eines anderen.
+            "kommentar_loeschen",
             // 0.4.1: ein sichtbares Bild als Kopie außerhalb des Wikis ablegen.
             "wiki_bild_sichern",
             // Aussehen, Hauptmenü und Startseite dieses Geräts (15).

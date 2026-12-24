@@ -59,7 +59,8 @@ fn ist_null_i64(z: &i64) -> bool {
     *z == 0
 }
 
-/// Ein Fest, das jedes Jahr am selben Tag beginnt.
+/// Ein Fest, das am selben Tag des Jahres wiederkehrt: jedes Jahr oder in
+/// einem eigenen Abstand (0.5.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fest {
     pub name: String,
@@ -69,11 +70,28 @@ pub struct Fest {
     /// Wie viele Tage es dauert.
     #[serde(default = "eins", skip_serializing_if = "ist_eins")]
     pub tage: u16,
+    /// Alle wie viele Jahre es wiederkehrt.
+    #[serde(default = "eins_u32", skip_serializing_if = "ist_eins_u32")]
+    pub alle_jahre: u32,
+    /// Das Jahr, in dem es zum ersten Mal ist. Davor steht es in keinem Jahr.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ab: Option<Weltdatum>,
+    /// Das Jahr, nach dem es das Fest nicht mehr gibt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bis: Option<Weltdatum>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nur_spielleitung: bool,
     /// Spieler und Gruppen, die das geheime Fest trotzdem sehen (Schritt 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub freigabe: Option<crate::sicht::Freigabe>,
+}
+
+fn eins_u32() -> u32 {
+    1
+}
+
+fn ist_eins_u32(z: &u32) -> bool {
+    *z == 1
 }
 
 fn ist_eins(z: &u16) -> bool {
@@ -304,6 +322,26 @@ impl Kalenderregeln {
             if f.tage == 0 {
                 aus.push(format!("Das Fest „{}“ dauert keinen Tag.", f.name));
             }
+            if f.alle_jahre == 0 {
+                aus.push(format!("Das Fest „{}“ braucht einen Abstand von mindestens einem Jahr.", f.name));
+            }
+            if f.alle_jahre > 1 && f.ab.is_none() {
+                aus.push(format!("Beim Fest „{}“ fehlt das Jahr, in dem es zum ersten Mal ist. Davon zählt die App alle {} Jahre weiter.", f.name, f.alle_jahre));
+            }
+            let zaehler = Kalender::neu(None, "", Self { epochen: self.epochen.clone(), zaehlung: self.zaehlung, ..Self::default() });
+            for d in f.ab.iter().chain(&f.bis) {
+                if d.monat.is_some() {
+                    aus.push(format!("Beim Fest „{}“ gehört zum ersten und letzten Mal nur ein Jahr, kein ganzes Datum.", f.name));
+                }
+                if d.jahr == 0 && zaehler.rueckwaerts() {
+                    aus.push(format!("Beim Fest „{}“ steht das Jahr 0, das es in diesem Kalender nicht gibt.", f.name));
+                }
+            }
+            if let (Some(ab), Some(bis)) = (&f.ab, &f.bis)
+                && zaehler.jahr_von(bis) < zaehler.jahr_von(ab)
+            {
+                aus.push(format!("Das Fest „{}“ endet, bevor es zum ersten Mal ist.", f.name));
+            }
         }
         for r in &self.rhythmen {
             if r.jahre.iter().all(|j| j.trim().is_empty()) {
@@ -401,6 +439,16 @@ impl Kalender {
     /// Fortlaufende Nummer eines Jahres: 0 ist das Jahr 1.
     pub fn index(&self, jahr: i64) -> i64 {
         if self.rueckwaerts() && jahr < 0 { jahr } else { jahr - 1 }
+    }
+
+    /// Ob ein Fest in dem Jahr mit dieser fortlaufenden Nummer ist. Gezählt
+    /// wird über die Zeitenwende hinweg ohne Jahr 0 (0.5.3).
+    pub fn ist_festjahr(&self, f: &Fest, index: i64) -> bool {
+        let nummer = |d: &Weltdatum| self.index(self.jahr_von(d));
+        let ab = f.ab.as_ref().map(nummer);
+        ab.is_none_or(|a| index >= a)
+            && f.bis.as_ref().map(nummer).is_none_or(|b| index <= b)
+            && (index - ab.unwrap_or(0)).rem_euclid(i64::from(f.alle_jahre.max(1))) == 0
     }
 
     pub fn jahr_aus_index(&self, index: i64) -> i64 {
@@ -964,6 +1012,51 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn feste_mit_eigenen_abstaenden() {
+        let regeln = |fest: Value, dazu: Value| -> Kalenderregeln {
+            let mut f = serde_json::json!({ "name": "F", "monat": 1 });
+            f.as_object_mut().unwrap().extend(fest.as_object().unwrap().clone());
+            let mut r = serde_json::json!({ "monate": [{ "name": "A", "tage": 10 }], "feste": [f] });
+            r.as_object_mut().unwrap().extend(dazu.as_object().unwrap().clone());
+            serde_json::from_value(r).unwrap()
+        };
+        let ohne = || serde_json::json!({});
+        let jahre = |r: &Kalenderregeln, von: i64, bis: i64| {
+            let k = Kalender::neu(None, "K", r.clone());
+            (von..=bis).filter(|i| k.ist_festjahr(&r.feste[0], *i)).map(|i| k.jahr_aus_index(i)).collect::<Vec<_>>()
+        };
+        // Ohne Angaben bleibt ein Fest jährlich und wird genau so wieder geschrieben.
+        let alt = regeln(ohne(), ohne());
+        assert_eq!(jahre(&alt, -2, 2), [-2, -1, 1, 2, 3]);
+        let text = serde_json::to_string(&alt.feste[0]).unwrap();
+        assert!(!text.contains("alle_jahre") && !text.contains("ab") && !text.contains("bis"), "{text}");
+
+        // Alle fünf Jahre über die Zeitenwende: Ein Jahr 0 gibt es nicht.
+        let wende = regeln(serde_json::json!({ "alle_jahre": 5, "ab": -8, "bis": "13" }), ohne());
+        assert!(wende.maengel().is_empty(), "{:?}", wende.maengel());
+        assert_eq!(jahre(&wende, -30, 40), [-8, -3, 3, 8, 13]);
+
+        // Mit Epochen zählt es über die Epochen weiter.
+        let ep = regeln(
+            serde_json::json!({ "alle_jahre": 20, "ab": "90 1E", "bis": "40 2E" }),
+            serde_json::json!({ "zaehlung": "vorwaerts", "epochen": { "jahre": 100, "ohne_angabe": 1 } }),
+        );
+        assert!(ep.maengel().is_empty(), "{:?}", ep.maengel());
+        assert_eq!(jahre(&ep, 0, 300), [90, 110, 130]);
+
+        for (falsch, wort) in [
+            (serde_json::json!({ "alle_jahre": 10 }), "zum ersten Mal"),
+            (serde_json::json!({ "alle_jahre": 0 }), "mindestens einem Jahr"),
+            (serde_json::json!({ "ab": 20, "bis": 10 }), "endet"),
+            (serde_json::json!({ "ab": 0 }), "Jahr 0"),
+            (serde_json::json!({ "ab": "3-01-02" }), "kein ganzes Datum"),
+        ] {
+            let m = regeln(falsch.clone(), ohne()).maengel();
+            assert!(m.iter().any(|x| x.contains(wort)), "{falsch}: {m:?}");
         }
     }
 

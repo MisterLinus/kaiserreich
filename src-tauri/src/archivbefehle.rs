@@ -388,6 +388,31 @@ pub(crate) fn gleiche_wiki_ab_im_hintergrund(app: &AppHandle) {
     });
 }
 
+/// Der Spieler will die lange Fassung eines Hintergrunds haben oder nicht mehr
+/// (0.5.4). Lädt oder entfernt sie gleich und kehrt erst danach zurück.
+#[tauri::command]
+pub(crate) async fn spieler_langfassung(app: AppHandle, video: String, an: bool) -> Result<(), Fehler> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let zustand = app.state::<Zustand>();
+        let daten = match crate::fernbefehle::mit_server(&zustand) {
+            Some((daten, ..)) => daten,
+            // Ohne Server verschwindet sie beim nächsten Abgleich.
+            None if !an && sperre(&zustand.spieler).is_some() => zustand.datenordner()?,
+            None => return Err(Fehler::ServerWeg { grund: "nicht angemeldet".into() }),
+        };
+        // Läuft gerade ein Abgleich, wartet der Wunsch auf dessen Ende.
+        while zustand.archiv_laeuft.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        daten.wuensche_langfassung(&video, an)?;
+        let ergebnis = gleiche_wiki_ab(&app).map(|_| ());
+        crate::melde_menue(&app, &daten);
+        ergebnis
+    })
+    .await
+    .map_err(|e| Fehler::Dienst { grund: e.to_string() })?
+}
+
 /// „Jetzt abgleichen“ beim Spieler.
 #[tauri::command]
 pub(crate) async fn spieler_archiv_abgleichen(

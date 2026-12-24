@@ -78,6 +78,13 @@ use crate::kennung::Kennung;
 use crate::krypto::{self, Kosten, Schluessel, SchluesselId};
 use crate::schutz;
 
+mod alte_ordner;
+mod orte;
+pub use alte_ordner::{AlterOrdner, Ordneruebernahme};
+pub use orte::Orte;
+pub(crate) use orte::raeume_leeren_ordner;
+use orte::{Ortsplan, Raeumung, Seiten};
+
 pub const ORDNER: &str = "geraete";
 const BASIS: &str = "basis.json";
 const INDEX: &str = "index.json";
@@ -346,6 +353,9 @@ pub struct Bund {
     /// der Verlauf nicht mehr so weit zurückreicht.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anfang: Option<String>,
+    /// Welcher Ordner zu welchem Arbeitsbereich gehört (ab 0.5.2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bereiche: Orte,
 }
 
 impl Bund {
@@ -392,9 +402,45 @@ pub struct Basis {
     /// von hier sagt das den anderen Geräten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub neuanfang: bool,
+    /// Ein Bund, der gerade hinaufging und dessen Antwort noch fehlt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unterwegs: Option<Unterwegs>,
+    /// Welcher Ordner damals zu welchem Arbeitsbereich gehörte (ab 0.5.2).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bereiche: Orte,
+}
+
+/// Was hier gemeinsamer Stand wird, falls der Server den Bund bekam. Reißt
+/// die Verbindung vor der Antwort ab, erkennt der nächste Abgleich ihn an
+/// seiner Kennung im Verlauf wieder. Sonst hielte dieses Gerät die eigene
+/// Fassung für die eines anderen und überschriebe, was seither hier entstand.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Unterwegs {
+    id: String,
+    version: u64,
+    anfang: Option<String>,
+    dateien: BTreeMap<String, String>,
+    #[serde(default)]
+    bereiche: Orte,
 }
 
 impl Basis {
+    /// Kam der zuletzt gesendete Bund an, ohne dass die Antwort zurückkam?
+    /// Dann gilt er als gemeinsamer Stand. Liefert, ob es so war.
+    fn hole_nach(&mut self, fern: &Bund) -> bool {
+        if !self.unterwegs.as_ref().is_some_and(|u| fern.verlauf.iter().any(|f| f.id == u.id)) {
+            return false;
+        }
+        let Some(u) = self.unterwegs.take() else { return false };
+        self.version = u.version;
+        self.stand = Some(u.id);
+        self.anfang = u.anfang;
+        self.dateien = u.dateien;
+        self.bereiche = u.bereiche;
+        self.neuanfang = false;
+        true
+    }
+
     /// Dieses Gerät kennt jetzt diese Fassung des Bundes. Eine App bis 0.4.9
     /// lässt den Neuanfang beim Senden weg; dann bleibt der bekannte.
     fn steht_auf(&mut self, bund: &Bund) {
@@ -552,18 +598,30 @@ pub struct Geraeteplan {
     verschluesselt: bool,
     /// Eine Sicherung wurde zurückgespielt: Dieses Gerät gewinnt.
     zurueckgespielt: bool,
+    /// Die Ordner der Arbeitsbereiche hier beim Planen.
+    hier_war: BTreeSet<String>,
+    /// Die Ordner der Arbeitsbereiche auf dem Server, in den Pfaden des Plans.
+    fern_orte: Orte,
     /// Der Server passte nicht zum gemeinsamen Stand ([`Basis::passt_zu`]).
     neuanfang: bool,
+    /// Wo die Arbeitsbereiche liegen und was dafür umzog.
+    orte: Ortsplan,
+    /// Dort endgültig gelöschte Arbeitsbereiche, die hier verschwinden.
+    raeumen: Vec<Raeumung>,
+    /// Hier endgültig gelöscht, dort seither geändert: nur beiseitelegen.
+    nachtrag: Vec<(String, Eintrag)>,
+    /// Gelöschte Arbeitsbereiche, zu denen noch geänderte Artikel kamen.
+    nachzuegler: BTreeMap<String, usize>,
     wache: Wache,
 }
 
 impl Geraeteplan {
     pub fn aendert_fern(&self) -> bool {
-        self.neu.dateien != self.fern.dateien
+        self.neu.dateien != self.fern.dateien || self.neu.bereiche != self.fern.bereiche || !self.orte.fern.is_empty()
     }
 
     pub fn ist_leer(&self) -> bool {
-        !self.aendert_fern() && self.holen.is_empty() && self.loeschen.is_empty() && self.konflikte.is_empty() && self.ersetzt_fern.is_empty()
+        self.orte.hier.is_empty() && self.raeumen.is_empty() && self.nachtrag.is_empty() && !self.aendert_fern() && self.holen.is_empty() && self.loeschen.is_empty() && self.konflikte.is_empty() && self.ersetzt_fern.is_empty()
     }
 }
 
@@ -797,13 +855,38 @@ impl Datenordner {
         self.pruefe_noch_offen(false)?;
         let verschluesselt = self.schreibt_verschluesselt();
         let mut basis: Basis = self.lies_geraete_sicher(BASIS)?;
-        let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs, wache)?;
-        let mut namen = Ordnernamen::neu(&self.wurzel);
-        let fern = &Bund { formatversion: fern.formatversion, dateien: namen.stelle_um(fern.dateien.clone()), ..fern.clone() };
+        if basis.unterwegs.is_some() {
+            basis = self.schreibe_unter(wache, verschluesselt, || {
+                let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+                if b.hole_nach(fern) {
+                    self.speichere_geraetebasis(&b)?;
+                }
+                Ok(b)
+            })?;
+        }
         let neuanfang = !basis.passt_zu(fern_version, fern);
-        basis.dateien = if neuanfang { BTreeMap::new() } else { namen.stelle_um(basis.dateien) };
+        if neuanfang {
+            (basis.dateien, basis.bereiche) = (BTreeMap::new(), Orte::new());
+        }
+        // Erst liegt jeder Arbeitsbereich an seinem Ort, dann zählen die Dateien.
+        let (orte, fern_orte) = self.richte_orte_aus(&mut basis, fern, wache, verschluesselt)?;
+        let hier = self.orte_hier()?.0;
+        let (lokal, zu_gross, unlesbar) = self.geraetedateien(gs, wache)?;
+        if self.orte_hier()?.0 != hier {
+            // Beim Lesen umbenannt oder gelöscht: Die Liste kann halb sein.
+            return Err(Fehler::TeilGeaendert(ARBEITSBEREICH_DATEI.into()));
+        }
+        let mut namen = Ordnernamen::neu(&self.wurzel);
+        let mut umgeschrieben = |o: Orte| -> Orte { o.into_iter().map(|(ort, id)| (namen.ordner(&ort), id)).collect() };
+        let (gemeldet, bekannt) = (umgeschrieben(orte::verlege(fern.bereiche.clone(), &orte.fern)), umgeschrieben(orte::verlege(fern_orte, &orte.fern)));
+        let fern = &Bund { dateien: namen.stelle_um(orte::verlege(fern.dateien.clone(), &orte.fern)), bereiche: gemeldet, ..fern.clone() };
+        basis.dateien = namen.stelle_um(orte::verlege(basis.dateien, &orte.basis));
         let mut p = plane(&basis, &lokal, fern_version, fern);
         p.neuanfang = neuanfang;
+        self.plane_geloeschte(&mut p, &orte, &basis, &lokal);
+        (p.fern_orte, p.hier_war) = (bekannt.clone(), hier.keys().cloned().collect());
+        p.neu.bereiche = bekannt.into_iter().chain(hier).filter(|(ort, _)| p.neu.dateien.contains_key(&format!("{ort}/{ARBEITSBEREICH_DATEI}"))).collect();
+        p.orte = orte;
         // Der Verlauf geht auch nach einem Neuanfang weiter: Die neue Fassung
         // baut auf der des Servers auf. Finge er neu an, fehlte darin der Stand
         // der anderen Geräte, und sie begännen einander ohne Ende neu.
@@ -828,11 +911,79 @@ impl Datenordner {
         Ok(p)
     }
 
+    /// Stellt fest, wo die Arbeitsbereiche liegen, und lässt sie hier umziehen.
+    /// Liefert dazu, welcher Ordner auf dem Server zu welchem gehört.
+    fn richte_orte_aus(&self, basis: &mut Basis, fern: &Bund, wache: &Wache, verschluesselt: bool) -> Ergebnis<(Ortsplan, Orte)> {
+        self.schreibe_unter(wache, verschluesselt, || {
+            let (hier, ordner_hier, hier_klar) = self.orte_hier()?;
+            let angaben = |ort: &str| format!("{ort}/{ARBEITSBEREICH_DATEI}");
+            // Was eine ältere App nicht nannte, ergibt sich oft aus dem Pfad.
+            let mut b: Orte = Orte::new();
+            for ort in basis.dateien.keys().filter_map(|r| orte::ort_der_angaben(r)) {
+                if let Some(id) = basis.bereiche.get(ort).or_else(|| hier.get(ort)).or_else(|| fern.bereiche.get(ort)) {
+                    b.insert(ort.to_string(), id.clone());
+                }
+            }
+            let (mut f, mut fern_klar) = (Orte::new(), true);
+            for ort in fern.dateien.keys().filter_map(|r| orte::ort_der_angaben(r)) {
+                let teil = &fern.dateien[&angaben(ort)].teil;
+                let selbe_datei = || b.iter().find(|(o, _)| basis.dateien.get(&angaben(o)) == Some(teil)).map(|(_, id)| id);
+                match fern.bereiche.get(ort).or_else(|| b.get(ort)).or_else(selbe_datei).or_else(|| hier.get(ort)) {
+                    Some(id) => drop(f.insert(ort.to_string(), id.clone())),
+                    None => fern_klar = false,
+                }
+            }
+            let neuer_dort = |l: &str, f: &str| {
+                let hier = std::fs::metadata(self.wurzel.join(angaben(l))).ok().and_then(|m| m.modified().ok());
+                fern.dateien.get(&angaben(f)).is_some_and(|e| e.zeit > (zeit_ns(hier) / 1_000_000_000) as u64)
+            };
+            let p = orte::plane_orte(&Seiten { hier: &hier, ordner_hier: &ordner_hier, hier_klar, basis: &b, fern: &f, fern_klar, zurueckgespielt: basis.zurueckgespielt }, &neuer_dort);
+            self.ziehe_ordner_um(&p.hier)?;
+            Ok((p, f))
+        })
+    }
+
+    /// Endgültig gelöschte Arbeitsbereiche bleiben fort, und zu Gelöschtem im
+    /// Papierkorb kommt, was andere Geräte seither änderten.
+    fn plane_geloeschte(&self, p: &mut Geraeteplan, orte: &Ortsplan, basis: &Basis, lokal: &BTreeMap<String, Lokal>) {
+        for ort in &orte.dort_fort {
+            let fach = orte::mit_fach(ort);
+            let darin = |rel: &str| orte::liegt_in(rel, fach);
+            p.neu.dateien.retain(|r, _| !darin(r));
+            p.hochladen.retain(|(r, _)| !darin(r));
+            p.loeschen.retain(|r| !darin(r));
+            let bekannt = lokal.iter().filter(|(r, l)| darin(r) && basis.dateien.get(*r) == Some(&l.eintrag.teil)).map(|(r, l)| (r.clone(), l.stand)).collect();
+            p.raeumen.push(Raeumung { ort: ort.clone(), bekannt });
+        }
+        for ort in &orte.hier_fort {
+            let fach = orte::mit_fach(ort);
+            p.neu.dateien.retain(|r, _| !orte::liegt_in(r, fach));
+            let (fort, bleiben) = std::mem::take(&mut p.holen).into_iter().partition(|(r, _)| orte::liegt_in(r, fach));
+            p.holen = bleiben;
+            p.nachtrag.extend(Vec::into_iter(fort).filter(|(r, _)| !orte::gehoert_zum_fach(r)));
+        }
+        for ort in orte.orte.keys().filter(|o| orte::im_papierkorb(o) && lokal.contains_key(&format!("{o}/{ARBEITSBEREICH_DATEI}"))) {
+            let hinein = orte.hier.iter().any(|(alt, neu)| neu == ort && !orte::im_papierkorb(alt));
+            let zaehlt = |r: &str| orte::liegt_in(r, ort) && ist_artikel(r);
+            let anzahl = if hinein {
+                lokal.iter().filter(|(r, l)| zaehlt(r) && basis.dateien.get(*r) != Some(&l.eintrag.teil)).count()
+            } else {
+                p.holen.iter().chain(&p.konflikte).filter(|(r, _)| zaehlt(r)).count()
+            };
+            if anzahl > 0 {
+                *p.nachzuegler.entry(orte::name_von(ort).to_string()).or_default() += anzahl;
+            }
+        }
+    }
+
     /// Dort endgültig gelöscht, hier aber aus dem Papierkorb geholt: Dann
     /// bleibt, was die KI zu dem Arbeitsbereich ablegte, und geht wieder hinauf.
     fn behalte_ki(&self, p: &mut Geraeteplan, lokal: &BTreeMap<String, Lokal>) {
         for bereich in geloeschte_kibereiche(p.loeschen.iter()) {
-            let geht = |o: &Path| o.strip_prefix(&self.wurzel).is_ok_and(|o| p.loeschen.contains(&format!("{}/{ARBEITSBEREICH_DATEI}", ab_wurzel(o))));
+            let geht = |o: &Path| o.strip_prefix(&self.wurzel).is_ok_and(|o| {
+                let ort = ab_wurzel(o);
+                p.raeumen.iter().any(|r| r.ort == ort) || p.loeschen.contains(&format!("{ort}/{ARBEITSBEREICH_DATEI}"))
+            });
             if !self.kennt_bereich(&bereich, &geht) {
                 continue;
             }
@@ -971,8 +1122,31 @@ impl Datenordner {
     /// Dateien, die hier nicht zu lesen waren. Wird dabei gesperrt, bricht es
     /// ab; der nächste Abgleich macht weiter.
     pub fn wende_geraeteplan_an(&self, plan: &Geraeteplan, jetzt: u64, hole: &mut dyn FnMut(&str) -> Ergebnis<Vec<u8>>) -> Ergebnis<Angewandt> {
+        let mut a = Angewandt { umgezogen: plan.orte.hier.clone(), nachzuegler: plan.nachzuegler.clone(), ..Angewandt::default() };
+        match self.wende_an(plan, jetzt, hole, &mut a) {
+            // Ein Arbeitsbereich zog währenddessen um. Der gemeinsame Stand ist
+            // noch der alte: Der nächste Plan sieht, was schon geholt ist.
+            Err(Fehler::TeilGeaendert(_)) => a.neu_planen = true,
+            r => r?,
+        }
+        Ok(a)
+    }
+
+    /// Liegt der Arbeitsbereich dieser Datei noch dort, wo der Plan ihn sah?
+    /// Sonst entstünde sein alter Ordner neu.
+    fn pruefe_ort(&self, plan: &Geraeteplan, rel: &str) -> Ergebnis<()> {
+        let da = |ort: &String| {
+            let angaben = format!("{ort}/{ARBEITSBEREICH_DATEI}");
+            !plan.hier_war.contains(ort) || plan.loeschen.contains(&angaben) || self.wurzel.join(&angaben).is_file()
+        };
+        match plan.orte.orte.keys().filter(|o| orte::liegt_in(rel, o)).all(da) {
+            true => Ok(()),
+            false => Err(Fehler::TeilGeaendert(rel.to_string())),
+        }
+    }
+
+    fn wende_an(&self, plan: &Geraeteplan, jetzt: u64, hole: &mut dyn FnMut(&str) -> Ergebnis<Vec<u8>>, a: &mut Angewandt) -> Ergebnis<()> {
         self.pruefe_noch_offen(plan.verschluesselt)?;
-        let mut a = Angewandt::default();
         let mut index: Index = self.lies_geraete(INDEX);
         // Vor dem ersten Schreiben: Ist eine der Listen nicht lesbar, bleibt alles, wie es ist.
         let _: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
@@ -995,6 +1169,7 @@ impl Datenordner {
             // Prüfen und Schreiben in einem Zug: Speichert jemand gleichzeitig,
             // ist seine Fassung vorher fertig und gilt als eigene Änderung.
             self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                self.pruefe_ort(plan, rel)?;
                 // Die ältere Fassung dieses Geräts beiseitelegen, bevor sie
                 // überschrieben wird. Lässt sie sich nicht lesen, wird sie auch
                 // nicht überschrieben.
@@ -1029,7 +1204,7 @@ impl Datenordner {
                         // Beide ohne lesbare Kennung, nur anders geschrieben: ein
                         // Konflikt wie bei gleichem Namen.
                         a.neu_planen = true;
-                        return self.merke_konflikt(plan, id, d, e, &bytes, jetzt, &mut a);
+                        return self.merke_konflikt(plan, id, d, e, &bytes, jetzt, a);
                     }
                     belegt = hier != dort && (d != rel || hier.is_some() && dort.is_some());
                 }
@@ -1076,7 +1251,7 @@ impl Datenordner {
                             return Ok(());
                         }
                         Artikelort::Konflikt(hier) => {
-                            self.merke_konflikt(plan, id, &hier, e, &bytes, jetzt, &mut a)?;
+                            self.merke_konflikt(plan, id, &hier, e, &bytes, jetzt, a)?;
                             // Dieselbe Kennung bleibt nur an einem Platz. Was
                             // sonst dort liegt, ist nicht gemeint.
                             if !belegt && andere_schreibweise.is_none() && da.is_some() {
@@ -1089,7 +1264,7 @@ impl Datenordner {
                         }
                     }
                 }
-                if (geaendert || plan.ersetzt_hier.contains(rel)) && self.vereine(plan, rel, &bytes, geaendert, &mut a)? {
+                if (geaendert || plan.ersetzt_hier.contains(rel)) && self.vereine(plan, rel, &bytes, geaendert, a)? {
                     // Von zwei Akten bleibt auch die hier unterlegene erhalten.
                     if geaendert && akte::ist_akte(rel) {
                         self.lege_beiseite(id, rel, &bytes, jetzt, false)?;
@@ -1103,7 +1278,7 @@ impl Datenordner {
                     // Während des Abgleichs hier gespeichert: Diese Fassung bleibt,
                     // die andere wartet.
                     if ist_artikel(rel) {
-                        self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, &mut a)?;
+                        self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, a)?;
                     } else {
                         self.lege_beiseite(id, rel, &bytes, jetzt, false)?;
                         a.ersetzt += 1;
@@ -1123,32 +1298,47 @@ impl Datenordner {
         }
         for rel in plan.loeschen.iter().filter(|r| !umgezogen.contains(*r)) {
             self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                self.pruefe_ort(plan, rel)?;
                 if self.seither_geaendert(plan, rel) {
                     return Ok(());
                 }
                 let p = self.wurzel.join(rel);
                 if self.liegt_dort(rel).as_deref() == Some(rel) {
                     ablage::entferne(&p).map_err(Fehler::datei(&p))?;
+                    self.raeume_leeres_fach(rel);
                 }
                 index.dateien.remove(rel);
                 a.geloescht.push(rel.clone());
                 Ok(())
             })?;
         }
+        for r in &plan.raeumen {
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                self.pruefe_ort(plan, &r.ort)?;
+                self.raeume_bereich(r, jetzt, a, &mut neue_id)
+            })?;
+        }
+        for (rel, e) in &plan.nachtrag {
+            let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
+            let id = neue_id();
+            self.schreibe_unter(&plan.wache, plan.verschluesselt, || self.lege_beiseite(id, rel, &bytes, jetzt, false))?;
+            a.ersetzt += 1;
+        }
         for (rel, e) in &plan.konflikte {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
             let id = neue_id();
             self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                self.pruefe_ort(plan, rel)?;
                 // Liegt dort inzwischen ein anderer Artikel, ist es kein
                 // Konflikt: Beide gelten, der vom Server bekommt einen freien Platz.
                 let hier = ablage::lies_text(&self.wurzel.join(rel)).ok().and_then(|t| artikelkennung(&t));
                 let dort = artikelkennung(&String::from_utf8_lossy(&bytes));
                 if hier.is_none() || dort.is_none() || hier == dort {
-                    return self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, &mut a);
+                    return self.merke_konflikt(plan, id, rel, e, &bytes, jetzt, a);
                 }
                 a.neu_planen = true;
                 match self.artikelort(plan, rel, &bytes, &mut eigene)? {
-                    Artikelort::Konflikt(ort) => self.merke_konflikt(plan, id, &ort, e, &bytes, jetzt, &mut a),
+                    Artikelort::Konflikt(ort) => self.merke_konflikt(plan, id, &ort, e, &bytes, jetzt, a),
                     ort => {
                         a.geholt.push(self.lege_an_freien_platz(rel, &ort, &bytes)?);
                         Ok(())
@@ -1160,12 +1350,16 @@ impl Datenordner {
             let bytes = oeffne_teil(e, &hole(&e.teil)?)?;
             let id = neue_id();
             self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+                self.pruefe_ort(plan, rel)?;
                 self.lege_beiseite(id, rel, &bytes, jetzt, false)?;
-                self.vereine(plan, rel, &bytes, true, &mut a).map(|_| ())
+                self.vereine(plan, rel, &bytes, true, a).map(|_| ())
             })?;
         }
         a.ersetzt += plan.ersetzt_hier.len() + plan.ersetzt_fern.len();
         self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+            for ort in plan.orte.orte.keys() {
+                self.pruefe_ort(plan, ort).or_else(|f| if plan.orte.dort_fort.contains(ort) { Ok(()) } else { Err(f) })?;
+            }
             self.schreibe_geraete(INDEX, &index)?;
             let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
             if plan.neuanfang {
@@ -1174,14 +1368,18 @@ impl Datenordner {
             }
             b.version = plan.fern_version;
             b.steht_auf(&plan.fern);
+            b.dateien = orte::verlege(b.dateien, &plan.orte.basis);
             b.dateien = gemeinsame_dateien(&b, plan, &plan.fern);
             for rel in self.fehlende_ki(plan) {
                 b.dateien.remove(&rel);
                 a.neu_planen = true;
             }
+            // Auf dem Server liegen die Arbeitsbereiche noch, wo sie lagen.
+            let zurueck = orte::umgekehrt(&plan.orte.fern);
+            b.dateien = orte::verlege(b.dateien, &zurueck);
+            b.bereiche = orte::verlege(plan.fern_orte.clone(), &zurueck);
             self.speichere_geraetebasis(&b)
-        })?;
-        Ok(a)
+        })
     }
 
     /// Wo der Artikel, der als `rel` vom Server kommt, auf diesem Gerät liegt.
@@ -1266,6 +1464,9 @@ impl Datenordner {
         if ist_raetselplan(rel) {
             return crate::raetsel::vereine_plandatei(&pfad, fremd, hier_gilt);
         }
+        if dateiname_von(rel) == crate::raetsel::TIPPDATEI && !plan.zurueckgespielt {
+            return crate::raetsel::vereine_tippdatei(&pfad, fremd);
+        }
         if rel == crate::konten::DATEI && !plan.zurueckgespielt {
             let vereint = crate::konten::vereine_kontendatei(&pfad, fremd, hier_gilt)?;
             a.neu_planen |= vereint;
@@ -1287,6 +1488,9 @@ impl Datenordner {
     #[allow(clippy::too_many_arguments)]
     fn merke_konflikt(&self, plan: &Geraeteplan, id: String, rel: &str, e: &Eintrag, bytes: &[u8], jetzt: u64, a: &mut Angewandt) -> Ergebnis<()> {
         let fern = String::from_utf8_lossy(bytes).into_owned();
+        if orte::im_papierkorb(rel) {
+            return self.waehle_im_papierkorb(id, rel, e, &fern, jetzt, a);
+        }
         let mut k = Konflikt { id, pfad: rel.to_string(), fern, fern_zeit: e.zeit, erkannt: jetzt, hier: None, verengt: None };
         let mut alle: Vec<Konflikt> = self.lies_geraete_sicher(KONFLIKTE)?;
         // Riss der letzte Abgleich danach ab, steht dieser Konflikt schon da.
@@ -1328,6 +1532,40 @@ impl Datenordner {
         Ok(())
     }
 
+    /// In einem gelöschten Arbeitsbereich gibt es nichts zu wählen: Die neuere
+    /// Fassung gilt, mit der engeren Sichtbarkeit beider, die ältere liegt bei
+    /// den ersetzten.
+    fn waehle_im_papierkorb(&self, id: String, rel: &str, e: &Eintrag, fern: &str, jetzt: u64, a: &mut Angewandt) -> Ergebnis<()> {
+        let pfad = self.wurzel.join(rel);
+        let hier = ablage::lies_text(&pfad)?;
+        a.neu_planen = true;
+        if hier == fern {
+            return Ok(());
+        }
+        let zeit = (zeit_ns(std::fs::metadata(&pfad).ok().and_then(|m| m.modified().ok())) / 1_000_000_000) as u64;
+        let fern_gilt = e.zeit > zeit;
+        let (gilt, weicht) = if fern_gilt { (fern, hier.as_str()) } else { (hier.as_str(), fern) };
+        self.lege_beiseite(id, rel, weicht.as_bytes(), jetzt, fern_gilt)?;
+        a.ersetzt += 1;
+        match crate::artikel::mit_engerer_sicht(gilt, weicht) {
+            Some(eng) => self.schreibe_datei(rel, eng.as_bytes()),
+            None if fern_gilt => self.schreibe_datei(rel, fern.as_bytes()),
+            None => Ok(()),
+        }
+    }
+
+    /// Gleich geht der neue Bund des Plans hinauf. Was dann gilt, steht vorher
+    /// fest, falls die Antwort ausbleibt.
+    pub fn merke_unterwegs(&self, plan: &Geraeteplan) -> Ergebnis<()> {
+        self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
+            let mut b: Basis = self.lies_geraete_sicher(BASIS)?;
+            let bisher = Basis { dateien: orte::verlege(b.dateien.clone(), &plan.orte.fern), ..Basis::default() };
+            let dateien = gemeinsame_dateien(&bisher, plan, &plan.neu);
+            b.unterwegs = plan.neu.stand().map(|id| Unterwegs { id, version: plan.fern_version + 1, anfang: plan.neu.anfang.clone(), dateien, bereiche: plan.neu.bereiche.clone() });
+            self.speichere_geraetebasis(&b)
+        })
+    }
+
     /// Der Server steht jetzt auf dem neuen Bund des Plans.
     pub fn merke_geraeteabgleich(&self, version: u64, plan: &Geraeteplan, jetzt: u64) -> Ergebnis<()> {
         self.schreibe_unter(&plan.wache, plan.verschluesselt, || {
@@ -1335,7 +1573,10 @@ impl Datenordner {
             b.version = version;
             b.steht_auf(if plan.aendert_fern() { &plan.neu } else { &plan.fern });
             b.neuanfang = false;
+            b.unterwegs = None;
+            b.dateien = orte::verlege(b.dateien, &plan.orte.fern);
             b.dateien = gemeinsame_dateien(&b, plan, &plan.neu);
+            b.bereiche = plan.neu.bereiche.clone();
             b.zuletzt = Some(jetzt);
             b.zurueckgespielt = false;
             self.speichere_geraetebasis(&b)
@@ -1636,10 +1877,29 @@ pub struct Angewandt {
     pub geloescht: Vec<String>,
     pub konflikte: Vec<String>,
     pub ersetzt: usize,
+    /// Arbeitsbereiche, deren Ordner hier umzog: von, nach (0.5.2).
+    pub umgezogen: Vec<(String, String)>,
+    /// Gelöschte Arbeitsbereiche, zu denen im Papierkorb noch geänderte Artikel
+    /// kamen: Name und Anzahl (0.5.2).
+    pub nachzuegler: BTreeMap<String, usize>,
     /// Dabei entstand hier eine vereinte oder engere Fassung: Vor dem Senden
     /// noch einmal planen, damit gleich sie hinaufgeht.
     #[serde(skip)]
     pub neu_planen: bool,
+}
+
+impl Angewandt {
+    /// Was eine weitere Runde desselben Abgleichs tat.
+    pub fn nimm_dazu(&mut self, a: Angewandt) {
+        self.geholt.extend(a.geholt);
+        self.geloescht.extend(a.geloescht);
+        self.konflikte.extend(a.konflikte);
+        self.ersetzt += a.ersetzt;
+        self.umgezogen.extend(a.umgezogen);
+        for (name, zahl) in a.nachzuegler {
+            *self.nachzuegler.entry(name).or_default() += zahl;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1697,6 +1957,10 @@ mod tests {
             }
             let dateien = dateien.iter().map(|(r, t)| (r.to_string(), self.gs.teil(t.as_bytes()).0)).collect();
             self.d.speichere_geraetebasis(&Basis { version: 1, dateien, ..Basis::default() }).unwrap();
+        }
+
+        fn lies(&self, rel: &str) -> String {
+            ablage::lies_text(&self.d.wurzel.join(rel)).unwrap()
         }
 
         fn schreibe(&self, rel: &str, text: &str) {
@@ -2188,6 +2452,70 @@ mod tests {
             }
             panic!("Das Gerät kommt nicht zur Ruhe");
         }
+    }
+
+    impl Dienst {
+        /// Der Bund kommt an, die Antwort nicht.
+        fn antwort_geht_verloren(&mut self, p: &Probe) {
+            let plan = p.d.plane_geraeteabgleich(&p.gs, self.version, &self.bund, &Wache::default()).unwrap();
+            assert!(plan.aendert_fern());
+            assert!(!p.d.wende_geraeteplan_an(&plan, 7, &mut |id| Ok(self.teile[id].clone())).unwrap().neu_planen);
+            for (rel, e) in &plan.hochladen {
+                self.teile.insert(e.teil.clone(), p.d.geraeteteil(&p.gs, rel, e).unwrap());
+            }
+            p.d.merke_unterwegs(&plan).unwrap();
+            self.version += 1;
+            self.bund = plan.neu.clone();
+        }
+    }
+
+    #[test]
+    fn nach_verlorener_antwort_bleibt_was_seither_hier_entstand() {
+        let [a, b] = zwei_geraete();
+        let mut s = Dienst::default();
+        let haus = "W/artikel/Haus.md";
+        a.schreibe(haus, &artikel("alle", "eins"));
+        s.gleiche_ab(&a);
+        s.gleiche_ab(&b);
+        // Beide ändern: B hat danach die Wahl.
+        a.schreibe(haus, &artikel("alle", "von A"));
+        s.gleiche_ab(&a);
+        b.schreibe(haus, &artikel("alle", "von B"));
+        let plan = b.d.plane_geraeteabgleich(&b.gs, s.version, &s.bund, &Wache::default()).unwrap();
+        b.d.wende_geraeteplan_an(&plan, 7, &mut |id| Ok(s.teile[id].clone())).unwrap();
+        if plan.konflikte.is_empty() { panic!("kein Konflikt") }
+        s.antwort_geht_verloren(&b);
+        // Erst danach fällt die Wahl auf die Fassung von A.
+        let k = b.d.geraetekonflikte().remove(0);
+        b.d.loese_geraetekonflikt(&k.id, Some(&k.fern)).unwrap();
+        s.gleiche_ab(&b);
+        s.gleiche_ab(&a);
+        for g in [&a, &b] {
+            assert!(g.text(haus).contains("von A"), "die gewählte Fassung gilt: {}", g.text(haus));
+            assert!(g.d.geraetekonflikte().is_empty());
+        }
+    }
+
+    #[test]
+    fn nach_verlorener_antwort_gibt_es_keinen_konflikt_mit_sich_selbst() {
+        let [a, b] = zwei_geraete();
+        let mut s = Dienst::default();
+        let haus = "W/artikel/Haus.md";
+        a.schreibe(haus, &artikel("alle", "eins"));
+        s.gleiche_ab(&a);
+        a.schreibe(haus, &artikel("alle", "zwei"));
+        s.antwort_geht_verloren(&a);
+        // Ein anderes Gerät kommt dazwischen, der eigene Bund steht nur noch im Verlauf.
+        b.schreibe("W/zuletzt.toml", "von B");
+        s.gleiche_ab(&b);
+        a.schreibe(haus, &artikel("alle", "drei"));
+        s.gleiche_ab(&a);
+        s.gleiche_ab(&b);
+        for g in [&a, &b] {
+            assert!(g.text(haus).contains("drei"));
+            assert!(g.d.geraetekonflikte().is_empty(), "kein Konflikt mit der eigenen Fassung");
+        }
+        assert!(a.d.geraetebasis().unterwegs.is_none());
     }
 
     /// Zwei Geräte mit demselben Schlüssel.
@@ -3067,5 +3395,284 @@ mod tests {
         assert!(b.text(A).contains("Danach von b."));
         dienst.gleiche_ab(&a);
         kommt_zur_ruhe("neues Gerät", &mut dienst, &[&a, &b]);
+    }
+
+    // ----- Umbenannte, gelöschte und zurückgeholte Arbeitsbereiche (0.5.2) -----
+
+    fn bereich(g: &Probe, name: &str) -> String {
+        g.d.lege_arbeitsbereich_an(name, crate::datenordner::Art::Welt).unwrap().angaben.id.to_string()
+    }
+
+    fn nenne(g: &Probe, id: &str, name: &str) {
+        let b = g.d.arbeitsbereich(id).unwrap();
+        g.d.aendere_arbeitsbereich(id, name, b.angaben.art, b.angaben.einstellungen).unwrap();
+    }
+
+    fn namen(g: &Probe) -> Vec<String> {
+        g.d.arbeitsbereiche().unwrap().into_iter().map(|e| e.ergebnis.unwrap().ordnername()).collect()
+    }
+
+    fn ruhe(s: &mut Dienst, alle: &[&Probe]) {
+        for _ in 0..3 {
+            for g in alle {
+                s.gleiche_ab(g);
+            }
+        }
+        for g in alle {
+            assert!(!s.gleiche_ab(g), "danach ist Ruhe");
+            assert!(g.d.verwaiste_ordner().unwrap().is_empty(), "kein Ordner ohne Arbeitsbereich");
+        }
+    }
+
+    /// Zwei Geräte kennen den Arbeitsbereich „Welt“ mit einem Artikel.
+    fn zwei_mit_welt() -> ([Probe; 2], Dienst, String) {
+        let [a, b] = zwei_geraete();
+        let mut s = Dienst::default();
+        let id = bereich(&a, "Welt");
+        a.schreibe("Welt/artikel/Haus.md", &artikel("alle", "eins"));
+        ruhe(&mut s, &[&a, &b]);
+        assert_eq!(namen(&b), ["Welt"]);
+        ([a, b], s, id)
+    }
+
+    #[test]
+    fn umbenannter_bereich_nimmt_aenderungen_anderer_mit() {
+        for zuerst in [0, 1] {
+            let ([a, b], mut s, id) = zwei_mit_welt();
+            nenne(&a, &id, "Reich");
+            b.schreibe("Welt/artikel/Haus.md", &artikel("alle", "zwei, länger"));
+            b.schreibe("Welt/artikel/Neu.md", &artikel("alle", "neu").replace("hafen0001", "neu000001"));
+            let folge = if zuerst == 0 { [&a, &b] } else { [&b, &a] };
+            ruhe(&mut s, &folge);
+            for g in [&a, &b] {
+                assert_eq!(namen(g), ["Reich"], "{zuerst}");
+                assert!(g.lies("Reich/artikel/Haus.md").contains("zwei"), "{zuerst}");
+                assert!(g.d.wurzel.join("Reich/artikel/Neu.md").is_file(), "{zuerst}");
+                assert!(!g.d.wurzel.join("Welt").exists() && g.d.geraetekonflikte().is_empty(), "{zuerst}");
+            }
+        }
+    }
+
+    #[test]
+    fn nach_dem_umbenennen_waehlt_man_wie_gewohnt() {
+        let ([a, b], mut s, id) = zwei_mit_welt();
+        nenne(&a, &id, "Reich");
+        a.schreibe("Reich/artikel/Haus.md", &artikel("alle", "vom ersten"));
+        b.schreibe("Welt/artikel/Haus.md", &artikel("alle", "vom zweiten Gerät"));
+        s.gleiche_ab(&a);
+        s.gleiche_ab(&b);
+        let k = b.d.geraetekonflikte();
+        assert_eq!((k.len(), k[0].pfad.as_str()), (1, "Reich/artikel/Haus.md"));
+        assert!(k[0].fern.contains("vom ersten") && b.lies("Reich/artikel/Haus.md").contains("vom zweiten"));
+        // Auch danach umbenannt findet die Wahl ihren Artikel.
+        nenne(&b, &id, "Nord");
+        b.d.loese_geraetekonflikt(&k[0].id, Some(&k[0].fern)).unwrap();
+        assert!(b.lies("Nord/artikel/Haus.md").contains("vom ersten"));
+        assert!(!b.d.wurzel.join("Reich").exists());
+    }
+
+    #[test]
+    fn zwei_neue_namen_der_letzte_gilt() {
+        for spaeter in [0, 1] {
+            let ([a, b], mut s, id) = zwei_mit_welt();
+            nenne(&a, &id, "Reich");
+            nenne(&b, &id, "Nord");
+            let zeit = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+            let (g, ort) = if spaeter == 0 { (&a, "Reich") } else { (&b, "Nord") };
+            std::fs::File::options().write(true).open(g.d.wurzel.join(ort).join(ARBEITSBEREICH_DATEI)).unwrap().set_modified(zeit).unwrap();
+            ruhe(&mut s, &[&a, &b]);
+            assert_eq!((namen(&a), namen(&b)), (vec![ort.to_string()], vec![ort.to_string()]));
+        }
+    }
+
+    #[test]
+    fn geloeschter_bereich_bleibt_geloescht_und_behaelt_spaete_aenderungen() {
+        let ([a, b], mut s, id) = zwei_mit_welt();
+        let fach = a.d.loesche_arbeitsbereich(&id).unwrap();
+        b.schreibe("Welt/artikel/Haus.md", &artikel("alle", "noch geändert"));
+        s.gleiche_ab(&a);
+        let plan = b.d.plane_geraeteabgleich(&b.gs, s.version, &s.bund, &Wache::default()).unwrap();
+        assert_eq!(plan.nachzuegler, BTreeMap::from([("Welt".to_string(), 1)]));
+        ruhe(&mut s, &[&b, &a]);
+        for g in [&a, &b] {
+            assert!(namen(g).is_empty() && !g.d.wurzel.join("Welt").exists());
+            assert!(g.lies(&format!("papierkorb/{fach}/inhalt/Welt/artikel/Haus.md")).contains("noch geändert"));
+            assert_eq!(g.d.papierkorb().unwrap().len(), 1);
+        }
+        // Zurückgeholt kommt alles wieder, auch auf dem anderen Gerät.
+        a.d.stelle_wieder_her(&fach).unwrap();
+        ruhe(&mut s, &[&a, &b]);
+        for g in [&a, &b] {
+            assert_eq!(namen(g), ["Welt"]);
+            assert!(g.lies("Welt/artikel/Haus.md").contains("noch geändert"));
+            assert!(g.d.papierkorb().unwrap().is_empty(), "kein leeres Fach bleibt");
+        }
+    }
+
+    #[test]
+    fn endgueltig_geloeschter_bereich_kommt_nicht_wieder() {
+        let ([a, b], mut s, id) = zwei_mit_welt();
+        let fach = a.d.loesche_arbeitsbereich(&id).unwrap();
+        a.d.loesche_endgueltig(&fach).unwrap();
+        b.schreibe("Welt/artikel/Haus.md", &artikel("alle", "zu spät"));
+        ruhe(&mut s, &[&a, &b]);
+        for g in [&a, &b] {
+            assert!(namen(g).is_empty() && g.d.papierkorb().unwrap().is_empty());
+        }
+        let e = b.d.geraete_ersetzt();
+        assert_eq!(e.len(), 1, "die späte Änderung ist nicht verloren");
+        assert!(b.lies(&e[0].ablage).contains("zu spät"));
+    }
+
+    #[test]
+    fn vertauschte_namen_mischen_nichts() {
+        let ([a, b], mut s, welt) = zwei_mit_welt();
+        let nord = bereich(&a, "Nord");
+        a.schreibe("Nord/artikel/Turm.md", &artikel("alle", "Turm").replace("hafen0001", "turm00001"));
+        ruhe(&mut s, &[&a, &b]);
+        for (id, name) in [(&welt, "Zwischen"), (&nord, "Welt"), (&welt, "Nord")] {
+            nenne(&a, id, name);
+        }
+        b.schreibe("Welt/artikel/Haus.md", &artikel("alle", "geändert"));
+        ruhe(&mut s, &[&a, &b]);
+        for g in [&a, &b] {
+            assert_eq!(namen(g), ["Nord", "Welt"]);
+            assert!(g.lies("Nord/artikel/Haus.md").contains("geändert"));
+            assert!(g.d.wurzel.join("Welt/artikel/Turm.md").is_file() && !g.d.wurzel.join("Welt/artikel/Haus.md").exists());
+        }
+    }
+
+    /// Umbenannt, während der Abgleich gerade holt: Der alte Ordner entsteht
+    /// nicht neu.
+    #[test]
+    fn umbenennen_mitten_im_holen() {
+        let ([a, b], mut s, id) = zwei_mit_welt();
+        for n in 0..3 {
+            a.schreibe(&format!("Welt/artikel/N{n}.md"), &artikel("alle", "x").replace("hafen0001", &format!("neu00000{n}")));
+        }
+        s.gleiche_ab(&a);
+        let plan = b.d.plane_geraeteabgleich(&b.gs, s.version, &s.bund, &Wache::default()).unwrap();
+        let mut n = 0;
+        let ergebnis = b.d.wende_geraeteplan_an(&plan, 7, &mut |t| {
+            n += 1;
+            if n == 2 {
+                nenne(&b, &id, "Reich");
+            }
+            Ok(s.teile[t].clone())
+        });
+        assert!(ergebnis.unwrap().neu_planen);
+        assert!(!b.d.wurzel.join("Welt").exists());
+        ruhe(&mut s, &[&b, &a]);
+        for g in [&a, &b] {
+            assert_eq!(namen(g), ["Reich"]);
+            assert_eq!(artikeldateien(g).len(), 4);
+        }
+    }
+
+    /// Gelöscht, während der Abgleich gerade holt: Der Bereich bleibt
+    /// gelöscht, und was noch ankam, liegt bei ihm im Papierkorb.
+    #[test]
+    fn loeschen_mitten_im_holen() {
+        for wann in 1..=3 {
+            let ([a, b], mut s, id) = zwei_mit_welt();
+            for n in 0..3 {
+                a.schreibe(&format!("Welt/artikel/N{n}.md"), &artikel("alle", "spät").replace("hafen0001", &format!("neu00000{n}")));
+            }
+            s.gleiche_ab(&a);
+            let plan = b.d.plane_geraeteabgleich(&b.gs, s.version, &s.bund, &Wache::default()).unwrap();
+            let (mut n, mut fach) = (0, String::new());
+            let ergebnis = b.d.wende_geraeteplan_an(&plan, 7, &mut |t| {
+                n += 1;
+                if n == wann {
+                    fach = b.d.loesche_arbeitsbereich(&id).unwrap();
+                }
+                Ok(s.teile[t].clone())
+            });
+            assert!(ergebnis.unwrap().neu_planen, "{wann}");
+            ruhe(&mut s, &[&b, &a]);
+            for g in [&a, &b] {
+                assert!(namen(g).is_empty() && !g.d.wurzel.join("Welt").exists(), "{wann}");
+                assert_eq!(g.d.papierkorb().unwrap().len(), 1, "{wann}");
+                for datei in ["Haus", "N0", "N1", "N2"] {
+                    assert!(g.d.wurzel.join(format!("papierkorb/{fach}/inhalt/Welt/artikel/{datei}.md")).is_file(), "{wann} {datei}");
+                }
+            }
+        }
+    }
+
+    /// Was ein Spieler aus dem Stand dieses Geräts bekäme, als Text.
+    fn spielersicht(g: &Probe) -> String {
+        let e = g.d.entwurf(&crate::sicht::Betrachter::Zuschauer).unwrap();
+        e.dateien
+            .values()
+            .map(|(_, q)| match q {
+                crate::spielerpaket::Quelle::Text(t) => String::from_utf8_lossy(t).into_owned(),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    /// Umbenennen, Löschen und Zurückholen zeigen Spielern zu keinem
+    /// Zeitpunkt mehr als vorher, auch nicht mitten im Abgleich (0.5.2, B8).
+    #[test]
+    fn spieler_sehen_beim_umziehen_nie_mehr() {
+        for fall in ["umbenennen", "loeschen"] {
+            for zuerst in [0, 1] {
+                let ([a, b], mut s, id) = zwei_mit_welt();
+                a.schreibe("Welt/artikel/Geheim.md", &artikel("spielleiter", "GEHEIM eins").replace("hafen0001", "geheim001").replace("Hafen", "Gruft"));
+                ruhe(&mut s, &[&a, &b]);
+                let pruefe = |g: &Probe, wo: &str| {
+                    let t = spielersicht(g);
+                    assert!(!t.contains("GEHEIM") && !t.contains("Gruft"), "{fall} {zuerst} {wo}");
+                };
+                assert!(spielersicht(&a).contains("eins"), "Offenes kommt an, sonst prüft der Test nichts");
+                let fach = if fall == "umbenennen" {
+                    nenne(&a, &id, "Reich");
+                    None
+                } else {
+                    Some(a.d.loesche_arbeitsbereich(&id).unwrap())
+                };
+                b.schreibe("Welt/artikel/Geheim.md", &artikel("spielleiter", "GEHEIM zwei").replace("hafen0001", "geheim001").replace("Hafen", "Gruft"));
+                b.schreibe("Welt/artikel/Neu.md", &artikel("spielleiter", "GEHEIM neu").replace("hafen0001", "geheim002"));
+                let mut runde = |folge: [&Probe; 2]| {
+                    for g in folge.into_iter().chain(folge) {
+                        let plan = g.d.plane_geraeteabgleich(&g.gs, s.version, &s.bund, &Wache::default()).unwrap();
+                        let teile = s.teile.clone();
+                        g.d.wende_geraeteplan_an(&plan, 7, &mut |t| {
+                            pruefe(g, "mitten im Abgleich");
+                            Ok(teile[t].clone())
+                        })
+                        .unwrap();
+                        pruefe(g, "nach dem Holen");
+                        s.gleiche_ab(g);
+                        pruefe(g, "nach dem Abgleich");
+                    }
+                };
+                runde(if zuerst == 0 { [&a, &b] } else { [&b, &a] });
+                if let Some(fach) = fach {
+                    a.d.stelle_wieder_her(&fach).unwrap();
+                    pruefe(&a, "nach dem Zurückholen");
+                    runde([&a, &b]);
+                }
+                for g in [&a, &b] {
+                    assert_eq!(namen(g), [if fall == "umbenennen" { "Reich" } else { "Welt" }]);
+                    assert!(spielersicht(g).contains("eins"), "{fall}: Offenes bleibt sichtbar");
+                }
+            }
+        }
+    }
+
+    /// Eine App bis 0.5.1 nennt keine Kennungen: Der Abgleich läuft trotzdem.
+    #[test]
+    fn bund_ohne_kennungen_bleibt_lesbar() {
+        let ([a, b], mut s, id) = zwei_mit_welt();
+        s.bund.bereiche.clear();
+        let alt: Bund = serde_json::from_str(&serde_json::to_string(&s.bund).unwrap()).unwrap();
+        assert_eq!(alt.dateien, s.bund.dateien);
+        nenne(&a, &id, "Reich");
+        b.schreibe("Welt/artikel/Haus.md", &artikel("alle", "zwei"));
+        ruhe(&mut s, &[&a, &b]);
+        assert!(a.lies("Reich/artikel/Haus.md").contains("zwei"));
+        assert_eq!(s.bund.bereiche.len(), 1, "danach stehen sie darin");
     }
 }

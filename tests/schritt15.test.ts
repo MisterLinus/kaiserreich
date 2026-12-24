@@ -1,5 +1,5 @@
 // Abnahme Phase 3, Schritt 15: der neue Einrichtungsassistent. Hier geprüft:
-// die Anpassung unter Einstellungen › Allgemeines (je fünf Haken, Pflicht,
+// die Anpassung unter Einstellungen › Spieler (je fünf Haken, Pflicht,
 // Reihenfolge, Werkszustand), der Spieler-Assistent ohne Admin-Punkte, die
 // Vorschau, die nichts ändert, und die Bildplätze. Der Ablauf für die
 // Spielleitung steht in App.test.ts, der Katalog in katalog.test.ts, die
@@ -59,13 +59,13 @@ describe("Einrichtungsassistent anpassen", () => {
     expect(screen.getByTestId("zaehler-gross").textContent).toBe("Groß: 5 von 5");
     expect(haken("Datenordner", "Klein").checked).toBe(true);
     expect(haken("Datenordner", "Klein").disabled, "Pflicht").toBe(true);
-    expect(haken("Hotkeys", "Klein").disabled, "kein sechster Haken").toBe(true);
+    expect(haken("Tastenkürzel", "Klein").disabled, "kein sechster Haken").toBe(true);
 
     await fireEvent.click(haken("Updates", "Klein"));
     expect(screen.getByTestId("zaehler-klein").textContent).toBe("Klein: 4 von 5");
     expect(screen.getByText(/Weniger als 5 Haken/)).toBeTruthy();
-    expect(haken("Hotkeys", "Klein").disabled).toBe(false);
-    await fireEvent.click(haken("Hotkeys", "Klein"));
+    expect(haken("Tastenkürzel", "Klein").disabled).toBe(false);
+    await fireEvent.click(haken("Tastenkürzel", "Klein"));
     expect(screen.getByTestId("zaehler-klein").textContent).toBe("Klein: 5 von 5");
 
     await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
@@ -108,7 +108,7 @@ describe("Einrichtungsassistent anpassen", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Für Spieler" }));
     const titel = screen.getAllByRole("listitem").map((li) => li.querySelector("strong")?.textContent);
     expect(titel).toContain("Dein Konto absichern");
-    for (const nurAdmin of ["Datenordner", "Automatische Sicherung", "Server und eigene Geräte", "Hotkeys", "Jahresrückblick"]) {
+    for (const nurAdmin of ["Datenordner", "Automatische Sicherung", "Server und eigene Geräte", "Tastenkürzel", "Jahresrückblick"]) {
       expect(titel, nurAdmin).not.toContain(nurAdmin);
     }
   });

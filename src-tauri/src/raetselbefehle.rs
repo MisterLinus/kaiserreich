@@ -5,15 +5,17 @@
 //! der Spielleitung.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::{Arbeitsbereich, Datenordner};
-use kaiserreich_kern::raetsel::{self, ARTEN, Ergebnisbrief, Fassung, Raetselansicht, Raetselart, Raetseljahr, Spielstand, Vorschlag};
+use kaiserreich_kern::raetsel::{self, ARTEN, Einlesebericht, Ergebnisbrief, Fassung, Raetselansicht, Raetselart, Raetseljahr, Spielstand, Tippdatei, Tippstand, Vorschlag};
 use kaiserreich_kern::sicht::Betrachter;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::fernkonten::Fern;
 use crate::sammlerbefehle::{Weg, lies, weg, wer};
@@ -65,11 +67,11 @@ fn fassung(zustand: &Zustand, daten: &Datenordner, id: &str, frisch: bool) -> Re
             return Ok(None);
         }
     }
-    let bestand = mit_bereich(zustand, id, |w, _, b| {
+    let (bestand, lage) = mit_bereich(zustand, id, |w, _, b| {
         let offen = zustand.wiki.sicht(&b.artikel_ordner(), &Betrachter::Zuschauer, w.verzeichnis);
-        Ok(raetsel::bestand(w.verzeichnis, &offen, w.aufbau))
+        Ok((raetsel::bestand(w.verzeichnis, &offen, w.aufbau), b.tipplage(w.verzeichnis, &offen)?))
     })?;
-    daten.bereite_raetsel_fuer(&bereich, &bestand, &heute()).map(Some)
+    daten.bereite_raetsel_fuer(&bereich, &bestand, &lage, &heute()).map(Some)
 }
 
 fn seite(id: &str, f: Option<&Fassung>, stand: &Spielstand, tag: String) -> Raetselseite {
@@ -146,6 +148,63 @@ pub(crate) async fn raetsel_ausschliessen(zustand: State<'_, Zustand>, id: Strin
     let daten = zustand.datenordner()?;
     daten.schliesse_raetsel_aus(&daten.arbeitsbereich(&id)?, &kennung, aus)?;
     ausschluss(&zustand, &daten, &id)
+}
+
+// ---------- Tipps aus den Artikeln (0.5.5) ----------
+//
+// Auch die Spielleitung spielt mit: Nichts hiervon nennt der Oberfläche einen
+// Tipp, eine Lösung oder den Namen eines Artikels, dem Tipps fehlen.
+
+/// Größer ist keine Tippdatei.
+const GROESSTE_TIPPDATEI: u64 = 20 * 1024 * 1024;
+
+fn nicht_moeglich(was: &str) -> impl FnOnce(std::io::Error) -> Fehler {
+    move |e| Fehler::Raetsel { grund: format!("{was}: {e}") }
+}
+
+fn tippstand(zustand: &Zustand, id: &str) -> Result<Vec<Tippstand>, Fehler> {
+    mit_bereich(zustand, id, |w, _, b| {
+        let offen = zustand.wiki.sicht(&b.artikel_ordner(), &Betrachter::Zuschauer, w.verzeichnis);
+        Ok(b.tipplage(w.verzeichnis, &offen)?.stand(&raetsel::bestand(w.verzeichnis, &offen, w.aufbau), &b.raetselplan()?))
+    })
+}
+
+/// Wie viele Artikel Tipps haben. Nur für die Spielleitung.
+#[tauri::command]
+pub(crate) async fn raetsel_tippstand(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Tippstand>, Fehler> {
+    tippstand(&zustand, &id)
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Eingelesen {
+    bericht: Einlesebericht,
+    stand: Vec<Tippstand>,
+}
+
+fn lies_tipps(zustand: &Zustand, id: &str, pfade: &[PathBuf]) -> Result<Eingelesen, Fehler> {
+    let mut dateien = Vec::new();
+    for pfad in pfade {
+        if std::fs::metadata(pfad).is_ok_and(|m| m.len() > GROESSTE_TIPPDATEI) {
+            return Err(Fehler::Raetsel { grund: "Diese Datei ist zu groß für Kaiserle-Tipps.".into() });
+        }
+        dateien.push(Tippdatei::lies(&std::fs::read(pfad).map_err(nicht_moeglich("Die Datei lässt sich nicht lesen"))?)?);
+    }
+    let bericht = mit_bereich(zustand, id, |w, _, b| {
+        let offen = zustand.wiki.sicht(&b.artikel_ordner(), &Betrachter::Zuschauer, w.verzeichnis);
+        b.lies_tipps_ein(dateien, &raetsel::bestand(w.verzeichnis, &offen, w.aufbau), w.verzeichnis, &offen)
+    })?;
+    // Die Rätsel ab morgen stellen gleich um, nicht erst mit der nächsten Spielseite.
+    fassung(zustand, &zustand.datenordner()?, id, true)?;
+    Ok(Eingelesen { bericht, stand: tippstand(zustand, id)? })
+}
+
+/// Lässt Dateien mit Tipps wählen und liest sie ein. `None`, wenn die
+/// Spielleitung abbricht.
+#[tauri::command]
+pub(crate) async fn raetsel_tipps_einlesen(app: AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<Eingelesen>, Fehler> {
+    let wahl = app.dialog().file().set_title("Kaiserle-Tipps einlesen").add_filter("Kaiserle-Tipps (.json)", &["json"]).blocking_pick_files();
+    let pfade: Vec<PathBuf> = wahl.into_iter().flatten().filter_map(|w| w.into_path().ok()).collect();
+    if pfade.is_empty() { Ok(None) } else { lies_tipps(&zustand, &id, &pfade).map(Some) }
 }
 
 // ---------- Ergebnisse über den Dienst ----------

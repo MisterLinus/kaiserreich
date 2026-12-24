@@ -155,6 +155,7 @@ describe("Rückgängig im Stammbaum", () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Mutter: Rahmen, Linien und mehr" }));
     await fireEvent.click(screen.getByRole("button", { name: "Aus dem Baum nehmen" }));
     await waitFor(() => expect((datei.stamm as Stammbaum).linien).toEqual([]));
@@ -169,6 +170,7 @@ describe("Rückgängig im Stammbaum", () => {
     datei.stamm = { ...structuredClone(anfang), einrasten_aus: true };
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await screen.findByText("Mutter");
     await fireEvent.click(await screen.findByRole("button", { name: "Einrasten einschalten" }));
     await waitFor(() => expect(z.verlauf.naechsterZurueck).toBeTruthy());
@@ -181,6 +183,7 @@ describe("Rückgängig im Stammbaum", () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await screen.findByText("Mutter");
     // Ein anderes Fenster ergänzt den Baum, diese Seite zeigt noch den alten Stand.
     const ergaenzt = {
@@ -222,6 +225,7 @@ describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Bote: Rahmen, Linien und mehr" }));
     datei.stamm = { ...structuredClone(anfang), personen: [...anfang.personen, { id: "platz-f", name: "Fremd", x: 300, y: 0 }] };
     await fireEvent.click(await screen.findByRole("button", { name: /umwandeln/ }));
@@ -238,6 +242,7 @@ describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
     const langsam = () => new Promise((r) => setTimeout(r, 15));
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await screen.findByText("Bote");
     vi.mocked(ladeStammbaum).mockImplementation(async () => {
       const stand = stammansicht();
@@ -259,6 +264,7 @@ describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await screen.findByText("Bote");
     datei.stamm = { ...structuredClone(anfang), personen: [anfang.personen[0], { id: "platz-b", name: "Botin", rahmen: "gold", x: 700, y: 900 }] };
     await fireEvent.click(screen.getByRole("button", { name: "Nach Generationen ordnen" }));
@@ -274,6 +280,7 @@ describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await screen.findByText("Bote");
     const setze = async (t: string) => {
       const schon = z.verlauf.getan.length;
@@ -302,6 +309,7 @@ describe("Stammbaum mit Änderungen aus einem anderen Fenster", () => {
     datei.stamm = structuredClone(anfang);
     const z = zustand();
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await screen.findByText("Bote");
     vi.mocked(ladeStammbaum).mockRejectedValueOnce({ meldung: "Die Datei ist gesperrt." });
     await fireEvent.click(screen.getByRole("button", { name: "Einrasten ausschalten" }));

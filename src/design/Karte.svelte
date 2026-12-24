@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
   import { holeAnsicht } from "../lib/einstellungsansicht.svelte";
+  import { GELTUNGSTEXT, kartenangabe, meintAuch } from "../lib/einstellungskarten";
 
   type Props = {
     titel?: string;
@@ -8,14 +9,23 @@
     gross?: boolean;
     /** Die letzte Meldung in der Karte. Kommt eine neue, während ein Teil verdeckt ist, geht das Fenster auf. */
     meldung?: unknown;
+    /** Unter welchem Namen die Karte in der Liste der Einstellungskarten steht, wenn ihr Titel dort schon vergeben ist. */
+    eintrag?: string;
     children: Snippet;
   };
-  let { titel, gross = false, meldung, children }: Props = $props();
+  let { titel, gross = false, meldung, eintrag, children }: Props = $props();
   const id = $props.id();
   // Nur in den Einstellungen gesetzt (0.4.5).
   const ansicht = holeAnsicht();
   const liste = $derived(ansicht?.liste === true);
-  const quadrat = $derived(!!ansicht && !liste);
+  const klein = $derived(ansicht?.klein === true && !liste);
+  const quadrat = $derived(!!ansicht && !liste && !klein);
+
+  /** Für wen das hier gilt (0.5.6). */
+  const gilt = $derived.by(() => {
+    const g = ansicht ? kartenangabe(eintrag ?? titel)?.gilt : null;
+    return g ? GELTUNGSTEXT[g === "wiki" && ansicht?.nurHier ? "pc" : g] : null;
+  });
 
   let karte = $state<HTMLElement>();
   let innen = $state<HTMLElement>();
@@ -27,6 +37,8 @@
   let hatMehr = $state(false);
   let hatErklaerung = $state(false);
   let passt = $state(true);
+  /** Als kleine Kachel zu eng für den Inhalt: Sie geht über die ganze Breite. */
+  let breit = $state(false);
   let trefferUnten = $state(false);
   /** Ein Knopf führte hierher. */
   let gesucht = $state(false);
@@ -47,8 +59,11 @@
       const unten = innen.getBoundingClientRect().bottom;
       schneidet = [...innen.children].map((k) => k.getBoundingClientRect()).some((k) => k.top < unten && k.bottom > unten + 1);
     }
+    // Einmal breit bleibt sie es, sonst spränge sie beim Messen hin und her.
+    if (!klein) breit = false;
+    else if (!breit && innen.clientWidth > 0) breit = innen.scrollWidth > innen.clientWidth + 2;
     const wort = ansicht.wort;
-    const alles = !wort || (titel ?? "").toLocaleLowerCase("de").includes(wort) || (karte.closest("[data-gruppe]")?.getAttribute("data-gruppe") ?? "").toLocaleLowerCase("de").includes(wort);
+    const alles = !wort || (titel ?? "").toLocaleLowerCase("de").includes(wort) || (karte.closest("[data-gruppe]")?.getAttribute("data-gruppe") ?? "").toLocaleLowerCase("de").includes(wort) || meintAuch(eintrag ?? titel, wort);
     const funde = alles ? [] : [...innen.querySelectorAll(NAMEN)].filter((e) => nameVon(e).includes(wort));
     passt = alles || funde.length > 0;
     for (const zeile of innen.querySelectorAll(".zeile")) zeile.classList.toggle("ohnetreffer", liste && !alles && !funde.some((f) => zeile.contains(f)));
@@ -65,7 +80,7 @@
   $effect(() => {
     if (!ansicht || !innen) return;
     // Neu prüfen, wenn sich davon etwas ändert:
-    void [ansicht.wort, liste, offen, titel, gross];
+    void [ansicht.wort, liste, klein, offen, titel, gross];
     untrack(pruefe);
   });
   $effect(() => {
@@ -133,6 +148,8 @@
     class:quadrat
     class:gekuerzt={quadrat && schneidet && !zeigtAlles}
     class:alsliste={liste}
+    class:klein
+    class:breit={klein && breit}
     class:offen={zeigtAlles}
     class:gross
     class:erklaert
@@ -141,6 +158,7 @@
   >
     <div class="kopf">
       {#if titel}<h2 {id}>{titel}</h2>{/if}
+      {#if gilt}<span class="gilt">{gilt}</span>{/if}
       {#if liste}
         {#if hatErklaerung && !offen}
           <button type="button" class="leiser" aria-expanded={erklaert} aria-label={`${titel ?? "Einstellung"} erklären`} onclick={() => (erklaert = !erklaert)}>?</button>
@@ -192,6 +210,16 @@
   }
   .kopf h2 {
     flex: 1;
+  }
+  .gilt {
+    color: var(--text-leise);
+    font-size: var(--text-klein);
+  }
+  /* Außer in der Liste steht es unter dem Namen. */
+  .karte:not(.alsliste) .kopf {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
   }
   .innen {
     display: flex;
@@ -245,6 +273,17 @@
   .klappe:hover,
   .leiser:hover {
     border-color: var(--akzent);
+  }
+
+  /* Als kleine Kachel: so hoch wie der Inhalt, in Spalten ohne Lücken. */
+  .klein {
+    box-sizing: border-box;
+    min-width: 0;
+    margin-bottom: var(--abstand-4);
+    break-inside: avoid;
+  }
+  .breit {
+    column-span: all;
   }
 
   /* Als Liste: der Name links, der Wert rechts, sonst nichts. */

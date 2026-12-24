@@ -16,6 +16,7 @@ pub mod auswertung;
 pub mod bildangaben;
 pub mod claude;
 pub mod entscheidungen;
+pub mod figurdatei;
 pub mod formen;
 pub mod geraet;
 pub mod kosten;
@@ -28,6 +29,7 @@ pub mod preise;
 pub mod probe;
 pub mod profile;
 pub mod pruefstand;
+pub mod reaktionen;
 pub mod schutz;
 pub mod verwandte;
 pub mod vorlagen;
@@ -164,7 +166,7 @@ fn bereich_in_der_console(version: &str) -> &'static str {
 pub enum Kifehler {
     #[error("Es ist noch kein Schlüssel eingetragen.")]
     KeinSchluessel,
-    #[error("Der Schlüssel gilt nicht. Er ist falsch eingetragen, gelöscht oder abgelaufen. Lege in der Claude Console einen neuen an und trage ihn in den Einstellungen unter „KI: Zugang und Kosten“ ein.")]
+    #[error("Der Schlüssel gilt nicht. Er ist falsch eingetragen, gelöscht oder abgelaufen. Lege in der Claude Console einen neuen an und trage ihn in den Einstellungen unter „KI“ ein.")]
     SchluesselUngueltig,
     #[error("Der Schlüssel gilt für die ganze Organisation und nicht für einen Bereich. Lege in der Claude Console einen neuen an und wähle bei „Scope“ den Bereich „{}“.", bereich_in_der_console(crate::APP_VERSION))]
     SchluesselOhneBereich,

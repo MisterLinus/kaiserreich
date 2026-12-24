@@ -186,7 +186,8 @@ pub(crate) struct Abgleich {
     pub aus: bool,
 }
 
-/// Ein Versuch. `None` heißt: Ein anderes Gerät war schneller, noch einmal.
+/// Ein Versuch. `None` heißt: Ein anderes Gerät oder ein Speichern hier war
+/// schneller, noch einmal.
 fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
     let mut basis = l.daten.cloudbasis()?;
     let fach: Fach = l.weg.json("GET", "", None)?;
@@ -266,7 +267,14 @@ fn versuch(l: &Lage, jetzt: u64) -> Result<Option<Abgleich>, Fehler> {
         }
         _ => lokal.clone(),
     };
-    let mut uebernommen = if gemischt != lokal { l.wache.unter(|| l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal))?? } else { Uebernommen::default() };
+    let mut uebernommen = Uebernommen::default();
+    if gemischt != lokal {
+        // Hat jemand gerade gespeichert, beginnt der Versuch neu.
+        match l.wache.unter(|| l.daten.uebernimm_cloudstand(&l.wer, &gemischt, &lokal))?? {
+            Some(u) => uebernommen = u,
+            None => return Ok(None),
+        }
+    }
     if zurueck {
         uebernommen.ecken = gemischt.ecken.keys().cloned().collect();
     }
@@ -481,7 +489,7 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
 pub(crate) fn aendert_persoenliches(befehl: &str) -> bool {
     matches!(
         befehl,
-        "lese_ecke_speichern" | "aussehen_speichern" | "tastenkuerzel_speichern" | "hauptmenue_speichern" | "startseite_setzen" | "hinweisdauer_setzen" | "statistikkacheln_setzen"
+        "lese_ecke_speichern" | "kommentar_schreiben" | "kommentar_loeschen" | "aussehen_speichern" | "tastenkuerzel_speichern" | "hauptmenue_speichern" | "startseite_setzen" | "hinweisdauer_setzen" | "statistikkacheln_setzen"
     )
 }
 
@@ -707,6 +715,7 @@ pub(crate) fn hole_spielerkonten(app: &AppHandle) -> Result<BTreeMap<String, Spi
             c.konten_problem = None;
             drop(c);
             melde(app, "cloudkonten", "app", ergebnis.as_ref().map(|(k, _)| k.clone()).unwrap_or_default());
+            crate::feedbackbefehle::melde_zahl(app, &zustand);
         }
         Ok(_) => c.konten_problem = None,
         Err(f) => c.konten_problem = Some(f.to_string()),
@@ -768,11 +777,16 @@ pub(crate) fn cloud_stand(zustand: State<'_, Zustand>) -> Cloudansicht {
 /// Merkt sich die Einstellung. Der Wunsch „aus“ steht in der Datei, bevor
 /// der Dienst davon erfährt: So holt die App ihn auch nach einem Neustart nach.
 fn stelle_ein(l: &Lage, aus: bool, verschluesselt: bool) -> Result<(), Fehler> {
-    let mut e = l.daten.lies_einstellungen()?;
-    let neu_aus = aus && !e.cloud.aus;
-    let aus_offen = if neu_aus { Some(l.wer.nutzer()) } else { e.cloud.aus_offen.take().filter(|_| aus) };
-    e.cloud = Cloudeinstellung { aus, verschluesselt, aus_offen };
-    l.daten.speichere_einstellungen(&e)?;
+    // Unter der Schreibsperre: Speichert gleichzeitig ein anderes Fenster seine
+    // Einstellungen, geht sonst eines von beiden verloren.
+    let neu_aus = l.wache.unter(|| {
+        let mut e = l.daten.lies_einstellungen()?;
+        let neu_aus = aus && !e.cloud.aus;
+        let aus_offen = if neu_aus { Some(l.wer.nutzer()) } else { e.cloud.aus_offen.take().filter(|_| aus) };
+        e.cloud = Cloudeinstellung { aus, verschluesselt, aus_offen };
+        l.daten.speichere_einstellungen(&e)?;
+        Ok::<_, Fehler>(neu_aus)
+    })??;
     if neu_aus {
         // Sofort beim Dienst löschen; geht das gerade nicht, später.
         let _ = melde_aus(l);
@@ -793,9 +807,11 @@ pub(crate) async fn cloud_einstellen(app: AppHandle, aus: bool, verschluesselt: 
         stelle_ein(&l, aus, verschluesselt)?;
         if !aus {
             if war_aus {
-                let mut b = l.daten.cloudbasis()?;
-                b.eingeschaltet = true;
-                l.daten.speichere_cloudbasis(&b)?;
+                l.wache.unter(|| {
+                    let mut b = l.daten.cloudbasis()?;
+                    b.eingeschaltet = true;
+                    l.daten.speichere_cloudbasis(&b)
+                })??;
             }
             let _ = gleiche_jetzt_ab(&app);
         }

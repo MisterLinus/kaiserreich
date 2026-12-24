@@ -9,6 +9,8 @@
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
+  /** In der Lese-Ecke: nur die Artikel dieses Arbeitsbereichs, ohne eigenen Rahmen (0.5.7). */
+  let { bereich }: { bereich?: string } = $props();
   const z = holeZustand();
   let stand = $state<NeuFuerDich | null>(null);
   let notizen = $state<Versionsnotizen | null>(null);
@@ -35,14 +37,14 @@
     };
   });
 
-  const eintraege = $derived(stand?.eintraege ?? []);
+  const eintraege = $derived((stand?.eintraege ?? []).filter((e) => !bereich || e.bereich === bereich));
   const gezeigt = $derived(alle ? eintraege : eintraege.slice(0, ZEIGEN));
   const datum = $derived(stand?.erstellt ? new Date(stand.erstellt * 1000).toLocaleDateString("de-DE") : null);
 </script>
 
 {#if eintraege.length > 0 || notizen}
-  <section class="neu" aria-label="Neu für dich" data-testid="neu-fuer-dich">
-    <h2>Neu für dich</h2>
+  <section class="neu" class:lose={!!bereich} aria-label="Neu für dich" data-testid="neu-fuer-dich">
+    {#if !bereich}<h2>Neu für dich</h2>{/if}
     {#if datum && eintraege.length > 0}<p class="leise klein">zuletzt am {datum}</p>{/if}
     {#if eintraege.length > 0}
     <ul>
@@ -67,6 +69,8 @@
       </details>
     {/if}
   </section>
+{:else if bereich && stand}
+  <p class="leise klein">Gerade ist nichts neu.</p>
 {/if}
 
 <style>
@@ -78,6 +82,13 @@
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-2);
     background: color-mix(in oklab, var(--flaeche-1) 86%, transparent);
+  }
+  .lose {
+    width: auto;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    background: none;
   }
   h2 {
     font-size: var(--text-titel);

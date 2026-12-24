@@ -32,8 +32,9 @@ describe("Aussehen anwenden", () => {
     );
     expect(wurzel.dataset.design).toBe("hell");
     expect(wurzel.dataset.schrift).toBe("serife");
-    expect(wurzel.dataset.sparmodus).toBe("");
+    expect(wurzel.dataset.bewegung, "der alte Sparmodus gilt als Aus").toBe("aus");
     expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("#3a5f8c");
+    expect(wurzel.dataset.fensterfarbe).toBe("");
     expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1.5");
     expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe('url("http://asset.localhost/E%3A%5CDaten%5CPalast.png")');
     expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("0.8");
@@ -46,6 +47,15 @@ describe("Aussehen anwenden", () => {
     expect({ ...wurzel.dataset }).toEqual({});
     expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("");
     expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe("");
+  });
+
+  it("schaltet mit den Texturen auch Holz, Buch und gemalte Leiste aus, ohne deren Wahl zu ändern (V8)", () => {
+    const wurzel = document.createElement("div");
+    const ohne = { ...standard, seitenleiste: "gemalt" as const, gestaltung: { texturen_aus: true } };
+    wendeAussehenAn(ohne, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({ seitenleiste: "gezeichnet", ohne: "holz buch texturen" });
+    wendeAussehenAn({ ...ohne, gestaltung: { texturen_aus: false } }, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({});
   });
 
   it("setzt vom Gestaltungsmenü nur, was von der Vorgabe abweicht (D8)", () => {

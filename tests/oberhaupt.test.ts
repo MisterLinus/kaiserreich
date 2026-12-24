@@ -77,6 +77,7 @@ describe("Familienoberhaupt", () => {
     kern.speichere.mockImplementationOnce(speichere).mockImplementationOnce(speichere);
     const z = zustand("admin");
     render(MitSeite, { zustand: z, seite: "stammbaum:bereich1:baum00001" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Bert: Rahmen, Linien und mehr" }));
     await fireEvent.click(screen.getByRole("button", { name: "Als Familienoberhaupt setzen" }));
     await waitFor(() => expect(kern.speichere).toHaveBeenCalled());

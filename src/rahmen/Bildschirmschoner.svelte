@@ -4,6 +4,7 @@
   // Die erste Bewegung oder Taste beendet ihn.
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
+  import Hintergrundfilm from "../design/Hintergrundfilm.svelte";
   import { REGUNG } from "../lib/deckcraft";
   import { ebenenpfad } from "../lib/effekte";
   import { dateiUrl, type Menuehintergrund } from "../lib/kern";
@@ -16,7 +17,7 @@
 
   // Eigene Bilder, wenn gewünscht und vorhanden, sonst die des Hauptmenüs.
   const bilder = $derived.by(() => {
-    const still = (l: Menuehintergrund[]) => (sparmodus ? ohneVideos(l) : l);
+    const still = (l: Menuehintergrund[]) => (sparmodus || z.menue?.einstellung.fassung === "standbild" ? ohneVideos(l) : l);
     const eigene = still(z.schoner?.eigene ?? []);
     const liste = z.menue?.hintergruende ?? [];
     const menue = still(z.menue?.einstellung.zufaellig ? mische(liste) : liste);
@@ -35,7 +36,7 @@
   function stelleUhr() {
     if (uhr) clearTimeout(uhr);
     uhr = null;
-    if (!e?.an || z.schonerAktiv || !z.bereit || z.einrichtung) return;
+    if (!e?.an || z.schonerAktiv || z.kinoAktiv || !z.bereit || z.einrichtung) return;
     uhr = setTimeout(() => {
       // Während einer Vorführung im Vollbild kommt er nie.
       if (document.fullscreenElement) stelleUhr();
@@ -44,7 +45,7 @@
   }
 
   $effect(() => {
-    void [e?.an, e?.minuten, z.schonerAktiv, z.bereit, z.einrichtung];
+    void [e?.an, e?.minuten, z.schonerAktiv, z.kinoAktiv, z.bereit, z.einrichtung];
     stelleUhr();
     return () => {
       if (uhr) clearTimeout(uhr);
@@ -57,7 +58,7 @@
     stelle = 0;
     if (bilder.length < 2) return;
     // Bei der Bewegung „aus“ bleibt ein Bild stehen.
-    const fest = z.aussehen?.aussehen.gestaltung?.bewegung === "aus";
+    const fest = z.steht;
     const wechsel = setInterval(() => !fest && (stelle = (stelle + 1) % bilder.length), takt);
     return () => clearInterval(wechsel);
   });
@@ -85,7 +86,7 @@
       {#key bild.pfad}
         <div class="schicht" transition:fade={{ duration: z.steht ? 0 : 1500 }}>
           {#if bild.art === "video"}
-            <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
+            <Hintergrundfilm film={bild} fassung={z.menue?.einstellung.fassung} />
           {:else}
             <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} ebenen={(name) => dateiUrl(ebenenpfad(bild.pfad, name))} bewegt={!sparmodus && e?.effekte !== false} />
           {/if}
@@ -109,8 +110,7 @@
     position: absolute;
     inset: 0;
   }
-  .schicht img,
-  .schicht video {
+  .schicht img {
     width: 100%;
     height: 100%;
     object-fit: cover;

@@ -177,6 +177,85 @@ describe("Arbeitsfläche", () => {
     expect(f.aktiveSeite, "der erste Tab hat seinen eigenen Verlauf").toBe("b");
   });
 
+  it("öffnet geschlossene Tabs wieder, mit Verlauf, Stelle und Ort", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.zeige("c");
+    f.oeffne("d");
+    f.waehle(0, f.bereiche[0].tabs[1].nr);
+    f.merkeOben(f.aktiverTab().nr, "c", 700);
+    f.merkeTeil(f.aktiverTab().nr, "c", "kategorie", { seite: 3 });
+    f.schliesse();
+    expect(f.alleSeiten).toEqual(["a", "d"]);
+    f.oeffneGeschlossenen();
+    expect(f.alleSeiten).toEqual(["a", "c", "d"]);
+    expect(f.aktiveSeite).toBe("c");
+    expect(f.ort(f.aktiverTab().nr, "c")).toEqual({ oben: 700, teile: { kategorie: { seite: 3 } } });
+    expect(f.blaettere(-1)).toBe(true);
+    expect(f.aktiveSeite).toBe("b");
+    f.oeffneGeschlossenen();
+    expect(f.alleSeiten, "mehr war nicht geschlossen").toEqual(["a", "b", "d"]);
+  });
+
+  it("holt einen Tab auch zurück, wenn es seine Hälfte nicht mehr gibt", () => {
+    const f = new Arbeitsflaeche("a");
+    f.daneben("b");
+    expect([f.geteilt, f.fokus]).toEqual([true, 1]);
+    f.schliesse();
+    expect(f.geteilt).toBe(false);
+    f.oeffneGeschlossenen();
+    expect(f.alleSeiten).toEqual(["a", "b"]);
+  });
+
+  it("öffnet daneben und wechselt dort zu einem Tab, der schon offen ist", () => {
+    const f = new Arbeitsflaeche("a");
+    f.daneben("b");
+    f.waehle(0, f.bereiche[0].tabs[0].nr);
+    f.daneben("c");
+    expect(f.bereiche[1].tabs.map((t) => t.seite)).toEqual(["b", "c"]);
+    f.waehle(0, f.bereiche[0].tabs[0].nr);
+    f.daneben("b");
+    expect([f.fokus, f.aktiveSeite, f.bereiche[1].tabs.length]).toEqual([1, "b", 2]);
+  });
+
+  it("hält angeheftete Tabs links und schließt sie nicht", () => {
+    const f = new Arbeitsflaeche("a");
+    f.oeffne("b");
+    f.oeffne("c");
+    f.hefte();
+    expect(f.alleSeiten).toEqual(["c", "a", "b"]);
+    f.schliesse();
+    expect(f.alleSeiten, "Strg+W lässt ihn stehen").toEqual(["c", "a", "b"]);
+    f.verschiebe(0, f.bereiche[0].tabs[0].nr, 0, 3);
+    expect(f.alleSeiten, "auch gezogen bleibt er links").toEqual(["c", "a", "b"]);
+    const bild = f.abbild();
+    expect(bild.bereiche[0].angeheftet).toBe(1);
+    const neu = Arbeitsflaeche.aus(bild);
+    expect(neu.abbild()).toEqual(bild);
+    f.hinueber(0, f.bereiche[0].tabs[0].nr);
+    expect(f.bereiche[1].tabs[0].angeheftet, "auch in der anderen Hälfte").toBe(true);
+    f.vereine();
+    expect(f.alleSeiten).toEqual(["c", "a", "b"]);
+    f.hefte(0, f.bereiche[0].tabs[0].nr);
+    expect(f.bereiche[0].tabs.some((t) => t.angeheftet)).toBe(false);
+  });
+
+  it("behält den Ort beim Zurückkehren und vergisst ihn beim neuen Öffnen", () => {
+    const f = new Arbeitsflaeche("liste");
+    const nr = f.aktiverTab().nr;
+    f.merkeOben(nr, "liste", 500);
+    f.zeige("artikel");
+    f.blaettere(-1);
+    expect(f.ort(nr, "liste")?.oben).toBe(500);
+    f.zeige("artikel");
+    f.zeige("liste");
+    expect(f.ort(nr, "liste")?.oben, "gleich wieder zurück").toBe(500);
+    f.zeige("artikel");
+    f.zeige("anderes");
+    f.zeige("liste");
+    expect(f.ort(nr, "liste"), "von anderswo beginnt sie oben").toBeUndefined();
+  });
+
   it("hält den Teiler in Grenzen", () => {
     const f = new Arbeitsflaeche();
     f.setzeAnteil(3);

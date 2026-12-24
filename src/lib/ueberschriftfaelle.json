@@ -1,0 +1,17 @@
+[
+  { "name": "geheimer Absatz unter sichtbarer Überschrift", "absaetze": [["## Pläne", "alle"], ["Geheim.", "sl"]], "leer": [0] },
+  { "name": "ein sichtbarer Absatz bleibt", "absaetze": [["## Pläne", "alle"], ["Geheim.", "sl"], ["Offen.", "alle"]], "leer": [] },
+  { "name": "Überschrift ist selbst geheim", "absaetze": [["## Pläne", "sl"], ["Geheim.", "sl"]], "leer": [] },
+  { "name": "unter der Überschrift steht noch nichts", "absaetze": [["## Pläne", "alle"], ["## Nächste", "alle"], ["Offen.", "alle"]], "leer": [] },
+  { "name": "nur bis zur nächsten gleich hohen Überschrift", "absaetze": [["Vorn.", "alle"], ["## Pläne", "alle"], ["Geheim.", "sl"], ["## Leben", "alle"], ["Offen.", "alle"]], "leer": [1] },
+  { "name": "eine sichtbare tiefere Überschrift zählt als Inhalt", "absaetze": [["## Pläne", "alle"], ["### Morgen", "alle"], ["Geheim.", "sl"]], "leer": [1] },
+  { "name": "alles darunter geheim, auch die tiefere Überschrift", "absaetze": [["## Pläne", "alle"], ["### Morgen", "sl"], ["Geheim.", "sl"]], "leer": [0] },
+  { "name": "Text im selben Absatz wie die Überschrift", "absaetze": [["## Pläne\nOffen.", "alle"], ["Geheim.", "sl"]], "leer": [] },
+  { "name": "eine Raute ohne Leerzeichen ist keine Überschrift", "absaetze": [["#Pläne", "alle"], ["Geheim.", "sl"]], "leer": [] },
+  { "name": "nur für Anna freigegeben, die anderen sehen eine leere Überschrift", "absaetze": [["## Pläne", "alle"], ["Für Anna.", "s:annakonto"]], "leer": [0] },
+  { "name": "Überschrift und Absatz für dieselbe Gruppe", "absaetze": [["## Pläne", "g:gruppeeins"], ["Für die Gruppe.", "g:gruppeeins"]], "leer": [] },
+  { "name": "Überschrift für Anna, Absatz für niemanden", "absaetze": [["## Pläne", "s:annakonto"], ["Geheim.", "sl"]], "leer": [0] },
+  { "name": "der Artikel ist nur für Anna, der Absatz auch", "artikel": "s:annakonto", "absaetze": [["## Pläne", "alle"], ["Für Anna.", "s:annakonto"]], "leer": [] },
+  { "name": "der ganze Artikel ist geheim", "artikel": "sl", "absaetze": [["## Pläne", "alle"], ["Geheim.", "sl"]], "leer": [] },
+  { "name": "ein neuer Beitrag beendet den Abschnitt", "absaetze": [["## Pläne", "alle"], ["Geheim.", "sl"], ["Beitrag.", "alle", "beitrag"]], "leer": [0] }
+]

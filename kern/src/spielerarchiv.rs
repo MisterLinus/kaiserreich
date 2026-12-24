@@ -150,6 +150,17 @@ struct Bund {
     /// war: Sie kommen an, aber ohne Hinweis (12d).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     leise: BTreeSet<String>,
+    /// Lange Fassungen von Hintergründen, die der Spieler nur auf Wunsch lädt
+    /// (0.5.4). Eine ältere App übergeht sie.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    auf_wunsch: BTreeMap<String, Angebot>,
+}
+
+/// Eine lange Fassung, die ein Spieler laden kann: wie groß, und woraus.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Angebot {
+    groesse: u64,
+    dateien: BTreeMap<String, Eintrag>,
 }
 
 impl Bund {
@@ -162,7 +173,13 @@ impl Bund {
             &self.gesperrt,
         ))
         .expect("immer schreibbar");
-        summe(&inhalt)
+        if self.auf_wunsch.is_empty() {
+            return summe(&inhalt);
+        }
+        // Nur mit Angeboten anders als bisher, sonst bekäme jeder Spieler
+        // nach dem Update einen neuen Stand.
+        let angebote = serde_json::to_vec(&self.auf_wunsch).expect("immer schreibbar");
+        summe(&[inhalt, angebote].concat())
     }
 
     fn schluessel_zu(&self, teil: &str) -> Option<Schluessel> {
@@ -258,6 +275,12 @@ struct Leiseliste {
     /// Kennung des Artikels → wann er zuletzt leise gespeichert wurde.
     #[serde(default)]
     artikel: BTreeMap<String, u64>,
+}
+
+/// Zählt eine Änderung an dieser Datei als etwas, das auf das Senden wartet?
+/// Neben den Artikeln auch freigegebene Kommentare (0.5.3).
+fn zaehlt_als_aenderung(rel: &str) -> bool {
+    ist_artikelpfad(rel) || (rel.contains("/kommentare/") && rel.ends_with(".json"))
 }
 
 fn ist_artikelpfad(rel: &str) -> bool {
@@ -570,10 +593,16 @@ impl Datenordner {
                 dateien: BTreeMap::new(),
                 gesperrt: BTreeSet::new(),
                 leise: BTreeSet::new(),
+                auf_wunsch: BTreeMap::new(),
             };
             let gemerkte_zeiten = zeiten.konten.remove(konto.als_str()).unwrap_or_default();
             let kontozeiten = neue_zeiten.entry(konto.to_string()).or_default();
-            for (rel, (pruefwert, quelle)) in entwurf.dateien {
+            let auf_wunsch = entwurf.auf_wunsch.into_iter().flat_map(|(video, dateien)| dateien.into_iter().map(move |d| (Some(video.clone()), d)));
+            for (wunsch, (rel, (pruefwert, quelle))) in entwurf.dateien.into_iter().map(|d| (None, d)).chain(auf_wunsch) {
+                let groesse = match (&wunsch, &quelle) {
+                    (Some(_), Quelle::Medium { pfad, .. }) => krypto::inhaltsgroesse(pfad).unwrap_or(0),
+                    _ => 0,
+                };
                 let (eintrag, gesperrt, teilquelle) = match quelle {
                     Quelle::Text(bytes) => {
                         let bytes = if ist_artikelpfad(&rel) {
@@ -642,10 +671,14 @@ impl Datenordner {
                     schluessel,
                     geheimnis: geheimnis.clone(),
                 });
-                if gesperrt {
+                if let Some(video) = wunsch {
+                    let angebot = bund.auf_wunsch.entry(video).or_default();
+                    angebot.groesse += groesse;
+                    angebot.dateien.insert(rel, eintrag);
+                } else if gesperrt {
                     bund.gesperrt.insert(eintrag.teil);
                 } else {
-                    if ist_artikelpfad(&rel) {
+                    if zaehlt_als_aenderung(&rel) {
                         je_artikel
                             .entry(rel.clone())
                             .or_default()
@@ -669,6 +702,7 @@ impl Datenordner {
                 .values()
                 .map(|e| e.teil.clone())
                 .chain(bund.gesperrt.iter().cloned())
+                .chain(bund.auf_wunsch.values().flat_map(|a| a.dateien.values()).map(|e| e.teil.clone()))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
@@ -771,6 +805,16 @@ struct Archivstand {
     angefangen: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     angefangen_gesperrt: BTreeSet<String>,
+    /// Lange Fassungen, die es gibt: Video → Größe in Byte (0.5.4).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    angebote: BTreeMap<String, u64>,
+    /// Videos, deren lange Fassung dieser Spieler geladen haben will.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    wuensche: BTreeSet<String>,
+    /// Kennt die App, die diesen Stand schrieb, die Angebote? Sonst sieht der
+    /// nächste Abgleich nach, auch wenn sich auf dem Server nichts getan hat.
+    #[serde(default)]
+    mit_angeboten: bool,
 }
 
 /// Was ein Abgleich gebracht hat.
@@ -844,7 +888,30 @@ impl Datenordner {
 
     /// Der Stand, den dieser Spieler zuletzt vollständig geladen hat.
     pub fn archivstand(&self) -> Option<String> {
-        Some(self.lies_archivstand().stand).filter(|s| !s.is_empty())
+        let stand = self.lies_archivstand();
+        Some(if stand.mit_angeboten || stand.stand.is_empty() { stand.stand } else { "nachsehen".into() }).filter(|s| !s.is_empty())
+    }
+
+    /// Welche langen Fassungen dieser Spieler laden kann, wie groß sie sind
+    /// und ob er sie haben will (0.5.4).
+    pub fn langfassungen_im_angebot(&self) -> BTreeMap<String, (u64, bool)> {
+        let stand = self.lies_archivstand();
+        stand.angebote.iter().map(|(v, g)| (v.clone(), (*g, stand.wuensche.contains(v)))).collect()
+    }
+
+    /// Merkt, ob dieser Spieler die lange Fassung eines Videos haben will. Der
+    /// nächste Abgleich lädt oder entfernt sie.
+    pub fn wuensche_langfassung(&self, video: &str, an: bool) -> Ergebnis<()> {
+        let mut stand = self.lies_archivstand();
+        if an && !stand.angebote.contains_key(video) {
+            return Err(Fehler::KeinHintergrund);
+        }
+        let anders = if an { stand.wuensche.insert(video.to_string()) } else { stand.wuensche.remove(video) };
+        if anders {
+            stand.stand = "nachsehen".into();
+            self.schreibe_archivstand(&stand)?;
+        }
+        Ok(())
     }
 
     fn gesperrt_pfad(&self, teil: &str) -> PathBuf {
@@ -859,12 +926,18 @@ impl Datenordner {
             .ok_or_else(|| Fehler::KeinSpielerordner(self.wurzel.clone()))?;
         let offen = krypto::entschluessle(roh, &self.wurzel.join(STAND))
             .map_err(|_| Fehler::ArchivPasstNicht)?;
-        let bund: Bund = serde_json::from_slice(&offen).map_err(|_| Fehler::ArchivPasstNicht)?;
+        let mut bund: Bund = serde_json::from_slice(&offen).map_err(|_| Fehler::ArchivPasstNicht)?;
         if bund.konto != konto || bund.formatversion > FORMATVERSION {
             return Err(Fehler::ArchivPasstNicht);
         }
         let orte = self.welt_orte(&bund.welten)?;
         let mut alt = self.lies_archivstand();
+        // Was er sich gewünscht hat, gehört ab hier zu seinen Dateien.
+        for video in &alt.wuensche {
+            if let Some(a) = bund.auf_wunsch.get(video) {
+                bund.dateien.extend(a.dateien.clone());
+            }
+        }
         let mut bedarf: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut freigaben = Vec::new();
         for (pfad, e) in &bund.dateien {
@@ -1094,8 +1167,15 @@ impl Archivabgleich {
             }
         }
 
+        // Kam inzwischen ein Wunsch dazu oder fiel einer weg, gilt der, und
+        // der nächste Abgleich sieht noch einmal nach.
+        let wuensche = daten.lies_archivstand().wuensche;
+        let stand = if wuensche == self.alt.wuensche { self.bund.stand.clone() } else { "nachsehen".into() };
         daten.schreibe_archivstand(&Archivstand {
-            stand: self.bund.stand.clone(),
+            stand,
+            angebote: self.bund.auf_wunsch.iter().map(|(v, a)| (v.clone(), a.groesse)).collect(),
+            wuensche: wuensche.into_iter().filter(|v| self.bund.auf_wunsch.contains_key(v)).collect(),
+            mit_angeboten: true,
             orte: daten.orte_als_text(&self.orte),
             dateien: self
                 .bund

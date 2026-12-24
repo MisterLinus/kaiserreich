@@ -3,7 +3,7 @@
 //! darf, steht bei `kibefehle::darf`. Eine Beschreibung verriete Spielern geheime Artikel, deshalb
 //! kommt von hier nichts zu ihnen.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -15,6 +15,7 @@ use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::ki::Bild;
 use kaiserreich_kern::ki::akte::{Akte, Bescheid, spaeter_als};
 use kaiserreich_kern::ki::bildangaben::{self, Bildangabe};
+use kaiserreich_kern::ki::figurdatei;
 use kaiserreich_kern::ki::ordner::{self, Kiordner};
 use kaiserreich_kern::ki::plan::BILDER;
 use kaiserreich_kern::ki::profile::{self, Figurbild};
@@ -470,9 +471,132 @@ fn waehle_figurbild(app: &AppHandle, zustand: &Zustand, profil: &str, welches: F
     let titel = match welches {
         Figurbild::Portraet => "Porträt der Figur wählen",
         Figurbild::Hintergrund => "Hintergrund der Figur wählen",
+        Figurbild::Mimik(_) => "Bild zu dieser Lage wählen",
     };
     let wahl = app.dialog().file().set_title(titel).add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]).blocking_pick_file();
     wahl.and_then(|w| w.into_path().ok()).map(|pfad| setze_figurbild(zustand, profil, welches, &pfad)).transpose()
+}
+
+/// Wie das Bild beim Profil liegt: Endung und Inhalt. Ein freigestelltes
+/// bleibt durchsichtig; ist es dafür zu groß, wird es kleiner statt weiß.
+fn figurbild(roh: &[u8], welches: &Figurbild) -> Option<(&'static str, Vec<u8>)> {
+    let kante = if *welches == Figurbild::Hintergrund { HINTERGRUND_KANTE } else { PORTRAET_KANTE };
+    let mut bild = verkleinere_auf(roh, "", kante)?;
+    if bild.art != "image/png" && *welches != Figurbild::Hintergrund {
+        // JPEG heißt: ohne durchsichtige Stellen, oder das PNG war zu groß.
+        let kleiner = verkleinere_auf(roh, "", kante * 2 / 3)?;
+        if kleiner.art == "image/png" {
+            bild = kleiner;
+        }
+    }
+    Some((if bild.art == "image/png" { "png" } else { "jpg" }, bild.daten))
+}
+
+/// Was in einer Figurdatei steht, bevor etwas eingelesen ist (0.5.6).
+#[derive(Serialize)]
+pub(crate) struct Figurvorschau {
+    pfad: String,
+    /// Damit beim Einlesen dieselbe Datei gilt.
+    pruefwert: String,
+    /// Für welches Profil die Figur gedacht ist.
+    profil: String,
+    name: String,
+    persoenlichkeit: String,
+    grundbild: bool,
+    hintergrund: bool,
+    mimiken: Vec<String>,
+    /// Wie viele Sprüche es je Lage sind.
+    sprueche: BTreeMap<String, usize>,
+}
+
+struct Gelesen {
+    datei: figurdatei::Figurdatei,
+    bilder: Vec<(Figurbild, &'static str, Vec<u8>)>,
+    pruefwert: String,
+}
+
+/// Prüft die ganze Datei, auch ob sich jedes Bild öffnen lässt.
+fn lies_figurdatei(pfad: &Path) -> Result<Gelesen, Fehler> {
+    if std::fs::metadata(pfad).map_or(0, |m| m.len()) > figurdatei::DATEI_HOECHSTENS {
+        return abgewiesen("Diese Datei ist zu groß (mehr als 60 MB).");
+    }
+    let roh = ablage::lies_bytes(pfad)?;
+    let mut datei = figurdatei::lies(&roh)?;
+    let mut bilder = Vec::new();
+    for (stelle, inhalt) in std::mem::take(&mut datei.bilder) {
+        let name = match &stelle {
+            Figurbild::Portraet => "grundbild",
+            Figurbild::Hintergrund => "hintergrund",
+            Figurbild::Mimik(lage) => lage,
+        };
+        let Some((endung, daten)) = figurbild(&inhalt, &stelle) else { return abgewiesen(format!("Das Bild „{name}“ in der Datei lässt sich nicht öffnen.")) };
+        bilder.push((stelle, endung, daten));
+    }
+    Ok(Gelesen { datei, bilder, pruefwert: als_wert(&roh) })
+}
+
+fn figurvorschau(zustand: &Zustand, pfad: &Path) -> Result<Figurvorschau, Fehler> {
+    als_spielleitung(zustand)?;
+    let Gelesen { datei, bilder, pruefwert } = lies_figurdatei(pfad)?;
+    let figur = datei.figur;
+    let mut sprueche: BTreeMap<String, usize> = figur.sprueche.iter().flatten().map(|(l, s)| (l.clone(), s.len())).collect();
+    sprueche.insert("begruessung".into(), figur.begruessungen.len());
+    sprueche.retain(|_, n| *n > 0);
+    Ok(Figurvorschau {
+        pfad: pfad.to_string_lossy().into_owned(),
+        pruefwert,
+        profil: datei.profil,
+        name: figur.name,
+        persoenlichkeit: figur.persoenlichkeit,
+        grundbild: bilder.iter().any(|b| b.0 == Figurbild::Portraet),
+        hintergrund: bilder.iter().any(|b| b.0 == Figurbild::Hintergrund),
+        mimiken: bilder.into_iter().filter_map(|b| if let Figurbild::Mimik(lage) = b.0 { Some(lage) } else { None }).collect(),
+        sprueche,
+    })
+}
+
+/// Was nach dem Einlesen gilt, und wie viele Sprüche dazukamen.
+#[derive(Serialize)]
+pub(crate) struct Eingelesen {
+    anzeige: Profilanzeige,
+    dazu: Option<usize>,
+}
+
+/// Ersetzt die ganze Figur oder nimmt nur neue Sprüche dazu.
+fn lies_figur_ein(zustand: &Zustand, profil: &str, pfad: &Path, pruefwert: &str, nur_sprueche: bool) -> Result<Eingelesen, Fehler> {
+    als_spielleitung(zustand)?;
+    let da = lies_figurdatei(pfad)?;
+    if da.pruefwert != pruefwert {
+        return abgewiesen("Die Datei hat sich seit der Vorschau geändert. Wähle sie noch einmal.");
+    }
+    schreibend(zustand, |ordner| {
+        let (profil, dazu) = if nur_sprueche {
+            let (p, n) = profile::nimm_sprueche_dazu(ordner, profil, &da.datei.figur)?;
+            (p, Some(n))
+        } else {
+            (profile::ersetze_figur(ordner, profil, da.datei.figur, &da.bilder)?, None)
+        };
+        Ok(Eingelesen { anzeige: zeige(ordner, profil), dazu })
+    })
+}
+
+/// Fragt nach der Datei und zeigt, was darin ist. Schreibt nichts.
+#[tauri::command]
+pub(crate) async fn ki_figurdatei_waehlen(app: AppHandle) -> Result<Option<Figurvorschau>, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |_| {
+        let zustand = hier.state::<Zustand>();
+        als_spielleitung(&zustand)?;
+        let wahl = hier.dialog().file().set_title("Figur aus Datei").add_filter("Figur", &["zip"]).blocking_pick_file();
+        wahl.and_then(|w| w.into_path().ok()).map(|pfad| figurvorschau(&zustand, &pfad)).transpose()
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn ki_figurdatei_einlesen(app: AppHandle, profil: String, pfad: String, pruefwert: String, nur_sprueche: bool) -> Result<Eingelesen, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |_| lies_figur_ein(&hier.state::<Zustand>(), &profil, Path::new(&pfad), &pruefwert, nur_sprueche)).await
 }
 
 /// Kopiert das Bild zum Profil, verkleinert und ohne Begleitdaten. Schreibt
@@ -480,13 +604,8 @@ fn waehle_figurbild(app: &AppHandle, zustand: &Zustand, profil: &str, welches: F
 fn setze_figurbild(zustand: &Zustand, profil: &str, welches: Figurbild, pfad: &Path) -> Result<Profilanzeige, Fehler> {
     als_spielleitung(zustand)?;
     let Some(roh) = lies_datei(pfad)? else { return abgewiesen("Dieses Bild ist zu groß (mehr als 40 MB).") };
-    let kante = match welches {
-        Figurbild::Portraet => PORTRAET_KANTE,
-        Figurbild::Hintergrund => HINTERGRUND_KANTE,
-    };
-    let Some(bild) = verkleinere_auf(&roh, "", kante) else { return abgewiesen("Dieses Bild kann die App nicht öffnen (es gehen PNG, JPG, WEBP, GIF und BMP).") };
-    let endung = if bild.art == "image/png" { "png" } else { "jpg" };
-    schreibend(zustand, |ordner| Ok(zeige(ordner, profile::setze_bild(ordner, profil, welches, Some((endung, &bild.daten)))?)))
+    let Some((endung, daten)) = figurbild(&roh, &welches) else { return abgewiesen("Dieses Bild kann die App nicht öffnen (es gehen PNG, JPG, WEBP, GIF und BMP).") };
+    schreibend(zustand, |ordner| Ok(zeige(ordner, profile::setze_bild(ordner, profil, welches, Some((endung, &daten)))?)))
 }
 
 /// Löscht nur im Ordner der Figurbilder und nur, was kein anderes Profil nennt.
@@ -561,6 +680,8 @@ mod tests {
             lege_beiseite(&zustand, "b").err(),
             entferne_figurbild(&zustand, "wiki-lektor", Figurbild::Portraet).err(),
             setze_figurbild(&zustand, "wiki-lektor", Figurbild::Portraet, Path::new("x.png")).err(),
+            figurvorschau(&zustand, Path::new("x.zip")).err(),
+            lies_figur_ein(&zustand, "wiki-lektor", Path::new("x.zip"), "", false).err(),
         ];
         assert!(fehler.iter().all(|f| f.as_ref().is_some_and(|f| f.art() == Fehler::NurSpielleitung.art())));
     }
@@ -882,6 +1003,40 @@ mod tests {
         std::fs::write(&quelle, png(9, 9, 1)).unwrap();
         assert!(grund(setze_figurbild(&a.zustand, "gibt-es-nicht", Figurbild::Portraet, &quelle)).contains("gibt es nicht"));
         assert_eq!(figurbilder(&a), 2, "abgewiesen heißt: nichts geschrieben");
+    }
+
+    /// F8 und F9: Vorschau, einlesen, nur Sprüche dazu, und Kaputtes ändert nichts.
+    #[test]
+    fn figur_aus_datei_ganz_oder_gar_nicht() {
+        use std::io::Write;
+        let a = aufbau();
+        let datei = a.tmp.path().join("tinka.zip");
+        let packe = |json: &str, bilder: &[(&str, Vec<u8>)]| {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&datei).unwrap());
+            for (name, inhalt) in std::iter::once(("figur.json", json.as_bytes().to_vec())).chain(bilder.iter().cloned()) {
+                z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(&inhalt).unwrap();
+            }
+            z.finish().unwrap();
+        };
+        let figur = |satz: &str| format!(r#"{{"format":1,"profil":"wiki-lektor","name":"Tinka","sprueche":{{"fertig":["{satz}"]}}}}"#);
+        packe(&figur("Eins."), &[("grundbild.png", png(1500, 900, 1)), ("fertig.png", png(40, 40, 2))]);
+        let v = figurvorschau(&a.zustand, &datei).unwrap();
+        assert_eq!((v.name.as_str(), v.grundbild, v.hintergrund, v.mimiken.as_slice(), v.sprueche["fertig"]), ("Tinka", true, false, &["fertig".to_string()][..], 1));
+        assert_eq!(figurbilder(&a), 0, "die Vorschau schreibt nichts");
+        assert!(grund(lies_figur_ein(&a.zustand, "wiki-lektor", &datei, "anders", false)).contains("geändert"));
+        let da = serde_json::to_value(lies_figur_ein(&a.zustand, "wiki-lektor", &datei, &v.pruefwert, false).unwrap()).unwrap();
+        assert!(Path::new(da["anzeige"]["mimik_pfade"]["fertig"].as_str().unwrap()).is_file());
+        assert_eq!((da["anzeige"]["profil"]["figur"]["name"].as_str(), figurbilder(&a)), (Some("Tinka"), 2));
+
+        packe(&figur("Zwei."), &[]);
+        let v = figurvorschau(&a.zustand, &datei).unwrap();
+        let da = lies_figur_ein(&a.zustand, "wiki-lektor", &datei, &v.pruefwert, true).unwrap();
+        assert_eq!((da.dazu, figurbilder(&a)), (Some(1), 2), "die Bilder bleiben");
+
+        packe(&figur("Drei."), &[("grundbild.png", png(9, 9, 1)), ("unklar.png", b"kein Bild".to_vec())]);
+        assert!(grund(figurvorschau(&a.zustand, &datei)).contains("unklar"));
+        assert_eq!(figurbilder(&a), 2);
     }
 
     /// Vom Aussuchen bis ins Fenster, auch verschlüsselt. Gesperrt kommt nichts.

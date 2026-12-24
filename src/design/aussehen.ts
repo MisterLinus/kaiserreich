@@ -6,6 +6,12 @@ import type { Aussehen } from "../lib/kern";
 /** Unter diesem Namen meldet die App eine hochgeladene Schrift an. */
 export const EIGENE_SCHRIFT = "Kaiserreich Eigene Schrift";
 
+export type Bewegung = "normal" | "ruhig" | "aus";
+
+/** Wie viel sich bewegt. Den Sparmodus gibt es seit 0.5.6 nur noch in alten
+    Einstellungen: Er heißt jetzt „Aus“. */
+export const bewegungVon = (a: Aussehen | null | undefined): Bewegung => (a?.sparmodus ? "aus" : (a?.gestaltung?.bewegung ?? "normal"));
+
 export function wendeAussehenAn(
   aussehen: Aussehen,
   hintergrundUrl: string | null,
@@ -24,13 +30,9 @@ export function wendeAussehenAn(
     wurzel.dataset.schrift = aussehen.schrift;
   }
 
-  if (aussehen.sparmodus) {
-    wurzel.dataset.sparmodus = "";
-  } else {
-    delete wurzel.dataset.sparmodus;
-  }
-
-  if (aussehen.seitenleiste === "gezeichnet") {
+  // Ohne Texturen (0.5.3) gibt es auch keine gemalte Leiste, kein Holz und kein Buch.
+  const flach = aussehen.gestaltung?.texturen_aus === true;
+  if (flach || aussehen.seitenleiste === "gezeichnet") {
     wurzel.dataset.seitenleiste = "gezeichnet";
   } else {
     delete wurzel.dataset.seitenleiste;
@@ -50,9 +52,10 @@ export function wendeAussehenAn(
   setze(wurzel, "--zeilenfaktor", prozent(g.zeilenabstand));
   setze(wurzel, "--erklaerfaktor", prozent(g.erklaertexte));
   setze(wurzel, "--baummuster-staerke", prozent(g.baummuster));
-  const ohne = [g.titelschrift_aus && "titelschrift", g.holz_aus && "holz", g.buch_aus && "buch"].filter(Boolean).join(" ");
+  const ohne = [g.titelschrift_aus && "titelschrift", (flach || g.holz_aus) && "holz", (flach || g.buch_aus) && "buch", flach && "texturen"].filter(Boolean).join(" ");
   schalte("ohne", ohne || null);
-  schalte("bewegung", g.bewegung && g.bewegung !== "normal" ? g.bewegung : null);
+  const bewegung = bewegungVon(aussehen);
+  schalte("bewegung", bewegung !== "normal" ? bewegung : null);
 
   // Eine eigene Schrift kommt vor die gewählte; fehlen ihr Zeichen, springt
   // die gewählte ein.
@@ -60,6 +63,7 @@ export function wendeAussehenAn(
   setze(wurzel, "--schrift-eigen", schriftUrl ? `"${EIGENE_SCHRIFT}", ` : null);
 
   setze(wurzel, "--fensterfarbe", aussehen.fensterfarbe ?? null);
+  schalte("fensterfarbe", aussehen.fensterfarbe ? "" : null);
   setze(wurzel, "--schriftgrad", String(Math.min(200, Math.max(50, aussehen.schriftgrad)) / 100));
   setze(wurzel, "--hintergrundbild", hintergrundUrl ? `url("${hintergrundUrl.replace(/["\\\n]/g, encodeURIComponent)}")` : null);
   setze(wurzel, "--hintergrund-staerke", String(Math.min(100, Math.max(0, aussehen.hintergrund_staerke)) / 100));

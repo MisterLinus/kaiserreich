@@ -30,7 +30,7 @@
     { wert: "aussehen", name: "Aussehen und Gestaltung" },
     { wert: "hauptmenue", name: "Hauptmenü" },
     { wert: "bildschirmschoner", name: "Bildschirmschoner" },
-    { wert: "hotkeys", name: "Hotkeys" },
+    { wert: "hotkeys", name: "Tastenkürzel" },
     { wert: "fenster", name: "Fenster" },
     { wert: "uebriges", name: "Alles Übrige, etwa Startseite, Hinweise, Updates und Abgleich" },
   ];
@@ -110,7 +110,7 @@
   }
 
   function lade(p: Speicherplatz) {
-    // Die Rückfrage lässt sich in den Einstellungen unter „Sicherung“ abschalten.
+    // Die Rückfrage lässt sich in den Einstellungen unter „Sicherung und Daten“ abschalten.
     if (z.rueckfrageLaden && !(frage?.platz === p.platz && frage.was === "laden")) {
       fragLaden(p);
       return;
@@ -139,7 +139,7 @@
   {:else}
     <p class="leise">
       Lege den jetzigen Stand deiner Einstellungen auf einem von fünf Plätzen ab und lade ihn später wieder, etwa einen für den Spielabend
-      am Beamer und einen fürs Schreiben. Gespeichert werden Aussehen, Hauptmenü, Bildschirmschoner, Hotkeys und die Darstellung des
+      am Beamer und einen fürs Schreiben. Gespeichert werden Aussehen, Hauptmenü, Bildschirmschoner, Tastenkürzel und die Darstellung des
       Fensters. Platz und Größe der Fenster bleiben beim Laden, wie sie sind.
     </p>
   {/if}

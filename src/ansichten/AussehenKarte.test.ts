@@ -22,7 +22,6 @@ const wurzel = document.documentElement;
 beforeEach(() => {
   vi.resetAllMocks();
   wurzel.removeAttribute("data-design");
-  wurzel.removeAttribute("data-sparmodus");
   wurzel.removeAttribute("style");
   vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
 });
@@ -49,6 +48,13 @@ describe("Aussehen einstellen", () => {
     expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("0.5");
   });
 
+  it("schaltet die Texturen aus und lässt die übrige Gestaltung stehen (0.5.3)", async () => {
+    render(AussehenKarte, { start: { ...start, aussehen: { ...standard, gestaltung: { zeilenabstand: 115 } } } });
+    await fireEvent.click(screen.getByRole("switch", { name: /Texturen zeigen/ }));
+    expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, gestaltung: { zeilenabstand: 115, texturen_aus: true } });
+    expect(document.documentElement.dataset.ohne).toContain("texturen");
+  });
+
   it("zeigt die Fensterfarbe beim Ziehen und speichert erst beim Loslassen", async () => {
     render(AussehenKarte, { start });
     const farbe = screen.getByLabelText("Fensterfarbe");
@@ -70,13 +76,6 @@ describe("Aussehen einstellen", () => {
     await fireEvent.change(wahl, { target: { value: "gezeichnet" } });
     expect(wurzel.dataset.seitenleiste).toBe("gezeichnet");
     expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, seitenleiste: "gezeichnet" });
-  });
-
-  it("schaltet den Sparmodus", async () => {
-    render(AussehenKarte, { start });
-    await fireEvent.click(screen.getByRole("switch", { name: /Sparmodus/ }));
-    expect(wurzel.dataset.sparmodus).toBe("");
-    expect(speichereAussehen).toHaveBeenCalledWith({ ...standard, sparmodus: true });
   });
 
   it("übernimmt ein gewähltes Hintergrundbild und entfernt es wieder", async () => {

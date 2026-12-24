@@ -306,7 +306,8 @@ impl<'a> Wiki<'a> {
         }
     }
 
-    pub(super) fn bildpfad(&self, bild: &Option<String>) -> Option<String> {
+    /// Der volle Pfad eines Bilds, wie die Oberfläche es laden kann.
+    pub fn bildpfad(&self, bild: &Option<String>) -> Option<String> {
         let bild = bild.as_deref()?.trim();
         // Nur Pfade im Medienordner, nie nach oben hinaus.
         if bild.is_empty() || bild.split(['/', '\\']).any(|t| t == "..") || Path::new(bild).is_absolute() {
@@ -744,6 +745,7 @@ impl<'a> Wiki<'a> {
             stammbaeume: self.stammbaeume_zu(k.id.als_str()),
             erstellt: k.erstellt,
             geaendert: k.geaendert,
+            inhalt_geaendert: k.inhalt_geaendert.unwrap_or(k.geaendert),
         }
     }
 
@@ -1212,6 +1214,9 @@ pub struct Ansicht {
     pub stammbaeume: Vec<Bezug>,
     pub erstellt: Timestamp,
     pub geaendert: Timestamp,
+    /// Die letzte Änderung am Inhalt, ohne bloße Verwaltung. Spieler bekommen
+    /// sie vom Archiv so, dass Geheimes sie nicht verschiebt.
+    pub inhalt_geaendert: Timestamp,
 }
 
 // ---------- Hilfen ----------

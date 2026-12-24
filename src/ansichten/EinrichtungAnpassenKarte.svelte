@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Einstellungen › Allgemeines › Einrichtungsassistent (Schritt 15): Welche
+  // Einstellungen › Spieler › Einrichtungsassistent (Schritt 15): Welche
   // fünf Punkte in Klein und welche fünf zusätzlich in Groß stehen, in welcher
   // Reihenfolge, was empfohlen wird, eigene Hinweise und Texte. Je einmal für
   // die Spielleitung und für die Spieler; die Spieler-Fassung reist mit dem

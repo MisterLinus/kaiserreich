@@ -3,10 +3,12 @@
   // eigenen Notizen. Alles gehört dem Nutzer und liegt getrennt vom Artikel. Jede
   // Änderung wird sofort gespeichert; Strg+Z nimmt sie zurück.
   import Knopf from "../design/Knopf.svelte";
+  import Notiztext from "./Notiztext.svelte";
+  import Textverweis from "./Textverweis.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { dieseAnmeldung } from "../lib/anmelderunde";
-  import { fehlertext, type LeseEcke } from "../lib/kern";
-  import { aendereLeseecke, ladeLeseecke, leseecken, mitNotiz, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
+  import { type LeseEcke } from "../lib/kern";
+  import { ladeLeseecke, leseecken, merkeAenderung, mitNotiz } from "../lib/leseecke.svelte";
+  import { findeOrdner, legeArtikel, mitNeuemOrdner, nimmArtikel } from "../lib/leseordner";
   import { Notizfeld } from "../lib/notizfeld.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -20,7 +22,7 @@
 
   const ecke = $derived(leseecken[bereich]);
   const ordner = $derived(ecke?.ordner ?? []);
-  const notizen = $derived((ecke?.notiz ?? []).filter((n) => n.artikel === kennung || frueher.includes(n.artikel)).sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
+  const notizen = $derived((ecke?.notiz ?? []).filter((n) => n.artikel === kennung || frueher.includes(n.artikel ?? "")).sort((a, b) => b.geaendert.localeCompare(a.geaendert)));
   const spitznamen = $derived(ecke?.spitznamen?.[kennung] ?? []);
 
   const feld = new Notizfeld("Deine Notiz zu einem Artikel");
@@ -32,39 +34,18 @@
   });
 
   /** Liefert, ob das Speichern geklappt hat. */
-  async function aendere(name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string, welt = bereich): Promise<boolean> {
-    const gilt = dieseAnmeldung();
-    try {
-      const vorher = await aendereLeseecke(welt, aendern);
-      if (!gilt()) return true;
-      z.verlauf.merke({
-        name,
-        zurueck: () => setzeLeseecke(welt, vorher),
-        wieder: () => wiederholeLeseecke(welt, vorher),
-      });
-      if (meldung) z.melde(meldung);
-      return true;
-    } catch (f) {
-      if (gilt()) z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
-      return false;
-    }
-  }
+  const aendere = (name: string, aendern: (e: LeseEcke) => LeseEcke, meldung?: string, welt = bereich) => merkeAenderung(z, welt, name, aendern, meldung);
 
-  function schalteOrdner(name: string, rein: boolean) {
-    void aendere(rein ? `In Ordner „${name}“ gelegt` : `Aus Ordner „${name}“ entfernt`, (e) => ({
-      ...e,
-      ordner: (e.ordner ?? []).map((o) =>
-        o.name === name ? { ...o, artikel: rein ? [...o.artikel.filter((k) => k !== kennung), kennung] : o.artikel.filter((k) => k !== kennung) } : o,
-      ),
-    }));
-  }
+  const schalteOrdner = (name: string, rein: boolean) =>
+    void aendere(rein ? `In Ordner „${name}“ gelegt` : `Aus Ordner „${name}“ entfernt`, (e) => (rein ? legeArtikel(e, kennung, null, name) : nimmArtikel(e, kennung, name)));
 
   function legeOrdnerAn(ev: SubmitEvent) {
     ev.preventDefault();
     const name = neuerOrdner.trim();
     if (!name) return;
     neuerOrdner = "";
-    void aendere(`Ordner „${name}“ angelegt`, (e) => ({ ...e, ordner: [...(e.ordner ?? []), { name, artikel: [kennung] }] }), `„${titel}“ liegt jetzt im neuen Ordner „${name}“.`);
+    const schon = findeOrdner(ordner, name);
+    void aendere(schon ? `In Ordner „${schon.name}“ gelegt` : `Ordner „${name}“ angelegt`, (e) => mitNeuemOrdner(e, name, null, [kennung]), `„${titel}“ liegt jetzt im ${schon ? "" : "neuen "}Ordner „${schon?.name ?? name}“.`);
   }
 
   function speichereSpitznamen() {
@@ -76,6 +57,7 @@
     void aendere("Spitznamen geändert", (e) => ({ ...e, spitznamen: { ...(e.spitznamen ?? {}), [kennung]: namen } }));
   }
 
+  let schreibkasten = $state<HTMLTextAreaElement | null>(null);
   function oeffne(id: string) {
     const n = notizen.find((x) => x.id === id);
     // Gespeichert wird vielleicht erst, wenn hier schon die nächste Seite steht.
@@ -118,7 +100,8 @@
 
   {#snippet schreibfeld()}
     <form class="schreiben" onsubmit={(ev) => (ev.preventDefault(), void feld.speichere())}>
-      <textarea bind:value={feld.text} readonly={feld.speichert} rows="4" aria-label="Meine Notiz" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
+      <textarea bind:this={schreibkasten} bind:value={feld.text} readonly={feld.speichert} rows="4" aria-label="Meine Notiz" placeholder="Eigene Gedanken zu diesem Artikel"></textarea>
+      <Textverweis {bereich} feld={schreibkasten} text={feld.text} ontext={(t) => (feld.text = t)} />
       <div class="reihe">
         {#if z.schutz?.spieler}<label class="haken"><input type="checkbox" checked={!feld.fuerAdmin} onchange={(e) => (feld.fuerAdmin = !e.currentTarget.checked)} /> Nur für mich</label>{/if}
         <Knopf art="neben" type="submit" disabled={!feld.text.trim() || feld.speichert}>Notiz speichern</Knopf>
@@ -140,7 +123,7 @@
           {#if feld.offen === n.id}
             {@render schreibfeld()}
           {:else}
-            <p class="notiztext">{n.text}</p>
+            <p class="notiztext"><Notiztext {bereich} text={n.text} artikel={leseecken[bereich]?.artikel} /></p>
             <div class="reihe klein">
               <span class="leise">{new Date(n.geaendert).toLocaleDateString("de-DE")}{n.fuer_admin ? " · auch für die Spielleitung" : " · nur für mich"}</span>
               <Knopf art="still" onclick={() => oeffne(n.id)}>Ändern</Knopf>

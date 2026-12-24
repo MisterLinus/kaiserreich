@@ -96,7 +96,8 @@ Hintergründe mit dieser Markierung zeigt; leer heißt alle eingeschalteten.
 Mit `zufaellig = true` mischt die App die Hintergründe einmal beim Start
 und behält diese Reihenfolge bis zum nächsten Start; sonst gilt die
 Reihenfolge der Liste. Das gilt auch für den Bildschirmschoner, wenn er die
-Bilder des Hauptmenüs zeigt.
+Bilder des Hauptmenüs zeigt. Seit 0.5.1 sagt `musik_wiki`, ob die Musik auch
+im Wiki läuft.
 
 Heißt ein Arbeitsbereich ausgerechnet „hauptmenue“ und belegt den Ordner,
 weicht die App auf `hauptmenue-hintergruende` aus.
@@ -1211,7 +1212,12 @@ kanka1234567 = ["Der Bär"]
 [[ordner]]
 name = "Spielabend"
 voruebergehend = true             # lässt sich mit einem Klick auflösen
-artikel = ["kanka1234567"]
+artikel = ["kanka1234567"]        # in der festgelegten Reihenfolge
+
+[[ordner]]
+name = "Die Burg"
+in = "Spielabend"                 # seit 0.5.1: liegt in diesem Ordner; fehlt oben
+artikel = []
 
 [[notiz]]                         # beliebig viele je Artikel
 id = "q4w8e2r6t1y5u"               # feste Kennung, vergibt die App
@@ -1226,6 +1232,32 @@ geaendert = "2026-12-16T09:30:00Z"
 
 Gelöschte Artikel bleiben in der Datei stehen und erscheinen in der Lese-Ecke
 als „gelöschter Artikel“.
+
+Ordnernamen sind je Lese-Ecke eindeutig. Zeigt `in` auf sich selbst, im Kreis
+oder auf einen fehlenden Ordner, liegt der Ordner oben. Eine App vor 0.5.1
+verliert beim Speichern nur diese Ebenen, nie Ordner oder Artikel.
+
+Seit 0.5.2 stehen bei Spielern hier auch die eigenen Kommentare
+(`[[kommentar]]` mit `id`, `artikel`, `text`, `fassung`, `zeit` und `weg`). Beim
+Vereinen zweier Geräte gilt je Kommentar die höhere Fassung. Der Vermerk über
+einen gelöschten fällt nach 30 Tagen weg.
+
+## Postfach und Kommentare (0.5.2)
+
+- **Unterwegs:** Ein Kommentar ist ein verschlossenes Feedback mit
+  `art = "kommentar"`. Sein Text ist JSON mit `bereich`, `artikel`, `id`,
+  `fassung`, `text` und `weg`. Eine App vor 0.5.2 zeigt ihn als Feedback mit
+  diesem JSON.
+- **Bei der Spielleitung:** `<Arbeitsbereich>/kommentare/<id>.json`, eine Datei
+  je Kommentar mit der neuesten Fassung, `stand` (`wartet`, `freigegeben`,
+  `verdeckt`), `gelesen` und unter `freigabe` der Fassung, die Spieler sehen.
+  Von einem gelöschten bleibt ein Vermerk mit `weg = true` ohne Text, damit eine
+  verspätete ältere Fassung ihn nicht zurückbringt.
+- **Beim Spieler:** `<Arbeitsbereich>/kommentare/<Artikel>.json` aus dem
+  Spielerpaket: nur Freigegebenes, nur zu Artikeln, die er sieht, mit dem Namen
+  und ohne Kennung des Kontos. `eigen` markiert seine eigenen.
+- **Gelesene Notizen:** `postfach/<Prüfsumme>.json` im Datenordner, eine Datei je
+  Notiz. Gemerkt ist auch, welche Fassung gelesen wurde.
 
 ## Stammbäume
 
@@ -1498,6 +1530,12 @@ Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile
 ## Kaiserle (0.4.6)
 
 - `raetselplan.dat` im Arbeitsbereich, nur bei der Spielleitung: die Lösungen je Tag mindestens 90 Tage im Voraus, was schon dran war, ausgeschlossene Artikel (seit 0.4.7 mit `hakenzeit`, damit zwei Geräte ihre Haken vereinen) und der Schlüssel für die Ergebnisse. Fehlt die Datei, beginnt ein neuer Plan; eine beschädigte wird nie überschrieben.
+- `raetseltipps.dat` im Arbeitsbereich (0.5.5), nur bei der Spielleitung: je Artikel vier Tipps mit ihren Quellen (Artikel, Absatz, Prüfsumme) und der Zeit des Einlesens. Zwei Geräte vereinen sie je Artikel, das Neuere gilt. Im Plan und in `raetsel.dat` steht an einer Lösung `tipps`; bei den Spielern ohne Quellen. Ältere Apps überlesen das Feld.
+- Eine Tippdatei zum Einlesen ist JSON: `{"formatversion":1,"artikel":{"<Kennung>":{"tipps":[{"text":"…","quellen":[{"artikel":"<Kennung>","absatz":"<Absatzkennung>","pruefsumme":"<SHA-256, hex>"}]}]}}}`, genau vier Tipps, weitere Angaben sind erlaubt. Die Prüfsumme gilt dem Text des Absatzes bis zur nächsten Absatzkennung, Leerräume zu je einem Leerzeichen zusammengezogen, Ränder abgeschnitten.
+
+## Wiki-Texte (0.5.5)
+
+Der Ordner `Wiki-Texte` liegt neben dem Datenordner, gehört nicht dazu und wird nie eingelesen. Je Arbeitsbereich ein Unterordner, darin dieselben Pfade wie unter `artikel/`. Jede Datei beginnt mit einem YAML-Kopf (`kennung`, `titel`, `typ`, `geheim`, `geaendert`, bei möglichen Lösungen `kaiserle_tipps`: `fehlt`, `vollstaendig` oder `geaendert`). Unter `## Text` stehen die Absätze mit ihren Kennungen; offene sind unverändert, geheime einzeln in Marken gefasst. `.wiki-texte.json` nennt den Datenordner und jede Datei, die die App angelegt hat; nur diese löscht sie. Der Schalter steht beim Windows-Konto unter `Kaiserreich/wikitexte/`, nicht im Datenordner.
 - `raetsel.dat` im Arbeitsbereich, nur beim Spieler, kommt mit dem Abgleich oder dem Spielerpaket: die Tage mit ihren Hinweisen und die Angaben aller ratbaren Artikel, nur aus dem, was alle sehen dürfen.
 - `.app/raetsel/fassung-<Arbeitsbereich>.dat`, nur bei der Spielleitung: dieselbe Datei, bereitgelegt zum Versand.
 - `.app/raetsel/<Konto>.json`: was dieses Konto auf diesem Gerät gespielt hat, je Arbeitsbereich, Tag und Art, dazu Tage ohne Rätsel und der letzte Abgleich mit dem Server.

@@ -2,6 +2,7 @@
   // „Notizen der Spieler“ im Artikel (Schritt 12e), nur für die Spielleitung:
   // was Spieler zu diesem Artikel ohne „Nur für mich“ geschrieben haben.
   // Antworten kommen mit den Chaträumen.
+  import Notiztext from "./Notiztext.svelte";
   import { hoere, ladeCloudkonten, ladeKonten, type Spielercloud } from "../lib/kern";
 
   /** `frueher`: Kennungen von Artikeln, die in diesem aufgegangen sind. */
@@ -31,7 +32,7 @@
 
   const notizen = $derived(
     Object.entries(cloud)
-      .flatMap(([konto, c]) => c.notizen.filter((n) => n.bereich === bereich && (n.notiz.artikel === kennung || frueher.includes(n.notiz.artikel))).map((n) => ({ konto, notiz: n.notiz })))
+      .flatMap(([konto, c]) => c.notizen.filter((n) => n.bereich === bereich && (n.notiz.artikel === kennung || frueher.includes(n.notiz.artikel ?? ""))).map((n) => ({ konto, notiz: n.notiz })))
       .sort((a, b) => b.notiz.geaendert.localeCompare(a.notiz.geaendert)),
   );
   const zeit = (iso: string) => new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
@@ -44,7 +45,7 @@
       {#each notizen as { konto, notiz } (`${konto}-${notiz.id}`)}
         <li>
           <span class="kopf"><strong>{namen[konto] ?? "Ein Spieler"}</strong> <span class="leise klein">{zeit(notiz.geaendert)}</span></span>
-          <span class="text">{notiz.text}</span>
+          <span class="text"><Notiztext {bereich} text={notiz.text} /></span>
         </li>
       {/each}
     </ul>

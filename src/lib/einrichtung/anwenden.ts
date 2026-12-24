@@ -15,6 +15,8 @@ import {
   type Sicherungseinstellung,
   type Startseite,
 } from "../kern";
+import { bewegungVon } from "../../design/aussehen";
+import { alsBewegung } from "./katalog";
 import type { holeZustand } from "../zustand.svelte";
 
 type Zustand = ReturnType<typeof holeZustand>;
@@ -31,7 +33,10 @@ const SETZEN: Record<string, (z: Zustand, wert: unknown) => Promise<unknown>> = 
     await stelleSicherungEin({ ...stand.einstellung, ...alsObjekt(wert) } as Sicherungseinstellung);
   },
   "darstellung.aussehen": (z, wert) => aussehen(z, alsObjekt(wert) as Partial<Aussehen>),
-  "leistung.sparmodus": (z, wert) => aussehen(z, { sparmodus: wert === true }),
+  "leistung.sparmodus": async (z, wert) => {
+    const jetzt = (z.aussehen ?? (await ladeAussehen())).aussehen;
+    await aussehen(z, { sparmodus: false, gestaltung: { ...jetzt.gestaltung, bewegung: alsBewegung(wert) } });
+  },
   "updates.start": (_z, wert) => stelleUpdateEin(wert === true),
   "hinweise.dauer": async (z, wert) => {
     const neu = await setzeHinweisdauer(Number(wert));
@@ -66,7 +71,7 @@ export function jetzigerWert(z: Zustand, kennung: string): string | null {
     case "darstellung.aussehen":
       return a ? `${design[a.design] ?? a.design}, ${a.schriftgrad} %` : null;
     case "leistung.sparmodus":
-      return a ? (a.sparmodus ? "Sparmodus an" : "Sparmodus aus") : null;
+      return a ? { normal: "Normal", ruhig: "Ruhig", aus: "Aus" }[bewegungVon(a)] : null;
     case "fenster.modus":
       return { fenster: "Fenster", randlos: "Randlos", vollbild: "Vollbild" }[z.modus] ?? z.modus;
     case "allgemein.startseite":

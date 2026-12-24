@@ -128,6 +128,11 @@
         <div><dt>{h.name}</dt><dd>{h.wert}</dd></div>
       {/each}
     </dl>
+    {#if r.aus_artikel.length}
+      <ol class="spuren" aria-label="Hinweise aus dem Artikel">
+        {#each r.aus_artikel as spur, i (i)}<li>{spur}</li>{/each}
+      </ol>
+    {/if}
     {#if r.lage === "offen" && r.weitere > 0}
       <p class="leise klein mitte">Nach jedem falschen Tipp kommt ein Hinweis dazu, {r.weitere === 1 ? "einer fehlt" : `${r.weitere} fehlen`} noch.</p>
     {/if}
@@ -302,6 +307,29 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     gap: var(--abstand-2);
+  }
+  .spuren {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: spur;
+  }
+  .spuren li {
+    display: grid;
+    grid-template-columns: 1.4rem 1fr;
+    padding: var(--abstand-2) var(--abstand-3);
+    border-left: 3px solid var(--akzent);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-2);
+    counter-increment: spur;
+    overflow-wrap: anywhere;
+  }
+  .spuren li::before {
+    content: counter(spur) ".";
+    color: var(--text-leise);
   }
   .hinweise > div,
   .tipps dl > div {

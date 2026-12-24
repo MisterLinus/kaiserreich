@@ -15,6 +15,8 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeKivorlagen: vi.fn(),
   waehleKifigurbild: vi.fn(),
   entferneKifigurbild: vi.fn(),
+  waehleKifigurdatei: vi.fn(),
+  liesKifigurEin: vi.fn(),
   ladeKiakte: vi.fn(),
   ladeKiuebersicht: vi.fn(),
 }));
@@ -79,9 +81,9 @@ beforeEach(() => {
 });
 
 describe("Figur bearbeiten", () => {
-  it("sagt, dass Claude nichts davon bekommt, und zeigt ohne eigenen Namen den des Profils", async () => {
+  it("sagt, was Claude davon bekommt, und zeigt ohne eigenen Namen den des Profils", async () => {
     await zeige();
-    screen.getByText("Die Figur ändert nur, wie die App mit dir spricht. Claude bekommt davon nichts.");
+    screen.getByText("Die Figur ändert nur, wie die App mit dir spricht. In einen Auftrag geht nichts davon, und keine Prüfung hängt daran. Schreibt Claude die Reaktionen, bekommt Claude nach dem fertigen Bericht Name, Beschreibung und Beispiele der Figur.");
     within(vorschau()).getByText("Wiki-Lektor");
     within(vorschau()).getByText("Was soll ich prüfen?");
     expect(vorschau().querySelector("[data-emblem=feder]")).not.toBeNull();
@@ -112,7 +114,7 @@ describe("Figur bearbeiten", () => {
       ...fremd.profil,
       figur: {
         ...fremd.profil.figur, name: "Frau Tinte", emblem: "buch", farbe: "#aa3355", tonfall: "herzlich", ausfuehrlichkeit: "ausfuehrlich",
-        begruessungen: ["Guten Tag!", "Womit fangen wir an?"], reaktionen: { fertig: "{anzahl} Funde zu {artikel}." }, persoenlichkeit: "Streng.",
+        begruessungen: ["Guten Tag!", "Womit fangen wir an?"], reaktionen: {}, sprueche: { fertig: ["{anzahl} Funde zu {artikel}."] }, persoenlichkeit: "Streng.",
       },
     });
     await waitFor(() => expect(z.notiz).toBe("Die Figur ist gespeichert."));
@@ -145,7 +147,7 @@ describe("Figur bearbeiten", () => {
     expect(ungespeichert.offen()).toEqual([]);
     await schreibe(/^Begrüßungen/, Array(21).fill("Hallo").join("\n"));
     await fireEvent.click(knopf("Figur speichern"));
-    await screen.findByText(/Mehr als 20 Begrüßungen gehen nicht\./);
+    await screen.findByText(/Mehr als 20 Sprüche gehen nicht\./);
     expect(kern.speichereKiprofil).toHaveBeenCalledOnce();
   });
 
@@ -186,10 +188,10 @@ describe("Bilder der Figur", () => {
     await zeige();
     await schreibe("Name der Figur", "Frau Tinte");
     await schreibe("Name", "Mein Lektor");
-    await fireEvent.click(knopf("Porträt wählen …"));
-    await waitFor(() => expect(knopf("Porträt wählen …").disabled, "abgebrochen").toBe(false));
+    await fireEvent.click(knopf("Grundbild wählen …"));
+    await waitFor(() => expect(knopf("Grundbild wählen …").disabled, "abgebrochen").toBe(false));
     expect(vorschau().querySelector("img")).toBeNull();
-    await fireEvent.click(knopf("Porträt wählen …"));
+    await fireEvent.click(knopf("Grundbild wählen …"));
     await waitFor(() => expect(vorschau().querySelector("img")?.getAttribute("src")).toBe("bild:C:/ki/bild00000001.png"));
     expect(kern.waehleKifigurbild).toHaveBeenLastCalledWith("wiki-lektor", "portraet");
     expect([feld("Name der Figur").value, feld("Name").value]).toEqual(["Frau Tinte", "Mein Lektor"]);
@@ -204,31 +206,31 @@ describe("Bilder der Figur", () => {
     liefere(mitBild());
     vi.mocked(kern.entferneKifigurbild).mockResolvedValue(lektor({}, { geaendert: true }));
     await zeige();
-    await fireEvent.click(knopf("Porträt entfernen"));
+    await fireEvent.click(knopf("Grundbild entfernen"));
     await waitFor(() => expect(vorschau().querySelector("img")).toBeNull());
     expect(kern.entferneKifigurbild).toHaveBeenCalledExactlyOnceWith("wiki-lektor", "portraet");
-    expect(screen.queryByRole("button", { name: "Porträt entfernen" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(knopf("Porträt wählen …")));
+    expect(screen.queryByRole("button", { name: "Grundbild entfernen" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(knopf("Grundbild wählen …")));
   });
 
   it("zeigt das Emblem und einen Hinweis, wenn sich ein Bild nicht laden lässt", async () => {
     const beide = { portraet: "bild00000001.png", hintergrund: "bild00000002.png" };
     liefere(lektor(beide, { portraet_pfad: "C:/ki/bild00000001.png", hintergrund_pfad: "C:/ki/bild00000002.png" }));
     const erste = await zeige();
-    screen.getByText("Das Emblem steht nur da, wenn es kein Porträt gibt.");
+    screen.getByText("Das Emblem steht nur da, wenn es kein Bild gibt.");
     expect(screen.queryByText(/lässt sich nicht zeigen/)).toBeNull();
     for (const b of [...vorschau().querySelectorAll("img")]) await fireEvent.error(b);
     expect(vorschau().querySelector("img")).toBeNull();
     expect(vorschau().querySelector("[data-emblem=feder]")).not.toBeNull();
-    screen.getByText(/Das Porträt lässt sich nicht zeigen\./);
+    screen.getByText(/Das Grundbild lässt sich nicht zeigen\./);
     screen.getByText(/Der Hintergrund lässt sich nicht zeigen\./);
     expect(screen.queryByText(/Das Emblem steht nur da/)).toBeNull();
     erste.unmount();
     // Fehlt die Datei, liefert der Kern keinen Pfad. Entfernen geht trotzdem.
     liefere(lektor({ portraet: "bild00000001.png" }));
     await zeige();
-    screen.getByText(/Das Porträt lässt sich nicht zeigen\./);
-    knopf("Porträt entfernen");
+    screen.getByText(/Das Grundbild lässt sich nicht zeigen\./);
+    knopf("Grundbild entfernen");
     expect(screen.queryByRole("button", { name: "Hintergrund entfernen" })).toBeNull();
   });
 
@@ -249,7 +251,7 @@ describe("Zwei Fenster mit demselben Profil", () => {
   };
   const gespeichert = () => {
     const { name, modell, verwandte, figur: f } = zuletzt();
-    return [name, modell, verwandte, f.name, f.farbe, f.reaktionen];
+    return [name, modell, verwandte, f.name, f.farbe, Object.keys(f.reaktionen).length ? f.reaktionen : f.sprueche];
   };
 
   it("„Figur speichern“ schreibt nur, was hier geändert ist", async () => {
@@ -259,7 +261,7 @@ describe("Zwei Fenster mit demselben Profil", () => {
     nebenan();
     await fireEvent.click(knopf("Figur speichern"));
     await waitFor(() => expect(kern.speichereKiprofil).toHaveBeenCalledOnce());
-    expect(gespeichert()).toEqual(["Wiki-Lektor", "claude-haiku-5-5", 3, "Frau Tinte", "#112233", { fertig: "Von nebenan.", nichts_gefunden: "Nichts dabei." }]);
+    expect(gespeichert()).toEqual(["Wiki-Lektor", "claude-haiku-5-5", 3, "Frau Tinte", "#112233", { fertig: ["Von nebenan."], nichts_gefunden: ["Nichts dabei."] }]);
     await waitFor(() => expect(farbe().value).toBe("#112233"));
   });
 
@@ -284,7 +286,7 @@ describe("Zwei Fenster mit demselben Profil", () => {
     expect([feld("Name der Figur").value, feld("Name").value, feld("Bericht fertig").value]).toEqual(["Frau Tinte", "Mein Lektor", "Von nebenan."]);
     await fireEvent.click(knopf("Figur speichern"));
     await waitFor(() => expect(kern.speichereKiprofil).toHaveBeenCalledOnce());
-    expect(gespeichert()).toEqual(["Wiki-Lektor", "claude-haiku-5-5", 3, "Frau Tinte", "#112233", { fertig: "Von nebenan." }]);
+    expect(gespeichert()).toEqual(["Wiki-Lektor", "claude-haiku-5-5", 3, "Frau Tinte", "#112233", { fertig: ["Von nebenan."] }]);
     await fireEvent.click(knopf("Speichern"));
     await waitFor(() => expect(gespeichert().slice(0, 4)).toEqual(["Mein Lektor", "claude-haiku-5-5", 3, "Frau Tinte"]));
   });
@@ -361,7 +363,7 @@ it("reicht vom Bearbeiten bis in Übersicht und Bericht, und „Auf Standard zur
   });
 
   let seite = await zeige();
-  await fireEvent.click(knopf("Porträt wählen …"));
+  await fireEvent.click(knopf("Grundbild wählen …"));
   await waitFor(() => expect(vorschau().querySelector("img")).not.toBeNull());
   await schreibe("Name der Figur", "Frau Tinte");
   await fireEvent.input(farbe(), { target: { value: "#aa3355" } });
@@ -391,4 +393,38 @@ it("reicht vom Bearbeiten bis in Übersicht und Bericht, und „Auf Standard zur
   await screen.findByText("Diesmal habe ich nichts für dich.");
   expect(seite.container.querySelector(".figur [data-emblem=feder]")).not.toBeNull();
   expect(seite.container.querySelector(".figur img")).toBeNull();
+});
+
+describe("Figur aus Datei (0.5.6)", () => {
+  const datei: Awaited<ReturnType<typeof kern.waehleKifigurdatei>> = { pfad: "C:/t/tinka.zip", pruefwert: "aa", profil: "bildarchivar", name: "Tinka", persoenlichkeit: "", grundbild: true, hintergrund: false, mimiken: ["fertig"], sprueche: { fertig: 3, angenommen: 2 } };
+
+  it("zeigt erst, was darin ist, und schreibt nur auf Knopfdruck", async () => {
+    vi.mocked(kern.waehleKifigurdatei).mockResolvedValue(datei);
+    vi.mocked(kern.liesKifigurEin).mockResolvedValue({ anzeige: lektor({ name: "Tinka" }, { geaendert: true }), dazu: null });
+    const { z } = await zeige();
+    await fireEvent.click(knopf("Figur aus Datei …"));
+    const kasten = within(await screen.findByRole("group", { name: "Tinka einlesen?" }));
+    kasten.getByText("5 Sprüche zu 2 Lagen");
+    kasten.getByText(/für ein anderes Profil gedacht/);
+    expect(kasten.getByText(/Ohne eigenes Bild:/).textContent).not.toContain("Bericht fertig");
+    expect(kern.liesKifigurEin).not.toHaveBeenCalled();
+    await fireEvent.click(kasten.getByRole("button", { name: "Ganze Figur ersetzen" }));
+    expect(kern.liesKifigurEin).toHaveBeenCalledExactlyOnceWith("wiki-lektor", datei, false);
+    await waitFor(() => expect(z.notiz).toBe("Tinka ist eingelesen."));
+    await waitFor(() => expect(feld("Name der Figur").value).toBe("Tinka"));
+    expect(screen.queryByRole("group", { name: "Tinka einlesen?" })).toBeNull();
+  });
+
+  it("nimmt nur Sprüche dazu, ohne Angefangenes zu verwerfen, und zeigt einen Grund", async () => {
+    vi.mocked(kern.waehleKifigurdatei).mockResolvedValue(datei);
+    vi.mocked(kern.liesKifigurEin).mockRejectedValueOnce("Die Datei hat sich seit der Vorschau geändert.").mockResolvedValue({ anzeige: lektor(), dazu: 4 });
+    const { z } = await zeige();
+    await schreibe("Name der Figur", "Frau Tinte");
+    await fireEvent.click(knopf("Figur aus Datei …"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Nur neue Sprüche dazunehmen" }));
+    await screen.findByText(/seit der Vorschau geändert/);
+    await fireEvent.click(knopf("Nur neue Sprüche dazunehmen"));
+    await waitFor(() => expect(z.notiz).toBe("4 neue Sprüche sind dazugekommen."));
+    expect(feld("Name der Figur").value).toBe("Frau Tinte");
+  });
 });

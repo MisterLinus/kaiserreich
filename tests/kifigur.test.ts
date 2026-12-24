@@ -22,7 +22,7 @@ import { gemerkt } from "../src/ansichten/ki/entwurf.svelte";
 import Emblem from "../src/design/Emblem.svelte";
 import * as kern from "../src/lib/kern";
 import type { Kiakte, Kiaktenansicht, Kibericht, Kibildvorschlag, Kiemblem, Kiereignis, Kifigur, Kifund, Kiprofilanzeige, Kivorschlag } from "../src/lib/kern";
-import { begruessung, berichtsereignis, figurname, reaktion, SAETZE, satz } from "../src/lib/kifigur";
+import { begruessung, berichtsereignis, berichtslage, berichtsspruch, figurname, grusslage, LAGENLISTE, mimik, mitVorrat, probespruch, reaktion, SAETZE, satz, spruch, vergissZettel } from "../src/lib/kifigur";
 import { kiseite } from "../src/lib/wiki.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
 import Seite from "../src/seiten/Seite.svelte";
@@ -170,14 +170,14 @@ describe("Ereignisse", () => {
     const v = (nr: number) => ({ was: "vorschlag", nr }) as const;
     const b = { was: "bild", nr: 1 } as const;
     for (const p of [f, v(1), v(2), v(3), b, v(8)]) expect(reaktion(stand(), p)).toBeNull();
-    expect(reaktion(stand({}, {}, {}, lage(1)), v(1))).toEqual({ ereignis: "angenommen", was: "fund", nr: 1 });
+    expect(reaktion(stand({}, {}, {}, lage(1)), v(1))).toMatchObject({ ereignis: "angenommen", was: "fund", nr: 1 });
     expect(reaktion(stand({}, {}, {}, lage(1)), v(2)), "ein anderer Vorschlag").toBeNull();
-    expect(reaktion(stand({}, {}, {}, lage(3)), v(3)), "ein Vorschlag zu einem Fund, den es nicht gibt").toEqual({ ereignis: "angenommen", was: "lose", nr: 3 });
-    expect(reaktion(stand({ bescheid: "beabsichtigt" }), f)).toEqual({ ereignis: "abgelehnt", was: "fund", nr: 1 });
-    expect(reaktion(stand({ bescheid: "entschieden" }), f)).toEqual({ ereignis: "abgelehnt", was: "fund", nr: 1 });
-    expect(reaktion(stand({}, { bescheid: "nicht_wichtig" }), v(2))).toEqual({ ereignis: "abgelehnt", was: "lose", nr: 2 });
-    expect(reaktion(stand({}, {}, { bescheid: "entschieden" }), b), "so heißt angenommen bei Bildern").toEqual({ ereignis: "angenommen", was: "bild", nr: 1 });
-    expect(reaktion(stand({}, {}, { bescheid: "falsch_verstanden" }), b)).toEqual({ ereignis: "abgelehnt", was: "bild", nr: 1 });
+    expect(reaktion(stand({}, {}, {}, lage(3)), v(3)), "ein Vorschlag zu einem Fund, den es nicht gibt").toMatchObject({ ereignis: "angenommen", was: "lose", nr: 3 });
+    expect(reaktion(stand({ bescheid: "beabsichtigt" }), f)).toMatchObject({ ereignis: "abgelehnt", was: "fund", nr: 1 });
+    expect(reaktion(stand({ bescheid: "entschieden" }), f)).toMatchObject({ ereignis: "abgelehnt", was: "fund", nr: 1 });
+    expect(reaktion(stand({}, { bescheid: "nicht_wichtig" }), v(2))).toMatchObject({ ereignis: "abgelehnt", was: "lose", nr: 2 });
+    expect(reaktion(stand({}, {}, { bescheid: "entschieden" }), b), "so heißt angenommen bei Bildern").toMatchObject({ ereignis: "angenommen", was: "bild", nr: 1 });
+    expect(reaktion(stand({}, {}, { bescheid: "falsch_verstanden" }), b)).toMatchObject({ ereignis: "abgelehnt", was: "bild", nr: 1 });
     expect(reaktion(stand({ bescheid: "zurueckgestellt" }), f), "Später ist keine Antwort").toBeNull();
   });
 });
@@ -444,4 +444,119 @@ it("zeigt Spielern keine Figur und fragt gar nicht erst danach", async () => {
     unmount();
   }
   expect(kern.ladeKiprofile).not.toHaveBeenCalled();
+});
+
+// ---------- 0.5.6: Bilder und mehrere Sprüche je Lage ----------
+
+describe("Lagen (0.5.6)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vergissZettel();
+  });
+  const drei = { ...alles, sprueche: { widerspruch: ["Eins.", "Zwei.", "Drei."], fertig: ["Fertig."], abgelehnt: ["Nein."] } };
+
+  it("sind dieselben wie im Kern", async () => {
+    const { default: kernquelle } = await import("../kern/src/ki/profile.rs?raw");
+    const liste = /pub const LAGEN: \[&str; 16\] = \[([^\]]+)\]/.exec(kernquelle)![1];
+    expect([...liste.matchAll(/"(\w+)"/g)].map((m) => m[1])).toEqual(LAGENLISTE);
+  });
+
+  it("liest die App aus dem Bericht ab", () => {
+    const mit = (...stufen: Kifund["stufe"][]) => ansicht({ funde: stufen.map((stufe, i) => fund(i + 1, { stufe })) });
+    expect(berichtslage(mit("widerspruch", "widerspruch", "widerspruch", "hinweis"), false)).toBe("viele_widersprueche");
+    expect(berichtslage(mit("hinweis", "widerspruch"), false)).toBe("widerspruch");
+    expect(berichtslage(mit("hinweis", "unklar"), false)).toBe("unklar");
+    expect(berichtslage(mit("hinweis"), false)).toBe("hinweis");
+    expect(berichtslage(mit(), false), "etwa ein Vorschlag ohne Fund").toBe("fertig");
+    expect(berichtslage(mit(), true)).toBe("nichts_gefunden");
+    expect(berichtslage(ansicht(null, { stand: "begonnen" }), false, true)).toBe("eigener_artikel");
+    const nein = (bescheid: Kifund["bescheid"]) => reaktion(ansicht({ funde: [fund(1, { bescheid })] }), { was: "fund", nr: 1 })?.lage;
+    expect([nein("falsch_verstanden"), nein("aendere_selbst"), nein("nicht_wichtig")]).toEqual(["falsch_verstanden", "aendere_selbst", "abgelehnt"]);
+    expect([grusslage(new Date(2026, 0, 1, 3)), grusslage(new Date(2026, 0, 1, 5))]).toEqual(["nach_mitternacht", "begruessung"]);
+  });
+
+  it("wiederholt keinen Spruch, bevor alle dran waren, auch nach einem Neustart", () => {
+    const p = profil(drei);
+    const runde = [1, 2, 3].map((n) => {
+      vergissZettel();
+      return spruch(p, "widerspruch", {}, `a${n}/bericht`);
+    });
+    expect([...runde].sort()).toEqual(["Drei.", "Eins.", "Zwei."]);
+    expect(spruch(p, "widerspruch", {}, "a4/bericht", () => 0), "nicht zweimal hintereinander").not.toBe(runde[2]);
+    vergissZettel();
+    expect(spruch(p, "widerspruch", {}, "a1/bericht"), "ein gelesener Bericht behält seinen").toBe(runde[0]);
+    expect(localStorage.getItem("kaiserreich.figursprueche"), "kein Text im offenen Speicher").not.toMatch(/Eins|Zwei|Drei/);
+  });
+
+  it("nimmt ohne eigenen Spruch oder Wert den nächsten, nie einen halben Satz", () => {
+    const p = profil(drei);
+    expect(spruch(p, "unklar", {}, "x")).toBe("Fertig.");
+    expect(spruch(p, "dritte_ablehnung", {}, "x")).toBe("Nein.");
+    expect(spruch(p, "angenommen", {}, "x")).toBe(SAETZE.sachlich.angenommen);
+    expect(spruch(p, "begruessung", {}, "x")).toBeNull();
+    expect(spruch(profil({ sprueche: { hinweis: ["{anzahl} Hinweise."] }, reaktionen: { fertig: "Mein Satz." } }), "hinweis", {}, "x")).toBe("Mein Satz.");
+    expect(spruch(profil({ ...drei, ausfuehrlichkeit: "normal" }), "abgelehnt", {}, "x")).toBeNull();
+    expect(probespruch(p, "widerspruch", 4, {})).toBe("Zwei.");
+  });
+
+  it("zeigt ohne eigenes Bild das Grundbild", () => {
+    const a = { portraet_pfad: "grund.png", mimik_pfade: { abgelehnt: "nein.png", fertig: "fertig.png" } };
+    expect(mimik(a, "abgelehnt")).toBe("nein.png");
+    expect(mimik(a, "dritte_ablehnung")).toBe("nein.png");
+    expect(mimik(a, "widerspruch")).toBe("grund.png");
+    expect(mimik(a, "abgelehnt", ["nein.png"])).toBe("grund.png");
+    expect(mimik({ portraet_pfad: null }, "fertig")).toBeNull();
+  });
+});
+
+describe("Reaktionen von Claude (0.5.6)", () => {
+  const eva = { ...alles, name: "Eva", sprueche: { widerspruch: ["Fest."], abgelehnt: ["Fest nein."] } };
+  const reaktionen = { bericht: "Neu und fertig!", punkte: [{ was: "fund" as const, nr: 1, saetze: { abgelehnt: "Neu nein." } }] };
+  const sage = (a: Kiaktenansicht, wo: Parameters<typeof berichtsspruch>[3] = "bericht", wartet = true) => berichtsspruch(profil(eva), a, wo === "bericht" ? "widerspruch" : "abgelehnt", wo, {}, wartet);
+  const mit = (rest: Partial<Kiaktenansicht> = {}) => ansicht({ funde: [fund(1), fund(2)] }, {}, rest);
+  beforeEach(() => {
+    localStorage.clear();
+    vergissZettel();
+  });
+
+  it("gehen vor, fehlende ersetzt ein fester Spruch", () => {
+    expect(sage(mit({ reaktionen }))).toBe("Neu und fertig!");
+    expect(sage(mit({ reaktionen }), { was: "fund", nr: 1 })).toBe("Neu nein.");
+    expect(sage(mit({ reaktionen }), { was: "fund", nr: 2 })).toBe("Fest nein.");
+    expect(berichtsspruch(profil({ ...eva, ausfuehrlichkeit: "knapp" }), mit({ reaktionen }), "widerspruch", "bericht", {}, true)).toBeNull();
+  });
+
+  it("lassen nur den Satz zum Bericht warten, und was einmal fest dasteht, bleibt", () => {
+    expect(sage(mit({ reagiert: true }))).toBe("…");
+    expect(sage(mit({ reagiert: true }), { was: "fund", nr: 1 })).toBe("Fest nein.");
+    expect(sage(mit({ reagiert: true }), "bericht", false)).toBe("Fest.");
+    // Die späte Antwort ändert beides nicht mehr.
+    expect(sage(mit({ reaktionen }))).toBe("Fest.");
+    expect(sage(mit({ reaktionen }), { was: "fund", nr: 1 })).toBe("Fest nein.");
+  });
+
+  it("geben im Bericht nach zehn Sekunden auf", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.parse("2026-12-23T08:01:02Z") });
+    try {
+      mitFigur(eva);
+      vi.mocked(kern.ladeKiakte).mockResolvedValue(mit({ reagiert: true }));
+      const { container } = zeige("bericht-akte00001");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(karte(container)).toBe("Eva…");
+      expect(screen.getByRole("heading", { name: /Fund Nummer 1/ })).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(7_800);
+      expect(karte(container)).toBe("Eva…");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(karte(container)).toBe("EvaFest.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("füllen den Vorrat an Begrüßungen, ohne das Profil zu ändern", () => {
+    const a = anzeige({ begruessungen: ["Hallo."] }, { vorrat: { begruessungen: ["Na?"], gestartet: ["Los."] } });
+    expect(mitVorrat(a).figur.begruessungen).toEqual(["Hallo.", "Na?"]);
+    expect(mitVorrat(a).figur.sprueche).toEqual({ gestartet: ["Los."] });
+    expect(a.profil.figur.begruessungen).toEqual(["Hallo."]);
+  });
 });

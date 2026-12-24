@@ -57,7 +57,7 @@
   <Einstellungsrahmen titel="Wiki-Einstellungen">
   {#snippet kopf()}
   <p class="leise">
-    Für den Arbeitsbereich „{bereich.name}“. Änderungen gelten sofort.{#if !z.darfVerwalten}
+    Für den Arbeitsbereich „{bereich.name}“. Änderungen gelten sofort.{" "}{#if !z.darfVerwalten}
       Was du hier einstellst, gilt nur auf diesem Gerät.{/if}
   </p>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}

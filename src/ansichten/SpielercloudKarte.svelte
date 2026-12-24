@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lesbar } from "../lib/notiztext";
   // Feed und Notizen der Spieler (Schritt 12e). Der Feed zeigt nur, dass
   // etwas geschah, nie einen Inhalt. Die Notizen sind die, die ein Spieler
   // ohne „Nur für mich“ geschrieben hat; „Nur für mich“ kommt nie hierher.
@@ -96,7 +97,7 @@
             {/if}
             <span class="leise klein">{zeit(Date.parse(n.notiz.geaendert) / 1000)}</span>
           </span>
-          <span class="text">{n.notiz.text}</span>
+          <span class="text">{lesbar(n.notiz.text)}</span>
         </li>
       {/each}
     </ul>

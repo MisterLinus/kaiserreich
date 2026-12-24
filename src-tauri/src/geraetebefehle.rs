@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
-use kaiserreich_kern::geraete::{self, Angewandt, Bund, Ersetzt, Geraeteschluessel, Konflikt, Wache};
+use kaiserreich_kern::geraete::{AlterOrdner, Ordneruebernahme, self, Angewandt, Bund, Ersetzt, Geraeteschluessel, Konflikt, Wache};
 use kaiserreich_kern::ki::ordner::ist_verwaltung;
 use kaiserreich_kern::krypto::{Kosten, Schluessel};
 use serde::{Deserialize, Serialize};
@@ -205,7 +205,7 @@ fn lage(zustand: &Zustand) -> Result<Lage, String> {
     };
     let zugang = match daten.dienstzugang() {
         Ok(Some(z)) => z,
-        _ => return Err("Der Abgleich braucht einen verbundenen Server (Einstellungen › Server).".into()),
+        _ => return Err("Der Abgleich braucht einen verbundenen Server (Einstellungen › Server und Geräte).".into()),
     };
     Ok(Lage { fern: Fern::neu(&zugang.adresse), daten, zugang, haupt: anmeldung.schluessel, wache })
 }
@@ -229,7 +229,11 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             None => Bund::default(),
             Some(t) => gs.oeffne_bund(t).ok_or_else(|| Fehler::Dienst { grund: FREMDER_SCHLUESSEL.into() })?,
         };
-        let plan = l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund, &l.wache)?;
+        let plan = match l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund, &l.wache) {
+            // Beim Planen wurde ein Arbeitsbereich umbenannt oder gelöscht.
+            Err(Fehler::TeilGeaendert(_)) => continue,
+            r => r?,
+        };
         aus.zu_gross = plan.zu_gross.clone();
         aus.unlesbar = plan.unlesbar.clone();
 
@@ -251,11 +255,9 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             schritt(fertig, gesamt);
             teil
         })?;
-        aus.angewandt.geholt.extend(ergebnis.geholt);
-        aus.angewandt.geloescht.extend(ergebnis.geloescht);
-        aus.angewandt.konflikte.extend(ergebnis.konflikte);
-        aus.angewandt.ersetzt += ergebnis.ersetzt;
-        if ergebnis.neu_planen {
+        let neu_planen = ergebnis.neu_planen;
+        aus.angewandt.nimm_dazu(ergebnis);
+        if neu_planen {
             // Hier steht jetzt eine Fassung, die der Plan nicht kennt.
             continue;
         }
@@ -282,6 +284,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             fertig += 1;
             schritt(fertig, gesamt);
         }
+        l.daten.merke_unterwegs(&plan)?;
         let koerper = json!({ "basis": f.version, "teile": plan.neu.teile(), "bund": gs.versiegle_bund(&plan.neu) });
         let b2 = b.clone();
         let (s, t) = l.netz(move |f, _| f.rufe_roh("PUT", "/admin/geraete/bund", b2, Some(koerper)))?;
@@ -385,10 +388,7 @@ pub(crate) fn bringe_auf_stand(zustand: &Zustand) -> Result<Option<u64>, Fehler>
     let Ok(Some(a)) = ergebnis else {
         return Err(Fehler::GeraeteZuerst);
     };
-    neu.geholt.extend(a.angewandt.geholt);
-    neu.geloescht.extend(a.angewandt.geloescht);
-    neu.konflikte.extend(a.angewandt.konflikte);
-    neu.ersetzt += a.angewandt.ersetzt;
+    neu.nimm_dazu(a.angewandt);
     Ok(Some(g.fremdes))
 }
 
@@ -517,11 +517,12 @@ fn nur_ki(x: &Angewandt) -> bool {
 /// auf ihn gewartet hat.
 fn nach_dem_abgleich(app: &AppHandle, x: &Angewandt) {
     let zustand = app.state::<Zustand>();
-    let neues = !x.geholt.is_empty() || !x.geloescht.is_empty();
+    let neues = !x.geholt.is_empty() || !x.geloescht.is_empty() || !x.umgezogen.is_empty();
     if neues {
         melde(app, "arbeitsbereiche", "app", ());
+        crate::feedbackbefehle::melde_zahl(app, &zustand);
     }
-    if !x.konflikte.is_empty() || x.ersetzt > 0 {
+    if !x.konflikte.is_empty() || x.ersetzt > 0 || !x.nachzuegler.is_empty() {
         melde(app, "geraetekonflikte", "app", x.clone());
     }
     melde(app, "geraete", "app", ansicht(&zustand));
@@ -755,6 +756,32 @@ pub(crate) fn geraete_ersetzt_zurueck(app: AppHandle, zustand: State<'_, Zustand
     }
     melde(&app, "geraete", "app", ansicht(&zustand));
     Ok(())
+}
+
+/// Ordner mit Artikeln, die kein Arbeitsbereich zeigt (0.5.2).
+#[tauri::command(async)]
+pub(crate) fn alte_ordner(zustand: State<'_, Zustand>) -> Result<Vec<AlterOrdner>, Fehler> {
+    zustand.datenordner()?.verwaiste_ordner()
+}
+
+/// Was beim Übernehmen geschähe. Ändert nichts.
+#[tauri::command(async)]
+pub(crate) fn alter_ordner_vorschau(zustand: State<'_, Zustand>, ordner: String, bereich: String) -> Result<Ordneruebernahme, Fehler> {
+    zustand.datenordner()?.uebernimm_alten_ordner(&ordner, &bereich, None)
+}
+
+/// Übernimmt einen alten Ordner, nach einer Sicherung.
+#[tauri::command(async)]
+pub(crate) fn alter_ordner_uebernehmen(app: AppHandle, zustand: State<'_, Zustand>, ordner: String, bereich: String) -> Result<Ordneruebernahme, Fehler> {
+    let u = {
+        let _abgleich = halte_abgleich_an(&zustand);
+        crate::sichere(&zustand, kaiserreich_kern::sicherung::Anlass::Vorher)?;
+        let _schreiben = sperre(&zustand.schreibsperre);
+        zustand.datenordner()?.uebernimm_alten_ordner(&ordner, &bereich, Some(crate::geraet::jetzt()))?
+    };
+    melde(&app, "arbeitsbereiche", "app", ());
+    melde(&app, "geraete", "app", ansicht(&zustand));
+    Ok(u)
 }
 
 #[tauri::command]

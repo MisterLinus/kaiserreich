@@ -58,7 +58,25 @@ impl Wiki<'_> {
             return Ok(Some(format!("# {}: Beiträge\n\n{geheim}{text}\n", artikel.kopf.titel)));
         }
         let mut genannt = HashSet::new();
-        let kopf = self.kopfteil(&artikel, einst, &mut genannt, true);
+        let mut aus = self.kopf_als_text(&artikel, einst, &mut genannt, false)?;
+        let text = self.ki_text(&artikel, haupt, true, &mut genannt);
+        if !text.is_empty() {
+            aus.push_str(&format!("\n## Text\n\n{text}\n"));
+        }
+        Ok(Some(aus))
+    }
+
+    /// Alles über dem Text, mit Marken an Geheimem, immer in derselben
+    /// Reihenfolge: für den Ordner „Wiki-Texte“ (0.5.5).
+    pub(crate) fn ki_kopf(&self, artikel: &Artikel, einst: &Wikieinstellungen) -> Ergebnis<String> {
+        self.kopf_als_text(artikel, einst, &mut HashSet::new(), true)
+    }
+
+    fn kopf_als_text(&self, artikel: &Artikel, einst: &Wikieinstellungen, genannt: &mut HashSet<String>, sortiert: bool) -> Ergebnis<String> {
+        let mut kopf = self.kopfteil(artikel, einst, genannt, true);
+        if sortiert {
+            kopf.beziehungen.sort();
+        }
         let mut aus = format!("# {}\n\n", artikel.kopf.titel);
         if artikel.kopf.sicht != Sicht::Alle {
             aus.push_str(&format!("{GEHEIM} Der ganze Artikel ist nur für die Spielleitung.\n\n"));
@@ -70,15 +88,10 @@ impl Wiki<'_> {
                 aus.push_str(&format!("\n## {titel}\n\n{}", zeilen(liste)));
             }
         }
-
         if artikel.kopf.stammbaum.is_some() {
-            aus.push_str(&self.ki_stammbaum(kennung)?);
+            aus.push_str(&self.ki_stammbaum(artikel.kopf.id.als_str())?);
         }
-        let text = self.ki_text(&artikel, haupt, true, &mut genannt);
-        if !text.is_empty() {
-            aus.push_str(&format!("\n## Text\n\n{text}\n"));
-        }
-        Ok(Some(aus))
+        Ok(aus)
     }
 
     /// Die Angaben eines Artikels für einen Auftrag an die KI: je Angabe eine

@@ -65,7 +65,7 @@
               <button type="button" role="menuitem" onclick={() => waehle(() => z.zeigeAls({ art: "gruppe", kennung: g.kennung }))}>Gruppe {g.name}</button>
             {/each}
           {:else if freigabeliste.geladen}
-            <p class="leise">Spieler und Gruppen legst du unter Einstellungen › Spielerkonten an.</p>
+            <p class="leise">Spieler und Gruppen legst du unter Einstellungen › Spieler an.</p>
           {/if}
         {/if}
       </div>

@@ -398,3 +398,11 @@ export function fangeLinks(rahmen: HTMLIFrameElement, artikel: (kennung: string)
     return null;
   }) as typeof window.open;
 }
+
+/** Woran sich erkennen lässt, ob eine Datei noch dieselbe ist (FNV-1a über alle Bytes, dazu die Länge). */
+export function abdruck(daten: ArrayBuffer): string {
+  let h = 0x811c9dc5;
+  const bytes = new Uint8Array(daten);
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
+  return `${bytes.length}:${h >>> 0}`;
+}

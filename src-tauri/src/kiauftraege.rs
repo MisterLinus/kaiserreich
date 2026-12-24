@@ -28,6 +28,7 @@ use kaiserreich_kern::ki::ordner::{self, Kiordner};
 use kaiserreich_kern::ki::plan::{self, Grenzen, Plan, Vorschau, Welt};
 use kaiserreich_kern::ki::preise::in_dollar;
 use kaiserreich_kern::ki::profile::{self, Profil};
+use kaiserreich_kern::ki::reaktionen::{self, Reaktionen};
 use kaiserreich_kern::ki::{Anbieter, Antwort, Auftrag, Kifehler, lauf, material};
 use kaiserreich_kern::kennung::{AbsatzId, Kennung};
 use kaiserreich_kern::sicht::Betrachter;
@@ -65,6 +66,25 @@ const LEKTOR: &str = "wiki-lektor";
 pub(crate) struct Laufende {
     liste: Mutex<Vec<Laufend>>,
     klingel: Condvar,
+    /// Zu diesen fertigen Berichten schreibt Claude gerade die Sätze der Figur.
+    /// Sie belegen keinen Platz und halten nichts auf.
+    reagiert: Mutex<HashSet<String>>,
+}
+
+/// Steht, solange zu einem Bericht Sätze unterwegs sind, auch bei einem Absturz.
+struct Reagiert<'a>(&'a Laufende, String);
+
+impl<'a> Reagiert<'a> {
+    fn neu(laufende: &'a Laufende, id: &Kennung) -> Self {
+        sperre(&laufende.reagiert).insert(id.to_string());
+        Self(laufende, id.to_string())
+    }
+}
+
+impl Drop for Reagiert<'_> {
+    fn drop(&mut self) {
+        sperre(&self.0.reagiert).remove(&self.1);
+    }
 }
 
 /// Ein Auftrag, der noch nicht zu Ende ist. Die Messung steht hier mit der
@@ -355,6 +375,11 @@ pub(crate) struct Aktenansicht {
     punkte: Vec<Punktlage>,
     /// Welches Profil eine Stelle daraus neu schreibt ([`profile::zum_neuschreiben`]).
     neuschreiber: Option<String>,
+    /// Was die Figur dazu sagt, von Claude geschrieben. Fehlt es, gelten die festen Sprüche.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reaktionen: Option<Reaktionen>,
+    /// Diese Sätze sind gerade unterwegs.
+    reagiert: bool,
 }
 
 #[derive(Serialize)]
@@ -558,6 +583,7 @@ fn fuehre_durch(
     let platz = Platz::neu(&zustand.ki, plan.akte.id.als_str(), wunsch.bereich.als_str(), Some(art), sage);
     let zweck = format!("profil:{}", wunsch.profil);
     let zugesagt = Some(plan.vorschau.hoechstens);
+    let mut fertig = None;
     let ende = halte_lauf_fest(ort.test(), art.name(), || {
         platz.nachricht(Laufstufe::Wartet.name());
         zustand.ki.warte_auf_platz(&platz.id, &abbruch);
@@ -573,15 +599,43 @@ fn fuehre_durch(
             Aktenstand::Abgebrochen => "abgebrochen",
             Aktenstand::Begonnen | Aktenstand::Gescheitert => "gescheitert",
         };
+        fertig = Some(akte).filter(|a| a.stand == Aktenstand::Fertig);
         (ende, ausgang, angaben)
     });
+    // Eingetragen wird es vor der Fertigmeldung: Wer den Bericht daraufhin
+    // öffnet, soll schon sehen, dass noch ein Satz kommt.
+    let reagiert = fertig.and_then(|akte| Some((spricht_dazu(zustand, ort, &akte)?, Reagiert::neu(&zustand.ki, &akte.id), akte)));
     platz.ende(ende);
+    if let Some((profil, laeuft, akte)) = reagiert {
+        reagiere(zustand, ort, anbieter, &wurzel, &akte, &profil);
+        drop(laeuft);
+        sage(Auftragsnachricht { id: akte.id.to_string(), bereich: akte.wunsch.bereich.to_string(), art: None, stufe: "fertig", fertig: None, gesamt: None });
+    }
+}
+
+/// Das Profil, wenn Claude zu diesem Bericht Sätze für seine Figur schreibt.
+fn spricht_dazu(zustand: &Zustand, ort: &Kiplatz, akte: &Akte) -> Option<Profil> {
+    let ordner = Kiordner::neu(&als_spielleitung(zustand).ok()?).ok()?;
+    let profil = profile::finde(Some(&ordner), &akte.wunsch.profil).ok()?;
+    (ort.ist_an() && sendesperre(ort).is_none()).then_some(())?;
+    reaktionen::vorgesehen(&ordner, &ort.kostenbuch(), &profil).map(|_| profil)
+}
+
+/// Holt die Sätze und legt sie neben den Bericht. Was dabei schiefgeht, bleibt
+/// ohne Meldung: Dann gelten die festen Sprüche.
+fn reagiere(zustand: &Zustand, ort: &Kiplatz, anbieter: &dyn Anbieter, wurzel: &Path, akte: &Akte, profil: &Profil) {
+    let hier = || als_spielleitung(zustand).and_then(|d| if d.wurzel == wurzel { Kiordner::neu(&d) } else { Err(Fehler::Gesperrt) });
+    let Ok(ordner) = hier() else { return };
+    let Some(neu) = reaktionen::hole(anbieter, &ort.kostenbuch(), &ordner, akte, profil) else { return };
+    let _schreiben = sperre(&zustand.schreibsperre);
+    let _ = hier().and_then(|ordner| reaktionen::lege_ab(&ordner, &akte.wunsch.bereich, &neu));
 }
 
 /// Die Vorschau. Lässt sich hier gar nichts senden, steht das gleich dabei.
 fn vorschau(zustand: &Zustand, ort: &Kiplatz, wunsch: &Wunsch) -> Result<Vorschau, Fehler> {
     let mut vorschau = plane(zustand, ort, wunsch)?.vorschau;
     vorschau.hindernis = sendesperre(ort).map(Into::into).or(vorschau.hindernis);
+    vorschau.reaktion = reaktionen::vorgesehen(&Kiordner::neu(&zustand.datenordner()?)?, &ort.kostenbuch(), &profil(zustand, &wunsch.profil)?);
     Ok(vorschau)
 }
 
@@ -847,7 +901,7 @@ pub(crate) fn aktenansicht(zustand: &Zustand, bereich: &str, id: &str) -> Result
     let erledigt = |nr| angenommen.contains_key(&(id.clone(), nr)) || neu.contains_key(&(id.clone(), nr));
     let punkte = akte.bericht.as_ref().map(|b| punkte(akte.wunsch.art, b, erledigt)).unwrap_or_default();
     let neuschreiber = profile::zum_neuschreiben(&profile::alle(Some(&ordner))?.profile, &akte.wunsch.profil).map(|p| p.id.clone());
-    Ok(Aktenansicht { punkte, neuschreiber, unterbrochen: akte.stand == Aktenstand::Begonnen && !vorher && !zustand.ki.laeuft(id.als_str()), anderswo: false, hoechstpreis: false, lagen, akte })
+    Ok(Aktenansicht { punkte, neuschreiber, unterbrochen: akte.stand == Aktenstand::Begonnen && !vorher && !zustand.ki.laeuft(id.als_str()), anderswo: false, hoechstpreis: false, lagen, reaktionen: reaktionen::zu(&ordner, &k, &id), reagiert: sperre(&zustand.ki.reagiert).contains(id.als_str()), akte })
 }
 
 fn aktenansicht_mit_kosten(zustand: &Zustand, ort: &Kiplatz, bereich: &str, id: &str) -> Result<Aktenansicht, Fehler> {
@@ -2000,6 +2054,47 @@ pub(crate) mod tests {
             serde_json::json!([{ "titel": "Baujahr", "erklaerung": format!("{WORT} ist älter."), "stellen": stellen, "einstufung": "widerspruch" }]),
             serde_json::json!([{ "grund": "Weil.", "ersetze": "1190", "durch": "1250", "artikel": MUEHLE, "absatz": 1, "befund": 1 }]),
         )
+    }
+
+    /// Nach dem fertigen Bericht holt die App die Sätze der Figur, als eigene
+    /// Anfrage. Am Auftrag selbst ändert die Figur kein Zeichen (F6).
+    #[test]
+    fn figur_bekommt_ihre_saetze_nach_dem_bericht() {
+        let a = aufbau_mit_verwandten();
+        let ordner = Kiordner::neu(&a.zustand.datenordner().unwrap()).unwrap();
+        let laufe = |antworten: Vec<Antwort>| {
+            let start = a.starte();
+            let id = start.plan.akte.id.to_string();
+            let claude = Nachgestellt::mit_antworten(antworten);
+            let (sagt, gesehen) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+            let sage = |n: Auftragsnachricht| {
+                if n.stufe == "fertig" {
+                    let ansicht = a.ansicht(&id);
+                    sperre(&gesehen).push((ansicht.reagiert, ansicht.reaktionen.is_some()));
+                }
+                sperre(&sagt).push(n.stufe);
+            };
+            fuehre_durch(&a.zustand, &a.t, &claude, start, &sage, lauf::frage, lauf::protokollzeile);
+            let erhalten = std::mem::take(&mut *sperre(&claude.erhalten));
+            (id, erhalten, sperre(&gesehen).clone())
+        };
+        let ohne = laufe(vec![baujahr()]);
+        assert_eq!((ohne.1.len(), ohne.2), (1, vec![(false, false)]), "ohne Figur geht nichts weiter hinaus");
+
+        let mut tinka = profile::finde(None, LEKTOR).unwrap();
+        tinka.figur.sprachstil = "Redet von Knöpfen.".into();
+        tinka.figur.ausfuehrlichkeit = profile::Ausfuehrlichkeit::Ausfuehrlich;
+        tinka.figur.sprueche = Some([("angenommen".to_string(), vec!["Angenäht!".to_string()])].into());
+        profile::speichere(&ordner, tinka).unwrap();
+        assert!(vorschau(&a.zustand, &a.t, &a.wunsch()).unwrap().reaktion.is_some());
+        let saetze = serde_json::json!({ "bericht": "Fertig genäht!", "punkte": [{ "nr": 1, "angenommen": "Ja, Knopf!", "abgelehnt": "Ab damit.", "falsch_verstanden": "Oh, Garn.", "aendere_selbst": "Bitte sehr." }], "begruessungen": [], "gestartet": [] });
+        let mit = laufe(vec![baujahr(), Antwort { text: saetze.to_string(), ..baujahr() }]);
+        assert_eq!(mit.1.len(), 2);
+        assert_eq!(mit.1[0], ohne.1[0], "der Auftrag ist Zeichen für Zeichen derselbe");
+        assert_eq!(mit.2, [(true, false), (false, true)], "erst der Bericht, dann die Sätze");
+        let ansicht = a.ansicht(&mit.0);
+        assert_eq!(ansicht.reaktionen.unwrap().punkte[0].saetze["angenommen"], "Ja, Knopf!");
+        assert_eq!(ansicht.akte.kosten, a.ansicht(&ohne.0).akte.kosten, "die Sätze stehen nicht beim Preis des Berichts");
     }
 
     #[test]

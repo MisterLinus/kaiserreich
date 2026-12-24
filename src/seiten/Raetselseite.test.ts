@@ -26,6 +26,7 @@ const brett = (art: "charakter" | "ort", mehr: Partial<Raetselansicht> = {}): Ra
   lage: "offen",
   versuche: 5,
   hinweise: [{ name: "Wörter", wert: "120" }, { name: "Verlinkungen", wert: "7" }],
+  aus_artikel: [],
   weitere: 4,
   tipps: [],
   loesung: null,
@@ -67,6 +68,14 @@ describe("Kaiserle", () => {
     expect(tipps.textContent).toMatch(/Typ\s*Gottheit\s*✗ anders/);
     expect(tipps.textContent).toMatch(/Wörter\s*90\s*▲ Lösung hat mehr/);
     expect(screen.getByText("Noch 4 Versuche")).toBeTruthy();
+  });
+
+  it("zeigt Tipps aus dem Artikel der Reihe nach unter den Angaben (0.5.5)", async () => {
+    vi.mocked(ladeRaetsel).mockResolvedValue(seite({ aus_artikel: ["Vage Spur", "Engere Spur"], weitere: 2 }));
+    render(Raetselseite, { bereich: "w" });
+    const liste = await screen.findByRole("list", { name: "Hinweise aus dem Artikel" });
+    expect(within(liste).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Vage Spur", "Engere Spur"]);
+    expect(screen.getAllByRole("list", { name: "Hinweise aus dem Artikel" })).toHaveLength(1);
   });
 
   it("klappt nur den neuesten Tipp aus, oben, und ältere auf Klick (0.4.7)", async () => {

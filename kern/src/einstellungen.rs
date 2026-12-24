@@ -131,6 +131,9 @@ pub struct Gestaltung {
     pub titelschrift_aus: bool,
     pub holz_aus: bool,
     pub buch_aus: bool,
+    /// Kein Pergament, Holz und Leder, nur Farben (0.5.3).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub texturen_aus: bool,
     /// Stärke des Musters hinter den Stammbäumen, 0 bis 100.
     pub baummuster: u16,
     pub bewegung: Bewegung,
@@ -149,6 +152,7 @@ impl Default for Gestaltung {
             titelschrift_aus: false,
             holz_aus: false,
             buch_aus: false,
+            texturen_aus: false,
             baummuster: 100,
             bewegung: Bewegung::Normal,
             weitere: toml::Table::new(),
@@ -333,6 +337,9 @@ pub struct Allgemein {
     /// Ob die App nachfragt, bevor sie einen Speicherplatz lädt.
     #[serde(default = "wahr")]
     pub rueckfrage_laden: bool,
+    /// Meldungen über Spieler warten im Postfach (0.5.6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nicht_stoeren: bool,
     /// Womit die App nach dem Start beginnt.
     #[serde(default)]
     pub startseite: Startseite,
@@ -350,6 +357,9 @@ pub struct Allgemein {
     /// Ob die Einstellungen als Liste statt als Fenster erscheinen (0.4.5).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub einstellungsliste: bool,
+    /// Ob sie als kleine Kacheln erscheinen, alle ausgeklappt (0.5.3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub einstellungen_klein: bool,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -378,7 +388,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, nicht_stoeren: false, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, einstellungen_klein: false, weitere: toml::Table::new() }
     }
 }
 
@@ -802,6 +812,7 @@ mod tests {
         e.fenster.y = Some(200);
         e.fenster.geloeste_merken = false;
         e.allgemein.einstellungsliste = true;
+        e.allgemein.einstellungen_klein = true;
         daten.speichere_einstellungen(&e).unwrap();
         assert_eq!(daten.lies_einstellungen().unwrap(), e);
 

@@ -1,6 +1,24 @@
 <script lang="ts" module>
   // Was der Leser umschaltet, gilt in diesem Fenster für alle Artikel.
-  const leser = $state({ inhalt: true, steckbrief: true, lesemodus: false, leisteVorher: true });
+  // Ob Inhalt und Steckbrief offen sind, merkt sich dieses Gerät (0.5.7).
+  const ANSICHT = "kaiserreich.artikelansicht";
+  function liesAnsicht(): { inhalt: boolean; steckbrief: boolean } {
+    try {
+      const x = JSON.parse(globalThis.localStorage?.getItem(ANSICHT) ?? "{}");
+      return { inhalt: x.inhalt !== false, steckbrief: x.steckbrief !== false };
+    } catch {
+      return { inhalt: true, steckbrief: true };
+    }
+  }
+  const leser = $state({ ...liesAnsicht(), lesemodus: false, leisteVorher: true });
+  function schalteTeil(teil: "inhalt" | "steckbrief") {
+    leser[teil] = !leser[teil];
+    try {
+      localStorage.setItem(ANSICHT, JSON.stringify({ inhalt: leser.inhalt, steckbrief: leser.steckbrief }));
+    } catch {
+      // Ohne Speicher gilt es bis zum Neustart.
+    }
+  }
   /** Ausschnitt jeder Karte, solange das Fenster offen ist. */
   const kartenausschnitt = new Map<string, { zoom: number; x: number; y: number }>();
 </script>
@@ -26,12 +44,15 @@
   import Bildansicht from "../ansichten/Bildansicht.svelte";
   import Datumsfenster from "../ansichten/Datumsfenster.svelte";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
+  import Monatsblatt from "../ansichten/Monatsblatt.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import LebendeListe from "../ansichten/LebendeListe.svelte";
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
   import SpielernotizenArtikel from "../ansichten/SpielernotizenArtikel.svelte";
+  import Kommentare from "../ansichten/Kommentare.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
-  import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { aendereLeseecke, ladeLeseecke, leseecken, lesefolge, setzeLeseecke } from "../lib/leseecke.svelte";
+  import { geordnet } from "../lib/leseordner";
   import Hinweis from "../design/Hinweis.svelte";
   import Raetselhaken from "../ansichten/Raetselhaken.svelte";
   import Auftragsdialog from "../ansichten/ki/Auftragsdialog.svelte";
@@ -59,6 +80,9 @@
     historikseite,
     standart,
     lesestand,
+    leseeckenseite,
+    suchseite,
+    suchvorlage,
     uebersichten,
     weltjahr,
     wikieinstellungenVon,
@@ -69,7 +93,9 @@
   import { medienbilder } from "../lib/medienbilder";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istAktiv, Lesezaehler } from "../lib/lesezaehler";
-  import { meldeGelesen } from "../lib/kern";
+  import { LEERE_SUCHE, meldeGelesen } from "../lib/kern";
+  import { istVorn } from "../lib/tasten";
+  import { untrack } from "svelte";
 
   let { bereich, kennung: gefragt }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
@@ -169,6 +195,10 @@
   const altersText = $derived(
     a?.alter ? `${a.alter.ungefaehr ? "etwa " : ""}${a.alter.jahre} ${a.alter.jahre === 1 ? "Jahr" : "Jahre"}${a.alter.im_jahr ? ` im Jahr ${a.alter.im_jahr}` : ""}` : "",
   );
+  const bearbeitet = $derived.by(() => {
+    const tag = a?.inhalt_geaendert ? new Date(a.inhalt_geaendert) : null;
+    return tag && !Number.isNaN(tag.getTime()) ? tag.toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }) : null;
+  });
   const steckbriefDa = $derived(leser.steckbrief && (!leser.lesemodus || !!einst.steckbrief_im_lesemodus));
   const inhaltDa = $derived(leser.inhalt && !leser.lesemodus && (a?.inhalt.length ?? 0) > 1);
   const platz = $derived(a ? platzhalterbild(a.kategorie ?? a.typ, uebersichten[bereich]?.kategorien.find((k) => k.name === (a!.kategorie ?? a!.typ) || k.kennung === a!.typ)?.symbol) : null);
@@ -335,6 +365,41 @@
     leser.lesemodus = !leser.lesemodus;
   }
 
+  // Das Tastenkürzel meint den Artikel, der gerade vorn ist (0.5.7).
+  let lesemodusRuf = untrack(() => z.lesemodusRuf);
+  $effect(() => {
+    const jetzt = z.lesemodusRuf;
+    if (jetzt === lesemodusRuf) return;
+    lesemodusRuf = jetzt;
+    if (z.flaeche.aktiveSeite === seite && istVorn(rahmen)) untrack(schalteLesemodus);
+  });
+  let rahmen = $state<HTMLElement | null>(null);
+
+  // ---------- Vorheriger und Nächster im Ordner (0.5.7) ----------
+  const folge = $derived.by(() => {
+    const wo = lesefolge.ordner;
+    const ecke = leseecken[bereich];
+    if (!wo || wo.bereich !== bereich || !ecke) return null;
+    const ordner = ecke.ordner?.find((o) => o.name === wo.name);
+    if (!ordner) return null;
+    const liste = geordnet(ordner, ecke.artikel);
+    const i = liste.findIndex((x) => x.kennung === kennung);
+    return i < 0 || liste.length < 2 ? null : { name: ordner.name, stelle: i + 1, anzahl: liste.length, vorher: liste[i - 1], nachher: liste[i + 1] };
+  });
+
+  // ---------- Beiträge und Schlagworte (0.5.7) ----------
+  const beitragszahl = $derived(stuecke.filter((s) => s.beitrag).length);
+  const alleOffen = $derived(stuecke.every((s) => !s.beitrag || offeneBeitraege[s.i]));
+  function klappeAlle(auf: boolean) {
+    textfeld?.querySelectorAll<HTMLDetailsElement>("details.beitrag").forEach((d) => (d.open = auf));
+  }
+  /** Alle Artikel mit diesem Tag oder Schlagwort. */
+  function zeigeTag(tag: string, ereignis: MouseEvent) {
+    suchvorlage.bereich = bereich;
+    suchvorlage.suche = { name: tag, anfrage: { ...LEERE_SUCHE, tags: [tag] }, alle_bereiche: false };
+    gehe(suchseite(bereich), ereignis);
+  }
+
   /** Der Text eines Absatzes, mit einem Umbruch je sichtbarer Zeile. */
   function zeilentext(absatz: HTMLElement): string {
     const kopie = absatz.cloneNode(true) as HTMLElement;
@@ -431,6 +496,18 @@
   <a class="verweis" href="#{s}" onclick={(e) => (e.preventDefault(), gehe(s, e))} onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(s, e))}>{text ?? ziel.titel}</a>
 {/snippet}
 
+{#snippet ordnerfolge(wo: string)}
+  {#if folge}
+    <nav class="folge" aria-label={`Im Ordner blättern, ${wo}`}>
+      <span class="leise klein">Ordner <a href="#{leseeckenseite(bereich, folge.name)}" onclick={(e) => (e.preventDefault(), gehe(leseeckenseite(bereich, folge!.name), e))}>{folge.name}</a>, {folge.stelle} von {folge.anzahl}</span>
+      <span class="schritte">
+        <Knopf art="still" disabled={!folge.vorher} title={folge.vorher?.titel} onclick={(e: MouseEvent) => gehe(artikelseite(bereich, folge!.vorher.kennung), e)}><Zeichen name="links" /> Vorheriger</Knopf>
+        <Knopf art="still" disabled={!folge.nachher} title={folge.nachher?.titel} onclick={(e: MouseEvent) => gehe(artikelseite(bereich, folge!.nachher.kennung), e)}>Nächster <Zeichen name="rechts" /></Knopf>
+      </span>
+    </nav>
+  {/if}
+{/snippet}
+
 {#snippet alterszeile()}
   <dt>{a?.alter?.beim_tod ? "Alter beim Tod" : "Alter"}</dt>
   <dd class="alter">{altersText}</dd>
@@ -471,7 +548,7 @@
 {:else if !a}
   <p class="leise">Lade …</p>
 {:else}
-  <div class="artikel" class:lesemodus={leser.lesemodus} style:--lesegrad={einst.schriftgrad / 100}>
+  <div class="artikel" bind:this={rahmen} class:lesemodus={leser.lesemodus} style:--lesegrad={einst.schriftgrad / 100}>
     <div class="kopfleiste foliant-holz">
       <nav class="krumen" aria-label="Pfad">
         <a href="#bereich:{bereich}" onclick={(e) => (e.preventDefault(), gehe(`bereich:${bereich}`, e))}>Wiki</a>
@@ -491,9 +568,9 @@
       <div class="schalter">
         {#if !leser.lesemodus}
           {#if a.inhalt.length > 1}
-            <Knopf art="still" aria-pressed={leser.inhalt} onclick={() => (leser.inhalt = !leser.inhalt)}>Inhalt</Knopf>
+            <Knopf art="still" aria-pressed={leser.inhalt} onclick={() => schalteTeil("inhalt")}>Inhalt</Knopf>
           {/if}
-          <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => (leser.steckbrief = !leser.steckbrief)}>Steckbrief</Knopf>
+          <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => schalteTeil("steckbrief")}>Steckbrief</Knopf>
         {/if}
         <Merkwahl {bereich} {kennung} />
         {#if a.ist_stammbaum}
@@ -551,6 +628,8 @@
       </p>
     {/if}
 
+    {@render ordnerfolge("oben")}
+
     {#if a.nur_spielleitung}
       <div class="sl-streifen" role="note"><Zeichen name="schloss" /> Nur für die Spielleitung</div>
     {/if}
@@ -584,6 +663,9 @@
           <span class="foliant-ornament titelzier" aria-hidden="true"></span>
         </header>
 
+        {#if beitragszahl > 1}
+          <p class="alleklappen"><Knopf art="still" onclick={() => klappeAlle(!alleOffen)}>{alleOffen ? "Alle zuklappen" : "Alle aufklappen"}</Knopf></p>
+        {/if}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="koerper" style:--trennlinie={`url("${schmuckteil("trennlinie")}")`} bind:this={textfeld} onclick={klickImText} use:zierbuchstabe={einst.initialen && textlaenge > 600} use:medienbilder={a.absaetze} use:verfolge={a.absaetze}>
           {#each stuecke as s (s.i)}
@@ -611,6 +693,8 @@
             </div>
           {/each}
         </div>
+
+        {@render ordnerfolge("unten")}
 
         {#each a.untereintraege as g (g.name)}
           <section class="untereintraege">
@@ -704,6 +788,7 @@
         {/if}
 
         {#if z.rolle === "admin"}<SpielernotizenArtikel {bereich} {kennung} frueher={a.frueher} />{/if}
+        <Kommentare {bereich} {kennung} />
         <LeseeckeArtikel {bereich} {kennung} frueher={a.frueher} titel={a.titel} />
       </article>
 
@@ -757,14 +842,16 @@
           </dl>
           {#if a.tags.length > 0}
             <ul class="tags" aria-label="Tags">
-              {#each a.tags as t (t)}<li>{t}</li>{/each}
+              {#each a.tags as t (t)}<li><button type="button" title={`Alle Artikel mit „${t}“`} onclick={(e) => zeigeTag(t, e)}>{t}</button></li>{/each}
             </ul>
           {/if}
           {#if a.schlagworte?.length}
             <ul class="tags schlagworte" aria-label="Schlagworte">
-              {#each a.schlagworte as t (t)}<li>{t}</li>{/each}
+              {#each a.schlagworte as t (t)}<li><button type="button" title={`Alle Artikel mit „${t}“`} onclick={(e) => zeigeTag(t, e)}>{t}</button></li>{/each}
             </ul>
           {/if}
+          {#if a.ist_kalender}<Monatsblatt {bereich} {kennung} stand={a} />{/if}
+          {#if bearbeitet}<p class="bearbeitet leise klein" data-testid="letzte-bearbeitung">Zuletzt bearbeitet am {bearbeitet}</p>{/if}
         </aside>
       {/if}
     </div>
@@ -1524,6 +1611,10 @@
     padding: 0;
     list-style: none;
   }
+  .bearbeitet {
+    margin: var(--abstand-3) 0 0;
+    text-align: center;
+  }
   .tags.schlagworte {
     margin-top: var(--abstand-2);
   }
@@ -1535,8 +1626,35 @@
     font-size: var(--text-klein);
     color: var(--text-leise);
   }
-  .tags li {
+  .folge {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-2);
+  }
+  .schritte {
+    display: inline-flex;
+    gap: var(--abstand-1);
+  }
+  .alleklappen {
+    margin: 0 0 var(--abstand-2);
+    text-align: right;
+  }
+  .tags button {
     padding: 0.1rem var(--abstand-2);
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .tags button:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  .tags li {
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-rund);
     font-size: 0.75rem;

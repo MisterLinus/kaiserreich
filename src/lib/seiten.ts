@@ -32,7 +32,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (seite === GESICHERTES) return "Gesichertes";
   if (seite === PAPIERKORB) return "Papierkorb";
   if (seite === GROSSE_LESEECKE) return "Große Lese-Ecke";
-  if (seite === FEEDBACK) return "Feedback";
+  if (seite === FEEDBACK) return "Postfach";
   if (seite === TESTANSICHT) return "Testansicht";
   if (seite.startsWith("bereich:")) return bereichVon(seite, bereiche)?.name ?? "Unbekannter Arbeitsbereich";
   const w = leseWikiseite(seite);
@@ -47,7 +47,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (w?.art === "historik") return `Historikbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalender") return `Kalender bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalenderansicht") return `Kalender: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
-  if (w?.art === "leseecke") return "Lese-Ecke";
+  if (w?.art === "leseecke") return w.ordner && !w.ordner.startsWith(":") ? w.ordner : "Lese-Ecke";
   if (w?.art === "statistik") return "Statistiken";
   if (w?.art === "raetsel") return "Kaiserle";
   if (w?.art === "praesentationen") return "Präsentationen";

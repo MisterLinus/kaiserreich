@@ -4,6 +4,7 @@
   // frei, bis er in den Wiki-Einstellungen eine Kategorie bekommt.
   import { untrack } from "svelte";
   import Kachel from "../ansichten/Kachel.svelte";
+  import Leseeckeinhalt from "../ansichten/Leseeckeinhalt.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { fehlertext, ladeZufall, ladeZuletzt, type Kurz, type Zufallskarte } from "../lib/kern";
@@ -123,6 +124,7 @@
     </Hinweis>
     <div><Knopf data-seite={wikieinstellungen(id)} onclick={() => z.flaeche.zeige(wikieinstellungen(id))}>Zu den Wiki-Einstellungen</Knopf></div>
   {:else}
+    <Leseeckeinhalt bereich={id} ort="start" />
     {#if weiter}
       <p class="weiter">
         Weiterlesen:

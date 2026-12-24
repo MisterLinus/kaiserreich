@@ -8,10 +8,10 @@
   import Knopf from "../../design/Knopf.svelte";
   import Textfeld from "../../design/Textfeld.svelte";
   import {
-    dateiUrl, entferneKifigurbild, speichereKiprofil, waehleKifigurbild,
-    type Kiemblem, type Kiereignis, type Kifigur, type Kifigurbild, type Kiprofilanzeige,
+    dateiUrl, entferneKifigurbild, liesKifigurEin, speichereKiprofil, waehleKifigurbild, waehleKifigurdatei,
+    type Kiemblem, type Kifigur, type Kifigurvorschau, type Kilage, type Kiprofilanzeige,
   } from "../../lib/kern";
-  import { begruessung, figurname } from "../../lib/kifigur";
+  import { LAGEN, LAGENLISTE, figurname, grusslage, mimik, probespruch, spruecheVon } from "../../lib/kifigur";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Rueckfrage from "../Rueckfrage.svelte";
   import { frischesProfil, fuehreZusammen } from "./profilstand";
@@ -28,29 +28,33 @@
   const z = holeZustand();
 
   const EMBLEME: [Kiemblem, string][] = [["feder", "Feder"], ["bild", "Bild"], ["funke", "Funke"], ["werkzeug", "Werkzeug"], ["buch", "Buch"], ["auge", "Auge"]];
-  const EREIGNISSE: [Kiereignis, string][] = [
-    ["gestartet", "Auftrag gestartet"], ["fertig", "Bericht fertig"], ["nichts_gefunden", "Nichts gefunden"],
-    ["gescheitert", "Auftrag gescheitert"], ["angenommen", "Vorschlag angenommen"], ["abgelehnt", "Vorschlag abgelehnt"],
-  ];
+  /** Die Begrüßungen haben oben ihr eigenes Feld. */
+  const MIT_SPRUECHEN = LAGENLISTE.filter((l) => l !== "begruessung");
   const TON: { wert: Kifigur["tonfall"]; anzeige: string }[] = [{ wert: "sachlich", anzeige: "Sachlich" }, { wert: "herzlich", anzeige: "Herzlich" }, { wert: "foermlich", anzeige: "Förmlich" }];
   const MENGE: { wert: Kifigur["ausfuehrlichkeit"]; anzeige: string }[] = [
     { wert: "knapp", anzeige: "Knapp: keine Sätze der Figur" },
     { wert: "normal", anzeige: "Normal: Begrüßung und fertiger Bericht" },
     { wert: "ausfuehrlich", anzeige: "Ausführlich: bei jedem Ereignis" },
   ];
-  const BILDER: { welches: Kifigurbild; name: string; fehlt: string }[] = [
-    { welches: "portraet", name: "Porträt", fehlt: "Das Porträt lässt sich nicht zeigen. Vielleicht ist es auf diesem Gerät noch nicht da. Sonst wähle es neu oder entferne es." },
+  const BILDER: { welches: "portraet" | "hintergrund"; name: string; fehlt: string }[] = [
+    { welches: "portraet", name: "Grundbild", fehlt: "Das Grundbild lässt sich nicht zeigen. Vielleicht ist es auf diesem Gerät noch nicht da. Sonst wähle es neu oder entferne es." },
     { welches: "hintergrund", name: "Hintergrund", fehlt: "Der Hintergrund lässt sich nicht zeigen. Vielleicht ist er auf diesem Gerät noch nicht da. Sonst wähle ihn neu oder entferne ihn." },
   ];
   /** Womit die Farbwahl beginnt, solange die Akzentfarbe gilt. Das Feld selbst zeigt dann diese. */
   const ANFANG = "#8a6d3b";
-  const BEGRUESSUNGEN = 20;
+  /** So viele Sprüche gehen je Lage, je bis zu 300 Zeichen. */
+  const HOECHSTENS = 20;
+  const ZEICHEN = 300;
+  /** Womit die Probeansicht die Platzhalter füllt. */
+  const PROBEWERTE = { anzahl: 4, artikel: "Beispielartikel", kosten: "0,03 $" };
 
+  const einzelsatz = (f: Kifigur, l: Kilage) => (LAGEN[l].ereignis === l ? (f.reaktionen[LAGEN[l].ereignis] ?? "") : "");
   /** Alles, was hier ein Feld hat. Die Bilder gehören nicht dazu, sie gelten sofort. */
   const felder = (f: Kifigur) => ({
     name: f.name, farbe: f.farbe, emblem: f.emblem, tonfall: f.tonfall, ausfuehrlichkeit: f.ausfuehrlichkeit,
     begruessungen: f.begruessungen.join("\n"), persoenlichkeit: f.persoenlichkeit, sprachstil: f.sprachstil,
-    reaktionen: Object.fromEntries(EREIGNISSE.map(([e]) => [e, f.reaktionen[e] ?? ""])) as Record<Kiereignis, string>,
+    // Bis 0.5.5 gab es je Ereignis nur einen Satz. Er steht hier als einziger Spruch.
+    sprueche: Object.fromEntries(MIT_SPRUECHEN.map((l) => [l, (spruecheVon(f, l).length ? spruecheVon(f, l) : [einzelsatz(f, l)]).join("\n")])) as Record<Kilage, string>,
   });
 
   const p = $derived(anzeige.profil);
@@ -62,8 +66,14 @@
   const zeilen = (text: string) => text.split("\n").map((b) => b.trim()).filter(Boolean);
   const begruessungen = $derived(zeilen(e.begruessungen));
   /** Die Figur, wie sie mit dem Eingetippten wäre. */
-  const probe = $derived({ ...p, figur: { ...p.figur, ...e, begruessungen } });
-  const gruss = $derived(begruessung(probe));
+  const alsListen = (s: Record<Kilage, string>) => Object.fromEntries(MIT_SPRUECHEN.map((l) => [l, zeilen(s[l])]).filter(([, t]) => t.length)) as Kifigur["sprueche"];
+  const probe = $derived({ ...p, figur: { ...p.figur, ...e, begruessungen, reaktionen: {}, sprueche: alsListen(e.sprueche) } });
+  /** Die Probeansicht: welche Lage, und der wievielte Spruch. */
+  let lage = $state<Kilage>(grusslage() === "begruessung" ? "begruessung" : "nach_mitternacht");
+  let nr = $state(0);
+  const zeige = (l: Kilage) => ([lage, nr] = [l, 0]);
+  const blaettere = (um: number) => zeige(LAGENLISTE[(LAGENLISTE.indexOf(lage) + um + LAGENLISTE.length) % LAGENLISTE.length]);
+  const sagt = $derived(probespruch(probe, lage, nr, PROBEWERTE));
   let teil = $state<HTMLElement>();
   let verwerfen = $state(false);
   /** Pfade, die sich nicht laden ließen. */
@@ -82,7 +92,11 @@
   export const offen = () => geaendert;
   export const speichere = () =>
     tu("figur", async () => {
-      if (begruessungen.length > BEGRUESSUNGEN) throw `Mehr als ${BEGRUESSUNGEN} Begrüßungen gehen nicht.`;
+      for (const l of LAGENLISTE) {
+        const da = zeilen(l === "begruessung" ? e.begruessungen : e.sprueche[l]);
+        if (da.length > HOECHSTENS) throw `„${LAGEN[l].name}“: Mehr als ${HOECHSTENS} Sprüche gehen nicht.`;
+        if (da.some((t) => t.length > ZEICHEN)) throw `„${LAGEN[l].name}“: Ein Spruch ist länger als ${ZEICHEN} Zeichen.`;
+      }
       const frisch = await frischesProfil(p.id);
       const s = fuehreZusammen(gespeichert, $state.snapshot(e), felder(frisch.figur));
       const neu = await speichereKiprofil({
@@ -90,7 +104,8 @@
         figur: {
           ...frisch.figur, ...s, begruessungen: zeilen(s.begruessungen),
           name: s.name.trim(), persoenlichkeit: s.persoenlichkeit.trim(), sprachstil: s.sprachstil.trim(),
-          reaktionen: Object.fromEntries(Object.entries(s.reaktionen).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v)),
+          reaktionen: {},
+          sprueche: alsListen(s.sprueche),
         },
       });
       gespeichert = felder(neu.profil.figur);
@@ -104,21 +119,48 @@
     await tick();
     teil?.querySelector<HTMLElement>(ziel)?.focus();
   }
-  async function bild(welches: Kifigurbild, neu: boolean) {
+  async function bild(welches: "portraet" | "hintergrund" | "mimik", neu: boolean) {
+    const stelle = welches === "mimik" ? { mimik: lage } : welches;
     await tu("figurbild", async () => {
-      const da = neu ? await waehleKifigurbild(p.id, welches) : await entferneKifigurbild(p.id, welches);
+      const da = neu ? await waehleKifigurbild(p.id, stelle) : await entferneKifigurbild(p.id, stelle);
       if (da) onneu(da);
     });
     void fokus(`[data-bild="${welches}"]`);
   }
-  const pfad = (welches: Kifigurbild) => (welches === "portraet" ? anzeige.portraet_pfad : anzeige.hintergrund_pfad);
-  const zeigbar = (welches: Kifigurbild) => {
+
+  // ---------- Figur aus Datei (0.5.6) ----------
+  let datei = $state.raw<Kifigurvorschau | null>(null);
+  const zahl = $derived(datei ? Object.values(datei.sprueche).reduce((a, n) => a + n, 0) : 0);
+  /** Zu welchen Lagen das Grundbild einspringt. Die besonderen haben meist keines. */
+  const ohneBild = $derived(datei ? LAGENLISTE.filter((l) => !LAGEN[l].besonders && !datei!.mimiken.includes(l)).map((l) => LAGEN[l].name) : []);
+  async function waehleDatei() {
+    await tu("figurdatei", async () => {
+      datei = (await waehleKifigurdatei()) ?? datei;
+    });
+    void fokus(datei ? "#kifigurdatei" : "[data-figurdatei]");
+  }
+  async function liesEin(nurSprueche: boolean) {
+    const v = datei;
+    if (!v) return;
+    await tu("figurdatei", async () => {
+      const { anzeige: neu, dazu } = await liesKifigurEin(p.id, v, nurSprueche);
+      if (!nurSprueche) e = structuredClone(gespeichert);
+      datei = null;
+      nr = 0;
+      onneu(neu);
+      z.melde(dazu === null ? `${v.name} ist eingelesen.` : dazu === 0 ? "Alle Sprüche waren schon da." : dazu === 1 ? "Ein neuer Spruch ist dazugekommen." : `${dazu} neue Sprüche sind dazugekommen.`);
+    });
+    void fokus(datei ? "#kifigurdatei" : "[data-figurdatei]");
+  }
+
+  const pfad = (welches: "portraet" | "hintergrund") => (welches === "portraet" ? anzeige.portraet_pfad : anzeige.hintergrund_pfad);
+  const zeigbar = (welches: "portraet" | "hintergrund") => {
     const da = pfad(welches);
     return da && !bildfehlt.includes(da) ? da : null;
   };
   /** Auch, wenn die Datei fehlt: Entfernen soll dann noch gehen. */
-  const hatBild = (welches: Kifigurbild) => !!(p.figur[welches] || pfad(welches));
-  const portraet = $derived(zeigbar("portraet"));
+  const hatBild = (welches: "portraet" | "hintergrund") => !!(p.figur[welches] || pfad(welches));
+  const portraet = $derived(mimik(anzeige, lage, bildfehlt));
   const hintergrund = $derived(zeigbar("hintergrund"));
   function verwirf() {
     verwerfen = false;
@@ -129,18 +171,47 @@
 
 <section aria-labelledby="kifigur" bind:this={teil}>
   <h2 id="kifigur" tabindex="-1">Figur</h2>
-  <p class="leise">Die Figur ändert nur, wie die App mit dir spricht. Claude bekommt davon nichts.</p>
+  <p class="leise">Die Figur ändert nur, wie die App mit dir spricht. In einen Auftrag geht nichts davon, und keine Prüfung hängt daran. Schreibt Claude die Reaktionen, bekommt Claude nach dem fertigen Bericht Name, Beschreibung und Beispiele der Figur.</p>
 
   <div class="vorschau" data-testid="figurvorschau" style:--profilfarbe={e.farbe}>
     {#if hintergrund}<img class="hintergrund" src={dateiUrl(hintergrund, 960)} alt="" onerror={() => (bildfehlt = [...bildfehlt, hintergrund])} />{/if}
     <div class="reihe">
-      {#if portraet}<img class="portraet" src={dateiUrl(portraet, 240)} alt="" onerror={() => (bildfehlt = [...bildfehlt, portraet])} />{:else}<Emblem name={e.emblem} farbe={e.farbe} />{/if}
+      {#if portraet}<img class="portraet" src={dateiUrl(portraet, 480)} alt="" onerror={() => (bildfehlt = [...bildfehlt, portraet])} />{:else}<Emblem name={e.emblem} farbe={e.farbe} />{/if}
       <div class="wer">
         <strong>{figurname(probe)}</strong>
-        {#if gruss}<p>{gruss}</p>{/if}
+        {#if sagt}<p>{sagt}</p>{:else}<p class="leise">Dazu sagt sie nichts.</p>{/if}
       </div>
     </div>
   </div>
+  <div class="reihe" role="group" aria-label="Probeansicht">
+    <Knopf art="still" onclick={() => blaettere(-1)} aria-label="Vorige Lage">‹</Knopf>
+    <Auswahl beschriftung="Lage" bind:wert={() => lage, zeige} moeglichkeiten={LAGENLISTE.map((l) => ({ wert: l, anzeige: LAGEN[l].name }))} nebenbei />
+    <Knopf art="still" onclick={() => blaettere(1)} aria-label="Nächste Lage">›</Knopf>
+    <Knopf onclick={() => (nr += 1)}>Nächster Spruch</Knopf>
+    <Knopf disabled={laeuft} data-bild="mimik" onclick={() => bild("mimik", true)}>Bild zu dieser Lage wählen …</Knopf>
+    {#if p.figur.mimiken?.[lage]}<Knopf art="still" disabled={laeuft} onclick={() => bild("mimik", false)}>Bild zu dieser Lage entfernen</Knopf>{/if}
+  </div>
+  <p class="leise">Blättern kostet nichts und startet keinen Auftrag. Ohne eigenes Bild zeigt eine Lage das Grundbild.</p>
+
+  <div><Knopf data-figurdatei disabled={laeuft} onclick={waehleDatei}>Figur aus Datei …</Knopf></div>
+  {@render meldung("figurdatei")}
+  {#if datei}
+    <div class="datei" role="group" aria-labelledby="kifigurdatei">
+      <h3 id="kifigurdatei" tabindex="-1">{datei.name} einlesen?</h3>
+      {#if datei.profil !== p.id}<Hinweis art="warnung" ruhig>Diese Figur ist für ein anderes Profil gedacht ({datei.profil}). Hier gelesen, spricht sie für „{p.name}“.</Hinweis>{/if}
+      <ul>
+        <li>{zahl} Sprüche zu {Object.keys(datei.sprueche).length} Lagen</li>
+        <li>{datei.grundbild ? "Ein Grundbild" : "Kein Grundbild"}, {datei.mimiken.length} Bilder zu Lagen{datei.hintergrund ? ", ein Hintergrund" : ""}</li>
+        {#if ohneBild.length}<li>Ohne eigenes Bild: {ohneBild.join(", ")}</li>{/if}
+      </ul>
+      <p>„Ganze Figur ersetzen“ nimmt die jetzige Figur dieses Profils samt Bildern weg{geaendert ? ", auch was hier noch nicht gespeichert ist" : ""}. „Nur neue Sprüche dazunehmen“ lässt Bilder, Namen und deine Änderungen stehen.</p>
+      <div class="reihe">
+        <Knopf art="haupt" disabled={laeuft} onclick={() => liesEin(false)}>Ganze Figur ersetzen</Knopf>
+        <Knopf disabled={laeuft} onclick={() => liesEin(true)}>Nur neue Sprüche dazunehmen</Knopf>
+        <Knopf art="still" disabled={laeuft} onclick={() => ((datei = null), void fokus("[data-figurdatei]"))}>Abbrechen</Knopf>
+      </div>
+    </div>
+  {/if}
 
   <div class="reihe">
     {#each BILDER as b (b.welches)}
@@ -163,7 +234,7 @@
           <label class="emblem"><input type="radio" name="kiemblem-{p.id}" value={wert} bind:group={e.emblem} /><Emblem name={wert} farbe={e.farbe} />{wort}</label>
         {/each}
       </div>
-      {#if portraet}<p class="leise">Das Emblem steht nur da, wenn es kein Porträt gibt.</p>{/if}
+      {#if portraet}<p class="leise">Das Emblem steht nur da, wenn es kein Bild gibt.</p>{/if}
     </fieldset>
     <div class="reihe">
       <label class="farbe"><span>Farbe</span><input type="color" class:app={!e.farbe} value={e.farbe ?? ANFANG} oninput={(ev) => (e.farbe = ev.currentTarget.value)} disabled={laeuft} /></label>
@@ -178,16 +249,21 @@
     </label>
     <p class="leise">Platzhalter wie {"{artikel}"} gehen hier nicht. Eine Zeile damit lässt die App weg.</p>
     <details>
-      <summary>Eigene Sätze</summary>
+      <summary>Sprüche je Lage</summary>
       <div class="innen">
-        <p class="leise">Bleibt ein Feld leer, gilt ein Satz im gewählten Tonfall. Einsetzen lassen sich {"{anzahl}"}, {"{artikel}"} und {"{kosten}"}. Ist ein Wert nicht bekannt, gilt auch dann der Satz im Tonfall.</p>
-        {#each EREIGNISSE as [wert, wort] (wert)}<Textfeld beschriftung={wort} bind:wert={e.reaktionen[wert]} maxlength={300} disabled={laeuft} />{/each}
+        <p class="leise">Ein Spruch je Zeile, höchstens {HOECHSTENS}. Keiner kommt wieder, bevor alle anderen dran waren. Bleibt ein Feld leer, gelten die Sprüche der allgemeineren Lage, sonst ein Satz im gewählten Tonfall. Einsetzen lassen sich {"{anzahl}"}, {"{artikel}"} und {"{kosten}"}. Ist ein Wert nicht bekannt, nimmt die App einen anderen Spruch.</p>
+        {#each MIT_SPRUECHEN as l (l)}
+          <label class="feld">
+            <span>{LAGEN[l].name}</span>
+            <textarea rows="3" bind:value={e.sprueche[l]} onfocus={() => zeige(l)} readonly={laeuft}></textarea>
+          </label>
+        {/each}
       </div>
     </details>
     <details>
-      <summary>Beschreibung für dich</summary>
+      <summary>Persönlichkeit und Sprachstil</summary>
       <div class="innen">
-        <p class="leise">Nur ein Merkzettel, zum Beispiel für neue Sätze. Weder die App noch Claude richtet sich danach.</p>
+        <p class="leise">Danach richtet sich Claude, wenn die Reaktionen von Claude kommen. Dafür braucht die Figur auch wenigstens einen eigenen Spruch. An deinen Aufträgen ändert das nichts.</p>
         <label class="feld">
           <span>Persönlichkeit</span>
           <textarea rows="3" maxlength="2000" bind:value={e.persoenlichkeit} readonly={laeuft}></textarea>
@@ -241,11 +317,21 @@
   }
   .portraet {
     flex: none;
-    width: 4.5rem;
-    height: 4.5rem;
-    border: 2px solid var(--profilfarbe, var(--akzent));
+    width: clamp(7rem, 28%, 12.5rem);
+    aspect-ratio: 1;
+    object-fit: contain;
+  }
+  .datei {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--akzent);
     border-radius: var(--ecke-1);
-    object-fit: cover;
+  }
+  .datei h3,
+  .datei ul {
+    margin: 0;
   }
   .wer {
     min-width: 0;

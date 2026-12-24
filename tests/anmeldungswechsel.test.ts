@@ -36,7 +36,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeFehlerbericht: vi.fn(async () => null),
   holeEinspielergebnis: vi.fn(async () => null),
   ladeEinrichtung: vi.fn(async () => Promise.reject("fehlt")),
-  ladeFeedback: vi.fn(async () => []),
+  ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [] })),
   ladeSpielerlage: vi.fn(async () => ({ nur_hier: false, server_da: false, alte_daten: null })),
   anderswoUngespeichert: vi.fn(async () => false),
   sperreApp: vi.fn(async () => {}),
@@ -50,7 +50,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   fensterAktion: vi.fn(async () => {}),
 }));
 
-import { hoere, ladeArbeitsbereiche, ladeFeedback, ladeKonten, ladeLeseEcke, ladeStammbaum, ladeSchutz, ladeSpielerlage, ladeWikiuebersicht, loeseFenster, speichereLeseEcke, sperreApp, waehleDatenordner, zeigeAls, type Leseansicht, type Schutz, type Uebersicht } from "../src/lib/kern";
+import { hoere, ladeArbeitsbereiche, ladePostfach, ladeKonten, ladeLeseEcke, ladeStammbaum, ladeSchutz, ladeSpielerlage, ladeWikiuebersicht, loeseFenster, speichereLeseEcke, sperreApp, waehleDatenordner, zeigeAls, type Leseansicht, type Schutz, type Uebersicht } from "../src/lib/kern";
 import UpdateKarte from "../src/ansichten/UpdateKarte.svelte";
 import { freigabeliste, ladeFreigabeliste, vergissFreigaben } from "../src/lib/freigaben.svelte";
 import { wartendesEinfuegen } from "../src/lib/leeren";
@@ -179,19 +179,19 @@ describe("Vom Stand der vorigen Anmeldung bleibt nichts", () => {
     render(MitSeite, { zustand: z, seite: "stammbaum:w:baum00001" });
     vi.mocked(ladeArbeitsbereiche).mockReturnValueOnce(bereiche.antwort);
     const lauf = z.ladeBereiche();
-    vi.mocked(ladeFeedback).mockReturnValueOnce(feedback.antwort);
-    z.ladeFeedbackzahl();
+    vi.mocked(ladePostfach).mockReturnValueOnce(feedback.antwort);
+    z.ladePostzahl();
     await wechsleAnmeldung(z);
     namen.antworte(konten("Alter Spieler"));
     baum.antworte({ titel: "Geheimer Titel", roh: {}, personen: [], linien: [], arten: [], baeume: [] } as never);
     bereiche.antworte([{ id: "g", name: "Geheime Welt", art: "welt" }] as never);
-    feedback.antworte([{ status: "neu" }] as never);
+    feedback.antworte({ feedback: [{ id: "a", name: "Berta", text: "", zeit: 1, status: "neu" }], notizen: [], kommentare: [] } as never);
     await Promise.all([liste, lauf]);
     await new Promise((r) => setTimeout(r, 20));
     expect(freigabeliste.spieler.map((s) => s.name)).toEqual(["Neuer Spieler"]);
     expect(Object.values(artikeltitel)).toEqual([]);
     expect(z.bereiche).toEqual([]);
-    expect(z.feedbackNeu).toBe(0);
+    expect(z.postNeu).toBe(0);
     z.beende();
   });
 
@@ -201,9 +201,9 @@ describe("Vom Stand der vorigen Anmeldung bleibt nichts", () => {
     expect(z.notiz).toMatch(/Berta/);
     vi.mocked(ladeSchutz).mockResolvedValue({ ...offen, gesperrt: true });
     await z.sperre();
-    expect([z.notiz, z.notizZiel, z.meldung, z.feedbackNeu]).toEqual([null, null, null, 0]);
+    expect([z.notiz, z.notizZiel, z.meldung, z.postNeu]).toEqual([null, null, null, 0]);
     melde("feedback", { namen: ["Berta"], neu: 4 });
-    expect([z.notiz, z.feedbackNeu]).toEqual([null, 0]);
+    expect([z.notiz, z.postNeu]).toEqual([null, 0]);
     z.beende();
   });
 

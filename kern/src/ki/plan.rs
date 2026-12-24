@@ -132,6 +132,10 @@ pub struct Vorschau {
     /// Gleiche Aufträge, die auf einem anderen Gerät begonnen haben. Hier
     /// lässt sich nicht sagen, ob sie noch laufen.
     pub laeuft_anderswo: Vec<Anderswo>,
+    /// Was danach die Sätze der Figur höchstens kosten, siehe
+    /// [`super::reaktionen`]. Setzt die Hülle, der Auftrag weiß davon nichts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaktion: Option<Betrag>,
 }
 
 pub struct Plan {
@@ -513,6 +517,7 @@ pub fn stelle_zusammen_mit(welt: &Welt, wunsch: &Wunsch, profil: &Profil, entsch
         abdruck: String::new(),
         hindernis,
         laeuft_anderswo: Vec::new(),
+        reaktion: None,
     };
     vorschau.abdruck = abdruck(&auftrag, wunsch, &vorschau);
     let akte = Akte {

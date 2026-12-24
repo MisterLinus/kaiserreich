@@ -3,8 +3,8 @@
   // losgeht (neu als Spielleitung, weiteres Gerät, Spieler mit Einladung),
   // dann nach der Stufe: Klein (5 Punkte), Groß (10) oder Vollständig (alle).
   // Welche Punkte das sind, steht im Schrittkatalog; jeder Punkt zeigt
-  // dieselbe Karte wie die Einstellungen. Empfohlene Werte sind bei Punkten,
-  // die man noch nie gesehen hat, vorausgewählt. Bricht man ab, fragt die App
+  // dieselbe Karte wie die Einstellungen und damit, was gerade gilt. Eine
+  // Empfehlung setzt er nur auf Klick (0.5.1). Bricht man ab, fragt die App
   // beim nächsten Start „Einrichtung fortsetzen?“.
   import Bildplatz from "../ansichten/Bildplatz.svelte";
   import EinrichtungSchritt from "../ansichten/EinrichtungSchritt.svelte";
@@ -16,6 +16,7 @@
   import Knopf from "../design/Knopf.svelte";
   import { jetzigerWert, laesstSichSetzen, setze } from "../lib/einrichtung/anwenden";
   import {
+    angebot,
     dauertext,
     empfehlung,
     gruppenname,
@@ -59,7 +60,6 @@
   let umgebung = $state<Umgebung>(OHNE_UMGEBUNG);
   let gesehen = $state<string[]>([]);
   let uebersprungen = $state<string[]>([]);
-  let bereitFuer = $state<string | null>(null);
   let fehler = $state<string | null>(null);
   let notiz = $state<string | null>(null);
   let fragtAbbruch = $state(false);
@@ -207,26 +207,15 @@
     beginneListe(schritteDer(rolle, anpassung, s, umgebung), s);
   }
 
-  /** Zeigt einen Schritt. Ein Punkt, der noch nie zu sehen war, bekommt zuerst seine Empfehlung. */
-  async function zeige(i: number) {
+  /** Zeigt einen Schritt, so wie er gerade eingestellt ist. Von selbst ändert er nichts. */
+  function zeige(i: number) {
     stelle = i;
     phase = "schritt";
     fehler = null;
     notiz = null;
     const e = liste[i];
     if (!e) return;
-    bereitFuer = null;
-    const neu = !gesehen.includes(e.kennung);
-    const vorgabe = empfehlung(e, anpassung, umgebung);
-    if (neu && !vorschau && vorgabe && vorgabe.art !== "text" && laesstSichSetzen(e.kennung)) {
-      try {
-        await setze(z, e.kennung, vorgabe.wert);
-      } catch (err) {
-        fehler = `Die Empfehlung ließ sich nicht setzen: ${fehlertext(err)}`;
-      }
-    }
-    if (neu && e.kennung !== WIKI_LADEN.kennung) gesehen = [...gesehen, e.kennung];
-    bereitFuer = e.kennung;
+    if (!gesehen.includes(e.kennung) && e.kennung !== WIKI_LADEN.kennung) gesehen = [...gesehen, e.kennung];
     merkeStelle(e.kennung);
   }
 
@@ -253,6 +242,22 @@
     } else if (phase === "stufe" && !(rolle === "spieler" && start.art !== "erst")) phase = "start";
   }
 
+  /** Setzt die Empfehlung des gezeigten Schritts, erst auf Klick. */
+  async function uebernimm() {
+    const e = schritt;
+    const v = emp;
+    if (vorschau || !e || !v) return;
+    fehler = null;
+    notiz = null;
+    try {
+      await setze(z, e.kennung, v.wert);
+      notiz = "Die Empfehlung ist übernommen.";
+    } catch (err) {
+      fehler = `Die Empfehlung ließ sich nicht setzen: ${fehlertext(err)}`;
+    }
+    runde++;
+  }
+
   async function alleEmpfehlungen() {
     if (vorschau) return;
     let n = 0;
@@ -270,9 +275,12 @@
     notiz = n === 1 ? "Eine Empfehlung ist übernommen." : `${n} Empfehlungen sind übernommen.`;
   }
 
+  /** Bringt eine Stufe nichts Neues, etwa „Vollständig“ bei Spielern, steht sie nicht zur Wahl. */
+  const stufen = $derived(angebot(rolle, anpassung, umgebung));
+  const danach = $derived(stufe ? stufen.find((s) => STUFEN.indexOf(s) > STUFEN.indexOf(stufe!)) : undefined);
+
   function naechsteStufe() {
-    const i = stufe ? STUFEN.indexOf(stufe) : -1;
-    const s = STUFEN[i + 1];
+    const s = danach;
     if (!s) return;
     // Schon Beantwortetes wird übersprungen.
     const schon = new Set(liste.map((e) => e.kennung));
@@ -489,7 +497,7 @@
         {:else if phase === "stufe"}
           <h2 class="frage">Wie gründlich möchtest du einrichten?</h2>
           <div class="stufen">
-            {#each STUFEN as s (s)}
+            {#each stufen as s (s)}
               {@const l = schritteDer(rolle, anpassung, s, umgebung)}
               <button type="button" class="stufe" data-stufe={s} onclick={() => waehleStufe(s)}>
                 <Bildplatz kennung={bild(s)} groesse="8rem" />
@@ -518,19 +526,21 @@
                 <span class="abzeichen">Empfohlen{emp.anzeige ? `: ${emp.anzeige}` : ""}</span>
                 <p class="klein">{emp.warum}</p>
               </div>
+              {#if !vorschau && emp.art !== "text" && laesstSichSetzen(schritt.kennung)}
+                <span class="platz"></span>
+                <Knopf art="still" onclick={uebernimm}>Empfehlung übernehmen</Knopf>
+              {/if}
             </div>
           {/if}
           {#if anpassung.hinweise?.[schritt.kennung]}
             <Hinweis art="info">{anpassung.hinweise[schritt.kennung]}</Hinweis>
           {/if}
-          {#if bereitFuer === schritt.kennung}
-            <!-- In der Vorschau lässt sich nichts ändern. -->
-            <div class="karten" inert={vorschau}>
-              {#key `${schritt.kennung} ${runde}`}
-                <EinrichtungSchritt karte={schritt.karte} />
-              {/key}
-            </div>
-          {/if}
+          <!-- In der Vorschau lässt sich nichts ändern. -->
+          <div class="karten" inert={vorschau}>
+            {#key `${schritt.kennung} ${runde}`}
+              <EinrichtungSchritt karte={schritt.karte} />
+            {/key}
+          </div>
         {:else if phase === "zusammenfassung"}
           <Karte titel="Zusammenfassung">
             <ul class="zusammenfassung">
@@ -583,7 +593,7 @@
         {#if phase === "start" && !wegwahl}<Knopf art="haupt" onclick={beginneNeu}>Weiter</Knopf>{/if}
       {:else if phase === "fertig"}
         <span class="platz"></span>
-        {#if stufenlauf && stufe && stufe !== "voll"}
+        {#if stufenlauf && danach}
           <Knopf onclick={naechsteStufe}>Mit der nächsten Stufe weitermachen</Knopf>
         {/if}
         <Knopf art="haupt" onclick={vorschau ? schliesse : fertig}>Fertig</Knopf>

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Ob die App vor dem Laden eines Speicherplatzes nachfragt. Steht unter
-  // Einstellungen › Sicherung und im Einrichtungsassistenten (Schritt 15).
+  // Einstellungen › Sicherung und Daten und im Einrichtungsassistenten (Schritt 15).
   import Karte from "../design/Karte.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";

@@ -3,8 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 vi.mock("./lib/kern", async (original) => ({
   ...(await original<typeof import("./lib/kern")>()),
+  ladeZuletztGelesen: vi.fn(async () => []),
+  ladeKommentarfreigaben: vi.fn(async () => []),
   ladeAppInfo: vi.fn(),
   ladeDatenort: vi.fn(),
+  ladeTextstand: vi.fn(async () => ({ an: false, ordner: "X:\\Wiki-Texte", cloud: false, artikel: null, problem: null, verwaist: [] })),
   ladeArbeitsbereiche: vi.fn(),
   legeArbeitsbereichAn: vi.fn(),
   ladeAussehen: vi.fn(),
@@ -18,6 +21,7 @@ vi.mock("./lib/kern", async (original) => ({
   loeseFenster: vi.fn(),
   dockeFensterAn: vi.fn(),
   speichereTastenkuerzel: vi.fn(),
+  ladeBildpfad: vi.fn(async (_b: string, bild: string) => `D:/w/medien/${bild}`),
   ladeVersuche: vi.fn(async () => ({})),
   speichereVersuch: vi.fn(),
   ladeHistorikbaum: vi.fn(),
@@ -63,6 +67,7 @@ vi.mock("./lib/kern", async (original) => ({
   loescheSchonerBild: vi.fn(),
   ladeHauptmenue: vi.fn(),
   speichereHauptmenue: vi.fn(),
+  wuenscheLang: vi.fn(),
   fuegeMenueHintergruendeHinzu: vi.fn(),
   ordneMenueHintergruende: vi.fn(),
   ladeSitzung: vi.fn(),
@@ -82,6 +87,7 @@ vi.mock("./lib/kern", async (original) => ({
   setzeVerschluesselung: vi.fn(),
   entferneSchutz: vi.fn(),
   sperreApp: vi.fn(),
+  setzeNichtStoeren: vi.fn(),
   setzeRueckfrageLaden: vi.fn(),
   setzeStartseite: vi.fn(),
   setzeEinstellungsliste: vi.fn(),
@@ -138,7 +144,7 @@ vi.mock("./lib/kern", async (original) => ({
   merkeEntwurf: vi.fn(),
   holeEntwurf: vi.fn(),
   ladeBasis: vi.fn(),
-  ladeFeedback: vi.fn(async () => []),
+  ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [] })),
   vergissEntwurf: vi.fn(),
   legeArtikelAn: vi.fn(),
   loescheArtikel: vi.fn(),
@@ -199,11 +205,13 @@ vi.mock("./lib/kern", async (original) => ({
 
 import { ungespeichert } from "./lib/ungespeichert.svelte";
 import App from "./App.svelte";
+import { kartenangabe } from "./lib/einstellungskarten";
 import { leseecken } from "./lib/leseecke.svelte";
 import { freigabeliste } from "./lib/freigaben.svelte";
 import { besucht } from "./lib/wiki.svelte";
 import { Zustand } from "./lib/zustand.svelte";
 import {
+  ladeZuletztGelesen,
   beendeAngemeldetBleiben,
   waehleEinspieldatei,
   starteEinspielen,
@@ -248,6 +256,8 @@ import {
   setzeVerschluesselung,
   entferneSchutz,
   sperreApp,
+  ladePostfach,
+  setzeNichtStoeren,
   setzeRueckfrageLaden,
   setzeStartseite,
   setzeEinstellungsliste,
@@ -305,6 +315,7 @@ import {
   oeffneAdresse,
   sucheImWiki,
   ladeSuchfilter,
+  ladeBildpfad,
   ladeEntwurf,
   ladeFormular,
   ladeVorschau,
@@ -390,6 +401,7 @@ import {
   ladeHauptmenue,
   ladeSitzung,
   speichereHauptmenue,
+  wuenscheLang,
   speichereSitzung,
   type MenueAntwort,
   fensterAktion,
@@ -701,7 +713,7 @@ describe("Hauptmenü", () => {
   it("öffnet die Einstellungen und schließt die App", async () => {
     render(App);
     await fireEvent.click(await screen.findByRole("button", { name: "Einstellungen" }));
-    expect(flaeche().getByRole("heading", { name: "Allgemeines" })).toBeTruthy();
+    expect(flaeche().getByRole("heading", { name: "Farben und Schrift" })).toBeTruthy();
 
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Hauptmenü" }));
     await fireEvent.click(screen.getByRole("button", { name: "App schließen" }));
@@ -745,6 +757,7 @@ describe("Hauptmenü", () => {
     vi.mocked(setzeStartseite).mockImplementation(async (startseite) => ({ eingerichtet: true, startseite }));
     render(App);
     await fireEvent.click(await screen.findByRole("button", { name: "Einstellungen" }));
+    await kategorie("Start und Hauptmenü");
     const wahl = screen.getByLabelText("Beim Start öffnen") as HTMLSelectElement;
     expect(wahl.value, "ab Werk wie bisher").toBe("hauptmenue");
     await fireEvent.change(wahl, { target: { value: "leseecke" } });
@@ -776,7 +789,7 @@ describe("Hauptmenü", () => {
     }
 
     await druecke(",", { ctrlKey: true });
-    await fireEvent.click(screen.getByRole("button", { name: "Hotkeys" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Tastenkürzel" }));
     for (const name of ["Dashboard", "Suche", "Lese-Ecke", "Präsentationen", "Stammbäume"]) {
       expect(screen.getByText(`Seite „${name} World of Empire“ öffnen`)).toBeTruthy();
     }
@@ -944,11 +957,105 @@ describe("Hauptmenü", () => {
     await waitFor(() => expect(spiele, "zurück im Menü spielt sie weiter").toHaveBeenCalled());
   });
 
+  it("zeigt die lange Fassung nur statt der kurzen und lässt dann die Menümusik schweigen", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    try {
+      const lang = { ordner: "E:\\d\\lang", film: "E:\\d\\lang\\film.mp4", groesse: 5_000_000, szene: { format: 1, dauer: 60, spuren: ["a.ogg"] } };
+      const film = { pfad: "E:\\d\\hauptmenue\\Sturm.mp4", art: "video" as const, an: true, markierung: "Probe", effekte: [], lang };
+      const mitFilm = { ...menue, musik: ["E:\\d\\musik\\hauptmenue\\thema.mp3"], hintergruende: [film], alle: [film] };
+      vi.mocked(ladeHauptmenue).mockResolvedValue(mitFilm);
+      const kurz = render(App);
+      await screen.findByRole("button", { name: "Musik an" });
+      expect(document.querySelector("video")!.getAttribute("src")).toBe("asset://E:\\d\\hauptmenue\\Sturm.mp4");
+      await waitFor(() => expect(spiele).toHaveBeenCalled());
+      kurz.unmount();
+
+      vi.mocked(ladeHauptmenue).mockResolvedValue({ ...mitFilm, einstellung: { ...menue.einstellung, lang: ["Sturm.mp4"] } });
+      render(App);
+      await screen.findByRole("button", { name: "Ton an" });
+      expect(document.querySelector("video")!.getAttribute("src")).toBe("asset://E:\\d\\lang\\film.mp4");
+      const musik = document.querySelector("audio");
+      expect(spiele.mock.contexts.filter((k: unknown) => k === musik), "die Menümusik schweigt").toHaveLength(0);
+
+      await fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+      await screen.findByRole("heading", { name: "Einstellungen", level: 2 });
+      expect(document.querySelector("video"), "der Film endet mit dem Menü").toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lädt einem Spieler die lange Fassung erst, wenn er sie wählt", async () => {
+    const film = { pfad: "E:\\d\\hauptmenue\\Sturm.mp4", art: "video" as const, an: true, markierung: "Probe", effekte: [], lang_angebot: 259_000_000 };
+    const mitFilm = { ...menue, hintergruende: [film], alle: [film] };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitFilm);
+    vi.mocked(speichereHauptmenue).mockImplementation(async (einstellung) => ({ ...mitFilm, einstellung }));
+    vi.mocked(wuenscheLang).mockRejectedValueOnce(new Error("Keine Verbindung")).mockResolvedValue();
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Start und Hauptmenü");
+    const wahl = screen.getByLabelText("„Sturm“ zeigen") as HTMLSelectElement;
+    expect(wahl.value).toBe("kurz");
+    expect(wahl.textContent).toContain("259 MB");
+    expect(wuenscheLang).not.toHaveBeenCalled();
+
+    vi.mocked(speichereHauptmenue).mockClear();
+    await fireEvent.change(wahl, { target: { value: "lang" } });
+    await waitFor(() => expect(wahl.disabled).toBe(false));
+    expect(speichereHauptmenue, "ohne Dateien bleibt es bei der kurzen").not.toHaveBeenCalled();
+    expect(wahl.value).toBe("kurz");
+
+    await fireEvent.change(wahl, { target: { value: "lang" } });
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenCalledWith(expect.objectContaining({ lang: ["Sturm.mp4"] })));
+    expect(wuenscheLang).toHaveBeenLastCalledWith("Sturm.mp4", true);
+  });
+
+  it("spielt auf Wunsch auch im Wiki, ohne von vorn zu beginnen", async () => {
+    const mitMusik = { ...menue, musik: ["E:\\d\\musik\\hauptmenue\\thema.mp3"] };
+    vi.mocked(ladeHauptmenue).mockResolvedValue(mitMusik);
+    vi.mocked(speichereHauptmenue).mockImplementation(async (einstellung) => ({ ...mitMusik, einstellung }));
+    await bereit();
+    const spieler = document.querySelector("audio");
+    await druecke(",", { ctrlKey: true });
+    await kategorie("Start und Hauptmenü");
+    const ort = screen.getByLabelText("Musik läuft") as HTMLSelectElement;
+    expect(ort.value, "ab Werk nur im Hauptmenü").toBe("menue");
+    await fireEvent.change(ort, { target: { value: "wiki" } });
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, musik: false, musik_wiki: true }));
+    spiele.mockClear();
+    vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+    await fireEvent.change(ort, { target: { value: "beide" } });
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, musik: true, musik_wiki: true }));
+    await druecke("H", { ctrlKey: true, shiftKey: true });
+    await screen.findByRole("navigation", { name: "Hauptmenü" });
+    expect(HTMLMediaElement.prototype.pause, "beim Wechsel läuft sie weiter").not.toHaveBeenCalled();
+    expect(document.querySelector("audio"), "derselbe Spieler").toBe(spieler);
+  });
+
+  it("zeigt im Kino-Modus nur den Hintergrund, bis zu einem Klick oder einer Taste", async () => {
+    vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder, alle: bilder });
+    const { container } = render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Kino-Modus" }));
+    const ende = await screen.findByRole("button", { name: "Kino-Modus beenden" });
+    expect(container.querySelector("main.menue.kino")).toBeTruthy();
+    await fireEvent.pointerMove(ende);
+    expect(container.querySelector("main.menue.kino"), "Bewegen allein beendet ihn nicht").toBeTruthy();
+    await fireEvent.click(ende);
+    expect(container.querySelector("main.menue.kino")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Hauptmenü" }), "der Klick löst sonst nichts aus").toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Kino-Modus" }));
+    await screen.findByRole("button", { name: "Kino-Modus beenden" });
+    await druecke(",", { ctrlKey: true });
+    expect(container.querySelector("main.menue.kino")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Einstellungen", level: 2 }), "die Taste löst sonst nichts aus").toBeNull();
+  });
+
   it("stellt Takt und Lautstärke in den Einstellungen ein", async () => {
     vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder, alle: bilder });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Hauptmenü");
+    await kategorie("Start und Hauptmenü");
     expect(screen.getByTestId("menue-hintergruende").textContent).toContain("2 Hintergründe, davon erscheinen 2 im Hauptmenü");
     await fireEvent.change(screen.getByLabelText("Wechsel alle"), { target: { value: "30" } });
     expect(speichereHauptmenue).toHaveBeenLastCalledWith({ ...menue.einstellung, takt: 30 });
@@ -972,13 +1079,13 @@ describe("Hauptmenü", () => {
     expect(screen.queryByLabelText(/Hintergründe dieses Arbeitsbereichs/)).toBeNull();
 
     await druecke(",", { ctrlKey: true });
-    await kategorie("Hauptmenü");
+    await kategorie("Start und Hauptmenü");
     expect(screen.getByTestId("menue-hintergruende").textContent).toContain("Noch keine Hintergründe");
 
     vi.mocked(fuegeMenueHintergruendeHinzu).mockResolvedValue(2);
     const drei = [...bilder, { pfad: "E:\\d\\hauptmenue\\lager.png", art: "bild" as const, an: false, markierung: "" }];
     vi.mocked(ladeHauptmenue).mockResolvedValue({ ...menue, hintergruende: bilder, alle: drei });
-    await fireEvent.click(screen.getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
+    await fireEvent.click(within(screen.getByTestId("menue-hintergruende").closest<HTMLElement>(".karte")!).getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
     expect(fuegeMenueHintergruendeHinzu).toHaveBeenCalledWith(undefined);
     expect(await screen.findByText("2 Hintergründe sind dazugekommen.")).toBeTruthy();
     const liste = within(screen.getByTestId("hintergrundliste"));
@@ -1016,52 +1123,75 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Allgemeines", "Darstellung", "Gestaltung", "Performance", "Hauptmenü", "Hotkeys", "Sicherheit", "Spielerkonten", "Sicherung", "Server", "Updates", "Nutzungszeit", "Statistiken", "Testansicht", "Sonstiges", "Debug"]);
-    expect(screen.queryByLabelText("Sprache"), "die Einstellung „Sprache“ gibt es nicht mehr").toBeNull();
-    expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBe("page");
-    expect(inhalt()).toEqual(["Einstellungen", "Allgemeines", "Einrichtungsassistent anpassen", "Datenordner", "Einstellungen je Arbeitsbereich"]);
-
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Aussehen", "Start und Hauptmenü", "Tastenkürzel", "Sicherung und Daten", "Server und Geräte", "Spieler", "Sicherheit", "Über die App"]);
+    expect(nav.getByRole("button", { name: "Aussehen" }).getAttribute("aria-current")).toBe("page");
     const erwartet: [string, string[]][] = [
-      ["Darstellung", ["Fenster", "Bildschirmschoner"]],
-      ["Gestaltung", ["Vorschau", "Aussehen", "Lesen", "Grafik", "Bewegung"]],
-      ["Performance", ["Leistung"]],
-      ["Hauptmenü", ["Hauptmenü", "Hintergründe des Hauptmenüs"]],
-      ["Hotkeys", ["Tastenkürzel"]],
+      ["Aussehen", ["Vorschau", "Farben und Schrift", "Lesen", "Grafik", "Bewegung", "Fenster"]],
+      ["Start und Hauptmenü", ["Start und Assistent", "Hauptmenü", "Hintergründe des Hauptmenüs", "Bildschirmschoner"]],
+      ["Tastenkürzel", ["Tastenkürzel"]],
+      ["Sicherung und Daten", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich", "Datenordner", "Wiki-Texte"]],
+      ["Spieler", ["Meldungen über Spieler", "Spielerkonten", "Gruppen", "Einrichtungsassistent anpassen", "Jahresrückblick"]],
       ["Sicherheit", ["Admin-Passwort"]],
-      ["Spielerkonten", ["Spielerkonten", "Gruppen"]],
-      ["Sicherung", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich"]],
-      ["Debug", ["Debug", "Hinweise und Protokoll", "Fehlerbericht", "Zähler für den Jahresrückblick"]],
-      ["Testansicht", ["Testansicht"]],
-      ["Sonstiges", ["Über Kaiserreich", "Bausteine des Designs"]],
+      ["Über die App", ["Updates", "Über Kaiserreich", "Nutzungszeit", "Testansicht", "Debug", "Hinweise und Protokoll", "Fehlerbericht", "Zähler für den Jahresrückblick"]],
     ];
     for (const [name, karten] of erwartet) {
       await kategorie(name);
-      expect(inhalt(), name).toEqual(["Einstellungen", ...karten]);
+      await waitFor(() => expect(inhalt(), name).toEqual(["Einstellungen", ...karten]));
     }
-    expect(nav.getByRole("button", { name: "Sonstiges" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Allgemeines" }).getAttribute("aria-current")).toBeNull();
+    expect(nav.getByRole("button", { name: "Über die App" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Aussehen" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("trennt Gestaltung und Performance, beide speichern dasselbe Aussehen", async () => {
+  it("fasst Sparmodus und Bewegung zu einer Auswahl zusammen (0.5.6)", async () => {
     vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
+    vi.mocked(ladeAussehen).mockResolvedValue({ aussehen: { ...standard, sparmodus: true }, hintergrund_pfad: null, warnung: null });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Gestaltung");
     expect(screen.queryByLabelText(/Sparmodus/)).toBeNull();
-    await fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "125" } });
-    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125 }));
+    const wahl = screen.getByLabelText("Bewegung", { selector: "select" }) as HTMLSelectElement;
+    expect(wahl.value, "wer den Sparmodus hatte, steht auf Aus").toBe("aus");
+    expect(document.documentElement.dataset.bewegung).toBe("aus");
+    await fireEvent.change(wahl, { target: { value: "ruhig" } });
+    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith(expect.objectContaining({ sparmodus: false, gestaltung: { bewegung: "ruhig" } })));
+    expect(document.documentElement.dataset.bewegung).toBe("ruhig");
+  });
 
-    await kategorie("Performance");
-    expect(screen.queryByLabelText("Schriftgröße")).toBeNull();
-    await fireEvent.click(screen.getByLabelText(/Sparmodus/));
-    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125, sparmodus: true }));
+  it("hat für jede Karte einen Eintrag und sagt, wofür sie gilt (0.5.6)", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    const fehlt = new Set<string>();
+    for (const k of within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" })).getAllByRole("button")) {
+      await fireEvent.click(k);
+      await new Promise((r) => setTimeout(r, 0));
+      for (const h of document.querySelectorAll(".inhalt .karte h2")) if (!kartenangabe(h.textContent!.trim())) fehlt.add(h.textContent!.trim());
+    }
+    expect([...fehlt]).toEqual([]);
+    await kategorie("Tastenkürzel");
+    expect(flaeche().getByText("Gilt auf diesem PC, mit der Cloud auf allen deinen")).toBeTruthy();
+    // Dasselbe für die Einstellungen eines Arbeitsbereichs.
+    await fireEvent.click(flaeche().getByRole("button", { name: "World of Empire" }));
+    await screen.findByRole("heading", { name: "Name und Art" });
+    for (const h of document.querySelectorAll(".inhalt .karte h2")) expect(kartenangabe(h.textContent!.trim()), h.textContent!).toBeTruthy();
+    expect(screen.getAllByText("Gilt für dieses Wiki").length).toBeGreaterThan(2);
+  });
+
+  it("findet Karten auch unter anderen Wörtern (0.5.6)", async () => {
+    await bereit();
+    await druecke(",", { ctrlKey: true });
+    const zeigt = () => [...document.querySelectorAll<HTMLElement>(".inhalt .karte:not([hidden]) h2")].map((h) => h.textContent?.trim());
+    for (const [wort, karte] of [["Backup", "Sicherung"], ["Dunkelmodus", "Farben und Schrift"], ["Benachrichtigung", "Meldungen über Spieler"], ["Hotkeys", "Tastenkürzel"], ["Sparmodus", "Bewegung"], ["Nicht stören", "Meldungen über Spieler"]]) {
+      await fireEvent.input(screen.getByLabelText("Einstellung suchen"), { target: { value: wort } });
+      await waitFor(() => expect(zeigt(), wort).toContain(karte));
+      expect(zeigt().length, `${wort} findet nicht alles`).toBeLessThan(8);
+    }
   });
 
   it("ändert die Gestaltung sofort, lässt jede Schriftfarbe stehen und setzt sie zurück (D7, D13, D19, D20)", async () => {
     vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Gestaltung");
+    await kategorie("Aussehen");
     const wurzel = document.documentElement;
     const zuletzt = () => vi.mocked(speichereAussehen).mock.lastCall![0].gestaltung!;
     await fireEvent.change(screen.getByLabelText("Schriftfarbe"), { target: { value: "eigene" } });
@@ -1092,8 +1222,8 @@ describe("Einstellungen in Kategorien", () => {
     render(App);
     await screen.findByRole("button", { name: /^Weiter/ });
     await druecke(",", { ctrlKey: true });
-    await kategorie("Gestaltung");
-    expect(inhalt()).toEqual(["Einstellungen", "Vorschau", "Aussehen", "Lesen", "Bewegung"]);
+    await kategorie("Aussehen");
+    expect(inhalt()).toEqual(["Einstellungen", "Vorschau", "Farben und Schrift", "Lesen", "Bewegung", "Fenster"]);
   });
 
   it("hält in der Testansicht fest, was auffällt, ohne das Wiki anzufassen (D14 bis D16)", async () => {
@@ -1102,7 +1232,7 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(speichereVersuch).mockImplementation(async (id, v) => (gemerkt = { ...gemerkt, [id]: v }));
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Testansicht");
+    await kategorie("Über die App");
     await fireEvent.click(flaeche().getByRole("button", { name: "Testansicht öffnen" }));
     expect(await screen.findByRole("heading", { name: "Herrscher der Beispielwelt" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Als Standard merken" }), "am Beispiel gibt es nichts zu speichern").toBeNull();
@@ -1137,8 +1267,19 @@ describe("Einstellungen in Kategorien", () => {
       await new Promise((r) => setTimeout(r, 0));
       for (const b of bestand()) fenster.add(b);
     }
+    // Kleine Kacheln zeigen je Kategorie dasselbe, und nichts ist zugeklappt.
+    await ansichtswahl("Kleine Kacheln");
+    expect(setzeEinstellungsliste).toHaveBeenCalledWith(false, true);
+    const klein = new Set<string>();
+    for (const k of nav.getAllByRole("button")) {
+      await fireEvent.click(k);
+      await new Promise((r) => setTimeout(r, 0));
+      for (const b of bestand()) klein.add(b);
+      expect(document.querySelector(".inhalt .klappe")).toBeNull();
+    }
+    expect([...klein].sort()).toEqual([...fenster].sort());
     await ansichtswahl("Liste");
-    expect(setzeEinstellungsliste).toHaveBeenCalledWith(true);
+    expect(setzeEinstellungsliste).toHaveBeenCalledWith(true, false);
     await waitFor(() => expect([...new Set(bestand())].sort()).toEqual([...fenster].sort()));
     expect(fenster.size, "die Prüfung vergleicht wirklich etwas").toBeGreaterThan(rolle === "admin" ? 60 : 20);
   });
@@ -1151,20 +1292,20 @@ describe("Einstellungen in Kategorien", () => {
     const zeigt = () => [...document.querySelectorAll<HTMLElement>(".inhalt .karte:not([hidden]) h2")].map((h) => h.textContent?.trim());
     const suche = (value: string) => fireEvent.input(screen.getByLabelText("Einstellung suchen"), { target: { value } });
     await suche("schriftgröße");
-    await waitFor(() => expect(zeigt()).toEqual(["Aussehen"]));
+    await waitFor(() => expect(zeigt()).toEqual(["Farben und Schrift"]));
     await ansichtswahl("Liste");
-    await waitFor(() => expect(zeigt()).toEqual(["Aussehen"]));
+    await waitFor(() => expect(zeigt()).toEqual(["Farben und Schrift"]));
     await fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "125" } });
     // Die andere Karte desselben Aussehens darf das nicht mit Altem überschreiben.
-    await suche("sparmodus (");
-    await waitFor(() => expect(zeigt()).toEqual(["Leistung"]));
-    await fireEvent.click(screen.getByLabelText(/Sparmodus/));
-    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith({ ...standard, schriftgrad: 125, sparmodus: true }));
+    await suche("bewegung");
+    await waitFor(() => expect(zeigt()).toContain("Bewegung"));
+    await fireEvent.change(screen.getByLabelText("Bewegung", { selector: "select" }), { target: { value: "aus" } });
+    await waitFor(() => expect(speichereAussehen).toHaveBeenLastCalledWith(expect.objectContaining({ schriftgrad: 125, gestaltung: { bewegung: "aus" } })));
     await suche("gibtesnicht");
     expect(await screen.findByText(/Keine Einstellung gefunden/)).toBeTruthy();
     await suche("");
     await ansichtswahl("Fenster");
-    await kategorie("Gestaltung");
+    await kategorie("Aussehen");
     expect((screen.getByLabelText("Schriftgröße") as HTMLSelectElement).value).toBe("125");
   });
 
@@ -1173,14 +1314,11 @@ describe("Einstellungen in Kategorien", () => {
     await druecke(",", { ctrlKey: true });
     const nav = screen.getByRole("navigation", { name: "Kategorien der Einstellungen" });
     await fireEvent.keyDown(nav, { key: "ArrowLeft" });
-    expect(inhalt(), "links von Allgemeines steht zuletzt das Debug-Menü").toContain("Hinweise und Protokoll");
+    expect(inhalt(), "vor der ersten steht die letzte").toContain("Hinweise und Protokoll");
+    await fireEvent.keyDown(nav, { key: "ArrowDown" });
+    expect(inhalt()).toContain("Farben und Schrift");
     await fireEvent.keyDown(nav, { key: "ArrowRight" });
-    await fireEvent.keyDown(nav, { key: "ArrowRight" });
-    expect(inhalt(), "Fenster und Bildschirmschoner stehen jetzt unter Darstellung").toEqual(["Einstellungen", "Fenster", "Bildschirmschoner"]);
-    await fireEvent.keyDown(nav, { key: "ArrowRight" });
-    expect(inhalt(), "das Aussehen steht jetzt unter Gestaltung").toContain("Aussehen");
-    await fireEvent.keyDown(nav, { key: "ArrowRight" });
-    expect(inhalt(), "unter Performance stehen sie nicht noch einmal").not.toContain("Fenster");
+    expect(inhalt()).toContain("Bildschirmschoner");
   });
 
   it("führt von den allgemeinen Einstellungen zu denen eines Arbeitsbereichs", async () => {
@@ -1221,11 +1359,11 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(ladeDatenort).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Allgemeines");
+    await kategorie("Sicherung und Daten");
     expect(screen.queryByRole("button", { name: "Zurück zum Standardordner" }), "im Standardordner unnötig").toBeNull();
 
     vi.mocked(waehleDatenordner).mockResolvedValue(null);
-    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    await fireEvent.click(within(screen.getByRole("heading", { name: "Datenordner" }).closest<HTMLElement>(".karte")!).getByRole("button", { name: "Anderen Ordner wählen …" }));
     await waitFor(() => expect(waehleDatenordner).toHaveBeenCalledTimes(1));
     expect(ladeDatenort, "abgebrochen: alles bleibt").toHaveBeenCalledTimes(1);
     expect(tabs()).toEqual(["Einstellungen"]);
@@ -1233,12 +1371,12 @@ describe("Einstellungen in Kategorien", () => {
     const neu = { pfad: "D:\\Welten", art: "gewaehlt" as const };
     vi.mocked(waehleDatenordner).mockResolvedValue(neu);
     vi.mocked(ladeDatenort).mockResolvedValue(neu);
-    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    await fireEvent.click(within(screen.getByRole("heading", { name: "Datenordner" }).closest<HTMLElement>(".karte")!).getByRole("button", { name: "Anderen Ordner wählen …" }));
     await screen.findByRole("navigation", { name: "Hauptmenü" });
     await fireEvent.click(screen.getByRole("button", { name: /^Weiter/ }));
     expect(tabs(), "die Tabs des alten Ordners sind fort").toEqual(["Übersicht"]);
     await druecke(",", { ctrlKey: true });
-    await kategorie("Allgemeines");
+    await kategorie("Sicherung und Daten");
     expect(screen.getByTestId("datenort").textContent).toBe("D:\\Welten");
 
     vi.mocked(nimmStandardordner).mockResolvedValue({ pfad: "C:\\Users\\l\\Documents\\Kaiserreich", art: "standard" });
@@ -1249,8 +1387,8 @@ describe("Einstellungen in Kategorien", () => {
   it("lässt den Datenordner im Stick-Modus fest und meldet, wenn der Wechsel scheitert", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Allgemeines");
-    expect(screen.queryByRole("button", { name: "Anderen Ordner wählen …" })).toBeNull();
+    await kategorie("Sicherung und Daten");
+    expect(within(screen.getByRole("heading", { name: "Datenordner" }).closest<HTMLElement>(".karte")!).queryByRole("button", { name: "Anderen Ordner wählen …" })).toBeNull();
     expect(screen.getByText(/Dieser Ort ist fest/)).toBeTruthy();
   });
 
@@ -1259,8 +1397,8 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(waehleDatenordner).mockRejectedValue({ art: "format_zu_neu", meldung: "Dieser Ordner stammt von einer neueren Version." });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Allgemeines");
-    await fireEvent.click(screen.getByRole("button", { name: "Anderen Ordner wählen …" }));
+    await kategorie("Sicherung und Daten");
+    await fireEvent.click(within(screen.getByRole("heading", { name: "Datenordner" }).closest<HTMLElement>(".karte")!).getByRole("button", { name: "Anderen Ordner wählen …" }));
     expect(await screen.findByText(/neueren Version/)).toBeTruthy();
     expect(screen.getByTestId("datenort").textContent).toBe("C:\\Daten");
   });
@@ -1268,7 +1406,7 @@ describe("Einstellungen in Kategorien", () => {
   it("schaltet ab, dass gelöste Fenster wiederkommen", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Darstellung");
+    await kategorie("Aussehen");
     const schalter = screen.getByLabelText(/Gelöste Fenster beim nächsten Start wieder öffnen/) as HTMLInputElement;
     expect(schalter.checked).toBe(true);
     await fireEvent.click(schalter);
@@ -1284,7 +1422,7 @@ describe("Speicherplätze für Einstellungen", () => {
   async function oeffne() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Sicherung");
+    await kategorie("Sicherung und Daten");
     await screen.findByTestId("speicherplatz-5");
   }
   const platz = (nr: number) => within(screen.getByTestId(`speicherplatz-${nr}`));
@@ -1323,7 +1461,7 @@ describe("Speicherplätze für Einstellungen", () => {
     vi.mocked(ladeVonPlatz).mockResolvedValue();
     await oeffne();
     await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
-    for (const k of platz(2).getAllByRole("checkbox")) if (!/^Hotkeys$/.test(k.closest("label")!.textContent!.trim())) await fireEvent.click(k);
+    for (const k of platz(2).getAllByRole("checkbox")) if (!/^Tastenkürzel$/.test(k.closest("label")!.textContent!.trim())) await fireEvent.click(k);
     expect(platz(2).getByText(/Ersetzt wird nur, was angehakt ist/)).toBeTruthy();
     await fireEvent.click(platz(2).getByRole("button", { name: "Wirklich laden" }));
     expect(ladeVonPlatz).toHaveBeenCalledWith(2, ["hotkeys"]);
@@ -1352,6 +1490,22 @@ describe("Speicherplätze für Einstellungen", () => {
     await fireEvent.click(platz(2).getByRole("button", { name: "Laden" }));
     expect(ladeVonPlatz, "mit Rückfrage bleibt es bei dem einen Mal").toHaveBeenCalledTimes(1);
     expect(platz(2).getByRole("button", { name: "Wirklich laden" })).toBeTruthy();
+  });
+
+  it("lädt einen Platz per Taste, fragt vorher und lässt die Tasten stehen (0.5.6)", async () => {
+    vi.mocked(ladeSpeicherplaetze).mockResolvedValue(belegt);
+    vi.mocked(ladeVonPlatz).mockResolvedValue();
+    await bereit();
+    const taste = (n: number) => druecke("!", { ctrlKey: true, shiftKey: true, code: `Digit${n}` });
+    await taste(2);
+    expect((await screen.findByTestId("notiz")).textContent).toContain("„Spielabend“ laden?");
+    expect(ladeVonPlatz).not.toHaveBeenCalled();
+    await taste(2);
+    await waitFor(() => expect(ladeVonPlatz).toHaveBeenCalledWith(2, ["aussehen", "hauptmenue", "bildschirmschoner", "fenster", "uebriges"]));
+    vi.mocked(ladeVonPlatz).mockClear();
+    await taste(5);
+    await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Speicherplatz 5 ist leer"));
+    expect(ladeVonPlatz).not.toHaveBeenCalled();
   });
 
   it("übernimmt die Rückfrage, wenn ein anderes Fenster sie umstellt", async () => {
@@ -1399,7 +1553,7 @@ describe("Speicherplätze für Einstellungen", () => {
   it("übernimmt nach dem Laden die Darstellung des Fensters", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Darstellung");
+    await kategorie("Aussehen");
     empfaenger<unknown>("bedienung")({ von: "app", inhalt: { ...bedienung.fenster, modus: "vollbild", seitenleiste: false, geloeste_merken: false } });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("vollbild"));
     expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
@@ -1473,7 +1627,7 @@ describe("Einrichtungsassistent", () => {
     expect(screen.getByRole("navigation", { name: "Hauptmenü" })).toBeTruthy();
   });
 
-  it("setzt bei einem neuen Punkt die Empfehlung, beim zweiten Mal nicht mehr", async () => {
+  it("ändert beim Durchgehen nichts und setzt eine Empfehlung nur auf Klick", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue(neu);
     vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
     einrichtungsstand.stand = {};
@@ -1489,13 +1643,13 @@ describe("Einrichtungsassistent", () => {
     await waitFor(() => expect(schritt()).toBe("Schritt 3 von 5: Automatische Sicherung"));
     await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
     await waitFor(() => expect(schritt()).toBe("Schritt 4 von 5: Aussehen"));
+    expect(stelleSicherungEin, "Ansehen allein ändert nichts").not.toHaveBeenCalled();
+    expect(speichereAussehen).not.toHaveBeenCalled();
+    vi.mocked(speichereAussehen).mockImplementation(async (a) => ({ ...(await ladeAussehen()), aussehen: a }));
+    await fireEvent.click(assistent().getByRole("button", { name: "Empfehlung übernehmen" }));
     await waitFor(() => expect(speichereAussehen).toHaveBeenCalledWith(expect.objectContaining({ design: "dunkel", schriftgrad: 100 })));
-    const vorher = vi.mocked(speichereAussehen).mock.calls.length;
-    await fireEvent.click(assistent().getByRole("button", { name: "Zurück" }));
-    await waitFor(() => expect(schritt()).toBe("Schritt 3 von 5: Automatische Sicherung"));
-    await fireEvent.click(assistent().getByRole("button", { name: "Weiter" }));
-    await waitFor(() => expect(schritt()).toBe("Schritt 4 von 5: Aussehen"));
-    expect(vi.mocked(speichereAussehen).mock.calls.length, "schon Gesehenes wird nicht überschrieben").toBe(vorher);
+    expect(await assistent().findByText("Die Empfehlung ist übernommen.")).toBeTruthy();
+    expect(speichereAussehen).toHaveBeenCalledTimes(1);
     expect(einrichtungsstand.stand.gesehen).toEqual(expect.arrayContaining(["daten.ordner", "darstellung.aussehen"]));
   });
 
@@ -1550,6 +1704,7 @@ describe("Einrichtungsassistent", () => {
     await bereit();
     expect(screen.queryByRole("dialog")).toBeNull();
     await druecke(",", { ctrlKey: true });
+    await kategorie("Start und Hauptmenü");
     await fireEvent.click(screen.getByRole("button", { name: "Einrichtungsassistent erneut starten" }));
     await waitFor(() => expect(schritt()).toBe("Willkommen"));
     expect(assistent().queryByRole("heading", { name: "Wie fängst du an?" }), "die Wege gibt es nur beim ersten Start").toBeNull();
@@ -1568,7 +1723,7 @@ describe("Einrichtungsassistent", () => {
   it("erscheint nicht in gelösten Fenstern", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue({ ...geloestesFenster, allgemein: neu.allgemein });
     render(App);
-    await screen.findByRole("heading", { name: "Allgemeines" });
+    await screen.findByRole("heading", { name: "Farben und Schrift" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Einrichtungsassistent erneut starten" })).toBeNull();
   });
@@ -1592,7 +1747,7 @@ describe("Fenster über einen Neustart hinweg", () => {
       tabs: { formatversion: 1, bereiche: [{ tabs: ["start"], aktiv: 0 }, { tabs: ["einstellungen", "start"], aktiv: 0 }], fokus: 1, anteil: 30 },
     });
     render(App);
-    await screen.findByRole("heading", { name: "Allgemeines" });
+    await screen.findByRole("heading", { name: "Farben und Schrift" });
     expect(tabs()).toEqual(["Übersicht", "Einstellungen", "Übersicht"]);
     expect(stelleFensterWiederHer, "das ist Sache des Hauptfensters").not.toHaveBeenCalled();
     await druecke("w", { ctrlKey: true });
@@ -1634,7 +1789,7 @@ describe("Fenster über einen Neustart hinweg", () => {
     vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
     vi.mocked(loeseFenster).mockResolvedValue("fenster");
     render(App);
-    await screen.findByRole("heading", { name: "Allgemeines" });
+    await screen.findByRole("heading", { name: "Farben und Schrift" });
     const tab = screen.getByRole("tab", { name: "Einstellungen" });
     await fireEvent.pointerDown(tab, { button: 0, clientX: 300, clientY: 20 });
     await fireEvent.pointerMove(tab, { clientX: 300, clientY: -40 });
@@ -1647,7 +1802,7 @@ describe("Seitenleiste und Tabs", () => {
   it("führt über die Seitenleiste zu den Einstellungen und zurück", async () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
-    await kategorie("Allgemeines");
+    await kategorie("Sicherung und Daten");
     expect(screen.getByTestId("datenort").textContent).toBe("E:\\Kaiserreich-Daten");
     expect(screen.getByText(/Stick-Modus/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Datenordner" })).toBeTruthy();
@@ -1669,7 +1824,7 @@ describe("Seitenleiste und Tabs", () => {
 
     await fireEvent.click(screen.getByRole("tab", { name: "Übersicht" }));
     expect(flaeche().getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Allgemeines" }), "verdeckte Tabs sind nicht zu sehen").toBeNull();
+    expect(screen.queryByRole("heading", { name: "Farben und Schrift" }), "verdeckte Tabs sind nicht zu sehen").toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Tab „Einstellungen“ schließen" }));
     expect(tabs()).toEqual(["Übersicht"]);
@@ -1729,11 +1884,11 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await druecke("S", { ctrlKey: true, shiftKey: true });
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
     expect(within(screen.getByTestId("bereich-0")).getByRole("heading", { name: "Arbeitsbereiche" })).toBeTruthy();
-    expect(within(screen.getByTestId("bereich-1")).getByRole("heading", { name: "Allgemeines" })).toBeTruthy();
+    expect(within(screen.getByTestId("bereich-1")).getByRole("heading", { name: "Farben und Schrift" })).toBeTruthy();
 
     await druecke("F6");
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
-    expect(within(screen.getByTestId("bereich-0")).getByRole("heading", { name: "Allgemeines" }), "F6 wechselt die Hälfte").toBeTruthy();
+    expect(within(screen.getByTestId("bereich-0")).getByRole("heading", { name: "Farben und Schrift" }), "F6 wechselt die Hälfte").toBeTruthy();
   });
 
   it("löst einen Tab in ein eigenes Fenster", async () => {
@@ -1756,9 +1911,9 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
   it("beginnt als gelöstes Fenster mit der mitgegebenen Seite", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
     render(App);
-    expect(await screen.findByRole("heading", { name: "Allgemeines" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Farben und Schrift" })).toBeTruthy();
     expect(tabs()).toEqual(["Einstellungen"]);
-    await kategorie("Darstellung");
+    await kategorie("Aussehen");
     expect(screen.getByText(/gelösten Fenster gilt die Wahl nur/)).toBeTruthy();
   });
 
@@ -1791,7 +1946,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
   it("dockt ein gelöstes Fenster mit allen Tabs wieder an", async () => {
     vi.mocked(ladeBedienung).mockResolvedValue(geloestesFenster);
     render(App);
-    await screen.findByRole("heading", { name: "Allgemeines" });
+    await screen.findByRole("heading", { name: "Farben und Schrift" });
     await druecke("t", { ctrlKey: true });
     await fireEvent.click(screen.getByRole("button", { name: "Andocken" }));
     expect(dockeFensterAn).toHaveBeenCalledWith(["einstellungen", "start"]);
@@ -1846,7 +2001,7 @@ describe("Fenster und Tasten", () => {
     vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenster: { ...bedienung.fenster, modus: "randlos" } });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Darstellung");
+    await kategorie("Aussehen");
     expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("randlos");
     empfaenger<string>("fenstermodus")({ von: "app", inhalt: "fenster" });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("fenster"));
@@ -1855,7 +2010,7 @@ describe("Fenster und Tasten", () => {
   it("stellt den Fenstermodus in den Einstellungen um", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Darstellung");
+    await kategorie("Aussehen");
     await fireEvent.change(screen.getByLabelText("Darstellung"), { target: { value: "randlos" } });
     expect(setzeFenstermodus).toHaveBeenCalledWith("randlos");
     expect(await screen.findByText(/Taskleiste von Windows bleibt sichtbar/)).toBeTruthy();
@@ -1890,7 +2045,7 @@ describe("Fenster und Tasten", () => {
     });
     await bereit();
     await druecke("F2");
-    expect(screen.getByRole("heading", { name: "Allgemeines" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Farben und Schrift" })).toBeTruthy();
     await druecke("F3");
     expect(screen.getByRole("heading", { name: "World of Empire", level: 2 })).toBeTruthy();
     await druecke("t", { ctrlKey: true });
@@ -1908,7 +2063,7 @@ describe("Fenster und Tasten", () => {
   it("nimmt eine neue Taste auf, weist Unpassendes ab und speichert", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Hotkeys");
+    await kategorie("Tastenkürzel");
     await fireEvent.click(screen.getByRole("button", { name: "Taste für „Neuer Tab“ ändern" }));
     expect(screen.getByRole("status").textContent).toContain("Drücke jetzt");
 
@@ -1934,7 +2089,7 @@ describe("Fenster und Tasten", () => {
   it("bricht die Aufnahme mit Esc ab und entfernt Tasten", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Hotkeys");
+    await kategorie("Tastenkürzel");
     await fireEvent.click(screen.getByRole("button", { name: "Taste für „Vollbild ein oder aus“ ändern" }));
     await druecke("Escape");
     expect(screen.queryByRole("status")).toBeNull();
@@ -1953,7 +2108,7 @@ describe("Papierkorb und Rückgängig", () => {
   async function zuDenHintergruenden() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Hauptmenü");
+    await kategorie("Start und Hauptmenü");
   }
 
   async function aufBereichsseite() {
@@ -2236,7 +2391,7 @@ describe("Gesichertes und Sicherung", () => {
     vi.mocked(nimmStandardSicherungsordner).mockResolvedValue(sicherungsstand);
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Sicherung");
+    await kategorie("Sicherung und Daten");
     await fireEvent.click(await screen.findByRole("switch", { name: /Beim Schließen sichern/ }));
     await waitFor(() => expect(stelleSicherungEin).toHaveBeenCalledWith({ beim_start: true, beim_schliessen: false, behalten: 30 }));
     await fireEvent.change(screen.getByLabelText("So viele Sicherungen bleiben"), { target: { value: "50" } });
@@ -2358,7 +2513,7 @@ describe("Bildschirmschoner", () => {
     vi.mocked(loescheSchonerBild).mockResolvedValue("eintrag3");
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Darstellung");
+    await kategorie("Start und Hauptmenü");
     expect((screen.getByLabelText("Erscheint nach") as HTMLSelectElement).value).toBe("15");
     await fireEvent.change(screen.getByLabelText("Erscheint nach"), { target: { value: "5" } });
     await waitFor(() => expect(speichereSchoner).toHaveBeenCalledWith({ an: true, minuten: 5, quelle: "hauptmenue" }));
@@ -2366,7 +2521,7 @@ describe("Bildschirmschoner", () => {
     await waitFor(() => expect(speichereSchoner).toHaveBeenLastCalledWith({ an: true, minuten: 5, quelle: "eigene" }));
     expect(await screen.findByText(/Solange du keine eigenen Bilder hinterlegt hast/)).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
+    await fireEvent.click(within(screen.getByRole("heading", { name: "Bildschirmschoner" }).closest<HTMLElement>(".karte")!).getByRole("button", { name: "Bilder oder Videos hinzufügen …" }));
     expect(await screen.findByText("Ein Bild ist dazugekommen.")).toBeTruthy();
     vi.mocked(ladeSchoner).mockResolvedValue(schoner);
     await fireEvent.click(screen.getByRole("button", { name: "Nacht.jpg entfernen" }));
@@ -2875,9 +3030,9 @@ describe("Patch-Notes nach einem Update", () => {
   it("zeigt gegliedert, was in der laufenden Version neu ist, und weist nach dem Update darauf hin", async () => {
     vi.mocked(ladeUpdate).mockResolvedValue({ ...keinUpdate, eingespielt: true, neuigkeiten });
     await bereit();
-    expect((await screen.findByTestId("notiz")).textContent).toContain("Was neu ist, steht unter Einstellungen › Updates.");
+    expect((await screen.findByTestId("notiz")).textContent).toContain("Was neu ist, steht unter Einstellungen › Über die App.");
     await druecke(",", { ctrlKey: true });
-    await kategorie("Updates");
+    await kategorie("Über die App");
     const kasten = screen.getByTestId("update-neuigkeiten") as HTMLDetailsElement;
     expect(kasten.open, "direkt nach dem Update ist der Kasten aufgeklappt").toBe(true);
     expect(within(kasten).getByText("Neu in Version 9.9.9: Winterausgabe")).toBeTruthy();
@@ -2892,14 +3047,14 @@ describe("Patch-Notes nach einem Update", () => {
     vi.mocked(ladeUpdate).mockResolvedValue({ ...keinUpdate, neuigkeiten });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Updates");
+    await kategorie("Über die App");
     expect((screen.getByTestId("update-neuigkeiten") as HTMLDetailsElement).open).toBe(false);
   });
 
   it("fehlt, wenn die Version nicht über ein Update kam", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Updates");
+    await kategorie("Über die App");
     expect(screen.queryByTestId("update-neuigkeiten")).toBeNull();
   });
 });
@@ -3053,7 +3208,7 @@ describe("Debug-Menü", () => {
     expect(schalter.checked).toBe(true);
     await fireEvent.click(schalter);
     expect(setzeFehlerhinweis).toHaveBeenCalledWith(false);
-    await fireEvent.click(screen.getByRole("button", { name: "Allgemeines" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Aussehen" }));
     vi.mocked(ladeFehlerbericht).mockResolvedValue({ ...leererBericht, eintraege: [{ zeit: neu(1), version: "9.9.9", quelle: "kern", meldung: "aus", anzahl: 1 }] });
     melde("fehlerbericht", null);
     await new Promise((r) => setTimeout(r, 20));
@@ -3166,9 +3321,28 @@ it("öffnet mit einem Klick auf den Feedback-Hinweis die Liste (0.4.3)", async (
   vi.mocked(hoere).mock.calls.filter((c) => c[0] === "feedback").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt: { namen: ["Ben"], neu: 1 } }));
   const notiz = within(await screen.findByTestId("notiz"));
   expect(notiz.getByText("Neues Feedback von Ben.")).toBeTruthy();
-  await fireEvent.click(notiz.getByRole("button", { name: "Feedback öffnen" }));
-  await waitFor(() => expect(tabs()).toContain("Feedback"));
+  await fireEvent.click(notiz.getByRole("button", { name: "Postfach öffnen" }));
+  await waitFor(() => expect(tabs()).toContain("Postfach"));
   expect(screen.queryByTestId("notiz")).toBeNull();
+});
+
+it("hält mit „Nicht stören“ Meldungen über Spieler zurück und nennt sie danach (0.5.6)", async () => {
+  vi.mocked(setzeNichtStoeren).mockImplementation(async (an) => ({ eingerichtet: true, nicht_stoeren: an }));
+  await bereit();
+  const feedback = (neu: number) =>
+    vi.mocked(hoere).mock.calls.filter((c) => c[0] === "feedback").forEach((c) => (c[1] as (n: Nachricht<unknown>) => void)({ von: "app", inhalt: { namen: ["Ben"], kommentare: ["Ben"], neu } }));
+  await druecke(",", { ctrlKey: true });
+  await kategorie("Spieler");
+  await fireEvent.click(screen.getByRole("switch", { name: /Nicht stören/ }));
+  expect(setzeNichtStoeren).toHaveBeenLastCalledWith(true);
+  feedback(1);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByTestId("notiz")).toBeNull();
+  vi.mocked(ladePostfach).mockResolvedValue({ feedback: [], notizen: [], kommentare: [{ id: "k1", name: "Ben", text: "Hallo", zeit: 1, stand: "wartet", gelesen: false }] } as never);
+  await fireEvent.click(screen.getByRole("button", { name: "Nicht stören ausschalten" }));
+  expect((await screen.findByTestId("notiz")).textContent).toContain("Im Postfach liegt etwas Neues.");
+  feedback(2);
+  await waitFor(() => expect(screen.getByTestId("notiz").textContent).toContain("Neues Feedback von Ben."));
 });
 
 describe("Updates", () => {
@@ -3179,7 +3353,7 @@ describe("Updates", () => {
   async function oeffne() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Updates");
+    await kategorie("Über die App");
   }
 
   it("meldet eine neue Version unten rechts und lässt sich auf später vertagen", async () => {
@@ -3205,7 +3379,7 @@ describe("Updates", () => {
     render(App);
     await fireEvent.click(within(await screen.findByTestId("update-hinweis")).getByRole("button", { name: "Ansehen" }));
     const nav = within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getByRole("button", { name: "Updates" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Über die App" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByTestId("update-hinweis"), "wer nachsieht, braucht den Hinweis nicht mehr").toBeNull();
     expect(screen.getByTestId("update-version").textContent).toBe("Du nutzt Version 9.9.9.");
     const karte = screen.getByTestId("update-angebot").textContent ?? "";
@@ -3317,7 +3491,7 @@ describe("Fehlerbericht", () => {
   async function oeffne() {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Debug");
+    await kategorie("Über die App");
   }
 
   it("ist leer, solange nichts schiefging, und sagt, dass nichts das Gerät verlässt", async () => {
@@ -3381,7 +3555,7 @@ describe("Fehlerbericht", () => {
     expect(hinweis.textContent).toContain("Die App wurde beim letzten Mal unerwartet beendet.");
     await fireEvent.click(within(hinweis).getByRole("button", { name: "Fehlerbericht ansehen" }));
     const nav = within(await screen.findByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getByRole("button", { name: "Debug" }).getAttribute("aria-current"), "der Fehlerbericht steht im Debug-Menü").toBe("page");
+    expect(nav.getByRole("button", { name: "Über die App" }).getAttribute("aria-current"), "der Fehlerbericht steht im Debug-Menü").toBe("page");
     expect(screen.getByRole("heading", { level: 2, name: "Fehlerbericht" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("absturz-hinweis"), "angesehen ist angesehen").toBeNull());
     expect(merkeFehlerberichtGesehen).toHaveBeenCalled();
@@ -3399,6 +3573,8 @@ describe("Fehlerbericht", () => {
   it("hält Fehler der Oberfläche fest, aber keine Absagen des Kerns", async () => {
     await bereit();
     const fehler = new Error("x ist nicht definiert");
+    // Ein Hinweis des Browsers zur Größenmessung ist kein Fehler der App.
+    window.dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
     window.dispatchEvent(new ErrorEvent("error", { message: "Uncaught Error: x ist nicht definiert", error: fehler }));
     await waitFor(() => expect(meldeFehler).toHaveBeenCalledTimes(1));
     expect(vi.mocked(meldeFehler).mock.calls[0][0]).toBe("Uncaught Error: x ist nicht definiert");
@@ -3437,7 +3613,7 @@ describe("Nutzungszeit", () => {
     vi.mocked(ladeNutzung).mockResolvedValue(nutzung);
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Nutzungszeit");
+    await kategorie("Über die App");
     expect((await screen.findByTestId("nutzung-gesamt")).textContent).toBe("3 Std. 12 Min.");
     expect(screen.getByTestId("nutzung-heute").textContent).toBe("45 Min.");
     expect(screen.getByTestId("nutzung-sitzung").textContent).toBe("unter 1 Min.");
@@ -4148,6 +4324,48 @@ describe("Wiki lesen", () => {
     expect(await screen.findByRole("heading", { name: "Bert", level: 1 })).toBeTruthy();
   });
 
+  it("zeigt in der Schnellsuche vor dem Tippen, was zuletzt gelesen wurde (0.5.3)", async () => {
+    vi.mocked(ladeZuletztGelesen).mockResolvedValue([{ artikel: anna, kategorie: "Lebewesen" }]);
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    druecke("k", { ctrlKey: true });
+    const dialog = within(await screen.findByRole("dialog", { name: "Schnellsuche" }));
+    await dialog.findByText("Anna");
+    await fireEvent.keyDown(dialog.getByRole("combobox"), { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+  });
+
+  it("öffnet mit Rechtsklick ein Menü am Verweis und am Tab (0.5.3)", async () => {
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    const verweis = (await flaeche().findAllByRole("link", { name: "Anna" }))[0];
+    const vorher = tabs().length;
+    await fireEvent.contextMenu(verweis);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "In neuem Tab öffnen" }));
+    expect(tabs().length).toBe(vorher + 1);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await fireEvent.contextMenu(screen.getAllByRole("tab")[0]);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Tab anheften" }));
+    await fireEvent.contextMenu(screen.getAllByRole("tab")[0]);
+    await screen.findByRole("menuitem", { name: "Tab lösen" });
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("holt mit Strg+Umschalt+T den zuletzt geschlossenen Tab zurück (0.5.3)", async () => {
+    await bereit();
+    await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+    await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0], { ctrlKey: true });
+    await waitFor(() => expect(tabs()).toContain("Anna"));
+    const mit = tabs();
+    await fireEvent.contextMenu(screen.getAllByRole("tab").find((t) => t.textContent?.includes("Anna"))!);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Tab schließen" }));
+    expect(tabs()).not.toContain("Anna");
+    druecke("T", { ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(tabs()).toEqual(mit));
+  });
+
   it("öffnet die Schnellsuche mit Strg+K und führt zur Suche mit Filtern", async () => {
     vi.mocked(sucheImWiki).mockResolvedValue({
       treffer: [treffer(anna, { im_titel: false, ausschnitt: "Anna wohnt an der <mark>Mühle</mark>.", ausschnitt_geheim: true })],
@@ -4366,7 +4584,7 @@ describe("Wiki lesen", () => {
     });
 
     /** Öffnet den Baum über den Artikel von Anna. */
-    async function oeffneBaum(b: Baumansicht) {
+    async function oeffneBaum(b: Baumansicht, bearbeiten = true) {
       vi.mocked(ladeArtikelansicht).mockImplementation(async (_id, kennung) => ({
         ...ansicht(kennung === "anna00001" ? anna : bert, "<p>Text.</p>"),
         ...(kennung === "anna00001" ? { ist_stammbaum: true } : {}),
@@ -4378,7 +4596,33 @@ describe("Wiki lesen", () => {
       await fireEvent.click((await flaeche().findAllByRole("link", { name: "Anna" }))[0]);
       await fireEvent.click(await screen.findByRole("button", { name: /Stammbaum öffnen/ }));
       expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
+      if (bearbeiten) await fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
     }
+
+    it("ändert ohne „Bearbeiten“ nichts, Verschieben und Zoomen gehen trotzdem (0.5.1)", async () => {
+      vi.mocked(speichereStammbaum).mockClear();
+      await oeffneBaum(baum(), false);
+      const person = await screen.findByRole("button", { name: "Bert öffnen" });
+      const flaecheBaum = screen.getByRole("application", { name: /Stammbaum-Fläche/ });
+      expect(screen.queryByRole("button", { name: "Person hinzufügen" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Rahmen, Linien und mehr/ })).toBeNull();
+      const lage = () => document.querySelector<HTMLElement>(".stammbaum .ebene")!.style.transform;
+      const vorher = lage();
+      const ort = person.closest<HTMLElement>("[data-person]")!.style.left;
+      await fireEvent.pointerDown(person, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+      await fireEvent.pointerMove(flaecheBaum, { pointerId: 1, clientX: 180, clientY: 130 });
+      await fireEvent.pointerUp(flaecheBaum, { pointerId: 1, clientX: 180, clientY: 130 });
+      expect(lage(), "der Ausschnitt wandert").not.toBe(vorher);
+      expect(person.closest<HTMLElement>("[data-person]")!.style.left, "die Person bleibt").toBe(ort);
+      await fireEvent.click(screen.getByRole("button", { name: "Größer" }));
+      for (const l of document.querySelectorAll(".linie .treffer")) await fireEvent.click(l);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(speichereStammbaum).not.toHaveBeenCalled();
+      await fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
+      expect(screen.getByRole("button", { name: /Person hinzufügen/ })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Fertig" }));
+      expect(screen.queryByRole("button", { name: /Person hinzufügen/ })).toBeNull();
+    });
 
     it("merkt Zoom und Stelle als Standard, Strg+Z nimmt das zurück (D3, D5)", async () => {
       const b = baum();
@@ -4476,6 +4720,8 @@ describe("Wiki lesen", () => {
       expect(await screen.findByRole("heading", { name: "Stammbaum Müller" })).toBeTruthy();
       await waitFor(() => expect(ladeStammbaum).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
       expect(screen.getByRole("button", { name: "Anna öffnen" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Platzhalter Unbekannte Mutter" })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
       expect(screen.getByRole("button", { name: "Platzhalter Unbekannte Mutter bearbeiten" })).toBeTruthy();
       expect(screen.getByRole("link", { name: "Volk: Elfen" })).toBeTruthy();
       const bilder = Array.from(document.querySelectorAll<HTMLImageElement>(".rahmenbild")).map((b) => b.getAttribute("src"));
@@ -4749,8 +4995,8 @@ describe("Wiki lesen", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
       await fireEvent.click(await seitenleiste().findByRole("button", { name: "Favoriten, Notizen und Ordner" }));
       const teile = within(await seitenleiste().findByRole("list", { name: "In der Lese-Ecke" }));
-      await waitFor(() => expect(teile.getAllByRole("button").map((b) => b.textContent?.replace(/[\s\d]+/g, ""))).toEqual(["Favoriten", "Notizen", "Spielabend"]));
-      await fireEvent.click(teile.getByRole("button", { name: /Spielabend/ }));
+      await waitFor(() => expect(teile.getAllByRole("button").map((b) => b.textContent?.replace(/[\s\d▸]+/g, "")).filter(Boolean)).toEqual(["Favoriten", "Notizen", "Spielabend"]));
+      await fireEvent.click(teile.getByRole("button", { name: "Spielabend" }));
       const feld = await screen.findByRole("combobox", { name: "Artikel in Ordner „Spielabend“ legen" });
       await fireEvent.focus(feld);
       await fireEvent.input(feld, { target: { value: "An" } });
@@ -4831,6 +5077,82 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(loescheArtikel).toHaveBeenCalledWith("abcdefgh12345", "baum00009"));
     });
 
+    it("zeigt Ordner in Ordnern als eigene Seite und in der Seitenleiste, mit eigener Reihenfolge (0.5.1)", async () => {
+      localStorage.removeItem("kaiserreich.seitenleiste");
+      gespeichert = {
+        favoriten: ["bert00001", "anna00001"],
+        ordner: [
+          { name: "Reise", artikel: ["anna00001", "bert00001"] },
+          { name: "Norden", in: "Reise", artikel: ["bert00001"] },
+          { name: "Burgen", in: "Norden", artikel: ["anna00001"] },
+        ],
+      };
+      vi.mocked(ladeLeseEcke).mockImplementation(async () => ({ ...mitArtikeln(gespeichert), schlagworte: { anna00001: ["Adel"] } }));
+      vi.mocked(speichereLeseEcke).mockImplementation(async (_id, e) => ({ ...mitArtikeln((gespeichert = e)), schlagworte: { anna00001: ["Adel"] } }));
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Favoriten, Notizen und Ordner" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Inhalt von Reise" }));
+      const reise = within(seitenleiste().getByRole("list", { name: "Im Ordner Reise" }));
+      expect(reise.getByRole("button", { name: "Anna" })).toBeTruthy();
+      await fireEvent.click(reise.getByRole("button", { name: "Inhalt von Norden" }));
+      expect(reise.getByRole("button", { name: "Burgen" })).toBeTruthy();
+      expect(reise.queryByRole("button", { name: "Inhalt von Burgen" }), "ab der dritten Ebene führt der Klick auf die Seite").toBeNull();
+      await fireEvent.click(seitenleiste().getByRole("button", { name: "Inhalt von Favoriten" }));
+      expect(within(seitenleiste().getByRole("list", { name: "Favoriten" })).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Bert", "Anna"]);
+
+      await fireEvent.click(seitenleiste().getByRole("button", { name: "Reise" }));
+      expect(await flaeche().findByRole("heading", { name: "Reise" })).toBeTruthy();
+      const kacheln = () => flaeche().getAllByRole("group", { name: /^(Anna|Bert)$/ }).map((g) => g.getAttribute("aria-label"));
+      expect(kacheln()).toEqual(["Anna", "Bert"]);
+      await fireEvent.change(flaeche().getByRole("combobox", { name: "Schlagwort" }), { target: { value: "Adel" } });
+      expect(kacheln()).toEqual(["Anna"]);
+      await fireEvent.change(flaeche().getByRole("combobox", { name: "Schlagwort" }), { target: { value: "" } });
+
+      await fireEvent.click(flaeche().getByRole("button", { name: "Ordnen" }));
+      await fireEvent.click(flaeche().getByRole("button", { name: "Anna nach hinten" }));
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001", "anna00001"]));
+      await waitFor(() => expect(kacheln()).toEqual(["Bert", "Anna"]));
+      await druecke("z", { ctrlKey: true });
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel, "Strg+Z stellt auch die Reihenfolge wieder her").toEqual(["anna00001", "bert00001"]));
+
+      // Ein Unterordner löst sich in den äußeren auf; nichts geht verloren.
+      await fireEvent.click(within(flaeche().getByRole("list", { name: "Unterordner" })).getByRole("link", { name: /Norden/ }));
+      expect(await flaeche().findByRole("heading", { name: "Norden" })).toBeTruthy();
+      expect(within(flaeche().getByRole("combobox", { name: "Liegt in" })).getAllByRole("option").map((o) => o.textContent?.trim())).toEqual(["Lese-Ecke (oberste Ebene)", "Reise"]);
+      await fireEvent.click(flaeche().getByRole("button", { name: "Ordner auflösen" }));
+      await waitFor(() => expect(gespeichert.ordner?.map((o) => [o.name, o.in ?? null])).toEqual([["Reise", null], ["Burgen", "Reise"]]));
+      expect(await flaeche().findByRole("heading", { name: "Reise" })).toBeTruthy();
+    });
+
+    it("merkt über die drei Punkte einer Kachel, ohne den Artikel zu öffnen (0.5.1)", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Lebewesen" }));
+      const punkte = (await flaeche().findAllByRole("button", { name: "Merken und mehr: Anna" }))[0];
+      await fireEvent.click(punkte);
+      let menue = within(screen.getByRole("group", { name: "Menü zu Anna" }));
+      await fireEvent.click(menue.getByRole("button", { name: "Zu Favoriten hinzufügen" }));
+      await waitFor(() => expect(gespeichert.favoriten).toEqual(["bert00001", "anna00001"]));
+      expect(screen.queryByRole("group", { name: "Menü zu Anna" }), "danach ist das Menü zu").toBeNull();
+      await fireEvent.click(punkte);
+      menue = within(screen.getByRole("group", { name: "Menü zu Anna" }));
+      expect(await menue.findByRole("button", { name: "Aus Favoriten entfernen" })).toBeTruthy();
+      await fireEvent.click(menue.getByRole("button", { name: "In Ordner hinzufügen" }));
+      await fireEvent.click(menue.getByRole("checkbox", { name: "Spielabend" }));
+      await waitFor(() => expect(gespeichert.ordner?.[0].artikel).toEqual(["bert00001", "anna00001"]));
+      await fireEvent.click(menue.getByRole("button", { name: "Spitznamen festlegen" }));
+      await fireEvent.input(menue.getByRole("textbox", { name: "Eigene Spitznamen, mit Komma getrennt" }), { target: { value: "Müllerin" } });
+      // Ein Klick daneben schließt das Menü und behält das Getippte.
+      await fireEvent.pointerDown(document.body);
+      await waitFor(() => expect(gespeichert.spitznamen).toEqual({ anna00001: ["Müllerin"] }));
+      await fireEvent.click(punkte);
+      await fireEvent.keyDown(screen.getByRole("group", { name: "Menü zu Anna" }), { key: "Escape" });
+      expect(screen.queryByRole("group", { name: "Menü zu Anna" })).toBeNull();
+      expect(document.activeElement).toBe(punkte);
+      expect(flaeche().queryByRole("region", { name: "Meine Lese-Ecke" }), "der Artikel blieb zu").toBeNull();
+    });
+
     it("zeigt die Lese-Ecke des Bereichs und die große Lese-Ecke im Hauptmenü", async () => {
       gespeichert = { ...gespeichert, notiz: [{ id: "n1", artikel: "anna00001", text: "Psst.", geaendert: "2026-12-10T10:00:00Z" }, { id: "n2", artikel: "anna00001", text: "Und noch etwas.", geaendert: "2026-12-11T10:00:00Z" }], spitznamen: { anna00001: ["Müllerin"] }, favoriten: ["bert00001", "weg000001"] };
       vi.mocked(ladeGrosseLeseEcke).mockImplementation(async () => [{ id: "abcdefgh12345", name: "Welt", ecke: mitArtikeln(gespeichert) }]);
@@ -4841,7 +5163,7 @@ describe("Wiki lesen", () => {
       expect(screen.getByText("gelöschter Artikel")).toBeTruthy();
       expect(screen.getByText("Psst.")).toBeTruthy();
       expect(screen.getByText("Und noch etwas.")).toBeTruthy();
-      expect(screen.getByRole("heading", { name: "Pinnwände" })).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "Pinnwände" }), "der leere Platz ist weg (0.5.7)").toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: "Ordner auflösen" }));
       await waitFor(() => expect(gespeichert.ordner).toEqual([]));
 
@@ -4924,6 +5246,12 @@ describe("Wiki lesen", () => {
       await druecke("z", { ctrlKey: true });
       await waitFor(() => expect(ordnung.ordner[0].praesentationen).toEqual([wer.id, caer.id]));
 
+      // 0.5.1: Ein anderes Fenster hat inzwischen einen Ordner angelegt. Er bleibt.
+      ordnung.ordner.push({ name: "Anderes Fenster", praesentationen: [] });
+      await fireEvent.click(screen.getByRole("button", { name: "Caerlaea nach oben" }));
+      await waitFor(() => expect(ordnung.ordner[0].praesentationen).toEqual([caer.id, wer.id]));
+      expect(ordnung.ordner.map((o) => o.name)).toEqual(["Sitzung 12", "Finale", "Anderes Fenster"]);
+
       await fireEvent.click(screen.getByRole("button", { name: "Wer bin ich in den Papierkorb" }));
       await waitFor(() => expect(wirfPraesentationWeg).toHaveBeenCalledWith("abcdefgh12345", wer.id));
       await druecke("z", { ctrlKey: true });
@@ -4980,6 +5308,18 @@ describe("Wiki lesen", () => {
       );
       expect(await screen.findByRole("button", { name: "Zum Artikel Bert" })).toBeTruthy();
 
+      // Was ein anderes Fenster inzwischen geändert hat, bleibt beim Zurücknehmen stehen.
+      alle[wer.id] = { ...alle[wer.id], name: "Umbenannt", nur_spielleitung: false, verweise: [...alle[wer.id].verweise, { folie: 2, x: 1, y: 1, artikel: "anna00001" }] };
+      await fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+      await waitFor(() => expect(alle[wer.id].verweise.map((v) => [v.folie, v.artikel])).toEqual([[0, "anna00001"], [2, "anna00001"]]));
+      expect(alle[wer.id]).toMatchObject({ name: "Umbenannt", nur_spielleitung: false });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Zum Artikel Bert" })).toBeNull());
+      await new Promise((r) => setTimeout(r, 20));
+      alle[wer.id] = { ...alle[wer.id], name: "Wer bin ich", nur_spielleitung: true };
+      await fireEvent.keyDown(window, { key: "Z", ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(alle[wer.id].verweise).toHaveLength(3));
+      expect(alle[wer.id]).toMatchObject({ name: "Wer bin ich", nur_spielleitung: true });
+
       // Speichern kommt aus DeckCraft zurück; „Speichern unter“ wird nicht übernommen.
       melde({ type: "deckcraft:dirty", dirty: true });
       await fireEvent.click(await screen.findByRole("button", { name: /^Speichern/ }));
@@ -4989,6 +5329,19 @@ describe("Wiki lesen", () => {
       melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: daten });
       await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(1));
       expect(speicherePraesentation).toHaveBeenCalledWith("abcdefgh12345", wer.id, daten);
+
+      // Liegt dort inzwischen eine andere Datei, warnt das erste Speichern nur.
+      vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(24) }) as never);
+      melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: new ArrayBuffer(8) });
+      expect(await screen.findByText(/Die Folien wurden inzwischen anderswo geändert/)).toBeTruthy();
+      expect(speicherePraesentation).toHaveBeenCalledTimes(1);
+      melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: new ArrayBuffer(8) });
+      await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(2));
+      // Was es selbst gespeichert hat, zählt nicht als fremd.
+      vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }) as never);
+      melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: new ArrayBuffer(16) });
+      await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(3));
+      vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) }) as never);
 
       // Mit markiertem Text trägt dieser den Verweis; er steckt dann in der Datei.
       auswahl = { shape: 7, anchor: [0, 0], caret: [0, 4] };
@@ -5037,7 +5390,7 @@ describe("Wiki lesen", () => {
       expect(frage.getByText("Präsentation „Wer bin ich“")).toBeTruthy();
       await fireEvent.click(frage.getByRole("button", { name: "Speichern" }));
       melde({ type: "deckcraft:save", name: "Wer bin ich.pptx", saveAs: false, bytes: new ArrayBuffer(8) });
-      await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(speicherePraesentation).toHaveBeenCalledTimes(4));
       expect(await screen.findByRole("link", { name: "Caerlaea" })).toBeTruthy();
       vi.unstubAllGlobals();
     });
@@ -5154,7 +5507,8 @@ describe("Wiki lesen", () => {
       vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", { bild: "figuren/anna.png", bildmitte: { x: 40, y: 20 } }));
       await oeffneEditor();
       await fireEvent.click(screen.getByRole("button", { name: "Bildausschnitt ändern" }));
-      await fireEvent.input(screen.getByRole("slider", { name: "Zoom" }), { target: { value: "2" } });
+      await fireEvent.input(await screen.findByRole("slider", { name: "Zoom" }), { target: { value: "2" } });
+      expect(ladeBildpfad, "der volle Pfad wird erfragt (0.5.1)").toHaveBeenCalledWith(expect.any(String), "figuren/anna.png");
       await fireEvent.click(screen.getByRole("button", { name: "Hineinzoomen" }));
       await druecke("s", { ctrlKey: true });
       await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
@@ -5165,7 +5519,7 @@ describe("Wiki lesen", () => {
       vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", { bild: "figuren/anna.png", bildmitte: { x: 40, y: 20 } }));
       await oeffneEditor();
       await fireEvent.click(screen.getByRole("button", { name: "Bildausschnitt ändern" }));
-      await fireEvent.click(screen.getByRole("button", { name: "Hineinzoomen" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Hineinzoomen" }));
       await druecke("s", { ctrlKey: true });
       await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
       const zurueck = screen.getByRole("button", { name: "Im Editor rückgängig" }) as HTMLButtonElement;
@@ -5259,6 +5613,20 @@ describe("Wiki lesen", () => {
           ]),
         { timeout: 4000 },
       );
+    });
+
+    it("warnt an einer Überschrift, unter der alles geheim ist, und ändert nur auf Klick (0.5.6)", async () => {
+      await oeffneEditor();
+      const knopf = () => screen.queryByRole("button", { name: "Überschrift auch geheim halten" });
+      expect(knopf(), "unter „Herkunft“ steht noch Sichtbares").toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Absatz 2 bearbeiten" }));
+      const block = (await screen.findByRole("textbox", { name: "Absatz 2" })).closest<HTMLElement>("section")!;
+      await fireEvent.click(within(block).getByRole("checkbox", { name: /Nur Spielleitung/ }));
+      expect(await screen.findByText(/Alles darunter ist geheim/)).toBeTruthy();
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.nur_spielleitung)).toEqual([false, true, true]), { timeout: 4000 });
+      await fireEvent.click(knopf()!);
+      expect(knopf()).toBeNull();
+      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.nur_spielleitung)).toEqual([true, true, true]), { timeout: 4000 });
     });
 
     it("Schreibkürzel: Strg+I kursiv, Strg+B im Editor fett statt Seitenleiste, Alt+2 Überschrift (Schritt 12d+)", async () => {
@@ -5779,8 +6147,10 @@ describe("Wiki lesen", () => {
       expect(screen.getByRole("cell", { name: "Der Alte" })).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Hafen wieder vorschlagen" }));
       await waitFor(() => expect(speichereVerlinkung).toHaveBeenLastCalledWith("abcdefgh12345", { ausnahmen: [], umleitung: [{ name: "Der Alte", ziel: "bert00001" }] }));
+      // 0.5.1: Was ein anderes Fenster inzwischen eintrug, bleibt stehen.
+      vi.mocked(ladeVerlinkung).mockResolvedValue({ ausnahmen: ["Fremd"], umleitung: [] });
       await fireEvent.click(screen.getByRole("button", { name: "Nie vorschlagen" }));
-      await waitFor(() => expect(vi.mocked(speichereVerlinkung).mock.lastCall![1].ausnahmen).toEqual(["Bert"]));
+      await waitFor(() => expect(vi.mocked(speichereVerlinkung).mock.lastCall![1].ausnahmen).toEqual(["Fremd", "Bert"]));
 
       await fireEvent.click(screen.getByRole("button", { name: "Schlagworte für alle Artikel erzeugen" }));
       expect(await screen.findByText("7 Artikel haben neue Schlagworte.")).toBeTruthy();
@@ -5832,6 +6202,23 @@ describe("Wiki lesen", () => {
         aufbau: { ...aufbau, kategorie: aufbau.kategorie!.map((k) => ({ ...k, kennung: k.kennung || "neu-kat", feld: (k.feld ?? []).map((f) => ({ ...f, kennung: f.kennung || "neues-feld" })) })) },
       }));
       vi.mocked(benenneUnterUm).mockResolvedValue(2);
+    });
+
+    it("zeigt den neuen Stand, wenn ein anderes Fenster den Aufbau inzwischen geändert hat (0.5.1)", async () => {
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Kategorien und Felder" }));
+      await fireEvent.input(await screen.findByRole("textbox", { name: "Name der neuen Kategorie" }), { target: { value: "Schiffe" } });
+      const anders = stand();
+      anders.aufbau.kategorie!.push({ kennung: "helden", name: "Helden", unter: [] });
+      vi.mocked(ladeAufbau).mockResolvedValue(anders);
+      vi.mocked(speichereAufbau).mockRejectedValueOnce({ art: "aufbau_inzwischen_anders", meldung: "Inzwischen anderswo geändert." });
+      await fireEvent.submit(screen.getByRole("textbox", { name: "Name der neuen Kategorie" }).closest("form")!);
+      expect(await screen.findByText("Inzwischen anderswo geändert.")).toBeTruthy();
+      expect(vi.mocked(speichereAufbau).mock.lastCall![2], "der Stand, von dem es ausging").toEqual(stand().aufbau);
+      const liste = within(screen.getByRole("region", { name: "Kategorien" }));
+      expect(liste.getByText("Helden")).toBeTruthy();
+      expect(liste.queryByText("Schiffe")).toBeNull();
     });
 
     it("zieht eine Unter-Kategorie in eine andere Kategorie, Strg+Z holt sie zurück (0.4.2)", async () => {

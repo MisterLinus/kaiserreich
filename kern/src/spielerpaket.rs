@@ -70,7 +70,7 @@ pub const NEU_FUER_DICH: &str = "neu-fuer-dich.toml";
 const EIGENES: &[&str] = &["lese-ecke"];
 /// In diesen Ordnern einer Welt liegt beim Spieler nur, was die Spielleitung
 /// geschickt hat. Nur hier wird nach Übriggebliebenem gesucht.
-const GESCHICKTES: &[&str] = &["artikel", "medien", crate::praesentationen::ORDNER];
+const GESCHICKTES: &[&str] = &["artikel", "medien", crate::praesentationen::ORDNER, crate::kommentare::ORDNER];
 
 /// Ein Pfad zum Vergleichen: Windows unterscheidet nicht zwischen Groß und Klein.
 pub(crate) fn vergleichspfad(pfad: &Path) -> String {
@@ -312,6 +312,10 @@ pub(crate) struct Entwurf {
     pub(crate) artikel: BTreeMap<String, String>,
     /// Die Dateien der Präsentationen, zum Zählen.
     pub(crate) praesentationen: BTreeSet<String>,
+    /// Lange Fassungen von Hintergründen, die ein Spieler nur auf Wunsch lädt
+    /// (0.5.4): je Video seine Dateien. Nur das Archiv bietet sie an, ein
+    /// Paket als Datei enthält sie nicht.
+    pub(crate) auf_wunsch: BTreeMap<String, BTreeMap<String, (String, Quelle)>>,
 }
 
 impl Datenordner {
@@ -345,6 +349,7 @@ impl Datenordner {
             dateien: BTreeMap::new(),
             artikel: BTreeMap::new(),
             praesentationen: BTreeSet::new(),
+            auf_wunsch: BTreeMap::new(),
         };
         for eintrag in self.arbeitsbereiche()? {
             let Ok(bereich) = eintrag.ergebnis else {
@@ -390,16 +395,13 @@ impl Datenordner {
     /// 0.4.1: Die eingeschalteten Hauptmenü-Hintergründe reisen mit, samt
     /// ihrer Reihenfolge und ihren Effekten, damit das Menü beim Spieler so
     /// aussieht wie bei der Spielleitung. Beim Spieler landen sie in seinem
-    /// Ordner `hauptmenue/`. Videos bleiben hier, bis Linus sie freigibt;
-    /// statt ihrer reist das Standbild (0.4.4).
+    /// Ordner `hauptmenue/`. Ein Video reist nur, wenn die Spielleitung es
+    /// freigeschaltet hat (0.5.3); sonst reist sein Standbild (0.4.4).
     fn menue_fuer_spieler(&self, entwurf: &mut Entwurf) {
         let ordner = crate::hauptmenue::MENUE_ORDNER;
         let mut mit = false;
         let (hintergruende, liste) = self.menue_hintergruende_fuer_spieler();
-        for h in hintergruende {
-            let Some(name) = h.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-                continue;
-            };
+        for (name, h) in hintergruende {
             let mut dazu = vec![(name.clone(), h.clone())];
             let effekte = crate::effekte::datei_zu(&h);
             if effekte.is_file() {
@@ -427,6 +429,16 @@ impl Datenordner {
                 format!("{ordner}/hintergruende.toml"),
                 (pruefsumme(&bytes), Quelle::Text(bytes)),
             );
+        }
+        for (video, dateien) in self.langfassungen_fuer_spieler() {
+            let gruppe = dateien
+                .into_iter()
+                .filter_map(|(rel, pfad)| {
+                    let quelle = Quelle::Medium { pfad: pfad.clone(), gesperrt: false };
+                    Some((format!("{ordner}/{rel}"), (dateistempel(&pfad)?, quelle)))
+                })
+                .collect();
+            entwurf.auf_wunsch.insert(video, gruppe);
         }
     }
 
@@ -517,6 +529,20 @@ impl Datenordner {
                 .artikel
                 .insert(format!("{vorne}{rel}"), artikel.kopf.titel.clone());
             text(rel, inhalt.into_bytes());
+        }
+
+        // Kommentare (0.5.3): nur, was die Spielleitung freigegeben hat, und
+        // nur zu Artikeln, die er sieht.
+        let konto = match betrachter {
+            crate::sicht::Betrachter::Spieler { konto, .. } => Some(konto.als_str()),
+            _ => None,
+        };
+        let heute = crate::kommentare::heute(&verzeichnis, &sichtbare_artikel);
+        for (artikel, liste) in bereich.freigegebene_kommentare(konto, &self.kommentarnamen(), &heute) {
+            text(
+                format!("{}/{artikel}.json", crate::kommentare::ORDNER),
+                serde_json::to_vec(&liste).expect("immer schreibbar"),
+            );
         }
 
         // Kaiserle (0.4.6): für alle dieselbe Datei.

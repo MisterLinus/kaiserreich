@@ -21,13 +21,19 @@
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
   import Seitensuche from "./ansichten/Seitensuche.svelte";
+  import Merkfenster from "./rahmen/Merkfenster.svelte";
+  import Rechtsklickmenue from "./rahmen/Rechtsklickmenue.svelte";
+  import { freigabesatz } from "./lib/kommentarfreigaben";
+  import { platz } from "./lib/ort";
+  import type { Rechtsklick } from "./lib/rechtsklick";
   import Suchfeld from "./ansichten/Suchfeld.svelte";
   import Ungespeichertfrage from "./ansichten/Ungespeichertfrage.svelte";
   import TauschMeldung from "./ansichten/TauschMeldung.svelte";
   import { meldeFehler, meldeUngespeichert, setzeNutzungsbereich } from "./lib/kern";
   import { anzahltext } from "./lib/livehinweise";
-  import { alleSeiten, seitentitel } from "./lib/seiten";
-  import { artikelseite, bereichDerSeite, spielergeraet } from "./lib/wiki.svelte";
+  import { alleSeiten, EINSTELLUNGEN, seitentitel } from "./lib/seiten";
+  import { ladeLeseecke, leseecken } from "./lib/leseecke.svelte";
+  import { artikelseite, bereichDerSeite, leseWikiseite, spielergeraet } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
   import { ungespeichert } from "./lib/ungespeichert.svelte";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
@@ -126,8 +132,11 @@
       if (gemeldet++ >= 50 || !meldung) return;
       Promise.resolve(meldeFehler(meldung.slice(0, 2000), details?.slice(0, 8000) ?? null)).catch(() => {});
     };
-    const beiFehler = (e: ErrorEvent) =>
+    const beiFehler = (e: ErrorEvent) => {
+      // Nur ein Hinweis des Browsers: Er misst die Größe erst im nächsten Bild fertig. Kein Fehler der App.
+      if (e.message?.startsWith("ResizeObserver loop")) return;
       halteFest(e.message || String(e.error ?? "Unbekannter Fehler"), (e.error as Error | undefined)?.stack ?? (e.filename ? `${e.filename}:${e.lineno}` : null));
+    };
     const beiAbsage = (e: PromiseRejectionEvent) => {
       const grund = e.reason as { meldung?: string; art?: string; message?: string; stack?: string } | string | undefined;
       // Was der Kern ablehnt (falsches Passwort und Ähnliches), zeigt die Oberfläche selbst. Das ist kein Fehler der App.
@@ -160,6 +169,13 @@
     // Die erste Taste beendet nur den Bildschirmschoner und tut sonst nichts.
     if (z.schonerAktiv) {
       z.schonerAktiv = false;
+      ereignis.preventDefault();
+      ereignis.stopPropagation();
+      return;
+    }
+    // Ebenso im Kino-Modus des Hauptmenüs.
+    if (z.kinoAktiv) {
+      z.kinoAktiv = false;
       ereignis.preventDefault();
       ereignis.stopPropagation();
       return;
@@ -257,8 +273,57 @@
   /** Das Rechtsklick-Menü des eingebauten Browsers bleibt Textfeldern vorbehalten. */
   function kontextmenue(ereignis: MouseEvent) {
     const ziel = ereignis.target as HTMLElement | null;
-    if (!ziel?.closest?.("input, textarea, [contenteditable]")) ereignis.preventDefault();
+    if (ziel?.closest?.("input, textarea, [contenteditable]")) return;
+    ereignis.preventDefault();
+    rechtsklick = null;
+    if (!z.bereit || z.gesperrt || z.einrichtung || z.ansicht !== "arbeit") return;
+    const { clientX: x, clientY: y } = ereignis;
+    const f = z.flaeche;
+    const tab = ziel?.closest?.<HTMLElement>("[data-tab]");
+    if (tab) {
+      const nr = Number(tab.dataset.tab);
+      const index = Number(tab.closest<HTMLElement>("[data-bereich]")?.dataset.bereich ?? 0);
+      const angeheftet = f.bereiche[index]?.tabs.find((t) => t.nr === nr)?.angeheftet;
+      rechtsklick = {
+        name: "Menü zum Tab",
+        x,
+        y,
+        punkte: [
+          { text: angeheftet ? "Tab lösen" : "Tab anheften", zeichen: "nadel", tu: () => f.hefte(index, nr) },
+          { text: "In die andere Hälfte schieben", zeichen: "hinueber", tu: () => f.hinueber(index, nr) },
+          { text: "In ein eigenes Fenster", zeichen: "loesen", tu: () => void z.loese(index, nr) },
+          ...(angeheftet ? [] : [{ text: "Tab schließen", zeichen: "schliessen" as const, tu: () => f.schliesse(index, nr) }]),
+          ...(f.schliessbar(index, nr, "andere").length ? [{ text: "Andere schließen", zeichen: "schliessen" as const, tu: () => f.schliesseMehrere(index, nr, "andere") }] : []),
+          ...(f.schliessbar(index, nr, "rechts").length ? [{ text: "Rechts davon schließen", zeichen: "schliessen" as const, tu: () => f.schliesseMehrere(index, nr, "rechts") }] : []),
+        ],
+      };
+      return;
+    }
+    const seite = mittelziel(ereignis.target);
+    if (!seite) return;
+    const wiki = leseWikiseite(seite);
+    const artikel = wiki?.art === "artikel" ? wiki : null;
+    if (artikel && !leseecken[artikel.bereich]) ladeLeseecke(artikel.bereich).catch(() => {});
+    const gemerkt = !!artikel && (leseecken[artikel.bereich]?.favoriten?.includes(artikel.kennung) ?? false);
+    rechtsklick = {
+      name: "Menü zum Verweis",
+      x,
+      y,
+      punkte: [
+        { text: "In neuem Tab öffnen", zeichen: "plus", tu: () => f.oeffne(seite, f.fokus, false) },
+        { text: "Daneben öffnen", zeichen: "teilen", tu: () => f.daneben(seite) },
+        ...(artikel
+          ? [
+              { text: gemerkt ? "Aus den Favoriten nehmen" : "Zu den Favoriten", zeichen: "stern" as const, tu: () => void z.merkeFavorit(artikel.bereich, artikel.kennung) },
+              { text: "In Ordner legen …", zeichen: "ordner" as const, tu: () => (merkziel = { bereich: artikel.bereich, kennung: artikel.kennung, x, y }) },
+            ]
+          : []),
+      ],
+    };
   }
+  let rechtsklick = $state.raw<Rechtsklick | null>(null);
+  /** Der Artikel, für den nach dem Rechtsklick gerade Ordner gewählt werden (0.5.7). */
+  let merkziel = $state.raw<{ bereich: string; kennung: string; x: number; y: number } | null>(null);
 
   // Der Ladebalken erscheint erst, wenn das Einlesen länger als eine Sekunde dauert.
   let ladebalken = $state(false);
@@ -272,10 +337,6 @@
     return () => clearTimeout(uhr);
   });
 
-  /** Zeigt ein Tab eine andere Seite oder wird neu geladen, beginnt es wieder oben. */
-  function oben(feld: HTMLElement, _seite: string) {
-    return { update: () => void (feld.scrollTop = 0) };
-  }
 </script>
 
 <svelte:window onkeydown={esc} onkeydowncapture={taste} oncontextmenu={kontextmenue} onmousedowncapture={maustaste} onmouseupcapture={maustaste} onauxclickcapture={mittelklick} />
@@ -340,7 +401,7 @@
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
       </div>
     {/if}
-    {#if updateHinweis || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis || z.neueInhalte.length > 0 || z.livehinweise.length > 0 || (z.nachtragHinweis && !z.einrichtung)}
+    {#if updateHinweis || z.kommentarfreigaben.length > 0 || (z.absturzHinweis && z.hauptfenster && !z.einrichtung) || fehlerHinweis || z.neueInhalte.length > 0 || z.livehinweise.length > 0 || (z.nachtragHinweis && !z.einrichtung)}
       <!-- Benachrichtigungen stehen unten rechts und verdecken nichts Wichtiges. -->
       <aside class="benachrichtigungen" aria-label="Benachrichtigungen">
         {#if z.neueInhalte.length > 0}
@@ -375,6 +436,15 @@
             <div class="reihe">
               <Knopf art="haupt" onclick={() => z.oeffneEinrichtung({ art: "nachtrag" })}>Einrichten</Knopf>
               <Knopf art="still" onclick={() => (z.nachtragHinweis = false)}>Später</Knopf>
+            </div>
+          </div>
+        {/if}
+        {#if z.kommentarfreigaben.length}
+          <div class="benachrichtigung" data-testid="kommentar-hinweis" role="status">
+            <p><strong>{freigabesatz(z.kommentarfreigaben)}</strong> Andere Spieler sehen ihn jetzt auch.</p>
+            <div class="reihe">
+              <Knopf art="haupt" onclick={() => z.schliesseKommentarhinweis(true)}>Ansehen</Knopf>
+              <Knopf art="still" onclick={() => z.schliesseKommentarhinweis(false)}>Schließen</Knopf>
             </div>
           </div>
         {/if}
@@ -430,6 +500,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="bereich"
+            class:fensterfarben={bereich.tabs.some((t) => t.nr === bereich.aktiv && (t.seite === EINSTELLUNGEN || leseWikiseite(t.seite)?.art === "wikieinstellungen"))}
             style:flex-grow={f.geteilt ? (index === 0 ? f.anteil : 100 - f.anteil) : 1}
             data-testid={`bereich-${index}`}
             data-bereich={index}
@@ -439,7 +510,7 @@
           >
             <Tableiste {index} />
             {#each bereich.tabs as tab (tab.nr)}
-              <div class="inhalt" role="tabpanel" data-welt={bereichDerSeite(tab.seite)} aria-label={seitentitel(tab.seite, z.bereiche, z.mitKi)} hidden={tab.nr !== bereich.aktiv} use:oben={`${tab.seite} ${tab.stand}`}>
+              <div class="inhalt" role="tabpanel" data-welt={bereichDerSeite(tab.seite)} aria-label={seitentitel(tab.seite, z.bereiche, z.mitKi)} hidden={tab.nr !== bereich.aktiv} use:platz={{ flaeche: f, nr: tab.nr, seite: tab.seite, stand: tab.stand }}>
                 {#if z.seitensuche && tab.nr === bereich.aktiv && (f.fokus === index || !f.geteilt)}
                   <Seitensuche
                     wurzel={() => document.querySelector<HTMLElement>(`[data-bereich="${index}"] > .inhalt:not([hidden]) > .seite`)}
@@ -460,9 +531,15 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="schleier" use:dialogfokus={() => (z.schnellsuche = false)} onclick={(e) => e.target === e.currentTarget && (z.schnellsuche = false)}>
         <div class="schnellsuche" data-zuerst role="dialog" aria-modal="true" aria-label="Schnellsuche">
-          <Suchfeld bereich={suchbereich} onfertig={() => (z.schnellsuche = false)} />
+          <Suchfeld bereich={suchbereich} mitZuletzt onfertig={() => (z.schnellsuche = false)} />
         </div>
       </div>
+    {/if}
+    {#if merkziel}
+      {#key merkziel}<Merkfenster {...merkziel} onzu={() => (merkziel = null)} />{/key}
+    {/if}
+    {#if rechtsklick}
+      {#key rechtsklick}<Rechtsklickmenue menue={rechtsklick} onzu={() => (rechtsklick = null)} />{/key}
     {/if}
     {#if escMenue && z.ansicht === "arbeit"}
       <Escmenue onschliessen={() => (escMenue = false)} />

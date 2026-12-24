@@ -68,6 +68,9 @@ pub enum Fehler {
     #[error("Der Aufbau des Arbeitsbereichs stimmt nicht: {0}")]
     AufbauUngueltig(String),
 
+    #[error("Die Kategorien und Felder wurden inzwischen anderswo geändert. Dein letzter Schritt ist nicht gespeichert. Du siehst jetzt den neuen Stand.")]
+    AufbauInzwischenAnders,
+
     #[error("Für den Kanka-Import fehlt noch {0}.")]
     KankaVorbereitung(&'static str),
 
@@ -108,6 +111,9 @@ pub enum Fehler {
     #[error("Zu diesem Bild lassen sich keine Effekte speichern.")]
     KeinHintergrund,
 
+    #[error("In diesem Ordner liegt keine lange Fassung: Es fehlt film.mp4, oder szene.json ist beschädigt ({0}).")]
+    KeineLangfassung(PathBuf),
+
     #[error("Das Archiv {pfad} ist nicht lesbar: {grund}")]
     Archiv { pfad: PathBuf, grund: String },
 
@@ -120,11 +126,17 @@ pub enum Fehler {
     #[error("Diesen Eintrag gibt es im Papierkorb nicht (mehr).")]
     PapierkorbFehlt,
 
+    #[error("Den Artikel „{0}“ gibt es im Wiki schon wieder. Der gelöschte Stand bleibt im Papierkorb. Willst du ihn statt des jetzigen haben, lösche zuerst den Artikel im Wiki.")]
+    ArtikelSchonDa(String),
+
     #[error("Diese Datei gehört nicht zu den Dateien, die sich hier löschen lassen.")]
     NichtLoeschbar,
 
     #[error("Diesen Arbeitsbereich gibt es nicht (mehr).")]
     BereichFehlt,
+
+    #[error("Der Ordner „{0}“ ist kein alter Ordner (mehr).")]
+    OrdnerFehlt(String),
 
     #[error("Der Datenordner lässt sich hier nicht ändern: {grund}")]
     DatenortFest { grund: String },
@@ -191,6 +203,9 @@ pub enum Fehler {
     /// Ein Tipp im Kaiserle, der nicht zählt (0.4.6).
     #[error("{grund}")]
     Raetsel { grund: String },
+    /// Der Ordner „Wiki-Texte“ (0.5.5).
+    #[error("{grund}")]
+    Wikitexte { grund: String },
 
     #[error("Diese Gruppe gibt es nicht (mehr).")]
     GruppeFehlt,
@@ -354,6 +369,7 @@ impl Fehler {
             Fehler::KeinKankaExport(_) => "kein_kanka_export",
             Fehler::KankaExportWeg => "kanka_export_weg",
             Fehler::AufbauUngueltig(_) => "aufbau_ungueltig",
+            Fehler::AufbauInzwischenAnders => "aufbau_inzwischen_anders",
             Fehler::KankaVorbereitung(_) => "kanka_vorbereitung",
             Fehler::ZuordnungUngueltig(_) => "zuordnung_ungueltig",
             Fehler::PrueffallFehlt => "prueffall_fehlt",
@@ -364,12 +380,15 @@ impl Fehler {
             Fehler::KankaImportLaeuft => "kanka_import_laeuft",
             Fehler::KeinDatenort => "kein_datenort",
             Fehler::BereichFehlt => "bereich_fehlt",
+            Fehler::OrdnerFehlt(_) => "ordner_fehlt",
             Fehler::Archiv { .. } => "archiv",
             Fehler::Effektdatei { .. } => "effektdatei",
             Fehler::KeinHintergrund => "kein_hintergrund",
+            Fehler::KeineLangfassung(_) => "keine_langfassung",
             Fehler::SicherungFehlt => "sicherung_fehlt",
             Fehler::NichtsZuSichern => "nichts_zu_sichern",
             Fehler::PapierkorbFehlt => "papierkorb_fehlt",
+            Fehler::ArtikelSchonDa(_) => "artikel_schon_da",
             Fehler::NichtLoeschbar => "nicht_loeschbar",
             Fehler::SpeicherplatzFehlt(_) => "speicherplatz_fehlt",
             Fehler::SpeicherplatzUnlesbar(_) => "speicherplatz_unlesbar",
@@ -394,6 +413,7 @@ impl Fehler {
             Fehler::PaketFremd => "paket_fremd",
             Fehler::KeinSpielerordner(_) => "kein_spielerordner",
             Fehler::Raetsel { .. } => "raetsel",
+            Fehler::Wikitexte { .. } => "wikitexte",
             Fehler::KontoFehlt => "konto_fehlt",
             Fehler::GruppeFehlt => "gruppe_fehlt",
             Fehler::UngueltigeEmail(_) => "ungueltige_email",

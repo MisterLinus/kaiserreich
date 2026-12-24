@@ -191,6 +191,17 @@ export function schritte(
   return [...aus.filter((e) => e.pflicht), ...aus.filter((e) => !e.pflicht)];
 }
 
+/** Die Stufen, die zur Wahl stehen: jede, die mehr zeigt als die davor. */
+export function angebot(rolle: Rolle, anpassung: Einrichtungsanpassung, umgebung: Umgebung = OHNE_UMGEBUNG, katalog: Katalog = KATALOG): Stufe[] {
+  let bisher = 0;
+  return STUFEN.filter((s, i) => {
+    const zahl = schritte(rolle, anpassung, s, umgebung, katalog).length;
+    if (i > 0 && zahl <= bisher) return false;
+    bisher = zahl;
+    return true;
+  });
+}
+
 /** Die Schritte einer Gruppe, für „nur diese Gruppe einrichten“. */
 export function gruppenschritte(rolle: Rolle, anpassung: Einrichtungsanpassung, gruppe: string, umgebung: Umgebung = OHNE_UMGEBUNG, katalog: Katalog = KATALOG): Eintrag[] {
   return geordnet(rolle, anpassung, katalog).filter((e) => e.gruppe === gruppe && erfuellt(e, umgebung));
@@ -223,11 +234,17 @@ export function empfehlung(eintrag: Eintrag, anpassung: Einrichtungsanpassung, u
     aus.warum = "Die App läuft vom Stick: Lege die Sicherungen auf ein anderes Laufwerk, damit ein verlorener Stick nicht alles mitnimmt.";
   }
   if (eigen?.wert !== undefined && eigen.wert !== null && vorgabe.art !== "text") {
-    aus.wert = eigen.wert;
-    aus.anzeige = vorgabe.optionen?.find((o) => o.wert === eigen.wert)?.anzeige ?? anzeigeVon(eigen.wert);
+    const wert = eintrag.kennung === "leistung.sparmodus" ? alsBewegung(eigen.wert) : eigen.wert;
+    aus.wert = wert;
+    aus.anzeige = vorgabe.optionen?.find((o) => o.wert === wert)?.anzeige ?? anzeigeVon(wert);
   }
   if (eigen?.text) aus.warum = eigen.text;
   return aus;
+}
+
+/** Bis 0.5.5 war dieser Schritt der Sparmodus, an oder aus. */
+export function alsBewegung(wert: unknown): "normal" | "ruhig" | "aus" {
+  return wert === true || wert === "aus" ? "aus" : wert === "ruhig" ? "ruhig" : "normal";
 }
 
 function anzeigeVon(wert: unknown): string {

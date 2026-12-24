@@ -935,6 +935,18 @@ impl Datenordner {
         crate::cloud::oeffne_freigabe_mit(&schluessel, kennung, daten).ok_or(Fehler::PaketOhneSchluessel)
     }
 
+    /// Die Namen aller Konten, die es noch gibt. Nur ihre Kommentare reisen mit.
+    pub fn kommentarnamen(&self) -> std::collections::BTreeMap<String, String> {
+        let Ok(Some(akte)) = self.lies_konten() else {
+            return std::collections::BTreeMap::new();
+        };
+        akte.konten
+            .iter()
+            .filter(|k| k.geloescht.is_none())
+            .map(|k| (k.kennung.als_str().to_string(), if k.anzeigename.trim().is_empty() { k.name.clone() } else { k.anzeigename.clone() }))
+            .collect()
+    }
+
     /// Öffnet ein Feedback eines Spielers (Schritt 12g). Gibt dazu den Namen
     /// des Kontos, wie die Spielleitung es kennt. Geht nur mit angemeldeter
     /// Spielleitung.

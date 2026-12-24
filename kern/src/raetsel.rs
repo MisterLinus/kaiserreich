@@ -29,6 +29,10 @@ use crate::krypto::{self, Schluessel};
 use crate::wiki::suche::{Suchdaten, grundform, grundzeichen};
 use crate::wiki::{Verzeichnis, listen};
 
+mod tipps;
+pub use tipps::{Einlesebericht, Quelltipp, TIPPDATEI, Tippdatei, Tipplage, Tippstand};
+pub(crate) use tipps::vereine_tippdatei;
+
 /// Der ganze Plan, nur bei der Spielleitung.
 pub const PLANDATEI: &str = "raetselplan.dat";
 /// Was ein Spieler bekommt.
@@ -199,6 +203,10 @@ pub struct Loesung {
     pub kennung: String,
     /// Beim Festlegen eingefroren, damit die Hinweise bei allen gleich sind.
     pub werte: Werte,
+    /// Tipps aus dem Artikel (0.5.5). Ohne sie gelten die Hinweise aus den
+    /// Angaben, wie bei jeder älteren App.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tipps: Vec<Quelltipp>,
 }
 
 /// Die Rätsel eines Tages. Fehlt eine Art, entfällt sie an dem Tag.
@@ -258,25 +266,32 @@ impl Raetselplan {
 
     /// Bringt den Plan auf den Stand des Bestands und füllt den Vorrat auf.
     /// Festgelegte Tage bleiben, solange ihr Artikel für alle sichtbar ist.
-    pub fn pflege(&mut self, bestand: &Bestand, heute: &str) {
+    /// Hat eine Art Tipps aus den Artikeln, wird nur noch Lösung, was welche
+    /// hat. Das Rätsel von heute bekommt nie neue.
+    pub fn pflege(&mut self, bestand: &Bestand, lage: &Tipplage, heute: &str) {
         let leer = BTreeMap::new();
+        for l in self.tage.values_mut().flat_map(|t| t.values_mut()) {
+            lage.streiche_verborgene(&mut l.tipps);
+        }
         // Vergangene Tage nennen nichts, was inzwischen geheim ist.
         for (_, t) in self.tage.range_mut(..heute.to_string()) {
             for (art, l) in t.iter_mut().filter(|(_, l)| l.werte != Werte::default()) {
                 if !bestand.get(art).is_some_and(|a| a.contains_key(&l.kennung)) {
                     l.werte = Werte::default();
+                    l.tipps.clear();
                 }
             }
         }
         for art in ARTEN {
             let alle = bestand.get(&art).unwrap_or(&leer);
+            let mit_tipps = lage.aktiv(alle, &self.ausgeschlossen);
             let betroffen: Vec<String> = self.tage.range(heute.to_string()..).map(|(t, _)| t.clone()).collect();
             for tag in betroffen {
                 let ist_heute = tag == heute;
                 let Some(l) = self.tage.get_mut(&tag).and_then(|t| t.get_mut(&art)) else {
                     // Was heute entfiel, bleibt so; ein künftiger Tag bekommt noch etwas.
                     if !ist_heute {
-                        self.setze_neu(&tag, art, alle);
+                        self.setze_neu(&tag, art, alle, lage);
                     }
                     continue;
                 };
@@ -288,14 +303,24 @@ impl Raetselplan {
                         w.art = w.art.take().filter(|_| k.werte.art.is_some());
                         w.zugehoerig.retain(|z| k.werte.zugehoerig.contains(z));
                         w.titel.clone_from(&k.werte.titel);
-                        if !ist_heute && self.ausgeschlossen.contains(&l.kennung) {
-                            self.setze_neu(&tag, art, alle);
+                        if ist_heute {
+                            continue;
+                        }
+                        let tipps = lage.tipps(&l.kennung).filter(|_| mit_tipps);
+                        l.tipps = tipps.cloned().unwrap_or_default();
+                        if self.ausgeschlossen.contains(&l.kennung) {
+                            self.setze_neu(&tag, art, alle, lage);
+                        } else if mit_tipps && tipps.is_none() {
+                            // Er kommt wieder in Frage, sobald er Tipps hat.
+                            let kennung = l.kennung.clone();
+                            self.runde.entry(art).or_default().remove(&kennung);
+                            self.setze_neu(&tag, art, alle, lage);
                         }
                     }
                     None if ist_heute => {
                         self.tage.get_mut(&tag).expect("eben gelesen").remove(&art);
                     }
-                    None => self.setze_neu(&tag, art, alle),
+                    None => self.setze_neu(&tag, art, alle, lage),
                 }
             }
         }
@@ -308,7 +333,7 @@ impl Raetselplan {
                 }
                 self.tage.insert(tag.clone(), Tag::new());
                 for art in ARTEN {
-                    self.setze_neu(&tag, art, bestand.get(&art).unwrap_or(&leer));
+                    self.setze_neu(&tag, art, bestand.get(&art).unwrap_or(&leer), lage);
                 }
             }
             // Vergangenes braucht seine Angaben nicht mehr.
@@ -316,13 +341,18 @@ impl Raetselplan {
             for (_, t) in self.tage.range_mut(..alt) {
                 t.values_mut().for_each(|l| l.werte = Werte::default());
             }
+            for (_, t) in self.tage.range_mut(..heute.to_string()) {
+                t.values_mut().for_each(|l| l.tipps.clear());
+            }
         }
     }
 
     /// Lost eine neue Lösung für einen Tag aus. Wiederholt wird erst, wenn
     /// alle geeigneten dran waren, und dann nicht gleich die letzten.
-    fn setze_neu(&mut self, tag: &str, art: Raetselart, alle: &BTreeMap<String, Kandidat>) {
-        let geeignet: Vec<&String> = alle.iter().filter(|(k, x)| x.geeignet && !self.ausgeschlossen.contains(*k)).map(|(k, _)| k).collect();
+    fn setze_neu(&mut self, tag: &str, art: Raetselart, alle: &BTreeMap<String, Kandidat>, lage: &Tipplage) {
+        let mit_tipps = lage.aktiv(alle, &self.ausgeschlossen);
+        let taugt = |k: &str, x: &Kandidat| x.geeignet && !self.ausgeschlossen.contains(k) && (!mit_tipps || lage.tipps(k).is_some());
+        let geeignet: Vec<&String> = alle.iter().filter(|(k, x)| taugt(k, x)).map(|(k, _)| k).collect();
         let runde = self.runde.entry(art).or_default();
         let mut frei: Vec<&String> = geeignet.iter().copied().filter(|k| !runde.contains(*k)).collect();
         if frei.is_empty() {
@@ -338,7 +368,8 @@ impl Raetselplan {
         match gewaehlt {
             Some(k) => {
                 self.runde.entry(art).or_default().insert(k.clone());
-                t.insert(art, Loesung { werte: alle[&k].werte.clone(), kennung: k });
+                let tipps = lage.tipps(&k).filter(|_| mit_tipps).cloned().unwrap_or_default();
+                t.insert(art, Loesung { werte: alle[&k].werte.clone(), tipps, kennung: k });
             }
             None => {
                 t.remove(&art);
@@ -355,7 +386,10 @@ impl Raetselplan {
             let ratbar = alle.iter().filter(|(k, x)| geplant.contains(k.as_str()) || x.geeignet && !self.ausgeschlossen.contains(*k));
             artikel.insert(*art, ratbar.map(|(k, x)| (k.clone(), x.werte.clone())).collect());
         }
-        Fassung { schluessel: self.schluessel.clone(), tage: self.tage.clone(), artikel }
+        let mut tage = self.tage.clone();
+        // Woher ein Tipp stammt, geht nur die Spielleitung etwas an.
+        tage.values_mut().flat_map(|t| t.values_mut()).flat_map(|l| &mut l.tipps).for_each(|t| t.quellen.clear());
+        Fassung { schluessel: self.schluessel.clone(), tage, artikel }
     }
 }
 
@@ -450,10 +484,10 @@ impl Arbeitsbereich {
     }
 
     /// Pflegt den Plan und speichert ihn, wenn sich etwas änderte.
-    pub fn pflege_raetsel(&self, bestand: &Bestand, heute: &str) -> Ergebnis<Raetselplan> {
+    pub fn pflege_raetsel(&self, bestand: &Bestand, lage: &Tipplage, heute: &str) -> Ergebnis<Raetselplan> {
         let alt = self.raetselplan()?;
         let mut neu = alt.clone();
-        neu.pflege(bestand, heute);
+        neu.pflege(bestand, lage, heute);
         if neu != alt {
             self.speichere_raetselplan(&neu)?;
         }
@@ -657,6 +691,8 @@ pub struct Raetselansicht {
     pub lage: Lage,
     pub versuche: usize,
     pub hinweise: Vec<Angabe>,
+    /// Die schon freigeschalteten Tipps aus dem Artikel (0.5.5).
+    pub aus_artikel: Vec<String>,
     /// So viele Hinweise kommen noch.
     pub weitere: usize,
     pub tipps: Vec<Tippansicht>,
@@ -737,7 +773,7 @@ fn vergleiche(art: Raetselart, tipp: &Werte, l: &Werte) -> Vec<Vergleichswert> {
 
 pub fn ansicht(fassung: &Fassung, stand: &Spielstand, bereich: &str, tag: &str, art: Raetselart) -> Raetselansicht {
     let statistik = stand.statistik(bereich, fassung, tag, art);
-    let mut a = Raetselansicht { art, lage: Lage::Leer, versuche: VERSUCHE, hinweise: vec![], weitere: 0, tipps: vec![], loesung: None, statistik };
+    let mut a = Raetselansicht { art, lage: Lage::Leer, versuche: VERSUCHE, hinweise: vec![], aus_artikel: vec![], weitere: 0, tipps: vec![], loesung: None, statistik };
     let spiel = stand.spiel(bereich, tag, art);
     let Some(l) = fassung.loesung(tag, art) else {
         if fassung.tage.contains_key(tag) {
@@ -749,9 +785,12 @@ pub fn ansicht(fassung: &Fassung, stand: &Spielstand, bereich: &str, tag: &str, 
     let spiel = spiel.unwrap_or(&leer);
     let (offen, mehr) = hinweise(art, &l.werte);
     let fehler = spiel.tipps.iter().filter(|t| t.kennung != l.kennung).count();
-    let frei = if spiel.fertig { mehr.len() } else { fehler.min(mehr.len()) };
-    a.weitere = mehr.len() - frei;
-    a.hinweise = offen.into_iter().chain(mehr.into_iter().take(frei)).collect();
+    // Mit Tipps aus dem Artikel fallen die Hinweise aus den Angaben weg.
+    let anzahl = if l.tipps.is_empty() { mehr.len() } else { l.tipps.len() };
+    let frei = if spiel.fertig { anzahl } else { fehler.min(anzahl) };
+    a.weitere = anzahl - frei;
+    a.aus_artikel = l.tipps.iter().take(frei).map(|t| t.text.clone()).collect();
+    a.hinweise = offen.into_iter().chain(mehr.into_iter().take(if l.tipps.is_empty() { frei } else { 0 })).collect();
     let bekannt = fassung.artikel.get(&art);
     a.tipps = spiel
         .tipps
@@ -926,8 +965,8 @@ impl Datenordner {
                 }
                 let mut v = Verzeichnis::neu(b.artikel_ordner());
                 v.aktualisiere()?;
-                let bestand = bestand(&v, &v.fuer(&crate::sicht::Betrachter::Zuschauer), &b.aufbau()?);
-                self.bereite_raetsel_fuer(&b, &bestand, heute).map(Some)
+                let offen = v.fuer(&crate::sicht::Betrachter::Zuschauer);
+                self.bereite_raetsel_fuer(&b, &bestand(&v, &offen, &b.aufbau()?), &b.tipplage(&v, &offen)?, heute).map(Some)
             };
             if !matches!(machen(), Ok(Some(_))) {
                 let _ = crate::platte::remove_file(self.fassungspfad(&b));
@@ -938,9 +977,9 @@ impl Datenordner {
 
     /// Pflegt den Plan eines Arbeitsbereichs und legt die Fassung bereit, die
     /// Spieler bekommen und mit der auch die Spielleitung spielt.
-    pub fn bereite_raetsel_fuer(&self, bereich: &Arbeitsbereich, bestand: &Bestand, heute: &str) -> Ergebnis<Fassung> {
+    pub fn bereite_raetsel_fuer(&self, bereich: &Arbeitsbereich, bestand: &Bestand, lage: &Tipplage, heute: &str) -> Ergebnis<Fassung> {
         let _sperre = PFLEGE.lock().unwrap_or_else(|e| e.into_inner());
-        let fassung = bereich.pflege_raetsel(bestand, heute)?.fassung(bestand);
+        let fassung = bereich.pflege_raetsel(bestand, lage, heute)?.fassung(bestand);
         let (pfad, bytes) = (self.fassungspfad(bereich), fassung.als_datei());
         if ablage::lies_bytes(&pfad).ok().as_deref() != Some(bytes.as_slice()) {
             if let Some(o) = pfad.parent() {

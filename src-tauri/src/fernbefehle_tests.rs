@@ -69,7 +69,7 @@ fn schreibe(d: &Datenordner, id: &str, text: &str) {
         folie: None,
         text: text.into(),
         fuer_admin: false,
-        geaendert: kaiserreich_kern::artikel::kopf::jetzt(),
+        geaendert: kaiserreich_kern::artikel::kopf::jetzt(), ..Notiz::default()
     });
     b.speichere_lese_ecke(&nutzer(d), e).unwrap();
 }

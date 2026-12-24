@@ -32,11 +32,13 @@ export function enthaeltSchluessel(inhalt: Uint8Array, nurGanze = false): boolea
 
 /** Ordner und Dateien, die nur auf den PC der Spielleitung gehören. */
 const EIGENE_ORDNER = ["ki-verwaltung", "ki-kosten", "ki-messung", "ki-probelauf", "testwelt", "anfang", "testprotokoll"];
-const EIGENE_DATEIEN = ["ki-schluessel.bin", "ki-geraet.json"];
+const EIGENE_DATEIEN = ["ki-schluessel.bin", "ki-geraet.json", "figur.json"];
 
 export function istEigenes(pfad: string): boolean {
   const teile = pfad.toLowerCase().split("/");
-  return teile.some((t) => EIGENE_ORDNER.includes(t)) || EIGENE_DATEIEN.includes(teile.at(-1)!);
+  const datei = teile.at(-1)!;
+  // Eine Figur zum Einlesen ist ein Archiv (0.5.6). Andere Archive gibt es hier nicht.
+  return teile.some((t) => EIGENE_ORDNER.includes(t)) || EIGENE_DATEIEN.includes(datei) || datei.endsWith(".zip") || datei.endsWith("-sprueche.json");
 }
 
 /** Alle Dateien, die im Repository stehen. */

@@ -7,14 +7,16 @@
   // Allgemein und ganz unten Debug. Jede Gruppe lässt sich einklappen; das
   // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, kiseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { artikelseite, suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, kiseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { istEnde, lausche } from "../ansichten/ki/texte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
-  import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
-  import { ladePraesentationen } from "../lib/kern";
+  import Ordnerzeichen from "../ansichten/Ordnerzeichen.svelte";
+  import { ladeLeseecke, legeAb, leseecken, lesefolge } from "../lib/leseecke.svelte";
+  import { beginneZiehen, FAVORITEN, kinder, ueberZiel } from "../lib/leseordner";
+  import { ladePraesentationen, type Leseordner } from "../lib/kern";
 
   const z = holeZustand();
   const ARTEN = { welt: "Welt", kampagne: "Kampagne", schreibprojekt: "Schreibprojekt" } as const;
@@ -96,6 +98,13 @@
   /** Stammbäume und Historikbäume stehen da, auch solange sie leer sind: Dort legt man sie an. */
   const immerDa = (n: string) => ["stammbaume", "historikbaume"].includes(grundform(n));
 
+  // Das Kürzel „Neuer Eintrag“ klappt die Werkzeuge auf, damit das Formular da ist (0.5.7).
+  $effect(() => {
+    if (!z.neuWunsch) return;
+    if (!bereich?.id || !z.darfVerwalten) z.neuWunsch = false;
+    else if (!gruppeOffen("werkzeuge")) schalteGruppe("werkzeuge");
+  });
+
   function gehe(seite: string, ereignis: MouseEvent) {
     if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
@@ -131,6 +140,32 @@
   const schalteGruppe = (name: string) => merke(`gruppe:${name}`, !gruppeOffen(name));
   const leseeckeOffen = $derived(!!bereich?.id && (geraet[`${bereich.id}:leseecke`] ?? false));
   const leseordner = $derived(bereich?.id ? (leseecken[bereich.id]?.ordner ?? []) : []);
+  /** Ist ein Ordner oder sind die Favoriten in der Lese-Ecke aufgeklappt (0.5.1)? */
+  const ordnerOffen = (name: string) => geraet[`${bereich?.id}:o:${name}`] ?? false;
+  const schalteOrdner = (name: string) => merke(`${bereich?.id}:o:${name}`, !ordnerOffen(name));
+  /** Ab der dritten Ebene klappt nichts mehr auf: Dort führt der Klick auf die Seite des Ordners. */
+  const EBENEN = 2;
+
+  // Wie viele Favoriten hier stehen; der Rest ist einen Klick weiter.
+  const FAVORITENZAHL = "kaiserreich.seitenleiste.favoriten";
+  const FAVORITENZAHLEN = [5, 10, 25, 50];
+  function liesFavoritenzahl(): number {
+    try {
+      const n = Number(localStorage.getItem(FAVORITENZAHL));
+      return FAVORITENZAHLEN.includes(n) ? n : 10;
+    } catch {
+      return 10;
+    }
+  }
+  let favoritenzahl = $state(liesFavoritenzahl());
+  function setzeFavoritenzahl(n: number) {
+    favoritenzahl = n;
+    try {
+      localStorage.setItem(FAVORITENZAHL, String(n));
+    } catch {
+      // Ohne Speicher gilt es bis zum Neustart.
+    }
+  }
 
   // ---------- Breite ----------
   const BREITE = "kaiserreich.seitenleiste.breite";
@@ -196,6 +231,49 @@
   </li>
 {/snippet}
 
+{#snippet leseartikel(id: string, liste: string[], wo: string)}
+  {#each liste as k (k)}
+    {@const a = leseecken[id]?.artikel[k]}
+    {#if a}
+      {@const seite = artikelseite(id, k)}
+      <li draggable="true" ondragstart={(e) => beginneZiehen(e, { bereich: id, artikel: k, von: wo })} ondragover={ueberZiel} ondrop={(e) => legeAb(z, id, e, wo, k)}>
+        <button type="button" title={a.titel} aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined} data-seite={seite} onclick={(e) => (wo !== FAVORITEN && (lesefolge.ordner = { bereich: id, name: wo }), gehe(seite, e))} onauxclick={(e) => e.button === 1 && gehe(seite, e)}>
+          <span class="name">{a.titel}</span>
+        </button>
+      </li>
+    {/if}
+  {/each}
+{/snippet}
+
+{#snippet leseteil(id: string, wo: string, titel: string, aussehen: Leseordner | null, anzahl: number, voll: boolean)}
+  {@const seite = leseeckenseite(id, wo)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="zeile" draggable={wo !== FAVORITEN} ondragstart={(e) => beginneZiehen(e, { bereich: id, ordner: wo })} ondragover={ueberZiel} ondrop={(e) => legeAb(z, id, e, wo)}>
+    <button type="button" title={titel} aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined} data-seite={seite} onclick={(e) => gehe(seite, e)} onauxclick={(e) => e.button === 1 && gehe(seite, e)}>
+      <span class="zeichen">{#if aussehen}<Ordnerzeichen ordner={aussehen} />{:else}<Zeichen name="stern" />{/if}</span>
+      <span class="name">{titel}</span>
+      {#if anzahl}<span class="zusatz" aria-hidden="true">{anzahl}</span>{/if}
+    </button>
+    {#if voll}
+      <button type="button" class="pfeil" aria-expanded={ordnerOffen(wo)} aria-label={`Inhalt von ${titel}`} onclick={() => schalteOrdner(wo)}><span aria-hidden="true">▸</span></button>
+    {:else}<span class="luecke"></span>{/if}
+  </div>
+{/snippet}
+
+{#snippet ordnerzeile(id: string, o: Leseordner, tiefe: number)}
+  {@const unter = kinder(leseordner, o.name)}
+  {@const voll = tiefe < EBENEN && unter.length + o.artikel.length > 0}
+  <li>
+    {@render leseteil(id, o.name, o.name, o, o.artikel.length, voll)}
+    {#if voll && ordnerOffen(o.name)}
+      <ul class="unter tiefer" aria-label={`Im Ordner ${o.name}`}>
+        {#each unter as u (u.name)}{@render ordnerzeile(id, u, tiefe + 1)}{/each}
+        {@render leseartikel(id, o.artikel, o.name)}
+      </ul>
+    {/if}
+  </li>
+{/snippet}
+
 {#snippet kopf(titel: string, offen: boolean, onclick: () => void, davor = "")}
   <h2 class="gruppe">
     <button type="button" aria-expanded={offen} {onclick}>
@@ -252,11 +330,29 @@
           {#if leseeckeOffen}
             <!-- Mit „:“ davor sind es feste Teile der Seite, keine Ordner. -->
             <ul class="unter" aria-label="In der Lese-Ecke">
-              {@render eintrag(leseeckenseite(id, ":favoriten"), "Favoriten", anzahl, "stern")}
+              <li>
+                {@render leseteil(id, FAVORITEN, "Favoriten", null, anzahl, anzahl > 0)}
+                {#if anzahl > 0 && ordnerOffen(FAVORITEN)}
+                  {@const favoriten = (leseecken[id]?.favoriten ?? []).filter((k) => leseecken[id]?.artikel[k])}
+                  <ul class="unter tiefer" aria-label="Favoriten">
+                    {@render leseartikel(id, favoriten.slice(0, favoritenzahl), FAVORITEN)}
+                    {#if favoriten.length > favoritenzahl}
+                      <li><button type="button" onclick={(e) => gehe(leseeckenseite(id, FAVORITEN), e)}><span class="name leise">Alle {favoriten.length} zeigen</span></button></li>
+                    {/if}
+                    {#if favoriten.length > FAVORITENZAHLEN[0]}
+                      <li>
+                        <label class="anzahl">Hier höchstens
+                          <select value={favoritenzahl} aria-label="Anzahl der Favoriten in der Seitenleiste" onchange={(e) => setzeFavoritenzahl(Number(e.currentTarget.value))}>
+                            {#each FAVORITENZAHLEN as n (n)}<option value={n}>{n}</option>{/each}
+                          </select>
+                        </label>
+                      </li>
+                    {/if}
+                  </ul>
+                {/if}
+              </li>
               {@render eintrag(leseeckenseite(id, ":notizen"), "Notizen", leseecken[id]?.notiz?.length ?? 0, "stift")}
-              {#each leseordner as o (o.name)}
-                {@render eintrag(leseeckenseite(id, o.name), o.name, o.artikel.length, "ordner")}
-              {/each}
+              {#each kinder(leseordner) as o (o.name)}{@render ordnerzeile(id, o, 0)}{/each}
             </ul>
           {/if}
         </li>
@@ -395,7 +491,7 @@
         {@render eintrag(PAPIERKORB, "Papierkorb", "", "papierkorb")}
       {/if}
       {#if z.rolle === "admin"}
-        {@render eintrag(FEEDBACK, "Feedback", z.feedbackNeu > 0 ? `${z.feedbackNeu} neu` : "", "sprechblase")}
+        {@render eintrag(FEEDBACK, "Postfach", z.postNeu > 0 ? `${z.postNeu} neu` : "", "sprechblase")}
       {/if}
     </ul>
   {/if}
@@ -668,6 +764,29 @@
   .unter button {
     min-height: 2rem;
     font-size: var(--text-klein);
+  }
+  /* In der Lese-Ecke rückt jede Ebene nur wenig ein, damit Titel lesbar bleiben. */
+  .tiefer {
+    margin-left: 0.9rem;
+  }
+  .anzahl {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    padding: var(--abstand-1) var(--abstand-3);
+    font-size: var(--text-klein);
+    color: var(--text-leise);
+  }
+  .anzahl select {
+    padding: 0.1rem var(--abstand-1);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  .name.leise {
+    color: var(--text-leise);
   }
   .zusatz {
     font-size: var(--text-klein);

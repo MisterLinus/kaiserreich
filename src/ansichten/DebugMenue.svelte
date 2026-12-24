@@ -135,6 +135,7 @@
     stammbaum: "Stammbäume",
     unlesbar: "Unlesbare Dateien",
     platzhalter_sichtbar: "Platzhalter, die Spieler sehen",
+    leere_ueberschrift: "Überschriften, unter denen Spieler nichts sehen",
   };
   const ergebnis = $derived.by(() => {
     if (!bericht) return "";
@@ -288,7 +289,8 @@
   const minuten = (sekunden: number) => (sekunden < 60 ? "unter einer Minute" : `${Math.floor(sekunden / 60)} Min.`);
 </script>
 
-<h2>Debug</h2>
+<!-- In der Liste der Einstellungen steht „Debug“ schon über der Gruppe. -->
+{#if !ansicht?.liste && !ansicht?.wort}<h2>Debug</h2>{/if}
 <p class="leise">Nur für dich als Admin. Hier siehst du, was in der App schiefgeht, und kannst einen Fehlerbericht zum Weitergeben packen.</p>
 
 <!-- svelte-ignore a11y_interactive_supports_focus -->
@@ -344,7 +346,8 @@
   {/if}{#if zeigt("pruefung")}
     <Karte gross titel="Datenprüfung">
       <p class="leise">
-        Sucht nach Verweisen ins Leere, doppelten Kennungen, Artikeln ohne gültige Kategorie, fehlenden Bildern und Fehlern in Stammbäumen. Sie
+        Sucht nach Verweisen ins Leere, doppelten Kennungen, Artikeln ohne gültige Kategorie, fehlenden Bildern, Fehlern in Stammbäumen und
+        Überschriften, unter denen alles geheim ist. Sie
         ändert nichts. Ein Klick auf einen Fund öffnet den Artikel oder Baum in einem neuen Tab.
       </p>
       {#if wikis.length === 0}

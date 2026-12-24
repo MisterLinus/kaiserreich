@@ -1,7 +1,8 @@
 // Abnahme Phase 3, Schritt 1: Das Debug-Menü ist nur für den Admin. Spieler
 // sehen es weder in den Einstellungen noch in der Seitenleiste und kommen
 // auch über Strg+Umschalt+D nicht hinein.
-import { render, screen, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { flushSync } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/lib/kern", async (original) => ({
@@ -25,7 +26,9 @@ describe("Zugang zum Debug-Menü", () => {
   it("zeigt dem Admin Debug in den Einstellungen und ganz unten in der Seitenleiste", () => {
     render(MitZustand, { zustand: zustand("admin") });
     const kategorien = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(kategorien.getByRole("button", { name: "Debug" })).toBeTruthy();
+    fireEvent.click(kategorien.getByRole("button", { name: "Über die App" }));
+    flushSync();
+    expect(screen.getByRole("heading", { name: "Debug" })).toBeTruthy();
     const leiste = within(screen.getByRole("navigation", { name: "Seitenleiste" }));
     const knoepfe = leiste.getAllByRole("button");
     expect(knoepfe.at(-1)?.textContent, "Debug steht ganz unten").toContain("Debug");
@@ -34,7 +37,9 @@ describe("Zugang zum Debug-Menü", () => {
   it("zeigt einem Spieler Debug nirgends", () => {
     render(MitZustand, { zustand: zustand("spieler") });
     const kategorien = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(kategorien.queryByRole("button", { name: "Debug" })).toBeNull();
+    fireEvent.click(kategorien.getByRole("button", { name: "Über die App" }));
+    flushSync();
+    expect(screen.queryByRole("heading", { name: "Debug" })).toBeNull();
     const leiste = within(screen.getByRole("navigation", { name: "Seitenleiste" }));
     expect(leiste.queryByRole("button", { name: /Debug/ })).toBeNull();
   });

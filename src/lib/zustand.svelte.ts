@@ -2,18 +2,21 @@
 // Seiten und Leisten davon brauchen. App.svelte legt ihn an; alle anderen
 // holen ihn sich mit holeZustand().
 import { getContext, setContext } from "svelte";
-import { wendeAussehenAn } from "../design/aussehen";
+import { bewegungVon, wendeAussehenAn } from "../design/aussehen";
 import { ungespeichert } from "./ungespeichert.svelte";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, START } from "./seiten";
-import { artikelseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
+import { artikelseite, bearbeitungsseite, bereichDerSeite, leseWikiseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
 import { dieseAnmeldung, neueAnmelderunde } from "./anmelderunde";
 import { wartendesEinfuegen } from "./leeren";
 import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
-import { ladeLeseecke, leseecken, vergissLeseecken } from "./leseecke.svelte";
+import { ladeLeseecke, leseecken, merkeAenderung, vergissLeseecken } from "./leseecke.svelte";
+import { FAVORITEN, legeArtikel, nimmArtikel } from "./leseordner";
 import type { Effekt } from "./effekte";
-import type { Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit, Spielercloud } from "./kern";
+import type { Eigenfreigabe, Einrichtungsanpassung, Einrichtungsstand, Livemeldung, Neuigkeit, Spielercloud } from "./kern";
+import { zaehleNeues } from "./postfach";
+import { merkeFreigaben, neueFreigaben } from "./kommentarfreigaben";
 import { neueNotizen, notizsatz } from "./spielernotizen";
 import { freigabeliste, ladeFreigabeliste, vergissFreigaben } from "./freigaben.svelte";
 import { KATALOG, neueSchritte, OHNE_UMGEBUNG, type Rolle } from "./einrichtung/katalog";
@@ -80,15 +83,19 @@ import {
   type Tabgabe,
   type Tastenkuerzel,
   ladeSchutz,
-  ladeFeedback,
+  ladePostfach,
   ladeKiauftraege,
   ladeKischalter,
+  ladeKommentarfreigaben,
   type Kischalter,
   ladeSpielerlage,
   holeEinspielergebnis,
   ladeFehlerbericht,
   ladeUpdate,
   neueMedienrunde,
+  ladeSpeicherplaetze,
+  ladeVonPlatz,
+  setzeNichtStoeren,
   setzeRueckfrageLaden,
   setzeStartseite,
   setzeEinstellungsliste,
@@ -131,15 +138,21 @@ export class Zustand {
   schoner = $state<SchonerAntwort | null>(null);
   /** Wahr, solange der Bildschirmschoner zu sehen ist. */
   schonerAktiv = $state(false);
+  /** Wahr, solange das Hauptmenü nur seinen Hintergrund zeigt (Kino-Modus). */
+  kinoAktiv = $state(false);
   /** Ob die Menümusik gerade spielt, und wie man sie nach einem Klick anstößt. */
   musikLaeuft = $state(false);
   musikStart: (() => void) | null = null;
+  /** Zeigt das Hauptmenü eine lange Fassung mit eigenem Ton? Dann schweigt die Menümusik (0.5.4). */
+  filmMitTon = $state(false);
   /** Zählt hoch, wenn sich Sicherungen, Speicherplätze oder der Papierkorb geändert haben. */
   gesichertesStand = $state(0);
   /** Der Admin-Schutz: ob er eingerichtet ist und ob die App gerade gesperrt ist. */
   schutz = $state<Schutz | null>(null);
   /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. */
   rueckfrageLaden = $state(true);
+  /** Meldungen über Spieler warten im Postfach (0.5.6). */
+  nichtStoeren = $state(false);
   /** Womit die App nach dem Start beginnt. */
   startseite = $state<Startseite>("hauptmenue");
   /** Ob die App unten rechts auf neue Fehler hinweist. */
@@ -170,7 +183,9 @@ export class Zustand {
   /** Ein großer Abgleich mit den anderen Geräten (Schritt 12f), etwa der erste. */
   geraeteLaden = $state<{ fertig: number; gesamt: number } | null>(null);
   /** Schritt 12g: wie viel Feedback der Spieler die Spielleitung noch nicht gelesen hat. */
-  feedbackNeu = $state(0);
+  postNeu = $state(0);
+  /** Eigene Kommentare, die die Spielleitung freigegeben hat, seit man zuletzt hinsah. */
+  kommentarfreigaben = $state<Eigenfreigabe[]>([]);
   /** 0.5.0: offene Punkte aus den Berichten der KI, je Arbeitsbereich. */
   kioffen = $state<Record<string, number>>({});
   /** 0.5.0: der Schalter der KI. `null` in der Testversion und für alle, die ihn nicht haben. */
@@ -224,6 +239,10 @@ export class Zustand {
   seitensucheRuf = $state(0);
   /** Zählt jedes Strg+H; der offene Editor zeigt dann „Suchen und Ersetzen“. */
   ersetzenRuf = $state(0);
+  /** Zählt jeden Ruf nach dem Lesemodus; der Artikel, der vorn ist, schaltet um. */
+  lesemodusRuf = $state(0);
+  /** Das Kürzel „Neuer Eintrag“ wartet auf das Formular in der Seitenleiste. */
+  neuWunsch = $state(false);
   /** Worin Suchfeld, Schnellsuche und Suchseite suchen. Gilt für alle drei. */
   suchumfang = $state<Suchumfang>("titel_und_text");
   kuerzel = $state<Tastenkuerzel>({});
@@ -246,6 +265,7 @@ export class Zustand {
   geloesteMerken = $state(true);
   /** Ob die Einstellungen als Liste erscheinen (0.4.5). */
   einstellungsliste = $state(false);
+  einstellungenKlein = $state(false);
   /** Wahr, solange der Einrichtungsassistent zu sehen ist. */
   einrichtung = $state(false);
   /** Wahr, wenn der Assistent zum ersten Mal läuft. */
@@ -275,16 +295,14 @@ export class Zustand {
     return this.schutz?.gesperrt === true;
   }
 
-  /** Effekte und Videos ruhen: im Sparmodus und bei der Bewegung „ruhig“ oder „aus“ (0.4.5). */
+  /** Effekte und Videos ruhen: bei der Bewegung „ruhig“ oder „aus“ (0.4.5). */
   get ruhig(): boolean {
-    const a = this.aussehen?.aussehen;
-    return a?.sparmodus === true || (a?.gestaltung?.bewegung ?? "normal") !== "normal";
+    return bewegungVon(this.aussehen?.aussehen) !== "normal";
   }
 
   /** Nichts bewegt sich von selbst, auch kein Wechsel der Hintergründe. */
   get steht(): boolean {
-    const a = this.aussehen?.aussehen;
-    return a?.sparmodus === true || a?.gestaltung?.bewegung === "aus";
+    return bewegungVon(this.aussehen?.aussehen) === "aus";
   }
 
   /** Löschen, Leeren und Ersetzen sind nur für den Admin. */
@@ -334,11 +352,13 @@ export class Zustand {
     this.kuerzel = bedienung.tastenkuerzel;
     this.geloesteMerken = bedienung.fenster.geloeste_merken;
     this.rueckfrageLaden = bedienung.allgemein.rueckfrage_laden !== false;
+    this.nichtStoeren = bedienung.allgemein.nicht_stoeren === true;
     this.startseite = bedienung.allgemein.startseite ?? "hauptmenue";
     this.fehlerhinweis = bedienung.allgemein.fehlerhinweis !== false;
     this.hinweisdauer = bedienung.allgemein.hinweisdauer ?? 5;
     this.statistikkacheln = bedienung.allgemein.statistikkacheln ?? null;
     this.einstellungsliste = bedienung.allgemein.einstellungsliste === true;
+    this.einstellungenKlein = bedienung.allgemein.einstellungen_klein === true;
   }
 
   /** Nach dem Start: gleich zur gewählten Startseite statt ins Hauptmenü. */
@@ -384,7 +404,7 @@ export class Zustand {
       ]);
       this.bereiche = bereiche;
       this.#uebernimmBedienung(bedienung);
-      this.ladeFeedbackzahl();
+      this.ladePostzahl();
       // Ein gelöstes Fenster schreibt mit, wenn das Protokoll schon läuft.
       if (!bedienung.hauptfenster) this.ladeProtokoll();
       if (bedienung.tabs) this.flaeche = Arbeitsflaeche.aus(bedienung.tabs);
@@ -409,7 +429,10 @@ export class Zustand {
         // ein Balken zeigt, wie weit. Bis dahin wartet „Weiter“.
         this.wikiVorgelesen = "laeuft";
         Promise.resolve(waermeWikiVor()).then(
-          () => (this.wikiVorgelesen = "fertig"),
+          () => {
+            this.wikiVorgelesen = "fertig";
+            this.#pruefeKommentare();
+          },
           () => (this.wikiVorgelesen = "fehler"),
         );
       }
@@ -448,9 +471,9 @@ export class Zustand {
         this.wikiLaden = n.inhalt.gesamt > 0 && n.inhalt.fertig < n.inhalt.gesamt ? n.inhalt : null;
       }),
       hoere<Livemeldung>("livehinweise", (n) => this.nimmLivemeldung(n.inhalt)),
-      // Die Cloud hat die Lese-Ecke geändert (Schritt 12e): frisch laden.
+      // Die Cloud oder ein anderes Fenster hat die Lese-Ecke geändert: frisch laden.
       hoere<string[]>("leseecken", (n) => {
-        for (const b of n.inhalt) if (leseecken[b]) ladeLeseecke(b).catch(() => {});
+        if (fremd(n.von)) for (const b of n.inhalt) if (leseecken[b]) ladeLeseecke(b).catch(() => {});
       }),
       hoere<{ laeuft: string | null; fertig: number; gesamt: number }>("spielerarchiv", (n) => {
         const l = n.inhalt;
@@ -461,13 +484,19 @@ export class Zustand {
         const l = n.inhalt;
         this.geraeteLaden = l.laeuft && l.gesamt >= 20 && l.fertig < l.gesamt ? { fertig: l.fertig, gesamt: l.gesamt } : null;
       }),
-      hoere<{ konflikte: string[]; ersetzt: number }>("geraetekonflikte", (n) => {
+      hoere<{ konflikte: string[]; ersetzt: number; nachzuegler?: Record<string, number> }>("geraetekonflikte", (n) => {
         if (!this.hauptfenster) return;
+        for (const [name, zahl] of Object.entries(n.inhalt.nachzuegler ?? {})) {
+          this.melde(
+            `Der Arbeitsbereich „${name}“ ist gelöscht. ${zahl === 1 ? "Ein Artikel, der" : `${zahl} Artikel, die`} auf einem anderen Gerät noch geändert ${zahl === 1 ? "wurde, liegt" : "wurden, liegen"} mit im Papierkorb.`,
+          );
+        }
+        if (!n.inhalt.konflikte.length && !n.inhalt.ersetzt) return;
         const k = n.inhalt.konflikte.length;
         this.melde(
           k > 0
-            ? `${k === 1 ? "Ein Artikel wurde" : `${k} Artikel wurden`} auf zwei Geräten verschieden geändert. Unter Einstellungen › Server wählst du, welche Fassung gilt.`
-            : "Eine Datei wurde auf zwei Geräten geändert; die neuere gilt. Die ältere liegt unter Einstellungen › Server.",
+            ? `${k === 1 ? "Ein Artikel wurde" : `${k} Artikel wurden`} auf zwei Geräten verschieden geändert. Unter Einstellungen › Server und Geräte wählst du, welche Fassung gilt.`
+            : "Von Dateien, die zwei Geräte geändert haben, gilt die neuere. Die andere Fassung liegt unter „Gesichertes“.",
         );
       }),
       // 0.4.1: Ein Spieler hat der Spielleitung eine Notiz geschrieben.
@@ -475,21 +504,24 @@ export class Zustand {
         if (!this.hauptfenster || this.gesperrt || this.rolle !== "admin") return;
         const wer = neueNotizen(n.inhalt);
         if (!wer.length) return;
+        if (this.nichtStoeren) return this.ladePostzahl();
         const gilt = dieseAnmeldung();
         ladeFreigabeliste().then(() => {
           if (!gilt()) return;
           const namen = wer.map((k) => freigabeliste.spieler.find((s) => s.kennung === k)?.name ?? "Ein Spieler");
-          this.melde(notizsatz([...new Set(namen)]));
+          this.melde(notizsatz([...new Set(namen)]), { text: "Postfach öffnen", tu: () => this.oeffneSeite(FEEDBACK) });
         });
       }),
       // Schritt 12g: Neues Feedback der Spieler ist da, oder die Zahl hat sich geändert.
-      hoere<{ namen: string[]; neu: number }>("feedback", (n) => {
+      hoere<{ namen: string[]; kommentare?: string[]; neu: number }>("feedback", (n) => {
         // Vor dem Tor weiß niemand, wer gleich davorsitzt.
         if (this.gesperrt) return;
-        this.feedbackNeu = n.inhalt.neu;
-        const namen = [...new Set(n.inhalt.namen)];
-        if (namen.length && this.hauptfenster && this.rolle === "admin") {
-          this.melde(`Neues Feedback von ${namen.join(", ")}.`, { text: "Feedback öffnen", tu: () => this.oeffneSeite(FEEDBACK) });
+        this.postNeu = n.inhalt.neu;
+        const von = (namen: string[] | undefined) => [...new Set(namen ?? [])].join(", ");
+        const [feedback, kommentare] = [von(n.inhalt.namen), von(n.inhalt.kommentare)];
+        if ((feedback || kommentare) && !this.nichtStoeren && this.hauptfenster && this.rolle === "admin") {
+          const saetze = [feedback && `Neues Feedback von ${feedback}.`, kommentare && `Neuer Kommentar von ${kommentare}, wartet auf deine Freigabe.`];
+          this.melde(saetze.filter(Boolean).join(" "), { text: "Postfach öffnen", tu: () => this.oeffneSeite(FEEDBACK) });
         }
       }),
       // 0.4.9: Nur auf diesem PC angemeldet, und der Server antwortet wieder.
@@ -510,6 +542,7 @@ export class Zustand {
       }),
       hoere<null>("arbeitsbereiche", (n) => {
         if (fremd(n.von)) this.ladeBereiche().catch(() => {});
+        this.#pruefeKommentare();
       }),
       // Ein gelöstes Fenster gibt seine Tabs ans Hauptfenster zurück.
       hoere<string[]>("andocken", (n) => {
@@ -561,11 +594,16 @@ export class Zustand {
       }),
       hoere<Allgemein>("allgemein", (n) => {
         this.rueckfrageLaden = n.inhalt.rueckfrage_laden !== false;
+        const ruhteBisher = this.nichtStoeren;
+        this.nichtStoeren = n.inhalt.nicht_stoeren === true;
+        // Ein anderes Fenster oder ein Speicherplatz hat die Ruhe beendet.
+        if (ruhteBisher && !this.nichtStoeren) this.ladePostzahl();
         this.startseite = n.inhalt.startseite ?? "hauptmenue";
         this.fehlerhinweis = n.inhalt.fehlerhinweis !== false;
         this.hinweisdauer = n.inhalt.hinweisdauer ?? 5;
         this.statistikkacheln = n.inhalt.statistikkacheln ?? null;
         this.einstellungsliste = n.inhalt.einstellungsliste === true;
+        this.einstellungenKlein = n.inhalt.einstellungen_klein === true;
       }),
       hoere<boolean>("protokoll", (n) => this.#uebernimmProtokoll(n.inhalt === true)),
       hoere<null>("fehlerbericht", () => void this.#zaehleNeueFehler()),
@@ -599,6 +637,24 @@ export class Zustand {
     this.aussehen = antwort;
   }
 
+  /** Beim Spieler: Ist einer seiner Kommentare neu freigegeben? */
+  #pruefeKommentare() {
+    if (!this.hauptfenster || this.rolle !== "spieler" || this.schutz?.ansicht) return;
+    const gilt = dieseAnmeldung();
+    Promise.resolve(ladeKommentarfreigaben())
+      .then((l) => gilt() && (this.kommentarfreigaben = neueFreigaben(l ?? [])))
+      .catch(() => {});
+  }
+
+  /** Der Hinweis dazu ist gesehen; mit `seite` geht es gleich zum Kommentar. */
+  schliesseKommentarhinweis(ansehen: boolean) {
+    const liste = this.kommentarfreigaben;
+    merkeFreigaben($state.snapshot(liste));
+    this.kommentarfreigaben = [];
+    const f = liste[liste.length - 1];
+    if (ansehen && f) this.oeffneSeite(artikelseite(f.bereich, f.artikel));
+  }
+
   async ladeBereiche() {
     const gilt = dieseAnmeldung();
     const bereiche = await ladeArbeitsbereiche();
@@ -613,7 +669,7 @@ export class Zustand {
       this.#updateGemeldet = true;
       this.melde(
         stand.neuigkeiten
-          ? `Kaiserreich wurde auf Version ${stand.version} aktualisiert. Was neu ist, steht unter Einstellungen › Updates.`
+          ? `Kaiserreich wurde auf Version ${stand.version} aktualisiert. Was neu ist, steht unter Einstellungen › Über die App.`
           : `Kaiserreich wurde auf Version ${stand.version} aktualisiert.`,
       );
     }
@@ -685,17 +741,24 @@ export class Zustand {
     this.neueInhalte = [];
   }
 
-  /** Schritt 12g: Wie viel Feedback neu ist. Nur die Spielleitung sieht Feedback. */
-  ladeFeedbackzahl() {
+  /** Wie viel im Postfach neu ist. Nur die Spielleitung hat eins. Beim Start
+      sagt ein Hinweis, was seit dem letzten Mal liegen blieb (0.5.3). */
+  ladePostzahl() {
     if (this.rolle !== "admin") {
-      this.feedbackNeu = 0;
+      this.postNeu = 0;
       return;
     }
     const gilt = dieseAnmeldung();
-    ladeFeedback()
-      .then((l) => l.filter((e) => e.status === "neu").length)
+    ladePostfach()
+      .then(zaehleNeues)
       .catch(() => 0)
-      .then((neu) => gilt() && (this.feedbackNeu = neu));
+      .then((neu) => {
+        if (!gilt()) return;
+        this.postNeu = neu;
+        if (neu > 0 && this.hauptfenster && !this.nichtStoeren && !this.notiz) {
+          this.melde(neu === 1 ? "Im Postfach liegt etwas Neues." : `Im Postfach liegt Neues: ${neu}.`, { text: "Postfach öffnen", tu: () => this.oeffneSeite(FEEDBACK) }, "info");
+        }
+      });
   }
 
   /** Zählt, was in den Berichten der KI noch offen ist. Gezählt hat es der Kern. */
@@ -725,11 +788,12 @@ export class Zustand {
 
   /** Vergisst, was dieses Fenster für die bisherige Anmeldung gemerkt hat. */
   #vergissGemerktes() {
+    this.kommentarfreigaben = [];
     neueAnmelderunde();
     vergissLeseecken();
     vergissWikistand();
     vergissFreigaben();
-    this.feedbackNeu = 0;
+    this.postNeu = 0;
     this.neueFehler = 0;
     this.#schalterrunde++;
     this.kischalter = null;
@@ -878,9 +942,10 @@ export class Zustand {
     });
   }
 
-  setzeEinstellungsliste(an: boolean) {
+  setzeEinstellungsliste(an: boolean, klein = false) {
     this.einstellungsliste = an;
-    return this.#versuche(async () => void (await setzeEinstellungsliste(an)));
+    this.einstellungenKlein = klein;
+    return this.#versuche(async () => void (await setzeEinstellungsliste(an, klein)));
   }
 
   setzeFehlerhinweis(an: boolean) {
@@ -932,6 +997,46 @@ export class Zustand {
   oeffneDebug() {
     if (this.darfDebug) this.oeffneEinstellungen("debug");
   }
+
+  /** Beim Ausschalten sagt ein Hinweis, was inzwischen gekommen ist. */
+  setzeNichtStoeren(an: boolean) {
+    this.nichtStoeren = an;
+    return this.#versuche(async () => {
+      this.nichtStoeren = (await setzeNichtStoeren(an)).nicht_stoeren === true;
+      if (!this.nichtStoeren) this.ladePostzahl();
+    });
+  }
+
+  /** Lädt einen Speicherplatz der Einstellungen per Taste (0.5.6). Die Tasten
+      selbst bleiben, wie sie sind, sonst wäre der Rückweg womöglich weg. */
+  async ladePlatz(nr: number) {
+    if (this.rolle !== "admin" || this.gesperrt) return;
+    const gilt = dieseAnmeldung();
+    try {
+      const platz = (await ladeSpeicherplaetze()).find((p) => p.platz === nr);
+      if (!gilt()) return;
+      if (!platz?.name || platz.problem) {
+        this.melde(platz?.problem ? `Speicherplatz ${nr} ist nicht lesbar.` : `Speicherplatz ${nr} ist leer. Du belegst ihn unter Einstellungen › Sicherung und Daten.`, null, "info");
+        return;
+      }
+      const lade = async () => {
+        this.#platzfrage = null;
+        try {
+          await ladeVonPlatz(nr, ["aussehen", "hauptmenue", "bildschirmschoner", "fenster", "uebriges"]);
+          if (gilt()) this.melde(`„${platz.name}“ ist geladen.`);
+        } catch (e) {
+          if (gilt()) this.meldung = `Speicherplatz ${nr} ließ sich nicht laden: ${fehlertext(e)}`;
+        }
+      };
+      const gefragt = this.#platzfrage;
+      if (!this.rueckfrageLaden || (gefragt?.nr === nr && Date.now() - gefragt.wann < 8000)) return void (await lade());
+      this.#platzfrage = { nr, wann: Date.now() };
+      this.melde(`„${platz.name}“ laden? Die jetzigen Einstellungen werden ersetzt. Dieselbe Taste noch einmal lädt.`, { text: "Laden", tu: () => void lade() }, "info");
+    } catch (e) {
+      if (gilt()) this.meldung = fehlertext(e);
+    }
+  }
+  #platzfrage: { nr: number; wann: number } | null = null;
 
   setzeRueckfrageLaden(an: boolean) {
     this.rueckfrageLaden = an;
@@ -1339,6 +1444,15 @@ export class Zustand {
     });
   }
 
+  /** Nimmt einen Artikel zu den Favoriten oder wieder heraus (0.5.7). */
+  async merkeFavorit(bereich: string, kennung: string) {
+    const ecke = leseecken[bereich] ?? (await ladeLeseecke(bereich).catch(() => undefined));
+    if (!ecke) return;
+    const da = ecke.favoriten?.includes(kennung) ?? false;
+    const name = da ? "Nicht mehr gemerkt" : "Gemerkt";
+    await merkeAenderung(this, bereich, name, (e) => (da ? nimmArtikel(e, kennung, FAVORITEN) : legeArtikel(e, kennung, null, FAVORITEN)), da ? "Aus den Favoriten genommen. Strg+Z nimmt es zurück." : "Zu den Favoriten gelegt. Strg+Z nimmt es zurück.");
+  }
+
   /** Führt einen Befehl aus, etwa nach einem Tastenkürzel. */
   fuehreAus(befehl: string) {
     const f = this.flaeche;
@@ -1348,6 +1462,8 @@ export class Zustand {
     if (befehl === "bearbeiten.sichern") return void this.sichere();
     if (befehl === "app.sperren") return void this.sperre();
     if (befehl === "debug.oeffnen") return void this.oeffneDebug();
+    if (befehl === "meldungen.ruhe") return void (this.rolle === "admin" && !this.gesperrt && this.setzeNichtStoeren(!this.nichtStoeren));
+    if (befehl.startsWith("platz.laden:")) return void this.ladePlatz(Number(befehl.slice("platz.laden:".length)));
     if (befehl === "wiki.suche") return void (this.schnellsuche = true);
     if (befehl === "seite.suchen") {
       this.seitensuche = true;
@@ -1365,10 +1481,28 @@ export class Zustand {
     // Im Hauptmenü ruhen die Befehle für Tabs und Hälften.
     if (this.ansicht === "menue") return;
     switch (befehl) {
+      case "artikel.bearbeiten": {
+        const s = leseWikiseite(f.aktiveSeite);
+        return void (s?.art === "artikel" && this.darfVerwalten && f.zeige(bearbeitungsseite(s.bereich, s.kennung)));
+      }
+      case "artikel.neu":
+        if (!this.darfVerwalten || !bereichDerSeite(f.aktiveSeite)) return;
+        this.seitenleiste = true;
+        return void (this.neuWunsch = true);
+      case "artikel.favorit": {
+        const s = leseWikiseite(f.aktiveSeite);
+        return void (s?.art === "artikel" && this.merkeFavorit(s.bereich, s.kennung));
+      }
+      case "ansicht.lesemodus":
+        return void this.lesemodusRuf++;
       case "tab.neu":
         return f.oeffne();
       case "tab.schliessen":
         return f.schliesse();
+      case "tab.wiederoeffnen":
+        return f.oeffneGeschlossenen();
+      case "tab.anheften":
+        return f.hefte();
       case "tab.naechster":
         return f.weiter(1);
       case "tab.voriger":

@@ -22,7 +22,7 @@
 
   type Zeile = { name: string; tage: number; farbe?: string | null };
   type Mondzeile = { name: string; zyklus: number; farbe: string; versatz: number; nur_spielleitung: boolean; freigabe: Freigabe | null; bild: string };
-  type Festzeile = { name: string; monat: number; tag: number; tage: number; nur_spielleitung: boolean; freigabe: Freigabe | null };
+  type Festzeile = { name: string; monat: number; tag: number; tage: number; alle_jahre: number; ab: string; bis: string; nur_spielleitung: boolean; freigabe: Freigabe | null };
   type Jahreszeit = { name: string; monat: number; tag: number };
   type Rhythmus = { name: string; jahre: string; ab: number; unter_namen: boolean };
   type Formular = {
@@ -58,6 +58,9 @@
   let laeuft = $state(false);
   /** Der zuletzt gespeicherte Stand, für „Rückgängig“. */
   let vorher = $state<{ name: string; regeln: Kalenderregeln } | null>(null);
+  /** Der Kalender, wie er in der Datei stand, als dieses Formular ihn zuletzt sah. */
+  let gesehen = "";
+  const stand = (k: { name: string; regeln: Kalenderregeln }) => JSON.stringify([k.name, k.regeln]);
 
   const text = (w: unknown) => (w === null || w === undefined ? "" : String(w));
 
@@ -81,7 +84,7 @@
       jahr_vor: r.jahr_vor ?? "",
       rhythmen: (r.rhythmen ?? []).map((x) => ({ name: x.name, jahre: x.jahre.join("\n"), ab: x.ab ?? 1, unter_namen: !!x.unter_namen })),
       monde: (r.monde ?? []).map((m) => ({ name: m.name, zyklus: m.zyklus, farbe: m.farbe ?? "", versatz: m.versatz ?? 0, nur_spielleitung: !!m.nur_spielleitung, freigabe: m.freigabe ?? null, bild: m.bild ?? "" })),
-      feste: (r.feste ?? []).map((x) => ({ name: x.name, monat: x.monat, tag: x.tag ?? 1, tage: x.tage ?? 1, nur_spielleitung: !!x.nur_spielleitung, freigabe: x.freigabe ?? null })),
+      feste: (r.feste ?? []).map((x) => ({ name: x.name, monat: x.monat, tag: x.tag ?? 1, tage: x.tage ?? 1, alle_jahre: x.alle_jahre ?? 1, ab: text(x.ab), bis: text(x.bis), nur_spielleitung: !!x.nur_spielleitung, freigabe: x.freigabe ?? null })),
       bild_jahr: r.bild_jahr ?? "",
       bild_monat: r.bild_monat ?? "",
     };
@@ -108,11 +111,18 @@
         .map((m): Mond => ({ name: m.name.trim(), zyklus: Number(m.zyklus) || 0, farbe: m.farbe.trim() || null, versatz: Number(m.versatz) || 0, nur_spielleitung: m.nur_spielleitung, ...frei(m), ...(m.bild ? { bild: m.bild } : {}) })),
       feste: f.feste
         .filter((x) => x.name.trim())
-        .map((x): Fest => ({ name: x.name.trim(), monat: Number(x.monat), tag: Number(x.tag) || 1, tage: Number(x.tage) || 1, nur_spielleitung: x.nur_spielleitung, ...frei(x) })),
+        .map((x): Fest => ({ name: x.name.trim(), monat: Number(x.monat), tag: Number(x.tag) || 1, tage: Number(x.tage) || 1, ...abstand(x), nur_spielleitung: x.nur_spielleitung, ...frei(x) })),
       ...(f.bild_jahr ? { bild_jahr: f.bild_jahr } : {}),
       ...(f.bild_monat ? { bild_monat: f.bild_monat } : {}),
     };
   }
+
+  /** Abstand, erstes und letztes Jahr eines Festes. Was nicht gesetzt ist, steht auch nicht da. */
+  const abstand = (x: { alle_jahre: number | null; ab: string; bis: string }) => ({
+    ...((x.alle_jahre ?? 1) !== 1 ? { alle_jahre: Number(x.alle_jahre) } : {}),
+    ...(x.ab.trim() ? { ab: x.ab.trim() } : {}),
+    ...(x.bis.trim() ? { bis: x.bis.trim() } : {}),
+  });
 
   /** Eine Freigabe zählt nur bei geheimen Monden und Festen, und nur, wenn sie jemanden nennt. */
   const frei = (x: { nur_spielleitung: boolean; freigabe: Freigabe | null }) =>
@@ -133,6 +143,7 @@
     try {
       const b = await ladeKalender(bereich, kennung);
       f = ausRegeln(b.name, b.regeln);
+      gesehen = stand(b);
       andere = b.andere;
       nutzer = b.nutzer;
     } catch (e) {
@@ -200,12 +211,19 @@
     fehler = meldung = null;
     try {
       const alt = await ladeKalender(bereich, kennung);
+      if (stand(alt) !== gesehen) {
+        gesehen = stand(alt);
+        betroffen = null;
+        fehler = "Der Kalender wurde inzwischen anderswo geändert. Gespeichert ist noch nichts. Speicherst du jetzt noch einmal, ersetzen deine Angaben den neuen Stand.";
+        return;
+      }
       const r = await speichereKalender(bereich, kennung, f.name, alsRegeln(f), erzwingen);
       if (!r.gespeichert) {
         betroffen = r.betroffen;
         return;
       }
       betroffen = null;
+      gesehen = stand(await ladeKalender(bereich, kennung));
       vorher = { name: alt.name, regeln: alt.regeln };
       meldung = r.betroffen.length ? `Gespeichert. ${r.betroffen.length === 1 ? "Ein Datum passt" : `${r.betroffen.length} Daten passen`} jetzt nicht zum Kalender; die Dateien sind unverändert.` : "Gespeichert.";
       ladeUebersicht(bereich).catch(() => {});
@@ -218,10 +236,17 @@
 
   async function nimmZurueck() {
     if (!vorher) return;
+    fehler = meldung = null;
     try {
+      if (stand(await ladeKalender(bereich, kennung)) !== gesehen) {
+        vorher = null;
+        fehler = "Der Kalender wurde inzwischen anderswo geändert. Zurückgenommen ist nichts, dort gilt der neue Stand.";
+        return;
+      }
       await speichereKalender(bereich, kennung, vorher.name, vorher.regeln, true);
       f = ausRegeln(vorher.name, vorher.regeln);
       vorher = null;
+      gesehen = stand(await ladeKalender(bereich, kennung));
       meldung = "Der vorige Stand ist wieder da.";
     } catch (e) {
       fehler = fehlertext(e);
@@ -438,7 +463,11 @@
     </Karte>
 
     <Karte titel="Feste">
-      <p class="leise klein">Feste kehren jedes Jahr am selben Tag wieder und stehen in der Kalenderansicht, auch in den anderen Kalendern.</p>
+      <p class="leise klein">
+        Feste kehren am selben Tag wieder, jedes Jahr oder alle paar Jahre, und stehen in der Kalenderansicht, auch in den anderen Kalendern. Bei einem
+        Abstand von mehr als einem Jahr gehört dazu, in welchem Jahr das Fest zum ersten Mal ist. Ein Jahr vor der Zeitenwende schreibst du mit Minus, etwa
+        „-200“{f.mit_epochen ? `, ein Jahr einer Epoche etwa „425 3${f.epochen_zeichen.trim() || "E"}“` : ""}.
+      </p>
       {#each f.feste as x, i (i)}
         <div class="zeile">
           <input type="text" aria-label="Name des Festes" placeholder="Name" bind:value={x.name} />
@@ -448,12 +477,15 @@
             {#each monatsliste as m (m.wert)}<option value={m.wert}>{m.anzeige}</option>{/each}
           </select>
           <label class="klein">Dauer <input type="number" min="1" class="zahl" aria-label="Dauer in Tagen" bind:value={x.tage} /> Tage</label>
+          <label class="klein">alle <input type="number" min="1" class="zahl" aria-label={`Abstand von ${x.name || "Fest"} in Jahren`} bind:value={x.alle_jahre} /> {x.alle_jahre === 1 ? "Jahr" : "Jahre"}</label>
+          <label class="klein">zum ersten Mal <input type="text" class="kurz" aria-label={`Erstes Jahr von ${x.name || "Fest"}`} placeholder={x.alle_jahre > 1 ? "Jahr" : "von Anfang an"} bind:value={x.ab} /></label>
+          <label class="klein">zum letzten Mal <input type="text" class="kurz" aria-label={`Letztes Jahr von ${x.name || "Fest"}`} placeholder="ohne Ende" bind:value={x.bis} /></label>
           <Schalter beschriftung="Nur Spielleitung" bind:an={x.nur_spielleitung} />
           <Freigabewahl geheim={x.nur_spielleitung} bind:freigabe={x.freigabe} beschriftung="Das Fest trotzdem sehen" />
           <Knopf art="still" onclick={() => f!.feste.splice(i, 1)}>Entfernen</Knopf>
         </div>
       {/each}
-      <div><Knopf art="still" onclick={() => f!.feste.push({ name: "", monat: 1, tag: 1, tage: 1, nur_spielleitung: false, freigabe: null })}>Fest hinzufügen</Knopf></div>
+      <div><Knopf art="still" onclick={() => f!.feste.push({ name: "", monat: 1, tag: 1, tage: 1, alle_jahre: 1, ab: "", bis: "", nur_spielleitung: false, freigabe: null })}>Fest hinzufügen</Knopf></div>
     </Karte>
   </div>
 

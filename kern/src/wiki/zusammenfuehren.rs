@@ -824,6 +824,7 @@ fn leseecke_um(e: &mut LeseEcke, alt: &str, neu: &str) {
         liste.iter_mut().filter(|k| *k == alt).for_each(|k| *k = neu.to_string());
         ohne_gleiche(liste);
     }
+    e.ordner.iter_mut().filter(|o| o.titelbild == alt).for_each(|o| o.titelbild = neu.to_string());
     if let Some(namen) = e.spitznamen.remove(alt) {
         let hier = e.spitznamen.entry(neu.to_string()).or_default();
         hier.extend(namen);

@@ -5,12 +5,16 @@
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
   import { ebenenpfad } from "../lib/effekte";
+  import Hintergrundfilm from "../design/Hintergrundfilm.svelte";
+  import Szenenfilm from "../design/Szenenfilm.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import NeuFuerDich from "../ansichten/NeuFuerDich.svelte";
   import { dateiUrl } from "../lib/kern";
-  import { menuepunkte, mische, ohneVideos, type Menuepunkt, type Rolle } from "../lib/menue";
+  import { menuepunkte, mische, ohneVideos, zeigtLang, type Menuepunkt, type Rolle } from "../lib/menue";
   import { FEEDBACK, seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
+  import { szeneBrauchbar } from "../lib/szene/ablauf";
+  import { ladeAlleLeseecken } from "../lib/leseecke.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -22,7 +26,7 @@
   // Auf Wunsch zufällig, einmal beim Start der App gemischt.
   const gemischt = $derived(einstellung?.zufaellig ? mische(z.menue?.hintergruende ?? []) : (z.menue?.hintergruende ?? []));
   const sparmodus = $derived(z.ruhig);
-  const hintergruende = $derived(sparmodus ? ohneVideos(gemischt) : gemischt);
+  const hintergruende = $derived(sparmodus || einstellung?.fassung === "standbild" ? ohneVideos(gemischt) : gemischt);
   // Effekte ruhen im Sparmodus, wenn sie abgeschaltet sind, und solange
   // der Bildschirmschoner das Menü verdeckt.
   const bewegt = $derived(!sparmodus && einstellung?.effekte !== false && !z.schonerAktiv);
@@ -31,8 +35,30 @@
   let stelle = $state(0);
   const bild = $derived(hintergruende.length > 0 ? hintergruende[stelle % hintergruende.length] : null);
 
+  // ---------- Lange Fassung (0.5.4) ----------
+  // Sie läuft statt des kurzen Videos, mit eigenem Ton in der Lautstärke der
+  // Menümusik. Gewechselt wird erst, wenn sie einmal ganz gelaufen ist.
+  let ohneLang = $state<string[]>([]);
+  const lang = $derived(bild && zeigtLang(bild, einstellung?.lang) && !ohneLang.includes(bild.pfad) ? bild.lang! : null);
+  const szene = $derived(lang && szeneBrauchbar(lang.szene) ? lang.szene : null);
+  const filmMitTon = $derived(!!szene?.spuren?.length);
+  // Vor den übrigen Effekten: Sonst klingt die Menümusik kurz an.
+  $effect.pre(() => {
+    z.filmMitTon = filmMitTon;
+    return () => void (z.filmMitTon = false);
+  });
+  let filmToent = $state(false);
+  let mappeOffen = $state(false);
+  function oeffneMappe() {
+    mappeOffen = true;
+    z.kinoAktiv = true;
+  }
   $effect(() => {
-    if (!wechselt) return;
+    if (!z.kinoAktiv) mappeOffen = false;
+  });
+
+  $effect(() => {
+    if (!wechselt || lang) return;
     const takt = Math.max(3, einstellung?.takt ?? 10) * 1000;
     const uhr = setInterval(() => (stelle = (stelle + 1) % hintergruende.length), takt);
     return () => clearInterval(uhr);
@@ -61,26 +87,82 @@
     }
   }
 
+  // ---------- „Neu für dich“ nur in der Lese-Ecke (0.5.7) ----------
+  // Ausgeblendet bleibt es hier nur, solange es wirklich in einer Lese-Ecke
+  // steht. Fehlt es dort, erscheint es wieder: Sonst wäre es nirgends.
+  let neuInEcke = $state<boolean | null>(null);
+  $effect(() => {
+    if (!z.schutz?.spieler || !einstellung?.neu_nur_leseecke) return;
+    let gilt = true;
+    ladeAlleLeseecken().then(
+      (alle) => gilt && (neuInEcke = alle.some((b) => [...(b.ecke.baustein ?? []), ...(b.ecke.startbaustein ?? [])].some((x) => x.art === "neu"))),
+      () => gilt && (neuInEcke = false),
+    );
+    return () => (gilt = false);
+  });
+  const neuVersteckt = $derived(!!einstellung?.neu_nur_leseecke && neuInEcke !== false);
+
   // ---------- Musik ----------
   // Gespielt wird in rahmen/Menuemusik.svelte, damit die Musik in den
   // Einstellungen weiterläuft.
   const stuecke = $derived(z.menue?.musik ?? []);
 
+  /** Der Knopf im Menü betrifft nur das Menü; ob sie im Wiki läuft, steht in den Einstellungen. */
   function schalteMusik() {
     if (einstellung) z.speichereMenue({ ...einstellung, musik: !einstellung.musik });
   }
+
+  // ---------- Kino-Modus (0.5.1) ----------
+  // Blendet alles aus und zeigt nur den Hintergrund, bis zum ersten Klick
+  // oder zur ersten Taste (App.svelte). Musik und Wechsel laufen weiter.
+  const ZEIGER_RUHE = 2000;
+  let zeigerWeg = $state(false);
+  let zeigeruhr: ReturnType<typeof setTimeout> | undefined;
+  let kinoknopf = $state<HTMLButtonElement | null>(null);
+  let leinwand = $state<HTMLButtonElement | null>(null);
+  function zeigerRegt() {
+    zeigerWeg = false;
+    clearTimeout(zeigeruhr);
+    zeigeruhr = setTimeout(() => (zeigerWeg = true), ZEIGER_RUHE);
+  }
+  $effect(() => {
+    if (!z.kinoAktiv) return;
+    leinwand?.focus();
+    zeigerRegt();
+    return () => {
+      clearTimeout(zeigeruhr);
+      // Erst nach dem Umbau ist der Knopf wieder zu sehen.
+      setTimeout(() => kinoknopf?.focus());
+    };
+  });
+  // Verschwindet das Menü, etwa durch die Sperre, endet auch der Kino-Modus.
+  $effect(() => () => void (z.kinoAktiv = false));
 
   const hauptmenueTaste = $derived(tasteFuer(BEFEHLE.find((b) => b.id === "ansicht.hauptmenue")!, z.kuerzel));
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="menue" class:ruhig={sparmodus} onpointerdown={() => z.musikStart?.()}>
+<main class="menue" class:ruhig={sparmodus} class:kino={z.kinoAktiv} onpointerdown={() => z.musikStart?.()}>
   <div class="hintergrund" aria-hidden="true">
     {#if bild}
       {#key bild.pfad}
         <div class="schicht" transition:fade={{ duration: z.steht ? 0 : 1200 }}>
           {#if bild.art === "video"}
-            <video src={dateiUrl(bild.pfad)} autoplay muted loop playsinline></video>
+            {#if zeigtLang(bild, einstellung?.lang) && !ohneLang.includes(bild.pfad)}
+              {@const diese = bild}
+              <Szenenfilm
+                lang={diese.lang!}
+                fassung={einstellung?.fassung}
+                ton={einstellung?.musik ? Math.min(100, Math.max(0, einstellung.lautstaerke)) / 100 : 0}
+                angehalten={z.schonerAktiv}
+                lesen={mappeOffen}
+                onrunde={() => wechselt && !mappeOffen && (stelle = (stelle + 1) % hintergruende.length)}
+                onscheitern={() => (ohneLang = [...ohneLang, diese.pfad])}
+                ontonlage={(an) => (filmToent = an)}
+              />
+            {:else}
+              <Hintergrundfilm film={bild} fassung={einstellung?.fassung} />
+            {/if}
           {:else}
             <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} ebenen={(name) => dateiUrl(ebenenpfad(bild.pfad, name))} bewegt={bewegt} fahrt={sparmodus ? 0 : Math.max(3, einstellung?.takt ?? 10) + 3} />
           {/if}
@@ -104,10 +186,10 @@
          der Spielleitung; ein Spieler bekommt neue Pakete von ihr. -->
     {#if rolle === "spielleitung"}
     <div class="ecke-knoepfe">
-      <!-- Schritt 12g: das Feedback der Spieler, mit der Zahl des neuen. -->
-      <button type="button" class="truhe holztafel" title="Feedback der Spieler" onclick={() => z.oeffneSeite(FEEDBACK)}>
-        <Zeichen name="sprechblase" /> <span>Feedback</span>
-        {#if z.feedbackNeu > 0}<span class="zahl" data-testid="feedback-neu">{z.feedbackNeu} neu</span>{/if}
+      <!-- 0.5.3: das Postfach mit der Zahl des Neuen. -->
+      <button type="button" class="truhe holztafel" title="Feedback, Notizen und Kommentare der Spieler" onclick={() => z.oeffneSeite(FEEDBACK)}>
+        <Zeichen name="sprechblase" /> <span>Postfach</span>
+        {#if z.postNeu > 0}<span class="zahl" data-testid="feedback-neu">{z.postNeu} neu</span>{/if}
       </button>
       <button type="button" class="truhe holztafel" title="Sicherungen, Speicherplätze und Papierkorb" onclick={() => z.oeffneSeite("gesichertes")}>
         <Zeichen name="truhe" /> <span>Gesichertes</span>
@@ -134,23 +216,29 @@
       <p class="vorlesefehler" role="status">Das Wiki ließ sich beim Start nicht vorlesen. „Weiter“ geht trotzdem, die erste Seite braucht dann etwas länger.</p>
     {/if}
   </nav>
-  {#if z.schutz?.spieler}
+  {#if z.schutz?.spieler && !neuVersteckt}
     <div class="neuigkeiten"><NeuFuerDich /></div>
   {/if}
 
   <footer>
     <div class="musik">
-      {#if stuecke.length > 0}
+      {#if stuecke.length > 0 || filmMitTon}
         <button type="button" class="klein-knopf holztafel" aria-pressed={!!einstellung?.musik} onclick={schalteMusik}>
-          Musik {einstellung?.musik ? "an" : "aus"}
+          {filmMitTon ? "Ton" : "Musik"} {einstellung?.musik ? "an" : "aus"}
         </button>
         <span class="leise klein" data-testid="musikstand">
-          {!einstellung?.musik ? "" : z.musikLaeuft ? "läuft" : "beginnt mit dem ersten Klick"}
+          {!einstellung?.musik ? "" : (filmMitTon ? filmToent : z.musikLaeuft) ? "läuft" : "beginnt mit dem ersten Klick"}
         </span>
       {:else}
         <span class="leise klein" data-testid="musikstand" title={z.menue ? `Musikdateien gehören in den Ordner ${z.menue.musik_ordner}` : undefined}>
           Noch keine Menümusik hinterlegt
         </span>
+      {/if}
+      {#if bild}
+        <button type="button" class="klein-knopf holztafel" title="Zeigt nur den Hintergrund. Ein Klick oder eine Taste beendet es." bind:this={kinoknopf} onclick={() => (z.kinoAktiv = true)}>Kino-Modus</button>
+      {/if}
+      {#if szene?.mappe}
+        <button type="button" class="klein-knopf holztafel" title="Zeigt die Mappe groß. Ein Klick oder eine Taste schließt sie." onclick={oeffneMappe}>Mappe ansehen</button>
       {/if}
     </div>
     <div class="rechts leise klein">
@@ -162,6 +250,18 @@
       {/if}
     </div>
   </footer>
+  {#if z.kinoAktiv}
+    <button
+      type="button"
+      class="leinwand"
+      class:ohne-zeiger={zeigerWeg}
+      aria-label={mappeOffen ? "Mappe schließen" : "Kino-Modus beenden"}
+      bind:this={leinwand}
+      onpointermove={zeigerRegt}
+      onclick={() => (z.kinoAktiv = false)}
+      oncontextmenu={() => (z.kinoAktiv = false)}
+    ></button>
+  {/if}
 </main>
 
 <style>
@@ -175,6 +275,27 @@
     isolation: isolate;
     background: var(--flaeche-0);
   }
+  /* Im Kino-Modus liegt das Menü über dem ganzen Fenster, samt Leiste und
+     Hinweisen, und zeigt nur noch den Hintergrund. */
+  .menue.kino {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+  }
+  .menue.kino > :not(.hintergrund, .leinwand) {
+    visibility: hidden;
+  }
+  .leinwand {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: none;
+  }
+  .leinwand.ohne-zeiger {
+    cursor: none;
+  }
   .hintergrund,
   .schicht,
   .schleier {
@@ -185,8 +306,7 @@
     z-index: -2;
   }
   /* Bilder bringen ihr sanftes Heranfahren und ihre Effekte selbst mit. */
-  .schicht img,
-  .schicht video {
+  .schicht img {
     width: 100%;
     height: 100%;
     object-fit: cover;

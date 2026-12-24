@@ -25,6 +25,7 @@
     type Verlinkung,
   } from "../lib/kern";
   import { artikelseite, zahl } from "../lib/wiki.svelte";
+  import { nacheinander } from "../lib/reihe";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -46,10 +47,13 @@
     );
   });
 
-  async function speichere(neu: Verlinkung) {
+  /** Ändert, was jetzt gespeichert ist, nicht was hier steht: Das kann älter sein. */
+  async function aendere(aendern: (da: Verlinkung) => Verlinkung) {
     try {
-      const { titel: _, ...ohne } = neu;
-      verlinkung = await speichereVerlinkung(bereich, ohne);
+      await nacheinander(`verlinkung:${bereich}`, async () => {
+        const { titel: _, ...ohne } = aendern(await ladeVerlinkung(bereich));
+        verlinkung = await speichereVerlinkung(bereich, ohne);
+      });
       fehler = null;
     } catch (f) {
       fehler = fehlertext(f);
@@ -59,7 +63,7 @@
   function ausnahmeDazu(name: string) {
     const n = name.trim();
     if (!verlinkung || !n) return Promise.resolve();
-    return speichere({ ...verlinkung, ausnahmen: [...(verlinkung.ausnahmen ?? []), n] });
+    return aendere((da) => ({ ...da, ausnahmen: [...(da.ausnahmen ?? []), n] }));
   }
 
   async function legeAusnahmeAn(e: SubmitEvent) {
@@ -71,7 +75,8 @@
   function umleitungDazu(e: SubmitEvent) {
     e.preventDefault();
     if (!verlinkung || !neuerName.trim() || !neuesZiel) return;
-    void speichere({ ...verlinkung, umleitung: [...(verlinkung.umleitung ?? []), { name: neuerName.trim(), ziel: neuesZiel.kennung }] });
+    const dazu = { name: neuerName.trim(), ziel: neuesZiel.kennung };
+    void aendere((da) => ({ ...da, umleitung: [...(da.umleitung ?? []), dazu] }));
     neuerName = "";
     neuesZiel = null;
   }
@@ -311,7 +316,7 @@
             <button
               type="button"
               aria-label={`${a} wieder vorschlagen`}
-              onclick={() => speichere({ ...verlinkung!, ausnahmen: (verlinkung!.ausnahmen ?? []).filter((x) => x !== a) })}>×</button
+              onclick={() => aendere((da) => ({ ...da, ausnahmen: (da.ausnahmen ?? []).filter((x) => x !== a) }))}>×</button
             >
           </li>
         {/each}
@@ -340,7 +345,7 @@
                     type="button"
                     class="weg"
                     aria-label={`${u.name} aus der Umschreibliste nehmen`}
-                    onclick={() => speichere({ ...verlinkung!, umleitung: (verlinkung!.umleitung ?? []).filter((_, j) => j !== i) })}
+                    onclick={() => aendere((da) => ({ ...da, umleitung: (da.umleitung ?? []).filter((x) => x.name !== u.name || x.ziel !== u.ziel) }))}
                   >
                     <Zeichen name="papierkorb" />
                   </button>

@@ -118,7 +118,15 @@ pub struct Zaehlerdatei {
     pub gesendet: u64,
     #[serde(default)]
     pub stand: Zaehlerstand,
+    /// Die zuletzt gelesenen Artikel je Arbeitsbereich, der neueste zuerst
+    /// (0.5.3). Nur Kennungen, und sie verlassen dieses Gerät nicht.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub zuletzt: BTreeMap<String, Vec<String>>,
 }
+
+/// So viele zuletzt gelesene Artikel merkt sich die App je Arbeitsbereich.
+/// Etwas mehr, als sie zeigt: Gelöschte und der offene fallen heraus.
+pub const ZULETZT_MAX: usize = 30;
 
 fn an() -> bool {
     true
@@ -397,7 +405,7 @@ impl Datenordner {
         let d: Option<Zaehlerdatei> = crate::ablage::lies_bytes(&self.zaehlerpfad()).ok().and_then(|b| serde_json::from_slice(&b).ok());
         match d {
             Some(d) if d.konto == konto && !d.ich.is_empty() => d,
-            _ => Zaehlerdatei { ich: Kennung::neu().als_str().to_string(), konto: konto.to_string(), sammeln: true, gesendet: 0, stand: Zaehlerstand::default() },
+            _ => Zaehlerdatei { ich: Kennung::neu().als_str().to_string(), konto: konto.to_string(), sammeln: true, gesendet: 0, stand: Zaehlerstand::default(), zuletzt: BTreeMap::new() },
         }
     }
 
@@ -420,6 +428,14 @@ impl Zaehlerdatei {
         let (tag, jahr) = tag_und_jahr(zeit);
         let ich = self.ich.clone();
         self.stand.geraete.entry(ich).or_default().zaehle(&tag, &jahr, e);
+    }
+
+    /// Merkt sich einen Artikel als zuletzt gelesen, auch wenn nicht gezählt wird.
+    pub fn merke_gelesen(&mut self, bereich: &str, kennung: &str) {
+        let liste = self.zuletzt.entry(bereich.to_string()).or_default();
+        liste.retain(|k| k != kennung);
+        liste.insert(0, kennung.to_string());
+        liste.truncate(ZULETZT_MAX);
     }
 
     /// Wie weit der Teil dieses Geräts gezählt ist.
@@ -495,6 +511,21 @@ mod tests {
         alt.geraete.insert("stick".into(), Geraeteteil { stand: 1, jahre: BTreeMap::new() });
         pc.stand.fuehre_zusammen(&alt);
         assert_eq!(pc.stand.jahr("2027").werte("2027", 5).sekunden, 400);
+    }
+
+    #[test]
+    fn zuletzt_gelesenes_steht_vorn_und_reist_nicht_mit() {
+        let mut d = datei("a");
+        d.sammeln = false;
+        for k in ["a", "b", "a"] {
+            d.merke_gelesen("welt", k);
+        }
+        assert_eq!(d.zuletzt["welt"], ["a", "b"]);
+        for i in 0..40 {
+            d.merke_gelesen("welt", &i.to_string());
+        }
+        assert_eq!(d.zuletzt["welt"].len(), ZULETZT_MAX);
+        assert_eq!(d.stand, Zaehlerstand::default(), "nur der Stand geht zum Server");
     }
 
     #[test]

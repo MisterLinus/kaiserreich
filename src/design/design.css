@@ -87,9 +87,6 @@
     --ziel: 3rem;
   }
 }
-:root[data-sparmodus] {
-  --tempo: 0ms;
-}
 @media (prefers-reduced-motion: reduce) {
   :root {
     --tempo: 0ms;
@@ -400,6 +397,7 @@
   --buchrahmen: url("./wiki/historik/buch-dunkel.webp");
   --buchseite: url("./wiki/historik/seite-dunkel.webp");
   --buchband: url("./wiki/historik/band.webp");
+  --buchgrund: transparent;
   --buch-falz: light-dark(#5a300a2e, #00000047);
   --band-text: light-dark(#1c0d03, #fff6e2);
   --band-toenung: light-dark(#ffffff, #000000);
@@ -427,11 +425,56 @@
   --schrift-text: var(--schrift-eigen) Verdana, "DejaVu Sans", Geneva, sans-serif;
 }
 
+/* ---------- 3e. Fensterfarbe in den Einstellungen (0.5.1, 0.5.3 auch in denen der Welt) ---------- */
+/* Ist eine Fensterfarbe gewählt, färbt sie auf der Seite „Einstellungen“ alles:
+   Hintergrund, Reiter, Knöpfe und Ränder. Das Wiki bleibt beim Foliant (E-030).
+   Farbton und Sättigung kommen aus der Farbe, die Helligkeit steht fest, damit
+   jede Farbe lesbar bleibt. */
+:root[data-fensterfarbe] .fensterfarben,
+:root[data-fensterfarbe][data-ohne~="texturen"] .foliant-farben {
+  --flaeche-0: light-dark(oklch(from var(--fensterfarbe) 0.93 min(c, 0.035) h), oklch(from var(--fensterfarbe) 0.185 min(c, 0.035) h));
+  --flaeche-1: light-dark(oklch(from var(--fensterfarbe) 0.97 min(c, 0.02) h), oklch(from var(--fensterfarbe) 0.215 min(c, 0.04) h));
+  --flaeche-2: light-dark(oklch(from var(--fensterfarbe) 0.9 min(c, 0.045) h), oklch(from var(--fensterfarbe) 0.265 min(c, 0.05) h));
+  --flaeche-3: light-dark(oklch(from var(--fensterfarbe) 0.86 min(c, 0.055) h), oklch(from var(--fensterfarbe) 0.32 min(c, 0.06) h));
+  --rand: light-dark(oklch(from var(--fensterfarbe) 0.74 min(c, 0.07) h), oklch(from var(--fensterfarbe) 0.43 min(c, 0.075) h));
+  --text: light-dark(oklch(from var(--fensterfarbe) 0.24 min(c, 0.03) h), oklch(from var(--fensterfarbe) 0.93 min(c, 0.02) h));
+  --text-leise: light-dark(oklch(from var(--fensterfarbe) 0.42 min(c, 0.045) h), oklch(from var(--fensterfarbe) 0.77 min(c, 0.04) h));
+  --akzent: light-dark(oklch(from var(--fensterfarbe) 0.47 min(c, 0.13) h), oklch(from var(--fensterfarbe) 0.76 min(c, 0.12) h));
+  --akzent-stark: light-dark(oklch(from var(--fensterfarbe) 0.4 min(c, 0.13) h), oklch(from var(--fensterfarbe) 0.83 min(c, 0.1) h));
+  --akzent-text: light-dark(oklch(from var(--fensterfarbe) 0.42 min(c, 0.13) h), oklch(from var(--fensterfarbe) 0.8 min(c, 0.11) h));
+  --auf-akzent: light-dark(oklch(from var(--fensterfarbe) 0.985 min(c, 0.01) h), oklch(from var(--fensterfarbe) 0.2 min(c, 0.03) h));
+  --fokus: var(--akzent-stark);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --verlauf-akzent: linear-gradient(180deg, var(--akzent-stark), var(--akzent));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  --foliant-wahl: var(--flaeche-3);
+  color: var(--text);
+  background: var(--flaeche-0);
+}
+/* Bei Hell bleibt das Pergament als Struktur, seine Farbe kommt vom Fenster. */
+:root[data-fensterfarbe][data-design="hell"] .fensterfarben {
+  background:
+    linear-gradient(color-mix(in oklab, var(--flaeche-0) 40%, transparent), color-mix(in oklab, var(--flaeche-0) 40%, transparent)),
+    url("./wiki/bilder/pergament.jpg") 0 0 / 640px repeat,
+    var(--flaeche-0);
+  background-blend-mode: normal, luminosity, normal;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-fensterfarbe]:not([data-design]) .fensterfarben {
+    background:
+      linear-gradient(color-mix(in oklab, var(--flaeche-0) 40%, transparent), color-mix(in oklab, var(--flaeche-0) 40%, transparent)),
+      url("./wiki/bilder/pergament.jpg") 0 0 / 640px repeat,
+      var(--flaeche-0);
+    background-blend-mode: normal, luminosity, normal;
+  }
+}
+
 /* ---------- 3d. Gestaltungsmenü (0.4.5) ---------- */
 /* Eine eigene Schriftfarbe gilt für Text in Artikeln und Menüs. Schrift auf
    Holztafeln, auf Bildern und auf der Akzentfarbe behält ihre eigene. */
 :root[data-schriftfarbe],
 :root[data-schriftfarbe] .foliant-farben,
+:root[data-schriftfarbe] .fensterfarben,
 :root[data-schriftfarbe]:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
   --text: var(--schriftfarbe);
   --text-leise: color-mix(in oklab, var(--schriftfarbe) 80%, var(--flaeche-0));
@@ -439,12 +482,14 @@
 /* Mehr Kontrast stärkt nur: leiser Text und Ränder rücken näher an den Text. */
 :root[data-kontrast="stark"],
 :root[data-kontrast="stark"] .foliant-farben,
+:root[data-kontrast="stark"] .fensterfarben,
 :root[data-kontrast="stark"]:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
   --text-leise: color-mix(in oklab, var(--text) 90%, var(--flaeche-0));
   --rand: color-mix(in oklab, var(--text) 55%, var(--flaeche-0));
 }
 :root[data-kontrast="stark"]:not([data-schriftfarbe]),
-:root[data-kontrast="stark"]:not([data-schriftfarbe]) .foliant-farben {
+:root[data-kontrast="stark"]:not([data-schriftfarbe]) .foliant-farben,
+:root[data-kontrast="stark"]:not([data-schriftfarbe]) .fensterfarben {
   --text: light-dark(oklch(0.16 0.02 60), oklch(0.98 0.012 85));
 }
 :root[data-ohne~="titelschrift"] .titelschrift.titelschrift.titelschrift {
@@ -470,6 +515,7 @@
 }
 :root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel::after {
   content: none;
+  border-image: none;
 }
 :root[data-ohne~="holz"] .holztafel.holztafel.holztafel.holztafel:hover:not(:disabled) {
   box-shadow: 0 0 0 2px var(--akzent);
@@ -486,6 +532,46 @@
 }
 :root[data-ohne~="buch"] {
   --buchrahmen: none;
+}
+/* Ohne Texturen (0.5.3): kein Pergament, Holz und Leder. Die Flächen zeigen
+   nur Farben: die Fensterfarbe, sonst die gewohnten des Folianten. Siegel,
+   Symbole, Platzhalter und eigene Bilder bleiben. „holz“ und „buch“ sind dann
+   ebenfalls gesetzt, die Seitenleiste gilt als gezeichnet (aussehen.ts). */
+:root[data-ohne~="texturen"],
+:root[data-ohne~="texturen"] .foliant-farben.foliant-farben.foliant-farben {
+  --leistengrund: var(--flaeche-1);
+  --baummuster: none;
+  --buchseite: none;
+  --buchband: none;
+  --buchgrund: var(--flaeche-1);
+  --buch-falz: transparent;
+}
+:root[data-ohne~="texturen"] .foliant-farben.foliant-farben.foliant-farben,
+:root[data-ohne~="texturen"] .fensterfarben.fensterfarben.fensterfarben {
+  background: var(--flaeche-0);
+}
+:root[data-ohne~="texturen"] .foliant-farben {
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+}
+:root[data-ohne~="texturen"] .foliant-holz.foliant-holz {
+  --text: inherit;
+  --text-leise: inherit;
+  --akzent-text: inherit;
+  --rand: inherit;
+  --flaeche-2: inherit;
+  --flaeche-3: inherit;
+  border: var(--rahmen) solid var(--rand);
+  border-image: none;
+  border-radius: var(--ecke-2);
+  background: var(--flaeche-1);
+}
+:root[data-ohne~="texturen"] .foliant-ornament.foliant-ornament {
+  height: 2px;
+  margin-block: 0.7rem;
+  background: linear-gradient(90deg, transparent, var(--akzent) 20% 80%, transparent);
+  box-shadow: none;
 }
 :root[data-bewegung="aus"] {
   --tempo: 0ms;

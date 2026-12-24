@@ -15,6 +15,7 @@ use kaiserreich_kern::ki::ordner::{self, Kiordner};
 use kaiserreich_kern::ki::preise::MODELLE;
 use kaiserreich_kern::ki::pruefstand::{self, Pruefstand};
 use kaiserreich_kern::ki::profile::Profil;
+use kaiserreich_kern::ki::reaktionen::{self, Vorrat};
 use kaiserreich_kern::ki::vorlagen::{self, Vorlage};
 use kaiserreich_kern::ki::{Kifehler, profile};
 use kaiserreich_kern::{Fehler, ablage};
@@ -64,6 +65,8 @@ pub(crate) struct Kiuebersicht {
     verbraucht: u64,
     reserviert: u64,
     frei: u64,
+    /// Davon für die Sätze der Figuren, siehe [`reaktionen`].
+    reaktionen: u64,
     /// Offene Punkte aller Berichte, gezählt wie in der Liste der Aufträge.
     offen: u32,
     berichte: Berichtzahl,
@@ -112,6 +115,7 @@ fn uebersicht(zustand: &Zustand, ort: &Kiplatz, bereich: &str) -> Result<Kiueber
         verbraucht: buch.verbraucht,
         reserviert: buch.reserviert,
         frei: buch.frei,
+        reaktionen: buch.eintraege.iter().filter(|e| e.zweck == reaktionen::ZWECK && e.ausgang != Ausgang::Laeuft).map(|e| e.kosten).sum(),
         offen: liste.akten.iter().map(|a| a.offen).sum(),
         berichte: Berichtzahl { anzahl: liste.akten.len() as u32, bytes: liste.bytes, unlesbar: liste.unlesbar.len() as u32 },
     })
@@ -155,6 +159,10 @@ pub(crate) struct Profilanzeige {
     /// Der ganze Pfad, zum Anzeigen.
     portraet_pfad: Option<String>,
     hintergrund_pfad: Option<String>,
+    /// Je Lage das Bild, das es wirklich gibt (0.5.6).
+    mimik_pfade: BTreeMap<String, String>,
+    /// Neue Sätze, die Claude schrieb. Sie gehören nicht zum Profil.
+    vorrat: Vorrat,
 }
 
 #[derive(Serialize)]
@@ -168,17 +176,23 @@ const GROESSTE_PROFILDATEI: u64 = 1024 * 1024;
 
 /// „Geändert“ gilt auch bei einer unlesbaren Datei: Nur so lässt sie sich zurücksetzen.
 pub(crate) fn zeige(ordner: &Kiordner, profil: Profil) -> Profilanzeige {
-    let bild = |name: &Option<String>| {
-        let datei = ordner.profile().join("bilder").join(name.as_ref().filter(|n| profile::ist_bildname(n))?);
+    let bild = |name: Option<&String>| {
+        let datei = ordner.profile().join("bilder").join(name.filter(|n| profile::ist_bildname(n))?);
         datei.is_file().then(|| datei.to_string_lossy().into_owned())
     };
     let standard = profile::ist_standard(&profil.id);
-    Profilanzeige { standard, geaendert: standard && profile::hat_datei(ordner, &profil.id), portraet_pfad: bild(&profil.figur.portraet), hintergrund_pfad: bild(&profil.figur.hintergrund), profil }
+    let mimik_pfade = profil.figur.mimiken.iter().filter_map(|(lage, name)| Some((lage.clone(), bild(Some(name))?))).collect();
+    Profilanzeige { standard, geaendert: standard && profile::hat_datei(ordner, &profil.id), portraet_pfad: bild(profil.figur.portraet.as_ref()), hintergrund_pfad: bild(profil.figur.hintergrund.as_ref()), mimik_pfade, vorrat: Vorrat::default(), profil }
 }
 
 fn liste(ordner: &Kiordner) -> Result<Profilliste, Fehler> {
     let alle = profile::alle(Some(ordner))?;
-    Ok(Profilliste { profile: alle.profile.into_iter().map(|p| zeige(ordner, p)).collect(), unlesbar: alle.unlesbar })
+    let mut vorrat = reaktionen::vorrat(ordner);
+    let zeige = |p: Profil| {
+        let vorrat = vorrat.remove(&p.id).unwrap_or_default();
+        Profilanzeige { vorrat, ..zeige(ordner, p) }
+    };
+    Ok(Profilliste { profile: alle.profile.into_iter().map(zeige).collect(), unlesbar: alle.unlesbar })
 }
 
 fn profilliste(zustand: &Zustand) -> Result<Profilliste, Fehler> {
@@ -200,6 +214,39 @@ fn entferne_profil(zustand: &Zustand, id: &str) -> Result<Profilliste, Fehler> {
         profile::entferne(ordner, id)?;
         liste(ordner)
     })
+}
+
+/// Wer die Sätze der Figuren schreibt und was das kostet.
+#[derive(Debug, Serialize)]
+pub(crate) struct Reaktionsstand {
+    von: reaktionen::Quelle,
+    limit: u64,
+    hoechstes_limit: u64,
+    /// In diesem Monat.
+    verbraucht: u64,
+}
+
+fn reaktionsstand(ordner: &Kiordner, ort: &Kiplatz) -> Result<Reaktionsstand, Fehler> {
+    let e = reaktionen::einstellung(ordner);
+    Ok(Reaktionsstand { von: e.von, limit: e.limit, hoechstes_limit: reaktionen::HOECHSTES_LIMIT, verbraucht: reaktionen::verbraucht(ordner, &ort.kostenbuch())? })
+}
+
+#[tauri::command]
+pub(crate) async fn ki_reaktionen(app: AppHandle) -> Result<Reaktionsstand, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |ort| reaktionsstand(&Kiordner::neu(&als_spielleitung(&hier.state::<Zustand>())?)?, ort)).await
+}
+
+#[tauri::command]
+pub(crate) async fn ki_reaktionen_setzen(app: AppHandle, von: reaktionen::Quelle, limit: u64) -> Result<Reaktionsstand, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |ort| {
+        schreibend(&hier.state::<Zustand>(), |ordner| {
+            reaktionen::stelle_ein(ordner, von, limit)?;
+            reaktionsstand(ordner, ort)
+        })
+    })
+    .await
 }
 
 /// Fragt nach der Datei. `None`, wenn die Spielleitung abbricht.

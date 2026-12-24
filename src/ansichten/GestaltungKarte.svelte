@@ -9,6 +9,7 @@
   import Regler from "../design/Regler.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { fehlertext, speichereAussehen, type Aussehen, type Gestaltung } from "../lib/kern";
+  import { bewegungVon, type Bewegung } from "../design/aussehen";
   import { farbeAnStelle, lesbarerTon, type Rgb } from "../lib/farben";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -77,7 +78,9 @@
     { wert: "gemalt", anzeige: "Gemalt (Holz und Pergament)" },
     { wert: "gezeichnet", anzeige: "Gezeichnet (wie bisher)" },
   ];
-  const BEWEGUNGEN: { wert: NonNullable<Gestaltung["bewegung"]>; anzeige: string }[] = [
+  /** Der Sparmodus ist in dieser Auswahl aufgegangen (0.5.6). */
+  const waehleBewegung = (bewegung: Bewegung) => void speichere({ sparmodus: false, ...mit({ bewegung }) });
+  const BEWEGUNGEN: { wert: Bewegung; anzeige: string }[] = [
     { wert: "normal", anzeige: "Normal" },
     { wert: "ruhig", anzeige: "Ruhig" },
     { wert: "aus", anzeige: "Aus" },
@@ -131,10 +134,12 @@
 {:else if teil === "grafik"}
   <Karte titel="Grafik">
     <Schalter beschriftung="Titelschrift" an={!g.titelschrift_aus} onchange={(an) => setze({ titelschrift_aus: !an })} />
-    <Schalter beschriftung="Holzknöpfe" an={!g.holz_aus} onchange={(an) => setze({ holz_aus: !an })} />
-    <Schalter beschriftung="Buchrahmen der Historikbäume" an={!g.buch_aus} onchange={(an) => setze({ buch_aus: !an })} />
+    <Schalter beschriftung="Holzknöpfe" disabled={g.texturen_aus} an={!g.holz_aus && !g.texturen_aus} onchange={(an) => setze({ holz_aus: !an })} />
+    <Schalter beschriftung="Buchrahmen der Historikbäume" disabled={g.texturen_aus} an={!g.buch_aus && !g.texturen_aus} onchange={(an) => setze({ buch_aus: !an })} />
+    {#if g.texturen_aus}<p class="leise">Die Texturen sind bei „Farben und Schrift“ ausgeschaltet. Holz, Buchrahmen, gemalte Seitenleiste und Baummuster ruhen solange.</p>{/if}
     <Auswahl
       beschriftung="Seitenleiste"
+      disabled={g.texturen_aus}
       wert={a.seitenleiste ?? "gemalt"}
       moeglichkeiten={SEITENLEISTEN}
       onchange={(e) => void speichere({ seitenleiste: e.currentTarget.value as "gemalt" | "gezeichnet" })}
@@ -144,12 +149,12 @@
   </Karte>
 {:else}
   <Karte titel="Bewegung">
-    <Auswahl beschriftung="Bewegung" wert={g.bewegung ?? "normal"} moeglichkeiten={BEWEGUNGEN} onchange={(e) => setze({ bewegung: e.currentTarget.value as Gestaltung["bewegung"] })} />
+    <Auswahl beschriftung="Bewegung" wert={bewegungVon(a)} moeglichkeiten={BEWEGUNGEN} onchange={(e) => waehleBewegung(e.currentTarget.value as Bewegung)} />
     <p class="leise">
-      Bei „Ruhig“ ruhen Effekte und Videos, Hintergründe wechseln weiter. Bei „Aus“ bewegt sich nichts mehr von selbst. Der Sparmodus unter
-      „Performance“ gilt unabhängig davon.
+      Bei „Ruhig“ ruhen Effekte und Videos, Hintergründe wechseln weiter. Bei „Aus“ bewegt sich nichts mehr von selbst, auch
+      Übergänge entfallen. Das schont schwächere Rechner und den Akku.
     </p>
-    {@render zurueck(() => setze({ bewegung: "normal" }))}
+    {@render zurueck(() => waehleBewegung("normal"))}
   </Karte>
 {/if}
 

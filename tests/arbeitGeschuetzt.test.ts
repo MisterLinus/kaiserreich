@@ -29,6 +29,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   merkeEntwurf: vi.fn(async (_b: string, _k: string, inhalt: string) => void (ablage.rettung = inhalt)),
   vergissEntwurf: vi.fn(async () => void (ablage.rettung = null)),
   legeEntwurfBeiseite: vi.fn(async () => ((ablage.rettung = null), "D:/w/entwuerfe/welt/anna00001.beschaedigt-1.json")),
+  ladeBildpfad: vi.fn(async (_b: string, bild: string) => `D:/w/medien/${bild}`),
   ladeBasis: vi.fn(async () => `b${ablage.fassung}`),
   ladeFormular: vi.fn(async () => ({ felder: [], staende: [] })),
   ladeVorschau: vi.fn(async (_b: string, texte: string[]) => texte.map((t) => `<p>${t}</p>`)),
@@ -202,6 +203,35 @@ describe("Schritte im Editor", () => {
     expect(await screen.findByText("Alt. Q1 Q2 Absatz")).toBeTruthy();
     await waitFor(() => expect(text()).toBe("Alt. Q1 Q2 Absatz"), { timeout: 4000 });
   }, 15000);
+});
+
+describe("Bildausschnitt im Editor", () => {
+  it("zeigt das Bild mit seinem vollen Pfad (0.5.1)", async () => {
+    vi.mocked(ladeEntwurf).mockResolvedValueOnce({ ...lies(), bild: "bilder/anna.webp" });
+    const { container } = await editor();
+    await fireEvent.click(knopf("Bildausschnitt ändern"));
+    await waitFor(() => expect(container.querySelector(".gross img")?.getAttribute("src")).toBe("medien://D:/w/medien/bilder/anna.webp"));
+  });
+});
+
+describe("Ordner umbenennen", () => {
+  it("führt auf die Seite mit dem neuen Namen, und Strg+Z nimmt es zurück", async () => {
+    ablage.ecke = { ordner: [{ name: "Reise", artikel: ["anna00001"] }, { name: "Norden", in: "Reise", artikel: [] }] };
+    const z = zustand("leseecke:w:Reise");
+    render(MitSeite, { zustand: z, seite: "leseecke:w:Reise" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Umbenennen" }));
+    const feld = screen.getByRole("textbox", { name: "Neuer Name des Ordners" });
+    const namen = () => (ablage.ecke as LeseEcke).ordner!.map((o) => [o.name, o.in]);
+    await fireEvent.input(feld, { target: { value: "norden" } });
+    await fireEvent.submit(feld.closest("form")!);
+    expect(z.notiz).toMatch(/gibt es schon/);
+    await fireEvent.input(feld, { target: { value: "Süden" } });
+    await fireEvent.submit(feld.closest("form")!);
+    await waitFor(() => expect(z.flaeche.aktiveSeite).toBe(`leseecke:w:${encodeURIComponent("Süden")}`));
+    expect(namen()).toEqual([["Süden", undefined], ["Norden", "Süden"]]);
+    await z.verlauf.zurueck();
+    expect(namen()).toEqual([["Reise", undefined], ["Norden", "Reise"]]);
+  });
 });
 
 describe("Rettungsentwurf", () => {

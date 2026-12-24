@@ -32,7 +32,9 @@
   import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite, stosseLesenAn } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { lesbar } from "../lib/notiztext";
   import { Notizfeld } from "../lib/notizfeld.svelte";
+  import { nacheinander, UNVERAENDERT } from "../lib/reihe";
   import { ungespeichert as waechter } from "../lib/ungespeichert.svelte";
   import { sprecherkanal, type Sprechernachricht } from "../lib/sprecher";
   import { aendereLeseecke, ladeLeseecke, leseecken, setzeLeseecke, wiederholeLeseecke } from "../lib/leseecke.svelte";
@@ -68,6 +70,8 @@
   let speichert = $state(false);
   /** Unter diesem Namen bekommt DeckCraft die Datei; nur so zurückkommendes wird gespeichert. */
   let gesendet = "";
+  /** Der Abdruck der Datei, von der die Folien hier ausgehen. */
+  let basis = "";
   let lage = $state<dc.Lage>({ folie: 0, vorfuehrung: false, folienfeld: null });
 
   async function gibDatei() {
@@ -76,11 +80,30 @@
       const antwort = await fetch(dateiUrl(p.datei));
       if (!antwort.ok) throw new Error(`Die Datei ließ sich nicht laden (${antwort.status}).`);
       gesendet = `${p.name.replace(/[\\/]/g, "-")}.pptx`;
-      dc.oeffne(rahmen, gesendet, await antwort.arrayBuffer());
+      const daten = await antwort.arrayBuffer();
+      // Davor: Danach gehört der Puffer DeckCraft.
+      basis = dc.abdruck(daten);
+      dc.oeffne(rahmen, gesendet, daten);
       geladen = true;
     } catch (f) {
       fehler = fehlertext(f);
     }
+  }
+
+  /**
+   * Speichert nicht über Folien, die inzwischen ein anderes Fenster oder ein
+   * anderer PC gespeichert hat, ohne dass es die Spielleitung weiß.
+   */
+  async function speichereFolien(daten: ArrayBuffer) {
+    const da = p && (await fetch(dateiUrl(p.datei), { cache: "no-store" }).catch(() => null));
+    const jetzt = da?.ok ? dc.abdruck(await da.arrayBuffer()) : basis;
+    if (jetzt !== basis) {
+      basis = jetzt;
+      throw "Die Folien wurden inzwischen anderswo geändert. Gespeichert ist noch nichts. Speicherst du jetzt noch einmal, ersetzen deine Folien den neuen Stand.";
+    }
+    const neu = dc.abdruck(daten);
+    await speicherePraesentation(bereich, kennung, daten);
+    basis = neu;
   }
 
   $effect(() => {
@@ -110,7 +133,7 @@
         return;
       }
       speichert = true;
-      speicherePraesentation(bereich, kennung, daten)
+      speichereFolien(daten)
         .then(() => {
           z.melde(`„${p?.name}“ ist gespeichert.`);
           gesichert(true);
@@ -389,23 +412,42 @@
     neuerVerweis = { folie: lage.folie, ...ort };
   }
 
-  async function aendere(name: string, nurSpielleitung: boolean, verweise: Folienverweis[], beschreibung: string, freigabe?: Freigabe | null) {
+  type Stand = { name: string; nur: boolean; verweise: Folienverweis[]; freigabe: Freigabe };
+  const standVon = (a: Praesentationsansicht): Stand => ({
+    name: a.name, nur: a.nur_spielleitung, verweise: a.verweise, freigabe: a.freigabe ?? { spieler: [], gruppen: [] },
+  });
+  const gleich = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const ohne = (alle: Folienverweis[], weg: Folienverweis[]) => alle.filter((v) => !weg.some((w) => gleich(v, w)));
+  /** Bringt nur zurück, was seit `von` niemand sonst geändert hat. */
+  const zurueckAuf = (jetzt: Stand, von: Stand, nach: Stand): Stand => ({
+    name: jetzt.name === von.name ? nach.name : jetzt.name,
+    ...(jetzt.nur === von.nur && gleich(jetzt.freigabe, von.freigabe) ? { nur: nach.nur, freigabe: nach.freigabe } : { nur: jetzt.nur, freigabe: jetzt.freigabe }),
+    verweise: [...ohne(jetzt.verweise, ohne(von.verweise, nach.verweise)), ...ohne(ohne(nach.verweise, von.verweise), jetzt.verweise)],
+  });
+
+  /**
+   * Ändert den frisch geladenen Stand, nicht den angezeigten: Sonst nähme ein
+   * zweites Fenster zurück, was inzwischen geändert wurde, auch „Nur für die
+   * Spielleitung“.
+   */
+  async function aendere(neu: (jetzt: Stand) => Partial<Stand>, beschreibung: string) {
     if (!p) return;
-    const vorher = { name: p.name, nur: p.nur_spielleitung, verweise: $state.snapshot(p.verweise) as Folienverweis[], freigabe: p.freigabe ?? { spieler: [], gruppen: [] } };
     const gilt = dieseAnmeldung();
-    const tun = async () => {
-      p = await aenderePraesentation(bereich, kennung, name, nurSpielleitung, verweise, freigabe ?? null);
-      if (gilt()) praesentationsnamen[kennung] = p.name;
-    };
+    const schreibe = (rechne: (jetzt: Stand) => Stand, immer = false) =>
+      nacheinander(`praesentation:${bereich}:${kennung}`, async () => {
+        const vorher = standVon(await ladePraesentation(bereich, kennung));
+        const s = rechne(vorher);
+        if (!immer && gleich(s, vorher)) throw UNVERAENDERT;
+        p = await aenderePraesentation(bereich, kennung, s.name, s.nur, s.verweise, gleich(s.freigabe, vorher.freigabe) ? null : s.freigabe);
+        if (gilt()) praesentationsnamen[kennung] = p.name;
+        return { vorher, nachher: standVon($state.snapshot(p) as Praesentationsansicht) };
+      });
     try {
-      await tun();
+      const { vorher, nachher } = await schreibe((jetzt) => ({ ...jetzt, ...neu(jetzt) }), true);
       z.verlauf.merke({
         name: beschreibung,
-        zurueck: async () => {
-          p = await aenderePraesentation(bereich, kennung, vorher.name, vorher.nur, vorher.verweise, vorher.freigabe);
-          if (gilt()) praesentationsnamen[kennung] = p.name;
-        },
-        wieder: tun,
+        zurueck: async () => void (await schreibe((jetzt) => zurueckAuf(jetzt, nachher, vorher))),
+        wieder: async () => void (await schreibe((jetzt) => zurueckAuf(jetzt, vorher, nachher))),
       });
     } catch (f) {
       z.melde(`Die Präsentation ließ sich nicht ändern: ${fehlertext(f)}`);
@@ -417,13 +459,14 @@
     neuerVerweis = null;
     setzen = false;
     if (!p || !n) return;
-    void aendere(p.name, p.nur_spielleitung, [...p.verweise, { ...n, artikel: a.kennung }], `Verweis auf „${a.titel}“ gesetzt`);
+    void aendere((jetzt) => ({ verweise: [...jetzt.verweise, { ...n, artikel: a.kennung }] }), `Verweis auf „${a.titel}“ gesetzt`);
   }
 
   function entferne(i: number) {
     if (!p) return;
-    const titel = p.artikel[p.verweise[i].artikel]?.titel ?? "gelöschten Artikel";
-    void aendere(p.name, p.nur_spielleitung, p.verweise.filter((_, j) => j !== i), `Verweis auf „${titel}“ entfernt`);
+    const weg = $state.snapshot(p.verweise[i]) as Folienverweis;
+    const titel = p.artikel[weg.artikel]?.titel ?? "gelöschten Artikel";
+    void aendere((jetzt) => ({ verweise: ohne(jetzt.verweise, [weg]) }), `Verweis auf „${titel}“ entfernt`);
   }
 
   async function oeffneArtikel(kennung: string) {
@@ -588,7 +631,7 @@
       </div>
       {#if hierNotizen.length}
         <ul class="hiernotizen klein">
-          {#each hierNotizen as n (n.id)}<li>{n.text}</li>{/each}
+          {#each hierNotizen as n (n.id)}<li>{lesbar(n.text)}</li>{/each}
         </ul>
       {/if}
     </form>
@@ -711,7 +754,8 @@
       onsubmit={(e) => {
         e.preventDefault();
         einstellungen = false;
-        void aendere(neuerName, nur, p!.verweise, "Präsentation umbenannt");
+        const name = neuerName;
+        void aendere(() => ({ name }), "Präsentation umbenannt");
       }}
     >
       <label class="zeile"><span>Name</span><input bind:value={neuerName} aria-label="Name der Präsentation" /></label>
@@ -720,14 +764,17 @@
       </div>
     </form>
     <label class="haken">
-      <input type="checkbox" checked={nur} onchange={(e) => void aendere(p!.name, e.currentTarget.checked, p!.verweise, e.currentTarget.checked ? "Nur für die Spielleitung" : "Für alle sichtbar")} />
+      <input type="checkbox" checked={nur} onchange={(e) => {
+          const geheim = e.currentTarget.checked;
+          void aendere(() => ({ nur: geheim }), geheim ? "Nur für die Spielleitung" : "Für alle sichtbar");
+        }} />
       Nur für die Spielleitung
     </label>
     <Freigabewahl
       geheim={nur}
       freigabe={p!.freigabe ?? null}
       beschriftung="Die Präsentation trotzdem sehen"
-      onaendern={(fg) => void aendere(p!.name, true, p!.verweise, "Freigabe der Präsentation geändert", fg ?? { spieler: [], gruppen: [] })}
+      onaendern={(fg) => void aendere(() => ({ nur: true, freigabe: fg ?? { spieler: [], gruppen: [] } }), "Freigabe der Präsentation geändert")}
     />
     <div class="reihe">
       <Knopf art="still" onclick={() => ((einstellungen = false), wirfWeg())}><Zeichen name="papierkorb" /> In den Papierkorb</Knopf>

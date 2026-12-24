@@ -6,10 +6,10 @@
     { "id": "server", "name": "Server und Cloud" },
     { "id": "sicherung", "name": "Sicherung" },
     { "id": "darstellung", "name": "Darstellung" },
-    { "id": "leistung", "name": "Performance" },
+    { "id": "leistung", "name": "Bewegung" },
     { "id": "hauptmenue", "name": "Hauptmenü" },
     { "id": "wiki", "name": "Wiki" },
-    { "id": "tasten", "name": "Hotkeys" },
+    { "id": "tasten", "name": "Tastenkürzel" },
     { "id": "updates", "name": "Updates" },
     { "id": "statistiken", "name": "Statistiken" },
     { "id": "debug", "name": "Debug" }
@@ -204,7 +204,7 @@
       "karte": "menue",
       "sekunden": 15,
       "seit": "0.4.0",
-      "deckt": ["hauptmenue.wechsel", "hauptmenue.takt", "hauptmenue.musik", "hauptmenue.lautstaerke", "hauptmenue.effekte", "hauptmenue.markierung", "hauptmenue.zufaellig"],
+      "deckt": ["hauptmenue.wechsel", "hauptmenue.takt", "hauptmenue.musik", "hauptmenue.musik_wiki", "hauptmenue.lautstaerke", "hauptmenue.effekte", "hauptmenue.markierung", "hauptmenue.zufaellig", "hauptmenue.fassung", "hauptmenue.lang"],
       "empfehlung": {
         "art": "werte",
         "wert": { "musik": true, "lautstaerke": 40, "wechsel": true, "zufaellig": true },
@@ -214,16 +214,26 @@
     },
     {
       "kennung": "leistung.sparmodus",
-      "titel": "Leistung",
-      "text": "Der Sparmodus schaltet bewegte Effekte ab, für schwache Grafik oder lange Akkulaufzeit.",
+      "titel": "Bewegung",
+      "text": "Wie viel sich in der App bewegt. „Aus“ hilft bei schwacher Grafik und spart Akku.",
       "gruppe": "leistung",
       "rang": 90,
       "stufe": { "admin": "gross", "spieler": "gross" },
-      "karte": "leistung",
+      "karte": "bewegung",
       "sekunden": 10,
       "seit": "0.4.0",
       "deckt": ["aussehen.sparmodus"],
-      "empfehlung": { "art": "schalter", "wert": false, "anzeige": "Aus", "warum": "Mit gewöhnlicher Grafik läuft die App auch mit allen Effekten flüssig." }
+      "empfehlung": {
+        "art": "wahl",
+        "wert": "normal",
+        "anzeige": "Normal",
+        "warum": "Mit gewöhnlicher Grafik läuft die App auch mit allen Effekten flüssig.",
+        "optionen": [
+          { "wert": "normal", "anzeige": "Normal" },
+          { "wert": "ruhig", "anzeige": "Ruhig" },
+          { "wert": "aus", "anzeige": "Aus" }
+        ]
+      }
     },
     {
       "kennung": "allgemein.startseite",
@@ -344,7 +354,7 @@
     },
     {
       "kennung": "tasten",
-      "titel": "Hotkeys",
+      "titel": "Tastenkürzel",
       "text": "Die Tastenkürzel der App ansehen und auf Wunsch ändern.",
       "gruppe": "tasten",
       "rang": 140,

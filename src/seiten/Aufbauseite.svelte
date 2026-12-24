@@ -39,6 +39,7 @@
   async function lade() {
     try {
       stand = await ladeAufbau(bereich);
+      basis = kopie(stand.aufbau);
       a = kopie(stand.aufbau);
       a.kategorie ??= [];
       gesendet = JSON.stringify(a);
@@ -54,6 +55,8 @@
   // ---------- Speichern ----------
 
   let gesendet = "";
+  /** Der Aufbau, wie er nach dem letzten Laden oder Speichern in der Datei stand. */
+  let basis: Aufbau | null = null;
   let uhr: ReturnType<typeof setTimeout> | undefined;
   let laeuft: Promise<void> | null = null;
 
@@ -75,8 +78,9 @@
       }
       status = "speichert";
       try {
-        const neu = await speichereAufbau(bereich, JSON.parse(json) as Aufbau);
+        const neu = await speichereAufbau(bereich, JSON.parse(json) as Aufbau, basis);
         stand = neu;
+        basis = kopie(neu.aufbau);
         gesendet = json;
         // Kam inzwischen nichts dazu, gilt der gespeicherte Stand (mit neuen Kennungen).
         if (JSON.stringify(a) === json) {
@@ -88,8 +92,13 @@
         status = JSON.stringify(a) === gesendet ? "gespeichert" : "ungespeichert";
         ladeUebersicht(bereich).catch(() => {});
       } catch (f) {
+        if ((f as { art?: string } | null)?.art === "aufbau_inzwischen_anders") {
+          // Ein anderes Fenster oder Gerät war schneller: Es gilt dessen Stand.
+          await lade();
+          aktiv = Math.max(0, Math.min(aktiv, kategorien.length - 1));
+          status = "gespeichert";
+        } else status = "ungespeichert";
         fehler = fehlertext(f);
-        status = "ungespeichert";
       }
     });
     return laeuft;

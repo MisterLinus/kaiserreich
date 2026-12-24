@@ -10,7 +10,7 @@ Zeilenangaben meinen den Stand b6e1fc0. „Kern“ ist `kern/src`, „Hülle“ 
 3. **Die KI schreibt nie selbst.** Sie liefert Funde und Vorschläge. In einen Artikel schreibt nur `annahme::nimm_an` nach „Annehmen“.
 4. **Jeder Vorschlag hängt an einer Absatz-Kennung und einem Fingerabdruck** aus Text und Sichtbarkeit. Die KI kann keine Sichtbarkeit nennen oder ändern. Neue Absätze und Artikel legt in 0.5.0 kein Vorschlag an.
 5. **Der Anbieter bekommt nichts vor „Starten“,** auch nicht zum Zählen. Die Vorschau schätzt auf dem PC. Zählt Claude mehr als geschätzt, darf die Antwort bis zu einem Viertel kürzer werden, damit der angezeigte Preis hält. Reicht das nicht, wird nicht gesendet.
-6. **Figuren ändern nur Sätze der App.** Kein Auftrag enthält etwas aus einer Figur.
+6. **Figuren ändern nur Sätze der App.** Kein Auftrag enthält etwas aus einer Figur, er ist mit und ohne sie Zeichen für Zeichen gleich. Seit 0.5.6 schreibt Claude ihre Reaktionen in einer eigenen Anfrage nach dem fertigen Bericht (E-255).
 7. **Ohne KI geht alles, was ohne KI geht:** Berichte lesen, annehmen, zurücknehmen, ablehnen, Entscheidungen, Profile und Bildangaben bearbeiten.
 8. **Jeder Befehl fragt zuerst nach dem Zugang,** fast alle mit `kibefehle::darf`: in der Testversion die Spielleitung, seit Schritt 8 in der gewöhnlichen App nur mit Schutz, Server und eingeschalteter KI (`kiplatz.rs`). Die Dateiformate sind schon die endgültigen.
 9. **Weltinhalt liegt nur im Datenordner** (dort verschlüsselt). Neben der Testwelt liegen offene Dateien: Kosten, Testprotokoll, Messberichte. Dorthin, in den Fehlerbericht und in Ereignisse kommt aus der KI nie Text der Welt, auch kein Dateipfad (Artikel heißen nach ihrem Titel) und nichts aus einem Absturz (3.13).
@@ -195,7 +195,7 @@ pub struct Vorlage { pub format: u32, pub id: Kennung, pub name: String, pub pro
 ```
 - Vier neutrale Standardprofile stecken in der App (`kern/src/ki/profile/*.json`, `include_str!`): `wiki-lektor` (widerspruch, korrektur, eigener), `bildarchivar` (bildbeschreibung, eigener), `kreativ-lektor` (kreativ, eigener), `entwicklungsassistent` (bauauftrag, eigener). `eigener` ist das freie Textfeld, das laut Roadmap jedes Profil hat. Alle mit `claude-sonnet-5-6`.
 - Eine Datei gleicher Kennung im Datenordner überdeckt das Standardprofil. „Auf Standard zurücksetzen“ entfernt sie. Ein fünftes Profil ist nur eine weitere Datei (K10). Probe: `docs/beispiel-ki-profil.json`.
-- Persönlichkeit und Sprachstil sind eine Beschreibung für Linus. Sie gehen nie an die KI. Eigene Figuren liegen nur im Datenordner (K21).
+- Persönlichkeit und Sprachstil gehen nie in einen Auftrag, seit 0.5.6 aber in die Anfrage für die Reaktionen (`ki/reaktionen.rs`). Eigene Figuren liegen nur im Datenordner (K21).
 
 ## 3. Kernmodule
 Eigene Ablehnungen sind `Fehler::Ki(Kifehler::Abgewiesen(String))`.
@@ -571,6 +571,8 @@ Alle in der Hülle, alle beginnen mit `darf(&zustand)?`, keiner steht in `FUER_S
 | 6 | `ki_bildangaben_beiseitelegen` | `bereich: String` | `Vec<Bildangabenzeile>` |
 | 7 | `ki_figurbild_waehlen` | `profil: String, welches: Figurbild` (`portraet`, `hintergrund`) | `Option<Profilanzeige>` |
 | 7 | `ki_figurbild_entfernen` | `profil: String, welches: Figurbild` | `Profilanzeige` |
+| 0.5.6 | `ki_figurdatei_waehlen`, `ki_figurdatei_einlesen` | `profil` / dazu `pfad, pruefwert: String, nur_sprueche: bool` | Vorschau / Profilanzeige und Zahl neuer Sprüche |
+| 0.5.6 | `ki_reaktionen`, `ki_reaktionen_setzen` | keine / `von: claude oder fest, limit: u64` | `Reaktionsstand { von, limit, hoechstes_limit, verbraucht }` |
 
 `ki_annehmen` und `ki_zuruecknehmen` nehmen zuerst `zustand.schreibsperre`, dann das Verzeichnis. Sie stehen in `livebefehle::AENDERND` (:122), sonst bemerkt der Versand an die Spieler die Änderung nicht. Danach `melde(app, "arbeitsbereiche", fenster, ())`, damit ein offener Editor es merkt.
 
@@ -714,7 +716,7 @@ In der Seitenleiste steht ab Schritt 5 unter `{#if z.mitKi}` die aufklappbare Gr
 | Ohne Artikel | „Ohne Artikel geht diese Entscheidung nie mit.“ |
 | Berichte | „… Berichte, … MB. Die App löscht keinen.“, dazu „… Berichte lassen sich nicht lesen. Was darin offen ist, zählt hier nicht mit. „Alle Aufträge“ nennt die Dateien.“ |
 | Prüfstand | „Geprüft am … Seitdem unverändert.“ / „Seitdem geändert.“ |
-| Figur | „Die Figur ändert nur, wie die App mit dir spricht. Claude bekommt davon nichts.“ |
+| Figur | „Die Figur ändert nur, wie die App mit dir spricht. In einen Auftrag geht nichts davon, und keine Prüfung hängt daran. Schreibt Claude die Reaktionen, bekommt Claude nach dem fertigen Bericht Name, Beschreibung und Beispiele der Figur.“ |
 | Messknopf | „Prüft Claude an einer erfundenen Welt mit zehn eingebauten Widersprüchen. Für alle Messungen zusammen gibt es 3 $.“ |
 | Vorschau der Messung | „Geht an Claude (Sonnet 5.6): 5 Aufträge mit zusammen … Artikeln, davon … mit Geheimem, höchstens … $.“ Aufklappbar „Was in jedem Auftrag mitgeht“ |
 | Zu wenig Geld für die Messung | „Die 3 $ für Messungen sind verbraucht.“ oder „Der Rest der 3 $ für Messungen reicht für keinen Auftrag mehr.“, der Messknopf ist gesperrt |
@@ -725,6 +727,12 @@ In der Seitenleiste steht ab Schritt 5 unter `{#if z.mitKi}` die aufklappbare Gr
 | Testwelt auffrischen, zurücksetzen | zusätzlich: „Auch Berichte, Entscheidungen und Profile in der Testwelt gehen dabei verloren.“ |
 
 Sätze der Figur (`kifigur.ts`): `satz(profil, ereignis, werte) -> string | null`. Zuerst der eigene Satz, sonst der des Tonfalls (drei Reihen zu sechs Sätzen). Platzhalter `{anzahl}`, `{artikel}`, `{kosten}`. Fehlt der Wert zu einem Platzhalter, gilt der Satz des Tonfalls, und eine Begrüßung mit Platzhalter fällt weg. „Knapp“ zeigt keinen Satz, nur Emblem oder Porträt, Name und Farbe. „Normal“ zeigt Begrüßung und Fertigmeldung (`fertig` und `nichts_gefunden`), „ausführlich“ alle sechs Ereignisse. Die sachliche Angabe der App steht immer daneben, nie nur der Satz der Figur. Die Begrüßung steht in der KI-Übersicht, alles andere im Bericht: die Antwort auf Annehmen und Ablehnen direkt darunter, bis die Seite neu öffnet.
+
+**Seit 0.5.6** wählt `kifigur.ts` nach Lage (`LAGEN`, dieselben wie `profile::LAGEN`): Mimik `mimik()`, Spruch `berichtsspruch()`. Reihenfolge: Satz von Claude, eigener Spruch der Lage, Spruch der allgemeineren Lage, alter Satz des Ereignisses, Satz des Tonfalls. Was einmal fest dasteht, bleibt. Welche Sprüche dran waren, merkt sich das Fenster nur als Prüfwert.
+
+**Datei einer Figur** (`ki/figurdatei.rs`): ZIP, alles in der obersten Ebene. `figur.json` mit `format: 1`, `profil`, `name`, wahlweise `persoenlichkeit`, `sprachstil`, `farbe`, `emblem`, `ausfuehrlichkeit`, `tonfall`, `sprueche` (je Lage eine Liste). Bilder als png, jpg, jpeg oder webp: `grundbild`, `hintergrund` und je Lage ihr Name.
+
+**Reaktionen** (`ki/reaktionen.rs`): `<bereich>/reaktionen/<akte>.json` neben den Aufträgen, die Einstellung in `profile/figuren/reaktionen.json`. Im Kostenbuch stehen sie unter „Reaktionen“, ohne Akte. Sie belegen keinen der zwei Plätze, starten nur, wenn danach noch ein ganzer Auftrag ins Monatslimit passt, und verändern die Schätzung der Token nicht.
 
 ## 6. Messwelt und Messknopf
 Dateien: `kern/src/ki/messwelt/artikel/*.md`, `aufbau.toml`, `messwelt.json`, alles über `include_str!`. Die Messung schreibt sie nach `<Testversion>/KI-Messwelt/`, öffnet sie mit `Verzeichnis::neu` und geht den Weg jedes anderen Auftrags. Danach ist der Ordner weg. Linus' Welt kommt nicht vor. Kein Artikel sagt, dass ein Varn nach 638 in der Grube arbeitet: Das widerspräche Nr. 10 und wäre ein elfter, nicht eingebauter Widerspruch.

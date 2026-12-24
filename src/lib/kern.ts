@@ -118,6 +118,8 @@ export interface Allgemein {
   eingerichtet: boolean;
   /** Ob die App nachfragt, bevor sie einen Speicherplatz lädt. Fehlt die Angabe, fragt sie nach. */
   rueckfrage_laden?: boolean;
+  /** Meldungen über Spieler warten im Postfach (0.5.6). */
+  nicht_stoeren?: boolean;
   /** Womit die App nach dem Start beginnt. Fehlt die Angabe, mit dem Hauptmenü. */
   startseite?: Startseite;
   /** Ob die App unten rechts auf neue Fehler hinweist. Fehlt die Angabe, tut sie es. */
@@ -128,6 +130,8 @@ export interface Allgemein {
   statistikkacheln?: string[] | null;
   /** Die Einstellungen als Liste statt als Fenster (0.4.5). */
   einstellungsliste?: boolean;
+  /** Die Einstellungen als kleine Kacheln, alle ausgeklappt (0.5.3). */
+  einstellungen_klein?: boolean;
   [weitere: string]: unknown;
 }
 
@@ -136,10 +140,11 @@ export const HINWEISDAUERN = [1, 3, 5, 10, 30, 0] as const;
 export const setzeHinweisdauer = (sekunden: number) => invoke<Allgemein>("hinweisdauer_setzen", { sekunden });
 
 export type Startseite = "hauptmenue" | "wiki" | "leseecke" | "tabs";
-export const setzeEinstellungsliste = (an: boolean) => invoke<Allgemein>("einstellungsliste_setzen", { an });
+export const setzeEinstellungsliste = (an: boolean, klein = false) => invoke<Allgemein>("einstellungsliste_setzen", { an, klein });
 export const setzeStartseite = (startseite: Startseite) => invoke<Allgemein>("startseite_setzen", { startseite });
 
 export const schliesseEinrichtungAb = () => invoke<Allgemein>("einrichtung_abschliessen");
+export const setzeNichtStoeren = (an: boolean) => invoke<Allgemein>("nicht_stoeren_setzen", { an });
 export const setzeRueckfrageLaden = (an: boolean) => invoke<Allgemein>("rueckfrage_laden_setzen", { an });
 
 // ---------- Einrichtungsassistent (Schritt 15) ----------
@@ -546,6 +551,29 @@ export const loeseGeraetekonflikt = (id: string, text: string | null) => invoke<
 export const ladeGeraeteErsetzt = () => invoke<Geraeteersetzt[]>("geraete_ersetzt");
 export const holeGeraeteErsetztZurueck = (id: string) => invoke<void>("geraete_ersetzt_zurueck", { id });
 export const vergissGeraeteErsetzt = (id: string) => invoke<void>("geraete_ersetzt_vergessen", { id });
+
+/** Ein Ordner mit Artikeln, die kein Arbeitsbereich zeigt. */
+export interface AlterOrdner {
+  ordner: string;
+  artikel: number;
+  /** Kennung des Arbeitsbereichs, zu dem er wohl gehört. */
+  vorschlag: string | null;
+}
+
+/** Was beim Übernehmen eines alten Ordners geschieht. */
+export interface Ordneruebernahme {
+  neu: number;
+  /** Der alte Ordner hat die neuere Fassung. */
+  neuer: number;
+  /** Der Arbeitsbereich hat die neuere Fassung. */
+  aelter: number;
+  gleich: number;
+  andere: number;
+}
+
+export const ladeAlteOrdner = () => invoke<AlterOrdner[]>("alte_ordner");
+export const pruefeAltenOrdner = (ordner: string, bereich: string) => invoke<Ordneruebernahme>("alter_ordner_vorschau", { ordner, bereich });
+export const uebernimmAltenOrdner = (ordner: string, bereich: string) => invoke<Ordneruebernahme>("alter_ordner_uebernehmen", { ordner, bereich });
 /** „Von meinem anderen PC holen“: mit Passwort, oder mit Notfall-Code und `neues` Passwort. */
 export const richteGeraetEin = (adresse: string, eingabe: string, code: string | null, neues: string | null) =>
   invoke<Anmeldeantwort>("geraete_einrichten", { adresse, eingabe, code, neues });
@@ -598,6 +626,76 @@ export const ladeFeedbackbild = async (id: string, nr: number) =>
   URL.createObjectURL(new Blob([await invoke<ArrayBuffer>("feedback_bild", { id, nr })], { type: "image/jpeg" }));
 export const setzeFeedbackstatus = (id: string, status: Feedbackstatus) => invoke<Feedbackeingang>("feedback_status", { id, status });
 export const loescheFeedback = (id: string) => invoke<void>("feedback_loeschen", { id });
+
+// ---------- Postfach und Kommentare (0.5.3) ----------
+
+/** Eine freigegebene Notiz eines Spielers im Postfach. */
+export interface Notizpost {
+  konto: string;
+  name: string;
+  bereich: string;
+  notiz: Notiz;
+  status: Feedbackstatus;
+  /** Fehlt bei freien Notizen und gelöschten Artikeln. */
+  titel: string | null;
+}
+export type Kommentarstand = "wartet" | "freigegeben" | "verdeckt";
+/** Ein Kommentar eines Spielers im Postfach. */
+export interface Kommentarpost {
+  id: string;
+  bereich: string;
+  konto: string;
+  name: string;
+  artikel: string;
+  titel: string | null;
+  text: string;
+  zeit: number;
+  fassung: number;
+  stand: Kommentarstand;
+  gelesen: boolean;
+  /** Die Fassung, die andere Spieler sehen. */
+  freigabe: { text: string; zeit: number; fassung: number } | null;
+  konto_weg: boolean;
+}
+export interface Postfach {
+  feedback: Feedbackeingang[];
+  notizen: Notizpost[];
+  kommentare: Kommentarpost[];
+}
+/** Ein Kommentar unter einem Artikel, wie der Betrachter ihn sieht. */
+export interface Artikelkommentar {
+  id: string;
+  name: string;
+  text: string;
+  zeit: number;
+  fassung: number;
+  eigen: boolean;
+  stand: Kommentarstand;
+  /** Was andere noch sehen, wenn es etwas anderes ist als `text`. */
+  sichtbar: string | null;
+}
+export type Kommentarschritt = "gelesen" | "freigeben" | "verdecken" | "zurueckziehen" | "loeschen";
+
+export const ladePostfach = () => invoke<Postfach>("postfach_liste");
+export const holePostAb = () => invoke<Postfach>("postfach_abholen");
+export const setzeNotizstatus = (konto: string, notiz: string, geaendert: string, status: Feedbackstatus) =>
+  invoke<void>("postfach_notiz_status", { konto, notiz, geaendert, status });
+/** `fassung`: die, die man vor sich hat. Eine neuere wird so nie ungelesen freigegeben. */
+export const entscheideKommentar = (bereich: string, kommentar: string, fassung: number, schritt: Kommentarschritt) =>
+  invoke<void>("postfach_kommentar", { bereich, kommentar, fassung, schritt });
+export const ladeKommentare = (bereich: string, kennung: string) => invoke<Artikelkommentar[]>("artikel_kommentare", { id: bereich, kennung });
+/** Ein eigener Kommentar, den die Spielleitung freigegeben hat. */
+export interface Eigenfreigabe {
+  bereich: string;
+  artikel: string;
+  titel: string;
+  id: string;
+  fassung: number;
+}
+export const ladeKommentarfreigaben = () => invoke<Eigenfreigabe[]>("kommentar_freigaben");
+export const schreibeKommentar = (bereich: string, kennung: string, kommentar: string | null, text: string) =>
+  invoke<Artikelkommentar[]>("kommentar_schreiben", { id: bereich, kennung, kommentar, text });
+export const loescheKommentar = (bereich: string, kennung: string, kommentar: string) => invoke<Artikelkommentar[]>("kommentar_loeschen", { id: bereich, kennung, kommentar });
 
 /** Eine Zeile im Feed eines Spielers, ohne Inhalt (Schritt 12e). */
 export interface Feedzeile {
@@ -904,6 +1002,8 @@ export interface Gestaltung {
   titelschrift_aus?: boolean;
   holz_aus?: boolean;
   buch_aus?: boolean;
+  /** Kein Pergament, Holz und Leder, nur Farben (0.5.3). */
+  texturen_aus?: boolean;
   /** 0 bis 100 */
   baummuster?: number;
   bewegung?: "normal" | "ruhig" | "aus";
@@ -1019,7 +1119,10 @@ export interface Menueeinstellung {
   wechsel: boolean;
   /** Sekunden bis zum nächsten Hintergrund, 3 bis 600. */
   takt: number;
+  /** Ob die Musik im Hauptmenü läuft. */
   musik: boolean;
+  /** Ob dieselben Stücke auch im Wiki laufen (0.5.1). */
+  musik_wiki?: boolean;
   /** 0 bis 100 */
   lautstaerke: number;
   /** Ob bewegte Effekte über den Hintergründen laufen. */
@@ -1028,7 +1131,26 @@ export interface Menueeinstellung {
   markierung?: string;
   /** Zufällige Reihenfolge, einmal beim Start der App gemischt. */
   zufaellig?: boolean;
+  /** Womit dieser PC Videos zeigt. Fehlt die Angabe, in 1080p. Reist nicht mit dem Konto (0.5.3). */
+  fassung?: Videofassung;
+  /** Dateinamen der Videos, statt derer dieser PC die lange Fassung zeigt. Reist auch nicht mit (0.5.4). */
+  lang?: string[];
+  /** „Neu für dich“ steht nur in der Lese-Ecke, nicht im Hauptmenü (0.5.7). */
+  neu_nur_leseecke?: boolean;
   [weitere: string]: unknown;
+}
+
+export type Videofassung = "4k" | "1080p" | "standbild";
+
+/** Die lange Fassung eines Videos, mit eigenem Ton (0.5.4). */
+export interface Langfassung {
+  ordner: string;
+  film: string;
+  vierk?: string | null;
+  /** Der Inhalt von `szene.json`; geprüft wird er in `szene/ablauf.ts`. */
+  szene?: unknown;
+  /** Alles ohne 4K, in Byte. */
+  groesse: number;
 }
 
 export interface Menuehintergrund {
@@ -1040,8 +1162,20 @@ export interface Menuehintergrund {
   markierung: string;
   /** Die bewegten Effekte zu diesem Bild, aus der Effektdatei daneben. */
   effekte?: Effekt[];
-  /** Bei einem Video: das Bild, das der Sparmodus und die Spieler zeigen. */
+  /** Bei einem Video: das Bild für den Sparmodus und für Spieler ohne Video. */
   standbild?: string | null;
+  /** Bei einem Video: seine Fassung in 4K (0.5.3). */
+  vierk?: string | null;
+  /** Ob Spieler dieses Video bekommen (0.5.3). */
+  spieler?: boolean;
+  /** Größe des Videos in Byte. */
+  groesse?: number | null;
+  /** Seine lange Fassung, wenn sie auf diesem PC liegt (0.5.4). */
+  lang?: Langfassung | null;
+  /** Beim Spieler: wie viele Byte die lange Fassung hat, die er laden kann. */
+  lang_angebot?: number | null;
+  /** Ob er sie haben will. */
+  lang_gewuenscht?: boolean;
 }
 
 export interface MenueAntwort {
@@ -1060,7 +1194,8 @@ export interface MenueAntwort {
 /** Die zuletzt offenen Tabs, für „Weiter“ im Hauptmenü. */
 export interface Sitzung {
   formatversion: number;
-  bereiche: { tabs: string[]; aktiv: number }[];
+  /** `angeheftet`: so viele Tabs von links sind angeheftet. */
+  bereiche: { tabs: string[]; aktiv: number; angeheftet?: number }[];
   fokus: number;
   anteil: number;
 }
@@ -1075,11 +1210,21 @@ export const fuegeMenueHintergruendeHinzu = (markierung?: string) =>
 export const waehleStandbild = (pfad: string) => invoke<boolean>("menue_standbild_waehlen", { pfad });
 /** Legt das Standbild eines Videos in den Papierkorb. */
 export const entferneStandbild = (pfad: string) => invoke<void>("menue_standbild_entfernen", { pfad });
+/** Öffnet den Dateidialog für die 4K-Fassung eines Videos. Liefert, ob eine gewählt wurde. */
+export const waehleVierk = (pfad: string) => invoke<boolean>("menue_vierk_waehlen", { pfad });
+/** Legt die 4K-Fassung eines Videos in den Papierkorb. */
+export const entferneLang = (pfad: string) => invoke<void>("menue_lang_entfernen", { pfad });
+/** Öffnet den Ordnerdialog für die lange Fassung eines Videos. Liefert, ob einer gewählt wurde. */
+export const waehleLang = (pfad: string) => invoke<boolean>("menue_lang_waehlen", { pfad });
+/** Beim Spieler: lädt oder entfernt die lange Fassung eines Videos. Kehrt erst danach zurück. */
+export const wuenscheLang = (video: string, an: boolean) => invoke<void>("spieler_langfassung", { video, an });
+export const entferneVierk = (pfad: string) => invoke<void>("menue_vierk_entfernen", { pfad });
 /** Ein Hintergrund in der Liste: Reihenfolge, an oder aus, Markierung. */
 export interface Hintergrundeintrag {
   datei: string;
   an: boolean;
   markierung: string;
+  spieler?: boolean;
 }
 /** Übernimmt Reihenfolge, an und aus und die Markierungen der Hintergründe. */
 export const ordneMenueHintergruende = (liste: Hintergrundeintrag[]) => invoke<MenueAntwort>("menue_hintergruende_ordnen", { liste });
@@ -1628,6 +1773,8 @@ export interface Ansicht {
   ist_historik?: boolean;
   /** Ist selbst ein Kalender. */
   ist_kalender?: boolean;
+  /** Wann sich zuletzt am Inhalt etwas geändert hat, das der Betrachter sehen darf. */
+  inhalt_geaendert?: string;
   /** Bei Lebewesen: Alter heute oder beim Tod. */
   alter?: Alter | null;
   /** Stammbäume, in denen der Artikel steht oder deren Familie er ist. */
@@ -2205,13 +2352,43 @@ export interface Leseordner {
   name: string;
   /** Nur für eine Weile, etwa einen Spielabend. */
   voruebergehend?: boolean;
+  /** Der Name des Ordners, in dem dieser liegt (0.5.1). */
+  in?: string;
   artikel: string[];
+  /** Farbe und Symbol des Zeichens, siehe `lib/bausteine.ts` (0.5.7). */
+  farbe?: string;
+  symbol?: string;
+  beschreibung?: string;
+  /** Der Artikel im Ordner, dessen Bild ihn schmückt. */
+  titelbild?: string;
+  /** „name“ oder „geaendert“, sonst die eigene Reihenfolge. */
+  sortierung?: string;
+  /** „liste“, sonst Kacheln. */
+  ansicht?: string;
+}
+/** Ein Baustein der Lese-Ecke oder der Startseite des Wikis (0.5.7). */
+export interface Baustein {
+  /** Leer bei einem neuen; der Kern vergibt sie. */
+  id: string;
+  art: string;
+  /** „ganz“, sonst halb. */
+  breite?: string;
+  /** „klein“ oder „gross“ für Kacheln, sonst eine Liste. */
+  darstellung?: string;
+  /** So viele Einträge höchstens; 0 oder nichts heißt alle. */
+  anzahl?: number;
+  /** Eigene Überschrift. */
+  titel?: string;
+  /** Eingeklappt. */
+  zu?: boolean;
+  ordner?: string;
+  text?: string;
 }
 export interface Notiz {
   /** Leer bei einer neuen Notiz; der Kern vergibt sie. */
   id: string;
-  /** Leer bei einer freien Notiz ohne Artikel. */
-  artikel: string;
+  /** Fehlt bei einer freien Notiz: Der Kern lässt leere Felder weg. */
+  artikel?: string;
   /** Die Präsentation, zu deren Folie die Notiz gehört (Schritt 11). */
   praesentation?: string;
   /** Die Folie, ab 0 gezählt. */
@@ -2220,6 +2397,8 @@ export interface Notiz {
   /** Für den Admin einsehbar; übertragen wird erst in Phase 3. */
   fuer_admin?: boolean;
   geaendert: string;
+  /** Steht in der Lese-Ecke immer oben (0.5.7). */
+  oben?: boolean;
 }
 export interface LeseEcke {
   formatversion?: number;
@@ -2227,10 +2406,17 @@ export interface LeseEcke {
   spitznamen?: Record<string, string[]>;
   ordner?: Leseordner[];
   notiz?: Notiz[];
+  /** Die eigene Anordnung; fehlt sie, gilt die übliche (0.5.7). */
+  baustein?: Baustein[];
+  startbaustein?: Baustein[];
+  /** Was der Nutzer fürs Lesen eingestellt hat; reist mit ihm (0.5.7). */
+  lesen?: Record<string, unknown>;
 }
 /** Die Lese-Ecke mit den Artikeln dazu; gelöschte Artikel fehlen in `artikel`. */
 export interface Leseansicht extends LeseEcke {
   artikel: Record<string, Kurz>;
+  /** Die Schlagworte der Artikel in Ordnern, für den Filter ihrer Seite. */
+  schlagworte?: Record<string, string[]>;
   /** Die Namen der Präsentationen, zu deren Folien es Notizen gibt. */
   praesentationen?: Record<string, string>;
 }
@@ -2240,7 +2426,8 @@ export interface Bereichsecke {
   ecke: Leseansicht;
 }
 export const ladeLeseEcke = (id: string) => invoke<Leseansicht>("lese_ecke", { id });
-export const speichereLeseEcke = (id: string, ecke: LeseEcke) => invoke<Leseansicht>("lese_ecke_speichern", { id, ecke });
+/** `vorher` ist der Stand, aus dem `ecke` entstand: Was ein anderes Fenster inzwischen gespeichert hat, bleibt damit stehen. */
+export const speichereLeseEcke = (id: string, ecke: LeseEcke, vorher: LeseEcke | null = null) => invoke<Leseansicht>("lese_ecke_speichern", { id, ecke, vorher });
 export const ladeGrosseLeseEcke = () => invoke<Bereichsecke[]>("grosse_lese_ecke");
 
 // ---------- Lebende Listen ----------
@@ -2403,7 +2590,8 @@ export interface Aufbaustand {
 }
 
 export const ladeAufbau = (id: string) => invoke<Aufbaustand>("wiki_aufbau", { id });
-export const speichereAufbau = (id: string, aufbau: Aufbau) => invoke<Aufbaustand>("wiki_aufbau_speichern", { id, aufbau });
+/** `vorher`: der Stand, von dem die Änderung ausging. Gilt inzwischen ein anderer, lehnt der Kern ab. */
+export const speichereAufbau = (id: string, aufbau: Aufbau, vorher: Aufbau | null = null) => invoke<Aufbaustand>("wiki_aufbau_speichern", { id, aufbau, vorher });
 export const benenneUnterUm = (id: string, typ: string, alt: string, neu: string) => invoke<number>("wiki_unter_umbenennen", { id, typ, alt, neu });
 /** Zieht eine Unter-Kategorie samt Artikeln in eine andere Kategorie. */
 export const verschiebeUnter = (id: string, von: string, unter: string, nach: string, stelle: number | null = null) =>
@@ -2489,6 +2677,8 @@ export const haengeArtikelUm = (id: string, kennungen: string[], typ: string, un
 export type Neuziel = { typ: string; unter: string | null; name: string };
 
 export const ladeEntwurf = (id: string, kennung: string) => invoke<Entwurf>("wiki_entwurf", { id, kennung });
+/** Der volle Pfad zum Bild eines Entwurfs, für `dateiUrl`. Der Entwurf nennt es nur so, wie es in der Datei steht. */
+export const ladeBildpfad = (id: string, bild: string) => invoke<string | null>("wiki_bildpfad", { id, bild });
 /** Der Fingerabdruck der Datei, wie sie gerade ist; null, wenn es den Artikel nicht mehr gibt. */
 export const ladeBasis = (id: string, kennung: string) => invoke<string | null>("wiki_basis", { id, kennung });
 /** Rettungsentwurf des Editors: liegt im Datenordner, in einer verschlüsselten Welt verschlüsselt. */
@@ -2528,12 +2718,17 @@ export interface Mond {
   /** Bild im Medienordner; die Ansicht schneidet es rund aus. */
   bild?: string | null;
 }
-/** Ein Fest, das jedes Jahr am selben Tag beginnt. */
+/** Ein Fest, das jedes Jahr oder in einem eigenen Abstand am selben Tag beginnt. */
 export interface Fest {
   name: string;
   monat: number;
   tag?: number;
   tage?: number;
+  /** Alle wie viele Jahre es wiederkehrt (0.5.3). Fehlt die Angabe, jedes Jahr. */
+  alle_jahre?: number;
+  /** Das Jahr des ersten und des letzten Males, wie `erster_tag` geschrieben. */
+  ab?: string | number | null;
+  bis?: string | number | null;
   nur_spielleitung?: boolean;
   /** Wer das geheime Fest trotzdem sieht (Schritt 9). */
   freigabe?: Freigabe | null;
@@ -2727,7 +2922,7 @@ export interface Berichtsdatei {
   inhalt: string;
 }
 
-export type Fundart = "kaputter_verweis" | "doppelte_kennung" | "ohne_kategorie" | "bild_fehlt" | "stammbaum" | "unlesbar" | "platzhalter_sichtbar";
+export type Fundart = "kaputter_verweis" | "doppelte_kennung" | "ohne_kategorie" | "bild_fehlt" | "stammbaum" | "unlesbar" | "platzhalter_sichtbar" | "leere_ueberschrift";
 
 export interface Fund {
   art: Fundart;
@@ -2829,6 +3024,7 @@ export function hoere<T>(
     | "spielerarchiv"
     | "livehinweise"
     | "livestand"
+    | "wikitexte"
     | "cloud"
     | "cloudkonten"
     | "geraete"
@@ -2974,6 +3170,15 @@ export interface Kizaehler {
 export const ladeKizaehler = () => invoke<Kizaehler>("ki_zaehler");
 export const setzeGemeinsamesLimit = (limit: number) => invoke<Kizaehler>("ki_gemeinsames_limit", { limit });
 export const setzeKilimits = (limits: Kilimits) => invoke<Kistand>("ki_limits_setzen", { limits });
+/** Wer die Sätze der Figuren schreibt (0.5.6). Gilt auf allen Geräten der Spielleitung. */
+export interface Kireaktionsstand {
+  von: "claude" | "fest";
+  limit: number;
+  hoechstes_limit: number;
+  verbraucht: number;
+}
+export const ladeKireaktionen = () => invoke<Kireaktionsstand>("ki_reaktionen");
+export const setzeKireaktionen = (von: Kireaktionsstand["von"], limit: number) => invoke<Kireaktionsstand>("ki_reaktionen_setzen", { von, limit });
 export const pruefeKiverbindung = () => invoke<{ modelle: string[]; fehlen: string[] }>("ki_verbindung_pruefen");
 export const stelleKitestfrage = (modell: string) => invoke<Kitestantwort>("ki_testfrage", { modell });
 export const machKiprobelauf = () => invoke<Kiprobezeile[]>("ki_probelauf");
@@ -3034,6 +3239,8 @@ export interface Kivorschau {
   hindernis: string | null;
   /** Gleiche Aufträge, die auf einem anderen Gerät begonnen haben. */
   laeuft_anderswo?: { geraet: string; begonnen: string }[];
+  /** Was danach die Sätze der Figur höchstens kosten. Fehlt, wenn keine kommen. */
+  reaktion?: number;
 }
 export interface Kifundstelle {
   ort: "absatz" | "angaben" | "entscheidung";
@@ -3174,6 +3381,10 @@ export interface Kiaktenansicht {
   punkte?: { was: Kipunkt["was"]; nr: number; bescheid: Kibescheid }[];
   /** Welches Profil eine Stelle daraus neu schreibt: das des Berichts, wenn es das kann. Fehlt, wenn es keines kann. */
   neuschreiber?: string | null;
+  /** Was die Figur dazu sagt, von Claude geschrieben. Fehlt es, gelten die festen Sprüche. */
+  reaktionen?: { bericht: string | null; punkte: { was: "fund" | "lose" | "bild"; nr: number; saetze: Partial<Record<Kilage, string>> }[] } | null;
+  /** Diese Sätze sind gerade unterwegs. */
+  reagiert?: boolean;
 }
 export interface Kimessbericht {
   /** Unter 5 urteilte die App zu K16 selbst auf „bestanden“. */
@@ -3330,6 +3541,8 @@ export interface Kiuebersicht {
   verbraucht: number;
   reserviert: number;
   frei: number;
+  /** Davon für die Sätze der Figuren. */
+  reaktionen?: number;
   offen: number;
   berichte: { anzahl: number; bytes: number; unlesbar: number };
 }
@@ -3350,11 +3563,32 @@ export interface Kifigur {
   sprachstil: string;
   begruessungen: string[];
   reaktionen: Partial<Record<Kiereignis, string>>;
+  /** Je Lage ein eigenes Bild, benannt wie das Porträt (0.5.6). */
+  mimiken?: Partial<Record<Kilage, string>>;
+  /** Je Lage mehrere Sprüche (0.5.6). Die Begrüßungen stehen in `begruessungen`. */
+  sprueche?: Partial<Record<Kilage, string[]>>;
   ausfuehrlichkeit: "knapp" | "normal" | "ausfuehrlich";
   tonfall: "sachlich" | "herzlich" | "foermlich";
 }
+/** Worauf eine Figur mit eigenem Bild und eigenen Sprüchen reagiert (0.5.6). */
+export type Kilage =
+  | "begruessung" | "gestartet" | "fertig" | "viele_widersprueche" | "widerspruch" | "unklar" | "hinweis" | "nichts_gefunden" | "gescheitert"
+  | "angenommen" | "abgelehnt" | "falsch_verstanden" | "aendere_selbst" | "eigener_artikel" | "dritte_ablehnung" | "nach_mitternacht";
 /** Welches Bild einer Figur gemeint ist (Schritt 7). */
-export type Kifigurbild = "portraet" | "hintergrund";
+export type Kifigurbild = "portraet" | "hintergrund" | { mimik: Kilage };
+/** Was in einer Figurdatei steht, bevor etwas eingelesen ist (0.5.6). */
+export interface Kifigurvorschau {
+  pfad: string;
+  pruefwert: string;
+  /** Für welches Profil die Figur gedacht ist. */
+  profil: string;
+  name: string;
+  persoenlichkeit: string;
+  grundbild: boolean;
+  hintergrund: boolean;
+  mimiken: Kilage[];
+  sprueche: Partial<Record<Kilage, number>>;
+}
 export interface Kiprofil {
   format: number;
   /** 3 bis 40 Zeichen aus a-z, 0-9 und dem Bindestrich. */
@@ -3375,6 +3609,10 @@ export interface Kiprofilanzeige {
   geaendert: boolean;
   portraet_pfad: string | null;
   hintergrund_pfad: string | null;
+  /** Je Lage das Bild, das es wirklich gibt (0.5.6). */
+  mimik_pfade?: Partial<Record<Kilage, string>>;
+  /** Neue Sätze, die Claude schrieb. Sie gehören nicht zum Profil. */
+  vorrat?: { begruessungen: string[]; gestartet: string[] };
 }
 export interface Kiprofilliste {
   profile: Kiprofilanzeige[];
@@ -3454,6 +3692,10 @@ export const holeKiprofilAusDatei = () => invoke<Kiprofilanzeige | null>("ki_pro
 /** Öffnet die Dateiauswahl und kopiert das Bild zum Profil. Liefert null, wenn der Nutzer abbricht. */
 export const waehleKifigurbild = (profil: string, welches: Kifigurbild) => invoke<Kiprofilanzeige | null>("ki_figurbild_waehlen", { profil, welches });
 export const entferneKifigurbild = (profil: string, welches: Kifigurbild) => invoke<Kiprofilanzeige>("ki_figurbild_entfernen", { profil, welches });
+export const waehleKifigurdatei = () => invoke<Kifigurvorschau | null>("ki_figurdatei_waehlen");
+/** `dazu` steht nur bei `nurSprueche` da. */
+export const liesKifigurEin = (profil: string, v: Kifigurvorschau, nurSprueche: boolean) =>
+  invoke<{ anzeige: Kiprofilanzeige; dazu: number | null }>("ki_figurdatei_einlesen", { profil, pfad: v.pfad, pruefwert: v.pruefwert, nurSprueche });
 export const ladeKivorlagen = () => invoke<Kivorlagenliste>("ki_vorlagen");
 /** Ohne `id` entsteht eine neue. */
 export const speichereKivorlage = (vorlage: Pick<Kivorlage, "name" | "profil" | "text"> & Partial<Kivorlage>) => invoke<Kivorlagenliste>("ki_vorlage_speichern", { vorlage });
@@ -3695,6 +3937,8 @@ export interface Raetselansicht {
   lage: "offen" | "geloest" | "verloren" | "entfaellt" | "leer";
   versuche: number;
   hinweise: { name: string; wert: string }[];
+  /** Freigeschaltete Tipps aus dem Artikel (0.5.5). */
+  aus_artikel: string[];
   weitere: number;
   tipps: { titel: string; richtig: boolean; vergleich: { name: string; wert: string; ergebnis: Vergleich }[] }[];
   /** Erst, wenn das Rätsel beendet ist. */
@@ -3717,13 +3961,48 @@ export type Mitspielende = Partial<Record<Raetselart, { name: string; geloest: b
 export const gleicheRaetselAb = (id: string) => invoke<{ seite: Raetselseite; andere: Mitspielende | null }>("raetsel_abgleichen", { id });
 export const ladeRaetselvorschlaege = (id: string, art: Raetselart, text: string) => invoke<Raetselvorschlag[]>("raetsel_vorschlaege", { id, art, text });
 export const ladeRaetselausschluss = (id: string) => invoke<{ kennung: string; titel: string }[]>("raetsel_ausschluss", { id });
+/** Nur Anzahlen: Auch die Spielleitung spielt mit (0.5.5). */
+export interface Tippstand {
+  art: Raetselart;
+  geeignet: number;
+  vollstaendig: number;
+  geaendert: number;
+  aktiv: boolean;
+}
+export interface Einlesebericht {
+  uebernommen: number;
+  verborgen: number;
+  geaendert: number;
+  titel: number;
+  unvollstaendig: number;
+  unbekannt: number;
+}
+export const ladeTippstand = (id: string) => invoke<Tippstand[]>("raetsel_tippstand", { id });
+export const liesTippsEin = (id: string) => invoke<{ bericht: Einlesebericht; stand: Tippstand[] } | null>("raetsel_tipps_einlesen", { id });
 export const schliesseRaetselAus = (id: string, kennung: string, aus: boolean) => invoke<{ kennung: string; titel: string }[]>("raetsel_ausschliessen", { id, kennung, aus });
+
+/** Der Ordner „Wiki-Texte“ (0.5.5): alle Artikel als Kopie zum Lesen, nur auf diesem PC. */
+export interface Textstand {
+  an: boolean;
+  ordner: string;
+  cloud: boolean;
+  artikel: number | null;
+  problem: string | null;
+  verwaist: string[];
+}
+export const ladeTextstand = () => invoke<Textstand>("wikitexte_stand");
+export const schalteWikitexteEin = (passwort: string | null) => invoke<Textstand>("wikitexte_einschalten", { passwort });
+export const schalteWikitexteAus = () => invoke<{ stand: Textstand; eigene_dateien: boolean }>("wikitexte_ausschalten");
 
 export const ladeStatistiktext = (id: string) => invoke<string>("wiki_statistik_text", { id });
 export const setzeStatistikkacheln = (kacheln: string[] | null) => invoke<Allgemein>("statistikkacheln_setzen", { kacheln });
 
 /** Der Artikel war so lange aktiv offen; `neu` beim ersten Überschreiten der 10 Sekunden. */
 export const meldeGelesen = (bereich: string, kennung: string, sekunden: number, neu: boolean) => invoke<null>("sammler_gelesen", { bereich, kennung, sekunden, neu });
+/** Was man in diesem Wiki am häufigsten liest (0.5.7). */
+export const ladeOftGelesen = (bereich: string) => invoke<{ artikel: Kurz; kategorie: string | null }[]>("sammler_oft", { bereich });
+/** Was man in diesem Wiki zuletzt gelesen hat, das Neueste zuerst. */
+export const ladeZuletztGelesen = (bereich: string) => invoke<{ artikel: Kurz; kategorie: string | null }[]>("sammler_zuletzt", { bereich });
 export const meldeKalender = () => invoke<null>("sammler_kalender");
 
 export interface Jahreswerte {

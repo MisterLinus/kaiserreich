@@ -68,7 +68,7 @@ fn doppelwelt(sicht: &str) -> (tempfile::TempDir, Arbeitsbereich, Verzeichnis) {
     let ecke = LeseEcke {
         favoriten: vec![WEG.into(), BLEIBT.into()],
         spitznamen: BTreeMap::from([(WEG.to_string(), vec!["Berti".to_string()])]),
-        ordner: vec![Leseordner { name: "Abend".into(), voruebergehend: false, artikel: vec![WEG.into()] }],
+        ordner: vec![Leseordner { name: "Abend".into(), voruebergehend: false, darin: None, artikel: vec![WEG.into()], ..Leseordner::default() }],
         ..Default::default()
     };
     b.speichere_lese_ecke(ADMIN, ecke.clone()).unwrap();

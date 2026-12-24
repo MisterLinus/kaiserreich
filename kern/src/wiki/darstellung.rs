@@ -391,7 +391,7 @@ pub fn klartext(text: &str) -> String {
     aus.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn ueberschrift(zeile: &str) -> Option<(u8, &str)> {
+pub(super) fn ueberschrift(zeile: &str) -> Option<(u8, &str)> {
     let rauten = zeile.chars().take_while(|c| *c == '#').count();
     if !(1..=6).contains(&rauten) {
         return None;

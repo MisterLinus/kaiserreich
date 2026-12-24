@@ -292,6 +292,10 @@
     flex-direction: column;
     gap: var(--abstand-1);
   }
+  /* Untereinander im Formular ist die Grundgröße sonst eine Höhe und reißt Lücken. */
+  form > .zeile {
+    flex: none;
+  }
   .zeile span {
     font-size: var(--text-klein);
     color: var(--text-leise);

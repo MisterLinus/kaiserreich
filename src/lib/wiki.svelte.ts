@@ -4,6 +4,7 @@
 
 import initialmasse from "../design/wiki/initialen/initialen.json";
 import { anmelderunde } from "./anmelderunde";
+import { aendereLeseecke, leseecken } from "./leseecke.svelte";
 import { fehlertext, ladeWikiuebersicht, speichereWikieinstellungen, WIKI_VORGABEN, type Arbeitsbereich, type Uebersicht, type Wikieinstellungen } from "./kern";
 
 const symbole = import.meta.glob("../design/wiki/symbole/*.svg", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
@@ -307,7 +308,23 @@ function liesSpielergeraet(): Record<string, Partial<Wikieinstellungen>> {
 /** Die Wiki-Einstellungen eines Arbeitsbereichs, mit den Vorgaben ergänzt. */
 export function wikieinstellungenVon(bereich: Arbeitsbereich | null | undefined): Wikieinstellungen {
   const eigen = spielergeraet.an && bereich?.id ? (spielergeraet.werte[bereich.id] ?? {}) : {};
-  return { ...WIKI_VORGABEN, ...(bereich?.einstellungen?.wiki ?? {}), ...eigen };
+  // Was die Lese-Ecke mitbringt, gilt vor dem Gemerkten dieses Geräts: So wandert es auf alle Geräte (0.5.7).
+  const lesen = (spielergeraet.an && bereich?.id ? leseecken[bereich.id]?.lesen : undefined) ?? {};
+  const mitgebracht = Object.fromEntries(SPIELER_DARF.filter((k) => typeof lesen[k] === typeof WIKI_VORGABEN[k]).map((k) => [k, lesen[k]]));
+  return { ...WIKI_VORGABEN, ...(bereich?.einstellungen?.wiki ?? {}), ...eigen, ...mitgebracht };
+}
+
+/**
+ * Merkt sich, wie jemand liest (0.5.7), bei der eigenen Lese-Ecke: Sie gehört
+ * zum Konto und wandert mit der persönlichen Cloud auf alle Geräte.
+ */
+export async function merkeLesewahl(bereich: string, werte: Record<string, unknown>): Promise<string | null> {
+  try {
+    await aendereLeseecke(bereich, (e) => ({ ...e, lesen: { ...(e.lesen ?? {}), ...werte } }));
+    return null;
+  } catch (e) {
+    return fehlertext(e);
+  }
 }
 
 /** Speichert geänderte Wiki-Einstellungen und übernimmt sie sofort in den Arbeitsbereich. */
@@ -322,7 +339,7 @@ export async function aendereWiki(bereich: Arbeitsbereich, aenderung: Partial<Wi
     } catch {
       // Ohne Speicher gilt es bis zum Neustart.
     }
-    return null;
+    return merkeLesewahl(bereich.id, eigen);
   }
   const vorher = wikieinstellungenVon(bereich);
   const neu = { ...vorher, ...aenderung };
