@@ -1,6 +1,7 @@
 <script lang="ts">
   // Ein Feld, in dem man einen Artikel per Titel sucht und wählt, etwa den
   // Oberartikel, eine Karte oder den Wert eines Verweis-Feldes.
+  import Geheimtruhe from "./Geheimtruhe.svelte";
   import { LEERE_SUCHE, sucheImWiki, type Kurz } from "../lib/kern";
 
   type Props = {
@@ -106,7 +107,7 @@
         <!-- Die Tastatur bedient die Liste über das Feld (Pfeile, Enter). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li id={`${id}-${i}`} role="option" aria-selected={i === gewaehlt} onmousedown={(e) => e.preventDefault()} onclick={() => waehle(t)} onmouseenter={() => (gewaehlt = i)}>
-          <span class="titel">{t.titel}</span>
+          <span class="titel">{t.titel}<Geheimtruhe artikel={t} /></span>
           {#if t.unter}<span class="ort">{t.unter}</span>{/if}
           {#if ohneText && ohne.includes(t.kennung)}<span class="ort vorhanden">{ohneText}</span>{/if}
         </li>

@@ -1323,6 +1323,12 @@ pub(crate) async fn wiki_kalenderdatum(zustand: State<'_, Zustand>, id: String, 
     mit_wiki(&zustand, &id, |w, _| w.kalenderdatum(&kennung, &text))
 }
 
+/// Wann die Feste dieser noch nicht gespeicherten Regeln wieder sind (0.5.8).
+#[tauri::command]
+pub(crate) async fn wiki_festtermine(zustand: State<'_, Zustand>, id: String, kennung: String, regeln: Kalenderregeln) -> Result<Vec<wiki::kalender::Festtermin>, Fehler> {
+    mit_wiki(&zustand, &id, |w, e| w.festtermine(&kennung, &regeln, e))
+}
+
 /// Speichert einen Kalender. Passen danach Daten in Artikeln nicht mehr,
 /// kommt erst die Liste zurück; mit `erzwingen` wird trotzdem gespeichert.
 #[tauri::command]

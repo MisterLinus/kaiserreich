@@ -19,26 +19,39 @@
   const zeit = (sek: number) => zeitform.format(new Date(sek * 1000));
 
   function satz(z: Feedzeile): string {
-    const mal = z.anzahl > 1 ? ` (${z.anzahl}×)` : "";
     switch (z.art) {
       case "notiz":
         return (z.anzahl > 1 ? `hat ${z.anzahl} Notizen für dich geschrieben` : "hat eine Notiz für dich geschrieben");
       case "notiz_geaendert":
-        return `hat eine Notiz für dich geändert${mal}`;
+        return `hat eine Notiz für dich geändert`;
       case "anmeldung":
-        return `hat sich angemeldet${mal}`;
+        return `hat sich angemeldet`;
       case "wiki":
-        return `hat den neuen Wiki-Stand geholt${mal}`;
+        return `hat den neuen Wiki-Stand geholt`;
       default:
         return z.art;
     }
   }
 
+  /** Dieselbe Nachricht desselben Spielers höchstens einmal je Stunde (0.5.8); neue Notizen immer. */
+  const STUNDE = 3600;
+  function selten<T extends { kennung: string; zeile: Feedzeile }>(neuesteZuerst: T[]): T[] {
+    const gezeigt = new Map<string, number>();
+    return neuesteZuerst.filter(({ kennung, zeile }) => {
+      if (zeile.art === "notiz") return true;
+      const s = `${kennung}-${zeile.art}`;
+      if ((gezeigt.get(s) ?? Infinity) - zeile.zeit < STUNDE) return false;
+      gezeigt.set(s, zeile.zeit);
+      return true;
+    });
+  }
+
   const feed = $derived(
+    selten(
     Object.entries(cloud)
       .flatMap(([kennung, c]) => c.feed.map((zeile) => ({ kennung, zeile })))
-      .sort((a, b) => b.zeile.zeit - a.zeile.zeit)
-      .slice(0, ZEILEN),
+      .sort((a, b) => b.zeile.zeit - a.zeile.zeit),
+    ).slice(0, ZEILEN),
   );
   const notizen = $derived(
     Object.entries(cloud)

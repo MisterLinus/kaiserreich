@@ -45,6 +45,9 @@ pub(crate) struct Archivlage {
     pub problem: Option<String>,
     /// Wann zuletzt alles da war (Spieler) oder hochgeladen wurde.
     pub zuletzt: Option<u64>,
+    /// Beim Spieler (0.5.8): Für sein Konto liegt noch nichts auf dem Server,
+    /// und hier ist auch noch nichts.
+    pub ohne_stand: bool,
 }
 
 /// Was beim Hochladen geschah.
@@ -313,6 +316,20 @@ pub(crate) fn zaehle_offene(app: &AppHandle) -> Result<Option<usize>, Fehler> {
     Ok(daten.offene_aenderungen(&plan))
 }
 
+/// Für welche Konten schon ein Wiki auf dem Server liegt (0.5.8). `None`
+/// ohne Server.
+#[tauri::command]
+pub(crate) async fn archiv_konten(app: AppHandle) -> Result<Option<Vec<String>>, Fehler> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(zugang) = spielleitung(&app.state::<Zustand>())?.dienstzugang()? else {
+            return Ok(None);
+        };
+        Ok(Some(fk::archivstaende(&Fern::neu(&zugang.adresse), &zugang)?.into_keys().collect()))
+    })
+    .await
+    .map_err(|e| Fehler::Dienst { grund: e.to_string() })?
+}
+
 /// Wie weit Hochladen oder Laden sind.
 #[tauri::command]
 pub(crate) fn archiv_lage(zustand: tauri::State<'_, Zustand>) -> Archivlage {
@@ -354,6 +371,7 @@ pub(crate) fn gleiche_wiki_ab(app: &AppHandle) -> Result<Option<Archivergebnis>,
         };
         if ergebnis.is_ok() {
             l.zuletzt = Some(geraet::jetzt());
+            l.ohne_stand = daten.archivstand().is_none();
         }
     });
     zustand.archiv_laeuft.store(false, Ordering::SeqCst);

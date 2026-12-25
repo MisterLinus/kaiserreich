@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 24.12.2026, Version 0.5.7, veröffentlicht am 24.12.2026. Sie enthält alles ab 0.5.1.
+Stand: 25.12.2026, Version 0.5.9, freigegeben am 25.12.2026. Sie enthält auch 0.5.8, das nicht einzeln erschienen ist.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -207,6 +207,15 @@ diese neun Regeln ein:
   anordnet, auch auf der Startseite des Wikis. Die Anordnung und die
   Leseeinstellungen gehören zur Lese-Ecke und wandern mit der persönlichen
   Cloud. Ein neues Feld dort muss jedes Speichern überstehen (`weitere`).
+- **Artikelsuche für KIs** (E-261, ab 0.5.8, nur Spielleitung): `suche.py` in
+  „Wiki-Texte“ und „Für KI zusammenstellen“ am Artikel folgen denselben
+  Regeln (`kern/src/wikitexte/`). Wer eine Seite oder das Format der Texte
+  ändert, ändert beide; ein Test vergleicht sie.
+- **Blickwinkel** (E-263, ab 0.5.9, nur Spielleitung): im Menü eines
+  Artikels. Vier Profile sagen ihre Meinung, jedes zu seinem Gebiet. Kern:
+  `kern/src/ki/blickwinkel.rs`, Probe: `src-tauri/src/kiblickwinkelprobe_tests.rs`.
+- **Truhe** (E-259, ab 0.5.8): steht neben Artikeln, die kein Spieler sieht,
+  und nur bei der Spielleitung.
 - **KI-Export** (nur Spielleitung): Hauptartikel und Beiträge getrennt, dazu Stammbäume. Geheimes nur mit Haken und markiert (E-174, E-177).
 - **Tastenkürzel:** Was einen Inhalt ändert (Speichern, Rückgängig auf einer
   Seite, Ersetzen), wirkt nur im Tab, der vorn ist, und in der geteilten

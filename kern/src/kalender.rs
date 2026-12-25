@@ -451,6 +451,39 @@ impl Kalender {
             && (index - ab.unwrap_or(0)).rem_euclid(i64::from(f.alle_jahre.max(1))) == 0
     }
 
+    /// Wann ein Fest ab dem Tag `heute` wieder ist: das Jahr, und ob es gerade
+    /// läuft. Ohne `heute` das erste Mal. Nichts, wenn es das Fest nicht mehr
+    /// gibt (0.5.8).
+    pub fn naechstes_fest(&self, f: &Fest, heute: Option<i64>) -> Option<(Weltdatum, bool)> {
+        let nummer = |d: &Weltdatum| self.index(self.jahr_von(d));
+        let abstand = i64::from(f.alle_jahre.max(1));
+        let ab = f.ab.as_ref().map(nummer);
+        let bis = f.bis.as_ref().map(nummer);
+        let beginn = |i: i64| self.tageszahl_roh(self.jahr_aus_index(i), f.monat, f.tag);
+        let ende = |i: i64| beginn(i) + i64::from(f.tage.max(1)) - 1;
+        // Ein langes Fest kann schon im Vorjahr begonnen haben.
+        let frueh = heute.map(|t| (t - self.null).div_euclid(self.jahreslaenge()) - 1 - i64::from(f.tage) / self.jahreslaenge());
+        let erstes = self.erster_tag().map(|t| (t - self.null).div_euclid(self.jahreslaenge()));
+        let start = [frueh, ab, erstes].into_iter().flatten().max().unwrap_or(0);
+        let mut i = start + (ab.unwrap_or(0) - start).rem_euclid(abstand);
+        while heute.is_some_and(|t| ende(i) < t) || self.erster_tag().is_some_and(|t| ende(i) < t) {
+            i += abstand;
+        }
+        if bis.is_some_and(|b| i > b) {
+            return None;
+        }
+        let jahr = i32::try_from(self.jahr_aus_index(i)).ok()?;
+        let d = match self.epochen() {
+            // Durchgezählt wieder in Epoche und Jahr der Epoche.
+            Some(e) => {
+                let (lang, voll) = (i64::from(e.jahre), i64::from(jahr) - 1);
+                Weltdatum::jahr(i32::try_from(voll.rem_euclid(lang) + 1).ok()?).in_epoche(u16::try_from(voll.div_euclid(lang) + 1).ok())
+            }
+            None => Weltdatum::jahr(jahr),
+        };
+        Some((d, heute.is_some_and(|t| beginn(i) <= t)))
+    }
+
     pub fn jahr_aus_index(&self, index: i64) -> i64 {
         if self.rueckwaerts() && index < 0 { index } else { index + 1 }
     }
@@ -1013,6 +1046,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nennt_das_naechste_mal() {
+        let kal = |zaehlung, epochen| {
+            Kalender::neu(None, "", Kalenderregeln { monate: vec![Monat { name: "A".into(), tage: 10, farbe: None }, Monat { name: "B".into(), tage: 10, farbe: None }], zaehlung, epochen, ..Default::default() })
+        };
+        let fest = |w: serde_json::Value| {
+            let mut v = serde_json::json!({ "name": "Fest", "monat": 2, "tag": 5 });
+            v.as_object_mut().unwrap().extend(w.as_object().unwrap().clone());
+            serde_json::from_value::<Fest>(v).unwrap()
+        };
+        let k = kal(Zaehlung::Rueckwaerts, None);
+        let am = |j: i64, m: u16, t: u16| Some(k.tageszahl_roh(j, m, t));
+        let wann = |f: serde_json::Value, heute| k.naechstes_fest(&fest(f), heute).map(|(d, laeuft)| (d.jahr, laeuft));
+        // Jedes Jahr: davor, am Tag selbst und danach.
+        assert_eq!(wann(serde_json::json!({}), am(1252, 1, 1)), Some((1252, false)));
+        assert_eq!(wann(serde_json::json!({}), am(1252, 2, 5)), Some((1252, true)));
+        assert_eq!(wann(serde_json::json!({}), am(1252, 2, 6)), Some((1253, false)));
+        // Alle zehn Jahre seit -458, über die Zeitenwende ohne Jahr 0 (E-246).
+        assert_eq!(wann(serde_json::json!({ "alle_jahre": 10, "ab": -458 }), am(1252, 1, 1)), Some((1253, false)));
+        assert_eq!(wann(serde_json::json!({ "alle_jahre": 10, "ab": -458 }), am(-500, 1, 1)), Some((-458, false)));
+        assert_eq!(wann(serde_json::json!({ "alle_jahre": 10, "ab": -458 }), None), Some((-458, false)));
+        assert_eq!(wann(serde_json::json!({ "bis": 1251 }), am(1252, 1, 1)), None, "vorbei");
+        // Es beginnt im alten Jahr und dauert ins neue.
+        assert_eq!(wann(serde_json::json!({ "tage": 10 }), am(1253, 1, 2)), Some((1252, true)));
+        // Dasselbe Ergebnis wie die Kalenderansicht, Jahr für Jahr.
+        for (alle, ab) in [(1, None), (3, Some(-7)), (7, Some(4)), (20, Some(-1))] {
+            let f = fest(match ab {
+                Some(a) => serde_json::json!({ "alle_jahre": alle, "ab": a }),
+                None => serde_json::json!({}),
+            });
+            for index in -15..40 {
+                let heute = k.tageszahl_roh(k.jahr_aus_index(index), 1, 1);
+                let gesucht = (index..index + 60).find(|i| k.ist_festjahr(&f, *i)).unwrap();
+                assert_eq!(i64::from(k.naechstes_fest(&f, Some(heute)).unwrap().0.jahr), k.jahr_aus_index(gesucht), "{alle} {ab:?} {index}");
+            }
+        }
+        let e = kal(Zaehlung::Vorwaerts, Some(Epochen { jahre: 100, zeichen: "E".into(), ohne_angabe: 1 }));
+        let f = fest(serde_json::json!({ "alle_jahre": 20, "ab": "90 1E" }));
+        assert_eq!(e.naechstes_fest(&f, Some(e.tageszahl_roh(95, 1, 1))).unwrap().0, Weltdatum::jahr(10).in_epoche(Some(2)));
     }
 
     #[test]

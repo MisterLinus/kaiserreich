@@ -99,6 +99,16 @@ impl Sicht {
     }
 
     /// Für wen außer der Spielleitung freigegeben ist; `None`, wenn niemand.
+    /// Sieht es allein die Spielleitung? Eine Auswahl, in der niemand steht,
+    /// zählt dazu.
+    pub fn nur_spielleiter(&self) -> bool {
+        match self {
+            Sicht::Alle => false,
+            Sicht::Spielleiter => true,
+            Sicht::Auswahl { spieler, gruppen } => spieler.is_empty() && gruppen.is_empty(),
+        }
+    }
+
     pub fn freigabe(&self) -> Option<Freigabe> {
         match self {
             Sicht::Auswahl { spieler, gruppen } => Some(Freigabe { spieler: spieler.clone(), gruppen: gruppen.clone() }),

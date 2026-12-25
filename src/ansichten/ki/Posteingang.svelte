@@ -11,6 +11,8 @@
   import { angefangene, punktschluessel } from "./Entscheidungsformular.svelte";
   import { gemerkt } from "./entwurf.svelte";
   import Fund from "./Fund.svelte";
+  import Profilkopf from "./Profilkopf.svelte";
+  import { Profilliste } from "./profilliste.svelte";
   import { auftragsname, dateiname, lausche, modellname, RANG } from "./texte";
   import { beimZurueckkommen } from "./zurueck.svelte";
 
@@ -26,6 +28,8 @@
   let fehler = $state<string | null>(null);
   let laedt = $state(true);
   let runde = 0;
+  const profile = new Profilliste();
+  untrack(() => void profile.lade());
   /** Je Bericht: Eine ältere Antwort, die noch unterwegs ist, zählt nicht mehr. */
   let stand: Record<string, number> = {};
   let veraltet = new Set<string>();
@@ -76,7 +80,7 @@
     });
   });
   // Wer aus dem Editor in diesen Tab zurückkommt, sieht, was sich annehmen lässt.
-  beimZurueckkommen(() => void lade(bereich));
+  beimZurueckkommen(() => (void lade(bereich), void profile.lade()));
 
   let seite = $state<HTMLElement>();
   let titel = $state<HTMLElement>();
@@ -144,7 +148,7 @@
     {#each kaputte as a, i (i)}<Hinweis art="fehler" ruhig>{auftragsname(a)} lässt sich nicht laden. {berichtfehler[a.id]}</Hinweis>{/each}
     {#each berichte as { zeile, ansicht, punkte } (zeile.id)}
       <section aria-labelledby={`kipost-${zeile.id}`}>
-        <h2 id={`kipost-${zeile.id}`}>{auftragsname(zeile)}</h2>
+        <div class="auftrag"><Profilkopf von={profile.mit(zeile.profil)} /><h2 id={`kipost-${zeile.id}`}>{auftragsname(zeile)}</h2></div>
         <p class="leise">{zeile.profil_name}, {modellname(ansicht.akte.bericht?.modell ?? zeile.modell)}, {zeitpunkt(zeile.beendet ?? zeile.begonnen)}. {@render zumBericht(zeile.id, "Zum Bericht")}</p>
         {#each punkte as p (`${p.was}:${p.nr}`)}
           <div data-punkt tabindex="-1">
@@ -188,6 +192,11 @@
   h2,
   p {
     margin: 0;
+  }
+  .auftrag {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-3);
   }
   /* Dieselbe Karte wie ein Fund. */
   .bild {

@@ -3,6 +3,7 @@
   // Ordner, Notizen, Spitznamen und mehr, als Bausteine, die jeder selbst
   // anordnet (0.5.7). Dient auch für die große Lese-Ecke und die Startseite
   // des Wikis (`ort`).
+  import Geheimtruhe from "./Geheimtruhe.svelte";
   import Reihenknoepfe from "./Reihenknoepfe.svelte";
   import { alsBaum, beginneZiehen, FAVORITEN, findeOrdner, kinder, legeArtikel, loeseOrdnerAuf, mitNeuemOrdner, nimmArtikel, reiheOrdner, ueberZiel } from "../lib/leseordner";
   import Knopf from "../design/Knopf.svelte";
@@ -179,7 +180,7 @@
 {#snippet verweis(k: string, wo?: string)}
   {@const a = artikel(k)}
   {#if a}
-    <a href="#{artikelseite(bereich, k)}" onclick={(e) => gehe(k, e, wo)} onauxclick={(e) => e.button === 1 && gehe(k, e, wo)}>{a.titel}</a>
+    <a href="#{artikelseite(bereich, k)}" onclick={(e) => gehe(k, e, wo)} onauxclick={(e) => e.button === 1 && gehe(k, e, wo)}>{a.titel}</a><Geheimtruhe artikel={a} />
   {:else}
     <span class="fehlt" title="Diesen Artikel gibt es nicht mehr">gelöschter Artikel</span>
   {/if}

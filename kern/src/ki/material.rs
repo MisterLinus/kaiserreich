@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn schaetzung_zaehlt_alles() {
-        let mut a = Auftrag { modell: "claude-sonnet-5-6".into(), anweisung: "a".repeat(100), text: "b".repeat(100), material: Vec::new(), bilder: Vec::new(), form: None, gruendlichkeit: Gruendlichkeit::Mittel, laengste_antwort: 1 };
+        let mut a = Auftrag { modell: "claude-sonnet-5-6".into(), anweisung: "a".repeat(100), text: "b".repeat(100), material: Vec::new(), bilder: Vec::new(), form: None, gruendlichkeit: Gruendlichkeit::Mittel, merken: false, laengste_antwort: 1 };
         assert_eq!(geschaetzt(&a), 500 + 125);
         a.bilder = vec![Bild { name: "x".into(), art: "image/png", daten: Vec::new(), breite: 57, hoehe: 28 }, Bild { name: "y".into(), art: "image/png", daten: Vec::new(), breite: 9000, hoehe: 9000 }];
         assert_eq!(geschaetzt(&a), 625 + 700 + 2 * 20 + 3 + 4784, "zwei Bilder im Werkzeugblock");

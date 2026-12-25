@@ -34,9 +34,16 @@
     if (!fehler && "standardkalender" in aenderung) ladeUebersicht(id).catch(() => {});
   }
 
+  /** Gespeichert steht manches als 1252-03-32, gezeigt wird es wie überall: 32.3.1252. */
+  const gegenwart = $derived.by(() => {
+    const t = String(einst.gegenwart ?? "");
+    const m = /^(-?\d+)-(\d{1,2})-(\d{1,2})$/.exec(t);
+    return m ? `${Number(m[3])}.${Number(m[2])}.${Number(m[1])}` : t;
+  });
+
   /** Lehnt die App die Gegenwart ab, springt das Feld auf den alten Wert zurück. */
   async function setzeGegenwart(feld: HTMLInputElement) {
-    const vorher = String(einst.gegenwart ?? "");
+    const vorher = gegenwart;
     const t = feld.value.trim();
     if (t && !/^\d{1,2}\.\d{1,2}\.-?\d+$/.test(t) && !/^-?\d+-\d{1,2}-\d{1,2}$/.test(t)) {
       fehler = "Die Gegenwart braucht einen vollen Tag, etwa 22.3.1252.";
@@ -62,7 +69,7 @@
   }
 </script>
 
-<Karte gross titel="Kalender">
+<Karte titel="Kalender">
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   <div class="reihe">
     <Auswahl
@@ -80,14 +87,15 @@
   </div>
   <p class="leise klein">Bei Daten im Standardkalender steht sein Name nicht eigens dabei. Ein Klick auf ein Datum zeigt es in allen Kalendern.</p>
   <label class="feld">
-    <span>Gegenwart im Standardkalender, für das Alter (Tag.Monat.Jahr, leer: das Datum aus Kanka)</span>
+    <span>Gegenwart (Tag.Monat.Jahr)</span>
     <input
       type="text"
       placeholder="z. B. 22.3.1252"
-      value={einst.gegenwart ?? ""}
+      value={gegenwart}
       onchange={(e) => setzeGegenwart(e.currentTarget as HTMLInputElement)}
     />
   </label>
+  <p class="leise klein">Die Gegenwart gilt im Standardkalender, davon zählt das Alter. Leer heißt: das Datum aus Kanka.</p>
   {#if anlegen && z.darfVerwalten}
     <div class="reihe">
       <label class="feld">
@@ -107,11 +115,14 @@
   }
   .feld {
     display: flex;
-    flex: 1 1 16rem;
     flex-direction: column;
     gap: var(--abstand-1);
     font-size: var(--text-klein);
     color: var(--text-leise);
+  }
+  /* Nur nebeneinander ist das eine Breite, untereinander wäre es eine Höhe. */
+  .reihe > .feld {
+    flex: 1 1 12rem;
   }
   .unten {
     align-self: flex-end;

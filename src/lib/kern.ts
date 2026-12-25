@@ -1551,6 +1551,8 @@ export interface Kurz {
   bild: string | null;
   bildmitte: Bildmitte | null;
   stand: string | null;
+  /** Noch kein Spieler sieht ihn, auch keiner mit Freigabe (0.5.8). */
+  verschlossen?: boolean;
   nur_spielleitung: boolean;
   teils_geheim: boolean;
   geaendert: string;
@@ -1741,6 +1743,8 @@ export interface Ansicht {
   nur_spielleitung: boolean;
   bild: string | null;
   /** Breite und Höhe des Bildes. Fehlt, wenn es sich nicht lesen lässt. */
+  /** Noch kein Spieler sieht ihn (0.5.8). */
+  verschlossen?: boolean;
   bildmass?: [number, number] | null;
   bildmitte: Bildmitte | null;
   kopfbild: string | null;
@@ -2826,6 +2830,14 @@ export interface Betroffen {
 export const ladeKalender = (id: string, kennung: string) => invoke<Kalenderbearbeitung>("wiki_kalender", { id, kennung });
 export const speichereKalender = (id: string, kennung: string, name: string, regeln: Kalenderregeln, erzwingen: boolean) =>
   invoke<{ gespeichert: boolean; betroffen: Betroffen[] }>("wiki_kalender_speichern", { id, kennung, name, regeln, erzwingen });
+/** Wann ein Fest wieder ist; `jahr` in Worten. */
+export interface Festtermin {
+  jahr: string | null;
+  laeuft: boolean;
+  vorbei: boolean;
+}
+/** Je Fest der noch nicht gespeicherten Regeln sein nächstes Mal, von der Gegenwart aus. */
+export const ladeFesttermine = (id: string, kennung: string, regeln: Kalenderregeln) => invoke<Festtermin[]>("wiki_festtermine", { id, kennung, regeln });
 /** Jahre eines Kalenders; bei negativem `jahre` die Jahre vor `ab`. */
 export const ladeKalenderblatt = (id: string, kennung: string, ab: number | null, jahre: number, termine: boolean, spielleitung: boolean) =>
   invoke<Kalenderblatt>("wiki_kalenderblatt", { id, kennung, ab, jahre, termine, spielleitung });
@@ -3335,8 +3347,11 @@ export type Kilaufstufe = "wartet" | "zaehlt" | "unterwegs" | "wartet_auf_anmeld
 export interface Kilaufend {
   id: string;
   bereich: string;
-  art: Kiart;
+  /** Fehlt bei der Messung und beim „Blickwinkel“ (0.5.9). */
+  art: Kiart | null;
   titel: string;
+  /** Fehlt bei der Messung. */
+  profil?: string | null;
   /** Der Anfang des eigenen Textes, wenn es keinen Artikel gibt. */
   auszug?: string | null;
   stufe: Kilaufstufe;
@@ -3573,7 +3588,7 @@ export interface Kifigur {
 /** Worauf eine Figur mit eigenem Bild und eigenen Sprüchen reagiert (0.5.6). */
 export type Kilage =
   | "begruessung" | "gestartet" | "fertig" | "viele_widersprueche" | "widerspruch" | "unklar" | "hinweis" | "nichts_gefunden" | "gescheitert"
-  | "angenommen" | "abgelehnt" | "falsch_verstanden" | "aendere_selbst" | "eigener_artikel" | "dritte_ablehnung" | "nach_mitternacht";
+  | "angenommen" | "abgelehnt" | "falsch_verstanden" | "aendere_selbst" | "eigener_artikel" | "dritte_ablehnung" | "nach_mitternacht" | "bedenken";
 /** Welches Bild einer Figur gemeint ist (Schritt 7). */
 export type Kifigurbild = "portraet" | "hintergrund" | { mimik: Kilage };
 /** Was in einer Figurdatei steht, bevor etwas eingelesen ist (0.5.6). */
@@ -3665,6 +3680,69 @@ export interface Kiauftragsnachricht {
 export const ladeKivorschau = (wunsch: Kiwunsch) => invoke<Kivorschau>("ki_vorschau", { wunsch });
 /** Startet nur, wenn `abdruck` noch der aus der Vorschau ist. Liefert die Kennung der Akte. */
 export const starteKiauftrag = (wunsch: Kiwunsch, abdruck: string) => invoke<string>("ki_starten", { wunsch, abdruck });
+// ---------- Blickwinkel (0.5.9) ----------
+export type Kiurteil = "traegt" | "kleinigkeiten" | "bedenken";
+export interface Kibeleg {
+  artikel: string;
+  titel: string;
+  absatz: string | null;
+  /** Wörtlich, von der App im Artikel gefunden. */
+  zitat: string;
+  was: string;
+  geheim: boolean;
+}
+export interface Kistimme {
+  profil: string;
+  /** „offen“ heißt: noch nicht gefragt, oder unterbrochen, wenn nichts mehr läuft. */
+  stand: "offen" | "fertig" | "gescheitert";
+  meldung: string | null;
+  urteil: Kiurteil | null;
+  saetze: string[];
+  belege: Kibeleg[];
+  /** So viele Belege standen nicht wörtlich im Artikel und fehlen. */
+  verworfen: number;
+  kosten: number;
+}
+export interface Kiblickwinkel {
+  id: string;
+  wann: string;
+  modell: string;
+  /** Der beurteilte zuerst. */
+  gelesen: Kimitgeschickt[];
+  ausgelassen: Kiausgelassen[];
+  mit_bild: boolean;
+  stimmen: Kistimme[];
+  /** Der Artikel sieht heute anders aus als beim Fragen. */
+  geaendert: boolean;
+  laeuft: boolean;
+}
+export interface Kiblickwinkelwunsch {
+  bereich: string;
+  artikel: string;
+  /** Die verbundenen Artikel. Fehlt die Liste, schlägt die App sie vor. */
+  dazu?: string[];
+  /** Nur die fehlenden Stimmen dieser Runde. */
+  zu?: string;
+}
+export interface Kiblickwinkelvorschau {
+  modell: string;
+  artikel: Kimitgeschickt[];
+  angebot: Pick<Kimitgeschickt, "kennung" | "titel" | "grund">[];
+  ausgelassen: Kiausgelassen[];
+  mit_geheimem: number;
+  entscheidungen: number;
+  mit_bild: boolean;
+  profile: string[];
+  hoechstens: number;
+  abdruck: string;
+  hindernis: string | null;
+}
+export const ladeKiblickwinkelvorschau = (wunsch: Kiblickwinkelwunsch) => invoke<Kiblickwinkelvorschau>("ki_blickwinkel_vorschau", { wunsch });
+/** Startet nur, wenn `abdruck` noch der aus der Vorschau ist. Liefert die Kennung der Runde. */
+export const holeKiblickwinkel = (wunsch: Kiblickwinkelwunsch, abdruck: string) => invoke<string>("ki_blickwinkel_einholen", { wunsch, abdruck });
+/** Was zu einem Artikel gespeichert ist, die neueste Runde zuerst. */
+export const ladeKiblickwinkel = (bereich: string, artikel: string) => invoke<Kiblickwinkel[]>("ki_blickwinkel", { bereich, artikel });
+
 /** „messung“ bricht die Messung ab. */
 export const brichKiauftragAb = (id: string) => invoke<void>("ki_abbrechen", { id });
 export const ladeKiauftraege = (bereich: string) => invoke<Kiauftragsliste>("ki_auftraege", { bereich });
@@ -3830,6 +3908,8 @@ export interface Archivlage {
   problem: string | null;
   /** Wann zuletzt alles da war (Spieler) oder hochgeladen wurde. */
   zuletzt: number | null;
+  /** Beim Spieler: Für sein Konto liegt noch kein Wiki bereit, und hier ist keines. */
+  ohne_stand?: boolean;
 }
 export interface Hochgeladen {
   konten: number;
@@ -3847,6 +3927,8 @@ export interface Archivergebnis {
   geaendert: number;
   entfernt: number;
 }
+/** Die Konten, für die schon ein Wiki auf dem Server liegt; `null` ohne Server. */
+export const ladeArchivkonten = () => invoke<string[] | null>("archiv_konten");
 export const ladeArchivlage = () => invoke<Archivlage>("archiv_lage");
 /** `trotzdem`: auch wenn dieser PC nicht mit den anderen Geräten abgeglichen ist, nach Rückfrage. */
 export const ladeWikiHoch = (trotzdem = false) => invoke<Hochgeladen>("archiv_hochladen", { trotzdem });
@@ -3990,6 +4072,18 @@ export interface Textstand {
   problem: string | null;
   verwaist: string[];
 }
+/** „Für KI zusammenstellen“ (0.5.8): eine Datei mit den Kernartikeln und allen Stellen, die sie erwähnen. */
+export interface Kizusammenstellung {
+  zeichen: number;
+  grenze: number;
+  kern: string[];
+  fundstellen: number;
+  ausgelassen: string[];
+  geheim: boolean;
+}
+export const ladeKizusammenstellung = (id: string, kern: string[], auftrag: string) => invoke<Kizusammenstellung>("ki_zusammenstellung", { id, kern, auftrag });
+/** Der gewählte Ort oder `null`, wenn der Dialog abgebrochen wurde. */
+export const sichereKizusammenstellung = (id: string, kern: string[], auftrag: string) => invoke<string | null>("ki_zusammenstellung_sichern", { id, kern, auftrag });
 export const ladeTextstand = () => invoke<Textstand>("wikitexte_stand");
 export const schalteWikitexteEin = (passwort: string | null) => invoke<Textstand>("wikitexte_einschalten", { passwort });
 export const schalteWikitexteAus = () => invoke<{ stand: Textstand; eigene_dateien: boolean }>("wikitexte_ausschalten");

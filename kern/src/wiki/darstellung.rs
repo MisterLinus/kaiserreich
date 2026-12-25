@@ -143,11 +143,23 @@ impl<'a> Darsteller<'a> {
                 aus.push_str(&self.liste(&zeilen[anfang..i]));
                 continue;
             }
+            // Mittige Zeilen (0.5.8): Aufeinanderfolgende bilden einen Absatz,
+            // jede bleibt eine eigene Zeile.
+            if mittig(roh).is_some() {
+                let mut text = Vec::new();
+                while let Some(t) = zeilen.get(i).and_then(|z| mittig(z.trim())) {
+                    text.push(format!("{}\\", t.trim_end_matches('\\')));
+                    i += 1;
+                }
+                let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+                aus.push_str(&format!("<p class=\"mittig\">{}</p>", self.zeilen(&refs)));
+                continue;
+            }
             // Ein Textabsatz läuft bis zur nächsten Leerzeile oder bis ein anderer Block beginnt.
             let mut text = Vec::new();
             while i < zeilen.len() {
                 let z = zeilen[i].trim();
-                if z.is_empty() || (!text.is_empty() && (ist_linie(z) || ueberschrift(z).is_some() || z.starts_with('>') || marke(zeilen[i]).is_some())) {
+                if z.is_empty() || (!text.is_empty() && (ist_linie(z) || ueberschrift(z).is_some() || z.starts_with('>') || mittig(z).is_some() || marke(zeilen[i]).is_some())) {
                     break;
                 }
                 text.push(zeilen[i]);
@@ -362,9 +374,23 @@ fn hervorhebung(z: &[char], i: usize) -> Option<(&'static str, usize, usize)> {
     None
 }
 
+/// Der Text einer mittigen Zeile `-> Text <-`, sonst nichts (0.5.8).
+pub fn mittig(zeile: &str) -> Option<&str> {
+    let innen = zeile.trim().strip_prefix("->")?.strip_suffix("<-")?;
+    (innen.starts_with(' ') && innen.ends_with(' ') && !innen.trim().is_empty()).then(|| innen.trim())
+}
+
+/// Der Text ohne die Zeichen für mittige Zeilen.
+pub fn ohne_mitte(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("<-") {
+        return text.into();
+    }
+    text.split('\n').map(|z| mittig(z).unwrap_or(z)).collect::<Vec<_>>().join("\n").into()
+}
+
 /// Klartext einer Zeile: ohne Markdown-Zeichen, für Anker und Inhaltsverzeichnis.
 pub fn klartext(text: &str) -> String {
-    let z: Vec<char> = text.chars().collect();
+    let z: Vec<char> = ohne_mitte(text).chars().collect();
     let mut aus = String::new();
     let mut i = 0;
     while i < z.len() {
@@ -372,6 +398,11 @@ pub fn klartext(text: &str) -> String {
         if c == '\\' && i + 1 < z.len() && z[i + 1].is_ascii_punctuation() {
             aus.push(z[i + 1]);
             i += 2;
+            continue;
+        }
+        // Ein `\` am Zeilenende ist ein Umbruch, kein Zeichen.
+        if c == '\\' && z.get(i + 1) == Some(&'\n') {
+            i += 1;
             continue;
         }
         if c == '['
@@ -626,4 +657,23 @@ pub fn adresse_erlaubt(adresse: &str) -> bool {
         return !host.is_empty() && !host.contains('\\');
     }
     klein.strip_prefix("mailto:").is_some_and(|r| r.contains('@'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mittige_zeilen_bleiben_eigene_zeilen() {
+        let keine = |_: &str| None;
+        let html = |t: &str| Darsteller::neu(&keine).absatz(t).0;
+        assert_eq!(html("-> Am *Morgen* <-\n-> kam der Schnee, <-"), "<p class=\"mittig\">Am <em>Morgen</em><br>kam der Schnee,</p>");
+        assert_eq!(html("Davor\n-> Mitte <-\ndanach"), "<p>Davor</p><p class=\"mittig\">Mitte</p><p>danach</p>");
+        // Pfeile im Text bleiben, was sie waren.
+        for t in ["A -> B <- C", "->x<-", "-> nur ein Pfeil", "->  <-"] {
+            assert_eq!(html(t), format!("<p>{}</p>", esc(t)), "{t}");
+        }
+        assert_eq!(klartext("-> Am **Morgen** <-\n-> kam Schnee <-"), "Am Morgen kam Schnee");
+        assert_eq!(klartext("Zeile eins\\\nZeile zwei"), "Zeile eins Zeile zwei");
+    }
 }

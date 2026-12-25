@@ -23,11 +23,18 @@ use crate::sicht::{Betrachter, Sicht};
 use crate::wiki::{Verzeichnis, Wiki};
 use crate::{platte, raetsel};
 
+pub mod zusammen;
+
 pub const ORDNER: &str = "Wiki-Texte";
 /// Was die App hier angelegt hat, und zu welchem Datenordner es gehört.
 const LISTE: &str = ".wiki-texte.json";
 const LIESMICH: &str = "LIESMICH.md";
-const LIESMICH_TEXT: &str = "# Wiki-Texte\n\nDiesen Ordner schreibt Kaiserreich. Er enthält jeden Artikel als Kopie zum Lesen, auch Geheimes, unverschlüsselt.\n\n- Änderungen hier kommen nie ins Wiki. Die App überschreibt sie.\n- `geheim: ja` heißt: Der ganze Artikel ist nur für die Spielleitung. `geheim: teilweise` heißt: Einzelne Stellen sind es.\n- Geheime Absätze stehen einzeln zwischen `[GEHEIM: Anfang, nur für die Spielleitung]` und `[GEHEIM: Ende]`, geheime Angaben tragen `[GEHEIM]`.\n- Nichts Geheimes darf in etwas, das Spieler sehen.\n- Verweist ein offener Satz auf einen geheimen Artikel, steht am Satz keine Marke. Das zeigt erst die Datei des Artikels.\n- Bilder und Historikbäume fehlen.\n\nAusschalten lässt sich der Ordner in den Einstellungen unter „Sicherung und Daten“.\n";
+const LIESMICH_TEXT: &str = "# Wiki-Texte\n\nDiesen Ordner schreibt Kaiserreich. Er enthält jeden Artikel als Kopie zum Lesen, auch Geheimes, unverschlüsselt.\n\n- Änderungen hier kommen nie ins Wiki. Die App überschreibt sie.\n- `geheim: ja` heißt: Der ganze Artikel ist nur für die Spielleitung. `geheim: teilweise` heißt: Einzelne Stellen sind es.\n- Geheime Absätze stehen einzeln zwischen `[GEHEIM: Anfang, nur für die Spielleitung]` und `[GEHEIM: Ende]`, geheime Angaben tragen `[GEHEIM]`.\n- Nichts Geheimes darf in etwas, das Spieler sehen.\n- Verweist ein offener Satz auf einen geheimen Artikel, steht am Satz keine Marke. Das zeigt erst die Datei des Artikels.\n- Bilder und Historikbäume fehlen.\n\n## So findest du als KI schnell das Richtige\n\nLies nie alle verlinkten Artikel. Es sind schnell mehrere hundert.\n\n1. Speichere den Auftrag als Textdatei. Starte `python3 suche.py finde --kern \"Artikel A; Artikel B\" --auftrag auftrag.txt --nach <Ordner außerhalb von Wiki-Texte>`. Kern sind die Artikel, die bearbeitet werden.\n2. Lies die Kernartikel ganz: `python3 suche.py lies \"Artikel A\"`.\n3. Lies die Fundstellen der Reihe nach, das Wichtigste steht vorn. Sind es mehr als zwei Dateien, lies zwei und starte die Suche dann für jeden Artikel einzeln, wenn er dran ist.\n4. Lies weitere Artikel nur ganz, wenn eine Fundstelle nicht reicht, höchstens 100.000 Zeichen zusätzlich. Bei langen Artikeln nur Abschnitte: `python3 suche.py lies \"Artikel C\" --teil \"Stichwort\"`.\n5. Themen ohne eigenen Artikel findest du mit `python3 suche.py wort \"Stichwort\"`.\n6. Sag am Ende, was du ganz und was du nur als Fundstelle gelesen hast.\n\n`[GEHEIM]` vor einer Zeile und `(GEHEIM)` hinter einem Titel gelten weiter. Heißt der Befehl auf deinem Gerät `python` statt `python3`, nimm den.\n\nOhne Python: Dateinamen durchsehen, Kernartikel lesen, dann im Ordner nach ihren Namen suchen und nur die Trefferabsätze lesen.\n\nAusschalten lässt sich der Ordner in den Einstellungen unter „Sicherung und Daten“.\n";
+/// Das Suchprogramm für KIs (0.5.8). Dieselben Regeln in Rust: [`zusammen`].
+const SUCHE: &str = "suche.py";
+const SUCHE_TEXT: &str = include_str!("wikitexte/suche.py");
+/// Was die App neben den Artikeln in den Ordner legt.
+const BEIGABEN: [(&str, &str); 2] = [(LIESMICH, LIESMICH_TEXT), (SUCHE, SUCHE_TEXT)];
 const ANFANG: &str = "[GEHEIM: Anfang, nur für die Spielleitung]";
 const ENDE: &str = "[GEHEIM: Ende]";
 
@@ -264,8 +271,13 @@ impl Schreiber {
             schreibe(pfad, inhalt.as_bytes())?;
         }
         raeume_ordner(&self.ordner, weg.iter().filter_map(|d| pfad_in(&self.ordner, d)));
-        if bekannt.is_none() && std::fs::read(self.ordner.join(LIESMICH)).ok().as_deref() != Some(LIESMICH_TEXT.as_bytes()) {
-            schreibe(&self.ordner.join(LIESMICH), LIESMICH_TEXT.as_bytes())?;
+        if bekannt.is_none() {
+            for (name, inhalt) in BEIGABEN {
+                let pfad = self.ordner.join(name);
+                if std::fs::read(&pfad).ok().as_deref() != Some(inhalt.as_bytes()) {
+                    schreibe(&pfad, inhalt.as_bytes())?;
+                }
+            }
         }
         if liste != alt {
             schreibe(&self.ordner.join(LISTE), &als_text(&liste))?;
@@ -287,8 +299,11 @@ impl Schreiber {
             entferne_datei(p)?;
         }
         raeume_ordner(&self.ordner, pfade.into_iter());
-        if std::fs::read(self.ordner.join(LIESMICH)).is_ok_and(|b| b == LIESMICH_TEXT.as_bytes()) {
-            entferne_datei(&self.ordner.join(LIESMICH))?;
+        for (name, inhalt) in BEIGABEN {
+            let pfad = self.ordner.join(name);
+            if std::fs::read(&pfad).is_ok_and(|b| b == inhalt.as_bytes()) {
+                entferne_datei(&pfad)?;
+            }
         }
         // Die Liste zuletzt: Bricht es vorher ab, geht es beim nächsten Mal weiter.
         entferne_datei(&self.ordner.join(LISTE))?;

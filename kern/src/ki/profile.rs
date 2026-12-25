@@ -142,10 +142,10 @@ pub enum Tonfall {
 }
 
 /// Die Lagen, in denen eine Figur ein eigenes Bild und eigene Sprüche hat
-/// (0.5.6). Dieselbe Liste steht in `src/lib/kifigur.ts`.
-pub const LAGEN: [&str; 16] = [
+/// (0.5.6, „bedenken“ seit 0.5.9). Dieselbe Liste steht in `src/lib/kifigur.ts`.
+pub const LAGEN: [&str; 17] = [
     "begruessung", "gestartet", "fertig", "viele_widersprueche", "widerspruch", "unklar", "hinweis", "nichts_gefunden", "gescheitert", "angenommen", "abgelehnt", "falsch_verstanden", "aendere_selbst",
-    "eigener_artikel", "dritte_ablehnung", "nach_mitternacht",
+    "eigener_artikel", "dritte_ablehnung", "nach_mitternacht", "bedenken",
 ];
 
 /// Das Ereignis aus [`Ereignis`], zu dem eine Lage gehört.

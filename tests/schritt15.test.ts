@@ -52,6 +52,12 @@ beforeEach(() => {
 const zeile = (titel: string) => within(screen.getByText(titel, { selector: "strong" }).closest("li") as HTMLElement);
 const haken = (titel: string, spalte: "Klein" | "Groß") => zeile(titel).getByLabelText(spalte) as HTMLInputElement;
 
+async function zeige(z: Zustand, start: Einrichtungsstart) {
+  z.einrichtungStart = start;
+  render(MitKomponente, { zustand: z, komponente: Einrichtung });
+  await waitFor(() => expect(screen.getByTestId("einrichtung-schritt").textContent).not.toBe("Einen Moment …"));
+}
+
 describe("Einrichtungsassistent anpassen", () => {
   it("erlaubt je Spalte höchstens fünf Haken; der Datenordner bleibt in Klein", async () => {
     render(MitKomponente, { zustand: zustand(offen), komponente: EinrichtungAnpassenKarte });
@@ -115,12 +121,6 @@ describe("Einrichtungsassistent anpassen", () => {
 });
 
 describe("Spieler-Assistent", () => {
-  async function zeige(z: Zustand, start: Einrichtungsstart) {
-    z.einrichtungStart = start;
-    render(MitKomponente, { zustand: z, komponente: Einrichtung });
-    await waitFor(() => expect(screen.getByTestId("einrichtung-schritt").textContent).not.toBe("Einen Moment …"));
-  }
-
   it("beginnt für Spieler mit der Stufenwahl und zeigt nie Admin-Punkte", async () => {
     // Die Spielleitung hat den Spieler-Assistenten angepasst: Hinweis beim Konto.
     stand.spieler = { hinweise: { "spieler.konto": "Nimm ein langes Passwort." } };
@@ -153,6 +153,45 @@ describe("Spieler-Assistent", () => {
     expect(speichereAussehen).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Vorschau schließen" }));
     expect(z.einrichtung).toBe(false);
+  });
+});
+
+describe("Einrichtung als Liste und kleine Kacheln (0.5.8)", () => {
+  const ansicht = (name: string) => screen.getByRole("button", { name });
+  const beginne = async () => {
+    await zeige(zustand(offen), { art: "neu", rolle: "admin" });
+    await fireEvent.click(await screen.findByRole("button", { name: /^(Weiter|Neu einrichten)$/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Klein/ }));
+  };
+
+  it("beginnt geführt, zeigt auf Wunsch alle Punkte und merkt sich die Wahl", async () => {
+    await beginne();
+    expect(ansicht("Schritt für Schritt").getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(ansicht("Kleine Kacheln"));
+    expect(screen.getByTestId("einrichtung-schritt").textContent).toMatch(/^Alle \d+ Punkte/);
+    expect(vi.mocked(merkeEinrichtung).mock.calls.at(-1)![0].ansicht).toBe("klein");
+    await fireEvent.click(ansicht("Liste"));
+    expect(vi.mocked(merkeEinrichtung).mock.calls.at(-1)![0].ansicht).toBe("liste");
+    const punkte = document.querySelectorAll<HTMLButtonElement>(".punkt");
+    expect(punkte.length).toBeGreaterThan(3);
+    await fireEvent.click(punkte[1]);
+    expect(punkte[1].getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(punkte[1]);
+    expect(punkte[1].getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("öffnet mit der gemerkten Ansicht, und Ungeöffnetes steht in der Zusammenfassung als übersprungen", async () => {
+    stand.stand.ansicht = "liste";
+    await beginne();
+    expect(ansicht("Liste").getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>(".punkt")[1]);
+    await fireEvent.click(ansicht("Weiter"));
+    // Der Datenordner ist Pflicht und geht erst einmal auf.
+    if (screen.queryByText(/gehört dazu\. Sieh/)) await fireEvent.click(ansicht("Weiter"));
+    expect(screen.getByTestId("einrichtung-schritt").textContent).toBe("Zusammenfassung");
+    const zeilen = [...document.querySelectorAll(".zusammenfassung li")];
+    const uebersprungen = zeilen.filter((z) => z.textContent!.includes("Übersprungen")).length;
+    expect(uebersprungen).toBe(zeilen.length - 2);
   });
 });
 

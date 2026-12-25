@@ -863,7 +863,7 @@ mod tests {
         let alt = daten.sichere(&basis, Anlass::Hand, &regeln(30)).unwrap().neu.unwrap();
 
         bekannt.iter().for_each(|rel| lege(rel, "heute"));
-        let unbekannt = ["bereiche/b/auftraege/neu.json", "bereiche/b/protokoll/neu.json", "bereiche/neu/bildangaben.json", "profile/meins.json", "profile/bilder/figur.png", "vorlagen/v.json"];
+        let unbekannt = ["bereiche/b/auftraege/neu.json", "bereiche/b/protokoll/neu.json", "bereiche/b/blickwinkel/neu.json", "bereiche/neu/bildangaben.json", "profile/meins.json", "profile/bilder/figur.png", "vorlagen/v.json"];
         unbekannt.iter().for_each(|rel| lege(rel, "heute"));
         let weg = welt.artikel_ordner().join("Neu.md");
         fs::write(&weg, "heute").unwrap();

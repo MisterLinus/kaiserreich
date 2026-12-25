@@ -392,7 +392,7 @@
     {#if funde.length}
       <section aria-labelledby="kifunde">
         <h2 id="kifunde">{mehrzahl(funde.length, "Fund", "Funde")}</h2>
-        {#each funde as fund (fund.nr)}<Fund {bereich} {akte} {fund} vorschlaege={bericht.vorschlaege.filter((v) => v.fund === fund.nr)} lagen={ansicht.lagen} neuschreiber={ansicht.neuschreiber} onansicht={uebernimm} {ongeaendert} />{@render antwortet("fund", fund.nr)}{/each}
+        {#each funde as fund (fund.nr)}<Fund klappbar {bereich} {akte} {fund} vorschlaege={bericht.vorschlaege.filter((v) => v.fund === fund.nr)} lagen={ansicht.lagen} neuschreiber={ansicht.neuschreiber} onansicht={uebernimm} {ongeaendert} />{@render antwortet("fund", fund.nr)}{/each}
       </section>
     {/if}
     {#if lose.length}

@@ -658,6 +658,13 @@ pub(crate) async fn ki_bildangaben_beiseitelegen(app: AppHandle, bereich: String
     im_hintergrund(app, move |_| lege_beiseite(&hier.state::<Zustand>(), &bereich)).await
 }
 
+/// Ein ganzes Paket ohne Rückfrage, für Tests und die Probe.
+#[cfg(test)]
+pub(crate) fn lies_paket_ein(zustand: &Zustand, datei: &Path) -> Result<Eingelesen, Fehler> {
+    let v = figurvorschau(zustand, datei)?;
+    lies_figur_ein(zustand, &v.profil, datei, &v.pruefwert, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1037,6 +1044,22 @@ mod tests {
         packe(&figur("Drei."), &[("grundbild.png", png(9, 9, 1)), ("unklar.png", b"kein Bild".to_vec())]);
         assert!(grund(figurvorschau(&a.zustand, &datei)).contains("unklar"));
         assert_eq!(figurbilder(&a), 2);
+    }
+
+    /// Liest echte Pakete ein, die nicht ins Repository gehören:
+    /// `KI_PAKETE=<Ordner> cargo test -- --ignored pakete_aus_einem_ordner --nocapture`
+    #[test]
+    #[ignore = "braucht einen Ordner mit Paketen"]
+    fn pakete_aus_einem_ordner_lassen_sich_ganz_einlesen() {
+        let a = aufbau();
+        for datei in std::fs::read_dir(std::env::var("KI_PAKETE").unwrap()).unwrap().map(|d| d.unwrap().path()) {
+            let v = figurvorschau(&a.zustand, &datei).unwrap_or_else(|f| panic!("{}: {f}", datei.display()));
+            let da = serde_json::to_value(lies_paket_ein(&a.zustand, &datei).unwrap()).unwrap();
+            let pfade = da["anzeige"]["mimik_pfade"].as_object().unwrap();
+            assert_eq!(pfade.len(), v.mimiken.len());
+            assert!(pfade.values().all(|p| Path::new(p.as_str().unwrap()).is_file()));
+            println!("{}: Grundbild {}, {} Mimiken, {} Sprüche, Bedenken: {}", v.profil, v.grundbild, v.mimiken.len(), v.sprueche.values().sum::<usize>(), pfade.contains_key("bedenken"));
+        }
     }
 
     /// Vom Aussuchen bis ins Fenster, auch verschlüsselt. Gesperrt kommt nichts.

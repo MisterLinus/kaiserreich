@@ -2,6 +2,7 @@
   // Eine Kachel im Wiki: oben das Bild im Format 1:1, darunter der Titel
   // auf einer Fläche. Fehlt das Bild, steht das Platzhalterbild der
   // Kategorie da. Stand und Sichtbarkeit stehen als Wort und Farbe darauf.
+  import Geheimtruhe from "./Geheimtruhe.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import Kachelmenue from "./Kachelmenue.svelte";
   import aufgeloest from "../design/wiki/bilder/siegel-aufgeloest.webp";
@@ -89,7 +90,7 @@
     </span>
   </span>
   <span class="text">
-    <span class="titel {laenge}">{artikel.titel}</span>
+    <span class="titel {laenge}">{artikel.titel}<Geheimtruhe {artikel} /></span>
     {#if artikel.zeithinweis}<span class="zeithinweis">{artikel.zeithinweis}</span>{/if}
   </span>
 </a>

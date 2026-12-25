@@ -82,6 +82,8 @@ pub struct Eintrag {
     pub stand: Option<String>,
     /// Der ganze Artikel ist nicht für alle sichtbar.
     pub nur_spielleitung: bool,
+    /// Noch kein Spieler sieht ihn, auch keiner mit einer Freigabe (0.5.8).
+    pub verschlossen: bool,
     /// Mindestens ein Abschnitt oder eine Angabe ist nur für die Spielleitung.
     pub teils_geheim: bool,
     pub geaendert: Timestamp,
@@ -189,6 +191,7 @@ impl Eintrag {
             bildmitte: bildmitte(artikel),
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
+            verschlossen: k.sicht.nur_spielleiter(),
             teils_geheim,
             // Für Listen und „Kürzlich geändert“ zählt der Inhalt.
             geaendert: k.inhalt_geaendert.unwrap_or(k.geaendert),

@@ -2153,7 +2153,7 @@ describe("Papierkorb und Rückgängig", () => {
     const regler = (await screen.findByRole("slider", { name: "Schriftgröße der Artikel" })) as HTMLInputElement;
     expect([regler.min, regler.max]).toEqual(["50", "200"]);
     vi.mocked(speichereWikieinstellungen).mockRejectedValueOnce("Diese Gegenwart gibt es im Augustiuskalender nicht: Der 3. Monat hat nur 40 Tage.");
-    const gegenwart = screen.getByRole("textbox", { name: /Gegenwart im Standardkalender/ }) as HTMLInputElement;
+    const gegenwart = screen.getByRole("textbox", { name: /^Gegenwart/ }) as HTMLInputElement;
     await fireEvent.change(gegenwart, { target: { value: "45.3.1252" } });
     expect(await screen.findByText(/Diese Gegenwart gibt es im Augustiuskalender nicht/)).toBeTruthy();
     await waitFor(() => expect(vi.mocked(speichereWikieinstellungen).mock.lastCall![1].gegenwart).toBe("45.3.1252"));

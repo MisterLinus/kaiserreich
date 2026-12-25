@@ -1737,6 +1737,8 @@
         {/if}
       </div>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("liste")} title={`Aufzählung${kuerzel("liste")}`}>Aufzählung</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("mittig")} title="Mittig: setzt den Absatz oder die markierten Zeilen in die Mitte. Nochmal klicken nimmt es zurück">Mittig</Knopf>
+      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("gedicht")} title="Gedicht: Jede Zeile bleibt für sich und steht mittig. Nochmal klicken nimmt es zurück">Gedicht</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={trennlinie} title="Trennlinie hinter dem Absatz einfügen">― Trennlinie</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={neueListe} title="Lebende Liste einfügen: Artikel nach Kategorie und Feldern, hält sich selbst aktuell"><Zeichen name="liste" /> Liste</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("verweis")} title={`Verweis auf einen Artikel${kuerzel("verweis")}`}><Zeichen name="verweis" /> Verweis</Knopf>

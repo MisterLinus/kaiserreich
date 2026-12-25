@@ -10,6 +10,8 @@
   import { holeZustand } from "../../lib/zustand.svelte";
   import { groesse, zeitpunkt } from "../../testversion/texte";
   import Rueckfrage from "../Rueckfrage.svelte";
+  import Profilkopf from "./Profilkopf.svelte";
+  import { Profilliste } from "./profilliste.svelte";
   import { anderswosatz, auftragsname, lausche, mehrzahl, modellname, STAENDE, STUFEN, unterbrochensatz } from "./texte";
   import { beimZurueckkommen } from "./zurueck.svelte";
 
@@ -24,6 +26,8 @@
   /** Wo schon abgebrochen wird. Hakt danach die Platte, geht es um etwas Neues. */
   let bricht = $state<Record<string, "lauf" | "platte">>({});
   let runde = 0;
+  const profile = new Profilliste();
+  untrack(() => void profile.lade());
 
   async function lade(b: string) {
     const meine = ++runde;
@@ -51,7 +55,7 @@
   });
 
   // Wer in diesen Tab zurückkommt, sieht den neuen Stand.
-  beimZurueckkommen(() => void lade(bereich));
+  beimZurueckkommen(() => (void lade(bereich), void profile.lade()));
   /** Gezählt hat der Kern, wie für die Zahl in der Seitenleiste. */
   const offen = $derived(liste?.akten.reduce((n, a) => n + a.offen, 0) ?? 0);
 
@@ -93,6 +97,7 @@
         {#each liste.laufend as l (l.id)}
           <li>
             <div class="reihe">
+              {#if l.id !== "messung"}<Profilkopf von={profile.mit(l.profil)} />{/if}
               <strong>{l.id === "messung" ? "Messung an der erfundenen Welt" : auftragsname(l)}</strong>
               <div class="paar">
                 <span class="marke">{STUFEN[l.stufe]}</span>
@@ -118,6 +123,7 @@
         {#each liste.akten.filter((a) => a.stand !== "begonnen") as a (a.id)}
           <li>
             <div class="reihe">
+              <Profilkopf von={profile.mit(a.profil)} />
               <strong>{auftragsname(a)}</strong>
               <div class="paar">
                 <span class="marke">{STAENDE[a.stand]}</span>

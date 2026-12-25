@@ -1,5 +1,5 @@
 // Wörter und Meldungen zu den Aufträgen an die KI (0.5.0, Schritt 3).
-import { hoere, type Kiart, type Kiaktenzeile, type Kiauftragsnachricht, type Kifund, type Kigeraet, type Kilaufstufe, type Kimitgeschickt, type Kiuebertragung } from "../../lib/kern";
+import { hoere, type Kiart, type Kiaktenzeile, type Kiauftragsnachricht, type Kibescheid, type Kifund, type Kigeraet, type Kilaufend, type Kilaufstufe, type Kimitgeschickt, type Kiuebertragung } from "../../lib/kern";
 import { artikelseite, kiseite } from "../../lib/wiki.svelte";
 import type { Zustand } from "../../lib/zustand.svelte";
 
@@ -54,7 +54,8 @@ export function auszug(text: string, laenge = 60): string {
 }
 export const dateiname = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
 /** So heißt ein Auftrag in einer Liste. Ohne Artikel unterscheidet ihn der Anfang seines Textes. */
-export const auftragsname = (a: Pick<Kiaktenzeile, "art" | "titel" | "auszug">) => [ARTEN[a.art], a.titel || a.auszug].filter(Boolean).join(": ");
+/** Ohne Art läuft ein „Blickwinkel“ (0.5.9). */
+export const auftragsname = (a: Pick<Kilaufend, "art" | "titel" | "auszug">) => [a.art ? ARTEN[a.art] : "Blickwinkel", a.titel || a.auszug].filter(Boolean).join(": ");
 
 /** „claude-sonnet-5-6“ heißt „Sonnet 5.6“. Unbekanntes bleibt, wie es ist. */
 export function modellname(id: string): string {
@@ -146,3 +147,12 @@ export function geheZu(z: Zustand, bereich: string, kennung: string, e: MouseEve
   if (e.ctrlKey) z.flaeche.oeffne(seite);
   else z.flaeche.zeige(seite);
 }
+
+/** Womit ein Punkt abgelehnt ist. Offenes und Zurückgestelltes steht nicht darin. */
+export const WORT: Partial<Record<Kibescheid, string>> = {
+  beabsichtigt: "Das ist beabsichtigt",
+  falsch_verstanden: "Falsch verstanden",
+  aendere_selbst: "Ändere ich selbst",
+  nicht_wichtig: "Nicht wichtig",
+  entschieden: "Als endgültige Entscheidung gespeichert",
+};

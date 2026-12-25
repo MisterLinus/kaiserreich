@@ -98,10 +98,22 @@ describe("Persönliche Cloud (Schritt 12e)", () => {
     render(SpielercloudKarte, { konten: [konto], cloud: { bena0001: bena } });
     const feed = screen.getByTestId("feed");
     expect(feed.textContent).toContain("Bena hat eine Notiz für dich geschrieben");
-    expect(feed.textContent).toContain("hat sich angemeldet (2×)");
+    expect(feed.textContent).toContain("hat sich angemeldet");
+    expect(feed.textContent).not.toContain("×");
     expect(feed.textContent).toContain("hat den neuen Wiki-Stand geholt");
     expect(feed.textContent, "kein Inhalt im Feed").not.toContain("Brücke");
     expect(screen.getByTestId("spielernotizen").textContent).toContain("Frage zur Brücke");
+  });
+
+  it("nennt dieselbe Nachricht höchstens einmal je Stunde, neue Notizen immer (0.5.8)", () => {
+    const t = 1_800_000_000;
+    const zeile = (art: string, minuten: number) => ({ art, zeit: t + minuten * 60, anzahl: 17 });
+    const feed = [zeile("anmeldung", 0), zeile("anmeldung", 31), zeile("anmeldung", 62), zeile("wiki", 61), zeile("notiz", 60), zeile("notiz", 62)];
+    render(SpielercloudKarte, { konten: [konto], cloud: { bena0001: { ...bena, feed } } } as never);
+    const text = screen.getByTestId("feed").textContent!;
+    expect(text.match(/hat sich angemeldet/g)).toHaveLength(2);
+    expect(text.match(/Wiki-Stand geholt/g)).toHaveLength(1);
+    expect(text.match(/Notizen für dich geschrieben/g)).toHaveLength(2);
   });
 
   it("zeigt im Artikel die Notizen der Spieler zu genau diesem Artikel", async () => {

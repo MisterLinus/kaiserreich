@@ -138,6 +138,16 @@ pub struct Betroffen {
     pub grund: String,
 }
 
+/// Wann ein Fest wieder ist (0.5.8).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Festtermin {
+    /// Das Jahr in Worten, wie der Kalender Jahre schreibt.
+    pub jahr: Option<String>,
+    pub laeuft: bool,
+    /// Es war schon zum letzten Mal.
+    pub vorbei: bool,
+}
+
 /// Ergebnis von „Kalender speichern“: gespeichert, oder die Artikel, deren
 /// Daten dann nicht mehr passen.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -616,6 +626,26 @@ impl Wiki<'_> {
 
     /// Stünde der Kalender mit diesen Regeln im Kreis (er beginnt an einem
     /// Tag eines Kalenders, der selbst an ihm hängt)? (B-26)
+    /// Je Fest eines Kalenders, wann es wieder ist, für die noch nicht
+    /// gespeicherten Regeln `regeln` (0.5.8). Gerechnet wird ab der Gegenwart.
+    pub fn festtermine(&self, kennung: &str, regeln: &Kalenderregeln, einst: &Wikieinstellungen) -> Ergebnis<Vec<Festtermin>> {
+        let kennung = Kennung::parse(kennung)?;
+        let mut neu: Vec<Kalender> = self.kalenderwerk().kalender.iter().filter(|k| k.kennung.as_ref() != Some(&kennung)).cloned().collect();
+        neu.push(Kalender::neu(Some(kennung.clone()), "", regeln.clone()));
+        let werk = Kalenderwerk::neu(neu);
+        let Some(kal) = werk.finde(&kennung) else { return Ok(Vec::new()) };
+        let heute = self.gegenwart(einst).map(|(_, t)| t);
+        let gibt_es = |f: &crate::kalender::Fest| regeln.monate.get(usize::from(f.monat).wrapping_sub(1)).is_some_and(|m| (1..=m.tage).contains(&f.tag));
+        Ok(regeln
+            .feste
+            .iter()
+            .map(|f| match kal.naechstes_fest(f, heute).filter(|_| gibt_es(f)) {
+                Some((jahr, laeuft)) => Festtermin { jahr: Some(kal.jahr_in_worten(&jahr)), laeuft, vorbei: false },
+                None => Festtermin { jahr: None, laeuft: false, vorbei: gibt_es(f) },
+            })
+            .collect())
+    }
+
     fn im_kreis(&self, kennung: &Kennung, regeln: &Kalenderregeln) -> bool {
         let werk = self.kalenderwerk();
         let mut gesehen: Vec<Kennung> = Vec::new();

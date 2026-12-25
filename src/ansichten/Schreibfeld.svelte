@@ -5,6 +5,7 @@
   // durch Einfügen oder Hineinziehen an und lässt sich von der Werkzeugleiste
   // formatieren.
   import { fehlertext, legeBildAb, LEERE_SUCHE, sucheImWiki, type Kurz, type Neuziel } from "../lib/kern";
+  import { setzeMittig, zeilenbereich } from "../lib/mittig";
   import type { Format } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -98,6 +99,11 @@
         .map((z) => (z.startsWith("- ") ? z.slice(2) : "- " + z.replace(/^#+\s*/, "")))
         .join("\n");
       ersetze(anfang, b, neu);
+    } else if (art === "gedicht" || art === "mittig") {
+      const [von, bis] = zeilenbereich(wert, a, b);
+      const neu = setzeMittig(wert.slice(von, bis), art);
+      // Die Auswahl bleibt stehen, damit ein zweiter Klick sie zurücknimmt.
+      ersetze(von, bis, neu, a === b ? null : [von, von + neu.length]);
     } else if (art in STUFEN) {
       // Überschrift 1 bis 3 sind „##“ bis „####“: Die oberste Stufe ist der Titel.
       // „ueberschrift“ allein schaltet Überschrift 1 an und aus.

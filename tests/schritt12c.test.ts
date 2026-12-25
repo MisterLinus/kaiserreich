@@ -121,9 +121,24 @@ describe("Wiki vom Server beim Spieler", () => {
 
   it("sagt, wenn es nichts Neues gibt", async () => {
     vi.mocked(gleicheWikiAb).mockResolvedValue(null);
+    vi.mocked(ladeArchivlage).mockResolvedValue({ ...ruhe, zuletzt: 1_797_750_000, ohne_stand: false });
     render(WikiStandKarte);
     await fireEvent.click(screen.getByRole("button", { name: "Jetzt nachsehen" }));
     expect(await screen.findByText("Du hast schon den neuesten Stand.")).toBeTruthy();
+  });
+
+  it("sagt ehrlich, wenn für das Konto noch kein Wiki bereitliegt oder der Server fehlt (0.5.8)", async () => {
+    vi.mocked(gleicheWikiAb).mockResolvedValue(null);
+    vi.mocked(ladeArchivlage).mockResolvedValue({ ...ruhe, zuletzt: 1_797_750_000, ohne_stand: true });
+    const { unmount } = render(WikiStandKarte);
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt nachsehen" }));
+    expect(await screen.findByText(/Für dich liegt noch kein Wiki auf dem Server/)).toBeTruthy();
+    expect(screen.queryByText(/neuesten Stand/)).toBeNull();
+    unmount();
+    vi.mocked(ladeArchivlage).mockResolvedValue(ruhe);
+    render(WikiStandKarte);
+    await fireEvent.click(screen.getByRole("button", { name: "Jetzt nachsehen" }));
+    expect(await screen.findByText(/nicht mit dem Server verbunden/)).toBeTruthy();
   });
 
   it("zeigt, wie weit ein laufender Download ist", async () => {

@@ -5,6 +5,7 @@ vi.mock("../lib/kern", async (original) => ({
   ...(await original<typeof import("../lib/kern")>()),
   ladeKalender: vi.fn(),
   speichereKalender: vi.fn(async () => ({ gespeichert: true, betroffen: [] })),
+  ladeFesttermine: vi.fn(async () => [{ jahr: "1253 n. W.", laeuft: false, vorbei: false }, { jahr: null, laeuft: false, vorbei: true }]),
   ladeWikiuebersicht: vi.fn(async () => ({ kalender: [], kategorien: [] })),
   ladeGruppen: vi.fn(async () => []),
 }));
@@ -16,6 +17,22 @@ import { ladeKalender, speichereKalender, type Kalenderregeln } from "../lib/ker
 
 const feste = [{ name: "Neujahr", monat: 1 }, { name: "Krönung", monat: 1, tag: 3, alle_jahre: 20, ab: 40, bis: "300" }];
 const regeln: Kalenderregeln = { monate: [{ name: "Anfang", tage: 30 }], feste };
+
+describe("Das nächste Mal eines Festes (0.5.8)", () => {
+  it("steht beim Fest, und Ungespeichertes ist benannt", async () => {
+    vi.mocked(ladeKalender).mockResolvedValue({ name: "Probe", regeln, andere: [], nutzer: 0 } as unknown as Awaited<ReturnType<typeof ladeKalender>>);
+    const { unmount } = render(Kalenderseite, { bereich: "welt", kennung: "kal000001" });
+    await screen.findByText("nächstes Mal 1253 n. W.");
+    screen.getByText("war schon zum letzten Mal");
+    expect(screen.queryByText(/Noch nicht gespeichert/)).toBeNull();
+    await fireEvent.input(screen.getByLabelText("Abstand von Krönung in Jahren"), { target: { value: "7" } });
+    await screen.findByText(/Noch nicht gespeichert/);
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await waitFor(() => expect(screen.queryByText(/Noch nicht gespeichert/)).toBeNull());
+    unmount();
+    vi.mocked(speichereKalender).mockClear();
+  });
+});
 
 describe("Feste mit eigenen Abständen (0.5.3)", () => {
   it("lässt jährliche Feste, wie sie sind, und speichert Abstand, erstes und letztes Jahr", async () => {

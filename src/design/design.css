@@ -698,6 +698,14 @@ mark {
 .klein {
   font-size: var(--text-klein);
 }
+/* Mittige Zeilen und Gedichte im Text eines Artikels (0.5.8). */
+p.mittig {
+  text-align: center;
+}
+/* Absätze schließen sonst dicht an. Eine Strophe braucht Luft, sonst wäre das Gedicht eine einzige. */
+.absatz > p:has(> br) {
+  margin-block: 0.8em;
+}
 .unsichtbar {
   position: absolute;
   width: 1px;

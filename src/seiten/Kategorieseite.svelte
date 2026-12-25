@@ -4,6 +4,7 @@
   // Artikel mit Untereinträgen klappen ein Band unter ihrer Reihe auf.
   // Mit „Auswählen“ lassen sich Artikel in Mengen umhängen: über die Leiste
   // oder indem man die Kacheln auf eine Unter-Kategorie zieht.
+  import Geheimtruhe from "../ansichten/Geheimtruhe.svelte";
   import Filterleiste from "../ansichten/Filterleiste.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import Unterband from "../ansichten/Unterband.svelte";
@@ -428,11 +429,11 @@
           href="#{s}"
           onclick={(e) => (e.preventDefault(), auswaehlen ? kreuze(k.artikel, e) : gehe(s, e))}
           onauxclick={(e) => e.button === 1 && (e.preventDefault(), gehe(s, e))}>{k.artikel.titel}</a
-        >
+        ><Geheimtruhe artikel={k.artikel} />
         <span class="leise klein">
           {[unter ? null : k.artikel.unter, k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : null, k.artikel.tot ? "verstorben" : null, k.artikel.zeichen?.text, k.artikel.zeithinweis].filter(Boolean).join(" · ")}
         </span>
-        {#if k.artikel.nur_spielleitung}<span class="leise klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+        {#if k.artikel.nur_spielleitung && !k.artikel.verschlossen}<span class="leise klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
         {#if k.artikel.untereintraege > 0}
           <button type="button" class="mehr" aria-expanded={!!offen[k.artikel.kennung]} onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}>
             {offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(k.artikel.untereintraege)} ${k.artikel.untereintraege === 1 ? "Untereintrag" : "Untereinträge"}`}

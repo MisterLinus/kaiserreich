@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // Der Einrichtungsassistent (Phase 3, Schritt 15). Er fragt zuerst, wie es
   // losgeht (neu als Spielleitung, weiteres Gerät, Spieler mit Einladung),
   // dann nach der Stufe: Klein (5 Punkte), Groß (10) oder Vollständig (alle).
@@ -64,15 +65,33 @@
   let notiz = $state<string | null>(null);
   let fragtAbbruch = $state(false);
   let runde = $state(0);
+  /**
+   * Geführt, ein Punkt nach dem anderen, oder alle Punkte auf einmal als Liste
+   * oder kleine Kacheln (0.5.8). Ab Werk geführt; dieses Gerät merkt sich die Wahl.
+   */
+  type Sicht = "gefuehrt" | "liste" | "klein";
+  let sicht = $state<Sicht>("gefuehrt");
+  const SICHTEN: [Sicht, string][] = [
+    ["gefuehrt", "Schritt für Schritt"],
+    ["liste", "Liste"],
+    ["klein", "Kleine Kacheln"],
+  ];
+  /** Was in der Liste oder den Kacheln gerade offen ist. */
+  let auf = $state<string | null>(null);
+  /** Was in diesem Lauf schon offen war. */
+  let angesehen = $state<string[]>([]);
 
   const anpassung = $derived<Einrichtungsanpassung>(start.anpassung ?? (rolle === "admin" ? stand?.admin : stand?.spieler) ?? {});
   const fortschritt = $derived<Einrichtungsfortschritt>(stand?.stand ?? {});
   const schritt = $derived(phase === "schritt" ? liste[stelle] : undefined);
   /** Beim ersten Start der Spielleitung: die Wahl „Wie fängst du an?“. */
   const wegwahl = $derived((z.ersteinrichtung || vorschau) && rolle === "admin");
+  const uebersicht = $derived(phase === "schritt" && sicht !== "gefuehrt");
   const emp = $derived(schritt ? empfehlung(schritt, anpassung, umgebung) : null);
   const titelZeile = $derived(
-    phase === "schritt" && schritt
+    uebersicht
+      ? `Alle ${liste.length} Punkte auf einen Blick`
+      : phase === "schritt" && schritt
       ? `Schritt ${stelle + 1} von ${liste.length}: ${schritt.titel}`
       : phase === "stufe"
         ? "Stufe wählen"
@@ -114,7 +133,8 @@
   $effect(() => {
     void stelle;
     void phase;
-    fenster?.focus();
+    // In Liste und Kacheln bleibt er auf dem Punkt, den man gerade öffnet.
+    if (!untrack(() => uebersicht)) fenster?.focus();
   });
 
   // ---------- Laden ----------
@@ -141,6 +161,8 @@
       stand = { admin: {}, spieler: {}, nachtrag: "automatisch", stand: {} };
     }
     gesehen = [...(stand?.stand.gesehen ?? [])];
+    const gemerkt = stand?.stand.ansicht;
+    if (gemerkt === "liste" || gemerkt === "klein") sicht = gemerkt;
     umgebung = await ermittleUmgebung();
   }
 
@@ -208,18 +230,45 @@
   }
 
   /** Zeigt einen Schritt, so wie er gerade eingestellt ist. Von selbst ändert er nichts. */
-  function zeige(i: number) {
+  function zeige(i: number, oeffnen = false) {
     stelle = i;
     phase = "schritt";
     fehler = null;
     notiz = null;
     const e = liste[i];
-    if (!e) return;
+    auf = oeffnen ? (e?.kennung ?? null) : null;
+    if (!e || (sicht !== "gefuehrt" && !oeffnen)) return;
+    if (!angesehen.includes(e.kennung)) angesehen = [...angesehen, e.kennung];
     if (!gesehen.includes(e.kennung) && e.kennung !== WIKI_LADEN.kennung) gesehen = [...gesehen, e.kennung];
     merkeStelle(e.kennung);
   }
 
+  function waehleSicht(neu: Sicht) {
+    if (neu === sicht) return;
+    const vorher = auf;
+    sicht = neu;
+    merke({ ansicht: neu });
+    // Was offen war, bleibt es; von Schritt für Schritt aus geht nichts von selbst auf.
+    zeige(stelle, neu !== "gefuehrt" && vorher !== null);
+  }
+
+  /** Aus Liste und Kacheln weiter: Was nie offen war, gilt als übersprungen. Pflichtpunkte nicht. */
+  function schliesseUebersicht() {
+    const pflicht = liste.findIndex((e) => e.pflicht && !angesehen.includes(e.kennung));
+    if (pflicht >= 0) {
+      zeige(pflicht, true);
+      fehler = `„${liste[pflicht].titel}“ gehört dazu. Sieh ihn dir kurz an, dann geht es weiter.`;
+      return;
+    }
+    uebersprungen = [...new Set([...uebersprungen.filter((k) => !angesehen.includes(k)), ...liste.map((e) => e.kennung).filter((k) => !angesehen.includes(k))])];
+    // Zu sehen waren sie alle, der Nachtrag fragt nicht noch einmal.
+    gesehen = [...new Set([...gesehen, ...liste.map((e) => e.kennung).filter((k) => k !== WIKI_LADEN.kennung)])];
+    phase = "zusammenfassung";
+    merkeStelle("zusammenfassung");
+  }
+
   function weiter() {
+    if (uebersicht) return schliesseUebersicht();
     if (stelle + 1 < liste.length) zeige(stelle + 1);
     else {
       phase = "zusammenfassung";
@@ -235,7 +284,7 @@
 
   function zurueck() {
     if (phase === "zusammenfassung") zeige(liste.length - 1);
-    else if (phase === "schritt" && stelle > 0) zeige(stelle - 1);
+    else if (phase === "schritt" && !uebersicht && stelle > 0) zeige(stelle - 1);
     else if (phase === "schritt" && stufenlauf && start.art !== "gruppe") {
       phase = "stufe";
       merkeStelle("stufe");
@@ -348,7 +397,7 @@
   }
 
   function taste(ereignis: KeyboardEvent) {
-    if (ereignis.key === "Enter" && phase === "schritt" && !fragtAbbruch) {
+    if (ereignis.key === "Enter" && phase === "schritt" && !uebersicht && !fragtAbbruch) {
       // Enter heißt Weiter, solange nicht gerade in einem Feld geschrieben wird.
       const ziel = ereignis.target as HTMLElement | null;
       if (ziel === fenster) {
@@ -369,6 +418,46 @@
   const abschluss = $derived(anpassung.abschluss ?? null);
 </script>
 
+{#snippet sichtwahl()}
+  <div class="sichten" role="group" aria-label="Ansicht der Einrichtung">
+    {#each SICHTEN as [s, name] (s)}
+      <button type="button" aria-pressed={sicht === s} onclick={() => waehleSicht(s)}>{name}</button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet alleKnopf()}
+  {#if !vorschau && liste.some((e) => laesstSichSetzen(e.kennung) && empfehlung(e, anpassung, umgebung)?.art !== "text")}
+      <Knopf art="still" onclick={alleEmpfehlungen}>Alle Empfehlungen übernehmen</Knopf>
+  {/if}
+{/snippet}
+
+<!-- Empfehlung, Hinweis und Karte eines Punkts, in allen Ansichten gleich. -->
+{#snippet punkt(schritt: Eintrag)}
+  {#if emp}
+    <div class="empfohlen" data-testid="empfohlen">
+      <Bildplatz kennung="empfohlen" groesse="2rem" />
+      <div>
+        <span class="abzeichen">Empfohlen{emp.anzeige ? `: ${emp.anzeige}` : ""}</span>
+        <p class="klein">{emp.warum}</p>
+      </div>
+      {#if !vorschau && emp.art !== "text" && laesstSichSetzen(schritt.kennung)}
+        <span class="platz"></span>
+        <Knopf art="still" onclick={uebernimm}>Empfehlung übernehmen</Knopf>
+      {/if}
+    </div>
+  {/if}
+  {#if anpassung.hinweise?.[schritt.kennung]}
+    <Hinweis art="info">{anpassung.hinweise[schritt.kennung]}</Hinweis>
+  {/if}
+  <!-- In der Vorschau lässt sich nichts ändern. -->
+  <div class="karten" inert={vorschau}>
+    {#key `${schritt.kennung} ${runde}`}
+      <EinrichtungSchritt karte={schritt.karte} />
+    {/key}
+  </div>
+{/snippet}
+
 <div class="decke">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="assistent" role="dialog" aria-modal="true" aria-labelledby="einrichtung-titel" tabindex="-1" bind:this={fenster} use:dialogfokus={beiEsc} data-tasten-ruhen={z.nimmtTasteAuf || undefined} onkeydown={taste}>
@@ -380,7 +469,7 @@
       </div>
       {#if weg === "nachtrag"}<span class="marke">Neu seit dem Update</span>{/if}
     </header>
-    {#if phase === "schritt" && liste.length > 0}
+    {#if phase === "schritt" && !uebersicht && liste.length > 0}
       <!-- Das Lesezeichenband: wie weit der Lauf ist. -->
       <div class="band" role="progressbar" aria-label="Fortschritt" aria-valuemin={0} aria-valuemax={liste.length} aria-valuenow={stelle + 1}>
         <span style:width="{((stelle + 1) / liste.length) * 100}%"></span>
@@ -388,7 +477,7 @@
     {/if}
 
     <div class="koerper">
-      {#if phase === "schritt" && stufe === "voll" && gruppenImLauf.length > 1}
+      {#if phase === "schritt" && !uebersicht && stufe === "voll" && gruppenImLauf.length > 1}
         <nav class="gruppen" aria-label="Gruppen">
           {#each gruppenImLauf as g (g)}
             <button
@@ -507,6 +596,39 @@
               </button>
             {/each}
           </div>
+        {:else if uebersicht}
+          <div class="schrittkopf">
+            <div>
+              <h2>Such dir aus, was du einstellen möchtest</h2>
+              <p class="leise">Ein Klick öffnet den Punkt. Was du nicht öffnest, bleibt, wie es ist.</p>
+            </div>
+            {@render sichtwahl()}
+            {@render alleKnopf()}
+          </div>
+          <!-- Kleine Kacheln stehen dicht in einem Raster, die Gruppe steht klein auf der Kachel. -->
+          {#each sicht === "klein" ? [null] : gruppenImLauf as g (g)}
+            {#if g !== null && gruppenImLauf.length > 1}<h3 class="gruppe">{gruppenname(g)}</h3>{/if}
+            <ul class="punkte" class:klein={sicht === "klein"} data-ansicht={sicht}>
+              {#each liste as e, i (e.kennung)}
+                {#if g === null || e.gruppe === g}
+                  {@const wert = jetzigerWert(z, e.kennung)}
+                  <li class:auf={auf === e.kennung}>
+                    <button type="button" class="punkt" aria-expanded={auf === e.kennung} onclick={() => zeige(i, auf !== e.kennung)}>
+                      <strong>{e.titel}</strong>
+                      {#if g === null && gruppenname(e.gruppe) !== e.titel}<span class="leise klein">{gruppenname(e.gruppe)}</span>{/if}
+                      <span class="leise klein">{wert ?? (angesehen.includes(e.kennung) ? "Angesehen" : e.pflicht ? "Gehört dazu" : "Noch nicht angesehen")}</span>
+                    </button>
+                    {#if auf === e.kennung && schritt}
+                      <div class="aufgeklappt">
+                        <p class="leise">{e.text}</p>
+                        {@render punkt(schritt)}
+                      </div>
+                    {/if}
+                  </li>
+                {/if}
+              {/each}
+            </ul>
+          {/each}
         {:else if phase === "schritt" && schritt}
           <div class="schrittkopf">
             <Bildplatz kennung={`gruppe-${schritt.gruppe}`} groesse="3rem" />
@@ -514,33 +636,10 @@
               <h2>{schritt.titel}</h2>
               <p class="leise">{schritt.text}</p>
             </div>
-            {#if !vorschau && liste.some((e) => laesstSichSetzen(e.kennung) && empfehlung(e, anpassung, umgebung)?.art !== "text")}
-              <span class="platz"></span>
-              <Knopf art="still" onclick={alleEmpfehlungen}>Alle Empfehlungen übernehmen</Knopf>
-            {/if}
+            {@render sichtwahl()}
+            {@render alleKnopf()}
           </div>
-          {#if emp}
-            <div class="empfohlen" data-testid="empfohlen">
-              <Bildplatz kennung="empfohlen" groesse="2rem" />
-              <div>
-                <span class="abzeichen">Empfohlen{emp.anzeige ? `: ${emp.anzeige}` : ""}</span>
-                <p class="klein">{emp.warum}</p>
-              </div>
-              {#if !vorschau && emp.art !== "text" && laesstSichSetzen(schritt.kennung)}
-                <span class="platz"></span>
-                <Knopf art="still" onclick={uebernimm}>Empfehlung übernehmen</Knopf>
-              {/if}
-            </div>
-          {/if}
-          {#if anpassung.hinweise?.[schritt.kennung]}
-            <Hinweis art="info">{anpassung.hinweise[schritt.kennung]}</Hinweis>
-          {/if}
-          <!-- In der Vorschau lässt sich nichts ändern. -->
-          <div class="karten" inert={vorschau}>
-            {#key `${schritt.kennung} ${runde}`}
-              <EinrichtungSchritt karte={schritt.karte} />
-            {/key}
-          </div>
+          {@render punkt(schritt)}
         {:else if phase === "zusammenfassung"}
           <Karte titel="Zusammenfassung">
             <ul class="zusammenfassung">
@@ -549,7 +648,7 @@
                 <li>
                   <span><strong>{e.titel}</strong></span>
                   <span class="leise">{uebersprungen.includes(e.kennung) ? "Übersprungen" : (wert ?? "Eingerichtet")}</span>
-                  <Knopf art="still" onclick={() => zeige(i)}>Ändern</Knopf>
+                  <Knopf art="still" onclick={() => zeige(i, true)}>Ändern</Knopf>
                 </li>
               {/each}
             </ul>
@@ -601,12 +700,12 @@
         <Knopf art="still" onclick={() => (vorschau ? schliesse() : (fragtAbbruch = true))}>{vorschau ? "Vorschau schließen" : "Abbrechen"}</Knopf>
         <span class="platz"></span>
         {#if phase !== "stufe" || !(rolle === "spieler" && start.art !== "erst")}
-          {#if !(phase === "schritt" && stelle === 0 && !stufenlauf)}
+          {#if !(phase === "schritt" && (stelle === 0 || uebersicht) && !stufenlauf)}
             <Knopf onclick={zurueck}>Zurück</Knopf>
           {/if}
         {/if}
         {#if phase === "schritt"}
-          {#if !schritt?.pflicht}<Knopf art="still" onclick={ueberspringe}>Überspringen</Knopf>{/if}
+          {#if !schritt?.pflicht && !uebersicht}<Knopf art="still" onclick={ueberspringe}>Überspringen</Knopf>{/if}
           <Knopf art="haupt" onclick={weiter}>Weiter</Knopf>
         {:else if phase === "zusammenfassung"}
           <Knopf art="haupt" onclick={() => (phase = "fertig")}>Weiter</Knopf>
@@ -780,6 +879,87 @@
     font-size: var(--text-titel);
   }
   .schrittkopf p {
+    margin: 0;
+  }
+  .schrittkopf > .sichten {
+    display: flex;
+    flex: none;
+    max-width: 100%;
+  }
+  .sichten button {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    background: var(--flaeche-1);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-klein);
+    cursor: pointer;
+  }
+  .sichten button:not(:first-child) {
+    border-left: 0;
+  }
+  .sichten button[aria-pressed="true"] {
+    background: var(--verlauf-akzent);
+    color: var(--auf-akzent);
+    font-weight: 600;
+  }
+  .gruppe {
+    margin: 0;
+    font-size: var(--text-normal);
+  }
+  .punkte {
+    display: grid;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .punkte.klein {
+    grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr));
+  }
+  .punkte li {
+    min-width: 0;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-1);
+  }
+  .punkte li.auf {
+    grid-column: 1 / -1;
+    border-color: var(--akzent);
+  }
+  .punkt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-1) var(--abstand-3);
+    width: 100%;
+    min-height: var(--ziel);
+    padding: var(--abstand-2) var(--abstand-3);
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .punkte.klein li:not(.auf) {
+    display: flex;
+  }
+  .punkte.klein li:not(.auf) .punkt {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .aufgeklappt {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-3);
+    padding: 0 var(--abstand-3) var(--abstand-3);
+  }
+  .aufgeklappt > p {
     margin: 0;
   }
   .empfohlen {

@@ -231,6 +231,9 @@ pub struct Kurz {
     pub bildmitte: Option<Bildmitte>,
     pub stand: Option<String>,
     pub nur_spielleitung: bool,
+    /// Noch kein Spieler sieht ihn (0.5.8).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub verschlossen: bool,
     pub teils_geheim: bool,
     pub geaendert: Timestamp,
     pub beginn: Option<String>,
@@ -357,6 +360,7 @@ impl<'a> Wiki<'a> {
             bildmitte: e.bildmitte,
             stand: e.stand.clone(),
             nur_spielleitung: e.nur_spielleitung,
+            verschlossen: e.verschlossen,
             teils_geheim: e.teils_geheim,
             geaendert: e.geaendert,
             beginn: e.beginn.map(|d| self.jahr_im_kalender(&d, e.kalender.as_ref())),
@@ -718,6 +722,7 @@ impl<'a> Wiki<'a> {
             unter: k.unter.clone(),
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
+            verschlossen: k.sicht.nur_spielleiter(),
             bildmass: bild.as_ref().and_then(|b| bildmass(Path::new(b))),
             bild,
             bildmitte: verzeichnis::bildmitte(artikel),
@@ -1173,6 +1178,8 @@ pub struct Ansicht {
     pub unter: Option<String>,
     pub stand: Option<String>,
     pub nur_spielleitung: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub verschlossen: bool,
     pub bild: Option<String>,
     /// Breite und Höhe des Bildes. Fehlt, wenn es sich nicht lesen lässt.
     pub bildmass: Option<Bildmass>,

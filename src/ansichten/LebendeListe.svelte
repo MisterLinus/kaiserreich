@@ -2,6 +2,7 @@
   // Eine lebende Liste als Tabelle (Titel, Bild und gewählte Felder, nach
   // jeder Spalte sortierbar) oder als Aufzählung. Dient auch für die
   // Mitglieder von Familien und Organisationen.
+  import Geheimtruhe from "./Geheimtruhe.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { dateiUrl, type Feldwert, type Listenform, type Listenzeile } from "../lib/kern";
   import { artikelseite } from "../lib/wiki.svelte";
@@ -84,7 +85,7 @@
         <li class:ausser-zeit={!!z.artikel.zeithinweis} title={z.artikel.zeithinweis ?? undefined}>
           {#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}
           {@render verweis(z.artikel.kennung, z.artikel.titel)}
-          {#if z.artikel.nur_spielleitung}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+          <Geheimtruhe artikel={z.artikel} />{#if z.artikel.nur_spielleitung && !z.artikel.verschlossen}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
           {#each z.zellen as werte, i (i)}{#if werte.length > 0}<span class="leise klein">{` · ${text(werte)}`}</span>{/if}{/each}
         </li>
       {/each}
@@ -104,7 +105,7 @@
               <td class="titel">
                 <span class="bild" aria-hidden="true">{#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}</span>
                 {@render verweis(z.artikel.kennung, z.artikel.titel)}
-                {#if z.artikel.nur_spielleitung}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+                <Geheimtruhe artikel={z.artikel} />{#if z.artikel.nur_spielleitung && !z.artikel.verschlossen}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
               </td>
               {#each z.zellen as werte, i (i)}
                 <td>

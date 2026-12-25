@@ -3120,7 +3120,7 @@ mod tests {
                 let mut dienst = Dienst::default();
                 let welt = eins.d.lege_arbeitsbereich_an("Welt", crate::datenordner::Art::Welt).unwrap().angaben.id;
                 let ki = format!("ki-verwaltung/bereiche/{welt}");
-                let dateien = [format!("{ki}/auftraege/a.json"), format!("{ki}/protokoll/p.json"), format!("{ki}/bildangaben.json")];
+                let dateien = [format!("{ki}/auftraege/a.json"), format!("{ki}/protokoll/p.json"), format!("{ki}/bildangaben.json"), format!("{ki}/blickwinkel/b.json")];
                 for d in &dateien {
                     eins.schreibe(d, "{}");
                 }

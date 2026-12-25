@@ -40,6 +40,7 @@
   // Steckbrief. Ist der Platz knapp, rutschen die Spalten untereinander.
   // Der Lesemodus klappt Seitenleiste, Inhalt und Steckbrief ein, damit
   // der Text in die Breite geht.
+  import Geheimtruhe from "../ansichten/Geheimtruhe.svelte";
   import { bildbreite, bildlage, istQuadratisch } from "../lib/bildlage";
   import Bildansicht from "../ansichten/Bildansicht.svelte";
   import Datumsfenster from "../ansichten/Datumsfenster.svelte";
@@ -56,11 +57,13 @@
   import Hinweis from "../design/Hinweis.svelte";
   import Raetselhaken from "../ansichten/Raetselhaken.svelte";
   import Auftragsdialog from "../ansichten/ki/Auftragsdialog.svelte";
+  import Blickwinkel from "../ansichten/ki/Blickwinkel.svelte";
+  import FuerKiDialog from "../ansichten/FuerKiDialog.svelte";
   import KiExport from "../ansichten/KiExport.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Merkwahl from "../ansichten/Merkwahl.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
+  import { dateiUrl, fehlertext, ladeArtikelansicht, oeffneAdresse, type Absatzanzeige, type Ansicht, type Feldwert, type Kiwunsch, type Knoten, type Listenzeile, type Mitglied } from "../lib/kern";
   import {
     artikelseite,
     artikeltitel,
@@ -228,6 +231,10 @@
   /** Der Dialog „Neuer Stammbaum“ ist offen. */
   let baumAnlegen = $state(false);
   let kiauftrag = $state(false);
+  /** Womit der Auftragsdialog schon ausgefüllt ist. */
+  let kiwunsch = $state.raw<Partial<Kiwunsch>>({});
+  let fuerki = $state(false);
+  let blickwinkel = $state(false);
   /** Das Bild, das gerade groß zu sehen ist. */
   let grossbild = $state<{ pfad: string; titel: string; ausschnitt?: { x: number; y: number }; quadrat?: boolean } | null>(null);
 
@@ -604,10 +611,12 @@
                   <Raetselhaken {bereich} {kennung} offen={menueOffen} />
                 {/if}
                 {#if z.mitKi}
-                  <Knopf art="still" onclick={() => ((menueOffen = false), (kiauftrag = true))}>KI-Auftrag …</Knopf>
+                  <Knopf art="still" onclick={() => ((menueOffen = false), (kiwunsch = {}), (kiauftrag = true))}>KI-Auftrag …</Knopf>
+                  <Knopf art="still" onclick={() => ((menueOffen = false), (blickwinkel = true))}>Blickwinkel …</Knopf>
                   <!-- „Geheimes mitnehmen“ gilt nur für den Export darunter. -->
                   <hr />
                 {/if}
+                <Knopf art="still" onclick={() => ((menueOffen = false), (fuerki = true))}>Für KI zusammenstellen …</Knopf>
                 <KiExport {bereich} {kennung} beitraege={a.absaetze.some((x) => x.beitrag)} offen={menueOffen} onfertig={() => (menueOffen = false)} />
               </div>
             </details>
@@ -650,7 +659,7 @@
 
       <article class="text" style:font-size="calc(var(--text-normal) * var(--lesegrad))">
         <header class="titelkopf">
-          <h1 class="titelschrift">{a.titel}</h1>
+          <h1 class="titelschrift">{a.titel}<Geheimtruhe artikel={a} gross /></h1>
           {#if untertitel}<p class="untertitel">{untertitel}</p>{/if}
           {#if a.namen?.length}<p class="auch">Auch: {a.namen.join(", ")}</p>{/if}
           {#if a.zeithinweis}<p class="zeithinweis" role="note">Im gewählten Weltjahr gibt es dies nicht: {a.zeithinweis}</p>{/if}
@@ -866,7 +875,13 @@
     />
   {/if}
   {#if kiauftrag && z.mitKi}
-    <Auftragsdialog {bereich} wunsch={{ artikel: kennung }} artikeltitel={a?.titel} onschliessen={() => (kiauftrag = false)} />
+    <Auftragsdialog {bereich} wunsch={{ ...kiwunsch, artikel: kennung }} artikeltitel={a?.titel} onschliessen={() => (kiauftrag = false)} />
+  {/if}
+  {#if blickwinkel && a && z.mitKi}
+    <Blickwinkel {bereich} {kennung} titel={a.titel} onschliessen={() => (blickwinkel = false)} onauftrag={(w) => ((blickwinkel = false), (kiwunsch = w), (kiauftrag = true))} />
+  {/if}
+  {#if fuerki && a}
+    <FuerKiDialog {bereich} {kennung} titel={a.titel} onschliessen={() => (fuerki = false)} />
   {/if}
   {#if grossbild}
     <Bildansicht {bereich} pfad={grossbild.pfad} titel={grossbild.titel} ausschnitt={grossbild.ausschnitt ?? null} quadrat={grossbild.quadrat} onschliessen={() => (grossbild = null)} />

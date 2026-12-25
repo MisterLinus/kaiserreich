@@ -1,6 +1,7 @@
 <script lang="ts">
   // Artikel in einem Baustein, die nur gezeigt und nicht geordnet werden:
   // zuletzt gelesen und oft besucht (0.5.7), als Liste oder Kacheln.
+  import Geheimtruhe from "./Geheimtruhe.svelte";
   import type { Baustein, Kurz } from "../lib/kern";
   import { ladeOftGelesen, ladeZuletztGelesen } from "../lib/kern";
   import { begrenzt } from "../lib/bausteine";
@@ -36,7 +37,7 @@
 {:else}
   <ul>
     {#each gezeigt as a (a.kennung)}
-      <li><a href="#{artikelseite(bereich, a.kennung)}" onclick={(e) => gehe(a.kennung, e)} onauxclick={(e) => e.button === 1 && gehe(a.kennung, e)}>{a.titel}</a></li>
+      <li><a href="#{artikelseite(bereich, a.kennung)}" onclick={(e) => gehe(a.kennung, e)} onauxclick={(e) => e.button === 1 && gehe(a.kennung, e)}>{a.titel}</a><Geheimtruhe artikel={a} /></li>
     {/each}
   </ul>
 {/if}

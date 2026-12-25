@@ -22,6 +22,8 @@ export const LAGEN: Record<Kilage, { name: string; ereignis: Kiereignis | null; 
   eigener_artikel: { name: "Prüft den eigenen Artikel", ereignis: "gestartet", allgemeiner: "gestartet", besonders: true },
   dritte_ablehnung: { name: "Dritte Ablehnung in Folge", ereignis: "abgelehnt", allgemeiner: "abgelehnt", besonders: true },
   nach_mitternacht: { name: "Begrüßung nach Mitternacht", ereignis: null, allgemeiner: "begruessung", besonders: true },
+  // Nur beim „Blickwinkel“ (0.5.9): das Gesicht zu einem Urteil, kein Ereignis eines Auftrags.
+  bedenken: { name: "Bedenken beim Blickwinkel", ereignis: null, allgemeiner: "widerspruch", besonders: true },
 };
 export const LAGENLISTE = Object.keys(LAGEN) as Kilage[];
 /** Ab so vielen Widersprüchen in einem Bericht sind es viele. */

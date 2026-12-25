@@ -36,6 +36,7 @@
     loescheServerkonto,
     type Serverkonten,
     type Serverkonto,
+    ladeArchivkonten,
     ladeCloudkonten,
     type Spielercloud,
   } from "../lib/kern";
@@ -137,6 +138,14 @@
     if (s) tu(async () => void (await loescheServerkonto(s.kennung)), `„${nameVon(s)}“ ist vom Server gelöscht.`);
   }
 
+  /** Konten, für die schon ein Wiki auf dem Server liegt (0.5.8); `null`, solange das nicht bekannt ist. */
+  let mitWiki = $state<string[] | null>(null);
+  function ladeMitWiki() {
+    Promise.resolve(ladeArchivkonten())
+      .then((k) => (mitWiki = k ?? null))
+      .catch(() => {});
+  }
+
   async function ladeServer() {
     try {
       server = await ladeServerkonten();
@@ -144,6 +153,7 @@
     } catch (e) {
       serverProblem = fehlertext(e);
     }
+    ladeMitWiki();
     // Schritt 12e: Feed und Notizen der Spieler, erst gemerkt, dann frisch.
     Promise.resolve(ladeCloudkonten(false))
       .then((c) => {
@@ -186,6 +196,11 @@
     hoere<Serverkonten>("serverkonten", (n) => (server = n.inhalt))
       ?.then((loese) => (vorbei ? loese() : (ab2 = loese)))
       .catch(() => {});
+    let ab4: (() => void) | undefined;
+    // Nach dem Hochladen hat ein neues Konto sein Wiki.
+    hoere<{ laeuft: string | null }>("spielerarchiv", (n) => n.inhalt?.laeuft || ladeMitWiki())
+      ?.then((loese) => (vorbei ? loese() : (ab4 = loese)))
+      .catch(() => {});
     let ab3: (() => void) | undefined;
     hoere<Record<string, Spielercloud>>("cloudkonten", (n) => (cloud = n.inhalt))
       ?.then((loese) => (vorbei ? loese() : (ab3 = loese)))
@@ -195,6 +210,7 @@
       ab?.();
       ab2?.();
       ab3?.();
+      ab4?.();
     };
   });
 
@@ -421,6 +437,7 @@
                   {SERVERSTATUS[sk.status] ?? sk.status}
                   {#if sk.status === "wartet" && sk.einladung_bis}<br /><span class="klein leise">Link gilt bis {zeit(sk.einladung_bis)}</span>{/if}
                   {#if sk.geraete.length > 0}<br /><span class="klein leise">{sk.geraete.length} Gerät{sk.geraete.length === 1 ? "" : "e"}: {sk.geraete.map((g) => g.name).join(", ")}</span>{/if}
+                  {#if mitWiki && !mitWiki.includes(k.kennung)}<br /><span class="klein warnung" data-testid="ohne-wiki">Noch kein Wiki für dieses Konto. „Wiki für Spieler hochladen“ schickt es hin.</span>{/if}
                   {@const c = cloud[k.kennung]}
                   {#if c}<br /><span class="klein leise" data-testid="cloudstand">{c.aus ? "Cloud aus" : c.verschluesselt ? "Cloud an, verschlüsselt" : c.geaendert ? "Cloud an" : "Cloud noch leer"}</span>{/if}
                 {/if}
@@ -665,5 +682,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-1);
+  }
+  .warnung {
+    color: var(--warnung);
   }
 </style>

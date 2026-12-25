@@ -10,6 +10,7 @@
 //!     auftraege/<kennung>.json
 //!     protokoll/<kennung>.json
 //!     entscheidungen/<kennung>.json
+//!     blickwinkel/<kennung>.json
 //!     bildangaben.json
 //! ```
 //!
@@ -337,6 +338,13 @@ mod tests {
         let alle = lies_alle::<Zettel>(&auftraege).unwrap();
         assert_eq!((alle.werte, alle.unlesbar), (vec![zettel(1)], vec!["b.json".to_string(), "c.json".into()]));
         assert!(alle.bytes > 100);
+    }
+
+    #[test]
+    fn was_zur_verwaltung_gehoert_sieht_kein_spieler() {
+        for rel in ["ki-verwaltung/bereiche/bereich000001/blickwinkel/abc.json", "ki-verwaltung/bereiche/bereich000001/auftraege/abc.json", "ki-verwaltung/profile/x.json"] {
+            assert!(ist_verwaltung(rel), "{rel}");
+        }
     }
 
     #[test]

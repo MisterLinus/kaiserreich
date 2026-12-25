@@ -270,12 +270,12 @@ describe("Gegenwart in den Wiki-Einstellungen", () => {
     kern.speichereWikieinstellungen.mockRejectedValueOnce({ art: "kalender", meldung: "Diesen Tag gibt es im Kalender nicht." });
     render(MitSeite, { zustand: z, seite: "wikieinstellungen:bereich1" });
     const feld = (await screen.findByPlaceholderText("z. B. 22.3.1252")) as HTMLInputElement;
-    expect(feld.value).toBe("1252-03-22");
+    expect(feld.value).toBe("22.3.1252");
     feld.value = "45.3.1252";
     await fireEvent.change(feld);
-    await waitFor(() => expect(feld.value).toBe("1252-03-22"));
+    await waitFor(() => expect(feld.value).toBe("22.3.1252"));
     feld.value = "Unsinn";
     await fireEvent.change(feld);
-    expect(feld.value).toBe("1252-03-22");
+    expect(feld.value).toBe("22.3.1252");
   });
 });

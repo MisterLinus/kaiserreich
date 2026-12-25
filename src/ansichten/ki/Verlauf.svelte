@@ -10,6 +10,8 @@
   import { artikelseite, kiseite, stosseTextAn } from "../../lib/wiki.svelte";
   import { holeZustand } from "../../lib/zustand.svelte";
   import { zeitpunkt } from "../../testversion/texte";
+  import Profilkopf from "./Profilkopf.svelte";
+  import { Profilliste } from "./profilliste.svelte";
   import { geheZu, lausche, modellname } from "./texte";
   import Vergleich from "./Vergleich.svelte";
   import { beimZurueckkommen } from "./zurueck.svelte";
@@ -27,6 +29,8 @@
   let antwort = $state.raw<{ id: string; a: Exclude<Kiruecknahme, { art: "zurueckgenommen" }> } | null>(null);
   let zeilenfehler = $state.raw<{ id: string; text: string } | null>(null);
   let runde = 0;
+  const profile = new Profilliste();
+  untrack(() => void profile.lade());
 
   async function lade(b: string) {
     const meine = ++runde;
@@ -64,7 +68,7 @@
     });
   });
   // Wer aus dem Editor in diesen Tab zurückkommt, sieht den neuen Stand.
-  beimZurueckkommen(() => void lade(bereich));
+  beimZurueckkommen(() => (void lade(bereich), void profile.lade()));
 
   let liste = $state<HTMLElement>();
   /** Der gedrückte Knopf ist weg. Wer schon woanders ist, bleibt dort. */
@@ -142,6 +146,7 @@
       {@const offen = antwort?.id === e.id ? antwort.a : null}
       <li data-eintrag={e.id} tabindex="-1">
         <div class="reihe">
+          <Profilkopf von={profile.genannt(e.profil_name)} />
           <strong><a href="#{artikelseite(bereich, e.artikel)}" data-artikel={e.artikel} onclick={(ev) => geheZu(z, bereich, e.artikel, ev, e.absatz)}>{e.titel}</a></strong>
           <span class="marke">{stand(e)}</span>
           {#if !e.zurueckgenommen && e.lage !== "nicht_geschehen" && !offen}

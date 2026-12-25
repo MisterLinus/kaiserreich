@@ -10,7 +10,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Freigabewahl from "../design/Freigabewahl.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, kalenderAusDatei, ladeKalender, speichereKalender, waehleBild, type Betroffen, type Bezug, type Fest, type Freigabe, type Kalenderregeln, type Mond } from "../lib/kern";
+  import { fehlertext, kalenderAusDatei, ladeFesttermine, ladeKalender, speichereKalender, waehleBild, type Betroffen, type Bezug, type Fest, type Festtermin, type Freigabe, type Kalenderregeln, type Mond } from "../lib/kern";
   import { MONATSFARBEN, monatsfarbe, ohneMonat } from "../lib/kalenderansicht";
   import Mondzeichen from "../ansichten/Mondzeichen.svelte";
   import { artikelseite, ladeUebersicht } from "../lib/wiki.svelte";
@@ -60,6 +60,8 @@
   let vorher = $state<{ name: string; regeln: Kalenderregeln } | null>(null);
   /** Der Kalender, wie er in der Datei stand, als dieses Formular ihn zuletzt sah. */
   let gesehen = "";
+  /** Dasselbe, wie dieses Formular es schreiben würde. */
+  let gesehenRegeln = $state("");
   const stand = (k: { name: string; regeln: Kalenderregeln }) => JSON.stringify([k.name, k.regeln]);
 
   const text = (w: unknown) => (w === null || w === undefined ? "" : String(w));
@@ -144,6 +146,7 @@
       const b = await ladeKalender(bereich, kennung);
       f = ausRegeln(b.name, b.regeln);
       gesehen = stand(b);
+      gesehenRegeln = JSON.stringify([f.name, alsRegeln(f)]);
       andere = b.andere;
       nutzer = b.nutzer;
     } catch (e) {
@@ -153,6 +156,28 @@
   $effect(() => {
     lade();
   });
+
+  /** Was gerade im Formular steht und noch nicht gespeichert ist. */
+  const ungespeichert = $derived(!!f && !!gesehenRegeln && JSON.stringify([f.name, alsRegeln(f)]) !== gesehenRegeln);
+
+  /** Zu jedem Fest, das einen Namen hat, sein nächstes Mal, der Reihe nach. */
+  let termine = $state.raw<Festtermin[]>([]);
+  let terminrunde = 0;
+  $effect(() => {
+    if (!f) return;
+    const regeln = alsRegeln(f);
+    const meine = ++terminrunde;
+    if (!regeln.feste?.length) return void (termine = []);
+    // Halb getippte Jahre liest der Kern nicht, dann steht dort nichts.
+    const uhr = setTimeout(() => {
+      ladeFesttermine(bereich, kennung, regeln)
+        .then((t) => meine === terminrunde && (termine = t ?? []))
+        .catch(() => meine === terminrunde && (termine = []));
+    }, 250);
+    return () => clearTimeout(uhr);
+  });
+  /** Ohne Namen zählt ein Fest noch nicht mit. */
+  const termin = (i: number) => (f?.feste[i].name.trim() ? termine[f.feste.slice(0, i).filter((x) => x.name.trim()).length] : undefined);
 
   // ---------- Einen Monat entfernen ----------
 
@@ -217,6 +242,7 @@
         fehler = "Der Kalender wurde inzwischen anderswo geändert. Gespeichert ist noch nichts. Speicherst du jetzt noch einmal, ersetzen deine Angaben den neuen Stand.";
         return;
       }
+      const geschrieben = JSON.stringify([f.name, alsRegeln(f)]);
       const r = await speichereKalender(bereich, kennung, f.name, alsRegeln(f), erzwingen);
       if (!r.gespeichert) {
         betroffen = r.betroffen;
@@ -224,6 +250,7 @@
       }
       betroffen = null;
       gesehen = stand(await ladeKalender(bereich, kennung));
+      gesehenRegeln = geschrieben;
       vorher = { name: alt.name, regeln: alt.regeln };
       meldung = r.betroffen.length ? `Gespeichert. ${r.betroffen.length === 1 ? "Ein Datum passt" : `${r.betroffen.length} Daten passen`} jetzt nicht zum Kalender; die Dateien sind unverändert.` : "Gespeichert.";
       ladeUebersicht(bereich).catch(() => {});
@@ -245,6 +272,7 @@
       }
       await speichereKalender(bereich, kennung, vorher.name, vorher.regeln, true);
       f = ausRegeln(vorher.name, vorher.regeln);
+      gesehenRegeln = JSON.stringify([f.name, alsRegeln(f)]);
       vorher = null;
       gesehen = stand(await ladeKalender(bereich, kennung));
       meldung = "Der vorige Stand ist wieder da.";
@@ -483,9 +511,14 @@
           <Schalter beschriftung="Nur Spielleitung" bind:an={x.nur_spielleitung} />
           <Freigabewahl geheim={x.nur_spielleitung} bind:freigabe={x.freigabe} beschriftung="Das Fest trotzdem sehen" />
           <Knopf art="still" onclick={() => f!.feste.splice(i, 1)}>Entfernen</Knopf>
+          {#if termin(i)}
+            {@const t = termin(i)!}
+            <span class="klein naechstes">{t.laeuft ? `läuft gerade, ${t.jahr}` : t.jahr ? `nächstes Mal ${t.jahr}` : t.vorbei ? "war schon zum letzten Mal" : ""}</span>
+          {/if}
         </div>
       {/each}
       <div><Knopf art="still" onclick={() => f!.feste.push({ name: "", monat: 1, tag: 1, tage: 1, alle_jahre: 1, ab: "", bis: "", nur_spielleitung: false, freigabe: null })}>Fest hinzufügen</Knopf></div>
+      {#if ungespeichert}<p class="klein" role="status">Noch nicht gespeichert. Im Kalender stehen deine Änderungen erst nach „Speichern“ oben auf dieser Seite.</p>{/if}
     </Karte>
   </div>
 

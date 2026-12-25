@@ -176,7 +176,8 @@ describe("Posteingang", () => {
     await klick("Abbrechen");
     await fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Verwerfen" }));
     expect(screen.queryByRole("group", { name: "Eintrag für das Archiv" })).toBeNull();
-    screen.getByText("Fund erledigt");
+    // Ohne Formular bleibt davon eine Zeile (0.5.8).
+    screen.getByRole("button", { name: "Baujahr Vorschlag angenommen", expanded: false });
   });
 
   it("behält eine angefangene Entscheidung zum Vorschlag, wenn der ganze Fund abgelehnt wird", async () => {
@@ -306,7 +307,7 @@ describe("Ablehnen mit Entscheidung", () => {
     expect(kern.setzeKibescheid).toHaveBeenCalledExactlyOnceWith(B, punkt, "beabsichtigt", {
       id: null, thema: "Baujahr", entscheidung: "Das ist beabsichtigt: Zwei Angaben zu Baujahr.", begruendung: "", weltjahr: null, artikel: ["muehle0001", "bach000001"], status: "gilt", sicht: "spielleiter", aus: punkt,
     });
-    await screen.findByText("Abgelehnt: Das ist beabsichtigt");
+    await fireEvent.click(await screen.findByRole("button", { name: "Baujahr Abgelehnt: Das ist beabsichtigt" }));
     expect(angefangene.size).toBe(0);
     expect(z.notiz).toBe("Die Entscheidung steht im Archiv.");
     await klick("Zum Archiv");
@@ -435,6 +436,7 @@ describe("Ablehnen mit Entscheidung", () => {
   it("sagt beim Wiederöffnen, dass die Entscheidung weiter gilt", async () => {
     const { z } = await bericht(fund(1, "Baujahr", { bescheid: "beabsichtigt" }));
     vi.mocked(kern.setzeKibescheid).mockResolvedValue(ansicht("akte00001", [fund(1, "Baujahr")]));
+    await klick("Baujahr Abgelehnt: Das ist beabsichtigt");
     await klick(`${F} wieder öffnen`);
     await waitFor(() => knopf(`${F} ablehnen`));
     expect(z.notiz).toBe("Wieder offen. Die Entscheidung im Archiv gilt weiter.");

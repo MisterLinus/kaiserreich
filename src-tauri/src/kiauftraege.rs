@@ -95,6 +95,8 @@ pub(crate) struct Laufend {
     bereich: String,
     art: Option<Art>,
     titel: String,
+    /// Welches Profil ihn bearbeitet, für den Kopf daneben (0.5.8).
+    profil: Option<String>,
     /// Siehe [`auszug`].
     auszug: Option<String>,
     stufe: Laufstufe,
@@ -555,6 +557,7 @@ fn beginne(zustand: &Zustand, ort: &Kiplatz, wunsch: &Wunsch, abdruck: &str) -> 
         bereich: wunsch.bereich.to_string(),
         art: Some(wunsch.art),
         titel: titel_von(&plan.akte),
+        profil: Some(plan.akte.wunsch.profil.clone()),
         auszug: auszug(&plan.akte.wunsch),
         stufe: Laufstufe::Wartet,
         abbruch: abbruch.clone(),
@@ -1170,7 +1173,7 @@ fn miss(
 ) -> Result<Messergebnis, Fehler> {
     let t = ort.nur_im_test()?;
     let abbruch = Arc::new(AtomicBool::new(false));
-    if !zustand.ki.trage_ein(Laufend { id: MESSUNG.into(), bereich: String::new(), art: None, titel: "Messung".into(), auszug: None, stufe: Laufstufe::Wartet, abbruch: abbruch.clone() }) {
+    if !zustand.ki.trage_ein(Laufend { id: MESSUNG.into(), bereich: String::new(), art: None, titel: "Messung".into(), profil: None, auszug: None, stufe: Laufstufe::Wartet, abbruch: abbruch.clone() }) {
         return abgewiesen("Es läuft schon eine Messung.");
     }
     let platz = Platz::neu(&zustand.ki, MESSUNG, "", None, sage);
@@ -1254,6 +1257,13 @@ pub(crate) async fn ki_messstand(app: AppHandle) -> Result<Messstand, Fehler> {
     .await
 }
 
+#[path = "kiblickwinkel.rs"]
+pub(crate) mod blickwinkel;
+
+#[cfg(test)]
+#[path = "kiblickwinkelprobe_tests.rs"]
+mod blickwinkelprobe;
+
 /// Zwei Geräte und ein echter Dienst: Abgleich, Sicherung und Zähler zugleich.
 #[cfg(all(test, not(feature = "testversion")))]
 #[path = "zwei_geraete_tests.rs"]
@@ -1272,24 +1282,24 @@ pub(crate) mod tests {
     use std::sync::mpsc;
     use std::time::Instant;
 
-    const MUEHLE: &str = "muehle0001";
-    const WORT: &str = "Glimmerfurt";
+    pub(crate) const MUEHLE: &str = "muehle0001";
+    pub(crate) const WORT: &str = "Glimmerfurt";
     const JA: Ja = Ja { text: None, bestaetigt: &[], neuigkeit: false };
 
-    struct Aufbau {
+    pub(crate) struct Aufbau {
         _tmp: tempfile::TempDir,
-        zustand: Zustand,
-        t: Kiplatz,
-        bereich: Kennung,
-        artikel: PathBuf,
+        pub(crate) zustand: Zustand,
+        pub(crate) t: Kiplatz,
+        pub(crate) bereich: Kennung,
+        pub(crate) artikel: PathBuf,
     }
 
     /// Tut so, als liefe gerade ein Auftrag.
     pub(crate) fn trage_probe_ein(zustand: &Zustand) {
-        assert!(zustand.ki.trage_ein(Laufend { id: "probe".into(), bereich: String::new(), art: None, titel: String::new(), auszug: None, stufe: Laufstufe::Wartet, abbruch: Default::default() }));
+        assert!(zustand.ki.trage_ein(Laufend { id: "probe".into(), bereich: String::new(), art: None, titel: String::new(), profil: None, auszug: None, stufe: Laufstufe::Wartet, abbruch: Default::default() }));
     }
 
-    fn schreibe_artikel(ordner: &Path, id: &str, titel: &str, text: &str) {
+    pub(crate) fn schreibe_artikel(ordner: &Path, id: &str, titel: &str, text: &str) {
         std::fs::create_dir_all(ordner).unwrap();
         let inhalt = format!("---\nkaiserreich: 1\nid: {id}\ntitel: {titel}\ntyp: welt\nsicht: alle\nerstellt: \"2026-01-01T00:00:00Z\"\ngeaendert: \"2026-01-02T00:00:00Z\"\n---\n\n{text}\n");
         std::fs::write(ordner.join(format!("{id}.md")), inhalt).unwrap();
@@ -1301,7 +1311,7 @@ pub(crate) mod tests {
     }
 
     /// In beiden Fassungen: Testversion und gewöhnliche App.
-    fn beide() -> [Aufbau; 2] {
+    pub(crate) fn beide() -> [Aufbau; 2] {
         [aufbau_in(true), aufbau_in(false)]
     }
 
@@ -1346,7 +1356,7 @@ pub(crate) mod tests {
             self.zustand.ki.alle().into_iter().find(|l| l.id == id).map(|l| l.stufe)
         }
 
-        fn protokoll(&self) -> String {
+        pub(crate) fn protokoll(&self) -> String {
             fn sammle(ordner: &Path, aus: &mut String) {
                 for e in std::fs::read_dir(ordner).into_iter().flatten().flatten() {
                     if e.path().is_dir() { sammle(&e.path(), aus) } else { *aus += &String::from_utf8_lossy(&std::fs::read(e.path()).unwrap()) }
@@ -1482,7 +1492,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn grund<T>(e: Result<T, Fehler>) -> String {
+    pub(crate) fn grund<T>(e: Result<T, Fehler>) -> String {
         e.err().map(|f| f.to_string()).unwrap_or_default()
     }
 

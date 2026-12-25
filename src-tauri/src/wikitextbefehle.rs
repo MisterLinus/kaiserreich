@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 
 use kaiserreich_kern::datenordner::{Arbeitsbereich, Datenordner};
 use kaiserreich_kern::wiki::Verzeichnis;
+use kaiserreich_kern::wikitexte::zusammen::{Bestand, GRENZE, Uebersicht};
 use kaiserreich_kern::wikitexte::{self, Schreiber};
 use kaiserreich_kern::{Fehler, ablage, platte, raetsel};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::{Zustand, melde, sperre};
 
@@ -315,6 +317,52 @@ pub(crate) struct Ausgeschaltet {
 pub(crate) async fn wikitexte_ausschalten(zustand: State<'_, Zustand>) -> Result<Ausgeschaltet, Fehler> {
     let eigene_dateien = schalte_aus(&zustand)?;
     Ok(Ausgeschaltet { stand: stand(&zustand)?, eigene_dateien })
+}
+
+// ---------- „Für KI zusammenstellen“ (0.5.8) ----------
+
+/// Die Datei zu diesen Kernartikeln, immer aus dem ganzen Wiki und auch ohne
+/// den Ordner „Wiki-Texte“.
+fn stelle_zusammen(zustand: &Zustand, id: &str, kern: &[String], auftrag: &str) -> Result<(String, Uebersicht), Fehler> {
+    let bereich = darf(zustand).ok_or(Fehler::NurSpielleitung)?.arbeitsbereich(id)?;
+    let texte = wikitexte::texte(&bereich, &ganz(zustand, &bereich)?)?;
+    Bestand::neu(&texte).zusammenstellung(kern, auftrag, GRENZE).ok_or_else(|| Fehler::ArtikelFehlt(kern.first().cloned().unwrap_or_default()))
+}
+
+/// Sie enthält auch Geheimes: nie in den Datenordner, der mit Abgleich und
+/// Sicherung reist, und nie zwischen die Dateien der App.
+fn pruefe_ziel(zustand: &Zustand, ziel: &Path) -> Result<(), Fehler> {
+    let daten = darf(zustand).ok_or(Fehler::NurSpielleitung)?;
+    let mut verboten = vec![daten.wurzel.clone()];
+    verboten.extend(wikitexte::ordner_neben(&daten.wurzel).ok());
+    verboten.extend(zettel(zustand, &daten).map(|z| z.ordner));
+    for o in verboten {
+        if platte::liegt_in(ziel, &o).map_err(|e| abgelehnt(&format!("Der Ort lässt sich nicht prüfen: {e}")))? {
+            return Err(abgelehnt("Bitte wähle einen Ort außerhalb des Datenordners und des Ordners „Wiki-Texte“."));
+        }
+    }
+    Ok(())
+}
+
+/// Was hineinkäme. Geschrieben wird noch nichts.
+#[tauri::command]
+pub(crate) async fn ki_zusammenstellung(zustand: State<'_, Zustand>, id: String, kern: Vec<String>, auftrag: String) -> Result<Uebersicht, Fehler> {
+    Ok(stelle_zusammen(&zustand, &id, &kern, &auftrag)?.1)
+}
+
+/// Fragt nach dem Ort und schreibt die Datei. Liefert den Pfad oder nichts,
+/// wenn der Dialog abgebrochen wurde.
+#[tauri::command]
+pub(crate) async fn ki_zusammenstellung_sichern(app: AppHandle, zustand: State<'_, Zustand>, id: String, kern: Vec<String>, auftrag: String) -> Result<Option<String>, Fehler> {
+    let (text, u) = stelle_zusammen(&zustand, &id, &kern, &auftrag)?;
+    let titel = u.kern.first().or(u.ausgelassen.first()).cloned().unwrap_or_default();
+    let name = format!("Für KI - {}.md", kaiserreich_kern::dateiname::dateiname(&titel));
+    let Some(ziel) = app.dialog().file().set_title("Für KI speichern").set_file_name(&name).add_filter("Markdown", &["md"]).blocking_save_file().and_then(|w| w.into_path().ok()) else {
+        return Ok(None);
+    };
+    pruefe_ziel(&zustand, &ziel)?;
+    platte::write(&ziel, text).map_err(|quelle| Fehler::Datei { pfad: ziel.clone(), quelle })?;
+    Ok(Some(ziel.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]

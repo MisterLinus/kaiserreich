@@ -70,14 +70,37 @@ export function istMarkdown(text: string): boolean {
   return text.split(/\r?\n/).some((z) => UEBERSCHRIFT.test(z) || LINIE.test(z) || LISTENZEILE.test(z) || /\*\*[^*\n]+\*\*/.test(z) || ZAUN.test(z));
 }
 
+/** Längste Zeile, die noch als Vers gilt. Von Hand umbrochener Fließtext ist länger. */
+const VERSLAENGE = 60;
+
+/**
+ * Hält kurze Zeilen beisammen und getrennt (0.5.8): Ein Gedicht behält beim
+ * Einfügen seine Zeilen, jede endet mit „\\“, die letzte nicht.
+ */
+function versbloecke(text: string): string {
+  let zaun = false;
+  return text
+    .split(/\n{2,}/)
+    .map((block) => {
+      const zeilen = block.split("\n");
+      const imCode = zaun || zeilen.some((z) => ZAUN.test(z));
+      if (zeilen.filter((z) => ZAUN.test(z)).length % 2) zaun = !zaun;
+      const schlicht = (z: string) => z.length <= VERSLAENGE && !/^\s*[|>]/.test(z) && !z.endsWith("\\") && !UEBERSCHRIFT.test(z) && !LINIE.test(z) && !LISTENZEILE.test(z);
+      return !imCode && zeilen.length > 1 && zeilen.every(schlicht) ? zeilen.map((z) => z.trim()).join("\\\n") : block;
+    })
+    .join("\n\n");
+}
+
 /**
  * Bringt eingefügten reinen Text in Absätze: Überschriften und Trennlinien
  * stehen für sich, und hat der Text gar keine Leerzeilen, wird jede Zeile ein
- * Absatz (zusammenhängende Listen und Codeblöcke bleiben beisammen).
+ * Absatz (zusammenhängende Listen und Codeblöcke bleiben beisammen). Ab drei
+ * durchweg kurzen Zeilen ist es ein Gedicht und bleibt ein Absatz.
  */
 export function ordneAbsaetze(text: string): string {
   const zeilen = glaette(text).split("\n");
-  const ohneLeerzeilen = !zeilen.some((z) => z === "");
+  const gedicht = zeilen.length > 2 && versbloecke(zeilen.join("\n")) !== zeilen.join("\n");
+  const ohneLeerzeilen = !gedicht && !zeilen.some((z) => z === "");
   const aus: string[] = [];
   let zaun: string | null = null;
   const leer = () => {
@@ -107,7 +130,7 @@ export function ordneAbsaetze(text: string): string {
     if (vorher !== "" && (fuerSich || vorherFuerSich || (ohneLeerzeilen && !listeWeiter))) leer();
     aus.push(zeile);
   }
-  return aus.join("\n").trim();
+  return versbloecke(aus.join("\n").trim());
 }
 
 /** Wandelt eingefügten reinen Text für den Editor um: Absätze, Kanka-Verweise. */

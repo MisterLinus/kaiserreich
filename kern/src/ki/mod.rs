@@ -14,6 +14,7 @@ pub mod akte;
 pub mod annahme;
 pub mod auswertung;
 pub mod bildangaben;
+pub mod blickwinkel;
 pub mod claude;
 pub mod entscheidungen;
 pub mod figurdatei;
@@ -57,6 +58,9 @@ pub struct Auftrag {
     pub gruendlichkeit: Gruendlichkeit,
     /// So lang darf die Antwort höchstens werden, samt Nachdenken, in Token.
     pub laengste_antwort: u64,
+    /// Gleich danach fragt jemand noch einmal zu demselben Material: Claude soll
+    /// es kurz behalten. Das erste Mal kostet etwas mehr, jedes weitere viel weniger.
+    pub merken: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +356,7 @@ pub fn testfrage(modell: &str) -> Option<Auftrag> {
         bilder: Vec::new(),
         form: None,
         gruendlichkeit: Gruendlichkeit::Niedrig,
+        merken: false,
         laengste_antwort,
     })
 }

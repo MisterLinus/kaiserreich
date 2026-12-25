@@ -9,6 +9,7 @@
   import { fehlertext, ladeKientscheidungen, setzeKibescheid, type Kiaktenansicht, type Kibescheid, type Kientwurf, type Kipunkt } from "../../lib/kern";
   import { kiseite } from "../../lib/wiki.svelte";
   import { holeZustand } from "../../lib/zustand.svelte";
+  import { WORT } from "./texte";
   import Entscheidungsformular, { Angefangen, angefangene, punktschluessel, type Artikelname } from "./Entscheidungsformular.svelte";
 
   let { bereich, punkt, bescheid, wozu, vorlage, ganz = false, gesperrt = false, onansicht, vorne }: {
@@ -36,7 +37,6 @@
     ["nicht_wichtig", "Nicht wichtig"],
     ["entschieden", "Als endgültige Entscheidung speichern"],
   ];
-  const WORT: Partial<Record<Kibescheid, string>> = { ...Object.fromEntries(GRUENDE), entschieden: "Als endgültige Entscheidung gespeichert" };
   const insArchiv = (b: Kibescheid) => b === "beabsichtigt" || b === "entschieden";
   const archiv = $derived(kiseite(bereich, "entscheidungen"));
 

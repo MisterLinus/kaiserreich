@@ -17,7 +17,10 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      # Fest, damit eine neue Rust-Version die Tests nicht von heute auf morgen bricht.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npm run check

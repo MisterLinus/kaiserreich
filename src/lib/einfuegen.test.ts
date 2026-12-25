@@ -65,7 +65,7 @@ describe("Einfügen mit Aufbau (Schritt 12d+)", () => {
 
   it("ohne jede Leerzeile wird jede Zeile ein Absatz, Listen bleiben beisammen", () => {
     expect(absaetze("Erster Absatz.\nZweiter Absatz.\n- eins\n- zwei\nDritter.")).toEqual(["Erster Absatz.", "Zweiter Absatz.", "- eins\n- zwei", "Dritter."]);
-    expect(absaetze("Zeile eins\nZeile zwei\n\nNeuer Absatz"), "mit Leerzeilen bleiben einfache Umbrüche im Absatz").toEqual(["Zeile eins\nZeile zwei", "Neuer Absatz"]);
+    expect(absaetze("Zeile eins\nZeile zwei\n\nNeuer Absatz"), "mit Leerzeilen bleiben einfache Umbrüche im Absatz, kurze Zeilen getrennt (0.5.8)").toEqual(["Zeile eins\\\nZeile zwei", "Neuer Absatz"]);
   });
 
   it("wandelt die formatierte Fassung aus der Chat-Ansicht um", () => {

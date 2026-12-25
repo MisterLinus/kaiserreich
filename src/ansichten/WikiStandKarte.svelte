@@ -34,7 +34,14 @@
     meldung = null;
     try {
       const e = await gleicheWikiAb();
-      if (!e) meldung = { art: "info", text: "Du hast schon den neuesten Stand." };
+      if (!e) {
+        // „Nichts geladen“ kann vieles heißen; die Lage sagt, was.
+        const l = await ladeArchivlage();
+        lage = l;
+        if (l.laeuft) meldung = { art: "info", text: "Deine App lädt gerade schon." };
+        else if (!l.zuletzt) meldung = { art: "info", text: "Deine App ist gerade nicht mit dem Server verbunden. Sie versucht es von selbst weiter." };
+        else if (!l.ohne_stand) meldung = { art: "info", text: "Du hast schon den neuesten Stand." };
+      }
       else {
         const teile = [e.neu ? `${e.neu} neu` : "", e.geaendert ? `${e.geaendert} geändert` : "", e.entfernt ? `${e.entfernt} entfernt` : ""].filter(Boolean);
         meldung = { art: "erfolg", text: teile.length ? `Neuer Stand geladen: ${teile.join(", ")}.` : "Neuer Stand geladen." };
@@ -51,6 +58,11 @@
   <p class="leise">Deine App holt neue Inhalte selbst vom Server. Ohne Verbindung kannst du alles lesen, was schon da ist.</p>
   {#if meldung}
     <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
+  {:else if lage?.ohne_stand && !lage.laeuft}
+    <Hinweis art="warnung">
+      Für dich liegt noch kein Wiki auf dem Server. Bitte die Spielleitung, es zu senden: bei „Spielerkonten“ mit „Wiki für Spieler hochladen“ oder „Änderungen senden“.
+      Danach holt deine App es von selbst.
+    </Hinweis>
   {:else if lage?.problem}
     <Hinweis art="warnung">{lage.problem}</Hinweis>
   {/if}

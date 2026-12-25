@@ -4,6 +4,7 @@
   // wählen, Enter öffnet den gewählten Treffer, Strg+Enter in neuem Tab.
   // Daneben führt „Suche mit Filtern“ zur vollen Suchseite. Darunter wählt ein
   // Schalter „Nur Titel“ oder „Titel und Text“; die Wahl gilt überall.
+  import Geheimtruhe from "./Geheimtruhe.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { ladeZuletztGelesen, LEERE_SUCHE, sucheImWiki, type Kurz, type Suchtreffer } from "../lib/kern";
@@ -152,7 +153,7 @@
           onclick={(e) => oeffne(t, e.ctrlKey)}
           onmouseenter={() => (gewaehlt = i)}
         >
-          <span class="titel">{t.artikel.titel}</span>
+          <span class="titel">{t.artikel.titel}<Geheimtruhe artikel={t.artikel} /></span>
           {#if t.kategorie}<span class="ort">{t.kategorie}{t.artikel.unter ? ` › ${t.artikel.unter}` : ""}</span>{/if}
           {#if t.artikel.nur_spielleitung || ("im_titel" in t && !t.im_titel && (t as Suchtreffer).ausschnitt_geheim)}
             <span class="geheim"><Zeichen name="schloss" /> Nur Spielleitung</span>

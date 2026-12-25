@@ -58,6 +58,9 @@ fn nachrichten(a: &Auftrag) -> Value {
         material.extend([block(format!("Bild {}", i + 1)), bildblock(b)]);
     }
     let mut antwort = vec![json!({ "type": "tool_result", "tool_use_id": WERKZEUGRUF, "content": material })];
+    if a.merken {
+        antwort[0]["cache_control"] = json!({ "type": "ephemeral" });
+    }
     if !a.text.is_empty() {
         antwort.push(block(a.text.clone()));
     }
@@ -262,6 +265,7 @@ mod tests {
             material: vec![material("messausrufer1", "Pell Straub", BEFEHL), material("messorden0001", "Stille Glocke", "Der Orden schweigt.")],
             form: Some(Form { name: "befunde", schema: json!({ "type": "object" }) }),
             gruendlichkeit: Gruendlichkeit::Mittel,
+            merken: false,
             laengste_antwort: 8000,
             ..testfrage("claude-sonnet-5-6").unwrap()
         }

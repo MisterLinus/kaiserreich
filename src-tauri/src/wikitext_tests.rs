@@ -117,3 +117,25 @@ fn der_schalter_gehoert_zu_diesem_pc_und_nichts_davon_liegt_im_datenordner() {
     assert!(schalte_ein(&a.z).unwrap_err().to_string().contains("nicht von der App"));
     assert!(!stand(&a.z).unwrap().an && namen(&a.texte()) == ["Meins.txt"]);
 }
+
+#[test]
+fn fuer_ki_stellt_nur_die_spielleitung_zusammen_und_nie_in_den_datenordner() {
+    let a = starte();
+    a.speichere("Alba.md", "Alba", true);
+    a.speichere("Benno.md", "Benno", false);
+    let id = a.bereich.angaben.id.als_str().to_string();
+    let v = ganz(&a.z, &a.bereich).unwrap();
+    let alba = v.eintraege().find(|e| e.titel == "Alba").unwrap().kennung.als_str().to_string();
+    // Auch ohne den Ordner „Wiki-Texte“ und in der Testansicht als Spieler.
+    *sperre(&a.z.betrachter) = Betrachter::Zuschauer;
+    let (text, u) = stelle_zusammen(&a.z, &id, std::slice::from_ref(&alba), "").unwrap();
+    assert!(text.contains("===== Alba (GEHEIM)") && u.geheim && u.kern == ["Alba"], "{text}");
+    assert!(!a.texte().exists());
+    assert!(stelle_zusammen(&a.z, &id, &["gibtsnicht".into()], "").is_err());
+    let ort = a.tmp.path();
+    assert!(pruefe_ziel(&a.z, &ort.join("Für KI.md")).is_ok());
+    assert!(pruefe_ziel(&a.z, &a.daten.wurzel.join("Für KI.md")).is_err() && pruefe_ziel(&a.z, &ort.join("Wiki-Texte/Für KI.md")).is_err());
+    let gemerkt = sperre(&a.z.anmeldung).take();
+    assert!(stelle_zusammen(&a.z, &id, &[alba], "").is_err() && pruefe_ziel(&a.z, &ort.join("x.md")).is_err());
+    *sperre(&a.z.anmeldung) = gemerkt;
+}

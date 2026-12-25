@@ -66,12 +66,16 @@ async function bericht(a = ansicht()) {
   vi.mocked(kern.ladeKiakte).mockResolvedValue(a);
   const z = zustand();
   const { container } = render(MitSeite, { zustand: z, seite: kiseite(B, `bericht-${A}`) });
+  await screen.findByRole("heading", { level: 3 });
+  if (!screen.queryByRole("region", { name: "Vorschlag für Mühle" })) await fireEvent.click(screen.getByRole("button", { expanded: false, name: /^Baujahr / }));
   await screen.findByRole("region", { name: "Vorschlag für Mühle" });
   return { z, container };
 }
 const V = "Vorschlag für „Mühle“";
 const knopf = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 const klick = (name: string | RegExp) => fireEvent.click(knopf(name));
+/** Ein erledigter Fund ist eine Zeile (0.5.8). Erst aufgeklappt zeigt er wieder alles. */
+const klappeAuf = async (ausgang: string) => fireEvent.click(await screen.findByRole("button", { name: `Baujahr ${ausgang}`, expanded: false }));
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -93,7 +97,8 @@ describe("Annehmen", () => {
     expect(screen.getByRole<HTMLInputElement>("switch", { name: /Als Neuigkeit für die Spieler zeigen/ }).checked).toBe(false);
     await klick(`${V} annehmen`);
     expect(kern.nimmKivorschlagAn).toHaveBeenCalledExactlyOnceWith(B, A, 1, null, [], false);
-    await screen.findByText("Angenommen");
+    await klappeAuf("Vorschlag angenommen");
+    screen.getByText("Angenommen");
     expect(screen.queryByRole("button", { name: `${V} annehmen` })).toBeNull();
     expect(z.notiz).toBe("Angenommen. „Mühle“ ist geändert.");
     z.notizZiel!.tu();
@@ -386,9 +391,9 @@ describe("Nach dem Annehmen", () => {
     const vorher = textstaende[`${B}:muehle0001`] ?? 0;
     vi.mocked(kern.ladeKiakte).mockResolvedValue(ansicht(undefined, "angenommen"));
     await klick(`${V} annehmen`);
-    await screen.findByText("Angenommen");
+    const zeile = await screen.findByRole("button", { name: "Baujahr Vorschlag angenommen" });
     expect(textstaende[`${B}:muehle0001`]).toBe(vorher + 1);
-    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Vorschlag für Mühle" }));
+    await waitFor(() => expect(document.activeElement).toBe(zeile));
   });
 
   it("gilt der neu geladene Stand und nicht die Antwort von vorhin", async () => {
@@ -405,7 +410,8 @@ describe("Nach dem Annehmen", () => {
     await screen.findByRole("group", { name: "Rückfrage" });
     vi.mocked(kern.ladeKiakte).mockResolvedValue(ansicht(undefined, "angenommen"));
     sage({});
-    await screen.findByText("Angenommen");
+    await klappeAuf("Vorschlag angenommen");
+    screen.getByText("Angenommen");
     expect(screen.queryByRole("group", { name: "Rückfrage" })).toBeNull();
   });
 });
@@ -435,7 +441,8 @@ describe("Ablehnen", () => {
     b.lagen[1].lage = "offen";
     vi.mocked(kern.ladeKiakte).mockResolvedValue(b);
     sage({});
-    await screen.findByText("Fund erledigt");
+    await klappeAuf("1 von 2 Vorschlägen angenommen");
+    screen.getByText("Fund erledigt");
     expect(screen.queryByRole("group", { name: "Fund „Baujahr“" })).toBeNull();
   });
 
@@ -455,7 +462,7 @@ describe("Ablehnen", () => {
     vi.mocked(kern.setzeKibescheid).mockResolvedValue(ansicht(undefined, "offen", [fund({ bescheid: "nicht_wichtig" })]));
     await klick("Nicht wichtig");
     expect(kern.setzeKibescheid).toHaveBeenCalledWith(B, { akte: A, was: "fund", nr: 1 }, "nicht_wichtig");
-    await screen.findByText("Abgelehnt: Nicht wichtig");
+    await klappeAuf("Abgelehnt: Nicht wichtig");
     expect(screen.queryByRole("button", { name: `${V} annehmen` })).toBeNull();
     expect(kern.nimmKivorschlagAn).not.toHaveBeenCalled();
     vi.mocked(kern.setzeKibescheid).mockResolvedValue(ansicht());

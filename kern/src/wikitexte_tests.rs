@@ -66,7 +66,7 @@ fn der_ordner_folgt_dem_wiki_und_laesst_fremdes_liegen() {
     };
     let erst = runde(&mut v);
     assert_eq!((erst.artikel, erst.geschrieben, erst.entfernt), (v.anzahl(), v.anzahl(), 0));
-    assert_eq!(dateien(&ziel).len(), v.anzahl() + 2, "dazu LIESMICH und die Liste");
+    assert_eq!(dateien(&ziel).len(), v.anzahl() + 3, "dazu LIESMICH, das Suchprogramm und die Liste");
     assert_eq!(runde(&mut v).geschrieben, 0, "nichts Neues, nichts zu schreiben");
     assert_eq!(dateien(daten), vorher, "am Wiki ändert sich nichts");
 

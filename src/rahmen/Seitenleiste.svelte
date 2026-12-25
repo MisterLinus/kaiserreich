@@ -6,6 +6,7 @@
   // Statistiken, Kategorien), Werkzeuge (nur Spielleitung), Arbeitsbereiche,
   // Allgemein und ganz unten Debug. Jede Gruppe lässt sich einklappen; das
   // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
+  import Geheimtruhe from "../ansichten/Geheimtruhe.svelte";
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
   import { artikelseite, suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, kiseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -238,7 +239,7 @@
       {@const seite = artikelseite(id, k)}
       <li draggable="true" ondragstart={(e) => beginneZiehen(e, { bereich: id, artikel: k, von: wo })} ondragover={ueberZiel} ondrop={(e) => legeAb(z, id, e, wo, k)}>
         <button type="button" title={a.titel} aria-current={z.flaeche.aktiveSeite === seite ? "page" : undefined} data-seite={seite} onclick={(e) => (wo !== FAVORITEN && (lesefolge.ordner = { bereich: id, name: wo }), gehe(seite, e))} onauxclick={(e) => e.button === 1 && gehe(seite, e)}>
-          <span class="name">{a.titel}</span>
+          <span class="name">{a.titel}</span><Geheimtruhe artikel={a} />
         </button>
       </li>
     {/if}

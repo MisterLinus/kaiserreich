@@ -240,7 +240,7 @@ fn punkte(b: &Bericht) -> Vec<Angabe> {
 }
 
 /// Höchstens zwei Beispiele je Lage, ohne Platzhalter.
-fn beispiele(profil: &Profil) -> BTreeMap<String, Vec<String>> {
+pub(super) fn beispiele(profil: &Profil) -> BTreeMap<String, Vec<String>> {
     let gut = |l: &[String]| l.iter().filter(|s| !s.contains('{')).take(2).cloned().collect::<Vec<_>>();
     let mut aus: BTreeMap<String, Vec<String>> = profil.figur.sprueche.iter().flatten().map(|(lage, l)| (lage.clone(), gut(l))).collect();
     aus.insert("begruessung".into(), gut(&profil.figur.begruessungen));
@@ -278,6 +278,7 @@ fn stelle_zusammen(akte: &Akte, bericht: &Bericht, profil: &Profil) -> Anfrage {
             bilder: Vec::new(),
             form: Some(Form { name: "reaktionen", schema }),
             gruendlichkeit: Gruendlichkeit::Niedrig,
+            merken: false,
             laengste_antwort: 1200 + 350 * zahl as u64,
         },
         gemeint: alle.iter().take(zahl).map(|p| (p.was, p.nr)).collect(),

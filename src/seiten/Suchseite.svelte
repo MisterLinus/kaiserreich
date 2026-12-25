@@ -2,6 +2,7 @@
   // Die volle Suche mit Filtern: Umfang, Kategorie und Unter-Kategorie,
   // Tags, Sichtbarkeit und ein Feldwert, etwa alle Lebewesen eines Volkes.
   // Ohne Suchtext zeigen die Filter allein alle passenden Artikel.
+  import Geheimtruhe from "../ansichten/Geheimtruhe.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Leerbild from "../design/Leerbild.svelte";
@@ -413,7 +414,7 @@
               href={`#${artikelseite(t.bereich, t.artikel.kennung)}`}
               onclick={(e) => (e.preventDefault(), oeffne(t, e))}
               onauxclick={(e) => e.button === 1 && (e.preventDefault(), oeffne(t, e))}>{t.artikel.titel}</a
-            >
+            ><Geheimtruhe artikel={t.artikel} />
             <span class="ort">
               {#if alleBereiche}{`${t.bereichsname} · `}{/if}{t.kategorie ?? "Ohne Kategorie"}{t.artikel.unter ? ` › ${t.artikel.unter}` : ""}{t.artikel.zeithinweis ? ` · ${t.artikel.zeithinweis}` : ""}
             </span>

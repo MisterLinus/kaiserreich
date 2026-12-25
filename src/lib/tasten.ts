@@ -49,7 +49,7 @@ export const BEFEHLE: Befehl[] = [
 ];
 
 /** Wie die Werkzeugleiste im Editor formatiert. */
-export type Format = "fett" | "kursiv" | "ueberschrift" | "ueberschrift1" | "ueberschrift2" | "ueberschrift3" | "normal" | "liste" | "verweis";
+export type Format = "fett" | "kursiv" | "ueberschrift" | "ueberschrift1" | "ueberschrift2" | "ueberschrift3" | "normal" | "liste" | "verweis" | "gedicht" | "mittig";
 
 /**
  * Schreibkürzel (Schritt 12d+): Sie gelten nur in einem Textfeld des Editors

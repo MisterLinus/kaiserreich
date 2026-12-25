@@ -303,6 +303,7 @@ describe("Bericht", () => {
     expect(antwort.previousElementSibling!.textContent).toContain("Fund Nummer 2");
     expect(antwort.style.getPropertyValue("--profilfarbe")).toBe("#8a6d3b");
     vi.mocked(kern.setzeKibescheid).mockResolvedValueOnce(offen);
+    await fireEvent.click(zweiter.getByRole("button", { expanded: false }));
     await fireEvent.click(zweiter.getByRole("button", { name: /Wieder öffnen|wieder öffnen/ }));
     await waitFor(() => expect(container.querySelector(".antwort")).toBeNull());
   });
@@ -457,7 +458,7 @@ describe("Lagen (0.5.6)", () => {
 
   it("sind dieselben wie im Kern", async () => {
     const { default: kernquelle } = await import("../kern/src/ki/profile.rs?raw");
-    const liste = /pub const LAGEN: \[&str; 16\] = \[([^\]]+)\]/.exec(kernquelle)![1];
+    const liste = /pub const LAGEN: \[&str; 17\] = \[([^\]]+)\]/.exec(kernquelle)![1];
     expect([...liste.matchAll(/"(\w+)"/g)].map((m) => m[1])).toEqual(LAGENLISTE);
   });
 

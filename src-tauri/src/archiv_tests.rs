@@ -254,6 +254,20 @@ fn hafen(s: &Spieler) -> PathBuf {
 }
 
 #[test]
+fn ein_konto_ohne_stand_ist_auf_beiden_seiten_erkennbar() {
+    let w = starte();
+    let bena = w.spieler("bena");
+    let konten = || fk::archivstaende(&w.fern(), &w.zugang).unwrap().into_keys().collect::<Vec<_>>();
+    // Nichts geholt und auch hier nichts: Das ist nicht „schon aktuell“.
+    assert!(w.hole(&bena).0.is_none() && bena.daten.archivstand().is_none());
+    assert!(!konten().iter().any(|k| k == bena.kennung.als_str()));
+    w.hochladen();
+    assert!(konten().iter().any(|k| k == bena.kennung.als_str()));
+    assert!(w.hole(&bena).0.is_some());
+    assert!(w.hole(&bena).0.is_none() && bena.daten.archivstand().is_some());
+}
+
+#[test]
 fn der_server_speichert_nichts_lesbares_und_jedes_bild_nur_einmal() {
     let w = starte();
     let bena = w.spieler("bena");

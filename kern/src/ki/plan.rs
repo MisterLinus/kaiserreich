@@ -236,14 +236,14 @@ fn pruefe_wunsch(welt: &Welt, wunsch: &Wunsch, profil: &Profil, bilder: usize) -
     verlange(wunsch.dazu.len() <= verwandte::HOECHSTENS, "Mehr als 15 Artikel gehen nicht zusätzlich mit.")
 }
 
-struct Kandidat {
-    gesendet: Gesendet,
-    grund: Grund,
+pub(super) struct Kandidat {
+    pub(super) gesendet: Gesendet,
+    pub(super) grund: Grund,
 }
 
 /// Der geprüfte Artikel, dann die von Hand gewählten, dann die Verwandten,
 /// der stärkste zuerst. Was sich nicht lesen lässt, wird genannt.
-fn waehle(welt: &Welt, wunsch: &Wunsch, blick: Blick, anzahl: usize) -> Ergebnis<(Vec<Kandidat>, Vec<Ausgelassen>)> {
+pub(super) fn waehle(welt: &Welt, wunsch: &Wunsch, blick: Blick, anzahl: usize) -> Ergebnis<(Vec<Kandidat>, Vec<Ausgelassen>)> {
     let wiki = if blick == Blick::Alles { welt.voll } else { welt.offen };
     let (mut aus, mut ausgelassen) = (Vec::new(), Vec::new());
     let mut gesehen: HashSet<Kennung> = HashSet::new();
@@ -289,7 +289,7 @@ fn waehle(welt: &Welt, wunsch: &Wunsch, blick: Blick, anzahl: usize) -> Ergebnis
     Ok((aus, ausgelassen))
 }
 
-fn verwandte_von(wiki: &Wiki, verlinkung: &Verlinkung, k: &Kennung) -> Ergebnis<Vec<verwandte::Verwandt>> {
+pub(super) fn verwandte_von(wiki: &Wiki, verlinkung: &Verlinkung, k: &Kennung) -> Ergebnis<Vec<verwandte::Verwandt>> {
     lesbar(verwandte::verwandte(wiki, &Namensindex::neu(wiki.verzeichnis, verlinkung), k))?.ok_or_else(artikel_fehlt)
 }
 
@@ -457,6 +457,7 @@ pub fn stelle_zusammen_mit(welt: &Welt, wunsch: &Wunsch, profil: &Profil, entsch
         bilder,
         form: Some(formen::form(wunsch.art)),
         gruendlichkeit: Gruendlichkeit::Mittel,
+        merken: false,
         laengste_antwort: KUERZESTE_ANTWORT,
     };
     let mut zu_teuer = false;
