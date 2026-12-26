@@ -10,6 +10,10 @@ export interface Empfaenger {
   name: string;
   /** „spieler“ für ein Konto (auch das der Spielleitung), „gruppe“ für eine Gruppe. */
   art: "spieler" | "gruppe";
+  /** Bei einem Spieler: in welchen Gruppen er ist. */
+  gruppen?: string[];
+  /** Das Konto der Spielleitung selbst. */
+  leitung?: boolean;
 }
 
 export const freigabeliste = $state<{ spieler: Empfaenger[]; gruppen: Empfaenger[]; geladen: boolean }>({ spieler: [], gruppen: [], geladen: false });
@@ -19,9 +23,9 @@ let gehoert = false;
 
 /** Übernimmt einen Kontenstand, etwa nach einer Änderung in der Kontenübersicht. */
 export function uebernimmKonten(stand: Kontenstand) {
-  const spieler: Empfaenger[] = stand.konten.filter((k) => k.geloescht === null).map((k) => ({ kennung: k.kennung, name: k.anzeigename, art: "spieler" }));
+  const spieler: Empfaenger[] = stand.konten.filter((k) => k.geloescht === null).map((k) => ({ kennung: k.kennung, name: k.anzeigename, art: "spieler", gruppen: k.gruppen }));
   const sl = stand.spielleitung;
-  if (sl?.kennung) spieler.unshift({ kennung: sl.kennung, name: `${sl.anzeigename} (Spielleitung)`, art: "spieler" });
+  if (sl?.kennung) spieler.unshift({ kennung: sl.kennung, name: `${sl.anzeigename} (Spielleitung)`, art: "spieler", leitung: true });
   freigabeliste.spieler = spieler;
   freigabeliste.gruppen = stand.gruppen.map((g) => ({ kennung: g.kennung, name: g.name, art: "gruppe" }));
   freigabeliste.geladen = true;

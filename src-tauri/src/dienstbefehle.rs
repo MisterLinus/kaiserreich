@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::{
-    Dienstzugang, Ruecksicherung, STANDARD_ADRESSE, pruefe_adresse,
+    Dienstzugang, Ruecksicherung, pruefe_adresse,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -145,7 +145,7 @@ fn stand(zustand: &Zustand, mit_server: bool) -> Result<Dienststand, Fehler> {
         adresse: zugang
             .as_ref()
             .map(|z| z.adresse.clone())
-            .unwrap_or_else(|| STANDARD_ADRESSE.into()),
+            .unwrap_or_else(|| crate::testversion::SERVER.into()),
         fingerabdruck: zugang.as_ref().map(Dienstzugang::fingerabdruck),
         pflicht: zugang.as_ref().is_none_or(|z| !z.pflicht_aus),
         uebersicht,

@@ -1,7 +1,9 @@
 // Verzeichnis der Seiten, die in einem Tab stehen können. Eine Seite hat
 // einen kurzen Namen wie "start" oder "bereich:<Kennung>". Mit dem Wiki
 // kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
+import { ausSeite } from "./teilen";
 import type { Arbeitsbereich } from "./kern";
+import { bogennamen } from "./bogennamen.svelte";
 import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, profilnamen, raetselseite, statistikseite, suchseite } from "./wiki.svelte";
 
 export const START = "start";
@@ -11,8 +13,30 @@ export const PAPIERKORB = "papierkorb";
 export const GROSSE_LESEECKE = "lese-ecke";
 /** Schritt 12g: das Feedback der Spieler, nur für die Spielleitung. */
 export const FEEDBACK = "feedback";
+/** 0.6.0: die Schritte für eine neue Version, nur für die Spielleitung. */
+export const UPDATE = "update";
 /** 0.4.5: neue Ideen an Beispieldaten ausprobieren, nur für die Spielleitung. */
 export const TESTANSICHT = "testansicht";
+
+/** 0.6.1: der Arbeitsbereich „Pen & Paper“. */
+export const REGELWERK = "regelwerk";
+export const REGELPROBE = "regelwerk-probe";
+export const REGELVERWALTUNG = "regelwerk-aendern";
+/** 0.6.2: alle Charaktere, ein Bogen und der Assistent dazu. */
+export const CHARAKTERE = "charaktere";
+/** 0.6.6: was nach dem Einlesen alter Bögen noch zu klären ist. */
+export const ABARBEITUNG = "abarbeitungsliste";
+export const bogenseite = (id: string) => `bogen:${id}`;
+export const assistentseite = (id: string, schritt = "") => `bogenassistent:${id}${schritt ? `:${schritt}` : ""}`;
+export function leseBogenseite(seite: string): { art: "bogen" | "assistent"; id: string; schritt: string } | null {
+  const [art, id, schritt = ""] = seite.split(":");
+  return id && (art === "bogen" || art === "bogenassistent") ? { art: art === "bogen" ? "bogen" : "assistent", id, schritt } : null;
+}
+/** 0.6.4: was ein Spieler von den Regeln sieht. */
+export const SPIELERREGELN = "spielregeln";
+/** Nur für die Spielleitung. */
+export const istRegelseite = (seite: string) => seite === REGELPROBE || seite === REGELVERWALTUNG;
+export const istPenPaper = (seite: string) => seite === SPIELERREGELN || seite === REGELWERK || seite === REGELPROBE || seite === REGELVERWALTUNG || seite === CHARAKTERE || seite === ABARBEITUNG || leseBogenseite(seite) !== null;
 
 export const bereichsseite = (bereich: Arbeitsbereich): string | null => (bereich.id ? `bereich:${bereich.id}` : null);
 
@@ -33,7 +57,17 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (seite === PAPIERKORB) return "Papierkorb";
   if (seite === GROSSE_LESEECKE) return "Große Lese-Ecke";
   if (seite === FEEDBACK) return "Postfach";
+  if (seite === UPDATE) return "Update";
   if (seite === TESTANSICHT) return "Testansicht";
+  if (seite === SPIELERREGELN) return "Meine Regeln";
+  if (seite === REGELWERK) return "Regelbuch";
+  if (seite === REGELPROBE) return "Rechenprobe";
+  if (seite === REGELVERWALTUNG) return "Regeln ändern";
+  if (seite === CHARAKTERE) return "Charaktere";
+  if (seite === ABARBEITUNG) return "Abarbeitungsliste";
+  const b = leseBogenseite(seite);
+  // Solange der Name nicht geladen ist, steht nur „Charakter“ da.
+  if (b) return b.art === "bogen" ? (bogennamen[b.id] ?? "Charakter") || "Charakter ohne Namen" : `Assistent: ${bogennamen[b.id] || "neuer Charakter"}`;
   if (seite.startsWith("bereich:")) return bereichVon(seite, bereiche)?.name ?? "Unbekannter Arbeitsbereich";
   const w = leseWikiseite(seite);
   if (w?.art === "artikel") return artikeltitel[seite] ?? "Artikel";
@@ -47,7 +81,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (w?.art === "historik") return `Historikbaum: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalender") return `Kalender bearbeiten: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
   if (w?.art === "kalenderansicht") return `Kalender: ${artikeltitel[`artikel:${w.bereich}:${w.kennung}`] ?? "…"}`;
-  if (w?.art === "leseecke") return w.ordner && !w.ordner.startsWith(":") ? w.ordner : "Lese-Ecke";
+  if (w?.art === "leseecke") return w.ordner && !w.ordner.startsWith(":") ? w.ordner : (ausSeite(w.ordner) ?? "Lese-Ecke");
   if (w?.art === "statistik") return "Statistiken";
   if (w?.art === "raetsel") return "Kaiserle";
   if (w?.art === "praesentationen") return "Präsentationen";

@@ -18,6 +18,10 @@ struct Probe {
 }
 
 fn starte(fuellen: impl FnOnce(&Path)) -> Probe {
+    starte_ab(fuellen, None)
+}
+
+fn starte_ab(fuellen: impl FnOnce(&Path), ab: Option<&str>) -> Probe {
     let tmp = tempfile::tempdir().unwrap();
     let daten = tmp.path().join("daten");
     fuellen(&daten);
@@ -28,6 +32,7 @@ fn starte(fuellen: impl FnOnce(&Path)) -> Probe {
         admin: fingerabdruck(SCHLUESSEL),
         briefkasten: None,
         mailprogramm: None,
+        ab_version: ab.map(String::from),
     };
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let (bereit_tx, bereit_rx) = std::sync::mpsc::channel();
@@ -190,4 +195,50 @@ fn ein_gefuellter_dienst_wird_nie_ueberschrieben_und_kaputtes_abgelehnt() {
         archiv::ist_leer(&leer.daten),
         "nach einem Fehler bleibt der Dienst leer"
     );
+}
+
+/// Ab 0.6.0: Eine zu alte App der Spielleitung holt und schreibt nichts,
+/// kann aber nachsehen und sichern.
+#[test]
+fn eine_zu_alte_app_der_spielleitung_wird_abgewiesen() {
+    let p = starte_ab(fuelle, Some("0.6.0"));
+    let rufe = |methode: &str, pfad: &str, kopf: (&str, &str)| {
+        let bitte = ureq::http::Request::builder()
+            .method(methode)
+            .uri(format!("{}{pfad}", p.adresse))
+            .header("Authorization", format!("Bearer {SCHLUESSEL}"))
+            .header(kopf.0, kopf.1);
+        let mut r = if methode == "GET" {
+            agent().run(bitte.body(()).unwrap()).unwrap()
+        } else {
+            // Größer als alles, was unterwegs in einen Puffer passt.
+            agent().run(bitte.body(vec![7u8; 6_000_000]).unwrap()).unwrap()
+        };
+        (r.status().as_u16(), r.body_mut().read_to_string().unwrap_or_default())
+    };
+    let alt = ("X-Kaiserreich-Version", "0.5.9");
+    let vorher = archiv::dateien(&p.daten).unwrap();
+    for (methode, pfad) in [
+        ("GET", "/admin/geraete/stand"),
+        ("GET", "/admin/konten"),
+        ("GET", "/geraete/salz"),
+        ("PUT", "/admin/geraete/bund"),
+        ("PUT", "/admin/sicherung"),
+    ] {
+        for kopf in [alt, ("User-Agent", "Kaiserreich/0.5.10")] {
+            let (status, text) = rufe(methode, pfad, kopf);
+            assert_eq!(status, 426, "{methode} {pfad}");
+            assert!(text.contains("veraltet") && text.contains("0.6.0"), "{text}");
+        }
+    }
+    assert_eq!(archiv::dateien(&p.daten).unwrap(), vorher);
+    for pfad in ["/admin/uebersicht", "/gesund"] {
+        assert_eq!(rufe("GET", pfad, alt).0, 200, "{pfad}");
+    }
+    for neu in ["0.6.0-test.1", "0.6.0", "0.10.0"] {
+        assert_eq!(rufe("GET", "/admin/geraete/stand", ("X-Kaiserreich-Version", neu)).0, 200);
+    }
+    // Ohne die Einstellung bleibt alles wie bisher.
+    let p = starte(fuelle);
+    assert_eq!(holen(&p, "/admin/geraete/stand", Some(SCHLUESSEL)).0, 200);
 }

@@ -3625,3 +3625,23 @@ fn schlagworte_beachten_die_sicht() {
     assert!(!roh("gasse0001").iter().any(|w| w == "Leandro"), "{:?}", roh("gasse0001"));
     assert_eq!(roh("festfest1"), ["Drachenkult"]);
 }
+
+/// Fließtext (0.6.5): Die Angabe bleibt erhalten, Überschriften im Block
+/// stehen im Inhaltsverzeichnis, und ohne die Angabe steht nichts Neues da.
+#[test]
+fn ein_fliesstext_bleibt_ein_block_mit_inhaltsverzeichnis() {
+    let ort = tempfile::tempdir().unwrap();
+    let text = "Anfang\\\n\\\n## Beet\nErde";
+    schreibe(ort.path(), "Welt/Fluss.md", &artikel("fluss0001", "Flusslauf", "welt", "Orte", "fliesstext: true\n", text));
+    schreibe(ort.path(), "Welt/Alt.md", &artikel("altes0001", "Altlauf", "welt", "Orte", "", text));
+    let mut v = Verzeichnis::neu(ort.path());
+    v.aktualisiere().unwrap();
+    let aufbau = crate::aufbau::Aufbau::default();
+    let w = Wiki::neu(&v, &aufbau, ort.path());
+    let ansicht = |k: &str| w.ansicht(k, &Wikieinstellungen::default()).unwrap();
+    let a = ansicht("fluss0001");
+    assert_eq!((a.absaetze.len(), a.inhalt.iter().map(|u| u.text.as_str()).collect::<Vec<_>>()), (1, vec!["Beet"]));
+    assert!(ansicht("altes0001").inhalt.is_empty());
+    let k = Kennung::parse("fluss0001").unwrap();
+    assert!(v.lies(&k).unwrap().schreibe().unwrap().contains("fliesstext: true"));
+}

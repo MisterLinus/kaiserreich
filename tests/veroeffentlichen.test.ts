@@ -104,6 +104,29 @@ describe("Vor dem Bauen", () => {
     expect(() => pruefeKorrekturen(ordner)).toThrow("Git antwortet nicht");
   });
 
+  it("0.6 hält an, solange eine Korrektur aus 0.5 fehlt", () => {
+    // Nach Zahlen, nicht nach Buchstaben: 0.5.10 ist neuer als 0.5.9.
+    git("branch", "-q", "bau-0.5.9");
+    git("checkout", "-q", "-b", "bau-0.6.0");
+    git("checkout", "-q", "-b", "bau-0.5.10", "bau-0.5.9");
+    lege("behoben.md", "ja");
+    trageEin("Fehler in 0.5.10 behoben");
+    git("checkout", "-q", "bau-0.6.0");
+    expect(() => pruefeKorrekturen(ordner, "0.6.0-test.1")).toThrow("Fehler in 0.5.10 behoben");
+    expect(() => pruefeKorrekturen(ordner, "0.5.11")).not.toThrow();
+    git("merge", "-q", "bau-0.5.10");
+    expect(pruefeKorrekturen(ordner, "0.6.0-test.1")).toEqual(["main", "bau-0.5.10"]);
+    // Ein einzelner Commit ohne Verlauf gilt nur, wenn ein gesicherter Zweig genau denselben Inhalt hat.
+    git("branch", "-q", "sicherung/bau-0.6.0");
+    git("checkout", "-q", "-b", "release", "main");
+    git("read-tree", "-u", "--reset", "bau-0.6.0");
+    trageEin("Version 0.6.0");
+    expect(pruefeKorrekturen(ordner, "0.6.0")).toEqual(["main", "bau-0.5.10"]);
+    lege("anders.md", "ja");
+    trageEin("Noch etwas");
+    expect(() => pruefeKorrekturen(ordner, "0.6.0")).toThrow("Fehler in 0.5.10 behoben");
+  });
+
   it("dieses Repository selbst besteht", () => {
     expect(() => (pruefeSchluesselImCode(HIER), pruefeEigenes(HIER))).not.toThrow();
   });

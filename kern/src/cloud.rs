@@ -75,7 +75,7 @@ impl Wer {
         }
     }
 
-    fn zweck(&self, art: &str) -> Vec<u8> {
+    pub(crate) fn zweck(&self, art: &str) -> Vec<u8> {
         let wer = match self {
             Wer::Spielleitung => "spielleitung",
             Wer::Spieler(k) => k.als_str(),
@@ -257,6 +257,7 @@ pub(crate) fn ecke(b: &LeseEcke, l: &LeseEcke, f: &LeseEcke) -> LeseEcke {
             titelbild: angabe(basis.map(|b| &b.titelbild), &l.titelbild, &f.titelbild),
             sortierung: angabe(basis.map(|b| &b.sortierung), &l.sortierung, &f.sortierung),
             ansicht: angabe(basis.map(|b| &b.ansicht), &l.ansicht, &f.ansicht),
+            teilen: angabe(basis.map(|b| &b.teilen), &l.teilen, &f.teilen),
             weitere: weitere(basis.map(|b| &b.weitere), &l.weitere, &f.weitere),
             artikel: liste(basis.map_or(&[][..], |b| &b.artikel), &l.artikel, &f.artikel),
         });

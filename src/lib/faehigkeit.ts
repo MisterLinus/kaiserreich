@@ -1,0 +1,131 @@
+// Zauber, eigene Kampfkünste und Buffs (0.6.3). Ein Zauber kann für alle
+// Charaktere in den Regeln liegen, dann steht am Bogen nur seine Kennung.
+import type { Bogen, Bogenfaehigkeit, Kampfaktion, Regeleintrag } from "./kern";
+import { neueKennung, type Nachschlagen } from "./regelwerk";
+
+export type Faehigkeitsart = "zauber" | "kampfkunst" | "buff" | "eigen";
+export const ARTWORT: Record<Faehigkeitsart, string> = { zauber: "Zauber", kampfkunst: "Kampfkunst", buff: "Buff", eigen: "Fähigkeit" };
+export const ANGABEN = ["Reichweite", "Schaden", "Dauer"] as const;
+
+/** Was am Bogen steht, mit dem aus den Regeln, wo er nichts Eigenes hat. */
+export function vollstaendig(f: Bogenfaehigkeit, finde: Nachschlagen): Bogenfaehigkeit {
+  const e = f.vorlage ? finde(f.vorlage) : undefined;
+  if (!e) return f;
+  const oder = <T extends unknown[] | string | undefined>(a: T, b: T) => (a?.length ? a : b);
+  return {
+    ...f, name: oder(f.name, e.name), text: oder(f.text, e.text), element: oder(f.element, e.element), aktionsarten: oder(f.aktionsarten, e.aktionsarten),
+    begrenzungen: oder(f.begrenzungen, e.begrenzungen), kosten: oder(f.kosten, e.kosten), felder: { ...e.felder, ...f.felder },
+  };
+}
+
+/** Was einem Zauber noch fehlt. Reichweite, Schaden, Dauer und Effekt dürfen leer bleiben. */
+export function fehltNoch(f: Bogenfaehigkeit, art: Faehigkeitsart, elementGewaehlt: boolean): string[] {
+  const aus: string[] = [];
+  if (!f.name?.trim()) aus.push("Name");
+  if (art !== "buff" && art !== "eigen" && !f.aktionsarten?.length) aus.push("Aktionsart");
+  if (art === "zauber") {
+    if (!f.begrenzungen?.length) aus.push("Begrenzung");
+    if (!elementGewaehlt) aus.push("Element");
+    if (f.kosten?.[0]?.menge === undefined) aus.push("Kosten");
+  }
+  return aus;
+}
+
+const INHALT = ["name", "text", "aktionsarten", "begrenzungen", "kosten", "element", "felder"] as const;
+/** Der Zauber als Eintrag der Regeln. */
+export function alsRegel(f: Bogenfaehigkeit, finde: Nachschlagen): Regeleintrag {
+  const da = f.vorlage ? finde(f.vorlage) : undefined;
+  const e: Regeleintrag = { ...(da ?? { id: neueKennung("zauber", (id) => !!finde(id)), liste: "zauber", name: "" }) };
+  for (const k of INHALT) Object.assign(e, { [k]: f[k] });
+  return { ...e, name: (f.name ?? "").trim() };
+}
+export const nurVerweis = (f: Bogenfaehigkeit, vorlage: string): Bogenfaehigkeit => ({ id: f.id, art: "zauber", vorlage });
+/** Löst einen geteilten Zauber heraus: Ab jetzt gehört er nur diesem Charakter. */
+export const nurHier = (f: Bogenfaehigkeit): Bogenfaehigkeit => Object.fromEntries(Object.entries(f).filter(([k]) => k !== "vorlage")) as Bogenfaehigkeit;
+
+export function setzeFaehigkeit(b: Bogen, f: Bogenfaehigkeit): Bogen {
+  const alle = b.faehigkeiten ?? [];
+  return { ...b, faehigkeiten: alle.some((x) => x.id === f.id) ? alle.map((x) => (x.id === f.id ? f : x)) : [...alle, f] };
+}
+/** Merkt sich, mit welchem Element ein Zauber zuletzt gewirkt wurde (0.6.7). */
+export function setzeGewirkt(b: Bogen, id: string, gewirkt: string): Bogen {
+  const setze = <T extends { faehigkeiten?: Bogenfaehigkeit[] }>(x: T): T => (x.faehigkeiten?.some((f) => f.id === id) ? { ...x, faehigkeiten: x.faehigkeiten.map((f) => (f.id === id ? { ...f, gewirkt } : f)) } : x);
+  return {
+    ...setze(b),
+    ...(b.begleiter ? { begleiter: b.begleiter.map(setze) } : {}),
+    ...(b.seiten ? { seiten: b.seiten.map((s) => (s.stufen ? { ...s, stufen: s.stufen.map(setze) } : s)) } : {}),
+  };
+}
+export const nimmFaehigkeit = (b: Bogen, id: string): Bogen => ({ ...b, faehigkeiten: (b.faehigkeiten ?? []).filter((f) => f.id !== id), verbraucht: (b.verbraucht ?? []).filter((v) => !v.id.startsWith(`${id}@`)) });
+
+// ---------- Im Kampf ----------
+
+/** Setzt, wie oft etwas eingesetzt ist. Bei null verschwindet die Zeile. */
+export function setzeBenutzt(b: Bogen, grenze: Kampfaktion["grenzen"][number], anzahl: number): Bogen {
+  const rest = (b.verbraucht ?? []).filter((v) => v.id !== grenze.id);
+  const n = Math.max(0, Math.min(anzahl, grenze.anzahl));
+  return { ...b, verbraucht: n ? [...rest, { id: grenze.id, faehigkeit: grenze.id.slice(0, grenze.id.lastIndexOf("@")), je: grenze.je, anzahl: n }] : rest };
+}
+/** So heißen die Fähigkeitspunkte eines Begleiters als Vorrat (0.6.7). */
+export const PUNKTE = "begleiter:";
+export function setzeVorrat(b: Bogen, id: string, aktuell: number): Bogen {
+  if (id.startsWith(PUNKTE)) return { ...b, begleiter: (b.begleiter ?? []).map((x) => (x.id === id.slice(PUNKTE.length) ? { ...x, punkte: aktuell } : x)) };
+  const alle = b.vorraete ?? [];
+  return { ...b, vorraete: alle.some((v) => v.id === id) ? alle.map((v) => (v.id === id ? { ...v, aktuell } : v)) : [...alle, { id, aktuell }] };
+}
+type Stand = { id: string; aktuell: number; hoechstens: number; schlaf: number };
+/** Womit bezahlt wird: Fehlt ein Vorrat, springt eins zu eins ein, was die
+    Regeln bei ihm als `bezug` nennen, etwa Leben für Mana (0.6.4). `offen` ist,
+    was auch dann noch fehlt. Schildpunkte zahlen nie mit, und wer von einem
+    Vorrat höchstens 0 haben kann, bekommt keinen Ersatz. */
+export function bezahlung(a: Pick<Kampfaktion, "kosten">, staende: Stand[], finde: Nachschlagen) {
+  const da = new Map(staende.map((s) => [s.id, s.aktuell]));
+  const teile: { vorrat: string; name: string; menge: number; ersatz: boolean }[] = [];
+  let offen = 0;
+  for (const k of a.kosten.filter((x) => x.menge)) {
+    const statt = (staende.find((s) => s.id === k.vorrat)?.hoechstens ?? 0) > 0 ? finde(k.vorrat)?.bezug?.[0] : undefined;
+    const hat = Math.max(0, da.get(k.vorrat) ?? 0);
+    const fehlt = Math.max(0, k.menge - hat);
+    if (!fehlt || !statt || !da.has(statt)) {
+      teile.push({ vorrat: k.vorrat, name: k.name, menge: k.menge, ersatz: false });
+      da.set(k.vorrat, hat - k.menge);
+      offen += fehlt;
+      continue;
+    }
+    if (hat) teile.push({ vorrat: k.vorrat, name: k.name, menge: hat, ersatz: false });
+    teile.push({ vorrat: statt, name: finde(statt)?.name ?? statt, menge: fehlt, ersatz: true });
+    da.set(k.vorrat, 0);
+    da.set(statt, (da.get(statt) ?? 0) - fehlt);
+    offen += Math.max(0, -(da.get(statt) ?? 0));
+  }
+  const ersatz = teile.filter((t) => t.ersatz);
+  return { teile, offen, ersatz: ersatz.length > 0, /** Der Ersatz fiele auf null oder darunter. */ leer: ersatz.some((t) => (da.get(t.vorrat) ?? 0) <= 0) };
+}
+/** Zieht die Kosten ab und hakt je Begrenzung einmal ab. */
+export function setzeEin(b: Bogen, a: Kampfaktion, staende: Stand[], finde: Nachschlagen = () => undefined): Bogen {
+  const weg = new Map<string, number>();
+  for (const t of bezahlung(a, staende, finde).teile) weg.set(t.vorrat, (weg.get(t.vorrat) ?? 0) + t.menge);
+  let aus = b;
+  for (const [id, menge] of weg) {
+    const s = staende.find((x) => x.id === id);
+    if (s) aus = setzeVorrat(aus, id, Math.max(0, s.aktuell - menge));
+  }
+  for (const g of a.grenzen) aus = setzeBenutzt(aus, g, g.benutzt + 1);
+  return aus;
+}
+const ohne = (b: Bogen, je: string[]): Bogen => ({ ...b, verbraucht: (b.verbraucht ?? []).filter((v) => !je.includes(v.je ?? v.id.slice(v.id.lastIndexOf("@") + 1))) });
+/** Schildpunkte verfallen am Kampfende und beim Schlaf (0.6.4). */
+const ohneSchild = (b: Bogen) => (b.vorraete?.some((v) => v.id === "kampf:schild" && v.aktuell) ? setzeVorrat(b, "kampf:schild", 0) : b);
+/** Alles „pro Kampf“ ist wieder frei, was „pro Tag“ gilt, bleibt. */
+export const beendeKampf = (b: Bogen): Bogen => setzeVorrat(ohneSchild(ohne(b, ["kampf", "runde", "gegner"])), "kampf:zaehler", 0);
+/** Alles „pro Tag“ ist wieder frei, dazu kommt, was Schlaf zurückbringt. */
+export const schlafe = (b: Bogen, staende: Stand[]): Bogen =>
+  staende.reduce((x, s) => (s.schlaf > 0 && s.aktuell < s.hoechstens ? setzeVorrat(x, s.id, Math.min(s.hoechstens, s.aktuell + s.schlaf)) : x), ohneSchild(ohne(b, ["tag"])));
+
+/** Unter diesem Namen steht am Zauber, was die Regeln beim Element offenlassen, etwa welche Sondermagie (0.6.4). */
+export const ELEMENTTEXT = "Elementname";
+export function elementwort(f: { element?: string; felder?: Record<string, string> }, finde: Nachschlagen): string {
+  if (!f.element) return "";
+  const eigen = f.felder?.[ELEMENTTEXT]?.trim();
+  return `${finde(f.element)?.name ?? f.element}${eigen ? ` (${eigen})` : ""}`;
+}

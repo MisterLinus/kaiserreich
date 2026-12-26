@@ -143,6 +143,20 @@ describe("Erster Start beim Spieler", () => {
     expect(z.einrichtung, "der Assistent bietet danach die Authenticator-App an").toBe(true);
   });
 
+  it("fragt nicht nach einem Ort, wenn er festliegt, und bleibt nach dem frischen Aufbau beim nächsten Schritt", async () => {
+    const z = zustand(null);
+    z.ort = { pfad: "C:\\Probe\\Testwelt", art: "vorgabe" } as never;
+    const erste = render(MitKomponente, { zustand: z, komponente: Spielereinrichtung, eigenschaften: { fertig: () => {} } });
+    expect(screen.queryByRole("button", { name: "Ort wählen …" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+    await waitFor(() => expect(z.wechsleNachSpielerordner).toHaveBeenCalled());
+    expect(richteSpielerordnerEin).not.toHaveBeenCalled();
+    erste.unmount();
+    z.spielerort = true;
+    render(MitKomponente, { zustand: z, komponente: Spielereinrichtung, eigenschaften: { fertig: () => {} } });
+    expect(await screen.findByLabelText("Code oder Link")).toBeTruthy();
+  });
+
   it("bietet nach dem Einlesen die Authenticator-App an", async () => {
     const z = zustand({ ...offen, spieler: bena, spielerordner: true });
     const fertig = vi.fn();

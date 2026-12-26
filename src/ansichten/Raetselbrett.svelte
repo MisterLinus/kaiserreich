@@ -8,12 +8,14 @@
   import geloest from "../design/wiki/raetsel/geloest.webp";
   import ort from "../design/wiki/raetsel/ort.webp";
   import verloren from "../design/wiki/raetsel/verloren.webp";
-  import { ladeRaetselvorschlaege, type Raetselansicht, type Raetselvorschlag, type Vergleich } from "../lib/kern";
+  import { dateiUrl, ladeLoesungsbild, ladeRaetselvorschlaege, type Raetselansicht, type Raetselvorschlag, type Vergleich } from "../lib/kern";
+  import { bildbreite, bildlage } from "../lib/bildlage";
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { bereich, r, andere = null, ohneServer = false, ontipp }: {
+  let { bereich, tag, r, andere = null, ohneServer = false, ontipp }: {
     bereich: string;
+    tag: string;
     r: Raetselansicht;
     /** Wer das Rätsel auch beendet hat; `null`, solange es niemand weiß. */
     andere?: { name: string; geloest: boolean; versuche: number }[] | null;
@@ -95,6 +97,16 @@
       schliesse();
     }
   }
+  /** Das Bild der Lösung (0.6.7). Gefragt wird erst, wenn das Rätsel beendet ist. */
+  let loesungsbild = $state<Awaited<ReturnType<typeof ladeLoesungsbild>>>(null);
+  const beendet = $derived(r.loesung?.kennung ?? "");
+  $effect(() => {
+    loesungsbild = null;
+    if (!beendet) return;
+    let gilt = true;
+    ladeLoesungsbild(bereich, tag, r.art).then((b) => gilt && (loesungsbild = b ?? null), () => {});
+    return () => (gilt = false);
+  });
   function oeffne(e: MouseEvent) {
     if (!r.loesung) return;
     const seite = artikelseite(bereich, r.loesung.kennung);
@@ -120,6 +132,11 @@
           {r.lage === "geloest" ? (r.tipps.length === 1 ? "Beim ersten Versuch gelöst!" : `In ${r.tipps.length} Versuchen gelöst!`) : "Nicht gelöst."}
           Die Lösung ist <button type="button" class="verweis" onclick={oeffne} onauxclick={(e) => e.button === 1 && oeffne(e)}>{r.loesung?.titel}</button>.
         </p>
+        {#if loesungsbild}
+          <button type="button" class="loesungsbild" aria-label={`${r.loesung?.titel} öffnen`} onclick={oeffne} onauxclick={(e) => e.button === 1 && oeffne(e)}>
+            <img src={dateiUrl(loesungsbild.bild, bildbreite(480, loesungsbild.mitte))} alt="" style={bildlage(loesungsbild.mitte)} draggable="false" onerror={() => (loesungsbild = null)} />
+          </button>
+        {/if}
       {/if}
     </div>
 
@@ -252,6 +269,25 @@
     align-self: center;
     object-fit: contain;
   }
+  .loesungsbild {
+    display: block;
+    width: min(100%, 18rem);
+    aspect-ratio: 1;
+    margin: var(--abstand-3) auto 0;
+    padding: 0;
+    overflow: hidden;
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-2);
+    background: var(--flaeche-2);
+    box-shadow: var(--schatten-1);
+    cursor: pointer;
+  }
+  .loesungsbild img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
   h2,
   h3,
   p,
@@ -383,7 +419,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--abstand-3);
+    flex-wrap: wrap;
+    gap: 0 var(--abstand-3);
     min-height: var(--ziel);
     padding: 0 var(--abstand-2);
     border-radius: var(--ecke-1);

@@ -71,6 +71,7 @@ pub(crate) struct Lage {
     pub(crate) archiv: std::sync::Mutex<crate::spielerarchiv::Zugriff>,
     /// Hält Fächer und Feed der persönlichen Cloud beim Schreiben zusammen (Schritt 12e).
     pub(crate) cloud: std::sync::Mutex<()>,
+    pub(crate) boegen: std::sync::Mutex<()>,
     /// Schritt 12f: immer nur ein Schreiben am Bund der Geräte zugleich.
     pub(crate) geraete: std::sync::Mutex<()>,
     /// Schritt 12g: das Feedback der Spieler, bis die Spielleitung es abholt.
@@ -130,6 +131,7 @@ pub async fn laufe_mit_uhr(
         bremse: std::sync::Mutex::new(Bremse::default()),
         archiv: std::sync::Mutex::new(archiv),
         cloud: std::sync::Mutex::new(()),
+        boegen: std::sync::Mutex::new(()),
         geraete: std::sync::Mutex::new(()),
         feedback: std::sync::Mutex::new(()),
         zaehler: std::sync::Mutex::new(()),
@@ -363,6 +365,9 @@ async fn beantworte(
         return crate::wege::spieler(lage, anfrage, leser).await;
     }
     if pfad.starts_with("/geraete/") {
+        if let Some(a) = zu_alt(lage, anfrage, leser).await {
+            return a;
+        }
         return crate::geraete::offen(lage, anfrage, leser).await;
     }
     if !pfad.starts_with("/admin/") {
@@ -378,6 +383,14 @@ async fn beantworte(
     }
     lage.fehlversuche.store(0, Ordering::SeqCst);
     let e = &lage.einstellungen;
+    // Nachsehen und sichern geht mit jeder Version, sonst nichts.
+    let nur_lesen = matches!(
+        (methode, pfad),
+        ("GET", "/admin/uebersicht" | "/admin/sicherung" | "/admin/sicherung/klein")
+    );
+    if !nur_lesen && let Some(a) = zu_alt(lage, anfrage, leser).await {
+        return a;
+    }
     match (methode, pfad) {
         ("GET", "/admin/uebersicht") => {
             let daten = e.daten.clone();
@@ -419,6 +432,9 @@ async fn beantworte(
             antwort
         }
         (_, p) if p.starts_with("/admin/cloud/") => crate::cloud::admin(lage, anfrage, leser).await,
+        (_, p) if p == "/admin/boegen" || p.starts_with("/admin/boegen/") => {
+            crate::boegen::admin(lage, anfrage, leser).await
+        }
         (_, p) if p == "/admin/zaehler" || p.starts_with("/admin/zaehler/") => {
             crate::zaehler::admin(lage, anfrage, leser).await
         }
@@ -440,6 +456,30 @@ async fn beantworte(
         }
         _ => Antwort::fehler(404, "Gibt es nicht."),
     }
+}
+
+/// Weist eine App der Spielleitung ab, die älter ist als erlaubt (0.6.0).
+/// Sie würde Dateien, die sie nicht kennt, womöglich falsch zusammenführen.
+/// Ihre eigenen Daten bleiben, wie sie sind.
+async fn zu_alt(
+    lage: &Lage,
+    anfrage: &Anfrage,
+    leser: &mut BufReader<impl AsyncRead + Unpin>,
+) -> Option<Antwort> {
+    let ab = lage.einstellungen.ab_version.as_deref()?;
+    // Nicht jede Anfrage nennt die Version eigens, den Namen der App jede.
+    let kopf = |name: &str| anfrage.kopf.get(name).map(String::as_str);
+    let version = kopf("x-kaiserreich-version")
+        .or_else(|| kopf("user-agent")?.strip_prefix("Kaiserreich/"))
+        .unwrap_or_default();
+    if !crate::konten::ist_aelter(version, ab) {
+        return None;
+    }
+    // Wer noch sendet, während die Antwort kommt, sieht nur einen Abbruch.
+    if ["content-length", "transfer-encoding"].iter().any(|k| anfrage.kopf.contains_key(*k)) {
+        let _ = koerper_nach(anfrage, leser, &mut std::io::sink()).await;
+    }
+    Some(crate::wege::absage(crate::konten::Absage::Veraltet(ab.into())))
 }
 
 /// Streamt das Archiv, ohne Zwischendatei. Erst wenn es ganz geschrieben

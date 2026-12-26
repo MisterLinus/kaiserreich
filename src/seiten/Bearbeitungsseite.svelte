@@ -71,6 +71,7 @@
   import { nacheinander } from "../lib/reihe";
   import { packeEntwuerfe, zerlegeEntwuerfe } from "../lib/rettung";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { alsBlock, ausAbsaetzen, ausBlock } from "../lib/fliesstext";
   import { leereUeberschriften } from "../lib/leereUeberschriften";
   import { istVorn, SCHREIBBEFEHLE, tasteAus, tasteFuer, type Format } from "../lib/tasten";
 
@@ -124,6 +125,40 @@
   let formular = $state<Formular | null>(null);
   let modus = $state<"bloecke" | "quelltext">("bloecke");
   let quelltext = $state("");
+  // Fließtext (0.6.5): ein Block, Enter macht nur eine neue Zeile. Hat der
+  // Artikel trotz Angabe mehrere Absätze (etwa aus dem Quelltext oder einer
+  // älteren Version), gilt die gewöhnliche Ansicht mit ihren Schlössern.
+  const fliesst = $derived(!!e?.fliesstext && modus === "bloecke" && bloecke.length <= 1);
+  /** Was im Schreibfeld steht, samt Leerzeilen am Ende. */
+  let fliessroh = $state("");
+  /** Warum sich der Fließtext hier nicht einschalten lässt, sonst leer. */
+  const keinFliesstext = $derived.by(() => {
+    if (bloecke.some((b) => b.beitrag)) return "Der Artikel hat Beiträge. Sie brauchen einzelne Absätze.";
+    if (bloecke.some((b) => istListe(b.text))) return "Der Artikel hat eine lebende Liste. Sie braucht einen eigenen Absatz.";
+    const sicht = (b: Block) => JSON.stringify([b.nur_spielleitung, b.nur_spielleitung ? b.freigabe : null]);
+    if (bloecke.some((b) => sicht(b) !== sicht(bloecke[0]))) return "Manche Absätze sind geheim und andere nicht. In einem Block wäre das nicht mehr zu trennen.";
+    return "";
+  });
+  function schalteFliesstext() {
+    if (!e || modus !== "bloecke") return;
+    if (!fliesst && keinFliesstext) return void z.melde(keinFliesstext);
+    aktiv = null;
+    if (fliesst) {
+      const b = bloecke[0];
+      e.fliesstext = false;
+      if (!b) return;
+      const teile = zerlege(ausBlock(b.text)).map(alsBlock);
+      bloecke = teile.map((t, i) => (i === 0 ? { ...b, text: t } : block(null, t, b.nur_spielleitung, false, b.freigabe)));
+      return;
+    }
+    e.fliesstext = true;
+    const text = alsBlock(ausAbsaetzen(bloecke.map((b) => b.text)));
+    if (text) bloecke = [{ ...bloecke[0], text }];
+  }
+  function beginneAbsatz(b: Block) {
+    fliessroh = ausBlock(b.text);
+    aktiv = b.schluessel;
+  }
   let aktiv = $state<number | null>(null);
   let html = $state<Record<string, string>>({});
   let ladefehler = $state<string | null>(null);
@@ -699,6 +734,8 @@
     const text = einfuegetext(roh, html);
     if (!lohntAufbau(text)) return text === roh ? null : text;
     const umgewandelt = bereiteVor(text, (k) => e?.namen?.[k] ?? null);
+    // Im Fließtext bleibt alles in einem Block, und man schreibt weiter.
+    if (fliesst) return umgewandelt;
     // Nach dem Einfügen wird der Block verlassen: Er teilt sich in Absätze,
     // die Namen darin werden verlinkt.
     autoVerlinken.add(schluessel);
@@ -779,6 +816,7 @@
     const i = bloecke.findIndex((b) => b.schluessel === schluessel);
     if (i < 0) return;
     const b = bloecke[i];
+    if (fliesst && b.text.trim()) return;
     const teile = zerlege(b.text);
     if (teile.length === 0) bloecke.splice(i, 1);
     else if (teile.length > 1 || teile[0] !== b.text) {
@@ -790,6 +828,7 @@
 
   function neuerBlock(an: number) {
     const b = block(null, "");
+    fliessroh = "";
     bloecke.splice(an, 0, b);
     aktiv = b.schluessel;
   }
@@ -872,6 +911,12 @@
   function trennlinie() {
     if (modus === "quelltext") {
       quellfeld?.fuegeEin("\n\n---\n\n");
+      return;
+    }
+    if (fliesst) {
+      const feld = aktivesFeld();
+      if (feld) feld.fuegeEin("\n---\n");
+      else z.melde("Klicke erst in den Text.");
       return;
     }
     const i = aktiv !== null ? bloecke.findIndex((b) => b.schluessel === aktiv) : -1;
@@ -1191,6 +1236,10 @@
     if (modus === "quelltext") {
       // Im Quelltext steht der neue Text vorn, die Beiträge bleiben dahinter.
       quelltext = quelltext.trim() ? `${umgewandelt}\n\n${quelltext}` : umgewandelt;
+      return;
+    }
+    if (fliesst && bloecke.length === 0) {
+      bloecke = [block(null, alsBlock(ausAbsaetzen(zerlege(umgewandelt))))];
       return;
     }
     const b = block(null, umgewandelt);
@@ -1740,11 +1789,12 @@
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("mittig")} title="Mittig: setzt den Absatz oder die markierten Zeilen in die Mitte. Nochmal klicken nimmt es zurück">Mittig</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("gedicht")} title="Gedicht: Jede Zeile bleibt für sich und steht mittig. Nochmal klicken nimmt es zurück">Gedicht</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={trennlinie} title="Trennlinie hinter dem Absatz einfügen">― Trennlinie</Knopf>
-      <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={neueListe} title="Lebende Liste einfügen: Artikel nach Kategorie und Feldern, hält sich selbst aktuell"><Zeichen name="liste" /> Liste</Knopf>
+      {#if !fliesst}<Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={neueListe} title="Lebende Liste einfügen: Artikel nach Kategorie und Feldern, hält sich selbst aktuell"><Zeichen name="liste" /> Liste</Knopf>{/if}
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => werkzeug("verweis")} title={`Verweis auf einen Artikel${kuerzel("verweis")}`}><Zeichen name="verweis" /> Verweis</Knopf>
       <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={bild}><Zeichen name="bild" /> Bild</Knopf>
       <span class="trenner"></span>
-      <Knopf art="still" aria-pressed={modus === "quelltext"} onclick={schalteModus}>Quelltext</Knopf>
+      {#if modus === "bloecke"}<Knopf art={fliesst ? "haupt" : "still"} aria-pressed={fliesst} title={!fliesst && keinFliesstext ? keinFliesstext : "Der ganze Text ist ein Block. Enter macht nur eine neue Zeile, kein neuer Absatz entsteht."} onclick={schalteFliesstext}>Fließtext</Knopf>{/if}
+      {#if !fliesst}<Knopf art="still" aria-pressed={modus === "quelltext"} onclick={schalteModus}>Quelltext</Knopf>{/if}
     </div>
     <p class="leise klein tipp">Tipp: Mit „@“ und einem Titel verlinkst du einen Artikel. Bilder lassen sich auch einfügen oder hineinziehen.</p>
 
@@ -1782,8 +1832,9 @@
               <Schreibfeld
                 bind:this={schreibfelder[b.schluessel]}
                 {bereich}
-                bind:wert={b.text}
-                beschriftung={`Absatz ${i + 1}`}
+                bind:wert={() => (fliesst ? fliessroh : b.text), (t) => (fliesst ? ((fliessroh = t), (b.text = alsBlock(t))) : (b.text = t))}
+                beschriftung={fliesst ? "Text" : `Absatz ${i + 1}`}
+                zeilen={fliesst ? 16 : 3}
                 {verlinkt}
                 onneu={legeNeuAn}
                 {neuziele}
@@ -1797,13 +1848,13 @@
                   <Zeichen name="schloss" /> Nur Spielleitung
                 </label>
                 <Freigabewahl geheim={b.nur_spielleitung} bind:freigabe={b.freigabe} beschriftung="Den Absatz trotzdem sehen" />
-                <label class="haken" title="Ein Beitrag steht beim Lesen in einem eigenen Kasten und ist zu Beginn eingeklappt.">
+                {#if !fliesst}<label class="haken" title="Ein Beitrag steht beim Lesen in einem eigenen Kasten und ist zu Beginn eingeklappt.">
                   <input type="checkbox" bind:checked={b.beitrag} />
                   Beitrag beginnt hier
                 </label>
                 <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => verschiebe(i, -1)} disabled={i === 0}>Nach oben</Knopf>
                 <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => verschiebe(i, 1)} disabled={i === bloecke.length - 1}>Nach unten</Knopf>
-                <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => entferne(i)}>Absatz löschen</Knopf>
+                <Knopf art="still" onmousedown={(x: MouseEvent) => x.preventDefault()} onclick={() => entferne(i)}>Absatz löschen</Knopf>{/if}
               </div>
             {:else}
               {#if b.nur_spielleitung}<p class="sl-marke"><Zeichen name="schloss" /> Nur Spielleitung</p>{/if}
@@ -1827,8 +1878,8 @@
               <button
                 type="button"
                 class="anzeige"
-                aria-label={`Absatz ${i + 1} bearbeiten`}
-                onclick={(ev) => klickeVorschlag(ev, false) || (aktiv = b.schluessel)}
+                aria-label={fliesst ? "Text bearbeiten" : `Absatz ${i + 1} bearbeiten`}
+                onclick={(ev) => klickeVorschlag(ev, false) || beginneAbsatz(b)}
                 oncontextmenu={(ev) => klickeVorschlag(ev, true)}
               >
                 {#if mit !== null}{@html mit}{:else if b.text in html}{@html html[b.text]}{:else}<span class="roh">{b.text}</span>{/if}
@@ -1845,10 +1896,10 @@
                 >{fuer ? "Überschrift genauso freigeben" : "Überschrift auch geheim halten"}</Knopf>
               </div>
             {/if}
-            <button type="button" class="einfuegen" aria-label={`Neuer Absatz nach Absatz ${i + 1}`} onclick={() => neuerBlock(i + 1)}><Zeichen name="plus" /></button>
+            {#if !fliesst}<button type="button" class="einfuegen" aria-label={`Neuer Absatz nach Absatz ${i + 1}`} onclick={() => neuerBlock(i + 1)}><Zeichen name="plus" /></button>{/if}
           </section>
         {/each}
-        <Knopf art="neben" onclick={() => neuerBlock(bloecke.length)}><Zeichen name="plus" /> Absatz hinzufügen</Knopf>
+        {#if !fliesst || bloecke.length === 0}<Knopf art="neben" onclick={() => neuerBlock(bloecke.length)}><Zeichen name="plus" /> {fliesst ? "Text schreiben" : "Absatz hinzufügen"}</Knopf>{/if}
       </div>
     {/if}
   </div>

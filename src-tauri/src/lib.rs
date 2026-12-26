@@ -42,6 +42,9 @@ mod kibefehle;
 mod kizaehler;
 mod kiplatz;
 mod kiverbindung;
+mod regelbefehle;
+mod bogenbefehle;
+mod bogenreisen;
 mod updatebefehle;
 mod verbindung;
 mod wikitextbefehle;
@@ -126,6 +129,9 @@ struct Zustand {
     /// immer nur ein Abgleich zugleich läuft.
     cloud: Mutex<cloudbefehle::Cloudlage>,
     cloudsperre: Mutex<()>,
+    /// Die Charakterbögen zwischen Spielern und Spielleitung (0.6.4).
+    bogenreise: Mutex<bogenreisen::Reiselage>,
+    reisesperre: Mutex<()>,
     /// Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f).
     geraete: Mutex<geraetebefehle::Geraetelage>,
     geraetesperre: Mutex<()>,
@@ -248,6 +254,8 @@ impl Zustand {
             live: Mutex::new(Default::default()),
             cloud: Mutex::new(Default::default()),
             cloudsperre: Mutex::new(()),
+            bogenreise: Mutex::new(Default::default()),
+            reisesperre: Mutex::new(()),
             server_wieder: AtomicBool::new(false),
             geraete: Mutex::new(Default::default()),
             geraetesperre: Mutex::new(()),
@@ -1932,6 +1940,7 @@ pub fn run() {
             fernbefehle::starte_wache(app.handle().clone());
             livebefehle::starte_sender(app.handle().clone());
             cloudbefehle::starte_wache(app.handle().clone());
+            bogenreisen::starte_wache(app.handle().clone());
             geraetebefehle::starte_wache(app.handle().clone());
             feedbackbefehle::starte_wache(app.handle().clone());
             wikitextbefehle::starte_wache(app.handle().clone());
@@ -2135,6 +2144,8 @@ pub fn run() {
             postfachbefehle::postfach_abholen,
             postfachbefehle::postfach_notiz_status,
             postfachbefehle::postfach_kommentar,
+            postfachbefehle::postfach_bogen_status,
+            postfachbefehle::postfach_bogen_passt,
             postfachbefehle::artikel_kommentare,
             postfachbefehle::kommentar_freigaben,
             postfachbefehle::kommentar_schreiben,
@@ -2388,12 +2399,41 @@ pub fn run() {
             sammlerbefehle::zaehler_ansicht,
             raetselbefehle::raetsel_seite,
             raetselbefehle::raetsel_raten,
+            raetselbefehle::raetsel_aufloesung,
             raetselbefehle::raetsel_abgleichen,
             raetselbefehle::raetsel_vorschlaege,
             raetselbefehle::raetsel_ausschluss,
             raetselbefehle::raetsel_ausschliessen,
             raetselbefehle::raetsel_tippstand,
             raetselbefehle::raetsel_tipps_einlesen,
+            regelbefehle::regelwerk_stand,
+            regelbefehle::regelwerk_oeffentlich,
+            regelbefehle::regelwerk_artikel,
+            regelbefehle::regelwerk_entwurf_speichern,
+            regelbefehle::regelwerk_pruefen,
+            regelbefehle::regelwerk_uebernehmen,
+            regelbefehle::regelwerk_einlesen,
+            regelbefehle::regelwerk_fassung_holen,
+            regelbefehle::regelwerk_verdraengt_erledigen,
+            regelbefehle::regelwerk_rechnen,
+            bogenbefehle::boegen_liste,
+            bogenbefehle::bogen_lesen,
+            bogenbefehle::bogen_anlegen,
+            bogenbefehle::bogen_alten_lesen,
+            bogenbefehle::bogen_bei_level,
+            bogenbefehle::bogen_alten_anlegen,
+            bogenbefehle::bogen_speichern,
+            bogenbefehle::bogen_kopieren,
+            bogenbefehle::bogen_wegwerfen,
+            bogenbefehle::bogen_bild_waehlen,
+            bogenbefehle::bogen_bild,
+            bogenbefehle::bogen_pruefen,
+            bogenbefehle::bogen_aufstieg,
+            bogenbefehle::bogen_zauber_teilen,
+            bogenbefehle::bogen_verlauf,
+            bogenbefehle::bogen_umhaengen,
+            bogenreisen::bogenreise_stand,
+            bogenreisen::bogenreise_jetzt,
             wikitextbefehle::wikitexte_stand,
             wikitextbefehle::wikitexte_einschalten,
             wikitextbefehle::wikitexte_ausschalten,

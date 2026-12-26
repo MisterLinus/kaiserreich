@@ -1,0 +1,482 @@
+//! Die Charakterbögen in der App (0.6.2). Spieler sehen und ändern seit
+//! 0.6.4 ihre eigenen; jeder Befehl prüft das selbst (siehe [`Platz`]).
+//!
+//! Gerechnet, geprüft und vereint wird im Kern (`kern/src/bogen.rs`,
+//! `rechner.rs`, `bogenpruefung.rs`, `bogenverlauf.rs`).
+
+use kaiserreich_kern::altbogen::{self, Vorschau};
+use kaiserreich_kern::bogen::{Bogen, Bogenordner, Schreiber};
+use kaiserreich_kern::bogenreise;
+use kaiserreich_kern::bogenpruefung::{self, Bericht};
+use kaiserreich_kern::bogenverlauf::Aenderung;
+use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::kampf::{self, Aufstiegsangebot, Kampf};
+use kaiserreich_kern::kennung::Kennung;
+use kaiserreich_kern::sicht::Betrachter;
+use kaiserreich_kern::rechner::{self, Rechnung};
+use kaiserreich_kern::regelwerk::{Eintrag, Entwurf, Regelordner, Regelwerk};
+use kaiserreich_kern::{Fehler, ablage, base64};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::dienstbefehle::als_spielleitung;
+use crate::regelbefehle::geraetekennung;
+use crate::{Zustand, melde, sperre};
+
+/// Größer ist kein Bild eines Charakters.
+const GROESSTES_BILD: u64 = 40 * 1024 * 1024;
+
+/// Ein Charakter in der Übersicht aller.
+#[derive(Debug, Serialize)]
+pub(crate) struct Karteikarte {
+    id: String,
+    name: String,
+    art: String,
+    bild: String,
+    level: u32,
+    /// Kennungen in den Regeln, leer, solange nichts gewählt ist. Mit `=` davor
+    /// ein eigener Name, den die Regeln nicht kennen.
+    volk: String,
+    unterklasse: String,
+    /// Kennung des Kontos oder `spielleitung`.
+    besitzer: String,
+    /// Der Wikiartikel über den Charakter (0.6.5).
+    artikel: String,
+    geaendert: i64,
+    /// So viele Punkte sind nach dem Einlesen noch zu klären (0.6.6).
+    offen: usize,
+    /// Warum er sich nicht öffnen lässt.
+    problem: Option<String>,
+}
+
+/// Ein offener Bogen mit allem, was sich daraus ergibt.
+#[derive(Debug, Serialize)]
+pub(crate) struct Offen {
+    bogen: Bogen,
+    rechnung: Rechnung,
+    kampf: Kampf,
+}
+
+/// Ein Aufstieg, bevor er gespeichert ist.
+#[derive(Debug, Serialize)]
+pub(crate) struct Aufstiegsvorschau {
+    angebot: Aufstiegsangebot,
+    rechnung: Rechnung,
+}
+
+/// Die Bögen, an die der Betrachter darf: die Spielleitung an alle, ein
+/// Spieler nur an seine.
+struct Platz {
+    ordner: Bogenordner,
+    /// `None` ist die Spielleitung.
+    konto: Option<Kennung>,
+}
+
+impl Platz {
+    fn wer(&self) -> &str {
+        self.konto.as_ref().map_or("spielleitung", |k| k.als_str())
+    }
+
+    fn darf(&self, b: &Bogen) -> bool {
+        self.konto.as_ref().is_none_or(|k| k.als_str() == b.besitzer)
+    }
+
+    /// Liest einen Bogen. Ein fremder sieht aus wie einer, den es nicht gibt.
+    fn lies(&self, id: &Kennung) -> Result<Bogen, Fehler> {
+        if !self.ordner.pfad(id).is_file() {
+            return Err(gibt_es_nicht());
+        }
+        let b = self.ordner.lies(id)?;
+        if self.darf(&b) { Ok(b) } else { Err(gibt_es_nicht()) }
+    }
+}
+
+/// Wo die Daten liegen und wer sie liest. Ein Spieler nur in seinem eigenen
+/// Datenordner: In dem der Spielleitung stünde auch Verdecktes.
+pub(crate) fn betrachter(zustand: &Zustand) -> Result<(Datenordner, Option<Kennung>), Fehler> {
+    let Some(a) = sperre(&zustand.spieler).clone() else { return Ok((als_spielleitung(zustand)?, None)) };
+    let daten = zustand.datenordner()?;
+    if daten.spielerzugang().is_none() {
+        return Err(Fehler::NurSpielleitung);
+    }
+    Ok((daten, Some(a.konto)))
+}
+
+fn platz(zustand: &Zustand) -> Result<Platz, Fehler> {
+    let (daten, konto) = betrachter(zustand)?;
+    Ok(Platz { ordner: Bogenordner::neu(&daten)?, konto })
+}
+
+fn regeln(zustand: &Zustand) -> Result<Regelwerk, Fehler> {
+    Regelordner::neu(&betrachter(zustand)?.0)?.lies()
+}
+
+fn gibt_es_nicht() -> Fehler {
+    Fehler::Regelwerk { grund: "Diesen Charakter gibt es nicht.".into() }
+}
+
+fn kennung(id: &str) -> Result<Kennung, Fehler> {
+    Kennung::parse(id).map_err(|_| gibt_es_nicht())
+}
+
+fn oeffne(zustand: &Zustand, bogen: Bogen) -> Result<Offen, Fehler> {
+    let r = regeln(zustand)?;
+    let rechnung = rechner::rechne(&r, &bogen);
+    Ok(Offen { kampf: kampf::kampf(&r, &bogen, &rechnung), bogen, rechnung })
+}
+
+/// Schreibt unter der `schreibsperre` und prüft darin, wer es ist.
+fn schreibend<T>(zustand: &Zustand, tu: impl FnOnce(&Platz, Schreiber) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    let _schreiben = sperre(&zustand.schreibsperre);
+    let platz = platz(zustand)?;
+    let geraet = geraetekennung(zustand)?;
+    let aus = tu(&platz, Schreiber { wer: platz.wer(), geraet: &geraet })?;
+    crate::bogenreisen::vormerken(zustand);
+    Ok(aus)
+}
+
+fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
+    let von = |b: &Bogen, art: &str| b.wahl.iter().find(|w| w.art == art).map(|w| if w.vorlage.is_empty() { format!("={}", w.name) } else { w.vorlage.clone() }).unwrap_or_default();
+    let platz = platz(zustand)?;
+    let mut aus: Vec<Karteikarte> = platz
+        .ordner
+        .alle()
+        .into_iter()
+        .filter(|g| g.ergebnis.as_ref().map_or(platz.konto.is_none(), |b| platz.darf(b)))
+        .map(|g| match g.ergebnis {
+            Ok(b) => Karteikarte {
+                id: b.id.to_string(),
+                art: b.art.clone(),
+                bild: b.bild.clone(),
+                level: b.aufstiege.iter().map(|a| a.level).max().unwrap_or(0),
+                volk: von(&b, "volk"),
+                unterklasse: von(&b, "unterklasse"),
+                geaendert: b.geaendert(),
+                offen: b.pruefliste.len(),
+                artikel: b.seiten.iter().find(|s| s.art == "artikel" && s.felder.contains_key("Eigener Artikel")).map(|s| s.ziel.clone()).unwrap_or_default(),
+                besitzer: b.besitzer,
+                name: b.name,
+                problem: None,
+            },
+            Err(e) => Karteikarte {
+                id: g.kennung.to_string(),
+                name: String::new(),
+                art: String::new(),
+                bild: String::new(),
+                level: 0,
+                volk: String::new(),
+                unterklasse: String::new(),
+                artikel: String::new(),
+                besitzer: String::new(),
+                geaendert: 0,
+                offen: 0,
+                problem: Some(e.to_string()),
+            },
+        })
+        .collect();
+    aus.sort_by_key(|k| std::cmp::Reverse(k.geaendert));
+    Ok(aus)
+}
+
+fn lege_an(zustand: &Zustand, art: &str) -> Result<Offen, Fehler> {
+    let art = if art == "baukasten" { art } else { "charakter" };
+    let mut neu = Bogen::neu("");
+    neu.art = art.into();
+    neu.besitzer = platz(zustand)?.wer().into();
+    neu.regeln.satz = kaiserreich_kern::regelwerk::GRUNDSATZ.into();
+    let b = schreibend(zustand, |p, s| p.ordner.speichere(None, &neu, s))?;
+    oeffne(zustand, b)
+}
+
+/// Legt an, was die Vorschau eines alten Bogens zeigte. Er gehört dem, der
+/// ihn einliest, und bekommt immer eine neue Kennung.
+fn lege_alten_an(zustand: &Zustand, bogen: Bogen) -> Result<Offen, Fehler> {
+    let leer = Bogen::neu("");
+    let neu = Bogen { id: leer.id, formatversion: leer.formatversion, art: leer.art, besitzer: platz(zustand)?.wer().into(), bild: String::new(), kampagnen: Vec::new(), buch: leer.buch, ersetzt: Vec::new(), ..bogen };
+    let b = schreibend(zustand, |p, s| p.ordner.speichere(None, &neu, s))?;
+    oeffne(zustand, b)
+}
+
+/// Was das Konto, dem ein Bogen gehört, im Wiki sieht. `None`, wenn hier
+/// keine Spielleitung sitzt oder der Bogen keinem Spieler gehört.
+fn sicht_von<'a>(zustand: &'a Zustand, besitzer: &str) -> Option<impl Fn(&str) -> bool + use<'a>> {
+    let daten = als_spielleitung(zustand).ok()?;
+    let k = daten.kontenstand(crate::geraet::jetzt()).ok()?.konten.into_iter().find(|k| k.kennung.als_str() == besitzer)?;
+    let wer = Betrachter::Spieler { konto: k.kennung, gruppen: k.gruppen };
+    Some(move |artikel: &str| crate::bogenreisen::sieht(zustand, &wer, artikel))
+}
+
+fn speichere(zustand: &Zustand, gelesen: &Bogen, neu: &Bogen) -> Result<Offen, Fehler> {
+    // Übernommene Werte wachsen bei einem Aufstieg um das, was er bringt.
+    let r = regeln(zustand)?;
+    let neu = &altbogen::fuehre_mit(&r, gelesen, neu);
+    let sieht = sicht_von(zustand, &gelesen.besitzer);
+    let b = schreibend(zustand, |p, s| {
+        // Ein Fenster darf einen weggeworfenen Bogen nicht wieder anlegen.
+        if gelesen.id != neu.id || !p.ordner.pfad(&neu.id).is_file() {
+            return Err(Fehler::Regelwerk { grund: "Diesen Charakter gibt es nicht mehr. Vielleicht liegt er im Papierkorb.".into() });
+        }
+        // Wem er gehört, ändert nur `haenge_um`, nicht das Fenster.
+        let da = p.lies(&neu.id)?;
+        let mut neu = Bogen { besitzer: da.besitzer.clone(), ..neu.clone() };
+        let gelesen = Bogen { besitzer: da.besitzer.clone(), ..gelesen.clone() };
+        if p.konto.is_none() {
+            bogenreise::gib_frei(&r, Some(&gelesen), &mut neu);
+            bogenreise::merke_leitung(Some(&gelesen), &mut neu);
+            if let Some(sieht) = &sieht {
+                neu = bogenreise::mit_sicht(&neu, sieht).unwrap_or(neu);
+            }
+        } else {
+            bogenreise::bewahre(&gelesen, &mut neu);
+        }
+        p.ordner.speichere(Some(&gelesen), &neu, s)
+    })?;
+    oeffne(zustand, b)
+}
+
+/// Gibt einen Bogen einem anderen Konto oder zurück an die Spielleitung.
+fn haenge_um(zustand: &Zustand, id: &str, besitzer: &str) -> Result<Offen, Fehler> {
+    als_spielleitung(zustand)?;
+    let (id, r) = (kennung(id)?, regeln(zustand)?);
+    let b = schreibend(zustand, |p, s| {
+        if besitzer != "spielleitung" {
+            let konten = p.ordner.daten().kontenstand(crate::geraet::jetzt())?.konten;
+            if !konten.iter().any(|k| k.geloescht.is_none() && k.kennung.als_str() == besitzer) {
+                return Err(Fehler::KontoFehlt);
+            }
+        }
+        let da = p.lies(&id)?;
+        let mut neu = Bogen { besitzer: besitzer.into(), ..da.clone() };
+        bogenreise::gib_frei(&r, Some(&da), &mut neu);
+        bogenreise::merke_leitung(Some(&da), &mut neu);
+        p.ordner.speichere(Some(&da), &neu, s)
+    })?;
+    oeffne(zustand, b)
+}
+
+fn vorschau(zustand: &Zustand, bogen: &Bogen, level: u32) -> Result<Aufstiegsvorschau, Fehler> {
+    let r = regeln(zustand)?;
+    let bogen = match platz(zustand)?.lies(&bogen.id) {
+        Ok(da) => altbogen::fuehre_mit(&r, &da, bogen),
+        Err(_) => bogen.clone(),
+    };
+    Ok(Aufstiegsvorschau { angebot: kampf::angebot(&r, &bogen, level), rechnung: rechner::rechne(&r, &bogen) })
+}
+
+/// Legt einen Zauber in die Regeln, damit ihn mehrere Charaktere nutzen und
+/// er an einer Stelle geändert wird. Ein offener Regelentwurf bleibt, wie er ist.
+fn teile_zauber(zustand: &Zustand, zauber: Eintrag) -> Result<(), Fehler> {
+    if zauber.liste != "zauber" {
+        return Err(Fehler::Regelwerk { grund: "Auf diesem Weg lassen sich nur Zauber teilen.".into() });
+    }
+    let _schreiben = sperre(&zustand.schreibsperre);
+    let ordner = Regelordner::neu(&als_spielleitung(zustand)?)?;
+    let geraet = geraetekennung(zustand)?;
+    let entwurf = Entwurf { notiz: format!("Zauber „{}“", zauber.name), eintraege: vec![zauber], ..Default::default() };
+    let stand = ordner.pruefe(&entwurf)?.stand;
+    ordner.uebernimm(&entwurf, &stand, Schreiber { wer: "spielleitung", geraet: &geraet }).map(|_| ())
+}
+
+/// Liefert die Kennung des Eintrags im Papierkorb.
+fn wirf_weg(zustand: &Zustand, id: &Kennung) -> Result<String, Fehler> {
+    schreibend(zustand, |p, _| {
+        // Einen unlesbaren darf nur die Spielleitung wegräumen.
+        if p.konto.is_some() {
+            p.lies(id)?;
+        }
+        let eintrag = p.ordner.wirf_weg(id)?;
+        p.ordner.daten().merke_weggeworfen(id)?;
+        Ok(eintrag)
+    })
+}
+
+/// Legt ein Bild neben den Bogen, für den Charakter oder einen Gegenstand.
+/// Verkleinert wird vor der Sperre.
+fn setze_bild(zustand: &Zustand, id: &str, gegenstand: Option<&str>, roh: &[u8]) -> Result<Offen, Fehler> {
+    let id = kennung(id)?;
+    platz(zustand)?.lies(&id)?;
+    let (gross, _) = crate::feedbackbefehle::verkleinere(roh)?;
+    let b = schreibend(zustand, |p, s| {
+        let da = p.lies(&id)?;
+        let bild = p.ordner.lege_bild(&id, &gross)?;
+        let mut neu = da.clone();
+        match gegenstand {
+            None => neu.bild = bild,
+            Some(g) => match neu.gegenstaende.iter_mut().map(|x| (&x.id, &mut x.bild)).chain(neu.begleiter.iter_mut().map(|x| (&x.id, &mut x.bild))).find(|(id, _)| *id == g) {
+                Some((_, alt)) => *alt = bild,
+                None => return Err(Fehler::Regelwerk { grund: "Das gibt es an diesem Bogen nicht mehr.".into() }),
+            },
+        }
+        p.ordner.speichere(Some(&da), &neu, s)
+    })?;
+    oeffne(zustand, b)
+}
+
+fn bild(zustand: &Zustand, id: &str, name: &str) -> Result<Option<String>, Fehler> {
+    let (platz, id) = (platz(zustand)?, kennung(id)?);
+    platz.lies(&id)?;
+    let Some(pfad) = platz.ordner.bildpfad(&id, name) else { return Ok(None) };
+    Ok(Some(format!("data:image/jpeg;base64,{}", base64::kodiere(&ablage::lies_bytes(&pfad)?))))
+}
+
+async fn nebenher<T: Send + 'static>(app: AppHandle, tu: impl FnOnce(&AppHandle, &Zustand) -> Result<T, Fehler> + Send + 'static) -> Result<T, Fehler> {
+    let abgestuerzt = |_| Fehler::Regelwerk { grund: "Das ist abgestürzt. Die Stelle steht im Fehlerbericht.".into() };
+    tauri::async_runtime::spawn_blocking(move || tu(&app, &app.state::<Zustand>())).await.map_err(abgestuerzt)?
+}
+
+/// Sagt offenen Seiten, dass sich etwas geändert hat.
+pub(crate) fn melde_neu(app: &AppHandle) {
+    melde(app, "boegen", "app", ());
+}
+
+async fn aendernd<T: Send + 'static>(app: AppHandle, tu: impl FnOnce(&AppHandle, &Zustand) -> Result<T, Fehler> + Send + 'static) -> Result<T, Fehler> {
+    nebenher(app, |app, z| tu(app, z).inspect(|_| melde_neu(app))).await
+}
+
+#[tauri::command]
+pub(crate) async fn boegen_liste(app: AppHandle) -> Result<Vec<Karteikarte>, Fehler> {
+    nebenher(app, |_, z| liste(z)).await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_lesen(app: AppHandle, id: String) -> Result<Offen, Fehler> {
+    nebenher(app, move |_, z| oeffne(z, platz(z)?.lies(&kennung(&id)?)?)).await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_anlegen(app: AppHandle, art: String) -> Result<Offen, Fehler> {
+    aendernd(app, move |_, z| lege_an(z, &art)).await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_speichern(app: AppHandle, gelesen: Bogen, neu: Bogen) -> Result<Offen, Fehler> {
+    aendernd(app, move |_, z| speichere(z, &gelesen, &neu)).await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_kopieren(app: AppHandle, id: String, name: String) -> Result<Offen, Fehler> {
+    aendernd(app, move |_, z| {
+        let id = kennung(&id)?;
+        let b = schreibend(z, |p, s| {
+            p.lies(&id)?;
+            p.ordner.kopiere(&id, &name, s)
+        })?;
+        oeffne(z, b)
+    })
+    .await
+}
+
+/// Liefert die Kennung des Eintrags im Papierkorb.
+#[tauri::command]
+pub(crate) async fn bogen_wegwerfen(app: AppHandle, id: String) -> Result<String, Fehler> {
+    aendernd(app, move |_, z| {
+        let id = kennung(&id)?;
+        wirf_weg(z, &id)
+    })
+    .await
+}
+
+/// Die Werte auf einem späteren Level (0.6.4).
+#[derive(Debug, Serialize)]
+pub(crate) struct Levelschau {
+    rechnung: Rechnung,
+    /// So viele Würfe stehen mit ihrem Durchschnitt darin.
+    geschaetzt: usize,
+    /// Bis dahin kommt eine Nebenklasse dazu, und es ist noch keine gewählt.
+    nebenklasse: bool,
+}
+
+/// Rechnet nur vor. Gespeichert wird nichts.
+#[tauri::command]
+pub(crate) async fn bogen_bei_level(app: AppHandle, bogen: Bogen, level: u32, vorrat: String) -> Result<Levelschau, Fehler> {
+    nebenher(app, move |_, z| {
+        let r = regeln(z)?;
+        let (b, geschaetzt) = kampf::bei_level(&r, &bogen, level.min(100), &vorrat);
+        Ok(Levelschau { rechnung: rechner::rechne(&r, &b), geschaetzt, nebenklasse: kampf::angebot(&r, &b, level).nebenklasse })
+    })
+    .await
+}
+
+/// Fragt nach einer Excel-Datei und zeigt, was ankäme. Geschrieben wird nichts.
+#[tauri::command]
+pub(crate) async fn bogen_alten_lesen(app: AppHandle) -> Result<Option<Vorschau>, Fehler> {
+    nebenher(app, |app, z| {
+        let r = regeln(z)?;
+        let wahl = app.dialog().file().set_title("Alten Charakterbogen auswählen").add_filter("Excel-Datei", &["xlsx"]).blocking_pick_file();
+        let Some(pfad) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
+        if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > altbogen::GROESSTE_DATEI) {
+            return Err(Fehler::Regelwerk { grund: "Die Datei ist zu groß (mehr als 60 MB).".into() });
+        }
+        let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        altbogen::lies(&r, &ablage::lies_bytes(&pfad)?, &name).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_alten_anlegen(app: AppHandle, bogen: Bogen) -> Result<Offen, Fehler> {
+    aendernd(app, move |_, z| lege_alten_an(z, bogen)).await
+}
+
+/// Fragt nach einem Bild. `None`, wenn die Spielleitung abbricht.
+#[tauri::command]
+pub(crate) async fn bogen_bild_waehlen(app: AppHandle, id: String, gegenstand: Option<String>) -> Result<Option<Offen>, Fehler> {
+    aendernd(app, move |app, z| {
+        betrachter(z)?;
+        let wahl = app.dialog().file().set_title("Bild auswählen").add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]).blocking_pick_file();
+        let Some(pfad) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
+        if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > GROESSTES_BILD) {
+            return Err(Fehler::Regelwerk { grund: "Das Bild ist zu groß (mehr als 40 MB).".into() });
+        }
+        setze_bild(z, &id, gegenstand.as_deref(), &ablage::lies_bytes(&pfad)?).map(Some)
+    })
+    .await
+}
+
+/// Das Bild als Text für die Oberfläche. `None`, wenn es fehlt.
+#[tauri::command]
+pub(crate) async fn bogen_bild(app: AppHandle, id: String, name: String) -> Result<Option<String>, Fehler> {
+    nebenher(app, move |_, z| bild(z, &id, &name)).await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_pruefen(app: AppHandle, id: String) -> Result<Bericht, Fehler> {
+    nebenher(app, move |_, z| Ok(bogenpruefung::pruefe(&regeln(z)?, &platz(z)?.lies(&kennung(&id)?)?))).await
+}
+
+/// Rechnet einen Aufstieg vor. Gespeichert wird dabei nichts.
+#[tauri::command]
+pub(crate) async fn bogen_aufstieg(app: AppHandle, bogen: Bogen, level: u32) -> Result<Aufstiegsvorschau, Fehler> {
+    nebenher(app, move |_, z| vorschau(z, &bogen, level)).await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_zauber_teilen(app: AppHandle, zauber: Eintrag) -> Result<(), Fehler> {
+    nebenher(app, move |app, z| {
+        teile_zauber(z, zauber)?;
+        crate::regelbefehle::melde_neu(app);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_verlauf(app: AppHandle, id: String) -> Result<Vec<Aenderung>, Fehler> {
+    nebenher(app, move |_, z| {
+        als_spielleitung(z)?;
+        Ok(platz(z)?.ordner.verlauf(&kennung(&id)?))
+    })
+    .await
+}
+
+/// Ordnet einen Charakter einem Spieler zu. `besitzer` ist die Kennung des
+/// Kontos oder `spielleitung`.
+#[tauri::command]
+pub(crate) async fn bogen_umhaengen(app: AppHandle, id: String, besitzer: String) -> Result<Offen, Fehler> {
+    aendernd(app, move |_, z| haenge_um(z, &id, &besitzer)).await
+}
+
+#[cfg(test)]
+#[path = "bogenbefehle_tests.rs"]
+mod tests;

@@ -49,6 +49,7 @@ pub(crate) fn starte() -> Welt {
         admin: fingerabdruck(&zugang.schluessel),
         briefkasten: Some(tmp.path().join("briefkasten")),
         mailprogramm: None,
+        ab_version: None,
     };
     let dienstdaten = e.daten.clone();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();

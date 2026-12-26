@@ -16,3 +16,13 @@ kaiserreich-pen-and-paper.de {
 		-Server
 	}
 }
+
+# Der Testserver (0.6.0), nur für die Testversion mit der erfundenen Probewelt.
+test.kaiserreich-pen-and-paper.de {
+	reverse_proxy 127.0.0.1:8471
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex"
+		-Server
+	}
+}

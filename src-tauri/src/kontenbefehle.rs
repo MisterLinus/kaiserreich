@@ -65,11 +65,13 @@ pub(crate) fn uebernimm_spieler(zustand: &Zustand, anmeldung: Spieleranmeldung, 
     zustand.server_wieder.store(false, std::sync::atomic::Ordering::SeqCst);
     *sperre(&zustand.betrachter) = anmeldung.betrachter();
     *sperre(&zustand.spieler) = Some(anmeldung);
+    crate::bogenreisen::beginne_neu(zustand);
 }
 
 /// Vergisst den Spieler. Gesperrt sieht ohnehin niemand etwas.
 pub(crate) fn vergiss_spieler(zustand: &Zustand) {
     *sperre(&zustand.spieler) = None;
+    crate::bogenreisen::beginne_neu(zustand);
     crate::cloudbefehle::vergiss_passwort(zustand);
     *sperre(&zustand.spieler_entwurf) = None;
     *sperre(&zustand.ansicht) = None;

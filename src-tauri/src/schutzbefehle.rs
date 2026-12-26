@@ -253,15 +253,24 @@ pub(crate) fn schutz_ist_spielleitung(zustand: State<'_, Zustand>, name: String)
 
 /// „Anmelden“ mit der gemerkten Anmeldung, ohne Passwort.
 #[tauri::command]
-pub(crate) fn schutz_gemerkt_anmelden(app: AppHandle, zustand: State<'_, Zustand>) -> Result<Anmeldeantwort, Fehler> {
+pub(crate) async fn schutz_gemerkt_anmelden(app: AppHandle) -> Result<Anmeldeantwort, Fehler> {
+    let geht_nicht = |e: tauri::Error| Fehler::Dienst { grund: e.to_string() };
+    tauri::async_runtime::spawn_blocking(move || gemerkt_anmelden(&app, &tauri::Manager::state::<Zustand>(&app))).await.map_err(geht_nicht)?
+}
+
+fn gemerkt_anmelden(app: &AppHandle, zustand: &Zustand) -> Result<Anmeldeantwort, Fehler> {
+    let spieler = matches!(&*sperre(&zustand.bereit), Some(Bereit::Spieler(_)));
+    if spieler && let Some(fehler) = crate::fernbefehle::zu_alt(zustand) {
+        return Err(fehler);
+    }
     let bereit = sperre(&zustand.bereit).take().ok_or(Fehler::Gesperrt)?;
     let daten = zustand.datenordner_offen()?;
     match bereit {
-        Bereit::Admin(anmeldung) => uebernimm(&app, &zustand, &daten, anmeldung),
+        Bereit::Admin(anmeldung) => uebernimm(app, zustand, &daten, anmeldung),
         Bereit::Spieler(anmeldung) => {
-            vergiss_anmeldung(&zustand);
-            crate::kontenbefehle::uebernimm_spieler(&zustand, anmeldung, None);
-            Ok(Anmeldeantwort { schutz: melde_schutz(&app, &zustand), notfallcode_benutzt: false })
+            vergiss_anmeldung(zustand);
+            crate::kontenbefehle::uebernimm_spieler(zustand, anmeldung, None);
+            Ok(Anmeldeantwort { schutz: melde_schutz(app, zustand), notfallcode_benutzt: false })
         }
     }
 }

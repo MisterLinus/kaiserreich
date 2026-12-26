@@ -84,6 +84,8 @@ pub struct Eintrag {
     pub nur_spielleitung: bool,
     /// Noch kein Spieler sieht ihn, auch keiner mit einer Freigabe (0.5.8).
     pub verschlossen: bool,
+    /// Welche einzelnen Spieler und Gruppen ihn sehen (0.6.3).
+    pub freigabe: Option<crate::sicht::Freigabe>,
     /// Mindestens ein Abschnitt oder eine Angabe ist nur für die Spielleitung.
     pub teils_geheim: bool,
     pub geaendert: Timestamp,
@@ -192,6 +194,7 @@ impl Eintrag {
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
             verschlossen: k.sicht.nur_spielleiter(),
+            freigabe: k.sicht.freigabe().filter(|f| !f.ist_leer()),
             teils_geheim,
             // Für Listen und „Kürzlich geändert“ zählt der Inhalt.
             geaendert: k.inhalt_geaendert.unwrap_or(k.geaendert),

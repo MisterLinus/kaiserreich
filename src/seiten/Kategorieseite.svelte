@@ -24,6 +24,7 @@
   import { gemeint } from "../lib/mehrfach";
   import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
   import Sammelordner from "../ansichten/Sammelordner.svelte";
+  import { zuCharakter } from "../lib/zucharakter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -366,6 +367,7 @@
     <Knopf art="still" disabled={hier.length === 0} onclick={() => kreuzeAlle(hier, !alleHier)}>{alleHier ? "Keinen auf dieser Seite" : "Alle auf dieser Seite"}</Knopf>
     <span class="leise klein">Umschalt und Klick wählt alles bis dorthin.</span>
     <Sammelordner {bereich} artikel={Object.keys(gewaehlt)} onfertig={() => (gewaehlt = {})} />
+    {#if z.darfPenPaper}<Knopf disabled={anzahlGewaehlt === 0} onclick={() => zuCharakter.frage(bereich, Object.values(gewaehlt).map((a) => ({ kennung: a.kennung, titel: a.titel })), undefined, () => (gewaehlt = {}))}>Zu Charakter hinzufügen</Knopf>{/if}
     {#if z.darfVerwalten}
     <label>
       <span>Nach</span>
@@ -433,7 +435,7 @@
         <span class="leise klein">
           {[unter ? null : k.artikel.unter, k.gehoert_zu ? `gehört zu ${k.gehoert_zu.titel}` : null, k.artikel.tot ? "verstorben" : null, k.artikel.zeichen?.text, k.artikel.zeithinweis].filter(Boolean).join(" · ")}
         </span>
-        {#if k.artikel.nur_spielleitung && !k.artikel.verschlossen}<span class="leise klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+        {#if k.artikel.nur_spielleitung && !k.artikel.verschlossen && !k.artikel.freigabe}<span class="leise klein" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
         {#if k.artikel.untereintraege > 0}
           <button type="button" class="mehr" aria-expanded={!!offen[k.artikel.kennung]} onclick={() => (offen[k.artikel.kennung] = !offen[k.artikel.kennung])}>
             {offen[k.artikel.kennung] ? "Untereinträge zuklappen" : `${zahl(k.artikel.untereintraege)} ${k.artikel.untereintraege === 1 ? "Untereintrag" : "Untereinträge"}`}

@@ -27,6 +27,10 @@ pub struct Einstellungen {
     /// Das Programm, das Mails verschickt (Standard `/usr/bin/msmtp`).
     #[serde(default)]
     pub mailprogramm: Option<String>,
+    /// Ab welcher Version die App der Spielleitung hier etwas holen oder
+    /// ablegen darf, etwa "0.6.0". Leer: jede.
+    #[serde(default)]
+    pub ab_version: Option<String>,
 }
 
 impl Einstellungen {
@@ -75,6 +79,7 @@ mod tests {
             admin: admin.into(),
             briefkasten: None,
             mailprogramm: None,
+            ab_version: None,
         }
     }
 

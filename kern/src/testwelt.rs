@@ -33,12 +33,15 @@ use sha2::{Digest, Sha256};
 
 use crate::ablage;
 use crate::artikel::kopf::jetzt;
+use crate::datenordner::{Art, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
 use crate::platte;
 
 pub const TESTWELT: &str = "Testwelt";
 pub const ANFANG: &str = "Anfang";
+/// So heißt die erfundene Welt für den Testserver.
+pub const PROBEWELT: &str = "Probewelt";
 const PROTOKOLL: &str = "Testprotokoll";
 const AUFTRAG: &str = "auftrag.json";
 const HERKUNFT: &str = ".app/testwelt.json";
@@ -75,6 +78,10 @@ pub enum Auftrag {
     Auffrischen,
     /// Die Testwelt wieder so machen wie am Anfang.
     Zuruecksetzen,
+    /// Die erfundene Probewelt anlegen (0.6.0). Nur mit ihr geht es zum Testserver.
+    Probewelt,
+    /// Einen leeren Ordner anlegen, um dort als Spieler der Probewelt beizutreten.
+    Spielerprobe,
 }
 
 /// Größe und Prüfsumme einer Datei.
@@ -90,6 +97,9 @@ pub struct Herkunft {
     pub quelle: PathBuf,
     /// Wann aus der echten Welt gelesen wurde.
     pub vom: Timestamp,
+    /// Alles darin ist erfunden, nichts stammt aus der echten Welt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub probe: bool,
     pub dateien: BTreeMap<String, Beleg>,
 }
 
@@ -361,16 +371,50 @@ impl Testordner {
             for rel in [DATENORDNER_DATEI, EINSTELLUNGEN] {
                 belege.insert(rel.into(), lies_ganz(&baustelle.join(rel), &mut puffer, abbruch, |_| Ok(()))?);
             }
-            let zettel = baustelle.join(HERKUNFT);
-            let ordner = baustelle.join(".app");
-            platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
-            platte::write(&zettel, serde_json::to_vec(&Herkunft { quelle: quelle.to_path_buf(), vom, dateien: belege }).expect("immer schreibbar")).map_err(Fehler::datei(&zettel))?;
-            benenne_um(&baustelle, &self.platz(ANFANG, ".neu"))
+            self.lege_neuen_anfang_hin(&baustelle, Herkunft { quelle: quelle.to_path_buf(), vom, probe: false, dateien: belege })
         };
         holen().inspect_err(|_| {
             let _ = weg_damit(&baustelle);
         })?;
         self.tausche(ANFANG)
+    }
+
+    /// Schreibt den Zettel und macht die fertige Baustelle zum neuen Anfang.
+    fn lege_neuen_anfang_hin(&self, baustelle: &Path, herkunft: Herkunft) -> Ergebnis<()> {
+        let (ordner, zettel) = (baustelle.join(".app"), baustelle.join(HERKUNFT));
+        platte::create_dir_all(&ordner).map_err(Fehler::datei(&ordner))?;
+        platte::write(&zettel, serde_json::to_vec(&herkunft).expect("immer schreibbar")).map_err(Fehler::datei(&zettel))?;
+        benenne_um(baustelle, &self.platz(ANFANG, ".neu"))
+    }
+
+    /// Macht aus der erfundenen Probewelt den neuen Anfang, oder aus einem
+    /// leeren Ordner für einen Spieler. Aus der echten Welt wird nichts gelesen.
+    fn lege_probe_an(&self, mit_welt: bool, abbruch: &AtomicBool) -> Ergebnis<()> {
+        self.raeume_auf()?;
+        let baustelle = self.platz(ANFANG, ".unfertig");
+        let anlegen = || -> Ergebnis<()> {
+            let daten = Datenordner::neu(&baustelle);
+            daten.stelle_wurzel_sicher()?;
+            if mit_welt {
+                crate::ki::messung::schreibe_probewelt(&daten.lege_arbeitsbereich_an(PROBEWELT, Art::Welt)?.ordner)?;
+            }
+            loese_von_der_echten(&baustelle)?;
+            let mut puffer = vec![0u8; 64 * 1024];
+            let mut dateien = BTreeMap::new();
+            for d in sammle(&baustelle, BLEIBT_DRAUSSEN)? {
+                dateien.insert(d.rel, lies_ganz(&d.pfad, &mut puffer, abbruch, |_| Ok(()))?);
+            }
+            self.lege_neuen_anfang_hin(&baustelle, Herkunft { quelle: PathBuf::new(), vom: jetzt(), probe: true, dateien })
+        };
+        anlegen().inspect_err(|_| {
+            let _ = weg_damit(&baustelle);
+        })?;
+        self.tausche(ANFANG)
+    }
+
+    /// Ob in der Testwelt nur Erfundenes liegt. Im Zweifel nicht.
+    pub fn ist_probe(&self) -> bool {
+        self.auftrag().is_none() && self.herkunft(TESTWELT).is_some_and(|h| h.probe)
     }
 
     /// Macht aus dem Anfang eine frische Testwelt.
@@ -407,6 +451,11 @@ impl Testordner {
     pub fn fuehre_aus(&self, auftrag: Auftrag, quelle: &Path, abbruch: &AtomicBool, melde: Melder) -> Ergebnis<()> {
         if auftrag == Auftrag::Auffrischen {
             self.hole_echte_welt(quelle, abbruch, melde)?;
+        }
+        if matches!(auftrag, Auftrag::Probewelt | Auftrag::Spielerprobe) {
+            self.lege_probe_an(auftrag == Auftrag::Probewelt, abbruch)?;
+        }
+        if auftrag != Auftrag::Zuruecksetzen {
             // Ab hier genügt der neue Anfang, auch wenn gleich der Strom ausfällt.
             self.beauftrage(Some(Auftrag::Zuruecksetzen))?;
         }
@@ -447,7 +496,6 @@ impl Testordner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::datenordner::{Art, Datenordner};
     use crate::krypto::Kosten;
 
     const LEICHT: Kosten = Kosten { speicher_kib: 8, durchlaeufe: 1, faeden: 1 };
@@ -477,6 +525,35 @@ mod tests {
 
     fn auffrischen(t: &Testordner, echt: &Path) -> Ergebnis<()> {
         t.fuehre_aus(Auftrag::Auffrischen, echt, &NIE, &mut |_, _, _| {})
+    }
+
+    #[test]
+    fn die_probewelt_ist_erfunden_und_weicht_einer_kopie_ganz() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (echt, t) = (tmp.path().join("echt"), Testordner::neu(&tmp.path().join("Test")));
+        fs::create_dir_all(&t.wurzel).unwrap();
+        echte_welt(&echt);
+        assert!(!t.ist_probe());
+        for auftrag in [Auftrag::Probewelt, Auftrag::Spielerprobe] {
+            auffrischen(&t, &echt).unwrap();
+            assert!(!t.ist_probe(), "eine Kopie der echten Welt ist nie eine Probe");
+            // Ohne Quelle: Die echte Welt wird nicht einmal gesucht.
+            t.fuehre_aus(auftrag, Path::new(""), &NIE, &mut |_, _, _| {}).unwrap();
+            assert!(t.ist_probe());
+            let daten = Datenordner::neu(&t.testwelt());
+            assert_eq!(daten.arbeitsbereiche().unwrap().len(), usize::from(auftrag == Auftrag::Probewelt));
+            assert!(!abdruck(&t.testwelt()).iter().any(|(rel, inhalt, _)| rel.contains("Kaiser.md") || inhalt == b"geheim"));
+            // Zurücksetzen bleibt bei der Probe, samt Zugang ist danach alles weg.
+            lege(&t.testwelt(), "dienst.toml", "zugang");
+            t.fuehre_aus(Auftrag::Zuruecksetzen, Path::new(""), &NIE, &mut |_, _, _| {}).unwrap();
+            assert!(t.ist_probe() && !t.testwelt().join("dienst.toml").exists());
+        }
+        // Ein Zugang aus der Probe überlebt den Wechsel zur Kopie nicht.
+        lege(&t.testwelt(), "dienst.toml", "zugang");
+        t.beauftrage(Some(Auftrag::Auffrischen)).unwrap();
+        assert!(!t.ist_probe(), "mit einem wartenden Auftrag gibt es keinen Weg hinaus");
+        auffrischen(&t, &echt).unwrap();
+        assert!(!t.ist_probe() && !t.testwelt().join("dienst.toml").exists());
     }
 
     #[test]

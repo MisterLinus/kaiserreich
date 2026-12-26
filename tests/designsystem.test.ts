@@ -16,10 +16,10 @@ function alleDateien(ordner: string): string[] {
 }
 
 describe("Designsystem", () => {
-  it("ist die einzige Stelle mit festen Farbwerten", () => {
+  it("ist mit den Stilen des Charakterbogens die einzige Stelle mit festen Farbwerten", () => {
     const verstoesse: string[] = [];
     for (const datei of alleDateien(src)) {
-      if (!/\.(svelte|css)$/.test(datei) || datei.endsWith("design.css")) continue;
+      if (!/\.(svelte|css)$/.test(datei) || datei.endsWith("design.css") || datei.endsWith(join("design", "bogenstile.css"))) continue;
       const stil = datei.endsWith(".css")
         ? readFileSync(datei, "utf8")
         : [...readFileSync(datei, "utf8").matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");

@@ -70,6 +70,10 @@ fn der_zugang_liegt_bei_eingeschaltetem_schutz_verschluesselt() {
         .setze_verschluesselung(&schluessel, true, &mut |_, _| {})
         .unwrap();
     let z = Dienstzugang::neu(STANDARD_ADRESSE).unwrap();
+    // Der Testserver gehört allein der Testversion.
+    for test in [TESTADRESSE, "https://TEST.kaiserreich-pen-and-paper.de:443"] {
+        assert_eq!(pruefe_adresse(test).is_ok(), cfg!(feature = "messwelt"), "{test}");
+    }
     daten.speichere_dienstzugang(&z).unwrap();
     let roh = fs::read(daten.wurzel.join(DATEI)).unwrap();
     assert!(krypto::ist_verschluesselt(&roh));

@@ -3,6 +3,7 @@ import App from "./App.svelte";
 import { ladeTeststand } from "./lib/kern";
 import Testrahmen from "./testversion/Testrahmen.svelte";
 import "./design/design.css";
+import "./design/bogenstile.css";
 
 // Nur die Testversion bekommt einen eigenen Rahmen um die App herum.
 const target = document.getElementById("app")!;

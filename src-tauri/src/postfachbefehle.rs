@@ -9,6 +9,7 @@
 //!   erst, wenn das Wiki ihn freigegeben zurückbringt.
 
 use kaiserreich_kern::Fehler;
+use kaiserreich_kern::bogenhinweise::Bogenhinweis;
 use kaiserreich_kern::datenordner::{Arbeitsbereich, Datenordner};
 use kaiserreich_kern::feedback::{self, Eingang, Status};
 use kaiserreich_kern::kennung::Kennung;
@@ -47,6 +48,15 @@ pub(crate) struct Postfach {
     feedback: Vec<Eingang>,
     notizen: Vec<Notizpost>,
     kommentare: Vec<Kommentarpost>,
+    /// Hinweise zu den Bögen der Spieler (0.6.4).
+    boegen: Vec<Bogenpost>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Bogenpost {
+    #[serde(flatten)]
+    hinweis: Bogenhinweis,
+    name: String,
 }
 
 /// Ein Kommentar unter einem Artikel, wie der Betrachter ihn sieht.
@@ -89,7 +99,8 @@ fn postfach(zustand: &Zustand) -> Result<Postfach, Fehler> {
             kommentare.push(Kommentarpost { titel: titel(zustand, &bereich, &k.artikel), bereich: bereich.clone(), kommentar: k, konto_weg });
         }
     }
-    Ok(Postfach { feedback: daten.feedback_eingaenge(), notizen, kommentare })
+    let boegen = daten.bogenhinweise().into_iter().map(|h| Bogenpost { name: namen.get(&h.konto).cloned().unwrap_or_else(|| KONTO_WEG.into()), hinweis: h }).collect();
+    Ok(Postfach { feedback: daten.feedback_eingaenge(), notizen, kommentare, boegen })
 }
 
 #[tauri::command]
@@ -113,6 +124,28 @@ pub(crate) async fn postfach_abholen(app: AppHandle) -> Result<Postfach, Fehler>
 pub(crate) fn postfach_notiz_status(app: AppHandle, zustand: State<'_, Zustand>, konto: String, notiz: String, geaendert: Timestamp, status: Status) -> Result<(), Fehler> {
     let _schreiben = crate::sperre(&zustand.schreibsperre);
     zustand.datenordner()?.setze_notizstatus(&konto, &notiz, geaendert, status)?;
+    crate::feedbackbefehle::melde_zahl(&app, &zustand);
+    Ok(())
+}
+
+/// Wie weit die Spielleitung mit einem Hinweis zu einem Bogen ist (0.6.4).
+#[tauri::command]
+pub(crate) fn postfach_bogen_status(app: AppHandle, zustand: State<'_, Zustand>, id: String, status: Status) -> Result<(), Fehler> {
+    {
+        let _schreiben = crate::sperre(&zustand.schreibsperre);
+        crate::dienstbefehle::als_spielleitung(&zustand)?.setze_hinweisstatus(&Kennung::parse(&id)?, status)?;
+    }
+    crate::feedbackbefehle::melde_zahl(&app, &zustand);
+    Ok(())
+}
+
+/// „Passt so“: Dieser Punkt meldet sich erst wieder, wenn sich sein Wert ändert.
+#[tauri::command]
+pub(crate) fn postfach_bogen_passt(app: AppHandle, zustand: State<'_, Zustand>, id: String, schluessel: String, passt: bool) -> Result<(), Fehler> {
+    {
+        let _schreiben = crate::sperre(&zustand.schreibsperre);
+        crate::dienstbefehle::als_spielleitung(&zustand)?.hake_hinweis_ab(&Kennung::parse(&id)?, &schluessel, passt)?;
+    }
     crate::feedbackbefehle::melde_zahl(&app, &zustand);
     Ok(())
 }

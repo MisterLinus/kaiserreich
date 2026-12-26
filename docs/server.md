@@ -117,6 +117,41 @@ Seit 0.4.6 liegt unter `/var/lib/kaiserreich/daten/raetsel/<Arbeitsbereich>-<ort
 
 Seit 0.4.3 sieht der Dienst beim Start und alle sechs Stunden nach, ob von gelöschten Konten noch etwas daliegt, und entfernt `cloud/<konto>/` und `zaehler/<konto>.txt` (seit 0.4.6 auch seine Rätselergebnisse) nach 30 Tagen (`geloeschte.json` hält den Beginn fest). Aktive Konten, der Stand der Spielleitung und wartendes Feedback bleiben. Ist `konten.json` unlesbar oder leer, geschieht nichts.
 
+## Der Testserver (0.6.0)
+
+Ein zweiter Dienst auf derselben Maschine für erfundene Daten, unter
+`https://test.kaiserreich-pen-and-paper.de`. Seine Dateien in `dienst/einrichtung/`:
+`kaiserreich-testdienst.service`, `testdienst.toml`, `kaiserreich-test-leeren` und der
+zweite Block im `Caddyfile`.
+
+- Eigenes Programm (`/usr/local/bin/kaiserreich-testdienst`), eigener rechteloser Nutzer,
+  Anschluss 8471 nur auf der eigenen Maschine. Daten und Einstellungen des echten Dienstes sind
+  für ihn unsichtbar, ins Netz kommt er nicht.
+- Sein Speicher ist eine Datei fester Größe (`/var/lib/kaiserreich-test.img`, 5 GB), eingehängt
+  unter `/var/lib/private/kaiserreich-test`. Ist sie voll, merkt der echte Dienst nichts davon.
+  Dazu höchstens 512 MB Arbeitsspeicher und 60 % eines Kerns.
+- Mails verschickt er nicht, sie landen als Dateien in seinem Ordner.
+- Leeren: `kaiserreich-test-leeren`.
+- Die gewöhnliche App lehnt seine Adresse ab. Die Testversion erreicht umgekehrt nur ihn, und nur
+  mit der Probewelt.
+- Ein Snapshot umfasst immer beide Dienste.
+
+Einrichten:
+
+```
+fallocate -l 5G /var/lib/kaiserreich-test.img && mkfs.ext4 -q -m 0 /var/lib/kaiserreich-test.img
+mkdir -p /var/lib/private/kaiserreich-test
+echo "/var/lib/kaiserreich-test.img /var/lib/private/kaiserreich-test ext4 loop,nosuid,nodev,noexec,nofail 0 2" >> /etc/fstab
+systemctl daemon-reload && mount /var/lib/private/kaiserreich-test
+systemctl enable --now kaiserreich-testdienst
+```
+
+## Alte Versionen aussperren (0.6.0)
+
+Steht in `dienst.toml` etwa `ab_version = "0.6.0"`, weist der Dienst ältere Apps der Spielleitung
+mit „veraltet“ ab, bevor sie etwas holen oder ablegen. Übersicht und Rück-Sicherung gehen weiter.
+Beim echten Dienst fehlt die Zeile bis 0.6.4. Für Spieler gilt wie bisher das Pflicht-Update.
+
 ## Den Dienst neu bauen und einspielen
 
 ```

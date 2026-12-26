@@ -33,6 +33,10 @@ use crate::krypto;
 
 pub const DATEI: &str = "dienst.toml";
 pub const STANDARD_ADRESSE: &str = "https://kaiserreich-pen-and-paper.de";
+/// Der Testserver (0.6.0). Nur die Testversion erreicht ihn, und nur mit der
+/// erfundenen Probewelt. Die gewöhnliche App lehnt ihn ab.
+pub const TESTRECHNER: &str = "test.kaiserreich-pen-and-paper.de";
+pub const TESTADRESSE: &str = "https://test.kaiserreich-pen-and-paper.de";
 
 /// Bis Schritt 12b stand hier irrtümlich die Endung .com; gebucht ist .de.
 /// Ein Zugang mit der alten Adresse gilt als einer mit der neuen.
@@ -121,7 +125,8 @@ pub fn pruefe_adresse(adresse: &str) -> Ergebnis<String> {
         && rest
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
-    if gut {
+    let zum_test = rest.split(':').next().is_some_and(|r| r.eq_ignore_ascii_case(TESTRECHNER));
+    if gut && (!zum_test || cfg!(feature = "messwelt")) {
         Ok(a.to_ascii_lowercase())
     } else {
         Err(Fehler::AdresseNichtErlaubt)

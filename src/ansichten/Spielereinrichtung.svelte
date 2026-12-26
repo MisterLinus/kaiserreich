@@ -32,7 +32,9 @@
 
   // Wo der Spieler steht, folgt aus dem Zustand der App: Ein Datenordner
   // „Kaiserreich-Daten“ ist gewählt, ein Paket liegt darin, er ist angemeldet.
-  const ortGewaehlt = $derived(z.ort?.pfad.replace(/[\\/]+$/, "").endsWith(ORDNER) ?? false);
+  // In der Testversion liegt der Ordner fest, dort gibt es nichts zu wählen (0.6.5).
+  const fest = $derived(z.ort?.art === "vorgabe");
+  const ortGewaehlt = $derived(fest ? z.spielerort : (z.ort?.pfad.replace(/[\\/]+$/, "").endsWith(ORDNER) ?? false));
   const eingelesen = $derived(z.schutz?.spielerordner === true);
   const angemeldet = $derived(!!z.schutz?.spieler);
   const passt = $derived(startkennwort !== "" && neues.length >= 8 && neues === nochmal);
@@ -72,7 +74,7 @@
   const waehleOrt = () =>
     tu(async () => {
       // Der Assistent soll im neuen Ordner nicht von vorn beginnen.
-      if (await richteSpielerordnerEin()) await z.wechsleNachSpielerordner();
+      if (fest || (await richteSpielerordnerEin())) await z.wechsleNachSpielerordner();
     });
 
   const waehlePaket = () =>
@@ -99,9 +101,14 @@
 
 {#if !ortGewaehlt && !eingelesen}
   <Karte titel="Wo sollen deine Daten liegen?">
+    {#if fest}
+    <p>In dieser Version liegt alles in ihrem eigenen Ordner. Hier gibt es nichts zu wählen.</p>
+    <Knopf art="haupt" onclick={waehleOrt} disabled={beschaeftigt}>Weiter</Knopf>
+    {:else}
     <p>Wähle einen Ort auf deinem PC, etwa „Dokumente“. Dort legt die App den Ordner „{ORDNER}“ an. Darin liegen später dein Wiki, deine Lese-Ecke und deine Notizen.</p>
     <p class="leise klein">Ein USB-Stick geht auch. Dann nimmst du alles mit, nur die App selbst muss daneben liegen.</p>
     <Knopf art="haupt" onclick={waehleOrt} disabled={beschaeftigt}>Ort wählen …</Knopf>
+    {/if}
   </Karte>
 {:else if !eingelesen && weg === "einladung"}
   <Karte titel="Deine Einladung">
@@ -158,7 +165,7 @@
   </Karte>
   <MeinKontoKarte />
   <!-- Danach geht es mit der Stufenwahl des Spieler-Assistenten weiter (Schritt 15). -->
-  <div class="reihe"><Knopf art="haupt" onclick={fertig}>Weiter</Knopf></div>
+  <div class="reihe unten"><Knopf art="haupt" onclick={fertig}>Weiter</Knopf></div>
 {:else}
   <Karte titel="Dein Wiki ist eingelesen">
     <p>Melde dich jetzt mit deinem Passwort an.</p>
@@ -176,6 +183,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--abstand-3);
+  }
+  /* Bleibt am unteren Rand, auch wenn darüber noch viel steht (0.6.6). */
+  .unten {
+    position: sticky;
+    z-index: 1;
+    bottom: calc(-1 * var(--abstand-5));
+    padding: var(--abstand-3) 0;
+    border-top: var(--rahmen) solid var(--rand);
+    background: var(--flaeche-1);
   }
   .fehlertext {
     color: var(--gefahr);

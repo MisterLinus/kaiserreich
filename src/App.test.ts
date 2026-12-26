@@ -144,7 +144,7 @@ vi.mock("./lib/kern", async (original) => ({
   merkeEntwurf: vi.fn(),
   holeEntwurf: vi.fn(),
   ladeBasis: vi.fn(),
-  ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [] })),
+  ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [], boegen: [] })),
   vergissEntwurf: vi.fn(),
   legeArtikelAn: vi.fn(),
   loescheArtikel: vi.fn(),
@@ -684,7 +684,7 @@ describe("Hauptmenü", () => {
   it("ist das Erste, was die App zeigt, mit Logo, Version und großen Knöpfen", async () => {
     render(App);
     expect((await screen.findByTestId("version")).textContent).toBe("Version 9.9.9");
-    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Große Lese-Ecke", "Einstellungen", "App schließen"]);
+    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Pen & Paper", "Große Lese-Ecke", "Einstellungen", "App schließen"]);
     expect(screen.getByRole("img", { name: "Kaiserreich-Logo" })).toBeTruthy();
     expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Hauptmenü");
     expect(screen.queryAllByRole("tab"), "Tabs und Seitenleiste ruhen dahinter").toHaveLength(0);
@@ -5469,6 +5469,39 @@ describe("Wiki lesen", () => {
       await screen.findByRole("textbox", { name: "Titel" });
       await screen.findByText("Anna mahlt Korn.");
     }
+
+    // 0.6.5: Fließtext, ein Block ohne Absatzteilung.
+    it("schreibt Fließtext in einem Block und teilt ihn beim Ausschalten wieder", async () => {
+      vi.mocked(ladeEntwurf).mockResolvedValue(entwurf("anna00001", "Anna", { absaetze: [{ id: "a1", text: "## Herkunft", nur_spielleitung: true }, { id: "a2", text: "Anna mahlt Korn.", nur_spielleitung: true }] }));
+      await oeffneEditor();
+      await fireEvent.click(screen.getByRole("button", { name: "Fließtext" }));
+      expect(screen.queryByRole("button", { name: "Absatz hinzufügen" })).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Text bearbeiten" }));
+      const feld = screen.getByRole("textbox", { name: "Text" }) as HTMLTextAreaElement;
+      expect(feld.value).toBe("## Herkunft\nAnna mahlt Korn.");
+      await fireEvent.input(feld, { target: { value: `${feld.value}\n\nDann backt sie.\n` } });
+      expect(feld.value, "eine neue Zeile am Ende bleibt stehen").toBe("## Herkunft\nAnna mahlt Korn.\n\nDann backt sie.\n");
+      await fireEvent.blur(feld);
+      const letzter = () => vi.mocked(speichereEntwurf).mock.lastCall![1];
+      await fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+      await waitFor(() => expect(letzter().absaetze.map((a) => [a.text, a.nur_spielleitung])).toEqual([["## Herkunft\nAnna mahlt Korn.\\\n\\\nDann backt sie.", true]]));
+      expect(letzter().fliesstext).toBe(true);
+      await fireEvent.click(screen.getByRole("button", { name: "Fließtext" }));
+      await fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+      await waitFor(() => expect(letzter().absaetze.map((a) => [a.text, a.nur_spielleitung])).toEqual([["## Herkunft\nAnna mahlt Korn.", true], ["Dann backt sie.", true]]));
+      expect(letzter().fliesstext).toBe(false);
+    });
+
+    it("bietet Fließtext nicht an, wenn Geheimes und Offenes gemischt ist, und trennt es auch mit der Angabe weiter", async () => {
+      vi.mocked(ladeEntwurf).mockResolvedValue(entwurf("anna00001", "Anna", { fliesstext: true }));
+      vi.mocked(speichereEntwurf).mockClear();
+      await oeffneEditor();
+      expect(screen.getByRole("button", { name: "Absatz 3 bearbeiten" })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Fließtext" }));
+      await screen.findByText(/Manche Absätze sind geheim und andere nicht/);
+      expect(screen.getByRole("button", { name: "Absatz 3 bearbeiten" })).toBeTruthy();
+      expect(speichereEntwurf).not.toHaveBeenCalled();
+    });
 
     // B-29: Eine unlesbare Zeit wird nicht still verworfen; die Zeile ist rot.
     it("markiert eine Feldzeile rot, deren Zeit der Kern nicht lesen kann (B-29)", async () => {

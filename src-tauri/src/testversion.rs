@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kaiserreich_kern::datenordner::{Datenort, Ortsart, Umgebung, bestimme_datenort};
+use kaiserreich_kern::dienstzugang::{STANDARD_ADRESSE, TESTADRESSE};
 use kaiserreich_kern::testlaeufe::{Ausgang, Lauf as Testlauf, Laufbuch};
 use kaiserreich_kern::testwelt::{ANFANG, Auftrag, Protokoll, TESTWELT, Testordner};
 use kaiserreich_kern::{APP_VERSION, Fehler, platte};
@@ -57,6 +58,15 @@ fn ort_in(t: &Testordner) -> Option<Datenort> {
     (t.auftrag().is_none() && t.herkunft(TESTWELT).is_some()).then(|| Datenort { pfad: t.testwelt(), art: Ortsart::Vorgabe })
 }
 
+/// Ob gerade nur Erfundenes offen ist. Nur dann geht es zum Testserver.
+/// Steht im Ordner der Testwelt selbst und wird bei jeder Verbindung gelesen.
+pub(crate) fn ist_probe() -> bool {
+    AN && ordner().is_some_and(|t| t.ist_probe())
+}
+
+/// Welcher Server vorgeschlagen wird, wenn noch keiner eingetragen ist.
+pub(crate) const SERVER: &str = if AN { TESTADRESSE } else { STANDARD_ADRESSE };
+
 /// Womit die App startet: in der Testversion mit der Testwelt, sonst wie immer.
 pub(crate) fn umgebung_und_ort() -> (Umgebung, Option<Datenort>) {
     if AN {
@@ -89,6 +99,8 @@ pub(crate) struct Kopie {
     vom: String,
     dateien: usize,
     bytes: u64,
+    /// Nur Erfundenes, darf zum Testserver.
+    probe: bool,
 }
 
 #[derive(Serialize)]
@@ -107,7 +119,7 @@ pub(crate) struct Teststand {
 }
 
 fn stand_von(t: &Testordner, quelle: Option<PathBuf>, offen: bool) -> Teststand {
-    let kopie = |name| t.herkunft(name).map(|h| Kopie { vom: h.vom.to_string(), dateien: h.dateien.len(), bytes: h.bytes() });
+    let kopie = |name| t.herkunft(name).map(|h| Kopie { vom: h.vom.to_string(), dateien: h.dateien.len(), bytes: h.bytes(), probe: h.probe });
     Teststand {
         schritt: SCHRITT,
         version: APP_VERSION.into(),
@@ -182,6 +194,7 @@ fn fuehre_aus_mit_protokoll(t: &Testordner, quelle: Option<PathBuf>, auftrag: Au
     let alt = t.herkunft(ANFANG);
     let was = match auftrag {
         Auftrag::Zuruecksetzen => "zuruecksetzen",
+        Auftrag::Probewelt | Auftrag::Spielerprobe => "probewelt",
         Auftrag::Auffrischen if t.herkunft(TESTWELT).is_none() => "anlegen",
         Auftrag::Auffrischen => "auffrischen",
     };
@@ -191,7 +204,7 @@ fn fuehre_aus_mit_protokoll(t: &Testordner, quelle: Option<PathBuf>, auftrag: Au
         let neu = t.herkunft(ANFANG);
         let angaben = match (auftrag, alt, neu) {
             (Auftrag::Zuruecksetzen, ..) => abweichungen.map(|n| format!("Geänderte Dateien zurückgeholt: {n}")).unwrap_or_default(),
-            (_, Some(alt), Some(neu)) => {
+            (Auftrag::Auffrischen, Some(alt), Some(neu)) => {
                 let (dazu, anders, weg) = neu.seit(&alt);
                 format!("Dateien aus der echten Welt: {dazu} neu, {anders} geändert, {weg} entfernt")
             }
@@ -205,7 +218,7 @@ fn fuehre_aus_mit_protokoll(t: &Testordner, quelle: Option<PathBuf>, auftrag: Au
 fn fuehre_aus(t: &Testordner, quelle: Option<PathBuf>, auftrag: Auftrag, melde: &mut dyn FnMut(&'static str, u64, u64)) -> Result<(), Fehler> {
     let quelle = match (quelle, auftrag) {
         (Some(q), _) => q,
-        (None, Auftrag::Zuruecksetzen) => PathBuf::new(),
+        (None, Auftrag::Zuruecksetzen | Auftrag::Probewelt | Auftrag::Spielerprobe) => PathBuf::new(),
         (None, Auftrag::Auffrischen) => return Err(Fehler::Testwelt("Die echte Welt wurde nicht gefunden. Öffne einmal die normale App und versuche es dann noch einmal.".into())),
     };
     t.fuehre_aus(auftrag, Path::new(&quelle), &ABBRUCH, melde)
@@ -372,7 +385,7 @@ mod tests {
 
         // Auch ein von Hand hineinkopierter Zugang hilft nicht.
         assert!(crate::dienstbefehle::probe_verbindung(&adresse).is_err());
-        assert!(crate::dienstbefehle::probe_verbindung("https://localhost").unwrap_err().to_string().contains("verbindet sich nur mit Claude"));
+        assert!(crate::dienstbefehle::probe_verbindung("https://localhost").unwrap_err().to_string().contains("nur mit der Probewelt"));
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(server.accept().is_err(), "niemand hat angeklopft");
     }

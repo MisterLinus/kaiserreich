@@ -10,6 +10,8 @@
   import Knopf from "../design/Knopf.svelte";
   import Leerbild from "../design/Leerbild.svelte";
   import Zeichen from "../design/Zeichen.svelte";
+  import Ordnerteilen from "../ansichten/Ordnerteilen.svelte";
+  import { istGeteilt } from "../lib/teilen";
   import Ordnerzeichen from "../ansichten/Ordnerzeichen.svelte";
   import { ORDNERFARBEN, ordnerfarbe, ORDNERSYMBOLE, ordnersymbol } from "../lib/bausteine";
   import { dateiUrl, type LeseEcke, type Leseordner } from "../lib/kern";
@@ -60,6 +62,7 @@
 
   // ---------- Aussehen (0.5.7) ----------
   let gestaltet = $state(false);
+  let teilt = $state(false);
   const stelle = (was: string, aenderung: Partial<Leseordner>) => {
     const n = ordner?.name;
     return aendere(was, (e) => ({ ...e, ordner: (e.ordner ?? []).map((x) => (x.name === n ? { ...x, ...aenderung } : x)) }));
@@ -135,7 +138,7 @@
         <Knopf art="still" onclick={() => (neuerName = null)}>Abbrechen</Knopf>
       </form>
     {/if}
-    <p class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}</p>
+    <p class="leise klein">{o.artikel.length === 1 ? "1 Artikel" : `${o.artikel.length} Artikel`}{o.voruebergehend ? " · vorübergehend" : ""}{z.darfVerwalten && istGeteilt(o.teilen) ? " · mit Spielern geteilt" : ""}</p>
     {#if o.beschreibung}<p>{o.beschreibung}</p>{/if}
   </header>
 
@@ -158,6 +161,8 @@
       {/if}
     </section>
   {/if}
+
+  {#if teilt && z.darfVerwalten}<Ordnerteilen {bereich} ordner={o} artikel={da} onteilen={(t) => stelle("Teilen geändert", { teilen: t })} />{/if}
 
   {#if unter.length}
     <ul class="unterordner" aria-label="Unterordner">
@@ -183,6 +188,7 @@
     {/if}
     <Auswahl beschriftung="Sortieren" wert={eigeneReihe ? "" : (o.sortierung ?? "")} onchange={(e) => stelle("Sortierung geändert", { sortierung: wertVon(e) })} moeglichkeiten={[{ wert: "", anzeige: "Eigene Reihenfolge" }, { wert: "name", anzeige: "Name" }, { wert: "geaendert", anzeige: "Zuletzt geändert" }]} />
     <Auswahl beschriftung="Ansicht" wert={alsListe ? "liste" : ""} onchange={(e) => stelle("Ansicht geändert", { ansicht: wertVon(e) })} moeglichkeiten={[{ wert: "", anzeige: "Kacheln" }, { wert: "liste", anzeige: "Liste" }]} />
+    {#if z.darfVerwalten}<Knopf art={teilt ? "haupt" : "still"} aria-pressed={teilt} title="Bestimmten Spielern oder Gruppen zeigen" onclick={() => (teilt = !teilt)}>Teilen mit …</Knopf>{/if}
     <Knopf art={gestaltet ? "haupt" : "still"} aria-pressed={gestaltet} title="Symbol, Farbe, Beschreibung und Titelbild" onclick={() => (gestaltet = !gestaltet)}>Aussehen</Knopf>
     <Knopf art={ordnen ? "haupt" : "still"} aria-pressed={ordnen} title="Pfeile zum Umordnen und Entfernen zeigen" onclick={() => (ordnen = !ordnen)}>Ordnen</Knopf>
   </div>

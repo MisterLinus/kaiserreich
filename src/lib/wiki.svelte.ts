@@ -2,6 +2,7 @@
 // Kategorie, Schmuckteile und Initialen. Die Bilddateien liegen unter
 // src/design/wiki und lassen sich dort einzeln austauschen.
 
+import { bogennamen } from "./bogennamen.svelte";
 import initialmasse from "../design/wiki/initialen/initialen.json";
 import { anmelderunde } from "./anmelderunde";
 import { aendereLeseecke, leseecken } from "./leseecke.svelte";
@@ -279,7 +280,7 @@ export function ladeUebersicht(bereich: string): Promise<Uebersicht> {
 
 /** Vergisst, was dieses Fenster vom Wiki gemerkt hat, wenn die Anmeldung wechselt. Vorher `neueAnmelderunde` rufen. */
 export function vergissWikistand() {
-  for (const merker of [uebersichten, artikeltitel, praesentationsnamen]) for (const k of Object.keys(merker)) delete merker[k];
+  for (const merker of [uebersichten, artikeltitel, praesentationsnamen, bogennamen]) for (const k of Object.keys(merker)) delete merker[k];
   besucht.splice(0);
   suchvorlage.bereich = "";
   suchvorlage.suche = null;

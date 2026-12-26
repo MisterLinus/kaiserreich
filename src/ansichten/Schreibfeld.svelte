@@ -25,8 +25,10 @@
     oneinfuegen?: (text: string, html: string | null) => string | null;
     autofokus?: boolean;
     zeilen?: number;
+    /** Ohne Bilder, etwa am Charakterbogen (0.6.5). */
+    nurtext?: boolean;
   };
-  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, neuziele = [], onfokus, onverlassen, oneinfuegen, autofokus = false, zeilen = 3 }: Props = $props();
+  let { bereich, wert = $bindable(), beschriftung, verlinkt = [], onneu, neuziele = [], onfokus, onverlassen, oneinfuegen, autofokus = false, zeilen = 3, nurtext = false }: Props = $props();
 
   const z = holeZustand();
   const STUFEN: Partial<Record<Format, number>> = { ueberschrift: 2, ueberschrift1: 2, ueberschrift2: 3, ueberschrift3: 4, normal: 0 };
@@ -234,7 +236,7 @@
     }
   }
 
-  const bilder = (liste: FileList | null | undefined) => [...(liste ?? [])].filter((d) => d.type.startsWith("image/"));
+  const bilder = (liste: FileList | null | undefined) => (nurtext ? [] : [...(liste ?? [])]).filter((d) => d.type.startsWith("image/"));
 
   function einfuegen(e: ClipboardEvent) {
     const dateien = bilder(e.clipboardData?.files);

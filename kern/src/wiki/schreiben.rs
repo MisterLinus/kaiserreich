@@ -96,6 +96,9 @@ pub struct Entwurf {
     pub schlagworte: Vec<String>,
     #[serde(default)]
     pub schlagworte_fest: bool,
+    /// Ein durchgehender Block statt einzelner Absätze (0.6.5).
+    #[serde(default)]
+    pub fliesstext: bool,
     /// Familien und Organisationen: die Mitglieder unten nicht zeigen.
     #[serde(default)]
     pub mitglieder_verbergen: bool,
@@ -295,6 +298,7 @@ impl Wiki<'_> {
             weitere_namen: k.namen.clone(),
             schlagworte: k.schlagworte.clone(),
             schlagworte_fest: k.schlagworte_fest,
+            fliesstext: k.fliesstext,
             mitglieder_verbergen: k.mitglieder_verbergen,
             zeitlos: k.zeitlos,
             bild: k.bild.clone(),
@@ -532,6 +536,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     k.tags = entwurf.tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
     k.namen = super::verlinkung::sauber(&entwurf.weitere_namen);
     k.schlagworte_fest = entwurf.schlagworte_fest;
+    k.fliesstext = entwurf.fliesstext;
     k.mitglieder_verbergen = entwurf.mitglieder_verbergen;
     k.zeitlos = entwurf.zeitlos;
     if k.schlagworte_fest {

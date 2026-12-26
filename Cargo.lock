@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich"
-version = "0.5.9"
+version = "0.6.7"
 dependencies = [
  "image",
  "kaiserreich-dienst",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-dienst"
-version = "0.5.9"
+version = "0.6.7"
 dependencies = [
  "getrandom 0.4.4",
  "hmac",
@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "kaiserreich-kern"
-version = "0.5.9"
+version = "0.6.7"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -2090,6 +2090,7 @@ dependencies = [
  "hmac",
  "jiff",
  "qrcode",
+ "quick-xml",
  "serde",
  "serde-saphyr",
  "serde_json",

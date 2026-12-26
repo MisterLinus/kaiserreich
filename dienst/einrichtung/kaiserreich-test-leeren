@@ -1,0 +1,10 @@
+#!/bin/sh
+# /usr/local/bin/kaiserreich-test-leeren
+# Leert den Testserver. Den echten Dienst rührt es nicht an.
+set -eu
+ordner=/var/lib/private/kaiserreich-test
+mountpoint -q "$ordner" || { echo "Der Testspeicher ist nicht eingehängt."; exit 1; }
+systemctl stop kaiserreich-testdienst
+rm -rf "$ordner/daten" "$ordner/briefkasten" "$ordner/zustand.toml"
+systemctl start kaiserreich-testdienst
+echo "Der Testserver ist leer."

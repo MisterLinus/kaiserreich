@@ -774,3 +774,137 @@ p.mittig {
   --buehne-knopf-text: rgb(255 255 255 / 0.85);
   --buehne-knopf-text-stark: #fff;
 }
+
+/* ---------- Charakterbogen (0.6.2) ----------
+   Ein Stil ist nur Aussehen: Schrift, Farben und Bilder, nur innerhalb von
+   `.bogenstil`. Ein neuer Stil setzt dieselben Variablen unter seinem Namen.
+   Jede Fläche hat unter ihrem Bild eine Farbe, auf der alles lesbar bleibt. */
+.bogenstil {
+  --bogen-grund: light-dark(oklch(0.95 0.025 88), oklch(0.2 0.045 22));
+  --bogen-feld: light-dark(oklch(0.985 0.014 88 / 0.72), oklch(0.15 0.025 25 / 0.62));
+  --bogen-messing: oklch(0.45 0.07 78);
+  --bogen-messing-hell: oklch(0.72 0.1 82);
+  --bogen-messing-text: oklch(0.985 0.02 88);
+  --bogen-wertfarbe: oklch(0.45 0.07 78);
+  --bogen-wertschrift: oklch(0.985 0.02 88);
+  --bogen-praegung: 0 1px 2px oklch(0.15 0.03 60 / 0.85);
+  --bogen-praegung-dunkel: 0 1px 1px oklch(1 0 0 / 0.55);
+  --bogen-linie: light-dark(oklch(0.6 0.08 78), oklch(0.66 0.09 80));
+  --bogen-siegel: oklch(0.42 0.16 24);
+  --bogen-grundbild: url("./bogen/leder.webp");
+  --bogen-rahmen: url("./bogen/rahmen.webp");
+  --bogen-plakette: url("./bogen/plakette.webp");
+  --bogen-schildbild: url("./bogen/schild.webp");
+  --bogen-ecke: url("./bogen/ecke.webp");
+  --bogen-leiste: url("./bogen/leiste.webp");
+  --bogen-siegelbild: url("./bogen/siegel.webp");
+  --bogen-schrift-titel: "Kaiserreich Titel", var(--schrift-foliant);
+  /* Die vier Aktionsarten (0.6.3), wie im Regelwerk rot, grün, lila und blau. */
+  --aktion-haupt: light-dark(oklch(0.5 0.17 27), oklch(0.62 0.17 27));
+  --aktion-neben: light-dark(oklch(0.5 0.12 148), oklch(0.65 0.13 148));
+  --aktion-schnell: light-dark(oklch(0.48 0.16 305), oklch(0.66 0.14 305));
+  --aktion-reaktiv: light-dark(oklch(0.48 0.13 250), oklch(0.66 0.12 250));
+  --aktion-schrift: light-dark(oklch(0.99 0.01 88), oklch(0.16 0.02 40));
+  --text: light-dark(oklch(0.25 0.03 50), oklch(0.93 0.025 82));
+  --text-leise: light-dark(oklch(0.42 0.04 55), oklch(0.79 0.04 76));
+  --akzent-text: light-dark(oklch(0.42 0.13 26), oklch(0.83 0.1 82));
+  --rand: light-dark(oklch(0.74 0.05 78), oklch(0.46 0.06 50));
+  --flaeche-0: light-dark(oklch(0.985 0.012 88), oklch(0.16 0.025 25));
+  --flaeche-1: light-dark(oklch(0.97 0.018 88), oklch(0.22 0.035 24));
+  --flaeche-2: light-dark(oklch(0.93 0.03 85), oklch(0.27 0.045 24));
+  --flaeche-3: light-dark(oklch(0.89 0.045 82), oklch(0.32 0.055 24));
+  color: var(--text);
+  font-family: var(--schrift-foliant);
+}
+:root[data-design="hell"] .bogenstil {
+  --bogen-grundbild: url("./bogen/papier.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-design]) .bogenstil {
+    --bogen-grundbild: url("./bogen/papier.webp");
+  }
+}
+/* Die Farben der Grund- und Kampfwerte (0.6.4). Welcher Wert welche trägt,
+   steht in den Regeln im Feld „Farbe“. Auf hellen steht die Zahl dunkel. */
+.bogenstil [data-farbe="rot"] { --bogen-wertfarbe: oklch(0.55 0.215 27); }
+.bogenstil [data-farbe="dunkelrot"] { --bogen-wertfarbe: oklch(0.33 0.125 22); }
+.bogenstil [data-farbe="lila"] { --bogen-wertfarbe: oklch(0.47 0.19 318); }
+.bogenstil [data-farbe="violett"] { --bogen-wertfarbe: oklch(0.45 0.2 288); }
+.bogenstil [data-farbe="dunkelblau"] { --bogen-wertfarbe: oklch(0.35 0.13 262); }
+.bogenstil [data-farbe="blau"] { --bogen-wertfarbe: oklch(0.5 0.14 250); }
+.bogenstil [data-farbe="dunkelgruen"] { --bogen-wertfarbe: oklch(0.37 0.1 150); }
+.bogenstil [data-farbe="grau"] { --bogen-wertfarbe: oklch(0.5 0.008 250); }
+.bogenstil [data-farbe="gelb"] { --bogen-wertfarbe: oklch(0.87 0.175 97); }
+.bogenstil [data-farbe="weiss"] { --bogen-wertfarbe: oklch(0.985 0.004 90); }
+.bogenstil [data-farbe="hellrot"] { --bogen-wertfarbe: oklch(0.75 0.14 22); }
+.bogenstil [data-farbe="hellgruen"] { --bogen-wertfarbe: oklch(0.84 0.18 138); }
+.bogenstil [data-farbe="cyan"] { --bogen-wertfarbe: oklch(0.85 0.13 200); }
+.bogenstil [data-farbe="orange"] { --bogen-wertfarbe: oklch(0.76 0.165 58); }
+.bogenstil :is([data-farbe="gelb"], [data-farbe="weiss"], [data-farbe="hellrot"], [data-farbe="hellgruen"], [data-farbe="cyan"], [data-farbe="orange"]) {
+  --bogen-wertschrift: oklch(0.2 0.03 40);
+  --bogen-praegung: var(--bogen-praegung-dunkel);
+}
+/* Regeln in der Farbe ihrer Aktionsart, und die Begriffe der Sammelseiten
+   (0.6.5). Das Wort steht immer dabei, die Farbe sagt nie etwas allein. */
+/* Waffe und ihre Techniken gehören sichtbar zusammen (0.6.6). */
+.bogenstil [data-waffe="1"] { --waffenton: light-dark(oklch(0.62 0.12 235), oklch(0.6 0.11 235)); }
+.bogenstil [data-waffe="2"] { --waffenton: light-dark(oklch(0.66 0.12 75), oklch(0.64 0.11 75)); }
+.bogenstil [data-waffe="3"] { --waffenton: light-dark(oklch(0.6 0.12 330), oklch(0.6 0.11 330)); }
+.bogenstil [data-waffe="4"] { --waffenton: light-dark(oklch(0.6 0.1 165), oklch(0.6 0.1 165)); }
+.bogenstil [data-ton="haupt"], .bogenstil [data-ton="hellrot"] { --ton: var(--aktion-haupt); }
+.bogenstil [data-ton="neben"], .bogenstil [data-ton="hellgruen"] { --ton: var(--aktion-neben); }
+.bogenstil [data-ton="schnell"], .bogenstil [data-ton="helllila"] { --ton: var(--aktion-schnell); }
+.bogenstil [data-ton="reaktiv"], .bogenstil [data-ton="hellblau"] { --ton: var(--aktion-reaktiv); }
+.bogenstil [data-ton="gelb"], .bogenstil [data-ton="hellgelb"] { --ton: light-dark(oklch(0.72 0.14 85), oklch(0.72 0.13 85)); }
+.bogenstil [data-ton] {
+  border-left: 4px solid var(--ton, var(--rand));
+  background-color: color-mix(in oklab, var(--ton, transparent) 15%, var(--bogen-feld));
+}
+.bogenstil dt[data-ton]:is([data-ton="haupt"], [data-ton="neben"], [data-ton="schnell"], [data-ton="reaktiv"]) {
+  background-color: var(--ton);
+  color: var(--aktion-schrift);
+}
+.bogenstil dt[data-ton="gelb"] {
+  background-color: color-mix(in oklab, var(--ton) 55%, var(--bogen-feld));
+}
+/* Wie groß alles auf dem Bogen ist (0.6.3). Nichts wird kleiner als 12 px. */
+.bogenstil.klein {
+  --text-klein: 12px;
+  --text-normal: 13px;
+  --text-gross: 14.5px;
+  --ziel: 24px;
+  --abstand-1: 2px;
+  --abstand-2: 5px;
+  --abstand-3: 8px;
+  --abstand-4: 11px;
+  --abstand-5: 15px;
+  font-size: 13px;
+}
+.bogenstil.mittel {
+  --text-klein: 12.5px;
+  --text-normal: 14px;
+  --text-gross: 16px;
+  --ziel: 27px;
+  --abstand-1: 3px;
+  --abstand-2: 6px;
+  --abstand-3: 9px;
+  --abstand-4: 12px;
+  --abstand-5: 17px;
+  font-size: 14px;
+}
+/* Mit dem Finger braucht es größere Ziele. */
+@media (pointer: coarse) {
+  .bogenstil.bogenstil {
+    --ziel: 44px;
+  }
+}
+/* Der schlichte Stil, und ohne Texturen: nur die Farben darunter. Das Siegel bleibt wie im Wiki. */
+.bogenstil.schlicht.schlicht,
+:root[data-ohne~="texturen"] .bogenstil.bogenstil {
+  --bogen-grundbild: none;
+  --bogen-rahmen: none;
+  --bogen-plakette: none;
+  --bogen-schildbild: none;
+  --bogen-ecke: none;
+  --bogen-leiste: none;
+}

@@ -15,12 +15,18 @@
   import Escmenue from "./rahmen/Escmenue.svelte";
   import Hauptmenue from "./rahmen/Hauptmenue.svelte";
   import Menuemusik from "./rahmen/Menuemusik.svelte";
+  import PenPaperLeiste from "./rahmen/PenPaperLeiste.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
   import Schnellansicht from "./ansichten/Schnellansicht.svelte";
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
   import Seitensuche from "./ansichten/Seitensuche.svelte";
+  import Artikelblick from "./ansichten/Artikelblick.svelte";
+  import ZuCharakterFenster from "./ansichten/ZuCharakterFenster.svelte";
+  import { bogenordner } from "./lib/bogenordner.svelte";
+  import { seitenblick } from "./lib/seitenblick.svelte";
+  import { zuCharakter } from "./lib/zucharakter.svelte";
   import Merkfenster from "./rahmen/Merkfenster.svelte";
   import Rechtsklickmenue from "./rahmen/Rechtsklickmenue.svelte";
   import { freigabesatz } from "./lib/kommentarfreigaben";
@@ -31,10 +37,12 @@
   import TauschMeldung from "./ansichten/TauschMeldung.svelte";
   import { meldeFehler, meldeUngespeichert, setzeNutzungsbereich } from "./lib/kern";
   import { anzahltext } from "./lib/livehinweise";
-  import { alleSeiten, EINSTELLUNGEN, seitentitel } from "./lib/seiten";
+  import { alleSeiten, EINSTELLUNGEN, istPenPaper, seitentitel } from "./lib/seiten";
   import { ladeLeseecke, leseecken } from "./lib/leseecke.svelte";
   import { artikelseite, bereichDerSeite, leseWikiseite, spielergeraet } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
+  import { bogenliste } from "./lib/bogenliste.svelte";
+  import { regelbuch } from "./lib/regelbuch.svelte";
   import { ungespeichert } from "./lib/ungespeichert.svelte";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
@@ -48,6 +56,16 @@
   $effect(() => {
     z.lade();
     return () => z.beende();
+  });
+
+  // Nach dem Sperren oder in der Spieleransicht bleibt vom Regelwerk nichts im Fenster.
+  $effect(() => {
+    if (z.darfPenPaper) return;
+    regelbuch.vergiss();
+    bogenliste.vergiss();
+    seitenblick.schliesse();
+    zuCharakter.schliesse();
+    bogenordner.vergiss();
   });
 
   const titel = $derived(
@@ -488,8 +506,10 @@
       </aside>
     {/if}
     <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
-    <div class="mitte foliant-farben" hidden={z.ansicht === "menue"}>
-      {#if z.seitenleiste}
+    <div class="mitte foliant-farben" class:penpaper={z.darfPenPaper && istPenPaper(f.aktiveSeite)} hidden={z.ansicht === "menue"}>
+      {#if z.darfPenPaper && istPenPaper(f.aktiveSeite)}
+        <PenPaperLeiste />
+      {:else if z.seitenleiste}
         <Seitenleiste />
       {/if}
       <main class="flaeche">
@@ -526,7 +546,11 @@
           </div>
         {/each}
       </main>
+      {#if seitenblick.ziel && z.darfPenPaper && istPenPaper(f.aktiveSeite)}<Artikelblick />{/if}
     </div>
+    {#if zuCharakter.auftrag && z.darfPenPaper}
+      <div class="bogenstil">{#key zuCharakter.auftrag}<ZuCharakterFenster />{/key}</div>
+    {/if}
     {#if z.schnellsuche && suchbereich && z.ansicht === "arbeit"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="schleier" use:dialogfokus={() => (z.schnellsuche = false)} onclick={(e) => e.target === e.currentTarget && (z.schnellsuche = false)}>
@@ -685,6 +709,20 @@
   }
   .mitte[hidden] {
     display: none;
+  }
+  @media (max-width: 40rem) {
+    .meldungsleiste {
+      flex-wrap: wrap;
+    }
+    .meldungsleiste :global(.hinweis) {
+      flex-basis: 100%;
+    }
+    .mitte.penpaper:not([hidden]) {
+      flex-direction: column;
+    }
+    .mitte.penpaper .flaeche {
+      min-height: 0;
+    }
   }
   .flaeche {
     display: flex;

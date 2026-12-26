@@ -22,7 +22,7 @@ import { laufZu, PRUEFPUNKTE } from "../src/testversion/punkte";
 import Testrahmen from "../src/testversion/Testrahmen.svelte";
 import { angabentext, groesse } from "../src/testversion/texte";
 
-const kopie = { vom: "2026-12-22T15:40:00Z", dateien: 4706, bytes: 5 * 1024 ** 3 };
+const kopie = { vom: "2026-12-22T15:40:00Z", dateien: 4706, bytes: 5 * 1024 ** 3, probe: false };
 const leer: Teststand = { schritt: 4, version: "0.5.0", ordner: "C:/Test", quelle: "C:/Echt", auftrag: null, testwelt: null, anfang: null, offen: false };
 const da: Teststand = { ...leer, testwelt: kopie, anfang: kopie, offen: true };
 const knopf = (name: string) => screen.getByRole("button", { name });
@@ -42,12 +42,23 @@ describe("Testversion", () => {
     expect(document.documentElement.style.getPropertyValue("--testband")).toBe("1.75rem");
   });
 
+  it("die Probewelt braucht keine echte Welt und zeigt, wohin sie sich verbindet", async () => {
+    const { unmount } = render(Testrahmen, { stand: { ...leer, quelle: null } });
+    await fireEvent.click(knopf("Probewelt anlegen"));
+    expect(fuehreTestauftragAus).not.toHaveBeenCalled();
+    await fireEvent.click(knopf("Ja, anlegen"));
+    await waitFor(() => expect(fuehreTestauftragAus).toHaveBeenCalledWith("probewelt"));
+    unmount();
+    render(Testrahmen, { stand: { ...da, testwelt: { ...kopie, probe: true } } });
+    expect(screen.getByTestId("testband").textContent).toContain("verbunden nur mit dem Testserver");
+  });
+
   it("legt die Testwelt erst nach einer Rückfrage an und öffnet sie danach", async () => {
     render(Testrahmen, { stand: leer });
     expect(screen.queryByTestId("app-statt")).toBeNull();
     expect(screen.getByText("C:/Echt")).toBeTruthy();
     expect(screen.getByText("C:/Test")).toBeTruthy();
-    await fireEvent.click(knopf("Testwelt anlegen"));
+    await fireEvent.click(knopf("Kopie der echten Welt anlegen"));
     expect(fuehreTestauftragAus).not.toHaveBeenCalled();
     await fireEvent.click(knopf("Ja, anlegen"));
     expect(fuehreTestauftragAus).toHaveBeenCalledWith("auffrischen");
@@ -56,7 +67,7 @@ describe("Testversion", () => {
 
   it("ohne gefundene Welt lässt sich nichts anlegen", () => {
     render(Testrahmen, { stand: { ...leer, quelle: null } });
-    expect((knopf("Testwelt anlegen") as HTMLButtonElement).disabled).toBe(true);
+    expect((knopf("Kopie der echten Welt anlegen") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("merkt bei offener Welt nur vor und startet neu, statt zu kopieren", async () => {

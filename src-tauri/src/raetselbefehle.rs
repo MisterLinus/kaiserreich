@@ -94,6 +94,30 @@ pub(crate) async fn raetsel_seite(zustand: State<'_, Zustand>, id: String) -> Re
     Ok(seite(&id, f.as_ref(), &stand, tag))
 }
 
+/// Das Bild zur Lösung, wie es auf der Kachel des Artikels steht (0.6.7).
+#[derive(Debug, Serialize)]
+pub(crate) struct Loesungsbild {
+    bild: String,
+    mitte: Option<kaiserreich_kern::wiki::Bildmitte>,
+}
+
+/// Gibt es erst, wenn dieses Rätsel beendet ist, und nur, wenn der Leser den
+/// Artikel sieht. Vorher erfährt auch die Spielleitung nicht, ob es eines gibt.
+#[tauri::command]
+pub(crate) async fn raetsel_aufloesung(zustand: State<'_, Zustand>, id: String, tag: String, art: Raetselart) -> Result<Option<Loesungsbild>, Fehler> {
+    let (konto, daten) = (konto(&zustand)?, zustand.datenordner()?);
+    let Some(f) = fassung(&zustand, &daten, &id, false)? else { return Ok(None) };
+    let stand = {
+        let _sperre = STAND.lock().unwrap_or_else(|e| e.into_inner());
+        daten.lies_raetselstand(&konto)
+    };
+    let Some(l) = raetsel::ansicht(&f, &stand, &id, &tag, art).loesung else { return Ok(None) };
+    mit_bereich(&zustand, &id, |w, _, _| {
+        let k = w.verzeichnis.finde_str(&l.kennung).map(|e| w.kurz(e));
+        Ok(k.and_then(|k| Some(Loesungsbild { bild: k.bild?, mitte: k.bildmitte })))
+    })
+}
+
 /// Ein Tipp. `tag` ist der Tag, den die Seite zeigt: Nach Mitternacht zählt
 /// ein Tipp nicht versehentlich für das neue Rätsel.
 #[tauri::command]

@@ -204,7 +204,10 @@
         fehler = null;
         return;
       }
-      if (art === "code_noetig") {
+      if (art === "schutz_fehlt" && spielername.trim() === "") {
+        // Bei einem Spieler liegt hier keine Spielleitung, für die der leere Name stünde.
+        fehler = "Gib deinen Spielernamen ein.";
+      } else if (art === "code_noetig") {
         mitCode = true;
         fehler = "Gib zusätzlich den Code aus deiner Authenticator-App ein.";
       } else if (art === "falsches_passwort") {

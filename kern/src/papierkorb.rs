@@ -52,6 +52,8 @@ pub enum Art {
     /// Mehrere Bilder des Medienordners in einem Eintrag (0.4.3). Jedes
     /// kommt beim Zurückholen an seinen alten Platz.
     Bilder,
+    /// Der Ordner eines Charakters (0.6.2).
+    Charakterbogen,
     /// Etwas, das erst eine neuere App-Version kennt.
     #[serde(other)]
     Unbekannt,

@@ -257,6 +257,19 @@ fn raeume_weg(ort: &Path) -> std::io::Result<()> {
     if ort.exists() { platte::remove_dir_all(ort) } else { Ok(()) }
 }
 
+/// Die erfundene Welt als Inhalt der Probewelt (0.6.0). `bereich` ist frisch angelegt.
+pub(crate) fn schreibe_probewelt(bereich: &Path) -> Ergebnis<()> {
+    if ARTIKEL.is_empty() {
+        return Err(Fehler::Testwelt("Die Probewelt gibt es nur in der Testversion.".into()));
+    }
+    for (name, inhalt) in ARTIKEL {
+        let pfad = bereich.join("artikel").join(name);
+        platte::write(&pfad, inhalt).map_err(Fehler::datei(&pfad))?;
+    }
+    let pfad = bereich.join(crate::aufbau::DATEI);
+    platte::write(&pfad, AUFBAU).map_err(Fehler::datei(&pfad))
+}
+
 /// Legt die Messwelt an, öffnet sie und räumt sie auf jeden Fall wieder weg.
 fn mit_messwelt<T>(ordner: &Path, tu: impl FnOnce(&Welt) -> Ergebnis<T>) -> Ergebnis<T> {
     if ARTIKEL.is_empty() {

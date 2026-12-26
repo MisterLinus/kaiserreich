@@ -18,6 +18,7 @@
   import Kachelraster from "./Kachelraster.svelte";
   import NeuFuerDich from "./NeuFuerDich.svelte";
   import Notiztext from "./Notiztext.svelte";
+  import { geteilteSeite, hatNeues } from "../lib/teilen";
   import Ordnerzeichen from "./Ordnerzeichen.svelte";
   import Textverweis from "./Textverweis.svelte";
   import { ladeLeseecke, legeAb, leseecken, lesefolge, merkeAenderung, mitNotiz } from "../lib/leseecke.svelte";
@@ -393,6 +394,17 @@
       <Knopf art="still" onclick={() => (richtet = true)}><Zeichen name="raster" /> {ort === "start" ? (bausteine.length ? "Bausteine einrichten" : "Eigene Bausteine hinzufügen") : "Einrichten"}</Knopf>
     {/if}
   </div>
+  {#if ort === "leseecke" && ecke?.geteilt?.length}
+    <section class="geteilt" aria-label="Von der Spielleitung">
+      <h3>Von der Spielleitung</h3>
+      <ul>
+        {#each ecke.geteilt as g (g.name)}
+          {@const ziel = leseeckenseite(bereich, geteilteSeite(g.name))}
+          <li><Ordnerzeichen ordner={g} /> <a href="#{ziel}" onclick={(e) => zeige(ziel, e)} onauxclick={(e) => e.button === 1 && zeige(ziel, e)}>{g.name}</a> <span class="leise klein">{g.artikel.length === 1 ? "1 Artikel" : `${g.artikel.length} Artikel`}{hatNeues(bereich, g) ? " · Neu" : ""}</span></li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
   <div class="behaelter">
   <div class="ecke" class:eigene={eigene || richtet}>
     {#each bausteine as b (b.id)}
@@ -431,6 +443,28 @@
 {/if}
 
 <style>
+  .geteilt {
+    margin-bottom: var(--abstand-4);
+    padding: var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-2);
+  }
+  .geteilt h3 {
+    margin: 0 0 var(--abstand-2);
+  }
+  .geteilt ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .geteilt li {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
+  }
   .ecke {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));

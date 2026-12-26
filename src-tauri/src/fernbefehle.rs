@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::Datenordner;
-use kaiserreich_kern::dienstzugang::STANDARD_ADRESSE;
 use kaiserreich_kern::fernkonto::{self, PRUEFKOSTEN};
 use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::konten::{Eigenes, Spieleranmeldung, Startbrief};
@@ -240,6 +239,7 @@ pub(crate) async fn dienst_pflicht(
     app: AppHandle,
     an: bool,
 ) -> Result<Option<Serverkonten>, Fehler> {
+    let griff = app.clone();
     blockierend(&app, move |z| {
         let daten = als_spielleitung(z)?;
         let mut zugang = daten.dienstzugang()?.ok_or(Fehler::DienstFehlt)?;
@@ -248,6 +248,8 @@ pub(crate) async fn dienst_pflicht(
             let _schreiben = sperre(&z.schreibsperre);
             daten.speichere_dienstzugang(&zugang)?;
         }
+        // Der Schalter steht an zwei Stellen und zeigt überall dasselbe.
+        melde(&griff, "pflicht", "app", an);
         z.abgleich_noetig.store(true, Ordering::SeqCst);
         gleiche_konten_ab(z)
     })
@@ -375,7 +377,7 @@ pub(crate) async fn spieler_einladung_pruefen(
     blockierend(&app, move |z| {
         pruefe_wartezeit(z)?;
         let (adresse, code) = fernkonto::lies_einladung(&eingabe);
-        let adresse = adresse.unwrap_or_else(|| STANDARD_ADRESSE.to_string());
+        let adresse = adresse.unwrap_or_else(|| crate::testversion::SERVER.to_string());
         let fern = Fern::neu(&adresse);
         let blick = fk::oeffne_einladung(&fern, &code, jetzt()).inspect_err(|f| merke_update(z, f));
         let blick = zaehle(z, blick)?;
@@ -754,6 +756,33 @@ fn server_ist_wieder_da(zustand: &Zustand) -> bool {
     da
 }
 
+/// Endet die Anmeldung von außen, vergisst dieses Gerät sie ganz. Nur wenn
+/// allein die App zu alt ist, bleiben „30 Tage angemeldet“ und die Sitzung für
+/// die neue Version liegen (0.6.4). Die alte kommt damit nicht wieder hinein,
+/// siehe [`zu_alt`].
+fn beende_von_aussen(zustand: &Zustand, daten: &Datenordner, grund: &Fehler) {
+    if !matches!(grund, Fehler::UpdateNoetig { .. }) {
+        geraet::vergiss_sitzung(zustand, daten);
+        geraet::vergiss(zustand);
+    }
+    crate::schutzbefehle::vergiss_anmeldung(zustand);
+}
+
+/// So lange wartet „Anmelden“ ohne Passwort höchstens auf den Server.
+const FRIST_FRAGE: Duration = Duration::from_secs(4);
+
+/// Vor der gemerkten Anmeldung eines Spielers: der Fehler, wenn der Server
+/// eine neuere App verlangt. Antwortet er nicht, geht es weiter wie bisher.
+pub(crate) fn zu_alt(zustand: &Zustand) -> Option<Fehler> {
+    *sperre(&zustand.pflicht_update) = None;
+    let (fern, s) = sitzung_von(zustand, &zustand.datenordner_offen().ok()?)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(fern.mit_sitzung::<serde_json::Value>(&s, "GET", "/spieler/ich", None)));
+    let fehler = rx.recv_timeout(FRIST_FRAGE).ok()?.err().filter(|f| matches!(f, Fehler::UpdateNoetig { .. }))?;
+    merke_update(zustand, &fehler);
+    Some(fehler)
+}
+
 /// Die Wache für Spieler: Alle 30 Sekunden fragt die App beim Server nach.
 /// Ist das Konto gesperrt, dieses Gerät abgemeldet oder die App zu alt,
 /// endet die Anmeldung hier, und die Anmeldung erscheint mit dem Grund.
@@ -809,9 +838,7 @@ pub(crate) fn starte_wache(app: AppHandle) {
                         continue;
                     }
                     crate::schreibe_sitzung(&app, &zustand);
-                    geraet::vergiss_sitzung(&zustand, &daten);
-                    geraet::vergiss(&zustand);
-                    crate::schutzbefehle::vergiss_anmeldung(&zustand);
+                    beende_von_aussen(&zustand, &daten, &f);
                     // Schließt gelöste Fenster und zeigt die Anmeldung.
                     crate::beginne_frisch(&app, &zustand);
                 }

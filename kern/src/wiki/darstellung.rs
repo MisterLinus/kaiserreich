@@ -32,11 +32,13 @@ pub struct Ueberschrift {
 pub struct Darsteller<'a> {
     ziel: &'a dyn Fn(&str) -> Option<Ziel>,
     anker: HashMap<String, usize>,
+    /// Überschriften mitten in einem Block, etwa im Fließtext.
+    pub darin: Vec<Ueberschrift>,
 }
 
 impl<'a> Darsteller<'a> {
     pub fn neu(ziel: &'a dyn Fn(&str) -> Option<Ziel>) -> Self {
-        Self { ziel, anker: HashMap::new() }
+        Self { ziel, anker: HashMap::new(), darin: Vec::new() }
     }
 
     /// Ein Absatz als HTML, dazu seine Überschrift, wenn er eine ist.
@@ -109,6 +111,7 @@ impl<'a> Darsteller<'a> {
             if let Some((ebene, inhalt)) = ueberschrift(roh) {
                 let anker = self.anker_fuer(&klartext(inhalt));
                 aus.push_str(&format!("<h{ebene} id=\"{anker}\">{}</h{ebene}>", self.inline(inhalt)));
+                self.darin.push(Ueberschrift { ebene, text: klartext(inhalt), anker });
                 i += 1;
                 continue;
             }
@@ -156,10 +159,15 @@ impl<'a> Darsteller<'a> {
                 continue;
             }
             // Ein Textabsatz läuft bis zur nächsten Leerzeile oder bis ein anderer Block beginnt.
-            let mut text = Vec::new();
+            let mut text: Vec<&str> = Vec::new();
             while i < zeilen.len() {
                 let z = zeilen[i].trim();
                 if z.is_empty() || (!text.is_empty() && (ist_linie(z) || ueberschrift(z).is_some() || z.starts_with('>') || mittig(z).is_some() || marke(zeilen[i]).is_some())) {
+                    break;
+                }
+                // Im Fließtext endet die Zeile davor mit `\`: Dann beginnt hier
+                // eine Tabelle oder ein Codeblock auch ohne Leerzeile.
+                if text.last().is_some_and(|v| v.ends_with('\\')) && (zaun(z).is_some() || z.starts_with('|') && zeilen.get(i + 1).is_some_and(|n| ist_trenner(n.trim()))) {
                     break;
                 }
                 text.push(zeilen[i]);
@@ -669,6 +677,15 @@ mod tests {
         let html = |t: &str| Darsteller::neu(&keine).absatz(t).0;
         assert_eq!(html("-> Am *Morgen* <-\n-> kam der Schnee, <-"), "<p class=\"mittig\">Am <em>Morgen</em><br>kam der Schnee,</p>");
         assert_eq!(html("Davor\n-> Mitte <-\ndanach"), "<p>Davor</p><p class=\"mittig\">Mitte</p><p>danach</p>");
+        // Fließtext (0.6.5): Leerzeilen, Tabelle und Code mitten im Block.
+        let mut d = Darsteller::neu(&keine);
+        assert_eq!(
+            d.absatz("Eins\\\n\\\nZwei\\\n## Beet\nDrei\\\n| a | b |\n|---|---|\n| 1 | 2 |\nVier\\\n```\nx\n```").0,
+            "<p>Eins<br><br>Zwei</p><h2 id=\"a-beet\">Beet</h2><p>Drei</p><div class=\"tabelle\"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div><p>Vier</p><pre><code>x</code></pre>"
+        );
+        assert_eq!(d.darin.iter().map(|u| u.anker.as_str()).collect::<Vec<_>>(), ["a-beet"]);
+        // Ohne `\\` davor bleibt es bei bestehenden Artikeln, wie es war.
+        assert_eq!(html("Drei\n| a |\n|---|"), "<p>Drei\n| a |\n|---|</p>");
         // Pfeile im Text bleiben, was sie waren.
         for t in ["A -> B <- C", "->x<-", "-> nur ein Pfeil", "->  <-"] {
             assert_eq!(html(t), format!("<p>{}</p>", esc(t)), "{t}");

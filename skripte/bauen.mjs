@@ -24,8 +24,7 @@ export function baue({ testbau, tests, bau, umgebung }) {
   try {
     const version = pruefeVersion(wurzel, testbau);
     pruefeEingetragen(wurzel);
-    pruefeKorrekturen(wurzel);
-    console.log("Jede Korrektur vom Zweig main ist enthalten.");
+    console.log(`Jede Korrektur ist enthalten, geprüft gegen: ${pruefeKorrekturen(wurzel, version).join(", ")}.`);
     pruefeSchluesselImCode(wurzel);
     console.log("Im Code steht kein Schlüssel zu Claude.");
     pruefeEigenes(wurzel);

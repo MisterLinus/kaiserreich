@@ -24,6 +24,9 @@ use crate::wiki::{Kurz, Wiki};
 pub const ORDNER: &str = "lese-ecke";
 /// Der Nutzer der Adminversion.
 pub const ADMIN: &str = "admin";
+/// Beim Spieler: hier liegen die Ordner, die die Spielleitung mit ihm teilt.
+pub const GETEILT: &str = "geteilt";
+pub const GETEILT_DATEI: &str = "ordner.json";
 
 /// Angaben, die diese Version nicht kennt (0.5.7). Sie bleiben beim Speichern
 /// erhalten, damit eine ältere App nichts löscht, was eine neuere angelegt hat.
@@ -150,6 +153,54 @@ fn saubere_bausteine(liste: &mut Vec<Baustein>) {
     liste.truncate(HOECHSTENS_BAUSTEINE);
 }
 
+/// Mit wem die Spielleitung einen Ordner teilt (0.6.5). Teilen gibt nie
+/// etwas Geheimes frei: Jeder Spieler bekommt nur die Artikel, die er ohnehin
+/// sehen darf.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Teilen {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alle: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spieler: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gruppen: Vec<String>,
+    /// Wie der Ordner bei den Spielern heißt; leer heißt wie hier.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+impl Teilen {
+    fn mit_niemandem(&self) -> bool {
+        !self.alle && self.spieler.is_empty() && self.gruppen.is_empty()
+    }
+
+    /// Ist der Ordner für diesen Spieler? Die Spielleitung hat ihn selbst.
+    pub fn gilt_fuer(&self, betrachter: &crate::sicht::Betrachter) -> bool {
+        match betrachter {
+            crate::sicht::Betrachter::Spieler { konto, gruppen } => {
+                self.alle || self.spieler.iter().any(|s| s == konto.als_str()) || gruppen.iter().any(|g| self.gruppen.iter().any(|x| x == g.als_str()))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Ein geteilter Ordner, wie er beim Spieler ankommt: nur, was er sehen darf.
+/// Mit wem er sonst geteilt ist und wie er bei der Spielleitung heißt, steht
+/// nicht darin.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Geteilt {
+    pub name: String,
+    pub beschreibung: String,
+    pub farbe: String,
+    pub symbol: String,
+    pub titelbild: String,
+    pub sortierung: String,
+    pub ansicht: String,
+    pub artikel: Vec<String>,
+}
+
 /// Ein eigener Ordner mit Artikeln.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Leseordner {
@@ -181,6 +232,9 @@ pub struct Leseordner {
     /// `liste`, sonst Kacheln.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ansicht: String,
+    /// Nur bei der Spielleitung: mit wem sie ihn teilt (0.6.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teilen: Option<Teilen>,
     #[serde(flatten)]
     pub weitere: Weitere,
 }
@@ -323,6 +377,13 @@ impl LeseEcke {
         ordne_ebenen(&mut self.ordner);
         for o in &mut self.ordner {
             o.beschreibung = o.beschreibung.trim().chars().take(300).collect();
+            if let Some(t) = &mut o.teilen {
+                t.name = t.name.trim().chars().take(80).collect();
+                ohne_doppelte(&mut t.spieler);
+                ohne_doppelte(&mut t.gruppen);
+            }
+            // Ein eigener Name bleibt auch ohne Empfänger stehen.
+            o.teilen = o.teilen.take().filter(|t| !t.mit_niemandem() || !t.name.is_empty());
             // Ein Titelbild kommt nur aus dem Ordner selbst.
             if !o.artikel.contains(&o.titelbild) {
                 o.titelbild.clear();
@@ -354,6 +415,8 @@ impl LeseEcke {
         }
         self.notizen = notizen;
         self.kommentare = vorher.kommentare.clone();
+        // Gehört zur Anzeige und nie in die Datei.
+        self.weitere.0.remove("geteilt");
         self
     }
 }
@@ -418,6 +481,41 @@ impl Arbeitsbereich {
     }
 }
 
+impl Arbeitsbereich {
+    /// Die Ordner, die die Spielleitung mit diesem Spieler teilt. `heute`
+    /// nennt zu einer Kennung den Artikel, unter dem sie jetzt steht, falls
+    /// der Spieler ihn sieht. Ein Ordner ohne einen Artikel für ihn fehlt,
+    /// samt Namen.
+    pub fn geteilte_ordner(&self, betrachter: &crate::sicht::Betrachter, heute: &dyn Fn(&str) -> Option<String>) -> Vec<Geteilt> {
+        let Ok(ecke) = self.lese_ecke(ADMIN) else { return Vec::new() };
+        let mut aus = Vec::new();
+        for o in ecke.ordner {
+            let Some(t) = o.teilen.filter(|t| t.gilt_fuer(betrachter)) else { continue };
+            let mut artikel: Vec<String> = o.artikel.iter().filter_map(|k| heute(k)).collect();
+            ohne_doppelte(&mut artikel);
+            if artikel.is_empty() {
+                continue;
+            }
+            aus.push(Geteilt {
+                name: if t.name.is_empty() { o.name } else { t.name },
+                beschreibung: o.beschreibung,
+                farbe: o.farbe,
+                symbol: o.symbol,
+                titelbild: heute(&o.titelbild).unwrap_or_default(),
+                sortierung: o.sortierung,
+                ansicht: o.ansicht,
+                artikel,
+            });
+        }
+        aus
+    }
+
+    /// Beim Spieler: die geteilten Ordner, wie sie ankamen.
+    pub fn angekommene_ordner(&self) -> Vec<Geteilt> {
+        ablage::lies_text(&self.ordner.join(GETEILT).join(GETEILT_DATEI)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+}
+
 /// Die Lese-Ecke zum Anzeigen: die gespeicherten Angaben und die Artikel
 /// dazu. Gelöschte Artikel fehlen in `artikel`, bleiben aber gespeichert.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -430,6 +528,9 @@ pub struct Leseansicht {
     pub schlagworte: BTreeMap<String, Vec<String>>,
     /// Die Namen der Präsentationen, zu deren Folien es Notizen gibt.
     pub praesentationen: BTreeMap<String, String>,
+    /// Ordner, die die Spielleitung mit diesem Spieler teilt (0.6.5).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub geteilt: Vec<Geteilt>,
 }
 
 impl Leseansicht {
@@ -444,6 +545,21 @@ impl Leseansicht {
 }
 
 impl Wiki<'_> {
+    /// Ergänzt die geteilten Ordner samt ihren Artikeln. Was der Betrachter
+    /// nicht sieht, steht auch hier nicht.
+    pub fn mit_geteilten(&self, mut ansicht: Leseansicht, geteilt: Vec<Geteilt>) -> Leseansicht {
+        for k in geteilt.iter().flat_map(|g| &g.artikel) {
+            if let Some(e) = self.verzeichnis.finde_str(k) {
+                ansicht.artikel.entry(k.clone()).or_insert_with(|| self.kurz(e));
+                if !e.such.schlagworte.is_empty() {
+                    ansicht.schlagworte.entry(k.clone()).or_insert_with(|| e.such.schlagworte.clone());
+                }
+            }
+        }
+        ansicht.geteilt = geteilt;
+        ansicht
+    }
+
     pub fn leseansicht(&self, ecke: LeseEcke) -> Leseansicht {
         let kennungen = ecke
             .favoriten
@@ -462,7 +578,7 @@ impl Wiki<'_> {
             .filter_map(|k| self.verzeichnis.finde_str(k).map(|e| (k.clone(), e.such.schlagworte.clone())))
             .filter(|(_, s)| !s.is_empty())
             .collect();
-        Leseansicht { ecke, artikel, schlagworte, praesentationen: BTreeMap::new() }
+        Leseansicht { ecke, artikel, schlagworte, praesentationen: BTreeMap::new(), geteilt: Vec::new() }
     }
 }
 

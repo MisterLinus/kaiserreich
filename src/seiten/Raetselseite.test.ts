@@ -7,6 +7,8 @@ vi.mock("../lib/kern", async (original) => ({
   rate: vi.fn(),
   gleicheRaetselAb: vi.fn(),
   ladeRaetselvorschlaege: vi.fn(),
+  ladeLoesungsbild: vi.fn(async () => null),
+  dateiUrl: (p: string) => p,
   ladeRaetselausschluss: vi.fn(),
   schliesseRaetselAus: vi.fn(),
   ladeKiExport: vi.fn(async () => ({ text: "x", ausgelassen: false })),
@@ -18,7 +20,7 @@ vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => z }));
 import KiExport from "../ansichten/KiExport.svelte";
 import Raetselhaken from "../ansichten/Raetselhaken.svelte";
 import Raetselseite from "./Raetselseite.svelte";
-import { gleicheRaetselAb, ladeKiExport, ladeRaetsel, ladeRaetselausschluss, ladeRaetselvorschlaege, rate, schliesseRaetselAus, type Raetselansicht } from "../lib/kern";
+import { gleicheRaetselAb, ladeKiExport, ladeRaetsel, ladeLoesungsbild, ladeRaetselausschluss, ladeRaetselvorschlaege, rate, schliesseRaetselAus, type Raetselansicht } from "../lib/kern";
 
 const heute = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date());
 const brett = (art: "charakter" | "ort", mehr: Partial<Raetselansicht> = {}): Raetselansicht => ({
@@ -101,6 +103,17 @@ describe("Kaiserle", () => {
     expect(zeige).toHaveBeenCalledWith("artikel:w:x");
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByText(/fällt heute aus/)).toBeTruthy();
+  });
+
+  it("zeigt das Bild der Lösung nur beim beendeten Rätsel", async () => {
+    vi.mocked(ladeLoesungsbild).mockClear().mockResolvedValue({ bild: "C:/w/arvid.webp", mitte: null });
+    vi.mocked(ladeRaetsel).mockResolvedValue(seite({ lage: "geloest", loesung: { kennung: "x", titel: "Arvid" } }));
+    render(Raetselseite, { bereich: "w" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Arvid öffnen" }));
+    expect(zeige).toHaveBeenCalledWith("artikel:w:x");
+    // Nach dem offenen Ort wird gar nicht erst gefragt.
+    expect(vi.mocked(ladeLoesungsbild).mock.calls).toEqual([["w", heute, "charakter"]]);
+    vi.mocked(ladeLoesungsbild).mockResolvedValue(null);
   });
 
   it("zeigt nach einem abgelehnten Tipp den Grund und lädt neu", async () => {

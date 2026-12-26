@@ -650,3 +650,38 @@ fn nach_einem_reset_gibt_es_mit_einer_app_0_4_8_kein_hin_und_her() {
     assert_eq!(alt.texte(), vec![PRIVAT, DANACH]);
     assert_eq!(pc2.texte(), vec![PRIVAT, DANACH]);
 }
+
+/// Nur ein Pflicht-Update lässt „30 Tage angemeldet“ und die Sitzung stehen
+/// (0.6.4). Mit der alten App geht es trotzdem nicht weiter.
+#[test]
+fn ein_pflicht_update_vergisst_die_gemerkte_anmeldung_nicht() {
+    let w = starte();
+    let s = w.spieler("bena");
+    let z = app(&w, &s.daten, "pc1");
+    let gemerkt = || {
+        tritt_ein(&z, &s.daten, s.anmeldung.clone(), Some(&s.sitzung), ALT, None);
+        geraet::merke_spieler(&z, &s.daten, &s.anmeldung).unwrap();
+    };
+    let da = || (geraet::sitzung(&z, &s.daten).is_some(), geraet::versuche_spieler(&z).is_some());
+    for grund in [Fehler::Abgemeldet, Fehler::KontoGesperrt] {
+        gemerkt();
+        assert_eq!(da(), (true, true));
+        beende_von_aussen(&z, &s.daten, &grund);
+        assert_eq!(da(), (false, false), "{grund:?}");
+        assert!(sperre(&z.spieler).is_none());
+    }
+    gemerkt();
+    assert!(zu_alt(&z).is_none(), "diese Version darf");
+    fk::gleiche_ab(&w.fern(), &w.spielleitung, &w.zugang, Some("99.0.0".into())).unwrap();
+    beende_von_aussen(&z, &s.daten, &Fehler::UpdateNoetig { version: "99.0.0".into() });
+    assert!(sperre(&z.spieler).is_none(), "abgemeldet ist er trotzdem");
+    assert_eq!(da(), (true, true), "beides wartet auf die neue Version");
+    assert!(matches!(zu_alt(&z), Some(Fehler::UpdateNoetig { version }) if version == "99.0.0"), "die alte kommt damit nicht hinein");
+    assert_eq!(sperre(&z.pflicht_update).as_deref(), Some("99.0.0"));
+    // Nach dem Update (hier: ausgesetzt) geht es ohne Passwort weiter.
+    let mut aus = w.zugang.clone();
+    aus.pflicht_aus = true;
+    fk::gleiche_ab(&w.fern(), &w.spielleitung, &aus, Some("99.0.0".into())).unwrap();
+    assert!(zu_alt(&z).is_none());
+    assert_eq!(da(), (true, true));
+}

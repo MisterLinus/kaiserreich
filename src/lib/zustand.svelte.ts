@@ -5,7 +5,7 @@ import { getContext, setContext } from "svelte";
 import { bewegungVon, wendeAussehenAn } from "../design/aussehen";
 import { ungespeichert } from "./ungespeichert.svelte";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
-import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, START } from "./seiten";
+import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, istPenPaper, CHARAKTERE, START } from "./seiten";
 import { artikelseite, bearbeitungsseite, bereichDerSeite, leseWikiseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
 import { dieseAnmeldung, neueAnmelderunde } from "./anmelderunde";
 import { wartendesEinfuegen } from "./leeren";
@@ -86,6 +86,7 @@ import {
   ladePostfach,
   ladeKiauftraege,
   ladeKischalter,
+  ladeRegelwerk,
   ladeKommentarfreigaben,
   type Kischalter,
   ladeSpielerlage,
@@ -273,6 +274,8 @@ export class Zustand {
   /** Wahr, wenn im Assistenten „Ich bin Spieler“ gewählt ist (Schritt 10).
       Bleibt beim Wechsel in den neuen Datenordner stehen. */
   spielerweg = $state(false);
+  /** Der Spieler hat bestätigt, wo seine Daten liegen. Übersteht den frischen Aufbau danach. */
+  spielerort = $state(false);
   /** Womit der Assistent beginnt (Schritt 15): erster Start, erneut aus den
       Einstellungen, fortsetzen, Nachtrag nach einem Update, nur eine Gruppe
       oder als Vorschau, die nichts ändert. */
@@ -338,6 +341,32 @@ export class Zustand {
     if (runde === this.#schalterrunde) this.kischalter = stand;
   }
   #schalterrunde = 0;
+
+  /** Regelwerk, Rechenprobe und „Regeln ändern“ sind nur für die Spielleitung. */
+  get darfRegeln(): boolean {
+    return this.#darfKi;
+  }
+
+  /** Der Arbeitsbereich „Pen & Paper“ (0.6.1). Spieler sehen ihn, sobald Regeln
+      bei ihnen angekommen sind (0.6.4). In der Spieleransicht bleibt er zu. */
+  get darfPenPaper(): boolean {
+    return this.#darfKi || (this.#alsSpieler && this.regelnDa);
+  }
+  get #alsSpieler(): boolean {
+    return this.rolle === "spieler" && !!this.schutz?.spieler && !this.gesperrt && !this.schutz.ansicht;
+  }
+  /** Ob beim angemeldeten Spieler Regeln liegen. */
+  regelnDa = $state(false);
+  async pruefeRegeln() {
+    if (!this.#alsSpieler) return void (this.regelnDa = false);
+    let da = false;
+    try {
+      da = !!(await ladeRegelwerk())?.eintraege?.length;
+    } catch {
+      // Dann gibt es den Bereich noch nicht.
+    }
+    this.regelnDa = da && this.#alsSpieler;
+  }
 
   /** Das Debug-Menü ist nur für den Admin. Spieler sehen es nie. */
   get darfDebug(): boolean {
@@ -455,6 +484,7 @@ export class Zustand {
       this.info = info;
       this.ort = ort;
       void this.ladeKischalter();
+      void this.pruefeRegeln();
       this.#beginneMitStartseite();
     } catch (e) {
       this.fehler = fehlertext(e);
@@ -513,14 +543,14 @@ export class Zustand {
         });
       }),
       // Schritt 12g: Neues Feedback der Spieler ist da, oder die Zahl hat sich geändert.
-      hoere<{ namen: string[]; kommentare?: string[]; neu: number }>("feedback", (n) => {
+      hoere<{ namen: string[]; kommentare?: string[]; boegen?: string[]; neu: number }>("feedback", (n) => {
         // Vor dem Tor weiß niemand, wer gleich davorsitzt.
         if (this.gesperrt) return;
         this.postNeu = n.inhalt.neu;
         const von = (namen: string[] | undefined) => [...new Set(namen ?? [])].join(", ");
-        const [feedback, kommentare] = [von(n.inhalt.namen), von(n.inhalt.kommentare)];
-        if ((feedback || kommentare) && !this.nichtStoeren && this.hauptfenster && this.rolle === "admin") {
-          const saetze = [feedback && `Neues Feedback von ${feedback}.`, kommentare && `Neuer Kommentar von ${kommentare}, wartet auf deine Freigabe.`];
+        const [feedback, kommentare, boegen] = [von(n.inhalt.namen), von(n.inhalt.kommentare), von(n.inhalt.boegen?.map((b) => b || "ohne Namen"))];
+        if ((feedback || kommentare || boegen) && !this.nichtStoeren && this.hauptfenster && this.rolle === "admin") {
+          const saetze = [feedback && `Neues Feedback von ${feedback}.`, kommentare && `Neuer Kommentar von ${kommentare}, wartet auf deine Freigabe.`, boegen && `Am Charakterbogen passt etwas nicht zu den Regeln: ${boegen}.`];
           this.melde(saetze.filter(Boolean).join(" "), { text: "Postfach öffnen", tu: () => this.oeffneSeite(FEEDBACK) });
         }
       }),
@@ -543,6 +573,8 @@ export class Zustand {
       hoere<null>("arbeitsbereiche", (n) => {
         if (fremd(n.von)) this.ladeBereiche().catch(() => {});
         this.#pruefeKommentare();
+        // Mit dem Wiki kommen auch geteilte Ordner an oder fallen weg (0.6.5).
+        if (this.rolle === "spieler") for (const b of Object.keys(leseecken)) ladeLeseecke(b).catch(() => {});
       }),
       // Ein gelöstes Fenster gibt seine Tabs ans Hauptfenster zurück.
       hoere<string[]>("andocken", (n) => {
@@ -584,7 +616,9 @@ export class Zustand {
         // Sperren und Entsperren laufen über „datenwechsel“ und die Anmeldung selbst.
         if (!this.gesperrt && !n.inhalt.gesperrt) this.schutz = n.inhalt;
         void this.ladeKischalter();
+        void this.pruefeRegeln();
       }),
+      hoere<null>("regelwerk", () => void (this.rolle === "spieler" && this.pruefeRegeln())),
       hoere<null>("kischalter", () => void this.ladeKischalter()),
       // Der Server hat die Anmeldung beendet. Gleich folgt „datenwechsel“ und
       // zeigt die Anmeldung; bis dahin wird Angefangenes noch still gespeichert.
@@ -1303,6 +1337,7 @@ export class Zustand {
     await this.#beginneFrisch();
     await this.#versuche(async () => void (await schliesseEinrichtungAb()));
     this.spielerweg = true;
+    this.spielerort = true;
     this.einrichtung = true;
     this.ersteinrichtung = true;
   }
@@ -1311,7 +1346,7 @@ export class Zustand {
   beendeSpielerweg() {
     this.einrichtung = false;
     this.ersteinrichtung = false;
-    this.spielerweg = false;
+    this.spielerweg = this.spielerort = false;
   }
 
   /** Stellt die App auf einen anderen Datenordner um und beginnt dort frisch.
@@ -1392,6 +1427,26 @@ export class Zustand {
   oeffneSeite(seite: string) {
     this.betrete();
     this.flaeche.bringe(seite);
+  }
+
+  /** Der Tab, aus dem es in den Bereich „Pen & Paper“ ging. */
+  #vorPenPaper: number | null = null;
+  oeffnePenPaper() {
+    if (!istPenPaper(this.flaeche.aktiveSeite)) this.#vorPenPaper = this.flaeche.aktiverTab().nr;
+    this.oeffneSeite(CHARAKTERE);
+  }
+
+  /** Zurück dorthin, wo man vor „Pen & Paper“ war, sonst zur letzten Seite außerhalb davon. */
+  verlassePenPaper() {
+    const f = this.flaeche;
+    const da = f.bereiche.findIndex((b) => b.tabs.some((t) => t.nr === this.#vorPenPaper && !istPenPaper(t.seite)));
+    if (da >= 0) return f.waehle(da, this.#vorPenPaper!);
+    const tab = f.aktiverTab();
+    const eigene = [...tab.zurueck].reverse().find((s) => !istPenPaper(s));
+    if (eigene) return f.zeige(eigene);
+    const andere = f.bereiche[f.fokus]?.tabs.filter((t) => !istPenPaper(t.seite)).at(-1);
+    if (andere) f.waehle(f.fokus, andere.nr);
+    else f.zeige(START);
   }
 
   zumMenue() {

@@ -7,6 +7,7 @@
   import Namensknopf from "./Namensknopf.svelte";
   import FeedbackFenster from "../ansichten/FeedbackFenster.svelte";
   import { fensterAktion, type Fensteraktion } from "../lib/kern";
+  import { UPDATE } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { titel }: { titel: string } = $props();
@@ -73,6 +74,18 @@
       <button type="button" class="knopf" aria-label="Jetzt sichern" title="Jetzt sichern" onclick={() => z.sichere()}>
         <Zeichen name="sichern" />
       </button>
+      {/if}
+      <!-- 0.6.1: der Bereich „Pen & Paper“, für Spieler, sobald sie Regeln haben (0.6.4). -->
+      {#if z.darfPenPaper && z.hauptfenster}
+        <button type="button" class="knopf" aria-label="Pen &amp; Paper" title="Pen &amp; Paper: Charaktere und Regeln" onclick={() => z.oeffnePenPaper()}>
+          <Zeichen name="wuerfel" />
+        </button>
+      {/if}
+      <!-- 0.6.0: nur für die Spielleitung, nie in der Spieleransicht. -->
+      {#if z.rolle === "admin" && z.hauptfenster}
+        <button type="button" class="knopf" aria-label="Update" title="Update: die Schritte für eine neue Version" onclick={() => z.oeffneSeite(UPDATE)}>
+          <Zeichen name="update" />
+        </button>
       {/if}
       {#if z.nichtStoeren && z.rolle === "admin"}
         <button type="button" class="knopf" aria-label="Nicht stören ausschalten" title="Nicht stören ist an: Meldungen über Spieler warten im Postfach" onclick={() => z.setzeNichtStoeren(false)}>

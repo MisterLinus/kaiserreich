@@ -1,0 +1,52 @@
+# /etc/systemd/system/kaiserreich-testdienst.service
+# Der Testserver (0.6.0): derselbe Dienst ein zweites Mal, für erfundene
+# Daten. Eigener Nutzer, eigener Ordner, eigene Grenzen. An den echten Dienst,
+# seine Daten und seine Einstellungen kommt er nicht heran, und ins Netz auch
+# nicht: Er antwortet nur Caddy auf derselben Maschine.
+[Unit]
+Description=Kaiserreich-Testdienst
+After=network-online.target
+Wants=network-online.target
+# Seine Daten liegen in einer eigenen Datei fester Größe (5 GB). Ist sie
+# voll, merkt der echte Dienst davon nichts.
+RequiresMountsFor=/var/lib/private/kaiserreich-test
+
+[Service]
+ExecStart=/usr/local/bin/kaiserreich-testdienst /etc/kaiserreich-test/dienst.toml
+DynamicUser=yes
+StateDirectory=kaiserreich-test
+StateDirectoryMode=0700
+InaccessiblePaths=-/var/lib/private/kaiserreich -/var/lib/kaiserreich -/etc/kaiserreich -/etc/caddy -/var/lib/caddy
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=60%
+CPUWeight=20
+IOWeight=20
+TasksMax=128
+IPAddressDeny=any
+IPAddressAllow=localhost
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -87,7 +87,7 @@
   {#if seite?.raetsel}
     <div class="bretter">
       {#each seite.raetsel as r (r.art)}
-        <Raetselbrett {bereich} {r} andere={andere?.[r.art] ?? null} {ohneServer} ontipp={(k) => tippe(r.art, k)} />
+        <Raetselbrett {bereich} tag={seite.tag} {r} andere={andere?.[r.art] ?? null} {ohneServer} ontipp={(k) => tippe(r.art, k)} />
       {/each}
     </div>
     <p class="leise klein">Neue Rätsel gibt es um Mitternacht deutscher Zeit. Hinweise und Vergleiche nennen nur, was alle sehen dürfen.</p>

@@ -117,7 +117,7 @@ fn sperre(lage: &Lage) -> std::sync::MutexGuard<'_, ()> {
     lage.cloud.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn ist_kontoname(k: &str) -> bool {
+pub(crate) fn ist_kontoname(k: &str) -> bool {
     (1..=64).contains(&k.len())
         && k.bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())

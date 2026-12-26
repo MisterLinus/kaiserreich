@@ -170,13 +170,13 @@
     {#if onschliessen}<Knopf art="still" onclick={schliesse}>Schließen</Knopf>{/if}
   </header>
   <p>
-    Das ist die Testversion {stand.version}. Sie arbeitet nur an einer Kopie deiner Welt. Nichts davon kommt in die echte Welt, zum Server oder zu den Spielern.
+    Das ist die Testversion {stand.version}. Sie arbeitet an einer Kopie deiner Welt oder an der erfundenen Probewelt. Nichts davon kommt in die echte Welt, zum echten Server oder zu den Spielern. Zum Testserver kommt nur die Probewelt, nie die Kopie.
   </p>
 
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
   <section aria-labelledby="t-kopie">
-    <h2 id="t-kopie">Deine Kopie</h2>
+    <h2 id="t-kopie">{stand.testwelt?.probe ? "Die Probewelt" : "Deine Kopie"}</h2>
     <dl>
       <dt>Echte Welt, nur lesen</dt>
       <dd>{stand.quelle ?? "nicht gefunden"}</dd>
@@ -184,7 +184,7 @@
       <dd>{stand.ordner}</dd>
       {#if stand.testwelt}
         <dt>Testwelt</dt>
-        <dd>Kopie vom {zeitpunkt(stand.testwelt.vom)}, {stand.testwelt.dateien.toLocaleString("de-DE")} Dateien, {groesse(stand.testwelt.bytes)}</dd>
+        <dd>{stand.testwelt.probe ? "Erfunden, angelegt am" : "Kopie vom"} {zeitpunkt(stand.testwelt.vom)}, {stand.testwelt.dateien.toLocaleString("de-DE")} Dateien, {groesse(stand.testwelt.bytes)}</dd>
       {/if}
     </dl>
 
@@ -200,7 +200,11 @@
     {:else if frage}
       <div class="frage" role="alertdialog" aria-label="Wirklich?">
         <p>
-          {#if frage === "auffrischen" && stand.testwelt}
+          {#if frage === "probewelt"}
+            Angelegt wird eine kleine erfundene Welt. Nur mit ihr verbindet sich die Testversion mit dem Testserver.{stand.testwelt ? " Sie ersetzt deine jetzige Testwelt. Alles, was du in der geändert hast, ist danach weg." : ""}
+          {:else if frage === "spielerprobe"}
+            Angelegt wird ein leerer Ordner. Darin trittst du der Probewelt mit einer Einladung als Spieler bei.{stand.testwelt ? " Er ersetzt deine jetzige Testwelt. Alles, was du in der geändert hast, ist danach weg." : ""}
+          {:else if frage === "auffrischen" && stand.testwelt}
             Deine Testwelt wird durch den heutigen Stand der echten Welt ersetzt. Alles, was du in der Testwelt geändert hast, ist danach weg.
           {:else if frage === "auffrischen"}
             Die echte Welt wird kopiert und dabei nur gelesen. Schließe vorher die normale App, damit sich währenddessen nichts ändert.
@@ -217,13 +221,19 @@
         </div>
       </div>
     {:else if !stand.testwelt}
-      <div class="reihe"><Knopf art="haupt" disabled={!stand.quelle} onclick={() => (frage = "auffrischen")}>Testwelt anlegen</Knopf></div>
+      <div class="reihe">
+        <Knopf art="haupt" onclick={() => (frage = "probewelt")}>Probewelt anlegen</Knopf>
+        <Knopf onclick={() => (frage = "spielerprobe")}>Als Spieler beitreten</Knopf>
+        <Knopf disabled={!stand.quelle} onclick={() => (frage = "auffrischen")}>Kopie der echten Welt anlegen</Knopf>
+      </div>
+      <p class="leise">Die Probewelt ist erfunden und darf zum Testserver. Eine Kopie deiner Welt bleibt immer auf diesem PC.</p>
       {#if !stand.quelle}<p class="leise">Öffne einmal die normale App. Sie merkt sich, wo deine Welt liegt.</p>{/if}
     {:else}
       <div class="reihe">
         {#if !stand.offen}<Knopf art="haupt" onclick={() => ((fehler = null), void neustart(null))}>Vorhandene Testwelt öffnen</Knopf>{/if}
         <Knopf disabled={!stand.anfang} onclick={() => (frage = "zuruecksetzen")}>Zurücksetzen</Knopf>
-        <Knopf disabled={!stand.quelle} onclick={() => (frage = "auffrischen")}>Auffrischen</Knopf>
+        <Knopf disabled={!stand.quelle} onclick={() => (frage = "auffrischen")}>{stand.testwelt.probe ? "Kopie der echten Welt holen" : "Auffrischen"}</Knopf>
+        {#if !stand.testwelt.probe}<Knopf onclick={() => (frage = "probewelt")}>Probewelt anlegen</Knopf>{/if}
       </div>
       <p class="leise">Zurücksetzen macht die Testwelt wieder wie am Anfang. Auffrischen holt den heutigen Stand der echten Welt.</p>
     {/if}

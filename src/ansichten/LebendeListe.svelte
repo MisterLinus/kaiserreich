@@ -85,7 +85,7 @@
         <li class:ausser-zeit={!!z.artikel.zeithinweis} title={z.artikel.zeithinweis ?? undefined}>
           {#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}
           {@render verweis(z.artikel.kennung, z.artikel.titel)}
-          <Geheimtruhe artikel={z.artikel} />{#if z.artikel.nur_spielleitung && !z.artikel.verschlossen}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+          <Geheimtruhe artikel={z.artikel} />{#if z.artikel.nur_spielleitung && !z.artikel.verschlossen && !z.artikel.freigabe}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
           {#each z.zellen as werte, i (i)}{#if werte.length > 0}<span class="leise klein">{` · ${text(werte)}`}</span>{/if}{/each}
         </li>
       {/each}
@@ -105,7 +105,7 @@
               <td class="titel">
                 <span class="bild" aria-hidden="true">{#if z.artikel.bild}<img src={dateiUrl(z.artikel.bild, 240)} alt="" loading="lazy" />{/if}</span>
                 {@render verweis(z.artikel.kennung, z.artikel.titel)}
-                <Geheimtruhe artikel={z.artikel} />{#if z.artikel.nur_spielleitung && !z.artikel.verschlossen}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
+                <Geheimtruhe artikel={z.artikel} />{#if z.artikel.nur_spielleitung && !z.artikel.verschlossen && !z.artikel.freigabe}<span class="geheim" title="Nur Spielleitung"><Zeichen name="schloss" /></span>{/if}
               </td>
               {#each z.zellen as werte, i (i)}
                 <td>

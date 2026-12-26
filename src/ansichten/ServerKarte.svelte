@@ -50,9 +50,15 @@
     hoere<Dienststand>("dienst", (n) => nimm(n.inhalt))
       ?.then((loese) => (vorbei ? loese() : (ab = loese)))
       .catch(() => {});
+    // Umgelegt wird das auch auf der Seite „Update“ (0.6.0).
+    let abPflicht: (() => void) | undefined;
+    hoere<boolean>("pflicht", (n) => stand && (stand.pflicht = n.inhalt))
+      ?.then((loese) => (vorbei ? loese?.() : (abPflicht = loese)))
+      .catch(() => {});
     return () => {
       vorbei = true;
       ab?.();
+      abPflicht?.();
     };
   });
 

@@ -500,12 +500,17 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
     ergebnis
 }
 
+/// Gehört das zu den Charakterbögen? Bis 0.6.4 sieht sie nur die Spielleitung.
+fn aus_boegen(rel: &str) -> bool {
+    rel.split('/').next() == Some(kaiserreich_kern::bogen::ORDNER)
+}
+
 /// Kam etwas, das die Spieler betreffen kann? Die Merklisten des
 /// Spielerarchivs zählen nicht: Sie ändern sich mit jedem Senden, und zwei
 /// offene Geräte schickten einander sonst ohne Ende an. Auch die Verwaltung der
 /// KI sieht nie ein Spieler.
 fn betrifft_spieler(x: &Angewandt) -> bool {
-    x.geholt.iter().chain(&x.geloescht).any(|rel| rel.split('/').next() != Some(kaiserreich_kern::spielerpaket::ORDNER) && !ist_verwaltung(rel))
+    x.geholt.iter().chain(&x.geloescht).any(|rel| rel.split('/').next() != Some(kaiserreich_kern::spielerpaket::ORDNER) && !ist_verwaltung(rel) && !kaiserreich_kern::regelwerk::ist_regelwerk(rel) && !aus_boegen(rel))
 }
 
 /// Kamen nur Dateien der KI? Ein Senden, das gerade läuft, ist davon nicht veraltet.
@@ -521,6 +526,12 @@ fn nach_dem_abgleich(app: &AppHandle, x: &Angewandt) {
     if neues {
         melde(app, "arbeitsbereiche", "app", ());
         crate::feedbackbefehle::melde_zahl(app, &zustand);
+    }
+    if x.geholt.iter().any(|rel| kaiserreich_kern::regelwerk::ist_regelwerk(rel)) {
+        crate::regelbefehle::melde_neu(app);
+    }
+    if x.geholt.iter().chain(&x.geloescht).any(|rel| aus_boegen(rel)) {
+        crate::bogenbefehle::melde_neu(app);
     }
     if !x.konflikte.is_empty() || x.ersetzt > 0 || !x.nachzuegler.is_empty() {
         melde(app, "geraetekonflikte", "app", x.clone());

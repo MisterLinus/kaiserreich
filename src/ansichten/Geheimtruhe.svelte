@@ -1,15 +1,24 @@
 <script lang="ts">
-  // Die verschlossene Truhe neben dem Namen eines Artikels, den noch kein
-  // Spieler sieht (0.5.8). Nur die Spielleitung bekommt sie zu sehen.
-  import truhe from "../design/wiki/bilder/geheim-truhe.webp";
+  // Die Truhe neben dem Namen eines Artikels, der nicht für alle da ist.
+  // Zu: Noch kein Spieler sieht ihn (0.5.8). Einen Spalt offen: nur einzelne,
+  // beim Darüberfahren stehen ihre Namen da (0.6.3). Erst öffentlich trägt
+  // ein Artikel keine mehr. Nur die Spielleitung bekommt sie zu sehen.
+  import offen from "../design/wiki/bilder/geheim-truhe-offen.webp";
+  import zu from "../design/wiki/bilder/geheim-truhe.webp";
+  import { ladeFreigabeliste, namenVon } from "../lib/freigaben.svelte";
+  import type { Freigabe } from "../lib/kern";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { artikel, gross = false }: { artikel: { verschlossen?: boolean } | null | undefined; gross?: boolean } = $props();
+  let { artikel, gross = false }: { artikel: { verschlossen?: boolean; freigabe?: Freigabe } | null | undefined; gross?: boolean } = $props();
   const z = holeZustand();
+  const satz = $derived(artikel?.verschlossen ? "Geheim: Noch kein Spieler sieht diesen Artikel" : `Diesen Artikel sehen nur: ${namenVon(artikel?.freigabe).join(", ")}`);
 </script>
 
-{#if artikel?.verschlossen && z?.darfVerwalten}
-  <span class="geheimtruhe" class:gross title="Geheim: Noch kein Spieler sieht diesen Artikel"><img src={truhe} alt="" draggable="false" /><span class="unsichtbar"> (geheim)</span></span>
+{#if (artikel?.verschlossen || artikel?.freigabe) && z?.darfVerwalten}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <span class="geheimtruhe" class:gross title={satz} onmouseenter={() => artikel?.freigabe && void ladeFreigabeliste()}
+    ><img src={artikel.verschlossen ? zu : offen} alt="" draggable="false" /><span class="unsichtbar"> {artikel.verschlossen ? "(geheim)" : "(nur für einzelne)"}</span></span
+  >
 {/if}
 
 <style>

@@ -850,6 +850,7 @@ tags: [Märtyrer]
 namen: [Der Bußprediger]          # weitere Namen; Suche und Auto-Verlinkung erkennen sie
 schlagworte: [Kirche, Buße]       # schlägt ein Skript beim Speichern vor
 schlagworte_fest: true            # nur wenn von Hand festgeschrieben
+fliesstext: true                  # ein einziger Absatz, Zeilen enden darin mit „\“ (0.6.5)
 mitglieder_verbergen: true        # Familien, Organisationen: Mitglieder unten ausblenden
 zeitlos: true                     # gilt in jedem Weltjahr, der Zeitfilter lässt den Artikel ganz in Ruhe
 bild: kanka/1f2e3d4c-0000-4000-8000-123456789abc.png
@@ -1237,6 +1238,11 @@ Ordnernamen sind je Lese-Ecke eindeutig. Zeigt `in` auf sich selbst, im Kreis
 oder auf einen fehlenden Ordner, liegt der Ordner oben. Eine App vor 0.5.1
 verliert beim Speichern nur diese Ebenen, nie Ordner oder Artikel.
 
+Seit 0.6.5 kann ein Ordner der Spielleitung `[ordner.teilen]` tragen: `alle`,
+`spieler`, `gruppen` und `name`, wie er bei den Spielern heißt. Bei ihnen liegt
+`<Arbeitsbereich>/geteilt/ordner.json` mit den Ordnern, die sie bekommen, und
+nur mit Artikeln, die sie sehen. Mit wem sonst geteilt ist, steht nicht darin.
+
 Seit 0.5.2 stehen bei Spielern hier auch die eigenen Kommentare
 (`[[kommentar]]` mit `id`, `artikel`, `text`, `fassung`, `zeit` und `weg`). Beim
 Vereinen zweier Geräte gilt je Kommentar die höhere Fassung. Der Vermerk über
@@ -1526,6 +1532,41 @@ Auf dem Server unter `daten/spielerarchiv/`: `teile/<teil>`, `buende/<konto>.bin
 Beim Spieler: die Dateien wie aus dem Paket, `archivstand.toml` (Stand und Teile je Datei, dazu während des Ladens unter `angefangen`, was gerade entsteht; so räumt der nächste Abgleich auch nach einem Abbruch auf) und unter `gesperrt/<teil>` die noch verschlossenen Bilder.
 
 Bei der Rück-Sicherung liegen die Teile einzeln unter `<Sicherungsordner>/teile/`; neben jedem Stand nennt `<Stand>.teile` die Teile, die zu ihm gehören.
+
+## Charakterbögen (0.6.0)
+
+Je Charakter eine Datei `charakterboegen/<Kennung>/bogen.json` an der Wurzel des Datenordners, seine Bilder daneben. Der Name `charakterboegen` ist für Arbeitsbereiche gesperrt. Die Felder stehen mit ihrer Bedeutung in `kern/src/bogen.rs`; dort beginnt auch die Erklärung, wie zwei Fassungen vereint werden. Bis 0.6.4 darf sich das Format noch ohne Übernahme ändern.
+
+- `formatversion` zählt für sich und ist `1`. Eine höhere liest, vereint und überschreibt die App nicht. Beim Abgleich der Geräte gilt immer die Fassung mit dem neueren Format, die andere liegt bei den ersetzten Fassungen.
+- **Entscheidungen, keine Ergebnisse.** Gekaufte Punkte, Volk, Klasse, Fähigkeiten, Würfe beim Aufstieg. Attacke, Parade oder Leben stehen nirgends. Ausnahmen: was gerade übrig ist (`vorraete`, `verbraucht`), und `uebernommen`.
+- `uebernommen` hält Werte aus alten Bögen, von denen nur das Ergebnis bekannt ist. Ein solcher Wert gilt statt der Rechnung und wird nie still umgerechnet.
+- `abweichungen` tragen Ziel, Wert, Grund und wer sie eingetragen hat. Treffen mehrere denselben Wert: erst `setzt`, dann `plus`, dann `mal`, gerundet einmal am Ende.
+- Brüche stehen als ganze Zahl oder als Text `"13/2"`, nie als Kommazahl.
+- Jede Zeile einer Liste hat eine zufällige `id`. `verdeckt` heißt: nur für die Spielleitung. Bevor ein Bogen zu einem Spieler geht, fällt Verdecktes heraus, auch aus `buch` und `ersetzt`.
+- `buch` merkt sich je Feld und Zeile Zeit und Gerät der letzten Änderung und je Gerät die letzte bekannte (`kennt`). Die Kennung des Geräts liegt nicht im Datenordner.
+- `ersetzt` hält Zeilen, die bei gleichzeitigen Änderungen wichen, bis jemand sie erledigt.
+- `bild` nennt die Bilddatei neben dem Bogen, `stil` das Aussehen (0.6.2).
+- `seiten` mit den festen Zeilen `hintergrund` und `notizen` hält die freien Texte (0.6.2). Seit 0.6.5 stehen hier auch Notizen, Vorgeschichten, Schriftstücke und angepinnte Artikel (`art`, `ziel` als `<Arbeitsbereich>/<Artikel>`, `mappe`, `felder`, `geheim`, `von`).
+- `mappen` sind die Ordner dazu, eine Ebene (0.6.5). Eine Seite ohne oder mit unbekannter Mappe liegt unter „Ohne Ordner“.
+- `wurfbuch` hält jeden Lebens- und Manawurf des Assistenten (0.6.5). Bei der Spielleitung fällt daraus nichts heraus, was ein Spieler schickt.
+- `verlauf-<Gerät>.json` neben dem Bogen (0.6.2): höchstens 2000 Änderungen mit Zeit, Person, Stelle, altem und neuem Wert. Dieselbe Stelle innerhalb von 15 Minuten wird zu einer Zeile. Er gehört der Spielleitung und geht nie an Spieler.
+- `formeln` und `kampagnenwerte` sind vorgesehen und noch ohne Wirkung.
+- Unbekanntes bleibt in jeder Ebene stehen, auch `null`.
+
+## Regelwerk (0.6.1)
+
+Die Regeln liegen in `regelwerk/<Satz>/` an der Wurzel des Datenordners, die Grundregeln unter `grund`. Der Aufbau steht in `kern/src/regelwerk.rs`. Die App bringt keine Regeln mit.
+
+- `regeln.json` ist die geltende Fassung, verschlüsselt wie der übrige Datenordner. `formatversion` ist `1`.
+- `fassungen/<Kennung>.json` hält höchstens 40 frühere Fassungen.
+- `entwurf-<Gerät>.json` sammelt Änderungen, die noch nicht gelten.
+- Jeder Eintrag gehört zu einer Liste und hat eine `id`, die sich nie ändert. Bögen nennen sie, deshalb ist Umbenennen gefahrlos.
+- Wirkungen haben eine Art: `plus`, `mal`, `setzt`, `mindestens`, `fest`, `formel`, `statt`, `vorteil`, `nachteil` oder `hat`.
+- `braucht` nennt Voraussetzungen, von denen eine genügt: `au>=16`, `merkmal:<Name>`, `feld:<Feld>=<Wert>` oder eine Kennung. `schliesst_aus` nennt Kennungen oder `liste:<Liste>` für alles Angelegte daraus (0.6.2).
+- `nur` an einer Wirkung `wahl:vorteil` begrenzt sie auf Probengruppen (0.6.2).
+- Zwei Geräte vereint dieselbe Rechnung wie bei den Bögen: Jeder Eintrag ist eine Zeile, der ältere steht unter `ersetzt`.
+- `oeffentlich` an einem Zauber (0.6.5): Nur dann bekommen ihn die Spieler. `artikel` verbindet einen Eintrag mit seinem Wikiartikel. Beides bleibt beim erneuten Einlesen stehen.
+- Spieler bekommen den Ordner in 0.6.1 nicht. Einträge mit `verdeckt` sind auch später nur für die Spielleitung.
 
 ## Kaiserle (0.4.6)
 
@@ -1935,6 +1976,10 @@ keinen Datenordner an, in dem dieser Ordner schon liegt.
 In der Testversion ist die KI ohne Schalter an. Dort liegt der Schlüssel in
 `Anmeldung/ki-schluessel.bin` neben der Testwelt, das Kostenbuch in
 `KI-Kosten/`, und im Monat gilt eine niedrigere Obergrenze.
+
+### Die Probewelt (0.6.0)
+
+Die Testwelt ist entweder eine Kopie der echten Welt oder erfunden. Das steht in `.app/testwelt.json`: `probe = true` heißt, nichts darin stammt aus der echten Welt. Nur dann, und nur solange kein Auftrag wartet, verbindet sich die Testversion mit dem Testserver. Beim Wechsel zwischen beiden ersetzt der neue Ordner den alten ganz, samt Zugang zum Server.
 
 ### Neben der Testwelt
 

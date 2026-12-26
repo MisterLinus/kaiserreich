@@ -49,9 +49,28 @@ export function pruefeEingetragen(wurzel: string) {
   if (offen.trim()) throw new Error(`Hier liegen Änderungen, die noch nicht eingetragen sind:\n${offen}`);
 }
 
-export function pruefeKorrekturen(wurzel: string) {
-  const fehlend = git(wurzel, "log", "--oneline", "HEAD..refs/heads/main");
-  if (fehlend.trim()) throw new Error(`Diese Korrekturen vom Zweig main fehlen hier noch (git merge main):\n${fehlend}`);
+/**
+ * Ab 0.6 läuft die Fassung 0.5 daneben weiter. Deren neuester Zweig
+ * (`bau-0.5.N`, das höchste N) zählt dann wie main: Was dort behoben ist, muss
+ * auch hier sein.
+ *
+ * Veröffentlicht wird ein einzelner Commit ohne den Verlauf des Baus. Liegt
+ * unter `sicherung/` ein Zweig mit genau demselben Inhalt, gilt dessen Verlauf.
+ */
+export function pruefeKorrekturen(wurzel: string, version = "0.5.0") {
+  const [gross, mittel] = version.split(".").map(Number);
+  const zweige = ["main"];
+  if (gross > 0 || mittel >= 6) {
+    const nummern = git(wurzel, "for-each-ref", "--format=%(refname)", "refs/heads/").split("\n").flatMap((z) => /^refs\/heads\/bau-0\.5\.(\d+)$/.exec(z.trim())?.[1] ?? []).map(Number);
+    if (nummern.length) zweige.push(`bau-0.5.${Math.max(...nummern)}`);
+  }
+  const inhalt = git(wurzel, "rev-parse", "HEAD^{tree}").trim();
+  const gleich = git(wurzel, "for-each-ref", "--format=%(tree) %(refname)", "refs/heads/sicherung/").split("\n").flatMap((z) => (z.startsWith(`${inhalt} `) ? [z.trim().slice(inhalt.length + 1)] : []));
+  for (const zweig of zweige) {
+    const fehlend = git(wurzel, "log", "--oneline", `refs/heads/${zweig}`, "--not", "HEAD", ...gleich);
+    if (fehlend.trim()) throw new Error(`Diese Korrekturen vom Zweig ${zweig} fehlen hier noch (git merge ${zweig}):\n${fehlend}`);
+  }
+  return zweige;
 }
 
 export function pruefeSchluesselImCode(wurzel: string) {

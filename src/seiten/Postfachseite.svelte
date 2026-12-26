@@ -11,6 +11,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import {
+    bogenpunktPasst,
     entscheideKommentar,
     fehlerart,
     fehlertext,
@@ -19,6 +20,7 @@
     ladeFeedbackbild,
     ladePostfach,
     loescheFeedback,
+    setzeBogenpost,
     setzeFeedbackstatus,
     setzeNotizstatus,
     type Feedbackeingang,
@@ -27,6 +29,7 @@
     type Kommentarschritt,
   } from "../lib/kern";
   import { alsListe, type Post, type Postart } from "../lib/postfach";
+  import { bogenseite } from "../lib/seiten";
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -38,6 +41,7 @@
     ["feedback", "Feedback"],
     ["notiz", "Notizen"],
     ["kommentar", "Kommentare"],
+    ["bogen", "Charakterbögen"],
   ];
   type Filter = "offen" | "alle" | Feedbackstatus;
 
@@ -98,13 +102,15 @@
   $effect(() => {
     void lade();
     let vorbei = false;
-    let loese: (() => void) | undefined;
-    Promise.resolve(hoere("feedback", () => void lade()))
-      .then((f) => (vorbei ? f?.() : (loese = f)))
-      .catch(() => {});
+    const loese: (() => void)[] = [];
+    // Auch ein geänderter Bogen oder neue Regeln ändern die Hinweise (0.6.4).
+    for (const ereignis of ["feedback", "boegen", "regelwerk"] as const)
+      Promise.resolve(hoere(ereignis, () => void lade()))
+        .then((f) => (vorbei ? f?.() : f && loese.push(f)))
+        .catch(() => {});
     return () => {
       vorbei = true;
-      loese?.();
+      loese.forEach((f) => f());
     };
   });
   onDestroy(() => {
@@ -139,6 +145,7 @@
   async function schreibe(e: Post, status: Feedbackstatus) {
     if (e.art === "feedback") await setzeFeedbackstatus(e.feedback.id, status);
     else if (e.art === "notiz") await setzeNotizstatus(e.notiz.konto, e.notiz.notiz.id, e.notiz.notiz.geaendert, status);
+    else if (e.art === "bogen") await setzeBogenpost(e.bogen.id, status);
     else await entscheideKommentar(e.kommentar.bereich, e.kommentar.id, e.kommentar.fassung, "gelesen");
   }
   const setze = (e: Post, status: Feedbackstatus) => tu(() => schreibe(e, status));
@@ -180,7 +187,7 @@
   }
 
   const datum = (s: number) => new Date(s * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
-  const marke = (e: Post) => (e.art === "feedback" ? (ARTEN[e.feedback.art] ?? "Sonstiges") : e.art === "notiz" ? "Notiz" : "Kommentar");
+  const marke = (e: Post) => (e.art === "feedback" ? (ARTEN[e.feedback.art] ?? "Sonstiges") : e.art === "notiz" ? "Notiz" : e.art === "bogen" ? "Bogen" : "Kommentar");
   const farbe = (e: Post) => (e.art === "feedback" ? e.feedback.art : e.art);
   /** Der Artikel, zu dem ein Eintrag gehört. */
   function ziel(e: Post): { seite: string; titel: string } | null {
@@ -199,7 +206,7 @@
       <Knopf onclick={abholen} disabled={holt}>{holt ? "Holt ab …" : "Jetzt abholen"}</Knopf>
     </div>
   </header>
-  <p class="leise">Feedback, Notizen für dich und Kommentare deiner Spieler. Die App holt sie von selbst, spätestens nach einer Minute. Notizen „Nur für mich“ kommen nie hierher.</p>
+  <p class="leise">Feedback, Notizen für dich, Kommentare und Hinweise zu den Charakterbögen deiner Spieler. Die App holt sie von selbst, spätestens nach einer Minute. Notizen „Nur für mich“ kommen nie hierher.</p>
 
   <div class="filter" role="group" aria-label="Was">
     {#each SORTEN as [wert, name] (wert)}
@@ -235,7 +242,24 @@
         </button>
         {#if offen === e.schluessel}
           <div class="inhalt">
-            <p class="volltext">{e.text || "(ohne Text)"}</p>
+            {#if e.art === "bogen"}
+              {@const h = e.bogen}
+              <p>Charakter „{h.charakter || "Ohne Namen"}“ von {h.name}.</p>
+              {#each [["Passt nicht zu den Regeln", h.punkte.filter((p) => !p.bewusst && !p.passt)], ["Von dir abgehakt", h.punkte.filter((p) => p.passt)], ["Bewusst abweichend", h.punkte.filter((p) => p.bewusst)]] as const as [titel, punkte] (titel)}
+                {#if punkte.length}
+                  <h2 class="punktkopf">{titel}</h2>
+                  <ul class="punkte" aria-label={titel}>
+                    {#each punkte as p (p.schluessel)}
+                      <li><span>{p.text}</span>{#if !p.bewusst}<Knopf art="still" onclick={() => tu(() => bogenpunktPasst(h.id, p.schluessel, !p.passt))}>{p.passt ? "Doch nicht" : "Passt so"}</Knopf>{/if}</li>
+                    {/each}
+                  </ul>
+                {/if}
+              {/each}
+              <p class="leise klein">„Passt so“ schweigt, bis sich der Wert ändert. Woran es liegen kann, sagt „Prüfen“ am Bogen.</p>
+              {#if z.darfPenPaper}<div><Knopf onclick={() => z.flaeche.zeige(bogenseite(h.id))}>Bogen öffnen</Knopf></div>{/if}
+            {:else}
+              <p class="volltext">{e.text || "(ohne Text)"}</p>
+            {/if}
             {#if e.art === "feedback"}
               {@const f = e.feedback}
               <p class="leise klein">Version {f.version || "?"} · Seite „{f.seite || "?"}“</p>
@@ -258,7 +282,7 @@
               {/if}
             {:else if artikel}
               <p class="klein">Zu <button type="button" class="verweisknopf" data-seite={artikel.seite} onclick={() => z.flaeche.zeige(artikel.seite)}>{artikel.titel}</button></p>
-            {:else if e.art === "kommentar" || e.notiz.notiz.artikel}
+            {:else if e.art === "kommentar" || (e.art === "notiz" && e.notiz.notiz.artikel)}
               <p class="leise klein">Den Artikel dazu gibt es nicht mehr.</p>
             {/if}
             {#if e.art === "kommentar"}
@@ -324,6 +348,23 @@
 {/if}
 
 <style>
+  .punktkopf {
+    margin: var(--abstand-2) 0 0;
+    font-size: 1em;
+  }
+  .punkte {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .punkte li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-1) var(--abstand-3);
+    border-top: var(--rahmen) solid var(--rand);
+  }
   .feedback {
     display: flex;
     flex-direction: column;

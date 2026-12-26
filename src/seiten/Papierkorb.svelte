@@ -15,6 +15,7 @@
     arbeitsbereich: "Arbeitsbereich",
     hintergrund: "Hintergrund des Hauptmenüs",
     schonerbild: "Bild des Bildschirmschoners",
+    charakterbogen: "Charakter",
     artikel: "Artikel",
     praesentation: "Präsentation",
     text: "Früherer Text eines Artikels",

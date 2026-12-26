@@ -1,0 +1,10 @@
+# /etc/kaiserreich-test/dienst.toml
+adresse = "127.0.0.1:8471"
+daten = "/var/lib/kaiserreich-test/daten"
+zustand = "/var/lib/kaiserreich-test/zustand.toml"
+# SHA-256 des Admin-Schlüssels der Probewelt, nie der der echten Welt.
+admin = ""
+# Mails gehen nicht hinaus, sie landen hier als Dateien.
+briefkasten = "/var/lib/kaiserreich-test/briefkasten"
+# Ältere Apps der Spielleitung weist er ab.
+ab_version = "0.6.0"

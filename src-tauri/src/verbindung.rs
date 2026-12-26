@@ -6,9 +6,11 @@
 //! Verbindung öffnen können. Das entscheidet sich beim Bauen und lässt sich
 //! in der fertigen App nicht umschalten.
 //!
-//! Eine einzige Ausnahme gibt es seit Schritt 2: [`nur_zu_claude`] öffnet
+//! Zwei Ausnahmen gibt es: [`nur_zu_claude`] (seit Schritt 2) öffnet
 //! verschlüsselte Verbindungen zu genau einem Rechner und zu keinem anderen.
-//! Umleitungen folgt der Weg nicht.
+//! Und solange die erfundene Probewelt offen ist, erreicht die Testversion
+//! den Testserver (0.6.0). Mit einer Kopie der echten Welt führt auch dorthin
+//! kein Weg. Umleitungen folgt keiner der beiden.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,36 +30,16 @@ pub(crate) fn agent(einstellung: Config) -> Agent {
 
 #[cfg(feature = "testversion")]
 pub(crate) fn agent(einstellung: Config) -> Agent {
-    Agent::with_parts(einstellung, zu::Nirgendwohin, zu::Nirgendwohin)
+    nur_zum_testserver(einstellung, crate::testversion::ist_probe)
 }
 
-#[cfg(feature = "testversion")]
-mod zu {
-    use ureq::Error;
-    use ureq::config::Config;
-    use ureq::http::Uri;
-    use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-    use ureq::unversioned::transport::{ConnectionDetails, Connector, NextTimeout};
-
-    #[derive(Debug)]
-    pub(super) struct Nirgendwohin;
-
-    fn nein() -> Error {
-        Error::Other("Die Testversion verbindet sich nur mit Claude.".into())
-    }
-
-    impl Resolver for Nirgendwohin {
-        fn resolve(&self, _: &Uri, _: &Config, _: NextTimeout) -> Result<ResolvedSocketAddrs, Error> {
-            Err(nein())
-        }
-    }
-
-    impl Connector for Nirgendwohin {
-        type Out = ();
-        fn connect(&self, _: &ConnectionDetails, _: Option<()>) -> Result<Option<()>, Error> {
-            Err(nein())
-        }
-    }
+/// Verbindet sich nur mit dem Testserver, und nur, solange `offen` es sagt.
+#[cfg(any(test, feature = "testversion"))]
+fn nur_zum_testserver(einstellung: Config, offen: fn() -> bool) -> Agent {
+    let ziel = Ziel { art: "https", rechner: kaiserreich_kern::dienstzugang::TESTRECHNER.into(), tor: 443, offen: Some(offen) };
+    let verbunden = Arc::new(AtomicBool::new(false));
+    let hin = NurZu { ziel: ziel.clone(), dahinter: DefaultConnector::new(), verbunden: verbunden.clone() };
+    Agent::with_parts(einstellung, hin, NurZu { ziel, dahinter: DefaultResolver::default(), verbunden })
 }
 
 /// Der eine Rechner, zu dem ein Weg führt.
@@ -66,10 +48,15 @@ struct Ziel {
     art: &'static str,
     rechner: String,
     tor: u16,
+    /// Steht der Weg gerade offen? Ohne Angabe immer.
+    offen: Option<fn() -> bool>,
 }
 
 impl Ziel {
     fn pruefe(&self, uri: &Uri) -> Result<(), Error> {
+        if self.offen.is_some_and(|offen| !offen()) {
+            return Err(Error::Other("Zum Testserver geht es nur mit der Probewelt. Diese Welt bleibt auf diesem PC.".into()));
+        }
         let tor = uri.port_u16().or(match uri.scheme_str() {
             Some("https") => Some(443),
             Some("http") => Some(80),
@@ -127,13 +114,13 @@ pub(crate) const MITLESEND: Fristen = Fristen { senden: Duration::from_secs(120)
 
 /// Ein Agent, der nur Claude erreicht, und ob er schon verbunden war.
 pub(crate) fn nur_zu_claude(fristen: Fristen) -> (Agent, Arc<AtomicBool>) {
-    nur_zu(Ziel { art: "https", rechner: kaiserreich_kern::ki::claude::RECHNER.into(), tor: 443 }, fristen)
+    nur_zu(Ziel { art: "https", rechner: kaiserreich_kern::ki::claude::RECHNER.into(), tor: 443, offen: None }, fristen)
 }
 
 /// Für Proben: derselbe Weg, aber zu einem Server auf diesem PC.
 #[cfg(test)]
 pub(crate) fn nur_zu_probe(tor: u16, fristen: Fristen) -> (Agent, Arc<AtomicBool>) {
-    nur_zu(Ziel { art: "http", rechner: "127.0.0.1".into(), tor }, fristen)
+    nur_zu(Ziel { art: "http", rechner: "127.0.0.1".into(), tor, offen: None }, fristen)
 }
 
 fn nur_zu(ziel: Ziel, fristen: Fristen) -> (Agent, Arc<AtomicBool>) {
@@ -179,6 +166,17 @@ mod tests {
             }
             assert!(agent.get("http://api.anthropic.com/").call().is_err(), "unverschlüsselt geht gar nicht");
             assert!(!verbunden.load(std::sync::atomic::Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn zum_testserver_geht_es_nur_mit_der_probewelt_und_sonst_nirgendwohin() {
+        let agent = |offen: fn() -> bool| super::nur_zum_testserver(ureq::Agent::config_builder().build(), offen);
+        for adresse in ["https://test.kaiserreich-pen-and-paper.de/gesund", "https://kaiserreich-pen-and-paper.de/gesund", "https://api.github.com/"] {
+            assert!(agent(|| false).get(adresse).call().unwrap_err().to_string().contains("nur mit der Probewelt"), "{adresse}");
+        }
+        for fremd in ["https://kaiserreich-pen-and-paper.de/", "https://api.github.com/", "http://test.kaiserreich-pen-and-paper.de/", "https://test.kaiserreich-pen-and-paper.de:8443/", "https://localhost/"] {
+            assert!(agent(|| true).get(fremd).call().unwrap_err().to_string().contains("nur ein Weg"), "{fremd}");
         }
     }
 

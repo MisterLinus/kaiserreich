@@ -207,6 +207,9 @@ pub enum Fehler {
     #[error("{grund}")]
     Wikitexte { grund: String },
 
+    #[error("{grund}")]
+    Regelwerk { grund: String },
+
     #[error("Diese Gruppe gibt es nicht (mehr).")]
     GruppeFehlt,
 
@@ -414,6 +417,7 @@ impl Fehler {
             Fehler::KeinSpielerordner(_) => "kein_spielerordner",
             Fehler::Raetsel { .. } => "raetsel",
             Fehler::Wikitexte { .. } => "wikitexte",
+            Fehler::Regelwerk { .. } => "regelwerk",
             Fehler::KontoFehlt => "konto_fehlt",
             Fehler::GruppeFehlt => "gruppe_fehlt",
             Fehler::UngueltigeEmail(_) => "ungueltige_email",

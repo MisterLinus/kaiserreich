@@ -5,6 +5,7 @@
   import Zeichen from "../design/Zeichen.svelte";
   import { ladeLeseecke, leseecken, merkeAenderung } from "../lib/leseecke.svelte";
   import { FAVORITEN, legeArtikel, nimmArtikel } from "../lib/leseordner";
+  import { zuCharakter } from "../lib/zucharakter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import Merkliste from "./Merkliste.svelte";
 
@@ -83,6 +84,7 @@
       <button type="button" aria-expanded={teil === "ordner"} onclick={() => (teil = teil === "ordner" ? null : "ordner")}><Zeichen name="ordner" /> In Ordner hinzufügen</button>
       {#if teil === "ordner"}<div class="teil"><Merkliste {bereich} {kennung} ordner /></div>{/if}
       <button type="button" aria-expanded={teil === "spitznamen"} onclick={() => (teil = teil === "spitznamen" ? null : "spitznamen")}><Zeichen name="stift" /> Spitznamen festlegen</button>
+      {#if z.darfPenPaper}<button type="button" onclick={() => { schliesse(true); zuCharakter.frage(bereich, [{ kennung, titel }]); }}><Zeichen name="person" /> Zu Charakter hinzufügen</button>{/if}
       {#if teil === "spitznamen"}<div class="teil"><Merkliste {bereich} {kennung} spitznamen /></div>{/if}
     </div>
   {/if}

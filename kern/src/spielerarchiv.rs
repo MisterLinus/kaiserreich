@@ -278,9 +278,9 @@ struct Leiseliste {
 }
 
 /// Zählt eine Änderung an dieser Datei als etwas, das auf das Senden wartet?
-/// Neben den Artikeln auch freigegebene Kommentare (0.5.3).
+/// Neben den Artikeln auch freigegebene Kommentare (0.5.3) und geteilte Ordner (0.6.5).
 fn zaehlt_als_aenderung(rel: &str) -> bool {
-    ist_artikelpfad(rel) || (rel.contains("/kommentare/") && rel.ends_with(".json"))
+    ist_artikelpfad(rel) || (rel.contains("/kommentare/") && rel.ends_with(".json")) || rel.ends_with("/geteilt/ordner.json")
 }
 
 fn ist_artikelpfad(rel: &str) -> bool {

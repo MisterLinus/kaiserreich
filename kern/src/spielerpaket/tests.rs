@@ -959,3 +959,45 @@ fn nach_einem_ganzen_paket_bleibt_nichts_altes_liegen() {
     assert!(eigenes.is_file(), "Eigenes bleibt");
     assert!(bereich.artikel_ordner().join("graf00001.md").is_file());
 }
+
+/// Geteilte Ordner (0.6.5): nur bei den Gewählten, nur mit dem, was sie
+/// sehen dürfen, und nach dem Entziehen nirgends mehr.
+#[test]
+fn geteilte_ordner_reisen_nur_zu_den_gewaehlten_und_ohne_geheimes() {
+    use crate::leseecke::{ADMIN as LESENDER, LeseEcke, Leseordner, Teilen};
+    use crate::sicht::Betrachter;
+    let w = welt();
+    lege(&w, "Welt/Zu.md", &artikel("geheimort1", "Quarzkeller", "welt", "Orte", "sicht: spielleiter\n", "Zu."));
+    let ordner = |name: &str, artikel: &[&str], teilen: Option<Teilen>| Leseordner { name: name.into(), artikel: artikel.iter().map(|a| a.to_string()).collect(), titelbild: "geheimort1".into(), teilen, ..Leseordner::default() };
+    let mit = |t: Teilen| Some(t);
+    let ich = w.konto.als_str().to_string();
+    let setze = |liste: Vec<Leseordner>| {
+        w.bereich.speichere_lese_ecke(LESENDER, LeseEcke { ordner: liste, ..LeseEcke::default() }).unwrap();
+        let ziel = w._tmp.path().join("Pakete");
+        let paket = w.daten.erstelle_spielerpaket(&w.konto, &ziel, true, JETZT).unwrap();
+        als_text(&auspacken(&w, &paket.datei))
+    };
+    let text = setze(vec![
+        ordner("Mein Zirkelplan", &["geheimort1", "bildort01"], mit(Teilen { spieler: vec![ich.clone()], name: "Reiseziele".into(), ..Teilen::default() })),
+        ordner("Nurgeheim", &["geheimort1"], mit(Teilen { alle: true, ..Teilen::default() })),
+        ordner("Fremdkram", &["bildort01"], mit(Teilen { spieler: vec!["jemandanders".into()], ..Teilen::default() })),
+        ordner("Privatkram", &["bildort01"], None),
+    ]);
+    assert!(text.contains("reiseziele"), "{text}");
+    for wort in ["zirkelplan", "nurgeheim", "fremdkram", "privatkram", "geheimort1", "quarzkeller", "jemandanders"] {
+        assert!(!text.contains(wort), "„{wort}“ steht im Paket");
+    }
+    // Auch die Spieleransicht zeigt genau das, und niemandem sonst etwas.
+    let alles = |k: &str| (k != "geheimort1").then(|| k.to_string());
+    let bena = Betrachter::Spieler { konto: w.konto.clone(), gruppen: vec![] };
+    let da = w.bereich.geteilte_ordner(&bena, &alles);
+    assert_eq!(da.iter().map(|g| (g.name.as_str(), g.artikel.clone(), g.titelbild.as_str())).collect::<Vec<_>>(), [("Reiseziele", vec!["bildort01".to_string()], "")]);
+    assert!(w.bereich.geteilte_ordner(&Betrachter::Zuschauer, &alles).is_empty());
+    // Über eine Gruppe.
+    let g = crate::kennung::Kennung::neu();
+    setze(vec![ordner("Gruppenkram", &["bildort01"], mit(Teilen { gruppen: vec![g.als_str().into()], ..Teilen::default() }))]);
+    assert!(w.bereich.geteilte_ordner(&bena, &alles).is_empty());
+    assert_eq!(w.bereich.geteilte_ordner(&Betrachter::Spieler { konto: w.konto.clone(), gruppen: vec![g] }, &alles).len(), 1);
+    // Entzogen: Die Datei fehlt im Paket ganz.
+    assert!(!setze(vec![ordner("Mein Zirkelplan", &["bildort01"], None)]).contains("reiseziele"));
+}

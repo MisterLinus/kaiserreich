@@ -3,8 +3,9 @@
   // bekommen mehr Breite als die übrigen.
   import { setContext, untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import { EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, PAPIERKORB, START, TESTANSICHT } from "../lib/seiten";
+  import { ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
+  import { holeZustand } from "../lib/zustand.svelte";
   import Artikelseite from "./Artikelseite.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
@@ -31,7 +32,17 @@
   import Postfachseite from "./Postfachseite.svelte";
   import Kategorieseite from "./Kategorieseite.svelte";
   import Papierkorb from "./Papierkorb.svelte";
+  import Regelprobe from "./Regelprobe.svelte";
+  import Regelseite from "./Regelseite.svelte";
+  import Regelverwaltung from "./Regelverwaltung.svelte";
+  import Abarbeitungsliste from "./Abarbeitungsliste.svelte";
+  import Charaktere from "./Charaktere.svelte";
+  import Bogenseite from "./Bogenseite.svelte";
+  import Spielerregeln from "./Spielerregeln.svelte";
+  import Regelstandhinweis from "../ansichten/bogen/Regelstandhinweis.svelte";
+  import Bogenassistent from "./Bogenassistent.svelte";
   import Start from "./Start.svelte";
+  import Updateseite from "./Updateseite.svelte";
   import Testansicht from "./Testansicht.svelte";
   import Suchseite from "./Suchseite.svelte";
   import Wikieinstellungen from "./Wikieinstellungen.svelte";
@@ -41,12 +52,14 @@
   // Seiten, auf denen man schreibt, melden Ungespeichertes für ihren Tab an.
   setContext("tab", untrack(() => tab));
   setContext("seite", untrack(() => seite));
+  const z = holeZustand();
   const wiki = $derived(leseWikiseite(seite));
+  const bogen = $derived(leseBogenseite(seite));
   // Das Weltjahr steht über den Seiten, die den Stand der Welt zeigen.
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
+  const breite = $derived(bogen?.art === "bogen" ? "bogen" : seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || seite === UPDATE || istPenPaper(seite) || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -61,6 +74,11 @@
     <Papierkorb />
   {:else if seite === FEEDBACK}
     <Postfachseite />
+  {:else if seite === UPDATE}
+    <Updateseite />
+  {:else if istPenPaper(seite) && z.darfPenPaper && (z.darfRegeln || !istRegelseite(seite))}
+    {#if z.darfRegeln}<Regelstandhinweis {seite} />{/if}
+    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
   {:else if seite === TESTANSICHT}
     <Testansicht />
   {:else if seite === GROSSE_LESEECKE}
@@ -127,6 +145,18 @@
   }
   .seite.breit {
     max-width: 72rem;
+  }
+  /* Der Bogen füllt das Fenster, damit er ohne Rollen hineinpasst. */
+  .seite.bogen {
+    box-sizing: border-box;
+    max-width: none;
+    min-height: 100%;
+    padding: var(--abstand-2);
+  }
+  @media (min-width: 82rem) and (min-height: 44rem) {
+    .seite.bogen {
+      height: 100%;
+    }
   }
   .seite.foliant {
     max-width: 104rem;

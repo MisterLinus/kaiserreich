@@ -94,6 +94,9 @@
   import { imBereich } from "../lib/imbereich";
   import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import { medienbilder } from "../lib/medienbilder";
+  import { bogenliste } from "../lib/bogenliste.svelte";
+  import { bogenseite } from "../lib/seiten";
+  import { zuCharakter } from "../lib/zucharakter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istAktiv, Lesezaehler } from "../lib/lesezaehler";
   import { LEERE_SUCHE, meldeGelesen } from "../lib/kern";
@@ -125,6 +128,11 @@
       clearInterval(uhr);
       zaehler.ende();
     };
+  });
+
+  // Gibt es zu diesem Artikel einen Charakterbogen, führt ein Knopf dorthin (0.6.5).
+  $effect(() => {
+    if (z.darfPenPaper) return untrack(() => bogenliste.oeffne(z.darfRegeln));
   });
 
   /** Die Seite, deren Öffnen schon als Besuch zählt. */
@@ -580,6 +588,10 @@
           <Knopf art="still" aria-pressed={leser.steckbrief} onclick={() => schalteTeil("steckbrief")}>Steckbrief</Knopf>
         {/if}
         <Merkwahl {bereich} {kennung} />
+        {#if z.darfPenPaper}
+          {#each (bogenliste.karten ?? []).filter((k) => k.artikel === `${bereich}/${kennung}`) as k (k.id)}<Knopf art="holz" onclick={(e: MouseEvent) => gehe(bogenseite(k.id), e)}><Zeichen name="person" /> Charakterbogen</Knopf>{/each}
+          <Knopf art="still" onclick={() => zuCharakter.frage(bereich, [{ kennung, titel: a!.titel }])}>Zu Charakter hinzufügen</Knopf>
+        {/if}
         {#if a.ist_stammbaum}
           <Knopf art="holz" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
         {:else if a.ist_historik}

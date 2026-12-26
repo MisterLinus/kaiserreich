@@ -1,0 +1,171 @@
+/* Weitere Stile für den Charakterbogen (0.6.7), nur Aussehen. Ohne Texturen
+   bleiben ihre Farben, die Bilder fallen weg. */
+.bogenstil.stil-glut.stil-glut {
+  background-size: 100% auto;
+  --bogen-grund: light-dark(oklch(0.78 0.02 45), oklch(0.16 0.012 30));
+  --bogen-feld: light-dark(oklch(0.95 0.012 60 / 0.9), oklch(0.12 0.008 30 / 0.86));
+  --text: light-dark(oklch(0.22 0.02 30), oklch(0.94 0.015 75));
+  --text-leise: light-dark(oklch(0.39 0.03 35), oklch(0.77 0.03 60));
+  --akzent-text: light-dark(oklch(0.39 0.13 38), oklch(0.84 0.13 80));
+  --rand: light-dark(oklch(0.62 0.03 40), oklch(0.38 0.03 35));
+  --bogen-linie: light-dark(oklch(0.5 0.15 40), oklch(0.72 0.17 52));
+  --bogen-siegel: oklch(0.6 0.19 40);
+  --flaeche-0: light-dark(oklch(0.975 0.008 60), oklch(0.14 0.008 30));
+  --flaeche-1: light-dark(oklch(0.92 0.014 55), oklch(0.2 0.012 32));
+  --flaeche-2: light-dark(oklch(0.87 0.02 50), oklch(0.26 0.016 34));
+  --flaeche-3: light-dark(oklch(0.81 0.026 48), oklch(0.32 0.022 36));
+  --verlauf-akzent: light-dark(var(--akzent-text), var(--bogen-linie));
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: light-dark(oklch(0.99 0 0), oklch(0.16 0.01 40));
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-glut.stil-glut {
+  --bogen-grundbild: url("./bogen/stile/glut-grund-dunkel.webp");
+}
+:root:not([data-ohne~="texturen"])[data-design="hell"] .bogenstil.stil-glut.stil-glut {
+  --bogen-grundbild: url("./bogen/stile/glut-grund-hell.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-ohne~="texturen"]):not([data-design]) .bogenstil.stil-glut.stil-glut {
+    --bogen-grundbild: url("./bogen/stile/glut-grund-hell.webp");
+  }
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-glut.stil-glut {
+  --marke: url("./bogen/stile/glut-marke.webp");
+  --marke-form: url("./bogen/stile/glut-marke-form.webp");
+  --schild: url("./bogen/stile/glut-schild.webp");
+  --schild-form: url("./bogen/stile/glut-schild-form.webp");
+}
+.bogenstil.stil-muschel.stil-muschel {
+  background-size: 100% auto;
+  --bogen-grund: light-dark(oklch(0.8 0.055 192), oklch(0.25 0.05 205));
+  --bogen-feld: light-dark(oklch(0.965 0.018 185 / 0.86), oklch(0.18 0.035 210 / 0.78));
+  --text: light-dark(oklch(0.25 0.045 215), oklch(0.94 0.025 180));
+  --text-leise: light-dark(oklch(0.4 0.05 212), oklch(0.79 0.045 185));
+  --akzent-text: light-dark(oklch(0.42 0.12 25), oklch(0.84 0.09 35));
+  --rand: light-dark(oklch(0.68 0.05 195), oklch(0.45 0.06 200));
+  --bogen-linie: light-dark(oklch(0.58 0.09 30), oklch(0.74 0.09 35));
+  --bogen-siegel: oklch(0.62 0.15 30);
+  --flaeche-0: light-dark(oklch(0.985 0.01 185), oklch(0.19 0.035 210));
+  --flaeche-1: light-dark(oklch(0.94 0.025 188), oklch(0.25 0.045 206));
+  --flaeche-2: light-dark(oklch(0.89 0.035 188), oklch(0.31 0.05 204));
+  --flaeche-3: light-dark(oklch(0.84 0.045 188), oklch(0.37 0.055 202));
+  --verlauf-akzent: light-dark(var(--akzent-text), var(--bogen-linie));
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: light-dark(oklch(0.99 0 0), oklch(0.16 0.01 40));
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-muschel.stil-muschel {
+  --bogen-grundbild: url("./bogen/stile/muschel-grund-dunkel.webp");
+}
+:root:not([data-ohne~="texturen"])[data-design="hell"] .bogenstil.stil-muschel.stil-muschel {
+  --bogen-grundbild: url("./bogen/stile/muschel-grund-hell.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-ohne~="texturen"]):not([data-design]) .bogenstil.stil-muschel.stil-muschel {
+    --bogen-grundbild: url("./bogen/stile/muschel-grund-hell.webp");
+  }
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-muschel.stil-muschel {
+  --marke: url("./bogen/stile/muschel-marke.webp");
+  --marke-form: url("./bogen/stile/muschel-marke-form.webp");
+  --schild: url("./bogen/stile/muschel-schild.webp");
+  --schild-form: url("./bogen/stile/muschel-schild-form.webp");
+}
+.bogenstil.stil-kristall.stil-kristall {
+  background-size: 100% auto;
+  --bogen-grund: light-dark(oklch(0.93 0.012 255), oklch(0.25 0.02 262));
+  --bogen-feld: light-dark(oklch(0.985 0.004 255 / 0.82), oklch(0.17 0.018 264 / 0.8));
+  --text: light-dark(oklch(0.24 0.03 265), oklch(0.94 0.01 255));
+  --text-leise: light-dark(oklch(0.42 0.03 262), oklch(0.78 0.02 255));
+  --akzent-text: light-dark(oklch(0.38 0.08 265), oklch(0.88 0.05 90));
+  --rand: light-dark(oklch(0.76 0.02 258), oklch(0.46 0.03 260));
+  --bogen-linie: light-dark(oklch(0.62 0.035 258), oklch(0.72 0.03 258));
+  --bogen-siegel: oklch(0.62 0.11 85);
+  --flaeche-0: light-dark(oklch(0.99 0.003 255), oklch(0.18 0.018 264));
+  --flaeche-1: light-dark(oklch(0.96 0.008 255), oklch(0.24 0.02 262));
+  --flaeche-2: light-dark(oklch(0.91 0.013 255), oklch(0.3 0.025 262));
+  --flaeche-3: light-dark(oklch(0.86 0.02 255), oklch(0.36 0.03 262));
+  --verlauf-akzent: light-dark(var(--akzent-text), var(--bogen-linie));
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: light-dark(oklch(0.99 0 0), oklch(0.16 0.01 40));
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-kristall.stil-kristall {
+  --bogen-grundbild: url("./bogen/stile/kristall-grund-dunkel.webp");
+}
+:root:not([data-ohne~="texturen"])[data-design="hell"] .bogenstil.stil-kristall.stil-kristall {
+  --bogen-grundbild: url("./bogen/stile/kristall-grund-hell.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-ohne~="texturen"]):not([data-design]) .bogenstil.stil-kristall.stil-kristall {
+    --bogen-grundbild: url("./bogen/stile/kristall-grund-hell.webp");
+  }
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-kristall.stil-kristall {
+  --marke: url("./bogen/stile/kristall-marke.webp");
+  --marke-form: url("./bogen/stile/kristall-marke-form.webp");
+  --schild: url("./bogen/stile/kristall-schild.webp");
+  --schild-form: url("./bogen/stile/kristall-schild-form.webp");
+}
+/* Marke und Schild: das Bild in seiner Form, darunter die Farbe des Werts. */
+:root:not([data-ohne~="texturen"]) .bogenstil[class*="stil-"][class*="stil-"] :is(.plakette, .schild) strong {
+  --bild: var(--marke);
+  --form: var(--marke-form);
+  position: relative;
+  isolation: isolate;
+  width: 2.7em;
+  height: 2.7em;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+:root:not([data-ohne~="texturen"]) .bogenstil[class*="stil-"][class*="stil-"] .schild strong {
+  --bild: var(--schild);
+  --form: var(--schild-form);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil[class*="stil-"][class*="stil-"] :is(.plakette, .schild) strong::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--bild) center / 100% 100% no-repeat, var(--bogen-wertfarbe);
+  background-blend-mode: hard-light;
+  clip-path: none;
+  mask: var(--form) center / 100% 100%;
+}
+:root:not([data-ohne~="texturen"]) .bogenstil[class*="stil-"][class*="stil-"] :is(.plakette, .schild) strong::after {
+  content: none;
+}
+/* Bei der Glut leuchten nur die Risse. Dunkle Farben werden dafür so hell, dass
+   man sie auf Schwarz noch unterscheidet. */
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-glut.stil-glut.stil-glut :is(.plakette, .schild) strong {
+  --glut: oklch(from var(--bogen-wertfarbe) max(l, 0.7) max(c, 0.006) h);
+  color: oklch(from var(--glut) 0.97 min(c, 0.04) h);
+  text-shadow: 0 0 5px #000, 0 0 2px #000, 0 0 2px #000;
+  filter: drop-shadow(0 0 3px var(--glut));
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-glut.stil-glut.stil-glut :is(.plakette, .schild) strong::before {
+  z-index: -2;
+  background: var(--glut);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-glut.stil-glut.stil-glut :is(.plakette, .schild) strong::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--bild) center / 100% 100% no-repeat;
+}

@@ -15,6 +15,7 @@
   import { istEnde, lausche } from "../ansichten/ki/texte";
   import Suchfeld from "../ansichten/Suchfeld.svelte";
   import Ordnerzeichen from "../ansichten/Ordnerzeichen.svelte";
+  import { geteilteSeite, hatNeues } from "../lib/teilen";
   import { ladeLeseecke, legeAb, leseecken, lesefolge } from "../lib/leseecke.svelte";
   import { beginneZiehen, FAVORITEN, kinder, ueberZiel } from "../lib/leseordner";
   import { ladePraesentationen, type Leseordner } from "../lib/kern";
@@ -353,6 +354,9 @@
                 {/if}
               </li>
               {@render eintrag(leseeckenseite(id, ":notizen"), "Notizen", leseecken[id]?.notiz?.length ?? 0, "stift")}
+              {#each leseecken[id]?.geteilt ?? [] as g (g.name)}
+                {@render eintrag(leseeckenseite(id, geteilteSeite(g.name)), g.name, hatNeues(id, g) ? "Neu" : g.artikel.length, "person")}
+              {/each}
               {#each kinder(leseordner) as o (o.name)}{@render ordnerzeile(id, o, 0)}{/each}
             </ul>
           {/if}

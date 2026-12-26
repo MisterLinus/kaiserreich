@@ -17,7 +17,7 @@ pub(crate) fn buch(lage: &Lage) -> MutexGuard<'_, Kontenbuch> {
     lage.buch.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn absage(a: Absage) -> Antwort {
+pub(crate) fn absage(a: Absage) -> Antwort {
     let mut wert = serde_json::json!({ "fehler": a.text(), "art": a.art() });
     match &a {
         Absage::Warten(s) => wert["sekunden"] = (*s).into(),
@@ -140,7 +140,10 @@ pub(crate) async fn spieler(
     // Die Cloud (Schritt 12e) liest ihren Körper selbst: Er darf größer sein.
     // Schritt 12g: Feedback geht ebenso nur mit Sitzung.
     // Schritt 13: die Zähler für den Jahresrückblick auch.
+    // Die Charakterbögen (0.6.4) ebenso.
+    let boegen = anfrage.pfad == "/spieler/boegen" || anfrage.pfad.starts_with("/spieler/boegen/");
     if anfrage.pfad.starts_with("/spieler/cloud")
+        || boegen
         || anfrage.pfad == "/spieler/feedback"
         || anfrage.pfad == "/spieler/zaehler"
         || anfrage.pfad == "/spieler/raetsel"
@@ -170,6 +173,9 @@ pub(crate) async fn spieler(
         }
         if anfrage.pfad == "/spieler/raetsel" {
             return crate::raetsel::spieler(lage, &kennung, anfrage, leser).await;
+        }
+        if boegen {
+            return crate::boegen::spieler(lage, &kennung, anfrage, leser).await;
         }
         return crate::cloud::spieler(lage, &kennung, anfrage, leser).await;
     }

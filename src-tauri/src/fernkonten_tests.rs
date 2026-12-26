@@ -33,6 +33,7 @@ fn starte() -> Welt {
         admin: fingerabdruck(&zugang.schluessel),
         briefkasten: Some(tmp.path().join("briefkasten")),
         mailprogramm: None,
+        ab_version: None,
     };
     let (dienstdaten, briefkasten) = (e.daten.clone(), e.briefkasten.clone().unwrap());
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();

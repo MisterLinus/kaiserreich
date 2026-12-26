@@ -215,6 +215,7 @@ mod mit_dienst {
                 admin: fingerabdruck(SCHLUESSEL),
                 briefkasten: Some(tmp.path().join("briefkasten")),
                 mailprogramm: None,
+                ab_version: None,
             };
             let versatz = Arc::new(AtomicI64::new(0));
             let seine = versatz.clone();

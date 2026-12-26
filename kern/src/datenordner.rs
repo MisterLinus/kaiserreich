@@ -306,8 +306,8 @@ impl Datenordner {
         if name.is_empty() {
             return Err(Fehler::NameLeer);
         }
-        // Dort legt die KI ihre Dateien ab, und Windows unterscheidet Groß und Klein nicht.
-        if vergleichsform(&dateiname(&name)) == crate::ki::ordner::ORDNER {
+        // Dort liegen die Dateien der KI, die Charakterbögen und das Regelwerk, und Windows unterscheidet Groß und Klein nicht.
+        if [crate::ki::ordner::ORDNER, crate::bogen::ORDNER, crate::regelwerk::ORDNER].contains(&vergleichsform(&dateiname(&name)).as_str()) {
             return Err(Fehler::NameReserviert(name));
         }
         let schon_da = self

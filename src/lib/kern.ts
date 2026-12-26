@@ -661,7 +661,21 @@ export interface Postfach {
   feedback: Feedbackeingang[];
   notizen: Notizpost[];
   kommentare: Kommentarpost[];
+  boegen: Bogenpost[];
 }
+/** Was am Bogen eines Spielers nicht zu den Regeln passt (0.6.4). */
+export interface Bogenpost {
+  /** Kennung des Bogens. */
+  id: string;
+  charakter: string;
+  konto: string;
+  name: string;
+  zeit: number;
+  status: Feedbackstatus;
+  punkte: { schluessel: string; text: string; stelle: string; bewusst: boolean; passt: boolean }[];
+}
+export const setzeBogenpost = (id: string, status: Feedbackstatus) => invoke<void>("postfach_bogen_status", { id, status });
+export const bogenpunktPasst = (id: string, schluessel: string, passt: boolean) => invoke<void>("postfach_bogen_passt", { id, schluessel, passt });
 /** Ein Kommentar unter einem Artikel, wie der Betrachter ihn sieht. */
 export interface Artikelkommentar {
   id: string;
@@ -831,7 +845,7 @@ export const ladeVonPlatz = (platz: number, bereiche: Platzbereich[] | null = nu
 
 // ---------- Papierkorb ----------
 
-export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "bilder" | "unbekannt";
+export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "bilder" | "charakterbogen" | "unbekannt";
 
 export interface Papierkorbeintrag {
   id: string;
@@ -1553,6 +1567,8 @@ export interface Kurz {
   stand: string | null;
   /** Noch kein Spieler sieht ihn, auch keiner mit Freigabe (0.5.8). */
   verschlossen?: boolean;
+  /** Welche einzelnen Spieler und Gruppen ihn sehen (0.6.3). */
+  freigabe?: Freigabe;
   nur_spielleitung: boolean;
   teils_geheim: boolean;
   geaendert: string;
@@ -1745,6 +1761,7 @@ export interface Ansicht {
   /** Breite und Höhe des Bildes. Fehlt, wenn es sich nicht lesen lässt. */
   /** Noch kein Spieler sieht ihn (0.5.8). */
   verschlossen?: boolean;
+  freigabe?: Freigabe;
   bildmass?: [number, number] | null;
   bildmitte: Bildmitte | null;
   kopfbild: string | null;
@@ -1919,6 +1936,8 @@ export interface Entwurf {
   schlagworte?: string[];
   /** Festgeschriebene Schlagworte überschreibt das Skript nicht. */
   schlagworte_fest?: boolean;
+  /** Ein durchgehender Block statt einzelner Absätze (0.6.5). */
+  fliesstext?: boolean;
   /** Familien und Organisationen: die Mitglieder unten nicht zeigen. */
   mitglieder_verbergen?: boolean;
   /** Gilt in jedem Weltjahr. */
@@ -2369,6 +2388,27 @@ export interface Leseordner {
   sortierung?: string;
   /** „liste“, sonst Kacheln. */
   ansicht?: string;
+  /** Nur bei der Spielleitung: mit wem sie ihn teilt (0.6.5). */
+  teilen?: Teilen | null;
+}
+/** Mit wem ein Ordner geteilt ist. Das gibt nie etwas Geheimes frei. */
+export interface Teilen {
+  alle?: boolean;
+  spieler?: string[];
+  gruppen?: string[];
+  /** Wie er bei den Spielern heißt; leer heißt wie hier. */
+  name?: string;
+}
+/** Ein Ordner, den die Spielleitung mit diesem Spieler teilt: nur, was er sehen darf. */
+export interface Geteilt {
+  name: string;
+  beschreibung: string;
+  farbe: string;
+  symbol: string;
+  titelbild: string;
+  sortierung: string;
+  ansicht: string;
+  artikel: string[];
 }
 /** Ein Baustein der Lese-Ecke oder der Startseite des Wikis (0.5.7). */
 export interface Baustein {
@@ -2423,6 +2463,8 @@ export interface Leseansicht extends LeseEcke {
   schlagworte?: Record<string, string[]>;
   /** Die Namen der Präsentationen, zu deren Folien es Notizen gibt. */
   praesentationen?: Record<string, string>;
+  /** Von der Spielleitung geteilte Ordner; nur beim Spieler und in der Spieleransicht (0.6.5). */
+  geteilt?: Geteilt[];
 }
 export interface Bereichsecke {
   id: string;
@@ -3047,18 +3089,24 @@ export function hoere<T>(
     | "testweltlauf"
     | "kiauftrag"
     | "kischalter"
-    | "serverwieder",
+    | "serverwieder"
+    | "pflicht"
+    | "regelwerk"
+    | "boegen"
+    | "bogenreise",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
 }
 
 /* Testversion (0.5.0, Schritt 1): eine Kopie der Welt zum Ausprobieren. */
-export type Testauftrag = "auffrischen" | "zuruecksetzen";
+export type Testauftrag = "auffrischen" | "zuruecksetzen" | "probewelt" | "spielerprobe";
 export interface Testkopie {
   vom: string;
   dateien: number;
   bytes: number;
+  /** Nur Erfundenes, darf zum Testserver. */
+  probe: boolean;
 }
 export interface Teststand {
   schritt: number;
@@ -4039,6 +4087,8 @@ export interface Raetselvorschlag {
 export const ladeRaetsel = (id: string) => invoke<Raetselseite>("raetsel_seite", { id });
 export const rate = (id: string, tag: string, art: Raetselart, kennung: string) => invoke<Raetselseite>("raetsel_raten", { id, tag, art, kennung });
 /** Wer heute fertig ist, außer einem selbst. Fehlt, solange man es nicht selbst ist. */
+/** Das Bild zur Lösung, erst wenn dieses Rätsel beendet ist (0.6.7). */
+export const ladeLoesungsbild = (id: string, tag: string, art: Raetselart) => invoke<{ bild: string; mitte: Bildmitte | null } | null>("raetsel_aufloesung", { id, tag, art });
 export type Mitspielende = Partial<Record<Raetselart, { name: string; geloest: boolean; versuche: number }[]>>;
 export const gleicheRaetselAb = (id: string) => invoke<{ seite: Raetselseite; andere: Mitspielende | null }>("raetsel_abgleichen", { id });
 export const ladeRaetselvorschlaege = (id: string, art: Raetselart, text: string) => invoke<Raetselvorschlag[]>("raetsel_vorschlaege", { id, art, text });
@@ -4151,3 +4201,446 @@ export interface Zaehleransicht {
   tage: [string, { sekunden?: number; lesungen?: number; notizen?: number; gespeichert?: number; kalender?: boolean }][];
 }
 export const ladeZaehler = () => invoke<Zaehleransicht | null>("zaehler_ansicht");
+
+/* ---------- Regelwerk der Charakterbögen (0.6.1), nur für die Spielleitung ---------- */
+
+/** Eine ganze Zahl oder ein Bruch wie „13/2“. */
+export type Bruch = number | string;
+export interface Regelglied {
+  /** Fehlt es, ist `faktor` eine feste Zahl. */
+  von?: string;
+  faktor?: Bruch;
+}
+export interface Regelwirkung {
+  ab_level?: number;
+  ab_level_neben?: number | null;
+  ziel?: string;
+  art?: string;
+  wert?: Bruch;
+  je?: string;
+  statt?: string;
+  glieder?: Regelglied[];
+  /** Nur bei `wahl:vorteil`: aus welchen Probengruppen (0.6.2). */
+  nur?: string[];
+  /** Nur bei Kosten: `eigenes_element` oder `anderes_element` (0.6.3). */
+  wenn?: string;
+}
+/** Leere Angaben fehlen. */
+export interface Regeleintrag {
+  id: string;
+  liste: string;
+  name: string;
+  gruppe?: string;
+  andere_namen?: string[];
+  text?: string;
+  erklaerung?: string;
+  felder?: Record<string, string>;
+  bezug?: string[];
+  aktionsarten?: string[];
+  begrenzungen?: { je?: string; anzahl?: number }[];
+  kosten?: { vorrat?: string; menge?: Bruch }[];
+  element?: string;
+  formel?: Regelglied[];
+  runden?: string;
+  deckel?: Bruch | null;
+  tabelle_nach?: string;
+  tabelle?: { ab?: Bruch; wert?: Bruch }[];
+  wirkungen?: Regelwirkung[];
+  /** Was es braucht, eines davon genügt (0.6.2). */
+  braucht?: string[];
+  schliesst_aus?: string[];
+  nicht_waehlbar?: boolean;
+  /** Nur bei Zaubern: steht im Regelbuch der Spieler (0.6.5). */
+  oeffentlich?: boolean;
+  /** Der Wikiartikel dazu, `Arbeitsbereich/Kennung` (0.6.5). */
+  artikel?: string;
+  gegenlesen?: boolean;
+  offen?: string[];
+}
+export interface Regelentwurf {
+  eintraege: Regeleintrag[];
+  entfernt: string[];
+  notiz: string;
+}
+export interface Regelfassung {
+  id: string;
+  am: number;
+  von?: string;
+  notiz?: string;
+  geaendert?: number;
+}
+export interface Regelstand {
+  listen: { id: string; titel: string }[];
+  eintraege: Regeleintrag[];
+  verlauf: Regelfassung[];
+  vorhanden: string[];
+  verdraengt: { id: string; am: number; eintrag: Regeleintrag | null }[];
+  entwurf: Regelentwurf;
+}
+export interface Regelpruefung {
+  befunde: { eintrag: string; name: string; fehler: boolean; text: string }[];
+  aenderungen: { id: string; liste: string; name: string; was: "neu" | "geaendert" | "entfernt" }[];
+  betroffen: { name: string; probefigur: boolean; werte: { id: string; name: string; alt: string; neu: string }[] }[];
+  charaktere: number;
+  unlesbar: number;
+  stand: string;
+}
+export interface Rechenteil {
+  text: string;
+  quelle: string;
+  zahl: string;
+}
+export interface Rechnung {
+  level: number;
+  werte: { id: string; name: string; gruppe: string; zahl: number; genau: string; teile: Rechenteil[]; gedeckelt: number | null; uebernommen: boolean; vorteil: number }[];
+  proben: { id: string; name: string; gruppe: string; werte: [string, number][]; punkte: number; vorteil: number; teile: Rechenteil[]; chance: number }[];
+  budgets: { id: string; name: string; hat: number; ausgegeben: number }[];
+  merkmale: { name: string; quellen: string[] }[];
+  wahlen: { id: string; name: string; hat: number; ausgegeben: number }[];
+  /** Die Würfe am Anfang (0.6.2). */
+  startwuerfe: { wofuer: string; name: string; seiten: number; ergebnis: number | null }[];
+  /** Je Grundwert und Probe: gekauft, und was der nächste Punkt kostet. */
+  preise: Record<string, { gekauft: number; /** Worauf gesteigert wird, ohne Eigenschaften (0.6.4). */ wert: number; /** Punkte über dem Höchstwert der Erstellung. */ verfaellt: number; naechster: number | null }>;
+}
+export interface Figurwahl {
+  level: number;
+  volk: string;
+  unterklasse: string;
+  nebenunterklasse: string;
+  herkunft: string;
+  eigenschaften: string[];
+  waffe: string;
+  ruestung: string;
+  schild: string;
+}
+export const ladeRegelwerk = () => invoke<Regelstand>("regelwerk_stand");
+export const speichereRegelentwurf = (entwurf: Regelentwurf) => invoke<void>("regelwerk_entwurf_speichern", { entwurf });
+export const pruefeRegeln = (entwurf: Regelentwurf) => invoke<Regelpruefung>("regelwerk_pruefen", { entwurf });
+export const uebernimmRegeln = (entwurf: Regelentwurf, geprueft: string) => invoke<Regelstand>("regelwerk_uebernehmen", { entwurf, geprueft });
+/** `null`, wenn keine Datei gewählt wurde. */
+export const liesRegeldatei = () => invoke<Regelstand | null>("regelwerk_einlesen");
+export const holeRegelfassung = (id: string) => invoke<Regelstand>("regelwerk_fassung_holen", { id });
+export const erledigeVerdraengte = (id: string) => invoke<Regelstand>("regelwerk_verdraengt_erledigen", { id });
+export const rechneProbefigur = (wahl: Figurwahl, entwurf: Regelentwurf | null) => invoke<Rechnung>("regelwerk_rechnen", { wahl, entwurf });
+
+/* ---------- Charakterbögen (0.6.2), bis 0.6.4 nur für die Spielleitung ---------- */
+
+/** Eine Zeile des Bogens. Was die App nicht kennt, reist unverändert mit. */
+export interface Bogenzeile {
+  id: string;
+  [feld: string]: unknown;
+}
+export interface Bogenpunkte extends Bogenzeile {
+  punkte?: number;
+}
+export interface Bogenwahl extends Bogenzeile {
+  art?: string;
+  vorlage?: string;
+  name?: string;
+  text?: string;
+  /** Von der Spielleitung gegeben, auch gegen die Regeln (0.6.4). */
+  von_hand?: boolean;
+}
+export interface Bogenaufstieg extends Bogenzeile {
+  /** Verteilte Punkte, neue Zeilen und Ersetztes dieses Aufstiegs, zum Zurücknehmen (0.6.3). */
+  punkte?: Bogenpunkte[];
+  dazu?: string[];
+  weg?: Bogenwahl[];
+  level?: number;
+  wuerfe?: { wofuer?: string; wuerfel?: string; ergebnis?: number }[];
+  gewaehlt?: string[];
+}
+export interface Bogengegenstand extends Bogenzeile {
+  art?: string;
+  vorlage?: string;
+  name?: string;
+  text?: string;
+  angelegt?: boolean;
+  anzahl?: Bruch;
+  aktionsarten?: string[];
+  felder?: Record<string, string>;
+  ordner?: string;
+  bild?: string;
+}
+/** Zauber, eigene Kampfkunst, Buff (0.6.3). Mit `vorlage` gilt, was in den Regeln steht. */
+export interface Bogenfaehigkeit extends Bogenzeile {
+  art?: string;
+  vorlage?: string;
+  name?: string;
+  text?: string;
+  aktionsarten?: string[];
+  begrenzungen?: { je?: string; anzahl?: number }[];
+  kosten?: { vorrat?: string; menge?: Bruch }[];
+  element?: string;
+  /** Das zuletzt gewählte Element, wenn es beim Wirken gewählt wird (0.6.7). */
+  gewirkt?: string;
+  felder?: Record<string, string>;
+}
+export interface Bogenabweichung extends Bogenzeile {
+  ziel?: string;
+  art?: string;
+  wert?: Bruch;
+  grund?: string;
+  seit_level?: number;
+  zeitweilig?: boolean;
+  ruht?: boolean;
+  /** Zu welcher Besonderheit sie gehört (0.6.6). */
+  besonderheit?: string;
+  von?: string;
+}
+export interface Bogenseite extends Bogenzeile {
+  /** `frei`, `notiz`, `vorgeschichte`, `schriftstueck` oder `artikel` (0.6.5). */
+  art?: string;
+  titel?: string;
+  text?: string;
+  /** Der Ordner, in dem es liegt. */
+  mappe?: string;
+  /** Der Wikiartikel, `Arbeitsbereich/Kennung`. */
+  ziel?: string;
+  felder?: Record<string, string>;
+  /** `spielleitung`, wenn sie es hineingelegt hat. */
+  von?: string;
+  /** Vorbereitet, aber noch nicht übergeben. */
+  geheim?: boolean;
+  /** Der Spieler bekommt es gerade nicht. */
+  verdeckt?: boolean;
+  /** Bei `pfad`, `effekte` und `form` (0.6.7). */
+  stufen?: Bogenstufe[];
+  /** Bei `liste` die Überschriften (0.6.7). */
+  spalten?: string[];
+  /** Bei `zaehler` und `liste` (0.6.7). */
+  zeilen?: Kachelzeile[];
+}
+/** Eine Stufe, ein Effekt oder eine Form. Ist sie `geschafft`, wirkt sie. */
+export interface Bogenstufe extends Bogenzeile {
+  titel?: string;
+  text?: string;
+  anforderung?: string;
+  geschafft?: boolean;
+  faehigkeiten?: Bogenfaehigkeit[];
+  wirkung?: Bogenabweichung[];
+  verdeckt?: boolean;
+}
+export interface Kachelzeile extends Bogenzeile {
+  name?: string;
+  aktuell?: Bruch | null;
+  hoechstens?: Bruch | null;
+  felder?: Record<string, string>;
+}
+/** Wo ein Baustein in der eigenen Anordnung steht (0.6.7). */
+export interface Bogenbaustein extends Bogenzeile {
+  ort?: string;
+  aus?: boolean;
+  hochkant?: boolean;
+}
+/** Ein Tier, ein Naturgeist oder wer sonst mitzieht (0.6.7). */
+export interface Begleiter extends Bogenzeile {
+  vorlage?: string;
+  name?: string;
+  text?: string;
+  bild?: string;
+  ziel?: string;
+  level?: number;
+  /** Gerade nicht dabei. */
+  ruht?: boolean;
+  zeigt?: string[];
+  werte?: Record<string, string>;
+  leben?: Bruch | null;
+  punkte?: Bruch | null;
+  schutz?: Bogenschutz[];
+  faehigkeiten?: Bogenfaehigkeit[];
+  wirkung?: Bogenabweichung[];
+  tabelle?: Kachelzeile[];
+}
+export interface Bogen {
+  formatversion: number;
+  id: string;
+  name: string;
+  /** Etwa ein Adelstitel (0.6.4). */
+  titel?: string;
+  /** Kennung des Kontos oder `spielleitung` (0.6.4). */
+  besitzer?: string;
+  art?: string;
+  bild?: string;
+  stil?: string;
+  wahl?: Bogenwahl[];
+  grundwerte?: Bogenpunkte[];
+  proben?: Bogenpunkte[];
+  aufstiege?: Bogenaufstieg[];
+  gegenstaende?: Bogengegenstand[];
+  abweichungen?: Bogenabweichung[];
+  /** Werte aus einem alten Bogen, die statt der Rechnung gelten (0.6.4). */
+  uebernommen?: (Bogenzeile & { ziel?: string; zahl?: Bruch | null; text?: string; quelle?: string })[];
+  seiten?: Bogenseite[];
+  /** Die Ordner des Charakters (0.6.5). */
+  mappen?: { id: string; titel?: string }[];
+  bausteine?: Bogenbaustein[];
+  /** `eigen`, wenn die Bausteine stehen, wie `bausteine` es sagt (0.6.7). */
+  anordnung?: string;
+  begleiter?: Begleiter[];
+  /** Jeder Lebens- und Manawurf, auch der verworfene (0.6.5). */
+  wurfbuch?: { id: string; wofuer?: string; wuerfel?: number; zahl?: number; am?: number; von_hand?: boolean }[];
+  schutz?: Bogenschutz[];
+  pruefliste?: Bogenpruefpunkt[];
+  faehigkeiten?: Bogenfaehigkeit[];
+  vorraete?: (Bogenzeile & { aktuell?: Bruch; name?: string })[];
+  verbraucht?: (Bogenzeile & { faehigkeit?: string; anzahl?: number; je?: string })[];
+  ersetzt?: { id: string; ort: string; wert: unknown; am: number; erledigt?: number }[];
+  [feld: string]: unknown;
+}
+/** Eine Zeile der Kampfansicht (0.6.3), fertig aus dem Kern. */
+export interface Kampfaktion {
+  id: string;
+  art: string;
+  name: string;
+  text: string;
+  quelle: string;
+  aktionsarten: string[];
+  grenzen: { id: string; je: string; anzahl: number; benutzt: number }[];
+  /** `sonst` ist der Preis ohne die Wirkung der Regeln. */
+  kosten: { vorrat: string; name: string; menge: number; sonst: number | null }[];
+  element: string;
+  /** Das Element wird beim Wirken gewählt, `element` ist die letzte Wahl oder leer (0.6.7). */
+  element_frei?: boolean;
+  felder: Record<string, string>;
+  angriff: number | null;
+  /** Die Waffe oder der Schild, zu dem es gehört (0.6.6). */
+  zu?: string;
+}
+export interface Kampf {
+  aktionen: Kampfaktion[];
+  /** Was die Begleiter können, die gerade dabei sind (0.6.7). */
+  begleitung?: { id: string; name: string; aktionen: Kampfaktion[] }[];
+  staende: { id: string; name: string; hoechstens: number; aktuell: number; schlaf: number }[];
+  schild: number;
+  zaehler: number;
+  zaehlername: string;
+  abwehr: { id: string; name: string; sonst: number; jetzt: number }[];
+  /** Attacke je Waffe der Regeln: als Geübter, und so, wie es gerade ist (0.6.4). */
+  angriffe: Record<string, [number, number]>;
+  /** Je Schild der Regeln der Wert, den er umstellt, meist die Parade; unter "" der ohne Schild (0.6.4). */
+  schilde: Record<string, Rechnung["werte"][number]>;
+}
+export interface Aufstiegsangebot {
+  level: number;
+  text: string;
+  zuwachs: { id: string; name: string; zahl: number }[];
+  sonder: { id: string; name: string; zahl: number }[];
+  seiten: number;
+  wahlen: { id: string; anzahl: number; nur: string[] }[];
+  punkte: number;
+  nebenklasse: boolean;
+  neues: { name: string; vorher: string; nachher: string }[];
+  gibt: [string, string][];
+}
+export interface OffenerBogen {
+  bogen: Bogen;
+  rechnung: Rechnung;
+  kampf: Kampf;
+}
+export interface Karteikarte {
+  id: string;
+  name: string;
+  art: string;
+  bild: string;
+  level: number;
+  volk: string;
+  unterklasse: string;
+  /** Kennung des Kontos oder `spielleitung` (0.6.4). */
+  besitzer: string;
+  /** Der Wikiartikel über den Charakter, `Arbeitsbereich/Kennung` (0.6.5). */
+  artikel?: string;
+  geaendert: number;
+  problem: string | null;
+  /** So viele Punkte sind nach dem Einlesen noch zu klären (0.6.6). */
+  offen?: number;
+}
+/** `art` ist `resistenz`, `immunitaet` oder `schwaeche` (0.6.6). */
+export interface Bogenschutz extends Bogenzeile {
+  art?: string;
+  name?: string;
+  text?: string;
+}
+/** Was beim Einlesen eines alten Bogens unsicher war (0.6.6). */
+export interface Bogenpruefpunkt extends Bogenzeile {
+  gruppe?: string;
+  name?: string;
+  frage?: string;
+  wert?: string;
+  feld?: string;
+  /** Kennung der Fähigkeit, um die es geht. */
+  zu?: string;
+}
+export interface Bogenbefund {
+  gruppe: "fehler" | "grenze" | "offen" | "abweichung";
+  text: string;
+  stelle: string;
+  /** Das Wahrscheinlichste zuerst (0.6.3). */
+  vermutungen: { stelle: string; text: string; sicher: boolean }[];
+  /** Die Stelle des Befunds, dessen Folge das ist. */
+  folge_von: string;
+}
+export interface Bogenbericht {
+  befunde: Bogenbefund[];
+  ungeprueft: string[];
+}
+export interface Bogenaenderung {
+  am: number;
+  wer: string;
+  /** Leer: Der Bogen wurde angelegt. */
+  ort: string;
+  alt?: unknown;
+  neu?: unknown;
+}
+export const ladeBoegen = () => invoke<Karteikarte[]>("boegen_liste");
+export const liesBogen = (id: string) => invoke<OffenerBogen>("bogen_lesen", { id });
+/** Eine Zeile aus einem alten Bogen, mit dem Feld der Tabelle (0.6.4). */
+export interface Altzeile {
+  gruppe: string;
+  name: string;
+  wert: string;
+  feld: string;
+}
+export interface Altvorschau {
+  datei: string;
+  blatt: string;
+  bogen: Bogen;
+  erkannt: Altzeile[];
+  unklar: Altzeile[];
+  andere_blaetter: string[];
+}
+export const liesAltenBogen = () => invoke<Altvorschau | null>("bogen_alten_lesen");
+export const legeAltenBogenAn = (bogen: Bogen) => invoke<OffenerBogen>("bogen_alten_anlegen", { bogen });
+export const legeBogenAn = (art: "charakter" | "baukasten") => invoke<OffenerBogen>("bogen_anlegen", { art });
+/** Vereint mit dem, was inzwischen auf der Platte liegt. */
+export const speichereBogen = (gelesen: Bogen, neu: Bogen) => invoke<OffenerBogen>("bogen_speichern", { gelesen, neu });
+export const kopiereBogen = (id: string, name: string) => invoke<OffenerBogen>("bogen_kopieren", { id, name });
+/** Liefert die Kennung des Eintrags im Papierkorb. */
+export const wirfBogenWeg = (id: string) => invoke<string>("bogen_wegwerfen", { id });
+/** `null`, wenn kein Bild gewählt wurde. */
+export const waehleBogenbild = (id: string, gegenstand: string | null = null) => invoke<OffenerBogen | null>("bogen_bild_waehlen", { id, gegenstand });
+/** Rechnet einen Aufstieg vor, ohne zu speichern (0.6.3). */
+export const rechneAufstieg = (bogen: Bogen, level: number) => invoke<{ angebot: Aufstiegsangebot; rechnung: Rechnung }>("bogen_aufstieg", { bogen, level });
+/** Die Werte auf einem späteren Level, nur zum Ansehen (0.6.4). `vorrat`: wohin jeder Zuwachs geht. */
+export const rechneBeiLevel = (bogen: Bogen, level: number, vorrat: string) => invoke<{ rechnung: Rechnung; geschaetzt: number; nebenklasse: boolean }>("bogen_bei_level", { bogen, level, vorrat });
+/** Zeigt Zauber allen Spielern oder nur noch denen, die sie haben (0.6.5). */
+export const setzeOeffentlich = (ids: string[], an: boolean) => invoke<Regelstand>("regelwerk_oeffentlich", { ids, an });
+/** Verbindet Einträge mit Wikiartikeln, leer löst die Verbindung (0.6.5). */
+export const verbindeArtikel = (paare: Record<string, string>) => invoke<Regelstand>("regelwerk_artikel", { paare });
+/** Legt einen Zauber in die Regeln: Er ändert sich dann bei allen zugleich. */
+export const teileZauber = (zauber: Regeleintrag) => invoke<void>("bogen_zauber_teilen", { zauber });
+export const ladeBogenbild = (id: string, name: string) => invoke<string | null>("bogen_bild", { id, name });
+export const pruefeBogen = (id: string) => invoke<Bogenbericht>("bogen_pruefen", { id });
+/** Gibt den Charakter einem anderen Konto oder der Spielleitung (0.6.4). */
+export const haengeBogenUm = (id: string, besitzer: string) => invoke<OffenerBogen>("bogen_umhaengen", { id, besitzer });
+/** Wie es um den Abgleich der Bögen mit dem Server steht (0.6.4). */
+export interface Bogenreise {
+  moeglich: boolean;
+  /** Sekunden seit 1970. */
+  zuletzt: number | null;
+  problem: string | null;
+  probleme: Record<string, string>;
+}
+export const ladeBogenreise = () => invoke<Bogenreise>("bogenreise_stand");
+export const gleicheBoegenAb = () => invoke<Bogenreise>("bogenreise_jetzt");
+export const ladeBogenverlauf = (id: string) => invoke<Bogenaenderung[]>("bogen_verlauf", { id });

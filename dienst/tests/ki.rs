@@ -46,6 +46,7 @@ fn starte(ort: &Path, zeit: u64) -> Dienst {
         admin: fingerabdruck(SCHLUESSEL),
         briefkasten: None,
         mailprogramm: None,
+        ab_version: None,
     };
     let uhr = Arc::new(AtomicU64::new(zeit));
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();

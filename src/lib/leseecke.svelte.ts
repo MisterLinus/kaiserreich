@@ -73,7 +73,7 @@ function pruefeRunde(runde: number) {
 export function rohe(e: Leseansicht | undefined): LeseEcke {
   if (!e) return {};
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { artikel: _, praesentationen: __, schlagworte: ___, ...rest } = $state.snapshot(e);
+  const { artikel: _, praesentationen: __, schlagworte: ___, geteilt: ____, ...rest } = $state.snapshot(e);
   return rest;
 }
 

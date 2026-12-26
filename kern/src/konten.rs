@@ -935,6 +935,14 @@ impl Datenordner {
         crate::cloud::oeffne_freigabe_mit(&schluessel, kennung, daten).ok_or(Fehler::PaketOhneSchluessel)
     }
 
+    /// Der Schlüssel eines Kontos für die Bögen (0.6.4). Geht nur mit
+    /// angemeldeter Spielleitung.
+    pub fn bogenschluessel(&self, kennung: &Kennung) -> Ergebnis<Schluessel> {
+        let akte = self.konten_akte()?;
+        let konto = akte.konten.iter().find(|k| &k.kennung == kennung && k.geloescht.is_none()).ok_or(Fehler::KontoFehlt)?;
+        self.kontoschluessel(konto)
+    }
+
     /// Die Namen aller Konten, die es noch gibt. Nur ihre Kommentare reisen mit.
     pub fn kommentarnamen(&self) -> std::collections::BTreeMap<String, String> {
         let Ok(Some(akte)) = self.lies_konten() else {

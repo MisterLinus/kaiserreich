@@ -1,15 +1,20 @@
 <script lang="ts">
   // Die Lese-Ecke eines Arbeitsbereichs: alles Persönliche zu seinen Artikeln.
   import Leseeckeinhalt from "../ansichten/Leseeckeinhalt.svelte";
+  import GeteilterOrdner from "../ansichten/GeteilterOrdner.svelte";
+  import { ausSeite } from "../lib/teilen";
   import Ordnerseite from "./Ordnerseite.svelte";
 
   // `ordner` nennt einen Ordner, der dann als eigene Seite erscheint, oder mit
   // „:“ davor einen festen Teil, zu dem die Lese-Ecke springt.
   let { bereich, ordner }: { bereich: string; ordner?: string } = $props();
+  const geteilt = $derived(ausSeite(ordner));
 </script>
 
 <div class="seite-lesecke">
-  {#if ordner && !ordner.startsWith(":")}
+  {#if geteilt}
+    <GeteilterOrdner {bereich} name={geteilt} />
+  {:else if ordner && !ordner.startsWith(":")}
     <Ordnerseite {bereich} name={ordner} />
   {:else}
   <header>

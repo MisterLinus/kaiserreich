@@ -18,7 +18,7 @@
   let offen = $state(false);
   let vorgefuehrt = $state(false);
 
-  const text = $derived(stand.testwelt ? `Kopie der Welt vom ${zeitpunkt(stand.testwelt.vom)}` : "noch keine Testwelt");
+  const text = $derived(stand.testwelt?.probe ? "Erfundene Probewelt, verbunden nur mit dem Testserver" : stand.testwelt ? `Kopie der Welt vom ${zeitpunkt(stand.testwelt.vom)}` : "noch keine Testwelt");
 
   $effect(() => {
     if (offen) fenster?.showModal?.();

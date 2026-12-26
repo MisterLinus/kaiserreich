@@ -829,18 +829,34 @@ fn lese_nutzer(spieler: Option<&str>) -> String {
     }
 }
 
+/// Die Lese-Ecke zum Anzeigen, mit den Präsentationen und den Ordnern, die
+/// die Spielleitung teilt (0.6.5). In der Spieleransicht rechnet der Kern
+/// aus, was dieser Spieler bekäme.
+fn vollansicht(w: &Wiki, b: &Arbeitsbereich, ecke: LeseEcke, betrachter: &kaiserreich_kern::sicht::Betrachter, ist_spieler: bool) -> Leseansicht {
+    let geteilt = if ist_spieler {
+        b.angekommene_ordner()
+    } else if betrachter.ist_spielleiter() {
+        Vec::new()
+    } else {
+        b.geteilte_ordner(betrachter, &|k| w.verzeichnis.finde_str(k).map(|e| e.kennung.als_str().to_string()))
+    };
+    w.mit_geteilten(w.leseansicht(ecke), geteilt).mit_praesentationen(b, betrachter)
+}
+
 /// Die Lese-Ecke des Arbeitsbereichs.
 #[tauri::command]
 pub(crate) async fn lese_ecke(zustand: State<'_, Zustand>, id: String) -> Result<Leseansicht, Fehler> {
     let nutzer = lesender(&zustand);
+    let ist_spieler = crate::sperre(&zustand.spieler).is_some();
     let betrachter = crate::sperre(&zustand.betrachter).clone();
-    mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?).mit_praesentationen(b, &betrachter)))
+    mit_bereich(&zustand, &id, |w, _, b| Ok(vollansicht(w, b, b.lese_ecke(&nutzer)?, &betrachter, ist_spieler)))
 }
 
 #[tauri::command]
 pub(crate) async fn lese_ecke_speichern(fenster: tauri::WebviewWindow, zustand: State<'_, Zustand>, id: String, ecke: LeseEcke, vorher: Option<LeseEcke>) -> Result<Leseansicht, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     let nutzer = lesender(&zustand);
+    let ist_spieler = crate::sperre(&zustand.spieler).is_some();
     let betrachter = crate::sperre(&zustand.betrachter).clone();
     let (ansicht, neu) = mit_bereich(&zustand, &id, |w, _, b| {
         let alt = b.lese_ecke(&nutzer).unwrap_or_default();
@@ -849,7 +865,7 @@ pub(crate) async fn lese_ecke_speichern(fenster: tauri::WebviewWindow, zustand: 
             None => b.speichere_lese_ecke(&nutzer, ecke)?,
         };
         let neu = kaiserreich_kern::sammler::neu_in_lese_ecke(&alt, &gespeichert);
-        Ok((w.leseansicht(gespeichert).mit_praesentationen(b, &betrachter), neu))
+        Ok((vollansicht(w, b, gespeichert, &betrachter, ist_spieler), neu))
     })?;
     // Schritt 13: Neue Notizen und gespeicherte Artikel für den Jahresrückblick.
     for _ in 0..neu.0 {
@@ -879,8 +895,9 @@ pub(crate) async fn grosse_lese_ecke(zustand: State<'_, Zustand>) -> Result<Vec<
     for b in alle.into_iter().filter_map(|e| e.ergebnis.ok()) {
         let id = b.angaben.id.als_str().to_string();
         let nutzer = lesender(&zustand);
+        let ist_spieler = crate::sperre(&zustand.spieler).is_some();
         let betrachter = crate::sperre(&zustand.betrachter).clone();
-        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(w.leseansicht(b.lese_ecke(&nutzer)?).mit_praesentationen(b, &betrachter)))?;
+        let ecke = mit_bereich(&zustand, &id, |w, _, b| Ok(vollansicht(w, b, b.lese_ecke(&nutzer)?, &betrachter, ist_spieler)))?;
         aus.push(Bereichsecke { id, name: b.angaben.name.clone(), ecke });
     }
     Ok(aus)

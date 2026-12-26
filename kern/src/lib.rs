@@ -28,6 +28,7 @@
 //! * [`sicht`]: Geheimnisstufen und wer was sehen darf
 //! * [`zeit`]: Daten und Zeiträume der Spielwelt
 //! * [`bildmass`]: Breite und Höhe eines Bildes aus dem Kopf der Datei
+//! * [`bogen`], [`bruch`]: der Charakterbogen als Datei und exakte Brüche
 //! * [`format`]: Formatversion und Anpassung älterer Daten
 //! * [`ablage`], [`dateiname`]: sicheres Schreiben und erlaubte Dateinamen
 
@@ -38,6 +39,13 @@ pub mod aufbau;
 pub mod artikel;
 pub mod base64;
 pub mod bildmass;
+pub mod bogen;
+pub mod altbogen;
+pub mod bogenhinweise;
+pub mod bogenpruefung;
+pub mod bogenreise;
+pub mod bogenverlauf;
+pub mod bruch;
 pub mod dateiname;
 pub mod datenordner;
 pub mod debug;
@@ -54,6 +62,7 @@ pub mod fensterplatz;
 pub mod format;
 pub mod hauptmenue;
 pub mod kalender;
+pub mod kampf;
 pub mod kanka;
 pub mod kennung;
 pub mod fernkonto;
@@ -72,6 +81,8 @@ pub mod postfach;
 pub mod praesentationen;
 pub mod profile;
 pub mod raetsel;
+pub mod rechner;
+pub mod regelwerk;
 pub mod schoner;
 pub mod sammler;
 pub mod schutz;

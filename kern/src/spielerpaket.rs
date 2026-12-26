@@ -70,7 +70,7 @@ pub const NEU_FUER_DICH: &str = "neu-fuer-dich.toml";
 const EIGENES: &[&str] = &["lese-ecke"];
 /// In diesen Ordnern einer Welt liegt beim Spieler nur, was die Spielleitung
 /// geschickt hat. Nur hier wird nach Übriggebliebenem gesucht.
-const GESCHICKTES: &[&str] = &["artikel", "medien", crate::praesentationen::ORDNER, crate::kommentare::ORDNER];
+const GESCHICKTES: &[&str] = &["artikel", "medien", crate::praesentationen::ORDNER, crate::kommentare::ORDNER, crate::leseecke::GETEILT];
 
 /// Ein Pfad zum Vergleichen: Windows unterscheidet nicht zwischen Groß und Klein.
 pub(crate) fn vergleichspfad(pfad: &Path) -> String {
@@ -543,6 +543,13 @@ impl Datenordner {
                 format!("{}/{artikel}.json", crate::kommentare::ORDNER),
                 serde_json::to_vec(&liste).expect("immer schreibbar"),
             );
+        }
+
+        // Ordner der Lese-Ecke, die die Spielleitung mit ihm teilt (0.6.5).
+        let geteilt = bereich.geteilte_ordner(betrachter, &heute);
+        if !geteilt.is_empty() {
+            use crate::leseecke::{GETEILT, GETEILT_DATEI};
+            text(format!("{GETEILT}/{GETEILT_DATEI}"), serde_json::to_vec(&geteilt).expect("immer schreibbar"));
         }
 
         // Kaiserle (0.4.6): für alle dieselbe Datei.

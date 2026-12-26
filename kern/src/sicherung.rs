@@ -63,7 +63,7 @@ const VIDEO_ENDUNGEN: &[&str] = &["mp4", "webm", "mkv", "mov", "avi", "m4v", "wm
 /// nicht aus der Datei. Nur so gilt das Zurückgespielte als neue Änderung und
 /// kommt auf alle Geräte, statt vom vorigen Stand überschrieben zu werden.
 pub(crate) fn gehoert_zum_abgleich(rel: &str) -> bool {
-    rel.split('/').next() == Some(crate::geraete::ORDNER) || rel == "cloud/basis.json"
+    rel.split('/').next() == Some(crate::geraete::ORDNER) || ["cloud/basis.json", "cloud/boegen.json"].contains(&rel)
 }
 
 fn ist_video(rel: &str) -> bool {

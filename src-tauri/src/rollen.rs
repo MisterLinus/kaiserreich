@@ -60,6 +60,25 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "cloud_stand",
     "cloud_einstellen",
     "cloud_abgleichen",
+    // Die eigenen Charakterbögen (0.6.4). Jeder Befehl prüft, dass der Bogen
+    // dem Konto gehört. Umhängen, Verlauf, geteilte Zauber und das Ändern
+    // der Regeln bleiben der Spielleitung.
+    "boegen_liste",
+    "bogen_lesen",
+    "bogen_anlegen",
+    "bogen_alten_lesen",
+    "bogen_bei_level",
+    "bogen_alten_anlegen",
+    "bogen_speichern",
+    "bogen_kopieren",
+    "bogen_wegwerfen",
+    "bogen_bild_waehlen",
+    "bogen_bild",
+    "bogen_pruefen",
+    "bogen_aufstieg",
+    "bogenreise_stand",
+    "bogenreise_jetzt",
+    "regelwerk_stand",
     // Feedback an die Spielleitung (Schritt 12g): nur schicken. Lesen,
     // abholen und löschen (`feedback_liste` usw.) bleibt der Spielleitung.
     "feedback_bildschirmfoto",
@@ -80,6 +99,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // Kaiserle (0.4.6): spielen, nicht ausschließen.
     "raetsel_seite",
     "raetsel_raten",
+    "raetsel_aufloesung",
     "raetsel_abgleichen",
     "raetsel_vorschlaege",
     "wiki_statistik",
@@ -129,6 +149,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "wiki_artikel",
     // 0.4.1: Bilder, die er sieht, darf ein Spieler bei sich ablegen.
     "wiki_bild_sichern",
+    // 0.6.5: eigene Notizen am Charakter formatiert zeigen. Verweise zeigen nur, was er sieht.
+    "wiki_vorschau",
     "wiki_zuletzt",
     "wiki_kinder",
     "wiki_zufall",
@@ -161,6 +183,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "weltjahr_setzen",
     // Der Einrichtungsassistent (Schritt 15): lesen und den eigenen
     // Fortschritt merken. Anpassen bleibt der Spielleitung.
+    // Setzt nur „eingerichtet“ für dieses Gerät, sonst käme der Assistent bei jedem Start.
+    "einrichtung_abschliessen",
     "einrichtung_stand",
     "einrichtung_fortschritt",
     // Aussehen, Hauptmenü und Startseite dieses Geräts (Schritt 15): Der
@@ -339,6 +363,16 @@ mod tests {
         // Was nach Schreiben klingt, ist für Spieler zu. Ausnahmen betreffen
         // nur dieses Gerät (Fenster, Tabs, Seitenleiste), nie die Welt.
         let nur_geraet = [
+            // 0.6.4: der eigene Charakterbogen. Jeder dieser Befehle prüft selbst, wem der Bogen gehört.
+            "bogen_anlegen",
+            "bogen_alten_lesen",
+            "bogen_bei_level",
+            "bogen_alten_anlegen",
+            "bogen_bild",
+            "bogen_bild_waehlen",
+            "bogen_speichern",
+            "bogen_kopieren",
+            "bogen_wegwerfen",
             // Nur in der Testversion, nur für die Testwelt.
             "testwelt_neustart",
             "testwelt_ausfuehren",

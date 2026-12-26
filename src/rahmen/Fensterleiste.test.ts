@@ -21,6 +21,28 @@ vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => z }));
 
 import Fensterleiste from "./Fensterleiste.svelte";
 
+describe("Update-Knopf in der Fensterleiste (0.6.0)", () => {
+  it("gibt es nur für die Spielleitung im Hauptfenster", async () => {
+    const lage = z as unknown as Record<string, unknown>;
+    const oeffneSeite = vi.fn();
+    for (const [rolle, hauptfenster, gesperrt, da] of [
+      ["spieler", true, false, false],
+      ["admin", false, false, false],
+      ["admin", true, true, false],
+      ["admin", true, false, true],
+    ] as const) {
+      Object.assign(lage, { rolle, hauptfenster, gesperrt, oeffneSeite });
+      const { unmount } = render(Fensterleiste, { titel: "Übersicht" });
+      const knopf = screen.queryByRole("button", { name: "Update" });
+      expect(!!knopf).toBe(da);
+      if (knopf) await fireEvent.click(knopf);
+      unmount();
+    }
+    expect(oeffneSeite).toHaveBeenCalledWith("update");
+    Object.assign(lage, { rolle: undefined, hauptfenster: false, gesperrt: false });
+  });
+});
+
 describe("Feedback-Knopf in der Fensterleiste (Schritt 12g)", () => {
   it("gibt es nur für Spieler, links neben den Fensterknöpfen", async () => {
     z.schutz = { spieler: false, ansicht: true, eingerichtet: true };

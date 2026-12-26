@@ -2,6 +2,7 @@
   // Das Hauptmenü, mit dem die App beginnt: Logo in der Ecke, große Knöpfe
   // und dahinter die Hintergründe des Datenordners, die sich abwechseln.
   // Im Sparmodus bleibt es bei einem ruhigen Bild.
+  import { untrack } from "svelte";
   import { fade } from "svelte/transition";
   import Effektbild from "../design/Effektbild.svelte";
   import { ebenenpfad } from "../lib/effekte";
@@ -14,13 +15,14 @@
   import { FEEDBACK, seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { szeneBrauchbar } from "../lib/szene/ablauf";
+  import { bogenliste } from "../lib/bogenliste.svelte";
   import { ladeAlleLeseecken } from "../lib/leseecke.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
   // Ein angemeldeter Spieler sieht nur, was für Spieler gedacht ist (Schritt 8).
   const rolle: Rolle = $derived(z.rolle === "spieler" ? "spieler" : "spielleitung");
-  const punkte = $derived(menuepunkte(rolle));
+  const punkte = $derived(menuepunkte(rolle).filter((p) => p.id !== "penpaper" || z.darfPenPaper));
 
   const einstellung = $derived(z.menue?.einstellung);
   // Auf Wunsch zufällig, einmal beim Start der App gemischt.
@@ -65,11 +67,15 @@
   });
 
   /** Was „Weiter“ wieder öffnet, in Worten. */
-  const zuletzt = $derived.by(() => {
-    if (z.begonnen) return seitentitel(z.flaeche.aktiveSeite, z.bereiche, z.mitKi);
+  const letzte = $derived.by(() => {
+    if (z.begonnen) return z.flaeche.aktiveSeite;
     const b = z.sitzung?.bereiche[z.sitzung.fokus] ?? z.sitzung?.bereiche[0];
-    const seite = b?.tabs[b.aktiv];
-    return seite ? seitentitel(seite, z.bereiche, z.mitKi) : null;
+    return b?.tabs[b.aktiv];
+  });
+  const zuletzt = $derived(letzte ? seitentitel(letzte, z.bereiche, z.mitKi) : null);
+  // Nach dem Start ist der Name des Charakters noch nicht geladen.
+  $effect(() => {
+    if (letzte && /^bogen(assistent)?:/.test(letzte) && !untrack(() => bogenliste.karten)) void bogenliste.lade();
   });
 
   function waehle(punkt: Menuepunkt) {
@@ -78,6 +84,8 @@
         return z.weiter();
       case "wiki":
         return z.oeffneWiki();
+      case "penpaper":
+        return z.oeffnePenPaper();
       case "leseecke":
         return z.oeffneSeite("lese-ecke");
       case "einstellungen":

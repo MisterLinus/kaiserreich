@@ -61,6 +61,14 @@
     </ul>
   {/if}
 
+  {#if z.darfPenPaper}
+    <div class="penpaper">
+      <strong>Pen &amp; Paper</strong>
+      <span class="leise klein">Charaktere und Regeln, eine eigene Oberfläche ohne das Wiki</span>
+      <span class="rechts"><Knopf art="still" aria-label="Pen &amp; Paper aufschlagen" onclick={() => z.oeffnePenPaper()}>Öffnen</Knopf></span>
+    </div>
+  {/if}
+
   <form onsubmit={anlegen}>
     <div class="breit">
       <Textfeld beschriftung="Name" bind:wert={name} placeholder="z. B. World of Empire" maxlength={100} required />
@@ -74,6 +82,15 @@
 </Karte>
 
 <style>
+  .penpaper {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-2) var(--abstand-3);
+    padding: var(--abstand-2) var(--abstand-4);
+    border: var(--rahmen) solid var(--akzent);
+    border-radius: var(--ecke-1);
+  }
   ul {
     list-style: none;
     margin: 0;

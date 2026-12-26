@@ -69,7 +69,7 @@ const kommentar = (weiteres: Partial<Kommentarpost> = {}): Kommentarpost => ({
   konto_weg: false,
   ...weiteres,
 });
-const post = (feedback: Feedbackeingang[], notizen: Notizpost[] = [], kommentare: Kommentarpost[] = []): Postfach => ({ feedback, notizen, kommentare });
+const post = (feedback: Feedbackeingang[], notizen: Notizpost[] = [], kommentare: Kommentarpost[] = []): Postfach => ({ feedback, notizen, kommentare, boegen: [] });
 /** Was der Kern gerade gespeichert hat; die Seite liest es nach jeder Änderung neu. */
 let stand: Postfach;
 

@@ -234,6 +234,9 @@ pub struct Kurz {
     /// Noch kein Spieler sieht ihn (0.5.8).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub verschlossen: bool,
+    /// Welche einzelnen Spieler und Gruppen ihn sehen (0.6.3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freigabe: Option<crate::sicht::Freigabe>,
     pub teils_geheim: bool,
     pub geaendert: Timestamp,
     pub beginn: Option<String>,
@@ -361,6 +364,7 @@ impl<'a> Wiki<'a> {
             stand: e.stand.clone(),
             nur_spielleitung: e.nur_spielleitung,
             verschlossen: e.verschlossen,
+            freigabe: e.freigabe.clone(),
             teils_geheim: e.teils_geheim,
             geaendert: e.geaendert,
             beginn: e.beginn.map(|d| self.jahr_im_kalender(&d, e.kalender.as_ref())),
@@ -615,8 +619,10 @@ impl<'a> Wiki<'a> {
         let mut d = Darsteller::neu(&ziel);
         let mut aus = String::new();
         let mut zeichen = 0;
-        for absatz in &a.absaetze {
-            let text = absatz.text.trim();
+        // Ein Fließtext ist ein einziger Block; seine Leerzeilen teilen ihn hier.
+        let teile: Vec<&str> = a.absaetze.iter().flat_map(|x| if a.kopf.fliesstext { x.text.split("\n\\\n").collect() } else { vec![x.text.as_str()] }).collect();
+        for text in teile {
+            let text = text.trim();
             if text.is_empty() || text.starts_with('#') || text.starts_with('|') || text.chars().all(|c| matches!(c, '-' | '*' | '_' | ' ')) {
                 continue;
             }
@@ -693,8 +699,11 @@ impl<'a> Wiki<'a> {
             if html.is_empty() {
                 continue;
             }
+            let darin = std::mem::take(&mut d.darin);
             if let Some(u) = ueberschrift.clone() {
                 inhalt.push(u);
+            } else if k.fliesstext {
+                inhalt.extend(darin);
             }
             let html = self.mit_bildpfaden(html);
             absaetze.push(Absatzanzeige { id: a.id.as_ref().map(|i| i.to_string()), html, nur_spielleitung: geheim, beitrag, ueberschrift, liste: None, ausser_zeit });
@@ -723,6 +732,7 @@ impl<'a> Wiki<'a> {
             stand: k.stand.clone(),
             nur_spielleitung: k.sicht != Sicht::Alle,
             verschlossen: k.sicht.nur_spielleiter(),
+            freigabe: k.sicht.freigabe().filter(|f| !f.ist_leer()),
             bildmass: bild.as_ref().and_then(|b| bildmass(Path::new(b))),
             bild,
             bildmitte: verzeichnis::bildmitte(artikel),
@@ -1180,6 +1190,8 @@ pub struct Ansicht {
     pub nur_spielleitung: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub verschlossen: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freigabe: Option<crate::sicht::Freigabe>,
     pub bild: Option<String>,
     /// Breite und Höhe des Bildes. Fehlt, wenn es sich nicht lesen lässt.
     pub bildmass: Option<Bildmass>,

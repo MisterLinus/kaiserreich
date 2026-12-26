@@ -36,7 +36,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeFehlerbericht: vi.fn(async () => null),
   holeEinspielergebnis: vi.fn(async () => null),
   ladeEinrichtung: vi.fn(async () => Promise.reject("fehlt")),
-  ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [] })),
+  ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [], boegen: [] })),
   ladeSpielerlage: vi.fn(async () => ({ nur_hier: false, server_da: false, alte_daten: null })),
   anderswoUngespeichert: vi.fn(async () => false),
   sperreApp: vi.fn(async () => {}),
@@ -185,7 +185,7 @@ describe("Vom Stand der vorigen Anmeldung bleibt nichts", () => {
     namen.antworte(konten("Alter Spieler"));
     baum.antworte({ titel: "Geheimer Titel", roh: {}, personen: [], linien: [], arten: [], baeume: [] } as never);
     bereiche.antworte([{ id: "g", name: "Geheime Welt", art: "welt" }] as never);
-    feedback.antworte({ feedback: [{ id: "a", name: "Berta", text: "", zeit: 1, status: "neu" }], notizen: [], kommentare: [] } as never);
+    feedback.antworte({ feedback: [{ id: "a", name: "Berta", text: "", zeit: 1, status: "neu" }], notizen: [], kommentare: [], boegen: [] } as never);
     await Promise.all([liste, lauf]);
     await new Promise((r) => setTimeout(r, 20));
     expect(freigabeliste.spieler.map((s) => s.name)).toEqual(["Neuer Spieler"]);

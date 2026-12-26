@@ -55,6 +55,10 @@ pub struct Kopf {
     pub schlagworte: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schlagworte_fest: bool,
+    /// Der Haupttext ist ein durchgehender Block (0.6.5): Der Editor teilt ihn
+    /// nicht an Leerzeilen, Zeilen enden darin mit `\`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fliesstext: bool,
     /// Familien und Organisationen: die Liste der Mitglieder unten ausblenden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mitglieder_verbergen: bool,
@@ -126,6 +130,7 @@ impl Kopf {
             namen: Vec::new(),
             schlagworte: Vec::new(),
             schlagworte_fest: false,
+            fliesstext: false,
             mitglieder_verbergen: false,
             zeitlos: false,
             bild: None,

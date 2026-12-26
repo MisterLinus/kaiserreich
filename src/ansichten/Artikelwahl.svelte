@@ -150,9 +150,11 @@
     background: var(--flaeche-1);
     box-shadow: var(--schatten-2);
   }
+  /* Passt der Ort nicht daneben, rutscht er unter den Namen, statt ihn zu zerteilen. */
   li[role="option"] {
     display: flex;
-    gap: var(--abstand-2);
+    flex-wrap: wrap;
+    gap: 0 var(--abstand-2);
     align-items: baseline;
     padding: var(--abstand-2);
     border-radius: var(--ecke-1);
@@ -163,10 +165,9 @@
     box-shadow: inset 3px 0 0 var(--akzent);
   }
   .titel {
+    max-width: 100%;
     font-weight: 600;
-  }
-  .ort {
-    white-space: nowrap;
+    overflow-wrap: break-word;
   }
   .ort,
   .leer {

@@ -1457,7 +1457,7 @@ impl Datenordner {
     }
 
     /// Dateien, die sich vereinen lassen: der Rätselplan, die
-    /// Spielerkonten, die Bildangaben und die Akten der KI. Falsch, wenn es
+    /// Spielerkonten, die Bildangaben, die Akten der KI und die Charakterbögen. Falsch, wenn es
     /// dafür nichts zu tun gibt; dann gilt eine der beiden Fassungen ganz.
     fn vereine(&self, plan: &Geraeteplan, rel: &str, fremd: &[u8], hier_gilt: bool, a: &mut Angewandt) -> Ergebnis<bool> {
         let pfad = self.wurzel.join(rel);
@@ -1475,6 +1475,34 @@ impl Datenordner {
         if bildangaben::ist_bildangaben(rel) && !plan.zurueckgespielt {
             // Gehört der Ordner einem Arbeitsbereich, sind es keine Bildangaben.
             return Kiordner::neu(self).map_or(Ok(false), |ordner| bildangaben::vereine_datei(&ordner, &pfad, fremd));
+        }
+        let regeln = crate::regelwerk::ist_regelwerk(rel);
+        if (regeln || crate::bogen::ist_bogen(rel)) && !plan.zurueckgespielt {
+            use crate::bogen::Vereint;
+            // Ein Bogen aus einer neueren App gilt immer, egal wer zuletzt
+            // speicherte: Diese hier verstünde und behielte nicht alles.
+            let jetzt = jiff::Timestamp::now().as_second().max(0) as u64;
+            let vereint = if regeln {
+                crate::bogen::vereine_datei::<crate::regelwerk::Regelwerk>(self, &pfad, fremd)?
+            } else if self.wurzel.join(crate::bogen::ORDNER).join(crate::datenordner::ARBEITSBEREICH_DATEI).exists() {
+                return Err(Fehler::NameReserviert(crate::bogen::ORDNER.into()));
+            } else {
+                crate::bogen::vereine_datei::<crate::bogen::Bogen>(self, &pfad, fremd)?
+            };
+            return match vereint {
+                Vereint::Ja => Ok(true),
+                Vereint::Nein => Ok(false),
+                Vereint::HierNeuer => {
+                    self.lege_beiseite(crate::kennung::Kennung::neu().als_str().into(), rel, fremd, jetzt, false)?;
+                    Ok(true)
+                }
+                Vereint::DortNeuer => {
+                    self.lege_beiseite(crate::kennung::Kennung::neu().als_str().into(), rel, &ablage::lies_bytes(&pfad)?, jetzt, true)?;
+                    self.schreibe_datei(rel, fremd)?;
+                    a.neu_planen = true;
+                    Ok(true)
+                }
+            };
         }
         if akte::ist_akte(rel) && !plan.zurueckgespielt {
             return Kiordner::neu(self).map_or(Ok(false), |ordner| akte::vereine_datei(&ordner, &pfad, fremd));
@@ -2912,6 +2940,47 @@ mod tests {
             for pc in &pcs {
                 let plan = pc.plane_geraeteabgleich(&gs, server.0, &server.1, &Wache::default()).unwrap();
                 assert!(plan.ist_leer(), "{erstes_spaeter}");
+            }
+        }
+    }
+
+    #[test]
+    fn charakterboegen_zweier_geraete_werden_vereint_und_ein_neueres_format_gilt() {
+        const BOGEN: &str = "charakterboegen/bogen00000001/bogen.json";
+        let bogen = |format: u32, name: &str, wert: &str, uhr: [i64; 2]| {
+            serde_json::json!({ "formatversion": format, "id": "bogen00000001", "name": name, "besitzer": wert,
+                "buch": { "name": { "am": uhr[0], "geraet": format!("g{}", uhr[0]) }, "besitzer": { "am": uhr[1], "geraet": format!("g{}", uhr[1]) } } }).to_string()
+        };
+        let start = bogen(1, "Alt", "alt", [1, 2]);
+        for (hier, dort, neuer) in [(bogen(1, "Eins", "alt", [11, 2]), bogen(1, "Alt", "zwei", [1, 12]), false), (bogen(2, "Neu", "alt", [11, 2]), bogen(1, "Alt", "zwei", [1, 12]), true)] {
+            for spaeter in [0, 1] {
+                let tmp = tempfile::tempdir().unwrap();
+                let pcs = ["eins", "zwei"].map(|n| Datenordner::neu(tmp.path().join(n)));
+                let gs = Geraeteschluessel::aus(&Schluessel::neu());
+                let mut server = Server::default();
+                let lege = |pc: usize, inhalt: &str, sekunden: u64| {
+                    let p = pcs[pc].wurzel.join(BOGEN);
+                    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                    std::fs::write(&p, inhalt).unwrap();
+                    crate::platte::setze_zeit(p, std::time::UNIX_EPOCH + std::time::Duration::from_secs(sekunden)).unwrap();
+                };
+                std::fs::create_dir_all(&pcs[1].wurzel).unwrap();
+                lege(0, &start, 1_800_000_000);
+                gleiche_ab(&pcs[0], &gs, &mut server);
+                gleiche_ab(&pcs[1], &gs, &mut server);
+                lege(0, &hier, 1_900_000_000 + if spaeter == 0 { 9 } else { 0 });
+                lege(1, &dort, 1_900_000_000 + if spaeter == 1 { 9 } else { 0 });
+                for pc in [0, 1, 1, 0, 1, 0] {
+                    gleiche_ab(&pcs[pc], &gs, &mut server);
+                }
+                let [a, b] = pcs.each_ref().map(|d| std::fs::read_to_string(d.wurzel.join(BOGEN)).unwrap());
+                assert_eq!(a, b, "{neuer} {spaeter}");
+                if neuer {
+                    assert_eq!(a, hier, "die neuere App hat das Wort, Zeichen für Zeichen");
+                } else {
+                    let v: serde_json::Value = serde_json::from_str(&a).unwrap();
+                    assert_eq!((v["name"].as_str(), v["besitzer"].as_str()), (Some("Eins"), Some("zwei")));
+                }
             }
         }
     }

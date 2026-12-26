@@ -361,7 +361,7 @@ impl Fern {
         self.rufe("POST", pfad, None, Some(koerper))
     }
 
-    fn mit_sitzung<T: DeserializeOwned>(
+    pub(crate) fn mit_sitzung<T: DeserializeOwned>(
         &self,
         sitzung: &str,
         methode: &str,

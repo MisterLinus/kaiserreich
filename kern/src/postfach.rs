@@ -77,7 +77,7 @@ impl Datenordner {
         ablage::schreibe_atomar(&self.vermerkdatei(konto, notiz), &serde_json::to_vec(&v).expect("immer schreibbar"))
     }
 
-    /// Wie viel im Postfach neu ist: Feedback, Notizen und Kommentare.
+    /// Wie viel im Postfach neu ist: Feedback, Notizen, Kommentare und Hinweise zu Bögen.
     pub fn post_neu(&self) -> usize {
         let feedback = self.feedback_eingaenge().iter().filter(|e| e.status == Status::Neu).count();
         let notizen = self.postnotizen().iter().filter(|n| n.status == Status::Neu).count();
@@ -88,7 +88,8 @@ impl Datenordner {
             .filter_map(|e| e.ergebnis.ok())
             .map(|b| b.kommentare().iter().filter(|k| k.stand == Stand::Wartet && !k.gelesen).count())
             .sum();
-        feedback + notizen + kommentare
+        let boegen = self.bogenhinweise().iter().filter(|h| h.status == Status::Neu).count();
+        feedback + notizen + kommentare + boegen
     }
 }
 

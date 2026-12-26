@@ -32,6 +32,7 @@
 
 pub mod archiv;
 pub mod aufraeumen;
+pub mod boegen;
 pub mod cloud;
 pub mod einstellungen;
 pub mod feedback;
