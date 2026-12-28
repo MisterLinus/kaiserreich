@@ -231,7 +231,7 @@
         const alt = name.replace(/\.[^.]+$/, "");
         fuegeEin(`![${alt}](${pfad})`);
       } catch (f) {
-        z.melde(`Das Bild ließ sich nicht einfügen: ${fehlertext(f)}`);
+        z.melde(`Das Bild ließ sich nicht einfügen: ${fehlertext(f)}`, null, "fehler");
       }
     }
   }

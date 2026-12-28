@@ -143,6 +143,19 @@ impl Wiki<'_> {
         Ok(Some(id))
     }
 
+    /// Legt den Haupttext, wie er jetzt im Wiki steht, in den Papierkorb, ohne
+    /// den Artikel zu ändern (0.6.11). Der Editor ruft das, bevor „Fertig“ einen
+    /// geleerten oder ganz ersetzten Haupttext speichert. `None` ohne Haupttext.
+    pub fn sichere_text(&self, kennung: &str) -> Ergebnis<Option<String>> {
+        let datei = self.datei_von(kennung)?;
+        let roh = ablage::lies_text(&datei)?;
+        let artikel = Artikel::lies(&roh)?;
+        if !hat_haupttext(&artikel) {
+            return Ok(None);
+        }
+        self.lege_frueheren_text_ab(kennung, &artikel, &roh).map(Some)
+    }
+
     /// Holt einen früheren Text in seinen Artikel zurück. Der Haupttext, der
     /// jetzt dasteht, wandert dafür seinerseits in den Papierkorb. Beiträge
     /// bleiben, wie sie jetzt sind. Liefert die Kennung des Artikels.

@@ -3,10 +3,11 @@
   // sich nie von selbst.
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
+  import { SPIELLEITUNG } from "../lib/bogenliste.svelte";
   import Leerbild from "../design/Leerbild.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Auswahl from "../design/Auswahl.svelte";
-  import { fehlertext, holeAusPapierkorb, ladePapierkorb, leerePapierkorb, loescheEndgueltig, type Papierkorbeintrag } from "../lib/kern";
+  import { fehlertext, holeAusPapierkorb, ladeKonten, ladePapierkorb, leerePapierkorb, loescheEndgueltig, type Papierkorbeintrag } from "../lib/kern";
   import { stosseLesenAn } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -16,6 +17,7 @@
     hintergrund: "Hintergrund des Hauptmenüs",
     schonerbild: "Bild des Bildschirmschoners",
     charakterbogen: "Charakter",
+    kampagne: "Kampagne",
     artikel: "Artikel",
     praesentation: "Präsentation",
     text: "Früherer Text eines Artikels",
@@ -24,6 +26,12 @@
   };
 
   let eintraege = $state<Papierkorbeintrag[] | null>(null);
+  /** Wem ein Charakter gehörte, steht im Eintrag nur als Kennung (0.6.16). */
+  let namen = $state.raw<Record<string, string> | null>(null);
+  $effect(() => {
+    if (namen || !eintraege?.some((e) => e.besitzer)) return;
+    void Promise.resolve(ladeKonten()).then((s) => (namen = Object.fromEntries((s?.konten ?? []).filter((k) => !k.geloescht).map((k) => [k.kennung, k.anzeigename || k.name]))), () => (namen = {}));
+  });
   let meldung = $state<{ art: "erfolg" | "fehler"; text: string } | null>(null);
   // Suchen und nach Art filtern (0.5.7). „Papierkorb leeren“ meint weiter alles.
   let suche = $state("");
@@ -111,6 +119,7 @@
             <strong>{e.name}</strong>
             <span class="marke">{ARTEN[e.art] ?? ARTEN.unbekannt}</span>
             {#if e.bereich}<span class="leise klein">aus „{e.bereich}“</span>{/if}
+            {#if e.besitzer && namen}<span class="leise klein">gehörte {e.besitzer === SPIELLEITUNG ? "dir, der Spielleitung" : (namen[e.besitzer] ?? "einem gelöschten Konto")}</span>{/if}
             {#if e.geloescht}<span class="leise klein">gelöscht am {wann(e.geloescht)}</span>{/if}
           </div>
           {#if e.problem}

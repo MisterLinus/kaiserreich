@@ -142,8 +142,12 @@ pub(crate) async fn spieler(
     // Schritt 13: die Zähler für den Jahresrückblick auch.
     // Die Charakterbögen (0.6.4) ebenso.
     let boegen = anfrage.pfad == "/spieler/boegen" || anfrage.pfad.starts_with("/spieler/boegen/");
+    let blogs = anfrage.pfad == "/spieler/blogs" || anfrage.pfad.starts_with("/spieler/blogs/");
+    let warte = anfrage.pfad.strip_prefix("/spieler/warte/");
     if anfrage.pfad.starts_with("/spieler/cloud")
         || boegen
+        || blogs
+        || warte.is_some()
         || anfrage.pfad == "/spieler/feedback"
         || anfrage.pfad == "/spieler/zaehler"
         || anfrage.pfad == "/spieler/raetsel"
@@ -165,8 +169,21 @@ pub(crate) async fn spieler(
                 Err(a) => return absage(a),
             }
         };
+        if let Some(ab) = warte {
+            return lage.melder.antworte(&kennung, &anfrage.methode, ab).await;
+        }
+        if blogs {
+            return crate::blogs::spieler(lage, &kennung, anfrage, leser).await;
+        }
+        // Was ein Spieler schreibt, geht seine anderen Geräte und die Spielleitung an (0.6.10).
+        let melde = |a: Antwort| {
+            if anfrage.methode != "GET" && a.gelungen() {
+                lage.melder.melde([kennung.as_str(), crate::melder::SPIELLEITUNG]);
+            }
+            a
+        };
         if anfrage.pfad == "/spieler/feedback" {
-            return crate::feedback::spieler(lage, &kennung, anfrage, leser).await;
+            return melde(crate::feedback::spieler(lage, &kennung, anfrage, leser).await);
         }
         if anfrage.pfad == "/spieler/zaehler" {
             return crate::zaehler::spieler(lage, &kennung, anfrage, leser).await;
@@ -175,9 +192,9 @@ pub(crate) async fn spieler(
             return crate::raetsel::spieler(lage, &kennung, anfrage, leser).await;
         }
         if boegen {
-            return crate::boegen::spieler(lage, &kennung, anfrage, leser).await;
+            return melde(crate::boegen::spieler(lage, &kennung, anfrage, leser).await);
         }
-        return crate::cloud::spieler(lage, &kennung, anfrage, leser).await;
+        return melde(crate::cloud::spieler(lage, &kennung, anfrage, leser).await);
     }
     let eingabe: Eingabe = match anfrage.methode.as_str() {
         "GET" => Eingabe::default(),

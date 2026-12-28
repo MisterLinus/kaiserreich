@@ -28,6 +28,54 @@
   --erklaerfaktor: 1;
   --baummuster-staerke: 1;
   --hintergrund-staerke: 0.35;
+  /* Die Sternkarte (0.6.12) ist immer ein Nachthimmel, in hellen wie in dunklen Stilen. */
+  --stern-grund: oklch(0.13 0.03 265);
+  --stern: oklch(0.92 0.03 95);
+  --stern-feuer: oklch(0.87 0.15 82);
+  --stern-linie: oklch(0.82 0.04 250 / 0.55);
+  --stern-schatten: oklch(0.08 0.02 265 / 0.92);
+  /* Urkunde und Lederrolle (0.6.12): Pergament, Tinte, Wachs und Leder, in hellen wie in dunklen Stilen gleich. */
+  --urkunde-tisch: oklch(0.3 0.015 250);
+  --urkunde-papier: oklch(0.92 0.04 85);
+  --urkunde-papier-2: oklch(0.86 0.06 85);
+  --urkunde-rand: oklch(0.76 0.07 80);
+  --urkunde-tinte: oklch(0.3 0.04 60);
+  --urkunde-leise: oklch(0.5 0.05 70);
+  --urkunde-gold: oklch(0.63 0.1 80);
+  --urkunde-pille: oklch(0.88 0.06 85);
+  --wachs-rot-1: oklch(0.58 0.15 27);
+  --wachs-rot-2: oklch(0.42 0.14 27);
+  --wachs-rot-3: oklch(0.3 0.1 27);
+  --wachs-rot-4: oklch(0.72 0.11 27);
+  --wachs-blau-1: oklch(0.6 0.08 250);
+  --wachs-blau-2: oklch(0.42 0.07 250);
+  --wachs-blau-3: oklch(0.32 0.06 250);
+  --wachs-blau-4: oklch(0.75 0.06 250);
+  --leder-1: oklch(0.38 0.06 50);
+  --leder-2: oklch(0.28 0.05 45);
+  --leder-naht: oklch(0.7 0.07 75);
+  --leder-fach: oklch(0.22 0.04 45);
+  --rolle-tisch: oklch(0.17 0.02 50);
+  --rolle-gold: oklch(0.82 0.1 85);
+  --rolle-gold-leise: oklch(0.6 0.09 80);
+  --rolle-tinte: oklch(0.93 0.04 85);
+  --rolle-leise: oklch(0.75 0.06 75);
+  --rolle-karte: oklch(0.22 0.03 50);
+  --rolle-schatten: oklch(0 0 0 / 0.6);
+  /* Der Parkfriedhof (0.6.13): bei Tag in hellen, bei Nacht in dunklen Stilen. */
+  --park-glanz: light-dark(oklch(0.96 0.02 220), oklch(0.78 0.06 250));
+  --park-schrift: oklch(0.22 0.02 80);
+  --park-schatten: oklch(0 0 0 / 0.35);
+  /* Tinten für Blätter im Kampagnenordner (0.6.17): Das Papier ist immer hell. */
+  --tinte-schwarz: oklch(0.25 0.02 260);
+  --tinte-rot: oklch(0.5 0.19 27);
+  --tinte-blau: oklch(0.45 0.16 260);
+  --tinte-gruen: oklch(0.47 0.12 150);
+  --blatt-schein: oklch(0.98 0.01 90 / 0.85);
+  /* Heller Schein um die Schrift eines besonderen Steins und der Grund der Gedenkseite (0.6.17). */
+  --park-schein: light-dark(oklch(0.93 0.02 90 / 0.75), oklch(0.75 0.03 240 / 0.6));
+  --gedenk-grund: oklch(0.13 0.015 260);
+  --gedenk-schleier: oklch(0.13 0.015 260 / 0.72);
 
   --schrift-text: var(--schrift-eigen) "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
   --schrift-titel: Georgia, Cambria, "Times New Roman", serif;
@@ -156,6 +204,12 @@
   --warnung: light-dark(oklch(0.5 0.11 70), oklch(0.82 0.13 75));
   --erfolg: light-dark(oklch(0.45 0.11 150), oklch(0.78 0.13 150));
   --info: light-dark(oklch(0.46 0.11 245), oklch(0.78 0.09 240));
+
+  /* Linien in einer Kurve, je Figur eine. Dazu gehört immer eine eigene Strichart (0.6.16). */
+  --reihe-1: light-dark(oklch(0.5 0.13 250), oklch(0.75 0.12 245));
+  --reihe-2: light-dark(oklch(0.55 0.15 45), oklch(0.77 0.14 60));
+  --reihe-3: light-dark(oklch(0.48 0.1 160), oklch(0.8 0.13 160));
+  --reihe-4: light-dark(oklch(0.48 0.17 330), oklch(0.75 0.14 330));
 
   /* Schatten tragen den Farbton der Fläche, kein reines Schwarz. */
   --schatten-farbe: light-dark(
@@ -398,7 +452,6 @@
   --buchseite: url("./wiki/historik/seite-dunkel.webp");
   --buchband: url("./wiki/historik/band.webp");
   --buchgrund: transparent;
-  --buch-falz: light-dark(#5a300a2e, #00000047);
   --band-text: light-dark(#1c0d03, #fff6e2);
   --band-toenung: light-dark(#ffffff, #000000);
 }
@@ -544,7 +597,6 @@
   --buchseite: none;
   --buchband: none;
   --buchgrund: var(--flaeche-1);
-  --buch-falz: transparent;
 }
 :root[data-ohne~="texturen"] .foliant-farben.foliant-farben.foliant-farben,
 :root[data-ohne~="texturen"] .fensterfarben.fensterfarben.fensterfarben {
@@ -892,6 +944,13 @@ p.mittig {
   --abstand-5: 17px;
   font-size: 14px;
 }
+/* Auch in der kompakten Ansicht größer als „Mittel“: Dort ist 1 rem nur 12 px (0.6.18). */
+.bogenstil.gross {
+  --text-klein: max(13.5px, calc(0.875rem * var(--erklaerfaktor)));
+  --text-normal: max(16px, 1rem);
+  --text-gross: max(19px, 1.25rem);
+  font-size: max(16px, 1rem);
+}
 /* Mit dem Finger braucht es größere Ziele. */
 @media (pointer: coarse) {
   .bogenstil.bogenstil {
@@ -907,4 +966,50 @@ p.mittig {
   --bogen-schildbild: none;
   --bogen-ecke: none;
   --bogen-leiste: none;
+}
+
+/* Kampagnen (0.6.8): der Farbton der App, solange eine Kampagne keinen
+   eigenen mitbringt. Auf dem Banner steht Schrift über einem dunklen Verlauf. */
+:root {
+  --k-hell: #8a5a17;
+  --k-dunkel: #dba757;
+  --k-ton: light-dark(var(--k-hell), var(--k-dunkel));
+  --k-linie: color-mix(in oklab, var(--k-ton) 38%, var(--rand));
+  --k-schrift: var(--schrift-foliant);
+  --k-rahmen: none;
+  --k-tor: 2px;
+  --k-bannertext: #f4ead8;
+  /* Der dunkle Grund einer Szene, auf dem Schrift steht (0.6.17). */
+  --k-szene: #14152a;
+  --k-bannerlicht: #ffffff;
+  --k-schleier: linear-gradient(90deg, rgb(12 8 5 / 0.86), rgb(12 8 5 / 0.5) 45%, rgb(12 8 5 / 0.05) 75%);
+}
+
+/* Die Bilder des Friedhofs (0.6.13), von Linus mit ChatGPT erstellt. Bei Nacht
+   sind Stein, Tafel und Blume abgedunkelt: Auf ihnen ist Sonnenlicht gemalt. */
+:root {
+  --friedhof-park: url("./friedhof/park-nacht.webp");
+  --friedhof-stein: url("./friedhof/stein-nacht.webp");
+  --friedhof-tafel: url("./friedhof/tafel-nacht.webp");
+  --friedhof-blume: url("./friedhof/blume-nacht.webp");
+  --friedhof-gras: url("./friedhof/gras-nacht.webp");
+  --park-dunkel: brightness(0.7) saturate(0.6);
+}
+:root[data-design="hell"] {
+  --friedhof-park: url("./friedhof/park-tag.webp");
+  --friedhof-stein: url("./friedhof/stein-tag.webp");
+  --friedhof-tafel: url("./friedhof/tafel-tag.webp");
+  --friedhof-blume: url("./friedhof/blume-tag.webp");
+  --friedhof-gras: url("./friedhof/gras-tag.webp");
+  --park-dunkel: none;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-design]) {
+    --friedhof-park: url("./friedhof/park-tag.webp");
+    --friedhof-stein: url("./friedhof/stein-tag.webp");
+    --friedhof-tafel: url("./friedhof/tafel-tag.webp");
+    --friedhof-blume: url("./friedhof/blume-tag.webp");
+    --friedhof-gras: url("./friedhof/gras-tag.webp");
+    --park-dunkel: none;
+  }
 }

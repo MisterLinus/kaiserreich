@@ -67,3 +67,40 @@ describe("Im Kampf (0.6.3)", () => {
     expect(F.alsRegel({ ...voll, name: "Guss" }, () => e).id, "geändert wird derselbe").toBe(e.id);
   });
 });
+
+describe("Runden und laufende Effekte (0.6.11)", () => {
+  const leer = (): Bogen => ({ formatversion: 1, id: "x", name: "Rosa", verbraucht: [{ id: "a@runde", je: "runde", anzahl: 1 }, { id: "b@kampf", je: "kampf", anzahl: 1 }, { id: "c@tag", je: "tag", anzahl: 1 }] });
+
+  it("zählt Runden, gibt „pro Runde“ frei und lässt Effekte ablaufen", () => {
+    let b = F.merkeEffekt(F.naechsteRunde(leer()), "Rankenwall", 2, "e1");
+    expect(F.rundeVon(leer())).toBe(0);
+    expect(F.rundeVon(b)).toBe(1);
+    expect(b.verbraucht!.map((v) => v.id), "die erste Runde gibt schon frei").toEqual(["b@kampf", "c@tag"]);
+    b = F.naechsteRunde(b);
+    expect([F.rundeVon(b), F.laufende(b)]).toEqual([2, [{ id: "effekt:e1", name: "Rankenwall", rest: 1 }]]);
+    b = F.naechsteRunde(F.naechsteRunde(b));
+    expect(F.laufende(b)[0].rest, "abgelaufen bleibt er stehen, bis man ihn wegnimmt").toBe(0);
+    b = F.vorigeRunde(b);
+    expect([F.rundeVon(b), F.laufende(b)[0].rest]).toEqual([3, 1]);
+    expect(F.rundeVon(F.vorigeRunde(F.naechsteRunde(leer()))), "unter Runde 1 geht es nicht").toBe(1);
+    expect(F.laufende(F.nimmEffekt(b, "effekt:e1"))).toEqual([]);
+    const danach = F.beendeKampf(b);
+    expect([F.rundeVon(danach), F.laufende(danach), danach.verbraucht!.map((v) => v.id)]).toEqual([0, [], ["c@tag"]]);
+  });
+
+  it("schlägt eine Dauer nur vor, wenn der Text genau eine nennt", () => {
+    expect(F.rundenAus({ text: "Für 3 Runden kein Schaden" })).toBe(3);
+    expect(F.rundenAus({ text: "Wand für 1R, 5ft" })).toBe(1);
+    expect(F.rundenAus({ text: "hält lange", felder: { Dauer: "2 Runden" } })).toBe(2);
+    expect(F.rundenAus({ text: "2R betäubt, danach 1 Runde langsam" })).toBeNull();
+    expect(F.rundenAus({ text: "Macht 1W6 Schaden" })).toBeNull();
+    expect(F.rundenAus({ text: "3 Rosen" })).toBeNull();
+  });
+
+  it("rät den Vorrat für freie Kosten aus dem Text", () => {
+    const staende = [{ id: "leben", name: "Leben", hoechstens: 20 }, { id: "mana", name: "Wasser", hoechstens: 9 }];
+    expect(F.freierVorrat({ text: "Heilt.\nKosten: X Leben" }, staende)).toBe("leben");
+    expect(F.freierVorrat({ text: "Kosten: X" }, staende)).toBe("mana");
+    expect(F.freierVorrat({ text: "Kosten: X" }, [{ id: "mana", name: "Wasser", hoechstens: 0 }, staende[0]])).toBe("leben");
+  });
+});

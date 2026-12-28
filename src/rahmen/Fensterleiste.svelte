@@ -75,6 +75,12 @@
         <Zeichen name="sichern" />
       </button>
       {/if}
+      <!-- 0.6.11: alles kleiner, damit mehr auf den Bildschirm passt. -->
+      {#if z.aussehen}
+        <button type="button" class="knopf" aria-label="Kompakte Ansicht" aria-pressed={z.kompakt} title={z.kompakt ? "Kompakte Ansicht ist an: zurück zur vorigen Größe" : "Kompakte Ansicht: alles kleiner, damit mehr hineinpasst"} onclick={() => z.schalteKompakt()}>
+          <Zeichen name="kompakt" />
+        </button>
+      {/if}
       <!-- 0.6.1: der Bereich „Pen & Paper“, für Spieler, sobald sie Regeln haben (0.6.4). -->
       {#if z.darfPenPaper && z.hauptfenster}
         <button type="button" class="knopf" aria-label="Pen &amp; Paper" title="Pen &amp; Paper: Charaktere und Regeln" onclick={() => z.oeffnePenPaper()}>

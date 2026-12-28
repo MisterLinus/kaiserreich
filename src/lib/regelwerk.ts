@@ -80,6 +80,8 @@ export const WAHLEN: Record<string, string> = {
 
 const anzeige = (liste: { wert: string; anzeige: string }[], wert: string) => liste.find((x) => x.wert === wert)?.anzeige ?? wert;
 export const aktionsart = (a: string) => anzeige(AKTIONSARTEN, a);
+/** Ob ein Eintrag zu einer der gewählten Aktionsarten gehört. Ohne Auswahl passt alles (0.6.11). */
+export const hatAktionsart = (e: { aktionsarten?: string[] }, gewaehlt: string[]) => !gewaehlt.length || gewaehlt.some((a) => e.aktionsarten?.includes(a));
 export const begrenzt = (b: { je?: string; anzahl?: number }) => (b.je === "beliebig" ? "beliebig oft" : `${b.anzahl ?? 0}× ${anzeige(BEGRENZT, b.je ?? "")}`);
 
 function zaehler(b: Bruch | undefined): [number, number] {
@@ -203,7 +205,7 @@ export const ausschlusssatz = (e: Regeleintrag, finde: Nachschlagen) => (e.schli
 const klein = (t: string) => t.toLocaleLowerCase("de");
 /** So viel muss die Regeldatei können, damit in dieser App nichts fehlt. Sie
     selbst sagt es im Eintrag `regelstand` (0.6.4). */
-export const REGELSTAND = 5;
+export const REGELSTAND = 6;
 export const regelnVeraltet = (eintraege: Regeleintrag[]) => eintraege.length > 0 && Number(eintraege.find((e) => e.id === "regelstand")?.formel?.[0]?.faktor ?? 0) < REGELSTAND;
 
 /** Die Farbe eines Eintrags: die seiner ersten Aktionsart (0.6.5). */
@@ -265,8 +267,8 @@ export function sucheRegeln(eintraege: Regeleintrag[], wort: string, finde: Nach
   const nachNamen = new Set(eintraege.filter((e) => e.liste === "kombination" && alleWoerter(klein([e.name, ...(e.bezug ?? []).map((id) => nameVon(id, finde))].join(" ")), wort)).map((e) => e.id));
   return eintraege.filter((e) => (e.liste === "kombination" && nachNamen.size ? nachNamen.has(e.id) : passt(e, wort)));
 }
-/** Eine Kampfkunst, die jeder lernen kann: Sie gehört zu keinem Volk und keiner Klasse (0.6.6). */
-export const istGenerisch = (e: Regeleintrag) => e.liste === "kampfkunst" && !e.bezug?.length && !e.felder?.Volk;
+/** Eine Kampfkunst, die jeder lernen kann: Sie gehört zu keinem Volk und keiner Klasse (0.6.6). Ebenso eine Kampftechnik, die an keiner Waffe hängt (0.6.11). */
+export const istGenerisch = (e: Regeleintrag) => (e.liste === "kampfkunst" && !e.bezug?.length && !e.felder?.Volk) || (e.liste === "kampftechnik" && !e.bezug?.length);
 
 /** Die Regeln mit dem Entwurf darüber. */
 export function mitEntwurf(eintraege: Regeleintrag[], entwurf: Regelentwurf): Regeleintrag[] {

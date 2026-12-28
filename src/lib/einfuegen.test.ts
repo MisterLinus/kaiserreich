@@ -93,6 +93,22 @@ describe("Einfügen mit Aufbau (Schritt 12d+)", () => {
     expect(einfuegetext("Hafen", null)).toBe("Hafen");
   });
 
+  it("behält Überschriften und Trennlinien, auch wenn eine Überschrift mit „1.“ beginnt (0.6.12)", () => {
+    // So kommt ein Text aus einer Vorschau an: der reine Text ohne Rauten und Linien, daneben die formatierte Fassung.
+    const rein = "Der Garten liegt am Bach.\n\nAnlage\n\nDrei Beete, ein Zaun.\n\n1. Beet: Kohl\n\nKohl wächst langsam.\n\n2. und 3. Beet\n\nBohnen und Lauch.";
+    const html = "<p>Der Garten liegt am Bach.</p><hr><h3>Anlage</h3><p>Drei Beete, ein Zaun.</p><hr><h3>1. Beet: Kohl</h3><p>Kohl wächst langsam.</p><hr><h3>2. und 3. Beet</h3><p>Bohnen und Lauch.</p>";
+    expect(bereiteVor(einfuegetext(rein, html)).split("\n\n")).toEqual([
+      "Der Garten liegt am Bach.", "---", "### Anlage", "Drei Beete, ein Zaun.", "---", "### 1. Beet: Kohl", "Kohl wächst langsam.", "---", "### 2. und 3. Beet", "Bohnen und Lauch.",
+    ]);
+    // Echtes Markdown gilt weiter, auch neben einer formatierten Fassung.
+    const md = "### 1. Beet: Kohl\n\nKohl wächst langsam.\n\n---\n\n1. gießen\n2. hacken";
+    expect(einfuegetext(md, "<h1>anders</h1>")).toBe(md);
+    // Eine echte Liste ohne Überschriften bleibt, wie sie kopiert wurde.
+    expect(einfuegetext("1. gießen\n2. hacken", "<ol><li>gießen</li><li>hacken</li></ol>")).toBe("1. gießen\n2. hacken");
+    // Ohne formatierte Fassung bleibt nur der reine Text.
+    expect(einfuegetext(rein, null)).toBe(rein);
+  });
+
   it("lohnt den Aufbau bei mehreren Zeilen", () => {
     expect(lohntAufbau("ein Satz")).toBe(false);
     expect(lohntAufbau("eins\nzwei")).toBe(true);

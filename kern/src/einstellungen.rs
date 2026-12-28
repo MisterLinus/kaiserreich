@@ -360,9 +360,26 @@ pub struct Allgemein {
     /// Ob sie als kleine Kacheln erscheinen, alle ausgeklappt (0.5.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub einstellungen_klein: bool,
+    /// Gespeicherte Anordnungen für Charakterbögen (0.6.11). Sie gehören dem
+    /// Konto, gelten für alle seine Charaktere und reisen mit der Cloud.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bogenplaetze: Vec<Bogenplatz>,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
+
+/// Eine gespeicherte Anordnung für Charakterbögen (0.6.11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bogenplatz {
+    pub name: String,
+    /// Was wo steht, so wie die Oberfläche es ablegt. Der Kern liest es nicht.
+    pub inhalt: String,
+}
+
+/// So viele Anordnungen hat ein Konto höchstens.
+pub const BOGENPLAETZE: usize = 10;
+const BOGENPLATZ_NAME_MAX: usize = 60;
+const BOGENPLATZ_INHALT_MAX: usize = 200_000;
 
 /// Die Anzeigedauern, die sich wählen lassen (Sekunden; 0 = bleibt stehen).
 pub const HINWEISDAUERN: [u32; 6] = [1, 3, 5, 10, 30, 0];
@@ -388,7 +405,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, nicht_stoeren: false, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, einstellungen_klein: false, weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, nicht_stoeren: false, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, einstellungen_klein: false, bogenplaetze: Vec::new(), weitere: toml::Table::new() }
     }
 }
 
@@ -402,6 +419,11 @@ impl Allgemein {
             k.retain(|n| n.len() <= 40 && !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') && gesehen.insert(n.clone()));
             k.truncate(64);
         }
+        for p in &mut self.bogenplaetze {
+            p.name = p.name.trim().chars().take(BOGENPLATZ_NAME_MAX).collect();
+        }
+        self.bogenplaetze.retain(|p| !p.name.is_empty() && p.inhalt.len() <= BOGENPLATZ_INHALT_MAX && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&p.inhalt).is_ok());
+        self.bogenplaetze.truncate(BOGENPLAETZE);
         if !HINWEISDAUERN.contains(&self.hinweisdauer) {
             self.hinweisdauer = hinweisdauer();
         }
@@ -708,6 +730,28 @@ mod tests {
         daten.speichere_einstellungen(&e).unwrap();
         assert_eq!(daten.lies_einstellungen().unwrap().versuche["namen"], v);
         assert_eq!(daten.lade_von_platz(1, None).unwrap().versuche["namen"], v);
+    }
+
+    /// Anordnungen für Bögen (0.6.11): höchstens zehn, benannt, lesbar. Ein
+    /// Speicherplatz der Einstellungen nimmt sie nicht mit und verstellt sie nicht.
+    #[test]
+    fn bogenplaetze_bleiben_beim_konto() {
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let platz = |name: &str, inhalt: &str| Bogenplatz { name: name.into(), inhalt: inhalt.into() };
+        let mut e = Einstellungen::default();
+        daten.speichere_einstellungen(&e).unwrap();
+        assert!(!fs::read_to_string(tmp.path().join(DATEI)).unwrap().contains("bogenplaetze"));
+        daten.speichere_auf_platz(1, "ohne").unwrap();
+        e.allgemein.bogenplaetze = (0..12).map(|i| platz(&format!("  Platz {i} "), r#"{"v":1,"bausteine":[],"kacheln":[]}"#)).collect();
+        e.allgemein.bogenplaetze.insert(1, platz("  ", "{}"));
+        e.allgemein.bogenplaetze.insert(2, platz("Kaputt", "kein json"));
+        daten.speichere_einstellungen(&e.clone().bereinigt()).unwrap();
+        let da = daten.lies_einstellungen().unwrap().allgemein.bogenplaetze;
+        assert_eq!(da.len(), BOGENPLAETZE);
+        assert_eq!((da[0].name.as_str(), da[1].name.as_str()), ("Platz 0", "Platz 1"), "ohne Namen oder unlesbar fällt heraus");
+        assert_eq!(daten.lade_von_platz(1, None).unwrap().allgemein.bogenplaetze, da);
+        assert_eq!(daten.lade_von_platz(1, Some(&[crate::profile::Platzbereich::Uebriges])).unwrap().allgemein.bogenplaetze, da);
     }
 
     #[test]

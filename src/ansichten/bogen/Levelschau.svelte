@@ -7,6 +7,8 @@
   import { fehlertext, rechneBeiLevel, type Bogen, type Rechnung } from "../../lib/kern";
   import { blick } from "../../lib/wertblick.svelte";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
+  import { regelnFuer } from "../../lib/kampagne";
+  import { kampagnen } from "../../lib/kampagnen.svelte";
 
   let { bogen, rechnung }: { bogen: Bogen; rechnung: Rechnung } = $props();
   let level = $state("");
@@ -14,7 +16,9 @@
   let schau = $state.raw<Awaited<ReturnType<typeof rechneBeiLevel>> | null>(null);
   let fehler = $state<string | null>(null);
   const level_jetzt = $derived(rechnung.level);
-  const stufen = $derived(Array.from({ length: Math.max(0, hoechstesLevel(buch.eintraege) - level_jetzt) }, (_, i) => String(level_jetzt + 1 + i)));
+  /** In einer Kampagne reicht ihre eigene Leveltabelle (0.6.12). */
+  const regeln = $derived(regelnFuer(buch.eintraege, bogen.art === "baukasten" ? null : kampagnen.regeln(bogen.kampagnen)));
+  const stufen = $derived(Array.from({ length: Math.max(0, hoechstesLevel(regeln) - level_jetzt) }, (_, i) => String(level_jetzt + 1 + i)));
   const vorraete = $derived(buch.eintraege.filter((e) => e.liste === "vorrat" && buch.finde(`${e.id}_je_level`)));
   const ziel = $derived(wohin || (vorraete[0]?.id ?? ""));
 

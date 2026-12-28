@@ -46,7 +46,7 @@ export async function wirfWeg(z: Zustand, bereich: string, artikel: Kurz[], nach
     await danach();
     return true;
   } catch (f) {
-    z.melde(`Das Löschen ging nicht ganz: ${fehlertext(f)}`);
+    z.melde(`Das Löschen ging nicht ganz: ${fehlertext(f)}`, null, "fehler");
     await danach();
     return false;
   }

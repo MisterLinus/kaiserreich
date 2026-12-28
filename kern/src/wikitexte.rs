@@ -44,10 +44,14 @@ fn geht_nicht(was: &str) -> impl Fn(std::io::Error) -> Fehler + '_ {
 
 /// Wo der Ordner für diesen Datenordner liegt: daneben, nie darin.
 pub fn ordner_neben(datenordner: &Path) -> Ergebnis<PathBuf> {
-    let ziel = datenordner.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.join(ORDNER));
-    let ziel = ziel.ok_or_else(|| Fehler::Wikitexte { grund: "Neben diesem Datenordner ist kein Platz für den Ordner „Wiki-Texte“.".into() })?;
+    platz_neben(datenordner, ORDNER)
+}
+
+pub(crate) fn platz_neben(datenordner: &Path, name: &str) -> Ergebnis<PathBuf> {
+    let ziel = datenordner.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.join(name));
+    let ziel = ziel.ok_or_else(|| Fehler::Wikitexte { grund: format!("Neben diesem Datenordner ist kein Platz für den Ordner „{name}“.") })?;
     if platte::liegt_in(&ziel, datenordner).map_err(geht_nicht("Der Ort lässt sich nicht prüfen"))? {
-        return Err(Fehler::Wikitexte { grund: "Der Ordner „Wiki-Texte“ darf nicht im Datenordner liegen.".into() });
+        return Err(Fehler::Wikitexte { grund: format!("Der Ordner „{name}“ darf nicht im Datenordner liegen.") });
     }
     Ok(ziel)
 }
@@ -200,11 +204,17 @@ pub struct Schreiber {
     ordner: PathBuf,
     datenordner: PathBuf,
     bekannt: Option<HashMap<String, u64>>,
+    beigaben: &'static [(&'static str, &'static str)],
 }
 
 impl Schreiber {
     pub fn neu(ordner: &Path, datenordner: &Path) -> Self {
-        Self { ordner: ordner.to_path_buf(), datenordner: datenordner.to_path_buf(), bekannt: None }
+        Self { ordner: ordner.to_path_buf(), datenordner: datenordner.to_path_buf(), bekannt: None, beigaben: &BEIGABEN }
+    }
+
+    /// Für einen anderen Ordner nach derselben Art, mit eigenen Beigaben.
+    pub fn mit(self, beigaben: &'static [(&'static str, &'static str)]) -> Self {
+        Self { beigaben, ..self }
     }
 
     pub fn ordner(&self) -> &Path {
@@ -272,7 +282,7 @@ impl Schreiber {
         }
         raeume_ordner(&self.ordner, weg.iter().filter_map(|d| pfad_in(&self.ordner, d)));
         if bekannt.is_none() {
-            for (name, inhalt) in BEIGABEN {
+            for (name, inhalt) in self.beigaben {
                 let pfad = self.ordner.join(name);
                 if std::fs::read(&pfad).ok().as_deref() != Some(inhalt.as_bytes()) {
                     schreibe(&pfad, inhalt.as_bytes())?;
@@ -299,7 +309,7 @@ impl Schreiber {
             entferne_datei(p)?;
         }
         raeume_ordner(&self.ordner, pfade.into_iter());
-        for (name, inhalt) in BEIGABEN {
+        for (name, inhalt) in self.beigaben {
             let pfad = self.ordner.join(name);
             if std::fs::read(&pfad).is_ok_and(|b| b == inhalt.as_bytes()) {
                 entferne_datei(&pfad)?;

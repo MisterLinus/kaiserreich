@@ -108,6 +108,9 @@ struct Name {
     genau: bool,
     anzeige: String,
     ziele: Vec<Kennung>,
+    /// Heißt so auch ein Monat eines Weltkalenders: Dann gilt der Name
+    /// nicht, wo er Teil eines Datums ist (0.6.12).
+    monat: bool,
 }
 
 /// Alle erkennbaren Namen, nach ihrem ersten Zeichen.
@@ -158,7 +161,7 @@ impl Namensindex {
                 continue;
             }
             let Some(genau) = erkennbar(&anzeige) else { continue };
-            namen.push(Name { zeichen: if genau { anzeige.chars().collect() } else { form.chars().collect() }, genau, anzeige, ziele });
+            namen.push(Name { zeichen: if genau { anzeige.chars().collect() } else { form.chars().collect() }, genau, anzeige, ziele, monat: false });
         }
         let mut nach_anfang: HashMap<char, Vec<usize>> = HashMap::new();
         for (i, n) in namen.iter().enumerate() {
@@ -168,6 +171,17 @@ impl Namensindex {
             liste.sort_by_key(|&i| std::cmp::Reverse(namen[i].zeichen.len()));
         }
         Self { namen, nach_anfang }
+    }
+
+    /// Merkt sich, welche Namen auch Monate sind. „1. Demes“, „3. bis 5. Demes“
+    /// und „Demes 788“ sind Daten und kein Anlass für einen Verweis; „im
+    /// Demes“ bleibt einer.
+    pub fn mit_monaten<'a>(mut self, monate: impl IntoIterator<Item = &'a str>) -> Self {
+        let formen: HashSet<Vec<char>> = monate.into_iter().map(|m| grundform(&m.split_whitespace().collect::<Vec<_>>().join(" ")).chars().collect()).collect();
+        for n in &mut self.namen {
+            n.monat = !n.genau && formen.contains(&n.zeichen);
+        }
+        self
     }
 
     /// Die Namen in einem Absatz: Stelle in Bytes (Anfang, Ende) und welcher Name.
@@ -211,7 +225,9 @@ impl Namensindex {
             }
             match treffer {
                 Some((bis, n)) => {
-                    funde.push((bytes[i], bytes[bis], n));
+                    if !(self.namen[n].monat && im_datum(&z, i, bis)) {
+                        funde.push((bytes[i], bytes[bis], n));
+                    }
                     i = bis;
                 }
                 None => i += 1,
@@ -219,6 +235,22 @@ impl Namensindex {
         }
         funde
     }
+}
+
+/// Ob ein Monatsname an dieser Stelle zu einem Datum gehört: Davor steht
+/// eine Tageszahl mit Punkt, oder dahinter eine Jahreszahl.
+fn im_datum(z: &[char], von: usize, bis: usize) -> bool {
+    let mut v = von;
+    while v > 0 && z[v - 1] == ' ' {
+        v -= 1;
+    }
+    let tag = v >= 2 && z[v - 1] == '.' && z[v - 2].is_ascii_digit();
+    let mut n = bis;
+    while n < z.len() && z[n] == ' ' {
+        n += 1;
+    }
+    let jahr = n > bis && n < z.len() && z[n].is_ascii_digit();
+    tag || jahr
 }
 
 /// Wo im Text ein Name stehen darf: nicht in Verweisen, Bildern, Code,
@@ -328,7 +360,7 @@ pub struct Vorschlaege {
 impl Wiki<'_> {
     /// Verweis-Vorschläge für die Absätze eines Artikels im Editor.
     pub fn vorschlaege(&self, verlinkung: &Verlinkung, kennung: Option<&str>, absaetze: &[String]) -> Vorschlaege {
-        let index = Namensindex::neu(self.verzeichnis, verlinkung);
+        let index = Namensindex::neu(self.verzeichnis, verlinkung).mit_monaten(self.kalenderwerk().kalender.iter().flat_map(|k| k.regeln.monate.iter().map(|m| m.name.as_str())));
         let eigene = kennung.and_then(|k| Kennung::parse(k).ok());
         let funde = nennungen(&index, eigene.as_ref(), absaetze);
         let vorschlaege: Vec<Vorschlag> = funde
@@ -414,7 +446,7 @@ impl Wiki<'_> {
     /// Alle unverlinkten Nennungen im ganzen Wiki, nach Namen gruppiert, die
     /// häufigsten zuerst.
     pub fn unverlinkte(&self, verlinkung: &Verlinkung) -> Vec<Erwaehnungen> {
-        let index = Namensindex::neu(self.verzeichnis, verlinkung);
+        let index = Namensindex::neu(self.verzeichnis, verlinkung).mit_monaten(self.kalenderwerk().kalender.iter().flat_map(|k| k.regeln.monate.iter().map(|m| m.name.as_str())));
         let mut gruppen: BTreeMap<usize, Erwaehnungen> = BTreeMap::new();
         for e in self.verzeichnis.eintraege() {
             let Ok(artikel) = self.verzeichnis.lies(&e.kennung) else { continue };
@@ -449,28 +481,120 @@ impl Wiki<'_> {
 /// Setzt Verweise. Eine Stelle, deren Text sich inzwischen geändert hat,
 /// bleibt unberührt. Liefert, wie viele gesetzt wurden.
 pub fn verlinke(verzeichnis: &Verzeichnis, setzungen: &[Setzung]) -> Ergebnis<usize> {
-    aendere(verzeichnis, setzungen, |text, s| {
-        (text.get(s.start..s.ende) == Some(s.text.as_str())).then(|| {
-            let mut neu = text.to_string();
-            neu.replace_range(s.start..s.ende, &format!("[{}](artikel:{})", s.text, s.ziel));
-            neu
-        })
-    })
+    verlinke_mit_wechsel(verzeichnis, setzungen).map(|g| g.anzahl)
+}
+
+/// Ein Absatz vor und nach dem Setzen von Verweisen (0.6.11). Damit lässt
+/// sich das Setzen Zeichen für Zeichen zurücknehmen und wiederholen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Absatzwechsel {
+    pub artikel: String,
+    pub absatz: usize,
+    pub vorher: String,
+    pub nachher: String,
+    /// Wie viele Verweise dabei gesetzt wurden.
+    pub stellen: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gesetzt {
+    pub anzahl: usize,
+    pub wechsel: Vec<Absatzwechsel>,
+}
+
+/// Wie [`verlinke`], und dazu jeder geänderte Absatz vorher und nachher.
+pub fn verlinke_mit_wechsel(verzeichnis: &Verzeichnis, setzungen: &[Setzung]) -> Ergebnis<Gesetzt> {
+    let mut wechsel: Vec<Absatzwechsel> = Vec::new();
+    let anzahl = aendere(
+        verzeichnis,
+        setzungen,
+        |text, s| {
+            (text.get(s.start..s.ende) == Some(s.text.as_str())).then(|| {
+                let mut neu = text.to_string();
+                neu.replace_range(s.start..s.ende, &format!("[{}](artikel:{})", s.text, s.ziel));
+                neu
+            })
+        },
+        |s, vorher, nachher| match wechsel.iter_mut().find(|w| w.artikel == s.artikel && w.absatz == s.absatz) {
+            Some(w) => {
+                w.nachher = nachher.to_string();
+                w.stellen += 1;
+            }
+            None => wechsel.push(Absatzwechsel { artikel: s.artikel.clone(), absatz: s.absatz, vorher: vorher.to_string(), nachher: nachher.to_string(), stellen: 1 }),
+        },
+    )?;
+    Ok(Gesetzt { anzahl, wechsel })
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Gewechselt {
+    /// Verweise, die zurückgenommen oder wieder gesetzt sind.
+    pub stellen: usize,
+    /// Verweise in Absätzen, die sich inzwischen geändert haben. Die bleiben, wie sie sind.
+    pub ausgelassen: usize,
+}
+
+/// Nimmt gesetzte Verweise zurück (`zurueck`) oder setzt sie wieder. Ein
+/// Absatz wird nur angefasst, wenn er genau so dasteht wie erwartet; hat ihn
+/// inzwischen jemand geändert, bleibt er.
+pub fn wechsle_absaetze(verzeichnis: &Verzeichnis, wechsel: &[Absatzwechsel], zurueck: bool) -> Ergebnis<Gewechselt> {
+    let mut je_artikel: BTreeMap<&str, Vec<&Absatzwechsel>> = BTreeMap::new();
+    for w in wechsel {
+        je_artikel.entry(w.artikel.as_str()).or_default().push(w);
+    }
+    let mut aus = Gewechselt::default();
+    for (kennung, liste) in je_artikel {
+        let datei = Kennung::parse(kennung).ok().and_then(|k| verzeichnis.datei(&k));
+        let Some(mut artikel) = datei.as_ref().and_then(|d| Artikel::lies_datei(d).ok()) else {
+            aus.ausgelassen += liste.iter().map(|w| w.stellen).sum::<usize>();
+            continue;
+        };
+        let mut geaendert = false;
+        for w in liste {
+            let (von, nach) = if zurueck { (&w.nachher, &w.vorher) } else { (&w.vorher, &w.nachher) };
+            // Am gewohnten Platz, oder dort, wohin der Absatz inzwischen gerückt ist.
+            let hier = artikel.absaetze.get(w.absatz).is_some_and(|a| a.text == *von);
+            let orte: Vec<usize> = artikel.absaetze.iter().enumerate().filter(|(_, a)| a.text == *von).map(|(i, _)| i).collect();
+            let ziel = if hier { Some(w.absatz) } else if orte.len() == 1 { Some(orte[0]) } else { None };
+            match ziel {
+                Some(i) => {
+                    artikel.absaetze[i].text = nach.clone();
+                    aus.stellen += w.stellen;
+                    geaendert = true;
+                }
+                // Steht schon da, was dastehen soll, ist nichts zu tun und nichts ausgelassen.
+                None if artikel.absaetze.iter().any(|a| a.text == *nach) => {}
+                None => aus.ausgelassen += w.stellen,
+            }
+        }
+        if let (true, Some(d)) = (geaendert, &datei) {
+            artikel.speichere_datei(d)?;
+        }
+    }
+    Ok(aus)
 }
 
 /// Nimmt gesetzte Verweise wieder heraus; der Text bleibt.
 pub fn entlinke(verzeichnis: &Verzeichnis, setzungen: &[Setzung]) -> Ergebnis<usize> {
-    aendere(verzeichnis, setzungen, |text, s| {
-        let verweis = format!("[{}](artikel:{})", s.text, s.ziel);
-        text.get(s.start..).and_then(|rest| rest.find(&verweis)).map(|p| {
-            let mut neu = text.to_string();
-            neu.replace_range(s.start + p..s.start + p + verweis.len(), &s.text);
-            neu
-        })
-    })
+    aendere(
+        verzeichnis,
+        setzungen,
+        |text, s| {
+            let verweis = format!("[{}](artikel:{})", s.text, s.ziel);
+            // Davor gesetzte Verweise haben den Text verlängert: Die alte Stelle
+            // kann mitten in einem Zeichen liegen, etwa in einem Umlaut (0.6.11).
+            let ab = (0..=s.start.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+            text[ab..].find(&verweis).map(|p| {
+                let mut neu = text.to_string();
+                neu.replace_range(ab + p..ab + p + verweis.len(), &s.text);
+                neu
+            })
+        },
+        |_, _, _| {},
+    )
 }
 
-fn aendere(verzeichnis: &Verzeichnis, setzungen: &[Setzung], aendern: impl Fn(&str, &Setzung) -> Option<String>) -> Ergebnis<usize> {
+fn aendere(verzeichnis: &Verzeichnis, setzungen: &[Setzung], aendern: impl Fn(&str, &Setzung) -> Option<String>, mut merke: impl FnMut(&Setzung, &str, &str)) -> Ergebnis<usize> {
     let mut je_artikel: BTreeMap<&str, Vec<&Setzung>> = BTreeMap::new();
     for s in setzungen {
         je_artikel.entry(s.artikel.as_str()).or_default().push(s);
@@ -485,6 +609,7 @@ fn aendere(verzeichnis: &Verzeichnis, setzungen: &[Setzung], aendern: impl Fn(&s
         for s in liste {
             let Some(absatz) = artikel.absaetze.get_mut(s.absatz) else { continue };
             if let Some(neu) = aendern(&absatz.text, s) {
+                merke(s, &absatz.text, &neu);
                 absatz.text = neu;
                 anzahl += 1;
                 geaendert = true;

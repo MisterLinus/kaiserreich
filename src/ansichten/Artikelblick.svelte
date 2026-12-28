@@ -42,7 +42,7 @@
     e.preventDefault();
     if (link.dataset.artikel) {
       if (!link.classList.contains("fehlt") && !link.classList.contains("im-papierkorb")) seitenblick.zeige(`${bereich}/${link.dataset.artikel}`);
-    } else if (link.dataset.extern) oeffneAdresse(link.getAttribute("href") ?? "").catch((f) => z.melde(fehlertext(f)));
+    } else if (link.dataset.extern) oeffneAdresse(link.getAttribute("href") ?? "").catch((f) => z.melde(fehlertext(f), null, "fehler"));
   }
 </script>
 

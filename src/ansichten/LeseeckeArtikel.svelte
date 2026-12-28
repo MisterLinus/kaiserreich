@@ -1,3 +1,16 @@
+<script lang="ts" module>
+  const OFFEN = "kaiserreich.leseecke-im-lesemodus";
+  /** Ob sie im Lesemodus aufgeklappt ist. Das gilt für jeden Artikel, auch nach dem Neustart. */
+  const lesemodus = $state({ offen: liesOffen() });
+  function liesOffen() {
+    try {
+      return globalThis.localStorage?.getItem(OFFEN) === "ja";
+    } catch {
+      return false;
+    }
+  }
+</script>
+
 <script lang="ts">
   // „Meine Lese-Ecke“ unter einem Artikel: Ordner, Spitznamen und die
   // eigenen Notizen. Alles gehört dem Nutzer und liegt getrennt vom Artikel. Jede
@@ -13,7 +26,7 @@
   import { holeZustand } from "../lib/zustand.svelte";
 
   /** `frueher`: Kennungen von Artikeln, die in diesem aufgegangen sind. */
-  let { bereich, kennung, frueher = [], titel }: { bereich: string; kennung: string; frueher?: string[]; titel: string } = $props();
+  let { bereich, kennung, frueher = [], titel, knapp = false }: { bereich: string; kennung: string; frueher?: string[]; titel: string; knapp?: boolean } = $props();
   const z = holeZustand();
 
   $effect(() => {
@@ -57,6 +70,17 @@
     void aendere("Spitznamen geändert", (e) => ({ ...e, spitznamen: { ...(e.spitznamen ?? {}), [kennung]: namen } }));
   }
 
+  // Im Lesemodus nur eine Zeile (0.6.17). Eine angefangene Notiz hält sie offen.
+  const zu = $derived(knapp && !lesemodus.offen && !feld.offen);
+  function klappe() {
+    lesemodus.offen = zu;
+    try {
+      localStorage.setItem(OFFEN, lesemodus.offen ? "ja" : "nein");
+    } catch {
+      // Ohne Speicher gilt es bis zum Neustart.
+    }
+  }
+
   let schreibkasten = $state<HTMLTextAreaElement | null>(null);
   function oeffne(id: string) {
     const n = notizen.find((x) => x.id === id);
@@ -73,8 +97,13 @@
   }
 </script>
 
-<section class="lesecke" aria-labelledby="lesecke-titel">
-  <h2 id="lesecke-titel"><Zeichen name="buch" /> Meine Lese-Ecke</h2>
+<section class="lesecke" class:zu aria-labelledby="lesecke-titel">
+  <h2 id="lesecke-titel">
+    {#if knapp}
+      <button type="button" class="klappe" aria-expanded={!zu} disabled={!!feld.offen} title={feld.offen ? "Erst die angefangene Notiz speichern oder abbrechen" : undefined} onclick={klappe}><Zeichen name="buch" /> Meine Lese-Ecke{#if zu && notizen.length}<span class="leise klein">{notizen.length === 1 ? "1 Notiz" : `${notizen.length} Notizen`}</span>{/if}<span aria-hidden="true">{zu ? "▸" : "▾"}</span></button>
+    {:else}<Zeichen name="buch" /> Meine Lese-Ecke{/if}
+  </h2>
+  {#if !zu}
   <p class="leise klein">Nur für dich. Kein Import ändert etwas daran; mit der persönlichen Cloud ist sie auf all deinen Geräten gleich.</p>
 
   <div class="feld">
@@ -134,6 +163,7 @@
       {/each}
     </ul>
   </div>
+  {/if}
 </section>
 
 <style>
@@ -146,6 +176,29 @@
     border: var(--rahmen) dashed var(--rand);
     border-radius: var(--ecke-2);
     background: var(--flaeche-1);
+    font-size: var(--text-normal);
+  }
+  .lesecke.zu {
+    padding: var(--abstand-1) var(--abstand-3);
+  }
+  .klappe {
+    display: flex;
+    gap: var(--abstand-2);
+    align-items: center;
+    width: 100%;
+    min-height: var(--ziel);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .klappe:disabled {
+    cursor: default;
+  }
+  .zu .klappe {
     font-size: var(--text-normal);
   }
   h2 {

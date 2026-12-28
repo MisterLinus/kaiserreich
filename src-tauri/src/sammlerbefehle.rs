@@ -224,6 +224,14 @@ pub(crate) fn gleiche_ab(zustand: &Zustand) -> Result<(), Fehler> {
 /// er sich nicht öffnen ließ.
 pub(crate) type Kontostand = (String, String, Option<sammler::Zaehlerstand>);
 
+/// Die Jahre eines Kontos, das neueste zuerst, für die Seite „Spieler“ (0.6.13).
+pub(crate) fn jahre_von(daten: &Datenordner, konto: &str) -> Result<Vec<Jahreswerte>, Fehler> {
+    let Some(zugang) = daten.dienstzugang()? else { return Ok(vec![]) };
+    let (alle, _) = alle_staende(daten, &Fern::neu(&zugang.adresse), &zugang)?;
+    let stand = alle.into_iter().find(|(k, _, _)| k == konto).and_then(|(_, _, z)| z).unwrap_or_default();
+    Ok(stand.jahre().into_iter().rev().map(|j| stand.jahr(&j).werte(&j, 0)).collect())
+}
+
 /// Alle Stände, die beim Dienst liegen, geöffnet mit den Kontoschlüsseln
 /// dieses Datenordners, und der Schalter.
 pub(crate) fn alle_staende(daten: &Datenordner, fern: &Fern, zugang: &Dienstzugang) -> Result<(Vec<Kontostand>, bool), Fehler> {
@@ -271,6 +279,8 @@ fn blick(app: &AppHandle) {
         let ergebnis = gleiche_ab(&zustand);
         // Ohne Rätsel oder bei einem älteren Server gibt es hier nichts zu melden.
         let _ = crate::raetselbefehle::sende_offene(&zustand);
+        // Auch das nur nebenbei: Klappt es heute nicht, holt es der nächste Tag nach.
+        let _ = crate::raetselbefehle::hebe_ergebnisse_auf(&zustand);
         sperre(&zustand.sammler).problem = ergebnis.err().map(|f| f.to_string());
     }
 }

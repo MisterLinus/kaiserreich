@@ -17,6 +17,7 @@
 //! holt die App ihn neu. Wegwerfen geht immer in den Papierkorb.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,11 +29,13 @@ use crate::cloud::Wer;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::geraete::{Wache, aus_hex};
+use crate::kampagne::{self, Kampagnenordner, Sicht};
 use crate::kennung::Kennung;
 use crate::krypto::{self, Schluessel};
 use crate::papierkorb;
 use crate::regelwerk::{Regelordner, Regelwerk};
 use crate::schutz::hex;
+use crate::spielerwelt::{self, Blick, Weltordner, Weltsicht};
 
 /// Unter diesem Namen liegen beim Dienst die Regeln eines Kontos.
 pub const REGELN: &str = "regeln";
@@ -73,6 +76,11 @@ pub trait Fach {
     fn schreibe(&self, name: &str, basis: u64, daten: Option<&str>) -> Ergebnis<Option<u64>>;
     fn hole_bild(&self, name: &str, bild: &str) -> Ergebnis<Option<String>>;
     fn schreibe_bild(&self, name: &str, bild: &str, daten: &str) -> Ergebnis<()>;
+    /// Räumt alle Bilder weg, die hier nicht genannt sind (0.6.10). Falsch,
+    /// wenn es nicht ging; dann bleibt alles liegen.
+    fn behalte(&self, _name: &str, _fassung: u64, _bilder: &BTreeSet<String>) -> Ergebnis<bool> {
+        Ok(false)
+    }
 }
 
 // ---------- Was dieses Gerät zuletzt mit dem Dienst gemeinsam hatte ----------
@@ -132,7 +140,7 @@ impl Datenordner {
 // ---------- Verdecktes ----------
 
 /// Entfernt Verdecktes, das keine eigene Zeile ist, etwa in einer Begrenzung.
-fn ohne_inneres(w: &mut Value) {
+pub(crate) fn ohne_inneres(w: &mut Value) {
     match w {
         Value::Array(l) => {
             l.retain(|x| !ist_verdeckt(x));
@@ -197,8 +205,9 @@ pub fn fuer_spieler(b: &Bogen, dort: Option<&Bogen>) -> Bogen {
 }
 
 /// Nimmt an, was von einem Spieler kam. Verdecktes bleibt, wie es hier ist,
-/// und der Bogen gehört weiter dem Konto.
-fn nimm_an(hier: Option<&Bogen>, dort: &Bogen, konto: &str, s: Schreiber, jetzt: i64) -> Ergebnis<Bogen> {
+/// und der Bogen gehört weiter dem Konto. `stand` gilt, wenn es ihn hier nicht
+/// (mehr) gibt.
+fn nimm_an(hier: Option<&Bogen>, dort: &Bogen, konto: &str, stand: &str, s: Schreiber, jetzt: i64) -> Ergebnis<Bogen> {
     let mut dort = dort.clone();
     dort.freigaben.clear();
     dort.leitung.clear();
@@ -239,6 +248,7 @@ fn nimm_an(hier: Option<&Bogen>, dort: &Bogen, konto: &str, s: Schreiber, jetzt:
                 .iter()
                 .map(|l| format!("seiten/={}", l.id))
                 .chain(h.wurfbuch.iter().map(|w| format!("wurfbuch/={}", w.id)))
+                .chain((dort.zustand != h.zustand).then(|| "zustand".to_string()))
                 .filter(|ort| !liegt_in(ort, &geheim))
                 .collect();
             if !fest.is_empty() {
@@ -263,9 +273,14 @@ fn nimm_an(hier: Option<&Bogen>, dort: &Bogen, konto: &str, s: Schreiber, jetzt:
             neu
         }
     };
-    if neu.besitzer != konto {
+    // Ob er gefallen ist, sagt nur die Spielleitung (0.6.13).
+    let stand = hier.map_or(stand, |h| h.zustand.as_str());
+    // Und ein Charakter bittet höchstens um einen Platz.
+    if neu.besitzer != konto || neu.zustand != stand || neu.kampagnen.len() > 1 {
         let vorher = neu.clone();
         neu.besitzer = konto.into();
+        neu.zustand = stand.into();
+        neu.kampagnen.truncate(1);
         vermerke(Some(&vorher), &mut neu, s, jetzt);
     }
     Ok(neu)
@@ -304,6 +319,11 @@ fn ohne_orte(b: &Bogen, orte: &BTreeSet<String>) -> Ergebnis<Bogen> {
 /// außer die Spielleitung hat sie einem seiner Charaktere gegeben. Was er
 /// selbst in seinen Bogen schreibt, öffnet ihm nichts.
 pub fn regeln_fuer(r: &Regelwerk, seine: &[Bogen], sieht: &dyn Fn(&str) -> bool) -> Regelwerk {
+    regeln_mit(r, seine, &BTreeSet::new(), sieht)
+}
+
+/// Wie [`regeln_fuer`], dazu was seine Kampagnen freigeben (0.6.8).
+fn regeln_mit(r: &Regelwerk, seine: &[Bogen], frei: &BTreeSet<String>, sieht: &dyn Fn(&str) -> bool) -> Regelwerk {
     let mut gegeben: BTreeSet<String> = seine
         .iter()
         .flat_map(|b| {
@@ -311,6 +331,7 @@ pub fn regeln_fuer(r: &Regelwerk, seine: &[Bogen], sieht: &dyn Fn(&str) -> bool)
             b.freigaben.iter().map(|f| f.id.clone()).filter(move |id| steht.contains(id))
         })
         .collect();
+    gegeben.extend(frei.iter().cloned());
     // Bringt das Gegebene einen eigenen Vorrat mit, gehört der dazu (0.6.7).
     let mit: Vec<String> = r.eintraege.iter().filter(|e| gegeben.contains(&e.id)).flat_map(|e| &e.wirkungen).filter(|w| r.eintrag(&w.ziel).is_some_and(|z| z.liste == "vorrat")).map(|w| w.ziel.clone()).collect();
     gegeben.extend(mit);
@@ -395,7 +416,7 @@ pub(crate) fn behalte(ids: &[String], b: &mut Bogen) {
 }
 
 /// Die Einträge der Regeln, auf die ein Bogen verweist.
-fn kennungen_in(b: &Bogen) -> BTreeSet<String> {
+pub(crate) fn kennungen_in(b: &Bogen) -> BTreeSet<String> {
     fn nimm(w: &Value, aus: &mut BTreeSet<String>) {
         match w {
             // Freie Wahlen heißen etwa `vorteil:klettern`.
@@ -420,6 +441,83 @@ fn kennungen_in(b: &Bogen) -> BTreeSet<String> {
     aus
 }
 
+/// Alles, was neben den eigenen Bögen zu einem Konto reist.
+struct Paket {
+    regeln: Regelwerk,
+    kampagnen: Vec<Sicht>,
+    welt: Weltsicht,
+    weltdateien: BTreeMap<String, Vec<u8>>,
+}
+
+/// Was dieses Konto von Regeln, Kampagnen und Mitspielern bekommt. `None`,
+/// solange es keine Regeln gibt. Schreibt nichts.
+fn paket(daten: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, todestag: &dyn Fn(&str) -> String) -> Ergebnis<Option<Paket>> {
+    let r = Regelordner::neu(daten)?.lies()?;
+    if r.eintraege.is_empty() {
+        return Ok(None);
+    }
+    let seine: Vec<Bogen> = Bogenordner::neu(daten)?.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.besitzer == konto.als_str()).collect();
+    let kampagnen = Kampagnenordner::neu(daten)?.sichten(konto.als_str(), &r, sieht)?;
+    let frei = kampagnen.iter().flat_map(|k| k.freigaben.iter().cloned()).collect();
+    let mut soll = regeln_mit(&r, &seine, &frei, sieht);
+    kampagne::lege_bei(&mut soll, &kampagnen);
+    // Friedhöfe und Profile aller Spieler, wie er sie sehen darf (0.6.13).
+    let boegen: Vec<Bogen> = Bogenordner::neu(daten)?.alle().into_iter().filter_map(|g| g.ergebnis.ok()).collect();
+    let (welt, weltdateien) = Weltordner::neu(daten)?.sicht_mit_dateien(&Blick { konto: konto.als_str(), sieht: sieht, todestag: todestag }, &spielerwelt::konten(daten)?, &boegen, &r)?;
+    spielerwelt::lege_bei(&mut soll, &welt);
+    Ok(Some(Paket { regeln: soll, kampagnen, welt, weltdateien }))
+}
+
+/// Wo eine Datei liegt, die eine Kampagne in dieser Sicht nennt.
+fn kampagnendatei(ordner: &Kampagnenordner, boegen: &Bogenordner, k: &Sicht, name: &str) -> Option<PathBuf> {
+    let von = |p: &kampagne::Person| (p.bild == name).then(|| boegen.bildpfad(&Kennung::parse(&p.bogen).ok()?, name)).flatten();
+    ordner.dateipfad(&Kennung::parse(&k.id).ok()?, name).or_else(|| k.plaetze.iter().filter_map(|p| p.person.as_ref()).find_map(von)).or_else(|| {
+        // Ein Bild aus einem Blog liegt bei dem Bogen, in dem der Beitrag steht.
+        let b = k.blogs.iter().flat_map(|b| &b.beitraege).find(|b| b.bilder.iter().any(|x| x == name))?;
+        boegen.bildpfad(&Kennung::parse(&b.bogen).ok()?, name)
+    })
+}
+
+/// „Ansehen als …“ (0.6.13): baut in einem leeren Datenordner auf, was dieses
+/// Konto auf seinem Gerät hätte. Es ist derselbe Inhalt, der auch zu ihm
+/// reist, aus denselben Funktionen; Verborgenes kommt also gar nicht erst
+/// dorthin. Am echten Datenordner ändert das nichts.
+pub fn baue_ansicht(quelle: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, todestag: &dyn Fn(&str) -> String, ziel: &Datenordner) -> Ergebnis<()> {
+    let (dort, hier) = (Bogenordner::neu(quelle)?, Bogenordner::neu(ziel)?);
+    for b in dort.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.besitzer == konto.als_str()) {
+        let b = fuer_spieler(&mit_sicht(&b, sieht).unwrap_or(b), None);
+        bogen::schreibe_verschluesselt(ziel, &hier.pfad(&b.id), &b.als_text())?;
+        for name in bildnamen(&b) {
+            if let Some(pfad) = dort.bildpfad(&b.id, &name) {
+                hier.schreibe_bild(&b.id, &name, &ablage::lies_bytes(&pfad)?)?;
+            }
+        }
+    }
+    let Some(p) = paket(quelle, konto, sieht, todestag)? else { return Ok(()) };
+    bogen::schreibe_verschluesselt(ziel, &Regelordner::neu(ziel)?.pfad(), &p.regeln.text())?;
+    let (ordner, neu) = (Kampagnenordner::neu(quelle)?, Kampagnenordner::neu(ziel)?);
+    for k in &p.kampagnen {
+        let Ok(id) = Kennung::parse(&k.id) else { continue };
+        for name in k.dateien().into_iter().filter(|n| kampagne::kurzname(n).is_some()) {
+            if let Some(pfad) = kampagnendatei(&ordner, &dort, k, &name) {
+                neu.schreibe_datei(&id, &name, &ablage::lies_bytes(&pfad)?)?;
+            }
+        }
+        for a in &k.ablage {
+            if let Some(pfad) = ordner.dateipfad(&id, &a.datei) {
+                neu.schreibe_datei(&id, &a.datei, &ablage::lies_bytes(&pfad)?)?;
+            }
+        }
+    }
+    let welt = Weltordner::neu(ziel)?;
+    for a in &p.welt.dateien {
+        if let Some(bytes) = p.weltdateien.get(&a.name) {
+            welt.schreibe_reisedatei(&a.name, bytes)?;
+        }
+    }
+    Ok(())
+}
+
 // ---------- Der Abgleich ----------
 
 fn kaputt(grund: &str) -> Fehler {
@@ -439,6 +537,8 @@ pub struct Reise<'a> {
     /// Ob dieses Konto einen Wikiartikel sieht, als `Arbeitsbereich/Kennung`
     /// (0.6.5). Beim Spieler fragt niemand danach.
     pub sieht: &'a dyn Fn(&str) -> bool,
+    /// Das Todesdatum aus einem Artikel, wie dieses Konto ihn sieht (0.6.13).
+    pub todestag: &'a dyn Fn(&str) -> String,
 }
 
 /// Was ein Abgleich getan hat.
@@ -448,6 +548,8 @@ pub struct Ergebnisse {
     pub hier: BTreeSet<String>,
     pub hochgeladen: usize,
     pub regeln: bool,
+    /// Plätze in Kampagnen wurden vergeben oder frei (0.6.8).
+    pub kampagnen: bool,
     /// Was sich nicht abgleichen ließ, je Bogen ein Satz. Die übrigen gehen weiter.
     pub probleme: BTreeMap<String, String>,
 }
@@ -462,8 +564,8 @@ fn pruefwert(text: &str) -> String {
     hex(&Sha256::digest(text.as_bytes()))
 }
 
-fn bildnamen(b: &Bogen) -> BTreeSet<String> {
-    [&b.bild].into_iter().chain(b.gegenstaende.iter().map(|g| &g.bild)).chain(b.begleiter.iter().map(|x| &x.bild)).filter(|n| !n.is_empty()).cloned().collect()
+pub(crate) fn bildnamen(b: &Bogen) -> BTreeSet<String> {
+    [&b.bild].into_iter().chain(b.gegenstaende.iter().map(|g| &g.bild)).chain(b.begleiter.iter().map(|x| &x.bild)).chain(b.blog.iter().flat_map(|x| &x.bilder).map(|x| &x.id)).filter(|n| !n.is_empty()).cloned().collect()
 }
 
 /// Fehler, nach denen es bei keinem Bogen weitergeht.
@@ -531,6 +633,13 @@ impl Reise<'_> {
         if ordner.pfad(id).is_file() { ordner.lies(id).map(Some) } else { Ok(None) }
     }
 
+    /// Steht zu diesem Bogen ein Grab, bleibt der Charakter gefallen, auch wenn
+    /// sein Bogen hier fehlt und ihn der Spieler neu hochlädt.
+    fn stand_am_grab(&self, id: &Kennung) -> Ergebnis<String> {
+        let grab = Weltordner::neu(self.daten)?.lies()?.akten.into_iter().find(|a| a.bogen == id.als_str() && a.stand == spielerwelt::GEFALLEN);
+        Ok(grab.map(|a| a.stand).unwrap_or_default())
+    }
+
     fn ist_weggeworfen(&self, id: &Kennung) -> Ergebnis<bool> {
         let herkunft = format!("{}/{}", bogen::ORDNER, id.als_str());
         Ok(self.daten.bogenbasis()?.weggeworfen.contains(id.als_str())
@@ -594,6 +703,11 @@ impl Reise<'_> {
                         None => Ok(true),
                     };
                 }
+                // Wer gefallen oder im Ruhestand ist, gehört ins Archiv. Wirft ihn
+                // der Spieler weg, kommt er wieder.
+                if self.spielleitung && !z.spielleitung && !fremd && lokal.as_ref().is_some_and(|b| !b.zustand.is_empty()) {
+                    return self.lade_hoch(ordner, id, z.fassung, None, Gemeinsam::default(), aus);
+                }
                 let wartet = self.spielleitung && z.spielleitung && lokal.is_some() && !fremd;
                 self.wache.unter(|| {
                     if lokal.is_some() && !fremd && !wartet {
@@ -650,7 +764,7 @@ impl Reise<'_> {
                 if hier.as_ref().is_some_and(|h| h.besitzer != self.konto.als_str()) {
                     return Ok((None, false));
                 }
-                nimm_an(hier.as_ref(), d, self.konto.als_str(), self.schreiber(), jetzt)?
+                nimm_an(hier.as_ref(), d, self.konto.als_str(), &self.stand_am_grab(id)?, self.schreiber(), jetzt)?
             } else {
                 match &hier {
                     Some(h) => bogen::vereine(h, d)?,
@@ -715,22 +829,41 @@ impl Reise<'_> {
     // ---------- Regeln ----------
 
     fn sende_regeln(&self, zeile: Option<&Zeile>) -> Ergebnis<bool> {
-        let r = Regelordner::neu(self.daten)?.lies()?;
-        if r.eintraege.is_empty() {
-            return Ok(false);
-        }
-        let seine: Vec<Bogen> = Bogenordner::neu(self.daten)?.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.besitzer == self.konto.als_str()).collect();
-        let soll = regeln_fuer(&r, &seine, self.sieht);
-        let (text, basis) = (soll.text(), self.gemeinsam(REGELN)?);
-        let pruef = pruefwert(&text);
+        let Some(Paket { regeln: mut soll, mut kampagnen, welt, weltdateien }) = paket(self.daten, self.konto, self.sieht, self.todestag)? else { return Ok(false) };
+        let basis = self.gemeinsam(REGELN)?;
+        let mut pruef = pruefwert(&soll.text());
         let mut fassung = zeile.map_or(0, |z| z.fassung);
         if zeile.is_some() && basis.fassung == fassung && basis.pruef == pruef {
+            self.sende_dateien(&kampagnen, &welt, &weltdateien, basis)?;
             return Ok(false);
         }
         let dort = match zeile {
             Some(_) => self.fach.hole(REGELN)?.and_then(|s| self.oeffne(REGELN, &s.daten)).and_then(|k| Regelwerk::aus_bytes(&k, &Regelordner::neu(self.daten).ok()?.pfad()).ok()),
             None => None,
         };
+        // Was sich hier gerade nicht lesen lässt, hat niemand zurückgezogen: Davon
+        // behält der Spieler seinen letzten Stand (0.6.15). Alles andere reist wie
+        // sonst, auch was ihm jemand entzogen hat.
+        let mut behalten = vec![];
+        if let Some(d) = &dort {
+            for alt in Kampagnenordner::neu(self.daten)?.unlesbar_statt_zurueckgezogen(kampagne::beigelegt(d))? {
+                behalten.push(format!("„{}“", alt.name));
+                // Freigegebenes, das er nur über diese Kampagne oder diesen Bogen kennt.
+                let ganz = Regelordner::neu(self.daten)?.lies()?;
+                let fehlt: Vec<_> = d.eintraege.iter().filter(|e| soll.eintrag(&e.id).is_none() && ganz.eintrag(&e.id).is_some_and(|x| !x.verdeckt)).cloned().collect();
+                soll.eintraege.extend(fehlt);
+                match kampagnen.iter_mut().find(|k| k.id == alt.id) {
+                    Some(k) => *k = alt,
+                    None => kampagnen.push(alt),
+                }
+            }
+        }
+        if !behalten.is_empty() {
+            kampagne::lege_bei(&mut soll, &kampagnen);
+            // Nie als erledigt merken: Der nächste Abgleich sieht wieder nach.
+            pruef.clear();
+        }
+        let text = soll.text();
         let am = |r: &Regelwerk| r.fassung().map_or(0, |f| f.am);
         // Ein anderes Gerät der Spielleitung kennt schon neuere Regeln.
         if dort.as_ref().is_some_and(|d| am(d) > am(&soll)) {
@@ -742,7 +875,141 @@ impl Reise<'_> {
             let Some(f) = self.fach.schreibe(REGELN, fassung, Some(&self.schliesse(REGELN, text.as_bytes())))? else { return Ok(false) };
             fassung = f;
         }
-        self.wache.unter(|| self.merke(REGELN, Gemeinsam { fassung, pruef, ..Default::default() }))??;
+        // Lässt sich nicht öffnen, was dort liegt, gilt das auch für die Bilder.
+        let bilder = if dort.is_some() { basis.bilder } else { BTreeSet::new() };
+        let g = Gemeinsam { fassung, pruef, bilder, ..Default::default() };
+        self.wache.unter(|| self.merke(REGELN, g.clone()))??;
+        self.sende_dateien(&kampagnen, &welt, &weltdateien, g)?;
+        if !behalten.is_empty() {
+            return Err(kaputt(&format!("In {} lässt sich gerade eine Datei nicht lesen. Dieser Spieler behält davon seinen letzten Stand. Alles andere ist bei ihm angekommen.", behalten.join(" und "))));
+        }
+        Ok(neu)
+    }
+
+    /// Bilder und Schriften der Kampagnen, dazu die Bilder der Mitspieler.
+    /// Sie liegen beim Dienst neben den Regeln dieses Kontos.
+    fn sende_dateien(&self, kampagnen: &[Sicht], welt: &Weltsicht, weltdateien: &BTreeMap<String, Vec<u8>>, basis: Gemeinsam) -> Ergebnis<()> {
+        let mut g = basis.clone();
+        let mut fehler = None;
+        let (ordner, boegen) = (Kampagnenordner::neu(self.daten)?, Bogenordner::neu(self.daten)?);
+        // Was niemand mehr nennt, geht zuerst vom Server (0.6.10, zuerst seit
+        // 0.6.15): Sonst hielte Altes den Platz besetzt, den Neues braucht. Der
+        // Dienst räumt nur, wenn dort noch genau diese Fassung liegt.
+        let soll: BTreeSet<String> = kampagnen
+            .iter()
+            .flat_map(|k| {
+                let stuecke = k.ablage.iter().filter_map(|a| kampagne::ablagename(&a.datei).map(|n| (n, a.groesse))).flat_map(|(n, g)| (0..kampagne::stuecke(g)).map(move |i| format!("{n}-{i}")));
+                k.dateien().iter().filter_map(|n| kampagne::kurzname(n)).map(String::from).chain(stuecke).collect::<Vec<_>>()
+            })
+            .chain(welt.dateien.iter().flat_map(|a| a.stuecke()))
+            .collect();
+        if g.bilder.iter().any(|b| !soll.contains(b)) && self.fach.behalte(REGELN, g.fassung, &soll)? {
+            g.bilder.retain(|b| soll.contains(b));
+        }
+        for k in kampagnen {
+            for name in k.dateien() {
+                let Some(kurz) = kampagne::kurzname(&name).filter(|kurz| !g.bilder.contains(*kurz)) else { continue };
+                let Some(pfad) = kampagnendatei(&ordner, &boegen, k, &name) else { continue };
+                self.wache.pruefe()?;
+                self.fach.schreibe_bild(REGELN, kurz, &self.schliesse(&format!("{REGELN}/{kurz}"), &ablage::lies_bytes(&pfad)?))?;
+                g.bilder.insert(kurz.into());
+            }
+        }
+        // Bilder und feste Fassungen der Spielerwelt (0.6.13).
+        'welt: for a in &welt.dateien {
+            let Some(bytes) = weltdateien.get(&a.name) else { continue };
+            for (name, teil) in a.stuecke().into_iter().zip(bytes.chunks(kampagne::STUECK)) {
+                if g.bilder.contains(&name) {
+                    continue;
+                }
+                self.wache.pruefe()?;
+                match self.fach.schreibe_bild(REGELN, &name, &self.schliesse(&format!("{REGELN}/{name}"), teil)) {
+                    Ok(()) => drop(g.bilder.insert(name)),
+                    Err(f) if haelt_auf(&f) => return Err(f),
+                    // Passt eins nicht mehr, gilt trotzdem, was schon oben ist.
+                    Err(f) => {
+                        fehler = Some(f);
+                        break 'welt;
+                    }
+                }
+            }
+        }
+        // Zuletzt der Kampagnenordner, in Stücken (0.6.9). Passt etwas nicht
+        // mehr auf den Server, ist alles andere trotzdem angekommen.
+        'alle: for k in kampagnen {
+            let Ok(id) = Kennung::parse(&k.id) else { continue };
+            for a in &k.ablage {
+                let Some((kurz, pfad)) = kampagne::ablagename(&a.datei).zip(ordner.dateipfad(&id, &a.datei)) else { continue };
+                let offen = |i: usize, g: &Gemeinsam| !g.bilder.contains(&format!("{kurz}-{i}"));
+                if (0..kampagne::stuecke(a.groesse)).all(|i| !offen(i, &g)) {
+                    continue;
+                }
+                let bytes = ablage::lies_bytes(&pfad)?;
+                for (i, teil) in bytes.chunks(kampagne::STUECK).enumerate().filter(|(i, _)| offen(*i, &g)).collect::<Vec<_>>() {
+                    self.wache.pruefe()?;
+                    let name = format!("{kurz}-{i}");
+                    match self.fach.schreibe_bild(REGELN, &name, &self.schliesse(&format!("{REGELN}/{name}"), teil)) {
+                        Ok(()) => g.bilder.insert(name),
+                        Err(f) if haelt_auf(&f) => return Err(f),
+                        Err(f) => {
+                            fehler = Some(f);
+                            break 'alle;
+                        }
+                    };
+                }
+            }
+        }
+        if g != basis {
+            self.wache.unter(|| self.merke(REGELN, g))??;
+        }
+        fehler.map_or(Ok(()), Err)
+    }
+
+    /// Holt beim Spieler, was seinen Kampagnen noch fehlt.
+    fn hole_dateien(&self) -> Ergebnis<bool> {
+        let ordner = Kampagnenordner::neu(self.daten)?;
+        let mut neu = false;
+        let regeln = Regelordner::neu(self.daten)?.lies()?;
+        let sichten = kampagne::beigelegt(&regeln);
+        let (weltordner, welt) = (Weltordner::neu(self.daten)?, spielerwelt::beigelegt(&regeln));
+        let bleibt: BTreeSet<&str> = welt.dateien.iter().map(|a| a.name.as_str()).collect();
+        neu |= self.wache.unter(|| weltordner.raeume_reisedateien(&bleibt))?;
+        for a in welt.dateien.iter().filter(|a| weltordner.reisedatei(&a.name).is_none()) {
+            let mut ganz = vec![];
+            for name in a.stuecke() {
+                let Some(teil) = self.fach.hole_bild(REGELN, &name)?.and_then(|d| self.oeffne(&format!("{REGELN}/{name}"), &d)) else { break };
+                ganz.extend(teil);
+            }
+            if !ganz.is_empty() && ganz.len() == a.groesse {
+                neu |= self.wache.unter(|| weltordner.schreibe_reisedatei(&a.name, &ganz))?.is_ok();
+            }
+        }
+        for id in ordner.mit_dateien() {
+            let bleibt = sichten.iter().filter(|k| k.id == id.als_str()).flat_map(|k| &k.ablage).map(|a| a.datei.as_str()).collect();
+            neu |= self.wache.unter(|| ordner.raeume_ablage(&id, &bleibt))?;
+        }
+        for k in sichten {
+            let Ok(id) = Kennung::parse(&k.id) else { continue };
+            for name in k.dateien() {
+                let Some(kurz) = kampagne::kurzname(&name).filter(|_| ordner.dateipfad(&id, &name).is_none()) else { continue };
+                let Some(klar) = self.fach.hole_bild(REGELN, kurz)?.and_then(|d| self.oeffne(&format!("{REGELN}/{kurz}"), &d)) else { continue };
+                // Etwas, das weder Bild noch Schrift ist, legt die App nicht ab.
+                neu |= self.wache.unter(|| ordner.schreibe_datei(&id, &name, &klar))?.is_ok();
+            }
+            for a in &k.ablage {
+                let Some(kurz) = kampagne::ablagename(&a.datei).filter(|_| ordner.dateipfad(&id, &a.datei).is_none()) else { continue };
+                let mut ganz = vec![];
+                for i in 0..kampagne::stuecke(a.groesse) {
+                    let name = format!("{kurz}-{i}");
+                    let Some(teil) = self.fach.hole_bild(REGELN, &name)?.and_then(|d| self.oeffne(&format!("{REGELN}/{name}"), &d)) else { break };
+                    ganz.extend(teil);
+                }
+                // Erst wenn alle Stücke da sind.
+                if ganz.len() as i64 == a.groesse {
+                    neu |= self.wache.unter(|| ordner.schreibe_datei(&id, &a.datei, &ganz))?.is_ok();
+                }
+            }
+        }
         Ok(neu)
     }
 
@@ -750,7 +1017,7 @@ impl Reise<'_> {
         let Some(z) = zeile else { return Ok(false) };
         let ordner = Regelordner::neu(self.daten)?;
         if self.gemeinsam(REGELN)?.fassung == z.fassung && ordner.pfad().is_file() {
-            return Ok(false);
+            return self.hole_dateien();
         }
         let Some(stand) = self.fach.hole(REGELN)? else { return Ok(false) };
         let klar = self.oeffne(REGELN, &stand.daten).ok_or_else(|| kaputt("Die Regeln lassen sich hier noch nicht öffnen. Die Spielleitung muss sie erst neu schicken."))?;
@@ -759,6 +1026,7 @@ impl Reise<'_> {
             bogen::schreibe_verschluesselt(self.daten, &ordner.pfad(), &r.text())?;
             self.merke(REGELN, Gemeinsam { fassung: stand.fassung, ..Default::default() })
         })??;
+        self.hole_dateien()?;
         Ok(true)
     }
 }

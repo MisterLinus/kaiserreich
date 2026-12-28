@@ -2,7 +2,8 @@
   // Der Kampf (0.6.3): was der Charakter tun kann, nach Aktionsart sortiert,
   // mit Zählern und Häkchen. Runden, Schaden und Wirkung bleiben am Tisch.
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { beendeKampf, PUNKTE, schlafe, setzeVorrat } from "../../lib/faehigkeit";
+  import { beendeKampf, laufende, merkeEffekt, naechsteRunde, nimmEffekt, PUNKTE, rundeVon, schlafe, setzeEffekt, setzeVorrat, vorigeRunde } from "../../lib/faehigkeit";
+  import Textfeld from "../../design/Textfeld.svelte";
   import type { Kampf, Kampfaktion } from "../../lib/kern";
   import { AKTIONSARTEN } from "../../lib/regelwerk";
   import { standVon } from "../../lib/begleiter";
@@ -23,6 +24,17 @@
   // Was ein Begleiter tun kann, steht für sich, denn es kostet seine eigenen Punkte (0.6.7).
   const begleitung = $derived((kampf.begleitung ?? []).filter((x) => x.aktionen.length).map((x) => ({ ...x, staende: [...standVon(blatt.bogen!.begleiter!.find((y) => y.id === x.id)!), ...kampf.staende] })));
   const setze = (id: string, n: number, name: string) => blatt.aendere((b) => setzeVorrat(b, id, n), `${name} geändert`);
+  // Runden und laufende Effekte (0.6.11). Die App zählt mit, an den Werten ändert sie nichts.
+  const runde = $derived(rundeVon(blatt.bogen!));
+  const effekte = $derived(laufende(blatt.bogen!));
+  let neu = $state<{ name: string; runden: string } | null>(null);
+  const neuGut = $derived(!!neu?.name.trim() && Number.isInteger(Number(neu.runden)) && Number(neu.runden) > 0);
+  async function trageEin(e: SubmitEvent) {
+    e.preventDefault();
+    if (!neu || !neuGut) return;
+    const { name, runden } = neu;
+    if (await blatt.aendere((b) => merkeEffekt(b, name, Number(runden)), `Effekt „${name.trim()}“ gemerkt`)) neu = null;
+  }
 </script>
 
 <div class="kampf">
@@ -36,11 +48,48 @@
         <span class="abwehr">{#each kampf.abwehr as a (a.id)}<span>{a.name} <strong>{a.jetzt}</strong>{#if a.jetzt !== a.sonst}<span class="leise"> statt {a.sonst}</span>{/if}</span>{/each}</span>
       </Vorrat>
     {/if}
+    <div class="runde" role="group" aria-label="Runde">
+      <span class="rundenzahl" aria-live="polite">{runde ? `Runde ${runde}` : "Runden zählen"}</span>
+      <Knopf title="Was „pro Runde“ gilt, ist wieder frei, und jeder laufende Effekt hat eine Runde weniger." onclick={() => blatt.aendere(naechsteRunde, runde ? `Runde ${runde + 1}` : "Runde 1")}>{runde ? "Nächste Runde" : "Runde 1 beginnen"}</Knopf>
+      {#if runde > 1}<Knopf art="still" title="Falls du dich verzählt hast. Haken kommen dabei nicht wieder." onclick={() => blatt.aendere(vorigeRunde, `Zurück auf Runde ${runde - 1}`)}>Eine zurück</Knopf>{/if}
+    </div>
     <div class="enden">
-      <Knopf title="Setzt alles „pro Kampf“ zurück, dazu Schildpunkte und Zähler. „Pro Tag“ bleibt abgehakt." onclick={() => blatt.aendere(beendeKampf, "Kampf beendet")}>Kampf beenden</Knopf>
+      <Knopf title="Setzt alles „pro Kampf“ zurück, dazu Schildpunkte, Zähler, Runde und laufende Effekte. „Pro Tag“ bleibt abgehakt." onclick={() => blatt.aendere(beendeKampf, "Kampf beendet")}>Kampf beenden</Knopf>
       <Knopf title="Setzt alles „pro Tag“ zurück und gibt dazu, was Schlaf zurückbringt. Schildpunkte verfallen." onclick={() => blatt.aendere((b) => schlafe(b, kampf.staende), "Geschlafen")}>Geschlafen</Knopf>
     </div>
   </section>
+  {#if effekte.length || neu || runde}
+    <section class="effekte" aria-label="Laufende Effekte">
+      <h3>Laufende Effekte</h3>
+      <ul>
+        {#each effekte as x (x.id)}
+          <li class:vorbei={!x.rest}>
+            <strong>{x.name}</strong>
+            {#if x.rest}
+              <span>noch {x.rest} {x.rest === 1 ? "Runde" : "Runden"}</span>
+              <button type="button" class="klein" aria-label={`${x.name}: eine Runde weniger`} onclick={() => blatt.aendere((b) => setzeEffekt(b, x.id, x.rest - 1), `„${x.name}“ kürzer`)}>−</button>
+              <button type="button" class="klein" aria-label={`${x.name}: eine Runde mehr`} onclick={() => blatt.aendere((b) => setzeEffekt(b, x.id, x.rest + 1), `„${x.name}“ länger`)}>+</button>
+            {:else}
+              <span role="status">ist abgelaufen</span>
+            {/if}
+            <Knopf art="still" aria-label={`${x.name} wegnehmen`} onclick={() => blatt.aendere((b) => nimmEffekt(b, x.id), `Effekt „${x.name}“ weggenommen`)}>{x.rest ? "Beenden" : "Weg"}</Knopf>
+          </li>
+        {:else}
+          {#if !neu}<li class="leise">Gerade läuft nichts. Was eine Dauer in Runden hat, kannst du hier mitzählen lassen.</li>{/if}
+        {/each}
+      </ul>
+      {#if neu}
+        <form onsubmit={trageEin}>
+          <Textfeld beschriftung="Was läuft?" bind:wert={neu.name} maxlength={80} />
+          <Textfeld beschriftung="Runden" bind:wert={neu.runden} inputmode="numeric" />
+          <Knopf art="haupt" type="submit" disabled={!neuGut}>Merken</Knopf>
+          <Knopf art="still" onclick={() => (neu = null)}>Abbrechen</Knopf>
+        </form>
+      {:else}
+        <Knopf art="still" onclick={() => (neu = { name: "", runden: "" })}>Effekt eintragen</Knopf>
+      {/if}
+    </section>
+  {/if}
   <div class="bloecke" class:schmal>
     {#each bloecke as block (block.id)}
       <section class="block {block.id}" aria-label={block.titel}>
@@ -85,7 +134,54 @@
   .enden {
     display: flex;
     gap: var(--abstand-2);
+  }
+  .runde {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-2);
     margin-left: auto;
+  }
+  .rundenzahl {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .effekte {
+    padding: var(--abstand-2) var(--abstand-3);
+    border: var(--rahmen) solid var(--bogen-linie, var(--rand));
+    border-radius: var(--ecke-1);
+  }
+  .effekte h3 {
+    margin: 0 0 var(--abstand-1);
+    font-size: 1em;
+  }
+  .effekte ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .effekte li,
+  .effekte form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-1) var(--abstand-2);
+    padding: 2px 0;
+  }
+  .effekte form {
+    align-items: end;
+  }
+  .vorbei {
+    color: var(--gefahr);
+  }
+  .klein {
+    width: var(--ziel);
+    height: var(--ziel);
+    border: var(--rahmen) solid var(--bogen-linie, var(--rand));
+    border-radius: 50%;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
   }
   .bloecke {
     display: grid;

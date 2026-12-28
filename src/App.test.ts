@@ -140,8 +140,16 @@ vi.mock("./lib/kern", async (original) => ({
   ladeEntwurf: vi.fn(),
   ladeFormular: vi.fn(),
   ladeVorschau: vi.fn(),
+  sichereArtikeltext: vi.fn(async () => null),
   speichereEntwurf: vi.fn(),
-  merkeEntwurf: vi.fn(),
+  // Wie der Kern: Quelltext wird zu Absätzen, sonst bleibt alles gleich.
+  probiereEntwurf: vi.fn(async (_id: string, x: import("./lib/kern").Entwurf) => ({
+    ...x,
+    quelltext: null,
+    absaetze: x.quelltext === null ? x.absaetze : x.quelltext.split(/\n{2,}/).map((text, i) => ({ id: `q${i}`, text, nur_spielleitung: false, beitrag: false, freigabe: null })),
+  })),
+  ladeAngefangene: vi.fn(async () => []),
+  merkeEntwurf: vi.fn(async () => {}),
   holeEntwurf: vi.fn(),
   ladeBasis: vi.fn(),
   ladePostfach: vi.fn(async () => ({ feedback: [], notizen: [], kommentare: [], boegen: [] })),
@@ -169,6 +177,7 @@ vi.mock("./lib/kern", async (original) => ({
   ladeUnverlinkte: vi.fn(),
   verlinke: vi.fn(),
   entlinke: vi.fn(),
+  wechsleVerweise: vi.fn(),
   erzeugeSchlagworte: vi.fn(),
   pruefeSchlagworte: vi.fn(),
   uebernimmSchlagworte: vi.fn(),
@@ -204,6 +213,7 @@ vi.mock("./lib/kern", async (original) => ({
 }));
 
 import { ungespeichert } from "./lib/ungespeichert.svelte";
+import { mitbringsel } from "./lib/mitbringsel.svelte";
 import App from "./App.svelte";
 import { kartenangabe } from "./lib/einstellungskarten";
 import { leseecken } from "./lib/leseecke.svelte";
@@ -348,6 +358,8 @@ import {
   ladeUnverlinkte,
   verlinke,
   entlinke,
+  wechsleVerweise,
+  ladeAngefangene,
   erzeugeSchlagworte,
   pruefeSchlagworte,
   uebernimmSchlagworte,
@@ -4069,7 +4081,7 @@ describe("Wiki lesen", () => {
     const liste = within(flaeche().getByRole("region", { name: "Kürzlich geändert" }));
     expect(liste.getByRole("link", { name: "Anna" })).toBeTruthy();
     expect(ladeZuletzt).toHaveBeenCalledWith("abcdefgh12345", 0, 50);
-    expect(ladeZufall).toHaveBeenCalledWith("abcdefgh12345");
+    expect(ladeZufall).toHaveBeenCalledWith("abcdefgh12345", 24);
   });
 
   it("zeigt bei „Kürzlich geändert“ jeden Artikel nur einmal, auch beim Nachladen", async () => {
@@ -5419,6 +5431,9 @@ describe("Wiki lesen", () => {
   });
 
   describe("schreiben", () => {
+    /** Was zuletzt als Entwurf abgelegt wurde (0.6.10). */
+    const letzterEntwurf = () => JSON.parse(vi.mocked(merkeEntwurf).mock.lastCall?.[2] ?? "null") as import("./lib/kern").Entwurf | null;
+
     const entwurf = (kennung: string, titel: string, extra: Partial<Entwurf> = {}): Entwurf => ({
       kennung,
       basis: "2026-12-01T10:00:00Z",
@@ -5469,6 +5484,50 @@ describe("Wiki lesen", () => {
       await screen.findByRole("textbox", { name: "Titel" });
       await screen.findByText("Anna mahlt Korn.");
     }
+
+    // 0.6.9: Ein Ereignis aus einer Kampagne. Ohne ein Ja ändert sich im Wiki nichts.
+    describe("mit Text aus einer Kampagne", () => {
+      const seite = "bearbeiten:abcdefgh12345:anna00001";
+      const mitgebracht = (mehr = {}) => ({ text: "Eine Spur am Bach.", geheim: true, neu: false, onfertig: vi.fn(() => Promise.resolve()), ...mehr });
+
+      it("hängt ihn an, speichert aber erst auf Knopfdruck", async () => {
+        const m = mitgebracht();
+        await oeffneEditor();
+        vi.mocked(speichereEntwurf).mockClear();
+        mitbringsel.set(seite, m);
+        expect(await screen.findByText(/noch nicht gespeichert/)).toBeTruthy();
+        await new Promise((f) => setTimeout(f, 2500));
+        expect(speichereEntwurf).not.toHaveBeenCalled();
+        const hinweis = within(screen.getByText(/noch nicht gespeichert/).closest(".hinweis") as HTMLElement);
+        await fireEvent.click(hinweis.getByRole("button", { name: "Speichern" }));
+        await waitFor(() => expect(m.onfertig).toHaveBeenCalledTimes(1));
+        expect(JSON.stringify(vi.mocked(speichereEntwurf).mock.lastCall)).toContain("Eine Spur am Bach.");
+        expect(screen.queryByText(/noch nicht gespeichert/)).toBeNull();
+      });
+
+      it("nimmt ihn mit „Doch nicht“ wieder heraus", async () => {
+        const m = mitgebracht();
+        await oeffneEditor();
+        vi.mocked(speichereEntwurf).mockClear();
+        mitbringsel.set(seite, m);
+        await fireEvent.click(await screen.findByRole("button", { name: "Doch nicht" }));
+        await new Promise((f) => setTimeout(f, 2500));
+        expect(speichereEntwurf).not.toHaveBeenCalled();
+        expect(m.onfertig).not.toHaveBeenCalled();
+        expect(screen.queryByText("Eine Spur am Bach.")).toBeNull();
+      });
+
+      it("wirft einen eigens angelegten Artikel weg, wenn man ihn unberührt verlässt", async () => {
+        vi.mocked(loescheArtikel).mockResolvedValue("korb-1");
+        await oeffneEditor();
+        vi.mocked(speichereEntwurf).mockClear();
+        mitbringsel.set(seite, mitgebracht({ neu: true }));
+        await screen.findByText(/noch nicht gespeichert/);
+        await druecke("w", { ctrlKey: true });
+        await waitFor(() => expect(loescheArtikel).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
+        expect(speichereEntwurf).not.toHaveBeenCalled();
+      });
+    });
 
     // 0.6.5: Fließtext, ein Block ohne Absatzteilung.
     it("schreibt Fließtext in einem Block und teilt ihn beim Ausschalten wieder", async () => {
@@ -5585,49 +5644,37 @@ describe("Wiki lesen", () => {
     });
 
     it("leert nach Rückfrage nur den Haupttext, Strg+Z holt ihn zurück", async () => {
-      let geleert = false;
-      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
-      vi.mocked(leereArtikel).mockImplementation(async () => ((geleert = true), "text1"));
-      vi.mocked(holeAusPapierkorb).mockImplementation(async () => ((geleert = false), []));
       await oeffneEditor();
 
       await fireEvent.click(screen.getByRole("button", { name: "Leeren" }));
       await fireEvent.click(within(screen.getByRole("alertdialog", { name: "Haupttext leeren?" })).getByRole("button", { name: "Abbrechen" }));
-      expect(leereArtikel).not.toHaveBeenCalled();
       expect(screen.getByText("Anna mahlt Korn.")).toBeTruthy();
 
       await fireEvent.click(screen.getByRole("button", { name: "Leeren" }));
       await fireEvent.click(within(screen.getByRole("alertdialog", { name: "Haupttext leeren?" })).getByRole("button", { name: "Haupttext leeren" }));
-      await waitFor(() => expect(leereArtikel).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
       await waitFor(() => expect(screen.queryByText("Anna mahlt Korn.")).toBeNull());
       expect((screen.getByRole("textbox", { name: "Titel" }) as HTMLInputElement).value, "der Titel bleibt").toBe("Anna");
 
       (document.activeElement as HTMLElement | null)?.blur();
       await druecke("z", { ctrlKey: true });
-      await waitFor(() => expect(holeAusPapierkorb).toHaveBeenCalledWith("text1"));
       expect(await screen.findByText("Anna mahlt Korn."), "der Editor zeigt den Text wieder").toBeTruthy();
+      expect(leereArtikel, "im Wiki ist nichts geschehen").not.toHaveBeenCalled();
+      expect(speichereEntwurf).not.toHaveBeenCalled();
     });
 
     it("ersetzt den Haupttext durch die Zwischenablage, geteilt in Absätze", async () => {
-      let geleert = false;
-      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
-      vi.mocked(leereArtikel).mockImplementation(async () => ((geleert = true), "text2"));
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "Neu über Bert.\n\nZweiter Absatz." } });
       await oeffneEditor();
       await fireEvent.click(screen.getByRole("button", { name: "Leeren und einfügen" }));
       const frage = within(await screen.findByRole("alertdialog", { name: "Haupttext ersetzen?" }));
       await fireEvent.click(frage.getByRole("button", { name: "Leeren und einfügen" }));
-      await waitFor(() => expect(leereArtikel).toHaveBeenCalledWith("abcdefgh12345", "anna00001"));
       expect(await screen.findByText("Neu über Bert.")).toBeTruthy();
       expect(await screen.findByText("Zweiter Absatz.")).toBeTruthy();
       expect(screen.queryByText("Anna mahlt Korn.")).toBeNull();
-      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual(["Neu über Bert.", "Zweiter Absatz."]), { timeout: 4000 });
+      await waitFor(() => expect(letzterEntwurf()?.absaetze.map((a) => a.text)).toEqual(["Neu über Bert.", "Zweiter Absatz."]), { timeout: 4000 });
     });
 
     it("übernimmt beim Ersetzen die formatierte Fassung mit Überschriften und Absätzen (Schritt 12d+)", async () => {
-      let geleert = false;
-      vi.mocked(ladeEntwurf).mockImplementation(async () => entwurf("anna00001", "Anna", geleert ? { absaetze: [], basis: "2026-12-03T10:00:00Z" } : {}));
-      vi.mocked(leereArtikel).mockImplementation(async () => ((geleert = true), "text2"));
       const html = "<p>Moosbart ist ein Titan.</p><hr><h3>Herkunft</h3><p>Kreggal wuchs auf.</p><p><em>„Er hört zu.“</em> — Patreus</p>";
       const eintrag = { types: ["text/html", "text/plain"], getType: async (t: string) => ({ text: async () => (t === "text/html" ? html : "Moosbart ist ein Titan.\nHerkunft\nKreggal wuchs auf.") }) };
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [eintrag], readText: async () => "" } });
@@ -5637,7 +5684,7 @@ describe("Wiki lesen", () => {
       await fireEvent.click(frage.getByRole("button", { name: "Leeren und einfügen" }));
       await waitFor(
         () =>
-          expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual([
+          expect(letzterEntwurf()?.absaetze.map((a) => a.text)).toEqual([
             "Moosbart ist ein Titan.",
             "---",
             "### Herkunft",
@@ -5656,10 +5703,10 @@ describe("Wiki lesen", () => {
       const block = (await screen.findByRole("textbox", { name: "Absatz 2" })).closest<HTMLElement>("section")!;
       await fireEvent.click(within(block).getByRole("checkbox", { name: /Nur Spielleitung/ }));
       expect(await screen.findByText(/Alles darunter ist geheim/)).toBeTruthy();
-      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.nur_spielleitung)).toEqual([false, true, true]), { timeout: 4000 });
+      await waitFor(() => expect(letzterEntwurf()?.absaetze.map((a) => a.nur_spielleitung)).toEqual([false, true, true]), { timeout: 4000 });
       await fireEvent.click(knopf()!);
       expect(knopf()).toBeNull();
-      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.nur_spielleitung)).toEqual([true, true, true]), { timeout: 4000 });
+      await waitFor(() => expect(letzterEntwurf()?.absaetze.map((a) => a.nur_spielleitung)).toEqual([true, true, true]), { timeout: 4000 });
     });
 
     it("Schreibkürzel: Strg+I kursiv, Strg+B im Editor fett statt Seitenleiste, Alt+2 Überschrift (Schritt 12d+)", async () => {
@@ -5691,7 +5738,7 @@ describe("Wiki lesen", () => {
       expect(screen.queryByRole("menu")).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: /Trennlinie/ }));
       await waitFor(
-        () => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].absaetze.map((a) => a.text)).toEqual(["## Herkunft", "#### Anna mahlt Korn.", "---", "Psst."]),
+        () => expect(letzterEntwurf()?.absaetze.map((a) => a.text)).toEqual(["## Herkunft", "#### Anna mahlt Korn.", "---", "Psst."]),
         { timeout: 4000 },
       );
     });
@@ -5815,28 +5862,30 @@ describe("Wiki lesen", () => {
       expect(feld.getByRole("status").textContent).toBe("1 Stelle");
       await fireEvent.click(feld.getByRole("button", { name: "Alle 1 ersetzen" }));
       await waitFor(() => expect(quelle.value).toContain("Anna mahlt Mehl."));
-      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].quelltext).toContain("Anna mahlt Mehl."), { timeout: 4000 });
+      await waitFor(() => expect(letzterEntwurf()?.quelltext).toContain("Anna mahlt Mehl."), { timeout: 4000 });
     });
 
-    it("speichert beim Verlassen sofort, ohne „Fertig“ (0.4.7)", async () => {
+    it("hält beim Verlassen den Entwurf fest, das Wiki bleibt (0.6.10)", async () => {
       await oeffneEditor();
       await fireEvent.input(screen.getByRole("textbox", { name: "Titel" }), { target: { value: "Anna die Müllerin" } });
       vi.mocked(speichereEntwurf).mockClear();
       await fireEvent.click(await seitenleiste().findByRole("button", { name: /Präsentationen/ }));
-      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(1), { timeout: 500 });
-      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].titel).toBe("Anna die Müllerin");
+      await waitFor(() => expect(merkeEntwurf).toHaveBeenCalled(), { timeout: 500 });
+      expect(speichereEntwurf, "erst mit „Fertig“").not.toHaveBeenCalled();
+      expect(letzterEntwurf()!.titel).toBe("Anna die Müllerin");
       await waitFor(() => expect(screen.queryByRole("textbox", { name: "Titel" })).toBeNull());
       expect(screen.queryByRole("alertdialog")).toBeNull();
     });
 
-    it("speichert vor dem Schließen von außen und antwortet dem Kern (0.4.7)", async () => {
+    it("hält vor dem Schließen von außen den Entwurf fest und antwortet dem Kern (0.4.7)", async () => {
       await oeffneEditor();
       await fireEvent.input(screen.getByRole("textbox", { name: "Titel" }), { target: { value: "Anna die Müllerin" } });
       await waitFor(() => expect(meldeUngespeichert).toHaveBeenLastCalledWith(true));
       const name = (await vi.mocked(ladeBedienung).mock.results[0].value).fenstername;
       empfaenger<string[]>("schliessen_bitte")({ von: "app", inhalt: [name] });
       await waitFor(() => expect(vi.mocked(beantworteSchliessen).mock.calls.map((c) => c[0])).toEqual(["gehoert", "ja"]));
-      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].titel).toBe("Anna die Müllerin");
+      expect(speichereEntwurf).not.toHaveBeenCalled();
+      expect(letzterEntwurf()!.titel).toBe("Anna die Müllerin");
     });
 
     it("zeigt im Quelltext, was geheim ist, und gibt es beim Speichern mit (0.4.7)", async () => {
@@ -5851,8 +5900,8 @@ describe("Wiki lesen", () => {
       expect(liste.textContent).toContain("Anna mahlt Korn.");
       const quelle = screen.getByRole("textbox", { name: "Quelltext" });
       await fireEvent.input(quelle, { target: { value: "Neu." } });
-      await waitFor(() => expect(vi.mocked(speichereEntwurf).mock.lastCall?.[1].quelltext).toBe("Neu."), { timeout: 4000 });
-      expect(vi.mocked(speichereEntwurf).mock.lastCall![1].geheime_texte).toEqual(["Anna mahlt Korn."]);
+      await waitFor(() => expect(letzterEntwurf()?.quelltext).toBe("Neu."), { timeout: 4000 });
+      expect(letzterEntwurf()!.geheime_texte).toEqual(["Anna mahlt Korn."]);
     });
 
     it("behält den Rettungsentwurf, wenn das Speichern scheitert (B-19), im Datenordner (B-18)", async () => {
@@ -5863,7 +5912,8 @@ describe("Wiki lesen", () => {
       const [bereich, kennung, inhalt] = vi.mocked(merkeEntwurf).mock.lastCall!;
       expect([bereich, kennung]).toEqual(["abcdefgh12345", "anna00001"]);
       expect(JSON.parse(inhalt).titel).toBe("Anna die Müllerin");
-      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled(), { timeout: 4000 });
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled());
       expect(vergissEntwurf, "nach einem Fehler bleibt der Entwurf").not.toHaveBeenCalled();
       expect(localStorage.length, "nichts liegt offen im Fenster").toBe(0);
     });
@@ -5949,10 +5999,14 @@ describe("Wiki lesen", () => {
       expect(gesendet.tags).toEqual(["Händlerin"]);
       expect(await screen.findByText("Gespeichert")).toBeTruthy();
 
-      // „Stand auf Neu setzen“, dann speichert es nach zwei Sekunden von selbst.
+      // „Stand auf Neu setzen“, dann Strg+S. Von selbst kommt nichts ins Wiki (0.6.10).
       await fireEvent.click(screen.getByRole("button", { name: "Stand auf Neu setzen" }));
-      expect(screen.getByText("Ungespeicherte Änderungen")).toBeTruthy();
-      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(2), { timeout: 3500 });
+      expect(screen.getByText("Entwurf, noch nicht im Wiki")).toBeTruthy();
+      await waitFor(() => expect(letzterEntwurf()?.stand).toBe("Neu"));
+      await new Promise((r) => setTimeout(r, 2300));
+      expect(speichereEntwurf).toHaveBeenCalledTimes(1);
+      await druecke("s", { ctrlKey: true });
+      await waitFor(() => expect(speichereEntwurf).toHaveBeenCalledTimes(2));
       expect(vi.mocked(speichereEntwurf).mock.calls[1][1].stand).toBe("Neu");
       expect(screen.queryByRole("button", { name: "Stand auf Neu setzen" })).toBeNull();
     }, 10000);
@@ -6158,8 +6212,10 @@ describe("Wiki lesen", () => {
       vi.mocked(ladeVerlinkung).mockResolvedValue({ ausnahmen: ["Hafen"], umleitung: [{ name: "Der Alte", ziel: "bert00001" }], titel: { bert00001: "Bert" } });
       vi.mocked(speichereVerlinkung).mockImplementation(async (_id, v) => ({ ...v, titel: { bert00001: "Bert" } }));
       vi.mocked(ladeUnverlinkte).mockResolvedValue([{ name: "Bert", ziele: [bert], stellen: [stelle("anna00001", "Anna", 6), stelle("clara0001", "Clara", 0)] }]);
-      vi.mocked(verlinke).mockResolvedValue(1);
-      vi.mocked(entlinke).mockResolvedValue(1);
+      // Seit 0.6.11 geht Rückgängig Absatz für Absatz statt über die alten Stellen.
+      const wechsel = [{ artikel: "anna00001", absatz: 0, vorher: "kennt Bert", nachher: "kennt [Bert](artikel:bert00001)", stellen: 1 }];
+      vi.mocked(verlinke).mockResolvedValue({ anzahl: 1, wechsel });
+      vi.mocked(wechsleVerweise).mockResolvedValue({ stellen: 1, ausgelassen: 0 });
       vi.mocked(erzeugeSchlagworte).mockResolvedValue(7);
       await bereit();
       await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
@@ -6174,7 +6230,8 @@ describe("Wiki lesen", () => {
       await waitFor(() => expect(verlinke).toHaveBeenCalledWith("abcdefgh12345", gesetzt));
       expect(await screen.findByText(/Ein Verweis ist gesetzt/)).toBeTruthy();
       await druecke("z", { ctrlKey: true });
-      await waitFor(() => expect(entlinke).toHaveBeenCalledWith("abcdefgh12345", gesetzt));
+      await waitFor(() => expect(wechsleVerweise).toHaveBeenCalledWith("abcdefgh12345", wechsel, true));
+      expect(entlinke).not.toHaveBeenCalled();
 
       // Ausnahmen und Umschreibliste.
       expect(screen.getByRole("cell", { name: "Der Alte" })).toBeTruthy();
@@ -6187,6 +6244,29 @@ describe("Wiki lesen", () => {
 
       await fireEvent.click(screen.getByRole("button", { name: "Schlagworte für alle Artikel erzeugen" }));
       expect(await screen.findByText("7 Artikel haben neue Schlagworte.")).toBeTruthy();
+    });
+
+    it("setzt keinen Verweis, wenn sich die offenen Entwürfe nicht lesen lassen, und nennt Ausgelassenes (0.6.11)", async () => {
+      const stelle = { artikel: kurz("anna00001", "Anna"), absatz: 0, start: 6, ende: 10, text: "Bert", ausschnitt: "kennt <mark>Bert</mark>", geheim: false };
+      vi.mocked(ladeVerlinkung).mockResolvedValue({ ausnahmen: [], umleitung: [], titel: { bert00001: "Bert" } });
+      vi.mocked(ladeUnverlinkte).mockResolvedValue([{ name: "Bert", ziele: [bert], stellen: [stelle] }]);
+      const wechsel = [{ artikel: "anna00001", absatz: 0, vorher: "kennt Bert", nachher: "kennt [Bert](artikel:bert00001)", stellen: 1 }];
+      vi.mocked(verlinke).mockResolvedValue({ anzahl: 1, wechsel });
+      await bereit();
+      await fireEvent.click(screen.getByRole("button", { name: "Öffnen" }));
+      await fireEvent.click(await seitenleiste().findByRole("button", { name: "Verlinkung" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Wiki durchsuchen" }));
+      await screen.findByRole("checkbox", { name: "Bert in Anna" });
+      vi.mocked(ladeAngefangene).mockRejectedValueOnce({ meldung: "Die Datei ist gesperrt." });
+      await fireEvent.click(screen.getByRole("button", { name: "Alle angehakten verlinken (1)" }));
+      expect(await screen.findByText(/Es ist kein Verweis gesetzt, weil sich die Liste der offenen Entwürfe nicht lesen ließ/)).toBeTruthy();
+      expect(verlinke).not.toHaveBeenCalled();
+      // Beim zweiten Mal klappt es. Rückgängig trifft einen inzwischen geänderten Absatz: Die App sagt es.
+      await fireEvent.click(screen.getByRole("button", { name: "Alle angehakten verlinken (1)" }));
+      await waitFor(() => expect(verlinke).toHaveBeenCalledTimes(1));
+      vi.mocked(wechsleVerweise).mockResolvedValue({ stellen: 0, ausgelassen: 1 });
+      await druecke("z", { ctrlKey: true });
+      expect(await screen.findByText(/Eine Stelle ließ sich nicht zurücknehmen, weil der Absatz inzwischen geändert wurde/)).toBeTruthy();
     });
 
     it("liest Schlagworte aus Dateien mit Vorschau ein und nimmt sie zurück", async () => {

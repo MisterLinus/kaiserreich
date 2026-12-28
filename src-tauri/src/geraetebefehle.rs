@@ -28,6 +28,8 @@ use crate::{Zustand, melde, sperre};
 
 /// So lange Ruhe nach der letzten Änderung, bevor abgeglichen wird.
 const RUHE: Duration = Duration::from_secs(30);
+/// Dasselbe nach einer Änderung am Wiki, wenn der Dienst Bescheid sagt (0.6.10).
+const RUHE_LIVE: Duration = Duration::from_secs(2);
 /// So oft ein kurzer Blick, ob ein anderes Gerät etwas geändert hat.
 const BLICK: Duration = Duration::from_secs(180);
 /// So oft ein ganzer Abgleich, auch ohne bemerkte Änderung.
@@ -53,6 +55,8 @@ pub(crate) struct Geraetelage {
     gesehen: Option<u64>,
     geaendert_seit: Option<Instant>,
     letzter_blick: Option<Instant>,
+    /// Am Wiki wurde etwas geändert, nicht nur an einem Entwurf.
+    eilig: bool,
     letzter_ganzer: Option<Instant>,
     nicht_vor: Option<Instant>,
     problem: Option<String>,
@@ -548,10 +552,20 @@ fn nach_dem_abgleich(app: &AppHandle, x: &Angewandt) {
 }
 
 /// Startet den Faden des Abgleichs. Läuft, bis die App endet.
+/// Beim Dienst gibt es etwas Neues: gleich nachsehen statt nach drei Minuten.
+pub(crate) fn sieh_nach(zustand: &Zustand) {
+    sperre(&zustand.geraete).letzter_blick = None;
+}
+
+/// Das Wiki wurde geändert: Die anderen PCs sollen es gleich haben.
+pub(crate) fn eile(zustand: &Zustand) {
+    sperre(&zustand.geraete).eilig = true;
+}
+
 pub(crate) fn starte_wache(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(500));
             let zustand = app.state::<Zustand>();
             if zustand.endet.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
@@ -576,7 +590,10 @@ pub(crate) fn starte_wache(app: AppHandle) {
                 }
                 g.gesehen = Some(zaehler);
                 let gesperrt = g.nicht_vor.is_some_and(|n| jetzt < n);
-                let ruhig = g.geaendert_seit.is_some_and(|o| jetzt.duration_since(o) >= RUHE);
+                let ruhig = g.geaendert_seit.is_some_and(|o| jetzt.duration_since(o) >= if g.eilig && zustand.wecker.ist_live() { RUHE_LIVE } else { RUHE });
+                if ruhig {
+                    g.eilig = false;
+                }
                 let ganz = g.letzter_ganzer.is_none_or(|b| jetzt.duration_since(b) >= GANZ);
                 let blick = g.letzter_blick.is_none_or(|b| jetzt.duration_since(b) >= BLICK);
                 (!gesperrt && (ruhig || ganz), !gesperrt && blick)

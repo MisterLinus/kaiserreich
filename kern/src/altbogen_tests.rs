@@ -292,3 +292,55 @@ fn eigene_dateien() {
         std::fs::write(f.path().with_extension("json"), serde_json::to_vec_pretty(&aus).unwrap()).unwrap();
     }
 }
+
+/// 0.6.12, aus Linus' Test: Ein eingelesener Bogen trägt Zahlen, keine
+/// verteilten Punkte. Beim nächsten Aufstieg gilt trotzdem nicht alles als
+/// offen: Verteilt ist, was im alten Bogen steht, und ein alter Bogen mit mehr
+/// Punkten, als die Regeln geben, steht nicht im Minus.
+#[test]
+fn ein_eingelesener_bogen_hat_seine_punkte_schon_verteilt() {
+    use crate::bogen::Punkte;
+    let r = garten();
+    let alt = lies(&r, &mappe(&[("Werte", BLATT)]), "Tinka.xlsx").unwrap().bogen;
+    assert!(alt.proben.is_empty() && startstand(&alt).is_some());
+    let offen = |b: &Bogen| crate::rechner::rechne(&r, b).budgets.iter().map(|x| (x.id.clone(), x.hat, x.ausgegeben)).collect::<Vec<_>>();
+    let vorher = offen(&alt);
+    assert!(vorher.iter().all(|(_, hat, aus)| aus <= hat), "nichts im Minus: {vorher:?}");
+    let eine = r.liste("probe").find(|p| alt.uebernommen.iter().any(|u| u.ziel == p.id && u.zahl.is_some_and(|z| z.gerundet() > 0))).expect("der Bogen trägt Punkte auf einer Probe");
+    let gruppe = |l: &[(String, i64, i64)]| l.iter().find(|(id, ..)| *id == eine.gruppe).map(|(_, hat, aus)| (*hat, *aus)).unwrap();
+    assert!(gruppe(&vorher).1 > 0, "die Punkte aus der Datei zählen als verteilt: {vorher:?}");
+    // Aufstieg und zwei neue Punkte, so wie die App speichert.
+    let mut neu = alt.clone();
+    neu.aufstiege.push(Aufstieg { id: "stufe-4".into(), level: 4, ..Default::default() });
+    neu.proben = vec![Punkte { id: eine.id.clone(), punkte: 2, ..Default::default() }];
+    let neu = fuehre_mit(&r, &alt, &neu);
+    let danach = offen(&neu);
+    let (hat0, aus0) = gruppe(&vorher);
+    let (hat1, aus1) = gruppe(&danach);
+    assert_eq!(aus1 - aus0, crate::rechner::rechne(&r, &Bogen { proben: neu.proben.clone(), ..Bogen::neu("x") }).budgets.iter().find(|x| x.id == eine.gruppe).unwrap().ausgegeben, "nur die neuen Punkte kommen dazu, nichts zählt doppelt: {vorher:?} -> {danach:?}");
+    assert!(hat1 >= hat0);
+}
+
+/// 0.6.12: Punkte, die ein alter Bogen geschenkt bekam, trägt man als
+/// Besonderheit an der Probe ein und nimmt sie aus der festen Zahl heraus.
+/// Der Wert der Probe bleibt, und die Gruppe hat entsprechend mehr offen.
+#[test]
+fn geschenkte_punkte_eines_alten_bogens_zaehlen_nicht_als_verteilt() {
+    let r = garten();
+    let alt = lies(&r, &mappe(&[("Werte", BLATT)]), "Tinka.xlsx").unwrap().bogen;
+    let eine = r.liste("probe").find(|p| alt.uebernommen.iter().any(|u| u.ziel == p.id && u.zahl.is_some_and(|z| z.gerundet() >= 2))).expect("eine Probe mit Punkten");
+    let lage = |b: &Bogen| {
+        let e = crate::rechner::rechne(&r, b);
+        let g = e.budgets.iter().find(|x| x.id == eine.gruppe).unwrap();
+        (e.proben.iter().find(|p| p.id == eine.id).unwrap().punkte, g.hat - g.ausgegeben)
+    };
+    let (punkte, offen) = lage(&alt);
+    let mut mit = alt.clone();
+    for u in mit.uebernommen.iter_mut().filter(|u| u.ziel == eine.id) {
+        u.zahl = u.zahl.map(|z| z - Bruch::ganz(2));
+    }
+    mit.abweichungen.push(Abweichung { id: "geschenk".into(), ziel: eine.id.clone(), art: "plus".into(), wert: Bruch::ganz(2), grund: "Geschenkt".into(), besonderheit: "g".into(), ..Default::default() });
+    let (danach, mehr) = lage(&mit);
+    assert_eq!(danach, punkte, "der Wert der Probe bleibt");
+    assert!(mehr >= offen && mehr >= 0, "offen vorher {offen}, danach {mehr}");
+}

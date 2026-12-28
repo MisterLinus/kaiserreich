@@ -8,6 +8,7 @@
     maximieren: "M3.5 3.5h9v9h-9z",
     schliessen: "M3.5 3.5l9 9M12.5 3.5l-9 9",
     plus: "M8 3v10M3 8h10",
+    kompakt: "M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11",
     nadel: "M5.5 2.5h5M6.5 2.5v4L4.5 9h7l-2-2.5v-4M8 9v4.5",
     tabzurueck: "M2.5 13V5.5h4L8 3.5h5.5V13zM10 8H5.5M7.300 6.200L5.500 8l1.800 1.800",
     punkte: "M3 8h.1M8 8h.1M13 8h.1",

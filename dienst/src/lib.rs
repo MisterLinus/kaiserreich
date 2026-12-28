@@ -32,6 +32,7 @@
 
 pub mod archiv;
 pub mod aufraeumen;
+pub mod blogs;
 pub mod boegen;
 pub mod cloud;
 pub mod einstellungen;
@@ -40,6 +41,7 @@ pub mod geraete;
 pub mod ki;
 pub mod konten;
 pub mod mail;
+pub mod melder;
 pub mod seite;
 pub mod server;
 pub mod spielerarchiv;

@@ -57,7 +57,7 @@ const PRIVAT: &str = "privat.json";
 const SPIELERKONTEN: &str = "spielerkonten.json";
 
 /// Die Einstellungen, die mit dem Konto reisen.
-pub const PERSOENLICHE: [&str; 6] = ["aussehen", "tastenkuerzel", "hauptmenue", "startseite", "hinweisdauer", "statistikkacheln"];
+pub const PERSOENLICHE: [&str; 7] = ["aussehen", "tastenkuerzel", "hauptmenue", "startseite", "hinweisdauer", "statistikkacheln", "bogenplaetze"];
 
 /// Wessen Cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -607,6 +607,7 @@ pub fn persoenliche(e: &Einstellungen) -> BTreeMap<String, Value> {
         ("startseite".to_string(), eigener_wert(&e.allgemein.startseite)),
         ("hinweisdauer".to_string(), eigener_wert(&e.allgemein.hinweisdauer)),
         ("statistikkacheln".to_string(), eigener_wert(&e.allgemein.statistikkacheln)),
+        ("bogenplaetze".to_string(), eigener_wert(&e.allgemein.bogenplaetze)),
     ])
 }
 
@@ -655,6 +656,11 @@ fn uebernimm_einstellungen(daten: &Datenordner, e: &mut Einstellungen, neu: &BTr
             "statistikkacheln" => {
                 if let Ok(s) = serde_json::from_value::<Option<Vec<String>>>(w) {
                     e.allgemein.statistikkacheln = s;
+                }
+            }
+            "bogenplaetze" => {
+                if let Ok(s) = serde_json::from_value::<Vec<crate::einstellungen::Bogenplatz>>(w) {
+                    e.allgemein.bogenplaetze = s;
                 }
             }
             _ => {}

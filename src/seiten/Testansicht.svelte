@@ -33,7 +33,7 @@
     try {
       await speichereVersuch(plan.id, neu);
     } catch (f) {
-      z.melde(`Das ließ sich nicht speichern: ${fehlertext(f)}`);
+      z.melde(`Das ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -42,7 +42,7 @@
       await navigator.clipboard.writeText(versuchAlsText(plan, von(plan)));
       z.melde("Als Text kopiert. Du kannst ihn Claude schicken.");
     } catch {
-      z.melde("Der Text ließ sich nicht kopieren.");
+      z.melde("Der Text ließ sich nicht kopieren.", null, "fehler");
     }
   }
 </script>

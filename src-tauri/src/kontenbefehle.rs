@@ -75,6 +75,7 @@ pub(crate) fn vergiss_spieler(zustand: &Zustand) {
     crate::cloudbefehle::vergiss_passwort(zustand);
     *sperre(&zustand.spieler_entwurf) = None;
     *sperre(&zustand.ansicht) = None;
+    crate::ansicht::raeume(zustand);
     *sperre(&zustand.betrachter) = Betrachter::Spielleiter;
 }
 
@@ -106,6 +107,8 @@ pub(crate) fn ansicht_als(
     match ziel {
         None => {
             *sperre(&zustand.ansicht) = None;
+            crate::ansicht::raeume(&zustand);
+            crate::sitzungsbefehle::raeume_ansicht_auf();
             *sperre(&zustand.betrachter) = Betrachter::Spielleiter;
         }
         Some(ziel) => {
@@ -116,8 +119,11 @@ pub(crate) fn ansicht_als(
                 Ansichtsziel::Konto(k) => ("konto", Some(k)),
                 Ansichtsziel::Gruppe(g) => ("gruppe", Some(g)),
             };
+            crate::ansicht::raeume(&zustand);
             *sperre(&zustand.ansicht) = Some(Ansichtsinfo { art, kennung, name });
             *sperre(&zustand.betrachter) = betrachter;
+            // Baute dazwischen noch jemand für den vorigen Spieler, ist auch das weg.
+            crate::ansicht::raeume(&zustand);
         }
     }
     Ok(melde_schutz(&app, &zustand))

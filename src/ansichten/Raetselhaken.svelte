@@ -22,7 +22,7 @@
       z.melde(wert ? "Dieser Artikel wird keine Lösung in Kaiserle mehr. Ein Rätsel von heute bleibt." : "Dieser Artikel kann wieder Lösung in Kaiserle sein.");
     } catch (f) {
       aus = !wert;
-      z.melde(`Das hat nicht geklappt: ${fehlertext(f)}`);
+      z.melde(`Das hat nicht geklappt: ${fehlertext(f)}`, null, "fehler");
     }
   }
 </script>

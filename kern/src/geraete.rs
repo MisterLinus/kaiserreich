@@ -1477,13 +1477,21 @@ impl Datenordner {
             return Kiordner::neu(self).map_or(Ok(false), |ordner| bildangaben::vereine_datei(&ordner, &pfad, fremd));
         }
         let regeln = crate::regelwerk::ist_regelwerk(rel);
-        if (regeln || crate::bogen::ist_bogen(rel)) && !plan.zurueckgespielt {
+        let kampagne = crate::kampagne::ist_kampagne(rel);
+        let spielerwelt = crate::spielerwelt::ist_spielerwelt(rel);
+        if (regeln || kampagne || spielerwelt || crate::bogen::ist_bogen(rel)) && !plan.zurueckgespielt {
             use crate::bogen::Vereint;
             // Ein Bogen aus einer neueren App gilt immer, egal wer zuletzt
             // speicherte: Diese hier verstünde und behielte nicht alles.
             let jetzt = jiff::Timestamp::now().as_second().max(0) as u64;
             let vereint = if regeln {
                 crate::bogen::vereine_datei::<crate::regelwerk::Regelwerk>(self, &pfad, fremd)?
+            } else if spielerwelt {
+                crate::spielerwelt::Weltordner::neu(self)?;
+                crate::bogen::vereine_datei::<crate::spielerwelt::Spielerwelt>(self, &pfad, fremd)?
+            } else if kampagne {
+                crate::kampagne::Kampagnenordner::neu(self)?;
+                crate::bogen::vereine_datei::<crate::kampagne::Kampagne>(self, &pfad, fremd)?
             } else if self.wurzel.join(crate::bogen::ORDNER).join(crate::datenordner::ARBEITSBEREICH_DATEI).exists() {
                 return Err(Fehler::NameReserviert(crate::bogen::ORDNER.into()));
             } else {

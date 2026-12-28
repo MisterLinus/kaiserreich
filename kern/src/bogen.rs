@@ -55,8 +55,16 @@ pub const HOECHSTENS_ERSETZT: usize = 100;
 /// So viele erledigte merkt er sich, ohne ihren Inhalt.
 const HOECHSTENS_ERLEDIGT: usize = 300;
 /// Listen, deren Zeilen eine `id` brauchen.
-const ZEILENLISTEN: [&str; 25] =
-    ["wahl", "grundwerte", "proben", "aufstiege", "faehigkeiten", "gegenstaende", "abweichungen", "uebernommen", "vorraete", "verbraucht", "seiten", "formeln", "kampagnenwerte", "stufen", "wirkung", "freigaben", "leitung", "mappen", "wurfbuch", "schutz", "pruefliste", "bausteine", "zeilen", "begleiter", "tabelle"];
+const ZEILENLISTEN: [&str; 57] =
+    ["wahl", "grundwerte", "proben", "aufstiege", "faehigkeiten", "gegenstaende", "abweichungen", "uebernommen", "vorraete", "verbraucht", "seiten", "formeln", "kampagnenwerte", "stufen", "wirkung", "freigaben", "leitung", "mappen", "wurfbuch", "schutz", "pruefliste", "bausteine", "zeilen", "begleiter", "tabelle",
+     // Kampagnen (0.6.8)
+     "eingeladen", "plaetze", "bloecke", "voelker", "fraktionen", "charaktere", "ziele", "sympathien", "spruenge", "absagen",
+     // Sitzungen und Blogs (0.6.9)
+     "kapitel", "sitzungen", "ereignisse", "artikel", "quests", "schritte", "ablage", "blog", "bilder",
+     // Startseite und Unterschriften (0.6.14)
+     "tage", "punkte", "tore", "blaetter", "fassungen", "stimmen", "antworten", "abgaben", "antraege", "gezaehlt",
+     // Besondere Gräber (0.6.17)
+     "zitate", "dinge", "blattnotizen"];
 
 /// Was diese App nicht kennt. Anders als bei den TOML-Dateien bleibt auch
 /// ein `null` stehen: Eine spätere App kann etwas damit meinen.
@@ -87,6 +95,111 @@ macro_rules! teil {
 }
 
 pub(crate) use teil;
+
+teil!(
+    /// Ein Bild zu einem Blogbeitrag. Die `id` ist der Dateiname.
+    Beitragsbild {
+        id: String,
+    }
+);
+
+teil!(
+    /// Ein Beitrag im Blog eines Spielers (0.6.9).
+    Beitrag {
+        id: String,
+        kampagne: String,
+        titel: String,
+        text: String,
+        bilder: Vec<Beitragsbild>,
+        /// Wann er erschien, in Millisekunden seit 1970.
+        am: i64,
+    }
+);
+
+teil!(
+    /// Ein Versuch an einem Eintrag im Buch: wann, und ob er gelang.
+    Versuch {
+        id: String,
+        am: String,
+        gut: bool,
+    }
+);
+
+teil!(
+    /// Eine Angabe in einem Eintrag im Buch. Die `id` ist der Name des Felds.
+    Buchfeld {
+        id: String,
+        wert: String,
+    }
+);
+
+teil!(
+    /// Was ein Spieler in ein Buch seiner Kampagne schreibt (0.6.12): ein
+    /// Eintrag in einem Register des Werkzeugs. Er steht am Bogen des
+    /// Spielers und reist so zur Spielleitung, die mitliest.
+    Bucheintrag {
+        id: String,
+        /// `<Kampagne>/<Werkzeug>`.
+        buch: String,
+        register: String,
+        name: String,
+        felder: Vec<Buchfeld>,
+        versuche: Vec<Versuch>,
+        /// Wann er angelegt wurde, in Millisekunden seit 1970.
+        am: i64,
+    }
+);
+
+teil!(
+    /// Was ein Spieler auf ein Blatt im Kampagnenordner zeichnet oder schreibt
+    /// (0.6.17). Es steht an seinem Bogen und reist so nur zur Spielleitung.
+    Blattnotiz {
+        id: String,
+        /// `<Kampagne>/<Datei im Ordner>`.
+        blatt: String,
+        /// Je Zeile ein Strich: Farbe, Dicke und seine Punkte. Ein Text statt
+        /// einer Liste, sonst bekäme jeder Strich eigene Vermerke.
+        striche: String,
+        text: String,
+        /// Wo ein Text steht, in Zehntausendsteln der Blattbreite.
+        x: i64,
+        y: i64,
+        farbe: String,
+        am: i64,
+    }
+);
+
+teil!(
+    /// Wie ein Spieler für seine Fraktion über ein Blatt entschied (0.6.14).
+    /// Die `id` ist die des Blatts. Sie steht an seinem Bogen und reist so nur
+    /// zur Spielleitung, siehe [`crate::unterschriften`].
+    Abgabe {
+        id: String,
+        kampagne: String,
+        /// Für welche Fraktion. Auf einem anderen Platz zählt sie nicht.
+        fraktion: String,
+        /// `unterschrieben`, `abgelehnt`, `bedingung`, `gestrichen` oder leer
+        /// für zurückgenommen.
+        stand: String,
+        /// Bei `bedingung`: der gewünschte Wortlaut.
+        text: String,
+        /// Welche Fassung des Wortlauts er vor sich hatte.
+        fassung: u32,
+        am: i64,
+    }
+);
+
+teil!(
+    /// Eine eigene Vorlage eines Spielers (0.6.14). Ausgelegt wird sie erst
+    /// von der Spielleitung.
+    Antrag {
+        id: String,
+        kampagne: String,
+        name: String,
+        text: String,
+        am: i64,
+    }
+);
 
 teil!(
     /// Nach welchen Regeln der Bogen zuletzt gerechnet wurde.
@@ -123,6 +236,10 @@ teil!(
         /// wirkt wie sonst, zählt aber bei keiner Grenze mit. Der Grund steht
         /// in `text`.
         von_hand: bool,
+        /// Gilt nicht mehr, belegt aber weiter ihren Platz (0.6.11): Eine
+        /// Nebenklasse hat sie verdrängt. Sie wirkt nur noch dort, wo sie
+        /// einen Wert festhält (`fest`).
+        entfallen: bool,
     }
 );
 
@@ -153,6 +270,11 @@ teil!(
         dazu: Vec<String>,
         /// Was dabei ersetzt wurde (0.6.3).
         weg: Vec<Wahl>,
+        /// Kennungen der Zeilen aus `wahl`, die dabei entfallen sind (0.6.11).
+        entfaellt: Vec<String>,
+        /// Was dabei aus früheren Leveln herausfiel, als `<Level>:<Wahl>`,
+        /// etwa `0:grundwert:kk` (0.6.11). Zum Zurücknehmen.
+        genommen: Vec<String>,
         notiz: String,
     }
 );
@@ -450,12 +572,22 @@ teil!(
 );
 
 teil!(
-    /// Eine eigene Formel (ab 0.6.9). Bis dahin steht sie nur da.
+    /// Eine eigene Formel (0.6.11): Sie gilt für ihr Ziel statt der Formel
+    /// der Regeln. Das Ziel ist ein berechneter Wert, eine Waffe des Bogens
+    /// (`waffe:<Zeile>`) oder etwas Eigenes wie der Höchstwert eines Zählers
+    /// (`zaehler:<Seite>/<Zeile>`). Boni und Abweichungen kommen wie sonst dazu.
     Formel {
         id: String,
         ziel: String,
+        /// Nur zum Lesen, die App rechnet mit `glieder`.
         ausdruck: String,
         grund: String,
+        /// Faktor mal Wert, oder eine feste Zahl. `von` ist ein Grundwert, ein
+        /// berechneter Wert, `probe:<Probe>` oder `level`.
+        glieder: Vec<crate::regelwerk::Glied>,
+        ruht: bool,
+        /// Wer sie eingetragen hat: Kennung des Kontos oder `spielleitung`.
+        von: String,
     }
 );
 
@@ -551,9 +683,15 @@ pub struct Bogen {
     /// `charakter` oder `baukasten`.
     #[serde(default, skip_serializing_if = "leer")]
     pub art: String,
-    /// Leer im Spiel, sonst etwa `tot` (Friedhof, ab 0.6.11).
+    /// Leer im Spiel, sonst `gefallen` oder `ruhestand` (0.6.13). Setzt nur die Spielleitung.
     #[serde(default, skip_serializing_if = "leer")]
     pub zustand: String,
+    /// Der Besitzer zeigt anderen die feste Fassung am Grab (0.6.13).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub blume: bool,
+    /// Nur bei der Art `profil`: das Profil des Spielers (0.6.13).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub profil: Vec<Profilangabe>,
     /// Name der Bilddatei neben dem Bogen (0.6.2). Leer ohne Bild.
     #[serde(default, skip_serializing_if = "leer")]
     pub bild: String,
@@ -611,6 +749,22 @@ pub struct Bogen {
     pub formeln: Vec<Formel>,
     #[serde(default, skip_serializing_if = "leer")]
     pub kampagnenwerte: Vec<Kampagnenwert>,
+    /// Veröffentlichte Beiträge des Besitzers, je mit ihrer Kampagne (0.6.9).
+    /// Entwürfe stehen nie hier, denn alles hier reist zur Spielleitung.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub blog: Vec<Beitrag>,
+    /// Einträge des Besitzers in Büchern seiner Kampagnen (0.6.12).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub bucheintraege: Vec<Bucheintrag>,
+    /// Was der Besitzer auf Blätter seiner Kampagnen zeichnet (0.6.17).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub blattnotizen: Vec<Blattnotiz>,
+    /// Was der Besitzer in seinen Kampagnen unterschrieben hat (0.6.14).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub abgaben: Vec<Abgabe>,
+    /// Was er selbst zum Unterschreiben eingebracht hat (0.6.14).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub antraege: Vec<Antrag>,
     /// Einträge der Regeln, die sonst niemand wählen kann und die die
     /// Spielleitung diesem Charakter gegeben hat (0.6.4). Geht nie zum Spieler.
     #[serde(default, skip_serializing_if = "leer")]
@@ -647,12 +801,29 @@ pub(crate) trait Vereinbar: Serialize + DeserializeOwned + Clone {
         if formatversion > Self::FORMAT {
             return Err(Fehler::FormatZuNeu { gefunden: formatversion, bekannt: Self::FORMAT });
         }
-        serde_json::from_slice(bytes).map_err(unlesbar)
+        let mut neu: Self = serde_json::from_slice(bytes).map_err(unlesbar)?;
+        neu.nach_dem_lesen();
+        Ok(neu)
     }
+
+    /// Bringt eine Datei einer älteren App auf die heutige Form. Aus demselben
+    /// Inhalt muss auf jedem Gerät dasselbe werden.
+    fn nach_dem_lesen(&mut self) {}
 
     fn text(&self) -> String {
         serde_json::to_string_pretty(self).expect("immer schreibbar")
     }
+}
+
+/// Eine Angabe im Profil eines Spielers, etwa `zitat`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Profilangabe {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub wert: String,
+    #[serde(flatten)]
+    pub weitere: Weitere,
 }
 
 impl Vereinbar for Bogen {

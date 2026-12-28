@@ -50,6 +50,14 @@
   let trotzdem = $state.raw<(() => unknown) | null>(null);
   let uhr: ReturnType<typeof setTimeout> | null = null;
 
+  /** Was der Knopf tut, ohne Testwelt und mit einer, die dabei verschwindet (0.6.16). */
+  const JA: Record<Testauftrag, [string, string]> = {
+    probewelt: ["Probewelt anlegen", "Testwelt durch die Probewelt ersetzen"],
+    spielerprobe: ["Ordner für den Spieler anlegen", "Testwelt durch den Spielerordner ersetzen"],
+    auffrischen: ["Echte Welt kopieren", "Testwelt durch neue Kopie ersetzen"],
+    zuruecksetzen: ["Auf den Anfang zurücksetzen", "Änderungen verwerfen und zurücksetzen"],
+  };
+
   const AUSGANG: Record<Testeintrag["ausgang"], string> = { laeuft: "läuft noch", fertig: "fertig", abgebrochen: "abgebrochen", gescheitert: "gescheitert", unterbrochen: "unterbrochen, die App endete vorher" };
 
   const anteil = $derived(lauf && lauf.gesamt > 0 ? Math.floor((100 * lauf.fertig) / lauf.gesamt) : 0);
@@ -216,7 +224,7 @@
         {#if frage === "auffrischen" && stand.testwelt}<p>Schließe vorher die normale App, damit sich währenddessen nichts ändert.</p>{/if}
         <p class="leise">Deine echte Welt und das Testprotokoll bleiben, wie sie sind.</p>
         <div class="reihe">
-          <Knopf art="haupt" onclick={() => frage && erledige(frage)}>{frage === "zuruecksetzen" ? "Ja, zurücksetzen" : stand.testwelt ? "Ja, auffrischen" : "Ja, anlegen"}</Knopf>
+          <Knopf art="haupt" onclick={() => frage && erledige(frage)}>{JA[frage][stand.testwelt ? 1 : 0]}</Knopf>
           <Knopf art="still" onclick={() => (frage = null)}>Doch nicht</Knopf>
         </div>
       </div>
@@ -231,11 +239,11 @@
     {:else}
       <div class="reihe">
         {#if !stand.offen}<Knopf art="haupt" onclick={() => ((fehler = null), void neustart(null))}>Vorhandene Testwelt öffnen</Knopf>{/if}
-        <Knopf disabled={!stand.anfang} onclick={() => (frage = "zuruecksetzen")}>Zurücksetzen</Knopf>
-        <Knopf disabled={!stand.quelle} onclick={() => (frage = "auffrischen")}>{stand.testwelt.probe ? "Kopie der echten Welt holen" : "Auffrischen"}</Knopf>
-        {#if !stand.testwelt.probe}<Knopf onclick={() => (frage = "probewelt")}>Probewelt anlegen</Knopf>{/if}
+        <Knopf disabled={!stand.anfang} onclick={() => (frage = "zuruecksetzen")}>Auf den Anfang zurücksetzen</Knopf>
+        <Knopf disabled={!stand.quelle} onclick={() => (frage = "auffrischen")}>{stand.testwelt.probe ? "Probewelt durch Kopie der echten Welt ersetzen" : "Durch neue Kopie der echten Welt ersetzen"}</Knopf>
+        {#if !stand.testwelt.probe}<Knopf onclick={() => (frage = "probewelt")}>Durch die Probewelt ersetzen</Knopf>{/if}
       </div>
-      <p class="leise">Zurücksetzen macht die Testwelt wieder wie am Anfang. Auffrischen holt den heutigen Stand der echten Welt.</p>
+      <p class="leise">Jeder dieser Knöpfe fragt noch einmal nach. Was du in der Testwelt geändert hast, ist danach weg; deine echte Welt bleibt, wie sie ist.</p>
     {/if}
   </section>
 

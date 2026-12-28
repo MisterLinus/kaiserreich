@@ -62,7 +62,7 @@
     const suchen = [...(wikieinstellungenVon(arbeitsbereich).suchen ?? []).filter((s) => s.name.toLowerCase() !== n.toLowerCase()), neu];
     const fehler = await aendereWiki(arbeitsbereich, { suchen });
     if (!fehler) name = null;
-    z.melde(fehler ?? `Gemerkt als „${n}“. Du findest die Suche oben in der Seitenleiste.`);
+    z.melde(fehler ?? `Gemerkt als „${n}“. Du findest die Suche oben in der Seitenleiste.`, null, fehler ? "fehler" : "erfolg");
   }
 </script>
 

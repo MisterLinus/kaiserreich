@@ -2,29 +2,19 @@
   // Ein freier Text am Bogen (0.6.2). Gespeichert wird beim Verlassen und
   // nach einer kurzen Pause. Kommt inzwischen etwas von außen, bleibt stehen,
   // was gerade getippt wird.
-  import { onDestroy, tick, untrack } from "svelte";
+  import { getContext, onDestroy, tick, untrack } from "svelte";
+  import { Schreibstand } from "../../lib/schreibstand.svelte";
+  import Speicherhinweis from "./Speicherhinweis.svelte";
   let { beschriftung, platzhalter = "", text, einzeilig = false, gleich = false, onfertig }: { beschriftung: string; platzhalter?: string; text: string; einzeilig?: boolean; /** Gleich hineinschreiben, der alte Text ist markiert (0.6.5). */ gleich?: boolean; onfertig: (t: string) => Promise<unknown> } = $props();
-  let wert = $state(untrack(() => text));
-  let zuletzt = untrack(() => text);
-  let warten: ReturnType<typeof setTimeout> | undefined;
+  const stand = new Schreibstand(untrack(() => text), () => beschriftung, () => onfertig, getContext<string>("seite") ?? "");
+  stand.wache(getContext<number>("tab") ?? 0);
   $effect(() => {
     const neu = text;
-    untrack(() => {
-      if (wert === zuletzt) wert = neu;
-      zuletzt = neu;
-    });
+    untrack(() => stand.nimm(neu));
   });
-  function sichere() {
-    clearTimeout(warten);
-    if (wert === zuletzt) return;
-    zuletzt = wert;
-    void onfertig(wert);
-  }
-  function tippt() {
-    clearTimeout(warten);
-    warten = setTimeout(sichere, 1500);
-  }
-  onDestroy(sichere);
+  const sichere = () => void stand.sichere();
+  const tippt = () => stand.tippt();
+  onDestroy(() => stand.ende());
   // Erst wenn der Name im Feld steht, sonst wäre nichts zu markieren.
   const beginne = (e: HTMLInputElement) => void (gleich && tick().then(() => (e.focus(), e.select())));
 </script>
@@ -33,11 +23,12 @@
 <label>
   <span>{beschriftung}</span>
   {#if einzeilig}
-    <input use:beginne type="text" placeholder={platzhalter} bind:value={wert} oninput={tippt} onblur={sichere} />
+    <input use:beginne type="text" placeholder={platzhalter} bind:value={stand.wert} oninput={tippt} onblur={sichere} />
   {:else}
-    <textarea rows="5" placeholder={platzhalter} bind:value={wert} oninput={tippt} onblur={sichere}></textarea>
+    <textarea rows="5" placeholder={platzhalter} bind:value={stand.wert} oninput={tippt} onblur={sichere}></textarea>
   {/if}
 </label>
+<Speicherhinweis {stand} feld={beschriftung} {text} />
 
 <style>
   label {

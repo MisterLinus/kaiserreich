@@ -98,7 +98,7 @@ export function aendereLeseecke(bereich: string, aendern: (e: LeseEcke) => LeseE
 /** Was eine Ansicht dafür vom Zustand der App braucht. */
 interface Meldestelle {
   verlauf: Verlauf;
-  melde(text: string): void;
+  melde(text: string, ziel?: null, art?: "erfolg" | "info" | "fehler"): void;
 }
 
 /** Ändert die Lese-Ecke so, dass Strg+Z es zurücknimmt, und meldet einen Fehler. Liefert, ob es geklappt hat. */
@@ -111,7 +111,7 @@ export async function merkeAenderung(z: Meldestelle, bereich: string, name: stri
     if (meldung) z.melde(meldung);
     return true;
   } catch (f) {
-    if (gilt()) z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`);
+    if (gilt()) z.melde(`Die Lese-Ecke ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
     return false;
   }
 }
@@ -127,7 +127,7 @@ export function legeAb(z: Meldestelle, bereich: string, ereignis: DragEvent, nac
   const ecke = rohe(leseecken[bereich]);
   if ("ordner" in was) {
     if (nach === was.ordner || nach === FAVORITEN) return;
-    if (nach !== null && !moeglicheZiele(ecke.ordner ?? [], was.ordner).some((x) => x.ordner.name === nach)) return z.melde("Ein Ordner lässt sich nicht in sich selbst legen.");
+    if (nach !== null && !moeglicheZiele(ecke.ordner ?? [], was.ordner).some((x) => x.ordner.name === nach)) return z.melde("Ein Ordner lässt sich nicht in sich selbst legen.", null, "fehler");
     return void merkeAenderung(z, bereich, `Ordner „${was.ordner}“ verschoben`, (e) => legeOrdner(e, was.ordner, nach));
   }
   if (nach === null || was.artikel === auf) return;

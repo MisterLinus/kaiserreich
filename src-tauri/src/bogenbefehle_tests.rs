@@ -101,6 +101,28 @@ fn ein_gegenstand_bekommt_sein_eigenes_bild_auch_in_der_kopie() {
     assert!(bild(&z, k.id.als_str(), &k.gegenstaende[0].bild).unwrap().is_some());
 }
 
+/// 0.6.14: Was jemand verdeckt entschied, geht weder mit der Kopie noch mit
+/// dem Bogen an einen anderen.
+#[test]
+fn verdeckte_entscheidungen_wandern_nicht_mit() {
+    use kaiserreich_kern::bogen::{Abgabe, Antrag, Blattnotiz, Ersetzt};
+    let (_tmp, z) = starte();
+    let a = lege_an(&z, "charakter").unwrap().bogen;
+    let voll = Bogen {
+        besitzer: "konto00000001".into(),
+        abgaben: vec![Abgabe { id: "zaun".into(), text: "Mit Tor".into(), ..Default::default() }],
+        antraege: vec![Antrag { id: "v1".into(), ..Default::default() }],
+        blattnotizen: vec![Blattnotiz { id: "n1".into(), text: "Nur für mich".into(), ..Default::default() }],
+        ersetzt: vec![Ersetzt { id: "x1".into(), ort: "blattnotizen/n1".into(), ..Default::default() }],
+        ..a.clone()
+    };
+    let a = schreibend(&z, |p, s| p.ordner.speichere(Some(&a), &voll, s)).unwrap();
+    let k = schreibend(&z, |p, s| p.ordner.kopiere(&a.id, "Zwei", s)).unwrap();
+    assert!(k.abgaben.is_empty() && k.antraege.is_empty());
+    let b = haenge_um(&z, a.id.als_str(), "spielleitung").unwrap().bogen;
+    assert!(b.abgaben.is_empty() && b.antraege.is_empty() && b.blattnotizen.is_empty() && b.ersetzt.is_empty());
+}
+
 #[test]
 fn ein_unlesbarer_bogen_haelt_die_anderen_nicht_auf() {
     let (_tmp, z) = starte();

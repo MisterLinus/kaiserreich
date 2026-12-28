@@ -724,7 +724,7 @@ fn gelesen(w: &Welt, betrachter: &crate::sicht::Betrachter) -> String {
     einst.zufall = bereich.angaben.einstellungen.wiki.zufall.clone();
     let wiki = crate::wiki::Wiki::neu(&sicht, &aufbau, &medien).mit_einstellungen(&einst);
     let mut aus = crate::wiki::tests::alles_lesbare(&wiki, &einst);
-    aus.push_str(&serde_json::to_string(&wiki.zufall(&einst.zufall)).unwrap().to_lowercase());
+    aus.push_str(&serde_json::to_string(&wiki.zufall(&einst.zufall, 30)).unwrap().to_lowercase());
     for e in sicht.eintraege() {
         aus.push_str(&sicht.lies(&e.kennung).unwrap().schreibe().unwrap().to_lowercase());
     }

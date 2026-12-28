@@ -118,11 +118,25 @@ struct Pruefer<'a> {
     e: Rechnung,
     namen: BTreeMap<&'a str, &'a Eintrag>,
     aus: Vec<Befund>,
+    /// Bis zu welchem Level der Stand aus einer alten Datei stammt (0.6.12).
+    start: Option<u32>,
+    /// Was beim Einlesen schon verteilt und gewählt war: Es zählt nicht als
+    /// Fehler und nicht als offen. Je Kennung `(hat, ausgegeben)`.
+    damals: BTreeMap<String, (i64, i64)>,
 }
 
 impl<'a> Pruefer<'a> {
     fn neu(r: &'a Regelwerk, b: &'a Bogen) -> Self {
-        Self { r, b, l: Lauf::neu(r, b), e: rechne(r, b), namen: r.eintraege.iter().map(|e| (e.id.as_str(), e)).collect(), aus: Vec::new() }
+        let start = crate::altbogen::startstand(b);
+        let mut damals = BTreeMap::new();
+        if let Some(s) = start {
+            let mut frueher = b.clone();
+            frueher.aufstiege.retain(|a| a.level <= s);
+            let e = rechne(r, &frueher);
+            damals.extend(e.budgets.iter().map(|x| (format!("budget:{}", x.id), (x.hat, x.ausgegeben))));
+            damals.extend(e.wahlen.iter().map(|x| (format!("wahl:{}", x.id), (x.hat, x.ausgegeben))));
+        }
+        Self { r, b, l: Lauf::neu(r, b), e: rechne(r, b), namen: r.eintraege.iter().map(|e| (e.id.as_str(), e)).collect(), aus: Vec::new(), start, damals }
     }
 
     fn name(&self, id: &str) -> String {
@@ -143,9 +157,19 @@ impl<'a> Pruefer<'a> {
         self.l.zahl(id).map(Bruch::gerundet)
     }
 
+    /// Wie viel beim Einlesen zu viel (über null) oder noch offen (unter null) war.
+    fn schon(&self, stelle: &str) -> i64 {
+        self.damals.get(stelle).map_or(0, |(hat, aus)| aus - hat)
+    }
+
     fn budgets(&mut self) {
-        for b in self.e.budgets.clone() {
+        for mut b in self.e.budgets.clone() {
             let stelle = format!("budget:{}", b.id);
+            // Seit dem Einlesen zählt nur, was dazugekommen ist.
+            if let Some((hat, aus)) = self.damals.get(&stelle) {
+                b.hat -= hat;
+                b.ausgegeben -= aus;
+            }
             let wo = if b.id == "kaufpunkte" { "bei den Grundwerten".into() } else { format!("bei „{}“", b.name) };
             match b.ausgegeben - b.hat {
                 0 => {}
@@ -179,11 +203,13 @@ impl<'a> Pruefer<'a> {
 
     fn wahl(&mut self) {
         let mut gesehen = BTreeSet::new();
+        let mut doppelte = 0;
         for w in self.b.wahl.iter().filter(|w| !w.vorlage.is_empty()) {
             let Some(liste) = liste_zu(&w.art) else { continue };
             if w.von_hand && self.namen.get(w.vorlage.as_str()).is_some_and(|e| e.liste == liste) {
                 let grund = if w.text.trim().is_empty() { String::new() } else { format!(": {}", w.text.trim()) };
-                self.melde(Gruppe::Abweichung, format!("wahl:{}:{}", w.art, w.vorlage), format!("„{}“ von der Spielleitung gegeben{grund}.", self.name(&w.vorlage)));
+                let wie = if w.art == "geuebt" { "zusätzlich als geübt eingetragen" } else { "von der Spielleitung gegeben" };
+                self.melde(Gruppe::Abweichung, format!("wahl:{}:{}", w.art, w.vorlage), format!("„{}“ {wie}{grund}.", self.name(&w.vorlage)));
                 continue;
             }
             let stelle = format!("wahl:{}:{}", w.art, w.vorlage);
@@ -197,7 +223,12 @@ impl<'a> Pruefer<'a> {
                 _ => self.melde(Gruppe::Fehler, stelle.clone(), format!("„{name}“ gibt es in den Regeln nicht als {}. Es wirkt deshalb nicht.", artname(&w.art, false))),
             }
             if !gesehen.insert((w.art.as_str(), w.vorlage.as_str())) {
-                self.melde(Gruppe::Fehler, stelle, format!("„{name}“ steht doppelt da und zählt nur einmal."));
+                // Manches darf zweimal dastehen (0.6.11).
+                doppelte += 1;
+                let darf = self.namen.get(w.vorlage.as_str()).is_some_and(|e| self.l.darf_doppelt(e, &w.art)) && doppelte <= self.l.doppelt_erlaubt(&w.art).0;
+                if !darf {
+                    self.melde(Gruppe::Fehler, stelle, format!("„{name}“ steht doppelt da und zählt nur einmal."));
+                }
             }
         }
         let von = |art: &str| -> Vec<&str> { self.b.wahl.iter().filter(|w| w.art == art).map(|w| w.vorlage.as_str()).collect::<BTreeSet<_>>().into_iter().collect() };
@@ -300,7 +331,8 @@ impl<'a> Pruefer<'a> {
         let benutzt = self.benutzt();
         let mut neue = Vec::new();
         let von_hand: BTreeSet<String> = self.b.wahl.iter().filter(|w| w.von_hand).map(|w| format!("wahl:{}:{}", w.art, w.vorlage)).collect();
-        for (stelle, e, _) in benutzt.iter().filter(|b| !von_hand.contains(&b.0)) {
+        let entfallen: BTreeSet<&str> = self.b.wahl.iter().filter(|w| w.entfallen).map(|w| w.vorlage.as_str()).collect();
+        for (stelle, e, _) in benutzt.iter().filter(|b| !von_hand.contains(&b.0) && !entfallen.contains(b.1.id.as_str())) {
             for x in &e.schliesst_aus {
                 let liste = x.strip_prefix("liste:");
                 for (dort, _, _) in benutzt.iter().filter(|b| !von_hand.contains(&b.0)).filter(|(_, y, angelegt)| liste.map_or(y.id == *x, |l| *angelegt && y.liste == l)) {
@@ -328,7 +360,14 @@ impl<'a> Pruefer<'a> {
             };
             if !e.braucht.iter().any(erfuellt) {
                 let braucht: Vec<String> = e.braucht.iter().map(|b| self.bedingung(b)).collect();
-                neue.push((Gruppe::Grenze, stelle.clone(), format!("„{}“ braucht {}.", e.name, braucht.join(" oder "))));
+                // Hält die Nebenklasse denselben Wert fest wie der Eintrag, gilt er mit ihr nicht mehr (0.6.11).
+                let neben = self.b.wahl.iter().filter(|w| w.art.starts_with("neben")).filter_map(|w| self.namen.get(w.vorlage.as_str())).find(|n| {
+                    n.wirkungen.iter().any(|x| x.art == "fest" && x.ab_level_neben.is_some() && e.wirkungen.iter().any(|y| y.art == "fest" && y.ziel == x.ziel && y.wert == x.wert))
+                });
+                match neben {
+                    Some(n) => neue.push((Gruppe::Abweichung, stelle.clone(), format!("„{}“ gilt mit der Nebenklasse „{}“ nicht mehr. Der Bogen bleibt, wie er ist.", e.name, n.name))),
+                    None => neue.push((Gruppe::Grenze, stelle.clone(), format!("„{}“ braucht {}.", e.name, braucht.join(" oder ")))),
+                }
             }
         }
         // Vorteile, die nur für manche Gruppen gedacht sind.
@@ -401,8 +440,11 @@ impl<'a> Pruefer<'a> {
     /// Was jemand sich aussuchen durfte, je Level mitgezählt.
     fn wahlen(&mut self) {
         let mut zu_viel = BTreeSet::new();
-        for level in 0..=self.e.level {
-            for w in self.l.wahlen(level) {
+        let ab = self.start.map_or(0, |s| s + 1);
+        for level in ab..=self.e.level {
+            for mut w in self.l.wahlen(level) {
+                // Was beim Einlesen schon zu viel war, gehört zum übernommenen Stand.
+                w.ausgegeben -= self.schon(&format!("wahl:{}", w.id)).max(0);
                 // Skills und geübte Waffen tragen kein Level, sie zählen nur am Ende.
                 if w.ausgegeben <= w.hat || (liste_zu(&w.id).is_some() || w.id == "buff") && level < self.e.level || !zu_viel.insert(w.id.clone()) {
                     continue;
@@ -414,9 +456,19 @@ impl<'a> Pruefer<'a> {
         }
         for w in self.e.wahlen.clone() {
             // Tauschen darf man, muss man aber nicht.
-            if w.ausgegeben < w.hat && !w.id.ends_with("tausch") {
-                let n = w.hat - w.ausgegeben;
+            let offen = (w.hat - w.ausgegeben) - (-self.schon(&format!("wahl:{}", w.id))).max(0);
+            if offen > 0 && !w.id.ends_with("tausch") {
+                let n = offen;
                 self.melde(Gruppe::Offen, format!("wahl:{}", w.id), format!("Noch zu wählen: {}.", anzahl(n, &artname(&w.id, false), &artname(&w.id, true))));
+            }
+        }
+        // Den Bonus eines Klassenpaars gibt es nur einmal (0.6.12).
+        let mut paare = BTreeSet::new();
+        for (level, g) in self.b.aufstiege.iter().flat_map(|a| a.gewaehlt.iter().map(move |g| (a.level, g))).filter(|(_, g)| g.starts_with("kombination")) {
+            if !paare.insert(g.as_str()) {
+                let (welcher, paar) = g.split_once(':').unwrap_or((g, ""));
+                let text = format!("Auf Level {level} steht Bonus {} von „{}“ ein zweites Mal.", welcher.trim_start_matches("kombination"), self.name(paar));
+                self.aus.push(Befund { gruppe: Gruppe::Fehler, text, stelle: format!("level:{level}"), vermutungen: Vec::new(), folge_von: String::new() });
             }
         }
         // Gewähltes, das die Regeln gar nicht vorsehen, zeigt `wahlen` nicht.
@@ -441,14 +493,21 @@ impl<'a> Pruefer<'a> {
         let bis = je.keys().max().copied().unwrap_or(0);
         for l in 1..=bis {
             match je.get(&l).copied().unwrap_or(0) {
+                0 if self.start.is_some_and(|s| l < s) => {}
                 0 => self.melde(Gruppe::Fehler, format!("level:{l}"), format!("Level {l} fehlt, obwohl der Charakter auf Level {bis} ist.")),
                 1 => {}
                 n => self.melde(Gruppe::Fehler, format!("level:{l}"), format!("Level {l} steht {n}-mal da.")),
             }
         }
-        for a in self.b.aufstiege.iter().filter(|a| a.level > 0) {
+        let start = self.start;
+        for a in self.b.aufstiege.iter().filter(|a| a.level > 0 && !(start == Some(a.level) && a.gewaehlt.is_empty())) {
             for (was, eins, viele) in [("zuwachs:", "Zuwachs", "Zuwächse"), ("punkte:", "Gruppe für Probenpunkte", "Gruppen für Probenpunkte")] {
                 let n = a.gewaehlt.iter().filter(|g| g.starts_with(was)).count() as i64;
+                // Wo es nichts auszusuchen gibt, fehlt auch nichts (0.6.12).
+                let entfaellt = if was == "zuwachs:" { self.l.zuwachs_fest() } else { self.l.punkte_je(a.level) <= Bruch::NULL };
+                if n == 0 && entfaellt {
+                    continue;
+                }
                 if n == 0 {
                     self.melde(Gruppe::Offen, format!("level:{}", a.level), format!("Auf Level {} fehlt noch: {eins}.", a.level));
                 } else if n > 1 {
@@ -467,7 +526,8 @@ impl<'a> Pruefer<'a> {
     }
 
     fn wuerfe(&mut self) {
-        for w in self.e.startwuerfe.clone() {
+        let anfang = if self.start.is_some() { Vec::new() } else { self.e.startwuerfe.clone() };
+        for w in anfang {
             let stelle = format!("wurf:{}", w.wofuer);
             match w.ergebnis {
                 None => self.melde(Gruppe::Offen, stelle, format!("Der Anfangswurf für {} fehlt noch (1W{}).", w.name, w.seiten)),
@@ -504,6 +564,12 @@ impl<'a> Pruefer<'a> {
     /// Was aus einem alten Bogen nur als Ergebnis bekannt ist, gegen die Rechnung.
     fn uebernommenes(&mut self) {
         if self.b.uebernommen.is_empty() {
+            return;
+        }
+        // Ein eingelesener Stand gilt, wie er ist: Verglichen wird erst wieder, wenn alle Level nachgetragen sind.
+        if let Some(s) = self.start {
+            let bis = if s == 0 { "auf Level 0".to_string() } else { format!("bis Level {s}") };
+            self.melde(Gruppe::Abweichung, "start", format!("Der Stand {bis} ist aus dem alten Bogen übernommen und nicht einzeln geprüft. Geprüft wird, was danach dazukommt."));
             return;
         }
         let ohne = Bogen { uebernommen: Vec::new(), ..crate::altbogen::ohne_besonderheiten(self.b) };
@@ -546,6 +612,24 @@ impl<'a> Pruefer<'a> {
             } else {
                 let zusatz = if a.ruht { ", ruht gerade" } else if a.zeitweilig { ", zeitweilig" } else { "" };
                 self.melde(Gruppe::Abweichung, stelle, format!("„{name}“ {was}: {}{zusatz}.", grund.trim().trim_end_matches('.')));
+            }
+        }
+        // Eigene Formeln (0.6.11): jede wird genannt, und eine, die nicht rechnet, ist ein Fehler.
+        for f in self.b.formeln.iter().filter(|f| !f.glieder.is_empty()) {
+            let waffe = f.ziel.strip_prefix("waffe:").and_then(|id| self.b.gegenstaende.iter().find(|g| g.id == id));
+            let name = match waffe {
+                Some(g) => format!("Attacke: {}", if g.name.is_empty() { self.name(&g.vorlage) } else { g.name.clone() }),
+                None if self.namen.contains_key(f.ziel.as_str()) => self.name(&f.ziel),
+                None => if f.grund.trim().is_empty() { "ein eigener Wert".to_string() } else { f.grund.trim().to_string() },
+            };
+            let stelle = format!("wert:{}", f.ziel);
+            if f.ruht {
+                self.melde(Gruppe::Abweichung, stelle, format!("Eigene Formel für „{name}“, ruht gerade."));
+            } else if let Some(warum) = self.l.formelfehler(f) {
+                self.melde(Gruppe::Fehler, stelle, format!("Die eigene Formel für „{name}“ rechnet nicht und gilt deshalb nicht. {warum}"));
+            } else {
+                let grund = if f.grund.trim().is_empty() { String::new() } else { format!(": {}", f.grund.trim().trim_end_matches('.')) };
+                self.melde(Gruppe::Abweichung, stelle, format!("„{name}“ rechnet nach einer eigenen Formel{grund}."));
             }
         }
         for g in &self.b.gegenstaende {

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Der Rahmen der App: Fensterleiste oben, Seitenleiste links, daneben die
   // Arbeitsfläche mit Tabs und, wenn geteilt, zwei Hälften.
+  import { wacheUeberLieferungen } from "./lib/lieferungswache.svelte";
   import { tick } from "svelte";
   import { dialogfokus, sichtbar } from "./design/dialogfokus";
   import Hinweis from "./design/Hinweis.svelte";
@@ -24,9 +25,12 @@
   import Seitensuche from "./ansichten/Seitensuche.svelte";
   import Artikelblick from "./ansichten/Artikelblick.svelte";
   import ZuCharakterFenster from "./ansichten/ZuCharakterFenster.svelte";
+  import ZuKampagneFenster from "./ansichten/ZuKampagneFenster.svelte";
   import { bogenordner } from "./lib/bogenordner.svelte";
   import { seitenblick } from "./lib/seitenblick.svelte";
-  import { zuCharakter } from "./lib/zucharakter.svelte";
+  import { zuCharakter, zuKampagne } from "./lib/zucharakter.svelte";
+  import { kampagnen } from "./lib/kampagnen.svelte";
+  import { spielerwelt } from "./lib/spielerwelt.svelte";
   import Merkfenster from "./rahmen/Merkfenster.svelte";
   import Rechtsklickmenue from "./rahmen/Rechtsklickmenue.svelte";
   import { freigabesatz } from "./lib/kommentarfreigaben";
@@ -37,7 +41,7 @@
   import TauschMeldung from "./ansichten/TauschMeldung.svelte";
   import { meldeFehler, meldeUngespeichert, setzeNutzungsbereich } from "./lib/kern";
   import { anzahltext } from "./lib/livehinweise";
-  import { alleSeiten, EINSTELLUNGEN, istPenPaper, seitentitel } from "./lib/seiten";
+  import { alleSeiten, EINSTELLUNGEN, istPenPaper, leseTischseite, seitentitel } from "./lib/seiten";
   import { ladeLeseecke, leseecken } from "./lib/leseecke.svelte";
   import { artikelseite, bereichDerSeite, leseWikiseite, spielergeraet } from "./lib/wiki.svelte";
   import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
@@ -57,12 +61,24 @@
     z.lade();
     return () => z.beende();
   });
-
-  // Nach dem Sperren oder in der Spieleransicht bleibt vom Regelwerk nichts im Fenster.
+  // Legt ein Kampagnenprojekt etwas in den Eingang, erfährt es die Spielleitung überall (0.6.12).
   $effect(() => {
-    if (z.darfPenPaper) return;
+    if (!z.darfVerwalten) return;
+    return wacheUeberLieferungen((satz) => z.melde(satz, null, "info"));
+  });
+
+  // Wer gerade schaut. Wechselt das, bleibt vom Regelwerk und den Bögen des
+  // vorigen nichts im Fenster (0.6.13: auch von und zu „Ansehen als …“).
+  const schauender = $derived(z.gesperrt ? "" : JSON.stringify([z.schutz?.spieler?.konto ?? "", z.schutz?.ansicht?.art ?? "", z.schutz?.ansicht?.kennung ?? ""]));
+  let zuletzt = "";
+  $effect(() => {
+    if (z.darfPenPaper && schauender === zuletzt) return;
+    zuletzt = schauender;
     regelbuch.vergiss();
     bogenliste.vergiss();
+    kampagnen.vergiss();
+    spielerwelt.vergiss();
+    zuKampagne.schliesse();
     seitenblick.schliesse();
     zuCharakter.schliesse();
     bogenordner.vergiss();
@@ -413,7 +429,7 @@
         <Hinweis art={z.notizArt}>{z.notiz}</Hinweis>
         {#if z.notizZiel}
           <Knopf art="haupt" onclick={() => ((z.notiz = null), z.notizZiel?.tu())}>{z.notizZiel.text}</Knopf>
-        {:else if z.verlauf.naechsterZurueck && !z.notiz.startsWith("Rückgängig")}
+        {:else if z.notizArt !== "fehler" && z.verlauf.naechsterZurueck && !z.notiz.startsWith("Rückgängig")}
           <Knopf art="still" onclick={() => z.zurueck()}>Rückgängig</Knopf>
         {/if}
         <Knopf art="still" aria-label="Nachricht schließen" onclick={() => (z.notiz = null)}>Schließen</Knopf>
@@ -508,7 +524,7 @@
     <!-- Die Arbeitsfläche bleibt hinter dem Hauptmenü bestehen, damit nichts verloren geht. -->
     <div class="mitte foliant-farben" class:penpaper={z.darfPenPaper && istPenPaper(f.aktiveSeite)} hidden={z.ansicht === "menue"}>
       {#if z.darfPenPaper && istPenPaper(f.aktiveSeite)}
-        <PenPaperLeiste />
+        {#if !leseTischseite(f.aktiveSeite)}<PenPaperLeiste />{/if}
       {:else if z.seitenleiste}
         <Seitenleiste />
       {/if}
@@ -550,6 +566,9 @@
     </div>
     {#if zuCharakter.auftrag && z.darfPenPaper}
       <div class="bogenstil">{#key zuCharakter.auftrag}<ZuCharakterFenster />{/key}</div>
+    {/if}
+    {#if zuKampagne.auftrag && z.darfRegeln}
+      <div class="bogenstil">{#key zuKampagne.auftrag}<ZuKampagneFenster />{/key}</div>
     {/if}
     {#if z.schnellsuche && suchbereich && z.ansicht === "arbeit"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

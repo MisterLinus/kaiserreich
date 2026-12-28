@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 26.12.2026, Version 0.6.7. Sie enthält auch 0.6.0 bis 0.6.6, die nicht einzeln erschienen sind.
+Stand: 28.12.2026, Version 0.6.18. Mit 0.6.18 erscheint alles aus 0.6.8 bis 0.6.18 gesammelt für alle; davor war 0.6.7 der letzte veröffentlichte Stand.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -223,11 +223,19 @@ diese neun Regeln ein:
   wie F11 oder das Debug-Menü gelten überall (E-073).
 - **Daten** stehen überall im Kalender, auch in Feldern und Kacheln, und ohne
   eigenen Kalender im Standardkalender der Wiki-Einstellungen (E-073).
+- **Freie Breite zeigt mehr** (E-334, 0.6.11): Breite Seiten haben keine
+  Obergrenze. Jede Seite regelt selbst, wie breit Text und Formulare werden,
+  und füllt den Rest mit Spalten. Neue Seiten halten sich daran.
+- **„Artikel leeren“ gilt erst mit „Fertig“** (E-339, 0.6.11), von überall.
+  Der frühere Haupttext kommt beim Speichern in den Papierkorb.
+- **Ein Artikel ändert sich erst mit „Fertig“** (E-330, 0.6.10): Der Editor
+  sichert laufend in den Entwurf, nie in den Artikel. `wiki_entwurf_proben`
+  rechnet aus, was entstünde, ohne zu schreiben.
 - **Nichts wird still überschrieben**: Gespeichert wird gegen den Inhalt der
   Datei, nicht gegen ihre Uhrzeit. Ungespeichertes liegt als Rettungsentwurf
   im Datenordner, verschlüsselt wie die Welt, und verschwindet erst nach
   erfolgreichem Speichern (E-071) oder wenn du ihn verwirfst. Beim Verlassen des
-  Editors und beim Schließen speichert die App; ungespeicherte Folien gehen
+  Editors und beim Schließen sichert die App den Entwurf; ungespeicherte Folien gehen
   nur nach einer Rückfrage verloren (0.4.7). Angefangene Notizen speichert sie
   ebenso still, nur „Abbrechen“ verwirft sie. Ein Rettungsentwurf, nach dem die
   App noch fragt, wird durch neue Arbeit nicht verdrängt. Der Editor schaut
@@ -341,8 +349,10 @@ diese neun Regeln ein:
   Spielleitung“. Bilder folgen ihrem Artikel.
 - **Das Konto der Spielleitung** (E-090): Der Admin-Zugang hat einen
   Spielernamen und steht in der Kontenübersicht. Nur er hat Spielleitung.
-- **Spieleransicht** (E-091): Die Spielleitung schaltet ihre Rechte aus oder
-  sieht das Wiki als ein Spieler oder eine Gruppe. Das Band „Spieleransicht“
+- **Spieleransicht** (E-091, E-372): Die Spielleitung schaltet ihre Rechte aus
+  oder sieht die App als ein Spieler oder eine Gruppe, ab 0.6.13 auch „Pen &
+  Paper“. Dafür baut der Kern nach, was zu diesem Spieler reist
+  (`src-tauri/src/ansicht.rs`). Das Band „Spieleransicht“
   führt mit einem Klick zurück. Solange es steht, lehnt der Kern jedes
   Schreiben ab.
 - **Anmeldung zuerst** (E-092): Bei jedem Start kommt zuerst die Anmeldung,
@@ -391,6 +401,11 @@ diese neun Regeln ein:
   (E-195); Tests achten darauf, dass niemand daran vorbeigeht. Ausnahmen sind
   der Weg zu `api.anthropic.com` (E-198) und, nur mit der erfundenen
   Probewelt, der zum Testserver (E-266).
+- **Live** (E-331): `src-tauri/src/wecker.rs` hält eine Anfrage an
+  `/spieler/warte/` oder `/admin/warte/` offen; beim Dienst beantwortet sie
+  `dienst/src/melder.rs`. Schläft eine Schleife, dann über den Wecker.
+- **Blogs direkt** (E-333): `kern/src/blogreise.rs`, beim Dienst
+  `dienst/src/blogs.rs`.
 - **KI** (E-198): Alles rund um Claude liegt in `kern/src/ki/`. Jeder Auftrag
   geht durch `ablauf::fuehre_aus`: zählen, Höchstpreis reservieren, senden,
   abrechnen. Der Anbieter steckt hinter `Anbieter` und lässt sich nachstellen.
@@ -412,7 +427,7 @@ diese neun Regeln ein:
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
 | 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (freigegeben 22.12.2026), B Technik und Doppelartikel 0.4.3 (freigegeben 22.12.2026), C Grafik und neue Historikbäume 0.4.4 (freigegeben, `abnahme-0.4.4.md`), D 0.4.5 (freigegeben 22.12.2026, `abnahme-0.4.5.md`): Gestaltungsmenü, Testansicht, aufgeräumte Einstellungen, Namen kurzer Balken und Standard-Zoom je Baum, KI-Export (E-164 bis E-174); dazu 0.4.6 (freigegeben 22.12.2026, `abnahme-0.4.6.md`): Kaiserle und getrennter KI-Export (E-177 bis E-182); 0.4.7 (freigegeben 22.12.2026, `abnahme-0.4.7.md`): Fehler aus dem Prüfbericht vor Phase 5 (E-183 bis E-193) |
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | läuft in acht Schritten, Version 0.5.0. Schritt 1 (Testversion und Testwelt, E-195) freigegeben 22.12.2026 (E-197): `abnahme-0.5.0-schritt-1.md`. Schritt 2 (Zugang zu Claude und Kosten, E-198) freigegeben 22.12.2026 (E-201): `abnahme-0.5.0-schritt-2.md`. Schritte 3 bis 7 (E-199, E-200, E-208) freigegeben 23.12.2026 (E-221): `abnahme-0.5.0-schritt-3.md` bis `-7.md`. Von Schritt 8 (Umstieg auf die echte Welt) sind die Teile A und B freigegeben, Umstieg und Veröffentlichung haben das Go (E-226). Teil D entfällt, Linus testet im laufenden Betrieb. Bauplan: `ki-bauplan.md` |
-| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | läuft als 0.6: 0.6.0 bis 0.6.7 veröffentlicht (26.12.2026) |
+| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | läuft als 0.6: 0.6.0 bis 0.6.7 veröffentlicht (26.12.2026), 0.6.8 Kampagnen, 0.6.9 Sitzungen und 0.6.10 Live-Abgleich freigegeben, 0.6.11 (Platz, Aufstieg, Formeln, Runden, Korrekturen) freigegeben, 0.6.12 (Korrekturen, Level-System, Werkzeuge mit Sternkarte, Urkunde und Lederrolle) freigegeben am 27.12.2026, 0.6.13 (Friedhof, Archiv, Profile) 0.6.14 (Unterschriften, Startseite, Grenzen je Platz, Kampagne als Datei) und 0.6.15 (Profil, Freigabeseite, Korrekturen) freigegeben am 28.12.2026, 0.6.16 (Vergleiche, Absicherungen), 0.6.17 (besondere Gräber, Sternkarte, Blätter) und 0.6.18 (Abschluss) freigegeben am 28.12.2026 |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
 | 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |
 | 9 | Große Bugfix-Phase | geplant |

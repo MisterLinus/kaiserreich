@@ -135,6 +135,23 @@ export function bleibende(wurzel: HTMLElement, treffer: Seitentreffer[]): Set<HT
   return bleibt;
 }
 
+/** Rollt eine Stelle in die Mitte des Fensters (0.6.16). Der Absatz drumherum
+    kann länger sein als das Fenster, seine Mitte genügt also nicht. */
+export function rolleZuStelle(t: Seitentreffer, weich = true) {
+  const r = t.range.getBoundingClientRect?.();
+  let feld = t.einheit.parentElement;
+  while (feld && !(feld.scrollHeight > feld.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(feld).overflowY))) feld = feld.parentElement;
+  if (!r || (!r.height && !r.width) || !feld) return (t.range.startContainer.parentElement ?? t.einheit).scrollIntoView?.({ block: "center", behavior: weich ? "smooth" : "auto" });
+  const oben = feld === document.documentElement ? 0 : feld.getBoundingClientRect().top;
+  feld.scrollBy({ top: r.top + r.height / 2 - oben - feld.clientHeight / 2, behavior: weich ? "smooth" : "auto" });
+}
+
+/** Die erste Stelle auf der Seite zu dem, was jemand im Wiki gesucht hat.
+    Stehen die Wörter in verschiedenen Absätzen, zählt das erste, das vorkommt. */
+export function ersteStelle(wurzel: HTMLElement, eingabe: string): Seitentreffer | null {
+  return sucheAufSeite(wurzel, eingabe)[0] ?? begriffe(eingabe).map((b) => sucheAufSeite(wurzel, b.text)[0]).find(Boolean) ?? null;
+}
+
 // ---------- Im Editor ----------
 
 export interface Ersetzstelle {

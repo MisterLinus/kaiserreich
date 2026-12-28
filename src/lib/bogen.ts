@@ -1,6 +1,6 @@
 // Änderungen an einem Charakterbogen (0.6.2). Jede Funktion liefert einen
 // neuen Bogen und lässt den alten, wie er war. Gerechnet wird im Kern.
-import type { Bogen, Bogenaenderung, Bogenaufstieg, Bogenzeile, Regeleintrag, Rechenteil, Rechnung } from "./kern";
+import type { Bogen, Bogenaenderung, Bogenaufstieg, Bogenwahl, Bogenzeile, Regeleintrag, Rechenteil, Rechnung } from "./kern";
 import { gruppenname, nameVon, zahl, zielname, type Nachschlagen } from "./regelwerk";
 
 export const neueZeile = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join("");
@@ -68,8 +68,14 @@ export function uebertrage(b: Bogen, von: Bogen, nach: Bogen): Bogen {
     // Ein Wurf bleibt im Buch, auch wenn man ihn zurücknimmt (0.6.5).
     if (k === "buch" || k === "ersetzt" || k === "wurfbuch" || von[k] === nach[k]) continue;
     const [alt, neu] = [von[k], nach[k]];
+    // Die Startseite einer Kampagne (0.6.14): Was seither an ihr dazukam, bleibt.
+    if (k === "start") {
+      aus[k] = uebertrage((b[k] || {}) as Bogen, (alt || {}) as Bogen, (neu || {}) as Bogen);
+      continue;
+    }
     if (!Array.isArray(alt ?? neu)) {
-      aus[k] = neu ?? "";
+      // Fehlte es vorher, gilt wieder „aus“ oder „null“, nie leerer Text.
+      aus[k] = neu ?? (typeof alt === "boolean" ? false : typeof alt === "number" ? 0 : "");
       continue;
     }
     const zeilen = (l: unknown) => new Map(((l as Bogenzeile[] | undefined) ?? []).map((z) => [z.id, z]));
@@ -356,7 +362,57 @@ export function offenes(b: Bogen, r: Rechnung): Record<Schrittkennung, string[]>
   if (!b.name.trim()) aus.name.push("Noch kein Name");
   return aus;
 }
-export const wahltitel = (id: string) => ({ skill: "Skills", kampfkunst: "Kampfkünste", buff: "Eigener Buff", element: "Eigenes Element", kampfkunsttausch: "Tausch einer Kampfkunst", skilltausch: "Tausch eines Skills", geuebt: "Geübte Waffen", grundwert: "Grundwert nach Wahl", grundwert_minus: "Abzug nach Wahl", grundwertvorteil: "Vorteil auf einen Grundwert", kampfwert: "Kampfwert nach Wahl", vorteil: "Vorteile auf Proben", punkte: "Zusätzliche Punkte" })[id] ?? id;
+export const wahltitel = (id: string) => ({ skill: "Skills", kampfkunst: "Kampfkünste", buff: "Eigener Buff", element: "Eigenes Element", kampfkunsttausch: "Tausch einer Kampfkunst", skilltausch: "Tausch eines Skills", geuebt: "Geübte Waffen", grundwert: "Grundwert nach Wahl", grundwert_minus: "Abzug nach Wahl", grundwertvorteil: "Vorteil auf einen Grundwert", kampfwert: "Kampfwert nach Wahl", vorteil: "Vorteile auf Proben", punkte: "Zusätzliche Punkte", nebenunterklasse: "Zweite Klasse", nebenunterklasse3: "Dritte Klasse", nebenunterklasse4: "Vierte Klasse", kombination1: "Bonus 1 eines Klassenpaars", kombination2: "Bonus 2 eines Klassenpaars" })[id] ?? id;
+
+/** Wie es um einen Schritt des Assistenten steht (0.6.18). */
+export type Schrittstand = "unbegonnen" | "offen" | "freiwillig" | "fertig";
+export const STANDWORT: Record<Schrittstand, string> = { unbegonnen: "noch nicht begonnen", offen: "offen", freiwillig: "freiwillig", fertig: "fertig" };
+/** Ob in einem Schritt schon irgendetwas gewählt, verteilt oder geschrieben ist. */
+function begonnen(b: Bogen): Record<Schrittkennung, boolean> {
+  const wahl = (...arten: string[]) => arten.some((a) => gewaehlt(b, a).length > 0);
+  const frei = (...arten: string[]) => arten.some((a) => freieWahlen(b, `${a}:`).length > 0);
+  return {
+    volk: wahl("volk"),
+    klasse: wahl("klasse", "unterklasse", "nebenunterklasse", "element"),
+    herkunft: wahl("herkunft", "skill"),
+    grundwerte: !!b.grundwerte?.length || frei("grundwertvorteil", "kampfwert"),
+    proben: !!b.proben?.length || frei("vorteil", "punkte", "wahlpunkte"),
+    eigenschaften: wahl("eigenschaft") || frei("grundwert", "grundwert_minus") || (b.aufstiege ?? []).some((a) => a.wuerfe?.some((w) => w.ergebnis !== null)),
+    kampfkuenste: wahl("kampfkunst") || (b.faehigkeiten ?? []).some((f) => f.art === "kampfkunst"),
+    ausruestung: wahl("geuebt") || ["waffe", "ruestung", "schild"].some((a) => ausruestung(b, a)),
+    name: !!(b.name.trim() || b.titel?.trim() || b.bild || seitentext(b, "hintergrund").trim()),
+  };
+}
+/** Der Stand jedes Schritts, dazu, wie viel dort zu viel verteilt oder gewählt
+    ist (0.6.18). Einen Haken gibt es nur, wo wirklich etwas getan und nichts
+    mehr offen ist. `unstimmig`: Schritte, an denen sonst etwas nicht passt. */
+export function schrittstaende(b: Bogen, r: Rechnung, unstimmig: Schrittkennung[] = []): Record<Schrittkennung, { stand: Schrittstand; zuviel: number }> {
+  const [fehlt, da] = [offenes(b, r), begonnen(b)];
+  const alt = !!b.uebernommen?.length;
+  // Erst mit Volk und Klasse steht fest, was es überall zu holen gibt.
+  const bekannt = da.volk && gewaehlt(b, "unterklasse").length > 0;
+  const mehr: Partial<Record<Schrittkennung, number>> = {};
+  const zaehle = (s: Schrittkennung, x: { hat: number; ausgegeben: number }) => (mehr[s] = (mehr[s] ?? 0) + Math.max(0, x.ausgegeben - x.hat));
+  if (!alt) {
+    for (const x of r.budgets) zaehle(x.id === "kaufpunkte" ? "grundwerte" : "proben", x);
+    for (const w of r.wahlen) zaehle(WAHLSCHRITT[w.id] ?? "eigenschaften", w);
+  }
+  const stand = (s: Schrittkennung): Schrittstand => {
+    if (alt) return "fertig";
+    if (mehr[s] || unstimmig.includes(s)) return "offen";
+    if (da[s]) return fehlt[s].length ? "offen" : "fertig";
+    return bekannt && !fehlt[s].length ? "freiwillig" : "unbegonnen";
+  };
+  return Object.fromEntries(SCHRITTE.map(({ id }) => [id, { stand: stand(id), zuviel: mehr[id] ?? 0 }])) as Record<Schrittkennung, { stand: Schrittstand; zuviel: number }>;
+}
+
+/** Wie ein Charakter in der Leiste heißt: Ohne Namen stehen dort Volk und
+    Klasse, bei der Spielleitung dazu, wem er gehört (0.6.18). */
+export function leistenname(k: { name: string; volk: string; klasse?: string; unterklasse: string }, finde: Nachschlagen, besitzer = ""): string {
+  if (k.name.trim()) return k.name;
+  const als = (id = "") => (id ? wahlwort(id, (x) => nameVon(x, finde)) : "");
+  return [als(k.volk), als(k.unterklasse || k.klasse), "Entwurf", besitzer].filter(Boolean).join(" · ");
+}
 
 /** Die Werte, die im Assistenten rechts stehen. */
 export const kurzwerte = (r: Rechnung, finde: Nachschlagen) =>
@@ -380,6 +436,57 @@ export function waehlbareKampfkuenste(eintraege: Regeleintrag[], b: Bogen): Rege
   const [selbst, meine] = [vonSelbst(eintraege), new Set((b.wahl ?? []).map((w) => w.vorlage))];
   return zurWahl(eintraege, "kampfkunst", gewaehlt(b, "kampfkunst")).filter((e) => meine.has(e.id) || (!selbst.has(e.id) && (!e.bezug?.length || e.bezug.some((x) => meine.has(x)))));
 }
+/** Was noch ein zweites Mal gewählt werden darf (0.6.11): wie oft, und welche Einträge. In den Regeln steht es als `doppelt:<art>`. */
+export function doppeltFrei(eintraege: Regeleintrag[], b: Bogen, art: string): { frei: number; darf: (e: Regeleintrag) => boolean } {
+  const meine = (b.wahl ?? []).filter((w) => !w.entfallen);
+  const erlaubt = meine.flatMap((w) => eintraege.find((e) => e.id === w.vorlage)?.wirkungen ?? []).filter((w) => w.ziel === `doppelt:${art}` && w.art === "plus" && !w.ab_level);
+  const gruppen = erlaubt.flatMap((w) => w.nur ?? []).map((g) => g.toLocaleLowerCase("de"));
+  const da = meine.filter((w) => w.art === art && w.vorlage).map((w) => w.vorlage!);
+  return {
+    frei: erlaubt.reduce((s, w) => s + Number(w.wert ?? 0), 0) - (da.length - new Set(da).size),
+    darf: (e) => erlaubt.length > 0 && (!gruppen.length || gruppen.includes((e.gruppe ?? "").toLocaleLowerCase("de"))),
+  };
+}
+
+/** Eigenschaften, die mit dieser Nebenklasse nicht mehr gelten (0.6.11): Beide
+    halten denselben Wert fest. Dazu, was die Eigenschaft an freien Wahlen gab. */
+export function verdraengt(eintraege: Regeleintrag[], b: Bogen, neben: string): { wahl: Bogenwahl; eintrag: Regeleintrag; gab: { was: string; anzahl: number }[] }[] {
+  const fest = (eintraege.find((e) => e.id === neben)?.wirkungen ?? []).filter((w) => w.art === "fest" && w.ab_level_neben != null);
+  if (!fest.length) return [];
+  return (b.wahl ?? []).filter((w) => w.art === "eigenschaft" && !w.entfallen && !w.von_hand).flatMap((wahl) => {
+    const eintrag = eintraege.find((e) => e.id === wahl.vorlage);
+    const gleich = eintrag?.wirkungen?.some((y) => y.art === "fest" && fest.some((x) => x.ziel === y.ziel && String(x.wert) === String(y.wert)));
+    if (!eintrag || !gleich) return [];
+    const gab = (eintrag.wirkungen ?? []).filter((w) => w.art === "plus" && w.ziel?.startsWith("wahl:")).map((w) => ({ was: w.ziel!.slice("wahl:".length), anzahl: Number(w.wert ?? 0) }));
+    return [{ wahl, eintrag, gab }];
+  });
+}
+
+/** Was einem Eintrag noch fehlt, bevor man ihn wählen kann (0.6.11), oder `null`. Eines aus `braucht` genügt. */
+export function fehltDafuer(e: Regeleintrag, b: Bogen, r: Rechnung | null | undefined, finde: Nachschlagen): string | null {
+  if (!e.braucht?.length || !r) return null;
+  const meine = (b.wahl ?? []).map((w) => w.vorlage);
+  const woerter: string[] = [];
+  for (const x of e.braucht) {
+    const [wert, soll] = x.split(">=");
+    if (x.startsWith("merkmal:")) {
+      if (r.merkmale.some((m) => m.name === x.slice(8))) return null;
+      woerter.push(`„${x.slice(8)}“`);
+    } else if (x.startsWith("feld:")) {
+      const [feld, was] = x.slice(5).split("=");
+      if (meine.some((id) => finde(id ?? "")?.felder?.[feld] === was)) return null;
+      woerter.push(`${feld} „${was}“`);
+    } else if (soll !== undefined) {
+      if ((r.werte.find((w) => w.id === wert)?.zahl ?? 0) >= Number(soll)) return null;
+      woerter.push(`mindestens ${soll.trim()} ${nameVon(wert, finde)}`);
+    } else {
+      if (meine.includes(x)) return null;
+      woerter.push(`„${nameVon(x, finde)}“`);
+    }
+  }
+  return `Braucht ${woerter.join(" oder ")}.`;
+}
+
 /** Skills, von denen es manche erst als zweiten oder später gibt. Gewählte bleiben stehen. */
 export function waehlbareSkills(eintraege: Regeleintrag[], b: Bogen, level: number): Regeleintrag[] {
   const da = gewaehlt(b, "skill");

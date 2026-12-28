@@ -79,13 +79,13 @@ struct Bild {
 }
 
 /// Kennungen und Bildnamen: nur, was nie aus dem Ordner führt.
-fn ist_name(n: &str) -> bool {
+pub(crate) fn ist_name(n: &str) -> bool {
     (1..=80).contains(&n.len())
         && !n.starts_with('-')
         && n.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-')
 }
 
-fn ist_hex(d: &str) -> bool {
+pub(crate) fn ist_hex(d: &str) -> bool {
     !d.is_empty() && d.len().is_multiple_of(2) && d.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -93,7 +93,7 @@ fn sperre(lage: &Lage) -> std::sync::MutexGuard<'_, ()> {
     lage.boegen.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn lies<T: serde::de::DeserializeOwned>(pfad: &Path) -> Result<Option<T>, Antwort> {
+pub(crate) fn lies<T: serde::de::DeserializeOwned>(pfad: &Path) -> Result<Option<T>, Antwort> {
     match std::fs::read(pfad) {
         Ok(b) => serde_json::from_slice(&b)
             .map(Some)
@@ -103,7 +103,7 @@ fn lies<T: serde::de::DeserializeOwned>(pfad: &Path) -> Result<Option<T>, Antwor
     }
 }
 
-fn schreibe(pfad: &Path, wert: &impl Serialize) -> Result<(), Antwort> {
+pub(crate) fn schreibe(pfad: &Path, wert: &impl Serialize) -> Result<(), Antwort> {
     let b = serde_json::to_vec(wert).unwrap_or_default();
     crate::spielerarchiv::schreibe_atomar(pfad, &b)
         .map_err(|f| Antwort::fehler(500, &format!("Der Bogen ließ sich nicht speichern: {f}")))
@@ -130,7 +130,7 @@ fn liste(konto: &Path) -> Result<BTreeMap<String, Zeile>, Antwort> {
     Ok(aus)
 }
 
-async fn json<T: serde::de::DeserializeOwned>(
+pub(crate) async fn json<T: serde::de::DeserializeOwned>(
     anfrage: &Anfrage,
     leser: &mut BufReader<impl AsyncRead + Unpin>,
 ) -> Result<T, Antwort> {
@@ -194,6 +194,35 @@ fn schreibe_bild(konto: &Path, name: &str, bild: &str, b: &Bild) -> Result<Antwo
     Ok(Antwort::json(200, &serde_json::json!({ "gespeichert": true })))
 }
 
+/// Unter diesem Namen nennt die Spielleitung, welche Bilder noch gebraucht
+/// werden (0.6.10). Kein Bild heißt so.
+pub const BEHALTEN: &str = "behalten";
+
+#[derive(Deserialize)]
+struct Behalten {
+    /// Die Fassung, zu der die Liste gehört.
+    fassung: u64,
+    bilder: std::collections::BTreeSet<String>,
+}
+
+/// Räumt Bilder und Dateiteile weg, die in der jetzigen Fassung nicht mehr
+/// vorkommen. Gehört die Liste zu einer anderen Fassung, bleibt alles liegen.
+fn behalte(konto: &Path, name: &str, b: &Behalten) -> Result<Antwort, Antwort> {
+    let ordner = konto.join(name);
+    let da: Stand = lies(&ordner.join(STAND))?.ok_or_else(|| Antwort::fehler(404, "Gibt es nicht."))?;
+    if da.fassung != b.fassung {
+        return Err(Antwort::json(409, &serde_json::json!({ "fehler": "Inzwischen gibt es eine neuere Fassung.", "art": "konflikt", "fassung": da.fassung })));
+    }
+    let mut weg = 0;
+    for e in std::fs::read_dir(&ordner).into_iter().flatten().flatten() {
+        let datei = e.file_name().to_string_lossy().into_owned();
+        if datei.strip_suffix(".hex").is_some_and(|n| !b.bilder.contains(n)) && std::fs::remove_file(e.path()).is_ok() {
+            weg += 1;
+        }
+    }
+    Ok(Antwort::json(200, &serde_json::json!({ "entfernt": weg })))
+}
+
 /// Alles unterhalb eines Kontos. `rest` beginnt nach dem Konto, ohne `/`.
 async fn im_konto(
     lage: &Lage,
@@ -235,6 +264,11 @@ async fn im_konto(
             let _s = sperre(lage);
             let b: Bild = lies(&ordner.join(name).join(format!("{bild}.hex")))?.ok_or_else(gibt_es_nicht)?;
             Ok(Antwort::json(200, &b))
+        }
+        ("POST", [name, BEHALTEN]) if spielleitung => {
+            let b: Behalten = json(anfrage, leser).await?;
+            let _s = sperre(lage);
+            behalte(&ordner, name, &b)
         }
         ("POST", [name, bild]) => {
             let b: Bild = json(anfrage, leser).await?;

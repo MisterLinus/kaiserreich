@@ -2,7 +2,7 @@
   // Eine Zeile im Kampf (0.6.3): Name, Kosten zum Einsetzen, Häkchen und was
   // es tut. Dieselbe für den Charakter und seine Begleiter (0.6.7).
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { bezahlung, elementwort, PUNKTE, setzeBenutzt, setzeEin, setzeGewirkt } from "../../lib/faehigkeit";
+  import { bezahlung, elementwort, freierVorrat, merkeEffekt, PUNKTE, rundeVon, rundenAus, setzeBenutzt, setzeEin, setzeGewirkt } from "../../lib/faehigkeit";
   import type { Kampf, Kampfaktion } from "../../lib/kern";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { aktionsart, BEGRENZT, BEIM_WIRKEN } from "../../lib/regelwerk";
@@ -23,10 +23,35 @@
   function einsetzen(a: Kampfaktion, sicher = false) {
     if (!sicher && zahlt(a).ersatz) return void (frage = frage === a.id ? null : a.id);
     frage = null;
-    void blatt.aendere((b) => setzeEin(b, a, staende, buch.finde), `„${a.name}“ eingesetzt`);
+    void blatt.aendere((b) => setzeEin(b, a, staende, buch.finde), `„${a.name}“ eingesetzt`).then((ok) => ok && fragDauer(a));
+  }
+  // Wie lange es wirkt (0.6.11): Nennt der Text genau eine Dauer in Runden, ist
+  // sie vorgeschlagen. Sonst fragt die App nur, solange Runden gezählt werden.
+  let dauer = $state<string | null>(null);
+  function fragDauer(a: Kampfaktion) {
+    const vorschlag = rundenAus(a);
+    if (vorschlag === null && !rundeVon(blatt.bogen!)) return;
+    dauer = vorschlag === null ? "" : String(vorschlag);
+  }
+  const dauerGut = $derived(dauer !== null && Number.isInteger(Number(dauer)) && Number(dauer) > 0);
+  async function merke(a: Kampfaktion) {
+    if (!dauerGut) return;
+    const n = Number(dauer);
+    if (await blatt.aendere((b) => merkeEffekt(b, a.name, n), `„${a.name}“ läuft ${n} ${n === 1 ? "Runde" : "Runden"}`)) dauer = null;
+  }
+  // Ein Zauber ohne feste Kosten: Die Menge sagst du beim Wirken (0.6.11).
+  const frei = $derived(roh.art === "zauber" && !roh.kosten.some((k) => k.menge) && /Kosten:/i.test(roh.text));
+  let menge = $state<{ zahl: string; vorrat: string } | null>(null);
+  const mengeGut = $derived(!!menge?.vorrat && Number.isInteger(Number(menge.zahl)) && Number(menge.zahl) > 0);
+  const zahlbar = $derived(staende.filter((s) => s.hoechstens > 0 && !s.id.includes(":")));
+  function wirkeFrei(a: Kampfaktion) {
+    if (!menge || !mengeGut) return;
+    const s = staende.find((x) => x.id === menge!.vorrat);
+    const mit: Kampfaktion = { ...a, kosten: [{ vorrat: menge.vorrat, name: s?.name ?? menge.vorrat, menge: Number(menge.zahl), sonst: null }] };
+    void blatt.aendere((b) => setzeEin(b, mit, staende, buch.finde), `„${a.name}“ für ${menge.zahl} ${s?.name ?? ""} eingesetzt`).then((ok) => ok && ((menge = null), fragDauer(a)));
   }
   const je = (w: string) => BEGRENZT.find((b) => b.wert === w)?.anzeige ?? w;
-  const hake = (a: Kampfaktion, g: Kampfaktion["grenzen"][number], i: number) => blatt.aendere((b) => setzeBenutzt(b, g, i < g.benutzt ? i : i + 1), `„${a.name}“ ${i < g.benutzt ? "wieder frei" : "eingesetzt"}`);
+  const hake = (a: Kampfaktion, g: Kampfaktion["grenzen"][number], i: number) => blatt.aendere((b) => setzeBenutzt(b, g, i < g.benutzt ? i : i + 1), `„${a.name}“ ${i < g.benutzt ? "wieder frei" : "eingesetzt"}`).then((ok) => ok && i >= g.benutzt && fragDauer(a));
   const angaben = (a: Kampfaktion) => [mitart && a.aktionsarten.map(aktionsart).join(", "), a.art === "technik" && a.quelle && `Technik: ${a.quelle}`, a.felder.Schaden && `Schaden ${a.felder.Schaden}`, a.felder.Reichweite, a.felder.Dauer && `Dauer ${a.felder.Dauer}`, !a.element_frei && elementwort(a, buch.finde)].filter(Boolean).join(" · ");
 </script>
 
@@ -46,6 +71,7 @@
         >{summe(z.teile)}{#each a.kosten.filter((k) => k.menge && k.sonst !== null) as k (k.vorrat)}<span class="sonst" title="Ohne die Regeln deiner Klasse"> ({k.sonst})</span>{/each}</button
       >
     {/if}
+    {#if frei}<button type="button" class="zahl kosten" aria-expanded={!!menge} title="Die Kosten stehen nicht fest. Trag ein, wie viel du ausgibst." onclick={() => (menge = menge ? null : { zahl: "", vorrat: freierVorrat(a, staende) })}>Kosten …</button>{/if}
     {#each a.grenzen as g (g.id)}
       <span class="haken" role="group" aria-label={`${a.name}, ${g.anzahl}× ${je(g.je)}`}>
         {#if g.anzahl <= 5}
@@ -64,6 +90,21 @@
       <Knopf onclick={() => einsetzen(a, true)}>Trotzdem einsetzen</Knopf>
       <Knopf art="still" onclick={() => (frage = null)}>Doch nicht</Knopf>
     </div>
+  {/if}
+  {#if menge}
+    <form class="frage" onsubmit={(e) => (e.preventDefault(), wirkeFrei(a))}>
+      <label>Wie viel? <input type="text" inputmode="numeric" size="4" bind:value={menge.zahl} aria-label={`Kosten für ${a.name}`} /></label>
+      <select bind:value={menge.vorrat} aria-label="Woraus">{#each zahlbar as s (s.id)}<option value={s.id}>{s.name} ({s.aktuell})</option>{/each}</select>
+      <Knopf type="submit" disabled={!mengeGut}>Abziehen</Knopf>
+      <Knopf art="still" onclick={() => (menge = null)}>Doch nicht</Knopf>
+    </form>
+  {/if}
+  {#if dauer !== null}
+    <form class="frage" onsubmit={(e) => (e.preventDefault(), merke(a))}>
+      <label>Wirkt wie viele Runden? <input type="text" inputmode="numeric" size="3" bind:value={dauer} aria-label={`Dauer von ${a.name} in Runden`} /></label>
+      <Knopf type="submit" disabled={!dauerGut}>Mitzählen</Knopf>
+      <Knopf art="still" onclick={() => (dauer = null)}>Nicht nötig</Knopf>
+    </form>
   {/if}
   {#if angaben(a)}<span class="angaben">{angaben(a)}</span>{/if}
   {#if a.text}<span class="text">{a.text}</span>{/if}

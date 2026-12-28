@@ -11,3 +11,5 @@ class ZuCharakter {
   }
 }
 export const zuCharakter = new ZuCharakter();
+/** Ebenso „Zu Kampagne hinzufügen“, nur für die Spielleitung (0.6.8). */
+export const zuKampagne = new ZuCharakter();

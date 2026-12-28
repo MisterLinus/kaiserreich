@@ -5,7 +5,7 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Regeleintrag from "../ansichten/regeln/Regeleintrag.svelte";
-  import { fehlertext, pruefeRegeln, type Regelfassung, type Regelpruefung } from "../lib/kern";
+  import { fehlertext, pruefeRegeln, sichereRegeldatei, type Regelfassung, type Regelpruefung } from "../lib/kern";
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
   import { REGELWERK } from "../lib/seiten";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -34,6 +34,13 @@
   ]);
   const blockiert = $derived(pruefung?.befunde.some((b) => b.fehler) ?? false);
   const charaktere = $derived(pruefung?.betroffen.filter((b) => !b.probefigur) ?? []);
+  /** Je Kampagne eine Gruppe, wer in keiner ist am Ende, ganz zuletzt der Ruhestand (0.6.16). */
+  const gruppen = $derived.by(() => {
+    const aus = new Map<string, typeof charaktere>();
+    for (const b of charaktere.filter((b) => !b.ruhestand)) aus.set(b.kampagne, [...(aus.get(b.kampagne) ?? []), b]);
+    return [...aus].sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b, "de"));
+  });
+  const ruhestand = $derived(charaktere.filter((b) => b.ruhestand));
   const figuren = $derived(pruefung?.betroffen.filter((b) => b.probefigur) ?? []);
 
   const zeit = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
@@ -50,6 +57,11 @@
       arbeitet = false;
     }
   }
+  const alsDatei = () => {
+    // Beim Einlesen bleiben die Zauber einer Welt immer erhalten (0.6.5).
+    const zauber = buch.entwurf.entfernt.some((id) => buch.geltend(id)?.liste === "zauber");
+    return tu(async () => !!(await sichereRegeldatei(buch.entwurf)), `Die Regeldatei ist gespeichert. In einer anderen Welt liest du sie auf dieser Seite ein.${zauber ? " Gelöschte Zauber musst du dort noch einmal löschen." : ""}`);
+  };
   const pruefe = () => tu(async () => void (pruefung = await pruefeRegeln(buch.entwurf)));
   const uebernimm = () => tu(() => buch.uebernimm(pruefung!.stand), "Die Regeln gelten jetzt. Die vorige Fassung kannst du unten zurückholen.");
   /** Was einen vorhandenen Entwurf ersetzt, fragt vorher. */
@@ -67,6 +79,19 @@
     z.flaeche.zeige(REGELWERK);
   }
 </script>
+
+{#snippet wechsel(b: Regelpruefung["betroffen"][number], offen: boolean)}
+  <details open={offen}>
+    <summary>{b.name || "Ohne Namen"} <span class="leise">({b.werte.length})</span></summary>
+    {#each b.hinweise as h (h)}<Hinweis art="warnung" ruhig>Neu nach der Änderung: {h}</Hinweis>{/each}
+    {#if b.werte.length}
+      <table>
+        <thead><tr><th scope="col">Wert</th><th scope="col">bisher</th><th scope="col">neu</th></tr></thead>
+        <tbody>{#each b.werte as w (w.id)}<tr><td>{w.name}</td><td>{w.alt}</td><td>{w.neu}</td></tr>{/each}</tbody>
+      </table>
+    {/if}
+  </details>
+{/snippet}
 
 <h2>Regeln ändern</h2>
 {#if buch.fehler || fehler}<Hinweis art="fehler">{buch.fehler ?? fehler}</Hinweis>{/if}
@@ -106,6 +131,7 @@
       <label>Notiz zu dieser Fassung <input type="text" maxlength="200" value={buch.entwurf.notiz} onchange={(e) => tu(() => buch.setzeNotiz(e.currentTarget.value))} /></label>
       <div class="reihe">
         <Knopf art="haupt" disabled={arbeitet} onclick={pruefe}>Prüfen</Knopf>
+        <Knopf disabled={arbeitet} onclick={alsDatei}>Als Regeldatei speichern …</Knopf>
         <Knopf art="still" disabled={arbeitet} onclick={() => (frage = { text: "Alle Änderungen im Entwurf werden verworfen. Die geltenden Regeln bleiben, wie sie sind.", ja: "Entwurf verwerfen", tu: () => tu(() => buch.leere()) })}>Ganzen Entwurf verwerfen</Knopf>
       </div>
     {/if}
@@ -118,6 +144,7 @@
       {/each}
       {#if pruefung.unlesbar}<Hinweis art="warnung" ruhig>{pruefung.unlesbar === 1 ? "Ein Charakter ließ" : `${pruefung.unlesbar} Charaktere ließen`} sich nicht lesen und fehlt in diesem Vergleich.</Hinweis>{/if}
       <h3>Charaktere</h3>
+      <p class="leise">Jeder rechnet nach den Regeln seiner Kampagne. Gefallene sind nicht dabei.</p>
       {#if !pruefung.charaktere}
         <p class="leise">Es gibt noch keine Charakterbögen in der App.</p>
       {:else if !charaktere.length}
@@ -125,19 +152,21 @@
       {:else}
         <p>Bei {charaktere.length} von {pruefung.charaktere} ändert sich etwas:</p>
       {/if}
-      {#each [...charaktere, ...(figuren.length ? [null] : []), ...figuren] as b, i (i)}
-        {#if !b}
-          <h3>Erfundene Beispiele</h3>
-        {:else}
-          <details open={!b.probefigur}>
-            <summary>{b.name} <span class="leise">({b.werte.length})</span></summary>
-            <table>
-              <thead><tr><th scope="col">Wert</th><th scope="col">bisher</th><th scope="col">neu</th></tr></thead>
-              <tbody>{#each b.werte as w (w.id)}<tr><td>{w.name}</td><td>{w.alt}</td><td>{w.neu}</td></tr>{/each}</tbody>
-            </table>
-          </details>
-        {/if}
+      {#each gruppen as [kampagne, wer] (kampagne)}
+        <h4>{kampagne ? `Kampagne ${kampagne}` : "Ohne Kampagne"}</h4>
+        {#each wer as b (b.bogen)}{@render wechsel(b, true)}{/each}
       {/each}
+      {#if ruhestand.length}
+        <details>
+          <summary>Im Ruhestand <span class="leise">({ruhestand.length})</span></summary>
+          {#each ruhestand as b (b.bogen)}{@render wechsel(b, false)}{/each}
+        </details>
+      {/if}
+      {#if figuren.length}
+        <h3>Erfundene Beispiele</h3>
+        <p class="leise">Sie rechnen nach den Grundregeln.</p>
+        {#each figuren as b, i (i)}{@render wechsel(b, false)}{/each}
+      {/if}
       <div class="reihe">
         <Knopf art="haupt" disabled={arbeitet || blockiert} onclick={uebernimm}>Übernehmen</Knopf>
         <span class="leise">{blockiert ? "Erst müssen die Fehler oben weg." : "Übernommene Werte und eigene Zauber in den Bögen bleiben unverändert."}</span>
@@ -195,6 +224,7 @@
     font-size: var(--text-haupttitel);
   }
   h3,
+  h4,
   p {
     margin: 0;
   }

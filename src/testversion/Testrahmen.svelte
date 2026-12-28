@@ -7,6 +7,7 @@
   import { dialogfokus } from "../design/dialogfokus";
   import Zeichen from "../design/Zeichen.svelte";
   import { fensterAktion, type Teststand } from "../lib/kern";
+  import { live } from "../lib/live.svelte";
   import Testweltseite from "./Testweltseite.svelte";
   import { zeitpunkt } from "./texte";
 
@@ -18,7 +19,7 @@
   let offen = $state(false);
   let vorgefuehrt = $state(false);
 
-  const text = $derived(stand.testwelt?.probe ? "Erfundene Probewelt, verbunden nur mit dem Testserver" : stand.testwelt ? `Kopie der Welt vom ${zeitpunkt(stand.testwelt.vom)}` : "noch keine Testwelt");
+  const text = $derived(stand.testwelt?.probe ? `Erfundene Probewelt, ${live.an ? "mit dem Testserver verbunden" : "gerade nicht mit dem Testserver verbunden"}` : stand.testwelt ? `Kopie der Welt vom ${zeitpunkt(stand.testwelt.vom)}` : "noch keine Testwelt");
 
   $effect(() => {
     if (offen) fenster?.showModal?.();
@@ -33,6 +34,7 @@
   }
 
   onMount(() => {
+    live.beginne();
     document.documentElement.style.setProperty("--testband", "1.75rem");
     document.title = "TESTVERSION Kaiserreich";
     document.addEventListener("fullscreenchange", vollbildwechsel);

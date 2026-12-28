@@ -36,6 +36,25 @@ impl Datenordner {
         ablage::schreibe_atomar(&datei, inhalt.as_bytes())
     }
 
+    /// Welche Artikel eines Arbeitsbereichs einen Entwurf haben, mit der Zeit
+    /// der letzten Änderung in Sekunden, die neuesten zuerst (0.6.10).
+    pub fn entwuerfe_in(&self, bereich: &str) -> Ergebnis<Vec<(String, u64)>> {
+        // Prüft zugleich den Namen des Arbeitsbereichs.
+        let ordner = self.entwurfsdatei(bereich, Kennung::neu().als_str())?.parent().map(PathBuf::from).unwrap_or_default();
+        let Ok(dateien) = std::fs::read_dir(&ordner) else { return Ok(Vec::new()) };
+        let mut liste: Vec<(String, u64)> = dateien
+            .flatten()
+            .filter_map(|d| {
+                let name = d.file_name().to_string_lossy().into_owned();
+                let kennung = Kennung::parse(name.strip_suffix(".json")?).ok()?;
+                let am = d.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+                Some((kennung.als_str().to_string(), am))
+            })
+            .collect();
+        liste.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Ok(liste)
+    }
+
     /// Der festgehaltene Entwurf, falls es einen gibt.
     pub fn entwurf_von(&self, bereich: &str, kennung: &str) -> Ergebnis<Option<String>> {
         let datei = self.entwurfsdatei(bereich, kennung)?;
@@ -135,5 +154,17 @@ mod tests {
         daten.vergiss_entwurf("welt1", "kaiser001").unwrap();
         assert!(orte.iter().all(|o| o.is_file()));
         assert!(daten.lege_entwurf_beiseite("../boese", "kaiser001").is_err());
+    }
+
+    #[test]
+    fn liste_nennt_nur_entwuerfe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = Datenordner::neu(tmp.path().join("Daten"));
+        assert!(ordner.entwuerfe_in("welt").unwrap().is_empty());
+        ordner.merke_entwurf("welt", "anna00001", "{}").unwrap();
+        ordner.merke_entwurf("anders", "bert00001", "{}").unwrap();
+        std::fs::write(ordner.wurzel.join("entwuerfe/welt/anna00001.beschaedigt-1.json"), "x").unwrap();
+        assert_eq!(ordner.entwuerfe_in("welt").unwrap().into_iter().map(|e| e.0).collect::<Vec<_>>(), ["anna00001"]);
+        assert!(ordner.entwuerfe_in("../welt").is_err());
     }
 }

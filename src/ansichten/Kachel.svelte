@@ -36,8 +36,6 @@
   const z = holeZustand();
 
   const seite = $derived(artikelseite(bereich, artikel.kennung));
-  /** 0.4.1: Lange Namen werden kleiner, damit jede Kachel einzeilig bleibt. */
-  const laenge = $derived(artikel.titel.length > 26 ? "sehr-lang" : artikel.titel.length > 18 ? "lang" : "");
   const platzhalter = $derived(platzhalterbild(kategorie, uebersichten[bereich]?.kategorien.find((k) => k.name === kategorie)?.symbol));
   let kaputt = $state(false);
 
@@ -90,7 +88,7 @@
     </span>
   </span>
   <span class="text">
-    <span class="titel {laenge}">{artikel.titel}<Geheimtruhe {artikel} /></span>
+    <span class="titel" lang="de">{artikel.titel}<Geheimtruhe {artikel} /></span>
     {#if artikel.zeithinweis}<span class="zeithinweis">{artikel.zeithinweis}</span>{/if}
   </span>
 </a>
@@ -129,6 +127,8 @@
   .kachel {
     display: flex;
     flex-direction: column;
+    /* Neben einem zweizeiligen Namen bleiben alle Kacheln der Reihe gleich hoch. */
+    flex: 1;
     min-width: 0;
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-2);
@@ -217,20 +217,19 @@
     padding: var(--abstand-2) 2.1rem var(--abstand-2) var(--abstand-3);
     border-top: var(--rahmen) solid var(--rand);
   }
-  /* 0.4.1: Der Name steht in einer Zeile, lange Namen kleiner und notfalls
+  /* 0.6.17: Lange Namen bekommen zwei Zeilen. Was auch dann nicht passt, endet
      mit „…“; der ganze Name steht im Hinweis beim Drüberfahren. */
   .titel {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
     font-family: var(--schrift-titel);
     font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .titel.lang {
-    font-size: 0.88em;
-  }
-  .titel.sehr-lang {
-    font-size: 0.78em;
+    line-height: 1.25;
+    hyphens: auto;
+    overflow-wrap: anywhere;
   }
   /* „gehört zu …“ erscheint erst beim Drüberfahren, oben im Bild. */
   .zusatz {

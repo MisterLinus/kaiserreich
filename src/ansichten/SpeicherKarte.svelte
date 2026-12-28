@@ -2,6 +2,7 @@
   // Fünf Speicherplätze: den jetzigen Stand ablegen und später wieder laden.
   // Ohne Angabe geht es um die Einstellungen der App, mit "bereich" um den
   // Stand eines Arbeitsbereichs.
+  import { ladeFassungsumfang } from "../lib/kern";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -127,6 +128,9 @@
     }
     tue(() => kern.leere(p.platz), `Speicherplatz ${p.platz} ist leer.`);
   }
+  // Frühere Artikelfassungen (0.6.13): nur wie viele und wie groß. Für Spieler lehnt der Kern ab.
+  let fassungen = $state<{ anzahl: number; bytes: number; warnen: boolean } | null>(null);
+  ladeFassungsumfang().then((f) => (fassungen = f), () => {});
 </script>
 
 <Karte gross titel={bereich ? `Speicherplätze von „${bereich.name}“` : "Speicherplätze für Einstellungen"}>
@@ -193,6 +197,7 @@
   {#if meldung}
     <Hinweis art={meldung.art}>{meldung.text}</Hinweis>
   {/if}
+  {#if fassungen?.anzahl}<p class="klein">{fassungen.anzahl.toLocaleString("de-DE")} frühere Artikelfassungen liegen im Datenordner und belegen {(fassungen.bytes / 1048576).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB. Ansehen lassen sie sich noch nicht.</p>{#if fassungen.warnen}<Hinweis art="warnung">Die früheren Artikelfassungen belegen mehr als 1 GB.</Hinweis>{/if}{/if}
 </Karte>
 
 <style>

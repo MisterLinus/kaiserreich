@@ -1,7 +1,7 @@
 <script lang="ts">
   // „Wiki für Spieler hochladen“ (Schritt 12c). Die App zerlegt, was jeder
   // Spieler sehen darf, in verschlossene Teile und lädt nur hoch, was der
-  // Server noch nicht hat. Seit 12d geschieht das von selbst etwa 30 Sekunden
+  // Server noch nicht hat. Seit 12d geschieht das von selbst wenige Sekunden
   // nach dem letzten Speichern, außer „Erst nach Klick auf Senden“ ist an.
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
@@ -125,7 +125,7 @@
     {#if erstAufKlick}
       Änderungen bleiben bei dir, bis du auf „Änderungen senden“ klickst.
     {:else}
-      Gespeicherte Änderungen gehen etwa 30 Sekunden nach dem letzten Speichern von selbst an die Spieler, solange diese App läuft.
+      Änderungen gehen kurz nach „Fertig“ von selbst an die Spieler, solange diese App läuft.
     {/if}
   </p>
   {#if trotzdemFrage}

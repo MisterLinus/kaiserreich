@@ -3,17 +3,20 @@
   // Seite mit allen Kapiteln, dann links die Einträge einer Liste und rechts
   // der gewählte. Ändern kann nur die Spielleitung.
   import { tick } from "svelte";
+  import Aktionsfilter from "../ansichten/regeln/Aktionsfilter.svelte";
   import Regeleintrag from "../ansichten/regeln/Regeleintrag.svelte";
   import Regelformular from "../ansichten/regeln/Regelformular.svelte";
   import Verbinden from "../ansichten/regeln/Verbinden.svelte";
+  import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Textfeld from "../design/Textfeld.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { fehlertext, type Regeleintrag as Eintrag } from "../lib/kern";
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
-  import { gehoertIn, gruppenname, KAPITEL, kurzzeile, LEISTENLISTEN, nameVon, neueKennung, istGenerisch, sucheRegeln, ton } from "../lib/regelwerk";
+  import { gehoertIn, gruppenname, hatAktionsart, KAPITEL, kurzzeile, LEISTENLISTEN, nameVon, neueKennung, istGenerisch, sucheRegeln, ton } from "../lib/regelwerk";
   import { istWaehlbar, startzeile } from "../lib/bogen";
+  import Groessenwahl from "../ansichten/bogen/Groessenwahl.svelte";
   import { bogenansicht as wie } from "../lib/bogenansicht.svelte";
   import { REGELVERWALTUNG } from "../lib/seiten";
   import { ungespeichert } from "../lib/ungespeichert.svelte";
@@ -32,7 +35,27 @@
   const wort = $derived(buch.suche.trim());
   const eintraege = $derived(z.darfRegeln ? buch.eintraege : buch.eintraege.filter((e) => e.id !== "regelstand"));
   const treffer = $derived(sucheRegeln(eintraege, wort, buch.finde));
-  const inListe = $derived(treffer.filter((e) => gehoertIn(e, buch.liste)));
+  /** Bei Zaubern lässt sich nach dem Element eingrenzen (0.6.11). Ein Unterelement zählt zu seinem Element. */
+  let element = $state("");
+  const vomElement = (e: Eintrag) => !element || buch.liste !== "zauber" || e.element === element || !!buch.finde(e.element ?? "")?.bezug?.includes(element);
+  const zauberelemente = $derived(buch.liste === "zauber" ? eintraege.filter((x) => x.liste === "element" && treffer.some((e) => e.liste === "zauber" && (e.element === x.id || buch.finde(e.element ?? "")?.bezug?.includes(x.id)))) : []);
+  $effect(() => {
+    if (element && !zauberelemente.some((x) => x.id === element)) element = "";
+  });
+  /** Bei Kampfkünsten, Kampftechniken und Zaubern auch nach der Aktionsart, mehrere zugleich. */
+  let arten = $state<string[]>([]);
+  const mitArten = $derived(["kampfkunst", "kampftechnik", "zauber"].includes(buch.liste));
+  /** Bei den Klassenkombinationen: eine Klasse zeigt alle mit ihr, die zweite grenzt auf die eine ein. */
+  let klasseEins = $state("");
+  let klasseZwei = $state("");
+  const kombiklassen = $derived(buch.liste === "kombination" ? eintraege.filter((x) => x.liste === "klasse" && eintraege.some((e) => e.liste === "kombination" && e.bezug?.includes(x.id))) : []);
+  const zweite = $derived(klasseEins ? kombiklassen.filter((x) => x.id !== klasseEins && eintraege.some((e) => e.liste === "kombination" && e.bezug?.includes(klasseEins) && e.bezug.includes(x.id))) : []);
+  $effect(() => {
+    if (klasseZwei && !zweite.some((x) => x.id === klasseZwei)) klasseZwei = "";
+    if (klasseEins && !kombiklassen.some((x) => x.id === klasseEins)) klasseEins = "";
+  });
+  const vonKlasse = (e: Eintrag) => buch.liste !== "kombination" || ((!klasseEins || !!e.bezug?.includes(klasseEins)) && (!klasseZwei || !!e.bezug?.includes(klasseZwei)));
+  const inListe = $derived(treffer.filter((e) => gehoertIn(e, buch.liste) && vomElement(e) && (!mitArten || hatAktionsart(e, arten)) && vonKlasse(e)));
   const listen = $derived((buch.stand?.listen ?? []).filter((l) => l.id !== "unterklasse"));
   const anzahl = (liste: string) => eintraege.filter((e) => gehoertIn(e, liste)).length;
   const seiten = $derived(eintraege.filter((e) => e.liste === "sammelseite"));
@@ -131,7 +154,7 @@
 {/snippet}
 
 <div class="regeln bogenstil {wie.groesse}">
-<div class="titelzeile"><Knopf art="still" aria-label="Zurück zur vorherigen Seite" title="Zurück zur vorherigen Seite" disabled={!buch.kannZurueck} onclick={zurueck}><Zeichen name="links" /></Knopf><h2>Regelbuch</h2>{#if buch.liste}<Knopf art="still" onclick={() => oeffne("")}>Alle Kapitel</Knopf>{/if}</div>
+<div class="titelzeile"><Knopf art="still" aria-label="Zurück zur vorherigen Seite" title="Zurück zur vorherigen Seite" disabled={!buch.kannZurueck} onclick={zurueck}><Zeichen name="links" /></Knopf><h2>Regelbuch</h2>{#if buch.liste}<Knopf art="still" onclick={() => oeffne("")}>Alle Kapitel</Knopf>{/if}<Groessenwahl /></div>
 {#if buch.fehler}<Hinweis art="fehler">{buch.fehler}</Hinweis>{/if}
 
 {#if buch.stand && !buch.eintraege.length && !formular}
@@ -140,6 +163,12 @@
 {:else if buch.stand}
   <div class="werkzeuge">
     <div class="suche"><Textfeld beschriftung="Suchen" type="search" bind:wert={buch.suche} placeholder="Name oder Wort im Text" /></div>
+    {#if zauberelemente.length > 1}<Auswahl nebenbei beschriftung="Element" bind:wert={element} moeglichkeiten={[{ wert: "", anzeige: "Alle" }, ...zauberelemente.map((x) => ({ wert: x.id, anzeige: x.name }))]} />{/if}
+    {#if mitArten}<Aktionsfilter bind:gewaehlt={arten} />{/if}
+    {#if kombiklassen.length}
+      <Auswahl nebenbei beschriftung="Klasse" bind:wert={klasseEins} moeglichkeiten={[{ wert: "", anzeige: "Alle" }, ...kombiklassen.map((x) => ({ wert: x.id, anzeige: x.name }))]} />
+      {#if klasseEins}<Auswahl nebenbei beschriftung="mit" bind:wert={klasseZwei} moeglichkeiten={[{ wert: "", anzeige: "jeder anderen" }, ...zweite.map((x) => ({ wert: x.id, anzeige: x.name }))]} />{/if}
+    {/if}
     {#if z.darfRegeln && buch.liste}
       <Knopf onclick={neu}>Neuer Eintrag in „{buch.listentitel(buch.liste)}“</Knopf>
       <Knopf onclick={() => (verbinden = true)}>Mit Wikiartikeln verbinden</Knopf>
@@ -224,7 +253,7 @@
       {/if}
     </section>
     {#if generische.length}
-      <section class="generisch" aria-label="Generische Kampfkünste">
+      <section class="generisch" aria-label={buch.liste === "kampftechnik" ? "Generische Waffentechniken" : "Generische Kampfkünste"}>
         <h3>Generisch <span class="leise">{generische.length}, für jeden Charakter</span></h3>
         {@render verzeichnisliste([["", generische]])}
       </section>
@@ -248,7 +277,21 @@
     border-radius: var(--ecke-2);
     background: var(--bogen-grundbild) center top / 900px auto var(--bogen-grund);
   }
+  /* Auch die Überschriften gehen mit der Größe mit (0.6.18). */
+  .regeln {
+    --titelzeile: max(36px, 2.3rem);
+    --text-titel: max(27px, 1.75rem);
+  }
+  .regeln.mittel {
+    --titelzeile: 30px;
+    --text-titel: 22px;
+  }
+  .regeln.klein {
+    --titelzeile: 26px;
+    --text-titel: 19px;
+  }
   .titelzeile {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: var(--abstand-4);
@@ -300,7 +343,7 @@
   h2 {
     margin: 0;
     font-family: var(--bogen-schrift-titel);
-    font-size: 2rem;
+    font-size: var(--titelzeile);
     font-weight: 400;
   }
   h3 {
@@ -333,9 +376,11 @@
     align-items: center;
     gap: var(--abstand-1) var(--abstand-2);
   }
+  /* Links die Liste, so viele Spalten wie hineinpassen; rechts oben der
+     gewählte Eintrag mit vollem Text, darunter, was jeder lernen kann (0.6.11). */
   .zweispaltig {
     display: grid;
-    grid-template-columns: minmax(16rem, 25rem) minmax(0, 1fr);
+    grid-template-columns: minmax(16rem, 1.15fr) minmax(22rem, 1fr);
     align-items: start;
     gap: var(--abstand-5);
   }
@@ -352,6 +397,14 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .verzeichnis ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+    gap: 0 var(--abstand-2);
+  }
+  .verzeichnis li {
+    display: flex;
   }
   li button {
     display: flex;

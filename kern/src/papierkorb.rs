@@ -54,6 +54,8 @@ pub enum Art {
     Bilder,
     /// Der Ordner eines Charakters (0.6.2).
     Charakterbogen,
+    /// Der Ordner einer Kampagne (0.6.8).
+    Kampagne,
     /// Etwas, das erst eine neuere App-Version kennt.
     #[serde(other)]
     Unbekannt,
@@ -92,6 +94,10 @@ pub struct Eintrag {
     /// Mit diesem Arbeitsbereich verschwinden beim endgültigen Löschen auch
     /// die Berichte und Entscheidungen der KI dazu.
     pub mit_ki: bool,
+    /// Bei einem Charakter: die Kennung des Kontos, dem er gehörte, oder
+    /// `spielleitung` (0.6.16). Sie steht im Bogen selbst, also auch bei allen,
+    /// die schon länger hier liegen.
+    pub besitzer: Option<String>,
     /// Gesetzt, wenn der Eintrag beschädigt ist.
     pub problem: Option<String>,
 }
@@ -283,7 +289,7 @@ impl Papierkorb {
             .unwrap_or_default()
             .into_iter()
             .map(|id: String| match self.lies_zettel(&id) {
-                Ok(z) => Eintrag { id, art: z.art, name: z.name, herkunft: z.herkunft, geloescht: Some(z.geloescht), artikel: z.artikel, bereich: None, mit_ki: false, problem: None },
+                Ok(z) => Eintrag { id, art: z.art, name: z.name, herkunft: z.herkunft, geloescht: Some(z.geloescht), artikel: z.artikel, bereich: None, mit_ki: false, besitzer: None, problem: None },
                 Err(fehler) => Eintrag {
                     name: self.inhalt_von(&id).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| id.clone()),
                     id,
@@ -293,6 +299,7 @@ impl Papierkorb {
                     artikel: None,
                     bereich: None,
                     mit_ki: false,
+                    besitzer: None,
                     problem: Some(fehler.to_string()),
                 },
             })
@@ -382,6 +389,10 @@ impl Datenordner {
         liste.retain(|e| eigener.hat_inhalt(e));
         for e in &mut liste {
             e.mit_ki = self.ki_im_eintrag(&e.id).is_some();
+            if e.art == Art::Charakterbogen {
+                let bogen = eigener.inhalt_von(&e.id).map(|p| p.join(crate::bogen::DATEI)).and_then(|p| crate::bogen::Bogen::lies(&ablage::lies_bytes(&p).ok()?, &p).ok());
+                e.besitzer = bogen.map(|b| if b.besitzer.is_empty() { "spielleitung".into() } else { b.besitzer });
+            }
         }
         for bereich in self.bereiche()? {
             let korb = bereich.papierkorb();
@@ -549,6 +560,23 @@ impl Datenordner {
 mod tests {
     use super::*;
     use crate::datenordner::Art as Bereichsart;
+
+    /// Wem ein Charakter gehörte, steht im Bogen. So nennt die App es auch bei
+    /// allen, die schon vor 0.6.16 hineinkamen.
+    #[test]
+    fn ein_charakter_nennt_seinen_besitzer() {
+        use crate::bogen::{Bogen, Bogenordner, Schreiber};
+        let tmp = tempfile::tempdir().unwrap();
+        let daten = Datenordner::neu(tmp.path());
+        let o = Bogenordner::neu(&daten).unwrap();
+        for (name, besitzer) in [("Farn", "konto1"), ("Muster", "")] {
+            let b = o.speichere(None, &Bogen { besitzer: besitzer.into(), ..Bogen::neu(name) }, Schreiber { wer: "spielleitung", geraet: "g" }).unwrap();
+            o.wirf_weg(&b.id).unwrap();
+        }
+        let mut da: Vec<_> = daten.papierkorb().unwrap().into_iter().map(|e| (e.name, e.besitzer.unwrap())).collect();
+        da.sort();
+        assert_eq!(da, [("Farn".to_string(), "konto1".to_string()), ("Muster".to_string(), "spielleitung".to_string())]);
+    }
 
     #[test]
     fn arbeitsbereich_loeschen_und_zurueckholen() {

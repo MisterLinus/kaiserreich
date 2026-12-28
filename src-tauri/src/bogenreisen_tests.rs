@@ -11,11 +11,11 @@ fn wache() -> Wache {
 
 fn als_spieler(w: &Welt, s: &Spieler) -> Lage<'static> {
     let weg = Weg::Spieler { sitzung: s.sitzung.clone(), konto: s.kennung.clone(), schluessel: s.anmeldung.schluessel.clone() };
-    Lage { daten: s.daten.clone(), fern: w.fern(), weg, geraet: format!("g{}", s.kennung), wache: wache(), sieht: Box::new(|_, _| false) }
+    Lage { daten: s.daten.clone(), fern: w.fern(), weg, geraet: format!("g{}", s.kennung), wache: wache(), sieht: Box::new(|_, _| false), todestag: Box::new(|_, _| "im Honigmond".into()) }
 }
 
 fn als_leitung(w: &Welt) -> Lage<'static> {
-    Lage { daten: w.spielleitung.clone(), fern: w.fern(), weg: Weg::Spielleitung { zugang: w.zugang.clone() }, geraet: "gleitung".into(), wache: wache(), sieht: Box::new(|_, _| false) }
+    Lage { daten: w.spielleitung.clone(), fern: w.fern(), weg: Weg::Spielleitung { zugang: w.zugang.clone() }, geraet: "gleitung".into(), wache: wache(), sieht: Box::new(|_, _| false), todestag: Box::new(|_, _| "im Honigmond".into()) }
 }
 
 fn lege_an(l: &Lage, name: &str, besitzer: &str) -> Bogen {
@@ -59,6 +59,130 @@ fn boegen_reisen(w: &Welt) {
     for wort in ["flitzefuchs", "purzelbaum", "schattenkunst"] {
         assert!(!server.contains(wort), "„{wort}“ steht lesbar auf dem Server");
     }
+}
+
+/// Blogs auf dem direkten Weg (0.6.10): Sie kommen ohne die App der
+/// Spielleitung an, nur bei denen mit einem Platz, und niemand schreibt unter
+/// fremdem Namen.
+#[test]
+fn blogs_kommen_ohne_die_app_der_spielleitung_an() {
+    use kaiserreich_kern::bogen::Beitrag;
+    use kaiserreich_kern::blogreise::sichten;
+    use kaiserreich_kern::kampagne::{Ablage, Kampagne, Kampagnenordner, Nennung, Platz};
+    use kaiserreich_kern::regelwerk::{Eintrag, Entwurf, Regelordner};
+    let w = &starte();
+    let (dora, emil, fee) = (w.spieler("dora"), w.spieler("emil"), w.spieler("fee"));
+    let (d, e, f, sl) = (als_spieler(w, &dora), als_spieler(w, &emil), als_spieler(w, &fee), als_leitung(w));
+    let (doras, emils) = (lege_an(&d, "Flitzefuchs", dora.kennung.als_str()), lege_an(&e, "Grummelbart", emil.kennung.als_str()));
+    ruhig(&[&d, &e, &f, &sl]);
+    let wer = || Schreiber { wer: "spielleitung", geraet: "gleitung" };
+    let r = Entwurf { eintraege: vec![Eintrag { id: "elf".into(), liste: "volk".into(), name: "Elf".into(), ..Default::default() }], ..Default::default() };
+    let regeln = Regelordner::neu(&sl.daten).unwrap();
+    regeln.uebernimm(&r, &regeln.pruefe(&r).unwrap().stand, wer()).unwrap();
+    let ordner = Kampagnenordner::neu(&sl.daten).unwrap();
+    let platz = |id: &str, b: &Bogen| Platz { id: id.into(), bogen: b.id.to_string(), ..Default::default() };
+    let k = Kampagne { stand: "laeuft".into(), plaetze: vec![platz("p1", &doras), platz("p2", &emils)], eingeladen: vec![Nennung { id: fee.kennung.to_string(), ..Default::default() }], ..Kampagne::neu("Nebelmoor") };
+    let datei = ordner.lege_ablage(&k.id, "Brief.txt", b"Ein Brief vom Moor").unwrap();
+    let k = Kampagne { ablage: vec![Ablage { id: "a1".into(), name: "Brief".into(), datei: datei.clone(), groesse: 18, frei: true, ..Default::default() }], ..k };
+    let k = ordner.speichere(None, &k, wer()).unwrap();
+    let mut bekannt = BTreeMap::new();
+    ruhig(&[&sl, &d, &e, &f]);
+    melde_mitglieder(&mut bekannt, &sl).unwrap();
+    let blogs = |l: &Lage| sichten(&l.daten).unwrap().into_iter().flat_map(|k| k.blogs).map(|b| (b.name, b.beitraege.into_iter().map(|x| x.titel).collect::<Vec<_>>())).collect::<Vec<_>>();
+
+    // Ab hier läuft die App der Spielleitung nicht mehr.
+    let schreibe = |titel: &str| {
+        let o = Bogenordner::neu(&d.daten).unwrap();
+        let da = o.lies(&doras.id).unwrap();
+        let mut neu = da.clone();
+        neu.blog.push(Beitrag { id: titel.to_lowercase(), kampagne: k.id.to_string(), titel: titel.into(), text: "Es war sumpfig.".into(), am: neu.blog.len() as i64, ..Default::default() });
+        o.speichere(Some(&da), &neu, Schreiber { wer: dora.kennung.als_str(), geraet: &d.geraet }).unwrap();
+        gleiche_ab_mit(&d).unwrap();
+        blogs_direkt(&d);
+    };
+    schreibe("Moorgang");
+    assert!(blogs_direkt(&e), "Emil bekommt etwas Neues");
+    assert_eq!(blogs(&e), [("Flitzefuchs".to_string(), vec!["Moorgang".to_string()])]);
+    assert!(!blogs_direkt(&e), "danach ist Ruhe");
+    blogs_direkt(&f);
+    assert!(blogs(&f).is_empty(), "ohne Platz kein Blog");
+    let server = alles(&w.dienstdaten);
+    for wort in ["moorgang", "sumpfig", "flitzefuchs", "nebelmoor"] {
+        assert!(!server.contains(wort), "„{wort}“ steht lesbar auf dem Server");
+    }
+    assert!(sichten(&e.daten).unwrap().iter().all(|k| k.blogtor.is_none()), "die Oberfläche bekommt den Schlüssel nicht");
+
+    // Niemand schreibt unter fremdem Namen, und Fremde lesen nichts.
+    let ruf = |l: &Lage, s: &Spieler, methode: &str, pfad: String, koerper| l.fern.rufe_roh(methode, &pfad, format!("Sitzung {}", s.sitzung), koerper).unwrap().0;
+    let runde = bekannt[k.id.als_str()].runde;
+    let hin = Some(json!({ "runde": runde, "daten": "00ff" }));
+    assert_eq!(ruf(&e, &emil, "POST", format!("/spieler/blogs/{}/{}", k.id, doras.id), hin.clone()), 403);
+    assert_eq!(ruf(&f, &fee, "GET", format!("/spieler/blogs/{}/{}", k.id, doras.id), None), 404);
+    assert_eq!(ruf(&f, &fee, "POST", format!("/spieler/blogs/{}/{}", k.id, doras.id), hin), 404);
+    assert_eq!(ruf(&e, &emil, "POST", format!("/spieler/blogs/{}", k.id), Some(json!({ "runde": 1, "boegen": {} }))), 404, "wer dazugehört, sagt nur die Spielleitung");
+
+    // Emil verliert seinen Platz: sofort zu, und Neues liegt unter einem neuen Schlüssel.
+    let da = ordner.lies(&k.id).unwrap();
+    let mut ohne = da.clone();
+    ohne.plaetze[1].bogen.clear();
+    ohne.ablage[0].frei = false;
+    ordner.speichere(Some(&da), &ohne, wer()).unwrap();
+    let stuecke = |s: &Spieler| std::fs::read_dir(w.dienstdaten.join("boegen").join(s.kennung.als_str()).join("regeln")).unwrap().count();
+    assert_eq!(stuecke(&dora), 2, "Regeln und ein Stück der Datei");
+    ruhig(&[&sl, &d, &e]);
+    assert_eq!(stuecke(&dora), 1, "Zurückgezogenes geht auch vom Server");
+    melde_mitglieder(&mut bekannt, &sl).unwrap();
+    assert_ne!(bekannt[k.id.als_str()].runde, runde);
+    assert_eq!(ruf(&e, &emil, "GET", format!("/spieler/blogs/{}/{}", k.id, doras.id), None), 404);
+    blogs_direkt(&e);
+    assert!(blogs(&e).is_empty());
+    schreibe("Zweiter");
+    let mut wieder = ordner.lies(&k.id).unwrap();
+    let ohne = wieder.clone();
+    wieder.plaetze[1].bogen = emils.id.to_string();
+    ordner.speichere(Some(&ohne), &wieder, wer()).unwrap();
+    ruhig(&[&sl, &d, &e]);
+    melde_mitglieder(&mut bekannt, &sl).unwrap();
+    blogs_direkt(&d);
+    blogs_direkt(&e);
+    assert_eq!(blogs(&e)[0].1, ["Zweiter", "Moorgang"], "mit Platz ist alles wieder da");
+}
+
+/// Der Dienst sagt sofort Bescheid, und nur denen, die es angeht (0.6.10).
+#[test]
+fn der_dienst_weckt_die_betroffenen() {
+    use crate::wecker::frage;
+    let w = &starte();
+    let (dora, emil) = (w.spieler("dora"), w.spieler("emil"));
+    let (d, sl) = (als_spieler(w, &dora), als_leitung(w));
+    let als = |s: &Spieler| format!("Sitzung {}", s.sitzung);
+    let leitung = format!("Bearer {}", w.zugang.schluessel);
+    let fern = w.fern();
+    let doras = frage(&fern, "/spieler/warte/", &als(&dora), 0).unwrap().unwrap();
+    let emils = frage(&fern, "/spieler/warte/", &als(&emil), 0).unwrap().unwrap();
+    let stand = frage(&fern, "/admin/warte/", &leitung, 0).unwrap().unwrap();
+    assert!(frage(&fern, "/spieler/warte/", "Sitzung falsch", 0).is_err());
+    let (adresse, anmeldung) = (w.adresse.clone(), leitung.clone());
+    let wartet = std::thread::spawn(move || {
+        let r = frage(&Fern::neu(&adresse), "/admin/warte/", &anmeldung, stand).unwrap().unwrap();
+        (r, Instant::now())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!wartet.is_finished(), "ohne Neues bleibt die Frage offen");
+    lege_an(&d, "Flitzefuchs", dora.kennung.als_str());
+    gleiche_ab_mit(&d).unwrap();
+    let fertig = Instant::now();
+    let (neu, wann) = wartet.join().unwrap();
+    assert_ne!(neu, stand);
+    assert!(wann.saturating_duration_since(fertig) < Duration::from_secs(1));
+    gleiche_ab_mit(&sl).unwrap();
+    assert_ne!(frage(&fern, "/spieler/warte/", &als(&dora), doras).unwrap().unwrap(), doras);
+    // Emil ging das nichts an: Seine Frage wäre noch offen.
+    let adresse = w.adresse.clone();
+    let anmeldung = als(&emil);
+    let offen = std::thread::spawn(move || frage(&Fern::neu(&adresse), "/spieler/warte/", &anmeldung, emils));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!offen.is_finished());
 }
 
 /// R1: Mit fremden Kennungen, fremden Wegen oder ohne Sitzung kommt niemand
@@ -204,4 +328,67 @@ fn b02_umgehaengt_bleibt_beim_alten_nichts_und_fremde_pakete_oeffnen_nicht() {
     let e = gleiche_ab_mit(&b).unwrap().unwrap();
     assert!(e.probleme.contains_key(id.als_str()), "{e:?}");
     assert!(ordner(&b).lies(&id).is_err());
+}
+
+/// 0.6.13: Ein Charakter fällt, sein Stein kommt bei allen an, die Blume gibt
+/// den Bogen frei, und nimmt er sie weg, verschwindet auch die Datei wieder.
+#[test]
+fn ein_grab_mit_blume_reist_zu_einem_mitspieler() {
+    use kaiserreich_kern::regelwerk::{Eintrag, Entwurf, Regelordner};
+    use kaiserreich_kern::spielerwelt::{Abschied, Akte, GEFALLEN, Weltordner, beigelegt};
+    let w = &starte();
+    let (gero, hilda) = (w.spieler("gero"), w.spieler("hilda"));
+    let (g, h, sl) = (als_spieler(w, &gero), als_spieler(w, &hilda), als_leitung(w));
+    let alva = lege_an(&g, "Flitzefuchs", gero.kennung.als_str());
+    ruhig(&[&g, &h, &sl]);
+    let wer = || Schreiber { wer: "spielleitung", geraet: "gleitung" };
+    let regeln = Regelordner::neu(&sl.daten).unwrap();
+    let r = Entwurf { eintraege: vec![Eintrag { id: "elf".into(), liste: "volk".into(), name: "Elf".into(), ..Default::default() }], ..Default::default() };
+    regeln.uebernimm(&r, &regeln.pruefe(&r).unwrap().stand, wer()).unwrap();
+    // Mit Bild und einer verdeckten Fähigkeit.
+    let o = Bogenordner::neu(&sl.daten).unwrap();
+    let da = o.lies(&alva.id).unwrap();
+    let mut neu = da.clone();
+    neu.bild = o.lege_bild(&alva.id, &[0xFF, 0xD8, 0xFF, 1, 2]).unwrap();
+    neu.faehigkeiten.push(Faehigkeit { id: "f1".into(), name: "Schattenkunst".into(), verdeckt: true, ..Default::default() });
+    o.speichere(Some(&da), &neu, wer()).unwrap();
+    let welt = Weltordner::neu(&sl.daten).unwrap();
+    welt.setze_stand(&regeln.lies().unwrap(), &alva.id, GEFALLEN, &Abschied::default(), &|_| false, wer()).unwrap();
+    let w0 = welt.lies().unwrap();
+    let mut w1 = w0.clone();
+    w1.akten.push(Akte { spieler: "frueher000001".into(), stand: GEFALLEN.into(), name: "Ohnekonto".into(), ..Default::default() });
+    welt.speichere_akten(&w0, &w1, wer()).unwrap();
+    ruhig(&[&sl, &g, &h]);
+    let sicht = |l: &Lage| beigelegt(&Regelordner::neu(&l.daten).unwrap().lies().unwrap());
+    let grab = |l: &Lage| sicht(l).spieler.iter().find(|s| s.konto == gero.kennung.als_str()).unwrap().graeber[0].clone();
+    let hat = |l: &Lage, name: &str| Weltordner::neu(&l.daten).unwrap().reisedatei(name).is_some();
+    let bei_hilda = grab(&h);
+    assert_eq!((bei_hilda.name.as_str(), bei_hilda.blume, bei_hilda.datei.as_str(), bei_hilda.fassung.as_str(), bei_hilda.bogen.as_str()), ("Flitzefuchs", false, "", "", ""));
+    assert!(hat(&h, &bei_hilda.bild), "das Bild am Stein kommt an");
+    assert!(!grab(&g).datei.is_empty() && hat(&g, &grab(&g).datei), "der eigene Bogen auch ohne Blume");
+    // Er legt die Blume.
+    let blume = |an: bool| {
+        let o = Bogenordner::neu(&g.daten).unwrap();
+        let da = o.lies(&alva.id).unwrap();
+        o.speichere(Some(&da), &Bogen { blume: an, ..da.clone() }, Schreiber { wer: gero.kennung.als_str(), geraet: &g.geraet }).unwrap();
+        ruhig(&[&g, &sl, &h]);
+        ruhig(&[&g, &sl, &h]);
+    };
+    blume(true);
+    let datei = grab(&h).datei;
+    assert!(grab(&h).blume && hat(&h, &datei));
+    let text = kaiserreich_kern::ablage::lies_text(&Weltordner::neu(&h.daten).unwrap().reisedatei(&datei).unwrap()).unwrap();
+    assert!(text.contains("Flitzefuchs") && !text.contains("Schattenkunst"), "Verdecktes bleibt auch im festen Bogen bei der Spielleitung");
+    // Die Seite „Spieler“ der Spielleitung nennt, was er tat, aber nichts von anderen.
+    let taten = |l: &Lage, wer: &Spieler| crate::weltbefehle::aktionen(&Bogenordner::neu(&l.daten).unwrap(), wer.kennung.als_str());
+    let arten: Vec<&str> = taten(&sl, &gero).iter().map(|a| a.art).collect();
+    assert!(arten.contains(&"blume") && arten.contains(&"angelegt"), "{arten:?}");
+    assert!(taten(&sl, &hilda).is_empty());
+    blume(false);
+    assert!(!grab(&h).blume && grab(&h).datei.is_empty() && !hat(&h, &datei), "weggenommen ist auch die Datei weg");
+    assert!(!serde_json::to_string(&sicht(&h)).unwrap().contains("Ohnekonto"));
+    let server = alles(&w.dienstdaten);
+    for wort in ["flitzefuchs", "schattenkunst", "ohnekonto"] {
+        assert!(!server.contains(wort), "„{wort}“ steht lesbar auf dem Server");
+    }
 }

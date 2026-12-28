@@ -27,7 +27,7 @@
       const ziel = await sichereBild(bereich, pfad);
       if (ziel) z.melde(`Das Bild liegt jetzt unter ${ziel}.`);
     } catch (f) {
-      z.melde(`Das Bild ließ sich nicht speichern: ${fehlertext(f)}`);
+      z.melde(`Das Bild ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
     }
   }
 </script>

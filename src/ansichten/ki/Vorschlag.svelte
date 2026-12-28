@@ -2,6 +2,7 @@
   // Ein Vorschlag mit „Annehmen“, „Bearbeiten“, „Ablehnen“ und „Später“
   // (0.5.0, Schritt 4). Ob er in den Artikel darf, entscheidet allein der
   // Kern. Hier steht nur, was er geantwortet hat.
+  import { angefangen } from "../../lib/angefangen.svelte";
   import { tick, untrack } from "svelte";
   import Hinweis from "../../design/Hinweis.svelte";
   import Knopf from "../../design/Knopf.svelte";
@@ -36,6 +37,8 @@
   } = $props();
   const z = holeZustand();
 
+  // Der Vorschlag gilt der Fassung im Wiki, nicht dem Entwurf im Editor (0.6.10).
+  untrack(() => void angefangen.lade(bereich));
   const entwurf = untrack(() => kientwurf(bereich, akte.id, v.nr));
   /** Ob der bearbeitete Text wirklich weg soll. */
   let verwerfen = $state(false);
@@ -261,6 +264,7 @@
       {/if}
     {/if}
     {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
+    {#if angefangen.hat(bereich, v.artikel)}<p class="leise">An diesem Artikel ist ein Entwurf offen. Annehmen ändert die Fassung im Wiki; den Entwurf vergleichst du danach im Editor.</p>{/if}
     <Ablehnen {bereich} punkt={{ akte: akte.id, was: "vorschlag", nr: v.nr }} bescheid={v.bescheid} {wozu} {vorlage} gesperrt={laeuft} {onansicht}>
       {#snippet vorne()}
         {#if geaendert || lage === "ohne_kennung"}

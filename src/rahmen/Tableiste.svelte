@@ -171,6 +171,7 @@
     {:else}
       <button
         type="button"
+        class="breit"
         aria-label="Ansicht teilen"
         title={tipp("ansicht.teilen", "Ansicht teilen: zwei Seiten nebeneinander")}
         onclick={() => {
@@ -181,13 +182,19 @@
         <Zeichen name="teilen" />
       </button>
     {/if}
-    <button type="button" aria-label="Tab in ein eigenes Fenster lösen" title={tipp("tab.loesen", "Tab in ein eigenes Fenster lösen")} onclick={() => z.loese(index)}>
+    <button type="button" class="breit" aria-label="Tab in ein eigenes Fenster lösen" title={tipp("tab.loesen", "Tab in ein eigenes Fenster lösen")} onclick={() => z.loese(index)}>
       <Zeichen name="loesen" />
     </button>
   </div>
 </div>
 
 <style>
+  /* So schmal wie ein Handy: kein Platz für zwei Seiten nebeneinander. */
+  @media (max-width: 40rem) {
+    .knoepfe .breit {
+      display: none;
+    }
+  }
   .leiste {
     display: flex;
     align-items: stretch;

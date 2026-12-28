@@ -102,7 +102,7 @@ impl Geraet {
     }
     fn gleiche_konto_ab(&self, d: &Dienst, konto: &str) -> Ergebnis<Ergebnisse> {
         let (fach, konto, schluessel) = (Seite(d, self.spielleitung), Kennung::parse(konto).unwrap(), schluessel());
-        Reise { daten: &self.daten, konto: &konto, schluessel: &schluessel, spielleitung: self.spielleitung, geraet: &self.name, wache: &self.wache, fach: &fach, sieht: &|a| self.sieht.borrow().contains(a) }.gleiche_ab(&d.liste())
+        Reise { daten: &self.daten, konto: &konto, schluessel: &schluessel, spielleitung: self.spielleitung, geraet: &self.name, wache: &self.wache, fach: &fach, sieht: &|a| self.sieht.borrow().contains(a), todestag: &|_| String::new() }.gleiche_ab(&d.liste())
     }
     fn gleiche_ab(&self, d: &Dienst) -> Ergebnisse {
         let e = self.gleiche_konto_ab(d, KONTO).unwrap();
@@ -811,4 +811,226 @@ mod angriff {
         ruhig(&d, &[&sl, &sp]);
         assert_eq!(da(), ["glut", "z1", "z3"]);
     }
+}
+
+/// Zwei Spieler, eine Kampagne: Einer bekommt den Platz, beide sehen nur,
+/// was sie dürfen, und Bilder kommen an.
+#[test]
+fn eine_kampagne_reist_zu_zwei_spielern() {
+    use crate::kampagne::{Fraktion, Kampagne, Kampagnenordner, Nennung, Platz, beigelegt};
+    let (d1, d2) = (Dienst::default(), Dienst::default());
+    let (sl, eins, zwei) = (Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false), Geraet::neu("geraetsp2", false));
+    let s = Schreiber { wer: "spielleitung", geraet: "geraetsl1" };
+    let regeln = Regelordner::neu(&sl.daten).unwrap();
+    let e = |id: &str, tu: fn(&mut Eintrag)| {
+        let mut e = Eintrag { id: id.into(), liste: "kampfkunst".into(), name: format!("Name {id}"), ..Default::default() };
+        tu(&mut e);
+        e
+    };
+    let entwurf = Entwurf { eintraege: vec![e("offen", |_| {}), e("taufe", |e| e.nicht_waehlbar = true)], ..Default::default() };
+    let stand = regeln.pruefe(&entwurf).unwrap().stand;
+    regeln.uebernimm(&entwurf, &stand, s).unwrap();
+    let ordner = Kampagnenordner::neu(&sl.daten).unwrap();
+    let mut k = Kampagne::neu("Glockenjagd");
+    k.stand = "laeuft".into();
+    k.eingeladen = [KONTO, ANDERES].map(|id| Nennung { id: id.into(), ..Default::default() }).into();
+    k.plaetze = vec![Platz { id: "p1".into(), ..Default::default() }];
+    k.freigaben = vec![Nennung { id: "taufe".into(), ..Default::default() }];
+    k.mit_fraktionen = true;
+    k.fraktionen = vec![Fraktion { id: "f1".into(), name: "GEHEIMBUND".into(), ..Default::default() }];
+    k.aussehen.banner = ordner.lege_datei(&k.id, &[0x89, b'P', b'N', b'G', 7]).unwrap();
+    let k = ordner.speichere(None, &k, s).unwrap();
+    let runde = || {
+        for _ in 0..4 {
+            sl.gleiche_konto_ab(&d1, KONTO).unwrap();
+            sl.gleiche_konto_ab(&d2, ANDERES).unwrap();
+            sl.daten.ordne_plaetze(s).unwrap();
+            eins.gleiche_konto_ab(&d1, KONTO).unwrap();
+            zwei.gleiche_konto_ab(&d2, ANDERES).unwrap();
+        }
+    };
+    let sieht = |g: &Geraet| beigelegt(&Regelordner::neu(&g.daten).unwrap().lies().unwrap());
+    let kennt = |g: &Geraet, id: &str| Regelordner::neu(&g.daten).unwrap().lies().unwrap().eintrag(id).is_some();
+    runde();
+    assert_eq!((sieht(&eins).len(), sieht(&zwei).len()), (1, 1));
+    assert!(Kampagnenordner::neu(&eins.daten).unwrap().dateipfad(&k.id, &k.aussehen.banner).is_some());
+    assert!(!kennt(&eins, "taufe"), "erst mit einem Platz");
+    // Beide bitten, bevor die Spielleitung wieder hinschaut.
+    let (a, b) = (eins.lege_an("Alva", KONTO), zwei.lege_an("Bero", ANDERES));
+    let bitte = format!("{}/p1", k.id);
+    eins.aendere(&a, |x| x.kampagnen = vec![bitte.clone()]);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let z = zwei.ordner().lies(&b).unwrap();
+    zwei.ordner().speichere(Some(&z), &Bogen { kampagnen: vec![bitte], ..z.clone() }, Schreiber { wer: ANDERES, geraet: "geraetsp2" }).unwrap();
+    runde();
+    let (s1, s2) = (sieht(&eins).remove(0), sieht(&zwei).remove(0));
+    assert!(s1.plaetze[0].mein && !s2.plaetze[0].mein);
+    assert_eq!(s2.plaetze[0].person.as_ref().unwrap().name, "Alva");
+    assert_eq!((s1.absage.as_str(), s2.absage.as_str()), ("", "vergeben"));
+    assert!(zwei.ordner().lies(&b).unwrap().kampagnen.is_empty());
+    assert!(kennt(&eins, "taufe") && !kennt(&zwei, "taufe"));
+    assert!(!sichtbar(&d1, &eins).contains("GEHEIM"));
+    let verdecke = |zu: bool| {
+        let neu = Entwurf { eintraege: vec![Eintrag { verdeckt: zu, ..e("offen", |_| {}) }], ..Default::default() };
+        let stand = regeln.pruefe(&neu).unwrap().stand;
+        regeln.uebernimm(&neu, &stand, s).unwrap();
+    };
+    // Lässt sich etwas gerade nicht lesen, ist nichts zurückgezogen (0.6.15).
+    for pfad in [ordner.pfad(&k.id), sl.ordner().pfad(&a)] {
+        let heil = std::fs::read(&pfad).unwrap();
+        std::fs::write(&pfad, b"abgerissen").unwrap();
+        // Zweimal, und dazwischen ordnet die App die Plätze, wie im echten Lauf.
+        for _ in 0..2 {
+            let e = sl.gleiche_konto_ab(&d1, KONTO).unwrap();
+            assert!(e.probleme.values().any(|p| p.contains("Glockenjagd")), "{:?}", e.probleme);
+            sl.daten.ordne_plaetze(s).unwrap();
+        }
+        eins.gleiche_konto_ab(&d1, KONTO).unwrap();
+        assert_eq!(sieht(&eins), vec![s1.clone()]);
+        assert!(kennt(&eins, "taufe"));
+        // Was ihm jemand in der Zeit entzieht, kommt trotzdem an.
+        verdecke(true);
+        sl.gleiche_konto_ab(&d1, KONTO).unwrap();
+        eins.gleiche_konto_ab(&d1, KONTO).unwrap();
+        assert!(!kennt(&eins, "offen") && kennt(&eins, "taufe"));
+        verdecke(false);
+        assert!(Kampagnenordner::neu(&eins.daten).unwrap().dateipfad(&k.id, &k.aussehen.banner).is_some());
+        std::fs::write(&pfad, heil).unwrap();
+        runde();
+        assert_eq!(sieht(&eins), vec![s1.clone()]);
+    }
+    // Ausgeladen und ohne Platz verschwindet sie. Der Charakter bleibt.
+    let da = ordner.lies(&k.id).unwrap();
+    let mut neu = da.clone();
+    neu.eingeladen.clear();
+    ordner.speichere(Some(&da), &neu, s).unwrap();
+    sl.daten.setze_platz(&k.id, "p1", None, s).unwrap();
+    runde();
+    assert!(sieht(&eins).is_empty() && sieht(&zwei).is_empty());
+    assert!(eins.hat(&a) && zwei.hat(&b));
+}
+
+/// Ein Blog, eine große Datei und eine Quest reisen, und Zurückgezogenes
+/// verschwindet beim Spieler wieder (0.6.9).
+#[test]
+fn blog_und_kampagnenordner_reisen() {
+    use crate::bogen::{Beitrag, Beitragsbild};
+    use crate::kampagne::{Ablage, Kampagne, Kampagnenordner, Nennung, Platz, STUECK, beigelegt};
+    let (d1, d2) = (Dienst::default(), Dienst::default());
+    let (sl, eins, zwei) = (Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false), Geraet::neu("geraetsp2", false));
+    let s = Schreiber { wer: "spielleitung", geraet: "geraetsl1" };
+    let regeln = Regelordner::neu(&sl.daten).unwrap();
+    let entwurf = Entwurf { eintraege: vec![Eintrag { id: "offen".into(), liste: "kampfkunst".into(), name: "Offen".into(), ..Default::default() }], ..Default::default() };
+    let stand = regeln.pruefe(&entwurf).unwrap().stand;
+    regeln.uebernimm(&entwurf, &stand, s).unwrap();
+    let ordner = Kampagnenordner::neu(&sl.daten).unwrap();
+    let mut k = Kampagne::neu("Glockenjagd");
+    k.stand = "laeuft".into();
+    k.eingeladen = [KONTO, ANDERES].map(|id| Nennung { id: id.into(), ..Default::default() }).into();
+    k.plaetze = ["p1", "p2"].map(|id| Platz { id: id.into(), ..Default::default() }).into();
+    let mut gross = b"%PDF-1.7 ".to_vec();
+    gross.extend((0..STUECK * 2 + 77).map(|i| (i % 251) as u8));
+    let datei = ordner.lege_ablage(&k.id, "Karte.pdf", &gross).unwrap();
+    let geheim = ordner.lege_ablage(&k.id, "GEHEIM.txt", b"GEHEIMTEXT").unwrap();
+    let zeile = |id: &str, datei: &str, n: usize, frei: bool| Ablage { id: id.into(), name: if frei { "Karte.pdf".into() } else { "GEHEIM.txt".into() }, datei: datei.into(), groesse: n as i64, frei, ..Default::default() };
+    k.ablage = vec![zeile("a1", &datei, gross.len(), true), zeile("a2", &geheim, 10, false)];
+    let k = ordner.speichere(None, &k, s).unwrap();
+    let runde = || {
+        for _ in 0..4 {
+            sl.gleiche_konto_ab(&d1, KONTO).unwrap();
+            sl.gleiche_konto_ab(&d2, ANDERES).unwrap();
+            sl.daten.ordne_plaetze(s).unwrap();
+            eins.gleiche_konto_ab(&d1, KONTO).unwrap();
+            zwei.gleiche_konto_ab(&d2, ANDERES).unwrap();
+        }
+    };
+    let sieht = |g: &Geraet| beigelegt(&Regelordner::neu(&g.daten).unwrap().lies().unwrap());
+    let hat = |g: &Geraet, name: &str| Kampagnenordner::neu(&g.daten).unwrap().dateipfad(&k.id, name).map(|p| ablage::lies_bytes(&p).unwrap());
+    let als = |g: &Geraet, konto: &str, id: &Kennung, tu: &dyn Fn(&mut Bogen)| {
+        let da = g.ordner().lies(id).unwrap();
+        let mut neu = da.clone();
+        tu(&mut neu);
+        g.ordner().speichere(Some(&da), &neu, Schreiber { wer: konto, geraet: if konto == KONTO { "geraetsp1" } else { "geraetsp2" } }).unwrap();
+    };
+    runde();
+    assert!(hat(&eins, &datei).is_none(), "erst mit einem Platz");
+    let (a, b) = (eins.lege_an("Alva", KONTO), zwei.lege_an("Bero", ANDERES));
+    als(&eins, KONTO, &a, &|x| x.kampagnen = vec![format!("{}/p1", k.id)]);
+    als(&zwei, ANDERES, &b, &|x| x.kampagnen = vec![format!("{}/p2", k.id)]);
+    let bild = eins.ordner().lege_bild(&a, &[0xFF, 0xD8, 0xFF, 9]).unwrap();
+    als(&eins, KONTO, &a, &|x| x.blog = vec![Beitrag { id: "b1".into(), kampagne: k.id.to_string(), titel: "Erster Tag".into(), text: "Es regnet.".into(), bilder: vec![Beitragsbild { id: bild.clone(), ..Default::default() }], am: 1, ..Default::default() }]);
+    runde();
+    assert_eq!(hat(&eins, &datei).as_deref(), Some(&gross[..]));
+    assert_eq!(hat(&zwei, &datei).as_deref(), Some(&gross[..]));
+    assert!(hat(&eins, &geheim).is_none() && !sichtbar(&d1, &eins).contains("GEHEIM"));
+    let bei_zwei = sieht(&zwei).remove(0);
+    assert_eq!((bei_zwei.blogs[0].name.as_str(), bei_zwei.blogs[0].beitraege[0].titel.as_str()), ("Alva", "Erster Tag"));
+    assert_eq!(hat(&zwei, &bild).unwrap(), [0xFF, 0xD8, 0xFF, 9]);
+    // Zurückgezogen und gelöscht: Beim Mitspieler ist beides weg.
+    let da = ordner.lies(&k.id).unwrap();
+    let mut neu = da.clone();
+    neu.ablage[0].frei = false;
+    ordner.speichere(Some(&da), &neu, s).unwrap();
+    als(&eins, KONTO, &a, &|x| x.blog.clear());
+    runde();
+    assert!(hat(&eins, &datei).is_none() && hat(&zwei, &datei).is_none());
+    assert!(sieht(&zwei)[0].blogs.is_empty());
+    assert!(hat(&sl, &datei).is_some(), "bei der Spielleitung bleibt sie");
+    // Eine Kopie des Charakters nimmt den Blog nicht mit.
+    als(&eins, KONTO, &a, &|x| x.blog = vec![Beitrag { id: "b2".into(), kampagne: k.id.to_string(), ..Default::default() }]);
+    assert!(eins.ordner().kopiere(&a, "Zwilling", Schreiber { wer: KONTO, geraet: "geraetsp1" }).unwrap().blog.is_empty());
+}
+
+/// 0.6.13: Ob jemand gefallen ist, sagt nur die Spielleitung. Ein Spieler, der
+/// es am eigenen Bogen ändert, bekommt ihren Stand zurück, und es kehrt Ruhe ein.
+#[test]
+fn den_stand_eines_charakters_setzt_nur_die_spielleitung() {
+    let d = Dienst::default();
+    let (sl, sp) = (Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false));
+    let id = sp.lege_an("Alva", KONTO);
+    ruhig(&d, &[&sp, &sl]);
+    sp.aendere(&id, |b| (b.zustand, b.name) = ("gefallen".into(), "Alva die Zweite".into()));
+    ruhig(&d, &[&sp, &sl, &sp]);
+    for g in [&sl, &sp] {
+        let b = g.ordner().lies(&id).unwrap();
+        assert_eq!((b.zustand.as_str(), b.name.as_str()), ("", "Alva die Zweite"), "{}", g.name);
+    }
+    sl.aendere(&id, |b| b.zustand = "gefallen".into());
+    ruhig(&d, &[&sl, &sp]);
+    sp.aendere(&id, |b| (b.zustand, b.blume) = (String::new(), true));
+    ruhig(&d, &[&sp, &sl, &sp]);
+    for g in [&sl, &sp] {
+        let b = g.ordner().lies(&id).unwrap();
+        assert_eq!((b.zustand.as_str(), b.blume), ("gefallen", true), "{}", g.name);
+    }
+    // Auch ein neuer Bogen kommt nicht schon gefallen an.
+    let mut neu = Bogen::neu("Bero");
+    (neu.besitzer, neu.zustand) = (KONTO.into(), "gefallen".into());
+    let id = sp.ordner().speichere(None, &neu, Schreiber { wer: KONTO, geraet: "geraetsp1" }).unwrap().id;
+    ruhig(&d, &[&sp, &sl, &sp]);
+    assert_eq!(sl.ordner().lies(&id).unwrap().zustand, "");
+}
+
+// ---------- Gegenlesen 0.6.13: Versuche, den Schutz zu brechen ----------
+
+/// Ein Spieler wirft seinen gefallenen Bogen weg und lädt ihn unter derselben
+/// Kennung wieder hoch. Den Stand darf er damit nicht ändern.
+#[test]
+fn angriff_wegwerfen_und_neu_hochladen_belebt_niemanden() {
+    let (d, sl, sp) = (Dienst::default(), Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false));
+    let id = sl.lege_an("Tinka", KONTO);
+    ruhig(&d, &[&sl, &sp]);
+    sl.aendere(&id, |b| b.zustand = "gefallen".into());
+    ruhig(&d, &[&sl, &sp]);
+    let mein = Seite(&d, false);
+    let fassung = |d: &Dienst| d.staende.borrow()[id.als_str()].fassung;
+    mein.schreibe(id.als_str(), fassung(&d), None).unwrap().unwrap();
+    sl.gleiche_konto_ab(&d, KONTO).unwrap();
+    let mut b = sp.ordner().lies(&id).unwrap();
+    b.zustand = String::new();
+    let zweck = Wer::Spieler(Kennung::parse(KONTO).unwrap()).zweck(&format!("bogen-{}", id.als_str()));
+    let daten = hex(&krypto::versiegle(&schluessel(), b.als_text().as_bytes(), &zweck));
+    mein.schreibe(id.als_str(), fassung(&d), Some(&daten)).unwrap().unwrap();
+    sl.gleiche_konto_ab(&d, KONTO).unwrap();
+    assert!(!sl.hat(&id) || sl.ordner().lies(&id).unwrap().zustand == "gefallen", "der Spieler hat den Stand zurückgesetzt");
 }

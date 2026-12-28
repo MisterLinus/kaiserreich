@@ -13,12 +13,14 @@
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
+  import { profilseite } from "../lib/seiten";
+  import { spielerwelt as welt } from "../lib/spielerwelt.svelte";
   let { bereich, tag, r, andere = null, ohneServer = false, ontipp }: {
     bereich: string;
     tag: string;
     r: Raetselansicht;
     /** Wer das Rätsel auch beendet hat; `null`, solange es niemand weiß. */
-    andere?: { name: string; geloest: boolean; versuche: number }[] | null;
+    andere?: { konto?: string; name: string; geloest: boolean; versuche: number }[] | null;
     ohneServer?: boolean;
     ontipp: (kennung: string) => Promise<string | null>;
   } = $props();
@@ -113,6 +115,8 @@
     if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }
+  // Von „Die anderen heute“ geht es zum Profil, sobald man es sehen darf (0.6.13).
+  $effect(() => (z.darfPenPaper && andere?.length ? welt.oeffne() : undefined));
 </script>
 
 <section aria-labelledby={`${uid}-titel`}>
@@ -230,7 +234,7 @@
     {#if andere?.length}
       <ul class="andere" aria-label="Ergebnisse der anderen">
         {#each andere as m, i (i)}
-          <li><span>{m.name}</span><span class:treffer={m.geloest}>{m.geloest ? `✓ in ${m.versuche} ${m.versuche === 1 ? "Versuch" : "Versuchen"}` : "✗ nicht gelöst"}</span></li>
+          <li>{#if m.konto && welt.von(m.konto)}<button type="button" class="profil" title="Zum Profil" onclick={() => z.flaeche.zeige(profilseite(m.konto!))}>{m.name}</button>{:else}<span>{m.name}</span>{/if}<span class:treffer={m.geloest}>{m.geloest ? `✓ in ${m.versuche} ${m.versuche === 1 ? "Versuch" : "Versuchen"}` : "✗ nicht gelöst"}</span></li>
         {/each}
       </ul>
     {:else}
@@ -531,6 +535,15 @@
     color: var(--akzent-text);
     font: inherit;
     font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .profil {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
     text-decoration: underline;
     cursor: pointer;
   }

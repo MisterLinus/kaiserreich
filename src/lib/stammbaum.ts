@@ -143,6 +143,24 @@ export function rasteEin(
 /** Personen, die beim nächsten Öffnen eines Baumes hervorgehoben werden (Verweis-Pfeil). Schlüssel: `Bereich:Baum`. */
 export const baumMarken = new Map<string, string[]>();
 
+/** Der nächste freie Platz für eine neue Person (0.6.17): zuerst dort, wo man
+ *  gerade hinsieht, dann daneben, darunter und immer weiter außen. `schrift`
+ *  ist die Textgröße des Baums, größere Namen brauchen mehr Platz. */
+export function freierPlatz(personen: Punkt[], wunsch: Punkt, schrift = 1): Punkt {
+  const f = Math.max(1, schrift);
+  const [breit, hoch] = [ABSTAND_X * f, ABSTAND_Y * f];
+  const frei = (p: Punkt) => personen.every((q) => Math.abs(q.x - p.x) >= breit - 1 || Math.abs(q.y - p.y) >= hoch - 1);
+  const weit = (p: Punkt) => Math.hypot(p.x - wunsch.x, p.y - wunsch.y) + (p.x < wunsch.x || p.y < wunsch.y ? 1 : 0);
+  for (let ring = 0; ring <= 2 * personen.length + 1; ring++) {
+    const orte: Punkt[] = [];
+    for (let i = -ring; i <= ring; i++)
+      for (let j = -ring; j <= ring; j += Math.abs(i) === ring || !ring ? 1 : 2 * ring) orte.push({ x: Math.round(wunsch.x + i * breit), y: Math.round(wunsch.y + j * hoch) });
+    const da = orte.sort((a, b) => weit(a) - weit(b)).find(frei);
+    if (da) return da;
+  }
+  return { x: Math.round(Math.max(wunsch.x, ...personen.map((p) => p.x)) + breit), y: Math.round(wunsch.y) };
+}
+
 /** Der Bereich, den alle Personen einnehmen. */
 export function umriss(personen: Punkt[]): { x: number; y: number; b: number; h: number } {
   if (personen.length === 0) return { x: -RAHMEN_B, y: 0, b: RAHMEN_B * 2, h: PERSON_H };

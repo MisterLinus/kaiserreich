@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Aktionsfilter from "../ansichten/regeln/Aktionsfilter.svelte";
   // Der Assistent (0.6.2): Schritt für Schritt zum ersten Charakter. Jeder
   // Schritt lässt sich überspringen und später ändern, nichts wird gesperrt,
   // und jede Wahl ist sofort gespeichert.
@@ -14,12 +15,14 @@
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { aendertGrundwert, ausruestung, gewaehlt, gruppensatz, klassenname, kurzwerte, merkeWurf, offenes, probenzeile, prozent, schalteWahl, SCHRITTE, seitentext, setzeAusruestung, setzePunkte, setzeSeitentext, setzeWahl, setzeWurf, startzeile, waehlbareKampfkuenste, waehlbareSkills, wertzeile, wozu, wuerfle, zurWahl, type Schrittkennung, erstes, wahlwort } from "../lib/bogen";
+  import { aendertGrundwert, ausruestung, fehltDafuer, gewaehlt, gruppensatz, klassenname, kurzwerte, merkeWurf, offenes, probenzeile, prozent, schalteWahl, SCHRITTE, schrittstaende, STANDWORT, seitentext, setzeAusruestung, setzePunkte, setzeSeitentext, setzeWahl, setzeWurf, startzeile, waehlbareKampfkuenste, waehlbareSkills, wertzeile, wozu, wuerfle, zurWahl, type Schrittkennung, erstes, wahlwort } from "../lib/bogen";
   import { bogenansicht as wie } from "../lib/bogenansicht.svelte";
   import { Bogenblatt } from "../lib/bogenblatt.svelte";
   import type { Regeleintrag } from "../lib/kern";
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
-  import { aktionsart, gruppenname, nameVon } from "../lib/regelwerk";
+  import { regelnFuer } from "../lib/kampagne";
+  import { kampagnen } from "../lib/kampagnen.svelte";
+  import { hatAktionsart, aktionsart, gruppenname, nameVon } from "../lib/regelwerk";
   import { blick } from "../lib/wertblick.svelte";
   import Wertblick from "../ansichten/bogen/Wertblick.svelte";
   import { bogenseite, CHARAKTERE } from "../lib/seiten";
@@ -31,6 +34,10 @@
   const blatt = new Bogenblatt(untrack(() => id), (s) => z.verlauf?.merke(s));
   $effect(() => buch.oeffne());
   $effect(() => blatt.oeffne());
+  $effect(() => kampagnen.oeffne());
+  /** Was in seiner Kampagne gilt (0.6.8). Im Baukasten gilt alles. */
+  const kampagne = $derived(blatt.bogen?.art === "baukasten" ? null : kampagnen.regeln(blatt.bogen?.kampagnen));
+  const regeln = $derived(regelnFuer(buch.eintraege, kampagne));
 
   let schritt = $state<Schrittkennung>(untrack(() => SCHRITTE.find((s) => s.id === anfang)?.id ?? "volk"));
   const nummer = $derived(SCHRITTE.findIndex((s) => s.id === schritt));
@@ -47,7 +54,7 @@
   const b = $derived(blatt.bogen);
   const r = $derived(blatt.rechnung);
   const fehlt = $derived(b && r ? offenes(b, r) : null);
-  const eintraege = (liste: string, art = liste) => zurWahl(buch.eintraege, liste, b ? gewaehlt(b, art) : []);
+  const eintraege = (liste: string, art = liste) => zurWahl(regeln, liste, b ? gewaehlt(b, art) : []);
   const eines = (art: string) => (e: Regeleintrag) => {
     const weg = b && gewaehlt(b, art).includes(e.id);
     void blatt.aendere((x) => setzeWahl(x, art, weg ? null : e.id), weg ? `„${e.name}“ zurückgenommen` : `„${e.name}“ gewählt`);
@@ -99,7 +106,9 @@
       ];
     });
   });
-  const eigenschaftssatz = $derived(b ? gruppensatz(b, buch.eintraege, "eigenschaft") : { satz: "", falsch: false });
+  const eigenschaftssatz = $derived(b ? gruppensatz(b, regeln, "eigenschaft") : { satz: "", falsch: false });
+  /** Wie es um jeden Schritt steht (0.6.18). */
+  const staende = $derived(b && r ? schrittstaende(b, r, [...(eigenschaftssatz.falsch ? (["eigenschaften"] as const) : []), ...(Object.values(r.preise).some((p) => p.verfaellt) ? (["grundwerte"] as const) : [])]) : null);
   // Die Klasse ergibt sich aus der Unterklasse. Allein steht sie nur, solange noch keine gewählt ist.
   const klasse = $derived(b ? (buch.finde(gewaehlt(b, "unterklasse")[0] ?? "")?.bezug?.[0] ?? gewaehlt(b, "klasse")[0]) : undefined);
   function waehleKlasse(e: Regeleintrag) {
@@ -141,10 +150,14 @@
     ausruestung: "Womit zieht dein Charakter los? Mit einer geübten Waffe triffst du besser.",
     name: "Zum Schluss: Wie heißt dein Charakter, und wie sieht er aus? Alles darf auch leer bleiben.",
   };
+  /** Die Kampfkünste lassen sich nach der Aktionsart eingrenzen (0.6.11). */
+  let kunstarten = $state<string[]>([]);
 </script>
 
+{#snippet kunstfilter()}<Aktionsfilter bind:gewaehlt={kunstarten} />{/snippet}
+
 {#snippet verfallen(r: NonNullable<typeof blatt.rechnung>)}
-  {#each buch.eintraege.filter((e) => e.liste === "grundwert" && r.preise[e.id]?.verfaellt) as g (g.id)}
+  {#each regeln.filter((e) => e.liste === "grundwert" && r.preise[e.id]?.verfaellt) as g (g.id)}
     {@const n = r.preise[g.id].verfaellt}
     <Hinweis art="warnung">{g.name}: {n === 1 ? "1 Punkt verfällt" : `${n} Punkte verfallen`}, denn vor dem ersten Aufstieg geht es nicht höher. Verteile lieber anders.</Hinweis>
   {/each}
@@ -162,9 +175,8 @@
         {#each SCHRITTE as s, i (s.id)}
           <li>
             <button type="button" aria-current={s.id === schritt ? "step" : undefined} onclick={() => geheZu(s.id)}>
-              <span class="nummer" aria-hidden="true">{fehlt?.[s.id].length ? i + 1 : "✓"}</span>
-              <span class="titel">{s.titel}</span>
-              <span class="nurvorlesen">{fehlt?.[s.id].length ? "noch offen" : "fertig"}</span>
+              <span class="nummer {staende?.[s.id].stand}" aria-hidden="true">{staende?.[s.id].stand === "fertig" ? "✓" : i + 1}</span>
+              <span class="titel">{s.titel}{" "}<span class="stand" class:zuviel={staende?.[s.id].zuviel}>{staende?.[s.id].zuviel ? `${staende[s.id].zuviel} zu viel` : STANDWORT[staende?.[s.id].stand ?? "unbegonnen"]}</span></span>
             </button>
           </li>
         {/each}
@@ -179,22 +191,23 @@
         <p class="erklaerung">{SAETZE[schritt]}</p>
 
         {#if schritt === "volk"}
+          {#if kampagne?.nurVoelker}<p class="leise">In „{kampagne.name}“ sind nicht alle Völker erlaubt. Hier stehen die erlaubten{gewaehlt(b, "volk").some((v) => !kampagne.voelker.includes(v)) ? " und das, was du schon gewählt hast" : ""}.</p>{/if}
           <Wahlliste titel="Völker" eintraege={eintraege("volk")} gewaehlt={gewaehlt(b, "volk")} onwahl={eines("volk")} kurz={(e) => startzeile(e, buch.finde)} leer="Fahr mit der Maus über ein Volk, um es kennenzulernen. Ein Klick wählt es, umentscheiden kannst du dich immer." />
           <p class="leise klein">Die Zahlen sind die Startwerte. Was ein Volk nicht nennt, beginnt beim üblichen Wert.</p>
         {:else if schritt === "klasse"}
           <Klassenwahl klassen={eintraege("klasse")} unterklassen={klasse ? eintraege("unterklasse").filter((e) => e.bezug?.includes(klasse)) : []} klasse={klasse ? buch.finde(klasse) : undefined} unterklasse={buch.finde(gewaehlt(b, "unterklasse")[0] ?? "")} onklasse={waehleKlasse} onunterklasse={waehleUnterklasse} />
           {#if elementfrei}
-            <Wahlliste titel="Dein Element" eintraege={buch.eintraege.filter((e) => e.liste === "element" && !e.felder?.Freitext)} gewaehlt={gewaehlt(b, "element")} onwahl={eines("element")} leer="Dein eigenes Element macht passende Zauber günstiger." />
+            <Wahlliste titel="Dein Element" eintraege={regeln.filter((e) => e.liste === "element" && !e.felder?.Freitext)} gewaehlt={gewaehlt(b, "element")} onwahl={eines("element")} leer="Dein eigenes Element macht passende Zauber günstiger." />
           {/if}
         {:else if schritt === "herkunft"}
           <Wahlliste titel="Herkunft" eintraege={eintraege("herkunft")} gewaehlt={gewaehlt(b, "herkunft")} onwahl={eines("herkunft")} leer="Wähle eine Herkunft." />
-          <Wahlliste titel="Skills" eintraege={waehlbareSkills(buch.eintraege, b, r.level)} gewaehlt={gewaehlt(b, "skill")} onwahl={mehrere("skill")} leer="Ein Skill ist etwas, das dein Charakter besonders gut kann." />
+          <Wahlliste titel="Skills" eintraege={waehlbareSkills(regeln, b, r.level)} gewaehlt={gewaehlt(b, "skill")} onwahl={mehrere("skill")} leer="Ein Skill ist etwas, das dein Charakter besonders gut kann." />
           <p class="leise klein">Manche Skills gibt es erst später. Sie stehen dann beim Aufstieg zur Wahl.</p>
         {:else if schritt === "grundwerte"}
           {#if kauf}<p class="budget" class:zuviel={kauf.ausgegeben > kauf.hat} aria-live="polite">{restsatz(kauf)}</p>{/if}
           <ul class="punkte">
-            {#each buch.eintraege.filter((e) => e.liste === "grundwert") as g (g.id)}
-              <Punktezeile name={g.name} zahl={r.preise[g.id]?.wert ?? wert(g.id)} herkunft={r.werte.find((x) => x.id === g.id)} dazu={r.preise[g.id] && r.preise[g.id].wert !== wert(g.id) ? `mit allem anderen ${wert(g.id)}` : ""} beschreibung={wozu(g.id, buch.eintraege)} punkte={punkte("grundwerte", g.id)} preis={r.preise[g.id]} onpunkte={(n) => blatt.aendere((x) => setzePunkte(x, "grundwerte", g.id, n), `Punkte in ${g.name}`)} />
+            {#each regeln.filter((e) => e.liste === "grundwert") as g (g.id)}
+              <Punktezeile name={g.name} zahl={r.preise[g.id]?.wert ?? wert(g.id)} herkunft={r.werte.find((x) => x.id === g.id)} dazu={r.preise[g.id] && r.preise[g.id].wert !== wert(g.id) ? `mit allem anderen ${wert(g.id)}` : ""} beschreibung={wozu(g.id, regeln)} punkte={punkte("grundwerte", g.id)} preis={r.preise[g.id]} onpunkte={(n) => blatt.aendere((x) => setzePunkte(x, "grundwerte", g.id, n), `Punkte in ${g.name}`)} />
             {/each}
           </ul>
           {@render verfallen(r)}
@@ -206,15 +219,15 @@
               <summary><h3>{g.titel}</h3>{#if g.budget}<span class="budget" class:zuviel={g.budget.ausgegeben > g.budget.hat}>{restsatz(g.budget)}</span>{/if}</summary>
               <ul class="punkte zwei">
                 {#each g.proben as p (p.id)}
-                  <Punktezeile name={p.name} zahl={p.punkte} beschreibung={probenzeile(p.werte, buch.eintraege)} dazu={`gelingt zu ${prozent(p.chance)}`} punkte={punkte("proben", p.id)} preis={r.preise[p.id]} onpunkte={(n) => blatt.aendere((x) => setzePunkte(x, "proben", p.id, n), `Punkte in ${p.name}`)} />
+                  <Punktezeile name={p.name} zahl={p.punkte} beschreibung={probenzeile(p.werte, regeln)} dazu={`gelingt zu ${prozent(p.chance)}`} tippbar punkte={punkte("proben", p.id)} preis={r.preise[p.id]} onpunkte={(n) => blatt.aendere((x) => setzePunkte(x, "proben", p.id, n), `Punkte in ${p.name}`)} />
                 {/each}
               </ul>
             </details>
           {/each}
         {:else if schritt === "eigenschaften"}
-          <Wahlliste titel="Eigenschaften" satz={eigenschaftssatz.satz} falsch={eigenschaftssatz.falsch} eintraege={eigenschaften} auch={eintraege("eigenschaft")} gewaehlt={gewaehlt(b, "eigenschaft")} onwahl={mehrere("eigenschaft")} leer="Eigenschaften sind freiwillig. Du kannst mehrere wählen.">
+          <Wahlliste titel="Eigenschaften" satz={eigenschaftssatz.satz} falsch={eigenschaftssatz.falsch} eintraege={eigenschaften} auch={eintraege("eigenschaft")} gewaehlt={gewaehlt(b, "eigenschaft")} gesperrt={(e) => fehltDafuer(e, b!, r, buch.finde)} onwahl={mehrere("eigenschaft")} leer="Eigenschaften sind freiwillig. Du kannst mehrere wählen.">
             {#snippet filter()}
-              <Auswahl nebenbei beschriftung="Ändert den Grundwert" bind:wert={filterwert} moeglichkeiten={[{ wert: "", anzeige: "alle zeigen" }, ...buch.eintraege.filter((e) => e.liste === "grundwert").map((e) => ({ wert: e.id, anzeige: e.name }))]} />
+              <Auswahl nebenbei beschriftung="Ändert den Grundwert" bind:wert={filterwert} moeglichkeiten={[{ wert: "", anzeige: "alle zeigen" }, ...regeln.filter((e) => e.liste === "grundwert").map((e) => ({ wert: e.id, anzeige: e.name }))]} />
               {#if filterwert}<Auswahl nebenbei beschriftung="und zwar" bind:wert={richtung} moeglichkeiten={[{ wert: "", anzeige: "rauf oder runter" }, { wert: "hoch", anzeige: "nur rauf" }, { wert: "runter", anzeige: "nur runter" }]} />{/if}
             {/snippet}
           </Wahlliste>
@@ -235,7 +248,7 @@
           {/if}
         {:else if schritt === "kampfkuenste"}
           {#each gegeben as a (a.id)}<p class="gegeben"><strong>{a.name}</strong> <span class="leise">von selbst dabei: {a.quelle}</span><br />{a.text}</p>{/each}
-          <Wahlliste titel="Kampfkünste" eintraege={waehlbareKampfkuenste(buch.eintraege, b)} gewaehlt={gewaehlt(b, "kampfkunst")} onwahl={mehrere("kampfkunst")} kurz={(e) => [e.aktionsarten?.map(aktionsart).join(", "), e.text].filter(Boolean).join(": ")} leer="Such dir aus, was zu deinem Charakter passt." />
+          <Wahlliste titel="Kampfkünste" eintraege={waehlbareKampfkuenste(regeln, b).filter((e) => hatAktionsart(e, kunstarten))} auch={waehlbareKampfkuenste(regeln, b)} filter={kunstfilter} gewaehlt={gewaehlt(b, "kampfkunst")} onwahl={mehrere("kampfkunst")} kurz={(e) => [e.aktionsarten?.map(aktionsart).join(", "), e.text].filter(Boolean).join(": ")} leer="Such dir aus, was zu deinem Charakter passt." />
           <section class="eigene" aria-label="Eigene Kampfkünste">
             <h3>Selbst erfunden</h3>
             <Zauberliste {blatt} arten={["kampfkunst"]} neu={["kampfkunst"]} />
@@ -316,9 +329,10 @@
   h3 {
     font-size: var(--text-gross);
   }
+  /* Gleich breite Felder: Kein Schritt rückt, wenn sich sein Stand ändert. */
   ol {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5em, 1fr));
     gap: var(--abstand-1);
     margin: 0;
     padding: 0;
@@ -326,6 +340,8 @@
   }
   nav button {
     display: flex;
+    width: 100%;
+    text-align: left;
     align-items: center;
     gap: var(--abstand-2);
     min-height: var(--ziel);
@@ -353,15 +369,33 @@
     background: var(--bogen-messing);
     color: var(--bogen-messing-text);
   }
-  [aria-current] .nummer {
+  .nummer {
+    flex: none;
+    box-sizing: border-box;
+    border: var(--rahmen) solid transparent;
+  }
+  /* Erst ausgefüllt, wenn dort etwas getan ist. */
+  .nummer.unbegonnen,
+  .nummer.freiwillig {
+    border-color: currentColor;
+    background: none;
+    color: var(--text-leise);
+  }
+  .nummer.freiwillig {
+    border-style: dashed;
+  }
+  [aria-current] .nummer:not(.unbegonnen, .freiwillig) {
     background: var(--bogen-siegel);
   }
-  .nurvorlesen {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .stand {
+    display: block;
+    color: var(--text-leise);
+    font-size: var(--text-klein);
+    font-weight: 400;
+  }
+  .stand.zuviel {
+    color: var(--gefahr);
+    font-weight: 700;
   }
   .spalten {
     display: grid;

@@ -5,6 +5,7 @@
 import { neueZeile } from "./bogen";
 import type { Bogen, Bogenbaustein, Bogenseite } from "./kern";
 import { KACHELSEITEN, reihe } from "./mappen";
+import { istWerkzeug } from "./werkzeugkacheln";
 
 export const ORTE = [
   { wert: "links", anzeige: "Links" },
@@ -65,7 +66,7 @@ const ORTSNAMEN: string[] = ["kopf", ...ORTE.map((o) => o.wert)];
 /** Jeder Baustein dieses Bogens an seinem Platz, in der Folge, in der sie stehen. */
 export function plaetze(b: Bogen, leitung = true): Platz[] {
   const zeilen = b.bausteine ?? [];
-  const da = (id: string) => istFest(id) || istSicht(id) || !!seiteVon(b, id);
+  const da = (id: string) => istFest(id) || istSicht(id) || istWerkzeug(id) || !!seiteVon(b, id);
   const aus: Platz[] = zeilen
     .filter((z) => da(z.id))
     .map((z) => {
@@ -101,6 +102,14 @@ function schreibe(b: Bogen, alle: Platz[]): Bogen {
 export function stelle(b: Bogen, id: string, ort: Ort, vor: string | null = null): Bogen {
   const alle = plaetze(b).map((p) => (p.id === id ? { ...p, ort, aus: false } : p));
   return schreibe(b, reihe(alle, id, vor));
+}
+/** Stellt die genannten Bausteine in dieser Folge auf (0.6.11). Was nicht genannt ist, bleibt und steht dahinter. */
+export function ordne(b: Bogen, liste: Bogenbaustein[]): Bogen {
+  const vorher = plaetze(b);
+  const neu = liste.filter((z) => !z.id.startsWith("vorrat:") && vorher.some((p) => p.id === z.id));
+  const mit = schreibe(b, [...neu.map((z) => ({ id: z.id, ort: (z.ort ?? "mitte") as Ort, aus: !!z.aus, hochkant: !!z.hochkant })), ...vorher.filter((p) => !neu.some((z) => z.id === p.id))]);
+  const zaehler = liste.filter((z) => z.id.startsWith("vorrat:")).map((z) => ({ id: z.id, aus: !!z.aus }));
+  return { ...mit, bausteine: [...mit.bausteine!.filter((z) => !zaehler.some((v) => v.id === z.id)), ...zaehler] };
 }
 export const setzePlatz = (b: Bogen, id: string, neu: Partial<Platz>): Bogen => schreibe(b, plaetze(b).map((p) => (p.id === id ? { ...p, ...neu } : p)));
 

@@ -36,7 +36,7 @@
       await navigator.clipboard.writeText(text);
       z.melde(alles ? `${was} in der Zwischenablage, auch Geheimes. Es ist mit „GEHEIM“ markiert.` : `${was} in der Zwischenablage.${ausgelassen ? " Geheimes ist nicht dabei." : ""}`);
     } catch (e) {
-      z.melde(`Der Export hat nicht geklappt: ${fehlertext(e)}`);
+      z.melde(`Der Export hat nicht geklappt: ${fehlertext(e)}`, null, "fehler");
     }
   }
 </script>

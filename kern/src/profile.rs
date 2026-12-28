@@ -123,6 +123,8 @@ impl Datenordner {
         neu.fenster.y = bisher.fenster.y;
         // Wohin und wann gesichert wird, soll kein Speicherplatz verstellen.
         neu.sicherung = bisher.sicherung.clone();
+        // Gespeicherte Anordnungen für Bögen gehören zum Konto, nicht zu einem Speicherplatz (0.6.11).
+        neu.allgemein.bogenplaetze = bisher.allgemein.bogenplaetze.clone();
         // Ebenso wenig, was in der Testansicht festgehalten ist.
         neu.versuche = bisher.versuche.clone();
         if let Some(bereiche) = bereiche {

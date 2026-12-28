@@ -282,12 +282,23 @@ function umschliesse(text: string, zeichen: string): string {
   return `${vorn}${zeichen}${text.trim()}${zeichen}${hinten}`;
 }
 
+/** Zeichen, die im reinen Text nur stehen, wenn er wirklich Markdown ist. Eine
+    Zeile wie „1. Der Aufbruch“ gehört nicht dazu: So beginnt auch eine Überschrift. */
+function istSicherMarkdown(text: string): boolean {
+  return text.split(/\r?\n/).some((z) => UEBERSCHRIFT.test(z) || LINIE.test(z) || /\*\*[^*\n]+\*\*/.test(z) || ZAUN.test(z));
+}
+
 /**
  * Was beim Einfügen ankommt: Trägt der reine Text schon Markdown (aus einer
  * .md-Datei), gilt er. Sonst die formatierte Fassung, wenn sie Aufbau hat.
+ * Sieht der reine Text nur nach einer Liste aus, entscheidet die formatierte
+ * Fassung, sobald sie Überschriften oder Trennlinien trägt (0.6.12): Sonst
+ * gingen die verloren, weil eine Überschrift mit „1.“ beginnt.
  */
 export function einfuegetext(text: string, html: string | null | undefined): string {
-  if (text && istMarkdown(text)) return text;
+  if (text && istSicherMarkdown(text)) return text;
   const umgewandelt = html ? htmlZuMarkdown(html) : null;
+  if (umgewandelt && umgewandelt.split("\n").some((z) => UEBERSCHRIFT.test(z) || LINIE.test(z))) return umgewandelt;
+  if (text && istMarkdown(text)) return text;
   return umgewandelt ?? text;
 }

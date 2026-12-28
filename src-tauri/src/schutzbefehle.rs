@@ -424,6 +424,7 @@ pub(crate) fn vergiss_anmeldung(zustand: &Zustand) {
     zustand.kibilder.vergiss();
     zustand.wiki.vergiss_weltworte();
     crate::kontenbefehle::vergiss_spieler(zustand);
+    crate::sitzungsbefehle::raeume_ansicht_auf();
     // Einer, der dazwischen noch mit der alten Anmeldung begann, endet auch.
     crate::geraetebefehle::beende_abgleich(zustand);
 }

@@ -2,15 +2,16 @@
   // Ein Grundwert oder eine Probe mit Plus und Minus (0.6.2).
   import type { Rechnung } from "../../lib/kern";
   import { blick, type Blickwert } from "../../lib/wertblick.svelte";
-  type Props = { /** Woraus der Wert am Ende besteht (0.6.4). */ herkunft?: Blickwert; name: string; zahl: number; dazu?: string; punkte: number; preis: Rechnung["preise"][string] | undefined; beschreibung?: string; onpunkte: (n: number) => void };
-  let { name, zahl, dazu = "", punkte, preis, beschreibung = "", herkunft, onpunkte }: Props = $props();
+  import Punktzahl from "./Punktzahl.svelte";
+  type Props = { /** Woraus der Wert am Ende besteht (0.6.4). */ herkunft?: Blickwert; name: string; zahl: number; dazu?: string; punkte: number; preis: Rechnung["preise"][string] | undefined; beschreibung?: string; /** Ob man die Zahl auch tippen kann, bei Proben (0.6.18). */ tippbar?: boolean; onpunkte: (n: number) => void };
+  let { name, zahl, dazu = "", punkte, preis, beschreibung = "", herkunft, tippbar = false, onpunkte }: Props = $props();
 </script>
 
 <li>
   <span class="name">{#if herkunft}<button type="button" class="wert" use:blick={{ wert: herkunft, tippen: true }} aria-label={`${name}: Herkunft zeigen`}>{name}</button>{:else}{name}{/if}{#if beschreibung}<span class="beschreibung">{beschreibung}</span>{/if}</span>
   <span class="knoepfe">
     <button type="button" aria-label={`${name}: einen Punkt weniger`} disabled={punkte <= 0} onclick={() => onpunkte(punkte - 1)}>−</button>
-    <strong aria-live="polite" aria-label={`${name}: ${zahl}`}>{zahl}</strong>
+    {#if tippbar}<Punktzahl {name} {zahl} {punkte} {preis} {onpunkte} />{:else}<strong aria-live="polite" aria-label={`${name}: ${zahl}`}>{zahl}</strong>{/if}
     <button type="button" aria-label={`${name}: einen Punkt mehr`} disabled={!preis || preis.naechster === null} onclick={() => onpunkte(punkte + 1)}>+</button>
   </span>
   <span class="preis">

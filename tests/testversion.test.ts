@@ -46,11 +46,11 @@ describe("Testversion", () => {
     const { unmount } = render(Testrahmen, { stand: { ...leer, quelle: null } });
     await fireEvent.click(knopf("Probewelt anlegen"));
     expect(fuehreTestauftragAus).not.toHaveBeenCalled();
-    await fireEvent.click(knopf("Ja, anlegen"));
+    await fireEvent.click(knopf("Probewelt anlegen"));
     await waitFor(() => expect(fuehreTestauftragAus).toHaveBeenCalledWith("probewelt"));
     unmount();
     render(Testrahmen, { stand: { ...da, testwelt: { ...kopie, probe: true } } });
-    expect(screen.getByTestId("testband").textContent).toContain("verbunden nur mit dem Testserver");
+    expect(screen.getByTestId("testband").textContent).toContain("gerade nicht mit dem Testserver verbunden");
   });
 
   it("legt die Testwelt erst nach einer Rückfrage an und öffnet sie danach", async () => {
@@ -60,7 +60,7 @@ describe("Testversion", () => {
     expect(screen.getByText("C:/Test")).toBeTruthy();
     await fireEvent.click(knopf("Kopie der echten Welt anlegen"));
     expect(fuehreTestauftragAus).not.toHaveBeenCalled();
-    await fireEvent.click(knopf("Ja, anlegen"));
+    await fireEvent.click(knopf("Echte Welt kopieren"));
     expect(fuehreTestauftragAus).toHaveBeenCalledWith("auffrischen");
     await waitFor(() => expect(starteTestweltNeu).toHaveBeenCalledWith(null));
   });
@@ -73,10 +73,10 @@ describe("Testversion", () => {
   it("merkt bei offener Welt nur vor und startet neu, statt zu kopieren", async () => {
     render(Testrahmen, { stand: da });
     await fireEvent.click(knopf("Testwelt und Protokoll"));
-    await fireEvent.click(screen.getByText("Zurücksetzen", { selector: "button" }));
+    await fireEvent.click(screen.getByText("Auf den Anfang zurücksetzen", { selector: "button" }));
     expect(screen.getByText(/Alles, was du in ihr geändert hast/)).toBeTruthy();
     expect(screen.getByText("Auch Berichte, Entscheidungen und Profile in der Testwelt gehen dabei verloren.")).toBeTruthy();
-    await fireEvent.click(screen.getByText("Ja, zurücksetzen"));
+    await fireEvent.click(screen.getByText("Änderungen verwerfen und zurücksetzen"));
     await waitFor(() => expect(starteTestweltNeu).toHaveBeenCalledWith("zuruecksetzen"));
     expect(fuehreTestauftragAus).not.toHaveBeenCalled();
   });
@@ -247,8 +247,8 @@ describe("Testversion", () => {
     render(Testrahmen, { stand: da });
     await fireEvent.click(knopf("Testwelt und Protokoll"));
     await ungesicherteNotiz();
-    await fireEvent.click(screen.getByText("Auffrischen", { selector: "button" }));
-    await fireEvent.click(screen.getByText("Ja, auffrischen"));
+    await fireEvent.click(screen.getByText("Durch neue Kopie der echten Welt ersetzen", { selector: "button" }));
+    await fireEvent.click(screen.getByText("Testwelt durch neue Kopie ersetzen"));
     await waitFor(() => expect(verwerfen()).toBeTruthy());
     expect(starteTestweltNeu).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByText("Trotzdem weiter"));
@@ -273,8 +273,8 @@ describe("Testversion", () => {
     await waitFor(() => expect(verwerfen()).toBeTruthy());
     await fireEvent.click(screen.getByText("Hier bleiben"));
     // Kopieren darf es, denn erst der Neustart nimmt die Notizen mit.
-    await fireEvent.click(knopf("Auffrischen"));
-    await fireEvent.click(knopf("Ja, auffrischen"));
+    await fireEvent.click(knopf("Durch neue Kopie der echten Welt ersetzen"));
+    await fireEvent.click(knopf("Testwelt durch neue Kopie ersetzen"));
     await waitFor(() => expect(verwerfen()).toBeTruthy());
     expect(fuehreTestauftragAus).toHaveBeenCalledWith("auffrischen");
     expect(starteTestweltNeu).not.toHaveBeenCalled();

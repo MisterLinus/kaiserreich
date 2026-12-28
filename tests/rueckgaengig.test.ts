@@ -21,6 +21,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeHistorikbaum: vi.fn(async () => historikansicht()),
   speichereHistorikbaum: vi.fn(async (_b: string, _k: string, b: Historikbaum) => void (datei.historik = raeumeHistorikAuf(b))),
   ladeEntwurf: vi.fn(async () => structuredClone(entwurf)),
+  sichereArtikeltext: vi.fn(async () => null),
   speichereEntwurf: vi.fn(),
   holeEntwurf: vi.fn(async () => null),
   merkeEntwurf: vi.fn(async () => {}),
@@ -404,11 +405,12 @@ describe("Rückgängig im Editor", () => {
     render(MitSeite, { zustand: zustand(), seite: "bearbeiten:w:anna00001" });
     await screen.findByRole("textbox", { name: "Titel" });
     await tippe("Alt Eins");
+    await fireEvent.keyDown(window, { key: "s", ctrlKey: true });
     await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled(), { timeout: 4000 });
     await fireEvent.click(knopf("Im Editor rückgängig"));
     expect(titel().value).toBe("Alt");
     fertig({ basis: "b1", ids: ["a1"], verschoben: false });
-    await screen.findByText("Ungespeicherte Änderungen");
+    await screen.findByText("Entwurf, noch nicht im Wiki");
     await fireEvent.click(knopf("Im Editor wiederholen"));
     expect(titel().value).toBe("Alt Eins");
   });
@@ -418,6 +420,7 @@ describe("Rückgängig im Editor", () => {
     render(MitSeite, { zustand: zustand(), seite: "bearbeiten:w:anna00001" });
     await screen.findByRole("textbox", { name: "Titel" });
     await tippe("Alt Eins");
+    await fireEvent.keyDown(window, { key: "s", ctrlKey: true });
     await waitFor(() => expect(speichereEntwurf).toHaveBeenCalled(), { timeout: 4000 });
     await screen.findByText("Gespeichert");
     await fireEvent.click(knopf("Im Editor rückgängig"));

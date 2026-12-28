@@ -12,6 +12,13 @@ export type Bewegung = "normal" | "ruhig" | "aus";
     Einstellungen: Er heißt jetzt „Aus“. */
 export const bewegungVon = (a: Aussehen | null | undefined): Bewegung => (a?.sparmodus ? "aus" : (a?.gestaltung?.bewegung ?? "normal"));
 
+/** Die Stufen der Schriftgröße in Prozent. */
+export const GROESSEN = [50, 62, 75, 87, 100, 112, 125, 150, 175, 200];
+/** Die nächste Stufe darunter oder darüber; am Rand bleibt es dabei. */
+export const naechsteGroesse = (jetzt: number, richtung: -1 | 1) => (richtung < 0 ? ([...GROESSEN].reverse().find((g) => g < jetzt) ?? jetzt) : (GROESSEN.find((g) => g > jetzt) ?? jetzt));
+/** Wie groß die kompakte Ansicht ist (0.6.11). Ohne eigene Angabe 75 %. */
+export const kompaktgrad = (a: { [weitere: string]: unknown }) => (typeof a.kompakt_grad === "number" && GROESSEN.includes(a.kompakt_grad) ? a.kompakt_grad : 75);
+
 export function wendeAussehenAn(
   aussehen: Aussehen,
   hintergrundUrl: string | null,

@@ -20,6 +20,8 @@
     voll?: string;
     /** Was dasteht, wenn es nichts auszusuchen gibt. */
     nichts?: string;
+    /** Warum sich ein Eintrag gerade nicht wählen lässt (0.6.11). Gewähltes lässt sich immer zurücknehmen. */
+    gesperrt?: (e: Regeleintrag) => string | null;
   };
 </script>
 
@@ -31,7 +33,7 @@
   import { gruppenname, passt, ton } from "../../lib/regelwerk";
   import Fenster from "./Fenster.svelte";
 
-  let { titel, eintraege, gewaehlt, onwahl, kurz = (e) => e.text ?? "", rand, randname = "Attacke", onblick, auch, filter, voll = "", nichts = "Dazu steht noch nichts im Regelwerk.", angesehen = $bindable(null) }: Listenteile & { angesehen?: string | null } = $props();
+  let { titel, eintraege, gewaehlt, onwahl, kurz = (e) => e.text ?? "", rand, randname = "Attacke", onblick, auch, filter, voll = "", nichts = "Dazu steht noch nichts im Regelwerk.", gesperrt, angesehen = $bindable(null) }: Listenteile & { angesehen?: string | null } = $props();
   let suche = $state("");
   /** Dieselbe Liste groß in einem Fenster, zum Überblicken und Wählen. */
   let offen = $state(false);
@@ -66,10 +68,12 @@
     <div class="gruppe">
       {#each liste as e (e.id)}
         {@const n = rand?.(e) ?? null}
-        {@const zu = !!voll && !gewaehlt.includes(e.id)}
-        <button type="button" data-ton={ton(e)} disabled={zu} title={zu ? voll : undefined} aria-pressed={gewaehlt.includes(e.id)} onclick={() => ((angesehen = null), onwahl(e))} onmouseenter={() => sieh(e, imFenster)} onfocus={() => sieh(e, imFenster)} onmouseleave={() => onblick?.(null)} onblur={() => onblick?.(null)}>
+        {@const grund = gewaehlt.includes(e.id) ? null : (gesperrt?.(e) ?? null)}
+        {@const zu = (!!voll && !gewaehlt.includes(e.id)) || !!grund}
+        <button type="button" data-ton={ton(e)} disabled={zu} title={grund ?? (zu ? voll : undefined)} aria-pressed={gewaehlt.includes(e.id)} onclick={() => ((angesehen = null), onwahl(e))} onmouseenter={() => sieh(e, imFenster)} onfocus={() => sieh(e, imFenster)} onmouseleave={() => onblick?.(null)} onblur={() => onblick?.(null)}>
           <span class="name">{e.name}</span>
           {#if kurz(e)}<span class="kurz">{kurz(e)}</span>{/if}
+          {#if grund}<span class="kurz grund">Nicht wählbar. {grund}</span>{/if}
           {#if n !== null}<span class="rand"><strong>{n}</strong> {randname}</span>{/if}
         </button>
       {/each}
@@ -161,6 +165,9 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+  }
+  .grund {
+    font-style: italic;
   }
   button:disabled {
     opacity: 0.55;

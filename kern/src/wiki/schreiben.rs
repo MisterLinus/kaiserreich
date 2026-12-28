@@ -134,6 +134,11 @@ pub struct Entwurf {
     /// einer davon wieder auf, bleibt er geheim.
     #[serde(default)]
     pub geheime_texte: Vec<String>,
+    /// Die Absätze, aus denen der Quelltext entstand (0.6.10). Der Entwurf
+    /// kann neue Schlösser und Beiträge haben, die noch nicht in der Datei
+    /// stehen. Nur zusammen mit `quelltext`; ohne sie gilt die Datei.
+    #[serde(default)]
+    pub vor_quelltext: Option<Vec<Absatzeingabe>>,
     /// Kennungen der Karten unter dem Artikel.
     #[serde(default)]
     pub karten: Vec<String>,
@@ -238,6 +243,11 @@ impl Wiki<'_> {
     pub fn entwurf(&self, kennung: &str) -> Ergebnis<Entwurf> {
         let kennung = Kennung::parse(kennung)?;
         let artikel = self.verzeichnis.lies(&kennung)?;
+        let basis = basis_von(&self.verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?)?;
+        self.als_entwurf(&artikel, basis)
+    }
+
+    fn als_entwurf(&self, artikel: &Artikel, basis: String) -> Ergebnis<Entwurf> {
         let k = &artikel.kopf;
         let defs = self.aufbau.kategorie(&k.typ).map(|c| c.felder.as_slice()).unwrap_or(&[]);
         let mut felder: Vec<Feldeingabe> = defs.iter().map(|d| Feldeingabe { kennung: d.kennung.clone(), werte: Vec::new() }).collect();
@@ -276,7 +286,7 @@ impl Wiki<'_> {
             })
             .collect();
         let mut namen = BTreeMap::new();
-        let karten: Vec<String> = self.karten(&artikel).into_iter().map(|k| k.kennung).collect();
+        let karten: Vec<String> = self.karten(artikel).into_iter().map(|k| k.kennung).collect();
         let verweise = defs.iter().filter(|d| d.art == Feldart::Verweis).flat_map(|d| felder.iter().filter(move |f| f.kennung == d.kennung)).flat_map(|f| f.werte.iter().map(|w| w.wert.clone()));
         let kalender = k.zeit.as_ref().and_then(|z| z.kalender.as_ref()).map(|z| z.als_str().to_string());
         for kennung in k.uebergeordnet.iter().map(|u| u.als_str().to_string()).chain(karten.iter().cloned()).chain(kalender).chain(verweise.collect::<Vec<_>>()) {
@@ -286,7 +296,7 @@ impl Wiki<'_> {
         }
         Ok(Entwurf {
             kennung: k.id.als_str().to_string(),
-            basis: basis_von(&self.verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(kennung.to_string()))?)?,
+            basis,
             titel: k.titel.clone(),
             typ: k.typ.clone(),
             unter: k.unter.clone(),
@@ -311,6 +321,7 @@ impl Wiki<'_> {
             absaetze,
             quelltext: None,
             geheime_texte: Vec::new(),
+            vor_quelltext: None,
             karten,
             namen,
         })
@@ -502,6 +513,23 @@ impl Wiki<'_> {
     pub fn speichere(&self, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespeichert> {
         speichere(self, entwurf, erzwingen)
     }
+
+    /// Rechnet einen Entwurf durch wie beim Speichern, schreibt aber nichts
+    /// (0.6.10). So wechselt der Editor zwischen Absätzen und Quelltext,
+    /// ohne dass etwas vor „Fertig“ im Artikel steht.
+    pub fn probiere(&self, entwurf: &Entwurf) -> Ergebnis<Entwurf> {
+        let gebaut = baue(self, entwurf)?;
+        self.als_entwurf(&gebaut.artikel, entwurf.basis.clone())
+    }
+}
+
+/// Ein Artikel, wie ihn ein Entwurf ergibt, noch nicht geschrieben.
+struct Gebaut {
+    artikel: Artikel,
+    datei: PathBuf,
+    verschoben: bool,
+    /// Je Block des Entwurfs: an welcher Stelle sein erster Absatz steht.
+    erste: Vec<(usize, usize)>,
 }
 
 fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespeichert> {
@@ -514,6 +542,25 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
         let titel = Artikel::lies_datei(&datei).map(|a| a.kopf.titel).unwrap_or_else(|_| entwurf.titel.clone());
         return Err(Fehler::ArtikelGeaendert(titel));
     }
+    let Gebaut { mut artikel, datei, verschoben, erste } = baue(wiki, entwurf)?;
+    let neue_datei = speichere_am_platz(verzeichnis.ordner(), aufbau, &mut artikel, &datei, verschoben)?;
+    let mut ids = vec![None; if entwurf.quelltext.is_some() { 0 } else { entwurf.absaetze.len() }];
+    for (block, stelle) in erste {
+        ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
+    }
+    let geheime_texte = artikel
+        .absaetze
+        .iter()
+        .filter(|a| a.id.as_ref().and_then(|i| artikel.kopf.absaetze.get(i)).is_some_and(|x| ist_geheim(x.sicht.as_ref())))
+        .map(|a| a.text.clone())
+        .collect();
+    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: basis_von(&neue_datei)?, verschoben, ids, geheime_texte, schlagworte: artikel.kopf.schlagworte.clone() })
+}
+
+fn baue(wiki: &Wiki, entwurf: &Entwurf) -> Ergebnis<Gebaut> {
+    let (verzeichnis, aufbau) = (wiki.verzeichnis, wiki.aufbau);
+    let kennung = Kennung::parse(&entwurf.kennung)?;
+    let datei = verzeichnis.datei(&kennung).ok_or_else(|| Fehler::ArtikelFehlt(entwurf.kennung.clone()))?;
     let mut artikel = Artikel::lies_datei(&datei)?;
     let bisherige_karten: Vec<String> = wiki.karten(&artikel).into_iter().map(|k| k.kennung).collect();
     // Was als Inhalt zählt: Titel, Text und Beiträge.
@@ -645,8 +692,13 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     }
 
     // Text: Absätze mit ihren IDs, das Geheimnis je Absatz im Kopf.
-    let alte_absaetze = artikel.absaetze.clone();
-    let alte_angaben = artikel.kopf.absaetze.clone();
+    let (alte_absaetze, alte_angaben) = match (&entwurf.quelltext, &entwurf.vor_quelltext) {
+        (Some(_), Some(vor)) => {
+            let davor = baue(wiki, &Entwurf { quelltext: None, vor_quelltext: None, absaetze: vor.clone(), ..entwurf.clone() })?.artikel;
+            (davor.absaetze, davor.kopf.absaetze)
+        }
+        _ => (artikel.absaetze.clone(), artikel.kopf.absaetze.clone()),
+    };
     // Je Absatz: geheim, und ob dort ein Beitrag beginnt (None: wie bisher).
     let mut neue: Vec<(Absatz, bool, Option<bool>, Option<Freigabe>)> = Vec::new();
     // Je Block des Entwurfs: an welcher Stelle sein erster Absatz steht.
@@ -735,18 +787,7 @@ fn speichere(wiki: &Wiki, entwurf: &Entwurf, erzwingen: bool) -> Ergebnis<Gespei
     // Neuer Platz, wenn sich Titel oder Kategorie geändert haben.
     let k = &artikel.kopf;
     let verschoben = alter_ort != (k.titel.clone(), k.typ.clone(), k.unter.clone());
-    let neue_datei = speichere_am_platz(verzeichnis.ordner(), aufbau, &mut artikel, &datei, verschoben)?;
-    let mut ids = vec![None; if entwurf.quelltext.is_some() { 0 } else { entwurf.absaetze.len() }];
-    for (block, stelle) in erste {
-        ids[block] = artikel.absaetze[stelle].id.as_ref().map(|i| i.to_string());
-    }
-    let geheime_texte = artikel
-        .absaetze
-        .iter()
-        .filter(|a| a.id.as_ref().and_then(|i| artikel.kopf.absaetze.get(i)).is_some_and(|x| ist_geheim(x.sicht.as_ref())))
-        .map(|a| a.text.clone())
-        .collect();
-    Ok(Gespeichert { kennung: entwurf.kennung.clone(), basis: basis_von(&neue_datei)?, verschoben, ids, geheime_texte, schlagworte: artikel.kopf.schlagworte.clone() })
+    Ok(Gebaut { artikel, datei, verschoben, erste })
 }
 
 /// Speichert einen Artikel. Mit `umziehen` an den Platz, der zu Titel,

@@ -183,6 +183,13 @@ impl Fern {
         }
     }
 
+    /// Für Fragen, die der Dienst bis zu 45 Sekunden offen lässt (0.6.10).
+    pub(crate) fn neu_mit_geduld(basis: &str) -> Self {
+        let f = Self::neu(basis);
+        let https = f.basis.starts_with("https://") || !cfg!(test);
+        Self { agent: agent_mit(https, 60), ..f }
+    }
+
     /// Nur für Prüfungen gegen einen Dienst auf diesem PC, ohne HTTPS.
     #[cfg(test)]
     pub(crate) fn probe(basis: &str, version: &str) -> Self {

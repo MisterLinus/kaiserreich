@@ -54,7 +54,7 @@ fn ergebnisse_sieht_nur_wer_fertig_ist_und_ein_zweites_geraet_spielt_weiter() {
     bena.rate(&f, &heute, Charakter, &["f1", "f0"]);
     assert_eq!(bena.gleiche_ab(&f, &heute), BTreeMap::from([(Charakter, vec![])]));
     sl.rate(&f, &heute, Charakter, &["f1", "f2", "f3", "f4", "f5"]);
-    assert_eq!(sl.gleiche_ab(&f, &heute)[&Charakter], [Mitspieler { name: "bena".into(), geloest: true, versuche: 2 }]);
+    assert_eq!(sl.gleiche_ab(&f, &heute)[&Charakter], [Mitspieler { konto: bena.konto.clone(), name: "bena".into(), geloest: true, versuche: 2 }]);
 
     // Cora hat erst angefangen: Sie erfährt nichts von den anderen.
     cora.rate(&f, &heute, Charakter, &["f3"]);

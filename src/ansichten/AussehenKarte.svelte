@@ -6,7 +6,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
-  import { wendeAussehenAn } from "../design/aussehen";
+  import { GROESSEN as STUFEN, kompaktgrad, wendeAussehenAn } from "../design/aussehen";
   import {
     fehlertext,
     fuegeSchriftHinzu,
@@ -25,7 +25,8 @@
     start,
     stand = $bindable(),
     mitSeitenleiste = true,
-  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; mitSeitenleiste?: boolean } = $props();
+    mitBogen = false,
+  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; mitSeitenleiste?: boolean; /** Wer Pen & Paper sieht, erfährt hier, wo dessen Größe steht (0.6.18). */ mitBogen?: boolean } = $props();
 
   // Eigene Schrift und Hintergrundbild legen Dateien im Datenordner ab; das
   // darf nur die Spielleitung (Schritt 15: Spieler sehen die Karte jetzt auch).
@@ -101,7 +102,7 @@
       fehler = fehlertext(e);
     }
   }
-  const GROESSEN = [50, 62, 75, 87, 100, 112, 125, 150, 175, 200].map((wert) => ({ wert, anzeige: `${wert} %` }));
+  const GROESSEN = STUFEN.map((wert) => ({ wert, anzeige: `${wert} %` }));
 
   /** Zeigt die Änderung sofort, ohne zu speichern (etwa beim Ziehen). */
   function zeige() {
@@ -155,6 +156,7 @@
     <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
+    <Auswahl beschriftung="Kompakte Ansicht" title="So groß ist alles, wenn du oben in der Leiste die kompakte Ansicht einschaltest. Strg+Minus und Strg+Plus ändern die Größe in Stufen." wert={kompaktgrad(aussehen)} moeglichkeiten={GROESSEN.filter((g) => g.wert <= 100)} onchange={(e) => ((aussehen.kompakt_grad = Number(e.currentTarget.value)), speichere())} />
     {#if mitSeitenleiste}<Auswahl
       beschriftung="Seitenleiste"
       wert={aussehen.seitenleiste ?? "gemalt"}
@@ -165,6 +167,8 @@
       }}
     />{/if}
   </div>
+
+  {#if mitBogen}<p class="leise">Regelbuch und Charakterbögen haben eine eigene Größe: Klein, Mittel oder Groß. Du stellst sie oben im Regelbuch ein oder am Bogen unter „Darstellung“.</p>{/if}
 
   {#if spielleitung}
     <div class="reihe">

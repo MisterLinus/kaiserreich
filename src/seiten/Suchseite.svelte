@@ -216,6 +216,7 @@
 
   function oeffne(t: Suchtreffer, e: MouseEvent) {
     const seite = artikelseite(t.bereich, t.artikel.kennung);
+    z.suchziel = !t.im_titel && text.trim() ? { seite, text: text.trim() } : null;
     if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }

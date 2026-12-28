@@ -5,10 +5,13 @@
   import { EIGENE, neueKachel, plaetze, seitenbaustein, setzePlatz, SICHTEN, zeigeKachel } from "../../../lib/bogenbausteine";
   import type { Bogenblatt } from "../../../lib/bogenblatt.svelte";
   import { ARTNAME, KACHELSEITEN } from "../../../lib/mappen";
+  import { kampagnen } from "../../../lib/kampagnen.svelte";
+  import { ARTEN, werkzeugeVon } from "../../../lib/werkzeugkacheln";
   import Fenster from "../Fenster.svelte";
   /** Beim Anpassen steht die neue Kachel danach dort, wo man sie gesehen hat. */
   let { blatt, richtet = false, onschliessen }: { blatt: Bogenblatt; richtet?: boolean; onschliessen: () => void } = $props();
   const b = $derived(blatt.bogen!);
+  const werkzeuge = $derived(werkzeugeVon(b, kampagnen.stand));
   const da = $derived(new Set(plaetze(b).filter((p) => !p.aus).map((p) => p.id)));
   const seiten = $derived((b.seiten ?? []).filter((s) => !KACHELSEITEN.includes(s.art ?? "") && (s.titel || s.text)));
   const nimm = async (wie: Parameters<Bogenblatt["aendere"]>[0], titel: string) => (await blatt.aendere((x) => (richtet ? setzePlatz(wie(x), "", {}) : wie(x)), `Kachel „${titel}“ hinzugefügt`)) && onschliessen();
@@ -23,6 +26,12 @@
   <div class="wahl">
     {#each SICHTEN as k (k.id)}<button type="button" disabled={da.has(k.id)} onclick={() => nimm((x) => zeigeKachel(x, k.id), k.titel)}><strong>{k.titel}</strong><span class="leise">{da.has(k.id) ? "steht schon am Bogen" : k.satz}</span></button>{/each}
   </div>
+  {#if werkzeuge.length}
+    <h3>Werkzeuge deiner Kampagne</h3>
+    <div class="wahl">
+      {#each werkzeuge as k (k.id)}{@const name = k.werkzeug.name || ARTEN[k.werkzeug.art ?? ""]}<button type="button" disabled={da.has(k.id)} onclick={() => nimm((x) => zeigeKachel(x, k.id), name)}><strong>{name}</strong><span class="leise">{da.has(k.id) ? "steht schon am Bogen" : ARTEN[k.werkzeug.art ?? ""]}</span></button>{/each}
+    </div>
+  {/if}
   <h3>Aus „Ordner und Notizen“ anpinnen</h3>
   {#if seiten.length}
     <div class="wahl">

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/lib/kern", async (original) => ({
   ...(await original<typeof import("../src/lib/kern")>()),
   hoere: vi.fn(async () => () => {}),
+  ladeRegelwerk: vi.fn(async () => ({ eintraege: [] })),
   ladeKonten: vi.fn(async () => ({
     konten: [{ kennung: "konto00001", name: "bena", anzeigename: "Bena", gruppen: [], email: false, status: "aktiv", zweifaktor: false, rueckhol_codes: 0, angelegt: 0, letzte_anmeldung: null, startkennwort_bis: null, geloescht: null }],
     gruppen: [{ kennung: "gruppe0001", name: "Runde Dienstag" }],
@@ -13,7 +14,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   })),
 }));
 
-import type { Schutz } from "../src/lib/kern";
+import { ladeRegelwerk, type Regelstand, type Schutz } from "../src/lib/kern";
 import Namensknopf from "../src/rahmen/Namensknopf.svelte";
 import Spieleransicht from "../src/rahmen/Spieleransicht.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
@@ -85,5 +86,21 @@ describe("Band „Spieleransicht“", () => {
   it("nennt die ausgeschaltete Spielleitung beim Namen", async () => {
     render(MitKomponente, { zustand: zustand({ ...schutz, ansicht: { art: "ich", kennung: "konto00009", name: "Linus" } }), komponente: Spieleransicht });
     await waitFor(() => expect(screen.getByTestId("spieleransicht").textContent).toContain("Linus, Spielleitung ausgeschaltet"));
+  });
+});
+
+describe("„Ansehen als …“ für die ganze App (0.6.13)", () => {
+  const mit = (eintraege: unknown[]) => vi.mocked(ladeRegelwerk).mockResolvedValue({ eintraege } as unknown as Regelstand);
+  it("zeigt „Pen & Paper“, sobald dieser Spieler Regeln hat, und nie die Rechte der Spielleitung", async () => {
+    const z = zustand({ ...schutz, ansicht: { art: "konto", kennung: "konto00001", name: "Bena" } });
+    mit([]);
+    await z.pruefeRegeln();
+    expect(z.darfPenPaper).toBe(false);
+    mit([{ id: "igel" }]);
+    await z.pruefeRegeln();
+    expect(z.darfPenPaper).toBe(true);
+    expect([z.darfRegeln, z.darfVerwalten, z.darfDebug]).toEqual([false, false, false]);
+    z.schutz = { ...z.schutz!, gesperrt: true };
+    expect(z.darfPenPaper, "gesperrt bleibt zu").toBe(false);
   });
 });

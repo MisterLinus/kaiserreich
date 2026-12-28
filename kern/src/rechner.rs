@@ -21,6 +21,8 @@
 //! `gruppe:<Gruppe>` für alle Werte oder Proben darin; `deckel:<Wert>`;
 //! `punkte:<Probengruppe>`; `bonus:<Vorrat>` für den Sonderzuwachs eines
 //! Levels; `merkmal:<Name>`; `wahl:<was>` für etwas, das man sich aussucht.
+//! `doppelt:<art>` erlaubt, so viele Einträge dieser Art zweimal zu wählen
+//! (0.6.11), mit `nur` nur aus diesen Gruppen.
 //! Für den Kampf (0.6.3, siehe [`kampf`](crate::kampf)): `gibt:<Eintrag>` mit
 //! `hat`, `kosten:<Vorrat>` mit `mal`, `aktionsart:<Eintrag>` mit `statt`.
 //!
@@ -39,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::bogen::{Abweichung, Aufstieg, Bogen, Gegenstand, Punkte, Wahl, Wurf};
+use crate::bogen::{Abweichung, Aufstieg, Bogen, Formel, Gegenstand, Punkte, Wahl, Wurf};
 use crate::bruch::Bruch;
 use crate::regelwerk::{Eintrag, Glied, Regelwerk, Wirkung};
 
@@ -127,6 +129,8 @@ pub struct Preis {
     pub verfaellt: i64,
     /// Fehlt, wenn dort nichts mehr dazugeht.
     pub naechster: Option<i64>,
+    /// Bei Proben: wie viele Punkte man höchstens kaufen kann. Fehlt, wenn die Regeln keine Grenze nennen (0.6.18).
+    pub hoechstens: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -140,6 +144,19 @@ pub struct Rechnung {
     pub wahlen: Vec<Budget>,
     pub startwuerfe: Vec<Startwurf>,
     pub preise: BTreeMap<String, Preis>,
+    /// Was nur eine eigene Formel kennt, etwa der Höchstwert eines Zählers (0.6.11).
+    pub eigene: Vec<Rechenwert>,
+    /// Eigene Formeln, die nicht rechnen, mit dem Grund. Sie gelten dann nicht.
+    pub formelfehler: Vec<Formelfehler>,
+}
+
+/// Eine eigene Formel, die sich nicht rechnen lässt (0.6.11).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Formelfehler {
+    /// Kennung der Formel am Bogen.
+    pub id: String,
+    pub ziel: String,
+    pub text: String,
 }
 
 impl Rechnung {
@@ -244,16 +261,17 @@ impl<'a> Lauf<'a> {
             .find(|u| u.ziel == "level")
             .and_then(|u| u.zahl)
             .map_or_else(|| b.aufstiege.iter().map(|a| a.level).max().unwrap_or(0), |z| u32::try_from(z.gerundet()).unwrap_or(0));
-        // (Eintrag, nur Nebenklasse)
-        let mut quellen: Vec<(&Eintrag, bool)> = Vec::new();
-        let nimm = |e: &'a Eintrag, neben: bool, quellen: &mut Vec<(&'a Eintrag, bool)>| {
+        // (Eintrag, Klassenplatz): 0 ist die erste Klasse, 1 die Nebenklasse,
+        // 2 und 3 die dritte und vierte Klasse einer Kampagne (0.6.12).
+        let mut quellen: Vec<(&Eintrag, u8)> = Vec::new();
+        let nimm = |e: &'a Eintrag, neben: u8, quellen: &mut Vec<(&'a Eintrag, u8)>| {
             if !quellen.iter().any(|(x, n)| x.id == e.id && *n == neben) {
                 quellen.push((e, neben));
             }
         };
         for w in &b.wahl {
             let Some(e) = index.get(w.vorlage.as_str()).copied() else { continue };
-            let neben = w.art.starts_with("neben");
+            let neben = klassenplatz(&w.art);
             nimm(e, neben, &mut quellen);
             if e.liste == "unterklasse" {
                 for k in e.bezug.iter().filter_map(|k| index.get(k.as_str())).filter(|k| k.liste == "klasse") {
@@ -261,23 +279,45 @@ impl<'a> Lauf<'a> {
                 }
             }
         }
-        let klassen = |neben: bool| quellen.iter().filter(move |(e, n)| e.liste == "klasse" && *n == neben).map(|(e, _)| e.id.as_str()).next();
-        if let (Some(eine), Some(andere)) = (klassen(false), klassen(true)) {
+        let klassen = |neben: u8| quellen.iter().filter(move |(e, n)| e.liste == "klasse" && *n == neben).map(|(e, _)| e.id.as_str()).next();
+        // Wo man sich die Boni der Klassenpaare aussucht, kommt keiner von selbst.
+        if let (Some(eine), Some(andere), false) = (klassen(0), klassen(1), index.contains_key("kombination_waehlen")) {
             if let Some(k) = r.liste("kombination").find(|k| eine != andere && k.bezug.len() == 2 && k.bezug.iter().any(|x| x == eine) && k.bezug.iter().any(|x| x == andere)) {
-                nimm(k, false, &mut quellen);
+                nimm(k, 0, &mut quellen);
             }
         }
-        r.liste("stufe").for_each(|e| nimm(e, false, &mut quellen));
+        r.liste("stufe").for_each(|e| nimm(e, 0, &mut quellen));
         for g in b.gegenstaende.iter().filter(|g| g.angelegt) {
             if let Some(e) = index.get(g.vorlage.as_str()) {
-                nimm(e, false, &mut quellen);
+                nimm(e, 0, &mut quellen);
             }
         }
+        // Entfallenes hält nur noch fest, was es festgehalten hat (0.6.11).
+        let entfallen: BTreeSet<&str> = b.wahl.iter().filter(|w| w.entfallen).map(|w| w.vorlage.as_str()).filter(|v| !b.wahl.iter().any(|x| x.vorlage == *v && !x.entfallen)).collect();
+        let nachsehen = &index;
         let wirkungen = quellen
             .iter()
             .flat_map(|(e, neben)| {
-                e.wirkungen.iter().filter_map(move |w| {
-                    let ab = if *neben { w.ab_level_neben? } else { w.ab_level };
+                let nur_fest = entfallen.contains(e.id.as_str());
+                e.wirkungen.iter().filter(move |w| !nur_fest || w.art == "fest").filter_map(move |w| {
+                    let klasse = matches!(e.liste.as_str(), "klasse" | "unterklasse");
+                    // Eine Kampagne kann die Stufen der Klasse auf eigene Level legen (0.6.12).
+                    let verlegt = |tabelle: &str, stufe: u32| nachsehen.get(tabelle).and_then(|t| t.tabelle.iter().find(|z| z.ab == ganz(i64::from(stufe)))).and_then(|z| u32::try_from(z.wert.gerundet()).ok());
+                    let ab = match *neben {
+                        0 if klasse && w.ab_level > 0 => verlegt("klassenstufen", w.ab_level).unwrap_or(w.ab_level),
+                        0 if e.liste == "volk" && w.ab_level > 0 => verlegt("volksstufen", w.ab_level).unwrap_or(w.ab_level),
+                        0 => w.ab_level,
+                        n => {
+                            let stufe = w.ab_level_neben?;
+                            let tabelle = format!("nebenstufen_{}", n + 1);
+                            // Eine eigene Tabelle für Unterklassen geht vor: So kann ihre
+                            // Stufe auf einem anderen Level liegen als die der Klasse.
+                            let eigene = format!("{tabelle}_{}", e.liste);
+                            let tabelle = if nachsehen.contains_key(eigene.as_str()) { eigene } else { tabelle };
+                            // Nennt die Kampagne für diese Stufe kein Level, gibt es sie dort nicht.
+                            if nachsehen.contains_key(tabelle.as_str()) { verlegt(&tabelle, stufe)? } else { stufe }
+                        }
+                    };
                     let wann = if ab > 0 { format!(", Level {ab}") } else { String::new() };
                     let quelle = if e.liste == "stufe" { e.name.clone() } else { format!("{}{wann}", e.name) };
                     Some(Aktiv { quelle, liste: &e.liste, ab, w })
@@ -285,6 +325,34 @@ impl<'a> Lauf<'a> {
             })
             .collect();
         Self { r, b, level, index, wirkungen, fertig: RefCell::default(), laeuft: RefCell::default() }
+    }
+
+    /// Wie viele Punkte es auf diesem Level für eine Probengruppe gibt. Mit
+    /// einer Tabelle nach dem Level ändert sich das unterwegs (0.6.12).
+    pub(crate) fn punkte_je(&self, level: u32) -> Bruch {
+        match self.index.get("punkte_je_level") {
+            Some(e) if !e.tabelle.is_empty() => Self::aus_tabelle(e, ganz(i64::from(level))).unwrap_or_default(),
+            _ => self.zahl("punkte_je_level").unwrap_or_default(),
+        }
+    }
+
+    /// Ob jedes Level allen Vorräten ihren Zuwachs gibt, statt einem nach Wahl (0.6.12).
+    pub(crate) fn zuwachs_fest(&self) -> bool {
+        self.zahl("zuwachs_fest").is_some_and(|z| z > Bruch::NULL)
+    }
+
+    /// Wie viele Einträge einer Art doppelt gewählt sein dürfen und aus
+    /// welchen Gruppen (0.6.11). Ohne Gruppen: aus allen.
+    pub(crate) fn doppelt_erlaubt(&self, art: &str) -> (i64, Vec<String>) {
+        let ziel = format!("doppelt:{art}");
+        let da: Vec<&Aktiv> = self.wirkungen.iter().filter(|a| a.ab <= self.level && a.w.ziel == ziel && a.w.art == "plus").collect();
+        (da.iter().map(|a| a.w.wert.gerundet()).sum(), da.iter().flat_map(|a| a.w.nur.iter().map(|g| g.to_lowercase())).collect())
+    }
+
+    /// Ob dieser Eintrag ein zweites Mal gewählt sein darf.
+    pub(crate) fn darf_doppelt(&self, e: &Eintrag, art: &str) -> bool {
+        let (n, gruppen) = self.doppelt_erlaubt(art);
+        n > 0 && (gruppen.is_empty() || gruppen.contains(&e.gruppe.to_lowercase()))
     }
 
     pub(crate) fn name(&self, id: &str) -> String {
@@ -518,6 +586,79 @@ impl<'a> Lauf<'a> {
         Rechenwert { id: id.into(), name: e.name.clone(), gruppe: e.gruppe.clone(), zahl, genau: dezimal(genau), teile: s.teile, gedeckelt: gedeckelt.filter(|_| !ist_uebernommen), uebernommen: ist_uebernommen, vorteil }
     }
 
+    // ---------- Eigene Formeln (0.6.11) ----------
+
+    /// Die eigene Formel für ein Ziel, wenn sie gilt und rechnet.
+    pub(crate) fn eigene_formel(&self, ziel: &str) -> Option<&'a Formel> {
+        self.b.formeln.iter().rev().find(|f| f.ziel == ziel && !f.ruht && !f.glieder.is_empty()).filter(|f| self.formelfehler(f).is_none())
+    }
+
+    /// Wovon ein Ziel abhängt: nach der eigenen Formel, sonst nach den Regeln.
+    fn haengt_ab_von(&self, ziel: &str) -> Vec<&'a str> {
+        let eigen = self.b.formeln.iter().rev().find(|f| f.ziel == ziel && !f.ruht && !f.glieder.is_empty());
+        let glieder: &[Glied] = match (eigen, self.index.get(ziel)) {
+            (Some(f), _) => &f.glieder,
+            (None, Some(e)) => self.wirkungen.iter().filter(|a| a.w.ziel == ziel && a.w.art == "formel" && a.ab <= self.level).last().map_or(&e.formel, |a| &a.w.glieder),
+            _ => &[],
+        };
+        glieder.iter().map(|g| g.von.as_str()).filter(|v| !v.is_empty()).collect()
+    }
+
+    /// Warum eine eigene Formel nicht rechnet: Sie nennt etwas, das es nicht
+    /// gibt, oder braucht am Ende sich selbst.
+    pub(crate) fn formelfehler(&self, f: &Formel) -> Option<String> {
+        for g in &f.glieder {
+            let da = match g.von.as_str() {
+                "" | "level" => true,
+                v => match v.strip_prefix("probe:") {
+                    Some(p) => self.index.get(p).is_some_and(|e| e.liste == "probe"),
+                    None => self.index.get(v).is_some_and(|e| matches!(e.liste.as_str(), "grundwert" | "wert")),
+                },
+            };
+            if !da {
+                return Some(format!("Sie nennt „{}“, das es in den Regeln nicht gibt.", g.von));
+            }
+        }
+        let (mut offen, mut gesehen): (Vec<&str>, BTreeSet<&str>) = (f.glieder.iter().map(|g| g.von.as_str()).collect(), BTreeSet::new());
+        while let Some(v) = offen.pop() {
+            if v == f.ziel {
+                return Some("Sie braucht am Ende ihren eigenen Wert.".into());
+            }
+            if gesehen.insert(v) {
+                offen.extend(self.haengt_ab_von(v));
+            }
+        }
+        None
+    }
+
+    /// Rechnet eine eigene Formel aus. Jeder Teil nennt sie als Herkunft.
+    fn rechne_eigene(&self, f: &Formel, s: &mut Summe) {
+        let quelle = if f.grund.trim().is_empty() { "Eigene Formel".to_string() } else { format!("Eigene Formel: {}", f.grund.trim()) };
+        for g in &f.glieder {
+            let wert = self.von(&g.von, self.level, true);
+            match g.von.as_str() {
+                "" => s.plus("fest", &quelle, g.faktor),
+                "level" => s.plus(format!("{} × Level {}", dezimal(g.faktor), self.level), &quelle, g.faktor * wert),
+                v => s.plus(format!("{} × {} {}", dezimal(g.faktor), self.name(ohne_vorsatz(v)), dezimal(wert)), &quelle, g.faktor * wert),
+            }
+        }
+    }
+
+    /// Was nur eine eigene Formel kennt: alles, dessen Ziel kein Wert der Regeln und keine Waffe ist.
+    fn eigene_werte(&self) -> Vec<Rechenwert> {
+        let mut aus: Vec<Rechenwert> = Vec::new();
+        for f in self.b.formeln.iter().rev().filter(|f| !f.ruht && !f.glieder.is_empty() && !f.ziel.starts_with("waffe:") && !self.index.contains_key(f.ziel.as_str())) {
+            if aus.iter().any(|w| w.id == f.ziel) || self.formelfehler(f).is_some() {
+                continue;
+            }
+            let mut s = Summe::default();
+            self.rechne_eigene(f, &mut s);
+            self.abweichungen(&f.ziel, self.level, true, &mut s);
+            aus.push(Rechenwert { id: f.ziel.clone(), name: f.grund.clone(), gruppe: "eigen".into(), zahl: s.wert.gerundet(), genau: dezimal(s.wert), teile: s.teile, gedeckelt: None, uebernommen: false, vorteil: 0 });
+        }
+        aus
+    }
+
     /// Ein berechneter Wert. `None`, wenn er sich selbst braucht.
     fn wert(&self, id: &str) -> Option<Rechenwert> {
         if let Some(w) = self.fertig.borrow().get(id) {
@@ -529,7 +670,10 @@ impl<'a> Lauf<'a> {
         }
         let mut s = Summe::default();
         let eigene: Vec<_> = self.wirkungen.iter().filter(|a| a.w.ziel == id && a.w.art == "formel" && a.ab <= self.level).collect();
-        self.formel(id, eigene.last().map_or(&e.formel, |a| &a.w.glieder), self.level, true, &mut s);
+        match self.eigene_formel(id) {
+            Some(f) => self.rechne_eigene(f, &mut s),
+            None => self.formel(id, eigene.last().map_or(&e.formel, |a| &a.w.glieder), self.level, true, &mut s),
+        }
         self.boni(e, &mut s);
         let w = self.schliesse_ab(e, id, s, true);
         self.laeuft.borrow_mut().remove(id);
@@ -556,12 +700,15 @@ impl<'a> Lauf<'a> {
         let kennung = format!("waffe:{}", g.id);
         let waffe = self.index.get(g.vorlage.as_str()).copied().filter(|w| w.liste == "waffe");
         // Eine Waffe ohne Regeln trifft, wie es für sie eingetragen ist.
-        if waffe.is_none() && self.uebernommen(&kennung).is_none() && !self.b.abweichungen.iter().any(|a| a.ziel == kennung && !a.ruht) {
+        let eigen = self.eigene_formel(&kennung);
+        if waffe.is_none() && eigen.is_none() && self.uebernommen(&kennung).is_none() && !self.b.abweichungen.iter().any(|a| a.ziel == kennung && !a.ruht) {
             return None;
         }
         let mut s = Summe::default();
-        if let Some(w) = waffe {
-            self.formel("waffenangriff", &w.formel, self.level, true, &mut s);
+        match (eigen, waffe) {
+            (Some(f), _) => self.rechne_eigene(f, &mut s),
+            (None, Some(w)) => self.formel("waffenangriff", &w.formel, self.level, true, &mut s),
+            _ => {}
         }
         if waffe.is_some() && !geuebt {
             s.plus("ungeübt", "", self.zahl("ungeuebt").unwrap_or_default());
@@ -595,6 +742,10 @@ impl<'a> Lauf<'a> {
 
     fn vorrat(&self, e: &'a Eintrag) -> Option<Rechenwert> {
         let id = e.id.as_str();
+        // Ein Vorrat, den es erst ab einem Level gibt (0.6.12): `<Vorrat>_ab_level`.
+        if self.zahl(&format!("{id}_ab_level")).is_some_and(|ab| ganz(i64::from(self.level)) < ab) && self.uebernommen(id).is_none() {
+            return None;
+        }
         let mut s = Summe::default();
         if let Some(a) = self.auf(id, "setzt", self.level).last() {
             s.setze("Startwert", &a.quelle, a.w.wert);
@@ -614,8 +765,12 @@ impl<'a> Lauf<'a> {
         // Aufeinanderfolgende gleiche Zuwächse stehen in einer Zeile.
         let mut reihe: Vec<(u32, u32, Bruch)> = Vec::new();
         for level in 1..=self.level {
-            if self.gewaehlt(&format!("zuwachs:{id}"), level).contains(&level) {
+            if self.zuwachs_fest() || self.gewaehlt(&format!("zuwachs:{id}"), level).contains(&level) {
                 let wert = self.wurf(level, &format!("zuwachs:{id}")).map(ganz).or_else(|| self.zuwachs(id, level)).unwrap_or_default();
+                // Ohne Wahl zählt nur, was das Level wirklich gibt: Sonst stünde jeder Vorrat mit null da.
+                if self.zuwachs_fest() && wert == Bruch::NULL {
+                    continue;
+                }
                 match reihe.last_mut() {
                     Some((_, bis, w)) if *bis + 1 == level && *w == wert => *bis = level,
                     _ => reihe.push((level, level, wert)),
@@ -720,12 +875,12 @@ impl<'a> Lauf<'a> {
             let gekauft = Self::gekauft(&self.b.grundwerte, &g.id);
             let jetzt = self.kaufstart(&g.id) + gekauft;
             let voll = grenze("grundwert_kauf_hoechstens").or(grenze("grundwert_hoechstens")).is_some_and(|h| jetzt >= h);
-            aus.insert(g.id.clone(), Preis { gekauft, wert: jetzt, verfaellt: self.grundwert(&g.id, 0, false).verfaellt, naechster: (!voll).then(|| self.kosten("kosten_grundwert", jetzt, jetzt + 1)) });
+            aus.insert(g.id.clone(), Preis { gekauft, wert: jetzt, verfaellt: self.grundwert(&g.id, 0, false).verfaellt, naechster: (!voll).then(|| self.kosten("kosten_grundwert", jetzt, jetzt + 1)), hoechstens: None });
         }
         for p in self.r.liste("probe") {
             let gekauft = Self::gekauft(&self.b.proben, &p.id);
             let voll = grenze("probe_hoechstens").is_some_and(|h| gekauft >= h);
-            aus.insert(p.id.clone(), Preis { gekauft, wert: gekauft, verfaellt: 0, naechster: (!voll).then(|| self.kosten("kosten_probe", gekauft, gekauft + 1)) });
+            aus.insert(p.id.clone(), Preis { gekauft, wert: gekauft, verfaellt: 0, naechster: (!voll).then(|| self.kosten("kosten_probe", gekauft, gekauft + 1)), hoechstens: grenze("probe_hoechstens") });
         }
         aus
     }
@@ -743,9 +898,33 @@ impl<'a> Lauf<'a> {
         aus
     }
 
+    /// Bei einem Bogen aus einer alten Datei: was in dieser Gruppe schon
+    /// verteilt war, als er eingelesen wurde. Das sind die Punkte seiner
+    /// Proben, soweit die Regeln sie nicht schenken und sie nicht erst in der
+    /// App dazukamen (die feste Zahl zieht bei jedem Aufstieg mit). Die Regeln
+    /// können mehr vorsehen: Der Rest bleibt offen.
+    fn damals_vergeben(&self, gruppe: &str) -> i64 {
+        let Some(start) = crate::altbogen::startstand(self.b) else { return 0 };
+        let ziel = format!("gruppe:{gruppe}");
+        self.r
+            .liste("probe")
+            .filter(|p| p.gruppe == gruppe)
+            .filter_map(|p| Some((p, self.b.uebernommen.iter().find(|u| u.ziel == p.id)?.zahl?.gerundet())))
+            .map(|(p, punkte)| {
+                let geschenkt: Bruch = self.wirkungen.iter().filter(|a| a.w.art == "plus" && a.ab <= start && (a.w.ziel == p.id || a.w.ziel == ziel)).fold(Bruch::default(), |s, a| s + a.w.wert);
+                self.kosten("kosten_probe", 0, (punkte - geschenkt.gerundet() - Self::gekauft(&self.b.proben, &p.id)).max(0))
+            })
+            .sum()
+    }
+
     fn budgets(&self) -> Vec<Budget> {
         let mut aus = Vec::new();
-        if let Some(hat) = self.zahl("kaufpunkte") {
+        // Mit einer Tabelle nach dem Level kommen die Punkte erst unterwegs (0.6.12).
+        let kaufpunkte = match self.index.get("kaufpunkte") {
+            Some(e) if !e.tabelle.is_empty() => Self::aus_tabelle(e, ganz(i64::from(self.level))),
+            _ => self.zahl("kaufpunkte"),
+        };
+        if let Some(hat) = kaufpunkte {
             let ausgegeben = self
                 .r
                 .liste("grundwert")
@@ -756,18 +935,49 @@ impl<'a> Lauf<'a> {
                 .sum();
             aus.push(Budget { id: "kaufpunkte".into(), name: self.name("kaufpunkte"), hat: hat.gerundet(), ausgegeben });
         }
+        // Bei einem Bogen aus einer alten Datei (0.6.12): Verteilt ist, was in
+        // ihm steht. Wohin die Punkte der Level davor gingen, sagt er nicht: Sie
+        // decken zuerst, was eine Gruppe über Start und Klasse hinaus trägt. Was
+        // dann noch übrig ist, ist offen und steht bei der Gruppe, in der schon
+        // am meisten verteilt ist.
+        let start = crate::altbogen::startstand(self.b).map(|s| s.min(self.level));
+        let mut gruppen: Vec<(Budget, i64, i64)> = Vec::new();
         for g in self.r.liste("probengruppe") {
             let ziel = format!("punkte:{}", g.id);
-            let mut s = Summe::default();
-            self.regeln(&[&ziel], self.level, &mut s);
-            let je = self.zahl("punkte_je_level").unwrap_or_default();
-            s.wert = s.wert + je * ganz(self.gewaehlt(&ziel, self.level).len() as i64);
-            for _ in self.gewaehlt(&format!("wahlpunkte:{}", g.id), self.level) {
-                s.wert = self.wirkungen.iter().filter(|a| a.w.ziel == "wahl:punkte" && a.ab <= self.level).fold(s.wert, |x, a| x + a.w.wert);
-            }
-            let ausgegeben = self.r.liste("probe").filter(|p| p.gruppe == g.id).map(|p| self.kosten("kosten_probe", 0, Self::gekauft(&self.b.proben, &p.id))).sum();
-            aus.push(Budget { id: g.id.clone(), name: g.name.clone(), hat: s.wert.gerundet(), ausgegeben });
+            let hat = |level: u32| {
+                let mut s = Summe::default();
+                self.regeln(&[&ziel], level, &mut s);
+                s.wert = self.gewaehlt(&ziel, level).into_iter().fold(s.wert, |summe, l| summe + self.punkte_je(l));
+                for _ in self.gewaehlt(&format!("wahlpunkte:{}", g.id), level) {
+                    s.wert = self.wirkungen.iter().filter(|a| a.w.ziel == "wahl:punkte" && a.ab <= level).fold(s.wert, |x, a| x + a.w.wert);
+                }
+                s.wert.gerundet()
+            };
+            let ausgegeben: i64 = self.r.liste("probe").filter(|p| p.gruppe == g.id).map(|p| self.kosten("kosten_probe", 0, Self::gekauft(&self.b.proben, &p.id))).sum();
+            gruppen.push((Budget { id: g.id.clone(), name: g.name.clone(), hat: hat(self.level), ausgegeben }, start.map_or(0, &hat), start.map_or(0, |_| self.damals_vergeben(&g.id))));
         }
+        if let Some(s) = start {
+            let ohne_wahl = |l: &u32| !self.b.aufstiege.iter().any(|a| a.level == *l && a.gewaehlt.iter().any(|g| g.starts_with("punkte:")));
+            let mut frei: i64 = (1..=s).filter(ohne_wahl).map(|l| self.punkte_je(l).gerundet()).sum();
+            let mut dazu = vec![0; gruppen.len()];
+            for (i, (_, hatte, damals)) in gruppen.iter().enumerate() {
+                dazu[i] = (damals - hatte).clamp(0, frei);
+                frei -= dazu[i];
+            }
+            if frei > 0 {
+                // Bei Gleichstand die erste: `max_by_key` nähme die letzte.
+                let meiste = gruppen.iter().map(|g| g.2).max().unwrap_or(0);
+                if let Some(i) = gruppen.iter().position(|g| g.2 == meiste) {
+                    dazu[i] += frei;
+                }
+            }
+            for (i, (b, hatte, damals)) in gruppen.iter_mut().enumerate() {
+                b.hat += dazu[i];
+                // Trägt der alte Bogen noch mehr, ist das seine Sache und kein Minus.
+                b.ausgegeben += (*damals).min(*hatte + dazu[i]);
+            }
+        }
+        aus.extend(gruppen.into_iter().map(|g| g.0));
         aus
     }
 
@@ -795,6 +1005,15 @@ impl<'a> Lauf<'a> {
             (stufen + self.b.wahl.iter().filter(|w| w.art == was && !w.von_hand).count() + eigene) as i64
         };
         erlaubt.into_iter().map(|(was, hat)| Budget { id: was.into(), name: was.replace('_', " "), hat, ausgegeben: gewaehlt(was) }).filter(|b| b.hat != 0 || b.ausgegeben != 0).collect()
+    }
+}
+
+/// An welchem Klassenplatz etwas Gewähltes steht: 0 für die erste Klasse und
+/// alles andere, 1 für die Nebenklasse, 2 und 3 für `…3` und `…4`.
+pub(crate) fn klassenplatz(art: &str) -> u8 {
+    match art.strip_prefix("neben") {
+        None => 0,
+        Some(rest) => rest.chars().last().and_then(|c| c.to_digit(10)).map_or(1, |n| n.saturating_sub(1).clamp(1, 9) as u8),
     }
 }
 
@@ -859,6 +1078,28 @@ pub fn schilde(r: &Regelwerk, b: &Bogen) -> BTreeMap<String, Rechenwert> {
 
 /// Rechnet alles aus.
 pub fn rechne(r: &Regelwerk, b: &Bogen) -> Rechnung {
+    let mut aus = rechne_roh(r, b);
+    // Ein Bogen aus einer alten Datei trägt seine Zahlen als feste Werte, nicht
+    // als verteilte Punkte (0.6.12). Was bis zu seinem Level zu wählen und zu
+    // kaufen war, gilt deshalb als erledigt.
+    if let Some(start) = crate::altbogen::startstand(b) {
+        let mut damals = b.clone();
+        damals.aufstiege.retain(|a| a.level <= start);
+        damals.proben.clear();
+        damals.grundwerte.clear();
+        let basis = rechne_roh(r, &damals);
+        // Punkte für Proben zählt der Lauf selbst aus den Zahlen der Datei.
+        // Alles andere, etwa Kaufpunkte und Wahlen, gilt bis dahin als vergeben.
+        for x in aus.budgets.iter_mut().filter(|x| !r.liste("probengruppe").any(|g| g.id == x.id)) {
+            if let Some(alt) = basis.budgets.iter().find(|y| y.id == x.id) {
+                x.ausgegeben += (alt.hat - alt.ausgegeben).max(0);
+            }
+        }
+    }
+    aus
+}
+
+fn rechne_roh(r: &Regelwerk, b: &Bogen) -> Rechnung {
     let l = Lauf::neu(r, b);
     let mut werte = Vec::new();
     for g in r.liste("grundwert") {
@@ -886,15 +1127,27 @@ pub fn rechne(r: &Regelwerk, b: &Bogen) -> Rechnung {
             merkmale.entry(m).or_default().push(a.quelle.clone());
         }
     }
+    let mut merkmale: Vec<Merkmal> = merkmale.into_iter().map(|(name, quellen)| Merkmal { name: name.into(), quellen }).collect();
+    // Ausgesuchte Boni eines Klassenpaars (0.6.12): Der erste steht im ersten
+    // Feld des Eintrags, der zweite im zweiten.
+    for (n, vorsatz) in [(0, "kombination1:"), (1, "kombination2:")] {
+        for (level, id) in l.gewaehlte(vorsatz) {
+            let Some(e) = l.index.get(id) else { continue };
+            let text = e.felder.values().nth(n).cloned().unwrap_or_default();
+            merkmale.push(Merkmal { name: format!("{}, Bonus {}: {text}", e.name, n + 1), quellen: vec![format!("Level {level}")] });
+        }
+    }
     Rechnung {
         level: l.level,
         werte,
         proben: r.liste("probe").map(|p| l.probe(p)).collect(),
         budgets: l.budgets(),
-        merkmale: merkmale.into_iter().map(|(name, quellen)| Merkmal { name: name.into(), quellen }).collect(),
+        merkmale,
         wahlen: l.wahlen(l.level),
         startwuerfe: l.startwuerfe(),
         preise: l.preise(),
+        eigene: l.eigene_werte(),
+        formelfehler: b.formeln.iter().filter(|f| !f.ruht && !f.glieder.is_empty()).filter_map(|f| Some(Formelfehler { id: f.id.clone(), ziel: f.ziel.clone(), text: l.formelfehler(f)? })).collect(),
     }
 }
 
@@ -912,7 +1165,7 @@ pub fn pruefe_wirkung(r: &Regelwerk, w: &Wirkung) -> Result<(), String> {
         Some(("deckel", id)) => matches!(liste(id), Some("grundwert" | "wert")),
         Some(("punkte", id)) => liste(id) == Some("probengruppe"),
         Some(("bonus", id)) => liste(id) == Some("vorrat"),
-        Some(("merkmal" | "wahl", was)) => !was.trim().is_empty(),
+        Some(("merkmal" | "wahl" | "doppelt", was)) => !was.trim().is_empty(),
         Some(("gibt" | "aktionsart", id)) => matches!(liste(id), Some("kampfkunst" | "kampftechnik" | "zauber" | "faehigkeit")),
         Some(("kosten", id)) => liste(id) == Some("vorrat"),
         _ => false,

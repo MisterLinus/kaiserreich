@@ -8,12 +8,20 @@ export function schubInBereich(menue: { left: number; right: number }, bereich: 
   return Math.min(0, Math.max(bereich.right - menue.right, bereich.left - menue.left));
 }
 
+/** Was ein Menü abschneidet: die nächste Spalte mit eigenem Rollbalken, sonst die Seite. */
+function flaecheVon(menue: HTMLElement): HTMLElement {
+  for (let e = menue.parentElement; e; e = e.parentElement) {
+    if (e.matches(".inhalt") || /auto|scroll|hidden|clip/.test(getComputedStyle(e).overflowX)) return e;
+  }
+  return document.documentElement;
+}
+
 /** Svelte-Aktion mit dem Stand des Menüs: Sie misst bei jedem Öffnen neu. */
 export function imBereich(menue: HTMLElement, offen: boolean) {
   function lege(ist: boolean) {
     if (!ist) return;
     void tick().then(() => {
-      const flaeche = menue.closest<HTMLElement>(".inhalt") ?? document.documentElement;
+      const flaeche = flaecheVon(menue);
       const links = flaeche.getBoundingClientRect().left;
       menue.style.translate = "";
       menue.style.maxWidth = `${flaeche.clientWidth}px`;

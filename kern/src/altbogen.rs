@@ -624,6 +624,19 @@ pub fn fuehre_mit(r: &Regelwerk, alt: &Bogen, neu: &Bogen) -> Bogen {
     neu
 }
 
+/// Das Level, auf dem ein Bogen aus einer alten Datei eingelesen wurde
+/// (0.6.12). Bis dorthin gilt sein Stand als gegeben: Die Level davor hat
+/// niemand einzeln eingetragen. Sind sie alle nachgetragen, gilt das nicht mehr.
+pub fn startstand(b: &Bogen) -> Option<u32> {
+    if b.uebernommen.is_empty() {
+        return None;
+    }
+    let start = b.aufstiege.iter().filter(|a| a.notiz.starts_with("Aus ")).map(|a| a.level).max()?;
+    let fehlt = (1..start).any(|l| !b.aufstiege.iter().any(|a| a.level == l));
+    let leer = b.aufstiege.iter().any(|a| a.level == start && a.gewaehlt.is_empty());
+    (fehlt || leer || start == 0).then_some(start)
+}
+
 /// Der Bogen, wie er ohne seine Besonderheiten wäre (0.6.6).
 pub(crate) fn ohne_besonderheiten(b: &Bogen) -> Bogen {
     let mut b = b.clone();

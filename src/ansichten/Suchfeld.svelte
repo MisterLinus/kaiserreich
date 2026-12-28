@@ -76,6 +76,7 @@
 
   function oeffne(t: Eintrag, neuerTab: boolean) {
     const seite = artikelseite(t.bereich, t.artikel.kennung);
+    z.suchziel = "im_titel" in t && !t.im_titel && text.trim() ? { seite, text: text.trim() } : null;
     if (neuerTab) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
     schliesse();

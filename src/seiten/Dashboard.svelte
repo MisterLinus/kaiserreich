@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Angefangen from "../ansichten/Angefangen.svelte";
   // Die Startseite eines Arbeitsbereichs: Bestand, zuletzt geänderte
   // Artikel und fünf Plätze mit einem zufälligen Artikel. Ein Platz bleibt
   // frei, bis er in den Wiki-Einstellungen eine Kategorie bekommt.
@@ -18,6 +19,17 @@
   const id = $derived(bereich?.id ?? "");
   const uebersicht = $derived(id ? uebersichten[id] : undefined);
   const PLAETZE = 5;
+  /** So viele holt die App. Gezeigt wird eine volle Reihe, mindestens die gewählten Plätze (0.6.16). */
+  const HOECHSTENS_JE_REIHE = 24;
+  let reihe = $state<HTMLElement | null>(null);
+  let breite = $state(0);
+  function misst(el: HTMLElement) {
+    if (typeof ResizeObserver === "undefined") return;
+    const b = new ResizeObserver(() => (breite = el.clientWidth));
+    b.observe(el);
+    return { destroy: () => b.disconnect() };
+  }
+  const spalten = $derived.by(() => (breite && reihe ? getComputedStyle(reihe).gridTemplateColumns.split(" ").length : 0));
   const SCHUB = 50;
   const HOECHSTENS = 500;
 
@@ -31,6 +43,13 @@
   // Wer nichts einstellen darf, sieht nur die Plätze, für die es etwas gibt.
   const nurLesen = $derived(!z.darfVerwalten);
   const quellen = $derived(wikieinstellungenVon(bereich).zufall);
+  /** Die gewählten Plätze, danach, was die Reihe füllt. */
+  const vorne = $derived(nurLesen ? Math.min(zufall.length, PLAETZE) : PLAETZE);
+  const plaetze = $derived.by(() => {
+    const eigene = nurLesen ? vorne : Math.min(quellen.length, PLAETZE);
+    const mehr = zufall.slice(eigene).filter((k) => k.artikel).slice(0, Math.max(0, spalten - vorne));
+    return [...Array.from({ length: vorne }, (_, i) => ({ karte: i < eigene ? zufall[i] : undefined, frei: !nurLesen && !quellen[i]?.kategorie })), ...mehr.map((karte) => ({ karte, frei: false }))];
+  });
   const kategorien = $derived(uebersicht?.kategorien.filter((k) => k.anzahl > 0).length ?? 0);
   const altstand = $derived(uebersicht?.staende.filter((s) => standart(s.name) === "alt").reduce((n, s) => n + s.anzahl, 0) ?? 0);
   const weiter = $derived(besucht.filter((b) => b.seite.startsWith(`artikel:${id}:`)).at(-1) ?? null);
@@ -72,7 +91,7 @@
 
   async function wuerfle() {
     try {
-      zufall = (await ladeZufall(id)) ?? [];
+      zufall = (await ladeZufall(id, HOECHSTENS_JE_REIHE)) ?? [];
     } catch (e) {
       fehler = fehlertext(e);
     }
@@ -138,13 +157,12 @@
         <h3 id="zufall-titel">Aus dem Archiv</h3>
         {#if quellen.some((q) => q.kategorie)}<Knopf art="still" onclick={wuerfle}>Neu ziehen</Knopf>{/if}
       </div>
-      <div class="plaetze">
-        {#each Array.from({ length: nurLesen ? zufall.length : PLAETZE }, (_, i) => i) as i (i)}
-          {@const karte = zufall[i]}
+      <div class="plaetze" bind:this={reihe} use:misst>
+        {#each plaetze as { karte, frei }, i (i)}
           <div class="platz">
-            {#if !nurLesen && quellen[i]?.kategorie && !karte}
+            {#if !frei && !karte}
               <p class="leise klein">Lade …</p>
-            {:else if (nurLesen || quellen[i]?.kategorie) && karte}
+            {:else if !frei && karte}
               <h4 title={karte.frage ?? karte.quelle}>{karte.frage ?? karte.quelle}</h4>
               {#if karte.artikel}
                 <Kachel bereich={id} artikel={karte.artikel} kategorie={kategoriename(id, karte.artikel.typ)} ohneTod />
@@ -163,6 +181,8 @@
       </div>
     </section>
     {/if}
+
+    {#if !nurLesen}<Angefangen bereich={id} />{/if}
 
     <section aria-labelledby="zuletzt-titel">
       <h3 id="zuletzt-titel">Kürzlich geändert</h3>
@@ -281,12 +301,16 @@
     border-color: var(--akzent);
     color: var(--text);
   }
+  /* Auf breiten Fenstern in zwei oder mehr Spalten (0.6.11). */
   .zuletzt {
     list-style: none;
     margin: 0;
     padding: 0;
+    columns: 26rem;
+    column-gap: var(--abstand-6);
   }
   .zuletzt li {
+    break-inside: avoid;
     display: flex;
     flex-direction: column;
     padding: var(--abstand-2) 0;

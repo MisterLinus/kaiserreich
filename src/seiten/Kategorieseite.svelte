@@ -6,6 +6,7 @@
   // oder indem man die Kacheln auf eine Unter-Kategorie zieht.
   import Geheimtruhe from "../ansichten/Geheimtruhe.svelte";
   import Filterleiste from "../ansichten/Filterleiste.svelte";
+  import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Kachel from "../ansichten/Kachel.svelte";
   import Unterband from "../ansichten/Unterband.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
@@ -24,7 +25,7 @@
   import { gemeint } from "../lib/mehrfach";
   import { ladeLeseecke, leseecken } from "../lib/leseecke.svelte";
   import Sammelordner from "../ansichten/Sammelordner.svelte";
-  import { zuCharakter } from "../lib/zucharakter.svelte";
+  import { zuCharakter, zuKampagne } from "../lib/zucharakter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { rueckfrage, wirfWeg } from "../lib/wegwerfen";
 
@@ -47,15 +48,21 @@
   const baeume = $derived(unter?.trim().toLowerCase() === "stammbäume");
   const historik = $derived(unter?.trim().toLowerCase() === "historikbäume");
   let historikName = $state<string | null>(null);
+  let legtAn = $state(false);
   async function legeHistorikAn() {
     const titel = historikName?.trim();
-    if (!titel) return;
+    if (!titel || legtAn) return;
+    legtAn = true;
     try {
       const k = await legeHistorikbaumAn(bereich, titel);
       historikName = null;
+      // Damit Menü und Kategorie gleich richtig zählen (0.6.15).
+      await ladeUebersicht(bereich).catch(() => {});
       z.flaeche.zeige(historikseite(bereich, k));
     } catch (f) {
-      z.melde(fehlertext(f));
+      z.melde(fehlertext(f), null, "fehler");
+    } finally {
+      legtAn = false;
     }
   }
   let baumAnlegen = $state(false);
@@ -94,7 +101,7 @@
   const dicht = $derived(lesen.kategorieansicht === "liste");
   async function merke(werte: Record<string, unknown>) {
     const f = await merkeLesewahl(bereich, werte);
-    if (f) z.melde(`Das ließ sich nicht merken: ${f}`);
+    if (f) z.melde(`Das ließ sich nicht merken: ${f}`, null, "fehler");
   }
   function sortiere(neu: Sortierung) {
     waehle(() => (sortierung = neu));
@@ -228,7 +235,7 @@
       gewaehlt = {};
       nach();
     } catch (e) {
-      z.melde(fehlertext(e));
+      z.melde(fehlertext(e), null, "fehler");
     }
   }
 
@@ -263,7 +270,7 @@
       gewaehlt = {};
       await nach();
     } catch (f) {
-      z.melde(`Das Umhängen ging nicht: ${fehlertext(f)}`);
+      z.melde(`Das Umhängen ging nicht: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -332,6 +339,7 @@
 {/if}
 
 <div class="werkzeuge">
+  {#if z.darfVerwalten && info}<NeuerEintrag {bereich} kategorien={uebersichten[bereich]?.kategorien.filter((k) => !k.ausgeblendet || k.kennung === kategorie) ?? []} hier={{ kategorie, unter, name: unter ?? name }} />{/if}
   <Auswahl beschriftung="Sortierung" wert={sortierung} moeglichkeiten={SORTIERUNGEN} onchange={(e) => sortiere((e.currentTarget as HTMLSelectElement).value as Sortierung)} />
   <Auswahl beschriftung="Ansicht" wert={dicht ? "liste" : "kacheln"} moeglichkeiten={[{ wert: "kacheln", anzeige: "Kacheln" }, { wert: "liste", anzeige: "Dichte Liste" }]} onchange={(e) => void merke({ kategorieansicht: (e.currentTarget as HTMLSelectElement).value })} />
   <Knopf art={auswaehlen ? "haupt" : "still"} aria-pressed={auswaehlen} onclick={schalteAuswahl}>Auswählen</Knopf>
@@ -343,7 +351,7 @@
       <form class="historikneu" onsubmit={(e) => (e.preventDefault(), legeHistorikAn())}>
         <!-- svelte-ignore a11y_autofocus -->
         <input bind:value={historikName} aria-label="Name des neuen Historikbaums" placeholder="etwa Die Länder von Verltria" autofocus />
-        <Knopf art="haupt" type="submit" disabled={!historikName.trim()}>Anlegen</Knopf>
+        <Knopf art="haupt" type="submit" disabled={!historikName.trim() || legtAn}>Anlegen</Knopf>
         <Knopf art="still" onclick={() => (historikName = null)}>Abbrechen</Knopf>
       </form>
     {/if}
@@ -356,6 +364,7 @@
     onabbrechen={() => (baumAnlegen = false)}
     onfertig={(k) => {
       baumAnlegen = false;
+      void ladeUebersicht(bereich).catch(() => {});
       z.flaeche.zeige(stammbaumseite(bereich, k));
     }}
   />
@@ -368,6 +377,7 @@
     <span class="leise klein">Umschalt und Klick wählt alles bis dorthin.</span>
     <Sammelordner {bereich} artikel={Object.keys(gewaehlt)} onfertig={() => (gewaehlt = {})} />
     {#if z.darfPenPaper}<Knopf disabled={anzahlGewaehlt === 0} onclick={() => zuCharakter.frage(bereich, Object.values(gewaehlt).map((a) => ({ kennung: a.kennung, titel: a.titel })), undefined, () => (gewaehlt = {}))}>Zu Charakter hinzufügen</Knopf>{/if}
+    {#if z.darfRegeln}<Knopf disabled={anzahlGewaehlt === 0} onclick={() => zuKampagne.frage(bereich, Object.values(gewaehlt).map((a) => ({ kennung: a.kennung, titel: a.titel })), undefined, () => (gewaehlt = {}))}>Zu Kampagne hinzufügen</Knopf>{/if}
     {#if z.darfVerwalten}
     <label>
       <span>Nach</span>

@@ -108,6 +108,8 @@
   });
 
   function gehe(seite: string, ereignis: MouseEvent) {
+    // Kein eigener Tab: Der Befehl legt die Unter-Kategorie an und öffnet sie.
+    if (seite.startsWith("historikbaeume:")) return void z.fuehreAus(`seite:${seite}`);
     if (ereignis.ctrlKey || ereignis.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }

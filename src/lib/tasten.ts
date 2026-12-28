@@ -39,6 +39,11 @@ export const BEFEHLE: Befehl[] = [
   { id: "ansicht.hauptmenue", name: "Hauptmenü zeigen oder verlassen", gruppe: "Ansicht", vorgabe: "Strg+Umschalt+H" },
   { id: "ansicht.lesemodus", name: "Lesemodus ein oder aus", gruppe: "Ansicht", vorgabe: "F9" },
   { id: "ansicht.vollbild", name: "Vollbild ein oder aus", gruppe: "Ansicht", vorgabe: "F11" },
+  // Die ganze Oberfläche kleiner oder größer (0.6.11).
+  { id: "ansicht.kompakt", name: "Kompakte Ansicht ein oder aus", gruppe: "Ansicht", vorgabe: "" },
+  { id: "ansicht.kleiner", name: "Alles kleiner", gruppe: "Ansicht", vorgabe: "Strg+Minus" },
+  { id: "ansicht.groesser", name: "Alles größer", gruppe: "Ansicht", vorgabe: "Strg+Plus" },
+  { id: "ansicht.normalgross", name: "Normale Größe", gruppe: "Ansicht", vorgabe: "Strg+0" },
   { id: "wiki.suche", name: "Schnellsuche im Wiki", gruppe: "Ansicht", vorgabe: "Strg+K" },
   { id: "seite.suchen", name: "Auf der Seite suchen", gruppe: "Ansicht", vorgabe: "Strg+F" },
   { id: "editor.ersetzen", name: "Im Editor suchen und ersetzen", gruppe: "Bearbeiten", vorgabe: "Strg+H" },

@@ -240,6 +240,47 @@ fn uebernommene_zahlen_verraten_den_falschen_grundwert() {
     assert_eq!(falsch, [("wert:g3", "grundwert:g3"), ("wert:spuersinn", "grundwert:g3")]);
 }
 
+/// 0.6.12: Ein aus einer alten Datei eingelesener Bogen gilt bis zu seinem
+/// Level als gegeben. Statt vieler Folgefehler steht dort ein Hinweis, die
+/// Werte bleiben, und was danach dazukommt, wird weiter geprüft.
+#[test]
+fn ein_eingelesener_bogen_ist_ein_fester_startstand() {
+    let r = regeln();
+    let mut b = Bogen::neu("Alt");
+    b.wahl = vec![wahl("volk", "v1"), wahl("unterklasse", "u1"), wahl("herkunft", "h1"), wahl("skill", "sk1"), wahl("skill", "sk2")];
+    let zahl = |id: &str, n: i64| Uebernommen { id: id.into(), ziel: id.into(), zahl: Some(Bruch::neu(n, 1).unwrap()), ..Default::default() };
+    b.uebernommen = vec![zahl("g1", 14), zahl("g2", 15), zahl("p1", 9), zahl("saft", 77)];
+    b.aufstiege = vec![Aufstieg { id: "stufe-3".into(), level: 3, notiz: "Aus alt.xlsx".into(), ..Default::default() }];
+    assert_eq!(crate::altbogen::startstand(&b), Some(3));
+    let vorher = rechne(&r, &b);
+    let x = pruefe(&r, &b).befunde;
+    assert_eq!(x.iter().filter(|x| schlimm(x)).map(|x| x.text.as_str()).collect::<Vec<_>>(), Vec::<&str>::new(), "kein Fehler aus den Leveln davor");
+    assert_eq!(x.iter().filter(|x| x.gruppe == Gruppe::Offen).count(), 0, "nichts Offenes aus der Zeit davor");
+    let hinweis: Vec<_> = x.iter().filter(|x| x.stelle == "start").collect();
+    assert_eq!(hinweis.len(), 1);
+    assert!(hinweis[0].text.contains("bis Level 3") && hinweis[0].gruppe == Gruppe::Abweichung, "{}", hinweis[0].text);
+    assert_eq!(rechne(&r, &b), vorher, "die Prüfung ändert keinen Wert");
+
+    // Ein Aufstieg danach wird wie jeder andere geprüft: Hier fehlt noch alles.
+    b.aufstiege.push(Aufstieg { id: "stufe-4".into(), level: 4, ..Default::default() });
+    let x = pruefe(&r, &b).befunde;
+    assert!(x.iter().any(|x| x.stelle == "level:4" && x.gruppe == Gruppe::Offen), "{x:?}");
+    assert!(!x.iter().any(|x| x.stelle.starts_with("level:") && x.stelle != "level:4"), "nur das neue Level: {x:?}");
+    // Zwei Zuwächse auf dem neuen Level sind ein Fehler.
+    b.aufstiege[1].gewaehlt = vec!["zuwachs:saft".into(), "zuwachs:saft".into()];
+    assert!(pruefe(&r, &b).befunde.iter().any(|x| x.stelle == "level:4" && x.gruppe == Gruppe::Fehler));
+
+    // Sind alle Level davor nachgetragen und das eingelesene ausgefüllt, wird wieder alles verglichen.
+    let mut ganz = b.clone();
+    ganz.aufstiege.truncate(1);
+    ganz.aufstiege[0].gewaehlt = vec!["zuwachs:saft".into()];
+    for l in 1..3 {
+        ganz.aufstiege.push(Aufstieg { id: format!("stufe-{l}"), level: l, gewaehlt: vec!["zuwachs:saft".into()], ..Default::default() });
+    }
+    assert_eq!(crate::altbogen::startstand(&ganz), None);
+    assert!(pruefe(&r, &ganz).befunde.iter().any(|x| x.stelle.starts_with("wert:")), "der Vergleich mit der Rechnung ist wieder da");
+}
+
 /// Prüft die eigenen Bögen außerhalb des Repositorys, siehe
 /// `eigene_boegen_nachrechnen`. In `verfaelscht/*.json` stehen Bögen mit
 /// `bogen`, `original` und der gesuchten `stelle`.

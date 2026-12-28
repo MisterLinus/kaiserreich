@@ -485,6 +485,32 @@ fn speichere_wie_editor(w: &Welt, von: &str, nach: &str) {
     a.speichere_datei(&p).unwrap();
 }
 
+/// Wie lange eine Änderung in einer großen Welt braucht (0.6.10):
+/// `cargo test --release -p kaiserreich --lib -- --ignored grosse_welt --nocapture`
+#[test]
+#[ignore]
+fn grosse_welt_messen() {
+    let w = starte();
+    let spieler: Vec<_> = ["bena", "caro", "dora", "emil", "fee"].iter().map(|n| w.spieler(n)).collect();
+    let ordner = w.bereich.artikel_ordner().join("Welt");
+    for n in 0..1500 {
+        let text = format!("Ort {n} liegt am Fluss.\n\n").repeat(100);
+        std::fs::write(ordner.join(format!("Ort {n}.md")), artikel(&format!("ort{n:010}"), &format!("Ort {n}"), "sicht: alle", "", &text)).unwrap();
+    }
+    let zeit = |was: &str, tu: &mut dyn FnMut()| {
+        let t = std::time::Instant::now();
+        tu();
+        println!("{was}: {} ms", t.elapsed().as_millis());
+    };
+    zeit("erstes Hochladen", &mut || drop(w.hochladen()));
+    zeit("erstes Holen", &mut || drop(w.hole(&spieler[0])));
+    for n in 0..3 {
+        speichere_wie_editor(&w, if n == 0 { "offen." } else { "offen, " }, &format!("offen, {n}"));
+        zeit("eine Änderung hochladen", &mut || drop(w.hochladen()));
+        zeit("eine Änderung holen", &mut || drop(w.hole(&spieler[0])));
+    }
+}
+
 #[test]
 fn live_geheimes_bleibt_still_sichtbares_kommt_mit_genau_einem_hinweis() {
     // Abnahme 12d, von Ende zu Ende über den echten Dienst.

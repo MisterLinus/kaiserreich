@@ -359,8 +359,8 @@ pub(crate) async fn wiki_kinder(zustand: State<'_, Zustand>, id: String, kennung
 
 /// Je gewählter Kategorie oder Unter-Kategorie ein zufälliger Artikel.
 #[tauri::command]
-pub(crate) async fn wiki_zufall(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Zufallskarte>, Fehler> {
-    im_weltjahr(&zustand, &id, |w, e| Ok(w.zufall(&e.zufall)))
+pub(crate) async fn wiki_zufall(zustand: State<'_, Zustand>, id: String, anzahl: Option<usize>) -> Result<Vec<Zufallskarte>, Fehler> {
+    im_weltjahr(&zustand, &id, |w, e| Ok(w.zufall(&e.zufall, anzahl.unwrap_or(0))))
 }
 
 /// Setzt den Bildausschnitt eines Artikels in Prozent, oder entfernt ihn.
@@ -950,9 +950,17 @@ pub(crate) async fn wiki_unverlinkte(zustand: State<'_, Zustand>, id: String) ->
 
 /// Setzt bestätigte Verweise.
 #[tauri::command]
-pub(crate) async fn wiki_verlinken(zustand: State<'_, Zustand>, id: String, setzungen: Vec<Setzung>) -> Result<usize, Fehler> {
+pub(crate) async fn wiki_verlinken(zustand: State<'_, Zustand>, id: String, setzungen: Vec<Setzung>) -> Result<verlinkung::Gesetzt, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    mit_bereich(&zustand, &id, |w, _, _| verlinkung::verlinke(w.verzeichnis, &setzungen))
+    mit_bereich(&zustand, &id, |w, _, _| verlinkung::verlinke_mit_wechsel(w.verzeichnis, &setzungen))
+}
+
+/// Nimmt gesetzte Verweise absatzweise zurück oder setzt sie wieder (0.6.11).
+/// Ein inzwischen geänderter Absatz bleibt, wie er ist.
+#[tauri::command]
+pub(crate) async fn wiki_verweise_wechseln(zustand: State<'_, Zustand>, id: String, wechsel: Vec<verlinkung::Absatzwechsel>, zurueck: bool) -> Result<verlinkung::Gewechselt, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_bereich(&zustand, &id, |w, _, _| verlinkung::wechsle_absaetze(w.verzeichnis, &wechsel, zurueck))
 }
 
 /// Nimmt gesetzte Verweise zurück (Rückgängig).
@@ -1130,11 +1138,30 @@ pub(crate) async fn wiki_formular(zustand: State<'_, Zustand>, id: String, typ: 
     mit_wiki(&zustand, &id, |w, _| Ok(w.formular(&typ)))
 }
 
+/// Rechnet einen Entwurf durch, ohne ihn zu schreiben (0.6.10).
+#[tauri::command]
+pub(crate) async fn wiki_entwurf_proben(zustand: State<'_, Zustand>, id: String, entwurf: Entwurf) -> Result<Entwurf, Fehler> {
+    mit_wiki(&zustand, &id, |w, _| w.probiere(&entwurf))
+}
+
 /// Speichert einen Entwurf. Hat sich die Datei inzwischen geändert, nur mit `erzwingen`.
 #[tauri::command]
 pub(crate) async fn wiki_speichern(zustand: State<'_, Zustand>, id: String, entwurf: Entwurf, erzwingen: bool, leise: Option<bool>) -> Result<Gespeichert, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
-    let gespeichert = mit_wiki(&zustand, &id, |w, _| w.speichere(&entwurf, erzwingen))?;
+    let (gespeichert, vorher, nachher) = mit_wiki(&zustand, &id, |w, _| {
+        let k = Kennung::parse(&entwurf.kennung)?;
+        let lies = |v: Option<std::path::PathBuf>| v.and_then(|p| kaiserreich_kern::ablage::lies_text(&p).ok());
+        let vorher = lies(w.verzeichnis.datei(&k));
+        let g = w.speichere(&entwurf, erzwingen)?;
+        // Zieht der Artikel um, kennt das Verzeichnis seinen neuen Platz noch nicht.
+        let nachher = lies(w.verzeichnis.datei(&k)).unwrap_or_default();
+        Ok((g, vorher, nachher))
+    })?;
+    // Was davor im Artikel stand, wird still aufgehoben (0.6.13). Klappt das
+    // nicht, ist der Artikel trotzdem gespeichert.
+    if let (Ok(daten), Some(vorher)) = (zustand.datenordner(), vorher) {
+        let _ = daten.hebe_fassung_auf(&id, &gespeichert.kennung, &vorher, &nachher, "", crate::geraet::jetzt());
+    }
     // „Kleine Änderung, kein Hinweis“ (Schritt 12d): Die Spieler bekommen sie
     // trotzdem, nur ohne Hinweis. Ein normales Speichern hebt das auf.
     if let Ok(daten) = zustand.datenordner() {
@@ -1190,6 +1217,14 @@ pub(crate) async fn wiki_loeschen_viele(zustand: State<'_, Zustand>, id: String,
 pub(crate) async fn wiki_leeren(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
     let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
     mit_wiki(&zustand, &id, |w, _| w.leere_text(&kennung))
+}
+
+/// Legt den Haupttext, wie er im Wiki steht, in den Papierkorb, ohne den
+/// Artikel zu ändern (0.6.11). `null`, wenn es keinen Haupttext gibt.
+#[tauri::command]
+pub(crate) async fn wiki_text_sichern(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    mit_wiki(&zustand, &id, |w, _| w.sichere_text(&kennung))
 }
 
 /// Ein zufälliger Tag im Jahr nach den Monaten des Kalenders, so geschrieben,
@@ -1492,6 +1527,25 @@ pub(crate) async fn entwurf_merken(zustand: State<'_, Zustand>, id: String, kenn
 #[tauri::command]
 pub(crate) async fn entwurf_holen(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<Option<String>, Fehler> {
     zustand.datenordner()?.entwurf_von(&id, &kennung)
+}
+
+/// Ein angefangener Artikel für die Liste „Angefangen“.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct Angefangen {
+    kennung: String,
+    titel: String,
+    /// Sekunden seit 1970.
+    am: u64,
+}
+
+/// Artikel mit einem Entwurf, der noch nicht mit „Fertig“ im Wiki steht
+/// (0.6.10). Entwürfe gelöschter Artikel bleiben liegen, erscheinen aber nicht.
+#[tauri::command]
+pub(crate) async fn entwuerfe_liste(zustand: State<'_, Zustand>, id: String) -> Result<Vec<Angefangen>, Fehler> {
+    let liste = zustand.datenordner()?.entwuerfe_in(&id)?;
+    mit_wiki(&zustand, &id, |w, _| {
+        Ok(liste.iter().filter_map(|(kennung, am)| w.verzeichnis.finde_str(kennung).map(|z| Angefangen { kennung: kennung.clone(), titel: z.titel.clone(), am: *am })).collect())
+    })
 }
 
 /// Legt eine beschädigte Rettungsdatei beiseite und liefert ihren neuen Ort.

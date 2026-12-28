@@ -38,12 +38,18 @@ pub(crate) struct Karteikarte {
     /// Kennungen in den Regeln, leer, solange nichts gewählt ist. Mit `=` davor
     /// ein eigener Name, den die Regeln nicht kennen.
     volk: String,
+    /// Nur, solange noch keine Unterklasse gewählt ist (0.6.18).
+    klasse: String,
     unterklasse: String,
     /// Kennung des Kontos oder `spielleitung`.
     besitzer: String,
     /// Der Wikiartikel über den Charakter (0.6.5).
     artikel: String,
     geaendert: i64,
+    /// `gefallen` oder `ruhestand`, sonst leer (0.6.13).
+    zustand: String,
+    /// `<Kampagne>/<Platz>`, um den er bittet oder den er hat (0.6.8).
+    kampagnen: Vec<String>,
     /// So viele Punkte sind nach dem Einlesen noch zu klären (0.6.6).
     offen: usize,
     /// Warum er sich nicht öffnen lässt.
@@ -67,7 +73,7 @@ pub(crate) struct Aufstiegsvorschau {
 
 /// Die Bögen, an die der Betrachter darf: die Spielleitung an alle, ein
 /// Spieler nur an seine.
-struct Platz {
+pub(crate) struct Platz {
     ordner: Bogenordner,
     /// `None` ist die Spielleitung.
     konto: Option<Kennung>,
@@ -83,7 +89,7 @@ impl Platz {
     }
 
     /// Liest einen Bogen. Ein fremder sieht aus wie einer, den es nicht gibt.
-    fn lies(&self, id: &Kennung) -> Result<Bogen, Fehler> {
+    pub(crate) fn lies(&self, id: &Kennung) -> Result<Bogen, Fehler> {
         if !self.ordner.pfad(id).is_file() {
             return Err(gibt_es_nicht());
         }
@@ -95,7 +101,13 @@ impl Platz {
 /// Wo die Daten liegen und wer sie liest. Ein Spieler nur in seinem eigenen
 /// Datenordner: In dem der Spielleitung stünde auch Verdecktes.
 pub(crate) fn betrachter(zustand: &Zustand) -> Result<(Datenordner, Option<Kennung>), Fehler> {
-    let Some(a) = sperre(&zustand.spieler).clone() else { return Ok((als_spielleitung(zustand)?, None)) };
+    let Some(a) = sperre(&zustand.spieler).clone() else {
+        // „Ansehen als …“: Gelesen wird, was dieser Spieler bei sich hätte (0.6.13).
+        if let Some((daten, konto)) = crate::ansicht::schatten(zustand)? {
+            return Ok((daten, Some(konto)));
+        }
+        return Ok((als_spielleitung(zustand)?, None));
+    };
     let daten = zustand.datenordner()?;
     if daten.spielerzugang().is_none() {
         return Err(Fehler::NurSpielleitung);
@@ -103,25 +115,36 @@ pub(crate) fn betrachter(zustand: &Zustand) -> Result<(Datenordner, Option<Kennu
     Ok((daten, Some(a.konto)))
 }
 
-fn platz(zustand: &Zustand) -> Result<Platz, Fehler> {
+pub(crate) fn platz(zustand: &Zustand) -> Result<Platz, Fehler> {
     let (daten, konto) = betrachter(zustand)?;
     Ok(Platz { ordner: Bogenordner::neu(&daten)?, konto })
 }
 
-fn regeln(zustand: &Zustand) -> Result<Regelwerk, Fehler> {
+pub(crate) fn regeln(zustand: &Zustand) -> Result<Regelwerk, Fehler> {
     Regelordner::neu(&betrachter(zustand)?.0)?.lies()
+}
+
+/// Die Regeln, nach denen dieser Charakter rechnet: die Grundregeln, darüber
+/// die eigenen Regeln seiner Kampagne (0.6.12). Bei der Spielleitung liegen
+/// sie im Ordner der Kampagne, bei Spielern in dem, was beigelegt ist.
+pub(crate) fn regeln_fuer(zustand: &Zustand, bogen: &Bogen) -> Result<Regelwerk, Fehler> {
+    let r = regeln(zustand)?;
+    if bogen.kampagnen.is_empty() {
+        return Ok(r);
+    }
+    Ok(kaiserreich_kern::kampagne::Schichten::neu(&betrachter(zustand)?.0, &r).regeln(&r, bogen))
 }
 
 fn gibt_es_nicht() -> Fehler {
     Fehler::Regelwerk { grund: "Diesen Charakter gibt es nicht.".into() }
 }
 
-fn kennung(id: &str) -> Result<Kennung, Fehler> {
+pub(crate) fn kennung(id: &str) -> Result<Kennung, Fehler> {
     Kennung::parse(id).map_err(|_| gibt_es_nicht())
 }
 
-fn oeffne(zustand: &Zustand, bogen: Bogen) -> Result<Offen, Fehler> {
-    let r = regeln(zustand)?;
+pub(crate) fn oeffne(zustand: &Zustand, bogen: Bogen) -> Result<Offen, Fehler> {
+    let r = regeln_fuer(zustand, &bogen)?;
     let rechnung = rechner::rechne(&r, &bogen);
     Ok(Offen { kampf: kampf::kampf(&r, &bogen, &rechnung), bogen, rechnung })
 }
@@ -136,14 +159,15 @@ fn schreibend<T>(zustand: &Zustand, tu: impl FnOnce(&Platz, Schreiber) -> Result
     Ok(aus)
 }
 
-fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
+pub(crate) fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
     let von = |b: &Bogen, art: &str| b.wahl.iter().find(|w| w.art == art).map(|w| if w.vorlage.is_empty() { format!("={}", w.name) } else { w.vorlage.clone() }).unwrap_or_default();
     let platz = platz(zustand)?;
     let mut aus: Vec<Karteikarte> = platz
         .ordner
         .alle()
         .into_iter()
-        .filter(|g| g.ergebnis.as_ref().map_or(platz.konto.is_none(), |b| platz.darf(b)))
+        // Das Profil eines Spielers ist ein Bogen, aber kein Charakter (0.6.13).
+        .filter(|g| g.ergebnis.as_ref().map_or(platz.konto.is_none(), |b| platz.darf(b) && b.art != kaiserreich_kern::spielerwelt::PROFIL))
         .map(|g| match g.ergebnis {
             Ok(b) => Karteikarte {
                 id: b.id.to_string(),
@@ -151,11 +175,14 @@ fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
                 bild: b.bild.clone(),
                 level: b.aufstiege.iter().map(|a| a.level).max().unwrap_or(0),
                 volk: von(&b, "volk"),
+                klasse: von(&b, "klasse"),
                 unterklasse: von(&b, "unterklasse"),
                 geaendert: b.geaendert(),
+                zustand: b.zustand.clone(),
                 offen: b.pruefliste.len(),
                 artikel: b.seiten.iter().find(|s| s.art == "artikel" && s.felder.contains_key("Eigener Artikel")).map(|s| s.ziel.clone()).unwrap_or_default(),
                 besitzer: b.besitzer,
+                kampagnen: b.kampagnen,
                 name: b.name,
                 problem: None,
             },
@@ -166,10 +193,13 @@ fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
                 bild: String::new(),
                 level: 0,
                 volk: String::new(),
+                klasse: String::new(),
                 unterklasse: String::new(),
                 artikel: String::new(),
                 besitzer: String::new(),
                 geaendert: 0,
+                zustand: String::new(),
+                kampagnen: Vec::new(),
                 offen: 0,
                 problem: Some(e.to_string()),
             },
@@ -200,16 +230,35 @@ fn lege_alten_an(zustand: &Zustand, bogen: Bogen) -> Result<Offen, Fehler> {
 
 /// Was das Konto, dem ein Bogen gehört, im Wiki sieht. `None`, wenn hier
 /// keine Spielleitung sitzt oder der Bogen keinem Spieler gehört.
-fn sicht_von<'a>(zustand: &'a Zustand, besitzer: &str) -> Option<impl Fn(&str) -> bool + use<'a>> {
+pub(crate) fn sicht_von<'a>(zustand: &'a Zustand, besitzer: &str) -> Option<impl Fn(&str) -> bool + use<'a>> {
     let daten = als_spielleitung(zustand).ok()?;
     let k = daten.kontenstand(crate::geraet::jetzt()).ok()?.konten.into_iter().find(|k| k.kennung.als_str() == besitzer)?;
     let wer = Betrachter::Spieler { konto: k.kennung, gruppen: k.gruppen };
     Some(move |artikel: &str| crate::bogenreisen::sieht(zustand, &wer, artikel))
 }
 
+#[cfg(test)]
+pub(crate) fn speichere_fuer_test(zustand: &Zustand, gelesen: &Bogen, neu: &Bogen) -> Result<(), Fehler> {
+    speichere(zustand, gelesen, neu).map(|_| ())
+}
+
 fn speichere(zustand: &Zustand, gelesen: &Bogen, neu: &Bogen) -> Result<Offen, Fehler> {
     // Übernommene Werte wachsen bei einem Aufstieg um das, was er bringt.
-    let r = regeln(zustand)?;
+    let r = regeln_fuer(zustand, neu)?;
+    // Über das freigegebene Level hinaus steigt bei einem Spieler niemand auf (0.6.12).
+    let hoechstes = |b: &Bogen| b.aufstiege.iter().map(|a| a.level).max().unwrap_or(0);
+    // Verglichen wird mit dem, was gespeichert ist, nicht mit dem, was das
+    // Fenster dafür ausgibt (0.6.13).
+    let (daten, konto) = betrachter(zustand)?;
+    let da = if konto.is_some() { Bogenordner::neu(&daten)?.lies(&neu.id).ok() } else { None };
+    let bisher = da.as_ref().map_or(0, &hoechstes);
+    if konto.is_some() && hoechstes(neu) > bisher {
+        let grund = regeln(zustand)?;
+        let grenze = kaiserreich_kern::kampagne::beigelegt(&grund).iter().filter(|s| da.as_ref().map_or(&neu.kampagnen, |d| &d.kampagnen).iter().any(|k| k.split('/').next() == Some(s.id.as_str()))).map(|s| s.level_bis).find(|g| *g > 0);
+        if let Some(g) = grenze.filter(|g| hoechstes(neu) > *g) {
+            return Err(Fehler::Regelwerk { grund: format!("Die Spielleitung hat in dieser Kampagne bisher Level {g} freigegeben.") });
+        }
+    }
     let neu = &altbogen::fuehre_mit(&r, gelesen, neu);
     let sieht = sicht_von(zustand, &gelesen.besitzer);
     let b = schreibend(zustand, |p, s| {
@@ -219,8 +268,10 @@ fn speichere(zustand: &Zustand, gelesen: &Bogen, neu: &Bogen) -> Result<Offen, F
         }
         // Wem er gehört, ändert nur `haenge_um`, nicht das Fenster.
         let da = p.lies(&neu.id)?;
-        let mut neu = Bogen { besitzer: da.besitzer.clone(), ..neu.clone() };
-        let gelesen = Bogen { besitzer: da.besitzer.clone(), ..gelesen.clone() };
+        // Ob er gefallen ist und ob eine Blume liegt, hat eigene Wege (0.6.13),
+        // ebenso, was auf Blättern der Kampagne steht (0.6.17).
+        let fest = |b: &Bogen| Bogen { besitzer: da.besitzer.clone(), zustand: da.zustand.clone(), blume: da.blume, profil: da.profil.clone(), blattnotizen: da.blattnotizen.clone(), ..b.clone() };
+        let (mut neu, gelesen) = (fest(neu), fest(gelesen));
         if p.konto.is_none() {
             bogenreise::gib_frei(&r, Some(&gelesen), &mut neu);
             bogenreise::merke_leitung(Some(&gelesen), &mut neu);
@@ -248,15 +299,25 @@ fn haenge_um(zustand: &Zustand, id: &str, besitzer: &str) -> Result<Offen, Fehle
         }
         let da = p.lies(&id)?;
         let mut neu = Bogen { besitzer: besitzer.into(), ..da.clone() };
+        // Was der eine verdeckt entschied, liest der andere nicht (0.6.14).
+        if da.besitzer != besitzer {
+            (neu.abgaben, neu.antraege) = (vec![], vec![]);
+            // Auch nicht, was er auf Blätter der Kampagne schrieb (0.6.17).
+            neu.blattnotizen.clear();
+            neu.ersetzt.retain(|e| !e.ort.starts_with("blattnotizen/"));
+        }
         bogenreise::gib_frei(&r, Some(&da), &mut neu);
         bogenreise::merke_leitung(Some(&da), &mut neu);
-        p.ordner.speichere(Some(&da), &neu, s)
+        let neu = p.ordner.speichere(Some(&da), &neu, s)?;
+        // Sein Grab zieht mit um (0.6.13).
+        kaiserreich_kern::spielerwelt::Weltordner::neu(p.ordner.daten())?.haenge_um(&id, besitzer, s)?;
+        Ok(neu)
     })?;
     oeffne(zustand, b)
 }
 
 fn vorschau(zustand: &Zustand, bogen: &Bogen, level: u32) -> Result<Aufstiegsvorschau, Fehler> {
-    let r = regeln(zustand)?;
+    let r = regeln_fuer(zustand, bogen)?;
     let bogen = match platz(zustand)?.lies(&bogen.id) {
         Ok(da) => altbogen::fuehre_mit(&r, &da, bogen),
         Err(_) => bogen.clone(),
@@ -313,7 +374,7 @@ fn setze_bild(zustand: &Zustand, id: &str, gegenstand: Option<&str>, roh: &[u8])
     oeffne(zustand, b)
 }
 
-fn bild(zustand: &Zustand, id: &str, name: &str) -> Result<Option<String>, Fehler> {
+pub(crate) fn bild(zustand: &Zustand, id: &str, name: &str) -> Result<Option<String>, Fehler> {
     let (platz, id) = (platz(zustand)?, kennung(id)?);
     platz.lies(&id)?;
     let Some(pfad) = platz.ordner.bildpfad(&id, name) else { return Ok(None) };
@@ -391,7 +452,7 @@ pub(crate) struct Levelschau {
 #[tauri::command]
 pub(crate) async fn bogen_bei_level(app: AppHandle, bogen: Bogen, level: u32, vorrat: String) -> Result<Levelschau, Fehler> {
     nebenher(app, move |_, z| {
-        let r = regeln(z)?;
+        let r = regeln_fuer(z, &bogen)?;
         let (b, geschaetzt) = kampf::bei_level(&r, &bogen, level.min(100), &vorrat);
         Ok(Levelschau { rechnung: rechner::rechne(&r, &b), geschaetzt, nebenklasse: kampf::angebot(&r, &b, level).nebenklasse })
     })
@@ -429,6 +490,7 @@ pub(crate) async fn bogen_bild_waehlen(app: AppHandle, id: String, gegenstand: O
         if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > GROESSTES_BILD) {
             return Err(Fehler::Regelwerk { grund: "Das Bild ist zu groß (mehr als 40 MB).".into() });
         }
+        crate::ansicht::darf_aendern(z)?;
         setze_bild(z, &id, gegenstand.as_deref(), &ablage::lies_bytes(&pfad)?).map(Some)
     })
     .await
@@ -442,7 +504,11 @@ pub(crate) async fn bogen_bild(app: AppHandle, id: String, name: String) -> Resu
 
 #[tauri::command]
 pub(crate) async fn bogen_pruefen(app: AppHandle, id: String) -> Result<Bericht, Fehler> {
-    nebenher(app, move |_, z| Ok(bogenpruefung::pruefe(&regeln(z)?, &platz(z)?.lies(&kennung(&id)?)?))).await
+    nebenher(app, move |_, z| {
+        let bogen = platz(z)?.lies(&kennung(&id)?)?;
+        Ok(bogenpruefung::pruefe(&regeln_fuer(z, &bogen)?, &bogen))
+    })
+    .await
 }
 
 /// Rechnet einen Aufstieg vor. Gespeichert wird dabei nichts.

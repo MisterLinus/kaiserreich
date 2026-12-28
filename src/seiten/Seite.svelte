@@ -3,7 +3,7 @@
   // bekommen mehr Breite als die übrigen.
   import { setContext, untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import { ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
+  import { VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, AKTEN, KAMPAGNEN, SPIELER, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import Artikelseite from "./Artikelseite.svelte";
@@ -33,11 +33,22 @@
   import Kategorieseite from "./Kategorieseite.svelte";
   import Papierkorb from "./Papierkorb.svelte";
   import Regelprobe from "./Regelprobe.svelte";
+  import Vergleichsseite from "./Vergleichsseite.svelte";
   import Regelseite from "./Regelseite.svelte";
   import Regelverwaltung from "./Regelverwaltung.svelte";
   import Abarbeitungsliste from "./Abarbeitungsliste.svelte";
   import Charaktere from "./Charaktere.svelte";
   import Bogenseite from "./Bogenseite.svelte";
+  import Kampagnen from "./Kampagnen.svelte";
+  import Kampagnenseite from "./Kampagnenseite.svelte";
+  import Blogseite from "./Blogseite.svelte";
+  import Akten from "./Akten.svelte";
+  import Festseite from "./Festseite.svelte";
+  import Friedhofseite from "./Friedhofseite.svelte";
+  import Gedenkseite from "./Gedenkseite.svelte";
+  import Profilseite from "./Profilseite.svelte";
+  import Spielerseite from "./Spielerseite.svelte";
+  import Tischseite from "./Tischseite.svelte";
   import Spielerregeln from "./Spielerregeln.svelte";
   import Regelstandhinweis from "../ansichten/bogen/Regelstandhinweis.svelte";
   import Bogenassistent from "./Bogenassistent.svelte";
@@ -55,11 +66,15 @@
   const z = holeZustand();
   const wiki = $derived(leseWikiseite(seite));
   const bogen = $derived(leseBogenseite(seite));
+  const kampagne = $derived(leseKampagnenseite(seite));
+  const weltseite = $derived(leseWeltseite(seite));
+  const tisch = $derived(leseTischseite(seite));
+  const blog = $derived(leseBlogseite(seite));
   // Das Weltjahr steht über den Seiten, die den Stand der Welt zeigen.
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(bogen?.art === "bogen" ? "bogen" : seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || seite === UPDATE || istPenPaper(seite) || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
+  const breite = $derived(bogen?.art === "bogen" || weltseite?.art === "profil" ? "bogen" : seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || seite === UPDATE || istPenPaper(seite) || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -78,7 +93,7 @@
     <Updateseite />
   {:else if istPenPaper(seite) && z.darfPenPaper && (z.darfRegeln || !istRegelseite(seite))}
     {#if z.darfRegeln}<Regelstandhinweis {seite} />{/if}
-    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
+    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === VERGLEICH}<Vergleichsseite />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if seite === KAMPAGNEN}<Kampagnen />{:else if seite === SPIELER}<Spielerseite />{:else if seite === AKTEN}<Akten />{:else if weltseite}{#key seite}{#if weltseite.art === "profil"}<Profilseite konto={weltseite.id} />{:else if weltseite.art === "friedhof"}<Friedhofseite konto={weltseite.id} />{:else if weltseite.art === "gedenken"}<Gedenkseite konto={weltseite.id} grab={weltseite.fassung} />{:else}<Festseite bogen={weltseite.id} fassung={weltseite.fassung} datei={weltseite.datei} />{/if}{/key}{:else if kampagne}{#key kampagne}<Kampagnenseite id={kampagne} />{/key}{:else if tisch && z.darfRegeln}{#key seite}<Tischseite kampagne={tisch.kampagne} sitzung={tisch.id} />{/key}{:else if blog}{#key seite}<Blogseite kampagne={blog.kampagne} blog={blog.id} />{/key}{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
   {:else if seite === TESTANSICHT}
     <Testansicht />
   {:else if seite === GROSSE_LESEECKE}
@@ -130,7 +145,12 @@
   {:else if wiki?.art === "suche"}
     <Suchseite bereich={wiki.bereich} anfangstext={wiki.text} />
   {:else}
-    <Hinweis art="warnung">Diese Seite gibt es nicht (mehr).</Hinweis>
+    {#if z.schutz?.ansicht}
+      <!-- Bis die Regeln da sind, weiß die App nicht, ob es „Pen & Paper“ dort gibt (0.6.13). -->
+      <Hinweis art="info">Diese Seite hat der Spieler nicht, als den du gerade schaust. „Zurück zur Spielleitung“ steht oben.</Hinweis>
+    {:else}
+      <Hinweis art="warnung">Diese Seite gibt es nicht (mehr).</Hinweis>
+    {/if}
   {/if}
 </div>
 
@@ -143,10 +163,13 @@
     flex-direction: column;
     gap: var(--abstand-5);
   }
+  /* Breite Seiten nehmen das ganze Fenster: Freier Platz zeigt mehr, statt
+     als Rand leer zu bleiben (0.6.11). Wie breit Text und Formulare werden,
+     regelt jede Seite selbst. */
   .seite.breit {
-    max-width: 72rem;
+    max-width: none;
   }
-  /* Der Bogen füllt das Fenster, damit er ohne Rollen hineinpasst. */
+  /* Bogen und Profil füllen das Fenster, damit alles ohne Rollen hineinpasst. */
   .seite.bogen {
     box-sizing: border-box;
     max-width: none;
@@ -159,6 +182,6 @@
     }
   }
   .seite.foliant {
-    max-width: 104rem;
+    max-width: none;
   }
 </style>

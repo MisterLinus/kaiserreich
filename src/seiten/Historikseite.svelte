@@ -353,7 +353,7 @@
         if (!fehler && baum) nachher = $state.snapshot(baum.roh) as Historikbaum;
       });
     } catch (f) {
-      if (gilt()) z.melde(`Der Historikbaum ließ sich nicht ändern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Der Historikbaum ließ sich nicht ändern: ${fehlertext(f)}`, null, "fehler");
       await lade();
     }
   }
@@ -555,7 +555,7 @@
       });
       z.melde(`„${f.titel}“ hat jetzt die Zeit des Balkens. Strg+Z nimmt das zurück.`);
     } catch (e) {
-      z.melde(`Die Zeit von „${f.titel}“ ließ sich nicht ändern: ${fehlertext(e)}`);
+      z.melde(`Die Zeit von „${f.titel}“ ließ sich nicht ändern: ${fehlertext(e)}`, null, "fehler");
     }
   }
 
@@ -590,7 +590,7 @@
       await aendereBalken(`„${a.titel}“ verknüpft`, mitAngaben(b.id, { artikel: a.kennung, ...(springt ? { von: vom.von, bis: vom.bis ?? null } : {}) }));
       if (springt) (zeige(vom.von!, vom.bis ?? null), (frisch = null));
     } catch (f) {
-      z.melde(fehlertext(f));
+      z.melde(fehlertext(f), null, "fehler");
     }
   }
 
@@ -1115,7 +1115,6 @@
   }
   /* Das Buch liegt fest: Kachel unten, Rahmen oben, dazwischen Jahre und Balken. */
   .buch {
-    --falz: linear-gradient(90deg, transparent calc(50% - 45px), var(--buch-falz) 50%, transparent calc(50% + 45px));
     --dicke: 0.5;
     --seite: 52px;
     --kopf: 17px;
@@ -1126,7 +1125,6 @@
     overflow: hidden;
     border-radius: var(--ecke-1);
     background:
-      var(--falz),
       var(--buchseite) 0 0 / 512px var(--buchgrund);
     box-shadow: var(--schatten-2);
   }
@@ -1235,7 +1233,6 @@
     overflow: hidden;
     height: var(--achse);
     background:
-      var(--falz),
       var(--buchseite) calc(-1 * var(--seite)) calc(-1 * var(--kopf)) / 512px var(--buchgrund);
     cursor: grab;
   }

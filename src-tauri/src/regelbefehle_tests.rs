@@ -74,6 +74,8 @@ fn spieler_und_abgemeldete_kommen_nicht_heran() {
         assert!(matches!(speichere(z, &Entwurf::default()), Err(Fehler::NurSpielleitung)));
         assert!(matches!(uebernimm(z, &garten(), ""), Err(Fehler::NurSpielleitung)));
         assert!(matches!(probe(z, &Figurwahl::default(), None), Err(Fehler::NurSpielleitung)));
+        assert!(matches!(muster(z, &[Figurwahl::default()], None, None), Err(Fehler::NurSpielleitung)));
+        assert!(matches!(vergleiche(z, &[]), Err(Fehler::NurSpielleitung)));
     };
     *sperre(&z.betrachter) = Betrachter::Spieler { konto: Kennung::neu(), gruppen: vec![] };
     zu(&z);

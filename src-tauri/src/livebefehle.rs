@@ -23,6 +23,8 @@ use crate::{Zustand, melde, rollen, sperre};
 
 /// So lange nach der letzten Änderung wird gesendet.
 const WARTEN: Duration = Duration::from_secs(30);
+/// Dasselbe, wenn die Spieler sofort Bescheid bekommen (0.6.10).
+const WARTEN_LIVE: Duration = Duration::from_secs(2);
 /// Spätestens so lange nach der ersten noch nicht gesendeten Änderung.
 const HOECHSTENS: Duration = Duration::from_secs(180);
 /// Klappte das Senden nicht, so lange bis zum nächsten Versuch.
@@ -110,6 +112,7 @@ const NUR_LESEND: &[&str] = &[
     "wiki_zusammenfuehren_vorschau",
     "wiki_bild_waehlen",
     "wiki_entwurf",
+    "wiki_entwurf_proben",
     "wiki_familien_pruefen",
     "wiki_formular",
     "wiki_freigaben_fuer",
@@ -155,6 +158,7 @@ const AENDERND: &[&str] = &[
 
 /// Merkt ein Senden vor: eine halbe Minute nach dieser Änderung.
 pub(crate) fn vormerken(zustand: &Zustand) {
+    crate::geraetebefehle::eile(zustand);
     let mut l = sperre(&zustand.live);
     let jetzt = Instant::now();
     l.letzte = Some(jetzt);
@@ -239,12 +243,12 @@ pub(crate) fn nach_dem_senden(
 }
 
 /// Ist es Zeit zu senden?
-fn faellig(l: &Livelage, jetzt: Instant) -> bool {
+fn faellig(l: &Livelage, jetzt: Instant, warten: Duration) -> bool {
     let Some(letzte) = l.letzte else { return false };
     if l.nicht_vor.is_some_and(|n| jetzt < n) {
         return false;
     }
-    jetzt.duration_since(letzte) >= WARTEN
+    jetzt.duration_since(letzte) >= warten
         || l.erste.is_some_and(|e| jetzt.duration_since(e) >= HOECHSTENS)
 }
 
@@ -252,7 +256,7 @@ fn faellig(l: &Livelage, jetzt: Instant) -> bool {
 pub(crate) fn starte_sender(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(500));
             let zustand = app.state::<Zustand>();
             if zustand.endet.load(Ordering::Relaxed) {
                 return;
@@ -276,7 +280,7 @@ pub(crate) fn starte_sender(app: AppHandle) {
                     }
                 }
                 l.angemeldet = angemeldet;
-                let los = angemeldet && !l.sendet && faellig(&l, jetzt);
+                let los = angemeldet && !l.sendet && faellig(&l, jetzt, if zustand.wecker.ist_live() { WARTEN_LIVE } else { WARTEN });
                 if los {
                     l.sendet = true;
                 }
@@ -380,6 +384,19 @@ pub(crate) fn statistikkacheln_setzen(
     Ok(neu)
 }
 
+/// Die gespeicherten Anordnungen für Charakterbögen (0.6.11). Sie gehören dem
+/// Konto und reisen mit der persönlichen Cloud.
+#[tauri::command]
+pub(crate) fn bogenplaetze_setzen(
+    fenster: WebviewWindow,
+    zustand: State<'_, Zustand>,
+    plaetze: Vec<kaiserreich_kern::einstellungen::Bogenplatz>,
+) -> Result<kaiserreich_kern::einstellungen::Allgemein, Fehler> {
+    let neu = zustand.aendere(|e| e.allgemein.bogenplaetze = plaetze)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,19 +405,19 @@ mod tests {
     fn gesendet_wird_eine_halbe_minute_nach_der_letzten_aenderung() {
         let t0 = Instant::now();
         let mut l = Livelage::default();
-        assert!(!faellig(&l, t0), "ohne Änderung nie");
+        assert!(!faellig(&l, t0, WARTEN), "ohne Änderung nie");
         l.erste = Some(t0);
         l.letzte = Some(t0);
-        assert!(!faellig(&l, t0 + Duration::from_secs(29)));
-        assert!(faellig(&l, t0 + Duration::from_secs(30)));
+        assert!(!faellig(&l, t0 + Duration::from_secs(29), WARTEN));
+        assert!(faellig(&l, t0 + Duration::from_secs(30), WARTEN));
         // Wer weiterarbeitet, schiebt es hinaus, aber höchstens drei Minuten.
         l.letzte = Some(t0 + Duration::from_secs(170));
-        assert!(!faellig(&l, t0 + Duration::from_secs(179)));
-        assert!(faellig(&l, t0 + Duration::from_secs(180)));
+        assert!(!faellig(&l, t0 + Duration::from_secs(179), WARTEN));
+        assert!(faellig(&l, t0 + Duration::from_secs(180), WARTEN));
         // Nach einem Fehlschlag erst nach zwei Minuten wieder.
         l.nicht_vor = Some(t0 + Duration::from_secs(300));
-        assert!(!faellig(&l, t0 + Duration::from_secs(299)));
-        assert!(faellig(&l, t0 + Duration::from_secs(300)));
+        assert!(!faellig(&l, t0 + Duration::from_secs(299), WARTEN));
+        assert!(faellig(&l, t0 + Duration::from_secs(300), WARTEN));
     }
 
     #[test]
@@ -413,8 +430,8 @@ mod tests {
         // Zehn Sekunden nach Beginn des Sendens wird gespeichert.
         (l.letzte, l.erste) = (Some(t0 + s(40)), Some(t0));
         l.erledigt_bis(t0 + s(30));
-        assert!(!faellig(&l, t0 + s(69)));
-        assert!(faellig(&l, t0 + s(70)), "eine halbe Minute nach der Änderung");
+        assert!(!faellig(&l, t0 + s(69), WARTEN));
+        assert!(faellig(&l, t0 + s(70), WARTEN), "eine halbe Minute nach der Änderung");
     }
 
     #[test]

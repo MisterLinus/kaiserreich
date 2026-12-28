@@ -51,7 +51,7 @@
 </script>
 
 <h2>Rechenprobe</h2>
-<p class="leise">Eine erfundene Figur mit je 2 gekauften Punkten in jedem Grundwert, 3 Punkten in jeder Probe und mittleren Würfen. Gespeichert wird nichts.</p>
+<p class="leise">Eine erfundene Figur mit je 2 gekauften Punkten in jedem Grundwert, 3 Punkten in jeder Probe und Durchschnittswürfen. Gespeichert wird nichts.</p>
 {#if buch.fehler || fehler}<Hinweis art="fehler">{buch.fehler ?? fehler}</Hinweis>{/if}
 {#if buch.stand && !buch.eintraege.length}
   <Hinweis ruhig>Hier stehen noch keine Regeln.</Hinweis>

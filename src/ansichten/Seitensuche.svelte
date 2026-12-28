@@ -8,7 +8,7 @@
   import { onDestroy, untrack } from "svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
-  import { bleibende, einheiten, sucheAufSeite, type Seitentreffer } from "../lib/seitensuche";
+  import { bleibende, einheiten, rolleZuStelle, sucheAufSeite, type Seitentreffer } from "../lib/seitensuche";
 
   let { wurzel, ruf, onschliessen }: { wurzel: () => HTMLElement | null; ruf: number; onschliessen: () => void } = $props();
 
@@ -74,8 +74,7 @@
   function zeigeJetzt() {
     const t = treffer[jetzt];
     if (!t) return;
-    const ziel = t.range.startContainer.parentElement ?? t.einheit;
-    ziel.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    rolleZuStelle(t);
   }
 
   function springe(um: 1 | -1) {

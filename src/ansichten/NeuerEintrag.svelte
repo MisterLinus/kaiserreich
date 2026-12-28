@@ -1,7 +1,8 @@
 <script lang="ts">
   // „Neuen Eintrag anlegen“ in der Seitenleiste: Titel, Kategorie und
   // Unter-Kategorie, dann öffnet sich der neue Artikel im Editor.
-  // Rückgängig legt ihn in den Papierkorb.
+  // Rückgängig legt ihn in den Papierkorb. Auf einer Kategorieseite steht
+  // derselbe Weg als Knopf, mit Kategorie und Unter-Kategorie schon gewählt (0.6.16).
   import { untrack } from "svelte";
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -9,7 +10,7 @@
   import { bearbeitungsseite, leseWikiseite, ladeUebersicht, stosseLesenAn } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { bereich, kategorien }: { bereich: string; kategorien: Kategorieinfo[] } = $props();
+  let { bereich, kategorien, hier: fest }: { bereich: string; kategorien: Kategorieinfo[]; hier?: { kategorie: string; unter?: string | null; name: string } } = $props();
   const z = holeZustand();
   const id = `neu-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -18,12 +19,13 @@
   let typ = $state("");
   let unter = $state("");
   let fehler = $state<string | null>(null);
+  let laeuft = $state(false);
   let feld = $state<HTMLInputElement | null>(null);
 
   function oeffne() {
     // Steht vorn eine Kategorie, wird der neue Artikel dort angelegt.
     const seite = leseWikiseite(z.flaeche.aktiveSeite);
-    const hier = seite?.art === "kategorie" ? seite : null;
+    const hier = fest ?? (seite?.art === "kategorie" ? seite : null);
     typ = hier?.kategorie ?? kategorien[0]?.kennung ?? "";
     unter = hier?.unter ?? "";
     titel = "";
@@ -34,7 +36,7 @@
 
   // Über das Tastenkürzel (0.5.7).
   $effect(() => {
-    if (!z.neuWunsch) return;
+    if (fest || !z.neuWunsch) return;
     z.neuWunsch = false;
     if (!untrack(() => offen)) oeffne();
   });
@@ -43,7 +45,9 @@
 
   async function lege(e: SubmitEvent) {
     e.preventDefault();
-    if (!titel.trim() || !typ) return;
+    // Ein Doppelklick darf nicht zwei Artikel anlegen.
+    if (!titel.trim() || !typ || laeuft) return;
+    laeuft = true;
     try {
       const name = titel.trim();
       const kennung = await legeArtikelAn(bereich, name, typ, unter.trim() || null);
@@ -67,12 +71,14 @@
       z.flaeche.zeige(bearbeitungsseite(bereich, kennung));
     } catch (f) {
       fehler = fehlertext(f);
+    } finally {
+      laeuft = false;
     }
   }
 </script>
 
 {#if !offen}
-  <button type="button" class="anlegen" onclick={oeffne}><Zeichen name="plus" /> Neuen Eintrag anlegen</button>
+  {#if fest}<Knopf art="neben" onclick={oeffne}><Zeichen name="plus" /> Neuer Artikel in „{fest.name}“</Knopf>{:else}<button type="button" class="anlegen" onclick={oeffne}><Zeichen name="plus" /> Neuen Eintrag anlegen</button>{/if}
 {:else}
   <!-- Esc schließt das Formular, egal in welchem Feld man steht. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -100,7 +106,7 @@
     </label>
     {#if fehler}<p class="fehler" role="alert">{fehler}</p>{/if}
     <div class="knoepfe">
-      <Knopf art="haupt" type="submit" disabled={!titel.trim() || !typ}>Anlegen</Knopf>
+      <Knopf art="haupt" type="submit" disabled={!titel.trim() || !typ || laeuft}>Anlegen</Knopf>
       <Knopf art="still" onclick={() => (offen = false)}>Abbrechen</Knopf>
     </div>
   </form>

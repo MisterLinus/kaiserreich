@@ -4,12 +4,14 @@
   // sagen `REITER` und `ALLES`, oder seit 0.6.7 die eigene Anordnung am Bogen.
   import { untrack } from "svelte";
   import Anordnung from "../ansichten/bogen/Anordnung.svelte";
+  import Formeln from "../ansichten/bogen/Formeln.svelte";
   import Aufstiegsfenster from "../ansichten/bogen/Aufstiegsfenster.svelte";
   import Bildnis from "../ansichten/bogen/Bildnis.svelte";
   import Bogenblock from "../ansichten/bogen/Bogenblock.svelte";
   import Darstellung from "../ansichten/bogen/Darstellung.svelte";
   import Fenster from "../ansichten/bogen/Fenster.svelte";
   import Besonderheiten from "../ansichten/bogen/Besonderheiten.svelte";
+  import GeuebteWaffen from "../ansichten/bogen/GeuebteWaffen.svelte";
   import Herkunftsfenster from "../ansichten/bogen/Herkunftsfenster.svelte";
   import Inventar from "../ansichten/bogen/Inventar.svelte";
   import Kachelinhalt from "../ansichten/bogen/kacheln/Kachelinhalt.svelte";
@@ -44,6 +46,9 @@
   import { ABARBEITUNG, assistentseite, CHARAKTERE } from "../lib/seiten";
   import { blick } from "../lib/wertblick.svelte";
   import { stilklasse } from "../lib/bogenstil";
+  import { kampagnen } from "../lib/kampagnen.svelte";
+  import { istWerkzeug, werkzeugeVon } from "../lib/werkzeugkacheln";
+  import Standfenster from "../ansichten/bogen/Standfenster.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { id }: { id: string } = $props();
@@ -67,6 +72,7 @@
   const r = $derived(blatt.rechnung);
   /** Der Bogen steht so, wie es an ihm selbst festgelegt ist, oder wird gerade angepasst. */
   let richtet = $state(false);
+  let standOffen = $state(false);
   let sucht = $state(false);
   let benennt = $state<{ id: string; titel: string } | null>(null);
   const TITEL: Record<Block, string> = { proben: "Proben", kampf: "Kampf", zauber: "Zauber und eigene Kampfkünste", inventar: "Inventar", eigenschaften: "Eigenschaften und Skills", besonderheiten: "Besonderheiten", ordner: "Ordner und Notizen", verlauf: "Verlauf", kacheln: "Kacheln und Begleiter" };
@@ -84,7 +90,9 @@
     if (b) bogenordner.melde(b, z.darfRegeln);
   });
   const eigen = $derived(richtet || (!!b && eigeneAnordnung(b)));
-  const kachelliste = $derived(b ? kacheln(b) : []);
+  const werkzeuge = $derived(b ? werkzeugeVon(b, kampagnen.stand) : []);
+  const kachelliste = $derived(b ? kacheln(b).filter((p) => !istWerkzeug(p.id) || werkzeuge.some((w) => w.id === p.id)) : []);
+  $effect(() => kampagnen.oeffne());
   // Ohne Kacheln steht in den Ansichten ohne Reiter kein leerer Block dafür.
   const alles = $derived<Block[]>(kachelliste.length ? [...ALLES, "kacheln"] : ALLES);
   const bloecke = $derived(wie.ansicht !== "reiter" ? alles : (REITER.find((x) => x.id === reiter) ?? REITER[0]).bloecke);
@@ -109,13 +117,13 @@
   const staende = $derived((blatt.offen?.kampf.staende ?? []).filter((s) => s.hoechstens || s.id === "leben" || s.id === "mana"));
   const zaehler = $derived([{ id: "schild", name: "Schildpunkte" }, ...staende.map((s) => ({ id: s.id, name: s.name }))]);
   const vorratsplatz = $derived(b ? plaetze(b).find((p) => p.id === "vorrat") : undefined);
-  const kacheltitel = (k: string) => SICHTEN.find((s) => s.id === k)?.titel ?? (seiteVon(b!, k)?.titel || "Ohne Titel");
+  const kacheltitel = (k: string) => SICHTEN.find((s) => s.id === k)?.titel ?? (istWerkzeug(k) ? werkzeuge.find((w) => w.id === k)?.werkzeug.name || "Werkzeug" : seiteVon(b!, k)?.titel || "Ohne Titel");
   /** Was Schlaf zurückbringt, steht gleich unter dem Vorrat (0.6.4). */
   const schlaf = (vorrat: string) => werte("vorrat").find((w) => w.id === `schlaf:${vorrat}` && w.zahl);
   const einheit = (w: Wert) => buch.finde(w.id)?.felder?.Einheit ?? "";
 
   const ARTEN = [["volk", "Volk"], ["unterklasse", "Klasse"], ["nebenunterklasse", "Nebenklasse"], ["herkunft", "Herkunft"], ["eigenschaft", "Eigenschaft"], ["skill", "Skill"], ["geuebt", "Geübte Waffe"], ["kampfkunst", "Kampfkunst"], ["element", "Element"]] as const;
-  const merkmale = $derived(ARTEN.flatMap(([art, titel]) => (b?.wahl ?? []).filter((w) => w.art === art).map((w) => ({ art: titel, id: w.vorlage || w.id, name: w.vorlage ? nameVon(w.vorlage, buch.finde) : (w.name ?? ""), eintrag: w.vorlage ? buch.finde(w.vorlage) : undefined }))));
+  const merkmale = $derived(ARTEN.flatMap(([art, titel]) => (b?.wahl ?? []).filter((w) => w.art === art).map((w) => ({ art: titel, id: w.id, name: (w.vorlage ? nameVon(w.vorlage, buch.finde) : (w.name ?? "")) + (w.entfallen ? " (gilt nicht mehr)" : ""), eintrag: w.vorlage ? buch.finde(w.vorlage) : undefined }))));
   // Schilde wechselt man mitten im Kampf (0.6.4). Was das kostet, sagen die Regeln.
   const schilde = $derived((b?.gegenstaende ?? []).filter((g) => g.art === "schild"));
   const schildkosten = $derived((buch.finde("regel-schildwechsel")?.aktionsarten ?? []).map(aktionsart).join(", "));
@@ -185,7 +193,7 @@
       <li><button type="button" use:blick={{ wert: w }} onclick={() => (gezeigt = w.id)} aria-label={`${w.name}: ${w.zahl}. Herkunft zeigen`}><span>{w.name}</span><strong>{w.zahl} {einheit(w)}</strong></button></li>
     {/each}
   </ul>
-  {#if r!.merkmale.length}<p class="merkmale">{#each r!.merkmale as m, i (m.name)}{i ? ", " : ""}<span title={m.quellen.join(", ")}>{m.name}</span>{/each}</p>{/if}
+  {#if r!.merkmale.length}<p class="merkmale">{#each r!.merkmale as m, i (m.name)}{i ? ", " : ""}<span title={m.quellen.join(", ")}>{m.name}{m.quellen.length > 1 ? ` (${m.quellen.length}×)` : ""}</span>{/each}</p>{/if}
 {/snippet}
 
 {#snippet blockinhalt(block: Block, dicht: boolean)}
@@ -206,6 +214,8 @@
     {:else}<p class="leise">Noch nichts gewählt.</p>{/each}
   {:else if block === "besonderheiten"}
     <Besonderheiten {blatt} />
+    <GeuebteWaffen {blatt} />
+    <Formeln {blatt} />
   {:else if block === "ordner"}
     <Mappenblock {blatt} />
   {:else if block === "verlauf"}
@@ -255,6 +265,7 @@
         <Knopf onclick={() => (fensterart = "pruefen")}>Prüfen</Knopf>
         <Knopf onclick={() => (fensterart = "regeln")}>Spielregeln</Knopf>
         {#if z.darfRegeln}<Knopf title="Gibt dem Charakter etwas aus den Regeln, auch gegen die Regeln" onclick={() => (fensterart = "vonhand")}>Von Hand geben</Knopf>{/if}
+        {#if z.darfRegeln && b.art === "charakter"}<Knopf title="Gefallen, im Ruhestand, oder den Bogen festhalten, wie er jetzt ist" onclick={() => (standOffen = true)}>{b.zustand === "gefallen" ? "Gefallen" : b.zustand === "ruhestand" ? "Im Ruhestand" : "Stand"}</Knopf>{/if}
         {#if eigener?.ziel}<Knopf title={`Der Wikiartikel über ${b.name}`} onclick={() => seitenblick.zeige(eigener!.ziel!)}>Im Wiki</Knopf>{/if}
         <Darstellung {blatt} />
         <Knopf aria-pressed={richtet} title="Bausteine verschieben, ausblenden und Kacheln hinzufügen" onclick={() => (richtet = !richtet)}>{richtet ? "Fertig angepasst" : "Anpassen"}</Knopf>
@@ -262,6 +273,7 @@
       </div>
     </header>
 
+    {#if standOffen}<Standfenster bogen={b} artikel={eigener?.ziel ?? ""} onschliessen={() => (standOffen = false)} />{/if}
     {#if ersetzt.length}
       <Hinweis art="warnung" ruhig>
         {ersetzt.length === 1 ? "An einer Stelle" : `An ${ersetzt.length} Stellen`} wurde auf zwei PCs zugleich etwas anderes eingetragen. Es gilt das Spätere{z.darfRegeln ? ", das Frühere steht im Verlauf" : ""}.

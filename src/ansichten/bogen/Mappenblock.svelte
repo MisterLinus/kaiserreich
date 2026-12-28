@@ -21,7 +21,7 @@
   import Langtext from "./Langtext.svelte";
   import Schreibfeld from "./Schreibfeld.svelte";
 
-  let { blatt }: { blatt: Bogenblatt } = $props();
+  let { blatt, kampagne = false }: { blatt: Pick<Bogenblatt, "id" | "bogen" | "aendere">; /** Die Notizen einer Kampagne: Dort gibt es keinen Spieler und keinen eigenen Artikel (0.6.8). */ kampagne?: boolean } = $props();
   const z = holeZustand();
   const b = $derived(blatt.bogen!);
   const id = untrack(() => blatt.id);
@@ -170,7 +170,7 @@
     <div class="neu" role="group" aria-label="Neu in diesem Ordner">
       <span class="leise">Hinzufügen:</span>
       {#if welt}<Knopf aria-expanded={anpinnen} onclick={() => (anpinnen = !anpinnen)}>Wikiartikel anpinnen</Knopf>{/if}
-      {#each VORLAGEN.filter((v) => !v.leitung || leitung) as v (v.id)}<Knopf onclick={() => lege(v)}>{v.name}</Knopf>{/each}
+      {#each VORLAGEN.filter((v) => !v.leitung || (leitung && !kampagne)) as v (v.id)}<Knopf onclick={() => lege(v)}>{v.name}</Knopf>{/each}
     </div>
     {#if anpinnen && welt}<Artikelwahl bereich={welt} beschriftung="Artikel suchen" onwahl={pinne} />{/if}
   </nav>
@@ -187,7 +187,7 @@
             <Hinweis art="warnung" ruhig>Diesen Artikel gibt es im Wiki nicht mehr{leitung ? ", oder er liegt im Papierkorb" : ""}.</Hinweis>
           {:else if s.ziel}
             <div class="zeile"><Knopf art="haupt" onclick={() => seitenblick.zeige(s.ziel!)}>Lesen</Knopf></div>
-            {#if leitung || s.von !== SPIELLEITUNG}<Schalter beschriftung={`Das ist der Artikel über ${b.name || "diesen Charakter"}`} bind:an={() => eigenerArtikel(b)?.id === s.id, (x) => void blatt.aendere((y) => setzeEigenen(y, s.id, x), "Artikel des Charakters geändert")} />{/if}
+            {#if !kampagne && (leitung || s.von !== SPIELLEITUNG)}<Schalter beschriftung={`Das ist der Artikel über ${b.name || "diesen Charakter"}`} bind:an={() => eigenerArtikel(b)?.id === s.id, (x) => void blatt.aendere((y) => setzeEigenen(y, s.id, x), "Artikel des Charakters geändert")} />{/if}
           {/if}
           {#if leitung && fremd && s.verdeckt}<Hinweis art="warnung" ruhig>{wem} darf diesen Artikel noch nicht sehen und erfährt auch nicht, dass er hier liegt. Sobald du ihn im Wiki freigibst, erscheint er von selbst.</Hinweis>{/if}
         {:else if fest}

@@ -3,6 +3,7 @@
   // Kalenders. Das Ergebnis steht danach wie getippt im Feld, etwa
   // „3. Demes 788“; die App liest es beim Speichern.
   import Knopf from "../design/Knopf.svelte";
+  import { imBereich } from "../lib/imbereich";
   import { fehlertext, ladeKalender, type Kalenderregeln } from "../lib/kern";
 
   let { bereich, kalender, beschriftung, onwahl }: { bereich: string; kalender: string | null; beschriftung: string; onwahl: (text: string) => void } = $props();
@@ -55,7 +56,7 @@
 <span class="datumsauswahl" bind:this={feld}>
   <Knopf art="still" aria-expanded={offen} onclick={oeffne}>Datum wählen</Knopf>
   {#if offen}
-    <div class="fenster" role="dialog" aria-label={beschriftung}>
+    <div class="fenster" role="dialog" aria-label={beschriftung} use:imBereich={!!regeln || !!fehler}>
       {#if fehler}
         <p class="leise">{fehler}</p>
       {:else if !regeln}
@@ -93,7 +94,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-3);
-    min-width: 22rem;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 24rem;
     padding: var(--abstand-3);
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
@@ -110,6 +113,16 @@
     display: flex;
     flex-direction: column;
     gap: var(--abstand-1);
+  }
+  .feld input,
+  .feld select {
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
   }
   input[type="number"] {
     width: 5rem;

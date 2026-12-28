@@ -141,7 +141,7 @@
         .catch((f) => {
           ungespeichert = true;
           gesichert(false);
-          z.melde(`Die Präsentation ließ sich nicht speichern: ${fehlertext(f)}`);
+          z.melde(`Die Präsentation ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
         })
         .finally(() => (speichert = false));
     },
@@ -317,7 +317,7 @@
     try {
       await loeseFenster(sprecherseite(bereich, kennung));
     } catch (f) {
-      z.melde(`Die Sprecheransicht ließ sich nicht öffnen: ${fehlertext(f)}`);
+      z.melde(`Die Sprecheransicht ließ sich nicht öffnen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -373,7 +373,7 @@
       await dc.verlinke(d, stelle, a.kennung, a.titel);
       z.melde(`„${stelle.text.trim()}“ verweist jetzt auf „${a.titel}“. Speichern nicht vergessen.`);
     } catch (f) {
-      z.melde(`Der Verweis ließ sich nicht setzen: ${fehlertext(f)}`);
+      z.melde(`Der Verweis ließ sich nicht setzen: ${fehlertext(f)}`, null, "fehler");
     }
     await ladeTexte();
   }
@@ -384,14 +384,14 @@
     try {
       await dc.entlinke(d, t);
     } catch (f) {
-      z.melde(`Der Verweis ließ sich nicht entfernen: ${fehlertext(f)}`);
+      z.melde(`Der Verweis ließ sich nicht entfernen: ${fehlertext(f)}`, null, "fehler");
     }
     await ladeTexte();
   }
 
   function oeffneFremdenLink(adresse: string) {
     if (!/^https?:\/\//i.test(adresse)) return;
-    oeffneAdresse(adresse).catch((f) => z.melde(`Der Link ließ sich nicht öffnen: ${fehlertext(f)}`));
+    oeffneAdresse(adresse).catch((f) => z.melde(`Der Link ließ sich nicht öffnen: ${fehlertext(f)}`, null, "fehler"));
   }
 
   const hierVerweise = $derived((p?.verweise ?? []).map((v, i) => ({ v, i })).filter(({ v }) => v.folie === lage.folie));
@@ -450,7 +450,7 @@
         wieder: async () => void (await schreibe((jetzt) => zurueckAuf(jetzt, vorher, nachher))),
       });
     } catch (f) {
-      z.melde(`Die Präsentation ließ sich nicht ändern: ${fehlertext(f)}`);
+      z.melde(`Die Präsentation ließ sich nicht ändern: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -516,7 +516,7 @@
       z.melde(`„${name}“ liegt im Papierkorb.`);
       z.flaeche.zeige(praesentationenseite(bereich));
     } catch (f) {
-      z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`);
+      z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -542,7 +542,7 @@
         else z.melde(`${anzahl} ${anzahl === 1 ? "Folie geht" : "Folien gehen"} ins Druckfenster. Dort „Als PDF speichern“ oder „Microsoft Print to PDF“ wählen.`);
       }
     } catch (f) {
-      z.melde(`Die Präsentation ließ sich nicht als PDF speichern: ${fehlertext(f)}`);
+      z.melde(`Die Präsentation ließ sich nicht als PDF speichern: ${fehlertext(f)}`, null, "fehler");
     } finally {
       druckt = false;
     }
@@ -581,7 +581,7 @@
       z.melde("Die Notiz liegt in deiner Lese-Ecke.");
       return true;
     } catch (f) {
-      if (gilt()) z.melde(`Die Notiz ließ sich nicht speichern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Die Notiz ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
       return false;
     }
   }

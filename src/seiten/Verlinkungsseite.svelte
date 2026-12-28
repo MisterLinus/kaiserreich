@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { angefangen } from "../lib/angefangen.svelte";
   // „Verlinkung“: der Prüflauf über das ganze Wiki, die Ausnahmen, die
   // Umschreibliste und die Schlagworte aller Artikel. Der Prüflauf listet
   // jede Nennung eines Artikelnamens, die noch kein Verweis ist, nach Namen
@@ -9,15 +10,16 @@
   import Knopf from "../design/Knopf.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import {
-    entlinke,
     erzeugeSchlagworte,
     fehlertext,
+    ladeAngefangene,
     ladeUnverlinkte,
     ladeVerlinkung,
     pruefeSchlagworte,
     speichereVerlinkung,
     uebernimmSchlagworte,
     verlinke,
+    wechsleVerweise,
     type Erwaehnungen,
     type Kurz,
     type Schlagwortplan,
@@ -126,22 +128,31 @@
   const alleGesetzt = $derived(gruppen ? setzungen(gruppen).length : 0);
 
   async function verlinkeAuswahl(liste: Erwaehnungen[]) {
-    const s = setzungen(liste);
-    if (s.length === 0) return;
+    const alle = setzungen(liste);
+    if (alle.length === 0) return;
     try {
-      const n = await verlinke(bereich, s);
-      z.verlauf.merke({
-        name: `${n === 1 ? "Ein Verweis" : `${n} Verweise`} gesetzt`,
-        zurueck: async () => {
-          await entlinke(bereich, s);
-          await pruefe();
-        },
-        wieder: async () => {
-          await verlinke(bereich, s);
-          await pruefe();
-        },
-      });
-      z.melde(`${n === 1 ? "Ein Verweis ist" : `${n} Verweise sind`} gesetzt. Strg+Z nimmt sie zurück.`);
+      // An einem Artikel mit Entwurf ändert hier nichts mit: Sonst passte der Entwurf nicht mehr (0.6.10).
+      // Lässt sich die Liste nicht lesen, wird gar nichts gesetzt (0.6.11).
+      let offen: Awaited<ReturnType<typeof ladeAngefangene>>;
+      try {
+        offen = await ladeAngefangene(bereich);
+      } catch (f) {
+        return void (fehler = `Es ist kein Verweis gesetzt, weil sich die Liste der offenen Entwürfe nicht lesen ließ. ${fehlertext(f)}`);
+      }
+      void angefangen.lade(bereich);
+      const s = alle.filter((x) => !offen.some((a) => a.kennung === x.artikel));
+      const aus = offen.filter((a) => alle.some((x) => x.artikel === a.kennung)).map((a) => `„${a.titel}“`);
+      const dazu = aus.length ? ` Ausgelassen, weil dort ein Entwurf offen ist: ${aus.join(", ")}.` : "";
+      if (s.length === 0) return void z.melde(`Kein Verweis gesetzt.${dazu}`);
+      const { anzahl: n, wechsel } = await verlinke(bereich, s);
+      // Zurück und wieder vor geht Absatz für Absatz: Was inzwischen geändert wurde, bleibt (0.6.11).
+      const drehe = (zurueck: boolean) => async () => {
+        const e = await wechsleVerweise(bereich, wechsel, zurueck);
+        if (e.ausgelassen) z.melde(`${e.ausgelassen === 1 ? "Eine Stelle ließ" : `${e.ausgelassen} Stellen ließen`} sich nicht ${zurueck ? "zurücknehmen" : "wieder setzen"}, weil der Absatz inzwischen geändert wurde. Er bleibt, wie er ist.`, null, "fehler");
+        await pruefe();
+      };
+      z.verlauf.merke({ name: `${n === 1 ? "Ein Verweis" : `${n} Verweise`} gesetzt`, zurueck: drehe(true), wieder: drehe(false) });
+      z.melde(`${n === 1 ? "Ein Verweis ist" : `${n} Verweise sind`} gesetzt. Strg+Z nimmt sie zurück.${dazu}`);
       await pruefe();
     } catch (f) {
       fehler = fehlertext(f);

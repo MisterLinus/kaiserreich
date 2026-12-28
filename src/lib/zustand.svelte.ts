@@ -1,14 +1,17 @@
 // Gemeinsamer Stand eines Fensters: was der Kern gemeldet hat und was alle
 // Seiten und Leisten davon brauchen. App.svelte legt ihn an; alle anderen
 // holen ihn sich mit holeZustand().
+import { liegengeblieben } from "./schreibstand.svelte";
 import { getContext, setContext } from "svelte";
-import { bewegungVon, wendeAussehenAn } from "../design/aussehen";
+import { bewegungVon, kompaktgrad, naechsteGroesse, wendeAussehenAn } from "../design/aussehen";
 import { ungespeichert } from "./ungespeichert.svelte";
 import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, istPenPaper, CHARAKTERE, START } from "./seiten";
 import { artikelseite, bearbeitungsseite, bereichDerSeite, leseWikiseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
 import { dieseAnmeldung, neueAnmelderunde } from "./anmelderunde";
 import { wartendesEinfuegen } from "./leeren";
+import { artikelnamen } from "./artikelnamen.svelte";
+import { mitbringsel } from "./mitbringsel.svelte";
 import { Hinweisbremse, sammle, type Livehinweis } from "./livehinweise";
 import { Verlauf } from "./verlauf.svelte";
 import { ladeLeseecke, leseecken, merkeAenderung, vergissLeseecken } from "./leseecke.svelte";
@@ -50,6 +53,8 @@ import {
   ladeAppInfo,
   ladeArbeitsbereiche,
   ladeAussehen,
+  setzeBogenplaetze,
+  speichereAussehen,
   ladeBedienung,
   ladeDatenort,
   ladeHauptmenue,
@@ -73,6 +78,7 @@ import {
   speichereTastenkuerzel,
   type AppInfo,
   type Arbeitsbereich,
+  type Aussehen,
   type AussehenAntwort,
   type Datenort,
   type Fensterangaben,
@@ -204,6 +210,8 @@ export class Zustand {
   hinweisdauer = $state(5);
   /** Kacheln der Statistik-Seite (Schritt 13); null = ab Werk. */
   statistikkacheln = $state<string[] | null>(null);
+  /** Gespeicherte Anordnungen für Charakterbögen (0.6.11). */
+  bogenplaetze = $state.raw<{ name: string; inhalt: string }[]>([]);
   #bremse = new Hinweisbremse();
   #hinweisNr = 0;
   /**
@@ -221,6 +229,8 @@ export class Zustand {
   einstellungenZiel = $state<string | null>(null);
   /** Zu diesem Absatz rollt die Artikelseite, sobald sie geladen ist. */
   absatzziel = $state<{ seite: string; absatz: string } | null>(null);
+  /** Wonach im Wiki gesucht wurde, wenn ein Texttreffer einen Artikel öffnet (0.6.16). */
+  suchziel = $state<{ seite: string; text: string } | null>(null);
   #updateGemeldet = false;
   #frisch: Promise<void> | null = null;
   #nochmal = false;
@@ -348,14 +358,15 @@ export class Zustand {
   }
 
   /** Der Arbeitsbereich „Pen & Paper“ (0.6.1). Spieler sehen ihn, sobald Regeln
-      bei ihnen angekommen sind (0.6.4). In der Spieleransicht bleibt er zu. */
+      bei ihnen angekommen sind (0.6.4). Die Spieleransicht zeigt ihn so, wie
+      der angesehene Spieler ihn hat (0.6.13). */
   get darfPenPaper(): boolean {
     return this.#darfKi || (this.#alsSpieler && this.regelnDa);
   }
   get #alsSpieler(): boolean {
-    return this.rolle === "spieler" && !!this.schutz?.spieler && !this.gesperrt && !this.schutz.ansicht;
+    return this.rolle === "spieler" && !!(this.schutz?.spieler || this.schutz?.ansicht) && !this.gesperrt;
   }
-  /** Ob beim angemeldeten Spieler Regeln liegen. */
+  /** Ob beim angemeldeten oder angesehenen Spieler Regeln liegen. */
   regelnDa = $state(false);
   async pruefeRegeln() {
     if (!this.#alsSpieler) return void (this.regelnDa = false);
@@ -386,6 +397,7 @@ export class Zustand {
     this.fehlerhinweis = bedienung.allgemein.fehlerhinweis !== false;
     this.hinweisdauer = bedienung.allgemein.hinweisdauer ?? 5;
     this.statistikkacheln = bedienung.allgemein.statistikkacheln ?? null;
+    this.bogenplaetze = bedienung.allgemein.bogenplaetze ?? [];
     this.einstellungsliste = bedienung.allgemein.einstellungsliste === true;
     this.einstellungenKlein = bedienung.allgemein.einstellungen_klein === true;
   }
@@ -636,6 +648,7 @@ export class Zustand {
         this.fehlerhinweis = n.inhalt.fehlerhinweis !== false;
         this.hinweisdauer = n.inhalt.hinweisdauer ?? 5;
         this.statistikkacheln = n.inhalt.statistikkacheln ?? null;
+        this.bogenplaetze = n.inhalt.bogenplaetze ?? [];
         this.einstellungsliste = n.inhalt.einstellungsliste === true;
         this.einstellungenKlein = n.inhalt.einstellungen_klein === true;
       }),
@@ -664,6 +677,45 @@ export class Zustand {
   beende() {
     this.#hoerrunde++;
     for (const ab of this.#abmelden.splice(0)) ab();
+  }
+
+  /** Speichert die Anordnungen für Charakterbögen (0.6.11). Sie reisen mit der Cloud. */
+  async speichereBogenplaetze(plaetze: { name: string; inhalt: string }[]) {
+    this.bogenplaetze = (await setzeBogenplaetze(plaetze)).bogenplaetze ?? [];
+  }
+
+  // ---------- Kompakte Ansicht (0.6.11) ----------
+  /** Wahr, solange die kompakte Ansicht gilt. Dann steht daneben, welche Größe vorher galt. */
+  get kompakt(): boolean {
+    return typeof this.aussehen?.aussehen.vor_kompakt === "number";
+  }
+  async #setzeGroesse(schriftgrad: number, vor: number | null, kompaktGrad?: number) {
+    const jetzt = this.aussehen?.aussehen;
+    if (!jetzt) return;
+    const { vor_kompakt: _, ...rest } = jetzt;
+    const neu: Aussehen = { ...rest, schriftgrad, ...(vor === null ? {} : { vor_kompakt: vor }), ...(kompaktGrad === undefined ? {} : { kompakt_grad: kompaktGrad }) };
+    try {
+      this.uebernimmAussehen(await speichereAussehen(neu));
+    } catch {
+      // Dann bleibt es, wie es ist.
+    }
+  }
+  /** Ein Klick macht alles klein, der nächste stellt genau die vorige Größe wieder her. */
+  schalteKompakt() {
+    const a = this.aussehen?.aussehen;
+    if (!a) return;
+    if (typeof a.vor_kompakt === "number") return void this.#setzeGroesse(a.vor_kompakt, null);
+    return void this.#setzeGroesse(kompaktgrad(a), a.schriftgrad);
+  }
+  /** Eine Stufe kleiner (-1) oder größer (1), oder zurück auf 100 % (0). In der kompakten Ansicht ist das danach ihre Größe. */
+  stufeGroesse(richtung: -1 | 0 | 1) {
+    const a = this.aussehen?.aussehen;
+    if (!a) return;
+    if (richtung === 0) return void this.#setzeGroesse(100, null);
+    const neu = naechsteGroesse(a.schriftgrad, richtung);
+    if (neu === a.schriftgrad) return;
+    const vor = typeof a.vor_kompakt === "number" ? a.vor_kompakt : null;
+    return void this.#setzeGroesse(neu, vor, vor === null ? undefined : neu);
   }
 
   uebernimmAussehen(antwort: AussehenAntwort) {
@@ -832,6 +884,9 @@ export class Zustand {
     this.#schalterrunde++;
     this.kischalter = null;
     wartendesEinfuegen.clear();
+    mitbringsel.clear();
+    artikelnamen.vergiss();
+    liegengeblieben.vergiss();
   }
 
   /** Lädt nach einem großen Wechsel der Daten alles neu und zeigt das Hauptmenü. */
@@ -1512,6 +1567,10 @@ export class Zustand {
   fuehreAus(befehl: string) {
     const f = this.flaeche;
     if (befehl === "ansicht.vollbild") return void this.schalteVollbild();
+    if (befehl === "ansicht.kompakt") return this.schalteKompakt();
+    if (befehl === "ansicht.kleiner") return this.stufeGroesse(-1);
+    if (befehl === "ansicht.groesser") return this.stufeGroesse(1);
+    if (befehl === "ansicht.normalgross") return this.stufeGroesse(0);
     if (befehl === "bearbeiten.zurueck") return void this.zurueck();
     if (befehl === "bearbeiten.wieder") return void this.wiederhole();
     if (befehl === "bearbeiten.sichern") return void this.sichere();

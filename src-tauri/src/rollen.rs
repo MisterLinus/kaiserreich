@@ -54,6 +54,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // dieses Gerät) und die Neuerungen der App-Version für „Neu für dich“.
     "hinweisdauer_setzen",
     "statistikkacheln_setzen",
+    "bogenplaetze_setzen",
     "app_versionsnotizen",
     // Die persönliche Cloud (Schritt 12e): nur die eigene. Feed und Notizen
     // der Spieler (`cloud_konten`) sieht nur die Spielleitung.
@@ -63,8 +64,37 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // Die eigenen Charakterbögen (0.6.4). Jeder Befehl prüft, dass der Bogen
     // dem Konto gehört. Umhängen, Verlauf, geteilte Zauber und das Ändern
     // der Regeln bleiben der Spielleitung.
+    // 0.6.8: Kampagnen, so wie die Spielleitung sie diesem Konto zeigt.
+    "kampagnen_stand",
+    "kampagne_datei",
+    "kampagne_bitte",
+    // 0.6.9: Dateien, die die eigene Sicht nennt, und der eigene Blog.
+    "kampagne_ablage_zeigen",
+    "kampagne_ablage_oeffnen",
+    "kampagne_ablage_sichern",
+    "blog_stand",
+    // 0.6.12: eigene Einträge in einem Buch der Kampagne.
+    "buch_stand",
+    // 0.6.17: eigene Zeichnungen auf einem Blatt, das die Spielleitung dafür freigab.
+    "blatt_stand",
+    "blatt_speichern",
+    // Unterschriften (0.6.14): nur am eigenen Bogen.
+    "unterschriften_eigene",
+    "unterschrift_abgeben",
+    "unterschrift_vorlage",
+    "unterschrift_vorlage_zurueck",
+    "buch_eintrag_speichern",
+    "buch_eintrag_loeschen",
+    "blog_beitrag_speichern",
+    "blog_beitrag_loeschen",
+    "blog_bild_waehlen",
     "boegen_liste",
     "bogen_lesen",
+    "welt_stand",
+    "welt_bild",
+    "welt_fest",
+    "welt_blume",
+    "welt_profil",
     "bogen_anlegen",
     "bogen_alten_lesen",
     "bogen_bei_level",
@@ -77,6 +107,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "bogen_pruefen",
     "bogen_aufstieg",
     "bogenreise_stand",
+    "live_verbunden",
     "bogenreise_jetzt",
     "regelwerk_stand",
     // Feedback an die Spielleitung (Schritt 12g): nur schicken. Lesen,
@@ -214,6 +245,31 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "testlaeufe",
 ];
 
+/// Was ein Spieler an Bögen, Kampagnen und seinem Profil ändert (0.6.13). In
+/// der Spieleransicht der Spielleitung ist all das zu.
+pub(crate) const AENDERT_BOEGEN: &[&str] = &[
+    "blatt_speichern",
+    "kampagne_bitte",
+    "unterschrift_abgeben",
+    "unterschrift_vorlage",
+    "unterschrift_vorlage_zurueck",
+    "buch_eintrag_speichern",
+    "buch_eintrag_loeschen",
+    "blog_beitrag_speichern",
+    "blog_beitrag_loeschen",
+    "blog_bild_waehlen",
+    "welt_blume",
+    "welt_profil",
+    "bogen_anlegen",
+    "bogen_alten_lesen",
+    "bogen_alten_anlegen",
+    "bogen_speichern",
+    "bogen_kopieren",
+    "bogen_wegwerfen",
+    "bogen_bild_waehlen",
+    "bogenreise_jetzt",
+];
+
 /// Darf der Betrachter diesen Befehl aufrufen?
 pub(crate) fn darf(betrachter: &Betrachter, befehl: &str) -> bool {
     betrachter.ist_spielleiter() || FUER_SPIELER.contains(&befehl)
@@ -242,6 +298,20 @@ mod tests {
             konto: Kennung::parse("benbenben").unwrap(),
             gruppen: vec![],
         }
+    }
+
+    /// Ein neuer Befehl für Bögen oder Kampagnen muss sich entscheiden: Er
+    /// liest nur, oder er ist in der Spieleransicht zu.
+    #[test]
+    fn in_der_spieleransicht_ist_jedes_aendern_an_boegen_zu() {
+        const LIEST: &[&str] = &[
+            "kampagnen_stand", "kampagne_datei", "kampagne_ablage_zeigen", "kampagne_ablage_oeffnen", "kampagne_ablage_sichern", "blog_stand", "buch_stand", "blatt_stand", "boegen_liste", "bogen_lesen", "welt_stand",
+            "welt_bild", "welt_fest", "bogen_bei_level", "bogen_bild", "bogen_pruefen", "bogen_aufstieg", "bogenreise_stand",
+        ];
+        for b in FUER_SPIELER.iter().filter(|b| ["kampagne", "blog_", "buch_", "blatt_", "boegen_", "bogen", "welt_"].iter().any(|v| b.starts_with(v)) && !b.starts_with("bogenplaetze")) {
+            assert!(LIEST.contains(b) != AENDERT_BOEGEN.contains(b), "„{b}“ liest oder ändert, genau eines davon");
+        }
+        assert!(AENDERT_BOEGEN.iter().all(|b| FUER_SPIELER.contains(b)));
     }
 
     #[test]
@@ -296,6 +366,24 @@ mod tests {
             "wikitexte_stand",
             "wikitexte_einschalten",
             "wikitexte_ausschalten",
+            // Kampagnen (0.6.9): Lieferungen und Texte enthalten Geheimes.
+            "kampagne_ablage_waehlen",
+            // Eigene Regeln einer Kampagne (0.6.12) enthalten Späteres und Verdecktes.
+            "kampagne_regeln_einlesen",
+            "kampagne_werkzeuge_einlesen",
+            // Ein Kampagnenpaket (0.6.14) enthält alles Geheime.
+            "kampagne_paket_sichern",
+            "kampagne_paket_lesen",
+            "kampagne_paket_einlesen",
+            "kampagne_regeln_pruefen",
+            "rueckgabe_lesen",
+            "rueckgabe_uebernehmen",
+            "rueckgabe_ansehen",
+            "rueckgabe_abhaken",
+            "buch_eintraege_einlesen",
+            "buch_eintraege_uebernehmen",
+            "kampagnentexte_stand",
+            "kampagnentexte_schalten",
         ] {
             assert!(alle_befehle().iter().any(|x| x == b), "„{b}“ gibt es nicht");
             assert!(!darf(&spieler(), b), "„{b}“ ist für Spieler zu");
@@ -363,6 +451,7 @@ mod tests {
         // Was nach Schreiben klingt, ist für Spieler zu. Ausnahmen betreffen
         // nur dieses Gerät (Fenster, Tabs, Seitenleiste), nie die Welt.
         let nur_geraet = [
+            "welt_bild",
             // 0.6.4: der eigene Charakterbogen. Jeder dieser Befehle prüft selbst, wem der Bogen gehört.
             "bogen_anlegen",
             "bogen_alten_lesen",
@@ -373,6 +462,17 @@ mod tests {
             "bogen_speichern",
             "bogen_kopieren",
             "bogen_wegwerfen",
+            // 0.6.9: der eigene Blog, und eine Kopie einer freigegebenen Datei außerhalb der Welt.
+            "blog_beitrag_speichern",
+            "blog_beitrag_loeschen",
+            "blog_bild_waehlen",
+            "buch_eintrag_speichern",
+            "blatt_speichern",
+            "unterschrift_abgeben",
+            "unterschrift_vorlage",
+            "unterschrift_vorlage_zurueck",
+            "buch_eintrag_loeschen",
+            "kampagne_ablage_sichern",
             // Nur in der Testversion, nur für die Testwelt.
             "testwelt_neustart",
             "testwelt_ausfuehren",
@@ -396,6 +496,7 @@ mod tests {
             // Wie lange Hinweise auf diesem Gerät stehen bleiben (12d).
             "hinweisdauer_setzen",
             "statistikkacheln_setzen",
+            "bogenplaetze_setzen",
             // Der eigene Feedback-Entwurf (12g): Bilder darin, nie im Wiki.
             "feedback_bildschirmfoto",
             "feedback_bild_einfuegen",
@@ -438,6 +539,8 @@ mod tests {
             "erzeugen",
             "verlinken",
             "entlinken",
+            "wechseln",
+            "sichern",
             "neu",
             "einrichten",
             "entfernen",

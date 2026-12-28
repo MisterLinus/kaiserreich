@@ -16,7 +16,10 @@
   import Listenformular from "../ansichten/Listenformular.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import { ersetzeAlle, ersetzstellen } from "../lib/seitensuche";
-  import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
+  import { mitbringsel, type Mitbringsel } from "../lib/mitbringsel.svelte";
+  import { hakeGemerkteAb, merkeEreignis, vergissEreignisse } from "../lib/ereignismerker";
+  import { angefangen } from "../lib/angefangen.svelte";
+  import { ERSETZEN_FRAGE, LEEREN_FRAGE, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import Schreibfeld from "../ansichten/Schreibfeld.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
@@ -42,6 +45,7 @@
     legeArtikelAn,
     loescheArtikel,
     speichereEntwurf,
+    sichereArtikeltext,
     merkeLeise,
     waehleBild,
     zufallsdatum,
@@ -59,6 +63,7 @@
     ladeBildpfad,
     ladeBildstellen,
     merkeEntwurf,
+    probiereEntwurf,
     legeEntwurfBeiseite,
     holeEntwurf,
     vergissEntwurf,
@@ -167,6 +172,16 @@
   let leise = $state(false);
   /** Höhe der Kopfzeile: Die Werkzeugleiste klebt direkt darunter, auch wenn der Kopf umbricht (Schritt 12d+). */
   let kopfhoehe = $state(56);
+  // Auf breiten Fenstern stehen die Angaben neben dem Text (0.6.11). Gemessen
+  // wird der Platz der Seite, nicht des Fensters: In einer geteilten Ansicht ist er halb so groß.
+  let platz = $state(0);
+  function miss(knoten: HTMLElement) {
+    if (typeof ResizeObserver === "undefined") return;
+    const b = new ResizeObserver(() => (platz = knoten.clientWidth));
+    b.observe(knoten);
+    return { destroy: () => b.disconnect() };
+  }
+  const weit = $derived(platz >= 86 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16));
   let kopf = $state<HTMLElement | null>(null);
   $effect(() => {
     const k = kopf;
@@ -179,6 +194,12 @@
   // Eine Zeile, deren Zeit der Kern nicht lesen konnte, ist rot markiert (B-29).
   let konflikt = $state(false);
   let gespeichertStand = $state("");
+  /** Der Stand, der zuletzt sicher als Entwurf abgelegt wurde (0.6.10). */
+  let entwurfStand = $state("");
+  /** Beim Öffnen lag schon ein Entwurf da, mit dem es weitergeht. */
+  let fortgesetzt = $state(false);
+  /** Die Absätze, aus denen der Quelltext entstand. */
+  let vorQuelltext = $state.raw<Entwurf["absaetze"] | null>(null);
   /** Rettungsentwürfe, über die noch nicht entschieden ist, der älteste zuerst. Gefragt wird nach dem ersten. */
   let offene = $state.raw<string[]>([]);
   /** Passt er zur Datei, lässt er sich einfach wiederherstellen. Hat sich die
@@ -199,14 +220,29 @@
    * gefragt wird, und den ungespeicherten Stand. Gibt es beides nicht, ist
    * auch kein Rettungsentwurf mehr nötig.
    */
-  async function rette(): Promise<void> {
+  async function rette(): Promise<boolean> {
     clearTimeout(merkUhrEntwurf);
     // Solange unbekannt ist, was in der Rettungsdatei steht, wird sie nicht überschrieben.
-    if (rettungUnlesbar && !(await leseRettung())) return;
-    const paket = packeEntwuerfe([...offene, ...(e && stand() !== gespeichertStand ? [stand()] : [])]);
+    if (rettungUnlesbar && !(await leseRettung())) return false;
+    const jetzt = e ? stand() : "";
+    const paket = packeEntwuerfe([...offene, ...(jetzt !== gespeichertStand ? [jetzt] : [])]);
     const tun = async () => (paket === null ? vergissEntwurf(bereich, kennung) : merkeEntwurf(bereich, kennung, paket));
-    await nacheinander(`entwurf:${bereich}:${kennung}`, tun).catch(() => {});
+    return nacheinander(`entwurf:${bereich}:${kennung}`, tun).then(
+      () => {
+        entwurfStand = jetzt;
+        // Nur beim ersten Mal und am Ende ändert sich die Liste „Angefangen“.
+        if (angefangen.hat(bereich, kennung) !== (paket !== null)) void angefangen.lade(bereich);
+        if (status === "fehler" && !konflikt && !speicherfehler) status = "ungespeichert";
+        return true;
+      },
+      () => {
+        if (stand() !== gespeichertStand) status = "fehler";
+        return false;
+      },
+    );
   }
+  /** Im Datenordner liegt noch ein Entwurf, der nicht mehr zu dem passt, was hier steht (0.6.11). */
+  const entwurfUeberholt = () => entwurfStand !== "" && entwurfStand !== stand();
   /** Die Rettungsdatei ließ sich nicht lesen. */
   let rettungUnlesbar = $state(false);
   /** Schaut nach früheren Rettungsentwürfen. Liefert, ob sich die Datei lesen ließ. */
@@ -214,16 +250,23 @@
     try {
       // Frühere Fassungen hielten den Entwurf offen im Fenster fest. Er zieht
       // jetzt in den Datenordner um, wo er mitverschlüsselt wird.
-      let alt = await holeEntwurf(bereich, kennung);
+      const alt = await holeEntwurf(bereich, kennung);
+      let gefunden = zerlegeEntwuerfe(alt);
       const lokal = localStorage.getItem(ablage);
       if (lokal) {
-        localStorage.removeItem(ablage);
-        if (!alt) {
-          alt = lokal;
-          await merkeEntwurf(bereich, kennung, lokal).catch(() => {});
+        // Aus dem Fenster verschwindet er erst, wenn er sicher im Datenordner
+        // liegt. Liegt dort schon ein anderer, bleiben beide (0.6.11).
+        const beide = [...new Set([...gefunden, ...zerlegeEntwuerfe(lokal)])];
+        const paket = packeEntwuerfe(beide);
+        try {
+          if (paket !== null && beide.length > gefunden.length) await merkeEntwurf(bereich, kennung, paket);
+          localStorage.removeItem(ablage);
+        } catch {
+          // Dann bleibt er, wo er ist, und es wird trotzdem nach ihm gefragt.
         }
+        gefunden = beide;
       }
-      offene = [...new Set([...zerlegeEntwuerfe(alt), ...offene])];
+      offene = [...new Set([...gefunden, ...offene])];
       rettungUnlesbar = false;
     } catch {
       rettungUnlesbar = true;
@@ -247,7 +290,7 @@
       }
       await rette();
     } catch (f) {
-      z.melde(`Die Rettungsdatei ließ sich nicht beiseitelegen: ${fehlertext(f)}`);
+      z.melde(`Die Rettungsdatei ließ sich nicht beiseitelegen: ${fehlertext(f)}`, null, "fehler");
     } finally {
       legtBeiseite = false;
     }
@@ -282,6 +325,7 @@
     namenText = (neu.weitere_namen ?? []).join(", ");
     schlagworteText = (neu.schlagworte ?? []).join(", ");
     quelltext = bloecke.map((b) => b.text).join("\n\n");
+    vorQuelltext = null;
     merkeGeheime(neu.absaetze.filter((a) => a.nur_spielleitung).map((a) => a.text));
     gespeichertStand = stand();
     merkeTitel(neu.titel);
@@ -300,13 +344,17 @@
         const alle = offene;
         offene = alle.filter((x) => x !== gespeichertStand);
         if (offene.length < alle.length) void rette();
-        formular = await ladeFormular(bereich, neu.typ);
-        // „Leeren und aus Zwischenablage einfügen“ von der Artikelseite.
-        const warten = wartendesEinfuegen.get(bearbeitungsseite(bereich, kennung));
-        if (warten !== undefined) {
-          wartendesEinfuegen.delete(bearbeitungsseite(bereich, kennung));
-          fuegeAlsHaupttextEin(warten);
+        // Ein Entwurf zur selben Fassung: Genau dort geht es weiter (0.6.10).
+        if (offene.length === 1 && passt) {
+          const alt = JSON.parse(offene[0]) as Entwurf;
+          offene = [];
+          zeigeStand(alt, ausschnittVon(alt));
+          entwurfStand = stand();
+          fortgesetzt = true;
+          status = "ungespeichert";
+          beginneVerlauf();
         }
+        formular = await ladeFormular(bereich, neu.typ);
       } catch (f) {
         ladefehler = fehlertext(f);
       }
@@ -315,13 +363,11 @@
 
   // Ändert sich der Text von außen (Strg+Z nach dem Leeren), lädt der Editor neu.
   let textstand = untrack(() => textstaende[`${bereich}:${kennung}`] ?? 0);
-  /** Während der Editor selbst leert, lädt er selbst neu. */
-  let leertSelbst = false;
   $effect(() => {
     const jetzt = textstaende[`${bereich}:${kennung}`] ?? 0;
     if (jetzt === textstand) return;
     textstand = jetzt;
-    if (!leertSelbst) untrack(() => void neuLaden());
+    untrack(() => void neuLaden());
   });
 
   // Die Felder hängen an der Kategorie.
@@ -339,6 +385,47 @@
       () => {},
     );
   });
+
+  // ---------- Aus dem Zwischenspeicher einer Kampagne (0.6.9) ----------
+
+  /** Angehängt, aber noch nicht gespeichert. `stand` ist der Editor kurz danach. */
+  /** Mehrere nacheinander gehören zusammen: Gespeichert oder verworfen werden sie gemeinsam (0.6.11). */
+  let wartet = $state.raw<{ ms: Mitbringsel[]; stand: string; bloecke: number[] } | null>(null);
+  $effect(() => {
+    const m = e ? mitbringsel.get(bearbeitungsseite(bereich, kennung)) : undefined;
+    if (!m) return;
+    untrack(() => {
+      mitbringsel.delete(bearbeitungsseite(bereich, kennung));
+      if (modus === "quelltext") return void z.melde("Der Editor zeigt gerade den Quelltext. Wechsle zu den Absätzen und übernimm das Ereignis noch einmal.");
+      const { weitere = [], ...erstes } = m;
+      const schluessel: number[] = [];
+      for (const x of [erstes, ...weitere]) {
+        const neu = block(null, x.text, x.geheim && !x.neu);
+        bloecke = x.neu ? [neu] : [...bloecke.filter((b) => b.text.trim() || b.id), neu];
+        // Ein neuer Artikel ist bis zum Speichern geheim. Danach gilt der Schalter (0.6.11).
+        if (x.neu) e!.nur_spielleitung = x.geheim;
+        schluessel.push(neu.schluessel);
+        if (x.aus) merkeEreignis(bereich, kennung, x.aus.kampagne, x.aus.ereignis, x.text);
+      }
+      wartet = { ms: [...(wartet?.ms ?? []), erstes, ...weitere], stand: stand(), bloecke: [...(wartet?.bloecke ?? []), ...schluessel] };
+    });
+  });
+  async function behalteMitgebrachtes() {
+    const w = wartet;
+    if (!w) return;
+    wartet = null;
+    // Erst wenn der Artikel gespeichert ist, wird abgehakt: dann alle, sonst keines.
+    if (await speichereAlles(false)) for (const m of w.ms) await m.onfertig().catch(() => {});
+    else wartet = wartet ?? w;
+  }
+  async function verwirfMitgebrachtes() {
+    const w = wartet;
+    if (!w) return;
+    bloecke = bloecke.filter((b) => !w.bloecke.includes(b.schluessel));
+    wartet = null;
+    vergissEreignisse(bereich, kennung);
+    if (w.ms.some((m) => m.neu)) await loesche();
+  }
 
   // ---------- Was gespeichert wird ----------
 
@@ -358,6 +445,7 @@
       absaetze: bloecke.map((b) => ({ id: b.id, text: b.text, nur_spielleitung: b.nur_spielleitung, freigabe: b.freigabe, beitrag: b.beitrag })),
       quelltext: modus === "quelltext" ? quelltext : null,
       geheime_texte: modus === "quelltext" ? geheime : [],
+      vor_quelltext: modus === "quelltext" ? vorQuelltext : null,
       namen: {},
     };
   }
@@ -379,10 +467,15 @@
   }
 
   /** Speichert alles, was jetzt dasteht, auch wenn gerade schon eins läuft. */
-  async function speichereAlles(): Promise<boolean> {
+  async function speichereAlles(hakeNach = true): Promise<boolean> {
     for (let i = 0; i < 5; i++) {
       await (laeuft ? lauf : speichere());
-      if (!laeuft && stand() === gespeichertStand) return true;
+      if (!laeuft && stand() === gespeichertStand) {
+        // Ereignisse, die mit einem Entwurf hereinkamen, stehen jetzt im Artikel (0.6.13).
+        if (!hakeNach) vergissEreignisse(bereich, kennung);
+        else if (await hakeGemerkteAb(bereich, kennung, textVon(nutzlast()))) z.melde("Gespeichert. Das Ereignis steht jetzt unter „Im Wiki“.");
+        return true;
+      }
       if (status === "fehler") break;
     }
     // Wenigstens der Entwurf ist auf dem letzten Stand.
@@ -390,23 +483,48 @@
     return false;
   }
 
-  // Beim Verlassen der Seite und beim Schließen wird noch gespeichert (0.4.7).
+  /** Legt den Entwurf ab, ohne den Artikel zu ändern. */
+  async function sichereEntwurf(): Promise<boolean> {
+    await (laeuft ? lauf : undefined);
+    if (stand() === entwurfStand || (stand() === gespeichertStand && !entwurfUeberholt())) return true;
+    await rette();
+    return stand() === entwurfStand;
+  }
+
+  // Beim Verlassen der Seite und beim Schließen kommt der Stand in den
+  // Entwurf. Im Artikel steht er erst mit „Fertig“ (0.6.10).
   /** Der Stand, mit dem der Artikel in den Papierkorb kam. */
   let geloeschtBei: string | null = null;
   /** Der Editor ist zu; Rückgängig wirkt dann auf den gespeicherten Artikel. */
   let zu = false;
   const abmelden = ungespeichert.melde(getContext<number>("tab") ?? 0, {
     name: () => `Artikel „${e?.titel ?? ""}“`,
-    offen: () => !!e && stand() !== geloeschtBei && (status !== "gespeichert" || stand() !== gespeichertStand),
-    sichere: speichereAlles,
+    // Auch wer alles zurückgeändert hat, muss den alten Entwurf noch loswerden (0.6.11).
+    offen: () => !!e && !(wartet && stand() === wartet.stand) && stand() !== geloeschtBei && stand() !== entwurfStand && (stand() !== gespeichertStand || entwurfUeberholt()),
+    sichere: sichereEntwurf,
     still: true,
   });
   onDestroy(() => {
+    // Nichts angefasst und nicht gespeichert: Ein eigens angelegter Artikel geht wieder.
+    if (wartet?.ms.some((m) => m.neu) && stand() === wartet.stand) void loescheArtikel(bereich, kennung).then(() => ladeUebersicht(bereich)).catch(() => {});
     zu = true;
     abmelden();
     clearTimeout(merkUhrEntwurf);
     clearTimeout(merkUhr);
   });
+
+  /** Der Haupttext, wie er im Wiki steht, ist geleert oder ganz ersetzt: Keiner seiner Absätze ist noch da. */
+  function hauptWeg(last: Entwurf): boolean {
+    if (last.quelltext !== null && last.quelltext !== undefined) return false;
+    let alt: Entwurf["absaetze"];
+    try {
+      alt = (JSON.parse(gespeichertStand) as Entwurf).absaetze.filter((a) => !a.beitrag && a.text.trim());
+    } catch {
+      return false;
+    }
+    const jetzt = new Set(last.absaetze.filter((a) => !a.beitrag).map((a) => a.id));
+    return alt.length > 0 && !alt.some((a) => a.id && jetzt.has(a.id));
+  }
 
   async function schreibe(erzwingen: boolean) {
     if (!e) return;
@@ -414,12 +532,16 @@
     const json = JSON.stringify(last);
     if (json === gespeichertStand && !erzwingen) {
       status = "gespeichert";
+      // Steht wieder da, was im Wiki steht, ist ein älterer Entwurf überholt (0.6.11).
+      if (entwurfUeberholt()) await rette();
       return;
     }
     const gesendet = bloecke.map((b) => b.schluessel);
     laeuft = true;
     status = "speichert";
     try {
+      // Bleibt vom bisherigen Haupttext kein Absatz stehen, kommt er vorher in den Papierkorb (0.6.11).
+      if (hauptWeg(last)) await sichereArtikeltext(bereich, kennung);
       const g = await speichereEntwurf(bereich, last, erzwingen, leise && z.darfVerwalten);
       // Steht hier genau der letzte Schritt, ändert das Speichern nur seine Angaben.
       if (merkUhr !== undefined && stand() === json) halteSchrittFest(json);
@@ -436,7 +558,9 @@
         schlagworteText = worte.join(", ");
       }
       if (g.geheime_texte) merkeGeheime(g.geheime_texte);
-      gespeichertStand = JSON.stringify({ ...last, geheime_texte: last.quelltext === null ? [] : geheime, schlagworte: worte, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
+      if (JSON.stringify(vorQuelltext) === JSON.stringify(last.vor_quelltext ?? null)) vorQuelltext = null;
+      fortgesetzt = false;
+      gespeichertStand = JSON.stringify({ ...last, vor_quelltext: null, geheime_texte: last.quelltext === null ? [] : geheime, schlagworte: worte, basis: g.basis, absaetze: last.absaetze.map((a, i) => ({ ...a, id: a.id ?? g.ids[i] ?? null })) });
       if (imSchritt) verlauf[schritt] = stand();
       merkeTitel(last.titel);
       // Kategorie oder Unter-Kategorie gewechselt: Die Zahlen der Seitenleiste stimmen nicht mehr.
@@ -460,19 +584,25 @@
     }
   }
 
-  // Zwei Sekunden nach der letzten Änderung speichern; bis dahin liegt der Stand im Fenster.
+  // Kurz nach jeder Änderung kommt der Stand in den Entwurf. Den Artikel
+  // schreibt erst „Fertig“ oder Strg+S (0.6.10).
   $effect(() => {
     if (!e) return;
     const jetzt = stand();
-    if (jetzt === gespeichertStand) return;
+    if (jetzt === gespeichertStand) {
+      // Zurückgeändert: Der Entwurf von eben darf später nicht wiederkommen (0.6.11).
+      if (untrack(() => entwurfStand !== "" && entwurfStand !== jetzt)) haltefest();
+      return;
+    }
+    if (wartet) {
+      if (jetzt === wartet.stand) return void untrack(() => (status = "ungespeichert"));
+      // Ab hier schreibt man selbst weiter: Dann gehört es zum Entwurf.
+    }
     untrack(() => {
       if (status !== "fehler") status = "ungespeichert";
       merkeSchritt(jetzt);
     });
     haltefest();
-    if (untrack(() => konflikt)) return;
-    const uhr = setTimeout(() => void speichere(), 2000);
-    return () => clearTimeout(uhr);
   });
 
   // Strg+S speichert nur den Editor, der vorn ist, nie einen in einem
@@ -481,6 +611,7 @@
   function taste(ereignis: KeyboardEvent) {
     if (tasteAus(ereignis) !== "Strg+S" || !istVorn(anker)) return;
     ereignis.preventDefault();
+    if (wartet) return void behalteMitgebrachtes();
     void speichere();
   }
 
@@ -506,7 +637,7 @@
       if (mein && neu.basis === e?.basis) {
         // In der Datei steht nichts Neues: Dann geht es hier einfach weiter.
         status = "ungespeichert";
-        void speichere();
+        void rette();
         return;
       }
       status = "gespeichert";
@@ -561,6 +692,7 @@
     const roh = alt.quelltext ?? null;
     modus = roh === null ? "bloecke" : "quelltext";
     quelltext = roh ?? bloecke.map((b) => b.text).join("\n\n");
+    vorQuelltext = alt.vor_quelltext ?? null;
     const geheim = (alt.geheime_texte ?? []).filter((t) => !geheime.includes(t));
     if (geheim.length) geheime = [...geheime, ...geheim];
     aktiv = null;
@@ -603,6 +735,7 @@
   }
 
   async function fertig() {
+    if (wartet) await behalteMitgebrachtes();
     if (await speichereAlles()) z.flaeche.zeige(artikelseite(bereich, kennung));
   }
 
@@ -783,7 +916,7 @@
       bloecke = [...bloecke];
       z.melde(`„${v.text}“ wird nicht mehr vorgeschlagen. Ändern lässt sich das auf der Seite „Verlinkung“.`);
     } catch (f) {
-      z.melde(`Das ging nicht: ${fehlertext(f)}`);
+      z.melde(`Das ging nicht: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -851,29 +984,34 @@
    */
   async function schalteModus() {
     const von = modus;
-    // Erst speichern: Schlösser aus den Absätzen gelten auch im Quelltext, und
-    // auf dem Rückweg bekommt jeder Absatz seine ID.
+    // Der Kern rechnet den Stand durch, schreibt aber nichts (0.6.10):
+    // Schlösser aus den Absätzen gelten auch im Quelltext, und auf dem
+    // Rückweg bekommt jeder Absatz seine ID.
     aktiv = null;
-    if (!(await speichereAlles()) || modus !== von) return;
-    if (von === "bloecke") {
-      quelltext = bloecke.map((b) => b.text).join("\n\n");
-      modus = "quelltext";
-      verlauf[schritt] = stand();
-      return;
-    }
+    if (!e) return;
     try {
-      let neu = await holeFassung();
+      let vorher = stand();
+      let neu = await probiereEntwurf(bereich, nutzlast());
       // Wer inzwischen weitergeschrieben hat, verliert nichts.
-      while (stand() !== gespeichertStand) {
-        if (!(await speichereAlles())) return;
-        neu = await holeFassung();
+      while (stand() !== vorher) {
+        vorher = stand();
+        neu = await probiereEntwurf(bereich, nutzlast());
       }
       if (modus !== von) return;
-      const eigene = neu.basis === e?.basis;
-      modus = "bloecke";
-      uebernimm(neu);
-      if (eigene) verlauf[schritt] = stand();
-      else beginneVerlauf();
+      const unveraendert = vorher === gespeichertStand;
+      merkeGeheime(neu.absaetze.filter((a) => a.nur_spielleitung).map((a) => a.text));
+      if (von === "bloecke") {
+        quelltext = bloecke.map((b) => b.text).join("\n\n");
+        vorQuelltext = unveraendert ? null : neu.absaetze;
+        modus = "quelltext";
+      } else {
+        bloecke = neu.absaetze.map((a) => block(a.id, a.text, a.nur_spielleitung, !!a.beitrag, a.freigabe ?? null));
+        vorQuelltext = null;
+        modus = "bloecke";
+      }
+      if (unveraendert) gespeichertStand = stand();
+      verlauf[schritt] = stand();
+      speicherfehler = null;
     } catch (f) {
       speicherfehler = fehlertext(f);
     }
@@ -940,7 +1078,7 @@
       const name = pfad.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "Bild";
       feld?.fuegeEin(`![${name}](${pfad})`);
     } catch (f) {
-      z.melde(`Das Bild ließ sich nicht einfügen: ${fehlertext(f)}`);
+      z.melde(`Das Bild ließ sich nicht einfügen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -959,7 +1097,7 @@
     try {
       abfrage = await listenabfrage(b.text);
     } catch (f) {
-      z.melde(`Die Liste ist nicht lesbar und beginnt neu: ${fehlertext(f)}`);
+      z.melde(`Die Liste ist nicht lesbar und beginnt neu: ${fehlertext(f)}`, null, "fehler");
     }
     listenformular = { an: bloecke.indexOf(b), abfrage, schluessel: b.schluessel };
   }
@@ -1006,7 +1144,7 @@
       z.melde(`„${titel}“ ist angelegt.`);
       return { kennung: neu, titel } as Kurz;
     } catch (f) {
-      z.melde(`Der Artikel ließ sich nicht anlegen: ${fehlertext(f)}`);
+      z.melde(`Der Artikel ließ sich nicht anlegen: ${fehlertext(f)}`, null, "fehler");
       return null;
     }
   }
@@ -1088,7 +1226,7 @@
       if (welches === "von") e.von = datum;
       else e.bis = datum;
     } catch (f) {
-      z.melde(fehlertext(f));
+      z.melde(fehlertext(f), null, "fehler");
     }
   }
 
@@ -1100,7 +1238,7 @@
         Object.assign(e, { bild: pfad, bildmitte: null, bildmitte_neu: true });
       }
     } catch (f) {
-      z.melde(`Das Bild ließ sich nicht übernehmen: ${fehlertext(f)}`);
+      z.melde(`Das Bild ließ sich nicht übernehmen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -1156,6 +1294,21 @@
         if (text === null) continue;
         b.text = text;
         getauscht++;
+      }
+    } else if (zu && (await holeEntwurf(bereich, kennung))) {
+      // Der Editor ist zu, seine Arbeit liegt im Entwurf, zuletzt der jüngste (0.6.10).
+      const alle = zerlegeEntwuerfe(await holeEntwurf(bereich, kennung));
+      const letzter = JSON.parse(alle[alle.length - 1]) as Entwurf;
+      const absaetze = letzter.absaetze.map((a, i) => {
+        const text = neuerText(bloecke[i]?.schluessel, a.text);
+        if (text === null) return a;
+        getauscht++;
+        return { ...a, text };
+      });
+      const paket = packeEntwuerfe([...alle.slice(0, -1), JSON.stringify({ ...letzter, absaetze })]);
+      if (getauscht && paket) {
+        await merkeEntwurf(bereich, kennung, paket);
+        stosseTextAn(bereich, kennung);
       }
     } else if (zu) {
       const nachId = new Map(bloecke.map((b) => [b.id, b.schluessel]));
@@ -1249,24 +1402,74 @@
     verlasse(b.schluessel);
   }
 
-  async function leereText() {
+  /** Stellt einen Stand des Entwurfs wieder her, auch wenn der Editor schon zu ist. */
+  async function setzeStand(json: string) {
+    if (!zu) return zeigeStand(JSON.parse(json) as Entwurf, {});
+    await (json === gespeichertStand ? vergissEntwurf(bereich, kennung) : merkeEntwurf(bereich, kennung, json));
+    stosseTextAn(bereich, kennung);
+  }
+
+  /** Nimmt den Haupttext aus dem Entwurf; Beiträge bleiben. */
+  function leereHaupttext() {
+    const beitraege = bloecke.findIndex((b) => b.beitrag);
+    bloecke = beitraege < 0 ? [] : bloecke.slice(beitraege);
+  }
+
+  // „Artikel leeren“ und „Leeren und aus Zwischenablage einfügen“ von der
+  // Artikelseite: Der Editor tut es hier im Entwurf, auch wenn er schon offen
+  // war oder ein Entwurf dalag (0.6.11).
+  $effect(() => {
+    const seite = bearbeitungsseite(bereich, kennung);
+    if (!e || !wartendesEinfuegen.has(seite)) return;
+    untrack(() => {
+      const text = wartendesEinfuegen.get(seite) || null;
+      wartendesEinfuegen.delete(seite);
+      void leereImEntwurf(text);
+    });
+  });
+  const leereText = () => {
     const frage = leerfrage;
     leerfrage = null;
-    if (!e || !frage) return;
-    await speichere();
-    if (status !== "gespeichert") return;
-    leertSelbst = true;
+    return frage ? leereImEntwurf(frage.text) : Promise.resolve();
+  };
+  /** Leert den Haupttext im Entwurf, mit `text` ersetzt es ihn. */
+  async function leereImEntwurf(text: string | null) {
+    const frage = { text };
+    if (!e) return;
+    // Geleert wird nur der Entwurf; im Wiki steht der Text bis „Fertig“.
+    if (modus === "quelltext") {
+      await schalteModus();
+      if (modus !== ("bloecke" as typeof modus)) return;
+    }
+    if (merkUhr !== undefined) halteSchrittFest(stand());
+    aktiv = null;
+    const vorher = stand();
+    leereHaupttext();
+    if (frage.text !== null) fuegeAlsHaupttextEin(frage.text);
+    const nachher = stand();
+    z.verlauf.merke({ name: frage.text === null ? "Haupttext geleert" : "Haupttext ersetzt", zurueck: () => setzeStand(vorher), wieder: () => setzeStand(nachher) });
+    z.melde(`Der Haupttext ist im Entwurf ${frage.text === null ? "geleert" : "ersetzt"}. Strg+Z holt ihn zurück, im Wiki ändert sich erst mit „Fertig“ etwas. Danach liegt der frühere Text im Papierkorb.`);
+  }
+
+  /** Fragt, ob der Entwurf weg soll. */
+  let verwerfen = $state(false);
+  async function verwirfEntwurf() {
+    verwerfen = false;
     try {
-      const geleert = await leere(z, bereich, kennung, e.titel);
-      if (geleert) await neuLaden();
-      if (frage.text !== null && (geleert || bloecke.every((b) => b.beitrag || !b.text.trim()))) {
-        fuegeAlsHaupttextEin(frage.text);
-        // Gleich speichern: Dann nimmt Strg+Z Leeren und Einfügen zusammen
-        // zurück, und der eingefügte Text liegt danach im Papierkorb.
-        await speichere();
-      }
-    } finally {
-      leertSelbst = false;
+      const neu = await holeFassung();
+      modus = "bloecke";
+      konflikt = false;
+      fremd = null;
+      speicherfehler = null;
+      wartet = null;
+      uebernimm(neu);
+      status = "gespeichert";
+      fortgesetzt = false;
+      beginneVerlauf();
+      if (await rette()) z.melde("Der Entwurf ist verworfen. Hier steht wieder die Fassung aus dem Wiki.");
+      else speicherfehler = "Der Entwurf ließ sich nicht löschen. Hier steht die Fassung aus dem Wiki, aber beim nächsten Öffnen fragt die App wieder nach ihm.";
+    } catch (f) {
+      speicherfehler = fehlertext(f);
     }
   }
 
@@ -1279,7 +1482,8 @@
       stosseLesenAn(bereich);
     };
     try {
-      await speichere();
+      // Ein Entwurf bleibt liegen: Kommt der Artikel zurück, ist er wieder da.
+      await rette();
       const eintrag = await loescheArtikel(bereich, kennung);
       geloeschtBei = stand();
       localStorage.removeItem(ablage);
@@ -1300,12 +1504,12 @@
       nachher();
       z.flaeche.zeige(kategorieseite(bereich, typ));
     } catch (f) {
-      z.melde(`Der Artikel ließ sich nicht löschen: ${fehlertext(f)}`);
+      z.melde(`Der Artikel ließ sich nicht löschen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
   const statustext = $derived(
-    status === "gespeichert" ? "Gespeichert" : status === "speichert" ? "Speichert …" : status === "ungespeichert" ? "Ungespeicherte Änderungen" : "Nicht gespeichert",
+    status === "gespeichert" ? "Gespeichert" : status === "speichert" ? "Speichert …" : status === "ungespeichert" ? "Entwurf, noch nicht im Wiki" : "Nicht gespeichert",
   );
 </script>
 
@@ -1317,7 +1521,8 @@
 {:else if !e || !uebersicht}
   <p class="leise">Lade …</p>
 {:else}
-  <div class="editor">
+  <div class="mass" use:miss></div>
+  <div class="editor" class:weit style:--kopfhoehe={`${kopfhoehe}px`}>
     <header class="kopf" bind:this={kopf}>
       <label class="titel">
         <span class="unsichtbar">Titel</span>
@@ -1336,14 +1541,16 @@
           <Knopf art="still" onclick={() => frageLeeren(false)} title="Nur den Haupttext löschen; Beiträge und Angaben bleiben">Leeren</Knopf>
           <Knopf art="still" onclick={() => frageLeeren(true)} title="Den Haupttext durch den Text aus der Zwischenablage ersetzen">Leeren und einfügen</Knopf>
         {/if}
+        {#if status === "ungespeichert" || status === "fehler"}<Knopf art="still" onclick={() => (verwerfen = true)} title="Zurück zur Fassung aus dem Wiki">Entwurf verwerfen</Knopf>{/if}
         <Knopf art="gefahr" onclick={loesche}><Zeichen name="papierkorb" /> Löschen</Knopf>
-        <Knopf art="haupt" onclick={fertig}>Fertig</Knopf>
+        <Knopf art="haupt" onclick={fertig} title="Übernimmt den Entwurf ins Wiki. Strg+S tut dasselbe, ohne den Editor zu schließen.">Fertig</Knopf>
       </div>
     </header>
 
     {#if leerfrage}
       <Rueckfrage
-        {...leerfrage.text === null ? LEEREN_FRAGE : ERSETZEN_FRAGE}
+        titel={leerfrage.text === null ? LEEREN_FRAGE.titel : ERSETZEN_FRAGE.titel}
+        text={`${leerfrage.text === null ? "Der Haupttext wird geleert" : "Der Haupttext wird durch den Text aus der Zwischenablage ersetzt"}. Titel, Beiträge, Bild, Steckbrief und alle Angaben bleiben. Das gilt nur für deinen Entwurf: Im Wiki ändert sich erst mit „Fertig“ etwas.`}
         knopf={leerfrage.text === null ? "Haupttext leeren" : "Leeren und einfügen"}
         gefahr
         onja={leereText}
@@ -1351,11 +1558,30 @@
       />
     {/if}
 
+    {#if verwerfen}
+      <Rueckfrage
+        titel="Entwurf verwerfen?"
+        text="Alles, was du seit dem letzten „Fertig“ an diesem Artikel geändert hast, geht verloren. Im Wiki bleibt er, wie er ist."
+        knopf="Entwurf verwerfen"
+        gefahr
+        onja={verwirfEntwurf}
+        onnein={() => (verwerfen = false)}
+      />
+    {/if}
+    {#if fortgesetzt && status !== "gespeichert"}
+      <Hinweis art="info">Hier geht es mit deinem Entwurf weiter. Im Wiki steht noch die Fassung davor.</Hinweis>
+    {/if}
     {#if rettungUnlesbar}
       <Hinweis art="warnung">
         Der Rettungsentwurf dieses Artikels lässt sich gerade nicht lesen. Er bleibt liegen; bis dahin hält die App keinen neuen fest. Gespeichert wird wie sonst.
         Bleibt das so, ist die Datei wohl beschädigt. Dann kannst du sie beiseitelegen; gelöscht wird sie nicht.
         <Knopf art="neben" onclick={legeRettungBeiseite} disabled={legtBeiseite}>Beiseitelegen</Knopf>
+      </Hinweis>
+    {/if}
+    {#if wartet}
+      <Hinweis art="warnung">
+        {wartet.ms.length > 1 ? `${wartet.ms.length} Texte aus der Kampagne stehen am Ende des Artikels, sind` : `Der Text aus der Kampagne steht ${wartet.ms[0].neu ? "im neuen Artikel" : "als letzter Absatz im Artikel"}, ist`} aber noch nicht gespeichert.{wartet.ms.every((m) => m.geheim) ? (wartet.ms.length > 1 ? " Sie sind nur für dich sichtbar." : " Er ist nur für dich sichtbar.") : wartet.ms[0].neu ? " Nach dem Speichern sehen ihn alle." : ""} Änderst du hier etwas, wird daraus ein Entwurf. Ins Wiki kommt er mit „Fertig“.
+        <div class="mitgebracht"><Knopf art="haupt" onclick={behalteMitgebrachtes}>Speichern</Knopf><Knopf onclick={verwirfMitgebrachtes}>{wartet.ms.some((m) => m.neu) ? "Artikel doch nicht anlegen" : "Doch nicht"}</Knopf></div>
       </Hinweis>
     {/if}
     {#if wiederherstellbar}
@@ -1939,6 +2165,12 @@
 {/if}
 
 <style>
+  .mitgebracht {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-2);
+    margin-top: var(--abstand-2);
+  }
   .ersetzen {
     display: flex;
     flex-direction: column;
@@ -2037,6 +2269,40 @@
     gap: var(--abstand-4);
     max-width: calc(var(--lesebreite) + 12rem);
     margin: 0 auto;
+  }
+  /* Auf breiten Fenstern stehen die Angaben rechts neben dem Text und rollen
+     für sich (0.6.11). Die Zeilen des Rasters haben dort keinen Abstand, weil
+     die Angaben über alle reichen; den Abstand tragen die Teile selbst. */
+  .mass {
+    height: 0;
+  }
+  .editor.weit {
+    display: grid;
+    grid-template-columns: minmax(0, 68rem) minmax(22rem, 30rem);
+    justify-content: center;
+    align-items: start;
+    column-gap: var(--abstand-5);
+    row-gap: 0;
+    max-width: none;
+  }
+  .editor.weit > :global(*) {
+    grid-column: 1;
+    margin-bottom: var(--abstand-4);
+  }
+  .editor.weit > .kopf {
+    grid-column: 1 / -1;
+  }
+  .editor.weit > .angaben {
+    grid-column: 2;
+    grid-row: 2 / span 60;
+    position: sticky;
+    top: calc(var(--kopfhoehe, 4rem) + var(--abstand-2));
+    max-height: calc(100vh - var(--kopfhoehe, 4rem) - 9rem);
+    overflow-y: auto;
+    margin-bottom: 0;
+    padding: 0 var(--abstand-3) var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
   }
   .kopf {
     display: flex;

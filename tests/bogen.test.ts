@@ -583,6 +583,123 @@ describe("Der volle Charakter", () => {
   });
 });
 
+describe("Aufstieg (0.6.11)", () => {
+  const angebot = (mehr: Partial<kern.Aufstiegsangebot> = {}): kern.Aufstiegsangebot => ({ level: 1, text: "", zuwachs: [], sonder: [], seiten: 0, wahlen: [], punkte: 0, nebenklasse: false, neues: [], gibt: [], ...mehr });
+
+  it("lässt Punkte verteilen, die es ohne die Levelpunkte gibt", async () => {
+    vi.mocked(kern.rechneAufstieg).mockResolvedValue({ angebot: angebot(), rechnung: rechnung({ budgets: [{ id: "draussen", name: "Draußen", hat: 7, ausgegeben: 5 }] }) });
+    render(Bogenseite, { id: ID });
+    await fireEvent.click(await screen.findByRole("button", { name: "Aufsteigen" }));
+    const fenster = within(await screen.findByRole("dialog"));
+    expect(await fenster.findByText("Proben: Draußen")).toBeTruthy();
+    expect(fenster.getByText("Noch 2 zu verteilen")).toBeTruthy();
+    expect(fenster.getByText("Noch offen: 2 Punkte für Proben")).toBeTruthy();
+    const vorher = platte.proben?.find((p) => p.id === "harken")?.punkte ?? 0;
+    await fireEvent.click(fenster.getByRole("button", { name: "Harken: einen Punkt mehr" }));
+    await fireEvent.click(fenster.getByRole("button", { name: "Trotzdem aufsteigen" }));
+    await waitFor(() => expect(platte.proben?.find((p) => p.id === "harken")?.punkte).toBe(vorher + 1));
+    expect(platte.aufstiege?.at(-1)?.punkte).toEqual([{ id: "harken", punkte: 1 }]);
+  });
+
+  it("bietet einen offenen Tausch an und nennt, was geht und was kommt", async () => {
+    vi.mocked(kern.rechneAufstieg).mockResolvedValue({ angebot: angebot({ wahlen: [{ id: "kampfkunsttausch", anzahl: 1, nur: [] }] }), rechnung: rechnung() });
+    platte = { ...platte, wahl: [...(platte.wahl ?? []), { id: "kampfkunst-jaeten", art: "kampfkunst", vorlage: "jaeten" }] };
+    render(Bogenseite, { id: ID });
+    await fireEvent.click(await screen.findByRole("button", { name: "Aufsteigen" }));
+    const fenster = within(await screen.findByRole("dialog"));
+    expect(await fenster.findByText("Tausch einer Kampfkunst (freiwillig)")).toBeTruthy();
+    await fireEvent.change(fenster.getByLabelText("Weg"), { target: { value: "kampfkunst-jaeten" } });
+    expect(fenster.getByText("Alles muss raus.")).toBeTruthy();
+    expect(fenster.getByLabelText("Dafür")).toBeTruthy();
+  });
+});
+
+describe("Teil 1 von 0.6.18", () => {
+  const angebot = (mehr: Partial<kern.Aufstiegsangebot> = {}): kern.Aufstiegsangebot => ({ level: 1, text: "", zuwachs: [], sonder: [], seiten: 0, wahlen: [], punkte: 0, nebenklasse: false, neues: [], gibt: [], ...mehr });
+
+  it("gibt einem leeren Charakter keinen einzigen Haken und einem fertigen überall einen Stand", () => {
+    const nichts = rechnung({ budgets: [{ id: "kaufpunkte", name: "Punkte", hat: 5, ausgegeben: 0 }], wahlen: [], startwuerfe: [], preise: {} });
+    const leer = B.schrittstaende(rosa({ name: "", wahl: [], grundwerte: [] }), nichts);
+    expect(Object.values(leer).map((s) => s.stand)).toEqual(B.SCHRITTE.map(() => "unbegonnen"));
+    // Auch ohne jede Forderung der Regeln ist nichts Unberührtes „fertig“.
+    expect(Object.values(B.schrittstaende(rosa({ name: "", wahl: [], grundwerte: [] }), { ...nichts, budgets: [] })).some((s) => s.stand === "fertig")).toBe(false);
+    const voll = rosa({ wahl: [{ id: "v", art: "volk", vorlage: "rueben" }, { id: "u", art: "unterklasse", vorlage: "rosen" }, { id: "h", art: "herkunft", vorlage: "x" }], proben: [{ id: "harken", punkte: 2 }], ausruestung: [{ id: "w", art: "waffe", vorlage: "spaten", name: "Spaten" }] } as never);
+    const staende = B.schrittstaende(voll, { ...nichts, budgets: [{ id: "kaufpunkte", name: "Punkte", hat: 5, ausgegeben: 5 }] });
+    expect([staende.volk.stand, staende.klasse.stand, staende.grundwerte.stand, staende.proben.stand, staende.name.stand]).toEqual(["fertig", "fertig", "fertig", "fertig", "fertig"]);
+    expect([staende.eigenschaften.stand, staende.kampfkuenste.stand]).toEqual(["freiwillig", "freiwillig"]);
+  });
+
+  it("nennt am Schritt selbst, was zu viel verteilt ist, und lässt trotzdem weitergehen", async () => {
+    vi.mocked(kern.liesBogen).mockImplementation(async () => auf(platte, rechnung({ budgets: [{ id: "kaufpunkte", name: "Punkte", hat: 5, ausgegeben: 7 }] })));
+    render(Bogenassistent, { id: ID, anfang: "volk" });
+    const schritt = await screen.findByRole("button", { name: "Grundwerte 2 zu viel" });
+    await fireEvent.click(schritt);
+    await fireEvent.click(knopf(/eiter: Proben$/));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Proben");
+    // Passt sonst etwas nicht, steht auch ohne Zahl kein Haken da.
+    expect(B.schrittstaende(rosa({ wahl: [{ id: "e", art: "eigenschaft", vorlage: "tapfer" }] }), rechnung({ startwuerfe: [] }), ["eigenschaften"]).eigenschaften.stand).toBe("offen");
+  });
+
+  it("nimmt eine getippte Probenzahl als eine Änderung und bleibt in den Grenzen", async () => {
+    const r = rechnung();
+    r.preise.harken = { gekauft: 2, wert: 2, verfaellt: 0, naechster: 1, hoechstens: 8 };
+    platte = rosa({ proben: [{ id: "harken", punkte: 2 }] });
+    // Drei stehen da, einer davon ist geschenkt.
+    vi.mocked(kern.liesBogen).mockImplementation(async () => auf(platte, r));
+    vi.mocked(kern.speichereBogen).mockImplementation(async (_, neu) => {
+      platte = neu;
+      const n = neu.proben?.find((p) => p.id === "harken")?.punkte ?? 0;
+      return auf(neu, { ...r, proben: [{ ...r.proben[0], punkte: n + 1 }], preise: { ...r.preise, harken: { ...r.preise.harken, gekauft: n, naechster: n < 8 ? 1 : null } } });
+    });
+    vi.mocked(kern.speichereBogen).mockClear();
+    render(Bogenassistent, { id: ID, anfang: "proben" });
+    const feld = (await screen.findByLabelText("Harken: Punkte")) as HTMLInputElement;
+    expect(feld.value).toBe("3");
+    const tippe = async (t: string) => fireEvent.change(feld, { target: { value: t } });
+    await tippe("7");
+    await waitFor(() => expect(platte.proben).toEqual([{ id: "harken", punkte: 6 }]));
+    expect(kern.speichereBogen, "eine einzige Änderung").toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(feld.value).toBe("7"));
+    await tippe("99");
+    await waitFor(() => expect(platte.proben).toEqual([{ id: "harken", punkte: 8 }]));
+    await waitFor(() => expect(feld.value).toBe("9"));
+    await tippe("viel");
+    expect(feld.value, "was keine Zahl ist, ändert nichts").toBe("9");
+    await tippe("0");
+    await waitFor(() => expect(platte.proben).toEqual([]));
+    await waitFor(() => expect(feld.value, "das Geschenkte bleibt").toBe("1"));
+  });
+
+  it("lässt beim Aufstieg tippen und stellt die gewählte Gruppe nach oben", async () => {
+    vi.mocked(kern.ladeRegelwerk).mockResolvedValue({ listen: [], eintraege: [...eintraege, { id: "drinnen", liste: "probengruppe", name: "Drinnen" }], verlauf: [], vorhanden: [], verdraengt: [], entwurf: { eintraege: [], entfernt: [], notiz: "" } });
+    vi.mocked(kern.rechneAufstieg).mockResolvedValue({ angebot: angebot({ punkte: 3 }), rechnung: rechnung({ budgets: [{ id: "draussen", name: "Draußen", hat: 7, ausgegeben: 5 }, { id: "drinnen", name: "Drinnen", hat: 3, ausgegeben: 0 }] }) });
+    render(Bogenseite, { id: ID });
+    await fireEvent.click(await screen.findByRole("button", { name: "Aufsteigen" }));
+    const fenster = within(await screen.findByRole("dialog"));
+    const kopf = () => fenster.getAllByText(/^Proben: /).map((x) => x.textContent);
+    await fenster.findByText("Proben: Drinnen");
+    expect(kopf()).toEqual(["Proben: Draußen", "Proben: Drinnen"]);
+    expect(fenster.getByRole("status").textContent).toContain("Noch offen: Probengruppe");
+    await fireEvent.click(fenster.getByRole("radio", { name: "Drinnen" }));
+    expect(kopf()).toEqual(["Proben: Drinnen", "Proben: Draußen"]);
+    await fireEvent.change(fenster.getByLabelText("Harken: Punkte"), { target: { value: "5" } });
+    const vorher = platte.proben?.find((p) => p.id === "harken")?.punkte ?? 0;
+    await fireEvent.click(fenster.getByRole("button", { name: "Trotzdem aufsteigen" }));
+    await waitFor(() => expect(platte.aufstiege?.at(-1)?.punkte).toEqual([{ id: "harken", punkte: 2 }]));
+    expect(platte.proben?.find((p) => p.id === "harken")?.punkte).toBe(vorher + 2);
+  });
+
+  it("unterscheidet Charaktere ohne Namen in der Leiste", () => {
+    const finde = (id: string) => eintraege.find((e) => e.id === id);
+    const k = { name: " ", volk: "rueben", klasse: "", unterklasse: "rosen" };
+    expect(B.leistenname(k, finde)).toBe("Rüben · Rosenfreund · Entwurf");
+    expect(B.leistenname({ ...k, unterklasse: "", klasse: "gaertner" }, finde, "Bena")).toBe("Rüben · Gärtner · Entwurf · Bena");
+    expect(B.leistenname({ ...k, volk: "=Nebelvolk", unterklasse: "" }, finde)).toBe("Nebelvolk · Entwurf");
+    expect(B.leistenname({ ...k, volk: "", unterklasse: "" }, finde)).toBe("Entwurf");
+    expect(B.leistenname({ ...k, name: "Rosa" }, finde, "Bena")).toBe("Rosa");
+  });
+});
+
 describe("Assistent", () => {
   it("filtert Eigenschaften nach dem Grundwert und lässt Gewähltes stehen", async () => {
     render(Bogenassistent, { id: ID, anfang: "eigenschaften" });
@@ -855,6 +972,19 @@ describe("Alle Charaktere", () => {
     expect(kern.wirfBogenWeg).not.toHaveBeenCalled();
     await fireEvent.click(knopf("Ja"));
     await waitFor(() => expect(kern.wirfBogenWeg).toHaveBeenCalledWith(ID));
+  });
+
+  it("nennt vor dem Löschen eines Spielercharakters Besitzer und Folge (0.6.16)", async () => {
+    vi.mocked(kern.ladeBoegen).mockResolvedValue([karte(), karte({ id: "B2", name: "Tinka", besitzer: "k1" })]);
+    vi.mocked(kern.ladeKonten).mockResolvedValue({ konten: [{ kennung: "k1", name: "bena", anzeigename: "Bena", geloescht: null }], gruppen: [] } as never);
+    render(Charaktere);
+    await within(await screen.findByRole("region", { name: "Bena" })).findByText("Tinka");
+    await fireEvent.click(knopf("Tinka in den Papierkorb"));
+    screen.getByText("Er gehört Bena und verschwindet auch dort. In den Papierkorb?");
+    await fireEvent.click(knopf("Nein"));
+    await fireEvent.click(knopf("Rosa in den Papierkorb"));
+    screen.getByText("In den Papierkorb?");
+    expect(kern.wirfBogenWeg).not.toHaveBeenCalled();
   });
 
   it("trennt nach Spielern, hängt um und blendet in der Leiste aus", async () => {

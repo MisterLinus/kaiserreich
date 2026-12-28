@@ -6,6 +6,7 @@
   import type { Bogenblatt } from "../../../lib/bogenblatt.svelte";
   import type { Bogenseite, Kachelzeile } from "../../../lib/kern";
   import { aendereSeite } from "../../../lib/mappen";
+  import { hoechstwertNachFormel } from "../../../lib/formeln";
   import { liesZahl, wertVonBruch, zahl } from "../../../lib/regelwerk";
   import Vorrat from "../Vorrat.svelte";
 
@@ -28,7 +29,7 @@
 <div class="alle">
   {#each alle as x (x.id)}
     <div class="eins">
-      <Vorrat name={x.name || "Zähler"} aktuell={ganz(x.aktuell) ?? 0} hoechstens={ganz(x.hoechstens)} onsetze={(n) => setze((l) => l.map((y) => (y.id === x.id ? { ...y, aktuell: n } : y)), `${x.name} geändert`)} />
+      <Vorrat name={x.name || "Zähler"} aktuell={ganz(x.aktuell) ?? 0} hoechstens={hoechstwertNachFormel(blatt.rechnung, seite.id, x.id) ?? ganz(x.hoechstens)} onsetze={(n) => setze((l) => l.map((y) => (y.id === x.id ? { ...y, aktuell: n } : y)), `${x.name} geändert`)} />
       <Knopf art="still" aria-label={`Zähler „${x.name}“ ändern`} onclick={() => (offen = { id: x.id, name: x.name ?? "", hoechstens: x.hoechstens === undefined || x.hoechstens === null ? "" : zahl(x.hoechstens) })}>Ändern</Knopf>
     </div>
   {:else}{#if !offen}<p class="leise">Noch kein Zähler.</p>{/if}{/each}
@@ -37,6 +38,7 @@
   <form onsubmit={sichere}>
     <Textfeld beschriftung="Was zählst du?" bind:wert={offen.name} maxlength={60} />
     <Textfeld beschriftung="Höchstens (freiwillig)" bind:wert={offen.hoechstens} inputmode="numeric" />
+    {#if offen.id && hoechstwertNachFormel(blatt.rechnung, seite.id, offen.id) !== null}<p class="leise">Der Höchstwert kommt gerade aus einer eigenen Formel ({hoechstwertNachFormel(blatt.rechnung, seite.id, offen.id)}). Du findest sie unter „Besonderheiten“.</p>{:else if offen.id}<p class="leise">Soll der Höchstwert mit dem Level steigen? Leg unter „Besonderheiten“ eine eigene Formel dafür an.</p>{/if}
     <div class="knoepfe">
       <Knopf art="haupt" type="submit" disabled={!gut}>{offen.id ? "Speichern" : "Eintragen"}</Knopf>
       <Knopf art="still" onclick={() => (offen = null)}>Abbrechen</Knopf>

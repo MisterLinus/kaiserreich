@@ -104,7 +104,7 @@
       <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
       {#key z.aussehenFremd}
         <!-- Die Spielleitung findet die Seitenleiste unter „Grafik“. -->
-        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} mitSeitenleiste={z.rolle === "spieler"} />
+        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} mitSeitenleiste={z.rolle === "spieler"} mitBogen={z.darfPenPaper} />
       {/key}
     {/if}
     <GestaltungKarte teil="lesen" />

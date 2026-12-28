@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Baumverbindung, Stammbaum } from "./kern";
-import { ABSTAND_X, ABSTAND_Y, PERSON_H, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen } from "./stammbaum";
+import { ABSTAND_X, ABSTAND_Y, PERSON_H, freierPlatz, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen } from "./stammbaum";
 
 const linie = (von: string, art: string, nach: string, extra: Partial<Baumverbindung> = {}): Baumverbindung => ({
   von,
@@ -85,4 +85,13 @@ describe("Rückgängig im Stammbaum (B-22)", () => {
     expect(nimmSchrittZurueck(nach, nach, vorher).personen).toEqual([{ id: "anna", x: 0, y: 0 }]);
     expect(nimmSchrittZurueck(vorher, vorher, nach).personen, "und wieder vor").toEqual([{ id: "bert", x: 200, y: 0 }]);
   });
+});
+
+it("legt zehn neue Personen auf freie Plätze (0.6.17)", () => {
+  for (const schrift of [1, 1.5]) {
+    const da = [{ x: 10, y: -20 }, { x: 260, y: 100 }];
+    for (let i = 0; i < 10; i++) da.push(freierPlatz(da, { x: 0, y: 0 }, schrift));
+    for (const [i, a] of da.entries()) for (const b of da.slice(Math.max(i + 1, 2))) expect(Math.abs(a.x - b.x) >= 188 * schrift || Math.abs(a.y - b.y) >= 328 * schrift, JSON.stringify([a, b])).toBe(true);
+  }
+  expect(freierPlatz([], { x: 4.4, y: 7 }), "wo man hinsieht").toEqual({ x: 4, y: 7 });
 });

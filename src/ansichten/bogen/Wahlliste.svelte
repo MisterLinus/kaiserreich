@@ -4,7 +4,7 @@
   import Regelkurz from "./Regelkurz.svelte";
   import Wahlknoepfe, { type Listenteile } from "./Wahlknoepfe.svelte";
 
-  let { titel, eintraege, gewaehlt, onwahl, kurz, rand, randname, onblick, leer, auch, filter, voll, nichts, satz = "", falsch = false }: Listenteile & { /** Was rechts steht, solange nichts gewählt ist. */ leer: string; /** Neben der Überschrift, etwa wie viele erlaubt sind (0.6.4). */ satz?: string; falsch?: boolean } = $props();
+  let { titel, eintraege, gewaehlt, onwahl, kurz, rand, randname, onblick, leer, auch, filter, voll, nichts, gesperrt, satz = "", falsch = false }: Listenteile & { /** Was rechts steht, solange nichts gewählt ist. */ leer: string; /** Neben der Überschrift, etwa wie viele erlaubt sind (0.6.4). */ satz?: string; falsch?: boolean } = $props();
 
   let angesehen = $state<string | null>(null);
   const gezeigt = $derived.by(() => {
@@ -17,7 +17,7 @@
 <section aria-label={titel}>
   <h3>{titel}{#if satz}<span class="satz" class:falsch aria-live="polite">{satz}</span>{/if}</h3>
   <div class="spalten">
-    <Wahlknoepfe {titel} {eintraege} {gewaehlt} {onwahl} {kurz} {rand} {randname} {onblick} {auch} {filter} {voll} {nichts} bind:angesehen />
+    <Wahlknoepfe {titel} {eintraege} {gewaehlt} {onwahl} {kurz} {rand} {randname} {onblick} {auch} {filter} {voll} {nichts} {gesperrt} bind:angesehen />
     <div class="dazu" role="group" aria-label={`Zu deiner Wahl: ${titel}`}>
       {#each gezeigt as e (e.id)}
         <article class:nur={!gewaehlt.includes(e.id)}>

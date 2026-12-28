@@ -99,7 +99,7 @@
         await lade();
       });
     } catch (f) {
-      z.melde(`Die Ordnung ließ sich nicht speichern: ${fehlertext(f)}`);
+      z.melde(`Die Ordnung ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -128,7 +128,7 @@
       const neu = await waehlePraesentationen(bereich, ordner);
       if (neu.length) await lade();
     } catch (f) {
-      z.melde(`Die Präsentation ließ sich nicht hinzufügen: ${fehlertext(f)}`);
+      z.melde(`Die Präsentation ließ sich nicht hinzufügen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -139,7 +139,7 @@
       try {
         await legePraesentationAb(bereich, d.name, d, ordner);
       } catch (f) {
-        z.melde(fehlertext(f));
+        z.melde(fehlertext(f), null, "fehler");
       }
     }
     if (liste.length) await lade();
@@ -212,7 +212,7 @@
       z.verlauf.merke({ name: `„${p.name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(lade), wieder: async () => ((eintrag = await wirfPraesentationWeg(bereich, p.id)), await lade()) });
       z.melde(`„${p.name}“ liegt im Papierkorb. Strg+Z holt sie zurück.`);
     } catch (f) {
-      z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`);
+      z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 

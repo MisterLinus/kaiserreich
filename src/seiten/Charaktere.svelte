@@ -18,7 +18,8 @@
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
-  const karten = $derived(alle.karten);
+  // Gefallene stehen auf dem Friedhof, nicht mehr hier (0.6.13).
+  const karten = $derived(alle.karten?.filter((k) => k.zustand !== "gefallen"));
   const zuKlaeren = $derived((karten ?? []).reduce((s, k) => s + (k.offen ?? 0), 0));
   let bilder = $state.raw<Record<string, string>>({});
   let eigenerFehler = $state<string | null>(null);
@@ -75,6 +76,8 @@
       await alle.lade();
       z.melde(`„${o.bogen.name}“ angelegt. Das Original bleibt, wie es ist.`);
     });
+  /** Gehört einem Spieler: Was die Spielleitung wegwirft, verschwindet auch bei ihm (0.6.16). */
+  const fremd = (k: Karteikarte) => !!k.besitzer && k.besitzer !== SPIELLEITUNG;
   const wirfWeg = (k: Karteikarte) =>
     tu(async () => {
       await wirfBogenWeg(k.id);
@@ -145,7 +148,7 @@
                 <span class="text">
                   <strong>{k.name || "Ohne Namen"}</strong>
                   <span>{[wahlwort(k.volk, (x) => nameVon(x, buch.finde)), wahlwort(k.unterklasse, (x) => klassenname(x, buch.finde))].filter(Boolean).join(", ") || "Noch nichts gewählt"}</span>
-                  <span class="leise">Level {k.level} · {wann(k.geaendert)}{#if g.neu === "" && k.art === "baukasten"} · Baukasten{/if}</span>
+                  <span class="leise">Level {k.level} · {wann(k.geaendert)}{#if g.neu === "" && k.art === "baukasten"} · Baukasten{/if}{#if k.zustand === "ruhestand"} · Im Ruhestand{/if}</span>
                 </span>
               </button>
               {#if alle.reise?.probleme?.[k.id]}<p class="schief">{alle.reise.probleme[k.id]}</p>{/if}
@@ -154,7 +157,7 @@
                   <Auswahl nebenbei beschriftung="Gehört" aria-label={`Wem gehört ${k.name || "Ohne Namen"}`} bind:wert={() => k.besitzer || SPIELLEITUNG, (x) => void haengeUm(k, x)} moeglichkeiten={[{ wert: SPIELLEITUNG, anzeige: "Spielleitung" }, ...alle.konten.map((x) => ({ wert: x.id, anzeige: x.name })), ...(k.besitzer && k.besitzer !== SPIELLEITUNG && !alle.konten.some((x) => x.id === k.besitzer) ? [{ wert: k.besitzer, anzeige: "Gelöschtes Konto" }] : [])]} />
                 {/if}
                 {#if fragt === k.id}
-                  <span>{z.darfRegeln ? "In den Papierkorb?" : "Wegwerfen? Zurückholen kann ihn nur deine Spielleitung."}</span>
+                  <span>{z.darfRegeln ? (fremd(k) ? `Er gehört ${alle.besitzername(k.besitzer)} und verschwindet auch dort. In den Papierkorb?` : "In den Papierkorb?") : "Wegwerfen? Zurückholen kann ihn nur deine Spielleitung."}</span>
                   <Knopf art="gefahr" disabled={arbeitet} onclick={() => wirfWeg(k)}>Ja</Knopf>
                   <Knopf art="still" onclick={() => (fragt = null)}>Nein</Knopf>
                 {:else}

@@ -3,14 +3,15 @@
 //! (`kern/src/bogenreise.rs`), der Speicher beim Dienst
 //! (`dienst/src/boegen.rs`).
 //!
-//! Abgeglichen wird wenige Sekunden nach einer eigenen Änderung und sonst
-//! alle 30 Sekunden. Ohne Netz geht alles hier weiter und kommt später nach.
+//! Abgeglichen wird eine Sekunde nach einer eigenen Änderung, sofort nach
+//! einem Bescheid vom Dienst (siehe `wecker.rs`) und sonst alle 30 Sekunden. Ohne Netz geht alles hier weiter und kommt später nach.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kaiserreich_kern::Fehler;
+use kaiserreich_kern::blogreise::{Blogfach, Blogzeile, Kampagnenzeile, Mitglieder};
 use kaiserreich_kern::bogenreise::{Ergebnisse, Fach, Reise, Stand, Zeile};
 use kaiserreich_kern::datenordner::Datenordner;
 use kaiserreich_kern::dienstzugang::Dienstzugang;
@@ -28,7 +29,9 @@ use tauri::{AppHandle, Manager};
 use crate::fernkonten::{Fern, absage};
 use crate::{Zustand, melde, sperre};
 
-const RUHE: Duration = Duration::from_secs(5);
+const RUHE: Duration = Duration::from_secs(1);
+/// Wer ununterbrochen schreibt, wartet höchstens so lange.
+const HOECHSTENS: Duration = Duration::from_secs(4);
 const TAKT: Duration = Duration::from_secs(30);
 const NACH_FEHLER: Duration = Duration::from_secs(60);
 /// Der Server kennt die Bögen noch nicht. Dann reicht ein seltener Blick.
@@ -37,6 +40,12 @@ const OHNE_BOEGEN: Duration = Duration::from_secs(600);
 #[derive(Default)]
 pub(crate) struct Reiselage {
     offen_seit: Option<Instant>,
+    /// Die erste Änderung, die noch nicht hinaus ist.
+    erste: Option<Instant>,
+    /// Was der Dienst über die Kampagnen zuletzt erfuhr.
+    mitglieder: BTreeMap<String, Mitglieder>,
+    /// Der Dienst hat Bescheid gesagt.
+    sofort: bool,
     letzter_blick: Option<Instant>,
     nicht_vor: Option<Instant>,
     ansicht: Reiseansicht,
@@ -70,6 +79,8 @@ struct Lage<'a> {
     wache: Wache,
     /// Ob ein Konto einen Wikiartikel sieht, als `Arbeitsbereich/Kennung`.
     sieht: Box<dyn Fn(&Betrachter, &str) -> bool + 'a>,
+    /// Das Todesdatum aus einem Artikel, wie jemand ihn sieht.
+    todestag: Box<dyn Fn(&Betrachter, &str) -> String + 'a>,
 }
 
 /// Fragt dieselbe Sicht, die auch die Seiten zeigen. Im Zweifel: nein.
@@ -82,20 +93,48 @@ pub(crate) fn sieht(zustand: &Zustand, wer: &Betrachter, artikel: &str) -> bool 
     v.aktualisiere_falls_noetig().is_ok() && zustand.wiki.sicht(&ordner, wer, &v).finde_str(kennung).is_some()
 }
 
+/// Das Todesdatum aus einem Artikel in Worten, so wie `wer` ihn sieht (0.6.13).
+/// Leer, wenn er ihn nicht sieht oder keines darin steht.
+pub(crate) fn todestag(zustand: &Zustand, wer: &Betrachter, artikel: &str) -> String {
+    let Some((bereich, kennung)) = artikel.split_once('/') else { return String::new() };
+    let gelesen = (|| {
+        let ordner = zustand.datenordner().ok()?.arbeitsbereich(bereich).ok()?.artikel_ordner();
+        let eintrag = sperre(&zustand.wiki.0).entry(ordner.clone()).or_insert_with(|| Arc::new(Mutex::new(Verzeichnis::neu(&ordner)))).clone();
+        let mut v = sperre(&eintrag);
+        v.aktualisiere_falls_noetig().ok()?;
+        let sicht = zustand.wiki.sicht(&ordner, wer, &v);
+        let e = sicht.finde_str(kennung)?;
+        Some((e.ende?, e.kalender.clone()))
+    })();
+    let Some((ende, kalender)) = gelesen else { return String::new() };
+    let in_worten = crate::wikibefehle::mit_bereich(zustand, bereich, |w, _, _| Ok(w.kalender_von(kalender.as_ref(), None).map(|k| k.in_worten(&ende))));
+    in_worten.ok().flatten().unwrap_or_else(|| kaiserreich_kern::wiki::schreiben::datum_als_eingabe(&ende))
+}
+
+/// Kennung, Titel und weitere Namen aller Artikel eines Arbeitsbereichs, für die Spielleitung.
+pub(crate) fn alle_titel(zustand: &Zustand, bereich: &kaiserreich_kern::datenordner::Arbeitsbereich) -> Result<Vec<(String, String, Vec<String>)>, Fehler> {
+    let ordner = bereich.artikel_ordner();
+    let eintrag = sperre(&zustand.wiki.0).entry(ordner.clone()).or_insert_with(|| Arc::new(Mutex::new(Verzeichnis::neu(&ordner)))).clone();
+    let mut v = sperre(&eintrag);
+    v.aktualisiere_falls_noetig()?;
+    Ok(v.eintraege().map(|e| (e.kennung.to_string(), e.titel.clone(), e.such.namen.clone())).collect())
+}
+
 fn lage(zustand: &Zustand) -> Result<Option<Lage<'_>>, Fehler> {
     let sieht = Box::new(|wer: &Betrachter, artikel: &str| sieht(zustand, wer, artikel));
+    let todestag = Box::new(|wer: &Betrachter, artikel: &str| todestag(zustand, wer, artikel));
     let wache = crate::geraetebefehle::wache(zustand);
     let daten = zustand.datenordner()?;
     let geraet = crate::regelbefehle::geraetekennung(zustand)?;
     if let Some(a) = sperre(&zustand.spieler).clone() {
         let (Some(z), Some(sitzung)) = (daten.spielerzugang(), crate::geraet::sitzung(zustand, &daten)) else { return Ok(None) };
-        return Ok(Some(Lage { fern: Fern::neu(&z.adresse), weg: Weg::Spieler { sitzung, konto: a.konto, schluessel: a.schluessel }, daten, geraet, wache, sieht }));
+        return Ok(Some(Lage { fern: Fern::neu(&z.adresse), weg: Weg::Spieler { sitzung, konto: a.konto, schluessel: a.schluessel }, daten, geraet, wache, sieht, todestag }));
     }
     if sperre(&zustand.anmeldung).is_none() {
         return Ok(None);
     }
     let Some(zugang) = daten.dienstzugang()? else { return Ok(None) };
-    Ok(Some(Lage { fern: Fern::neu(&zugang.adresse), weg: Weg::Spielleitung { zugang }, daten, geraet, wache, sieht }))
+    Ok(Some(Lage { fern: Fern::neu(&zugang.adresse), weg: Weg::Spielleitung { zugang }, daten, geraet, wache, sieht, todestag }))
 }
 
 fn lies<T: DeserializeOwned>(status: u16, text: &str) -> Result<T, Fehler> {
@@ -148,6 +187,76 @@ impl Fach for Fern1<'_> {
         let (status, text) = self.ruf("POST", &format!("/{name}/{bild}"), Some(json!({ "daten": daten })))?;
         lies::<Value>(status, &text).map(|_| ())
     }
+    fn behalte(&self, name: &str, fassung: u64, bilder: &BTreeSet<String>) -> Result<bool, Fehler> {
+        // Ein älterer Dienst kennt das nicht und lehnt ab: Dann bleibt alles liegen.
+        let (status, _) = self.ruf("POST", &format!("/{name}/behalten"), Some(json!({ "fassung": fassung, "bilder": bilder })))?;
+        Ok(status == 200)
+    }
+}
+
+/// Die Blogs aller Kampagnen beim Dienst (0.6.10).
+struct Blogfern<'a>(Fern1<'a>);
+
+impl Blogfach for Blogfern<'_> {
+    fn liste(&self) -> Result<Option<BTreeMap<String, Kampagnenzeile>>, Fehler> {
+        #[derive(Deserialize)]
+        struct Alle {
+            kampagnen: BTreeMap<String, Kampagnenzeile>,
+        }
+        Ok(hole_liste::<Alle>(self.0.fern, &self.0.vor, &self.0.anmeldung)?.map(|a| a.kampagnen))
+    }
+    fn hole(&self, kampagne: &str, bogen: &str) -> Result<Option<(Blogzeile, String)>, Fehler> {
+        #[derive(Deserialize)]
+        struct Blog {
+            #[serde(flatten)]
+            zeile: Blogzeile,
+            daten: String,
+        }
+        match self.0.ruf("GET", &format!("/{kampagne}/{bogen}"), None)? {
+            (404, _) => Ok(None),
+            (status, text) => lies::<Blog>(status, &text).map(|b| Some((b.zeile, b.daten))),
+        }
+    }
+    fn schreibe(&self, kampagne: &str, bogen: &str, runde: u64, daten: &str) -> Result<bool, Fehler> {
+        match self.0.ruf("POST", &format!("/{kampagne}/{bogen}"), Some(json!({ "runde": runde, "daten": daten })))? {
+            (409, _) => Ok(false),
+            (status, text) => lies::<Value>(status, &text).map(|_| true),
+        }
+    }
+    fn hole_bild(&self, kampagne: &str, bogen: &str, bild: &str) -> Result<Option<String>, Fehler> {
+        self.0.hole_bild(&format!("{kampagne}/{bogen}"), bild)
+    }
+    fn schreibe_bild(&self, kampagne: &str, bogen: &str, bild: &str, daten: &str) -> Result<(), Fehler> {
+        self.0.schreibe_bild(&format!("{kampagne}/{bogen}"), bild, daten)
+    }
+}
+
+/// Als Spieler: eigene Beiträge hinaus, die der anderen herein. Klappt es
+/// nicht, bleibt der Weg über die Spielleitung.
+fn blogs_direkt(l: &Lage) -> bool {
+    let Weg::Spieler { sitzung, konto, .. } = &l.weg else { return false };
+    let fach = Blogfern(Fern1 { fern: &l.fern, vor: "/spieler/blogs".into(), anmeldung: format!("Sitzung {sitzung}") });
+    kaiserreich_kern::blogreise::gleiche_ab(&l.daten, konto, &l.wache, &fach).unwrap_or(false)
+}
+
+/// Als Spielleitung: sagt dem Dienst, wer zu welcher Kampagne gehört. Nur,
+/// was sich seit dem letzten Mal geändert hat.
+fn melde_mitglieder(bekannt: &mut BTreeMap<String, Mitglieder>, l: &Lage) -> Result<(), Fehler> {
+    let Weg::Spielleitung { zugang } = &l.weg else { return Ok(()) };
+    let anmeldung = format!("Bearer {}", zugang.schluessel);
+    for (kampagne, m) in kaiserreich_kern::blogreise::mitglieder(&l.daten)? {
+        if bekannt.get(&kampagne) == Some(&m) {
+            continue;
+        }
+        let (status, text) = l.fern.rufe_roh("POST", &format!("/admin/blogs/{kampagne}"), anmeldung.clone(), Some(serde_json::to_value(&m).expect("immer schreibbar")))?;
+        // Ein älterer Dienst kennt die Blogs noch nicht.
+        if status == 404 {
+            return Ok(());
+        }
+        lies::<Value>(status, &text)?;
+        bekannt.insert(kampagne, m);
+    }
+    Ok(())
 }
 
 type Liste = BTreeMap<String, Zeile>;
@@ -177,7 +286,7 @@ fn gleiche_ab_mit(l: &Lage) -> Result<Option<Ergebnisse>, Fehler> {
             let anmeldung = format!("Sitzung {sitzung}");
             let Some(liste) = hole_liste::<Eigene>(&l.fern, "/spieler/boegen", &anmeldung)? else { return Ok(None) };
             let fach = Fern1 { fern: &l.fern, vor: "/spieler/boegen".into(), anmeldung };
-            Reise { daten: &l.daten, konto, schluessel, spielleitung: false, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|_| true }.gleiche_ab(&liste.boegen).map(Some)
+            Reise { daten: &l.daten, konto, schluessel, spielleitung: false, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|_| true, todestag: &|_| String::new() }.gleiche_ab(&liste.boegen).map(Some)
         }
         Weg::Spielleitung { zugang } => {
             let anmeldung = format!("Bearer {}", zugang.schluessel);
@@ -193,7 +302,7 @@ fn gleiche_ab_mit(l: &Lage) -> Result<Option<Ergebnisse>, Fehler> {
                 };
                 let fach = Fern1 { fern: &l.fern, vor: format!("/admin/boegen/{}", k.kennung), anmeldung: anmeldung.clone() };
                 let wer = Betrachter::Spieler { konto: k.kennung.clone(), gruppen: k.gruppen.clone() };
-                let e = Reise { daten: &l.daten, konto: &k.kennung, schluessel: &schluessel, spielleitung: true, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|a| (l.sieht)(&wer, a) }.gleiche_ab(&liste)?;
+                let e = Reise { daten: &l.daten, konto: &k.kennung, schluessel: &schluessel, spielleitung: true, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|a| (l.sieht)(&wer, a), todestag: &|a| (l.todestag)(&wer, a) }.gleiche_ab(&liste)?;
                 aus.hier.extend(e.hier);
                 aus.hochgeladen += e.hochgeladen;
                 aus.regeln |= e.regeln;
@@ -206,12 +315,37 @@ fn gleiche_ab_mit(l: &Lage) -> Result<Option<Ergebnisse>, Fehler> {
 
 fn gleiche_ab(zustand: &Zustand) -> Result<Option<Ergebnisse>, Fehler> {
     let _eins = sperre(&zustand.reisesperre);
-    lage(zustand)?.map_or(Ok(None), |l| gleiche_ab_mit(&l))
+    let Some(l) = lage(zustand)? else { return Ok(None) };
+    let mut aus = gleiche_ab_mit(&l)?;
+    // Wer um einen Platz in einer Kampagne bat, erfährt es gleich (0.6.8).
+    if aus.is_some() && matches!(l.weg, Weg::Spielleitung { .. }) && crate::kampagnenbefehle::ordne(zustand)? {
+        if let Some(a) = &mut aus {
+            a.kampagnen = true;
+        }
+        if let (Some(a), Some(neu)) = (&mut aus, gleiche_ab_mit(&l)?) {
+            a.hier.extend(neu.hier);
+            a.hochgeladen += neu.hochgeladen;
+            a.probleme.extend(neu.probleme);
+        }
+    }
+    if let Some(a) = &mut aus {
+        // Gelten danach neue Schlüssel, liegen sie schon in den Regeln oben.
+        let mut bekannt = sperre(&zustand.bogenreise).mitglieder.clone();
+        if let Err(f) = melde_mitglieder(&mut bekannt, &l) {
+            a.probleme.insert("blogs".into(), f.to_string());
+        }
+        sperre(&zustand.bogenreise).mitglieder = bekannt;
+        a.regeln |= blogs_direkt(&l);
+    }
+    Ok(aus)
 }
 
 fn jetzt_abgleichen(app: &AppHandle) {
     let zustand = app.state::<Zustand>();
-    sperre(&zustand.bogenreise).offen_seit = None;
+    {
+        let mut r = sperre(&zustand.bogenreise);
+        (r.offen_seit, r.erste, r.sofort) = (None, None, false);
+    }
     let ergebnis = gleiche_ab(&zustand);
     let (vorher, nachher) = {
         let mut r = sperre(&zustand.bogenreise);
@@ -235,6 +369,10 @@ fn jetzt_abgleichen(app: &AppHandle) {
         (vorher, r.ansicht.clone())
     };
     if let Ok(Some(e)) = &ergebnis {
+        // Wer gerade als Spieler schaut, bekommt das Neue auch dort (0.6.13).
+        if (e.etwas() || e.kampagnen) && sperre(&zustand.ansicht).is_some() {
+            crate::ansicht::raeume(&zustand);
+        }
         if !e.hier.is_empty() {
             crate::bogenbefehle::melde_neu(app);
         }
@@ -243,6 +381,13 @@ fn jetzt_abgleichen(app: &AppHandle) {
         }
         if e.regeln && sperre(&zustand.spieler).is_some() {
             crate::regelbefehle::melde_neu(app);
+            crate::kampagnenbefehle::melde_neu(app);
+            // Auch die Spielerwelt reist mit den Regeln: Ein offener Friedhof lädt neu.
+            crate::bogenbefehle::melde_neu(app);
+        }
+        if sperre(&zustand.spieler).is_none() && e.kampagnen {
+            crate::kampagnenbefehle::melde_neu(app);
+            crate::bogenbefehle::melde_neu(app);
         }
     }
     if vorher != nachher {
@@ -267,6 +412,12 @@ fn melde_hinweise(app: &AppHandle, zustand: &Zustand) {
 pub(crate) fn vormerken(zustand: &Zustand) {
     let mut r = sperre(&zustand.bogenreise);
     r.offen_seit = Some(Instant::now());
+    r.erste = r.erste.or(r.offen_seit);
+}
+
+/// Beim Dienst gibt es etwas Neues.
+pub(crate) fn sofort(zustand: &Zustand) {
+    sperre(&zustand.bogenreise).sofort = true;
 }
 
 /// Nach An- oder Abmelden beginnt die Lage neu.
@@ -277,14 +428,14 @@ pub(crate) fn beginne_neu(zustand: &Zustand) {
 pub(crate) fn starte_wache(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(200));
             let zustand = app.state::<Zustand>();
             if zustand.endet.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
             let faellig = {
                 let (r, jetzt) = (sperre(&zustand.bogenreise), Instant::now());
-                r.nicht_vor.is_none_or(|n| jetzt >= n) && (r.offen_seit.is_some_and(|o| jetzt.duration_since(o) >= RUHE) || r.letzter_blick.is_none_or(|b| jetzt.duration_since(b) >= TAKT))
+                r.nicht_vor.is_none_or(|n| jetzt >= n) && (r.sofort || r.offen_seit.is_some_and(|o| jetzt.duration_since(o) >= RUHE) || r.erste.is_some_and(|o| jetzt.duration_since(o) >= HOECHSTENS) || r.letzter_blick.is_none_or(|b| jetzt.duration_since(b) >= TAKT))
             };
             if faellig {
                 let angemeldet = sperre(&zustand.spieler).is_some() || sperre(&zustand.anmeldung).is_some();
@@ -298,6 +449,10 @@ pub(crate) fn starte_wache(app: AppHandle) {
 
 #[tauri::command]
 pub(crate) fn bogenreise_stand(zustand: tauri::State<'_, Zustand>) -> Reiseansicht {
+    // Die Lage der Spielleitung nennt auch fremde Charaktere (0.6.13).
+    if sperre(&zustand.ansicht).is_some() {
+        return Reiseansicht::default();
+    }
     sperre(&zustand.bogenreise).ansicht.clone()
 }
 

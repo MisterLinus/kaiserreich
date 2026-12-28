@@ -94,6 +94,17 @@ fn als_jpeg(bild: &image::DynamicImage, kante: u32, guete: u8) -> Result<Vec<u8>
     Ok(aus)
 }
 
+/// Wie [`verkleinere`], aber ohne Vorschau und nie größer als `hoechstens` Bytes.
+pub(crate) fn verkleinere_auf(roh: &[u8], hoechstens: usize) -> Result<Vec<u8>, Fehler> {
+    let (gross, _) = verkleinere(roh)?;
+    if gross.len() <= hoechstens {
+        return Ok(gross);
+    }
+    let bild = image::load_from_memory(&gross).map_err(|_| Fehler::Feedback("Dieses Bild ließ sich nicht verkleinern.".into()))?;
+    let klein = als_jpeg(&bild, BILDKANTE * 2 / 3, 75)?;
+    if klein.len() > hoechstens { Err(Fehler::Feedback("Dieses Bild ist auch verkleinert zu groß zum Verschicken.".into())) } else { Ok(klein) }
+}
+
 /// Verkleinert ein Bild auf höchstens 1920 Punkte Kante, als JPEG. Gibt
 /// dazu eine kleine Vorschau.
 pub(crate) fn verkleinere(roh: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Fehler> {

@@ -855,6 +855,18 @@ it("hält ein Menü neben der Seitenleiste, auch bei großer Schrift", async () 
   update(true);
   await tick();
   expect([menue.style.translate, menue.style.maxWidth]).toEqual(["80px", "500px"]);
+
+  // 0.6.16: Eine Spalte mit eigenem Rollbalken schneidet früher ab als die Seite.
+  const spalte = document.createElement("div");
+  spalte.style.overflowX = "auto";
+  inhalt.append(spalte);
+  spalte.append(menue);
+  Object.defineProperty(spalte, "clientWidth", { value: 300 });
+  spalte.getBoundingClientRect = () => ({ left: 450, right: 765 }) as DOMRect;
+  menue.getBoundingClientRect = () => ({ left: 400, right: 690 }) as DOMRect;
+  update(true);
+  await tick();
+  expect([menue.style.translate, menue.style.maxWidth]).toEqual(["50px", "300px"]);
   inhalt.remove();
 });
 

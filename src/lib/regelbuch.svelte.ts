@@ -1,6 +1,7 @@
 // Das Regelwerk im Fenster (0.6.1): einmal geladen, von allen Seiten des
 // Bereichs „Pen & Paper“ benutzt. Der Entwurf wird mit jeder Änderung
 // gespeichert, übernommen wird nur auf der Seite „Regeln ändern“.
+import { dieseAnmeldung } from "./anmelderunde";
 import { erledigeVerdraengte, fehlertext, holeRegelfassung, hoere, ladeRegelwerk, liesRegeldatei, setzeOeffentlich, speichereRegelentwurf, uebernimmRegeln, verbindeArtikel, type Regeleintrag, type Regelentwurf, type Regelstand } from "./kern";
 import { LEISTENLISTEN, mitEntwurf } from "./regelwerk";
 
@@ -55,10 +56,13 @@ export class Regelbuch {
   }
 
   async lade() {
+    // Was erst nach dem Abmelden ankommt, gehört nicht mehr hierher (0.6.11).
+    const gilt = dieseAnmeldung();
     try {
-      this.#nimm(await ladeRegelwerk());
+      const neu = await ladeRegelwerk();
+      if (gilt()) this.#nimm(neu);
     } catch (e) {
-      this.fehler = fehlertext(e);
+      if (gilt()) this.fehler = fehlertext(e);
     }
   }
 
@@ -101,6 +105,7 @@ export class Regelbuch {
     this.suche = "";
     this.#weg = [];
     this.#hier = { liste: "", gewaehlt: null, suche: "" };
+    this.fehler = null;
   }
 
   /** Speichert erst und zeigt es dann: Was man sieht, liegt auch auf der Platte. */

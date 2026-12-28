@@ -1,7 +1,7 @@
 // Zauber, eigene Kampfkünste und Buffs (0.6.3). Ein Zauber kann für alle
 // Charaktere in den Regeln liegen, dann steht am Bogen nur seine Kennung.
-import type { Bogen, Bogenfaehigkeit, Kampfaktion, Regeleintrag } from "./kern";
-import { neueKennung, type Nachschlagen } from "./regelwerk";
+import type { Bogen, Bogenfaehigkeit, Bruch, Kampfaktion, Regeleintrag } from "./kern";
+import { neueKennung, wertVonBruch, type Nachschlagen } from "./regelwerk";
 
 export type Faehigkeitsart = "zauber" | "kampfkunst" | "buff" | "eigen";
 export const ARTWORT: Record<Faehigkeitsart, string> = { zauber: "Zauber", kampfkunst: "Kampfkunst", buff: "Buff", eigen: "Fähigkeit" };
@@ -116,8 +116,44 @@ export function setzeEin(b: Bogen, a: Kampfaktion, staende: Stand[], finde: Nach
 const ohne = (b: Bogen, je: string[]): Bogen => ({ ...b, verbraucht: (b.verbraucht ?? []).filter((v) => !je.includes(v.je ?? v.id.slice(v.id.lastIndexOf("@") + 1))) });
 /** Schildpunkte verfallen am Kampfende und beim Schlaf (0.6.4). */
 const ohneSchild = (b: Bogen) => (b.vorraete?.some((v) => v.id === "kampf:schild" && v.aktuell) ? setzeVorrat(b, "kampf:schild", 0) : b);
-/** Alles „pro Kampf“ ist wieder frei, was „pro Tag“ gilt, bleibt. */
-export const beendeKampf = (b: Bogen): Bogen => setzeVorrat(ohneSchild(ohne(b, ["kampf", "runde", "gegner"])), "kampf:zaehler", 0);
+// ---------- Runden und laufende Effekte (0.6.11) ----------
+// Beides steht bei den Vorräten, damit es wie jeder Zähler zwischen den
+// Geräten reist. Die App zählt nur mit, an den Werten ändert ein Effekt nichts.
+
+export const RUNDE = "kampf:runde";
+const EFFEKT = "effekt:";
+const stand = (v: { aktuell?: Bruch } | undefined) => (v?.aktuell === undefined || v.aktuell === null ? 0 : Math.round(wertVonBruch(v.aktuell)));
+/** In welcher Runde der Kampf ist. 0 heißt: Es wird nicht mitgezählt. */
+export const rundeVon = (b: Bogen) => stand(b.vorraete?.find((v) => v.id === RUNDE));
+export interface Laufend {
+  id: string;
+  name: string;
+  /** Runden, die er noch wirkt. 0 heißt: abgelaufen. */
+  rest: number;
+}
+export const laufende = (b: Bogen): Laufend[] => (b.vorraete ?? []).filter((v) => v.id.startsWith(EFFEKT)).map((v) => ({ id: v.id, name: v.name ?? "Effekt", rest: stand(v) }));
+const mitEffekten = (b: Bogen, um: number): Bogen => ({ ...b, vorraete: (b.vorraete ?? []).map((v) => (v.id.startsWith(EFFEKT) ? { ...v, aktuell: Math.max(0, stand(v) + um) } : v)) });
+/** Die nächste Runde: Was „pro Runde“ gilt, ist wieder frei, jeder Effekt hat eine Runde weniger. */
+export const naechsteRunde = (b: Bogen): Bogen => setzeVorrat(mitEffekten(ohne(b, ["runde"]), rundeVon(b) ? -1 : 0), RUNDE, rundeVon(b) + 1);
+/** Eine Runde zurück, falls man sich verzählt hat. Haken kommen dabei nicht wieder. */
+export const vorigeRunde = (b: Bogen): Bogen => (rundeVon(b) > 1 ? setzeVorrat(mitEffekten(b, 1), RUNDE, rundeVon(b) - 1) : b);
+export const merkeEffekt = (b: Bogen, name: string, runden: number, id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => (x % 36).toString(36)).join("")): Bogen => ({ ...b, vorraete: [...(b.vorraete ?? []), { id: EFFEKT + id, name: name.trim().slice(0, 80), aktuell: Math.max(0, Math.round(runden)) }] });
+export const setzeEffekt = (b: Bogen, id: string, rest: number): Bogen => ({ ...b, vorraete: (b.vorraete ?? []).map((v) => (v.id === id ? { ...v, aktuell: Math.max(0, Math.round(rest)) } : v)) });
+export const nimmEffekt = (b: Bogen, id: string): Bogen => ({ ...b, vorraete: (b.vorraete ?? []).filter((v) => v.id !== id) });
+/** Nennt der Text genau eine Dauer in Runden, ist sie das. Sonst `null`: Dann rät die App nicht. */
+export function rundenAus(a: { text?: string; felder?: Record<string, string> }): number | null {
+  const zahlen = new Set([...`${a.felder?.Dauer ?? ""} ${a.text ?? ""}`.matchAll(/(\d+)\s*(?:R\b|Runden?\b)/g)].map((m) => Number(m[1])));
+  return zahlen.size === 1 ? [...zahlen][0] : null;
+}
+/** Aus welchem Vorrat ein Zauber ohne feste Kosten vermutlich zahlt, nach seinem Text. */
+export const freierVorrat = (a: { text?: string }, staende: { id: string; name: string; hoechstens: number }[]) =>
+  staende.filter((s) => s.hoechstens > 0).find((s) => new RegExp(`Kosten:[^\\n]*${s.name}`, "i").test(a.text ?? ""))?.id ?? staende.find((s) => s.id === "mana" && s.hoechstens > 0)?.id ?? staende.find((s) => s.hoechstens > 0)?.id ?? "";
+
+/** Alles „pro Kampf“ ist wieder frei, was „pro Tag“ gilt, bleibt. Runde und laufende Effekte enden mit dem Kampf (0.6.11). */
+export const beendeKampf = (b: Bogen): Bogen => {
+  const aus = setzeVorrat(ohneSchild(ohne(b, ["kampf", "runde", "gegner"])), "kampf:zaehler", 0);
+  return { ...aus, vorraete: aus.vorraete!.filter((v) => v.id !== RUNDE && !v.id.startsWith(EFFEKT)) };
+};
 /** Alles „pro Tag“ ist wieder frei, dazu kommt, was Schlaf zurückbringt. */
 export const schlafe = (b: Bogen, staende: Stand[]): Bogen =>
   staende.reduce((x, s) => (s.schlaf > 0 && s.aktuell < s.hoechstens ? setzeVorrat(x, s.id, Math.min(s.hoechstens, s.aktuell + s.schlaf)) : x), ohneSchild(ohne(b, ["tag"])));

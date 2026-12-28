@@ -413,12 +413,19 @@ fn dashboard() {
         Zufallsquelle { kategorie: "voelker".into(), unter: None, frage: None },
         Zufallsquelle { kategorie: "welt".into(), unter: Some("Gibt es nicht".into()), frage: None },
     ];
-    let k = w.zufall(&quellen);
+    let k = w.zufall(&quellen, 0);
     assert_eq!(k.iter().map(|x| x.quelle.as_str()).collect::<Vec<_>>(), ["Lebewesen › NPC", "Völker", "Welt › Gibt es nicht"]);
     assert!(["Berta", "Kurt"].contains(&k[0].artikel.as_ref().unwrap().titel.as_str()));
     assert_eq!(k[1].anriss, "<p>Ein Volk.</p>");
     assert!(k[2].artikel.is_none());
     assert_eq!(k[0].frage.as_deref(), Some("Wer ist heute zu Gast?"));
+    // Aufgefüllt wird nur mit Artikeln, die noch nicht dastehen, und nie endlos (0.6.16).
+    let voll = w.zufall(&quellen, 30);
+    assert_eq!(voll[..3].iter().map(|x| x.quelle.clone()).collect::<Vec<_>>(), k.iter().map(|x| x.quelle.clone()).collect::<Vec<_>>());
+    let da: Vec<_> = voll.iter().filter_map(|x| x.artikel.as_ref()).map(|a| a.kennung.clone()).collect();
+    assert_eq!(da.iter().collect::<HashSet<_>>().len(), da.len());
+    assert!(voll.len() > 3 && voll[3..].iter().all(|x| x.artikel.is_some()));
+    assert_eq!(w.zufall(&quellen, 4).len(), 4);
 }
 
 #[test]
@@ -2897,7 +2904,7 @@ pub(crate) fn alles_lesbare(w: &Wiki, einst: &Wikieinstellungen) -> String {
         aus.push(j(serde_json::to_string(&w.liste(&anfrage(kat, None)))));
         let quelle = Zufallsquelle { kategorie: kat.into(), unter: None, frage: None };
         for _ in 0..30 {
-            aus.push(j(serde_json::to_string(&w.zufall(std::slice::from_ref(&quelle)))));
+            aus.push(j(serde_json::to_string(&w.zufall(std::slice::from_ref(&quelle), 30))));
         }
         aus.push(j(serde_json::to_string(&w.suchfilter(Some(kat)))));
         let abfrage = listen::Abfrage { kategorie: Some(kat.into()), spalten: vec!["volk".into(), "alter".into(), "mitgliedschaft".into()], ..Default::default() };
@@ -3644,4 +3651,102 @@ fn ein_fliesstext_bleibt_ein_block_mit_inhaltsverzeichnis() {
     assert!(ansicht("altes0001").inhalt.is_empty());
     let k = Kennung::parse("fluss0001").unwrap();
     assert!(v.lies(&k).unwrap().schreibe().unwrap().contains("fliesstext: true"));
+}
+
+/// „Fertig“ (0.6.10): Der Wechsel in den Quelltext rechnet nur. Schlösser und
+/// Absätze, die erst im Entwurf stehen, gelten danach trotzdem.
+#[test]
+fn probieren_schreibt_nichts_und_behaelt_schloesser_aus_dem_entwurf() {
+    let (ort, mut v, aufbau) = welt();
+    let medien = ort.path().join("medien");
+    schreibe(ort.path(), "Welt/Orte/Burg.md", &artikel("burg00001", "Burg", "welt", "Orte", "", "<!--^ab0001-->\nOffen.\n\n<!--^ab0002-->\nWird geheim."));
+    v.aktualisiere().unwrap();
+    let datei = v.datei(&Kennung::parse("burg00001").unwrap()).unwrap();
+    let vorher = std::fs::read(&datei).unwrap();
+    let w = Wiki::neu(&v, &aufbau, &medien);
+    let mut e = w.entwurf("burg00001").unwrap();
+    e.absaetze[1].nur_spielleitung = true;
+    e.absaetze.push(Absatzeingabe { id: None, text: "Neu und geheim.".into(), nur_spielleitung: true, ..e.absaetze[0].clone() });
+    let probe = w.probiere(&e).unwrap();
+    assert_eq!(probe.absaetze.iter().map(|a| a.nur_spielleitung).collect::<Vec<_>>(), [false, true, true]);
+    assert!(probe.absaetze.iter().all(|a| a.id.is_some()), "jeder Absatz hat eine ID");
+    assert_eq!(probe.basis, e.basis);
+
+    // Im Quelltext weitergeschrieben, dann zurück und schließlich gespeichert.
+    e.quelltext = Some("Offen und länger.\n\nWird geheim.\n\nNeu und geheim.".into());
+    e.vor_quelltext = Some(probe.absaetze.clone());
+    let zurueck = w.probiere(&e).unwrap();
+    assert_eq!(zurueck.absaetze.iter().map(|a| (a.id.clone(), a.nur_spielleitung)).collect::<Vec<_>>(), probe.absaetze.iter().map(|a| (a.id.clone(), a.nur_spielleitung)).collect::<Vec<_>>());
+    assert_eq!(std::fs::read(&datei).unwrap(), vorher, "bis „Fertig“ steht nichts in der Datei");
+    w.speichere(&e, false).unwrap();
+    let jetzt = w.entwurf("burg00001").unwrap();
+    assert_eq!(jetzt.absaetze.iter().map(|a| a.nur_spielleitung).collect::<Vec<_>>(), [false, true, true]);
+}
+
+/// 0.6.11: Rückgängig nimmt alle Verweise eines Absatzes zurück, auch nach
+/// Umlauten und bei mehreren im selben Absatz, Zeichen für Zeichen. Ein
+/// Absatz, den inzwischen jemand geändert hat, bleibt, wie er ist.
+#[test]
+fn verweise_gehen_absatzweise_zurueck_und_wieder_vor() {
+    use super::verlinkung::{Setzung, entlinke, verlinke_mit_wechsel, wechsle_absaetze};
+    let (ort, mut v, _aufbau) = welt_mit_namen();
+    let text = "Äbtissin Öda grüßt Kurt, und Kurt grüßt Ärger. Später kommt Kurt.";
+    schreibe(ort.path(), "Lebewesen/Sonstiges/Ida.md", &artikel("ida000001", "Ida", "lebewesen", "Sonstiges", "", text));
+    v.aktualisiere().unwrap();
+    let datei = ort.path().join("Lebewesen/Sonstiges/Ida.md");
+    let stellen: Vec<usize> = text.match_indices("Kurt").map(|(i, _)| i).collect();
+    assert_eq!(stellen.len(), 3);
+    let setzungen: Vec<Setzung> = stellen.iter().map(|i| Setzung { artikel: "ida000001".into(), absatz: 0, start: *i, ende: i + 4, text: "Kurt".into(), ziel: "kurt00001".into() }).collect();
+    let steht = |teil: &str| fs::read_to_string(&datei).unwrap().contains(teil);
+    let verlinkt = "Äbtissin Öda grüßt [Kurt](artikel:kurt00001), und [Kurt](artikel:kurt00001) grüßt Ärger. Später kommt [Kurt](artikel:kurt00001).";
+
+    let g = verlinke_mit_wechsel(&v, &setzungen).unwrap();
+    assert_eq!((g.anzahl, g.wechsel.len(), g.wechsel[0].stellen), (3, 1, 3));
+    assert_eq!((g.wechsel[0].vorher.as_str(), g.wechsel[0].nachher.as_str()), (text, verlinkt));
+    assert!(steht(verlinkt));
+    // Der alte Weg stolperte über die Umlaute: Die alte Stelle lag mitten in einem Zeichen.
+    assert_eq!(entlinke(&v, &setzungen).unwrap(), 3);
+    assert!(steht(text) && !steht("](artikel:"));
+
+    verlinke_mit_wechsel(&v, &setzungen).unwrap();
+    let z = wechsle_absaetze(&v, &g.wechsel, true).unwrap();
+    assert_eq!((z.stellen, z.ausgelassen), (3, 0));
+    assert!(steht(text) && !steht("](artikel:"), "Zeichen für Zeichen wie vorher");
+    assert_eq!(wechsle_absaetze(&v, &g.wechsel, true).unwrap().ausgelassen, 0, "schon zurückgenommen ist nichts ausgelassen");
+    let w = wechsle_absaetze(&v, &g.wechsel, false).unwrap();
+    assert_eq!((w.stellen, w.ausgelassen), (3, 0));
+    assert!(steht(verlinkt));
+
+    // Inzwischen geändert: Der Absatz bleibt, und die App erfährt, wie viele Stellen das waren.
+    let geaendert = fs::read_to_string(&datei).unwrap().replace("Später kommt", "Viel später kommt");
+    fs::write(&datei, &geaendert).unwrap();
+    for zurueck in [true, false] {
+        let e = wechsle_absaetze(&v, &g.wechsel, zurueck).unwrap();
+        assert_eq!((e.stellen, e.ausgelassen), (0, 3), "zurück: {zurueck}");
+        assert_eq!(fs::read_to_string(&datei).unwrap(), geaendert);
+    }
+}
+
+/// Ein Monatsname in einem Datum ist kein Anlass für einen Verweis (0.6.12).
+#[test]
+fn daten_im_text_werden_nicht_verlinkt() {
+    let (ort, mut v, aufbau) = kalenderwelt();
+    schreibe(ort.path(), "Welt-Zeit/Blüte.md", &artikel("bluete001", "Blüte", "welt-zeit", "", "", ""));
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let leer = crate::wiki::verlinkung::Verlinkung::default();
+    let was = |text: &str| wiki.vorschlaege(&leer, None, &[text.to_string()]).vorschlaege.iter().map(|x| text[x.start..x.ende].to_string()).collect::<Vec<_>>();
+    for datum in ["Am 1. Blüte zog er los.", "Am 1.Blüte zog er los.", "Vom 3. bis 5. Blüte regnete es.", "Seit Blüte 788 steht der Turm.", "Am 12.  Blüte 788 war Markt."] {
+        assert!(was(datum).is_empty(), "{datum}");
+    }
+    assert_eq!(was("In der Blüte beginnt die Ernte."), ["Blüte"]);
+    assert_eq!(was("Am 1. Blüte zog er los. In der Blüte beginnt die Ernte."), ["Blüte"], "ein Datum davor zählt nicht als erste Nennung");
+    assert_eq!(was("Die Blüte. 12 Tage später kam Frost."), ["Blüte"], "ein Satzende ist kein Datum");
+    // Im ganzen Wiki gilt dasselbe.
+    schreibe(ort.path(), "Ereignisse/Markt.md", &artikel("markt0001", "Markt", "ereignisse", "", "", "Am 1. Blüte war Markt.\n\nIn der Blüte ist es warm."));
+    v.aktualisiere().unwrap();
+    let wiki = Wiki::neu(&v, &aufbau, Path::new("M"));
+    let alle = wiki.unverlinkte(&leer);
+    let bluete: Vec<_> = alle.iter().filter(|e| e.name == "Blüte").collect();
+    assert_eq!(bluete.iter().map(|e| e.stellen.len()).sum::<usize>(), 1);
 }

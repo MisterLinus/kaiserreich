@@ -788,11 +788,11 @@ pub(crate) fn zu_alt(zustand: &Zustand) -> Option<Fehler> {
 /// endet die Anmeldung hier, und die Anmeldung erscheint mit dem Grund.
 pub(crate) fn starte_wache(app: AppHandle) {
     std::thread::spawn(move || {
-        let mut takt: u64 = 0;
+        let mut gesehen = 0;
         loop {
-            std::thread::sleep(Duration::from_secs(30));
-            takt += 1;
             let zustand = app.state::<Zustand>();
+            // Sagt der Dienst Bescheid, geht es gleich weiter (0.6.10).
+            zustand.wecker.schlafe(&mut gesehen, Duration::from_secs(30));
             if zustand.endet.load(Ordering::Relaxed) {
                 return;
             }
@@ -808,7 +808,6 @@ pub(crate) fn starte_wache(app: AppHandle) {
                     // Alle 30 Sekunden: Gibt es einen neuen Wiki-Stand
                     // (Schritt 12c, seit 12d so oft für Live-Inhalte)? Die
                     // Frage ist klein; geladen wird nur, was neu ist.
-                    let _ = takt;
                     crate::archivbefehle::gleiche_wiki_ab_im_hintergrund(&app);
                     let gruppen: Vec<Kennung> = info
                         .gruppen

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::bogen::{Gegenstand, Verbrauch, Vorrat, Wahl};
+use crate::regelwerk::Wirkung;
 use crate::regelwerk::tests::garten;
 
 fn regeln() -> Regelwerk {
@@ -243,4 +244,142 @@ fn ein_schild_stellt_die_parade_um_und_abgelegt_bleibt_nichts_davon() {
     let an = crate::altbogen::fuehre_mit(&r, &b, &Bogen { gegenstaende: vec![Gegenstand { angelegt: true, ..b.gegenstaende[0].clone() }], ..b.clone() });
     assert_eq!(rechne(&r, &an).wert("hieb").unwrap().zahl, 11 + 2 - ohne);
     assert_eq!(crate::altbogen::fuehre_mit(&r, &an, &Bogen { gegenstaende: b.gegenstaende.clone(), ..an.clone() }), b);
+}
+
+/// Die Regeln mit einem Skill, der eine Kampfkunst tauschen und eine freie doppelt nehmen lässt (0.6.11).
+fn mit_doppel() -> Regelwerk {
+    let mut r = regeln();
+    let mehr = serde_json::json!([
+        { "id": "kk-a", "liste": "kampfkunst", "gruppe": "Frei", "name": "Heckenschnitt", "aktionsarten": ["neben"] },
+        { "id": "kk-b", "liste": "kampfkunst", "gruppe": "Zunft", "name": "Zunftgriff", "aktionsarten": ["neben"] },
+        { "id": "sk-doppel", "liste": "skill", "name": "Immer dasselbe", "wirkungen": [
+            { "ziel": "wahl:kampfkunsttausch", "art": "plus", "wert": 1 }, { "ziel": "doppelt:kampfkunst", "art": "plus", "wert": 1, "nur": ["Frei"] } ] },
+        { "id": "e-trocken", "liste": "eigenschaft", "name": "Trocken", "braucht": ["saft>=1"], "wirkungen": [
+            { "ziel": "saft", "art": "fest", "wert": 0 }, { "ziel": "wahl:grundwert", "art": "plus", "wert": 1 } ] }
+    ]);
+    r.eintraege.extend(serde_json::from_value::<Vec<Eintrag>>(mehr).unwrap());
+    r
+}
+
+#[test]
+fn ein_offener_tausch_steht_bei_jedem_aufstieg_bis_er_benutzt_ist() {
+    let r = mit_doppel();
+    let tausch = |b: &Bogen, level: u32| angebot(&r, b, level).wahlen.into_iter().filter(|w| w.id.ends_with("tausch")).map(|w| w.anzahl).collect::<Vec<_>>();
+    let mut b = figur(4);
+    assert!(tausch(&b, 3).is_empty(), "ohne den Skill gibt es nichts zu tauschen");
+    b.wahl.push(wahl("skill", "sk-doppel"));
+    assert_eq!((tausch(&b, 3), tausch(&b, 4)), (vec![1], vec![1]), "er kommt vom Skill und steht auf jedem Level");
+    b.aufstiege[3].gewaehlt.push("kampfkunsttausch:kk-a".into());
+    assert_eq!(tausch(&b, 3), [1], "was gerade gewählt wird, lässt die Stelle stehen");
+    assert!(tausch(&b, 4).is_empty(), "danach ist er verbraucht");
+}
+
+#[test]
+fn eine_freie_kampfkunst_darf_mit_dem_skill_doppelt_dastehen() {
+    let r = mit_doppel();
+    let doppelt = |b: &Bogen| crate::bogenpruefung::pruefe(&r, b).befunde.iter().filter(|x| x.text.contains("steht doppelt")).map(|x| x.text.clone()).collect::<Vec<_>>();
+    let mut b = figur(1);
+    b.wahl.extend([wahl("kampfkunst", "kk-a"), Wahl { id: "kampfkunst-kk-a-2".into(), ..wahl("kampfkunst", "kk-a") }]);
+    assert_eq!(doppelt(&b).len(), 1, "ohne den Skill bleibt es ein Fehler");
+    b.wahl.push(wahl("skill", "sk-doppel"));
+    assert!(doppelt(&b).is_empty(), "{:?}", doppelt(&b));
+    let k = kampf(&r, &b, &rechne(&r, &b));
+    assert_eq!(von(&k, "kk-a").grenzen.iter().map(|g| g.anzahl).collect::<Vec<_>>(), [2], "zweimal je Kampf");
+    assert_eq!(k.aktionen.iter().filter(|a| a.id == "kk-a").count(), 1);
+    // Nur eine, und nur aus der erlaubten Gruppe.
+    b.wahl.extend([wahl("kampfkunst", "kk-b"), Wahl { id: "kampfkunst-kk-b-2".into(), ..wahl("kampfkunst", "kk-b") }]);
+    assert_eq!(doppelt(&b), ["„Zunftgriff“ steht doppelt da und zählt nur einmal."]);
+}
+
+#[test]
+fn eine_entfallene_eigenschaft_haelt_nur_noch_fest() {
+    let r = mit_doppel();
+    let mut b = figur(11);
+    b.wahl.push(wahl("eigenschaft", "e-trocken"));
+    let wahlen = |b: &Bogen| rechne(&r, b).wahlen.iter().find(|w| w.id == "grundwert").map(|w| w.hat);
+    let saft = |b: &Bogen| rechne(&r, b).wert("saft").map(|w| w.zahl);
+    assert_eq!((saft(&b), wahlen(&b)), (Some(0), Some(1)));
+    let befunde = |b: &Bogen| crate::bogenpruefung::pruefe(&r, b).befunde.iter().filter(|x| x.text.contains("Trocken")).map(|x| (x.gruppe, x.text.clone())).collect::<Vec<_>>();
+    assert!(befunde(&b).is_empty(), "mit Saft passt sie: {:?}", befunde(&b));
+    // Die Nebenklasse hält den Saft selbst auf 0: Am alten Bogen steht nur ein Hinweis.
+    b.wahl.push(wahl("nebenunterklasse", "u3"));
+    let da = befunde(&b);
+    assert_eq!(da.len(), 1, "{da:?}");
+    assert!(da[0].0 == crate::bogenpruefung::Gruppe::Abweichung && da[0].1.contains("gilt mit der Nebenklasse „Trockengärtner“ nicht mehr"), "{da:?}");
+    // Entfallen: Der Platz bleibt, der Punkt ist weg, der Saft bleibt 0, auch vor Level 11.
+    b.wahl.iter_mut().filter(|w| w.vorlage == "e-trocken").for_each(|w| w.entfallen = true);
+    assert_eq!((saft(&b), wahlen(&b)), (Some(0), None));
+    assert!(befunde(&b).is_empty(), "{:?}", befunde(&b));
+    b.aufstiege.retain(|a| a.level <= 10);
+    assert_eq!(saft(&b), Some(0), "auch auf Level 10");
+    assert_eq!(b.wahl.iter().filter(|w| w.art == "eigenschaft").count(), 1, "sie belegt weiter ihren Platz");
+}
+
+#[test]
+fn eine_eigene_formel_gilt_statt_der_regeln_und_nennt_sich() {
+    use crate::bogen::Formel;
+    use crate::regelwerk::Glied;
+    let r = regeln();
+    let glied = |von: &str, faktor: &str| Glied { von: von.into(), faktor: faktor.parse().unwrap(), ..Default::default() };
+    let formel = |ziel: &str, glieder: Vec<Glied>| Formel { id: format!("f-{ziel}"), ziel: ziel.into(), grund: "Hausregel".into(), glieder, ..Default::default() };
+    let mut b = figur(3);
+    b.gegenstaende = vec![Gegenstand { id: "a".into(), art: "waffe".into(), vorlage: "w1".into(), angelegt: true, ..Default::default() }];
+    let vorher = rechne(&r, &b);
+    // Hieb: sonst halb Schwung, halb Geduld. Jetzt 7/10 Geduld und 3/10 Schwung.
+    b.formeln = vec![formel("hieb", vec![glied("g1", "7/10"), glied("g2", "3/10")])];
+    let e = rechne(&r, &b);
+    let hieb = e.wert("hieb").unwrap();
+    assert_eq!(hieb.genau, "5,7", "6 Geduld und 5 Schwung: {:?}", hieb.teile);
+    assert!(hieb.teile.iter().all(|t| t.quelle == "Eigene Formel: Hausregel"), "{:?}", hieb.teile);
+    assert!(e.formelfehler.is_empty());
+    // Für eine Waffe des Bogens, und ein eigener Höchstwert, der mit dem Level steigt.
+    b.formeln = vec![formel("waffe:a", vec![glied("g1", "1")]), formel("zaehler:s1/z1", vec![glied("", "100"), glied("level", "10")])];
+    let e = rechne(&r, &b);
+    assert_ne!(e.wert("waffe:a").unwrap().zahl, vorher.wert("waffe:a").unwrap().zahl);
+    assert_eq!(e.wert("hieb").unwrap().zahl, vorher.wert("hieb").unwrap().zahl, "ohne Formel gilt wieder die Regel");
+    assert_eq!(e.eigene.iter().map(|w| (w.id.as_str(), w.zahl)).collect::<Vec<_>>(), [("zaehler:s1/z1", 130)]);
+    b.aufstiege.push(Aufstieg { id: "stufe-4".into(), level: 4, ..Default::default() });
+    assert_eq!(rechne(&r, &b).eigene[0].zahl, 140, "steigt beim Aufstieg mit");
+    // Ruhend gilt sie nicht.
+    b.formeln[1].ruht = true;
+    assert!(rechne(&r, &b).eigene.is_empty());
+    let texte: Vec<String> = crate::bogenpruefung::pruefe(&r, &b).befunde.iter().filter(|x| x.text.contains("igene")).map(|x| x.text.clone()).collect();
+    assert_eq!(texte.len(), 2, "{texte:?}");
+}
+
+#[test]
+fn eine_formel_im_kreis_oder_ins_leere_rechnet_nicht() {
+    use crate::bogen::Formel;
+    use crate::regelwerk::Glied;
+    let r = regeln();
+    let glied = |von: &str| Glied { von: von.into(), faktor: "1".parse().unwrap(), ..Default::default() };
+    let mut b = figur(1);
+    let vorher = rechne(&r, &b);
+    // Spürsinn hängt an Witz; Hieb an Spürsinn, Spürsinn an Hieb: ein Kreis.
+    b.formeln = vec![
+        Formel { id: "f1".into(), ziel: "hieb".into(), glieder: vec![glied("spuersinn")], ..Default::default() },
+        Formel { id: "f2".into(), ziel: "spuersinn".into(), glieder: vec![glied("hieb")], ..Default::default() },
+        Formel { id: "f3".into(), ziel: "regeneration_saft".into(), glieder: vec![glied("gibtsnicht")], ..Default::default() },
+    ];
+    let e = rechne(&r, &b);
+    assert_eq!(e.formelfehler.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f1", "f2", "f3"]);
+    assert!(e.formelfehler[0].text.contains("eigenen Wert") && e.formelfehler[2].text.contains("gibtsnicht"), "{:?}", e.formelfehler);
+    for id in ["hieb", "spuersinn", "regeneration_saft"] {
+        assert_eq!(e.wert(id).map(|w| w.zahl), vorher.wert(id).map(|w| w.zahl), "{id} bleibt, wie die Regeln ihn rechnen");
+    }
+    let fehler = crate::bogenpruefung::pruefe(&r, &b).befunde.iter().filter(|x| x.gruppe == crate::bogenpruefung::Gruppe::Fehler && x.text.contains("rechnet nicht")).count();
+    assert_eq!(fehler, 3);
+}
+
+/// Die Regelprüfung kennt jedes Ziel, mit dem der Rechner rechnet, auch das doppelte Wählen (0.6.11).
+#[test]
+fn die_regelpruefung_laesst_doppeltes_waehlen_zu() {
+    let r = mit_doppel();
+    for e in &r.eintraege {
+        for w in &e.wirkungen {
+            assert_eq!(crate::rechner::pruefe_wirkung(&r, w), Ok(()), "{}: {}", e.name, w.ziel);
+        }
+    }
+    let leer = Wirkung { ziel: "doppelt: ".into(), ..r.eintrag("sk-doppel").unwrap().wirkungen[1].clone() };
+    assert!(crate::rechner::pruefe_wirkung(&r, &leer).is_err());
 }

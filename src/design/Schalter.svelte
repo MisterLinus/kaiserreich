@@ -4,12 +4,14 @@
     an?: boolean;
     disabled?: boolean;
     onchange?: (an: boolean) => void;
+    /** Wenn dieselbe Beschriftung mehrmals dasteht, etwa mit dem Namen der Datei. */
+    "aria-label"?: string;
   };
-  let { beschriftung, an = $bindable(false), disabled = false, onchange }: Props = $props();
+  let { beschriftung, an = $bindable(false), disabled = false, onchange, "aria-label": ansage }: Props = $props();
 </script>
 
 <label class="schalter zeile">
-  <input type="checkbox" role="switch" bind:checked={an} {disabled} onchange={() => onchange?.(an)} />
+  <input type="checkbox" role="switch" aria-label={ansage} bind:checked={an} {disabled} onchange={() => onchange?.(an)} />
   <span class="bahn" aria-hidden="true"></span>
   <span>{beschriftung}</span>
   <!-- Zustand in Worten, nicht nur in Farbe. -->

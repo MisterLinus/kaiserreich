@@ -39,7 +39,7 @@
       z.melde(`${n} ${neu.length === 1 ? "ist" : "sind"} jetzt freigegeben. Geheime Absätze darin bleiben geheim. Strg+Z nimmt es zurück.`);
       nach();
     } catch (e) {
-      z.melde(fehlertext(e));
+      z.melde(fehlertext(e), null, "fehler");
     } finally {
       arbeitet = false;
     }

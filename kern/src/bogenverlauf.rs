@@ -133,7 +133,7 @@ impl Bogenordner {
     /// beginnen neu: Eine Änderung an der Kopie trifft nie das Original.
     pub fn kopiere(&self, id: &Kennung, name: &str, s: Schreiber) -> Ergebnis<Bogen> {
         let quelle = self.lies(id)?;
-        let mut kopie = Bogen { id: Kennung::neu(), name: name.into(), buch: Default::default(), ersetzt: Vec::new(), ..quelle };
+        let mut kopie = Bogen { id: Kennung::neu(), name: name.into(), buch: Default::default(), ersetzt: Vec::new(), blog: Vec::new(), abgaben: Vec::new(), antraege: Vec::new(), blattnotizen: Vec::new(), ..quelle };
         if let Some(pfad) = self.bildpfad(id, &kopie.bild) {
             kopie.bild = self.lege_bild(&kopie.id, &ablage::lies_bytes(&pfad)?)?;
         } else {

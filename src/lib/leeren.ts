@@ -1,22 +1,26 @@
 // „Artikel leeren“: nimmt nur den Haupttext. Titel, Beiträge, Bild,
-// Steckbrief und alle Felder bleiben. Der frühere Text liegt danach im
-// Papierkorb; Strg+Z holt ihn zurück.
+// Steckbrief und alle Felder bleiben. Seit 0.6.11 geschieht das immer im
+// Entwurf des Editors; im Wiki gilt es mit „Fertig“, und der frühere Text
+// liegt dann im Papierkorb.
+import { SvelteMap } from "svelte/reactivity";
 import { einfuegetext } from "./einfuegen";
 import { fehlertext, holeAusPapierkorb, leereArtikel } from "./kern";
 import { stosseTextAn } from "./wiki.svelte";
 import type { Zustand } from "./zustand.svelte";
 
-/** Text aus der Zwischenablage, den der Editor nach dem Öffnen einfügt
-    (für „Leeren und aus Zwischenablage einfügen“ von der Artikelseite). */
-export const wartendesEinfuegen = new Map<string, string>();
+/** Was der Editor mit dem Haupttext tun soll, sobald er offen ist: leeren
+    (leerer Text) oder durch diesen Text ersetzen. Für „Artikel leeren“ und
+    „Leeren und aus Zwischenablage einfügen“ von der Artikelseite. Beides
+    geschieht erst im Entwurf (0.6.11). */
+export const wartendesEinfuegen = new SvelteMap<string, string>();
 
 export const LEEREN_FRAGE = {
   titel: "Haupttext leeren?",
-  text: "Der Haupttext dieses Artikels wird gelöscht. Titel, Beiträge, Bild, Steckbrief und alle Angaben bleiben, wie sie sind. Der frühere Text liegt danach im Papierkorb, Strg+Z holt ihn zurück.",
+  text: "Der Editor öffnet sich, und dort wird der Haupttext geleert. Titel, Beiträge, Bild, Steckbrief und alle Angaben bleiben. Im Wiki ändert sich erst mit „Fertig“ etwas, bis dahin holt Strg+Z den Text zurück. Nach „Fertig“ liegt der frühere Text im Papierkorb.",
 };
 export const ERSETZEN_FRAGE = {
   titel: "Haupttext ersetzen?",
-  text: "Der Haupttext dieses Artikels wird durch den Text aus der Zwischenablage ersetzt und gleich verlinkt. Titel, Beiträge, Bild, Steckbrief und alle Angaben bleiben, wie sie sind. Der frühere Text liegt danach im Papierkorb, Strg+Z holt ihn zurück.",
+  text: "Der Editor öffnet sich, und dort wird der Haupttext durch den Text aus der Zwischenablage ersetzt und gleich verlinkt. Titel, Beiträge, Bild, Steckbrief und alle Angaben bleiben. Im Wiki ändert sich erst mit „Fertig“ etwas, bis dahin holt Strg+Z den Text zurück. Nach „Fertig“ liegt der frühere Text im Papierkorb.",
 };
 
 /**
@@ -75,7 +79,7 @@ export async function leere(z: Zustand, bereich: string, kennung: string, titel:
     z.melde(`Der Haupttext von „${titel}“ ist geleert und liegt im Papierkorb. Strg+Z holt ihn zurück.`);
     return true;
   } catch (f) {
-    z.melde(`Der Text ließ sich nicht leeren: ${fehlertext(f)}`);
+    z.melde(`Der Text ließ sich nicht leeren: ${fehlertext(f)}`, null, "fehler");
     return false;
   }
 }

@@ -128,6 +128,8 @@ export interface Allgemein {
   hinweisdauer?: number;
   /** Kacheln der Statistik-Seite in ihrer Reihenfolge (Schritt 13); fehlt die Angabe, gilt die Auswahl ab Werk. */
   statistikkacheln?: string[] | null;
+  /** Gespeicherte Anordnungen für Charakterbögen, höchstens zehn (0.6.11). `inhalt` ist JSON, siehe `lib/bogenplaetze.ts`. */
+  bogenplaetze?: { name: string; inhalt: string }[];
   /** Die Einstellungen als Liste statt als Fenster (0.4.5). */
   einstellungsliste?: boolean;
   /** Die Einstellungen als kleine Kacheln, alle ausgeklappt (0.5.3). */
@@ -845,7 +847,7 @@ export const ladeVonPlatz = (platz: number, bereiche: Platzbereich[] | null = nu
 
 // ---------- Papierkorb ----------
 
-export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "bilder" | "charakterbogen" | "unbekannt";
+export type Papierkorbart = "arbeitsbereich" | "hintergrund" | "schonerbild" | "artikel" | "praesentation" | "text" | "bilder" | "charakterbogen" | "kampagne" | "unbekannt";
 
 export interface Papierkorbeintrag {
   id: string;
@@ -860,6 +862,8 @@ export interface Papierkorbeintrag {
   bereich: string | null;
   /** Mit diesem Arbeitsbereich verschwinden beim endgültigen Löschen auch die Berichte und Entscheidungen der KI dazu. */
   mit_ki?: boolean;
+  /** Bei einem Charakter: wem er gehörte, als Kennung des Kontos oder `spielleitung` (0.6.16). */
+  besitzer?: string | null;
   problem: string | null;
 }
 
@@ -1831,7 +1835,7 @@ export const setzeWeltjahr = (id: string, wahl: Weltwahl) => invoke<Weltjahr>("w
 export const sichereBild = (id: string, pfad: string) => invoke<string | null>("wiki_bild_sichern", { id, pfad });
 export const ladeKinder = (id: string, kennung: string) => invoke<Kurz[]>("wiki_kinder", { id, kennung });
 export const ladeZuletzt = (id: string, ab: number, anzahl: number) => invoke<Kurz[]>("wiki_zuletzt", { id, ab, anzahl });
-export const ladeZufall = (id: string) => invoke<Zufallskarte[]>("wiki_zufall", { id });
+export const ladeZufall = (id: string, anzahl: number) => invoke<Zufallskarte[]>("wiki_zufall", { id, anzahl });
 export type Suchumfang = "nur_titel" | "titel_und_text" | "mit_notizen";
 export type Sichtfilter = "alle" | "offen" | "geheim";
 
@@ -1956,6 +1960,8 @@ export interface Entwurf {
   quelltext: string | null;
   /** Texte, die seit dem Öffnen geheim waren; nur mit `quelltext`. */
   geheime_texte?: string[];
+  /** Die Absätze, aus denen der Quelltext entstand; nur mit `quelltext`. */
+  vor_quelltext?: Absatzeingabe[] | null;
   karten: string[];
   /** Titel der Artikel, auf die der Entwurf zeigt, nach Kennung. Nur zur Anzeige. */
   namen: Record<string, string>;
@@ -2528,7 +2534,17 @@ export const istListe = (text: string) => /^\s*```liste\s*(\n|$)/.test(text);
 export const ladeVerlinkung = (id: string) => invoke<Verlinkung>("wiki_verlinkung", { id });
 export const speichereVerlinkung = (id: string, verlinkung: Verlinkung) => invoke<Verlinkung>("wiki_verlinkung_speichern", { id, verlinkung });
 export const ladeUnverlinkte = (id: string) => invoke<Erwaehnungen[]>("wiki_unverlinkte", { id });
-export const verlinke = (id: string, setzungen: Setzung[]) => invoke<number>("wiki_verlinken", { id, setzungen });
+/** Ein Absatz vor und nach dem Setzen von Verweisen, zum genauen Zurücknehmen (0.6.11). */
+export interface Absatzwechsel {
+  artikel: string;
+  absatz: number;
+  vorher: string;
+  nachher: string;
+  stellen: number;
+}
+export const verlinke = (id: string, setzungen: Setzung[]) => invoke<{ anzahl: number; wechsel: Absatzwechsel[] }>("wiki_verlinken", { id, setzungen });
+/** Nimmt gesetzte Verweise zurück oder setzt sie wieder. `ausgelassen` zählt Verweise in Absätzen, die inzwischen geändert sind (0.6.11). */
+export const wechsleVerweise = (id: string, wechsel: Absatzwechsel[], zurueck: boolean) => invoke<{ stellen: number; ausgelassen: number }>("wiki_verweise_wechseln", { id, wechsel, zurueck });
 export const entlinke = (id: string, setzungen: Setzung[]) => invoke<number>("wiki_entlinken", { id, setzungen });
 export interface Uebernahme {
   kennung: string;
@@ -2728,6 +2744,16 @@ export const ladeBildpfad = (id: string, bild: string) => invoke<string | null>(
 /** Der Fingerabdruck der Datei, wie sie gerade ist; null, wenn es den Artikel nicht mehr gibt. */
 export const ladeBasis = (id: string, kennung: string) => invoke<string | null>("wiki_basis", { id, kennung });
 /** Rettungsentwurf des Editors: liegt im Datenordner, in einer verschlüsselten Welt verschlüsselt. */
+/** Rechnet einen Entwurf durch wie beim Speichern, schreibt aber nichts (0.6.10). */
+export const probiereEntwurf = (id: string, entwurf: Entwurf) => invoke<Entwurf>("wiki_entwurf_proben", { id, entwurf });
+/** Ein Artikel mit Änderungen, die noch nicht mit „Fertig“ im Wiki stehen. */
+export interface Angefangen {
+  kennung: string;
+  titel: string;
+  /** Sekunden seit 1970. */
+  am: number;
+}
+export const ladeAngefangene = (id: string) => invoke<Angefangen[]>("entwuerfe_liste", { id });
 export const merkeEntwurf = (id: string, kennung: string, inhalt: string) => invoke<void>("entwurf_merken", { id, kennung, inhalt });
 export const holeEntwurf = (id: string, kennung: string) => invoke<string | null>("entwurf_holen", { id, kennung });
 /** Legt eine beschädigte Rettungsdatei beiseite, ohne sie zu löschen. Liefert ihren neuen Ort. */
@@ -2748,6 +2774,8 @@ export const loescheArtikel = (id: string, kennung: string) => invoke<string>("w
 /** Legt mehrere Artikel in den Papierkorb; liefert ihre Einträge darin. */
 export const loescheViele = (id: string, kennungen: string[]) => invoke<string[]>("wiki_loeschen_viele", { id, kennungen });
 /** „Artikel leeren“: nimmt nur den Haupttext. Liefert den Eintrag mit dem früheren Text, null ohne Haupttext. */
+/** Legt den Haupttext, wie er im Wiki steht, in den Papierkorb, ohne den Artikel zu ändern (0.6.11). */
+export const sichereArtikeltext = (id: string, kennung: string) => invoke<string | null>("wiki_text_sichern", { id, kennung });
 export const leereArtikel = (id: string, kennung: string) => invoke<string | null>("wiki_leeren", { id, kennung });
 export const zufallsdatum = (id: string, kalender: string, jahr: string, nichtVor: string | null, nichtNach: string | null = null) =>
   invoke<string>("wiki_zufallsdatum", { id, kalender, jahr, nichtVor, nichtNach });
@@ -3079,6 +3107,7 @@ export function hoere<T>(
     | "livehinweise"
     | "livestand"
     | "wikitexte"
+    | "kampagnentexte"
     | "cloud"
     | "cloudkonten"
     | "geraete"
@@ -3093,7 +3122,9 @@ export function hoere<T>(
     | "pflicht"
     | "regelwerk"
     | "boegen"
-    | "bogenreise",
+    | "bogenreise"
+    | "live_verbunden"
+    | "kampagnen",
   wenn: (nachricht: Nachricht<T>) => void,
 ) {
   return listen<Nachricht<T>>(ereignis, (e) => wenn(e.payload));
@@ -4139,6 +4170,7 @@ export const schalteWikitexteEin = (passwort: string | null) => invoke<Textstand
 export const schalteWikitexteAus = () => invoke<{ stand: Textstand; eigene_dateien: boolean }>("wikitexte_ausschalten");
 
 export const ladeStatistiktext = (id: string) => invoke<string>("wiki_statistik_text", { id });
+export const setzeBogenplaetze = (plaetze: { name: string; inhalt: string }[]) => invoke<Allgemein>("bogenplaetze_setzen", { plaetze });
 export const setzeStatistikkacheln = (kacheln: string[] | null) => invoke<Allgemein>("statistikkacheln_setzen", { kacheln });
 
 /** Der Artikel war so lange aktiv offen; `neu` beim ersten Überschreiten der 10 Sekunden. */
@@ -4280,7 +4312,8 @@ export interface Regelstand {
 export interface Regelpruefung {
   befunde: { eintrag: string; name: string; fehler: boolean; text: string }[];
   aenderungen: { id: string; liste: string; name: string; was: "neu" | "geaendert" | "entfernt" }[];
-  betroffen: { name: string; probefigur: boolean; werte: { id: string; name: string; alt: string; neu: string }[] }[];
+  /** `bogen` ist bei einer Probefigur leer, `kampagne` ohne Kampagne (0.6.16). */
+  betroffen: { bogen: string; name: string; kampagne: string; ruhestand: boolean; probefigur: boolean; /** Was die Regelprüfung danach neu bemängelt. */ hinweise: string[]; werte: { id: string; name: string; alt: string; neu: string }[] }[];
   charaktere: number;
   unlesbar: number;
   stand: string;
@@ -4297,10 +4330,14 @@ export interface Rechnung {
   budgets: { id: string; name: string; hat: number; ausgegeben: number }[];
   merkmale: { name: string; quellen: string[] }[];
   wahlen: { id: string; name: string; hat: number; ausgegeben: number }[];
+  /** Was nur eine eigene Formel kennt, etwa der Höchstwert eines Zählers (0.6.11). */
+  eigene?: { id: string; name: string; zahl: number; genau: string; teile: Rechenteil[] }[];
+  /** Eigene Formeln, die nicht rechnen und deshalb nicht gelten (0.6.11). */
+  formelfehler?: { id: string; ziel: string; text: string }[];
   /** Die Würfe am Anfang (0.6.2). */
   startwuerfe: { wofuer: string; name: string; seiten: number; ergebnis: number | null }[];
   /** Je Grundwert und Probe: gekauft, und was der nächste Punkt kostet. */
-  preise: Record<string, { gekauft: number; /** Worauf gesteigert wird, ohne Eigenschaften (0.6.4). */ wert: number; /** Punkte über dem Höchstwert der Erstellung. */ verfaellt: number; naechster: number | null }>;
+  preise: Record<string, { gekauft: number; /** Worauf gesteigert wird, ohne Eigenschaften (0.6.4). */ wert: number; /** Punkte über dem Höchstwert der Erstellung. */ verfaellt: number; naechster: number | null; /** Bei Proben: so viele Punkte lassen sich höchstens kaufen (0.6.18). */ hoechstens?: number | null }>;
 }
 export interface Figurwahl {
   level: number;
@@ -4313,6 +4350,42 @@ export interface Figurwahl {
   ruestung: string;
   schild: string;
 }
+/** Ein Wert eines Bogens im Vergleich (0.6.16). */
+export interface Vergleichswert {
+  id: string;
+  name: string;
+  gruppe: string;
+  art: "wert" | "probe" | "punkte" | "wahl" | "merkmal";
+  text: string;
+  /** Woher er stammt, wenn ihn nicht allein die Regeln ausrechnen. */
+  eigen: "" | "hand" | "formel" | "alt" | "folge";
+  /** Was ohne alles von Hand hier stünde, leer, wenn es dasselbe ist. */
+  ohne: string;
+}
+export interface Vergleichsbogen {
+  id: string;
+  name: string;
+  kampagne: string;
+  level: number;
+  werte: Vergleichswert[];
+}
+/** Ein Wert aller Musterfiguren, je Figur und Level (0.6.16). Proben in Zehntelprozent. */
+export interface Musterzeile {
+  id: string;
+  name: string;
+  gruppe: string;
+  art: "wert" | "probe" | "punkte" | "wahl";
+  zahlen: (number | null)[][];
+  vorteil: number[][];
+}
+export interface Muster {
+  level: number;
+  zeilen: Musterzeile[];
+}
+export const vergleicheBoegen = (ids: string[]) => invoke<Vergleichsbogen[]>("boegen_vergleichen", { ids });
+export const rechneMuster = (figuren: Figurwahl[], kampagne: string | null, entwurf: Regelentwurf | null) => invoke<Muster>("regelwerk_muster", { figuren, kampagne, entwurf });
+/** `null`, wenn kein Ort gewählt wurde. */
+export const sichereRegeldatei = (entwurf: Regelentwurf) => invoke<string | null>("regelwerk_datei_sichern", { entwurf });
 export const ladeRegelwerk = () => invoke<Regelstand>("regelwerk_stand");
 export const speichereRegelentwurf = (entwurf: Regelentwurf) => invoke<void>("regelwerk_entwurf_speichern", { entwurf });
 export const pruefeRegeln = (entwurf: Regelentwurf) => invoke<Regelpruefung>("regelwerk_pruefen", { entwurf });
@@ -4340,12 +4413,17 @@ export interface Bogenwahl extends Bogenzeile {
   text?: string;
   /** Von der Spielleitung gegeben, auch gegen die Regeln (0.6.4). */
   von_hand?: boolean;
+  /** Gilt nicht mehr, belegt aber weiter ihren Platz (0.6.11). */
+  entfallen?: boolean;
 }
 export interface Bogenaufstieg extends Bogenzeile {
   /** Verteilte Punkte, neue Zeilen und Ersetztes dieses Aufstiegs, zum Zurücknehmen (0.6.3). */
   punkte?: Bogenpunkte[];
   dazu?: string[];
   weg?: Bogenwahl[];
+  /** Zeilen aus `wahl`, die dabei entfallen sind, und was aus früheren Leveln herausfiel, als `<Level>:<Wahl>` (0.6.11). */
+  entfaellt?: string[];
+  genommen?: string[];
   level?: number;
   wuerfe?: { wofuer?: string; wuerfel?: string; ergebnis?: number }[];
   gewaehlt?: string[];
@@ -4427,6 +4505,15 @@ export interface Kachelzeile extends Bogenzeile {
   hoechstens?: Bruch | null;
   felder?: Record<string, string>;
 }
+/** Eine eigene Formel (0.6.11): gilt für ihr Ziel statt der Rechnung der Regeln. */
+export interface Bogenformel extends Bogenzeile {
+  /** Ein berechneter Wert, `waffe:<Zeile>` oder `zaehler:<Seite>/<Zeile>`. */
+  ziel?: string;
+  grund?: string;
+  glieder?: Regelglied[];
+  ruht?: boolean;
+  von?: string;
+}
 /** Wo ein Baustein in der eigenen Anordnung steht (0.6.7). */
 export interface Bogenbaustein extends Bogenzeile {
   ort?: string;
@@ -4475,10 +4562,15 @@ export interface Bogen {
   /** Die Ordner des Charakters (0.6.5). */
   mappen?: { id: string; titel?: string }[];
   bausteine?: Bogenbaustein[];
+  formeln?: Bogenformel[];
   /** `eigen`, wenn die Bausteine stehen, wie `bausteine` es sagt (0.6.7). */
   anordnung?: string;
+  /** `<Kampagne>/<Platz>` (0.6.8). */
+  kampagnen?: string[];
   begleiter?: Begleiter[];
   /** Jeder Lebens- und Manawurf, auch der verworfene (0.6.5). */
+  /** Was dieser Charakter in Bücher seiner Kampagnen schrieb. */
+  bucheintraege?: Bucheintrag[];
   wurfbuch?: { id: string; wofuer?: string; wuerfel?: number; zahl?: number; am?: number; von_hand?: boolean }[];
   schutz?: Bogenschutz[];
   pruefliste?: Bogenpruefpunkt[];
@@ -4525,6 +4617,8 @@ export interface Aufstiegsangebot {
   level: number;
   text: string;
   zuwachs: { id: string; name: string; zahl: number }[];
+  /** Was jedes Level von selbst gibt, ohne Wahl (0.6.12). */
+  fest?: { id: string; name: string; zahl: number }[];
   sonder: { id: string; name: string; zahl: number }[];
   seiten: number;
   wahlen: { id: string; anzahl: number; nur: string[] }[];
@@ -4545,15 +4639,21 @@ export interface Karteikarte {
   bild: string;
   level: number;
   volk: string;
+  /** Nur, solange noch keine Unterklasse gewählt ist (0.6.18). */
+  klasse?: string;
   unterklasse: string;
   /** Kennung des Kontos oder `spielleitung` (0.6.4). */
   besitzer: string;
   /** Der Wikiartikel über den Charakter, `Arbeitsbereich/Kennung` (0.6.5). */
   artikel?: string;
+  /** `<Kampagne>/<Platz>`, um den er bittet oder den er hat (0.6.8). */
+  kampagnen?: string[];
   geaendert: number;
   problem: string | null;
   /** So viele Punkte sind nach dem Einlesen noch zu klären (0.6.6). */
   offen?: number;
+  /** `gefallen` oder `ruhestand`, sonst leer (0.6.13). */
+  zustand?: string;
 }
 /** `art` ist `resistenz`, `immunitaet` oder `schwaeche` (0.6.6). */
 export interface Bogenschutz extends Bogenzeile {
@@ -4641,6 +4741,633 @@ export interface Bogenreise {
   problem: string | null;
   probleme: Record<string, string>;
 }
+/** Ob der Dienst dieser App bei Neuem sofort Bescheid sagt (0.6.10). */
+export const istLiveVerbunden = () => invoke<boolean>("live_verbunden");
 export const ladeBogenreise = () => invoke<Bogenreise>("bogenreise_stand");
 export const gleicheBoegenAb = () => invoke<Bogenreise>("bogenreise_jetzt");
 export const ladeBogenverlauf = (id: string) => invoke<Bogenaenderung[]>("bogen_verlauf", { id });
+
+// ---------- Kampagnen (0.6.8) ----------
+
+/** Wer etwas sieht: niemand (leer), die zugeordneten Spieler oder alle. */
+export type Sichtbar = "" | "zugeordnet" | "alle";
+export type Nennung = { id: string; verdeckt?: boolean };
+export interface Kampagnenplatz extends Nennung {
+  name?: string;
+  /** Für dieses Konto freigehalten. */
+  konto?: string;
+  bogen?: string;
+  /** Welche Fraktion der Platz vertritt (0.6.14). */
+  fraktion?: string;
+  level_bis?: number;
+  eigene_voelker?: boolean;
+  voelker?: Nennung[];
+  /** Das Blatt nur für den, der hier sitzt. */
+  auftrag?: string;
+}
+/** Die Startseite einer Kampagne (0.6.14). */
+export interface Kampagnentag extends Nennung {
+  name?: string;
+  titel?: string;
+  text?: string;
+  punkte?: (Nennung & { text?: string })[];
+}
+export interface Kampagnentor extends Nennung {
+  /** `tage`, `auftrag`, `unterschriften`, `werkzeug`, `bogen`, `sitzungen`, `dateien`, `quests` oder `blogs` */
+  art?: string;
+  titel?: string;
+  text?: string;
+  bild?: string;
+  /** Bei `werkzeug`: welches. */
+  ziel?: string;
+  /** Punkt und Schild auf der Szene, in Tausendsteln. */
+  x?: number;
+  y?: number;
+  schild_x?: number;
+  schild_y?: number;
+}
+export interface Kampagnenstart {
+  an?: boolean;
+  zeilen?: string;
+  /** Die Szene: ein großes Bild, auf dem die Zugänge liegen (0.6.17). */
+  bild?: string;
+  heute?: string;
+  tage?: Kampagnentag[];
+  tore?: Kampagnentor[];
+  gruppe?: string;
+}
+/** Unterschriften (0.6.14). `stand`: leer für offen, `unterschrieben`, `abgelehnt`, `bedingung`, `gestrichen`. */
+export interface Stimme extends Nennung {
+  vormerkung?: string;
+  stand?: string;
+  text?: string;
+  fassung?: number;
+  am?: number;
+  /** Von welchem Charakter das kommt. Leer: von der Spielleitung. */
+  bogen?: string;
+  gezaehlt?: (Nennung & { am?: number })[];
+}
+export interface Unterschriftenblatt extends Nennung {
+  kennung?: string;
+  nummer?: string;
+  tag?: string;
+  name?: string;
+  text?: string;
+  fassung?: number;
+  fassungen?: (Nennung & { nummer?: number; text?: string; am?: number })[];
+  /** Welche Fassung die Spieler zuletzt vor sich hatten. */
+  gezeigt?: number;
+  zu?: string;
+  /** Leer: nur die Spielleitung. Sonst `ausgelegt` oder `aufgedeckt`. */
+  stand?: string;
+  antrag?: string;
+  von?: string;
+  notiz?: string;
+  stimmen?: Stimme[];
+}
+export interface Stimmsicht {
+  fraktion: string;
+  name: string;
+  stand: string;
+  text: string;
+  alt: boolean;
+  gezaehlt?: number;
+  /** Es ist etwas eingetragen, aber nicht von diesem Charakter. */
+  fremd?: boolean;
+}
+export interface Blattsicht {
+  id: string;
+  nummer: string;
+  tag: string;
+  name: string;
+  text: string;
+  fassung: number;
+  frueher?: string[];
+  zu: string;
+  von: string;
+  aufgedeckt: boolean;
+  mein: Stimmsicht | null;
+  /** Fehlt, solange das Blatt verdeckt liegt. */
+  stimmen?: Stimmsicht[];
+}
+export type Eigenabgabe = Nennung & { fraktion?: string; stand?: string; text?: string; fassung?: number; am?: number };
+export type Eigenvorlage = Nennung & { name?: string; text?: string; am?: number };
+/** Was ein Spieler eingebracht hat und noch niemand beantwortet hat. */
+export interface Vorlage {
+  id: string;
+  bogen: string;
+  charakter: string;
+  fraktion: string;
+  name: string;
+  text: string;
+  am: number;
+}
+export const ladeUnterschriften = (kampagne: string) => invoke<{ abgaben: Eigenabgabe[]; antraege: Eigenvorlage[] }>("unterschriften_eigene", { kampagne });
+export const gibStimmeAb = (kampagne: string, blatt: string, stand: string, text = "") => invoke<void>("unterschrift_abgeben", { kampagne, blatt, stand, text });
+export const bringeVorlageEin = (kampagne: string, id: string, name: string, text: string) => invoke<void>("unterschrift_vorlage", { kampagne, id, name, text });
+export const nimmVorlageZurueck = (kampagne: string, id: string) => invoke<void>("unterschrift_vorlage_zurueck", { kampagne, id });
+/** Eine ganze Kampagne als eine Datei (0.6.14). */
+export interface Paketschau {
+  name: string;
+  inhalt: [string, number][];
+  ohne_artikel: string[];
+  ohne_regel: number;
+  ohne_datei: number;
+  schon_da: string;
+}
+export const sichereKampagnenpaket = (id: string) => invoke<boolean>("kampagne_paket_sichern", { id });
+export const liesKampagnenpaket = () => invoke<{ pfad: string; schau: Paketschau } | null>("kampagne_paket_lesen");
+export const uebernimmKampagnenpaket = (pfad: string) => invoke<string>("kampagne_paket_einlesen", { pfad });
+export interface Kampagnenblock extends Nennung {
+  art?: string;
+  titel?: string;
+  text?: string;
+  bild?: string;
+  ziel?: string;
+}
+export interface Fraktionsziel extends Nennung {
+  art?: string;
+  text?: string;
+  stand?: string;
+  /** Frühere Stände (0.6.9). */
+  spruenge?: (Nennung & { am?: number; stand?: string; sitzung?: string })[];
+  erreicht_wenn?: string;
+  teilweise_wenn?: string;
+  sicht?: Sichtbar;
+}
+export interface Sympathie extends Nennung {
+  wert?: number;
+  grund?: string;
+  sicht?: Sichtbar;
+  spruenge?: (Nennung & { am?: number; wert?: number; grund?: string; sitzung?: string })[];
+}
+export interface Fraktion extends Nennung {
+  name?: string;
+  farbe?: string;
+  wappen?: string;
+  artikel?: string;
+  artikel_sicht?: Sichtbar;
+  text?: string;
+  text_sicht?: Sichtbar;
+  notiz?: string;
+  stichpunkte?: boolean;
+  sicht?: Sichtbar;
+  charaktere?: Nennung[];
+  charaktere_sicht?: Sichtbar;
+  /** Wer für sie spricht (0.6.14). */
+  vertreter?: string;
+  vertreter_sicht?: Sichtbar;
+  portraet?: string;
+  portraet_sicht?: Sichtbar;
+  /** Ob sie Blätter unterschreibt. */
+  stimmt?: boolean;
+  ziele?: Fraktionsziel[];
+  sympathien?: Sympathie[];
+}
+/** Ein Spielabend (0.6.9). Zu den Spielern geht nur die Zusammenfassung, wenn sie frei ist. */
+export interface Spielabend extends Nennung {
+  nummer?: number;
+  titel?: string;
+  /** `JJJJ-MM-TT` */
+  datum?: string;
+  welt_von?: string;
+  welt_bis?: string;
+  kapitel?: string;
+  stand?: string;
+  charaktere?: Nennung[];
+  plan?: string;
+  protokoll?: string;
+  zusammenfassung?: string;
+  frei?: boolean;
+}
+/** Eine Zeile im Zwischenspeicher (0.6.9). Geht nie zu den Spielern. */
+export interface Ereignis extends Nennung {
+  am?: number;
+  text?: string;
+  sitzung?: string;
+  welt?: string;
+  charaktere?: Nennung[];
+  artikel?: Nennung[];
+  /** Der Artikel, in dem es jetzt steht. */
+  wohin?: string;
+  /** Wann es gelöscht wurde. */
+  weg?: number;
+}
+export interface Questschritt extends Nennung {
+  text?: string;
+  fertig?: boolean;
+  geheim?: boolean;
+}
+export interface Quest extends Nennung {
+  titel?: string;
+  art?: string;
+  text?: string;
+  auftrag?: string;
+  artikel?: string;
+  belohnung?: string;
+  belohnung_frei?: boolean;
+  stand?: string;
+  sicht?: Sichtbar;
+  charaktere?: Nennung[];
+  schritte?: Questschritt[];
+  notiz?: string;
+}
+export interface Ablagedatei extends Nennung {
+  name?: string;
+  ordner?: string;
+  datei?: string;
+  groesse?: number;
+  frei?: boolean;
+  /** Für wessen Charaktere die Freigabe gilt (0.6.12). Leer: für alle, die dabei sind. */
+  fuer?: Nennung[];
+  /** Spieler dürfen darauf zeichnen und schreiben (0.6.17). */
+  beschreibbar?: boolean;
+}
+export interface Kampagnenaussehen {
+  bild?: string;
+  banner?: string;
+  rahmen?: string;
+  zeichen?: string;
+  schrift?: string;
+  hell?: string;
+  dunkel?: string;
+}
+/** Eine Zeile in einem Werkzeug einer Kampagne (0.6.12). */
+export interface Werkzeugzeile {
+  id: string;
+  platz?: number;
+  gruppe?: string;
+  name?: string;
+  text?: string;
+  bild?: string;
+  /** Bei Siegeln: `offen`, `angemeldet` oder `bestanden`. */
+  status?: string;
+  /** Was Spieler erst sehen, wenn die Zeile nicht mehr `offen` ist. */
+  spaeter?: string;
+  felder?: { id: string; wert?: string; verdeckt?: boolean }[];
+  verdeckt?: boolean;
+  /** Auf einer Sternkarte: der Ort. Von links 0 bis 1000, von oben 0 bis zur Höhe der Karte. */
+  x?: number;
+  y?: number;
+  /** Auf einer Sternkarte: die Sterne, die dieser voraussetzt. Zu jedem führt eine Linie. */
+  mit?: string[];
+  /** Auf einer Sternkarte: wann der Stern entfacht wurde. */
+  entfacht?: number;
+}
+/** Fächer, Siegel, ein Buch, eine Nachschlagetabelle oder eine Sternkarte (0.6.12). */
+export interface Werkzeug {
+  id: string;
+  art?: string;
+  name?: string;
+  text?: string;
+  bogen?: string;
+  sicht?: Sichtbar;
+  stand?: string;
+  bild?: string;
+  /** Wie es aussieht: leer schlicht, `urkunde` oder `rolle` (0.6.12). */
+  aussehen?: string;
+  /** Bei einer Urkunde die Zeile über dem Titel. */
+  kopf?: string;
+  /** Zu einer Gruppe von Zeilen ein erklärender Satz: `id` die Gruppe, `wert` der Satz. */
+  gruppen?: { id: string; wert: string; verdeckt?: boolean }[];
+  anzahl?: number;
+  spalten?: Nennung[];
+  /** Bei einem Buch: Register mit ihren Feldern. */
+  register?: Buchregister[];
+  /** Bei einer Sternkarte: ihre Bilder. Die Höhe der Karte steht in `anzahl` (leer: 1000). */
+  bilder?: Kartenbild[];
+  zeilen?: Werkzeugzeile[];
+  verdeckt?: boolean;
+}
+/** Ein Bild einer Sternkarte: `himmel`, `nebel`, `berge`, `sternbild`, `stern` oder `stern_an`. */
+export interface Kartenbild {
+  id: string;
+  art?: string;
+  bild?: string;
+  /** Bei einem Sternbild: die hellere Fassung für das Aufleuchten. */
+  hell?: string;
+  /** Bei einem Sternbild: zu welcher Gruppe von Sternen es gehört. */
+  gruppe?: string;
+  /** Bei einem Sternbild: Mitte und Breite in Einheiten der Karte. */
+  x?: number;
+  y?: number;
+  breite?: number;
+  verdeckt?: boolean;
+}
+/** Ein Feld eines Registers: `text`, `lang`, `auswahl` oder `versuche`. */
+export interface Buchfelddef {
+  verdeckt?: boolean;
+  id: string;
+  art?: string;
+  wahl?: Nennung[];
+}
+export interface Buchregister {
+  verdeckt?: boolean;
+  id: string;
+  felder?: Buchfelddef[];
+}
+/** Was ein Spieler in ein Buch seiner Kampagne schreibt (0.6.12). */
+export interface Bucheintrag {
+  id: string;
+  /** `<Kampagne>/<Werkzeug>`. */
+  buch: string;
+  register?: string;
+  name?: string;
+  felder?: { id: string; wert?: string }[];
+  versuche?: { id: string; am?: string; gut?: boolean }[];
+  am?: number;
+}
+export interface Buchstand {
+  /** Der Bogen, mit dem man schreibt; leer bei der Spielleitung und ohne Platz. */
+  bogen: string;
+  eintraege: Bucheintrag[];
+  /** Bei der Spielleitung: je Eintrag der Name des Charakters. */
+  von: Record<string, string>;
+}
+/** Zeichnung oder Text eines Spielers auf einem Blatt der Kampagne (0.6.17). Orte in Zehntausendsteln der Breite. */
+export interface Blattnotiz { id: string; blatt?: string; striche?: string; text?: string; x?: number; y?: number; farbe?: string; am?: number }
+export interface Blattstand { /** Der eigene Bogen dafür, leer bei der Spielleitung und ohne Platz. */ bogen: string; notizen: Blattnotiz[]; von: Record<string, string> }
+export const ladeBlatt = (kampagne: string, datei: string) => invoke<Blattstand>("blatt_stand", { kampagne, datei });
+export const speichereBlatt = (bogen: string, blatt: string, setze: Blattnotiz[], weg: string[]) => invoke<void>("blatt_speichern", { bogen, blatt, setze, weg });
+export const ladeBuch = (kampagne: string, werkzeug: string) => invoke<Buchstand>("buch_stand", { kampagne, werkzeug });
+export const speichereBucheintrag = (bogen: string, eintrag: Bucheintrag) => invoke<void>("buch_eintrag_speichern", { bogen, eintrag });
+export const loescheBucheintrag = (bogen: string, id: string) => invoke<void>("buch_eintrag_loeschen", { bogen, id });
+export interface Kampagne {
+  formatversion: number;
+  id: string;
+  name: string;
+  kurz?: string;
+  stand: string;
+  aussehen?: Kampagnenaussehen;
+  eingeladen?: Nennung[];
+  plaetze?: Kampagnenplatz[];
+  absagen?: (Nennung & { konto?: string; bogen?: string; grund?: string; am?: number })[];
+  nur_voelker?: boolean;
+  voelker?: Nennung[];
+  freigaben?: Nennung[];
+  werkzeuge?: Werkzeug[];
+  /** Eigene Regeln dieser Kampagne, über den Grundregeln (0.6.12). */
+  regeln?: Regeleintrag[];
+  /** Bis zu diesem Level darf man hier aufsteigen; fehlt ohne Grenze. */
+  level_bis?: number;
+  spaeter_zeigen?: boolean;
+  bloecke?: Kampagnenblock[];
+  mappen?: { id: string; titel?: string }[];
+  seiten?: Bogenseite[];
+  mit_fraktionen?: boolean;
+  fraktionen?: Fraktion[];
+  kapitel?: (Nennung & { titel?: string })[];
+  sitzungen?: Spielabend[];
+  ereignisse?: Ereignis[];
+  quests?: Quest[];
+  ablage?: Ablagedatei[];
+  start?: Kampagnenstart;
+  blaetter?: Unterschriftenblatt[];
+  /** Ob Spieler eigene Vorlagen einbringen dürfen, und ab welchem Tag. */
+  antraege?: boolean;
+  antraege_ab?: string;
+  antworten?: (Nennung & { stand?: string; text?: string; am?: number })[];
+  [feld: string]: unknown;
+}
+/** Wer auf einem Platz sitzt, so wie ihn die Mitspieler sehen. */
+export interface Mitspieler {
+  bogen: string;
+  name: string;
+  bild: string;
+  volk: string;
+  klasse: string;
+  level: number;
+}
+export interface Fraktionssicht {
+  id: string;
+  name: string;
+  farbe: string;
+  wappen: string;
+  artikel: string;
+  text: string;
+  stichpunkte: boolean;
+  charaktere: string[];
+  ziele: { id: string; art: string; text: string; stand: string }[];
+  sympathien: { id: string; wert: number; grund: string }[];
+  vertreter?: string;
+  portraet?: string;
+}
+export interface Questsicht {
+  id: string;
+  titel: string;
+  art: string;
+  text: string;
+  auftrag: string;
+  artikel: string;
+  belohnung: string;
+  stand: string;
+  schritte: { id: string; text: string; fertig: boolean }[];
+}
+export interface Sitzungssicht {
+  id: string;
+  nummer: number;
+  titel: string;
+  datum: string;
+  welt_von: string;
+  welt_bis: string;
+  kapitel: string;
+  text: string;
+}
+export interface Blogbeitrag {
+  id: string;
+  /** Der Charakterbogen, in dem er steht. */
+  bogen: string;
+  titel: string;
+  text: string;
+  bilder: string[];
+  am: number;
+}
+export interface Blog {
+  id: string;
+  /** Der Name des Charakters, nie des Kontos. */
+  name: string;
+  mein: boolean;
+  beitraege: Blogbeitrag[];
+}
+/** Eine Kampagne, wie sie bei einem Spieler ankommt. */
+export interface Kampagnensicht {
+  id: string;
+  name: string;
+  kurz: string;
+  stand: string;
+  aussehen: Kampagnenaussehen;
+  plaetze: { id: string; name: string; freigehalten: boolean; mein: boolean; person: Mitspieler | null; fraktion?: string; level_bis?: number; eigene_voelker?: boolean; voelker?: string[]; auftrag?: string }[];
+  start?: Kampagnenstart;
+  blaetter?: Blattsicht[];
+  antraege?: boolean;
+  antraege_ab?: string;
+  antraege_offen?: boolean;
+  antworten?: { id: string; stand: string; text: string }[];
+  absage: string;
+  absage_bogen: string;
+  nur_voelker: boolean;
+  voelker: string[];
+  freigaben: string[];
+  regeln?: Regeleintrag[];
+  level_bis?: number;
+  werkzeuge?: Werkzeug[];
+  bloecke: Required<Kampagnenblock>[];
+  fraktionen: Fraktionssicht[];
+  /** Fehlt ohne Platz, und solange nichts freigegeben ist (0.6.9). */
+  quests?: Questsicht[];
+  sitzungen?: Sitzungssicht[];
+  ablage?: (Required<Omit<Ablagedatei, "frei" | "fuer">> & { /** Nur für bestimmte Charaktere oder Plätze frei. */ nur_hier?: boolean })[];
+  blogs?: Blog[];
+}
+export interface Kampagnenstand {
+  kampagnen: Kampagne[];
+  unlesbar: { id: string; problem: string }[];
+  passt_nicht: Record<string, string>;
+  sichten: Kampagnensicht[];
+  /** Nur bei der Spielleitung: je Kampagne die Blogs, in denen etwas steht. */
+  blogs?: Record<string, Blog[]>;
+  /** Nur bei der Spielleitung: je Kampagne die Vorlagen, auf die jemand wartet (0.6.14). */
+  vorlagen?: Record<string, Vorlage[]>;
+}
+export type Kampagnendatei = "bild" | "banner" | "rahmen" | "zeichen" | "schrift" | "wappen" | "block" | "karte" | "portraet" | "szene";
+export const ladeKampagnen = () => invoke<Kampagnenstand>("kampagnen_stand");
+export const ladeKampagnendatei = (id: string, name: string) => invoke<string | null>("kampagne_datei", { id, name });
+/** Bittet mit dem eigenen Bogen um einen Platz. Ohne Kampagne gibt er ihn zurück. */
+export const bitteUmPlatz = (bogen: string, kampagne = "", platz = "") => invoke<void>("kampagne_bitte", { bogen, kampagne, platz });
+export const legeKampagneAn = (name: string) => invoke<Kampagne>("kampagne_anlegen", { name });
+export const speichereKampagne = (gelesen: Kampagne, neu: Kampagne) => invoke<Kampagne>("kampagne_speichern", { gelesen, neu });
+/** Wen eigene Regeln einer Kampagne treffen (0.6.12). */
+export interface Regelvorschau {
+  fehler: string[];
+  betroffen: { bogen: string; name: string; werte: [string, string, string][]; anzahl: number }[];
+  gleich: number;
+}
+export const liesKampagnenregeln = (id: string) => invoke<{ eintraege: Regeleintrag[]; vorschau: Regelvorschau } | null>("kampagne_regeln_einlesen", { id });
+/** Einträge eines Buchs aus einer Datei (0.6.12), etwa aus einem Notizbuch, das bisher außerhalb der App geführt wurde. Gespeichert wird dabei nichts. */
+export const liesBucheintraege = () => invoke<Bucheintrag[] | null>("buch_eintraege_einlesen");
+/** Hängt sie an den Bogen eines Charakters der Kampagne. Liefert, wie viele neu sind und wie viele es dort schon gab. */
+export const uebernimmBucheintraege = (kampagne: string, werkzeug: string, bogen: string, eintraege: Bucheintrag[]) => invoke<[number, number]>("buch_eintraege_uebernehmen", { kampagne, werkzeug, bogen, eintraege });
+/** Werkzeuge aus einer Datei (0.6.12). Gespeichert wird dabei nichts. */
+export const liesKampagnenwerkzeuge = (id: string) => invoke<{ werkzeuge: Werkzeug[]; ohne_bild: number } | null>("kampagne_werkzeuge_einlesen", { id });
+export const pruefeKampagnenregeln = (id: string, regeln: Regeleintrag[]) => invoke<Regelvorschau>("kampagne_regeln_pruefen", { id, regeln });
+export const wirfKampagneWeg = (id: string) => invoke<string>("kampagne_wegwerfen", { id });
+export const setzeKampagnenplatz = (id: string, platz: string, bogen: string | null) => invoke<void>("kampagne_platz_setzen", { id, platz, bogen });
+/** 0.6.9: Dateien für den Kampagnenordner. Freigegeben sind sie damit noch nicht. */
+export const waehleAblage = (id: string) => invoke<{ dateien: { name: string; datei: string; groesse: number }[]; abgelehnt: string[] }>("kampagne_ablage_waehlen", { id });
+export const zeigeAblage = (id: string, datei: string) => invoke<{ art: "bild" | "text" | "pdf"; inhalt: string }>("kampagne_ablage_zeigen", { id, datei });
+export const oeffneAblage = (id: string, datei: string) => invoke<void>("kampagne_ablage_oeffnen", { id, datei });
+export const sichereAblage = (id: string, datei: string, name: string) => invoke<boolean>("kampagne_ablage_sichern", { id, datei, name });
+
+/** Der eigene Blog, wie er auf diesem Gerät steht. */
+export interface EigenerBeitrag {
+  id: string;
+  bogen: string;
+  kampagne: string;
+  titel?: string;
+  text?: string;
+  bilder?: Nennung[];
+  am?: number;
+}
+export interface EigenerBlog {
+  /** Der Charakter, der gerade einen Platz hat. Leer: Neues lässt sich nicht schreiben. */
+  bogen: string;
+  entwuerfe: EigenerBeitrag[];
+  beitraege: EigenerBeitrag[];
+}
+export const ladeEigenenBlog = (kampagne: string) => invoke<EigenerBlog>("blog_stand", { kampagne });
+export const speichereBeitrag = ({ bogen, ...beitrag }: EigenerBeitrag, offen: boolean) => invoke<void>("blog_beitrag_speichern", { bogen, beitrag, offen });
+export const loescheBeitrag = (bogen: string, id: string, entwurf: boolean) => invoke<void>("blog_beitrag_loeschen", { bogen, id, entwurf });
+export const waehleBlogbild = (bogen: string) => invoke<Nennung | null>("blog_bild_waehlen", { bogen });
+
+export interface Lieferungszeile {
+  id: string;
+  gruppe: string;
+  titel: string;
+  status: "bestaetigt" | "vorschlag" | "offen";
+  neu: boolean;
+  vorher: string;
+  nachher: string;
+  an: boolean;
+  /** Diese Stelle hat sich in der App geändert, seit das Projekt gelesen hat (0.6.12). */
+  geaendert?: boolean;
+  /** Was das Projekt damals vor sich hatte. */
+  damals?: string;
+}
+export interface Lieferung {
+  ordner: string;
+  /** Die Kampagne, in die es ginge. Leer: Es entsteht eine neue. */
+  kampagne: string;
+  vorschau: { name: string; kennung: string; zeilen: Lieferungszeile[]; maengel: string[]; geht: boolean; gleich: number; zettel: { titel: string; text: string }[]; uebrig?: { datei: string; feld: string; stellen: string[] }[]; veraltet?: boolean };
+}
+export const liesLieferung = (id: string) => invoke<Lieferung | null>("rueckgabe_lesen", { id });
+export const uebernimmLieferung = (id: string, ordner: string, an: string[]) => invoke<string>("rueckgabe_uebernehmen", { id, ordner, an });
+/** Eine Lieferung aus dem Ordner „Eingang“ ansehen (0.6.12). */
+export const sieheLieferung = (id: string, ordner: string) => invoke<Lieferung>("rueckgabe_ansehen", { id, ordner });
+/** Hakt sie ab, ohne etwas zu übernehmen. */
+export const hakeLieferungAb = (ordner: string) => invoke<Kampagnentextstand>("rueckgabe_abhaken", { ordner });
+
+export interface Kampagnentextstand {
+  kampagnen: string[];
+  ordner: string;
+  cloud: boolean;
+  problem: string | null;
+  /** Neue Lieferungen im Ordner „Eingang“ (0.6.12). */
+  eingang?: { ordner: string; name: string }[];
+}
+export const ladeKampagnentexte = () => invoke<Kampagnentextstand>("kampagnentexte_stand");
+/** Liefert auch, ob beim Ausschalten eigene Dateien liegen blieben. */
+export const schalteKampagnentexte = (id: string, an: boolean, passwort: string | null) => invoke<[Kampagnentextstand, boolean]>("kampagnentexte_schalten", { id, an, passwort });
+export const waehleKampagnendatei = (id: string, art: Kampagnendatei) => invoke<string | null>("kampagne_datei_waehlen", { id, art });
+
+// ---------- Friedhöfe, Profile, Akten (0.6.13) ----------
+
+export interface Weltperson { bogen: string; name: string; bild: string; volk: string; klasse: string; level: number }
+export interface Grabsicht { id: string; nr: number; name: string; bild: string; todestag: string; artikel: string; besonders: boolean; /** Nur an einem besonderen Grab, bei Spielern erst nach der Freigabe (0.6.17). */ gedenken?: Gedenken; bogen: string; blume: boolean; fassung: string; datei: string }
+export interface Lebender { person: Weltperson; artikel: string; ruhestand: boolean }
+export interface Besonderer { art: string; person: Weltperson; artikel: string }
+export interface Profilsicht {
+  bild: string;
+  hintergrund: string;
+  /** Ein eigenes Profilbild der Spielleitung, eine Datei der Spielerwelt (0.6.16). Geht dem Artikelbild vor. */
+  bilddatei?: string;
+  /** Banner und Bild hinter der Seite, Dateien der Spielerwelt (0.6.15). */
+  banner?: string;
+  seitenbild?: string;
+  zitat: string;
+  aktuell: Lebender | null;
+  angepinnt: string[];
+  notiz: string;
+  besondere: Besonderer[];
+  /** In ihrer Reihenfolge; mit `-` davor ausgeblendet. */
+  bloecke: string[];
+}
+export interface Spielersicht { konto: string; name: string; mein: boolean; ohne_konto?: boolean; graeber: Grabsicht[]; lebende: Lebender[]; profil: Profilsicht; bilderliste: string[]; auswahl?: { id: string; art: string; name: string; bild: string }[] }
+export interface Weltsicht { spieler: Spielersicht[]; nachrufe?: { id: string; konto: string; name: string; am: number }[] }
+export interface Festkopf { id: string; name: string; am: number; level: number }
+export interface Festteil { bogen: Bogen; rechnung: Rechnung; kampf: OffenerBogen["kampf"]; regeln: Regeleintrag[]; /** Werkzeuge, die als Baustein am Bogen standen. */ werkzeuge?: { id: string; werkzeug: Werkzeug }[] }
+export interface Weltverweis { id: string; name?: string }
+export interface Akte { id: string; spieler: string; stand: string; name: string; volk?: string; notiz?: string; bild?: string; todestag?: string; artikel?: string; bogen?: string; fassung?: string; kampagnen?: Weltverweis[]; besonders?: boolean; gedenken?: Gedenken; nr: number }
+/** Eigener Stein und Gedenkseite eines besonderen Grabs (0.6.17). Lage in Tausendsteln. */
+export interface Gedenken { frei?: boolean; stein?: string; szene?: string; mitte?: number; oben?: number; breite?: number; zitate?: { id: string; text: string; quelle?: string }[]; dinge?: { id: string; name: string; text?: string; artikel?: string }[] }
+/** Was Spieler an ihrem Profil benutzen dürfen (0.6.15). */
+export interface Profilfreigabe { id: string; art: string; name?: string; artikel?: string; bild?: string; alle?: boolean; fuer?: Weltverweis[] }
+export interface Spielerangabe { id: string; name?: string }
+export interface Spielerwelt { formatversion: number; id: string; akten?: Akte[]; spieler?: Spielerangabe[]; freigaben?: Profilfreigabe[] }
+export interface Charakterzeile { kampagnen: string[]; name: string; volk: string; spieler: string; angabe: string; todestag: string; stand: string; vorschlaege: [string, string][] }
+export interface Spieleraktion { am: number; art: string; bogen: string; name: string; anzahl: number }
+export interface Spieleruebersicht { aktionen: Spieleraktion[]; jahre: { jahr: string; sekunden: number; lesungen: number; gelesene_artikel: number; notizen: number; streak_tage: number; laengste_streak: number; boegen_geoeffnet: number; boegen_geaendert: number }[]; problem: string | null }
+export const ladeWelt = (als: string | null = null) => invoke<Weltsicht>("welt_stand", { als });
+export const ladeWeltbild = (wer: string, name: string) => invoke<string | null>("welt_bild", { wer, name });
+export const ladeFest = (bogen: string, fassung: string, datei: string) => invoke<Festteil>("welt_fest", { bogen, fassung, datei });
+export const setzeBlume = (bogen: string, an: boolean) => invoke<void>("welt_blume", { bogen, an });
+export const setzeProfil = (angaben: { id: string; wert: string }[]) => invoke<void>("welt_profil", { angaben });
+export const setzeCharakterstand = (id: string, stand: string, wie: { todestag: string; artikel: string; melden: boolean }) => invoke<void>("charakter_stand", { id, stand, wie });
+export const halteCharakterFest = (id: string, name: string) => invoke<Festkopf[]>("charakter_festhalten", { id, name });
+export const ladeFeste = (id: string) => invoke<Festkopf[]>("charakter_feste", { id });
+export const ladeAkten = () => invoke<Spielerwelt>("welt_akten");
+export const speichereAkten = (gelesen: Spielerwelt, neu: Spielerwelt) => invoke<Spielerwelt>("welt_akten_speichern", { gelesen, neu });
+export const waehleAktenbild = (art: "stein" | "szene" | null = null) => invoke<string | null>("welt_bild_waehlen", { art });
+export const waehleFreigabebilder = () => invoke<[string, string][]>("welt_bilder_waehlen");
+export const liesCharakterliste = () => invoke<Charakterzeile[] | null>("welt_liste_einlesen");
+export const ladeSpieleruebersicht = (konto: string) => invoke<Spieleruebersicht>("spieler_uebersicht", { konto });
+export const ladeFassungsumfang = () => invoke<{ anzahl: number; bytes: number; warnen: boolean }>("fassungen_umfang");

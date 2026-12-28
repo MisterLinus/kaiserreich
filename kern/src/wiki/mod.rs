@@ -583,31 +583,50 @@ impl<'a> Wiki<'a> {
     }
 
     /// Je Quelle ein zufälliger Artikel mit dem Anfang seines Textes.
-    pub fn zufall(&self, quellen: &[Zufallsquelle]) -> Vec<Zufallskarte> {
-        quellen
-            .iter()
-            .take(5)
-            .filter_map(|q| {
-                let mut kandidaten: Vec<&Eintrag> = self
-                    .verzeichnis
-                    .eintraege()
-                    .filter(|e| e.typ == q.kategorie && q.unter.as_ref().is_none_or(|u| e.unter.as_deref() == Some(u.as_str())))
-                    .collect();
-                // Ein Platz ohne sichtbaren Artikel entfällt für Spieler ganz.
-                if kandidaten.is_empty() && self.verzeichnis.ist_sicht() {
-                    return None;
-                }
-                kandidaten.sort_by(|a, b| a.kennung.cmp(&b.kennung));
-                let name = self.aufbau.kategorie(&q.kategorie).map_or_else(|| q.kategorie.clone(), |k| k.name.clone());
-                let quelle = match &q.unter {
-                    Some(u) => format!("{name} › {u}"),
-                    None => name,
-                };
-                let gewaehlt = (!kandidaten.is_empty()).then(|| kandidaten[zufallszahl() % kandidaten.len()]);
-                let anriss = gewaehlt.map(|e| self.anriss(&e.kennung)).unwrap_or_default();
-                Some(Zufallskarte { quelle, frage: q.frage.clone(), artikel: gewaehlt.map(|e| self.kurz(e)), anriss })
-            })
-            .collect()
+    ///
+    /// `anzahl` füllt danach auf (0.6.16): reihum aus denselben Quellen, jeder
+    /// Artikel nur einmal, und nie mehr, als es gibt.
+    pub fn zufall(&self, quellen: &[Zufallsquelle], anzahl: usize) -> Vec<Zufallskarte> {
+        let quellen = &quellen[..quellen.len().min(5)];
+        let mut da: HashSet<Kennung> = HashSet::new();
+        let mut aus: Vec<Zufallskarte> = quellen.iter().filter_map(|q| self.zufallskarte(q, &mut da, false)).collect();
+        while aus.len() < anzahl.min(40) {
+            let runde: Vec<Zufallskarte> = quellen.iter().filter_map(|q| self.zufallskarte(q, &mut da, true)).filter(|k| k.artikel.is_some()).take(anzahl.min(40) - aus.len()).collect();
+            if runde.is_empty() {
+                break;
+            }
+            aus.extend(runde);
+        }
+        aus
+    }
+
+    /// Eine Karte aus einer Quelle, möglichst mit einem Artikel, den noch keine zeigt.
+    fn zufallskarte(&self, q: &Zufallsquelle, da: &mut HashSet<Kennung>, nur_neue: bool) -> Option<Zufallskarte> {
+        let mut kandidaten: Vec<&Eintrag> = self
+            .verzeichnis
+            .eintraege()
+            .filter(|e| e.typ == q.kategorie && q.unter.as_ref().is_none_or(|u| e.unter.as_deref() == Some(u.as_str())))
+            .collect();
+        // Ein Platz ohne sichtbaren Artikel entfällt für Spieler ganz.
+        if kandidaten.is_empty() && self.verzeichnis.ist_sicht() {
+            return None;
+        }
+        kandidaten.sort_by(|a, b| a.kennung.cmp(&b.kennung));
+        let name = self.aufbau.kategorie(&q.kategorie).map_or_else(|| q.kategorie.clone(), |k| k.name.clone());
+        let quelle = match &q.unter {
+            Some(u) => format!("{name} › {u}"),
+            None => name,
+        };
+        if kandidaten.iter().any(|e| !da.contains(&e.kennung)) {
+            kandidaten.retain(|e| !da.contains(&e.kennung));
+        } else if nur_neue {
+            // Alle stehen schon da: lieber keiner als derselbe noch einmal.
+            kandidaten.clear();
+        }
+        let gewaehlt = (!kandidaten.is_empty()).then(|| kandidaten[zufallszahl() % kandidaten.len()]);
+        da.extend(gewaehlt.map(|e| e.kennung.clone()));
+        let anriss = gewaehlt.map(|e| self.anriss(&e.kennung)).unwrap_or_default();
+        Some(Zufallskarte { quelle, frage: q.frage.clone(), artikel: gewaehlt.map(|e| self.kurz(e)), anriss })
     }
 
     /// Die ersten Textabsätze als HTML, für Karten und Vorschauen.

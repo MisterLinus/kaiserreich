@@ -190,6 +190,9 @@ impl<'a> Sammler<'a> {
                 begrenzungen.push(Begrenzung { je: "kampf".into(), anzahl: u32::try_from(n.gerundet()).unwrap_or(0), ..Default::default() });
             }
         }
+        // Doppelt gewählt geht es doppelt so oft (0.6.11).
+        let mal = self.b.wahl.iter().filter(|w| w.art == art && w.vorlage == e.id && !w.entfallen).count().max(1) as u32;
+        begrenzungen.iter_mut().for_each(|g| g.anzahl = g.anzahl.saturating_mul(mal));
         let a = Aktion { id: e.id.clone(), art: art.into(), name: e.name.clone(), text: e.text.clone(), quelle, aktionsarten: self.arten(e), element: e.element.clone(), felder: e.felder.clone(), zu: zu.into(), ..Default::default() };
         self.nimm(a, &begrenzungen, &e.kosten);
     }
@@ -358,6 +361,8 @@ pub struct Aufstiegsangebot {
     pub text: String,
     /// Eines davon.
     pub zuwachs: Vec<Zuwachs>,
+    /// Was jedes Level von selbst gibt, ohne Wahl (0.6.12).
+    pub fest: Vec<Zuwachs>,
     /// Eines davon, dazu ein Wurf mit so vielen Seiten.
     pub sonder: Vec<Zuwachs>,
     pub seiten: i64,
@@ -380,7 +385,9 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
     let l = Lauf::neu(r, mit);
     let ganz = |n: u32| Bruch::neu(n.into(), 1).unwrap_or_default();
     let vorraete: Vec<&Eintrag> = r.liste("vorrat").collect();
-    let zuwachs = vorraete.iter().filter_map(|v| Some(Zuwachs { id: v.id.clone(), name: v.name.clone(), zahl: l.zuwachs(&v.id, level)?.gerundet() })).collect();
+    let alle: Vec<Zuwachs> = vorraete.iter().filter_map(|v| Some(Zuwachs { id: v.id.clone(), name: v.name.clone(), zahl: l.zuwachs(&v.id, level)?.gerundet() })).collect();
+    // Gibt jedes Level allen ihren Zuwachs, sucht sich niemand etwas aus (0.6.12).
+    let (zuwachs, fest) = if l.zuwachs_fest() { (Vec::new(), alle.into_iter().filter(|z| z.zahl != 0).collect()) } else { (alle, Vec::new()) };
     let sonder: Vec<Zuwachs> = vorraete
         .iter()
         .filter_map(|v| {
@@ -399,6 +406,16 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
             None => wahlen.push(Angebot { id: id.into(), anzahl, nur: a.w.nur.clone() }),
         }
     }
+    // Ein Tausch, der noch offen ist, steht bei jedem Aufstieg da, woher er
+    // auch kommt (0.6.11). Was gerade gewählt wird, zählt dabei nicht mit.
+    let jetzt = |id: &str| mit.aufstiege.iter().filter(|a| a.level == level).flat_map(|a| &a.gewaehlt).filter(|g| g.split_once(':').is_some_and(|(vor, _)| vor == id)).count() as i64;
+    wahlen.retain(|w| !w.id.ends_with("tausch"));
+    for w in l.wahlen(level).into_iter().filter(|w| w.id.ends_with("tausch")) {
+        let offen = w.hat - (w.ausgegeben - jetzt(&w.id));
+        if offen > 0 {
+            wahlen.push(Angebot { anzahl: offen, id: w.id, nur: Vec::new() });
+        }
+    }
     let ab_neben = nebenklasse_ab(r);
     let hat_neben = mit.wahl.iter().any(|w| w.art.starts_with("neben"));
     let (vorher, nachher) = (rechne(r, &ohne).uebersicht(), rechne(r, mit).uebersicht());
@@ -413,13 +430,15 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
     let gibt = l.wirkungen.iter().filter(|a| a.ab == level && a.w.art == "hat").filter_map(|a| r.eintrag(a.w.ziel.strip_prefix("gibt:")?)).map(|e| (e.name.clone(), e.text.clone())).collect();
     Aufstiegsangebot {
         level,
-        text: r.eintrag(&format!("stufe-{level}")).map(|e| e.text.clone()).unwrap_or_default(),
+        text: zeilentext(r, level),
         zuwachs,
+        fest,
         sonder,
         seiten,
         wahlen,
-        punkte: l.zahl("punkte_je_level").map_or(0, Bruch::gerundet),
-        nebenklasse: !hat_neben && ab_neben.is_some_and(|ab| ab <= level),
+        punkte: l.punkte_je(level).gerundet(),
+        // Wo die Leveltabelle die weiteren Klassen selbst vergibt, fragt hier niemand danach.
+        nebenklasse: !hat_neben && !klassen_nach_tabelle(r) && ab_neben.is_some_and(|ab| ab <= level),
         neues,
         gibt,
     }
@@ -461,8 +480,25 @@ pub fn bei_level(r: &Regelwerk, b: &Bogen, level: u32, vorrat: &str) -> (Bogen, 
     (crate::altbogen::fuehre_mit(r, b, &aus), geschaetzt)
 }
 
+/// Wie das Level in den Regeln beschrieben ist: die Zeile `stufe-<level>`,
+/// sonst alle Zeilen der Leveltabelle, die zu diesem Level gehören.
+pub fn zeilentext(r: &Regelwerk, level: u32) -> String {
+    if let Some(e) = r.eintrag(&format!("stufe-{level}")) {
+        return e.text.clone();
+    }
+    r.liste("stufe").filter(|e| crate::kampagne::level_der_zeile(e) == Some(level)).map(|e| e.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Ob die Leveltabelle weitere Klassen als Wahl vergibt (0.6.12).
+pub(crate) fn klassen_nach_tabelle(r: &Regelwerk) -> bool {
+    r.liste("stufe").flat_map(|e| &e.wirkungen).any(|w| w.ziel.starts_with("wahl:nebenunterklasse"))
+}
+
 /// Ab welchem Level es eine Nebenklasse gibt.
 pub(crate) fn nebenklasse_ab(r: &Regelwerk) -> Option<u32> {
+    if klassen_nach_tabelle(r) {
+        return r.liste("stufe").flat_map(|e| &e.wirkungen).filter(|w| w.ziel == "wahl:nebenunterklasse").map(|w| w.ab_level).min();
+    }
     r.eintraege.iter().filter(|e| matches!(e.liste.as_str(), "klasse" | "unterklasse")).flat_map(|e| &e.wirkungen).filter_map(|w| w.ab_level_neben).min()
 }
 

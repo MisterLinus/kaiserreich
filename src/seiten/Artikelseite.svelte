@@ -90,18 +90,20 @@
     weltjahr,
     wikieinstellungenVon,
   } from "../lib/wiki.svelte";
+  import { angefangen } from "../lib/angefangen.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
   import { imBereich } from "../lib/imbereich";
-  import { ERSETZEN_FRAGE, LEEREN_FRAGE, leere, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
+  import { ERSETZEN_FRAGE, LEEREN_FRAGE, wartendesEinfuegen, zwischenablage } from "../lib/leeren";
   import { medienbilder } from "../lib/medienbilder";
   import { bogenliste } from "../lib/bogenliste.svelte";
   import { bogenseite } from "../lib/seiten";
-  import { zuCharakter } from "../lib/zucharakter.svelte";
+  import { zuCharakter, zuKampagne } from "../lib/zucharakter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { istAktiv, Lesezaehler } from "../lib/lesezaehler";
-  import { LEERE_SUCHE, meldeGelesen } from "../lib/kern";
+  import { LEERE_SUCHE, meldeGelesen, vergissEntwurf } from "../lib/kern";
   import { istVorn } from "../lib/tasten";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { ersteStelle, rolleZuStelle } from "../lib/seitensuche";
 
   let { bereich, kennung: gefragt }: { bereich: string; kennung: string } = $props();
   const z = holeZustand();
@@ -185,15 +187,25 @@
     void frageLeeren(true);
   }
 
-  /** Leert den Haupttext und öffnet den Editor, beim Ersetzen mit dem neuen Text. */
-  async function leereText() {
+  // Angefangenes, das noch nicht mit „Fertig“ im Wiki steht (0.6.10).
+  $effect(() => {
+    const b = bereich;
+    if (z.darfVerwalten) untrack(() => void angefangen.lade(b));
+  });
+  const hatEntwurf = $derived(z.darfVerwalten && !leser.lesemodus && angefangen.hat(bereich, kennung));
+  let entwurfWeg = $state(false);
+  async function verwirfEntwurf() {
+    entwurfWeg = false;
+    await vergissEntwurf(bereich, kennung).catch((f) => z.melde(`Der Entwurf ließ sich nicht verwerfen: ${fehlertext(f)}`, null, "fehler"));
+    await angefangen.lade(bereich);
+  }
+
+  /** Öffnet den Editor. Erst dort wird der Haupttext geleert oder ersetzt, und zwar im Entwurf: Im Wiki gilt es mit „Fertig“ (0.6.11). */
+  function leereText() {
     const frage = leerfrage;
     leerfrage = null;
     if (!a || !frage) return;
-    const geleert = await leere(z, bereich, kennung, a.titel);
-    const ohneHaupttext = !geleert && a.absaetze.every((x) => x.beitrag);
-    if (!geleert && !(frage.text !== null && ohneHaupttext)) return;
-    if (frage.text !== null) wartendesEinfuegen.set(bearbeitungsseite(bereich, kennung), frage.text);
+    wartendesEinfuegen.set(bearbeitungsseite(bereich, kennung), frage.text ?? "");
     z.flaeche.zeige(bearbeitungsseite(bereich, kennung));
   }
 
@@ -283,7 +295,7 @@
       gehe(artikelseite(bereich, link.dataset.artikel), ereignis);
     } else if (link.dataset.extern) {
       ereignis.preventDefault();
-      oeffneAdresse(link.getAttribute("href") ?? "").catch((f) => z.melde(fehlertext(f)));
+      oeffneAdresse(link.getAttribute("href") ?? "").catch((f) => z.melde(fehlertext(f), null, "fehler"));
     }
   }
 
@@ -333,6 +345,33 @@
     if (a?.kennung !== gefragt && !a?.frueher?.includes(gefragt)) return;
     z.absatzziel = null;
     rolleZu(`[data-absatz="${CSS.escape(ziel.absatz)}"]`, "center");
+  });
+
+  // Ein Texttreffer der Wikisuche öffnet den Artikel an der Fundstelle (0.6.16).
+  $effect(() => {
+    const ziel = z.suchziel;
+    if (!ziel || !textfeld || ziel.seite !== artikelseite(bereich, gefragt)) return;
+    if (a?.kennung !== gefragt && !a?.frueher?.includes(gefragt)) return;
+    z.suchziel = null;
+    const feld = textfeld;
+    void tick().then(() => {
+      const stelle = ersteStelle(feld, ziel.text);
+      if (!stelle) return;
+      for (let d = stelle.einheit.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+      const kann = typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
+      if (kann) CSS.highlights.set("seitensuche-jetzt", new Highlight(stelle.range));
+      rolleZuStelle(stelle, false);
+      // Bilder darüber laden nach und schieben den Text. Wer selbst rollt, geht vor.
+      let selbst = false;
+      const merke = () => (selbst = true);
+      const arten = ["wheel", "pointerdown", "keydown"] as const;
+      for (const x of arten) window.addEventListener(x, merke, { passive: true, once: true });
+      const nach = [250, 700, 1500].map((ms) => setTimeout(() => !selbst && feld.isConnected && rolleZuStelle(stelle, false), ms));
+      nach.push(setTimeout(() => {
+        for (const x of arten) window.removeEventListener(x, merke);
+        if (kann && !z.seitensuche) CSS.highlights.delete("seitensuche-jetzt");
+      }, 6000));
+    });
   });
 
   /** Die Absätze, zu Beiträgen gebündelt. Ein Beitrag reicht bis zum
@@ -591,6 +630,7 @@
         {#if z.darfPenPaper}
           {#each (bogenliste.karten ?? []).filter((k) => k.artikel === `${bereich}/${kennung}`) as k (k.id)}<Knopf art="holz" onclick={(e: MouseEvent) => gehe(bogenseite(k.id), e)}><Zeichen name="person" /> Charakterbogen</Knopf>{/each}
           <Knopf art="still" onclick={() => zuCharakter.frage(bereich, [{ kennung, titel: a!.titel }])}>Zu Charakter hinzufügen</Knopf>
+          {#if z.darfRegeln}<Knopf art="still" onclick={() => zuKampagne.frage(bereich, [{ kennung, titel: a!.titel }])}>Zu Kampagne hinzufügen</Knopf>{/if}
         {/if}
         {#if a.ist_stammbaum}
           <Knopf art="holz" data-seite={stammbaumseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(stammbaumseite(bereich, kennung), e)}><Zeichen name="baum" /> Stammbaum öffnen</Knopf>
@@ -670,6 +710,23 @@
       {/if}
 
       <article class="text" style:font-size="calc(var(--text-normal) * var(--lesegrad))">
+        {#if hatEntwurf}
+          <Hinweis art="info">
+            Du hast an diesem Artikel etwas angefangen, das noch nicht im Wiki steht.
+            <Knopf art="neben" data-seite={bearbeitungsseite(bereich, kennung)} onclick={(e: MouseEvent) => gehe(bearbeitungsseite(bereich, kennung), e)}>Weiterschreiben</Knopf>
+            <Knopf art="still" onclick={() => (entwurfWeg = true)}>Entwurf verwerfen</Knopf>
+          </Hinweis>
+        {/if}
+        {#if entwurfWeg}
+          <Rueckfrage
+            titel="Entwurf verwerfen?"
+            text="Alles, was du seit dem letzten „Fertig“ an diesem Artikel geändert hast, geht verloren. Im Wiki bleibt er, wie er ist."
+            knopf="Entwurf verwerfen"
+            gefahr
+            onja={verwirfEntwurf}
+            onnein={() => (entwurfWeg = false)}
+          />
+        {/if}
         <header class="titelkopf">
           <h1 class="titelschrift">{a.titel}<Geheimtruhe artikel={a} gross /></h1>
           {#if untertitel}<p class="untertitel">{untertitel}</p>{/if}
@@ -810,7 +867,7 @@
 
         {#if z.rolle === "admin"}<SpielernotizenArtikel {bereich} {kennung} frueher={a.frueher} />{/if}
         <Kommentare {bereich} {kennung} />
-        <LeseeckeArtikel {bereich} {kennung} frueher={a.frueher} titel={a.titel} />
+        <LeseeckeArtikel {bereich} {kennung} frueher={a.frueher} titel={a.titel} knapp={leser.lesemodus} />
       </article>
 
       {#if steckbriefDa}

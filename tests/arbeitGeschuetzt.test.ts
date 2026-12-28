@@ -24,6 +24,10 @@ vi.mock("../src/lib/kern", async (original) => ({
   dateiUrl: (pfad: string) => `medien://${pfad}`,
   ladeWikiuebersicht: vi.fn(async () => ({ kategorien: [{ kennung: "lebewesen", name: "Lebewesen", anzahl: 1, unter: [] }], ohne_kategorie: 0, gesamt: 1, staende: [], unlesbar: 0, kalender: [], standardkalender: null })),
   ladeEntwurf: vi.fn(async () => lies()),
+  // Wie der Kern: Quelltext wird zu Absätzen, sonst bleibt alles gleich.
+  probiereEntwurf: vi.fn(async (_b: string, x: Entwurf) => ({ ...x, quelltext: null, absaetze: x.quelltext == null ? x.absaetze : x.quelltext.split(/\n{2,}/).map((text, i) => ({ id: x.absaetze[i]?.id ?? `q${i}`, text, nur_spielleitung: false })) })),
+  ladeAngefangene: vi.fn(async () => []),
+  sichereArtikeltext: vi.fn(async () => null),
   speichereEntwurf: vi.fn(async (_b: string, e: Entwurf) => schreibe(e)),
   holeEntwurf: vi.fn(async () => ablage.rettung),
   merkeEntwurf: vi.fn(async (_b: string, _k: string, inhalt: string) => void (ablage.rettung = inhalt)),
@@ -53,10 +57,12 @@ vi.mock("../src/lib/kern", async (original) => ({
   }),
 }));
 
-import { holeEntwurf, ladeEntwurf, ladeFormular, legeEntwurfBeiseite, speichereEntwurf, speichereLeseEcke } from "../src/lib/kern";
+import { sichereArtikeltext, holeEntwurf, ladeEntwurf, ladeFormular, legeEntwurfBeiseite, merkeEntwurf, speichereEntwurf, speichereLeseEcke, vergissEntwurf } from "../src/lib/kern";
 import LeseeckeArtikel from "../src/ansichten/LeseeckeArtikel.svelte";
 import Leseeckeinhalt from "../src/ansichten/Leseeckeinhalt.svelte";
 import { vergissLeseecken } from "../src/lib/leseecke.svelte";
+import { wartendesEinfuegen } from "../src/lib/leeren";
+import { bringeMit, mitbringsel } from "../src/lib/mitbringsel.svelte";
 import { ungespeichert } from "../src/lib/ungespeichert.svelte";
 import { besucht } from "../src/lib/wiki.svelte";
 import { Zustand } from "../src/lib/zustand.svelte";
@@ -139,6 +145,8 @@ async function editor(z = zustand(EDITOR)) {
   await warte(20);
   return { z, ...r };
 }
+/** Strg+S: „Fertig“, ohne den Editor zu schließen (0.6.10). */
+const strgS = () => fireEvent.keyDown(window, { key: "s", ctrlKey: true });
 const tippe = (wert: string) => fireEvent.input(titel(), { target: { value: wert } });
 /** Schreibt in einen Absatz und verlässt ihn. */
 async function schreibeAbsatz(nr: number, wert: string) {
@@ -166,11 +174,13 @@ describe("Schritte im Editor", () => {
   it("Rückgängig nimmt nach „Neue Fassung laden“ nicht die geladene Fassung zurück", async () => {
     await editor();
     await tippe("Mein Titel");
+    await strgS();
     await gespeichert();
     // Von einem anderen Gerät kommt ein Absatz dazu, der Editor schreibt in die alte Fassung.
     ablage.texte = [...ablage.texte, { id: "f1", text: "Fremd." }];
     ablage.fassung++;
     await tippe("Mein Titel 2");
+    await strgS();
     await fireEvent.click(await screen.findByRole("button", { name: "Neu laden" }, { timeout: 4000 }));
     await screen.findByText("Fremd.");
     expect((knopf("Im Editor rückgängig") as HTMLButtonElement).disabled, "Schritte von vorher gelten nicht mehr").toBe(true);
@@ -201,6 +211,7 @@ describe("Schritte im Editor", () => {
     await fireEvent.click(knopf("Im Editor wiederholen"));
     await fireEvent.click(knopf("Im Editor wiederholen"));
     expect(await screen.findByText("Alt. Q1 Q2 Absatz")).toBeTruthy();
+    await strgS();
     await waitFor(() => expect(text()).toBe("Alt. Q1 Q2 Absatz"), { timeout: 4000 });
   }, 15000);
 });
@@ -237,11 +248,28 @@ describe("Ordner umbenennen", () => {
 describe("Rettungsentwurf", () => {
   const gerettet = () => JSON.stringify({ ...lies(), absaetze: [{ id: "a1", text: "Gerettet.", nur_spielleitung: false }] });
 
-  it("bleibt, bis darüber entschieden ist, auch wenn weitergeschrieben und gespeichert wird", async () => {
+  it("geht von selbst weiter, und verworfen wird er nur auf Nachfrage (0.6.10)", async () => {
     ablage.rettung = gerettet();
+    await editor();
+    expect(await screen.findByText("Gerettet.")).toBeTruthy();
+    expect(screen.getByText(/geht es mit deinem Entwurf weiter/)).toBeTruthy();
+    expect(text(), "der Artikel ist unberührt").toBe("Alt.");
+    await fireEvent.click(knopf("Entwurf verwerfen"));
+    await fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Entwurf verwerfen" }));
+    expect(await screen.findByText("Alt.")).toBeTruthy();
+    await waitFor(() => expect(ablage.rettung).toBeNull());
+    expect(speichereEntwurf).not.toHaveBeenCalled();
+  });
+
+  const zwei = () => JSON.stringify({ ...JSON.parse(gerettet()), weitere: [{ ...lies(), titel: "Neuer Titel" }] });
+
+  it("fragt bei einer geänderten Fassung und bleibt, bis entschieden ist", async () => {
+    ablage.rettung = gerettet();
+    ablage.fassung++;
     const erster = await editor();
-    await screen.findByText(/nicht mehr gespeichert wurden/);
+    await screen.findByTestId("vergleich-entwurf");
     await tippe("Neuer Titel");
+    await strgS();
     await waitFor(() => expect(ablage.titel).toBe("Neuer Titel"), { timeout: 4000 });
     await warte(500);
     expect(ablage.rettung, "der Entwurf liegt noch da").toContain("Gerettet.");
@@ -250,29 +278,209 @@ describe("Rettungsentwurf", () => {
     await editor();
     expect((await screen.findByTestId("vergleich-entwurf")).textContent).toContain("Gerettet.");
     await fireEvent.click(knopf("Entwurf übernehmen"));
+    await strgS();
     await waitFor(() => expect(text()).toBe("Gerettet."), { timeout: 4000 });
     await waitFor(() => expect(ablage.rettung, "erst jetzt ist er weg").toBeNull());
   }, 15000);
 
-  it("steht neben neuer Arbeit, die sich nicht speichern lässt", async () => {
-    ablage.rettung = gerettet();
-    const erster = await editor();
-    await screen.findByText(/nicht mehr gespeichert wurden/);
-    vi.mocked(speichereEntwurf).mockRejectedValue({ art: "datei", meldung: "Der Datenträger ist voll." });
-    await tippe("Neuer Titel");
-    await waitFor(() => expect(ablage.rettung).toContain("Neuer Titel"), { timeout: 3000 });
-    expect(ablage.rettung).toContain("Gerettet.");
-    erster.unmount();
-    vi.mocked(speichereEntwurf).mockImplementation(async (_b, e) => schreibe(e) as never);
-
+  it("liegen zwei da, fragt der Editor nach einem nach dem anderen", async () => {
+    ablage.rettung = zwei();
     await editor();
     await fireEvent.click(await screen.findByRole("button", { name: "Verwerfen" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Wiederherstellen" }));
     expect(titel().value, "nach dem ersten kommt der zweite an die Reihe").toBe("Neuer Titel");
     expect(screen.queryByText(/nicht mehr gespeichert wurden/)).toBeNull();
+    await strgS();
     await waitFor(() => expect(ablage.titel).toBe("Neuer Titel"), { timeout: 4000 });
     expect(text()).toBe("Alt.");
   }, 15000);
+});
+
+describe("Entwürfe kommen nicht wieder (0.6.11)", () => {
+  const gerettet = () => JSON.stringify({ ...lies(), absaetze: [{ id: "a1", text: "Gerettet.", nur_spielleitung: false }] });
+
+  it("räumt den Entwurf weg, sobald wieder dasteht, was im Wiki steht", async () => {
+    await editor();
+    await tippe("Zwischenstand");
+    await waitFor(() => expect(ablage.rettung).toContain("Zwischenstand"), { timeout: 3000 });
+    await tippe("Alt");
+    await waitFor(() => expect(ablage.rettung, "zurückgeändert gibt es keinen Entwurf mehr").toBeNull(), { timeout: 3000 });
+    expect(speichereEntwurf, "am Artikel ändert das nichts").not.toHaveBeenCalled();
+  });
+
+  it("räumt ihn auch weg, wenn der Tab gleich danach schließt, mit Strg+S und mit „Fertig“", async () => {
+    for (const weg of ["tab", "strg", "fertig"]) {
+      ablage.rettung = null;
+      const r = await editor();
+      await tippe("Zwischenstand");
+      await waitFor(() => expect(ablage.rettung).toContain("Zwischenstand"), { timeout: 3000 });
+      await tippe("Alt");
+      if (weg === "tab") expect(await ungespeichert.pruefe(), weg).toBe(true);
+      else if (weg === "strg") await strgS();
+      else await fireEvent.click(knopf("Fertig"));
+      await waitFor(() => expect(ablage.rettung, weg).toBeNull(), { timeout: 3000 });
+      r.unmount();
+    }
+    expect(speichereEntwurf).not.toHaveBeenCalled();
+  }, 20000);
+
+  it("lässt Entwürfe stehen, nach denen noch gefragt wird", async () => {
+    ablage.rettung = gerettet();
+    ablage.fassung++;
+    await editor();
+    await screen.findByTestId("vergleich-entwurf");
+    await tippe("Zwischenstand");
+    await waitFor(() => expect(ablage.rettung).toContain("Zwischenstand"), { timeout: 3000 });
+    await tippe("Alt");
+    await waitFor(() => expect(ablage.rettung).not.toContain("Zwischenstand"), { timeout: 3000 });
+    expect(ablage.rettung, "der ältere bleibt, bis entschieden ist").toContain("Gerettet.");
+  });
+
+  it("sagt nur dann „verworfen“, wenn der Entwurf wirklich gelöscht ist", async () => {
+    ablage.rettung = gerettet();
+    await editor();
+    await screen.findByText("Gerettet.");
+    vi.mocked(vergissEntwurf).mockRejectedValueOnce({ meldung: "Die Datei ist gesperrt." });
+    await fireEvent.click(knopf("Entwurf verwerfen"));
+    await fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Entwurf verwerfen" }));
+    expect(await screen.findByText(/Der Entwurf ließ sich nicht löschen/)).toBeTruthy();
+    expect(screen.queryByText(/Der Entwurf ist verworfen/)).toBeNull();
+    expect(ablage.rettung, "er liegt noch da").toContain("Gerettet.");
+  });
+
+  it("nimmt einen sehr alten Entwurf erst aus dem Fenster, wenn er im Datenordner liegt", async () => {
+    const schluessel = "kaiserreich.entwurf:w:anna00001";
+    const uralt = JSON.stringify({ ...lies(), titel: "Uralt" });
+    // Dort liegt schon ein anderer: Beide bleiben.
+    ablage.rettung = gerettet();
+    ablage.fassung++;
+    localStorage.setItem(schluessel, uralt);
+    const r = await editor();
+    await screen.findByTestId("vergleich-entwurf");
+    expect(ablage.rettung).toContain("Gerettet.");
+    expect(ablage.rettung).toContain("Uralt");
+    expect(localStorage.getItem(schluessel)).toBeNull();
+    r.unmount();
+    // Lässt er sich nicht ablegen, bleibt er im Fenster.
+    ablage.rettung = null;
+    localStorage.setItem(schluessel, uralt);
+    vi.mocked(merkeEntwurf).mockRejectedValueOnce({ meldung: "Die Platte ist voll." });
+    await editor();
+    expect(localStorage.getItem(schluessel), "nichts ist verloren").toBe(uralt);
+    localStorage.removeItem(schluessel);
+  }, 15000);
+});
+
+describe("Ereignisse aus einer Kampagne im Editor (0.6.11)", () => {
+  const bring = (text: string, mehr: Partial<Parameters<typeof bringeMit>[1]> = {}) => {
+    const onfertig = vi.fn(async () => {});
+    bringeMit(EDITOR, { text, geheim: true, neu: false, onfertig, ...mehr });
+    return onfertig;
+  };
+  const zuletztGespeichert = () => vi.mocked(speichereEntwurf).mock.calls.at(-1)![1];
+
+  it("macht einen neuen Artikel erst mit dem Speichern sichtbar, wenn der Schalter aus ist", async () => {
+    for (const geheim of [false, true]) {
+      vi.mocked(speichereEntwurf).mockClear();
+      vi.mocked(ladeEntwurf).mockImplementationOnce(async () => ({ ...lies(), nur_spielleitung: true }));
+      const fertig = bring("Eine Spur am Bach.", { neu: true, geheim });
+      const r = await editor();
+      expect(speichereEntwurf, "vor dem Speichern bleibt er, wie er angelegt wurde").not.toHaveBeenCalled();
+      await fireEvent.click(await screen.findByRole("button", { name: "Speichern" }));
+      await waitFor(() => expect(fertig).toHaveBeenCalledTimes(1), { timeout: 4000 });
+      expect(zuletztGespeichert().nur_spielleitung, `Schalter ${geheim ? "an" : "aus"}`).toBe(geheim);
+      r.unmount();
+    }
+  }, 15000);
+
+  it("hakt nach dem Speichern alle übernommenen Ereignisse ab, bei einem Fehler keines", async () => {
+    const eins = bring("Erstes Ereignis.");
+    await editor();
+    const zwei = bring("Zweites Ereignis.");
+    await screen.findByText(/2 Texte aus der Kampagne/);
+    vi.mocked(speichereEntwurf).mockRejectedValueOnce({ meldung: "Die Platte ist voll." });
+    await fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await screen.findByText(/Die Platte ist voll/);
+    // Der Hinweis mit beiden Texten steht wieder da.
+    const nochmal = await screen.findByRole("button", { name: "Speichern" });
+    expect([eins, zwei].map((f) => f.mock.calls.length), "nichts gespeichert, nichts abgehakt").toEqual([0, 0]);
+    await fireEvent.click(nochmal);
+    await waitFor(() => expect([eins, zwei].map((f) => f.mock.calls.length)).toEqual([1, 1]), { timeout: 4000 });
+    expect(text()).toBe("Alt. / Erstes Ereignis. / Zweites Ereignis.");
+  }, 15000);
+
+  it("nimmt mit „Doch nicht“ alle ungespeicherten wieder heraus und hakt keines ab", async () => {
+    const eins = bring("Erstes Ereignis.");
+    const zwei = bring("Zweites Ereignis.");
+    await editor();
+    await screen.findByText(/2 Texte aus der Kampagne/);
+    await fireEvent.click(screen.getByRole("button", { name: "Doch nicht" }));
+    await waitFor(() => expect(screen.queryByText(/Texte aus der Kampagne/)).toBeNull());
+    expect(screen.queryByText("Erstes Ereignis.")).toBeNull();
+    expect(screen.queryByText("Zweites Ereignis.")).toBeNull();
+    expect([eins, zwei].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+    expect(speichereEntwurf).not.toHaveBeenCalled();
+  });
+});
+
+describe("„Artikel leeren“ gilt erst mit „Fertig“ (0.6.11)", () => {
+  const gerettet = () => JSON.stringify({ ...lies(), titel: "Neuer Titel" });
+
+  it("leert von der Artikelseite aus nur den Entwurf, und Strg+Z holt den Text zurück", async () => {
+    wartendesEinfuegen.set(EDITOR, "");
+    const { z } = await editor();
+    await waitFor(() => expect(screen.queryByText("Alt.")).toBeNull());
+    expect(wartendesEinfuegen.size).toBe(0);
+    await waitFor(() => expect(ablage.rettung, "es ist ein Entwurf").not.toBeNull(), { timeout: 3000 });
+    expect(text(), "im Wiki steht er noch").toBe("Alt.");
+    expect(speichereEntwurf).not.toHaveBeenCalled();
+    expect(sichereArtikeltext).not.toHaveBeenCalled();
+    expect(titel().value, "Titel und Angaben bleiben").toBe("Alt");
+    await z.zurueck();
+    expect(await screen.findByText("Alt.")).toBeTruthy();
+  });
+
+  it("leert auch einen Editor, der schon offen ist, und lässt die übrigen Änderungen des Entwurfs stehen", async () => {
+    ablage.rettung = gerettet();
+    await editor();
+    await waitFor(() => expect(titel().value).toBe("Neuer Titel"));
+    expect(screen.getByText("Alt.")).toBeTruthy();
+    wartendesEinfuegen.set(EDITOR, "");
+    await waitFor(() => expect(screen.queryByText("Alt.")).toBeNull());
+    expect(titel().value, "die Änderung am Titel bleibt").toBe("Neuer Titel");
+    expect(text()).toBe("Alt.");
+  });
+
+  it("legt den früheren Text bei „Fertig“ in den Papierkorb, auch nach „Leeren“ im Editor", async () => {
+    await editor();
+    await fireEvent.click(knopf("Leeren"));
+    await fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Haupttext leeren" }));
+    await waitFor(() => expect(screen.queryByText("Alt.")).toBeNull());
+    expect(sichereArtikeltext, "vor „Fertig“ liegt nichts im Papierkorb").not.toHaveBeenCalled();
+    await strgS();
+    await waitFor(() => expect(text()).toBe(""), { timeout: 4000 });
+    expect(sichereArtikeltext).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sichereArtikeltext).mock.invocationCallOrder[0], "erst sichern, dann speichern").toBeLessThan(vi.mocked(speichereEntwurf).mock.invocationCallOrder[0]);
+  }, 10000);
+
+  it("legt bei einer gewöhnlichen Änderung nichts in den Papierkorb", async () => {
+    await editor();
+    await schreibeAbsatz(1, "Etwas anderes.");
+    await strgS();
+    await waitFor(() => expect(text()).toBe("Etwas anderes."), { timeout: 4000 });
+    expect(sichereArtikeltext).not.toHaveBeenCalled();
+  }, 10000);
+
+  it("speichert nicht, wenn sich der frühere Text nicht sichern lässt", async () => {
+    await editor();
+    await fireEvent.click(knopf("Leeren"));
+    await fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Haupttext leeren" }));
+    vi.mocked(sichereArtikeltext).mockRejectedValueOnce({ meldung: "Der Papierkorb ist gesperrt." });
+    await strgS();
+    expect(await screen.findByText(/Der Papierkorb ist gesperrt/)).toBeTruthy();
+    expect(speichereEntwurf).not.toHaveBeenCalled();
+    expect(text(), "der Artikel ist unberührt").toBe("Alt.");
+  }, 10000);
 });
 
 describe("Rettungsentwurf beim Öffnen", () => {
@@ -290,7 +498,6 @@ describe("Rettungsentwurf beim Öffnen", () => {
     await warte(600);
     expect(ablage.rettung).toContain("Gerettet.");
     expect(ablage.rettung).toContain("Schnell getippt");
-    expect(screen.getByText(/nicht mehr gespeichert wurden/)).toBeTruthy();
   });
 
   it("bleibt liegen, solange sich seine Datei nicht lesen lässt, und wird danach angeboten", async () => {
@@ -338,14 +545,28 @@ describe("Rettungsentwurf beim Öffnen", () => {
 });
 
 describe("Suchen und Ersetzen", () => {
-  async function ersetze(z: Zustand) {
+  async function ersetze(z: Zustand, sichern = true) {
     z.ersetzenRuf++;
     const feld = within(await screen.findByRole("region", { name: "Suchen und Ersetzen" }));
     await fireEvent.input(feld.getByLabelText("Suchen"), { target: { value: "Alt" } });
     await fireEvent.input(feld.getByLabelText("Ersetzen durch"), { target: { value: "Neu" } });
     await fireEvent.click(feld.getByRole("button", { name: "Alle 1 ersetzen" }));
+    if (!sichern) return waitFor(() => expect(ablage.rettung).toContain("Neu."), { timeout: 4000 });
+    await strgS();
     await waitFor(() => expect(text()).toBe("Neu."), { timeout: 4000 });
   }
+
+  it("nimmt nach dem Schließen auch im Entwurf zurück, ohne den Artikel zu ändern (0.6.10)", async () => {
+    const { z, unmount } = await editor();
+    await ersetze(z, false);
+    unmount();
+    await z.zurueck();
+    expect(ablage.rettung).toContain("Alt.");
+    await z.wiederhole();
+    expect(ablage.rettung).toContain("Neu.");
+    expect(text()).toBe("Alt.");
+    expect(speichereEntwurf).not.toHaveBeenCalled();
+  }, 10000);
 
   it("lässt sich auch nach dem Schließen des Editors zurücknehmen und wiederholen", async () => {
     const { z, unmount } = await editor();
@@ -382,6 +603,7 @@ describe("Offene Seiten zeigen den heutigen Stand", () => {
     await editor(z);
     vi.mocked(ladeEntwurf).mockClear();
     await schreibeAbsatz(1, "NEUER");
+    await strgS();
     await within(artikel.container).findByText("NEUER", {}, { timeout: 4000 });
     expect(text()).toBe("NEUER");
     expect(ladeEntwurf, "der Editor lädt nicht neu").not.toHaveBeenCalled();
@@ -401,6 +623,7 @@ describe("Offene Seiten zeigen den heutigen Stand", () => {
     expect(ungespeichert.offen()).toHaveLength(0);
     await tippe("Weiter geschrieben");
     expect(ungespeichert.offen()).toHaveLength(1);
+    await strgS();
     await waitFor(() => expect(ablage.titel).toBe("Weiter geschrieben"), { timeout: 4000 });
     expect(await kategorie.findByText("Weiter geschrieben")).toBeTruthy();
   }, 10000);

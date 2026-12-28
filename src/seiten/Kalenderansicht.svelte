@@ -171,7 +171,7 @@
       const [jahr, nummer, tag] = await liesKalenderdatum(bereich, kennung, sprung);
       await zeigeMonat(jahr, nummer, /\d+\s*\./.test(sprung.trim()) ? tag : null);
     } catch (f) {
-      z.melde(fehlertext(f));
+      z.melde(fehlertext(f), null, "fehler");
     }
   }
 
@@ -440,8 +440,9 @@
     gap: var(--abstand-5);
     align-items: start;
   }
+  /* Der Kalender behält seine Größe, der Text daneben nimmt den Rest (0.6.11). */
   .kalenderansicht.mit-artikel {
-    grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem);
+    grid-template-columns: minmax(24rem, 46rem) minmax(16rem, 1fr);
   }
   @media (width < 60rem) {
     .kalenderansicht.mit-artikel {
@@ -762,6 +763,14 @@
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
     background: var(--flaeche-1);
+  }
+  /* Ist daneben viel Platz, läuft der Text in zwei Spalten. */
+  .koerper {
+    columns: 30rem;
+    column-gap: var(--abstand-6);
+  }
+  .koerper :global(:is(h1, h2, h3, h4)) {
+    break-after: avoid;
   }
   .artikelkopf {
     display: flex;

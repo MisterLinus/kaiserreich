@@ -6,10 +6,12 @@
 
 use std::path::Path;
 
-use kaiserreich_kern::bogen::Schreiber;
+use kaiserreich_kern::bogen::{Bogenordner, Schreiber};
+use kaiserreich_kern::kampagne::{Kampagnenordner, Schichten};
 use kaiserreich_kern::ki::geraet as kennzettel;
 use kaiserreich_kern::rechner::{self, Figurwahl, Rechnung};
 use kaiserreich_kern::regelwerk::{self, Entwurf, LISTEN, Pruefung, Regelordner, Regelwerk};
+use kaiserreich_kern::vergleich::{self, Muster, Vergleichswert};
 use kaiserreich_kern::Fehler;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -78,7 +80,7 @@ fn zeige(ordner: &Regelordner, r: Regelwerk, geraet: &str) -> Result<Regelstand,
 
 /// Spieler lesen dieselben Regeln, so wie sie bei ihnen ankamen: ohne das,
 /// was nur die Spielleitung sehen darf (`bogenreise::regeln_fuer`).
-fn stand(zustand: &Zustand) -> Result<Regelstand, Fehler> {
+pub(crate) fn stand(zustand: &Zustand) -> Result<Regelstand, Fehler> {
     let (daten, konto) = crate::bogenbefehle::betrachter(zustand)?;
     if konto.is_some() {
         let ordner = Regelordner::neu(&daten)?;
@@ -122,11 +124,54 @@ fn aus_datei(ordner: &Regelordner, pfad: &Path) -> Result<Entwurf, Fehler> {
     ordner.aus_datei(&kaiserreich_kern::ablage::lies_bytes(pfad)?)
 }
 
-/// Rechnet eine Probefigur aus, mit oder ohne den Entwurf.
+/// Rechnet eine Probefigur aus, mit oder ohne den Entwurf. Es ist dieselbe
+/// Figur wie im Vergleich von Völkern und Klassen (0.6.16).
 fn probe(zustand: &Zustand, wahl: &Figurwahl, entwurf: Option<&Entwurf>) -> Result<Rechnung, Fehler> {
     let r = hier(zustand)?.0.lies()?;
     let r = entwurf.map_or_else(|| r.clone(), |e| r.mit(e));
-    Ok(rechner::rechne(&r, &rechner::figur(&r, wahl)))
+    Ok(rechner::rechne(&r, &vergleich::musterfigur(&r, wahl)))
+}
+
+/// Musterfiguren über alle Level, auf Wunsch nach den Regeln einer Kampagne
+/// und mit dem Entwurf (0.6.16).
+fn muster(zustand: &Zustand, figuren: &[Figurwahl], kampagne: Option<&str>, entwurf: Option<&Entwurf>) -> Result<Muster, Fehler> {
+    let mut r = hier(zustand)?.0.lies()?;
+    if let Some(e) = entwurf {
+        r = r.mit(e);
+    }
+    if let Some(id) = kampagne {
+        let id = crate::bogenbefehle::kennung(id)?;
+        r = r.mit_schicht(&Kampagnenordner::neu(&als_spielleitung(zustand)?)?.lies(&id)?.regeln);
+    }
+    Ok(vergleich::muster(&r, figuren))
+}
+
+/// Ein Bogen im Vergleich (0.6.16).
+#[derive(Debug, Serialize)]
+pub(crate) struct Vergleichsbogen {
+    id: String,
+    name: String,
+    /// Leer ohne Kampagne.
+    kampagne: String,
+    level: u32,
+    werte: Vec<Vergleichswert>,
+}
+
+/// Stellt Bögen nebeneinander. Jeder rechnet wie auf seiner eigenen Seite.
+fn vergleiche(zustand: &Zustand, ids: &[String]) -> Result<Vec<Vergleichsbogen>, Fehler> {
+    let daten = als_spielleitung(zustand)?;
+    if ids.len() > vergleich::HOECHSTENS {
+        return Err(Fehler::Regelwerk { grund: format!("Es passen höchstens {} Charaktere nebeneinander.", vergleich::HOECHSTENS) });
+    }
+    let (ordner, r) = (Bogenordner::neu(&daten)?, Regelordner::neu(&daten)?.lies()?);
+    let schichten = Schichten::neu(&daten, &r);
+    ids.iter()
+        .map(|id| {
+            let b = ordner.lies(&crate::bogenbefehle::kennung(id)?)?;
+            let (level, werte) = vergleich::bogenwerte(&schichten.regeln(&r, &b), &b);
+            Ok(Vergleichsbogen { id: b.id.to_string(), kampagne: schichten.kampagne(&b).map(|k| k.1).unwrap_or_default(), name: b.name, level, werte })
+        })
+        .collect()
 }
 
 async fn nebenher<T: Send + 'static>(app: AppHandle, tu: impl FnOnce(&AppHandle, &Zustand) -> Result<T, Fehler> + Send + 'static) -> Result<T, Fehler> {
@@ -193,6 +238,32 @@ pub(crate) async fn regelwerk_verdraengt_erledigen(app: AppHandle, id: String) -
 #[tauri::command]
 pub(crate) async fn regelwerk_rechnen(app: AppHandle, wahl: Figurwahl, entwurf: Option<Entwurf>) -> Result<Rechnung, Fehler> {
     nebenher(app, move |_, z| probe(z, &wahl, entwurf.as_ref())).await
+}
+
+#[tauri::command]
+pub(crate) async fn regelwerk_muster(app: AppHandle, figuren: Vec<Figurwahl>, kampagne: Option<String>, entwurf: Option<Entwurf>) -> Result<Muster, Fehler> {
+    nebenher(app, move |_, z| muster(z, &figuren, kampagne.as_deref(), entwurf.as_ref())).await
+}
+
+#[tauri::command]
+pub(crate) async fn boegen_vergleichen(app: AppHandle, ids: Vec<String>) -> Result<Vec<Vergleichsbogen>, Fehler> {
+    nebenher(app, move |_, z| vergleiche(z, &ids)).await
+}
+
+/// Speichert die Regeln samt Entwurf als Regeldatei, etwa um sie in einer
+/// anderen Welt einzulesen (0.6.16). `None`, wenn die Spielleitung abbricht.
+#[tauri::command]
+pub(crate) async fn regelwerk_datei_sichern(app: AppHandle, entwurf: Entwurf) -> Result<Option<String>, Fehler> {
+    nebenher(app, move |app, z| {
+        als_spielleitung(z)?;
+        let wahl = app.dialog().file().set_title("Entwurf als Regeldatei speichern").set_file_name("Regelentwurf.json").add_filter("Regelwerk (.json)", &["json"]).blocking_save_file();
+        let Some(ziel) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
+        // Während des Dialogs kann sich jemand abgemeldet haben.
+        crate::ansicht::darf_aendern(z)?;
+        kaiserreich_kern::ablage::schreibe_atomar(&ziel, hier(z)?.0.als_datei(&entwurf)?.as_bytes())?;
+        Ok(Some(ziel.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 /// Zeigt Zauber allen Spielern oder nimmt sie wieder aus ihrem Regelbuch (0.6.5).

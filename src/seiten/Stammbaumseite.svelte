@@ -45,7 +45,7 @@
   } from "../lib/kern";
   import { rahmen as rahmenVon, rahmenbild } from "../lib/rahmen";
   import pfeilbild from "../design/wiki/historik/pfeil.png";
-  import { PERSON_H, RAHMEN_B, RAHMEN_H, baumMarken, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, rasteEin, umriss, type Hilfslinie } from "../lib/stammbaum";
+  import { PERSON_H, RAHMEN_B, RAHMEN_H, baumMarken, freierPlatz, linienmitte, linienstil, linienweg, nimmSchrittZurueck, ordneNachGenerationen, rasteEin, umriss, type Hilfslinie } from "../lib/stammbaum";
   import { artikelseite, artikeltitel, ladeUebersicht, stammbaumseite, uebersichten } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { nacheinander, UNVERAENDERT } from "../lib/reihe";
@@ -431,7 +431,7 @@
         danach();
       });
     } catch (f) {
-      if (gilt()) z.melde(`Der Stammbaum ließ sich nicht ändern: ${fehlertext(f)}`);
+      if (gilt()) z.melde(`Der Stammbaum ließ sich nicht ändern: ${fehlertext(f)}`, null, "fehler");
       await lade();
     }
   }
@@ -487,11 +487,10 @@
 
   async function nimmAuf(id: string, name: string | null = null) {
     const m = sichtmitte();
-    const frei = (baum?.personen ?? []).filter((p) => Math.abs(p.y - m.y) < 100).length;
     await aendereBaum(name ? "Platzhalter angelegt" : "Person aufgenommen", (b) => ({
       ...b,
       // Hat ein anderes Fenster die Person schon aufgenommen, bleibt sie, wie sie ist.
-      personen: b.personen?.some((p) => p.id === id) ? b.personen : [...(b.personen ?? []), { id, name, x: Math.round(m.x + (frei % 4) * 30), y: Math.round(m.y + (frei % 4) * 30) }],
+      personen: b.personen?.some((p) => p.id === id) ? b.personen : [...(b.personen ?? []), { id, name, ...freierPlatz(b.personen ?? [], m, (b.textgroesse ?? 100) / 100) }],
     }));
   }
 
@@ -517,7 +516,7 @@
       await nimmAuf(id);
       z.melde(`„${name}“ ist als neuer Artikel unter „${charakterkategorie.name}“ angelegt.`);
     } catch (f) {
-      z.melde(`Der Charakter ließ sich nicht anlegen: ${fehlertext(f)}`);
+      z.melde(`Der Charakter ließ sich nicht anlegen: ${fehlertext(f)}`, null, "fehler");
     }
   }
 
@@ -803,7 +802,7 @@
       const pfad = await speichereBild(`${baum.titel}.png`, daten);
       if (pfad) z.melde(`Das Bild ist gespeichert: ${pfad}`);
     } catch (f) {
-      z.melde(`Das Bild ließ sich nicht speichern: ${fehlertext(f)}`);
+      z.melde(`Das Bild ließ sich nicht speichern: ${fehlertext(f)}`, null, "fehler");
     } finally {
       exportiert = false;
     }

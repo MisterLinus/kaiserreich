@@ -136,7 +136,7 @@
       const pfad = await waehleBild(bereich);
       if (pfad) setze(pfad);
     } catch (e) {
-      z.melde(`Das Bild ließ sich nicht übernehmen: ${fehlertext(e)}`);
+      z.melde(`Das Bild ließ sich nicht übernehmen: ${fehlertext(e)}`, null, "fehler");
     }
   }
   const dateiname = (p: string) => p.split(/[\\/]/).pop() ?? p;

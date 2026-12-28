@@ -306,8 +306,8 @@ impl Datenordner {
         if name.is_empty() {
             return Err(Fehler::NameLeer);
         }
-        // Dort liegen die Dateien der KI, die Charakterbögen und das Regelwerk, und Windows unterscheidet Groß und Klein nicht.
-        if [crate::ki::ordner::ORDNER, crate::bogen::ORDNER, crate::regelwerk::ORDNER].contains(&vergleichsform(&dateiname(&name)).as_str()) {
+        // Dort liegen die Dateien der KI, die Charakterbögen, die Kampagnen und das Regelwerk, und Windows unterscheidet Groß und Klein nicht.
+        if [crate::ki::ordner::ORDNER, crate::bogen::ORDNER, crate::regelwerk::ORDNER, crate::kampagne::ORDNER, crate::fassungen::ORDNER, crate::spielerwelt::ORDNER, crate::spielerwelt::ARCHIV, crate::kaiserleliste::ORDNER].contains(&vergleichsform(&dateiname(&name)).as_str()) {
             return Err(Fehler::NameReserviert(name));
         }
         let schon_da = self

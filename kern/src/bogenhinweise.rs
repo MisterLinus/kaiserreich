@@ -101,11 +101,12 @@ impl Datenordner {
     /// Alle Hinweise, der zuletzt geänderte Bogen zuerst.
     pub fn bogenhinweise(&self) -> Vec<Bogenhinweis> {
         let Ok(ordner) = Bogenordner::neu(self) else { return Vec::new() };
-        let boegen: Vec<_> = ordner.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.art != "baukasten" && !b.besitzer.is_empty() && b.besitzer != "spielleitung").collect();
+        let boegen: Vec<_> = ordner.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.art != "baukasten" && b.art != crate::spielerwelt::PROFIL && !b.besitzer.is_empty() && b.besitzer != "spielleitung").collect();
         if boegen.is_empty() {
             return Vec::new();
         }
         let Some(r) = Regelordner::neu(self).and_then(|o| o.lies()).ok().filter(|r| !r.eintraege.is_empty()) else { return Vec::new() };
+        let kampagnen: Vec<_> = crate::kampagne::Kampagnenordner::neu(self).map(|o| o.alle()).unwrap_or_default().into_iter().filter_map(|(_, k)| k.ok()).collect();
         let mut aus: Vec<Bogenhinweis> = boegen
             .iter()
             .filter_map(|b| {
@@ -125,6 +126,10 @@ impl Datenordner {
                 if anders > 0 {
                     let text = format!("{} aus dem alten Bogen {} von der Rechnung ab.", if anders == 1 { "Ein Wert".into() } else { format!("{anders} Werte") }, if anders == 1 { "weicht" } else { "weichen" });
                     punkte.push(Punkt { schluessel: schluessel("alt", &text), text, stelle: "alt".into(), bewusst: true, passt: false });
+                }
+                for (k, text) in kampagnen.iter().filter_map(|k| crate::kampagne::passt_nicht(k, b, &r).map(|t| (k, t))) {
+                    let (stelle, schluessel) = (format!("kampagne:{}", k.id), schluessel("kampagne", &text));
+                    punkte.push(Punkt { passt: v.passt.contains(&schluessel), schluessel, text, stelle, bewusst: false });
                 }
                 if punkte.is_empty() {
                     return None;

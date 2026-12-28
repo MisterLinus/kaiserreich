@@ -262,6 +262,8 @@ struct Auskuenfte {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct Mitspieler {
+    /// Für den Weg zum Profil (0.6.13).
+    konto: String,
     name: String,
     geloest: bool,
     versuche: usize,
@@ -327,7 +329,7 @@ fn gleiche_ab(weg: &Weg, daten: &Datenordner, konto: &str, name: &str, bereich: 
     let mut aus = Mitspielende::new();
     for a in erste.iter().chain(&zweite).filter(|a| a.tag == heute) {
         let (Some(art), Some(andere)) = (arten.get(&a.fach), &a.andere) else { continue };
-        let mut leute: Vec<_> = andere.values().filter_map(|d| f.oeffne_ergebnis(bereich, heute, *art, d)).map(|b| Mitspieler { name: b.name, geloest: b.geloest, versuche: b.tipps.len() }).collect();
+        let mut leute: Vec<_> = andere.iter().filter_map(|(k, d)| Some((k, f.oeffne_ergebnis(bereich, heute, *art, d)?))).map(|(k, b)| Mitspieler { konto: k.clone(), name: b.name, geloest: b.geloest, versuche: b.tipps.len() }).collect();
         leute.sort_by(|a, b| (!a.geloest, a.versuche).cmp(&(!b.geloest, b.versuche)).then_with(|| kaiserreich_kern::wiki::vergleich(&a.name, &b.name)));
         aus.insert(*art, leute);
     }
@@ -435,6 +437,50 @@ pub(crate) fn jahreswerte(daten: &Datenordner, fern: &Fern, anmeldung: &str, jah
         }
     }
     Ok(aus)
+}
+
+/// Hebt die Ergebnisse vergangener Tage im Datenordner auf, für eine spätere
+/// Rangliste (0.6.13). Nur wer, wann, ob gelöst und in wie vielen Zügen: Was
+/// jemand getippt hat und die Lösung stehen nicht darin, und angezeigt wird
+/// nichts. Der heutige Tag bleibt draußen, auch die Spielleitung spielt mit.
+pub(crate) fn hebe_ergebnisse_auf(zustand: &Zustand) -> Result<usize, Fehler> {
+    let daten = crate::dienstbefehle::als_spielleitung(zustand)?;
+    let Some(zugang) = daten.dienstzugang()? else { return Ok(0) };
+    let da = daten.kaiserle_ergebnisse()?;
+    let heute = heute();
+    if da.bis == heute {
+        return Ok(0);
+    }
+    let bereiche: Vec<(String, Fassung)> =
+        daten.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).filter_map(|b| Some((b.angaben.id.to_string(), daten.bereitgelegte_raetsel(&b)?))).collect();
+    let faecher: Vec<String> = bereiche.iter().flat_map(|(id, _)| ARTEN.map(|a| raetsel::fach(id, a))).collect();
+    if faecher.is_empty() {
+        return Ok(0);
+    }
+    let mut neu = da.clone();
+    let fern = Fern::neu(&zugang.adresse);
+    // Beim ersten Mal auch das vorige Jahr, danach reicht es am Jahreswechsel.
+    let jahr: i32 = heute.get(..4).and_then(|j| j.parse().ok()).unwrap_or(0);
+    for j in [jahr - 1, jahr].into_iter().filter(|j| da.bis.is_empty() || da.bis.get(..4).is_none_or(|b| b <= j.to_string().as_str())) {
+        let (s, t) = fern.rufe_roh("POST", "/admin/raetsel/jahr", format!("Bearer {}", zugang.schluessel), Some(json!({ "faecher": faecher, "jahr": j.to_string() })))?;
+        let antwort: Jahresantwort = lies(s, &t)?;
+        for (id, f) in &bereiche {
+            for art in ARTEN {
+                for (tag, konten) in antwort.faecher.get(&raetsel::fach(id, art)).into_iter().flatten().filter(|(tag, _)| **tag < heute) {
+                    for (konto, d) in konten {
+                        if let Some(b) = f.oeffne_ergebnis(id, tag, art, d) {
+                            neu.lege(id, art.wort(), tag, konto, b.geloest, b.tipps.len() as u32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    neu.bis = heute;
+    let dazu = neu.zeilen.len() - da.zeilen.len();
+    let _schreiben = sperre(&zustand.schreibsperre);
+    daten.speichere_kaiserle_ergebnisse(&neu)?;
+    Ok(dazu)
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@
 //! Bis dahin gibt [`Zustand::datenordner`] nichts heraus. Nur Einstellungen,
 //! Fensterplätze und die Anmeldung selbst gehen auch gesperrt.
 
+mod ansicht;
 mod archivbefehle;
 mod berichtbefehle;
 mod cloudbefehle;
@@ -30,6 +31,7 @@ mod rollen;
 mod sammlerbefehle;
 mod wikibefehle;
 mod geraet;
+mod grabbild;
 mod medien;
 mod netz;
 mod raetselbefehle;
@@ -44,7 +46,12 @@ mod kiplatz;
 mod kiverbindung;
 mod regelbefehle;
 mod bogenbefehle;
+mod weltbefehle;
+mod kampagnenbefehle;
+mod sitzungsbefehle;
 mod bogenreisen;
+mod wecker;
+mod unterschriftsbefehle;
 mod updatebefehle;
 mod verbindung;
 mod wikitextbefehle;
@@ -131,12 +138,15 @@ struct Zustand {
     cloudsperre: Mutex<()>,
     /// Die Charakterbögen zwischen Spielern und Spielleitung (0.6.4).
     bogenreise: Mutex<bogenreisen::Reiselage>,
+    /// Bescheid vom Dienst, sobald es etwas Neues gibt (0.6.10).
+    wecker: wecker::Wecker,
     reisesperre: Mutex<()>,
     /// Der Abgleich zwischen den Geräten der Spielleitung (Schritt 12f).
     geraete: Mutex<geraetebefehle::Geraetelage>,
     geraetesperre: Mutex<()>,
     /// Der Ordner „Wiki-Texte“ (0.5.5).
     wikitexte: wikitextbefehle::Textlage,
+    kampagnentexte: sitzungsbefehle::Kampagnentextlage,
     /// Zählt weiter, wenn ein laufender Abgleich der Geräte enden soll:
     /// beim Sperren, beim Wechsel des Datenordners und beim Zurückspielen.
     geraetelauf: Arc<std::sync::atomic::AtomicU64>,
@@ -199,6 +209,8 @@ struct Zustand {
     /// Gesetzt ist der Betrachter dieser Spieler, und die App verhält sich
     /// wie für ihn: Nichts lässt sich ändern.
     ansicht: Mutex<Option<kontenbefehle::Ansichtsinfo>>,
+    /// Was dieser Spieler auf seinem Gerät hätte, für „Pen & Paper“ (0.6.13).
+    schatten: Mutex<Option<ansicht::Schatten>>,
     /// Eine Anmeldung mit „Angemeldet bleiben“, die beim Start bereitliegt
     /// und erst mit einem Klick auf „Anmelden“ gilt (Schritt 9).
     bereit: Mutex<Option<schutzbefehle::Bereit>>,
@@ -255,11 +267,13 @@ impl Zustand {
             cloud: Mutex::new(Default::default()),
             cloudsperre: Mutex::new(()),
             bogenreise: Mutex::new(Default::default()),
+            wecker: Default::default(),
             reisesperre: Mutex::new(()),
             server_wieder: AtomicBool::new(false),
             geraete: Mutex::new(Default::default()),
             geraetesperre: Mutex::new(()),
             wikitexte: Default::default(),
+            kampagnentexte: Default::default(),
             geraetelauf: Default::default(),
             feedback: Mutex::new(Default::default()),
             ki: Default::default(),
@@ -290,6 +304,7 @@ impl Zustand {
             pflicht_update: Mutex::new(None),
             einladung: Mutex::new(None),
             ansicht: Mutex::new(None),
+            schatten: Mutex::new(None),
             bereit: Mutex::new(None),
             weltwahl: Default::default(),
             sitzungsbeginn: kaiserreich_kern::nutzung::jetzt(),
@@ -1941,9 +1956,11 @@ pub fn run() {
             livebefehle::starte_sender(app.handle().clone());
             cloudbefehle::starte_wache(app.handle().clone());
             bogenreisen::starte_wache(app.handle().clone());
+            wecker::starte(app.handle().clone());
             geraetebefehle::starte_wache(app.handle().clone());
             feedbackbefehle::starte_wache(app.handle().clone());
             wikitextbefehle::starte_wache(app.handle().clone());
+            sitzungsbefehle::starte_wache(app.handle().clone());
             sammlerbefehle::starte(app.handle().clone());
             kizaehler::starte_nachmelden(app.handle().clone());
 
@@ -2113,6 +2130,7 @@ pub fn run() {
             archivbefehle::spieler_archiv_abgleichen,
             archivbefehle::spieler_langfassung,
             livebefehle::live_stand,
+            wecker::live_verbunden,
             livebefehle::live_einstellen,
             cloudbefehle::cloud_stand,
             cloudbefehle::cloud_einstellen,
@@ -2152,6 +2170,7 @@ pub fn run() {
             postfachbefehle::kommentar_loeschen,
             livebefehle::hinweisdauer_setzen,
             livebefehle::statistikkacheln_setzen,
+            livebefehle::bogenplaetze_setzen,
             updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
@@ -2296,6 +2315,7 @@ pub fn run() {
             wikibefehle::wiki_unverlinkte,
             wikibefehle::wiki_verlinken,
             wikibefehle::wiki_entlinken,
+            wikibefehle::wiki_verweise_wechseln,
             wikibefehle::wiki_schlagworte_erzeugen,
             wikibefehle::wiki_schlagworte_pruefen,
             wikibefehle::wiki_schlagworte_uebernehmen,
@@ -2345,6 +2365,8 @@ pub fn run() {
             wikibefehle::wiki_listen,
             wikibefehle::wiki_listen_speichern,
             wikibefehle::wiki_entwurf,
+            wikibefehle::wiki_entwurf_proben,
+            wikibefehle::entwuerfe_liste,
             wikibefehle::wiki_basis,
             wikibefehle::wiki_bildpfad,
             wikibefehle::wiki_formular,
@@ -2355,6 +2377,7 @@ pub fn run() {
             wikibefehle::wiki_loeschen,
             wikibefehle::wiki_loeschen_viele,
             wikibefehle::wiki_leeren,
+            wikibefehle::wiki_text_sichern,
             wikibefehle::wiki_zufallsdatum,
             wikibefehle::wiki_kalender,
             wikibefehle::wiki_kalenderblatt,
@@ -2416,6 +2439,48 @@ pub fn run() {
             regelbefehle::regelwerk_fassung_holen,
             regelbefehle::regelwerk_verdraengt_erledigen,
             regelbefehle::regelwerk_rechnen,
+            regelbefehle::regelwerk_muster,
+            regelbefehle::regelwerk_datei_sichern,
+            regelbefehle::boegen_vergleichen,
+            kampagnenbefehle::kampagnen_stand,
+            kampagnenbefehle::kampagne_datei,
+            kampagnenbefehle::kampagne_bitte,
+            kampagnenbefehle::kampagne_anlegen,
+            kampagnenbefehle::kampagne_speichern,
+            kampagnenbefehle::kampagne_regeln_einlesen,
+            kampagnenbefehle::kampagne_werkzeuge_einlesen,
+            kampagnenbefehle::kampagne_regeln_pruefen,
+            kampagnenbefehle::kampagne_wegwerfen,
+            kampagnenbefehle::kampagne_platz_setzen,
+            kampagnenbefehle::kampagne_datei_waehlen,
+            sitzungsbefehle::kampagne_ablage_waehlen,
+            sitzungsbefehle::kampagne_ablage_zeigen,
+            sitzungsbefehle::kampagne_ablage_oeffnen,
+            sitzungsbefehle::kampagne_ablage_sichern,
+            sitzungsbefehle::blog_stand,
+            sitzungsbefehle::blog_beitrag_speichern,
+            sitzungsbefehle::blatt_stand,
+            sitzungsbefehle::blatt_speichern,
+            sitzungsbefehle::buch_stand,
+            sitzungsbefehle::buch_eintrag_speichern,
+            sitzungsbefehle::buch_eintraege_einlesen,
+            sitzungsbefehle::buch_eintraege_uebernehmen,
+            sitzungsbefehle::buch_eintrag_loeschen,
+            sitzungsbefehle::blog_beitrag_loeschen,
+            sitzungsbefehle::blog_bild_waehlen,
+            sitzungsbefehle::rueckgabe_lesen,
+            sitzungsbefehle::rueckgabe_uebernehmen,
+            sitzungsbefehle::rueckgabe_ansehen,
+            sitzungsbefehle::rueckgabe_abhaken,
+            unterschriftsbefehle::unterschriften_eigene,
+            unterschriftsbefehle::unterschrift_abgeben,
+            unterschriftsbefehle::unterschrift_vorlage,
+            unterschriftsbefehle::unterschrift_vorlage_zurueck,
+            unterschriftsbefehle::kampagne_paket_sichern,
+            unterschriftsbefehle::kampagne_paket_lesen,
+            unterschriftsbefehle::kampagne_paket_einlesen,
+            sitzungsbefehle::kampagnentexte_stand,
+            sitzungsbefehle::kampagnentexte_schalten,
             bogenbefehle::boegen_liste,
             bogenbefehle::bogen_lesen,
             bogenbefehle::bogen_anlegen,
@@ -2432,6 +2497,21 @@ pub fn run() {
             bogenbefehle::bogen_zauber_teilen,
             bogenbefehle::bogen_verlauf,
             bogenbefehle::bogen_umhaengen,
+            weltbefehle::welt_stand,
+            weltbefehle::welt_bild,
+            weltbefehle::welt_fest,
+            weltbefehle::welt_blume,
+            weltbefehle::welt_profil,
+            weltbefehle::charakter_stand,
+            weltbefehle::charakter_festhalten,
+            weltbefehle::charakter_feste,
+            weltbefehle::welt_akten,
+            weltbefehle::welt_akten_speichern,
+            weltbefehle::welt_bild_waehlen,
+            weltbefehle::welt_bilder_waehlen,
+            weltbefehle::welt_liste_einlesen,
+            weltbefehle::spieler_uebersicht,
+            weltbefehle::fassungen_umfang,
             bogenreisen::bogenreise_stand,
             bogenreisen::bogenreise_jetzt,
             wikitextbefehle::wikitexte_stand,
@@ -2496,6 +2576,11 @@ fn mit_rollen<R: tauri::Runtime>(befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool
             let betrachter = sperre(&zustand.betrachter);
             let befehl = invoke.message.command();
             let darf = rollen::darf(&betrachter, befehl);
+            // In der Spieleransicht ändert niemand etwas an Bögen und Kampagnen (0.6.13).
+            if rollen::AENDERT_BOEGEN.contains(&befehl) && sperre(&zustand.ansicht).is_some() {
+                invoke.resolver.reject(Fehler::Regelwerk { grund: ansicht::NUR_ANSEHEN.into() });
+                return true;
+            }
             // Schritt 12d: Was das Wiki ändern kann, geht bald zu den Spielern.
             if darf && betrachter.ist_spielleiter() && livebefehle::aendert_wiki(befehl) {
                 livebefehle::vormerken(&zustand);

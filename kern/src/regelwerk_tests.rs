@@ -509,3 +509,208 @@ fn eine_neue_regeldatei_nimmt_nichts_aus_der_app_weg() {
     let e = o.aus_datei(serde_json::to_string(&datei).unwrap().as_bytes()).unwrap();
     assert!(e.eintraege.is_empty() && e.entfernt.is_empty(), "{e:?}");
 }
+
+/// 0.6.12: Eine Kampagne legt eigene Regeln über die Grundregeln. Erfunden:
+/// zwölf Level, die Stufen der Klasse auf den Leveln 2, 5 und 9, eine zweite
+/// und dritte Klasse, Punkte und Zuwachs nach dem Level.
+fn hochbeet() -> Vec<Eintrag> {
+    serde_json::from_str(
+        r#"[
+      { "id": "ersetzt:stufe", "liste": "ersetzt", "name": "Eigene Level" },
+      { "id": "probe_hoechstens", "liste": "entfaellt", "name": "Kein Höchstwert" },
+      { "id": "kombination_waehlen", "liste": "zahl", "name": "Paare aussuchen", "formel": [{ "faktor": 1 }] },
+      { "id": "zuwachs_fest", "liste": "zahl", "name": "Zuwachs ohne Wahl", "formel": [{ "faktor": 1 }] },
+      { "id": "klassenstufen", "liste": "zahl", "name": "Stufen der Klasse", "tabelle": [{ "ab": 1, "wert": 2 }, { "ab": 2, "wert": 5 }, { "ab": 3, "wert": 9 }] },
+      { "id": "nebenstufen_2", "liste": "zahl", "name": "Zweite Klasse", "tabelle": [{ "ab": 11, "wert": 6 }, { "ab": 12, "wert": 7 }, { "ab": 13, "wert": 8 }] },
+      { "id": "nebenstufen_3", "liste": "zahl", "name": "Dritte Klasse", "tabelle": [{ "ab": 11, "wert": 10 }, { "ab": 12, "wert": 11 }] },
+      { "id": "punkte_je_level", "liste": "zahl", "name": "Je Level", "tabelle": [{ "ab": 0, "wert": 2 }, { "ab": 4, "wert": 0 }] },
+      { "id": "saft_je_level", "liste": "zahl", "name": "Saft je Level", "tabelle_nach": "level", "tabelle": [{ "ab": 0, "wert": 0 }, { "ab": 4, "wert": 3 }, { "ab": 8, "wert": 1 }] },
+      { "id": "hb-3", "liste": "stufe", "name": "Level 3", "text": "Ein Wort der Spielleitung", "wirkungen": [{ "ab_level": 3, "ziel": "wahl:kombination1", "art": "plus", "wert": 1 }] },
+      { "id": "k1", "liste": "klasse", "name": "Gärtner", "wirkungen": [
+        { "ab_level": 1, "ziel": "g2", "art": "plus", "wert": 1 }, { "ab_level": 3, "ziel": "g3", "art": "plus", "wert": 1 },
+        { "ab_level_neben": 13, "ziel": "punkte:draussen", "art": "plus", "wert": 3 } ] }
+    ]"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn eine_schicht_legt_eigene_regeln_ueber_die_grundregeln() {
+    let grund = garten();
+    let r = grund.mit_schicht(&hochbeet());
+    assert_eq!(grund, garten(), "die Grundregeln bleiben unberührt");
+    assert_eq!(grund.mit_schicht(&[]), grund);
+    assert_eq!(r.liste("stufe").map(|e| e.id.as_str()).collect::<Vec<_>>(), ["hb-3"], "die Leveltabelle ist ganz ersetzt");
+    assert_eq!(r.liste("klasse").filter(|e| e.id == "k1").count(), 1, "ein Eintrag mit derselben Kennung ersetzt den alten");
+    assert!(r.eintrag("v1").is_some() && r.liste("ersetzt").next().is_none());
+    let grenze = |r: &Regelwerk| rechne(r, &Bogen::neu("Beet")).preise["p1"].hoechstens;
+    assert_eq!((grenze(&grund), grenze(&r)), (Some(6), None), "wie viele Punkte man höchstens tippen kann (0.6.18)");
+    assert!(r.eintrag("probe_hoechstens").is_none() && r.liste("entfaellt").next().is_none(), "ein einzelner Eintrag lässt sich herausnehmen");
+
+    // Die Stufen der ersten Klasse liegen auf eigenen Leveln.
+    let mut b = Bogen::neu("Beet");
+    b.wahl = vec![wahl("volk", "v1"), wahl("unterklasse", "u1")];
+    let mut auf = |l: u32| {
+        b.aufstiege = (1..=l).map(|l| Aufstieg { id: format!("stufe-{l}"), level: l, ..Default::default() }).collect();
+        rechne(&r, &b)
+    };
+    let g2 = |e: &Rechnung| e.wert("g2").unwrap().zahl;
+    assert_eq!((g2(&auf(1)), g2(&auf(2))), (5, 6), "Stufe 1 der Klasse gilt ab Level 2");
+    let g3 = |e: &Rechnung| e.wert("g3").unwrap().zahl;
+    assert_eq!((g3(&auf(8)), g3(&auf(9))), (5, 6), "Stufe 3 der Klasse gilt ab Level 9");
+    // Zuwachs ohne Wahl, nach dem Level: 0 bis Level 3, je 3 auf 4 bis 7, je 1 ab 8, wegen der Unterklasse aber mindestens 2.
+    // Dazu 10 vom Volk, 3 vom Anfang und 5 ab Level 3.
+    let saft = |e: &Rechnung| e.wert("saft").unwrap().zahl;
+    assert_eq!((saft(&auf(2)), saft(&auf(3)), saft(&auf(5)), saft(&auf(9))), (17, 24, 30, 40));
+
+    assert!(auf(9).werte.iter().all(|w| w.gruppe != "vorrat" || w.id.contains("saft")), "kein Vorrat taucht nur wegen des festen Zuwachses auf");
+    // Punkte für Proben gibt es nur auf den Leveln, für die die Tabelle welche nennt.
+    b.aufstiege = (1..=5).map(|l| Aufstieg { id: format!("stufe-{l}"), level: l, gewaehlt: vec!["punkte:draussen".into()], ..Default::default() }).collect();
+    let hat = |e: &Rechnung| e.budgets.iter().find(|x| x.id == "draussen").unwrap().hat;
+    assert_eq!(hat(&rechne(&r, &b)), 9, "je 2 auf Level 1 bis 3, danach nichts; dazu 3 von der Klasse");
+
+    // Eine zweite und dritte Klasse wirken zusammen, jede ab ihren eigenen Leveln.
+    b.wahl.push(wahl("nebenunterklasse", "u2"));
+    b.wahl.push(wahl("nebenunterklasse3", "u3"));
+    b.wahl.push(Wahl { id: "n3".into(), art: "nebenklasse3".into(), vorlage: "k1".into(), ..Default::default() });
+    assert_eq!(crate::rechner::klassenplatz("nebenunterklasse"), 1);
+    assert_eq!(crate::rechner::klassenplatz("nebenunterklasse3"), 2);
+    assert_eq!(crate::rechner::klassenplatz("unterklasse"), 0);
+    b.aufstiege = (1..=12).map(|l| Aufstieg { id: format!("stufe-{l}"), level: l, ..Default::default() }).collect();
+    let e = rechne(&r, &b);
+    // Kein Paar kommt von selbst: Die Boni werden ausgesucht.
+    assert!(e.merkmale.iter().all(|m| !m.quellen.iter().any(|q| q.contains("Rankender"))), "{:?}", e.merkmale);
+    assert!(e.wahlen.iter().any(|w| w.id == "kombination1" && w.hat == 1), "{:?}", e.wahlen);
+    // u3 als dritte Klasse hält den Saft ab Level 10 auf null fest (Stufe 11 der Nebenklasse).
+    b.aufstiege.truncate(9);
+    assert!(saft(&rechne(&r, &b)) > 0);
+    b.aufstiege = (1..=10).map(|l| Aufstieg { id: format!("stufe-{l}"), level: l, ..Default::default() }).collect();
+    assert_eq!(saft(&rechne(&r, &b)), 0);
+}
+
+/// 0.6.12: Eine Kampagne kann die Stufen der Unterklasse einer weiteren Klasse
+/// auf andere Level legen als die der Klasse selbst.
+#[test]
+fn unterklassen_weiterer_klassen_haben_eigene_level() {
+    let tab = |id: &str, zeilen: &str| -> Eintrag { serde_json::from_str(&format!(r#"{{ "id": "{id}", "liste": "zahl", "name": "{id}", "tabelle": [{zeilen}] }}"#)).unwrap() };
+    let saft_auf = |schicht: &[Eintrag], level: u32| {
+        let r = garten().mit_schicht(schicht);
+        let mut b = Bogen::neu("Beet");
+        b.wahl = vec![wahl("volk", "v1"), wahl("unterklasse", "u1"), wahl("nebenunterklasse3", "u3")];
+        b.aufstiege = (1..=level).map(|l| Aufstieg { id: format!("stufe-{l}"), level: l, ..Default::default() }).collect();
+        rechne(&r, &b).wert("saft").map(|w| w.zahl)
+    };
+    // u3 setzt den Saft ab seiner Stufe 11 fest auf 0.
+    let nur_klasse = [tab("nebenstufen_3", r#"{ "ab": 11, "wert": 9 }"#)];
+    assert!(saft_auf(&nur_klasse, 8) != Some(0) && saft_auf(&nur_klasse, 9) == Some(0), "ohne eigene Tabelle gilt die der Klasse");
+    let beide = [tab("nebenstufen_3", r#"{ "ab": 11, "wert": 9 }"#), tab("nebenstufen_3_unterklasse", r#"{ "ab": 11, "wert": 7 }"#)];
+    assert!(saft_auf(&beide, 6) != Some(0) && saft_auf(&beide, 7) == Some(0), "die Unterklasse greift auf ihrem eigenen Level");
+}
+
+/// 0.6.16: Die Vorschau rechnet jeden nach den Regeln seiner Kampagne. Was sie
+/// verspricht, steht nach dem Übernehmen auch auf dem Bogen.
+#[test]
+fn die_vorschau_rechnet_mit_den_regeln_der_kampagne() {
+    use crate::kampagne::{Kampagne, Kampagnenordner, Platz, Schichten};
+    let (_t, o) = platz();
+    let r = richte_ein(&o);
+    let boegen = Bogenordner::neu(&o.daten).unwrap();
+    let mut k = Kampagne::neu("Hochbeet");
+    // In dieser Kampagne ist das Wurzelvolk ein anderes.
+    k.regeln = vec![Eintrag { wirkungen: vec![Wirkung { ziel: "saft".into(), art: "setzt".into(), wert: br("40"), ..Default::default() }], ..r.eintrag("v1").unwrap().clone() }];
+    let anlegen = |name: &str, zustand: &str, art: &str| {
+        let mut b = Bogen::neu(name);
+        (b.zustand, b.art) = (zustand.into(), art.into());
+        b.wahl = vec![wahl("volk", "v1")];
+        b.aufstiege = stufen(1, &[(1, "zuwachs:saft")]);
+        b
+    };
+    let mut drin = anlegen("Rosa", "", "charakter");
+    let platz = Platz { id: "platz1".into(), bogen: drin.id.to_string(), ..Default::default() };
+    k.plaetze = vec![platz];
+    let k = Kampagnenordner::neu(&o.daten).unwrap().speichere(None, &k, ICH).unwrap();
+    drin.kampagnen = vec![format!("{}/platz1", k.id)];
+    // Wer nur bittet, aber keinen Platz hat, rechnet nach den Grundregeln.
+    let mut bittet = anlegen("Wendel", "", "charakter");
+    bittet.kampagnen = vec![format!("{}/platz1", k.id)];
+    for b in [&drin, &bittet, &anlegen("Alt", "ruhestand", "charakter"), &anlegen("Tot", "gefallen", "charakter"), &anlegen("Profil", "", "profil")] {
+        boegen.speichere(None, b, ICH).unwrap();
+    }
+
+    // Nur das Wurzelvolk der Grundregeln: Rosa trifft es nicht.
+    let e = geaendert(&r, "v1", |e| e.wirkungen[1].wert = br("12"));
+    let p = o.pruefe(&e).unwrap();
+    let echte = |p: &Pruefung| -> Vec<(String, String, bool)> {
+        let mut aus: Vec<_> = p.betroffen.iter().filter(|b| !b.probefigur).map(|b| (b.name.clone(), b.kampagne.clone(), b.ruhestand)).collect();
+        aus.sort();
+        aus
+    };
+    assert_eq!(echte(&p), [("Alt".into(), String::new(), true), ("Wendel".into(), String::new(), false)]);
+    assert_eq!(p.charaktere, 3, "Gefallene und Profile zählen nicht");
+
+    // Etwas, das auch Rosa trifft. Ihre Zahlen kommen aus den Kampagnenregeln.
+    let mut e = geaendert(&r, "saft_je_level", |e| {
+        e.tabelle.truncate(1);
+        e.tabelle[0].wert = br("7");
+    });
+    e.notiz = "Mehr Saft".into();
+    let p = o.pruefe(&e).unwrap();
+    let rosa = p.betroffen.iter().find(|b| b.name == "Rosa").unwrap().clone();
+    assert_eq!((rosa.kampagne.as_str(), rosa.bogen.as_str()), ("Hochbeet", drin.id.als_str()));
+
+    // Ändert die Kampagne ihre Regeln, gilt die Prüfung nicht mehr.
+    let mut anders = k.clone();
+    anders.regeln[0].wirkungen[0].wert = br("50");
+    let ordner = Kampagnenordner::neu(&o.daten).unwrap();
+    let anders = ordner.speichere(Some(&k), &anders, ICH).unwrap();
+    assert!(o.uebernimm(&e, &p.stand, ICH).is_err());
+
+    let p = o.pruefe(&e).unwrap();
+    let neu = o.uebernimm(&e, &p.stand, ICH).unwrap();
+    let schichten = Schichten::neu(&o.daten, &neu);
+    for b in p.betroffen.iter().filter(|b| !b.probefigur) {
+        let bogen = boegen.lies(&crate::kennung::Kennung::parse(&b.bogen).unwrap()).unwrap();
+        let jetzt = rechne(&schichten.regeln(&neu, &bogen), &bogen).uebersicht();
+        for w in &b.werte {
+            assert_eq!(jetzt.iter().find(|z| z.0 == w.id).map_or("–", |z| z.2.as_str()), w.neu, "{} {}", b.name, w.name);
+        }
+    }
+    let saft = p.betroffen.iter().find(|b| b.name == "Rosa").unwrap().werte.iter().find(|w| w.id == "saft").unwrap().clone();
+    assert!(saft.neu.parse::<i64>().unwrap() >= 50, "{saft:?}");
+    assert_eq!(anders.plaetze.len(), 1);
+}
+
+#[test]
+fn neue_hinweise_der_regelpruefung_stehen_in_der_vorschau() {
+    let (_t, o) = platz();
+    let r = richte_ein(&o);
+    let mut b = Bogen::neu("Rosa");
+    b.wahl = vec![wahl("volk", "v1")];
+    b.aufstiege = stufen(1, &[]);
+    Bogenordner::neu(&o.daten).unwrap().speichere(None, &b, ICH).unwrap();
+    // Keine Zahl ändert sich, und trotzdem ist jemand betroffen.
+    let p = o.pruefe(&geaendert(&r, "v1", |e| e.nicht_waehlbar = true)).unwrap();
+    let rosa = p.betroffen.iter().find(|x| x.name == "Rosa").unwrap();
+    assert!(rosa.werte.is_empty() && rosa.hinweise.iter().any(|h| h.contains("nicht wählbar")), "{rosa:?}");
+    let p = o.pruefe(&geaendert(&r, "v1", |e| e.text = "Anders beschrieben".into())).unwrap();
+    assert!(p.betroffen.iter().all(|x| x.probefigur), "was schon vorher fehlte, ist nicht neu");
+    // Mehr Punkte zum Verteilen sind eine andere Zahl, kein neuer Hinweis.
+    let p = o.pruefe(&geaendert(&r, "kaufpunkte", |e| e.formel[0].faktor = br("8"))).unwrap();
+    let rosa = p.betroffen.iter().find(|x| x.name == "Rosa").unwrap();
+    assert!(!rosa.werte.is_empty() && rosa.hinweise.is_empty(), "{rosa:?}");
+}
+
+#[test]
+fn ein_entwurf_reist_als_regeldatei_in_eine_andere_welt() {
+    let (_t, hier) = platz();
+    let r = richte_ein(&hier);
+    let mut e = geaendert(&r, "v1", |e| e.name = "Knollenvolk".into());
+    (e.entfernt, e.notiz) = (vec!["e1".into()], "Probe".into());
+    let datei = hier.als_datei(&e).unwrap();
+    assert_eq!(hier.lies().unwrap(), r, "Speichern ändert nichts");
+    let (_t2, dort) = platz();
+    richte_ein(&dort);
+    let an = dort.aus_datei(datei.as_bytes()).unwrap();
+    assert_eq!((&an.eintraege, &an.entfernt), (&e.eintraege, &e.entfernt));
+    assert_eq!(an.notiz, "Aus einer Datei: Probe");
+}

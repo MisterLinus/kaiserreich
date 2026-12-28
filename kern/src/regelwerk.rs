@@ -33,8 +33,10 @@ use crate::bruch::Bruch;
 use crate::datenordner::{ARBEITSBEREICH_DATEI, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kennung::Kennung;
+use crate::kampagne::Schichten;
 use crate::rechner::{self, Rechnung};
-use crate::{ablage, platte};
+use crate::spielerwelt::{GEFALLEN, RUHESTAND};
+use crate::{ablage, bogenpruefung, platte};
 
 pub const ORDNER: &str = "regelwerk";
 pub const DATEI: &str = "regeln.json";
@@ -238,6 +240,25 @@ impl Regelwerk {
         Self { formatversion: REGELFORMAT, id: satz.into(), name: String::new(), eintraege: vec![], verlauf: vec![], ersetzt: vec![], buch: BTreeMap::new(), weitere: Weitere::default() }
     }
 
+    /// Diese Regeln mit einer Schicht darüber (0.6.12): Ein Eintrag der
+    /// Schicht ersetzt den mit derselben Kennung, alle anderen kommen dazu.
+    /// Ein Eintrag der Liste `ersetzt` nimmt die Liste, die seine Kennung
+    /// nach `ersetzt:` nennt, aus den Grundregeln ganz heraus; einer der Liste
+    /// `entfaellt` nimmt nur den Eintrag mit seiner Kennung heraus. Die Grundregeln
+    /// selbst bleiben, wie sie sind.
+    pub fn mit_schicht(&self, schicht: &[Eintrag]) -> Self {
+        if schicht.is_empty() {
+            return self.clone();
+        }
+        let weg: Vec<&str> = schicht.iter().filter(|e| e.liste == "ersetzt").filter_map(|e| e.id.strip_prefix("ersetzt:")).collect();
+        let eigene = |id: &str| schicht.iter().any(|e| e.id == id);
+        let mut aus = self.clone();
+        aus.eintraege.retain(|e| !weg.contains(&e.liste.as_str()) && !eigene(&e.id));
+        // `entfaellt` nimmt einen einzelnen Eintrag der Grundregeln heraus.
+        aus.eintraege.extend(schicht.iter().filter(|e| e.liste != "ersetzt" && e.liste != "entfaellt").cloned());
+        aus
+    }
+
     pub fn eintrag(&self, id: &str) -> Option<&Eintrag> {
         self.eintraege.iter().find(|e| e.id == id)
     }
@@ -323,7 +344,14 @@ pub struct Wertwechsel {
 /// Ein Charakter, bei dem sich etwas ändert.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Betroffen {
+    /// Kennung des Bogens, leer bei einer Probefigur (0.6.16).
+    pub bogen: String,
     pub name: String,
+    /// Name seiner Kampagne, leer ohne.
+    pub kampagne: String,
+    pub ruhestand: bool,
+    /// Was die Regelprüfung danach neu bemängelt.
+    pub hinweise: Vec<String>,
     /// Eine erfundene Figur zur Anschauung, kein echter Charakter.
     pub probefigur: bool,
     pub werte: Vec<Wertwechsel>,
@@ -422,6 +450,14 @@ impl Regelordner {
         Ok(Entwurf::unterschied(&da, &mit_eigenem(&da, neu.eintraege), notiz))
     }
 
+    /// Die Regeln samt Entwurf als Regeldatei, so wie [`Self::aus_datei`] sie
+    /// liest (0.6.16). Verlauf und Beilagen gehören nicht hinein. Zauber der
+    /// anderen Welt bleiben dort beim Einlesen, auch wenn sie hier gelöscht sind.
+    pub fn als_datei(&self, entwurf: &Entwurf) -> Ergebnis<String> {
+        let neu = self.lies()?.mit(entwurf);
+        Ok(Regelwerk { name: entwurf.notiz.trim().into(), eintraege: neu.eintraege, ..Regelwerk::leer(&self.satz) }.text())
+    }
+
     /// Eine frühere Fassung als Entwurf.
     pub fn aus_fassung(&self, id: &str) -> Ergebnis<Entwurf> {
         let jetzt = self.lies()?;
@@ -451,21 +487,33 @@ impl Regelordner {
         let gefunden = Bogenordner::neu(&self.daten)?.alle();
         let unlesbar = gefunden.iter().filter(|g| g.ergebnis.is_err()).count();
         let boegen: Vec<Bogen> = gefunden.into_iter().filter_map(|g| g.ergebnis.ok()).collect();
+        // Jeder rechnet nach den Regeln seiner Kampagne, wie auf dem Bogen (0.6.16).
+        let schichten = Schichten::neu(&self.daten, &alt);
+        // Gefallene ändern sich nicht mehr, ein Profil ist kein Charakter.
+        let im_spiel: Vec<&Bogen> = boegen.iter().filter(|b| b.zustand != GEFALLEN && b.art != "profil").collect();
         let aenderungen = aenderungen(&alt, entwurf);
         let geaendert: Vec<&str> = aenderungen.iter().map(|a| a.id.as_str()).collect();
         let mut betroffen: Vec<Betroffen> = Vec::new();
-        let figuren = rechner::probefiguren(&neu, &geaendert);
-        for (b, probefigur) in boegen.iter().map(|b| (b, false)).chain(figuren.iter().map(|b| (b, true))) {
-            let werte = vergleiche(&rechner::rechne(&alt, b), &rechner::rechne(&neu, b));
+        for b in &im_spiel {
+            let (vorher, nachher) = (schichten.regeln(&alt, b), schichten.regeln(&neu, b));
+            let werte = vergleiche(&rechner::rechne(&vorher, b), &rechner::rechne(&nachher, b));
+            let hinweise = neue_hinweise(&vorher, &nachher, b);
+            if !werte.is_empty() || !hinweise.is_empty() {
+                let kampagne = schichten.kampagne(b).map(|k| k.1).unwrap_or_default();
+                betroffen.push(Betroffen { bogen: b.id.to_string(), name: b.name.clone(), kampagne, ruhestand: b.zustand == RUHESTAND, hinweise, probefigur: false, werte });
+            }
+        }
+        for b in rechner::probefiguren(&neu, &geaendert) {
+            let werte = vergleiche(&rechner::rechne(&alt, &b), &rechner::rechne(&neu, &b));
             if !werte.is_empty() {
-                betroffen.push(Betroffen { name: b.name.clone(), probefigur, werte });
+                betroffen.push(Betroffen { bogen: String::new(), name: b.name, kampagne: String::new(), ruhestand: false, hinweise: vec![], probefigur: true, werte });
             }
         }
         let befunde = befunde(&alt, &neu, entwurf, &boegen);
         let mut h = DefaultHasher::new();
         // Bögen gehören dazu: Ein neuer Charakter kann betroffen sein.
-        serde_json::to_string(&(&alt, entwurf, &boegen)).expect("immer schreibbar").hash(&mut h);
-        let pruefung = Pruefung { befunde, aenderungen, betroffen, charaktere: boegen.len(), unlesbar, stand: format!("{:016x}", h.finish()) };
+        serde_json::to_string(&(&alt, entwurf, &boegen, schichten.stand())).expect("immer schreibbar").hash(&mut h);
+        let pruefung = Pruefung { befunde, aenderungen, betroffen, charaktere: im_spiel.len(), unlesbar, stand: format!("{:016x}", h.finish()) };
         Ok((pruefung, alt, neu))
     }
 
@@ -615,6 +663,24 @@ fn vergleiche(alt: &Rechnung, neu: &Rechnung) -> Vec<Wertwechsel> {
         }
     }
     aus.extend(a.iter().filter(|z| wert(&n, &z.0).is_none()).map(|(id, name, w)| Wertwechsel { id: id.clone(), name: name.clone(), alt: w.clone(), neu: "–".into() }));
+    aus
+}
+
+/// Was die Regelprüfung an diesem Bogen erst nach der Änderung bemängelt.
+fn neue_hinweise(alt: &Regelwerk, neu: &Regelwerk, b: &Bogen) -> Vec<String> {
+    // Bei Punkten und Werten ändert sich oft nur die Zahl im Satz: Sie steht
+    // schon in der Tabelle. Neu ist, was es an dieser Stelle vorher nicht gab.
+    let kern = |x: &bogenpruefung::Befund| {
+        let zaehlt = x.stelle.starts_with("budget:") || x.stelle.starts_with("wert:");
+        (x.gruppe, x.stelle.clone(), if zaehlt { String::new() } else { x.text.chars().filter(|c| !c.is_ascii_digit()).collect() })
+    };
+    let bisher: Vec<_> = bogenpruefung::befunde(alt, b).iter().map(kern).collect();
+    let mut aus: Vec<String> = Vec::new();
+    for x in bogenpruefung::befunde(neu, b) {
+        if !bisher.contains(&kern(&x)) && !aus.contains(&x.text) {
+            aus.push(x.text);
+        }
+    }
     aus
 }
 

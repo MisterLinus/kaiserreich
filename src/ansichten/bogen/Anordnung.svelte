@@ -8,17 +8,22 @@
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import { eigeneAnordnung, FESTE, KOPF, nimmKachel, ORTE, plaetze, setzePlatz, setzeVorraete, setzeZurueck, SICHTEN, seiteVon, stelle, VORGABEN, vorraete, wendeVorgabeAn, type Ort, type Platz } from "../../lib/bogenbausteine";
   import { KACHELSEITEN, reihe } from "../../lib/mappen";
+  import { kampagnen } from "../../lib/kampagnen.svelte";
+  import { istWerkzeug, werkzeugeVon } from "../../lib/werkzeugkacheln";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
   import Kachelwahl from "./kacheln/Kachelwahl.svelte";
+  import Platzwahl from "./Platzwahl.svelte";
 
   type Props = { blatt: Bogenblatt; richtet: boolean; staende: { id: string; name: string }[]; neues: boolean; reiter: string; inhalt: Snippet<[string]>; onfertig: () => void };
   let { blatt, richtet, staende, neues, reiter = $bindable(), inhalt, onfertig }: Props = $props();
   const z = holeZustand();
   const b = $derived(blatt.bogen!);
   const alle = $derived(plaetze(b, z.darfRegeln));
-  const an = (ort: Ort) => alle.filter((p) => p.ort === ort && !p.aus);
-  const titel = (id: string) => FESTE.find((f) => f.id === id)?.titel ?? SICHTEN.find((s) => s.id === id)?.titel ?? (seiteVon(b, id)?.titel || "Ohne Titel");
+  const werkzeuge = $derived(werkzeugeVon(b, kampagnen.stand));
+  // Ein Werkzeug, das es gerade nicht gibt, steht nur beim Anpassen da.
+  const an = (ort: Ort) => alle.filter((p) => p.ort === ort && !p.aus && (richtet || !istWerkzeug(p.id) || werkzeuge.some((w) => w.id === p.id)));
+  const titel = (id: string) => FESTE.find((f) => f.id === id)?.titel ?? SICHTEN.find((s) => s.id === id)?.titel ?? (istWerkzeug(id) ? (werkzeuge.find((w) => w.id === id)?.werkzeug.name || "Werkzeug, gerade nicht zu sehen") : seiteVon(b, id)?.titel || "Ohne Titel");
   const kurz = (id: string) => ({ zauber: "Zauber", eigenschaften: "Eigenschaften" })[id] ?? titel(id);
   const offen = $derived(an("reiter").find((p) => p.id === reiter)?.id ?? an("reiter")[0]?.id ?? "");
   const versteckt = $derived(alle.filter((p) => p.aus));
@@ -30,6 +35,7 @@
   let gezogen = $state<string | null>(null);
   let ueber = $state<string | null>(null);
   let sucht = $state(false);
+  let plaetzeOffen = $state(false);
   let sicher = $state<string | null>(null);
   const zu = (id: string, ort: Ort, vor: string | null = null) => blatt.aendere((x) => stelle(x, id, ort, vor), `„${titel(id)}“ verschoben`);
   const darf = (ort: Ort) => !!gezogen && orte(gezogen).some((o) => o.wert === ort);
@@ -106,6 +112,7 @@
     <div class="knoepfe">
       <Knopf onclick={() => (sucht = true)}>Kachel hinzufügen</Knopf>
       <Auswahl nebenbei beschriftung="Fertige Anordnung" bind:wert={() => "", (v) => v && void blatt.aendere((x) => wendeVorgabeAn(x, v), `Anordnung „${VORGABEN.find((y) => y.id === v)?.titel}“`)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...VORGABEN.map((v) => ({ wert: v.id, anzeige: `${v.titel}: ${v.satz}` }))]} />
+      <Knopf aria-haspopup="dialog" onclick={() => (plaetzeOffen = true)}>Speicherplätze</Knopf>
       <Knopf disabled={!eigeneAnordnung(b)} onclick={() => blatt.aendere(setzeZurueck, "Anordnung zurückgesetzt")}>Zurücksetzen</Knopf>
       <Knopf art="haupt" onclick={onfertig}>Fertig</Knopf>
     </div>
@@ -129,6 +136,7 @@
   {@render spalte("rechts", "Rechts", "spalte")}
 </div>
 {#if sucht}<Kachelwahl {blatt} richtet onschliessen={() => (sucht = false)} />{/if}
+{#if plaetzeOffen}<Platzwahl {blatt} onschliessen={() => (plaetzeOffen = false)} />{/if}
 
 <style>
   .anordnung {

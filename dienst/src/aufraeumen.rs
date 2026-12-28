@@ -37,7 +37,7 @@ fn mit_daten(daten: &Path) -> BTreeSet<String> {
         .filter(|(_, o)| !*o)
         .filter_map(|(n, _)| n.strip_suffix(".txt").map(str::to_string));
     // `zaehler::ist_kontoname` nimmt den Stand der Spielleitung aus.
-    faecher.chain(boegen).chain(staende).chain(raetsel::konten(daten)).filter(|k| zaehler::ist_kontoname(k)).collect()
+    faecher.chain(boegen).chain(staende).chain(raetsel::konten(daten)).chain(crate::blogs::konten(daten)).filter(|k| zaehler::ist_kontoname(k)).collect()
 }
 
 /// Räumt auf und liefert die Konten, deren Daten entfernt sind. `aktiv` sind
@@ -62,7 +62,7 @@ pub fn raeume(daten: &Path, aktiv: &BTreeSet<String>, jetzt: u64) -> std::io::Re
         let stand = daten.join(zaehler::ORDNER).join(format!("{konto}.txt"));
         let fach_weg = [&fach, &bogen].iter().all(|o| !o.exists() || std::fs::remove_dir_all(o).is_ok());
         let stand_weg = !stand.exists() || std::fs::remove_file(&stand).is_ok();
-        if fach_weg && stand_weg && raetsel::entferne(daten, &konto).is_ok() {
+        if fach_weg && stand_weg && raetsel::entferne(daten, &konto).is_ok() && crate::blogs::entferne(daten, &konto).is_ok() {
             weg.push(konto);
         } else {
             neu.insert(konto, seit);
@@ -84,6 +84,7 @@ pub(crate) fn durchgang(lage: &Lage, jetzt: u64) {
     }
     let aktiv = buch.konten.iter().filter(|k| !k.geloescht).map(|k| k.kennung.clone()).collect();
     let _cloud = lage.cloud.lock().unwrap_or_else(|e| e.into_inner());
+    let _blogs = lage.blogs.lock().unwrap_or_else(|e| e.into_inner());
     let _boegen = lage.boegen.lock().unwrap_or_else(|e| e.into_inner());
     let _zaehler = lage.zaehler.lock().unwrap_or_else(|e| e.into_inner());
     let _raetsel = lage.raetsel.lock().unwrap_or_else(|e| e.into_inner());

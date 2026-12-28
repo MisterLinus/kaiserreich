@@ -72,6 +72,10 @@ pub(crate) struct Lage {
     /// Hält Fächer und Feed der persönlichen Cloud beim Schreiben zusammen (Schritt 12e).
     pub(crate) cloud: std::sync::Mutex<()>,
     pub(crate) boegen: std::sync::Mutex<()>,
+    /// Die Blogs der Kampagnen (0.6.10).
+    pub(crate) blogs: std::sync::Mutex<()>,
+    /// Sagt wartenden Apps Bescheid (0.6.10).
+    pub(crate) melder: crate::melder::Melder,
     /// Schritt 12f: immer nur ein Schreiben am Bund der Geräte zugleich.
     pub(crate) geraete: std::sync::Mutex<()>,
     /// Schritt 12g: das Feedback der Spieler, bis die Spielleitung es abholt.
@@ -132,6 +136,8 @@ pub async fn laufe_mit_uhr(
         archiv: std::sync::Mutex::new(archiv),
         cloud: std::sync::Mutex::new(()),
         boegen: std::sync::Mutex::new(()),
+        blogs: std::sync::Mutex::new(()),
+        melder: crate::melder::Melder::default(),
         geraete: std::sync::Mutex::new(()),
         feedback: std::sync::Mutex::new(()),
         zaehler: std::sync::Mutex::new(()),
@@ -288,6 +294,9 @@ fn text_zu(status: u16) -> &'static str {
 }
 
 impl Antwort {
+    pub(crate) fn gelungen(&self) -> bool {
+        matches!(self, Antwort::Voll { status: 200, .. })
+    }
     pub(crate) fn json(status: u16, wert: &impl Serialize) -> Self {
         Antwort::Voll {
             status,
@@ -391,7 +400,10 @@ async fn beantworte(
     if !nur_lesen && let Some(a) = zu_alt(lage, anfrage, leser).await {
         return a;
     }
-    match (methode, pfad) {
+    if let Some(ab) = pfad.strip_prefix("/admin/warte/") {
+        return lage.melder.antworte(crate::melder::SPIELLEITUNG, methode, ab).await;
+    }
+    let antwort = match (methode, pfad) {
         ("GET", "/admin/uebersicht") => {
             let daten = e.daten.clone();
             let liste =
@@ -435,6 +447,9 @@ async fn beantworte(
         (_, p) if p == "/admin/boegen" || p.starts_with("/admin/boegen/") => {
             crate::boegen::admin(lage, anfrage, leser).await
         }
+        (_, p) if p == "/admin/blogs" || p.starts_with("/admin/blogs/") => {
+            crate::blogs::admin(lage, anfrage, leser).await
+        }
         (_, p) if p == "/admin/zaehler" || p.starts_with("/admin/zaehler/") => {
             crate::zaehler::admin(lage, anfrage, leser).await
         }
@@ -455,6 +470,27 @@ async fn beantworte(
             crate::wege::admin(lage, anfrage, leser).await
         }
         _ => Antwort::fehler(404, "Gibt es nicht."),
+    };
+    if methode != "GET" && antwort.gelungen() {
+        lage.melder.melde(betroffen(pfad));
+    }
+    antwort
+}
+
+/// Wen eine gelungene Änderung der Spielleitung angeht (0.6.10): den Spieler,
+/// für den sie ist, und ihre eigenen anderen PCs.
+fn betroffen(pfad: &str) -> Vec<&str> {
+    let konto = |anfang: &str| pfad.strip_prefix(anfang).and_then(|r| r.split('/').next()).filter(|k| !k.is_empty());
+    if let Some(k) = konto("/admin/archiv/buende/") {
+        return vec![k];
+    }
+    // Aufräumen ändert für niemanden etwas.
+    if let Some(k) = konto("/admin/boegen/").filter(|_| !pfad.ends_with("/behalten")) {
+        return vec![k, crate::melder::SPIELLEITUNG];
+    }
+    match pfad {
+        "/admin/geraete/bund" | "/admin/cloud/eigene" => vec![crate::melder::SPIELLEITUNG],
+        _ => Vec::new(),
     }
 }
 

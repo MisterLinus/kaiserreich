@@ -8,6 +8,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   ladeRegelwerk: vi.fn(),
   speichereRegelentwurf: vi.fn(() => Promise.resolve()),
   pruefeRegeln: vi.fn(),
+  sichereRegeldatei: vi.fn(),
   uebernimmRegeln: vi.fn(),
   liesRegeldatei: vi.fn(),
   holeRegelfassung: vi.fn(),
@@ -153,6 +154,47 @@ describe("Regelwerk", () => {
     expect(kern.verbindeArtikel).toHaveBeenCalledWith({ rabe: "w1/Raben" });
   });
 
+  it("filtert Zauber nach Element und Aktionsart und Klassenkombinationen nach Klasse (0.6.11)", async () => {
+    const mehr = [
+      { id: "tau", liste: "element", name: "Tau" },
+      { id: "reif", liste: "element", name: "Reif", bezug: ["tau"] },
+      { id: "staub", liste: "element", name: "Staub" },
+      { id: "z1", liste: "zauber", name: "Regenguss", element: "tau", aktionsarten: ["haupt"], oeffentlich: true },
+      { id: "z2", liste: "zauber", name: "Raureif", element: "reif", aktionsarten: ["neben"], oeffentlich: true },
+      { id: "z3", liste: "zauber", name: "Staubwolke", element: "staub", aktionsarten: ["haupt", "reaktiv"], oeffentlich: true },
+      { id: "kl1", liste: "klasse", name: "Gärtner" },
+      { id: "kl2", liste: "klasse", name: "Imker" },
+      { id: "kl3", liste: "klasse", name: "Müller" },
+      { id: "ko1", liste: "kombination", name: "Honiggarten", bezug: ["kl1", "kl2"] },
+      { id: "ko2", liste: "kombination", name: "Mehlbeet", bezug: ["kl1", "kl3"] },
+      { id: "ko3", liste: "kombination", name: "Wabenmühle", bezug: ["kl2", "kl3"] },
+    ];
+    const listen = [...stand().listen, { id: "zauber", titel: "Zauber" }, { id: "kombination", titel: "Klassenkombinationen" }, { id: "element", titel: "Elemente" }];
+    vi.mocked(kern.ladeRegelwerk).mockResolvedValue({ ...stand(), listen, eintraege: [...stand().eintraege, ...mehr] } as never);
+    render(Regelseite);
+    await screen.findByRole("button", { name: "Zurück zur vorherigen Seite" });
+    const namen = (liste: string) => within(screen.getByRole("region", { name: liste })).getAllByRole("button").map((k) => k.querySelector(".name")?.textContent);
+    regelbuch.liste = "zauber";
+    await waitFor(() => expect(namen("Zauber")).toEqual(["Regenguss", "Raureif", "Staubwolke"]));
+    // Ein Unterelement zählt zu seinem Element.
+    await fireEvent.change(screen.getByLabelText("Element"), { target: { value: "tau" } });
+    expect(namen("Zauber")).toEqual(["Regenguss", "Raureif"]);
+    const filter = within(screen.getByRole("group", { name: "Nach Aktionsart filtern" }));
+    await fireEvent.click(filter.getByRole("button", { name: "Nebenaktion" }));
+    expect(namen("Zauber"), "Element und Aktionsart zusammen").toEqual(["Raureif"]);
+    await fireEvent.change(screen.getByLabelText("Element"), { target: { value: "" } });
+    await fireEvent.click(filter.getByRole("button", { name: "Reaktivaktion" }));
+    expect(namen("Zauber"), "mehrere Aktionsarten zeigen alles, was eine davon ist").toEqual(["Raureif", "Staubwolke"]);
+
+    regelbuch.liste = "kombination";
+    await waitFor(() => expect(namen("Klassenkombinationen")).toHaveLength(3));
+    expect(screen.queryByRole("group", { name: "Nach Aktionsart filtern" })).toBeNull();
+    await fireEvent.change(screen.getByLabelText("Klasse"), { target: { value: "kl2" } });
+    expect(namen("Klassenkombinationen")).toEqual(["Honiggarten", "Wabenmühle"]);
+    await fireEvent.change(screen.getByLabelText("mit"), { target: { value: "kl3" } });
+    expect(namen("Klassenkombinationen")).toEqual(["Wabenmühle"]);
+  });
+
   it("geht Schritt für Schritt zurück und trennt generische Kampfkünste (0.6.6)", async () => {
     vi.mocked(kern.ladeRegelwerk).mockResolvedValue({ ...stand(), eintraege: [...stand().eintraege, { id: "jaeten", liste: "kampfkunst", name: "Jäten", text: "Für jeden" }] } as never);
     render(Regelseite);
@@ -205,7 +247,7 @@ describe("Regeln ändern", () => {
 
   it("übernimmt erst nach dem Prüfen und zeigt, wer betroffen ist", async () => {
     vi.mocked(kern.ladeRegelwerk).mockResolvedValue(stand({ entwurf }));
-    vi.mocked(kern.pruefeRegeln).mockResolvedValue(pruefung({ charaktere: 2, betroffen: [{ name: "Gärtnerin", probefigur: false, werte: [{ id: "wuchs", name: "Wuchs", alt: "10", neu: "8" }] }] }));
+    vi.mocked(kern.pruefeRegeln).mockResolvedValue(pruefung({ charaktere: 2, betroffen: [{ bogen: "b1", name: "Gärtnerin", kampagne: "", ruhestand: false, hinweise: [], probefigur: false, werte: [{ id: "wuchs", name: "Wuchs", alt: "10", neu: "8" }] }] }));
     vi.mocked(kern.uebernimmRegeln).mockResolvedValue(stand());
     render(Regelverwaltung);
     await screen.findByText("gelöscht");
@@ -216,6 +258,30 @@ describe("Regeln ändern", () => {
     await fireEvent.click(knopf("Übernehmen"));
     expect(kern.uebernimmRegeln).toHaveBeenCalledWith(entwurf, "abc");
     expect(await screen.findByText(/Die Regeln gelten jetzt/)).toBeTruthy();
+  });
+
+  it("gruppiert nach Kampagne, nennt neue Hinweise und klappt den Ruhestand zu (0.6.16)", async () => {
+    const wer = (name: string, mehr = {}) => ({ bogen: name, name, kampagne: "", ruhestand: false, hinweise: [] as string[], probefigur: false, werte: [{ id: "wuchs", name: "Wuchs", alt: "10", neu: "8" }], ...mehr });
+    vi.mocked(kern.ladeRegelwerk).mockResolvedValue(stand({ entwurf }));
+    vi.mocked(kern.pruefeRegeln).mockResolvedValue(pruefung({ charaktere: 9, betroffen: [wer("Frei"), wer("Zwei", { kampagne: "Wiese" }), wer("Eins", { kampagne: "Hochbeet", werte: [], hinweise: ["„Rüben“ ist nicht wählbar."] }), wer("Alt", { ruhestand: true, kampagne: "Wiese" })] }));
+    render(Regelverwaltung);
+    await fireEvent.click(await screen.findByRole("button", { name: "Prüfen" }));
+    await screen.findByText("Eins");
+    expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual(["Kampagne Hochbeet", "Kampagne Wiese", "Ohne Kampagne"]);
+    expect(screen.getByText(/Neu nach der Änderung: „Rüben“ ist nicht wählbar/)).toBeTruthy();
+    expect(screen.getByText("Alt").closest("details")!.parentElement!.closest("details")!.open).toBe(false);
+  });
+
+  it("speichert den Entwurf als Regeldatei und meldet nichts, wenn man abbricht (0.6.16)", async () => {
+    vi.mocked(kern.ladeRegelwerk).mockResolvedValue(stand({ entwurf }));
+    vi.mocked(kern.sichereRegeldatei).mockResolvedValueOnce(null).mockResolvedValueOnce("C:/x.json");
+    render(Regelverwaltung);
+    await fireEvent.click(await screen.findByRole("button", { name: "Als Regeldatei speichern …" }));
+    await waitFor(() => expect((knopf("Prüfen") as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/ist gespeichert/)).toBeNull();
+    await fireEvent.click(knopf("Als Regeldatei speichern …"));
+    expect(await screen.findByText(/ist gespeichert/)).toBeTruthy();
+    expect(kern.sichereRegeldatei).toHaveBeenLastCalledWith(entwurf);
   });
 
   it("sperrt das Übernehmen bei Fehlern und vergisst die Prüfung nach einer Änderung", async () => {
@@ -256,7 +322,7 @@ describe("Rechenprobe und Leiste", () => {
 
   it("ein Spieler sieht auch in einem gemerkten Tab nichts davon", () => {
     z.darfPenPaper = false;
-    for (const seite of ["regelwerk", "regelwerk-probe", "regelwerk-aendern"]) {
+    for (const seite of ["regelwerk", "regelwerk-probe", "regelwerk-aendern", "regelwerk-vergleich"]) {
       const { unmount, container } = render(Seite, { seite });
       expect(container.textContent).toContain("Diese Seite gibt es nicht");
       unmount();

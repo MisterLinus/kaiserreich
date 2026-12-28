@@ -223,3 +223,26 @@ describe("Notizen eines Spielers", () => {
     ]);
   });
 });
+
+it("steht im Lesemodus als eine Zeile da und merkt sich das Aufklappen (0.6.17)", async () => {
+  localStorage.clear();
+  for (const k of Object.keys(leseecken)) delete leseecken[k];
+  vi.mocked(ladeLeseEcke).mockImplementation(async () => ({ notiz: [{ id: "n1", artikel: "anna00001", text: "Meine Notiz", geaendert: "2026-01-01T00:00:00Z" }], artikel: {} }));
+  const zeige = () => render(MitKomponente, { zustand: zustand({ ...offen, spieler: bena, spielerordner: true }), komponente: LeseeckeArtikel, eigenschaften: { bereich: "welt0001", kennung: "anna00001", titel: "Anna", knapp: true } });
+  const { unmount } = zeige();
+  const knopf = await screen.findByRole("button", { name: /Meine Lese-Ecke/ });
+  await waitFor(() => expect(knopf.textContent).toContain("1 Notiz"));
+  expect(screen.queryByText("Meine Notiz")).toBeNull();
+  await fireEvent.click(knopf);
+  expect(await screen.findByText("Meine Notiz")).toBeTruthy();
+  // Eine angefangene Notiz geht nicht verloren.
+  await fireEvent.click(screen.getByRole("button", { name: "Neue Notiz" }));
+  expect((screen.getByRole("button", { name: /Meine Lese-Ecke/ }) as HTMLButtonElement).disabled).toBe(true);
+  await fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
+  unmount();
+  zeige();
+  expect(await screen.findByText("Meine Notiz"), "bleibt offen").toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: /Meine Lese-Ecke/ }));
+  expect(screen.queryByText("Meine Notiz")).toBeNull();
+  localStorage.clear();
+});
