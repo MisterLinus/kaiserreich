@@ -3,7 +3,7 @@
 // setzt auf dem auf, was zuletzt wirklich auf der Platte lag.
 import { uebertrage } from "./bogen";
 import { bogennamen } from "./bogennamen.svelte";
-import { fehlertext, hoere, ladeBogenbild, liesBogen, speichereBogen, waehleBogenbild, type Bogen, type OffenerBogen, type Rechnung } from "./kern";
+import { fehlertext, hoere, ladeBogenbild, liesBogen, setzeBogenAufNull, speichereBogen, waehleBogenbild, type Bogen, type OffenerBogen, type Rechnung } from "./kern";
 import type { Schritt } from "./verlauf.svelte";
 
 export class Bogenblatt {
@@ -15,7 +15,10 @@ export class Bogenblatt {
   schreibt = $state(0);
   bogen = $derived<Bogen | null>(this.offen?.bogen ?? null);
   rechnung = $derived<Rechnung | null>(this.offen?.rechnung ?? null);
-  #reihe: Promise<unknown> = Promise.resolve();
+  /** Derselbe Bogen kann zweimal offen sein, als Bogen und als Notiz im eigenen Tab (0.6.19).
+      Beide speichern nacheinander und haben sofort denselben Stand. */
+  static readonly #offene = new Set<Bogenblatt>();
+  static readonly #reihen = new Map<string, Promise<unknown>>();
   #bildname = "";
 
   constructor(
@@ -39,9 +42,16 @@ export class Bogenblatt {
   }
 
   #nacheinander<T>(tu: () => Promise<T>): Promise<T> {
-    const p = this.#reihe.then(tu);
-    this.#reihe = p.catch(() => {});
+    const p = (Bogenblatt.#reihen.get(this.id) ?? Promise.resolve()).then(tu);
+    const danach = p.catch(() => {}).then(() => void (Bogenblatt.#reihen.get(this.id) === danach && Bogenblatt.#reihen.delete(this.id)));
+    Bogenblatt.#reihen.set(this.id, danach);
     return p;
+  }
+
+  /** Nimmt, was eben gespeichert wurde, für jeden, der diesen Bogen offen hat. */
+  #verteile(o: OffenerBogen) {
+    this.#nimm(o);
+    for (const x of Bogenblatt.#offene) if (x !== this && x.id === this.id) x.#nimm(o);
   }
 
   lade(): Promise<void> {
@@ -58,6 +68,7 @@ export class Bogenblatt {
 
   /** Lädt und hört zu, solange die Seite offen ist. */
   oeffne(): () => void {
+    Bogenblatt.#offene.add(this);
     void this.lade();
     let vorbei = false;
     const ab: (() => void)[] = [];
@@ -68,6 +79,7 @@ export class Bogenblatt {
         .catch(() => {});
     return () => {
       vorbei = true;
+      Bogenblatt.#offene.delete(this);
       ab.forEach((f) => f());
     };
   }
@@ -81,7 +93,7 @@ export class Bogenblatt {
         if (!this.offen) throw new Error("Der Bogen ist nicht geladen.");
         const vorher = this.offen.bogen;
         const neu = wie(vorher);
-        this.#nimm(await speichereBogen(vorher, neu));
+        this.#verteile(await speichereBogen(vorher, neu));
         this.fehler = null;
         if (name) {
           const drehe = async (von: Bogen, nach: Bogen) => {
@@ -99,11 +111,28 @@ export class Bogenblatt {
     });
   }
 
+  /** Beginnt den Charakter von vorn (0.6.19). Zurücknehmen lässt es sich nicht. */
+  aufNull(): Promise<boolean> {
+    this.schreibt++;
+    return this.#nacheinander(async () => {
+      try {
+        this.#verteile(await setzeBogenAufNull(this.id, new Date().toLocaleDateString("de-DE", { dateStyle: "medium" })));
+        this.fehler = null;
+        return true;
+      } catch (e) {
+        this.fehler = fehlertext(e);
+        return false;
+      } finally {
+        this.schreibt--;
+      }
+    });
+  }
+
   waehleBild(gegenstand: string | null = null): Promise<void> {
     return this.#nacheinander(async () => {
       try {
         const o = await waehleBogenbild(this.id, gegenstand);
-        if (o) this.#nimm(o);
+        if (o) this.#verteile(o);
         this.fehler = null;
       } catch (e) {
         this.fehler = fehlertext(e);

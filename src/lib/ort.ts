@@ -2,6 +2,7 @@
 // man gerollt hat und was die Seite selbst festhalten will. Gelöscht wird das,
 // sobald man die Seite von anderswo neu öffnet.
 import { getContext, tick } from "svelte";
+import { fromStore, writable } from "svelte/store";
 import type { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
 
 /** Für Seiten: was sie sich beim letzten Mal gemerkt haben, und das Merken selbst. */
@@ -13,6 +14,18 @@ export function seitengedaechtnis<T>(flaeche: Arbeitsflaeche, name: string): { a
     alt: flaeche.ort(nr, seite)?.teile[name] as T | undefined,
     merke: (wert) => flaeche.merkeTeil(nr, seite, name, wert),
   };
+}
+
+/** Für Seiten mit eigenen Reitern: wo man darin ist. Jeder Wechsel zählt im
+    Verlauf des Tabs, der Pfeil in der Leiste nimmt ihn zurück (0.6.19).
+    Außerhalb eines Tabs bleibt es bei der Seite selbst. */
+export function innenort(flaeche: Arbeitsflaeche | undefined): { readonly wert: string; geh: (innen: string) => void } {
+  const nr = getContext<number | undefined>("tab");
+  const seite = getContext<string | undefined>("seite");
+  if (flaeche && nr && seite) return { get wert() { return flaeche.innen(nr); }, geh: (innen) => flaeche.geheInnen(nr, seite, innen) };
+  const eigener = writable("");
+  const lies = fromStore(eigener);
+  return { get wert() { return lies.current; }, geh: (innen) => eigener.set(innen) };
 }
 
 /** So lange darf eine Seite nachladen, bis die Stelle erreicht ist. */

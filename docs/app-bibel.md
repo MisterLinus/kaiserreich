@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 28.12.2026, Version 0.6.18. Mit 0.6.18 erscheint alles aus 0.6.8 bis 0.6.18 gesammelt für alle; davor war 0.6.7 der letzte veröffentlichte Stand.
+Stand: 30.12.2026, Version 0.6.21 (0.6.19 bis 0.6.21 freigegeben). Mit 0.6.21 erscheint alles aus 0.6.19 bis 0.6.21 gesammelt für alle; davor war 0.6.18 der letzte veröffentlichte Stand.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -302,6 +302,29 @@ diese neun Regeln ein:
   und regelt Freigaben und Persönliches. Ein **Spieler-Charakter** ist eine
   Kategorie im Wiki. Ein **freier Charakter** ist ein unbelegter Platz in
   einer Kampagne. Jeder Spieler hat genau ein Konto für die ganze App.
+- **Hinter den Kulissen** (E-404 bis E-406, 0.6.19): Machtapparat, Tag der
+  Handlung, Fälligliste, Gegner und „Meine Notizen“ einer Kampagne sieht nur
+  die Spielleitung; davon reist nichts zu Spielern. Vertreter einer Fraktion
+  werden einzeln nach Name, Rolle und Bild aufgedeckt. „Auf Null“ am Bogen
+  drückt nur die Spielleitung.
+- **Landkarte** (E-414, E-415, 0.6.20): Eine Kampagne hat höchstens eine Karte
+  mit Provinzen, Besitzern, Orten und Figuren. Spieler mit Platz sehen sie im
+  Reiter „Karte“ und können nichts ändern. Zu ihnen reist nur, was einzeln
+  aufgedeckt ist; ein unbekannter Besitzer ist ein Fragezeichen. Grenzen kommen
+  aus einer Lieferung (`karte.yaml`), dieselbe Datei steht in den
+  Kampagnen-Texten.
+- **Reisen** (E-418, 0.6.21): Auf der Karte rechnet die Spielleitung
+  Entfernung, Reisetage und Ankunft aus. Wege, Reisearten und Zuschläge kommen
+  aus einer Lieferung (`reisen.yaml`) oder werden in der App gepflegt. Spieler
+  bekommen davon nichts.
+- **Schutz und bedingte Wirkungen** (E-419, 0.6.21) kommen aus der Regeldatei
+  und stehen am Bogen mit Herkunft. Handeinträge bleiben daneben bestehen.
+- **Skills** (E-420, E-421, 0.6.21): Zu viele einer Art sind gesperrt.
+  Besonderheiten dürfen Skills geben, auch durch Spieler, und zählen nicht mit.
+- **Profilbild** (E-416, 0.6.20): Eigene Charaktere von Tafel und Friedhof
+  stehen ohne Freigabe zur Wahl.
+- **Nicht frei wählbare Völker** nennt die App Spielern in einer Kampagne nur,
+  wenn sie freigegeben sind oder am eigenen Platz stehen (E-413).
 - **Kampagnen sind keine Wikis.** Das Wiki „Kaiserreich“ ist die ganze Welt.
   Der **Kampagnenmanager** wird ein eigener Punkt im Hauptmenü: Er liest die
   Lore aus dem Wiki, öffnet Wikiartikel und legt Kampagnendinge in die
@@ -427,7 +450,7 @@ diese neun Regeln ein:
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
 | 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (freigegeben 22.12.2026), B Technik und Doppelartikel 0.4.3 (freigegeben 22.12.2026), C Grafik und neue Historikbäume 0.4.4 (freigegeben, `abnahme-0.4.4.md`), D 0.4.5 (freigegeben 22.12.2026, `abnahme-0.4.5.md`): Gestaltungsmenü, Testansicht, aufgeräumte Einstellungen, Namen kurzer Balken und Standard-Zoom je Baum, KI-Export (E-164 bis E-174); dazu 0.4.6 (freigegeben 22.12.2026, `abnahme-0.4.6.md`): Kaiserle und getrennter KI-Export (E-177 bis E-182); 0.4.7 (freigegeben 22.12.2026, `abnahme-0.4.7.md`): Fehler aus dem Prüfbericht vor Phase 5 (E-183 bis E-193) |
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | läuft in acht Schritten, Version 0.5.0. Schritt 1 (Testversion und Testwelt, E-195) freigegeben 22.12.2026 (E-197): `abnahme-0.5.0-schritt-1.md`. Schritt 2 (Zugang zu Claude und Kosten, E-198) freigegeben 22.12.2026 (E-201): `abnahme-0.5.0-schritt-2.md`. Schritte 3 bis 7 (E-199, E-200, E-208) freigegeben 23.12.2026 (E-221): `abnahme-0.5.0-schritt-3.md` bis `-7.md`. Von Schritt 8 (Umstieg auf die echte Welt) sind die Teile A und B freigegeben, Umstieg und Veröffentlichung haben das Go (E-226). Teil D entfällt, Linus testet im laufenden Betrieb. Bauplan: `ki-bauplan.md` |
-| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | läuft als 0.6: 0.6.0 bis 0.6.7 veröffentlicht (26.12.2026), 0.6.8 Kampagnen, 0.6.9 Sitzungen und 0.6.10 Live-Abgleich freigegeben, 0.6.11 (Platz, Aufstieg, Formeln, Runden, Korrekturen) freigegeben, 0.6.12 (Korrekturen, Level-System, Werkzeuge mit Sternkarte, Urkunde und Lederrolle) freigegeben am 27.12.2026, 0.6.13 (Friedhof, Archiv, Profile) 0.6.14 (Unterschriften, Startseite, Grenzen je Platz, Kampagne als Datei) und 0.6.15 (Profil, Freigabeseite, Korrekturen) freigegeben am 28.12.2026, 0.6.16 (Vergleiche, Absicherungen), 0.6.17 (besondere Gräber, Sternkarte, Blätter) und 0.6.18 (Abschluss) freigegeben am 28.12.2026 |
+| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | läuft als 0.6: 0.6.0 bis 0.6.7 veröffentlicht (26.12.2026), 0.6.8 Kampagnen, 0.6.9 Sitzungen und 0.6.10 Live-Abgleich freigegeben, 0.6.11 (Platz, Aufstieg, Formeln, Runden, Korrekturen) freigegeben, 0.6.12 (Korrekturen, Level-System, Werkzeuge mit Sternkarte, Urkunde und Lederrolle) freigegeben am 27.12.2026, 0.6.13 (Friedhof, Archiv, Profile) 0.6.14 (Unterschriften, Startseite, Grenzen je Platz, Kampagne als Datei) und 0.6.15 (Profil, Freigabeseite, Korrekturen) freigegeben am 28.12.2026, 0.6.16 (Vergleiche, Absicherungen), 0.6.17 (besondere Gräber, Sternkarte, Blätter) und 0.6.18 (Abschluss) freigegeben am 28.12.2026, 0.6.19 (Machtapparat, Gegner, Vertreter, Auf Null, Regeln am Bogen, Notiz in eigenem Tab) 0.6.20 (Landkarte) und 0.6.21 (Reisen, Schutz, Korrekturen, Skills als Besonderheit) freigegeben am 30.12.2026 |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
 | 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |
 | 9 | Große Bugfix-Phase | geplant |

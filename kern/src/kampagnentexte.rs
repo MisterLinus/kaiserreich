@@ -34,8 +34,13 @@ außer dem Ordner `texte_spieler` und Angaben mit `sichtbar: alle`.
 
 - `kampagne.yaml`: Name, Stand, Plätze, Charaktere, Völker, Seite der Spieler
 - `gestaltung.yaml`: Farbtöne
-- `fraktionen.yaml`: Fraktionen, Ziele, Sympathien
+- `fraktionen.yaml`: Fraktionen, Ziele, Sympathien, Vertreter
 - `quests.yaml`: Quests und ihre Schritte
+- `karte.yaml`: die Landkarte mit Besitzern, Provinzen, Orten und Figuren, dazu jeder Besitzerwechsel (geheim)
+- `machtapparat.yaml`: je Fraktion Lage, Wissen, Ressourcen und Pläne (geheim)
+- `reisen.yaml`: der Tag der Handlung, feste Termine, Wege, Tempo und Zuschläge (geheim)
+- `figuren_ohne_fraktion.yaml`: Figuren, die zu keiner Fraktion gehören
+- `gegner.yaml`: Gegner mit ihren Kampfwerten (geheim, nur zum Lesen)
 - `ereignisse.yaml`: was geschah und noch nicht im Wiki steht
 - `werkzeuge.yaml`: Fächer, Siegel, Bücher und Tabellen, samt dem, was die Spieler hineingeschrieben haben (nur zum Lesen)
 - `charaktere/`: je Charakter alle Werte, wie die App sie rechnet (nur zum Lesen)
@@ -58,9 +63,10 @@ Projekt, überall sonst nur die App.
 Übernimm die Zeile `fassung` aus `kampagne.yaml` unverändert in deine Lieferung.
 Daran erkennt die App, ob sich seit deinem Lesen etwas geändert hat.
 Lass jede `kennung` unverändert, dann erkennt die App den Eintrag wieder. Es
-genügt, was sich ändern soll. Setze `status` auf `vorschlag`, oder auf
+genügt, was sich ändern soll. Auf der Karte stehen Orte, Figuren und Grenzen in
+Prozent des Bildes von links oben. Setze `status` auf `vorschlag`, oder auf
 `bestaetigt`, wenn die Spielleitung es gesagt hat. Gelöscht wird beim Einlesen
-nie etwas. `ereignisse.yaml` und die Sitzungen liest die App nicht ein.
+nie etwas. `ereignisse.yaml`, `gegner.yaml` und die Sitzungen liest die App nicht ein.
 ";
 
 /// Ein Fingerabdruck des Standes (0.6.12). Eine Lieferung nennt den, auf dem
@@ -171,6 +177,8 @@ fn eine(k: &Kampagne, boegen: &BTreeMap<String, Bogen>, r: &Regelwerk) -> BTreeM
         ),
     );
     aus.insert("gestaltung.yaml".into(), formular("Aussehen der Kampagne", &json!({ "farbton": { "hell": k.aussehen.hell, "dunkel": k.aussehen.dunkel, "status": "bestaetigt" } })));
+    // Bilder stehen in `bilder.yaml`. Hier fehlen sie, sonst läse die App ihren eigenen Namen als Pfad.
+    let figur = |v: &crate::machtapparat::Vertreter| json!({ "kennung": kennung(&v.kennung, &v.id), "name": v.name, "volk": v.volk, "rolle": v.rolle, "wikiartikel": artikel(&v.artikel), "notiz": v.notiz, "name_sichtbar": sichtbar(&v.name_sicht), "rolle_sichtbar": sichtbar(&v.rolle_sicht), "bild_sichtbar": sichtbar(&v.bild_sicht), "status": "bestaetigt" });
     let fremd = |id: &str| k.fraktionen.iter().find(|f| f.id == id).map(|f| kennung(&f.kennung, &f.id));
     if !k.fraktionen.is_empty() {
         let alle: Vec<Value> = k
@@ -189,11 +197,77 @@ fn eine(k: &Kampagne, boegen: &BTreeMap<String, Bogen>, r: &Regelwerk) -> BTreeM
                     "beschreibung": { "text": f.text, "sichtbar": sichtbar(&f.text_sicht) },
                     "ziele": f.ziele.iter().map(|z| json!({ "kennung": kennung(&z.kennung, &z.id), "art": z.art, "text": z.text, "erreicht_wenn": z.erreicht_wenn, "teilweise_wenn": z.teilweise_wenn, "stand": z.stand, "sichtbar": sichtbar(&z.sicht), "status": "bestaetigt" })).collect::<Vec<_>>(),
                     "sympathien": f.sympathien.iter().filter_map(|s| Some(json!({ "zu": fremd(&s.id)?, "wert": s.wert, "grund": s.grund, "sichtbar": sichtbar(&s.sicht), "status": "bestaetigt" }))).collect::<Vec<_>>(),
+                    "vertreter": f.vertreter_alle().iter().map(figur).collect::<Vec<_>>(),
                     "notizen_spielleitung": f.notiz,
                 })
             })
             .collect();
         aus.insert("fraktionen.yaml".into(), formular("Fraktionen. sichtbar: niemand, zugeordnet oder alle", &json!({ "fraktionen": alle })));
+    }
+    if !k.figuren.is_empty() {
+        aus.insert("figuren_ohne_fraktion.yaml".into(), formular("Figuren ohne Fraktion. sichtbar: niemand oder alle", &json!({ "figuren": k.figuren.iter().map(figur).collect::<Vec<_>>() })));
+    }
+    let macht: Vec<Value> = k
+        .fraktionen
+        .iter()
+        .filter(|f| !(f.kurzlage.is_empty() && f.wissen.is_empty() && f.ressourcen.is_empty() && f.plaene.is_empty()))
+        .map(|f| {
+            json!({
+                "fraktion": kennung(&f.kennung, &f.id),
+                "kurzlage": f.kurzlage,
+                "wissen": f.wissen.iter().map(|w| json!({ "text": w.text, "stufe": w.stufe, "seit": w.seit, "woher": w.woher, "status": "bestaetigt" })).collect::<Vec<_>>(),
+                "ressourcen": f.ressourcen.iter().map(|r| json!({ "name": r.name, "stufe": r.stufe, "zahl": r.zahl, "notiz": r.notiz, "status": "bestaetigt" })).collect::<Vec<_>>(),
+                "plaene": f.plaene.iter().map(|p| json!({
+                    "kennung": kennung(&p.kennung, &p.id), "titel": p.titel, "ziel": p.ziel, "ausloeser": p.ausloeser, "stand": p.stand, "beginn": p.beginn, "bis": p.bis,
+                    "schritte": p.schritte.iter().map(|s| json!({ "text": s.text, "dauer_tage": s.dauer, "termin": s.termin, "von": s.von, "nach": s.nach, "wer": s.wer, "erledigt": s.fertig })).collect::<Vec<_>>(),
+                    "anzeichen": p.anzeichen, "gegenmittel": p.gegenmittel, "folge": p.folge, "status": "bestaetigt",
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    if !macht.is_empty() {
+        aus.insert("machtapparat.yaml".into(), formular("GEHEIM. Was die Fraktionen wissen, haben und planen", &json!({ "kontrahenten": macht })));
+    }
+    let karte = k.karten.first();
+    let (wege, arten, dazu) = karte.map_or((&[][..], &[][..], &[][..]), |x| (&x.wege[..], &x.reisearten[..], &x.zuschlaege[..]));
+    if !(k.heute.is_empty() && k.termine.is_empty() && wege.is_empty() && arten.is_empty() && dazu.is_empty()) {
+        let am = |wer: &str| karte.and_then(|x| crate::reise::ort(x, wer)).map_or(wer.to_string(), |o| kennung(&o.kennung, &o.id).to_string());
+        aus.insert("reisen.yaml".into(), formular("GEHEIM. Tag der Handlung, feste Termine, Wege in Kilometern, Tempo in Kilometern am Tag. 0 heißt: geht dort nicht", &json!({ "zeitrahmen": { "heute": k.heute, "status": "bestaetigt" }, "termine": k.termine.iter().map(|t| json!({ "datum": t.datum, "titel": t.titel, "erledigt": t.fertig, "status": "bestaetigt" })).collect::<Vec<_>>(),
+            "wege": wege.iter().map(|w| json!({ "kennung": kennung(&w.kennung, &w.id), "von": am(&w.von), "nach": am(&w.nach), "km": w.km, "art": w.art, "besonderheit": w.notiz, "status": "bestaetigt" })).collect::<Vec<_>>(),
+            "tempo": arten.iter().map(|r| json!({ "kennung": kennung(&r.kennung, &r.id), "name": r.name, "strasse": r.strasse, "pfad": r.pfad, "gebirge": r.gebirge, "wasserweg": r.wasserweg, "see": r.see, "luft": r.luft, "status": "bestaetigt" })).collect::<Vec<_>>(),
+            "zuschlaege": dazu.iter().map(|z| json!({ "name": z.name, "wann": z.wann, "wirkung": format!("{} Tage zusätzlich", z.tage), "status": "bestaetigt" })).collect::<Vec<_>>(),
+        })));
+    }
+    if let Some(x) = k.karten.first() {
+        let prozent = |n: i64| n as f64 / 100.0;
+        let offen = |o: bool| if o { "alle" } else { "niemand" };
+        let besitzer = |id: &str| x.kartenbesitzer.iter().find(|b| b.id == id).map_or("", |b| kennung(&b.kennung, &b.id));
+        let provinz = |id: &str| x.provinzen.iter().find(|p| p.id == id).map_or("", |p| kennung(&p.kennung, &p.id));
+        let wert = json!({
+            "karte": { "name": x.name, "breite_km": x.breite_km, "sichtbar": offen(x.offen), "status": "bestaetigt" },
+            "besitzer": x.kartenbesitzer.iter().map(|b| json!({ "kennung": kennung(&b.kennung, &b.id), "name": b.name, "farbe": b.farbe, "name_spieler": if b.unbekannt { crate::karte::UNBEKANNT } else { "" }, "fraktion": fremd(&b.fraktion).unwrap_or_default(), "status": "bestaetigt" })).collect::<Vec<_>>(),
+            "provinzen": x.provinzen.iter().map(|p| json!({
+                "kennung": kennung(&p.kennung, &p.id), "name": p.name, "besitzer": besitzer(&p.besitzer), "nachbarn": p.nachbarn, "landschaft": p.landschaft, "bedeutung": p.bedeutung, "kaestchen": p.kaestchen,
+                "umriss": p.umriss.iter().map(|r| crate::karte::punkte(r).into_iter().map(|(x, y)| [x, y]).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                "sichtbar": offen(p.offen), "notiz_spielleitung": p.notiz, "status": "bestaetigt",
+            })).collect::<Vec<_>>(),
+            "orte": x.orte.iter().map(|o| json!({
+                "kennung": kennung(&o.kennung, &o.id), "name": o.name, "art": o.art, "provinz": o.provinz, "einwohner": o.einwohner, "stichpunkte": o.stichpunkte.lines().collect::<Vec<_>>(), "wikiartikel": artikel(&o.artikel),
+                "x": prozent(o.x), "y": prozent(o.y), "sichtbar": offen(o.offen), "notiz_spielleitung": o.notiz, "status": "bestaetigt",
+            })).collect::<Vec<_>>(),
+            "pins": x.pins.iter().map(|p| json!({ "kennung": kennung(&p.kennung, &p.id), "charakter": p.name, "x": prozent(p.x), "y": prozent(p.y), "sichtbar": offen(p.offen), "notiz_spielleitung": p.notiz, "status": "bestaetigt" })).collect::<Vec<_>>(),
+            "besitzerwechsel": x.wechsel.iter().map(|w| json!({ "tag": w.tag, "provinz": provinz(&w.provinz), "von": besitzer(&w.von), "nach": besitzer(&w.nach) })).collect::<Vec<_>>(),
+        });
+        aus.insert("karte.yaml".into(), formular("GEHEIM. Die Landkarte. sichtbar: niemand oder alle. Einwohner 0 heißt unbekannt", &wert));
+    }
+    if !k.gegner.is_empty() {
+        let alle: Vec<Value> = k.gegner.iter().map(|g| json!({
+            "name": g.name, "leben": g.leben, "bewegung_fuss": g.bewegung, "initiative": g.initiative, "resistenzen": g.resistenzen, "schwaechen": g.schwaechen, "immunitaeten": g.immunitaeten,
+            "passive_faehigkeiten": g.passiv, "passive_werte": g.passivwerte.iter().map(|w| json!({ "name": w.name, "wert": w.zahl })).collect::<Vec<_>>(),
+            "aktionen": g.aktionen.iter().map(|a| json!({ "slot": if a.slot == 0 { "einzigartig".to_string() } else { a.slot.to_string() }, "name": a.name, "text": a.text, "schaden": a.schaden })).collect::<Vec<_>>(),
+            "anzahl": g.stuecke.len().max(1), "notiz": g.notiz,
+        })).collect();
+        aus.insert("gegner.yaml".into(), formular("GEHEIM. Gegner mit ihren Kampfwerten. Nur zum Lesen", &json!({ "gegner": alle })));
     }
     if !k.quests.is_empty() {
         let alle: Vec<Value> = k

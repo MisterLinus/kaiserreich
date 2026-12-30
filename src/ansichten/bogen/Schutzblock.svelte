@@ -1,16 +1,19 @@
 <script lang="ts">
-  // Resistenzen, Immunitäten und Schwächen, beliebig viele (0.6.6).
+  // Resistenzen, Immunitäten und Schwächen, beliebig viele (0.6.6). Was die
+  // Regeln geben, steht seit 0.6.21 von selbst da, mit seiner Herkunft.
   import Auswahl from "../../design/Auswahl.svelte";
   import Knopf from "../../design/Knopf.svelte";
   import Textfeld from "../../design/Textfeld.svelte";
   import { neueZeile, SCHUTZ } from "../../lib/bogen";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import type { Bogenschutz } from "../../lib/kern";
+  import { schutzgruppen, type Schutzzeile } from "../../lib/schutz";
   import Bogenblock from "./Bogenblock.svelte";
 
   let { blatt }: { blatt: Bogenblatt } = $props();
-  const alle = $derived(blatt.bogen?.schutz ?? []);
-  const gruppen = $derived(SCHUTZ.map((s) => ({ ...s, zeilen: alle.filter((x) => x.art === s.wert) })).filter((g) => g.zeilen.length));
+  const gruppen = $derived(schutzgruppen(blatt.bogen?.schutz ?? [], blatt.rechnung?.schutz ?? []));
+  const woher = (s: Schutzzeile) => [s.text, s.quellen.length ? `durch ${s.quellen.join(" und ")}` : "", s.quellen.length && s.hand ? `auch selbst eingetragen${s.hand.text ? `: ${s.hand.text}` : ""}` : ""].filter(Boolean).join(", ");
+  let angesehen = $state<string | null>(null);
   /** Die Zeile, die gerade bearbeitet wird. Ohne `id` ist sie neu. */
   let offen = $state<Bogenschutz | null>(null);
   const beginne = (s?: Bogenschutz) => (offen = s ? { ...s } : { id: "", art: offen?.art ?? "resistenz", name: "", text: "" });
@@ -33,10 +36,13 @@
     <div class="gruppe">
       <h3>{g.mehrere}</h3>
       <ul>
-        {#each g.zeilen as s (s.id)}
-          <li><button type="button" class={g.wert} title={s.text || "Ändern"} aria-label={`${g.anzeige}: ${s.name}${s.text ? `, ${s.text}` : ""}. Ändern`} onclick={() => beginne(s)}>{s.name}</button></li>
+        {#each g.zeilen as s (s.schluessel)}
+          <li><button type="button" class={g.wert} title={woher(s) || "Ändern"} aria-label={`${g.anzeige}: ${s.name}${woher(s) ? `, ${woher(s)}` : ""}. ${s.hand ? "Ändern" : "Herkunft zeigen"}`} aria-expanded={s.quellen.length ? angesehen === s.schluessel : undefined} onclick={() => { if (s.quellen.length) angesehen = angesehen === s.schluessel ? null : s.schluessel; else beginne(s.hand); }}>{s.name}{#if s.text && s.quellen.length}<span class="leise"> ({s.text})</span>{/if}</button></li>
         {/each}
       </ul>
+      {#each g.zeilen.filter((s) => s.schluessel === angesehen && s.quellen.length) as s (s.schluessel)}
+        <p class="woher">{s.name}: {woher(s)}. {#if s.hand}<Knopf art="still" onclick={() => beginne(s.hand)}>Eigenen Eintrag ändern</Knopf>{/if}</p>
+      {/each}
     </div>
   {:else}
     {#if !offen}<p class="leise">Noch nichts eingetragen.</p>{/if}
@@ -97,6 +103,11 @@
   }
   .schwaeche {
     border-style: dashed;
+  }
+  .woher {
+    flex-basis: 100%;
+    font-size: var(--text-klein);
+    color: var(--text-leise);
   }
   form {
     display: grid;

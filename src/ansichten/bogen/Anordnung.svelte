@@ -24,7 +24,7 @@
   // Ein Werkzeug, das es gerade nicht gibt, steht nur beim Anpassen da.
   const an = (ort: Ort) => alle.filter((p) => p.ort === ort && !p.aus && (richtet || !istWerkzeug(p.id) || werkzeuge.some((w) => w.id === p.id)));
   const titel = (id: string) => FESTE.find((f) => f.id === id)?.titel ?? SICHTEN.find((s) => s.id === id)?.titel ?? (istWerkzeug(id) ? (werkzeuge.find((w) => w.id === id)?.werkzeug.name || "Werkzeug, gerade nicht zu sehen") : seiteVon(b, id)?.titel || "Ohne Titel");
-  const kurz = (id: string) => ({ zauber: "Zauber", eigenschaften: "Eigenschaften" })[id] ?? titel(id);
+  const kurz = (id: string) => ({ zauber: "Zauber", eigenschaften: "Eigenschaften und Skills" })[id] ?? titel(id);
   const offen = $derived(an("reiter").find((p) => p.id === reiter)?.id ?? an("reiter")[0]?.id ?? "");
   const versteckt = $derived(alle.filter((p) => p.aus));
   /** Nur eine Kachel lässt sich wegnehmen, alles andere höchstens ausblenden. */

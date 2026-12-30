@@ -25,7 +25,7 @@
     name?: string;
     /** Die Werkzeuge, zu denen Zugänge führen können. */
     werkzeuge?: Werkzeug[];
-    /** Öffnet, was neben der Startseite liegt: `bogen`, `sitzungen`, `dateien`, `quests` oder `blogs`. */
+    /** Öffnet, was neben der Startseite liegt: `bogen`, `sitzungen`, `dateien`, `quests`, `blogs` oder `karte`. */
     ongehe?: (art: string) => void;
     /** Beim Bearbeiten: der Ort eines Klicks auf die Szene. */
     onort?: (x: number, y: number) => void;
@@ -47,7 +47,7 @@
   const heute = $derived(tage.find((t) => t.id === s.heute));
   let gewaehlt = $state<string | null>(null);
   const tag = $derived(tage.find((t) => t.id === gewaehlt) ?? heute ?? tage[0]);
-  const NAMEN: Record<string, string> = { tage: "Tagesordnung", auftrag: "Euer Auftrag", unterschriften: "Unterschriften", bogen: "Zum Charakterbogen", sitzungen: "Was bisher geschah", dateien: "Dateien", quests: "Quests", blogs: "Blogs" };
+  const NAMEN: Record<string, string> = { tage: "Tagesordnung", auftrag: "Euer Auftrag", unterschriften: "Unterschriften", bogen: "Zum Charakterbogen", sitzungen: "Was bisher geschah", dateien: "Dateien", quests: "Quests", blogs: "Blogs", karte: "Karte" };
   const werkzeugZu = (t: Kampagnentor) => (t.art === "werkzeug" ? werkzeuge.find((w) => w.id === t.ziel) : undefined);
   const titel = (t: Kampagnentor) => t.titel || werkzeugZu(t)?.name || NAMEN[t.art ?? ""] || "Öffnen";
   const szene = $derived(kampagnen.datei(id, s.bild));
@@ -68,7 +68,7 @@
   const oeffne = (t: Kampagnentor | undefined) => {
     const art = t?.art ?? "";
     if (art === "werkzeug") return void (ort = `werkzeug:${t!.ziel}`);
-    if (["bogen", "sitzungen", "dateien", "quests", "blogs"].includes(art)) return ongehe?.(art);
+    if (["bogen", "sitzungen", "dateien", "quests", "blogs", "karte"].includes(art)) return ongehe?.(art);
     if (art === "tage") gewaehlt = null;
     ort = art;
   };

@@ -78,6 +78,17 @@ describe("Rückgängig in Listen", () => {
     expect(ids(uebertrage(mit("a", "c"), mit("a", "c"), mit("a", "b", "c")))).toBe("abc");
     expect(ids(uebertrage(mit("b", "c", "x"), mit("b", "c"), mit("a", "b", "c")))).toBe("abcx");
   });
+  it("nimmt an der Landkarte nur den einen Schritt zurück", () => {
+    const k = (besitzer: string, orte: string[]) => ({ karten: [{ id: "k", offen: true, provinzen: [{ id: "p", besitzer }, { id: "q", besitzer: "alt" }], orte: orte.map((id) => ({ id })) }] }) as unknown as Parameters<typeof uebertrage>[0];
+    const jetzt = k("neu", ["hafen", "spaeter"]);
+    const x = (uebertrage(jetzt, k("neu", ["hafen"]), k("alt", ["hafen"])) as unknown as { karten: { provinzen: { besitzer: string }[]; orte: { id: string }[]; offen: boolean }[] }).karten[0];
+    expect(x.provinzen.map((p) => p.besitzer)).toEqual(["alt", "alt"]);
+    expect(x.orte.map((o) => o.id)).toEqual(["hafen", "spaeter"]);
+    // Die ganze Karte entfernen und zurückholen.
+    const leer = { karten: [] } as unknown as Parameters<typeof uebertrage>[0];
+    expect((uebertrage(leer, leer, jetzt) as unknown as { karten: unknown[] }).karten).toEqual((jetzt as unknown as { karten: unknown[] }).karten);
+    expect((uebertrage(jetzt, jetzt, leer) as unknown as { karten?: unknown[] }).karten ?? []).toEqual([]);
+  });
   it("nimmt eine neue Reihenfolge zurück und lässt Fremdes stehen", () => {
     expect(ids(uebertrage(mit("b", "a", "c"), mit("b", "a", "c"), mit("a", "b", "c")))).toBe("abc");
     expect(ids(uebertrage(mit("b", "x", "a", "c"), mit("b", "a", "c"), mit("a", "b", "c")))).toBe("axbc");

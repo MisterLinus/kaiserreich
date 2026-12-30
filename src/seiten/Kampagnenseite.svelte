@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Eine Kampagne (0.6.8). Die Spielleitung pflegt sie hier in zwei Reihen von Reitern,
+  // Eine Kampagne (0.6.8). Die Spielleitung pflegt sie hier in drei Reihen von Reitern,
   // ein Spieler sieht die Seite, die sie für ihn zusammengestellt hat.
   import { untrack } from "svelte";
   import Ablage from "../ansichten/kampagne/Ablage.svelte";
@@ -13,6 +13,9 @@
   import Aussehen from "../ansichten/kampagne/Aussehen.svelte";
   import Blockeditor from "../ansichten/kampagne/Blockeditor.svelte";
   import Fraktionen from "../ansichten/kampagne/Fraktionen.svelte";
+  import Gegner from "../ansichten/kampagne/Gegner.svelte";
+  import Kartenseite from "../ansichten/kampagne/Kartenseite.svelte";
+  import Machtapparat from "../ansichten/kampagne/Machtapparat.svelte";
   import Kampagnenansicht from "../ansichten/kampagne/Kampagnenansicht.svelte";
   import Werkzeuge from "../ansichten/kampagne/Werkzeuge.svelte";
   import Kampagnenrahmen from "../ansichten/kampagne/Kampagnenrahmen.svelte";
@@ -33,6 +36,7 @@
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
   import { nameVon } from "../lib/regelwerk";
   import { bogenseite, KAMPAGNEN } from "../lib/seiten";
+  import { innenort } from "../lib/ort";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { id }: { id: string } = $props();
@@ -48,21 +52,30 @@
   const k = $derived(blatt.kampagne);
   const sicht = $derived(alle.stand?.sichten.find((x) => x.id === id));
 
-  // Oben, was beim Spielen gebraucht wird, darunter das Einrichten.
+  // Oben, was beim Spielen gebraucht wird, darunter, was nie ein Spieler sieht, dann das Einrichten.
   const REIHEN = [
-    { name: "Spielen", reiter: [{ id: "startseite", titel: "Startseite" }, { id: "sitzungen", titel: "Sitzungen" }, { id: "ereignisse", titel: "Ereignisse" }, { id: "quests", titel: "Quests" }, { id: "fraktionen", titel: "Fraktionen" }, { id: "unterschriften", titel: "Unterschriften" }, { id: "werkzeuge", titel: "Werkzeuge" }, { id: "notizen", titel: "Meine Notizen" }, { id: "dateien", titel: "Dateien" }, { id: "blogs", titel: "Blogs" }] },
+    { name: "Spielen", reiter: [{ id: "startseite", titel: "Startseite" }, { id: "karte", titel: "Karte" }, { id: "sitzungen", titel: "Sitzungen" }, { id: "ereignisse", titel: "Ereignisse" }, { id: "quests", titel: "Quests" }, { id: "fraktionen", titel: "Fraktionen" }, { id: "unterschriften", titel: "Unterschriften" }, { id: "werkzeuge", titel: "Werkzeuge" }, { id: "dateien", titel: "Dateien" }, { id: "blogs", titel: "Blogs" }] },
+    { name: "Hinter den Kulissen", reiter: [{ id: "machtapparat", titel: "Machtapparat" }, { id: "gegner", titel: "Gegner" }, { id: "notizen", titel: "Meine Notizen" }] },
     { name: "Einrichten", reiter: [{ id: "plaetze", titel: "Plätze" }, { id: "seite", titel: "Seite für die Spieler" }, { id: "regeln", titel: "Völker und Regeln" }, { id: "aussehen", titel: "Aussehen" }, { id: "ki", titel: "Für KI" }] },
   ];
   const REITER = REIHEN.flatMap((r) => r.reiter);
-  let gewaehlt = $state<string | null>(null);
+  // Reiter und Unterseite in einem, damit der Pfeil in der Leiste beides kennt (0.6.19).
+  const innen = innenort(untrack(() => z.flaeche));
+  const gewaehlt = $derived(REITER.find((x) => x.id === innen.wert.split("/")[0])?.id ?? null);
   // Bis es Sitzungen gibt, geht es erst einmal ums Einrichten.
   const reiter = $derived(gewaehlt ?? (k?.start?.an ? "startseite" : k?.sitzungen?.length ? "sitzungen" : "plaetze"));
-  let ort = $state("");
+  const ort = $derived(innen.wert.split("/").slice(1).join("/"));
+  function geh(teil: string, wohin = "") {
+    // Die Unterschriften haben ihren eigenen Reiter.
+    if (wohin === "unterschriften") return geh(wohin);
+    if (teil !== reiter || wohin !== ort) innen.geh(wohin ? `${teil}/${wohin}` : teil);
+  }
   function taste(e: KeyboardEvent) {
     const n = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!n) return;
     e.preventDefault();
-    const neu = (gewaehlt = REITER[(REITER.findIndex((x) => x.id === reiter) + n + REITER.length) % REITER.length].id);
+    const neu = REITER[(REITER.findIndex((x) => x.id === reiter) + n + REITER.length) % REITER.length].id;
+    geh(neu);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-reiter="${neu}"]`)?.focus();
   }
 
@@ -118,7 +131,7 @@
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   {#if k}
     {#if blatt.fehler}<Hinweis art="fehler">{blatt.fehler}</Hinweis>{/if}
-    <Kampagnenrahmen flach ohnerahmen={!!k.start?.an} onbanner={k.start?.an ? () => ((gewaehlt = "startseite"), (ort = "")) : undefined} id={k.id} aussehen={k.aussehen ?? {}} name={k.name} unterzeile={k.start?.an && k.start.zeilen ? "" : k.kurz} zeilen={k.start?.an ? k.start.zeilen : ""} marke={standname(k.stand)}>
+    <Kampagnenrahmen flach ohnerahmen={!!k.start?.an} onbanner={k.start?.an ? () => geh("startseite") : undefined} id={k.id} aussehen={k.aussehen ?? {}} name={k.name} unterzeile={k.start?.an && k.start.zeilen ? "" : k.kurz} zeilen={k.start?.an ? k.start.zeilen : ""} marke={standname(k.stand)}>
       <div class="kopf">
         <Schreibfeld einzeilig beschriftung="Name" text={k.name} onfertig={(t) => blatt.aendere((x) => ({ ...x, name: t.trim() }), "Name der Kampagne geändert")} />
         <Schreibfeld einzeilig beschriftung="Kurze Beschreibung" text={k.kurz ?? ""} onfertig={(t) => blatt.aendere((x) => ({ ...x, kurz: t.trim() }), "Beschreibung geändert")} />
@@ -128,17 +141,20 @@
       <!-- svelte-ignore a11y_interactive_supports_focus -->
       <div class="reihen" role="tablist" aria-label="Teile der Kampagne" onkeydown={taste}>
         {#each REIHEN as r (r.name)}
-          <div class="reiter" role="presentation"><span class="leise" aria-hidden="true">{r.name}</span>{#each r.reiter as x (x.id)}<button type="button" role="tab" data-reiter={x.id} aria-selected={reiter === x.id} tabindex={reiter === x.id ? 0 : -1} onclick={() => (gewaehlt = x.id)}>{x.titel}</button>{/each}</div>
+          <div class="reiter" role="presentation"><span class="leise" aria-hidden="true">{r.name}</span>{#each r.reiter as x (x.id)}<button type="button" role="tab" data-reiter={x.id} aria-selected={reiter === x.id} tabindex={reiter === x.id ? 0 : -1} onclick={() => geh(x.id)}>{x.titel}</button>{/each}</div>
         {/each}
       </div>
       <div class="teil" role="tabpanel" aria-label={REITER.find((x) => x.id === reiter)?.titel}>
-        {#if reiter === "startseite"}<Startseite {blatt} bind:ort ongehe={(teil) => (gewaehlt = teil)} />
+        {#if reiter === "startseite"}<Startseite {blatt} bind:ort={() => ort, (o) => geh("startseite", o)} ongehe={(teil) => geh(teil)} />
+        {:else if reiter === "karte"}<Kartenseite {blatt} />
         {:else if reiter === "unterschriften"}<Unterschriften {blatt} />
         {:else if reiter === "plaetze"}<Plaetze {blatt} />
         {:else if reiter === "seite"}<Blockeditor {blatt} />
         {:else if reiter === "regeln"}<Regelwahl {blatt} />
         {:else if reiter === "fraktionen"}<Fraktionen {blatt} />
         {:else if reiter === "werkzeuge"}<Werkzeuge {blatt} />
+        {:else if reiter === "machtapparat"}<Machtapparat {blatt} />
+        {:else if reiter === "gegner"}<Gegner {blatt} />
         {:else if reiter === "notizen"}<p class="leise">Diese Notizen bleiben bei dir. Sie gehen nie an einen Spieler, auch nicht ihre Titel.</p><Mappenblock {blatt} kampagne />
         {:else if reiter === "sitzungen"}<Sitzungen {blatt} />
         {:else if reiter === "ereignisse"}<Ereignisse {blatt} />

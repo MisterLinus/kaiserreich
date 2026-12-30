@@ -167,7 +167,7 @@ fn das_angebot_nennt_was_ein_level_bringt() {
     let mut b = figur(2);
     let a = angebot(&r, &b, 2);
     assert_eq!((a.text.as_str(), a.zuwachs[0].zahl, a.sonder[0].zahl, a.seiten, a.punkte, a.nebenklasse), ("Mehr Saft", 3, 4, 4, 2, false));
-    assert_eq!(a.wahlen, [Angebot { id: "kampfkunst".into(), anzahl: 1, nur: vec![] }]);
+    assert_eq!(a.wahlen, [Angebot { id: "kampfkunst".into(), anzahl: 1, nur: vec![], eintraege: vec![] }]);
     b.aufstiege[2].gewaehlt = vec!["zuwachs:saft".into()];
     let neu = angebot(&r, &b, 2).neues;
     assert_eq!(neu.last(), Some(&Wechsel { name: "Saft".into(), vorher: "13".into(), nachher: "16".into() }));
@@ -382,4 +382,23 @@ fn die_regelpruefung_laesst_doppeltes_waehlen_zu() {
     }
     let leer = Wirkung { ziel: "doppelt: ".into(), ..r.eintrag("sk-doppel").unwrap().wirkungen[1].clone() };
     assert!(crate::rechner::pruefe_wirkung(&r, &leer).is_err());
+}
+
+/// 0.6.19: Wer einen Vorrat nie haben kann, bekommt ihn beim Aufstieg nicht angeboten.
+#[test]
+fn ohne_saft_steht_saft_nicht_zur_wahl() {
+    let mut r = regeln();
+    let mehr = serde_json::json!([
+        { "id": "blatt", "liste": "vorrat", "name": "Blätter" },
+        { "id": "blatt_je_level", "liste": "zahl", "name": "Blätter je Level", "formel": [{ "faktor": 2 }] },
+        { "id": "steinvolk", "liste": "volk", "name": "Steinvolk", "wirkungen": [{ "ziel": "saft", "art": "fest", "wert": 0 }] }
+    ]);
+    r.eintraege.extend(serde_json::from_value::<Vec<Eintrag>>(mehr).unwrap());
+    let zur_wahl = |volk: &str| {
+        let b = Bogen { wahl: vec![wahl("volk", volk)], aufstiege: vec![Aufstieg { id: "stufe-2".into(), level: 2, ..Default::default() }], ..Bogen::neu("Kiesel") };
+        let a = angebot(&r, &b, 2);
+        (a.zuwachs.iter().map(|z| z.id.clone()).collect::<Vec<_>>(), a.sonder.len())
+    };
+    assert_eq!(zur_wahl("steinvolk"), (vec!["blatt".to_string()], 0));
+    assert_eq!(zur_wahl("v1"), (vec!["saft".to_string(), "blatt".to_string()], 1));
 }

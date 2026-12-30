@@ -7,7 +7,7 @@
   import { fehlertext, type Regeleintrag } from "../../lib/kern";
   import { startzeile } from "../../lib/bogen";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
-  import { aktionsart, ausschlusssatz, begrenzt, BEZUG, brauchtsatz, formelsatz, gruppenname, INTERN, nameVon, ton, wirkungssatz, zahl } from "../../lib/regelwerk";
+  import { aktionsart, ausschlusssatz, begrenzt, BEZUG, brauchtsatz, feldzeichen, formelsatz, gruppenname, INTERN, nameVon, rechensaetze, ton, zahl } from "../../lib/regelwerk";
   import { seitenblick } from "../../lib/seitenblick.svelte";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Regeltext from "./Regeltext.svelte";
@@ -80,7 +80,7 @@
 {#if felder.length}
   <dl>
     {#each felder as [name, wert] (name)}
-      <dt>{name}</dt>
+      <dt>{name}{#if feldzeichen(e, name)}<span class="leise"> {feldzeichen(e, name)}</span>{/if}</dt>
       <dd class="text">{wert}</dd>
     {/each}
   </dl>
@@ -108,10 +108,10 @@
   </table>
 {/if}
 {#if e.braucht?.length || e.schliesst_aus?.length}<p>{[brauchtsatz(e, buch.finde), ausschlusssatz(e, buch.finde)].filter(Boolean).join(" ")}</p>{/if}
-{#if e.wirkungen?.length}
+{#if rechensaetze(e, buch.finde).length}
   <h4>Damit rechnet die App</h4>
   <ul class="wirkungen">
-    {#each e.wirkungen as w, i (i)}<li>{wirkungssatz(w, buch.finde)}</li>{/each}
+    {#each rechensaetze(e, buch.finde) as satz, i (i)}<li>{satz}</li>{/each}
   </ul>
 {/if}
 {#if e.andere_namen?.length}<p class="leise klein">Auch: {e.andere_namen.join(", ")}</p>{/if}

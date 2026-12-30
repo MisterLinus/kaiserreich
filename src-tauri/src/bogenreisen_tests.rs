@@ -61,6 +61,60 @@ fn boegen_reisen(w: &Welt) {
     }
 }
 
+/// Die Landkarte (0.6.20): Sie kommt mit ihren Bildern an, bei wem ein Platz
+/// ist, genau so, wie die Vorschau sie zeigt, und ohne das Verdeckte.
+#[test]
+fn eine_landkarte_kommt_an_wie_in_der_vorschau() {
+    use kaiserreich_kern::kampagne::{Kampagne, Kampagnenordner, Nennung, Platz, Tor, beigelegt};
+    use kaiserreich_kern::karte::{Besitzer, Karte, Ort, Pin, Provinz, sicht};
+    use kaiserreich_kern::regelwerk::{Eintrag, Entwurf, Regelordner};
+    let w = &starte();
+    let (ida, jost) = (w.spieler("ida"), w.spieler("jost"));
+    let (i, j, sl) = (als_spieler(w, &ida), als_spieler(w, &jost), als_leitung(w));
+    let idas = lege_an(&i, "Flitzefuchs", ida.kennung.als_str());
+    ruhig(&[&i, &j, &sl]);
+    let wer = || Schreiber { wer: "spielleitung", geraet: "gleitung" };
+    let regeln = Regelordner::neu(&sl.daten).unwrap();
+    let r = Entwurf { eintraege: vec![Eintrag { id: "elf".into(), liste: "volk".into(), name: "Elf".into(), ..Default::default() }], ..Default::default() };
+    regeln.uebernimm(&r, &regeln.pruefe(&r).unwrap().stand, wer()).unwrap();
+    let ordner = Kampagnenordner::neu(&sl.daten).unwrap();
+    let mut k = Kampagne { stand: "laeuft".into(), plaetze: vec![Platz { id: "p1".into(), bogen: idas.id.to_string(), ..Default::default() }], eingeladen: vec![Nennung { id: jost.kennung.to_string(), ..Default::default() }], ..Kampagne::neu("Seenot") };
+    let bild = |n: u8| ordner.lege_datei(&k.id, &[0xFF, 0xD8, 0xFF, n]).unwrap();
+    let (grund, wappen, geheim) = (bild(1), bild(2), bild(3));
+    let provinz = |id: &str, bei: &str, offen: bool| Provinz { id: id.into(), name: format!("{id}land"), besitzer: bei.into(), umriss: vec!["0,0 9,0 9,9".into()], offen, notiz: "Moorgeheimnis".into(), ..Default::default() };
+    k.karten = vec![Karte {
+        id: "karte1".into(),
+        name: "Seenland".into(),
+        bild: grund.clone(),
+        offen: true,
+        kartenbesitzer: vec![Besitzer { id: "b-a".into(), name: "Moorkoenig".into(), wappen: geheim.clone(), wappen_spieler: wappen.clone(), unbekannt: true, ..Default::default() }],
+        provinzen: vec![provinz("Ufer", "b-a", true), provinz("Tiefen", "b-a", false)],
+        orte: vec![Ort { id: "o1".into(), name: "Steg".into(), artikel: "welt/steg".into(), offen: true, ..Default::default() }],
+        pins: vec![Pin { id: "f1".into(), name: "Schattenbote".into(), bild: geheim.clone(), ..Default::default() }],
+        ..Default::default()
+    }];
+    k.start.an = true;
+    k.start.tore = vec![Tor { id: "t1".into(), art: "karte".into(), titel: "Lagetisch".into(), ..Default::default() }];
+    let k = ordner.speichere(None, &k, wer()).unwrap();
+    ruhig(&[&sl, &i, &j]);
+    let regeltext = |l: &Lage| Regelordner::neu(&l.daten).unwrap().lies().unwrap();
+    let bei_ida = beigelegt(&regeltext(&i)).remove(0);
+    assert_eq!(Some(&bei_ida.karten[0]), sicht(&k.karten[0], &|_| String::new()).as_ref(), "Vorschau und Ankunft sind dasselbe");
+    assert_eq!((bei_ida.zugaenge.len(), bei_ida.start.tore.len()), (1, 0));
+    let da = |l: &Lage, name: &str| Kampagnenordner::neu(&l.daten).unwrap().dateipfad(&k.id, name).is_some();
+    assert!(da(&i, &grund) && da(&i, &wappen) && !da(&i, &geheim), "nur die Bilder, die er sieht");
+    let text = serde_json::to_string(&regeltext(&i)).unwrap();
+    for wort in ["Moorkoenig", "Moorgeheimnis", "Tiefenland", "Schattenbote", "welt/steg", geheim.as_str(), "b-a"] {
+        assert!(!text.contains(wort), "„{wort}“ liegt beim Spieler");
+    }
+    let bei_jost = serde_json::to_string(&regeltext(&j)).unwrap();
+    assert!(bei_jost.contains("Seenot") && !bei_jost.contains("Seenland") && !bei_jost.contains("Lagetisch"), "ohne Platz keine Karte");
+    let server = alles(&w.dienstdaten);
+    for wort in ["seenland", "uferland", "moorkoenig"] {
+        assert!(!server.contains(wort), "„{wort}“ steht lesbar auf dem Server");
+    }
+}
+
 /// Blogs auf dem direkten Weg (0.6.10): Sie kommen ohne die App der
 /// Spielleitung an, nur bei denen mit einem Platz, und niemand schreibt unter
 /// fremdem Namen.

@@ -30,7 +30,7 @@ import { aendereBlatt, alleFertig, anfang, eigenerStand, galtAlt, neuesBlatt, se
 
 const rat: kern.Kampagne = {
   formatversion: 1, id: "rat01", name: "Gartenrat", stand: "laeuft", mit_fraktionen: true, plaetze: [{ id: "p1", bogen: "c1", fraktion: "rosen", auftrag: "Hütet das Beet." }],
-  fraktionen: [{ id: "rosen", name: "Rosen", sicht: "alle", stimmt: true }, { id: "kohl", name: "Republik Kohl", sicht: "alle", stimmt: true, vertreter: "Hanne" }, { id: "moos", name: "Moos" }],
+  fraktionen: [{ id: "rosen", name: "Rosen", sicht: "alle", stimmt: true }, { id: "kohl", name: "Republik Kohl", sicht: "alle", stimmt: true, vertretung: [{ id: "h", name: "Hanne", name_sicht: "alle" }] }, { id: "moos", name: "Moos" }],
   start: { an: true, heute: "t1", tage: [{ id: "t1", name: "Montag", titel: "Säen", punkte: [{ id: "x", text: "Wo der Zaun steht" }] }, { id: "t2", name: "Dienstag", titel: "Ernten" }], tore: [{ id: "a", art: "tage" }, { id: "b", art: "auftrag" }, { id: "c", art: "unterschriften" }] },
   blaetter: [{ id: "zaun", nummer: "1", name: "Zaun", text: "Der Zaun bleibt.", fassung: 1, tag: "t1", stimmen: [{ id: "kohl", vormerkung: "kaum" }] }],
 };

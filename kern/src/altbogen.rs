@@ -592,9 +592,19 @@ pub fn fuehre_mit(r: &Regelwerk, alt: &Bogen, neu: &Bogen) -> Bogen {
     let level = |b: &Bogen| b.aufstiege.iter().map(|a| a.level).max().unwrap_or(0);
     let mut neu = neu.clone();
     let umgelegt = neu.gegenstaende.iter().any(|g| !g.vorlage.is_empty() && alt.gegenstaende.iter().any(|a| a.id == g.id && a.vorlage == g.vorlage && a.angelegt != g.angelegt));
-    if neu.uebernommen.is_empty() || (level(alt) == level(&neu) && !umgelegt) {
+    // Punkte in Proben und Skills aus Besonderheiten wirken auch dazwischen (0.6.21).
+    let besondere = |b: &Bogen| b.wahl.iter().filter(|w| !w.besonderheit.is_empty()).map(|w| w.vorlage.clone()).collect::<std::collections::BTreeSet<_>>();
+    let nur_dazwischen = level(alt) == level(&neu) && !umgelegt;
+    if neu.uebernommen.is_empty() || (nur_dazwischen && alt.proben == neu.proben && besondere(alt) == besondere(&neu)) {
         return neu;
     }
+    // Alles andere an diesem Schritt zählt wie bisher nicht mit.
+    let danach = if nur_dazwischen {
+        let wahl = alt.wahl.iter().filter(|w| w.besonderheit.is_empty()).chain(neu.wahl.iter().filter(|w| !w.besonderheit.is_empty())).cloned().collect();
+        Bogen { proben: neu.proben.clone(), wahl, ..alt.clone() }
+    } else {
+        neu.clone()
+    };
     let rang = |ziel: &str| match r.eintraege.iter().find(|e| e.id == ziel).map(|e| e.liste.as_str()) {
         Some("grundwert") => 0,
         Some("probe") => 1,
@@ -609,7 +619,7 @@ pub fn fuehre_mit(r: &Regelwerk, alt: &Bogen, neu: &Bogen) -> Bogen {
             b.uebernommen.retain(|u| rang(&u.ziel) < stufe);
             b
         };
-        let (vorher, nachher) = (crate::rechner::rechne(r, &ohne(alt)), crate::rechner::rechne(r, &ohne(&neu)));
+        let (vorher, nachher) = (crate::rechner::rechne(r, &ohne(alt)), crate::rechner::rechne(r, &ohne(&Bogen { uebernommen: neu.uebernommen.clone(), ..danach.clone() })));
         for u in neu.uebernommen.iter_mut().filter(|u| rang(&u.ziel) == stufe) {
             // Von Hand geändert ist geändert.
             if alt.uebernommen.iter().find(|a| a.ziel == u.ziel).is_none_or(|a| a.zahl != u.zahl) {

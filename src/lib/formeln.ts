@@ -44,7 +44,7 @@ export function setzeFormel(b: Bogen, f: { id?: string; ziel: string; grund: str
   return { ...b, formeln: [...(b.formeln ?? []).filter((x) => x.id !== neu.id && x.ziel !== f.ziel), neu] };
 }
 export const nimmFormel = (b: Bogen, id: string): Bogen => ({ ...b, formeln: (b.formeln ?? []).filter((x) => x.id !== id) });
-export const schalteFormel = (b: Bogen, id: string, ruht: boolean): Bogen => ({ ...b, formeln: (b.formeln ?? []).map((x) => (x.id === id ? (ruht ? { ...x, ruht: true } : (({ ruht: _, ...rest }) => rest)(x)) : x)) });
+export const schalteFormel = (b: Bogen, id: string, ruht: boolean): Bogen => ({ ...b, formeln: (b.formeln ?? []).map((x) => (x.id === id ? (ruht ? { ...x, ruht: true } : (({ ruht: _, genullt: __, ...rest }) => rest)(x)) : x)) });
 
 /** Der Höchstwert eines Zählers nach seiner Formel, oder `null`, wenn er keine hat. */
 export const hoechstwertNachFormel = (r: Rechnung | null | undefined, seite: string, zeile: string) => r?.eigene?.find((w) => w.id === zaehlerziel(seite, zeile))?.zahl ?? null;

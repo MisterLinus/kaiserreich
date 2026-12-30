@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::bogen::{Aufstieg, Begrenzung, Bogen, Faehigkeit, Kosten, Wurf};
 use crate::bruch::Bruch;
-use crate::rechner::{Lauf, Rechnung, rechne};
+use crate::rechner::{Lauf, Levelwurf, Rechnung, rechne};
 use crate::regelwerk::{Eintrag, Regelwerk};
 
 /// In dieser Folge stehen die Blöcke.
@@ -71,6 +71,8 @@ pub struct Stand {
     pub name: String,
     pub hoechstens: i64,
     pub aktuell: i64,
+    /// Aus welchem Vorrat er sich füllt, wenn er das nicht von selbst tut (0.6.21).
+    pub fuellt_aus: String,
     /// Was Schlaf zurückbringt.
     pub schlaf: i64,
 }
@@ -82,6 +84,15 @@ pub struct Abwehr {
     pub name: String,
     pub sonst: i64,
     pub jetzt: i64,
+}
+
+/// Was Skills und anderes im Kampf dazugeben (0.6.21).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Zugabe {
+    /// `schild` oder `bonusschaden`.
+    pub was: String,
+    pub zahl: i64,
+    pub quelle: String,
 }
 
 /// Was ein Begleiter kann, der gerade dabei ist (0.6.7).
@@ -106,6 +117,10 @@ pub struct Kampf {
     pub angriffe: BTreeMap<String, (i64, i64)>,
     /// Je Schild der Regeln der Wert, den er umstellt; unter "" der ohne Schild.
     pub schilde: BTreeMap<String, crate::rechner::Rechenwert>,
+    /// Was zu Beginn eines Kampfes dazukommt, sobald es jemand anklickt (0.6.21).
+    pub beginn: Vec<Zugabe>,
+    /// Was die App nur nennt und nirgends einrechnet (0.6.21).
+    pub hinweise: Vec<Zugabe>,
 }
 
 fn felder(regel: &BTreeMap<String, String>, eigene: &BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -320,12 +335,18 @@ pub fn kampf(r: &Regelwerk, b: &Bogen, e: &Rechnung) -> Kampf {
         .liste("vorrat")
         .filter_map(|v| {
             let hoechstens = e.wert(&v.id)?.zahl;
-            let aktuell = steht(&v.id).unwrap_or(hoechstens);
-            Some(Stand { id: v.id.clone(), name: v.name.clone(), hoechstens, aktuell, schlaf: e.wert(&format!("schlaf:{}", v.id)).map_or(0, |w| w.zahl) })
+            // Was sich nur aus einem anderen füllt, beginnt leer.
+            let aktuell = steht(&v.id).unwrap_or(if v.fuellt_aus.is_empty() { hoechstens } else { 0 });
+            Some(Stand { id: v.id.clone(), name: v.name.clone(), hoechstens, aktuell, fuellt_aus: v.fuellt_aus.clone(), schlaf: e.wert(&format!("schlaf:{}", v.id)).map_or(0, |w| w.zahl) })
         })
         .collect();
     let abwehr = regel.iter().flat_map(|z| &z.bezug).filter_map(|id| e.wert(id)).map(|w| Abwehr { id: w.id.clone(), name: w.name.clone(), sonst: w.zahl, jetzt: w.zahl - zaehler }).collect();
-    Kampf { aktionen: s.aus, begleitung, staende, schild: steht(SCHILD).unwrap_or(0).max(0), zaehler, zaehlername: regel.map(|z| z.name.clone()).unwrap_or_default(), abwehr, angriffe: crate::rechner::angriffe(r, b), schilde: crate::rechner::schilde(r, b) }
+    let zugaben = |bei: &str| -> Vec<Zugabe> {
+        let gilt = s.l.im_kampf.iter().filter(|(b, a)| *b == bei && a.ab <= s.l.level && a.w.art == "plus");
+        gilt.filter_map(|(_, a)| Some(Zugabe { was: a.w.ziel.strip_prefix("kampf:")?.into(), zahl: s.l.staerke(a, s.l.level).0.gerundet(), quelle: a.quelle.clone() })).filter(|z| z.zahl != 0).collect()
+    };
+    let (beginn, hinweise) = (zugaben("kampfbeginn"), zugaben("kampf"));
+    Kampf { beginn, hinweise, aktionen: s.aus, begleitung, staende, schild: steht(SCHILD).unwrap_or(0).max(0), zaehler, zaehlername: regel.map(|z| z.name.clone()).unwrap_or_default(), abwehr, angriffe: crate::rechner::angriffe(r, b), schilde: crate::rechner::schilde(r, b) }
 }
 
 // ---------- Aufstieg ----------
@@ -337,6 +358,8 @@ pub struct Angebot {
     pub anzahl: i64,
     /// Aus welchen Gruppen, wenn nicht aus allen.
     pub nur: Vec<String>,
+    /// Bei Kampfkünsten „nur aus …“: welche das sind (0.6.21).
+    pub eintraege: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -375,16 +398,23 @@ pub struct Aufstiegsangebot {
     pub neues: Vec<Wechsel>,
     /// Neue Kampfkünste und Fähigkeiten, die niemand wählt: Name und Text.
     pub gibt: Vec<(String, String)>,
+    /// Würfe, die es auf diesem Level zu einem Vorrat dazugibt (0.6.21).
+    pub wuerfe: Vec<Levelwurf>,
 }
 
 /// Was das Level `level` diesem Charakter bringt. `mit` ist der Bogen, wie er
 /// danach wäre, samt allem, was schon ausgesucht ist.
 pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
     let mut ohne = mit.clone();
+    // Was erst dieses Level gebracht hat, gab es vorher nicht.
+    let neu: BTreeSet<&str> = mit.aufstiege.iter().filter(|a| a.level >= level).flat_map(|a| &a.dazu).map(String::as_str).collect();
+    ohne.wahl.retain(|w| !neu.contains(w.id.as_str()));
     ohne.aufstiege.retain(|a| a.level < level);
     let l = Lauf::neu(r, mit);
     let ganz = |n: u32| Bruch::neu(n.into(), 1).unwrap_or_default();
-    let vorraete: Vec<&Eintrag> = r.liste("vorrat").collect();
+    // Wer einen Vorrat nie haben kann, bekommt ihn nicht zur Wahl (0.6.19).
+    let nie = |v: &&Eintrag| l.wirkungen.iter().any(|a| a.ab <= level && a.w.ziel == v.id && a.w.art == "fest" && a.w.wert <= Bruch::NULL);
+    let vorraete: Vec<&Eintrag> = r.liste("vorrat").filter(|v| !nie(v)).collect();
     let alle: Vec<Zuwachs> = vorraete.iter().filter_map(|v| Some(Zuwachs { id: v.id.clone(), name: v.name.clone(), zahl: l.zuwachs(&v.id, level)?.gerundet() })).collect();
     // Gibt jedes Level allen ihren Zuwachs, sucht sich niemand etwas aus (0.6.12).
     let (zuwachs, fest) = if l.zuwachs_fest() { (Vec::new(), alle.into_iter().filter(|z| z.zahl != 0).collect()) } else { (alle, Vec::new()) };
@@ -398,12 +428,17 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
         .collect();
     let seiten = if sonder.is_empty() { 0 } else { r.eintrag("wuerfel_bonus").and_then(|e| Lauf::aus_tabelle(e, ganz(level))).map_or(0, Bruch::gerundet) };
     let mut wahlen: Vec<Angebot> = Vec::new();
-    for a in l.wirkungen.iter().filter(|a| a.ab == level && a.w.art == "plus") {
+    // Was ein eben gewählter Skill aussuchen lässt, gibt es gleich mit (0.6.21).
+    let eben: BTreeSet<&str> = mit.wahl.iter().filter(|w| neu.contains(w.id.as_str()) && !ohne.wahl.iter().any(|o| o.vorlage == w.vorlage)).map(|w| w.vorlage.as_str()).collect();
+    for a in l.wirkungen.iter().filter(|a| (a.ab == level || a.ab < level && eben.contains(a.von)) && a.w.art == "plus") {
         let Some(id) = a.w.ziel.strip_prefix("wahl:") else { continue };
         let anzahl = if id == "punkte" { 1 } else { a.w.wert.gerundet() };
         match wahlen.iter_mut().find(|w| w.id == id && w.nur == a.w.nur) {
             Some(w) => w.anzahl += anzahl,
-            None => wahlen.push(Angebot { id: id.into(), anzahl, nur: a.w.nur.clone() }),
+            None => {
+                let eintraege = if id == "kampfkunst" && !a.w.nur.is_empty() { l.kuenste_aus(&a.w.nur) } else { Vec::new() };
+                wahlen.push(Angebot { id: id.into(), anzahl, nur: a.w.nur.clone(), eintraege });
+            }
         }
     }
     // Ein Tausch, der noch offen ist, steht bei jedem Aufstieg da, woher er
@@ -413,7 +448,7 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
     for w in l.wahlen(level).into_iter().filter(|w| w.id.ends_with("tausch")) {
         let offen = w.hat - (w.ausgegeben - jetzt(&w.id));
         if offen > 0 {
-            wahlen.push(Angebot { anzahl: offen, id: w.id, nur: Vec::new() });
+            wahlen.push(Angebot { anzahl: offen, id: w.id, nur: Vec::new(), eintraege: Vec::new() });
         }
     }
     let ab_neben = nebenklasse_ab(r);
@@ -428,8 +463,10 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
         })
         .collect();
     let gibt = l.wirkungen.iter().filter(|a| a.ab == level && a.w.art == "hat").filter_map(|a| r.eintrag(a.w.ziel.strip_prefix("gibt:")?)).map(|e| (e.name.clone(), e.text.clone())).collect();
+    let wuerfe = l.levelwuerfe().filter(|(a, ..)| a.ab.max(1) <= level).map(|(a, vorrat, seiten)| Levelwurf { wofuer: a.w.ziel.clone(), name: l.name(vorrat), anzahl: a.w.wert.gerundet(), seiten, quelle: a.quelle.clone() }).collect();
     Aufstiegsangebot {
         level,
+        wuerfe,
         text: zeilentext(r, level),
         zuwachs,
         fest,
@@ -450,6 +487,7 @@ pub fn angebot(r: &Regelwerk, mit: &Bogen, level: u32) -> Aufstiegsangebot {
 /// Würfe geschätzt sind. Nur zum Ansehen.
 pub fn bei_level(r: &Regelwerk, b: &Bogen, level: u32, vorrat: &str) -> (Bogen, usize) {
     let mut aus = b.clone();
+    let heute = b.aufstiege.iter().map(|a| a.level).max().unwrap_or(0);
     aus.aufstiege.retain(|a| a.level <= level);
     for l in 1..=level {
         if !aus.aufstiege.iter().any(|a| a.level == l) {
@@ -458,9 +496,17 @@ pub fn bei_level(r: &Regelwerk, b: &Bogen, level: u32, vorrat: &str) -> (Bogen, 
     }
     let ziel = format!("bonus:{vorrat}");
     let sonder: BTreeSet<u32> = Lauf::neu(r, &aus).wirkungen.iter().filter(|a| a.w.ziel == ziel && a.w.art == "plus").map(|a| a.ab).collect();
+    let je_level: Vec<(u32, String, i64)> = Lauf::neu(r, &aus).levelwuerfe().map(|(a, _, seiten)| (a.ab, a.w.ziel.clone(), a.w.wert.gerundet() * (seiten + 1))).collect();
     let (mut geschaetzt, mut halbe, mut vergeben) = (0, 0, 0);
     aus.aufstiege.sort_by_key(|a| a.level);
     for a in aus.aufstiege.iter_mut().filter(|a| a.level > 0) {
+        // Nur künftige Level: Fehlt ein Wurf von früher, fehlt er auch hier.
+        for (_, wofuer, doppelt) in je_level.iter().filter(|(ab, ..)| *ab <= a.level && a.level > heute) {
+            if !a.wuerfe.iter().any(|w| w.wofuer == *wofuer) {
+                a.wuerfe.push(Wurf { wofuer: wofuer.clone(), ergebnis: doppelt / 2, ..Default::default() });
+                geschaetzt += 1;
+            }
+        }
         if !a.gewaehlt.iter().any(|g| g.starts_with("zuwachs:")) {
             a.gewaehlt.push(format!("zuwachs:{vorrat}"));
         }
@@ -505,3 +551,7 @@ pub(crate) fn nebenklasse_ab(r: &Regelwerk) -> Option<u32> {
 #[cfg(test)]
 #[path = "kampf_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sonderregeln_tests.rs"]
+mod sonderregeln;

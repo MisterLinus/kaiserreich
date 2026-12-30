@@ -299,6 +299,47 @@ fn eigenes_profilbild_nur_mit_freigabe() {
     assert!(seine(&reise(B).0, A).profil.bilddatei.is_empty());
 }
 
+/// Bilder eigener Charaktere (0.6.20) von Tafel und Friedhof sind ohne Freigabe
+/// wählbar, fremde nie. Verschwindet eines, bleibt das Profil ohne Bild.
+#[test]
+fn eigene_charaktere_als_profilbild() {
+    let w = Welt::neu();
+    let lebt = w.lege(figur("Alva", A, ""));
+    let fremd = w.lege(figur("Bodo", B, ""));
+    for (b, nr) in [(&lebt, 1), (&fremd, 2)] {
+        let bild = w.boegen().lege_bild(&b.id, &[0xFF, 0xD8, 0xFF, nr]).unwrap();
+        w.aendere(&b.id, |b| b.bild = bild);
+    }
+    let leer = w.ordner().lies().unwrap();
+    let grab = Akte { id: "grab00000001".into(), spieler: A.into(), stand: GEFALLEN.into(), name: "Curt".into(), bild: w.ordner().lege_bild(&[0xFF, 0xD8, 0xFF, 3]).unwrap(), nr: 1, ..Default::default() };
+    let mit = w.ordner().speichere_akten(&leer, &Spielerwelt { akten: vec![grab], ..leer.clone() }, S).unwrap();
+    let profil = w.lege(Bogen { art: PROFIL.into(), besitzer: A.into(), profil: vec![Profilangabe { id: "bild".into(), wert: "eigen-grab00000001".into(), ..Default::default() }], ..Bogen::neu("") }).id;
+    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let (bei_a, dateien) = reise(A);
+    let ich = seine(&bei_a, A);
+    assert_eq!(ich.auswahl.iter().map(|x| (x.name.as_str(), dateien[&x.bild][3])).collect::<Vec<_>>(), [("Alva", 1), ("Curt", 3)]);
+    assert_eq!(dateien[&ich.profil.bilddatei][3], 3);
+    // Andere sehen das gewählte Bild, aber weder die Auswahl noch, woher es kommt.
+    let (bei_b, dateien) = reise(B);
+    assert_eq!(dateien[&seine(&bei_b, A).profil.bilddatei][3], 3);
+    assert!(seine(&bei_b, A).auswahl.is_empty());
+    assert!(!serde_json::to_string(&bei_b).unwrap().contains("bildwer") && !serde_json::to_string(&bei_a).unwrap().contains("\"wer\""));
+    // Auch das eines Lebenden, sofort nach der Wahl. Ein fremdes geht nicht.
+    w.aendere(&profil, |b| b.profil[0].wert = format!("eigen-{}", lebt.id));
+    let mut hier = bei_a.clone();
+    mit_eigenem(&mut hier, A, &w.alle(), &alles);
+    let (danach, dateien) = reise(A);
+    assert_eq!(dateien[&seine(&danach, A).profil.bilddatei][3], 1);
+    assert_eq!(seine(&hier, A).profil.bilddatei, seine(&danach, A).profil.bilddatei);
+    w.aendere(&profil, |b| b.profil[0].wert = format!("eigen-{}", fremd.id));
+    assert!(seine(&reise(B).0, A).profil.bilddatei.is_empty());
+    // Verschwindet das Grab, steht dort wieder nichts, ohne Fehler.
+    w.aendere(&profil, |b| b.profil[0].wert = "eigen-grab00000001".into());
+    w.ordner().speichere_akten(&mit, &Spielerwelt { akten: vec![], ..mit.clone() }, S).unwrap();
+    let (ohne, _) = reise(A);
+    assert!(seine(&ohne, A).profil.bilddatei.is_empty() && seine(&ohne, A).auswahl.len() == 1);
+}
+
 /// Sehr viele Freigaben nehmen weder Gräbern noch eigenen Porträts den Platz,
 /// und das gewählte Banner bleibt auch jenseits der Grenze wählbar.
 #[test]
@@ -315,7 +356,8 @@ fn viele_freigaben_verdraengen_nichts_eigenes() {
     let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto: A, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
     let ich = seine(&s, A);
     assert_eq!(d[&ich.lebende[0].person.bild], [0xFF, 0xD8, 0xFF, 7]);
-    assert_eq!(ich.auswahl.len(), HOECHSTENS_AUSWAHL + 1);
+    assert_eq!(ich.auswahl.iter().filter(|x| x.art == BANNER).count(), HOECHSTENS_AUSWAHL + 1);
+    assert!(ich.auswahl.iter().any(|x| x.name == "Alva"), "das eigene Bild bleibt trotzdem wählbar");
     assert!(ich.auswahl.iter().any(|x| x.id == letztes && x.bild == ich.profil.banner));
 }
 
@@ -626,6 +668,57 @@ fn angriff_besucher_bekommt_kampagneninhalte() {
     assert!(text.contains("Name honigwert"), "der Name bleibt, sonst fehlte am Bogen eine Zeile");
 }
 
+/// Zauber, die nur der Besitzer bekommen hat, zeigen Besuchern den Namen, mehr
+/// nicht (E-403). Zauber aus der offenen Liste bleiben, wie sie sind.
+#[test]
+fn angriff_zauber_nur_fuer_den_besitzer() {
+    use crate::bogen::{Begleiter, Begrenzung, Faehigkeit, Freigabe, Kosten};
+    let w = Welt::neu();
+    let regel = |id: &str, name: &str, text: &str, oeffentlich| Eintrag {
+        id: id.into(),
+        liste: "zauber".into(),
+        name: name.into(),
+        text: text.into(),
+        oeffentlich,
+        felder: [("Schaden".to_string(), format!("FELD{id}"))].into(),
+        ..Default::default()
+    };
+    let mut r = garten();
+    r.eintraege.push(regel("z-offen", "Gießregen", "Es regnet leise.", true));
+    r.eintraege.push(regel("z-geheim", "Dornenkleid", "NURFUERALVA", false));
+    let von = |id: &str, vorlage: &str| Faehigkeit { id: id.into(), art: "zauber".into(), vorlage: vorlage.into(), ..Default::default() };
+    let eigener = |id: &str, name: &str| Faehigkeit {
+        name: name.into(),
+        text: "SELBSTGESCHRIEBEN".into(),
+        element: "EIGENELEMENT".into(),
+        aktionsarten: vec!["haupt".into()],
+        begrenzungen: vec![Begrenzung { je: "kampf".into(), anzahl: 3, ..Default::default() }],
+        kosten: vec![Kosten { vorrat: "leben".into(), menge: crate::bruch::Bruch::neu(77, 1).unwrap(), ..Default::default() }],
+        felder: [("Dauer".to_string(), "EIGENFELD".to_string())].into(),
+        ..von(id, "")
+    };
+    let b = w.lege(Bogen {
+        faehigkeiten: vec![von("f1", "z-offen"), von("f2", "z-geheim"), eigener("f3", "Laubsturm"), Faehigkeit { art: "eigen".into(), text: "KEINZAUBER".into(), name: "Pfeifen".into(), ..von("f4", "") }],
+        begleiter: vec![Begleiter { id: "t1".into(), name: "Igel".into(), faehigkeiten: vec![eigener("f5", "Stachelwind")], ..Default::default() }],
+        freigaben: vec![Freigabe { id: "z-geheim".into(), ..Default::default() }],
+        verbraucht: vec![crate::bogen::Verbrauch { id: "f3@kampf".into(), faehigkeit: "f3".into(), anzahl: 2, je: "kampf".into(), ..Default::default() }],
+        ..figur("Alva", A, "")
+    });
+    let f = w.ordner().friere(&r, &b, "", &alles, 0).unwrap();
+    let geheim = ["NURFUERALVA", "FELDz-geheim", "SELBSTGESCHRIEBEN", "EIGENELEMENT", "EIGENFELD", "77", "f3@"];
+    let seiner = serde_json::to_string(&fuer_besucher(&f.spieler, true, &alles)).unwrap();
+    for x in geheim {
+        assert!(seiner.contains(x), "{x} fehlt dem Besitzer");
+    }
+    let fremder = serde_json::to_string(&fuer_besucher(&f.spieler, false, &alles)).unwrap();
+    for x in geheim {
+        assert!(!fremder.contains(x), "{x} steht beim Besucher");
+    }
+    for x in ["Dornenkleid", "Laubsturm", "Stachelwind", "Gießregen", "Es regnet leise.", "FELDz-offen", "KEINZAUBER"] {
+        assert!(fremder.contains(x), "{x} fehlt dem Besucher");
+    }
+}
+
 /// A füllt mit eigenen Bildern alle Plätze. Das Grab von B verliert bei C
 /// die Blume.
 #[test]
@@ -722,4 +815,25 @@ fn ein_besonderes_grab_zeigt_sich_erst_nach_der_freigabe() {
     let mut fremd = aus.clone();
     fremd.akten[0].gedenken.szene = "../kaiserreich.toml".into();
     assert!(w.ordner().speichere_akten(&aus, &fremd, S).is_err());
+}
+
+/// 0.6.19, nach dem Gegenlesen: Ein vergebenes Volk zeigt Besuchern am Grab nur den Namen.
+#[test]
+fn angriff_vergebenes_volk_am_grab() {
+    let w = Welt::neu();
+    let mut r = garten();
+    r.eintraege.push(Eintrag { id: "volk-x".into(), liste: "volk".into(), name: "Schattenvolk".into(), text: "NURFUERALVA".into(), nicht_waehlbar: true, felder: [("Herkunft".to_string(), "GEHEIMORT".to_string())].into(), schutz: serde_json::from_str(r#"[{ "art": "immunitaet", "name": "GEHEIMSCHUTZ" }]"#).unwrap(), bedingt: serde_json::from_str(r#"[{ "bei": "immer", "wirkungen": [{ "ziel": "wahl:kampfkunst", "art": "plus", "wert": 1, "nur": ["k1"] }] }, { "bei": "kampf", "wirkungen": [{ "ziel": "kampf:bonusschaden", "art": "plus", "wert": 4711 }] }]"#).unwrap(), ..Default::default() });
+    let b = w.lege(figur("Alva", A, ""));
+    let b = w.aendere(&b.id, |b| {
+        b.wahl = vec![crate::bogen::Wahl { id: "volk-volk-x".into(), art: "volk".into(), vorlage: "volk-x".into(), von_hand: true, ..Default::default() }];
+        b.freigaben = vec![crate::bogen::Freigabe { id: "volk-x".into(), ..Default::default() }];
+    });
+    let f = w.ordner().friere(&r, &b, "", &alles, 0).unwrap();
+    let text = |eigener| serde_json::to_string(&fuer_besucher(&f.spieler, eigener, &alles)).unwrap();
+    assert!(text(true).contains("NURFUERALVA") && text(true).contains("GEHEIMORT"));
+    assert!(text(false).contains("Schattenvolk"));
+    assert!(text(true).contains("GEHEIMSCHUTZ") && text(true).contains("4711"));
+    assert!(!text(false).contains("GEHEIMSCHUTZ") && !text(false).contains("4711"), "LECK");
+    assert_eq!(f.spieler.rechnung["fremde"], serde_json::json!([]), "Kampfkünste, die er nie hatte");
+    assert!(!text(false).contains("NURFUERALVA") && !text(false).contains("GEHEIMORT"), "LECK");
 }

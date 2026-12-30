@@ -3,8 +3,8 @@
   import type { Rechnung } from "../../lib/kern";
   import { blick, type Blickwert } from "../../lib/wertblick.svelte";
   import Punktzahl from "./Punktzahl.svelte";
-  type Props = { /** Woraus der Wert am Ende besteht (0.6.4). */ herkunft?: Blickwert; name: string; zahl: number; dazu?: string; punkte: number; preis: Rechnung["preise"][string] | undefined; beschreibung?: string; /** Ob man die Zahl auch tippen kann, bei Proben (0.6.18). */ tippbar?: boolean; onpunkte: (n: number) => void };
-  let { name, zahl, dazu = "", punkte, preis, beschreibung = "", herkunft, tippbar = false, onpunkte }: Props = $props();
+  type Props = { /** Woraus der Wert am Ende besteht (0.6.4). */ herkunft?: Blickwert; name: string; zahl: number; dazu?: string; punkte: number; preis: Rechnung["preise"][string] | undefined; beschreibung?: string; /** Ob man die Zahl auch tippen kann, bei Proben (0.6.18). */ tippbar?: boolean; /** Warum es nicht höher geht (0.6.21). */ voll?: string; onpunkte: (n: number) => void };
+  let { name, zahl, dazu = "", punkte, preis, beschreibung = "", herkunft, tippbar = false, voll = "Höchstwert", onpunkte }: Props = $props();
 </script>
 
 <li>
@@ -15,7 +15,7 @@
     <button type="button" aria-label={`${name}: einen Punkt mehr`} disabled={!preis || preis.naechster === null} onclick={() => onpunkte(punkte + 1)}>+</button>
   </span>
   <span class="preis">
-    {#if !preis || preis.naechster === null}Höchstwert{:else}nächster: {preis.naechster === 1 ? "1 Punkt" : `${preis.naechster} Punkte`}{/if}{dazu ? `, ${dazu}` : ""}
+    {#if !preis || preis.naechster === null}{voll}{:else}nächster: {preis.naechster === 1 ? "1 Punkt" : `${preis.naechster} Punkte`}{/if}{dazu ? `, ${dazu}` : ""}
   </span>
 </li>
 

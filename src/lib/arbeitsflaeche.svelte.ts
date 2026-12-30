@@ -17,7 +17,15 @@ export interface Tab {
   vor: string[];
   /** Steht links und schließt sich nicht (0.5.3). */
   angeheftet: boolean;
+  /** Wo man innerhalb der Seite ist, etwa der Reiter eines Charakterbogens (0.6.19). Leer steht sie, wie sie aufgeht. */
+  innen: string;
 }
+
+/** Im Verlauf steht eine Seite allein oder mit der Stelle darin. */
+const TRENNER = "\n";
+const schritt = (t: Tab) => (t.innen ? t.seite + TRENNER + t.innen : t.seite);
+/** Die Seite eines Schrittes im Verlauf, ohne die Stelle darin. */
+export const seiteAus = (s: string) => s.split(TRENNER)[0];
 
 /** Wo man auf einer Seite war (0.5.3): der Bildlauf und was die Seite selbst
     sich merkt, etwa Filter und Blatt einer Kategorie. */
@@ -66,7 +74,7 @@ export class Arbeitsflaeche {
   }
 
   #neuerTab(seite: string): Tab {
-    return { nr: this.#naechste++, seite, stand: 0, zurueck: [], vor: [], angeheftet: false };
+    return { nr: this.#naechste++, seite, stand: 0, zurueck: [], vor: [], angeheftet: false, innen: "" };
   }
 
   /** Derselbe Tab unter neuer Nummer, mit Verlauf und gemerkten Orten. */
@@ -139,11 +147,30 @@ export class Arbeitsflaeche {
       const tab = this.aktiverTab(bereich);
       if (this.#erst([tab], () => this.zeige(seite, bereich))) return;
       // Wer dorthin zurückkehrt, woher er eben kam, landet an derselben Stelle.
-      if (tab.zurueck[tab.zurueck.length - 1] !== seite) this.#orte.get(tab.nr)?.delete(seite);
-      tab.zurueck = [...tab.zurueck, tab.seite].slice(-VERLAUF_MAX);
+      if (seiteAus(tab.zurueck[tab.zurueck.length - 1] ?? "") !== seite) this.#orte.get(tab.nr)?.delete(seite);
+      tab.zurueck = [...tab.zurueck, schritt(tab)].slice(-VERLAUF_MAX);
       tab.vor = [];
       tab.seite = seite;
+      tab.innen = "";
     }
+  }
+
+  /** Wo ein Tab innerhalb seiner Seite ist. */
+  innen(nr: number): string {
+    return this.#tab(nr)?.innen ?? "";
+  }
+
+  /** Wechselt innerhalb der Seite, etwa zu einem anderen Reiter. Der Pfeil führt zurück. */
+  geheInnen(nr: number, seite: string, innen: string) {
+    const tab = this.#tab(nr);
+    if (!tab || tab.seite !== seite || tab.innen === innen) return;
+    tab.zurueck = [...tab.zurueck, schritt(tab)].slice(-VERLAUF_MAX);
+    tab.vor = [];
+    tab.innen = innen;
+  }
+
+  #tab(nr: number): Tab | undefined {
+    return this.bereiche.flatMap((b) => b.tabs).find((t) => t.nr === nr);
   }
 
   /** Geht im aktiven Tab eine Seite zurück (-1) oder wieder vor (1).
@@ -156,12 +183,13 @@ export class Arbeitsflaeche {
     const ziel = von[von.length - 1];
     if (richtung < 0) {
       tab.zurueck = tab.zurueck.slice(0, -1);
-      tab.vor = [...tab.vor, tab.seite];
+      tab.vor = [...tab.vor, schritt(tab)];
     } else {
       tab.vor = tab.vor.slice(0, -1);
-      tab.zurueck = [...tab.zurueck, tab.seite];
+      tab.zurueck = [...tab.zurueck, schritt(tab)];
     }
-    tab.seite = ziel;
+    tab.seite = seiteAus(ziel);
+    tab.innen = ziel.slice(tab.seite.length + TRENNER.length);
     return true;
   }
 
@@ -171,6 +199,15 @@ export class Arbeitsflaeche {
     const tab = this.#neuerTab(seite);
     b.tabs.push(tab);
     if (vorn) b.aktiv = tab.nr;
+  }
+
+  /** Öffnet eine Seite in ihrem eigenen Tab. Ist sie schon irgendwo offen, kommt der nach vorn (0.6.19). */
+  imEigenenTab(seite: string) {
+    for (const [i, b] of this.bereiche.entries()) {
+      const da = b.tabs.find((t) => t.seite === seite);
+      if (da) return this.waehle(i, da.nr);
+    }
+    this.oeffne(seite);
   }
 
   /** Öffnet eine Seite in der anderen Hälfte. Ungeteilt entsteht sie dafür. */

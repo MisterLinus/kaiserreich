@@ -177,6 +177,29 @@ describe("Arbeitsfläche", () => {
     expect(f.aktiveSeite, "der erste Tab hat seinen eigenen Verlauf").toBe("b");
   });
 
+  it("geht auch innerhalb einer Seite zurück und wieder vor (0.6.19)", () => {
+    const f = new Arbeitsflaeche("start");
+    f.zeige("kampagne");
+    const nr = f.aktiverTab().nr;
+    f.geheInnen(nr, "kampagne", "werkzeuge");
+    f.geheInnen(nr, "kampagne", "werkzeuge");
+    f.geheInnen(nr, "kampagne", "startseite/werkzeug:w1");
+    f.geheInnen(nr, "andere", "falsch");
+    f.zeige("bogen");
+    expect(f.innen(nr), "eine neue Seite beginnt vorn").toBe("");
+    const wege: [string, string][] = [["kampagne", "startseite/werkzeug:w1"], ["kampagne", "werkzeuge"], ["kampagne", ""], ["start", ""]];
+    for (const w of wege) {
+      expect(f.blaettere(-1)).toBe(true);
+      expect([f.aktiveSeite, f.innen(nr)]).toEqual(w);
+    }
+    expect(f.blaettere(-1)).toBe(false);
+    f.blaettere(1);
+    f.blaettere(1);
+    expect([f.aktiveSeite, f.innen(nr)]).toEqual(["kampagne", "werkzeuge"]);
+    f.geheInnen(nr, "kampagne", "quests");
+    expect(f.blaettere(1), "ein neuer Weg löscht das Vor").toBe(false);
+  });
+
   it("öffnet geschlossene Tabs wieder, mit Verlauf, Stelle und Ort", () => {
     const f = new Arbeitsflaeche("a");
     f.oeffne("b");

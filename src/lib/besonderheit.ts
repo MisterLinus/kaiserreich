@@ -1,8 +1,10 @@
 // Besonderheiten (0.6.6): eigene Änderungen an einem Charakter, mehrere unter
 // einem Grund. Gespeichert sind sie als Abweichungen mit gemeinsamer Kennung,
-// damit auch eine ältere App sie richtig rechnet.
+// damit auch eine ältere App sie richtig rechnet. Skills darin (0.6.21) stehen
+// aus demselben Grund in der Wahl, wie von Hand gegeben. Schaltet man sie aus,
+// warten sie in `ausgeschaltet`.
 import { neueZeile } from "./bogen";
-import type { Bogen, Bogenabweichung, Regeleintrag, Rechnung } from "./kern";
+import type { Bogen, Bogenabweichung, Bogenwahl, Regeleintrag, Rechnung } from "./kern";
 import { gruppenname, liesZahl, nameVon, zahl, type Nachschlagen } from "./regelwerk";
 
 export interface Besonderheit {
@@ -10,7 +12,13 @@ export interface Besonderheit {
   grund: string;
   ruht: boolean;
   teile: Bogenabweichung[];
+  skills: Bogenwahl[];
 }
+/** Die Skills aller Besonderheiten, auch die ausgeschalteten. */
+const skillzeilen = (b: Bogen) => [...(b.wahl ?? []).map((w) => ({ w, an: true })), ...(b.ausgeschaltet ?? []).flatMap((a) => (a.wahl ? [{ w: a.wahl, an: false }] : []))].filter((x) => x.w.besonderheit);
+const ohneSkills = (b: Bogen, id: string): Bogen => ({ ...b, wahl: b.wahl?.filter((w) => w.besonderheit !== id), ausgeschaltet: b.ausgeschaltet?.filter((a) => a.wahl?.besonderheit !== id) });
+const mitSkills = (b: Bogen, wahl: Bogenwahl[], ruht: boolean, genullt: boolean): Bogen =>
+  !wahl.length ? b : ruht ? { ...b, ausgeschaltet: [...(b.ausgeschaltet ?? []), ...wahl.map((w) => ({ id: `wahl-${w.id}`, wahl: w, ...(genullt ? {} : { selbst: true }) }))] } : { ...b, wahl: [...(b.wahl ?? []), ...wahl] };
 
 const kennung = (a: Bogenabweichung) => a.besonderheit || a.id;
 
@@ -19,10 +27,16 @@ export function besonderheiten(b: Bogen): Besonderheit[] {
   const aus = new Map<string, Besonderheit>();
   for (const a of b.abweichungen ?? []) {
     const k = kennung(a);
-    const da = aus.get(k) ?? { id: k, grund: a.grund ?? "", ruht: true, teile: [] };
+    const da = aus.get(k) ?? { id: k, grund: a.grund ?? "", ruht: true, teile: [], skills: [] };
     da.teile.push(a);
     da.ruht &&= !!a.ruht;
     aus.set(k, da);
+  }
+  for (const { w, an } of skillzeilen(b)) {
+    const da = aus.get(w.besonderheit!) ?? { id: w.besonderheit!, grund: w.text ?? "", ruht: true, teile: [], skills: [] };
+    da.skills.push(w);
+    da.ruht &&= !an;
+    aus.set(da.id, da);
   }
   return [...aus.values()];
 }
@@ -79,15 +93,18 @@ export const wertDer = (z: Zeile) => liesZahl(z.art === "minus" ? `-${z.zahl.tri
 export const wirkungAus = (zeilen: Zeile[]): Bogenabweichung[] => zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile() }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0 }));
 
 /** Legt eine Besonderheit an oder ersetzt sie an ihrer Stelle. */
-export function setzeBesonderheit(b: Bogen, id: string, grund: string, zeilen: Zeile[], von = ""): Bogen {
+export function setzeBesonderheit(b: Bogen, id: string, grund: string, zeilen: Zeile[], von = "", skills: string[] = [], level = 0): Bogen {
   const alle = b.abweichungen ?? [];
   const alt = alle.filter((a) => kennung(a) === id);
-  const ruht = alt.length > 0 && alt.every((a) => a.ruht);
-  const neu = zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile(), ...(von ? { von } : {}) }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0, grund: grund.trim(), besonderheit: id, ...(ruht ? { ruht } : z.aus ? { ruht: z.aus.ruht } : {}) }));
+  const altSkills = skillzeilen(b).filter((x) => x.w.besonderheit === id);
+  const ruht = alt.length + altSkills.length > 0 && alt.every((a) => a.ruht) && altSkills.every((x) => !x.an);
+  const genullt = ruht && alt.every((a) => a.genullt) && altSkills.every((x) => !b.ausgeschaltet?.find((a) => a.wahl === x.w)?.selbst);
+  const wahl = [...new Set(skills)].map((s): Bogenwahl => ({ ...(altSkills.find((x) => x.w.vorlage === s)?.w ?? { id: `besonderheit-${id}-${s}`, art: "skill", vorlage: s, von_hand: true, besonderheit: id, ...(level > 0 ? { seit_level: level } : {}) }), text: grund.trim() }));
+  const neu = zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile(), ...(von ? { von } : {}) }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0, grund: grund.trim(), besonderheit: id, ...(ruht ? { ruht, ...(genullt ? { genullt: true } : {}) } : z.aus ? { ruht: z.aus.ruht } : {}) }));
   const stelle = alle.findIndex((a) => kennung(a) === id);
   const rest = alle.filter((a) => kennung(a) !== id);
   const vor = stelle < 0 ? rest.length : alle.slice(0, stelle).filter((a) => kennung(a) !== id).length;
-  return { ...b, abweichungen: [...rest.slice(0, vor), ...neu, ...rest.slice(vor)] };
+  return mitSkills(ohneSkills({ ...b, abweichungen: [...rest.slice(0, vor), ...neu, ...rest.slice(vor)] }, id), wahl, ruht, genullt);
 }
-export const schalteBesonderheit = (b: Bogen, id: string, ruht: boolean): Bogen => ({ ...b, abweichungen: (b.abweichungen ?? []).map((a) => (kennung(a) === id ? { ...a, ruht } : a)) });
-export const nimmBesonderheit = (b: Bogen, id: string): Bogen => ({ ...b, abweichungen: (b.abweichungen ?? []).filter((a) => kennung(a) !== id) });
+export const schalteBesonderheit = (b: Bogen, id: string, ruht: boolean): Bogen => mitSkills(ohneSkills({ ...b, abweichungen: (b.abweichungen ?? []).map((a) => (kennung(a) === id ? { ...a, ruht, ...(a.genullt ? { genullt: false } : {}) } : a)) }, id), skillzeilen(b).filter((x) => x.w.besonderheit === id).map((x) => x.w), ruht, false);
+export const nimmBesonderheit = (b: Bogen, id: string): Bogen => ohneSkills({ ...b, abweichungen: (b.abweichungen ?? []).filter((a) => kennung(a) !== id) }, id);

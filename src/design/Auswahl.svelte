@@ -4,7 +4,7 @@
   type Props = Omit<HTMLSelectAttributes, "value"> & {
     beschriftung: string;
     wert: W;
-    moeglichkeiten: { wert: W; anzeige: string }[];
+    moeglichkeiten: { wert: W; anzeige: string; /** Zu sehen, aber gerade nicht wählbar. */ zu?: boolean }[];
     /** Keine Einstellung, sondern Teil eines Ablaufs: bekommt keine eigene Zeile in der Liste der Einstellungen. */
     nebenbei?: boolean;
   };
@@ -15,7 +15,7 @@
   <span>{beschriftung}</span>
   <select bind:value={wert} {...rest}>
     {#each moeglichkeiten as m (m.wert)}
-      <option value={m.wert}>{m.anzeige}</option>
+      <option value={m.wert} disabled={m.zu}>{m.anzeige}</option>
     {/each}
   </select>
 </label>

@@ -126,6 +126,39 @@ teil!(
 );
 
 teil!(
+    /// Ein dauerhafter Schutz oder eine Schwäche, die ein Eintrag mitbringt (0.6.21).
+    Regelschutz {
+        /// Wie am Bogen: `resistenz`, `immunitaet` oder `schwaeche`.
+        art: String,
+        /// Wogegen.
+        name: String,
+        ab_level: u32,
+        /// Wie bei einer [`Wirkung`].
+        ab_level_neben: Option<u32>,
+        /// Wie genau, etwa „leicht“.
+        text: String,
+        /// Leer: immer. `schild`: nur mit angelegtem Schild.
+        bei: String,
+    }
+);
+
+teil!(
+    /// Wirkungen, die nur unter einer Bedingung gelten oder die eine ältere App
+    /// nicht versteht (0.6.21). Sie stehen neben `wirkungen`, damit die sie überliest.
+    Bedingt {
+        /// Eine von [`BEDINGUNGEN`].
+        bei: String,
+        wirkungen: Vec<Wirkung>,
+    }
+);
+
+/// Wann etwas unter `bedingt` gilt: immer, mit angelegtem Schild, zu Beginn
+/// eines Kampfes, oder nur als Angabe im Kampf.
+pub const BEDINGUNGEN: [&str; 4] = ["immer", "schild", "kampfbeginn", "kampf"];
+/// Was unter `kennzeichen` stehen darf: wer sich darum kümmert.
+pub const KENNZEICHEN: [&str; 3] = ["rechnet die App", "selbst eintragen", "gilt am Tisch"];
+
+teil!(
     /// Ein Eintrag des Regelwerks. Welche Felder er braucht, hängt an der Liste.
     Eintrag {
         id: String,
@@ -175,6 +208,14 @@ teil!(
         gegenlesen: bool,
         /// Was hier noch ungeklärt ist.
         offen: Vec<String>,
+        /// Resistenzen, Immunitäten und Schwächen (0.6.21).
+        schutz: Vec<Regelschutz>,
+        bedingt: Vec<Bedingt>,
+        /// Je Überschrift aus `felder`, wer sich darum kümmert (0.6.21).
+        kennzeichen: BTreeMap<String, String>,
+        /// Nur bei Vorräten: Er füllt sich nicht von selbst, sondern aus diesem
+        /// Vorrat, und beginnt leer (0.6.21).
+        fuellt_aus: String,
     }
 );
 
@@ -223,6 +264,25 @@ impl Vereinbar for Regelwerk {
 pub const BEIM_WIRKEN: &str = "Beim Wirken wählen";
 
 impl Eintrag {
+    /// Nimmt heraus, was auf Einträge zeigt, die der Leser nicht kennt (0.6.21).
+    /// Bliebe von „nur aus …“ nichts übrig, fällt die Wirkung ganz weg: Ohne
+    /// Einschränkung hieße sie etwas anderes.
+    pub(crate) fn ohne_fremde(&mut self, fremd: &dyn Fn(&str) -> bool) {
+        let bleibt = |w: &mut Wirkung| {
+            let vorher = w.nur.len();
+            w.nur.retain(|n| !fremd(n));
+            (vorher == 0 || !w.nur.is_empty()) && !w.ziel.split_once(':').is_some_and(|(vor, id)| matches!(vor, "bringt" | "gibt" | "geuebt" | "wurf") && fremd(id))
+        };
+        self.wirkungen.retain_mut(bleibt);
+        for b in &mut self.bedingt {
+            b.wirkungen.retain_mut(bleibt);
+        }
+        self.bedingt.retain(|b| !b.wirkungen.is_empty());
+        if fremd(&self.fuellt_aus) {
+            self.fuellt_aus.clear();
+        }
+    }
+
     /// Ob ihn alle Spieler sehen dürfen (0.6.5).
     pub fn ist_offen(&self) -> bool {
         !self.verdeckt && self.ist_waehlbar() && (self.liste != "zauber" || self.oeffentlich)
@@ -752,6 +812,27 @@ fn befunde(alt: &Regelwerk, neu: &Regelwerk, entwurf: &Entwurf, boegen: &[Bogen]
                 melde(e, true, grund);
             }
         }
+        for b in &e.bedingt {
+            if !BEDINGUNGEN.contains(&b.bei.as_str()) {
+                melde(e, true, format!("Die Bedingung „{}“ kennt die App nicht.", b.bei));
+            }
+            for w in &b.wirkungen {
+                if let Err(grund) = rechner::pruefe_bedingt(neu, w) {
+                    melde(e, true, grund);
+                }
+            }
+        }
+        for s in &e.schutz {
+            if !crate::bogen::SCHUTZARTEN.contains(&s.art.as_str()) || s.name.trim().is_empty() || !matches!(s.bei.as_str(), "" | "schild") {
+                melde(e, true, format!("Der Schutz „{}“ ist unvollständig oder hat eine unbekannte Art.", s.name));
+            }
+        }
+        if let Some((_, w)) = e.kennzeichen.iter().find(|(_, w)| !KENNZEICHEN.contains(&w.as_str())) {
+            melde(e, true, format!("Das Kennzeichen „{w}“ kennt die App nicht."));
+        }
+        if !e.fuellt_aus.is_empty() && (e.liste != "vorrat" || e.fuellt_aus == e.id || neu.eintrag(&e.fuellt_aus).is_none_or(|v| v.liste != "vorrat")) {
+            melde(e, true, "Er kann sich nur aus einem anderen Vorrat füllen.".into());
+        }
         if let Some(kreis) = rechner::kreis(neu, &e.id) {
             melde(e, true, format!("Diese Formel braucht sich selbst: {}.", kreis.iter().map(|i| name_von(i)).collect::<Vec<_>>().join(", ")));
         }
@@ -764,8 +845,10 @@ fn befunde(alt: &Regelwerk, neu: &Regelwerk, entwurf: &Entwurf, boegen: &[Bogen]
 
 /// Kennungen anderer Einträge, die dieser nennt.
 fn verweise(e: &Eintrag) -> Vec<&str> {
+    // Auch, was er mitbringt, gibt oder woraus er sich füllt (0.6.21).
+    let ziele = e.wirkungen.iter().chain(e.bedingt.iter().flat_map(|b| &b.wirkungen)).filter_map(|w| w.ziel.split_once(':').filter(|(vor, _)| matches!(*vor, "bringt" | "gibt" | "geuebt" | "wurf")).map(|(_, id)| id));
     let glieder = e.formel.iter().chain(e.wirkungen.iter().flat_map(|w| &w.glieder)).map(|g| rechner::ohne_vorsatz(&g.von));
-    e.bezug.iter().map(String::as_str).chain(glieder).chain([e.element.as_str(), e.tabelle_nach.as_str()]).filter(|v| !v.is_empty() && !rechner::EIGENE.contains(v)).collect()
+    e.bezug.iter().map(String::as_str).chain(glieder).chain(ziele).chain([e.element.as_str(), e.tabelle_nach.as_str(), e.fuellt_aus.as_str()]).filter(|v| !v.is_empty() && !rechner::EIGENE.contains(v)).collect()
 }
 
 /// Aus einem ersetzten Stück der Eintrag, wie er auf dem anderen Gerät war.

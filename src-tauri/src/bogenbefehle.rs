@@ -334,9 +334,36 @@ fn teile_zauber(zustand: &Zustand, zauber: Eintrag) -> Result<(), Fehler> {
     let _schreiben = sperre(&zustand.schreibsperre);
     let ordner = Regelordner::neu(&als_spielleitung(zustand)?)?;
     let geraet = geraetekennung(zustand)?;
+    // Zwei Zauber mit demselben Namen entstehen hier nicht mehr (0.6.19). Wer
+    // seinen Namen schon hatte, behält ihn.
+    let klein = |t: &str| t.trim().to_lowercase();
+    let regeln = ordner.lies()?;
+    let gleich = |e: &&Eintrag| e.liste == "zauber" && klein(&e.name) == klein(&zauber.name);
+    if !regeln.eintraege.iter().filter(gleich).any(|e| e.id == zauber.id) && regeln.eintraege.iter().any(|e| gleich(&e)) {
+        return Err(Fehler::Regelwerk { grund: format!("In der Zauberliste gibt es schon einen Zauber „{}“.", zauber.name.trim()) });
+    }
+    if zauber.element.is_empty() {
+        return Err(Fehler::Regelwerk { grund: "Ein Zauber ohne Element kann nicht in die Zauberliste.".into() });
+    }
     let entwurf = Entwurf { notiz: format!("Zauber „{}“", zauber.name), eintraege: vec![zauber], ..Default::default() };
     let stand = ordner.pruefe(&entwurf)?.stand;
     ordner.uebernimm(&entwurf, &stand, Schreiber { wer: "spielleitung", geraet: &geraet }).map(|_| ())
+}
+
+/// Setzt einen Charakter auf Null (0.6.19). Der Stand davor liegt danach als
+/// eigener Charakter der Spielleitung in ihrem Papierkorb. Dem Spieler gehört
+/// die Kopie nie, darum erfährt er nichts davon.
+fn setze_auf_null(zustand: &Zustand, id: &str, tag: &str) -> Result<Offen, Fehler> {
+    als_spielleitung(zustand)?;
+    let id = kennung(id)?;
+    let b = schreibend(zustand, |p, s| {
+        let da = p.lies(&id)?;
+        let name = format!("{} (vor „Auf Null“{})", if da.name.trim().is_empty() { "Charakter" } else { da.name.trim() }, if tag.is_empty() { String::new() } else { format!(", {tag}") });
+        let kopie = p.ordner.kopiere_mit(&id, &name, s, |b| Bogen { besitzer: "spielleitung".into(), kampagnen: Vec::new(), zustand: String::new(), blume: false, ..b })?;
+        p.ordner.wirf_weg(&kopie.id)?;
+        p.ordner.speichere(Some(&da), &kaiserreich_kern::aufnull::auf_null(&da), s)
+    })?;
+    oeffne(zustand, b)
 }
 
 /// Liefert die Kennung des Eintrags im Papierkorb.
@@ -436,6 +463,12 @@ pub(crate) async fn bogen_wegwerfen(app: AppHandle, id: String) -> Result<String
         wirf_weg(z, &id)
     })
     .await
+}
+
+/// Setzt einen Charakter auf Null. `tag` steht im Namen der stillen Kopie.
+#[tauri::command]
+pub(crate) async fn bogen_auf_null(app: AppHandle, id: String, tag: String) -> Result<Offen, Fehler> {
+    aendernd(app, move |_, z| setze_auf_null(z, &id, &tag)).await
 }
 
 /// Die Werte auf einem späteren Level (0.6.4).

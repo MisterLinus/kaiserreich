@@ -4,7 +4,9 @@
   // Schritt lässt sich überspringen und später ändern, nichts wird gesperrt,
   // und jede Wahl ist sofort gespeichert.
   import { tick, untrack } from "svelte";
+  import Ausgeschaltet from "../ansichten/bogen/Ausgeschaltet.svelte";
   import Bildnis from "../ansichten/bogen/Bildnis.svelte";
+  import { ausgeschaltete } from "../lib/aufnull";
   import Levelschau from "../ansichten/bogen/Levelschau.svelte";
   import Klassenwahl from "../ansichten/bogen/Klassenwahl.svelte";
   import Freiwahl from "../ansichten/bogen/Freiwahl.svelte";
@@ -15,7 +17,7 @@
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { aendertGrundwert, ausruestung, fehltDafuer, gewaehlt, gruppensatz, klassenname, kurzwerte, merkeWurf, offenes, probenzeile, prozent, schalteWahl, SCHRITTE, schrittstaende, STANDWORT, seitentext, setzeAusruestung, setzePunkte, setzeSeitentext, setzeWahl, setzeWurf, startzeile, waehlbareKampfkuenste, waehlbareSkills, wertzeile, wozu, wuerfle, zurWahl, type Schrittkennung, erstes, wahlwort } from "../lib/bogen";
+  import { aendertGrundwert, ausruestung, fehltDafuer, gewaehlt, grenzensatz, grenzeVoll, gruppensatz, klassenname, kurzwerte, merkeWurf, offenes, probenzeile, prozent, schalteWahl, selbstGewaehlt, vertraegtSich, SCHRITTE, schrittstaende, STANDWORT, seitentext, setzeAusruestung, setzePunkte, setzeSeitentext, setzeWahl, setzeWurf, startzeile, waehlbareKampfkuenste, waehlbareSkills, wertzeile, wozu, wuerfle, zurWahl, type Schrittkennung, erstes, wahlwort } from "../lib/bogen";
   import { bogenansicht as wie } from "../lib/bogenansicht.svelte";
   import { Bogenblatt } from "../lib/bogenblatt.svelte";
   import type { Regeleintrag } from "../lib/kern";
@@ -49,6 +51,9 @@
     kopf?.scrollIntoView?.({ block: "nearest" });
   }
 
+  /** Nach „Auf Null“ warten eigene Einträge darauf, wieder zu gelten (0.6.19). */
+  const aus = $derived(blatt.bogen ? ausgeschaltete(blatt.bogen, blatt.rechnung, buch.finde) : []);
+  let zeigtAus = $state(false);
   const weiter = () => (nummer < SCHRITTE.length - 1 ? void geheZu(SCHRITTE[nummer + 1].id) : z.flaeche.zeige(bogenseite(id)));
 
   const b = $derived(blatt.bogen);
@@ -83,6 +88,7 @@
     const zahl = e ? attacke(e.id, geuebte) : null;
     waffenblick = e && zahl !== null ? { name: e.name, zahl } : null;
   };
+  const probengrenze = $derived(regeln.find((e) => e.id === "probe_hoechstens")?.formel?.[0]?.faktor);
   const werteliste = $derived.by(() => {
     if (!r || !b) return [];
     const alle = kurzwerte(r, buch.finde).map((w) => ({ id: w.id, name: w.name, zahl: String(w.zahl), wert: w as typeof w | undefined, vorschau: false }));
@@ -195,13 +201,13 @@
           <Wahlliste titel="Völker" eintraege={eintraege("volk")} gewaehlt={gewaehlt(b, "volk")} onwahl={eines("volk")} kurz={(e) => startzeile(e, buch.finde)} leer="Fahr mit der Maus über ein Volk, um es kennenzulernen. Ein Klick wählt es, umentscheiden kannst du dich immer." />
           <p class="leise klein">Die Zahlen sind die Startwerte. Was ein Volk nicht nennt, beginnt beim üblichen Wert.</p>
         {:else if schritt === "klasse"}
-          <Klassenwahl klassen={eintraege("klasse")} unterklassen={klasse ? eintraege("unterklasse").filter((e) => e.bezug?.includes(klasse)) : []} klasse={klasse ? buch.finde(klasse) : undefined} unterklasse={buch.finde(gewaehlt(b, "unterklasse")[0] ?? "")} onklasse={waehleKlasse} onunterklasse={waehleUnterklasse} />
+          <Klassenwahl klassen={eintraege("klasse")} unterklassen={klasse ? eintraege("unterklasse").filter((e) => e.bezug?.includes(klasse) && (gewaehlt(b, "unterklasse").includes(e.id) || vertraegtSich(b, e, buch.finde))) : []} klasse={klasse ? buch.finde(klasse) : undefined} unterklasse={buch.finde(gewaehlt(b, "unterklasse")[0] ?? "")} onklasse={waehleKlasse} onunterklasse={waehleUnterklasse} />
           {#if elementfrei}
             <Wahlliste titel="Dein Element" eintraege={regeln.filter((e) => e.liste === "element" && !e.felder?.Freitext)} gewaehlt={gewaehlt(b, "element")} onwahl={eines("element")} leer="Dein eigenes Element macht passende Zauber günstiger." />
           {/if}
         {:else if schritt === "herkunft"}
           <Wahlliste titel="Herkunft" eintraege={eintraege("herkunft")} gewaehlt={gewaehlt(b, "herkunft")} onwahl={eines("herkunft")} leer="Wähle eine Herkunft." />
-          <Wahlliste titel="Skills" eintraege={waehlbareSkills(regeln, b, r.level)} gewaehlt={gewaehlt(b, "skill")} onwahl={mehrere("skill")} leer="Ein Skill ist etwas, das dein Charakter besonders gut kann." />
+          <Wahlliste titel="Skills" satz={grenzensatz(r, "skill")} falsch={r.grenzen?.some((g) => g.art === "skill" && g.hat > g.hoechstens)} gesperrt={(e) => grenzeVoll(r, "skill", e)} eintraege={waehlbareSkills(regeln, b, r.level)} gewaehlt={selbstGewaehlt(b, "skill")} onwahl={mehrere("skill")} leer="Ein Skill ist etwas, das dein Charakter besonders gut kann." />
           <p class="leise klein">Manche Skills gibt es erst später. Sie stehen dann beim Aufstieg zur Wahl.</p>
         {:else if schritt === "grundwerte"}
           {#if kauf}<p class="budget" class:zuviel={kauf.ausgegeben > kauf.hat} aria-live="polite">{restsatz(kauf)}</p>{/if}
@@ -219,7 +225,7 @@
               <summary><h3>{g.titel}</h3>{#if g.budget}<span class="budget" class:zuviel={g.budget.ausgegeben > g.budget.hat}>{restsatz(g.budget)}</span>{/if}</summary>
               <ul class="punkte zwei">
                 {#each g.proben as p (p.id)}
-                  <Punktezeile name={p.name} zahl={p.punkte} beschreibung={probenzeile(p.werte, regeln)} dazu={`gelingt zu ${prozent(p.chance)}`} tippbar punkte={punkte("proben", p.id)} preis={r.preise[p.id]} onpunkte={(n) => blatt.aendere((x) => setzePunkte(x, "proben", p.id, n), `Punkte in ${p.name}`)} />
+                  <Punktezeile name={p.name} zahl={p.punkte} beschreibung={probenzeile(p.werte, regeln)} dazu={`gelingt zu ${prozent(p.chance)}`} tippbar voll={probengrenze ? `Höchstwert erreicht: Mehr als ${probengrenze} Punkte gibt es auf eine Probe nicht` : undefined} punkte={punkte("proben", p.id)} preis={r.preise[p.id]} onpunkte={(n) => blatt.aendere((x) => setzePunkte(x, "proben", p.id, n), `Punkte in ${p.name}`)} />
                 {/each}
               </ul>
             </details>
@@ -248,7 +254,7 @@
           {/if}
         {:else if schritt === "kampfkuenste"}
           {#each gegeben as a (a.id)}<p class="gegeben"><strong>{a.name}</strong> <span class="leise">von selbst dabei: {a.quelle}</span><br />{a.text}</p>{/each}
-          <Wahlliste titel="Kampfkünste" eintraege={waehlbareKampfkuenste(regeln, b).filter((e) => hatAktionsart(e, kunstarten))} auch={waehlbareKampfkuenste(regeln, b)} filter={kunstfilter} gewaehlt={gewaehlt(b, "kampfkunst")} onwahl={mehrere("kampfkunst")} kurz={(e) => [e.aktionsarten?.map(aktionsart).join(", "), e.text].filter(Boolean).join(": ")} leer="Such dir aus, was zu deinem Charakter passt." />
+          <Wahlliste titel="Kampfkünste" eintraege={waehlbareKampfkuenste(regeln, b, r.fremde).filter((e) => hatAktionsart(e, kunstarten))} auch={waehlbareKampfkuenste(regeln, b, r.fremde)} filter={kunstfilter} gewaehlt={gewaehlt(b, "kampfkunst")} onwahl={mehrere("kampfkunst")} kurz={(e) => [e.aktionsarten?.map(aktionsart).join(", "), e.text].filter(Boolean).join(": ")} leer="Such dir aus, was zu deinem Charakter passt." />
           <section class="eigene" aria-label="Eigene Kampfkünste">
             <h3>Selbst erfunden</h3>
             <Zauberliste {blatt} arten={["kampfkunst"]} neu={["kampfkunst"]} />
@@ -268,6 +274,9 @@
           <Schreibfeld beschriftung="Hintergrund" platzhalter="Woher kommt dein Charakter, was treibt ihn an?" text={seitentext(b, "hintergrund")} onfertig={(t) => blatt.aendere((x) => setzeSeitentext(x, "hintergrund", "Hintergrund", t), "Hintergrund geändert")} />
         {/if}
 
+        {#if schritt === "name" && aus.length}
+          <Hinweis>Denk daran: {aus.length === 1 ? "Ein eigener Eintrag ist" : `${aus.length} eigene Einträge sind`} seit „Auf Null“ noch ausgeschaltet. <Knopf onclick={() => (zeigtAus = true)}>Ansehen und einschalten</Knopf></Hinweis>
+        {/if}
         {#if fehlt?.[schritt].length}
           <div class="offen" aria-live="polite"><strong>In diesem Schritt noch offen:</strong> {fehlt[schritt].join(". ")}. <span class="leise">Du kannst trotzdem weitergehen.</span></div>
         {/if}
@@ -301,6 +310,7 @@
       </aside>
     </div>
   {/if}
+  {#if zeigtAus}<Ausgeschaltet {blatt} onschliessen={() => (zeigtAus = false)} />{/if}
   <Wertblick />
 </div>
 

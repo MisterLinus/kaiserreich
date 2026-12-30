@@ -12,6 +12,7 @@
   import { reihe } from "../../lib/mappen";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
+  import { ersterOffener } from "../../lib/machtapparat";
   import { bogenseite } from "../../lib/seiten";
   import { karteFuerSpieler, werkzeuge as alleWerkzeuge } from "../../lib/werkzeug";
   import { holeZustand } from "../../lib/zustand.svelte";
@@ -25,7 +26,7 @@
   const tore = $derived(s.tore ?? []);
   const fraktionen = $derived(k.mit_fraktionen ? zeilen(k, "fraktionen") : []);
   // Wie bei den Spielern: nur, was für alle sichtbar ist.
-  const maechte = $derived(fraktionen.filter((f) => f.sicht === "alle").map((f) => ({ id: f.id, name: f.name ?? "", portraet: f.portraet_sicht === "alle" ? (f.portraet ?? "") : f.wappen ?? "", vertreter: f.vertreter_sicht === "alle" ? (f.vertreter ?? "") : "" })));
+  const maechte = $derived(fraktionen.filter((f) => f.sicht === "alle").map((f) => ({ id: f.id, name: f.name ?? "", portraet: ersterOffener(f).bild || f.wappen || "", vertreter: ersterOffener(f).name })));
   const auftraege = $derived(
     zeilen(k, "plaetze").flatMap((p, i) => {
       const f = fraktionen.find((x) => x.id === p.fraktion);
@@ -85,6 +86,7 @@
     { wert: "dateien", anzeige: "Dateien" },
     { wert: "quests", anzeige: "Quests" },
     { wert: "blogs", anzeige: "Blogs" },
+    { wert: "karte", anzeige: "Karte" },
   ];
   /** Punkte stehen im Feld Zeile für Zeile. Unveränderte behalten ihre Kennung. */
   const punkte = (t: Kampagnentag, text: string) => {
@@ -141,6 +143,7 @@
           <Reihenknoepfe liste={tore.map((x) => x.id)} eintrag={t.id} name={t.titel ?? ""} onvor={(v) => setze((x) => ({ ...x, tore: reihe(x.tore ?? [], t.id, v ?? null) }), "Zugang verschoben")} /></div>
         <Schreibfeld einzeilig beschriftung="Satz darunter, freiwillig. Leer schreibt die App ihn selbst." text={t.text ?? ""} onfertig={(x) => tor(t.id, { text: x.trim() })} />
         {#if t.art === "werkzeug" && !werkzeuge.some((w) => w.id === t.ziel)}<p class="leise">Spieler sehen dieses Werkzeug nicht, also auch den Zugang nicht.</p>{/if}
+        {#if t.art === "karte" && !k.karten?.[0]?.offen}<p class="leise">{k.karten?.length ? "Die Karte ist noch verdeckt." : "Diese Kampagne hat noch keine Karte."} Solange sehen die Spieler auch diesen Zugang nicht.</p>{/if}
         {#if s.bild}
           <div class="zeile">
             <Knopf onclick={() => (setzt = { id: t.id, was: "punkt" })}>{t.x || t.y ? "Punkt versetzen" : "Auf das Bild legen"}</Knopf>

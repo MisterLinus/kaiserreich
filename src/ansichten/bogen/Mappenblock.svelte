@@ -2,23 +2,19 @@
   // Die Ordner eines Charakters (0.6.5): links Ordner und Einträge, rechts
   // der geöffnete. Was die Spielleitung hineinlegt, kann ein Spieler nur lesen.
   import { untrack } from "svelte";
-  import Auswahl from "../../design/Auswahl.svelte";
-  import Hinweis from "../../design/Hinweis.svelte";
   import Knopf from "../../design/Knopf.svelte";
-  import Schalter from "../../design/Schalter.svelte";
   import Zeichen from "../../design/Zeichen.svelte";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import { bogenliste } from "../../lib/bogenliste.svelte";
   import { bogenordner } from "../../lib/bogenordner.svelte";
-  import { fehlertext, ladeArtikelansicht, liesBogen, speichereBogen, type Bogenseite, type Kurz } from "../../lib/kern";
-  import { aendereSeite, ARTNAME, ARTZEICHEN, artikelzeile, benenneMappe, eigenerArtikel, felderVon, HILFE, inhalt, istNeu, legeMappeAn, legeSeiteAn, loeseMappeAuf, mappen, merkeGesehen, neueSeite, nimmSeite, reihe, setzeEigenen, SPIELLEITUNG, uebergib, VORLAGEN, type Vorlage } from "../../lib/mappen";
+  import { ladeArtikelansicht, type Bogenseite, type Kurz } from "../../lib/kern";
+  import { ARTZEICHEN, artikelzeile, benenneMappe, inhalt, istNeu, legeMappeAn, legeSeiteAn, loeseMappeAuf, mappen, merkeGesehen, neueSeite, reihe, SPIELLEITUNG, VORLAGEN, type Vorlage } from "../../lib/mappen";
   import { seitenblick, zerlegeZiel } from "../../lib/seitenblick.svelte";
   import { neueZeile } from "../../lib/bogen";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Artikelwahl from "../Artikelwahl.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
-  import Fenster from "./Fenster.svelte";
-  import Langtext from "./Langtext.svelte";
+  import Ordnereintrag from "./Ordnereintrag.svelte";
   import Schreibfeld from "./Schreibfeld.svelte";
 
   let { blatt, kampagne = false }: { blatt: Pick<Bogenblatt, "id" | "bogen" | "aendere">; /** Die Notizen einer Kampagne: Dort gibt es keinen Spieler und keinen eigenen Artikel (0.6.8). */ kampagne?: boolean } = $props();
@@ -34,16 +30,10 @@
   const mappe = $derived(alle.some((m) => m.id === bogenordner.mappe[id]) ? bogenordner.mappe[id] : alle[0].id);
   const eintraege = $derived(inhalt(b, mappe));
   const seite = $derived((b.seiten ?? []).find((s) => s.id === bogenordner.seite[id]) ?? null);
-  /** Nur lesen: Schriftstücke und Notizen der Spielleitung. */
-  const fest = $derived(!leitung && !!seite && (seite.von === SPIELLEITUNG || seite.art === "schriftstueck"));
   let stand = $state(0);
   const neu = (s: Bogenseite) => (void stand, istNeu(b, s, leitung));
   let anpinnen = $state(false);
   let umbenennen = $state(false);
-  let weitergeben = $state(false);
-  let an = $state<string[]>([]);
-  let laeuft = $state(false);
-  let gewartet = $state<string | null>(null);
 
   $effect(() => {
     void stand;
@@ -90,11 +80,6 @@
     if (!(await blatt.aendere((x) => legeSeiteAn(x, s), `„${a.titel}“ angepinnt`))) return;
     bogenordner.seite[id] = s.id;
   }
-  const aendere = (neu: Partial<Bogenseite>, was: string) => blatt.aendere((x) => aendereSeite(x, seite!.id, neu), was);
-  function weg(s: Bogenseite) {
-    bogenordner.seite[id] = null;
-    void blatt.aendere((x) => nimmSeite(x, s.id), `„${s.titel}“ gelöscht`).then((ok) => ok && z.melde(`„${s.titel}“ ist gelöscht. Strg+Z holt es zurück.`));
-  }
 
   // Der Titel eines Artikels kann sich ändern, und den Artikel kann es nicht mehr geben.
   let ziele = $state<Record<string, { titel: string } | null>>({});
@@ -108,27 +93,6 @@
     });
   });
   const titel = (s: Bogenseite) => (s.art === "artikel" && s.ziel ? ziele[s.ziel]?.titel : "") || s.titel || "Ohne Titel";
-
-  const andere = $derived((bogenliste.karten ?? []).filter((k) => k.id !== id && !k.problem));
-  async function gibWeiter() {
-    if (!seite) return;
-    laeuft = true;
-    gewartet = null;
-    const ordner = mappen(b).find((m) => m.id === seite.mappe)?.titel ?? "";
-    let n = 0;
-    try {
-      for (const k of an) {
-        const alt = (await liesBogen(k)).bogen;
-        await speichereBogen(alt, uebergib(alt, seite, ordner));
-        n++;
-      }
-      weitergeben = false;
-      z.melde(n === 1 ? "Ein weiterer Charakter hat es jetzt auch." : `${n} weitere Charaktere haben es jetzt auch.`);
-    } catch (e) {
-      gewartet = `Bei ${n} von ${an.length} hat es geklappt, dann nicht mehr: ${fehlertext(e)}`;
-    }
-    laeuft = false;
-  }
 </script>
 
 {#if fremd}
@@ -179,64 +143,11 @@
       <p class="leise">Wähle links etwas aus, oder leg etwas Neues an.</p>
     {:else}
       {#key seite.id}
-        {@const s = seite}
-        <p class="leise art">{ARTNAME[s.art ?? ""] ?? "Text"}{s.von === SPIELLEITUNG ? " von der Spielleitung" : ""}</p>
-        {#if s.art === "artikel"}
-          <h3>{titel(s)}</h3>
-          {#if s.ziel && ziele[s.ziel] === null}
-            <Hinweis art="warnung" ruhig>Diesen Artikel gibt es im Wiki nicht mehr{leitung ? ", oder er liegt im Papierkorb" : ""}.</Hinweis>
-          {:else if s.ziel}
-            <div class="zeile"><Knopf art="haupt" onclick={() => seitenblick.zeige(s.ziel!)}>Lesen</Knopf></div>
-            {#if !kampagne && (leitung || s.von !== SPIELLEITUNG)}<Schalter beschriftung={`Das ist der Artikel über ${b.name || "diesen Charakter"}`} bind:an={() => eigenerArtikel(b)?.id === s.id, (x) => void blatt.aendere((y) => setzeEigenen(y, s.id, x), "Artikel des Charakters geändert")} />{/if}
-          {/if}
-          {#if leitung && fremd && s.verdeckt}<Hinweis art="warnung" ruhig>{wem} darf diesen Artikel noch nicht sehen und erfährt auch nicht, dass er hier liegt. Sobald du ihn im Wiki freigibst, erscheint er von selbst.</Hinweis>{/if}
-        {:else if fest}
-          <h3>{titel(s)}</h3>
-          {#each felderVon(s).filter(([, w]) => w) as [n, w] (n)}<p><strong>{n}:</strong> {w}</p>{/each}
-          <Langtext fest text={s.text ?? ""} beschriftung={titel(s)} onfertig={async () => {}} />
-        {:else}
-          {#if s.art === "schriftstueck"}
-            <Schalter beschriftung="Noch geheim" bind:an={() => !!s.geheim, (x) => void aendere({ geheim: x }, x ? "Schriftstück zurückgenommen" : "Schriftstück übergeben")} />
-            <p class="leise klein">{s.geheim ? `${fremd ? wem : "Der Spieler"} weiß noch nichts davon. Schalte es aus, um das Schriftstück zu übergeben.` : "Übergeben. Der Spieler kann es lesen, aber nicht ändern."}</p>
-          {/if}
-          <Schreibfeld einzeilig beschriftung={s.felder && "Volk" in s.felder ? "Name" : "Titel"} text={s.titel ?? ""} onfertig={(t) => aendere({ titel: t.trim() }, "Titel geändert")} />
-          {#if felderVon(s).length}
-            <div class="felder">
-              {#each felderVon(s) as [n, w] (n)}<Schreibfeld einzeilig beschriftung={n} platzhalter={HILFE[n] ?? ""} text={w} onfertig={(t) => blatt.aendere((x) => aendereSeite(x, s.id, { felder: { ...x.seiten?.find((y) => y.id === s.id)?.felder, [n]: t.trim() } }), `${n} geändert`)} />{/each}
-            </div>
-          {/if}
-          {#if s.felder && "Volk" in s.felder && welt}
-            <div class="zeile">
-              {#if s.ziel}<Knopf onclick={() => seitenblick.zeige(s.ziel!)}>Artikel im Wiki lesen</Knopf><Knopf art="still" onclick={() => aendere({ ziel: "" }, "Verweis gelöst")}>Verweis lösen</Knopf>
-              {:else}<Artikelwahl bereich={welt} beschriftung="Artikel im Wiki dazu" platzhalter="Artikel im Wiki dazu …" onwahl={(a) => aendere({ ziel: `${welt}/${a.kennung}` }, "Artikel verbunden")} />{/if}
-            </div>
-          {/if}
-          <Langtext text={s.text ?? ""} beschriftung={`Text: ${titel(s)}`} onfertig={(t) => blatt.aendere((x) => aendereSeite(x, s.id, { text: t }), `„${titel(s)}“ geändert`)} />
-        {/if}
-        {#if !fest || s.art === "artikel"}
-          {#if !(s.art === "artikel" && !leitung && s.von === SPIELLEITUNG)}
-            <div class="zeile fuss">
-              <Auswahl nebenbei beschriftung="Ordner" moeglichkeiten={[{ wert: "", anzeige: "Ohne Ordner" }, ...mappen(b).map((m) => ({ wert: m.id, anzeige: m.titel || "Ohne Namen" }))]} bind:wert={() => (mappen(b).some((m) => m.id === s.mappe) ? s.mappe! : ""), (m) => { void aendere({ mappe: m }, "In anderen Ordner gelegt"); bogenordner.mappe[id] = m; }} />
-              {#if leitung && andere.length}<Knopf onclick={() => ((an = []), (weitergeben = true))}>An weitere Charaktere geben</Knopf>{/if}
-              <Knopf art="still" onclick={() => weg(s)}>Löschen</Knopf>
-            </div>
-          {/if}
-        {/if}
+        <Ordnereintrag {blatt} {seite} {kampagne} titel={titel(seite)} fehlt={!!seite.ziel && ziele[seite.ziel] === null} onweg={() => (bogenordner.seite[id] = null)} onmappe={(m) => (bogenordner.mappe[id] = m)} />
       {/key}
     {/if}
   </section>
 </div>
-{#if weitergeben && seite}
-  <Fenster titel={`„${titel(seite)}“ weitergeben`} onschliessen={() => (weitergeben = false)}>
-    {#if gewartet}<Hinweis art="fehler">{gewartet}</Hinweis>{/if}
-    <p>Jeder bekommt eine eigene Abschrift{seite.geheim ? ", die ebenfalls noch geheim ist" : ""}. Spätere Änderungen gelten nur hier.</p>
-    {#each andere as k (k.id)}<label class="wahl"><input type="checkbox" value={k.id} bind:group={an} /> {k.name || "Ohne Namen"} <span class="leise">{bogenliste.besitzername(k.besitzer ?? "")}</span></label>{/each}
-    {#snippet fuss()}
-      <Knopf art="haupt" disabled={!an.length || laeuft} onclick={gibWeiter}>Weitergeben</Knopf>
-      <Knopf art="still" onclick={() => (weitergeben = false)}>Abbrechen</Knopf>
-    {/snippet}
-  </Fenster>
-{/if}
 
 <style>
   .satz {
@@ -260,12 +171,8 @@
     gap: var(--abstand-2);
     min-width: 0;
   }
-  .offen h3,
   .offen p {
     margin: 0;
-  }
-  .art {
-    font-size: var(--text-klein);
   }
   .mappen,
   .zeile,
@@ -275,14 +182,8 @@
     align-items: center;
     gap: var(--abstand-1);
   }
-  .neu,
-  .fuss {
+  .neu {
     margin-top: var(--abstand-2);
-  }
-  .felder {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9em, 1fr));
-    gap: var(--abstand-2);
   }
   .mappe,
   .eintrag {
@@ -336,11 +237,5 @@
   .marke {
     color: var(--text-leise);
     font-size: var(--text-klein);
-  }
-  .wahl {
-    display: flex;
-    align-items: center;
-    gap: var(--abstand-2);
-    min-height: var(--ziel);
   }
 </style>

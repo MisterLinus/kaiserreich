@@ -29,6 +29,11 @@
   --baummuster-staerke: 1;
   --hintergrund-staerke: 0.35;
   /* Die Sternkarte (0.6.12) ist immer ein Nachthimmel, in hellen wie in dunklen Stilen. */
+  /* Auf der Landkarte: Das Bild bleibt in Hell und Dunkel dasselbe, die Schrift darauf also auch. */
+  --karte-grund: light-dark(oklch(0.88 0.03 85), oklch(0.2 0.02 70));
+  --karte-schrift: oklch(0.22 0.04 50);
+  --karte-saum: oklch(0.97 0.02 90);
+  --karte-frei: oklch(0.65 0.01 80);
   --stern-grund: oklch(0.13 0.03 265);
   --stern: oklch(0.92 0.03 95);
   --stern-feuer: oklch(0.87 0.15 82);

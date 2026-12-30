@@ -3,7 +3,7 @@
   // bekommen mehr Breite als die übrigen.
   import { setContext, untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import { VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, AKTEN, KAMPAGNEN, SPIELER, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
+  import { VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, leseNotizseite, AKTEN, KAMPAGNEN, SPIELER, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import Artikelseite from "./Artikelseite.svelte";
@@ -51,6 +51,7 @@
   import Tischseite from "./Tischseite.svelte";
   import Spielerregeln from "./Spielerregeln.svelte";
   import Regelstandhinweis from "../ansichten/bogen/Regelstandhinweis.svelte";
+  import Notizseite from "./Notizseite.svelte";
   import Bogenassistent from "./Bogenassistent.svelte";
   import Start from "./Start.svelte";
   import Updateseite from "./Updateseite.svelte";
@@ -66,6 +67,7 @@
   const z = holeZustand();
   const wiki = $derived(leseWikiseite(seite));
   const bogen = $derived(leseBogenseite(seite));
+  const notiz = $derived(leseNotizseite(seite));
   const kampagne = $derived(leseKampagnenseite(seite));
   const weltseite = $derived(leseWeltseite(seite));
   const tisch = $derived(leseTischseite(seite));
@@ -93,7 +95,7 @@
     <Updateseite />
   {:else if istPenPaper(seite) && z.darfPenPaper && (z.darfRegeln || !istRegelseite(seite))}
     {#if z.darfRegeln}<Regelstandhinweis {seite} />{/if}
-    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === VERGLEICH}<Vergleichsseite />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if seite === KAMPAGNEN}<Kampagnen />{:else if seite === SPIELER}<Spielerseite />{:else if seite === AKTEN}<Akten />{:else if weltseite}{#key seite}{#if weltseite.art === "profil"}<Profilseite konto={weltseite.id} />{:else if weltseite.art === "friedhof"}<Friedhofseite konto={weltseite.id} />{:else if weltseite.art === "gedenken"}<Gedenkseite konto={weltseite.id} grab={weltseite.fassung} />{:else}<Festseite bogen={weltseite.id} fassung={weltseite.fassung} datei={weltseite.datei} />{/if}{/key}{:else if kampagne}{#key kampagne}<Kampagnenseite id={kampagne} />{/key}{:else if tisch && z.darfRegeln}{#key seite}<Tischseite kampagne={tisch.kampagne} sitzung={tisch.id} />{/key}{:else if blog}{#key seite}<Blogseite kampagne={blog.kampagne} blog={blog.id} />{/key}{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
+    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === VERGLEICH}<Vergleichsseite />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if seite === KAMPAGNEN}<Kampagnen />{:else if seite === SPIELER}<Spielerseite />{:else if seite === AKTEN}<Akten />{:else if weltseite}{#key seite}{#if weltseite.art === "profil"}<Profilseite konto={weltseite.id} />{:else if weltseite.art === "friedhof"}<Friedhofseite konto={weltseite.id} />{:else if weltseite.art === "gedenken"}<Gedenkseite konto={weltseite.id} grab={weltseite.fassung} />{:else}<Festseite bogen={weltseite.id} fassung={weltseite.fassung} datei={weltseite.datei} />{/if}{/key}{:else if kampagne}{#key kampagne}<Kampagnenseite id={kampagne} />{/key}{:else if tisch && z.darfRegeln}{#key seite}<Tischseite kampagne={tisch.kampagne} sitzung={tisch.id} />{/key}{:else if blog}{#key seite}<Blogseite kampagne={blog.kampagne} blog={blog.id} />{/key}{:else if notiz}{#key seite}<Notizseite bogen={notiz.bogen} notiz={notiz.notiz} />{/key}{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
   {:else if seite === TESTANSICHT}
     <Testansicht />
   {:else if seite === GROSSE_LESEECKE}

@@ -2,8 +2,10 @@
   // Zauber, eigene Kampfkünste und Buffs am Bogen (0.6.3).
   import Knopf from "../../design/Knopf.svelte";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { ARTWORT, elementwort, vollstaendig, type Faehigkeitsart } from "../../lib/faehigkeit";
-  import type { Bogenfaehigkeit } from "../../lib/kern";
+  import Hinweis from "../../design/Hinweis.svelte";
+  import { alsRegel, ARTWORT, elementwort, fehltFuerListe, gleicherName, nurVerweis, setzeFaehigkeit, vollstaendig, type Faehigkeitsart } from "../../lib/faehigkeit";
+  import { fehlertext, teileZauber, type Bogenfaehigkeit } from "../../lib/kern";
+  import { holeZustand } from "../../lib/zustand.svelte";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { aktionsart, begrenzt, nameVon, zahl } from "../../lib/regelwerk";
   import Faehigkeitsfenster from "./Faehigkeitsfenster.svelte";
@@ -13,8 +15,27 @@
   const alle = $derived((blatt.bogen?.faehigkeiten ?? []).filter((f) => arten.includes(f.art as Faehigkeitsart)).map((f) => ({ f, voll: vollstaendig(f, buch.finde) })));
   const gruppen = $derived(arten.map((a) => ({ art: a, zeilen: alle.filter((x) => x.f.art === a) })).filter((g) => g.zeilen.length));
   const sammlung = $derived(buch.eintraege.some((e) => e.liste === "zauber"));
-  let offen = $state<{ art: Faehigkeitsart; zeile: Bogenfaehigkeit | null } | null>(null);
+  let offen = $state<{ art: Faehigkeitsart; zeile: Bogenfaehigkeit | null; aufnehmen?: boolean } | null>(null);
   let sucht = $state(false);
+  const z = holeZustand();
+  let laeuft = $state("");
+  let fehler = $state<string | null>(null);
+  /** Legt einen eigenen Zauber in die Zauberliste (0.6.19), zuerst nicht öffentlich. Danach verweist der
+      Bogen auf sie. Fehlt etwas oder gibt es den Namen schon, klärt das Fenster es. */
+  async function nimmAuf(f: Bogenfaehigkeit) {
+    if (fehltFuerListe(f, buch.finde).length || gleicherName(buch.stand?.eintraege ?? [], f.name ?? "")) return void (offen = { art: "zauber", zeile: f, aufnehmen: true });
+    laeuft = f.id;
+    fehler = null;
+    try {
+      const e = { ...alsRegel(f, buch.finde), oeffentlich: false };
+      await teileZauber($state.snapshot(e) as typeof e);
+      if (await blatt.aendere((b) => setzeFaehigkeit(b, nurVerweis(f, e.id)), `Zauber „${e.name}“ in die Zauberliste aufgenommen`)) z.melde(`„${e.name}“ steht jetzt in der Zauberliste.`);
+      else fehler = blatt.fehler;
+    } catch (e) {
+      fehler = fehlertext(e);
+    }
+    laeuft = "";
+  }
   // Die Kosten, wie sie für diesen Charakter gelten.
   const preis = (id: string) => blatt.offen?.kampf.aktionen.find((a) => a.id === id)?.kosten.filter((k) => k.menge).map((k) => `${k.menge} ${k.name}`).join(" und ");
   const satz = (f: Bogenfaehigkeit) =>
@@ -31,6 +52,9 @@
           <span class="satz">{satz(voll)}</span>
           {#if voll.text}<span class="text">{voll.text}</span>{/if}
         </button>
+        {#if g.art === "zauber" && !f.vorlage && z.darfRegeln}
+          <Knopf art="still" disabled={!!laeuft} aria-label={`„${voll.name}“ in die Zauberliste aufnehmen`} onclick={() => nimmAuf(f)}>In die Zauberliste aufnehmen</Knopf>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -41,8 +65,9 @@
   {#each neu as a (a)}<Knopf onclick={() => (offen = { art: a, zeile: null })}>{{ zauber: "Zauber eintragen", kampfkunst: "Eigene Kampfkunst eintragen", buff: "Buff eintragen", eigen: "Fähigkeit eintragen" }[a]}</Knopf>{/each}
   {#if neu.includes("zauber") && sammlung}<Knopf onclick={() => (sucht = true)}>Aus der Sammlung nehmen</Knopf>{/if}
 </div>
+{#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 {#if sucht}<Zauberwahl {blatt} onschliessen={() => (sucht = false)} />{/if}
-{#if offen}<Faehigkeitsfenster {blatt} art={offen.art} zeile={offen.zeile} onschliessen={() => (offen = null)} />{/if}
+{#if offen}<Faehigkeitsfenster {blatt} art={offen.art} zeile={offen.zeile} aufnehmen={offen.aufnehmen} onschliessen={() => (offen = null)} />{/if}
 
 <style>
   h4 {

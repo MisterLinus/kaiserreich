@@ -335,9 +335,21 @@ fn regeln_mit(r: &Regelwerk, seine: &[Bogen], frei: &BTreeSet<String>, sieht: &d
     // Bringt das Gegebene einen eigenen Vorrat mit, gehört der dazu (0.6.7).
     let mit: Vec<String> = r.eintraege.iter().filter(|e| gegeben.contains(&e.id)).flat_map(|e| &e.wirkungen).filter(|w| r.eintrag(&w.ziel).is_some_and(|z| z.liste == "vorrat")).map(|w| w.ziel.clone()).collect();
     gegeben.extend(mit);
+    // Was ein Volk von selbst mitbringt, braucht auch der Spieler zum Rechnen
+    // (0.6.21), aber nur, wenn er das Volk kennen darf.
+    let gebracht: Vec<String> = seine
+        .iter()
+        .flat_map(|b| crate::rechner::gebracht(r, b))
+        .filter(|(_, von)| r.eintrag(von).is_some_and(|v| v.ist_offen() || !v.verdeckt && gegeben.contains(von)))
+        .map(|(id, _)| id)
+        .collect();
+    gegeben.extend(gebracht);
     let mut neu = Regelwerk { eintraege: vec![], verlauf: vec![], ersetzt: vec![], buch: BTreeMap::new(), ..r.clone() };
     neu.verlauf = r.fassung().map(|f| crate::regelwerk::Fassung { notiz: String::new(), ..f.clone() }).into_iter().collect();
-    let sichtbar = |e: &&crate::regelwerk::Eintrag| !e.verdeckt && (e.ist_offen() || gegeben.contains(&e.id));
+    // Was nur zu einem Volk gehört, das er nicht kennt, kennt er auch nicht (0.6.19).
+    let fremd: BTreeSet<&str> = r.eintraege.iter().filter(|e| e.liste == "volk" && !(e.ist_offen() || !e.verdeckt && gegeben.contains(&e.id))).map(|e| e.id.as_str()).collect();
+    let gehoert_fremden = |e: &crate::regelwerk::Eintrag| !e.bezug.is_empty() && e.bezug.iter().all(|b| fremd.contains(b.as_str()));
+    let sichtbar = |e: &&crate::regelwerk::Eintrag| !e.verdeckt && (e.ist_offen() && !gehoert_fremden(e) || gegeben.contains(&e.id));
     let da: BTreeSet<&str> = r.eintraege.iter().filter(sichtbar).map(|e| e.id.as_str()).collect();
     for e in r.eintraege.iter().filter(sichtbar) {
         let mut w = serde_json::to_value(e).expect("immer schreibbar");
@@ -345,7 +357,11 @@ fn regeln_mit(r: &Regelwerk, seine: &[Bogen], frei: &BTreeSet<String>, sieht: &d
         let mut e: crate::regelwerk::Eintrag = serde_json::from_value(w).expect("eben geschrieben");
         // Notizen für die Pflege der Regeln, nicht für Spieler.
         (e.gegenlesen, e.offen) = (false, vec![]);
+        // Was diese App nicht kennt, kann sie auch nicht prüfen (0.6.21).
+        e.weitere = Default::default();
         e.schliesst_aus.retain(|id| da.contains(id.as_str()));
+        e.bezug.retain(|id| !fremd.contains(id.as_str()));
+        e.ohne_fremde(&|id| r.eintrag(id).is_some() && !da.contains(id));
         // Einen Artikel, den er nicht sieht, nennt ihm niemand.
         if !e.artikel.is_empty() && !sieht(&e.artikel) {
             e.artikel.clear();
@@ -458,7 +474,8 @@ fn paket(daten: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, tod
     }
     let seine: Vec<Bogen> = Bogenordner::neu(daten)?.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.besitzer == konto.als_str()).collect();
     let kampagnen = Kampagnenordner::neu(daten)?.sichten(konto.als_str(), &r, sieht)?;
-    let frei = kampagnen.iter().flat_map(|k| k.freigaben.iter().cloned()).collect();
+    let mut frei: BTreeSet<String> = kampagnen.iter().flat_map(|k| k.freigaben.iter().cloned()).collect();
+    frei.extend(kampagnen.iter().flat_map(|k| kampagne::bringt_mit(k, &r, &seine)));
     let mut soll = regeln_mit(&r, &seine, &frei, sieht);
     kampagne::lege_bei(&mut soll, &kampagnen);
     // Friedhöfe und Profile aller Spieler, wie er sie sehen darf (0.6.13).

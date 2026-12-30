@@ -5,7 +5,7 @@ import { liegengeblieben } from "./schreibstand.svelte";
 import { getContext, setContext } from "svelte";
 import { bewegungVon, kompaktgrad, naechsteGroesse, wendeAussehenAn } from "../design/aussehen";
 import { ungespeichert } from "./ungespeichert.svelte";
-import { Arbeitsflaeche } from "./arbeitsflaeche.svelte";
+import { Arbeitsflaeche, seiteAus } from "./arbeitsflaeche.svelte";
 import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GROSSE_LESEECKE, istPenPaper, CHARAKTERE, START } from "./seiten";
 import { artikelseite, bearbeitungsseite, bereichDerSeite, leseWikiseite, kategorieseite, ladeUebersicht, leseeckenseite, uebersichten, vergissWikistand } from "./wiki.svelte";
 import { dieseAnmeldung, neueAnmelderunde } from "./anmelderunde";
@@ -1497,7 +1497,7 @@ export class Zustand {
     const da = f.bereiche.findIndex((b) => b.tabs.some((t) => t.nr === this.#vorPenPaper && !istPenPaper(t.seite)));
     if (da >= 0) return f.waehle(da, this.#vorPenPaper!);
     const tab = f.aktiverTab();
-    const eigene = [...tab.zurueck].reverse().find((s) => !istPenPaper(s));
+    const eigene = [...tab.zurueck].reverse().map(seiteAus).find((s) => !istPenPaper(s));
     if (eigene) return f.zeige(eigene);
     const andere = f.bereiche[f.fokus]?.tabs.filter((t) => !istPenPaper(t.seite)).at(-1);
     if (andere) f.waehle(f.fokus, andere.nr);

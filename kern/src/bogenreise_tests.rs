@@ -787,6 +787,39 @@ mod angriff {
         assert_eq!(neu.wurfbuch.iter().map(|w| w.zahl).collect::<Vec<_>>(), [2, 3]);
     }
 
+    /// 0.6.19: Ein Volk, das niemand frei wählen darf, erfährt nur, wem es gegeben wird.
+    #[test]
+    fn d06_ein_verborgenes_volk_kennt_nur_wer_es_hat() {
+        let (d, sl, sp) = paar();
+        // Jeder Spieler hat beim Dienst sein eigenes Fach.
+        let fach = Dienst::default();
+        let andere = Geraet::neu("geraetsp2", false);
+        let volk = serde_json::from_value(serde_json::json!({ "id": "volk-x", "liste": "volk", "name": W, "nicht_waehlbar": true, "wirkungen": [{ "ziel": "deckel:g2", "art": "setzt", "wert": 25 }] })).unwrap();
+        let offen = Eintrag { id: "volk-o".into(), liste: "volk".into(), name: "Wiesenvolk".into(), ..Default::default() };
+        let g2 = Eintrag { id: "g2".into(), liste: "grundwert".into(), name: "Schwung".into(), ..Default::default() };
+        let kunst = |id: &str, bezug: &[&str]| Eintrag { id: id.into(), liste: "kampfkunst".into(), name: id.into(), bezug: bezug.iter().map(|b| b.to_string()).collect(), ..Default::default() };
+        regel(&sl, vec![g2, volk, offen, kunst("kunst-seine", &["volk-x"]), kunst("kunst-beide", &["volk-x", "volk-o"])]);
+        let id = sl.lege_an("Tinka", KONTO);
+        sl.lege_an("Bruno", ANDERES);
+        ruhig(&d, &[&sl, &sp]);
+        for g in [&sl, &andere] {
+            g.gleiche_konto_ab(&fach, ANDERES).unwrap();
+        }
+        let da = |g: &Geraet| Regelordner::neu(&g.daten).unwrap().lies().unwrap().eintraege.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(da(&sp), ["g2", "volk-o", "kunst-beide"]);
+        assert!(!sichtbar(&d, &sp).contains(W), "LECK");
+        assert!(!sichtbar(&d, &sp).contains("volk-x"), "LECK: die Kennung");
+        sl.aendere(&id, |b| b.wahl = vec![Wahl { id: "volk-volk-x".into(), art: "volk".into(), vorlage: "volk-x".into(), von_hand: true, ..Default::default() }]);
+        ruhig(&d, &[&sl, &sp]);
+        for g in [&sl, &andere] {
+            g.gleiche_konto_ab(&fach, ANDERES).unwrap();
+        }
+        assert_eq!(da(&sp), ["g2", "volk-x", "volk-o", "kunst-seine", "kunst-beide"], "mit Freigabe sieht er es");
+        assert_eq!(da(&andere), ["g2", "volk-o", "kunst-beide"]);
+        assert!(!sichtbar(&Dienst::default(), &andere).contains(W), "LECK beim anderen Spieler");
+        assert!(!sichtbar(&Dienst::default(), &andere).contains("volk-x"), "LECK: die Kennung beim anderen Spieler");
+    }
+
     #[test]
     fn d05_zauber_sieht_nur_wer_darf() {
         let (d, sl, sp) = paar();
@@ -1033,4 +1066,33 @@ fn angriff_wegwerfen_und_neu_hochladen_belebt_niemanden() {
     mein.schreibe(id.als_str(), fassung(&d), Some(&daten)).unwrap().unwrap();
     sl.gleiche_konto_ab(&d, KONTO).unwrap();
     assert!(!sl.hat(&id) || sl.ordner().lies(&id).unwrap().zustand == "gefallen", "der Spieler hat den Stand zurückgesetzt");
+}
+
+#[test]
+fn was_ein_volk_mitbringt_reist_mit_und_fremdes_wird_nicht_genannt() {
+    use crate::bogen::Wahl;
+    let mut r = crate::regelwerk::tests::garten();
+    let v1 = r.eintraege.iter_mut().find(|e| e.id == "v1").unwrap();
+    v1.bedingt = serde_json::from_value(serde_json::json!([{ "bei": "immer", "wirkungen": [{ "ziel": "bringt:weg-a", "art": "hat", "nur": ["k1"] }, { "ziel": "bringt:weg-b", "art": "hat", "nur": ["k2"] }] }])).unwrap();
+    r.eintraege.iter_mut().find(|e| e.id == "v2").unwrap().nicht_waehlbar = true;
+    r.eintraege.extend(serde_json::from_value::<Vec<crate::regelwerk::Eintrag>>(serde_json::json!([
+        { "id": "weg-a", "liste": "eigenschaft", "name": "Weg des Beets", "nicht_waehlbar": true },
+        { "id": "weg-b", "liste": "eigenschaft", "name": "Weg des Seils", "nicht_waehlbar": true },
+        { "id": "s-wind", "liste": "skill", "name": "Offen", "wirkungen": [{ "ziel": "wahl:kampfkunst", "art": "plus", "wert": 1, "nur": ["v2"] }, { "ziel": "saft", "art": "plus", "wert": 1 }] }
+    ])).unwrap());
+    let mut b = Bogen::neu("Rosa");
+    b.wahl = [("volk", "v1"), ("unterklasse", "u1")].map(|(art, id)| Wahl { id: id.into(), art: art.into(), vorlage: id.into(), ..Default::default() }).into();
+    let seine = regeln_fuer(&r, std::slice::from_ref(&b), &|_| true);
+    assert!(seine.eintrag("weg-a").is_some() && seine.eintrag("weg-b").is_none());
+    let text = serde_json::to_string(&seine).unwrap();
+    assert!(!text.contains("weg-b") && !text.contains("v2"), "Kennungen, die er nicht kennt");
+    assert_eq!(seine.eintrag("s-wind").unwrap().wirkungen.len(), 1);
+    // Aus einem Vorrat, den er nicht kennt, füllt sich für ihn nichts, und Unbekanntes reist nicht mit.
+    let mut s = r.clone();
+    s.eintraege.extend(serde_json::from_value::<Vec<crate::regelwerk::Eintrag>>(serde_json::json!([{ "id": "tief", "liste": "vorrat", "name": "Tiefe", "verdeckt": true }, { "id": "fass", "liste": "vorrat", "name": "Fass", "fuellt_aus": "tief", "spaeter": "GEHEIM" }])).unwrap());
+    let text = serde_json::to_string(&regeln_fuer(&s, std::slice::from_ref(&b), &|_| true)).unwrap();
+    assert!(text.contains("\"fass\"") && !text.contains("tief") && !text.contains("GEHEIM"));
+    // Ein Volk, das er nicht kennen darf, öffnet ihm auch so nichts.
+    r.eintraege.iter_mut().find(|e| e.id == "v1").unwrap().nicht_waehlbar = true;
+    assert!(regeln_fuer(&r, &[b], &|_| true).eintrag("weg-a").is_none());
 }

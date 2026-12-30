@@ -4,6 +4,7 @@
   // Finger ziehen: an eine andere Stelle, in die andere Hälfte oder aus dem
   // Fenster heraus, wodurch ein eigenes Fenster entsteht.
   import Zeichen from "../design/Zeichen.svelte";
+  import { seiteAus } from "../lib/arbeitsflaeche.svelte";
   import { seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -84,7 +85,7 @@
       <button
         type="button"
         aria-label="Eine Seite zurück"
-        title={tipp("tab.zurueck", aktiv.zurueck.length ? `Zurück zu „${seitentitel(aktiv.zurueck[aktiv.zurueck.length - 1], z.bereiche, z.mitKi)}“` : "Eine Seite zurück")}
+        title={tipp("tab.zurueck", aktiv.zurueck.length ? `Zurück zu „${seitentitel(seiteAus(aktiv.zurueck[aktiv.zurueck.length - 1]), z.bereiche, z.mitKi)}“` : "Eine Seite zurück")}
         disabled={aktiv.zurueck.length === 0}
         onclick={() => f.blaettere(-1, index)}
       >
@@ -93,7 +94,7 @@
       <button
         type="button"
         aria-label="Eine Seite vor"
-        title={tipp("tab.vor", aktiv.vor.length ? `Vor zu „${seitentitel(aktiv.vor[aktiv.vor.length - 1], z.bereiche, z.mitKi)}“` : "Eine Seite vor")}
+        title={tipp("tab.vor", aktiv.vor.length ? `Vor zu „${seitentitel(seiteAus(aktiv.vor[aktiv.vor.length - 1]), z.bereiche, z.mitKi)}“` : "Eine Seite vor")}
         disabled={aktiv.vor.length === 0}
         onclick={() => f.blaettere(1, index)}
       >

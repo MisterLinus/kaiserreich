@@ -8,7 +8,7 @@
   import Knopf from "../../design/Knopf.svelte";
   import Textfeld from "../../design/Textfeld.svelte";
   import { eigeneZeile, hoechstesLevel, leereWahl, letztesLevel, steigeAb, steigeAuf, type Aufstiegswahl } from "../../lib/aufstieg";
-  import { doppeltFrei, freiname, gewaehlt, neueZeile, probenzeile, prozent, verdraengt, waehlbareKampfkuenste, waehlbareSkills, wahltitel, wuerfle, zurWahl } from "../../lib/bogen";
+  import { doppeltFrei, erlaubtAus, freiname, gewaehlt, grenzensatz, grenzeVoll, neueZeile, probenzeile, prozent, verdraengt, vertraegtSich, waehlbareKampfkuenste, waehlbareSkills, wahltitel, wuerfle, zurWahl } from "../../lib/bogen";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import { fehlertext, rechneAufstieg, type Aufstiegsangebot, type Rechnung, type Regeleintrag } from "../../lib/kern";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
@@ -18,6 +18,7 @@
   import { holeZustand } from "../../lib/zustand.svelte";
   import Fenster from "./Fenster.svelte";
   import Punktzahl from "./Punktzahl.svelte";
+  import Wurffeld from "./Wurffeld.svelte";
 
   let { blatt, onschliessen }: { blatt: Bogenblatt; onschliessen: () => void } = $props();
   const b = $derived(blatt.bogen!);
@@ -42,6 +43,8 @@
   let stellen = $state<Record<string, string[]>>({});
   let buffs = $state<{ id: string; name: string; text: string; ziel: string; zahl: string; zahlId: string }[]>([]);
   let wurf = $state("");
+  /** Würfe, die es bei jedem Aufstieg dazugibt (0.6.21). */
+  let levelwuerfe = $state<Record<string, number | null>>({});
   let stand = $state.raw<{ angebot: Aufstiegsangebot; rechnung: Rechnung } | null>(null);
   let fehler = $state<string | null>(null);
   let laeuft = $state(false);
@@ -50,7 +53,7 @@
   const VORSATZ: Record<string, string> = { punkte: "wahlpunkte:" };
   const schluessel = (x: { id: string; nur: string[] }) => [x.id, ...x.nur].join("|");
   const fertig = $derived.by<Aufstiegswahl>(() => {
-    const aus: Aufstiegswahl = { ...$state.snapshot(w), bonuswurf: wurf.trim() ? Math.round(Number(wurf)) || null : null, frei: [], neu: w.neu.filter((n) => n.art === "nebenunterklasse"), tausch: [], eigene: [], zahlen: [] };
+    const aus: Aufstiegswahl = { ...$state.snapshot(w), bonuswurf: wurf.trim() ? Math.round(Number(wurf)) || null : null, frei: [], neu: w.neu.filter((n) => n.art === "nebenunterklasse"), tausch: [], eigene: [], zahlen: [], wuerfe: Object.entries(levelwuerfe).flatMap(([wofuer, n]) => (n === null ? [] : [{ wofuer, ergebnis: n }])) };
     for (const x of stand?.angebot.wahlen ?? []) {
       const da = (stellen[schluessel(x)] ?? []).filter(Boolean);
       if (NEU.includes(x.id) || x.id.startsWith("nebenunterklasse")) aus.neu.push(...da.map((v) => ({ art: x.id, vorlage: v })));
@@ -95,20 +98,32 @@
     stellen = { ...stellen, [k]: Array.from(liste, (x) => x ?? "") };
   };
   const mitText = (e: Regeleintrag) => ({ wert: e.id, anzeige: [e.name, e.gruppe && gruppenname(e.gruppe, buch.finde)].filter(Boolean).join(" · ") });
-  function moeglich(x: Aufstiegsangebot["wahlen"][number]): Regeleintrag[] {
+  /** Eine Wahl kann auf bestimmte Einträge oder eine Gruppe beschränkt sein (0.6.19). */
+  const moeglich = (x: Aufstiegsangebot["wahlen"][number]): Regeleintrag[] => {
+    // Bei fremden Kampfkünsten sagt der Kern, welche es sind (0.6.21). Die gewählten fehlen dort.
+    if (x.id === "kampfkunst" && x.nur.length) return [...new Set([...(stellen[schluessel(x)] ?? []), ...(x.eintraege ?? [])])].flatMap((id) => regeln.find((e) => e.id === id) ?? []);
+    return alle(x).filter((e) => erlaubtAus(x.nur, e));
+  };
+  /** Zu viele von einer Art: Der Eintrag bleibt zu sehen, lässt sich aber nicht wählen (0.6.21). */
+  const mitGrenze = (art: string, frei: string[]) => (m: { wert: string; anzeige: string }) => {
+    const e = buch.finde(m.wert);
+    const grund = e && !frei.includes(m.wert) ? grenzeVoll(stand?.rechnung, art, e, frei.map((id) => buch.finde(id))) : null;
+    return grund ? { ...m, anzeige: `${m.anzeige} (${grund})`, zu: true } : m;
+  };
+  function alle(x: Aufstiegsangebot["wahlen"][number]): Regeleintrag[] {
     if (x.id === "skill") return waehlbareSkills(regeln, b, level).filter((e) => !gewaehlt(b, "skill").includes(e.id));
     if (x.id === "kampfkunst") return waehlbareKampfkuenste(regeln, danach).filter((e) => !gewaehlt(b, "kampfkunst").includes(e.id));
     if (x.id === "geuebt") return zurWahl(regeln, "waffe").filter((e) => !gewaehlt(b, "geuebt").includes(e.id));
     if (x.id === "element") return regeln.filter((e) => e.liste === "element");
     // Eine weitere Klasse aus der Leveltabelle der Kampagne (0.6.12): jede, die er noch nicht hat.
-    if (x.id.startsWith("nebenunterklasse")) return zurWahl(regeln, "unterklasse").filter((u) => !u.bezug?.some((k) => meineKlassen.has(k)));
+    if (x.id.startsWith("nebenunterklasse")) return zurWahl(regeln, "unterklasse").filter((u) => !u.bezug?.some((k) => meineKlassen.has(k)) && vertraegtSich(b, u, buch.finde));
     // Der Bonus eines Klassenpaars: nur Paare seiner eigenen Klassen, jeden einmal.
     if (x.id === "kombination1" || x.id === "kombination2") {
       const schon = new Set((b.aufstiege ?? []).flatMap((s) => s.gewaehlt ?? []).filter((g) => g.startsWith(`${x.id}:`)).map((g) => g.slice(x.id.length + 1)));
       return regeln.filter((e) => e.liste === "kombination" && e.bezug?.length === 2 && e.bezug.every((k) => meineKlassen.has(k)) && !schon.has(e.id));
     }
-    if (x.id === "vorteil") return regeln.filter((e) => e.liste === "probe" && (!x.nur.length || x.nur.includes(e.gruppe ?? "")));
-    if (x.id === "punkte") return regeln.filter((e) => e.liste === "probengruppe" && (!x.nur.length || x.nur.includes(e.id)));
+    if (x.id === "vorteil") return regeln.filter((e) => e.liste === "probe");
+    if (x.id === "punkte") return regeln.filter((e) => e.liste === "probengruppe");
     if (x.id === "kampfwert") return regeln.filter((e) => e.liste === "wert" && e.gruppe === "kampfwert");
     return regeln.filter((e) => e.liste === "grundwert");
   }
@@ -151,7 +166,7 @@
   }
   const setzePunkt = (id: string, n: number) => (w.punkte = { ...w.punkte, [id]: Math.max(0, n) });
   const punkt = (id: string, n: number) => setzePunkt(id, (w.punkte[id] ?? 0) + n);
-  const klassen = $derived(regeln.filter((e) => e.liste === "klasse").map((k) => ({ k, unter: zurWahl(regeln, "unterklasse").filter((u) => u.bezug?.includes(k.id) && !gewaehlt(b, "unterklasse").some((g) => buch.finde(g)?.bezug?.includes(k.id))) })).filter((x) => x.unter.length));
+  const klassen = $derived(regeln.filter((e) => e.liste === "klasse").map((k) => ({ k, unter: zurWahl(regeln, "unterklasse").filter((u) => u.bezug?.includes(k.id) && !gewaehlt(b, "unterklasse").includes(u.id) && vertraegtSich(b, u, buch.finde)) })).filter((x) => x.unter.length));
   const neben = $derived(w.neu.find((n) => n.art === "nebenunterklasse")?.vorlage ?? "");
 
   const a = $derived(stand?.angebot);
@@ -165,6 +180,7 @@
     if (a.zuwachs.length && !w.zuwachs) aus.push(a.zuwachs.map((x) => x.name).join(" oder "));
     if (a.sonder.length && !w.bonus) aus.push("Sonderzuwachs");
     else if (a.sonder.length && fertig.bonuswurf === null) aus.push("Wurf für den Sonderzuwachs");
+    for (const x of a.wuerfe ?? []) if ((levelwuerfe[x.wofuer] ?? null) === null) aus.push(`Wurf für ${x.name}`);
     if (a.punkte && !w.gruppe) aus.push("Probengruppe");
     for (const g of punktgruppen) if (freiIn(g.id) > 0) aus.push(`${freiIn(g.id)} ${freiIn(g.id) === 1 ? "Punkt" : "Punkte"} für ${punktgruppen.length > 1 ? g.name : "Proben"}`);
     if (weicht.some((v) => v.gab.some((g) => kandidaten(g.was).length > g.anzahl && !Array.from({ length: g.anzahl }, (_, i) => faellt[`${v.wahl.id}|${g.was}|${i}`]).every(Boolean)))) aus.push("Punkt, der wegfällt");
@@ -220,6 +236,12 @@
             <span class="wurf"><Textfeld beschriftung={`Wurf (1W${a.seiten})`} type="number" min="1" max={a.seiten} bind:wert={() => wurf, (x) => (wurf = String(x ?? ""))} /><Knopf onclick={() => (wurf = String(wuerfle(a.seiten)))}>Würfeln</Knopf></span>
           </fieldset>
         {/if}
+        {#each a.wuerfe ?? [] as x (x.wofuer)}
+          <fieldset>
+            <legend>{x.name}: {x.anzahl}W{x.seiten} dazu ({x.quelle})</legend>
+            <Wurffeld anzahl={x.anzahl} seiten={x.seiten} wert={levelwuerfe[x.wofuer] ?? null} onwurf={(n) => (levelwuerfe = { ...levelwuerfe, [x.wofuer]: n })} />
+          </fieldset>
+        {/each}
         {#each a.wahlen as x (schluessel(x))}
           {#if x.id === "buff"}
             {#each buffs as f, i (f.id)}
@@ -237,7 +259,7 @@
               {#each { length: x.anzahl } as _, i (i)}
                 {@const [weg = "", dafuer = ""] = (stellen[schluessel(x)]?.[i] ?? "").split("|")}
                 <Auswahl nebenbei beschriftung="Weg" bind:wert={() => weg, (v) => setze(schluessel(x), i, `${v}|${dafuer}`)} moeglichkeiten={[{ wert: "", anzeige: "Nichts tauschen" }, ...tauschbar(x.id).map((t) => ({ wert: t.id, anzeige: t.name || nameVon(t.vorlage, buch.finde) }))]} />
-                {#if weg}<Auswahl nebenbei beschriftung="Dafür" bind:wert={() => dafuer, (v) => setze(schluessel(x), i, `${weg}|${v}`)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...gegen(x.id, weg)]} />{/if}
+                {#if weg}<Auswahl nebenbei beschriftung="Dafür" bind:wert={() => dafuer, (v) => setze(schluessel(x), i, `${weg}|${v}`)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...gegen(x.id, weg).map(mitGrenze(x.id.replace(/tausch$/, ""), [dafuer || (b.wahl?.find((z) => z.id === weg)?.vorlage ?? "")]))]} />{/if}
                 {#if weg}<p class="dazu"><strong>Geht:</strong> {buch.finde(b.wahl?.find((z) => z.id === weg)?.vorlage ?? "")?.text}</p>{/if}
                 {#if dafuer}<p class="dazu"><strong>Kommt:</strong> {buch.finde(dafuer)?.text}</p>{/if}
               {/each}
@@ -248,9 +270,10 @@
               {#each { length: x.anzahl } as _, i (i)}
                 {@const da = stellen[schluessel(x)]?.[i] ?? ""}
                 {@const e = da ? buch.finde(da) : undefined}
-                <Auswahl nebenbei beschriftung={x.anzahl > 1 ? `${i + 1}. Wahl` : "Deine Wahl"} bind:wert={() => da, (v) => setze(schluessel(x), i, v)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...moeglich(x).filter((m) => !NEU.includes(x.id) || m.id === da || !(stellen[schluessel(x)] ?? []).includes(m.id)).map(mitText)]} />
+                <Auswahl nebenbei beschriftung={x.anzahl > 1 ? `${i + 1}. Wahl` : "Deine Wahl"} bind:wert={() => da, (v) => setze(schluessel(x), i, v)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...moeglich(x).filter((m) => !NEU.includes(x.id) || m.id === da || !(stellen[schluessel(x)] ?? []).includes(m.id)).map(mitText).map(mitGrenze(x.id, da ? [da] : []))]} />
                 {#if e && NEU.includes(x.id)}<p class="dazu">{[e.aktionsarten?.map(aktionsart).join(", "), e.text || e.wirkungen?.map((y) => wirkungssatz(y, buch.finde)).join(", ")].filter(Boolean).join(": ")}</p>{/if}
               {/each}
+              {#if x.id === "skill" && grenzensatz(stand.rechnung, "skill")}<p class="dazu">{grenzensatz(stand.rechnung, "skill")}</p>{/if}
               {#if x.id === "kampfkunst"}<p class="dazu">Eine selbst erfundene trägst du danach auf dem Bogen unter „Zauber und Inventar“ ein.</p>{/if}
             </fieldset>
           {/if}
@@ -285,6 +308,7 @@
         {#if a.punkte}
           <fieldset>
             <legend>{a.punkte} Punkte für Proben, alle in einer Gruppe</legend>
+            {#if !w.gruppe}<p class="dazu">Ohne Gruppe gibt es die Punkte noch nicht. Du kannst sie später am Bogen nachholen.</p>{/if}
             {#each gruppen as g (g.id)}<label class="knopf"><input type="radio" name="gruppe" value={g.id} checked={w.gruppe === g.id} onchange={() => waehleGruppe(g.id)} /> {g.name}</label>{/each}
           </fieldset>
         {/if}
@@ -297,7 +321,7 @@
               <ul>
                 {#each probenIn(g.id) as p (p.id)}
                   <li class:mehr={w.punkte[p.id]}>
-                    <span>{p.name} <span class="leise">{probenzeile(p.werte, regeln)}</span></span>
+                    <span>{p.name} <span class="leise">{probenzeile(p.werte, regeln)}{(stand.rechnung.preise[p.id]?.naechster ?? null) === null ? " · Höchstwert erreicht" : ""}</span></span>
                     <span class="leise">{prozent(p.chance)}</span>
                     <button type="button" aria-label={`${p.name}: einen Punkt weniger`} disabled={!w.punkte[p.id]} onclick={() => punkt(p.id, -1)}>−</button>
                     <Punktzahl name={p.name} zahl={p.punkte} punkte={w.punkte[p.id] ?? 0} preis={stand.rechnung.preise[p.id]} onpunkte={(n) => setzePunkt(p.id, n)} />

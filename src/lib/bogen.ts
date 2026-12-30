@@ -32,13 +32,13 @@ export const VON_HAND: Record<string, { art: string; titel: string; einmal?: boo
   schild: { art: "schild", titel: "Schild", ding: true },
 };
 /** Gibt einen Eintrag der Regeln, auch gegen Regeln und Grenzen. */
-export function gibVonHand(b: Bogen, e: Regeleintrag, grund: string): Bogen {
+export function gibVonHand(b: Bogen, e: Regeleintrag, grund: string, level = 0): Bogen {
   const v = VON_HAND[e.liste];
   if (!v) return b;
   if (v.ding) return { ...b, gegenstaende: [...(b.gegenstaende ?? []), { id: neueZeile(), art: v.art, vorlage: e.id, name: e.name, anzahl: 1 }] };
   if (e.liste === "zauber") return { ...b, faehigkeiten: [...(b.faehigkeiten ?? []), { id: neueZeile(), art: "zauber", vorlage: e.id }] };
   const rest = (b.wahl ?? []).filter((w) => !(w.art === v.art && (v.einmal || w.vorlage === e.id)) && !(e.liste === "unterklasse" && w.art === "klasse"));
-  return { ...b, wahl: [...rest, { id: `${v.art}-${e.id}`, art: v.art, vorlage: e.id, von_hand: true, ...(grund.trim() ? { text: grund.trim() } : {}) }] };
+  return { ...b, wahl: [...rest, { id: `${v.art}-${e.id}`, art: v.art, vorlage: e.id, von_hand: true, ...(level > 0 ? { seit_level: level } : {}), ...(grund.trim() ? { text: grund.trim() } : {}) }] };
 }
 export const nimmVonHand = (b: Bogen, zeile: string): Bogen => ({ ...b, wahl: (b.wahl ?? []).filter((w) => w.id !== zeile) });
 
@@ -47,10 +47,14 @@ export function setzeWahl(b: Bogen, art: string, vorlage: string | null): Bogen 
   const rest = (b.wahl ?? []).filter((w) => w.art !== art);
   return { ...b, wahl: vorlage ? [...rest, { id: `${art}-${vorlage}`, art, vorlage }] : rest };
 }
+/** Was er selbst gewählt hat, ohne das aus Besonderheiten (0.6.21). */
+export const selbstGewaehlt = (b: Bogen, art: string): string[] => (b.wahl ?? []).filter((w) => w.art === art && !w.besonderheit && w.vorlage).map((w) => w.vorlage!);
 /** Mehrere je Art: Eigenschaften, Skills, geübte Waffen. */
 export function schalteWahl(b: Bogen, art: string, vorlage: string): Bogen {
-  const da = (b.wahl ?? []).some((w) => w.art === art && w.vorlage === vorlage);
-  return { ...b, wahl: da ? (b.wahl ?? []).filter((w) => !(w.art === art && w.vorlage === vorlage)) : [...(b.wahl ?? []), { id: `${art}-${vorlage}`, art, vorlage }] };
+  // Was eine Besonderheit gibt, gehört zu ihr und bleibt (0.6.21).
+  const diese = (w: Bogenwahl) => w.art === art && w.vorlage === vorlage && !w.besonderheit;
+  const da = (b.wahl ?? []).some(diese);
+  return { ...b, wahl: da ? (b.wahl ?? []).filter((w) => !diese(w)) : [...(b.wahl ?? []), { id: `${art}-${vorlage}`, art, vorlage }] };
 }
 
 export function setzePunkte(b: Bogen, liste: "grundwerte" | "proben", id: string, punkte: number): Bogen {
@@ -71,6 +75,18 @@ export function uebertrage(b: Bogen, von: Bogen, nach: Bogen): Bogen {
     // Die Startseite einer Kampagne (0.6.14): Was seither an ihr dazukam, bleibt.
     if (k === "start") {
       aus[k] = uebertrage((b[k] || {}) as Bogen, (alt || {}) as Bogen, (neu || {}) as Bogen);
+      continue;
+    }
+    // Auch an der Landkarte (0.6.20): zurück geht nur, was dieser Schritt änderte.
+    if (k === "karten") {
+      const [a, n] = [(alt ?? []) as Bogenzeile[], (neu ?? []) as Bogenzeile[]];
+      const jetzt = (b[k] ?? []) as Bogenzeile[];
+      const bleibt = jetzt.filter((x) => !a.some((y) => y.id === x.id) || n.some((y) => y.id === x.id));
+      const mit = bleibt.map((x) => {
+        const [va, vn] = [a.find((y) => y.id === x.id), n.find((y) => y.id === x.id)];
+        return va && vn ? (uebertrage(x as unknown as Bogen, va as unknown as Bogen, vn as unknown as Bogen) as unknown as Bogenzeile) : (vn ?? x);
+      });
+      aus[k] = [...mit, ...n.filter((x) => !a.some((y) => y.id === x.id) && !jetzt.some((y) => y.id === x.id))];
       continue;
     }
     if (!Array.isArray(alt ?? neu)) {
@@ -197,11 +213,11 @@ export const SCHUTZ = [
 
 // ---------- Verlauf ----------
 
-const LISTEN: Record<string, string> = { wahl: "Auswahl", grundwerte: "Grundwert", proben: "Probe", aufstiege: "Level", gegenstaende: "Ausrüstung", abweichungen: "Freier Eintrag", seiten: "Text", mappen: "Ordner", wurfbuch: "Wurf", schutz: "Schutz", pruefliste: "Zu klären", faehigkeiten: "Fähigkeit", vorraete: "Vorrat", verbraucht: "Eingesetzt", uebernommen: "Übernommener Wert", bausteine: "Baustein", begleiter: "Begleiter" };
+const LISTEN: Record<string, string> = { wahl: "Auswahl", grundwerte: "Grundwert", proben: "Probe", aufstiege: "Level", gegenstaende: "Ausrüstung", abweichungen: "Freier Eintrag", seiten: "Text", mappen: "Ordner", wurfbuch: "Wurf", schutz: "Schutz", pruefliste: "Zu klären", faehigkeiten: "Fähigkeit", vorraete: "Vorrat", verbraucht: "Eingesetzt", uebernommen: "Übernommener Wert", bausteine: "Baustein", begleiter: "Begleiter", ausgeschaltet: "Ausgeschaltet" };
 const FELDER: Record<string, string> = { name: "Name", titel: "Titel", bild: "Bild", stil: "Stil", art: "Ablage", besitzer: "Besitzer", anordnung: "Anordnung" };
 const ARTEN: Record<string, string> = { volk: "Volk", klasse: "Klasse", unterklasse: "Unterklasse", herkunft: "Herkunft", eigenschaft: "Eigenschaft", skill: "Skill", geuebt: "Geübte Waffe", nebenklasse: "Nebenklasse", nebenunterklasse: "Nebenklasse", kampfkunst: "Kampfkunst", element: "Element" };
 const VORRATNAMEN: Record<string, string> = { "kampf:schild": "Schildpunkte", "kampf:zaehler": "Zähler für Parade und Ausweichen" };
-const FREI: Record<string, string> = { vorteil: "Vorteil auf", grundwert: "Punkt in", grundwert_minus: "Abzug bei", kampfwert: "Punkt in", kampfkunsttausch: "Getauscht gegen", skilltausch: "Getauscht gegen", grundwertvorteil: "Vorteil auf", punkte: "Probenpunkte für", wahlpunkte: "zusätzliche Punkte für", zuwachs: "Zuwachs für", bonus: "Sonderzuwachs für", start: "Anfangswurf für" };
+const FREI: Record<string, string> = { vorteil: "Vorteil auf", grundwert: "Punkt in", grundwert_minus: "Abzug bei", kampfwert: "Punkt in", kampfkunsttausch: "Getauscht gegen", skilltausch: "Getauscht gegen", grundwertvorteil: "Vorteil auf", punkte: "Probenpunkte für", offen: "Frühere Punkte für", wurf: "Wurf für", wahlpunkte: "zusätzliche Punkte für", zuwachs: "Zuwachs für", bonus: "Sonderzuwachs für", start: "Anfangswurf für" };
 export function freiname(was: string, finde: Nachschlagen): string {
   const [vor, ...rest] = was.split(":");
   return `${FREI[vor] ?? vor} ${nameVon(rest.join(":"), finde)}`;
@@ -212,7 +228,11 @@ function wertsatz(liste: string, w: unknown, finde: Nachschlagen): string {
   if (typeof w !== "object") return w === "" ? "leer" : String(w);
   const o = w as Record<string, unknown>;
   if (liste === "grundwerte" || liste === "proben") return `${o.punkte ?? 0}`;
-  if (liste === "wahl") return (nameVon(o.vorlage as string, finde) || String(o.name ?? "")) + (o.von_hand ? " (von Hand gegeben)" : "");
+  if (liste === "wahl") return (nameVon(o.vorlage as string, finde) || String(o.name ?? "")) + (o.besonderheit ? " (aus einer Besonderheit)" : o.von_hand ? " (von Hand gegeben)" : "");
+  if (liste === "ausgeschaltet") {
+    const x = (o.wahl ?? o.faehigkeit ?? o.schutz ?? {}) as Record<string, unknown>;
+    return String(x.name || nameVon(x.vorlage as string, finde));
+  }
   if (liste === "gegenstaende") return `${(o.name as string) || nameVon(o.vorlage as string, finde)}${o.angelegt ? "" : " (abgelegt)"}`;
   if (liste === "faehigkeiten") return (o.name as string) || nameVon(o.vorlage as string, finde);
   if (liste === "vorraete") return `${o.aktuell ?? 0}`;
@@ -431,10 +451,11 @@ export function wozu(id: string, eintraege: Regeleintrag[]): string {
 }
 /** Was nur von selbst kommt, lässt sich nicht aussuchen. */
 const vonSelbst = (eintraege: Regeleintrag[]) => new Set(eintraege.flatMap((e) => e.wirkungen ?? []).filter((w) => w.ziel?.startsWith("gibt:")).map((w) => w.ziel!.slice("gibt:".length)));
-/** Kampfkünste, die diesem Charakter offenstehen: die allgemeinen und die seines Volkes und seiner Klassen. */
-export function waehlbareKampfkuenste(eintraege: Regeleintrag[], b: Bogen): Regeleintrag[] {
+/** Kampfkünste, die diesem Charakter offenstehen: die allgemeinen und die seines Volkes und seiner Klassen,
+    dazu `fremde`, die eine Wahl ausdrücklich zulässt (0.6.21). */
+export function waehlbareKampfkuenste(eintraege: Regeleintrag[], b: Bogen, fremde: string[] = []): Regeleintrag[] {
   const [selbst, meine] = [vonSelbst(eintraege), new Set((b.wahl ?? []).map((w) => w.vorlage))];
-  return zurWahl(eintraege, "kampfkunst", gewaehlt(b, "kampfkunst")).filter((e) => meine.has(e.id) || (!selbst.has(e.id) && (!e.bezug?.length || e.bezug.some((x) => meine.has(x)))));
+  return zurWahl(eintraege, "kampfkunst", gewaehlt(b, "kampfkunst")).filter((e) => meine.has(e.id) || fremde.includes(e.id) || (!selbst.has(e.id) && (!e.bezug?.length || e.bezug.some((x) => meine.has(x)))));
 }
 /** Was noch ein zweites Mal gewählt werden darf (0.6.11): wie oft, und welche Einträge. In den Regeln steht es als `doppelt:<art>`. */
 export function doppeltFrei(eintraege: Regeleintrag[], b: Bogen, art: string): { frei: number; darf: (e: Regeleintrag) => boolean } {
@@ -487,12 +508,37 @@ export function fehltDafuer(e: Regeleintrag, b: Bogen, r: Rechnung | null | unde
   return `Braucht ${woerter.join(" oder ")}.`;
 }
 
+/** Gewählte Skills, die bei diesem Ziel je Level seit der Wahl etwas dazugeben (0.6.19). */
+export const jeLevelSeitWahl = (b: Bogen | null | undefined, ziel: string, finde: Nachschlagen): string[] =>
+  [...new Set(gewaehlt(b ?? ({} as Bogen), "skill"))].flatMap((id) => {
+    const e = finde(id);
+    return e?.wirkungen?.some((w) => w.ziel === ziel && w.art === "plus" && w.je === "level_seit") ? [e.name] : [];
+  });
+/** Ob eine Wahl, die nur aus bestimmten Einträgen oder Gruppen geht, diesen zulässt (0.6.19). */
+export function erlaubtAus(nur: string[] | undefined, e: Regeleintrag): boolean {
+  const klein = (t = "") => t.toLocaleLowerCase("de");
+  return !nur?.length || nur.some((n) => n === e.id || (!!e.gruppe && klein(n) === klein(e.gruppe)));
+}
+/** Schließt etwas Gewähltes diesen Eintrag aus oder er etwas Gewähltes (0.6.19)? Von Hand Gegebenes zählt nicht. */
+export function vertraegtSich(b: Bogen, e: Regeleintrag, finde: Nachschlagen): boolean {
+  return (b.wahl ?? []).filter((w) => !w.von_hand && !w.entfallen && w.art !== "geuebt" && w.vorlage !== e.id).every((w) => !finde(w.vorlage ?? "")?.schliesst_aus?.includes(e.id) && !e.schliesst_aus?.includes(w.vorlage ?? ""));
+}
 /** Skills, von denen es manche erst als zweiten oder später gibt. Gewählte bleiben stehen. */
 export function waehlbareSkills(eintraege: Regeleintrag[], b: Bogen, level: number): Regeleintrag[] {
-  const da = gewaehlt(b, "skill");
+  const da = selbstGewaehlt(b, "skill");
   const ab = (e: Regeleintrag) => Number(eintraege.find((z) => z.id === `fruehestens_skill_${(e.gruppe ?? "").toLocaleLowerCase("de")}`)?.formel?.[0]?.faktor ?? 1);
   return zurWahl(eintraege, "skill", da).filter((e) => da.includes(e.id) || ab(e) <= 1 || (level > 0 && da.length + 1 >= ab(e)));
 }
+/** Warum die Grenze je Art diesen Eintrag gerade nicht zulässt (0.6.21), sonst `null`.
+    `frei` sind Einträge, die dafür ihren Platz räumen, etwa beim Tauschen. */
+export function grenzeVoll(r: Rechnung | null | undefined, art: string, e: Regeleintrag, frei: (Regeleintrag | undefined)[] = []): string | null {
+  const klein = (t = "") => t.toLocaleLowerCase("de");
+  const g = r?.grenzen?.find((x) => x.art === art && klein(x.gruppe) === klein(e.gruppe));
+  if (!g || g.hat - frei.filter((x) => klein(x?.gruppe) === klein(g.gruppe)).length < g.hoechstens) return null;
+  return `${g.gruppe}: ${g.hat} von ${g.hoechstens} gewählt, mehr erlauben die Regeln nicht.`;
+}
+/** „Beet 1 von 1, Tisch 0 von 2“ (0.6.21). */
+export const grenzensatz = (r: Rechnung | null | undefined, art: string) => (r?.grenzen ?? []).filter((g) => g.art === art).map((g) => `${g.gruppe} ${g.hat} von ${g.hoechstens}`).join(", ");
 /** Was dieser Charakter jetzt noch aussuchen darf, und nur das (0.6.4). */
 export function zurzeitWaehlbar(b: Bogen, r: Rechnung, eintraege: Regeleintrag[]): { titel: string; schritt: Schrittkennung; rest: number; eintraege: Regeleintrag[] }[] {
   const aus: ReturnType<typeof zurzeitWaehlbar> = [];
@@ -501,20 +547,21 @@ export function zurzeitWaehlbar(b: Bogen, r: Rechnung, eintraege: Regeleintrag[]
     const neu = liste.filter((e) => !da.has(e.id));
     if (neu.length) aus.push({ titel, schritt, rest, eintraege: neu });
   };
+  const finde = (id: string) => eintraege.find((e) => e.id === id);
   if (!gewaehlt(b, "volk").length) dazu("Volk", "volk", 0, "volk", zurWahl(eintraege, "volk"));
   if (!gewaehlt(b, "unterklasse").length) {
     const k = gewaehlt(b, "klasse")[0];
-    if (k) dazu("Unterklasse", "klasse", 0, "unterklasse", zurWahl(eintraege, "unterklasse").filter((e) => e.bezug?.includes(k)));
+    if (k) dazu("Unterklasse", "klasse", 0, "unterklasse", zurWahl(eintraege, "unterklasse").filter((e) => e.bezug?.includes(k) && vertraegtSich(b, e, finde)));
     else dazu("Klasse", "klasse", 0, "klasse", zurWahl(eintraege, "klasse"));
   }
   if (!gewaehlt(b, "herkunft").length) dazu("Herkunft", "herkunft", 0, "herkunft", zurWahl(eintraege, "herkunft"));
   const LISTEN: Record<string, () => Regeleintrag[]> = {
     skill: () => waehlbareSkills(eintraege, b, r.level),
-    kampfkunst: () => waehlbareKampfkuenste(eintraege, b),
+    kampfkunst: () => waehlbareKampfkuenste(eintraege, b, r.fremde),
     element: () => eintraege.filter((e) => e.liste === "element"),
     geuebt: () => zurWahl(eintraege, "waffe"),
   };
-  for (const w of r.wahlen) if (LISTEN[w.id] && w.hat > w.ausgegeben) dazu(wahltitel(w.id), WAHLSCHRITT[w.id] ?? "herkunft", w.hat - w.ausgegeben, w.id, LISTEN[w.id]());
+  for (const w of r.wahlen) if (LISTEN[w.id] && w.hat > w.ausgegeben) dazu(wahltitel(w.id), WAHLSCHRITT[w.id] ?? "herkunft", w.hat - w.ausgegeben, w.id, LISTEN[w.id]().filter((e) => (w.id === "kampfkunst" && w.nur?.length ? !!r.fremde?.includes(e.id) : erlaubtAus(w.nur, e)) && !grenzeVoll(r, w.id, e)));
   return aus;
 }
 /** Hebt oder senkt ein Eintrag diesen Grundwert? Eine freie Wahl zählt für jeden. */

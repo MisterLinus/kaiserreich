@@ -49,7 +49,7 @@ export const ABSAGEN: Record<string, string> = {
   weg: "Diesen Platz gibt es nicht mehr. Such dir einen anderen aus.",
 };
 
-type Liste = "plaetze" | "bloecke" | "fraktionen" | "kapitel" | "sitzungen" | "ereignisse" | "quests" | "ablage";
+type Liste = "plaetze" | "bloecke" | "fraktionen" | "kapitel" | "sitzungen" | "ereignisse" | "quests" | "ablage" | "termine" | "figuren" | "gegner";
 type Zeile<L extends Liste> = NonNullable<Kampagne[L]>[number];
 export const zeilen = <L extends Liste>(k: Kampagne, liste: L) => (k[liste] ?? []) as Zeile<L>[];
 export const lege = <L extends Liste>(k: Kampagne, liste: L, z: Zeile<L>): Kampagne => ({ ...k, [liste]: [...zeilen(k, liste), z] });

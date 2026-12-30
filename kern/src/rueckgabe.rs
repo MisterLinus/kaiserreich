@@ -2,7 +2,8 @@
 //!
 //! Ein Kampagnenprojekt außerhalb der App liefert einen Ordner mit
 //! ausgefüllten Formularen (`kampagne.yaml`, `gestaltung.yaml`,
-//! `fraktionen.yaml`, `quests.yaml`), Texten und Bildern. Daraus wird eine
+//! `fraktionen.yaml`, `quests.yaml`, ab 0.6.19 auch `machtapparat.yaml`,
+//! `reisen.yaml` und `figuren_ohne_fraktion.yaml`), Texten und Bildern. Daraus wird eine
 //! Liste von Posten, und übernommen wird nur, was die Spielleitung anhakt.
 //!
 //! **Nie gelöscht.** Was in der Lieferung fehlt oder leer ist, bleibt hier,
@@ -24,11 +25,18 @@ use crate::bogen::{Mappe, Seite};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kampagne::{Block, Fraktion, Kampagne, Nennung, Platz, Quest, Schritt, Sympathie, Ziel};
 use crate::kennung::Kennung;
+use crate::machtapparat::{Plan, Planschritt, Ressource, Termin, Vertreter, Wissen};
 use crate::regelwerk::Regelwerk;
 
 const GROESSTES_FORMULAR: u64 = 1_000_000;
 const GROESSTE_DATEI: u64 = 40 * 1024 * 1024;
 const MAPPE: &str = "Aus der Lieferung";
+/// Was hier schon steht, hakt die Vorschau nicht von selbst an: Der Tag und
+/// die Pläne laufen in der App weiter, die Lieferung bleibt stehen.
+const MACHT: &str = "Machtapparat";
+#[path = "rueckgabe_karte.rs"]
+mod karte;
+const FIGUREN: &str = "Figuren";
 
 /// Legt ein Bild oder eine Schrift ab und liefert den Namen.
 pub type Lege<'a> = &'a dyn Fn(&str, &Path) -> Ergebnis<String>;
@@ -140,7 +148,33 @@ const GELESEN: &[(&str, &[&str])] = &[
         "fraktionen[].beschreibung.text", "fraktionen[].beschreibung.sichtbar",
         "fraktionen[].ziele[].kennung", "fraktionen[].ziele[].text", "fraktionen[].ziele[].art", "fraktionen[].ziele[].stand", "fraktionen[].ziele[].erreicht_wenn", "fraktionen[].ziele[].teilweise_wenn", "fraktionen[].ziele[].sichtbar", "fraktionen[].ziele[].status",
         "fraktionen[].sympathien[].zu", "fraktionen[].sympathien[].wert", "fraktionen[].sympathien[].grund", "fraktionen[].sympathien[].sichtbar", "fraktionen[].sympathien[].status",
+        "fraktionen[].vertreter[].kennung", "fraktionen[].vertreter[].name", "fraktionen[].vertreter[].volk", "fraktionen[].vertreter[].rolle", "fraktionen[].vertreter[].bild", "fraktionen[].vertreter[].wikiartikel", "fraktionen[].vertreter[].notiz",
+        "fraktionen[].vertreter[].name_sichtbar", "fraktionen[].vertreter[].rolle_sichtbar", "fraktionen[].vertreter[].bild_sichtbar", "fraktionen[].vertreter[].sichtbar", "fraktionen[].vertreter[].status",
     ]),
+    ("figuren_ohne_fraktion.yaml", &[
+        "figuren[].kennung", "figuren[].name", "figuren[].volk", "figuren[].rolle", "figuren[].bild", "figuren[].wikiartikel", "figuren[].notiz", "figuren[].name_sichtbar", "figuren[].rolle_sichtbar", "figuren[].bild_sichtbar", "figuren[].sichtbar", "figuren[].status",
+    ]),
+    ("machtapparat.yaml", &[
+        "stand_vom", "kontrahenten[].fraktion", "kontrahenten[].kurzlage", "kontrahenten[].status",
+        "kontrahenten[].wissen[].text", "kontrahenten[].wissen[].stufe", "kontrahenten[].wissen[].seit", "kontrahenten[].wissen[].woher", "kontrahenten[].wissen[].status",
+        "kontrahenten[].ressourcen[].name", "kontrahenten[].ressourcen[].stufe", "kontrahenten[].ressourcen[].zahl", "kontrahenten[].ressourcen[].notiz", "kontrahenten[].ressourcen[].status",
+        "kontrahenten[].plaene[].kennung", "kontrahenten[].plaene[].titel", "kontrahenten[].plaene[].ziel", "kontrahenten[].plaene[].ausloeser", "kontrahenten[].plaene[].stand", "kontrahenten[].plaene[].beginn", "kontrahenten[].plaene[].bis",
+        "kontrahenten[].plaene[].anzeichen", "kontrahenten[].plaene[].gegenmittel", "kontrahenten[].plaene[].folge", "kontrahenten[].plaene[].status",
+        "kontrahenten[].plaene[].schritte[].text", "kontrahenten[].plaene[].schritte[].dauer_tage", "kontrahenten[].plaene[].schritte[].termin", "kontrahenten[].plaene[].schritte[].von", "kontrahenten[].plaene[].schritte[].nach", "kontrahenten[].plaene[].schritte[].wer", "kontrahenten[].plaene[].schritte[].erledigt",
+    ]),
+    ("karte.yaml", &[
+        "karte.name", "karte.bild", "karte.breite_km", "karte.ortszeichen.*", "karte.sichtbar", "karte.status",
+        "besitzer[].kennung", "besitzer[].name", "besitzer[].farbe", "besitzer[].wappen", "besitzer[].name_spieler", "besitzer[].wappen_spieler", "besitzer[].fraktion", "besitzer[].status",
+        "provinzen[].kennung", "provinzen[].name", "provinzen[].besitzer", "provinzen[].nachbarn[]", "provinzen[].landschaft", "provinzen[].bedeutung", "provinzen[].kaestchen", "provinzen[].umriss[][][]", "provinzen[].sichtbar", "provinzen[].notiz_spielleitung", "provinzen[].status",
+        "orte[].kennung", "orte[].name", "orte[].art", "orte[].provinz", "orte[].einwohner", "orte[].stichpunkte[]", "orte[].wikiartikel", "orte[].x", "orte[].y", "orte[].sichtbar", "orte[].notiz_spielleitung", "orte[].status",
+        "pins[].kennung", "pins[].charakter", "pins[].ort", "pins[].x", "pins[].y", "pins[].bild", "pins[].sichtbar", "pins[].notiz_spielleitung", "pins[].status",
+        // Was die App selbst mitschreibt. Einlesen lässt sich ein Wechsel nicht.
+        "besitzerwechsel[].tag", "besitzerwechsel[].provinz", "besitzerwechsel[].von", "besitzerwechsel[].nach",
+    ]),
+    ("reisen.yaml", &["zeitrahmen.heute", "zeitrahmen.status", "termine[].datum", "termine[].titel", "termine[].erledigt", "termine[].status",
+        "wege[].kennung", "wege[].von", "wege[].nach", "wege[].km", "wege[].art", "wege[].besonderheit", "wege[].status",
+        "tempo[].kennung", "tempo[].name", "tempo[].strasse", "tempo[].pfad", "tempo[].gebirge", "tempo[].wasserweg", "tempo[].see", "tempo[].luft", "tempo[].status",
+        "zuschlaege[].name", "zuschlaege[].wann", "zuschlaege[].wirkung", "zuschlaege[].status"]),
     ("quests.yaml", &[
         "quests[].kennung", "quests[].titel", "quests[].wikiartikel", "quests[].beschreibung", "quests[].auftraggeber", "quests[].notizen_spielleitung", "quests[].belohnung.text", "quests[].belohnung.sichtbar", "quests[].art", "quests[].stand",
         "quests[].sichtbar", "quests[].status", "quests[].schritte[].text", "quests[].schritte[].fertig", "quests[].schritte[].sichtbar",
@@ -233,6 +267,17 @@ fn schlicht(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
+/// Der vorsichtigste Stand einer ganzen Liste.
+fn gemeinsam(l: &[Value]) -> String {
+    let alle: Vec<String> = l.iter().map(status).collect();
+    ["offen", "vorschlag"].into_iter().find(|s| alle.iter().any(|a| a == s)).unwrap_or("bestaetigt").into()
+}
+
+/// `None`, wenn das Feld fehlt oder keine Zahl ist.
+fn ganzzahl(v: &Value, feld: &str) -> Option<i64> {
+    v[feld].as_i64().or_else(|| wort(v, feld).parse().ok())
+}
+
 fn sichtwort(s: &str) -> &'static str {
     match s {
         "alle" => "sichtbar für alle",
@@ -266,6 +311,38 @@ fn fraktion<'a>(k: &'a mut Kampagne, kennung: &str, name: &str) -> &'a mut Frakt
         f.kennung = kennung.into();
     }
     f
+}
+
+/// Die Liste, in der eine Figur steht: bei ihrer Fraktion oder ohne eine.
+fn figurenliste<'a>(k: &'a mut Kampagne, bei: &Option<(String, String)>) -> &'a mut Vec<Vertreter> {
+    match bei {
+        Some((f, n)) => &mut fraktion(k, f, n).vertretung,
+        None => &mut k.figuren,
+    }
+}
+
+fn finde_figur(l: &[Vertreter], kennung: &str, name: &str) -> Option<usize> {
+    l.iter().position(|v| v.kennung == kennung || v.id == kennung).or_else(|| l.iter().position(|v| v.kennung.is_empty() && !name.is_empty() && schlicht(&v.name) == schlicht(name)))
+}
+
+fn sieh_figur<'a>(k: &'a Kampagne, bei: &Option<(String, String)>, kennung: &str, name: &str) -> Option<&'a Vertreter> {
+    let l = match bei {
+        Some((f, n)) => &k.fraktionen[finde_fraktion(k, f, n)?].vertretung,
+        None => &k.figuren,
+    };
+    finde_figur(l, kennung, name).map(|i| &l[i])
+}
+
+fn figur<'a>(k: &'a mut Kampagne, bei: &Option<(String, String)>, kennung: &str, name: &str) -> &'a mut Vertreter {
+    let l = figurenliste(k, bei);
+    let i = finde_figur(l, kennung, name).unwrap_or_else(|| {
+        l.push(Vertreter { id: neue_id(), name: name.into(), ..Default::default() });
+        l.len() - 1
+    });
+    if l[i].id != kennung {
+        l[i].kennung = kennung.into();
+    }
+    &mut l[i]
 }
 
 fn finde_ziel(f: &Fraktion, kennung: &str) -> Option<usize> {
@@ -315,6 +392,8 @@ struct Leser<'a> {
     /// Jede Datei, die schon jemand geöffnet hat.
     gelesen: BTreeSet<PathBuf>,
     um: &'a Umfeld<'a>,
+    /// Kennung und Name jeder Fraktion aus dem Formular.
+    fraktionsnamen: Vec<(String, String)>,
     aus: Lieferung,
 }
 
@@ -654,6 +733,7 @@ impl Leser<'_> {
     fn fraktionen(&mut self) {
         let v = self.formular("fraktionen.yaml");
         let namen: Vec<(String, String)> = liste(&v, "fraktionen").iter().map(|f| (wort(f, "kennung"), wort(f, "name"))).collect();
+        self.fraktionsnamen.clone_from(&namen);
         let (mut gesehen, mut ziele) = (BTreeSet::new(), BTreeSet::new());
         for f in liste(&v, "fraktionen") {
             let (kennung, name) = (wort(f, "kennung"), wort(f, "name"));
@@ -707,6 +787,10 @@ impl Leser<'_> {
                         Ok(())
                     }),
                 });
+            }
+            let mut vertreter = BTreeSet::new();
+            for x in liste(f, "vertreter") {
+                self.figur(x, Some((&kennung, &name)), status(f), &mut vertreter);
             }
             for z in liste(f, "ziele") {
                 self.ziel(z, &kennung, &name, &mut ziele);
@@ -787,6 +871,249 @@ impl Leser<'_> {
                 f.sympathien[i].wert = wert;
                 setze(&mut f.sympathien[i].grund, &grund);
                 setze_sicht(&mut f.sympathien[i].sicht, &sicht);
+                Ok(())
+            }),
+        });
+    }
+
+    /// Ein Vertreter einer Fraktion oder eine Figur ohne eine (0.6.19). Das
+    /// Bild ist ein eigener Posten, wie das Wappen.
+    fn figur(&mut self, v: &Value, bei: Option<(&str, &str)>, sonst: String, gesehen: &mut BTreeSet<String>) {
+        let (kennung, name) = (wort(v, "kennung"), wort(v, "name"));
+        if !self.einmalig(&kennung, gesehen, "Eine Figur") {
+            return;
+        }
+        let st = if v.get("status").is_some() { status(v) } else { sonst };
+        let artikel = self.artikel(&wort(v, "wikiartikel"), "");
+        let felder = ["rolle", "volk", "notiz"].map(|f| wort(v, f));
+        // `sichtbar` gilt für alles, was nichts Eigenes sagt.
+        let ganz = sicht(v);
+        let einzeln = |feld: &str| v.get(feld).map(|w| match w.as_str().map(str::trim) { Some(s @ ("alle" | "zugeordnet")) => s.to_string(), _ => String::new() }).or_else(|| ganz.clone());
+        let sichten = ["name_sichtbar", "rolle_sichtbar", "bild_sichtbar"].map(einzeln);
+        let wo = bei.map(|(k, n)| (k.to_string(), n.to_string()));
+        let id = format!("{}-{kennung}", wo.as_ref().map_or("ohne", |(k, _)| k.as_str()));
+        let zusatz = wo.as_ref().map(|(_, n)| format!(" ({n})")).unwrap_or_default();
+        let (w1, k1, n1) = (wo.clone(), kennung.clone(), name.clone());
+        let (w2, k2, n2) = (wo.clone(), kennung.clone(), name.clone());
+        let bild_sicht = sichten[2].clone();
+        self.dazu(Posten {
+            id: format!("figur-{id}"),
+            gruppe: FIGUREN,
+            titel: format!("{name}{zusatz}"),
+            status: st.clone(),
+            datei: false,
+            zeige: Box::new(move |k| sieh_figur(k, &w1, &k1, &n1).map(|v| zeilen(&[("", &v.name), ("Name", sichtwort(&v.name_sicht)), ("Rolle", &v.rolle), ("Rolle", if v.rolle.is_empty() { "" } else { sichtwort(&v.rolle_sicht) }), ("Bild", sichtwort(&v.bild_sicht)), ("Volk", &v.volk), ("Notiz", &v.notiz)])).unwrap_or_default()),
+            tu: Box::new(move |k, _| {
+                let x = figur(k, &w2, &k2, &n2);
+                setze(&mut x.name, &n2);
+                for (ziel, neu) in [&mut x.rolle, &mut x.volk, &mut x.notiz].into_iter().zip(&felder) {
+                    setze(ziel, neu);
+                }
+                setze(&mut x.artikel, &artikel);
+                for (ziel, neu) in [&mut x.name_sicht, &mut x.rolle_sicht, &mut x.bild_sicht].into_iter().zip(&sichten) {
+                    setze_sicht(ziel, neu);
+                }
+                Ok(())
+            }),
+        });
+        let bild = wort(v, "bild");
+        if let Some(p) = (!bild.is_empty()).then(|| self.pfad(&bild, GROESSTE_DATEI)).flatten() {
+            let (w1, k1, n1) = (wo.clone(), kennung.clone(), name.clone());
+            self.dazu(Posten {
+                id: format!("figurbild-{id}"),
+                gruppe: FIGUREN,
+                titel: format!("Bild: {name}{zusatz}"),
+                status: st,
+                datei: true,
+                zeige: Box::new(move |k| sieh_figur(k, &w1, &k1, &n1).filter(|v| !v.bild.is_empty()).map(|_| "ausgewählt".into()).unwrap_or_default()),
+                tu: Box::new(move |k, lege| {
+                    let neu = lege("portraet", &p)?;
+                    let x = figur(k, &wo, &kennung, &name);
+                    x.bild = neu;
+                    setze_sicht(&mut x.bild_sicht, &bild_sicht);
+                    Ok(())
+                }),
+            });
+        }
+    }
+
+    fn figuren(&mut self) {
+        let v = self.formular("figuren_ohne_fraktion.yaml");
+        let mut gesehen = BTreeSet::new();
+        for f in liste(&v, "figuren") {
+            self.figur(f, None, status(f), &mut gesehen);
+        }
+    }
+
+    /// Lage, Wissen, Ressourcen und Pläne je Fraktion (0.6.19).
+    fn machtapparat(&mut self) {
+        let v = self.formular("machtapparat.yaml");
+        let reisen = self.formular("reisen.yaml");
+        let rahmen = &reisen["zeitrahmen"];
+        let (heute, st) = match wort(rahmen, "heute") {
+            h if h.is_empty() => (wort(&v, "stand_vom"), "bestaetigt".to_string()),
+            h => (h, status(rahmen)),
+        };
+        if !heute.is_empty() {
+            self.dazu(Posten { id: "heute".into(), gruppe: MACHT, titel: "Tag der Handlung".into(), status: st, datei: false, zeige: Box::new(|k| k.heute.clone()), tu: Box::new(move |k, _| { k.heute.clone_from(&heute); Ok(()) }) });
+        }
+        for (i, t) in liste(&reisen, "termine").iter().enumerate() {
+            let (datum, titel, fertig) = (wort(t, "datum"), wort(t, "titel"), t["erledigt"].as_bool() == Some(true));
+            if datum.is_empty() || titel.is_empty() {
+                self.mangel("Ein Termin ohne Datum oder Titel wird übergangen.");
+                continue;
+            }
+            let finde = |k: &Kampagne, titel: &str| k.termine.iter().position(|t| schlicht(&t.titel) == schlicht(titel));
+            let t1 = titel.clone();
+            self.dazu(Posten {
+                id: format!("termin-{i}"),
+                gruppe: MACHT,
+                titel: format!("Termin: {titel}"),
+                status: status(t),
+                datei: false,
+                zeige: Box::new(move |k| finde(k, &t1).map(|i| zeilen(&[("", &k.termine[i].datum), ("", if k.termine[i].fertig { "erledigt" } else { "" })])).unwrap_or_default()),
+                tu: Box::new(move |k, _| {
+                    let i = finde(k, &titel).unwrap_or_else(|| {
+                        k.termine.push(Termin { id: neue_id(), titel: titel.clone(), ..Default::default() });
+                        k.termine.len() - 1
+                    });
+                    k.termine[i].datum.clone_from(&datum);
+                    k.termine[i].fertig |= fertig;
+                    Ok(())
+                }),
+            });
+        }
+        let namen: Vec<(String, String)> = self.fraktionsnamen.clone();
+        let (mut gesehen, mut plaene) = (BTreeSet::new(), BTreeSet::new());
+        for x in liste(&v, "kontrahenten") {
+            let fk = wort(x, "fraktion");
+            if !self.einmalig(&fk, &mut gesehen, "Ein Eintrag im Machtapparat") {
+                continue;
+            }
+            let fname = namen.iter().find(|(k, _)| *k == fk).map_or(fk.clone(), |(_, n)| n.clone());
+            self.lage(x, &fk, &fname);
+            for p in liste(x, "plaene") {
+                self.plan(p, &fk, &fname, &mut plaene);
+            }
+        }
+    }
+
+    fn lage(&mut self, x: &Value, fk: &str, fname: &str) {
+        let (f, n) = (fk.to_string(), fname.to_string());
+        let posten = |art: &str, titel: &str, status: String, zeige: fn(&Fraktion) -> String, tu: Box<dyn Fn(&mut Fraktion)>| {
+            let (f1, n1, f2, n2) = (f.clone(), n.clone(), f.clone(), n.clone());
+            Posten {
+                id: format!("{art}-{f}"),
+                gruppe: MACHT,
+                titel: format!("{titel}: {n}"),
+                status,
+                datei: false,
+                zeige: Box::new(move |k| finde_fraktion(k, &f1, &n1).map(|i| zeige(&k.fraktionen[i])).unwrap_or_default()),
+                tu: Box::new(move |k, _| { tu(fraktion(k, &f2, &n2)); Ok(()) }),
+            }
+        };
+        let kurz = wort(x, "kurzlage");
+        if !kurz.is_empty() {
+            // Ohne eigenen Stand gilt der Satz wie die Lieferung selbst.
+            let st = if x.get("status").is_some() { status(x) } else { "bestaetigt".into() };
+            self.dazu(posten("lage", "Lage", st, |f| f.kurzlage.clone(), Box::new(move |f| f.kurzlage.clone_from(&kurz))));
+        }
+        let wissen: Vec<Wissen> = liste(x, "wissen").iter().map(|w| Wissen { text: wort(w, "text"), stufe: match wort(w, "stufe").as_str() { "weiss" | "weiß" => "weiss", "beweise" | "hat_beweise" => "beweise", _ => "ahnt" }.into(), seit: wort(w, "seit"), woher: wort(w, "woher"), ..Default::default() }).filter(|w| !w.text.is_empty()).collect();
+        if !wissen.is_empty() {
+            self.dazu(posten("wissen", "Wissen", gemeinsam(liste(x, "wissen")), |f| f.wissen.iter().map(|w| format!("{}: {}", match w.stufe.as_str() { "weiss" => "weiß", "beweise" => "hat Beweise", _ => "ahnt" }, w.text)).collect::<Vec<_>>().join("\n"), Box::new(move |f| {
+                for w in &wissen {
+                    match f.wissen.iter_mut().find(|a| schlicht(&a.text) == schlicht(&w.text)) {
+                        Some(a) => {
+                            a.stufe.clone_from(&w.stufe);
+                            setze(&mut a.seit, &w.seit);
+                            setze(&mut a.woher, &w.woher);
+                        }
+                        None => f.wissen.push(Wissen { id: neue_id(), ..w.clone() }),
+                    }
+                }
+            })));
+        }
+        let mut ressourcen = vec![];
+        for r in liste(x, "ressourcen").iter().filter(|r| !wort(r, "name").is_empty()) {
+            let stufe = ganzzahl(r, "stufe").filter(|s| (0..=5).contains(s));
+            if stufe.is_none() {
+                self.mangel(format!("„{}“ bei {fname} hat keine Stufe von 0 bis 5.", wort(r, "name")));
+            }
+            ressourcen.push((stufe, Ressource { name: wort(r, "name"), stufe: stufe.unwrap_or(0) as u32, zahl: ganzzahl(r, "zahl"), notiz: wort(r, "notiz"), ..Default::default() }));
+        }
+        if !ressourcen.is_empty() {
+            self.dazu(posten("ressourcen", "Ressourcen", gemeinsam(liste(x, "ressourcen")), |f| f.ressourcen.iter().map(|r| format!("{}: Stufe {}{}{}", r.name, r.stufe, r.zahl.map(|z| format!(", Zahl {z}")).unwrap_or_default(), if r.notiz.is_empty() { String::new() } else { format!(", {}", r.notiz) })).collect::<Vec<_>>().join("\n"), Box::new(move |f| {
+                for (stufe, r) in &ressourcen {
+                    match f.ressourcen.iter_mut().find(|a| schlicht(&a.name) == schlicht(&r.name)) {
+                        Some(a) => {
+                            a.stufe = stufe.map_or(a.stufe, |s| s as u32);
+                            a.zahl = r.zahl.or(a.zahl);
+                            setze(&mut a.notiz, &r.notiz);
+                        }
+                        None => f.ressourcen.push(Ressource { id: neue_id(), ..r.clone() }),
+                    }
+                }
+            })));
+        }
+    }
+
+    fn plan(&mut self, p: &Value, fk: &str, fname: &str, gesehen: &mut BTreeSet<String>) {
+        let (kennung, titel) = (wort(p, "kennung"), wort(p, "titel"));
+        if !self.einmalig(&kennung, gesehen, "Ein Plan") {
+            return;
+        }
+        let felder = ["ziel", "ausloeser", "beginn", "bis", "anzeichen", "gegenmittel", "folge"].map(|f| wort(p, f));
+        let stand = Some(wort(p, "stand")).filter(|s| ["idee", "laeuft", "ruht", "erledigt", "gescheitert"].contains(&s.as_str()));
+        let mut schritte: Vec<(Option<i64>, Planschritt)> = vec![];
+        for s in liste(p, "schritte").iter().filter(|s| !wort(s, "text").is_empty()) {
+            let dauer = ganzzahl(s, "dauer_tage").filter(|d| (0..=100_000).contains(d));
+            if dauer.is_none() && wort(s, "termin").is_empty() {
+                self.mangel(format!("Im Plan „{titel}“ hat der Schritt „{}“ weder Dauer noch Termin.", wort(s, "text")));
+            }
+            schritte.push((dauer, Planschritt { text: wort(s, "text"), dauer: dauer.unwrap_or(0), termin: wort(s, "termin"), von: wort(s, "von"), nach: wort(s, "nach"), wer: wort(s, "wer"), fertig: s["erledigt"].as_bool() == Some(true), ..Default::default() }));
+        }
+        let finde = |f: &Fraktion, kennung: &str| f.plaene.iter().position(|p| p.kennung == kennung || p.id == kennung);
+        let (f1, n1, k1) = (fk.to_string(), fname.to_string(), kennung.clone());
+        let (f2, n2) = (f1.clone(), n1.clone());
+        self.dazu(Posten {
+            id: format!("plan-{kennung}"),
+            gruppe: MACHT,
+            titel: format!("Plan von {fname}: {titel}"),
+            status: status(p),
+            datei: false,
+            zeige: Box::new(move |k| {
+                let f = finde_fraktion(k, &f1, &n1).map(|i| &k.fraktionen[i]);
+                f.and_then(|f| finde(f, &k1).map(|i| &f.plaene[i])).map(|p| zeilen(&[("", &p.titel), ("Stand", &p.stand), ("Beginn", &p.beginn), ("Bis", &p.bis), ("Ziel", &p.ziel), ("Auslöser", &p.ausloeser), ("Schritte", &p.schritte.iter().map(|s| format!("{} ({}{})", s.text, if s.termin.is_empty() { format!("{} Tage", s.dauer) } else { format!("bis {}", s.termin) }, if s.fertig { ", erledigt" } else { "" })).collect::<Vec<_>>().join("; ")), ("Anzeichen", &p.anzeichen), ("Gegenmittel", &p.gegenmittel), ("Folge", &p.folge)])).unwrap_or_default()
+            }),
+            tu: Box::new(move |k, _| {
+                let f = fraktion(k, &f2, &n2);
+                let i = finde(f, &kennung).unwrap_or_else(|| {
+                    f.plaene.push(Plan { id: neue_id(), kennung: kennung.clone(), stand: "idee".into(), ..Default::default() });
+                    f.plaene.len() - 1
+                });
+                let x = &mut f.plaene[i];
+                setze(&mut x.titel, &titel);
+                setze(&mut x.stand, stand.as_deref().unwrap_or_default());
+                for (ziel, neu) in [&mut x.ziel, &mut x.ausloeser, &mut x.beginn, &mut x.bis, &mut x.anzeichen, &mut x.gegenmittel, &mut x.folge].into_iter().zip(&felder) {
+                    setze(ziel, neu);
+                }
+                // Derselbe Satz kann zweimal im Plan stehen, etwa hin und zurück.
+                let mut vergeben = BTreeSet::new();
+                for (dauer, s) in &schritte {
+                    let da = x.schritte.iter().position(|a| !vergeben.contains(&a.id) && schlicht(&a.text) == schlicht(&s.text));
+                    let i = da.unwrap_or_else(|| {
+                        x.schritte.push(Planschritt { id: neue_id(), text: s.text.clone(), ..Default::default() });
+                        x.schritte.len() - 1
+                    });
+                    let a = &mut x.schritte[i];
+                    vergeben.insert(a.id.clone());
+                    a.dauer = dauer.unwrap_or(a.dauer);
+                    for (ziel, neu) in [(&mut a.termin, &s.termin), (&mut a.von, &s.von), (&mut a.nach, &s.nach), (&mut a.wer, &s.wer)] {
+                        setze(ziel, neu);
+                    }
+                    // Was hier abgehakt ist, bleibt es.
+                    a.fertig |= s.fertig;
+                }
                 Ok(())
             }),
         });
@@ -908,14 +1235,18 @@ impl Leser<'_> {
 /// Liest den Ordner. Ein Fehler ist nur, dass er keine Lieferung ist.
 pub fn lies(ordner: &Path, um: &Umfeld) -> Ergebnis<Lieferung> {
     let wurzel = ordner.canonicalize().map_err(Fehler::datei(ordner))?;
-    if !["kampagne.yaml", "fraktionen.yaml", "gestaltung.yaml", "quests.yaml"].iter().any(|f| wurzel.join(f).is_file()) {
+    if !["kampagne.yaml", "fraktionen.yaml", "gestaltung.yaml", "quests.yaml", "machtapparat.yaml", "reisen.yaml", "figuren_ohne_fraktion.yaml", "karte.yaml"].iter().any(|f| wurzel.join(f).is_file()) {
         return Err(abgelehnt("In diesem Ordner liegt keine Kampagne. Gesucht wird zum Beispiel „kampagne.yaml“."));
     }
     let aus = Lieferung { kennung: String::new(), fassung: String::new(), name: String::new(), posten: vec![], maengel: vec![], kaputt: false, zettel: vec![], uebrig: vec![] };
-    let mut l = Leser { wurzel, gelesen: BTreeSet::new(), um, aus };
+    let mut l = Leser { wurzel, gelesen: BTreeSet::new(), um, fraktionsnamen: vec![], aus };
     l.stammdaten();
     l.gestaltung();
     l.fraktionen();
+    l.figuren();
+    l.machtapparat();
+    l.karte();
+    l.reisen();
     l.quests();
     l.texte();
     l.ungelesene();
@@ -958,7 +1289,7 @@ impl Lieferung {
             }
             let vorher = (p.zeige)(k);
             let frueher = damals.map(|d| (p.zeige)(d)).filter(|d| *d != vorher);
-            let an = p.status == "bestaetigt" && !(p.datei && !vorher.is_empty()) && frueher.is_none();
+            let an = p.status == "bestaetigt" && !((p.datei || p.gruppe == MACHT || p.gruppe == karte::KARTE) && !vorher.is_empty()) && frueher.is_none();
             let nachher = if p.datei { "aus der Lieferung".into() } else { (p.zeige)(&danach) };
             aus.zeilen.push(Zeile { id: p.id.clone(), gruppe: p.gruppe.into(), titel: p.titel.clone(), status: p.status.clone(), neu: vorher.is_empty(), vorher, nachher, an, geaendert: frueher.is_some(), damals: frueher.unwrap_or_default() });
         }

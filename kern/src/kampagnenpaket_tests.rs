@@ -26,7 +26,7 @@ fn anlegen(o: &Kampagnenordner) -> Kampagne {
     let bild = o.lege_datei(&k.id, b"\x89PNG\r\n\x1a\nWappen").unwrap();
     let karte = o.lege_ablage(&k.id, "Karte.txt", b"Karte").unwrap();
     k.plaetze = vec![Platz { id: "p1".into(), konto: "konto00000001".into(), bogen: "figur00000001".into(), fraktion: "imker".into(), auftrag: "Hol den Honig.".into(), level_bis: 5, ..Default::default() }];
-    k.fraktionen = vec![Fraktion { id: "imker".into(), name: "Imker".into(), wappen: bild.clone(), portraet: bild, artikel: "welt/artikelhonig1".into(), charaktere: vec![n("figur00000001")], ..Default::default() }];
+    k.fraktionen = vec![Fraktion { id: "imker".into(), name: "Imker".into(), wappen: bild.clone(), vertretung: vec![crate::machtapparat::Vertreter { id: "hanne".into(), bild, ..Default::default() }], artikel: "welt/artikelhonig1".into(), charaktere: vec![n("figur00000001")], ..Default::default() }];
     k.ablage = vec![
         Ablage { id: "a1".into(), name: "Karte".into(), datei: karte.clone(), frei: true, fuer: vec![n("figur00000001")], ..Default::default() },
         Ablage { id: "a2".into(), name: "Brief".into(), datei: karte.clone(), frei: true, fuer: vec![n("p1"), n("figur00000001")], ..Default::default() },
@@ -58,7 +58,7 @@ fn eine_kampagne_zieht_ganz_um_und_laesst_die_menschen_zurueck() {
     assert_eq!(neu.blaetter[0].stimmen[0].stand, "unterschrieben");
     assert_ne!(neu.fraktionen[0].wappen, k.fraktionen[0].wappen);
     let inhalt = |name: &str| ablage_bytes(&dort, &neu.id, name);
-    assert_eq!(inhalt(&neu.fraktionen[0].portraet), b"\x89PNG\r\n\x1a\nWappen");
+    assert_eq!(inhalt(&neu.fraktionen[0].vertretung[0].bild), b"\x89PNG\r\n\x1a\nWappen");
     assert_eq!(inhalt(&neu.ablage[0].datei), b"Karte");
     assert_eq!(dort.lies(&neu.id).unwrap(), neu);
 }

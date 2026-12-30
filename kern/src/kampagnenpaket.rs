@@ -169,7 +169,12 @@ fn passt(name: &str, b: &[u8]) -> bool {
 fn artikelstellen(k: &mut Kampagne) -> Vec<(&str, &mut String)> {
     let mut aus: Vec<(&str, &mut String)> = k.bloecke.iter_mut().filter(|b| b.art == "artikel").map(|b| (b.titel.as_str(), &mut b.ziel)).collect();
     aus.extend(k.seiten.iter_mut().filter(|s| s.art == "artikel").map(|s| (s.titel.as_str(), &mut s.ziel)));
-    aus.extend(k.fraktionen.iter_mut().map(|f| (f.name.as_str(), &mut f.artikel)));
+    for f in &mut k.fraktionen {
+        aus.push((f.name.as_str(), &mut f.artikel));
+        aus.extend(f.vertretung.iter_mut().map(|v| (v.name.as_str(), &mut v.artikel)));
+    }
+    aus.extend(k.figuren.iter_mut().map(|v| (v.name.as_str(), &mut v.artikel)));
+    aus.extend(k.karten.iter_mut().flat_map(|x| &mut x.orte).map(|o| (o.name.as_str(), &mut o.artikel)));
     aus.extend(k.quests.iter_mut().map(|q| (q.titel.as_str(), &mut q.artikel)));
     aus.extend(k.regeln.iter_mut().map(|e| (e.name.as_str(), &mut e.artikel)));
     for e in &mut k.ereignisse {
@@ -201,8 +206,14 @@ pub fn schau(k: &Kampagne, dateien: &BTreeMap<String, Vec<u8>>, gibt: &dyn Fn(&s
             zahl("Plätze", k.plaetze.len()),
             zahl("Aufträge an Plätzen", k.plaetze.iter().filter(|p| !p.auftrag.trim().is_empty()).count()),
             zahl("Fraktionen", k.fraktionen.len()),
-            zahl("Vertreter", k.fraktionen.iter().filter(|f| !f.vertreter.is_empty()).count()),
-            zahl("Porträts", k.fraktionen.iter().filter(|f| !f.portraet.is_empty()).count()),
+            zahl("Vertreter", k.fraktionen.iter().map(|f| f.vertreter_alle().len()).sum()),
+            zahl("Porträts", k.fraktionen.iter().flat_map(|f| f.vertreter_alle()).chain(k.figuren.iter().cloned()).filter(|v| !v.bild.is_empty()).count()),
+            zahl("Figuren ohne Fraktion", k.figuren.len()),
+            zahl("Pläne im Machtapparat", k.fraktionen.iter().map(|f| f.plaene.len()).sum()),
+            zahl("Feste Termine", k.termine.len()),
+            zahl("Gegner", k.gegner.len()),
+            zahl("Provinzen auf der Karte", k.karten.iter().map(|x| x.provinzen.len()).sum()),
+            zahl("Orte auf der Karte", k.karten.iter().map(|x| x.orte.len()).sum()),
             zahl("Blätter zum Unterschreiben", k.blaetter.len() - nachtraege),
             zahl("Nachträge", nachtraege),
             zahl("Tage auf der Startseite", k.start.tage.len()),

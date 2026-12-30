@@ -198,7 +198,7 @@ pub(crate) fn forme(roh: &[u8], art: &str) -> Result<Vec<u8>, Fehler> {
     let mut bild = image::load_from_memory(roh).map_err(|_| kaputt("Das ist kein Bild, das die App lesen kann (erlaubt: PNG, JPG, WEBP, GIF, BMP)."))?;
     // „karte“ (0.6.12): Bilder einer Sternkarte. Nebel, Berge, Sternbilder und
     // Sterne bringen ihre Durchsicht mit; freigestellt wird daran nichts.
-    let durchsichtig = matches!(art, "rahmen" | "zeichen" | "wappen" | "karte");
+    let durchsichtig = matches!(art, "rahmen" | "zeichen" | "wappen" | "karte" | "kartenwappen" | "kartenzeichen");
     let (b, h) = (bild.width(), bild.height());
     if art == "banner" && b < h * 3 {
         let neu = (b / 3).max(1);
@@ -212,12 +212,19 @@ pub(crate) fn forme(roh: &[u8], art: &str) -> Result<Vec<u8>, Fehler> {
         "bild" => 900,
         "portraet" => 640,
         "karte" => 2000,
+        // Die Landkarte (0.6.20) lässt sich vergrößern, ihre Wappen, Zeichen und
+        // Figuren bleiben klein: Alles zusammen reist zu jedem Spieler.
+        "landkarte" => 4096,
+        "kartenwappen" | "pin" => 400,
+        "kartenzeichen" => 192,
         // Füllt das Fenster (0.6.17).
         "szene" => 2560,
         _ => 1600,
     };
     // Freigestellt wird in voller Größe: Beim Verkleinern wird der Rand weich.
-    if durchsichtig && art != "karte" {
+    // Was auf der Landkarte liegt und schon Durchsicht hat, bleibt, wie es ist.
+    let fertig = art == "karte" || art.starts_with("karten") && bild.color().has_alpha() && bild.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    if durchsichtig && !fertig {
         let mut rgba = bild.to_rgba8();
         stelle_frei(&mut rgba, art == "rahmen");
         bild = image::DynamicImage::ImageRgba8(rgba);
@@ -226,6 +233,18 @@ pub(crate) fn forme(roh: &[u8], art: &str) -> Result<Vec<u8>, Fehler> {
         bild = bild.resize(kante, kante, Lanczos3);
     }
     let mut aus = std::io::Cursor::new(Vec::new());
+    if art == "landkarte" {
+        // So groß und so fein, wie es zu einem Spieler reisen kann.
+        for (kante, guete) in [(4096, 86), (4096, 76), (3200, 80), (2560, 78), (2048, 74), (1600, 70)] {
+            let klein = if bild.width() > kante || bild.height() > kante { bild.resize(kante, kante, Lanczos3) } else { bild.clone() };
+            aus = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(klein.to_rgb8()).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut aus, guete)).map_err(|_| kaputt("Das Bild ließ sich nicht verkleinern."))?;
+            if aus.get_ref().len() <= kampagne::GROESSTES_BILD {
+                break;
+            }
+        }
+        return Ok(aus.into_inner());
+    }
     let geschrieben = if durchsichtig {
         bild.write_to(&mut aus, image::ImageFormat::Png)
     } else {
@@ -402,6 +421,73 @@ pub(crate) async fn kampagne_werkzeuge_einlesen(app: AppHandle, id: String) -> R
     .await
 }
 
+/// Rechnet den Machtapparat durch (0.6.19). `bereich` ist das Wiki, dessen
+/// Standardkalender gilt. Gespeichert wird nichts.
+fn lage(zustand: &Zustand, bereich: &str, k: &Kampagne) -> Result<kaiserreich_kern::machtapparat::Lage, Fehler> {
+    als_spielleitung(zustand)?;
+    if bereich.is_empty() {
+        return Ok(kaiserreich_kern::machtapparat::lage(k, None));
+    }
+    crate::wikibefehle::mit_bereich(zustand, bereich, |w, e, _| Ok(kaiserreich_kern::machtapparat::lage(k, w.kalender_von(None, Some(e)))))
+}
+
+/// Ein Datum um Tage verschoben, so geschrieben wie im Kalender (0.6.19).
+fn verschiebe(zustand: &Zustand, bereich: &str, texte: &[String], tage: i64) -> Result<Vec<String>, Fehler> {
+    als_spielleitung(zustand)?;
+    crate::wikibefehle::mit_bereich(zustand, bereich, |w, e, _| {
+        let kal = w.kalender_von(None, Some(e)).ok_or_else(|| Fehler::Kalender("In deinem Wiki gibt es noch keinen Kalender.".into()))?;
+        texte.iter().map(|t| kaiserreich_kern::machtapparat::verschoben(kal, t, tage).map_err(Fehler::Kalender)).collect()
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn kampagne_lage(app: AppHandle, bereich: String, kampagne: Kampagne) -> Result<kaiserreich_kern::machtapparat::Lage, Fehler> {
+    nebenher(app, move |_, z| lage(z, &bereich, &kampagne)).await
+}
+
+/// Rechnet eine Reise durch, mit dem Standardkalender dieses Wikis (0.6.21).
+/// Gespeichert wird nichts.
+fn reise(zustand: &Zustand, bereich: &str, karte: &kaiserreich_kern::karte::Karte, wunsch: &kaiserreich_kern::reise::Reisewunsch) -> Result<kaiserreich_kern::reise::Reise, Fehler> {
+    als_spielleitung(zustand)?;
+    if bereich.is_empty() {
+        return Ok(kaiserreich_kern::reise::reise(karte, wunsch, None));
+    }
+    crate::wikibefehle::mit_bereich(zustand, bereich, |w, e, _| Ok(kaiserreich_kern::reise::reise(karte, wunsch, w.kalender_von(None, Some(e)))))
+}
+
+#[tauri::command]
+pub(crate) async fn kampagne_reise(app: AppHandle, bereich: String, karte: kaiserreich_kern::karte::Karte, wunsch: kaiserreich_kern::reise::Reisewunsch) -> Result<kaiserreich_kern::reise::Reise, Fehler> {
+    nebenher(app, move |_, z| reise(z, &bereich, &karte, &wunsch)).await
+}
+
+/// Wohin es von einem Ort direkt geht (0.6.21).
+#[tauri::command]
+pub(crate) async fn kampagne_ziele(app: AppHandle, karte: kaiserreich_kern::karte::Karte, ort: String) -> Result<Vec<kaiserreich_kern::reise::Ziel>, Fehler> {
+    nebenher(app, move |_, z| als_spielleitung(z).map(|_| kaiserreich_kern::reise::ziele(&karte, &ort))).await
+}
+
+/// Die Landkarte, wie der Spieler dieses Bogens sie bekommt (0.6.20), gebaut
+/// von derselben Funktion wie das, was zu ihm geht. `None`, solange sie
+/// verdeckt ist.
+fn kartensicht(zustand: &Zustand, id: &str, bogen: &str) -> Result<Option<kaiserreich_kern::karte::Kartensicht>, Fehler> {
+    let daten = als_spielleitung(zustand)?;
+    let k = Kampagnenordner::neu(&daten)?.lies(&kennung(id)?)?;
+    let besitzer = Kennung::parse(bogen).ok().and_then(|b| Bogenordner::neu(&daten).ok()?.lies(&b).ok()).map(|b| b.besitzer).unwrap_or_default();
+    let sieht = crate::bogenbefehle::sicht_von(zustand, &besitzer);
+    let artikel = |a: &str| if !a.is_empty() && sieht.as_ref().is_some_and(|s| s(a)) { a.to_string() } else { String::new() };
+    Ok(k.karten.first().and_then(|x| kaiserreich_kern::karte::sicht(x, &artikel)))
+}
+
+#[tauri::command]
+pub(crate) async fn kampagne_kartensicht(app: AppHandle, id: String, bogen: String) -> Result<Option<kaiserreich_kern::karte::Kartensicht>, Fehler> {
+    nebenher(app, move |_, z| kartensicht(z, &id, &bogen)).await
+}
+
+#[tauri::command]
+pub(crate) async fn kampagne_tage_verschieben(app: AppHandle, bereich: String, texte: Vec<String>, tage: i64) -> Result<Vec<String>, Fehler> {
+    nebenher(app, move |_, z| verschiebe(z, &bereich, &texte, tage)).await
+}
+
 /// Wen geänderte eigene Regeln treffen. Gespeichert wird nichts.
 #[tauri::command]
 pub(crate) async fn kampagne_regeln_pruefen(app: AppHandle, id: String, regeln: Vec<kaiserreich_kern::regelwerk::Eintrag>) -> Result<kampagne::Regelvorschau, Fehler> {
@@ -481,6 +567,28 @@ mod tests {
         let b = image::load_from_memory(&forme(&png(600, 400, |_, _| [9; 3]), "banner").unwrap()).unwrap();
         assert_eq!((b.width(), b.height()), (600, 200));
         assert!(forme(b"kein Bild", "bild").is_err());
+    }
+
+    /// 0.6.20: Eine Landkarte bleibt groß, aber klein genug für den Weg zum
+    /// Spieler. Ein freigestelltes Wappen behält sein Weiß.
+    #[test]
+    fn eine_landkarte_passt_auf_den_weg_und_ein_freigestelltes_wappen_bleibt() {
+        let mut n = 1u32;
+        let rauschen = image::RgbImage::from_fn(2400, 1600, |_, _| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgb([(n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8])
+        });
+        let mut roh = std::io::Cursor::new(Vec::new());
+        rauschen.write_to(&mut roh, image::ImageFormat::Bmp).unwrap();
+        let karte = forme(&roh.into_inner(), "landkarte").unwrap();
+        assert!(karte.starts_with(&[0xFF, 0xD8, 0xFF]) && karte.len() <= kampagne::GROESSTES_BILD, "{}", karte.len());
+        let ruhig = image::load_from_memory(&forme(&png(3000, 2000, |x, _| [(x / 20) as u8; 3]), "landkarte").unwrap()).unwrap();
+        assert_eq!((ruhig.width(), ruhig.height()), (3000, 2000));
+        let frei = image::RgbaImage::from_fn(300, 300, |x, _| image::Rgba([255, 255, 255, if x < 20 { 0 } else { 255 }]));
+        let mut aus = std::io::Cursor::new(Vec::new());
+        frei.write_to(&mut aus, image::ImageFormat::Png).unwrap();
+        let w = image::load_from_memory(&forme(&aus.into_inner(), "kartenwappen").unwrap()).unwrap().to_rgba8();
+        assert_eq!((w.get_pixel(5, 5).0[3], w.get_pixel(200, 200).0[3]), (0, 255));
     }
 
     /// 0.6.12: Bilder, die eine Werkzeugdatei nennt und die es in der Kampagne

@@ -193,7 +193,7 @@ impl<'a> Pruefer<'a> {
                     self.melde(Gruppe::Grenze, stelle, format!("„{}“ hat {} Punkte verteilt bekommen, möglich sind höchstens {h}.", self.name(&p.id), p.punkte));
                 } else if art == "grundwert" && p.punkte > 0 {
                     let wert = self.l.kaufstart(&p.id) + p.punkte;
-                    if let Some(h) = self.grenze("grundwert_kauf_hoechstens").filter(|h| wert > *h) {
+                    if let Some(h) = self.l.kauf_hoechstens(&p.id).filter(|h| wert > *h && p.punkte > 0) {
                         self.melde(Gruppe::Grenze, stelle, format!("„{}“ ist bei der Erstellung auf {wert} gekauft, möglich ist höchstens {h}.", self.name(&p.id)));
                     }
                 }
@@ -208,7 +208,7 @@ impl<'a> Pruefer<'a> {
             let Some(liste) = liste_zu(&w.art) else { continue };
             if w.von_hand && self.namen.get(w.vorlage.as_str()).is_some_and(|e| e.liste == liste) {
                 let grund = if w.text.trim().is_empty() { String::new() } else { format!(": {}", w.text.trim()) };
-                let wie = if w.art == "geuebt" { "zusätzlich als geübt eingetragen" } else { "von der Spielleitung gegeben" };
+                let wie = if !w.besonderheit.is_empty() { "kommt aus einer Besonderheit" } else if w.art == "geuebt" { "zusätzlich als geübt eingetragen" } else { "von der Spielleitung gegeben" };
                 self.melde(Gruppe::Abweichung, format!("wahl:{}:{}", w.art, w.vorlage), format!("„{}“ {wie}{grund}.", self.name(&w.vorlage)));
                 continue;
             }
@@ -254,8 +254,10 @@ impl<'a> Pruefer<'a> {
         let haupt = von("unterklasse").first().and_then(|u| klasse_von(u)).or(von("klasse").first().copied());
         let neben = von("nebenunterklasse").first().and_then(|u| klasse_von(u)).or(von("nebenklasse").first().copied());
         if let Some(n) = neben {
-            if haupt == Some(n) {
-                neue.push((Gruppe::Fehler, "wahl:nebenunterklasse".into(), format!("„{}“ ist zugleich Klasse und Nebenklasse.", self.name(n))));
+            // Aus der eigenen Klasse geht auch, nur nicht dieselbe Unterklasse (0.6.19).
+            if haupt == Some(n) && von("unterklasse").first() == von("nebenunterklasse").first() {
+                let was = von("unterklasse").first().copied().unwrap_or(n);
+                neue.push((Gruppe::Fehler, "wahl:nebenunterklasse".into(), format!("„{}“ ist zugleich Klasse und Nebenklasse.", self.name(was))));
             }
             if let Some(ab) = crate::kampf::nebenklasse_ab(self.r).filter(|ab| self.e.level < *ab) {
                 neue.push((Gruppe::Grenze, "wahl:nebenunterklasse".into(), format!("Eine Nebenklasse gibt es erst ab Level {ab}, der Charakter ist auf Level {}.", self.e.level)));
@@ -271,15 +273,13 @@ impl<'a> Pruefer<'a> {
         let je = |art: &str, gruppe: &str| -> Vec<&Eintrag> {
             self.b.wahl.iter().filter(|w| w.art == art && !w.von_hand).filter_map(|w| self.namen.get(w.vorlage.as_str()).copied()).filter(|e| e.gruppe.to_lowercase() == gruppe).collect()
         };
+        for g in self.l.grenzen().iter().filter(|g| g.hat > g.hoechstens) {
+            let namen: Vec<String> = je(&g.art, &g.gruppe.to_lowercase()).iter().map(|e| format!("„{}“", e.name)).collect();
+            neue.push((Gruppe::Fehler, format!("wahl:{}", g.art), format!("{} sind {}, höchstens {} sind erlaubt: {}.", g.name.trim_start_matches("Höchstens "), g.hat, g.hoechstens, namen.join(", "))));
+        }
         for z in self.r.liste("zahl") {
             let Some(n) = self.grenze(&z.id) else { continue };
-            if let Some((art, gruppe)) = z.id.strip_prefix("hoechstens_").and_then(|r| r.split_once('_')) {
-                let da = je(art, gruppe);
-                if da.len() as i64 > n {
-                    let namen: Vec<String> = da.iter().map(|e| format!("„{}“", e.name)).collect();
-                    neue.push((Gruppe::Fehler, format!("wahl:{art}"), format!("{} sind {}, höchstens {n} sind erlaubt: {}.", z.name.trim_start_matches("Höchstens "), da.len(), namen.join(", "))));
-                }
-            } else if let Some([art, eine, andere]) = z.id.strip_prefix("unterschied_").and_then(|r| <[&str; 3]>::try_from(r.split('_').collect::<Vec<_>>()).ok()) {
+            if let Some([art, eine, andere]) = z.id.strip_prefix("unterschied_").and_then(|r| <[&str; 3]>::try_from(r.split('_').collect::<Vec<_>>()).ok()) {
                 let (a, b) = (je(art, eine).len() as i64, je(art, andere).len() as i64);
                 if (a - b).abs() > n {
                     let soll = if n == 0 { "Es müssen gleich viele sein.".into() } else { format!("Erlaubt ist ein Unterschied von {n}.") };
@@ -291,13 +291,12 @@ impl<'a> Pruefer<'a> {
 
     /// Kampfkünste aus fremder Hand, und was es erst später gibt.
     fn kampfkuenste(&self, neue: &mut Vec<(Gruppe, String, String)>) {
-        let von_selbst: BTreeSet<&str> = self.r.eintraege.iter().flat_map(|e| &e.wirkungen).filter_map(|w| w.ziel.strip_prefix("gibt:")).collect();
-        for w in self.b.wahl.iter().filter(|w| w.art == "kampfkunst" && !w.von_hand) {
-            let Some(e) = self.namen.get(w.vorlage.as_str()).filter(|e| e.liste == "kampfkunst") else { continue };
+        // Was eine Wahl „nur aus …“ zulässt, ist in Ordnung (0.6.21).
+        for e in self.l.fremde_kuenste().0 {
             let stelle = format!("wahl:kampfkunst:{}", e.id);
-            if von_selbst.contains(e.id.as_str()) {
+            if self.r.eintraege.iter().flat_map(|e| &e.wirkungen).any(|w| w.ziel.strip_prefix("gibt:") == Some(e.id.as_str())) {
                 neue.push((Gruppe::Fehler, stelle, format!("„{}“ gibt die Klasse von selbst, wählen kann man sie nicht.", e.name)));
-            } else if !e.bezug.is_empty() && !self.b.wahl.iter().any(|x| e.bezug.contains(&x.vorlage)) {
+            } else {
                 let wem: Vec<String> = e.bezug.iter().map(|x| format!("„{}“", self.name(x))).collect();
                 neue.push((Gruppe::Fehler, stelle, format!("Die Kampfkunst „{}“ gehört zu {}.", e.name, wem.join(" oder "))));
             }
@@ -409,7 +408,7 @@ impl<'a> Pruefer<'a> {
         let zu_viel: Vec<(&str, i64)> = self.r.liste("grundwert").filter_map(|g| Some((g.id.as_str(), self.e.preise.get(&g.id)?.verfaellt))).filter(|(_, n)| *n > 0).collect();
         for (id, n) in zu_viel {
             let gekauft = self.l.kaufstart(id) + self.e.preise[id].gekauft;
-            if let Some(h) = self.grenze("grundwert_kauf_hoechstens").filter(|h| gekauft <= *h) {
+            if let Some(h) = self.l.kauf_hoechstens(id).filter(|h| gekauft <= *h) {
                 neue.push((Gruppe::Fehler, format!("grundwert:{id}"), format!("„{}“ käme bei der Erstellung mit allem zusammen auf {}. Vor dem ersten Aufstieg sind höchstens {h} möglich, {}.", self.name(id), h + n, if n == 1 { "1 Punkt verfällt".into() } else { format!("{n} Punkte verfallen") })));
             }
         }
@@ -477,7 +476,7 @@ impl<'a> Pruefer<'a> {
             for g in &a.gewaehlt {
                 let (was, welches) = g.split_once(':').unwrap_or((g, ""));
                 let art = if was == "wahlpunkte" { "punkte" } else { was };
-                if !matches!(was, "zuwachs" | "bonus" | "punkte") && !bekannt.contains(art) {
+                if !matches!(was, "zuwachs" | "bonus" | "punkte" | "offen") && !bekannt.contains(art) {
                     self.melde(Gruppe::Fehler, format!("wahl:{art}"), format!("Auf Level {} steht {} („{}“), dafür gibt es keinen Anlass.", a.level, artname(art, false), self.name(welches)));
                 }
                 if self.namen.get(welches).is_none() {
@@ -535,6 +534,11 @@ impl<'a> Pruefer<'a> {
                 _ => {}
             }
         }
+        for n in self.e.nachholbar.clone() {
+            if let Some(w) = n.wurf {
+                self.melde(Gruppe::Offen, format!("level:{}", n.level), format!("Auf Level {} fehlt noch der Wurf für {} ({}W{}, {}).", n.level, w.name, w.anzahl, w.seiten, w.quelle));
+            }
+        }
         let bonus = self.namen.get("wuerfel_bonus").copied();
         for a in &self.b.aufstiege {
             for g in &a.gewaehlt {
@@ -549,6 +553,14 @@ impl<'a> Pruefer<'a> {
                 }
             }
             for w in &a.wuerfe {
+                // Ein Wurf, den es bei jedem Aufstieg dazugibt (0.6.21).
+                let je_level = self.l.levelwuerfe().find(|(x, ..)| x.w.ziel == w.wofuer && x.ab.max(1) <= a.level).map(|(x, vorrat, seiten)| (x.w.wert.gerundet(), vorrat, seiten));
+                if let Some((n, vorrat, seiten)) = je_level {
+                    if !(n..=n * seiten).contains(&w.ergebnis) {
+                        self.melde(Gruppe::Grenze, format!("level:{}", a.level), format!("Der Wurf für {} auf Level {} ist {}, mit {n}W{seiten} geht das nicht.", self.name(vorrat), a.level, w.ergebnis));
+                    }
+                    continue;
+                }
                 if let Some(v) = w.wofuer.strip_prefix("zuwachs:") {
                     let soll = self.l.zuwachs(v, a.level).map(Bruch::gerundet);
                     if soll.is_some_and(|s| s != w.ergebnis) {
@@ -638,6 +650,14 @@ impl<'a> Pruefer<'a> {
                 self.melde(Gruppe::Fehler, format!("gegenstand:{}", g.id), format!("„{name}“ gibt es in den Regeln nicht, die Ausrüstung zählt nicht mit."));
             }
         }
+        // Was die Regeln seit der Wahl selbst dazurechnen, trug man früher von Hand ein (0.6.19).
+        let mut doppelt = Vec::new();
+        for a in self.l.wirkungen.iter().filter(|a| a.liste == "skill" && a.w.je == "level_seit" && a.w.art == "plus") {
+            for x in self.b.abweichungen.iter().filter(|x| x.ziel == a.w.ziel && x.art == "plus" && x.wert > Bruch::NULL && !x.ruht && !x.zeitweilig) {
+                doppelt.push((format!("wert:{}", x.ziel), format!("„{}“ rechnet die App jetzt selbst. Bei {} steht außerdem ein freier Eintrag („{}“). Meint er dasselbe, zählt es doppelt: Nimm ihn dann weg.", a.quelle, self.name(&x.ziel), x.grund)));
+            }
+        }
+        doppelt.into_iter().for_each(|(s, t)| self.melde(Gruppe::Abweichung, s, t));
         for (art, viele) in [("ruestung", "Rüstungen"), ("schild", "Schilde")] {
             let n = self.b.gegenstaende.iter().filter(|g| g.angelegt && g.art == art).count();
             if n > 1 {

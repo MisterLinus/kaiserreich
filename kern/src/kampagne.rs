@@ -26,7 +26,9 @@ use crate::bogen::{Bogen, Bogenordner, Ersetzt, Freigabe, Mappe, Schreiber, Seit
 use crate::bogenreise::{fuer_spieler, kennungen_in};
 use crate::datenordner::{ARBEITSBEREICH_DATEI, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
+use crate::karte::{self, Karte, Kartensicht};
 use crate::kennung::Kennung;
+use crate::machtapparat::{Gegner, Plan, Ressource, Termin, Vertreter, Wissen};
 use crate::papierkorb::{Art, Papierkorb};
 use crate::regelwerk::{Eintrag, Regelwerk};
 use crate::unterschriften::{self, Antwort, Antwortsicht, Blatt, Blattsicht};
@@ -176,7 +178,8 @@ teil!(
         stichpunkte: bool,
         /// Ob es sie für Spieler überhaupt gibt.
         sicht: String,
-        /// Wer für sie spricht, mit Bild (0.6.14). Das Bild ist einzeln freigegeben.
+        /// Der eine Vertreter bis 0.6.18. Beim Lesen wird daraus eine Zeile in
+        /// `vertretung`, siehe [`Fraktion::vertreter_alle`].
         vertreter: String,
         vertreter_sicht: String,
         portraet: String,
@@ -188,8 +191,30 @@ teil!(
         charaktere_sicht: String,
         ziele: Vec<Ziel>,
         sympathien: Vec<Sympathie>,
+        /// Wer für sie spricht (0.6.19). Name, Rolle und Bild sind einzeln freigegeben.
+        vertretung: Vec<Vertreter>,
+        /// Das Folgende ist der Machtapparat (0.6.19) und nur für die Spielleitung.
+        kurzlage: String,
+        wissen: Vec<Wissen>,
+        ressourcen: Vec<Ressource>,
+        plaene: Vec<Plan>,
     }
 );
+
+/// Unter dieser Kennung steht der eine Vertreter aus der Zeit vor 0.6.19. Sie
+/// ist fest, damit auf jedem Gerät dieselbe Zeile entsteht.
+const FRUEHERER: &str = "vertreter";
+
+impl Fraktion {
+    /// Alle Vertreter, auch der eine, den eine ältere App eintrug.
+    pub fn vertreter_alle(&self) -> Vec<Vertreter> {
+        let mut aus = self.vertretung.clone();
+        if !(self.vertreter.is_empty() && self.portraet.is_empty()) && !aus.iter().any(|v| v.id == FRUEHERER) {
+            aus.insert(0, Vertreter { id: FRUEHERER.into(), name: self.vertreter.clone(), name_sicht: self.vertreter_sicht.clone(), bild: self.portraet.clone(), bild_sicht: self.portraet_sicht.clone(), ..Default::default() });
+        }
+        aus
+    }
+}
 
 teil!(
     /// Fasst Sitzungen zusammen, freiwillig (0.6.9).
@@ -437,7 +462,7 @@ teil!(
 teil!(
     /// Ein Zugang auf der Startseite (0.6.14): `tage`, `auftrag`,
     /// `unterschriften`, seit 0.6.17 auch `werkzeug`, `bogen`, `sitzungen`,
-    /// `dateien`, `quests` und `blogs`.
+    /// `dateien`, `quests` und `blogs`, seit 0.6.20 auch `karte`.
     Tor {
         id: String,
         art: String,
@@ -571,6 +596,21 @@ pub struct Kampagne {
     pub antraege_ab: String,
     #[serde(default, skip_serializing_if = "leer")]
     pub antworten: Vec<Antwort>,
+    /// Der Tag der Handlung (0.6.19), wie man ihn schreibt. Er gilt nur für
+    /// diese Kampagne. Wie alles bis `gegner` nur für die Spielleitung, außer
+    /// was an einer Figur ausdrücklich freigegeben ist.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub heute: String,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub termine: Vec<Termin>,
+    /// Figuren ohne Fraktion (0.6.19).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub figuren: Vec<Vertreter>,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub gegner: Vec<Gegner>,
+    /// Die Landkarte (0.6.20). Gezeigt wird nur die erste, siehe [`crate::karte`].
+    #[serde(default, skip_serializing_if = "leer")]
+    pub karten: Vec<Karte>,
     #[serde(default, skip_serializing_if = "leer")]
     pub ersetzt: Vec<Ersetzt>,
     #[serde(default, skip_serializing_if = "leer")]
@@ -587,6 +627,15 @@ impl Vereinbar for Kampagne {
     }
     fn verwaltung(&mut self) -> (&mut BTreeMap<String, Vermerk>, &mut Vec<Ersetzt>) {
         (&mut self.buch, &mut self.ersetzt)
+    }
+    /// Aus dem einen Vertreter wird der erste einer Liste (0.6.19).
+    fn nach_dem_lesen(&mut self) {
+        for f in &mut self.fraktionen {
+            f.vertretung = f.vertreter_alle();
+            for alt in [&mut f.vertreter, &mut f.vertreter_sicht, &mut f.portraet, &mut f.portraet_sicht] {
+                alt.clear();
+            }
+        }
     }
 }
 
@@ -612,10 +661,13 @@ impl Kampagne {
         [&a.bild, &a.banner, &a.rahmen, &a.zeichen, &a.schrift]
             .into_iter()
             .chain(self.bloecke.iter().map(|b| &b.bild))
-            .chain(self.fraktionen.iter().flat_map(|f| [&f.wappen, &f.portraet]))
+            .chain(self.fraktionen.iter().flat_map(|f| [&f.wappen, &f.portraet].into_iter().chain(f.vertretung.iter().map(|v| &v.bild))))
+            .chain(self.figuren.iter().map(|v| &v.bild))
+            .chain(self.gegner.iter().map(|g| &g.bild))
             .chain(std::iter::once(&self.start.bild).chain(self.start.tore.iter().map(|t| &t.bild)))
             .chain(self.ablage.iter().map(|a| &a.datei))
             .chain(self.werkzeuge.iter().flat_map(|w| std::iter::once(&w.bild).chain(w.bilder.iter().flat_map(|b| [&b.bild, &b.hell])).chain(w.zeilen.iter().map(|z| &z.bild))))
+            .chain(self.karten.iter().flat_map(Karte::dateien))
             .map(String::as_str)
             .filter(|d| !d.is_empty())
             .collect()
@@ -626,7 +678,9 @@ impl Kampagne {
         let a = &mut self.aussehen;
         let mut aus = vec![&mut a.bild, &mut a.banner, &mut a.rahmen, &mut a.zeichen, &mut a.schrift];
         aus.extend(self.bloecke.iter_mut().map(|b| &mut b.bild));
-        aus.extend(self.fraktionen.iter_mut().flat_map(|f| [&mut f.wappen, &mut f.portraet]));
+        aus.extend(self.fraktionen.iter_mut().flat_map(|f| [&mut f.wappen, &mut f.portraet].into_iter().chain(f.vertretung.iter_mut().map(|v| &mut v.bild))));
+        aus.extend(self.figuren.iter_mut().map(|v| &mut v.bild));
+        aus.extend(self.gegner.iter_mut().map(|g| &mut g.bild));
         aus.push(&mut self.start.bild);
         aus.extend(self.start.tore.iter_mut().map(|t| &mut t.bild));
         aus.extend(self.ablage.iter_mut().map(|a| &mut a.datei));
@@ -635,6 +689,7 @@ impl Kampagne {
             aus.extend(w.bilder.iter_mut().flat_map(|b| [&mut b.bild, &mut b.hell]));
             aus.extend(w.zeilen.iter_mut().map(|z| &mut z.bild));
         }
+        aus.extend(self.karten.iter_mut().flat_map(Karte::dateien_mut));
         aus.retain(|d| !d.is_empty());
         aus
     }
@@ -704,6 +759,36 @@ pub struct Sympathiesicht {
     pub grund: String,
 }
 
+/// Eine aufgedeckte Figur (0.6.19). Was verdeckt ist, fehlt ganz.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Figurensicht {
+    pub id: String,
+    #[serde(skip_serializing_if = "leer")]
+    pub name: String,
+    #[serde(skip_serializing_if = "leer")]
+    pub rolle: String,
+    #[serde(skip_serializing_if = "leer")]
+    pub bild: String,
+    #[serde(skip_serializing_if = "leer")]
+    pub artikel: String,
+}
+
+/// Was von einer Figur zu einem Spieler geht. `None`, wenn alles verdeckt ist.
+fn figurensicht(v: &Vertreter, darf: &dyn Fn(&str) -> bool, artikel: &dyn Fn(&str) -> String) -> Option<Figurensicht> {
+    let wenn = |sicht: &str, wert: &String| if darf(sicht) { wert.clone() } else { String::new() };
+    let mut aus = Figurensicht { id: v.id.clone(), name: wenn(&v.name_sicht, &v.name), bild: wenn(&v.bild_sicht, &v.bild), ..Default::default() };
+    if aus.name.is_empty() && aus.bild.is_empty() || v.verdeckt {
+        return None;
+    }
+    // Rolle und Artikel verrieten den Namen. Ohne ihn bleiben sie hier.
+    if !aus.name.is_empty() {
+        aus.rolle = wenn(&v.rolle_sicht, &v.rolle);
+        aus.artikel = artikel(&v.artikel);
+    }
+    Some(aus)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fraktionssicht {
@@ -717,10 +802,13 @@ pub struct Fraktionssicht {
     pub charaktere: Vec<String>,
     pub ziele: Vec<Zielsicht>,
     pub sympathien: Vec<Sympathiesicht>,
+    /// Der erste aufgedeckte Vertreter, für Apps vor 0.6.19.
     #[serde(skip_serializing_if = "leer")]
     pub vertreter: String,
     #[serde(skip_serializing_if = "leer")]
     pub portraet: String,
+    #[serde(skip_serializing_if = "leer")]
+    pub vertretung: Vec<Figurensicht>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -830,6 +918,9 @@ pub struct Sicht {
     pub level_bis: u32,
     pub bloecke: Vec<Blocksicht>,
     pub fraktionen: Vec<Fraktionssicht>,
+    /// Aufgedeckte Figuren ohne Fraktion (0.6.19).
+    #[serde(skip_serializing_if = "leer")]
+    pub figuren: Vec<Figurensicht>,
     /// Das Folgende bekommt nur, wer einen Platz hat (0.6.9).
     #[serde(skip_serializing_if = "leer")]
     pub quests: Vec<Questsicht>,
@@ -842,6 +933,13 @@ pub struct Sicht {
     pub werkzeuge: Vec<Werkzeug>,
     #[serde(default, skip_serializing_if = "leer")]
     pub start: Startseite,
+    /// Alle Zugänge der Startseite, wenn einer davon zur Karte führt (0.6.20).
+    /// Eine ältere App zeigte ihn als Knopf ins Leere: In `start` fehlt er.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub zugaenge: Vec<Tor>,
+    /// Die Landkarte (0.6.20), nur mit Platz und nur, was offen ist.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub karten: Vec<Kartensicht>,
     /// Das Folgende bekommt nur, wer einen Platz hat (0.6.14).
     #[serde(default, skip_serializing_if = "leer")]
     pub blaetter: Vec<Blattsicht>,
@@ -870,11 +968,13 @@ impl Sicht {
         [&a.bild, &a.banner, &a.rahmen, &a.zeichen, &a.schrift]
             .into_iter()
             .chain(self.bloecke.iter().map(|b| &b.bild))
-            .chain(self.fraktionen.iter().flat_map(|f| [&f.wappen, &f.portraet]))
-            .chain(std::iter::once(&self.start.bild).chain(self.start.tore.iter().map(|t| &t.bild)))
+            .chain(self.fraktionen.iter().flat_map(|f| [&f.wappen, &f.portraet].into_iter().chain(f.vertretung.iter().map(|v| &v.bild))))
+            .chain(self.figuren.iter().map(|v| &v.bild))
+            .chain(std::iter::once(&self.start.bild).chain(self.start.tore.iter().chain(&self.zugaenge).map(|t| &t.bild)))
             .chain(self.plaetze.iter().filter_map(|p| p.person.as_ref()).map(|p| &p.bild))
             .chain(self.blogs.iter().flat_map(|b| &b.beitraege).flat_map(|b| &b.bilder))
             .chain(self.werkzeuge.iter().flat_map(|w| std::iter::once(&w.bild).chain(w.bilder.iter().flat_map(|b| [&b.bild, &b.hell])).chain(w.zeilen.iter().map(|z| &z.bild))))
+            .chain(self.karten.iter().flat_map(Kartensicht::dateien))
             .filter(|d| !d.is_empty())
             .cloned()
             .collect()
@@ -961,13 +1061,15 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         .fraktionen
         .iter()
         .filter(|f| sichtbare.contains(f.id.as_str()))
-        .map(|f| Fraktionssicht {
+        .map(|f| (f, f.vertreter_alle().iter().filter_map(|v| figurensicht(v, &|s| darf(s, f), &artikel)).collect::<Vec<_>>()))
+        .map(|(f, vertretung)| Fraktionssicht {
             id: f.id.clone(),
             name: f.name.clone(),
             farbe: f.farbe.clone(),
             wappen: f.wappen.clone(),
-            vertreter: if darf(&f.vertreter_sicht, f) { f.vertreter.clone() } else { String::new() },
-            portraet: if darf(&f.portraet_sicht, f) { f.portraet.clone() } else { String::new() },
+            vertreter: vertretung.first().map(|v| v.name.clone()).unwrap_or_default(),
+            portraet: vertretung.first().map(|v| v.bild.clone()).unwrap_or_default(),
+            vertretung,
             artikel: if darf(&f.artikel_sicht, f) { artikel(&f.artikel) } else { String::new() },
             text: if darf(&f.text_sicht, f) { f.text.clone() } else { String::new() },
             stichpunkte: f.stichpunkte,
@@ -981,6 +1083,8 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
                 .collect(),
         })
         .collect();
+    // Ohne Fraktion gibt es keine Zugeordneten, also nur „alle“.
+    let figuren: Vec<Figurensicht> = k.figuren.iter().filter_map(|v| figurensicht(v, &|s| s == "alle", &artikel)).collect();
     let dabei = !meine.is_empty();
     let quests = k
         .quests
@@ -1004,7 +1108,7 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         .filter(|b| match b.art.as_str() {
             "artikel" => !b.ziel.is_empty() && sieht(&b.ziel),
             "quests" => !quests.is_empty(),
-            "fraktionen" => !fraktionen.is_empty(),
+            "fraktionen" => !fraktionen.is_empty() || !figuren.is_empty(),
             "text" | "bild" | "mitspieler" => true,
             // Was diese App nicht kennt, prüft sie auch nicht.
             _ => false,
@@ -1041,6 +1145,7 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         .collect();
     let werkzeuge = if dabei { werkzeuge_fuer_spieler(k, &meine) } else { vec![] };
     let blogs = if dabei { blogs(k, boegen, konto) } else { vec![] };
+    let karten: Vec<Kartensicht> = k.karten.iter().take(1).filter(|_| dabei).filter_map(|x| karte::sicht(x, &artikel)).collect();
     let mut start = start_fuer_spieler(&k.start);
     // Ein Zugang reist nur mit dem, wohin er führt: Schon sein Titel könnte sonst verraten, dass es da etwas gibt (0.6.17).
     let hat_tage = start.tage.clone();
@@ -1051,10 +1156,13 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         "dateien" => !ablage.is_empty(),
         "quests" => !quests.is_empty(),
         "blogs" => dabei || !blogs.is_empty(),
+        "karte" => !karten.is_empty(),
         "tage" => !hat_tage.is_empty(),
         "auftrag" | "unterschriften" => dabei,
         _ => true,
     });
+    let zugaenge = if start.tore.iter().any(|t| t.art == "karte") { start.tore.clone() } else { vec![] };
+    start.tore.retain(|t| t.art != "karte");
     let a = &k.aussehen;
     let absage = k.absagen.iter().filter(|x| x.konto == konto).max_by_key(|x| x.am);
     Some(Sicht {
@@ -1087,18 +1195,29 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         absage: absage.map(|x| x.grund.clone()).unwrap_or_default(),
         absage_bogen: absage.map(|x| x.bogen.clone()).unwrap_or_default(),
         nur_voelker: k.nur_voelker,
-        // Ein verdecktes Volk bleibt auch hier unerwähnt.
-        voelker: k.voelker.iter().map(|v| v.id.clone()).filter(|v| r.eintrag(v).is_some_and(|e| !e.verdeckt)).collect(),
+        // Ein verdecktes Volk bleibt auch hier unerwähnt, ein nicht wählbares, solange es dort niemand freigibt (0.6.19).
+        voelker: k.voelker.iter().map(|v| v.id.clone()).filter(|v| r.eintrag(v).is_some_and(|e| e.ist_offen() || (!e.verdeckt && !meine.is_empty() && k.freigaben.iter().any(|f| f.id == *v)))).collect(),
         freigaben: if meine.is_empty() { vec![] } else { k.freigaben.iter().map(|f| f.id.clone()).filter(|f| r.eintrag(f).is_some_and(|e| !e.verdeckt)).collect() },
-        regeln: if meine.is_empty() { vec![] } else { regeln_fuer_spieler(k, r, &meine.iter().filter_map(|b| boegen.get(*b)).flat_map(|b| b.wahl.iter().map(|w| w.vorlage.as_str())).collect(), sieht) },
+        regeln: if meine.is_empty() || k.regeln.is_empty() {
+            vec![]
+        } else {
+            let seine: Vec<&Bogen> = meine.iter().filter_map(|b| boegen.get(*b)).collect();
+            let hier = r.mit_schicht(&k.regeln);
+            let gebracht: Vec<(String, String)> = seine.iter().flat_map(|b| crate::rechner::gebracht(&hier, b)).filter(|(_, von)| hier.eintrag(von).is_some_and(|v| !v.verdeckt)).collect();
+            let gegeben = seine.iter().flat_map(|b| b.wahl.iter().map(|w| w.vorlage.as_str())).chain(gebracht.iter().map(|g| g.0.as_str())).collect();
+            regeln_fuer_spieler(k, r, &gegeben, sieht)
+        },
         level_bis: k.level_bis,
         bloecke,
         fraktionen,
+        figuren,
         quests,
         sitzungen,
         ablage,
         werkzeuge,
         start,
+        zugaenge,
+        karten,
         blaetter: match mein_platz {
             Some(p) => unterschriften::sicht(k, &p.fraktion, &p.bogen, &|id| sichtbare.contains(id)),
             None => vec![],
@@ -1128,7 +1247,7 @@ fn platzgrenzen(k: &Kampagne, p: &Platz, mein: bool, frei: bool, sichtbare: &BTr
         fraktion,
         level_bis: p.level_bis,
         eigene_voelker: p.eigene_voelker && !p.voelker.is_empty(),
-        voelker: if p.eigene_voelker { p.voelker.iter().map(|v| v.id.clone()).filter(|v| r.eintrag(v).is_some_and(|e| !e.verdeckt)).collect() } else { vec![] },
+        voelker: if p.eigene_voelker { p.voelker.iter().map(|v| v.id.clone()).filter(|v| r.eintrag(v).is_some_and(|e| e.ist_offen() || (mein && !e.verdeckt))).collect() } else { vec![] },
         auftrag: if mein { p.auftrag.clone() } else { String::new() },
         ..Default::default()
     }
@@ -1271,8 +1390,13 @@ fn regeln_fuer_spieler(k: &Kampagne, r: &Regelwerk, gegeben: &BTreeSet<&str>, si
     let zu = |e: &Eintrag| e.liste == "stufe" && k.level_bis > 0 && !k.spaeter_zeigen && !liegt_sicher_unter(e, k.level_bis);
     // Eine Grundregel, die er nicht kennt, erfährt er auch hier nicht: weder als
     // Ausschluss noch dadurch, dass die Kampagne sie herausnimmt (0.6.18).
-    let kennt = |id: &str| r.eintrag(id).is_none_or(|e| !e.verdeckt && (e.ist_offen() || gegeben.contains(id)));
-    let reist = |e: &&Eintrag| !e.verdeckt && !zu(e) && (e.ist_offen() || gegeben.contains(e.id.as_str())) && (e.liste != "entfaellt" || kennt(&e.id));
+    // Ein Volk, das er nicht kennt, nennt ihm auch kein anderer Eintrag. Ändert
+    // die Kampagne ein Volk, gilt ihre Fassung (0.6.20).
+    let fremd: BTreeSet<&str> = r.eintraege.iter().filter(|e| k.regeln.iter().all(|x| x.id != e.id)).chain(&k.regeln).filter(|e| e.liste == "volk" && !(e.ist_offen() || !e.verdeckt && gegeben.contains(e.id.as_str()))).map(|e| e.id.as_str()).collect();
+    let gehoert_fremden = |e: &Eintrag| !e.bezug.is_empty() && e.bezug.iter().all(|b| fremd.contains(b.as_str()));
+    let sichtbar = |e: &Eintrag| !e.verdeckt && (e.ist_offen() && !gehoert_fremden(e) || gegeben.contains(e.id.as_str()));
+    let kennt = |id: &str| r.eintrag(id).is_none_or(sichtbar);
+    let reist = |e: &&Eintrag| sichtbar(e) && !zu(e) && (e.liste != "entfaellt" || kennt(&e.id));
     let da: BTreeSet<&str> = k.regeln.iter().filter(reist).map(|e| e.id.as_str()).collect();
     k.regeln
         .iter()
@@ -1284,11 +1408,29 @@ fn regeln_fuer_spieler(k: &Kampagne, r: &Regelwerk, gegeben: &BTreeSet<&str>, si
             (e.gegenlesen, e.offen) = (false, vec![]);
             e.weitere = Default::default();
             e.schliesst_aus.retain(|id| da.contains(id.as_str()) || (k.regeln.iter().all(|x| x.id != *id) && kennt(id)));
+            e.bezug.retain(|id| !fremd.contains(id.as_str()));
+            e.ohne_fremde(&|id| !da.contains(id) && (k.regeln.iter().any(|x| x.id == id) || !kennt(id)));
             if !e.artikel.is_empty() && !sieht(&e.artikel) {
                 e.artikel.clear();
             }
             e
         })
+        .collect()
+}
+
+/// Ändert eine Kampagne, was ein Volk mitbringt, kann das Mitgebrachte in den
+/// Grundregeln stehen. Der Spieler braucht es dann von dort (0.6.21).
+pub(crate) fn bringt_mit(k: &Sicht, r: &Regelwerk, seine: &[Bogen]) -> Vec<String> {
+    if k.regeln.is_empty() {
+        return vec![];
+    }
+    let (hier, vorn) = (r.mit_schicht(&k.regeln), format!("{}/", k.id));
+    seine
+        .iter()
+        .filter(|b| b.kampagnen.iter().any(|x| x.starts_with(&vorn)))
+        .flat_map(|b| crate::rechner::gebracht(&hier, b))
+        .filter(|(_, von)| k.regeln.iter().any(|e| e.id == *von))
+        .map(|(id, _)| id)
         .collect()
 }
 

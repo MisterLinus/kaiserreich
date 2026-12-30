@@ -16,7 +16,7 @@
   let liste = $state("");
   let gewaehlt = $state<Regeleintrag | null>(null);
   let grund = $state("");
-  const gegeben = $derived((blatt.bogen?.wahl ?? []).filter((w) => w.von_hand));
+  const gegeben = $derived((blatt.bogen?.wahl ?? []).filter((w) => w.von_hand && !w.besonderheit));
   const gefunden = $derived(suche.trim() || liste ? buch.eintraege.filter((e) => VON_HAND[e.liste] && (!liste || e.liste === liste) && (!suche.trim() || passt(e, suche.trim()))) : []);
   // Treffer im Namen zuerst, dann Zufallsfunde im Text.
   const imNamen = (e: Regeleintrag) => e.name.toLowerCase().includes(suche.trim().toLowerCase());
@@ -24,7 +24,7 @@
   const hat = (e: Regeleintrag) => !VON_HAND[e.liste].ding && [...(blatt.bogen?.wahl ?? []).filter((w) => w.art === VON_HAND[e.liste].art), ...(blatt.bogen?.faehigkeiten ?? [])].some((w) => w.vorlage === e.id);
   async function gib() {
     const e = gewaehlt;
-    if (e && (await blatt.aendere((b) => gibVonHand(b, e, grund), `„${e.name}“ von Hand gegeben`))) {
+    if (e && (await blatt.aendere((b) => gibVonHand(b, e, grund, blatt.rechnung?.level ?? 0), `„${e.name}“ von Hand gegeben`))) {
       gewaehlt = null;
       grund = "";
     }

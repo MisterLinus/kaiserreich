@@ -661,3 +661,165 @@ fn ein_zugang_reist_nur_mit_seinem_ziel() {
         assert!(!fremd.contains(wort), "{wort} steht bei jemandem ohne Platz");
     }
 }
+
+/// Füllt alles, was seit 0.6.19 nur die Spielleitung sieht, mit `GEHEIM`.
+fn mit_machtapparat() -> Kampagne {
+    let mut k = kampagne();
+    k.mit_fraktionen = true;
+    k.heute = "GEHEIM Tag".into();
+    k.termine = vec![Termin { id: "geheimtermin".into(), datum: "GEHEIM".into(), titel: "GEHEIM".into(), ..Default::default() }];
+    k.figuren = vec![Vertreter { id: "wanderer".into(), kennung: "geheim-w".into(), name: "GEHEIMER Wanderer".into(), rolle: "GEHEIM".into(), volk: "GEHEIM".into(), notiz: "GEHEIM".into(), bild: "bild-geheim000001.png".into(), artikel: "welt/geheim".into(), name_sicht: "zugeordnet".into(), ..Default::default() }];
+    k.gegner = vec![serde_json::from_value(serde_json::json!({ "id": "geheimgegner", "name": "GEHEIM", "bild": "bild-geheim000002.png", "vertreter": "wanderer", "leben": 4711, "passiv": "GEHEIM",
+        "passivwerte": [{ "id": "a", "name": "GEHEIM", "zahl": 3 }], "aktionen": [{ "id": "b", "slot": 1, "name": "GEHEIM", "text": "GEHEIM", "schaden": "GEHEIM" }], "stuecke": [{ "id": "c", "name": "GEHEIM", "leben": 3 }] })).unwrap()];
+    let zeile = |f: &str| serde_json::json!([{ "id": format!("geheim-{f}"), "text": "GEHEIM", "name": "GEHEIM", "titel": "GEHEIM", "woher": "GEHEIM", "notiz": "GEHEIM", "folge": "GEHEIM", "beginn": "GEHEIM", "schritte": [{ "id": "geheim-s", "text": "GEHEIM" }] }]);
+    k.fraktionen = vec![serde_json::from_value(serde_json::json!({ "id": "imker", "name": "Imker", "sicht": "alle", "kurzlage": "GEHEIM", "wissen": zeile("w"), "ressourcen": zeile("r"), "plaene": zeile("p"),
+        "vertretung": [{ "id": "hanne", "kennung": "geheim-h", "name": "GEHEIME Hanne", "rolle": "GEHEIM", "volk": "GEHEIM", "notiz": "GEHEIM", "bild": "bild-geheim000003.png", "artikel": "welt/geheim" }] })).unwrap()];
+    k.plaetze[0].bogen = X.into();
+    k
+}
+
+/// Kriterien 6, 7, 11 und 18.
+#[test]
+fn vom_machtapparat_und_verdeckten_figuren_erfaehrt_ein_spieler_nichts() {
+    let b = alle(vec![bogen(X, A, "kampagne00001/p1", 1)]);
+    let r = crate::regelwerk::tests::garten();
+    let schau = |k: &Kampagne| {
+        let s = sicht(k, A, &b, &r, &|_| true).unwrap();
+        (serde_json::to_string(&s).unwrap(), s)
+    };
+    let mut k = mit_machtapparat();
+    let (text, s) = schau(&k);
+    assert!(!text.to_lowercase().contains("geheim") && !text.contains("4711") && !text.contains("hanne") && !text.contains("wanderer"), "{text}");
+    assert!(s.dateien().is_empty() && s.figuren.is_empty() && s.fraktionen[0].vertretung.is_empty());
+    // Nur das Gesicht: Name, Rolle und Artikel fehlen, auch wenn die Rolle schon frei ist.
+    let h = &mut k.fraktionen[0].vertretung[0];
+    (h.bild, h.bild_sicht, h.rolle_sicht) = ("bild-gesicht00001.png".into(), "alle".into(), "alle".into());
+    let (text, s) = schau(&k);
+    assert!(!text.to_lowercase().contains("geheim") && s.dateien().len() == 1, "{text}");
+    assert_eq!((s.fraktionen[0].portraet.as_str(), s.fraktionen[0].vertreter.as_str()), ("bild-gesicht00001.png", ""));
+    // Nur der Name: Das Bild kommt nicht einmal als Datei.
+    let h = &mut k.fraktionen[0].vertretung[0];
+    (h.name, h.name_sicht, h.bild_sicht, h.rolle_sicht) = ("Hanne".into(), "alle".into(), String::new(), String::new());
+    h.artikel.clear();
+    let (text, s) = schau(&k);
+    assert!(!text.to_lowercase().contains("geheim") && !text.contains("bild-gesicht") && s.dateien().is_empty(), "{text}");
+    assert_eq!(s.fraktionen[0].vertretung, [Figurensicht { id: "hanne".into(), name: "Hanne".into(), ..Default::default() }]);
+    // Eine Figur ohne Fraktion erst, wenn alle sie sehen dürfen.
+    let w = &mut k.figuren[0];
+    (w.name, w.name_sicht) = ("Wanderer".into(), "alle".into());
+    w.artikel.clear();
+    let (text, s) = schau(&k);
+    assert_eq!(s.figuren.len(), 1);
+    assert!(!text.to_lowercase().contains("geheim"), "{text}");
+}
+
+/// Kriterium 8: Aus dem einen Vertreter wird der erste einer Liste, mit
+/// derselben Sichtbarkeit, und auf jedem Gerät derselbe.
+#[test]
+fn der_fruehere_vertreter_bleibt_mit_seiner_freigabe() {
+    let mut alt = kampagne();
+    alt.mit_fraktionen = true;
+    alt.plaetze[0].bogen = X.into();
+    alt.fraktionen = vec![Fraktion { id: "imker".into(), sicht: "alle".into(), vertreter: "Hanne".into(), vertreter_sicht: "zugeordnet".into(), portraet: "bild-portraet00001.png".into(), portraet_sicht: "alle".into(), ..Default::default() }];
+    let b = alle(vec![bogen(X, A, "kampagne00001/p1", 1)]);
+    let r = crate::regelwerk::tests::garten();
+    let vorher = sicht(&alt, A, &b, &r, &|_| true);
+    let neu = Kampagne::aus_bytes(alt.text().as_bytes(), std::path::Path::new("x")).unwrap();
+    let f = &neu.fraktionen[0];
+    assert!(f.vertreter.is_empty() && f.portraet.is_empty() && f.vertretung.len() == 1);
+    let v = &f.vertretung[0];
+    assert_eq!((v.name.as_str(), v.name_sicht.as_str(), v.bild.as_str(), v.bild_sicht.as_str()), ("Hanne", "zugeordnet", "bild-portraet00001.png", "alle"));
+    assert_eq!(sicht(&neu, A, &b, &r, &|_| true), vorher);
+    assert!(neu.dateien().contains("bild-portraet00001.png"));
+    // Noch einmal gelesen ändert sich nichts, und wer ihn löscht, bekommt ihn nicht zurück.
+    assert_eq!(Kampagne::aus_bytes(neu.text().as_bytes(), std::path::Path::new("x")).unwrap(), neu);
+    let mut ohne = neu.clone();
+    ohne.fraktionen[0].vertretung.clear();
+    vermerke(Some(&neu), &mut ohne, S, 50);
+    let vereint = vereine(&ohne, &neu).unwrap();
+    assert!(vereint.fraktionen[0].vertretung.is_empty());
+}
+
+/// Kriterium 14: Die Sicherung einer Kampagne nimmt auch das Neue mit.
+#[test]
+fn das_neue_reist_im_paket_und_zwischen_geraeten() {
+    let k = mit_machtapparat();
+    let wieder = Kampagne::aus_bytes(k.text().as_bytes(), std::path::Path::new("x")).unwrap();
+    assert_eq!(wieder, k);
+    assert_eq!(k.dateien().len(), 3);
+    // Zwei Geräte haken im selben Plan Verschiedenes ab.
+    let mut grund = k.clone();
+    grund.fraktionen[0].plaene[0].schritte = ["s1", "s2"].map(|id| crate::machtapparat::Planschritt { id: id.into(), ..Default::default() }).into();
+    let (mut eins, mut zwei) = (grund.clone(), grund.clone());
+    eins.fraktionen[0].plaene[0].schritte[0].fertig = true;
+    zwei.fraktionen[0].plaene[0].schritte[1].fertig = true;
+    vermerke(Some(&grund), &mut eins, S, 10);
+    vermerke(Some(&grund), &mut zwei, Schreiber { geraet: "pc2", ..S }, 11);
+    let beide = vereine(&eins, &zwei).unwrap();
+    assert!(beide.fraktionen[0].plaene[0].schritte.iter().all(|s| s.fertig));
+}
+
+/// 0.6.19, nach dem Gegenlesen: Ein Volk, das niemand frei wählen kann, steht
+/// weder bei den erlaubten Völkern noch an einem freien Platz.
+#[test]
+fn ein_nicht_waehlbares_volk_bleibt_unerwaehnt() {
+    let mut r = crate::regelwerk::tests::garten();
+    r.eintraege.push(Eintrag { id: "volk-x".into(), liste: "volk".into(), name: "Schatten".into(), nicht_waehlbar: true, ..Default::default() });
+    let mut k = kampagne();
+    k.nur_voelker = true;
+    k.voelker = vec![n("volk-x"), n("v1")];
+    for p in &mut k.plaetze {
+        (p.eigene_voelker, p.voelker) = (true, vec![n("volk-x")]);
+    }
+    let da = |konto: &str| serde_json::to_string(&sicht(&k, konto, &BTreeMap::new(), &r, &|_| true)).unwrap();
+    assert!(da(A).contains("\"v1\"") && !da(A).contains("volk-x"), "LECK");
+}
+
+/// 0.6.20, nach dem Gegenlesen: Was in den eigenen Regeln einer Kampagne nur
+/// zu einem Volk gehört, das niemand wählen kann, reist nicht. Gehört es auch
+/// zu einem anderen, reist es ohne diese Kennung.
+#[test]
+fn eigene_regeln_nennen_kein_unbekanntes_volk() {
+    let mut r = crate::regelwerk::tests::garten();
+    r.eintraege.extend(serde_json::from_str::<Vec<Eintrag>>(r#"[{ "id": "volk-x", "liste": "volk", "name": "Schatten", "nicht_waehlbar": true }, { "id": "schattenkunst", "liste": "kampfkunst", "name": "Kunst", "bezug": ["volk-x"] }]"#).unwrap());
+    let mut k = kampagne();
+    k.plaetze[0].bogen = X.into();
+    k.regeln = serde_json::from_str(
+        r#"[
+      { "id": "nur-x", "liste": "kampfkunst", "name": "GEHEIMKUNST", "bezug": ["volk-x"] },
+      { "id": "beide", "liste": "kampfkunst", "name": "Beide", "bezug": ["volk-x", "v1"], "schliesst_aus": ["schattenkunst"] },
+      { "id": "schattenkunst", "liste": "entfaellt", "name": "Weg" }
+    ]"#,
+    )
+    .unwrap();
+    let mut b = alle(vec![bogen(X, A, "kampagne00001/p1", 1)]);
+    let s = sicht(&k, A, &b, &r, &|_| true).unwrap();
+    assert_eq!(s.regeln.iter().map(|e| (e.id.as_str(), e.bezug.len(), e.schliesst_aus.len())).collect::<Vec<_>>(), [("beide", 1, 0)]);
+    let alles = serde_json::to_string(&s).unwrap();
+    assert!(!alles.contains("volk-x") && !alles.contains("GEHEIMKUNST") && !alles.contains("schattenkunst"), "LECK: {alles}");
+    // Wer zu dem Volk gehört, kennt es.
+    b.get_mut(X).unwrap().wahl.push(serde_json::from_str(r#"{ "id": "w", "art": "volk", "vorlage": "volk-x" }"#).unwrap());
+    assert_eq!(sicht(&k, A, &b, &r, &|_| true).unwrap().regeln.len(), 3);
+}
+
+/// 0.6.21, nach dem Gegenlesen: Was ein verdecktes Volk mitbringt, reist nicht
+/// mit. Bringt ein Volk der Kampagne etwas aus den Grundregeln, kommt es an.
+#[test]
+fn mitgebrachtes_reist_nur_mit_einem_bekannten_volk() {
+    let mut r = crate::regelwerk::tests::garten();
+    r.eintraege.push(serde_json::from_str(r#"{ "id": "weg-grund", "liste": "eigenschaft", "name": "Grundweg", "nicht_waehlbar": true }"#).unwrap());
+    let mut k = kampagne();
+    k.plaetze[0].bogen = X.into();
+    let volk = |weg: &str, verdeckt: bool| serde_json::from_value::<Eintrag>(serde_json::json!({ "id": "v1", "liste": "volk", "name": "Wurzelvolk", "verdeckt": verdeckt, "bedingt": [{ "bei": "immer", "wirkungen": [{ "ziel": format!("bringt:{weg}"), "art": "hat" }] }] })).unwrap();
+    let weg: Eintrag = serde_json::from_str(r#"{ "id": "weg-x", "liste": "eigenschaft", "name": "GEHEIMWEG", "nicht_waehlbar": true }"#).unwrap();
+    let mut b = alle(vec![bogen(X, A, "kampagne00001/p1", 1)]);
+    b.get_mut(X).unwrap().wahl = serde_json::from_str(r#"[{ "id": "w", "art": "volk", "vorlage": "v1" }]"#).unwrap();
+    let da = |k: &Kampagne| sicht(k, A, &b, &r, &|_| true).unwrap();
+    k.regeln = vec![volk("weg-x", true), weg.clone()];
+    assert!(!serde_json::to_string(&da(&k)).unwrap().contains("GEHEIMWEG"), "LECK");
+    k.regeln = vec![volk("weg-x", false), weg];
+    assert_eq!(da(&k).regeln.len(), 2);
+    k.regeln = vec![volk("weg-grund", false)];
+    let seine: Vec<Bogen> = b.values().cloned().collect();
+    assert_eq!(bringt_mit(&da(&k), &r, &seine), ["weg-grund"]);
+}

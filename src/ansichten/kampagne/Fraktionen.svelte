@@ -17,18 +17,21 @@
   import Langtext from "../bogen/Langtext.svelte";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
+  import Figurenliste from "./Figurenliste.svelte";
 
   let { blatt }: { blatt: Kampagnenblatt } = $props();
   const z = holeZustand();
   const k = $derived(blatt.kampagne!);
   const alle = $derived(zeilen(k, "fraktionen"));
   let gewaehlt = $state<string | null>(null);
+  /** Figuren, die zu keiner Fraktion gehören (0.6.19). */
+  const OHNE = "ohne-fraktion";
   const f = $derived(alle.find((x) => x.id === gewaehlt) ?? alle[0] ?? null);
   const welt = $derived(z.bereiche?.find((x) => x.art === "welt" && x.id)?.id);
   const figuren = $derived((k.plaetze ?? []).flatMap((p) => (p.bogen ? [{ id: p.bogen, name: bogenliste.karten?.find((x) => x.id === p.bogen)?.name || "Ohne Namen" }] : [])));
   let fehler = $state<string | null>(null);
   $effect(() => {
-    for (const x of alle) (kampagnen.hole(k.id, x.wappen), kampagnen.hole(k.id, x.portraet));
+    for (const x of alle) kampagnen.hole(k.id, x.wappen);
   });
   const setze = (neu: Partial<Fraktion>, was: string) => blatt.aendere((x) => aendere(x, "fraktionen", f!.id, neu), was);
   const mit = (id: string, tu: (x: Fraktion) => Fraktion, was: string) => blatt.aendere((x) => ({ ...x, fraktionen: zeilen(x, "fraktionen").map((y) => (y.id === id ? tu(y) : y)) }), was);
@@ -36,19 +39,24 @@
     const n = neueFraktion();
     if (await blatt.aendere((x) => lege(x, "fraktionen", n), "Fraktion angelegt")) gewaehlt = n.id;
   }
-  async function waehleBild(art: "wappen" | "portraet") {
+  async function waehleBild() {
     fehler = null;
     // Wer inzwischen eine andere anklickt, gibt ihr nicht dieses Bild.
     const id = f!.id;
     try {
-      const name = await waehleKampagnendatei(k.id, art);
-      if (name) await mit(id, (x) => ({ ...x, [art]: name }), art === "wappen" ? "Wappen gewählt" : "Porträt gewählt");
+      const name = await waehleKampagnendatei(k.id, "wappen");
+      if (name) await mit(id, (x) => ({ ...x, wappen: name }), "Wappen gewählt");
     } catch (e) {
       fehler = fehlertext(e);
     }
   }
   const tag = (am: number | undefined) => new Date(am ?? 0).toLocaleDateString("de-DE", { dateStyle: "medium" });
 </script>
+
+{#snippet ohne()}
+  <h4>Ohne Fraktion</h4>
+  <Figurenliste ohne kampagne={k} figuren={zeilen(k, "figuren")} onaendern={(tu, was) => blatt.aendere((x) => ({ ...x, figuren: tu(zeilen(x, "figuren")) }), was)} />
+{/snippet}
 
 {#snippet sicht(wert: Sichtbar | undefined, name: string, onwahl: (s: Sichtbar) => void)}
   <Auswahl nebenbei beschriftung="Sichtbar für" aria-label={`Wer sieht: ${name}`} moeglichkeiten={SICHTBAR} bind:wert={() => wert ?? "", (x) => onwahl(x)} />
@@ -57,16 +65,19 @@
 <Schalter beschriftung="Fraktionen in dieser Kampagne" bind:an={() => !!k.mit_fraktionen, (an) => void blatt.aendere((x) => ({ ...x, mit_fraktionen: an }), an ? "Fraktionen eingeblendet" : "Fraktionen ausgeblendet")} />
 {#if !k.mit_fraktionen}
   <p class="leise">Ausgeblendet. {alle.length ? "Was du eingetragen hast, bleibt erhalten, und die Spieler sehen nichts davon." : "Schalte sie ein, wenn die Kampagne sie braucht."}</p>
+  {@render ohne()}
 {:else}
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   <div class="aufbau">
     <nav aria-label="Fraktionen">
       {#each alle as x (x.id)}
-        <div class="eintrag"><button type="button" style:--ton={x.farbe || "var(--k-ton)"} aria-current={f?.id === x.id ? "true" : undefined} onclick={() => (gewaehlt = x.id)}>{x.name || "Ohne Namen"}</button><Reihenknoepfe liste={alle.map((y) => y.id)} eintrag={x.id} name={x.name ?? ""} onvor={(v) => blatt.aendere((y) => ({ ...y, fraktionen: reihe(zeilen(y, "fraktionen"), x.id, v ?? null) }), "Fraktion verschoben")} /></div>
+        <div class="eintrag"><button type="button" style:--ton={x.farbe || "var(--k-ton)"} aria-current={gewaehlt !== OHNE && f?.id === x.id ? "true" : undefined} onclick={() => (gewaehlt = x.id)}>{x.name || "Ohne Namen"}</button><Reihenknoepfe liste={alle.map((y) => y.id)} eintrag={x.id} name={x.name ?? ""} onvor={(v) => blatt.aendere((y) => ({ ...y, fraktionen: reihe(zeilen(y, "fraktionen"), x.id, v ?? null) }), "Fraktion verschoben")} /></div>
       {/each}
+      <div class="eintrag"><button type="button" style:--ton="var(--k-linie)" aria-current={gewaehlt === OHNE ? "true" : undefined} onclick={() => (gewaehlt = OHNE)}>Ohne Fraktion{zeilen(k, "figuren").length ? ` (${zeilen(k, "figuren").length})` : ""}</button></div>
       <Knopf art="still" onclick={neu}>+ Fraktion anlegen</Knopf>
     </nav>
-    {#if f}
+    {#if gewaehlt === OHNE}<div class="offen">{@render ohne()}</div>
+    {:else if f}
       {#key f.id}
         {@const id = f.id}
         <div class="offen">
@@ -74,7 +85,7 @@
             {#if kampagnen.datei(k.id, f.wappen)}<img src={kampagnen.datei(k.id, f.wappen)} alt={`Wappen: ${f.name}`} />{/if}
             <div class="breit"><Schreibfeld einzeilig beschriftung="Name" text={f.name ?? ""} onfertig={(t) => setze({ name: t.trim() }, "Name geändert")} /></div>
             <label class="farbe">Farbe <input type="color" value={f.farbe || "#8a5a17"} onchange={(e) => void setze({ farbe: e.currentTarget.value }, "Farbe geändert")} /></label>
-            <Knopf onclick={() => waehleBild("wappen")}>{f.wappen ? "Anderes Wappen" : "Wappen auswählen"}</Knopf>
+            <Knopf onclick={waehleBild}>{f.wappen ? "Anderes Wappen" : "Wappen auswählen"}</Knopf>
           </div>
           <div class="angabe">
             {@render sicht(f.sicht, "die Fraktion", (s) => void setze({ sicht: s }, "Sichtbarkeit geändert"))}
@@ -84,14 +95,7 @@
           <Schalter beschriftung="Unterschreibt Blätter mit" bind:an={() => !!f.stimmt, (an) => void setze({ stimmt: an }, an ? `${f.name} stimmt mit` : `${f.name} stimmt nicht mehr mit`)} />
 
           <h4>Vertreter</h4>
-          <div class="zeile oben">
-            {#if kampagnen.datei(k.id, f.portraet)}<img class="portraet" src={kampagnen.datei(k.id, f.portraet)} alt={`Porträt: ${f.vertreter || f.name}`} />{/if}
-            <div class="breit"><Schreibfeld einzeilig beschriftung="Wer für sie spricht" text={f.vertreter ?? ""} onfertig={(t) => setze({ vertreter: t.trim() }, "Vertreter geändert")} /></div>
-            <Knopf onclick={() => waehleBild("portraet")}>{f.portraet ? "Anderes Porträt" : "Porträt auswählen"}</Knopf>
-            {#if f.portraet}<Knopf art="still" onclick={() => setze({ portraet: "" }, "Porträt entfernt")}>Porträt entfernen</Knopf>{/if}
-          </div>
-          <div class="zeile">{@render sicht(f.vertreter_sicht, "der Name des Vertreters", (s) => void setze({ vertreter_sicht: s }, "Sichtbarkeit geändert"))}<span class="leise">der Name</span></div>
-          <div class="zeile">{@render sicht(f.portraet_sicht, "das Porträt", (s) => void setze({ portraet_sicht: s }, "Sichtbarkeit geändert"))}<span class="leise">das Porträt</span></div>
+          <Figurenliste kampagne={k} figuren={f.vertretung ?? []} onaendern={(tu, was) => mit(id, (x) => ({ ...x, vertretung: tu(x.vertretung ?? []) }), was)} />
 
           <h4>Beschreibung</h4>
           {@render sicht(f.text_sicht, "die Beschreibung", (s) => void setze({ text_sicht: s }, "Sichtbarkeit geändert"))}

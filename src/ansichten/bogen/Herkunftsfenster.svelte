@@ -7,16 +7,19 @@
   import Knopf from "../../design/Knopf.svelte";
   import Schalter from "../../design/Schalter.svelte";
   import Textfeld from "../../design/Textfeld.svelte";
-  import { abweichungssatz, neueZeile } from "../../lib/bogen";
+  import { abweichungssatz, jeLevelSeitWahl, neueZeile } from "../../lib/bogen";
+  import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import type { Rechenteil } from "../../lib/kern";
   import Teiltabelle from "./Teiltabelle.svelte";
-  import { liesZahl } from "../../lib/regelwerk";
+  import { liesZahl, wertVonBruch } from "../../lib/regelwerk";
 
   type Zahl = { titel: string; zahl: string; dazu?: string; teile: Rechenteil[]; genau?: string; gedeckelt?: number | null; erklaerung?: string };
   let { blatt, ziel, altziel = ziel, wert, onschliessen }: { blatt: Bogenblatt; /** Welcher übernommene Wert es ist, wenn es einer ist. */ altziel?: string; /** Worauf ein freier Eintrag wirkt, leer: hier geht keiner. */ ziel: string; wert: Zahl; onschliessen: () => void } = $props();
 
   const eigene = $derived((blatt.bogen?.abweichungen ?? []).filter((a) => a.ziel === ziel));
+  /** Skills, die hier je Level selbst etwas dazugeben, während noch ein Eintrag von Hand gilt (0.6.19). */
+  const doppelt = $derived(eigene.some((a) => a.art === "plus" && !a.ruht && !a.zeitweilig && wertVonBruch(a.wert ?? 0) > 0) ? jeLevelSeitWahl(blatt.bogen, ziel, buch.finde) : []);
   // Ein Wert aus einem alten Bogen gilt, bis jemand ihn ändert oder die App rechnen lässt (0.6.4).
   const alt = $derived((blatt.bogen?.uebernommen ?? []).find((u) => u.ziel === altziel));
   let altzahl = $state("");
@@ -37,7 +40,7 @@
     if (await blatt.aendere((b) => ({ ...b, abweichungen: [...(b.abweichungen ?? []), a] }), `Freier Eintrag bei „${wert.titel}“`)) [neu, zahl, grund, zeitweilig] = [false, "", "", false];
   }
   const nimm = (id: string) => blatt.aendere((b) => ({ ...b, abweichungen: (b.abweichungen ?? []).filter((a) => a.id !== id) }), `Freier Eintrag bei „${wert.titel}“ entfernt`);
-  const ruhe = (id: string, ruht: boolean) => blatt.aendere((b) => ({ ...b, abweichungen: (b.abweichungen ?? []).map((a) => (a.id === id ? { ...a, ruht } : a)) }), `Freier Eintrag bei „${wert.titel}“ ${ruht ? "ausgesetzt" : "wieder aktiv"}`);
+  const ruhe = (id: string, ruht: boolean) => blatt.aendere((b) => ({ ...b, abweichungen: (b.abweichungen ?? []).map((a) => (a.id === id ? { ...a, ruht, genullt: false } : a)) }), `Freier Eintrag bei „${wert.titel}“ ${ruht ? "ausgesetzt" : "wieder aktiv"}`);
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -65,13 +68,14 @@
       <h3>Freie Einträge</h3>
       {#each eigene as a (a.id)}
         <div class="eintrag">
-          <span><strong>{abweichungssatz(a)}</strong> {a.grund || "ohne Grund"}{a.ruht ? " (ruht gerade)" : ""}</span>
-          {#if a.zeitweilig}<Knopf art="still" onclick={() => ruhe(a.id, !a.ruht)}>{a.ruht ? "Wieder an" : "Aussetzen"}</Knopf>{/if}
+          <span><strong>{abweichungssatz(a)}</strong> {a.grund || "ohne Grund"}{a.ruht ? (a.zeitweilig ? " (ruht gerade)" : " (ausgeschaltet)") : ""}</span>
+          {#if a.zeitweilig || a.ruht}<Knopf art="still" onclick={() => ruhe(a.id, !a.ruht)}>{a.ruht ? "Wieder an" : "Aussetzen"}</Knopf>{/if}
           <Knopf art="still" aria-label={`Freien Eintrag „${a.grund}“ zurücknehmen`} onclick={() => nimm(a.id)}>Zurücknehmen</Knopf>
         </div>
       {:else}
         {#if !neu}<p class="leise">Weicht dieser Wert von den Regeln ab, etwa durch ein Geschenk oder einen Fluch, trag es hier mit seinem Grund ein.</p>{/if}
       {/each}
+      {#each doppelt as d (d)}<Hinweis art="warnung" ruhig>„{d}“ rechnet die App jetzt selbst. Meint ein freier Eintrag hier dasselbe, zählt es doppelt: Nimm ihn dann zurück.</Hinweis>{/each}
       {#if neu}
         <div class="formular" data-zuerst>
           <Auswahl beschriftung="Was geschieht" bind:wert={art} moeglichkeiten={[{ wert: "plus", anzeige: "dazu oder weg" }, { wert: "setzt", anzeige: "fest auf" }, { wert: "mal", anzeige: "malnehmen mit" }]} />

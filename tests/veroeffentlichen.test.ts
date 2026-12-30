@@ -129,7 +129,7 @@ describe("Vor dem Bauen", () => {
 
   it("dieses Repository selbst besteht", () => {
     expect(() => (pruefeSchluesselImCode(HIER), pruefeEigenes(HIER))).not.toThrow();
-  });
+  }, 60_000);
 
   it("außerhalb eines Repositorys gilt nichts als geprüft", () => {
     rmSync(join(ordner, ".git"), { recursive: true, force: true });

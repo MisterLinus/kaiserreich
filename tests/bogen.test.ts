@@ -372,7 +372,7 @@ describe("Übersicht", () => {
   it("lässt Spieler nichts von Hand geben und zeigt keinen Verlauf", async () => {
     z.darfRegeln = false;
     render(Bogenseite, { id: ID });
-    await fireEvent.click(await screen.findByRole("tab", { name: "Eigenschaften" }));
+    await fireEvent.click(await screen.findByRole("tab", { name: "Eigenschaften und Skills" }));
     expect(screen.queryByRole("button", { name: "Von Hand geben" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Verlauf" })).toBeNull();
     expect(kern.ladeBogenverlauf).not.toHaveBeenCalled();
@@ -611,6 +611,101 @@ describe("Aufstieg (0.6.11)", () => {
     await fireEvent.change(fenster.getByLabelText("Weg"), { target: { value: "kampfkunst-jaeten" } });
     expect(fenster.getByText("Alles muss raus.")).toBeTruthy();
     expect(fenster.getByLabelText("Dafür")).toBeTruthy();
+  });
+});
+
+describe("Korrekturen und Sonderfälle (0.6.21)", () => {
+  const skills: kern.Regeleintrag[] = [
+    { id: "hacke", liste: "skill", name: "Hackmeister", gruppe: "Beet", text: "Hackt." },
+    { id: "sichel", liste: "skill", name: "Sichelheld", gruppe: "Beet" },
+    { id: "ruhe", liste: "skill", name: "Ruhepol", gruppe: "Tisch" },
+    { id: "geheim", liste: "skill", name: "Nur mit Freigabe", gruppe: "Tisch", nicht_waehlbar: true },
+  ];
+  const zeige = async (r: Partial<Rechnung>, k: Partial<kern.Kampf> = {}) => {
+    vi.mocked(kern.ladeRegelwerk).mockResolvedValue({ listen: [], eintraege: [...eintraege, ...skills], verlauf: [], vorhanden: [], verdraengt: [], entwurf: { eintraege: [], entfernt: [], notiz: "" } });
+    vi.mocked(kern.liesBogen).mockImplementation(async () => ({ bogen: platte, rechnung: rechnung(r), kampf: kampf(k) }));
+    vi.mocked(kern.speichereBogen).mockImplementation(async (_, neu) => ({ bogen: (platte = neu), rechnung: rechnung(r), kampf: kampf(k) }));
+    render(Bogenseite, { id: ID });
+    await screen.findByRole("tab", { name: "Proben" });
+  };
+
+  it("holt eine vergessene Probengruppe nach", async () => {
+    platte = rosa({ aufstiege: [{ id: "stufe-3", level: 3, gewaehlt: ["zuwachs:leben"] }] });
+    await zeige({ level: 3, nachholbar: [{ level: 3, was: "punkte", punkte: 3 }] });
+    expect(screen.getByText("Level 3: Gruppe für 3 Punkte fehlt.")).toBeTruthy();
+    await fireEvent.change(screen.getByLabelText("Gruppe für Level 3"), { target: { value: "draussen" } });
+    await waitFor(() => expect(platte.aufstiege).toEqual([{ id: "stufe-3", level: 3, gewaehlt: ["zuwachs:leben", "punkte:draussen"] }]));
+  });
+
+  it("nimmt einen fehlenden Wurf nur an, wenn er möglich ist", async () => {
+    platte = rosa({ aufstiege: [{ id: "stufe-1", level: 1 }] });
+    await zeige({ level: 1, nachholbar: [{ level: 1, was: "wurf:mana", punkte: 0, wurf: { wofuer: "wurf:mana", name: "Wasser", anzahl: 2, seiten: 4, quelle: "Rüben" } }] });
+    const feld = screen.getByLabelText("Wurf (2W4)");
+    await fireEvent.input(feld, { target: { value: "9" } });
+    await fireEvent.change(feld);
+    expect(screen.getByRole("alert").textContent).toContain("2 bis 8");
+    expect(kern.speichereBogen).not.toHaveBeenCalled();
+    await fireEvent.input(feld, { target: { value: "7" } });
+    await fireEvent.change(feld);
+    await waitFor(() => expect(platte.aufstiege![0].wuerfe).toEqual([{ wofuer: "wurf:mana", ergebnis: 7 }]));
+  });
+
+  it("zeigt Schutz aus den Regeln mit Herkunft und Gleiches nur einmal", async () => {
+    platte = rosa({ schutz: [{ id: "h", art: "immunitaet", name: "Giftimmunität" }] });
+    await zeige({ schutz: [{ art: "immunitaet", name: "Gift", text: "", quellen: ["Rüben"] }] });
+    const knoepfe = screen.getAllByRole("button", { name: /^Immunität:/ });
+    expect(knoepfe).toHaveLength(1);
+    await fireEvent.click(knoepfe[0]);
+    expect(screen.getByText(/durch Rüben, auch selbst eingetragen/)).toBeTruthy();
+    expect(platte.schutz).toHaveLength(1);
+  });
+
+  it("gibt den Schild erst auf Knopfdruck und füllt Vorräte um", async () => {
+    const staende = [{ id: "mana", name: "Wasser", hoechstens: 9, aktuell: 5, schlaf: 1 }, { id: "fass", name: "Fass", hoechstens: 4, aktuell: 1, schlaf: 0, fuellt_aus: "mana" }];
+    await zeige({}, { staende, beginn: [{ was: "schild", zahl: 6, quelle: "Frühaufsteher" }], hinweise: [{ was: "bonusschaden", zahl: 3, quelle: "Erntedank" }] });
+    await fireEvent.click(screen.getByRole("tab", { name: "Kampf" }));
+    expect(screen.getByText(/Bonusschaden \+3 \(Erntedank\)/)).toBeTruthy();
+    expect(kern.speichereBogen).not.toHaveBeenCalled();
+    await fireEvent.click(knopf("Schild dazugeben"));
+    await waitFor(() => expect(platte.vorraete).toEqual([{ id: "kampf:schild", aktuell: 6 }]));
+    await fireEvent.input(screen.getByLabelText("Betrag"), { target: { value: "4" } });
+    expect((knopf("Von Wasser in Fass") as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Betrag"), { target: { value: "3" } });
+    await fireEvent.click(knopf("Von Wasser in Fass"));
+    await waitFor(() => expect(platte.vorraete).toEqual([{ id: "kampf:schild", aktuell: 6 }, { id: "mana", aktuell: 2 }, { id: "fass", aktuell: 4 }]));
+  });
+
+  it("lässt Spieler einen Skill als Besonderheit eintragen, aber keinen nur mit Freigabe", async () => {
+    z.darfRegeln = false;
+    await zeige({ level: 2 });
+    await fireEvent.click(screen.getByRole("tab", { name: "Besonderheiten" }));
+    await fireEvent.click(knopf("Neue Besonderheit"));
+    await fireEvent.input(screen.getByLabelText("Begründung (nötig)"), { target: { value: "Vom Mond geküsst" } });
+    const wahl = screen.getByLabelText("Skill dazugeben (freiwillig)");
+    expect(within(wahl).queryByText(/Nur mit Freigabe/)).toBeNull();
+    await fireEvent.change(wahl, { target: { value: "hacke" } });
+    await fireEvent.click(knopf("Eintragen"));
+    await waitFor(() => expect(platte.wahl!.at(-1)).toMatchObject({ art: "skill", vorlage: "hacke", von_hand: true, text: "Vom Mond geküsst", seit_level: 2 }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Eigenschaften und Skills" }));
+    expect(screen.getByText(/Besonderheit: Vom Mond geküsst/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("tab", { name: "Besonderheiten" }));
+    await fireEvent.click(knopf("„Vom Mond geküsst“ ausschalten"));
+    await waitFor(() => expect(platte.wahl).toEqual(rosa().wahl));
+  });
+
+  it("nennt Kampfkünste, die von selbst kommen, mit Herkunft", async () => {
+    await zeige({}, { aktionen: [{ id: "jaeten", art: "kampfkunst", name: "Jäten", text: "", quelle: "Gärtner, Level 11", aktionsarten: ["haupt"], grenzen: [], kosten: [], element: "", felder: {}, angriff: null }] });
+    await fireEvent.click(screen.getByRole("tab", { name: "Eigenschaften und Skills" }));
+    expect(screen.getByText(/von selbst durch Gärtner, Level 11/)).toBeTruthy();
+  });
+
+  it("sperrt beim Aufstieg Skills über der Grenze und nennt den Grund", async () => {
+    await zeige({});
+    vi.mocked(kern.rechneAufstieg).mockResolvedValue({ angebot: { level: 1, text: "", zuwachs: [], sonder: [], seiten: 0, wahlen: [{ id: "skill", anzahl: 1, nur: [] }], punkte: 0, nebenklasse: false, neues: [], gibt: [] }, rechnung: rechnung({ grenzen: [{ art: "skill", gruppe: "Beet", name: "", hat: 1, hoechstens: 1 }] }) });
+    await fireEvent.click(knopf("Aufsteigen"));
+    const wahl = await screen.findByLabelText("Deine Wahl");
+    const eintrag = (t: RegExp) => within(wahl).getByRole("option", { name: t }) as HTMLOptionElement;
+    expect([eintrag(/Hackmeister.*1 von 1/).disabled, eintrag(/Ruhepol/).disabled]).toEqual([true, false]);
   });
 });
 

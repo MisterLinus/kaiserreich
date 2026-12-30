@@ -376,6 +376,13 @@ mod tests {
             "kampagne_paket_lesen",
             "kampagne_paket_einlesen",
             "kampagne_regeln_pruefen",
+            "bogen_auf_null",
+            // Machtapparat und Tag der Handlung (0.6.19) sieht nur die Spielleitung.
+            "kampagne_lage",
+            "kampagne_kartensicht",
+            "kampagne_reise",
+            "kampagne_ziele",
+            "kampagne_tage_verschieben",
             "rueckgabe_lesen",
             "rueckgabe_uebernehmen",
             "rueckgabe_ansehen",

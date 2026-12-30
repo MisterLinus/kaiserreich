@@ -9,6 +9,7 @@
   import { standVon } from "../../lib/begleiter";
   import Knopf from "../../design/Knopf.svelte";
   import Aktionszeile from "./Aktionszeile.svelte";
+  import Umfuellen from "./Umfuellen.svelte";
   import Vorrat from "./Vorrat.svelte";
 
   let { blatt, kampf, schmal = false, onherkunft }: { blatt: Bogenblatt; kampf: Kampf; /** Auch bei wenig Platz alle vier Aktionsarten nebeneinander (0.6.7). */ schmal?: boolean; onherkunft: (id: string) => void } = $props();
@@ -24,6 +25,10 @@
   // Was ein Begleiter tun kann, steht für sich, denn es kostet seine eigenen Punkte (0.6.7).
   const begleitung = $derived((kampf.begleitung ?? []).filter((x) => x.aktionen.length).map((x) => ({ ...x, staende: [...standVon(blatt.bogen!.begleiter!.find((y) => y.id === x.id)!), ...kampf.staende] })));
   const setze = (id: string, n: number, name: string) => blatt.aendere((b) => setzeVorrat(b, id, n), `${name} geändert`);
+  /** Schildpunkte, die es zu Beginn eines Kampfes gibt (0.6.21). Dazu kommen sie erst mit dem Knopf. */
+  const anfangsschild = $derived((kampf.beginn ?? []).filter((x) => x.was === "schild" && x.zahl > 0));
+  const schildsumme = $derived(anfangsschild.reduce((s, x) => s + x.zahl, 0));
+  const bonusschaden = $derived((kampf.hinweise ?? []).filter((x) => x.was === "bonusschaden" && x.zahl));
   // Runden und laufende Effekte (0.6.11). Die App zählt mit, an den Werten ändert sie nichts.
   const runde = $derived(rundeVon(blatt.bogen!));
   const effekte = $derived(laufende(blatt.bogen!));
@@ -40,8 +45,18 @@
 <div class="kampf">
   <section class="staende" aria-label="Stände im Kampf">
     {#each kampf.staende.filter((s) => s.id !== "leben" && s.id !== "mana" && s.hoechstens) as s (s.id)}
-      <Vorrat name={s.name} aktuell={s.aktuell} hoechstens={s.hoechstens} onsetze={(n) => setze(s.id, n, s.name)} onherkunft={() => onherkunft(s.id)} />
+      <Vorrat name={s.name} aktuell={s.aktuell} hoechstens={s.hoechstens} onsetze={(n) => setze(s.id, n, s.name)} onherkunft={() => onherkunft(s.id)}>
+        {@const quelle = s.fuellt_aus ? kampf.staende.find((x) => x.id === s.fuellt_aus) : undefined}
+        {#if quelle}<Umfuellen {blatt} {quelle} ziel={s} />{/if}
+      </Vorrat>
     {/each}
+    {#if schildsumme}
+      <div class="runde" role="group" aria-label="Schild zu Kampfbeginn">
+        <span>Zu Kampfbeginn {schildsumme} Schildpunkte ({anfangsschild.map((x) => x.quelle).join(", ")}). Jetzt: {kampf.schild}.</span>
+        <Knopf title="Zählt sie zu den Schildpunkten dazu. „Kampf beenden“ setzt die Schildpunkte zurück." onclick={() => setze("kampf:schild", kampf.schild + schildsumme, "Schildpunkte")}>Schild dazugeben</Knopf>
+      </div>
+    {/if}
+    {#each bonusschaden as x (x.quelle)}<p class="abwehr">Bonusschaden +{x.zahl} ({x.quelle}). Die App rechnet ihn nirgends ein.</p>{/each}
 
     {#if kampf.zaehlername}
       <Vorrat name={kampf.zaehlername} aktuell={kampf.zaehler} onsetze={(n) => setze("kampf:zaehler", Math.max(0, n), "Zähler")}>

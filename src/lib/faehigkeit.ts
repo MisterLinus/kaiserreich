@@ -18,6 +18,14 @@ export function vollstaendig(f: Bogenfaehigkeit, finde: Nachschlagen): Bogenfaeh
   };
 }
 
+/** Ein anderer Zauber der Liste mit demselben Namen (0.6.19). */
+export const gleicherName = (zauber: Regeleintrag[], name: string, vorlage?: string): Regeleintrag | undefined => {
+  const klein = (t: string) => t.trim().toLocaleLowerCase("de");
+  return klein(name) ? zauber.find((e) => e.liste === "zauber" && e.id !== vorlage && klein(e.name) === klein(name)) : undefined;
+};
+/** Was ihm für die Zauberliste fehlt. „Kein Element“ genügt dort nicht (0.6.19). */
+export const fehltFuerListe = (f: Bogenfaehigkeit, finde: Nachschlagen): string[] => fehltNoch(f, "zauber", !!f.element && !!finde(f.element));
+
 /** Was einem Zauber noch fehlt. Reichweite, Schaden, Dauer und Effekt dürfen leer bleiben. */
 export function fehltNoch(f: Bogenfaehigkeit, art: Faehigkeitsart, elementGewaehlt: boolean): string[] {
   const aus: string[] = [];
@@ -72,6 +80,14 @@ export function setzeVorrat(b: Bogen, id: string, aktuell: number): Bogen {
   if (id.startsWith(PUNKTE)) return { ...b, begleiter: (b.begleiter ?? []).map((x) => (x.id === id.slice(PUNKTE.length) ? { ...x, punkte: aktuell } : x)) };
   const alle = b.vorraete ?? [];
   return { ...b, vorraete: alle.some((v) => v.id === id) ? alle.map((v) => (v.id === id ? { ...v, aktuell } : v)) : [...alle, { id, aktuell }] };
+}
+type Fuellstand = Pick<Stand, "id" | "aktuell" | "hoechstens">;
+/** So viel lässt sich von einem Vorrat in den anderen verschieben (0.6.21). */
+export const umfuellbar = (von: Fuellstand, nach: Fuellstand) => Math.max(0, Math.min(von.aktuell, nach.hoechstens - nach.aktuell));
+/** Verschiebt einen Betrag. Die Summe bleibt gleich, keiner läuft über oder unter null. */
+export function fuelleUm(b: Bogen, von: Fuellstand, nach: Fuellstand, betrag: number): Bogen {
+  const n = Math.min(Math.max(0, Math.trunc(betrag)), umfuellbar(von, nach));
+  return n ? setzeVorrat(setzeVorrat(b, von.id, von.aktuell - n), nach.id, nach.aktuell + n) : b;
 }
 type Stand = { id: string; aktuell: number; hoechstens: number; schlaf: number };
 /** Womit bezahlt wird: Fehlt ein Vorrat, springt eins zu eins ein, was die

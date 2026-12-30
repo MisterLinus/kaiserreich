@@ -86,6 +86,14 @@ fn ein_geteilter_zauber_aendert_sich_an_einer_stelle() {
         assert_eq!(offen.kampf.aktionen[0].name, "Glutkugel");
     }
     assert!(teile_zauber(&z, Eintrag { liste: "volk".into(), ..zauber("x") }).is_err());
+    // Gleicher Name (0.6.19): abgelehnt, und der vorhandene bleibt, wie er war.
+    let vorher = ordner.lies().unwrap().eintraege;
+    assert!(teile_zauber(&z, Eintrag { id: "zauber-x2".into(), text: "anders".into(), ..zauber(" glutKUGEL ") }).is_err());
+    assert!(teile_zauber(&z, Eintrag { id: "zauber-x2".into(), element: String::new(), ..zauber("Ohne") }).is_err());
+    assert_eq!(ordner.lies().unwrap().eintraege, vorher);
+    teile_zauber(&z, Eintrag { id: "zauber-x2".into(), ..zauber("Glutregen") }).unwrap();
+    assert!(!ordner.lies().unwrap().eintrag("zauber-x2").unwrap().oeffentlich, "zuerst nicht öffentlich");
+    assert!(teile_zauber(&z, Eintrag { id: "zauber-x2".into(), ..zauber("Glutkugel") }).is_err(), "auch beim Umbenennen");
 }
 
 #[test]
@@ -123,6 +131,30 @@ fn verdeckte_entscheidungen_wandern_nicht_mit() {
     assert!(b.abgaben.is_empty() && b.antraege.is_empty() && b.blattnotizen.is_empty() && b.ersetzt.is_empty());
 }
 
+/// Der Stand davor liegt im Papierkorb der Spielleitung, lässt sich als
+/// eigener Charakter zurückholen und gehört nie dem Spieler.
+#[test]
+fn auf_null_mit_stiller_kopie() {
+    use kaiserreich_kern::papierkorb::Papierkorb;
+    let (_tmp, z) = starte();
+    let a = lege_an(&z, "charakter").unwrap().bogen;
+    let voll = Bogen { name: "Tinka".into(), besitzer: "konto-bena".into(), kampagnen: vec!["k/p1".into()], proben: vec![Punkte { id: "p1".into(), punkte: 2, ..Default::default() }], ..a.clone() };
+    let voll = schreibend(&z, |p, s| p.ordner.speichere(Some(&a), &voll, s)).unwrap();
+    let voll = setze_bild(&z, voll.id.als_str(), None, &png()).unwrap().bogen;
+    let neu = setze_auf_null(&z, voll.id.als_str(), "30.12.2026").unwrap().bogen;
+    assert_eq!((&neu.id, neu.name.as_str(), neu.besitzer.as_str(), &neu.kampagnen, &neu.bild), (&voll.id, "Tinka", "konto-bena", &voll.kampagnen, &voll.bild));
+    assert!(neu.proben.is_empty());
+    assert_eq!(liste(&z).unwrap().len(), 1, "die Kopie steht nicht bei den Charakteren");
+    let korb = Papierkorb::neu(z.datenordner().unwrap().wurzel);
+    let da = korb.eintraege();
+    assert_eq!(da.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Tinka (vor „Auf Null“, 30.12.2026)"]);
+    korb.stelle_wieder_her(&da[0].id).unwrap();
+    let alle: Vec<Bogen> = platz(&z).unwrap().ordner.alle().into_iter().map(|g| g.ergebnis.unwrap()).collect();
+    let kopie = alle.iter().find(|b| b.id != voll.id).unwrap();
+    assert_eq!((kopie.besitzer.as_str(), kopie.kampagnen.len(), &kopie.proben), ("spielleitung", 0, &voll.proben));
+    assert!(bild(&z, kopie.id.als_str(), &kopie.bild).unwrap().is_some());
+}
+
 #[test]
 fn ein_unlesbarer_bogen_haelt_die_anderen_nicht_auf() {
     let (_tmp, z) = starte();
@@ -148,7 +180,7 @@ fn spieler_und_abgemeldete_kommen_nicht_heran() {
     };
     *sperre(&z.betrachter) = Betrachter::Spieler { konto: Kennung::neu(), gruppen: vec![] };
     zu(&z);
-    for nur in ["bogen_verlauf", "bogen_umhaengen", "bogen_zauber_teilen"] {
+    for nur in ["bogen_verlauf", "bogen_umhaengen", "bogen_zauber_teilen", "bogen_auf_null"] {
         assert!(!crate::rollen::FUER_SPIELER.contains(&nur), "{nur}");
     }
 }
@@ -181,6 +213,7 @@ fn ein_spieler_kommt_nur_an_seine_boegen() {
     assert_eq!((b.besitzer.as_str(), b.name.as_str()), (s.kennung.als_str(), "Tinka"));
     assert!(matches!(haenge_um(&z, b.id.als_str(), "spielleitung"), Err(Fehler::NurSpielleitung)));
     assert!(matches!(teile_zauber(&z, zauber("Glut")), Err(Fehler::NurSpielleitung)));
+    assert!(matches!(setze_auf_null(&z, b.id.als_str(), ""), Err(Fehler::NurSpielleitung)));
     assert!(ordner.verlauf(&b.id).is_empty(), "bei einem Spieler entsteht kein Verlauf");
     wirf_weg(&z, &b.id).unwrap();
     assert!(liste(&z).unwrap().is_empty());

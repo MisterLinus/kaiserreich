@@ -55,7 +55,7 @@ pub const HOECHSTENS_ERSETZT: usize = 100;
 /// So viele erledigte merkt er sich, ohne ihren Inhalt.
 const HOECHSTENS_ERLEDIGT: usize = 300;
 /// Listen, deren Zeilen eine `id` brauchen.
-const ZEILENLISTEN: [&str; 57] =
+const ZEILENLISTEN: [&str; 79] =
     ["wahl", "grundwerte", "proben", "aufstiege", "faehigkeiten", "gegenstaende", "abweichungen", "uebernommen", "vorraete", "verbraucht", "seiten", "formeln", "kampagnenwerte", "stufen", "wirkung", "freigaben", "leitung", "mappen", "wurfbuch", "schutz", "pruefliste", "bausteine", "zeilen", "begleiter", "tabelle",
      // Kampagnen (0.6.8)
      "eingeladen", "plaetze", "bloecke", "voelker", "fraktionen", "charaktere", "ziele", "sympathien", "spruenge", "absagen",
@@ -64,7 +64,15 @@ const ZEILENLISTEN: [&str; 57] =
      // Startseite und Unterschriften (0.6.14)
      "tage", "punkte", "tore", "blaetter", "fassungen", "stimmen", "antworten", "abgaben", "antraege", "gezaehlt",
      // Besondere Gräber (0.6.17)
-     "zitate", "dinge", "blattnotizen"];
+     "zitate", "dinge", "blattnotizen",
+     // Machtapparat, Figuren und Gegner (0.6.19)
+     "wissen", "ressourcen", "plaene", "termine", "vertretung", "figuren", "gegner", "aktionen", "stuecke", "passivwerte", "genutzt",
+     // Auf Null (0.6.19)
+     "ausgeschaltet",
+     // Landkarten (0.6.20)
+     "karten", "ortszeichen", "kartenbesitzer", "provinzen", "orte", "pins", "wechsel",
+     // Reisen (0.6.21)
+     "wege", "reisearten", "zuschlaege"];
 
 /// Was diese App nicht kennt. Anders als bei den TOML-Dateien bleibt auch
 /// ein `null` stehen: Eine spätere App kann etwas damit meinen.
@@ -236,6 +244,13 @@ teil!(
         /// wirkt wie sonst, zählt aber bei keiner Grenze mit. Der Grund steht
         /// in `text`.
         von_hand: bool,
+        /// Zu welcher Besonderheit es gehört (0.6.21), wie bei einer
+        /// [`Abweichung`]. Dann ist auch `von_hand` gesetzt, damit eine ältere
+        /// App es bei keiner Grenze mitzählt.
+        besonderheit: String,
+        /// Auf welchem Level sie es gegeben hat (0.6.19). Bei allem anderen steht
+        /// das beim Aufstieg.
+        seit_level: u32,
         /// Gilt nicht mehr, belegt aber weiter ihren Platz (0.6.11): Eine
         /// Nebenklasse hat sie verdrängt. Sie wirkt nur noch dort, wo sie
         /// einen Wert festhält (`fest`).
@@ -340,6 +355,9 @@ teil!(
         zeitweilig: bool,
         /// Eine, die gerade nicht wirkt.
         ruht: bool,
+        /// Ruht, seit der Bogen auf Null gesetzt wurde (0.6.19). „Alle wieder
+        /// einschalten“ meint nur diese.
+        genullt: bool,
         /// Zu welcher Besonderheit sie gehört (0.6.6): Alle mit derselben
         /// Kennung haben denselben Grund und werden zusammen geschaltet. Sie
         /// gelten auch auf Zahlen aus einem alten Bogen.
@@ -413,6 +431,9 @@ teil!(
     }
 );
 
+/// Was ein [`Schutz`] sein kann.
+pub const SCHUTZARTEN: [&str; 3] = ["resistenz", "immunitaet", "schwaeche"];
+
 teil!(
     /// Wogegen jemand geschützt oder anfällig ist (0.6.6), beliebig viele.
     Schutz {
@@ -423,6 +444,20 @@ teil!(
         name: String,
         /// Woher es kommt oder was es genau heißt.
         text: String,
+    }
+);
+
+teil!(
+    /// Was seit „Auf Null“ nicht wirkt und auf das Einschalten wartet (0.6.19).
+    /// Genau eines der drei steht darin.
+    Ausgeschaltet {
+        id: String,
+        wahl: Option<Wahl>,
+        faehigkeit: Option<Faehigkeit>,
+        schutz: Option<Schutz>,
+        /// Jemand hat die Besonderheit selbst ausgeschaltet (0.6.21). Mit „Auf
+        /// Null“ hat das nichts zu tun.
+        selbst: bool,
     }
 );
 
@@ -453,6 +488,8 @@ teil!(
         text: String,
         anforderung: String,
         geschafft: bool,
+        /// War geschafft, bis der Bogen auf Null gesetzt wurde (0.6.19).
+        genullt: bool,
         faehigkeiten: Vec<Faehigkeit>,
         wirkung: Vec<Abweichung>,
     }
@@ -586,6 +623,9 @@ teil!(
         /// berechneter Wert, `probe:<Probe>` oder `level`.
         glieder: Vec<crate::regelwerk::Glied>,
         ruht: bool,
+        /// Ruht, seit der Bogen auf Null gesetzt wurde (0.6.19). „Alle wieder
+        /// einschalten“ meint nur diese.
+        genullt: bool,
         /// Wer sie eingetragen hat: Kennung des Kontos oder `spielleitung`.
         von: String,
     }
@@ -734,6 +774,9 @@ pub struct Bogen {
     /// Resistenzen, Immunitäten und Schwächen (0.6.6).
     #[serde(default, skip_serializing_if = "leer")]
     pub schutz: Vec<Schutz>,
+    /// Von Hand Gegebenes, eigene Fähigkeiten und Schutz, die seit „Auf Null“ warten (0.6.19).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub ausgeschaltet: Vec<Ausgeschaltet>,
     /// Was nach dem Einlesen eines alten Bogens noch zu klären ist (0.6.6).
     #[serde(default, skip_serializing_if = "leer")]
     pub pruefliste: Vec<Pruefpunkt>,

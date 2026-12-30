@@ -714,3 +714,72 @@ fn ein_entwurf_reist_als_regeldatei_in_eine_andere_welt() {
     assert_eq!((&an.eintraege, &an.entfernt), (&e.eintraege, &e.entfernt));
     assert_eq!(an.notiz, "Aus einer Datei: Probe");
 }
+
+fn gewaehlt_auf(level: u32, bis: u32, wahl_id: &str) -> Vec<Aufstieg> {
+    let mut alle = stufen(bis, &[]);
+    alle.iter_mut().filter(|a| a.level == level && level > 0).for_each(|a| a.dazu = vec![wahl_id.into()]);
+    alle
+}
+
+/// 0.6.19: Ein Skill, der je Level nach der Wahl etwas bringt.
+#[test]
+fn ein_skill_zaehlt_erst_ab_seiner_wahl() {
+    let mut r = garten();
+    let skill = r#"{ "id": "sk", "liste": "skill", "name": "Tiefwurzler", "wirkungen": [{ "ziel": "saft", "art": "plus", "wert": 2, "je": "level_seit" }] }"#;
+    r.eintraege.push(serde_json::from_str(skill).unwrap());
+    let bringt = |b: &Bogen| {
+        let mut ohne = b.clone();
+        ohne.wahl.retain(|w| w.art != "skill");
+        zahl(&r, b, "saft") - zahl(&r, &ohne, "saft")
+    };
+    let figur = |auf: u32, bis: u32| Bogen { wahl: vec![wahl("volk", "v1"), wahl("skill", "sk")], aufstiege: gewaehlt_auf(auf, bis, "skill-sk"), ..Bogen::neu("Wurz") };
+    assert_eq!([bringt(&figur(4, 4)), bringt(&figur(4, 5)), bringt(&figur(4, 7))], [0, 2, 6]);
+    assert_eq!([bringt(&figur(0, 0)), bringt(&figur(0, 1)), bringt(&figur(0, 7))], [0, 2, 14], "bei der Erstellung gewählt zählt er ab Level 1");
+    // Von Hand auf Level 5 gegeben: ab dem nächsten.
+    let mut hand = figur(0, 7);
+    (hand.wahl[1].von_hand, hand.wahl[1].seit_level) = (true, 5);
+    assert_eq!(bringt(&hand), 4);
+    // Eine Zahl aus einem alten Bogen bleibt, wie sie ist.
+    let mut alt = figur(4, 7);
+    alt.uebernommen = vec![Uebernommen { id: "u".into(), ziel: "saft".into(), zahl: Some(br("77")), ..Default::default() }];
+    assert_eq!(bringt(&alt), 0);
+    // Steht schon etwas von Hand da, sagt es die Prüfung.
+    let hinweise = |b: &Bogen| crate::bogenpruefung::befunde(&r, b).into_iter().filter(|x| x.text.contains("rechnet die App jetzt selbst")).count();
+    let mut doppelt = figur(4, 7);
+    assert_eq!(hinweise(&doppelt), 0);
+    doppelt.abweichungen = vec![crate::bogen::Abweichung { id: "a".into(), ziel: "saft".into(), art: "plus".into(), wert: br("6"), grund: "Tiefwurzler".into(), ..Default::default() }];
+    assert_eq!(hinweise(&doppelt), 1);
+    doppelt.abweichungen[0].ruht = true;
+    assert_eq!(hinweise(&doppelt), 0);
+}
+
+/// 0.6.19: Ein Volk mit eigenem Höchstwert, nach oben wie nach unten.
+#[test]
+fn ein_volk_hebt_oder_senkt_den_hoechstwert() {
+    let mut r = garten();
+    let mehr = r#"[
+      { "id": "grundwert_kauf_hoechstens", "liste": "zahl", "name": "Kauf", "formel": [{ "faktor": 8 }] },
+      { "id": "riesen", "liste": "volk", "name": "Riesenvolk", "wirkungen": [{ "ziel": "deckel:g2", "art": "setzt", "wert": 14 }] },
+      { "id": "zwerge", "liste": "volk", "name": "Kleinvolk", "wirkungen": [{ "ziel": "deckel:g2", "art": "setzt", "wert": 6 }] },
+      { "id": "flink", "liste": "eigenschaft", "name": "Flink", "wirkungen": [{ "ziel": "g2", "art": "plus", "wert": 3 }] },
+      { "id": "kraft", "liste": "stufe", "name": "Kraft", "wirkungen": [{ "ab_level": 1, "ziel": "wahl:grundwert", "art": "plus", "wert": 9 }] } ]"#;
+    r.eintraege.extend(serde_json::from_str::<Vec<Eintrag>>(mehr).unwrap());
+    let figur = |volk: &str, punkte: i64, eigenschaft: bool, plus: usize| {
+        let mut b = Bogen::neu("Test");
+        b.wahl = vec![wahl("volk", volk)];
+        if eigenschaft {
+            b.wahl.push(wahl("eigenschaft", "flink"));
+        }
+        b.grundwerte = vec![Punkte { id: "g2".into(), punkte, ..Default::default() }];
+        b.aufstiege = stufen(1, &vec![(1, "grundwert:g2"); plus]);
+        b
+    };
+    // Über Level: Nur das Volk mit aufgehobener Grenze kommt über 9.
+    assert_eq!(["riesen", "v1", "v2"].map(|v| zahl(&r, &figur(v, 3, false, 9), "g2")), [14, 9, 9]);
+    // Bei der Erstellung bleibt die übliche Grenze, eine niedrigere eigene gilt auch da.
+    assert_eq!(["riesen", "v1", "zwerge"].map(|v| zahl(&r, &figur(v, 3, true, 0), "g2")), [8, 8, 6]);
+    let e = rechne(&r, &figur("zwerge", 1, false, 0));
+    assert_eq!((e.preise["g2"].wert, e.preise["g2"].naechster), (6, None), "mehr lässt sich nicht kaufen");
+    let zu_hoch = crate::bogenpruefung::befunde(&r, &figur("zwerge", 3, false, 0));
+    assert!(zu_hoch.iter().any(|x| x.stelle == "grundwert:g2" && x.text.contains("höchstens 6")), "{zu_hoch:?}");
+}

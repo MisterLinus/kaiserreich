@@ -12,6 +12,8 @@ export interface Aufstiegswahl {
   punkte: Record<string, number>;
   bonus: string;
   bonuswurf: number | null;
+  /** Würfe, die es dabei dazugibt, etwa `wurf:mana` (0.6.21). */
+  wuerfe?: { wofuer: string; ergebnis: number }[];
   /** Freie Wahlen in der Form des Bogens, etwa `vorteil:klettern`. */
   frei: string[];
   /** Neue Skills und Kampfkünste, die Nebenklasse. */
@@ -70,7 +72,8 @@ export function steigeAuf(b: Bogen, level: number, w: Aufstiegswahl): Bogen {
     level,
     gewaehlt: [w.gruppe && `punkte:${w.gruppe}`, w.zuwachs && `zuwachs:${w.zuwachs}`, w.bonus && `bonus:${w.bonus}`, ...w.frei, ...getauscht.map((t) => `${t.art}tausch:${t.vorlage}`)].filter(Boolean) as string[],
   };
-  if (w.bonus && w.bonuswurf !== null) a.wuerfe = [{ wofuer: `bonus:${w.bonus}`, ergebnis: w.bonuswurf }];
+  const wuerfe = [...(w.bonus && w.bonuswurf !== null ? [{ wofuer: `bonus:${w.bonus}`, ergebnis: w.bonuswurf }] : []), ...(w.wuerfe ?? [])];
+  if (wuerfe.length) a.wuerfe = wuerfe;
   if (punkte.length) a.punkte = punkte;
   const dazu = [...neue, ...eigene, ...w.zahlen].map((x) => x.id);
   if (dazu.length) a.dazu = dazu;

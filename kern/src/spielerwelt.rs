@@ -52,6 +52,9 @@ pub const OFFEN: &str = "offen";
 /// Die Art des Bogens, an dem ein Spieler sein Profil führt.
 pub const PROFIL: &str = "profil";
 const SPIELLEITUNG: &str = "spielleitung";
+/// Davor steht am Profil die Kennung eines eigenen Charakters, dessen Bild er
+/// zeigt (0.6.20). Dafür braucht er keine Freigabe.
+const EIGEN: &str = "eigen-";
 /// So viele Artikel pinnt ein Spieler höchstens an, so viele besondere Charaktere zeigt er.
 pub const ANGEPINNT: usize = 3;
 pub const BESONDERE: usize = 3;
@@ -382,8 +385,10 @@ fn ist_auswahl(liste: &str) -> bool {
 }
 
 fn festteil(r: &Regelwerk, b: &Bogen) -> Festteil {
-    let e = crate::rechner::rechne(r, b);
+    let mut e = crate::rechner::rechne(r, b);
     let kampf = crate::kampf::kampf(r, b, &e);
+    // Was er noch hätte wählen dürfen, hatte er nie (0.6.21).
+    e.fremde.clear();
     let (rechnung, kampf) = (serde_json::to_value(&e).expect("immer schreibbar"), serde_json::to_value(&kampf).expect("immer schreibbar"));
     // Auch was die Rechnung nennt, etwa eine Kampfkunst der Klasse.
     let mut genannt = kennungen_in(b);
@@ -433,12 +438,15 @@ pub fn sicht_der_leitung(w: &Spielerwelt, konten: &[(String, String)], boegen: &
 /// Besitzer damals sah, ohne die Artikel, die dieser Betrachter nicht sieht.
 /// Was zu einer Kampagne gehört, bekommt nur der Besitzer selbst zurück: Ob
 /// ein Besucher dort mitspielt und was er lesen darf, regelt die Kampagne.
-/// Von ihren eigenen Regeln bleibt nur der Name dessen, was der Charakter hat.
+/// Von ihren eigenen Regeln bleibt nur der Name dessen, was der Charakter hat,
+/// ebenso von Zaubern, die nur der Besitzer bekommen hat (E-403), und von
+/// allem, was niemand frei wählen kann, etwa einem vergebenen Volk (0.6.19).
 pub fn fuer_besucher(f: &Festteil, eigener: bool, sieht: &dyn Fn(&str) -> bool) -> Festteil {
     let mut neu = f.clone();
     if !eigener {
         let b = &mut neu.bogen;
         b.blog.clear();
+        b.ausgeschaltet.clear();
         b.bucheintraege.clear();
         b.blattnotizen.clear();
         b.abgaben.clear();
@@ -448,11 +456,16 @@ pub fn fuer_besucher(f: &Festteil, eigener: bool, sieht: &dyn Fn(&str) -> bool) 
         let mut texte: Vec<String> = std::mem::take(&mut b.kampagnenwerte).into_iter().map(|w| w.text).collect();
         neu.werkzeuge.clear();
         let eigene = std::mem::take(&mut neu.eigene_regeln);
-        for e in neu.regeln.iter_mut().filter(|e| eigene.contains(&e.id)) {
+        let mut gekuerzt = vec![];
+        for e in neu.regeln.iter_mut().filter(|e| eigene.contains(&e.id) || !e.ist_waehlbar()) {
+            gekuerzt.push(e.name.clone());
             texte.push(std::mem::take(&mut e.text));
             texte.extend(std::mem::take(&mut e.felder).into_values());
             *e = Eintrag { id: std::mem::take(&mut e.id), liste: std::mem::take(&mut e.liste), name: std::mem::take(&mut e.name), ..Default::default() };
         }
+        // Was die Gekürzten geben, steht seit 0.6.21 auch einzeln da.
+        ohne_gaben(&mut neu.rechnung, &mut neu.kampf, &gekuerzt);
+        texte.extend(nur_zaubernamen(&mut neu));
         // Rechnung und Kampfansicht wiederholen manchen Text.
         texte.retain(|t| t.chars().count() >= 4);
         for w in [&mut neu.rechnung, &mut neu.kampf] {
@@ -465,6 +478,67 @@ pub fn fuer_besucher(f: &Festteil, eigener: bool, sieht: &dyn Fn(&str) -> bool) 
         e.artikel.clear();
     }
     neu
+}
+
+/// Nimmt Schutz, geübte Waffen und Kampfhinweise heraus, die nur aus Einträgen
+/// kommen, von denen ein Besucher bloß den Namen erfährt.
+fn ohne_gaben(rechnung: &mut Value, kampf: &mut Value, namen: &[String]) {
+    let geheim = |q: &Value| q.as_str().is_some_and(|q| namen.iter().any(|n| q == n || q.strip_prefix(n.as_str()).is_some_and(|rest| rest.starts_with(", Level "))));
+    for feld in ["gebracht", "nachholbar"] {
+        if let Some(l) = rechnung.get_mut(feld).and_then(Value::as_array_mut) {
+            l.clear();
+        }
+    }
+    for feld in ["schutz", "geuebt"] {
+        if let Some(l) = rechnung.get_mut(feld).and_then(Value::as_array_mut) {
+            l.retain_mut(|x| {
+                let Some(q) = x.get_mut("quellen").and_then(Value::as_array_mut) else { return true };
+                q.retain(|q| !geheim(q));
+                !q.is_empty()
+            });
+        }
+    }
+    for feld in ["beginn", "hinweise"] {
+        if let Some(l) = kampf.get_mut(feld).and_then(Value::as_array_mut) {
+            l.retain(|x| !x.get("quelle").is_some_and(geheim));
+        }
+    }
+}
+
+/// Kürzt Zauber, die nicht für alle in der Liste stehen, auf ihren Namen: in
+/// den Regeln, am Bogen, bei Begleitern und in der Kampfansicht. Zurück kommen
+/// ihre Texte.
+fn nur_zaubernamen(f: &mut Festteil) -> Vec<String> {
+    let mut texte = Vec::new();
+    let offen: BTreeSet<String> = f.regeln.iter().filter(|e| e.liste == "zauber" && e.oeffentlich).map(|e| e.id.clone()).collect();
+    let mut ids = BTreeSet::new();
+    for e in f.regeln.iter_mut().filter(|e| e.liste == "zauber" && !e.oeffentlich) {
+        ids.insert(e.id.clone());
+        texte.push(std::mem::take(&mut e.text));
+        *e = Eintrag { id: std::mem::take(&mut e.id), liste: std::mem::take(&mut e.liste), name: std::mem::take(&mut e.name), ..Default::default() };
+    }
+    let b = &mut f.bogen;
+    let am_bogen = b.faehigkeiten.iter_mut().chain(b.begleiter.iter_mut().flat_map(|x| &mut x.faehigkeiten)).chain(b.seiten.iter_mut().flat_map(|s| &mut s.stufen).flat_map(|s| &mut s.faehigkeiten));
+    for z in am_bogen.filter(|z| z.art == "zauber" && !offen.contains(&z.vorlage)) {
+        ids.insert(z.id.clone());
+        texte.push(std::mem::take(&mut z.text));
+        *z = crate::bogen::Faehigkeit { id: std::mem::take(&mut z.id), art: std::mem::take(&mut z.art), vorlage: std::mem::take(&mut z.vorlage), name: std::mem::take(&mut z.name), ..Default::default() };
+    }
+    // Was schon eingesetzt war, verriete seine Begrenzung.
+    b.verbraucht.retain(|v| !ids.contains(&v.faehigkeit) && !ids.contains(v.id.split('@').next().unwrap_or_default()));
+    let leere = |liste: Option<&mut Value>| {
+        for a in liste.and_then(Value::as_array_mut).into_iter().flatten() {
+            if a["id"].as_str().is_some_and(|i| ids.contains(i)) {
+                let leer = crate::kampf::Aktion { id: a["id"].as_str().unwrap_or_default().into(), art: "zauber".into(), name: a["name"].as_str().unwrap_or_default().into(), ..Default::default() };
+                *a = serde_json::to_value(leer).expect("immer schreibbar");
+            }
+        }
+    };
+    leere(f.kampf.get_mut("aktionen"));
+    for x in f.kampf.get_mut("begleitung").and_then(Value::as_array_mut).into_iter().flatten() {
+        leere(x.get_mut("aktionen"));
+    }
+    texte
 }
 
 /// Nimmt jeden dieser Texte aus allem, was darin steht.
@@ -570,6 +644,10 @@ pub struct Profilsicht {
     /// Ein eigenes Bild der Spielleitung (0.6.16). Es geht dem Artikelbild vor.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub bilddatei: String,
+    /// Der Bogen oder die Akte, zu der es gehört (0.6.20). Nur für die
+    /// Spielleitung, zu Spielern reist das Bild selbst.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bildwer: String,
     /// Artikel, dessen Bild er zeigt.
     pub bild: String,
     /// Artikel, dessen Bild oben steht. So wählte man bis 0.6.14.
@@ -602,7 +680,8 @@ pub struct Spielersicht {
     pub profil: Profilsicht,
     /// Nur beim eigenen Profil: die Artikel, aus deren Bildern er wählt.
     pub bilderliste: Vec<String>,
-    /// Ebenso: die Banner und Hintergründe, die er benutzen darf.
+    /// Ebenso: die Profilbilder, Banner und Hintergründe, die er benutzen darf,
+    /// dahinter die Bilder seiner eigenen Charaktere (0.6.20).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub auswahl: Vec<Auswahlbild>,
 }
@@ -615,6 +694,9 @@ pub struct Auswahlbild {
     pub art: String,
     pub name: String,
     pub bild: String,
+    /// Wie [`Profilsicht::bildwer`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub wer: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -745,7 +827,11 @@ pub fn weltsicht(w: &Spielerwelt, konten: &[(String, String)], boegen: &[Bogen],
         let p = seine.iter().find(|b| b.art == PROFIL).copied();
         let frei = || w.freigaben.iter().filter(|f| f.gilt(konto));
         let liste: Vec<&str> = frei().filter(|f| f.art == PROFILBILD && !f.artikel.is_empty()).map(|f| f.artikel.as_str()).collect();
-        let auswahl: Vec<Auswahlbild> = frei().filter(|f| [PROFILBILD, BANNER, HINTERGRUND].contains(&f.art.as_str()) && !f.bild.is_empty()).map(|f| Auswahlbild { id: f.id.clone(), art: f.art.clone(), name: f.name.clone(), bild: f.bild.clone() }).collect();
+        let mut auswahl: Vec<Auswahlbild> = frei().filter(|f| [PROFILBILD, BANNER, HINTERGRUND].contains(&f.art.as_str()) && !f.bild.is_empty()).map(|f| Auswahlbild { id: f.id.clone(), art: f.art.clone(), name: f.name.clone(), bild: f.bild.clone(), wer: String::new() }).collect();
+        // Von der Tafel und vom Friedhof: Beides sehen ohnehin alle.
+        let eigen = |id: &str, wer: &str, name: &str, bild: &str| Auswahlbild { id: format!("{EIGEN}{id}"), art: PROFILBILD.into(), name: name.into(), bild: bild.into(), wer: wer.into() };
+        auswahl.extend(lebende.iter().map(|l| &l.person).filter(|p| !p.bild.is_empty()).map(|p| eigen(&p.bogen, &p.bogen, &p.name, &p.bild)));
+        auswahl.extend(w.akten.iter().filter(|g| g.spieler == *konto && g.stand == GEFALLEN && !g.bild.is_empty()).map(|g| eigen(if g.bogen.is_empty() { &g.id } else { &g.bogen }, &g.id, &g.name, &g.bild)));
         let akte = |wer: &str| w.akten.iter().find(|g| g.spieler == *konto && g.id == wer && [LEBT, RUHESTAND, GEFALLEN].contains(&g.stand.as_str())).map(ohne_bogen);
         let finde = |wer: &str| seine.iter().find(|b| b.art == "charakter" && b.id.als_str() == wer).map(|b| lebender(b)).or_else(|| akte(wer));
         let lebt = |wer: &str| lebende.iter().find(|l| l.person.bogen == wer).cloned();
@@ -819,6 +905,7 @@ fn profilsicht(
 ) -> Profilsicht {
     let aus_liste = |id: &str| liste.iter().find(|a| **a == angabe(p, id)).map_or(String::new(), |a| artikel(a));
     let gewaehlt = |id: &str, art: &str| auswahl.iter().find(|x| x.art == art && x.id == angabe(p, id)).map_or(String::new(), |x| x.bild.clone());
+    let bildwer = auswahl.iter().find(|x| x.art == PROFILBILD && x.id == angabe(p, "bild")).map_or(String::new(), |x| x.wer.clone());
     let besondere = (1..=BESONDERE).filter_map(|i| {
         let (art, wer) = (angabe(p, &format!("besonders{i}")), angabe(p, &format!("besonderer{i}")));
         let l = if BESONDERS.contains(&art) && !wer.is_empty() { finde(wer)? } else { return None };
@@ -827,6 +914,7 @@ fn profilsicht(
     Profilsicht {
         bild: aus_liste("bild"),
         bilddatei: gewaehlt("bild", PROFILBILD),
+        bildwer,
         hintergrund: aus_liste("hintergrund"),
         banner: gewaehlt("hintergrund", BANNER),
         seitenbild: gewaehlt("seitenbild", HINTERGRUND),
@@ -1053,6 +1141,8 @@ impl Weltordner {
         w.spieler.sort_by_key(|s| !s.mein);
         let ordner = Bogenordner::neu(&self.daten)?;
         let mut gepaeck = Gepaeck::default();
+        // Profilbilder eigener Charaktere, schon unter ihrem Reisenamen.
+        let mut fertig: BTreeSet<String> = BTreeSet::new();
         // Erst die Blumen, dann die Steine und erst danach alles, wovon ein
         // Spieler beliebig viel anlegen kann.
         let mut spaeter: Vec<(String, bool, String, Vec<u8>)> = vec![];
@@ -1110,23 +1200,35 @@ impl Weltordner {
             let mut frei = HOECHSTENS_AUSWAHL;
             // Was er gerade zeigt, bleibt in jedem Fall wählbar.
             s.auswahl.retain(|x| {
+                // Eigene Charaktere reisen ohnehin mit und zählen nicht.
+                if x.id.starts_with(EIGEN) {
+                    return true;
+                }
                 let platz = frei > 0;
                 frei -= usize::from(platz);
                 platz || zeigt.contains(&x.bild)
             });
         }
+        let bild_von = |wer: &str, bild: &str| -> Option<Vec<u8>> {
+            let akte = welt.akten.iter().find(|a| a.id == wer).and_then(|a| self.bildpfad(a));
+            let pfad = Kennung::parse(wer).ok().and_then(|k| ordner.bildpfad(&k, bild)).or(akte)?;
+            ablage::lies_bytes(&pfad).ok()
+        };
+        for p in w.spieler.iter_mut().map(|s| &mut s.profil).filter(|p| !p.bildwer.is_empty()) {
+            let bytes = bild_von(&std::mem::take(&mut p.bildwer), &p.bilddatei);
+            p.bilddatei = bytes.map(|b| (reisename(&b), b)).filter(|(n, b)| gepaeck.nimm(n, b.clone(), None)).map(|(n, _)| n).unwrap_or_default();
+            fertig.insert(p.bilddatei.clone());
+        }
         let mut nimm = |bild: &mut String| {
+            if fertig.contains(bild) {
+                return;
+            }
             let bytes = self.reisedatei(bild).and_then(|p| ablage::lies_bytes(&p).ok());
             *bild = bytes.map(|b| (reisename(&b), b)).filter(|(n, b)| gepaeck.nimm(n, b.clone(), None)).map(|(n, _)| n).unwrap_or_default();
         };
         for p in w.spieler.iter_mut().map(|s| &mut s.profil) {
             [&mut p.bilddatei, &mut p.banner, &mut p.seitenbild].into_iter().filter(|b| !b.is_empty()).for_each(&mut nimm);
         }
-        let bild_von = |p: &Person| -> Option<Vec<u8>> {
-            let akte = welt.akten.iter().find(|a| a.id == p.bogen).and_then(|a| self.bildpfad(a));
-            let pfad = Kennung::parse(&p.bogen).ok().and_then(|k| ordner.bildpfad(&k, &p.bild)).or(akte)?;
-            ablage::lies_bytes(&pfad).ok()
-        };
         let mut spaeter = Some(spaeter);
         for s in &mut w.spieler {
             // Eigenes kommt zuerst, siehe oben. Danach, was dort zurückgestellt wurde.
@@ -1138,10 +1240,11 @@ impl Weltordner {
             let fremd = (!s.mein).then_some(s.konto.as_str());
             let personen = s.profil.aktuell.iter_mut().map(|l| &mut l.person).chain(s.profil.besondere.iter_mut().map(|b| &mut b.person)).chain(s.lebende.iter_mut().map(|l| &mut l.person));
             for p in personen.filter(|p| !p.bild.is_empty()) {
-                p.bild = bild_von(p).map(|b| (reisename(&b), b)).filter(|(n, b)| gepaeck.nimm(n, b.clone(), fremd)).map(|(n, _)| n).unwrap_or_default();
+                p.bild = bild_von(&p.bogen, &p.bild).map(|b| (reisename(&b), b)).filter(|(n, b)| gepaeck.nimm(n, b.clone(), fremd)).map(|(n, _)| n).unwrap_or_default();
             }
             for x in &mut s.auswahl {
-                let bytes = self.reisedatei(&x.bild).and_then(|p| ablage::lies_bytes(&p).ok());
+                let wer = std::mem::take(&mut x.wer);
+                let bytes = if wer.is_empty() { self.reisedatei(&x.bild).and_then(|p| ablage::lies_bytes(&p).ok()) } else { bild_von(&wer, &x.bild) };
                 x.bild = bytes.map(|b| (reisename(&b), b)).filter(|(n, b)| gepaeck.nimm(n, b.clone(), None)).map(|(n, _)| n).unwrap_or_default();
             }
             s.auswahl.retain(|x| !x.bild.is_empty());

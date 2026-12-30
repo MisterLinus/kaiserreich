@@ -132,7 +132,13 @@ impl Bogenordner {
     /// Legt eine Kopie mit eigener Kennung an, samt Bild. Verlauf und Buch
     /// beginnen neu: Eine Änderung an der Kopie trifft nie das Original.
     pub fn kopiere(&self, id: &Kennung, name: &str, s: Schreiber) -> Ergebnis<Bogen> {
-        let quelle = self.lies(id)?;
+        self.kopiere_mit(id, name, s, |b| b)
+    }
+
+    /// Wie [`Self::kopiere`]. Was `mach` ändert, steht schon beim ersten
+    /// Schreiben in der Kopie (0.6.19).
+    pub fn kopiere_mit(&self, id: &Kennung, name: &str, s: Schreiber, mach: impl FnOnce(Bogen) -> Bogen) -> Ergebnis<Bogen> {
+        let quelle = mach(self.lies(id)?);
         let mut kopie = Bogen { id: Kennung::neu(), name: name.into(), buch: Default::default(), ersetzt: Vec::new(), blog: Vec::new(), abgaben: Vec::new(), antraege: Vec::new(), blattnotizen: Vec::new(), ..quelle };
         if let Some(pfad) = self.bildpfad(id, &kopie.bild) {
             kopie.bild = self.lege_bild(&kopie.id, &ablage::lies_bytes(&pfad)?)?;

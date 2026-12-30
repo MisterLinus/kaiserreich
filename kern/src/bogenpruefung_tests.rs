@@ -315,3 +315,43 @@ fn ausgeben(was: &str, x: &Bericht) {
         println!("  {was} {:?} {}: {} => {}{}", b.gruppe, b.stelle, b.text, if b.folge_von.is_empty() { String::new() } else { format!("(Folge von {}) ", b.folge_von) }, v.join(" | "));
     }
 }
+
+/// 0.6.19: Eine Nebenklasse aus der eigenen Klasse ist erlaubt und bringt keinen Kombinationsbonus.
+#[test]
+fn eine_nebenklasse_aus_der_eigenen_klasse_ist_kein_fehler() {
+    let r = regeln();
+    let mut b = rosa();
+    b.wahl.push(wahl("nebenunterklasse", "u3"));
+    let da = |b: &Bogen| befunde(&r, b).into_iter().filter(|x| x.stelle == "wahl:nebenunterklasse" && x.gruppe == Gruppe::Fehler).count();
+    assert_eq!(da(&b), 0);
+    b.aufstiege.push(Aufstieg { id: "stufe-14".into(), level: 14, ..Default::default() });
+    assert!(rechne(&r, &b).werte.iter().flat_map(|w| &w.teile).all(|t| !t.quelle.starts_with("Rankender")));
+    // Dieselbe Unterklasse zweimal bleibt einer.
+    b.wahl.pop();
+    b.wahl.push(wahl("nebenunterklasse", "u1"));
+    assert_eq!(da(&b), 1);
+}
+
+/// 0.6.19: Eine Wahl nur aus einer Gruppe hebt deren Grenze an, erst ab ihrem Level.
+#[test]
+fn eine_zusaetzliche_wahl_aus_einer_gruppe() {
+    let mut r = regeln();
+    let mehr = serde_json::json!([
+        { "id": "hoechstens_skill_garten-skill", "liste": "zahl", "name": "Höchstens Skills: Garten-Skill", "formel": [{ "faktor": 1 }] },
+        { "id": "ga", "liste": "skill", "gruppe": "Garten-Skill", "name": "Jäter" },
+        { "id": "gb", "liste": "skill", "gruppe": "Garten-Skill", "name": "Gießer" },
+        { "id": "v9", "liste": "volk", "name": "Heckenvolk", "wirkungen": [{ "ab_level": 9, "ziel": "wahl:skill", "art": "plus", "wert": 1, "nur": ["Garten-Skill"] }], "schliesst_aus": ["u2"] }
+    ]);
+    r.eintraege.extend(serde_json::from_value::<Vec<Eintrag>>(mehr).unwrap());
+    let zu_viele = |volk: &str, level: u32| {
+        let b = Bogen { wahl: vec![wahl("volk", volk), wahl("skill", "ga"), wahl("skill", "gb")], aufstiege: vec![Aufstieg { id: "x".into(), level, ..Default::default() }], ..Bogen::neu("Dorn") };
+        befunde(&r, &b).iter().any(|x| x.text.contains("höchstens"))
+    };
+    assert_eq!([zu_viele("v9", 9), zu_viele("v9", 8), zu_viele("v1", 9)], [false, true, true]);
+    let b = Bogen { wahl: vec![wahl("volk", "v9")], aufstiege: vec![Aufstieg { id: "x".into(), level: 9, ..Default::default() }], ..Bogen::neu("Dorn") };
+    let a = crate::kampf::angebot(&r, &b, 9);
+    assert_eq!(a.wahlen.iter().map(|w| (w.id.as_str(), w.nur.join(","))).collect::<Vec<_>>(), [("skill", "Garten-Skill".to_string())]);
+    // Was das Volk ausschließt, fällt auch als Nebenklasse auf.
+    let b = Bogen { wahl: vec![wahl("volk", "v9"), wahl("nebenunterklasse", "u2")], ..Bogen::neu("Dorn") };
+    assert!(befunde(&r, &b).iter().any(|x| x.text.contains("verträgt sich nicht")));
+}

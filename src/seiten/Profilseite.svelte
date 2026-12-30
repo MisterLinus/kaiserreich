@@ -36,7 +36,7 @@
   }
   const bereich = $derived(z.bereiche?.find((b) => b.art === "welt" && b.id)?.id ?? "");
   $effect(() => {
-    for (const b of [p?.bilddatei, p?.banner, p?.seitenbild]) if (b) untrack(() => welt.holeBild("", b));
+    for (const b of [p?.bilddatei, p?.banner, p?.seitenbild]) if (b) untrack(() => welt.holeBild(b === p?.bilddatei ? (p?.bildwer ?? "") : "", b));
     for (const a of [p?.bild, p?.hintergrund, ...(p?.angepinnt ?? []), ...(richtet ? (s?.bilderliste ?? []) : [])]) if (a) untrack(() => welt.holeArtikel(a));
   });
   const bildVon = (ziel: string | undefined) => (ziel ? (welt.artikel[ziel]?.bild ?? null) : null);
@@ -104,7 +104,7 @@
       </div>
       <div class="fuss">
         <!-- Orden und Erfolge kommen später unter dieses Bild. Bis dahin steht dort nichts. -->
-        <span class="bild">{#key `${p.bilddatei} ${p.bild}`}<Figur rund wer="" name={s.name} bild={p.bilddatei} artikel={p.bild} />{/key}</span>
+        <span class="bild">{#key `${p.bilddatei} ${p.bild}`}<Figur rund wer={p.bildwer ?? ""} name={s.name} bild={p.bilddatei} artikel={p.bild} />{/key}</span>
         <div class="wer">
           <h1>{s.name}</h1>
           {#if zitat}<blockquote>{zitat}{#if p.aktuell}<cite>{p.aktuell.person.name}</cite>{/if}</blockquote>{/if}
@@ -183,7 +183,7 @@
               <button type="button" class="wahl klein" aria-pressed={p.bilddatei === x.bild} aria-label={`Profilbild: ${x.name || "Ohne Namen"}`} title={x.name} onclick={() => setze({ bild: x.id })}><Freigabebild art="profilbild" bild={x.bild} /></button>
             {/each}
           </div>
-          {#if !s.bilderliste.length && !auswahl("profilbild").length}<p class="leise">Die Spielleitung hat noch keine Profilbilder für dich freigegeben.</p>{/if}
+          <p class="leise">Hier stehen die Bilder deiner eigenen Charaktere von Tafel und Friedhof und alles, was dir die Spielleitung freigibt.</p>
         </fieldset>
         {#each [["hintergrund", "Banner", "banner", p.banner], ["seitenbild", "Hintergrund der Seite", "hintergrund", p.seitenbild]] as const as [id, titel, art, wahl] (id)}
           <fieldset disabled={laeuft}>

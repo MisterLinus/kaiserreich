@@ -3,7 +3,7 @@
   // Vorteil auf eine Probe nach Wahl.
   import Auswahl from "../../design/Auswahl.svelte";
   import Knopf from "../../design/Knopf.svelte";
-  import { freieWahlen, freiname, nimmFrei, waehleFrei, wahltitel } from "../../lib/bogen";
+  import { erlaubtAus, freieWahlen, freiname, nimmFrei, waehleFrei, wahltitel } from "../../lib/bogen";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { gruppenname } from "../../lib/regelwerk";
@@ -16,10 +16,17 @@
     punkte: (e) => e.liste === "probengruppe",
     kampfwert: (e) => e.liste === "wert" && e.gruppe === "kampfwert",
   };
-  const moeglich = (art: string) => [
+  const moeglich = (art: string, nur?: string[]) => [
     { wert: "", anzeige: "Aussuchen …" },
-    ...buch.eintraege.filter(LISTE[art] ?? ((e) => e.liste === "grundwert")).map((e) => ({ wert: e.id, anzeige: art === "vorteil" ? `${e.name} (${gruppenname(e.gruppe, buch.finde)})` : e.name })),
+    ...buch.eintraege.filter((e) => (LISTE[art] ?? ((x) => x.liste === "grundwert"))(e) && erlaubtAus(nur, e)).map((e) => ({ wert: e.id, anzeige: art === "vorteil" ? `${e.name} (${gruppenname(e.gruppe, buch.finde)})` : e.name })),
   ];
+  /** Ein Teil der Wahlen kann auf Gruppen beschränkt sein: Sind die freien vergeben, bleiben nur diese (0.6.21). */
+  function aus(w: { id: string; nur?: string[]; teils?: [string[], number] }): string[] | undefined {
+    if (!w.teils || !blatt.bogen) return w.nur;
+    const [nur, frei] = w.teils;
+    const daneben = freieWahlen(blatt.bogen, vorsatz(w.id)).filter((f) => { const e = buch.finde(f.welches); return e && !erlaubtAus(nur, e); }).length;
+    return daneben >= frei ? nur : undefined;
+  }
   const wahlen = $derived((blatt.rechnung?.wahlen ?? []).filter((w) => arten.includes(w.id)));
   let wert = $state<Record<string, string>>({});
   async function nimm(art: string) {
@@ -36,6 +43,7 @@
     <p>
       {w.hat === 1 ? "Du darfst eines aussuchen." : `Du darfst ${w.hat} aussuchen.`}
       <span class="leise">{w.hat > w.ausgegeben ? `Noch ${w.hat - w.ausgegeben} frei.` : w.hat < w.ausgegeben ? `Das sind ${w.ausgegeben - w.hat} zu viel.` : "Alles vergeben."}</span>
+      {#if w.hat > w.ausgegeben && aus(w)?.length}<span class="leise">Nur aus {aus(w)!.map((g) => gruppenname(g, buch.finde)).join(" oder ")}.</span>{/if}
     </p>
     <ul>
       {#each blatt.bogen ? freieWahlen(blatt.bogen, vorsatz(w.id)) : [] as f, i (i)}
@@ -46,7 +54,7 @@
       {/each}
     </ul>
     {#if w.hat > w.ausgegeben}
-      <Auswahl beschriftung={`${wahltitel(w.id)} aussuchen`} bind:wert={() => wert[w.id] ?? "", (x) => ((wert[w.id] = x), void nimm(w.id))} moeglichkeiten={moeglich(w.id)} />
+      <Auswahl beschriftung={`${wahltitel(w.id)} aussuchen`} bind:wert={() => wert[w.id] ?? "", (x) => ((wert[w.id] = x), void nimm(w.id))} moeglichkeiten={moeglich(w.id, aus(w))} />
     {/if}
   </section>
 {/each}

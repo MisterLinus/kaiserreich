@@ -3,7 +3,7 @@
 // kommen Namen wie "artikel:<Bereich>:<Kennung>" dazu (siehe wiki.svelte.ts).
 import { ausSeite } from "./teilen";
 import type { Arbeitsbereich } from "./kern";
-import { bogennamen, kampagnennamen, spielernamen } from "./bogennamen.svelte";
+import { bogennamen, kampagnennamen, notiznamen, spielernamen } from "./bogennamen.svelte";
 import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, profilnamen, raetselseite, statistikseite, suchseite } from "./wiki.svelte";
 
 export const START = "start";
@@ -34,6 +34,8 @@ export function leseBogenseite(seite: string): { art: "bogen" | "assistent"; id:
   const [art, id, schritt = ""] = seite.split(":");
   return id && (art === "bogen" || art === "bogenassistent") ? { art: art === "bogen" ? "bogen" : "assistent", id, schritt } : null;
 }
+/** 0.6.19: eine Notiz aus den Ordnern eines Charakters. */
+export const notizseite = (bogen: string, notiz: string) => `notiz:${bogen}:${notiz}`;
 /** 0.6.8: alle Kampagnen und eine davon. */
 export const KAMPAGNEN = "kampagnen";
 export const kampagnenseite = (id: string) => `kampagne:${id}`;
@@ -47,6 +49,10 @@ const zuZweit = (art: string, seite: string) => {
 };
 export const leseTischseite = (seite: string) => zuZweit("sitzung", seite);
 export const leseBlogseite = (seite: string) => zuZweit("blog", seite);
+export function leseNotizseite(seite: string): { bogen: string; notiz: string } | null {
+  const [art, bogen, notiz] = seite.split(":");
+  return art === "notiz" && bogen && notiz ? { bogen, notiz } : null;
+}
 /** 0.6.13: alle Spieler, ihr Profil, ihr Friedhof, eine feste Fassung und die Akten der Spielleitung. */
 export const SPIELER = "spieler";
 export const AKTEN = "akten";
@@ -63,7 +69,7 @@ export function leseWeltseite(seite: string): { art: "profil" | "friedhof" | "ge
 export const SPIELERREGELN = "spielregeln";
 /** Nur für die Spielleitung. */
 export const istRegelseite = (seite: string) => seite === REGELPROBE || seite === VERGLEICH || seite === REGELVERWALTUNG || seite === AKTEN;
-export const istPenPaper = (seite: string) => seite === SPIELERREGELN || seite === REGELWERK || seite === REGELPROBE || seite === VERGLEICH || seite === REGELVERWALTUNG || seite === CHARAKTERE || seite === ABARBEITUNG || seite === SPIELER || seite === AKTEN || leseWeltseite(seite) !== null || seite === KAMPAGNEN || leseTischseite(seite) !== null || leseBlogseite(seite) !== null || leseKampagnenseite(seite) !== null || leseBogenseite(seite) !== null;
+export const istPenPaper = (seite: string) => seite === SPIELERREGELN || seite === REGELWERK || seite === REGELPROBE || seite === VERGLEICH || seite === REGELVERWALTUNG || seite === CHARAKTERE || seite === ABARBEITUNG || seite === SPIELER || seite === AKTEN || leseWeltseite(seite) !== null || seite === KAMPAGNEN || leseTischseite(seite) !== null || leseBlogseite(seite) !== null || leseKampagnenseite(seite) !== null || leseNotizseite(seite) !== null || leseBogenseite(seite) !== null;
 
 export const bereichsseite = (bereich: Arbeitsbereich): string | null => (bereich.id ? `bereich:${bereich.id}` : null);
 
@@ -104,6 +110,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (t) return `Spielleiterschirm: ${kampagnennamen[t.kampagne] || "Sitzung"}`;
   const blog = leseBlogseite(seite);
   if (blog) return `Blog: ${kampagnennamen[blog.kampagne] || "Kampagne"}`;
+  if (leseNotizseite(seite)) return notiznamen[seite] ?? "Notiz";
   const b = leseBogenseite(seite);
   // Solange der Name nicht geladen ist, steht nur „Charakter“ da.
   if (b) return b.art === "bogen" ? (bogennamen[b.id] ?? "Charakter") || "Charakter ohne Namen" : `Assistent: ${bogennamen[b.id] || "neuer Charakter"}`;

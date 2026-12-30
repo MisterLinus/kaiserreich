@@ -9,15 +9,15 @@
   import Textfeld from "../../design/Textfeld.svelte";
   import { neueZeile } from "../../lib/bogen";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { alsRegel, ANGABEN, ARTWORT, ELEMENTTEXT, fehltNoch, nimmFaehigkeit, nurHier, nurVerweis, PUNKTE, setzeFaehigkeit, vollstaendig, type Faehigkeitsart } from "../../lib/faehigkeit";
-  import { fehlertext, teileZauber, type Bogenfaehigkeit } from "../../lib/kern";
+  import { alsRegel, ANGABEN, ARTWORT, elementwort, ELEMENTTEXT, fehltFuerListe, fehltNoch, gleicherName, nimmFaehigkeit, nurHier, nurVerweis, PUNKTE, setzeFaehigkeit, vollstaendig, type Faehigkeitsart } from "../../lib/faehigkeit";
+  import { fehlertext, teileZauber, type Bogenfaehigkeit, type Regeleintrag } from "../../lib/kern";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
-  import { AKTIONSARTEN, BEGRENZT, liesZahl, zahl } from "../../lib/regelwerk";
+  import { AKTIONSARTEN, BEGRENZT, liesZahl, nameVon, zahl } from "../../lib/regelwerk";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Fenster from "./Fenster.svelte";
 
-  type Props = { blatt: Bogenblatt; art: Faehigkeitsart; zeile?: Bogenfaehigkeit | null; /** Wohin sie kommt, wenn sie nicht unmittelbar am Charakter steht, etwa zu einem Begleiter (0.6.7). */ woanders?: { setze: (f: Bogenfaehigkeit) => void; nimm: (id: string) => void; punkte?: boolean }; onschliessen: () => void };
-  let { blatt, art, zeile = null, woanders, onschliessen }: Props = $props();
+  type Props = { blatt: Bogenblatt; art: Faehigkeitsart; zeile?: Bogenfaehigkeit | null; /** Wohin sie kommt, wenn sie nicht unmittelbar am Charakter steht, etwa zu einem Begleiter (0.6.7). */ woanders?: { setze: (f: Bogenfaehigkeit) => void; nimm: (id: string) => void; punkte?: boolean }; /** Soll in die Zauberliste (0.6.19). */ aufnehmen?: boolean; onschliessen: () => void };
+  let { blatt, art, zeile = null, woanders, aufnehmen = false, onschliessen }: Props = $props();
   const frei = $derived(art === "buff" || art === "eigen");
   const wort = $derived(ARTWORT[art]);
   const alt = untrack(() => (zeile ? vollstaendig(zeile, buch.finde) : null));
@@ -38,7 +38,7 @@
   const z = holeZustand();
   // Nur die Spielleitung legt Zauber in die Sammlung. Ändert ein Spieler einen
   // daraus, gehört er danach nur noch seinem Charakter (0.6.5).
-  let geteilt = $state(untrack(() => !!zeile?.vorlage && z.darfRegeln));
+  let geteilt = $state(untrack(() => (!!zeile?.vorlage || aufnehmen) && z.darfRegeln));
   let oeffentlich = $state(untrack(() => !!(zeile?.vorlage && buch.finde(zeile.vorlage)?.oeffentlich)));
   let laeuft = $state(false);
   let fehler = $state<string | null>(null);
@@ -56,7 +56,14 @@
     ...(art === "zauber" ? { element: element === KEINS ? "" : element, kosten: gelesen === null ? [] : [{ vorrat, menge: gelesen }], felder: { ...alt?.felder, ...Object.fromEntries(ANGABEN.map((a) => [a, angaben[a].trim()])), [ELEMENTTEXT]: freitext ? elementtext.trim() : "" } } : {}),
     ...(woanders?.punkte ? { kosten: gelesen === null ? [] : [{ vorrat: PUNKTE, menge: gelesen }] } : {}),
   });
-  const fehlt = $derived(fehltNoch(neu, art, element !== ""));
+  const fehlt = $derived(art === "zauber" && geteilt ? fehltFuerListe(neu, buch.finde) : fehltNoch(neu, art, element !== ""));
+  /** Gibt es den Namen in der Zauberliste schon? Wer ihn dort selbst trägt, behält ihn (0.6.19). */
+  const gleich = $derived(art === "zauber" && geteilt && !(zeile?.vorlage && neu.name === alt?.name) ? gleicherName(buch.stand?.eintraege ?? [], neu.name ?? "", zeile?.vorlage) : undefined);
+  async function nimmAusListe(e: Regeleintrag) {
+    const f = nurVerweis({ id: zeile?.id ?? neueZeile() }, e.id);
+    if (await blatt.aendere((b) => setzeFaehigkeit(b, f), `Zauber „${e.name}“ aus der Liste genommen`)) onschliessen();
+    else fehler = blatt.fehler;
+  }
 
   async function sichere() {
     laeuft = true;
@@ -113,9 +120,16 @@
     {/if}
   </div>
   {#if menge.trim() && gelesen === null}<Hinweis art="warnung">„{menge}“ ist keine Zahl.</Hinweis>{/if}
+  {#if geteilt && element === KEINS}<Hinweis art="warnung">Ein Zauber mit „Kein Element“ kann nicht in die Zauberliste. Such ihm ein Element aus.</Hinweis>{/if}
+  {#if gleich}
+    <Hinweis art="warnung">
+      In der Zauberliste gibt es schon „{gleich.name}“ ({[elementwort(gleich, buch.finde), ...(gleich.kosten ?? []).map((k) => `${zahl(k.menge)} ${nameVon(k.vorrat, buch.finde)}`)].filter(Boolean).join(", ")}). Er bleibt, wie er ist. Gib deinem einen anderen Namen, oder nimm den aus der Liste statt deinem.
+      <Knopf onclick={() => nimmAusListe(gleich)}>Den aus der Liste nehmen</Knopf>
+    </Hinweis>
+  {/if}
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   {#snippet fuss()}
-    <Knopf art="haupt" disabled={laeuft || fehlt.length > 0} onclick={sichere}>{zeile ? "Speichern" : "Eintragen"}</Knopf>
+    <Knopf art="haupt" disabled={laeuft || fehlt.length > 0 || !!gleich} onclick={sichere}>{aufnehmen ? "In die Zauberliste aufnehmen" : zeile ? "Speichern" : "Eintragen"}</Knopf>
     <Knopf art="still" onclick={onschliessen}>Abbrechen</Knopf>
     {#if zeile}<Knopf art="still" onclick={nimm}>{woanders ? "Wegnehmen" : "Vom Bogen nehmen"}</Knopf>{/if}
     {#if fehlt.length}<span class="leise" aria-live="polite">Es fehlt noch: {fehlt.join(", ")}</span>{/if}

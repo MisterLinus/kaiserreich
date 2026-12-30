@@ -129,11 +129,13 @@ export const BEIM_WIRKEN = "Beim Wirken wählen";
 
 export type Nachschlagen = (id: string) => Regeleintrag | undefined;
 
+const ANZAHLWORT: Record<string, string> = { skill: "Skills", eigenschaft: "Eigenschaften", kampfkunst: "Kampfkünste", geuebt: "geübten Waffen" };
 /** Der Name zu einer Kennung. */
 export function nameVon(id: string | undefined, finde: Nachschlagen): string {
   if (!id) return "";
   if (id === "level") return "Level";
   if (id === "level_seit") return "Level seit dem Erhalt";
+  if (id.startsWith("anzahl:")) return `Anzahl der ${ANZAHLWORT[id.slice("anzahl:".length)] ?? gross(id.slice("anzahl:".length))}`;
   // In einer Formel zählen von einer Probe die verteilten Punkte.
   if (id.startsWith("probe:")) return `Punkte in ${nameVon(id.slice("probe:".length), finde)}`;
   return finde(id)?.name ?? `„${id}“ (fehlt)`;
@@ -149,7 +151,10 @@ export function zielname(ziel: string | undefined, finde: Nachschlagen): string 
   if (vor === "bonus") return `Sonderzuwachs ${nameVon(rest, finde)}`;
   if (vor === "merkmal") return rest;
   if (vor === "wahl") return WAHLEN[rest] ?? rest;
-  if (vor === "gibt") return `„${nameVon(rest, finde)}“`;
+  if (vor === "geuebt") return `Geübt mit ${nameVon(rest, finde)}`;
+  if (vor === "wurf") return `${nameVon(rest, finde)} bei jedem Aufstieg`;
+  if (vor === "kampf") return rest === "schild" ? "Schildpunkte" : rest === "bonusschaden" ? "Bonusschaden" : rest;
+  if (vor === "gibt" || vor === "bringt") return `„${nameVon(rest, finde)}“`;
   if (vor === "kosten") return `Kosten an ${nameVon(rest, finde)}`;
   if (vor === "aktionsart") return `„${nameVon(rest, finde)}“`;
   if (vor === "waffe") return "Attacke mit einer Waffe";
@@ -169,6 +174,8 @@ export const formelsatz = (formel: Regelglied[] | undefined, finde: Nachschlagen
 /** Eine Wirkung als Satz, etwa „Ab Level 5: Wuchs +2“. */
 export function wirkungssatz(w: Regelwirkung, finde: Nachschlagen): string {
   const ziel = zielname(w.ziel, finde);
+  const wuerfel = /^w(\d+)$/.exec(w.je ?? "");
+  if (wuerfel) return `${gross(w.ab_level ? `ab Level ${w.ab_level}: ` : "")}${ziel} +${zahl(w.wert)}W${wuerfel[1]}`;
   const je = w.je ? ` × ${nameVon(w.je, finde)}` : "";
   const was: Record<string, () => string> = {
     plus: () => `${ziel} ${mitVorzeichen(w.wert)}${je}`,
@@ -224,7 +231,35 @@ export function kurzzeile(e: Regeleintrag, finde: Nachschlagen): string {
   return [vorn, text].filter(Boolean).join(" · ");
 }
 /** Felder, die nur sagen, wie etwas aussieht. */
-export const INTERN = new Set(["Farbe", "Farben", "Stichworte"]);
+export const INTERN = new Set(["Farbe", "Farben", "Stichworte", "Kennzeichnung"]);
+
+const BEDINGT: Record<string, string> = { schild: "Mit angelegtem Schild", kampfbeginn: "Zu Beginn eines Kampfes", kampf: "Im Kampf, nur als Hinweis" };
+const SCHUTZWORT: Record<string, string> = { resistenz: "Resistenz gegen", immunitaet: "Immunität gegen", schwaeche: "Schwäche gegen" };
+/** Alles, was die App für einen Eintrag rechnet, als Sätze (0.6.21). */
+export const rechensaetze = (e: Regeleintrag, finde: Nachschlagen): string[] => [
+  ...(e.wirkungen ?? []).map((w) => wirkungssatz(w, finde)),
+  ...(e.bedingt ?? []).flatMap((b) => (b.wirkungen ?? []).map((w) => [BEDINGT[b.bei ?? ""], wirkungssatz(w, finde)].filter(Boolean).join(": "))),
+  ...(e.schutz ?? []).map((s) => {
+    const ab = [s.ab_level ? `Ab Level ${s.ab_level}` : "", s.ab_level_neben != null ? `als Nebenklasse ab Level ${s.ab_level_neben}` : "", BEDINGT[s.bei ?? ""] ?? ""].filter(Boolean).join(", ");
+    return `${ab ? `${gross(ab)}: ` : ""}${SCHUTZWORT[s.art ?? ""] ?? s.art} ${s.name}${s.text ? ` (${s.text})` : ""}`;
+  }),
+];
+
+export type Kennzeichnung = "rechnet die App" | "selbst eintragen" | "gilt am Tisch";
+/** Wer sich bei einem Skill um die Wirkung kümmert (0.6.19). „rechnet die App“
+    steht nur da, wo die Regeln wirklich etwas rechnen. Das andere sagt das Feld
+    „Kennzeichnung“ des Eintrags. `null`: Die Regeln sagen es nicht. */
+export function kennzeichnung(e: Regeleintrag | undefined): Kennzeichnung | null {
+  if (e?.liste !== "skill") return null;
+  const steht = e.felder?.Kennzeichnung?.trim().toLocaleLowerCase("de");
+  if (steht === "selbst eintragen") return "selbst eintragen";
+  if (e.wirkungen?.length || e.bedingt?.length || e.schutz?.length) return "rechnet die App";
+  if (steht === "gilt am tisch") return "gilt am Tisch";
+  return e.offen?.length ? "selbst eintragen" : null;
+}
+
+/** Dasselbe für eine einzelne Angabe eines Volks oder einer Klasse, etwa „Ab Level 5“ (0.6.21). */
+export const feldzeichen = (e: Regeleintrag, feld: string): string | undefined => e.kennzeichen?.[feld];
 
 /** Wie das Regelbuch auf seiner ersten Seite geordnet ist (0.6.5). */
 export const KAPITEL: [string, string[]][] = [
@@ -251,7 +286,7 @@ export function namensnaehe(name: string, titel: string): "genau" | "aehnlich" |
 }
 
 /** Was in der Leiste steht (0.6.5). Unterklassen stehen bei ihrer Klasse. */
-export const LEISTENLISTEN = [["volk", "Völker"], ["klasse", "Klassen & Unterklassen"], ["kombination", "Klassenkombinationen"], ["kampfkunst", "Kampfkünste"], ["zauber", "Zauber"], ["kampftechnik", "Kampftechniken"]] as const;
+export const LEISTENLISTEN = [["volk", "Völker"], ["klasse", "Klassen & Unterklassen"], ["kombination", "Klassenkombinationen"], ["skill", "Skills"], ["kampfkunst", "Kampfkünste"], ["zauber", "Zauber"], ["kampftechnik", "Kampftechniken"]] as const;
 /** Welche Einträge unter einer Liste stehen. */
 export const gehoertIn = (e: Regeleintrag, liste: string) => e.liste === liste || (liste === "klasse" && e.liste === "unterklasse");
 

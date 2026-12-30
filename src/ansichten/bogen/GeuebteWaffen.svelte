@@ -12,7 +12,8 @@
   const b = $derived(blatt.bogen!);
   const dazu = $derived((b.wahl ?? []).filter((w) => w.art === "geuebt" && w.von_hand));
   const schon = $derived(new Set((b.wahl ?? []).filter((w) => w.art === "geuebt").map((w) => w.vorlage)));
-  const frei = $derived(buch.eintraege.filter((e) => e.liste === "waffe" && !schon.has(e.id)).sort((x, y) => x.name.localeCompare(y.name, "de")));
+  const selbst = $derived(new Set((blatt.rechnung?.geuebt ?? []).map((w) => w.name)));
+  const frei = $derived(buch.eintraege.filter((e) => e.liste === "waffe" && !schon.has(e.id) && !selbst.has(e.name)).sort((x, y) => x.name.localeCompare(y.name, "de")));
   const name = (id: string | undefined) => buch.finde(id ?? "")?.name ?? "Unbekannte Waffe";
 
   let offen = $state<{ waffe: string; grund: string } | null>(null);
@@ -27,6 +28,10 @@
   }
 </script>
 
+{#if blatt.rechnung?.geuebt?.length}
+  <h3>Von selbst geübt</h3>
+  <p>{blatt.rechnung.geuebt.map((w) => w.name).join(", ")} <span class="leise">durch {[...new Set(blatt.rechnung.geuebt.flatMap((w) => w.quellen))].join(" und ")}</span></p>
+{/if}
 <h3>Zusätzlich geübte Waffen</h3>
 {#each dazu as w (w.id)}
   <article>

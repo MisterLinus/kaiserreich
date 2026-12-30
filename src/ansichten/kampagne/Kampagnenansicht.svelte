@@ -5,13 +5,14 @@
   import Knopf from "../../design/Knopf.svelte";
   import { nameAus, standname, sympathiewort, ZIELARTEN, zahlwort, ZIELSTAENDE } from "../../lib/kampagne";
   import { kampagnen } from "../../lib/kampagnen.svelte";
-  import { ladeUnterschriften, type Fraktionssicht, type Kampagnensicht } from "../../lib/kern";
+  import { ladeUnterschriften, type Figurensicht, type Fraktionssicht, type Kampagnensicht } from "../../lib/kern";
   import { wartende } from "../../lib/unterschriften";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { nameVon } from "../../lib/regelwerk";
   import { seitenblick } from "../../lib/seitenblick.svelte";
   import { QUESTARTEN, QUESTSTAENDE, nachStand, sitzungsname, tag } from "../../lib/sitzungen";
   import Ablage from "./Ablage.svelte";
+  import Kartenansicht from "./Kartenansicht.svelte";
   import Startansicht from "./Startansicht.svelte";
   import Unterschriftenraum from "./Unterschriftenraum.svelte";
   import Werkzeugansicht from "./Werkzeugansicht.svelte";
@@ -22,11 +23,12 @@
 
   import { spielerwelt as welt } from "../../lib/spielerwelt.svelte";
   import { bogenseite, profilseite } from "../../lib/seiten";
+  import { innenort } from "../../lib/ort";
   import { holeZustand } from "../../lib/zustand.svelte";
   let { sicht: k, platzfuss, eigen = false }: { sicht: Kampagnensicht; /** Beim Spieler selbst, nicht in der Vorschau. */ eigen?: boolean; /** Was unter einem freien Platz steht. */ platzfuss?: Snippet<[Kampagnensicht["plaetze"][number]]> } = $props();
   const bild = (name: string | undefined) => kampagnen.datei(k.id, name);
   $effect(() => {
-    for (const n of [...k.bloecke.map((b) => b.bild), ...k.fraktionen.map((f) => f.wappen), ...k.plaetze.map((p) => p.person?.bild)]) kampagnen.hole(k.id, n);
+    for (const n of [...k.bloecke.map((b) => b.bild), ...k.fraktionen.flatMap((f) => [f.wappen, ...(f.vertretung ?? []).map((v) => v.bild)]), ...(k.figuren ?? []).map((v) => v.bild), ...k.plaetze.map((p) => p.person?.bild)]) kampagnen.hole(k.id, n);
   });
   const person = (bogen: string) => k.plaetze.find((p) => p.person?.bogen === bogen)?.person?.name || "Ohne Namen";
   const andere = (id: string) => k.fraktionen.find((f) => f.id === id)?.name ?? "";
@@ -37,8 +39,14 @@
   // Neben der Übersicht steht nur, worin etwas steht (0.6.9). Der eigene Blog zählt immer.
   const dabei = $derived(k.plaetze.some((p) => p.mein));
   // Die Startseite (0.6.14) ersetzt die Übersicht. Ihre Zugänge führen auf Unterseiten.
-  const start = $derived(k.start?.an ? k.start : null);
-  let ort = $state("");
+  const start = $derived(k.start?.an ? { ...k.start, tore: k.zugaenge ?? k.start.tore } : null);
+  // Wo man darin ist: der Teil und auf der Startseite ihre Unterseite. Beides
+  // steht im Verlauf des Tabs, der Pfeil in der Leiste nimmt es zurück (0.6.19).
+  const z = holeZustand();
+  const innen = innenort(untrack(() => z.flaeche));
+  const gewaehlt = $derived(innen.wert.split("/")[0]);
+  const ort = $derived(gewaehlt ? "" : innen.wert.slice(1));
+  const geh = (teil: string, wohin = "") => innen.geh(wohin ? `${teil}/${wohin}` : teil);
   const meine = $derived(k.fraktionen.find((f) => f.id === k.plaetze.find((p) => p.mein)?.fraktion));
   const auftraege = $derived(
     k.plaetze.filter((p) => p.mein && (p.auftrag || p.fraktion)).map((p) => ({ id: p.id, titel: meine?.name || p.name || "Euer Auftrag", text: p.auftrag ?? "", wappen: meine?.wappen ?? "", ziele: meine?.ziele ?? [] })),
@@ -66,19 +74,18 @@
     { id: "", titel: start ? "Startseite" : "Übersicht" },
     ...(!start && hatBlaetter ? [{ id: "unterschriften", titel: "Unterschriften" }] : []),
     ...(!start && auftraege.some((a) => a.text) ? [{ id: "auftrag", titel: "Euer Auftrag" }] : []),
+    ...(k.karten?.length ? [{ id: "karte", titel: "Karte" }] : []),
     ...(k.quests?.length ? [{ id: "quests", titel: "Quests" }] : []),
     ...(k.sitzungen?.length ? [{ id: "sitzungen", titel: "Was bisher geschah" }] : []),
     ...(k.werkzeuge?.length ? [{ id: "werkzeuge", titel: "Werkzeuge" }] : []),
     ...(k.ablage?.length ? [{ id: "dateien", titel: "Dateien" }] : []),
     ...(dabei || k.blogs?.length ? [{ id: "blogs", titel: "Blogs" }] : []),
   ]);
-  let gewaehlt = $state("");
   const hier = $derived(reiter.some((r) => r.id === gewaehlt) ? gewaehlt : "");
-  const z = holeZustand();
   /** Auf der Szene stehen Titel und Zeilen im Bild, der Kopf darüber fällt weg (0.6.17). */
   const inSzene = $derived(!!start?.bild && !hier && (!ort || !!k.werkzeuge?.some((w) => w.art === "sternkarte" && ort === `werkzeug:${w.id}`)) && !!bild(start.bild));
   function gehe(art: string) {
-    if (art !== "bogen") return void (gewaehlt = art);
+    if (art !== "bogen") return geh(art);
     const meiner = k.plaetze.find((p) => p.mein)?.person?.bogen;
     if (eigen && meiner) z.flaeche.zeige(bogenseite(meiner));
   }
@@ -111,6 +118,19 @@
   </ul>
 {/snippet}
 
+{#snippet gesichter(liste: Figurensicht[])}
+  <ul class="gesichter">
+    {#each liste as v (v.id)}
+      <li>
+        {#if v.bild && bild(v.bild)}<img src={bild(v.bild)} alt={v.name ? `Bild: ${v.name}` : "Eine unbekannte Person"} />{/if}
+        <strong>{v.name || "Unbekannt"}</strong>
+        {#if v.rolle}<span class="leise">{v.rolle}</span>{/if}
+        {#if v.artikel}<Knopf art="still" onclick={() => seitenblick.zeige(v.artikel!)}>Im Wiki lesen</Knopf>{/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#snippet fraktion(f: Fraktionssicht)}
   <article class="fraktion" style:--ton={f.farbe || "var(--k-ton)"}>
     <header>
@@ -118,6 +138,7 @@
       <h4>{f.name}</h4>
       {#if f.artikel}<Knopf art="still" onclick={() => seitenblick.zeige(f.artikel)}>Im Wiki lesen</Knopf>{/if}
     </header>
+    {#if f.vertretung?.length}{@render gesichter(f.vertretung)}{/if}
     {#if f.text && !f.stichpunkte}<Langtext fest text={f.text} beschriftung={f.name} onfertig={fertig} />{:else if f.text}<p>{f.text}</p>{/if}
     {#if f.charaktere.length}<p><strong>Zugeordnet:</strong> {f.charaktere.map(person).join(", ")}</p>{/if}
     {#if f.ziele.length}
@@ -147,11 +168,12 @@
   </ul>
 {/snippet}
 
-<Kampagnenrahmen id={k.id} aussehen={k.aussehen} name={k.name} unterzeile={start?.zeilen ? "" : k.kurz} zeilen={start?.zeilen} ohnerahmen={!!start} ohnekopf={inSzene} onbanner={start || hier ? () => ((gewaehlt = ""), (ort = "")) : undefined} marke={k.stand === "laeuft" ? "" : standname(k.stand)}>
+<Kampagnenrahmen id={k.id} aussehen={k.aussehen} name={k.name} unterzeile={start?.zeilen ? "" : k.kurz} zeilen={start?.zeilen} ohnerahmen={!!start} ohnekopf={inSzene} onbanner={start || hier ? () => geh("") : undefined} marke={k.stand === "laeuft" ? "" : standname(k.stand)}>
   {#if reiter.length > 1 && (!start || hier)}
-    <div class="reiter" role="group" aria-label="Teile der Kampagne">{#each reiter as r (r.id)}<button type="button" aria-pressed={hier === r.id} onclick={() => (gewaehlt = r.id)}>{r.titel}</button>{/each}</div>
+    <div class="reiter" role="group" aria-label="Teile der Kampagne">{#each reiter as r (r.id)}<button type="button" aria-pressed={hier === r.id} onclick={() => geh(r.id)}>{r.titel}</button>{/each}</div>
   {/if}
-  {#if hier === "quests"}{@render quests()}
+  {#if hier === "karte"}<Kartenansicht kampagne={k.id} karte={k.karten![0]} />
+  {:else if hier === "quests"}{@render quests()}
   {:else if hier === "sitzungen"}
     {#each k.sitzungen ?? [] as s (s.id)}
       <section class="block"><h3>{sitzungsname(s)}</h3><p class="leise">{[tag(s.datum), s.kapitel, [s.welt_von, s.welt_bis].filter(Boolean).join(" bis ")].filter(Boolean).join(" · ")}</p><Langtext fest text={s.text} beschriftung={sitzungsname(s)} onfertig={fertig} /></section>
@@ -163,7 +185,7 @@
   {:else if hier === "unterschriften"}{@render raum()}
   {:else if hier === "auftrag"}{#each auftraege as a (a.id)}<section class="block"><h3>{a.titel}</h3><Langtext fest text={a.text} beschriftung={a.titel} onfertig={fertig} /></section>{/each}
   {:else if start}
-    <Startansicht id={k.id} name={k.name} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} {blattsatz} unterschriften={raum} unten={bloecke} bind:ort />
+    <Startansicht id={k.id} name={k.name} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} {blattsatz} unterschriften={raum} unten={bloecke} bind:ort={() => ort, (o) => geh("", o)} />
   {:else}{@render bloecke()}{/if}
 </Kampagnenrahmen>
 
@@ -178,6 +200,7 @@
       {:else if b.art === "artikel"}<div><Knopf onclick={() => seitenblick.zeige(b.ziel)}>{b.titel ? "Lesen" : "Artikel lesen"}</Knopf></div>
       {:else if b.art === "mitspieler"}{@render plaetze()}
       {:else if b.art === "fraktionen"}<div class="fraktionen">{#each k.fraktionen as f (f.id)}{@render fraktion(f)}{/each}</div>
+        {#if k.figuren?.length}<h4>Weitere Figuren</h4>{@render gesichter(k.figuren)}{/if}
       {:else if b.art === "quests"}{@render quests()}
       {/if}
     </section>
@@ -186,7 +209,7 @@
     <section class="block"><h3>Mitspieler</h3>{@render plaetze()}</section>
   {/if}
   {#if start && reiter.length > 1}
-    <section class="block"><h3>Außerdem</h3><div class="reiter">{#each reiter.slice(1) as r (r.id)}<button type="button" onclick={() => (gewaehlt = r.id)}>{r.titel}</button>{/each}</div></section>
+    <section class="block"><h3>Außerdem</h3><div class="reiter">{#each reiter.slice(1) as r (r.id)}<button type="button" onclick={() => geh(r.id)}>{r.titel}</button>{/each}</div></section>
   {/if}
 {/snippet}
 
@@ -326,6 +349,27 @@
     width: 3.2rem;
     height: 3.2rem;
     object-fit: contain;
+  }
+  .gesichter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--abstand-3);
+  }
+  .gesichter li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 9rem;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .gesichter img {
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+    object-position: center top;
+    border-radius: var(--ecke-1);
   }
   .ziele li,
   .sympathien li {

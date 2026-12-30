@@ -10,7 +10,7 @@
   const k = $derived(blatt.kampagne!);
   const a = $derived(k.aussehen ?? {});
   let fehler = $state<string | null>(null);
-  const TEILE: { art: Exclude<Kampagnendatei, "wappen" | "block" | "karte" | "portraet" | "szene">; name: string; hilfe: string }[] = [
+  const TEILE: { art: Exclude<Kampagnendatei, "wappen" | "block" | "karte" | "portraet" | "szene" | "landkarte" | "kartenwappen" | "kartenzeichen" | "pin">; name: string; hilfe: string }[] = [
     { art: "bild", name: "Bild", hilfe: "Für die Liste der Kampagnen. Quadratisch passt am besten." },
     { art: "banner", name: "Banner", hilfe: "Oben auf der Seite, dreimal so breit wie hoch. Von höheren Bildern bleibt die Mitte." },
     { art: "rahmen", name: "Rahmen", hilfe: "Ein leerer Rahmen, genau von vorn. Die Ecken bleiben, die Seiten dehnen sich. Reines Weiß innen und außen wird durchsichtig." },

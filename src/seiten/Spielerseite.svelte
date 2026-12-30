@@ -54,7 +54,7 @@
     {#each welt.stand?.spieler ?? [] as s (s.konto)}
       <li>
         <div class="zeile">
-          <span class="bild"><Figur rund wer="" name={s.name} bild={s.profil.bilddatei} artikel={s.profil.bild} /></span>
+          <span class="bild"><Figur rund wer={s.profil.bildwer ?? ""} name={s.name} bild={s.profil.bilddatei} artikel={s.profil.bild} /></span>
           <span class="name"><strong>{s.name}</strong><small>{s.lebende.length} lebend, {s.graeber.length} gefallen{s.ohne_konto ? ", ohne Konto, nur du siehst es" : ""}</small></span>
           {#if !s.ohne_konto}<Knopf onclick={() => z.flaeche.zeige(profilseite(s.konto))}>Profil</Knopf>{/if}
           <Knopf onclick={() => z.flaeche.zeige(friedhofseite(s.konto))}>Friedhof</Knopf>

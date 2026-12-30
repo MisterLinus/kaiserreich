@@ -4288,6 +4288,14 @@ export interface Regeleintrag {
   artikel?: string;
   gegenlesen?: boolean;
   offen?: string[];
+  /** Resistenzen, Immunitäten und Schwächen, die er gibt (0.6.21). */
+  schutz?: { art?: string; name?: string; ab_level?: number; ab_level_neben?: number | null; text?: string; bei?: string }[];
+  /** Wirkungen, die nur unter einer Bedingung gelten: `immer`, `schild`, `kampfbeginn`, `kampf` (0.6.21). */
+  bedingt?: { bei?: string; wirkungen?: Regelwirkung[] }[];
+  /** Wer sich um welche Angabe kümmert, je Überschrift aus `felder` (0.6.21). */
+  kennzeichen?: Record<string, string>;
+  /** Ein Vorrat, der leer beginnt und sich aus diesem füllt (0.6.21). */
+  fuellt_aus?: string;
 }
 export interface Regelentwurf {
   eintraege: Regeleintrag[];
@@ -4323,13 +4331,39 @@ export interface Rechenteil {
   quelle: string;
   zahl: string;
 }
+/** Schutz, den die Regeln geben, mit seiner Herkunft (0.6.21). */
+export interface Rechenschutz {
+  art: string;
+  name: string;
+  text: string;
+  quellen: string[];
+}
+/** Ein Wurf, den es bei jedem Aufstieg dazugibt (0.6.21). */
+export interface Levelwurf {
+  wofuer: string;
+  name: string;
+  anzahl: number;
+  seiten: number;
+  quelle: string;
+}
 export interface Rechnung {
   level: number;
   werte: { id: string; name: string; gruppe: string; zahl: number; genau: string; teile: Rechenteil[]; gedeckelt: number | null; uebernommen: boolean; vorteil: number }[];
   proben: { id: string; name: string; gruppe: string; werte: [string, number][]; punkte: number; vorteil: number; teile: Rechenteil[]; chance: number }[];
   budgets: { id: string; name: string; hat: number; ausgegeben: number }[];
   merkmale: { name: string; quellen: string[] }[];
-  wahlen: { id: string; name: string; hat: number; ausgegeben: number }[];
+  wahlen: { id: string; name: string; hat: number; ausgegeben: number; nur?: string[]; /** Ein Teil nur aus diesen Gruppen, so viele sind ganz frei (0.6.21). */ teils?: [string[], number] }[];
+  schutz?: Rechenschutz[];
+  /** Waffen, mit denen er von selbst geübt ist (0.6.21). */
+  geuebt?: { name: string; quellen: string[] }[];
+  /** Was aus früheren Leveln fehlt: `punkte`, `offen` oder ein Wurf (0.6.21). */
+  nachholbar?: { level: number; was: string; punkte: number; wurf?: Levelwurf | null }[];
+  /** Wie viele je Gruppe erlaubt sind (0.6.21). */
+  grenzen?: { art: string; gruppe: string; name: string; hat: number; hoechstens: number }[];
+  /** Fremde Kampfkünste, die gerade noch wählbar sind (0.6.21). */
+  fremde?: string[];
+  /** Was ein Eintrag von selbst mitbringt, als Kennung und Herkunft (0.6.21). */
+  gebracht?: [string, string][];
   /** Was nur eine eigene Formel kennt, etwa der Höchstwert eines Zählers (0.6.11). */
   eigene?: { id: string; name: string; zahl: number; genau: string; teile: Rechenteil[] }[];
   /** Eigene Formeln, die nicht rechnen und deshalb nicht gelten (0.6.11). */
@@ -4413,6 +4447,10 @@ export interface Bogenwahl extends Bogenzeile {
   text?: string;
   /** Von der Spielleitung gegeben, auch gegen die Regeln (0.6.4). */
   von_hand?: boolean;
+  /** Auf welchem Level sie es gegeben hat (0.6.19). */
+  seit_level?: number;
+  /** Zu welcher Besonderheit es gehört (0.6.21). `von_hand` steht dann auch da. */
+  besonderheit?: string;
   /** Gilt nicht mehr, belegt aber weiter ihren Platz (0.6.11). */
   entfallen?: boolean;
 }
@@ -4462,6 +4500,8 @@ export interface Bogenabweichung extends Bogenzeile {
   seit_level?: number;
   zeitweilig?: boolean;
   ruht?: boolean;
+  /** Ruht seit „Auf Null“ (0.6.19). */
+  genullt?: boolean;
   /** Zu welcher Besonderheit sie gehört (0.6.6). */
   besonderheit?: string;
   von?: string;
@@ -4495,6 +4535,8 @@ export interface Bogenstufe extends Bogenzeile {
   text?: string;
   anforderung?: string;
   geschafft?: boolean;
+  /** War geschafft, bis der Bogen auf Null gesetzt wurde (0.6.19). */
+  genullt?: boolean;
   faehigkeiten?: Bogenfaehigkeit[];
   wirkung?: Bogenabweichung[];
   verdeckt?: boolean;
@@ -4512,6 +4554,8 @@ export interface Bogenformel extends Bogenzeile {
   grund?: string;
   glieder?: Regelglied[];
   ruht?: boolean;
+  /** Ruht seit „Auf Null“ (0.6.19). */
+  genullt?: boolean;
   von?: string;
 }
 /** Wo ein Baustein in der eigenen Anordnung steht (0.6.7). */
@@ -4573,6 +4617,8 @@ export interface Bogen {
   bucheintraege?: Bucheintrag[];
   wurfbuch?: { id: string; wofuer?: string; wuerfel?: number; zahl?: number; am?: number; von_hand?: boolean }[];
   schutz?: Bogenschutz[];
+  /** Wartet seit „Auf Null“ auf das Einschalten, je eines davon (0.6.19). */
+  ausgeschaltet?: (Bogenzeile & { wahl?: Bogenwahl; faehigkeit?: Bogenfaehigkeit; schutz?: Bogenschutz; /** Von Hand ausgeschaltet, nicht durch „Auf Null“ (0.6.21). */ selbst?: boolean })[];
   pruefliste?: Bogenpruefpunkt[];
   faehigkeiten?: Bogenfaehigkeit[];
   vorraete?: (Bogenzeile & { aktuell?: Bruch; name?: string })[];
@@ -4603,7 +4649,10 @@ export interface Kampf {
   aktionen: Kampfaktion[];
   /** Was die Begleiter können, die gerade dabei sind (0.6.7). */
   begleitung?: { id: string; name: string; aktionen: Kampfaktion[] }[];
-  staende: { id: string; name: string; hoechstens: number; aktuell: number; schlaf: number }[];
+  staende: { id: string; name: string; hoechstens: number; aktuell: number; schlaf: number; /** Füllt sich aus diesem Vorrat (0.6.21). */ fuellt_aus?: string }[];
+  /** Was es zu Kampfbeginn gibt, und was die App nur nennt (0.6.21). */
+  beginn?: { was: string; zahl: number; quelle: string }[];
+  hinweise?: { was: string; zahl: number; quelle: string }[];
   schild: number;
   zaehler: number;
   zaehlername: string;
@@ -4621,7 +4670,9 @@ export interface Aufstiegsangebot {
   fest?: { id: string; name: string; zahl: number }[];
   sonder: { id: string; name: string; zahl: number }[];
   seiten: number;
-  wahlen: { id: string; anzahl: number; nur: string[] }[];
+  wahlen: { id: string; anzahl: number; nur: string[]; /** Bei Kampfkünsten „nur aus …“: welche das sind (0.6.21). */ eintraege?: string[] }[];
+  /** Würfe, die es dabei dazugibt (0.6.21). */
+  wuerfe?: Levelwurf[];
   punkte: number;
   nebenklasse: boolean;
   neues: { name: string; vorher: string; nachher: string }[];
@@ -4716,6 +4767,8 @@ export const legeBogenAn = (art: "charakter" | "baukasten") => invoke<OffenerBog
 export const speichereBogen = (gelesen: Bogen, neu: Bogen) => invoke<OffenerBogen>("bogen_speichern", { gelesen, neu });
 export const kopiereBogen = (id: string, name: string) => invoke<OffenerBogen>("bogen_kopieren", { id, name });
 /** Liefert die Kennung des Eintrags im Papierkorb. */
+/** Beginnt den Charakter von vorn. `tag` steht im Namen der stillen Kopie im Papierkorb (0.6.19). */
+export const setzeBogenAufNull = (id: string, tag: string) => invoke<OffenerBogen>("bogen_auf_null", { id, tag });
 export const wirfBogenWeg = (id: string) => invoke<string>("bogen_wegwerfen", { id });
 /** `null`, wenn kein Bild gewählt wurde. */
 export const waehleBogenbild = (id: string, gegenstand: string | null = null) => invoke<OffenerBogen | null>("bogen_bild_waehlen", { id, gegenstand });
@@ -4773,7 +4826,7 @@ export interface Kampagnentag extends Nennung {
   punkte?: (Nennung & { text?: string })[];
 }
 export interface Kampagnentor extends Nennung {
-  /** `tage`, `auftrag`, `unterschriften`, `werkzeug`, `bogen`, `sitzungen`, `dateien`, `quests` oder `blogs` */
+  /** `tage`, `auftrag`, `unterschriften`, `werkzeug`, `bogen`, `sitzungen`, `dateien`, `quests`, `blogs` oder `karte` */
   art?: string;
   titel?: string;
   text?: string;
@@ -4901,6 +4954,79 @@ export interface Sympathie extends Nennung {
   sicht?: Sichtbar;
   spruenge?: (Nennung & { am?: number; wert?: number; grund?: string; sitzung?: string })[];
 }
+/** Eine Figur mit Bild, bei einer Fraktion oder ohne eine (0.6.19). */
+export interface Vertreter extends Nennung {
+  kennung?: string;
+  name?: string;
+  rolle?: string;
+  volk?: string;
+  bild?: string;
+  artikel?: string;
+  notiz?: string;
+  name_sicht?: Sichtbar;
+  /** Zählt erst, wenn auch der Name sichtbar ist. */
+  rolle_sicht?: Sichtbar;
+  bild_sicht?: Sichtbar;
+}
+export interface Planschritt extends Nennung {
+  text?: string;
+  dauer?: number;
+  termin?: string;
+  von?: string;
+  nach?: string;
+  wer?: string;
+  fertig?: boolean;
+}
+export interface Plan extends Nennung {
+  kennung?: string;
+  titel?: string;
+  ziel?: string;
+  ausloeser?: string;
+  stand?: string;
+  beginn?: string;
+  bis?: string;
+  schritte?: Planschritt[];
+  anzeichen?: string;
+  gegenmittel?: string;
+  folge?: string;
+}
+export interface Gegneraktion extends Nennung {
+  /** 1, 2 oder 3; 0 ist eine einzigartige, einmal je Kampf. */
+  slot?: number;
+  name?: string;
+  text?: string;
+  schaden?: string;
+}
+/** Einer von mehreren gleichen Gegnern. Ohne `leben` ist er unverletzt. */
+export interface Gegnerstueck extends Nennung {
+  name?: string;
+  leben?: number;
+  genutzt?: Nennung[];
+}
+export interface Gegner extends Nennung {
+  name?: string;
+  bild?: string;
+  vertreter?: string;
+  leben?: number;
+  bewegung?: number;
+  initiative?: string;
+  resistenzen?: string;
+  schwaechen?: string;
+  immunitaeten?: string;
+  passiv?: string;
+  passivwerte?: (Nennung & { name?: string; zahl?: number })[];
+  aktionen?: Gegneraktion[];
+  stuecke?: Gegnerstueck[];
+  notiz?: string;
+}
+/** Was der Kern aus Tag, Terminen und Plänen rechnet (0.6.19). */
+export interface Kampagnenlage {
+  heute: string;
+  fehler: string;
+  termine: { id: string; datum: string; tage: number | null; fehler: string }[];
+  plaene: { id: string; ende: string; zu_spaet: number; schritte: { id: string; beginn: string; ende: string; zu_spaet: number }[]; fehler: string[] }[];
+  faellig: { gruppe: string; art: string; fraktion: string; plan: string; eintrag: string; titel: string; zusatz: string; datum: string; tage: number }[];
+}
 export interface Fraktion extends Nennung {
   name?: string;
   farbe?: string;
@@ -4914,11 +5040,13 @@ export interface Fraktion extends Nennung {
   sicht?: Sichtbar;
   charaktere?: Nennung[];
   charaktere_sicht?: Sichtbar;
-  /** Wer für sie spricht (0.6.14). */
-  vertreter?: string;
-  vertreter_sicht?: Sichtbar;
-  portraet?: string;
-  portraet_sicht?: Sichtbar;
+  /** Wer für sie spricht, seit 0.6.19 mehrere. */
+  vertretung?: Vertreter[];
+  /** Der Machtapparat (0.6.19), nur für die Spielleitung. */
+  kurzlage?: string;
+  wissen?: (Nennung & { text?: string; stufe?: string; seit?: string; woher?: string })[];
+  ressourcen?: (Nennung & { name?: string; stufe?: number; zahl?: number; notiz?: string })[];
+  plaene?: Plan[];
   /** Ob sie Blätter unterschreibt. */
   stimmt?: boolean;
   ziele?: Fraktionsziel[];
@@ -5127,7 +5255,138 @@ export interface Kampagne {
   antraege?: boolean;
   antraege_ab?: string;
   antworten?: (Nennung & { stand?: string; text?: string; am?: number })[];
+  /** Der Tag der Handlung und feste Termine (0.6.19), nur für die Spielleitung. */
+  heute?: string;
+  termine?: (Nennung & { datum?: string; titel?: string; fertig?: boolean })[];
+  /** Figuren ohne Fraktion. */
+  figuren?: Vertreter[];
+  gegner?: Gegner[];
+  /** Die Landkarte (0.6.20). Gezeigt wird nur die erste. */
+  karten?: Landkarte[];
   [feld: string]: unknown;
+}
+// Die Landkarte (0.6.20). Orte in Hundertsteln eines Prozents von links oben.
+export interface Kartenbesitzer extends Nennung {
+  kennung?: string;
+  name?: string;
+  farbe?: string;
+  wappen?: string;
+  /** Spieler sehen statt seiner ein Fragezeichen. */
+  unbekannt?: boolean;
+  wappen_spieler?: string;
+  fraktion?: string;
+}
+export interface Kartenprovinz extends Nennung {
+  kennung?: string;
+  name?: string;
+  besitzer?: string;
+  /** Je Fläche ein Ring aus Punkten, als `x,y x,y …`. */
+  umriss?: string[];
+  nachbarn?: string[];
+  landschaft?: string;
+  bedeutung?: string;
+  /** Liegt in einem eigenen Kästchen, nicht im Maßstab der Karte (0.6.21). */
+  kaestchen?: boolean;
+  offen?: boolean;
+  notiz?: string;
+}
+export interface Kartenort extends Nennung {
+  kennung?: string;
+  name?: string;
+  art?: string;
+  provinz?: string;
+  /** Fehlt oder 0: unbekannt. */
+  einwohner?: number;
+  stichpunkte?: string;
+  artikel?: string;
+  x?: number;
+  y?: number;
+  offen?: boolean;
+  notiz?: string;
+}
+export interface Kartenpin extends Nennung {
+  kennung?: string;
+  name?: string;
+  bild?: string;
+  x?: number;
+  y?: number;
+  offen?: boolean;
+  notiz?: string;
+}
+/** Ein Weg in beide Richtungen (0.6.21). `von` und `nach` nennen `id` oder Kennung eines Orts. */
+export interface Weg extends Nennung {
+  kennung?: string;
+  von?: string;
+  nach?: string;
+  km?: number;
+  art?: string;
+  notiz?: string;
+}
+/** Kilometer am Tag je Art Weg. 0 oder leer: geht dort nicht. */
+export interface Reiseart extends Nennung {
+  kennung?: string;
+  name?: string;
+  strasse?: number;
+  pfad?: number;
+  gebirge?: number;
+  wasserweg?: number;
+  see?: number;
+  luft?: number;
+}
+export interface Zuschlag extends Nennung {
+  kennung?: string;
+  name?: string;
+  wann?: string;
+  tage?: number;
+}
+export interface Reisewunsch {
+  aufbruch: string;
+  etappen: { von: string; nach: string; art: string; weg: string }[];
+  zuschlaege: string[];
+  /** Höhe des Kartenbilds, wenn seine Breite 1 ist. */
+  hoehe: number;
+}
+export interface Reise {
+  etappen: { von: string; nach: string; weg: string; wegart: string; km: number; geschaetzt: boolean; tage: string; auswahl: { weg: string; name: string; km: number }[]; fehler: string }[];
+  km: number;
+  geschaetzt: boolean;
+  tage: number | null;
+  ankunft: string;
+  fehler: string;
+}
+export interface Reiseziel {
+  weg: string;
+  ort: string;
+  name: string;
+  wegart: string;
+  km: number;
+  tage: [string, number][];
+}
+export interface Landkarte extends Nennung {
+  name?: string;
+  bild?: string;
+  breite_km?: number;
+  offen?: boolean;
+  ortszeichen?: (Nennung & { bild?: string })[];
+  kartenbesitzer?: Kartenbesitzer[];
+  provinzen?: Kartenprovinz[];
+  orte?: Kartenort[];
+  pins?: Kartenpin[];
+  wege?: Weg[];
+  reisearten?: Reiseart[];
+  zuschlaege?: Zuschlag[];
+  wechsel?: (Nennung & { am?: number; tag?: string; provinz?: string; von?: string; nach?: string })[];
+}
+/** Eine Karte zum Ansehen. Vom Kern kommt nur, was offen ist; `verborgen` setzt die Oberfläche bei der Spielleitung. */
+export interface Landkartensicht {
+  id: string;
+  name: string;
+  bild: string;
+  ortszeichen: { id: string; bild: string }[];
+  kartenbesitzer: { id: string; name: string; farbe: string; wappen: string }[];
+  provinzen: { id: string; name: string; besitzer: string; umriss: string[]; verborgen?: boolean }[];
+  orte: { id: string; name: string; art: string; einwohner?: number; stichpunkte?: string; artikel?: string; x: number; y: number; verborgen?: boolean }[];
+  pins: { id: string; name: string; bild: string; x: number; y: number; verborgen?: boolean }[];
 }
 /** Wer auf einem Platz sitzt, so wie ihn die Mitspieler sehen. */
 export interface Mitspieler {
@@ -5149,8 +5408,18 @@ export interface Fraktionssicht {
   charaktere: string[];
   ziele: { id: string; art: string; text: string; stand: string }[];
   sympathien: { id: string; wert: number; grund: string }[];
+  /** Alle aufgedeckten Vertreter (0.6.19). Fehlt der Name, ist er noch verdeckt. */
+  vertretung?: Figurensicht[];
+  /** Der erste davon. */
   vertreter?: string;
   portraet?: string;
+}
+export interface Figurensicht {
+  id: string;
+  name?: string;
+  rolle?: string;
+  bild?: string;
+  artikel?: string;
 }
 export interface Questsicht {
   id: string;
@@ -5198,6 +5467,9 @@ export interface Kampagnensicht {
   aussehen: Kampagnenaussehen;
   plaetze: { id: string; name: string; freigehalten: boolean; mein: boolean; person: Mitspieler | null; fraktion?: string; level_bis?: number; eigene_voelker?: boolean; voelker?: string[]; auftrag?: string }[];
   start?: Kampagnenstart;
+  /** Alle Zugänge, wenn einer zur Karte führt (0.6.20). Sonst gelten die in `start`. */
+  zugaenge?: Kampagnentor[];
+  karten?: Landkartensicht[];
   blaetter?: Blattsicht[];
   antraege?: boolean;
   antraege_ab?: string;
@@ -5213,6 +5485,7 @@ export interface Kampagnensicht {
   werkzeuge?: Werkzeug[];
   bloecke: Required<Kampagnenblock>[];
   fraktionen: Fraktionssicht[];
+  figuren?: Figurensicht[];
   /** Fehlt ohne Platz, und solange nichts freigegeben ist (0.6.9). */
   quests?: Questsicht[];
   sitzungen?: Sitzungssicht[];
@@ -5229,7 +5502,7 @@ export interface Kampagnenstand {
   /** Nur bei der Spielleitung: je Kampagne die Vorlagen, auf die jemand wartet (0.6.14). */
   vorlagen?: Record<string, Vorlage[]>;
 }
-export type Kampagnendatei = "bild" | "banner" | "rahmen" | "zeichen" | "schrift" | "wappen" | "block" | "karte" | "portraet" | "szene";
+export type Kampagnendatei = "bild" | "banner" | "rahmen" | "zeichen" | "schrift" | "wappen" | "block" | "karte" | "portraet" | "szene" | "landkarte" | "kartenwappen" | "kartenzeichen" | "pin";
 export const ladeKampagnen = () => invoke<Kampagnenstand>("kampagnen_stand");
 export const ladeKampagnendatei = (id: string, name: string) => invoke<string | null>("kampagne_datei", { id, name });
 /** Bittet mit dem eigenen Bogen um einen Platz. Ohne Kampagne gibt er ihn zurück. */
@@ -5250,6 +5523,15 @@ export const uebernimmBucheintraege = (kampagne: string, werkzeug: string, bogen
 /** Werkzeuge aus einer Datei (0.6.12). Gespeichert wird dabei nichts. */
 export const liesKampagnenwerkzeuge = (id: string) => invoke<{ werkzeuge: Werkzeug[]; ohne_bild: number } | null>("kampagne_werkzeuge_einlesen", { id });
 export const pruefeKampagnenregeln = (id: string, regeln: Regeleintrag[]) => invoke<Regelvorschau>("kampagne_regeln_pruefen", { id, regeln });
+/** Die Karte, wie der Spieler dieses Bogens sie bekommt. `null`, solange sie verdeckt ist. */
+export const kartensicht = (id: string, bogen: string) => invoke<Landkartensicht | null>("kampagne_kartensicht", { id, bogen });
+/** Rechnet eine Reise durch (0.6.21). Gespeichert wird nichts. */
+export const berechneReise = (bereich: string, karte: Landkarte, wunsch: Reisewunsch) => invoke<Reise>("kampagne_reise", { bereich, karte, wunsch });
+/** Wohin es von einem Ort direkt geht. */
+export const direkteZiele = (karte: Landkarte, ort: string) => invoke<Reiseziel[]>("kampagne_ziele", { karte, ort });
+/** Rechnet Tag, Termine und Pläne mit dem Kalender des Wikis durch (0.6.19). Gespeichert wird nichts. */
+export const berechneLage = (bereich: string, kampagne: Kampagne) => invoke<Kampagnenlage>("kampagne_lage", { bereich, kampagne });
+export const verschiebeTage = (bereich: string, texte: string[], tage: number) => invoke<string[]>("kampagne_tage_verschieben", { bereich, texte, tage });
 export const wirfKampagneWeg = (id: string) => invoke<string>("kampagne_wegwerfen", { id });
 export const setzeKampagnenplatz = (id: string, platz: string, bogen: string | null) => invoke<void>("kampagne_platz_setzen", { id, platz, bogen });
 /** 0.6.9: Dateien für den Kampagnenordner. Freigegeben sind sie damit noch nicht. */
@@ -5330,6 +5612,8 @@ export interface Profilsicht {
   hintergrund: string;
   /** Ein eigenes Profilbild der Spielleitung, eine Datei der Spielerwelt (0.6.16). Geht dem Artikelbild vor. */
   bilddatei?: string;
+  /** Bei der Spielleitung: der Charakter, zu dem es gehört (0.6.20). */
+  bildwer?: string;
   /** Banner und Bild hinter der Seite, Dateien der Spielerwelt (0.6.15). */
   banner?: string;
   seitenbild?: string;
