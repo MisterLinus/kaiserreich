@@ -1,6 +1,7 @@
 <script lang="ts">
   // Eine Reise durchrechnen (0.6.21), nur für die Spielleitung. Gerechnet wird
   // im Kern, gespeichert nur ein Termin, und der erst auf Klick.
+  import { tick } from "svelte";
   import Auswahl from "../../design/Auswahl.svelte";
   import Hinweis from "../../design/Hinweis.svelte";
   import Knopf from "../../design/Knopf.svelte";
@@ -51,6 +52,15 @@
 
   const ortsname = (id: string) => karte.orte?.find((o) => o.id === id)?.name || "Ohne Namen";
   const orte = $derived([{ wert: "", anzeige: stationen.length ? "Nächste Station …" : "Start …" }, ...(karte.orte ?? []).filter((o) => o.id !== stationen.at(-1)).map((o) => ({ wert: o.id, anzeige: o.name || "Ohne Namen" })).sort((a, b) => a.anzeige.localeCompare(b.anzeige, "de"))]);
+  // Was gewählt ist, fällt gleich aus der Liste. Danach steht dort wieder die Aufforderung (0.6.22).
+  let naechste = $state("");
+  async function nimmStation(o: string) {
+    if (!o) return;
+    naechste = o;
+    stationen = [...stationen, o];
+    await tick();
+    naechste = "";
+  }
   const km = (n: number, geschaetzt: boolean) => `${n.toLocaleString("de-DE")} km${geschaetzt ? " (geschätzt)" : ""}`;
   const wegart = (w: string) => WEGARTEN.find((a) => a.wert === w)?.anzeige ?? "";
 
@@ -77,7 +87,7 @@
   {:else}
     <Schreibfeld einzeilig beschriftung="Aufbruch" platzhalter="etwa 3. Mai 788" text={aufbruch} onfertig={async (t) => (eigenerTag = t.trim() || null)} />
     <p class="leise">Klick die Orte auf der Karte der Reihe nach an oder wähle sie hier.</p>
-    <Auswahl nebenbei beschriftung={stationen.length ? "Station" : "Start"} moeglichkeiten={orte} bind:wert={() => "", (o) => o && (stationen = [...stationen, o])} />
+    <Auswahl nebenbei beschriftung={stationen.length ? "Station" : "Start"} moeglichkeiten={orte} bind:wert={() => naechste, nimmStation} />
     {#if stationen.length}
       <ol>
         <li><strong>{ortsname(stationen[0])}</strong></li>
@@ -95,7 +105,7 @@
       <div class="zeile"><Knopf onclick={kuerze}>Letzte Station weg</Knopf><Knopf art="still" onclick={leere}>Neu anfangen</Knopf></div>
     {/if}
     {#each karte.zuschlaege ?? [] as x (x.id)}
-      <label class="haken"><input type="checkbox" checked={dazu.includes(x.id)} onchange={(e) => (dazu = e.currentTarget.checked ? [...dazu, x.id] : dazu.filter((d) => d !== x.id))} /> <span>{x.name || "Ohne Namen"}: {dauerwort(x.tage ?? 0)} dazu{#if x.wann}<span class="leise"> · {x.wann}</span>{/if}</span></label>
+      <label class="haken"><input type="checkbox" checked={dazu.includes(x.id)} onchange={(e) => (dazu = e.currentTarget.checked ? [...dazu, x.id] : dazu.filter((d) => d !== x.id))} /> <span>{x.name || "Ohne Namen"}: {dauerwort(x.tage ?? 0)} dazu{#if x.wann}{" "}<span class="leise">· {x.wann}</span>{/if}</span></label>
     {/each}
     {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
     <div role="status">

@@ -26,7 +26,8 @@ pub fn auf_null(b: &Bogen) -> Bogen {
     neu.faehigkeiten.clear();
     neu.schutz.clear();
     // Leben und Mana sind wieder voll. Ein eigener Vorrat ist kein Regelwert.
-    neu.vorraete.retain(|v| !v.name.is_empty());
+    // Geld auch nicht: Es ging hier bis 0.6.22 verloren.
+    neu.vorraete.retain(|v| !v.name.is_empty() || v.id.starts_with("geld:"));
 
     // Was verdeckt war, bleibt es auch hier: Sonst reiste seine Kennung zum Spieler.
     let mut lege = |a: Ausgeschaltet| {
@@ -40,7 +41,8 @@ pub fn auf_null(b: &Bogen) -> Bogen {
     for f in b.faehigkeiten.iter().filter(|f| !matches!(f.art.as_str(), "zauber" | "kampfkunst") && !vom_aufstieg.contains(f.id.as_str())) {
         lege(Ausgeschaltet { id: format!("faehigkeit-{}", f.id), verdeckt: f.verdeckt, faehigkeit: Some(f.clone()), ..Default::default() });
     }
-    for s in &b.schutz {
+    // Eine Wahl aus den Regeln fällt mit dem weg, was sie gab (0.6.23).
+    for s in b.schutz.iter().filter(|s| s.aus.is_empty()) {
         lege(Ausgeschaltet { id: format!("schutz-{}", s.id), verdeckt: s.verdeckt, schutz: Some(s.clone()), ..Default::default() });
     }
     neu.abweichungen.retain(|a| !vom_aufstieg.contains(a.id.as_str()));

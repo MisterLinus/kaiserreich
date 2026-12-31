@@ -55,7 +55,7 @@ pub const HOECHSTENS_ERSETZT: usize = 100;
 /// So viele erledigte merkt er sich, ohne ihren Inhalt.
 const HOECHSTENS_ERLEDIGT: usize = 300;
 /// Listen, deren Zeilen eine `id` brauchen.
-const ZEILENLISTEN: [&str; 79] =
+const ZEILENLISTEN: [&str; 83] =
     ["wahl", "grundwerte", "proben", "aufstiege", "faehigkeiten", "gegenstaende", "abweichungen", "uebernommen", "vorraete", "verbraucht", "seiten", "formeln", "kampagnenwerte", "stufen", "wirkung", "freigaben", "leitung", "mappen", "wurfbuch", "schutz", "pruefliste", "bausteine", "zeilen", "begleiter", "tabelle",
      // Kampagnen (0.6.8)
      "eingeladen", "plaetze", "bloecke", "voelker", "fraktionen", "charaktere", "ziele", "sympathien", "spruenge", "absagen",
@@ -72,7 +72,13 @@ const ZEILENLISTEN: [&str; 79] =
      // Landkarten (0.6.20)
      "karten", "ortszeichen", "kartenbesitzer", "provinzen", "orte", "pins", "wechsel",
      // Reisen (0.6.21)
-     "wege", "reisearten", "zuschlaege"];
+     "wege", "reisearten", "zuschlaege",
+     // Waffenlose Angriffe (0.6.22)
+     "schadensteile",
+     // Ordner im Kampagnenordner (0.6.23)
+     "dateiordner",
+     // Beute (0.6.23)
+     "beute", "anteile"];
 
 /// Was diese App nicht kennt. Anders als bei den TOML-Dateien bleibt auch
 /// ein `null` stehen: Eine spätere App kann etwas damit meinen.
@@ -316,7 +322,8 @@ teil!(
     /// `verbraucht` nennt sie.
     Faehigkeit {
         id: String,
-        /// `kampfkunst`, `zauber` oder `eigen`.
+        /// `kampfkunst`, `zauber`, `buff`, `eigen` oder `waffenlos` (0.6.22).
+        /// Ein waffenloser Angriff trifft mit der Attacke ohne Waffe.
         art: String,
         vorlage: String,
         name: String,
@@ -334,8 +341,26 @@ teil!(
         gewirkt: String,
         /// Reichweite, Schaden, Dauer und was sonst noch zählt (0.6.3).
         felder: BTreeMap<String, String>,
+        /// Bei `waffenlos`: jede Schadensart mit ihrer eigenen Höhe (0.6.22).
+        /// Leer gilt der gewöhnliche waffenlose Schaden.
+        schadensteile: Vec<Schadensteil>,
+        /// Unter welchem Reiter sie im Kampf steht: `kampf`, `magie` oder
+        /// `anderes`. Leer entscheidet ihre Art (0.6.22).
+        gruppe: String,
     }
 );
+
+teil!(
+    /// Ein Teil des Schadens (0.6.22), etwa `1W8+LVL` und `Klinge`.
+    Schadensteil {
+        id: String,
+        hoehe: String,
+        art: String,
+    }
+);
+
+/// Was eine [`Abweichung`] tun kann.
+pub const ABWEICHUNGSARTEN: [&str; 5] = ["plus", "mal", "setzt", "vorteil", "nachteil"];
 
 teil!(
     /// Eine Abweichung von den Regeln, immer mit ihrem Grund. Treffen mehrere
@@ -345,7 +370,7 @@ teil!(
         id: String,
         /// Kennung des Werts, den sie trifft.
         ziel: String,
-        /// `plus`, `mal` oder `setzt`.
+        /// `plus`, `mal`, `setzt`, oder `vorteil` und `nachteil` (0.6.22).
         art: String,
         wert: Bruch,
         grund: String,
@@ -362,6 +387,10 @@ teil!(
         /// Kennung haben denselben Grund und werden zusammen geschaltet. Sie
         /// gelten auch auf Zahlen aus einem alten Bogen.
         besonderheit: String,
+        /// Kommt auch auf eine Zahl aus einem alten Bogen obendrauf (0.6.22).
+        /// Ohne das steckt sie dort schon drin, wie bei allem von früher.
+        /// Besonderheiten und Formen brauchen es nicht, sie gelten dort immer.
+        obendrauf: bool,
         /// Wer sie eingetragen hat: Kennung des Kontos oder `spielleitung`.
         von: String,
     }
@@ -379,6 +408,9 @@ teil!(
         text: String,
         /// Woher, etwa der Name der Datei und das Feld.
         quelle: String,
+        /// Die Formel der Klasse sagt etwas anderes, und jemand hat sich für
+        /// die alte Zahl entschieden (0.6.22).
+        bleibt: bool,
     }
 );
 
@@ -397,6 +429,13 @@ teil!(
         platz: String,
         /// Wirkt, solange er angelegt ist.
         wirkung: Vec<Abweichung>,
+        /// Bei welchen Werten auch das, was die Regeln zu ihm sagen, auf eine
+        /// Zahl aus einem alten Bogen obendrauf kommt (0.6.22). Was hier fehlt,
+        /// steckt dort schon drin, wie bei allem von früher.
+        regeln_obendrauf: Vec<String>,
+        /// Was man damit kann, solange er angelegt ist, etwa die Tierformen
+        /// eines Artefakts (0.6.22). Abgelegt bleiben sie gespeichert.
+        faehigkeiten: Vec<Faehigkeit>,
         /// Wofür er im Kampf eine Aktion braucht (0.6.3). Leer steht er dort nicht.
         aktionsarten: Vec<String>,
         /// Schaden und Reichweite, wenn sie anders sind als in den Regeln (0.6.3).
@@ -416,6 +455,23 @@ teil!(
         aktuell: Option<Bruch>,
         /// Nur bei einem eigenen Vorrat, den die Regeln nicht kennen.
         name: String,
+    }
+);
+
+teil!(
+    /// Was die Spielleitung verteilt hat (0.6.23), siehe [`crate::beute`]. Das
+    /// Geld darin zählt zum Geldbeutel dazu und wird nie in `vorraete`
+    /// umgebucht: So kommt es genau einmal an, auch wenn der Spieler im selben
+    /// Moment etwas ausgibt. Die `id` ist die der Verteilung.
+    Beute {
+        id: String,
+        am: i64,
+        /// Woher, in den Worten der Spielleitung.
+        von: String,
+        /// Die Gegenstände als Text. Sie selbst liegen im Inventar.
+        was: String,
+        /// Stück je Münze.
+        geld: BTreeMap<String, i64>,
     }
 );
 
@@ -444,6 +500,10 @@ teil!(
         name: String,
         /// Woher es kommt oder was es genau heißt.
         text: String,
+        /// Eine Wahl, die ein Eintrag der Regeln lässt (0.6.23), als
+        /// `Eintrag/Level`. Leer: von Hand eingetragen. Eine ältere App zeigt
+        /// sie wie einen eigenen Eintrag.
+        aus: String,
     }
 );
 
@@ -492,6 +552,20 @@ teil!(
         genullt: bool,
         faehigkeiten: Vec<Faehigkeit>,
         wirkung: Vec<Abweichung>,
+        /// Nur bei einer Form (0.6.22): Um so viel höher dürfen die Kampfwerte.
+        deckel_plus: i64,
+        /// Nur bei einer Form: Womit die Kosten in Mana malgenommen werden.
+        kosten_mal: Option<Bruch>,
+        /// Nur bei einer Form: Vorräte, die nach dem Schlaf voll sind, auch
+        /// wenn er gerade nicht verwandelt ist.
+        nach_schlaf_voll: Vec<String>,
+        /// Nur bei einer Form: So viel Leben kommt beim Verwandeln dazu und
+        /// geht beim Zurückverwandeln wieder weg.
+        leben_dazu: i64,
+        /// Wie oft man sich verwandeln kann.
+        begrenzungen: Vec<Begrenzung>,
+        /// Aus welchem Eintrag der Regeln sie stammt.
+        vorlage: String,
     }
 );
 
@@ -762,6 +836,8 @@ pub struct Bogen {
     #[serde(default, skip_serializing_if = "leer")]
     pub vorraete: Vec<Vorrat>,
     #[serde(default, skip_serializing_if = "leer")]
+    pub beute: Vec<Beute>,
+    #[serde(default, skip_serializing_if = "leer")]
     pub verbraucht: Vec<Verbrauch>,
     #[serde(default, skip_serializing_if = "leer")]
     pub seiten: Vec<Seite>,
@@ -881,6 +957,38 @@ impl Vereinbar for Bogen {
 }
 
 impl Bogen {
+    /// Wie viele Münzen einer Art er hat, verteilte Beute mitgezählt.
+    pub fn muenzen(&self, art: &str) -> Bruch {
+        let id = format!("geld:{art}");
+        let zeile = self.vorraete.iter().find(|v| v.id == id).and_then(|v| v.aktuell).unwrap_or(Bruch::NULL);
+        zeile + self.erbeutet(art)
+    }
+
+    pub fn erbeutet(&self, art: &str) -> Bruch {
+        self.beute.iter().filter_map(|b| b.geld.get(art)).fold(Bruch::NULL, |a, n| Bruch::neu(*n, 1).and_then(|n| a.plus(n)).unwrap_or(a))
+    }
+
+    /// Setzt, wie viele es danach sind.
+    pub fn setze_muenzen(&mut self, art: &str, zahl: Bruch) {
+        let id = format!("geld:{art}");
+        let aktuell = Some(zahl - self.erbeutet(art));
+        match self.vorraete.iter_mut().find(|v| v.id == id) {
+            Some(v) => v.aktuell = aktuell,
+            None => self.vorraete.push(Vorrat { id, aktuell, ..Default::default() }),
+        }
+    }
+
+    /// Zählt die Beute zum Geldbeutel und vergisst, woher sie kam. Nur für
+    /// Fassungen, die niemand mehr ändert, etwa die für einen Besucher.
+    pub fn ohne_beutebuch(&mut self) {
+        let arten: BTreeSet<String> = self.beute.iter().flat_map(|b| b.geld.keys().cloned()).collect();
+        let stand: Vec<_> = arten.into_iter().map(|a| (self.muenzen(&a), a)).collect();
+        self.beute.clear();
+        for (zahl, art) in stand {
+            self.setze_muenzen(&art, zahl);
+        }
+    }
+
     pub fn neu(name: &str) -> Self {
         let kopf = serde_json::json!({ "formatversion": BOGENFORMAT, "id": Kennung::neu(), "name": name, "art": "charakter" });
         serde_json::from_value(kopf).expect("ein leerer Bogen ist lesbar")

@@ -110,7 +110,7 @@ export const KARTEN: Record<string, Kartenangabe> = {
   Kalender: { gilt: "wiki", auch: "datum feste monate jahr" },
   "Kategorien in der Seitenleiste": { gilt: "wiki", auch: "menü ausblenden" },
   "Zufallsplätze auf dem Dashboard": { gilt: "wiki", auch: "startseite zufall" },
-  Kaiserle: { gilt: "wiki", auch: "rätsel wordle spiel tipps" },
+  Kaiserle: { gilt: "wiki", auch: "rätsel wordle spiel spiele tipps rangliste zeitstrahl blindranking charakterraten höher tiefer" },
   Bildausschnitte: { gilt: "wiki", auch: "zuschneiden fokus vorschaubild" },
   "Aus Kanka einlesen": { gilt: "wiki", auch: "import" },
   "Kanka-Abgleich": { gilt: "wiki", auch: "import prüfliste" },

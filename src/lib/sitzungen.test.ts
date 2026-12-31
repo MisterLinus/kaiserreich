@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Kampagne } from "./kern";
 import { setzeSympathie, setzeZiel, zeilen } from "./kampagne";
-import { alsAbsatz, beginne, fraktionsverlauf, gefiltert, groesse, laufende, legeEreignis, loescheSitzung, nachOrdnern, nachStand, neueSitzung, neuesEreignis, setzeEreignis, setzeQuest, sitzungen, sitzungsname, tag } from "./sitzungen";
+import { alsAbsatz, beginne, fraktionsverlauf, gefiltert, groesse, laufende, legeEreignis, loescheSitzung, nachStand, neueSitzung, neuesEreignis, setzeEreignis, setzeQuest, sitzungen, sitzungsname, tag } from "./sitzungen";
 
 const k: Kampagne = {
   formatversion: 1, id: "w", name: "Waben", stand: "laeuft", plaetze: [{ id: "p1", bogen: "c1" }, { id: "p2" }],
@@ -66,8 +66,7 @@ it("zeigt den Verlauf einer Fraktion nach Sitzungen", () => {
   expect(v[0].zeilen[0].text).toContain("Stock");
 });
 
-it("ordnet Dateien und nennt ihre Größe", () => {
-  expect(nachOrdnern([{ ordner: "Karten" }, {}, { ordner: "Briefe" }]).map((o) => o.ordner)).toEqual(["", "Briefe", "Karten"]);
+it("nennt die Größe einer Datei", () => {
   expect(groesse(1_840_000)).toBe("1,8 MB");
   expect(groesse(10)).toBe("1 KB");
 });

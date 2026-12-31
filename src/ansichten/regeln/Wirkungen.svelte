@@ -20,7 +20,7 @@
     { titel: "Proben", ziele: von(["probe"]).map((e) => e.id) },
     { titel: "Ganze Gruppen", ziele: gruppen.map((g) => `gruppe:${g}`) },
     { titel: "Punkte zum Verteilen", ziele: von(["probengruppe"]).map((e) => `punkte:${e.id}`) },
-    { titel: "Höchstwerte", ziele: von(["grundwert", "wert"]).map((e) => `deckel:${e.id}`) },
+    { titel: "Höchstwerte", ziele: von(["grundwert", "wert"]).map((e) => `deckel:${e.id}`).concat("deckel:wahl:grundwert") },
     { titel: "Sonderzuwachs", ziele: von(["vorrat"]).map((e) => `bonus:${e.id}`) },
     { titel: "Freie Wahl", ziele: Object.keys(WAHLEN).map((w) => `wahl:${w}`) },
   ]);

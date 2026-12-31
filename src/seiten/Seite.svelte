@@ -3,14 +3,20 @@
   // bekommen mehr Breite als die übrigen.
   import { setContext, untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import { VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, leseNotizseite, AKTEN, KAMPAGNEN, SPIELER, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
+  import { VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, leseNotizseite, AKTEN, KAMPAGNEN, SPIELER, SPIELTERMINE, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import Artikelseite from "./Artikelseite.svelte";
+  import Spieltermine from "./Spieltermine.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
   import Leseecke from "./Leseecke.svelte";
   import Raetselseite from "./Raetselseite.svelte";
+  import Blindseite from "./Blindseite.svelte";
+  import Hoeherseite from "./Hoeherseite.svelte";
+  import Ratenseite from "./Ratenseite.svelte";
+  import Spieleseite from "./Spieleseite.svelte";
+  import Zeitstrahlseite from "./Zeitstrahlseite.svelte";
   import Statistikseite from "./Statistikseite.svelte";
   import Praesentationen from "./Praesentationen.svelte";
   import Praesentationsseite from "./Praesentationsseite.svelte";
@@ -76,7 +82,7 @@
   const zeitbereich = $derived(
     !ZEITFILTER_AN ? null : seite.startsWith("bereich:") ? seite.slice("bereich:".length) : wiki && (wiki.art === "kategorie" || wiki.art === "artikel" || wiki.art === "suche") ? wiki.bereich : null,
   );
-  const breite = $derived(bogen?.art === "bogen" || weltseite?.art === "profil" ? "bogen" : seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || seite === UPDATE || istPenPaper(seite) || wiki?.art === "raetsel" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
+  const breite = $derived(bogen?.art === "bogen" || weltseite?.art === "profil" ? "bogen" : seite.startsWith("bereich:") || seite === GROSSE_LESEECKE || seite === EINSTELLUNGEN || seite === FEEDBACK || seite === UPDATE || istPenPaper(seite) || wiki?.art === "raetsel" || wiki?.art === "spiele" || wiki?.art === "wikieinstellungen" ? "breit" : seite === TESTANSICHT || wiki?.art === "artikel" || wiki?.art === "stammbaum" || wiki?.art === "historik" || wiki?.art === "praesentation" || wiki?.art === "sprecher" ? "foliant" : wiki?.art === "kategorie" || wiki?.art === "bearbeiten" || wiki?.art === "aufbau" || wiki?.art === "verlinkung" || wiki?.art === "listen" || wiki?.art === "leseecke" || wiki?.art === "statistik" || wiki?.art === "praesentationen" || wiki?.art === "bildausschnitt" || wiki?.art === "doppel" || wiki?.art === "kankaabgleich" || wiki?.art === "suche" || wiki?.art === "kalender" || wiki?.art === "kalenderansicht" || wiki?.art === "ki" ? "breit" : "");
 </script>
 
 <div class="seite {breite}">
@@ -95,7 +101,7 @@
     <Updateseite />
   {:else if istPenPaper(seite) && z.darfPenPaper && (z.darfRegeln || !istRegelseite(seite))}
     {#if z.darfRegeln}<Regelstandhinweis {seite} />{/if}
-    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === VERGLEICH}<Vergleichsseite />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if seite === KAMPAGNEN}<Kampagnen />{:else if seite === SPIELER}<Spielerseite />{:else if seite === AKTEN}<Akten />{:else if weltseite}{#key seite}{#if weltseite.art === "profil"}<Profilseite konto={weltseite.id} />{:else if weltseite.art === "friedhof"}<Friedhofseite konto={weltseite.id} />{:else if weltseite.art === "gedenken"}<Gedenkseite konto={weltseite.id} grab={weltseite.fassung} />{:else}<Festseite bogen={weltseite.id} fassung={weltseite.fassung} datei={weltseite.datei} />{/if}{/key}{:else if kampagne}{#key kampagne}<Kampagnenseite id={kampagne} />{/key}{:else if tisch && z.darfRegeln}{#key seite}<Tischseite kampagne={tisch.kampagne} sitzung={tisch.id} />{/key}{:else if blog}{#key seite}<Blogseite kampagne={blog.kampagne} blog={blog.id} />{/key}{:else if notiz}{#key seite}<Notizseite bogen={notiz.bogen} notiz={notiz.notiz} />{/key}{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
+    {#if seite === SPIELERREGELN}<Spielerregeln />{:else if seite === REGELWERK}<Regelseite />{:else if seite === REGELPROBE}<Regelprobe />{:else if seite === VERGLEICH}<Vergleichsseite />{:else if seite === REGELVERWALTUNG}<Regelverwaltung />{:else if seite === CHARAKTERE}<Charaktere />{:else if seite === ABARBEITUNG}<Abarbeitungsliste />{:else if seite === KAMPAGNEN}<Kampagnen />{:else if seite === SPIELER}<Spielerseite />{:else if seite === AKTEN}<Akten />{:else if seite === SPIELTERMINE}<Spieltermine />{:else if weltseite}{#key seite}{#if weltseite.art === "profil"}<Profilseite konto={weltseite.id} />{:else if weltseite.art === "friedhof"}<Friedhofseite konto={weltseite.id} />{:else if weltseite.art === "gedenken"}<Gedenkseite konto={weltseite.id} grab={weltseite.fassung} />{:else}<Festseite bogen={weltseite.id} fassung={weltseite.fassung} datei={weltseite.datei} />{/if}{/key}{:else if kampagne}{#key kampagne}<Kampagnenseite id={kampagne} />{/key}{:else if tisch && z.darfRegeln}{#key seite}<Tischseite kampagne={tisch.kampagne} sitzung={tisch.id} />{/key}{:else if blog}{#key seite}<Blogseite kampagne={blog.kampagne} blog={blog.id} />{/key}{:else if notiz}{#key seite}<Notizseite bogen={notiz.bogen} notiz={notiz.notiz} />{/key}{:else if bogen}{#key bogen.id}{#if bogen.art === "bogen"}<Bogenseite id={bogen.id} />{:else}<Bogenassistent id={bogen.id} anfang={bogen.schritt} />{/if}{/key}{/if}
   {:else if seite === TESTANSICHT}
     <Testansicht />
   {:else if seite === GROSSE_LESEECKE}
@@ -128,6 +134,14 @@
     {#key seite}<Statistikseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "raetsel"}
     {#key seite}<Raetselseite bereich={wiki.bereich} />{/key}
+  {:else if wiki?.art === "spiele"}
+    {#key seite}
+      {#if wiki.spiel === "hoeher"}<Hoeherseite bereich={wiki.bereich} />
+      {:else if wiki.spiel === "raten"}<Ratenseite bereich={wiki.bereich} />
+      {:else if wiki.spiel === "zeitstrahl"}<Zeitstrahlseite bereich={wiki.bereich} />
+      {:else if wiki.spiel === "blind"}<Blindseite bereich={wiki.bereich} />
+      {:else}<Spieleseite bereich={wiki.bereich} />{/if}
+    {/key}
   {:else if wiki?.art === "listen"}
     {#key seite}<Listenseite bereich={wiki.bereich} />{/key}
   {:else if wiki?.art === "verlinkung"}

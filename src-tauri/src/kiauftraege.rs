@@ -148,7 +148,32 @@ impl Laufstufe {
     }
 }
 
+/// Die Kennung des laufenden Gesprächs (0.6.22), zum Abbrechen.
+const GESPRAECH: &str = "gespraech";
+
+/// Steht, solange die Gesprächsfigur eine Frage beantwortet, auch bei einem Absturz.
+pub(crate) struct Gespraechsplatz<'a>(&'a Laufende, Arc<AtomicBool>);
+
+impl Gespraechsplatz<'_> {
+    pub(crate) fn abbruch(&self) -> &AtomicBool {
+        &self.1
+    }
+}
+
+impl Drop for Gespraechsplatz<'_> {
+    fn drop(&mut self) {
+        self.0.nimm_weg(GESPRAECH);
+    }
+}
+
 impl Laufende {
+    /// `None`, solange die vorige Frage noch läuft.
+    pub(crate) fn beginne_gespraech(&self) -> Option<Gespraechsplatz<'_>> {
+        let abbruch = Arc::new(AtomicBool::new(false));
+        let neu = Laufend { id: GESPRAECH.into(), bereich: String::new(), art: None, titel: "Gespräch".into(), profil: None, auszug: None, stufe: Laufstufe::Unterwegs, abbruch: abbruch.clone() };
+        self.trage_ein(neu).then(|| Gespraechsplatz(self, abbruch))
+    }
+
     /// `false`, wenn es dazu schon einen gibt.
     fn trage_ein(&self, neu: Laufend) -> bool {
         let mut liste = sperre(&self.liste);

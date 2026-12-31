@@ -54,6 +54,13 @@
     const id = neueZeile();
     if (await aendere((w) => ({ ...w, akten: [...(w.akten ?? []), { id, spieler: person!.id, stand: "gefallen", name: "Neuer Eintrag", nr: 0 }] }), "Akte angelegt.")) offen = id;
   }
+  /** Dieselbe Akte zieht um (0.6.22). Nur ihr Platz auf dem Friedhof ist ein neuer. */
+  async function ordneZu(a: Akte, spieler: string) {
+    const l = leute.find((x) => x.id === spieler);
+    if (!l || spieler === a.spieler || !(await mit(a.id, { spieler }, `„${a.name}“ gehört jetzt zu ${l.name}.`))) return;
+    [wer, offen] = [spieler, a.id];
+    void welt.lade();
+  }
   let fragt = $state<string | null>(null);
 
   // ---------- Liste einlesen ----------
@@ -123,6 +130,7 @@
               <Schreibfeld einzeilig beschriftung="Name" text={a.name} onfertig={async (t: string) => !t.trim() || (await mit(a.id, { name: t.trim() }))} />
               {#if a.bogen}<p class="leise">Gehört zu einem Bogen. Den Stand änderst du dort.</p>{:else}
                 <Auswahl beschriftung="Stand" bind:wert={() => a.stand, (v) => void mit(a.id, { stand: v })} moeglichkeiten={STAENDE.map(([wert, anzeige]) => ({ wert, anzeige }))} />
+                <Auswahl beschriftung="Gehört zu" bind:wert={() => a.spieler, (v) => void ordneZu(a, v)} moeglichkeiten={leute.map((l) => ({ wert: l.id, anzeige: l.konto ? l.name : `${l.name} (ohne Konto)` }))} />
                 <Schreibfeld einzeilig beschriftung="Volk" text={a.volk ?? ""} onfertig={(t: string) => mit(a.id, { volk: t.trim() })} />
               {/if}
               <Schreibfeld einzeilig beschriftung="Todestag oder nur das Jahr" platzhalter="Leer: das Datum aus dem Artikel" text={a.todestag ?? ""} onfertig={(t: string) => mit(a.id, { todestag: t.trim() })} />

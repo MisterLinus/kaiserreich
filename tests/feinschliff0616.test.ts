@@ -85,10 +85,10 @@ describe("Neuer Artikel auf der Kategorieseite", () => {
 });
 
 describe("Dateien einer Kampagne", () => {
-  const dateien = [{ id: "a", name: "Karte", datei: "a.jpg", frei: true }, { id: "b", name: "Brief", ordner: "Akt 2", datei: "b.pdf" }];
+  const dateien = [{ id: "a", name: "Karte", datei: "a.jpg", frei: true }, { id: "b", name: "Brief", im: "o1", datei: "b.pdf" }];
   it("sucht und filtert, ohne eine Freigabe zu ändern", async () => {
     const aendere = vi.fn();
-    render(Ablage, { id: "k", dateien, blatt: { kampagne: { plaetze: [] }, aendere } as never });
+    render(Ablage, { id: "k", dateien, ordner: [{ id: "o1", name: "Akt 2" }], blatt: { kampagne: { plaetze: [] }, aendere } as never });
     const schalter = screen.getByRole("switch", { name: "Freigegeben: Karte" });
     // Der Schalter steht unmittelbar vor dem Namen.
     expect(schalter.closest("label")!.nextElementSibling!.textContent).toContain("Karte");

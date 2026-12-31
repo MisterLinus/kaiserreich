@@ -10,6 +10,12 @@
 
 #[path = "altbogen_listen.rs"]
 mod listen;
+#[path = "altbogen_dazu.rs"]
+mod dazu;
+#[path = "altbogen_abgleich.rs"]
+pub mod abgleich;
+
+pub use dazu::{Altvorteil, VORTEILE, ordne_schild_ein, trage_vorteile_nach};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
@@ -219,7 +225,10 @@ fn blaetter(bytes: &[u8]) -> Ergebnis<Vec<Blatt>> {
         }
     })?;
     let texte = teil(&mut zip, "xl/sharedStrings.xml")?.map_or_else(|| Ok(Vec::new()), |x| texte(&x))?;
-    let formate = teil(&mut zip, "xl/styles.xml")?.map_or_else(|| Ok(Vec::new()), |x| listen::formate(&x))?;
+    let formate = teil(&mut zip, "xl/styles.xml")?.map_or_else(|| Ok(Vec::new()), |x| {
+        let farben = teil(&mut zip, "xl/theme/theme1.xml")?.map_or_else(|| Ok(Vec::new()), |t| listen::themenfarben(&t))?;
+        listen::formate(&x, &farben)
+    })?;
     let mut aus = Vec::new();
     for (name, id) in namen {
         let Some(xml) = ziele.get(&id).map(|z| teil(&mut zip, z)).transpose()?.flatten() else { continue };
@@ -251,6 +260,8 @@ pub struct Vorschau {
     pub unklar: Vec<Zeile>,
     /// Blätter mit abgeschriebenen Regeln. Nur sie kommen nicht mit.
     pub andere_blaetter: Vec<String>,
+    /// Was neben den Proben an Vorteilen steht (0.6.22).
+    pub vorteile: Vec<Altvorteil>,
 }
 
 /// Ohne Doppelpunkt, Klammern und Groß- und Kleinschreibung.
@@ -298,6 +309,9 @@ struct Leser<'a> {
     bogen: Bogen,
     erkannt: Vec<Zeile>,
     unklar: Vec<Zeile>,
+    vorteile: Vec<Altvorteil>,
+    /// Die Attacke je Waffe, bis die Waffen feststehen.
+    treffer: Vec<dazu::Treffer>,
 }
 
 fn zeile(gruppe: &str, name: impl Into<String>, wert: impl Into<String>, ort: Stelle) -> Zeile {
@@ -423,6 +437,8 @@ impl<'a> Leser<'a> {
         for kopf in koepfe {
             let Some(spalte) = (kopf.1 + 1..=kopf.1 + 3).find(|c| schlicht(self.text((kopf.0, *c))) == "punkte") else { continue };
             self.benutzt.extend((kopf.1 - 1..=spalte + 1).map(|c| (kopf.0, c)));
+            let notiz = self.notizspalte(kopf.0, spalte);
+            self.benutzt.extend(notiz.map(|c| (kopf.0, c)));
             let mut o = (kopf.0 + 1, kopf.1 - 1);
             while !self.text(o).is_empty() && !self.text(rechts(o)).is_empty() {
                 let name = self.text(o);
@@ -433,6 +449,12 @@ impl<'a> Leser<'a> {
                     (Some(e), Some(n)) if gefunden.insert(e.id.clone()) => {
                         self.uebernimm(&e.id, Some(n), self.text(p), p);
                         self.erkannt.push(zeile("Proben", &e.name, crate::rechner::dezimal(n), p));
+                        let v = notiz.map(|c| (o.0, c));
+                        if let Some((v, wert)) = v.and_then(|v| Some((v, dazu::vorteilswort(self.text(v))?))) {
+                            self.benutzt.insert(v);
+                            self.erkannt.push(zeile("Vorteile auf Proben", &e.name, self.text(v), v));
+                            self.vorteile.push(Altvorteil { probe: e.id.clone(), wert, feld: feld(v) });
+                        }
                     }
                     (e, _) => {
                         let steht = Some(self.text(p)).filter(|t| !t.is_empty()).unwrap_or("0");
@@ -568,20 +590,26 @@ pub fn lies(r: &Regelwerk, bytes: &[u8], datei: &str) -> Ergebnis<Vorschau> {
     let alle = blaetter(bytes)?;
     let treffer = |b: &Blatt| r.liste("grundwert").filter(|e| b.zellen.values().any(|z| heisst(e, &schlicht(&z.text)))).count();
     let blatt = alle.iter().rev().max_by_key(|b| treffer(b)).filter(|b| treffer(b) >= 3).ok_or_else(|| unlesbar("Auf keinem Blatt stehen Grundwerte, wie sie in den Regeln heißen."))?;
-    let mut l = Leser { r, z: &blatt.zellen, datei, benutzt: BTreeSet::new(), bogen: Bogen::neu(""), erkannt: Vec::new(), unklar: Vec::new() };
+    let mut l = Leser { r, z: &blatt.zellen, datei, benutzt: BTreeSet::new(), bogen: Bogen::neu(""), erkannt: Vec::new(), unklar: Vec::new(), vorteile: Vec::new(), treffer: Vec::new() };
     l.kopf();
     // Erst die Proben: Eine heißt vielleicht wie ein Wert.
     l.proben();
     l.werte();
     l.listen();
+    l.skills();
+    l.form();
+    l.artefakte();
+    l.abwehrzaehler();
     l.listen_dazu();
+    l.ausruestung();
     l.bogen.regeln.satz = crate::regelwerk::GRUNDSATZ.into();
     let andere_blaetter = l.notizen(blatt, &alle);
     // Was gar nicht dastand, muss auch niemand klären.
     for x in l.unklar.clone().into_iter().filter(|x| !x.feld.is_empty() && x.wert != LEER) {
         l.bogen.pruefliste.push(Pruefpunkt { id: format!("pruef-{}", l.bogen.pruefliste.len() + 1), gruppe: x.gruppe, name: x.name, frage: x.wert, feld: x.feld, ..Default::default() });
     }
-    Ok(Vorschau { datei: datei.into(), blatt: blatt.name.clone(), bogen: l.bogen, erkannt: l.erkannt, unklar: l.unklar, andere_blaetter })
+    l.schliesse_vorteile_ab();
+    Ok(Vorschau { datei: datei.into(), blatt: blatt.name.clone(), bogen: l.bogen, erkannt: l.erkannt, unklar: l.unklar, andere_blaetter, vorteile: l.vorteile })
 }
 
 /// Zieht übernommene Werte bei einem Aufstieg oder dessen Rücknahme mit, ebenso
@@ -605,6 +633,7 @@ pub fn fuehre_mit(r: &Regelwerk, alt: &Bogen, neu: &Bogen) -> Bogen {
     } else {
         neu.clone()
     };
+    let nur_punkte = nur_dazwischen && besondere(alt) == besondere(&neu);
     let rang = |ziel: &str| match r.eintraege.iter().find(|e| e.id == ziel).map(|e| e.liste.as_str()) {
         Some("grundwert") => 0,
         Some("probe") => 1,
@@ -613,25 +642,63 @@ pub fn fuehre_mit(r: &Regelwerk, alt: &Bogen, neu: &Bogen) -> Bogen {
     };
     for stufe in 0..4 {
         // Was darauf aufbaut, rechnet schon mit dem Mitgezogenen.
-        // Besonderheiten kommen erst auf die fertige Zahl und bleiben hier draußen.
+        // Besonderheiten und Formen kommen erst auf die fertige Zahl und bleiben hier draußen.
         let ohne = |b: &Bogen| {
-            let mut b = ohne_besonderheiten(b);
+            let mut b = ohne_obendrauf(b);
             b.uebernommen.retain(|u| rang(&u.ziel) < stufe);
             b
         };
-        let (vorher, nachher) = (crate::rechner::rechne(r, &ohne(alt)), crate::rechner::rechne(r, &ohne(&Bogen { uebernommen: neu.uebernommen.clone(), ..danach.clone() })));
+        let beide = |ziel: Option<&str>| {
+            // Kommt Ausrüstung bei diesem Wert ohnehin obendrauf, zieht sie ihn nicht noch einmal mit (0.6.22).
+            let ohne = |b: &Bogen| {
+                let mut b = ohne(b);
+                let gilt = |id: &str, z: &str| neu.gegenstaende.iter().chain(&alt.gegenstaende).any(|g| g.id == id && g.regeln_obendrauf.iter().any(|x| schlafziel(x) == z));
+                b.gegenstaende.retain(|g| ziel.is_none_or(|z| !gilt(&g.id, z)));
+                b
+            };
+            (crate::rechner::rechne(r, &ohne(alt)), crate::rechner::rechne(r, &ohne(&Bogen { uebernommen: neu.uebernommen.clone(), ..danach.clone() })))
+        };
+        let gewoehnlich = beide(None);
+        let eigene: BTreeMap<String, _> = neu.gegenstaende.iter().chain(&alt.gegenstaende).flat_map(|g| &g.regeln_obendrauf).map(|z| schlafziel(z)).filter(|z| rang(z) == stufe).map(|z| { let b = beide(Some(&z)); (z, b) }).collect();
         for u in neu.uebernommen.iter_mut().filter(|u| rang(&u.ziel) == stufe) {
             // Von Hand geändert ist geändert.
             if alt.uebernommen.iter().find(|a| a.ziel == u.ziel).is_none_or(|a| a.zahl != u.zahl) {
                 continue;
             }
             let wert = |e: &crate::rechner::Rechnung| e.wert(&u.ziel).map(|w| w.zahl).or_else(|| e.proben.iter().find(|p| p.id == u.ziel).map(|p| p.punkte));
-            if let (Some(z), Some(a), Some(n)) = (u.zahl, wert(&vorher), wert(&nachher)) {
-                u.zahl = Bruch::neu(n - a, 1).and_then(|d| z.plus(d)).or(Some(z));
+            let (vorher, nachher) = eigene.get(&u.ziel).unwrap_or(&gewoehnlich);
+            if let (Some(z), Some(a), Some(n)) = (u.zahl, wert(vorher), wert(nachher)) {
+                let mut zahl = Bruch::neu(n - a, 1).and_then(|d| z.plus(d)).unwrap_or(z);
+                // Punkte aus der Zeit vor 0.6.21 hoben die alte Zahl nie. Wer sie
+                // zurücknimmt, landet deshalb nicht unter ihr (0.6.22).
+                if stufe == 1 && nur_punkte && zahl < z {
+                    if let Ok(alte) = u.text.trim().replace(',', ".").parse::<Bruch>() {
+                        zahl = zahl.max(alte.min(z));
+                    }
+                }
+                u.zahl = Some(zahl);
             }
         }
     }
     neu
+}
+
+/// Prozente beim Schlaf ändern an einem alten Bogen die Zahl beim Schlaf.
+fn schlafziel(ziel: &str) -> String {
+    ziel.strip_prefix("regeneration_").map_or_else(|| ziel.to_string(), |v| format!("schlaf:{v}"))
+}
+
+/// Der Bogen ohne das, was auf eine alte Zahl beim Schlaf obendrauf kommt
+/// (0.6.22). Besonderheiten von früher bleiben: Sie zählten dort nie, und die
+/// Zahl soll sich durch ein Update nicht ändern.
+pub(crate) fn ohne_schlafboni(b: &Bogen, ziel: &str) -> Bogen {
+    let mut o = ohne_obendrauf(b);
+    o.abweichungen = b.abweichungen.iter().filter(|a| !a.obendrauf).cloned().collect();
+    for g in o.gegenstaende.iter_mut().filter(|g| g.regeln_obendrauf.iter().any(|z| z == ziel)) {
+        g.vorlage.clear();
+        g.art.clear();
+    }
+    o
 }
 
 /// Das Level, auf dem ein Bogen aus einer alten Datei eingelesen wurde
@@ -647,13 +714,27 @@ pub fn startstand(b: &Bogen) -> Option<u32> {
     (fehlt || leer || start == 0).then_some(start)
 }
 
-/// Der Bogen, wie er ohne seine Besonderheiten wäre (0.6.6).
-pub(crate) fn ohne_besonderheiten(b: &Bogen) -> Bogen {
+/// Der Bogen ohne das, was erst auf eine übernommene Zahl daraufkommt: ohne
+/// seine Besonderheiten (0.6.6), die Werte seiner Formen und alles, was
+/// `obendrauf` gilt (0.6.22).
+pub(crate) fn ohne_obendrauf(b: &Bogen) -> Bogen {
     let mut b = b.clone();
-    b.abweichungen.retain(|a| a.besonderheit.is_empty());
+    b.abweichungen.retain(|a| a.besonderheit.is_empty() && !a.obendrauf);
+    for s in &mut b.seiten {
+        let form = s.art == "form";
+        for x in &mut s.stufen {
+            x.wirkung.retain(|a| !form && !a.obendrauf);
+            x.deckel_plus = 0;
+        }
+    }
+    b.gegenstaende.iter_mut().map(|g| &mut g.wirkung).chain(b.begleiter.iter_mut().map(|x| &mut x.wirkung)).for_each(|w| w.retain(|a| !a.obendrauf));
     b
 }
 
 #[cfg(test)]
 #[path = "altbogen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "altbogen_dazu_tests.rs"]
+mod dazu_tests;

@@ -8,6 +8,8 @@
   import type { Bogenseite, Bogenstufe } from "../../../lib/kern";
   import { aendereSeite, SPIELLEITUNG } from "../../../lib/mappen";
   import { regelbuch as buch } from "../../../lib/regelbuch.svelte";
+  import { verwandle, verwandlungen } from "../../../lib/faehigkeit";
+  import { begrenzt, nameVon, zahl } from "../../../lib/regelwerk";
   import { holeZustand } from "../../../lib/zustand.svelte";
   import Reihenknoepfe from "../../Reihenknoepfe.svelte";
   import { reihe } from "../../../lib/mappen";
@@ -23,8 +25,15 @@
   const fremd = $derived(!!blatt.bogen?.besitzer && blatt.bogen.besitzer !== SPIELLEITUNG);
   let offen = $state<{ stufe: Bogenstufe | null } | null>(null);
   const setze = (wie: (s: Bogenstufe[]) => Bogenstufe[], was: string) => blatt.aendere((b) => aendereSeite(b, seite.id, { stufen: wie(b.seiten?.find((s) => s.id === seite.id)?.stufen ?? []) }), was);
-  // Von mehreren Formen gilt immer nur eine.
-  const schalte = (s: Bogenstufe) => setze((l) => l.map((x) => (x.id === s.id ? { ...x, geschafft: !s.geschafft } : art === "form" && !s.geschafft ? { ...x, geschafft: false } : x)), `„${s.titel}“ ${s.geschafft ? "ausgeschaltet" : "eingeschaltet"}`);
+  const satz = (s: Bogenstufe) => `„${s.titel}“ ${s.geschafft ? "ausgeschaltet" : "eingeschaltet"}`;
+  const leben = () => blatt.offen?.kampf.staende.find((x) => x.id === "leben")?.aktuell;
+  const schalte = (s: Bogenstufe) => (art === "form" ? blatt.aendere((b) => verwandle(b, seite.id, s.id, leben()), satz(s)) : setze((l) => l.map((x) => (x.id === s.id ? { ...x, geschafft: !s.geschafft } : x)), satz(s)));
+  /** Wie oft die Verwandlung schon dran war. */
+  const grenzen = (s: Bogenstufe) => (art === "form" && blatt.bogen ? verwandlungen(blatt.bogen, s) : []);
+  const verbraucht = (s: Bogenstufe) => !s.geschafft && grenzen(s).some((g) => g.benutzt >= g.anzahl);
+  /** Was nur eine Form kann (0.6.22). */
+  const sonst = (s: Bogenstufe) =>
+    art !== "form" ? "" : [s.deckel_plus ? `Obergrenze der Kampfwerte +${s.deckel_plus}` : "", s.kosten_mal ? `Kosten in Mana × ${zahl(s.kosten_mal)}` : "", s.leben_dazu ? `Leben +${s.leben_dazu} beim Verwandeln` : "", s.nach_schlaf_voll?.length ? `nach dem Schlaf voll: ${s.nach_schlaf_voll.map((v) => nameVon(v, buch.finde)).join(", ")}` : "", ...grenzen(s).map((g) => `${begrenzt(g)}, benutzt: ${g.benutzt}`)].filter(Boolean).join(" · ");
   const WORT: Record<string, [string, string, string, string]> = {
     effekte: ["Effekt eintragen", "Einschalten", "Ausschalten", "Noch kein Effekt."],
     form: ["Form eintragen", "Verwandeln", "Zurückverwandeln", "Noch keine Form."],
@@ -44,12 +53,13 @@
         {#if s.anforderung}<span class="leise zeile">{art === "pfad" ? "Dafür: " : ""}{s.anforderung}</span>{/if}
         {#if s.geschafft || art !== "pfad" || z.darfRegeln}
           {#if aenderungen(s)}<span class="zeile">{aenderungen(s)}</span>{/if}
+          {#if sonst(s)}<span class="zeile">{sonst(s)}</span>{/if}
           {#if s.faehigkeiten?.length}<span class="zeile">Im Kampf: {s.faehigkeiten.map((f) => f.name).join(", ")}</span>{/if}
           {#if s.text}<span class="leise zeile">{s.text}</span>{/if}
         {/if}
       </div>
       <div class="knoepfe">
-        <Knopf aria-label={`${s.titel}: ${s.geschafft ? wort[2] : wort[1]}`} onclick={() => schalte(s)}>{s.geschafft ? wort[2] : wort[1]}</Knopf>
+        <Knopf aria-label={`${s.titel}: ${s.geschafft ? wort[2] : wort[1]}`} onclick={() => schalte(s)}>{s.geschafft ? wort[2] : verbraucht(s) ? "Trotzdem verwandeln" : wort[1]}</Knopf>
         <Knopf art="still" aria-label={`„${s.titel}“ ändern`} onclick={() => (offen = { stufe: s })}>Ändern</Knopf>
         {#if gezeigt.length > 1}<Reihenknoepfe liste={gezeigt.map((x) => x.id)} eintrag={s.id} name={s.titel ?? ""} onvor={(vor) => setze((l) => reihe(l, s.id, vor), "Reihenfolge geändert")} />{/if}
       </div>

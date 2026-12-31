@@ -8,7 +8,7 @@
   // merkt sich das Gerät. Die Breite zieht man am rechten Rand.
   import Geheimtruhe from "../ansichten/Geheimtruhe.svelte";
   import { bereichsseite, EINSTELLUNGEN, FEEDBACK, GESICHERTES, historikziel, PAPIERKORB, START } from "../lib/seiten";
-  import { artikelseite, suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, kiseite, praesentationenseite, raetselseite, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
+  import { artikelseite, suchseite, suchvorlage, aendereWiki, aufbauseite, doppelseite, kalenderansicht, leseeckenseite, kiseite, praesentationenseite, raetselseite, SPIELE, SPIELKATEGORIEN, spieleseite, type Spielname, statistikseite, listenseite, verlinkungsseite, bereichDerSeite, kategorieseite, ladeUebersicht, symbol, uebersichten, wikieinstellungen, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import NeuerEintrag from "../ansichten/NeuerEintrag.svelte";
   import Zeichen from "../design/Zeichen.svelte";
@@ -363,20 +363,28 @@
             </ul>
           {/if}
         </li>
-        {#if einst.raetsel !== false && uebersicht?.kategorien.some((k) => k.kennung === "lebewesen" || k.kennung === "welt")}
+        {#if einst.raetsel !== false && uebersicht?.kategorien.some((k) => SPIELKATEGORIEN.includes(k.kennung))}
           {@const offen = gruppeOffen("spiele")}
           <li>
             <div class="zeile">
-              <button type="button" aria-expanded={offen} onclick={() => schalteGruppe("spiele")}>
+              <button
+                type="button"
+                aria-current={z.flaeche.aktiveSeite === spieleseite(id) ? "page" : undefined}
+                data-seite={spieleseite(id)}
+                onclick={(e) => gehe(spieleseite(id), e)}
+                onauxclick={(e) => e.button === 1 && gehe(spieleseite(id), e)}
+              >
                 <span class="zeichen"><Zeichen name="wuerfel" /></span>
                 <span class="name">Spiele</span>
-                <!-- Im Knopf, damit auch ein Klick auf den Pfeil auf- und zuklappt (0.4.8). -->
-                <span class="pfeil" class:auf={offen} aria-hidden="true"><span>▸</span></span>
+              </button>
+              <button type="button" class="pfeil" aria-expanded={offen} aria-label="Alle Spiele zeigen" onclick={() => schalteGruppe("spiele")}>
+                <span aria-hidden="true">▸</span>
               </button>
             </div>
             {#if offen}
               <ul class="unter" aria-label="Spiele">
                 {@render eintrag(raetselseite(id), "Kaiserle", "", "wuerfel")}
+                {#each Object.entries(SPIELE) as [spiel, name] (spiel)}{@render eintrag(spieleseite(id, spiel as Spielname), name, "", "wuerfel")}{/each}
               </ul>
             {/if}
           </li>

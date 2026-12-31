@@ -245,6 +245,11 @@ fn verteilte_punkte_heben_auch_eine_uebernommene_probe() {
     assert_eq!(rechne(&r, &mit(3)).wert("saft").unwrap().zahl, 30, "sonst bewegt sich nichts");
     let zurueck = crate::altbogen::fuehre_mit(&r, &mit(3), &Bogen { proben: vec![], ..mit(3) });
     assert_eq!(punkte(&zurueck), 2);
+    // Punkte von vor 0.6.21 hoben die alte Zahl nie. Zurückgenommen bleibt sie stehen (0.6.22).
+    let mut wirkungslos = Bogen { proben: vec![Punkte { id: "p1".into(), punkte: 2, ..Default::default() }], ..alt.clone() };
+    wirkungslos.uebernommen[0].text = "2".into();
+    let ohne = crate::altbogen::fuehre_mit(&r, &wirkungslos, &Bogen { proben: vec![], ..wirkungslos.clone() });
+    assert_eq!((punkte(&wirkungslos), punkte(&ohne)), (2, 2));
     // Die Punkte der Level davor lassen sich einer Gruppe zuteilen, je Level eine.
     let hat = |b: &Bogen, g: &str| rechne(&r, b).budgets.iter().find(|x| x.id == g).unwrap().hat;
     let offen = |b: &Bogen| rechne(&r, b).nachholbar.iter().find(|n| n.was == "offen").map_or(0, |n| n.punkte);
@@ -262,4 +267,366 @@ fn die_regelpruefung_kennt_die_neuen_angaben() {
         crate::rechner::pruefe_bedingt(&r, w).unwrap();
         assert!(w.ziel == "spuersinn" || crate::rechner::pruefe_wirkung(&r, w).is_err(), "nur unter einer Bedingung: {}", w.ziel);
     }
+}
+
+/// 0.6.22: Bis dahin blieb eine Form auf Zahlen aus einem alten Bogen ohne Wirkung.
+#[test]
+fn eine_form_wirkt_auch_auf_uebernommene_werte() {
+    use crate::bogen::{Abweichung, Seite, Stufe, Uebernommen};
+    let r = regeln();
+    let plus = |ziel: &str, n: i32| Abweichung { id: format!("w-{ziel}"), ziel: ziel.into(), art: "plus".into(), wert: Bruch::ganz(n), ..Default::default() };
+    let nimm = |ziel: &str, n: i32| Uebernommen { id: ziel.into(), ziel: ziel.into(), zahl: Some(Bruch::ganz(n)), quelle: "Tinka.xlsx".into(), ..Default::default() };
+    let mit = |hieb: i32, art: &str| {
+        let mut b = figur(5, &[]);
+        b.gegenstaende = vec![Gegenstand { id: "alt".into(), art: "waffe".into(), angelegt: true, ..Default::default() }];
+        b.uebernommen = vec![nimm("hieb", hieb), nimm("spuersinn", 45), nimm("waffe:alt", 5), nimm("p1", 5), nimm("g1", 9)];
+        let wirkung = vec![plus("hieb", 2), plus("spuersinn", 20), plus("waffenangriff", 2), plus("p1", 3), plus("g1", 4)];
+        b.seiten = vec![Seite { id: "s".into(), art: art.into(), stufen: vec![Stufe { id: "t".into(), titel: "Dornenform".into(), geschafft: true, wirkung, ..Default::default() }], ..Default::default() }];
+        b
+    };
+    let sieht = |b: &Bogen| {
+        let e = rechne(&r, b);
+        let z = |id: &str| e.wert(id).unwrap().zahl;
+        ([z("hieb"), z("spuersinn"), z("waffe:alt"), e.proben.iter().find(|p| p.id == "p1").unwrap().punkte, z("g1")], e.wert("hieb").unwrap().gedeckelt)
+    };
+    let mut b = mit(5, "form");
+    // Eine Probe endet bei 6, ein Grundwert darf darüber. Der höhere Grundwert
+    // zieht den Hieb mit, bis an seinen Deckel.
+    assert_eq!(sieht(&b), ([8, 65, 7, 6, 13], Some(8)));
+    let teile = rechne(&r, &b).wert("hieb").unwrap().teile.iter().map(|t| format!("{}/{}", t.quelle, t.zahl)).collect::<Vec<_>>();
+    assert_eq!(teile, ["Tinka.xlsx/= 5", "andere Grundwerte/+2", "Dornenform/+2"]);
+    b.seiten[0].stufen[0].geschafft = false;
+    assert_eq!(sieht(&b), ([5, 45, 5, 5, 9], None), "zurückverwandelt");
+    // Am Deckel ist Schluss wie bei gerechneten Werten. Was darüber lag, bleibt.
+    assert_eq!((sieht(&mit(7, "form")).0[0], sieht(&mit(7, "form")).1), (8, Some(8)));
+    assert_eq!((sieht(&mit(11, "form")).0[0], sieht(&mit(11, "form")).1), (11, Some(11)));
+    // Eine Besonderheit geht weiter darüber und zählt neben der Form.
+    let mut beides = mit(8, "form");
+    beides.abweichungen = vec![Abweichung { besonderheit: "x".into(), ..plus("hieb", 1) }];
+    assert_eq!(sieht(&beides).0[0], 9);
+    // Bei Effekten und Pfaden kann es schon in der alten Zahl stecken.
+    for art in ["effekte", "pfad"] {
+        assert_eq!(sieht(&mit(5, art)).0, [5, 45, 5, 5, 9]);
+    }
+    // Ein Aufstieg in der Form schreibt sie nicht in die alten Zahlen.
+    let (vorher, aus) = (mit(7, "form"), |b: &Bogen| { let mut b = b.clone(); b.seiten.clear(); b });
+    let hoeher = |b: &Bogen| { let mut n = b.clone(); n.aufstiege.push(Aufstieg { id: "stufe-6".into(), level: 6, ..Default::default() }); crate::altbogen::fuehre_mit(&r, b, &n).uebernommen };
+    assert_eq!(hoeher(&vorher), hoeher(&aus(&vorher)));
+    // Die Prüfung vergleicht die alte Zahl ohne die Form.
+    let fehler = |b: &Bogen| bogenpruefung::befunde(&r, b).into_iter().filter(|x| x.text.contains("gerechnet sind es")).map(|x| x.text).collect::<Vec<_>>();
+    assert!(!fehler(&vorher).is_empty());
+    assert_eq!(fehler(&vorher), fehler(&aus(&vorher)));
+}
+
+/// Eine Form mit eigener Obergrenze, eigenem Vorrat und halben Kosten (0.6.22).
+fn dornenform(an: bool) -> crate::bogen::Seite {
+    serde_json::from_value(serde_json::json!({ "id": "s", "art": "form", "stufen": [{
+        "id": "t", "titel": "Dornenform", "geschafft": an, "deckel_plus": 1, "kosten_mal": "1/2", "nach_schlaf_voll": ["fass"],
+        "wirkung": [{ "id": "a", "ziel": "hieb", "art": "plus", "wert": 2 }, { "id": "b", "ziel": "fass", "art": "plus", "wert": 200, "zeitweilig": true }],
+        "faehigkeiten": [{ "id": "welle", "art": "eigen", "name": "Dornenwelle", "aktionsarten": ["haupt"], "kosten": [{ "vorrat": "fass", "menge": 25 }], "felder": { "Schaden": "4W10+22", "Reichweite": "15 ft" } },
+                          { "id": "tau", "art": "eigen", "name": "Tautropfen", "aktionsarten": ["haupt"], "kosten": [{ "vorrat": "mana", "menge": 15 }, { "vorrat": "fass", "menge": 15 }] }]
+    }] })).unwrap()
+}
+
+fn mit_mana() -> Regelwerk {
+    let mut r = regeln();
+    r.eintraege.iter_mut().filter(|e| matches!(e.id.as_str(), "hieb" | "waffenangriff")).for_each(|e| e.gruppe = "kampfwert".into());
+    r.eintraege.extend(serde_json::from_value::<Vec<Eintrag>>(serde_json::json!([{ "id": "mana", "liste": "vorrat", "name": "Mana" }])).unwrap());
+    r
+}
+
+fn plus(ziel: &str, n: i32) -> crate::bogen::Abweichung {
+    crate::bogen::Abweichung { id: format!("w-{ziel}"), ziel: ziel.into(), art: "plus".into(), wert: Bruch::ganz(n), ..Default::default() }
+}
+
+fn nimm(ziel: &str, n: i32) -> crate::bogen::Uebernommen {
+    crate::bogen::Uebernommen { id: ziel.into(), ziel: ziel.into(), zahl: Some(Bruch::ganz(n)), quelle: "Tinka.xlsx".into(), ..Default::default() }
+}
+
+#[test]
+fn eine_form_hebt_die_obergrenze_und_halbiert_mana() {
+    let r = mit_mana();
+    let mut b = figur(5, &[]);
+    b.seiten = vec![dornenform(true)];
+    for (alt, soll) in [(4, 6), (7, 9), (8, 9), (11, 11)] {
+        b.uebernommen = vec![nimm("hieb", alt)];
+        assert_eq!(rechne(&r, &b).wert("hieb").unwrap().zahl, soll, "aus {alt}");
+    }
+    let zeige = |b: &Bogen| crate::kampf::kampf(&r, b, &rechne(&r, b));
+    let k = zeige(&b);
+    let preise = |id: &str| k.aktionen.iter().find(|a| a.id == id).unwrap().kosten.iter().map(|p| (p.vorrat.clone(), p.menge, p.sonst)).collect::<Vec<_>>();
+    assert_eq!(preise("tau"), [("mana".into(), 8, Some(15)), ("fass".into(), 15, None)], "der eigene Vorrat kostet voll");
+    let welle = k.aktionen.iter().find(|a| a.id == "welle").unwrap();
+    assert_eq!((welle.felder["Schaden"].as_str(), welle.felder["Reichweite"].as_str()), ("4W10+22", "15 ft"));
+    let fass = |k: &crate::kampf::Kampf| k.staende.iter().find(|s| s.id == "fass").map(|s| (s.hoechstens, s.aktuell, s.voll));
+    assert_eq!(fass(&k), Some((200, 200, 200)));
+    b.seiten = vec![dornenform(false)];
+    b.uebernommen = vec![nimm("hieb", 7)];
+    assert_eq!(rechne(&r, &b).wert("hieb").unwrap().zahl, 7, "danach gilt der alte Wert");
+    assert!(zeige(&b).aktionen.iter().all(|a| a.id != "welle"));
+    assert_eq!(fass(&zeige(&b)), Some((0, 0, 200)), "auch wer unverwandelt schläft, hat danach alles");
+}
+
+/// Hebt eine Form alle Grundwerte, steigen auch Zahlen aus einem alten Bogen mit.
+#[test]
+fn hoehere_grundwerte_ziehen_uebernommene_werte_mit() {
+    let r = mit_mana();
+    let mut b = figur(5, &[]);
+    let mut form = dornenform(true);
+    form.stufen[0].wirkung = ["g1", "g2", "g3"].iter().map(|g| plus(g, 2)).collect();
+    b.uebernommen = vec![nimm("hieb", 5), nimm("g1", 9)];
+    let vorher = rechne(&r, &b);
+    b.seiten = vec![form];
+    let nachher = rechne(&r, &b);
+    let z = |e: &Rechnung, id: &str| e.wert(id).unwrap().zahl;
+    // Hieb ist je die Hälfte von zwei Grundwerten, beide steigen um zwei.
+    assert_eq!((z(&vorher, "hieb"), z(&nachher, "hieb")), (5, 7));
+    assert_eq!((z(&vorher, "g1"), z(&nachher, "g1")), (9, 11));
+    // Eine Besonderheit an einem Grundwert bleibt wie bisher ohne Einfluss.
+    b.seiten.clear();
+    b.abweichungen = vec![crate::bogen::Abweichung { besonderheit: "x".into(), ..plus("g1", 4) }];
+    assert_eq!(z(&rechne(&r, &b), "hieb"), 5);
+}
+
+/// 0.6.22: Je Wirkung steht fest, ob sie schon in der alten Zahl steckt.
+#[test]
+fn was_obendrauf_kommt_steht_an_jeder_wirkung() {
+    use crate::bogen::{Abweichung, Begleiter, Seite, Stufe};
+    let r = mit_mana();
+    let wirkung = |obendrauf: bool| vec![Abweichung { obendrauf, ..plus("hieb", 1) }, plus("spuersinn", 20)];
+    let mit = |wo: &str, obendrauf: bool| {
+        let mut b = figur(5, &[]);
+        b.uebernommen = vec![nimm("hieb", 5), nimm("spuersinn", 45)];
+        match wo {
+            "ding" => b.gegenstaende = vec![Gegenstand { id: "d".into(), art: "artefakt".into(), angelegt: true, wirkung: wirkung(obendrauf), ..Default::default() }],
+            "begleiter" => b.begleiter = vec![Begleiter { id: "d".into(), wirkung: wirkung(obendrauf), ..Default::default() }],
+            art => b.seiten = vec![Seite { id: "s".into(), art: art.into(), stufen: vec![Stufe { id: "t".into(), geschafft: true, wirkung: wirkung(obendrauf), ..Default::default() }], ..Default::default() }],
+        }
+        b
+    };
+    let sieht = |b: &Bogen| { let e = rechne(&r, b); (e.wert("hieb").unwrap().zahl, e.wert("spuersinn").unwrap().zahl) };
+    for wo in ["ding", "begleiter", "effekte", "pfad"] {
+        assert_eq!(sieht(&mit(wo, false)), (5, 45), "{wo}: Altes ändert keine Zahl");
+        assert_eq!(sieht(&mit(wo, true)), (6, 45), "{wo}: jede Wirkung für sich");
+    }
+    // Ablegen nimmt sie wieder weg, ohne die alte Zahl anzufassen.
+    let an = mit("ding", true);
+    let mut ab = an.clone();
+    ab.gegenstaende[0].angelegt = false;
+    let ab = crate::altbogen::fuehre_mit(&r, &an, &ab);
+    assert_eq!((sieht(&ab).0, ab.uebernommen[0].zahl), (5, Some(Bruch::ganz(5))));
+}
+
+/// Ein Schild kann mit seiner Formel obendrauf kommen, während ein anderer
+/// Wert schon in der alten Zahl steckt.
+#[test]
+fn die_formel_eines_schilds_kommt_je_wert_dazu() {
+    let mut r = mit_mana();
+    r.eintraege.extend(serde_json::from_value::<Vec<Eintrag>>(serde_json::json!([
+        { "id": "schirm", "liste": "schild", "name": "Schirm", "wirkungen": [{ "ziel": "hieb", "art": "formel", "glieder": [{ "von": "g1", "faktor": 1 }] }, { "ziel": "spuersinn", "art": "plus", "wert": 3 }] }
+    ])).unwrap());
+    let mut b = figur(5, &[]);
+    let frei = rechne(&r, &b).wert("hieb").unwrap().zahl;
+    b.uebernommen = vec![nimm("hieb", 5), nimm("spuersinn", 20)];
+    b.gegenstaende = vec![Gegenstand { id: "s".into(), art: "schild".into(), vorlage: "schirm".into(), angelegt: true, ..Default::default() }];
+    let sieht = |b: &Bogen| { let e = rechne(&r, b); (e.wert("hieb").unwrap().zahl, e.wert("spuersinn").unwrap().zahl) };
+    assert_eq!(sieht(&b), (5, 20), "ohne Angabe steckt alles schon drin");
+    b.gegenstaende[0].regeln_obendrauf = vec!["hieb".into()];
+    let g1 = rechne(&r, &b).wert("g1").unwrap().zahl;
+    assert_eq!(sieht(&b), ((5 + g1 - frei).min(8), 20));
+    assert_ne!(g1, frei);
+    // Ablegen nimmt beides weg: die Formel und was in der alten Zahl steckte.
+    let mut ab = b.clone();
+    ab.gegenstaende[0].angelegt = false;
+    let ab = crate::altbogen::fuehre_mit(&r, &b, &ab);
+    assert_eq!(sieht(&ab), (5, 17));
+    let wieder = crate::altbogen::fuehre_mit(&r, &ab, &Bogen { gegenstaende: b.gegenstaende.clone(), ..ab.clone() });
+    assert_eq!(wieder, b);
+}
+
+#[test]
+fn vorteile_von_hand_heben_sich_auf_und_sind_begrenzt() {
+    use crate::bogen::Abweichung;
+    let r = mit_mana();
+    let mit = |ziel: &str, wie: &[(&str, i32)]| {
+        let mut b = figur(5, &[]);
+        b.abweichungen = wie.iter().enumerate().map(|(i, (art, n))| Abweichung { id: format!("v{i}"), art: (*art).into(), wert: Bruch::ganz(*n), grund: "Kleeblatt".into(), besonderheit: "x".into(), ..plus(ziel, 0) }).collect();
+        rechne(&r, &b)
+    };
+    let probe = |wie: &[(&str, i32)]| mit("p2", wie).proben.into_iter().find(|p| p.id == "p2").unwrap();
+    let ohne = probe(&[]);
+    assert_eq!(ohne.vorteil, 0);
+    let einer = probe(&[("vorteil", 1)]);
+    assert_eq!((einer.vorteil, einer.punkte), (1, ohne.punkte));
+    assert!(einer.teile.iter().any(|t| t.text == "Vorteil" && t.quelle == "Kleeblatt"));
+    assert_eq!(probe(&[("vorteil", 2), ("vorteil", 1)]).vorteil, 2);
+    assert_eq!(probe(&[("vorteil", 1), ("nachteil", 1)]).vorteil, 0);
+    assert_eq!(probe(&[("nachteil", 1)]).vorteil, -1);
+    for (ziel, wie, soll) in [("hieb", &[("vorteil", 2)][..], 1), ("g1", &[("nachteil", 1)][..], -1)] {
+        assert_eq!(mit(ziel, wie).wert(ziel).unwrap().vorteil, soll, "{ziel}");
+    }
+}
+
+/// Waffenlose Angriffe (0.6.22): Attacke ohne Waffe, Schaden der Klasse.
+fn mit_faeusten() -> Regelwerk {
+    let mut r = mit_mana();
+    r.eintraege.iter_mut().find(|e| e.id == "g1").unwrap().andere_namen = vec!["GD".into()];
+    r.eintraege.extend(serde_json::from_value::<Vec<Eintrag>>(serde_json::json!([
+        { "id": "at", "liste": "wert", "gruppe": "kampfwert", "name": "Attacke ohne Gerät", "deckel": 16, "formel": [{ "von": "g2", "faktor": 1 }] },
+        { "id": "faust", "liste": "waffe", "name": "Faust", "gruppe": "Waffenlos", "felder": { "Schaden": "1W4" } },
+        { "id": "ungeuebt", "liste": "zahl", "name": "Ungeübt", "formel": [{ "faktor": -3 }] },
+        { "id": "std", "liste": "faehigkeit", "gruppe": "Standardaktion", "name": "Boxen", "aktionsarten": ["haupt"], "text": "1W4 Schaden, mit der Attacke ohne Waffe." },
+        { "id": "std2", "liste": "faehigkeit", "gruppe": "Standardaktion", "name": "Schubsen", "aktionsarten": ["neben"], "text": "1W4 Schaden, mit der Attacke ohne Waffe, um 3 verringert." },
+        { "id": "u-faust", "liste": "unterklasse", "name": "Boxer", "bezug": ["k2"], "wirkungen": [
+            { "ziel": "at", "art": "formel", "glieder": [{ "von": "g1", "faktor": "3/5" }, { "von": "g2", "faktor": "2/5" }] },
+            { "ziel": "waffenlos:1W6+0,3×GD+LVL", "art": "hat" }] }
+    ])).unwrap());
+    r
+}
+
+fn boxer() -> Bogen {
+    let mut b = figur(5, &[]);
+    b.wahl = vec![wahl("volk", "v2"), wahl("unterklasse", "u-faust")];
+    let setzt = |ziel: &str, n: i32| crate::bogen::Abweichung { art: "setzt".into(), ..plus(ziel, n) };
+    b.abweichungen = vec![setzt("g1", 15), setzt("g2", 15)];
+    b
+}
+
+#[test]
+fn waffenlose_angriffe_folgen_der_attacke_ohne_waffe() {
+    use crate::bogen::{Faehigkeit, Schadensteil};
+    let r = mit_faeusten();
+    let zeige = |b: &Bogen| crate::kampf::kampf(&r, b, &rechne(&r, b));
+    let von = |k: &crate::kampf::Kampf, id: &str| k.aktionen.iter().find(|a| a.id == id).map(|a| (a.angriff, a.felder.get("Schaden").cloned().unwrap_or_default(), a.aktionsarten.clone()));
+    let mut b = boxer();
+    let k = zeige(&b);
+    assert_eq!(von(&k, "std"), Some((Some(15), "1W6+10".into(), vec!["haupt".into()])), "4,5 + 5 gerundet");
+    assert_eq!(von(&k, "std2").unwrap().0, Some(12));
+    assert_eq!(k.aktionen.iter().find(|a| a.id == "std").unwrap().schadensformel, "1W6+0,3×GD+LVL");
+    // Ohne diese Klasse bleibt es beim Faustschlag.
+    let mut andere = boxer();
+    andere.wahl.pop();
+    assert_eq!(von(&zeige(&andere), "std").unwrap().1, "1W4");
+
+    // Zwölf Tierformen an einem Artefakt, jede an ihrem Platz.
+    let teil = |hoehe: &str, art: &str| Schadensteil { id: format!("t{hoehe}"), hoehe: hoehe.into(), art: art.into(), ..Default::default() };
+    let form = |i: usize| Faehigkeit { id: format!("form{i}"), art: "waffenlos".into(), name: format!("Form {i}"), aktionsarten: vec![if i % 2 == 0 { "haupt" } else { "neben" }.into()], schadensteile: vec![teil("1W8", "Klinge"), teil("3W10+LVL", "Feuer")], felder: [("Zustand".to_string(), "Zerkratzt".to_string()), ("Reichweite".into(), "5 ft".into())].into(), ..Default::default() };
+    b.gegenstaende = vec![Gegenstand { id: "art".into(), art: "artefakt".into(), name: "Fellmantel".into(), angelegt: true, faehigkeiten: (0..12).map(form).collect(), ..Default::default() }];
+    let k = zeige(&b);
+    assert_eq!(k.aktionen.iter().filter(|a| a.art == "waffenlos").count(), 12);
+    let eine = k.aktionen.iter().find(|a| a.id == "form1").unwrap();
+    assert_eq!((eine.angriff, eine.felder["Schaden"].as_str(), eine.felder["Zustand"].as_str(), eine.quelle.as_str()), (Some(15), "1W8 Klinge und 3W10+5 Feuer", "Zerkratzt", "Fellmantel"));
+    assert_eq!(eine.aktionsarten, ["neben"]);
+    // Ein Bonus auf die Attacke ohne Waffe zählt einmal, bei allen.
+    b.abweichungen.push(plus("at", 1));
+    assert!(zeige(&b).aktionen.iter().filter(|a| a.art == "waffenlos").all(|a| a.angriff == Some(16)));
+    // Abgelegt sind sie weg, aber noch gespeichert.
+    b.gegenstaende[0].angelegt = false;
+    assert_eq!(zeige(&b).aktionen.iter().filter(|a| a.art == "waffenlos").count(), 0);
+    assert_eq!(b.gegenstaende[0].faehigkeiten.len(), 12);
+}
+
+#[test]
+fn ein_faustschlag_trifft_auch_ungeuebt_mit_der_attacke_ohne_waffe() {
+    let r = mit_faeusten();
+    let mut b = boxer();
+    b.gegenstaende = vec![Gegenstand { id: "f".into(), art: "waffe".into(), vorlage: "faust".into(), angelegt: true, ..Default::default() }];
+    assert_eq!(rechne(&r, &b).wert("waffe:f").unwrap().zahl, 15);
+    b.abweichungen.push(plus("at", 1));
+    b.abweichungen.push(plus("waffe:f", 1));
+    assert_eq!(rechne(&r, &b).wert("waffe:f").unwrap().zahl, 17);
+}
+
+#[test]
+fn der_alte_wert_eines_boxers_wird_einmal_hinterfragt() {
+    let r = mit_faeusten();
+    let mut b = boxer();
+    assert_eq!(rechne(&r, &b).formelfrage, None);
+    b.uebernommen = vec![nimm("at", 13)];
+    assert_eq!(rechne(&r, &b).formelfrage, Some((13, 15)));
+    b.uebernommen[0].bleibt = true;
+    assert_eq!((rechne(&r, &b).formelfrage, rechne(&r, &b).wert("at").unwrap().zahl), (None, 13));
+}
+
+/// 0.6.23: Zwei Plätze am Volk, zwei weitere an einer mitgebrachten Eigenschaft.
+#[test]
+fn mehrere_resistenzen_zum_aussuchen_ueber_volk_und_eigenschaft() {
+    use crate::bogen::Schutz;
+    let mut r = regeln();
+    let auswahl = ["Frost", "Hagel", "Dürre", "Sturm", "Nebel"];
+    let schutz = |level: u32, anzahl: u32| serde_json::from_value(serde_json::json!([{ "art": "resistenz", "name": "Wetterfest", "auswahl": auswahl, "ab_level": level, "anzahl": anzahl }])).unwrap();
+    let volk = r.eintraege.iter_mut().find(|e| e.id == "v2").unwrap();
+    volk.schutz = schutz(4, 2);
+    volk.bedingt = serde_json::from_value(serde_json::json!([{ "bei": "immer", "wirkungen": [{ "ziel": "bringt:weg", "art": "hat", "ab_level": 11 }] }])).unwrap();
+    r.eintraege.push(serde_json::from_value(serde_json::json!({ "id": "weg", "liste": "eigenschaft", "name": "Wetterweg" })).unwrap());
+    r.eintraege.last_mut().unwrap().schutz = schutz(18, 2);
+    let mit = |level: u32, wahlen: &[(&str, &str)]| {
+        let mut b = figur(level, &[]);
+        b.wahl[0] = wahl("volk", "v2");
+        b.schutz = wahlen.iter().map(|(aus, n)| Schutz { id: format!("s{aus}"), art: "resistenz".into(), name: (*n).into(), aus: (*aus).into(), ..Default::default() }).collect();
+        b
+    };
+    let plaetze = |r: &Regelwerk, b: &Bogen| rechne(r, b).schutzwahlen.into_iter().map(|w| (w.aus, w.gewaehlt, w.auswahl.join(","))).collect::<Vec<_>>();
+    let zeile = |a: &str, g: &str, w: &str| (a.to_string(), g.to_string(), w.to_string());
+    let offen = |b: &Bogen| crate::bogenpruefung::befunde(&r, b).into_iter().filter(|x| x.stelle.starts_with("schutz:")).count();
+    assert!(plaetze(&r, &mit(3, &[])).is_empty());
+    // Eine von zweien gewählt: Der zweite Platz bleibt offen und bietet sie nicht noch einmal an.
+    let halb = mit(4, &[("v2/4", "Hagel")]);
+    assert_eq!(plaetze(&r, &halb), [zeile("v2/4", "Hagel", "Frost,Hagel,Dürre,Sturm,Nebel"), zeile("v2/4/2", "", "Frost,Dürre,Sturm,Nebel")]);
+    assert_eq!(offen(&halb), 1);
+    // Die Eigenschaft ist ab Level 11 da, ihre Auswahl erst ab 18. Bis dahin fragt niemand.
+    let beide = [("v2/4", "Hagel"), ("v2/4/2", "Frost")];
+    assert_eq!((plaetze(&r, &mit(17, &beide)).len(), offen(&mit(17, &beide))), (2, 0));
+    assert_eq!(plaetze(&r, &mit(18, &beide))[2..], [zeile("weg/18", "", "Dürre,Sturm,Nebel"), zeile("weg/18/2", "", "Dürre,Sturm,Nebel")]);
+    // Alle vier gelten je einmal, mit ihrer Herkunft.
+    let voll = mit(18, &[("v2/4", "Hagel"), ("v2/4/2", "Frost"), ("weg/18", "Nebel"), ("weg/18/2", "Sturm")]);
+    let gilt: Vec<_> = rechne(&r, &voll).schutz.into_iter().filter(|s| auswahl.contains(&s.name.as_str())).map(|s| (s.name, s.quellen.len(), s.quellen[0].ends_with("Level 18"))).collect();
+    assert_eq!((gilt, offen(&voll)), (vec![("Hagel".into(), 1, false), ("Frost".into(), 1, false), ("Nebel".into(), 1, true), ("Sturm".into(), 1, true)], 0));
+    assert_eq!(rechne(&r, &voll).werte, rechne(&r, &mit(18, &[])).werte);
+    // Doppelt Eingetragenes zählt nur einmal, der andere Platz ist wieder offen.
+    let doppelt = mit(18, &[("v2/4", "Hagel"), ("weg/18", "Hagel")]);
+    assert_eq!((plaetze(&r, &doppelt)[2].1.as_str(), offen(&doppelt)), ("", 3));
+    // Eine Eigenschaft mit nur einem Platz.
+    let mut einer = r.clone();
+    einer.eintraege.last_mut().unwrap().schutz = schutz(18, 1);
+    assert_eq!(plaetze(&einer, &mit(18, &beide)).len(), 3);
+}
+
+/// 0.6.23: Ein Volk lässt eine Resistenz aussuchen.
+#[test]
+fn eine_resistenz_zum_aussuchen_gilt_erst_nach_der_wahl() {
+    use crate::bogen::Schutz;
+    let mut r = regeln();
+    let volk = r.eintraege.iter_mut().find(|e| e.id == "v2").unwrap();
+    volk.schutz = serde_json::from_value(serde_json::json!([
+        { "art": "resistenz", "name": "Wetterfest", "auswahl": ["Frost", "Hagel", "Dürre"] },
+        { "art": "resistenz", "name": "Wetterfest", "auswahl": ["Frost", "Hagel", "Dürre"], "ab_level": 4 }
+    ]))
+    .unwrap();
+    let name = volk.name.clone();
+    let mit = |level: u32, volk: &str, schutz: &[(&str, &str)]| {
+        let mut b = figur(level, &[]);
+        b.wahl[0] = wahl("volk", volk);
+        b.schutz = schutz.iter().map(|(aus, n)| Schutz { id: format!("s{aus}"), art: "resistenz".into(), name: (*n).into(), aus: (*aus).into(), ..Default::default() }).collect();
+        b
+    };
+    let gilt = |b: &Bogen| rechne(&r, b).schutz.into_iter().filter(|s| s.quellen[0].starts_with(name.as_str())).map(|s| (s.name, s.quellen[0].clone())).collect::<Vec<_>>();
+    let offen = |b: &Bogen| crate::bogenpruefung::befunde(&r, b).into_iter().filter(|x| x.stelle.starts_with("schutz:v2")).count();
+    let leer = mit(0, "v2", &[]);
+    assert_eq!((gilt(&leer), offen(&leer), rechne(&r, &leer).schutzwahlen.len()), (vec![], 1, 1));
+    let eins = mit(0, "v2", &[("v2/0", "Hagel")]);
+    assert_eq!((gilt(&eins), offen(&eins)), (vec![("Hagel".to_string(), name.clone())], 0));
+    // Die Zahlen ändert die Wahl nicht.
+    assert_eq!(rechne(&r, &leer).werte, rechne(&r, &eins).werte);
+    // Auf dem späteren Level steht nicht noch einmal dasselbe zur Wahl.
+    let e = rechne(&r, &mit(4, "v2", &[("v2/0", "Hagel")]));
+    assert_eq!((e.schutzwahlen.len(), e.schutzwahlen[1].auswahl.join(","), e.schutzwahlen[1].gewaehlt.as_str()), (2, "Frost,Dürre".into(), ""));
+    // Was die Regeln nicht nennen, gilt nicht, und andere Völker fragt niemand.
+    assert!(gilt(&mit(0, "v2", &[("v2/0", "Mondlicht")])).is_empty());
+    let fremd = mit(4, "v1", &[("v2/0", "Hagel")]);
+    assert!(rechne(&r, &fremd).schutzwahlen.is_empty() && !rechne(&r, &fremd).schutz.iter().any(|s| s.name == "Hagel"));
+    // „Auf Null“ behält nur, was von Hand eingetragen war.
+    let mut b = eins.clone();
+    b.schutz.push(Schutz { id: "hand".into(), art: "resistenz".into(), name: "Ruß".into(), ..Default::default() });
+    assert_eq!(crate::aufnull::auf_null(&b).ausgeschaltet.iter().filter_map(|a| a.schutz.as_ref()).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Ruß"]);
 }

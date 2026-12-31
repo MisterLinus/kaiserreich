@@ -5,6 +5,8 @@
   import { beendeKampf, laufende, merkeEffekt, naechsteRunde, nimmEffekt, PUNKTE, rundeVon, schlafe, setzeEffekt, setzeVorrat, vorigeRunde } from "../../lib/faehigkeit";
   import Textfeld from "../../design/Textfeld.svelte";
   import type { Kampf, Kampfaktion } from "../../lib/kern";
+  import { ANSICHTEN, gruppiere, offenerReiter } from "../../lib/aktionen";
+  import { bogenansicht as wie, setzeBogenansicht } from "../../lib/bogenansicht.svelte";
   import { AKTIONSARTEN } from "../../lib/regelwerk";
   import { standVon } from "../../lib/begleiter";
   import Knopf from "../../design/Knopf.svelte";
@@ -13,12 +15,22 @@
   import Vorrat from "./Vorrat.svelte";
 
   let { blatt, kampf, schmal = false, onherkunft }: { blatt: Bogenblatt; kampf: Kampf; /** Auch bei wenig Platz alle vier Aktionsarten nebeneinander (0.6.7). */ schmal?: boolean; onherkunft: (id: string) => void } = $props();
-  const FOLGE = ["waffe", "technik", "kampfkunst", "zauber", "buff", "eigen", "gegenstand", "standard"];
+  const FOLGE = ["waffe", "technik", "waffenlos", "kampfkunst", "zauber", "buff", "eigen", "gegenstand", "standard"];
   const sortiert = $derived([...kampf.aktionen].sort((a, b) => FOLGE.indexOf(a.art) - FOLGE.indexOf(b.art)));
   const bloecke = $derived([
     ...AKTIONSARTEN.map((a) => ({ id: a.wert, titel: a.anzeige, aktionen: sortiert.filter((x) => x.aktionsarten.includes(a.wert)) })),
     { id: "ohne", titel: "Ohne Aktionsart", aktionen: sortiert.filter((x) => !x.aktionsarten.some((a) => AKTIONSARTEN.some((b) => b.wert === a))) },
   ].filter((b) => b.id !== "ohne" || b.aktionen.length));
+  // Aktionen sortieren (0.6.22). Welcher Reiter offen ist, merkt sich jede Aktionsart für sich.
+  const waehleReiter = (block: string, gruppe: string) => setzeBogenansicht({ aktionsreiter: { ...wie.aktionsreiter, [block]: gruppe } });
+  function reitertaste(e: KeyboardEvent, block: string, gruppen: { wert: string }[], jetzt: string) {
+    const i = gruppen.findIndex((g) => g.wert === jetzt);
+    const zu = { ArrowRight: (i + 1) % gruppen.length, ArrowLeft: (i + gruppen.length - 1) % gruppen.length, Home: 0, End: gruppen.length - 1 }[e.key];
+    if (zu === undefined) return;
+    e.preventDefault();
+    waehleReiter(block, gruppen[zu].wert);
+    (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')[zu]?.focus();
+  }
   /** Eine Technik trägt denselben Ton wie ihre Waffe, in jeder Spalte (0.6.6). */
   const zugehoerig = $derived([...new Set(sortiert.flatMap((a) => (a.art === "technik" && a.zu ? [a.zu] : [])))]);
   const waffenton = (a: Kampfaktion) => (a.zu && zugehoerig.includes(a.zu) ? (zugehoerig.indexOf(a.zu) % 4) + 1 : undefined);
@@ -105,17 +117,33 @@
       {/if}
     </section>
   {/if}
+  <div class="sortierung" role="group" aria-label="Aktionen sortieren">
+    <span class="leise">Aktionen:</span>
+    {#each ANSICHTEN as x (x.wert)}<Knopf aria-pressed={wie.aktionen === x.wert} onclick={() => setzeBogenansicht({ aktionen: x.wert })}>{x.anzeige}</Knopf>{/each}
+  </div>
+  {#snippet zeilen(aktionen: Kampfaktion[])}
+    {#each aktionen as a (a.id)}<Aktionszeile {blatt} {a} staende={kampf.staende} waffenton={waffenton(a)} {onherkunft} />{/each}
+  {/snippet}
   <div class="bloecke" class:schmal>
     {#each bloecke as block (block.id)}
       <section class="block {block.id}" aria-label={block.titel}>
         <h3>{block.titel}</h3>
-        <ul>
-          {#each block.aktionen as a (a.id)}
-            <Aktionszeile {blatt} {a} staende={kampf.staende} waffenton={waffenton(a)} {onherkunft} />
-          {:else}
-            <li class="leise">Nichts davon.</li>
-          {/each}
-        </ul>
+        {#if !block.aktionen.length}
+          <ul><li class="leise">Nichts davon.</li></ul>
+        {:else if wie.aktionen === "alles"}
+          <ul>{@render zeilen(block.aktionen)}</ul>
+        {:else if wie.aktionen === "reiter"}
+          {@const gruppen = gruppiere(block.aktionen)}
+          {@const offen = offenerReiter(gruppen, wie.aktionsreiter[block.id])!}
+          <div class="gruppen" role="tablist" tabindex="-1" aria-label={`${block.titel} sortiert`} onkeydown={(e) => reitertaste(e, block.id, gruppen, offen.wert)}>
+            {#each gruppen as g (g.wert)}<button type="button" role="tab" aria-selected={g === offen} tabindex={g === offen ? 0 : -1} onclick={() => waehleReiter(block.id, g.wert)}>{g.anzeige} {g.aktionen.length}</button>{/each}
+          </div>
+          <div class="inhalt" role="tabpanel" aria-label={`${block.titel}: ${offen.anzeige}`}><ul>{@render zeilen(offen.aktionen)}</ul></div>
+        {:else}
+          <div class="inhalt rollt">
+            {#each gruppiere(block.aktionen) as g (g.wert)}<h4>{g.anzeige}</h4><ul>{@render zeilen(g.aktionen)}</ul>{/each}
+          </div>
+        {/if}
       </section>
     {/each}
     {#each begleitung as x (x.id)}
@@ -216,6 +244,55 @@
     border-top: 3px solid var(--bogen-linie);
     border-radius: var(--ecke-1);
     background: var(--bogen-feld);
+  }
+  .sortierung {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--abstand-1) var(--abstand-2);
+  }
+  .gruppen {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: var(--rahmen) solid var(--bogen-linie, var(--rand));
+  }
+  .gruppen button {
+    flex: 1;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-1);
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: var(--text-klein);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .gruppen button[aria-selected="true"] {
+    border-bottom-color: var(--bogen-messing, var(--akzent));
+    font-weight: 700;
+  }
+  .inhalt {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .rollt {
+    overflow-y: auto;
+  }
+  .rollt ul {
+    flex: none;
+    overflow: visible;
+  }
+  h4 {
+    margin: 0;
+    padding: var(--abstand-3) var(--abstand-2) 0;
+    font-size: var(--text-klein);
+  }
+  h4:first-child {
+    padding-top: var(--abstand-1);
   }
   .haupt {
     border-top-color: var(--aktion-haupt);

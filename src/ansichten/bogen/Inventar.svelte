@@ -6,6 +6,7 @@
   import { ladeBogenbild, type Bogengegenstand } from "../../lib/kern";
   import { legeAn } from "../../lib/bogen";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
+  import { geldteile } from "../../lib/beute.svelte";
   import { nameVon, zahl } from "../../lib/regelwerk";
   import Gegenstandsfenster from "./Gegenstandsfenster.svelte";
   import Geldbeutel from "./Geldbeutel.svelte";
@@ -18,6 +19,8 @@
     { titel: "Dabei", dinge: dinge.filter((g) => !g.angelegt && !g.ordner) },
     ...ordner.map((o) => ({ titel: o, dinge: dinge.filter((g) => !g.angelegt && g.ordner === o) })),
   ].filter((g) => g.dinge.length));
+  /** Was die Spielleitung verteilt hat, das Neueste oben (0.6.23). */
+  const beute = $derived([...(blatt.bogen?.beute ?? [])].sort((a, b) => (b.am ?? 0) - (a.am ?? 0)));
   let offen = $state<string | null>(null);
   const gewaehlt = $derived(dinge.find((g) => g.id === offen) ?? null);
 
@@ -37,6 +40,16 @@
 </script>
 
 <Geldbeutel {blatt} />
+{#snippet zeile(x: (typeof beute)[number])}
+  <li class="beute"><span>{[x.was, ...geldteile(x.geld, buch.finde)].filter(Boolean).join(", ")}</span><span class="text">{[x.von, x.am && new Date(x.am).toLocaleDateString("de-DE", { dateStyle: "medium" })].filter(Boolean).join(" · ")}</span></li>
+{/snippet}
+{#if beute.length}
+  <section aria-label="Beute">
+    <h4>Beute, die dazukam</h4>
+    <ul>{#each beute.slice(0, 3) as x (x.id)}{@render zeile(x)}{/each}</ul>
+    {#if beute.length > 3}<details><summary>Frühere ({beute.length - 3})</summary><ul>{#each beute.slice(3) as x (x.id)}{@render zeile(x)}{/each}</ul></details>{/if}
+  </section>
+{/if}
 {#each gruppen as g (g.titel)}
   <section aria-label={g.titel}>
     <h4>{g.titel}</h4>
@@ -61,6 +74,9 @@
 {#if offen === "neu"}<Gegenstandsfenster {blatt} {ordner} onschliessen={() => (offen = null)} />{:else if gewaehlt}<Gegenstandsfenster {blatt} ding={gewaehlt} bild={bilder.get(gewaehlt.bild ?? "")} {ordner} onschliessen={() => (offen = null)} />{/if}
 
 <style>
+  .beute {
+    display: grid;
+  }
   h4 {
     margin: var(--abstand-1) 0 0;
     color: var(--akzent-text);

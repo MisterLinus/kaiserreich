@@ -4,6 +4,7 @@
   // Maximieren und Schließen. Nur im Vollbild versteckt sie sich und kommt
   // hervor, sobald man den oberen Bildschirmrand berührt.
   import Zeichen from "../design/Zeichen.svelte";
+  import Schnellmenue from "./Schnellmenue.svelte";
   import Namensknopf from "./Namensknopf.svelte";
   import FeedbackFenster from "../ansichten/FeedbackFenster.svelte";
   import { fensterAktion, type Fensteraktion } from "../lib/kern";
@@ -32,16 +33,7 @@
 {/if}
 <header class="leiste" class:versteckt data-tauri-drag-region={versteckt ? undefined : ""}>
   {#if z.ansicht === "arbeit"}
-    <button
-      type="button"
-      class="knopf"
-      aria-label={z.seitenleiste ? "Seitenleiste ausblenden" : "Seitenleiste einblenden"}
-      aria-pressed={z.seitenleiste}
-      title="Seitenleiste"
-      onclick={() => z.schalteSeitenleiste()}
-    >
-      <Zeichen name="menue" />
-    </button>
+    <Schnellmenue />
   {:else}
     <span class="luecke" data-tauri-drag-region={versteckt ? undefined : ""}></span>
   {/if}

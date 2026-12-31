@@ -62,12 +62,19 @@ export function ersterOffener(f: Fraktion): { name: string; bild: string } {
 
 // ---------- Gegner ----------
 
-/** Alle Figuren der Kampagne, mit denen sich ein Gegner verbinden lässt. */
+/** So heißt in jeder Fraktion der eine Vertreter aus der Zeit vor 0.6.19, siehe `FRUEHERER` im Kern. */
+const FRUEHERER = "vertreter";
+/** Alle Figuren der Kampagne, mit denen sich ein Gegner verbinden lässt. Jede Kennung kommt nur einmal vor. */
 export const alleFiguren = (k: Kampagne): { id: string; name: string; bild: string }[] =>
-  [...zeilen(k, "fraktionen").flatMap((f) => (f.vertretung ?? []).map((v) => ({ v, bei: f.name || "Ohne Namen" }))), ...zeilen(k, "figuren").map((v) => ({ v, bei: "Ohne Fraktion" }))].map(({ v, bei }) => ({ id: v.id, name: v.name || `Ohne Namen (${bei})`, bild: v.bild ?? "" }));
+  [
+    ...zeilen(k, "fraktionen").flatMap((f) => (f.vertretung ?? []).map((v) => ({ v, id: v.id === FRUEHERER ? `${f.id}:${FRUEHERER}` : v.id, bei: f.name || "Ohne Namen" }))),
+    ...zeilen(k, "figuren").map((v) => ({ v, id: v.id, bei: "Ohne Fraktion" })),
+  ].map(({ v, id, bei }) => ({ id, name: v.name || `Ohne Namen (${bei})`, bild: v.bild ?? "" }));
+/** Die Figur, die dieser Gegner ist. Bis 0.6.23 stand dort bei früheren Vertretern keine Fraktion dabei. */
+export const figurVon = (k: Kampagne, g: Gegner) => (g.vertreter ? alleFiguren(k).find((x) => x.id === g.vertreter || (g.vertreter === FRUEHERER && x.id.endsWith(`:${FRUEHERER}`))) : undefined);
 /** Name und Bild kommen von der verbundenen Figur, solange der Gegner keine eigenen hat. */
 export function gesicht(k: Kampagne, g: Gegner): { name: string; bild: string } {
-  const v = g.vertreter ? alleFiguren(k).find((x) => x.id === g.vertreter) : undefined;
+  const v = figurVon(k, g);
   return { name: g.name || v?.name || "Ohne Namen", bild: g.bild || v?.bild || "" };
 }
 export const aktionen = (g: Gegner, slot: number): Gegneraktion[] => (g.aktionen ?? []).filter((a) => (a.slot ?? 0) === slot);

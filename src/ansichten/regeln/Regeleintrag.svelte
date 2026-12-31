@@ -80,7 +80,7 @@
 {#if felder.length}
   <dl>
     {#each felder as [name, wert] (name)}
-      <dt>{name}{#if feldzeichen(e, name)}<span class="leise"> {feldzeichen(e, name)}</span>{/if}</dt>
+      <dt>{name}{#if feldzeichen(e, name)}{" "}<span class="leise">{feldzeichen(e, name)}</span>{/if}</dt>
       <dd class="text">{wert}</dd>
     {/each}
   </dl>

@@ -3,12 +3,12 @@
   // Tipps im Vergleich und am Ende die Lösung (0.4.6). Ein Vorschlag füllt
   // nur das Feld; erst „Raten“ kostet einen Versuch.
   import Hinweis from "../design/Hinweis.svelte";
-  import Knopf from "../design/Knopf.svelte";
+  import Namensfeld from "./spiele/Namensfeld.svelte";
   import charakter from "../design/wiki/raetsel/charakter.webp";
   import geloest from "../design/wiki/raetsel/geloest.webp";
   import ort from "../design/wiki/raetsel/ort.webp";
   import verloren from "../design/wiki/raetsel/verloren.webp";
-  import { dateiUrl, ladeLoesungsbild, ladeRaetselvorschlaege, type Raetselansicht, type Raetselvorschlag, type Vergleich } from "../lib/kern";
+  import { dateiUrl, ladeLoesungsbild, ladeRaetselvorschlaege, type Raetselansicht, type Vergleich } from "../lib/kern";
   import { bildbreite, bildlage } from "../lib/bildlage";
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
@@ -43,61 +43,10 @@
   const istOffen = (i: number) => geklickt[i] ?? i === r.tipps.length - 1;
   const inWorten = (l: Raetselansicht["tipps"][number]["vergleich"]) => l.map((v) => `${v.name}: ${WORT[v.ergebnis].text}`).join(", ");
 
-  let text = $state("");
-  let wahl = $state<Raetselvorschlag | null>(null);
-  let vorschlaege = $state<Raetselvorschlag[]>([]);
-  let markiert = $state(-1);
-  let laeuft = $state(false);
-  let meldung = $state<string | null>(null);
-  let feld: HTMLInputElement | undefined = $state();
-  let anfrage = 0;
-
-  async function suche() {
-    wahl = null;
-    meldung = null;
-    const n = ++anfrage;
-    const v = text.trim() ? await ladeRaetselvorschlaege(bereich, r.art, text).catch(() => []) : [];
-    if (n !== anfrage) return;
-    vorschlaege = v ?? [];
-    markiert = vorschlaege.length ? 0 : -1;
-  }
-  function schliesse() {
-    anfrage++;
-    vorschlaege = [];
-    markiert = -1;
-  }
-  function nimm(v: Raetselvorschlag) {
-    wahl = v;
-    text = v.titel;
-    schliesse();
-    feld?.focus();
-  }
-  async function raten() {
-    if (!wahl || laeuft) return;
-    laeuft = true;
-    meldung = await ontipp(wahl.kennung);
-    laeuft = false;
-    if (!meldung) {
-      wahl = null;
-      text = "";
-      geklickt = {};
-      feld?.focus();
-    }
-  }
-  function taste(e: KeyboardEvent) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!vorschlaege.length) return;
-      e.preventDefault();
-      markiert = (markiert + (e.key === "ArrowDown" ? 1 : -1) + vorschlaege.length) % vorschlaege.length;
-      document.getElementById(`${uid}-v${markiert}`)?.scrollIntoView?.({ block: "nearest" });
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (vorschlaege[markiert]) nimm(vorschlaege[markiert]);
-      else raten();
-    } else if (e.key === "Escape" && vorschlaege.length) {
-      e.stopPropagation();
-      schliesse();
-    }
+  async function raten(kennung: string) {
+    const meldung = await ontipp(kennung);
+    if (!meldung) geklickt = {};
+    return meldung;
   }
   /** Das Bild der Lösung (0.6.7). Gefragt wird erst, wenn das Rätsel beendet ist. */
   let loesungsbild = $state<Awaited<ReturnType<typeof ladeLoesungsbild>>>(null);
@@ -159,36 +108,12 @@
     {/if}
 
     {#if r.lage === "offen"}
-      <div class="eingabe">
-        <div class="feld">
-          <input
-            bind:this={feld}
-            bind:value={text}
-            type="text"
-            role="combobox"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label={r.art === "charakter" ? "Charakter raten" : "Ort raten"}
-            aria-expanded={vorschlaege.length > 0}
-            aria-controls={`${uid}-liste`}
-            aria-activedescendant={markiert >= 0 ? `${uid}-v${markiert}` : undefined}
-            placeholder={r.art === "charakter" ? "Name eines Charakters" : "Name eines Ortes"}
-            oninput={suche}
-            onkeydown={taste}
-            onblur={schliesse}
-          />
-          <ul id={`${uid}-liste`} role="listbox" aria-label="Vorschläge" hidden={vorschlaege.length === 0}>
-            {#each vorschlaege as v, i (v.kennung)}
-              <!-- svelte-ignore a11y_click_events_have_key_events -->
-              <li id={`${uid}-v${i}`} role="option" aria-selected={i === markiert} onmousedown={(e) => e.preventDefault()} onclick={() => nimm(v)}>
-                <span>{v.titel}</span><span class="leise klein">{v.typ}</span>
-              </li>
-            {/each}
-          </ul>
-        </div>
-        <Knopf art="haupt" disabled={!wahl || laeuft} onclick={raten}>Raten</Knopf>
-      </div>
-      {#if meldung}<Hinweis art="warnung">{meldung}</Hinweis>{/if}
+      <Namensfeld
+        beschriftung={r.art === "charakter" ? "Charakter raten" : "Ort raten"}
+        platzhalter={r.art === "charakter" ? "Name eines Charakters" : "Name eines Ortes"}
+        suche={(text) => ladeRaetselvorschlaege(bereich, r.art, text)}
+        onraten={raten}
+      />
     {/if}
 
     {#if r.tipps.length}
@@ -385,56 +310,6 @@
   }
   .hinweise dd {
     font-weight: 600;
-  }
-  .eingabe {
-    display: flex;
-    gap: var(--abstand-2);
-  }
-  .feld {
-    position: relative;
-    flex: 1;
-  }
-  input {
-    box-sizing: border-box;
-    width: 100%;
-    min-height: var(--ziel);
-    padding: 0 var(--abstand-3);
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-1);
-    background: var(--flaeche-0);
-    color: var(--text);
-    font: inherit;
-  }
-  .feld ul {
-    position: absolute;
-    z-index: 5;
-    inset: calc(100% + 2px) 0 auto;
-    max-height: 17rem;
-    margin: 0;
-    padding: var(--abstand-1);
-    overflow-y: auto;
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-1);
-    background: var(--flaeche-1);
-    box-shadow: var(--schatten-2);
-    list-style: none;
-  }
-  .feld li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0 var(--abstand-3);
-    min-height: var(--ziel);
-    padding: 0 var(--abstand-2);
-    border-radius: var(--ecke-1);
-    cursor: pointer;
-  }
-  .feld li:hover {
-    background: var(--flaeche-2);
-  }
-  .feld li[aria-selected="true"] {
-    background: var(--flaeche-3);
   }
   .tipps {
     display: flex;

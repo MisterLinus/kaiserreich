@@ -6,7 +6,7 @@ import { leereWahl, steigeAb, steigeAuf } from "./aufstieg";
 import { beendeKampf, fuelleUm, umfuellbar } from "./faehigkeit";
 import type { Bogen, Rechnung, Regeleintrag } from "./kern";
 import { feldzeichen, kennzeichnung, rechensaetze } from "./regelwerk";
-import { schutzgruppen } from "./schutz";
+import { schutzgruppen, waehleSchutz } from "./schutz";
 
 const bogen = (dazu: Partial<Bogen> = {}): Bogen => ({ formatversion: 1, id: "b", name: "Rosa", ...dazu });
 const skill = (id: string, gruppe = "Beet"): Regeleintrag => ({ id, liste: "skill", name: id.toUpperCase(), gruppe });
@@ -116,5 +116,21 @@ describe("Wurf beim Aufstieg (0.6.21)", () => {
     const hoch = steigeAuf(b, 1, { ...leereWahl(), bonus: "saft", bonuswurf: 3, wuerfe: [{ wofuer: "wurf:saft", ergebnis: 6 }] });
     expect(hoch.aufstiege!.at(-1)!.wuerfe).toEqual([{ wofuer: "bonus:saft", ergebnis: 3 }, { wofuer: "wurf:saft", ergebnis: 6 }]);
     expect(steigeAb(hoch).aufstiege).toEqual(b.aufstiege);
+  });
+});
+
+describe("Schutz zum Aussuchen (0.6.23)", () => {
+  const w = { aus: "volk-x/0", art: "resistenz", name: "Wetterfest", auswahl: ["Frost", "Hagel"], gewaehlt: "", quelle: "Kürbisse" };
+  it("merkt sich genau eines, lässt sich ändern und zurücknehmen", () => {
+    const eins = waehleSchutz(bogen({ schutz: [{ id: "h", art: "resistenz", name: "Frost" }] }), w, "Frost");
+    const zwei = waehleSchutz(eins, w, "Hagel");
+    expect(zwei.schutz!.map((s) => [s.name, s.aus])).toEqual([["Frost", undefined], ["Hagel", "volk-x/0"]]);
+    expect(zwei.schutz![1].id).toBe(eins.schutz![1].id);
+    expect(waehleSchutz(zwei, w, "").schutz).toEqual([{ id: "h", art: "resistenz", name: "Frost" }]);
+  });
+  it("steht mit einem gleichen Eintrag von Hand nur einmal da", () => {
+    const b = waehleSchutz(bogen({ schutz: [{ id: "h", art: "resistenz", name: "Elementresistenz Frost" }] }), w, "Frost");
+    const [g] = schutzgruppen(b.schutz!, [{ art: "resistenz", name: "Frost", text: "", quellen: ["Kürbisse"] }]);
+    expect(g.zeilen).toMatchObject([{ name: "Frost", quellen: ["Kürbisse"], hand: { id: "h" } }]);
   });
 });

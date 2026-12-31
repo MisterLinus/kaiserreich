@@ -783,3 +783,26 @@ fn ein_volk_hebt_oder_senkt_den_hoechstwert() {
     let zu_hoch = crate::bogenpruefung::befunde(&r, &figur("zwerge", 3, false, 0));
     assert!(zu_hoch.iter().any(|x| x.stelle == "grundwert:g2" && x.text.contains("höchstens 6")), "{zu_hoch:?}");
 }
+
+/// 0.6.22: Ein Volk hebt den Höchstwert nur für den Grundwert, der auf einem
+/// bestimmten Level gewählt wird.
+#[test]
+fn ein_gewaehlter_grundwert_darf_hoeher() {
+    let mut r = garten();
+    let mehr = r#"[
+      { "id": "dachse", "liste": "volk", "name": "Dachsvolk", "wirkungen": [{ "ziel": "wahl:grundwert", "art": "plus", "wert": 1, "ab_level": 3 }, { "ziel": "deckel:wahl:grundwert", "art": "setzt", "wert": 10, "ab_level": 3 }] } ]"#;
+    r.eintraege.extend(serde_json::from_str::<Vec<Eintrag>>(mehr).unwrap());
+    let volk = r.eintrag("dachse").unwrap();
+    volk.wirkungen.iter().for_each(|w| crate::rechner::pruefe_wirkung(&r, w).unwrap());
+    let figur = |volk: &str, level: u32, wahlen: &[(u32, &str)]| {
+        let mut b = Bogen::neu("Test");
+        b.wahl = vec![wahl("volk", volk)];
+        b.aufstiege = stufen(level, wahlen);
+        b
+    };
+    let viele: Vec<(u32, &str)> = [vec![(1, "grundwert:g2"), (1, "grundwert:g3")].repeat(6), vec![(2, "grundwert:g3"), (3, "grundwert:g2")]].concat();
+    let werte = |volk: &str, level: u32| { let b = figur(volk, level, &viele); (zahl(&r, &b, "g2"), zahl(&r, &b, "g3")) };
+    assert_eq!(werte("dachse", 3), (10, 9), "nur der auf Level 3 gewählte");
+    assert_eq!(werte("dachse", 2), (9, 9), "davor gilt der übliche");
+    assert_eq!(werte("riesen", 3), (9, 9), "ohne das Volk auch");
+}

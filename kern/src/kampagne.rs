@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::dateiordner;
 use crate::ablage;
 use crate::bogen::{Bogen, Bogenordner, Ersetzt, Freigabe, Mappe, Schreiber, Seite, Vereinbar, Vermerk, Weitere, gib_kennungen, kannte, leer, mache_eindeutig, schreibe_verschluesselt, teil, vereine, vermerke};
 use crate::bogenreise::{fuer_spieler, kennungen_in};
@@ -425,16 +426,65 @@ teil!(
     Ablage {
         id: String,
         name: String,
+        /// So hieß der Ordner bis 0.6.22. Steht noch etwas darin, kam es von
+        /// einer älteren App, und [`dateiordner::ordne`] macht `im` daraus.
         ordner: String,
+        /// In welchem [`Dateiordner`] sie liegt (0.6.23). Leer: in keinem.
+        im: String,
         datei: String,
         groesse: i64,
         frei: bool,
+        /// Bleibt verborgen, auch wenn der Ordner frei ist (0.6.23).
+        zurueck: bool,
         /// Für wessen Charaktere die Freigabe gilt (0.6.12). Leer: für alle,
         /// die dabei sind. Nennt auch Plätze (0.6.14): Dann gilt sie für den,
         /// der gerade dort sitzt.
         fuer: Vec<Nennung>,
         /// Spieler dürfen darauf zeichnen und schreiben (0.6.17). Nur bei Bildern.
         beschreibbar: bool,
+    }
+);
+
+teil!(
+    /// Ein Ordner im Reiter „Dateien“ (0.6.23), siehe [`crate::dateiordner`].
+    Dateiordner {
+        id: String,
+        name: String,
+        /// Der Ordner darüber. Leer: ganz oben.
+        im: String,
+        /// Gilt für alles darin, auch für später Dazugelegtes.
+        frei: bool,
+        /// Wie bei [`Ablage`]. Leer: für alle, die dabei sind.
+        fuer: Vec<Nennung>,
+    }
+);
+
+teil!(
+    /// Was einer bei einer [`Verteilung`] bekommt.
+    Anteil {
+        id: String,
+        bogen: String,
+        dinge: Vec<crate::bogen::Gegenstand>,
+        /// Was für eine Waffe darunter fest eingetragen ist, etwa ihre Attacke.
+        abweichungen: Vec<crate::bogen::Abweichung>,
+        /// Stück je Münze.
+        geld: BTreeMap<String, i64>,
+        /// So viel hatte er gleich danach. Weniger heißt: Er hat etwas ausgegeben.
+        danach: BTreeMap<String, i64>,
+    }
+);
+
+teil!(
+    /// Verteilte Beute (0.6.23), siehe [`crate::beute`]. Nur für die Spielleitung.
+    Verteilung {
+        id: String,
+        am: i64,
+        quest: String,
+        von: String,
+        anteile: Vec<Anteil>,
+        zurueck: bool,
+        /// Noch nicht bei allen angekommen, oder noch nicht bei allen zurück.
+        offen: bool,
     }
 );
 
@@ -567,6 +617,10 @@ pub struct Kampagne {
     pub quests: Vec<Quest>,
     #[serde(default, skip_serializing_if = "leer")]
     pub ablage: Vec<Ablage>,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub dateiordner: Vec<Dateiordner>,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub beute: Vec<Verteilung>,
     /// Fächer, Siegel, Bücher und Nachschlagetabellen (0.6.12).
     #[serde(default, skip_serializing_if = "leer")]
     pub werkzeuge: Vec<Werkzeug>,
@@ -586,6 +640,9 @@ pub struct Kampagne {
     pub spaeter_zeigen: bool,
     #[serde(default, skip_serializing_if = "leer")]
     pub start: Startseite,
+    /// Die Startseite zeigt die Karte in klein, außer hier ist es abgeschaltet (0.6.22).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub ohne_kartenvorschau: bool,
     /// Was unterschrieben wird (0.6.14), siehe [`crate::unterschriften`].
     #[serde(default, skip_serializing_if = "leer")]
     pub blaetter: Vec<Blatt>,
@@ -630,6 +687,7 @@ impl Vereinbar for Kampagne {
     }
     /// Aus dem einen Vertreter wird der erste einer Liste (0.6.19).
     fn nach_dem_lesen(&mut self) {
+        dateiordner::ordne(self);
         for f in &mut self.fraktionen {
             f.vertretung = f.vertreter_alle();
             for alt in [&mut f.vertreter, &mut f.vertreter_sicht, &mut f.portraet, &mut f.portraet_sicht] {
@@ -666,6 +724,7 @@ impl Kampagne {
             .chain(self.gegner.iter().map(|g| &g.bild))
             .chain(std::iter::once(&self.start.bild).chain(self.start.tore.iter().map(|t| &t.bild)))
             .chain(self.ablage.iter().map(|a| &a.datei))
+            .chain(self.beute.iter().flat_map(|v| &v.anteile).flat_map(|a| &a.dinge).map(|g| &g.bild))
             .chain(self.werkzeuge.iter().flat_map(|w| std::iter::once(&w.bild).chain(w.bilder.iter().flat_map(|b| [&b.bild, &b.hell])).chain(w.zeilen.iter().map(|z| &z.bild))))
             .chain(self.karten.iter().flat_map(Karte::dateien))
             .map(String::as_str)
@@ -684,6 +743,7 @@ impl Kampagne {
         aus.push(&mut self.start.bild);
         aus.extend(self.start.tore.iter_mut().map(|t| &mut t.bild));
         aus.extend(self.ablage.iter_mut().map(|a| &mut a.datei));
+        aus.extend(self.beute.iter_mut().flat_map(|v| &mut v.anteile).flat_map(|a| &mut a.dinge).map(|g| &mut g.bild));
         for w in &mut self.werkzeuge {
             aus.push(&mut w.bild);
             aus.extend(w.bilder.iter_mut().flat_map(|b| [&mut b.bild, &mut b.hell]));
@@ -862,7 +922,11 @@ pub struct Sitzungssicht {
 pub struct Ablagesicht {
     pub id: String,
     pub name: String,
+    /// Der ganze Weg in einem Wort, für Apps vor 0.6.23.
     pub ordner: String,
+    /// Kennung aus [`Sicht::dateiordner`].
+    #[serde(skip_serializing_if = "leer")]
+    pub im: String,
     pub datei: String,
     pub groesse: i64,
     /// Nur für bestimmte Charaktere oder Plätze freigegeben, also auch für ihn (0.6.14).
@@ -928,11 +992,16 @@ pub struct Sicht {
     pub sitzungen: Vec<Sitzungssicht>,
     #[serde(skip_serializing_if = "leer")]
     pub ablage: Vec<Ablagesicht>,
+    /// Nur die Ordner, in denen er etwas sieht, und nur freigegebene (0.6.23).
+    #[serde(skip_serializing_if = "leer")]
+    pub dateiordner: Vec<Dateiordner>,
     /// Die Werkzeuge, soweit dieser Spieler sie sehen darf (0.6.12).
     #[serde(default, skip_serializing_if = "leer")]
     pub werkzeuge: Vec<Werkzeug>,
     #[serde(default, skip_serializing_if = "leer")]
     pub start: Startseite,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub ohne_kartenvorschau: bool,
     /// Alle Zugänge der Startseite, wenn einer davon zur Karte führt (0.6.20).
     /// Eine ältere App zeigte ihn als Knopf ins Leere: In `start` fehlt er.
     #[serde(default, skip_serializing_if = "leer")]
@@ -1137,12 +1206,27 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
             text: s.zusammenfassung.clone(),
         })
         .collect();
+    let fuer_ihn = |fuer: &[Nennung]| fuer.is_empty() || fuer.iter().any(|n| meine.contains(n.id.as_str()) || k.plaetze.iter().any(|p| p.id == n.id && mein(p)));
     let ablage: Vec<Ablagesicht> = k
         .ablage
         .iter()
-        .filter(|a| dabei && a.frei && !a.datei.is_empty() && (a.fuer.is_empty() || a.fuer.iter().any(|n| meine.contains(n.id.as_str()) || k.plaetze.iter().any(|p| p.id == n.id && mein(p)))))
-        .map(|a| Ablagesicht { id: a.id.clone(), name: a.name.clone(), ordner: a.ordner.clone(), datei: a.datei.clone(), groesse: a.groesse, nur_hier: !a.fuer.is_empty(), beschreibbar: a.beschreibbar })
+        .filter(|a| dabei && !a.datei.is_empty())
+        .filter_map(|a| dateiordner::freigabe(k, a, &fuer_ihn).map(|allen| (a, allen)))
+        .map(|(a, allen)| {
+            let weg = dateiordner::sichtbarer_weg(k, &a.im, &fuer_ihn);
+            Ablagesicht {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                ordner: weg.iter().rev().map(|o| o.name.as_str()).collect::<Vec<_>>().join(" / "),
+                im: weg.first().map(|o| o.id.clone()).unwrap_or_default(),
+                datei: a.datei.clone(),
+                groesse: a.groesse,
+                nur_hier: !allen,
+                beschreibbar: a.beschreibbar,
+            }
+        })
         .collect();
+    let dateiordner = dateiordner::fuer_spieler(k, &ablage, &fuer_ihn);
     let werkzeuge = if dabei { werkzeuge_fuer_spieler(k, &meine) } else { vec![] };
     let blogs = if dabei { blogs(k, boegen, konto) } else { vec![] };
     let karten: Vec<Kartensicht> = k.karten.iter().take(1).filter(|_| dabei).filter_map(|x| karte::sicht(x, &artikel)).collect();
@@ -1214,9 +1298,11 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         quests,
         sitzungen,
         ablage,
+        dateiordner,
         werkzeuge,
         start,
         zugaenge,
+        ohne_kartenvorschau: k.ohne_kartenvorschau,
         karten,
         blaetter: match mein_platz {
             Some(p) => unterschriften::sicht(k, &p.fraktion, &p.bogen, &|id| sichtbare.contains(id)),

@@ -1,5 +1,6 @@
 // Änderungen an einem Charakterbogen (0.6.2). Jede Funktion liefert einen
 // neuen Bogen und lässt den alten, wie er war. Gerechnet wird im Kern.
+import { regelziele } from "./besonderheit";
 import type { Bogen, Bogenaenderung, Bogenaufstieg, Bogenwahl, Bogenzeile, Regeleintrag, Rechenteil, Rechnung } from "./kern";
 import { gruppenname, nameVon, zahl, zielname, type Nachschlagen } from "./regelwerk";
 
@@ -35,11 +36,18 @@ export const VON_HAND: Record<string, { art: string; titel: string; einmal?: boo
 export function gibVonHand(b: Bogen, e: Regeleintrag, grund: string, level = 0): Bogen {
   const v = VON_HAND[e.liste];
   if (!v) return b;
-  if (v.ding) return { ...b, gegenstaende: [...(b.gegenstaende ?? []), { id: neueZeile(), art: v.art, vorlage: e.id, name: e.name, anzahl: 1 }] };
+  if (v.ding) return { ...b, gegenstaende: [...(b.gegenstaende ?? []), { id: neueZeile(), art: v.art, vorlage: e.id, name: e.name, anzahl: 1, ...obendrauf(b, e) }] };
   if (e.liste === "zauber") return { ...b, faehigkeiten: [...(b.faehigkeiten ?? []), { id: neueZeile(), art: "zauber", vorlage: e.id }] };
   const rest = (b.wahl ?? []).filter((w) => !(w.art === v.art && (v.einmal || w.vorlage === e.id)) && !(e.liste === "unterklasse" && w.art === "klasse"));
   return { ...b, wahl: [...rest, { id: `${v.art}-${e.id}`, art: v.art, vorlage: e.id, von_hand: true, ...(level > 0 ? { seit_level: level } : {}), ...(grund.trim() ? { text: grund.trim() } : {}) }] };
 }
+/** Ob bei der Attacke ohne Waffe die alte Zahl oder die Formel der Klasse gilt (0.6.22). */
+export const entscheideFormel = (b: Bogen, was: "alt" | "formel"): Bogen => ({ ...b, uebernommen: was === "formel" ? (b.uebernommen ?? []).filter((u) => u.ziel !== "at") : (b.uebernommen ?? []).map((u) => (u.ziel === "at" ? { ...u, bleibt: true } : u)) });
+/** Was die Regeln zu einem neuen Gegenstand sagen, steckt in keiner Zahl aus dem alten Bogen: Es kommt obendrauf (0.6.22). */
+const obendrauf = (b: Bogen, e: Regeleintrag | undefined): { regeln_obendrauf?: string[] } => {
+  const ziele = regelziele(b, e);
+  return ziele.length ? { regeln_obendrauf: ziele } : {};
+};
 export const nimmVonHand = (b: Bogen, zeile: string): Bogen => ({ ...b, wahl: (b.wahl ?? []).filter((w) => w.id !== zeile) });
 
 /** Genau eines je Art: Volk, Unterklasse, Herkunft. `null` nimmt es weg. */
@@ -166,10 +174,10 @@ export function wurfsaetze(b: Bogen, finde: Nachschlagen): { satz: string; wuerf
 }
 
 /** Waffe, Rüstung oder Schild, mit dem der Charakter beginnt. */
-export function setzeAusruestung(b: Bogen, art: string, vorlage: string | null, name: string): Bogen {
+export function setzeAusruestung(b: Bogen, art: string, vorlage: string | null, name: string, e?: Regeleintrag): Bogen {
   const id = `start-${art}`;
   const rest = (b.gegenstaende ?? []).filter((g) => g.id !== id);
-  return { ...b, gegenstaende: vorlage ? [...rest, { id, art, vorlage, name, angelegt: true }] : rest };
+  return { ...b, gegenstaende: vorlage ? [...rest, { id, art, vorlage, name, angelegt: true, ...obendrauf(b, e) }] : rest };
 }
 /** Ausrüsten oder ablegen: Es bleibt im Besitz. Von Rüstung und Schild trägt man nur eines. */
 export const legeAn = (b: Bogen, id: string): Bogen => {
@@ -201,6 +209,7 @@ export const prozent = (promille: number) => `${String(promille / 10).replace(".
 
 export const abweichungssatz = (a: { art?: string; wert?: unknown }) => {
   const w = zahl(a.wert as never);
+  if (a.art === "vorteil" || a.art === "nachteil") return `${Number(a.wert) > 1 ? "doppelter " : ""}${a.art === "vorteil" ? "Vorteil" : "Nachteil"}`;
   return a.art === "setzt" ? `= ${w}` : a.art === "mal" ? `× ${w}` : w.startsWith("−") ? w : `+${w}`;
 };
 
@@ -213,7 +222,7 @@ export const SCHUTZ = [
 
 // ---------- Verlauf ----------
 
-const LISTEN: Record<string, string> = { wahl: "Auswahl", grundwerte: "Grundwert", proben: "Probe", aufstiege: "Level", gegenstaende: "Ausrüstung", abweichungen: "Freier Eintrag", seiten: "Text", mappen: "Ordner", wurfbuch: "Wurf", schutz: "Schutz", pruefliste: "Zu klären", faehigkeiten: "Fähigkeit", vorraete: "Vorrat", verbraucht: "Eingesetzt", uebernommen: "Übernommener Wert", bausteine: "Baustein", begleiter: "Begleiter", ausgeschaltet: "Ausgeschaltet" };
+const LISTEN: Record<string, string> = { wahl: "Auswahl", grundwerte: "Grundwert", proben: "Probe", aufstiege: "Level", gegenstaende: "Ausrüstung", abweichungen: "Freier Eintrag", seiten: "Text", mappen: "Ordner", wurfbuch: "Wurf", schutz: "Schutz", pruefliste: "Zu klären", faehigkeiten: "Fähigkeit", vorraete: "Vorrat", beute: "Beute", verbraucht: "Eingesetzt", uebernommen: "Übernommener Wert", bausteine: "Baustein", begleiter: "Begleiter", ausgeschaltet: "Ausgeschaltet" };
 const FELDER: Record<string, string> = { name: "Name", titel: "Titel", bild: "Bild", stil: "Stil", art: "Ablage", besitzer: "Besitzer", anordnung: "Anordnung" };
 const ARTEN: Record<string, string> = { volk: "Volk", klasse: "Klasse", unterklasse: "Unterklasse", herkunft: "Herkunft", eigenschaft: "Eigenschaft", skill: "Skill", geuebt: "Geübte Waffe", nebenklasse: "Nebenklasse", nebenunterklasse: "Nebenklasse", kampfkunst: "Kampfkunst", element: "Element" };
 const VORRATNAMEN: Record<string, string> = { "kampf:schild": "Schildpunkte", "kampf:zaehler": "Zähler für Parade und Ausweichen" };
@@ -237,6 +246,7 @@ function wertsatz(liste: string, w: unknown, finde: Nachschlagen): string {
   if (liste === "faehigkeiten") return (o.name as string) || nameVon(o.vorlage as string, finde);
   if (liste === "vorraete") return `${o.aktuell ?? 0}`;
   if (liste === "verbraucht") return `${o.anzahl ?? 0}×`;
+  if (liste === "beute") return [o.was, ...Object.entries((o.geld ?? {}) as Record<string, number>).map(([m, n]) => `${n} ${nameVon(m, finde)}`)].filter(Boolean).join(", ");
   if (liste === "abweichungen") return `${zielname(o.ziel as string, finde)} ${abweichungssatz(o)}, ${o.grund || "ohne Grund"}${o.ruht ? " (ruht)" : ""}`;
   if (liste === "bausteine") return o.aus ? "ausgeblendet" : (({ kopf: "oben", links: "links", reiter: "in den Reitern", mitte: "darunter", rechts: "rechts" }) as Record<string, string>)[o.ort as string] ?? "am gewohnten Platz";
   if (liste === "begleiter") return (o.name as string) || "ohne Namen";

@@ -406,7 +406,8 @@ fn nur_geaendertes_kommt_und_entzogenes_verschwindet() {
     w.aendere("Welt/Krone.md", "sicht: spielleiter", "sicht: alle");
     w.hochladen();
     let (_, geladen) = w.hole(&bena);
-    assert_eq!(geladen, 1, "nur der Artikel, nicht das Bild");
+    // Seit 0.6.24 nennt auch die Spieledatei jeden Artikel, den alle sehen.
+    assert_eq!(geladen, 2, "der Artikel und die Spieledatei, nicht das Bild");
 
     // Entzug: Der Hafen wird geheim.
     let alter_teil = {

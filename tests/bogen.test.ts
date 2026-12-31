@@ -1037,7 +1037,7 @@ describe("Ein alter Bogen", () => {
   it("behält Namen, die die Regeln nicht kennen, und lässt jede Zahl ändern", async () => {
     platte = alt();
     render(Bogenseite, { id: ID });
-    await screen.findByText(/Level 0, Kürbisse/);
+    await screen.findByText(/Kürbisse, noch keine Klasse/);
     expect(screen.queryByText(/Noch offen/)).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Wuchs: 12. Herkunft zeigen" }));
     const fenster = within(screen.getByRole("dialog"));

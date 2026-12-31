@@ -822,7 +822,8 @@ fn ein_besonderes_grab_zeigt_sich_erst_nach_der_freigabe() {
 fn angriff_vergebenes_volk_am_grab() {
     let w = Welt::neu();
     let mut r = garten();
-    r.eintraege.push(Eintrag { id: "volk-x".into(), liste: "volk".into(), name: "Schattenvolk".into(), text: "NURFUERALVA".into(), nicht_waehlbar: true, felder: [("Herkunft".to_string(), "GEHEIMORT".to_string())].into(), schutz: serde_json::from_str(r#"[{ "art": "immunitaet", "name": "GEHEIMSCHUTZ" }]"#).unwrap(), bedingt: serde_json::from_str(r#"[{ "bei": "immer", "wirkungen": [{ "ziel": "wahl:kampfkunst", "art": "plus", "wert": 1, "nur": ["k1"] }] }, { "bei": "kampf", "wirkungen": [{ "ziel": "kampf:bonusschaden", "art": "plus", "wert": 4711 }] }]"#).unwrap(), ..Default::default() });
+    r.eintraege.push(Eintrag { id: "volk-x".into(), liste: "volk".into(), name: "Schattenvolk".into(), text: "NURFUERALVA".into(), nicht_waehlbar: true, felder: [("Herkunft".to_string(), "GEHEIMORT".to_string())].into(), schutz: serde_json::from_str(r#"[{ "art": "immunitaet", "name": "GEHEIMSCHUTZ" }]"#).unwrap(), bedingt: serde_json::from_str(r#"[{ "bei": "immer", "wirkungen": [{ "ziel": "wahl:kampfkunst", "art": "plus", "wert": 1, "nur": ["k1"] }] }, { "bei": "kampf", "wirkungen": [{ "ziel": "kampf:bonusschaden", "art": "plus", "wert": 4711 }] }]"#).unwrap(),
+        wirkungen: serde_json::from_str(r#"[{ "ziel": "merkmal:GEHEIMMERKMAL", "art": "hat" }, { "ziel": "g1", "art": "plus", "wert": 2 }]"#).unwrap(), ..Default::default() });
     let b = w.lege(figur("Alva", A, ""));
     let b = w.aendere(&b.id, |b| {
         b.wahl = vec![crate::bogen::Wahl { id: "volk-volk-x".into(), art: "volk".into(), vorlage: "volk-x".into(), von_hand: true, ..Default::default() }];
@@ -832,8 +833,79 @@ fn angriff_vergebenes_volk_am_grab() {
     let text = |eigener| serde_json::to_string(&fuer_besucher(&f.spieler, eigener, &alles)).unwrap();
     assert!(text(true).contains("NURFUERALVA") && text(true).contains("GEHEIMORT"));
     assert!(text(false).contains("Schattenvolk"));
+    assert!(text(true).contains("GEHEIMMERKMAL") && !text(false).contains("GEHEIMMERKMAL"), "LECK");
+    let herkunft = |eigener| fuer_besucher(&f.spieler, eigener, &alles).rechnung["werte"].as_array().unwrap().iter().find(|w| w["id"] == "g1").map(|w| (w["zahl"].clone(), w["teile"].to_string())).unwrap();
+    assert!(herkunft(true).1.contains("Schattenvolk"));
+    assert_eq!(herkunft(false), (herkunft(true).0, "[]".into()), "nur die Zahl");
     assert!(text(true).contains("GEHEIMSCHUTZ") && text(true).contains("4711"));
     assert!(!text(false).contains("GEHEIMSCHUTZ") && !text(false).contains("4711"), "LECK");
     assert_eq!(f.spieler.rechnung["fremde"], serde_json::json!([]), "Kampfkünste, die er nie hatte");
     assert!(!text(false).contains("NURFUERALVA") && !text(false).contains("GEHEIMORT"), "LECK");
+}
+
+/// K3 (0.6.22): Einen Spieltermin sehen die Spielleitung und wer dazugehört.
+/// Zu allen anderen reist davon nichts.
+#[test]
+fn ein_spieltermin_geht_nur_an_seine_spieler() {
+    let w = Welt::neu();
+    let o = w.ordner();
+    let leer = o.lies().unwrap();
+    let termin = |id: &str, wem: &[&str]| Spieltermin {
+        id: id.into(),
+        datum: "2027-03-28".into(),
+        zeit: "19:00".into(),
+        text: format!("GEHEIM {id}"),
+        kampagne: "honigfest".into(),
+        fuer: wem.iter().map(|k| Verweis { id: k.to_string(), name: "GEHEIMNAME".into(), ..Default::default() }).collect(),
+        weitere: Weitere::default(),
+    };
+    let neu = Spielerwelt { termine: vec![termin("t1", &[A]), termin("t2", &[A, B]), termin("t3", &[])], ..leer.clone() };
+    let da = o.speichere_akten(&leer, &neu, S).unwrap();
+    assert_eq!(da.termine, neu.termine);
+    let reist = |konto: &str| {
+        let mut r = Regelwerk::leer("test");
+        lege_bei(&mut r, &w.sicht(konto, &alles));
+        (beigelegt(&r).termine.iter().map(|t| t.id.clone()).collect::<Vec<_>>(), r.text())
+    };
+    assert_eq!(reist("").0, ["t1", "t2", "t3"], "die Spielleitung sieht alle");
+    let (ihre, text) = reist(A);
+    assert_eq!(ihre, ["t1", "t2"]);
+    assert!(!text.contains("GEHEIM t3") && !text.contains("GEHEIMNAME"));
+    let (ihre, text) = reist(B);
+    assert_eq!(ihre, ["t2"]);
+    assert!(!text.contains("GEHEIM t1") && !text.contains("GEHEIM t3"));
+    assert_eq!(w.sicht(B, &alles).termine[0].zeit, "19:00", "die deutsche Uhrzeit reist unverändert");
+    // Ohne Termine sieht alles aus wie vorher.
+    let ohne = o.speichere_akten(&da, &Spielerwelt { termine: vec![], ..da.clone() }, S).unwrap();
+    assert!(!ohne.text().contains("\"termine\"") && !reist(A).1.contains("termine"));
+    for (datum, zeit, gilt) in [("", "", true), ("2028-02-29", "00:00", true), ("2027-02-29", "19:00", false), ("4.1.2027", "19:00", false), ("2027-01-04", "24:00", false), ("2027-01-04", "7:00", false), ("2027-01-04", "19 Uhr", false)] {
+        let falsch = Spieltermin { datum: datum.into(), zeit: zeit.into(), ..termin("t9", &[A]) };
+        assert_eq!(o.speichere_akten(&ohne, &Spielerwelt { termine: vec![falsch], ..ohne.clone() }, S).is_ok(), gilt, "{datum} {zeit}");
+        if gilt {
+            o.speichere(&o.lies().unwrap(), &ohne, S).unwrap();
+        }
+    }
+}
+
+/// K7 (0.6.22): Eine Akte wechselt den Spieler. Es bleibt dieselbe Akte mit
+/// Bild und Grab, nur ihr Platz ist einer auf seinem Friedhof.
+#[test]
+fn eine_akte_zieht_zu_einem_konto_um() {
+    let w = Welt::neu();
+    let o = w.ordner();
+    let leer = o.lies().unwrap();
+    let akte = |name: &str, wem: &str| Akte { spieler: wem.into(), stand: GEFALLEN.into(), name: name.into(), ..Default::default() };
+    let mut alva = Akte { notiz: "GEHEIM".into(), bild: "bild-alva.jpg".into(), todestag: "1240".into(), besonders: true, ..akte("Alva", "frueher") };
+    alva.gedenken = Gedenken { frei: true, stein: format!("bild-{}.jpg", Kennung::neu()), zitate: vec![Zitat { id: "z1".into(), text: "Bis morgen.".into(), ..Default::default() }], ..Default::default() };
+    let eins = o.speichere_akten(&leer, &Spielerwelt { akten: vec![alva, akte("Bero", A)], ..leer.clone() }, S).unwrap();
+    let vorher = eins.akten.iter().find(|a| a.name == "Alva").unwrap().clone();
+    let mut zwei = eins.clone();
+    zwei.akten.iter_mut().find(|a| a.name == "Alva").unwrap().spieler = A.into();
+    let zwei = o.speichere_akten(&eins, &zwei, S).unwrap();
+    assert_eq!(zwei.akten.len(), 2, "keine zweite Akte");
+    let nachher = zwei.akten.iter().find(|a| a.name == "Alva").unwrap();
+    assert_eq!(*nachher, Akte { spieler: A.into(), nr: 2, ..vorher });
+    let sicht = w.sicht(A, &alles);
+    let grab = seine(&sicht, A).graeber.iter().find(|g| g.name == "Alva").unwrap();
+    assert_eq!((grab.nr, grab.bild.as_str(), grab.todestag.as_str(), grab.gedenken.as_ref().unwrap().zitate.len()), (2, "bild-alva.jpg", "1240", 1));
 }

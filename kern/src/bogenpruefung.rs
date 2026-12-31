@@ -539,6 +539,9 @@ impl<'a> Pruefer<'a> {
                 self.melde(Gruppe::Offen, format!("level:{}", n.level), format!("Auf Level {} fehlt noch der Wurf für {} ({}W{}, {}).", n.level, w.name, w.anzahl, w.seiten, w.quelle));
             }
         }
+        for w in self.e.schutzwahlen.clone().into_iter().filter(|w| w.gewaehlt.is_empty()) {
+            self.melde(Gruppe::Offen, format!("schutz:{}", w.aus), format!("„{}“ ({}) ist noch nicht ausgesucht.", w.name, w.quelle));
+        }
         let bonus = self.namen.get("wuerfel_bonus").copied();
         for a in &self.b.aufstiege {
             for g in &a.gewaehlt {
@@ -584,7 +587,7 @@ impl<'a> Pruefer<'a> {
             self.melde(Gruppe::Abweichung, "start", format!("Der Stand {bis} ist aus dem alten Bogen übernommen und nicht einzeln geprüft. Geprüft wird, was danach dazukommt."));
             return;
         }
-        let ohne = Bogen { uebernommen: Vec::new(), ..crate::altbogen::ohne_besonderheiten(self.b) };
+        let ohne = Bogen { uebernommen: Vec::new(), ..crate::altbogen::ohne_obendrauf(self.b) };
         let e = rechne(self.r, &ohne);
         for Uebernommen { ziel, zahl, .. } in &self.b.uebernommen {
             let (Some(steht), Some(w)) = (zahl, wert_von(&e, ziel)) else { continue };
@@ -615,6 +618,8 @@ impl<'a> Pruefer<'a> {
             let was = match a.art.as_str() {
                 "setzt" => format!("= {}", dezimal(a.wert)),
                 "mal" => format!("× {}", dezimal(a.wert)),
+                "vorteil" => "mit Vorteil".to_string(),
+                "nachteil" => "mit Nachteil".to_string(),
                 _ if a.wert < Bruch::NULL => dezimal(a.wert),
                 _ => format!("+{}", dezimal(a.wert)),
             };

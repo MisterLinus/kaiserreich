@@ -24,6 +24,7 @@
   import Seite from "./seiten/Seite.svelte";
   import Seitensuche from "./ansichten/Seitensuche.svelte";
   import Artikelblick from "./ansichten/Artikelblick.svelte";
+  import Beutefrage from "./ansichten/Beutefrage.svelte";
   import ZuCharakterFenster from "./ansichten/ZuCharakterFenster.svelte";
   import ZuKampagneFenster from "./ansichten/ZuKampagneFenster.svelte";
   import { bogenordner } from "./lib/bogenordner.svelte";
@@ -47,6 +48,7 @@
   import { BEFEHLE, belegung, GESPERRT, schreibformat, seitenbefehl, tasteAus } from "./lib/tasten";
   import { bogenliste } from "./lib/bogenliste.svelte";
   import { regelbuch } from "./lib/regelbuch.svelte";
+  import { neues } from "./lib/neues.svelte";
   import { ungespeichert } from "./lib/ungespeichert.svelte";
   import { setzeZustand, Zustand } from "./lib/zustand.svelte";
 
@@ -77,6 +79,7 @@
     regelbuch.vergiss();
     bogenliste.vergiss();
     kampagnen.vergiss();
+    neues.schauer = z.schutz?.spieler || z.schutz?.ansicht ? schauender : "";
     spielerwelt.vergiss();
     zuKampagne.schliesse();
     seitenblick.schliesse();
@@ -564,6 +567,7 @@
       </main>
       {#if seitenblick.ziel && z.darfPenPaper && istPenPaper(f.aktiveSeite)}<Artikelblick />{/if}
     </div>
+    <div class="bogenstil"><Beutefrage /></div>
     {#if zuCharakter.auftrag && z.darfPenPaper}
       <div class="bogenstil">{#key zuCharakter.auftrag}<ZuCharakterFenster />{/key}</div>
     {/if}

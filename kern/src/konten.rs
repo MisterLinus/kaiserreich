@@ -955,6 +955,17 @@ impl Datenordner {
             .collect()
     }
 
+    /// Wer in einer Rangliste stehen kann (0.6.24): alle Konten, die es noch
+    /// gibt, und die Spielleitung.
+    pub fn spielernamen(&self) -> std::collections::BTreeMap<String, String> {
+        let mut namen = self.kommentarnamen();
+        // So heißt ihr Konto beim Dienst.
+        if let Ok(Some(s)) = self.spielleitung() {
+            namen.insert("spielleitung".into(), s.anzeigename);
+        }
+        namen
+    }
+
     /// Öffnet ein Feedback eines Spielers (Schritt 12g). Gibt dazu den Namen
     /// des Kontos, wie die Spielleitung es kennt. Geht nur mit angemeldeter
     /// Spielleitung.

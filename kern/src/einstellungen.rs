@@ -944,4 +944,13 @@ mod tests {
         let a = Aussehen { eigene_schrift: Some(name.clone()), ..Aussehen::default() }.bereinigt();
         assert_eq!(a.eigene_schrift, Some(name));
     }
+
+    /// 0.6.23: Der Tiefenwald steht als eigene Angabe neben „dunkel“. Eine App
+    /// ohne ihn liest die Datei, zeigt „Dunkel“ und lässt die Angabe stehen.
+    #[test]
+    fn eine_unbekannte_farbwelt_stoert_nicht_und_bleibt_stehen() {
+        let e: Einstellungen = toml::from_str("formatversion = 1\n[aussehen]\ndesign = \"dunkel\"\nfarbwelt = \"tiefenwald\"\n").unwrap();
+        assert_eq!(e.aussehen.design, Design::Dunkel);
+        assert!(toml::to_string(&e).unwrap().contains("farbwelt = \"tiefenwald\""));
+    }
 }

@@ -1584,6 +1584,15 @@ Der Ordner `Wiki-Texte` liegt neben dem Datenordner, gehört nicht dazu und wird
 
 Die `.dat`-Dateien sind mit einem festen Schlüssel der App verschlossen. Das verhindert nur, dass die Lösung beim Stöbern ins Auge fällt.
 
+## Spiele (0.6.24)
+
+- `spieleplan.dat` im Arbeitsbereich, nur bei der Spielleitung: je Tag die Runde „Höher oder Tiefer“ (Thema, 20 Kennungen mit Wert) und die drei Bilder von Charakterraten, mindestens 90 Tage im Voraus, dazu was schon dran war und der Schlüssel für die Ergebnisse. Eine beschädigte wird nie überschrieben. Zwei Geräte behalten den älteren Plan.
+- `spiele.dat` im Arbeitsbereich, nur beim Spieler, kommt mit dem Abgleich oder dem Spielerpaket: die Tage ab heute, die Karten für den Zeitstrahl, die Kennungen für Charakterraten und Blindranking und die gerechneten Ranglisten. Nur aus dem, was alle sehen dürfen. Ältere Apps übergehen die Datei.
+- `.app/spiele/fassung-<Arbeitsbereich>.dat`, nur bei der Spielleitung: dieselbe Datei, bereitgelegt zum Versand.
+- `.app/spiele/stand/<Konto>.json`: was dieses Konto auf diesem Gerät gespielt hat, dazu Rekord, laufende Runden und fertige Blindlisten.
+- Beim Server heißt ein Spiel `<Arbeitsbereich>-hoeher`, `-raten-leicht`, `-raten-mittel`, `-raten-schwer` oder `-zeitstrahl`. Die Ergebnisse sind verschlossen, lesen kann er sie nicht.
+- Der Schalter `raetsel` von Kaiserle gilt auch hier.
+
 ## KI-Verwaltung (0.5.0)
 
 ```

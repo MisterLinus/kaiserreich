@@ -1853,12 +1853,36 @@ describe("Seitenleiste und Tabs", () => {
 
   it("blendet die Seitenleiste aus und merkt sich das", async () => {
     await bereit();
-    await fireEvent.click(screen.getByRole("button", { name: "Seitenleiste ausblenden" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Schnellmenü" }));
+    await fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Seitenleiste ausblenden" }));
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
     expect(merkeSeitenleiste).toHaveBeenCalledWith(false);
     await druecke("b", { ctrlKey: true });
     expect(screen.getByRole("navigation", { name: "Seitenleiste" })).toBeTruthy();
     expect(merkeSeitenleiste).toHaveBeenLastCalledWith(true);
+  });
+
+  it("öffnet oben links ein Schnellmenü (0.6.22)", async () => {
+    await bereit();
+    const knopf = screen.getByRole("button", { name: "Schnellmenü" });
+    await fireEvent.click(knopf);
+    const punkte = () => screen.getAllByRole("menuitem").map((x) => x.textContent?.trim());
+    expect(punkte()).toEqual(["Wiki", "Pen & Paper", "Einstellungen", "Hauptmenü"]);
+    await druecke("Escape");
+    expect(screen.queryByRole("menu")).toBeNull();
+    await fireEvent.click(knopf);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Einstellungen" }));
+    expect(tabs()).toContain("Einstellungen");
+    await fireEvent.click(knopf);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pen & Paper" }));
+    expect(await screen.findByRole("navigation", { name: "Pen & Paper" })).toBeTruthy();
+    await fireEvent.click(knopf);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Wiki" }));
+    expect(screen.queryByRole("navigation", { name: "Pen & Paper" })).toBeNull();
+    await fireEvent.click(knopf);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Hauptmenü" }));
+    expect(await screen.findByRole("button", { name: /^Weiter/ })).toBeTruthy();
   });
 
   it("startet mit eingeklappter Seitenleiste, wenn das so gespeichert ist", async () => {

@@ -1092,6 +1092,17 @@ fn was_ein_volk_mitbringt_reist_mit_und_fremdes_wird_nicht_genannt() {
     s.eintraege.extend(serde_json::from_value::<Vec<crate::regelwerk::Eintrag>>(serde_json::json!([{ "id": "tief", "liste": "vorrat", "name": "Tiefe", "verdeckt": true }, { "id": "fass", "liste": "vorrat", "name": "Fass", "fuellt_aus": "tief", "spaeter": "GEHEIM" }])).unwrap());
     let text = serde_json::to_string(&regeln_fuer(&s, std::slice::from_ref(&b), &|_| true)).unwrap();
     assert!(text.contains("\"fass\"") && !text.contains("tief") && !text.contains("GEHEIM"));
+    // Auch eine Formel nennt ihm keine verdeckte Regel (0.6.22).
+    let mut s = r.clone();
+    s.eintraege.extend(serde_json::from_value::<Vec<crate::regelwerk::Eintrag>>(serde_json::json!([
+        { "id": "tief", "liste": "wert", "name": "Tiefe", "verdeckt": true },
+        { "id": "wurf", "liste": "wert", "name": "Wurf", "formel": [{ "von": "g1", "faktor": 1 }, { "von": "tief", "faktor": 2 }] },
+        { "id": "stufen", "liste": "wert", "name": "Stufen", "tabelle_nach": "tief", "tabelle": [{ "ab": 0, "wert": 1 }] },
+        { "id": "s-taucher", "liste": "skill", "name": "Taucher", "wirkungen": [{ "ziel": "saft", "art": "plus", "wert": 1, "je": "tief" }, { "ziel": "deckel:tief", "art": "setzt", "wert": 1 }, { "ziel": "wurf", "art": "formel", "glieder": [{ "von": "g2", "faktor": 1 }, { "von": "tief", "faktor": 1 }] }] }
+    ])).unwrap());
+    let kennt = regeln_fuer(&s, std::slice::from_ref(&b), &|_| true);
+    assert!(!serde_json::to_string(&kennt).unwrap().contains("tief\""));
+    assert_eq!((kennt.eintrag("wurf").unwrap().formel.len(), kennt.eintrag("s-taucher").unwrap().wirkungen[0].glieder.len()), (1, 1));
     // Ein Volk, das er nicht kennen darf, öffnet ihm auch so nichts.
     r.eintraege.iter_mut().find(|e| e.id == "v1").unwrap().nicht_waehlbar = true;
     assert!(regeln_fuer(&r, &[b], &|_| true).eintrag("weg-a").is_none());

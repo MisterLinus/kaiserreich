@@ -27,7 +27,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::bogen::{Begrenzung, Bogen, Bogenordner, Ersetzt, Kosten, Schreiber, Vereinbar, Vermerk, Weitere, leer, teil};
+use crate::bogen::{Begrenzung, Bogen, Bogenordner, Ersetzt, Kosten, Schreiber, Stufe, Vereinbar, Vermerk, Weitere, leer, teil};
 use crate::bogen::{mache_eindeutig, schreibe_verschluesselt, vereine, vermerke};
 use crate::bruch::Bruch;
 use crate::datenordner::{ARBEITSBEREICH_DATEI, Datenordner};
@@ -139,6 +139,12 @@ teil!(
         text: String,
         /// Leer: immer. `schild`: nur mit angelegtem Schild.
         bei: String,
+        /// Eines davon sucht man sich aus (0.6.23). `name` sagt dann, worum es
+        /// geht, etwa „Elementresistenz“. Gleich benannte Auswahlen teilen sich
+        /// die Möglichkeiten: Jede gibt es insgesamt nur einmal.
+        auswahl: Vec<String>,
+        /// Wie viele davon man sich aussucht. 0 heißt eines.
+        anzahl: u32,
     }
 );
 
@@ -149,6 +155,16 @@ teil!(
         /// Eine von [`BEDINGUNGEN`].
         bei: String,
         wirkungen: Vec<Wirkung>,
+    }
+);
+
+teil!(
+    /// Eine fertige Form, die ein Eintrag anbietet (0.6.22), etwa die eines Volks.
+    Formvorlage {
+        ab_level: u32,
+        /// Wie die Kachel heißt.
+        titel: String,
+        form: Stufe,
     }
 );
 
@@ -216,6 +232,8 @@ teil!(
         /// Nur bei Vorräten: Er füllt sich nicht von selbst, sondern aus diesem
         /// Vorrat, und beginnt leer (0.6.21).
         fuellt_aus: String,
+        /// Fertige Formen für alle, die einen Eintrag aus `bezug` haben (0.6.22).
+        formen: Vec<Formvorlage>,
     }
 );
 
@@ -268,10 +286,15 @@ impl Eintrag {
     /// Bliebe von „nur aus …“ nichts übrig, fällt die Wirkung ganz weg: Ohne
     /// Einschränkung hieße sie etwas anderes.
     pub(crate) fn ohne_fremde(&mut self, fremd: &dyn Fn(&str) -> bool) {
+        // Auch die Kennung in einer Formel oder einem Ziel verriete den Eintrag
+        // (0.6.22). Beim Leser zählte so ein Glied ohnehin nichts.
+        let nennt = |t: &str| fremd(t) || t.split_once(':').is_some_and(|(_, id)| fremd(id)) || t.rsplit_once(':').is_some_and(|(_, id)| fremd(id));
         let bleibt = |w: &mut Wirkung| {
             let vorher = w.nur.len();
             w.nur.retain(|n| !fremd(n));
-            (vorher == 0 || !w.nur.is_empty()) && !w.ziel.split_once(':').is_some_and(|(vor, id)| matches!(vor, "bringt" | "gibt" | "geuebt" | "wurf") && fremd(id))
+            let glieder = w.glieder.len();
+            w.glieder.retain(|g| !nennt(&g.von));
+            (vorher == 0 || !w.nur.is_empty()) && (glieder == 0 || !w.glieder.is_empty()) && ![&w.ziel, &w.je, &w.statt].into_iter().any(|t| nennt(t))
         };
         self.wirkungen.retain_mut(bleibt);
         for b in &mut self.bedingt {
@@ -280,6 +303,11 @@ impl Eintrag {
         self.bedingt.retain(|b| !b.wirkungen.is_empty());
         if fremd(&self.fuellt_aus) {
             self.fuellt_aus.clear();
+        }
+        self.formel.retain(|g| !nennt(&g.von));
+        if nennt(&self.tabelle_nach) {
+            self.tabelle_nach.clear();
+            self.tabelle.clear();
         }
     }
 
@@ -746,7 +774,7 @@ fn neue_hinweise(alt: &Regelwerk, neu: &Regelwerk, b: &Bogen) -> Vec<String> {
 
 /// Alles, was ein Bogen aus den Regeln nennt.
 fn nennt(b: &Bogen) -> BTreeSet<&str> {
-    let faehigkeiten = b.faehigkeiten.iter().chain(b.seiten.iter().flat_map(|s| &s.stufen).flat_map(|s| &s.faehigkeiten));
+    let faehigkeiten = b.faehigkeiten.iter().chain(b.seiten.iter().flat_map(|s| &s.stufen).flat_map(|s| &s.faehigkeiten)).chain(b.gegenstaende.iter().flat_map(|g| &g.faehigkeiten));
     b.wahl
         .iter()
         .map(|w| w.vorlage.as_str())
@@ -826,9 +854,29 @@ fn befunde(alt: &Regelwerk, neu: &Regelwerk, entwurf: &Entwurf, boegen: &[Bogen]
             if !crate::bogen::SCHUTZARTEN.contains(&s.art.as_str()) || s.name.trim().is_empty() || !matches!(s.bei.as_str(), "" | "schild") {
                 melde(e, true, format!("Der Schutz „{}“ ist unvollständig oder hat eine unbekannte Art.", s.name));
             }
+            if !s.auswahl.is_empty() {
+                let doppelt = s.auswahl.iter().enumerate().any(|(i, n)| n.trim().is_empty() || s.auswahl[..i].contains(n));
+                if doppelt || s.auswahl.len() < 2 || s.anzahl as usize > s.auswahl.len() || e.schutz.iter().filter(|x| !x.auswahl.is_empty() && x.ab_level == s.ab_level).count() > 1 {
+                    melde(e, true, format!("Die Auswahl „{}“ braucht mindestens zwei verschiedene Möglichkeiten und nicht weniger, als man sich aussuchen soll. Je Level darf es nur eine geben, mehrere Plätze stehen als „anzahl“.", s.name));
+                }
+            }
         }
         if let Some((_, w)) = e.kennzeichen.iter().find(|(_, w)| !KENNZEICHEN.contains(&w.as_str())) {
             melde(e, true, format!("Das Kennzeichen „{w}“ kennt die App nicht."));
+        }
+        for f in &e.formen {
+            if f.form.titel.trim().is_empty() || e.bezug.is_empty() {
+                melde(e, true, "Eine Form braucht einen Namen und unter „Gehört zu“, wer sie bekommt.".into());
+            }
+            for a in &f.form.wirkung {
+                if !neu.eintrag(&a.ziel).is_some_and(|x| matches!(x.liste.as_str(), "grundwert" | "wert" | "vorrat" | "probe")) || !crate::bogen::ABWEICHUNGSARTEN.contains(&a.art.as_str()) {
+                    melde(e, true, format!("Die Form „{}“ ändert „{}“, das geht nicht.", f.form.titel, a.ziel));
+                }
+            }
+            let vorraete = f.form.faehigkeiten.iter().flat_map(|x| &x.kosten).map(|k| &k.vorrat).chain(&f.form.nach_schlaf_voll);
+            for v in vorraete.filter(|v| neu.eintrag(v).is_none_or(|x| x.liste != "vorrat")) {
+                melde(e, true, format!("Die Form „{}“ nennt den Vorrat „{v}“, den es nicht gibt.", f.form.titel));
+            }
         }
         if !e.fuellt_aus.is_empty() && (e.liste != "vorrat" || e.fuellt_aus == e.id || neu.eintrag(&e.fuellt_aus).is_none_or(|v| v.liste != "vorrat")) {
             melde(e, true, "Er kann sich nur aus einem anderen Vorrat füllen.".into());

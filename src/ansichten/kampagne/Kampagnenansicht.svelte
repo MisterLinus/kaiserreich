@@ -9,10 +9,13 @@
   import { wartende } from "../../lib/unterschriften";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { nameVon } from "../../lib/regelwerk";
+  import { neues, type Teil } from "../../lib/neues.svelte";
   import { seitenblick } from "../../lib/seitenblick.svelte";
   import { QUESTARTEN, QUESTSTAENDE, nachStand, sitzungsname, tag } from "../../lib/sitzungen";
   import Ablage from "./Ablage.svelte";
   import Kartenansicht from "./Kartenansicht.svelte";
+  import Kartenvorschau from "./Kartenvorschau.svelte";
+  import Neublock from "./Neublock.svelte";
   import Startansicht from "./Startansicht.svelte";
   import Unterschriftenraum from "./Unterschriftenraum.svelte";
   import Werkzeugansicht from "./Werkzeugansicht.svelte";
@@ -84,6 +87,26 @@
   const hier = $derived(reiter.some((r) => r.id === gewaehlt) ? gewaehlt : "");
   /** Auf der Szene stehen Titel und Zeilen im Bild, der Kopf darüber fällt weg (0.6.17). */
   const inSzene = $derived(!!start?.bild && !hier && (!ort || !!k.werkzeuge?.some((w) => w.art === "sternkarte" && ort === `werkzeug:${w.id}`)) && !!bild(start.bild));
+  // Neues seit dem letzten Besuch (0.6.23). Quests und Zusammenfassungen stehen
+  // auf ihrer Seite ganz da und gelten dort als gesehen, eine Datei erst, wenn
+  // sie geöffnet wird. Bis man weitergeht, bleibt „neu“ dabei stehen.
+  const neu = $derived(neues.in(k));
+  const zahlNeu = (teil: string) => neu.filter((n) => n.teil === teil).length;
+  let eben = $state.raw<string[]>([]);
+  $effect(() => {
+    void hier;
+    return () => (eben = []);
+  });
+  $effect(() => {
+    const da = hier === "quests" || hier === "sitzungen" ? neu.filter((n) => n.teil === hier) : [];
+    if (da.length) untrack(() => {
+      eben = [...eben, ...da.map((n) => n.schluessel)];
+      neues.gesehen(k.id, da);
+    });
+  });
+  const oeffneTeil = (teil: Teil) => geh(teil);
+  const neueDateien = $derived(neu.filter((n) => n.teil === "dateien").map((n) => n.schluessel.slice("dateien:".length)));
+  const dateiGesehen = (id: string) => neues.gesehen(k.id, neu.filter((n) => n.schluessel === `dateien:${id}`));
   function gehe(art: string) {
     if (art !== "bogen") return geh(art);
     const meiner = k.plaetze.find((p) => p.mein)?.person?.bogen;
@@ -158,7 +181,7 @@
   <ul class="quests">
     {#each nachStand(k.quests ?? []) as q (q.id)}
       <li class={q.stand}>
-        <header><h4>{q.titel || "Ohne Titel"}</h4><span class="leise">{nameAus(QUESTARTEN, q.art)} · {nameAus(QUESTSTAENDE, q.stand)}</span>{#if q.artikel}<Knopf art="still" onclick={() => seitenblick.zeige(q.artikel)}>Im Wiki lesen</Knopf>{/if}</header>
+        <header><h4>{q.titel || "Ohne Titel"}{#if eben.includes(`quests:${q.id}`)} <span class="neu">neu</span>{/if}</h4><span class="leise">{nameAus(QUESTARTEN, q.art)} · {nameAus(QUESTSTAENDE, q.stand)}</span>{#if q.artikel}<Knopf art="still" onclick={() => seitenblick.zeige(q.artikel)}>Im Wiki lesen</Knopf>{/if}</header>
         {#if q.text}<Langtext fest text={q.text} beschriftung={q.titel} onfertig={fertig} />{/if}
         {#if q.auftrag}<p><strong>Auftraggeber:</strong> {q.auftrag}</p>{/if}
         {#if q.belohnung}<p><strong>Belohnung:</strong> {q.belohnung}</p>{/if}
@@ -170,24 +193,27 @@
 
 <Kampagnenrahmen id={k.id} aussehen={k.aussehen} name={k.name} unterzeile={start?.zeilen ? "" : k.kurz} zeilen={start?.zeilen} ohnerahmen={!!start} ohnekopf={inSzene} onbanner={start || hier ? () => geh("") : undefined} marke={k.stand === "laeuft" ? "" : standname(k.stand)}>
   {#if reiter.length > 1 && (!start || hier)}
-    <div class="reiter" role="group" aria-label="Teile der Kampagne">{#each reiter as r (r.id)}<button type="button" aria-pressed={hier === r.id} onclick={() => geh(r.id)}>{r.titel}</button>{/each}</div>
+    <div class="reiter" role="group" aria-label="Teile der Kampagne">{#each reiter as r (r.id)}<button type="button" aria-pressed={hier === r.id} onclick={() => geh(r.id)}>{r.titel}{#if zahlNeu(r.id)} <span class="neu" title="Neu für dich">{zahlNeu(r.id)}</span>{/if}</button>{/each}</div>
   {/if}
+  {#if !hier && !ort}<Neublock kampagne={k.id} liste={neu} onoeffne={oeffneTeil} />{/if}
   {#if hier === "karte"}<Kartenansicht kampagne={k.id} karte={k.karten![0]} />
   {:else if hier === "quests"}{@render quests()}
   {:else if hier === "sitzungen"}
     {#each k.sitzungen ?? [] as s (s.id)}
-      <section class="block"><h3>{sitzungsname(s)}</h3><p class="leise">{[tag(s.datum), s.kapitel, [s.welt_von, s.welt_bis].filter(Boolean).join(" bis ")].filter(Boolean).join(" · ")}</p><Langtext fest text={s.text} beschriftung={sitzungsname(s)} onfertig={fertig} /></section>
+      <section class="block"><h3>{sitzungsname(s)}{#if eben.includes(`sitzungen:${s.id}`)} <span class="neu">neu</span>{/if}</h3><p class="leise">{[tag(s.datum), s.kapitel, [s.welt_von, s.welt_bis].filter(Boolean).join(" bis ")].filter(Boolean).join(" · ")}</p><Langtext fest text={s.text} beschriftung={sitzungsname(s)} onfertig={fertig} /></section>
     {/each}
   {:else if hier === "werkzeuge"}
     {#each k.werkzeuge ?? [] as w (w.id)}<section class="block"><Werkzeugansicht kampagne={k.id} werkzeug={w} /></section>{/each}
-  {:else if hier === "dateien"}<Ablage id={k.id} dateien={k.ablage ?? []} />
+  {:else if hier === "dateien"}<Ablage id={k.id} dateien={k.ablage ?? []} ordner={k.dateiordner ?? []} neu={neueDateien} ongesehen={dateiGesehen} />
   {:else if hier === "blogs"}<Blogliste kampagne={k.id} blogs={k.blogs ?? []} eigen={eigen && dabei} />
   {:else if hier === "unterschriften"}{@render raum()}
   {:else if hier === "auftrag"}{#each auftraege as a (a.id)}<section class="block"><h3>{a.titel}</h3><Langtext fest text={a.text} beschriftung={a.titel} onfertig={fertig} /></section>{/each}
   {:else if start}
-    <Startansicht id={k.id} name={k.name} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} {blattsatz} unterschriften={raum} unten={bloecke} bind:ort={() => ort, (o) => geh("", o)} />
-  {:else}{@render bloecke()}{/if}
+    <Startansicht id={k.id} name={k.name} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} ondatei={dateiGesehen} {blattsatz} unterschriften={raum} karte={vorschau} unten={bloecke} bind:ort={() => ort, (o) => geh("", o)} />
+  {:else}{@render vorschau()}{@render bloecke()}{/if}
 </Kampagnenrahmen>
+
+{#snippet vorschau()}{#if k.karten?.length && !k.ohne_kartenvorschau}<Kartenvorschau kampagne={k.id} karte={k.karten[0]} onoeffne={() => geh("karte")} />{/if}{/snippet}
 
 {#snippet raum()}<Unterschriftenraum sicht={k} abgaben={eigene.abgaben} vorlagen={eigene.antraege} eigen={eigen && dabei} onneu={ladeEigene} />{/snippet}
 
@@ -209,7 +235,7 @@
     <section class="block"><h3>Mitspieler</h3>{@render plaetze()}</section>
   {/if}
   {#if start && reiter.length > 1}
-    <section class="block"><h3>Außerdem</h3><div class="reiter">{#each reiter.slice(1) as r (r.id)}<button type="button" onclick={() => geh(r.id)}>{r.titel}</button>{/each}</div></section>
+    <section class="block"><h3>Außerdem</h3><div class="reiter">{#each reiter.slice(1) as r (r.id)}<button type="button" onclick={() => geh(r.id)}>{r.titel}{#if zahlNeu(r.id)} <span class="neu" title="Neu für dich">{zahlNeu(r.id)}</span>{/if}</button>{/each}</div></section>
   {/if}
 {/snippet}
 
@@ -229,6 +255,13 @@
     font: inherit;
     font-weight: 600;
     cursor: pointer;
+  }
+  .neu {
+    padding: 0 var(--abstand-2);
+    border: var(--rahmen) solid var(--k-ton);
+    border-radius: 999px;
+    font-size: 0.8em;
+    font-weight: 600;
   }
   .reiter button[aria-pressed="true"] {
     background: color-mix(in oklab, var(--k-ton) 24%, var(--flaeche-1));

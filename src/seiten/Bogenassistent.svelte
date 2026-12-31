@@ -12,6 +12,7 @@
   import Freiwahl from "../ansichten/bogen/Freiwahl.svelte";
   import Punktezeile from "../ansichten/bogen/Punktezeile.svelte";
   import Schreibfeld from "../ansichten/bogen/Schreibfeld.svelte";
+  import Schutzwahl from "../ansichten/bogen/Schutzwahl.svelte";
   import Wahlliste from "../ansichten/bogen/Wahlliste.svelte";
   import Zauberliste from "../ansichten/bogen/Zauberliste.svelte";
   import Auswahl from "../design/Auswahl.svelte";
@@ -67,7 +68,7 @@
   const mehrere = (art: string) => (e: Regeleintrag) => void blatt.aendere((x) => schalteWahl(x, art, e.id), `„${e.name}“ geändert`);
   const trage = (art: string) => (e: Regeleintrag) => {
     const weg = b && ausruestung(b, art)?.vorlage === e.id;
-    void blatt.aendere((x) => setzeAusruestung(x, art, weg ? null : e.id, e.name), weg ? `„${e.name}“ abgelegt` : `„${e.name}“ angelegt`);
+    void blatt.aendere((x) => setzeAusruestung(x, art, weg ? null : e.id, e.name, e), weg ? `„${e.name}“ abgelegt` : `„${e.name}“ angelegt`);
   };
 
   // Geübte Waffen gibt es nur so viele, wie die Regeln erlauben (0.6.4). Bei
@@ -199,6 +200,7 @@
         {#if schritt === "volk"}
           {#if kampagne?.nurVoelker}<p class="leise">In „{kampagne.name}“ sind nicht alle Völker erlaubt. Hier stehen die erlaubten{gewaehlt(b, "volk").some((v) => !kampagne.voelker.includes(v)) ? " und das, was du schon gewählt hast" : ""}.</p>{/if}
           <Wahlliste titel="Völker" eintraege={eintraege("volk")} gewaehlt={gewaehlt(b, "volk")} onwahl={eines("volk")} kurz={(e) => startzeile(e, buch.finde)} leer="Fahr mit der Maus über ein Volk, um es kennenzulernen. Ein Klick wählt es, umentscheiden kannst du dich immer." />
+          {#each blatt.rechnung?.schutzwahlen ?? [] as w (w.aus)}<Schutzwahl {blatt} wahl={w} />{/each}
           <p class="leise klein">Die Zahlen sind die Startwerte. Was ein Volk nicht nennt, beginnt beim üblichen Wert.</p>
         {:else if schritt === "klasse"}
           <Klassenwahl klassen={eintraege("klasse")} unterklassen={klasse ? eintraege("unterklasse").filter((e) => e.bezug?.includes(klasse) && (gewaehlt(b, "unterklasse").includes(e.id) || vertraegtSich(b, e, buch.finde))) : []} klasse={klasse ? buch.finde(klasse) : undefined} unterklasse={buch.finde(gewaehlt(b, "unterklasse")[0] ?? "")} onklasse={waehleKlasse} onunterklasse={waehleUnterklasse} />

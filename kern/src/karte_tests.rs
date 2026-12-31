@@ -155,3 +155,13 @@ fn ein_ring_braucht_drei_punkte_auf_dem_bild() {
     assert!(ring(&[(0.0, 0.0), (1.0, 1.0), (101.0, 2.0)]).is_none());
     assert!(ring(&[(0.0, 0.0), (1.0, 1.0), (f64::NAN, 2.0)]).is_none());
 }
+
+/// Der Schalter für die Karte in klein (0.6.22) kommt bei den Spielern an.
+#[test]
+fn die_abgeschaltete_vorschau_reist_mit() {
+    let (mut k, b) = welt();
+    assert!(!k.text().contains("kartenvorschau") && !schick(&k, &b, KONTO, &|_| true).1.contains("kartenvorschau"));
+    k.ohne_kartenvorschau = true;
+    let s = schick(&k, &b, KONTO, &|_| true).0;
+    assert!(s.ohne_kartenvorschau && s.karten.len() == 1);
+}

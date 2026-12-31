@@ -8,6 +8,8 @@ export interface Schritt {
   name: string;
   zurueck: () => Promise<unknown>;
   wieder: () => Promise<unknown>;
+  /** Fragt vor dem Zurücknehmen nach (0.6.23). Bei „Nein“ bleibt alles, auch der Schritt. */
+  fragt?: () => Promise<boolean>;
 }
 
 /** So viele Schritte lassen sich zurücknehmen. */
@@ -44,9 +46,10 @@ export class Verlauf {
     const schritt = this.naechsterZurueck;
     if (!schritt || this.arbeitet) return null;
     this.arbeitet = true;
-    this.getan = this.getan.slice(0, -1);
     const neu = this.#neu;
     try {
+      if (schritt.fragt && !(await schritt.fragt())) return null;
+      this.getan = this.getan.filter((s) => s !== schritt);
       await schritt.zurueck();
       if (neu !== this.#neu) return null;
       this.zurueckgenommen = [...this.zurueckgenommen, schritt];

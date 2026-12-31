@@ -118,8 +118,3 @@ export function fraktionsverlauf(k: Kampagne, id: string): Verlaufsgruppe[] {
 }
 
 export const groesse = (n: number | undefined) => ((n ?? 0) >= 1_000_000 ? `${((n ?? 0) / 1_000_000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round((n ?? 0) / 1000)).toLocaleString("de-DE")} KB`);
-/** Nach Ordnern, die ohne Ordner zuerst. */
-export function nachOrdnern<A extends { ordner?: string }>(dateien: A[]): { ordner: string; dateien: A[] }[] {
-  const namen = [...new Set(dateien.map((d) => d.ordner ?? ""))].sort((a, b) => a.localeCompare(b, "de"));
-  return namen.map((ordner) => ({ ordner, dateien: dateien.filter((d) => (d.ordner ?? "") === ordner) }));
-}

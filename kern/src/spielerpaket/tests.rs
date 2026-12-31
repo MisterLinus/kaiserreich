@@ -1001,3 +1001,54 @@ fn geteilte_ordner_reisen_nur_zu_den_gewaehlten_und_ohne_geheimes() {
     // Entzogen: Die Datei fehlt im Paket ganz.
     assert!(!setze(vec![ordner("Mein Zirkelplan", &["bildort01"], None)]).contains("reiseziele"));
 }
+
+/// 0.6.24: Spiele und Ranglisten liegen verschlossen bei und kennen nur, was
+/// alle sehen dürfen.
+#[test]
+fn die_spiele_im_paket_kennen_nichts_geheimes() {
+    let w = welt();
+    let heute = "2027-01-15";
+    w.daten.bereite_raetsel(heute).unwrap();
+    let paket = w.daten.erstelle_spielerpaket(&w.konto, &w._tmp.path().join("Pakete"), false, JETZT).unwrap();
+    let eintraege = auspacken(&w, &paket.datei);
+    let (_, bytes) = eintraege.iter().find(|(n, _)| n.ends_with(crate::spiele::SPIELERDATEI)).expect("die Spiele liegen bei");
+    assert!(!eintraege.iter().any(|(n, _)| n.ends_with(crate::spiele::PLANDATEI)));
+    let ort = tempfile::tempdir().unwrap();
+    let mut beim_spieler = w.daten.arbeitsbereich(w.bereich.angaben.id.als_str()).unwrap();
+    beim_spieler.ordner = ort.path().to_path_buf();
+    fs::write(ort.path().join(crate::spiele::SPIELERDATEI), bytes).unwrap();
+    let f = beim_spieler.spielefassung().unwrap();
+    let mut v = Verzeichnis::neu(w.bereich.artikel_ordner());
+    v.aktualisiere().unwrap();
+    let offen = v.fuer(&crate::sicht::Betrachter::Zuschauer);
+    let genannt: Vec<_> = f.artikel.values().flat_map(|u| u.values()).flatten().collect();
+    assert!(!genannt.is_empty() && genannt.iter().all(|k| offen.finde_str(k).is_some()));
+    let geheim: Vec<_> = v.eintraege().filter(|e| offen.finde(&e.kennung).is_none()).collect();
+    assert!(!geheim.is_empty());
+    let text = serde_json::to_string(&f).unwrap();
+    assert!(geheim.iter().all(|e| !text.contains(&format!("\"{}\"", e.kennung.als_str()))));
+
+    // Beim Spieler fehlt alles Geheime schon in den Dateien. Länge, Erwähnungen,
+    // Jahre und Bilder kommen dort genauso heraus: Kein Wert zählt Geheimes mit.
+    let spieler = Datenordner::neu(w._tmp.path().join("Spieler"));
+    spieler.lies_spielerpaket_ein(&paket.datei, Some(&w.startkennwort), JETZT + 10).unwrap();
+    let seins = spieler.arbeitsbereiche().unwrap().remove(0).ergebnis.unwrap();
+    let mut dort = Verzeichnis::neu(seins.artikel_ordner());
+    dort.aktualisiere().unwrap();
+    let stoff = |v: &Verzeichnis, offen: &Verzeichnis, b: &Arbeitsbereich| {
+        let (aufbau, medien) = (b.aufbau().unwrap(), b.medien_ordner());
+        crate::spiele::stoff(&crate::wiki::Wiki::neu(v, &aufbau, &medien), offen, &aufbau)
+    };
+    let (hier, bei_ihm) = (stoff(&v, &offen, &w.bereich), stoff(&dort, &dort.fuer(&crate::sicht::Betrachter::Zuschauer), &seins));
+    assert!(hier.values().any(|s| s.woerter > 0) && hier.values().any(|s| s.erwaehnungen > 0));
+    for (k, s) in &hier {
+        assert_eq!(bei_ihm.get(k), Some(s), "{k}");
+    }
+
+    // Ohne das Spiel liegt nichts bei.
+    let mut e = w.bereich.angaben.einstellungen.clone();
+    e.wiki.raetsel = false;
+    w.daten.aendere_arbeitsbereich(w.bereich.angaben.id.als_str(), "Testwelt", Art::Welt, e).unwrap();
+    let paket = w.daten.erstelle_spielerpaket(&w.konto, &w._tmp.path().join("Pakete"), false, JETZT + 60).unwrap();
+    assert!(!auspacken(&w, &paket.datei).iter().any(|(n, _)| n.ends_with(".dat")));
+}

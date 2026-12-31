@@ -12,6 +12,8 @@ use kaiserreich_kern::Fehler;
 use kaiserreich_kern::datenordner::{Arbeitsbereich, Datenordner};
 use kaiserreich_kern::raetsel::{self, ARTEN, Einlesebericht, Ergebnisbrief, Fassung, Raetselansicht, Raetselart, Raetseljahr, Spielstand, Tippdatei, Tippstand, Vorschlag};
 use kaiserreich_kern::sicht::Betrachter;
+use kaiserreich_kern::kaiserleliste::{Ergebnisliste, Zeile};
+use kaiserreich_kern::spiele::stand::{self, SPIELARTEN};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
@@ -32,11 +34,11 @@ pub(crate) struct Raetselseite {
     raetsel: Option<Vec<Raetselansicht>>,
 }
 
-fn heute() -> String {
+pub(crate) fn heute() -> String {
     raetsel::heute(kaiserreich_kern::nutzung::jetzt())
 }
 
-fn konto(zustand: &Zustand) -> Result<String, Fehler> {
+pub(crate) fn konto(zustand: &Zustand) -> Result<String, Fehler> {
     if let Some(konto) = wer(zustand) {
         return Ok(konto);
     }
@@ -50,7 +52,7 @@ fn spielt_ohne_anmeldung(daten: &Datenordner) -> bool {
 
 /// Ein Spieler hat seine Fassung aus dem Abgleich. Die Spielleitung nimmt
 /// die bereitgelegte; mit `frisch` wird der Plan vorher gepflegt.
-fn fassung(zustand: &Zustand, daten: &Datenordner, id: &str, frisch: bool) -> Result<Option<Fassung>, Fehler> {
+pub(crate) fn fassung(zustand: &Zustand, daten: &Datenordner, id: &str, frisch: bool) -> Result<Option<Fassung>, Fehler> {
     let bereich: Arbeitsbereich = daten.arbeitsbereich(id)?;
     if !bereich.angaben.einstellungen.wiki.raetsel {
         return Ok(None);
@@ -234,25 +236,25 @@ pub(crate) async fn raetsel_tipps_einlesen(app: AppHandle, zustand: State<'_, Zu
 // ---------- Ergebnisse über den Dienst ----------
 
 /// So viele Tage nimmt der Dienst nachträglich an.
-const NACHFRIST: i64 = 7;
+pub(crate) const NACHFRIST: i64 = 7;
 /// So weit blickt ein neues Gerät zurück.
-const RUECKBLICK: i64 = 364;
+pub(crate) const RUECKBLICK: i64 = 364;
 /// So viele Rätsel stehen in einer Anfrage.
 const JE_ANFRAGE: usize = 100;
 
 #[derive(Debug, Deserialize)]
-struct Eigenes {
-    daten: String,
+pub(crate) struct Eigenes {
+    pub(crate) daten: String,
     #[serde(default)]
-    fertig: bool,
+    pub(crate) fertig: bool,
 }
 
 #[derive(Debug, Deserialize)]
-struct Auskunft {
-    fach: String,
-    tag: String,
-    eigenes: Option<Eigenes>,
-    andere: Option<BTreeMap<String, String>>,
+pub(crate) struct Auskunft {
+    pub(crate) fach: String,
+    pub(crate) tag: String,
+    pub(crate) eigenes: Option<Eigenes>,
+    pub(crate) andere: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -272,7 +274,7 @@ pub(crate) struct Mitspieler {
 /// Wer ein Rätsel von heute beendet hat, außer einem selbst.
 pub(crate) type Mitspielende = BTreeMap<Raetselart, Vec<Mitspieler>>;
 
-fn frage(weg: &Weg, fragen: Vec<serde_json::Value>) -> Result<Vec<Auskunft>, Fehler> {
+pub(crate) fn frage(weg: &Weg, fragen: Vec<serde_json::Value>) -> Result<Vec<Auskunft>, Fehler> {
     let mut aus = Vec::new();
     for teil in fragen.chunks(JE_ANFRAGE) {
         let koerper = Some(json!({ "fragen": teil }));
@@ -346,7 +348,7 @@ fn uebernimm(stand: &mut Spielstand, bereich: &str, f: &Fassung, arten: &BTreeMa
 }
 
 /// Wie der angemeldete Mensch in den Ergebnissen heißt.
-fn anzeigename(zustand: &Zustand) -> String {
+pub(crate) fn anzeigename(zustand: &Zustand) -> String {
     match sperre(&zustand.spieler).as_ref() {
         Some(s) if s.anzeigename.trim().is_empty() => s.name.clone(),
         Some(s) => s.anzeigename.clone(),
@@ -439,10 +441,13 @@ pub(crate) fn jahreswerte(daten: &Datenordner, fern: &Fern, anmeldung: &str, jah
     Ok(aus)
 }
 
-/// Hebt die Ergebnisse vergangener Tage im Datenordner auf, für eine spätere
-/// Rangliste (0.6.13). Nur wer, wann, ob gelöst und in wie vielen Zügen: Was
-/// jemand getippt hat und die Lösung stehen nicht darin, und angezeigt wird
-/// nichts. Der heutige Tag bleibt draußen, auch die Spielleitung spielt mit.
+/// Öffnet ein Ergebnis: gelöst und Züge, bei den Spielen seit 0.6.24 die Punkte.
+type Leser<'a> = Box<dyn Fn(&str, &str) -> Option<(bool, u32)> + 'a>;
+
+/// Hebt die Ergebnisse vergangener Tage im Datenordner auf (0.6.13), für die
+/// Ranglisten (0.6.24). Nur wer, wann, ob gelöst und mit wie vielen Zügen oder
+/// Punkten: Was jemand getippt hat und die Lösung stehen nicht darin. Der
+/// heutige Tag bleibt draußen, auch die Spielleitung spielt mit.
 pub(crate) fn hebe_ergebnisse_auf(zustand: &Zustand) -> Result<usize, Fehler> {
     let daten = crate::dienstbefehle::als_spielleitung(zustand)?;
     let Some(zugang) = daten.dienstzugang()? else { return Ok(0) };
@@ -451,36 +456,67 @@ pub(crate) fn hebe_ergebnisse_auf(zustand: &Zustand) -> Result<usize, Fehler> {
     if da.bis == heute {
         return Ok(0);
     }
-    let bereiche: Vec<(String, Fassung)> =
-        daten.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()).filter_map(|b| Some((b.angaben.id.to_string(), daten.bereitgelegte_raetsel(&b)?))).collect();
-    let faecher: Vec<String> = bereiche.iter().flat_map(|(id, _)| ARTEN.map(|a| raetsel::fach(id, a))).collect();
-    if faecher.is_empty() {
-        return Ok(0);
-    }
-    let mut neu = da.clone();
-    let fern = Fern::neu(&zugang.adresse);
-    // Beim ersten Mal auch das vorige Jahr, danach reicht es am Jahreswechsel.
-    let jahr: i32 = heute.get(..4).and_then(|j| j.parse().ok()).unwrap_or(0);
-    for j in [jahr - 1, jahr].into_iter().filter(|j| da.bis.is_empty() || da.bis.get(..4).is_none_or(|b| b <= j.to_string().as_str())) {
-        let (s, t) = fern.rufe_roh("POST", "/admin/raetsel/jahr", format!("Bearer {}", zugang.schluessel), Some(json!({ "faecher": faecher, "jahr": j.to_string() })))?;
-        let antwort: Jahresantwort = lies(s, &t)?;
-        for (id, f) in &bereiche {
-            for art in ARTEN {
-                for (tag, konten) in antwort.faecher.get(&raetsel::fach(id, art)).into_iter().flatten().filter(|(tag, _)| **tag < heute) {
-                    for (konto, d) in konten {
-                        if let Some(b) = f.oeffne_ergebnis(id, tag, art, d) {
-                            neu.lege(id, art.wort(), tag, konto, b.geloest, b.tipps.len() as u32);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    neu.bis = heute;
+    let Some(neu) = hole_ergebnisse(&daten, &Fern::neu(&zugang.adresse), &format!("Bearer {}", zugang.schluessel), &da, &heute)? else { return Ok(0) };
     let dazu = neu.zeilen.len() - da.zeilen.len();
     let _schreiben = sperre(&zustand.schreibsperre);
     daten.speichere_kaiserle_ergebnisse(&neu)?;
     Ok(dazu)
+}
+
+/// Aus welchen Jahren noch etwas fehlen kann: beim ersten Mal auch aus dem
+/// vorigen, danach nur, solange dort noch etwas nachkommen konnte (0.6.24),
+/// also bis eine Woche nach dem Jahreswechsel.
+fn offene_jahre(bis: &str, heute: &str) -> Vec<String> {
+    let jahr = |t: &str| t.get(..4).and_then(|j| j.parse::<i32>().ok());
+    let dieses = jahr(heute).unwrap_or(0);
+    let seit = jahr(&raetsel::tag_plus(bis, -NACHFRIST - 1)).unwrap_or(0);
+    [dieses - 1, dieses].into_iter().filter(|j| *j >= seit).map(|j| j.to_string()).collect()
+}
+
+pub(crate) fn hole_ergebnisse(daten: &Datenordner, fern: &Fern, anmeldung: &str, da: &Ergebnisliste, heute: &str) -> Result<Option<Ergebnisliste>, Fehler> {
+    let bereiche: Vec<_> = daten
+        .arbeitsbereiche()?
+        .into_iter()
+        .filter_map(|e| e.ergebnis.ok())
+        .map(|b| (b.angaben.id.to_string(), daten.bereitgelegte_raetsel(&b), daten.bereitgelegte_spiele(&b)))
+        .collect();
+    // Fach, Arbeitsbereich, Art.
+    let mut quellen: Vec<(String, &str, &str, Leser)> = Vec::new();
+    for (id, kaiserle, spiele) in &bereiche {
+        if let Some(f) = kaiserle {
+            for art in ARTEN {
+                let oeffne: Leser = Box::new(move |tag, d| f.oeffne_ergebnis(id, tag, art, d).map(|b| (b.geloest, b.tipps.len() as u32)));
+                quellen.push((raetsel::fach(id, art), id, art.wort(), oeffne));
+            }
+        }
+        if let Some(f) = spiele {
+            for art in SPIELARTEN {
+                let oeffne: Leser = Box::new(move |tag, d| f.oeffne_brief(id, tag, art, d).map(|b| (b.spiel.geloest, b.spiel.punkte)));
+                quellen.push((stand::fach(id, art), id, art.wort(), oeffne));
+            }
+        }
+    }
+    if quellen.is_empty() {
+        return Ok(None);
+    }
+    let faecher: Vec<&String> = quellen.iter().map(|q| &q.0).collect();
+    let mut neu = da.clone();
+    for j in offene_jahre(&da.bis, heute) {
+        let (s, t) = fern.rufe_roh("POST", "/admin/raetsel/jahr", anmeldung.to_string(), Some(json!({ "faecher": faecher, "jahr": j })))?;
+        let antwort: Jahresantwort = lies(s, &t)?;
+        let mut zeilen = Vec::new();
+        for (fach, id, art, oeffne) in &quellen {
+            for (tag, konten) in antwort.faecher.get(fach).into_iter().flatten().filter(|(tag, _)| tag.as_str() < heute) {
+                zeilen.extend(konten.iter().filter_map(|(konto, d)| {
+                    let (geloest, zuege) = oeffne(tag, d)?;
+                    Some(Zeile { bereich: id.to_string(), art: art.to_string(), tag: tag.clone(), konto: konto.clone(), geloest, zuege })
+                }));
+            }
+        }
+        neu.lege_dazu(zeilen);
+    }
+    neu.bis = heute.into();
+    Ok(Some(neu))
 }
 
 #[cfg(test)]

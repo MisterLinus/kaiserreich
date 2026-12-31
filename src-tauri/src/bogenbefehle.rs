@@ -4,12 +4,14 @@
 //! Gerechnet, geprüft und vereint wird im Kern (`kern/src/bogen.rs`,
 //! `rechner.rs`, `bogenpruefung.rs`, `bogenverlauf.rs`).
 
-use kaiserreich_kern::altbogen::{self, Vorschau};
+use kaiserreich_kern::altbogen::abgleich::{self, Abgleich, Auswahl};
+use kaiserreich_kern::altbogen::{self, Altvorteil, Vorschau};
 use kaiserreich_kern::bogen::{Bogen, Bogenordner, Schreiber};
 use kaiserreich_kern::bogenreise;
 use kaiserreich_kern::bogenpruefung::{self, Bericht};
 use kaiserreich_kern::bogenverlauf::Aenderung;
 use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::kacheldatei::{self, Kachelvorschau};
 use kaiserreich_kern::kampf::{self, Aufstiegsangebot, Kampf};
 use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::sicht::Betrachter;
@@ -495,22 +497,96 @@ pub(crate) async fn bogen_bei_level(app: AppHandle, bogen: Bogen, level: u32, vo
 /// Fragt nach einer Excel-Datei und zeigt, was ankäme. Geschrieben wird nichts.
 #[tauri::command]
 pub(crate) async fn bogen_alten_lesen(app: AppHandle) -> Result<Option<Vorschau>, Fehler> {
-    nebenher(app, |app, z| {
-        let r = regeln(z)?;
-        let wahl = app.dialog().file().set_title("Alten Charakterbogen auswählen").add_filter("Excel-Datei", &["xlsx"]).blocking_pick_file();
-        let Some(pfad) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
-        if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > altbogen::GROESSTE_DATEI) {
-            return Err(Fehler::Regelwerk { grund: "Die Datei ist zu groß (mehr als 60 MB).".into() });
-        }
-        let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        altbogen::lies(&r, &ablage::lies_bytes(&pfad)?, &name).map(Some)
+    nebenher(app, |app, z| lies_excel(app, &regeln(z)?)).await
+}
+
+/// Fragt nach einer Excel-Datei. Sie wird nur gelesen.
+fn lies_excel(app: &AppHandle, r: &Regelwerk) -> Result<Option<Vorschau>, Fehler> {
+    let wahl = app.dialog().file().set_title("Alten Charakterbogen auswählen").add_filter("Excel-Datei", &["xlsx"]).blocking_pick_file();
+    let Some(pfad) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
+    if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > altbogen::GROESSTE_DATEI) {
+        return Err(Fehler::Regelwerk { grund: "Die Datei ist zu groß (mehr als 60 MB).".into() });
+    }
+    let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    altbogen::lies(r, &ablage::lies_bytes(&pfad)?, &name).map(Some)
+}
+
+/// Stellt eine Excel-Datei neben einen vorhandenen Bogen (0.6.22).
+/// Geschrieben wird nichts.
+#[tauri::command]
+pub(crate) async fn bogen_excel_vergleichen(app: AppHandle, id: String) -> Result<Option<Abgleich>, Fehler> {
+    nebenher(app, move |app, z| {
+        let da = platz(z)?.lies(&kennung(&id)?)?;
+        let r = regeln_fuer(z, &da)?;
+        Ok(lies_excel(app, &r)?.map(|v| abgleich::vergleiche(&r, &da, &v)))
     })
     .await
+}
+
+/// Was beim Auffrischen aus Excel gewählt wurde.
+#[derive(serde::Deserialize)]
+pub(crate) struct Excelwahl {
+    gelesen: Bogen,
+    vorteile: Vec<Altvorteil>,
+    auswahl: Auswahl,
+    /// Steht im Namen der Kopie.
+    tag: String,
+}
+
+/// Legt erst eine Kopie des Bogens in den Baukasten und liefert dann den
+/// aufgefrischten Bogen. Gespeichert wird er auf dem gewöhnlichen Weg, damit
+/// er sich zurücknehmen lässt.
+fn frische_auf(zustand: &Zustand, bogen: &Bogen, w: &Excelwahl) -> Result<Bogen, Fehler> {
+    let r = regeln_fuer(zustand, bogen)?;
+    let id = bogen.id.clone();
+    let neu = abgleich::uebernimm(&r, bogen, &w.gelesen, &w.vorteile, &w.auswahl);
+    schreibend(zustand, |p, s| {
+        let da = p.lies(&id)?;
+        let name = format!("{} (vor dem Auffrischen aus Excel, {})", if da.name.trim().is_empty() { "Charakter" } else { da.name.trim() }, w.tag);
+        let besitzer = p.wer().to_string();
+        p.ordner.kopiere_mit(&id, &name, s, |b| Bogen { besitzer, art: "baukasten".into(), kampagnen: Vec::new(), zustand: String::new(), blume: false, ..b })
+    })?;
+    Ok(neu)
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_excel_auffrischen(app: AppHandle, bogen: Bogen, wahl: Excelwahl) -> Result<Bogen, Fehler> {
+    aendernd(app, move |_, z| frische_auf(z, &bogen, &wahl)).await
 }
 
 #[tauri::command]
 pub(crate) async fn bogen_alten_anlegen(app: AppHandle, bogen: Bogen) -> Result<Offen, Fehler> {
     aendernd(app, move |_, z| lege_alten_an(z, bogen)).await
+}
+
+/// Fragt nach einer Datei mit Kacheln und zeigt, was dazukäme (0.6.22).
+/// Geschrieben wird nichts.
+#[tauri::command]
+pub(crate) async fn bogen_kacheln_lesen(app: AppHandle, id: String) -> Result<Option<Kachelvorschau>, Fehler> {
+    nebenher(app, move |app, z| {
+        let r = regeln_fuer(z, &platz(z)?.lies(&kennung(&id)?)?)?;
+        let wahl = app.dialog().file().set_title("Kacheln einlesen").add_filter("Kacheln (.json)", &["json"]).blocking_pick_file();
+        let Some(pfad) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
+        if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > kacheldatei::GROESSTE) {
+            return Err(Fehler::Regelwerk { grund: "Die Datei ist zu groß (mehr als 4 MB).".into() });
+        }
+        let name = pfad.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        kacheldatei::lies(&r, &ablage::lies_bytes(&pfad)?, &name).map(Some)
+    })
+    .await
+}
+
+/// Sichert Kacheln eines Bogens als Datei (0.6.22). Liefert, wohin.
+#[tauri::command]
+pub(crate) async fn bogen_kacheln_sichern(app: AppHandle, id: String, seiten: Vec<String>) -> Result<Option<String>, Fehler> {
+    nebenher(app, move |app, z| {
+        let text = kacheldatei::schreibe(&platz(z)?.lies(&kennung(&id)?)?, &seiten)?;
+        let wahl = app.dialog().file().set_title("Kacheln sichern").set_file_name("Kacheln.json").add_filter("Kacheln (.json)", &["json"]).blocking_save_file();
+        let Some(ziel) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(None) };
+        ablage::schreibe_atomar(&ziel, text.as_bytes())?;
+        Ok(Some(ziel.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 /// Fragt nach einem Bild. `None`, wenn die Spielleitung abbricht.

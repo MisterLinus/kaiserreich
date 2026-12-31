@@ -144,3 +144,13 @@ fn die_spielleitung_spielt_unter_ihrem_namen_und_auch_ohne_passwort() {
     let s = w.spieler("bena");
     assert!(!spielt_ohne_anmeldung(&s.daten), "am PC eines Spielers nicht");
 }
+
+/// 0.6.24: Wer im Dezember offline spielt und Anfang Januar nachreicht, geht
+/// der Rangliste nicht verloren.
+#[test]
+fn anfang_januar_kommt_auch_das_alte_jahr_noch_dazu() {
+    assert_eq!(offene_jahre("", "2026-12-31"), ["2025", "2026"]);
+    assert_eq!(offene_jahre("2027-01-03", "2027-01-05"), ["2026", "2027"]);
+    assert_eq!(offene_jahre("2027-01-08", "2027-01-20"), ["2026", "2027"]);
+    assert_eq!(offene_jahre("2027-01-09", "2027-01-20"), ["2027"]);
+}

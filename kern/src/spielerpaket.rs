@@ -556,6 +556,10 @@ impl Datenordner {
         if let Some(bytes) = self.raetselfassung_bytes(bereich) {
             text(crate::raetsel::SPIELERDATEI.into(), bytes);
         }
+        // Die übrigen Spiele und die Ranglisten (0.6.24), auch für alle gleich.
+        if let Some(bytes) = self.spielefassung_bytes(bereich) {
+            text(crate::spiele::SPIELERDATEI.into(), bytes);
+        }
 
         // Präsentationen, die er sehen darf (Schritt 11): PowerPoint ohne
         // ausgeblendete Folien, Sprechernotizen und Kommentare, Verweise nur

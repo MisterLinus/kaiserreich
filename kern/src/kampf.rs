@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::bogen::{Aufstieg, Begrenzung, Bogen, Faehigkeit, Kosten, Wurf};
 use crate::bruch::Bruch;
-use crate::rechner::{Lauf, Levelwurf, Rechnung, rechne};
+use crate::rechner::{Lauf, OHNE_WAFFE, Levelwurf, Rechnung, rechne};
 use crate::regelwerk::{Eintrag, Regelwerk};
 
 /// In dieser Folge stehen die Blöcke.
@@ -18,6 +18,8 @@ pub const AKTIONSARTEN: [&str; 4] = ["haupt", "neben", "schnell", "reaktiv"];
 /// Die Zeilen in `vorraete`, die nur der Kampf kennt.
 pub const SCHILD: &str = "kampf:schild";
 pub const ZAEHLER: &str = "kampf:zaehler";
+/// Der Vorrat, aus dem Zauber gewöhnlich zahlen.
+const MANA: &str = "mana";
 /// Eine Begrenzung, die keine ist: „beliebig oft“ ist damit eine Angabe.
 pub const BELIEBIG: &str = "beliebig";
 
@@ -43,7 +45,8 @@ pub struct Preis {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Aktion {
     pub id: String,
-    /// `kampfkunst`, `waffe`, `technik`, `zauber`, `gegenstand`, `standard`, `buff` oder `eigen`.
+    /// `kampfkunst`, `waffe`, `technik`, `zauber`, `gegenstand`, `standard`,
+    /// `buff`, `eigen` oder `waffenlos` (0.6.22).
     pub art: String,
     pub name: String,
     pub text: String,
@@ -58,8 +61,14 @@ pub struct Aktion {
     pub element_frei: bool,
     /// Schaden, Reichweite und was sonst dabeisteht.
     pub felder: BTreeMap<String, String>,
-    /// Der Kampfwert einer Waffe.
+    /// Der Kampfwert einer Waffe oder eines waffenlosen Angriffs.
     pub angriff: Option<i64>,
+    /// Zu welchem Wert er gehört, `waffe:<Zeile>` oder die Attacke ohne Waffe (0.6.22).
+    pub angriff_aus: String,
+    /// Der Schaden, wie er eingetragen ist, wenn unter `felder` die fertige Zahl steht (0.6.22).
+    pub schadensformel: String,
+    /// Der Reiter im Kampf, wenn ihn jemand festgelegt hat (0.6.22).
+    pub gruppe: String,
     /// Die Waffe oder der Schild, zu dem es gehört: bei beiden die eigene
     /// Kennung, bei einer Technik die ihres Gegenstands (0.6.6).
     pub zu: String,
@@ -75,6 +84,9 @@ pub struct Stand {
     pub fuellt_aus: String,
     /// Was Schlaf zurückbringt.
     pub schlaf: i64,
+    /// Der Vorrat einer Form: So viel hat er nach dem Schlaf, auch wenn sie
+    /// gerade nicht gilt (0.6.22). Sonst 0.
+    pub voll: i64,
 }
 
 /// Ein Wert, von dem der Zähler abgeht.
@@ -123,6 +135,16 @@ pub struct Kampf {
     pub hinweise: Vec<Zugabe>,
 }
 
+/// Trifft etwas aus den Regeln mit der Attacke ohne Waffe, sagt es ihr Text,
+/// auch wenn sie dabei verringert ist (0.6.22).
+fn ohne_waffe(text: &str) -> Option<i64> {
+    let t = text.to_lowercase();
+    let nach = &t[t.find("mit der attacke ohne waffe")?..];
+    let satz = nach.split('.').next().unwrap_or(nach);
+    let um = |wort: &str| satz.split(" um ").skip(1).find_map(|x| { let (n, rest) = x.split_once(' ')?; rest.starts_with(wort).then(|| n.parse::<i64>().ok())? });
+    Some(um("erhöht").unwrap_or(0) - um("verringert").unwrap_or(0))
+}
+
 fn felder(regel: &BTreeMap<String, String>, eigene: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut aus = regel.clone();
     aus.extend(eigene.iter().filter(|(_, w)| !w.trim().is_empty()).map(|(k, w)| (k.clone(), w.clone())));
@@ -157,6 +179,10 @@ impl<'a> Sammler<'a> {
             })
             .collect();
         a.kosten = kosten.iter().map(|k| self.preis(k, &a.element)).collect();
+        // Stehen Level oder Grundwerte im Schaden, zeigt er die fertige Zahl (0.6.22).
+        if let Some(fertig) = a.felder.get("Schaden").and_then(|t| self.l.schaden(t)) {
+            a.schadensformel = a.felder.insert("Schaden".into(), fertig).unwrap_or_default();
+        }
         self.aus.push(a);
     }
 
@@ -180,8 +206,16 @@ impl<'a> Sammler<'a> {
         let hat = eigene.peek().is_some() && !element.is_empty();
         let eigenes = eigene.any(gleich);
         let menge = self.l.wirkungen.iter().filter(|a| a.ab <= self.l.level && a.w.ziel == ziel && a.w.art == "mal" && stimmt(&a.w.wenn, hat, eigenes)).fold(k.menge, |m, a| m * a.w.wert);
+        // In einer Form kann Mana weniger kosten, ihr eigener Vorrat nicht (0.6.22).
+        let menge = if k.vorrat == MANA { self.l.formen().filter_map(|f| f.kosten_mal).fold(menge, |m, mal| m * mal) } else { menge };
         let sonst = k.menge.gerundet();
         Preis { vorrat: k.vorrat.clone(), name: self.l.name(&k.vorrat), menge: menge.gerundet(), sonst: Some(sonst).filter(|s| *s != menge.gerundet()) }
+    }
+
+    /// Macht aus einer Aktion einen waffenlosen Angriff.
+    fn waffenlos(&self, a: &mut Aktion, dazu: i64) {
+        a.angriff = self.e.wert(OHNE_WAFFE).map(|w| w.zahl + dazu);
+        a.angriff_aus = OHNE_WAFFE.into();
     }
 
     /// Die Aktionsarten eines Eintrags, nachdem Volk und Klasse mitgeredet haben.
@@ -208,7 +242,15 @@ impl<'a> Sammler<'a> {
         // Doppelt gewählt geht es doppelt so oft (0.6.11).
         let mal = self.b.wahl.iter().filter(|w| w.art == art && w.vorlage == e.id && !w.entfallen).count().max(1) as u32;
         begrenzungen.iter_mut().for_each(|g| g.anzahl = g.anzahl.saturating_mul(mal));
-        let a = Aktion { id: e.id.clone(), art: art.into(), name: e.name.clone(), text: e.text.clone(), quelle, aktionsarten: self.arten(e), element: e.element.clone(), felder: e.felder.clone(), zu: zu.into(), ..Default::default() };
+        let mut a = Aktion { id: e.id.clone(), art: art.into(), name: e.name.clone(), text: e.text.clone(), quelle, aktionsarten: self.arten(e), element: e.element.clone(), felder: e.felder.clone(), zu: zu.into(), ..Default::default() };
+        if let Some(dazu) = ohne_waffe(&e.text) {
+            self.waffenlos(&mut a, dazu);
+            // Macht er denselben Schaden wie ein Faustschlag, gilt der der Klasse.
+            let faust = self.l.faustschlag();
+            if !faust.is_empty() && !a.felder.contains_key("Schaden") && e.text.starts_with(&format!("{faust} Schaden")) {
+                a.felder.insert("Schaden".into(), self.l.waffenlos());
+            }
+        }
         self.nimm(a, &begrenzungen, &e.kosten);
     }
 
@@ -216,7 +258,7 @@ impl<'a> Sammler<'a> {
     fn eigene(&mut self, f: &'a Faehigkeit, quelle: &str) {
         let regel = self.eintrag(&f.vorlage);
         let art = match f.art.as_str() {
-            a @ ("kampfkunst" | "zauber" | "buff") => a,
+            a @ ("kampfkunst" | "zauber" | "buff" | "waffenlos") => a,
             _ => "eigen",
         };
         let nimm = |eigen: &str, regel: Option<&String>| if eigen.is_empty() { regel.cloned().unwrap_or_default() } else { eigen.to_string() };
@@ -225,7 +267,8 @@ impl<'a> Sammler<'a> {
         let ist_frei = |id: &str| self.eintrag(id).is_some_and(|e| e.liste == "element" && e.felder.contains_key(crate::regelwerk::BEIM_WIRKEN));
         let element_frei = ist_frei(&element);
         let gewirkt = Some(&f.gewirkt).filter(|g| self.eintrag(g).is_some_and(|e| e.liste == "element") && !ist_frei(g));
-        let a = Aktion {
+        let mut a = Aktion {
+            gruppe: f.gruppe.clone(),
             id: f.id.clone(),
             art: art.into(),
             name: nimm(&f.name, regel.map(|e| &e.name)),
@@ -237,6 +280,16 @@ impl<'a> Sammler<'a> {
             felder: felder(regel.map_or(&leer, |e| &e.felder), &f.felder),
             ..Default::default()
         };
+        if art == "waffenlos" {
+            self.waffenlos(&mut a, 0);
+            let teile: Vec<String> = f.schadensteile.iter().filter(|s| !s.hoehe.trim().is_empty()).map(|s| format!("{} {}", s.hoehe.trim(), s.art.trim()).trim().to_string()).collect();
+            let roh = if teile.is_empty() { vec![self.l.waffenlos()] } else { teile };
+            let fertig: Vec<String> = roh.iter().map(|t| self.l.schaden(t).unwrap_or_else(|| t.clone())).collect();
+            if fertig != roh {
+                a.schadensformel = roh.join(" und ");
+            }
+            a.felder.insert("Schaden".into(), fertig.join(" und "));
+        }
         let begrenzungen = if f.begrenzungen.is_empty() { regel.map(|e| e.begrenzungen.as_slice()).unwrap_or_default() } else { &f.begrenzungen };
         let kosten = if f.kosten.is_empty() { regel.map(|e| e.kosten.as_slice()).unwrap_or_default() } else { &f.kosten };
         self.nimm(a, begrenzungen, kosten);
@@ -259,6 +312,7 @@ impl<'a> Sammler<'a> {
                 aktionsarten: arten,
                 felder: felder(e.map_or(&leer, |e| &e.felder), &g.felder),
                 angriff: self.e.wert(&format!("waffe:{}", g.id)).map(|w| w.zahl),
+                angriff_aus: format!("waffe:{}", g.id),
                 zu: g.id.clone(),
                 ..Default::default()
             };
@@ -293,6 +347,11 @@ impl<'a> Sammler<'a> {
         b.faehigkeiten.iter().for_each(|f| self.eigene(f, ""));
         for s in b.seiten.iter().flat_map(|s| &s.stufen).filter(|s| s.geschafft) {
             s.faehigkeiten.iter().for_each(|f| self.eigene(f, &s.titel));
+        }
+        // Tierformen und was ein Gegenstand sonst kann, solange er angelegt ist (0.6.22).
+        for g in &angelegt {
+            let quelle = if g.name.is_empty() { self.l.name(&g.vorlage) } else { g.name.clone() };
+            g.faehigkeiten.iter().for_each(|f| self.eigene(f, &quelle));
         }
         for g in b.gegenstaende.iter().filter(|g| g.art != "waffe" && !g.aktionsarten.is_empty()) {
             let a = Aktion {
@@ -331,13 +390,25 @@ pub fn kampf(r: &Regelwerk, b: &Bogen, e: &Rechnung) -> Kampf {
     let steht = |id: &str| b.vorraete.iter().find(|v| v.id == id).and_then(|v| v.aktuell).map(Bruch::gerundet);
     let zaehler = steht(ZAEHLER).unwrap_or(0).max(0);
     let regel = r.eintrag("abwehrzaehler");
+    // Der Vorrat einer Form ist nach dem Schlaf voll, auch wenn sie gerade nicht gilt (0.6.22).
+    let mut voll: BTreeMap<&str, i64> = BTreeMap::new();
+    for (seite, form) in b.seiten.iter().filter(|x| x.art == "form").flat_map(|x| x.stufen.iter().filter(|f| !f.nach_schlaf_voll.is_empty()).map(move |f| (&x.id, f))) {
+        let mut darin = b.clone();
+        darin.seiten.iter_mut().filter(|x| x.id == *seite).flat_map(|x| &mut x.stufen).for_each(|f| f.geschafft = f.id == form.id);
+        let e = crate::rechner::rechne(r, &darin);
+        for v in &form.nach_schlaf_voll {
+            let da = voll.entry(v).or_default();
+            *da = e.wert(v).map_or(0, |w| w.zahl).max(*da);
+        }
+    }
     let staende = r
         .liste("vorrat")
         .filter_map(|v| {
-            let hoechstens = e.wert(&v.id)?.zahl;
-            // Was sich nur aus einem anderen füllt, beginnt leer.
-            let aktuell = steht(&v.id).unwrap_or(if v.fuellt_aus.is_empty() { hoechstens } else { 0 });
-            Some(Stand { id: v.id.clone(), name: v.name.clone(), hoechstens, aktuell, fuellt_aus: v.fuellt_aus.clone(), schlaf: e.wert(&format!("schlaf:{}", v.id)).map_or(0, |w| w.zahl) })
+            let voll = voll.get(v.id.as_str()).copied().unwrap_or(0);
+            let hoechstens = e.wert(&v.id).map(|w| w.zahl).or((voll > 0).then_some(0))?;
+            // Was sich nur aus einem anderen füllt, beginnt leer, der Vorrat einer Form voll.
+            let aktuell = steht(&v.id).unwrap_or(if voll > 0 || v.fuellt_aus.is_empty() { hoechstens } else { 0 });
+            Some(Stand { id: v.id.clone(), name: v.name.clone(), hoechstens, aktuell, fuellt_aus: v.fuellt_aus.clone(), schlaf: e.wert(&format!("schlaf:{}", v.id)).map_or(0, |w| w.zahl), voll })
         })
         .collect();
     let abwehr = regel.iter().flat_map(|z| &z.bezug).filter_map(|id| e.wert(id)).map(|w| Abwehr { id: w.id.clone(), name: w.name.clone(), sonst: w.zahl, jetzt: w.zahl - zaehler }).collect();

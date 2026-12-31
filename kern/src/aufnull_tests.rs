@@ -87,3 +87,13 @@ fn verdecktes_bleibt_auch_ausgeschaltet_verdeckt() {
     assert!(!serde_json::to_string(&seiner).unwrap().contains("GEHEIM"), "LECK");
     assert_eq!(seiner.ausgeschaltet.len() + 3, neu.ausgeschaltet.len());
 }
+
+/// 0.6.23: Bis 0.6.22 verschwand hier der Geldbeutel.
+#[test]
+fn das_geld_bleibt_im_beutel() {
+    let mut b = Bogen::neu("Rosa");
+    b.vorraete = vec![crate::bogen::Vorrat { id: "geld:knopf".into(), aktuell: Some(Bruch::ganz(12)), ..Default::default() }, crate::bogen::Vorrat { id: "leben".into(), aktuell: Some(Bruch::ganz(3)), ..Default::default() }];
+    b.beute = vec![crate::bogen::Beute { id: "v".into(), geld: [("knopf".to_string(), 5)].into(), ..Default::default() }];
+    let neu = auf_null(&b);
+    assert_eq!((neu.muenzen("knopf"), neu.vorraete.len()), (Bruch::ganz(17), 1));
+}

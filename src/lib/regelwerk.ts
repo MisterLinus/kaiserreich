@@ -146,6 +146,7 @@ export const gruppenname = (g: string | undefined, finde: Nachschlagen) => (g ? 
 export function zielname(ziel: string | undefined, finde: Nachschlagen): string {
   const [vor, rest] = (ziel ?? "").includes(":") ? [ziel!.slice(0, ziel!.indexOf(":")), ziel!.slice(ziel!.indexOf(":") + 1)] : ["", ziel ?? ""];
   if (vor === "gruppe") return `alle aus „${gruppenname(rest, finde)}“`;
+  if (vor === "deckel" && rest === "wahl:grundwert") return "Höchstwert des Grundwerts, der auf diesem Level gewählt wird";
   if (vor === "deckel") return `Höchstwert von ${nameVon(rest, finde)}`;
   if (vor === "punkte") return `Punkte für ${nameVon(rest, finde)}`;
   if (vor === "bonus") return `Sonderzuwachs ${nameVon(rest, finde)}`;
@@ -241,7 +242,7 @@ export const rechensaetze = (e: Regeleintrag, finde: Nachschlagen): string[] => 
   ...(e.bedingt ?? []).flatMap((b) => (b.wirkungen ?? []).map((w) => [BEDINGT[b.bei ?? ""], wirkungssatz(w, finde)].filter(Boolean).join(": "))),
   ...(e.schutz ?? []).map((s) => {
     const ab = [s.ab_level ? `Ab Level ${s.ab_level}` : "", s.ab_level_neben != null ? `als Nebenklasse ab Level ${s.ab_level_neben}` : "", BEDINGT[s.bei ?? ""] ?? ""].filter(Boolean).join(", ");
-    return `${ab ? `${gross(ab)}: ` : ""}${SCHUTZWORT[s.art ?? ""] ?? s.art} ${s.name}${s.text ? ` (${s.text})` : ""}`;
+    return `${ab ? `${gross(ab)}: ` : ""}${SCHUTZWORT[s.art ?? ""] ?? s.art} ${s.auswahl?.length ? `${(s.anzahl ?? 0) > 1 ? s.anzahl : "eines"} davon, zum Aussuchen: ${s.auswahl.join(", ")}` : s.name}${s.text ? ` (${s.text})` : ""}`;
   }),
 ];
 

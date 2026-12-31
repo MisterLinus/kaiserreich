@@ -97,7 +97,11 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "welt_profil",
     "bogen_anlegen",
     "bogen_alten_lesen",
+    "bogen_excel_vergleichen",
+    "bogen_excel_auffrischen",
     "bogen_bei_level",
+    "bogen_kacheln_lesen",
+    "bogen_kacheln_sichern",
     "bogen_alten_anlegen",
     "bogen_speichern",
     "bogen_kopieren",
@@ -133,6 +137,27 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "raetsel_aufloesung",
     "raetsel_abgleichen",
     "raetsel_vorschlaege",
+    // Die Spiele neben Kaiserle (0.6.24).
+    "spiele_seite",
+    "spiele_hoeher",
+    "spiele_hoeher_antworten",
+    "spiele_raten",
+    "spiele_raten_antworten",
+    "spiele_namen",
+    "spiele_kartenbild",
+    "spiele_ratebild",
+    "spiele_zeitstrahl",
+    "spiele_zeitstrahl_beginnen",
+    "spiele_zeitstrahl_legen",
+    "spiele_blind",
+    "spiele_blind_zahl",
+    "spiele_blind_beginnen",
+    "spiele_blind_code",
+    "spiele_blind_setzen",
+    "spiele_blind_abbrechen",
+    "spiele_blind_loeschen",
+    "spiele_rangliste",
+    "spiele_abgleichen",
     "wiki_statistik",
     "wiki_statistik_liste",
     "wiki_statistik_text",
@@ -262,6 +287,8 @@ pub(crate) const AENDERT_BOEGEN: &[&str] = &[
     "welt_profil",
     "bogen_anlegen",
     "bogen_alten_lesen",
+    "bogen_excel_vergleichen",
+    "bogen_excel_auffrischen",
     "bogen_alten_anlegen",
     "bogen_speichern",
     "bogen_kopieren",
@@ -306,7 +333,7 @@ mod tests {
     fn in_der_spieleransicht_ist_jedes_aendern_an_boegen_zu() {
         const LIEST: &[&str] = &[
             "kampagnen_stand", "kampagne_datei", "kampagne_ablage_zeigen", "kampagne_ablage_oeffnen", "kampagne_ablage_sichern", "blog_stand", "buch_stand", "blatt_stand", "boegen_liste", "bogen_lesen", "welt_stand",
-            "welt_bild", "welt_fest", "bogen_bei_level", "bogen_bild", "bogen_pruefen", "bogen_aufstieg", "bogenreise_stand",
+            "welt_bild", "welt_fest", "bogen_bei_level", "bogen_bild", "bogen_pruefen", "bogen_aufstieg", "bogenreise_stand", "bogen_kacheln_lesen", "bogen_kacheln_sichern",
         ];
         for b in FUER_SPIELER.iter().filter(|b| ["kampagne", "blog_", "buch_", "blatt_", "boegen_", "bogen", "welt_"].iter().any(|v| b.starts_with(v)) && !b.starts_with("bogenplaetze")) {
             assert!(LIEST.contains(b) != AENDERT_BOEGEN.contains(b), "„{b}“ liest oder ändert, genau eines davon");
@@ -383,6 +410,10 @@ mod tests {
             "kampagne_reise",
             "kampagne_ziele",
             "kampagne_tage_verschieben",
+            // Beute (0.6.23) verteilt nur die Spielleitung.
+            "beute_verteilen",
+            "beute_zuruecknehmen",
+            "beute_pruefen",
             "rueckgabe_lesen",
             "rueckgabe_uebernehmen",
             "rueckgabe_ansehen",
@@ -459,10 +490,19 @@ mod tests {
         // nur dieses Gerät (Fenster, Tabs, Seitenleiste), nie die Welt.
         let nur_geraet = [
             "welt_bild",
+            // 0.6.24: die Spiele. Alles bleibt im eigenen Spielstand.
+            "spiele_kartenbild",
+            "spiele_ratebild",
+            "spiele_blind_setzen",
+            "spiele_blind_loeschen",
             // 0.6.4: der eigene Charakterbogen. Jeder dieser Befehle prüft selbst, wem der Bogen gehört.
             "bogen_anlegen",
             "bogen_alten_lesen",
+            "bogen_excel_vergleichen",
+            "bogen_excel_auffrischen",
             "bogen_bei_level",
+            "bogen_kacheln_lesen",
+            "bogen_kacheln_sichern",
             "bogen_alten_anlegen",
             "bogen_bild",
             "bogen_bild_waehlen",

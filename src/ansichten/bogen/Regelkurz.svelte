@@ -19,7 +19,7 @@
 {#if e.text}<Regeltext text={e.text} />{/if}
 {#if e.erklaerung}<p class="leise">{e.erklaerung}</p>{/if}
 {#if felder.length}
-  <dl>{#each felder as [k, w] (k)}<dt>{k}</dt><dd>{w}{#if feldzeichen(e, k)}<span class="feldzeichen"> {feldzeichen(e, k)}</span>{/if}</dd>{/each}</dl>
+  <dl>{#each felder as [k, w] (k)}<dt>{k}</dt><dd>{w}{#if feldzeichen(e, k)}{" "}<span class="feldzeichen">{feldzeichen(e, k)}</span>{/if}</dd>{/each}</dl>
 {/if}
 {#each techniken as t (t.id)}<p><strong>{t.name}{t.aktionsarten?.length ? ` (${t.aktionsarten.map(aktionsart).join(", ")})` : ""}:</strong> {[t.text, t.erklaerung].filter(Boolean).join(" ")}</p>{/each}
 {#each sonder as t (t.id)}<details class="sonder"><summary>{t.name}</summary><Regeltext text={[t.text, t.erklaerung].filter(Boolean).join("\n")} /></details>{/each}

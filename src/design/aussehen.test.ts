@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Aussehen } from "../lib/kern";
-import { wendeAussehenAn } from "./aussehen";
+import { designwahl, mitDesign, wendeAussehenAn } from "./aussehen";
 
 const standard: Aussehen = { design: "system", hintergrund_staerke: 35, schrift: "standard", schriftgrad: 100, sparmodus: false };
 
@@ -13,6 +13,24 @@ describe("Aussehen anwenden", () => {
     expect(wurzel.style.getPropertyValue("--schriftgrad")).toBe("1");
     expect(wurzel.style.getPropertyValue("--hintergrundbild")).toBe("");
     expect(wurzel.style.getPropertyValue("--hintergrund-staerke")).toBe("0.35");
+  });
+
+  it("legt den Tiefenwald neben „dunkel“, damit ältere Apps starten (0.6.23)", () => {
+    const wurzel = document.createElement("div");
+    const wald: Aussehen = { ...standard, fensterfarbe: "#3a5f8c", ...mitDesign("tiefenwald") };
+    expect([wald.design, wald.farbwelt, designwahl(wald)]).toEqual(["dunkel", "tiefenwald", "tiefenwald"]);
+    wendeAussehenAn(wald, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({ design: "dunkel", farbwelt: "tiefenwald" });
+    expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("");
+    for (const wahl of ["hell", "dunkel", "system"] as const) {
+      const danach = { ...wald, ...mitDesign(wahl) };
+      expect(designwahl(danach)).toBe(wahl);
+      wendeAussehenAn(danach, null, wurzel);
+      expect(wurzel.dataset.farbwelt).toBeUndefined();
+      expect(wurzel.style.getPropertyValue("--fensterfarbe")).toBe("#3a5f8c");
+    }
+    // Eine ältere App stellte auf „Hell“ und ließ die unbekannte Angabe stehen.
+    expect(designwahl({ ...wald, design: "hell" })).toBe("hell");
   });
 
   it("zeigt die Seitenleiste gemalt, außer die gezeichnete ist gewählt", () => {

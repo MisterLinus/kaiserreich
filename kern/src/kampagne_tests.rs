@@ -823,3 +823,30 @@ fn mitgebrachtes_reist_nur_mit_einem_bekannten_volk() {
     let seine: Vec<Bogen> = b.values().cloned().collect();
     assert_eq!(bringt_mit(&da(&k), &r, &seine), ["weg-grund"]);
 }
+
+/// 0.6.23: Ein freigegebener Ordner zeigt alles darin, nur nicht
+/// Zurückgehaltenes. Namen, die nicht frei sind, reisen nirgends mit.
+#[test]
+fn ein_ordner_gibt_alles_darin_frei_und_verraet_sonst_nichts() {
+    let r = crate::regelwerk::tests::garten();
+    let mut k = kampagne();
+    k.plaetze[0].bogen = X.into();
+    k.plaetze[1].bogen = Y.into();
+    let ordner = |id: &str, im: &str, name: &str, frei: bool| Dateiordner { id: id.into(), im: im.into(), name: name.into(), frei, fuer: if frei { vec![n(X)] } else { vec![] }, ..Default::default() };
+    k.dateiordner = vec![ordner("o1", "", "GEHEIMFACH", false), ordner("o2", "o1", "Post", true), ordner("o3", "o2", "Alte Post", false)];
+    let datei = |id: &str, im: &str, name: &str| Ablage { id: id.into(), im: im.into(), name: name.into(), datei: format!("datei-{id}.png"), ..Default::default() };
+    k.ablage = vec![datei("d1", "o3", "Brief"), Ablage { zurueck: true, frei: true, ..datei("d2", "o2", "GEHEIMBRIEF") }, Ablage { frei: true, ..datei("d3", "o1", "Aushang") }];
+    let b = alle(vec![bogen(X, A, "kampagne00001/p1", 1), bogen(Y, B, "kampagne00001/p2", 1)]);
+    let s = |k: &Kampagne, konto: &str| sicht(k, konto, &b, &r, &|_| true).unwrap();
+    let a = s(&k, A);
+    assert_eq!(a.ablage.iter().map(|d| (d.name.as_str(), d.im.as_str(), d.ordner.as_str(), d.nur_hier)).collect::<Vec<_>>(), [("Brief", "o3", "Post / Alte Post", true), ("Aushang", "", "", false)]);
+    assert_eq!(a.dateiordner.iter().map(|o| (o.name.as_str(), o.im.as_str())).collect::<Vec<_>>(), [("Alte Post", "o2"), ("Post", "")]);
+    assert!(!serde_json::to_string(&a).unwrap().contains("GEHEIM"));
+    let y = s(&k, B);
+    assert_eq!((y.ablage.len(), y.dateiordner.len()), (1, 0));
+    // Später Dazugelegtes ist gleich dabei, nach dem Zurücknehmen ist alles weg.
+    k.ablage.push(datei("d4", "o2", "Zweiter Brief"));
+    assert_eq!(s(&k, A).ablage.len(), 3);
+    k.dateiordner[1].frei = false;
+    assert_eq!((s(&k, A).ablage.len(), s(&k, A).dateiordner.len()), (1, 0));
+}

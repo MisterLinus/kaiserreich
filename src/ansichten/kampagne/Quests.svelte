@@ -17,6 +17,7 @@
   import Langtext from "../bogen/Langtext.svelte";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
+  import Beute from "./Beute.svelte";
   import Queststand from "./Queststand.svelte";
 
   let { blatt }: { blatt: Kampagnenblatt } = $props();
@@ -78,6 +79,9 @@
         <h4>Belohnung</h4>
         <Schreibfeld einzeilig beschriftung="Belohnung" text={q.belohnung ?? ""} onfertig={(t) => mit(id, { belohnung: t.trim() }, "Belohnung geändert")} />
         <Schalter beschriftung="Die Spieler sehen die Belohnung" bind:an={() => !!q.belohnung_frei, (an) => void mit(id, { belohnung_frei: an }, "Sichtbarkeit geändert")} />
+        <h4>Beute</h4>
+        <p class="leise">Wer was bekam, siehst nur du. Die Spieler sehen ihren eigenen Anteil auf dem Bogen.</p>
+        <Beute {blatt} quest={q} />
         <h4>Notiz, nur für dich</h4>
         <Langtext text={q.notiz ?? ""} beschriftung="Notiz" onfertig={(t) => mit(id, { notiz: t }, "Notiz geändert")} />
         <div><Knopf art="still" onclick={() => { const name = q.titel; void blatt.aendere((x) => nimm(x, "quests", id), `„${name}“ gelöscht`).then((ok) => ok && z.melde(`„${name}“ ist gelöscht. Strg+Z holt sie zurück.`)); }}>Quest löschen</Knopf></div>

@@ -7,21 +7,33 @@
   import { ARTNAME, KACHELSEITEN } from "../../../lib/mappen";
   import { kampagnen } from "../../../lib/kampagnen.svelte";
   import { ARTEN, werkzeugeVon } from "../../../lib/werkzeugkacheln";
+  import { formangebote, nimmForm } from "../../../lib/formen";
+  import { regelbuch as buch } from "../../../lib/regelbuch.svelte";
   import Fenster from "../Fenster.svelte";
+  import Kacheldatei from "./Kacheldatei.svelte";
   /** Beim Anpassen steht die neue Kachel danach dort, wo man sie gesehen hat. */
   let { blatt, richtet = false, onschliessen }: { blatt: Bogenblatt; richtet?: boolean; onschliessen: () => void } = $props();
   const b = $derived(blatt.bogen!);
   const werkzeuge = $derived(werkzeugeVon(b, kampagnen.stand));
   const da = $derived(new Set(plaetze(b).filter((p) => !p.aus).map((p) => p.id)));
   const seiten = $derived((b.seiten ?? []).filter((s) => !KACHELSEITEN.includes(s.art ?? "") && (s.titel || s.text)));
+  const formen = $derived(formangebote(b, buch.eintraege, blatt.rechnung?.level ?? 0));
   const nimm = async (wie: Parameters<Bogenblatt["aendere"]>[0], titel: string) => (await blatt.aendere((x) => (richtet ? setzePlatz(wie(x), "", {}) : wie(x)), `Kachel „${titel}“ hinzugefügt`)) && onschliessen();
 </script>
 
 <Fenster breit titel="Kachel hinzufügen" {onschliessen}>
+  {#if formen.length}
+    <h3>Aus den Regeln</h3>
+    <div class="wahl">
+      {#each formen as f (`${f.eintrag.id}/${f.form.titel}`)}<button type="button" disabled={f.da} onclick={() => nimm((x) => nimmForm(x, f), f.titel)}><strong>{f.titel}</strong><span class="leise">{f.da ? "steht schon am Bogen" : `fertige Form mit ${f.form.faehigkeiten?.length ?? 0} Fähigkeiten`}</span></button>{/each}
+    </div>
+  {/if}
   <h3>Neu anlegen</h3>
   <div class="wahl" data-zuerst>
     {#each EIGENE as k (k.art)}<button type="button" onclick={() => nimm((x) => neueKachel(x, k.art, k.titel), k.titel)}><strong>{k.titel}</strong><span class="leise">{k.satz}</span></button>{/each}
   </div>
+  <h3>Als Datei</h3>
+  <Kacheldatei {blatt} onfertig={onschliessen} />
   <h3>Vom Bogen</h3>
   <div class="wahl">
     {#each SICHTEN as k (k.id)}<button type="button" disabled={da.has(k.id)} onclick={() => nimm((x) => zeigeKachel(x, k.id), k.titel)}><strong>{k.titel}</strong><span class="leise">{da.has(k.id) ? "steht schon am Bogen" : k.satz}</span></button>{/each}

@@ -32,7 +32,7 @@ const MAPPE: &str = "alter-bogen";
 const HOECHSTENS_SPALTEN: u32 = 8;
 
 /// Überschriften, unter denen Gegenstände stehen: Wort, Ordner, Art.
-const LAGER: [(&str, &str, &str); 17] = [
+const LAGER: [(&str, &str, &str); 19] = [
     ("inventar", "Inventar", ""),
     ("stuff", "Inventar", ""),
     ("ausrüstung", "Ausrüstung", ""),
@@ -50,6 +50,8 @@ const LAGER: [(&str, &str, &str); 17] = [
     ("rüstungen", "Rüstungen und Artefakte", ""),
     ("artefakte", "Rüstungen und Artefakte", ""),
     ("rüstungen/artefakte", "Rüstungen und Artefakte", ""),
+    ("rüstung/kleidung/waffen", super::dazu::KLEIDUNG, ""),
+    ("kleidung", super::dazu::KLEIDUNG, ""),
 ];
 /// Beschriftungen einer Spalte, keine eigene Liste.
 const SPALTEN: [&str; 20] =
@@ -123,6 +125,8 @@ struct Vermutung<'a> {
     element: &'a Eintrag,
     wort: String,
     sicher: bool,
+    /// Der Text nennt ein anderes Element als der Name (0.6.22).
+    text_sagt: Option<&'a str>,
 }
 
 fn element<'a>(r: &'a Regelwerk, name: &str, text: &str) -> Option<Vermutung<'a>> {
@@ -130,9 +134,15 @@ fn element<'a>(r: &'a Regelwerk, name: &str, text: &str) -> Option<Vermutung<'a>
     let beginnt = |t: &str, w: &str| t.match_indices(w).any(|(i, _)| !t[..i].chars().next_back().is_some_and(char::is_alphabetic));
     // Je Element das beste Zeichen: im Namen drei, als Schadensart zwei, sonst eins.
     let mut treffer: Vec<(u8, usize, Vermutung)> = Vec::new();
+    let mut im_text: Vec<&Eintrag> = Vec::new();
     for e in r.liste("element") {
         let worte = std::iter::once(e.name.as_str()).chain(e.felder.get(STICHWORTE).into_iter().flat_map(|w| w.split(','))).map(str::trim).filter(|w| !w.is_empty());
+        let worte: Vec<&str> = worte.collect();
+        if worte.iter().map(|w| w.to_lowercase()).any(|k| k.chars().count() > 3 && beginnt(&text, &k)) {
+            im_text.push(e);
+        }
         let bestes = worte
+            .into_iter()
             .filter_map(|w| {
                 let k = w.to_lowercase();
                 let punkte = if name.contains(&k) && (beginnt(&name, &k) || k.chars().count() > 4) { 3 } else if text.contains(&format!("{k}schaden")) || text.contains(&format!("{k}er schaden")) { 2 } else { u8::from(beginnt(&text, &k)) };
@@ -140,12 +150,17 @@ fn element<'a>(r: &'a Regelwerk, name: &str, text: &str) -> Option<Vermutung<'a>
             })
             .max_by_key(|(p, l, _)| (*p, *l));
         if let Some((p, l, w)) = bestes {
-            treffer.push((p, l, Vermutung { element: e, wort: w.into(), sicher: false }));
+            treffer.push((p, l, Vermutung { element: e, wort: w.into(), sicher: false, text_sagt: None }));
         }
     }
     treffer.sort_by_key(|(p, l, _)| std::cmp::Reverse((*p, *l)));
     let eindeutig = treffer.first().is_some_and(|a| a.0 >= 2 && treffer.get(1).is_none_or(|b| b.0 < 2));
-    treffer.into_iter().next().map(|(_, _, v)| Vermutung { sicher: eindeutig, ..v })
+    treffer.into_iter().next().map(|(p, _, v)| {
+        // Verwandte Elemente widersprechen sich nicht.
+        let verwandt = |a: &Eintrag, b: &Eintrag| a.bezug.contains(&b.id) || b.bezug.contains(&a.id);
+        let anders = if p == 3 && !im_text.iter().any(|e| e.id == v.element.id) { im_text.iter().find(|e| !verwandt(e, v.element)).map(|e| e.name.as_str()) } else { None };
+        Vermutung { sicher: eindeutig && anders.is_none(), text_sagt: anders, ..v }
+    })
 }
 
 impl<'a> Leser<'a> {
@@ -359,7 +374,10 @@ impl<'a> Leser<'a> {
                 felder.insert(ELEMENTTEXT.to_string(), v.wort.clone());
             }
             if !v.sicher {
-                fragen.push(format!("Element nur vermutet, wegen „{}“.", v.wort));
+                fragen.push(match v.text_sagt {
+                    Some(t) => format!("Der Name spricht für das Element „{}“, der Text für „{t}“. Eingetragen ist „{}“.", v.element.name, v.element.name),
+                    None => format!("Element nur vermutet, wegen „{}“.", v.wort),
+                });
             }
         } else if self.r.liste("element").next().is_some() {
             fragen.push("Kein Element erkannt.".into());
@@ -417,7 +435,9 @@ impl<'a> Leser<'a> {
 
     /// Bis wohin eine Liste nach rechts reicht: bis zur nächsten Überschrift.
     fn breite(&self, k: Stelle) -> u32 {
-        (k.1 + 1..k.1 + HOECHSTENS_SPALTEN).find(|c| !self.text((k.0, *c)).is_empty() && !ist_spalte(self.text((k.0, *c)))).unwrap_or(k.1 + HOECHSTENS_SPALTEN)
+        // Manche Überschrift daneben steht ein, zwei Zeilen tiefer (0.6.22).
+        let andere = |c: u32| (1..=3).any(|n| lager(self.text((k.0 + n, c))).is_some_and(|(ordner, _)| !ordner.is_empty()));
+        (k.1 + 1..k.1 + HOECHSTENS_SPALTEN).find(|c| !self.text((k.0, *c)).is_empty() && !ist_spalte(self.text((k.0, *c))) || andere(*c)).unwrap_or(k.1 + HOECHSTENS_SPALTEN)
     }
 
     fn inventar(&mut self) {
@@ -439,7 +459,9 @@ impl<'a> Leser<'a> {
                 r += 1;
             }
             let mut letzter: Option<usize> = None;
-            while leer < 3 {
+            // Unter der Kleidung stehen oft lose Notizen.
+            let luecke = if ordner == super::dazu::KLEIDUNG { 1 } else { 3 };
+            while leer < luecke {
                 // Eine andere Liste beginnt.
                 if (k.1..bis).any(|c| self.benutzt.contains(&(r, c)) && self.z.contains_key(&(r, c))) {
                     break;
@@ -461,6 +483,7 @@ impl<'a> Leser<'a> {
         let durch = da.iter().any(|c| self.z[&(r, *c)].durch);
         let (mut name, mut teile, mut felder, mut anzahl) = (String::new(), Vec::new(), BTreeMap::new(), Bruch::ganz(1));
         let mut eigene = Vec::new();
+        let mut treffer = None;
         for c in da {
             let z = &self.z[&(r, *c)];
             let spalte = spalten.get(c).map(String::as_str).unwrap_or_default();
@@ -482,6 +505,8 @@ impl<'a> Leser<'a> {
                 felder.insert("Schaden".to_string(), z.text.clone());
             } else if art == "waffe" && klein == "reichweite" {
                 felder.insert("Reichweite".to_string(), z.text.clone());
+            } else if let (true, "tohit", Some(n)) = (art == "waffe" && !name.is_empty(), klein.as_str(), zahl(z)) {
+                treffer = Some((format!("alt-{}", feld((r, erste))), n, z.text.clone(), (r, *c)));
             } else if spalte.is_empty() && stueck(&z.text).is_some() {
                 eigene.push((*c, z.text.clone()));
             } else if matches!(klein.as_str(), "" | "effekt" | "effekte" | "haupteffekt" | "weiteres" | "wirkung") {
@@ -490,6 +515,7 @@ impl<'a> Leser<'a> {
                 teile.push(format!("{spalte}: {}", z.text));
             }
         }
+        self.treffer.extend(treffer);
         if durch {
             teile.insert(0, DURCHGESTRICHEN.into());
         }
@@ -611,6 +637,38 @@ pub(super) struct Format {
     pub datum: bool,
 }
 
+/// Die Farben des Themas in der Reihenfolge, in der Excel sie zählt: erst die
+/// beiden hellen und dunklen, dann die sechs Akzente.
+pub(super) fn themenfarben(xml: &str) -> crate::fehler::Ergebnis<Vec<String>> {
+    use super::{Schritt, angabe, gehe_durch};
+    const REIHE: [&str; 10] = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6"];
+    let mut aus = vec![String::new(); REIHE.len()];
+    let mut platz = None;
+    gehe_durch(xml, |s| {
+        if let Schritt::Auf(e) = s {
+            let name = e.local_name();
+            if let Some(n) = REIHE.iter().position(|r| *r == name.as_ref()) {
+                platz = Some(n);
+            } else if let Some(c) = angabe(e, if name.as_ref() == "sysClr" { "lastClr" } else { "val" }).filter(|_| matches!(name.as_ref(), "srgbClr" | "sysClr"))
+                && let Some(n) = platz.take()
+            {
+                aus[n] = c;
+            }
+        }
+    })?;
+    Ok(aus)
+}
+
+/// Eine Farbe aus dem Thema, heller oder dunkler gemacht.
+fn getoent(rgb: &str, tint: f64) -> Option<String> {
+    let n = u32::from_str_radix(rgb, 16).ok()?;
+    let ton = |x: u32| {
+        let x = f64::from(x & 255);
+        (if tint < 0.0 { x * (1.0 + tint) } else { x + (255.0 - x) * tint }).round().clamp(0.0, 255.0) as u32
+    };
+    Some(format!("{:02X}{:02X}{:02X}", ton(n >> 16), ton(n >> 8), ton(n)))
+}
+
 /// In den alten Bögen ist Rot die Hauptaktion, Grün die Nebenaktion, Violett
 /// die Schnellaktion und Blau die Reaktion. Blasse Töne sind nur Schmuck.
 fn slot(rgb: &str) -> Option<&'static str> {
@@ -639,7 +697,7 @@ fn slot(rgb: &str) -> Option<&'static str> {
 }
 
 /// Liest `styles.xml`: je Zellvorlage Farbe, Durchstreichung und ob ein Datum.
-pub(super) fn formate(xml: &str) -> crate::fehler::Ergebnis<Vec<Format>> {
+pub(super) fn formate(xml: &str, thema: &[String]) -> crate::fehler::Ergebnis<Vec<Format>> {
     use super::{Schritt, angabe, gehe_durch};
     let (mut schriften, mut fuellungen, mut aus) = (Vec::<bool>::new(), Vec::<Option<&'static str>>::new(), Vec::new());
     let mut daten: BTreeSet<u32> = (14..=17).chain([22]).collect();
@@ -679,7 +737,8 @@ pub(super) fn formate(xml: &str) -> crate::fehler::Ergebnis<Vec<Format>> {
             ("fills", "patternFill") => voll = angabe(e, "patternType").as_deref() == Some("solid"),
             ("fills", "fgColor") if voll => {
                 if let Some(x) = fuellungen.last_mut() {
-                    *x = angabe(e, "rgb").and_then(|c| slot(&c));
+                    let aus_thema = || getoent(thema.get(angabe(e, "theme")?.parse::<usize>().ok()?)?, angabe(e, "tint").and_then(|t| t.parse().ok()).unwrap_or(0.0));
+                    *x = angabe(e, "rgb").or_else(aus_thema).and_then(|c| slot(&c));
                 }
             }
             ("cellXfs", "xf") => aus.push(Format {

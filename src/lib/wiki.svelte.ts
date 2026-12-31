@@ -117,6 +117,12 @@ export const doppelseite = (bereich: string, kennung?: string) => `doppel:${bere
 export const statistikseite = (bereich: string) => `statistik:${bereich}`;
 /** Das Spiel „Kaiserle“ (0.4.6). */
 export const raetselseite = (bereich: string) => `raetsel:${bereich}`;
+/** Die Spiele (0.6.24): ohne Angabe die Übersicht, sonst eines davon. */
+export const SPIELE = { hoeher: "Höher oder Tiefer", raten: "Charakterraten", zeitstrahl: "Zeitstrahl", blind: "Blindranking" } as const;
+/** Kategorien, aus denen die Rätsel kommen. Nur dort gibt es den Haken „Nicht als Rätsel verwenden“. */
+export const SPIELKATEGORIEN = ["lebewesen", "welt", "voelker", "organisationen", "familien", "ereignisse"];
+export type Spielname = keyof typeof SPIELE;
+export const spieleseite = (bereich: string, spiel?: Spielname) => `spiele:${bereich}${spiel ? `:${spiel}` : ""}`;
 export const praesentationsseite = (bereich: string, id: string) => `praesentation:${bereich}:${id}`;
 /** Die Sprecheransicht einer Präsentation, für ein eigenes Fenster. */
 export const sprecherseite = (bereich: string, id: string) => `sprecher:${bereich}:${id}`;
@@ -154,6 +160,7 @@ export type Wikiseite =
   | { art: "leseecke"; bereich: string; ordner?: string }
   | { art: "statistik"; bereich: string }
   | { art: "raetsel"; bereich: string }
+  | { art: "spiele"; bereich: string; spiel: Spielname | null }
   | { art: "bildausschnitt"; bereich: string; kennung?: string }
   | { art: "doppel"; bereich: string; kennung?: string }
   | { art: "kankaabgleich"; bereich: string }
@@ -172,6 +179,7 @@ export function leseWikiseite(seite: string): Wikiseite | null {
   if ((art === "bildausschnitt" || art === "doppel") && teile[2]) return { art, bereich, kennung: teile[2] };
   if (art === "leseecke" && teile[2] !== undefined) return { art, bereich, ordner: decodeURIComponent(teile.slice(2).join(":")) };
   if (art === "wikieinstellungen" || art === "bildausschnitt" || art === "kankaabgleich" || art === "aufbau" || art === "verlinkung" || art === "listen" || art === "leseecke" || art === "praesentationen" || art === "statistik" || art === "raetsel" || art === "doppel") return { art, bereich };
+  if (art === "spiele") return { art, bereich, spiel: Object.hasOwn(SPIELE, teile[2] ?? "") ? (teile[2] as Spielname) : null };
   if (art === "ki") return { art, bereich, unter: teile[2] || null };
   if (art === "suche") return { art, bereich, text: teile[2] !== undefined ? decodeURIComponent(teile.slice(2).join(":")) : "" };
   return null;

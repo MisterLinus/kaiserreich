@@ -89,6 +89,7 @@
     uebersichten,
     weltjahr,
     wikieinstellungenVon,
+    SPIELKATEGORIEN,
   } from "../lib/wiki.svelte";
   import { angefangen } from "../lib/angefangen.svelte";
   import Rueckfrage from "../ansichten/Rueckfrage.svelte";
@@ -659,7 +660,7 @@
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
                   <Knopf art="still" onclick={leereUndFuegeEin}>Leeren und aus Zwischenablage einfügen</Knopf>
                 {/if}
-                {#if einst.raetsel !== false && (a.typ === "lebewesen" || a.typ === "welt")}
+                {#if einst.raetsel !== false && SPIELKATEGORIEN.includes(a.typ)}
                   <Raetselhaken {bereich} {kennung} offen={menueOffen} />
                 {/if}
                 {#if z.mitKi}

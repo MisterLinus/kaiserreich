@@ -9,14 +9,15 @@
   import Textfeld from "../../design/Textfeld.svelte";
   import { neueZeile } from "../../lib/bogen";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { alsRegel, ANGABEN, ARTWORT, elementwort, ELEMENTTEXT, fehltFuerListe, fehltNoch, gleicherName, nimmFaehigkeit, nurHier, nurVerweis, PUNKTE, setzeFaehigkeit, vollstaendig, type Faehigkeitsart } from "../../lib/faehigkeit";
+  import { alsRegel, ANGABEN, ARTWORT, elementwort, ELEMENTTEXT, fehltFuerListe, fehltNoch, gleicherName, nimmFaehigkeit, nurHier, nurVerweis, PUNKTE, setzeFaehigkeit, vollstaendig, ZUSTAND, type Faehigkeitsart } from "../../lib/faehigkeit";
   import { fehlertext, teileZauber, type Bogenfaehigkeit, type Regeleintrag } from "../../lib/kern";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
+  import { GRUPPEN } from "../../lib/aktionen";
   import { AKTIONSARTEN, BEGRENZT, liesZahl, nameVon, zahl } from "../../lib/regelwerk";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Fenster from "./Fenster.svelte";
 
-  type Props = { blatt: Bogenblatt; art: Faehigkeitsart; zeile?: Bogenfaehigkeit | null; /** Wohin sie kommt, wenn sie nicht unmittelbar am Charakter steht, etwa zu einem Begleiter (0.6.7). */ woanders?: { setze: (f: Bogenfaehigkeit) => void; nimm: (id: string) => void; punkte?: boolean }; /** Soll in die Zauberliste (0.6.19). */ aufnehmen?: boolean; onschliessen: () => void };
+  type Props = { blatt: Bogenblatt; art: Faehigkeitsart; zeile?: Bogenfaehigkeit | null; /** Wohin sie kommt, wenn sie nicht unmittelbar am Charakter steht, etwa zu einem Begleiter (0.6.7). */ woanders?: { setze: (f: Bogenfaehigkeit) => void; nimm: (id: string) => void; punkte?: boolean; }; /** Soll in die Zauberliste (0.6.19). */ aufnehmen?: boolean; onschliessen: () => void };
   let { blatt, art, zeile = null, woanders, aufnehmen = false, onschliessen }: Props = $props();
   const frei = $derived(art === "buff" || art === "eigen");
   const wort = $derived(ARTWORT[art]);
@@ -24,7 +25,12 @@
 
   let name = $state(alt?.name ?? "");
   let text = $state(alt?.text ?? "");
-  let aktionsart = $state(alt?.aktionsarten?.[0] ?? "");
+  const waffenlos = $derived(art === "waffenlos");
+  let aktionsart = $state(alt?.aktionsarten?.[0] ?? (untrack(() => art) === "waffenlos" ? "haupt" : ""));
+  let gruppe = $state(alt?.gruppe ?? "");
+  /** Jede Schadensart mit ihrer Höhe (0.6.22). Eine Zeile steht immer da. */
+  let schaden = $state((alt?.schadensteile?.length ? alt.schadensteile : [{ id: neueZeile() }]).map((s) => ({ id: s.id, hoehe: s.hoehe ?? "", art: s.art ?? "" })));
+  let zustand = $state(alt?.felder?.[ZUSTAND] ?? "");
   let je = $state(alt?.begrenzungen?.[0]?.je ?? "");
   let anzahl = $state(String(alt?.begrenzungen?.[0]?.anzahl ?? 1));
   const KEINS = "-";
@@ -33,8 +39,9 @@
   /** Manche Elemente sagen nicht genug, dann schreibt man dazu, welches gemeint ist. */
   const freitext = $derived(buch.finde(element)?.felder?.Freitext);
   let vorrat = $state(alt?.kosten?.[0]?.vorrat ?? "mana");
-  let menge = $state(alt ? zahl(alt.kosten?.[0]?.menge ?? 0) : "");
+  let menge = $state(alt && (alt.kosten?.length || untrack(() => art) === "zauber") ? zahl(alt.kosten?.[0]?.menge ?? 0) : "");
   let angaben = $state<Record<string, string>>(Object.fromEntries(ANGABEN.map((a) => [a, alt?.felder?.[a] ?? ""])));
+  if (untrack(() => art) === "waffenlos" && !alt) angaben.Reichweite = "5 ft";
   const z = holeZustand();
   // Nur die Spielleitung legt Zauber in die Sammlung. Ändert ein Spieler einen
   // daraus, gehört er danach nur noch seinem Charakter (0.6.5).
@@ -54,9 +61,12 @@
     ...(aktionsart ? { aktionsarten: [aktionsart, ...(alt?.aktionsarten?.slice(1) ?? [])] } : { aktionsarten: [] }),
     begrenzungen: je ? [{ je, ...(je === "beliebig" ? {} : { anzahl: Math.max(1, Math.round(Number(anzahl)) || 1) }) }, ...(alt?.begrenzungen?.slice(1) ?? [])] : [],
     ...(art === "zauber" ? { element: element === KEINS ? "" : element, kosten: gelesen === null ? [] : [{ vorrat, menge: gelesen }], felder: { ...alt?.felder, ...Object.fromEntries(ANGABEN.map((a) => [a, angaben[a].trim()])), [ELEMENTTEXT]: freitext ? elementtext.trim() : "" } } : {}),
+    ...(frei && !woanders?.punkte ? { ...(gelesen === null && !alt?.kosten?.length ? {} : { kosten: gelesen ? [{ vorrat, menge: gelesen }, ...(alt?.kosten?.slice(1) ?? [])] : [] }), felder: { ...alt?.felder, ...Object.fromEntries(ANGABEN.filter((a) => angaben[a].trim() || alt?.felder?.[a]).map((a) => [a, angaben[a].trim()])) } } : {}),
+    ...(waffenlos ? { schadensteile: schaden.filter((s) => s.hoehe.trim()).map((s) => ({ id: s.id, hoehe: s.hoehe.trim(), art: s.art.trim() })), felder: { ...alt?.felder, Reichweite: angaben.Reichweite.trim(), [ZUSTAND]: zustand.trim() } } : {}),
+    ...(frei || waffenlos ? { gruppe } : {}),
     ...(woanders?.punkte ? { kosten: gelesen === null ? [] : [{ vorrat: PUNKTE, menge: gelesen }] } : {}),
   });
-  const fehlt = $derived(art === "zauber" && geteilt ? fehltFuerListe(neu, buch.finde) : fehltNoch(neu, art, element !== ""));
+  const fehlt = $derived([...(art === "zauber" && geteilt ? fehltFuerListe(neu, buch.finde) : fehltNoch(neu, art, element !== "")), ...(waffenlos && schaden.some((s) => s.art.trim() && !s.hoehe.trim()) ? ["Höhe des Schadens"] : [])]);
   /** Gibt es den Namen in der Zauberliste schon? Wer ihn dort selbst trägt, behält ihn (0.6.19). */
   const gleich = $derived(art === "zauber" && geteilt && !(zeile?.vorlage && neu.name === alt?.name) ? gleicherName(buch.stand?.eintraege ?? [], neu.name ?? "", zeile?.vorlage) : undefined);
   async function nimmAusListe(e: Regeleintrag) {
@@ -103,6 +113,29 @@
     <Auswahl nebenbei beschriftung={art === "zauber" ? "Begrenzung (nötig)" : "Begrenzung"} bind:wert={je} moeglichkeiten={[{ wert: "", anzeige: art === "kampfkunst" ? "wie üblich" : art === "zauber" ? "Aussuchen …" : "keine" }, ...BEGRENZT]} />
     {#if je && je !== "beliebig"}<Textfeld beschriftung="Wie oft" type="number" min="1" max="99" bind:wert={anzahl} />{/if}
     {#if woanders?.punkte}<Textfeld beschriftung="Kosten in Fähigkeitspunkten" bind:wert={menge} inputmode="numeric" placeholder="keine" />{/if}
+    {#if frei && !woanders?.punkte}
+      <Textfeld beschriftung="Kosten" bind:wert={menge} inputmode="numeric" placeholder="keine" />
+      <Auswahl nebenbei beschriftung="wovon" bind:wert={vorrat} moeglichkeiten={vorraete.map((v) => ({ wert: v.id, anzeige: v.name }))} />
+      {#each ANGABEN as a (a)}<Textfeld beschriftung={a} bind:wert={angaben[a]} maxlength={200} placeholder={a === "Schaden" ? "etwa 4W10+22" : a === "Reichweite" ? "etwa 15 ft" : ""} />{/each}
+    {/if}
+    {#if waffenlos}
+      <Textfeld beschriftung="Reichweite" bind:wert={angaben.Reichweite} maxlength={200} />
+      <Textfeld beschriftung="Zustand beim Treffer" bind:wert={zustand} maxlength={200} placeholder="keiner" />
+      <fieldset class="ganz">
+        <legend>Schaden</legend>
+        {#each schaden as s, i (s.id)}
+          <div class="teil">
+            <Textfeld beschriftung={schaden.length > 1 ? `Höhe ${i + 1}` : "Höhe"} bind:wert={s.hoehe} maxlength={80} placeholder={i ? "etwa 1W6" : "wie ohne Waffe üblich"} />
+            <Textfeld beschriftung={schaden.length > 1 ? `Schadensart ${i + 1}` : "Schadensart"} bind:wert={s.art} maxlength={60} list="schadensarten" placeholder="etwa Klinge" />
+            {#if schaden.length > 1}<Knopf art="still" aria-label={`Schaden ${i + 1} wegnehmen`} onclick={() => (schaden = schaden.filter((x) => x.id !== s.id))}>Weg</Knopf>{/if}
+          </div>
+        {/each}
+        <datalist id="schadensarten">{#each elemente as e (e.id)}<option value={e.name}></option>{/each}</datalist>
+        <div><Knopf onclick={() => (schaden = [...schaden, { id: neueZeile(), hoehe: "", art: "" }])}>Noch eine Schadensart</Knopf></div>
+        <p class="leise">Würfel, feste Zahlen und Level gehen zusammen, etwa 3W10+LVL. Das Level rechnet die App ein. Getroffen wird mit der Attacke ohne Waffe.</p>
+      </fieldset>
+    {/if}
+    {#if (frei || waffenlos) && !woanders?.punkte}<Auswahl nebenbei beschriftung="Reiter im Kampf" bind:wert={gruppe} moeglichkeiten={[{ wert: "", anzeige: waffenlos ? "wie üblich (Kampf)" : "wie üblich (Anderes)" }, ...GRUPPEN]} />{/if}
     {#if art === "zauber"}
       <Auswahl nebenbei beschriftung="Element (nötig)" bind:wert={element} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...elemente.map((e) => ({ wert: e.id, anzeige: (e.bezug?.length ? "\u2003" : "") + e.name })), ...(alt?.element && !elemente.some((e) => e.id === alt.element) ? [{ wert: alt.element, anzeige: alt.element }] : []), { wert: KEINS, anzeige: "Kein Element" }]} />
       {#if freitext}<Textfeld beschriftung={freitext} bind:wert={elementtext} maxlength={60} />{/if}
@@ -162,6 +195,20 @@
     font: inherit;
     font-size: var(--text-normal);
     resize: vertical;
+  }
+  fieldset {
+    display: grid;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+  }
+  .teil {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: end;
+    gap: var(--abstand-2);
   }
   p {
     margin: var(--abstand-1) 0 0;

@@ -16,6 +16,8 @@
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { szeneBrauchbar } from "../lib/szene/ablauf";
   import { bogenliste } from "../lib/bogenliste.svelte";
+  import { kampagnen } from "../lib/kampagnen.svelte";
+  import { neues } from "../lib/neues.svelte";
   import { ladeAlleLeseecken } from "../lib/leseecke.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -23,6 +25,10 @@
   // Ein angemeldeter Spieler sieht nur, was für Spieler gedacht ist (Schritt 8).
   const rolle: Rolle = $derived(z.rolle === "spieler" ? "spieler" : "spielleitung");
   const punkte = $derived(menuepunkte(rolle).filter((p) => p.id !== "penpaper" || z.darfPenPaper));
+
+  // Neues aus den Kampagnen eines Spielers (0.6.23), als Zahl an „Pen & Paper“.
+  $effect(() => (rolle === "spieler" && z.darfPenPaper ? untrack(() => kampagnen.oeffne()) : undefined));
+  const neueKampagnen = $derived((kampagnen.stand?.sichten ?? []).map((k) => ({ name: k.name || "Ohne Namen", zahl: neues.in(k).length })).filter((k) => k.zahl));
 
   const einstellung = $derived(z.menue?.einstellung);
   // Auf Wunsch zufällig, einmal beim Start der App gemischt.
@@ -215,6 +221,8 @@
           <span class="zusatz" data-testid="weiter-wartet">
             {z.wikiLaden ? `Wiki wird gelesen: ${z.wikiLaden.fertig.toLocaleString("de-DE")} von ${z.wikiLaden.gesamt.toLocaleString("de-DE")}` : "Wiki wird gelesen …"}
           </span>
+        {:else if punkt.id === "penpaper" && neueKampagnen.length}
+          <span class="zusatz" data-testid="kampagnen-neu">{neueKampagnen.map((k) => `${k.name}: ${k.zahl} neu`).join(", ")}</span>
         {:else if punkt.id === "weiter" && zuletzt}
           <span class="zusatz">Zuletzt: {zuletzt}</span>
         {/if}

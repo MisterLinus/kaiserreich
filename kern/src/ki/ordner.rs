@@ -6,6 +6,7 @@
 //!   profile/<id>.json
 //!   profile/bilder/<kennung>.<endung>
 //!   vorlagen/<kennung>.json
+//!   gespraech/              siehe [`super::gespraech`]
 //!   bereiche/<Bereich-Kennung>/
 //!     auftraege/<kennung>.json
 //!     protokoll/<kennung>.json
@@ -86,6 +87,11 @@ impl Kiordner {
 
     pub fn vorlagen(&self) -> PathBuf {
         self.wurzel().join("vorlagen")
+    }
+
+    /// Die Gesprächsfigur und ihre Blätter je Kampagne (0.6.22).
+    pub fn gespraech(&self) -> PathBuf {
+        self.wurzel().join("gespraech")
     }
 
     pub fn schreibe<T: Serialize>(&self, datei: &Path, wert: &T) -> Ergebnis<()> {
@@ -178,7 +184,7 @@ fn sammle<T>(ordner: &Path, lies: impl Fn(&Path) -> Ergebnis<Option<T>>) -> Erge
 /// sehen davon nie etwas. Gefragt wird nach ihren Unterordnern, denn ein alter
 /// Arbeitsbereich kann so heißen wie der Ordner, und der geht Spieler an.
 pub fn ist_verwaltung(rel: &str) -> bool {
-    matches!(rel.split('/').collect::<Vec<_>>()[..], [ORDNER, "profile" | "vorlagen" | "bereiche", _, ..])
+    matches!(rel.split('/').collect::<Vec<_>>()[..], [ORDNER, "profile" | "vorlagen" | "bereiche" | "gespraech", _, ..])
 }
 
 /// Ob dieser Pfad ab dem Datenordner ein Eintrag aus dem Archiv der
@@ -342,7 +348,7 @@ mod tests {
 
     #[test]
     fn was_zur_verwaltung_gehoert_sieht_kein_spieler() {
-        for rel in ["ki-verwaltung/bereiche/bereich000001/blickwinkel/abc.json", "ki-verwaltung/bereiche/bereich000001/auftraege/abc.json", "ki-verwaltung/profile/x.json"] {
+        for rel in ["ki-verwaltung/bereiche/bereich000001/blickwinkel/abc.json", "ki-verwaltung/bereiche/bereich000001/auftraege/abc.json", "ki-verwaltung/profile/x.json", "ki-verwaltung/gespraech/figur.json", "ki-verwaltung/gespraech/bilder/x.png", "ki-verwaltung/gespraech/blaetter/x.json"] {
             assert!(ist_verwaltung(rel), "{rel}");
         }
     }

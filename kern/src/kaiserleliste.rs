@@ -42,11 +42,11 @@ impl Default for Ergebnisliste {
 }
 
 impl Ergebnisliste {
-    /// Legt ein Ergebnis dazu. Das erste eines Tages gilt, wie beim Dienst.
-    pub fn lege(&mut self, bereich: &str, art: &str, tag: &str, konto: &str, geloest: bool, zuege: u32) {
-        if !self.zeilen.iter().any(|z| z.bereich == bereich && z.art == art && z.tag == tag && z.konto == konto) {
-            self.zeilen.push(Zeile { bereich: bereich.into(), art: art.into(), tag: tag.into(), konto: konto.into(), geloest, zuege });
-        }
+    /// Legt Ergebnisse dazu. Das erste eines Tages gilt, wie beim Dienst.
+    pub fn lege_dazu(&mut self, neue: Vec<Zeile>) {
+        let schluessel = |z: &Zeile| (z.bereich.clone(), z.art.clone(), z.tag.clone(), z.konto.clone());
+        let mut da: std::collections::HashSet<_> = self.zeilen.iter().map(schluessel).collect();
+        self.zeilen.extend(neue.into_iter().filter(|z| da.insert(schluessel(z))));
     }
 }
 
@@ -73,9 +73,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = Datenordner::neu(tmp.path());
         let mut e = d.kaiserle_ergebnisse().unwrap();
-        e.lege("welt", "ort", "2026-01-05", "tinka", true, 3);
-        e.lege("welt", "ort", "2026-01-05", "tinka", false, 6);
-        e.lege("welt", "ort", "2026-01-06", "tinka", false, 6);
+        let z = |tag: &str, geloest, zuege| Zeile { bereich: "welt".into(), art: "ort".into(), tag: tag.into(), konto: "tinka".into(), geloest, zuege };
+        e.lege_dazu(vec![z("2026-01-05", true, 3), z("2026-01-05", false, 6)]);
+        e.lege_dazu(vec![z("2026-01-05", false, 6), z("2026-01-06", false, 6)]);
         d.speichere_kaiserle_ergebnisse(&e).unwrap();
         let da = d.kaiserle_ergebnisse().unwrap();
         assert_eq!((da.zeilen.len(), da.zeilen[0].zuege, da.zeilen[0].geloest), (2, 3, true));

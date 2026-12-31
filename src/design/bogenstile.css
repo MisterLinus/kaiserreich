@@ -120,6 +120,59 @@
   --schild: url("./bogen/stile/kristall-schild.webp");
   --schild-form: url("./bogen/stile/kristall-schild-form.webp");
 }
+/* Der Tiefenwald (0.6.22) ist immer dunkel, auch bei hellem Design. Farben, die
+   an der Wurzel stehen, sind dort schon für Hell entschieden und stehen hier neu. */
+.bogenstil.stil-wald.stil-wald {
+  color-scheme: dark;
+  color: var(--text);
+  background-size: 100% auto;
+  --bogen-grund: oklch(0.17 0.03 150);
+  --bogen-feld: oklch(0.15 0.024 155 / 0.88);
+  --text: oklch(0.94 0.018 125);
+  --text-leise: oklch(0.79 0.035 135);
+  --akzent-text: oklch(0.86 0.11 118);
+  --akzent: oklch(0.78 0.12 125);
+  --rand: oklch(0.42 0.04 145);
+  --bogen-linie: oklch(0.62 0.075 110);
+  --bogen-siegel: oklch(0.55 0.11 140);
+  --gefahr: oklch(0.76 0.14 28);
+  --warnung: oklch(0.84 0.13 75);
+  --erfolg: oklch(0.82 0.15 140);
+  --info: oklch(0.82 0.08 225);
+  --reihe-1: oklch(0.75 0.12 245);
+  --reihe-2: oklch(0.77 0.14 60);
+  --reihe-3: oklch(0.8 0.13 160);
+  --reihe-4: oklch(0.75 0.14 330);
+  --fokus: var(--akzent-text);
+  --schatten-farbe: oklch(0.06 0.02 150 / 0.5);
+  --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
+  --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  --flaeche-0: oklch(0.16 0.024 155);
+  --flaeche-1: oklch(0.21 0.03 152);
+  --flaeche-2: oklch(0.27 0.036 150);
+  --flaeche-3: oklch(0.33 0.042 148);
+  --verlauf-akzent: var(--bogen-linie);
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: oklch(0.16 0.02 140);
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-wald.stil-wald {
+  --bogen-grundbild: url("./bogen/stile/wald-grund.webp");
+  --marke: url("./bogen/stile/wald-marke.webp");
+  --marke-form: url("./bogen/stile/wald-marke-form.webp");
+  --schild: url("./bogen/stile/wald-schild.webp");
+  --schild-form: url("./bogen/stile/wald-schild-form.webp");
+}
+/* Im Kopf steht die Schrift unmittelbar auf dem Bild. */
+.bogenstil.stil-wald .kopf {
+  text-shadow: 0 0 3px oklch(0.12 0.02 150), 0 0 8px oklch(0.12 0.02 150);
+}
 /* Marke und Schild: das Bild in seiner Form, darunter die Farbe des Werts. */
 :root:not([data-ohne~="texturen"]) .bogenstil[class*="stil-"][class*="stil-"] :is(.plakette, .schild) strong {
   --bild: var(--marke);

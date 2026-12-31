@@ -20,7 +20,7 @@
   import Szene from "./Szene.svelte";
   import Werkzeugansicht from "./Werkzeugansicht.svelte";
 
-  let { id, start: s, aussehen, maechte, auftraege, dateien = [], blattsatz = "", geheim = true, ort = $bindable(""), unterschriften, unten, name = "", werkzeuge = [], ongehe, onort }: {
+  let { id, start: s, aussehen, maechte, auftraege, dateien = [], ondatei, blattsatz = "", geheim = true, ort = $bindable(""), unterschriften, karte, unten, name = "", werkzeuge = [], ongehe, onort }: {
     id: string;
     name?: string;
     /** Die Werkzeuge, zu denen Zugänge führen können. */
@@ -34,6 +34,7 @@
     maechte: Macht[];
     auftraege: Auftrag[];
     dateien?: Ablagedatei[];
+    ondatei?: (datei: string) => void;
     /** Was am Zugang zu den Unterschriften steht. */
     blattsatz?: string;
     /** Beim Spieler: Sein Blatt sieht nur er. */
@@ -41,6 +42,8 @@
     /** Leer für die Startseite, sonst die Art des Zugangs. */
     ort?: string;
     unterschriften?: Snippet;
+    /** Die Karte in klein (0.6.22). */
+    karte?: Snippet;
     unten?: Snippet;
   } = $props();
   const tage = $derived(s.tage ?? []);
@@ -110,7 +113,7 @@
       </div>
     </section>
   {:else}<p>Hier steht dein Blatt, sobald du einen Platz hast.</p>{/each}
-  {#if dateien.length}<section><h3>Briefe und Dateien</h3><Ablage {id} {dateien} /></section>{/if}
+  {#if dateien.length}<section><h3>Briefe und Dateien</h3><Ablage {id} {dateien} ongesehen={ondatei} /></section>{/if}
 {:else if ort === "unterschriften"}
   {@render unterschriften?.()}
 {:else if werkzeug && werkzeug.art !== "sternkarte"}
@@ -129,6 +132,7 @@
       {/each}
     </div>
   {/if}
+  {@render karte?.()}
   {#if maechte.length}
     <section>
       <h3>{s.gruppe || "Fraktionen"}</h3>

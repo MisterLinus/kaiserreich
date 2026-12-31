@@ -149,6 +149,8 @@ teil!(
         bild: String,
         /// Kennung eines Vertreters oder einer Figur dieser Kampagne.
         vertreter: String,
+        /// `<Welt>/<Artikel>` (0.6.22).
+        artikel: String,
         leben: i64,
         /// In Fuß.
         bewegung: i64,

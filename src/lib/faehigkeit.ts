@@ -1,10 +1,12 @@
 // Zauber, eigene Kampfkünste und Buffs (0.6.3). Ein Zauber kann für alle
 // Charaktere in den Regeln liegen, dann steht am Bogen nur seine Kennung.
-import type { Bogen, Bogenfaehigkeit, Bruch, Kampfaktion, Regeleintrag } from "./kern";
+import type { Bogen, Bogenfaehigkeit, Bogenstufe, Bruch, Kampfaktion, Regeleintrag } from "./kern";
 import { neueKennung, wertVonBruch, type Nachschlagen } from "./regelwerk";
 
-export type Faehigkeitsart = "zauber" | "kampfkunst" | "buff" | "eigen";
-export const ARTWORT: Record<Faehigkeitsart, string> = { zauber: "Zauber", kampfkunst: "Kampfkunst", buff: "Buff", eigen: "Fähigkeit" };
+export type Faehigkeitsart = "zauber" | "kampfkunst" | "buff" | "eigen" | "waffenlos";
+export const ARTWORT: Record<Faehigkeitsart, string> = { zauber: "Zauber", kampfkunst: "Kampfkunst", buff: "Buff", eigen: "Fähigkeit", waffenlos: "Waffenloser Angriff" };
+/** Was ein Angriff beim Getroffenen auslöst (0.6.22). */
+export const ZUSTAND = "Zustand";
 export const ANGABEN = ["Reichweite", "Schaden", "Dauer"] as const;
 
 /** Was am Bogen steht, mit dem aus den Regeln, wo er nichts Eigenes hat. */
@@ -61,10 +63,35 @@ export function setzeGewirkt(b: Bogen, id: string, gewirkt: string): Bogen {
   return {
     ...setze(b),
     ...(b.begleiter ? { begleiter: b.begleiter.map(setze) } : {}),
+    ...(b.gegenstaende ? { gegenstaende: b.gegenstaende.map(setze) } : {}),
     ...(b.seiten ? { seiten: b.seiten.map((s) => (s.stufen ? { ...s, stufen: s.stufen.map(setze) } : s)) } : {}),
   };
 }
 export const nimmFaehigkeit = (b: Bogen, id: string): Bogen => ({ ...b, faehigkeiten: (b.faehigkeiten ?? []).filter((f) => f.id !== id), verbraucht: (b.verbraucht ?? []).filter((v) => !v.id.startsWith(`${id}@`)) });
+
+// ---------- Zweite Formen ----------
+
+/** Wie oft er sich heute oder in diesem Kampf noch verwandeln kann (0.6.22). */
+export const verwandlungen = (b: Bogen, s: Bogenstufe) =>
+  (s.begrenzungen ?? []).filter((g) => g.je && g.je !== "beliebig").map((g) => {
+    const id = `${s.id}@${g.je}`;
+    return { id, je: g.je!, anzahl: g.anzahl ?? 1, benutzt: Number(b.verbraucht?.find((v) => v.id === id)?.anzahl ?? 0) };
+  });
+/** Verwandelt oder verwandelt zurück. Es gilt immer nur eine Form, und was sie
+    an Leben gibt, geht mit ihr wieder, ohne ihn umzubringen (0.6.22). */
+export function verwandle(b: Bogen, seite: string, id: string, leben: number | undefined): Bogen {
+  const formen = b.seiten?.find((s) => s.id === seite)?.stufen ?? [];
+  const neu = formen.find((s) => s.id === id);
+  if (!neu) return b;
+  const an = !neu.geschafft;
+  let aus: Bogen = { ...b, seiten: b.seiten!.map((s) => (s.id !== seite ? s : { ...s, stufen: formen.map((x) => (x.id === id ? { ...x, geschafft: an } : an && x.geschafft ? { ...x, geschafft: false } : x)) })) };
+  if (an) for (const g of verwandlungen(b, neu)) aus = setzeBenutzt(aus, g, g.benutzt + 1);
+  const weg = formen.filter((x) => x.geschafft).reduce((n, x) => n + (x.leben_dazu ?? 0), 0);
+  const dazu = an ? (neu.leben_dazu ?? 0) : 0;
+  if (leben === undefined || (!weg && !dazu)) return aus;
+  const danach = weg ? Math.max(Math.min(leben, 1), leben - weg) : leben;
+  return setzeVorrat(aus, "leben", danach + dazu);
+}
 
 // ---------- Im Kampf ----------
 
@@ -89,7 +116,7 @@ export function fuelleUm(b: Bogen, von: Fuellstand, nach: Fuellstand, betrag: nu
   const n = Math.min(Math.max(0, Math.trunc(betrag)), umfuellbar(von, nach));
   return n ? setzeVorrat(setzeVorrat(b, von.id, von.aktuell - n), nach.id, nach.aktuell + n) : b;
 }
-type Stand = { id: string; aktuell: number; hoechstens: number; schlaf: number };
+type Stand = { id: string; aktuell: number; hoechstens: number; schlaf: number; voll?: number };
 /** Womit bezahlt wird: Fehlt ein Vorrat, springt eins zu eins ein, was die
     Regeln bei ihm als `bezug` nennen, etwa Leben für Mana (0.6.4). `offen` ist,
     was auch dann noch fehlt. Schildpunkte zahlen nie mit, und wer von einem
@@ -172,7 +199,7 @@ export const beendeKampf = (b: Bogen): Bogen => {
 };
 /** Alles „pro Tag“ ist wieder frei, dazu kommt, was Schlaf zurückbringt. */
 export const schlafe = (b: Bogen, staende: Stand[]): Bogen =>
-  staende.reduce((x, s) => (s.schlaf > 0 && s.aktuell < s.hoechstens ? setzeVorrat(x, s.id, Math.min(s.hoechstens, s.aktuell + s.schlaf)) : x), ohneSchild(ohne(b, ["tag"])));
+  staende.reduce((x, s) => (s.voll ? setzeVorrat(x, s.id, s.voll) : s.schlaf > 0 && s.aktuell < s.hoechstens ? setzeVorrat(x, s.id, Math.min(s.hoechstens, s.aktuell + s.schlaf)) : x), ohneSchild(ohne(b, ["tag"])));
 
 /** Unter diesem Namen steht am Zauber, was die Regeln beim Element offenlassen, etwa welche Sondermagie (0.6.4). */
 export const ELEMENTTEXT = "Elementname";

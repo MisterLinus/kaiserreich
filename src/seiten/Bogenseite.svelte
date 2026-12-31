@@ -49,6 +49,7 @@
   import { stilklasse } from "../lib/bogenstil";
   import { kampagnen } from "../lib/kampagnen.svelte";
   import { istWerkzeug, werkzeugeVon } from "../lib/werkzeugkacheln";
+  import Excelabgleich from "../ansichten/bogen/Excelabgleich.svelte";
   import Standfenster from "../ansichten/bogen/Standfenster.svelte";
   import { ausgeschaltete } from "../lib/aufnull";
   import AufNull from "../ansichten/bogen/AufNull.svelte";
@@ -115,7 +116,7 @@
     geh(neu);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-reiter="${neu}"]`)?.focus();
   }
-  let fensterart = $state<"aufstieg" | "pruefen" | "regeln" | "vonhand" | "aufnull" | "ausgeschaltet" | null>(null);
+  let fensterart = $state<"aufstieg" | "pruefen" | "regeln" | "vonhand" | "aufnull" | "ausgeschaltet" | "excel" | null>(null);
 
   const eigener = $derived(b ? eigenerArtikel(b) : undefined);
   type Wert = Rechnung["werte"][number];
@@ -220,7 +221,7 @@
   {:else if block === "kampf"}
     <Kampfansicht schmal={wie.ansicht === "frueher" && !eigen} {blatt} kampf={blatt.offen!.kampf} onherkunft={(w) => (gezeigt = w)} />
   {:else if block === "zauber"}
-    <Zauberliste {blatt} neu={["zauber", "kampfkunst"]} />
+    <Zauberliste {blatt} neu={["zauber", "kampfkunst", "waffenlos"]} />
   {:else if block === "inventar"}
     <Inventar {blatt} />
   {:else if block === "eigenschaften"}
@@ -274,7 +275,7 @@
       <button type="button" class="bildknopf" aria-label={b.bild ? "Anderes Bild wählen" : "Bild wählen"} title={b.bild ? "Anderes Bild" : "Bild wählen"} onclick={() => blatt.waehleBild()}><Bildnis bild={blatt.bild} name={b.name} /></button>
       <div class="wer">
         <h1>{b.name || "Ohne Namen"}{#if b.titel}<span class="ehrentitel">{b.titel}</span>{/if}</h1>
-        <p>Level {r.level}, {[wahlwort(erstes(b, "volk"), (x) => nameVon(x, buch.finde)) || "noch kein Volk", wahlwort(erstes(b, "unterklasse"), (x) => klassenname(x, buch.finde)) || nameVon(gewaehlt(b, "klasse")[0], buch.finde) || "noch keine Klasse", klassenname(gewaehlt(b, "nebenunterklasse")[0], buch.finde)].filter(Boolean).join(", ")}{b.art === "baukasten" ? " · im Baukasten" : ""}</p>
+        <p><strong class="stufe">Level {r.level}</strong><span class="unsichtbar">, </span><span>{[wahlwort(erstes(b, "volk"), (x) => nameVon(x, buch.finde)) || "noch kein Volk", wahlwort(erstes(b, "unterklasse"), (x) => klassenname(x, buch.finde)) || nameVon(gewaehlt(b, "klasse")[0], buch.finde) || "noch keine Klasse", klassenname(gewaehlt(b, "nebenunterklasse")[0], buch.finde)].filter(Boolean).join(", ")}{b.art === "baukasten" ? " · im Baukasten" : ""}</span></p>
       </div>
       {#if !eigen || (vorratsplatz?.ort === "kopf" && !vorratsplatz.aus)}{@render vorratsblock()}{/if}
       <div class="knoepfe">
@@ -283,6 +284,7 @@
         <Knopf onclick={() => (fensterart = "pruefen")}>Prüfen</Knopf>
         <Knopf onclick={() => (fensterart = "regeln")}>Spielregeln</Knopf>
         {#if z.darfRegeln}<Knopf title="Gibt dem Charakter etwas aus den Regeln, auch gegen die Regeln" onclick={() => (fensterart = "vonhand")}>Von Hand geben</Knopf>{/if}
+        {#if b.art === "charakter"}<Knopf title="Stellt die alte Excel-Tabelle neben diesen Bogen. Du wählst, was dazukommt" onclick={() => (fensterart = "excel")}>Aus Excel aktualisieren</Knopf>{/if}
         {#if z.darfRegeln}<Knopf title="Beginnt den Charakter von vorn, sein Besitz bleibt" onclick={() => (fensterart = "aufnull")}>Auf Null</Knopf>{/if}
         {#if z.darfRegeln && b.art === "charakter"}<Knopf title="Gefallen, im Ruhestand, oder den Bogen festhalten, wie er jetzt ist" onclick={() => (standOffen = true)}>{b.zustand === "gefallen" ? "Gefallen" : b.zustand === "ruhestand" ? "Im Ruhestand" : "Stand"}</Knopf>{/if}
         {#if eigener?.ziel}<Knopf title={`Der Wikiartikel über ${b.name}`} onclick={() => seitenblick.zeige(eigener!.ziel!)}>Im Wiki</Knopf>{/if}
@@ -360,6 +362,7 @@
     {/if}
     {#if fensterart === "aufstieg"}<Aufstiegsfenster {blatt} onschliessen={() => (fensterart = null)} />
     {:else if fensterart === "vonhand"}<VonHand {blatt} onschliessen={() => (fensterart = null)} />
+    {:else if fensterart === "excel"}<Excelabgleich {blatt} onschliessen={() => (fensterart = null)} />
     {:else if fensterart === "aufnull"}<AufNull {blatt} onschliessen={() => (fensterart = null)} />
     {:else if fensterart === "ausgeschaltet"}<Ausgeschaltet {blatt} onschliessen={() => (fensterart = null)} />
     {:else if fensterart === "regeln"}<Spielregeln onschliessen={() => (fensterart = null)} />
@@ -391,19 +394,21 @@
   }
   h1 {
     font-family: var(--bogen-schrift-titel);
-    font-size: 1.9em;
+    font-size: 3em;
     font-weight: 400;
-    line-height: 1.05;
+    line-height: 1;
     overflow-wrap: anywhere;
   }
+  /* Bild, Name, Level und Klassen sind das Erste, was man sieht (0.6.22). */
   .kopf {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(12em, 1fr) fit-content(62%);
     align-items: center;
-    gap: var(--abstand-2) var(--abstand-4);
+    gap: var(--abstand-2) var(--abstand-5);
   }
   .bildknopf {
-    width: 3.9em;
+    grid-row: 1 / 3;
+    width: 7.6em;
     padding: 0;
     border: 0;
     background: none;
@@ -413,8 +418,24 @@
     font-size: 2em;
   }
   .wer {
-    flex: 1 1 14em;
+    grid-column: 2;
+    align-self: end;
     min-width: 0;
+  }
+  .wer p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--abstand-4);
+    margin-top: var(--abstand-2);
+    font-size: 1.3em;
+  }
+  .stufe {
+    color: var(--akzent-text);
+    font-family: var(--bogen-schrift-titel);
+    font-size: 1.35em;
+    font-weight: 400;
+    white-space: nowrap;
   }
   .vorraete,
   .knoepfe {
@@ -423,6 +444,8 @@
     gap: var(--abstand-2) var(--abstand-3);
   }
   .knoepfe {
+    grid-column: 2 / 4;
+    align-self: start;
     gap: var(--abstand-1);
   }
   .knoepfe :global(.knopf) {
@@ -659,6 +682,23 @@
   @container blatt (max-width: 52rem) {
     .blatt.blatt {
       grid-template-columns: minmax(0, 1fr);
+    }
+    .kopf {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .bildknopf {
+      grid-row: 1;
+      width: 6em;
+    }
+    .wer {
+      align-self: center;
+    }
+    h1 {
+      font-size: 2.2em;
+    }
+    .kopf > .vorraete,
+    .knoepfe {
+      grid-column: 1 / 3;
     }
   }
 </style>

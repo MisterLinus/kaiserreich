@@ -14,6 +14,7 @@
   import { fehlertext, liesBucheintraege, liesKampagnenwerkzeuge, uebernimmBucheintraege, waehleKampagnendatei, type Bucheintrag, type Kartenbild, type Sichtbar, type Werkzeug, type Werkzeugzeile } from "../../lib/kern";
   import { gruppenVon, SIEGELSTAENDE, WERKZEUGARTEN, BILDARTEN, kartenhoehe, aendereWerkzeug, aendereZeile, artname, uebernimmWerkzeuge, vergleicheWerkzeuge, zaehleBucheintraege, nimmStern, verbindeSterne, registerAlsText, registerAusText, felderAlsText, felderAusText, mitGruppensatz, spaltenAlsText, spaltenAusText, freiesFach, legeWerkzeug, legeZeile, neuesWerkzeug, nimmWerkzeug, nimmZeile, werkzeuge } from "../../lib/werkzeug";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
+  import Beute from "./Beute.svelte";
   import Sternkarte from "./Sternkarte.svelte";
   import Werkzeugansicht from "./Werkzeugansicht.svelte";
 
@@ -115,6 +116,11 @@
   const zahl = (v: string, von: number, bis: number) => Math.max(von, Math.min(bis, Math.round(Number(v) || 0)));
 </script>
 
+<section class="beute" aria-label="Beute">
+  <h3>Beute</h3>
+  <p class="leise">Gegenstände und Geld auf einen Schlag an die Charaktere geben.</p>
+  <Beute {blatt} />
+</section>
 <div class="zwei">
   <aside>
     <ul class="liste">
@@ -299,6 +305,15 @@
 </div>
 
 <style>
+  .beute {
+    display: grid;
+    gap: var(--abstand-1);
+    padding-bottom: var(--abstand-3);
+  }
+  .beute h3,
+  .beute p {
+    margin: 0;
+  }
   .zwei {
     display: grid;
     grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);

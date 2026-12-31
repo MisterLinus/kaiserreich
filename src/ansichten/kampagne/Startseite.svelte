@@ -16,6 +16,8 @@
   import { bogenseite } from "../../lib/seiten";
   import { karteFuerSpieler, werkzeuge as alleWerkzeuge } from "../../lib/werkzeug";
   import { holeZustand } from "../../lib/zustand.svelte";
+  import { alles, karteVon } from "../../lib/landkarte";
+  import Kartenvorschau from "./Kartenvorschau.svelte";
   import Startansicht from "./Startansicht.svelte";
   import Szene from "./Szene.svelte";
 
@@ -73,6 +75,7 @@
       ongehe("unterschriften");
     }
   });
+  const landkarte = $derived(karteVon(k));
   const setze = (wie: (x: Kampagnenstart) => Kampagnenstart, was: string) => blatt.aendere((x) => ({ ...x, start: wie(x.start || {}) }), was);
   const tag = (id: string, neu: Partial<Kampagnentag>, was = "Tag geändert") => setze((x) => ({ ...x, tage: (x.tage ?? []).map((t) => (t.id === id ? { ...t, ...neu } : t)) }), was);
   const tor = (id: string, neu: Partial<Kampagnentor>, was = "Zugang geändert") => setze((x) => ({ ...x, tore: (x.tore ?? []).map((t) => (t.id === id ? { ...t, ...neu } : t)) }), was);
@@ -112,8 +115,14 @@
     <Knopf onclick={() => (bearbeitet = !bearbeitet)}>{bearbeitet ? "Fertig" : "Startseite bearbeiten"}</Knopf>
   {/if}
 </div>
+{#if landkarte}
+  <div class="zeile">
+    <Schalter beschriftung="Karte in klein auf der Startseite" bind:an={() => !k.ohne_kartenvorschau, (x) => void blatt.aendere((y) => ({ ...y, ohne_kartenvorschau: !x }), x ? "Kartenvorschau eingeschaltet" : "Kartenvorschau ausgeschaltet")} />
+    {#if !k.ohne_kartenvorschau}<span class="leise">{landkarte.offen ? "Spieler sehen darauf nur, was du auf der Karte aufgedeckt hast." : "Die Karte ist noch verdeckt, Spieler sehen auch die Vorschau nicht."}</span>{/if}
+  </div>
+{/if}
 {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
-{#if !s.an}
+{#if !s.an}{@render vorschau()}
   <p class="leise">Mit Banner, einer Leiste für die Tage, großen Zugängen und den Fraktionen mit ihren Vertretern. Ausgeschaltet sehen die Spieler die gewohnte Übersicht.</p>
 {:else if bearbeitet}
   <div class="offen">
@@ -156,8 +165,10 @@
     <div><Knopf onclick={() => setze((x) => ({ ...x, tore: [...(x.tore ?? []), { id: neueZeile(), art: "tage" }] }), "Zugang angelegt")}>+ Zugang</Knopf></div>
   </div>
 {:else}
-  <Startansicht id={k.id} name={k.name} {werkzeuge} ongehe={gehe} start={s} aussehen={k.aussehen ?? {}} {maechte} {auftraege} geheim={false} blattsatz={aus ? `${aus === 1 ? "Ein Blatt liegt" : `${aus} Blätter liegen`} aus.` : "Gerade liegt nichts aus."} bind:ort />
+  <Startansicht id={k.id} name={k.name} {werkzeuge} ongehe={gehe} start={s} aussehen={k.aussehen ?? {}} {maechte} {auftraege} geheim={false} blattsatz={aus ? `${aus === 1 ? "Ein Blatt liegt" : `${aus} Blätter liegen`} aus.` : "Gerade liegt nichts aus."} karte={vorschau} bind:ort />
 {/if}
+
+{#snippet vorschau()}{#if landkarte && !k.ohne_kartenvorschau}<Kartenvorschau kampagne={k.id} karte={alles(landkarte)} onoeffne={() => ongehe("karte")} />{/if}{/snippet}
 
 <style>
   p,

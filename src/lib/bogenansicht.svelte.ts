@@ -1,12 +1,15 @@
 // Wie der Bogen auf diesem PC aussieht (0.6.3). Der Stil steht am Bogen
 // selbst, Ansicht und Größe gelten für alle Bögen an diesem Bildschirm.
+import { ANSICHTEN as AKTIONSANSICHTEN, type Aktionsansicht } from "./aktionen";
+
 /** `frueher`: eine lange Seite, angeordnet wie die alten Bögen (0.6.6). */
 export type Ansicht = "reiter" | "alles" | "frueher";
 export type Groesse = "klein" | "mittel" | "gross";
 const SPEICHER = "kaiserreich.bogenansicht";
 const ANSICHTEN: Ansicht[] = ["reiter", "alles", "frueher"];
+/** `aktionen`: wie der Kampf sortiert ist, `aktionsreiter`: welcher Reiter je Aktionsart offen ist (0.6.22). */
 /** `zu`: der Ordner „Charaktere“ in der Leiste. `versteckt`: Charaktere, die dort fehlen sollen (0.6.4). */
-type Stand = { ansicht: Ansicht; groesse: Groesse; zu: boolean; versteckt: string[] };
+type Stand = { ansicht: Ansicht; groesse: Groesse; zu: boolean; versteckt: string[]; aktionen: Aktionsansicht; aktionsreiter: Record<string, string> };
 const GROESSEN: Groesse[] = ["klein", "mittel", "gross"];
 
 function lies(): Stand {
@@ -16,7 +19,9 @@ function lies(): Stand {
   } catch {
     // Dann gilt, was ab Werk gilt.
   }
-  return { ansicht: ANSICHTEN.includes(v.ansicht!) ? v.ansicht! : "reiter", groesse: GROESSEN.includes(v.groesse!) ? v.groesse! : "klein", zu: v.zu === true, versteckt: Array.isArray(v.versteckt) ? v.versteckt.filter((x) => typeof x === "string") : [] };
+  return { ansicht: ANSICHTEN.includes(v.ansicht!) ? v.ansicht! : "reiter", groesse: GROESSEN.includes(v.groesse!) ? v.groesse! : "klein", zu: v.zu === true, versteckt: Array.isArray(v.versteckt) ? v.versteckt.filter((x) => typeof x === "string") : [],
+    aktionen: AKTIONSANSICHTEN.some((a) => a.wert === v.aktionen) ? v.aktionen! : "alles",
+    aktionsreiter: v.aktionsreiter && typeof v.aktionsreiter === "object" ? Object.fromEntries(Object.entries(v.aktionsreiter).filter(([, w]) => typeof w === "string")) : {} };
 }
 export const bogenansicht = $state(lies());
 export function setzeBogenansicht(neu: Partial<typeof bogenansicht>) {

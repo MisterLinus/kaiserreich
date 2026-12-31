@@ -9,10 +9,13 @@
   import type { Bogenschutz } from "../../lib/kern";
   import { schutzgruppen, type Schutzzeile } from "../../lib/schutz";
   import Bogenblock from "./Bogenblock.svelte";
+  import Schutzwahl from "./Schutzwahl.svelte";
 
   let { blatt }: { blatt: Bogenblatt } = $props();
   const gruppen = $derived(schutzgruppen(blatt.bogen?.schutz ?? [], blatt.rechnung?.schutz ?? []));
   const woher = (s: Schutzzeile) => [s.text, s.quellen.length ? `durch ${s.quellen.join(" und ")}` : "", s.quellen.length && s.hand ? `auch selbst eingetragen${s.hand.text ? `: ${s.hand.text}` : ""}` : ""].filter(Boolean).join(", ");
+  /** Selbst Ausgesuchtes lässt sich hier wieder ändern (0.6.23). */
+  const wahlen = (art: string, name: string) => (blatt.rechnung?.schutzwahlen ?? []).filter((w) => w.art === art && w.gewaehlt === name);
   let angesehen = $state<string | null>(null);
   /** Die Zeile, die gerade bearbeitet wird. Ohne `id` ist sie neu. */
   let offen = $state<Bogenschutz | null>(null);
@@ -42,6 +45,7 @@
       </ul>
       {#each g.zeilen.filter((s) => s.schluessel === angesehen && s.quellen.length) as s (s.schluessel)}
         <p class="woher">{s.name}: {woher(s)}. {#if s.hand}<Knopf art="still" onclick={() => beginne(s.hand)}>Eigenen Eintrag ändern</Knopf>{/if}</p>
+        {#each wahlen(g.wert, s.name) as w (w.aus)}<Schutzwahl {blatt} wahl={w} />{/each}
       {/each}
     </div>
   {:else}

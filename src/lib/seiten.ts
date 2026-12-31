@@ -4,7 +4,7 @@
 import { ausSeite } from "./teilen";
 import type { Arbeitsbereich } from "./kern";
 import { bogennamen, kampagnennamen, notiznamen, spielernamen } from "./bogennamen.svelte";
-import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, profilnamen, raetselseite, statistikseite, suchseite } from "./wiki.svelte";
+import { artikeltitel, kategoriename, leseeckenseite, leseWikiseite, praesentationenseite, praesentationsnamen, profilnamen, raetselseite, SPIELE, spieleseite, statistikseite, suchseite } from "./wiki.svelte";
 
 export const START = "start";
 export const EINSTELLUNGEN = "einstellungen";
@@ -56,6 +56,8 @@ export function leseNotizseite(seite: string): { bogen: string; notiz: string } 
 /** 0.6.13: alle Spieler, ihr Profil, ihr Friedhof, eine feste Fassung und die Akten der Spielleitung. */
 export const SPIELER = "spieler";
 export const AKTEN = "akten";
+/** 0.6.22: wann am Tisch gespielt wird. Nicht der Kalender der Spielwelt. */
+export const SPIELTERMINE = "spieltermine";
 export const profilseite = (konto: string) => `profil:${konto}`;
 export const friedhofseite = (konto: string) => `friedhof:${konto}`;
 /** 0.6.17: die Gedenkseite eines besonderen Grabs. */
@@ -69,7 +71,7 @@ export function leseWeltseite(seite: string): { art: "profil" | "friedhof" | "ge
 export const SPIELERREGELN = "spielregeln";
 /** Nur für die Spielleitung. */
 export const istRegelseite = (seite: string) => seite === REGELPROBE || seite === VERGLEICH || seite === REGELVERWALTUNG || seite === AKTEN;
-export const istPenPaper = (seite: string) => seite === SPIELERREGELN || seite === REGELWERK || seite === REGELPROBE || seite === VERGLEICH || seite === REGELVERWALTUNG || seite === CHARAKTERE || seite === ABARBEITUNG || seite === SPIELER || seite === AKTEN || leseWeltseite(seite) !== null || seite === KAMPAGNEN || leseTischseite(seite) !== null || leseBlogseite(seite) !== null || leseKampagnenseite(seite) !== null || leseNotizseite(seite) !== null || leseBogenseite(seite) !== null;
+export const istPenPaper = (seite: string) => seite === SPIELERREGELN || seite === REGELWERK || seite === REGELPROBE || seite === VERGLEICH || seite === REGELVERWALTUNG || seite === CHARAKTERE || seite === ABARBEITUNG || seite === SPIELER || seite === SPIELTERMINE || seite === AKTEN || leseWeltseite(seite) !== null || seite === KAMPAGNEN || leseTischseite(seite) !== null || leseBlogseite(seite) !== null || leseKampagnenseite(seite) !== null || leseNotizseite(seite) !== null || leseBogenseite(seite) !== null;
 
 export const bereichsseite = (bereich: Arbeitsbereich): string | null => (bereich.id ? `bereich:${bereich.id}` : null);
 
@@ -102,6 +104,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (seite === KAMPAGNEN) return "Kampagnen";
   if (seite === SPIELER) return "Spieler";
   if (seite === AKTEN) return "Akten";
+  if (seite === SPIELTERMINE) return "Spieltermine";
   const ws = leseWeltseite(seite);
   if (ws) return ws.art === "fest" ? "Fester Bogen" : ws.art === "gedenken" ? "Gedenken" : `${ws.art === "profil" ? "Profil" : "Friedhof"}${spielernamen[ws.id] ? `: ${spielernamen[ws.id]}` : ""}`;
   const k = leseKampagnenseite(seite);
@@ -130,6 +133,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (w?.art === "leseecke") return w.ordner && !w.ordner.startsWith(":") ? w.ordner : (ausSeite(w.ordner) ?? "Lese-Ecke");
   if (w?.art === "statistik") return "Statistiken";
   if (w?.art === "raetsel") return "Kaiserle";
+  if (w?.art === "spiele") return w.spiel ? SPIELE[w.spiel] : "Spiele";
   if (w?.art === "praesentationen") return "Präsentationen";
   if (w?.art === "praesentation") return praesentationsnamen[w.kennung] ?? "Präsentation";
   if (w?.art === "sprecher") return `Sprecheransicht: ${praesentationsnamen[w.kennung] ?? "Präsentation"}`;
@@ -174,7 +178,7 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
         { seite: leseeckenseite(b.id), titel: `Lese-Ecke ${b.name}` },
         { seite: praesentationenseite(b.id), titel: `Präsentationen ${b.name}` },
         { seite: statistikseite(b.id), titel: `Statistiken ${b.name}` },
-        ...(b.einstellungen?.wiki?.raetsel === false ? [] : [{ seite: raetselseite(b.id), titel: `Kaiserle ${b.name}` }]),
+        ...(b.einstellungen?.wiki?.raetsel === false ? [] : [{ seite: spieleseite(b.id), titel: `Spiele ${b.name}` }, { seite: raetselseite(b.id), titel: `Kaiserle ${b.name}` }]),
         { seite: stammbaeumeziel(b.id), titel: `Stammbäume ${b.name}` },
         { seite: historikziel(b.id), titel: `Historikbäume ${b.name}` },
       ];

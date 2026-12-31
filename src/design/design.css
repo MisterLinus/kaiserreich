@@ -231,6 +231,9 @@
 
   /* Weiche Verläufe. */
   --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  /* Hinter heller Schrift auf der dunklen Seite eines Banners (0.6.24). */
+  --banner-grund: rgb(14 8 4);
+  --verlauf-banner: linear-gradient(to right, var(--banner-grund), rgb(0 0 0 / 0.55) 12%, rgb(0 0 0 / 0.5) 26%, transparent 46%);
   --verlauf-akzent: linear-gradient(180deg, var(--akzent-stark), var(--akzent));
   /* Ein QR-Code muss in jedem Design dunkel auf hell stehen, sonst liest ihn keine Kamera. */
   --qr-hell: oklch(1 0 0);
@@ -1017,4 +1020,76 @@ p.mittig {
     --friedhof-gras: url("./friedhof/gras-tag.webp");
     --park-dunkel: none;
   }
+}
+
+/* ---------- 3f. Tiefenwald (0.6.23) ---------- */
+/* Die vierte Wahl beim Design: „dunkel“ mit eigenen Farben und drei Bildern von
+   Linus (DALL-E). Anordnung und Schrift bleiben, alle übrigen Bilder nehmen die
+   dunkle Fassung. Bögen mit eigenem Stil und Kampagnen mit eigenem Aussehen
+   (`eigenerstil`) behalten ihres. */
+:root[data-farbwelt="tiefenwald"] {
+  --fensterfarbe: oklch(0.4 0.035 150);
+  --akzent: oklch(0.78 0.115 112);
+  --akzent-stark: oklch(0.86 0.115 112);
+  --akzent-text: oklch(0.85 0.11 114);
+  --auf-akzent: oklch(0.17 0.03 145);
+}
+:root[data-farbwelt="tiefenwald"] .foliant-farben,
+:root[data-farbwelt="tiefenwald"] .fensterfarben {
+  --flaeche-0: oklch(0.165 0.026 152);
+  --flaeche-1: oklch(0.205 0.031 151);
+  --flaeche-2: oklch(0.255 0.036 150);
+  --flaeche-3: oklch(0.315 0.042 148);
+  --rand: oklch(0.41 0.045 145);
+  --text: oklch(0.93 0.02 120);
+  --text-leise: oklch(0.77 0.035 132);
+  --akzent: oklch(0.78 0.115 112);
+  --akzent-stark: oklch(0.86 0.115 112);
+  --akzent-text: oklch(0.85 0.11 114);
+  --auf-akzent: oklch(0.17 0.03 145);
+  --schatten-farbe: oklch(0.06 0.02 150 / 0.55);
+  --foliant-wahl: oklch(0.3 0.05 146);
+  --leistengrund: linear-gradient(180deg, oklch(0.215 0.032 150), oklch(0.175 0.026 152));
+  --leistenbild: url("./wiki/bilder/wald-leiste.webp");
+}
+:root[data-farbwelt="tiefenwald"]:not([data-ohne~="texturen"]) .foliant-farben {
+  background:
+    linear-gradient(color-mix(in oklab, var(--flaeche-0) 45%, transparent), color-mix(in oklab, var(--flaeche-0) 45%, transparent)),
+    url("./wiki/bilder/wald-grund.webp") 0 0 / 640px repeat;
+}
+/* Rinde und Ranken: Das Bild füllt die Leiste einmal ganz, gekachelt sähe man die Naht. */
+:root[data-farbwelt="tiefenwald"]:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
+  --leistengrund: linear-gradient(oklch(0.13 0.02 145 / 0.5), oklch(0.13 0.02 145 / 0.5)), var(--leistenbild) center / 100% 100% no-repeat;
+  --suchgrund: oklch(0.15 0.022 148);
+  --text: oklch(0.95 0.02 115);
+  --text-leise: oklch(0.84 0.035 120);
+  --akzent-text: oklch(0.88 0.11 112);
+  --akzent-stark: oklch(0.9 0.11 112);
+  --akzent: oklch(0.8 0.115 112);
+  --rand: oklch(0.48 0.05 130);
+}
+/* Die Kopfleiste: Ecken und Ranken bleiben in Form, nur die Kanten dehnen sich.
+   Der Rahmen ragt unter den Inhalt, der Platz darin bleibt wie bei der Holzleiste. */
+:root[data-farbwelt="tiefenwald"] .foliant-holz {
+  --text-leise: oklch(0.86 0.04 115);
+  --akzent-text: oklch(0.88 0.11 112);
+  --rand: oklch(0.55 0.06 120);
+  --flaeche-2: oklch(0.28 0.035 140 / 0.6);
+  --flaeche-3: oklch(0.34 0.045 142 / 0.7);
+  border-image: url("./wiki/bilder/wald-tafel.webp") 96 150 fill / 24px 38px / 5px stretch;
+}
+:where(:root[data-farbwelt="tiefenwald"]) .bogenstil:where(:not([class*="stil-"], .schlicht, .eigenerstil)) {
+  --bogen-grund: oklch(0.18 0.03 150);
+  --bogen-feld: oklch(0.15 0.024 153 / 0.72);
+  --bogen-linie: oklch(0.62 0.075 112);
+  --bogen-siegel: oklch(0.55 0.11 140);
+  --bogen-grundbild: url("./wiki/bilder/wald-grund.webp");
+  --text: oklch(0.94 0.018 122);
+  --text-leise: oklch(0.79 0.035 133);
+  --akzent-text: oklch(0.86 0.11 115);
+  --rand: oklch(0.44 0.045 145);
+  --flaeche-0: oklch(0.16 0.025 153);
+  --flaeche-1: oklch(0.21 0.031 151);
+  --flaeche-2: oklch(0.265 0.037 150);
+  --flaeche-3: oklch(0.32 0.043 148);
 }

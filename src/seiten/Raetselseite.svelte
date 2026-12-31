@@ -3,8 +3,10 @@
   // Die Lösung kommt erst aus dem Kern, wenn das Rätsel beendet ist.
   import Hinweis from "../design/Hinweis.svelte";
   import kopf from "../design/wiki/raetsel/kopf.webp";
+  import Spielkopf from "../ansichten/spiele/Spielkopf.svelte";
   import Raetselbrett from "../ansichten/Raetselbrett.svelte";
   import { fehlertext, gleicheRaetselAb, ladeRaetsel, rate, type Mitspielende, type Raetselart, type Raetselseite } from "../lib/kern";
+  import { beiNeuerWelt } from "../lib/spiele.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { bereich }: { bereich: string } = $props();
@@ -16,6 +18,8 @@
   let andere = $state<Mitspielende | null>(null);
   let ohneServer = $state(false);
   let lauf = 0;
+  let tippt = false;
+  let nochmal = false;
 
   /** Im Hintergrund: eigenes Ergebnis schicken und die der anderen holen. */
   async function gleicheAb() {
@@ -55,9 +59,17 @@
     }, 30_000);
     return () => clearInterval(uhr);
   });
+  // Kommt ein neuer Stand der Welt, während ein Tipp läuft, wird danach geladen.
+  $effect(() =>
+    beiNeuerWelt(() => {
+      if (tippt) nochmal = true;
+      else void lade();
+    }),
+  );
 
   async function tippe(art: Raetselart, kennung: string): Promise<string | null> {
     if (!seite) return null;
+    tippt = true;
     lauf++;
     try {
       seite = await rate(bereich, seite.tag, art, kennung);
@@ -67,6 +79,12 @@
       const text = fehlertext(f);
       await lade();
       return text;
+    } finally {
+      tippt = false;
+      if (nochmal) {
+        nochmal = false;
+        void lade();
+      }
     }
   }
 
@@ -74,13 +92,10 @@
 </script>
 
 <div class="raetsel">
-  <header style:--kopf={`url("${kopf}")`}>
-    <div>
-      <h1>Kaiserle</h1>
-      {#if seite}<p>{tagform.format(new Date(`${seite.tag}T00:00:00Z`))}</p>{/if}
-      <p>Errate jeden Tag einen Charakter und einen Ort. Du hast je fünf Versuche.</p>
-    </div>
-  </header>
+  <Spielkopf {bereich} bild={kopf} titel="Kaiserle" liste="kaiserle">
+    {#if seite}<p>{tagform.format(new Date(`${seite.tag}T00:00:00Z`))}</p>{/if}
+    <p>Errate jeden Tag einen Charakter und einen Ort. Du hast je fünf Versuche.</p>
+  </Spielkopf>
 
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 
@@ -103,29 +118,6 @@
     gap: var(--abstand-5);
     container-type: inline-size;
   }
-  /* Das Bild ist 3:1 und oben randvoll: Beschnitten wird nur unten. Der Titel steht auf der dunklen Fläche links. */
-  header {
-    display: flex;
-    align-items: center;
-    aspect-ratio: 3 / 1;
-    border-radius: var(--ecke-2);
-    background: var(--kopf) right top / cover;
-    color: var(--holz-text);
-    box-shadow: var(--schatten-1);
-  }
-  header > div {
-    width: 33%;
-    padding: var(--abstand-4) var(--abstand-5);
-    text-shadow: var(--holz-schatten);
-  }
-  header h1 {
-    margin: 0 0 var(--abstand-2);
-    color: inherit;
-    font-size: clamp(1.4rem, 4cqi, 2.6rem);
-  }
-  header p {
-    margin: 0 0 var(--abstand-1);
-  }
   .bretter {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
@@ -135,26 +127,5 @@
   .klein {
     margin: 0;
     text-align: center;
-  }
-  @container (max-width: 46rem) {
-    header {
-      flex-direction: column;
-      align-items: stretch;
-      aspect-ratio: auto;
-      background: none;
-      color: var(--text);
-      box-shadow: none;
-    }
-    header::before {
-      content: "";
-      aspect-ratio: 3 / 1;
-      border-radius: var(--ecke-2);
-      background: var(--kopf) right top / cover;
-    }
-    header > div {
-      width: auto;
-      padding: var(--abstand-4) 0 0;
-      text-shadow: none;
-    }
   }
 </style>

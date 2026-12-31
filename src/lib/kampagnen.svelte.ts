@@ -1,9 +1,11 @@
 // Alle Kampagnen, die man sehen darf (0.6.8): bei der Spielleitung die ganzen,
 // bei einem Spieler seine Sicht darauf. Dazu eine offene zum Bearbeiten.
 import { dieseAnmeldung } from "./anmelderunde";
+import { beutefenster } from "./beute.svelte";
 import { uebertrage } from "./bogen";
 import { kampagnennamen } from "./bogennamen.svelte";
 import { fehlertext, hoere, ladeKampagnen, ladeKampagnendatei, speichereKampagne, type Bogen, type Kampagne, type Kampagnenstand, type Regeleintrag } from "./kern";
+import { neues } from "./neues.svelte";
 import type { Schritt } from "./verlauf.svelte";
 
 class Kampagnen {
@@ -18,9 +20,11 @@ class Kampagnen {
   async lade() {
     // Was erst nach dem Abmelden ankommt, gehört nicht mehr hierher (0.6.11).
     const gilt = dieseAnmeldung();
+    const schauer = neues.schauer;
     try {
       const neu = (await ladeKampagnen()) ?? null;
       if (!gilt()) return;
+      if (schauer === neues.schauer) neues.grundlage(neu?.sichten ?? []);
       this.stand = neu;
       this.fehler = null;
       for (const k of [...(this.stand?.kampagnen ?? []), ...(this.stand?.sichten ?? [])]) kampagnennamen[k.id] = k.name;
@@ -66,6 +70,7 @@ class Kampagnen {
 
   /** Nach dem Abmelden bleibt nichts im Fenster. */
   vergiss() {
+    beutefenster.vergiss();
     this.stand = null;
     this.dateien = {};
     this.fehler = null;

@@ -186,6 +186,39 @@ pub struct Ding {
     pub weitere: Weitere,
 }
 
+/// Wann am Tisch gespielt wird (0.6.22). Mit dem Kalender der Spielwelt hat
+/// das nichts zu tun.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spieltermin {
+    #[serde(default)]
+    pub id: String,
+    /// `JJJJ-MM-TT`, leer solange er offen ist.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub datum: String,
+    /// `HH:MM`, so wie es in Deutschland auf der Uhr steht. Ohne Umrechnung
+    /// stimmt es auch nach dem Wechsel zwischen Sommer- und Winterzeit.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub zeit: String,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub text: String,
+    /// Kennung einer Kampagne.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub kampagne: String,
+    /// Die Konten, die dazugehören. Nur sie und die Spielleitung sehen ihn.
+    #[serde(default, skip_serializing_if = "leer")]
+    pub fuer: Vec<Verweis>,
+    #[serde(flatten)]
+    pub weitere: Weitere,
+}
+
+impl Spieltermin {
+    fn stimmt(&self) -> bool {
+        let zwei = |t: &str, bis: u8| t.len() == 2 && t.bytes().all(|b| b.is_ascii_digit()) && t.parse::<u8>().is_ok_and(|n| n <= bis);
+        let zeit = self.zeit.is_empty() || self.zeit.split_once(':').is_some_and(|(h, m)| zwei(h, 23) && zwei(m, 59));
+        zeit && (self.datum.is_empty() || self.datum.len() == 10 && self.datum.parse::<jiff::civil::Date>().is_ok())
+    }
+}
+
 /// Was die Spielleitung zu einem Spieler festlegt.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Spielerangabe {
@@ -250,6 +283,9 @@ pub struct Spielerwelt {
     pub akten: Vec<Akte>,
     #[serde(default, skip_serializing_if = "leer")]
     pub spieler: Vec<Spielerangabe>,
+    /// Spieltermine (0.6.22).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub termine: Vec<Spieltermin>,
     #[serde(default, skip_serializing_if = "leer")]
     pub ersetzt: Vec<Ersetzt>,
     #[serde(default, skip_serializing_if = "leer")]
@@ -260,7 +296,7 @@ pub struct Spielerwelt {
 
 impl Default for Spielerwelt {
     fn default() -> Self {
-        Self { formatversion: FORMAT, id: KENNUNG.into(), freigaben: vec![], akten: vec![], spieler: vec![], ersetzt: vec![], buch: BTreeMap::new(), weitere: Default::default() }
+        Self { formatversion: FORMAT, id: KENNUNG.into(), freigaben: vec![], akten: vec![], spieler: vec![], termine: vec![], ersetzt: vec![], buch: BTreeMap::new(), weitere: Default::default() }
     }
 }
 
@@ -446,6 +482,7 @@ pub fn fuer_besucher(f: &Festteil, eigener: bool, sieht: &dyn Fn(&str) -> bool) 
     if !eigener {
         let b = &mut neu.bogen;
         b.blog.clear();
+        b.ohne_beutebuch();
         b.ausgeschaltet.clear();
         b.bucheintraege.clear();
         b.blattnotizen.clear();
@@ -480,16 +517,31 @@ pub fn fuer_besucher(f: &Festteil, eigener: bool, sieht: &dyn Fn(&str) -> bool) 
     neu
 }
 
-/// Nimmt Schutz, geübte Waffen und Kampfhinweise heraus, die nur aus Einträgen
-/// kommen, von denen ein Besucher bloß den Namen erfährt.
+/// Nimmt Schutz, geübte Waffen, Merkmale und Kampfhinweise heraus, die nur aus Einträgen
+/// kommen, von denen ein Besucher bloß den Namen erfährt. Trägt so ein Eintrag
+/// zu einer Zahl bei, steht nur die Zahl da, nicht mehr ihre Herkunft (0.6.22).
 fn ohne_gaben(rechnung: &mut Value, kampf: &mut Value, namen: &[String]) {
     let geheim = |q: &Value| q.as_str().is_some_and(|q| namen.iter().any(|n| q == n || q.strip_prefix(n.as_str()).is_some_and(|rest| rest.starts_with(", Level "))));
-    for feld in ["gebracht", "nachholbar"] {
+    for feld in ["gebracht", "nachholbar", "schutzwahlen"] {
         if let Some(l) = rechnung.get_mut(feld).and_then(Value::as_array_mut) {
             l.clear();
         }
     }
-    for feld in ["schutz", "geuebt"] {
+    fn ohne_herkunft(w: &mut Value, geheim: &dyn Fn(&Value) -> bool) {
+        match w {
+            Value::Array(l) => l.iter_mut().for_each(|x| ohne_herkunft(x, geheim)),
+            Value::Object(o) => {
+                if let Some(teile) = o.get_mut("teile").and_then(Value::as_array_mut).filter(|t| t.iter().any(|t| t.get("quelle").is_some_and(geheim))) {
+                    teile.clear();
+                }
+                o.values_mut().for_each(|x| ohne_herkunft(x, geheim));
+            }
+            _ => {}
+        }
+    }
+    ohne_herkunft(rechnung, &geheim);
+    ohne_herkunft(kampf, &geheim);
+    for feld in ["schutz", "geuebt", "merkmale"] {
         if let Some(l) = rechnung.get_mut(feld).and_then(Value::as_array_mut) {
             l.retain_mut(|x| {
                 let Some(q) = x.get_mut("quellen").and_then(Value::as_array_mut) else { return true };
@@ -518,7 +570,7 @@ fn nur_zaubernamen(f: &mut Festteil) -> Vec<String> {
         *e = Eintrag { id: std::mem::take(&mut e.id), liste: std::mem::take(&mut e.liste), name: std::mem::take(&mut e.name), ..Default::default() };
     }
     let b = &mut f.bogen;
-    let am_bogen = b.faehigkeiten.iter_mut().chain(b.begleiter.iter_mut().flat_map(|x| &mut x.faehigkeiten)).chain(b.seiten.iter_mut().flat_map(|s| &mut s.stufen).flat_map(|s| &mut s.faehigkeiten));
+    let am_bogen = b.faehigkeiten.iter_mut().chain(b.begleiter.iter_mut().flat_map(|x| &mut x.faehigkeiten)).chain(b.seiten.iter_mut().flat_map(|s| &mut s.stufen).flat_map(|s| &mut s.faehigkeiten)).chain(b.gegenstaende.iter_mut().flat_map(|g| &mut g.faehigkeiten));
     for z in am_bogen.filter(|z| z.art == "zauber" && !offen.contains(&z.vorlage)) {
         ids.insert(z.id.clone());
         texte.push(std::mem::take(&mut z.text));
@@ -705,6 +757,9 @@ pub struct Weltsicht {
     pub spieler: Vec<Spielersicht>,
     /// Wen Mitspieler einer gemeinsamen Kampagne verloren haben, der neueste zuerst.
     pub nachrufe: Vec<Nachruf>,
+    /// Nur die Spieltermine, zu denen er gehört (0.6.22).
+    #[serde(skip_serializing_if = "leer")]
+    pub termine: Vec<Spieltermin>,
     /// Bilder und feste Fassungen, die dazu reisen.
     pub dateien: Vec<Weltangabe>,
 }
@@ -852,7 +907,11 @@ pub fn weltsicht(w: &Spielerwelt, konten: &[(String, String)], boegen: &[Bogen],
         .map(|g| Nachruf { id: g.id.clone(), konto: g.spieler.clone(), name: g.name.clone(), am: g.gemeldet })
         .collect();
     nachrufe.sort_by_key(|n| std::cmp::Reverse(n.am));
-    Weltsicht { spieler: spieler.collect(), nachrufe, dateien: vec![] }
+    let dabei = |t: &&Spieltermin| blick.konto.is_empty() || t.fuer.iter().any(|v| v.id == blick.konto);
+    // Zu einem Spieler geht nur, was diese App kennt.
+    let termin = |t: &Spieltermin| Spieltermin { fuer: t.fuer.iter().map(|v| Verweis { id: v.id.clone(), ..Default::default() }).collect(), weitere: Weitere::default(), ..t.clone() };
+    let termine = w.termine.iter().filter(dabei).map(termin).collect();
+    Weltsicht { spieler: spieler.collect(), nachrufe, termine, dateien: vec![] }
 }
 
 /// Was ein Spieler hier selbst geändert hat, gilt bei ihm sofort: seine
@@ -1020,6 +1079,9 @@ impl Weltordner {
         let bilder = |a: &Akte| [&a.gedenken.stein, &a.gedenken.szene].into_iter().all(|b| b.is_empty() || kurzname(b).is_some_and(|k| k.starts_with("bild-")));
         if !neu.akten.iter().all(bilder) {
             return Err(kaputt("Zu diesem Grab fehlt ein Bild."));
+        }
+        if !neu.termine.iter().all(Spieltermin::stimmt) {
+            return Err(kaputt("Tag oder Uhrzeit dieses Spieltermins gibt es nicht."));
         }
         // Erst behält jeder, der schon liegt, seinen Platz, dann kommen die Neuen.
         for a in &mut neu.akten {

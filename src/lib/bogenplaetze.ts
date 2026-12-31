@@ -20,7 +20,7 @@ export interface Kachelvorlage {
   /** Bei einem Wikiartikel: `Arbeitsbereich/Kennung`. */
   ziel?: string;
   spalten?: string[];
-  stufen?: Pick<Bogenstufe, "titel" | "text" | "anforderung" | "wirkung" | "faehigkeiten">[];
+  stufen?: Pick<Bogenstufe, "titel" | "text" | "anforderung" | "wirkung" | "faehigkeiten" | "deckel_plus" | "kosten_mal" | "nach_schlaf_voll" | "leben_dazu" | "begrenzungen" | "vorlage">[];
   zeilen?: Pick<Kachelzeile, "name" | "hoechstens">[];
 }
 export interface Platzinhalt {
@@ -43,7 +43,7 @@ function vorlage(s: Bogenseite): Kachelvorlage {
     titel: s.titel ?? "",
     ziel: s.art === "artikel" ? s.ziel : undefined,
     spalten: kachel ? s.spalten : undefined,
-    stufen: kachel ? s.stufen?.filter((x) => !x.verdeckt).map((x) => ohneLeeres({ titel: x.titel, text: x.text, anforderung: x.anforderung, wirkung: x.wirkung, faehigkeiten: x.faehigkeiten })) : undefined,
+    stufen: kachel ? s.stufen?.filter((x) => !x.verdeckt).map((x) => ohneLeeres({ titel: x.titel, text: x.text, anforderung: x.anforderung, wirkung: x.wirkung, faehigkeiten: x.faehigkeiten, deckel_plus: x.deckel_plus || undefined, kosten_mal: x.kosten_mal, nach_schlaf_voll: x.nach_schlaf_voll, leben_dazu: x.leben_dazu || undefined, begrenzungen: x.begrenzungen, vorlage: x.vorlage })) : undefined,
     // Bei einem Zähler gehören Name und Höchstwert zum Aufbau, der Stand nicht. Die Zeilen einer Liste sind Inhalt.
     zeilen: s.art === "zaehler" ? s.zeilen?.map((x) => ohneLeeres({ name: x.name, hoechstens: x.hoechstens })) : undefined,
   });

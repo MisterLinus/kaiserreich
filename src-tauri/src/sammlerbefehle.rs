@@ -279,6 +279,7 @@ fn blick(app: &AppHandle) {
         let ergebnis = gleiche_ab(&zustand);
         // Ohne Rätsel oder bei einem älteren Server gibt es hier nichts zu melden.
         let _ = crate::raetselbefehle::sende_offene(&zustand);
+        let _ = crate::spielebefehle::sende_offene(&zustand);
         // Auch das nur nebenbei: Klappt es heute nicht, holt es der nächste Tag nach.
         let _ = crate::raetselbefehle::hebe_ergebnisse_auf(&zustand);
         sperre(&zustand.sammler).problem = ergebnis.err().map(|f| f.to_string());

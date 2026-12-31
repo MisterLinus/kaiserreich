@@ -5,17 +5,17 @@
   import Hinweis from "../../design/Hinweis.svelte";
   import Knopf from "../../design/Knopf.svelte";
   import Textfeld from "../../design/Textfeld.svelte";
-  import { wertDer, WERTGRUPPEN, zieleIn, zielVon, type Wertgruppe, type Zeile } from "../../lib/besonderheit";
+  import { istSchlaf, istUebernommen, istVorteil, wertDer, WERTGRUPPEN, zieleIn, zielVon, type Wertgruppe, type Zeile } from "../../lib/besonderheit";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
 
-  let { blatt, zeilen = $bindable(), frage }: { blatt: Bogenblatt; zeilen: Zeile[]; frage: string } = $props();
+  let { blatt, zeilen = $bindable(), frage, haken = false, immer = false }: { blatt: Bogenblatt; zeilen: Zeile[]; frage: string; /** Fragt bei Zahlen aus einem alten Bogen, ob die Änderung dort schon drinsteckt (0.6.22). */ haken?: boolean; /** Kommt immer obendrauf, wie bei einer Form. */ immer?: boolean } = $props();
   const id = $props.id();
   const name = (ziel: string | undefined) => zielVon(ziel, blatt.rechnung, buch.finde);
   let gruppe = $state<Wertgruppe | "">("");
   const ziele = $derived(gruppe && blatt.rechnung ? zieleIn(gruppe, blatt.rechnung, buch.eintraege) : []);
   const abschnitte = $derived([...new Set(ziele.map((x) => x.gruppe))].map((titel) => ({ titel, ziele: ziele.filter((x) => x.gruppe === titel) })));
-  const falsch = $derived(zeilen.find((x) => x.zahl.trim() && wertDer(x) === null));
+  const falsch = $derived(zeilen.find((x) => !istVorteil(x.art) && x.zahl.trim() && wertDer(x) === null));
   function waehle(ziel: string) {
     if (zeilen.some((x) => x.ziel === ziel)) zeilen = zeilen.filter((x) => x.ziel !== ziel);
     else zeilen.push({ ziel, art: "plus", zahl: "" });
@@ -24,23 +24,47 @@
     { wert: "plus", anzeige: "Plus" },
     { wert: "minus", anzeige: "Minus" },
     { wert: "setzt", anzeige: "Fest auf" },
+    { wert: "vorteil", anzeige: "Vorteil" },
+    { wert: "nachteil", anzeige: "Nachteil" },
   ];
-  const arten = (x: Zeile) => (x.art === "mal" ? [...ARTEN, { wert: "mal" as const, anzeige: "Mal" }] : ARTEN);
+  /** Würfelt man darauf? Auf Leben, Rüstung oder Bewegung gibt es keinen Vorteil. */
+  const wuerfelt = (ziel: string) => {
+    const e = buch.finde(ziel);
+    return ziel.startsWith("waffe:") || ziel === "waffenangriff" || e?.liste === "probe" || e?.liste === "grundwert" || e?.gruppe === "kampfwert";
+  };
+  /** Eine Besonderheit zählt immer dazu, nur beim Schlaf steckt eine ältere vielleicht schon drin. */
+  const fragt = (x: Zeile) => (haken || (!immer && istSchlaf(x.ziel))) && !istVorteil(x.art) && istUebernommen(blatt.bogen, x.ziel);
+  const probe = (ziel: string) => buch.finde(ziel)?.liste === "probe";
+  function aendereArt(x: Zeile, art: Zeile["art"]) {
+    if (istVorteil(art) !== istVorteil(x.art)) x.zahl = istVorteil(art) ? "1" : "";
+    x.art = art;
+  }
+  const arten = (x: Zeile) => arten_alle(x).filter((a) => !istVorteil(a.wert) || a.wert === x.art || wuerfelt(x.ziel));
+  const arten_alle = (x: Zeile) => (x.art === "mal" ? [...ARTEN, { wert: "mal" as const, anzeige: "Mal" }] : ARTEN);
 </script>
 
 {#if zeilen.length}
   <ul class="zeilen">
-    {#each zeilen as x (x.aus?.id ?? x.ziel)}
+    {#each zeilen as x, i (i)}
       <li>
         <span class="name">{name(x.ziel)}</span>
-        <Auswahl nebenbei beschriftung="Was geschieht" bind:wert={x.art} moeglichkeiten={arten(x)} />
-        <Textfeld beschriftung="Zahl" bind:wert={x.zahl} inputmode="text" aria-label={`Zahl für ${name(x.ziel)}`} />
-        <Knopf art="still" aria-label={`${name(x.ziel)} nicht ändern`} onclick={() => (zeilen = zeilen.filter((y) => y !== x))}>Weg</Knopf>
+        <Auswahl nebenbei beschriftung="Was geschieht" bind:wert={() => x.art, (w) => aendereArt(x, w)} moeglichkeiten={arten(x)} />
+        {#if !istVorteil(x.art)}
+          <Textfeld beschriftung="Zahl" bind:wert={x.zahl} inputmode="text" aria-label={`Zahl für ${name(x.ziel)}`} />
+        {:else if probe(x.ziel)}
+          <Auswahl nebenbei beschriftung="Wie viel" bind:wert={x.zahl} moeglichkeiten={[{ wert: "1", anzeige: "einfach" }, { wert: "2", anzeige: "doppelt" }]} />
+        {:else}<span></span>{/if}
+        <span class="knoepfe">
+          {#if wuerfelt(x.ziel)}<Knopf art="still" aria-label={`Noch eine Änderung an ${name(x.ziel)}`} onclick={() => zeilen.splice(i + 1, 0, { ziel: x.ziel, art: istVorteil(x.art) ? "plus" : "vorteil", zahl: istVorteil(x.art) ? "" : "1" })}>Noch eine</Knopf>{/if}
+          <Knopf art="still" aria-label={`${name(x.ziel)} nicht ändern`} onclick={() => (zeilen = zeilen.filter((y) => y !== x))}>Weg</Knopf>
+        </span>
+        {#if fragt(x)}<label class="haken"><input type="checkbox" bind:checked={() => !!x.drin, (an) => (x.drin = an)} /> steckt schon in der alten Zahl</label>{/if}
       </li>
     {/each}
   </ul>
 {/if}
 {#if falsch}<Hinweis art="warnung">„{falsch.zahl}“ ist keine Zahl.</Hinweis>{/if}
+{#if zeilen.some(fragt)}<p class="leise">Diese Zahl kommt aus einem alten Bogen. Mit Haken ist die Änderung dort schon eingerechnet und zählt nicht noch einmal. Ohne Haken kommt sie dazu.</p>{/if}
 {#if zeilen.some((x) => x.art === "setzt")}<p class="leise">Ein fester Wert bleibt, wie er ist, und wächst bei Aufstiegen nicht mit.</p>{/if}
 <div class="wahl">
   <p {id}>{frage}</p>
@@ -88,6 +112,18 @@
     grid-template-columns: minmax(8rem, 1fr) 8rem 6rem auto;
     align-items: end;
     gap: var(--abstand-2);
+  }
+  .haken {
+    grid-column: 1 / -1;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--abstand-1);
+    min-height: var(--ziel);
+    font-size: var(--text-klein);
+  }
+  .knoepfe {
+    display: flex;
+    gap: var(--abstand-1);
   }
   .name {
     align-self: center;

@@ -16,6 +16,7 @@
   import { kampagnen } from "../../lib/kampagnen.svelte";
   import { aktionsart, gruppenname, liesZahl, nameVon, wirkungssatz } from "../../lib/regelwerk";
   import { holeZustand } from "../../lib/zustand.svelte";
+  import Auswahlschau from "./Auswahlschau.svelte";
   import Fenster from "./Fenster.svelte";
   import Punktzahl from "./Punktzahl.svelte";
   import Wurffeld from "./Wurffeld.svelte";
@@ -77,8 +78,12 @@
   const danach = $derived(steigeAuf(b, level, fertig));
 
   let runde = 0;
+  // Die Antwort des Kerns baut `fertig` neu. Gefragt wird nur, wenn sich dabei
+  // etwas ändert, sonst fragte das Fenster ohne Ende (0.6.22).
+  const frage = $derived(JSON.stringify(fertig));
   $effect(() => {
-    const bogen = danach;
+    void [frage, b];
+    const bogen = untrack(() => danach);
     const ich = ++runde;
     rechneAufstieg($state.snapshot(bogen) as typeof bogen, level).then(
       (s) => ich === runde && ([stand, fehler] = [s, null]),
@@ -92,6 +97,13 @@
     });
   });
 
+  /** „Alle verfügbaren ansehen“ (0.6.22): dieselben Einträge wie in der Auswahl daneben. */
+  let schau = $state<{ titel: string; art: string; da: string; frei: string[]; ids: string[]; nimm: (id: string) => void } | null>(null);
+  const SCHAU = ["skill", "kampfkunst"];
+  const schaukarten = $derived((schau?.ids ?? []).flatMap((id) => {
+    const e = buch.finde(id);
+    return e && schau ? [{ e, grund: schau.frei.includes(id) ? null : grenzeVoll(stand?.rechnung, schau.art, e, schau.frei.map((x) => buch.finde(x))) }] : [];
+  }));
   const setze = (k: string, i: number, v: string) => {
     const liste = [...(stellen[k] ?? [])];
     liste[i] = v;
@@ -261,6 +273,7 @@
                 <Auswahl nebenbei beschriftung="Weg" bind:wert={() => weg, (v) => setze(schluessel(x), i, `${v}|${dafuer}`)} moeglichkeiten={[{ wert: "", anzeige: "Nichts tauschen" }, ...tauschbar(x.id).map((t) => ({ wert: t.id, anzeige: t.name || nameVon(t.vorlage, buch.finde) }))]} />
                 {#if weg}<Auswahl nebenbei beschriftung="Dafür" bind:wert={() => dafuer, (v) => setze(schluessel(x), i, `${weg}|${v}`)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...gegen(x.id, weg).map(mitGrenze(x.id.replace(/tausch$/, ""), [dafuer || (b.wahl?.find((z) => z.id === weg)?.vorlage ?? "")]))]} />{/if}
                 {#if weg}<p class="dazu"><strong>Geht:</strong> {buch.finde(b.wahl?.find((z) => z.id === weg)?.vorlage ?? "")?.text}</p>{/if}
+                {#if weg && SCHAU.includes(x.id.replace(/tausch$/, ""))}<Knopf onclick={() => (schau = { titel: `${wahltitel(x.id)}: alle verfügbaren`, art: x.id.replace(/tausch$/, ""), da: dafuer, frei: [dafuer || (b.wahl?.find((z) => z.id === weg)?.vorlage ?? "")], ids: gegen(x.id, weg).map((m) => m.wert), nimm: (id) => setze(schluessel(x), i, `${weg}|${id}`) })}>Alle verfügbaren ansehen</Knopf>{/if}
                 {#if dafuer}<p class="dazu"><strong>Kommt:</strong> {buch.finde(dafuer)?.text}</p>{/if}
               {/each}
             </fieldset>
@@ -271,6 +284,7 @@
                 {@const da = stellen[schluessel(x)]?.[i] ?? ""}
                 {@const e = da ? buch.finde(da) : undefined}
                 <Auswahl nebenbei beschriftung={x.anzahl > 1 ? `${i + 1}. Wahl` : "Deine Wahl"} bind:wert={() => da, (v) => setze(schluessel(x), i, v)} moeglichkeiten={[{ wert: "", anzeige: "Aussuchen …" }, ...moeglich(x).filter((m) => !NEU.includes(x.id) || m.id === da || !(stellen[schluessel(x)] ?? []).includes(m.id)).map(mitText).map(mitGrenze(x.id, da ? [da] : []))]} />
+                {#if SCHAU.includes(x.id)}<Knopf onclick={() => (schau = { titel: `${wahltitel(x.id)}: alle verfügbaren`, art: x.id, da, frei: da ? [da] : [], ids: moeglich(x).filter((m) => m.id === da || !(stellen[schluessel(x)] ?? []).includes(m.id)).map((m) => m.id), nimm: (id) => setze(schluessel(x), i, id) })}>Alle verfügbaren ansehen</Knopf>{/if}
                 {#if e && NEU.includes(x.id)}<p class="dazu">{[e.aktionsarten?.map(aktionsart).join(", "), e.text || e.wirkungen?.map((y) => wirkungssatz(y, buch.finde)).join(", ")].filter(Boolean).join(": ")}</p>{/if}
               {/each}
               {#if x.id === "skill" && grenzensatz(stand.rechnung, "skill")}<p class="dazu">{grenzensatz(stand.rechnung, "skill")}</p>{/if}
@@ -358,6 +372,9 @@
     {#if level > 1}<Knopf art="still" onclick={zurueck}>Level {level - 1} zurücknehmen</Knopf>{/if}
   {/snippet}
 </Fenster>
+{#if schau}
+  <Auswahlschau titel={schau.titel} karten={schaukarten} gewaehlt={schau.da} onnimm={(id) => { schau?.nimm(id); schau = null; }} onschliessen={() => (schau = null)} />
+{/if}
 
 <style>
   .spalten {

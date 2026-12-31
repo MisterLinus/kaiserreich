@@ -746,3 +746,36 @@ fn nach_einem_leeren_server_kommen_verschiedene_pcs_zur_ruhe() {
         assert!(!hafen_von(p).exists(), "Gelöschtes bleibt gelöscht");
     }
 }
+
+/// 0.6.23: Auch ein leerer Dateiordner reist zum zweiten PC der Spielleitung.
+/// Ändern beide zugleich etwas anderes, gilt beides.
+#[test]
+fn leere_dateiordner_reisen_zum_zweiten_pc() {
+    use kaiserreich_kern::kampagne::{Dateiordner, Kampagne, Kampagnenordner};
+    let w = starte();
+    let [a, b] = zwei(&w);
+    let wer = |geraet| kaiserreich_kern::bogen::Schreiber { wer: "spielleitung", geraet };
+    let ordner = |pc: &Pc| Kampagnenordner::neu(&pc.d).unwrap();
+    let neu = |id: &str, im: &str, name: &str| Dateiordner { id: id.into(), im: im.into(), name: name.into(), ..Default::default() };
+    let k = Kampagne { dateiordner: vec![neu("o1", "", "Karten"), neu("o2", "o1", "Noch leer")], ..Kampagne::neu("Nebelmoor") };
+    let k = ordner(&a).speichere(None, &k, wer("pc1")).unwrap();
+    a.gleiche_ab();
+    b.gleiche_ab();
+    let drueben = ordner(&b).lies(&k.id).unwrap();
+    assert_eq!(drueben.dateiordner.iter().map(|o| (o.name.as_str(), o.im.as_str())).collect::<Vec<_>>(), [("Karten", ""), ("Noch leer", "o1")]);
+
+    let mut umbenannt = drueben.clone();
+    umbenannt.dateiordner[1].name = "Immer noch leer".into();
+    ordner(&b).speichere(Some(&drueben), &umbenannt, wer("pc2")).unwrap();
+    let mut dazu = k.clone();
+    dazu.dateiordner.push(neu("o3", "", "Briefe"));
+    ordner(&a).speichere(Some(&k), &dazu, wer("pc1")).unwrap();
+    for pc in [&a, &b, &a, &b] {
+        pc.gleiche_ab();
+    }
+    for pc in [&a, &b] {
+        let mut namen: Vec<_> = ordner(pc).lies(&k.id).unwrap().dateiordner.into_iter().map(|o| o.name).collect();
+        namen.sort();
+        assert_eq!(namen, ["Briefe", "Immer noch leer", "Karten"]);
+    }
+}

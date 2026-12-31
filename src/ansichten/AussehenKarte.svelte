@@ -6,7 +6,7 @@
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
-  import { GROESSEN as STUFEN, kompaktgrad, wendeAussehenAn } from "../design/aussehen";
+  import { designwahl, GROESSEN as STUFEN, kompaktgrad, mitDesign, TIEFENWALD, wendeAussehenAn, type Designwahl } from "../design/aussehen";
   import {
     fehlertext,
     fuegeSchriftHinzu,
@@ -16,7 +16,6 @@
     waehleHintergrund,
     type Aussehen,
     type AussehenAntwort,
-    type Design,
   } from "../lib/kern";
 
   // `stand` meldet den jeweils gespeicherten Stand nach außen, damit die
@@ -53,10 +52,11 @@
   });
 
   const STANDARDFARBE = "#6b5a45";
-  const DESIGNS: { wert: Design; anzeige: string }[] = [
+  const DESIGNS: { wert: Designwahl; anzeige: string }[] = [
     { wert: "system", anzeige: "Wie Windows" },
     { wert: "dunkel", anzeige: "Dunkel" },
     { wert: "hell", anzeige: "Hell" },
+    { wert: TIEFENWALD, anzeige: "Tiefenwald" },
   ];
   const SCHRIFTEN: { wert: string; anzeige: string }[] = [
     { wert: "standard", anzeige: "Standard (Segoe UI)" },
@@ -153,7 +153,8 @@
 
 <Karte titel="Farben und Schrift">
   <div class="reihe">
-    <Auswahl beschriftung="Design" bind:wert={aussehen.design} moeglichkeiten={DESIGNS} onchange={speichere} />
+    <Auswahl beschriftung="Design" bind:wert={() => designwahl(aussehen), (w) => (aussehen = { ...aussehen, ...mitDesign(w) })} moeglichkeiten={DESIGNS} onchange={speichere} />
+    {#if designwahl(aussehen) === TIEFENWALD}<p class="leise">Dunkles Grün unter alten Bäumen, immer dunkel. Eine eigene Fensterfarbe ruht solange. Kampagnen mit eigenem Aussehen und Bögen mit eigenem Stil sehen aus wie sonst.</p>{/if}
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
     <Auswahl beschriftung="Kompakte Ansicht" title="So groß ist alles, wenn du oben in der Leiste die kompakte Ansicht einschaltest. Strg+Minus und Strg+Plus ändern die Größe in Stufen." wert={kompaktgrad(aussehen)} moeglichkeiten={GROESSEN.filter((g) => g.wert <= 100)} onchange={(e) => ((aussehen.kompakt_grad = Number(e.currentTarget.value)), speichere())} />

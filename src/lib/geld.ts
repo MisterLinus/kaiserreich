@@ -96,15 +96,21 @@ export function tauscheUm(b: Beutel, betrag: number, von: Muenze[], nach: Muenze
 // ---------- Am Bogen ----------
 
 const stueck = (w: unknown) => Math.max(0, Math.trunc(Number(w ?? 0)) || 0);
-export const beutelVon = (b: Bogen): Beutel => Object.fromEntries((b.vorraete ?? []).filter((v) => v.id.startsWith(VOR)).map((v) => [v.id.slice(VOR.length), stueck(v.aktuell)]));
+/** Was die Spielleitung verteilt hat (0.6.23). Es zählt dazu und wird nie umgebucht, so zählt es genau einmal. */
+const erbeutet = (b: Bogen, muenze: string) => (b.beute ?? []).reduce((s, x) => s + (x.geld?.[muenze] ?? 0), 0);
+export function beutelVon(b: Bogen): Beutel {
+  const zeilen = new Map((b.vorraete ?? []).filter((v) => v.id.startsWith(VOR)).map((v) => [v.id.slice(VOR.length), Number(v.aktuell ?? 0) || 0]));
+  for (const m of (b.beute ?? []).flatMap((x) => Object.keys(x.geld ?? {}))) if (!zeilen.has(m)) zeilen.set(m, 0);
+  return Object.fromEntries([...zeilen].map(([m, n]) => [m, stueck(n + erbeutet(b, m))]));
+}
 /** Schreibt nur, was sich geändert hat. So geht beim Abgleich nichts anderes verloren. */
 export function setzeBeutel(b: Bogen, beutel: Beutel): Bogen {
   const alt = beutelVon(b);
   let zeilen = b.vorraete ?? [];
   for (const [k, n] of Object.entries(beutel)) {
     if ((alt[k] ?? 0) === n) continue;
-    const id = VOR + k;
-    zeilen = zeilen.some((v) => v.id === id) ? zeilen.map((v) => (v.id === id ? { ...v, aktuell: n } : v)) : [...zeilen, { id, aktuell: n }];
+    const [id, aktuell] = [VOR + k, n - erbeutet(b, k)];
+    zeilen = zeilen.some((v) => v.id === id) ? zeilen.map((v) => (v.id === id ? { ...v, aktuell } : v)) : [...zeilen, { id, aktuell }];
   }
   return { ...b, vorraete: zeilen };
 }

@@ -232,6 +232,22 @@ impl Wiki<'_> {
         self.kalender_von(kalender, None)?.spanne(d).ok().map(|(a, _)| a)
     }
 
+    /// Das Jahr eines Datums im Standardkalender: So lassen sich Jahre
+    /// verschiedener Kalender vergleichen (0.6.24).
+    pub(crate) fn standardjahr(&self, d: &Weltdatum, kalender: Option<&Kennung>) -> Option<i32> {
+        let standard = self.standard(None);
+        if kalender.is_none() || kalender == standard.as_ref() {
+            return Some(d.jahr);
+        }
+        let tag = self.tag_von(d, kalender)?;
+        Some(self.kalenderwerk().finde(&standard?)?.datum(tag)?.jahr)
+    }
+
+    /// Ein Jahr des Standardkalenders in Worten.
+    pub fn standardjahr_in_worten(&self, jahr: i32) -> String {
+        self.jahr_im_kalender(&Weltdatum::jahr(jahr), None)
+    }
+
     /// Der heutige Tag der Welt als Tageszahl: aus den Einstellungen, sonst
     /// das aktuelle Datum des Standardkalenders aus Kanka.
     pub fn gegenwart(&self, einst: &Wikieinstellungen) -> Option<(Weltdatum, i64)> {

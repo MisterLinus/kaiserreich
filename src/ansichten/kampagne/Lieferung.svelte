@@ -16,6 +16,7 @@
   // svelte-ignore state_referenced_locally
   const an = new SvelteSet(l.vorschau.zeilen.filter((x) => x.an).map((x) => x.id));
   const gruppen = $derived([...new Set(v.zeilen.map((x) => x.gruppe))].map((name) => ({ name, zeilen: v.zeilen.filter((x) => x.gruppe === name) })));
+  const fehlen = $derived(v.zeilen.filter((x) => !an.has(x.id)).length);
   const STATUS = { bestaetigt: "", vorschlag: "Vorschlag, noch nicht bestätigt", offen: "Noch offen" };
   const ziel = $derived(kampagnen.stand?.kampagnen.find((k) => k.id === l.kampagne)?.name);
   let laeuft = $state(false);
@@ -48,13 +49,14 @@
   {/if}
   {#if v.geht}
     {#if v.gleich}<p class="leise">{v.gleich === 1 ? "Eine Angabe steht" : `${v.gleich} Angaben stehen`} hier schon genauso und fehlen in der Liste.</p>{/if}
+    {#if fehlen}<Hinweis art="warnung" ruhig>{fehlen === 1 ? "Ein Vorschlag ist" : `${fehlen} Vorschläge sind`} nicht angehakt und {fehlen === 1 ? "bleibt" : "bleiben"} weg. Sieh {fehlen === 1 ? "ihn" : "sie"} dir unten an, bevor du übernimmst.</Hinweis>{/if}
     {#if !v.zeilen.length}<p><strong>Nichts Neues in dieser Lieferung.</strong></p>{/if}
     {#each gruppen as g (g.name)}
       <section>
         <header><h3>{g.name}</h3><Knopf art="still" onclick={() => { const alle = g.zeilen.every((x) => an.has(x.id)); for (const x of g.zeilen) if (alle) an.delete(x.id); else an.add(x.id); }}>{g.zeilen.every((x) => an.has(x.id)) ? "Keine davon" : "Alle davon"}</Knopf></header>
         {#each g.zeilen as x (x.id)}
-          <div class="posten">
-            <label><input type="checkbox" checked={an.has(x.id)} onchange={(e) => (e.currentTarget.checked ? an.add(x.id) : an.delete(x.id))} /> <strong>{x.titel || "Ohne Titel"}</strong> <span class="leise">{[x.neu ? "neu" : "geändert", STATUS[x.status]].filter(Boolean).join(" · ")}</span></label>
+          <div class="posten" class:aus={!an.has(x.id)}>
+            <label><input type="checkbox" checked={an.has(x.id)} onchange={(e) => (e.currentTarget.checked ? an.add(x.id) : an.delete(x.id))} /> <strong>{x.titel || "Ohne Titel"}</strong> <span class="leise">{[x.neu ? "neu" : "geändert", STATUS[x.status], !an.has(x.id) && "nicht angehakt, bleibt weg"].filter(Boolean).join(" · ")}</span></label>
             {#if x.geaendert}
               <Hinweis art="warnung" ruhig>Diese Stelle hast du selbst geändert, seit das Projekt gelesen hat. Deshalb ist sie nicht angehakt: Entscheide, welche Fassung gilt.</Hinweis>
               <div class="vergleich"><div><span class="leise">Deine Fassung heute</span><p>{x.vorher || "leer"}</p></div><div><span class="leise">Vorschlag des Projekts</span><p>{x.nachher || "leer"}</p></div><div><span class="leise">Als das Projekt las</span><p>{x.damals || "leer"}</p></div></div>
@@ -70,7 +72,7 @@
   {/if}
   {#if v.uebrig?.length}
     <details>
-      <summary>Nicht übernommen: {v.uebrig.length === 1 ? "eine Angabe, die" : `${v.uebrig.length} Angaben, die`} die App nicht kennt oder nicht setzt</summary>
+      <summary>{v.uebrig.length === 1 ? "Eine Angabe kommt" : `${v.uebrig.length} Angaben kommen`} nicht in die App, weil es dafür kein Feld gibt oder nur du sie eintragen kannst</summary>
       <dl class="uebrig">
         {#each v.uebrig as u (`${u.datei} ${u.feld}`)}
           <dt><strong>{u.feld || "Ganze Datei"}</strong> <span class="leise">{u.datei}</span></dt>
@@ -112,6 +114,10 @@
   }
   .posten {
     padding: var(--abstand-1) 0;
+  }
+  .aus {
+    padding-left: var(--abstand-3);
+    border-left: 4px solid var(--warnung);
   }
   .posten details {
     padding-left: var(--abstand-5);

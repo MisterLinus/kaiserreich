@@ -446,3 +446,82 @@ fn ein_grab_mit_blume_reist_zu_einem_mitspieler() {
         assert!(!server.contains(wort), "„{wort}“ steht lesbar auf dem Server");
     }
 }
+
+/// 0.6.23: Beute reist mit dem Bogen, samt Bild. War der Spieler nicht da und
+/// hat inzwischen Geld ausgegeben, stimmt danach beides.
+#[test]
+fn beute_kommt_ueber_den_server_genau_einmal_an() {
+    use kaiserreich_kern::bogen::Gegenstand;
+    use kaiserreich_kern::bruch::Bruch;
+    use kaiserreich_kern::regelwerk::{Eintrag, Entwurf, Regelordner};
+    use kaiserreich_kern::kampagne::{Ablage, Anteil, Dateiordner, Kampagne, Kampagnenordner, Nennung, Platz, Verteilung};
+    let w = &starte();
+    let (dora, emil) = (w.spieler("dora"), w.spieler("emil"));
+    let (d, e, sl) = (als_spieler(w, &dora), als_spieler(w, &emil), als_leitung(w));
+    let (doras, emils) = (lege_an(&d, "Flitzefuchs", dora.kennung.als_str()), lege_an(&e, "Grummelbart", emil.kennung.als_str()));
+    let lies = |l: &Lage, b: &Bogen| Bogenordner::neu(&l.daten).unwrap().lies(&b.id).unwrap();
+    let zahle = |zahl: i32| {
+        let da = lies(&d, &doras);
+        let mut neu = da.clone();
+        neu.setze_muenzen("knopf", Bruch::ganz(zahl));
+        Bogenordner::neu(&d.daten).unwrap().speichere(Some(&da), &neu, Schreiber { wer: dora.kennung.als_str(), geraet: &d.geraet }).unwrap();
+    };
+    zahle(10);
+    ruhig(&[&d, &e, &sl]);
+    let wer = Schreiber { wer: "spielleitung", geraet: "gleitung" };
+    let r = Entwurf { eintraege: vec![Eintrag { id: "elf".into(), liste: "volk".into(), name: "Elf".into(), ..Default::default() }], ..Default::default() };
+    let o = Regelordner::neu(&sl.daten).unwrap();
+    o.uebernimm(&r, &o.pruefe(&r).unwrap().stand, wer).unwrap();
+    let ordner = Kampagnenordner::neu(&sl.daten).unwrap();
+    let platz = |id: &str, b: &Bogen| Platz { id: id.into(), bogen: b.id.to_string(), ..Default::default() };
+    let k = Kampagne { stand: "laeuft".into(), plaetze: vec![platz("p1", &doras), platz("p2", &emils)], ..Kampagne::neu("Nebelmoor") };
+    let datei = ordner.lege_ablage(&k.id, "Brief.txt", b"Ein Brief vom Moor").unwrap();
+    let bild = ordner.lege_datei(&k.id, b"\xff\xd8\xffBild vom Stein").unwrap();
+    // Ein leerer Ordner und einer nur für Dora, darin ein Brief.
+    let k = Kampagne {
+        dateiordner: vec![Dateiordner { id: "o1".into(), name: "Moorpost".into(), frei: true, fuer: vec![Nennung { id: doras.id.to_string(), ..Default::default() }], ..Default::default() }, Dateiordner { id: "o2".into(), name: "Leer".into(), ..Default::default() }],
+        ablage: vec![Ablage { id: "a1".into(), im: "o1".into(), name: "Brief".into(), datei, groesse: 18, ..Default::default() }],
+        ..k
+    };
+    let k = ordner.speichere(None, &k, wer).unwrap();
+    ruhig(&[&sl, &d, &e]);
+    let sieht = |l: &Lage| kaiserreich_kern::blogreise::sichten(&l.daten).unwrap().into_iter().map(|k| (k.dateiordner.len(), k.ablage.into_iter().map(|a| a.name).collect::<Vec<_>>())).collect::<Vec<_>>();
+    assert_eq!((sieht(&d), sieht(&e)), (vec![(1, vec!["Brief".to_string()])], vec![(0, vec![])]));
+
+    // Dora ist offline und gibt etwas aus, während die Spielleitung verteilt.
+    zahle(4);
+    let v = Verteilung {
+        id: "moorbeute0001".into(),
+        von: "Aus dem Moor".into(),
+        anteile: vec![
+            Anteil { bogen: doras.id.to_string(), dinge: vec![Gegenstand { id: "stein1".into(), name: "Leuchtstein".into(), anzahl: Bruch::ganz(1), bild: bild.clone(), ..Default::default() }], geld: [("knopf".to_string(), 7)].into(), ..Default::default() },
+            Anteil { bogen: emils.id.to_string(), geld: [("knopf".to_string(), 7)].into(), ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    let regeln = o.lies().unwrap();
+    for _ in 0..2 {
+        kaiserreich_kern::beute::verteile(&sl.daten, &regeln, &k.id, &v, wer).unwrap();
+        ruhig(&[&sl, &e]);
+    }
+    ruhig(&[&sl, &d, &e]);
+    for l in [&d, &sl] {
+        let b = lies(l, &doras);
+        assert_eq!((b.muenzen("knopf"), b.beute.len(), b.gegenstaende.len()), (Bruch::ganz(11), 1, 1));
+    }
+    assert!(Bogenordner::neu(&d.daten).unwrap().bildpfad(&doras.id, &bild).is_some(), "das Bild kommt mit");
+    assert_eq!(lies(&e, &emils).muenzen("knopf"), Bruch::ganz(7));
+    for l in [&d, &e] {
+        assert!(!serde_json::to_string(&kaiserreich_kern::blogreise::sichten(&l.daten).unwrap()).unwrap().contains("moorbeute"), "wer was bekam, sieht nur die Spielleitung");
+    }
+
+    kaiserreich_kern::beute::nimm_zurueck(&sl.daten, &regeln, &k.id, &v.id, wer).unwrap();
+    let mut ohne = ordner.lies(&k.id).unwrap();
+    let da = ohne.clone();
+    ohne.dateiordner[0].frei = false;
+    ordner.speichere(Some(&da), &ohne, wer).unwrap();
+    ruhig(&[&sl, &d, &e]);
+    let b = lies(&d, &doras);
+    assert_eq!((b.muenzen("knopf"), b.beute.len(), b.gegenstaende.len()), (Bruch::ganz(4), 0, 0));
+    assert_eq!(sieht(&d), vec![(0, vec![])], "zurückgenommen ist beim nächsten Abgleich weg");
+}

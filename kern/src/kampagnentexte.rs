@@ -263,7 +263,7 @@ fn eine(k: &Kampagne, boegen: &BTreeMap<String, Bogen>, r: &Regelwerk) -> BTreeM
     if !k.gegner.is_empty() {
         let alle: Vec<Value> = k.gegner.iter().map(|g| json!({
             "name": g.name, "leben": g.leben, "bewegung_fuss": g.bewegung, "initiative": g.initiative, "resistenzen": g.resistenzen, "schwaechen": g.schwaechen, "immunitaeten": g.immunitaeten,
-            "passive_faehigkeiten": g.passiv, "passive_werte": g.passivwerte.iter().map(|w| json!({ "name": w.name, "wert": w.zahl })).collect::<Vec<_>>(),
+            "wikiartikel": artikel(&g.artikel), "passive_faehigkeiten": g.passiv, "passive_werte": g.passivwerte.iter().map(|w| json!({ "name": w.name, "wert": w.zahl })).collect::<Vec<_>>(),
             "aktionen": g.aktionen.iter().map(|a| json!({ "slot": if a.slot == 0 { "einzigartig".to_string() } else { a.slot.to_string() }, "name": a.name, "text": a.text, "schaden": a.schaden })).collect::<Vec<_>>(),
             "anzahl": g.stuecke.len().max(1), "notiz": g.notiz,
         })).collect();

@@ -12,6 +12,7 @@
   import Sitzungen from "../ansichten/kampagne/Sitzungen.svelte";
   import Aussehen from "../ansichten/kampagne/Aussehen.svelte";
   import Blockeditor from "../ansichten/kampagne/Blockeditor.svelte";
+  import Gespraech from "../ansichten/kampagne/Gespraech.svelte";
   import Fraktionen from "../ansichten/kampagne/Fraktionen.svelte";
   import Gegner from "../ansichten/kampagne/Gegner.svelte";
   import Kartenseite from "../ansichten/kampagne/Kartenseite.svelte";
@@ -32,7 +33,7 @@
   import { bogenliste } from "../lib/bogenliste.svelte";
   import { ABSAGEN, STAENDE, standname, wunsch } from "../lib/kampagne";
   import { kampagnen as alle, Kampagnenblatt } from "../lib/kampagnen.svelte";
-  import { bitteUmPlatz, fehlertext, gleicheBoegenAb, type Kampagnensicht } from "../lib/kern";
+  import { bitteUmPlatz, fehlertext, gleicheBoegenAb, ladeKigespraech, type Kampagnenaussehen, type Kampagnensicht } from "../lib/kern";
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
   import { nameVon } from "../lib/regelwerk";
   import { bogenseite, KAMPAGNEN } from "../lib/seiten";
@@ -53,12 +54,17 @@
   const sicht = $derived(alle.stand?.sichten.find((x) => x.id === id));
 
   // Oben, was beim Spielen gebraucht wird, darunter, was nie ein Spieler sieht, dann das Einrichten.
-  const REIHEN = [
+  // Die eigene Figur gibt es nur, wo es die KI gibt (0.6.22). Der Reiter heißt wie sie.
+  let figurname = $state("Figur");
+  $effect(() => {
+    if (z.mitKi && k) untrack(() => void ladeKigespraech(id).then((s) => (figurname = s?.figur?.name || "Figur"), () => {}));
+  });
+  const REIHEN = $derived([
     { name: "Spielen", reiter: [{ id: "startseite", titel: "Startseite" }, { id: "karte", titel: "Karte" }, { id: "sitzungen", titel: "Sitzungen" }, { id: "ereignisse", titel: "Ereignisse" }, { id: "quests", titel: "Quests" }, { id: "fraktionen", titel: "Fraktionen" }, { id: "unterschriften", titel: "Unterschriften" }, { id: "werkzeuge", titel: "Werkzeuge" }, { id: "dateien", titel: "Dateien" }, { id: "blogs", titel: "Blogs" }] },
-    { name: "Hinter den Kulissen", reiter: [{ id: "machtapparat", titel: "Machtapparat" }, { id: "gegner", titel: "Gegner" }, { id: "notizen", titel: "Meine Notizen" }] },
+    { name: "Hinter den Kulissen", reiter: [{ id: "machtapparat", titel: "Machtapparat" }, { id: "gegner", titel: "Gegner" }, { id: "notizen", titel: "Meine Notizen" }, ...(z.mitKi ? [{ id: "figur", titel: figurname }] : [])] },
     { name: "Einrichten", reiter: [{ id: "plaetze", titel: "Plätze" }, { id: "seite", titel: "Seite für die Spieler" }, { id: "regeln", titel: "Völker und Regeln" }, { id: "aussehen", titel: "Aussehen" }, { id: "ki", titel: "Für KI" }] },
-  ];
-  const REITER = REIHEN.flatMap((r) => r.reiter);
+  ]);
+  const REITER = $derived(REIHEN.flatMap((r) => r.reiter));
   // Reiter und Unterseite in einem, damit der Pfeil in der Leiste beides kennt (0.6.19).
   const innen = innenort(untrack(() => z.flaeche));
   const gewaehlt = $derived(REITER.find((x) => x.id === innen.wert.split("/")[0])?.id ?? null);
@@ -79,6 +85,8 @@
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-reiter="${neu}"]`)?.focus();
   }
 
+  /** Bringt sie eigene Bilder, Farben oder Schrift mit, bleibt sie auch im Tiefenwald, wie sie ist (0.6.23). */
+  const eigenesAussehen = (a: Kampagnenaussehen | undefined) => !!a && [a.banner, a.rahmen, a.schrift, a.hell, a.dunkel].some(Boolean);
   let fehler = $state<string | null>(null);
 
   // Beim Spieler: Was er angefragt hat, entscheidet die App der Spielleitung.
@@ -125,7 +133,7 @@
   const zuHoch = $derived(!!meinPlatz?.level_bis && (meiner?.level ?? 0) > meinPlatz.level_bis);
 </script>
 
-<div class="bogenstil seite {wie.groesse}">
+<div class="bogenstil seite {wie.groesse}" class:eigenerstil={eigenesAussehen(k?.aussehen ?? sicht?.aussehen)}>
   <div class="zeile"><Knopf art="still" onclick={() => z.flaeche.zeige(KAMPAGNEN)}>Alle Kampagnen</Knopf>
   </div>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
@@ -159,8 +167,9 @@
         {:else if reiter === "sitzungen"}<Sitzungen {blatt} />
         {:else if reiter === "ereignisse"}<Ereignisse {blatt} />
         {:else if reiter === "quests"}<Quests {blatt} />
-        {:else if reiter === "dateien"}<Ablage id={k.id} dateien={k.ablage ?? []} {blatt} />
+        {:else if reiter === "dateien"}<Ablage id={k.id} dateien={k.ablage ?? []} ordner={k.dateiordner ?? []} {blatt} />
         {:else if reiter === "blogs"}<Blogliste kampagne={k.id} blogs={alle.stand?.blogs?.[k.id] ?? []} />
+        {:else if reiter === "figur"}<Gespraech {blatt} onname={(n) => (figurname = n)} />
         {:else if reiter === "ki"}<FuerKi {blatt} />
         {:else}<Aussehen {blatt} />{/if}
       </div>

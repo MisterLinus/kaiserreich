@@ -2,7 +2,7 @@
   // Eine Zeile im Kampf (0.6.3): Name, Kosten zum Einsetzen, Häkchen und was
   // es tut. Dieselbe für den Charakter und seine Begleiter (0.6.7).
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { bezahlung, elementwort, freierVorrat, merkeEffekt, PUNKTE, rundeVon, rundenAus, setzeBenutzt, setzeEin, setzeGewirkt } from "../../lib/faehigkeit";
+  import { bezahlung, elementwort, freierVorrat, merkeEffekt, PUNKTE, rundeVon, rundenAus, setzeBenutzt, setzeEin, setzeGewirkt, ZUSTAND } from "../../lib/faehigkeit";
   import type { Kampf, Kampfaktion } from "../../lib/kern";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { aktionsart, BEGRENZT, BEIM_WIRKEN } from "../../lib/regelwerk";
@@ -52,13 +52,13 @@
   }
   const je = (w: string) => BEGRENZT.find((b) => b.wert === w)?.anzeige ?? w;
   const hake = (a: Kampfaktion, g: Kampfaktion["grenzen"][number], i: number) => blatt.aendere((b) => setzeBenutzt(b, g, i < g.benutzt ? i : i + 1), `„${a.name}“ ${i < g.benutzt ? "wieder frei" : "eingesetzt"}`).then((ok) => ok && i >= g.benutzt && fragDauer(a));
-  const angaben = (a: Kampfaktion) => [mitart && a.aktionsarten.map(aktionsart).join(", "), a.art === "technik" && a.quelle && `Technik: ${a.quelle}`, a.felder.Schaden && `Schaden ${a.felder.Schaden}`, a.felder.Reichweite, a.felder.Dauer && `Dauer ${a.felder.Dauer}`, !a.element_frei && elementwort(a, buch.finde)].filter(Boolean).join(" · ");
+  const angaben = (a: Kampfaktion) => [mitart && a.aktionsarten.map(aktionsart).join(", "), a.art === "technik" && a.quelle && `Technik: ${a.quelle}`, a.felder.Schaden && `Schaden ${a.felder.Schaden}${a.schadensformel ? ` (${a.schadensformel})` : ""}`, a.felder[ZUSTAND] && `Zustand ${a.felder[ZUSTAND]}`, a.felder.Reichweite, a.felder.Dauer && `Dauer ${a.felder.Dauer}`, !a.element_frei && elementwort(a, buch.finde)].filter(Boolean).join(" · ");
 </script>
 
 <li class:aus={verbraucht(a)} data-waffe={waffenton}>
   <div class="oben">
     <strong class="name" title={a.quelle || undefined}>{a.name}</strong>
-    {#if a.angriff !== null}<button type="button" class="zahl" aria-label={`Attacke mit ${a.name}: ${a.angriff}. Herkunft zeigen`} onclick={() => onherkunft(`waffe:${a.id}`)}>AT {a.angriff}</button>{/if}
+    {#if a.angriff !== null}<button type="button" class="zahl" aria-label={`Attacke mit ${a.name}: ${a.angriff}. Herkunft zeigen`} onclick={() => onherkunft(a.angriff_aus || `waffe:${a.id}`)}>AT {a.angriff}</button>{/if}
     {#if a.element_frei}
       <select class="elementwahl" aria-label={`Element für ${a.name}`} value={a.element} onchange={(e) => waehle(a, e.currentTarget.value)}>
         {#if !a.element}<option value="">Element wählen …</option>{/if}

@@ -479,7 +479,7 @@ fn waehle_figurbild(app: &AppHandle, zustand: &Zustand, profil: &str, welches: F
 
 /// Wie das Bild beim Profil liegt: Endung und Inhalt. Ein freigestelltes
 /// bleibt durchsichtig; ist es dafür zu groß, wird es kleiner statt weiß.
-fn figurbild(roh: &[u8], welches: &Figurbild) -> Option<(&'static str, Vec<u8>)> {
+pub(crate) fn figurbild(roh: &[u8], welches: &Figurbild) -> Option<(&'static str, Vec<u8>)> {
     let kante = if *welches == Figurbild::Hintergrund { HINTERGRUND_KANTE } else { PORTRAET_KANTE };
     let mut bild = verkleinere_auf(roh, "", kante)?;
     if bild.art != "image/png" && *welches != Figurbild::Hintergrund {

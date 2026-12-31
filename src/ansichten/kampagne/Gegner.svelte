@@ -8,9 +8,11 @@
   import { lege, nimm, zeilen } from "../../lib/kampagne";
   import { kampagnen, type Kampagnenblatt } from "../../lib/kampagnen.svelte";
   import { fehlertext, waehleKampagnendatei, type Gegner, type Gegneraktion } from "../../lib/kern";
-  import { aendereLeben, aktionen, alleFiguren, gesicht, jetztLeben, kopiere, neuerGegner, neuerKampf, nutze, setzeAnzahl, SLOTS, stueckname } from "../../lib/machtapparat";
+  import { aendereLeben, aktionen, alleFiguren, figurVon, gesicht, jetztLeben, kopiere, neuerGegner, neuerKampf, nutze, setzeAnzahl, SLOTS, stueckname } from "../../lib/machtapparat";
   import { reihe } from "../../lib/mappen";
   import { holeZustand } from "../../lib/zustand.svelte";
+  import Artikelwahl from "../Artikelwahl.svelte";
+  import { seitenblick } from "../../lib/seitenblick.svelte";
   import Langtext from "../bogen/Langtext.svelte";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
@@ -22,6 +24,7 @@
   let gewaehlt = $state<string | null>(null);
   const g = $derived(alle.find((x) => x.id === gewaehlt) ?? alle[0] ?? null);
   const figuren = $derived(alleFiguren(k));
+  const welt = $derived(z.bereiche?.find((x) => x.art === "welt" && x.id)?.id);
   let fehler = $state<string | null>(null);
   $effect(() => {
     for (const x of alle) kampagnen.hole(k.id, gesicht(k, x).bild);
@@ -73,6 +76,7 @@
         <div class="kopf">
           {#if kampagnen.datei(k.id, wer.bild)}<img src={kampagnen.datei(k.id, wer.bild)} alt={`Bild: ${wer.name}`} />{/if}
           <div class="breit"><h3>{wer.name}</h3><p>{[`${g.leben ?? 0} Leben`, g.bewegung ? `${g.bewegung} Fuß` : "", g.initiative ? `Initiative ${g.initiative}` : ""].filter(Boolean).join(" · ")}</p></div>
+          {#if g.artikel}<Knopf onclick={() => seitenblick.zeige(g.artikel!)}>Artikel lesen</Knopf>{/if}
           <Knopf art="haupt" onclick={() => mit(id, neuerKampf, "Neuer Kampf")}>Neuer Kampf</Knopf>
         </div>
 
@@ -111,9 +115,13 @@
           <div><Schreibfeld einzeilig beschriftung="Initiative" text={g.initiative ?? ""} onfertig={(t) => setze(id, { initiative: t.trim() })} /></div>
         </div>
         <div class="zeile">
-          {#if figuren.length}<Auswahl nebenbei beschriftung="Ist diese Figur" moeglichkeiten={[{ wert: "", anzeige: "Keine" }, ...figuren.map((v) => ({ wert: v.id, anzeige: v.name }))]} bind:wert={() => g.vertreter ?? "", (v) => void setze(id, { vertreter: v, ...(v && g.name === "Neuer Gegner" && { name: "" }) }, v ? "Mit Figur verbunden" : "Verbindung gelöst")} />{/if}
+          {#if figuren.length}<Auswahl nebenbei beschriftung="Ist diese Figur" moeglichkeiten={[{ wert: "", anzeige: "Keine" }, ...figuren.map((v) => ({ wert: v.id, anzeige: v.name }))]} bind:wert={() => figurVon(k, g)?.id ?? "", (v) => void setze(id, { vertreter: v, ...(v && g.name === "Neuer Gegner" && { name: "" }) }, v ? "Mit Figur verbunden" : "Verbindung gelöst")} />{/if}
           <Knopf onclick={() => waehleBild(id)}>{g.bild ? "Anderes Bild" : "Eigenes Bild auswählen"}</Knopf>
           {#if g.bild}<Knopf art="still" onclick={() => setze(id, { bild: "" }, "Bild entfernt")}>Bild entfernen</Knopf>{/if}
+        </div>
+        <div class="zeile">
+          {#if g.artikel}<Knopf art="still" onclick={() => setze(id, { artikel: "" }, "Verweis gelöst")}>Verweis auf den Wikiartikel lösen</Knopf>
+          {:else if welt}<Artikelwahl bereich={welt} beschriftung={`Wikiartikel zu ${wer.name}`} platzhalter="Wikiartikel dazu …" onwahl={(a) => void setze(id, { artikel: `${welt}/${a.kennung}` }, "Artikel verbunden")} />{/if}
         </div>
         {#if g.vertreter}<p class="leise">Name und Bild kommen von der Figur, solange hier keine eigenen stehen.</p>{/if}
 

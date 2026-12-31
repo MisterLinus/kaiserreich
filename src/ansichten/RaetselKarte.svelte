@@ -80,9 +80,10 @@
 
 <Karte titel="Kaiserle" {meldung}>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
-  <Schalter beschriftung="Jeden Tag ein Rätsel für alle in diesem Arbeitsbereich" {an} onchange={setze} />
+  <Schalter beschriftung="Spiele und tägliche Rätsel für alle in diesem Arbeitsbereich" {an} onchange={setze} />
+  <p class="leise klein">Der Schalter gilt für Kaiserle, Höher oder Tiefer, Charakterraten, den Zeitstrahl und Blindranking, samt den Ranglisten.</p>
   {#if an}
-    <h3>Tipps aus den Artikeln</h3>
+    <h3>Kaiserle: Tipps aus den Artikeln</h3>
     <p class="leise klein">
       Ab dem nächsten Tag zeigt jeder Fehlversuch einen von vier Tipps aus dem Artikel, und nur Artikel mit vier Tipps werden Lösung. Weil du
       selbst mitspielst, stehen hier nur Anzahlen. Öffne die Tippdatei nicht, sie enthält Lösungen.
@@ -97,14 +98,14 @@
     {#if meldung}<Hinweis art={meldung.art}>{meldung.text}</Hinweis>{/if}
   {/if}
   {#if liste.length > 0}
-    <p class="leise klein">Diese Artikel werden nie Lösung:</p>
+    <p class="leise klein">Diese Artikel kommen in keinem Rätsel vor, nur in Blindranking:</p>
     <ul>
       {#each liste as a (a.kennung)}
         <li><span>{a.titel}</span><Knopf art="still" aria-label={`${a.titel} wieder erlauben`} onclick={() => erlaube(a.kennung)}>Erlauben</Knopf></li>
       {/each}
     </ul>
   {:else}
-    <p class="leise klein">Soll ein Artikel nie Lösung sein, hakst du bei ihm im Menü „…“ „Nicht als Rätsel verwenden“ an. Er steht dann hier.</p>
+    <p class="leise klein">Soll ein Artikel in keinem Rätsel vorkommen, hakst du bei ihm im Menü „…“ „Nicht als Rätsel verwenden“ an. Er steht dann hier.</p>
   {/if}
 </Karte>
 

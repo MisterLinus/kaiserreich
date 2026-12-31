@@ -19,6 +19,14 @@ export const naechsteGroesse = (jetzt: number, richtung: -1 | 1) => (richtung < 
 /** Wie groß die kompakte Ansicht ist (0.6.11). Ohne eigene Angabe 75 %. */
 export const kompaktgrad = (a: { [weitere: string]: unknown }) => (typeof a.kompakt_grad === "number" && GROESSEN.includes(a.kompakt_grad) ? a.kompakt_grad : 75);
 
+/** Tiefenwald (0.6.23) steht als eigene Angabe neben „dunkel“. So startet auch
+    eine ältere App damit und zeigt „Dunkel“; einen neuen Wert bei `design`
+    könnte sie nicht lesen. */
+export const TIEFENWALD = "tiefenwald";
+export type Designwahl = Aussehen["design"] | typeof TIEFENWALD;
+export const designwahl = (a: Pick<Aussehen, "design" | "farbwelt">): Designwahl => (a.design === "dunkel" && a.farbwelt === TIEFENWALD ? TIEFENWALD : a.design);
+export const mitDesign = (wahl: Designwahl): Pick<Aussehen, "design" | "farbwelt"> => (wahl === TIEFENWALD ? { design: "dunkel", farbwelt: TIEFENWALD } : { design: wahl, farbwelt: undefined });
+
 export function wendeAussehenAn(
   aussehen: Aussehen,
   hintergrundUrl: string | null,
@@ -69,8 +77,12 @@ export function wendeAussehenAn(
   meldeSchriftAn(wurzel, schriftUrl);
   setze(wurzel, "--schrift-eigen", schriftUrl ? `"${EIGENE_SCHRIFT}", ` : null);
 
-  setze(wurzel, "--fensterfarbe", aussehen.fensterfarbe ?? null);
-  schalte("fensterfarbe", aussehen.fensterfarbe ? "" : null);
+  // Der Tiefenwald bringt seine Farben mit. Die Fensterfarbe bleibt gemerkt.
+  const wald = designwahl(aussehen) === TIEFENWALD;
+  schalte("farbwelt", wald ? TIEFENWALD : null);
+  const fensterfarbe = wald ? null : aussehen.fensterfarbe;
+  setze(wurzel, "--fensterfarbe", fensterfarbe ?? null);
+  schalte("fensterfarbe", fensterfarbe ? "" : null);
   setze(wurzel, "--schriftgrad", String(Math.min(200, Math.max(50, aussehen.schriftgrad)) / 100));
   setze(wurzel, "--hintergrundbild", hintergrundUrl ? `url("${hintergrundUrl.replace(/["\\\n]/g, encodeURIComponent)}")` : null);
   setze(wurzel, "--hintergrund-staerke", String(Math.min(100, Math.max(0, aussehen.hintergrund_staerke)) / 100));

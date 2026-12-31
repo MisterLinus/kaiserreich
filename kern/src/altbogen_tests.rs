@@ -7,7 +7,7 @@ use crate::regelwerk::tests::garten;
 
 /// Zellen als `(Feld, Inhalt)`. `=` davor ist eine Zahl, `!` ein Fehler, `§3`
 /// ganz vorn die Vorlage 3 aus [`FORMATE`], `A1:B1` als Feld verbindet.
-fn mappe(blaetter: &[(&str, &[(&str, &str)])]) -> Vec<u8> {
+pub(super) fn mappe(blaetter: &[(&str, &[(&str, &str)])]) -> Vec<u8> {
     let mut texte: Vec<String> = Vec::new();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let schreibe = |zip: &mut zip::ZipWriter<Cursor<Vec<u8>>>, name: &str, inhalt: &str| {
@@ -55,7 +55,7 @@ const FORMATE: &str = r#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode=
 <cellStyleXfs><xf fillId="1"/></cellStyleXfs>
 <cellXfs><xf numFmtId="165" fontId="2" fillId="0"/><xf fillId="1"/><xf fillId="2"/><xf fillId="3"/><xf fillId="4"/><xf fontId="1"/><xf numFmtId="164"/><xf fillId="5"/></cellXfs></styleSheet>"#;
 
-const BLATT: &[(&str, &str)] = &[
+pub(super) const BLATT: &[(&str, &str)] = &[
     ("B3", "Name:"), ("C3", "Tinka & Söhne"), ("D3", "Max Saft"), ("E3", "=31"), ("G3", "Geduld (GD)"), ("H3", "=7.0"),
     ("B4", "Rasse:"), ("C4", "Wurzelvolk"), ("D4", "Aktuelles Saft"), ("E4", "=12"), ("G4", "Schwung"), ("H4", "=9"),
     ("B5", "Klasse:"), ("C5", "Gärtner – Rosengärtner"), ("D5", "Saft bei Schlaf"), ("E5", "=5"), ("G5", "Witz"), ("H5", "!"),
@@ -168,10 +168,10 @@ fn zauber_inventar_und_notizen_kommen_vollstaendig_mit() {
             ("Inventar", "Eimer", Bruch::ganz(3), "Rostig"),
             ("Inventar", "Samen", Bruch::NULL, "Menge: 0\naus dem Vorjahr"),
             ("Inventar", "Schnur", Bruch::ganz(2), ""),
-            ("Waffen", "Spaten", Bruch::ganz(1), "ToHit: 14"),
+            ("Waffen", "Spaten", Bruch::ganz(1), ""),
         ]
     );
-    assert_eq!((b.gegenstaende[3].felder["Schaden"].as_str(), b.gegenstaende[3].felder["Reichweite"].as_str(), b.gegenstaende[3].angelegt), ("1W6", "5ft", false));
+    assert_eq!((b.gegenstaende[3].felder["Schaden"].as_str(), b.gegenstaende[3].felder["Reichweite"].as_str(), b.gegenstaende[3].angelegt), ("1W6", "5ft", true));
     let s: Vec<_> = b.schutz.iter().map(|s| (s.art.as_str(), s.name.as_str())).collect();
     assert_eq!(s, [("resistenz", "Hagel"), ("resistenz", "Frost"), ("schwaeche", "Zugluft")]);
     let geld: Vec<_> = b.vorraete.iter().map(|v| (v.id.as_str(), v.aktuell)).collect();
@@ -288,7 +288,24 @@ fn eigene_dateien() {
     for f in std::fs::read_dir(&ordner).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "xlsx")) {
         let v = lies(&r, &std::fs::read(f.path()).unwrap(), &f.file_name().to_string_lossy()).unwrap();
         println!("{:?}: {} erkannt, {} unklar, Prüfliste {}", f.file_name(), v.erkannt.len(), v.unklar.len(), v.bogen.pruefliste.len());
-        let aus = serde_json::json!({ "vorschau": v, "rechnung": crate::rechner::rechne(&r, &v.bogen) });
+        let form = |an: bool| {
+            let mut b = v.bogen.clone();
+            b.seiten.iter_mut().filter(|s| s.art == "form").flat_map(|s| &mut s.stufen).for_each(|x| x.geschafft = an);
+            {
+                let e = crate::rechner::rechne(&r, &b);
+                let k = crate::kampf::kampf(&r, &b, &e);
+                (e, k)
+            }
+        };
+        let mut aus = serde_json::json!({ "vorschau": v, "rechnung": crate::rechner::rechne(&r, &v.bogen), "in_form": form(true), "ohne_form": form(false) });
+        // Liegt der Bogen aus der App daneben, wird er aufgefrischt.
+        if let Ok(alt) = std::fs::read(f.path().with_extension("bogen")) {
+            let alt: Bogen = serde_json::from_slice(&alt).unwrap();
+            let a = abgleich::vergleiche(&r, &alt, &v);
+            let wahl = a.bereiche.iter().flat_map(|b| &b.punkte).map(|p| (p.id.clone(), p.vorschlag.to_string())).collect();
+            let neu = abgleich::uebernimm(&r, &alt, &a.gelesen, &a.vorteile, &wahl);
+            aus["abgleich"] = serde_json::json!({ "bereiche": a.bereiche, "gleich": a.gleich, "hinweise": a.hinweise, "neu": neu, "rechnung": crate::rechner::rechne(&r, &neu) });
+        }
         std::fs::write(f.path().with_extension("json"), serde_json::to_vec_pretty(&aus).unwrap()).unwrap();
     }
 }

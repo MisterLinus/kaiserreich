@@ -60,7 +60,7 @@
   {/if}
   {#if zeigt.includes("Fähigkeiten")}<Faehigkeiten {blatt} bind:alle={faehigkeiten} punkte={zeigt.includes("Fähigkeitspunkte")} />{/if}
   {#if zeigt.includes("Wirkung auf dich")}
-    <section><h3>Wirkung auf dich</h3><Wirkungswahl {blatt} bind:zeilen frage="Ändert er einen Wert von dir, solange er dabei ist?" /></section>
+    <section><h3>Wirkung auf dich</h3><Wirkungswahl {blatt} bind:zeilen haken frage="Ändert er einen Wert von dir, solange er dabei ist?" /></section>
   {/if}
   {#if zeigt.includes("Leveltabelle")}
     <section>

@@ -342,6 +342,33 @@ fn raetselhaken_von_zwei_geraeten_bleiben_alle() {
     }
 }
 
+/// 0.6.24: Zwei Geräte der Spielleitung beginnen den Plan der Spiele
+/// getrennt. Danach haben beide denselben, ohne Rückfrage.
+#[test]
+fn der_spieleplan_von_zwei_geraeten_wird_einer() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let pc2 = neuer_pc(&w, "zweit-pc", PASSWORT, None).unwrap();
+    ab(&pc2);
+    let bereich = |l: &Lage| l.daten.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
+    let pflege = |l: &Lage, tag: &str| {
+        l.daten.bereite_spiele_fuer(&bereich(l), &Default::default(), tag).unwrap();
+    };
+    pflege(&pc1, "2027-01-04");
+    pflege(&pc2, "2027-01-03");
+    let aelter = bereich(&pc2).spieleplan().unwrap();
+    assert_ne!(bereich(&pc1).spieleplan().unwrap(), aelter);
+    for l in [&pc1, &pc2, &pc1, &pc2, &pc1] {
+        ab(l);
+    }
+    for l in [&pc1, &pc2] {
+        assert_eq!(bereich(l).spieleplan().unwrap(), aelter);
+        assert!(l.daten.geraetekonflikte().is_empty());
+    }
+    assert_eq!(ab(&pc1).hochgeladen, 0, "danach ist Ruhe");
+}
+
 /// Die ganze App eines Geräts, ohne Fenster: für alles, was an den Sperren
 /// und an der Frage hängt, ob das Gerät auf dem Stand ist.
 fn app(w: &Welt, l: &Lage) -> Zustand {

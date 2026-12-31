@@ -18,7 +18,8 @@
 //!
 //! **Ziele einer Wirkung:** die Kennung eines Grundwerts, eines berechneten
 //! Werts, eines Vorrats, einer Probe oder einer `zahl` je Level;
-//! `gruppe:<Gruppe>` für alle Werte oder Proben darin; `deckel:<Wert>`;
+//! `gruppe:<Gruppe>` für alle Werte oder Proben darin; `deckel:<Wert>`,
+//! `deckel:wahl:grundwert` für den auf diesem Level gewählten Grundwert;
 //! `punkte:<Probengruppe>`; `bonus:<Vorrat>` für den Sonderzuwachs eines
 //! Levels; `merkmal:<Name>`; `wahl:<was>` für etwas, das man sich aussucht.
 //! `doppelt:<art>` erlaubt, so viele Einträge dieser Art zweimal zu wählen
@@ -51,6 +52,8 @@ use crate::bruch::Bruch;
 use crate::regelwerk::{Eintrag, Glied, Regelschutz, Regelwerk, Wirkung};
 
 /// Kennungen, die eine Formel nennen darf, ohne dass es einen Eintrag gibt.
+/// Der Wert, mit dem waffenlose Angriffe treffen.
+pub const OHNE_WAFFE: &str = "at";
 pub const EIGENE: [&str; 2] = ["level", "level_seit"];
 const ARTEN: [&str; 10] = ["plus", "mal", "setzt", "mindestens", "fest", "formel", "statt", "vorteil", "nachteil", "hat"];
 /// Mehr Vorteil als doppelter gibt es nicht.
@@ -173,10 +176,15 @@ pub struct Rechnung {
     pub formelfehler: Vec<Formelfehler>,
     /// Resistenzen, Immunitäten und Schwächen aus den Regeln (0.6.21).
     pub schutz: Vec<Rechenschutz>,
+    /// Schutz, den man sich aussuchen darf, auch schon gewählter (0.6.23).
+    pub schutzwahlen: Vec<Schutzwahl>,
     /// Waffen, mit denen Volk oder Klasse von selbst geübt sind (0.6.21).
     pub geuebt: Vec<Merkmal>,
     /// Was von früheren Leveln noch fehlt (0.6.21).
     pub nachholbar: Vec<Nachholbar>,
+    /// Die Klasse rechnet die Attacke ohne Waffe anders als der alte Bogen, und
+    /// niemand hat entschieden, was gilt (0.6.22): die alte Zahl und die Formel.
+    pub formelfrage: Option<(i64, i64)>,
     pub grenzen: Vec<Gruppengrenze>,
     /// Was ein Eintrag von selbst mitbringt, als Kennung und Herkunft (0.6.21).
     pub gebracht: Vec<(String, String)>,
@@ -190,6 +198,21 @@ pub struct Rechenschutz {
     pub name: String,
     pub text: String,
     pub quellen: Vec<String>,
+}
+
+/// Eine Resistenz oder Ähnliches zum Aussuchen (0.6.23).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Schutzwahl {
+    /// Wie in [`Schutz::aus`](crate::bogen::Schutz): `Eintrag/Level`, ab dem
+    /// zweiten Platz `Eintrag/Level/2` und so weiter.
+    pub aus: String,
+    pub art: String,
+    pub name: String,
+    /// Was noch zu haben ist, samt dem Gewählten.
+    pub auswahl: Vec<String>,
+    /// Leer: noch nichts.
+    pub gewaehlt: String,
+    pub quelle: String,
 }
 
 /// Ein Wurf, den es bei jedem Aufstieg dazugibt (0.6.21).
@@ -300,11 +323,37 @@ pub(crate) struct Lauf<'a> {
     pub im_kampf: Vec<(&'a str, Aktiv<'a>)>,
     /// Schutz, der gerade gilt, mit seiner Herkunft (0.6.21).
     schutz: Vec<(String, &'a Regelschutz)>,
+    /// Schutz zum Aussuchen: Herkunft, Kennung des Eintrags (0.6.23).
+    schutz_zur_wahl: Vec<(String, &'a str, &'a Regelschutz)>,
     /// Was von selbst dazukommt, und wodurch (0.6.21).
     /// Dazu das Level, ab dem es gilt.
     pub gebracht: Vec<(&'a Eintrag, &'a Eintrag, u32)>,
     fertig: RefCell<BTreeMap<String, Rechenwert>>,
     laeuft: RefCell<BTreeSet<String>>,
+}
+
+/// Welche freien Einträge gerade zählen.
+#[derive(Clone, Copy)]
+enum Wovon {
+    Allem,
+    Besonderheiten,
+    /// Was außer den Besonderheiten auf eine Zahl aus einem alten Bogen kommt
+    /// (0.6.22): die Form, in der er gerade ist, und alles mit `obendrauf`.
+    Dazu,
+    /// Alles andere.
+    OhneDazu,
+}
+
+impl Wovon {
+    /// `form`: Der Eintrag gehört zu einer zweiten Form.
+    fn zaehlt(self, a: &Abweichung, form: bool) -> bool {
+        match self {
+            Wovon::Allem => true,
+            Wovon::Besonderheiten => !form && !a.besonderheit.is_empty(),
+            Wovon::Dazu => form || a.obendrauf && a.besonderheit.is_empty(),
+            Wovon::OhneDazu => !Wovon::Dazu.zaehlt(a, form),
+        }
+    }
 }
 
 /// Eine Zahl im Entstehen.
@@ -314,6 +363,9 @@ struct Summe {
     teile: Vec<Teil>,
     /// Punkte, die bei der Erstellung über dem Höchstwert lagen.
     verfaellt: i64,
+    /// Wie viel davon nur an Grundwerten liegt, die eine Form oder ein neuer
+    /// Eintrag hebt (0.6.22). Darum steigt auch eine Zahl aus einem alten Bogen.
+    gehoben: Bruch,
 }
 
 impl Summe {
@@ -428,7 +480,7 @@ impl<'a> Lauf<'a> {
             nimm(e, 0, &mut quellen);
         }
         let mit_schild = b.gegenstaende.iter().any(|g| g.angelegt && (g.art == "schild" || index.get(g.vorlage.as_str()).is_some_and(|e| e.liste == "schild")));
-        let (mut wirkungen, mut im_kampf, mut schutz) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut wirkungen, mut im_kampf, mut schutz, mut schutz_zur_wahl) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (e, neben) in &quellen {
             let nur_fest = entfallen.contains(e.id.as_str());
             // Mitgebrachtes wirkt nie früher, als es mitgebracht wird.
@@ -457,11 +509,15 @@ impl<'a> Lauf<'a> {
             }
             for s in e.schutz.iter().filter(|s| s.bei.is_empty() || s.bei == "schild" && mit_schild) {
                 if let Some(ab) = ab_wann(&index, e, *neben, s.ab_level, s.ab_level_neben).map(|ab| ab.max(erst)).filter(|ab| *ab <= level) {
-                    schutz.push((herkunft(ab), s));
+                    if s.auswahl.is_empty() {
+                        schutz.push((herkunft(ab), s));
+                    } else {
+                        schutz_zur_wahl.push((herkunft(ab), e.id.as_str(), s));
+                    }
                 }
             }
         }
-        Self { r, b, level, index, wirkungen, im_kampf, schutz, gebracht, fertig: RefCell::default(), laeuft: RefCell::default() }
+        Self { r, b, level, index, wirkungen, im_kampf, schutz, schutz_zur_wahl, gebracht, fertig: RefCell::default(), laeuft: RefCell::default() }
     }
 
     /// Wie viele Punkte es auf diesem Level für eine Probengruppe gibt. Mit
@@ -544,24 +600,52 @@ impl<'a> Lauf<'a> {
             "" => Bruch::ganz(1),
             "level" | "level_seit" => ganz(i64::from(level)),
             _ => match self.index.get(id).map(|e| e.liste.as_str()) {
-                Some("grundwert") => ganz(self.uebernommene_summe(id, &[id], level, jetzt).unwrap_or_else(|| self.grundwert(id, level, jetzt)).wert.gerundet()),
+                Some("grundwert") => ganz(self.grundwert_da(id, level, jetzt, true)),
                 Some("wert") => ganz(self.wert(id).map_or(0, |w| w.zahl)),
                 _ => Bruch::NULL,
             },
         }
     }
 
-    fn abweichungen(&self, ziel: &str, level: u32, jetzt: bool, s: &mut Summe) {
-        self.abweichungen_auf(&[ziel], level, jetzt, false, s);
+    /// Ein Grundwert, wie er gilt. Ohne `dazu` so, wie er ohne Form und neue
+    /// Einträge wäre.
+    fn grundwert_da(&self, id: &'a str, level: u32, jetzt: bool, dazu: bool) -> i64 {
+        match self.uebernommene_summe(id, &[id], level, jetzt, 0) {
+            Some((s, ohne)) => if dazu { s.wert } else { ohne },
+            None => self.grundwert_mit(id, level, jetzt, if dazu { Wovon::Allem } else { Wovon::OhneDazu }).wert,
+        }
+        .gerundet()
     }
 
-    /// Mit `nur_besondere` zählen bloß die aus Besonderheiten.
-    fn abweichungen_auf(&self, ziele: &[&str], level: u32, jetzt: bool, nur_besondere: bool, s: &mut Summe) {
-        let von_dingen = self.b.gegenstaende.iter().filter(|g| g.angelegt).flat_map(|g| g.wirkung.iter().map(move |a| (a, g.name.as_str())));
-        let von_stufen = self.b.seiten.iter().flat_map(|x| &x.stufen).filter(|x| x.geschafft).flat_map(|x| x.wirkung.iter().map(move |a| (a, x.titel.as_str())));
-        let von_begleitern = self.b.begleiter.iter().filter(|x| !x.ruht).flat_map(|x| x.wirkung.iter().map(move |a| (a, x.name.as_str())));
-        let alle: Vec<(&Abweichung, &str)> =
-            self.b.abweichungen.iter().map(|a| (a, "")).chain(von_dingen).chain(von_stufen).chain(von_begleitern).filter(|(a, _)| ziele.contains(&a.ziel.as_str()) && (!nur_besondere || !a.besonderheit.is_empty()) && !a.ruht && a.seit_level <= level && (jetzt || !a.zeitweilig)).collect();
+    /// Um wie viel ein Grundwert gerade durch Formen und neue Einträge höher ist.
+    fn gehoben(&self, von: &str, level: u32) -> Bruch {
+        match self.index.get_key_value(von).filter(|(_, e)| e.liste == "grundwert") {
+            Some((id, _)) => ganz(self.grundwert_da(id, level, true, true) - self.grundwert_da(id, level, true, false)),
+            None => Bruch::NULL,
+        }
+    }
+
+    /// Alle freien Einträge, die gerade wirken: der Eintrag, woher er kommt und
+    /// ob er zu einer Form gehört.
+    fn freie(&self) -> impl Iterator<Item = (&'a Abweichung, &'a str, bool)> {
+        let b = self.b;
+        let von_dingen = b.gegenstaende.iter().filter(|g| g.angelegt).flat_map(|g| g.wirkung.iter().map(move |a| (a, g.name.as_str(), false)));
+        let stufen = move |form: bool| b.seiten.iter().filter(move |x| (x.art == "form") == form).flat_map(|x| &x.stufen).filter(|x| x.geschafft).flat_map(move |x| x.wirkung.iter().map(move |a| (a, x.titel.as_str(), form)));
+        let von_begleitern = b.begleiter.iter().filter(|x| !x.ruht).flat_map(|x| x.wirkung.iter().map(move |a| (a, x.name.as_str(), false)));
+        b.abweichungen.iter().map(|a| (a, "", false)).chain(von_dingen).chain(stufen(false)).chain(von_begleitern).chain(stufen(true)).filter(|(a, ..)| !a.ruht)
+    }
+
+    /// Die Form, in der er gerade ist. Aus mehreren Kacheln können es mehrere sein.
+    pub(crate) fn formen(&self) -> impl Iterator<Item = &'a crate::bogen::Stufe> {
+        self.b.seiten.iter().filter(|x| x.art == "form").flat_map(|x| &x.stufen).filter(|x| x.geschafft)
+    }
+
+    fn abweichungen(&self, ziel: &str, level: u32, jetzt: bool, s: &mut Summe) {
+        self.abweichungen_auf(&[ziel], level, jetzt, Wovon::Allem, s);
+    }
+
+    fn abweichungen_auf(&self, ziele: &[&str], level: u32, jetzt: bool, wovon: Wovon, s: &mut Summe) {
+        let alle: Vec<(&Abweichung, &str)> = self.freie().filter(|(a, _, form)| wovon.zaehlt(a, *form) && ziele.contains(&a.ziel.as_str()) && a.seit_level <= level && (jetzt || !a.zeitweilig)).map(|(a, w, _)| (a, w)).collect();
         for art in ["setzt", "plus", "mal"] {
             for (a, woher) in alle.iter().filter(|(a, _)| a.art == art) {
                 let quelle = if a.grund.is_empty() { (*woher).to_string() } else { a.grund.clone() };
@@ -577,6 +661,10 @@ impl<'a> Lauf<'a> {
 
     /// Ein Grundwert, wie er auf diesem Level war. `jetzt` nimmt Zeitweiliges mit.
     fn grundwert(&self, id: &'a str, level: u32, jetzt: bool) -> Summe {
+        self.grundwert_mit(id, level, jetzt, Wovon::Allem)
+    }
+
+    fn grundwert_mit(&self, id: &'a str, level: u32, jetzt: bool, wovon: Wovon) -> Summe {
         let mut s = Summe::default();
         let gesetzt: Vec<_> = self.auf(id, "setzt", level).collect();
         match gesetzt.last() {
@@ -606,6 +694,11 @@ impl<'a> Lauf<'a> {
         // Bei der Erstellung ist samt Eigenschaften früher Schluss als später
         // (0.6.4). Was ein Volk schon mitbringt, bleibt.
         let deckel = self.wirkungen.iter().filter(|a| a.ab <= level && a.w.art == "setzt" && a.w.ziel.strip_prefix("deckel:") == Some(id)).map(|a| a.w.wert).max().or(self.zahl("grundwert_hoechstens"));
+        // Hebt eine Regel den Deckel nur für den Grundwert, der auf ihrem Level
+        // gewählt wird, gilt der höhere ab da für diesen (0.6.22).
+        let gewaehlt_auf = self.gewaehlt(&format!("grundwert:{id}"), level);
+        let eigener = self.wirkungen.iter().filter(|a| a.w.art == "setzt" && a.w.ziel == "deckel:wahl:grundwert" && a.ab > 0 && gewaehlt_auf.contains(&a.ab)).map(|a| a.w.wert).max();
+        let deckel = deckel.max(eigener.filter(|_| deckel.is_some()));
         let anfang = self.kauf_hoechstens(id).map(|h| ganz(h).max(beginn));
         if let Some(h) = anfang.filter(|h| s.wert > *h) {
             s.verfaellt = (s.wert - h).gerundet();
@@ -617,7 +710,7 @@ impl<'a> Lauf<'a> {
             let text = if platz == wert { text } else { "am Deckel".into() };
             s.plus(text, quelle, platz);
         }
-        self.abweichungen(id, level, jetzt, &mut s);
+        self.abweichungen_auf(&[id], level, jetzt, wovon, &mut s);
         s
     }
 
@@ -627,6 +720,9 @@ impl<'a> Lauf<'a> {
             let tausch = ersatz.iter().find(|a| a.w.statt == g.von && !g.von.is_empty());
             let von = tausch.map_or(g.von.as_str(), |a| a.w.je.as_str());
             let wert = self.von(von, level, jetzt);
+            if jetzt {
+                s.gehoben = s.gehoben + g.faktor * self.gehoben(von, level);
+            }
             let quelle = tausch.map(|a| a.quelle.clone()).unwrap_or_default();
             match von {
                 "" => s.plus("fest", quelle, g.faktor),
@@ -670,6 +766,19 @@ impl<'a> Lauf<'a> {
             summe += n;
             teile.push(Teil { text: text.into(), quelle: a.quelle.clone(), zahl: if n.abs() > 1 { format!("{}x", n.abs()) } else { String::new() } });
         }
+        // Von Hand vergeben (0.6.22). Älteres kann keinen Vorteil nennen, deshalb
+        // zählt es auch bei Zahlen aus einem alten Bogen.
+        for (a, woher, _) in self.freie().filter(|(a, ..)| ziele.contains(&a.ziel.as_str()) && a.seit_level <= self.level) {
+            let n = a.wert.gerundet().max(1);
+            let (n, text) = match a.art.as_str() {
+                "vorteil" => (n, "Vorteil"),
+                "nachteil" => (-n, "Nachteil"),
+                _ => continue,
+            };
+            summe += n;
+            let quelle = if a.grund.is_empty() { woher.to_string() } else { a.grund.clone() };
+            teile.push(Teil { text: text.into(), quelle, zahl: if n.abs() > 1 { format!("{}x", n.abs()) } else { String::new() } });
+        }
         for (l, _) in gewaehlt {
             summe += 1;
             teile.push(Teil { text: "Vorteil".into(), quelle: if *l == 0 { "gewählt".into() } else { format!("gewählt, Level {l}") }, zahl: String::new() });
@@ -686,46 +795,80 @@ impl<'a> Lauf<'a> {
         self.b.uebernommen.iter().find(|u| u.ziel == id).and_then(|u| Some((u.zahl?, u.quelle.as_str())))
     }
 
-    /// Eine Zahl aus einem alten Bogen mit den Besonderheiten obendrauf (0.6.6).
-    /// Andere Abweichungen stecken schon in ihr.
-    fn uebernommene_summe(&self, id: &str, ziele: &[&str], level: u32, jetzt: bool) -> Option<Summe> {
+    /// Eine Zahl aus einem alten Bogen mit den Besonderheiten obendrauf (0.6.6),
+    /// zuletzt die Form, in der er gerade ist, und neue Einträge (0.6.22). Ältere
+    /// Abweichungen können schon in ihr stecken. `gehoben` ist, was sie durch
+    /// höhere Grundwerte steigt. Dazu, was sie ohne all das wäre.
+    fn uebernommene_summe(&self, id: &str, ziele: &[&str], level: u32, jetzt: bool, gehoben: i64) -> Option<(Summe, Bruch)> {
         let (wert, quelle) = self.uebernommen(id)?;
         let mut s = Summe::default();
         s.setze("übernommen", quelle, wert);
-        self.abweichungen_auf(ziele, level, jetzt, true, &mut s);
-        Some(s)
+        self.abweichungen_auf(ziele, level, jetzt, Wovon::Besonderheiten, &mut s);
+        let ohne = s.wert;
+        if gehoben != 0 {
+            s.plus("", "andere Grundwerte", ganz(gehoben));
+        }
+        self.abweichungen_auf(ziele, level, jetzt, Wovon::Dazu, &mut s);
+        Some((s, ohne))
+    }
+
+    /// Was angelegte Ausrüstung über ihre Regeln an einer Zahl aus einem alten
+    /// Bogen ändert, wenn es dort noch nicht drinsteckt (0.6.22), etwa die
+    /// Formel eines Schilds. `mit` ist die Rechnung mit ihr.
+    fn durch_dinge(&self, e: &Eintrag, id: &str, mit: i64, runde: impl Fn(Bruch) -> i64) -> i64 {
+        let gilt = |g: &Gegenstand| g.angelegt && !g.vorlage.is_empty() && g.regeln_obendrauf.iter().any(|z| z == id);
+        if e.liste != "wert" || id != e.id || self.uebernommen(id).is_none() || !self.b.gegenstaende.iter().any(gilt) {
+            return 0;
+        }
+        let mut b = self.b.clone();
+        // Seine eigenen Wirkungen zählen für sich, deshalb geht nur die Vorlage weg.
+        b.gegenstaende.iter_mut().filter(|g| gilt(g)).for_each(|g| {
+            g.vorlage.clear();
+            g.art.clear();
+        });
+        let ohne = Lauf::neu(self.r, &b);
+        mit - ohne.roh(e).map_or(mit, |s| runde(s.wert))
     }
 
     /// Runden, Deckel, `fest` und Übernommenes.
     fn schliesse_ab(&self, e: &Eintrag, id: &str, mut s: Summe, deckel: bool) -> Rechenwert {
         let genau = s.wert;
-        let mut zahl = match e.runden.as_str() {
-            "ab" => genau.abgerundet(),
-            "auf" => genau.aufgerundet(),
-            _ => genau.gerundet(),
+        let runde = |b: Bruch| match e.runden.as_str() {
+            "ab" => b.abgerundet(),
+            "auf" => b.aufgerundet(),
+            _ => b.gerundet(),
         };
+        let mut zahl = runde(genau);
+        let gehoben = zahl - runde(genau - s.gehoben) + self.durch_dinge(e, id, zahl, runde);
+        // Eine Form kann die Obergrenze der Kampfwerte anheben (0.6.22).
+        let mehr = if e.gruppe == "kampfwert" { self.formen().map(|f| f.deckel_plus).max().unwrap_or(0) } else { 0 };
         let hoechstens = e.deckel.map(|d| {
             let auf_ziel = |a: &&Aktiv| a.ab <= self.level && a.w.art == "setzt" && a.w.ziel.strip_prefix("deckel:") == Some(e.id.as_str());
-            self.wirkungen.iter().filter(auf_ziel).map(|a| a.w.wert).max().unwrap_or(d).gerundet()
+            self.wirkungen.iter().filter(auf_ziel).map(|a| a.w.wert).max().unwrap_or(d).gerundet() + mehr
         });
-        let gedeckelt = hoechstens.filter(|h| deckel && zahl > *h);
+        let mut gedeckelt = hoechstens.filter(|h| deckel && zahl > *h);
         zahl = gedeckelt.unwrap_or(zahl);
         if let Some(a) = self.wirkungen.iter().filter(|a| a.ab <= self.level && a.w.art == "fest" && a.w.ziel == e.id).last() {
             s.setze("immer", &a.quelle, a.w.wert);
             zahl = a.w.wert.gerundet();
         }
         // Bei einer Waffe zählt auch, was auf alle Waffen wirkt.
-        let uebernommen = self.uebernommene_summe(id, &[e.id.as_str(), id], self.level, true);
+        let uebernommen = self.uebernommene_summe(id, &[e.id.as_str(), id], self.level, true, gehoben);
         let ist_uebernommen = uebernommen.is_some();
-        if let Some(u) = uebernommen {
+        if let Some((u, ohne)) = uebernommen {
             zahl = u.wert.gerundet();
+            // Was dazukommt, hebt nicht über den Deckel. Was schon darüber lag, bleibt.
+            gedeckelt = hoechstens.filter(|_| deckel).map(|h| h.max(ohne.gerundet())).filter(|h| zahl > *h);
+            zahl = gedeckelt.unwrap_or(zahl);
             s.teile = u.teile;
         }
         let mut vorteile = Vec::new();
         let gruppe = format!("gruppe:{}", e.gruppe);
-        let vorteil = self.vorteil(1, &[e.id.as_str(), gruppe.as_str()], &self.gewaehlt_auf("grundwertvorteil:", &e.id), &mut vorteile);
+        // Bei einer Waffe auch, was nur für sie gilt.
+        let ziele = [e.id.as_str(), gruppe.as_str(), id];
+        let vorteil = self.vorteil(1, if id == e.id { &ziele[..2] } else { &ziele }, &self.gewaehlt_auf("grundwertvorteil:", &e.id), &mut vorteile);
         s.teile.extend(vorteile);
-        Rechenwert { id: id.into(), name: e.name.clone(), gruppe: e.gruppe.clone(), zahl, genau: dezimal(genau), teile: s.teile, gedeckelt: gedeckelt.filter(|_| !ist_uebernommen), uebernommen: ist_uebernommen, vorteil }
+        Rechenwert { id: id.into(), name: e.name.clone(), gruppe: e.gruppe.clone(), zahl, genau: dezimal(genau), teile: s.teile, gedeckelt, uebernommen: ist_uebernommen, vorteil }
     }
 
     // ---------- Eigene Formeln (0.6.11) ----------
@@ -778,6 +921,7 @@ impl<'a> Lauf<'a> {
         let quelle = if f.grund.trim().is_empty() { "Eigene Formel".to_string() } else { format!("Eigene Formel: {}", f.grund.trim()) };
         for g in &f.glieder {
             let wert = self.von(&g.von, self.level, true);
+            s.gehoben = s.gehoben + g.faktor * self.gehoben(&g.von, self.level);
             match g.von.as_str() {
                 "" => s.plus("fest", &quelle, g.faktor),
                 "level" => s.plus(format!("{} × Level {}", dezimal(g.faktor), self.level), &quelle, g.faktor * wert),
@@ -810,6 +954,16 @@ impl<'a> Lauf<'a> {
         if !self.laeuft.borrow_mut().insert(id.into()) {
             return None;
         }
+        let w = self.roh(e).map(|s| self.schliesse_ab(e, id, s, true));
+        self.laeuft.borrow_mut().remove(id);
+        let w = w?;
+        self.fertig.borrow_mut().insert(id.into(), w.clone());
+        Some(w)
+    }
+
+    /// Ein berechneter Wert, bevor gerundet und gedeckelt wird.
+    fn roh(&self, e: &Eintrag) -> Option<Summe> {
+        let id = self.index.get_key_value(e.id.as_str()).map(|(k, _)| *k)?;
         let mut s = Summe::default();
         let eigene: Vec<_> = self.wirkungen.iter().filter(|a| a.w.ziel == id && a.w.art == "formel" && a.ab <= self.level).collect();
         match self.eigene_formel(id) {
@@ -817,10 +971,7 @@ impl<'a> Lauf<'a> {
             None => self.formel(id, eigene.last().map_or(&e.formel, |a| &a.w.glieder), self.level, true, &mut s),
         }
         self.boni(e, &mut s);
-        let w = self.schliesse_ab(e, id, s, true);
-        self.laeuft.borrow_mut().remove(id);
-        self.fertig.borrow_mut().insert(id.into(), w.clone());
-        Some(w)
+        Some(s)
     }
 
     fn boni(&self, e: &Eintrag, s: &mut Summe) {
@@ -845,6 +996,42 @@ impl<'a> Lauf<'a> {
     /// Würfe, die es bei jedem Aufstieg zu einem Vorrat dazugibt (0.6.21): Wirkung, Vorrat, Seiten.
     pub(crate) fn levelwuerfe(&self) -> impl Iterator<Item = (&Aktiv<'a>, &'a str, i64)> {
         self.wirkungen.iter().filter(|a| a.w.art == "plus").filter_map(|a| Some((a, a.w.ziel.strip_prefix("wurf:")?, wuerfelseiten(&a.w.je)?)))
+    }
+
+    fn formelfrage(&self) -> Option<(i64, i64)> {
+        let alt = self.b.uebernommen.iter().find(|u| u.ziel == OHNE_WAFFE && !u.bleibt)?.zahl?.gerundet();
+        if !self.wirkungen.iter().any(|a| a.w.ziel == OHNE_WAFFE && a.w.art == "formel" && a.ab <= self.level) {
+            return None;
+        }
+        let mut b = crate::altbogen::ohne_obendrauf(self.b);
+        b.uebernommen.retain(|u| u.ziel != OHNE_WAFFE);
+        let neu = Lauf::neu(self.r, &b).wert(OHNE_WAFFE)?.zahl;
+        (neu != alt).then_some((alt, neu))
+    }
+
+    /// Setzt in einem Schaden Level und Grundwerte ein (0.6.22). `None`, wenn
+    /// es nichts zu rechnen gibt oder sich etwas nicht lesen lässt.
+    pub(crate) fn schaden(&self, text: &str) -> Option<String> {
+        let s = crate::schaden::lies(text).filter(|s| s.rechnet())?;
+        s.rechne(|name| {
+            let n = name.to_lowercase();
+            if matches!(n.as_str(), "lvl" | "level") {
+                return Some(ganz(i64::from(self.level)));
+            }
+            let e = self.r.liste("grundwert").find(|e| e.name.to_lowercase() == n || e.andere_namen.iter().any(|a| a.to_lowercase() == n))?;
+            Some(self.von(&e.id, self.level, true))
+        })
+    }
+
+    /// Was ein waffenloser Angriff an Schaden macht: nach der Klasse, sonst wie
+    /// ein Faustschlag (0.6.22). Die Formel, wie sie in den Regeln steht.
+    pub(crate) fn waffenlos(&self) -> String {
+        let klasse = self.wirkungen.iter().filter(|a| a.ab <= self.level && a.w.art == "hat").filter_map(|a| a.w.ziel.strip_prefix("waffenlos:")).last();
+        klasse.map_or_else(|| self.faustschlag(), String::from)
+    }
+
+    pub(crate) fn faustschlag(&self) -> String {
+        self.r.liste("waffe").find(|e| e.gruppe.to_lowercase() == "waffenlos").and_then(|e| e.felder.get("Schaden").cloned()).unwrap_or_default()
     }
 
     /// Was bei vergangenen Aufstiegen liegen blieb (0.6.21).
@@ -954,7 +1141,35 @@ impl<'a> Lauf<'a> {
                 None => aus.push(Rechenschutz { art: s.art.clone(), name: s.name.clone(), text: s.text.clone(), quellen: vec![quelle.clone()] }),
             }
         }
+        for (quelle, w, s) in self.schutzwahl().into_iter().filter(|(_, w, _)| !w.gewaehlt.is_empty()) {
+            match aus.iter_mut().find(|x| x.art == w.art && x.name == w.gewaehlt && x.text == s.text) {
+                Some(x) => x.quellen.push(quelle),
+                None => aus.push(Rechenschutz { art: w.art, name: w.gewaehlt, text: s.text.clone(), quellen: vec![quelle] }),
+            }
+        }
         aus
+    }
+
+    /// Was die Regeln zum Aussuchen geben (0.6.23), je Platz eines. Was in
+    /// einer gleichnamigen Auswahl schon gewählt ist, auch bei einem anderen
+    /// Eintrag, zählt und steht nicht noch einmal zur Wahl.
+    fn schutzwahl(&self) -> Vec<(String, Schutzwahl, &'a Regelschutz)> {
+        let mut alle: Vec<(String, Schutzwahl, &'a Regelschutz)> = Vec::new();
+        for (quelle, von, s) in &self.schutz_zur_wahl {
+            let anzahl = s.anzahl.max(1);
+            for n in 1..=anzahl {
+                let aus = if n == 1 { format!("{von}/{}", s.ab_level) } else { format!("{von}/{}/{n}", s.ab_level) };
+                let vergeben = |name: &str| alle.iter().any(|(_, w, x)| x.art == s.art && x.name == s.name && w.gewaehlt == name);
+                let gewaehlt = self.b.schutz.iter().find(|x| x.aus == aus && x.art == s.art && s.auswahl.contains(&x.name) && !vergeben(&x.name)).map(|x| x.name.clone()).unwrap_or_default();
+                let name = if anzahl == 1 { s.name.clone() } else { format!("{} {n} von {anzahl}", s.name) };
+                alle.push((quelle.clone(), Schutzwahl { aus, art: s.art.clone(), name, auswahl: Vec::new(), gewaehlt, quelle: quelle.clone() }, *s));
+            }
+        }
+        let vergeben: Vec<(&str, &str, String, String)> = alle.iter().map(|(_, w, s)| (s.art.as_str(), s.name.as_str(), w.aus.clone(), w.gewaehlt.clone())).collect();
+        for (_, w, s) in &mut alle {
+            w.auswahl = s.auswahl.iter().filter(|n| !vergeben.iter().any(|(art, name, aus, g)| *art == s.art && *name == s.name && *aus != w.aus && g == *n)).cloned().collect();
+        }
+        alle
     }
 
     fn waffe_mit(&self, g: &Gegenstand, geuebt: bool) -> Option<Rechenwert> {
@@ -967,6 +1182,14 @@ impl<'a> Lauf<'a> {
             return None;
         }
         let mut s = Summe::default();
+        // Der Faustschlag trifft mit der Attacke ohne Waffe, ob geübt oder nicht (0.6.22).
+        if let (None, Some(at)) = (eigen, waffe.filter(|w| w.formel.is_empty() && w.gruppe.to_lowercase() == "waffenlos").and_then(|_| self.wert(OHNE_WAFFE))) {
+            s.setze("", at.name, ganz(at.zahl));
+            self.abweichungen(&kennung, self.level, true, &mut s);
+            let mut w = self.schliesse_ab(e, &kennung, s, false);
+            w.name = format!("{}: {}", e.name, if g.name.is_empty() { waffe.map_or("Waffe", |w| w.name.as_str()) } else { &g.name });
+            return Some(w);
+        }
         match (eigen, waffe) {
             (Some(f), _) => self.rechne_eigene(f, &mut s),
             (None, Some(w)) => self.formel("waffenangriff", &w.formel, self.level, true, &mut s),
@@ -1090,8 +1313,10 @@ impl<'a> Lauf<'a> {
         if let Some(h) = self.zahl("probe_hoechstens") {
             punkte = punkte.min(h.gerundet().max(gekauft));
         }
-        if let Some(u) = self.uebernommene_summe(id, &[id], self.level, true) {
+        if let Some((u, ohne)) = self.uebernommene_summe(id, &[id], self.level, true, 0) {
+            let hoechstens = self.zahl("probe_hoechstens").map(|h| h.max(ohne).gerundet());
             punkte = u.wert.gerundet();
+            punkte = hoechstens.map_or(punkte, |h| punkte.min(h));
             s.teile = u.teile;
         }
         (punkte.max(0), s.teile)
@@ -1428,9 +1653,21 @@ fn rechne_roh(r: &Regelwerk, b: &Bogen) -> Rechnung {
         if let Some(p) = l.wert(&format!("regeneration_{}", v.id)).filter(|p| !p.teile.is_empty()) {
             let id = format!("schlaf:{}", v.id);
             let alt = l.uebernommen(&id);
-            let genau = alt.map_or_else(|| ganz(w.zahl) * Bruch::neu(p.zahl, 100).unwrap_or_default(), |a| a.0);
+            let anteil = |prozent: i64| ganz(w.zahl) * Bruch::neu(prozent, 100).unwrap_or_default();
+            // Neue Boni auf den Schlaf kommen auf die alte Zahl obendrauf (0.6.22).
+            let dazu = alt.map_or(0, |_| {
+                let ohne = crate::altbogen::ohne_schlafboni(b, &p.id);
+                p.zahl - Lauf::neu(r, &ohne).wert(&p.id).map_or(0, |x| x.zahl)
+            });
+            let genau = alt.map_or_else(|| anteil(p.zahl), |a| a.0 + anteil(dazu));
             let teile = match alt {
-                Some((wert, quelle)) => vec![Teil { text: "übernommen".into(), quelle: quelle.into(), zahl: format!("= {}", dezimal(wert)) }],
+                Some((wert, quelle)) => {
+                    let mut teile = vec![Teil { text: "übernommen".into(), quelle: quelle.into(), zahl: format!("= {}", dezimal(wert)) }];
+                    if dazu != 0 {
+                        teile.push(Teil { text: format!("{dazu:+} % von {}", w.zahl), quelle: p.name.clone(), zahl: dezimal(anteil(dazu)) });
+                    }
+                    teile
+                }
                 None => vec![Teil { text: format!("{} % von {}", p.zahl, w.zahl), quelle: p.name.clone(), zahl: dezimal(genau) }],
             };
             werte.push(Rechenwert { id, name: format!("{} bei Schlaf", v.name), gruppe: "vorrat".into(), zahl: genau.gerundet(), genau: dezimal(genau), teile, gedeckelt: None, uebernommen: alt.is_some(), vorteil: 0 });
@@ -1467,8 +1704,10 @@ fn rechne_roh(r: &Regelwerk, b: &Bogen) -> Rechnung {
     Rechnung {
         level: l.level,
         schutz: l.schutz(),
+        schutzwahlen: l.schutzwahl().into_iter().map(|(_, w, _)| w).collect(),
         geuebt,
         nachholbar: l.nachholbar(ohne_gruppe),
+        formelfrage: l.formelfrage(),
         grenzen: l.grenzen(),
         gebracht: l.gebracht.iter().filter(|(.., ab)| *ab <= l.level).map(|(e, von, _)| (e.id.clone(), von.name.clone())).collect(),
         fremde,
@@ -1495,9 +1734,12 @@ pub fn pruefe_wirkung(r: &Regelwerk, w: &Wirkung) -> Result<(), String> {
     let gut = match w.ziel.split_once(':') {
         None => matches!(liste(&w.ziel), Some("grundwert" | "wert" | "vorrat" | "probe")) || liste(&w.ziel) == Some("zahl") && w.ziel.ends_with("_je_level"),
         Some(("gruppe", g)) => r.eintraege.iter().any(|e| matches!(e.liste.as_str(), "wert" | "probe") && e.gruppe == g),
+        Some(("deckel", "wahl:grundwert")) => true,
         Some(("deckel", id)) => matches!(liste(id), Some("grundwert" | "wert")),
         Some(("punkte", id)) => liste(id) == Some("probengruppe"),
         Some(("bonus", id)) => liste(id) == Some("vorrat"),
+        // Der Schaden waffenloser Angriffe, etwa `waffenlos:1W6+0,3×MB+LVL` (0.6.22).
+        Some(("waffenlos", was)) => crate::schaden::lies(was).is_some(),
         Some(("merkmal" | "wahl" | "doppelt", was)) => !was.trim().is_empty(),
         Some(("gibt" | "aktionsart", id)) => matches!(liste(id), Some("kampfkunst" | "kampftechnik" | "zauber" | "faehigkeit")),
         Some(("kosten", id)) => liste(id) == Some("vorrat"),
@@ -1506,7 +1748,7 @@ pub fn pruefe_wirkung(r: &Regelwerk, w: &Wirkung) -> Result<(), String> {
     if !gut {
         return Err(format!("Eine Wirkung hat kein gültiges Ziel („{}“).", w.ziel));
     }
-    if (w.ziel.starts_with("merkmal:") || w.ziel.starts_with("gibt:")) != (w.art == "hat") {
+    if (w.ziel.starts_with("merkmal:") || w.ziel.starts_with("gibt:") || w.ziel.starts_with("waffenlos:")) != (w.art == "hat") {
         return Err("„hat“ gehört zu einem Merkmal oder zu etwas, das jemand bekommt.".into());
     }
     if w.ziel.starts_with("kosten:") && w.art != "mal" {

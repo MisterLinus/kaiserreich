@@ -68,6 +68,7 @@ pub fn ohne_menschen(k: &mut Kampagne) {
     k.eingeladen.clear();
     k.absagen.clear();
     k.antworten.clear();
+    k.beute.clear();
     k.buch.clear();
     k.ersetzt.clear();
     k.stand = VORBEREITUNG.into();
@@ -87,6 +88,12 @@ pub fn ohne_menschen(k: &mut Kampagne) {
         // Eine leere Liste hieße „für alle“.
         if a.fuer.is_empty() {
             a.frei = false;
+        }
+    }
+    for o in k.dateiordner.iter_mut().filter(|o| !o.fuer.is_empty()) {
+        o.fuer.retain(|n| plaetze.contains(&n.id));
+        if o.fuer.is_empty() {
+            o.frei = false;
         }
     }
     for s in &mut k.sitzungen {

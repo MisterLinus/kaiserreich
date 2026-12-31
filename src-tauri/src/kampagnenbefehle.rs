@@ -100,7 +100,11 @@ pub(crate) fn ordne(zustand: &Zustand) -> Result<bool, Fehler> {
     }
     let daten = zustand.datenordner()?;
     let geraet = geraetekennung(zustand)?;
-    Ok(daten.ordne_plaetze(Schreiber { wer: "spielleitung", geraet: &geraet })?.etwas())
+    let s = Schreiber { wer: "spielleitung", geraet: &geraet };
+    // Beute, deren Verteilen abbrach, kommt hier nach (0.6.23). Hakt es dabei,
+    // hält das den Abgleich nicht auf.
+    let beute = Regelordner::neu(&daten)?.lies().and_then(|r| kaiserreich_kern::beute::hole_nach(&daten, &r, s)).unwrap_or(false);
+    Ok(daten.ordne_plaetze(s)?.etwas() || beute)
 }
 
 /// Bittet mit dem eigenen Bogen um einen Platz, oder gibt ihn zurück.
@@ -508,7 +512,7 @@ pub(crate) async fn kampagne_speichern(app: AppHandle, gelesen: Kampagne, neu: K
             }
             // Im Papierkorb: Ein Fenster, das sie noch zeigt, legt sie nicht neu an.
             o.lies(&neu.id)?;
-            let stuecke = |k: &Kampagne| k.ablage.iter().filter(|a| a.frei).map(|a| kampagne::stuecke(a.groesse)).sum::<usize>();
+            let stuecke = |k: &Kampagne| k.ablage.iter().filter(|a| kaiserreich_kern::dateiordner::ist_frei(k, a)).map(|a| kampagne::stuecke(a.groesse)).sum::<usize>();
             if stuecke(&neu) > stuecke(&gelesen) && stuecke(&neu) > kampagne::STUECKE_FREI {
                 return Err(kaputt("So viele Dateien nimmt der Server für einen Spieler nicht an. Zieh erst andere zurück oder gib kleinere frei."));
             }
@@ -536,6 +540,49 @@ pub(crate) async fn kampagne_platz_setzen(app: AppHandle, id: String, platz: Str
         schreibend(z, |_, d, s| d.setze_platz(&id, &platz, bogen.as_ref(), s))?;
         crate::bogenbefehle::melde_neu(app);
         Ok(())
+    })
+    .await
+}
+
+/// Die Grundregeln, darüber die eigenen dieser Kampagne.
+fn beuteregeln(daten: &kaiserreich_kern::datenordner::Datenordner, id: &Kennung) -> Result<kaiserreich_kern::regelwerk::Regelwerk, Fehler> {
+    Ok(Regelordner::neu(daten)?.lies()?.mit_schicht(&Kampagnenordner::neu(daten)?.lies(id)?.regeln))
+}
+
+pub(crate) fn verteile_beute(zustand: &Zustand, id: &str, verteilung: &kampagne::Verteilung) -> Result<Kampagne, Fehler> {
+    let id = kennung(id)?;
+    schreibend(zustand, |_, d, s| kaiserreich_kern::beute::verteile(d, &beuteregeln(d, &id)?, &id, verteilung, s))
+}
+
+/// Verteilt Beute (0.6.23). Ein zweites Mal ändert nichts.
+#[tauri::command]
+pub(crate) async fn beute_verteilen(app: AppHandle, id: String, verteilung: kampagne::Verteilung) -> Result<Kampagne, Fehler> {
+    aendernd(app, move |app, z| {
+        // Auch nach einem Fehler hat mancher seinen Teil schon.
+        let aus = verteile_beute(z, &id, &verteilung);
+        crate::bogenbefehle::melde_neu(app);
+        aus
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn beute_zuruecknehmen(app: AppHandle, id: String, verteilung: String) -> Result<Kampagne, Fehler> {
+    aendernd(app, move |app, z| {
+        let id = kennung(&id)?;
+        let aus = schreibend(z, |_, d, s| kaiserreich_kern::beute::nimm_zurueck(d, &beuteregeln(d, &id)?, &id, &verteilung, s));
+        crate::bogenbefehle::melde_neu(app);
+        aus
+    })
+    .await
+}
+
+/// Was sich seit dem Verteilen getan hat, als Sätze.
+#[tauri::command]
+pub(crate) async fn beute_pruefen(app: AppHandle, id: String, verteilung: String) -> Result<Vec<String>, Fehler> {
+    nebenher(app, move |_, z| {
+        let (daten, id) = (als_spielleitung(z)?, kennung(&id)?);
+        kaiserreich_kern::beute::pruefe(&daten, &beuteregeln(&daten, &id)?, &id, &verteilung)
     })
     .await
 }

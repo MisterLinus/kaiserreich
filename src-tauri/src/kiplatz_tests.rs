@@ -407,7 +407,7 @@ fn schluessel_und_kostenbuch_verlassen_das_windows_konto_nicht() {
 /// Jeder Befehl der KI fragt zuerst, ob er darf. Ein neuer fällt hier auf.
 #[test]
 fn jeder_ki_befehl_fragt_nach_dem_zugang() {
-    let quellen = [include_str!("kibefehle.rs"), include_str!("kiauftraege.rs"), include_str!("kiverwaltung.rs"), include_str!("kibilder.rs"), include_str!("kizaehler.rs")];
+    let quellen = [include_str!("kibefehle.rs"), include_str!("kiauftraege.rs"), include_str!("kiverwaltung.rs"), include_str!("kibilder.rs"), include_str!("kizaehler.rs"), include_str!("kigespraech.rs")];
     let mut zahl = 0;
     for quelle in quellen {
         let ohne_tests = quelle.split("#[cfg(test)]").next().unwrap();

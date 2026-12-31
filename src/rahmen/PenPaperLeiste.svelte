@@ -11,10 +11,12 @@
   import { leistenname } from "../lib/bogen";
   import { bogenliste as alle } from "../lib/bogenliste.svelte";
   import { live } from "../lib/live.svelte";
-  import { AKTEN, VERGLEICH, blogseite, bogenseite, CHARAKTERE, friedhofseite, leseWeltseite, profilseite, SPIELER, KAMPAGNEN, kampagnenseite, leseBlogseite, leseBogenseite, leseKampagnenseite, SPIELERREGELN, REGELPROBE, REGELVERWALTUNG, REGELWERK } from "../lib/seiten";
+  import { AKTEN, VERGLEICH, blogseite, bogenseite, CHARAKTERE, friedhofseite, leseWeltseite, profilseite, SPIELER, SPIELTERMINE, KAMPAGNEN, kampagnenseite, leseBlogseite, leseBogenseite, leseKampagnenseite, SPIELERREGELN, REGELPROBE, REGELVERWALTUNG, REGELWERK } from "../lib/seiten";
   import { gehoertIn, LEISTENLISTEN } from "../lib/regelwerk";
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
   import { kampagnen } from "../lib/kampagnen.svelte";
+  import { neues } from "../lib/neues.svelte";
+  import { kurzTag, teile } from "../lib/spieltermine";
   import { spielerwelt as welten } from "../lib/spielerwelt.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -32,11 +34,14 @@
     const neu = untrack(() => welten.neueNachrufe());
     if (neu.length) z.melde(`${neu.map((n) => n.name).join(", ")} ${neu.length === 1 ? "ist" : "sind"} gefallen.`, { text: "Zum Friedhof", tu: () => z.flaeche.zeige(friedhofseite(neu[0].konto)) }, "info");
   });
+  const naechster = $derived(teile(welten.stand?.termine ?? []).kommend.find((t) => t.datum));
   const weltseite = $derived(leseWeltseite(hier));
   const dieKampagnen = $derived([...(kampagnen.stand?.kampagnen ?? []), ...(kampagnen.stand?.sichten ?? [])].filter((k) => k.stand !== "beendet" || leseKampagnenseite(hier) === k.id));
   $effect(() => {
     for (const k of dieKampagnen) kampagnen.hole(k.id, k.aussehen?.zeichen);
   });
+  /** Wie viel dort seit dem letzten Besuch dazukam, nur bei Spielern (0.6.23). */
+  const neuIn = (id: string) => { const s = kampagnen.stand?.sichten.find((x) => x.id === id); return s ? neues.in(s).length : 0; };
   /** Die eigenen Charaktere, die in dieser Kampagne sitzen. */
   const dort = (id: string) => (z.darfRegeln ? [] : lesbar.filter((k) => k.kampagnen?.some((x) => x.startsWith(`${id}/`)) && kampagnen.stand?.sichten.some((s) => s.id === id && s.plaetze.some((p) => p.mein))));
   /** Die Blogs einer Kampagne, in denen etwas steht, dazu immer der eigene (0.6.9). */
@@ -104,7 +109,8 @@
     <ul class="charaktere kampagnen">
       {#each dieKampagnen as k (k.id)}
         {@const zeichen = kampagnen.datei(k.id, k.aussehen?.zeichen)}
-        <li><button type="button" class="klein" aria-current={leseKampagnenseite(hier) === k.id ? "page" : undefined} title={k.name || undefined} onclick={() => z.flaeche.zeige(kampagnenseite(k.id))}>{#if zeichen}<img src={zeichen} alt="" />{/if}<span class="name">{k.name || "Ohne Namen"}</span></button></li>
+        {@const neu = neuIn(k.id)}
+        <li><button type="button" class="klein" aria-current={leseKampagnenseite(hier) === k.id ? "page" : undefined} title={k.name || undefined} onclick={() => z.flaeche.zeige(kampagnenseite(k.id))}>{#if zeichen}<img src={zeichen} alt="" />{/if}<span class="name">{k.name || "Ohne Namen"}</span>{#if neu}<span class="zusatz" title="Neues in dieser Kampagne">{neu} neu</span>{/if}</button></li>
         {#each dort(k.id) as c (c.id)}
           <li class="unterordner"><button type="button" class="klein" title={heisst(c)} onclick={() => z.flaeche.zeige(bogenseite(c.id))}><span class="zeichen"><Zeichen name="person" /></span><span class="name">{heisst(c)}</span></button></li>
           {#each bogenordner.ordner[c.id] ?? [] as m (m.id)}
@@ -120,6 +126,7 @@
       {/each}
     </ul>
   {/if}
+  {#if z.darfRegeln || welten.stand?.termine?.length || hier === SPIELTERMINE}<button type="button" aria-current={hier === SPIELTERMINE ? "page" : undefined} onclick={() => z.flaeche.zeige(SPIELTERMINE)}><span class="zeichen"><Zeichen name="kalender" /></span><span class="name">Spieltermine</span>{#if naechster}<span class="zusatz">{kurzTag(naechster)}</span>{/if}</button>{/if}
   <button type="button" aria-current={hier === REGELWERK && !buch.liste ? "page" : undefined} onclick={() => zeigeListe("")}><span class="zeichen"><Zeichen name="buch" /></span><span class="name">Regelbuch</span></button>
   {#if buch.eintraege.length}
     <ul class="charaktere">

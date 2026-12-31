@@ -69,7 +69,7 @@ export function jetzigerWert(z: Zustand, kennung: string): string | null {
   const design: Record<string, string> = { dunkel: "Dunkel (Foliant)", hell: "Hell", system: "Wie Windows" };
   switch (kennung) {
     case "darstellung.aussehen":
-      return a ? `${design[a.design] ?? a.design}, ${a.schriftgrad} %` : null;
+      return a ? `${a.design === "dunkel" && a.farbwelt === "tiefenwald" ? "Tiefenwald" : (design[a.design] ?? a.design)}, ${a.schriftgrad} %` : null;
     case "leistung.sparmodus":
       return a ? { normal: "Normal", ruhig: "Ruhig", aus: "Aus" }[bewegungVon(a)] : null;
     case "fenster.modus":

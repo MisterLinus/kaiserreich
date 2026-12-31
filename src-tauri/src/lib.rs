@@ -35,12 +35,14 @@ mod grabbild;
 mod medien;
 mod netz;
 mod raetselbefehle;
+mod spielebefehle;
 mod schutzbefehle;
 mod testversion;
 mod kiauftraege;
 mod kibilder;
 mod kiverwaltung;
 mod kibefehle;
+mod kigespraech;
 mod kizaehler;
 mod kiplatz;
 mod kiverbindung;
@@ -2068,6 +2070,13 @@ pub fn run() {
             kibefehle::ki_einschalten,
             kizaehler::ki_zaehler,
             kizaehler::ki_gemeinsames_limit,
+            kigespraech::ki_gespraech,
+            kigespraech::ki_gespraech_einlesen,
+            kigespraech::ki_gespraech_figur,
+            kigespraech::ki_gespraech_blatt,
+            kigespraech::ki_gespraech_fragen,
+            kigespraech::ki_gespraech_urteil,
+            kigespraech::ki_gespraech_vergessen,
             kiauftraege::ki_vorschau,
             kiauftraege::ki_starten,
             kiauftraege::blickwinkel::ki_blickwinkel_vorschau,
@@ -2429,6 +2438,26 @@ pub fn run() {
             raetselbefehle::raetsel_ausschliessen,
             raetselbefehle::raetsel_tippstand,
             raetselbefehle::raetsel_tipps_einlesen,
+            spielebefehle::spiele_seite,
+            spielebefehle::spiele_hoeher,
+            spielebefehle::spiele_hoeher_antworten,
+            spielebefehle::spiele_raten,
+            spielebefehle::spiele_raten_antworten,
+            spielebefehle::spiele_namen,
+            spielebefehle::spiele_kartenbild,
+            spielebefehle::spiele_ratebild,
+            spielebefehle::spiele_zeitstrahl,
+            spielebefehle::spiele_zeitstrahl_beginnen,
+            spielebefehle::spiele_zeitstrahl_legen,
+            spielebefehle::spiele_blind,
+            spielebefehle::spiele_blind_zahl,
+            spielebefehle::spiele_blind_beginnen,
+            spielebefehle::spiele_blind_code,
+            spielebefehle::spiele_blind_setzen,
+            spielebefehle::spiele_blind_abbrechen,
+            spielebefehle::spiele_blind_loeschen,
+            spielebefehle::spiele_rangliste,
+            spielebefehle::spiele_abgleichen,
             regelbefehle::regelwerk_stand,
             regelbefehle::regelwerk_oeffentlich,
             regelbefehle::regelwerk_artikel,
@@ -2457,6 +2486,9 @@ pub fn run() {
             kampagnenbefehle::kampagne_tage_verschieben,
             kampagnenbefehle::kampagne_wegwerfen,
             kampagnenbefehle::kampagne_platz_setzen,
+            kampagnenbefehle::beute_verteilen,
+            kampagnenbefehle::beute_zuruecknehmen,
+            kampagnenbefehle::beute_pruefen,
             kampagnenbefehle::kampagne_datei_waehlen,
             sitzungsbefehle::kampagne_ablage_waehlen,
             sitzungsbefehle::kampagne_ablage_zeigen,
@@ -2492,6 +2524,10 @@ pub fn run() {
             bogenbefehle::bogen_alten_lesen,
             bogenbefehle::bogen_bei_level,
             bogenbefehle::bogen_alten_anlegen,
+            bogenbefehle::bogen_excel_vergleichen,
+            bogenbefehle::bogen_excel_auffrischen,
+            bogenbefehle::bogen_kacheln_lesen,
+            bogenbefehle::bogen_kacheln_sichern,
             bogenbefehle::bogen_speichern,
             bogenbefehle::bogen_kopieren,
             bogenbefehle::bogen_wegwerfen,

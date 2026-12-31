@@ -11,7 +11,7 @@
   import Faehigkeitsfenster from "./Faehigkeitsfenster.svelte";
   import Zauberwahl from "./Zauberwahl.svelte";
 
-  let { blatt, arten = ["zauber", "kampfkunst", "buff"], neu = ["zauber"] }: { blatt: Bogenblatt; arten?: Faehigkeitsart[]; neu?: Faehigkeitsart[] } = $props();
+  let { blatt, arten = ["waffenlos", "zauber", "kampfkunst", "buff", "eigen"], neu = ["zauber"] }: { blatt: Bogenblatt; arten?: Faehigkeitsart[]; neu?: Faehigkeitsart[] } = $props();
   const alle = $derived((blatt.bogen?.faehigkeiten ?? []).filter((f) => arten.includes(f.art as Faehigkeitsart)).map((f) => ({ f, voll: vollstaendig(f, buch.finde) })));
   const gruppen = $derived(arten.map((a) => ({ art: a, zeilen: alle.filter((x) => x.f.art === a) })).filter((g) => g.zeilen.length));
   const sammlung = $derived(buch.eintraege.some((e) => e.liste === "zauber"));
@@ -39,11 +39,11 @@
   // Die Kosten, wie sie für diesen Charakter gelten.
   const preis = (id: string) => blatt.offen?.kampf.aktionen.find((a) => a.id === id)?.kosten.filter((k) => k.menge).map((k) => `${k.menge} ${k.name}`).join(" und ");
   const satz = (f: Bogenfaehigkeit) =>
-    [f.aktionsarten?.map(aktionsart).join(", "), f.begrenzungen?.map(begrenzt).join(", "), elementwort(f, buch.finde), preis(f.id) || (f.kosten?.[0] ? `${zahl(f.kosten[0].menge)} ${nameVon(f.kosten[0].vorrat, buch.finde)}` : ""), ...Object.entries(f.felder ?? {}).filter(([, w]) => w).map(([k, w]) => `${k} ${w}`)].filter(Boolean).join(" · ");
+    [f.aktionsarten?.map(aktionsart).join(", "), f.begrenzungen?.map(begrenzt).join(", "), elementwort(f, buch.finde), preis(f.id) || (f.kosten?.[0] ? `${zahl(f.kosten[0].menge)} ${nameVon(f.kosten[0].vorrat, buch.finde)}` : ""), ...(f.schadensteile ?? []).map((s) => `${s.hoehe} ${s.art ?? ""}`.trim()), ...Object.entries(f.felder ?? {}).filter(([, w]) => w).map(([k, w]) => `${k} ${w}`)].filter(Boolean).join(" · ");
 </script>
 
 {#each gruppen as g (g.art)}
-  {#if gruppen.length > 1}<h4>{{ zauber: "Zauber", kampfkunst: "Eigene Kampfkünste", buff: "Buffs", eigen: "Fähigkeiten" }[g.art]}</h4>{/if}
+  {#if gruppen.length > 1}<h4>{{ zauber: "Zauber", kampfkunst: "Eigene Kampfkünste", buff: "Buffs", eigen: "Fähigkeiten", waffenlos: "Waffenlose Angriffe" }[g.art]}</h4>{/if}
   <ul>
     {#each g.zeilen as { f, voll } (f.id)}
       <li class={voll.aktionsarten?.[0]}>
@@ -62,7 +62,7 @@
   <p class="leise">{arten.length === 1 ? "Noch nichts eingetragen." : "Noch keine Zauber."}</p>
 {/each}
 <div class="knoepfe">
-  {#each neu as a (a)}<Knopf onclick={() => (offen = { art: a, zeile: null })}>{{ zauber: "Zauber eintragen", kampfkunst: "Eigene Kampfkunst eintragen", buff: "Buff eintragen", eigen: "Fähigkeit eintragen" }[a]}</Knopf>{/each}
+  {#each neu as a (a)}<Knopf onclick={() => (offen = { art: a, zeile: null })}>{{ zauber: "Zauber eintragen", kampfkunst: "Eigene Kampfkunst eintragen", buff: "Buff eintragen", eigen: "Fähigkeit eintragen", waffenlos: "Waffenlosen Angriff eintragen" }[a]}</Knopf>{/each}
   {#if neu.includes("zauber") && sammlung}<Knopf onclick={() => (sucht = true)}>Aus der Sammlung nehmen</Knopf>{/if}
 </div>
 {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}

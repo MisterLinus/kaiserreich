@@ -77,20 +77,33 @@ export const zielVon = (id: string | undefined, r: Rechnung | null | undefined, 
 /** Eine Zeile, wie sie gerade bearbeitet wird. */
 export interface Zeile {
   ziel: string;
-  art: "plus" | "minus" | "setzt" | "mal";
+  /** Vorteil und Nachteil gibt es seit 0.6.22. */
+  art: "plus" | "minus" | "setzt" | "mal" | "vorteil" | "nachteil";
   zahl: string;
+  /** Steckt schon in der Zahl aus dem alten Bogen (0.6.22). */
+  drin?: boolean;
   /** Woraus sie entstanden ist, samt allem, was hier niemand ändert. */
   aus?: Bogenabweichung;
 }
 export function zeileAus(a: Bogenabweichung): Zeile {
   const t = zahl(a.wert ?? 0);
   const weg = (a.art ?? "plus") === "plus" && t.startsWith("−");
-  return { ziel: a.ziel ?? "", art: weg ? "minus" : ((a.art as Zeile["art"]) ?? "plus"), zahl: weg ? t.slice(1) : t, aus: a };
+  return { ziel: a.ziel ?? "", art: weg ? "minus" : ((a.art as Zeile["art"]) ?? "plus"), zahl: weg ? t.slice(1) : t, aus: a, drin: !a.obendrauf };
 }
-export const wertDer = (z: Zeile) => liesZahl(z.art === "minus" ? `-${z.zahl.trim().replace(/^[-−+]/, "")}` : z.zahl);
+export const istVorteil = (art: string | undefined) => art === "vorteil" || art === "nachteil";
+/** Einfach oder doppelt. Leer heißt einfach. */
+export const wertDer = (z: Zeile) => istVorteil(z.art) ? Math.min(2, Math.max(1, Math.round(Number(z.zahl)) || 1)) : liesZahl(z.art === "minus" ? `-${z.zahl.trim().replace(/^[-−+]/, "")}` : z.zahl);
 
 /** Aus den bearbeiteten Zeilen wieder Abweichungen, etwa für eine Form oder einen Begleiter (0.6.7). */
-export const wirkungAus = (zeilen: Zeile[]): Bogenabweichung[] => zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile() }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0 }));
+export const wirkungAus = (zeilen: Zeile[]): Bogenabweichung[] => zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile() }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0, ...(istVorteil(z.art) ? {} : { obendrauf: !z.drin }) }));
+
+/** Kommt dieses Ziel an diesem Bogen aus einer alten Tabelle? */
+export const istUebernommen = (b: Bogen | null | undefined, ziel: string) => !!b?.uebernommen?.some((u) => u.ziel === ziel || (ziel === "waffenangriff" && u.ziel?.startsWith("waffe:")) || (istSchlaf(ziel) && u.ziel === ziel.replace("regeneration_", "schlaf:")));
+/** Prozente beim Schlaf. An einem alten Bogen ändern sie die Zahl „Leben bei Schlaf“ (0.6.22). */
+export const istSchlaf = (ziel: string) => ziel.startsWith("regeneration_");
+/** Werte aus einer alten Tabelle, die eine Vorlage aus den Regeln ändert, etwa ein Schild (0.6.22). */
+export const regelziele = (b: Bogen | null | undefined, e: Regeleintrag | undefined): string[] =>
+  [...new Set([...(e?.wirkungen ?? []), ...(e?.bedingt ?? []).filter((x) => x.bei === "immer").flatMap((x) => x.wirkungen ?? [])].map((w) => w.ziel ?? ""))].filter((z) => z !== "waffenangriff" && istUebernommen(b, z));
 
 /** Legt eine Besonderheit an oder ersetzt sie an ihrer Stelle. */
 export function setzeBesonderheit(b: Bogen, id: string, grund: string, zeilen: Zeile[], von = "", skills: string[] = [], level = 0): Bogen {
@@ -100,7 +113,7 @@ export function setzeBesonderheit(b: Bogen, id: string, grund: string, zeilen: Z
   const ruht = alt.length + altSkills.length > 0 && alt.every((a) => a.ruht) && altSkills.every((x) => !x.an);
   const genullt = ruht && alt.every((a) => a.genullt) && altSkills.every((x) => !b.ausgeschaltet?.find((a) => a.wahl === x.w)?.selbst);
   const wahl = [...new Set(skills)].map((s): Bogenwahl => ({ ...(altSkills.find((x) => x.w.vorlage === s)?.w ?? { id: `besonderheit-${id}-${s}`, art: "skill", vorlage: s, von_hand: true, besonderheit: id, ...(level > 0 ? { seit_level: level } : {}) }), text: grund.trim() }));
-  const neu = zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile(), ...(von ? { von } : {}) }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0, grund: grund.trim(), besonderheit: id, ...(ruht ? { ruht, ...(genullt ? { genullt: true } : {}) } : z.aus ? { ruht: z.aus.ruht } : {}) }));
+  const neu = zeilen.map((z) => ({ ...(z.aus ?? { id: neueZeile(), ...(von ? { von } : {}) }), ziel: z.ziel, art: z.art === "minus" ? "plus" : z.art, wert: wertDer(z) ?? 0, ...(istSchlaf(z.ziel) && !istVorteil(z.art) ? { obendrauf: !z.drin } : {}), grund: grund.trim(), besonderheit: id, ...(ruht ? { ruht, ...(genullt ? { genullt: true } : {}) } : z.aus ? { ruht: z.aus.ruht } : {}) }));
   const stelle = alle.findIndex((a) => kennung(a) === id);
   const rest = alle.filter((a) => kennung(a) !== id);
   const vor = stelle < 0 ? rest.length : alle.slice(0, stelle).filter((a) => kennung(a) !== id).length;

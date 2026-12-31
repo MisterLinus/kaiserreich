@@ -20,6 +20,7 @@ pub mod entscheidungen;
 pub mod figurdatei;
 pub mod formen;
 pub mod geraet;
+pub mod gespraech;
 pub mod kosten;
 pub mod lauf;
 pub mod material;

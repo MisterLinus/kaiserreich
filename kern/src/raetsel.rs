@@ -67,7 +67,7 @@ impl Raetselart {
     }
 
     /// Kategorie und Unter-Kategorien, aus denen geraten wird.
-    fn auswahl(self) -> (&'static str, &'static [&'static str]) {
+    pub(crate) fn auswahl(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Raetselart::Charakter => ("lebewesen", &["NPC", "Spieler Charakter", "Gottheit", "Tiefenwesen", "Drache"]),
             Raetselart::Ort => ("welt", &[LAENDER, "Orte", "Mystisches"]),
@@ -138,13 +138,7 @@ pub fn bestand(ganz: &Verzeichnis, offen: &Verzeichnis, aufbau: &Aufbau) -> Best
         let offenes_feld = |f: &str| !kategorie.felder.iter().any(|d| d.kennung == f && d.geheim);
         let mut alle = BTreeMap::new();
         for e in offen.eintraege().filter(|e| e.typ == typ && e.unter.as_ref().is_some_and(|u| unter.contains(u))) {
-            let (Ok(artikel), Ok(voll)) = (offen.lies(&e.kennung), ganz.lies(&e.kennung)) else { continue };
-            let haupt = Hauptteil::von(&voll).teile(&artikel);
-            let (mut woerter, mut ziele) = (0u32, BTreeSet::new());
-            for (a, _) in artikel.absaetze.iter().zip(haupt).filter(|(a, h)| *h && !listen::ist_liste(&a.text)) {
-                woerter = woerter.saturating_add(crate::wiki::verzeichnis::absatzwoerter(&a.text));
-                ziele.extend(verweisziele(&a.text));
-            }
+            let Some((woerter, mut ziele)) = haupttext(ganz, offen, &e.kennung) else { continue };
             ziele.remove(e.kennung.als_str());
             let werte_von = |such: &Suchdaten, feld: &str| -> Vec<String> {
                 such.angaben.iter().filter(|a| a.feld == feld && !a.geheim && offenes_feld(feld)).map(|a| a.wert.trim().to_string()).filter(|w| !w.is_empty()).collect()
@@ -173,6 +167,19 @@ pub fn bestand(ganz: &Verzeichnis, offen: &Verzeichnis, aufbau: &Aufbau) -> Best
         aus.insert(art, alle);
     }
     aus
+}
+
+/// Wörter und Verweisziele im Haupttext, wie ihn alle sehen, ohne Listen und
+/// Beiträge.
+pub(crate) fn haupttext(ganz: &Verzeichnis, offen: &Verzeichnis, kennung: &Kennung) -> Option<(u32, BTreeSet<String>)> {
+    let (artikel, voll) = (offen.lies(kennung).ok()?, ganz.lies(kennung).ok()?);
+    let haupt = Hauptteil::von(&voll).teile(&artikel);
+    let (mut woerter, mut ziele) = (0u32, BTreeSet::new());
+    for (a, _) in artikel.absaetze.iter().zip(haupt).filter(|(a, h)| *h && !listen::ist_liste(&a.text)) {
+        woerter = woerter.saturating_add(crate::wiki::verzeichnis::absatzwoerter(&a.text));
+        ziele.extend(verweisziele(&a.text));
+    }
+    Some((woerter, ziele))
 }
 
 fn verweisziele(text: &str) -> Vec<String> {
@@ -234,7 +241,7 @@ impl Default for Raetselplan {
     }
 }
 
-fn wuerfle(n: usize) -> usize {
+pub(crate) fn wuerfle(n: usize) -> usize {
     (u64::from_le_bytes(krypto::zufall::<8>()) % n.max(1) as u64) as usize
 }
 
@@ -450,11 +457,11 @@ pub struct Vorschlag {
 }
 
 /// Verschließt eine der beiden Dateien. Der Schlüssel steckt in der App.
-fn verschliesse<T: Serialize>(inhalt: &T, datei: &str) -> Vec<u8> {
+pub(crate) fn verschliesse<T: Serialize>(inhalt: &T, datei: &str) -> Vec<u8> {
     krypto::versiegle_stetig(&dateischluessel(), &serde_json::to_vec(inhalt).expect("immer schreibbar"), datei.as_bytes())
 }
 
-fn oeffne_datei<T: serde::de::DeserializeOwned>(bytes: &[u8], datei: &str) -> Option<T> {
+pub(crate) fn oeffne_datei<T: serde::de::DeserializeOwned>(bytes: &[u8], datei: &str) -> Option<T> {
     serde_json::from_slice(&krypto::entsiegle(&dateischluessel(), bytes, datei.as_bytes())?).ok()
 }
 
@@ -601,7 +608,7 @@ pub struct Statistik {
 
 /// `spiele` nach Tag aufsteigend, mit der Zahl der Versuche oder `None`,
 /// wenn nicht gelöst.
-fn werte_aus<'a>(spiele: impl Iterator<Item = (&'a str, Option<usize>)>, heute: &str, entfaellt: impl Fn(&str) -> bool) -> Statistik {
+pub(crate) fn werte_aus<'a>(spiele: impl Iterator<Item = (&'a str, Option<usize>)>, heute: &str, entfaellt: impl Fn(&str) -> bool) -> Statistik {
     let mut s = Statistik::default();
     let mut davor: Option<String> = None;
     // Von einem Tag zum nächsten zählt jeder Tag dazwischen, an dem es ein Rätsel gab.
@@ -846,11 +853,11 @@ fn zweck(bereich: &str, tag: &str, art: Raetselart) -> Vec<u8> {
     format!("kaiserreich-raetsel\0{bereich}\0{tag}\0{}", art.wort()).into_bytes()
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn aus_hex(t: &str) -> Option<Vec<u8>> {
+pub(crate) fn aus_hex(t: &str) -> Option<Vec<u8>> {
     if !t.len().is_multiple_of(2) {
         return None;
     }
@@ -949,6 +956,11 @@ impl Arbeitsbereich {
 
 static PFLEGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Die Spiele neben Kaiserle richten sich nach dessen Plan (0.6.24).
+pub(crate) fn sperre_pflege() -> std::sync::MutexGuard<'static, ()> {
+    PFLEGE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Datenordner {
     fn fassungspfad(&self, bereich: &Arbeitsbereich) -> PathBuf {
         self.wurzel.join(".app").join("raetsel").join(format!("fassung-{}.dat", bereich.angaben.id))
@@ -959,17 +971,27 @@ impl Datenordner {
     /// Fehler hält das Senden nicht auf; der Bereich hat dann kein Rätsel.
     pub fn bereite_raetsel(&self, heute: &str) -> Ergebnis<()> {
         for b in self.arbeitsbereiche()?.into_iter().filter_map(|e| e.ergebnis.ok()) {
-            let machen = || {
+            let machen = || -> Ergebnis<Option<_>> {
                 if !b.angaben.einstellungen.wiki.raetsel {
                     return Ok(None);
                 }
                 let mut v = Verzeichnis::neu(b.artikel_ordner());
                 v.aktualisiere()?;
                 let offen = v.fuer(&crate::sicht::Betrachter::Zuschauer);
-                self.bereite_raetsel_fuer(&b, &bestand(&v, &offen, &b.aufbau()?), &b.tipplage(&v, &offen)?, heute).map(Some)
+                let aufbau = b.aufbau()?;
+                self.bereite_raetsel_fuer(&b, &bestand(&v, &offen, &aufbau), &b.tipplage(&v, &offen)?, heute)?;
+                Ok(Some((v, offen, aufbau)))
             };
-            if !matches!(machen(), Ok(Some(_))) {
+            let Ok(Some((v, offen, aufbau))) = machen() else {
                 let _ = crate::platte::remove_file(self.fassungspfad(&b));
+                self.raeume_spielefassung(&b);
+                continue;
+            };
+            // Die übrigen Spiele (0.6.24). Ihr Fehler nimmt Kaiserle nichts.
+            let medien = b.medien_ordner();
+            let wiki = crate::wiki::Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&b.angaben.einstellungen.wiki);
+            if self.bereite_spiele_fuer(&b, &crate::spiele::stoff(&wiki, &offen, &aufbau), heute).is_err() {
+                self.raeume_spielefassung(&b);
             }
         }
         Ok(())
