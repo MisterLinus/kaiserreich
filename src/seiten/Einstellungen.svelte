@@ -4,6 +4,7 @@
   import AllgemeinKarte from "../ansichten/AllgemeinKarte.svelte";
   import EinrichtungAnpassenKarte from "../ansichten/EinrichtungAnpassenKarte.svelte";
   import AussehenKarte from "../ansichten/AussehenKarte.svelte";
+  import Designkarte from "../ansichten/Designkarte.svelte";
   import DatenKarte from "../ansichten/DatenKarte.svelte";
   import WikitexteKarte from "../ansichten/WikitexteKarte.svelte";
   import DebugMenue from "../ansichten/DebugMenue.svelte";
@@ -99,12 +100,12 @@
   {#if id === "konto"}
     <MeinKontoKarte />
   {:else if id === "aussehen"}
-    <GestaltungKarte teil="vorschau" />
+    <Designkarte />
     {#if z.aussehen}
       <!-- Hat ein anderes Fenster das Aussehen geändert, beginnt die Karte neu. -->
       {#key z.aussehenFremd}
         <!-- Die Spielleitung findet die Seitenleiste unter „Grafik“. -->
-        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} mitSeitenleiste={z.rolle === "spieler"} mitBogen={z.darfPenPaper} />
+        <AussehenKarte start={z.aussehen} bind:stand={z.aussehen} mitDesignwahl={false} mitSeitenleiste={z.rolle === "spieler"} mitBogen={z.darfPenPaper} />
       {/key}
     {/if}
     <GestaltungKarte teil="lesen" />

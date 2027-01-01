@@ -358,6 +358,10 @@ impl<'a> Darsteller<'a> {
 /// Beginnt an Stelle `i` eine Hervorhebung mit passendem Ende? Liefert
 /// das HTML-Element, die Länge der Marke und die Stelle des Endes.
 fn hervorhebung(z: &[char], i: usize) -> Option<(&'static str, usize, usize)> {
+    // Wird für jedes Zeichen gefragt, deshalb zuerst das Billigste.
+    if !matches!(z[i], '*' | '_' | '~') {
+        return None;
+    }
     for (marke, tag) in [("***", "***"), ("**", "strong"), ("__", "strong"), ("~~", "del"), ("*", "em"), ("_", "em")] {
         let m: Vec<char> = marke.chars().collect();
         if !z[i..].starts_with(&m) {

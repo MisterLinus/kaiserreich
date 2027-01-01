@@ -10,6 +10,7 @@
   import Levelschau from "../ansichten/bogen/Levelschau.svelte";
   import Klassenwahl from "../ansichten/bogen/Klassenwahl.svelte";
   import Freiwahl from "../ansichten/bogen/Freiwahl.svelte";
+  import Wunschwerte from "../ansichten/bogen/Wunschwerte.svelte";
   import Punktezeile from "../ansichten/bogen/Punktezeile.svelte";
   import Schreibfeld from "../ansichten/bogen/Schreibfeld.svelte";
   import Schutzwahl from "../ansichten/bogen/Schutzwahl.svelte";
@@ -220,6 +221,7 @@
           </ul>
           {@render verfallen(r)}
           <Freiwahl {blatt} arten={["grundwertvorteil", "kampfwert"]} />
+          {#if z.darfRegeln}<Wunschwerte {blatt} {regeln} />{/if}
         {:else if schritt === "proben"}
           <Freiwahl {blatt} arten={["punkte", "vorteil"]} />
           {#each probengruppen as g (g.id)}

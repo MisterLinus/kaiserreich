@@ -4,13 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use kaiserreich_kern::aussehensfreigaben as frei;
 use kaiserreich_kern::bogen::{Bogen, Bogenordner, Profilangabe, Schreiber};
 use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::regelwerk::Regelordner;
 use kaiserreich_kern::sammler::Jahreswerte;
 use kaiserreich_kern::sicht::Betrachter;
 use kaiserreich_kern::spielerwelt::{self as welt, Abschied, Blick, Festkopf, Festteil, Spielerwelt, Weltordner, Weltsicht};
-use kaiserreich_kern::{Fehler, ablage, base64};
+use kaiserreich_kern::{Fehler, ablage, base64, festkopie, lebenslauf};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -23,8 +24,8 @@ use crate::{Zustand, sperre};
 /// Länger ist keine Angabe im Profil.
 const LAENGSTE_ANGABE: usize = 4000;
 /// Was ein Spieler an seinem Profil einträgt.
-const ANGABEN: [&str; 16] = [
-    "bild", "hintergrund", "seitenbild", "zitat", "aktuell", "pin1", "pin2", "pin3", "notiz", "bloecke", "besonders1", "besonders2", "besonders3", "besonderer1", "besonderer2", "besonderer3",
+const ANGABEN: [&str; 22] = [
+    "bild", "hintergrund", "seitenbild", "zitat", "aktuell", "pin1", "pin2", "pin3", "notiz", "bloecke", "besonders1", "besonders2", "besonders3", "besonderer1", "besonderer2", "besonderer3", "besondername1", "besondername2", "besondername3", "siegel", "ausschnitt", "rahmen",
 ];
 
 fn kaputt(grund: &str) -> Fehler {
@@ -51,7 +52,12 @@ pub(crate) fn stand(zustand: &Zustand, als: Option<&str>) -> Result<Weltsicht, F
     }
     let konten = welt::konten(&daten)?;
     match als {
-        None => Ok(welt::sicht_der_leitung(&ordner.lies()?, &konten, &boegen, &r, &Blick { konto: "", sieht: &|_| true, todestag: &|a| crate::bogenreisen::todestag(zustand, &Betrachter::Spielleiter, a) })),
+        None => {
+            let mut w = welt::sicht_der_leitung(&ordner.lies()?, &konten, &boegen, &r, &Blick { konto: "", sieht: &|_| true, todestag: &|a| crate::bogenreisen::todestag(zustand, &Betrachter::Spielleiter, a) });
+            ordner.trage_kampagnen_ein(&mut w, "", &boegen)?;
+            ordner.pruefe_ausschnitte(&mut w)?;
+            Ok(w)
+        }
         Some(konto) => {
             let k = daten.kontenstand(crate::geraet::jetzt())?.konten.into_iter().find(|k| k.kennung.als_str() == konto).ok_or(Fehler::KontoFehlt)?;
             let wer = Betrachter::Spieler { konto: k.kennung, gruppen: k.gruppen };
@@ -100,9 +106,53 @@ pub(crate) fn fest(zustand: &Zustand, bogen: &str, fassung: &str, datei: &str) -
         return Ok(ordner.lies_fest(&kennung(bogen)?, &kennung(fassung)?)?.leitung);
     }
     let r = Regelordner::neu(&daten)?.lies()?;
-    let nennt = welt::beigelegt(&r).spieler.iter().flat_map(|s| &s.graeber).any(|g| !g.datei.is_empty() && g.datei == datei);
-    let pfad = ordner.reisedatei(datei).filter(|_| nennt).ok_or_else(|| kaputt("Dieser Bogen ist nicht (mehr) freigegeben."))?;
+    let w = welt::beigelegt(&r);
+    let nennt = !datei.is_empty() && (w.spieler.iter().flat_map(|s| &s.graeber).any(|g| g.datei == datei) || w.spieler.iter().filter(|s| s.mein).flat_map(|s| &s.feste).any(|f| f.datei == datei));
+    let pfad = ordner.reisedatei(datei).filter(|_| nennt).ok_or_else(|| kaputt(if nennt { "Diese Fassung ist noch unterwegs. Nach dem nächsten Abgleich lässt sie sich öffnen." } else { "Dieser Bogen ist nicht (mehr) freigegeben." }))?;
     serde_json::from_str(&ablage::lies_text(&pfad)?).map_err(|_| kaputt("Dieser Bogen lässt sich nicht lesen."))
+}
+
+/// Wer die Kopie bekommt und nach welchen Regeln sie rechnet. Ein Spieler
+/// kopiert nur, was ihm gehört: Wer eine Blume am Grab ansieht, nicht.
+fn fuer_kopie(zustand: &Zustand, bogen: &str, fassung: &str) -> Result<(Festteil, String), Fehler> {
+    let (daten, konto) = betrachter(zustand)?;
+    let Some(konto) = konto else { return Ok((fest(zustand, bogen, fassung, "")?, "spielleitung".into())) };
+    let w = welt::beigelegt(&Regelordner::neu(&daten)?.lies()?);
+    let f = w.spieler.iter().filter(|s| s.mein).flat_map(|s| &s.feste).find(|f| f.bogen == bogen && f.id == fassung).ok_or_else(|| kaputt("Kopieren kannst du nur deine eigenen Bögen."))?;
+    Ok((fest(zustand, bogen, fassung, &f.datei)?, konto.to_string()))
+}
+
+/// Was an einer Kopie anders wäre als an der festen Fassung (0.6.26).
+#[tauri::command]
+pub(crate) async fn fest_kopievorschau(app: AppHandle, bogen: String, fassung: String) -> Result<festkopie::Kopievorschau, Fehler> {
+    nebenher(app, move |_, z| Ok(festkopie::vorschau(&regeln(z)?, &fuer_kopie(z, &bogen, &fassung)?.0))).await
+}
+
+/// Legt die Kopie in den Baukasten und liefert ihre Kennung.
+#[tauri::command]
+pub(crate) async fn fest_kopieren(app: AppHandle, bogen: String, fassung: String, name: String) -> Result<String, Fehler> {
+    aendernd(app, move |_, z| {
+        let (teil, besitzer) = fuer_kopie(z, &bogen, &fassung)?;
+        let (daten, _) = betrachter(z)?;
+        let (ordner, id, geraet) = (Weltordner::neu(&daten)?, kennung(&bogen)?, geraetekennung(z)?);
+        let bild = |n: &str| ordner.archivbild(&id, n).or_else(|| ordner.reisedatei(n)).and_then(|p| ablage::lies_bytes(&p).ok());
+        let _schreiben = sperre(&z.schreibsperre);
+        let b = festkopie::lege_an(&Bogenordner::neu(&daten)?, &teil, &besitzer, &name, &bild, Schreiber { wer: &besitzer, geraet: &geraet })?;
+        crate::bogenreisen::vormerken(z);
+        Ok(b.id.to_string())
+    })
+    .await
+}
+
+/// Der Lebenslauf eines Charakters (0.6.26).
+#[tauri::command]
+pub(crate) async fn bogen_lebenslauf(app: AppHandle, id: String) -> Result<Vec<lebenslauf::Lebenszeile>, Fehler> {
+    nebenher(app, move |_, z| {
+        let (daten, konto) = betrachter(z)?;
+        let b = crate::bogenbefehle::platz(z)?.lies(&kennung(&id)?)?;
+        lebenslauf::lebenslauf(&daten, &b, konto.is_some())
+    })
+    .await
 }
 
 /// Ein Bild der Spielerwelt. `wer` ist der Bogen oder die Akte, zu der es gehört.
@@ -130,9 +180,47 @@ fn speichere(zustand: &Zustand, gelesen: &Spielerwelt, neu: &Spielerwelt) -> Res
     let daten = als_spielleitung(zustand)?;
     let geraet = geraetekennung(zustand)?;
     let _schreiben = sperre(&zustand.schreibsperre);
-    let aus = Weltordner::neu(&daten)?.speichere_akten(gelesen, neu, Schreiber { wer: "spielleitung", geraet: &geraet })?;
+    let s = Schreiber { wer: "spielleitung", geraet: &geraet };
+    let ordner = Weltordner::neu(&daten)?;
+    let vorher = ordner.lies()?;
+    let aus = ordner.speichere_akten(gelesen, neu, s)?;
+    if frei::anders(&vorher, &aus, &[frei::MENUE, frei::DESIGN, frei::BOGENSTIL]) {
+        // Diese Freigaben reisen mit dem Wiki, nicht mit den Regeln (0.6.27).
+        crate::livebefehle::vormerken(zustand);
+    }
+    if frei::anders(&vorher, &aus, &[frei::BOGENSTIL]) {
+        nimm_entzogene_stile(&daten, &aus, s)?;
+    }
     crate::bogenreisen::vormerken(zustand);
     Ok(aus)
+}
+
+/// Ein entzogener Bogenstil verschwindet von den Bögen des Spielers: So sieht
+/// ein Bogen für alle, die ihn öffnen, weiter gleich aus.
+fn nimm_entzogene_stile(daten: &kaiserreich_kern::datenordner::Datenordner, w: &Spielerwelt, s: Schreiber) -> Result<(), Fehler> {
+    let konten: BTreeSet<String> = welt::konten(daten)?.into_iter().map(|(k, _)| k).collect();
+    let o = Bogenordner::neu(daten)?;
+    for b in lesbare(&o).into_iter().filter(|b| konten.contains(&b.besitzer) && !b.stil.is_empty() && !frei::ist_frei(w, frei::BOGENSTIL, &b.stil, Some(&b.besitzer))) {
+        o.speichere(Some(&b), &Bogen { stil: String::new(), ..b.clone() }, s)?;
+    }
+    Ok(())
+}
+
+/// Welche Designs und Bogenstile der Betrachter wählen darf (0.6.27).
+#[tauri::command]
+pub(crate) async fn aussehen_frei(app: AppHandle) -> Result<frei::Frei, Fehler> {
+    nebenher(app, |_, z| {
+        let daten = z.datenordner()?;
+        if daten.spielerzugang().is_some() {
+            return Ok(daten.aussehen_frei());
+        }
+        // „Ansehen als …“ zeigt die Auswahl dieses Spielers.
+        match &*sperre(&z.betrachter) {
+            Betrachter::Spieler { konto, .. } => Ok(frei::frei_fuer(&Weltordner::neu(&daten)?.lies()?, Some(konto.als_str()))),
+            _ => Ok(frei::Frei::default()),
+        }
+    })
+    .await
 }
 
 /// Ändert den eigenen Bogen eines Spielers unter der Sperre.
@@ -160,6 +248,15 @@ fn setze_profil(zustand: &Zustand, angaben: Vec<Profilangabe>) -> Result<(), Feh
     if angaben.iter().any(|a| !ANGABEN.contains(&a.id.as_str()) || a.wert.chars().count() > LAENGSTE_ANGABE) {
         return Err(kaputt("Diese Angabe passt nicht ins Profil."));
     }
+    if angaben.iter().any(|a| a.id == "siegel" && !a.wert.is_empty() && !kaiserreich_kern::spielerprofil::ist_siegel(&a.wert)) {
+        return Err(kaputt("Dieses Siegel kennt die App nicht."));
+    }
+    if angaben.iter().any(|a| a.id.starts_with("besondername") && a.wert.trim().chars().count() > welt::LAENGSTE_KATEGORIE) {
+        return Err(kaputt("Der Name einer eigenen Kategorie hat höchstens 30 Zeichen."));
+    }
+    if betrachter(zustand)?.1.is_none() {
+        return setze_leitungsprofil(zustand, angaben);
+    }
     als_besitzer(zustand, |o, konto, s| {
         let da = lesbare(o).into_iter().find(|b| b.art == welt::PROFIL && b.besitzer == konto.als_str());
         let mut neu = da.clone().unwrap_or_else(|| Bogen { art: welt::PROFIL.into(), besitzer: konto.to_string(), ..Bogen::neu("") });
@@ -171,6 +268,62 @@ fn setze_profil(zustand: &Zustand, angaben: Vec<Profilangabe>) -> Result<(), Feh
         }
         o.speichere(da.as_ref(), &neu, s).map(|_| ())
     })
+}
+
+/// Das Profil der Spielleitung (0.6.27) steht in der Spielerwelt und reist mit
+/// ihr auf alle ihre Geräte.
+fn setze_leitungsprofil(zustand: &Zustand, angaben: Vec<Profilangabe>) -> Result<(), Fehler> {
+    let daten = als_spielleitung(zustand)?;
+    let geraet = geraetekennung(zustand)?;
+    let _schreiben = sperre(&zustand.schreibsperre);
+    let ordner = Weltordner::neu(&daten)?;
+    let da = ordner.lies()?;
+    let mut neu = da.clone();
+    for a in angaben {
+        neu.leitung.retain(|p| p.id != a.id);
+        if !a.wert.trim().is_empty() {
+            neu.leitung.push(Profilangabe { id: a.id, wert: a.wert.trim().into(), ..Default::default() });
+        }
+    }
+    ordner.speichere_akten(&da, &neu, Schreiber { wer: "spielleitung", geraet: &geraet })?;
+    crate::bogenreisen::vormerken(zustand);
+    Ok(())
+}
+
+/// Welche Spieler einen Artikel nicht sehen. Damit warnt die App, bevor die
+/// Spielleitung ihn in ihr Profil nimmt (0.6.27).
+fn verborgen(zustand: &Zustand, artikel: &str) -> Result<Vec<String>, Fehler> {
+    let konten = welt::konten(&als_spielleitung(zustand)?)?;
+    Ok(konten.into_iter().filter(|(k, _)| sicht_von(zustand, k).is_some_and(|sieht| !sieht(artikel))).map(|(_, name)| name).collect())
+}
+
+#[tauri::command]
+pub(crate) async fn welt_verborgen(app: AppHandle, artikel: String) -> Result<Vec<String>, Fehler> {
+    nebenher(app, move |_, z| verborgen(z, &artikel)).await
+}
+
+/// Rahmen fürs Profilbild (0.6.27), freigestellt und ausgemessen.
+#[tauri::command]
+pub(crate) async fn welt_rahmen_waehlen(app: AppHandle) -> Result<Vec<(String, String, welt::Oeffnung)>, Fehler> {
+    nebenher(app, |app, z| {
+        als_spielleitung(z)?;
+        let wahl = app.dialog().file().set_title("Rahmen auswählen").add_filter("Bilder", &["png", "webp"]).blocking_pick_files();
+        let mut bilder = vec![];
+        for pfad in wahl.into_iter().flatten().filter_map(|w| w.into_path().ok()) {
+            let datei = pfad.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if std::fs::metadata(&pfad).is_ok_and(|m| m.len() > 40 * 1024 * 1024) {
+                return Err(kaputt(&format!("„{datei}“ ist zu groß (mehr als 40 MB).")));
+            }
+            let (bild, oeffnung) = crate::grabbild::rahmen(&ablage::lies_bytes(&pfad)?).map_err(|f| kaputt(&format!("„{datei}“: {f}")))?;
+            let name = datei.replace(['-', '_'], " ");
+            bilder.push((name.strip_prefix("rahmen ").unwrap_or(&name).to_string(), bild, oeffnung));
+        }
+        // Erst jetzt geholt: Beim Aussuchen kann gesperrt oder umgeschaltet worden sein.
+        let _schreiben = sperre(&z.schreibsperre);
+        let ordner = Weltordner::neu(&als_spielleitung(z)?)?;
+        bilder.into_iter().map(|(name, b, o)| Ok((name, ordner.lege_bild(&b)?, o))).collect()
+    })
+    .await
 }
 
 // ---------- Eine Liste früherer Charaktere ----------

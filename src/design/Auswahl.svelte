@@ -1,4 +1,5 @@
 <script lang="ts" generics="W extends string | number">
+  import { tick } from "svelte";
   import type { HTMLSelectAttributes } from "svelte/elements";
 
   type Props = Omit<HTMLSelectAttributes, "value"> & {
@@ -8,12 +9,20 @@
     /** Keine Einstellung, sondern Teil eines Ablaufs: bekommt keine eigene Zeile in der Liste der Einstellungen. */
     nebenbei?: boolean;
   };
-  let { beschriftung, wert = $bindable(), moeglichkeiten, nebenbei = false, ...rest }: Props = $props();
+  let { beschriftung, wert = $bindable(), moeglichkeiten, nebenbei = false, onchange, ...rest }: Props = $props();
+
+  /** Stößt die Wahl nur etwas an und bleibt der Wert leer, steht danach wieder die leere Zeile da. */
+  async function gewaehlt(e: Event & { currentTarget: EventTarget & HTMLSelectElement }) {
+    const feld = e.currentTarget;
+    onchange?.(e);
+    await tick();
+    if (wert === "" && feld.value !== "") feld.value = "";
+  }
 </script>
 
 <label class="feld" class:zeile={!nebenbei}>
   <span>{beschriftung}</span>
-  <select bind:value={wert} {...rest}>
+  <select bind:value={wert} {...rest} onchange={gewaehlt}>
     {#each moeglichkeiten as m (m.wert)}
       <option value={m.wert} disabled={m.zu}>{m.anzeige}</option>
     {/each}

@@ -818,6 +818,19 @@ p.mittig {
   --monatsfarbe-gold: light-dark(oklch(0.82 0.1 80), oklch(0.6 0.1 80));
   /* Rand eines Mondzeichens, damit auch ein schwarzer Mond sichtbar bleibt. */
   --mond-rand: light-dark(oklch(0.45 0 0), oklch(0.85 0 0));
+  /* Die Bogen-PDF (0.6.26): auf weißem Papier, außerhalb jedes Bogenstils. */
+  --druck-tinte: oklch(0.15 0 0);
+  --druck-leise: oklch(0.4 0 0);
+  --druck-linie: oklch(0.6 0 0);
+  /* Siegelwachs (0.6.26), in jedem Stil gleich: Daran erkennt man einen Spieler. */
+  --wachs-rot: oklch(0.45 0.18 27);
+  --wachs-orange: oklch(0.62 0.17 50);
+  --wachs-gold: oklch(0.72 0.14 88);
+  --wachs-gruen: oklch(0.48 0.13 145);
+  --wachs-tuerkis: oklch(0.58 0.1 200);
+  --wachs-blau: oklch(0.45 0.15 258);
+  --wachs-violett: oklch(0.45 0.17 310);
+  --wachs-grau: oklch(0.42 0.01 260);
 }
 
 /* Bühne der Anmeldung (Schritt 8): das 16:9-Bild des Tors in einer Fläche mit
@@ -853,6 +866,10 @@ p.mittig {
   --bogen-siegel: oklch(0.42 0.16 24);
   --bogen-grundbild: url("./bogen/leder.webp");
   --bogen-rahmen: url("./bogen/rahmen.webp");
+  /* Um den Kopf eines eingefrorenen Bogens ohne Kampagne (0.6.26), in jedem Stil. */
+  --fest-rahmen: url("./bogen/rahmen-neutral.webp");
+  --fest-siegel: url("./bogen/siegel.webp");
+  --fest-hervor: oklch(0.2 0.03 40);
   --bogen-plakette: url("./bogen/plakette.webp");
   --bogen-schildbild: url("./bogen/schild.webp");
   --bogen-ecke: url("./bogen/ecke.webp");

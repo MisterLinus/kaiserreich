@@ -97,11 +97,11 @@
     try {
       if (weg) await entferneLang(h.pfad);
       else {
-        meldung = { art: "erfolg", text: "Die Dateien der langen Fassung werden kopiert. Das kann einen Moment dauern." };
+        meldung = { art: "erfolg", text: "Die Dateien der interaktiven Fassung werden kopiert. Das kann einen Moment dauern." };
         if (!(await waehleLang(h.pfad))) return void (meldung = null);
       }
       await z.ladeMenue();
-      meldung = { art: "erfolg", text: weg ? "Die lange Fassung liegt jetzt im Papierkorb." : `„${dateiname(h.pfad)}“ hat jetzt eine lange Fassung. Oben beim Hauptmenü wählst du, welche dieser PC zeigt.` };
+      meldung = { art: "erfolg", text: weg ? "Die interaktive Fassung liegt jetzt im Papierkorb." : `„${dateiname(h.pfad)}“ hat jetzt eine interaktive Fassung. Du wählst sie oben beim Hauptmenü unter „Interaktiv“.` };
     } catch (fehler) {
       meldung = { art: "fehler", text: fehlertext(fehler) };
     }
@@ -184,11 +184,11 @@
                 {#if h.vierk}
                   <Knopf art="still" aria-label={`4K-Fassung von ${dateiname(h.pfad)} entfernen`} onclick={() => vierk(h, true)}>4K entfernen</Knopf>
                 {/if}
-                <Knopf art="still" aria-label={`Lange Fassung für ${dateiname(h.pfad)} ${h.lang ? "tauschen" : "wählen"}`} onclick={() => lang(h)}>
-                  {h.lang ? `Lange Fassung (${megabyte(h.lang.groesse)}) tauschen …` : "Lange Fassung wählen …"}
+                <Knopf art="still" aria-label={`Interaktive Fassung für ${dateiname(h.pfad)} ${h.lang ? "tauschen" : "wählen"}`} onclick={() => lang(h)}>
+                  {h.lang ? `Interaktive Fassung (${megabyte(h.lang.groesse)}) tauschen …` : "Interaktive Fassung wählen …"}
                 </Knopf>
                 {#if h.lang}
-                  <Knopf art="still" aria-label={`Lange Fassung von ${dateiname(h.pfad)} entfernen`} onclick={() => lang(h, true)}>Lange Fassung entfernen</Knopf>
+                  <Knopf art="still" aria-label={`Interaktive Fassung von ${dateiname(h.pfad)} entfernen`} onclick={() => lang(h, true)}>Interaktive Fassung entfernen</Knopf>
                 {/if}
                 <label class="haken">
                   <input type="checkbox" checked={h.spieler === true} aria-label={`Spieler bekommen das Video ${dateiname(h.pfad)}`} onchange={(ev) => gibFrei(i, ev.currentTarget.checked)} />
@@ -217,8 +217,8 @@
       beim Hauptmenü.
     </p>
     <p class="leise klein">
-      Eine lange Fassung ist ein Ordner mit „film.mp4“ und allem, was dazugehört. Sie bringt eigene Musik mit und läuft nur, wo jemand sie
-      statt der kurzen wählt. Spieler laden sie erst dann.
+      Eine interaktive Fassung ist ein Ordner mit „film.mp4“ und allem, was dazugehört. Sie bringt eigene Musik mit und läuft nur, wo jemand sie
+      oben als Art wählt. Spieler laden sie erst dann.
     </p>
     <p class="klein"><code>{z.menue.ordner}</code></p>
   {:else}

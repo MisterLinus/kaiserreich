@@ -364,6 +364,10 @@ pub struct Allgemein {
     /// Konto, gelten für alle seine Charaktere und reisen mit der Cloud.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bogenplaetze: Vec<Bogenplatz>,
+    /// Bögen mit Stern (0.6.26), nach Kennung. Sie stehen der Spielleitung
+    /// oben in der Leiste und reisen wie die Anordnungen mit dem Konto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bogensterne: Vec<String>,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -378,6 +382,8 @@ pub struct Bogenplatz {
 
 /// So viele Anordnungen hat ein Konto höchstens.
 pub const BOGENPLAETZE: usize = 10;
+/// So viele Sterne merkt sich ein Konto höchstens.
+const BOGENSTERNE: usize = 500;
 const BOGENPLATZ_NAME_MAX: usize = 60;
 const BOGENPLATZ_INHALT_MAX: usize = 200_000;
 
@@ -405,7 +411,7 @@ pub enum Startseite {
 
 impl Default for Allgemein {
     fn default() -> Self {
-        Self { eingerichtet: false, rueckfrage_laden: true, nicht_stoeren: false, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, einstellungen_klein: false, bogenplaetze: Vec::new(), weitere: toml::Table::new() }
+        Self { eingerichtet: false, rueckfrage_laden: true, nicht_stoeren: false, startseite: Startseite::Hauptmenue, fehlerhinweis: true, hinweisdauer: hinweisdauer(), statistikkacheln: None, einstellungsliste: false, einstellungen_klein: false, bogenplaetze: Vec::new(), bogensterne: Vec::new(), weitere: toml::Table::new() }
     }
 }
 
@@ -424,6 +430,9 @@ impl Allgemein {
         }
         self.bogenplaetze.retain(|p| !p.name.is_empty() && p.inhalt.len() <= BOGENPLATZ_INHALT_MAX && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&p.inhalt).is_ok());
         self.bogenplaetze.truncate(BOGENPLAETZE);
+        let mut gesehen = std::collections::HashSet::new();
+        self.bogensterne.retain(|s| crate::kennung::Kennung::parse(s).is_ok() && gesehen.insert(s.clone()));
+        self.bogensterne.truncate(BOGENSTERNE);
         if !HINWEISDAUERN.contains(&self.hinweisdauer) {
             self.hinweisdauer = hinweisdauer();
         }
@@ -747,6 +756,12 @@ mod tests {
         e.allgemein.bogenplaetze.insert(1, platz("  ", "{}"));
         e.allgemein.bogenplaetze.insert(2, platz("Kaputt", "kein json"));
         daten.speichere_einstellungen(&e.clone().bereinigt()).unwrap();
+        // Ein Stern bleibt ebenso, aber nur an etwas, das ein Bogen sein kann (0.6.26).
+        let stern = crate::kennung::Kennung::neu().to_string();
+        e.allgemein.bogensterne = vec![stern.clone(), "../boese".into(), stern.clone()];
+        daten.speichere_einstellungen(&e.clone().bereinigt()).unwrap();
+        assert_eq!(daten.lade_von_platz(1, None).unwrap().allgemein.bogensterne, [stern.clone()]);
+        assert_eq!(daten.lade_von_platz(1, Some(&[crate::profile::Platzbereich::Uebriges])).unwrap().allgemein.bogensterne, [stern]);
         let da = daten.lies_einstellungen().unwrap().allgemein.bogenplaetze;
         assert_eq!(da.len(), BOGENPLAETZE);
         assert_eq!((da[0].name.as_str(), da[1].name.as_str()), ("Platz 0", "Platz 1"), "ohne Namen oder unlesbar fällt heraus");

@@ -704,6 +704,19 @@ describe("Hauptmenü", () => {
     expect(screen.queryByRole("button", { name: /Seitenleiste/ })).toBeNull();
   });
 
+  it("zeigt „Spiele“, solange eine Welt welche hat (0.6.25)", async () => {
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([welt]);
+    const { unmount } = render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: "Spiele" }));
+    expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Spiele");
+    unmount();
+    vi.mocked(ladeArbeitsbereiche).mockResolvedValue([{ ...welt, einstellungen: { ...welt.einstellungen, wiki: { ...welt.einstellungen?.wiki, raetsel: false } } } as never]);
+    render(App);
+    await screen.findByTestId("version");
+    await screen.findByRole("button", { name: "Große Lese-Ecke" });
+    expect(screen.queryByRole("button", { name: "Spiele" })).toBeNull();
+  });
+
   it("stellt mit „Weiter“ die Tabs vom letzten Mal wieder her", async () => {
     vi.mocked(ladeSitzung).mockResolvedValue(sitzung);
     render(App);
@@ -969,7 +982,7 @@ describe("Hauptmenü", () => {
     await waitFor(() => expect(spiele, "zurück im Menü spielt sie weiter").toHaveBeenCalled());
   });
 
-  it("zeigt die lange Fassung nur statt der kurzen und lässt dann die Menümusik schweigen", async () => {
+  it("zeigt die interaktive Fassung nur, wenn sie gewählt ist, und lässt dann die Menümusik schweigen", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     try {
       const lang = { ordner: "E:\\d\\lang", film: "E:\\d\\lang\\film.mp4", groesse: 5_000_000, szene: { format: 1, dauer: 60, spuren: ["a.ogg"] } };
@@ -982,7 +995,7 @@ describe("Hauptmenü", () => {
       await waitFor(() => expect(spiele).toHaveBeenCalled());
       kurz.unmount();
 
-      vi.mocked(ladeHauptmenue).mockResolvedValue({ ...mitFilm, einstellung: { ...menue.einstellung, lang: ["Sturm.mp4"] } });
+      vi.mocked(ladeHauptmenue).mockResolvedValue({ ...mitFilm, einstellung: { ...menue.einstellung, interaktiv: "Sturm.mp4" } });
       render(App);
       await screen.findByRole("button", { name: "Ton an" });
       expect(document.querySelector("video")!.getAttribute("src")).toBe("asset://E:\\d\\lang\\film.mp4");
@@ -997,7 +1010,7 @@ describe("Hauptmenü", () => {
     }
   });
 
-  it("lädt einem Spieler die lange Fassung erst, wenn er sie wählt", async () => {
+  it("lädt einem Spieler die interaktive Fassung erst, wenn er sie wählt", async () => {
     const film = { pfad: "E:\\d\\hauptmenue\\Sturm.mp4", art: "video" as const, an: true, markierung: "Probe", effekte: [], lang_angebot: 259_000_000 };
     const mitFilm = { ...menue, hintergruende: [film], alle: [film] };
     vi.mocked(ladeHauptmenue).mockResolvedValue(mitFilm);
@@ -1006,19 +1019,19 @@ describe("Hauptmenü", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     await kategorie("Start und Hauptmenü");
-    const wahl = screen.getByLabelText("„Sturm“ zeigen") as HTMLSelectElement;
-    expect(wahl.value).toBe("kurz");
+    await fireEvent.click(screen.getByRole("radio", { name: /^Interaktiv/ }));
+    const wahl = (await screen.findByLabelText("Interaktiver Hintergrund")) as HTMLSelectElement;
+    expect(wahl.value).toBe("");
     expect(wahl.textContent).toContain("259 MB");
-    expect(wuenscheLang).not.toHaveBeenCalled();
+    expect(wuenscheLang, "die Kachel allein lädt noch nichts").not.toHaveBeenCalled();
 
     vi.mocked(speichereHauptmenue).mockClear();
-    await fireEvent.change(wahl, { target: { value: "lang" } });
+    await fireEvent.change(wahl, { target: { value: "Sturm.mp4" } });
     await waitFor(() => expect(wahl.disabled).toBe(false));
-    expect(speichereHauptmenue, "ohne Dateien bleibt es bei der kurzen").not.toHaveBeenCalled();
-    expect(wahl.value).toBe("kurz");
+    expect(speichereHauptmenue, "ohne Dateien bleibt es bei der bisherigen Art").not.toHaveBeenCalled();
 
-    await fireEvent.change(wahl, { target: { value: "lang" } });
-    await waitFor(() => expect(speichereHauptmenue).toHaveBeenCalledWith(expect.objectContaining({ lang: ["Sturm.mp4"] })));
+    await fireEvent.change(wahl, { target: { value: "Sturm.mp4" } });
+    await waitFor(() => expect(speichereHauptmenue).toHaveBeenCalledWith(expect.objectContaining({ interaktiv: "Sturm.mp4" })));
     expect(wuenscheLang).toHaveBeenLastCalledWith("Sturm.mp4", true);
   });
 
@@ -1135,10 +1148,10 @@ describe("Einstellungen in Kategorien", () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
     const nav = within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" }));
-    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["Aussehen", "Start und Hauptmenü", "Tastenkürzel", "Sicherung und Daten", "Server und Geräte", "Spieler", "Sicherheit", "Über die App"]);
-    expect(nav.getByRole("button", { name: "Aussehen" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getAllByRole("button").map((k) => k.textContent?.trim())).toEqual(["App-Design", "Start und Hauptmenü", "Tastenkürzel", "Sicherung und Daten", "Server und Geräte", "Spieler", "Sicherheit", "Über die App"]);
+    expect(nav.getByRole("button", { name: "App-Design" }).getAttribute("aria-current")).toBe("page");
     const erwartet: [string, string[]][] = [
-      ["Aussehen", ["Vorschau", "Farben und Schrift", "Lesen", "Grafik", "Bewegung", "Fenster"]],
+      ["App-Design", ["Design und Vorschau", "Farben und Schrift", "Lesen", "Grafik", "Bewegung", "Fenster"]],
       ["Start und Hauptmenü", ["Start und Assistent", "Hauptmenü", "Hintergründe des Hauptmenüs", "Bildschirmschoner"]],
       ["Tastenkürzel", ["Tastenkürzel"]],
       ["Sicherung und Daten", ["Sicherung", "Rückfrage vor dem Laden", "Speicherplätze für Einstellungen", "Speicherplätze je Arbeitsbereich", "Datenordner", "Wiki-Texte"]],
@@ -1151,7 +1164,7 @@ describe("Einstellungen in Kategorien", () => {
       await waitFor(() => expect(inhalt(), name).toEqual(["Einstellungen", ...karten]));
     }
     expect(nav.getByRole("button", { name: "Über die App" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Aussehen" }).getAttribute("aria-current")).toBeNull();
+    expect(nav.getByRole("button", { name: "App-Design" }).getAttribute("aria-current")).toBeNull();
   });
 
   it("fasst Sparmodus und Bewegung zu einer Auswahl zusammen (0.5.6)", async () => {
@@ -1176,7 +1189,7 @@ describe("Einstellungen in Kategorien", () => {
     for (const k of within(screen.getByRole("navigation", { name: "Kategorien der Einstellungen" })).getAllByRole("button")) {
       await fireEvent.click(k);
       await new Promise((r) => setTimeout(r, 0));
-      for (const h of document.querySelectorAll(".inhalt .karte h2")) if (!kartenangabe(h.textContent!.trim())) fehlt.add(h.textContent!.trim());
+      for (const h of document.querySelectorAll(".inhalt .karte h2:not(.muster h2)")) if (!kartenangabe(h.textContent!.trim())) fehlt.add(h.textContent!.trim());
     }
     expect([...fehlt]).toEqual([]);
     await kategorie("Tastenkürzel");
@@ -1203,7 +1216,7 @@ describe("Einstellungen in Kategorien", () => {
     vi.mocked(speichereAussehen).mockImplementation(async (aussehen) => ({ aussehen, hintergrund_pfad: null, warnung: null }));
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     const wurzel = document.documentElement;
     const zuletzt = () => vi.mocked(speichereAussehen).mock.lastCall![0].gestaltung!;
     await fireEvent.change(screen.getByLabelText("Schriftfarbe"), { target: { value: "eigene" } });
@@ -1234,8 +1247,8 @@ describe("Einstellungen in Kategorien", () => {
     render(App);
     await screen.findByRole("button", { name: /^Weiter/ });
     await druecke(",", { ctrlKey: true });
-    await kategorie("Aussehen");
-    expect(inhalt()).toEqual(["Einstellungen", "Vorschau", "Farben und Schrift", "Lesen", "Bewegung", "Fenster"]);
+    await kategorie("App-Design");
+    expect(inhalt()).toEqual(["Einstellungen", "Design und Vorschau", "Farben und Schrift", "Lesen", "Bewegung", "Fenster"]);
   });
 
   it("hält in der Testansicht fest, was auffällt, ohne das Wiki anzufassen (D14 bis D16)", async () => {
@@ -1317,7 +1330,7 @@ describe("Einstellungen in Kategorien", () => {
     expect(await screen.findByText(/Keine Einstellung gefunden/)).toBeTruthy();
     await suche("");
     await ansichtswahl("Fenster");
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     expect((screen.getByLabelText("Schriftgröße") as HTMLSelectElement).value).toBe("125");
   });
 
@@ -1418,7 +1431,7 @@ describe("Einstellungen in Kategorien", () => {
   it("schaltet ab, dass gelöste Fenster wiederkommen", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     const schalter = screen.getByLabelText(/Gelöste Fenster beim nächsten Start wieder öffnen/) as HTMLInputElement;
     expect(schalter.checked).toBe(true);
     await fireEvent.click(schalter);
@@ -1565,7 +1578,7 @@ describe("Speicherplätze für Einstellungen", () => {
   it("übernimmt nach dem Laden die Darstellung des Fensters", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     empfaenger<unknown>("bedienung")({ von: "app", inhalt: { ...bedienung.fenster, modus: "vollbild", seitenleiste: false, geloeste_merken: false } });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("vollbild"));
     expect(screen.queryByRole("navigation", { name: "Seitenleiste" })).toBeNull();
@@ -1940,7 +1953,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     await bereit();
     await fireEvent.click(seitenleiste().getByRole("button", { name: "Einstellungen" }));
     await druecke("N", { ctrlKey: true, shiftKey: true });
-    expect((await screen.findAllByRole("alert")).some((a) => a.textContent?.includes("nicht öffnen"))).toBe(true);
+    await waitFor(() => expect(screen.queryAllByRole("alert").some((a) => a.textContent?.includes("nicht öffnen"))).toBe(true));
     expect(tabs()).toEqual(["Einstellungen"]);
   });
 
@@ -1949,7 +1962,7 @@ describe("Geteilte Ansicht und gelöste Fenster", () => {
     render(App);
     expect(await screen.findByRole("heading", { name: "Farben und Schrift" })).toBeTruthy();
     expect(tabs()).toEqual(["Einstellungen"]);
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     expect(screen.getByText(/gelösten Fenster gilt die Wahl nur/)).toBeTruthy();
   });
 
@@ -2037,7 +2050,7 @@ describe("Fenster und Tasten", () => {
     vi.mocked(ladeBedienung).mockResolvedValue({ ...bedienung, fenster: { ...bedienung.fenster, modus: "randlos" } });
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("randlos");
     empfaenger<string>("fenstermodus")({ von: "app", inhalt: "fenster" });
     await waitFor(() => expect((screen.getByLabelText("Darstellung") as HTMLSelectElement).value).toBe("fenster"));
@@ -2046,7 +2059,7 @@ describe("Fenster und Tasten", () => {
   it("stellt den Fenstermodus in den Einstellungen um", async () => {
     await bereit();
     await druecke(",", { ctrlKey: true });
-    await kategorie("Aussehen");
+    await kategorie("App-Design");
     await fireEvent.change(screen.getByLabelText("Darstellung"), { target: { value: "randlos" } });
     expect(setzeFenstermodus).toHaveBeenCalledWith("randlos");
     expect(await screen.findByText(/Taskleiste von Windows bleibt sichtbar/)).toBeTruthy();
@@ -3244,7 +3257,7 @@ describe("Debug-Menü", () => {
     expect(schalter.checked).toBe(true);
     await fireEvent.click(schalter);
     expect(setzeFehlerhinweis).toHaveBeenCalledWith(false);
-    await fireEvent.click(screen.getByRole("button", { name: "Aussehen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "App-Design" }));
     vi.mocked(ladeFehlerbericht).mockResolvedValue({ ...leererBericht, eintraege: [{ zeit: neu(1), version: "9.9.9", quelle: "kern", meldung: "aus", anzahl: 1 }] });
     melde("fehlerbericht", null);
     await new Promise((r) => setTimeout(r, 20));

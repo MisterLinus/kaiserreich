@@ -13,6 +13,8 @@
   import { seitenblick } from "../../lib/seitenblick.svelte";
   import { QUESTARTEN, QUESTSTAENDE, nachStand, sitzungsname, tag } from "../../lib/sitzungen";
   import Ablage from "./Ablage.svelte";
+  import Pdffenster from "../bogen/Pdffenster.svelte";
+  import Kampagnenfriedhof from "./Kampagnenfriedhof.svelte";
   import Kartenansicht from "./Kartenansicht.svelte";
   import Kartenvorschau from "./Kartenvorschau.svelte";
   import Neublock from "./Neublock.svelte";
@@ -21,6 +23,7 @@
   import Werkzeugansicht from "./Werkzeugansicht.svelte";
   import Blogliste from "./Blogliste.svelte";
   import Bildnis from "../bogen/Bildnis.svelte";
+  import Siegel from "../welt/Siegel.svelte";
   import Langtext from "../bogen/Langtext.svelte";
   import Kampagnenrahmen from "./Kampagnenrahmen.svelte";
 
@@ -82,8 +85,11 @@
     ...(k.sitzungen?.length ? [{ id: "sitzungen", titel: "Was bisher geschah" }] : []),
     ...(k.werkzeuge?.length ? [{ id: "werkzeuge", titel: "Werkzeuge" }] : []),
     ...(k.ablage?.length ? [{ id: "dateien", titel: "Dateien" }] : []),
+    ...(k.anhaenge?.length ? [{ id: "pdfs", titel: "PDFs der Mitspieler" }] : []),
     ...(dabei || k.blogs?.length ? [{ id: "blogs", titel: "Blogs" }] : []),
+    ...(k.friedhof ? [{ id: "friedhof", titel: "Friedhof" }] : []),
   ]);
+  let pdf = $state.raw<NonNullable<Kampagnensicht["anhaenge"]>[number] | null>(null);
   const hier = $derived(reiter.some((r) => r.id === gewaehlt) ? gewaehlt : "");
   /** Auf der Szene stehen Titel und Zeilen im Bild, der Kopf darüber fällt weg (0.6.17). */
   const inSzene = $derived(!!start?.bild && !hier && (!ort || !!k.werkzeuge?.some((w) => w.art === "sternkarte" && ort === `werkzeug:${w.id}`)) && !!bild(start.bild));
@@ -122,7 +128,7 @@
         {#if p.person}
           <Bildnis klein name={p.person.name} bild={bild(p.person.bild)} />
           <div>
-            <strong>{p.person.name || "Ohne Namen"}</strong>
+            <strong>{p.person.name || "Ohne Namen"} <Siegel bogen={p.person.bogen} /></strong>
             {#if p.name}<span class="leise">{p.name}</span>{/if}
             <span>{[p.person.volk, p.person.klasse].filter(Boolean).join(", ") || "Noch nichts gewählt"}</span>
             <span class="leise">Level {p.person.level}{p.mein ? " · dein Charakter" : ""}</span>
@@ -205,6 +211,12 @@
   {:else if hier === "werkzeuge"}
     {#each k.werkzeuge ?? [] as w (w.id)}<section class="block"><Werkzeugansicht kampagne={k.id} werkzeug={w} /></section>{/each}
   {:else if hier === "dateien"}<Ablage id={k.id} dateien={k.ablage ?? []} ordner={k.dateiordner ?? []} neu={neueDateien} ongesehen={dateiGesehen} />
+  {:else if hier === "pdfs"}
+    <p class="leise">Was Mitspieler an ihren Charakteren teilen.</p>
+    <ul class="pdfs">
+      {#each k.anhaenge ?? [] as a (a.datei)}<li><span>{a.name} <span class="leise">von {person(a.bogen)}</span></span><Knopf aria-label={`${a.name} lesen`} onclick={() => (pdf = a)}>Lesen</Knopf></li>{/each}
+    </ul>
+  {:else if hier === "friedhof" && k.friedhof}<Kampagnenfriedhof id={k.id} name={k.name} friedhof={k.friedhof} />
   {:else if hier === "blogs"}<Blogliste kampagne={k.id} blogs={k.blogs ?? []} eigen={eigen && dabei} />
   {:else if hier === "unterschriften"}{@render raum()}
   {:else if hier === "auftrag"}{#each auftraege as a (a.id)}<section class="block"><h3>{a.titel}</h3><Langtext fest text={a.text} beschriftung={a.titel} onfertig={fertig} /></section>{/each}
@@ -212,6 +224,8 @@
     <Startansicht id={k.id} name={k.name} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} ondatei={dateiGesehen} {blattsatz} unterschriften={raum} karte={vorschau} unten={bloecke} bind:ort={() => ort, (o) => geh("", o)} />
   {:else}{@render vorschau()}{@render bloecke()}{/if}
 </Kampagnenrahmen>
+
+{#if pdf}<Pdffenster bogen={pdf.bogen} datei={pdf.datei} name={pdf.name} kampagne={k.id} onschliessen={() => (pdf = null)} />{/if}
 
 {#snippet vorschau()}{#if k.karten?.length && !k.ohne_kartenvorschau}<Kartenvorschau kampagne={k.id} karte={k.karten[0]} onoeffne={() => geh("karte")} />{/if}{/snippet}
 
@@ -324,6 +338,20 @@
   .gross {
     max-width: 100%;
     border-radius: var(--ecke-1);
+  }
+  .pdfs {
+    display: grid;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .pdfs li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--abstand-2);
   }
   .plaetze,
   .fraktionen {

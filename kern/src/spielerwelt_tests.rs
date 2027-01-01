@@ -600,7 +600,7 @@ fn angriff_nachruf_ohne_platz() {
     w.ordner().setze_stand(&garten(), &a.id, GEFALLEN, &Abschied { melden: true, ..Default::default() }, &alles, S).unwrap();
     // Die erste Bitte nennt eine Kampagne, die es nicht gibt: So räumt das Ordnen auch die zweite nicht weg.
     w.lege(Bogen { kampagnen: vec!["gibtesnicht01/x".into(), format!("{}/erfunden", k.id)], ..figur("Bero", B, "") });
-    w.daten.ordne_plaetze(S).unwrap();
+    w.daten.ordne_plaetze(&|_, _| true, S).unwrap();
     let (s, _) = w.ordner().sicht_mit_dateien(&Blick { konto: B, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
     assert!(s.nachrufe.is_empty(), "{:?}", s.nachrufe);
 }
@@ -641,7 +641,7 @@ fn angriff_regeln_einer_kampagne_ohne_platz() {
     let w = Welt::neu();
     let k = honigfest(&w, "");
     let b = w.lege(Bogen { kampagnen: vec!["gibtesnicht01/x".into(), format!("{}/erfunden", k.id)], ..figur("Alva", A, "") });
-    w.daten.ordne_plaetze(S).unwrap();
+    w.daten.ordne_plaetze(&|_, _| true, S).unwrap();
     let b = w.boegen().lies(&b.id).unwrap();
     let sichten = Kampagnenordner::neu(&w.daten).unwrap().sichten(A, &garten(), &alles).unwrap();
     assert!(!serde_json::to_string(&sichten).unwrap().contains("NURKAMPAGNE"));
@@ -758,7 +758,7 @@ fn angriff_bitte_ueberlebt_das_ordnen() {
     let k = { let o = Kampagnenordner::neu(&w.daten).unwrap(); let mut n = k.clone(); n.plaetze[0].konto = B.into(); o.speichere(Some(&k), &n, S).unwrap() };
     for wunsch in ["p1", "erfunden"] {
         let b = w.lege(Bogen { kampagnen: vec![format!("{}/{wunsch}", k.id)], ..figur("Alva", A, "") });
-        w.daten.ordne_plaetze(S).unwrap();
+        w.daten.ordne_plaetze(&|_, _| true, S).unwrap();
         assert!(w.boegen().lies(&b.id).unwrap().kampagnen.is_empty(), "die Bitte um „{wunsch}“ bleibt am Bogen stehen");
     }
 }
@@ -769,7 +769,7 @@ fn angriff_zweite_bitte_ueberlebt_das_ordnen() {
     let b = w.lege(figur("Alva", A, ""));
     let k = honigfest(&w, b.id.als_str());
     let b = w.aendere(&b.id, |b| b.kampagnen = vec![format!("{}/p1", k.id), "fremdekampagne/x".into()]);
-    w.daten.ordne_plaetze(S).unwrap();
+    w.daten.ordne_plaetze(&|_, _| true, S).unwrap();
     assert_eq!(w.boegen().lies(&b.id).unwrap().kampagnen.len(), 1, "{:?}", w.boegen().lies(&b.id).unwrap().kampagnen);
 }
 
@@ -857,7 +857,7 @@ fn ein_spieltermin_geht_nur_an_seine_spieler() {
         text: format!("GEHEIM {id}"),
         kampagne: "honigfest".into(),
         fuer: wem.iter().map(|k| Verweis { id: k.to_string(), name: "GEHEIMNAME".into(), ..Default::default() }).collect(),
-        weitere: Weitere::default(),
+        ..Default::default()
     };
     let neu = Spielerwelt { termine: vec![termin("t1", &[A]), termin("t2", &[A, B]), termin("t3", &[])], ..leer.clone() };
     let da = o.speichere_akten(&leer, &neu, S).unwrap();
@@ -885,6 +885,144 @@ fn ein_spieltermin_geht_nur_an_seine_spieler() {
             o.speichere(&o.lies().unwrap(), &ohne, S).unwrap();
         }
     }
+}
+
+/// M8, M9 (0.6.27): Von einer Serie reisen fertige Abende, und nur zu denen,
+/// die dazugehören. Ausgefallene stehen dort, wo eine ältere App nicht liest.
+#[test]
+fn eine_serie_reist_als_fertige_abende() {
+    use crate::spielserie::{Abend, Spielserie};
+    let w = Welt::neu();
+    let o = w.ordner();
+    let leer = o.lies().unwrap();
+    let heute = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::now()).date();
+    let tag = |n: i64| heute.saturating_add(jiff::ToSpan::days(n * 7)).to_string();
+    let wem = |k: &[&str]| k.iter().map(|k| Verweis { id: k.to_string(), name: "GEHEIMNAME".into(), ..Default::default() }).collect::<Vec<_>>();
+    let serie = Spielserie {
+        id: "s1".into(),
+        beginn: tag(0),
+        takt: 1,
+        zeit: "19:00".into(),
+        text: "GEHEIM Runde".into(),
+        fuer: wem(&[A]),
+        abende: vec![Abend { id: tag(1), aus: true, ..Default::default() }, Abend { id: tag(2), eigen: true, datum: tag(2), zeit: "18:00".into(), text: "Mit Gast".into(), fuer: wem(&[A, B]), ..Default::default() }],
+        ..Default::default()
+    };
+    let neu = Spielerwelt { serien: vec![serie.clone()], ..leer.clone() };
+    let da = o.speichere_akten(&leer, &neu, S).unwrap();
+    assert_eq!(da.serien, neu.serien, "gespeichert ist die Regel, nicht jeder Abend");
+    let reist = |konto: &str| {
+        let mut r = Regelwerk::leer("test");
+        lege_bei(&mut r, &w.sicht(konto, &alles));
+        (beigelegt(&r), r.text())
+    };
+    let (ihre, text) = reist(A);
+    assert!(ihre.termine.len() > 20 && ihre.termine.iter().all(|t| t.datum != tag(1)), "M9");
+    assert_eq!(ihre.ausgefallen.iter().map(|t| t.datum.clone()).collect::<Vec<_>>(), [tag(1)]);
+    assert!(!text.contains("GEHEIMNAME") && !text.contains("\"serien\""));
+    let (ihre, text) = reist(B);
+    assert_eq!(ihre.termine.iter().map(|t| (t.datum.clone(), t.zeit.as_str())).collect::<Vec<_>>(), [(tag(2), "18:00")], "nur sein einer Abend");
+    assert!(ihre.ausgefallen.is_empty() && !text.contains("GEHEIM"), "LECK");
+    let falsch = Spielserie { takt: 0, ..serie };
+    assert!(o.speichere_akten(&da, &Spielerwelt { serien: vec![falsch], ..da.clone() }, S).is_err());
+}
+
+/// 0.6.27: Eine eigene Kategorie braucht einen Namen, der ins Profil passt.
+#[test]
+fn eine_eigene_kategorie_hat_einen_namen() {
+    let w = Welt::neu();
+    let b = w.lege(figur("Alva", A, "welt/rose"));
+    let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
+    let profil = vec![
+        p("besonders1", "eigen"),
+        p("besonderer1", b.id.als_str()),
+        p("besondername1", "Größter Verräter aller Zeiten."),
+        p("besonders2", "eigen"),
+        p("besonderer2", b.id.als_str()),
+        p("besonders3", "liebling"),
+        p("besonderer3", b.id.als_str()),
+        p("besondername3", "Übrig geblieben"),
+    ];
+    let id = w.lege(Bogen { art: PROFIL.into(), besitzer: A.into(), profil, ..Bogen::neu("") }).id;
+    let seins = || seine(&w.sicht(B, &alles), A).profil.besondere.iter().map(|b| (b.art.clone(), b.titel.clone())).collect::<Vec<_>>();
+    assert_eq!(seins(), [("eigen".into(), "Größter Verräter aller Zeiten.".into()), ("liebling".into(), String::new())], "dreißig Zeichen passen, ohne Namen fehlt der Platz");
+    w.aendere(&id, |x| x.profil.iter_mut().find(|p| p.id == "besondername1").unwrap().wert = "x".repeat(31));
+    assert_eq!(seins().len(), 1);
+}
+
+/// E3, E6, E7 (0.6.27): Vom Profil der Spielleitung reist nur, was sie ausgesucht hat.
+#[test]
+fn das_profil_der_spielleitung_nennt_nur_ausgesuchtes() {
+    let w = Welt::neu();
+    let o = w.ordner();
+    let da = w.lege(figur("Alva", SPIELLEITUNG, "welt/GEHEIMARTIKEL"));
+    w.lege(figur("GEHEIMFIGUR", SPIELLEITUNG, "welt/geheim"));
+    let fremd = w.lege(figur("Fremde", B, ""));
+    let leer = o.lies().unwrap();
+    let sieht = |a: &str| !a.contains("GEHEIM");
+    assert!(w.sicht(A, &sieht).leitung.is_none(), "E5: nichts eingerichtet, nichts zu sehen");
+    let bild = o.lege_bild(&[0xFF, 0xD8, 0xFF, 1]).unwrap();
+    let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
+    let neu = Spielerwelt {
+        freigaben: vec![Freigabe { id: "f1".into(), art: BANNER.into(), name: "GEHEIMNAME".into(), bild: bild.clone(), ..Default::default() }],
+        leitung: vec![p("hintergrund", "f1"), p("zitat", "Würfelt."), p("besonders1", "liebling"), p("besonderer1", da.id.als_str()), p("besonders2", "liebling"), p("besonderer2", fremd.id.als_str()), p("pin1", "welt/GEHEIMPIN"), p("aktuell", da.id.als_str())],
+        ..leer.clone()
+    };
+    o.speichere_akten(&leer, &neu, S).unwrap();
+    let mut r = Regelwerk::leer("test");
+    let sicht = w.sicht(A, &sieht);
+    lege_bei(&mut r, &sicht);
+    let text = r.text();
+    assert!(!text.contains("GEHEIM"), "LECK: {text}");
+    let sl = sicht.leitung.as_ref().unwrap();
+    assert!(!sl.profil.banner.is_empty() && sl.auswahl.is_empty() && sl.typ.is_none() && sl.lebende.is_empty() && !sl.mein);
+    assert_eq!(sl.profil.besondere.iter().map(|b| (b.person.name.as_str(), b.person.level)).collect::<Vec<_>>(), [("Alva", 0)], "nur Name und Bild, kein fremder Charakter");
+    assert!(sl.profil.aktuell.is_none());
+    assert!(sicht.spieler.iter().all(|s| s.konto != SPIELLEITUNG), "sie ist kein Spieler");
+    let eigene = w.sicht("", &alles).leitung.unwrap();
+    assert!(eigene.mein && eigene.auswahl.len() == 1);
+}
+
+/// P3, P5, P6 (0.6.27): Ein Ausschnitt gehört zu genau einem Bild. R1, R5: Ein
+/// Rahmen gilt, solange er frei ist.
+#[test]
+fn ausschnitt_und_rahmen_reisen_mit_ihrem_bild() {
+    let w = Welt::neu();
+    let o = w.ordner();
+    let leer = o.lies().unwrap();
+    let bild = |n: u8| o.lege_bild(&[0xFF, 0xD8, 0xFF, n]).unwrap();
+    let fuer = vec![Verweis { id: A.into(), ..Default::default() }];
+    let frei = |id: &str, art: &str, bild: String| Freigabe { id: id.into(), art: art.into(), bild, fuer: fuer.clone(), ..Default::default() };
+    let oeffnung = Some(Oeffnung { x: 500, y: 534, weite: 636 });
+    let rahmen = Freigabe { set: "Standard".into(), oeffnung, ..frei("r1", RAHMEN, bild(3)) };
+    let neu = Spielerwelt { freigaben: vec![frei("f1", PROFILBILD, bild(1)), frei("f2", PROFILBILD, bild(2)), rahmen], ..leer.clone() };
+    let stand = o.speichere_akten(&leer, &neu, S).unwrap();
+    let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
+    let id = w.lege(Bogen { art: PROFIL.into(), besitzer: A.into(), profil: vec![p("bild", "f1"), p("rahmen", "r1")], ..Bogen::neu("") }).id;
+    let blick = |konto: &str| seine(&o.sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap().0, A).profil.clone();
+    assert!(blick(B).ausschnitt.is_none(), "P5: ohne Angabe bleibt alles beim Alten");
+    assert!(!blick(B).rahmen.is_empty() && blick(B).oeffnung == oeffnung, "R4");
+    assert!(seine(&w.sicht(B, &alles), A).auswahl.is_empty());
+    // Er speichert den Namen, unter dem das Bild bei ihm liegt.
+    let name = blick(A).bilddatei;
+    w.aendere(&id, |x| x.profil.push(p("ausschnitt", &format!("{name} 30 62.5 2"))));
+    let a = blick(B).ausschnitt.unwrap();
+    assert_eq!((a.x, a.y, a.zoom, a.datei.as_str()), (30.0, 62.5, 2.0, ""));
+    // Auch die Spielleitung sieht ihn, obwohl die Datei bei ihr anders heißt.
+    let mut leitung = w.sicht("", &alles);
+    o.pruefe_ausschnitte(&mut leitung).unwrap();
+    assert_eq!(seine(&leitung, A).profil.ausschnitt.as_ref().unwrap().zoom, 2.0);
+    w.aendere(&id, |x| x.profil.iter_mut().find(|p| p.id == "bild").unwrap().wert = "f2".into());
+    assert!(blick(B).ausschnitt.is_none() && blick(A).ausschnitt.is_none(), "P6");
+    for falsch in ["30 30 2", "x 30 30 5", "x 30 -1 2", "x 30 30 NaN", "x 1 1 1 1"] {
+        assert!(Ausschnitt::lies(falsch).is_none(), "{falsch}");
+    }
+    let mut ohne = stand.clone();
+    ohne.freigaben[2].fuer.clear();
+    o.speichere_akten(&stand, &ohne, S).unwrap();
+    assert!(blick(B).rahmen.is_empty() && !blick(B).bilddatei.is_empty(), "R5: das Bild bleibt");
+    let kaputt = Freigabe { oeffnung: None, ..ohne.freigaben[2].clone() };
+    assert!(o.speichere_akten(&ohne, &Spielerwelt { freigaben: vec![kaputt], ..ohne.clone() }, S).is_err());
 }
 
 /// K7 (0.6.22): Eine Akte wechselt den Spieler. Es bleibt dieselbe Akte mit

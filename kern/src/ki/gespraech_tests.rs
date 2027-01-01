@@ -27,8 +27,12 @@ fn ordner() -> (tempfile::TempDir, Kiordner) {
     (t, o)
 }
 
-fn lege(o: &Kiordner) -> Gespraechsfigur {
-    let g = lies_datei(&datei()).unwrap();
+fn lege(o: &Kiordner) -> (Kennung, Gespraechsfigur) {
+    lege_aus(o, &datei())
+}
+
+fn lege_aus(o: &Kiordner, inhalt: &[u8]) -> (Kennung, Gespraechsfigur) {
+    let g = lies_datei(inhalt).unwrap();
     let bilder = g.bilder.into_iter().map(|(n, b)| (n, ("png", b))).collect();
     setze(o, g.figur, &bilder).unwrap()
 }
@@ -44,17 +48,17 @@ fn antwort(text: &str) -> Antwort {
 #[test]
 fn die_figur_kommt_aus_einer_datei_und_ersetzt_die_alte() {
     let (_t, o) = ordner();
-    assert_eq!(figur(&o).unwrap(), None, "mit der App kommt keine");
-    let f = lege(&o);
-    assert_eq!(figur(&o).unwrap().unwrap(), f);
+    assert!(figuren(&o).unwrap().alle.is_empty(), "mit der App kommt keine");
+    let (id, f) = lege(&o);
+    assert_eq!(figur(&o, &id).unwrap().unwrap(), f);
     assert_eq!(f.bilder["grundbild"], f.bilder["fertig"], "ein Bild für zwei Lagen liegt nur einmal da");
     let zahl = || std::fs::read_dir(bilderordner(&o)).unwrap().count();
     assert_eq!(zahl(), 2);
-    lege(&o);
-    assert_eq!(zahl(), 2, "die alten Bilder sind weg");
-    let f = aendere(&o, " Kiri ", "Neu.", "claude-haiku-5-5").unwrap();
+    assert_eq!(lege(&o).0, id, "derselbe Name ist dieselbe Figur");
+    assert_eq!((zahl(), figuren(&o).unwrap().alle.len()), (2, 1), "die alten Bilder sind weg");
+    let f = aendere(&o, &id, Some(" Kiri "), Some("Neu."), Some("claude-haiku-5-5")).unwrap();
     assert_eq!((f.name.as_str(), f.profil.as_str(), f.bilder.len()), ("Kiri", "Neu.", 3));
-    assert!(aendere(&o, "Kiri", "Neu.", "erfunden").is_err() && aendere(&o, " ", "", "claude-haiku-5-5").is_err());
+    assert!(aendere(&o, &id, None, None, Some("erfunden")).is_err() && aendere(&o, &id, Some(" "), None, None).is_err());
 }
 
 #[test]
@@ -75,24 +79,24 @@ fn was_nicht_passt_wird_abgewiesen() {
 #[test]
 fn jede_kampagne_hat_ihr_eigenes_blatt_und_gespraech() {
     let (_t, o) = ordner();
-    let f = lege(&o);
+    let (figur, f) = lege(&o);
     let (a, b) = (Kennung::parse("hafenfest").unwrap(), Kennung::parse("leuchtturm").unwrap());
-    setze_blatt(&o, &a, " Sitzt am Steg. ").unwrap();
-    let da = merke(&o, &a, austausch("Wer ist da?")).unwrap();
+    setze_blatt(&o, &figur, &a, " Sitzt am Steg. ").unwrap();
+    let da = merke(&o, &figur, &a, austausch("Wer ist da?")).unwrap();
     assert_eq!((da.text.as_str(), da.gespraech.len()), ("Sitzt am Steg.", 1));
-    assert_eq!(blatt(&o, &b).unwrap(), Blatt::default());
+    assert_eq!(blatt(&o, &figur, &b).unwrap(), Blatt::default());
     let id = da.gespraech[0].id.to_string();
-    assert_eq!(beurteile(&o, &a, &id, "gut").unwrap().gespraech[0].urteil, "gut");
-    assert!(beurteile(&o, &a, &id, "na ja").is_err() && beurteile(&o, &b, &id, "gut").is_err());
-    let dort = plane(&f, &blatt(&o, &b).unwrap(), vec![], None, "Und hier?").unwrap().text;
+    assert_eq!(beurteile(&o, &figur, &a, &id, "gut").unwrap().gespraech[0].urteil, "gut");
+    assert!(beurteile(&o, &figur, &a, &id, "na ja").is_err() && beurteile(&o, &figur, &b, &id, "gut").is_err());
+    let dort = plane(&f, &blatt(&o, &figur, &b).unwrap(), vec![], None, "Und hier?").unwrap().text;
     assert!(!dort.contains("Steg") && !dort.contains("Wer ist da?"));
-    let hier = plane(&f, &blatt(&o, &a).unwrap(), vec![], None, "Und hier?").unwrap().text;
+    let hier = plane(&f, &blatt(&o, &figur, &a).unwrap(), vec![], None, "Und hier?").unwrap().text;
     assert!(hier.contains("Steg") && hier.contains("Antwort auf Wer ist da?"));
-    assert_eq!(vergiss(&o, &a).unwrap(), Blatt { format: 1, text: "Sitzt am Steg.".into(), ..Default::default() });
+    assert_eq!(vergiss(&o, &figur, &a).unwrap(), Blatt { format: 1, text: "Sitzt am Steg.".into(), ..Default::default() });
     for i in 0..VERLAUF + 5 {
-        merke(&o, &a, austausch(&i.to_string())).unwrap();
+        merke(&o, &figur, &a, austausch(&i.to_string())).unwrap();
     }
-    let voll = blatt(&o, &a).unwrap().gespraech;
+    let voll = blatt(&o, &figur, &a).unwrap().gespraech;
     assert_eq!((voll.len(), voll[0].frage.as_str()), (VERLAUF, "5"));
 }
 
@@ -106,10 +110,11 @@ fn nichts_davon_geht_an_spieler() {
     let cloud = || serde_json::to_string(&w.daten.cloudstand(&Wer::Spieler(w.konto.clone()), &Default::default()).unwrap()).unwrap();
     let vorher = (teile(), cloud());
     let o = Kiordner::neu(&w.daten).unwrap();
-    let f = lege(&o);
+    let (id, f) = lege(&o);
     let k = Kennung::parse("hafenfest").unwrap();
-    setze_blatt(&o, &k, "Quastenflosser").unwrap();
-    merke(&o, &k, austausch("Quastenflosser?")).unwrap();
+    waehle(&o, &k, Some(&id)).unwrap();
+    setze_blatt(&o, &id, &k, "Quastenflosser").unwrap();
+    merke(&o, &id, &k, austausch("Quastenflosser?")).unwrap();
     let paket = w.daten.erstelle_spielerpaket(&w.konto, &w._tmp.path().join("Pakete"), true, JETZT).unwrap();
     for (name, inhalt) in auspacken(&w, &paket.datei) {
         let alles = format!("{name}\n{}", String::from_utf8_lossy(&inhalt));
@@ -162,4 +167,92 @@ fn die_antwort_waehlt_das_gesicht() {
 fn gesucht_wird_nach_den_namen_der_frage() {
     assert_eq!(suchwoerter("Schau bitte ins Wiki: Was weißt du über den Leuchtturm von Kap Möwe und die Möwe?"), ["Leuchtturm", "Möwe"]);
     assert!(suchwoerter("Und nun?").is_empty());
+}
+
+/// So sehen die Dateien der KI-Profile aus: kein `bilder`, und `profil` ist eine Kennung.
+const PROFILFIGUR: &str = r##"{"format":1,"profil":"wiki-lektor","name":"Tinka","persoenlichkeit":"Ein Dachs, der alles sortiert.","sprachstil":"Kurz und trocken.","tonfall":"herzlich","farbe":"#336699","sprueche":{"begruessung":["Ah."],"gestartet":["Ich grabe."],"widerspruch":["Oha."]}}"##;
+
+fn profildatei() -> Vec<u8> {
+    packe(&[("figur.json", PROFILFIGUR.as_bytes()), ("grundbild.png", b"a"), ("gestartet.png", b"b"), ("widerspruch.png", b"c"), ("hintergrund.jpg", b"d")])
+}
+
+/// F2, F3: Die Datei eines KI-Profils geht unverändert, und die Figur redet, wie es dort steht.
+#[test]
+fn die_datei_eines_profils_wird_uebersetzt() {
+    let (_t, o) = ordner();
+    let (_, f) = lege_aus(&o, &profildatei());
+    assert_eq!((f.name.as_str(), f.farbe.as_deref()), ("Tinka", Some("#336699")));
+    assert_eq!(f.sprueche["begruessung"], ["Ah."]);
+    assert_eq!(f.bilder.keys().collect::<Vec<_>>(), ["gestartet", "grundbild", "widerspruch"]);
+    let a = plane(&f, &Blatt::default(), vec![], None, "Was läuft?").unwrap();
+    assert!(["Ein Dachs, der alles sortiert.", "So sprichst du: Kurz und trocken.", "Tonfall ist herzlich"].iter().all(|t| a.text.contains(t)));
+    assert!(!a.text.contains("wiki-lektor"));
+    // Ohne Grundbild gilt ein anderes, ganz ohne Bild geht es nicht.
+    let ohne = lies_datei(&packe(&[("figur.json", PROFILFIGUR.as_bytes()), ("gestartet.png", b"b")])).unwrap();
+    assert_eq!(ohne.figur.bilder["grundbild"], "gestartet");
+    assert!(lies_datei(&packe(&[("figur.json", PROFILFIGUR.as_bytes())])).is_err());
+}
+
+/// F1, F5, F6, F7.
+#[test]
+fn jede_kampagne_waehlt_ihre_figur() {
+    let (_t, o) = ordner();
+    let ((kira, _), (tinka, _)) = (lege(&o), lege_aus(&o, &profildatei()));
+    let (a, b) = (Kennung::parse("hafenfest").unwrap(), Kennung::parse("leuchtturm").unwrap());
+    assert_eq!((gewaehlt(&o, &a).unwrap(), gewaehlt(&o, &b).unwrap()), (None, None));
+    waehle(&o, &a, Some(&kira)).unwrap();
+    waehle(&o, &b, Some(&tinka)).unwrap();
+    assert_eq!((gewaehlt(&o, &a).unwrap().unwrap(), gewaehlt(&o, &b).unwrap().unwrap()), (kira.clone(), tinka.clone()));
+    setze_blatt(&o, &kira, &a, "Sitzt am Steg.").unwrap();
+    merke(&o, &kira, &a, austausch("Wer ist da?")).unwrap();
+    let vorher = blatt(&o, &kira, &a).unwrap();
+    waehle(&o, &a, Some(&tinka)).unwrap();
+    merke(&o, &tinka, &a, austausch("Und du?")).unwrap();
+    assert_eq!(blatt(&o, &tinka, &a).unwrap().gespraech.len(), 1);
+    assert_eq!((blatt(&o, &tinka, &b).unwrap(), blatt(&o, &kira, &b).unwrap()), (Blatt::default(), Blatt::default()));
+    waehle(&o, &a, None).unwrap();
+    assert_eq!(gewaehlt(&o, &a).unwrap(), None);
+    waehle(&o, &a, Some(&kira)).unwrap();
+    assert_eq!(blatt(&o, &kira, &a).unwrap(), vorher, "zurückgewechselt ist alles wieder da");
+
+    assert!(verwendet(&o, &tinka, &a).unwrap() && verwendet(&o, &tinka, &b).unwrap() && !verwendet(&o, &kira, &b).unwrap());
+    loesche(&o, &tinka).unwrap();
+    assert_eq!((gewaehlt(&o, &b).unwrap(), figur(&o, &tinka).unwrap(), blatt(&o, &tinka, &a).unwrap()), (None, None, Blatt::default()));
+    assert!(loesche(&o, &tinka).is_err() && waehle(&o, &a, Some(&tinka)).is_err() && merke(&o, &tinka, &a, austausch("Hallo?")).is_err());
+    assert_eq!((gewaehlt(&o, &a).unwrap(), blatt(&o, &kira, &a).unwrap()), (Some(kira), vorher));
+    assert_eq!(std::fs::read_dir(bilderordner(&o)).unwrap().count(), 2, "nur ihre eigenen Bilder sind weg");
+}
+
+/// F4: Was 0.6.24 abgelegt hat, steht nach dem Update unverändert da.
+#[test]
+fn die_figur_aus_0_6_24_bleibt_wo_sie_war() {
+    let (_t, o) = ordner();
+    let (a, b) = (Kennung::parse("hafenfest").unwrap(), Kennung::parse("leuchtturm").unwrap());
+    let alt = Gespraechsfigur { format: 1, name: "Kira".into(), profil: "Möwe".into(), modell: "claude-haiku-5-5".into(), ..Default::default() };
+    let dort = Blatt { format: 1, text: "Sitzt am Steg.".into(), gespraech: vec![austausch("Wer ist da?")], ..Default::default() };
+    o.schreibe(&wurzel(&o).join("figur.json"), &alt).unwrap();
+    o.schreibe(&wurzel(&o).join("blaetter").join("hafenfest.json"), &dort).unwrap();
+    let id = gewaehlt(&o, &a).unwrap().unwrap();
+    assert_eq!((figur(&o, &id).unwrap().unwrap(), blatt(&o, &id, &a).unwrap()), (alt, dort.clone()));
+    assert_eq!(gewaehlt(&o, &b).unwrap(), None, "andere Kampagnen beginnen ohne Figur");
+    let (neue, _) = lege_aus(&o, &profildatei());
+    waehle(&o, &a, Some(&neue)).unwrap();
+    setze_blatt(&o, &neue, &a, "Gräbt.").unwrap();
+    waehle(&o, &a, Some(&id)).unwrap();
+    assert_eq!(blatt(&o, &id, &a).unwrap(), dort);
+    // Auch nach dem Vergessen bleibt sie in ihrer Kampagne.
+    vergiss(&o, &id, &a).unwrap();
+    assert_eq!(lege(&o).0, id, "ihre neue Datei ersetzt sie an ihrer Stelle");
+    assert!(wurzel(&o).join("figur.json").exists());
+    loesche(&o, &id).unwrap();
+    assert!(!wurzel(&o).join("blaetter").join("hafenfest.json").exists() && blatt(&o, &neue, &a).unwrap().text == "Gräbt.");
+}
+
+#[test]
+fn eine_kaputte_figur_stoert_die_anderen_nicht() {
+    let (_t, o) = ordner();
+    lege(&o);
+    std::fs::write(wurzel(&o).join("figur.json"), "{").unwrap();
+    let f = figuren(&o).unwrap();
+    assert_eq!((f.alle.len(), f.unlesbar), (1, 1));
 }

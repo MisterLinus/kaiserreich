@@ -43,6 +43,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::ablage;
+use crate::aussehensfreigaben::{MENUE, ist_frei, paketdatei};
 use crate::archiv;
 use crate::artikel::Artikel;
 use crate::datenordner::{Arbeitsbereich, Datenordner};
@@ -357,7 +358,18 @@ impl Datenordner {
             };
             self.entwurf_fuer(&bereich, betrachter, &mut entwurf)?;
         }
-        self.menue_fuer_spieler(&mut entwurf);
+        // 0.6.27: Hintergründe, Designs und Bogenstile gibt die Spielleitung je
+        // Spieler frei. Hier fällt heraus, was dieser nicht bekommt.
+        let welt = self.welt_fuers_paket()?;
+        let konto = match betrachter {
+            crate::sicht::Betrachter::Spieler { konto, .. } => Some(konto.als_str()),
+            _ => None,
+        };
+        let leitung = betrachter.ist_spielleiter();
+        self.menue_fuer_spieler(&mut entwurf, &|datei| leitung || ist_frei(&welt, MENUE, datei, konto));
+        if let Some((rel, bytes)) = paketdatei(&welt, konto).filter(|_| !leitung) {
+            entwurf.dateien.insert(rel, (pruefsumme(&bytes), Quelle::Text(bytes)));
+        }
         self.menuemusik_fuer_spieler(&mut entwurf);
         // Schritt 15: Die Vorgaben für den Spieler-Assistenten reisen in
         // jeder Welt mit, die er bekommt. Fehlen sie, gilt bei ihm der
@@ -396,11 +408,12 @@ impl Datenordner {
     /// ihrer Reihenfolge und ihren Effekten, damit das Menü beim Spieler so
     /// aussieht wie bei der Spielleitung. Beim Spieler landen sie in seinem
     /// Ordner `hauptmenue/`. Ein Video reist nur, wenn die Spielleitung es
-    /// freigeschaltet hat (0.5.3); sonst reist sein Standbild (0.4.4).
-    fn menue_fuer_spieler(&self, entwurf: &mut Entwurf) {
+    /// freigeschaltet hat (0.5.3); sonst reist sein Standbild (0.4.4). Was für
+    /// diesen Spieler nicht `frei` ist, kommt gar nicht vor (0.6.27).
+    fn menue_fuer_spieler(&self, entwurf: &mut Entwurf, frei: &dyn Fn(&str) -> bool) {
         let ordner = crate::hauptmenue::MENUE_ORDNER;
         let mut mit = false;
-        let (hintergruende, liste) = self.menue_hintergruende_fuer_spieler();
+        let (hintergruende, liste) = self.menue_hintergruende_fuer_spieler(frei);
         for (name, h) in hintergruende {
             let mut dazu = vec![(name.clone(), h.clone())];
             let effekte = crate::effekte::datei_zu(&h);
@@ -430,7 +443,7 @@ impl Datenordner {
                 (pruefsumme(&bytes), Quelle::Text(bytes)),
             );
         }
-        for (video, dateien) in self.langfassungen_fuer_spieler() {
+        for (video, dateien) in self.langfassungen_fuer_spieler().into_iter().filter(|(video, _)| frei(video)) {
             let gruppe = dateien
                 .into_iter()
                 .filter_map(|(rel, pfad)| {

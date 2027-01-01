@@ -68,7 +68,7 @@
 <section aria-labelledby="eigeneregeln">
   <h3 id="eigeneregeln">Eigene Regeln dieser Kampagne</h3>
   {#if regeln.length}
-    <p class="leise">{zeilen.length} {zeilen.length === 1 ? "Zeile" : "Zeilen"} in der Leveltabelle{letztes ? `, bis Level ${letztes}` : ""}{uebrige ? `, dazu ${uebrige} weitere ${uebrige === 1 ? "Eintrag" : "Einträge"}` : ""}. Charaktere dieser Kampagne rechnen danach, alle anderen nach den Grundregeln.</p>
+    <p class="leise">{zeilen.length} {zeilen.length === 1 ? "Zeile" : "Zeilen"} in der Leveltabelle{letztes ? `, bis Level ${letztes}` : ""}{uebrige ? `, dazu ${uebrige === 1 ? "1 weiterer Eintrag" : `${uebrige} weitere Einträge`}` : ""}. Charaktere dieser Kampagne rechnen danach, alle anderen nach den Grundregeln.</p>
   {:else}
     <p class="leise">Keine. Charaktere dieser Kampagne rechnen nach den Grundregeln. Eigene Regeln, etwa eine eigene Leveltabelle, liest du aus einer Datei ein.</p>
   {/if}

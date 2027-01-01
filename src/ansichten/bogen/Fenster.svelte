@@ -2,14 +2,14 @@
   // Ein Fenster über dem Bogen (0.6.3): Überschrift, Inhalt, Knöpfe unten.
   import type { Snippet } from "svelte";
   import { dialogfokus } from "../../design/dialogfokus";
-  type Props = { titel: string; breit?: boolean; /** Fast so groß wie das Fenster der App (0.6.4). */ ganz?: boolean; /** Immer gleich hoch, damit die Knöpfe unten stehen bleiben (0.6.18). */ fest?: boolean; rechts?: Snippet; fuss?: Snippet; children: Snippet; onschliessen: () => void };
-  let { titel, breit = false, ganz = false, fest = false, rechts, fuss, children, onschliessen }: Props = $props();
+  type Props = { titel: string; breit?: boolean; /** Etwas breiter als üblich, für Ranglisten (0.6.27). */ mittel?: boolean; /** Fast so groß wie das Fenster der App (0.6.4). */ ganz?: boolean; /** Immer gleich hoch, damit die Knöpfe unten stehen bleiben (0.6.18). */ fest?: boolean; rechts?: Snippet; fuss?: Snippet; children: Snippet; onschliessen: () => void };
+  let { titel, breit = false, mittel = false, ganz = false, fest = false, rechts, fuss, children, onschliessen }: Props = $props();
   const id = $props.id();
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="hintergrund" use:dialogfokus={onschliessen} onclick={(e) => e.target === e.currentTarget && onschliessen()}>
-  <div class="fenster" class:breit class:ganz class:fest role="dialog" aria-modal="true" aria-labelledby={id}>
+  <div class="fenster" class:breit class:mittel class:ganz class:fest role="dialog" aria-modal="true" aria-labelledby={id}>
     <header>
       <h2 {id}>{titel}</h2>
       {@render rechts?.()}
@@ -40,6 +40,9 @@
     border-radius: var(--ecke-1);
     background: var(--flaeche-1);
     box-shadow: var(--schatten-2);
+  }
+  .mittel {
+    width: min(46rem, 100%);
   }
   .breit {
     width: min(62rem, 100%);

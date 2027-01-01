@@ -154,6 +154,8 @@ const AENDERND: &[&str] = &[
     "postfach_kommentar",
     // Neue Tipps ändern die Rätsel ab morgen (0.5.5).
     "raetsel_tipps_einlesen",
+    // Ebenso die Rätsel für die Tagesspiele (0.6.25).
+    "spiele_raetsel_einlesen",
 ];
 
 /// Merkt ein Senden vor: eine halbe Minute nach dieser Änderung.
@@ -393,6 +395,21 @@ pub(crate) fn bogenplaetze_setzen(
     plaetze: Vec<kaiserreich_kern::einstellungen::Bogenplatz>,
 ) -> Result<kaiserreich_kern::einstellungen::Allgemein, Fehler> {
     let neu = zustand.aendere(|e| e.allgemein.bogenplaetze = plaetze)?.allgemein;
+    melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
+    Ok(neu)
+}
+
+/// Setzt oder nimmt den Stern eines Bogens (0.6.26), nur für die Spielleitung.
+#[tauri::command]
+pub(crate) fn bogenstern_setzen(fenster: WebviewWindow, zustand: State<'_, Zustand>, bogen: String, an: bool) -> Result<kaiserreich_kern::einstellungen::Allgemein, Fehler> {
+    let neu = zustand
+        .aendere(|e| {
+            e.allgemein.bogensterne.retain(|s| *s != bogen);
+            if an {
+                e.allgemein.bogensterne.push(bogen);
+            }
+        })?
+        .allgemein;
     melde(fenster.app_handle(), "allgemein", fenster.label(), neu.clone());
     Ok(neu)
 }

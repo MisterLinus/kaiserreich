@@ -47,6 +47,7 @@ export const ABSAGEN: Record<string, string> = {
   schon_dabei: "Du hast in dieser Kampagne schon einen Platz.",
   nicht_eingeladen: "Für diese Kampagne bist du gerade nicht eingeladen.",
   weg: "Diesen Platz gibt es nicht mehr. Such dir einen anderen aus.",
+  spielt_noch: "Dein Charakter spielt noch in einer laufenden Kampagne. Herausholen kann ihn nur deine Spielleitung.",
 };
 
 type Liste = "plaetze" | "bloecke" | "fraktionen" | "kapitel" | "sitzungen" | "ereignisse" | "quests" | "ablage" | "termine" | "figuren" | "gegner";
@@ -94,6 +95,8 @@ export function wunsch(kampagnen: string[] | undefined): { kampagne: string; pla
   const [kampagne, platz = ""] = (kampagnen?.[0] ?? "").split("/");
   return kampagne ? { kampagne, platz } : null;
 }
+/** Sitzt er schon in einer Kampagne und will in eine andere, steht das an zweiter Stelle (0.6.26). */
+export const wechselwunsch = (kampagnen: string[] | undefined) => wunsch(kampagnen?.slice(1));
 
 /** Der Code zum Verschicken. Er öffnet die Kampagne nur bei Eingeladenen. */
 export const alsCode = (id: string) => `KAMPAGNE-${id}`;

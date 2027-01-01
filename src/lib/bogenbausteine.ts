@@ -30,6 +30,7 @@ export const FESTE: { id: string; titel: string; ort: Ort; leitung?: boolean }[]
   { id: "ordner", titel: "Ordner und Notizen", ort: "reiter" },
   { id: "eigenschaften", titel: "Eigenschaften und Skills", ort: "reiter" },
   { id: "besonderheiten", titel: "Besonderheiten", ort: "reiter" },
+  { id: "lebenslauf", titel: "Lebenslauf", ort: "reiter" },
   { id: "verlauf", titel: "Verlauf", ort: "reiter", leitung: true },
 ];
 /** Kacheln, die zeigen, was ohnehin am Bogen steht. */

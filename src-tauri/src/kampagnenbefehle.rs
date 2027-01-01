@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use kaiserreich_kern::Fehler;
-use kaiserreich_kern::{ablage, base64};
+use kaiserreich_kern::{ablage, base64, geschichte};
 use kaiserreich_kern::bogen::{Bogen, Bogenordner, Schreiber};
 use kaiserreich_kern::kampagne::{self, Blogsicht, Kampagne, Kampagnenordner, Sicht};
 use kaiserreich_kern::kennung::Kennung;
@@ -41,6 +41,8 @@ pub(crate) struct Kampagnenstand {
     sichten: Vec<Sicht>,
     /// Nur bei der Spielleitung: je Kampagne die Blogs, in denen etwas steht.
     blogs: BTreeMap<String, Vec<Blogsicht>>,
+    /// Ebenso: die Friedhöfe abgeschlossener Kampagnen (0.6.26).
+    friedhoefe: BTreeMap<String, kampagne::Friedhofsicht>,
     /// Nur bei der Spielleitung: je Kampagne die Vorlagen, auf die jemand wartet.
     vorlagen: BTreeMap<String, Vec<kaiserreich_kern::unterschriften::Vorlage>>,
 }
@@ -68,6 +70,10 @@ pub(crate) fn stand(zustand: &Zustand) -> Result<Kampagnenstand, Fehler> {
     }
     let boegen = kampagne::boegen(&daten)?;
     aus.blogs = aus.kampagnen.iter().map(|k| (k.id.to_string(), kampagne::blogs(k, &boegen, ""))).filter(|(_, b)| !b.is_empty()).collect();
+    if aus.kampagnen.iter().any(|k| k.abschluss.friedhof) {
+        let welt = kaiserreich_kern::spielerwelt::Weltordner::neu(&daten)?.lies()?;
+        aus.friedhoefe = aus.kampagnen.iter().filter_map(|k| Some((k.id.to_string(), geschichte::friedhof(k, &welt.akten)?))).collect();
+    }
     aus.vorlagen = aus.kampagnen.iter().map(|k| (k.id.to_string(), kaiserreich_kern::unterschriften::vorlagen(k, &boegen))).filter(|(_, v)| !v.is_empty()).collect();
     if aus.kampagnen.iter().any(|k| k.nur_voelker || k.plaetze.iter().any(|p| p.eigene_voelker || p.level_bis > 0)) {
         for b in boegen.values() {
@@ -90,6 +96,14 @@ pub(crate) fn schreibend<T>(zustand: &Zustand, tu: impl FnOnce(&Kampagnenordner,
     Ok(aus)
 }
 
+/// Ob ein Konto einen Artikel sehen darf. Ein Konto, das es nicht (mehr)
+/// gibt, sieht keinen.
+pub(crate) fn sicht_aller<'a>(zustand: &'a Zustand, daten: &kaiserreich_kern::datenordner::Datenordner) -> Result<impl Fn(&str, &str) -> bool + use<'a>, Fehler> {
+    let konten: BTreeMap<String, kaiserreich_kern::sicht::Betrachter> =
+        daten.kontenstand(crate::geraet::jetzt())?.konten.into_iter().map(|k| (k.kennung.to_string(), kaiserreich_kern::sicht::Betrachter::Spieler { konto: k.kennung, gruppen: k.gruppen })).collect();
+    Ok(move |konto: &str, artikel: &str| matches!(konto, "" | "spielleitung") || konten.get(konto).is_some_and(|wer| crate::bogenreisen::sieht(zustand, wer, artikel)))
+}
+
 /// Vergibt die Plätze, um die Spieler gebeten haben. Wahr, wenn sich etwas tat.
 /// Läuft im Hintergrund und deshalb auch, während die Spielleitung als ein
 /// Spieler schaut.
@@ -104,7 +118,8 @@ pub(crate) fn ordne(zustand: &Zustand) -> Result<bool, Fehler> {
     // Beute, deren Verteilen abbrach, kommt hier nach (0.6.23). Hakt es dabei,
     // hält das den Abgleich nicht auf.
     let beute = Regelordner::neu(&daten)?.lies().and_then(|r| kaiserreich_kern::beute::hole_nach(&daten, &r, s)).unwrap_or(false);
-    Ok(daten.ordne_plaetze(s)?.etwas() || beute)
+    let sieht = sicht_aller(zustand, &daten)?;
+    Ok(daten.ordne_plaetze(&sieht, s)?.etwas() || beute)
 }
 
 /// Bittet mit dem eigenen Bogen um einen Platz, oder gibt ihn zurück.
@@ -116,13 +131,20 @@ fn bitte(zustand: &Zustand, bogen: &str, kampagne: &str, platz: &str) -> Result<
     let fehlt = || kaputt("Diesen Charakter gibt es nicht.");
     let id = Kennung::parse(bogen).map_err(|_| fehlt())?;
     let da = ordner.lies(&id).ok().filter(|b| b.besitzer == konto.als_str()).ok_or_else(fehlt)?;
+    // Wo er sitzt. Steht dort schon ein Wechselwunsch, ist es die erste Zeile.
+    let sichten = kampagne::beigelegt(&Regelordner::neu(&daten)?.lies()?);
+    let sitzt = sichten.iter().find(|k| k.plaetze.iter().any(|p| p.mein && p.person.as_ref().is_some_and(|x| x.bogen == bogen)));
     let neu = if kampagne.is_empty() {
-        vec![]
+        match sitzt {
+            None => vec![],
+            // Nur der Wunsch geht zurück, der Platz bleibt (0.6.26).
+            Some(_) if da.kampagnen.len() > 1 => da.kampagnen[..1].to_vec(),
+            Some(k) => return Err(kaputt(&format!("Aus der Kampagne „{}“ kann dich nur deine Spielleitung herausnehmen.", k.name))),
+        }
     } else {
         if da.art == "baukasten" {
             return Err(kaputt("Der Baukasten bleibt frei von Kampagnen. Kopiere den Charakter zuerst."));
         }
-        let sichten = kampagne::beigelegt(&Regelordner::neu(&daten)?.lies()?);
         let k = sichten.iter().find(|k| k.id == kampagne).ok_or_else(|| kaputt("Zu dieser Kampagne bist du nicht eingeladen."))?;
         let p = k.plaetze.iter().find(|p| p.id == platz).ok_or_else(|| kaputt("Diesen Platz gibt es nicht (mehr)."))?;
         if p.person.is_some() || p.freigehalten {
@@ -133,10 +155,15 @@ fn bitte(zustand: &Zustand, bogen: &str, kampagne: &str, platz: &str) -> Result<
         if bittet || k.plaetze.iter().any(|p| p.mein) {
             return Err(kaputt("Du hast in dieser Kampagne schon einen Platz."));
         }
-        if sichten.iter().any(|k| k.plaetze.iter().any(|p| p.mein && p.person.as_ref().is_some_and(|x| x.bogen == bogen))) {
-            return Err(kaputt("Dieser Charakter spielt schon in einer anderen Kampagne. Kopiere ihn, wenn du ihn hier auch spielen willst."));
+        if !da.zustand.is_empty() {
+            return Err(kaputt("Dieser Charakter ist gefallen oder im Ruhestand. Kopiere ihn, wenn du ihn hier spielen willst."));
         }
-        vec![format!("{kampagne}/{platz}")]
+        let neuer = format!("{kampagne}/{platz}");
+        match sitzt {
+            None => vec![neuer],
+            Some(s) if s.stand == kampagne::BEENDET => da.kampagnen.iter().take(1).cloned().chain([neuer]).collect(),
+            Some(s) => return Err(kaputt(&format!("Dieser Charakter spielt noch in der Kampagne „{}“. Herausholen kann ihn nur deine Spielleitung.", s.name))),
+        }
     };
     if neu != da.kampagnen {
         let geraet = geraetekennung(zustand)?;
@@ -533,13 +560,48 @@ pub(crate) async fn kampagne_wegwerfen(app: AppHandle, id: String) -> Result<Str
 
 /// Setzt einen Charakter auf einen Platz oder macht ihn frei.
 #[tauri::command]
-pub(crate) async fn kampagne_platz_setzen(app: AppHandle, id: String, platz: String, bogen: Option<String>) -> Result<(), Fehler> {
+pub(crate) async fn kampagne_platz_setzen(app: AppHandle, id: String, platz: String, bogen: Option<String>, wechsel: bool) -> Result<(), Fehler> {
     aendernd(app, move |app, z| {
         let id = kennung(&id)?;
         let bogen = bogen.map(|b| Kennung::parse(&b).map_err(|_| kaputt("Diesen Charakter gibt es nicht."))).transpose()?;
-        schreibend(z, |_, d, s| d.setze_platz(&id, &platz, bogen.as_ref(), s))?;
+        schreibend(z, |_, d, s| d.setze_platz(&id, &platz, bogen.as_ref(), wechsel, &sicht_aller(z, d)?, s))?;
         crate::bogenbefehle::melde_neu(app);
         Ok(())
+    })
+    .await
+}
+
+/// Was sich an einem Charakter ändert, wenn er in diese Kampagne kommt (0.6.26).
+#[tauri::command]
+pub(crate) async fn kampagne_wechselvorschau(app: AppHandle, id: String, bogen: String) -> Result<geschichte::Wechselvorschau, Fehler> {
+    nebenher(app, move |_, z| {
+        let b = Kennung::parse(&bogen).map_err(|_| kaputt("Diesen Charakter gibt es nicht."))?;
+        geschichte::wechselvorschau(&als_spielleitung(z)?, &kennung(&id)?, &b)
+    })
+    .await
+}
+
+/// Was vor dem Abschluss noch offen ist (0.6.26).
+#[tauri::command]
+pub(crate) async fn kampagne_abschlussvorschau(app: AppHandle, id: String) -> Result<geschichte::Abschlussvorschau, Fehler> {
+    nebenher(app, move |_, z| geschichte::abschlussvorschau(&als_spielleitung(z)?, &kennung(&id)?)).await
+}
+
+/// Friert alle Bögen ein und schließt die Kampagne ab. Ein zweites Mal ändert nichts.
+#[tauri::command]
+pub(crate) async fn kampagne_abschliessen(app: AppHandle, id: String, friedhof: bool) -> Result<Kampagne, Fehler> {
+    aendernd(app, move |_, z| {
+        let id = kennung(&id)?;
+        schreibend(z, |_, d, s| geschichte::schliesse_ab(d, &id, friedhof, &sicht_aller(z, d)?, s))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn kampagne_wieder_oeffnen(app: AppHandle, id: String) -> Result<Kampagne, Fehler> {
+    aendernd(app, move |_, z| {
+        let id = kennung(&id)?;
+        schreibend(z, |_, d, s| geschichte::oeffne_wieder(d, &id, s))
     })
     .await
 }

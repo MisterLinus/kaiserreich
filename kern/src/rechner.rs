@@ -42,10 +42,13 @@
 //! danach die Abweichungen des Bogens in derselben Folge, einmal runden,
 //! Deckel, zuletzt `fest`. Ein übernommener Wert gilt statt alldem.
 
+#[path = "wunsch.rs"]
+pub mod wunsch;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::bogen::{Abweichung, Aufstieg, Bogen, Formel, Gegenstand, Punkte, Wahl, Wurf};
 use crate::bruch::Bruch;
@@ -54,13 +57,17 @@ use crate::regelwerk::{Eintrag, Glied, Regelschutz, Regelwerk, Wirkung};
 /// Kennungen, die eine Formel nennen darf, ohne dass es einen Eintrag gibt.
 /// Der Wert, mit dem waffenlose Angriffe treffen.
 pub const OHNE_WAFFE: &str = "at";
+/// Unter dieser Kennung steht der tägliche Wurf (0.6.26) in den freien Einträgen.
+pub const TAEGLICH: &str = "taeglich";
 pub const EIGENE: [&str; 2] = ["level", "level_seit"];
+const TAEGLICHES_ZIEL: &str = "taeglich:grundwert";
 const ARTEN: [&str; 10] = ["plus", "mal", "setzt", "mindestens", "fest", "formel", "statt", "vorteil", "nachteil", "hat"];
 /// Mehr Vorteil als doppelter gibt es nicht.
 const HOECHSTER_VORTEIL: i64 = 2;
 
 /// Ein Bestandteil einer Zahl.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Teil {
     /// Was es ist, etwa „0,5 × Kraft 13“ oder „fester Wert“.
     pub text: String,
@@ -70,7 +77,8 @@ pub struct Teil {
     pub zahl: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Rechenwert {
     pub id: String,
     pub name: String,
@@ -87,7 +95,8 @@ pub struct Rechenwert {
     pub vorteil: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Probenwert {
     pub id: String,
     pub name: String,
@@ -103,7 +112,8 @@ pub struct Probenwert {
 }
 
 /// Ein Vorrat an Punkten zum Verteilen.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Budget {
     pub id: String,
     pub name: String,
@@ -129,7 +139,8 @@ pub struct Gruppengrenze {
     pub hoechstens: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Merkmal {
     pub name: String,
     pub quellen: Vec<String>,
@@ -190,9 +201,22 @@ pub struct Rechnung {
     pub gebracht: Vec<(String, String)>,
     /// Fremde Kampfkünste, die gerade noch wählbar sind (0.6.21).
     pub fremde: Vec<String>,
+    /// Ein Bonus, der jeden Tag neu auf einen ausgewürfelten Grundwert fällt (0.6.26).
+    pub taeglich: Option<Tageswurf>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// Was der tägliche Wurf bringt. `ziele` steht in der Reihenfolge des Würfels.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Tageswurf {
+    /// Kennung des Eintrags, der ihn mitbringt.
+    pub von: String,
+    pub name: String,
+    pub wert: i64,
+    pub ziele: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Rechenschutz {
     pub art: String,
     pub name: String,
@@ -632,7 +656,14 @@ impl<'a> Lauf<'a> {
         let von_dingen = b.gegenstaende.iter().filter(|g| g.angelegt).flat_map(|g| g.wirkung.iter().map(move |a| (a, g.name.as_str(), false)));
         let stufen = move |form: bool| b.seiten.iter().filter(move |x| (x.art == "form") == form).flat_map(|x| &x.stufen).filter(|x| x.geschafft).flat_map(move |x| x.wirkung.iter().map(move |a| (a, x.titel.as_str(), form)));
         let von_begleitern = b.begleiter.iter().filter(|x| !x.ruht).flat_map(|x| x.wirkung.iter().map(move |a| (a, x.name.as_str(), false)));
-        b.abweichungen.iter().map(|a| (a, "", false)).chain(von_dingen).chain(stufen(false)).chain(von_begleitern).chain(stufen(true)).filter(|(a, ..)| !a.ruht)
+        b.abweichungen.iter().map(|a| (a, "", false)).chain(von_dingen).chain(stufen(false)).chain(von_begleitern).chain(stufen(true)).filter(|(a, ..)| !a.ruht && (a.id != TAEGLICH || self.taeglich().is_some()))
+    }
+
+    /// Der tägliche Wurf (0.6.26), wenn er ihn hat. Der Würfel hat eine Seite je Grundwert.
+    fn taeglich(&self) -> Option<Tageswurf> {
+        let a = self.wirkungen.iter().find(|a| a.w.ziel == TAEGLICHES_ZIEL && a.ab <= self.level)?;
+        let ziele = self.r.liste("grundwert").map(|e| e.id.clone()).collect();
+        Some(Tageswurf { von: a.von.into(), name: self.name(a.von), wert: a.w.wert.gerundet(), ziele })
     }
 
     /// Die Form, in der er gerade ist. Aus mehreren Kacheln können es mehrere sein.
@@ -1642,6 +1673,13 @@ pub fn rechne(r: &Regelwerk, b: &Bogen) -> Rechnung {
 
 fn rechne_roh(r: &Regelwerk, b: &Bogen) -> Rechnung {
     let l = Lauf::neu(r, b);
+    // Der tägliche Wurf hebt alles, nur nicht, wie viel Leben und Mana jemand hat (0.6.26).
+    let ohne_wurf = b.abweichungen.iter().any(|a| a.id == TAEGLICH).then(|| {
+        let mut ohne = b.clone();
+        ohne.abweichungen.retain(|a| a.id != TAEGLICH);
+        ohne
+    });
+    let ruhig = ohne_wurf.as_ref().map(|o| Lauf::neu(r, o));
     let mut werte = Vec::new();
     for g in r.liste("grundwert") {
         werte.push(l.schliesse_ab(g, &g.id, l.grundwert(&g.id, l.level, true), false));
@@ -1649,7 +1687,7 @@ fn rechne_roh(r: &Regelwerk, b: &Bogen) -> Rechnung {
     werte.extend(r.liste("wert").filter(|e| e.id != "waffenangriff").filter_map(|e| l.wert(&e.id)).filter(|w| !w.teile.is_empty()));
     werte.extend(b.gegenstaende.iter().filter(|g| g.art == "waffe" || l.index.get(g.vorlage.as_str()).is_some_and(|e| e.liste == "waffe")).filter_map(|g| l.waffe(g)));
     for v in r.liste("vorrat") {
-        let Some(w) = l.vorrat(v) else { continue };
+        let Some(w) = ruhig.as_ref().unwrap_or(&l).vorrat(v) else { continue };
         if let Some(p) = l.wert(&format!("regeneration_{}", v.id)).filter(|p| !p.teile.is_empty()) {
             let id = format!("schlaf:{}", v.id);
             let alt = l.uebernommen(&id);
@@ -1711,6 +1749,7 @@ fn rechne_roh(r: &Regelwerk, b: &Bogen) -> Rechnung {
         grenzen: l.grenzen(),
         gebracht: l.gebracht.iter().filter(|(.., ab)| *ab <= l.level).map(|(e, von, _)| (e.id.clone(), von.name.clone())).collect(),
         fremde,
+        taeglich: l.taeglich(),
         werte,
         proben: r.liste("probe").map(|p| l.probe(p)).collect(),
         budgets,
@@ -1735,6 +1774,7 @@ pub fn pruefe_wirkung(r: &Regelwerk, w: &Wirkung) -> Result<(), String> {
         None => matches!(liste(&w.ziel), Some("grundwert" | "wert" | "vorrat" | "probe")) || liste(&w.ziel) == Some("zahl") && w.ziel.ends_with("_je_level"),
         Some(("gruppe", g)) => r.eintraege.iter().any(|e| matches!(e.liste.as_str(), "wert" | "probe") && e.gruppe == g),
         Some(("deckel", "wahl:grundwert")) => true,
+        Some(("taeglich", "grundwert")) => w.art == "plus" && wuerfelseiten(&w.je) == Some(r.liste("grundwert").count() as i64),
         Some(("deckel", id)) => matches!(liste(id), Some("grundwert" | "wert")),
         Some(("punkte", id)) => liste(id) == Some("probengruppe"),
         Some(("bonus", id)) => liste(id) == Some("vorrat"),
@@ -1757,6 +1797,9 @@ pub fn pruefe_wirkung(r: &Regelwerk, w: &Wirkung) -> Result<(), String> {
     if let Some(id) = w.ziel.strip_prefix("aktionsart:") {
         let gut = |a: &str| crate::kampf::AKTIONSARTEN.contains(&a);
         return if w.art == "statt" && gut(&w.je) { Ok(()) } else { Err(format!("Für „{id}“ fehlt die neue Aktionsart.")) };
+    }
+    if w.ziel == TAEGLICHES_ZIEL {
+        return Ok(());
     }
     if !w.je.is_empty() && !EIGENE.contains(&w.je.as_str()) && !matches!(liste(&w.je), Some("grundwert" | "wert")) {
         return Err(format!("„{}“ lässt sich nicht malnehmen.", w.je));

@@ -7,6 +7,7 @@
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
+  import Zeichen from "../design/Zeichen.svelte";
   import { klassenname, wahlwort } from "../lib/bogen";
   import { bogenansicht as wie, setzeBogenansicht } from "../lib/bogenansicht.svelte";
   import { bogenliste as alle, SPIELLEITUNG } from "../lib/bogenliste.svelte";
@@ -161,7 +162,10 @@
                   <Knopf art="gefahr" disabled={arbeitet} onclick={() => wirfWeg(k)}>Ja</Knopf>
                   <Knopf art="still" onclick={() => (fragt = null)}>Nein</Knopf>
                 {:else}
-                  <Knopf art="still" aria-pressed={!wie.versteckt.includes(k.id)} title="Zeigt den Charakter links in der Leiste oder nimmt ihn dort weg" aria-label={`${k.name || "Ohne Namen"} in der Leiste zeigen`} onclick={() => schalteLeiste(k.id)}>{wie.versteckt.includes(k.id) ? "Nicht in der Leiste" : "In der Leiste"}</Knopf>
+                  {#if z.darfRegeln}
+                    {@const stern = z.bogensterne.includes(k.id)}
+                    <Knopf art="still" aria-pressed={stern} title={stern ? "Steht oben in der Leiste. Ein Klick nimmt den Stern weg." : "Mit Stern steht der Bogen oben in der Leiste, auf allen deinen PCs."} aria-label={`Stern für ${k.name || "Ohne Namen"}`} onclick={() => z.setzeBogenstern(k.id, !stern)}><span class="stern" class:an={stern}><Zeichen name="stern" /></span></Knopf>
+                  {:else}<Knopf art="still" aria-pressed={!wie.versteckt.includes(k.id)} title="Zeigt den Charakter links in der Leiste oder nimmt ihn dort weg" aria-label={`${k.name || "Ohne Namen"} in der Leiste zeigen`} onclick={() => schalteLeiste(k.id)}>{wie.versteckt.includes(k.id) ? "Nicht in der Leiste" : "In der Leiste"}</Knopf>{/if}
                   <Knopf art="still" disabled={arbeitet} aria-label={`${k.name || "Ohne Namen"} kopieren`} onclick={() => kopiere(k)}>Kopieren</Knopf>
                   <Knopf art="still" aria-label={`${k.name || "Ohne Namen"} in den Papierkorb`} onclick={() => (fragt = k.id)}>Papierkorb</Knopf>
                 {/if}
@@ -183,6 +187,13 @@
     padding: var(--abstand-5);
     border-radius: var(--ecke-2);
     background: var(--bogen-grundbild) center top / 900px auto var(--bogen-grund);
+  }
+  .stern {
+    display: inline-flex;
+    color: var(--bogen-messing);
+  }
+  .stern.an :global(svg) {
+    fill: currentColor;
   }
   .platz {
     flex: 1;

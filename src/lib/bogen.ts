@@ -222,7 +222,7 @@ export const SCHUTZ = [
 
 // ---------- Verlauf ----------
 
-const LISTEN: Record<string, string> = { wahl: "Auswahl", grundwerte: "Grundwert", proben: "Probe", aufstiege: "Level", gegenstaende: "Ausrüstung", abweichungen: "Freier Eintrag", seiten: "Text", mappen: "Ordner", wurfbuch: "Wurf", schutz: "Schutz", pruefliste: "Zu klären", faehigkeiten: "Fähigkeit", vorraete: "Vorrat", beute: "Beute", verbraucht: "Eingesetzt", uebernommen: "Übernommener Wert", bausteine: "Baustein", begleiter: "Begleiter", ausgeschaltet: "Ausgeschaltet" };
+const LISTEN: Record<string, string> = { wahl: "Auswahl", grundwerte: "Grundwert", proben: "Probe", aufstiege: "Level", gegenstaende: "Ausrüstung", abweichungen: "Freier Eintrag", seiten: "Text", mappen: "Ordner", wurfbuch: "Wurf", schutz: "Schutz", pruefliste: "Zu klären", faehigkeiten: "Fähigkeit", vorraete: "Vorrat", beute: "Beute", verbraucht: "Eingesetzt", uebernommen: "Übernommener Wert", bausteine: "Baustein", begleiter: "Begleiter", ausgeschaltet: "Ausgeschaltet", lebenslauf: "Lebenslauf", anhaenge: "PDF" };
 const FELDER: Record<string, string> = { name: "Name", titel: "Titel", bild: "Bild", stil: "Stil", art: "Ablage", besitzer: "Besitzer", anordnung: "Anordnung" };
 const ARTEN: Record<string, string> = { volk: "Volk", klasse: "Klasse", unterklasse: "Unterklasse", herkunft: "Herkunft", eigenschaft: "Eigenschaft", skill: "Skill", geuebt: "Geübte Waffe", nebenklasse: "Nebenklasse", nebenunterklasse: "Nebenklasse", kampfkunst: "Kampfkunst", element: "Element" };
 const VORRATNAMEN: Record<string, string> = { "kampf:schild": "Schildpunkte", "kampf:zaehler": "Zähler für Parade und Ausweichen" };

@@ -8,8 +8,11 @@
 use image::{DynamicImage, Rgb, RgbImage, Rgba, RgbaImage, imageops};
 use kaiserreich_kern::Fehler;
 use kaiserreich_kern::kampagne::STUECK;
+use kaiserreich_kern::spielerwelt::Oeffnung;
 
 const STEINHOEHE: u32 = 1100;
+/// Größer als 200 Punkte steht ein Rahmen nirgends, auch auf scharfen Bildschirmen reicht das.
+const RAHMENHOEHE: u32 = 640;
 
 /// Wie viel Magenta in einer Farbe steckt.
 fn magenta(p: &Rgba<u8>) -> i32 {
@@ -70,15 +73,98 @@ fn lies(roh: &[u8]) -> Result<DynamicImage, Fehler> {
 pub(crate) fn stein(roh: &[u8]) -> Result<Vec<u8>, Fehler> {
     let mut bild = lies(roh)?.to_rgba8();
     stelle_frei(&mut bild);
-    if bild.height() > STEINHOEHE {
-        let breite = (bild.width() * STEINHOEHE / bild.height()).max(1);
+    mit_deckung(bild, STEINHOEHE)
+}
+
+/// Ein Rahmen fürs Profilbild (0.6.27), ebenso mit seiner Deckung darunter,
+/// und die Öffnung, in der das Bild sitzt.
+pub(crate) fn rahmen(roh: &[u8]) -> Result<(Vec<u8>, Oeffnung), Fehler> {
+    let mut bild = lies(roh)?.to_rgba8();
+    stelle_frei(&mut bild);
+    let o = oeffnung(&bild).ok_or_else(|| Fehler::Feedback("Darin findet die App keine runde Öffnung. Innen und außen muss der Rahmen durchsichtig oder einfarbig magenta sein.".into()))?;
+    Ok((mit_deckung(bild, RAHMENHOEHE)?, o))
+}
+
+/// Misst den Kreis in der Mitte. Was vom Rahmen hineinragt, etwa eine Spitze,
+/// zählt nicht mit.
+fn oeffnung(bild: &RgbaImage) -> Option<Oeffnung> {
+    let (b, h) = (f64::from(bild.width()), f64::from(bild.height()));
+    let (mut x, mut y) = (b / 2.0, h / 2.0);
+    let mut r = 0.0;
+    for _ in 0..6 {
+        // Von der Mitte in alle Richtungen bis zum Rahmen.
+        let mut rand = vec![];
+        for i in 0..720 {
+            let w = f64::from(i) * std::f64::consts::PI / 360.0;
+            let (dx, dy) = (w.cos(), w.sin());
+            let mut weit = 0.0;
+            loop {
+                let (px, py) = (x + dx * weit, y + dy * weit);
+                if px < 0.0 || py < 0.0 || px >= b || py >= h {
+                    break;
+                }
+                if bild.get_pixel(px as u32, py as u32).0[3] >= 128 {
+                    rand.push((px, py, weit));
+                    break;
+                }
+                weit += 0.5;
+            }
+        }
+        // Fast rundherum muss ein Ring stehen, und zwar mit Abstand.
+        if rand.len() < 680 {
+            return None;
+        }
+        let mut weiten: Vec<f64> = rand.iter().map(|p| p.2).collect();
+        weiten.sort_by(f64::total_cmp);
+        let mitte = weiten[weiten.len() / 2];
+        if mitte < b * 0.1 {
+            return None;
+        }
+        // Ein Kreis durch alles, was ungefähr auf dieser Weite liegt.
+        let spanne = if r == 0.0 { 0.2 } else { 0.03 };
+        let nah: Vec<(f64, f64)> = rand.iter().filter(|p| (p.2 - mitte).abs() < mitte * spanne).map(|p| (p.0 - x, p.1 - y)).collect();
+        if nah.len() < 240 {
+            return None;
+        }
+        let (dx, dy, neu) = kreis(&nah)?;
+        (x, y, r) = (x + dx, y + dy, neu);
+    }
+    let t = |w: f64| (w / b * 1000.0).round().max(0.0) as u32;
+    let o = Oeffnung { x: t(x), y: t(y), weite: t(r * 2.0) };
+    (200..=1000).contains(&o.weite).then_some(o)
+}
+
+/// Mittelpunkt und Radius des Kreises, der am besten durch diese Punkte geht.
+fn kreis(punkte: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
+    let n = punkte.len() as f64;
+    let (mx, my) = (punkte.iter().map(|p| p.0).sum::<f64>() / n, punkte.iter().map(|p| p.1).sum::<f64>() / n);
+    let (mut uu, mut vv, mut uv, mut u3, mut v3) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (px, py) in punkte {
+        let (u, v) = (px - mx, py - my);
+        uu += u * u;
+        vv += v * v;
+        uv += u * v;
+        u3 += u * (u * u + v * v);
+        v3 += v * (u * u + v * v);
+    }
+    let nenner = 2.0 * (uu * vv - uv * uv);
+    if nenner.abs() < 1e-6 {
+        return None;
+    }
+    let (u, v) = ((u3 * vv - v3 * uv) / nenner, (v3 * uu - u3 * uv) / nenner);
+    Some((mx + u, my + v, (u * u + v * v + (uu + vv) / n).sqrt()))
+}
+
+fn mit_deckung(mut bild: RgbaImage, hoehe: u32) -> Result<Vec<u8>, Fehler> {
+    if bild.height() > hoehe {
+        let breite = (bild.width() * hoehe / bild.height()).max(1);
         // Durchsichtiges ist schwarz. Verkleinert würde daraus ein dunkler Saum,
         // wenn die Farben nicht mit ihrer Deckung zählten.
         for p in bild.pixels_mut() {
             let a = f32::from(p.0[3]) / 255.0;
             p.0[..3].iter_mut().for_each(|f| *f = (f32::from(*f) * a) as u8);
         }
-        bild = imageops::resize(&bild, breite, STEINHOEHE, imageops::FilterType::Triangle);
+        bild = imageops::resize(&bild, breite, hoehe, imageops::FilterType::Triangle);
         for p in bild.pixels_mut().filter(|p| p.0[3] > 0) {
             let a = f32::from(p.0[3]) / 255.0;
             p.0[..3].iter_mut().for_each(|f| *f = (f32::from(*f) / a).min(255.0) as u8);
@@ -152,6 +238,23 @@ mod tests {
         let voll = RgbaImage::from_pixel(60, 90, Rgba([90, 90, 90, 255]));
         let d = image::load_from_memory(&stein(&png(&voll)).unwrap()).unwrap().to_rgb8();
         assert!(d.get_pixel(5, 130).0[0] > 245);
+    }
+
+    /// R2: Die Öffnung sitzt nicht immer in der Mitte, und Zierrat ragt hinein.
+    #[test]
+    fn ein_rahmen_wird_ausgemessen() {
+        let ring = |x: u32, y: u32| {
+            let d = ((f64::from(x) - 300.0).powi(2) + (f64::from(y) - 330.0).powi(2)).sqrt();
+            let spitze = (290..310).contains(&x) && (100..190).contains(&y);
+            if (200.0..240.0).contains(&d) || spitze { Rgba([40, 90, 50, 255]) } else { Rgba([255, 0, 255, 255]) }
+        };
+        let (j, o) = rahmen(&png(&RgbaImage::from_fn(600, 600, ring))).unwrap();
+        assert!(o.x.abs_diff(500) <= 3 && o.y.abs_diff(550) <= 3 && o.weite.abs_diff(667) <= 6, "{o:?}");
+        let d = image::load_from_memory(&j).unwrap().to_rgb8();
+        assert_eq!(d.dimensions(), (600, 1200));
+        assert!(d.get_pixel(300, 330 + 600).0[0] < 10, "innen durchsichtig");
+        assert!(rahmen(&png(&RgbaImage::from_pixel(200, 200, Rgba([9, 9, 9, 255])))).is_err(), "ohne Öffnung");
+        assert!(rahmen(&png(&RgbaImage::from_pixel(200, 200, Rgba([255, 0, 255, 255])))).is_err(), "ohne Ring");
     }
 
     #[test]

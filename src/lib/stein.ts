@@ -8,6 +8,7 @@ export interface Stein {
 const SPALTEN = 12;
 const ZEILEN = 18;
 const fertig = new Map<string, Promise<Stein | null>>();
+const rahmen = new Map<string, Promise<Stein | null>>();
 
 /** Rechnet die untere Hälfte als Deckung in die obere. */
 export function verrechne(oben: Uint8ClampedArray, unten: Uint8ClampedArray): void {
@@ -56,11 +57,15 @@ async function rechne(quelle: string): Promise<Stein | null> {
   return { src: flaeche.toDataURL("image/png"), hell: helligkeit(oben.data, b, h) };
 }
 
-export function freigestellt(quelle: string): Promise<Stein | null> {
+/** Rahmen um Profilbilder (0.6.27) sind klein. In einer Rangliste stehen viele zugleich. */
+export const freierRahmen = (quelle: string) => hole(rahmen, 40, quelle);
+/** Höchstens ein paar Steine gleichzeitig im Speicher. */
+export const freigestellt = (quelle: string) => hole(fertig, 12, quelle);
+
+function hole(fertig: Map<string, Promise<Stein | null>>, hoechstens: number, quelle: string): Promise<Stein | null> {
   let da = fertig.get(quelle);
   if (!da) {
-    // Höchstens ein paar Steine gleichzeitig im Speicher.
-    if (fertig.size > 12) fertig.delete(fertig.keys().next().value!);
+    if (fertig.size > hoechstens) fertig.delete(fertig.keys().next().value!);
     fertig.set(quelle, (da = rechne(quelle).catch(() => null)));
   }
   return da;

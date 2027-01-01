@@ -47,15 +47,18 @@ fn richte_ein(a: &Aufbau) -> (String, String, std::path::PathBuf) {
 fn eine_frage_liest_nur_ihre_kampagne_und_steht_im_kostenbuch() {
     for a in beide() {
         let (hier, dort, pfad) = richte_ein(&a);
-        assert!(frage(&a.zustand, &a.t, &Nachgestellt::neu(), &hier, "Was gibt es?", None).is_err(), "noch keine Figur");
+        assert!(frage(&a.zustand, &a.t, &Nachgestellt::neu(), &hier, "gibtesnicht", "Was gibt es?", None).is_err(), "noch keine Figur");
         let s = lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap();
-        assert_eq!((s.blatt.text.as_str(), s.figur.unwrap().bilder.len()), ("Sitzt am Steg.", 1));
+        let figur = s.figur.unwrap();
+        assert_eq!((s.blatt.text.as_str(), figur.bilder.len(), s.auswahl.len()), ("Sitzt am Steg.", 1, 1));
+        assert_eq!(s.auswahl[0].kampagnen, ["Hafenfest"]);
+        let id = figur.id.to_string();
         assert_eq!(stand(&a.zustand, &a.t, &dort).unwrap().blatt.text, "", "das Blatt gilt nur hier");
         let welt = a.zustand.datenordner().unwrap();
         let vorher = std::fs::read_dir(welt.wurzel.join("kampagnen")).map(|d| d.count()).ok();
 
         let claude = Nachgestellt::mit_antworten(vec![antwort(r#"{"antwort":"Es stürmt.","lage":"sturm","belegt":true}"#)]);
-        let (s, _) = frage(&a.zustand, &a.t, &claude, &hier, " Was gibt es? ", None).unwrap();
+        let (s, _) = frage(&a.zustand, &a.t, &claude, &hier, &id, " Was gibt es? ", None).unwrap();
         let da = &s.blatt.gespraech[0];
         assert_eq!((da.frage.as_str(), da.antwort.as_str(), da.lage.as_str(), da.wiki), ("Was gibt es?", "Es stürmt.", "sturm", false));
         assert_eq!((s.im_monat, a.t.kostenbuch().uebersicht_jetzt().unwrap().verbraucht), (da.kosten, da.kosten), "O4: zählt in die Monatsgrenze");
@@ -71,9 +74,9 @@ fn eine_frage_liest_nur_ihre_kampagne_und_steht_im_kostenbuch() {
 fn ins_wiki_sieht_sie_nur_auf_wunsch() {
     for a in beide() {
         let (hier, _, pfad) = richte_ein(&a);
-        lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap();
+        let id = lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap().figur.unwrap().id.to_string();
         let claude = Nachgestellt::mit_antworten(vec![antwort(r#"{"antwort":"Seit 1190.","lage":"fertig","belegt":true}"#)]);
-        let (s, _) = frage(&a.zustand, &a.t, &claude, &hier, &format!("Schau ins Wiki: Was ist mit der Mühle {WORT}?"), Some(a.bereich.als_str())).unwrap();
+        let (s, _) = frage(&a.zustand, &a.t, &claude, &hier, &id, &format!("Schau ins Wiki: Was ist mit der Mühle {WORT}?"), Some(a.bereich.als_str())).unwrap();
         assert!(s.blatt.gespraech[0].wiki);
         let auftrag = &claude.erhalten.lock().unwrap()[0];
         assert!(auftrag.material.iter().any(|m| m.kennung == MUEHLE && m.absaetze[0].text.contains("1190")));
@@ -84,14 +87,14 @@ fn ins_wiki_sieht_sie_nur_auf_wunsch() {
 fn die_grenzen_gelten_auch_hier() {
     for a in beide() {
         let (hier, _, pfad) = richte_ein(&a);
-        lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap();
+        let id = lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap().figur.unwrap().id.to_string();
         a.t.kostenbuch().setze_limits(Limits { monat: 10, auftrag: 10 }).unwrap();
         let claude = Nachgestellt::neu();
-        assert!(frage(&a.zustand, &a.t, &claude, &hier, "Was gibt es?", None).is_err());
+        assert!(frage(&a.zustand, &a.t, &claude, &hier, &id, "Was gibt es?", None).is_err());
         assert_eq!(claude.gesendet.load(Ordering::SeqCst), 0, "nichts ging hinaus");
         assert!(stand(&a.zustand, &a.t, &hier).unwrap().blatt.gespraech.is_empty());
         let platz = a.zustand.ki.beginne_gespraech().unwrap();
-        assert!(frage(&a.zustand, &a.t, &claude, &hier, "Und jetzt?", None).unwrap_err().to_string().contains("letzte Frage"));
+        assert!(frage(&a.zustand, &a.t, &claude, &hier, &id, "Und jetzt?", None).unwrap_err().to_string().contains("letzte Frage"));
         drop(platz);
     }
 }
@@ -101,11 +104,27 @@ fn die_grenzen_gelten_auch_hier() {
 fn ausser_der_spielleitung_kommt_niemand_heran() {
     for a in beide() {
         let (hier, _, pfad) = richte_ein(&a);
-        lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap();
+        let id = lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap().figur.unwrap().id.to_string();
         *sperre(&a.zustand.betrachter) = Betrachter::Zuschauer;
         assert!(stand(&a.zustand, &a.t, &hier).is_err());
         assert!(lies_ein(&a.zustand, &a.t, &hier, &pfad).is_err());
-        assert!(frage(&a.zustand, &a.t, &Nachgestellt::neu(), &hier, "Was gibt es?", None).is_err());
-        assert!(aendere(&a.zustand, &a.t, &hier, gespraech::vergiss).is_err());
+        assert!(frage(&a.zustand, &a.t, &Nachgestellt::neu(), &hier, &id, "Was gibt es?", None).is_err());
+        assert!(aendere(&a.zustand, &a.t, &hier, |o, k| gespraech::waehle(o, k, None)).is_err());
+    }
+}
+
+/// F7: Erst wenn die betroffenen Kampagnen genannt sind, geht sie.
+#[test]
+fn geloescht_wird_erst_wenn_die_kampagnen_genannt_sind() {
+    for a in beide() {
+        let (hier, dort, pfad) = richte_ein(&a);
+        let id = lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap().figur.unwrap().id;
+        aendere(&a.zustand, &a.t, &dort, |o, k| gespraech::waehle(o, k, Some(&id))).unwrap();
+        let weg = |genannt: &[&str]| loesche(&a.zustand, &a.t, &hier, id.als_str(), genannt.iter().map(|s| s.to_string()).collect());
+        let grund = weg(&["Hafenfest"]).unwrap_err().to_string();
+        assert!(grund.contains("Hafenfest, Leuchtturm"), "{grund}");
+        assert!(weg(&[]).is_err());
+        let s = weg(&["Leuchtturm", "Hafenfest"]).unwrap();
+        assert!(s.figur.is_none() && s.auswahl.is_empty() && s.blatt.text.is_empty());
     }
 }

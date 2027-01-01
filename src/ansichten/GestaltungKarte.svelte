@@ -1,7 +1,7 @@
 <script lang="ts">
   // Das Gestaltungsmenü (0.4.5): wie sich die App liest, wie viel Bild sie
-  // zeigt und wie viel sich bewegt. Jede Änderung gilt sofort überall, die
-  // Vorschau zeigt nur die betroffenen Stellen nebeneinander.
+  // zeigt und wie viel sich bewegt. Jede Änderung gilt sofort überall. Die
+  // Vorschau dazu steht seit 0.6.27 in der „Designkarte“.
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Karte from "../design/Karte.svelte";
@@ -13,7 +13,7 @@
   import { farbeAnStelle, lesbarerTon, type Rgb } from "../lib/farben";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  let { teil }: { teil: "vorschau" | "lesen" | "grafik" | "bewegung" } = $props();
+  let { teil }: { teil: "lesen" | "grafik" | "bewegung" } = $props();
   const z = holeZustand();
   const a = $derived(z.aussehen?.aussehen);
   const g = $derived<Gestaltung>(a?.gestaltung ?? {});
@@ -95,18 +95,6 @@
 
 {#if !a}
   <Karte titel="Gestaltung"><p class="leise">Das Aussehen ließ sich nicht laden.</p></Karte>
-{:else if teil === "vorschau"}
-  <Karte gross titel="Vorschau">
-    <div class="vorschau foliant-farben">
-      <div class="seitenleiste leistengemalt"><strong>Lebewesen</strong><span>Völker</span><span class="leise">Welt</span></div>
-      <div class="artikel">
-        <div class="titelschrift gross">Burg Beispielstein</div>
-        <p class="textprobe">Die Burg steht seit dem Jahr 1012 über dem Mustertal. Von ihren Zinnen sieht man bei klarem Wetter bis zum Meer.</p>
-        <p class="leise klein">Ein Erklärtext, klein und zurückhaltend.</p>
-        <div><Knopf art="holz">Bearbeiten</Knopf></div>
-      </div>
-    </div>
-  </Karte>
 {:else if teil === "lesen"}
   <Karte titel="Lesen">
     <span class="grund foliant-farben" bind:this={grund} aria-hidden="true"></span>
@@ -159,34 +147,6 @@
 {/if}
 
 <style>
-  .vorschau {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
-    overflow: hidden;
-    border: var(--rahmen) solid var(--rand);
-    border-radius: var(--ecke-1);
-  }
-  .seitenleiste {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-2);
-    padding: var(--abstand-3);
-    background: var(--leistengrund);
-  }
-  .artikel {
-    display: flex;
-    flex-direction: column;
-    gap: var(--abstand-2);
-    padding: var(--abstand-3);
-  }
-  .gross {
-    color: var(--akzent-text);
-    font-size: var(--text-gross);
-  }
-  .textprobe {
-    max-width: var(--textbreite);
-    line-height: calc(1.7 * var(--zeilenfaktor));
-  }
   .grund {
     position: absolute;
     width: 0;

@@ -13,8 +13,7 @@
   import { artikelseite } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
-  import { profilseite } from "../lib/seiten";
-  import { spielerwelt as welt } from "../lib/spielerwelt.svelte";
+  import Andere from "./spiele/Andere.svelte";
   let { bereich, tag, r, andere = null, ohneServer = false, ontipp }: {
     bereich: string;
     tag: string;
@@ -64,8 +63,6 @@
     if (e.ctrlKey || e.button === 1) z.flaeche.oeffne(seite);
     else z.flaeche.zeige(seite);
   }
-  // Von „Die anderen heute“ geht es zum Profil, sobald man es sehen darf (0.6.13).
-  $effect(() => (z.darfPenPaper && andere?.length ? welt.oeffne() : undefined));
 </script>
 
 <section aria-labelledby={`${uid}-titel`}>
@@ -155,16 +152,7 @@
   {/if}
 
   {#if r.lage === "geloest" || r.lage === "verloren"}
-    <h3>Die anderen heute</h3>
-    {#if andere?.length}
-      <ul class="andere" aria-label="Ergebnisse der anderen">
-        {#each andere as m, i (i)}
-          <li>{#if m.konto && welt.von(m.konto)}<button type="button" class="profil" title="Zum Profil" onclick={() => z.flaeche.zeige(profilseite(m.konto!))}>{m.name}</button>{:else}<span>{m.name}</span>{/if}<span class:treffer={m.geloest}>{m.geloest ? `✓ in ${m.versuche} ${m.versuche === 1 ? "Versuch" : "Versuchen"}` : "✗ nicht gelöst"}</span></li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="leise klein">{andere ? "Noch hat es niemand sonst beendet." : ohneServer ? "Die Ergebnisse der anderen kommen, sobald der Server erreichbar ist." : "Lädt …"}</p>
-    {/if}
+    <Andere {andere} {ohneServer} wort={(m) => (m.geloest ? `✓ in ${m.versuche} ${m.versuche === 1 ? "Versuch" : "Versuchen"}` : "✗ nicht gelöst")} />
   {/if}
 
   {#if r.statistik.gespielt > 0}
@@ -232,18 +220,10 @@
   h3 {
     font-size: var(--text-normal);
   }
-  .andere,
   .verteilung {
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .andere li {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--abstand-3);
-    padding: var(--abstand-1) 0;
-    border-bottom: var(--rahmen) solid var(--rand);
   }
   .zahlen {
     display: grid;
@@ -389,9 +369,6 @@
     font-weight: 600;
   }
   .gleich,
-  .treffer {
-    color: var(--erfolg);
-  }
   .tipps dl > .gleich {
     border-color: var(--erfolg);
   }
@@ -410,15 +387,6 @@
     color: var(--akzent-text);
     font: inherit;
     font-weight: 600;
-    text-decoration: underline;
-    cursor: pointer;
-  }
-  .profil {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
     text-decoration: underline;
     cursor: pointer;
   }

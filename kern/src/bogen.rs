@@ -55,7 +55,7 @@ pub const HOECHSTENS_ERSETZT: usize = 100;
 /// So viele erledigte merkt er sich, ohne ihren Inhalt.
 const HOECHSTENS_ERLEDIGT: usize = 300;
 /// Listen, deren Zeilen eine `id` brauchen.
-const ZEILENLISTEN: [&str; 83] =
+const ZEILENLISTEN: [&str; 88] =
     ["wahl", "grundwerte", "proben", "aufstiege", "faehigkeiten", "gegenstaende", "abweichungen", "uebernommen", "vorraete", "verbraucht", "seiten", "formeln", "kampagnenwerte", "stufen", "wirkung", "freigaben", "leitung", "mappen", "wurfbuch", "schutz", "pruefliste", "bausteine", "zeilen", "begleiter", "tabelle",
      // Kampagnen (0.6.8)
      "eingeladen", "plaetze", "bloecke", "voelker", "fraktionen", "charaktere", "ziele", "sympathien", "spruenge", "absagen",
@@ -78,7 +78,13 @@ const ZEILENLISTEN: [&str; 83] =
      // Ordner im Kampagnenordner (0.6.23)
      "dateiordner",
      // Beute (0.6.23)
-     "beute", "anteile"];
+     "beute", "anteile",
+     // Lebenslauf und frühere Mitspieler (0.6.26)
+     "lebenslauf", "ehemalige",
+     // PDFs am Charakter (0.6.26)
+     "anhaenge",
+     // Spieltermine, die sich wiederholen (0.6.27)
+     "serien", "abende"];
 
 /// Was diese App nicht kennt. Anders als bei den TOML-Dateien bleibt auch
 /// ein `null` stehen: Eine spätere App kann etwas damit meinen.
@@ -297,6 +303,38 @@ teil!(
         /// etwa `0:grundwert:kk` (0.6.11). Zum Zurücknehmen.
         genommen: Vec<String>,
         notiz: String,
+        /// Wann er in der App aufstieg, in Millisekunden (0.6.26). Fehlt bei
+        /// älteren und bei eingelesenen.
+        am: i64,
+    }
+);
+
+teil!(
+    /// Ein eigener Eintrag im Lebenslauf (0.6.26).
+    Lebenseintrag {
+        id: String,
+        titel: String,
+        text: String,
+        /// Ein Tag, `JJJJ-MM-TT`. Er bestimmt die Stelle in der Zeitleiste.
+        datum: String,
+        /// Frei geschrieben, etwa ein Datum der Spielwelt.
+        wann: String,
+    }
+);
+
+teil!(
+    /// Eine PDF-Datei am Charakter (0.6.26). Sie liegt neben dem Bogen.
+    Anhang {
+        /// Steckt auch im Dateinamen: So weiß die Spielleitung, was vom
+        /// Server kann, auch wenn sie die Datei selbst nie hatte.
+        id: String,
+        name: String,
+        /// `datei-<id>.pdf`.
+        datei: String,
+        groesse: i64,
+        /// Auch für die Mitspieler seiner laufenden Kampagne.
+        geteilt: bool,
+        am: i64,
     }
 );
 
@@ -393,6 +431,8 @@ teil!(
         obendrauf: bool,
         /// Wer sie eingetragen hat: Kennung des Kontos oder `spielleitung`.
         von: String,
+        /// Wann ein täglicher Wurf fiel, in Millisekunden (0.6.26).
+        am: i64,
     }
 );
 
@@ -884,6 +924,12 @@ pub struct Bogen {
     /// Was er selbst zum Unterschreiben eingebracht hat (0.6.14).
     #[serde(default, skip_serializing_if = "leer")]
     pub antraege: Vec<Antrag>,
+    /// Eigene Einträge im Lebenslauf, etwa Kampagnen vor der App (0.6.26).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub lebenslauf: Vec<Lebenseintrag>,
+    /// PDFs des Besitzers (0.6.26).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub anhaenge: Vec<Anhang>,
     /// Einträge der Regeln, die sonst niemand wählen kann und die die
     /// Spielleitung diesem Charakter gegeben hat (0.6.4). Geht nie zum Spieler.
     #[serde(default, skip_serializing_if = "leer")]

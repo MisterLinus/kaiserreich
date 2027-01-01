@@ -25,6 +25,8 @@ use crate::wiki::{Verzeichnis, Wiki};
 pub mod blind;
 pub mod rangliste;
 pub mod stand;
+pub mod tages;
+pub mod zuege;
 
 /// Der ganze Plan, nur bei der Spielleitung.
 pub const PLANDATEI: &str = "spieleplan.dat";
@@ -534,6 +536,7 @@ impl Spieleplan {
             karten: zeitkarten(stoff, aus),
             artikel,
             ranglisten,
+            mehr: tages::Mehr::default(),
         }
     }
 }
@@ -597,6 +600,9 @@ pub struct Spielefassung {
     pub artikel: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ranglisten: Option<rangliste::Ranglisten>,
+    /// Die Tagesspiele von 0.6.25. Eine App mit 0.6.24 überliest sie.
+    #[serde(skip_serializing_if = "tages::Mehr::ist_leer")]
+    pub mehr: tages::Mehr,
 }
 
 impl Spielefassung {
@@ -653,8 +659,9 @@ impl Datenordner {
     }
 
     /// Pflegt den Plan und legt die Fassung bereit, nach Kaiserle: Dessen
-    /// Charakter des Tages darf hier nicht vorkommen.
-    pub fn bereite_spiele_fuer(&self, bereich: &Arbeitsbereich, stoff: &Stoff, heute: &str) -> Ergebnis<Spielefassung> {
+    /// Charakter des Tages darf hier nicht vorkommen. Ohne `welt` fehlen die
+    /// Tagesspiele von 0.6.25; ein Fehler dort hält die übrigen nicht auf.
+    pub fn bereite_spiele_fuer(&self, bereich: &Arbeitsbereich, stoff: &Stoff, welt: Option<&tages::Welt>, heute: &str) -> Ergebnis<Spielefassung> {
         let ranglisten = self.ranglisten(bereich.angaben.id.als_str(), heute);
         let _sperre = sperre_pflege();
         let kaiserle = bereich.raetselplan()?;
@@ -664,7 +671,8 @@ impl Datenordner {
         if plan != alt {
             ablage::schreibe_atomar(&bereich.ordner.join(PLANDATEI), &verschliesse(&plan, PLANDATEI))?;
         }
-        let fassung = plan.fassung(stoff, &kaiserle.ausgeschlossen, heute, ranglisten);
+        let mut fassung = plan.fassung(stoff, &kaiserle.ausgeschlossen, heute, ranglisten);
+        fassung.mehr = welt.and_then(|w| bereich.pflege_tagesspiele(w, stoff, &kaiserle.ausgeschlossen, heute).ok()).unwrap_or_default();
         let (pfad, bytes) = (self.spielepfad(bereich), fassung.als_datei());
         if ablage::lies_bytes(&pfad).ok().as_deref() != Some(bytes.as_slice()) {
             if let Some(o) = pfad.parent() {

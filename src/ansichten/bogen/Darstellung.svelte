@@ -5,8 +5,8 @@
   import { bogenansicht as wie, setzeBogenansicht } from "../../lib/bogenansicht.svelte";
   import { eigeneAnordnung } from "../../lib/bogenbausteine";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
-  import { BOGENSTILE, stilVon } from "../../lib/bogenstil";
   import Fenster from "./Fenster.svelte";
+  import Stilkacheln from "./Stilkacheln.svelte";
   let { blatt }: { blatt: Bogenblatt } = $props();
   let offen = $state(false);
   const eigen = $derived(!!blatt.bogen && eigeneAnordnung(blatt.bogen));
@@ -15,7 +15,6 @@
     if (w !== "eigen") setzeBogenansicht({ ansicht: w as typeof wie.ansicht });
     if ((w === "eigen") !== eigen) void blatt.aendere((b) => ({ ...b, anordnung: w === "eigen" ? "eigen" : "" }), "Aufteilung geändert");
   }
-  const stil = $derived(stilVon(blatt.bogen?.stil));
 </script>
 
 {#snippet wahl(titel: string, name: string, jetzt: string, moeglich: [string, string, string][], setze: (w: string) => void)}
@@ -29,10 +28,10 @@
 
 <Knopf onclick={() => (offen = true)}>Darstellung</Knopf>
 {#if offen}
-  <Fenster titel="Darstellung" onschliessen={() => (offen = false)}>
+  <Fenster breit titel="Darstellung" onschliessen={() => (offen = false)}>
     {@render wahl("Aufteilung", "aufteilung", eigen ? "eigen" : wie.ansicht, [["eigen", "Eigene Anordnung", "wie du sie mit „Anpassen“ festlegst, nur für diesen Charakter"], ["reiter", "Reiter", "Proben, Kampf, Zauber, Ordner und Eigenschaften einzeln"], ["alles", "Alles auf einmal", "dicht nebeneinander, lange Listen rollen für sich"], ["frueher", "Wie früher", "eine lange Seite, angeordnet wie die alten Excel-Bögen"]], teileAuf)}
     {@render wahl("Größe", "groesse", wie.groesse, [["klein", "Klein", "am meisten auf einen Blick"], ["mittel", "Mittel", "passt auf einen großen Bildschirm"], ["gross", "Groß", "gut lesbar, dafür rollt die Seite"]], (w) => setzeBogenansicht({ groesse: w as typeof wie.groesse }))}
-    {@render wahl("Stil", "stil", stil, BOGENSTILE, (w) => void blatt.aendere((b) => ({ ...b, stil: w }), "Stil geändert"))}
+    <Stilkacheln stil={blatt.bogen?.stil} onwahl={(w) => void blatt.aendere((b) => ({ ...b, stil: w }), "Stil geändert")} />
     <p class="leise">Größe und Aufteilung gelten für alle Bögen an diesem PC, der Stil und eine eigene Anordnung nur für diesen Charakter, dafür auf jedem PC.</p>
     {#snippet fuss()}<Knopf art="haupt" onclick={() => (offen = false)}>Fertig</Knopf>{/snippet}
   </Fenster>

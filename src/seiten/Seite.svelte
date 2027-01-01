@@ -14,6 +14,9 @@
   import Raetselseite from "./Raetselseite.svelte";
   import Blindseite from "./Blindseite.svelte";
   import Hoeherseite from "./Hoeherseite.svelte";
+  import Jahrseite from "./Jahrseite.svelte";
+  import Viererseite from "./Viererseite.svelte";
+  import Wettlaufseite from "./Wettlaufseite.svelte";
   import Ratenseite from "./Ratenseite.svelte";
   import Spieleseite from "./Spieleseite.svelte";
   import Zeitstrahlseite from "./Zeitstrahlseite.svelte";
@@ -138,6 +141,9 @@
     {#key seite}
       {#if wiki.spiel === "hoeher"}<Hoeherseite bereich={wiki.bereich} />
       {:else if wiki.spiel === "raten"}<Ratenseite bereich={wiki.bereich} />
+      {:else if wiki.spiel === "wettlauf"}<Wettlaufseite bereich={wiki.bereich} />
+      {:else if wiki.spiel === "jahr"}<Jahrseite bereich={wiki.bereich} />
+      {:else if wiki.spiel === "vierer"}<Viererseite bereich={wiki.bereich} />
       {:else if wiki.spiel === "zeitstrahl"}<Zeitstrahlseite bereich={wiki.bereich} />
       {:else if wiki.spiel === "blind"}<Blindseite bereich={wiki.bereich} />
       {:else}<Spieleseite bereich={wiki.bereich} />{/if}

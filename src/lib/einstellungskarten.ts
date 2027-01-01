@@ -23,8 +23,8 @@ export interface Kartenangabe {
 }
 
 export const KARTEN: Record<string, Kartenangabe> = {
-  // Aussehen
-  Vorschau: { gilt: null, auch: "beispiel" },
+  // App-Design
+  "Design und Vorschau": { gilt: "cloud", auch: "aussehen beispiel theme thema dunkelmodus darkmode dark mode nachtmodus hellmodus tiefenwald charakterbogen bogenstil valcon mylrie obsidian" },
   "Farben und Schrift": { gilt: "cloud", auch: "aussehen dunkelmodus darkmode dark mode nachtmodus hellmodus theme thema optik zoom font hintergrundbild tapete" },
   Lesen: { gilt: "cloud", auch: "lesbarkeit textfarbe barrierefrei zeilenlänge" },
   Grafik: { gilt: "cloud", auch: "verzierung optik holz buch pergament" },

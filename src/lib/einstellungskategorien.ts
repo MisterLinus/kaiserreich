@@ -2,7 +2,7 @@
 // für Spieler. Hier steht auch, wohin ein Knopf anderswo in der App führt.
 export const KATEGORIEN = [
   { id: "konto", name: "Mein Konto" },
-  { id: "aussehen", name: "Aussehen" },
+  { id: "aussehen", name: "App-Design" },
   { id: "start", name: "Start und Hauptmenü" },
   { id: "tasten", name: "Tastenkürzel" },
   { id: "daten", name: "Sicherung und Daten" },

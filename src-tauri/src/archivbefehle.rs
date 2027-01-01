@@ -379,7 +379,9 @@ pub(crate) fn gleiche_wiki_ab(app: &AppHandle) -> Result<Option<Archivergebnis>,
         melde(app, "arbeitsbereiche", "app", ());
         // Hintergründe und Musik kommen mit dem Abgleich; das Menü soll sie
         // ohne Neustart zeigen (0.4.7).
+        crate::vergiss_fehlenden_hintergrund(&zustand, &daten);
         crate::melde_menue(app, &daten);
+        crate::melde_design(app, &daten);
         // Neue oder sichtbar geänderte Artikel: Die Oberfläche entscheidet,
         // ob sie „Neue Inhalte verfügbar“ oder einzelne Hinweise zeigt.
         if !e.neuigkeiten.is_empty() {

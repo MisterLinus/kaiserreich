@@ -204,7 +204,7 @@
       "karte": "menue",
       "sekunden": 15,
       "seit": "0.4.0",
-      "deckt": ["hauptmenue.wechsel", "hauptmenue.takt", "hauptmenue.musik", "hauptmenue.musik_wiki", "hauptmenue.lautstaerke", "hauptmenue.effekte", "hauptmenue.markierung", "hauptmenue.zufaellig", "hauptmenue.fassung", "hauptmenue.lang"],
+      "deckt": ["hauptmenue.wechsel", "hauptmenue.takt", "hauptmenue.musik", "hauptmenue.musik_wiki", "hauptmenue.lautstaerke", "hauptmenue.effekte", "hauptmenue.markierung", "hauptmenue.zufaellig", "hauptmenue.fassung", "hauptmenue.lang", "hauptmenue.interaktiv"],
       "empfehlung": {
         "art": "werte",
         "wert": { "musik": true, "lautstaerke": 40, "wechsel": true, "zufaellig": true },

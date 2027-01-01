@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ablage;
-use crate::bogen::{Bogen, Bogenordner, Schreiber, Weitere, leer, schreibe_verschluesselt, zerlege};
+use crate::bogen::{Anhang, Bogen, Bogenordner, Schreiber, Weitere, leer, schreibe_verschluesselt, zerlege};
 use crate::fehler::{Ergebnis, Fehler};
+use crate::kampagne;
 use crate::kennung::Kennung;
 use crate::papierkorb::{Art, Papierkorb};
 
@@ -139,7 +140,7 @@ impl Bogenordner {
     /// Schreiben in der Kopie (0.6.19).
     pub fn kopiere_mit(&self, id: &Kennung, name: &str, s: Schreiber, mach: impl FnOnce(Bogen) -> Bogen) -> Ergebnis<Bogen> {
         let quelle = mach(self.lies(id)?);
-        let mut kopie = Bogen { id: Kennung::neu(), name: name.into(), buch: Default::default(), ersetzt: Vec::new(), blog: Vec::new(), abgaben: Vec::new(), antraege: Vec::new(), blattnotizen: Vec::new(), ..quelle };
+        let mut kopie = Bogen { id: Kennung::neu(), name: name.into(), buch: Default::default(), ersetzt: Vec::new(), blog: Vec::new(), abgaben: Vec::new(), antraege: Vec::new(), blattnotizen: Vec::new(), lebenslauf: Vec::new(), ..quelle };
         if let Some(pfad) = self.bildpfad(id, &kopie.bild) {
             kopie.bild = self.lege_bild(&kopie.id, &ablage::lies_bytes(&pfad)?)?;
         } else {
@@ -156,6 +157,13 @@ impl Bogenordner {
                 Some(pfad) => self.lege_bild(&kopie.id, &ablage::lies_bytes(&pfad)?)?,
                 None => String::new(),
             };
+        }
+        // PDFs kommen unter neuem Namen mit, geteilt sind sie an der Kopie nicht (0.6.26).
+        for a in std::mem::take(&mut kopie.anhaenge) {
+            if let Some(pfad) = self.anhangpfad(id, &a.datei) {
+                let neu = self.lege_anhang(&kopie.id, &ablage::lies_bytes(&pfad)?)?;
+                kopie.anhaenge.push(Anhang { id: neu.id, datei: neu.datei, geteilt: false, ..a });
+            }
         }
         self.speichere(None, &kopie, s)
     }
@@ -184,6 +192,39 @@ impl Bogenordner {
             None => jpeg.to_vec(),
         };
         ablage::schreibe_atomar(&pfad, &bytes)
+    }
+
+    /// Legt eine PDF-Datei neben den Bogen (0.6.26). Den Namen gibt ihr der Aufrufer.
+    pub fn lege_anhang(&self, id: &Kennung, pdf: &[u8]) -> Ergebnis<Anhang> {
+        if pdf.len() > kampagne::GROESSTE_ABLAGE {
+            return Err(Fehler::Regelwerk { grund: "Diese Datei ist größer als 10 MB.".into() });
+        }
+        if !pdf.starts_with(b"%PDF-") {
+            return Err(Fehler::Regelwerk { grund: "Das ist keine PDF-Datei. An einen Charakter passen nur PDFs.".into() });
+        }
+        let kennung = Kennung::neu();
+        let datei = format!("datei-{}.pdf", kennung.als_str());
+        self.schreibe_bild(id, &datei, pdf)?;
+        Ok(Anhang { id: kennung.to_string(), datei, groesse: pdf.len() as i64, am: jiff::Timestamp::now().as_millisecond(), ..Default::default() })
+    }
+
+    /// Wo eine PDF-Datei liegt. `None`, wenn es sie nicht gibt oder der Name nicht von hier stammt.
+    pub fn anhangpfad(&self, id: &Kennung, name: &str) -> Option<PathBuf> {
+        kampagne::ablagename(name).filter(|_| name.ends_with(".pdf"))?;
+        Some(self.ordner(id).join(name)).filter(|p| p.is_file())
+    }
+
+    /// Räumt PDFs weg, die kein Bogen mehr nennt. Nur beim Start: Solange die
+    /// App läuft, holt Strg+Z ein gelöschtes zurück.
+    pub fn raeume_anhaenge(&self) {
+        for b in self.alle().into_iter().filter_map(|g| g.ergebnis.ok()) {
+            for e in std::fs::read_dir(self.ordner(&b.id)).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".pdf") && kampagne::ist_ablage(&name) && !b.anhaenge.iter().any(|a| a.datei == name) {
+                    let _ = crate::platte::remove_file(e.path());
+                }
+            }
+        }
     }
 
     /// Wo das Bild liegt. `None`, wenn es keines gibt oder der Name nicht von hier stammt.

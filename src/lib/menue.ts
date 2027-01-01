@@ -6,7 +6,7 @@
 export type Rolle = "spielleitung" | "spieler";
 
 export interface Menuepunkt {
-  id: "weiter" | "wiki" | "penpaper" | "leseecke" | "novel" | "charakter" | "chat" | "einstellungen" | "schliessen";
+  id: "weiter" | "wiki" | "penpaper" | "leseecke" | "spiele" | "novel" | "charakter" | "chat" | "einstellungen" | "schliessen";
   name: string;
   fuer: Rolle[];
   /** Falsch, solange es den Bereich dahinter noch nicht gibt. */
@@ -21,6 +21,8 @@ export const MENUEPUNKTE: Menuepunkt[] = [
   // Spieler sehen es, sobald sie Regeln haben (0.6.4).
   { id: "penpaper", name: "Pen & Paper", fuer: ALLE, vorhanden: true },
   { id: "leseecke", name: "Große Lese-Ecke", fuer: ALLE, vorhanden: true },
+  // Nur, wo es Spiele gibt (0.6.25).
+  { id: "spiele", name: "Spiele", fuer: ALLE, vorhanden: true },
   { id: "novel", name: "Novel", fuer: ALLE, vorhanden: false },
   { id: "charakter", name: "Eigener Charakter", fuer: ["spieler"], vorhanden: false },
   { id: "chat", name: "Chat", fuer: ["spieler"], vorhanden: false },
@@ -66,9 +68,24 @@ export function ohneVideos<T extends { pfad: string; art: "bild" | "video"; stan
 /** Der Dateiname eines Hintergrunds. */
 export const hintergrundname = (pfad: string) => pfad.split(/[\\/]/).pop() ?? pfad;
 
-/** Ob dieser PC statt des Videos seine lange Fassung zeigt (0.5.4). */
-export function zeigtLang(h: { pfad: string; art: "bild" | "video"; lang?: unknown }, gewaehlt: readonly string[] | undefined): boolean {
-  return h.art === "video" && !!h.lang && !!gewaehlt?.includes(hintergrundname(h.pfad));
+/** Die vier Arten, auf die das Hauptmenü seinen Hintergrund zeigt (0.6.27). */
+export type Hintergrundart = "standbild" | "1080p" | "4k" | "interaktiv";
+
+type Festbar = { pfad: string; art: "bild" | "video"; an: boolean; lang?: unknown };
+
+/**
+ * Der Hintergrund, der bei der Art „interaktiv“ dauerhaft steht. Gibt es ihn
+ * nicht mehr oder ist er abgeschaltet, gelten wieder die übrigen Arten.
+ * Fehlt ihm nur die interaktive Fassung, steht sein einfaches Video da.
+ */
+export function festerHintergrund<T extends Festbar>(menue: { einstellung: { interaktiv?: string }; alle: readonly T[] } | null | undefined): T | null {
+  const name = menue?.einstellung.interaktiv;
+  return (name && menue.alle.find((h) => h.an && h.art === "video" && hintergrundname(h.pfad) === name)) || null;
+}
+
+/** Welche der vier Arten gerade gilt. */
+export function hintergrundart(menue: { einstellung: { interaktiv?: string; fassung?: Hintergrundart }; alle: readonly Festbar[] } | null | undefined): Hintergrundart {
+  return festerHintergrund(menue) ? "interaktiv" : (menue?.einstellung.fassung ?? "1080p");
 }
 
 /**

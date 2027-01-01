@@ -208,20 +208,20 @@ fn platz_setzen_freigeben_und_papierkorb() {
         boegen.speichere(None, &b, S).unwrap();
     }
     let id = |t: &str| Kennung::parse(t).unwrap();
-    daten.setze_platz(&k.id, "p1", Some(&id(X)), S).unwrap();
+    daten.setze_platz(&k.id, "p1", Some(&id(X)), false, &|_, _| true, S).unwrap();
     assert_eq!(boegen.lies(&id(X)).unwrap().kampagnen, ["kampagne00001/p1"]);
-    assert!(daten.setze_platz(&k.id, "p2", Some(&id(Y)), S).is_err(), "kein zweiter Platz für denselben Spieler");
-    assert!(!daten.ordne_plaetze(S).unwrap().kampagnen.contains("kampagne00001"));
+    assert!(daten.setze_platz(&k.id, "p2", Some(&id(Y)), false, &|_, _| true, S).is_err(), "kein zweiter Platz für denselben Spieler");
+    assert!(!daten.ordne_plaetze(&|_, _| true, S).unwrap().kampagnen.contains("kampagne00001"));
     // Was die Kampagne freigibt, bleibt beim Charakter vermerkt.
     assert_eq!(boegen.lies(&id(X)).unwrap().freigaben[0].id, "krumm");
     // Umsetzen: Der Platz bekommt einen anderen, der erste ist wieder frei.
-    daten.setze_platz(&k.id, "p1", Some(&id(Z)), S).unwrap();
+    daten.setze_platz(&k.id, "p1", Some(&id(Z)), false, &|_, _| true, S).unwrap();
     assert!(boegen.lies(&id(X)).unwrap().kampagnen.is_empty());
     let da = o.lies(&k.id).unwrap();
     assert!(da.eingeladen.iter().any(|e| e.id == A) && da.eingeladen.iter().any(|e| e.id == B));
-    daten.setze_platz(&k.id, "p1", None, S).unwrap();
+    daten.setze_platz(&k.id, "p1", None, false, &|_, _| true, S).unwrap();
     assert!(boegen.lies(&id(Z)).unwrap().kampagnen.is_empty());
-    assert!(!daten.ordne_plaetze(S).unwrap().etwas());
+    assert!(!daten.ordne_plaetze(&|_, _| true, S).unwrap().etwas());
     let bild = o.lege_datei(&k.id, &[0x89, b'P', b'N', b'G', 1]).unwrap();
     assert!(o.dateipfad(&k.id, &bild).is_some() && o.dateipfad(&k.id, "../kampagne.json").is_none());
     assert!(o.lege_datei(&k.id, b"MZ").is_err());
@@ -262,7 +262,7 @@ fn eine_sicherung_bringt_kampagne_bilder_und_plaetze_zurueck() {
     k.ablage = vec![Ablage { id: "a1".into(), datei: brief.clone(), name: "Brief".into(), ..Default::default() }];
     let k = o.speichere(None, &k, S).unwrap();
     boegen.speichere(None, &bogen(X, A, "", 0), S).unwrap();
-    daten.setze_platz(&k.id, "p1", Some(&Kennung::parse(X).unwrap()), S).unwrap();
+    daten.setze_platz(&k.id, "p1", Some(&Kennung::parse(X).unwrap()), false, &|_, _| true, S).unwrap();
     let bild = o.lege_datei(&k.id, &[0x89, b'P', b'N', b'G', 7]).unwrap();
     let vorher = o.lies(&k.id).unwrap().text();
     let alt = daten.sichere(&basis, Anlass::Hand, &regeln).unwrap().neu.unwrap();

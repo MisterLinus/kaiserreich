@@ -353,7 +353,7 @@ fn der_spieleplan_von_zwei_geraeten_wird_einer() {
     ab(&pc2);
     let bereich = |l: &Lage| l.daten.arbeitsbereiche().unwrap().into_iter().find_map(|e| e.ergebnis.ok()).unwrap();
     let pflege = |l: &Lage, tag: &str| {
-        l.daten.bereite_spiele_fuer(&bereich(l), &Default::default(), tag).unwrap();
+        l.daten.bereite_spiele_fuer(&bereich(l), &Default::default(), None, tag).unwrap();
     };
     pflege(&pc1, "2027-01-04");
     pflege(&pc2, "2027-01-03");

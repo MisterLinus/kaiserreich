@@ -67,9 +67,12 @@ export function steigeAuf(b: Bogen, level: number, w: Aufstiegswahl): Bogen {
   const entfaellt = (w.entfaellt ?? []).filter((id) => (b.wahl ?? []).some((x) => x.id === id && !x.entfallen));
   const genommen = entfaellt.length ? (w.genommen ?? []) : [];
   const eigene = w.eigene.filter((e) => e.name?.trim());
+  // Wird dasselbe Level noch einmal bearbeitet, bleibt sein Tag (0.6.26).
+  const vorher = (b.aufstiege ?? []).find((x) => x.level === level);
   const a: Bogenaufstieg = {
     id: `stufe-${level}`,
     level,
+    ...(vorher ? vorher.am && { am: vorher.am } : { am: Date.now() }),
     gewaehlt: [w.gruppe && `punkte:${w.gruppe}`, w.zuwachs && `zuwachs:${w.zuwachs}`, w.bonus && `bonus:${w.bonus}`, ...w.frei, ...getauscht.map((t) => `${t.art}tausch:${t.vorlage}`)].filter(Boolean) as string[],
   };
   const wuerfe = [...(w.bonus && w.bonuswurf !== null ? [{ wofuer: `bonus:${w.bonus}`, ergebnis: w.bonuswurf }] : []), ...(w.wuerfe ?? [])];

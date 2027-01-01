@@ -21,7 +21,13 @@ pub enum Liste {
     Hoeher,
     Raten,
     Zeitstrahl,
+    Wettlauf,
+    Jahr,
+    Vierer,
 }
+
+/// Seit 0.6.25.
+const NEUE: [Liste; 3] = [Liste::Wettlauf, Liste::Jahr, Liste::Vierer];
 
 fn liste_von(art: &str) -> Option<Liste> {
     match art {
@@ -29,6 +35,9 @@ fn liste_von(art: &str) -> Option<Liste> {
         "hoeher" => Some(Liste::Hoeher),
         "raten-leicht" | "raten-mittel" | "raten-schwer" => Some(Liste::Raten),
         "zeitstrahl" => Some(Liste::Zeitstrahl),
+        "wettlauf" => Some(Liste::Wettlauf),
+        "jahr" => Some(Liste::Jahr),
+        "vierer" => Some(Liste::Vierer),
         _ => None,
     }
 }
@@ -69,6 +78,10 @@ pub struct Ranglisten {
     /// Für diesen Monat, etwa `2027-01`.
     pub monat: String,
     pub listen: BTreeMap<Liste, Spielliste>,
+    /// Getrennt, weil eine App mit 0.6.24 diese Listen nicht kennt und sonst
+    /// die ganze Fassung nicht lesen könnte.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub neue: BTreeMap<Liste, Spielliste>,
 }
 
 fn werte<'a>(l: Liste, zeilen: impl Iterator<Item = &'a Zeile>, namen: &BTreeMap<String, String>) -> Vec<Wertung> {
@@ -105,17 +118,17 @@ pub fn rechne(e: &Ergebnisliste, bereich: &str, namen: &BTreeMap<String, String>
     // Geholt wird immer nur, was am Tag des Holens schon vorbei war.
     let bis = tag_plus(e.bis.as_str().min(heute), -1);
     let monat = heute.get(..7).unwrap_or_default().to_string();
-    let mut je: BTreeMap<Liste, Vec<&Zeile>> = [Liste::Kaiserle, Liste::Hoeher, Liste::Raten, Liste::Zeitstrahl].map(|l| (l, Vec::new())).into();
+    let mut je: BTreeMap<Liste, Vec<&Zeile>> = [Liste::Kaiserle, Liste::Hoeher, Liste::Raten, Liste::Zeitstrahl].into_iter().chain(NEUE).map(|l| (l, Vec::new())).collect();
     for z in e.zeilen.iter().filter(|z| z.bereich == bereich && z.tag <= bis) {
         if let Some(l) = liste_von(&z.art) {
             je.entry(l).or_default().push(z);
         }
     }
-    let listen = je
+    let (neue, listen) = je
         .into_iter()
         .map(|(l, z)| (l, Spielliste { monat: werte(l, z.iter().copied().filter(|z| z.tag.starts_with(&monat)), namen), gesamt: werte(l, z.iter().copied(), namen) }))
-        .collect();
-    Some(Ranglisten { bis, monat, listen })
+        .partition(|(l, _)| NEUE.contains(l));
+    Some(Ranglisten { bis, monat, listen, neue })
 }
 
 // ---------- Ansicht ----------
@@ -144,7 +157,7 @@ fn plaetze(w: &[Wertung], ich: &str) -> Vec<Platz> {
 /// Ein Monat, für den noch nicht gerechnet wurde, beginnt leer.
 pub fn tafel(r: &Ranglisten, l: Liste, ich: &str, heute: &str) -> Tafel {
     let leer = Spielliste::default();
-    let s = r.listen.get(&l).unwrap_or(&leer);
+    let s = r.listen.get(&l).or_else(|| r.neue.get(&l)).unwrap_or(&leer);
     let monat = if heute.starts_with(&r.monat) { plaetze(&s.monat, ich) } else { Vec::new() };
     Tafel { bis: r.bis.clone(), monat, gesamt: plaetze(&s.gesamt, ich) }
 }

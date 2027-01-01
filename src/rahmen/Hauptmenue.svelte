@@ -10,8 +10,10 @@
   import Szenenfilm from "../design/Szenenfilm.svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import NeuFuerDich from "../ansichten/NeuFuerDich.svelte";
-  import { dateiUrl } from "../lib/kern";
-  import { menuepunkte, mische, ohneVideos, zeigtLang, type Menuepunkt, type Rolle } from "../lib/menue";
+  import { dateiUrl, ladeSpiele } from "../lib/kern";
+  import { beiNeuerWelt } from "../lib/spiele.svelte";
+  import { spieleseite } from "../lib/wiki.svelte";
+  import { menuepunkte, festerHintergrund, mische, ohneVideos, type Menuepunkt, type Rolle } from "../lib/menue";
   import { FEEDBACK, seitentitel } from "../lib/seiten";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { szeneBrauchbar } from "../lib/szene/ablauf";
@@ -24,7 +26,31 @@
   const z = holeZustand();
   // Ein angemeldeter Spieler sieht nur, was für Spieler gedacht ist (Schritt 8).
   const rolle: Rolle = $derived(z.rolle === "spieler" ? "spieler" : "spielleitung");
-  const punkte = $derived(menuepunkte(rolle).filter((p) => p.id !== "penpaper" || z.darfPenPaper));
+  // „Spiele“ (0.6.25) führt zur ersten Welt, in der es welche gibt. Ein Spieler
+  // sieht den Knopf erst, wenn bei ihm Spiele angekommen sind.
+  const spielwelten = $derived((z.bereiche ?? []).filter((b) => b.art === "welt" && b.id && b.einstellungen?.wiki?.raetsel !== false).map((b) => b.id!));
+  let beimSpieler = $state<string | null>(null);
+  const spielwelt = $derived(rolle === "spieler" ? (beimSpieler && spielwelten.includes(beimSpieler) ? beimSpieler : null) : (spielwelten[0] ?? null));
+  async function sucheSpiele(welten: string[], gilt: () => boolean) {
+    for (const id of welten) {
+      const da = await ladeSpiele(id).then((s) => !!s?.spiele, () => false);
+      if (!gilt()) return;
+      if (da) return void (beimSpieler = id);
+    }
+    beimSpieler = null;
+  }
+  $effect(() => {
+    if (rolle !== "spieler") return;
+    const welten = spielwelten;
+    let gilt = true;
+    void sucheSpiele(welten, () => gilt);
+    const ab = beiNeuerWelt(() => void sucheSpiele(welten, () => gilt));
+    return () => {
+      gilt = false;
+      ab();
+    };
+  });
+  const punkte = $derived(menuepunkte(rolle).filter((p) => (p.id !== "penpaper" || z.darfPenPaper) && (p.id !== "spiele" || !!spielwelt)));
 
   // Neues aus den Kampagnen eines Spielers (0.6.23), als Zahl an „Pen & Paper“.
   $effect(() => (rolle === "spieler" && z.darfPenPaper ? untrack(() => kampagnen.oeffne()) : undefined));
@@ -34,7 +60,15 @@
   // Auf Wunsch zufällig, einmal beim Start der App gemischt.
   const gemischt = $derived(einstellung?.zufaellig ? mische(z.menue?.hintergruende ?? []) : (z.menue?.hintergruende ?? []));
   const sparmodus = $derived(z.ruhig);
-  const hintergruende = $derived(sparmodus || einstellung?.fassung === "standbild" ? ohneVideos(gemischt) : gemischt);
+  // Die Art „interaktiv“ (0.6.27): Ein Hintergrund bleibt stehen. Wechsel,
+  // Zufall und Markierung ruhen solange.
+  const fest = $derived(festerHintergrund(z.menue));
+  const fassung = $derived(fest && einstellung?.fassung === "standbild" ? "1080p" : einstellung?.fassung);
+  const hintergruende = $derived.by(() => {
+    if (!sparmodus && fassung !== "standbild") return fest ? [fest] : gemischt;
+    const still = ohneVideos(fest ? [fest] : gemischt);
+    return still.length > 0 ? still : ohneVideos(gemischt);
+  });
   // Effekte ruhen im Sparmodus, wenn sie abgeschaltet sind, und solange
   // der Bildschirmschoner das Menü verdeckt.
   const bewegt = $derived(!sparmodus && einstellung?.effekte !== false && !z.schonerAktiv);
@@ -43,11 +77,11 @@
   let stelle = $state(0);
   const bild = $derived(hintergruende.length > 0 ? hintergruende[stelle % hintergruende.length] : null);
 
-  // ---------- Lange Fassung (0.5.4) ----------
+  // ---------- Interaktive Fassung (0.5.4, 0.6.27) ----------
   // Sie läuft statt des kurzen Videos, mit eigenem Ton in der Lautstärke der
-  // Menümusik. Gewechselt wird erst, wenn sie einmal ganz gelaufen ist.
+  // Menümusik, und bleibt stehen. Startet sie nicht, kommt das kurze Video.
   let ohneLang = $state<string[]>([]);
-  const lang = $derived(bild && zeigtLang(bild, einstellung?.lang) && !ohneLang.includes(bild.pfad) ? bild.lang! : null);
+  const lang = $derived(bild && bild === fest && bild.lang && !ohneLang.includes(bild.pfad) ? bild.lang : null);
   const szene = $derived(lang && szeneBrauchbar(lang.szene) ? lang.szene : null);
   const filmMitTon = $derived(!!szene?.spuren?.length);
   // Vor den übrigen Effekten: Sonst klingt die Menümusik kurz an.
@@ -66,7 +100,7 @@
   });
 
   $effect(() => {
-    if (!wechselt || lang) return;
+    if (!wechselt) return;
     const takt = Math.max(3, einstellung?.takt ?? 10) * 1000;
     const uhr = setInterval(() => (stelle = (stelle + 1) % hintergruende.length), takt);
     return () => clearInterval(uhr);
@@ -94,6 +128,8 @@
         return z.oeffnePenPaper();
       case "leseecke":
         return z.oeffneSeite("lese-ecke");
+      case "spiele":
+        return spielwelt ? z.oeffneSeite(spieleseite(spielwelt)) : undefined;
       case "einstellungen":
         return z.oeffneSeite("einstellungen");
       case "schliessen":
@@ -162,20 +198,19 @@
       {#key bild.pfad}
         <div class="schicht" transition:fade={{ duration: z.steht ? 0 : 1200 }}>
           {#if bild.art === "video"}
-            {#if zeigtLang(bild, einstellung?.lang) && !ohneLang.includes(bild.pfad)}
+            {#if bild === fest && bild.lang && !ohneLang.includes(bild.pfad)}
               {@const diese = bild}
               <Szenenfilm
                 lang={diese.lang!}
-                fassung={einstellung?.fassung}
+                {fassung}
                 ton={einstellung?.musik ? Math.min(100, Math.max(0, einstellung.lautstaerke)) / 100 : 0}
                 angehalten={z.schonerAktiv}
                 lesen={mappeOffen}
-                onrunde={() => wechselt && !mappeOffen && (stelle = (stelle + 1) % hintergruende.length)}
                 onscheitern={() => (ohneLang = [...ohneLang, diese.pfad])}
                 ontonlage={(an) => (filmToent = an)}
               />
             {:else}
-              <Hintergrundfilm film={bild} fassung={einstellung?.fassung} />
+              <Hintergrundfilm film={bild} {fassung} />
             {/if}
           {:else}
             <Effektbild quelle={dateiUrl(bild.pfad)} effekte={bild.effekte ?? []} ebenen={(name) => dateiUrl(ebenenpfad(bild.pfad, name))} bewegt={bewegt} fahrt={sparmodus ? 0 : Math.max(3, einstellung?.takt ?? 10) + 3} />

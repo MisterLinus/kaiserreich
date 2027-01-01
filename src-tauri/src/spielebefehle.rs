@@ -5,20 +5,25 @@
 //! Bilder kommen deshalb ohne ihren Dateinamen.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use kaiserreich_kern::Fehler;
-use kaiserreich_kern::datenordner::Datenordner;
+use kaiserreich_kern::datenordner::{Arbeitsbereich, Datenordner};
 use kaiserreich_kern::raetsel::tag_plus;
 use kaiserreich_kern::sicht::Betrachter;
 use kaiserreich_kern::spiele::blind::{self, Blindansicht, Blindgruppe};
 use kaiserreich_kern::spiele::rangliste::{self, Liste, Tafel};
 use kaiserreich_kern::spiele::stand::{self, Bereichsstand, Brief, Hoeheransicht, Kaiserle, Nachschlag, Rateansicht, SPIELARTEN, Spielart, Tagesspiel, Uebersicht, Zeitansicht};
 use kaiserreich_kern::spiele::{self, Spielefassung, Stufe};
-use kaiserreich_kern::wiki::{Bildmitte, Wiki};
+use kaiserreich_kern::spiele::tages::{Netz, Raetselbericht, Raetseldatei, Vorrat, Welt};
+use kaiserreich_kern::spiele::zuege::{self, Jahransicht, Laufansicht, Pruefung, Schritt, Viereransicht};
+use kaiserreich_kern::wiki::{Verzeichnis, Wiki};
 use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::raetselbefehle::{Auskunft, NACHFRIST, RUECKBLICK, anzeigename, frage, heute, konto};
 use crate::sammlerbefehle::{Weg, weg, wer};
@@ -27,6 +32,9 @@ use crate::{Zustand, sperre};
 
 /// Lesen, Spielen und Schreiben des Stands gehören zusammen.
 static STAND: Mutex<()> = Mutex::new(());
+/// Das zuletzt gebaute Netz mit der Sicht, aus der es entstand. In einer
+/// großen Welt dauert es spürbar, und die Seite fragt bei jedem Öffnen.
+static NETZ: Mutex<Option<(Arc<Verzeichnis>, Netz)>> = Mutex::new(None);
 /// Davor gab es diese Spiele nicht.
 const BEGINN: &str = "2026-12-31";
 
@@ -55,16 +63,32 @@ fn fassung(zustand: &Zustand, daten: &Datenordner, id: &str, frisch: bool) -> Re
     }
     // Zuerst Kaiserle: Dessen Charakter des Tages kommt hier nicht vor.
     crate::raetselbefehle::fassung(zustand, daten, id, true)?;
-    let stoff = mit_bereich(zustand, id, |w, _, b| {
+    mit_welt(zustand, id, |w, welt, offen, b| daten.bereite_spiele_fuer(b, &spiele::stoff(w, offen, w.aufbau), Some(welt), &heute()).map(Some))
+}
+
+/// Der Arbeitsbereich mit dem, was alle darin sehen.
+fn mit_welt<T>(zustand: &Zustand, id: &str, tu: impl FnOnce(&Wiki, &Welt, &Verzeichnis, &Arbeitsbereich) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    mit_bereich(zustand, id, |w, einst, b| {
         let offen = zustand.wiki.sicht(&b.artikel_ordner(), &Betrachter::Zuschauer, w.verzeichnis);
-        Ok(spiele::stoff(w, &offen, w.aufbau))
-    })?;
-    daten.bereite_spiele_fuer(&bereich, &stoff, &heute()).map(Some)
+        let medien = b.medien_ordner();
+        let netz = {
+            let mut merk = NETZ.lock().unwrap_or_else(|e| e.into_inner());
+            match merk.as_ref().filter(|(s, _)| Arc::ptr_eq(s, &offen)) {
+                Some((_, n)) => n.clone(),
+                None => merk.insert((offen.clone(), Netz::aus(w.verzeichnis, &offen))).1.clone(),
+            }
+        };
+        tu(w, &Welt::mit_netz(w.verzeichnis, &offen, w.aufbau, &medien, einst, netz), &offen, b)
+    })
 }
 
 fn mit_nachschlag<T>(w: &Wiki, tu: impl FnOnce(&Nachschlag) -> T) -> T {
     let titel = |k: &str| w.verzeichnis.finde_str(k).map(|e| e.titel.clone());
-    let jahr = |j: i32| w.standardjahr_in_worten(j);
+    // Ohne Kalender stünde vor der Gründung nur ein Minus da (0.6.26).
+    let jahr = |j: i32| {
+        let t = w.standardjahr_in_worten(j);
+        if t == j.to_string() && j < 0 { format!("{} v.d.g.K.", j.unsigned_abs()) } else { t }
+    };
     tu(&Nachschlag { titel: &titel, jahr: &jahr })
 }
 
@@ -72,6 +96,11 @@ fn mit_nachschlag<T>(w: &Wiki, tu: impl FnOnce(&Nachschlag) -> T) -> T {
 /// geändert hat. `tag` ist der Tag, den die Seite zeigt: Nach Mitternacht
 /// zählt kein Zug für das neue Spiel.
 fn spiele_mit<T>(zustand: &Zustand, id: &str, tag: Option<&str>, tu: impl FnOnce(&mut Bereichsstand, &Spielefassung, &str, &Nachschlag) -> Result<T, Fehler>) -> Result<T, Fehler> {
+    spiele_mit_wiki(zustand, id, tag, |s, f, heute, w| mit_nachschlag(w, |n| tu(s, f, heute, n)))
+}
+
+/// Ebenso, mit dem Wiki zum Lesen.
+fn spiele_mit_wiki<T>(zustand: &Zustand, id: &str, tag: Option<&str>, tu: impl FnOnce(&mut Bereichsstand, &Spielefassung, &str, &Wiki) -> Result<T, Fehler>) -> Result<T, Fehler> {
     let (konto, daten, heute) = (konto(zustand)?, zustand.datenordner()?, heute());
     if tag.is_some_and(|t| t != heute) {
         return nein("Inzwischen ist ein neuer Tag, und es gibt neue Spiele.");
@@ -82,7 +111,7 @@ fn spiele_mit<T>(zustand: &Zustand, id: &str, tag: Option<&str>, tu: impl FnOnce
         let mut alle = daten.lies_spielestand(&konto);
         let mut s = alle.bereiche.get(id).cloned().unwrap_or_default();
         let vorher = s.clone();
-        let aus = mit_nachschlag(w, |n| tu(&mut s, &f, &heute, n))?;
+        let aus = tu(&mut s, &f, &heute, w)?;
         if s != vorher {
             alle.bereiche.insert(id.into(), s);
             daten.schreibe_spielestand(&konto, &alle)?;
@@ -212,16 +241,24 @@ fn vorschlaege<'a>(namen: impl Iterator<Item = (&'a str, &'a str)>, text: &str) 
 const BREITE: u32 = 900;
 const KARTENBREITE: u32 = 420;
 
+/// Wo das Viertel bei „Schwer“ liegt: 0 ganz links oder oben, 1 ganz rechts
+/// oder unten. Ausgelost aus Tag und Artikel, damit es bei allen dasselbe ist
+/// (0.6.25, vorher um die festgelegte Bildmitte).
+fn viertelstelle(tag: &str, kennung: &str) -> (f64, f64) {
+    let h = Sha256::digest(format!("viertel\0{tag}\0{kennung}").as_bytes());
+    let zahl = |i: usize| f64::from(u16::from_be_bytes([h[i], h[i + 1]])) / f64::from(u16::MAX);
+    (zahl(0), zahl(2))
+}
+
 /// Rechnet ein Bild neu: Name, Herkunft und alles, was in der Datei noch
 /// steht, bleiben zurück. Mit `viertel` kommt nur ein Viertel der Fläche mit,
-/// um die festgelegte Bildmitte.
-fn neutral(roh: &[u8], breite: u32, viertel: Option<Option<Bildmitte>>) -> Option<Vec<u8>> {
+/// an dieser Stelle.
+fn neutral(roh: &[u8], breite: u32, viertel: Option<(f64, f64)>) -> Option<Vec<u8>> {
     let mut bild = image::load_from_memory(roh).ok()?;
-    if let Some(mitte) = viertel {
+    if let Some((x, y)) = viertel {
         let (w, h) = (bild.width(), bild.height());
         let (b, t) = ((w / 2).max(1), (h / 2).max(1));
-        let (x, y) = mitte.map_or((50.0, 50.0), |m| (m.x.clamp(0.0, 100.0), m.y.clamp(0.0, 100.0)));
-        let ecke = |anteil: f32, ganz: u32, teil: u32| ((anteil / 100.0 * ganz as f32) as u32).saturating_sub(teil / 2).min(ganz - teil);
+        let ecke = |anteil: f64, ganz: u32, teil: u32| (anteil * f64::from(ganz - teil)).round() as u32;
         bild = bild.crop_imm(ecke(x, w, b), ecke(y, h, t), b, t);
     }
     if bild.width() > breite {
@@ -235,27 +272,149 @@ fn neutral(roh: &[u8], breite: u32, viertel: Option<Option<Bildmitte>>) -> Optio
 }
 
 /// Fehlt das Bild auf diesem Gerät, ist die Antwort leer.
-fn bildantwort(zustand: &Zustand, id: &str, kennung: &str, breite: u32, viertel: bool) -> Result<tauri::ipc::Response, Fehler> {
-    let gefunden = mit_bereich(zustand, id, |w, _, _| Ok(w.verzeichnis.finde_str(kennung).and_then(|e| Some((w.bildpfad(&e.bild)?, e.bildmitte)))))?;
-    let bild = gefunden.and_then(|(pfad, mitte)| neutral(&kaiserreich_kern::ablage::lies_bytes(pfad.as_ref()).ok()?, breite, viertel.then_some(mitte)));
+fn bildantwort(zustand: &Zustand, id: &str, kennung: &str, breite: u32, viertel: Option<(f64, f64)>) -> Result<tauri::ipc::Response, Fehler> {
+    let gefunden = mit_bereich(zustand, id, |w, _, _| Ok(w.verzeichnis.finde_str(kennung).and_then(|e| w.bildpfad(&e.bild))))?;
+    let bild = gefunden.and_then(|pfad| neutral(&kaiserreich_kern::ablage::lies_bytes(pfad.as_ref()).ok()?, breite, viertel));
     Ok(tauri::ipc::Response::new(bild.unwrap_or_default()))
 }
 
 /// Das Bild einer Karte, die ihren Namen schon nennt.
 #[tauri::command]
 pub(crate) async fn spiele_kartenbild(zustand: State<'_, Zustand>, id: String, kennung: String) -> Result<tauri::ipc::Response, Fehler> {
-    bildantwort(&zustand, &id, &kennung, KARTENBREITE, false)
+    bildantwort(&zustand, &id, &kennung, KARTENBREITE, None)
 }
 
 /// Das Bild zu einer Stufe von Charakterraten; bei „Schwer“ vor der Antwort
-/// nur ein Viertel.
+/// nur ein ausgelostes Viertel.
 #[tauri::command]
 pub(crate) async fn spiele_ratebild(zustand: State<'_, Zustand>, id: String, tag: String, stufe: Stufe) -> Result<tauri::ipc::Response, Fehler> {
     let (kennung, fertig) = spiele_mit(&zustand, &id, Some(&tag), |s, f, tag, _| {
         let Some(b) = f.tage.get(tag).and_then(|t| t.raten.get(&stufe)) else { return nein("Dieses Bild gibt es heute nicht.") };
         Ok((b.kennung.clone(), s.spiel(tag, Spielart::von(stufe)).is_some_and(|x| x.fertig)))
     })?;
-    bildantwort(&zustand, &id, &kennung, BREITE, stufe == Stufe::Schwer && !fertig)
+    bildantwort(&zustand, &id, &kennung, BREITE, (stufe == Stufe::Schwer && !fertig).then(|| viertelstelle(&tag, &kennung)))
+}
+
+// ---------- Wiki-Wettlauf (0.6.25) ----------
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Laufseite {
+    tag: String,
+    spiel: Laufansicht,
+    /// Die ersten Zeilen des Ziels.
+    zielanfang: String,
+    /// Der Artikel, in dem man steht, als HTML je Absatz.
+    text: Vec<String>,
+}
+
+const ZIELANFANG: usize = 320;
+
+fn laufseite(s: &Bereichsstand, f: &Spielefassung, tag: &str, w: &Wiki) -> Laufseite {
+    let spiel = mit_nachschlag(w, |n| zuege::wettlauf(f, s, tag, n));
+    let netz = &f.mehr.netz;
+    let zielanfang = spiel.ziel.as_ref().map(|z| netz.anfang(w, &z.kennung, ZIELANFANG)).unwrap_or_default();
+    let text = spiel.hier.as_ref().map(|h| netz.text(w, &h.kennung)).unwrap_or_default();
+    Laufseite { tag: tag.into(), spiel, zielanfang, text }
+}
+
+#[tauri::command]
+pub(crate) async fn spiele_wettlauf(zustand: State<'_, Zustand>, id: String) -> Result<Laufseite, Fehler> {
+    spiele_mit_wiki(&zustand, &id, None, |s, f, tag, w| Ok(laufseite(s, f, tag, w)))
+}
+
+#[tauri::command]
+pub(crate) async fn spiele_wettlauf_schritt(zustand: State<'_, Zustand>, id: String, tag: String, stufe: usize, schritt: Schritt) -> Result<Laufseite, Fehler> {
+    spiele_mit_wiki(&zustand, &id, Some(&tag), |s, f, tag, w| {
+        s.laufe(f, tag, stufe, &schritt)?;
+        Ok(laufseite(s, f, tag, w))
+    })
+}
+
+// ---------- Jahr schätzen (0.6.25) ----------
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Jahrseite {
+    tag: String,
+    spiel: Jahransicht,
+}
+
+#[tauri::command]
+pub(crate) async fn spiele_jahr(zustand: State<'_, Zustand>, id: String) -> Result<Jahrseite, Fehler> {
+    spiele_mit(&zustand, &id, None, |s, f, tag, n| Ok(Jahrseite { tag: tag.into(), spiel: zuege::jahr(f, s, tag, n) }))
+}
+
+#[tauri::command]
+pub(crate) async fn spiele_jahr_schaetzen(zustand: State<'_, Zustand>, id: String, tag: String, karte: usize, jahr: Option<u32>, davor: Option<bool>) -> Result<Jahrseite, Fehler> {
+    spiele_mit(&zustand, &id, Some(&tag), |s, f, tag, n| {
+        s.schaetze(f, tag, karte, jahr, davor)?;
+        Ok(Jahrseite { tag: tag.into(), spiel: zuege::jahr(f, s, tag, n) })
+    })
+}
+
+// ---------- Vierergruppen (0.6.25) ----------
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Viererseite {
+    tag: String,
+    spiel: Viereransicht,
+    /// Nur als Antwort auf „Prüfen“.
+    ergebnis: Option<Pruefung>,
+}
+
+#[tauri::command]
+pub(crate) async fn spiele_vierer(zustand: State<'_, Zustand>, id: String) -> Result<Viererseite, Fehler> {
+    spiele_mit(&zustand, &id, None, |s, f, tag, _| Ok(Viererseite { tag: tag.into(), spiel: zuege::vierer(f, s, tag), ergebnis: None }))
+}
+
+#[tauri::command]
+pub(crate) async fn spiele_vierer_pruefen(zustand: State<'_, Zustand>, id: String, tag: String, felder: Vec<u8>) -> Result<Viererseite, Fehler> {
+    spiele_mit(&zustand, &id, Some(&tag), |s, f, tag, _| {
+        let ergebnis = Some(s.pruefe_vier(f, tag, &felder)?);
+        Ok(Viererseite { tag: tag.into(), spiel: zuege::vierer(f, s, tag), ergebnis })
+    })
+}
+
+// ---------- Rätsel einlesen (0.6.25) ----------
+
+/// Bis wann die eingelesenen Rätsel reichen. Nur für die Spielleitung.
+#[tauri::command]
+pub(crate) async fn spiele_vorrat(zustand: State<'_, Zustand>, id: String) -> Result<Vorrat, Fehler> {
+    let daten = zustand.datenordner()?;
+    daten.raetselvorrat(&daten.arbeitsbereich(&id)?, &heute())
+}
+
+/// Nur Anzahlen: Die Spielleitung spielt selbst mit.
+#[derive(Debug, Serialize)]
+pub(crate) struct Eingelesen {
+    bericht: Raetselbericht,
+    vorrat: Vorrat,
+}
+
+const GROESSTE_RAETSELDATEI: u64 = 32 * 1024 * 1024;
+
+fn lies_raetsel(zustand: &Zustand, id: &str, pfade: &[PathBuf]) -> Result<Eingelesen, Fehler> {
+    let mut dateien = Vec::new();
+    for pfad in pfade {
+        if std::fs::metadata(pfad).is_ok_and(|m| m.len() > GROESSTE_RAETSELDATEI) {
+            return nein("Diese Datei ist zu groß für eine Rätseldatei.");
+        }
+        let Ok(bytes) = std::fs::read(pfad) else { return nein("Die Datei lässt sich nicht lesen.") };
+        dateien.push(Raetseldatei::lies(&bytes)?);
+    }
+    let bericht = mit_welt(zustand, id, |_, welt, _, b| b.lies_raetsel_ein(dateien, welt, &heute()))?;
+    let daten = zustand.datenordner()?;
+    // Gleich spielbar, nicht erst mit der nächsten Spielseite.
+    fassung(zustand, &daten, id, true)?;
+    Ok(Eingelesen { bericht, vorrat: daten.raetselvorrat(&daten.arbeitsbereich(id)?, &heute())? })
+}
+
+/// Lässt Rätseldateien wählen und liest sie ein. `None`, wenn die
+/// Spielleitung abbricht.
+#[tauri::command]
+pub(crate) async fn spiele_raetsel_einlesen(app: AppHandle, zustand: State<'_, Zustand>, id: String) -> Result<Option<Eingelesen>, Fehler> {
+    let wahl = app.dialog().file().set_title("Rätsel für die Spiele einlesen").add_filter("Rätseldatei (.json)", &["json"]).blocking_pick_files();
+    let pfade: Vec<PathBuf> = wahl.into_iter().flatten().filter_map(|w| w.into_path().ok()).collect();
+    if pfade.is_empty() { Ok(None) } else { lies_raetsel(&zustand, &id, &pfade).map(Some) }
 }
 
 // ---------- Zeitstrahl ----------
@@ -430,7 +589,7 @@ fn gleiche_ab(weg: &Weg, daten: &Datenordner, konto: &str, name: &str, bereich: 
                 let spiel = if art == Spielart::Zeitstrahl {
                     Tagesspiel { punkte: *rekorde.get(&a.tag)?, geloest: true, fertig: true, ..Default::default() }
                 } else {
-                    s.tage.get(&a.tag)?.get(&art).filter(|e| !e.gesendet && (e.spiel.fertig || !e.spiel.schritte.is_empty()))?.spiel.clone()
+                    s.mein(&a.tag, art).filter(|e| !e.gesendet && (e.spiel.fertig || !e.spiel.schritte.is_empty() || !e.spiel.zuege.is_empty()))?.spiel.clone()
                 };
                 let fertig = spiel.fertig;
                 let neu = f.verschliesse_brief(bereich, &a.tag, art, &Brief { name: name.into(), spiel })?;
@@ -479,7 +638,7 @@ pub(crate) fn sende_offene(zustand: &Zustand) -> Result<(), Fehler> {
     let tag = heute();
     let zuletzt = tag_plus(&tag, -NACHFRIST);
     for (id, s) in daten.lies_spielestand(&konto).bereiche {
-        let offen = s.tage.range(zuletzt.clone()..).any(|(_, a)| a.values().any(|e| !e.gesendet)) || !s.zeit.clone().zu_melden(&tag, NACHFRIST).is_empty();
+        let offen = s.wartet(&zuletzt) || !s.zeit.clone().zu_melden(&tag, NACHFRIST).is_empty();
         if !offen {
             continue;
         }

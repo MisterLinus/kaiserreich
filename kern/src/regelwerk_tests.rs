@@ -806,3 +806,41 @@ fn ein_gewaehlter_grundwert_darf_hoeher() {
     assert_eq!(werte("dachse", 2), (9, 9), "davor gilt der übliche");
     assert_eq!(werte("riesen", 3), (9, 9), "ohne das Volk auch");
 }
+
+#[test]
+fn ein_taeglicher_wurf_hebt_werte_und_proben_aber_keinen_vorrat() {
+    let mut r = garten();
+    let neu = |t: &str| serde_json::from_str::<Eintrag>(t).unwrap();
+    r.eintraege.push(neu(r#"{ "id": "x1", "liste": "skill", "name": "Wechselhaft", "wirkungen": [{ "ziel": "taeglich:grundwert", "art": "plus", "wert": 3, "je": "w3" }] }"#));
+    r.eintraege.push(neu(r#"{ "id": "x2", "liste": "skill", "name": "Saftig", "wirkungen": [{ "ziel": "saft", "art": "plus", "wert": 1, "je": "g1" }] }"#));
+    for w in r.eintraege.iter().filter(|e| e.liste == "skill").flat_map(|e| &e.wirkungen) {
+        crate::rechner::pruefe_wirkung(&r, w).unwrap();
+    }
+    let falsch: Wirkung = serde_json::from_str(r#"{ "ziel": "taeglich:grundwert", "art": "plus", "wert": 3, "je": "w6" }"#).unwrap();
+    assert!(crate::rechner::pruefe_wirkung(&r, &falsch).is_err(), "der Würfel hat je Grundwert eine Seite");
+
+    let mut b = Bogen::neu("Rosa");
+    b.wahl = vec![wahl("volk", "v1"), wahl("skill", "x2")];
+    b.aufstiege = stufen(4, &[(1, "zuwachs:saft"), (4, "zuwachs:saft")]);
+    let wurf = |ziel: &str| serde_json::from_value(serde_json::json!([{ "id": "taeglich", "ziel": ziel, "art": "plus", "wert": 3, "zeitweilig": true, "obendrauf": true, "am": 5 }])).unwrap();
+    b.abweichungen = wurf("g1");
+    assert_eq!((rechne(&r, &b).taeglich, zahl(&r, &b, "g1")), (None, 8), "ohne den Skill gilt auch ein alter Wurf nicht");
+    b.wahl.push(wahl("skill", "x1"));
+    b.abweichungen.clear();
+    let ohne = rechne(&r, &b);
+    let t = ohne.taeglich.clone().unwrap();
+    assert_eq!((t.von.as_str(), t.name.as_str(), t.wert, t.ziele), ("x1", "Wechselhaft", 3, vec!["g1".to_string(), "g2".into(), "g3".into()]));
+    for g in ["g1", "g2", "g3"] {
+        b.abweichungen = wurf(g);
+        let mit = rechne(&r, &b);
+        assert_eq!(mit.wert(g).unwrap().zahl, ohne.wert(g).unwrap().zahl + 3, "{g}, auch über den Deckel");
+        assert_eq!(mit.wert("saft").unwrap(), ohne.wert("saft").unwrap(), "{g}: der Vorrat bleibt");
+    }
+    b.abweichungen = wurf("g1");
+    let mit = rechne(&r, &b);
+    assert!(mit.wert("hieb").unwrap().zahl > ohne.wert("hieb").unwrap().zahl);
+    assert_ne!(mit.proben[0].werte, ohne.proben[0].werte);
+    // Auch auf die Zahlen aus einem alten Bogen.
+    b.uebernommen = serde_json::from_str(r#"[{ "id": "u", "ziel": "g1", "zahl": 7 }, { "id": "v", "ziel": "saft", "zahl": 40 }]"#).unwrap();
+    assert_eq!((zahl(&r, &b, "g1"), zahl(&r, &b, "saft")), (10, 40));
+}

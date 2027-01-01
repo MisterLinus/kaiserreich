@@ -11,12 +11,15 @@
   import { kampagnen as alle } from "../lib/kampagnen.svelte";
   import { fehlertext, ladeBogenbild, ladeEigenenBlog, loescheBeitrag, speichereBeitrag, waehleBlogbild, type EigenerBeitrag, type EigenerBlog } from "../lib/kern";
   import { kampagnenseite } from "../lib/seiten";
+  import { spielerwelt } from "../lib/spielerwelt.svelte";
+  import Siegel from "../ansichten/welt/Siegel.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { ungespeichert } from "../lib/ungespeichert.svelte";
   import { getContext, onDestroy } from "svelte";
 
   let { kampagne, blog }: { kampagne: string; blog: string } = $props();
   const z = holeZustand();
+  $effect(() => spielerwelt.oeffne());
   $effect(() => alle.oeffne());
   const name = $derived([...(alle.stand?.kampagnen ?? []), ...(alle.stand?.sichten ?? [])].find((k) => k.id === kampagne)?.name || "Kampagne");
   const blogs = $derived(alle.stand?.blogs?.[kampagne] ?? alle.stand?.sichten.find((k) => k.id === kampagne)?.blogs ?? []);
@@ -152,7 +155,7 @@
   <div class="zeile"><Knopf art="still" onclick={() => z.flaeche.zeige(kampagnenseite(kampagne))}>Zur Kampagne „{name}“</Knopf></div>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   {#if !eigen}
-    {#if fremder}<h2>Blog von {fremder.name || "Ohne Namen"}</h2><Blogansicht {kampagne} beitraege={fremder.beitraege} />
+    {#if fremder}<h2>Blog von {fremder.name || "Ohne Namen"} <Siegel bogen={fremder.id} /></h2><Blogansicht {kampagne} beitraege={fremder.beitraege} />
     {:else if alle.stand}<p>Hier steht nichts, oder der Blog ist gerade nicht für dich sichtbar.</p>{/if}
   {:else if mein}
     <h2>Mein Blog</h2>

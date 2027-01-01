@@ -28,6 +28,8 @@ eigene_schrift = "schrift.ttf"
 [fenster]
 x = 1
 y = 1
+[hauptmenue]
+interaktiv = "Film.mp4"
 [sicherung]
 ordner = "C:/Sicherungen"
 letzte_probe = "2026-01-01T00:00:00Z"

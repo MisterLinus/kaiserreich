@@ -489,7 +489,7 @@ fn gleiche_jetzt_ab(app: &AppHandle) -> Result<Option<Abgleich>, Fehler> {
 pub(crate) fn aendert_persoenliches(befehl: &str) -> bool {
     matches!(
         befehl,
-        "lese_ecke_speichern" | "kommentar_schreiben" | "kommentar_loeschen" | "aussehen_speichern" | "tastenkuerzel_speichern" | "hauptmenue_speichern" | "startseite_setzen" | "hinweisdauer_setzen" | "statistikkacheln_setzen" | "bogenplaetze_setzen"
+        "lese_ecke_speichern" | "kommentar_schreiben" | "kommentar_loeschen" | "aussehen_speichern" | "tastenkuerzel_speichern" | "hauptmenue_speichern" | "startseite_setzen" | "hinweisdauer_setzen" | "statistikkacheln_setzen" | "bogenplaetze_setzen" | "bogenstern_setzen"
     )
 }
 

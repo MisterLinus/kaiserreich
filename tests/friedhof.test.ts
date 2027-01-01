@@ -98,10 +98,11 @@ describe("Blume per Rechtsklick", () => {
 });
 
 describe("Profil", () => {
+  beforeEach(() => void vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
   it("sortiert und versteckt Blöcke und behält neue hinten", () => {
     const b = bloeckeVon(["notiz", "-besondere", "unbekannt", "notiz"]);
     expect(b.slice(0, 2).map((x) => [x.id, x.aus])).toEqual([["notiz", false], ["besondere", true]]);
-    expect(b).toHaveLength(5);
+    expect(b).toHaveLength(8);
     expect(alsBloecke(b).startsWith("notiz,-besondere,")).toBe(true);
   });
   it("zeigt Gästen nur, was da ist, und keinen Knopf zum Einrichten", async () => {
@@ -113,16 +114,14 @@ describe("Profil", () => {
     expect(screen.queryByRole("button", { name: "Profil einrichten" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/Erfolg/);
   });
-  it("zeigt das Wichtigste vorn und den Rest unter „Mehr“", async () => {
+  it("zeigt alles auf einem Blick, auch die Notiz (0.6.27)", async () => {
     const p = spieler().profil;
     await zeige(spieler({ lebende: [lebt("Alva")], profil: { ...p, zitat: "„Erst gießen.“", angepinnt: ["welt/rose"], notiz: "Hallo" } }), Profilseite);
     expect(screen.getByText("Erst gießen.")).toBeTruthy(); // die eigenen Zeichen setzt die Seite
     expect(await screen.findByRole("button", { name: "Artikel rose" })).toBeTruthy();
-    expect(screen.queryByText("Hallo")).toBeNull();
-    await fireEvent.click(screen.getByRole("tab", { name: "Mehr" }));
     expect(screen.getByText("Hallo")).toBeTruthy();
-    expect(screen.getByText(/Ein lebender Charakter/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Artikel rose" })).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("button", { name: "Friedhof" }).title).toMatch(/Ein lebender Charakter/);
   });
   it("wählt Banner und Hintergrund nur aus dem Freigegebenen", async () => {
     const auswahl = [{ id: "f1", art: "banner", name: "Hafen", bild: "welt-1.jpg" }, { id: "f2", art: "hintergrund", name: "Wald", bild: "welt-2.jpg" }];
@@ -137,6 +136,6 @@ describe("Profil", () => {
     await zeige(spieler({ mein: true, bilderliste: ["welt/rose"] }), Profilseite);
     await fireEvent.click(screen.getByRole("button", { name: "Profil einrichten" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Profilbild: Artikel rose" }));
-    await waitFor(() => expect(setzeProfil).toHaveBeenCalledWith([{ id: "bild", wert: "welt/rose" }]));
+    await waitFor(() => expect(setzeProfil).toHaveBeenCalledWith([{ id: "bild", wert: "welt/rose" }, { id: "ausschnitt", wert: "" }]));
   });
 });

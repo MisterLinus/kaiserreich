@@ -6,7 +6,7 @@
 
 use kaiserreich_kern::altbogen::abgleich::{self, Abgleich, Auswahl};
 use kaiserreich_kern::altbogen::{self, Altvorteil, Vorschau};
-use kaiserreich_kern::bogen::{Bogen, Bogenordner, Schreiber};
+use kaiserreich_kern::bogen::{Anhang, Bogen, Bogenordner, Schreiber};
 use kaiserreich_kern::bogenreise;
 use kaiserreich_kern::bogenpruefung::{self, Bericht};
 use kaiserreich_kern::bogenverlauf::Aenderung;
@@ -43,6 +43,8 @@ pub(crate) struct Karteikarte {
     /// Nur, solange noch keine Unterklasse gewählt ist (0.6.18).
     klasse: String,
     unterklasse: String,
+    /// Der Bogenstil (0.6.27), leer heißt „Kaiserliche Akte“.
+    stil: String,
     /// Kennung des Kontos oder `spielleitung`.
     besitzer: String,
     /// Der Wikiartikel über den Charakter (0.6.5).
@@ -183,6 +185,7 @@ pub(crate) fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
                 zustand: b.zustand.clone(),
                 offen: b.pruefliste.len(),
                 artikel: b.seiten.iter().find(|s| s.art == "artikel" && s.felder.contains_key("Eigener Artikel")).map(|s| s.ziel.clone()).unwrap_or_default(),
+                stil: b.stil,
                 besitzer: b.besitzer,
                 kampagnen: b.kampagnen,
                 name: b.name,
@@ -198,6 +201,7 @@ pub(crate) fn liste(zustand: &Zustand) -> Result<Vec<Karteikarte>, Fehler> {
                 klasse: String::new(),
                 unterklasse: String::new(),
                 artikel: String::new(),
+                stil: String::new(),
                 besitzer: String::new(),
                 geaendert: 0,
                 zustand: String::new(),
@@ -256,7 +260,7 @@ fn speichere(zustand: &Zustand, gelesen: &Bogen, neu: &Bogen) -> Result<Offen, F
     let bisher = da.as_ref().map_or(0, &hoechstes);
     if konto.is_some() && hoechstes(neu) > bisher {
         let grund = regeln(zustand)?;
-        let grenze = kaiserreich_kern::kampagne::beigelegt(&grund).iter().filter(|s| da.as_ref().map_or(&neu.kampagnen, |d| &d.kampagnen).iter().any(|k| k.split('/').next() == Some(s.id.as_str()))).map(|s| s.level_bis).find(|g| *g > 0);
+        let grenze = kaiserreich_kern::kampagne::beigelegt(&grund).iter().filter(|s| da.as_ref().map_or(&neu.kampagnen, |d| &d.kampagnen).iter().take(1).any(|k| k.split('/').next() == Some(s.id.as_str()))).map(|s| s.level_bis).find(|g| *g > 0);
         if let Some(g) = grenze.filter(|g| hoechstes(neu) > *g) {
             return Err(Fehler::Regelwerk { grund: format!("Die Spielleitung hat in dieser Kampagne bisher Level {g} freigegeben.") });
         }
@@ -426,7 +430,93 @@ async fn aendernd<T: Send + 'static>(app: AppHandle, tu: impl FnOnce(&AppHandle,
 
 #[tauri::command]
 pub(crate) async fn boegen_liste(app: AppHandle) -> Result<Vec<Karteikarte>, Fehler> {
-    nebenher(app, |_, z| liste(z)).await
+    nebenher(app, |_, z| {
+        // Einmal je Programmstart: Danach holt Strg+Z gelöschte PDFs zurück (0.6.26).
+        static GERAEUMT: std::sync::Once = std::sync::Once::new();
+        if !GERAEUMT.is_completed() && crate::ansicht::darf_aendern(z).is_ok() {
+            let _schreiben = sperre(&z.schreibsperre);
+            if let Ok(p) = platz(z) {
+                GERAEUMT.call_once(|| p.ordner.raeume_anhaenge());
+            }
+        }
+        liste(z)
+    })
+    .await
+}
+
+/// Mehr PDFs passen nicht an einen Charakter.
+const PDFS: usize = 5;
+
+#[derive(Debug, Default, Serialize)]
+pub(crate) struct NeuePdfs {
+    dateien: Vec<Anhang>,
+    /// Was nicht passte, mit Grund.
+    abgelehnt: Vec<String>,
+}
+
+fn lege_pdfs(zustand: &Zustand, id: &str, pfade: &[std::path::PathBuf]) -> Result<NeuePdfs, Fehler> {
+    let id = kennung(id)?;
+    let mut aus = NeuePdfs::default();
+    for p in pfade {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let zu = |grund: &str| Err(Fehler::Regelwerk { grund: grund.into() });
+        let gelegt = match std::fs::metadata(p) {
+            Err(_) => zu("Diese Datei lässt sich nicht lesen."),
+            // Vor dem Lesen: Eine riesige Datei soll den Speicher nicht füllen.
+            Ok(m) if m.len() > kaiserreich_kern::kampagne::GROESSTE_ABLAGE as u64 => zu("Diese Datei ist größer als 10 MB."),
+            Ok(_) => ablage::lies_bytes(p).and_then(|b| {
+                schreibend(zustand, |platz, _| {
+                    if platz.lies(&id)?.anhaenge.len() + aus.dateien.len() >= PDFS {
+                        return zu("An einen Charakter passen höchstens fünf PDFs.");
+                    }
+                    platz.ordner.lege_anhang(&id, &b)
+                })
+            }),
+        };
+        match gelegt {
+            Ok(a) => aus.dateien.push(Anhang { name, ..a }),
+            Err(f) => aus.abgelehnt.push(format!("{name}: {f}")),
+        }
+    }
+    Ok(aus)
+}
+
+/// Fragt nach PDFs und legt sie neben den Bogen (0.6.26). Die Zeilen dazu
+/// schreibt die Oberfläche, damit Strg+Z sie zurücknimmt.
+#[tauri::command]
+pub(crate) async fn bogen_pdf_waehlen(app: AppHandle, id: String) -> Result<NeuePdfs, Fehler> {
+    nebenher(app, move |app, z| {
+        platz(z)?.lies(&kennung(&id)?)?;
+        let wahl = app.dialog().file().set_title("PDFs für den Charakter").add_filter("PDF", &["pdf"]).blocking_pick_files();
+        crate::ansicht::darf_aendern(z)?;
+        lege_pdfs(z, &id, &wahl.into_iter().flatten().filter_map(|w| w.into_path().ok()).collect::<Vec<_>>())
+    })
+    .await
+}
+
+/// Wo eine PDF-Datei liegt, damit die App sie zeigen kann: am eigenen Bogen
+/// oder, mit `kampagne`, was ein Mitspieler dort teilt.
+pub(crate) fn pdf_pfad(zustand: &Zustand, bogen: &str, kampagne: Option<&str>, datei: &str) -> Result<String, Fehler> {
+    let fehlt = || Fehler::Regelwerk { grund: "Diese Datei ist noch nicht angekommen, oder es gibt sie nicht mehr.".into() };
+    let pfad = if let Some(k) = kampagne {
+        let (daten, _) = betrachter(zustand)?;
+        let genannt = kaiserreich_kern::kampagne::beigelegt(&Regelordner::neu(&daten)?.lies()?).iter().any(|s| s.id == k && s.anhaenge.iter().any(|a| a.datei == datei && a.bogen == bogen));
+        if genannt { kaiserreich_kern::kampagne::Kampagnenordner::neu(&daten)?.dateipfad(&kennung(k)?, datei) } else { None }
+    } else {
+        let platz = platz(zustand)?;
+        let b = platz.lies(&kennung(bogen)?)?;
+        if b.anhaenge.iter().any(|a| a.datei == datei) { platz.ordner.anhangpfad(&b.id, datei) } else { None }
+    }
+    .ok_or_else(fehlt)?;
+    if zustand.ort().is_none_or(|o| !pfad.starts_with(&o.pfad)) {
+        return Err(Fehler::Regelwerk { grund: "In „Ansehen als …“ lässt sich eine PDF-Datei nicht öffnen. Der Spieler selbst kann es.".into() });
+    }
+    Ok(pfad.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn bogen_pdf_pfad(app: AppHandle, id: String, datei: String, kampagne: Option<String>) -> Result<String, Fehler> {
+    nebenher(app, move |_, z| pdf_pfad(z, &id, kampagne.as_deref(), &datei)).await
 }
 
 #[tauri::command]
@@ -606,6 +696,35 @@ pub(crate) async fn bogen_bild_waehlen(app: AppHandle, id: String, gegenstand: O
 }
 
 /// Das Bild als Text für die Oberfläche. `None`, wenn es fehlt.
+/// Zählt die Suchen nach Wunsch-Grundwerten: Eine neue oder „Abbrechen“ hält die alte an.
+static WUNSCHSUCHE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Danach gibt es auf jeden Fall ein Ergebnis, mit Luft zu den zugesagten fünf Sekunden.
+const WUNSCHZEIT: std::time::Duration = std::time::Duration::from_millis(4000);
+
+/// Sucht Wege zu Wunsch-Grundwerten (0.6.26). Gespeichert wird nichts.
+#[tauri::command]
+pub(crate) async fn bogen_wunsch(app: AppHandle, bogen: Bogen, level: u32, wunsch: std::collections::BTreeMap<String, i64>) -> Result<rechner::wunsch::Ergebnis, Fehler> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let lauf = WUNSCHSUCHE.fetch_add(1, SeqCst) + 1;
+    nebenher(app, move |_, z| {
+        let beginn = std::time::Instant::now();
+        let r = regeln_fuer(z, &bogen)?;
+        Ok(rechner::wunsch::suche(&r, &bogen, level.min(100), &wunsch, &|| WUNSCHSUCHE.load(SeqCst) != lauf || beginn.elapsed() > WUNSCHZEIT))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn bogen_wunsch_abbrechen() {
+    WUNSCHSUCHE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Der Bogen mit diesem Weg, soweit er jetzt schon gilt. Gespeichert wird erst danach, wie jede andere Änderung.
+#[tauri::command]
+pub(crate) async fn bogen_wunsch_anwenden(app: AppHandle, bogen: Bogen, weg: rechner::wunsch::Weg) -> Result<Bogen, Fehler> {
+    nebenher(app, move |_, z| Ok(rechner::wunsch::uebernimm(&regeln_fuer(z, &bogen)?, &bogen, &weg))).await
+}
+
 #[tauri::command]
 pub(crate) async fn bogen_bild(app: AppHandle, id: String, name: String) -> Result<Option<String>, Fehler> {
     nebenher(app, move |_, z| bild(z, &id, &name)).await

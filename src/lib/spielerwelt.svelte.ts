@@ -6,6 +6,8 @@ import { weltjahr } from "./wiki.svelte";
 import { dateiUrl, fehlertext, hoere, ladeArtikelansicht, ladeWelt, ladeWeltbild, type Spielersicht, type Weltsicht } from "./kern";
 
 export const STEINE_JE_SEITE = 10;
+/** Unter diesem Konto stehen Profil und Ergebnisse der Spielleitung. */
+export const LEITUNG = "spielleitung";
 /** Wofür ein Charakter besonders sein kann, in der Reihenfolge der Auswahl. */
 export const BESONDERS: [string, string][] = [
   ["erster_charakter", "Erster Charakter"],
@@ -17,8 +19,11 @@ export const BESONDERS: [string, string][] = [
   ["hoechstes_level", "Höchstes erreichtes Level"],
   ["am_laengsten", "Am längsten gespielt"],
   ["schoenster_moment", "Schönster Moment"],
+  ["eigen", "Eigene Kategorie"],
 ];
-export const besondersName = (art: string) => BESONDERS.find(([a]) => a === art)?.[1] ?? "";
+/** Länger ist der Name einer eigenen Kategorie nicht (0.6.27), siehe `LAENGSTE_KATEGORIE` im Kern. */
+export const LAENGSTE_KATEGORIE = 30;
+export const besondersName = (art: string, eigener = "") => (art === "eigen" && eigener) || (BESONDERS.find(([a]) => a === art)?.[1] ?? "");
 
 /** Die Blöcke eines Profils. Erfolge kommen erst später dazu und stehen bis dahin nirgends. */
 export const BLOECKE: [string, string][] = [
@@ -27,6 +32,9 @@ export const BLOECKE: [string, string][] = [
   ["angepinnt", "Angepinnte Artikel"],
   ["notiz", "Notizblock"],
   ["charaktere", "Charaktere und Friedhof"],
+  ["kampagnen", "Kampagnen"],
+  ["typ", "Spielertyp"],
+  ["siegel", "Siegel"],
 ];
 /** Alle Blöcke in der gewählten Reihenfolge. Was neu dazukam, steht hinten. */
 export function bloeckeVon(wahl: string[]): { id: string; name: string; aus: boolean }[] {
@@ -38,8 +46,8 @@ export function bloeckeVon(wahl: string[]): { id: string; name: string; aus: boo
 export const alsBloecke = (b: { id: string; aus: boolean }[]) => b.map((x) => (x.aus ? `-${x.id}` : x.id)).join(",");
 
 /** So viele Seiten hat ein Friedhof, mindestens eine. */
-export const seitenzahl = (s: Spielersicht) => Math.max(1, Math.ceil(Math.max(0, ...s.graeber.map((g) => g.nr)) / STEINE_JE_SEITE));
-export const aufSeite = (s: Spielersicht, seite: number) => s.graeber.filter((g) => Math.ceil(g.nr / STEINE_JE_SEITE) === seite);
+export const seitenzahl = (s: Pick<Spielersicht, "graeber">) => Math.max(1, Math.ceil(Math.max(0, ...s.graeber.map((g) => g.nr)) / STEINE_JE_SEITE));
+export const aufSeite = (s: Pick<Spielersicht, "graeber">, seite: number) => s.graeber.filter((g) => Math.ceil(g.nr / STEINE_JE_SEITE) === seite);
 /** Wo die zehn Steine einer Seite stehen, in Prozent, locker verteilt. Die hinteren sind kleiner. */
 export const PLAETZE: { x: number; y: number; gross: number }[] = [
   { x: 27, y: 51.5, gross: 0.7 },
@@ -73,7 +81,9 @@ class Spielerwelt {
       if (!gilt()) return;
       this.stand = neu ?? { spieler: [] };
       this.fehler = null;
-      for (const s of this.stand.spieler ?? []) spielernamen[s.konto] = s.name;
+      // Was beim letzten Mal fehlte, war vielleicht noch unterwegs: neu fragen (0.6.27).
+      if (Object.values(this.bilder).includes(null)) this.bilder = Object.fromEntries(Object.entries(this.bilder).filter(([, b]) => b !== null));
+      for (const s of [...(this.stand.spieler ?? []), ...(this.stand.leitung ? [this.stand.leitung] : [])]) spielernamen[s.konto] = s.name;
     } catch (e) {
       if (gilt()) this.fehler = fehlertext(e);
     }
@@ -90,8 +100,8 @@ class Spielerwelt {
       this.#ab = [];
     };
   }
-  von = (konto: string): Spielersicht | null => this.stand?.spieler?.find((s) => s.konto === konto) ?? null;
-  meins = (): Spielersicht | null => this.stand?.spieler?.find((s) => s.mein) ?? null;
+  von = (konto: string): Spielersicht | null => (konto === LEITUNG ? this.stand?.leitung : this.stand?.spieler?.find((s) => s.konto === konto)) ?? null;
+  meins = (): Spielersicht | null => this.stand?.spieler?.find((s) => s.mein) ?? (this.stand?.leitung?.mein ? this.stand.leitung : null);
 
   /** Holt ein Bild. `wer` ist der Bogen oder die Akte, zu der es gehört. */
   holeBild(wer: string, name: string) {
@@ -100,10 +110,15 @@ class Spielerwelt {
     this.#laedt.add(s);
     const gilt = dieseAnmeldung();
     ladeWeltbild(wer, name)
-      .then((b) => gilt() && (this.bilder = { ...this.bilder, [s]: b ?? null }), () => {})
+      .then(
+        (b) => gilt() && (this.bilder = { ...this.bilder, [s]: b ?? null }),
+        () => gilt() && (this.bilder = { ...this.bilder, [s]: null }),
+      )
       .finally(() => this.#laedt.delete(s));
   }
   bild = (wer: string, name: string): string | null => (name ? (this.bilder[`${wer}/${name}`] ?? null) : null);
+  /** Gefragt ist, aber auf diesem PC liegt es (noch) nicht. */
+  bildFehlt = (wer: string, name: string): boolean => !!name && this.bilder[`${wer}/${name}`] === null;
   /** Holt Titel und Bild eines Artikels. Einer, den er nicht sieht, kommt nie bis hierher. */
   holeArtikel(ziel: string) {
     // Nach jeder Änderung im Wiki wird neu nachgesehen (0.6.16): Ein später

@@ -11,6 +11,7 @@
   import { standVon } from "../../lib/begleiter";
   import Knopf from "../../design/Knopf.svelte";
   import Aktionszeile from "./Aktionszeile.svelte";
+  import Tageswurf from "./Tageswurf.svelte";
   import Umfuellen from "./Umfuellen.svelte";
   import Vorrat from "./Vorrat.svelte";
 
@@ -81,9 +82,10 @@
       {#if runde > 1}<Knopf art="still" title="Falls du dich verzählt hast. Haken kommen dabei nicht wieder." onclick={() => blatt.aendere(vorigeRunde, `Zurück auf Runde ${runde - 1}`)}>Eine zurück</Knopf>{/if}
     </div>
     <div class="enden">
-      <Knopf title="Setzt alles „pro Kampf“ zurück, dazu Schildpunkte, Zähler, Runde und laufende Effekte. „Pro Tag“ bleibt abgehakt." onclick={() => blatt.aendere(beendeKampf, "Kampf beendet")}>Kampf beenden</Knopf>
+      <Knopf title="Setzt alles „pro Kampf“ zurück, dazu Schildpunkte, Zähler, Runde und laufende Effekte, und verwandelt zurück. „Pro Tag“ bleibt abgehakt." onclick={() => blatt.aendere((b) => beendeKampf(b, kampf.staende.find((s) => s.id === "leben")?.aktuell), "Kampf beendet")}>Kampf beenden</Knopf>
       <Knopf title="Setzt alles „pro Tag“ zurück und gibt dazu, was Schlaf zurückbringt. Schildpunkte verfallen." onclick={() => blatt.aendere((b) => schlafe(b, kampf.staende), "Geschlafen")}>Geschlafen</Knopf>
     </div>
+    <Tageswurf {blatt} nurOffen />
   </section>
   {#if effekte.length || neu || runde}
     <section class="effekte" aria-label="Laufende Effekte">

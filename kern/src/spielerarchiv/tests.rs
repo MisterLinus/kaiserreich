@@ -702,6 +702,48 @@ fn spieler_bekommen_statt_eines_videos_nur_das_standbild() {
     assert!(!liste.contains("Ohne.mp4") && !liste.contains("\"Sturm.webm\""), "{liste}");
 }
 
+/// F1, F3, F5 (0.6.27): Was ein Spieler nicht bekommt, liegt nicht bei ihm, auch nicht sein Name.
+#[test]
+fn gesperrte_hintergruende_kommen_nur_zu_wem_sie_sollen() {
+    use crate::aussehensfreigaben::{MENUE, kennung};
+    use crate::spielerwelt::{Freigabe, Verweis, Weltordner};
+    let w = welt();
+    let carl = zweites_konto(&w);
+    for (name, inhalt) in [("Burg.png", "burg"), ("Verrat im Turm.png", "turm")] {
+        let p = w._tmp.path().join(name);
+        std::fs::write(&p, inhalt).unwrap();
+        w.daten.uebernimm_menue_hintergrund(&p, "").unwrap();
+    }
+    let ordner = Weltordner::neu(&w.daten).unwrap();
+    let setze = |fuer: &[&Kennung]| {
+        let da = ordner.lies().unwrap();
+        let mut neu = da.clone();
+        let fuer = fuer.iter().map(|k| Verweis { id: k.to_string(), ..Default::default() }).collect();
+        neu.freigaben = vec![Freigabe { id: kennung(MENUE, "Verrat im Turm.png"), art: MENUE.into(), name: "Verrat im Turm.png".into(), fuer, ..Default::default() }];
+        ordner.speichere_akten(&da, &neu, crate::bogen::Schreiber { wer: "spielleitung", geraet: "g" }).unwrap();
+    };
+    let mut server = Server::default();
+    let (bena, bei_carl) = (spielerordner(&w, &w.konto, "Bei Bena"), spielerordner(&w, &carl, "Bei Carl"));
+    let mut runde = |jetzt: u64| {
+        server.lade_hoch(&w.daten, &w.daten.plane_spielerarchiv(jetzt, &Default::default()).unwrap());
+        [(&bena, &w.konto), (&bei_carl, &carl)].map(|(sp, k)| {
+            server.gleiche_ab(sp, k, usize::MAX).unwrap();
+            sp.alle_menue_hintergruende().into_iter().map(|h| h.pfad.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+        })
+    };
+    let alle = vec!["Burg.png".to_string(), "Verrat im Turm.png".to_string()];
+    setze(&[&carl]);
+    assert_eq!(runde(JETZT), [vec!["Burg.png".to_string()], alle.clone()]);
+    for datei in std::fs::read_dir(bena.menue_ordner()).unwrap().filter_map(|d| d.ok()).filter(|d| d.path().is_file()) {
+        let text = String::from_utf8_lossy(&crate::ablage::lies_bytes(&datei.path()).unwrap()).to_lowercase();
+        assert!(!text.contains("verrat") && !text.contains("turm"), "LECK in {:?}: {text}", datei.file_name());
+    }
+    // Entzogen und neu vergeben: Bei Carl verschwindet er, bei Bena erscheint er.
+    setze(&[&w.konto]);
+    assert_eq!(runde(JETZT + 1), [alle, vec!["Burg.png".to_string()]]);
+    assert!(!bei_carl.menue_ordner().join("Verrat im Turm.png").exists());
+}
+
 #[test]
 fn ein_freigeschaltetes_video_kommt_an_die_4k_fassung_nie() {
     use crate::hauptmenue::Listeneintrag;

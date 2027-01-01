@@ -1,6 +1,6 @@
 # App-Bibel Kaiserreich
 
-Stand: 31.12.2026, Version 0.6.24 (0.6.22 bis 0.6.24 freigegeben). Mit 0.6.24 erscheint alles aus 0.6.22 bis 0.6.24 gesammelt für alle; davor war 0.6.21 der letzte veröffentlichte Stand.
+Stand: 01.01.2027, Version 0.6.27 (0.6.25 bis 0.6.27 freigegeben, E-473). Mit 0.6.27 erscheint alles aus 0.6.25 bis 0.6.27 gesammelt für alle; davor war 0.6.24 der letzte veröffentlichte Stand.
 
 Die App-Bibel hält fest, was **jetzt gilt**. Wie es dazu kam, steht im
 [Entscheidungsarchiv](entscheidungen.md): Dort hat jede Entscheidung eine
@@ -200,6 +200,32 @@ diese neun Regeln ein:
   Höher oder Tiefer und Charakterraten, jederzeit Zeitstrahl und Blindranking.
   Alle nehmen nur, was alle sehen dürfen, auch bei Länge, Erwähnungen, Jahren
   und Bildern. Lösungen gibt es erst nach dem eigenen Ende.
+- **Neue Tagesspiele** (E-444 bis E-449, 0.6.25): Wiki-Wettlauf, Jahr schätzen
+  und Vierergruppen, jedes mit Rangliste. Auch sie rechnen nur mit dem, was
+  alle sehen dürfen. Die beiden letzten brauchen eine Rätseldatei, die die
+  Spielleitung unter Einstellungen > Wiki einliest. Das Viertel bei „Schwer“
+  im Charakterraten ist frei ausgelost.
+- **Kampagnen und Charaktere** (E-453 bis E-456, E-462, 0.6.26): Eine Kampagne
+  wird in drei Schritten abgeschlossen, auf Wunsch mit Friedhof, und lässt sich
+  wieder öffnen. Ein Charakter hat eine aktive Kampagne, frühere bleiben zum
+  Nachlesen. Eingefrorene Bögen rechnen nie neu; eine Kopie davon liegt im
+  Baukasten. Der Lebenslauf rät nie ein Datum.
+- **Profil** (E-457, 0.6.26): Siegel, Kampagnen und Spielertyp, alles
+  ausblendbar. Ein vergebenes Volk steht für andere nur da, wenn sie es ohnehin
+  sehen dürfen.
+- **PDF** (E-458, E-459, 0.6.26): Jeder Bogen lässt sich am PC als A4-Fassung
+  sichern. An einen Charakter passen fünf PDFs, Mitspieler sehen sie erst nach
+  Freigabe.
+- **Wunsch-Grundwerte, täglicher Wurf, Sterne** (E-460, E-461, E-463, 0.6.26).
+- **Aussehen** (E-465 bis E-467, 0.6.27): Vier Arten des Hintergrunds im
+  Hauptmenü, App-Design und Bogenstil an einem Ort mit Vorschau. Die
+  Spielleitung gibt Hintergründe, Designs und Bogenstile je Spieler frei.
+- **Profilbild und Profilseite** (E-469 bis E-472, 0.6.27): Ausschnitt und
+  Rahmen gelten überall, wo das Bild steht. Auch die Spielleitung hat ein
+  Profil. Sie steht nie unter den Spielern, und ihr Profil nennt nur, was sie
+  ausdrücklich aussucht: Jede neue Funktion mit Spielern muss das bedenken.
+- **Spieltermine** (E-468, 0.6.27): Monatsübersicht und Serien. Spieler
+  bekommen fertige Abende, nie die Regel.
 - **Ranglisten** (E-440, 0.6.24) rechnet die App der Spielleitung bis gestern,
   für den Monat und gesamt. Zeit zählt nie, Blindranking hat keine.
 - **Wiki-Texte** (E-251, ab 0.5.5, nur Spielleitung): Ordner neben dem
@@ -437,7 +463,7 @@ diese neun Regeln ein:
 - Eine KI-Verwaltung mit Profilen und Begrenzung gleichzeitiger Aufträge
   kommt in einer eigenen Phase (E-041). Die Reihenfolge nach Phase 3 steht
   in Abschnitt 10 (E-107).
-- **Gesprächsfigur** (E-429, 0.6.22): Die Spielleitung liest eine eigene Figur
+- **Gesprächsfigur** (E-429, E-443, 0.6.22, seit 0.6.25 eine je Kampagne): Die Spielleitung liest eine eigene Figur
   aus einer Datei ein und stellt ihr in einer Kampagne Fragen. Sie liest nur
   deren Unterlagen, ins Wiki sieht sie nur auf Wunsch, und sie ändert nichts.
   Spieler sehen davon nichts. Mit der App kommt keine solche Figur.
@@ -479,7 +505,7 @@ diese neun Regeln ein:
 | 3 | Zeit und Geheimnisse: Weltjahr, Kalender, Stammbäume, Spielerkonten, Freigaben, Spielerpaket, Server und Cloud, Wiki-Statistiken, neuer Einrichtungsassistent | abgeschlossen, Version 0.4.0 veröffentlicht (21.12.2026); 0.4.1 Spieler-Feinschliff veröffentlicht (21.12.2026) |
 | 4 | Großes Aufräumen und große Grafik-Verbesserung (Knöpfe per DALL-E, Hauptmenü-Hintergründe überarbeiten, von Linus am 20.12. bestätigt; dazu Hintergrund-Pakete für das Hauptmenü, vorgemerkt 20.12.), schrittweise Prototypen-Testansicht und Gestaltungsmenü | läuft in vier Schritten (E-144): A Bedienung 0.4.2 (freigegeben 22.12.2026), B Technik und Doppelartikel 0.4.3 (freigegeben 22.12.2026), C Grafik und neue Historikbäume 0.4.4 (freigegeben, `abnahme-0.4.4.md`), D 0.4.5 (freigegeben 22.12.2026, `abnahme-0.4.5.md`): Gestaltungsmenü, Testansicht, aufgeräumte Einstellungen, Namen kurzer Balken und Standard-Zoom je Baum, KI-Export (E-164 bis E-174); dazu 0.4.6 (freigegeben 22.12.2026, `abnahme-0.4.6.md`): Kaiserle und getrennter KI-Export (E-177 bis E-182); 0.4.7 (freigegeben 22.12.2026, `abnahme-0.4.7.md`): Fehler aus dem Prüfbericht vor Phase 5 (E-183 bis E-193) |
 | 5 | KI-Verwaltung (ersetzt den Agenten-Chat, nur für den Admin) | läuft in acht Schritten, Version 0.5.0. Schritt 1 (Testversion und Testwelt, E-195) freigegeben 22.12.2026 (E-197): `abnahme-0.5.0-schritt-1.md`. Schritt 2 (Zugang zu Claude und Kosten, E-198) freigegeben 22.12.2026 (E-201): `abnahme-0.5.0-schritt-2.md`. Schritte 3 bis 7 (E-199, E-200, E-208) freigegeben 23.12.2026 (E-221): `abnahme-0.5.0-schritt-3.md` bis `-7.md`. Von Schritt 8 (Umstieg auf die echte Welt) sind die Teile A und B freigegeben, Umstieg und Veröffentlichung haben das Go (E-226). Teil D entfällt, Linus testet im laufenden Betrieb. Bauplan: `ki-bauplan.md` |
-| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | läuft als 0.6: 0.6.0 bis 0.6.7 veröffentlicht (26.12.2026), 0.6.8 Kampagnen, 0.6.9 Sitzungen und 0.6.10 Live-Abgleich freigegeben, 0.6.11 (Platz, Aufstieg, Formeln, Runden, Korrekturen) freigegeben, 0.6.12 (Korrekturen, Level-System, Werkzeuge mit Sternkarte, Urkunde und Lederrolle) freigegeben am 27.12.2026, 0.6.13 (Friedhof, Archiv, Profile) 0.6.14 (Unterschriften, Startseite, Grenzen je Platz, Kampagne als Datei) und 0.6.15 (Profil, Freigabeseite, Korrekturen) freigegeben am 28.12.2026, 0.6.16 (Vergleiche, Absicherungen), 0.6.17 (besondere Gräber, Sternkarte, Blätter) und 0.6.18 (Abschluss) freigegeben am 28.12.2026, 0.6.19 (Machtapparat, Gegner, Vertreter, Auf Null, Regeln am Bogen, Notiz in eigenem Tab) 0.6.20 (Landkarte) und 0.6.21 (Reisen, Schutz, Korrekturen, Skills als Besonderheit) freigegeben am 30.12.2026, 0.6.22 (Kingmaker), 0.6.23 (Kampagnen, Beute, Tiefenwald) und 0.6.24 (Spiele, Ranglisten) freigegeben am 31.12.2026 |
+| 6 | Charakterbögen mit Spielercharakter-Friedhof und Docs/Sheets wie ArtCraft, danach das Balancing | läuft als 0.6: 0.6.0 bis 0.6.7 veröffentlicht (26.12.2026), 0.6.8 Kampagnen, 0.6.9 Sitzungen und 0.6.10 Live-Abgleich freigegeben, 0.6.11 (Platz, Aufstieg, Formeln, Runden, Korrekturen) freigegeben, 0.6.12 (Korrekturen, Level-System, Werkzeuge mit Sternkarte, Urkunde und Lederrolle) freigegeben am 27.12.2026, 0.6.13 (Friedhof, Archiv, Profile) 0.6.14 (Unterschriften, Startseite, Grenzen je Platz, Kampagne als Datei) und 0.6.15 (Profil, Freigabeseite, Korrekturen) freigegeben am 28.12.2026, 0.6.16 (Vergleiche, Absicherungen), 0.6.17 (besondere Gräber, Sternkarte, Blätter) und 0.6.18 (Abschluss) freigegeben am 28.12.2026, 0.6.19 (Machtapparat, Gegner, Vertreter, Auf Null, Regeln am Bogen, Notiz in eigenem Tab) 0.6.20 (Landkarte) und 0.6.21 (Reisen, Schutz, Korrekturen, Skills als Besonderheit) freigegeben am 30.12.2026, 0.6.22 (Kingmaker), 0.6.23 (Kampagnen, Beute, Tiefenwald) und 0.6.24 (Spiele, Ranglisten) freigegeben am 31.12.2026, 0.6.25 (neue Tagesspiele, Gesprächsfiguren), 0.6.26 (Abschluss, Lebenslauf, PDF) und 0.6.27 (Gestaltung, Profile, Terminserien) freigegeben am 01.01.2027 |
 | 7 | Pets: Rabe-Helfer, Accessoires, Skins, Erfolge, Emoji-Reaktionen | geplant |
 | 8 | Öffentliche Kategorien und Spielleitung neben TTS mit SL-Assistent | geplant |
 | 9 | Große Bugfix-Phase | geplant |

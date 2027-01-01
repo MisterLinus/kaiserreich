@@ -5,26 +5,22 @@
   // ersten Seite.
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import Figur from "../ansichten/welt/Figur.svelte";
-  import Sonderstein from "../ansichten/welt/Sonderstein.svelte";
+  import Park from "../ansichten/welt/Park.svelte";
   import { fehlertext, setzeBlume, type Grabsicht } from "../lib/kern";
   import { seitenblick } from "../lib/seitenblick.svelte";
-  import { AKTEN, festseite, gedenkseite, profilseite } from "../lib/seiten";
-  import { aufSeite, platzVon, seitenzahl, spielerwelt as welt } from "../lib/spielerwelt.svelte";
+  import { AKTEN, festseite, profilseite } from "../lib/seiten";
+  import { spielerwelt as welt } from "../lib/spielerwelt.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { konto }: { konto: string } = $props();
   const z = holeZustand();
   $effect(() => welt.oeffne());
   const s = $derived(welt.von(konto));
-  let gewaehlt = $state(1);
-  const seiten = $derived(s ? seitenzahl(s) : 1);
-  const seite = $derived(Math.min(gewaehlt, seiten));
-  const steine = $derived(s ? aufSeite(s, seite) : []);
+  let steine = $state.raw<Grabsicht[]>([]);
   const JE_TAFEL = 6;
-  let tafel = $state(0);
+  let blatt = $state(0);
   const tafeln = $derived(Math.max(1, Math.ceil((s?.lebende.length ?? 0) / JE_TAFEL)));
-  const lebende = $derived((s?.lebende ?? []).slice(Math.min(tafel, tafeln - 1) * JE_TAFEL, (Math.min(tafel, tafeln - 1) + 1) * JE_TAFEL));
+  const lebende = $derived((s?.lebende ?? []).slice(Math.min(blatt, tafeln - 1) * JE_TAFEL, (Math.min(blatt, tafeln - 1) + 1) * JE_TAFEL));
   let fehler = $state<string | null>(null);
   let legt = false;
   async function blume(g: Grabsicht, an: boolean) {
@@ -65,50 +61,27 @@
         {#if z.darfRegeln}<Knopf art="still" onclick={() => z.flaeche.zeige(AKTEN)}>Akten pflegen</Knopf>{/if}
       </div>
     </header>
-    <div class="rollt">
-      <section class="park" aria-label={`Friedhof von ${s.name}, Seite ${seite} von ${seiten}`}>
-        {#if seite === 1}
-          <aside class="tafel" aria-label="Tafel der Lebenden">
-            <h2>Die Lebenden</h2>
-            {#if s.lebende.length}
-              <ul>
-                {#each lebende as l (l.person.bogen)}
-                  <li>
-                    {#if l.artikel}<button type="button" onclick={() => seitenblick.zeige(l.artikel)}>{l.person.name}</button>{:else}<span>{l.person.name}</span>{/if}
-                    <small>{[l.ruhestand ? "Im Ruhestand" : "", l.person.volk, l.person.level ? `Level ${l.person.level}` : ""].filter(Boolean).join(", ")}</small>
-                  </li>
-                {/each}
-              </ul>
-              {#if tafeln > 1}
-                <div class="blaettern"><button type="button" aria-label="Tafel zurückblättern" disabled={tafel <= 0} onclick={() => tafel--}>‹</button><span>{Math.min(tafel, tafeln - 1) + 1} von {tafeln}</span><button type="button" aria-label="Tafel weiterblättern" disabled={tafel >= tafeln - 1} onclick={() => tafel++}>›</button></div>
-              {/if}
-            {:else}<p>Gerade niemand.</p>{/if}
-            <span class="gras" aria-hidden="true"></span>
-          </aside>
-        {/if}
-        {#each steine as g (g.id)}
-          {@const p = platzVon(g.nr)}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="grab" oncontextmenu={(e) => rechts(e, g)} class:besonders={g.besonders} class:eigen={!!g.gedenken} style:left={`${p.x}%`} style:top={`${p.y}%`} style:--gross={p.gross} style:--licht={1.75 - p.gross} style:z-index={Math.round(p.y)}>
-            {#snippet stein()}
-              <span class="oval"><Figur rund wer={g.bogen || g.id} name={g.name} bild={g.bild} artikel={g.artikel} /></span>
-              <span class="name" class:lang={g.name.length > 16}>{g.name}</span>
-              {#if g.todestag}<span class="tag">† {g.todestag}</span>{/if}
-            {/snippet}
-            {#if g.gedenken}<button type="button" class="sonder" aria-label={`${g.name}: Gedenkseite öffnen`} title={g.gedenken.frei ? undefined : "Noch nicht freigegeben, nur du siehst diesen Stein"} onclick={() => z.flaeche.zeige(gedenkseite(konto, g.id))}><Sonderstein {g} d={g.gedenken} /></button>
-            {:else if g.artikel}<button type="button" class="stein" aria-label={`${g.name}: Artikel öffnen`} onclick={() => seitenblick.zeige(g.artikel)}>{@render stein()}</button>{:else}<div class="stein">{@render stein()}</div>{/if}
-            <span class="gras" aria-hidden="true"></span>
-            {#if g.blume && (g.datei || g.fassung)}
-              <button type="button" class="blume" aria-label={`Den Bogen von ${g.name} ansehen`} title="Den Bogen ansehen" onclick={() => z.flaeche.zeige(festseite(g.bogen, g.fassung, g.datei))}></button>
+    <Park name={`Friedhof von ${s.name}`} graeber={s.graeber} konto={() => konto} {rechts} onseite={(x) => (steine = x)}>
+      {#snippet tafel()}
+        <aside class="tafel" aria-label="Tafel der Lebenden">
+          <h2>Die Lebenden</h2>
+          {#if s.lebende.length}
+            <ul>
+              {#each lebende as l (l.person.bogen)}
+                <li>
+                  {#if l.artikel}<button type="button" onclick={() => seitenblick.zeige(l.artikel)}>{l.person.name}</button>{:else}<span>{l.person.name}</span>{/if}
+                  <small>{[l.ruhestand ? "Im Ruhestand" : "", l.person.volk, l.person.level ? `Level ${l.person.level}` : ""].filter(Boolean).join(", ")}</small>
+                </li>
+              {/each}
+            </ul>
+            {#if tafeln > 1}
+              <div class="blaettern"><button type="button" aria-label="Tafel zurückblättern" disabled={blatt <= 0} onclick={() => blatt--}>‹</button><span>{Math.min(blatt, tafeln - 1) + 1} von {tafeln}</span><button type="button" aria-label="Tafel weiterblättern" disabled={blatt >= tafeln - 1} onclick={() => blatt++}>›</button></div>
             {/if}
-          </div>
-        {/each}
-        {#if !s.graeber.length}<p class="leer">Hier liegt noch niemand.</p>{/if}
-        {#if seite > 1}<button type="button" class="pfeil links" aria-label="Vorige Seite" onclick={() => (gewaehlt = seite - 1)}>‹</button>{/if}
-        {#if seite < seiten}<button type="button" class="pfeil rechts" aria-label="Nächste Seite" onclick={() => (gewaehlt = seite + 1)}>›</button>{/if}
-      </section>
-    </div>
-    {#if seiten > 1}<p class="leise mitte">Seite {seite} von {seiten}</p>{/if}
+          {:else}<p>Gerade niemand.</p>{/if}
+          <span class="gras" aria-hidden="true"></span>
+        </aside>
+      {/snippet}
+    </Park>
     {#if eigene.length}
       <section class="blumen" aria-label="Blumen legen">
         <h2>Deine Blumen</h2>
@@ -144,32 +117,7 @@
     display: flex;
     gap: var(--abstand-2);
   }
-  .rollt {
-    overflow-x: auto;
-  }
-  .park {
-    position: relative;
-    /* Die Reihenfolge der Steine gilt nur im Park, nicht für Fenster darüber. */
-    isolation: isolate;
-    /* Der ganze Park passt ins Fenster, ohne dass unten Steine fehlen. */
-    width: min(100%, (100vh - 19rem) * 16 / 9);
-    min-width: 46rem;
-    margin-inline: auto;
-    aspect-ratio: 16 / 9;
-    border-radius: var(--ecke-1);
-    overflow: hidden;
-    box-shadow: var(--schatten-2);
-    container-type: inline-size;
-    background: var(--friedhof-park) center / cover;
-  }
-  .grab {
-    position: absolute;
-    transform: translate(-50%, -100%) scale(var(--gross));
-    transform-origin: 50% 100%;
-    width: 11.5cqw;
-  }
   /* Ein weicher Schatten, sonst schwebt der Stein über der Wiese. */
-  .grab::before,
   .tafel::before {
     content: "";
     position: absolute;
@@ -187,102 +135,9 @@
     width: 128%;
     aspect-ratio: 1000 / 190;
     /* Hinten liegt mehr Licht auf der Wiese als vorn. */
-    filter: brightness(var(--licht, 0.8));
+    filter: brightness(0.8);
     background: var(--friedhof-gras) center / 100% 100% no-repeat;
     pointer-events: none;
-  }
-  .grab:nth-child(even) .gras {
-    transform: scaleX(-1);
-  }
-  .eigen {
-    width: 15cqw;
-  }
-  .sonder {
-    position: relative;
-    display: block;
-    width: 100%;
-    padding: 0;
-    border: 0;
-    background: none;
-    cursor: pointer;
-  }
-  .sonder:hover,
-  .sonder:focus-visible {
-    outline: none;
-    filter: brightness(1.08) drop-shadow(0 0 0.5cqw var(--rolle-gold));
-  }
-  .stein {
-    position: relative;
-    box-sizing: border-box;
-    width: 100%;
-    aspect-ratio: 993 / 1517;
-    display: grid;
-    justify-items: center;
-    align-content: start;
-    gap: 0.3cqw;
-    padding: 1.2cqw 0.9cqw 0;
-    border: 0;
-    background: var(--friedhof-stein) center / 100% 100% no-repeat;
-    color: var(--park-schrift);
-    font-family: var(--schrift-titel);
-    text-align: center;
-  }
-  button.stein {
-    cursor: pointer;
-  }
-  button.stein:hover,
-  button.stein:focus-visible {
-    outline: none;
-    filter: brightness(1.08) drop-shadow(0 0 0.4cqw var(--park-glanz));
-  }
-  .besonders .stein {
-    filter: drop-shadow(0 0 0.5cqw var(--rolle-gold));
-  }
-  /* Die runde Vertiefung im Stein. */
-  .oval {
-    width: 4.7cqw;
-    height: 4.7cqw;
-    margin: 0.65cqw 0 0.9cqw;
-  }
-  .oval :global(.figur) {
-    background: transparent;
-    color: var(--park-schrift);
-  }
-  .name {
-    font-size: 1.65cqw;
-    font-weight: 600;
-    line-height: 1.15;
-    overflow-wrap: anywhere;
-    hyphens: auto;
-  }
-  .name.lang {
-    font-size: 1.4cqw;
-  }
-  .tag {
-    font-size: max(0.7rem, 1.35cqw);
-    line-height: 1.2;
-  }
-  .blume {
-    position: absolute;
-    /* Rechts am Fuß, damit sie weder Namen noch Datum verdeckt. */
-    left: 82%;
-    bottom: -0.9cqw;
-    width: 4.2cqw;
-    aspect-ratio: 1055 / 1223;
-    padding: 0;
-    border: 0;
-    background: var(--friedhof-blume) center / contain no-repeat;
-    transform-origin: 50% 100%;
-    cursor: pointer;
-  }
-  .blume:hover,
-  .blume:focus-visible {
-    transform: scale(1.15);
-    outline: none;
-    filter: drop-shadow(0 0 0.5cqw var(--park-glanz));
-  }
-  p.mitte {
-    text-align: center;
   }
   .tafel {
     position: absolute;
@@ -320,7 +175,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* Im kleinen Fenster reicht das Pergament nur für die Namen. */
   @container (max-width: 56rem) {
     .tafel small {
       display: none;
@@ -345,8 +199,7 @@
     justify-content: space-between;
     align-items: center;
   }
-  .blaettern button,
-  .pfeil {
+  .blaettern button {
     border: 0;
     background: none;
     color: inherit;
@@ -357,32 +210,6 @@
   .blaettern button:disabled {
     opacity: 0.3;
     cursor: default;
-  }
-  .pfeil {
-    position: absolute;
-    top: 45%;
-    z-index: 200;
-    width: 4cqw;
-    height: 6cqw;
-    font-size: 4.5cqw;
-    border-radius: var(--ecke-1);
-    background: var(--urkunde-papier);
-    color: var(--urkunde-tinte);
-  }
-  .links {
-    left: 0.4cqw;
-    top: 12%;
-  }
-  .rechts {
-    right: 0.4cqw;
-  }
-  .leer {
-    position: absolute;
-    left: 50%;
-    top: 68%;
-    transform: translateX(-50%);
-    color: var(--park-schrift);
-    font-family: var(--schrift-titel);
   }
   .blumen li {
     display: flex;

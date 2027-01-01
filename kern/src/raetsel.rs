@@ -990,7 +990,8 @@ impl Datenordner {
             // Die übrigen Spiele (0.6.24). Ihr Fehler nimmt Kaiserle nichts.
             let medien = b.medien_ordner();
             let wiki = crate::wiki::Wiki::neu(&v, &aufbau, &medien).mit_einstellungen(&b.angaben.einstellungen.wiki);
-            if self.bereite_spiele_fuer(&b, &crate::spiele::stoff(&wiki, &offen, &aufbau), heute).is_err() {
+            let welt = crate::spiele::tages::Welt::neu(&v, &offen, &aufbau, &medien, &b.angaben.einstellungen.wiki);
+            if self.bereite_spiele_fuer(&b, &crate::spiele::stoff(&wiki, &offen, &aufbau), Some(&welt), heute).is_err() {
                 self.raeume_spielefassung(&b);
             }
         }

@@ -125,6 +125,7 @@ impl Datenordner {
         neu.sicherung = bisher.sicherung.clone();
         // Gespeicherte Anordnungen für Bögen gehören zum Konto, nicht zu einem Speicherplatz (0.6.11).
         neu.allgemein.bogenplaetze = bisher.allgemein.bogenplaetze.clone();
+        neu.allgemein.bogensterne = bisher.allgemein.bogensterne.clone();
         // Ebenso wenig, was in der Testansicht festgehalten ist.
         neu.versuche = bisher.versuche.clone();
         if let Some(bereiche) = bereiche {

@@ -1,18 +1,16 @@
 <script lang="ts">
-  // Das Gespräch mit der eigenen Figur (0.6.22). Nur für die Spielleitung: Kein
+  // Das Gespräch mit der Figur dieser Kampagne (0.6.22, 0.6.25). Nur für die Spielleitung: Kein
   // Wort und kein Bild davon geht an einen Spieler. Sie liest nur, sie ändert nichts.
   import { untrack } from "svelte";
-  import Auswahl from "../../design/Auswahl.svelte";
   import Hinweis from "../../design/Hinweis.svelte";
   import Knopf from "../../design/Knopf.svelte";
   import Schalter from "../../design/Schalter.svelte";
-  import { anfangslage, gesichtZu, spruchZu, urteilslage, wartelage } from "../../lib/gespraech";
+  import { anfangslage, gesichtZu, loeschfrage, spruchZu, urteilslage, wartelage } from "../../lib/gespraech";
   import type { Kampagnenblatt } from "../../lib/kampagnen.svelte";
-  import { beurteileKiantwort, brichKiauftragAb, dateiUrl, fehlertext, frageKifigur, ladeKigespraech, ladeKistand, liesKigespraechsfigur, speichereKigespraechsblatt, speichereKigespraechsfigur, vergissKigespraech, type Kigespraech } from "../../lib/kern";
+  import { beurteileKiantwort, brichKiauftragAb, dateiUrl, fehlertext, frageKifigur, ladeKigespraech, ladeKistand, liesKigespraechsfigur, loescheKifigur, vergissKigespraech, waehleKifigur, type Kifigurwahl, type Kigespraech } from "../../lib/kern";
   import { holeZustand } from "../../lib/zustand.svelte";
-  import Schreibfeld from "../bogen/Schreibfeld.svelte";
+  import Figurangaben from "./Figurangaben.svelte";
   import { inDollar } from "../../lib/ki";
-  import { modellname } from "../ki/texte";
 
   let { blatt, onname }: { blatt: Kampagnenblatt; /** Wie die Figur heißt: So heißt auch der Reiter. */ onname?: (name: string) => void } = $props();
   const z = holeZustand();
@@ -24,6 +22,7 @@
   let laeuft = $state(false);
   let fragt = $state(false);
   let vergisst = $state(false);
+  let loescht = $state<string | null>(null);
   let frage = $state("");
   let wiki = $state(false);
   let lage = $state("begruessung");
@@ -33,10 +32,6 @@
   const f = $derived(stand?.figur ?? null);
   const gespraech = $derived(stand?.blatt.gespraech ?? []);
   const bild = $derived(f && gesichtZu(f, lage));
-  const modellwahl = $derived.by(() => {
-    const alle = modelle.map((m) => ({ wert: m.id, anzeige: m.name }));
-    return !f || alle.some((m) => m.wert === f.modell) ? alle : [{ wert: f.modell, anzeige: modellname(f.modell) }, ...alle];
-  });
 
   /** Macht ein Gesicht und sagt etwas dazu, wenn sie zu der Lage etwas hat. */
   function reagiere(neu: string) {
@@ -45,7 +40,7 @@
   }
   function nimm(s: Kigespraech) {
     stand = s;
-    if (s.figur) onname?.(s.figur.name);
+    onname?.(s.figur?.name ?? "Figur");
   }
   async function tu(was: () => Promise<void>): Promise<boolean> {
     laeuft = true;
@@ -80,7 +75,26 @@
       if (!s) return;
       nimm(s);
       if (s.figur) reagiere(anfangslage(s.figur));
-      z.melde(`„${s.figur?.name}“ ist eingelesen.`);
+      zeige = 5;
+      z.melde(`„${s.figur?.name}“ ist eingelesen und steht jetzt in dieser Kampagne.`);
+    });
+  /** Blatt und Gespräch der bisherigen Figur bleiben liegen. */
+  const waehle = (figur: string | null) =>
+    tu(async () => {
+      const hier = id;
+      const s = await waehleKifigur(hier, figur);
+      if (hier !== id) return;
+      nimm(s);
+      vergisst = false;
+      zeige = 5;
+      if (s.figur) reagiere(anfangslage(s.figur));
+    });
+  const loesche = (w: Kifigurwahl) =>
+    tu(async () => {
+      const s = await loescheKifigur(id, w.id, w.kampagnen);
+      nimm(s);
+      loescht = null;
+      z.melde(`„${w.name}“ ist gelöscht.`);
     });
   async function stelle() {
     const text = frage.trim();
@@ -89,7 +103,7 @@
     fragt = true;
     reagiere(wartelage(f, wiki));
     const ging = await tu(async () => {
-      const s = await frageKifigur(hier, text, wiki ? welt : null);
+      const s = await frageKifigur(hier, f.id, text, wiki ? welt : null);
       if (hier !== id) return;
       nimm(s);
       frage = "";
@@ -102,12 +116,10 @@
   }
   const urteile = (antwort: string, urteil: string) =>
     tu(async () => {
-      const s = await beurteileKiantwort(id, antwort, urteil);
+      const s = await beurteileKiantwort(id, f!.id, antwort, urteil);
       nimm(s);
       if (urteil) reagiere(urteilslage(s.blatt.gespraech, urteil));
     });
-  /** Für die Felder: Ein Fehler steht dann am Feld selbst. */
-  const sichere = async (was: () => Promise<Kigespraech>) => nimm(await was());
   const URTEILE = [["gut", "Gefällt mir"], ["schlecht", "Gefällt mir nicht"], ["falsch_verstanden", "Falsch verstanden"]] as const;
   const zeit = (wann: string) => new Date(wann).toLocaleString("de-DE", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 </script>
@@ -115,8 +127,8 @@
 <p class="leise">Diesen Reiter siehst nur du. Nichts davon geht an die Geräte der Spieler. Die Figur liest nur, sie legt nichts an und ändert nichts.</p>
 {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
 {#if stand && !f}
-  <p>Hier kannst du einer eigenen Figur Fragen zu dieser Kampagne stellen. Sie antwortet in ihrer Rolle aus den Unterlagen der Kampagne. Lies dazu zuerst ihre Datei ein.</p>
-  <div class="zeile"><Knopf art="haupt" disabled={laeuft} onclick={liesEin}>Figur einlesen</Knopf></div>
+  <p>Hier kannst du einer eigenen Figur Fragen zu dieser Kampagne stellen. Sie antwortet in ihrer Rolle aus den Unterlagen der Kampagne. {stand.auswahl.length ? "Wähle dazu eine Figur aus oder lies eine neue ein." : "Lies dazu zuerst ihre Datei ein. Auch die Dateien deiner KI-Profile gehen."}</p>
+  {@render auswahl(stand)}
 {:else if stand && f}
   <div class="aufbau" style:--figurfarbe={f.farbe}>
     <aside>
@@ -134,7 +146,7 @@
           {#if fragt}<Knopf onclick={() => void brichKiauftragAb("gespraech").catch(() => {})}>Abbrechen</Knopf>{/if}
           {#if welt}<Schalter beschriftung="Auch ins Wiki schauen" bind:an={wiki} disabled={fragt} />{/if}
         </div>
-        <p class="leise">Eine Frage kostet höchstens {inDollar(stand.je_frage)}, meistens viel weniger. In diesem Monat hat {f.name} {inDollar(stand.im_monat)} gekostet, für die ganze KI sind noch {inDollar(stand.frei)} frei. Eingabe schickt die Frage ab, Umschalt und Eingabe macht eine neue Zeile.</p>
+        <p class="leise">Eine Frage kostet höchstens {inDollar(stand.je_frage)}, meistens viel weniger. In diesem Monat haben alle Gespräche zusammen {inDollar(stand.im_monat)} gekostet, für die ganze KI sind noch {inDollar(stand.frei)} frei. Eingabe schickt die Frage ab, Umschalt und Eingabe macht eine neue Zeile.</p>
       </form>
       <ol aria-label="Das Gespräch, das Neueste zuerst">
         {#each gespraech.slice(-zeige).reverse() as a (a.id)}
@@ -154,20 +166,45 @@
   <details>
     <summary>{f.name} einrichten</summary>
     <div class="einrichten">
-      <p class="leise">Das Kampagnenblatt gilt nur in dieser Kampagne, das Profil in jeder.</p>
-      {#key id}<Schreibfeld beschriftung="Kampagnenblatt: was nur hier gilt" text={stand.blatt.text} onfertig={(t) => sichere(() => speichereKigespraechsblatt(id, t))} />{/key}
-      <Schreibfeld einzeilig beschriftung="Name" text={f.name} onfertig={(t) => sichere(() => speichereKigespraechsfigur(id, { ...f, name: t }))} />
-      <Schreibfeld beschriftung="Profil: wer die Figur ist und wie sie spricht" text={f.profil} onfertig={(t) => sichere(() => speichereKigespraechsfigur(id, { ...f, profil: t }))} />
-      <Auswahl beschriftung="Modell" moeglichkeiten={modellwahl} bind:wert={() => f.modell, (m) => void tu(() => sichere(() => speichereKigespraechsfigur(id, { ...f, modell: m })))} />
+      <p class="leise">Das Kampagnenblatt gilt nur für {f.name} in dieser Kampagne. Name, Profil und Modell gelten in jeder Kampagne, in der diese Figur steht.</p>
+      {#key `${id} ${f.id}`}<Figurangaben kampagne={id} figur={f} blatt={stand.blatt.text} {modelle} onstand={(s, k) => k === id && nimm(s)} />{/key}
       <div class="zeile">
-        <Knopf disabled={laeuft} onclick={liesEin}>Andere Figurdatei einlesen</Knopf>
-        {#if vergisst}<span>Das ganze Gespräch dieser Kampagne vergessen? Das lässt sich nicht zurückholen.</span><Knopf art="gefahr" disabled={laeuft} onclick={() => void tu(() => sichere(() => vergissKigespraech(id))).then((ok) => ok && (vergisst = false))}>Ja, vergessen</Knopf><Knopf art="still" onclick={() => (vergisst = false)}>Nein</Knopf>
+        {#if vergisst}<span>Das ganze Gespräch mit {f.name} in dieser Kampagne vergessen? Das lässt sich nicht zurückholen.</span><Knopf art="gefahr" disabled={laeuft} onclick={() => void tu(async () => nimm(await vergissKigespraech(id, f.id))).then((ok) => ok && (vergisst = false))}>Ja, vergessen</Knopf><Knopf art="still" onclick={() => (vergisst = false)}>Nein</Knopf>
         {:else if gespraech.length}<Knopf art="still" onclick={() => (vergisst = true)}>Gespräch vergessen</Knopf>{/if}
       </div>
-      <p class="leise">Eine neue Figurdatei ersetzt Name, Profil, Sprüche und Bilder. Ein ausgefülltes Kampagnenblatt und das Gespräch bleiben.</p>
     </div>
   </details>
+  <details>
+    <summary>Andere Figur für diese Kampagne</summary>
+    <div class="einrichten">{@render auswahl(stand)}</div>
+  </details>
 {/if}
+
+{#snippet auswahl(s: Kigespraech)}
+  {#if s.unlesbar}<Hinweis art="warnung">{s.unlesbar === 1 ? "Eine Figur lässt" : `${s.unlesbar} Figuren lassen`} sich nicht lesen. Die anderen sind nicht betroffen.</Hinweis>{/if}
+  {#if s.auswahl.length}
+    <ul class="figuren" aria-label="Deine Figuren">
+      {#each s.auswahl as w (w.id)}
+        <li>
+          <button type="button" class="wahl" aria-pressed={w.id === s.figur?.id} disabled={laeuft} onclick={() => w.id !== s.figur?.id && void waehle(w.id)}>
+            {#if w.bild}<img src={dateiUrl(w.bild)} alt="" />{/if}
+            <strong>{w.name}</strong>
+            <span class="leise">{w.id === s.figur?.id ? "in dieser Kampagne" : "auswählen"}</span>
+          </button>
+          <Knopf art="still" disabled={laeuft} aria-label={`${w.name} löschen`} onclick={() => (loescht = w.id)}>Löschen</Knopf>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  {#each s.auswahl.filter((w) => w.id === loescht) as w (w.id)}
+    <div class="zeile" role="alert"><span>{loeschfrage(w)}</span><Knopf art="gefahr" disabled={laeuft} onclick={() => void loesche(w)}>Ja, löschen</Knopf><Knopf art="still" onclick={() => (loescht = null)}>Nein</Knopf></div>
+  {/each}
+  <div class="zeile">
+    <Knopf art={s.auswahl.length ? undefined : "haupt"} disabled={laeuft} onclick={liesEin}>Figur einlesen</Knopf>
+    {#if s.figur}<Knopf art="still" disabled={laeuft} onclick={() => void waehle(null)}>Ohne Figur</Knopf>{/if}
+  </div>
+  <p class="leise">Beim Wechseln geht nichts verloren: Kampagnenblatt und Gespräch gehören zu Figur und Kampagne und liegen bereit, wenn du zurückwechselst. Liest du eine Datei ein, deren Figur schon da ist, ersetzt sie Profil, Modell, Sprüche und Bilder. Die KI-Profile im Wiki ändern sich dadurch nicht.</p>
+{/snippet}
 
 <style>
   p, h3 {
@@ -241,6 +278,45 @@
     border-left: 4px solid var(--figurfarbe, var(--akzent));
     border-radius: var(--ecke-1);
     background: var(--flaeche-1);
+  }
+  .figuren {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: var(--abstand-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .figuren li {
+    align-items: center;
+    padding: var(--abstand-2);
+    border-left: 0;
+  }
+  .wahl {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--abstand-1);
+    width: 100%;
+    padding: var(--abstand-2);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .wahl[aria-pressed="true"] {
+    border-color: var(--akzent);
+    background: var(--flaeche-2);
+  }
+  .wahl img {
+    width: 100%;
+    height: 9rem;
+    object-fit: contain;
   }
   .frage, .antwort {
     white-space: pre-wrap;

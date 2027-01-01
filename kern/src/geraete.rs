@@ -1467,6 +1467,9 @@ impl Datenordner {
         if dateiname_von(rel) == crate::spiele::PLANDATEI {
             return crate::spiele::vereine_plandatei(&pfad, fremd, hier_gilt);
         }
+        if dateiname_von(rel) == crate::spiele::tages::PLANDATEI {
+            return crate::spiele::tages::vereine_plandatei(&pfad, fremd, hier_gilt);
+        }
         if dateiname_von(rel) == crate::raetsel::TIPPDATEI && !plan.zurueckgespielt {
             return crate::raetsel::vereine_tippdatei(&pfad, fremd);
         }

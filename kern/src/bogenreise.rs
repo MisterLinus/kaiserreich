@@ -275,12 +275,12 @@ fn nimm_an(hier: Option<&Bogen>, dort: &Bogen, konto: &str, stand: &str, s: Schr
     };
     // Ob er gefallen ist, sagt nur die Spielleitung (0.6.13).
     let stand = hier.map_or(stand, |h| h.zustand.as_str());
-    // Und ein Charakter bittet höchstens um einen Platz.
-    if neu.besitzer != konto || neu.zustand != stand || neu.kampagnen.len() > 1 {
+    // Und ein Charakter hat höchstens einen Platz und einen Wechselwunsch.
+    if neu.besitzer != konto || neu.zustand != stand || neu.kampagnen.len() > 2 {
         let vorher = neu.clone();
         neu.besitzer = konto.into();
         neu.zustand = stand.into();
-        neu.kampagnen.truncate(1);
+        neu.kampagnen.truncate(2);
         vermerke(Some(&vorher), &mut neu, s, jetzt);
     }
     Ok(neu)
@@ -509,6 +509,11 @@ pub fn baue_ansicht(quelle: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) 
                 hier.schreibe_bild(&b.id, &name, &ablage::lies_bytes(&pfad)?)?;
             }
         }
+        for a in &b.anhaenge {
+            if let Some(pfad) = dort.anhangpfad(&b.id, &a.datei) {
+                hier.schreibe_bild(&b.id, &a.datei, &ablage::lies_bytes(&pfad)?)?;
+            }
+        }
     }
     let Some(p) = paket(quelle, konto, sieht, todestag)? else { return Ok(()) };
     bogen::schreibe_verschluesselt(ziel, &Regelordner::neu(ziel)?.pfad(), &p.regeln.text())?;
@@ -525,12 +530,15 @@ pub fn baue_ansicht(quelle: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) 
                 neu.schreibe_datei(&id, &a.datei, &ablage::lies_bytes(&pfad)?)?;
             }
         }
+        for a in &k.anhaenge {
+            if let Some(pfad) = Kennung::parse(&a.bogen).ok().and_then(|b| dort.anhangpfad(&b, &a.datei)) {
+                neu.schreibe_datei(&id, &a.datei, &ablage::lies_bytes(&pfad)?)?;
+            }
+        }
     }
     let welt = Weltordner::neu(ziel)?;
-    for a in &p.welt.dateien {
-        if let Some(bytes) = p.weltdateien.get(&a.name) {
-            welt.schreibe_reisedatei(&a.name, bytes)?;
-        }
+    for (name, bytes) in &p.weltdateien {
+        welt.schreibe_reisedatei(name, bytes)?;
     }
     Ok(())
 }
@@ -585,6 +593,22 @@ pub(crate) fn bildnamen(b: &Bogen) -> BTreeSet<String> {
     [&b.bild].into_iter().chain(b.gegenstaende.iter().map(|g| &g.bild)).chain(b.begleiter.iter().map(|x| &x.bild)).chain(b.blog.iter().flat_map(|x| &x.bilder).map(|x| &x.id)).filter(|n| !n.is_empty()).cloned().collect()
 }
 
+/// So viele Dateien nimmt der Dienst je Fach an, mit etwas Luft.
+const DATEIEN_JE_KONTO: usize = 190;
+
+/// Mehr PDFs je Bogen reisen nicht. Anlegen lässt die App nur fünf; kommen
+/// auf zwei Geräten zugleich welche dazu, sind es kurz mehr.
+const ANHAENGE: usize = 10;
+
+/// Die Stücke einer PDF-Datei, wie sie beim Dienst heißen (0.6.26).
+fn stuecke_von(datei: &str, groesse: i64) -> Vec<String> {
+    kampagne::ablagename(datei).filter(|_| datei.ends_with(".pdf")).map_or(vec![], |kurz| (0..kampagne::stuecke(groesse)).map(|i| format!("{kurz}-{i}")).collect())
+}
+
+fn anhangstuecke(b: &Bogen) -> BTreeSet<String> {
+    b.anhaenge.iter().take(ANHAENGE).flat_map(|a| stuecke_von(&a.datei, a.groesse)).collect()
+}
+
 /// Fehler, nach denen es bei keinem Bogen weitergeht.
 fn haelt_auf(f: &Fehler) -> bool {
     matches!(f, Fehler::ServerWeg { .. } | Fehler::Abgebrochen | Fehler::Gesperrt | Fehler::NurSpielleitung)
@@ -616,7 +640,8 @@ impl Reise<'_> {
         }
         let mut namen: BTreeSet<Kennung> = liste.keys().filter(|n| *n != REGELN).filter_map(|n| Kennung::parse(n).ok()).collect();
         namen.extend(ordner.alle().into_iter().filter(|g| g.ergebnis.as_ref().is_ok_and(|b| b.besitzer == self.konto.als_str())).map(|g| g.kennung));
-        let regeln = if self.spielleitung { self.sende_regeln(liste.get(REGELN)) } else { self.hole_regeln(liste.get(REGELN)) };
+        let mut welt = None;
+        let regeln = if self.spielleitung { self.sende_regeln(liste.get(REGELN), &mut welt) } else { self.hole_regeln(liste.get(REGELN)) };
         match regeln {
             Ok(neu) => aus.regeln = neu,
             Err(f) if haelt_auf(&f) => return Err(f),
@@ -627,6 +652,13 @@ impl Reise<'_> {
                 Ok(()) => {}
                 Err(f) if haelt_auf(&f) => return Err(f),
                 Err(f) => drop(aus.probleme.insert(id.to_string(), f.to_string())),
+            }
+        }
+        if let Some((welt, dateien)) = &welt {
+            match self.sende_feste(&ordner, welt, dateien) {
+                Err(f) if haelt_auf(&f) => return Err(f),
+                Err(f) => drop(aus.probleme.entry(REGELN.into()).or_insert(f.to_string())),
+                Ok(()) => {}
             }
         }
         Ok(aus)
@@ -837,21 +869,80 @@ impl Reise<'_> {
                 }
             }
         }
+        let fertig = self.anhaenge(ordner, id, b, &mut g, aus);
+        // Auch nach einem Abbruch gilt, was schon oben ist.
         if g != basis {
             self.wache.unter(|| self.merke(id.als_str(), g))??;
+        }
+        fertig
+    }
+
+    /// Die PDFs des Charakters, in Stücken (0.6.26).
+    fn anhaenge(&self, ordner: &Bogenordner, id: &Kennung, b: &Bogen, g: &mut Gemeinsam, aus: &mut Ergebnisse) -> Ergebnis<()> {
+        let soll = anhangstuecke(b);
+        let alt = |n: &String| n.starts_with("datei-") && !soll.contains(n);
+        if self.spielleitung {
+            // Gelöschte gehen vom Server. Auch solche, die dieser PC nie hatte:
+            // Ihre Zeile steht im Buch als gelöscht, und gemerkt wird, dass
+            // dafür schon geräumt ist.
+            let weg: BTreeSet<String> = b.buch.iter().filter(|(_, v)| v.weg).filter_map(|(ort, _)| ort.strip_prefix("anhaenge/=")).filter_map(|rest| rest.split('/').next()).map(|x| format!("weg:{x}")).collect();
+            if g.bilder.iter().any(alt) || weg.iter().any(|w| !g.bilder.contains(w)) {
+                let bleibt: BTreeSet<String> = g.bilder.iter().filter(|n| !alt(n) && !n.starts_with("weg:")).cloned().chain(soll.iter().cloned()).chain(bildnamen(b).iter().filter_map(|n| n.strip_suffix(".jpg").map(String::from))).collect();
+                if self.fach.behalte(id.als_str(), g.fassung, &bleibt)? {
+                    g.bilder.retain(|n| !alt(n));
+                    g.bilder.extend(weg.iter().cloned());
+                }
+            }
+            // Kommt eines zurück, wird beim nächsten Löschen wieder geräumt.
+            g.bilder.retain(|n| !n.starts_with("weg:") || weg.contains(n));
+        } else {
+            // Kommt es mit Strg+Z zurück, muss es noch einmal hinauf.
+            g.bilder.retain(|n| !alt(n));
+        }
+        for a in b.anhaenge.iter().take(ANHAENGE) {
+            let stuecke = stuecke_von(&a.datei, a.groesse);
+            if let Some(pfad) = ordner.anhangpfad(id, &a.datei) {
+                if stuecke.iter().all(|n| g.bilder.contains(n)) {
+                    continue;
+                }
+                let bytes = ablage::lies_bytes(&pfad)?;
+                for (name, teil) in stuecke.into_iter().zip(bytes.chunks(kampagne::STUECK)) {
+                    if g.bilder.contains(&name) {
+                        continue;
+                    }
+                    self.wache.pruefe()?;
+                    self.fach.schreibe_bild(id.als_str(), &name, &self.schliesse(&format!("{}/{name}", id.als_str()), teil))?;
+                    g.bilder.insert(name);
+                }
+            } else if let Some(ganz) = self.hole_stuecke(id.als_str(), &stuecke, a.groesse)? {
+                self.wache.unter(|| if ordner.pfad(id).is_file() { ordner.schreibe_bild(id, &a.datei, &ganz) } else { Ok(()) })??;
+                g.bilder.extend(stuecke);
+                aus.hier.insert(id.to_string());
+            }
         }
         Ok(())
     }
 
+    /// Eine PDF-Datei aus ihren Stücken, erst wenn alle da sind.
+    fn hole_stuecke(&self, fach: &str, stuecke: &[String], groesse: i64) -> Ergebnis<Option<Vec<u8>>> {
+        let mut ganz = vec![];
+        for name in stuecke {
+            let Some(teil) = self.fach.hole_bild(fach, name)?.and_then(|d| self.oeffne(&format!("{fach}/{name}"), &d)) else { return Ok(None) };
+            ganz.extend(teil);
+        }
+        Ok((ganz.len() as i64 == groesse && ganz.starts_with(b"%PDF-")).then_some(ganz))
+    }
+
     // ---------- Regeln ----------
 
-    fn sende_regeln(&self, zeile: Option<&Zeile>) -> Ergebnis<bool> {
+    fn sende_regeln(&self, zeile: Option<&Zeile>, fuer_feste: &mut Option<(Weltsicht, BTreeMap<String, Vec<u8>>)>) -> Ergebnis<bool> {
         let Some(Paket { regeln: mut soll, mut kampagnen, welt, weltdateien }) = paket(self.daten, self.konto, self.sieht, self.todestag)? else { return Ok(false) };
+        let (welt, weltdateien) = &*fuer_feste.insert((welt, weltdateien));
         let basis = self.gemeinsam(REGELN)?;
         let mut pruef = pruefwert(&soll.text());
         let mut fassung = zeile.map_or(0, |z| z.fassung);
         if zeile.is_some() && basis.fassung == fassung && basis.pruef == pruef {
-            self.sende_dateien(&kampagnen, &welt, &weltdateien, basis)?;
+            self.sende_dateien(&kampagnen, welt, weltdateien, basis)?;
             return Ok(false);
         }
         let dort = match zeile {
@@ -896,9 +987,86 @@ impl Reise<'_> {
         let bilder = if dort.is_some() { basis.bilder } else { BTreeSet::new() };
         let g = Gemeinsam { fassung, pruef, bilder, ..Default::default() };
         self.wache.unter(|| self.merke(REGELN, g.clone()))??;
-        self.sende_dateien(&kampagnen, &welt, &weltdateien, g)?;
+        self.sende_dateien(&kampagnen, welt, weltdateien, g)?;
         if !behalten.is_empty() {
             return Err(kaputt(&format!("In {} lässt sich gerade eine Datei nicht lesen. Dieser Spieler behält davon seinen letzten Stand. Alles andere ist bei ihm angekommen.", behalten.join(" und "))));
+        }
+        Ok(neu)
+    }
+
+    /// Die festen Fassungen seiner Charaktere (0.6.26), je im Fach ihres
+    /// Bogens. Dort ist Platz, und mit dem Bogen verschwinden auch sie.
+    fn sende_feste(&self, ordner: &Bogenordner, welt: &Weltsicht, dateien: &BTreeMap<String, Vec<u8>>) -> Ergebnis<()> {
+        let feste = welt.spieler.iter().filter(|s| s.mein).flat_map(|s| &s.feste);
+        let mut je: BTreeMap<&str, Vec<&spielerwelt::Festzeile>> = BTreeMap::new();
+        feste.for_each(|f| je.entry(f.bogen.as_str()).or_default().push(f));
+        for (id, seine) in je {
+            let basis = self.gemeinsam(id)?;
+            // Erst muss der Bogen selbst dort liegen.
+            if basis.fassung == 0 || basis.weg {
+                continue;
+            }
+            let mut g = basis.clone();
+            let soll: BTreeSet<String> = seine.iter().flat_map(|f| f.namen()).collect();
+            // Nur alte Fassungen gehen weg. Bilder bleiben: Ob der Spieler eines
+            // davon noch am Bogen hat, weiß diese App vielleicht noch nicht.
+            let alt = |b: &String| b.starts_with("fest-") && !soll.contains(b);
+            if g.bilder.iter().any(alt) {
+                let da = self.lokal(ordner, &Kennung::parse(id)?)?;
+                let bleibt: BTreeSet<String> = g.bilder.iter().filter(|b| !alt(b)).cloned().chain(soll.iter().cloned()).chain(da.iter().flat_map(bildnamen).filter_map(|b| b.strip_suffix(".jpg").map(String::from))).chain(da.iter().flat_map(anhangstuecke)).collect();
+                if self.fach.behalte(id, g.fassung, &bleibt)? {
+                    g.bilder.retain(|b| !alt(b));
+                }
+            }
+            let mut fehler = None;
+            'alle: for f in seine {
+                let bilder = f.bilder.iter().filter_map(|b| Some((b.strip_suffix(".jpg")?.to_string(), dateien.get(b)?.as_slice())));
+                let stuecke = f.namen().into_iter().filter(|n| n.starts_with("fest-")).zip(dateien.get(&f.datei).map_or(&[][..], |d| d).chunks(kampagne::STUECK));
+                for (name, teil) in bilder.chain(stuecke) {
+                    if g.bilder.contains(&name) {
+                        continue;
+                    }
+                    self.wache.pruefe()?;
+                    match self.fach.schreibe_bild(id, &name, &self.schliesse(&format!("{id}/{name}"), teil)) {
+                        Ok(()) => drop(g.bilder.insert(name)),
+                        Err(f) if haelt_auf(&f) => return Err(f),
+                        Err(f) => {
+                            fehler = Some(f);
+                            break 'alle;
+                        }
+                    }
+                }
+            }
+            if g != basis {
+                self.wache.unter(|| self.merke(id, g))??;
+            }
+            if let Some(f) = fehler {
+                return Err(f);
+            }
+        }
+        Ok(())
+    }
+
+    /// Holt beim Spieler, was von seinen festen Fassungen noch fehlt.
+    fn hole_feste(&self, ordner: &Weltordner, feste: &[spielerwelt::Festzeile]) -> Ergebnis<bool> {
+        let mut neu = false;
+        for f in feste {
+            let hole = |name: &str| Ok::<_, Fehler>(self.fach.hole_bild(&f.bogen, name)?.and_then(|d| self.oeffne(&format!("{}/{name}", f.bogen), &d)));
+            if ordner.reisedatei(&f.datei).is_none() {
+                let mut ganz = vec![];
+                for name in f.namen().iter().filter(|n| n.starts_with("fest-")) {
+                    let Some(teil) = hole(name)? else { break };
+                    ganz.extend(teil);
+                }
+                if ganz.is_empty() || ganz.len() != f.groesse {
+                    continue;
+                }
+                neu |= self.wache.unter(|| ordner.schreibe_reisedatei(&f.datei, &ganz))?.is_ok();
+            }
+            for b in f.bilder.iter().filter(|b| ordner.reisedatei(b).is_none()) {
+                let Some(klar) = b.strip_suffix(".jpg").map(hole).transpose()?.flatten() else { continue };
+                neu |= self.wache.unter(|| ordner.schreibe_reisedatei(b, &klar))?.is_ok();
+            }
         }
         Ok(neu)
     }
@@ -912,7 +1080,7 @@ impl Reise<'_> {
         // Was niemand mehr nennt, geht zuerst vom Server (0.6.10, zuerst seit
         // 0.6.15): Sonst hielte Altes den Platz besetzt, den Neues braucht. Der
         // Dienst räumt nur, wenn dort noch genau diese Fassung liegt.
-        let soll: BTreeSet<String> = kampagnen
+        let mut soll: BTreeSet<String> = kampagnen
             .iter()
             .flat_map(|k| {
                 let stuecke = k.ablage.iter().filter_map(|a| kampagne::ablagename(&a.datei).map(|n| (n, a.groesse))).flat_map(|(n, g)| (0..kampagne::stuecke(g)).map(move |i| format!("{n}-{i}")));
@@ -920,6 +1088,22 @@ impl Reise<'_> {
             })
             .chain(welt.dateien.iter().flat_map(|a| a.stuecke()))
             .collect();
+        // PDFs der Mitspieler nehmen nur, was danach noch frei ist (0.6.26): Was
+        // die Spielleitung freigibt, geht vor.
+        let mut geteilte: BTreeMap<&str, &kampagne::Anhangsicht> = BTreeMap::new();
+        let mut ohne_platz = false;
+        for a in kampagnen.iter().flat_map(|k| &k.anhaenge) {
+            let stuecke = stuecke_von(&a.datei, a.groesse);
+            if geteilte.contains_key(a.datei.as_str()) || stuecke.is_empty() {
+                continue;
+            }
+            if soll.len() + stuecke.len() > DATEIEN_JE_KONTO {
+                ohne_platz = true;
+                continue;
+            }
+            soll.extend(stuecke);
+            geteilte.insert(&a.datei, a);
+        }
         if g.bilder.iter().any(|b| !soll.contains(b)) && self.fach.behalte(REGELN, g.fassung, &soll)? {
             g.bilder.retain(|b| soll.contains(b));
         }
@@ -976,8 +1160,33 @@ impl Reise<'_> {
                 }
             }
         }
+        'pdfs: for a in geteilte.values().filter(|_| fehler.is_none()) {
+            let stuecke = stuecke_von(&a.datei, a.groesse);
+            if stuecke.iter().all(|n| g.bilder.contains(n)) {
+                continue;
+            }
+            let Some(pfad) = Kennung::parse(&a.bogen).ok().and_then(|id| boegen.anhangpfad(&id, &a.datei)) else { continue };
+            let bytes = ablage::lies_bytes(&pfad)?;
+            for (name, teil) in stuecke.into_iter().zip(bytes.chunks(kampagne::STUECK)) {
+                if g.bilder.contains(&name) {
+                    continue;
+                }
+                self.wache.pruefe()?;
+                match self.fach.schreibe_bild(REGELN, &name, &self.schliesse(&format!("{REGELN}/{name}"), teil)) {
+                    Ok(()) => drop(g.bilder.insert(name)),
+                    Err(f) if haelt_auf(&f) => return Err(f),
+                    Err(f) => {
+                        fehler = Some(f);
+                        break 'pdfs;
+                    }
+                }
+            }
+        }
         if g != basis {
             self.wache.unter(|| self.merke(REGELN, g))??;
+        }
+        if ohne_platz && fehler.is_none() {
+            return Err(kaputt("Nicht alle PDFs, die Mitspieler teilen, passen für diesen Spieler auf den Server. Alles andere ist bei ihm angekommen."));
         }
         fehler.map_or(Ok(()), Err)
     }
@@ -989,7 +1198,8 @@ impl Reise<'_> {
         let regeln = Regelordner::neu(self.daten)?.lies()?;
         let sichten = kampagne::beigelegt(&regeln);
         let (weltordner, welt) = (Weltordner::neu(self.daten)?, spielerwelt::beigelegt(&regeln));
-        let bleibt: BTreeSet<&str> = welt.dateien.iter().map(|a| a.name.as_str()).collect();
+        let feste: Vec<spielerwelt::Festzeile> = welt.spieler.iter().filter(|s| s.mein).flat_map(|s| s.feste.clone()).collect();
+        let bleibt: BTreeSet<&str> = welt.dateien.iter().map(|a| a.name.as_str()).chain(feste.iter().flat_map(|f| f.bilder.iter().chain([&f.datei])).map(String::as_str)).collect();
         neu |= self.wache.unter(|| weltordner.raeume_reisedateien(&bleibt))?;
         for a in welt.dateien.iter().filter(|a| weltordner.reisedatei(&a.name).is_none()) {
             let mut ganz = vec![];
@@ -1001,8 +1211,9 @@ impl Reise<'_> {
                 neu |= self.wache.unter(|| weltordner.schreibe_reisedatei(&a.name, &ganz))?.is_ok();
             }
         }
+        neu |= self.hole_feste(&weltordner, &feste)?;
         for id in ordner.mit_dateien() {
-            let bleibt = sichten.iter().filter(|k| k.id == id.als_str()).flat_map(|k| &k.ablage).map(|a| a.datei.as_str()).collect();
+            let bleibt = sichten.iter().filter(|k| k.id == id.als_str()).flat_map(|k| k.ablage.iter().map(|a| &a.datei).chain(k.anhaenge.iter().map(|a| &a.datei))).map(String::as_str).collect();
             neu |= self.wache.unter(|| ordner.raeume_ablage(&id, &bleibt))?;
         }
         for k in sichten {
@@ -1012,6 +1223,10 @@ impl Reise<'_> {
                 let Some(klar) = self.fach.hole_bild(REGELN, kurz)?.and_then(|d| self.oeffne(&format!("{REGELN}/{kurz}"), &d)) else { continue };
                 // Etwas, das weder Bild noch Schrift ist, legt die App nicht ab.
                 neu |= self.wache.unter(|| ordner.schreibe_datei(&id, &name, &klar))?.is_ok();
+            }
+            for a in k.anhaenge.iter().filter(|a| ordner.dateipfad(&id, &a.datei).is_none()) {
+                let Some(ganz) = self.hole_stuecke(REGELN, &stuecke_von(&a.datei, a.groesse), a.groesse)? else { continue };
+                neu |= self.wache.unter(|| ordner.schreibe_datei(&id, &a.datei, &ganz))?.is_ok();
             }
             for a in &k.ablage {
                 let Some(kurz) = kampagne::ablagename(&a.datei).filter(|_| ordner.dateipfad(&id, &a.datei).is_none()) else { continue };

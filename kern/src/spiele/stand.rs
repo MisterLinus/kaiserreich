@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::blind::Blindstand;
-use super::{Kartenart, STUFEN, Spielefassung, Spieltag, Stufe, Thema, Zeitkarte};
+use super::{Kartenart, STUFEN, Spielefassung, Spieltag, Stufe, Thema, Zeitkarte, zuege};
 use crate::ablage;
 use crate::datenordner::Datenordner;
 use crate::fehler::{Ergebnis, Fehler};
@@ -24,9 +24,13 @@ pub enum Spielart {
     Mittel,
     Schwer,
     Zeitstrahl,
+    Wettlauf,
+    Jahr,
+    Vierer,
 }
 
-pub const SPIELARTEN: [Spielart; 5] = [Spielart::Hoeher, Spielart::Leicht, Spielart::Mittel, Spielart::Schwer, Spielart::Zeitstrahl];
+pub const SPIELARTEN: [Spielart; 8] =
+    [Spielart::Hoeher, Spielart::Leicht, Spielart::Mittel, Spielart::Schwer, Spielart::Zeitstrahl, Spielart::Wettlauf, Spielart::Jahr, Spielart::Vierer];
 
 impl Spielart {
     pub fn wort(self) -> &'static str {
@@ -36,7 +40,15 @@ impl Spielart {
             Spielart::Mittel => "raten-mittel",
             Spielart::Schwer => "raten-schwer",
             Spielart::Zeitstrahl => "zeitstrahl",
+            Spielart::Wettlauf => "wettlauf",
+            Spielart::Jahr => "jahr",
+            Spielart::Vierer => "vierer",
         }
+    }
+
+    /// Seit 0.6.25. Eine App mit 0.6.24 kennt diese Wörter nicht.
+    fn ist_neu(self) -> bool {
+        matches!(self, Spielart::Wettlauf | Spielart::Jahr | Spielart::Vierer)
     }
 
     pub fn stufe(self) -> Option<Stufe> {
@@ -67,6 +79,12 @@ pub struct Tagesspiel {
     /// Charakterraten: der genannte Name.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub antwort: String,
+    /// Die Spiele von 0.6.25: jeder Zug ([`super::zuege`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zuege: Vec<String>,
+    /// Zu welchem Rätsel die Züge gehören.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub raetsel: String,
     pub punkte: u32,
     /// Alles richtig.
     pub geloest: bool,
@@ -125,6 +143,10 @@ pub struct Zeitstand {
 pub struct Bereichsstand {
     /// Tag, Spiel.
     pub tage: BTreeMap<String, BTreeMap<Spielart, Eigenes>>,
+    /// Ebenso die Spiele von 0.6.25. Getrennt, weil eine App mit 0.6.24 sonst
+    /// den ganzen Stand nicht lesen könnte.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub neue: BTreeMap<String, BTreeMap<Spielart, Eigenes>>,
     /// Bis zu welchem Tag dieses Gerät mit dem Dienst abgeglichen ist.
     pub abgeglichen: String,
     pub zeit: Zeitstand,
@@ -145,7 +167,7 @@ pub struct Nachschlag<'a> {
 }
 
 impl Nachschlag<'_> {
-    fn name(&self, k: &str) -> String {
+    pub(super) fn name(&self, k: &str) -> String {
         (self.titel)(k).unwrap_or_else(|| "Nicht mehr da".into())
     }
 }
@@ -156,11 +178,20 @@ pub(super) fn nein<T>(grund: &str) -> Ergebnis<T> {
 
 impl Bereichsstand {
     pub fn spiel(&self, tag: &str, art: Spielart) -> Option<&Tagesspiel> {
-        self.tage.get(tag)?.get(&art).map(|e| &e.spiel)
+        self.mein(tag, art).map(|e| &e.spiel)
     }
 
-    fn eigenes(&mut self, tag: &str, art: Spielart) -> &mut Eigenes {
-        self.tage.entry(tag.into()).or_default().entry(art).or_default()
+    pub fn mein(&self, tag: &str, art: Spielart) -> Option<&Eigenes> {
+        if art.ist_neu() { &self.neue } else { &self.tage }.get(tag)?.get(&art)
+    }
+
+    /// Ob seit `ab` etwas auf den Weg zum Dienst wartet.
+    pub fn wartet(&self, ab: &str) -> bool {
+        [&self.tage, &self.neue].into_iter().any(|t| t.range(ab.to_string()..).any(|(_, a)| a.values().any(|e| !e.gesendet)))
+    }
+
+    pub(super) fn eigenes(&mut self, tag: &str, art: Spielart) -> &mut Eigenes {
+        if art.ist_neu() { &mut self.neue } else { &mut self.tage }.entry(tag.into()).or_default().entry(art).or_default()
     }
 
     /// „Höher“ oder „tiefer“. `schritt` ist die Frage, die die Seite zeigt:
@@ -211,7 +242,7 @@ impl Bereichsstand {
             return;
         }
         let meins = self.eigenes(tag, art);
-        if fremd.fertig || !meins.spiel.fertig && fremd.schritte.len() >= meins.spiel.schritte.len() {
+        if fremd.fertig || !meins.spiel.fertig && (fremd.schritte.len(), fremd.zuege.len()) >= (meins.spiel.schritte.len(), meins.spiel.zuege.len()) {
             *meins = Eigenes { spiel: fremd.clone(), gesendet: true };
         }
     }
@@ -481,6 +512,9 @@ pub struct Uebersicht {
     pub kaiserle: Tageszeile,
     pub hoeher: Tageszeile,
     pub raten: Tageszeile,
+    pub wettlauf: Tageszeile,
+    pub jahr: Tageszeile,
+    pub vierer: Tageszeile,
     pub serie: u32,
     pub laengste: u32,
     pub zeitstrahl: Zeitansicht,
@@ -525,7 +559,7 @@ impl Kaiserle<'_> {
 /// Die gemeinsame Serie: Tage, an denen mindestens ein Tagesspiel beendet ist.
 fn serie(k: &Kaiserle, s: &Bereichsstand, bereich: &str, heute: &str) -> Statistik {
     let kaiserle = k.stand.spiele.get(bereich).into_iter().flat_map(|t| t.keys()).filter(|t| k.beendet(bereich, t));
-    let andere = s.tage.iter().filter(|(_, a)| a.values().any(|e| e.spiel.fertig && e.spiel.ganz)).map(|(t, _)| t);
+    let andere = s.tage.iter().chain(&s.neue).filter(|(_, a)| a.values().any(|e| e.spiel.fertig && e.spiel.ganz)).map(|(t, _)| t);
     let tage: std::collections::BTreeSet<&String> = kaiserle.chain(andere).collect();
     werte_aus(tage.into_iter().map(|t| (t.as_str(), Some(1))), heute, |_| false)
 }
@@ -534,10 +568,16 @@ pub fn uebersicht(f: &Spielefassung, s: &Bereichsstand, k: &Kaiserle, bereich: &
     let heute = f.tage.get(tag);
     let serie = serie(k, s, bereich, tag);
     let h = hoeher(heute, s.spiel(tag, Spielart::Hoeher), n);
+    let (w, j, v) = (zuege::wettlauf(f, s, tag, n), zuege::jahr(f, s, tag, n), zuege::vierer(f, s, tag));
+    let gefunden = v.gruppen.iter().filter(|g| g.gefunden).count();
+    let zeige = |lage: Lage, erledigt: usize, von: usize| if lage == Lage::Fehlt { zeile(&[]) } else { Tageszeile { lage, erledigt: erledigt as u32, von: von as u32 } };
     Uebersicht {
         kaiserle: k.heute(bereich, tag),
         hoeher: if h.lage == Lage::Fehlt { zeile(&[]) } else { Tageszeile { lage: h.lage, erledigt: h.punkte, von: h.hoechstens as u32 } },
         raten: zeile(&raten(heute, s, tag, n).iter().map(|r| r.lage).collect::<Vec<_>>()),
+        wettlauf: zeige(w.lage, w.stufen, w.hoechstens),
+        jahr: zeige(j.lage, j.beantwortet.len(), j.von),
+        vierer: zeige(v.lage, gefunden, 4),
         serie: serie.serie,
         laengste: serie.laengste,
         zeitstrahl: zeitstrahl(f, &s.zeit, n),

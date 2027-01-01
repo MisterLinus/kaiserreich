@@ -8,7 +8,7 @@
   import { REGUNG } from "../lib/deckcraft";
   import { ebenenpfad } from "../lib/effekte";
   import { dateiUrl, type Menuehintergrund } from "../lib/kern";
-  import { mische, ohneVideos } from "../lib/menue";
+  import { festerHintergrund, mische, ohneVideos } from "../lib/menue";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -17,10 +17,12 @@
 
   // Eigene Bilder, wenn gewünscht und vorhanden, sonst die des Hauptmenüs.
   const bilder = $derived.by(() => {
-    const still = (l: Menuehintergrund[]) => (sparmodus || z.menue?.einstellung.fassung === "standbild" ? ohneVideos(l) : l);
+    // Steht im Menü ein interaktiver Hintergrund, zeigt er hier sein einfaches Video (0.6.27).
+    const fest = festerHintergrund(z.menue);
+    const still = (l: Menuehintergrund[]) => (sparmodus || (!fest && z.menue?.einstellung.fassung === "standbild") ? ohneVideos(l) : l);
     const eigene = still(z.schoner?.eigene ?? []);
     const liste = z.menue?.hintergruende ?? [];
-    const menue = still(z.menue?.einstellung.zufaellig ? mische(liste) : liste);
+    const menue = still(fest ? [fest] : z.menue?.einstellung.zufaellig ? mische(liste) : liste);
     return e?.quelle === "eigene" && eigene.length > 0 ? eigene : menue.length > 0 ? menue : eigene;
   });
   const takt = $derived(Math.max(3, z.menue?.einstellung.takt ?? 10) * 1000);

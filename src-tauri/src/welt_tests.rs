@@ -106,7 +106,7 @@ fn ein_spieler_kommt_nur_an_eigenes_und_freigegebenes() {
     let ich = stand(&z, None).unwrap().spieler.remove(0);
     assert_eq!((ich.profil.zitat.as_str(), ich.profil.notiz.as_str()), ("Erst gießen.", ""));
     assert_eq!(boegen.alle().iter().filter(|g| g.ergebnis.as_ref().is_ok_and(|b| b.art == "profil")).count(), 1);
-    for nur in ["charakter_stand", "charakter_festhalten", "charakter_feste", "welt_akten", "welt_akten_speichern", "welt_liste_einlesen", "welt_bild_waehlen", "welt_bilder_waehlen", "spieler_uebersicht", "fassungen_umfang"] {
+    for nur in ["charakter_stand", "charakter_festhalten", "charakter_feste", "welt_akten", "welt_akten_speichern", "welt_liste_einlesen", "welt_bild_waehlen", "welt_bilder_waehlen", "welt_rahmen_waehlen", "welt_verborgen", "spieler_uebersicht", "fassungen_umfang"] {
         assert!(!crate::rollen::FUER_SPIELER.contains(&nur), "{nur}");
     }
 }

@@ -1,20 +1,27 @@
 <script lang="ts">
-  // Das Profil eines Spielers (0.6.13). Seit 0.6.15 steht das Wichtigste auf
-  // einem Blick, der Rest unter „Mehr“. Er richtet es selbst ein, mit Bildern,
-  // die ihm die Spielleitung freigibt. Andere sehen nur, was der Kern schickt.
+  // Das Profil eines Spielers (0.6.13), seit 0.6.27 alles auf einem Blick und
+  // auch für die Spielleitung. Jeder richtet seins selbst ein, mit Bildern, die
+  // ihm die Spielleitung freigibt. Andere sehen nur, was der Kern schickt.
   import { untrack } from "svelte";
   import Artikelwahl from "../ansichten/Artikelwahl.svelte";
   import Schreibfeld from "../ansichten/bogen/Schreibfeld.svelte";
   import Fenster from "../ansichten/bogen/Fenster.svelte";
   import Figur from "../ansichten/welt/Figur.svelte";
+  import Siegel from "../ansichten/welt/Siegel.svelte";
+  import Siegelwahl from "../ansichten/welt/Siegelwahl.svelte";
+  import Profilbild from "../ansichten/welt/Profilbild.svelte";
+  import Ausschnittfenster from "../ansichten/welt/Ausschnittfenster.svelte";
   import Freigabebild from "../ansichten/welt/Freigabebild.svelte";
   import Auswahl from "../design/Auswahl.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
-  import { fehlertext, setzeProfil } from "../lib/kern";
+  import { bogenliste } from "../lib/bogenliste.svelte";
+  import { fehlertext, ladeVerborgen, setzeProfil, type Bildmitte, type Profilkampagne } from "../lib/kern";
+  import { alsAngabe, bildkennung } from "../lib/profilbild";
+  import { nachSets } from "../lib/profilfreigaben";
   import { seitenblick } from "../lib/seitenblick.svelte";
   import { friedhofseite, SPIELER } from "../lib/seiten";
-  import { alsBloecke, BESONDERS, besondersName, bloeckeVon, spielerwelt as welt } from "../lib/spielerwelt.svelte";
+  import { alsBloecke, BESONDERS, besondersName, bloeckeVon, LAENGSTE_KATEGORIE, LEITUNG, spielerwelt as welt } from "../lib/spielerwelt.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   let { konto }: { konto: string } = $props();
@@ -26,14 +33,24 @@
   let richtet = $state(false);
   let fehler = $state<string | null>(null);
   let laeuft = $state(false);
-  const REITER = [["profil", "Profil"], ["mehr", "Mehr"]] as const;
-  let reiter = $state<"profil" | "mehr">("profil");
-  function reitertaste(e: KeyboardEvent) {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    e.preventDefault();
-    reiter = reiter === "profil" ? "mehr" : "profil";
-    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-reiter="${reiter}"]`)?.focus();
-  }
+  const monat = (ms: number) => new Date(ms).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  /** Was niemand weiß, steht nicht da. */
+  const zeitraum = (k: Profilkampagne) => (k.laeuft ? (k.von ? `läuft, seit ${monat(k.von)}` : "läuft") : k.von && k.bis ? (monat(k.von) === monat(k.bis) ? monat(k.von) : `${monat(k.von)} bis ${monat(k.bis)}`) : k.bis ? `bis ${monat(k.bis)}` : "");
+  /** Die Spielleitung hat keinen Friedhof, keinen Spielertyp und keine Kampagnen: Das verriete geheime Figuren. */
+  const leitung = $derived(konto === LEITUNG);
+  $effect(() => (leitung && s?.mein ? bogenliste.oeffne(false) : undefined));
+  let schneidet = $state(false);
+  /** Ein Block, der ganz in einem eigenen Fenster steht. */
+  let ganz = $state<"kampagnen" | "notiz" | null>(null);
+  const zahlen = $derived(s ? `${s.lebende.length === 1 ? "Ein lebender Charakter" : `${s.lebende.length} lebende Charaktere`}, ${s.graeber.length === 1 ? "ein Grab" : `${s.graeber.length} Gräber`}` : "");
+  // Die Notiz ist auf wenige Zeilen gekürzt. Ob etwas fehlt, zeigt erst die fertige Fläche.
+  let notizfeld = $state<HTMLElement | null>(null);
+  let notizbreite = $state(0);
+  let gekuerzt = $state(false);
+  $effect(() => {
+    void [notizbreite, p?.notiz];
+    gekuerzt = !!notizfeld && notizfeld.scrollHeight > notizfeld.clientHeight + 1;
+  });
   const bereich = $derived(z.bereiche?.find((b) => b.art === "welt" && b.id)?.id ?? "");
   $effect(() => {
     for (const b of [p?.bilddatei, p?.banner, p?.seitenbild]) if (b) untrack(() => welt.holeBild(b === p?.bilddatei ? (p?.bildwer ?? "") : "", b));
@@ -45,24 +62,45 @@
   const seitenbild = $derived(welt.bild("", p?.seitenbild ?? ""));
   const auswahl = (art: string) => (s?.auswahl ?? []).filter((x) => x.art === art);
   const da = (id: string) => bloecke.some((b) => b.id === id && !b.aus);
+  const besondere = $derived(da("besondere") ? (p?.besondere ?? []) : []);
+  const pins = $derived(da("angepinnt") ? (p?.angepinnt ?? []) : []);
+  /** Was wirklich etwas zeigt, in der gewählten Reihenfolge. Leeres hinterlässt keinen Kasten. */
+  const voll = $derived(bloecke.filter((b) => !b.aus && ((b.id === "aktuell" && p?.aktuell) || (b.id === "typ" && s?.typ) || (b.id === "kampagnen" && s?.kampagnen?.length) || (b.id === "notiz" && p?.notiz))).map((b) => b.id));
+  /** Ohne angepinnte Artikel rückt der Notizblock nach links. */
+  const notizLinks = $derived(!pins.length && voll.includes("notiz"));
+  const rechts = $derived(voll.filter((id) => id !== "notiz" || !notizLinks));
+  const links = $derived(!!(besondere.length || pins.length || notizLinks));
   /** Wer selbst Anführungszeichen tippt, bekommt sie nicht doppelt. */
   const zitat = $derived((p?.zitat ?? "").trim().replace(/^[„“”"»«]+|[„“”"»«]+$/g, ""));
-  async function setze(angaben: Record<string, string>) {
-    laeuft = true;
-    fehler = null;
-    try {
-      await setzeProfil(Object.entries(angaben).map(([id, wert]) => ({ id, wert })));
-      await welt.lade();
-      return true;
-    } catch (e) {
-      fehler = fehlertext(e);
-      return false;
-    } finally {
-      laeuft = false;
-    }
+  let reihe: Promise<unknown> = Promise.resolve();
+  /**
+   * Eins nach dem anderen. Ein Textfeld speichert `still`, sobald man es
+   * verlässt: Sonst sperrte es die Knöpfe mitten im Klick, und der ginge
+   * verloren.
+   */
+  function setze(angaben: Record<string, string> | (() => Record<string, string>), still = false, danach?: () => void): Promise<boolean> {
+    if (!still) laeuft = true;
+    const dran = reihe.then(async () => {
+      fehler = null;
+      try {
+        await setzeProfil(Object.entries(typeof angaben === "function" ? angaben() : angaben).map(([id, wert]) => ({ id, wert })));
+        danach?.();
+        await welt.lade();
+        return true;
+      } catch (e) {
+        fehler = fehlertext(e);
+        return false;
+      } finally {
+        if (!still) laeuft = false;
+      }
+    });
+    reihe = dran;
+    return dran;
   }
-  /** Diese beiden stehen im ersten Reiter immer an derselben Stelle. */
+  /** Diese beiden stehen links immer an derselben Stelle. */
   const VORNE = ["angepinnt", "besondere"];
+  /** Bei der Spielleitung bleibt vom Übrigen nur der Notizblock. */
+  const stellbar = $derived(bloecke.filter((b) => !VORNE.includes(b.id) && (!leitung || b.id === "notiz")));
   function schiebe(id: string, um: number) {
     const hinten = bloecke.filter((x) => !VORNE.includes(x.id)).map((x) => ({ ...x }));
     const i = hinten.findIndex((x) => x.id === id);
@@ -71,22 +109,65 @@
   }
   const schalte = (id: string) => setze({ bloecke: alsBloecke(bloecke.map((x) => (x.id === id ? { ...x, aus: !x.aus } : x))) });
   /** Alle, die er auswählen kann: Lebende, und Gefallene unter ihrem Bogen oder ihrer Akte. */
-  const figuren = $derived([
+  const figuren = $derived(leitung ? (bogenliste.karten ?? []).filter((k) => k.besitzer === LEITUNG && k.art === "charakter" && !k.problem).map((k) => ({ wert: k.id, anzeige: k.name || "Ohne Namen" })) : [
     ...(s?.lebende ?? []).map((l) => ({ wert: l.person.bogen, anzeige: l.person.name })),
     ...(s?.graeber ?? []).map((g) => ({ wert: g.bogen || g.id, anzeige: `${g.name} †` })),
   ]);
-  const gewaehlt = (i: number) => p?.besondere[i];
   const setzePins = (pins: string[]) => setze({ pin1: pins[0] ?? "", pin2: pins[1] ?? "", pin3: pins[2] ?? "" });
-  function setzeBesonderen(i: number, art: string, wer: string) {
-    const liste = [0, 1, 2].map((j) => (j === i ? { art, wer } : { art: gewaehlt(j)?.art ?? "", wer: gewaehlt(j)?.person.bogen ?? "" }));
-    void setze(Object.fromEntries(liste.flatMap((x, j) => [[`besonders${j + 1}`, x.art], [`besonderer${j + 1}`, x.wer]])));
+
+  // Drei feste Plätze, solange das Fenster offen ist (0.6.27). `p.besondere`
+  // kennt nur die belegten: Wer Platz 1 leer ließ, verlor sonst Platz 2.
+  type Platz = { art: string; wer: string; titel: string };
+  let gespeichert = $state.raw<Platz[]>([]);
+  let entwurf = $state.raw<Platz[]>([]);
+  function richteEin() {
+    gespeichert = [0, 1, 2].map((i) => ({ art: p?.besondere[i]?.art ?? "", wer: p?.besondere[i]?.person.bogen ?? "", titel: p?.besondere[i]?.titel ?? "" }));
+    entwurf = gespeichert;
+    fehler = null;
+    richtet = true;
   }
-  let entwurf = $state<Record<number, { art: string; wer: string }>>({});
-  const jetzt = (i: number) => entwurf[i] ?? { art: gewaehlt(i)?.art ?? "", wer: gewaehlt(i)?.person.bogen ?? "" };
-  function waehle(i: number, neu: { art?: string; wer?: string }) {
-    const x = { ...jetzt(i), ...neu };
-    entwurf = { ...entwurf, [i]: x };
-    if ((x.art && x.wer) || (!x.art && !x.wer)) setzeBesonderen(i, x.art, x.wer);
+  const mit = (l: Platz[], i: number, x: Platz) => l.map((y, j) => (j === i ? x : y));
+  async function waehle(i: number, neu: Partial<Platz>) {
+    const x = { ...entwurf[i], ...neu };
+    x.titel = x.titel.trim();
+    entwurf = mit(entwurf, i, x);
+    // Ein halb ausgefüllter Platz wird nicht gespeichert, und eine eigene
+    // Kategorie ohne Namen auch nicht. Die anderen Plätze bleiben, wie sie sind.
+    if ((x.art === "eigen" && !x.titel) || !!x.art !== !!x.wer) return;
+    const speichere = async () => {
+      const liste = () => mit(gespeichert, i, x);
+      const angaben = () => Object.fromEntries(liste().flatMap((y, j) => [[`besonders${j + 1}`, y.art], [`besonderer${j + 1}`, y.wer], [`besondername${j + 1}`, y.art === "eigen" ? y.titel : ""]]));
+      if (!(await setze(angaben, "titel" in neu && !("art" in neu), () => (gespeichert = liste())))) entwurf = mit(entwurf, i, gespeichert[i]);
+    };
+    if (!leitung || !x.wer || x.wer === gespeichert[i].wer) return void (await speichere());
+    const karte = bogenliste.karten?.find((k) => k.id === x.wer);
+    const name = `„${karte?.name || "Ohne Namen"}“`;
+    await frageVorher(karte?.artikel ?? "", (wem) => (wem ? `${name} ist für manche noch geheim: ${wem} ${wem.includes(",") ? "sehen" : "sieht"} den Artikel dazu nicht. Name und Bild der Figur sehen danach trotzdem alle Spieler.` : `Zu ${name} gibt es keinen Artikel, deshalb kann die App nicht prüfen, ob die Figur geheim ist. Name und Bild sehen danach alle Spieler.`), speichere, () => (entwurf = mit(entwurf, i, gespeichert[i])), true);
+  }
+
+  /** Vor dem Speichern nennt die App, was Spieler noch nicht kennen (0.6.27). */
+  let warnung = $state.raw<{ text: string; tu: () => unknown; lass?: () => void } | null>(null);
+  function antworte(ja: boolean) {
+    const w = warnung;
+    warnung = null;
+    if (ja) void w?.tu();
+    else w?.lass?.();
+  }
+  async function frageVorher(artikel: string, satz: (wem: string) => string, tu: () => unknown, lass?: () => void, auchOhne = false) {
+    fehler = null;
+    try {
+      const wem = artikel ? ((await ladeVerborgen(artikel)) ?? []).join(", ") : "";
+      if (wem || (!artikel && auchOhne)) warnung = { text: satz(wem), tu, lass };
+      else await tu();
+    } catch (e) {
+      lass?.();
+      fehler = fehlertext(e);
+    }
+  }
+  const nimmArtikel = (artikel: string, tu: () => unknown, folge: string) => (leitung ? frageVorher(artikel, (wem) => `Diesen Artikel ${wem.includes(",") ? "sehen" : "sieht"} nicht: ${wem}. ${folge}`, tu) : tu());
+  const nimmBild = (bild: string) => setze({ bild, ausschnitt: "" });
+  async function schneide(m: Bildmitte | null) {
+    if (await setze({ ausschnitt: m && p ? alsAngabe(bildkennung(p), m) : "" })) schneidet = false;
   }
 </script>
 
@@ -99,92 +180,131 @@
   {:else}
     <section class="kopf" class:mitbild={!!banner} style:background-image={banner ? `url("${banner}")` : null}>
       <div class="knoepfe">
-        {#if s.mein}<Knopf onclick={() => (richtet = true)}>Profil einrichten</Knopf>{/if}
+        {#if s.mein}<Knopf onclick={richteEin}>Profil einrichten</Knopf>{/if}
+        {#if !leitung && (da("charaktere") || s.mein)}<Knopf title={zahlen} onclick={() => z.flaeche.zeige(friedhofseite(konto))}>Friedhof</Knopf>{/if}
         <Knopf onclick={() => z.flaeche.zeige(SPIELER)}>Alle Spieler</Knopf>
       </div>
       <div class="fuss">
         <!-- Orden und Erfolge kommen später unter dieses Bild. Bis dahin steht dort nichts. -->
-        <span class="bild">{#key `${p.bilddatei} ${p.bild}`}<Figur rund wer={p.bildwer ?? ""} name={s.name} bild={p.bilddatei} artikel={p.bild} />{/key}</span>
+        <Profilbild {s} groesse={128} ring />
         <div class="wer">
-          <h1>{s.name}</h1>
+          <h1>{s.name}{#if leitung && s.name !== "Spielleitung"} <small class="zusatz">Spielleitung</small>{/if} {#if da("siegel")}<Siegel wert={p.siegel ?? ""} gross />{/if}</h1>
           {#if zitat}<blockquote>{zitat}{#if p.aktuell}<cite>{p.aktuell.person.name}</cite>{/if}</blockquote>{/if}
         </div>
       </div>
     </section>
 
-    <!-- svelte-ignore a11y_interactive_supports_focus -->
-    <div class="reiter" role="tablist" aria-label="Teile des Profils" onkeydown={reitertaste}>
-      {#each REITER as [id, titel] (id)}<button type="button" role="tab" data-reiter={id} aria-selected={reiter === id} tabindex={reiter === id ? 0 : -1} onclick={() => (reiter = id)}>{titel}</button>{/each}
+    {#snippet notiz()}
+      <section class="block" aria-label="Notizblock">
+        <h2>Notizblock{#if gekuerzt}<button type="button" class="mehr" onclick={() => (ganz = "notiz")}>Ganz lesen</button>{/if}</h2>
+        <p class="notiz kurz" bind:this={notizfeld} bind:clientWidth={notizbreite}>{p.notiz}</p>
+      </section>
+    {/snippet}
+    <div class="raster" class:eine={!links || !rechts.length}>
+      {#if links}
+        <div class="spalte">
+          {#if besondere.length}
+            <section class="block haupt" aria-label="Besondere Charaktere">
+              <h2>Besondere Charaktere</h2>
+              <div class="figuren" class:ohnepins={!pins.length}>
+                {#each besondere as x, i (i)}
+                  {#snippet karte()}<span class="quad"><Figur wer={x.person.bogen} name={x.person.name} bild={x.person.bild} artikel={x.artikel} /></span><strong>{x.person.name}</strong><span class="leise">{besondersName(x.art, x.titel)}</span>{/snippet}
+                  {#if x.artikel}<button type="button" class="karte" onclick={() => seitenblick.zeige(x.artikel)}>{@render karte()}</button>{:else}<div class="karte">{@render karte()}</div>{/if}
+                {/each}
+              </div>
+            </section>
+          {/if}
+          {#if pins.length}
+            <section class="block" aria-label="Angepinnte Artikel">
+              <h2>Angepinnte Artikel</h2>
+              <div class="pins">
+                {#each pins as a (a)}<button type="button" class="pin" onclick={() => seitenblick.zeige(a)}><span class="pinbild"><Figur wer="" name={welt.artikel[a]?.titel ?? ""} artikel={a} /></span><strong>{welt.artikel[a]?.titel ?? "Artikel"}</strong></button>{/each}
+              </div>
+            </section>
+          {/if}
+          {#if notizLinks}{@render notiz()}{/if}
+        </div>
+      {/if}
+      {#if rechts.length}
+        <div class="spalte">
+          {#each rechts as id (id)}
+            {#if id === "aktuell" && p.aktuell}
+              {@const l = p.aktuell}
+              {#snippet jetzt()}<span class="klein96"><Figur wer={l.person.bogen} name={l.person.name} bild={l.person.bild} artikel={l.artikel} /></span><span class="text"><span class="leise">Spielt gerade</span><strong>{l.person.name}</strong><span>{[l.person.volk, l.person.klasse, l.person.level ? `Level ${l.person.level}` : ""].filter(Boolean).join(", ")}</span></span>{/snippet}
+              <section class="block" aria-label="Aktueller Charakter">
+                {#if l.artikel}<button type="button" class="jetzt" title="Artikel ansehen" onclick={() => seitenblick.zeige(l.artikel)}>{@render jetzt()}</button>{:else}<div class="jetzt">{@render jetzt()}</div>{/if}
+              </section>
+            {:else if id === "typ" && s.typ}
+              <section class="block" aria-label="Spielertyp">
+                <h2>Spielertyp</h2>
+                <dl>
+                  {#if s.typ.voelker?.length}<div><dt>Meistgespieltes Volk</dt><dd>{s.typ.voelker.join(" und ")}</dd></div>{/if}
+                  {#if s.typ.klassen?.length}<div><dt>Lieblingsklasse</dt><dd>{s.typ.klassen.join(" und ")}</dd></div>{/if}
+                  {#if s.typ.level}<div><dt>Höchstes Level</dt><dd>{s.typ.level}</dd></div>{/if}
+                  <div><dt>Tode</dt><dd>{s.typ.tode ?? 0}</dd></div>
+                </dl>
+              </section>
+            {:else if id === "kampagnen" && s.kampagnen}
+              <section class="block" aria-label="Kampagnen">
+                <h2>Kampagnen<button type="button" class="mehr" onclick={() => (ganz = "kampagnen")}>{s.kampagnen.length > 3 ? `Alle ${s.kampagnen.length}` : "Genauer"}</button></h2>
+                <ul class="zeilen">{#each s.kampagnen.slice(0, 3) as k, i (i)}<li><span>{k.name || "Ohne Namen"}</span><span class="leise">{k.laeuft ? "läuft" : "beendet"}</span></li>{/each}</ul>
+              </section>
+            {:else if id === "notiz"}{@render notiz()}{/if}
+          {/each}
+        </div>
+      {/if}
+      {#if !links && !rechts.length}
+        <p class="block">{s.mein ? "Hier stehen deine besonderen Charaktere, angepinnte Artikel und dein Notizblock. Das alles suchst du unter „Profil einrichten“ aus." : `${s.name} hat hier noch nichts ausgesucht.`}</p>
+      {/if}
     </div>
+  {/if}
+</div>
 
-    {#if reiter === "profil"}
-      <div class="vorne">
-        {#if da("angepinnt") && p.angepinnt.length}
-          <section class="block" aria-label="Angepinnte Artikel">
-            <h2>Angepinnte Artikel</h2>
-            <div class="reihe">
-              {#each p.angepinnt as a (a)}<button type="button" class="karte" onclick={() => seitenblick.zeige(a)}><span class="motiv"><Figur wer="" name={welt.artikel[a]?.titel ?? ""} artikel={a} /></span><strong>{welt.artikel[a]?.titel ?? "Artikel"}</strong></button>{/each}
-            </div>
-          </section>
+{#if s && p}
+  <!-- Die Fenster stehen außerhalb: In der Seite säßen sie in deren Fläche statt im ganzen Programmfenster. -->
+    {#if ganz}
+      <Fenster titel={ganz === "notiz" ? "Notizblock" : "Kampagnen"} onschliessen={() => (ganz = null)}>
+        {#if ganz === "notiz"}<p class="notiz">{p.notiz}</p>{:else}
+          <ul class="kampagnen">
+            {#each s.kampagnen ?? [] as k, i (i)}
+              <li><strong>{k.name || "Ohne Namen"}</strong>{#if zeitraum(k)} <span class="leise">{zeitraum(k)}</span>{/if}{#if k.charaktere.length}<br />als {k.charaktere.join(", ")}{/if}</li>
+            {/each}
+          </ul>
         {/if}
-        {#if da("besondere") && p.besondere.length}
-          <section class="block portraets" aria-label="Besondere Charaktere">
-            <h2>Besondere Charaktere</h2>
-            <div class="reihe">
-              {#each p.besondere as x, i (i)}
-                {#snippet karte()}<span class="motiv"><Figur wer={x.person.bogen} name={x.person.name} bild={x.person.bild} artikel={x.artikel} /></span><strong>{x.person.name}</strong><span class="leise">{besondersName(x.art)}</span>{/snippet}
-                {#if x.artikel}<button type="button" class="karte" onclick={() => seitenblick.zeige(x.artikel)}>{@render karte()}</button>{:else}<div class="karte">{@render karte()}</div>{/if}
-              {/each}
-            </div>
-          </section>
-        {/if}
-        {#if !(da("angepinnt") && p.angepinnt.length) && !(da("besondere") && p.besondere.length)}
-          <p class="block">{s.mein ? "Hier stehen deine angepinnten Artikel und deine besonderen Charaktere. Beides suchst du unter „Profil einrichten“ aus." : `${s.name} hat hier noch nichts ausgesucht.`}</p>
-        {/if}
-      </div>
-    {:else}
-      {#each bloecke.filter((b) => !b.aus) as b (b.id)}
-        {#if b.id === "aktuell" && p.aktuell}
-          {@const l = p.aktuell}
-          <section class="block aktuell" aria-label={b.name}>
-            <span class="gross"><Figur wer={l.person.bogen} name={l.person.name} bild={l.person.bild} artikel={l.artikel} /></span>
-            <div>
-              <p class="leise">Spielt gerade</p>
-              <h2>{l.person.name}</h2>
-              <p>{[l.person.volk, l.person.klasse, l.person.level ? `Level ${l.person.level}` : ""].filter(Boolean).join(", ")}</p>
-              {#if l.artikel}<Knopf onclick={() => seitenblick.zeige(l.artikel)}>Artikel ansehen</Knopf>{/if}
-            </div>
-          </section>
-        {:else if b.id === "notiz" && p.notiz}
-          <section class="block" aria-label={b.name}><h2>{b.name}</h2><p class="notiz">{p.notiz}</p></section>
-        {:else if b.id === "charaktere"}
-          <section class="block" aria-label={b.name}>
-            <h2>Charaktere</h2>
-            <p>{s.lebende.length === 1 ? "Ein lebender Charakter" : `${s.lebende.length} lebende Charaktere`}, {s.graeber.length === 1 ? "ein Grab" : `${s.graeber.length} Gräber`}.</p>
-            <div><Knopf onclick={() => z.flaeche.zeige(friedhofseite(konto))}>Zum Friedhof</Knopf></div>
-          </section>
-        {/if}
-      {/each}
+        {#snippet fuss()}<Knopf onclick={() => (ganz = null)}>Schließen</Knopf>{/snippet}
+      </Fenster>
     {/if}
-
     {#if richtet && s.mein}
       <Fenster titel="Profil einrichten" breit onschliessen={() => (richtet = false)}>
         {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
-        <p class="leise">Alle Spieler deiner Welt können dein Profil besuchen. Bögen, Notizen und deine Lesezeiten stehen nicht darin. Was du an Bögen, im Buch, im Blog und hier änderst, sieht die Spielleitung auf ihrer Seite „Spieler“ mit Zeitpunkt, dazu deine Lesezeit in Zahlen, aber nicht, welche Artikel du liest.</p>
+        {#if leitung}<p class="leise">Alle Spieler deiner Welt können dein Profil besuchen. Darin steht nur, was du hier aussuchst. Deine übrigen Figuren kommen nirgends vor.</p>{:else}<p class="leise">Alle Spieler deiner Welt können dein Profil besuchen. Bögen, Notizen und deine Lesezeiten stehen nicht darin. Was du an Bögen, im Buch, im Blog und hier änderst, sieht die Spielleitung auf ihrer Seite „Spieler“ mit Zeitpunkt, dazu deine Lesezeit in Zahlen, aber nicht, welche Artikel du liest.</p>{/if}
         <h2>Bilder</h2>
         <fieldset disabled={laeuft}>
           <legend>Profilbild</legend>
           <div class="bilder">
-            <button type="button" class="wahl klein" aria-pressed={!p.bild && !p.bilddatei} onclick={() => setze({ bild: "" })}>Keins</button>
+            <button type="button" class="wahl klein" aria-pressed={!p.bild && !p.bilddatei} onclick={() => nimmBild("")}>Keins</button>
             {#each s.bilderliste as a (a)}
-              <button type="button" class="wahl klein" aria-pressed={p.bild === a} aria-label={`Profilbild: ${welt.artikel[a]?.titel ?? "Artikel"}`} onclick={() => setze({ bild: a })}><Freigabebild art="profilbild" artikel={a} /></button>
+              <button type="button" class="wahl klein" aria-pressed={p.bild === a} aria-label={`Profilbild: ${welt.artikel[a]?.titel ?? "Artikel"}`} onclick={() => nimmArtikel(a, () => nimmBild(a), "Dort steht an deinem Namen stattdessen der Anfangsbuchstabe.")}><Freigabebild art="profilbild" artikel={a} /></button>
             {/each}
             {#each auswahl("profilbild") as x (x.id)}
-              <button type="button" class="wahl klein" aria-pressed={p.bilddatei === x.bild} aria-label={`Profilbild: ${x.name || "Ohne Namen"}`} title={x.name} onclick={() => setze({ bild: x.id })}><Freigabebild art="profilbild" bild={x.bild} /></button>
+              <button type="button" class="wahl klein" aria-pressed={p.bilddatei === x.bild} aria-label={`Profilbild: ${x.name || "Ohne Namen"}`} title={x.name} onclick={() => nimmBild(x.id)}><Freigabebild art="profilbild" bild={x.bild} /></button>
             {/each}
           </div>
-          <p class="leise">Hier stehen die Bilder deiner eigenen Charaktere von Tafel und Friedhof und alles, was dir die Spielleitung freigibt.</p>
+          {#if p.bild || p.bilddatei}<div><Knopf onclick={() => (schneidet = true)}>Ausschnitt ändern</Knopf></div>{/if}
+          <p class="leise">{leitung ? "Hier stehen alle Profilbilder aus den Freigaben, auch die noch für niemanden freien." : "Hier stehen die Bilder deiner eigenen Charaktere von Tafel und Friedhof und alles, was dir die Spielleitung freigibt."}</p>
         </fieldset>
+        {#if auswahl("rahmen").length}
+          <fieldset disabled={laeuft}>
+            <legend>Rahmen</legend>
+            <div class="bilder"><button type="button" class="wahl klein" aria-pressed={!p.rahmen} onclick={() => setze({ rahmen: "" })}>Keiner</button></div>
+            {#each nachSets(auswahl("rahmen")) as [set, darin] (set)}
+              <h3>{set}</h3>
+              <div class="bilder">
+                {#each darin as x (x.id)}<button type="button" class="wahl gerahmt" aria-pressed={p.rahmen === x.bild} aria-label={`Rahmen: ${x.name || "Ohne Namen"}`} title={x.name} onclick={() => setze({ rahmen: x.id })}><Profilbild {s} groesse={72} rahmen={x} /></button>{/each}
+              </div>
+            {/each}
+          </fieldset>
+        {/if}
         {#each [["hintergrund", "Banner", "banner", p.banner], ["seitenbild", "Hintergrund der Seite", "hintergrund", p.seitenbild]] as const as [id, titel, art, wahl] (id)}
           <fieldset disabled={laeuft}>
             <legend>{titel}</legend>
@@ -196,32 +316,47 @@
               {/each}
             </div>
             {#if art === "banner" && p.hintergrund}<p class="leise">Dein jetziges Banner stammt noch aus einem Artikel. Wählst du ein anderes, steht es hier nicht mehr zur Wahl.</p>{/if}
-            {#if !auswahl(art).length}<p class="leise">Die Spielleitung hat hierfür noch nichts für dich freigegeben.</p>{/if}
+            {#if !auswahl(art).length}<p class="leise">{leitung ? "Unter „Spieler“, „Freigaben“ legst du Bilder dazu." : "Die Spielleitung hat hierfür noch nichts für dich freigegeben."}</p>{/if}
           </fieldset>
         {/each}
+        {#if leitung}
+        <h2>Zitat</h2>
+        {:else}
+        <h2>Siegel</h2>
+        <p class="leise">Es steht klein neben deinem Namen: in der Spielerliste, in den Ranglisten, an deinem Blog und in euren Kampagnen.</p>
+        <Siegelwahl wert={p.siegel ?? ""} vergeben={s.siegelvergeben ?? []} streit={!!p.siegelstreit} {laeuft} onwahl={(siegel) => void setze({ siegel })} />
         <h2>Aktueller Charakter und Zitat</h2>
         <Auswahl beschriftung="Diesen Charakter spielst du gerade" bind:wert={() => p.aktuell?.person.bogen ?? "", (v) => void setze({ aktuell: v })} moeglichkeiten={[{ wert: "", anzeige: "Keiner" }, ...s.lebende.map((l) => ({ wert: l.person.bogen, anzeige: l.person.name }))]} />
-        <Schreibfeld einzeilig beschriftung="Zitat von ihm" text={p.zitat} onfertig={(t: string) => setze({ zitat: t.trim() })} />
+        {/if}
+        <Schreibfeld einzeilig beschriftung={leitung ? "Steht unter deinem Namen" : "Zitat von ihm"} text={p.zitat} onfertig={(t: string) => setze({ zitat: t.trim() }, true)} />
         <h2>Besondere Charaktere</h2>
         <p class="leise">Such dir bis zu drei aus. Gezeigt wird nur das Bild mit dem Namen.</p>
         {#each [0, 1, 2] as i (i)}
           <div class="paar">
-            <Auswahl beschriftung={`Platz ${i + 1}`} bind:wert={() => jetzt(i).art, (v) => waehle(i, v ? { art: v } : { art: "", wer: "" })} moeglichkeiten={[{ wert: "", anzeige: "Leer" }, ...BESONDERS.map(([wert, anzeige]) => ({ wert, anzeige }))]} />
-            {#if jetzt(i).art}<Auswahl beschriftung="Charakter" bind:wert={() => jetzt(i).wer, (v) => waehle(i, { wer: v })} moeglichkeiten={[{ wert: "", anzeige: "Bitte wählen" }, ...figuren]} />{/if}
+            <Auswahl beschriftung={`Platz ${i + 1}`} bind:wert={() => entwurf[i].art, (v) => void waehle(i, v ? { art: v } : { art: "", wer: "", titel: "" })} moeglichkeiten={[{ wert: "", anzeige: "Leer" }, ...BESONDERS.map(([wert, anzeige]) => ({ wert, anzeige }))]} />
+            {#if entwurf[i].art}<Auswahl beschriftung="Charakter" bind:wert={() => entwurf[i].wer, (v) => void waehle(i, { wer: v })} moeglichkeiten={[{ wert: "", anzeige: "Bitte wählen" }, ...figuren]} />{/if}
+            {#if entwurf[i].art === "eigen"}
+              <label class="kategorie">Name der Kategorie
+                <input type="text" maxlength={LAENGSTE_KATEGORIE} value={entwurf[i].titel} disabled={laeuft} placeholder="Zum Beispiel: Größter Verräter" onchange={(e) => waehle(i, { titel: e.currentTarget.value })} />
+                {#if !entwurf[i].titel}<span>Ohne Namen wird dieser Platz nicht gespeichert.</span>{/if}
+              </label>
+            {/if}
           </div>
         {/each}
         <h2>Angepinnte Artikel</h2>
         {#each p.angepinnt as a (a)}<p class="zeile"><span>{welt.artikel[a]?.titel ?? "Artikel"}</span><Knopf art="still" onclick={() => setzePins(p.angepinnt.filter((x) => x !== a))}>Lösen</Knopf></p>{/each}
-        {#if p.angepinnt.length < 3 && bereich}<Artikelwahl {bereich} beschriftung="Artikel anpinnen" ohne={p.angepinnt.map((a) => a.split("/")[1])} onwahl={(a) => void setzePins([...p.angepinnt, `${bereich}/${a.kennung}`])} />{/if}
+        {#if p.angepinnt.length < 3 && bereich}<Artikelwahl {bereich} beschriftung="Artikel anpinnen" ohne={p.angepinnt.map((a) => a.split("/")[1])} onwahl={(a) => void nimmArtikel(`${bereich}/${a.kennung}`, () => setzePins([...p.angepinnt, `${bereich}/${a.kennung}`]), "Dort bleibt er weg, auch sein Name.")} />{/if}
         <h2>Notizblock</h2>
-        <Schreibfeld beschriftung="Was andere hier lesen sollen" text={p.notiz} onfertig={(t: string) => setze({ notiz: t.trim() })} />
+        <Schreibfeld beschriftung="Was andere hier lesen sollen" text={p.notiz} onfertig={(t: string) => setze({ notiz: t.trim() }, true)} />
         <h2>Blöcke</h2>
-        <p class="leise">Ausblenden geht bei jedem. Die Reihenfolge gilt für den Reiter „Mehr“.</p>
-        {#each bloecke.filter((b) => !VORNE.includes(b.id)) as b, i (b.id)}
+        <p class="leise">Ausblenden geht bei jedem. Die Reihenfolge gilt für die rechte Spalte. Ohne angepinnte Artikel steht der Notizblock links, und „Charaktere und Friedhof“ ist der Knopf „Friedhof“ oben.</p>
+        {#each stellbar as b, i (b.id)}
           <p class="zeile">
             <span class:aus={b.aus}>{b.name}{b.aus ? " (ausgeblendet)" : ""}</span>
+            {#if !leitung}
             <Knopf art="still" disabled={laeuft || i === 0} aria-label={`${b.name} nach oben`} onclick={() => schiebe(b.id, -1)}>↑</Knopf>
-            <Knopf art="still" disabled={laeuft || i === bloecke.length - VORNE.length - 1} aria-label={`${b.name} nach unten`} onclick={() => schiebe(b.id, 1)}>↓</Knopf>
+            <Knopf art="still" disabled={laeuft || i === stellbar.length - 1} aria-label={`${b.name} nach unten`} onclick={() => schiebe(b.id, 1)}>↓</Knopf>
+            {/if}
             <Knopf art="still" disabled={laeuft} onclick={() => schalte(b.id)}>{b.aus ? "Einblenden" : "Ausblenden"}</Knopf>
           </p>
         {/each}
@@ -230,12 +365,29 @@
         {/each}
         {#snippet fuss()}<Knopf art="haupt" onclick={() => (richtet = false)}>Fertig</Knopf>{/snippet}
       </Fenster>
+      {#if schneidet}<Ausschnittfenster {s} {laeuft} onfertig={schneide} onschliessen={() => (schneidet = false)} />{/if}
     {/if}
-  {/if}
-</div>
+    {#if warnung}
+      <Fenster titel="Das kennen noch nicht alle" onschliessen={() => antworte(false)}>
+        <p>{warnung.text}</p>
+        {#snippet fuss()}<Knopf onclick={() => antworte(false)}>Nicht nehmen</Knopf><Knopf art="gefahr" onclick={() => antworte(true)}>Trotzdem nehmen</Knopf>{/snippet}
+      </Fenster>
+    {/if}
+{/if}
 
 <style>
+  .kampagnen {
+    display: grid;
+    gap: var(--abstand-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
   .profil {
+    container-type: inline-size;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -247,6 +399,7 @@
   /* Oben Name und Zitat. Bei weniger Platz wird zuerst das Banner niedriger. */
   .kopf {
     position: relative;
+    min-height: clamp(12rem, 25vh, 17.5rem);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -255,39 +408,29 @@
     overflow: hidden;
     background: var(--flaeche-1) center / cover;
   }
+  /* Ohne Banner rückt die Zeile mit Bild und Name hinauf bis neben die Knöpfe.
+     Ohne eigene Ebene läge sie darüber und nähme ihnen die Klicks (0.6.27). */
   .kopf .knoepfe {
+    position: relative;
+    z-index: 1;
+    align-self: flex-end;
     justify-content: flex-end;
     padding: var(--abstand-2);
-  }
-  .kopf:not(.mitbild) .fuss {
-    margin-top: calc(-1 * var(--ziel));
   }
   .fuss {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
-    gap: var(--abstand-4);
-    padding: var(--abstand-3) var(--abstand-4);
-  }
-  .mitbild {
-    min-height: clamp(12rem, 30vh, 26rem);
+    align-items: center;
+    gap: var(--abstand-4) calc(1rem + 2.2cqw);
+    padding: 0 calc(1rem + 1.6cqw) 1.6rem;
   }
   /* Über einem Bild liegt immer dieselbe dunkle Schicht, damit der Text in jedem Stil lesbar bleibt. */
   .mitbild .fuss {
-    padding-top: var(--abstand-5);
     background: linear-gradient(transparent, var(--rolle-schatten) 45%, var(--stern-schatten));
     color: var(--urkunde-papier);
   }
   .mitbild h1 {
     color: var(--urkunde-papier);
-  }
-  .bild {
-    width: 8rem;
-    height: 8rem;
-    box-sizing: border-box;
-    padding: 3px;
-    border: 2px solid var(--rand);
-    border-radius: 50%;
   }
   .wer {
     flex: 1;
@@ -321,67 +464,203 @@
     font-size: var(--text-klein);
     font-style: normal;
   }
-  .reiter {
-    display: flex;
-    gap: var(--abstand-1);
-  }
-  .reiter button {
-    min-height: var(--ziel);
-    padding: 0 var(--abstand-4);
-    border: var(--rahmen) solid var(--rand);
-    border-bottom: 3px solid transparent;
-    border-radius: var(--ecke-1) var(--ecke-1) 0 0;
-    background: var(--flaeche-1);
-    color: inherit;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .reiter button[aria-selected="true"] {
-    border-bottom-color: var(--akzent-text);
-  }
-  .vorne {
-    display: flex;
+  /* Links das Große, rechts die Spalte. Schmal steht sie darunter. */
+  .raster {
+    display: grid;
     flex: 1;
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--abstand-2);
   }
-  .vorne .block {
-    flex: 1;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  /* Porträts brauchen Höhe, Artikelbilder eher Breite. */
-  .vorne .portraets {
-    flex: 1.3;
-  }
-  .portraets .motiv {
-    max-width: 13rem;
-    min-height: 8rem;
-  }
-  .vorne p.block {
-    flex: none;
-  }
-  .vorne .reihe {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-items: stretch;
-  }
-  .vorne .karte {
+  .spalte {
     display: flex;
     flex-direction: column;
-    align-items: center;
+    gap: var(--abstand-2);
+    min-width: 0;
   }
-  /* Das Bild füllt, was übrig bleibt, statt die Zeile hochzudrücken. */
-  .motiv {
-    position: relative;
+  .haupt {
     flex: 1;
-    width: 100%;
-    max-width: 22rem;
-    min-height: 6rem;
+    grid-template-rows: auto 1fr;
   }
-  .motiv > :global(.figur) {
+  p.block {
+    align-self: start;
+  }
+  /* Immer quadratisch: Die Breite bestimmt die Höhe, nie umgekehrt. */
+  .figuren {
+    --q: min(20.6rem, 35vh);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(0.9rem, 2.4cqw, 2.5rem);
+  }
+  .figuren.ohnepins {
+    --q: min(27.5rem, 48vh);
+  }
+  .karte {
+    display: grid;
+    flex: 0 1 var(--q);
+    justify-items: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: center;
+  }
+  .karte strong {
+    max-width: 100%;
+    font-size: var(--text-gross);
+    overflow-wrap: anywhere;
+  }
+  .karte .leise {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .quad {
+    position: relative;
+    box-sizing: border-box;
+    width: 100%;
+    aspect-ratio: 1;
+    margin-bottom: 6px;
+    overflow: hidden;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    box-shadow: var(--schatten-1);
+    font-size: 2rem;
+  }
+  .quad > :global(.figur) {
     position: absolute;
     inset: 0;
+  }
+  button.karte,
+  .pin,
+  button.jetzt,
+  .mehr {
+    cursor: pointer;
+  }
+  .pins {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--abstand-3);
+  }
+  .pin {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-3);
+    min-width: 0;
+    padding: 0 var(--abstand-2) 0 0;
+    overflow: hidden;
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-2);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  .pin strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .pinbild {
+    flex: none;
+    width: 42%;
+    height: 5.25rem;
+  }
+  .jetzt {
+    display: flex;
+    align-items: center;
+    gap: var(--abstand-4);
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  .klein96 {
+    flex: none;
+    width: 6rem;
+    height: 6rem;
+  }
+  .text {
+    display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .text strong {
+    font-size: var(--text-gross);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--abstand-1) var(--abstand-4);
+    margin: 0;
+  }
+  dt {
+    color: var(--text-leise);
+    font-size: var(--text-klein);
+  }
+  dd {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .zeilen {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .zeilen li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--abstand-2);
+    padding: 5px 0;
+    border-bottom: var(--rahmen) solid var(--rand);
+  }
+  .zeilen span:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mehr {
+    float: right;
+    min-height: 1.75rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--akzent-text);
+    font: inherit;
+    font-size: var(--text-klein);
+    font-weight: 400;
+    text-decoration: underline;
+  }
+  .zusatz {
+    display: inline-block;
+    padding: 2px var(--abstand-2);
+    border: var(--rahmen) solid currentColor;
+    border-radius: 999px;
+    font-size: var(--text-klein);
+    font-weight: 400;
+    vertical-align: middle;
+  }
+  @container (min-width: 62rem) {
+    .raster:not(.eine) {
+      grid-template-columns: minmax(0, 1fr) clamp(20.5rem, 27cqw, 27.5rem);
+    }
+  }
+  @container (max-width: 40rem) {
+    .figuren {
+      align-items: start;
+      gap: 0.6rem;
+    }
+    .karte strong {
+      font-size: var(--text-normal);
+    }
+    .pins {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .knoepfe,
   .paar,
@@ -399,6 +678,23 @@
     flex: 1;
     min-width: 10rem;
   }
+  .kategorie {
+    display: grid;
+    gap: var(--abstand-1);
+    color: var(--text-leise);
+    font-size: var(--text-klein);
+  }
+  .kategorie input {
+    min-height: var(--ziel);
+    min-width: 16rem;
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-normal);
+  }
   .aus {
     color: var(--text-leise);
   }
@@ -415,30 +711,6 @@
   .mitgrund .block {
     background: color-mix(in oklab, var(--flaeche-1) 88%, transparent);
   }
-  .aktuell {
-    grid-template-columns: minmax(8rem, 16rem) 1fr;
-    align-items: center;
-    gap: var(--abstand-4);
-  }
-  .gross {
-    aspect-ratio: 3 / 4;
-  }
-  .karte {
-    gap: var(--abstand-1);
-    padding: var(--abstand-1);
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: center;
-  }
-  .karte strong {
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-  button.karte {
-    cursor: pointer;
-  }
   .wahl {
     width: 13rem;
     min-height: 4.5rem;
@@ -454,6 +726,17 @@
     width: 5.5rem;
     height: 5.5rem;
   }
+  /* Der Rahmen steht über das Bild hinaus. */
+  .wahl.gerahmt {
+    display: grid;
+    place-items: center;
+    width: 7.5rem;
+    height: 7.5rem;
+  }
+  h3 {
+    margin: var(--abstand-2) 0 0;
+    font-size: var(--text-normal);
+  }
   .wahl[aria-pressed="true"] {
     border-color: var(--akzent-text);
   }
@@ -467,6 +750,13 @@
     margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .kurz {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
   .block p {
     margin: 0;

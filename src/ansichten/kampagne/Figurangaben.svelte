@@ -1,0 +1,34 @@
+<script lang="ts">
+  // Kampagnenblatt, Name, Profil und Modell einer Gesprächsfigur (0.6.25).
+  import { untrack } from "svelte";
+  import Auswahl from "../../design/Auswahl.svelte";
+  import Hinweis from "../../design/Hinweis.svelte";
+  import { fehlertext, speichereKigespraechsblatt, speichereKigespraechsfigur, type Kigespraech, type Kigespraechsfigur } from "../../lib/kern";
+  import Schreibfeld from "../bogen/Schreibfeld.svelte";
+  import { modellname } from "../ki/texte";
+
+  let { kampagne, figur, blatt, modelle, onstand }: { kampagne: string; figur: Kigespraechsfigur; blatt: string; modelle: { id: string; name: string }[]; onstand: (s: Kigespraech, kampagne: string) => void } = $props();
+  // Ein Feld sichert auch noch beim Verschwinden. Dann gilt, wofür es offen war,
+  // und nicht die Figur, die inzwischen gewählt ist.
+  const [hier, wer] = untrack(() => [kampagne, figur.id]);
+  const sichere = async (was: Promise<Kigespraech>) => onstand(await was, hier);
+  let fehler = $state<string | null>(null);
+  const modellwahl = $derived.by(() => {
+    const alle = modelle.map((m) => ({ wert: m.id, anzeige: m.name }));
+    return alle.some((m) => m.wert === figur.modell) ? alle : [{ wert: figur.modell, anzeige: modellname(figur.modell) }, ...alle];
+  });
+  async function setzeModell(modell: string) {
+    fehler = null;
+    try {
+      await sichere(speichereKigespraechsfigur(hier, wer, { modell }));
+    } catch (e) {
+      fehler = fehlertext(e);
+    }
+  }
+</script>
+
+<Schreibfeld beschriftung="Kampagnenblatt: was nur hier gilt" text={blatt} onfertig={(t) => sichere(speichereKigespraechsblatt(hier, wer, t))} />
+<Schreibfeld einzeilig beschriftung="Name" text={figur.name} onfertig={(t) => sichere(speichereKigespraechsfigur(hier, wer, { name: t }))} />
+<Schreibfeld beschriftung="Profil: wer die Figur ist und wie sie spricht" text={figur.profil} onfertig={(t) => sichere(speichereKigespraechsfigur(hier, wer, { profil: t }))} />
+<Auswahl beschriftung="Modell" moeglichkeiten={modellwahl} bind:wert={() => figur.modell, (m) => void setzeModell(m)} />
+{#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}

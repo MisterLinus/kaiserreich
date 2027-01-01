@@ -123,6 +123,9 @@ mod mit_dienst {
         Verspaetet,
         Status(u16),
         Langsam(u64),
+        /// Sie kommt an und wirkt, aber die Antwort wartet, bis der Test
+        /// `losgelassen` setzt.
+        Angehalten,
         /// 200, aber nicht vom Zähler.
         Unsinn,
     }
@@ -133,6 +136,11 @@ mod mit_dienst {
         /// Jeder Weg, der gefragt wurde, mit Inhalt.
         verlauf: Mutex<Vec<(String, String)>>,
         verspaetet: Mutex<Vec<Vec<u8>>>,
+        /// Zu [`Stoerung::Angehalten`]: Eine Antwort wartet gerade.
+        angehalten: AtomicBool,
+        losgelassen: AtomicBool,
+        /// Niemand ließ los, die Antwort ging nach sehr langer Zeit von selbst.
+        von_selbst: AtomicBool,
     }
 
     struct Dienst {
@@ -197,6 +205,20 @@ mod mit_dienst {
                 Some(Stoerung::Langsam(ms)) => {
                     let da = leite_weiter(&anfrage, ziel);
                     std::thread::sleep(Duration::from_millis(ms));
+                    da
+                }
+                Some(Stoerung::Angehalten) => {
+                    let da = leite_weiter(&anfrage, ziel);
+                    self.losgelassen.store(false, Ordering::SeqCst);
+                    self.angehalten.store(true, Ordering::SeqCst);
+                    let beginn = Instant::now();
+                    while !self.losgelassen.load(Ordering::SeqCst) {
+                        if beginn.elapsed() > Duration::from_secs(120) {
+                            self.von_selbst.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     da
                 }
                 Some(Stoerung::Unsinn) => antwort(200, "<html>Anmeldung im Hotel-WLAN</html>"),
@@ -852,12 +874,11 @@ mod mit_dienst {
 
     #[test]
     fn abbrechen_geht_an_jeder_stelle() {
-        /// Bricht ab, sobald diese Anfrage beim Server war.
-        fn brich_ab_bei(d: &Dienst, pfad: &'static str, abbruch: &AtomicBool) {
-            while d.gefragt(pfad).is_empty() {
+        /// Bricht ab, sobald der Server fertig ist und nur seine Antwort noch fehlt.
+        fn brich_ab_beim_warten(d: &Dienst, abbruch: &AtomicBool) {
+            while !d.leitung.angehalten.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            std::thread::sleep(Duration::from_millis(100));
             abbruch.store(true, Ordering::SeqCst);
         }
         // Vorher und während die App auf den Stand wartet: Es steht nirgends etwas.
@@ -869,13 +890,14 @@ mod mit_dienst {
         for (pfad, gezaehlt) in [(STAND, false), (RESERVIEREN, true)] {
             let d = Dienst::neu();
             let (a, claude, ja) = (d.pc("a"), Nachgestellt::neu(), AtomicBool::new(false));
-            d.stoere(pfad, &[Stoerung::Langsam(5000)]);
-            let beginn = Instant::now();
+            d.stoere(pfad, &[Stoerung::Angehalten]);
             std::thread::scope(|s| {
-                s.spawn(|| brich_ab_bei(&d, pfad, &ja));
+                s.spawn(|| brich_ab_beim_warten(&d, &ja));
                 assert_eq!(a.sende_mit(&claude, &ja).unwrap_err(), nein, "{pfad}");
             });
-            assert!(beginn.elapsed() < Duration::from_secs(3), "{pfad}: der Abbruch wartet nicht auf den Server");
+            // Die Reihenfolge zählt, nicht die Uhr: Die Antwort hängt noch fest.
+            assert!(!d.leitung.von_selbst.load(Ordering::SeqCst), "{pfad}: der Abbruch wartet nicht auf den Server");
+            d.leitung.losgelassen.store(true, Ordering::SeqCst);
             assert_eq!(claude.gezaehlt.lock().unwrap().len(), usize::from(gezaehlt));
             assert!(nicht_gesendet(&claude));
             a.melde();

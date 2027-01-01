@@ -2,6 +2,9 @@
   // Eine Kampagne (0.6.8). Die Spielleitung pflegt sie hier in drei Reihen von Reitern,
   // ein Spieler sieht die Seite, die sie für ihn zusammengestellt hat.
   import { untrack } from "svelte";
+  import Abgeschlossen from "../ansichten/kampagne/Abgeschlossen.svelte";
+  import Abschlussfenster from "../ansichten/kampagne/Abschlussfenster.svelte";
+  import Kampagnenfriedhof from "../ansichten/kampagne/Kampagnenfriedhof.svelte";
   import Ablage from "../ansichten/kampagne/Ablage.svelte";
   import Startseite from "../ansichten/kampagne/Startseite.svelte";
   import Unterschriften from "../ansichten/kampagne/Unterschriften.svelte";
@@ -31,7 +34,7 @@
   import { bogenansicht as wie } from "../lib/bogenansicht.svelte";
   import { wahlwort } from "../lib/bogen";
   import { bogenliste } from "../lib/bogenliste.svelte";
-  import { ABSAGEN, STAENDE, standname, wunsch } from "../lib/kampagne";
+  import { ABSAGEN, STAENDE, standname, wechselwunsch, wunsch } from "../lib/kampagne";
   import { kampagnen as alle, Kampagnenblatt } from "../lib/kampagnen.svelte";
   import { bitteUmPlatz, fehlertext, gleicheBoegenAb, ladeKigespraech, type Kampagnenaussehen, type Kampagnensicht } from "../lib/kern";
   import { regelbuch as buch } from "../lib/regelbuch.svelte";
@@ -60,7 +63,7 @@
     if (z.mitKi && k) untrack(() => void ladeKigespraech(id).then((s) => (figurname = s?.figur?.name || "Figur"), () => {}));
   });
   const REIHEN = $derived([
-    { name: "Spielen", reiter: [{ id: "startseite", titel: "Startseite" }, { id: "karte", titel: "Karte" }, { id: "sitzungen", titel: "Sitzungen" }, { id: "ereignisse", titel: "Ereignisse" }, { id: "quests", titel: "Quests" }, { id: "fraktionen", titel: "Fraktionen" }, { id: "unterschriften", titel: "Unterschriften" }, { id: "werkzeuge", titel: "Werkzeuge" }, { id: "dateien", titel: "Dateien" }, { id: "blogs", titel: "Blogs" }] },
+    { name: "Spielen", reiter: [{ id: "startseite", titel: "Startseite" }, { id: "karte", titel: "Karte" }, { id: "sitzungen", titel: "Sitzungen" }, { id: "ereignisse", titel: "Ereignisse" }, { id: "quests", titel: "Quests" }, { id: "fraktionen", titel: "Fraktionen" }, { id: "unterschriften", titel: "Unterschriften" }, { id: "werkzeuge", titel: "Werkzeuge" }, { id: "dateien", titel: "Dateien" }, { id: "blogs", titel: "Blogs" }, ...(k?.abschluss?.friedhof && k.abschluss.am ? [{ id: "friedhof", titel: "Friedhof" }] : [])] },
     { name: "Hinter den Kulissen", reiter: [{ id: "machtapparat", titel: "Machtapparat" }, { id: "gegner", titel: "Gegner" }, { id: "notizen", titel: "Meine Notizen" }, ...(z.mitKi ? [{ id: "figur", titel: figurname }] : [])] },
     { name: "Einrichten", reiter: [{ id: "plaetze", titel: "Plätze" }, { id: "seite", titel: "Seite für die Spieler" }, { id: "regeln", titel: "Völker und Regeln" }, { id: "aussehen", titel: "Aussehen" }, { id: "ki", titel: "Für KI" }] },
   ]);
@@ -92,23 +95,26 @@
   // Beim Spieler: Was er angefragt hat, entscheidet die App der Spielleitung.
   let platz = $state.raw<Kampagnensicht["plaetze"][number] | null>(null);
   const anfrage = $derived.by(() => {
-    if (!sicht || sicht.plaetze.some((p) => p.mein)) return null;
+    if (!sicht || sicht.frueher_seit || sicht.plaetze.some((p) => p.mein)) return null;
     for (const c of bogenliste.karten ?? []) {
-      const w = wunsch(c.kampagnen);
-      if (w?.kampagne === id) return { bogen: c.id, name: c.name || "Ohne Namen", platz: w.platz };
+      // Wer schon woanders sitzt, hat seinen Wunsch an zweiter Stelle (0.6.26).
+      const w = [wunsch(c.kampagnen), wechselwunsch(c.kampagnen)].find((x) => x?.kampagne === id);
+      if (w) return { bogen: c.id, name: c.name || "Ohne Namen", platz: w.platz };
     }
     return null;
   });
   const meiner = $derived(sicht?.plaetze.find((p) => p.mein)?.person ?? null);
   let laeuft = $state(false);
-  let gibtAuf = $state(false);
+  let schliesstAb = $state(false);
+  // „Beendet“ wählt man nicht mehr aus, dafür gibt es den Abschluss (0.6.26).
+  const WAEHLBAR = STAENDE.filter((s) => s.wert !== "beendet");
+  const friedhof = $derived(alle.stand?.friedhoefe?.[id] ?? null);
   async function gibZurueck(bogen: string, satz: string) {
     laeuft = true;
     fehler = null;
     try {
       await bitteUmPlatz(bogen);
       await Promise.all([bogenliste.lade(), alle.lade()]);
-      gibtAuf = false;
       z.melde(satz);
     } catch (e) {
       fehler = fehlertext(e);
@@ -143,8 +149,10 @@
       <div class="kopf">
         <Schreibfeld einzeilig beschriftung="Name" text={k.name} onfertig={(t) => blatt.aendere((x) => ({ ...x, name: t.trim() }), "Name der Kampagne geändert")} />
         <Schreibfeld einzeilig beschriftung="Kurze Beschreibung" text={k.kurz ?? ""} onfertig={(t) => blatt.aendere((x) => ({ ...x, kurz: t.trim() }), "Beschreibung geändert")} />
-        <Auswahl nebenbei beschriftung="Stand" moeglichkeiten={STAENDE} bind:wert={() => k.stand, (s) => void blatt.aendere((x) => ({ ...x, stand: s }), "Stand der Kampagne geändert")} />
+        {#if k.stand !== "beendet"}<div class="zeile"><Auswahl nebenbei beschriftung="Stand" moeglichkeiten={WAEHLBAR} bind:wert={() => k.stand, (s) => void blatt.aendere((x) => ({ ...x, stand: s }), "Stand der Kampagne geändert")} />{#if k.stand !== "vorbereitung"}<Knopf onclick={() => (schliesstAb = true)}>Kampagne abschließen …</Knopf>{/if}</div>{/if}
       </div>
+      {#if k.stand === "beendet"}<Abgeschlossen {blatt} onabschluss={() => (schliesstAb = true)} />{/if}
+      {#if schliesstAb}<Abschlussfenster {blatt} ongehe={(teil) => geh(teil)} onschliessen={() => (schliesstAb = false)} />{/if}
       {#if k.stand === "vorbereitung"}<p class="leise">In Vorbereitung sieht niemand außer dir diese Kampagne.</p>{/if}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
       <div class="reihen" role="tablist" aria-label="Teile der Kampagne" onkeydown={taste}>
@@ -168,6 +176,7 @@
         {:else if reiter === "ereignisse"}<Ereignisse {blatt} />
         {:else if reiter === "quests"}<Quests {blatt} />
         {:else if reiter === "dateien"}<Ablage id={k.id} dateien={k.ablage ?? []} ordner={k.dateiordner ?? []} {blatt} />
+        {:else if reiter === "friedhof" && friedhof}<Kampagnenfriedhof id={k.id} name={k.name} {friedhof} />
         {:else if reiter === "blogs"}<Blogliste kampagne={k.id} blogs={alle.stand?.blogs?.[k.id] ?? []} />
         {:else if reiter === "figur"}<Gespraech {blatt} onname={(n) => (figurname = n)} />
         {:else if reiter === "ki"}<FuerKi {blatt} />
@@ -181,15 +190,14 @@
     {:else if sicht.absage}
       <Hinweis art="warnung">{ABSAGEN[sicht.absage] ?? "Der Platz ging nicht an dich."}</Hinweis>
     {/if}
+    {#if sicht.frueher_seit}<Hinweis ruhig>Du hast diese Kampagne am {new Date(sicht.frueher_seit).toLocaleDateString("de-DE", { dateStyle: "long" })} verlassen. Du siehst sie so wie an diesem Tag.</Hinweis>{/if}
     {#if passtNicht}<Hinweis art="warnung" ruhig>Das Volk „{wahlwort(meinVolk, (x) => nameVon(x, buch.finde))}“ ist in dieser Kampagne nicht vorgesehen. Du spielst trotzdem mit, deine Spielleitung sieht es auch.</Hinweis>{/if}
     {#if zuHoch}<Hinweis art="warnung" ruhig>Dein Charakter hat Level {meiner?.level}, für deinen Platz ist höchstens Level {meinPlatz?.level_bis} vorgesehen. Du spielst trotzdem mit, deine Spielleitung sieht es auch.</Hinweis>{/if}
     <Kampagnenansicht {sicht} eigen>
-      {#snippet platzfuss(p)}{#if !meiner && !anfrage && sicht.stand !== "beendet"}<Knopf art="haupt" onclick={() => (platz = p)}>Platz nehmen</Knopf>{:else if anfrage?.platz === p.id}<span>Von dir angefragt</span>{/if}{/snippet}
+      {#snippet platzfuss(p)}{#if !meiner && !anfrage && !sicht.frueher_seit && sicht.stand !== "beendet"}<Knopf art="haupt" onclick={() => (platz = p)}>Platz nehmen</Knopf>{:else if anfrage?.platz === p.id}<span>Von dir angefragt</span>{/if}{/snippet}
     </Kampagnenansicht>
     {#if meiner}
       <div class="zeile"><Knopf art="haupt" onclick={() => z.flaeche.zeige(bogenseite(meiner.bogen))}>Zu meinem Charakter</Knopf>
-        {#if gibtAuf}<span>Den Platz aufgeben? Dein Charakter bleibt dir.</span><Knopf art="gefahr" disabled={laeuft} onclick={() => gibZurueck(meiner.bogen, "Du hast den Platz aufgegeben. Dein Charakter bleibt dir.")}>Ja, aufgeben</Knopf><Knopf art="still" onclick={() => (gibtAuf = false)}>Nein</Knopf>
-        {:else}<Knopf art="still" onclick={() => (gibtAuf = true)}>Platz aufgeben</Knopf>{/if}
       </div>
     {/if}
     {#if platz}<Platzwahl {sicht} {platz} onschliessen={() => (platz = null)} />{/if}

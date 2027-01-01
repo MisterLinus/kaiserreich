@@ -57,7 +57,7 @@ const PRIVAT: &str = "privat.json";
 const SPIELERKONTEN: &str = "spielerkonten.json";
 
 /// Die Einstellungen, die mit dem Konto reisen.
-pub const PERSOENLICHE: [&str; 7] = ["aussehen", "tastenkuerzel", "hauptmenue", "startseite", "hinweisdauer", "statistikkacheln", "bogenplaetze"];
+pub const PERSOENLICHE: [&str; 8] = ["aussehen", "tastenkuerzel", "hauptmenue", "startseite", "hinweisdauer", "statistikkacheln", "bogenplaetze", "bogensterne"];
 
 /// Wessen Cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,8 +311,12 @@ pub fn fuehre_zusammen(basis: &Cloudstand, lokal: &Cloudstand, fern: &Cloudstand
     }
     let mut einstellungen = BTreeMap::new();
     for k in PERSOENLICHE {
-        // Haben beide geändert, gilt dieses Gerät.
-        if let Some(w) = drei(basis.einstellungen.get(k), lokal.einstellungen.get(k), fern.einstellungen.get(k), |l, _| l.clone()) {
+        // Haben beide geändert, gilt dieses Gerät. Nur Sterne gelten einzeln (0.6.26).
+        // Ein Gerät vor 0.6.26 schickt sie nicht mit: Dann ist nichts weggenommen.
+        let alt = basis.einstellungen.get(k).filter(|_| k == "bogensterne");
+        let sterne = |w: Option<&Value>| w.and_then(|w| serde_json::from_value::<Vec<String>>(w.clone()).ok()).unwrap_or_default();
+        let beide = |l: &Value, f: &Value| if k == "bogensterne" { eigener_wert(&liste(&sterne(basis.einstellungen.get(k)), &sterne(Some(l)), &sterne(Some(f)))) } else { l.clone() };
+        if let Some(w) = drei(basis.einstellungen.get(k), lokal.einstellungen.get(k), fern.einstellungen.get(k).or(alt), beide) {
             einstellungen.insert(k.to_string(), w);
         }
     }
@@ -600,6 +604,7 @@ pub fn persoenliche(e: &Einstellungen) -> BTreeMap<String, Value> {
     e.aussehen.gestaltung.texturen_aus = false;
     e.hauptmenue.fassung = Default::default();
     e.hauptmenue.lang = Vec::new();
+    e.hauptmenue.interaktiv = String::new();
     BTreeMap::from([
         ("aussehen".to_string(), eigener_wert(&e.aussehen)),
         ("tastenkuerzel".to_string(), eigener_wert(&e.tastenkuerzel)),
@@ -608,6 +613,7 @@ pub fn persoenliche(e: &Einstellungen) -> BTreeMap<String, Value> {
         ("hinweisdauer".to_string(), eigener_wert(&e.allgemein.hinweisdauer)),
         ("statistikkacheln".to_string(), eigener_wert(&e.allgemein.statistikkacheln)),
         ("bogenplaetze".to_string(), eigener_wert(&e.allgemein.bogenplaetze)),
+        ("bogensterne".to_string(), eigener_wert(&e.allgemein.bogensterne)),
     ])
 }
 
@@ -640,7 +646,7 @@ fn uebernimm_einstellungen(daten: &Datenordner, e: &mut Einstellungen, neu: &BTr
             }
             "hauptmenue" => {
                 if let Ok(h) = serde_json::from_value::<Hauptmenue>(w) {
-                    e.hauptmenue = Hauptmenue { fassung: e.hauptmenue.fassung, lang: std::mem::take(&mut e.hauptmenue.lang), ..h };
+                    e.hauptmenue = Hauptmenue { fassung: e.hauptmenue.fassung, lang: std::mem::take(&mut e.hauptmenue.lang), interaktiv: std::mem::take(&mut e.hauptmenue.interaktiv), ..h };
                 }
             }
             "startseite" => {
@@ -661,6 +667,11 @@ fn uebernimm_einstellungen(daten: &Datenordner, e: &mut Einstellungen, neu: &BTr
             "bogenplaetze" => {
                 if let Ok(s) = serde_json::from_value::<Vec<crate::einstellungen::Bogenplatz>>(w) {
                     e.allgemein.bogenplaetze = s;
+                }
+            }
+            "bogensterne" => {
+                if let Ok(s) = serde_json::from_value::<Vec<String>>(w) {
+                    e.allgemein.bogensterne = s;
                 }
             }
             _ => {}
@@ -847,6 +858,17 @@ mod tests {
     fn jede_mitgeschickte_einstellung_uebersteht_das_zusammenfuehren() {
         let e = persoenliche(&Einstellungen::default());
         assert!(e.keys().map(String::as_str).eq({ let mut l = PERSOENLICHE; l.sort_unstable(); l }));
+    }
+
+    #[test]
+    fn sterne_von_zwei_geraeten_kommen_zusammen() {
+        let mit = |s: &[&str]| Cloudstand { einstellungen: BTreeMap::from([("bogensterne".to_string(), serde_json::json!(s))]), ..Default::default() };
+        let neu = fuehre_zusammen(&mit(&["a", "b"]), &mit(&["a", "b", "c"]), &mit(&["b", "d"]));
+        let mut da: Vec<String> = serde_json::from_value(neu.einstellungen["bogensterne"].clone()).unwrap();
+        da.sort();
+        assert_eq!(da, ["b", "c", "d"], "dazugekommenes bleibt, weggenommenes geht");
+        let ohne = fuehre_zusammen(&mit(&["a"]), &mit(&["a"]), &Cloudstand::default());
+        assert_eq!(ohne.einstellungen["bogensterne"], serde_json::json!(["a"]), "ein älteres Gerät nimmt keinen Stern weg");
     }
 
     #[test]

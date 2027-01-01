@@ -27,12 +27,18 @@ export type Designwahl = Aussehen["design"] | typeof TIEFENWALD;
 export const designwahl = (a: Pick<Aussehen, "design" | "farbwelt">): Designwahl => (a.design === "dunkel" && a.farbwelt === TIEFENWALD ? TIEFENWALD : a.design);
 export const mitDesign = (wahl: Designwahl): Pick<Aussehen, "design" | "farbwelt"> => (wahl === TIEFENWALD ? { design: "dunkel", farbwelt: TIEFENWALD } : { design: wahl, farbwelt: undefined });
 
+let probe: Designwahl | null = null;
+/** Ein Design nur zur Probe (0.6.27): Es liegt über dem gespeicherten, was auch
+    immer sonst gerade gespeichert wird, und gilt nur in diesem Fenster. */
+export const probiereDesign = (wahl: Designwahl | null) => void (probe = wahl);
+
 export function wendeAussehenAn(
   aussehen: Aussehen,
   hintergrundUrl: string | null,
   wurzel: HTMLElement = document.documentElement,
   schriftUrl: string | null = null,
 ) {
+  if (probe && wurzel === document.documentElement) aussehen = { ...aussehen, ...mitDesign(probe) };
   if (aussehen.design === "system") {
     delete wurzel.dataset.design;
   } else {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { regelziele, wirkungAus, zeileAus } from "./besonderheit";
 import { entscheideFormel, gibVonHand, setzeAusruestung } from "./bogen";
 import { erfasse, wendeAn } from "./bogenplaetze";
-import { schlafe, verwandle, verwandlungen } from "./faehigkeit";
+import { beendeKampf, schlafe, verwandle, verwandlungen } from "./faehigkeit";
 import { formangebote, nimmForm } from "./formen";
 import type { Bogen, Regeleintrag } from "./kern";
 
@@ -30,6 +30,22 @@ describe("Formen (0.6.22)", () => {
     expect(leben(verwandle(an, s.id, s.stufen![0].id, 45))).toBe(25);
     expect(leben(verwandle(an, s.id, s.stufen![0].id, 12))).toBe(1);
     expect(verwandlungen(schlafe(an, []), s.stufen![0])[0].benutzt, "am nächsten Tag wieder frei").toBe(0);
+  });
+  it("„Kampf beenden“ verwandelt zurück, genau wie von Hand (0.6.25)", () => {
+    const b = nimmForm(leer, formangebote(leer, [eintrag], 5)[0]);
+    const s = b.seiten![0];
+    const an = { ...verwandle(b, s.id, s.stufen![0].id, 30), verbraucht: [{ id: "x@kampf", faehigkeit: "x", je: "kampf", anzahl: 1 }] } as Bogen;
+    for (const leben of [45, 12, 0]) {
+      const vonHand = beendeKampf(verwandle(an, s.id, s.stufen![0].id, leben), undefined);
+      expect(beendeKampf(an, leben)).toEqual(vonHand);
+      expect(vonHand.seiten!.flatMap((x) => x.stufen ?? []).some((x) => x.geschafft)).toBe(false);
+    }
+    expect(beendeKampf(an, 45).vorraete!.find((v) => v.id === "leben")!.aktuell).toBe(25);
+    // Andere Kacheln mit Stufen bleiben, auch ein geschaffter Pfad.
+    const pfad = { id: "p", art: "pfad", titel: "Weg", stufen: [{ id: "s1", titel: "Eins", geschafft: true }] } as never;
+    expect(beendeKampf({ ...b, seiten: [...b.seiten!, pfad] }, 30).seiten![1].stufen![0].geschafft).toBe(true);
+    // Ohne Form ändert sich am Leben nichts.
+    expect(beendeKampf(b, 30).vorraete!.some((v) => v.id === "leben")).toBe(false);
   });
   it("füllt den Vorrat einer Form im Schlaf ganz", () => {
     const n = schlafe(leer, [{ id: "dunst", aktuell: 0, hoechstens: 0, schlaf: 0, voll: 200 }, { id: "mana", aktuell: 10, hoechstens: 300, schlaf: 194 }]);

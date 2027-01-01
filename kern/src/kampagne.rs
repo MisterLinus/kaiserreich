@@ -27,6 +27,7 @@ use crate::bogen::{Bogen, Bogenordner, Ersetzt, Freigabe, Mappe, Schreiber, Seit
 use crate::bogenreise::{fuer_spieler, kennungen_in};
 use crate::datenordner::{ARBEITSBEREICH_DATEI, Datenordner};
 use crate::fehler::{Ergebnis, Fehler};
+use crate::geschichte::{self, Weggang};
 use crate::karte::{self, Karte, Kartensicht};
 use crate::kennung::Kennung;
 use crate::machtapparat::{Gegner, Plan, Ressource, Termin, Vertreter, Wissen};
@@ -40,6 +41,7 @@ pub const FORMAT: u32 = 1;
 /// Wer so heißt, dem gehört ein Bogen der Spielleitung.
 const SPIELLEITUNG: &str = "spielleitung";
 pub const VORBEREITUNG: &str = "vorbereitung";
+pub const BEENDET: &str = "beendet";
 /// Der Server nimmt je Datei höchstens 6 MB verschlossen an.
 pub const GROESSTES_BILD: usize = 2_500_000;
 pub const GROESSTE_SCHRIFT: usize = 1_000_000;
@@ -78,6 +80,41 @@ teil!(
         voelker: Vec<Nennung>,
         /// Ein Blatt nur für den, der hier sitzt (0.6.14).
         auftrag: String,
+    }
+);
+
+teil!(
+    /// Wer hier einmal mitspielte und jetzt nicht mehr (0.6.26).
+    Ehemalig {
+        id: String,
+        konto: String,
+        bogen: String,
+        /// Wie der Charakter hieß, als er ging.
+        name: String,
+        platz: String,
+        /// Seit wann er mitspielte, in Millisekunden. 0, wenn es niemand weiß.
+        von: i64,
+        bis: i64,
+        /// Die Datei mit dem, was er beim Weggang sehen durfte.
+        sicht: String,
+    }
+);
+
+teil!(
+    /// Der Abschluss einer Kampagne (0.6.26).
+    Abschluss {
+        /// Wann sie abgeschlossen wurde. 0, solange sie offen ist.
+        am: i64,
+        /// Ob sie einen Friedhof hat. Er zeigt sich nur nach dem Abschluss.
+        friedhof: bool,
+        /// Ein eigenes Bild dafür, sonst gilt der Park mit ihrem Namen.
+        friedhofsbild: String,
+        /// Der Schmuckrahmen um die eingefrorenen Bögen.
+        rahmen: String,
+        /// Der Stand davor, für „Wieder öffnen“.
+        vorher: String,
+        /// Wie oft sie schon wieder geöffnet wurde.
+        runde: u32,
     }
 );
 
@@ -588,6 +625,11 @@ pub struct Kampagne {
     pub plaetze: Vec<Platz>,
     #[serde(default, skip_serializing_if = "leer")]
     pub absagen: Vec<Absage>,
+    /// Frühere Mitspieler und der Abschluss (0.6.26), siehe [`crate::geschichte`].
+    #[serde(default, skip_serializing_if = "leer")]
+    pub ehemalige: Vec<Ehemalig>,
+    #[serde(default, skip_serializing_if = "leer")]
+    pub abschluss: Abschluss,
     /// Ob nur die Völker aus `voelker` erlaubt sind.
     #[serde(default, skip_serializing_if = "leer")]
     pub nur_voelker: bool,
@@ -703,7 +745,7 @@ impl Kampagne {
         serde_json::from_value(kopf).expect("eine leere Kampagne ist lesbar")
     }
 
-    fn platz_von(&self, bogen: &str) -> Option<&Platz> {
+    pub fn platz_von(&self, bogen: &str) -> Option<&Platz> {
         self.plaetze.iter().find(|p| p.bogen == bogen)
     }
 
@@ -727,6 +769,7 @@ impl Kampagne {
             .chain(self.beute.iter().flat_map(|v| &v.anteile).flat_map(|a| &a.dinge).map(|g| &g.bild))
             .chain(self.werkzeuge.iter().flat_map(|w| std::iter::once(&w.bild).chain(w.bilder.iter().flat_map(|b| [&b.bild, &b.hell])).chain(w.zeilen.iter().map(|z| &z.bild))))
             .chain(self.karten.iter().flat_map(Karte::dateien))
+            .chain([&self.abschluss.friedhofsbild, &self.abschluss.rahmen])
             .map(String::as_str)
             .filter(|d| !d.is_empty())
             .collect()
@@ -750,6 +793,7 @@ impl Kampagne {
             aus.extend(w.zeilen.iter_mut().map(|z| &mut z.bild));
         }
         aus.extend(self.karten.iter_mut().flat_map(Karte::dateien_mut));
+        aus.extend([&mut self.abschluss.friedhofsbild, &mut self.abschluss.rahmen]);
         aus.retain(|d| !d.is_empty());
         aus
     }
@@ -758,6 +802,12 @@ impl Kampagne {
 /// Kampagne und Platz, um die ein Bogen bittet oder die er hat.
 pub fn wunsch(b: &Bogen) -> Option<(&str, &str)> {
     b.kampagnen.first().map(|k| k.split_once('/').unwrap_or((k, "")))
+}
+
+/// Kampagne und Platz, zu denen ein Charakter aus seiner abgeschlossenen
+/// Kampagne wechseln möchte (0.6.26). Bis dahin gilt sein bisheriger Platz.
+pub fn wechselwunsch(b: &Bogen) -> Option<(&str, &str)> {
+    b.kampagnen.get(1).and_then(|k| k.split_once('/'))
 }
 
 pub fn volk(b: &Bogen) -> Option<&crate::bogen::Wahl> {
@@ -915,6 +965,9 @@ pub struct Sitzungssicht {
     pub welt_bis: String,
     pub kapitel: String,
     pub text: String,
+    /// Welche seiner eigenen Charaktere dabei waren (0.6.26).
+    #[serde(default, skip_serializing_if = "leer")]
+    pub meine: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -958,6 +1011,16 @@ pub struct Blogsicht {
     pub beitraege: Vec<Beitragssicht>,
 }
 
+/// Eine PDF-Datei, die ein Mitspieler an seinem Charakter freigegeben hat (0.6.26).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Anhangsicht {
+    pub bogen: String,
+    pub name: String,
+    pub datei: String,
+    pub groesse: i64,
+}
+
 /// Eine Kampagne, wie sie zu einem Spieler geht.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -992,6 +1055,9 @@ pub struct Sicht {
     pub sitzungen: Vec<Sitzungssicht>,
     #[serde(skip_serializing_if = "leer")]
     pub ablage: Vec<Ablagesicht>,
+    /// Was Mitspieler an ihren Charakteren freigeben, nur in einer laufenden Kampagne (0.6.26).
+    #[serde(skip_serializing_if = "leer")]
+    pub anhaenge: Vec<Anhangsicht>,
     /// Nur die Ordner, in denen er etwas sieht, und nur freigegebene (0.6.23).
     #[serde(skip_serializing_if = "leer")]
     pub dateiordner: Vec<Dateiordner>,
@@ -1028,6 +1094,53 @@ pub struct Sicht {
     /// Beiträge, die die Spielleitung verborgen hat, nur ihre Kennungen.
     #[serde(skip_serializing_if = "leer")]
     pub verdeckte_beitraege: Vec<String>,
+    /// Seit wann er hier nur noch früherer Mitspieler ist (0.6.26). Dann zeigt
+    /// alles andere, was er an diesem Tag sehen durfte. 0, solange er mitspielt.
+    #[serde(skip_serializing_if = "leer")]
+    pub frueher_seit: i64,
+    /// Wann welcher seiner eigenen Charaktere hier mitspielte.
+    #[serde(skip_serializing_if = "leer")]
+    pub zeiten: Vec<Zeit>,
+    #[serde(skip_serializing_if = "leer")]
+    pub abgeschlossen_am: i64,
+    /// Der Schmuckrahmen um eingefrorene Bögen dieser Kampagne.
+    #[serde(skip_serializing_if = "leer")]
+    pub abschlussrahmen: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friedhof: Option<Friedhofsicht>,
+    /// Was sich an seinen Charakteren änderte, wenn sie hier anfingen.
+    #[serde(skip_serializing_if = "leer")]
+    pub wechsel: Vec<Wechselwerte>,
+}
+
+/// Wann ein Charakter in einer Kampagne mitspielte (0.6.26).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Zeit {
+    pub bogen: String,
+    pub name: String,
+    /// In Millisekunden. 0, wenn es niemand weiß.
+    pub von: i64,
+    /// 0, solange er noch mitspielt.
+    pub bis: i64,
+}
+
+/// Der Friedhof einer abgeschlossenen Kampagne (0.6.26): welche Gräber
+/// dazugehören. Was an ihnen steht, kommt aus der Spielerwelt.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Friedhofsicht {
+    pub graeber: Vec<String>,
+    pub bild: String,
+}
+
+/// Was sich an einem Charakter durch andere Kampagnenregeln ändert: Name,
+/// vorher, nachher (0.6.26).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wechselwerte {
+    pub bogen: String,
+    pub werte: Vec<(String, String, String)>,
 }
 
 impl Sicht {
@@ -1044,6 +1157,7 @@ impl Sicht {
             .chain(self.blogs.iter().flat_map(|b| &b.beitraege).flat_map(|b| &b.bilder))
             .chain(self.werkzeuge.iter().flat_map(|w| std::iter::once(&w.bild).chain(w.bilder.iter().flat_map(|b| [&b.bild, &b.hell])).chain(w.zeilen.iter().map(|z| &z.bild))))
             .chain(self.karten.iter().flat_map(Kartensicht::dateien))
+            .chain([&self.abschlussrahmen].into_iter().chain(self.friedhof.iter().map(|f| &f.bild)))
             .filter(|d| !d.is_empty())
             .cloned()
             .collect()
@@ -1091,13 +1205,15 @@ pub(crate) fn mitglieder(k: &Kampagne, boegen: &BTreeMap<String, Bogen>) -> BTre
 /// Beiträge zählen nur von Konten, die dazugehören.
 pub fn blogs(k: &Kampagne, boegen: &BTreeMap<String, Bogen>, konto: &str) -> Vec<Blogsicht> {
     let sitzt = |b: &Bogen| k.platz_von(b.id.als_str()).is_some();
+    // Was ein früherer Mitspieler schrieb, bleibt stehen (0.6.26).
+    let frueher = |konto: &str| k.ehemalige.iter().any(|e| e.konto == konto);
     let mut konten: BTreeMap<&str, Vec<&Bogen>> = BTreeMap::new();
     for b in boegen.values().filter(|b| !b.besitzer.is_empty() && b.besitzer != SPIELLEITUNG) {
         konten.entry(b.besitzer.as_str()).or_default().push(b);
     }
     let mut aus = vec![];
     for (wem, seine) in konten {
-        if !(k.eingeladen.iter().any(|e| e.id == wem) || seine.iter().any(|b| sitzt(b))) {
+        if !(k.eingeladen.iter().any(|e| e.id == wem) || seine.iter().any(|b| sitzt(b)) || frueher(wem)) {
             continue;
         }
         let beitraege = beitraege(&k.id, seine.iter().copied());
@@ -1204,6 +1320,7 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
             welt_bis: s.welt_bis.clone(),
             kapitel: k.kapitel.iter().find(|x| x.id == s.kapitel).map(|x| x.titel.clone()).unwrap_or_default(),
             text: s.zusammenfassung.clone(),
+            meine: s.charaktere.iter().map(|c| c.id.clone()).filter(|c| meine.contains(c.as_str())).collect(),
         })
         .collect();
     let fuer_ihn = |fuer: &[Nennung]| fuer.is_empty() || fuer.iter().any(|n| meine.contains(n.id.as_str()) || k.plaetze.iter().any(|p| p.id == n.id && mein(p)));
@@ -1282,15 +1399,7 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         // Ein verdecktes Volk bleibt auch hier unerwähnt, ein nicht wählbares, solange es dort niemand freigibt (0.6.19).
         voelker: k.voelker.iter().map(|v| v.id.clone()).filter(|v| r.eintrag(v).is_some_and(|e| e.ist_offen() || (!e.verdeckt && !meine.is_empty() && k.freigaben.iter().any(|f| f.id == *v)))).collect(),
         freigaben: if meine.is_empty() { vec![] } else { k.freigaben.iter().map(|f| f.id.clone()).filter(|f| r.eintrag(f).is_some_and(|e| !e.verdeckt)).collect() },
-        regeln: if meine.is_empty() || k.regeln.is_empty() {
-            vec![]
-        } else {
-            let seine: Vec<&Bogen> = meine.iter().filter_map(|b| boegen.get(*b)).collect();
-            let hier = r.mit_schicht(&k.regeln);
-            let gebracht: Vec<(String, String)> = seine.iter().flat_map(|b| crate::rechner::gebracht(&hier, b)).filter(|(_, von)| hier.eintrag(von).is_some_and(|v| !v.verdeckt)).collect();
-            let gegeben = seine.iter().flat_map(|b| b.wahl.iter().map(|w| w.vorlage.as_str())).chain(gebracht.iter().map(|g| g.0.as_str())).collect();
-            regeln_fuer_spieler(k, r, &gegeben, sieht)
-        },
+        regeln: schicht_fuer(k, r, &meine.iter().filter_map(|b| boegen.get(*b)).collect::<Vec<_>>(), sieht),
         level_bis: k.level_bis,
         bloecke,
         fraktionen,
@@ -1298,6 +1407,13 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         quests,
         sitzungen,
         ablage,
+        anhaenge: k
+            .plaetze
+            .iter()
+            .filter(|p| dabei && k.stand != BEENDET && !mein(p))
+            .filter_map(|p| boegen.get(&p.bogen))
+            .flat_map(|b| b.anhaenge.iter().filter(|a| a.geteilt && !a.verdeckt).map(|a| Anhangsicht { bogen: b.id.to_string(), name: a.name.clone(), datei: a.datei.clone(), groesse: a.groesse }))
+            .collect(),
         dateiordner,
         werkzeuge,
         start,
@@ -1320,7 +1436,26 @@ pub fn sicht(k: &Kampagne, konto: &str, boegen: &BTreeMap<String, Bogen>, r: &Re
         } else {
             vec![]
         },
+        frueher_seit: 0,
+        zeiten: geschichte::zeiten(k, boegen, konto),
+        abgeschlossen_am: k.abschluss.am,
+        abschlussrahmen: if k.abschluss.am > 0 { k.abschluss.rahmen.clone() } else { String::new() },
+        // Beides legt `Kampagnenordner::sichten` dazu.
+        friedhof: None,
+        wechsel: vec![],
     })
+}
+
+/// Die eigenen Regeln der Kampagne, wie sie ein Spieler mit diesen
+/// Charakteren bekommt. Ohne Charakter bekommt er keine.
+pub(crate) fn schicht_fuer(k: &Kampagne, r: &Regelwerk, seine: &[&Bogen], sieht: &dyn Fn(&str) -> bool) -> Vec<Eintrag> {
+    if seine.is_empty() || k.regeln.is_empty() {
+        return vec![];
+    }
+    let hier = r.mit_schicht(&k.regeln);
+    let gebracht: Vec<(String, String)> = seine.iter().flat_map(|b| crate::rechner::gebracht(&hier, b)).filter(|(_, von)| hier.eintrag(von).is_some_and(|v| !v.verdeckt)).collect();
+    let gegeben = seine.iter().flat_map(|b| b.wahl.iter().map(|w| w.vorlage.as_str())).chain(gebracht.iter().map(|g| g.0.as_str())).collect();
+    regeln_fuer_spieler(k, r, &gegeben, sieht)
 }
 
 /// Was ein Spieler von den Grenzen und dem Blatt eines Platzes erfährt (0.6.14).
@@ -1605,6 +1740,25 @@ pub struct Regelvorschau {
     pub gleich: usize,
 }
 
+/// Was sich an einem Charakter ändert, wenn er statt nach `alt` nach `neu`
+/// rechnet: Name, vorher, nachher.
+pub fn unterschiede(alt: &Regelwerk, neu: &Regelwerk, b: &Bogen) -> Vec<(String, String, String)> {
+    vergleiche(&crate::rechner::rechne(alt, b).uebersicht(), &crate::rechner::rechne(neu, b).uebersicht())
+}
+
+/// Zwei Übersichten aus dem Rechner: Name, vorher, nachher.
+pub(crate) fn vergleiche(vorher: &[(String, String, String)], nachher: &[(String, String, String)]) -> Vec<(String, String, String)> {
+    let mut werte: Vec<(String, String, String)> = nachher
+        .iter()
+        .filter_map(|(id, name, wert)| {
+            let war = vorher.iter().find(|z| z.0 == *id).map(|z| z.2.clone()).unwrap_or_default();
+            (war != *wert).then(|| (name.clone(), war, wert.clone()))
+        })
+        .collect();
+    werte.extend(vorher.iter().filter(|v| !nachher.iter().any(|n| n.0 == v.0)).map(|v| (v.1.clone(), v.2.clone(), String::new())));
+    werte
+}
+
 /// Rechnet jeden Charakter der Kampagne mit den bisherigen und den neuen
 /// eigenen Regeln und nennt die Unterschiede. Geändert wird nichts.
 pub fn pruefe_regeln(r: &Regelwerk, k: &Kampagne, neu: &[Eintrag], boegen: &BTreeMap<String, Bogen>) -> Regelvorschau {
@@ -1618,16 +1772,8 @@ pub fn pruefe_regeln(r: &Regelwerk, k: &Kampagne, neu: &[Eintrag], boegen: &BTre
         }
     }
     let id = k.id.als_str();
-    for b in boegen.values().filter(|b| b.kampagnen.iter().any(|x| x.split('/').next() == Some(id))) {
-        let (vorher, nachher) = (crate::rechner::rechne(&alt, b).uebersicht(), crate::rechner::rechne(&danach, b).uebersicht());
-        let mut werte: Vec<(String, String, String)> = nachher
-            .iter()
-            .filter_map(|(id, name, wert)| {
-                let war = vorher.iter().find(|z| z.0 == *id).map(|z| z.2.clone()).unwrap_or_default();
-                (war != *wert).then(|| (name.clone(), war, wert.clone()))
-            })
-            .collect();
-        werte.extend(vorher.iter().filter(|v| !nachher.iter().any(|n| n.0 == v.0)).map(|v| (v.1.clone(), v.2.clone(), String::new())));
+    for b in boegen.values().filter(|b| wunsch(b).is_some_and(|w| w.0 == id)) {
+        let mut werte = unterschiede(&alt, &danach, b);
         if werte.is_empty() {
             aus.gleich += 1;
         } else {
@@ -1731,6 +1877,10 @@ impl Kampagnenordner {
             return Err(Fehler::NameReserviert(ORDNER.into()));
         }
         Ok(Self { daten: daten.clone() })
+    }
+
+    pub(crate) fn daten(&self) -> &Datenordner {
+        &self.daten
     }
 
     fn ordner(&self, id: &Kennung) -> PathBuf {
@@ -1877,8 +2027,11 @@ impl Kampagnenordner {
             return Ok(vec![]);
         }
         let boegen = boegen(&self.daten)?;
+        let welt = crate::spielerwelt::Weltordner::neu(&self.daten)?.lies()?;
         let mit_tor = |k: &Kampagne| {
-            let mut s = sicht(k, konto, &boegen, r, sieht)?;
+            let mut s = geschichte::sicht_mit_geschichte(self, k, konto, &boegen, r, sieht)?;
+            s.friedhof = geschichte::friedhof(k, &welt.akten);
+            s.wechsel = geschichte::wechselwerte(k, &s, &alle, konto, &boegen, r, sieht);
             let konten: BTreeSet<String> = mitglieder(k, &boegen).into_values().collect();
             if konten.contains(konto) {
                 s.blogtor = crate::blogreise::tor(&self.daten, k.id.als_str(), &konten);
@@ -1892,7 +2045,19 @@ impl Kampagnenordner {
     pub fn unbenutzt(&self, id: &Kennung) -> Ergebnis<Vec<String>> {
         let k = self.lies(id)?;
         let da = k.dateien();
-        Ok(std::fs::read_dir(self.ordner(id)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| kurzname(n).or_else(|| ablagename(n)).is_some() && !da.contains(n.as_str())).collect())
+        // Auch was nur noch ein früherer Mitspieler sieht, wird gebraucht (0.6.26).
+        let frueher: BTreeSet<String> = k.ehemalige.iter().filter_map(|e| self.lies_sicht(id, &e.sicht)).flat_map(|s| s.dateien().into_iter().chain(s.ablage.into_iter().map(|a| a.datei))).collect();
+        Ok(std::fs::read_dir(self.ordner(id)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| kurzname(n).or_else(|| ablagename(n)).is_some() && !da.contains(n.as_str()) && !frueher.contains(n)).collect())
+    }
+
+    /// Hält fest, was ein Mitspieler bei seinem Weggang sehen durfte (0.6.26).
+    pub(crate) fn lege_sicht(&self, id: &Kennung, e: &Ehemalig, s: &Sicht) -> Ergebnis<()> {
+        schreibe_verschluesselt(&self.daten, &self.ordner(id).join(&e.sicht), &serde_json::to_string(s).expect("immer schreibbar"))
+    }
+
+    pub(crate) fn lies_sicht(&self, id: &Kennung, name: &str) -> Option<Sicht> {
+        Kennung::parse(name.strip_prefix("sicht-")?.strip_suffix(".json")?).ok()?;
+        serde_json::from_slice(&ablage::lies_bytes(&self.ordner(id).join(name)).ok()?).ok()
     }
 }
 
@@ -1920,6 +2085,11 @@ impl Ordnung {
     }
 }
 
+/// Ob ein Bogen der Spielleitung gehört und nicht einem Spieler.
+pub(crate) fn ist_leitung(besitzer: &str) -> bool {
+    matches!(besitzer, "" | SPIELLEITUNG)
+}
+
 /// Wann ein Bogen zuletzt um einen Platz bat.
 fn gebeten(b: &Bogen) -> i64 {
     b.buch.get("kampagnen").map_or(0, |v| v.am)
@@ -1928,7 +2098,21 @@ fn gebeten(b: &Bogen) -> i64 {
 /// Entscheidet, wer welchen Platz bekommt. Ändert nur, was sich ändern muss:
 /// Ein zweiter Lauf tut nichts. Wer auf seinem Platz einen Bogen hat, der sich
 /// gerade nicht lesen lässt (`unlesbar`), behält ihn (0.6.15).
-fn ordne(kampagnen: &mut [Kampagne], boegen: &mut BTreeMap<String, Bogen>, unlesbar: &BTreeSet<String>, jetzt: i64) {
+fn ordne(kampagnen: &mut [Kampagne], boegen: &mut BTreeMap<String, Bogen>, unlesbar: &BTreeSet<String>, jetzt: i64) -> Vec<Weggang> {
+    let mut weg = vec![];
+    // Aus einer Kampagne nimmt ihn nur die Spielleitung oder ein bestätigter
+    // Wechsel (0.6.26). Wer selbst ging oder woanders anfragte, sitzt wieder.
+    for k in kampagnen.iter() {
+        for p in k.plaetze.iter().filter(|p| !p.bogen.is_empty()) {
+            let Some(b) = boegen.get_mut(&p.bogen) else { continue };
+            let hier = format!("{}/{}", k.id, p.id);
+            let selbst = !ist_leitung(&b.besitzer) && b.buch.get("kampagnen").is_some_and(|v| v.von == b.besitzer);
+            if selbst && b.kampagnen.first() != Some(&hier) {
+                let andere = b.kampagnen.first().filter(|w| w.split('/').next() != Some(k.id.als_str())).cloned();
+                b.kampagnen = std::iter::once(hier).chain(andere).collect();
+            }
+        }
+    }
     // Wer gegangen ist oder keinen Bogen mehr hat, macht seinen Platz frei.
     for k in kampagnen.iter_mut() {
         let id = k.id.to_string();
@@ -1944,24 +2128,42 @@ fn ordne(kampagnen: &mut [Kampagne], boegen: &mut BTreeMap<String, Bogen>, unles
     bitten.sort();
     for (_, id) in bitten {
         let b = &boegen[&id];
-        let Some((kampagne, platz)) = wunsch(b).map(|(k, p)| (k.to_string(), p.to_string())) else { continue };
+        let eigener = |(k, p): (&str, &str)| (k.to_string(), p.to_string());
+        let Some(erster) = wunsch(b).map(eigener) else { continue };
+        let sitzt = kampagnen.iter().position(|k| k.id.als_str() == erster.0 && k.platz_von(&id).is_some());
+        // Sitzt er schon, zählt nur noch, ob er wechseln möchte (0.6.26).
+        let (kampagne, platz) = match sitzt {
+            None => erster,
+            Some(_) => match wechselwunsch(b).map(eigener) {
+                Some(w) => w,
+                None => continue,
+            },
+        };
+        let laeuft_noch = sitzt.is_some_and(|i| kampagnen[i].stand != BEENDET);
         // Eine Kampagne im Papierkorb lässt den Charakter, wie er ist.
-        let Some(k) = kampagnen.iter_mut().find(|k| k.id.als_str() == kampagne) else { continue };
-        if k.platz_von(&id).is_some() {
+        let Some(k) = kampagnen.iter_mut().find(|k| k.id.als_str() == kampagne).filter(|k| k.platz_von(&id).is_none()) else {
+            if sitzt.is_some() {
+                boegen.get_mut(&id).expect("eben gelesen").kampagnen.truncate(1);
+            }
             continue;
-        }
+        };
         let konto = b.besitzer.clone();
-        let leitung = konto.is_empty() || konto == SPIELLEITUNG;
+        let leitung = ist_leitung(&konto);
         let schon_dabei = !leitung && k.plaetze.iter().any(|p| boegen.get(&p.bogen).is_some_and(|x| x.besitzer == konto));
         let eingeladen = leitung || k.eingeladen.iter().any(|e| e.id == konto);
         let grund = match k.plaetze.iter_mut().find(|p| p.id == platz) {
             _ if !eingeladen || b.art == "baukasten" => "nicht_eingeladen",
+            _ if laeuft_noch => "spielt_noch",
             _ if schon_dabei => "schon_dabei",
             None => "weg",
             Some(p) if !p.bogen.is_empty() || !p.konto.is_empty() && p.konto != konto => "vergeben",
             Some(p) => {
                 p.bogen = id.clone();
                 k.absagen.retain(|a| a.konto != konto);
+                if let Some(i) = sitzt {
+                    weg.extend(geschichte::geht(&mut kampagnen[i], b, true, gebeten(b), jetzt));
+                }
+                boegen.get_mut(&id).expect("eben gelesen").kampagnen = vec![format!("{kampagne}/{platz}")];
                 continue;
             }
         };
@@ -1969,14 +2171,15 @@ fn ordne(kampagnen: &mut [Kampagne], boegen: &mut BTreeMap<String, Bogen>, unles
             k.absagen.retain(|a| a.konto != konto);
             k.absagen.push(Absage { id: Kennung::neu().als_str().into(), konto, bogen: id.clone(), grund: grund.into(), am: jetzt, ..Default::default() });
         }
-        boegen.get_mut(&id).expect("eben gelesen").kampagnen.clear();
+        // Wer schon woanders sitzt, bleibt dort.
+        boegen.get_mut(&id).expect("eben gelesen").kampagnen.truncate(usize::from(sitzt.is_some()));
     }
     // Was Spieler unterschrieben haben, trägt die App hier ein (0.6.14).
     for k in kampagnen.iter_mut() {
         unterschriften::uebernimm(k, boegen, jetzt);
     }
-    // Mehr als eine Bitte kann nur jemand von Hand hineingeschrieben haben.
-    boegen.values_mut().filter(|b| b.kampagnen.len() > 1).for_each(|b| b.kampagnen.truncate(1));
+    // Mehr als ein Platz und ein Wechselwunsch kann nur jemand von Hand hineingeschrieben haben.
+    boegen.values_mut().filter(|b| b.kampagnen.len() > 2).for_each(|b| b.kampagnen.truncate(2));
     // Was ein Charakter dank seiner Kampagne gelernt hat, behält er auch, wenn
     // er sie verlässt.
     for k in kampagnen.iter().filter(|k| !k.freigaben.is_empty()) {
@@ -1990,12 +2193,14 @@ fn ordne(kampagnen: &mut [Kampagne], boegen: &mut BTreeMap<String, Bogen>, unles
             }
         }
     }
+    weg
 }
 
 impl Datenordner {
     /// Gleicht Plätze und Bögen ab, bei der Spielleitung und unter der
     /// Schreibsperre.
-    pub fn ordne_plaetze(&self, s: Schreiber) -> Ergebnis<Ordnung> {
+    /// `sieht` sagt, ob ein Konto einen Artikel sehen darf.
+    pub fn ordne_plaetze(&self, sieht: &dyn Fn(&str, &str) -> bool, s: Schreiber) -> Ergebnis<Ordnung> {
         let ordner = Kampagnenordner::neu(self)?;
         let vorher = ordner.lesbare();
         let mut aus = Ordnung::default();
@@ -2004,7 +2209,9 @@ impl Datenordner {
         }
         let alt = boegen(self)?;
         let (mut kampagnen, mut neu) = (vorher.clone(), alt.clone());
-        ordne(&mut kampagnen, &mut neu, &unlesbare_boegen(self)?, Timestamp::now().as_millisecond());
+        let weg = ordne(&mut kampagnen, &mut neu, &unlesbare_boegen(self)?, Timestamp::now().as_millisecond());
+        // Erst festhalten, was er sehen durfte. Scheitert das, hat sich nichts geändert.
+        geschichte::halte_sichten_fest(&ordner, &vorher, &alt, &weg, sieht)?;
         for (v, n) in vorher.iter().zip(&kampagnen).filter(|(v, n)| v != n) {
             ordner.speichere(Some(v), n, s)?;
             aus.kampagnen.insert(n.id.to_string());
@@ -2018,37 +2225,34 @@ impl Datenordner {
     }
 
     /// Setzt einen Charakter auf einen Platz oder macht ihn frei (`None`).
-    pub fn setze_platz(&self, kampagne: &Kennung, platz: &str, bogen: Option<&Kennung>, s: Schreiber) -> Ergebnis<Ordnung> {
+    /// Sitzt er noch in einer anderen Kampagne, geht es nur mit `wechsel`.
+    pub fn setze_platz(&self, kampagne: &Kennung, platz: &str, bogen: Option<&Kennung>, wechsel: bool, sieht: &dyn Fn(&str, &str) -> bool, s: Schreiber) -> Ergebnis<Ordnung> {
         let ordner = Kampagnenordner::neu(self)?;
         let boegen = Bogenordner::neu(self)?;
         let alt = ordner.lies(kampagne)?;
         let mut neu = alt.clone();
         let p = neu.plaetze.iter_mut().find(|p| p.id == platz).ok_or_else(|| kaputt("Diesen Platz gibt es nicht (mehr)."))?;
         let bisher = std::mem::take(&mut p.bogen);
+        let jetzt = Timestamp::now().as_millisecond();
+        let (mut vorher, mut weg, mut verlassen) = (vec![alt.clone()], vec![], None);
         let mut aus = Ordnung::default();
-        let mut aendere = |id: &Kennung, kampagnen: Vec<String>| -> Ergebnis<()> {
-            if !boegen.pfad(id).is_file() {
-                return Ok(());
-            }
-            let da = boegen.lies(id)?;
-            if da.kampagnen != kampagnen {
-                boegen.speichere(Some(&da), &Bogen { kampagnen, ..da.clone() }, s)?;
-                aus.boegen.insert(id.to_string());
-            }
-            Ok(())
-        };
         if let Some(id) = bogen {
             let b = boegen.lies(id)?;
             if b.art == "baukasten" {
                 return Err(kaputt("Der Baukasten bleibt frei von Kampagnen. Kopiere den Charakter zuerst."));
             }
             let konto = b.besitzer.clone();
-            if let Some((andere, _)) = wunsch(&b).filter(|(k, _)| *k != kampagne.als_str()) {
-                if Kennung::parse(andere).is_ok_and(|k| ordner.lies(&k).is_ok_and(|k| k.platz_von(id.als_str()).is_some())) {
-                    return Err(kaputt("Dieser Charakter spielt schon in einer anderen Kampagne. Für diese hier kannst du ihn kopieren."));
+            let andere = wunsch(&b).filter(|(k, _)| *k != kampagne.als_str()).and_then(|(k, _)| ordner.lies(&Kennung::parse(k).ok()?).ok());
+            if let Some(da) = andere.filter(|k| k.platz_von(id.als_str()).is_some()) {
+                if !wechsel {
+                    return Err(kaputt(&format!("Dieser Charakter spielt schon in der Kampagne „{}“.", da.name)));
                 }
+                let mut ohne = da.clone();
+                weg.extend(geschichte::geht(&mut ohne, &b, true, gebeten(&b), jetzt));
+                vorher.push(da.clone());
+                verlassen = Some((da, ohne));
             }
-            let leitung = konto.is_empty() || konto == SPIELLEITUNG;
+            let leitung = ist_leitung(&konto);
             if !leitung {
                 for x in neu.plaetze.iter().filter(|x| x.id != platz && !x.bogen.is_empty() && x.bogen != id.als_str()) {
                     if Kennung::parse(&x.bogen).is_ok_and(|k| boegen.lies(&k).is_ok_and(|b| b.besitzer == konto)) {
@@ -2070,12 +2274,38 @@ impl Datenordner {
                 }
             }
             neu.absagen.retain(|a| a.konto != konto);
+        }
+        let raus = Kennung::parse(&bisher).ok().filter(|id| bogen != Some(id));
+        if let Some(b) = raus.as_ref().filter(|id| boegen.pfad(id).is_file()).map(|id| boegen.lies(id)).transpose()? {
+            // Der Platz ist hier schon frei, deshalb aus der Fassung davor.
+            let mut ohne = alt.clone();
+            weg.extend(geschichte::geht(&mut ohne, &b, false, gebeten(&b), jetzt));
+            neu.ehemalige = ohne.ehemalige;
+        }
+        if !weg.is_empty() {
+            geschichte::halte_sichten_fest(&ordner, &vorher, &self::boegen(self)?, &weg, sieht)?;
+        }
+        if let Some((da, ohne)) = &verlassen {
+            ordner.speichere(Some(da), ohne, s)?;
+            aus.kampagnen.insert(da.id.to_string());
+        }
+        // Erst jetzt ändert sich etwas an den Bögen.
+        let mut aendere = |id: &Kennung, kampagnen: Vec<String>| -> Ergebnis<()> {
+            if !boegen.pfad(id).is_file() {
+                return Ok(());
+            }
+            let da = boegen.lies(id)?;
+            if da.kampagnen != kampagnen {
+                boegen.speichere(Some(&da), &Bogen { kampagnen, ..da.clone() }, s)?;
+                aus.boegen.insert(id.to_string());
+            }
+            Ok(())
+        };
+        if let Some(id) = bogen {
             aendere(id, vec![format!("{kampagne}/{platz}")])?;
         }
-        if let Ok(id) = Kennung::parse(&bisher) {
-            if bogen != Some(&id) {
-                aendere(&id, vec![])?;
-            }
+        if let Some(id) = &raus {
+            aendere(id, vec![])?;
         }
         if neu != alt {
             ordner.speichere(Some(&alt), &neu, s)?;
@@ -2087,7 +2317,7 @@ impl Datenordner {
 
 /// Was an einem Charakter nicht zu seiner Kampagne passt (0.6.8). Gesperrt wird nichts.
 pub fn passt_nicht(k: &Kampagne, b: &Bogen, r: &Regelwerk) -> Option<String> {
-    let p = k.platz_von(b.id.als_str()).filter(|_| k.stand != "beendet")?;
+    let p = k.platz_von(b.id.als_str()).filter(|_| k.stand != BEENDET)?;
     let mut saetze = vec![];
     // Ein Platz mit eigener Auswahl geht vor (0.6.14). Leer gilt die der Kampagne.
     let eigene = p.eigene_voelker && !p.voelker.is_empty();

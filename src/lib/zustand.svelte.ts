@@ -54,6 +54,7 @@ import {
   ladeArbeitsbereiche,
   ladeAussehen,
   setzeBogenplaetze,
+  setzeBogenstern,
   speichereAussehen,
   ladeBedienung,
   ladeDatenort,
@@ -212,6 +213,7 @@ export class Zustand {
   statistikkacheln = $state<string[] | null>(null);
   /** Gespeicherte Anordnungen für Charakterbögen (0.6.11). */
   bogenplaetze = $state.raw<{ name: string; inhalt: string }[]>([]);
+  bogensterne = $state.raw<string[]>([]);
   #bremse = new Hinweisbremse();
   #hinweisNr = 0;
   /**
@@ -398,6 +400,7 @@ export class Zustand {
     this.hinweisdauer = bedienung.allgemein.hinweisdauer ?? 5;
     this.statistikkacheln = bedienung.allgemein.statistikkacheln ?? null;
     this.bogenplaetze = bedienung.allgemein.bogenplaetze ?? [];
+    this.bogensterne = bedienung.allgemein.bogensterne ?? [];
     this.einstellungsliste = bedienung.allgemein.einstellungsliste === true;
     this.einstellungenKlein = bedienung.allgemein.einstellungen_klein === true;
   }
@@ -649,6 +652,7 @@ export class Zustand {
         this.hinweisdauer = n.inhalt.hinweisdauer ?? 5;
         this.statistikkacheln = n.inhalt.statistikkacheln ?? null;
         this.bogenplaetze = n.inhalt.bogenplaetze ?? [];
+        this.bogensterne = n.inhalt.bogensterne ?? [];
         this.einstellungsliste = n.inhalt.einstellungsliste === true;
         this.einstellungenKlein = n.inhalt.einstellungen_klein === true;
       }),
@@ -682,6 +686,18 @@ export class Zustand {
   /** Speichert die Anordnungen für Charakterbögen (0.6.11). Sie reisen mit der Cloud. */
   async speichereBogenplaetze(plaetze: { name: string; inhalt: string }[]) {
     this.bogenplaetze = (await setzeBogenplaetze(plaetze)).bogenplaetze ?? [];
+  }
+
+  /** Der Stern am Bogen (0.6.26). Er wirkt sofort und wird zurückgenommen, wenn das Speichern scheitert. */
+  async setzeBogenstern(bogen: string, an: boolean) {
+    const ohne = (l: string[]) => l.filter((x) => x !== bogen);
+    this.bogensterne = an ? [...ohne(this.bogensterne), bogen] : ohne(this.bogensterne);
+    try {
+      this.bogensterne = (await setzeBogenstern(bogen, an)).bogensterne ?? [];
+    } catch (e) {
+      this.bogensterne = an ? ohne(this.bogensterne) : [...ohne(this.bogensterne), bogen];
+      this.melde(fehlertext(e), undefined, "fehler");
+    }
   }
 
   // ---------- Kompakte Ansicht (0.6.11) ----------

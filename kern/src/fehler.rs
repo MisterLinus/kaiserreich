@@ -111,7 +111,7 @@ pub enum Fehler {
     #[error("Zu diesem Bild lassen sich keine Effekte speichern.")]
     KeinHintergrund,
 
-    #[error("In diesem Ordner liegt keine lange Fassung: Es fehlt film.mp4, oder szene.json ist beschädigt ({0}).")]
+    #[error("In diesem Ordner liegt keine interaktive Fassung: Es fehlt film.mp4, oder szene.json ist beschädigt ({0}).")]
     KeineLangfassung(PathBuf),
 
     #[error("Das Archiv {pfad} ist nicht lesbar: {grund}")]

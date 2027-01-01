@@ -115,8 +115,14 @@ pub struct Hauptmenue {
     pub fassung: Fassung,
     /// Videos (Dateinamen), statt derer dieser PC die lange Fassung zeigt.
     /// Reist ebenfalls nicht mit dem Konto (0.5.4).
+    /// Seit 0.6.27 nur noch gelesen, siehe `uebernimm_lang`.
     #[serde(default)]
     pub lang: Vec<String>,
+    /// Das Video (Dateiname), dessen lange, interaktive Fassung dieser PC
+    /// dauerhaft zeigt (0.6.27). Leer: Es gilt `fassung`. Ein eigenes Feld,
+    /// weil ältere Apps an einem unbekannten Wert in `fassung` scheitern.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub interaktiv: String,
     #[serde(flatten)]
     pub weitere: toml::Table,
 }
@@ -134,6 +140,7 @@ impl Default for Hauptmenue {
             zufaellig: false,
             fassung: Fassung::default(),
             lang: Vec::new(),
+            interaktiv: String::new(),
             weitere: toml::Table::new(),
         }
     }
@@ -151,6 +158,21 @@ impl Hauptmenue {
         self.markierung = markierung(&self.markierung);
         self.lang.sort();
         self.lang.dedup();
+        self
+    }
+
+    /// Bis 0.6.26 schaltete man lange Fassungen je Video ein, und sie
+    /// wechselten sich mit den anderen ab. Jetzt ist es eine der vier Arten:
+    /// Die erste, die es in `vorhanden` noch gibt, bleibt stehen. Wer nur
+    /// Standbilder zeigte, sah nie eine und bleibt dabei.
+    pub fn uebernimm_lang<'a>(mut self, vorhanden: impl IntoIterator<Item = &'a str>) -> Self {
+        let alt = std::mem::take(&mut self.lang);
+        if self.interaktiv.is_empty()
+            && self.fassung != Fassung::Standbild
+            && let Some(name) = vorhanden.into_iter().find(|v| alt.iter().any(|a| vergleichsform(a) == vergleichsform(v)))
+        {
+            self.interaktiv = name.to_string();
+        }
         self
     }
 }
@@ -462,6 +484,13 @@ impl Datenordner {
         self.alle_menue_hintergruende().into_iter().filter(|h| h.an && (filter.is_empty() || vergleichsform(&h.markierung) == filter)).collect()
     }
 
+    /// Wie [`Self::uebernimm_menue_hintergrund`] eine Datei nennen wird. Wer
+    /// vorher eine Sperre einträgt (0.6.27), braucht den Namen schon.
+    pub fn menue_zielname(&self, quelle: &Path) -> String {
+        let stamm = quelle.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        freier_pfad(&self.menue_ordner(), &dateiname(&stamm), &endung(quelle)).file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
     /// Kopiert ein Bild oder Video in den Ordner der Hintergründe und hängt
     /// es hinten an. Die Ursprungsdatei bleibt unberührt; eine Effektdatei
     /// daneben kommt mit.
@@ -653,9 +682,13 @@ impl Datenordner {
     /// nur sein Standbild und ohne Standbild gar nichts (0.4.4). Die
     /// 4K-Fassung bleibt immer hier. Jede Datei mit ihrem Platz im Ordner der
     /// Hintergründe, dazu die passende Liste, falls es eine gibt.
-    pub(crate) fn menue_hintergruende_fuer_spieler(&self) -> (Vec<(String, PathBuf)>, Option<Vec<u8>>) {
-        let alle = self.alle_menue_hintergruende();
+    pub(crate) fn menue_hintergruende_fuer_spieler(&self, frei: &dyn Fn(&str) -> bool) -> (Vec<(String, PathBuf)>, Option<Vec<u8>>) {
+        let mut alle = self.alle_menue_hintergruende();
         let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let bisher = alle.len();
+        alle.retain(|h| frei(&name(&h.pfad)));
+        // Auch in der Liste steht nur, was er bekommt.
+        let gekuerzt = alle.len() < bisher;
         let mut dateien = Vec::new();
         for h in alle.iter().filter(|h| h.an) {
             if h.art == Medienart::Bild || h.spieler {
@@ -666,7 +699,7 @@ impl Datenordner {
             }
         }
         let datei = self.menue_ordner().join(LISTE_DATEI);
-        if !alle.iter().any(|h| h.art == Medienart::Video) {
+        if !gekuerzt && !alle.iter().any(|h| h.art == Medienart::Video) {
             return (dateien, fs::read(&datei).ok());
         }
         let eintraege = alle
@@ -1078,5 +1111,18 @@ mod tests {
         daten.entferne_standbild(&video).unwrap();
         daten.entferne_standbild(&video).unwrap();
         assert_eq!(daten.standbild_zu(&video), None);
+    }
+
+    #[test]
+    fn eine_eingeschaltete_lange_fassung_wird_zur_art_interaktiv() {
+        let alt = Hauptmenue { lang: vec!["Sturm.mp4".into(), "Weg.mp4".into()], ..Default::default() };
+        let neu = alt.clone().uebernimm_lang(["Ruhe.mp4", "Sturm.mp4"]);
+        assert_eq!((neu.interaktiv.as_str(), neu.lang.len()), ("Sturm.mp4", 0));
+        assert_eq!(alt.clone().uebernimm_lang(["Ruhe.mp4"]).interaktiv, "", "gibt es sie nicht mehr, bleibt alles wie eingestellt");
+        let still = Hauptmenue { fassung: Fassung::Standbild, ..alt.clone() }.uebernimm_lang(["Sturm.mp4"]);
+        assert_eq!(still.interaktiv, "", "nur Standbilder heißt weiter nur Standbilder");
+        let gewaehlt = Hauptmenue { interaktiv: "Ruhe.mp4".into(), ..alt }.uebernimm_lang(["Sturm.mp4", "Ruhe.mp4"]);
+        assert_eq!(gewaehlt.interaktiv, "Ruhe.mp4", "die neue Wahl geht vor");
+        assert!(!toml::to_string(&Hauptmenue::default()).unwrap().contains("interaktiv"), "ohne Wahl steht nichts in der Datei");
     }
 }

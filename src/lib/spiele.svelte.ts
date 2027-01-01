@@ -1,12 +1,24 @@
 // Was die Spielseiten gemeinsam haben (0.6.24): Laden, Abgleich mit dem
 // Server, der Wechsel um Mitternacht deutscher Zeit und die Kartenbilder.
-import { fehlertext, gleicheSpieleAb, hoere, ladeKartenbild, type Spielergebnisse } from "./kern";
+import { fehlertext, gleicheSpieleAb, hoere, ladeKartenbild, type Spielergebnisse, type Vorratslage } from "./kern";
+
+// Die Kopfbilder der Spiele. Fehlt eines noch, steht das gemeinsame da.
+const bilder = import.meta.glob<string>("../design/wiki/spiele/*.webp", { eager: true, import: "default" });
+const spielbild = (name: string) => bilder[`../design/wiki/spiele/${name}.webp`] ?? bilder["../design/wiki/spiele/spiele.webp"];
+export const SPIELBILD = { wettlauf: spielbild("wettlauf"), jahr: spielbild("jahr"), vierer: spielbild("vierergruppen") };
 
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
 export const heutigerTag = () => berlin.format(new Date());
 
 const tagform = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 export const tagInWorten = (tag: string) => tagform.format(new Date(`${tag}T00:00:00Z`));
+
+/** Wie lange der Vorrat an Rätseln reicht, in Worten. */
+export function reichtBis(v: Vorratslage): string {
+  if (!v.bis) return "noch keine Rätsel eingelesen.";
+  if (!v.tage) return `aufgebraucht, das letzte Rätsel war am ${tagInWorten(v.bis)}.`;
+  return `reicht bis ${tagInWorten(v.bis)} (${v.tage} ${v.tage === 1 ? "Tag" : "Tage"}).`;
+}
 
 /**
  * Meldet, wenn sich die Welt geändert hat, etwa nach einem Abgleich: Ein

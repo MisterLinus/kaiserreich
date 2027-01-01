@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anfangslage, gesichtZu, spruchZu, urteilslage, wartelage } from "./gespraech";
+import { anfangslage, gesichtZu, loeschfrage, spruchZu, urteilslage, wartelage } from "./gespraech";
 
 const f = { bilder: { grundbild: "g.png", fertig: "f.png" } as Record<string, string>, sprueche: { begruessung: ["Na?", "Schon wieder?"] } as Record<string, string[]> };
 
@@ -20,6 +20,10 @@ describe("Das Gespräch mit der Figur (0.6.22)", () => {
   it("grüßt nachts anders, wenn die Figur das kann", () => {
     const nachts = new Date(2026, 0, 1, 2);
     expect([anfangslage(f, nachts), anfangslage({ ...f, sprueche: { nach_mitternacht: ["Gähn."] } }, nachts), anfangslage(f, new Date(2026, 0, 1, 12))]).toEqual(["begruessung", "nach_mitternacht", "begruessung"]);
+  });
+  it("nennt vor dem Löschen jede betroffene Kampagne", () => {
+    expect(loeschfrage({ name: "Kira", kampagnen: ["Hafenfest", "Leuchtturm"] })).toContain("Betroffen: Hafenfest, Leuchtturm.");
+    expect(loeschfrage({ name: "Kira", kampagnen: [] })).toContain("in keiner Kampagne");
   });
   it("wiederholt keinen Spruch sofort", () => {
     expect(spruchZu(f, "begruessung", "Na?", () => 0)).toBe("Schon wieder?");

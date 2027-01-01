@@ -1,29 +1,33 @@
 <script lang="ts">
   // Zahlen als Plaketten, Schilde oder Zeilen. Ein Klick zeigt die Herkunft.
-  // Die Farbe eines Werts kommt aus den Regeln (0.6.4).
+  // Die Farbe eines Werts kommt aus den Regeln (0.6.4). Ohne `onwahl` ist nichts
+  // anzuklicken, so am eingefrorenen Bogen (0.6.26).
   import { blick } from "../../lib/wertblick.svelte";
   import { vorteilswort } from "../../lib/bogen";
   import type { Bogen, Rechnung } from "../../lib/kern";
 
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   type Wert = Rechnung["werte"][number];
-  let { werte, form, bogen, onwahl }: { werte: Wert[]; form: "plakette" | "schild" | "zeile"; bogen: Bogen; onwahl: (w: Wert) => void } = $props();
+  let { werte, form, bogen, farbe = (id) => buch.finde(id)?.felder?.Farbe, onwahl }: { werte: Wert[]; form: "plakette" | "schild" | "zeile"; bogen: Bogen; /** Nach welcher Regel ein Wert seine Farbe bekommt. */ farbe?: (id: string) => string | undefined; onwahl?: (w: Wert) => void } = $props();
   const eigen = (w: Wert) => (bogen.abweichungen ?? []).some((a) => (a.ziel === w.id || (w.id.startsWith("waffe:") && a.ziel === "waffenangriff")) && !a.ruht);
 </script>
 
 <ul class={form}>
   {#each werte as w (w.id)}
     <li>
-      <button type="button" use:blick={{ wert: w }} onclick={() => onwahl(w)} aria-label={`${w.name}: ${w.zahl}. Herkunft zeigen`}>
-        <strong data-farbe={buch.finde(w.id.startsWith("waffe:") ? "waffenangriff" : w.id)?.felder?.Farbe} class:lang={String(w.zahl).length > 2}>{w.zahl}</strong>
-        <span class="name" class:schmal={/\S{14,}/.test(w.name)}>{w.name}</span>
-        {#if w.vorteil || eigen(w) || w.gedeckelt !== null}
-          <span class="zusatz">{[w.vorteil ? vorteilswort(w.vorteil) : "", w.gedeckelt !== null ? `höchstens ${w.gedeckelt}` : "", eigen(w) ? "mit freiem Eintrag" : ""].filter(Boolean).join(", ")}</span>
-        {/if}
-      </button>
+      {#if onwahl}<button type="button" class="wert" use:blick={{ wert: w }} onclick={() => onwahl(w)} aria-label={`${w.name}: ${w.zahl}. Herkunft zeigen`}>{@render inhalt(w)}</button>
+      {:else}<div class="wert">{@render inhalt(w)}</div>{/if}
     </li>
   {/each}
 </ul>
+
+{#snippet inhalt(w: Wert)}
+  <strong data-farbe={farbe(w.id.startsWith("waffe:") ? "waffenangriff" : w.id)} class:lang={String(w.zahl).length > 2}>{w.zahl}</strong>
+  <span class="name" class:schmal={/\S{14,}/.test(w.name)}>{w.name}</span>
+  {#if w.vorteil || eigen(w) || w.gedeckelt !== null}
+    <span class="zusatz">{[w.vorteil ? vorteilswort(w.vorteil) : "", w.gedeckelt !== null ? `höchstens ${w.gedeckelt}` : "", eigen(w) ? "mit freiem Eintrag" : ""].filter(Boolean).join(", ")}</span>
+  {/if}
+{/snippet}
 
 <style>
   ul {
@@ -57,8 +61,8 @@
     grid-template-columns: repeat(auto-fill, minmax(4.7em, 1fr));
     gap: var(--abstand-2) var(--abstand-1);
   }
-  .plakette button,
-  .schild button {
+  .plakette .wert,
+  .schild .wert {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -122,7 +126,7 @@
   .zeile li:last-child {
     border-bottom: 0;
   }
-  .zeile button {
+  .zeile .wert {
     display: grid;
     grid-template-columns: 1fr auto;
     align-items: baseline;

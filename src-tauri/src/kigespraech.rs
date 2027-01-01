@@ -1,4 +1,4 @@
-//! Das Gespräch mit der eigenen Figur (0.6.22), siehe
+//! Das Gespräch mit der Figur einer Kampagne (0.6.22, 0.6.25), siehe
 //! [`kaiserreich_kern::ki::gespraech`]. Nur für die Spielleitung, nur in einer
 //! Kampagne. Jede Antwort geht durch dasselbe Kostenbuch wie die Aufträge.
 
@@ -13,7 +13,7 @@ use kaiserreich_kern::ki::ordner::Kiordner;
 use kaiserreich_kern::ki::preise::in_dollar;
 use kaiserreich_kern::ki::profile::Figurbild;
 use kaiserreich_kern::ki::{Anbieter, Kifehler, Material, material};
-use kaiserreich_kern::kampagne::{self, Kampagnenordner};
+use kaiserreich_kern::kampagne::{self, Kampagne, Kampagnenordner};
 use kaiserreich_kern::kampagnentexte;
 use kaiserreich_kern::regelwerk::Regelordner;
 use kaiserreich_kern::wiki::suche::Suchanfrage;
@@ -36,6 +36,7 @@ const ARTIKEL: usize = 6;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Figurstand {
+    id: Kennung,
     name: String,
     profil: String,
     modell: String,
@@ -45,10 +46,25 @@ pub(crate) struct Figurstand {
     bilder: BTreeMap<String, String>,
 }
 
+/// Eine Figur in der Auswahl.
+#[derive(Debug, Serialize)]
+pub(crate) struct Wahlstand {
+    id: Kennung,
+    name: String,
+    /// Der ganze Pfad ihres Grundbilds, wenn es da ist.
+    bild: Option<String>,
+    /// Die Kampagnen, in denen sie steht oder noch ein Blatt oder Gespräch hat.
+    kampagnen: Vec<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Gespraechsstand {
-    /// Fehlt, solange keine eingelesen ist.
+    /// Fehlt, solange die Kampagne keine gewählt hat.
     figur: Option<Figurstand>,
+    /// Alle eingelesenen, nach Namen.
+    auswahl: Vec<Wahlstand>,
+    /// So viele Figurdateien lassen sich nicht lesen.
+    unlesbar: usize,
     blatt: Blatt,
     /// Was das Gespräch in diesem Monat gekostet hat, in allen Kampagnen.
     im_monat: u64,
@@ -64,8 +80,18 @@ fn stand(zustand: &Zustand, ort: &Kiplatz, kampagne: &str) -> Result<Gespraechss
     let daten = als_spielleitung(zustand)?;
     let (ordner, k) = (Kiordner::neu(&daten)?, Kennung::parse(kampagne)?);
     let bilder = gespraech::bilderordner(&ordner);
-    let figur = gespraech::figur(&ordner)?.map(|f| Figurstand {
-        bilder: f.bilder.iter().map(|(l, b)| (l.clone(), bilder.join(b))).filter(|(_, p)| p.is_file()).map(|(l, p)| (l, p.to_string_lossy().into_owned())).collect(),
+    let ganz = |b: &String| Some(bilder.join(b)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+    let alle = gespraech::figuren(&ordner)?;
+    let kampagnen = Kampagnenordner::neu(&daten)?.alle();
+    let mut auswahl = vec![];
+    for (id, f) in &alle.alle {
+        auswahl.push(Wahlstand { id: id.clone(), name: f.name.clone(), bild: f.bilder.get("grundbild").and_then(ganz), kampagnen: verwendet_in(&ordner, id, &kampagnen)? });
+    }
+    let hier = gespraech::gewaehlt(&ordner, &k)?;
+    let blatt = hier.as_ref().map(|id| gespraech::blatt(&ordner, id, &k)).transpose()?.unwrap_or_default();
+    let figur = hier.and_then(|id| Some((id.clone(), alle.alle.into_iter().find(|(da, _)| *da == id)?.1))).map(|(id, f)| Figurstand {
+        id,
+        bilder: f.bilder.iter().filter_map(|(l, b)| Some((l.clone(), ganz(b)?))).collect(),
         name: f.name,
         profil: f.profil,
         modell: f.modell,
@@ -75,7 +101,33 @@ fn stand(zustand: &Zustand, ort: &Kiplatz, kampagne: &str) -> Result<Gespraechss
     let buch = ort.kostenbuch();
     let kosten = buch.uebersicht_jetzt().map_err(Kifehler::from)?;
     let im_monat = buch.im_monat(gespraech::ZWECK).map_err(Kifehler::from)?;
-    Ok(Gespraechsstand { figur, blatt: gespraech::blatt(&ordner, &k)?, im_monat, je_frage: kosten.limits.auftrag, frei: kosten.frei, gesperrt: sendesperre(ort) })
+    Ok(Gespraechsstand { figur, auswahl, unlesbar: alle.unlesbar, blatt, im_monat, je_frage: kosten.limits.auftrag, frei: kosten.frei, gesperrt: sendesperre(ort) })
+}
+
+/// Die Namen der Kampagnen, in denen diese Figur steht oder etwas liegen hat.
+fn verwendet_in(ordner: &Kiordner, id: &Kennung, kampagnen: &[(Kennung, Result<Kampagne, Fehler>)]) -> Result<Vec<String>, Fehler> {
+    let mut namen = vec![];
+    for (k, da) in kampagnen {
+        if gespraech::verwendet(ordner, id, k)? {
+            namen.push(da.as_ref().map_or_else(|_| "eine Kampagne, die sich nicht lesen lässt".into(), |k| k.name.clone()));
+        }
+    }
+    namen.sort();
+    Ok(namen)
+}
+
+/// Löscht eine Figur. `genannt` sind die Kampagnen, die das Fenster gezeigt
+/// hat: Kam inzwischen eine dazu, fragt es noch einmal.
+fn loesche(zustand: &Zustand, ort: &Kiplatz, kampagne: &str, figur: &str, mut genannt: Vec<String>) -> Result<Gespraechsstand, Fehler> {
+    let id = Kennung::parse(figur)?;
+    genannt.sort();
+    aendere(zustand, ort, kampagne, |ordner, _| {
+        let jetzt = verwendet_in(ordner, &id, &Kampagnenordner::neu(&als_spielleitung(zustand)?)?.alle())?;
+        if jetzt != genannt {
+            return abgewiesen(format!("Gelöscht ist nichts. Diese Figur steht inzwischen in anderen Kampagnen als angezeigt: {}. Öffne den Reiter neu und sieh noch einmal nach.", if jetzt.is_empty() { "in keiner".into() } else { jetzt.join(", ") }));
+        }
+        gespraech::loesche(ordner, &id)
+    })
 }
 
 /// Ändert etwas und zeigt den neuen Stand.
@@ -85,7 +137,8 @@ fn aendere<T>(zustand: &Zustand, ort: &Kiplatz, kampagne: &str, tu: impl FnOnce(
     stand(zustand, ort, kampagne)
 }
 
-/// Liest die Figur ein. Ein beigelegtes Blatt gilt nur, wo noch keines steht.
+/// Liest eine Figur ein und gibt sie dieser Kampagne. Ein beigelegtes Blatt
+/// gilt nur, wo sie noch keines hat.
 fn lies_ein(zustand: &Zustand, ort: &Kiplatz, kampagne: &str, pfad: &Path) -> Result<Gespraechsstand, Fehler> {
     als_spielleitung(zustand)?;
     if std::fs::metadata(pfad).map_or(0, |m| m.len()) > gespraech::DATEI_HOECHSTENS {
@@ -98,10 +151,11 @@ fn lies_ein(zustand: &Zustand, ort: &Kiplatz, kampagne: &str, pfad: &Path) -> Re
         bilder.insert(name.clone(), fertig);
     }
     aendere(zustand, ort, kampagne, |ordner, k| {
-        let hier = gespraech::blatt(ordner, k)?;
-        gespraech::setze(ordner, da.figur, &bilder)?;
+        let (id, _) = gespraech::setze(ordner, da.figur, &bilder)?;
+        gespraech::waehle(ordner, k, Some(&id))?;
+        let hier = gespraech::blatt(ordner, &id, k)?;
         match da.blatt.filter(|_| hier.text.is_empty()) {
-            Some(text) => gespraech::setze_blatt(ordner, k, &text).map(drop),
+            Some(text) => gespraech::setze_blatt(ordner, &id, k, &text).map(drop),
             None => Ok(()),
         }
     })
@@ -137,13 +191,14 @@ fn aus_dem_wiki(zustand: &Zustand, welt: &str, frage: &str) -> Result<Vec<Materi
 }
 
 /// Stellt eine Frage. `welt` steht nur da, wenn sie auch ins Wiki sehen soll.
-fn frage(zustand: &Zustand, ort: &Kiplatz, anbieter: &dyn Anbieter, kampagne: &str, text: &str, welt: Option<&str>) -> Result<(Gespraechsstand, String), Fehler> {
-    let k = Kennung::parse(kampagne)?;
+#[allow(clippy::too_many_arguments)]
+fn frage(zustand: &Zustand, ort: &Kiplatz, anbieter: &dyn Anbieter, kampagne: &str, id: &str, text: &str, welt: Option<&str>) -> Result<(Gespraechsstand, String), Fehler> {
+    let (k, id) = (Kennung::parse(kampagne)?, Kennung::parse(id)?);
     let ordner = Kiordner::neu(&als_spielleitung(zustand)?)?;
-    let Some(figur) = gespraech::figur(&ordner)? else { return abgewiesen("Es ist noch keine Figur eingelesen.") };
+    let Some(figur) = gespraech::figur(&ordner, &id)? else { return abgewiesen("Diese Figur gibt es nicht (mehr).") };
     let Some(platz) = zustand.ki.beginne_gespraech() else { return abgewiesen("Die letzte Frage ist noch nicht beantwortet.") };
     let wiki = welt.map(|w| aus_dem_wiki(zustand, w, text)).transpose()?;
-    let auftrag = gespraech::plane(&figur, &gespraech::blatt(&ordner, &k)?, unterlagen(zustand, &k)?, wiki, text)?;
+    let auftrag = gespraech::plane(&figur, &gespraech::blatt(&ordner, &id, &k)?, unterlagen(zustand, &k)?, wiki, text)?;
     let buch = ort.kostenbuch();
     let limit = buch.uebersicht_jetzt().map_err(Kifehler::from)?.limits.auftrag;
     let rahmen = Rahmen { zweck: gespraech::ZWECK, zugesagt: Some(limit), deckel: None, geduldig: false, abbruch: platz.abbruch(), warte: &std::thread::sleep };
@@ -154,7 +209,7 @@ fn frage(zustand: &Zustand, ort: &Kiplatz, anbieter: &dyn Anbieter, kampagne: &s
     })?;
     let (antwort, lage, belegt) = gespraech::werte_aus(&figur, &e.antwort)?;
     let neu = Austausch { wiki: welt.is_some(), kosten: e.kosten, ..Austausch::jetzt(text, antwort, lage, belegt) };
-    let stand = aendere(zustand, ort, kampagne, |ordner, k| gespraech::merke(ordner, k, neu))?;
+    let stand = aendere(zustand, ort, kampagne, |ordner, k| gespraech::merke(ordner, &id, k, neu))?;
     Ok((stand, in_dollar(e.kosten)))
 }
 
@@ -178,39 +233,56 @@ pub(crate) async fn ki_gespraech_einlesen(app: AppHandle, kampagne: String) -> R
 }
 
 #[tauri::command]
-pub(crate) async fn ki_gespraech_figur(app: AppHandle, kampagne: String, name: String, profil: String, modell: String) -> Result<Gespraechsstand, Fehler> {
+pub(crate) async fn ki_gespraech_figur(app: AppHandle, kampagne: String, figur: String, name: Option<String>, profil: Option<String>, modell: Option<String>) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
-    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, _| gespraech::aendere(o, &name, &profil, &modell))).await
+    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, _| gespraech::aendere(o, &Kennung::parse(&figur)?, name.as_deref(), profil.as_deref(), modell.as_deref()))).await
 }
 
 #[tauri::command]
-pub(crate) async fn ki_gespraech_blatt(app: AppHandle, kampagne: String, text: String) -> Result<Gespraechsstand, Fehler> {
+pub(crate) async fn ki_gespraech_blatt(app: AppHandle, kampagne: String, figur: String, text: String) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
-    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::setze_blatt(o, k, &text))).await
+    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::setze_blatt(o, &Kennung::parse(&figur)?, k, &text))).await
 }
 
 #[tauri::command]
-pub(crate) async fn ki_gespraech_fragen(app: AppHandle, kampagne: String, text: String, welt: Option<String>) -> Result<Gespraechsstand, Fehler> {
+pub(crate) async fn ki_gespraech_fragen(app: AppHandle, kampagne: String, figur: String, text: String, welt: Option<String>) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
     im_hintergrund(app, move |ort| {
         mit_protokoll(ort.test(), "gespraech", || {
             let claude = zum_senden(ort)?;
-            frage(&hier.state::<Zustand>(), ort, &claude, &kampagne, &text, welt.as_deref())
+            frage(&hier.state::<Zustand>(), ort, &claude, &kampagne, &figur, &text, welt.as_deref())
         })
     })
     .await
 }
 
 #[tauri::command]
-pub(crate) async fn ki_gespraech_urteil(app: AppHandle, kampagne: String, id: String, urteil: String) -> Result<Gespraechsstand, Fehler> {
+pub(crate) async fn ki_gespraech_urteil(app: AppHandle, kampagne: String, figur: String, id: String, urteil: String) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
-    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::beurteile(o, k, &id, &urteil))).await
+    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::beurteile(o, &Kennung::parse(&figur)?, k, &id, &urteil))).await
 }
 
 #[tauri::command]
-pub(crate) async fn ki_gespraech_vergessen(app: AppHandle, kampagne: String) -> Result<Gespraechsstand, Fehler> {
+pub(crate) async fn ki_gespraech_vergessen(app: AppHandle, kampagne: String, figur: String) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
-    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, gespraech::vergiss)).await
+    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::vergiss(o, &Kennung::parse(&figur)?, k))).await
+}
+
+/// Gibt der Kampagne eine andere Figur, oder mit `None` keine.
+#[tauri::command]
+pub(crate) async fn ki_gespraech_waehlen(app: AppHandle, kampagne: String, figur: Option<String>) -> Result<Gespraechsstand, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |ort| {
+        let figur = figur.map(|f| Kennung::parse(&f)).transpose()?;
+        aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::waehle(o, k, figur.as_ref()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn ki_gespraech_loeschen(app: AppHandle, kampagne: String, figur: String, genannt: Vec<String>) -> Result<Gespraechsstand, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |ort| loesche(&hier.state::<Zustand>(), ort, &kampagne, &figur, genannt)).await
 }
 
 #[cfg(test)]

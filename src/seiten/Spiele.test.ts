@@ -20,16 +20,26 @@ vi.mock("../lib/kern", async (original) => ({
   setzeBlind: vi.fn(),
   loescheBlind: vi.fn(),
   ladeRangliste: vi.fn(),
+  ladeRaetselvorrat: vi.fn(async () => null),
+  ladeWettlauf: vi.fn(),
+  laufeWeiter: vi.fn(),
+  ladeJahr: vi.fn(),
+  schaetzeJahr: vi.fn(),
+  ladeVierer: vi.fn(),
+  pruefeVierer: vi.fn(),
   gleicheSpieleAb: vi.fn(async () => null),
   hoere: vi.fn(async () => () => {}),
 }));
-const z = { schutz: null, bereiche: [], melde: vi.fn(), darfPenPaper: false, flaeche: { zeige: vi.fn(), oeffne: vi.fn() } };
+const z = { schutz: null, bereiche: [], melde: vi.fn(), darfPenPaper: false, darfVerwalten: false, flaeche: { zeige: vi.fn(), oeffne: vi.fn() } };
 vi.mock("../lib/zustand.svelte", () => ({ holeZustand: () => z }));
 
 import Blindseite from "./Blindseite.svelte";
 import Hoeherseite from "./Hoeherseite.svelte";
+import Jahrseite from "./Jahrseite.svelte";
 import Ratenseite from "./Ratenseite.svelte";
 import Spieleseite from "./Spieleseite.svelte";
+import Viererseite from "./Viererseite.svelte";
+import Wettlaufseite from "./Wettlaufseite.svelte";
 import Zeitstrahlseite from "./Zeitstrahlseite.svelte";
 import * as kern from "../lib/kern";
 import { heutigerTag } from "../lib/spiele.svelte";
@@ -58,16 +68,20 @@ describe("Spiele (0.6.24)", () => {
     expect(leseWikiseite("spiele:w:constructor")).toEqual({ art: "spiele", bereich: "w", spiel: null });
   });
 
-  it("zeigt alle fünf Spiele mit ihrem Stand", async () => {
+  it("zeigt alle acht Spiele mit ihrem Stand", async () => {
     const zeile = (lage: kern.Spiellage, erledigt: number, von: number) => ({ lage, erledigt, von });
-    vi.mocked(kern.ladeSpiele).mockResolvedValue({ tag, spiele: { kaiserle: zeile("angefangen", 1, 2), hoeher: zeile("fertig", 12, 19), raten: zeile("offen", 0, 3), serie: 1, laengste: 5, zeitstrahl: zeit({ laeuft: false, rekord: 9 }), blind_laeuft: false, blind_listen: 2 } });
+    vi.mocked(kern.ladeSpiele).mockResolvedValue({ tag, spiele: { kaiserle: zeile("angefangen", 1, 2), hoeher: zeile("fertig", 12, 19), raten: zeile("offen", 0, 3), wettlauf: zeile("angefangen", 3, 0), jahr: zeile("fertig", 412, 500), vierer: zeile("fehlt", 0, 4), serie: 1, laengste: 5, zeitstrahl: zeit({ laeuft: false, rekord: 9 }), blind_laeuft: false, blind_listen: 2 } });
     render(Spieleseite, { bereich: "w" });
     expect((await screen.findByRole("button", { name: /Kaiserle/ })).textContent).toMatch(/angefangen\s+1 von 2 beendet/);
     expect(screen.getByRole("button", { name: /Höher oder Tiefer/ }).textContent).toMatch(/fertig\s+12 von 19 richtig/);
     expect(screen.getByRole("button", { name: /Charakterraten/ }).textContent).toContain("offen");
     expect(screen.getByRole("button", { name: /Zeitstrahl/ }).textContent).toContain("Rekord 9");
     expect(screen.getByRole("button", { name: /Blindranking/ }).textContent).toContain("2 Listen");
+    expect(screen.getByRole("button", { name: /Wiki-Wettlauf/ }).textContent).toMatch(/angefangen\s+3 Stufen/);
+    expect(screen.getByRole("button", { name: /Jahr schätzen/ }).textContent).toContain("fertig");
+    expect(screen.getByRole("button", { name: /Vierergruppen/ }).textContent).toContain("heute nicht da");
     expect(screen.getByText("Deine Serie: 1 Tag")).toBeTruthy();
+    expect(kern.ladeRaetselvorrat, "Spieler erfahren vom Vorrat nichts").not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: /Zeitstrahl/ }));
     expect(z.flaeche.zeige).toHaveBeenCalledWith("spiele:w:zeitstrahl");
   });
@@ -179,7 +193,7 @@ describe("Spiele (0.6.24)", () => {
     expect(await screen.findByText(/bis einschließlich Samstag, 9. Januar/)).toBeTruthy();
     expect(screen.getByText("In diesem Monat hat noch niemand gepunktet.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Gesamt" }));
-    expect(screen.getByRole("row", { name: /1 Bena du 7/ })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Die ersten drei" }).textContent).toMatch(/Platz\s1.*Bena.*du.*7 Beste Runde/);
   });
 
   describe("neuer Stand der Welt", () => {
@@ -221,5 +235,104 @@ describe("Spiele (0.6.24)", () => {
       fertig(hoeher({ punkte: 1 }));
       await waitFor(() => expect(kern.ladeHoeher).toHaveBeenCalledTimes(vorher + 1));
     });
+  });
+});
+
+describe("Neue Tagesspiele (0.6.25)", () => {
+  const ort = (k: string) => ({ kennung: k, titel: `Ort ${k}` });
+  const lauf = (mehr: Partial<kern.Laufseite["spiel"]> = {}, text = ['<p>Nach <a href="#" data-artikel="b">Ort b</a> oder <a href="https://draussen.example">fort</a>.</p>']): kern.Laufseite => ({
+    tag,
+    spiel: { lage: "offen", stufen: 0, hoechstens: 100, start: ort("a"), ziel: ort("z"), hier: ort("a"), zurueck: false, weg: [], punkte: 0, geloest: false, aufgegeben: false, kuerzester: [], ...mehr },
+    zielanfang: "Ein stiller Ort.",
+    text,
+  });
+
+  it("läuft beim Wettlauf nur über Verweise im Text, einmal je Klick", async () => {
+    let fertig = (_: kern.Laufseite) => {};
+    vi.mocked(kern.ladeWettlauf).mockResolvedValue(lauf());
+    vi.mocked(kern.laufeWeiter).mockReturnValueOnce(new Promise((r) => (fertig = r)));
+    render(Wettlaufseite, { bereich: "w" });
+    const link = await screen.findByText("Ort b");
+    expect(screen.getByText("Ein stiller Ort.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Zurück/ }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByText("fort"));
+    expect(kern.laufeWeiter).not.toHaveBeenCalled();
+    await fireEvent.click(link);
+    await fireEvent.click(link);
+    expect(vi.mocked(kern.laufeWeiter).mock.calls).toEqual([["w", tag, 0, { zu: "b" }]]);
+    fertig(lauf({ lage: "angefangen", stufen: 1, hier: ort("b"), zurueck: true, weg: [{ artikel: ort("b") }] }, []));
+    expect(await screen.findByRole("heading", { name: "Ort b" })).toBeTruthy();
+    expect(screen.queryByText(/kürzester Weg:/)).toBeNull();
+    expect(z.flaeche.zeige, "kein Verweis führt aus dem Spiel").not.toHaveBeenCalled();
+    vi.mocked(kern.laufeWeiter).mockResolvedValueOnce(lauf({ lage: "fertig", stufen: 1, hier: null, weg: [{ artikel: ort("b") }], aufgegeben: true, kuerzester: [ort("a"), ort("c"), ort("z")] }));
+    await fireEvent.click(screen.getByRole("button", { name: "Aufgeben" }));
+    expect(kern.laufeWeiter).toHaveBeenCalledTimes(1);
+    await fireEvent.click(screen.getByRole("button", { name: "Ja, aufgeben" }));
+    expect(await screen.findByText("Ein kürzester Weg: 2 Stufen")).toBeTruthy();
+  });
+
+  it("nimmt beim Schätzen nichts ohne Jahr und Zeitrechnung", async () => {
+    const seite = (mehr: Partial<kern.Jahrseite["spiel"]> = {}): kern.Jahrseite => ({ tag, spiel: { lage: "offen", punkte: 0, von: 5, beantwortet: [], frage: "Eine Brücke entsteht.", ...mehr } });
+    vi.mocked(kern.ladeJahr).mockResolvedValue(seite());
+    vi.mocked(kern.schaetzeJahr).mockResolvedValue(seite({ lage: "angefangen", punkte: 96, frage: "Ein Turm fällt.", beantwortet: [{ text: "Eine Brücke entsteht.", geschaetzt: "12 v.d.g.K.", jahr: "16 v.d.g.K.", punkte: 96, artikel: ort("b") }] }));
+    render(Jahrseite, { bereich: "w" });
+    const feld = (await screen.findByLabelText("Jahr")) as HTMLInputElement;
+    const los = screen.getByRole("button", { name: "Schätzen" });
+    for (const falsch of ["", "0", "-5", "zwölf"]) {
+      await fireEvent.input(feld, { target: { value: falsch } });
+      await fireEvent.click(los);
+      expect(screen.getByText(/Gib zuerst ein Jahr ein/)).toBeTruthy();
+    }
+    await fireEvent.input(feld, { target: { value: "12" } });
+    await fireEvent.click(los);
+    expect(screen.getByText(/Wähle noch/)).toBeTruthy();
+    expect(kern.schaetzeJahr).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByLabelText("v.d.g.K."));
+    await fireEvent.click(los);
+    expect(kern.schaetzeJahr).toHaveBeenCalledWith("w", tag, 0, 12, true);
+    expect(await screen.findByText("Ein Turm fällt.")).toBeTruthy();
+    expect(screen.getByText("16 v.d.g.K.")).toBeTruthy();
+    expect([feld.value, (screen.getByLabelText("v.d.g.K.") as HTMLInputElement).checked]).toEqual(["", false]);
+  });
+
+  it("prüft bei Vierergruppen genau vier Namen und sagt „fast“", async () => {
+    const felder = Array.from({ length: 16 }, (_, nr) => ({ nr, titel: `Name ${nr}` }));
+    const seite = (ergebnis: kern.Viererseite["ergebnis"] = null, mehr: Partial<kern.Viererseite["spiel"]> = {}): kern.Viererseite => ({ tag, ergebnis, spiel: { lage: "angefangen", punkte: 0, geloest: false, fehler: 0, hoechstens: 4, felder, gruppen: [], ...mehr } });
+    vi.mocked(kern.ladeVierer).mockResolvedValue(seite());
+    vi.mocked(kern.pruefeVierer).mockResolvedValueOnce(seite("fast", { fehler: 1 })).mockResolvedValueOnce(seite("richtig", { fehler: 1, felder: felder.slice(4), gruppen: [{ stufe: 2, name: "Türme", mitglieder: [0, 1, 2, 3].map((n) => ort(String(n))), gefunden: true }] }));
+    render(Viererseite, { bereich: "w" });
+    const knopf = (n: number) => screen.getByRole("button", { name: `Name ${n}` });
+    await screen.findByRole("button", { name: "Name 0" });
+    const los = screen.getByRole("button", { name: "Prüfen" }) as HTMLButtonElement;
+    for (const n of [0, 1, 2]) await fireEvent.click(knopf(n));
+    expect(los.disabled).toBe(true);
+    for (const n of [9, 10]) await fireEvent.click(knopf(n));
+    expect(knopf(10).getAttribute("aria-pressed"), "ein fünfter geht nicht").toBe("false");
+    await fireEvent.click(los);
+    expect(kern.pruefeVierer).toHaveBeenCalledWith("w", tag, [0, 1, 2, 9]);
+    expect(await screen.findByText("Fehler: 1 von 4")).toBeTruthy();
+    expect(screen.getByText(/[Ff]ast/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Mischen" }));
+    expect(screen.getByRole("group", { name: "Namen" }).children).toHaveLength(16);
+    await fireEvent.click(knopf(9));
+    await fireEvent.click(knopf(3));
+    await fireEvent.click(los);
+    expect(await screen.findByRole("heading", { name: "Türme" })).toBeTruthy();
+    expect(los.disabled).toBe(true);
+  });
+
+  it("erinnert nur die Spielleitung an neue Rätsel", async () => {
+    const zeile = { lage: "offen" as const, erledigt: 0, von: 1 };
+    vi.mocked(kern.ladeSpiele).mockResolvedValue({ tag, spiele: { kaiserle: zeile, hoeher: zeile, raten: zeile, wettlauf: zeile, jahr: zeile, vierer: zeile, serie: 0, laengste: 0, zeitstrahl: zeit(), blind_laeuft: false, blind_listen: 0 } });
+    vi.mocked(kern.ladeRaetselvorrat).mockResolvedValue({ jahr: { tage: 9, ersatz: 1, bis: tag, warnen: true }, vierer: { tage: 20, ersatz: 1, bis: tag, warnen: false } });
+    z.darfVerwalten = true;
+    try {
+      render(Spieleseite, { bereich: "w" });
+      const text = (await screen.findByText(/Zeit für neue Rätsel/)).textContent;
+      expect(text).toContain("Jahr schätzen");
+      expect(text).not.toContain("Vierergruppen");
+    } finally {
+      z.darfVerwalten = false;
+    }
   });
 });

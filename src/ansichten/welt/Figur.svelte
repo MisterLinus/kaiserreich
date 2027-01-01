@@ -3,7 +3,7 @@
   // Artikels, sonst der Anfangsbuchstabe. Einen Artikel, den der Betrachter
   // nicht sehen darf, nennt der Kern hier gar nicht erst.
   import { spielerwelt as welt } from "../../lib/spielerwelt.svelte";
-  let { wer, name, bild = "", artikel = "", rund = false }: { wer: string; name: string; bild?: string; artikel?: string; rund?: boolean } = $props();
+  let { wer, name, bild = "", artikel = "", rund = false, lage = "" }: { wer: string; name: string; bild?: string; artikel?: string; rund?: boolean; /** Ein eigener Ausschnitt als `style` (0.6.27). */ lage?: string } = $props();
   $effect(() => {
     if (bild) welt.holeBild(wer, bild);
     else if (artikel) welt.holeArtikel(artikel);
@@ -12,7 +12,7 @@
 </script>
 
 <span class="figur" class:rund>
-  {#if src}<img {src} alt={name ? `Bild von ${name}` : ""} draggable="false" />{:else}<span aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>{/if}
+  {#if src}<img {src} alt={name ? `Bild von ${name}` : ""} draggable="false" style={lage || null} />{:else}<span aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>{/if}
 </span>
 
 <style>

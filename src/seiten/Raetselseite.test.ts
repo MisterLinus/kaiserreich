@@ -136,7 +136,7 @@ describe("Kaiserle", () => {
     vi.mocked(gleicheRaetselAb).mockResolvedValue({ seite: fertig, andere: { charakter: [{ name: "Bena", geloest: true, versuche: 2 }, { name: "Cora", geloest: false, versuche: 5 }] } });
     render(Raetselseite, { bereich: "w" });
     const liste = await screen.findByRole("list", { name: "Ergebnisse der anderen" });
-    expect(within(liste).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Bena✓ in 2 Versuchen", "Cora✗ nicht gelöst"]);
+    expect(within(liste).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["B Bena✓ in 2 Versuchen", "C Cora✗ nicht gelöst"]);
     // Der Ort ist noch offen: Dort steht nichts von anderen.
     expect(screen.getAllByText("Die anderen heute")).toHaveLength(1);
   });

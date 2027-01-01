@@ -118,7 +118,7 @@ export const statistikseite = (bereich: string) => `statistik:${bereich}`;
 /** Das Spiel „Kaiserle“ (0.4.6). */
 export const raetselseite = (bereich: string) => `raetsel:${bereich}`;
 /** Die Spiele (0.6.24): ohne Angabe die Übersicht, sonst eines davon. */
-export const SPIELE = { hoeher: "Höher oder Tiefer", raten: "Charakterraten", zeitstrahl: "Zeitstrahl", blind: "Blindranking" } as const;
+export const SPIELE = { hoeher: "Höher oder Tiefer", raten: "Charakterraten", wettlauf: "Wiki-Wettlauf", jahr: "Jahr schätzen", vierer: "Vierergruppen", zeitstrahl: "Zeitstrahl", blind: "Blindranking" } as const;
 /** Kategorien, aus denen die Rätsel kommen. Nur dort gibt es den Haken „Nicht als Rätsel verwenden“. */
 export const SPIELKATEGORIEN = ["lebewesen", "welt", "voelker", "organisationen", "familien", "ereignisse"];
 export type Spielname = keyof typeof SPIELE;

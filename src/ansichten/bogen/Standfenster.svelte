@@ -62,6 +62,7 @@
   <div><Knopf art="haupt" disabled={laeuft || stand === (b.zustand ?? "")} onclick={setze}>Übernehmen</Knopf></div>
   <h3>Feste Fassungen</h3>
   <div class="zeile"><Textfeld beschriftung="Name, etwa „auf Level 5“" bind:wert={name} maxlength={80} /><Knopf disabled={laeuft} onclick={halteFest}>Jetzt festhalten</Knopf></div>
+  {#if mitKonto}<p class="leise">Den Namen sieht auch der Spieler, in seinem Lebenslauf.</p>{/if}
   {#each feste as f (f.id)}<button type="button" class="fest" onclick={() => { z.flaeche.zeige(festseite(b.id, f.id)); onschliessen(); }}><strong>{f.name || "Von Hand festgehalten"}</strong><span class="leise">Level {f.level}, {wann(f.am)}</span></button>{:else}<p class="leise">Noch keine.</p>{/each}
 </Fenster>
 

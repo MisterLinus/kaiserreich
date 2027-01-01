@@ -15,6 +15,7 @@ mod cloudbefehle;
 mod feedbackbefehle;
 mod geraetebefehle;
 mod debugbefehle;
+mod druckbefehle;
 mod einrichtungsbefehle;
 mod dienstbefehle;
 mod fernbefehle;
@@ -523,6 +524,25 @@ pub(crate) fn melde_menue(app: &AppHandle, daten: &Datenordner) {
     let e = daten.lies_einstellungen().unwrap_or_default();
     melde(app, "hauptmenue", "app", menue_antwort(app, daten, e.hauptmenue));
     melde(app, "schoner", "app", schoner_antwort(app, daten, e.bildschirmschoner));
+}
+
+/// Nennt die Einstellung einen interaktiven Hintergrund, den die Spielleitung
+/// zurückgenommen hat, bleibt beim Spieler auch sein Name nicht stehen (0.6.27).
+pub(crate) fn vergiss_fehlenden_hintergrund(zustand: &Zustand, daten: &Datenordner) {
+    let name = daten.lies_einstellungen().map(|e| e.hauptmenue.interaktiv).unwrap_or_default();
+    if !name.is_empty() && !daten.alle_menue_hintergruende().iter().any(|h| h.pfad.file_name().is_some_and(|n| n.to_string_lossy() == name.as_str())) {
+        let _ = zustand.aendere(|e| e.hauptmenue.interaktiv.clear());
+    }
+}
+
+/// Ein Design mit eigener Farbwelt kann beim Abgleich frei geworden oder
+/// zurückgenommen sein (0.6.27).
+pub(crate) fn melde_design(app: &AppHandle, daten: &Datenordner) {
+    if let Ok(e) = daten.lies_einstellungen()
+        && e.aussehen.weitere.contains_key("farbwelt")
+    {
+        melde(app, "aussehen", "app", antwort(app, daten, e.aussehen, None));
+    }
 }
 
 // ---------- Papierkorb ----------
@@ -1051,7 +1071,15 @@ struct AussehenAntwort {
     warnung: Option<String>,
 }
 
-fn antwort(app: &AppHandle, daten: &Datenordner, aussehen: Aussehen, warnung: Option<String>) -> AussehenAntwort {
+fn antwort(app: &AppHandle, daten: &Datenordner, mut aussehen: Aussehen, warnung: Option<String>) -> AussehenAntwort {
+    // Nimmt die Spielleitung ein Design zurück, gilt beim Spieler das, neben
+    // dem es steht: beim Tiefenwald „Dunkel“ (0.6.27).
+    if daten.spielerzugang().is_some()
+        && let Some(welt) = aussehen.weitere.get("farbwelt").and_then(|w| w.as_str())
+        && daten.aussehen_frei().design.is_some_and(|frei| !frei.iter().any(|f| f == welt))
+    {
+        aussehen.weitere.remove("farbwelt");
+    }
     let pfad = aussehen.hintergrund.as_deref().and_then(|name| daten.hintergrund_pfad(name));
     // Auch Windows erfährt das gewählte Design, etwa für Dialoge.
     let thema = match aussehen.design {
@@ -1689,6 +1717,8 @@ fn menue_antwort(app: &AppHandle, daten: &Datenordner, einstellung: Hauptmenue) 
             Hintergrund { lang, lang_angebot: angebot.map(|a| a.0), lang_gewuenscht: angebot.is_some_and(|a| a.1), ..Hintergrund::aus(h) }
         })
         .collect();
+    let mit_lang: Vec<String> = alle.iter().filter(|h| h.an && h.lang.is_some()).filter_map(|h| std::path::Path::new(&h.pfad).file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+    let einstellung = einstellung.uebernimm_lang(mit_lang.iter().map(String::as_str));
     let filter = kaiserreich_kern::dateiname::vergleichsform(&kaiserreich_kern::hauptmenue::markierung(&einstellung.markierung));
     let hintergruende =
         alle.iter().filter(|h| h.an && (filter.is_empty() || kaiserreich_kern::dateiname::vergleichsform(&h.markierung) == filter)).cloned().collect();
@@ -1736,10 +1766,17 @@ async fn menue_hintergruende_hinzufuegen(fenster: WebviewWindow, zustand: State<
     let mut anzahl = 0;
     for quelle in wahl.into_iter().filter_map(|w| w.into_path().ok()) {
         let _schreiben = sperre(&zustand.schreibsperre);
+        // Erst die Sperre, dann das Bild: So reist es nie, bevor es jemand freigibt (0.6.27).
+        if let Ok(welt) = kaiserreich_kern::spielerwelt::Weltordner::neu(&daten) {
+            let da = welt.lies()?;
+            let neu = kaiserreich_kern::aussehensfreigaben::sperre_neuen(&da, &daten.menue_zielname(&quelle));
+            welt.speichere(&da, &neu, kaiserreich_kern::bogen::Schreiber { wer: "spielleitung", geraet: &regelbefehle::geraetekennung(&zustand)? })?;
+        }
         daten.uebernimm_menue_hintergrund(&quelle, markierung.as_deref().unwrap_or_default())?;
         anzahl += 1;
     }
     if anzahl > 0 {
+        bogenreisen::vormerken(&zustand);
         melde_menue(app, &daten);
     }
     Ok(anzahl)
@@ -1808,7 +1845,7 @@ fn menue_vierk_entfernen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pf
 async fn menue_lang_waehlen(fenster: WebviewWindow, zustand: State<'_, Zustand>, pfad: String) -> Result<bool, Fehler> {
     let app = fenster.app_handle();
     let daten = zustand.datenordner()?;
-    let wahl = app.dialog().file().set_title("Ordner mit der langen Fassung wählen (darin film.mp4)").blocking_pick_folder();
+    let wahl = app.dialog().file().set_title("Ordner mit der interaktiven Fassung wählen (darin film.mp4)").blocking_pick_folder();
     let Some(quelle) = wahl.and_then(|w| w.into_path().ok()) else { return Ok(false) };
     {
         let _schreiben = sperre(&zustand.schreibsperre);
@@ -2077,6 +2114,8 @@ pub fn run() {
             kigespraech::ki_gespraech_fragen,
             kigespraech::ki_gespraech_urteil,
             kigespraech::ki_gespraech_vergessen,
+            kigespraech::ki_gespraech_waehlen,
+            kigespraech::ki_gespraech_loeschen,
             kiauftraege::ki_vorschau,
             kiauftraege::ki_starten,
             kiauftraege::blickwinkel::ki_blickwinkel_vorschau,
@@ -2180,6 +2219,8 @@ pub fn run() {
             livebefehle::hinweisdauer_setzen,
             livebefehle::statistikkacheln_setzen,
             livebefehle::bogenplaetze_setzen,
+            livebefehle::bogenstern_setzen,
+            druckbefehle::bogen_als_pdf,
             updatebefehle::app_versionsnotizen,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
@@ -2457,6 +2498,14 @@ pub fn run() {
             spielebefehle::spiele_blind_abbrechen,
             spielebefehle::spiele_blind_loeschen,
             spielebefehle::spiele_rangliste,
+            spielebefehle::spiele_wettlauf,
+            spielebefehle::spiele_wettlauf_schritt,
+            spielebefehle::spiele_jahr,
+            spielebefehle::spiele_jahr_schaetzen,
+            spielebefehle::spiele_vierer,
+            spielebefehle::spiele_vierer_pruefen,
+            spielebefehle::spiele_vorrat,
+            spielebefehle::spiele_raetsel_einlesen,
             spielebefehle::spiele_abgleichen,
             regelbefehle::regelwerk_stand,
             regelbefehle::regelwerk_oeffentlich,
@@ -2486,6 +2535,10 @@ pub fn run() {
             kampagnenbefehle::kampagne_tage_verschieben,
             kampagnenbefehle::kampagne_wegwerfen,
             kampagnenbefehle::kampagne_platz_setzen,
+            kampagnenbefehle::kampagne_wechselvorschau,
+            kampagnenbefehle::kampagne_abschlussvorschau,
+            kampagnenbefehle::kampagne_abschliessen,
+            kampagnenbefehle::kampagne_wieder_oeffnen,
             kampagnenbefehle::beute_verteilen,
             kampagnenbefehle::beute_zuruecknehmen,
             kampagnenbefehle::beute_pruefen,
@@ -2533,8 +2586,13 @@ pub fn run() {
             bogenbefehle::bogen_wegwerfen,
             bogenbefehle::bogen_auf_null,
             bogenbefehle::bogen_bild_waehlen,
+            bogenbefehle::bogen_pdf_waehlen,
+            bogenbefehle::bogen_pdf_pfad,
             bogenbefehle::bogen_bild,
             bogenbefehle::bogen_pruefen,
+            bogenbefehle::bogen_wunsch,
+            bogenbefehle::bogen_wunsch_abbrechen,
+            bogenbefehle::bogen_wunsch_anwenden,
             bogenbefehle::bogen_aufstieg,
             bogenbefehle::bogen_zauber_teilen,
             bogenbefehle::bogen_verlauf,
@@ -2542,6 +2600,9 @@ pub fn run() {
             weltbefehle::welt_stand,
             weltbefehle::welt_bild,
             weltbefehle::welt_fest,
+            weltbefehle::fest_kopievorschau,
+            weltbefehle::fest_kopieren,
+            weltbefehle::bogen_lebenslauf,
             weltbefehle::welt_blume,
             weltbefehle::welt_profil,
             weltbefehle::charakter_stand,
@@ -2551,6 +2612,8 @@ pub fn run() {
             weltbefehle::welt_akten_speichern,
             weltbefehle::welt_bild_waehlen,
             weltbefehle::welt_bilder_waehlen,
+            weltbefehle::welt_rahmen_waehlen,
+            weltbefehle::welt_verborgen,
             weltbefehle::welt_liste_einlesen,
             weltbefehle::spieler_uebersicht,
             weltbefehle::fassungen_umfang,
@@ -2589,6 +2652,7 @@ pub fn run() {
             seitenleiste_merken,
             hauptmenue,
             hauptmenue_speichern,
+            weltbefehle::aussehen_frei,
             menue_hintergruende_hinzufuegen,
             menue_hintergruende_ordnen,
             menue_standbild_waehlen,

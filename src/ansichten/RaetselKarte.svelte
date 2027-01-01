@@ -5,7 +5,8 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, ladeRaetselausschluss, ladeTippstand, liesTippsEin, schliesseRaetselAus, type Einlesebericht, type Tippstand } from "../lib/kern";
+  import { fehlertext, ladeRaetselausschluss, ladeRaetselvorrat, ladeTippstand, liesRaetselEin, liesTippsEin, schliesseRaetselAus, type Einlesebericht, type Einlesezahl, type Raetselvorrat, type Tippstand } from "../lib/kern";
+  import { reichtBis } from "../lib/spiele.svelte";
   import { aendereWiki, wikieinstellungenVon } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -65,6 +66,33 @@
       stand = e.stand;
       meldung = berichte(e.bericht);
     });
+  // Rätsel für Jahr schätzen und Vierergruppen (0.6.25), ebenso nur Anzahlen.
+  let vorrat = $state<Raetselvorrat | null>(null);
+  $effect(() => {
+    if (!an) return;
+    ladeRaetselvorrat(id).then(
+      (v) => (vorrat = v ?? null),
+      () => (vorrat = null),
+    );
+  });
+  const RAETSEL = [["jahr", "Jahr schätzen", ["Karte", "Karten"]], ["vierer", "Vierergruppen", ["Rätsel", "Rätsel"]]] as const;
+  function berichteRaetsel(b: { jahr: Einlesezahl | null; vierer: Einlesezahl | null }) {
+    const saetze = RAETSEL.flatMap(([art, name, wort]) => {
+      const x = b[art];
+      if (!x) return [];
+      const zahl = (n: number) => `${n} ${wort[n === 1 ? 0 : 1]}`;
+      return [`${name}: ${zahl(x.uebernommen)} übernommen, ${x.tage} ${x.tage === 1 ? "Spieltag" : "Spieltage"} dazu.${x.schon_da ? ` ${zahl(x.schon_da)} schon da.` : ""}${x.zurueckgehalten ? ` ${zahl(x.zurueckgehalten)} zurückgehalten, weil der Beleg im Wiki fehlt, sich geändert hat oder nicht alle ihn sehen.` : ""}`];
+    });
+    const zurueck = RAETSEL.some(([art]) => b[art]?.zurueckgehalten);
+    return { art: zurueck ? ("warnung" as const) : ("erfolg" as const), text: saetze.join(" ") };
+  }
+  const liesRaetsel = () =>
+    tue(async () => {
+      const e = await liesRaetselEin(id);
+      if (!e) return;
+      vorrat = e.vorrat;
+      meldung = berichteRaetsel(e.bericht);
+    });
   async function setze(wert: boolean) {
     if (bereich) fehler = await aendereWiki(bereich, { raetsel: wert });
   }
@@ -81,7 +109,7 @@
 <Karte titel="Kaiserle" {meldung}>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
   <Schalter beschriftung="Spiele und tägliche Rätsel für alle in diesem Arbeitsbereich" {an} onchange={setze} />
-  <p class="leise klein">Der Schalter gilt für Kaiserle, Höher oder Tiefer, Charakterraten, den Zeitstrahl und Blindranking, samt den Ranglisten.</p>
+  <p class="leise klein">Der Schalter gilt für Kaiserle, Höher oder Tiefer, Charakterraten, Wiki-Wettlauf, Jahr schätzen, Vierergruppen, den Zeitstrahl und Blindranking, samt den Ranglisten.</p>
   {#if an}
     <h3>Kaiserle: Tipps aus den Artikeln</h3>
     <p class="leise klein">
@@ -95,6 +123,17 @@
       </p>
     {/each}
     <div><Knopf onclick={liesEin} disabled={laeuft}>Tipps einlesen …</Knopf></div>
+    <h3>Rätsel für Jahr schätzen und Vierergruppen</h3>
+    <p class="leise klein">
+      Beide Spiele brauchen eine Rätseldatei. Die App sucht jeden Beleg selbst in dem, was alle sehen dürfen. Öffne die Datei nicht, sie enthält
+      Lösungen. Eine neue Datei hängt ihre Tage an.
+    </p>
+    {#if vorrat}
+      {#each RAETSEL as [art, name] (art)}
+        <p>{name}: {reichtBis(vorrat[art])}{#if vorrat[art].warnen}<strong> Zeit für neue Rätsel.</strong>{/if}</p>
+      {/each}
+    {/if}
+    <div><Knopf onclick={liesRaetsel} disabled={laeuft}>Rätsel einlesen …</Knopf></div>
     {#if meldung}<Hinweis art={meldung.art}>{meldung.text}</Hinweis>{/if}
   {/if}
   {#if liste.length > 0}

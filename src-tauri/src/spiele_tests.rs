@@ -144,11 +144,11 @@ fn der_plan_entsteht_neben_kaiserle_und_laesst_dessen_datei_in_ruhe() {
     w.spielleitung.bereite_raetsel(&heute()).unwrap();
     let vorher = std::fs::read(datei(kaiserreich_kern::raetsel::PLANDATEI)).unwrap();
     assert!(datei(spiele::PLANDATEI).is_file());
-    w.spielleitung.bereite_spiele_fuer(&w.bereich, &stoff, &heute()).unwrap();
+    w.spielleitung.bereite_spiele_fuer(&w.bereich, &stoff, None, &heute()).unwrap();
     assert_eq!(std::fs::read(datei(kaiserreich_kern::raetsel::PLANDATEI)).unwrap(), vorher);
     // Eine beschädigte Datei wird nie überschrieben.
     std::fs::write(datei(spiele::PLANDATEI), b"kaputt").unwrap();
-    assert!(w.spielleitung.bereite_spiele_fuer(&w.bereich, &stoff, &heute()).is_err());
+    assert!(w.spielleitung.bereite_spiele_fuer(&w.bereich, &stoff, None, &heute()).is_err());
     assert_eq!(std::fs::read(datei(spiele::PLANDATEI)).unwrap(), b"kaputt");
 }
 
@@ -164,19 +164,32 @@ fn bilder_kommen_ohne_herkunft_und_schwer_nur_als_viertel() {
     image::DynamicImage::from(bild).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let mut png = png.into_inner();
     png.extend(b"Name der Figur");
-    let auf = |v: Option<Option<Bildmitte>>, b| {
+    let auf = |v: Option<(f64, f64)>, b| {
         let roh = neutral(&png, b, v).unwrap();
         assert!(!roh.windows(4).any(|w| w == b"Name"));
         image::load_from_memory(&roh).unwrap().to_rgb8()
     };
     assert_eq!(auf(None, 900).dimensions(), (400, 200));
     assert_eq!(auf(None, 100).dimensions(), (100, 50));
-    let mitte = |x, y| Some(Some(Bildmitte { x, y, zoom: None }));
-    assert_eq!(auf(Some(None), 900).dimensions(), (200, 100));
-    let rechts = auf(mitte(100.0, 100.0), 900);
+    assert_eq!(auf(Some((0.5, 0.5)), 900).dimensions(), (200, 100));
+    let rechts = auf(Some((1.0, 1.0)), 900);
     assert!(rechts.dimensions() == (200, 100) && rechts.pixels().all(|p| p.0[2] > 150));
-    assert!(auf(mitte(0.0, 0.0), 900).pixels().all(|p| p.0[0] > 150));
+    assert!(auf(Some((0.0, 0.0)), 900).pixels().all(|p| p.0[0] > 150));
     assert!(neutral(b"kein Bild", 900, None).is_none());
+}
+
+#[test]
+fn das_schwere_viertel_ist_frei_ausgelost_und_bei_allen_gleich() {
+    let tage: Vec<String> = (0..400).map(|n| tag_plus("2027-01-01", n)).collect();
+    let stellen: Vec<(f64, f64)> = tage.iter().map(|t| viertelstelle(t, "figur00001")).collect();
+    assert_eq!(stellen, tage.iter().map(|t| viertelstelle(t, "figur00001")).collect::<Vec<_>>());
+    assert!(stellen.iter().all(|(x, y)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y)));
+    // Jede Ecke des Bildes kommt etwa gleich oft vor.
+    for (links, oben) in [(true, true), (true, false), (false, true), (false, false)] {
+        let n = stellen.iter().filter(|(x, y)| (*x < 0.5) == links && (*y < 0.5) == oben).count();
+        assert!((60..=140).contains(&n), "{n}");
+    }
+    assert_ne!(viertelstelle("2027-01-01", "figur00001"), viertelstelle("2027-01-01", "figur00002"));
 }
 
 #[test]

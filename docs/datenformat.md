@@ -1550,8 +1550,28 @@ Je Charakter eine Datei `charakterboegen/<Kennung>/bogen.json` an der Wurzel des
 - `mappen` sind die Ordner dazu, eine Ebene (0.6.5). Eine Seite ohne oder mit unbekannter Mappe liegt unter „Ohne Ordner“.
 - `wurfbuch` hält jeden Lebens- und Manawurf des Assistenten (0.6.5). Bei der Spielleitung fällt daraus nichts heraus, was ein Spieler schickt.
 - `verlauf-<Gerät>.json` neben dem Bogen (0.6.2): höchstens 2000 Änderungen mit Zeit, Person, Stelle, altem und neuem Wert. Dieselbe Stelle innerhalb von 15 Minuten wird zu einer Zeile. Er gehört der Spielleitung und geht nie an Spieler.
+- `lebenslauf` (0.6.26) hält nur eigene Einträge (`titel`, `text`, `datum` als `JJJJ-MM-TT`, `wann` frei). Aufstiege, Kampagnen, Sitzungen und den Tod stellt die App jedes Mal zusammen. `am` an einem Aufstieg ist der Zeitpunkt in Millisekunden und fehlt bei älteren.
+- `anhaenge` (0.6.26): höchstens fünf PDFs zu je 10 MB, als `datei-<id>.pdf` neben dem Bogen, mit `geteilt` für die Mitspieler. Zum Server gehen sie verschlossen und in Stücken. Was nicht mehr genannt wird, räumt die App beim nächsten Start weg.
+- Ein täglicher Wurf (0.6.26) ist eine Abweichung mit der festen `id` `taeglich` und dem Zeitpunkt `am`. Die Regel dazu hat das Ziel `taeglich:grundwert` und `je` `w6`: Der Würfel hat eine Seite je Grundwert.
 - `formeln` und `kampagnenwerte` sind vorgesehen und noch ohne Wirkung.
 - Unbekanntes bleibt in jeder Ebene stehen, auch `null`.
+
+### Abschluss und frühere Mitspieler (0.6.26)
+
+- `abschluss` in `kampagne.json`: `am` (0, solange sie offen ist), `friedhof`, `friedhofsbild`, `rahmen`, `vorher` und `runde`. „Wieder öffnen“ setzt `am` auf 0 und zählt `runde` hoch.
+- Die Kennung einer festen Fassung beim Abschluss ergibt sich aus Kampagne, Runde und Bogen. Ein zweiter Klick oder ein zweiter PC trifft deshalb dieselbe.
+- Frühere Mitspieler stehen in der Kampagne mit `von`, `bis` und `sicht`. `sicht-<Kennung>.json` daneben hält fest, was sie beim Weggang sehen durften; mehr bekommen sie nicht.
+- `bogensterne` gehört zu den persönlichen Einstellungen des Kontos, höchstens 500 Kennungen.
+
+### Aussehen, Profile und Serien (0.6.27)
+
+Alles steht in der Spielerwelt und reist mit ihr. Ältere Apps lassen es stehen, zeigen es aber nicht.
+
+- `freigaben` hat weitere Arten: `menue` (`name` ist die Datei des Hintergrunds), `design`, `bogenstil` und `rahmen`. Bei den ersten drei heißt ein fehlender Eintrag „für alle frei“, und die `id` ergibt sich aus Art und Name. Spieler bekommen davon nur `hauptmenue/freigaben.toml` mit dem, was sie an Designs und Bogenstilen wählen dürfen. Ohne diese Datei ist alles frei.
+- Ein Rahmen hat `bild`, `set` und `oeffnung` mit `x`, `y` und `weite` in Tausendsteln seiner Breite. Die Bilddatei ist ein JPEG wie bei eigenen Grabsteinen: oben die Farben, darunter die Deckung.
+- Profilangaben: `ausschnitt` ist `<Bilddatei oder Artikel> <x> <y> <zoom>` mit 0 bis 100 und 1 bis 4 und gilt nur für genau dieses Bild. `rahmen` nennt die Freigabe. `besondername1` bis `besondername3` (höchstens 30 Zeichen) gehören zur Kategorie `eigen`.
+- `leitung` enthält die Profilangaben der Spielleitung in derselben Form. In der Sicht eines Spielers steht ihr Profil unter `leitung` und nie unter `spieler`.
+- `serien` enthält wiederkehrende Spieltermine: `beginn`, `takt` in Wochen, `bis` und unter `abende` nur die Abende, die anders sind. Zu den Spielern reisen daraus fertige Termine, abgesagte unter `ausgefallen`.
 
 ## Regelwerk (0.6.1)
 
@@ -1593,6 +1613,14 @@ Die `.dat`-Dateien sind mit einem festen Schlüssel der App verschlossen. Das ve
 - Beim Server heißt ein Spiel `<Arbeitsbereich>-hoeher`, `-raten-leicht`, `-raten-mittel`, `-raten-schwer` oder `-zeitstrahl`. Die Ergebnisse sind verschlossen, lesen kann er sie nicht.
 - Der Schalter `raetsel` von Kaiserle gilt auch hier.
 
+Dazu kam in 0.6.25:
+
+- `tagesspiele.dat` im Arbeitsbereich, nur bei der Spielleitung: je Tag die Strecke des Wiki-Wettlaufs (Start und Ziel), die fünf Karten von Jahr schätzen und das Rätsel der Vierergruppen, dazu Ersatz, Belege und was schon dran war. Eine beschädigte wird nie überschrieben, dann fehlen nur diese drei Spiele. Zwei Geräte vereinen sie je Tag.
+- `spiele.dat` bekommt das Feld `mehr`: dieselben Tage ab heute ohne Belege, dazu alle offenen Verweise zwischen Artikeln für den Wettlauf. Apps mit 0.6.24 überlesen es.
+- `.app/spiele/stand/<Konto>.json` und die Ranglisten führen die neuen Spiele unter `neue`, nicht zwischen den alten. Nur so lesen Apps mit 0.6.24 die Dateien weiter.
+- Beim Server heißen die Spiele `<Arbeitsbereich>-wettlauf`, `-jahr` und `-vierer`.
+- Eine Rätseldatei zum Einlesen ist JSON mit `"formatversion": 1` und `"spiel"`: `jahr_schaetzen` oder `vierergruppen`, dazu `tage` (je `tag` und `karten` oder `gruppen`) und `ersatz`. Eine Karte hat `id`, `text`, `jahr` (vor der Gründung negativ), `artikel`, `art` und `zitat`; eine Gruppe `stufe`, `name` und vier `mitglieder` mit `artikel`, `titel`, `zitat` und wenn nötig `beleg_artikel`. Ein Zitat steht wörtlich im Text oder ist eine Zeile des Steckbriefs (`- Name: Wert`), beides in der Fassung für alle.
+
 ## KI-Verwaltung (0.5.0)
 
 ```
@@ -1600,6 +1628,7 @@ ki-verwaltung/
   profile/<id>.json                    eigene Profile und geänderte Standardprofile
   profile/bilder/<Kennung>.<Endung>    Porträts und Hintergründe
   vorlagen/<Kennung>.json              gespeicherte eigene Aufträge
+  gespraech/                           die Gesprächsfiguren der Kampagnen, siehe unten
   bereiche/<Kennung des Arbeitsbereichs>/
     auftraege/<Kennung>.json           eine Akte je Auftrag
     protokoll/<Kennung>.json           ein Eintrag je Annahme
@@ -1607,6 +1636,22 @@ ki-verwaltung/
     bildangaben.json                   Beschreibungen und Schlagworte der Bilder
     bildangaben-beschaedigt-<Kennung>.txt  beiseitegelegt, die App liest sie nicht
 ```
+
+**Gesprächsfiguren** (`gespraech/`, 0.6.22, mehrere seit 0.6.25):
+
+```
+gespraech/
+  figur.json                        die Figur aus 0.6.22 bis 0.6.24
+  figuren/<Figur>.json              jede weitere
+  wahl.json                         je Kampagne ihre Figur, null heißt ausdrücklich keine
+  bilder/<Kennung>.png              je Lage ein Bild
+  blaetter/<Kampagne>.json          Blatt und Gespräch der ersten Figur
+  blaetter/<Kampagne>/<Figur>.json  das jeder weiteren
+```
+
+Steht eine Kampagne nicht in `wahl.json`, hat sie die erste Figur, wenn dort
+schon ein Blatt oder Gespräch liegt, sonst keine. Ein Wechsel löscht nichts.
+Apps bis 0.6.24 kennen nur `figur.json` und ihre Blätter.
 
 Seit Schritt 3 schreibt die App `auftraege/`, seit Schritt 4 auch
 `protokoll/`, seit Schritt 5 `entscheidungen/`, seit Schritt 6 `profile/`,

@@ -6,16 +6,21 @@
   import { bogenliste } from "../../lib/bogenliste.svelte";
   import { alsCode, aendere, lege, neuerPlatz, nimm, schalte, zeilen } from "../../lib/kampagne";
   import { kampagnen, type Kampagnenblatt } from "../../lib/kampagnen.svelte";
-  import { fehlertext, setzeKampagnenplatz, type Kampagnenplatz } from "../../lib/kern";
+  import { fehlertext, ladeWechselvorschau, setzeKampagnenplatz, type Kampagnenplatz, type Wertwechsel } from "../../lib/kern";
   import { reihe } from "../../lib/mappen";
   import { regelbuch as buch } from "../../lib/regelbuch.svelte";
   import { bogenseite } from "../../lib/seiten";
+  import { spielerwelt as welt } from "../../lib/spielerwelt.svelte";
+  import Siegel from "../welt/Siegel.svelte";
   import { holeZustand } from "../../lib/zustand.svelte";
+  import Fenster from "../bogen/Fenster.svelte";
+  import Werteliste from "../Werteliste.svelte";
   import Langtext from "../bogen/Langtext.svelte";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
   import Reihenknoepfe from "../Reihenknoepfe.svelte";
 
   let { blatt }: { blatt: Kampagnenblatt } = $props();
+  $effect(() => welt.oeffne());
   const z = holeZustand();
   const k = $derived(blatt.kampagne!);
   const plaetze = $derived(zeilen(k, "plaetze"));
@@ -29,13 +34,29 @@
   let fehler = $state<string | null>(null);
   let laeuft = $state(false);
 
-  async function setze(p: Kampagnenplatz, bogen: string | null) {
+  /** Sitzt er schon woanders oder ändern sich Werte, fragt die App vorher nach (0.6.26). */
+  let frage = $state.raw<{ platz: Kampagnenplatz; bogen: string; von: string; laeuft: boolean; werte: Wertwechsel[] } | null>(null);
+  async function trageEin(p: Kampagnenplatz, bogen: string) {
+    if (laeuft) return;
+    fehler = null;
+    try {
+      const v = await ladeWechselvorschau(k.id, bogen);
+      if (!v.von && !v.werte.length) return void setze(p, bogen);
+      frage = { platz: p, bogen, ...v };
+    } catch (e) {
+      fehler = fehlertext(e);
+    }
+  }
+  const ehemalige = $derived([...(k.ehemalige ?? [])].sort((a, b) => (b.bis ?? 0) - (a.bis ?? 0)));
+  const tag = (ms: number | undefined) => (ms ? new Date(ms).toLocaleDateString("de-DE", { dateStyle: "medium" }) : "unbekannt");
+  async function setze(p: Kampagnenplatz, bogen: string | null, wechsel = false) {
     if (laeuft) return;
     laeuft = true;
     fehler = null;
     const vorher = karte(p.bogen)?.name;
     try {
-      await setzeKampagnenplatz(k.id, p.id, bogen);
+      await setzeKampagnenplatz(k.id, p.id, bogen, wechsel);
+      frage = null;
       await kampagnen.lade();
       z.melde(bogen ? `„${karte(bogen)?.name || "Ohne Namen"}“ hat jetzt einen Platz.` : `Der Platz ist wieder frei. „${vorher || "Ohne Namen"}“ bleibt, wie er ist.`);
     } catch (e) {
@@ -75,7 +96,7 @@
       {@const wer = karte(p.bogen)}
       <li>
         <div class="kopf">
-          <strong>{p.bogen ? wer?.name || "Ohne Namen" : "Freier Charakter"}</strong>
+          <strong>{p.bogen ? wer?.name || "Ohne Namen" : "Freier Charakter"} {#if p.bogen}<Siegel bogen={p.bogen} />{/if}</strong>
           <span class="leise">{p.bogen ? bogenliste.besitzername(wer?.besitzer ?? "") : `Platz ${i + 1}`}</span>
           <Reihenknoepfe liste={plaetze.map((x) => x.id)} eintrag={p.id} name={`Platz ${i + 1}`} onvor={(v) => blatt.aendere((x) => ({ ...x, plaetze: reihe(zeilen(x, "plaetze"), p.id, v ?? null) }), "Platz verschoben")} />
         </div>
@@ -101,7 +122,7 @@
             <Knopf onclick={() => z.flaeche.zeige(bogenseite(p.bogen!))}>Bogen öffnen</Knopf>
             <Knopf disabled={laeuft} title="Der Charakter bleibt seinem Spieler erhalten" onclick={() => setze(p, null)}>Platz freigeben</Knopf>
           {:else}
-            {#if waehlbar.length}<Auswahl nebenbei beschriftung="Charakter eintragen" disabled={laeuft} moeglichkeiten={[{ wert: "", anzeige: "Auswählen …" }, ...waehlbar.map((x) => ({ wert: x.id, anzeige: `${x.name || "Ohne Namen"} (${bogenliste.besitzername(x.besitzer)})` }))]} bind:wert={() => "", (x) => void (x && setze(p, x))} />{/if}
+            {#if waehlbar.length}<Auswahl nebenbei beschriftung="Charakter eintragen" disabled={laeuft} moeglichkeiten={[{ wert: "", anzeige: "Auswählen …" }, ...waehlbar.map((x) => ({ wert: x.id, anzeige: `${x.name || "Ohne Namen"} (${bogenliste.besitzername(x.besitzer)})` }))]} bind:wert={() => "", (x) => void (x && trageEin(p, x))} />{/if}
             <Auswahl nebenbei beschriftung="Freihalten für" moeglichkeiten={[{ wert: "", anzeige: "Alle Eingeladenen" }, ...bogenliste.konten.map((s) => ({ wert: s.id, anzeige: s.name }))]} bind:wert={() => p.konto ?? "", (x) => void blatt.aendere((y) => aendere(y, "plaetze", p.id, { konto: x }), "Platz freigehalten")} />
             <Knopf art="still" onclick={() => blatt.aendere((x) => nimm(x, "plaetze", p.id), "Platz entfernt")}>Platz entfernen</Knopf>
           {/if}
@@ -110,6 +131,30 @@
     {:else}<li class="leise">Noch keine Plätze. Leg für jeden Mitspieler einen an.</li>{/each}
   </ul>
 </section>
+
+{#if ehemalige.length}
+  <section aria-labelledby="ehemalige">
+    <h3 id="ehemalige">Frühere Mitspieler</h3>
+    <p class="leise">Sie lesen weiter, was sie an ihrem letzten Tag sehen durften, aber nichts, was danach dazukam. Nimmst du einen heraus, sieht er die Kampagne nicht mehr, und sie fehlt in seinem Lebenslauf.</p>
+    <ul>
+      {#each ehemalige as e (e.id)}
+        <li><div class="kopf"><strong>{karte(e.bogen)?.name || e.name || "Ohne Namen"}</strong><span class="leise">{bogenliste.besitzername(e.konto ?? "")}</span></div>
+          <div class="zeile"><span>{e.von ? `${tag(e.von)} bis ${tag(e.bis)}` : `bis ${tag(e.bis)}`}</span><Knopf art="still" aria-label={`${e.name || "Ohne Namen"} herausnehmen`} onclick={() => blatt.aendere((x) => ({ ...x, ehemalige: (x.ehemalige ?? []).filter((y) => y.id !== e.id) }), "Früheren Mitspieler herausgenommen")}>Herausnehmen</Knopf></div></li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
+{#if frage}
+  {@const name = karte(frage.bogen)?.name || "Ohne Namen"}
+  <Fenster titel={frage.von ? `„${name}“ umsetzen?` : `„${name}“ eintragen?`} onschliessen={() => (frage = null)}>
+    {#if frage.von}
+      <p><strong>{name}</strong> {frage.laeuft ? `spielt gerade in „${frage.von}“, und diese Kampagne läuft noch` : `hat noch seinen Platz in der beendeten Kampagne „${frage.von}“`}. Er verliert dort seinen Platz. In der alten Kampagne und an seinem Bogen wird nichts gelöscht, und sein Spieler kann dort weiter lesen, was er heute sieht.</p>
+    {/if}
+    {#if frage.werte.length}<p>Weil hier andere Regeln gelten, ändern sich diese Werte:</p><Werteliste werte={frage.werte} />{:else}<p>An seinen Werten ändert sich nichts.</p>{/if}
+    {#snippet fuss()}<Knopf art="haupt" disabled={laeuft} onclick={() => frage && setze(frage.platz, frage.bogen, true)}>{frage?.von ? "Umsetzen" : "Eintragen"}</Knopf><Knopf art="still" onclick={() => (frage = null)}>Abbrechen</Knopf>{/snippet}
+  </Fenster>
+{/if}
 
 <style>
   section {

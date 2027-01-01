@@ -17,7 +17,7 @@
   import { kampagnen } from "../lib/kampagnen.svelte";
   import { neues } from "../lib/neues.svelte";
   import { kurzTag, teile } from "../lib/spieltermine";
-  import { spielerwelt as welten } from "../lib/spielerwelt.svelte";
+  import { LEITUNG, spielerwelt as welten } from "../lib/spielerwelt.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -42,8 +42,9 @@
   });
   /** Wie viel dort seit dem letzten Besuch dazukam, nur bei Spielern (0.6.23). */
   const neuIn = (id: string) => { const s = kampagnen.stand?.sichten.find((x) => x.id === id); return s ? neues.in(s).length : 0; };
-  /** Die eigenen Charaktere, die in dieser Kampagne sitzen. */
-  const dort = (id: string) => (z.darfRegeln ? [] : lesbar.filter((k) => k.kampagnen?.some((x) => x.startsWith(`${id}/`)) && kampagnen.stand?.sichten.some((s) => s.id === id && s.plaetze.some((p) => p.mein))));
+  /** Wer in dieser Kampagne sitzt: bei Spielern die eigenen, bei der Spielleitung jeder mit Platz (0.6.26). */
+  const sitzen = (id: string) => (kampagnen.stand?.kampagnen.find((k) => k.id === id)?.plaetze ?? []).flatMap((p) => (alle.karten ?? []).filter((k) => !k.problem && k.id === p.bogen));
+  const dort = (id: string) => (z.darfRegeln ? sitzen(id) : lesbar.filter((k) => k.kampagnen?.some((x) => x.startsWith(`${id}/`)) && kampagnen.stand?.sichten.some((s) => s.id === id && s.plaetze.some((p) => p.mein))));
   /** Die Blogs einer Kampagne, in denen etwas steht, dazu immer der eigene (0.6.9). */
   const blogs = (id: string) => {
     const s = kampagnen.stand?.sichten.find((x) => x.id === id);
@@ -59,7 +60,11 @@
   const heisst = (k: (typeof lesbar)[number]) => leistenname(k, buch.finde, z.darfRegeln ? alle.besitzername(k.besitzer) : "");
   const namenlos = $derived(lesbar.some((k) => !k.name.trim()));
   $effect(() => (namenlos ? buch.oeffne() : undefined));
-  const inLeiste = $derived(lesbar.filter((k) => !wie.versteckt.includes(k.id)));
+  /** Die Spielleitung sieht oben nur, was einen Stern hat (0.6.26). Spieler blenden wie bisher aus. */
+  const inLeiste = $derived(lesbar.filter((k) => (z.darfRegeln ? z.bogensterne.includes(k.id) : !wie.versteckt.includes(k.id))));
+  /** Bei der Spielleitung nur die Ordner des offenen Bogens, sonst wird die Leiste zu lang. */
+  const ordnerIn = (id: string) => (z.darfRegeln && offen !== id ? [] : (bogenordner.ordner[id] ?? []));
+  const klappt = (id: string) => setzeBogenansicht({ kampagnenauf: wie.kampagnenauf.includes(id) ? wie.kampagnenauf.filter((x) => x !== id) : [...wie.kampagnenauf, id] });
   const verstecke = (id: string) => setzeBogenansicht({ versteckt: [...wie.versteckt, id] });
   function zeigeListe(id: string) {
     buch.suche = "";
@@ -82,7 +87,7 @@
       {#each inLeiste as k (k.id)}
         <li>
           <button type="button" class="klein" aria-current={offen === k.id ? "page" : undefined} title={heisst(k)} onclick={() => z.flaeche.zeige(bogenseite(k.id))}><span class="name">{heisst(k)}</span></button>
-          <button type="button" class="weg" aria-label={`${heisst(k)} in der Leiste ausblenden`} title="Hier ausblenden. Zurück geht es unter „Charaktere“." onclick={() => verstecke(k.id)}>×</button>
+          {#if !z.darfRegeln}<button type="button" class="weg" aria-label={`${heisst(k)} in der Leiste ausblenden`} title="Hier ausblenden. Zurück geht es unter „Charaktere“." onclick={() => verstecke(k.id)}>×</button>{/if}
         </li>
         {#if offen === k.id}
           {#each bogenordner.ordner[k.id] ?? [] as m (m.id)}
@@ -90,16 +95,20 @@
           {/each}
         {/if}
       {/each}
-      {#if lesbar.length > inLeiste.length}<li><button type="button" class="klein leise" onclick={() => z.flaeche.zeige(CHARAKTERE)}><span class="name">{lesbar.length - inLeiste.length} ausgeblendet</span></button></li>{/if}
+      {#if z.darfRegeln}{#if !inLeiste.length}<li class="satz">Hier steht, was einen Stern hat. Sterne setzt du unter „Charaktere“, auf der Karte des Bogens.</li>{/if}
+      {:else if lesbar.length > inLeiste.length}<li><button type="button" class="klein leise" onclick={() => z.flaeche.zeige(CHARAKTERE)}><span class="name">{lesbar.length - inLeiste.length} ausgeblendet</span></button></li>{/if}
     </ul>
   {/if}
-  {#if welten.stand?.spieler?.length}
+  {#if welten.stand?.spieler?.length || welten.stand?.leitung}
     <button type="button" aria-current={hier === SPIELER || (weltseite && weltseite.art !== "fest" && weltseite.id !== ich?.konto) ? "page" : undefined} onclick={() => z.flaeche.zeige(SPIELER)}><span class="zeichen"><Zeichen name="person" /></span><span class="name">Spieler</span></button>
     <ul class="charaktere">
-      {#if ich}
+      {#if ich?.konto === LEITUNG}
+        <li><button type="button" class="klein" aria-current={weltseite?.art === "profil" && weltseite.id === LEITUNG ? "page" : undefined} onclick={() => z.flaeche.zeige(profilseite(LEITUNG))}><span class="name">Mein Profil</span></button></li>
+      {:else if ich}
         <li><button type="button" class="klein" aria-current={weltseite?.art === "profil" && weltseite.id === ich.konto ? "page" : undefined} onclick={() => z.flaeche.zeige(profilseite(ich.konto))}><span class="name">Mein Profil</span></button></li>
         <li><button type="button" class="klein" aria-current={(weltseite?.art === "friedhof" || weltseite?.art === "gedenken") && weltseite.id === ich.konto ? "page" : undefined} onclick={() => z.flaeche.zeige(friedhofseite(ich.konto))}><span class="name">Mein Friedhof</span></button></li>
-      {:else if z.darfRegeln}
+      {/if}
+      {#if z.darfRegeln}
         <li><button type="button" class="klein" aria-current={hier === AKTEN ? "page" : undefined} onclick={() => z.flaeche.zeige(AKTEN)}><span class="name">Akten</span></button></li>
       {/if}
     </ul>
@@ -110,18 +119,22 @@
       {#each dieKampagnen as k (k.id)}
         {@const zeichen = kampagnen.datei(k.id, k.aussehen?.zeichen)}
         {@const neu = neuIn(k.id)}
-        <li><button type="button" class="klein" aria-current={leseKampagnenseite(hier) === k.id ? "page" : undefined} title={k.name || undefined} onclick={() => z.flaeche.zeige(kampagnenseite(k.id))}>{#if zeichen}<img src={zeichen} alt="" />{/if}<span class="name">{k.name || "Ohne Namen"}</span>{#if neu}<span class="zusatz" title="Neues in dieser Kampagne">{neu} neu</span>{/if}</button></li>
-        {#each dort(k.id) as c (c.id)}
-          <li class="unterordner"><button type="button" class="klein" title={heisst(c)} onclick={() => z.flaeche.zeige(bogenseite(c.id))}><span class="zeichen"><Zeichen name="person" /></span><span class="name">{heisst(c)}</span></button></li>
-          {#each bogenordner.ordner[c.id] ?? [] as m (m.id)}
+        {@const sitzend = dort(k.id)}
+        {@const b = blogs(k.id)}
+        {@const auf = !z.darfRegeln || wie.kampagnenauf.includes(k.id)}
+        <li><button type="button" class="klein" aria-current={leseKampagnenseite(hier) === k.id ? "page" : undefined} title={k.name || undefined} onclick={() => z.flaeche.zeige(kampagnenseite(k.id))}>{#if zeichen}<img src={zeichen} alt="" />{/if}<span class="name">{k.name || "Ohne Namen"}</span>{#if neu}<span class="zusatz" title="Neues in dieser Kampagne">{neu} neu</span>{/if}{#if z.darfRegeln && sitzend.length}<span class="zusatz" title={sitzend.length === 1 ? "Ein Charakter" : `${sitzend.length} Charaktere`}>{sitzend.length}</span>{/if}</button>{#if z.darfRegeln && (sitzend.length || b.length)}<button type="button" class="klappe" aria-expanded={auf} aria-label={`${k.name || "Ohne Namen"}: Charaktere und Blogs`} title={auf ? "Einklappen" : "Ausklappen"} onclick={() => klappt(k.id)}><span class="pfeil" class:zu={!auf}><Zeichen name="rechts" /></span></button>{/if}</li>
+        {#if auf}
+        {#each sitzend as c (c.id)}
+          <li class="unterordner"><button type="button" class="klein" aria-current={z.darfRegeln && offen === c.id ? "page" : undefined} title={heisst(c)} onclick={() => z.flaeche.zeige(bogenseite(c.id))}><span class="zeichen"><Zeichen name="person" /></span><span class="name">{heisst(c)}</span>{#if c.zustand === "gefallen"}<span class="zusatz">gefallen</span>{/if}</button></li>
+          {#each ordnerIn(c.id) as m (m.id)}
             <li class="unterordner tiefer"><button type="button" class="klein" onclick={() => { bogenordner.zeige(c.id, m.id); z.flaeche.zeige(bogenseite(c.id)); }}><span class="zeichen"><Zeichen name="ordner" /></span><span class="name">{m.titel}</span>{#if m.neu}<span class="zusatz">neu</span>{:else if m.zahl}<span class="zusatz">{m.zahl}</span>{/if}</button></li>
           {/each}
         {/each}
-        {@const b = blogs(k.id)}
         {#if b.length}
-          {@const auf = blogsAuf[k.id] ?? imBlog?.kampagne === k.id}
-          <li class="unterordner"><button type="button" class="klein" aria-expanded={auf} onclick={() => (blogsAuf[k.id] = !auf)}><span class="zeichen"><Zeichen name="sprechblase" /></span><span class="name">Blogs</span><span class="zusatz">{b.length}</span></button></li>
-          {#if auf}{#each b as x (x.id)}<li class="unterordner tiefer"><button type="button" class="klein" title={x.name || undefined} aria-current={imBlog?.kampagne === k.id && imBlog.id === x.id ? "page" : undefined} onclick={() => z.flaeche.zeige(blogseite(k.id, x.id))}><span class="name">{x.name || "Ohne Namen"}</span></button></li>{/each}{/if}
+          {@const blogauf = blogsAuf[k.id] ?? imBlog?.kampagne === k.id}
+          <li class="unterordner"><button type="button" class="klein" aria-expanded={blogauf} onclick={() => (blogsAuf[k.id] = !blogauf)}><span class="zeichen"><Zeichen name="sprechblase" /></span><span class="name">Blogs</span><span class="zusatz">{b.length}</span></button></li>
+          {#if blogauf}{#each b as x (x.id)}<li class="unterordner tiefer"><button type="button" class="klein" title={x.name || undefined} aria-current={imBlog?.kampagne === k.id && imBlog.id === x.id ? "page" : undefined} onclick={() => z.flaeche.zeige(blogseite(k.id, x.id))}><span class="name">{x.name || "Ohne Namen"}</span></button></li>{/each}{/if}
+        {/if}
         {/if}
       {/each}
     </ul>
@@ -217,6 +230,7 @@
     padding-left: var(--abstand-5);
   }
   .ordner .klappe,
+  .charaktere .klappe,
   .charaktere .weg {
     flex: none;
     justify-content: center;
@@ -230,6 +244,11 @@
   }
   .pfeil.zu {
     transform: none;
+  }
+  .satz {
+    padding: var(--abstand-1) var(--abstand-3);
+    color: var(--text-leise);
+    font-size: var(--text-klein);
   }
   .weg {
     color: var(--text-leise);

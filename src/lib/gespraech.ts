@@ -1,6 +1,6 @@
-// Das Gespräch mit der eigenen Figur (0.6.22): welches Gesicht sie macht und
+// Das Gespräch mit der Figur einer Kampagne (0.6.22, 0.6.25): welches Gesicht sie macht und
 // was sie dazu sagt. Den Rest rechnet der Kern.
-import type { Kiaustausch, Kigespraechsfigur } from "./kern";
+import type { Kiaustausch, Kifigurwahl, Kigespraechsfigur } from "./kern";
 import { grusslage } from "./kifigur";
 
 /** Ihr Bild zu einer Lage, sonst das Grundbild. */
@@ -31,4 +31,11 @@ export function spruchZu(f: Pick<Kigespraechsfigur, "sprueche">, lage: string, z
   const alle = f.sprueche[lage] ?? [];
   const da = alle.length > 1 ? alle.filter((s) => s !== zuletzt) : alle;
   return da[Math.floor(zufall() * da.length)] ?? "";
+}
+
+/** Was vor dem Löschen einer Figur dasteht. Die betroffenen Kampagnen stehen immer dabei. */
+export function loeschfrage(f: Pick<Kifigurwahl, "name" | "kampagnen">): string {
+  const ende = "Das lässt sich nicht zurückholen.";
+  if (!f.kampagnen.length) return `„${f.name}“ löschen? Die Figur wird in keiner Kampagne verwendet. ${ende}`;
+  return `„${f.name}“ löschen? Betroffen: ${f.kampagnen.join(", ")}. Dort verschwinden auch das Kampagnenblatt und alle Gespräche mit dieser Figur. ${ende}`;
 }

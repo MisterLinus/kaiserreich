@@ -62,7 +62,7 @@ describe("Kampagnen bei der Spielleitung", () => {
     await fireEvent.click(knopf("Platz anlegen"));
     await waitFor(() => expect(zuletzt().plaetze).toHaveLength(3));
     await fireEvent.click(knopf("Platz freigeben"));
-    await waitFor(() => expect(kern.setzeKampagnenplatz).toHaveBeenCalledWith("waben01", "p1", null));
+    await waitFor(() => expect(kern.setzeKampagnenplatz).toHaveBeenCalledWith("waben01", "p1", null, false));
     screen.getByText(/KAMPAGNE-waben01/);
   });
 

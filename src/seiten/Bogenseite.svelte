@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import Anordnung from "../ansichten/bogen/Anordnung.svelte";
   import Formeln from "../ansichten/bogen/Formeln.svelte";
+  import Tageswurf from "../ansichten/bogen/Tageswurf.svelte";
   import Aufstiegsfenster from "../ansichten/bogen/Aufstiegsfenster.svelte";
   import Bildnis from "../ansichten/bogen/Bildnis.svelte";
   import Bogenblock from "../ansichten/bogen/Bogenblock.svelte";
@@ -14,6 +15,8 @@
   import GeuebteWaffen from "../ansichten/bogen/GeuebteWaffen.svelte";
   import Herkunftsfenster from "../ansichten/bogen/Herkunftsfenster.svelte";
   import Inventar from "../ansichten/bogen/Inventar.svelte";
+  import Anhaenge from "../ansichten/bogen/Anhaenge.svelte";
+  import Lebenslauf from "../ansichten/bogen/Lebenslauf.svelte";
   import Kachelinhalt from "../ansichten/bogen/kacheln/Kachelinhalt.svelte";
   import Kachelwahl from "../ansichten/bogen/kacheln/Kachelwahl.svelte";
   import Kampfansicht from "../ansichten/bogen/Kampfansicht.svelte";
@@ -50,6 +53,7 @@
   import { kampagnen } from "../lib/kampagnen.svelte";
   import { istWerkzeug, werkzeugeVon } from "../lib/werkzeugkacheln";
   import Excelabgleich from "../ansichten/bogen/Excelabgleich.svelte";
+  import Druckfenster from "../ansichten/bogen/Druckfenster.svelte";
   import Standfenster from "../ansichten/bogen/Standfenster.svelte";
   import { ausgeschaltete } from "../lib/aufnull";
   import AufNull from "../ansichten/bogen/AufNull.svelte";
@@ -63,7 +67,7 @@
   $effect(() => buch.oeffne());
   $effect(() => blatt.oeffne());
 
-  type Block = "proben" | "kampf" | "zauber" | "inventar" | "eigenschaften" | "besonderheiten" | "ordner" | "verlauf" | "kacheln";
+  type Block = "proben" | "kampf" | "zauber" | "inventar" | "eigenschaften" | "besonderheiten" | "ordner" | "lebenslauf" | "verlauf" | "kacheln";
   const REITER: { id: string; titel: string; bloecke: Block[] }[] = [
     { id: "proben", titel: "Proben", bloecke: ["proben"] },
     { id: "kampf", titel: "Kampf", bloecke: ["kampf"] },
@@ -72,16 +76,18 @@
     { id: "hintergrund", titel: "Eigenschaften und Skills", bloecke: ["eigenschaften", ...(untrack(() => z.darfRegeln) ? (["verlauf"] as const) : [])] },
     { id: "besonderheiten", titel: "Besonderheiten", bloecke: ["besonderheiten"] },
     { id: "kacheln", titel: "Kacheln und Begleiter", bloecke: ["kacheln"] },
+    { id: "lebenslauf", titel: "Lebenslauf", bloecke: ["lebenslauf"] },
   ];
-  const ALLES: Block[] = ["proben", "kampf", "zauber", "inventar", "eigenschaften", "besonderheiten", "ordner"];
+  const ALLES: Block[] = ["proben", "kampf", "zauber", "inventar", "eigenschaften", "besonderheiten", "ordner", "lebenslauf"];
   const b = $derived(blatt.bogen);
   const r = $derived(blatt.rechnung);
   /** Der Bogen steht so, wie es an ihm selbst festgelegt ist, oder wird gerade angepasst. */
   let richtet = $state(false);
   let standOffen = $state(false);
+  let druckt = $state(false);
   let sucht = $state(false);
   let benennt = $state<{ id: string; titel: string } | null>(null);
-  const TITEL: Record<Block, string> = { proben: "Proben", kampf: "Kampf", zauber: "Zauber und eigene Kampfkünste", inventar: "Inventar", eigenschaften: "Eigenschaften und Skills", besonderheiten: "Besonderheiten", ordner: "Ordner und Notizen", verlauf: "Verlauf", kacheln: "Kacheln und Begleiter" };
+  const TITEL: Record<Block, string> = { proben: "Proben", kampf: "Kampf", zauber: "Zauber und eigene Kampfkünste", inventar: "Inventar", eigenschaften: "Eigenschaften und Skills", besonderheiten: "Besonderheiten", ordner: "Ordner und Notizen", lebenslauf: "Lebenslauf", verlauf: "Verlauf", kacheln: "Kacheln und Begleiter" };
   // Der Pfeil in der Leiste geht auch von Reiter zu Reiter zurück (0.6.19).
   const innen = innenort(untrack(() => z.flaeche));
   const anfang = untrack(() => (bogenordner.ruf.id === id ? "ordner" : "proben"));
@@ -107,7 +113,7 @@
   const alles = $derived<Block[]>(kachelliste.length ? [...ALLES, "kacheln"] : ALLES);
   const bloecke = $derived(wie.ansicht !== "reiter" ? alles : (REITER.find((x) => x.id === reiter) ?? REITER[0]).bloecke);
   // Wie früher stehen Zauber, Inventar und Ordner neben allem anderen.
-  const gruppen = $derived<Block[][]>(wie.ansicht === "frueher" ? [["proben", "kampf", "eigenschaften", "besonderheiten", ...(kachelliste.length ? (["kacheln"] as const) : [])], ["zauber", "inventar", "ordner"]] : [bloecke]);
+  const gruppen = $derived<Block[][]>(wie.ansicht === "frueher" ? [["proben", "kampf", "eigenschaften", "besonderheiten", "lebenslauf", ...(kachelliste.length ? (["kacheln"] as const) : [])], ["zauber", "inventar", "ordner"]] : [bloecke]);
   function reitertaste(e: KeyboardEvent) {
     const n = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!n) return;
@@ -237,6 +243,9 @@
     <Formeln {blatt} />
   {:else if block === "ordner"}
     <Mappenblock {blatt} />
+    <Anhaenge {blatt} />
+  {:else if block === "lebenslauf"}
+    <Lebenslauf {blatt} />
   {:else if block === "verlauf"}
     <p class="leise">Wer wann was geändert hat. Das siehst nur du als Spielleitung.</p>
     <Verlaufsblock bogen={b!} />
@@ -256,7 +265,7 @@
 <!-- Ein Baustein der eigenen Anordnung (0.6.7), nach seiner Kennung. -->
 {#snippet baustein(k: string)}
   {#if k === "vorrat"}<Bogenblock titel="Vorräte">{@render vorratsblock(vorratsplatz?.hochkant)}</Bogenblock>
-  {:else if k === "grundwerte"}<Bogenblock titel="Grundwerte"><Werteblock form="plakette" werte={grundwerte} bogen={b!} onwahl={(w) => (gezeigt = w.id)} /></Bogenblock>
+  {:else if k === "grundwerte"}<Bogenblock titel="Grundwerte"><Werteblock form="plakette" werte={grundwerte} bogen={b!} onwahl={(w) => (gezeigt = w.id)} /><Tageswurf {blatt} /></Bogenblock>
   {:else if k === "kampfwerte"}<Bogenblock titel="Kampfwerte">{@render kampfwerte()}</Bogenblock>
   {:else if k === "zusatz"}<Bogenblock titel="Zusatzwerte">{@render zusatz()}</Bogenblock>
   {:else if k === "schutz"}<Schutzblock {blatt} />
@@ -288,12 +297,14 @@
         {#if z.darfRegeln}<Knopf title="Beginnt den Charakter von vorn, sein Besitz bleibt" onclick={() => (fensterart = "aufnull")}>Auf Null</Knopf>{/if}
         {#if z.darfRegeln && b.art === "charakter"}<Knopf title="Gefallen, im Ruhestand, oder den Bogen festhalten, wie er jetzt ist" onclick={() => (standOffen = true)}>{b.zustand === "gefallen" ? "Gefallen" : b.zustand === "ruhestand" ? "Im Ruhestand" : "Stand"}</Knopf>{/if}
         {#if eigener?.ziel}<Knopf title={`Der Wikiartikel über ${b.name}`} onclick={() => seitenblick.zeige(eigener!.ziel!)}>Im Wiki</Knopf>{/if}
+        <Knopf title="Eine helle Fassung für A4, zum Ausdrucken oder Weitergeben" onclick={() => (druckt = true)}>Als PDF speichern …</Knopf>
         <Darstellung {blatt} />
         <Knopf aria-pressed={richtet} title="Bausteine verschieben, ausblenden und Kacheln hinzufügen" onclick={() => (richtet = !richtet)}>{richtet ? "Fertig angepasst" : "Anpassen"}</Knopf>
         <Knopf art="still" onclick={() => blatt.aendere((x) => ({ ...x, art: x.art === "baukasten" ? "charakter" : "baukasten" }), "Ablage geändert")}>{b.art === "baukasten" ? "Zu den Charakteren" : "In den Baukasten"}</Knopf>
       </div>
     </header>
 
+    {#if druckt}<Druckfenster stand={{ bogen: b, rechnung: r, kampf: blatt.offen.kampf, finde: buch.finde }} bild={blatt.bild} onschliessen={() => (druckt = false)} />{/if}
     {#if standOffen}<Standfenster bogen={b} artikel={eigener?.ziel ?? ""} onschliessen={() => (standOffen = false)} />{/if}
     {#if ersetzt.length}
       <Hinweis art="warnung" ruhig>

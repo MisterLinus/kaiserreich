@@ -2,13 +2,14 @@
   // Alle Spieler (0.6.13). Jeder kommt von hier zu Profil und Friedhof. Die
   // Spielleitung sieht zusätzlich Zahlen, Bögen und den Aktionsverlauf.
   import Freigaben from "../ansichten/welt/Freigaben.svelte";
-  import Figur from "../ansichten/welt/Figur.svelte";
+  import Siegel from "../ansichten/welt/Siegel.svelte";
+  import Profilbild from "../ansichten/welt/Profilbild.svelte";
   import Hinweis from "../design/Hinweis.svelte";
   import Knopf from "../design/Knopf.svelte";
   import { bogenliste as alle } from "../lib/bogenliste.svelte";
   import { fehlertext, ladeSpieleruebersicht, type Spieleruebersicht } from "../lib/kern";
   import { AKTEN, bogenseite, friedhofseite, profilseite } from "../lib/seiten";
-  import { spielerwelt as welt } from "../lib/spielerwelt.svelte";
+  import { LEITUNG, spielerwelt as welt } from "../lib/spielerwelt.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import { untrack } from "svelte";
 
@@ -30,6 +31,12 @@
       if (offen === konto) fehler = fehlertext(e);
     }
   }
+  /** Die Spielleitung steht für sich, und nur wenn sie ihr Profil eingerichtet hat (0.6.27). */
+  const leitung = $derived.by(() => {
+    const l = welt.stand?.leitung;
+    const p = l?.profil;
+    return l && p && (p.bild || p.bilddatei || p.banner || p.seitenbild || p.zitat || p.notiz || p.angepinnt.length || p.besondere.length) ? l : null;
+  });
   const TAT: Record<string, string> = { bogen: "Bogen geändert", aufstieg: "Aufgestiegen", buch: "Im Buch geschrieben", blog: "Im Blog geschrieben", platz: "Platz in einer Kampagne", blume: "Blume am Grab", profil: "Profil geändert", angelegt: "Charakter angelegt" };
   const wann = (ms: number) => new Date(ms).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
   const zeit = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)} min`);
@@ -51,11 +58,20 @@
     </section>
   {/if}
   <ul>
+    {#if leitung}
+      <li>
+        <div class="zeile">
+          <Profilbild s={leitung} groesse={72} />
+          <span class="name"><strong>{leitung.name}</strong>{#if leitung.name !== "Spielleitung"}<small>Spielleitung</small>{/if}</span>
+          <Knopf onclick={() => z.flaeche.zeige(profilseite(LEITUNG))}>Profil</Knopf>
+        </div>
+      </li>
+    {/if}
     {#each welt.stand?.spieler ?? [] as s (s.konto)}
       <li>
         <div class="zeile">
-          <span class="bild"><Figur rund wer={s.profil.bildwer ?? ""} name={s.name} bild={s.profil.bilddatei} artikel={s.profil.bild} /></span>
-          <span class="name"><strong>{s.name}</strong><small>{s.lebende.length} lebend, {s.graeber.length} gefallen{s.ohne_konto ? ", ohne Konto, nur du siehst es" : ""}</small></span>
+          <Profilbild {s} groesse={72} />
+          <span class="name"><strong>{s.name} <Siegel konto={s.konto} /></strong><small>{s.lebende.length} lebend, {s.graeber.length} gefallen{s.ohne_konto ? ", ohne Konto, nur du siehst es" : ""}</small></span>
           {#if !s.ohne_konto}<Knopf onclick={() => z.flaeche.zeige(profilseite(s.konto))}>Profil</Knopf>{/if}
           <Knopf onclick={() => z.flaeche.zeige(friedhofseite(s.konto))}>Friedhof</Knopf>
           {#if z.darfRegeln && !s.ohne_konto}<Knopf art="still" aria-expanded={offen === s.konto} onclick={() => klappe(s.konto)}>{offen === s.konto ? "Zuklappen" : "Was war los?"}</Knopf>{/if}
@@ -115,8 +131,9 @@
     display: grid;
     gap: var(--abstand-2);
   }
+  /* Genug Luft für Rahmen, die über das Bild hinausstehen. */
   ul > li {
-    padding: var(--abstand-2);
+    padding: var(--abstand-4);
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
   }
@@ -134,9 +151,8 @@
   .tab[aria-selected="true"] {
     border-bottom-color: var(--akzent-text);
   }
-  .bild {
-    width: 3rem;
-    height: 3rem;
+  li > .zeile {
+    gap: var(--abstand-2) var(--abstand-4);
   }
   .name {
     flex: 1;

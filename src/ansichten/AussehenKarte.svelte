@@ -5,8 +5,9 @@
   import Karte from "../design/Karte.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Schalter from "../design/Schalter.svelte";
+  import { aussehenfrei } from "../lib/aussehenfrei.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
-  import { designwahl, GROESSEN as STUFEN, kompaktgrad, mitDesign, TIEFENWALD, wendeAussehenAn, type Designwahl } from "../design/aussehen";
+  import { designwahl, GROESSEN as STUFEN, kompaktgrad, mitDesign, TIEFENWALD, wendeAussehenAn } from "../design/aussehen";
   import {
     fehlertext,
     fuegeSchriftHinzu,
@@ -25,7 +26,8 @@
     stand = $bindable(),
     mitSeitenleiste = true,
     mitBogen = false,
-  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; mitSeitenleiste?: boolean; /** Wer Pen & Paper sieht, erfährt hier, wo dessen Größe steht (0.6.18). */ mitBogen?: boolean } = $props();
+    mitDesignwahl = true,
+  }: { start: AussehenAntwort; stand?: AussehenAntwort | null; mitSeitenleiste?: boolean; /** Wer Pen & Paper sieht, erfährt hier, wo dessen Größe steht (0.6.18). */ mitBogen?: boolean; /** In den Einstellungen stehen die Designs in einer eigenen Karte (0.6.27). */ mitDesignwahl?: boolean } = $props();
 
   // Eigene Schrift und Hintergrundbild legen Dateien im Datenordner ab; das
   // darf nur die Spielleitung (Schritt 15: Spieler sehen die Karte jetzt auch).
@@ -52,12 +54,7 @@
   });
 
   const STANDARDFARBE = "#6b5a45";
-  const DESIGNS: { wert: Designwahl; anzeige: string }[] = [
-    { wert: "system", anzeige: "Wie Windows" },
-    { wert: "dunkel", anzeige: "Dunkel" },
-    { wert: "hell", anzeige: "Hell" },
-    { wert: TIEFENWALD, anzeige: "Tiefenwald" },
-  ];
+  $effect(() => void (mitDesignwahl && aussehenfrei.lade()));
   const SCHRIFTEN: { wert: string; anzeige: string }[] = [
     { wert: "standard", anzeige: "Standard (Segoe UI)" },
     { wert: "serife", anzeige: "Mit Serifen (Georgia)" },
@@ -153,7 +150,7 @@
 
 <Karte titel="Farben und Schrift">
   <div class="reihe">
-    <Auswahl beschriftung="Design" bind:wert={() => designwahl(aussehen), (w) => (aussehen = { ...aussehen, ...mitDesign(w) })} moeglichkeiten={DESIGNS} onchange={speichere} />
+    {#if mitDesignwahl}<Auswahl beschriftung="Design" bind:wert={() => designwahl(aussehen), (w) => (aussehen = { ...aussehen, ...mitDesign(w) })} moeglichkeiten={aussehenfrei.designs} onchange={speichere} />{/if}
     {#if designwahl(aussehen) === TIEFENWALD}<p class="leise">Dunkles Grün unter alten Bäumen, immer dunkel. Eine eigene Fensterfarbe ruht solange. Kampagnen mit eigenem Aussehen und Bögen mit eigenem Stil sehen aus wie sonst.</p>{/if}
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />

@@ -3,11 +3,12 @@
   import Auswahl from "../design/Auswahl.svelte";
   import Karte from "../design/Karte.svelte";
   import Hinweis from "../design/Hinweis.svelte";
+  import Kachelwahl from "../design/Kachelwahl.svelte";
   import Knopf from "../design/Knopf.svelte";
   import Regler from "../design/Regler.svelte";
   import Schalter from "../design/Schalter.svelte";
-  import { fehlertext, wuenscheLang, type Menueeinstellung, type Menuehintergrund, type Videofassung } from "../lib/kern";
-  import { hintergrundname, zeigtLang } from "../lib/menue";
+  import { fehlertext, wuenscheLang, type Menueeinstellung, type Menuehintergrund } from "../lib/kern";
+  import { hintergrundart, hintergrundname, type Hintergrundart } from "../lib/menue";
   import { holeZustand } from "../lib/zustand.svelte";
 
   const z = holeZustand();
@@ -33,45 +34,59 @@
   };
   const musikort = $derived<Musikort>(e?.musik ? (e.musik_wiki ? "beide" : "menue") : e?.musik_wiki ? "wiki" : "nirgends");
 
-  // 4K steht nur zur Wahl, wo es eine solche Fassung gibt. Spieler bekommen keine.
-  const FASSUNGEN: { wert: Videofassung; anzeige: string }[] = [
-    { wert: "4k", anzeige: "4K, wo vorhanden" },
-    { wert: "1080p", anzeige: "1080p" },
-    { wert: "standbild", anzeige: "Nur als Standbild" },
-  ];
-  const mitVideo = $derived((z.menue?.alle ?? []).some((h) => h.art === "video"));
-  const fassungen = $derived(FASSUNGEN.filter((f) => f.wert !== "4k" || e?.fassung === "4k" || (z.menue?.alle ?? []).some((h) => h.vierk)));
-
-  // Lange Fassungen (0.5.4): Man wählt sie statt der kurzen. Ein Spieler lädt sie erst dann.
-  const mitLang = $derived((z.menue?.alle ?? []).filter((h) => h.an && (h.lang || h.lang_angebot)));
+  // Die vier Arten (0.6.27). 4K bleibt auf den PCs der Spielleitung.
+  const art = $derived(hintergrundart(z.menue));
+  const videos = $derived((z.menue?.alle ?? []).filter((h) => h.an && h.art === "video"));
+  const mitLang = $derived(videos.filter((h) => h.lang || h.lang_angebot));
+  const arten = $derived<{ wert: Hintergrundart; anzeige: string; erklaerung: string; gesperrt?: boolean }[]>([
+    { wert: "standbild", anzeige: "Standbild", erklaerung: "Ruhige Bilder, keine Videos. Schont den PC am meisten." },
+    { wert: "1080p", anzeige: "Schleife in 1080p", erklaerung: "Kurze Videos in Dauerschleife, dazu die normale Menümusik." },
+    ...(z.rolle === "spieler"
+      ? []
+      : [
+          videos.some((h) => h.vierk)
+            ? { wert: "4k" as const, anzeige: "Schleife in 4K", erklaerung: "Dieselben Schleifen in voller Schärfe, wo es sie in 4K gibt." }
+            : { wert: "4k" as const, anzeige: "Schleife in 4K", erklaerung: "Noch hat kein Video eine 4K-Fassung.", gesperrt: art !== "4k" },
+        ]),
+    mitLang.length > 0
+      ? { wert: "interaktiv", anzeige: "Interaktiv", erklaerung: "Ein Hintergrund bleibt dauerhaft, mit eigener Musik, Geräuschen und versteckten Funktionen." }
+      : { wert: "interaktiv", anzeige: "Interaktiv", erklaerung: "Noch gibt es hier keinen interaktiven Hintergrund.", gesperrt: true },
+  ]);
+  // Ein Spieler lädt eine interaktive Fassung erst, wenn er sie wählt.
   let laedt = $state<string | null>(null);
   let problem = $state<string | null>(null);
   const megabyte = (n: number) => `${Math.max(1, Math.round(n / 1_000_000)).toLocaleString("de-DE")} MB`;
   const titel = (h: Menuehintergrund) => hintergrundname(h.pfad).replace(/\.[^.]+$/, "");
-  const merke = (name: string, lang: boolean) => {
-    const bisher = (e?.lang ?? []).filter((n) => n !== name);
-    return aendere({ lang: lang ? [...bisher, name] : bisher });
-  };
-  async function waehleFassung(h: Menuehintergrund, lang: boolean) {
+  const geladen = $derived(mitLang.filter((h) => h.lang && h.lang_angebot));
+  async function waehleInteraktiv(h: Menuehintergrund) {
     const name = hintergrundname(h.pfad);
     problem = null;
     try {
-      if (lang && !h.lang) {
+      if (!h.lang) {
         laedt = name;
         await wuenscheLang(name, true);
       }
-      await merke(name, lang);
+      await aendere({ interaktiv: name });
     } catch (fehler) {
       problem = fehlertext(fehler);
     } finally {
       laedt = null;
     }
   }
+  /** Gibt es mehrere, entscheidet beim Spieler erst die Auswahl darunter, was er lädt. */
+  let waehlt = $state(false);
+  function waehleArt(neu: Hintergrundart) {
+    waehlt = false;
+    if (neu !== "interaktiv") return void aendere({ interaktiv: "", fassung: neu });
+    const bereit = mitLang.find((h) => h.lang);
+    if (bereit) void waehleInteraktiv(bereit);
+    else waehlt = true;
+  }
   async function entferne(h: Menuehintergrund) {
     const name = hintergrundname(h.pfad);
     problem = null;
     try {
-      await merke(name, false);
+      if (e?.interaktiv === name) await aendere({ interaktiv: "" });
       await wuenscheLang(name, false);
     } catch (fehler) {
       problem = fehlertext(fehler);
@@ -83,44 +98,46 @@
 
 <Karte titel="Hauptmenü">
   {#if e && z.menue}
-    <Schalter beschriftung="Hintergründe wechseln" an={e.wechsel} onchange={(an) => aendere({ wechsel: an })} />
+    {#if videos.length > 0 || art !== "1080p"}
+      <Kachelwahl beschriftung="Art des Hintergrunds" wert={waehlt || laedt ? "interaktiv" : art} moeglichkeiten={arten} disabled={laedt !== null} onwahl={waehleArt} />
+      <p class="leise klein">Gilt nur für diesen PC. Startet eine Art nicht, nimmt die App die nächstkleinere und zuletzt das Standbild.</p>
+      {#if art === "interaktiv" || waehlt || laedt}
+        <Auswahl
+          beschriftung="Interaktiver Hintergrund"
+          wert={laedt ?? (waehlt ? "" : (e.interaktiv ?? ""))}
+          disabled={laedt !== null}
+          moeglichkeiten={[
+            ...(waehlt && !laedt ? [{ wert: "", anzeige: "Bitte wählen" }] : []),
+            ...mitLang.map((h) => ({ wert: hintergrundname(h.pfad), anzeige: h.lang ? titel(h) : `${titel(h)}, lädt ${megabyte(h.lang_angebot ?? 0)}` })),
+          ]}
+          onchange={async (ereignis) => {
+            const h = mitLang.find((m) => hintergrundname(m.pfad) === ereignis.currentTarget.value);
+            if (h) await waehleInteraktiv(h);
+            if (!problem) waehlt = false;
+          }}
+        />
+        {#if laedt}
+          <p class="leise klein" role="status">Der interaktive Hintergrund wird geladen. Das kann einige Minuten dauern, du kannst weiterarbeiten.</p>
+        {:else}
+          <p class="leise klein">Er bleibt stehen: Wechsel, Zufall und Markierung ruhen solange. Sein Ton folgt „Musik läuft“ und der Lautstärke unten.</p>
+        {/if}
+        {#if art === "interaktiv" && z.menue.alle.some((h) => h.lang?.vierk)}
+          <Schalter beschriftung="Interaktiven Hintergrund in 4K zeigen, wo vorhanden" an={e.fassung === "4k"} onchange={(an) => aendere({ fassung: an ? "4k" : "1080p" })} />
+        {/if}
+      {/if}
+      {#each geladen as h (h.pfad)}
+        <div><Knopf art="still" disabled={laedt !== null} onclick={() => entferne(h)}>„{titel(h)}“ interaktiv von diesem PC entfernen</Knopf></div>
+      {/each}
+    {/if}
+    <Schalter beschriftung="Hintergründe wechseln" an={e.wechsel} disabled={art === "interaktiv"} onchange={(an) => aendere({ wechsel: an })} />
     <Auswahl
       beschriftung="Wechsel alle"
       wert={e.takt}
+      disabled={art === "interaktiv"}
       moeglichkeiten={mit(TAKTE, e.takt, "Sekunden")}
       onchange={(ereignis) => aendere({ takt: Number(ereignis.currentTarget.value) })}
     />
     <p class="leise">Im Sparmodus bleibt es bei einem ruhigen Bild. Die Hintergründe selbst verwaltest du weiter unten.</p>
-    {#if mitVideo}
-      <Auswahl
-        beschriftung="Videos zeigen"
-        wert={e.fassung ?? "1080p"}
-        moeglichkeiten={fassungen}
-        onchange={(ereignis) => aendere({ fassung: ereignis.currentTarget.value as Videofassung })}
-      />
-      <p class="leise klein">Gilt nur für diesen PC. Startet eine Fassung nicht, nimmt die App die nächstkleinere und zuletzt das Standbild.</p>
-    {/if}
-    {#each mitLang as h (h.pfad)}
-      {@const name = hintergrundname(h.pfad)}
-      <Auswahl
-        beschriftung={`„${titel(h)}“ zeigen`}
-        wert={laedt === name || zeigtLang(h, e.lang) ? "lang" : "kurz"}
-        disabled={laedt !== null}
-        moeglichkeiten={[
-          { wert: "kurz", anzeige: "Kurze Fassung, die Menümusik läuft weiter" },
-          { wert: "lang", anzeige: h.lang ? "Lange Fassung mit eigener Musik" : `Lange Fassung mit eigener Musik, lädt ${megabyte(h.lang_angebot ?? 0)}` },
-        ]}
-        onchange={(ereignis) => waehleFassung(h, ereignis.currentTarget.value === "lang")}
-      />
-      {#if laedt === name}
-        <p class="leise klein" role="status">Die lange Fassung wird geladen. Das kann einige Minuten dauern, du kannst weiterarbeiten.</p>
-      {:else if h.lang && h.lang_angebot}
-        <div><Knopf art="still" onclick={() => entferne(h)}>Lange Fassung von diesem PC entfernen</Knopf></div>
-      {/if}
-    {/each}
-    {#if mitLang.length > 0}
-      <p class="leise klein">Diese Wahl gilt nur für diesen PC. Der Ton der langen Fassung folgt „Musik läuft“ und der Lautstärke unten.</p>
-    {/if}
     {#if problem}<Hinweis art="fehler">{problem}</Hinweis>{/if}
     <Schalter beschriftung="Bewegte Effekte über den Hintergründen" an={e.effekte !== false} onchange={(an) => aendere({ effekte: an })} />
     <p class="leise klein">

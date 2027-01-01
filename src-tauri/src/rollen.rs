@@ -55,6 +55,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "hinweisdauer_setzen",
     "statistikkacheln_setzen",
     "bogenplaetze_setzen",
+    // Der eigene Bogen als PDF (0.6.26): druckt nur, was ohnehin im Fenster steht.
+    "bogen_als_pdf",
     "app_versionsnotizen",
     // Die persönliche Cloud (Schritt 12e): nur die eigene. Feed und Notizen
     // der Spieler (`cloud_konten`) sieht nur die Spielleitung.
@@ -93,6 +95,10 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "welt_stand",
     "welt_bild",
     "welt_fest",
+    // Nur an eigenen Bögen (0.6.26).
+    "fest_kopievorschau",
+    "fest_kopieren",
+    "bogen_lebenslauf",
     "welt_blume",
     "welt_profil",
     "bogen_anlegen",
@@ -107,6 +113,9 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "bogen_kopieren",
     "bogen_wegwerfen",
     "bogen_bild_waehlen",
+    // PDFs nur an eigenen Bögen; lesen auch, was die eigene Sicht nennt (0.6.26).
+    "bogen_pdf_waehlen",
+    "bogen_pdf_pfad",
     "bogen_bild",
     "bogen_pruefen",
     "bogen_aufstieg",
@@ -157,6 +166,13 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "spiele_blind_abbrechen",
     "spiele_blind_loeschen",
     "spiele_rangliste",
+    // Seit 0.6.25; einlesen darf nur die Spielleitung.
+    "spiele_wettlauf",
+    "spiele_wettlauf_schritt",
+    "spiele_jahr",
+    "spiele_jahr_schaetzen",
+    "spiele_vierer",
+    "spiele_vierer_pruefen",
     "spiele_abgleichen",
     "wiki_statistik",
     "wiki_statistik_liste",
@@ -179,6 +195,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "datenort",
     // Fenster, Aussehen und Tabs dieses Geräts
     "aussehen",
+    "aussehen_frei",
     "bedienung",
     "hauptmenue",
     "fenster_wiederherstellen",
@@ -273,6 +290,8 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
 /// Was ein Spieler an Bögen, Kampagnen und seinem Profil ändert (0.6.13). In
 /// der Spieleransicht der Spielleitung ist all das zu.
 pub(crate) const AENDERT_BOEGEN: &[&str] = &[
+    "bogen_pdf_waehlen",
+    "fest_kopieren",
     "blatt_speichern",
     "kampagne_bitte",
     "unterschrift_abgeben",
@@ -333,7 +352,7 @@ mod tests {
     fn in_der_spieleransicht_ist_jedes_aendern_an_boegen_zu() {
         const LIEST: &[&str] = &[
             "kampagnen_stand", "kampagne_datei", "kampagne_ablage_zeigen", "kampagne_ablage_oeffnen", "kampagne_ablage_sichern", "blog_stand", "buch_stand", "blatt_stand", "boegen_liste", "bogen_lesen", "welt_stand",
-            "welt_bild", "welt_fest", "bogen_bei_level", "bogen_bild", "bogen_pruefen", "bogen_aufstieg", "bogenreise_stand", "bogen_kacheln_lesen", "bogen_kacheln_sichern",
+            "welt_bild", "welt_fest", "bogen_bei_level", "bogen_bild", "bogen_pruefen", "bogen_aufstieg", "bogenreise_stand", "bogen_lebenslauf", "bogen_kacheln_lesen", "bogen_kacheln_sichern", "bogen_als_pdf", "bogen_pdf_pfad",
         ];
         for b in FUER_SPIELER.iter().filter(|b| ["kampagne", "blog_", "buch_", "blatt_", "boegen_", "bogen", "welt_"].iter().any(|v| b.starts_with(v)) && !b.starts_with("bogenplaetze")) {
             assert!(LIEST.contains(b) != AENDERT_BOEGEN.contains(b), "„{b}“ liest oder ändert, genau eines davon");
@@ -389,6 +408,8 @@ mod tests {
             "raetsel_ausschliessen",
             "raetsel_tippstand",
             "raetsel_tipps_einlesen",
+            "spiele_vorrat",
+            "spiele_raetsel_einlesen",
             // Der Ordner „Wiki-Texte“ (0.5.5) enthält Geheimes.
             "wikitexte_stand",
             "wikitexte_einschalten",
@@ -506,6 +527,8 @@ mod tests {
             "bogen_alten_anlegen",
             "bogen_bild",
             "bogen_bild_waehlen",
+            // Ein PDF am eigenen Charakter (0.6.26).
+            "bogen_pdf_waehlen",
             "bogen_speichern",
             "bogen_kopieren",
             "bogen_wegwerfen",

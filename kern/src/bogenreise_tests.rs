@@ -17,6 +17,8 @@ struct Dienst {
     zufall: Cell<u64>,
     /// Von hundert Rufen so viele brechen ab.
     abbruch: Cell<u64>,
+    /// Ob auch das Hochladen von Bildern und Dateien abreißt.
+    bilder_reissen: Cell<bool>,
 }
 
 impl Dienst {
@@ -58,8 +60,18 @@ impl Fach for Seite<'_> {
         Ok(self.0.bilder.borrow().get(&format!("{name}/{bild}")).cloned())
     }
     fn schreibe_bild(&self, name: &str, bild: &str, daten: &str) -> Ergebnis<()> {
+        if self.0.bilder_reissen.get() {
+            self.0.reisst()?;
+        }
         self.0.bilder.borrow_mut().insert(format!("{name}/{bild}"), daten.into());
         Ok(())
+    }
+    fn behalte(&self, name: &str, fassung: u64, bilder: &BTreeSet<String>) -> Ergebnis<bool> {
+        if !self.1 || self.0.staende.borrow().get(name).is_none_or(|s| s.fassung != fassung) {
+            return Ok(false);
+        }
+        self.0.bilder.borrow_mut().retain(|k, _| k.strip_prefix(&format!("{name}/")).is_none_or(|b| bilder.contains(b)));
+        Ok(true)
     }
 }
 
@@ -877,7 +889,7 @@ fn eine_kampagne_reist_zu_zwei_spielern() {
         for _ in 0..4 {
             sl.gleiche_konto_ab(&d1, KONTO).unwrap();
             sl.gleiche_konto_ab(&d2, ANDERES).unwrap();
-            sl.daten.ordne_plaetze(s).unwrap();
+            sl.daten.ordne_plaetze(&|_, _| true, s).unwrap();
             eins.gleiche_konto_ab(&d1, KONTO).unwrap();
             zwei.gleiche_konto_ab(&d2, ANDERES).unwrap();
         }
@@ -916,7 +928,7 @@ fn eine_kampagne_reist_zu_zwei_spielern() {
         for _ in 0..2 {
             let e = sl.gleiche_konto_ab(&d1, KONTO).unwrap();
             assert!(e.probleme.values().any(|p| p.contains("Glockenjagd")), "{:?}", e.probleme);
-            sl.daten.ordne_plaetze(s).unwrap();
+            sl.daten.ordne_plaetze(&|_, _| true, s).unwrap();
         }
         eins.gleiche_konto_ab(&d1, KONTO).unwrap();
         assert_eq!(sieht(&eins), vec![s1.clone()]);
@@ -932,14 +944,18 @@ fn eine_kampagne_reist_zu_zwei_spielern() {
         runde();
         assert_eq!(sieht(&eins), vec![s1.clone()]);
     }
-    // Ausgeladen und ohne Platz verschwindet sie. Der Charakter bleibt.
+    // Ausgeladen und ohne Platz verschwindet sie. Der Charakter bleibt. Wer
+    // mitspielte, behält, was er bis dahin sehen durfte (0.6.26).
     let da = ordner.lies(&k.id).unwrap();
     let mut neu = da.clone();
     neu.eingeladen.clear();
     ordner.speichere(Some(&da), &neu, s).unwrap();
-    sl.daten.setze_platz(&k.id, "p1", None, s).unwrap();
+    sl.daten.setze_platz(&k.id, "p1", None, false, &|_, _| true, s).unwrap();
     runde();
-    assert!(sieht(&eins).is_empty() && sieht(&zwei).is_empty());
+    assert!(sieht(&zwei).is_empty());
+    let frueher = sieht(&eins).remove(0);
+    assert!(frueher.frueher_seit > 0 && !frueher.plaetze[0].mein && frueher.zeiten[0].bogen == a.als_str());
+    assert!(!kennt(&eins, "taufe") || !eins.ordner().lies(&a).unwrap().freigaben.is_empty());
     assert!(eins.hat(&a) && zwei.hat(&b));
 }
 
@@ -972,7 +988,7 @@ fn blog_und_kampagnenordner_reisen() {
         for _ in 0..4 {
             sl.gleiche_konto_ab(&d1, KONTO).unwrap();
             sl.gleiche_konto_ab(&d2, ANDERES).unwrap();
-            sl.daten.ordne_plaetze(s).unwrap();
+            sl.daten.ordne_plaetze(&|_, _| true, s).unwrap();
             eins.gleiche_konto_ab(&d1, KONTO).unwrap();
             zwei.gleiche_konto_ab(&d2, ANDERES).unwrap();
         }
@@ -1106,4 +1122,161 @@ fn was_ein_volk_mitbringt_reist_mit_und_fremdes_wird_nicht_genannt() {
     // Ein Volk, das er nicht kennen darf, öffnet ihm auch so nichts.
     r.eintraege.iter_mut().find(|e| e.id == "v1").unwrap().nicht_waehlbar = true;
     assert!(regeln_fuer(&r, &[b], &|_| true).eintrag("weg-a").is_none());
+}
+
+/// Feste Fassungen reisen nur zu ihrem Besitzer, im Fach des Bogens (0.6.26).
+#[test]
+fn eigene_feste_fassungen_reisen_und_verschwinden() {
+    let d = Dienst::default();
+    let (sl, sp) = (Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false));
+    let s = Schreiber { wer: "spielleitung", geraet: "geraetsl1" };
+    let r = crate::regelwerk::tests::garten();
+    bogen::schreibe_verschluesselt(&sl.daten, &Regelordner::neu(&sl.daten).unwrap().pfad(), &r.text()).unwrap();
+    let id = sl.lege_an("Alva", KONTO);
+    let bild = sl.ordner().lege_bild(&id, &[0xFF, 0xD8, 0xFF, 9]).unwrap();
+    sl.aendere(&id, |b| b.bild = bild);
+    let welt = Weltordner::neu(&sl.daten).unwrap();
+    let f = welt.friere(&r, &sl.ordner().lies(&id).unwrap(), "Level 5", &|_| true, 5).unwrap();
+    welt.lege_fest_ab(&f).unwrap();
+    // Ohne Konto in der Liste baut die Sicht niemanden auf; darum direkt.
+    let konten = [(KONTO.to_string(), "Tinka".to_string())];
+    let sicht = || welt.sicht_mit_dateien(&spielerwelt::Blick { konto: KONTO, sieht: &|_| true, todestag: &|_| String::new() }, &konten, &sl.ordner().alle().into_iter().filter_map(|g| g.ergebnis.ok()).collect::<Vec<_>>(), &r).unwrap();
+    sl.gleiche_ab(&d);
+    let (w, dateien) = sicht();
+    let feste = w.spieler[0].feste.clone();
+    assert_eq!((feste.len(), feste[0].bilder.len()), (1, 1));
+    let (seite, konto, schluessel) = (Seite(&d, true), Kennung::parse(KONTO).unwrap(), schluessel());
+    let hin = Reise { daten: &sl.daten, konto: &konto, schluessel: &schluessel, spielleitung: true, geraet: "geraetsl1", wache: &sl.wache, fach: &seite, sieht: &|_| true, todestag: &|_| String::new() };
+    hin.sende_feste(&sl.ordner(), &w, &dateien).unwrap();
+    let (seite, ziel) = (Seite(&d, false), Weltordner::neu(&sp.daten).unwrap());
+    let her = Reise { daten: &sp.daten, konto: &konto, schluessel: &schluessel, spielleitung: false, geraet: "geraetsp1", wache: &sp.wache, fach: &seite, sieht: &|_| true, todestag: &|_| String::new() };
+    assert!(her.hole_feste(&ziel, &feste).unwrap());
+    let da: spielerwelt::Festteil = serde_json::from_slice(&std::fs::read(ziel.reisedatei(&feste[0].datei).unwrap()).unwrap()).unwrap();
+    assert_eq!(da.bogen.name, "Alva");
+    assert!(ziel.reisedatei(&da.bogen.bild).is_some(), "das Porträt zeigt auf das gereiste Bild");
+    assert!(!her.hole_feste(&ziel, &feste).unwrap(), "ein zweites Mal ist nichts zu tun");
+    // Was verschlüsselt liegt, verrät nichts.
+    assert!(!d.bilder.borrow().values().any(|x| x.contains("Alva")));
+    let _ = s;
+}
+
+fn pdf(groesse: usize) -> Vec<u8> {
+    let mut b = b"%PDF-1.7 ".to_vec();
+    b.extend((0..groesse).map(|i| (i % 251) as u8));
+    b
+}
+
+/// 0.6.26: PDFs am Charakter kommen ganz an oder gar nicht, auch wenn die
+/// Verbindung mitten im Hochladen abreißt. Gelöschte gehen vom Server, auch
+/// wenn die Spielleitung sie nie hatte, und kommen mit Strg+Z wieder.
+#[test]
+fn pdfs_am_charakter_kommen_ganz_an_und_verschwinden_wieder() {
+    let (d, sl, sp) = (Dienst::default(), Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false));
+    let id = sp.lege_an("Tinka", KONTO);
+    let gross = pdf(kampagne::STUECK * 3);
+    assert!(sp.ordner().lege_anhang(&id, b"MZ kein PDF").is_err() && sp.ordner().lege_anhang(&id, &pdf(kampagne::GROESSTE_ABLAGE)).is_err());
+    let a = crate::bogen::Anhang { name: "Stammbaum.pdf".into(), ..sp.ordner().lege_anhang(&id, &gross).unwrap() };
+    sp.aendere(&id, |b| b.anhaenge.push(a.clone()));
+    let bei = |g: &Geraet| g.ordner().anhangpfad(&id, &a.datei).map(|p| ablage::lies_bytes(&p).unwrap());
+    d.bilder_reissen.set(true);
+    d.abbruch.set(45);
+    let mut teilweise = false;
+    for _ in 0..40 {
+        let _ = sp.gleiche_konto_ab(&d, KONTO);
+        teilweise |= (1..4).contains(&d.bilder.borrow().len());
+        let _ = sl.gleiche_konto_ab(&d, KONTO);
+        assert!(bei(&sl).is_none_or(|b| b == gross), "nie eine halbe Datei");
+    }
+    d.abbruch.set(0);
+    ruhig(&d, &[&sp, &sl]);
+    assert!(teilweise, "es ist mindestens einmal mittendrin abgerissen");
+    assert_eq!(bei(&sl).as_deref(), Some(&gross[..]));
+    assert!(!d.bilder.borrow().values().any(|x| x.contains("25504446")), "auf dem Server liegt nichts Lesbares");
+    // Gelöscht: weg vom Server. Zurückgeholt: wieder da.
+    sp.aendere(&id, |b| b.anhaenge.clear());
+    ruhig(&d, &[&sp, &sl]);
+    assert!(d.bilder.borrow().is_empty());
+    sp.aendere(&id, |b| b.anhaenge.push(a.clone()));
+    ruhig(&d, &[&sp, &sl]);
+    assert_eq!(d.bilder.borrow().len(), 4);
+    sl.aendere(&id, |b| b.anhaenge.clear());
+    ruhig(&d, &[&sl, &sp]);
+    assert!(d.bilder.borrow().is_empty() && sp.ordner().lies(&id).unwrap().anhaenge.is_empty(), "die Spielleitung darf löschen");
+    // Eines, das die Spielleitung nie zu sehen bekam.
+    let kurz = crate::bogen::Anhang { name: "Brief.pdf".into(), ..sp.ordner().lege_anhang(&id, &pdf(5)).unwrap() };
+    sp.aendere(&id, |b| b.anhaenge.push(kurz.clone()));
+    sp.gleiche_ab(&d);
+    sp.aendere(&id, |b| b.anhaenge.clear());
+    sp.gleiche_ab(&d);
+    assert_eq!(d.bilder.borrow().len(), 1);
+    ruhig(&d, &[&sl, &sp]);
+    assert!(d.bilder.borrow().is_empty());
+    // Was niemand mehr nennt, räumt der nächste Start auch hier weg.
+    assert!(bei(&sp).is_some());
+    sp.ordner().raeume_anhaenge();
+    assert!(bei(&sp).is_none());
+    // Kopieren, wegwerfen und zurückholen nehmen sie mit.
+    let zwei = crate::bogen::Anhang { name: "Karte.pdf".into(), geteilt: true, ..sp.ordner().lege_anhang(&id, &pdf(9)).unwrap() };
+    sp.aendere(&id, |b| b.anhaenge.push(zwei.clone()));
+    let s = Schreiber { wer: KONTO, geraet: "geraetsp1" };
+    let k = sp.ordner().kopiere(&id, "Zwilling", s).unwrap();
+    assert!(k.anhaenge[0].datei != zwei.datei && !k.anhaenge[0].geteilt && k.anhaenge[0].name == "Karte.pdf");
+    assert_eq!(ablage::lies_bytes(&sp.ordner().anhangpfad(&k.id, &k.anhaenge[0].datei).unwrap()).unwrap(), pdf(9));
+    let weg = sp.ordner().wirf_weg(&id).unwrap();
+    crate::papierkorb::Papierkorb::neu(&sp.daten.wurzel).stelle_wieder_her(&weg).unwrap();
+    assert!(sp.ordner().anhangpfad(&id, &zwei.datei).is_some());
+}
+
+/// 0.6.26: Ein Mitspieler bekommt eine PDF-Datei nur, wenn sie geteilt ist und
+/// beide gerade in derselben laufenden Kampagne sitzen. Vorher kennt er nicht
+/// einmal ihren Namen.
+#[test]
+fn geteilte_pdfs_sehen_nur_mitspieler() {
+    use crate::kampagne::{Kampagne, Kampagnenordner, Nennung, Platz, beigelegt};
+    let (d1, d2) = (Dienst::default(), Dienst::default());
+    let (sl, eins, zwei) = (Geraet::neu("geraetsl1", true), Geraet::neu("geraetsp1", false), Geraet::neu("geraetsp2", false));
+    let s = Schreiber { wer: "spielleitung", geraet: "geraetsl1" };
+    bogen::schreibe_verschluesselt(&sl.daten, &Regelordner::neu(&sl.daten).unwrap().pfad(), &crate::regelwerk::tests::garten().text()).unwrap();
+    let ordner = Kampagnenordner::neu(&sl.daten).unwrap();
+    let (a, b) = (sl.lege_an("Alva", KONTO), sl.lege_an("Bero", ANDERES));
+    let mut k = Kampagne::neu("Glockenjagd");
+    k.stand = "laeuft".into();
+    k.eingeladen = [KONTO, ANDERES].map(|id| Nennung { id: id.into(), ..Default::default() }).into();
+    k.plaetze = [("p1", &a), ("p2", &b)].map(|(id, b)| Platz { id: id.into(), bogen: b.to_string(), ..Default::default() }).into();
+    let k = ordner.speichere(None, &k, s).unwrap();
+    for (id, platz) in [(&a, "p1"), (&b, "p2")] {
+        sl.aendere(id, |x| x.kampagnen = vec![format!("{}/{platz}", k.id)]);
+    }
+    let runde = || {
+        for _ in 0..3 {
+            eins.gleiche_konto_ab(&d1, KONTO).unwrap();
+            sl.gleiche_konto_ab(&d1, KONTO).unwrap();
+            sl.gleiche_konto_ab(&d2, ANDERES).unwrap();
+            zwei.gleiche_konto_ab(&d2, ANDERES).unwrap();
+        }
+    };
+    runde();
+    let datei = eins.ordner().lege_anhang(&a, &pdf(kampagne::STUECK)).unwrap();
+    eins.aendere(&a, |x| x.anhaenge.push(crate::bogen::Anhang { name: "GEHEIM.pdf".into(), ..datei.clone() }));
+    runde();
+    let da = |g: &Geraet| Kampagnenordner::neu(&g.daten).unwrap().dateipfad(&k.id, &datei.datei).map(|p| ablage::lies_bytes(&p).unwrap());
+    let sieht = || beigelegt(&Regelordner::neu(&zwei.daten).unwrap().lies().unwrap()).remove(0).anhaenge;
+    let kennt = || std::fs::read_to_string(Regelordner::neu(&zwei.daten).unwrap().pfad()).unwrap();
+    assert!(sl.ordner().anhangpfad(&a, &datei.datei).is_some());
+    assert!(da(&zwei).is_none() && sieht().is_empty() && !kennt().contains("GEHEIM"));
+    eins.aendere(&a, |x| x.anhaenge[0].geteilt = true);
+    runde();
+    assert_eq!((da(&zwei), sieht().len()), (Some(pdf(kampagne::STUECK)), 1));
+    eins.aendere(&a, |x| x.anhaenge[0].geteilt = false);
+    runde();
+    assert!(da(&zwei).is_none() && sieht().is_empty() && !kennt().contains("GEHEIM"));
+    assert!(!d2.bilder.borrow().keys().any(|n| n.contains("datei-")), "auch vom Server");
+    // Ist die Kampagne zu Ende, teilt niemand mehr.
+    eins.aendere(&a, |x| x.anhaenge[0].geteilt = true);
+    runde();
+    assert!(da(&zwei).is_some());
+    let vorher = ordner.lies(&k.id).unwrap();
+    ordner.speichere(Some(&vorher), &Kampagne { stand: "beendet".into(), ..vorher.clone() }, s).unwrap();
+    runde();
+    assert!(da(&zwei).is_none());
 }

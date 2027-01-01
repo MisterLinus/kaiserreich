@@ -192,9 +192,22 @@ export function rundenAus(a: { text?: string; felder?: Record<string, string> })
 export const freierVorrat = (a: { text?: string }, staende: { id: string; name: string; hoechstens: number }[]) =>
   staende.filter((s) => s.hoechstens > 0).find((s) => new RegExp(`Kosten:[^\\n]*${s.name}`, "i").test(a.text ?? ""))?.id ?? staende.find((s) => s.id === "mana" && s.hoechstens > 0)?.id ?? staende.find((s) => s.hoechstens > 0)?.id ?? "";
 
-/** Alles „pro Kampf“ ist wieder frei, was „pro Tag“ gilt, bleibt. Runde und laufende Effekte enden mit dem Kampf (0.6.11). */
-export const beendeKampf = (b: Bogen): Bogen => {
-  const aus = setzeVorrat(ohneSchild(ohne(b, ["kampf", "runde", "gegner"])), "kampf:zaehler", 0);
+/** Verwandelt aus jeder Form zurück, genau wie von Hand (0.6.25). */
+function ohneForm(b: Bogen, leben: number | undefined): Bogen {
+  let aus = b;
+  for (const s of b.seiten ?? []) {
+    const form = s.art === "form" && s.stufen?.find((x) => x.geschafft);
+    if (!form) continue;
+    const davor = aus;
+    aus = verwandle(aus, s.id, form.id, leben);
+    // Bei einer zweiten Form zählt, was die erste vom Leben übrig ließ.
+    if (leben !== undefined && aus.vorraete !== davor.vorraete) leben = Number(aus.vorraete?.find((v) => v.id === "leben")?.aktuell ?? leben);
+  }
+  return aus;
+}
+/** Alles „pro Kampf“ ist wieder frei, was „pro Tag“ gilt, bleibt. Runde, laufende Effekte und Verwandlungen enden mit dem Kampf (0.6.11, 0.6.25). */
+export const beendeKampf = (b: Bogen, leben?: number): Bogen => {
+  const aus = setzeVorrat(ohneSchild(ohne(ohneForm(b, leben), ["kampf", "runde", "gegner"])), "kampf:zaehler", 0);
   return { ...aus, vorraete: aus.vorraete!.filter((v) => v.id !== RUNDE && !v.id.startsWith(EFFEKT)) };
 };
 /** Alles „pro Tag“ ist wieder frei, dazu kommt, was Schlaf zurückbringt. */

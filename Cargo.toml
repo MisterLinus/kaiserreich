@@ -3,7 +3,7 @@ resolver = "3"
 members = ["kern", "src-tauri", "dienst"]
 
 [workspace.package]
-version = "0.6.24"
+version = "0.6.27"
 edition = "2024"
 authors = ["MisterLinus"]
 

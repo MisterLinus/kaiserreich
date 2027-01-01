@@ -1,6 +1,6 @@
 // Der Charakterbogen (0.6.2). Alles erfunden.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 
 vi.mock("../src/lib/kern", async (original) => ({
   ...(await original<typeof import("../src/lib/kern")>()),
@@ -29,7 +29,7 @@ vi.mock("../src/lib/kern", async (original) => ({
   gleicheBoegenAb: vi.fn(),
   ladeKonten: vi.fn(() => Promise.resolve({ konten: [], gruppen: [] })),
 }));
-const { z } = vi.hoisted(() => ({ z: { bereiche: [{ id: "w1", art: "welt", name: "Garten" }], darfPenPaper: true, darfRegeln: true, flaeche: { zeige: vi.fn(), aktiveSeite: "charaktere" }, melde: vi.fn(), verlauf: { merke: vi.fn() } } }));
+const { z } = vi.hoisted(() => ({ z: { bereiche: [{ id: "w1", art: "welt", name: "Garten" }], darfPenPaper: true, darfRegeln: true, bogensterne: [] as string[], setzeBogenstern: vi.fn(), flaeche: { zeige: vi.fn(), aktiveSeite: "charaktere" }, melde: vi.fn(), verlauf: { merke: vi.fn() } } }));
 vi.mock("../src/lib/zustand.svelte", async (original) => ({ ...(await original<typeof import("../src/lib/zustand.svelte")>()), holeZustand: () => z }));
 
 import * as B from "../src/lib/bogen";
@@ -1093,12 +1093,28 @@ describe("Alle Charaktere", () => {
     await waitFor(() => expect(kern.haengeBogenUm).toHaveBeenCalledWith(ID, "k1"));
     render(PenPaperLeiste);
     const leiste = screen.getByRole("navigation");
-    await fireEvent.click(within(leiste).getByRole("button", { name: "Tinka in der Leiste ausblenden" }));
-    expect(within(leiste).queryByRole("button", { name: "Tinka" })).toBeNull();
-    within(leiste).getByText("1 ausgeblendet");
+    within(leiste).getByText(/Sterne setzt du unter/);
+    await fireEvent.click(screen.getByRole("button", { name: "Stern für Tinka" }));
+    expect(z.setzeBogenstern).toHaveBeenCalledWith("B2", true);
+    cleanup();
+    z.bogensterne = [ID];
+    render(PenPaperLeiste);
+    within(screen.getByRole("navigation")).getByRole("button", { name: "Rosa" });
+    expect(screen.queryByRole("button", { name: "Tinka" })).toBeNull();
+    expect(screen.queryByText(/Sterne setzt du unter/)).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Charaktere in der Leiste" }));
+    expect(screen.queryByRole("button", { name: "Rosa" })).toBeNull();
+    z.bogensterne = [];
+  });
+  it("blendet bei Spielern in der Leiste aus wie bisher", async () => {
+    z.darfRegeln = false;
+    setzeBogenansicht({ zu: false });
+    vi.mocked(kern.ladeBoegen).mockResolvedValue([karte({ besitzer: "k1" }), karte({ id: "B2", name: "Tinka", besitzer: "k1" })]);
+    render(PenPaperLeiste);
+    await fireEvent.click(await screen.findByRole("button", { name: "Tinka in der Leiste ausblenden" }));
+    expect(screen.queryByRole("button", { name: "Tinka" })).toBeNull();
+    screen.getByText("1 ausgeblendet");
     expect(liesBogenansicht().versteckt).toEqual(["B2"]);
-    await fireEvent.click(within(leiste).getByRole("button", { name: "Charaktere in der Leiste" }));
-    expect(within(leiste).queryByRole("button", { name: "Rosa" })).toBeNull();
   });
 
   it("zeigt einem Spieler seine Charaktere ohne alles, was der Spielleitung gehört", async () => {
