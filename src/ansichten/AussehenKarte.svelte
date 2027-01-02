@@ -7,7 +7,7 @@
   import Schalter from "../design/Schalter.svelte";
   import { aussehenfrei } from "../lib/aussehenfrei.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
-  import { designwahl, GROESSEN as STUFEN, kompaktgrad, mitDesign, TIEFENWALD, wendeAussehenAn } from "../design/aussehen";
+  import { designwahl, farbwelt, GROESSEN as STUFEN, kompaktgrad, mitDesign, wendeAussehenAn } from "../design/aussehen";
   import {
     fehlertext,
     fuegeSchriftHinzu,
@@ -53,6 +53,7 @@
     });
   });
 
+  const welt = $derived(farbwelt(designwahl(aussehen)));
   const STANDARDFARBE = "#6b5a45";
   $effect(() => void (mitDesignwahl && aussehenfrei.lade()));
   const SCHRIFTEN: { wert: string; anzeige: string }[] = [
@@ -151,7 +152,7 @@
 <Karte titel="Farben und Schrift">
   <div class="reihe">
     {#if mitDesignwahl}<Auswahl beschriftung="Design" bind:wert={() => designwahl(aussehen), (w) => (aussehen = { ...aussehen, ...mitDesign(w) })} moeglichkeiten={aussehenfrei.designs} onchange={speichere} />{/if}
-    {#if designwahl(aussehen) === TIEFENWALD}<p class="leise">Dunkles Grün unter alten Bäumen, immer dunkel. Eine eigene Fensterfarbe ruht solange. Kampagnen mit eigenem Aussehen und Bögen mit eigenem Stil sehen aus wie sonst.</p>{/if}
+    {#if welt}<p class="leise">{welt.erklaerung}, immer {welt.neben}. Eine eigene Fensterfarbe ruht solange. Kampagnen mit eigenem Aussehen und Bögen mit eigenem Stil sehen aus wie sonst.</p>{/if}
     <Auswahl beschriftung="Schrift" wert={schriftwahl} moeglichkeiten={schriften} onchange={(e) => waehleSchrift(e.currentTarget.value)} />
     <Auswahl beschriftung="Schriftgröße" bind:wert={aussehen.schriftgrad} moeglichkeiten={GROESSEN} onchange={speichere} />
     <Auswahl beschriftung="Kompakte Ansicht" title="So groß ist alles, wenn du oben in der Leiste die kompakte Ansicht einschaltest. Strg+Minus und Strg+Plus ändern die Größe in Stufen." wert={kompaktgrad(aussehen)} moeglichkeiten={GROESSEN.filter((g) => g.wert <= 100)} onchange={(e) => ((aussehen.kompakt_grad = Number(e.currentTarget.value)), speichere())} />

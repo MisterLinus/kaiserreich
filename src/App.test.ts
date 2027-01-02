@@ -696,7 +696,7 @@ describe("Hauptmenü", () => {
   it("ist das Erste, was die App zeigt, mit Logo, Version und großen Knöpfen", async () => {
     render(App);
     expect((await screen.findByTestId("version")).textContent).toBe("Version 9.9.9");
-    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Pen & Paper", "Große Lese-Ecke", "Einstellungen", "App schließen"]);
+    expect(knoepfe()).toEqual(["Weiter", "Wiki", "Pen & Paper", "Große Lese-Ecke", "Einstellungen", "Patch-Notes", "App schließen"]);
     expect(screen.getByRole("img", { name: "Kaiserreich-Logo" })).toBeTruthy();
     expect(screen.getByTestId("fenstertitel").textContent).toBe("Kaiserreich – Hauptmenü");
     expect(screen.queryAllByRole("tab"), "Tabs und Seitenleiste ruhen dahinter").toHaveLength(0);

@@ -1419,6 +1419,7 @@ art = "pptx"                     # pptx oder pdf
 sicht = "spielleiter"            # spielleiter oder alle
 hinzugefuegt = "2026-12-16T10:00:00Z"
 geaendert = "2026-12-16T10:00:00Z"
+beigelegt = ["kanka7654321"]     # Artikel, an denen sie ohne Verweis steht (0.6.28)
 
 [[verweis]]
 folie = 0                        # Foliennummer ab 0
@@ -1567,7 +1568,7 @@ Je Charakter eine Datei `charakterboegen/<Kennung>/bogen.json` an der Wurzel des
 
 Alles steht in der Spielerwelt und reist mit ihr. Ältere Apps lassen es stehen, zeigen es aber nicht.
 
-- `freigaben` hat weitere Arten: `menue` (`name` ist die Datei des Hintergrunds), `design`, `bogenstil` und `rahmen`. Bei den ersten drei heißt ein fehlender Eintrag „für alle frei“, und die `id` ergibt sich aus Art und Name. Spieler bekommen davon nur `hauptmenue/freigaben.toml` mit dem, was sie an Designs und Bogenstilen wählen dürfen. Ohne diese Datei ist alles frei.
+- `freigaben` hat weitere Arten: `menue` (`name` ist die Datei des Hintergrunds), `design`, `bogenstil` und `rahmen`. Bei den ersten drei heißt ein fehlender Eintrag „für alle frei“, seit 0.6.29 bei `purpursee`, `bibliothek` und `flammen` „nur Spielleitung“, und die `id` ergibt sich aus Art und Name. Spieler bekommen davon nur `hauptmenue/freigaben.toml` mit dem, was sie an Designs und Bogenstilen wählen dürfen. Ohne diese Datei ist alles frei.
 - Ein Rahmen hat `bild`, `set` und `oeffnung` mit `x`, `y` und `weite` in Tausendsteln seiner Breite. Die Bilddatei ist ein JPEG wie bei eigenen Grabsteinen: oben die Farben, darunter die Deckung.
 - Profilangaben: `ausschnitt` ist `<Bilddatei oder Artikel> <x> <y> <zoom>` mit 0 bis 100 und 1 bis 4 und gilt nur für genau dieses Bild. `rahmen` nennt die Freigabe. `besondername1` bis `besondername3` (höchstens 30 Zeichen) gehören zur Kategorie `eigen`.
 - `leitung` enthält die Profilangaben der Spielleitung in derselben Form. In der Sicht eines Spielers steht ihr Profil unter `leitung` und nie unter `spieler`.
@@ -1652,6 +1653,19 @@ gespraech/
 Steht eine Kampagne nicht in `wahl.json`, hat sie die erste Figur, wenn dort
 schon ein Blatt oder Gespräch liegt, sonst keine. Ein Wechsel löscht nichts.
 Apps bis 0.6.24 kennen nur `figur.json` und ihre Blätter.
+
+Seit 0.6.28 kann eine Figur `"format": 2` mit `"liest": "gespielt"` tragen. Sie
+bekommt dann nur beendete Abende und Tagebücher. Ohne das Feld liest sie wie
+bisher alles. Apps bis 0.6.27 fassen Format 2 nicht an.
+
+**Tagebuch** (0.6.28): ein Werkzeug mit `art = "buch"` und
+`aussehen = "tagebuch"`. Seine Einträge liegen wie bei jedem Buch am Bogen
+unter `bucheintraege`, im Register `Tagebuch` mit den Feldern `Datum`, `Bis`,
+`Band`, `Sitzung`, `Text` und bei Einträgen der Spielleitung `Von`. Bände
+liegen im Register `Tagebuchband` mit dem Feld `Einband`, der Titel ist ihr
+Name. Der erste Band steht erst dort, wenn ihn jemand gestaltet oder ein
+zweiter dazukommt. Einbände und Papier sind `bilder` des Werkzeugs mit der Art
+`einband` und `papier`.
 
 Seit Schritt 3 schreibt die App `auftraege/`, seit Schritt 4 auch
 `protokoll/`, seit Schritt 5 `entscheidungen/`, seit Schritt 6 `profile/`,

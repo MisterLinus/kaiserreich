@@ -1,5 +1,6 @@
 // Was Spieler an ihrem Profil benutzen dürfen (0.6.15). Eine gemeinsame Liste
 // für alle Arten; Orden und anderes kommen später als weitere Arten dazu.
+import { ERST_FREIGEBEN, FARBWELTEN, RABEN } from "../design/aussehen";
 import { BOGENSTILE } from "./bogenstil";
 import type { Menuehintergrund, Profilfreigabe, Spielersicht } from "./kern";
 import { hintergrundname } from "./menue";
@@ -18,16 +19,16 @@ export const AUSSEHENSARTEN: { art: string; name: string; eins: string }[] = [
 ];
 export const istAussehen = (art: string) => AUSSEHENSARTEN.some((a) => a.art === art);
 /** Ab Werk immer für jeden frei sind „Wie Windows“, „Hell“ und „Dunkel“, dazu die Kaiserliche Akte und „Schlicht“. */
-const FREIGEBBAR = { design: [["tiefenwald", "Tiefenwald"]], bogenstil: BOGENSTILE.filter(([k]) => k !== "akte" && k !== "schlicht").map(([k, name]) => [k, name]) };
+const FREIGEBBAR = { design: FARBWELTEN.filter((f) => f.wert !== RABEN).map((f) => [f.wert, f.anzeige]), bogenstil: BOGENSTILE.filter(([k]) => k !== "akte" && k !== "schlicht").map(([k, name]) => [k, name]) };
 /** Dieselbe Regel wie `kennung` in `aussehensfreigaben.rs`. */
 export const aussehenskennung = (art: string, name: string) => `${art}-${[...name.trim().normalize("NFC").toLowerCase()].map((c) => (/[a-z0-9]/.test(c) ? c : `_${c.codePointAt(0)!.toString(16)}_`)).join("")}`;
-/** Alles, was sich am Aussehen freigeben lässt. Was noch nie jemand gesperrt hat, ist für alle frei. */
+/** Alles, was sich am Aussehen freigeben lässt. Was noch nie jemand gesperrt hat, ist für alle frei, außer den drei besonderen Designs aus 0.6.29. */
 export function aussehensfreigaben(da: Profilfreigabe[], hintergruende: Menuehintergrund[]): Profilfreigabe[] {
-  const eine = (art: string, name: string) => da.find((f) => f.art === art && aussehenskennung(art, f.name ?? "") === aussehenskennung(art, name)) ?? { id: aussehenskennung(art, name), art, name, alle: true };
+  const eine = (art: string, name: string) => da.find((f) => f.art === art && aussehenskennung(art, f.name ?? "") === aussehenskennung(art, name)) ?? { id: aussehenskennung(art, name), art, name, alle: art === "menue" || !ERST_FREIGEBEN.includes(name) };
   return [...hintergruende.map((h) => eine("menue", hintergrundname(h.pfad))), ...Object.entries(FREIGEBBAR).flatMap(([art, l]) => l.map(([k]) => eine(art, k)))];
 }
 /** Wie etwas vom Aussehen für Menschen heißt. */
-export const aussehensname = (f: Profilfreigabe) => (f.art === "menue" ? (f.name ?? "").replace(/\.[^.]+$/, "") : ([...FREIGEBBAR.design, ...FREIGEBBAR.bogenstil].find(([k]) => k === f.name)?.[1] ?? f.name ?? ""));
+export const aussehensname = (f: Profilfreigabe) => (f.art === "menue" ? (f.name ?? "").replace(/\.[^.]+$/, "") : ((f.art === "design" ? FREIGEBBAR.design : FREIGEBBAR.bogenstil).find(([k]) => k === f.name)?.[1] ?? f.name ?? ""));
 /** Wie der Kern sie nennt, siehe `freigabe_fuer_artikel`. */
 export const artikelfreigabe = (artikel: string): Profilfreigabe => ({ id: `artikel-${artikel.replaceAll("/", "-")}`, art: "profilbild", artikel });
 

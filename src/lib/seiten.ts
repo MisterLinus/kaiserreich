@@ -15,6 +15,8 @@ export const GROSSE_LESEECKE = "lese-ecke";
 export const FEEDBACK = "feedback";
 /** 0.6.0: die Schritte für eine neue Version, nur für die Spielleitung. */
 export const UPDATE = "update";
+/** 0.6.29: was in jeder Version neu war, auch für Spieler. */
+export const PATCHNOTES = "patchnotes";
 /** 0.4.5: neue Ideen an Beispieldaten ausprobieren, nur für die Spielleitung. */
 export const TESTANSICHT = "testansicht";
 
@@ -93,6 +95,7 @@ export function seitentitel(seite: string, bereiche: Arbeitsbereich[], mitKi = t
   if (seite === GROSSE_LESEECKE) return "Große Lese-Ecke";
   if (seite === FEEDBACK) return "Postfach";
   if (seite === UPDATE) return "Update";
+  if (seite === PATCHNOTES) return "Patch-Notes";
   if (seite === TESTANSICHT) return "Testansicht";
   if (seite === SPIELERREGELN) return "Meine Regeln";
   if (seite === REGELWERK) return "Regelbuch";
@@ -164,6 +167,7 @@ export function alleSeiten(bereiche: Arbeitsbereich[]): { seite: string; titel: 
   return [
     { seite: START, titel: "Übersicht" },
     { seite: EINSTELLUNGEN, titel: "Einstellungen" },
+    { seite: PATCHNOTES, titel: "Patch-Notes" },
     { seite: GESICHERTES, titel: "Gesichertes" },
     { seite: PAPIERKORB, titel: "Papierkorb" },
     { seite: GROSSE_LESEECKE, titel: "Große Lese-Ecke" },

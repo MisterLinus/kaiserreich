@@ -9,10 +9,12 @@
     else if (artikel) welt.holeArtikel(artikel);
   });
   const src = $derived(bild ? welt.bild(wer, bild) : (welt.artikel[artikel]?.bild ?? null));
+  // Ohne eigenen Ausschnitt gilt der, den der Artikel für sein Bild nennt (0.6.28).
+  const stelle = $derived(lage || (bild ? "" : (welt.artikel[artikel]?.lage ?? "")));
 </script>
 
 <span class="figur" class:rund>
-  {#if src}<img {src} alt={name ? `Bild von ${name}` : ""} draggable="false" style={lage || null} />{:else}<span aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>{/if}
+  {#if src}<img {src} alt={name ? `Bild von ${name}` : ""} draggable="false" style={stelle || null} />{:else}<span aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>{/if}
 </span>
 
 <style>

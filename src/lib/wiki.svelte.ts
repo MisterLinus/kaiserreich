@@ -235,6 +235,8 @@ export const artikeltitel = $state<Record<string, string>>({});
 
 /** Merkt sich die Namen geöffneter Präsentationen für die Tabs. */
 export const praesentationsnamen = $state<Record<string, string>>({});
+/** Zu welcher Folie eine Präsentation springen soll, sobald sie offen ist (0.6.28). */
+export const zurFolie = $state<Record<string, number>>({});
 /** Ebenso die Namen geöffneter KI-Profile. */
 export const profilnamen = $state<Record<string, string>>({});
 

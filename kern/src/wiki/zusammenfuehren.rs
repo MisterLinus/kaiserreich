@@ -902,6 +902,10 @@ fn plane(w: &Wiki, bereich: &Arbeitsbereich, auftrag: &Auftrag) -> Ergebnis<Vec<
         }
         let mut angaben = alte.clone();
         angaben.verweise.iter_mut().filter(|v| v.artikel == alt.als_str()).for_each(|v| v.artikel = neu.to_string());
+        if angaben.beigelegt.iter().any(|a| a == alt.als_str()) {
+            angaben.beigelegt.retain(|a| a != alt.als_str() && *a != neu.to_string());
+            angaben.beigelegt.push(neu.to_string());
+        }
         if angaben != alte {
             let datei = p.path().join(crate::praesentationen::ANGABEN);
             let (vorher, nachher) = (ablage::lies_text(&datei)?, toml_text(&angaben, &datei)?);

@@ -84,7 +84,7 @@ const EIGENE_NOTIZEN: &str = include_str!(concat!("../../docs/patchnotes/", env!
 /// Frühere Patch-Notes, die neueste zuerst. Nicht jede Version wird
 /// veröffentlicht (E-155); wer mehrere überspringt, sieht nach dem Update
 /// alle. Jede neue Version trägt hier ihre Vorgängerin ein, ein Test achtet darauf.
-const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.6.26", include_str!("../../docs/patchnotes/0.6.26.md")), ("0.6.25", include_str!("../../docs/patchnotes/0.6.25.md")), ("0.6.24", include_str!("../../docs/patchnotes/0.6.24.md")), ("0.6.23", include_str!("../../docs/patchnotes/0.6.23.md")), ("0.6.22", include_str!("../../docs/patchnotes/0.6.22.md")), ("0.6.21", include_str!("../../docs/patchnotes/0.6.21.md")), ("0.6.20", include_str!("../../docs/patchnotes/0.6.20.md")), ("0.6.19", include_str!("../../docs/patchnotes/0.6.19.md")), ("0.6.18", include_str!("../../docs/patchnotes/0.6.18.md")), ("0.6.17", include_str!("../../docs/patchnotes/0.6.17.md")), ("0.6.16", include_str!("../../docs/patchnotes/0.6.16.md")), ("0.6.15", include_str!("../../docs/patchnotes/0.6.15.md")), ("0.6.14", include_str!("../../docs/patchnotes/0.6.14.md")), ("0.6.13", include_str!("../../docs/patchnotes/0.6.13.md")), ("0.6.12", include_str!("../../docs/patchnotes/0.6.12.md")), ("0.6.11", include_str!("../../docs/patchnotes/0.6.11.md")), ("0.6.10", include_str!("../../docs/patchnotes/0.6.10.md")), ("0.6.9", include_str!("../../docs/patchnotes/0.6.9.md")), ("0.6.8", include_str!("../../docs/patchnotes/0.6.8.md")), ("0.6.7", include_str!("../../docs/patchnotes/0.6.7.md")), ("0.6.6", include_str!("../../docs/patchnotes/0.6.6.md")), ("0.6.5", include_str!("../../docs/patchnotes/0.6.5.md")), ("0.6.4", include_str!("../../docs/patchnotes/0.6.4.md")), ("0.6.3", include_str!("../../docs/patchnotes/0.6.3.md")), ("0.6.2", include_str!("../../docs/patchnotes/0.6.2.md")), ("0.6.1", include_str!("../../docs/patchnotes/0.6.1.md")), ("0.6.0", include_str!("../../docs/patchnotes/0.6.0.md")), ("0.5.9", include_str!("../../docs/patchnotes/0.5.9.md")), ("0.5.8", include_str!("../../docs/patchnotes/0.5.8.md")), ("0.5.7", include_str!("../../docs/patchnotes/0.5.7.md")), ("0.5.6", include_str!("../../docs/patchnotes/0.5.6.md")), ("0.5.5", include_str!("../../docs/patchnotes/0.5.5.md")), ("0.5.4", include_str!("../../docs/patchnotes/0.5.4.md")), ("0.5.3", include_str!("../../docs/patchnotes/0.5.3.md")), ("0.5.2", include_str!("../../docs/patchnotes/0.5.2.md")), ("0.5.1", include_str!("../../docs/patchnotes/0.5.1.md")), ("0.5.0", include_str!("../../docs/patchnotes/0.5.0.md")), ("0.4.9", include_str!("../../docs/patchnotes/0.4.9.md")), ("0.4.8", include_str!("../../docs/patchnotes/0.4.8.md")), ("0.4.7", include_str!("../../docs/patchnotes/0.4.7.md")), ("0.4.6", include_str!("../../docs/patchnotes/0.4.6.md")), ("0.4.5", include_str!("../../docs/patchnotes/0.4.5.md")), ("0.4.4", include_str!("../../docs/patchnotes/0.4.4.md")), ("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md"))];
+const FRUEHERE_NOTIZEN: &[(&str, &str)] = &[("0.6.28", include_str!("../../docs/patchnotes/0.6.28.md")), ("0.6.27", include_str!("../../docs/patchnotes/0.6.27.md")), ("0.6.26", include_str!("../../docs/patchnotes/0.6.26.md")), ("0.6.25", include_str!("../../docs/patchnotes/0.6.25.md")), ("0.6.24", include_str!("../../docs/patchnotes/0.6.24.md")), ("0.6.23", include_str!("../../docs/patchnotes/0.6.23.md")), ("0.6.22", include_str!("../../docs/patchnotes/0.6.22.md")), ("0.6.21", include_str!("../../docs/patchnotes/0.6.21.md")), ("0.6.20", include_str!("../../docs/patchnotes/0.6.20.md")), ("0.6.19", include_str!("../../docs/patchnotes/0.6.19.md")), ("0.6.18", include_str!("../../docs/patchnotes/0.6.18.md")), ("0.6.17", include_str!("../../docs/patchnotes/0.6.17.md")), ("0.6.16", include_str!("../../docs/patchnotes/0.6.16.md")), ("0.6.15", include_str!("../../docs/patchnotes/0.6.15.md")), ("0.6.14", include_str!("../../docs/patchnotes/0.6.14.md")), ("0.6.13", include_str!("../../docs/patchnotes/0.6.13.md")), ("0.6.12", include_str!("../../docs/patchnotes/0.6.12.md")), ("0.6.11", include_str!("../../docs/patchnotes/0.6.11.md")), ("0.6.10", include_str!("../../docs/patchnotes/0.6.10.md")), ("0.6.9", include_str!("../../docs/patchnotes/0.6.9.md")), ("0.6.8", include_str!("../../docs/patchnotes/0.6.8.md")), ("0.6.7", include_str!("../../docs/patchnotes/0.6.7.md")), ("0.6.6", include_str!("../../docs/patchnotes/0.6.6.md")), ("0.6.5", include_str!("../../docs/patchnotes/0.6.5.md")), ("0.6.4", include_str!("../../docs/patchnotes/0.6.4.md")), ("0.6.3", include_str!("../../docs/patchnotes/0.6.3.md")), ("0.6.2", include_str!("../../docs/patchnotes/0.6.2.md")), ("0.6.1", include_str!("../../docs/patchnotes/0.6.1.md")), ("0.6.0", include_str!("../../docs/patchnotes/0.6.0.md")), ("0.5.9", include_str!("../../docs/patchnotes/0.5.9.md")), ("0.5.8", include_str!("../../docs/patchnotes/0.5.8.md")), ("0.5.7", include_str!("../../docs/patchnotes/0.5.7.md")), ("0.5.6", include_str!("../../docs/patchnotes/0.5.6.md")), ("0.5.5", include_str!("../../docs/patchnotes/0.5.5.md")), ("0.5.4", include_str!("../../docs/patchnotes/0.5.4.md")), ("0.5.3", include_str!("../../docs/patchnotes/0.5.3.md")), ("0.5.2", include_str!("../../docs/patchnotes/0.5.2.md")), ("0.5.1", include_str!("../../docs/patchnotes/0.5.1.md")), ("0.5.0", include_str!("../../docs/patchnotes/0.5.0.md")), ("0.4.9", include_str!("../../docs/patchnotes/0.4.9.md")), ("0.4.8", include_str!("../../docs/patchnotes/0.4.8.md")), ("0.4.7", include_str!("../../docs/patchnotes/0.4.7.md")), ("0.4.6", include_str!("../../docs/patchnotes/0.4.6.md")), ("0.4.5", include_str!("../../docs/patchnotes/0.4.5.md")), ("0.4.4", include_str!("../../docs/patchnotes/0.4.4.md")), ("0.4.3", include_str!("../../docs/patchnotes/0.4.3.md")), ("0.4.2", include_str!("../../docs/patchnotes/0.4.2.md")), ("0.4.1", include_str!("../../docs/patchnotes/0.4.1.md")), ("0.4.0", include_str!("../../docs/patchnotes/0.4.0.md")), ("0.3.1", include_str!("../../docs/patchnotes/0.3.1.md")), ("0.3.0", include_str!("../../docs/patchnotes/0.3.0.md")), ("0.2.0", include_str!("../../docs/patchnotes/0.2.0.md")), ("0.1.0", include_str!("../../docs/patchnotes/0.1.0.md"))];
 
 /// Die letzte veröffentlichte Version, die beim Update noch nicht notierte,
 /// woher es kam.
@@ -130,6 +130,28 @@ fn vollstaendig(mut neu: Neuigkeiten, eigene: &str) -> Option<Neuigkeiten> {
 #[tauri::command]
 pub(crate) fn app_versionsnotizen(zustand: State<'_, Zustand>) -> Option<Neuigkeiten> {
     lies_neuigkeiten(&zustand)
+}
+
+/// Eine Version mit ihren Patch-Notes.
+#[derive(Serialize)]
+pub(crate) struct Versionstext {
+    version: String,
+    notizen: String,
+}
+
+/// Die Patch-Notes aller Versionen, die laufende zuerst (0.6.29). Sie stecken
+/// in der App und brauchen kein Internet.
+fn alle_notizen() -> Vec<Versionstext> {
+    let laufend = APP_VERSION.split('-').next().unwrap_or(APP_VERSION);
+    std::iter::once(&(laufend, EIGENE_NOTIZEN))
+        .chain(FRUEHERE_NOTIZEN)
+        .map(|(v, n)| Versionstext { version: v.to_string(), notizen: n.replace('\r', "").trim().to_string() })
+        .collect()
+}
+
+#[tauri::command]
+pub(crate) fn app_patchnotes() -> Vec<Versionstext> {
+    alle_notizen()
 }
 
 /// Fortschritt beim Einspielen.
@@ -371,20 +393,25 @@ mod tests {
         assert_eq!(mit_uebersprungenen("0.4.5", "eigene", &fruehere, "Unsinn"), "eigene");
     }
 
-    /// Jede Datei nach 0.4.0 muss eingetragen sein, sonst fehlt sie Spielern,
+    /// Jede Datei muss eingetragen sein, sonst fehlt sie Spielern,
     /// die Versionen überspringen.
     #[test]
     fn alle_frueheren_notizen_sind_eingetragen() {
         let ordner = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/patchnotes");
-        let (ab, eigene) = (Version::lies("0.4.0").unwrap(), Version::lies(APP_VERSION.split('-').next().unwrap()).unwrap());
+        let eigene = Version::lies(APP_VERSION.split('-').next().unwrap()).unwrap();
         let mut soll: Vec<Version> = std::fs::read_dir(ordner)
             .unwrap()
             .filter_map(|d| Version::lies(d.unwrap().path().file_stem()?.to_str()?))
-            .filter(|v| *v > ab && *v < eigene)
+            .filter(|v| *v < eigene)
             .collect();
         soll.sort_by(|a, b| b.cmp(a));
         let ist: Vec<Version> = FRUEHERE_NOTIZEN.iter().map(|(v, _)| Version::lies(v).unwrap()).filter(|v| *v < eigene).collect();
         assert_eq!(ist, soll);
+        // Die Seite „Patch-Notes“: die laufende zuerst, keine Testversion, keine leer.
+        let alle = alle_notizen();
+        assert_eq!(alle.len(), ist.len() + 1);
+        assert!(alle[0].notizen == EIGENE_NOTIZEN.replace('\r', "").trim() && alle.last().unwrap().version == "0.1.0");
+        assert!(alle.iter().all(|v| !v.version.contains("test") && !v.notizen.is_empty()));
     }
 
     #[test]

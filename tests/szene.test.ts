@@ -63,3 +63,15 @@ describe("Startseite als Szene", () => {
     expect(werkzeugstand({ id: "s", art: "sternkarte", zeilen: [] } as unknown as Werkzeug)).toBe("Noch kein Stern entfacht");
   });
 });
+
+describe("Frühere Mitspieler (0.6.28)", () => {
+  it("verspricht ihnen keinen Platz mehr", () => {
+    const tore = [{ id: "t1", art: "auftrag" }];
+    const { unmount } = render(Startansicht, eigenschaften({ start: { ...start, bild: "", tore }, frueher: true }));
+    expect(document.body.textContent).toContain("lag hier kein Blatt für dich");
+    expect(document.body.textContent).not.toContain("sobald du einen Platz hast");
+    unmount();
+    render(Startansicht, eigenschaften({ start: { ...start, bild: "", tore } }));
+    expect(document.body.textContent).toContain("sobald du einen Platz hast");
+  });
+});

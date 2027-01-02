@@ -53,7 +53,7 @@ pub(crate) fn stand(zustand: &Zustand, als: Option<&str>) -> Result<Weltsicht, F
     let konten = welt::konten(&daten)?;
     match als {
         None => {
-            let mut w = welt::sicht_der_leitung(&ordner.lies()?, &konten, &boegen, &r, &Blick { konto: "", sieht: &|_| true, todestag: &|a| crate::bogenreisen::todestag(zustand, &Betrachter::Spielleiter, a) });
+            let mut w = welt::sicht_der_leitung(&ordner.lies()?, &konten, &boegen, &r, &Blick { konto: "", sieht: &|_| true, todestag: &|a| crate::bogenreisen::todestag(zustand, &Betrachter::Spielleiter, a), figur: &|a| crate::bogenreisen::figur(zustand, a) });
             ordner.trage_kampagnen_ein(&mut w, "", &boegen)?;
             ordner.pruefe_ausschnitte(&mut w)?;
             Ok(w)
@@ -62,7 +62,7 @@ pub(crate) fn stand(zustand: &Zustand, als: Option<&str>) -> Result<Weltsicht, F
             let k = daten.kontenstand(crate::geraet::jetzt())?.konten.into_iter().find(|k| k.kennung.als_str() == konto).ok_or(Fehler::KontoFehlt)?;
             let wer = Betrachter::Spieler { konto: k.kennung, gruppen: k.gruppen };
             let sieht = |a: &str| crate::bogenreisen::sieht(zustand, &wer, a);
-            let blick = Blick { konto, sieht: &sieht, todestag: &|a| crate::bogenreisen::todestag(zustand, &wer, a) };
+            let blick = Blick { konto, sieht: &sieht, todestag: &|a| crate::bogenreisen::todestag(zustand, &wer, a), figur: &|a| crate::bogenreisen::figur(zustand, a) };
             Ok(ordner.sicht_mit_dateien(&blick, &konten, &boegen, &r)?.0)
         }
     }

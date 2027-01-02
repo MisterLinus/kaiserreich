@@ -1510,6 +1510,8 @@ fn start_fuer_spieler(s: &Startseite) -> Startseite {
 fn werkzeuge_fuer_spieler(k: &Kampagne, meine: &BTreeSet<&str>) -> Vec<Werkzeug> {
     k.werkzeuge
         .iter()
+        // Ein Tagebuch, das jemandem gehört, bekommt sonst niemand, auch nicht leer (0.6.28).
+        .filter(|w| !(w.aussehen == "tagebuch" && !w.bogen.is_empty() && !meine.contains(w.bogen.as_str())))
         .filter(|w| !w.verdeckt && (w.sicht == "alle" || w.sicht == "zugeordnet" && meine.contains(w.bogen.as_str())))
         .map(|w| if w.art == "sternkarte" { sternkarte_fuer_spieler(w) } else { w.clone() })
         .map(|w| {

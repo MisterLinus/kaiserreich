@@ -33,6 +33,25 @@ describe("Aussehen anwenden", () => {
     expect(designwahl({ ...wald, design: "hell" })).toBe("hell");
   });
 
+  it("legt den Sternenregen ebenso daneben (0.6.28)", () => {
+    const wurzel = document.createElement("div");
+    const stern: Aussehen = { ...standard, ...mitDesign("sternenregen") };
+    wendeAussehenAn(stern, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({ design: "dunkel", farbwelt: "sternenregen" });
+    // Eine Farbwelt, die erst eine spätere App kennt, zeigt „Dunkel“.
+    wendeAussehenAn({ ...stern, farbwelt: "später" }, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({ design: "dunkel" });
+  });
+
+  it("legt Weißer Obsidian neben „hell“, damit ältere Apps „Hell“ zeigen (0.6.29)", () => {
+    const wurzel = document.createElement("div");
+    wendeAussehenAn({ ...standard, ...mitDesign("obsidian") }, null, wurzel);
+    expect({ ...wurzel.dataset }).toEqual({ design: "hell", farbwelt: "obsidian" });
+    // Eine ältere App stellte danach auf „Dunkel“.
+    expect(designwahl({ design: "dunkel", farbwelt: "obsidian" })).toBe("dunkel");
+    expect(mitDesign("raben")).toEqual({ design: "dunkel", farbwelt: "raben" });
+  });
+
   it("zeigt die Seitenleiste gemalt, außer die gezeichnete ist gewählt", () => {
     const wurzel = document.createElement("div");
     wendeAussehenAn({ ...standard, seitenleiste: "gezeichnet" }, null, wurzel);

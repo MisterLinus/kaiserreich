@@ -118,7 +118,7 @@
   /* Der Erste steht in der Mitte und etwas höher. Vorgelesen wird trotzdem nach Platz. */
   .vorn {
     display: flex;
-    align-items: end;
+    align-items: stretch;
     justify-content: center;
     gap: var(--abstand-3);
   }
@@ -141,6 +141,10 @@
   }
   .eins:last-child:nth-child(3) {
     order: 2;
+  }
+  /* Unten enden alle gleich, oben beginnt der Erste höher, egal wie viel auf den anderen Karten steht. */
+  .eins:not([data-platz="1"]) {
+    margin-top: var(--abstand-5);
   }
   .eins[data-platz="1"] {
     padding-block: var(--abstand-4) var(--abstand-5);
@@ -260,12 +264,31 @@
   @container (max-width: 30rem) {
     .vorn {
       display: grid;
+      justify-content: stretch;
     }
     .eins {
       order: 0 !important;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--abstand-2) var(--abstand-3);
       width: 100%;
       max-width: none;
+      margin-top: 0 !important;
+      padding: var(--abstand-4) var(--abstand-3) !important;
       box-sizing: border-box;
+    }
+    .eins .wer {
+      display: flex;
+      padding-top: 0;
+      text-align: left;
+    }
+    .eins .wer :global(.profilbild) {
+      width: 4rem !important;
+      height: 4rem !important;
+    }
+    .eins .werte {
+      margin-left: auto;
     }
   }
 </style>

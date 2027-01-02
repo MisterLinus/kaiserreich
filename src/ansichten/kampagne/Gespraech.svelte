@@ -7,7 +7,7 @@
   import Schalter from "../../design/Schalter.svelte";
   import { anfangslage, gesichtZu, loeschfrage, spruchZu, urteilslage, wartelage } from "../../lib/gespraech";
   import type { Kampagnenblatt } from "../../lib/kampagnen.svelte";
-  import { beurteileKiantwort, brichKiauftragAb, dateiUrl, fehlertext, frageKifigur, ladeKigespraech, ladeKistand, liesKigespraechsfigur, loescheKifigur, vergissKigespraech, waehleKifigur, type Kifigurwahl, type Kigespraech } from "../../lib/kern";
+  import { beurteileKiantwort, brichKiauftragAb, dateiUrl, fehlertext, frageKifigur, ladeKigespraech, ladeKistand, liesKigespraechsfigur, merkeKiantwort, loescheKifigur, vergissKigespraech, waehleKifigur, type Kifigurwahl, type Kigespraech } from "../../lib/kern";
   import { holeZustand } from "../../lib/zustand.svelte";
   import Figurangaben from "./Figurangaben.svelte";
   import { inDollar } from "../../lib/ki";
@@ -31,6 +31,9 @@
   let modelle = $state.raw<{ id: string; name: string }[]>([]);
   const f = $derived(stand?.figur ?? null);
   const gespraech = $derived(stand?.blatt.gespraech ?? []);
+  const gemerkt = $derived(stand?.blatt.gemerkt ?? []);
+  /** Wer nur Gespieltes kennt, erfährt auch nichts aus dem Wiki (0.6.28). */
+  const erzaehlt = $derived(f?.liest === "gespielt");
   const bild = $derived(f && gesichtZu(f, lage));
 
   /** Macht ein Gesicht und sagt etwas dazu, wenn sie zu der Lage etwas hat. */
@@ -101,9 +104,10 @@
     if (!f || !text || laeuft) return;
     const hier = id;
     fragt = true;
-    reagiere(wartelage(f, wiki));
+    const imWiki = wiki && !erzaehlt;
+    reagiere(wartelage(f, imWiki));
     const ging = await tu(async () => {
-      const s = await frageKifigur(hier, f.id, text, wiki ? welt : null);
+      const s = await frageKifigur(hier, f.id, text, imWiki ? welt : null);
       if (hier !== id) return;
       nimm(s);
       frage = "";
@@ -120,6 +124,7 @@
       nimm(s);
       if (urteil) reagiere(urteilslage(s.blatt.gespraech, urteil));
     });
+  const merke = (antwort: string, an: boolean) => tu(async () => nimm(await merkeKiantwort(id, f!.id, antwort, an)));
   const URTEILE = [["gut", "Gefällt mir"], ["schlecht", "Gefällt mir nicht"], ["falsch_verstanden", "Falsch verstanden"]] as const;
   const zeit = (wann: string) => new Date(wann).toLocaleString("de-DE", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 </script>
@@ -144,7 +149,7 @@
         <div class="zeile">
           <Knopf art="haupt" type="submit" disabled={laeuft || !frage.trim() || !!stand.gesperrt}>Fragen</Knopf>
           {#if fragt}<Knopf onclick={() => void brichKiauftragAb("gespraech").catch(() => {})}>Abbrechen</Knopf>{/if}
-          {#if welt}<Schalter beschriftung="Auch ins Wiki schauen" bind:an={wiki} disabled={fragt} />{/if}
+          {#if welt && !erzaehlt}<Schalter beschriftung="Auch ins Wiki schauen" bind:an={wiki} disabled={fragt} />{/if}
         </div>
         <p class="leise">Eine Frage kostet höchstens {inDollar(stand.je_frage)}, meistens viel weniger. In diesem Monat haben alle Gespräche zusammen {inDollar(stand.im_monat)} gekostet, für die ganze KI sind noch {inDollar(stand.frei)} frei. Eingabe schickt die Frage ab, Umschalt und Eingabe macht eine neue Zeile.</p>
       </form>
@@ -154,8 +159,9 @@
             <p class="frage"><strong>Du:</strong> {a.frage}</p>
             <p class="antwort">{a.antwort}</p>
             <div class="zeile unten">
-              <span class="leise">{zeit(a.wann)} · {inDollar(a.kosten)}{a.wiki ? " · mit Wiki" : ""}{a.belegt ? "" : " · steht nicht in den Unterlagen"}</span>
+              <span class="leise">{zeit(a.wann)} · {inDollar(a.kosten)}{a.wiki ? " · mit Wiki" : ""}{a.belegt || a.liest === "gespielt" ? "" : " · steht nicht in den Unterlagen"}</span>
               {#each URTEILE as [wert, name] (wert)}<button type="button" class="urteil" aria-pressed={a.urteil === wert} disabled={laeuft} onclick={() => void urteile(a.id, a.urteil === wert ? "" : wert)}>{name}</button>{/each}
+              <button type="button" class="urteil" aria-pressed={gemerkt.some((g) => g.id === a.id)} disabled={laeuft} onclick={() => void merke(a.id, !gemerkt.some((g) => g.id === a.id))}>Merken</button>
             </div>
           </li>
         {/each}
@@ -174,6 +180,17 @@
       </div>
     </div>
   </details>
+  {#if gemerkt.length}
+    <details>
+      <summary>Gemerkte Antworten ({gemerkt.length} von 30)</summary>
+      <div class="einrichten">
+        <p class="leise">Diese Antworten gehen bei jeder Frage mit, auch wenn das Gespräch sie längst verloren hat oder du es vergessen lässt.{erzaehlt && gemerkt.some((g) => g.liest !== "gespielt") ? ` Was ${f.name} sagte, als noch alle Unterlagen offen waren, bleibt dabei außen vor.` : ""}</p>
+        <ul class="gemerkt">
+          {#each gemerkt as g (g.id)}<li><p class="frage"><strong>Du:</strong> {g.frage}</p><p class="antwort">{g.antwort}</p><div><Knopf art="still" disabled={laeuft} onclick={() => void merke(g.id, false)}>Nicht mehr merken</Knopf></div></li>{/each}
+        </ul>
+      </div>
+    </details>
+  {/if}
   <details>
     <summary>Andere Figur für diese Kampagne</summary>
     <div class="einrichten">{@render auswahl(stand)}</div>
@@ -262,7 +279,8 @@
     align-items: center;
     gap: var(--abstand-2) var(--abstand-3);
   }
-  ol {
+  ol,
+  .gemerkt {
     display: flex;
     flex-direction: column;
     gap: var(--abstand-3);

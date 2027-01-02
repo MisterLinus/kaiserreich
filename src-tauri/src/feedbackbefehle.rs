@@ -105,6 +105,24 @@ pub(crate) fn verkleinere_auf(roh: &[u8], hoechstens: usize) -> Result<Vec<u8>, 
     if klein.len() > hoechstens { Err(Fehler::Feedback("Dieses Bild ist auch verkleinert zu groß zum Verschicken.".into())) } else { Ok(klein) }
 }
 
+/// Der Ausschnitt, den die Seiten in einem quadratischen Rahmen zeigen, als
+/// JPEG mit höchstens 640 Punkten Kante. Gerechnet wie in `bildlage.ts`.
+pub(crate) fn quadrat(roh: &[u8], mitte: Option<kaiserreich_kern::wiki::Bildmitte>) -> Result<Vec<u8>, Fehler> {
+    if roh.len() > ROH_HOECHSTENS {
+        return Err(Fehler::Feedback("Das Bild ist zu groß (mehr als 40 MB).".into()));
+    }
+    let bild = image::load_from_memory(roh).map_err(|_| Fehler::Feedback("Dieses Bild kann die App nicht lesen.".into()))?;
+    let (x, y, zoom) = mitte.map_or((50.0, 30.0, 1.0), |m| (m.x, m.y, m.zoom.unwrap_or(1.0).clamp(1.0, 4.0)));
+    let rahmen = bild.width().min(bild.height()) as f32;
+    let kante = rahmen / zoom;
+    let ab = |stelle: f32, laenge: u32| {
+        let ursprung = if zoom <= 1.0 { stelle } else { ((zoom * stelle - 50.0) / (zoom - 1.0)).clamp(0.0, 100.0) };
+        ((laenge as f32 - rahmen) * stelle / 100.0 + (rahmen - kante) * ursprung / 100.0).max(0.0) as u32
+    };
+    let kante_px = (kante as u32).max(1);
+    als_jpeg(&bild.crop_imm(ab(x, bild.width()), ab(y, bild.height()), kante_px, kante_px), 640, 85)
+}
+
 /// Verkleinert ein Bild auf höchstens 1920 Punkte Kante, als JPEG. Gibt
 /// dazu eine kleine Vorschau.
 pub(crate) fn verkleinere(roh: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Fehler> {

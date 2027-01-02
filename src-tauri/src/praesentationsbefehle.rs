@@ -1,7 +1,7 @@
 //! Befehle für die Präsentationen eines Arbeitsbereichs.
 
 use kaiserreich_kern::Fehler;
-use kaiserreich_kern::praesentationen::{Dateiart, Folienverweis, Ordnung, Praesentation, Praesentationsansicht, Uebersicht};
+use kaiserreich_kern::praesentationen::{Artikelpraesentation, Dateiart, Folienverweis, Ordnung, Praesentation, Praesentationsansicht, Uebersicht};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -34,6 +34,26 @@ pub(crate) async fn praesentation(zustand: State<'_, Zustand>, id: String, praes
         }
         Ok(ansicht)
     })
+}
+
+/// Die Präsentationen zu einem Artikel (0.6.28). Wer den Artikel nicht sieht, bekommt keine.
+#[tauri::command]
+pub(crate) async fn praesentationen_zu_artikel(app: AppHandle, id: String, artikel: String) -> Result<Vec<Artikelpraesentation>, Fehler> {
+    crate::kampagnenbefehle::nebenher(app, move |_, z| zu_artikel(z, &id, &artikel)).await
+}
+
+fn zu_artikel(zustand: &Zustand, id: &str, artikel: &str) -> Result<Vec<Artikelpraesentation>, Fehler> {
+    let betrachter = crate::sperre(&zustand.betrachter).clone();
+    // Das Wiki wartet nicht, bis die Dateien gelesen sind.
+    let Some(bereich) = mit_bereich(zustand, id, |w, _, b| Ok(w.verzeichnis.finde_str(artikel).map(|_| b.clone())))? else { return Ok(vec![]) };
+    bereich.praesentationen_zu(artikel, &betrachter)
+}
+
+/// Legt eine Präsentation von Hand zu einem Artikel oder nimmt sie dort weg (0.6.28).
+#[tauri::command]
+pub(crate) async fn praesentation_beilegen(zustand: State<'_, Zustand>, id: String, praesentation: String, artikel: String, dabei: bool) -> Result<(), Fehler> {
+    let _schreiben = zustand.schreibsperre.lock().unwrap_or_else(|e| e.into_inner());
+    zustand.datenordner()?.arbeitsbereich(&id)?.lege_praesentation_bei(&praesentation, &artikel, dabei)
 }
 
 /// Speichert eine PDF-Präsentation als Datei an einem Ort der Wahl

@@ -506,7 +506,21 @@ impl std::fmt::Debug for Wache {
 struct Indexeintrag {
     groesse: u64,
     zeit_ns: u128,
+    /// Wann die Datei gelesen wurde. Fehlt in Listen bis 0.6.27, dann wird sie neu gelesen.
+    #[serde(default)]
+    gelesen_ns: u128,
     eintrag: Eintrag,
+}
+
+/// FAT32 merkt sich Zeiten nur auf zwei Sekunden genau. Wurde eine Datei
+/// gelesen, als sie jünger war, kann seither etwas anderes darin stehen, ohne
+/// dass Größe oder Zeit es verraten.
+const ZEITKORN_NS: u128 = 3_000_000_000;
+
+impl Indexeintrag {
+    fn gilt_noch(&self, groesse: u64, zeit_ns: u128) -> bool {
+        self.groesse == groesse && self.zeit_ns == zeit_ns && self.gelesen_ns > zeit_ns + ZEITKORN_NS
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -824,8 +838,12 @@ impl Datenordner {
             }
             wache.pruefe()?;
             let ns = zeit_ns(d.geaendert);
+            let mut gelesen_ns = zeit_ns(Some(std::time::SystemTime::now()));
             let e = match index.dateien.remove(&d.rel) {
-                Some(i) if i.groesse == d.groesse && i.zeit_ns == ns => i.eintrag,
+                Some(i) if i.gilt_noch(d.groesse, ns) => {
+                    gelesen_ns = i.gelesen_ns;
+                    i.eintrag
+                }
                 _ => {
                     geaendert = true;
                     if d.groesse > DATEI_HOECHSTENS + 1024 {
@@ -840,7 +858,7 @@ impl Datenordner {
                     Eintrag { teil, schluessel: hex(s.bytes()), zeit: (ns / 1_000_000_000) as u64, groesse: bytes.len() as u64 }
                 }
             };
-            neu_index.dateien.insert(d.rel.clone(), Indexeintrag { groesse: d.groesse, zeit_ns: ns, eintrag: e.clone() });
+            neu_index.dateien.insert(d.rel.clone(), Indexeintrag { groesse: d.groesse, zeit_ns: ns, gelesen_ns, eintrag: e.clone() });
             aus.insert(d.rel, Lokal { eintrag: e, pfad: d.pfad, stand: (d.groesse, ns) });
         }
         if geaendert || !index.dateien.is_empty() {
@@ -1111,6 +1129,12 @@ impl Datenordner {
         let bytes = ablage::lies_bytes(&pfad)?;
         let (id, verschlossen) = gs.verschliesse(&bytes);
         if id != e.teil {
+            // Stand sie so in der Merkliste, ist die veraltet: Beim nächsten
+            // Planen wird die Datei neu gelesen.
+            let mut index: Index = self.lies_geraete(INDEX);
+            if index.dateien.remove(rel).is_some() {
+                self.schreibe_geraete(INDEX, &index)?;
+            }
             return Err(Fehler::TeilGeaendert(rel.to_string()));
         }
         Ok(verschlossen)
@@ -1290,7 +1314,7 @@ impl Datenordner {
                     eigene.zaehler = Some(ablage::aenderungen());
                 }
                 if let Ok(m) = std::fs::metadata(self.wurzel.join(rel)) {
-                    index.dateien.insert(rel.clone(), Indexeintrag { groesse: m.len(), zeit_ns: zeit_ns(m.modified().ok()), eintrag: e.clone() });
+                    index.dateien.insert(rel.clone(), Indexeintrag { groesse: m.len(), zeit_ns: zeit_ns(m.modified().ok()), gelesen_ns: zeit_ns(Some(std::time::SystemTime::now())), eintrag: e.clone() });
                 }
                 a.geholt.push(rel.clone());
                 Ok(())
@@ -2027,6 +2051,35 @@ mod tests {
 
         fn wende_an(&self, plan: &Geraeteplan) -> Ergebnis<Angewandt> {
             self.d.wende_geraeteplan_an(plan, 7, &mut |id| Ok(self.teile[id].clone()))
+        }
+    }
+
+    /// Ein USB-Stick (FAT32) merkt sich Zeiten nur auf zwei Sekunden genau:
+    /// Gleich lang und im selben Augenblick noch einmal gespeichert, sieht eine
+    /// Datei unverändert aus. Der Abgleich drehte sich dann ohne Ende.
+    #[test]
+    fn zweimal_im_selben_augenblick_gespeichert_geht_trotzdem_hinauf() {
+        for (erst_abgleichen, aus_alter_app) in [(false, false), (true, false), (false, true), (true, true)] {
+            let g = Probe::neu();
+            let mut dienst = Dienst::default();
+            let p = g.d.wurzel.join(A);
+            g.schreibe(A, "eins");
+            let zeit = std::fs::metadata(&p).unwrap().modified().unwrap();
+            if erst_abgleichen {
+                dienst.gleiche_ab(&g);
+            } else {
+                g.plan(&Bund::default()).unwrap();
+            }
+            // Auch eine Liste aus 0.6.27 heilt sich, sie nennt keine Lesezeit.
+            if aus_alter_app {
+                let mut i: Index = g.d.lies_geraete(INDEX);
+                i.dateien.values_mut().for_each(|e| e.gelesen_ns = 0);
+                g.d.schreibe_geraete(INDEX, &i).unwrap();
+            }
+            g.schreibe(A, "zwei");
+            crate::platte::setze_zeit(&p, zeit).unwrap();
+            dienst.gleiche_ab(&g);
+            assert_eq!(dienst.bund.dateien[A].teil, g.gs.teil(b"zwei").0, "{erst_abgleichen} {aus_alter_app}");
         }
     }
 

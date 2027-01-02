@@ -896,3 +896,37 @@ fn zwei_artikel_mit_fast_gleichem_namen_bleiben_auf_beiden_pcs() {
         assert!(l.daten.geraetekonflikte().is_empty());
     }
 }
+
+/// 0.6.28: „Ein anderes Gerät gleicht gerade ab“ steht nur da, wenn es stimmt.
+#[test]
+fn die_meldung_nennt_den_wahren_grund() {
+    let w = starte();
+    let (pc1, _) = erster_pc(&w);
+    ab(&pc1);
+    let grundtext = text(&hafen(&pc1));
+    let krone = hafen(&pc1).with_file_name("Krone.md");
+    let kronentext = text(&krone);
+    // Hier wird in jeder Runde weitergeschrieben.
+    schreibe(&hafen(&pc1), &format!("{grundtext}\n\nAnfang."));
+    let mut n = 0;
+    let f = gleiche_ab_mit(&pc1, jetzt(), &mut |_, _| {
+        n += 1;
+        schreibe(&hafen(&pc1), &format!("{grundtext}\n\nRunde {n}."));
+    })
+    .unwrap_err();
+    assert!(f.to_string().contains("hier noch etwas geändert"), "{f}");
+    ab(&pc1);
+    // Dort kommt in jeder Runde etwas an, hier bleibt alles stehen.
+    schreibe(&krone, &format!("{kronentext}\n\nVon hier."));
+    let f = gleiche_ab_mit(&pc1, jetzt(), &mut |fertig, _| {
+        if fertig == 0 {
+            let b = bearer(&pc1.zugang);
+            let (_, t) = pc1.fern.rufe_roh("GET", "/admin/geraete/bund", b.clone(), None).unwrap();
+            let v: Value = serde_json::from_str(&t).unwrap();
+            let koerper = json!({ "basis": v["version"], "teile": [], "bund": v["bund"] });
+            assert_eq!(pc1.fern.rufe_roh("PUT", "/admin/geraete/bund", b, Some(koerper)).unwrap().0, 200);
+        }
+    })
+    .unwrap_err();
+    assert!(f.to_string().contains("anderes Gerät"), "{f}");
+}

@@ -20,7 +20,7 @@
   import Szene from "./Szene.svelte";
   import Werkzeugansicht from "./Werkzeugansicht.svelte";
 
-  let { id, start: s, aussehen, maechte, auftraege, dateien = [], ondatei, blattsatz = "", geheim = true, ort = $bindable(""), unterschriften, karte, unten, name = "", werkzeuge = [], ongehe, onort }: {
+  let { id, start: s, aussehen, maechte, auftraege, dateien = [], ondatei, blattsatz = "", geheim = true, ort = $bindable(""), unterschriften, karte, unten, name = "", werkzeuge = [], ongehe, onort, frueher = false }: {
     id: string;
     name?: string;
     /** Die Werkzeuge, zu denen Zugänge führen können. */
@@ -45,7 +45,10 @@
     /** Die Karte in klein (0.6.22). */
     karte?: Snippet;
     unten?: Snippet;
+    /** Er hat seinen Platz verlassen und sieht den Stand von damals (0.6.28). */
+    frueher?: boolean;
   } = $props();
+  const ohneBlatt = $derived(frueher ? "Als du die Kampagne verlassen hast, lag hier kein Blatt für dich." : "Hier steht dein Blatt, sobald du einen Platz hast.");
   const tage = $derived(s.tage ?? []);
   const heute = $derived(tage.find((t) => t.id === s.heute));
   let gewaehlt = $state<string | null>(null);
@@ -63,7 +66,7 @@
   const satz = (t: Kampagnentor) => {
     if (t.text) return t.text;
     if (t.art === "tage") return heute ? `Heute: ${heute.titel || heute.name}.${heute.punkte?.length ? ` ${heute.punkte.length === 1 ? "Ein Punkt" : `${heute.punkte.length} Punkte`}, zuerst „${heute.punkte[0].text}“.` : ""}` : "";
-    if (t.art === "auftrag") return !auftraege.length ? "Hier steht dein Blatt, sobald du einen Platz hast." : geheim ? `${auftraege[0].titel}. Nur du siehst dieses Blatt.` : `${auftraege.length === 1 ? "Ein Blatt" : `${auftraege.length} Blätter`}, jeder Spieler sieht nur seins.`;
+    if (t.art === "auftrag") return !auftraege.length ? ohneBlatt : geheim ? `${auftraege[0].titel}. Nur du siehst dieses Blatt.` : `${auftraege.length === 1 ? "Ein Blatt" : `${auftraege.length} Blätter`}, jeder Spieler sieht nur seins.`;
     if (t.art === "unterschriften") return blattsatz;
     const w = werkzeugZu(t);
     return w ? werkzeugstand(w) : "";
@@ -112,7 +115,7 @@
         {/if}
       </div>
     </section>
-  {:else}<p>Hier steht dein Blatt, sobald du einen Platz hast.</p>{/each}
+  {:else}<p>{ohneBlatt}</p>{/each}
   {#if dateien.length}<section><h3>Briefe und Dateien</h3><Ablage {id} {dateien} ongesehen={ondatei} /></section>{/if}
 {:else if ort === "unterschriften"}
   {@render unterschriften?.()}

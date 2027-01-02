@@ -51,6 +51,7 @@
   import LeseeckeArtikel from "../ansichten/LeseeckeArtikel.svelte";
   import SpielernotizenArtikel from "../ansichten/SpielernotizenArtikel.svelte";
   import Kommentare from "../ansichten/Kommentare.svelte";
+  import PraesentationenArtikel from "../ansichten/PraesentationenArtikel.svelte";
   import StammbaumAnlegen from "../ansichten/StammbaumAnlegen.svelte";
   import { aendereLeseecke, ladeLeseecke, leseecken, lesefolge, setzeLeseecke } from "../lib/leseecke.svelte";
   import { geordnet } from "../lib/leseordner";
@@ -251,6 +252,8 @@
   /** Verweise im Text führen zu Artikeln; Adressen nach draußen öffnen sich im Browser. */
   /** Der Dialog „Neuer Stammbaum“ ist offen. */
   let baumAnlegen = $state(false);
+  /** „Präsentation dazulegen“ ist offen. */
+  let praesentationWaehlen = $state(false);
   let kiauftrag = $state(false);
   /** Womit der Auftragsdialog schon ausgefüllt ist. */
   let kiwunsch = $state.raw<Partial<Kiwunsch>>({});
@@ -660,6 +663,7 @@
                   <Knopf art="still" onclick={(e: MouseEvent) => ((e.currentTarget as HTMLElement).closest("details")!.open = false, frageLeeren(false))}>Artikel leeren</Knopf>
                   <Knopf art="still" onclick={leereUndFuegeEin}>Leeren und aus Zwischenablage einfügen</Knopf>
                 {/if}
+                <Knopf art="still" onclick={() => ((menueOffen = false), (praesentationWaehlen = true))}>Präsentation dazulegen …</Knopf>
                 {#if einst.raetsel !== false && SPIELKATEGORIEN.includes(a.typ)}
                   <Raetselhaken {bereich} {kennung} offen={menueOffen} />
                 {/if}
@@ -842,6 +846,8 @@
             </ul>
           </section>
         {/if}
+
+        <PraesentationenArtikel {bereich} {kennung} lesemodus={leser.lesemodus} bind:waehlt={praesentationWaehlen} />
 
         {#if a.erwaehnungen.length > 0}
           {@const n = a.erwaehnungen.length}

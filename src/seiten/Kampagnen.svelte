@@ -22,7 +22,7 @@
     }),
     ...(alle.stand?.sichten ?? []).map((k) => {
       const frei = k.plaetze.filter((p) => !p.person && !p.freigehalten).length;
-      return { id: k.id, name: k.name, kurz: k.kurz, stand: k.stand, bild: k.aussehen.bild, satz: k.plaetze.some((p) => p.mein) ? "Du spielst mit" : frei ? `${frei === 1 ? "Ein Platz ist" : `${frei} Plätze sind`} frei` : "Zurzeit kein freier Platz" };
+      return { id: k.id, name: k.name, kurz: k.kurz, stand: k.stand, bild: k.aussehen.bild, satz: k.frueher_seit ? "Du hast mitgespielt" : k.plaetze.some((p) => p.mein) ? "Du spielst mit" : frei ? `${frei === 1 ? "Ein Platz ist" : `${frei} Plätze sind`} frei` : "Zurzeit kein freier Platz" };
     }),
   ]);
   $effect(() => {

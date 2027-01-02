@@ -1,5 +1,6 @@
 // Friedhöfe und Profile aller Spieler (0.6.13), wie der Betrachter sie sehen
 // darf. Gefiltert hat schon der Kern; hier wird nur gezeigt und geholt.
+import { bildlage } from "./bildlage";
 import { dieseAnmeldung } from "./anmelderunde";
 import { spielernamen } from "./bogennamen.svelte";
 import { weltjahr } from "./wiki.svelte";
@@ -67,7 +68,7 @@ class Spielerwelt {
   stand = $state.raw<Weltsicht | null>(null);
   fehler = $state<string | null>(null);
   bilder = $state.raw<Record<string, string | null>>({});
-  artikel = $state.raw<Record<string, { titel: string; bild: string | null } | null>>({});
+  artikel = $state.raw<Record<string, { titel: string; bild: string | null; lage?: string } | null>>({});
   #laedt = new Set<string>();
   /** Bei welchem Stand des Wikis ein Artikel zuletzt geholt wurde. */
   #geholt = new Map<string, number>();
@@ -129,7 +130,7 @@ class Spielerwelt {
     const gilt = dieseAnmeldung();
     const [bereich, kennung] = ziel.split("/");
     ladeArtikelansicht(bereich, kennung)
-      .then((a) => gilt() && (this.artikel = { ...this.artikel, [ziel]: { titel: a.titel, bild: a.bild ? dateiUrl(a.bild) : null } }), () => gilt() && (this.artikel = { ...this.artikel, [ziel]: null }));
+      .then((a) => gilt() && (this.artikel = { ...this.artikel, [ziel]: { titel: a.titel, bild: a.bild ? dateiUrl(a.bild) : null, lage: a.bildmitte ? bildlage(a.bildmitte) : "" } }), () => gilt() && (this.artikel = { ...this.artikel, [ziel]: null }));
   }
   /** Nachrufe, die dieses Gerät noch nicht gezeigt hat. Danach gelten sie als gezeigt. */
   neueNachrufe() {

@@ -4,7 +4,7 @@
   import { onDestroy } from "svelte";
   import Hinweis from "../../design/Hinweis.svelte";
   import Knopf from "../../design/Knopf.svelte";
-  import { gewaehlt } from "../../lib/bogen";
+  import { erstes, gewaehlt } from "../../lib/bogen";
   import type { Bogenblatt } from "../../lib/bogenblatt.svelte";
   import { brichWunschAb, fehlertext, sucheWunsch, wendeWunschAn, type Regeleintrag, type Wunschergebnis, type Wunschweg } from "../../lib/kern";
 
@@ -13,6 +13,8 @@
   const grundwerte = $derived(regeln.filter((e) => e.liste === "grundwert"));
   const name = (id: string) => regeln.find((e) => e.id === id)?.name ?? id;
   const bereit = $derived(gewaehlt(b, "volk").length > 0 && gewaehlt(b, "klasse").length + gewaehlt(b, "unterklasse").length > 0);
+  /** Nur als Text im Bogen, etwa nach dem Einlesen: Damit kann die App nicht rechnen. */
+  const nurText = $derived((["volk", "klasse", "unterklasse"] as const).map((a) => erstes(b, a)).filter((w) => w.startsWith("=") && w.length > 1).map((w) => `„${w.slice(1)}“`));
   const heute = $derived(Math.max(0, ...(b.aufstiege ?? []).map((a) => a.level ?? 0)));
 
   let wunsch = $state<Record<string, number | null>>({});
@@ -104,7 +106,7 @@
       <Knopf onclick={halt}>Abbrechen</Knopf> <span class="leise" role="status">Sucht, höchstens fünf Sekunden …</span>
     {:else}
       <Knopf type="submit" disabled={!bereit || !gesetzt.length}>Wege suchen</Knopf>
-      {#if !bereit}<span class="leise">Wähle zuerst Volk und Klasse.</span>{/if}
+      {#if !bereit}<span class="leise">{nurText.length ? `${nurText.join(" und ")} ${nurText.length === 1 ? "steht" : "stehen"} nur als Text im Bogen. Wähle zuerst Volk und Klasse aus den Regeln, dann kann die App rechnen.` : "Wähle zuerst Volk und Klasse."}</span>{/if}
     {/if}
   </form>
   {#if fehler}<Hinweis art="fehler">{fehler}</Hinweis>{/if}
@@ -142,11 +144,26 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
     gap: 0.75rem;
+    align-items: end;
     margin-bottom: 0.75rem;
   }
   label {
     display: grid;
     gap: 0.25rem;
+  }
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--ziel);
+    padding: 0 var(--abstand-3);
+    border: var(--rahmen) solid var(--rand);
+    border-radius: var(--ecke-1);
+    background: var(--flaeche-0);
+    color: var(--text);
+    font: inherit;
+  }
+  input::placeholder {
+    color: var(--text-leise);
   }
   .wege {
     display: grid;

@@ -217,6 +217,13 @@
     columns: 3;
     column-gap: 6mm;
   }
+  /* Der Abstand steht unten: Oben fällt er in der ersten Spalte weg, in der nächsten nicht. */
+  .proben h3 {
+    margin-top: 0;
+  }
+  .proben .ganz {
+    padding-bottom: 2mm;
+  }
   .proben li strong {
     min-width: 5mm;
     text-align: right;

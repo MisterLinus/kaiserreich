@@ -3,9 +3,11 @@
   // geteilte Ansicht und eigenes Fenster. Tabs lassen sich mit Maus oder
   // Finger ziehen: an eine andere Stelle, in die andere Hälfte oder aus dem
   // Fenster heraus, wodurch ein eigenes Fenster entsteht.
+  import { onDestroy } from "svelte";
   import Zeichen from "../design/Zeichen.svelte";
   import { seiteAus } from "../lib/arbeitsflaeche.svelte";
   import { seitentitel } from "../lib/seiten";
+  import { erlaubteStelle, rueckt } from "../lib/tabzug";
   import { BEFEHLE, tasteFuer } from "../lib/tasten";
   import { holeZustand } from "../lib/zustand.svelte";
 
@@ -23,61 +25,117 @@
     return taste ? `${text} (${taste})` : text;
   }
 
-  /** Der Tab, der gerade gezogen wird. */
-  let zug = $state<{ nr: number; x: number; y: number; laeuft: boolean; aussen: boolean } | null>(null);
+  /** Maus oder Finger liegt auf einem Tab, gezogen ist er vielleicht noch nicht. */
+  let griff: { nr: number; x: number; y: number; dx: number; dy: number; kasten: HTMLElement; laeuft: boolean; aussen: boolean } | null = null;
+  const zug = $derived(z.tabzug);
+
+  /** Die Tabs einer Hälfte mit ihren Plätzen in Ruhe, also ohne das Rücken beim Ziehen. */
+  function plaetze(hier: number) {
+    const tabs = [...document.querySelectorAll<HTMLElement>(`[data-bereich="${hier}"] [data-tab]`)];
+    const rolle = tabs[0]?.parentElement;
+    const r = rolle?.getBoundingClientRect();
+    const anfang = (r?.left ?? 0) - (rolle?.scrollLeft ?? 0) - (tabs[0]?.offsetLeft ?? 0);
+    return { r, tabs: tabs.map((t) => ({ links: anfang + t.offsetLeft, breite: t.offsetWidth })) };
+  }
 
   /** Findet heraus, wohin der Tab an dieser Stelle des Fensters fallen würde. */
   function zielBei(x: number, y: number): { bereich: number; stelle: number } | null {
     const flaeche = document.elementFromPoint?.(x, y)?.closest<HTMLElement>("[data-bereich]");
     if (!flaeche) return null;
-    const tabs = [...flaeche.querySelectorAll<HTMLElement>("[data-tab]")];
-    const leiste = tabs[0]?.parentElement?.getBoundingClientRect();
+    const ziel = Number(flaeche.dataset.bereich);
+    const { r, tabs } = plaetze(ziel);
     // Über dem Inhalt einer Hälfte losgelassen: hinten anfügen.
-    const stelle = leiste && y <= leiste.bottom ? tabs.filter((tab) => {
-      const r = tab.getBoundingClientRect();
-      return r.left + r.width / 2 < x;
-    }).length : tabs.length;
-    return { bereich: Number(flaeche.dataset.bereich), stelle };
+    const stelle = r && y <= r.bottom ? tabs.filter((t) => t.links + t.breite / 2 < x).length : tabs.length;
+    const angeheftet = !!bereich.tabs.find((t) => t.nr === griff?.nr)?.angeheftet;
+    return { bereich: ziel, stelle: erlaubteStelle(stelle, angeheftet, f.bereiche[ziel]?.tabs.filter((t) => t.angeheftet).length ?? 0) };
   }
 
   function zugBeginnt(ereignis: PointerEvent, nr: number) {
     if (ereignis.button !== 0) return;
-    zug = { nr, x: ereignis.clientX, y: ereignis.clientY, laeuft: false, aussen: false };
+    lande?.();
+    const knopf = ereignis.currentTarget as HTMLElement;
+    const kasten = knopf.parentElement!;
+    const r = kasten.getBoundingClientRect();
+    griff = { nr, x: ereignis.clientX, y: ereignis.clientY, dx: ereignis.clientX - r.left, dy: ereignis.clientY - r.top, kasten, laeuft: false, aussen: false };
     // Hält den Zug fest, auch wenn der Zeiger den Tab oder das Fenster verlässt.
     try {
-      (ereignis.currentTarget as HTMLElement).setPointerCapture?.(ereignis.pointerId);
+      knopf.setPointerCapture?.(ereignis.pointerId);
     } catch {
       // Ohne Festhalten endet der Zug schlimmstenfalls am Rand des Tabs.
     }
   }
 
   function zugLaeuft(ereignis: PointerEvent) {
-    if (!zug) return;
+    if (!griff) return;
     const { clientX: x, clientY: y } = ereignis;
     // Erst ab einem kleinen Weg gilt es als Ziehen, sonst bleibt es ein Klick.
-    if (!zug.laeuft && Math.hypot(x - zug.x, y - zug.y) < 8) return;
-    zug.laeuft = true;
-    zug.aussen = x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight;
-    z.tabzug = zug.aussen ? null : zielBei(x, y);
+    if (!griff.laeuft && Math.hypot(x - griff.x, y - griff.y) < 8) return;
+    const alt = bereich.tabs.findIndex((t) => t.nr === griff!.nr);
+    if (alt < 0) return zugBricht();
+    griff.laeuft = true;
+    griff.aussen = x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight;
+    // Wo er nirgends hinfiele, bleibt sein alter Platz frei.
+    const ziel = griff.aussen ? { bereich: -1, stelle: 0 } : (zielBei(x, y) ?? { bereich: index, stelle: alt });
+    const r = griff.kasten;
+    z.tabzug = { nr: griff.nr, von: index, alt, ...ziel, titel: seitentitel(bereich.tabs[alt].seite, z.bereiche, z.mitKi), breite: r.offsetWidth, hoehe: r.offsetHeight, links: x - griff.dx, oben: y - griff.dy, gleitet: false };
+  }
+
+  /** Beendet das Gleiten sofort, etwa wenn schon der nächste Tab gegriffen wird. */
+  let lande: (() => void) | null = null;
+  /** Der Tab gleitet in die Lücke, erst dort wird umgeordnet. */
+  function gleite(fertig: () => void) {
+    const t = z.tabzug!;
+    const { r, tabs } = plaetze(t.bereich);
+    const s = t.stelle;
+    const davor = tabs[s - 1];
+    let links = tabs[s]?.links ?? (davor ? davor.links + davor.breite : (r?.left ?? 0));
+    if (t.bereich === t.von && s > t.alt && davor) links = davor.links + davor.breite - t.breite;
+    const tempo = getComputedStyle(griff?.kasten ?? document.body).getPropertyValue("--tempo");
+    const ms = (parseFloat(tempo) || 0) * (/\ds$/.test(tempo.trim()) ? 1000 : 1);
+    z.tabzug = { ...t, links: r ? Math.min(links, Math.max(r.left, r.right - t.breite)) : links, oben: r?.top ?? t.oben, gleitet: true };
+    let uhr = 0;
+    lande = () => {
+      clearTimeout(uhr);
+      lande = null;
+      z.tabzug = null;
+      fertig();
+    };
+    if (ms > 0) uhr = window.setTimeout(() => lande?.(), ms);
+    else lande();
   }
 
   function zugEndet(ereignis: PointerEvent) {
-    const ende = zug;
-    const ziel = z.tabzug;
-    zug = null;
-    z.tabzug = null;
-    if (!ende?.laeuft) return;
-    if (ende.aussen) z.loese(index, ende.nr, { x: ereignis.screenX, y: ereignis.screenY });
-    else if (ziel) f.verschiebe(index, ende.nr, ziel.bereich, ziel.stelle);
+    const [ende, ziel] = [griff, z.tabzug];
+    if (ende?.laeuft && ziel) {
+      if (ende.aussen) {
+        z.tabzug = null;
+        z.loese(index, ende.nr, { x: ereignis.screenX, y: ereignis.screenY });
+      } else gleite(() => f.verschiebe(ziel.von, ende.nr, ziel.bereich, ziel.stelle));
+    }
+    griff = null;
   }
 
+  /** Abgebrochen: zurück an den alten Platz. */
   function zugBricht() {
-    zug = null;
-    z.tabzug = null;
+    if (griff?.laeuft && z.tabzug) {
+      z.tabzug = { ...z.tabzug, bereich: z.tabzug.von, stelle: z.tabzug.alt };
+      gleite(() => {});
+    }
+    griff = null;
   }
-
-  const fallstelle = $derived(z.tabzug?.bereich === index ? z.tabzug.stelle : -1);
+  function taste(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !griff?.laeuft) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    zugBricht();
+  }
+  onDestroy(() => {
+    if (lande) lande();
+    else if (griff?.laeuft) z.tabzug = null;
+  });
 </script>
+
+<svelte:window onkeydowncapture={taste} />
 
 <div class="leiste" class:fokus={f.geteilt && f.fokus === index}>
   {#if aktiv}
@@ -109,9 +167,9 @@
         class="tab"
         class:angeheftet={tab.angeheftet}
         class:aktiv={tab.nr === bereich.aktiv}
-        class:zieht={zug?.laeuft && zug.nr === tab.nr}
-        class:davor={fallstelle === stelle}
-        class:danach={fallstelle === bereich.tabs.length && stelle === bereich.tabs.length - 1}
+        class:zieht={zug?.von === index && zug.nr === tab.nr}
+        class:rueckt={!!zug}
+        style:transform={rueckt(zug, index, stelle) ? `translateX(${rueckt(zug, index, stelle)}px)` : null}
         role="presentation"
         data-tab={tab.nr}
       >
@@ -234,15 +292,12 @@
     color: var(--akzent);
     opacity: 1;
   }
+  /* Seinen Platz hält die Lücke frei, ihn selbst zeigt `Tabgeist`. */
   .tab.zieht {
-    opacity: 0.5;
+    opacity: 0;
   }
-  /* Zeigt, wo ein gezogener Tab landen würde. */
-  .tab.davor {
-    box-shadow: inset 3px 0 0 var(--akzent);
-  }
-  .tab.danach {
-    box-shadow: inset -3px 0 0 var(--akzent);
+  .tab.rueckt {
+    transition: transform var(--tempo) ease-out;
   }
   button {
     display: inline-flex;

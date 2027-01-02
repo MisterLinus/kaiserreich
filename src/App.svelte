@@ -19,6 +19,7 @@
   import PenPaperLeiste from "./rahmen/PenPaperLeiste.svelte";
   import Seitenleiste from "./rahmen/Seitenleiste.svelte";
   import Schnellansicht from "./ansichten/Schnellansicht.svelte";
+  import Tabgeist from "./rahmen/Tabgeist.svelte";
   import Tableiste from "./rahmen/Tableiste.svelte";
   import Teiler from "./rahmen/Teiler.svelte";
   import Seite from "./seiten/Seite.svelte";
@@ -565,6 +566,7 @@
           </div>
         {/each}
       </main>
+      <Tabgeist />
       {#if seitenblick.ziel && z.darfPenPaper && istPenPaper(f.aktiveSeite)}<Artikelblick />{/if}
     </div>
     <div class="bogenstil"><Beutefrage /></div>
@@ -669,10 +671,17 @@
     bottom: var(--abstand-5);
     transform: translateX(-50%);
     z-index: 30;
-    width: min(46rem, calc(100vw - 2 * var(--abstand-5)));
+    width: max-content;
+    max-width: min(46rem, calc(100vw - 2 * var(--abstand-5)));
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-2);
     box-shadow: var(--schatten-2);
+  }
+  /* Solange sie da steht, lässt sich die Seite so weit rollen, dass nichts darunter liegen bleibt (0.6.28). */
+  .rahmen:has(> .notiz) .inhalt::after {
+    content: "";
+    display: block;
+    height: 6rem;
   }
   .benachrichtigungen {
     position: fixed;

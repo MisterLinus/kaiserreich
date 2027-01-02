@@ -61,7 +61,7 @@ describe("Freigaben", () => {
     await zeige([{ ...HAFEN, art: "profilbild", name: "Ritter" }], [wer("k1", "Mia", { bilddatei: "bild-1.jpg" })]);
     await fireEvent.click(screen.getByRole("button", { name: "Nach Spieler" }));
     await fireEvent.click(screen.getByRole("button", { name: /Ritter/ }));
-    expect((await screen.findByRole("dialog", { name: "Freigabe entziehen" })).textContent).toMatch(/benutzt gerade Mia/);
+    expect((await screen.findByRole("dialog", { name: "Freigabe entziehen" })).textContent).toMatch(/Mia benutzt gerade: /);
   });
   it("holt ein Artikelbild neu, sobald sich im Wiki etwas ändert (0.6.16)", async () => {
     spielerwelt.holeArtikel("welt/rose");
@@ -79,7 +79,7 @@ describe("Freigaben", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Nach Spieler" }));
     await fireEvent.click(screen.getByRole("button", { name: /Hafen/ }));
     const fenster = await screen.findByRole("dialog", { name: "Freigabe entziehen" });
-    expect(fenster.textContent).toMatch(/benutzt gerade Mia/);
+    expect(fenster.textContent).toMatch(/Mia benutzt gerade: /);
     await fireEvent.click(within(fenster).getByRole("button", { name: "Behalten" }));
     expect(speichereAkten).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: /Hafen/ }));

@@ -80,7 +80,7 @@ impl Welt {
     }
     fn sicht(&self, konto: &str) -> Weltsicht {
         let konten = [(A.to_string(), "Tinka".to_string()), (B.to_string(), "Anton".to_string())];
-        self.welt().sicht_mit_dateien(&Blick { konto, sieht: &|_| true, todestag: &|_| String::new() }, &konten, &self.alle(), &crate::regelwerk::tests::garten()).unwrap().0
+        self.welt().sicht_mit_dateien(&Blick { konto, sieht: &|_| true, todestag: &|_| String::new(), figur: &|_| None }, &konten, &self.alle(), &crate::regelwerk::tests::garten()).unwrap().0
     }
     fn kampagnen(&self, blick: &str, wessen: &str) -> Vec<Profilkampagne> {
         self.sicht(blick).spieler.into_iter().find(|s| s.konto == wessen).unwrap().kampagnen
@@ -240,7 +240,7 @@ fn der_spielertyp_zaehlt_boegen_und_akten_und_verraet_kein_vergebenes_volk() {
     let konten = [(A.to_string(), "Tinka".to_string()), (B.to_string(), "Anton".to_string())];
     let mut r = crate::regelwerk::tests::garten();
     r.eintraege.iter_mut().find(|e| e.id == "v2").unwrap().nicht_waehlbar = true;
-    let mit = |konto: &str| w.welt().sicht_mit_dateien(&Blick { konto, sieht: &|_| true, todestag: &|_| String::new() }, &konten, &w.alle(), &r).unwrap().0.spieler.into_iter().find(|s| s.konto == A).unwrap().typ.unwrap().voelker;
+    let mit = |konto: &str| w.welt().sicht_mit_dateien(&Blick { konto, sieht: &|_| true, todestag: &|_| String::new(), figur: &|_| None }, &konten, &w.alle(), &r).unwrap().0.spieler.into_iter().find(|s| s.konto == A).unwrap().typ.unwrap().voelker;
     assert_eq!((mit(A).len(), mit(B).len()), (2, 0));
     w.boegen().speichere(None, &profil(A, &[("bloecke", "-typ")]), S).unwrap();
     assert!(typ(B).is_none() && typ(A).is_some());

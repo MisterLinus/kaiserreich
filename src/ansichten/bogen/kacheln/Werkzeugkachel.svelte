@@ -6,6 +6,7 @@
   import Knopf from "../../../design/Knopf.svelte";
   import type { Bogenblatt } from "../../../lib/bogenblatt.svelte";
   import { kampagnen } from "../../../lib/kampagnen.svelte";
+  import { EINTRAG, istTagebuch } from "../../../lib/tagebuch";
   import { gefiltert } from "../../../lib/werkzeug";
   import { buchVon, type Werkzeugkachel } from "../../../lib/werkzeugkacheln";
   import { holeZustand } from "../../../lib/zustand.svelte";
@@ -27,7 +28,8 @@
   const entfacht = $derived(zeilen.filter((x) => x.status === "erfuellt").length);
   const vergeben = $derived(zeilen.filter((x) => x.status === "bestanden").length);
   /** Die letzten Einträge dieses Charakters, der neueste zuerst. */
-  const eintraege = $derived((blatt.bogen?.bucheintraege ?? []).filter((e) => e.buch === buchVon(kachel.id)).sort((a, b) => (b.am ?? 0) - (a.am ?? 0)));
+  const eintraege = $derived((blatt.bogen?.bucheintraege ?? []).filter((e) => e.buch === buchVon(kachel.id) && (!istTagebuch(w) || e.register === EINTRAG)).sort((a, b) => (b.am ?? 0) - (a.am ?? 0)));
+  const schreibregister = $derived(istTagebuch(w) ? [{ id: EINTRAG }] : (w.register ?? []));
   const MEHR = 5;
   let suche = $state("");
   const treffer = $derived(suche.trim() ? gefiltert(w, suche, "") : zeilen);
@@ -51,7 +53,7 @@
   {#each eintraege.slice(0, 3) as e (e.id)}
     <button type="button" class="eintrag" onclick={() => oeffne()}><strong>{e.name || "Ohne Titel"}</strong><span class="leise">{e.register ?? ""}</span></button>
   {:else}<p class="leise">Noch kein Eintrag.</p>{/each}
-  {#if !z.darfRegeln}<div class="knoepfe">{#each w.register ?? [] as r (r.id)}<Knopf onclick={() => oeffne(r.id)}>Neuer Eintrag{(w.register?.length ?? 0) > 1 ? ` in „${r.id}“` : ""}</Knopf>{/each}</div>{/if}
+  {#if !z.darfRegeln}<div class="knoepfe">{#each schreibregister as r (r.id)}<Knopf onclick={() => oeffne(r.id)}>Neuer Eintrag{!istTagebuch(w) && (w.register?.length ?? 0) > 1 ? ` in „${r.id}“` : ""}</Knopf>{/each}</div>{/if}
 {:else if w.art === "sternkarte"}
   <button type="button" class="himmel" aria-label={`${entfacht === 1 ? "Ein Stern" : `${entfacht || "Noch kein"} ${entfacht ? "Sterne" : "Stern"}`} entfacht: ${name} öffnen`} onclick={() => oeffne()}><Sternbildchen werkzeug={w} /></button>
 {:else}

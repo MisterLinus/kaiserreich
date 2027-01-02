@@ -850,3 +850,14 @@ fn ein_ordner_gibt_alles_darin_frei_und_verraet_sonst_nichts() {
     k.dateiordner[1].frei = false;
     assert_eq!((s(&k, A).ablage.len(), s(&k, A).dateiordner.len()), (1, 0));
 }
+
+/// 0.6.28: Ein Tagebuch reist nur zu dem, dem es gehört, auch wenn „Alle
+/// in der Kampagne“ gewählt ist. Ohne Besitzer führt jeder sein eigenes.
+#[test]
+fn ein_tagebuch_bekommt_nur_sein_besitzer() {
+    let w = |id: &str, bogen: &str, aussehen: &str| Werkzeug { id: id.into(), art: "buch".into(), sicht: "alle".into(), bogen: bogen.into(), aussehen: aussehen.into(), ..Default::default() };
+    let k = Kampagne { werkzeuge: vec![w("eigen", "b1", "tagebuch"), w("jeder", "", "tagebuch"), w("schlicht", "b1", "")], ..Kampagne::neu("Gartenfest") };
+    let ids = |b: &str| werkzeuge_fuer_spieler(&k, &BTreeSet::from([b])).into_iter().map(|w| w.id).collect::<Vec<_>>();
+    assert_eq!(ids("b1"), ["eigen", "jeder", "schlicht"]);
+    assert_eq!(ids("b2"), ["jeder", "schlicht"]);
+}

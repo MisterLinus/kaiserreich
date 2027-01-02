@@ -983,6 +983,12 @@ fn angabe<'a>(b: Option<&'a Bogen>, id: &str) -> &'a str {
     b.and_then(|b| b.profil.iter().find(|p| p.id == id)).map_or("", |p| p.wert.as_str())
 }
 
+/// Titel und Bild eines Wikiartikels. Das Bild ist ein quadratisches JPEG oder leer.
+pub type Wikifigur = (String, Vec<u8>);
+/// Davor steht an einer besonderen Figur der Spielleitung, aus welchem Artikel
+/// ihr Bild kommt, bis es für die Reise verpackt ist. Es verlässt nie den Kern.
+const AUS_ARTIKEL: &str = "artikel:";
+
 /// Wer schaut: ein Spieler oder die Spielleitung, die alles sieht.
 pub struct Blick<'a> {
     /// Leer bei der Spielleitung.
@@ -991,6 +997,9 @@ pub struct Blick<'a> {
     /// Das Todesdatum aus einem Artikel, so wie dieser Betrachter ihn sieht,
     /// sonst leer. Gefragt wird nur, wenn am Grab keines steht.
     pub todestag: &'a dyn Fn(&str) -> String,
+    /// Titel und Bild eines Artikels ohne Rücksicht darauf, wer ihn sieht.
+    /// Gefragt wird nur nach dem, was die Spielleitung auf ihr Profil gestellt hat (0.6.29).
+    pub figur: &'a dyn Fn(&str) -> Option<Wikifigur>,
 }
 
 /// Baut die Friedhöfe und Profile aller Spieler für einen Betrachter.
@@ -1109,10 +1118,27 @@ fn leitungsprofil(w: &Spielerwelt, boegen: &[Bogen], blick: &Blick, artikel: &dy
     // Benutzen darf sie alles, was es gibt, ohne es sich freizugeben.
     let auswahl: Vec<Auswahlbild> = w.freigaben.iter().filter_map(auswahlbild).collect();
     let liste: Vec<&str> = w.freigaben.iter().filter(|f| f.art == PROFILBILD && !f.artikel.is_empty()).map(|f| f.artikel.as_str()).collect();
+    // Seit 0.6.29 jeder Charakter: ein Wikiartikel (`<Welt>/<Artikel>`), jeder
+    // Bogen und jede Akte, auch Geheimes. Gewarnt hat vorher die App.
     let finde = |wer: &str| {
-        let b = boegen.iter().find(|b| b.besitzer == SPIELLEITUNG && b.art == "charakter" && b.id.als_str() == wer)?;
+        let (ziel, name, bild) = if wer.contains('/') {
+            (wer.to_string(), String::new(), String::new())
+        } else if let Some(b) = boegen.iter().find(|b| b.art == "charakter" && b.id.als_str() == wer) {
+            (artikel_von(b), b.name.clone(), b.bild.clone())
+        } else {
+            let g = w.akten.iter().find(|g| g.id == wer)?;
+            (g.artikel.clone(), g.name.clone(), g.bild.clone())
+        };
+        // Name und Bild kommen aus dem Wiki, solange es den Artikel gibt.
+        let (name, bild) = match (blick.figur)(&ziel) {
+            Some((titel, b)) => (titel, if b.is_empty() { bild } else { format!("{AUS_ARTIKEL}{ziel}") }),
+            None if wer.contains('/') => return None,
+            None => (name, bild),
+        };
+        // Sie selbst sieht das Bild des Artikels wie überall.
+        let bild = if selbst && bild.starts_with(AUS_ARTIKEL) { String::new() } else { bild };
         // Nur Name und Bild. Volk, Klasse und Level gehen niemanden etwas an.
-        Some(Lebender { person: Person { bogen: b.id.to_string(), name: b.name.clone(), bild: b.bild.clone(), ..Default::default() }, artikel: artikel(&artikel_von(b)), ruhestand: false })
+        Some(Lebender { person: Person { bogen: wer.into(), name, bild, ..Default::default() }, artikel: artikel(&ziel), ruhestand: false })
     };
     let mut profil = profilsicht(Some(&p), &liste, &auswahl, artikel, &|_| None, &finde);
     if !selbst {
@@ -1311,6 +1337,11 @@ impl Weltordner {
         }
         if !neu.termine.iter().all(Spieltermin::stimmt) || !neu.serien.iter().all(Spielserie::stimmt) {
             return Err(kaputt("Tag oder Uhrzeit dieses Spieltermins gibt es nicht."));
+        }
+        // Wer fortgeht, lässt keine Akte zurück (0.6.28), auch keine, die hier noch niemand sah.
+        let fort = |id: &str| gelesen.spieler.iter().any(|x| x.id == id) && !neu.spieler.iter().any(|x| x.id == id);
+        if gelesen.spieler.iter().any(|x| fort(&x.id)) && self.lies()?.akten.iter().chain(&neu.akten).any(|a| fort(&a.spieler)) {
+            return Err(kaputt("An diesem Spieler hängt noch eine Akte. Ordne sie erst jemand anderem zu oder lösche sie."));
         }
         // Erst behält jeder, der schon liegt, seinen Platz, dann kommen die Neuen.
         for a in &mut neu.akten {
@@ -1536,6 +1567,9 @@ impl Weltordner {
             });
         }
         let bild_von = |wer: &str, bild: &str| -> Option<Vec<u8>> {
+            if let Some(ziel) = bild.strip_prefix(AUS_ARTIKEL) {
+                return (blick.figur)(ziel).map(|(_, b)| b).filter(|b| !b.is_empty());
+            }
             let akte = welt.akten.iter().find(|a| a.id == wer).and_then(|a| self.bildpfad(a));
             let pfad = Kennung::parse(wer).ok().and_then(|k| ordner.bildpfad(&k, bild)).or(akte)?;
             ablage::lies_bytes(&pfad).ok()
@@ -1594,6 +1628,8 @@ impl Weltordner {
         }
         if mit_leitung {
             w.leitung = w.spieler.pop().map(Box::new);
+            // Auch die Kennung eines geheimen Artikels geht niemanden etwas an.
+            w.leitung.iter_mut().flat_map(|l| &mut l.profil.besondere).for_each(|b| b.person.bogen.clear());
             self.nenne_leitung(&mut w);
         }
         w.dateien = gepaeck.folge.iter().map(|n| Weltangabe { name: n.clone(), groesse: gepaeck.dateien[n].len() }).collect();

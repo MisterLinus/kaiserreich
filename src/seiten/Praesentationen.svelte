@@ -20,7 +20,7 @@
     type Praesentation,
     type Praesentationsuebersicht,
   } from "../lib/kern";
-  import { lesestand, praesentationsnamen, praesentationsseite } from "../lib/wiki.svelte";
+  import { lesestand, praesentationsnamen, praesentationsseite, stosseLesenAn } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { grundform } from "../lib/grundform";
   import { nacheinander, UNVERAENDERT } from "../lib/reihe";
@@ -208,8 +208,9 @@
   async function wirfWeg(p: Praesentation) {
     try {
       let eintrag = await wirfPraesentationWeg(bereich, p.id);
-      await lade();
-      z.verlauf.merke({ name: `„${p.name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(lade), wieder: async () => ((eintrag = await wirfPraesentationWeg(bereich, p.id)), await lade()) });
+      const neu = () => (stosseLesenAn(bereich), lade());
+      await neu();
+      z.verlauf.merke({ name: `„${p.name}“ in den Papierkorb gelegt`, zurueck: () => holeAusPapierkorb(eintrag).then(neu), wieder: async () => ((eintrag = await wirfPraesentationWeg(bereich, p.id)), await neu()) });
       z.melde(`„${p.name}“ liegt im Papierkorb. Strg+Z holt sie zurück.`);
     } catch (f) {
       z.melde(`Die Präsentation ließ sich nicht wegwerfen: ${fehlertext(f)}`, null, "fehler");

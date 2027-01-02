@@ -133,7 +133,7 @@
   }
   /* Genug Luft für Rahmen, die über das Bild hinausstehen. */
   ul > li {
-    padding: var(--abstand-4);
+    padding: var(--abstand-5) var(--abstand-4);
     border: var(--rahmen) solid var(--rand);
     border-radius: var(--ecke-1);
   }

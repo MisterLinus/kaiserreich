@@ -516,6 +516,9 @@ fn praesentationen_kommen_ohne_geheimes_ins_paket() {
         .unwrap();
     b.aendere_praesentation(&karte, "Karte", false, vec![])
         .unwrap();
+    for artikel in ["xylofantrat", "graf00001"] {
+        b.lege_praesentation_bei(&karte, artikel, true).unwrap();
+    }
     // Angaben, die die App (noch) nicht kennt, etwa aus einer neueren
     // Fassung, bleiben bei der Spielleitung, kommen aber nicht ins Paket.
     let angaben = b

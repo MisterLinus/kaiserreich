@@ -11,11 +11,11 @@ fn wache() -> Wache {
 
 fn als_spieler(w: &Welt, s: &Spieler) -> Lage<'static> {
     let weg = Weg::Spieler { sitzung: s.sitzung.clone(), konto: s.kennung.clone(), schluessel: s.anmeldung.schluessel.clone() };
-    Lage { daten: s.daten.clone(), fern: w.fern(), weg, geraet: format!("g{}", s.kennung), wache: wache(), sieht: Box::new(|_, _| false), todestag: Box::new(|_, _| "im Honigmond".into()) }
+    Lage { daten: s.daten.clone(), fern: w.fern(), weg, geraet: format!("g{}", s.kennung), wache: wache(), sieht: Box::new(|_, _| false), todestag: Box::new(|_, _| "im Honigmond".into()), figur: Box::new(|_| None) }
 }
 
 fn als_leitung(w: &Welt) -> Lage<'static> {
-    Lage { daten: w.spielleitung.clone(), fern: w.fern(), weg: Weg::Spielleitung { zugang: w.zugang.clone() }, geraet: "gleitung".into(), wache: wache(), sieht: Box::new(|_, _| false), todestag: Box::new(|_, _| "im Honigmond".into()) }
+    Lage { daten: w.spielleitung.clone(), fern: w.fern(), weg: Weg::Spielleitung { zugang: w.zugang.clone() }, geraet: "gleitung".into(), wache: wache(), sieht: Box::new(|_, _| false), todestag: Box::new(|_, _| "im Honigmond".into()), figur: Box::new(|_| None) }
 }
 
 fn lege_an(l: &Lage, name: &str, besitzer: &str) -> Bogen {

@@ -137,11 +137,11 @@
       moeglichkeiten={mit(TAKTE, e.takt, "Sekunden")}
       onchange={(ereignis) => aendere({ takt: Number(ereignis.currentTarget.value) })}
     />
-    <p class="leise">Im Sparmodus bleibt es bei einem ruhigen Bild. Die Hintergründe selbst verwaltest du weiter unten.</p>
+    <p class="leise">Im Sparmodus bleibt es bei einem ruhigen Bild.{z.rolle === "admin" ? " Die Hintergründe selbst verwaltest du weiter unten." : ""}</p>
     {#if problem}<Hinweis art="fehler">{problem}</Hinweis>{/if}
     <Schalter beschriftung="Bewegte Effekte über den Hintergründen" an={e.effekte !== false} onchange={(an) => aendere({ effekte: an })} />
     <p class="leise klein">
-      Nebel, Funken, Blitze und Ähnliches, die über einem Bild laufen. Du richtest sie weiter unten je Bild ein. Im Sparmodus ruhen sie
+      Nebel, Funken, Blitze und Ähnliches, die über einem Bild laufen.{z.rolle === "admin" ? " Du richtest sie weiter unten je Bild ein." : ""} Im Sparmodus ruhen sie
       immer.
     </p>
 

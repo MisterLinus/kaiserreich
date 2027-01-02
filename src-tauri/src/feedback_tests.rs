@@ -161,3 +161,21 @@ fn leeres_und_zu_viel_wird_nicht_verschickt() {
     assert!(verkleinere(b"kein bild").is_err());
     assert_eq!(bena.daten.feedback_wartend(), 0);
 }
+
+/// 0.6.29: Derselbe Ausschnitt, den die Seiten im quadratischen Rahmen zeigen.
+#[test]
+fn das_quadrat_folgt_der_bildmitte() {
+    // Links rot, rechts blau.
+    let bild = image::RgbImage::from_fn(200, 100, |x, _| image::Rgb(if x < 100 { [200, 0, 0] } else { [0, 0, 200] }));
+    let mut png = std::io::Cursor::new(vec![]);
+    bild.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let farbe = |x: f32, zoom: Option<f32>| {
+        let b = image::load_from_memory(&quadrat(png.get_ref(), Some(kaiserreich_kern::wiki::Bildmitte { x, y: 50.0, zoom })).unwrap()).unwrap().to_rgb8();
+        assert_eq!(b.width(), b.height());
+        let p = b.get_pixel(b.width() / 2, b.height() / 2);
+        (b.width(), p[0] > p[2])
+    };
+    assert_eq!(farbe(0.0, None), (100, true));
+    assert_eq!(farbe(100.0, None), (100, false));
+    assert_eq!(farbe(100.0, Some(2.0)), (50, false));
+}

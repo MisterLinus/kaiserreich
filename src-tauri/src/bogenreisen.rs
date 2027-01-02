@@ -20,6 +20,7 @@ use kaiserreich_kern::geraete::Wache;
 use kaiserreich_kern::kennung::Kennung;
 use kaiserreich_kern::krypto::Schluessel;
 use kaiserreich_kern::sicht::Betrachter;
+use kaiserreich_kern::spielerwelt::Wikifigur;
 use kaiserreich_kern::wiki::Verzeichnis;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,8 @@ struct Lage<'a> {
     sieht: Box<dyn Fn(&Betrachter, &str) -> bool + 'a>,
     /// Das Todesdatum aus einem Artikel, wie jemand ihn sieht.
     todestag: Box<dyn Fn(&Betrachter, &str) -> String + 'a>,
+    /// Titel und Bild eines Artikels, den die Spielleitung auf ihrem Profil zeigt.
+    figur: Box<dyn Fn(&str) -> Option<Wikifigur> + 'a>,
 }
 
 /// Fragt dieselbe Sicht, die auch die Seiten zeigen. Im Zweifel: nein.
@@ -111,6 +114,31 @@ pub(crate) fn todestag(zustand: &Zustand, wer: &Betrachter, artikel: &str) -> St
     in_worten.ok().flatten().unwrap_or_else(|| kaiserreich_kern::wiki::schreiben::datum_als_eingabe(&ende))
 }
 
+/// Zuletzt gebaute Bilder für [`figur`]: Artikel, woraus es entstand und das Bild.
+static FIGUREN: Mutex<BTreeMap<String, (String, Vec<u8>)>> = Mutex::new(BTreeMap::new());
+
+/// Titel und Bild eines Artikels, den die Spielleitung auf ihrem Profil zeigt
+/// (0.6.29), auch wenn ihn sonst niemand sieht. Das Bild ist so beschnitten,
+/// wie die Seiten es in einem quadratischen Rahmen zeigen. Nur auf ihren Geräten.
+pub(crate) fn figur(zustand: &Zustand, artikel: &str) -> Option<Wikifigur> {
+    let (bereich, kennung) = artikel.split_once('/')?;
+    let (titel, bild, mitte) = crate::wikibefehle::mit_bereich(zustand, bereich, |w, _, _| Ok(w.verzeichnis.finde_str(kennung).map(|e| (e.titel.clone(), w.bildpfad(&e.bild), e.bildmitte)))).ok()??;
+    let gebaut = bild.and_then(|pfad| {
+        let m = std::fs::metadata(&pfad).ok()?;
+        let woraus = format!("{pfad}|{}|{:?}|{mitte:?}", m.len(), m.modified().ok());
+        let mut merk = sperre(&FIGUREN);
+        if let Some((w, b)) = merk.get(artikel)
+            && *w == woraus
+        {
+            return Some(b.clone());
+        }
+        let b = crate::feedbackbefehle::quadrat(&kaiserreich_kern::ablage::lies_bytes(std::path::Path::new(&pfad)).ok()?, mitte).ok()?;
+        merk.insert(artikel.into(), (woraus, b.clone()));
+        Some(b)
+    });
+    Some((titel, gebaut.unwrap_or_default()))
+}
+
 /// Kennung, Titel und weitere Namen aller Artikel eines Arbeitsbereichs, für die Spielleitung.
 pub(crate) fn alle_titel(zustand: &Zustand, bereich: &kaiserreich_kern::datenordner::Arbeitsbereich) -> Result<Vec<(String, String, Vec<String>)>, Fehler> {
     let ordner = bereich.artikel_ordner();
@@ -123,18 +151,19 @@ pub(crate) fn alle_titel(zustand: &Zustand, bereich: &kaiserreich_kern::datenord
 fn lage(zustand: &Zustand) -> Result<Option<Lage<'_>>, Fehler> {
     let sieht = Box::new(|wer: &Betrachter, artikel: &str| sieht(zustand, wer, artikel));
     let todestag = Box::new(|wer: &Betrachter, artikel: &str| todestag(zustand, wer, artikel));
+    let figur = Box::new(|artikel: &str| figur(zustand, artikel));
     let wache = crate::geraetebefehle::wache(zustand);
     let daten = zustand.datenordner()?;
     let geraet = crate::regelbefehle::geraetekennung(zustand)?;
     if let Some(a) = sperre(&zustand.spieler).clone() {
         let (Some(z), Some(sitzung)) = (daten.spielerzugang(), crate::geraet::sitzung(zustand, &daten)) else { return Ok(None) };
-        return Ok(Some(Lage { fern: Fern::neu(&z.adresse), weg: Weg::Spieler { sitzung, konto: a.konto, schluessel: a.schluessel }, daten, geraet, wache, sieht, todestag }));
+        return Ok(Some(Lage { fern: Fern::neu(&z.adresse), weg: Weg::Spieler { sitzung, konto: a.konto, schluessel: a.schluessel }, daten, geraet, wache, sieht, todestag, figur }));
     }
     if sperre(&zustand.anmeldung).is_none() {
         return Ok(None);
     }
     let Some(zugang) = daten.dienstzugang()? else { return Ok(None) };
-    Ok(Some(Lage { fern: Fern::neu(&zugang.adresse), weg: Weg::Spielleitung { zugang }, daten, geraet, wache, sieht, todestag }))
+    Ok(Some(Lage { fern: Fern::neu(&zugang.adresse), weg: Weg::Spielleitung { zugang }, daten, geraet, wache, sieht, todestag, figur }))
 }
 
 fn lies<T: DeserializeOwned>(status: u16, text: &str) -> Result<T, Fehler> {
@@ -286,7 +315,7 @@ fn gleiche_ab_mit(l: &Lage) -> Result<Option<Ergebnisse>, Fehler> {
             let anmeldung = format!("Sitzung {sitzung}");
             let Some(liste) = hole_liste::<Eigene>(&l.fern, "/spieler/boegen", &anmeldung)? else { return Ok(None) };
             let fach = Fern1 { fern: &l.fern, vor: "/spieler/boegen".into(), anmeldung };
-            Reise { daten: &l.daten, konto, schluessel, spielleitung: false, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|_| true, todestag: &|_| String::new() }.gleiche_ab(&liste.boegen).map(Some)
+            Reise { daten: &l.daten, konto, schluessel, spielleitung: false, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|_| true, todestag: &|_| String::new(), figur: &|_| None }.gleiche_ab(&liste.boegen).map(Some)
         }
         Weg::Spielleitung { zugang } => {
             let anmeldung = format!("Bearer {}", zugang.schluessel);
@@ -302,7 +331,7 @@ fn gleiche_ab_mit(l: &Lage) -> Result<Option<Ergebnisse>, Fehler> {
                 };
                 let fach = Fern1 { fern: &l.fern, vor: format!("/admin/boegen/{}", k.kennung), anmeldung: anmeldung.clone() };
                 let wer = Betrachter::Spieler { konto: k.kennung.clone(), gruppen: k.gruppen.clone() };
-                let e = Reise { daten: &l.daten, konto: &k.kennung, schluessel: &schluessel, spielleitung: true, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|a| (l.sieht)(&wer, a), todestag: &|a| (l.todestag)(&wer, a) }.gleiche_ab(&liste)?;
+                let e = Reise { daten: &l.daten, konto: &k.kennung, schluessel: &schluessel, spielleitung: true, geraet: &l.geraet, wache: &l.wache, fach: &fach, sieht: &|a| (l.sieht)(&wer, a), todestag: &|a| (l.todestag)(&wer, a), figur: &|a| (l.figur)(a) }.gleiche_ab(&liste)?;
                 aus.hier.extend(e.hier);
                 aus.hochgeladen += e.hochgeladen;
                 aus.regeln |= e.regeln;

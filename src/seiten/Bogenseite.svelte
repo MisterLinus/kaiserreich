@@ -60,6 +60,7 @@
   import Ausgeschaltet from "../ansichten/bogen/Ausgeschaltet.svelte";
   import { innenort } from "../lib/ort";
   import { holeZustand } from "../lib/zustand.svelte";
+  import { istTagebuchstelle } from "../lib/tagebuch";
 
   let { id }: { id: string } = $props();
   const z = holeZustand();
@@ -178,8 +179,8 @@
     };
   });
 
-  const ersetzt = $derived((b?.ersetzt ?? []).filter((e) => !e.erledigt));
-  const erledige = () => blatt.aendere((x) => ({ ...x, ersetzt: (x.ersetzt ?? []).map((e) => (e.erledigt ? e : { ...e, erledigt: Date.now() })) }));
+  const ersetzt = $derived((b?.ersetzt ?? []).filter((e) => !e.erledigt && !istTagebuchstelle(b!, e.ort)));
+  const erledige = () => blatt.aendere((x) => ({ ...x, ersetzt: (x.ersetzt ?? []).map((e) => (e.erledigt || istTagebuchstelle(x, e.ort) ? e : { ...e, erledigt: Date.now() })) }));
   const zumAssistenten = (schritt = "") => z.flaeche.zeige(assistentseite(id, schritt));
 </script>
 

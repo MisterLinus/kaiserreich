@@ -186,8 +186,8 @@
   {@const q = frage}
   <Fenster titel={q.ganz ? "Aus der Liste nehmen" : "Freigabe entziehen"} onschliessen={() => (frage = null)}>
     {#if q.namen.length && (q.f.art === "menue" || q.f.art === "design")}<p>{einsVon(q.f)} „{nameVon(q.f)}“ verschwindet beim nächsten Abgleich bei {q.namen.join(", ")}. Wer es davon gerade benutzt, weiß die App nicht. {q.f.art === "design" ? "Dort gilt dann „Dunkel“." : "Dort erscheinen dann die übrigen Hintergründe."}</p>
-    {:else if q.ids.length > 1 && q.namen.length}<p>Einen Rahmen aus dem Set „{q.f.set || "Ohne Set"}“ {q.namen.length === 1 ? "benutzt" : "benutzen"} gerade {q.namen.join(", ")}. Danach steht das Profilbild dort ohne Rahmen. Bild und Ausschnitt bleiben.</p>
-    {:else if q.namen.length}<p>{einsVon(q.f)} „{nameVon(q.f)}“ {q.namen.length === 1 ? "benutzt" : "benutzen"} gerade {q.namen.join(", ")}. {q.f.art === "rahmen" ? "Danach steht das Profilbild dort ohne Rahmen. Bild und Ausschnitt bleiben." : "Danach steht dort wieder das Übliche."}</p>{/if}
+    {:else if q.ids.length > 1 && q.namen.length}<p>{q.namen.join(", ")} {q.namen.length === 1 ? "benutzt" : "benutzen"} gerade einen Rahmen aus dem Set „{q.f.set || "Ohne Set"}“. Danach steht das Profilbild dort ohne Rahmen. Bild und Ausschnitt bleiben.</p>
+    {:else if q.namen.length}<p>{q.namen.join(", ")} {q.namen.length === 1 ? "benutzt" : "benutzen"} gerade: {einsVon(q.f)} „{nameVon(q.f)}“. {q.f.art === "rahmen" ? "Danach steht das Profilbild dort ohne Rahmen. Bild und Ausschnitt bleiben." : "Danach steht dort wieder das Übliche."}</p>{/if}
     {#if q.ganz}<p>{q.f.artikel ? "Der Artikel und sein Bild bleiben im Wiki." : "Um es zurückzuholen, legst du das Bild wieder von deinem PC dazu und gibst es neu frei."}</p>{/if}
     {#snippet fuss()}<Knopf art="gefahr" onclick={() => { const { ids, tu, ganz } = q; frage = null; void schreibe(ids, tu, ganz); }}>{q.ganz ? "Aus der Liste nehmen" : "Entziehen"}</Knopf><Knopf onclick={() => (frage = null)}>Behalten</Knopf>{/snippet}
   </Fenster>

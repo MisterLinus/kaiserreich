@@ -117,7 +117,7 @@ pub fn lies<T: DeserializeOwned>(datei: &Path) -> Ergebnis<T> {
     lies_bis(datei, FORMAT)
 }
 
-fn lies_bis<T: DeserializeOwned>(datei: &Path, bekannt: u32) -> Ergebnis<T> {
+pub(super) fn lies_bis<T: DeserializeOwned>(datei: &Path, bekannt: u32) -> Ergebnis<T> {
     #[derive(Deserialize)]
     struct Kopf {
         format: u32,

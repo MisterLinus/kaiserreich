@@ -603,6 +603,7 @@ impl Datenordner {
             };
             angaben.sicht = crate::sicht::Sicht::Alle;
             angaben.weitere.clear();
+            angaben.beigelegt.retain(|a| sichtbare_artikel.contains(a));
             angaben.verweise = std::mem::take(&mut angaben.verweise)
                 .into_iter()
                 .filter(|v| sichtbare_artikel.contains(&v.artikel))

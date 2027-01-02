@@ -40,6 +40,7 @@ pub(crate) struct Figurstand {
     name: String,
     profil: String,
     modell: String,
+    liest: String,
     farbe: Option<String>,
     sprueche: BTreeMap<String, Vec<String>>,
     /// Je Lage der ganze Pfad des Bildes, das es wirklich gibt.
@@ -95,6 +96,7 @@ fn stand(zustand: &Zustand, ort: &Kiplatz, kampagne: &str) -> Result<Gespraechss
         name: f.name,
         profil: f.profil,
         modell: f.modell,
+        liest: f.liest,
         farbe: f.farbe,
         sprueche: f.sprueche,
     });
@@ -161,9 +163,13 @@ fn lies_ein(zustand: &Zustand, ort: &Kiplatz, kampagne: &str, pfad: &Path) -> Re
     })
 }
 
-/// Die Unterlagen genau dieser Kampagne, wie sie auch „Für KI“ schreibt.
-fn unterlagen(zustand: &Zustand, k: &Kennung) -> Result<Vec<Material>, Fehler> {
+/// Die Unterlagen genau dieser Kampagne, wie sie auch „Für KI“ schreibt, oder
+/// nur das Gespielte.
+fn unterlagen(zustand: &Zustand, k: &Kennung, liest: &str) -> Result<Vec<Material>, Fehler> {
     let daten = als_spielleitung(zustand)?;
+    if liest == gespraech::GESPIELT {
+        return Ok(gespraech::erlebtes(&crate::tagebuchbefehle::erlebtes(zustand, &Kampagnenordner::neu(&daten)?.lies(k)?)?));
+    }
     let kampagne = gespraech::ohne_umrisse(&Kampagnenordner::neu(&daten)?.lies(k)?);
     Ok(gespraech::unterlagen(&kampagnentexte::texte(&[kampagne], &kampagne::boegen(&daten)?, &Regelordner::neu(&daten)?.lies()?)))
 }
@@ -197,8 +203,9 @@ fn frage(zustand: &Zustand, ort: &Kiplatz, anbieter: &dyn Anbieter, kampagne: &s
     let ordner = Kiordner::neu(&als_spielleitung(zustand)?)?;
     let Some(figur) = gespraech::figur(&ordner, &id)? else { return abgewiesen("Diese Figur gibt es nicht (mehr).") };
     let Some(platz) = zustand.ki.beginne_gespraech() else { return abgewiesen("Die letzte Frage ist noch nicht beantwortet.") };
+    let welt = welt.filter(|_| figur.liest != gespraech::GESPIELT);
     let wiki = welt.map(|w| aus_dem_wiki(zustand, w, text)).transpose()?;
-    let auftrag = gespraech::plane(&figur, &gespraech::blatt(&ordner, &id, &k)?, unterlagen(zustand, &k)?, wiki, text)?;
+    let auftrag = gespraech::plane(&figur, &gespraech::blatt(&ordner, &id, &k)?, unterlagen(zustand, &k, &figur.liest)?, wiki, text)?;
     let buch = ort.kostenbuch();
     let limit = buch.uebersicht_jetzt().map_err(Kifehler::from)?.limits.auftrag;
     let rahmen = Rahmen { zweck: gespraech::ZWECK, zugesagt: Some(limit), deckel: None, geduldig: false, abbruch: platz.abbruch(), warte: &std::thread::sleep };
@@ -208,7 +215,7 @@ fn frage(zustand: &Zustand, ort: &Kiplatz, anbieter: &dyn Anbieter, kampagne: &s
         f => f,
     })?;
     let (antwort, lage, belegt) = gespraech::werte_aus(&figur, &e.antwort)?;
-    let neu = Austausch { wiki: welt.is_some(), kosten: e.kosten, ..Austausch::jetzt(text, antwort, lage, belegt) };
+    let neu = Austausch { wiki: welt.is_some(), kosten: e.kosten, liest: figur.liest.clone(), ..Austausch::jetzt(text, antwort, lage, belegt) };
     let stand = aendere(zustand, ort, kampagne, |ordner, k| gespraech::merke(ordner, &id, k, neu))?;
     Ok((stand, in_dollar(e.kosten)))
 }
@@ -233,9 +240,9 @@ pub(crate) async fn ki_gespraech_einlesen(app: AppHandle, kampagne: String) -> R
 }
 
 #[tauri::command]
-pub(crate) async fn ki_gespraech_figur(app: AppHandle, kampagne: String, figur: String, name: Option<String>, profil: Option<String>, modell: Option<String>) -> Result<Gespraechsstand, Fehler> {
+pub(crate) async fn ki_gespraech_figur(app: AppHandle, kampagne: String, figur: String, name: Option<String>, profil: Option<String>, modell: Option<String>, liest: Option<String>) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
-    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, _| gespraech::aendere(o, &Kennung::parse(&figur)?, name.as_deref(), profil.as_deref(), modell.as_deref()))).await
+    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, _| gespraech::aendere(o, &Kennung::parse(&figur)?, name.as_deref(), profil.as_deref(), modell.as_deref(), liest.as_deref()))).await
 }
 
 #[tauri::command]
@@ -260,6 +267,13 @@ pub(crate) async fn ki_gespraech_fragen(app: AppHandle, kampagne: String, figur:
 pub(crate) async fn ki_gespraech_urteil(app: AppHandle, kampagne: String, figur: String, id: String, urteil: String) -> Result<Gespraechsstand, Fehler> {
     let hier = app.clone();
     im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::beurteile(o, &Kennung::parse(&figur)?, k, &id, &urteil))).await
+}
+
+/// Merkt eine Antwort auf Dauer, oder vergisst sie wieder (0.6.28).
+#[tauri::command]
+pub(crate) async fn ki_gespraech_merken(app: AppHandle, kampagne: String, figur: String, id: String, an: bool) -> Result<Gespraechsstand, Fehler> {
+    let hier = app.clone();
+    im_hintergrund(app, move |ort| aendere(&hier.state::<Zustand>(), ort, &kampagne, |o, k| gespraech::behalte(o, &Kennung::parse(&figur)?, k, &id, an))).await
 }
 
 #[tauri::command]

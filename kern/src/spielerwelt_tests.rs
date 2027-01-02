@@ -32,7 +32,7 @@ impl Welt {
         self.boegen().alle().into_iter().filter_map(|g| g.ergebnis.ok()).collect()
     }
     fn sicht(&self, konto: &str, sieht: &dyn Fn(&str) -> bool) -> Weltsicht {
-        weltsicht(&self.ordner().lies().unwrap(), &konten(), &self.alle(), &garten(), &Blick { konto, sieht, todestag: &aus_artikel })
+        weltsicht(&self.ordner().lies().unwrap(), &konten(), &self.alle(), &garten(), &Blick { konto, sieht, todestag: &aus_artikel, figur: &|_| None })
     }
     fn faellt(&self, b: &Bogen, tag: &str) -> Bogen {
         self.ordner().setze_stand(&garten(), &b.id, GEFALLEN, &Abschied { todestag: tag.into(), ..Default::default() }, &alles, S).unwrap()
@@ -158,7 +158,7 @@ fn ein_mitspieler_erfaehrt_nichts_verborgenes() {
     w.faellt(&b, "");
     let nur_rose = |a: &str| a == "welt/rose";
     let holen = |konto: &str, sieht: &dyn Fn(&str) -> bool| {
-        let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto, sieht, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+        let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto, sieht, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
         let text = serde_json::to_string(&s).unwrap() + &d.values().map(|x| String::from_utf8_lossy(x).into_owned()).collect::<String>();
         (s, text)
     };
@@ -242,7 +242,7 @@ fn banner_nur_mit_freigabe_und_ohne_verrat() {
     let mit = w.ordner().speichere_akten(&leer, &Spielerwelt { freigaben, ..leer.clone() }, S).unwrap();
     let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
     let id = w.lege(Bogen { art: PROFIL.into(), besitzer: A.into(), profil: vec![p("hintergrund", "wald"), p("seitenbild", "hafen")], ..Bogen::neu("") }).id;
-    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
     let (bei_a, dateien) = reise(A);
     let eigener = seine(&bei_a, A);
     assert_eq!(eigener.auswahl.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["wald", "hafen"]);
@@ -284,7 +284,7 @@ fn eigenes_profilbild_nur_mit_freigabe() {
     let profil = |konto: &str| Bogen { art: PROFIL.into(), besitzer: konto.into(), profil: vec![Profilangabe { id: "bild".into(), wert: "ritter".into(), ..Default::default() }], ..Bogen::neu("") };
     w.lege(profil(A));
     w.lege(profil(B));
-    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
     let (bei_b, dateien) = reise(B);
     assert_eq!(dateien[&seine(&bei_b, A).profil.bilddatei], [0xFF, 0xD8, 0xFF, 7]);
     // Wer es ohne Freigabe einträgt, bekommt es nicht, und niemand liest den Namen.
@@ -314,7 +314,7 @@ fn eigene_charaktere_als_profilbild() {
     let grab = Akte { id: "grab00000001".into(), spieler: A.into(), stand: GEFALLEN.into(), name: "Curt".into(), bild: w.ordner().lege_bild(&[0xFF, 0xD8, 0xFF, 3]).unwrap(), nr: 1, ..Default::default() };
     let mit = w.ordner().speichere_akten(&leer, &Spielerwelt { akten: vec![grab], ..leer.clone() }, S).unwrap();
     let profil = w.lege(Bogen { art: PROFIL.into(), besitzer: A.into(), profil: vec![Profilangabe { id: "bild".into(), wert: "eigen-grab00000001".into(), ..Default::default() }], ..Bogen::neu("") }).id;
-    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
     let (bei_a, dateien) = reise(A);
     let ich = seine(&bei_a, A);
     assert_eq!(ich.auswahl.iter().map(|x| (x.name.as_str(), dateien[&x.bild][3])).collect::<Vec<_>>(), [("Alva", 1), ("Curt", 3)]);
@@ -353,7 +353,7 @@ fn viele_freigaben_verdraengen_nichts_eigenes() {
     let b = w.lege(figur("Alva", A, ""));
     let bild = w.boegen().lege_bild(&b.id, &[0xFF, 0xD8, 0xFF, 7]).unwrap();
     w.aendere(&b.id, |b| b.bild = bild);
-    let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto: A, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto: A, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
     let ich = seine(&s, A);
     assert_eq!(d[&ich.lebende[0].person.bild], [0xFF, 0xD8, 0xFF, 7]);
     assert_eq!(ich.auswahl.iter().filter(|x| x.art == BANNER).count(), HOECHSTENS_AUSWAHL + 1);
@@ -479,7 +479,7 @@ fn ohne_konto_sieht_ihn_nur_die_spielleitung() {
     neu.akten.push(Akte { id: "g1".into(), spieler: "frueher1".into(), stand: GEFALLEN.into(), name: "Mooshut".into(), ..Default::default() });
     w.ordner().speichere_akten(&da, &neu, S).unwrap();
     let stand = w.ordner().lies().unwrap();
-    let leitung = sicht_der_leitung(&stand, &konten(), &w.alle(), &garten(), &Blick { konto: "", sieht: &alles, todestag: &aus_artikel });
+    let leitung = sicht_der_leitung(&stand, &konten(), &w.alle(), &garten(), &Blick { konto: "", sieht: &alles, todestag: &aus_artikel, figur: &|_| None });
     let wendel = leitung.spieler.last().unwrap();
     assert!(wendel.ohne_konto && wendel.graeber[0].name == "Mooshut");
     assert_eq!(leitung.spieler.iter().filter(|s| s.ohne_konto).count(), 1);
@@ -569,7 +569,7 @@ fn angriff_fremdes_grabbild_austauschen() {
     w.faellt(&opfer, "");
     let boese = w.lege(Bogen { bild: name.clone(), ..figur("Alva", A, "") });
     w.boegen().schreibe_bild(&boese.id, &name, &[0xFF, 0xD8, 0xFF, 66]).unwrap();
-    let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto: C, sieht: &alles, todestag: &aus_artikel }, &drei(), &w.alle(), &garten()).unwrap();
+    let (s, d) = w.ordner().sicht_mit_dateien(&Blick { konto: C, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &drei(), &w.alle(), &garten()).unwrap();
     assert_eq!(d[&seine(&s, B).graeber[0].bild], echt, "am Grab von B hängt bei C das Bild von A");
 }
 
@@ -601,7 +601,7 @@ fn angriff_nachruf_ohne_platz() {
     // Die erste Bitte nennt eine Kampagne, die es nicht gibt: So räumt das Ordnen auch die zweite nicht weg.
     w.lege(Bogen { kampagnen: vec!["gibtesnicht01/x".into(), format!("{}/erfunden", k.id)], ..figur("Bero", B, "") });
     w.daten.ordne_plaetze(&|_, _| true, S).unwrap();
-    let (s, _) = w.ordner().sicht_mit_dateien(&Blick { konto: B, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let (s, _) = w.ordner().sicht_mit_dateien(&Blick { konto: B, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
     assert!(s.nachrufe.is_empty(), "{:?}", s.nachrufe);
 }
 
@@ -727,7 +727,7 @@ fn angriff_viele_bilder_verdraengen_fremde_graeber() {
     let opfer = w.lege(Bogen { blume: true, ..figur("Bero", B, "") });
     w.faellt(&opfer, "");
     let blume = |w: &Welt| {
-        let (s, _) = w.ordner().sicht_mit_dateien(&Blick { konto: C, sieht: &alles, todestag: &aus_artikel }, &drei(), &w.alle(), &garten()).unwrap();
+        let (s, _) = w.ordner().sicht_mit_dateien(&Blick { konto: C, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &drei(), &w.alle(), &garten()).unwrap();
         seine(&s, B).graeber[0].blume
     };
     assert!(blume(&w));
@@ -787,7 +787,7 @@ fn ein_besonderes_grab_zeigt_sich_erst_nach_der_freigabe() {
     neu.akten[0].besonders = true;
     neu.akten[0].gedenken = Gedenken { stein: bild(7), szene: bild(8), mitte: 480, zitate: vec![Zitat { id: "z1".into(), text: "ZITAT Erst gießen.".into(), quelle: "Alva".into(), ..Default::default() }], dinge: vec![ding("d1", "welt/rose"), ding("d2", "welt/GEHEIM")], ..Default::default() };
     let zu = w.ordner().speichere_akten(&da, &neu, S).unwrap();
-    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &|a| a == "welt/rose", todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap();
+    let reise = |konto: &str| w.ordner().sicht_mit_dateien(&Blick { konto, sieht: &|a| a == "welt/rose", todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap();
     for konto in [A, B] {
         let (s, dateien) = reise(konto);
         let text = serde_json::to_string(&s).unwrap();
@@ -965,7 +965,7 @@ fn das_profil_der_spielleitung_nennt_nur_ausgesuchtes() {
     let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
     let neu = Spielerwelt {
         freigaben: vec![Freigabe { id: "f1".into(), art: BANNER.into(), name: "GEHEIMNAME".into(), bild: bild.clone(), ..Default::default() }],
-        leitung: vec![p("hintergrund", "f1"), p("zitat", "Würfelt."), p("besonders1", "liebling"), p("besonderer1", da.id.als_str()), p("besonders2", "liebling"), p("besonderer2", fremd.id.als_str()), p("pin1", "welt/GEHEIMPIN"), p("aktuell", da.id.als_str())],
+        leitung: vec![p("hintergrund", "f1"), p("zitat", "Würfelt."), p("besonders1", "liebling"), p("besonderer1", da.id.als_str()), p("besonders2", "liebling"), p("besonderer2", fremd.id.als_str()), p("besonders3", "liebling"), p("besonderer3", "welt/gibtesnicht"), p("pin1", "welt/GEHEIMPIN"), p("aktuell", da.id.als_str())],
         ..leer.clone()
     };
     o.speichere_akten(&leer, &neu, S).unwrap();
@@ -976,11 +976,42 @@ fn das_profil_der_spielleitung_nennt_nur_ausgesuchtes() {
     assert!(!text.contains("GEHEIM"), "LECK: {text}");
     let sl = sicht.leitung.as_ref().unwrap();
     assert!(!sl.profil.banner.is_empty() && sl.auswahl.is_empty() && sl.typ.is_none() && sl.lebende.is_empty() && !sl.mein);
-    assert_eq!(sl.profil.besondere.iter().map(|b| (b.person.name.as_str(), b.person.level)).collect::<Vec<_>>(), [("Alva", 0)], "nur Name und Bild, kein fremder Charakter");
+    assert_eq!(sl.profil.besondere.iter().map(|b| (b.person.name.as_str(), b.person.level)).collect::<Vec<_>>(), [("Alva", 0), ("Fremde", 0)], "nur Name und Bild, und keinen Artikel, den es nicht gibt");
     assert!(sl.profil.aktuell.is_none());
     assert!(sicht.spieler.iter().all(|s| s.konto != SPIELLEITUNG), "sie ist kein Spieler");
     let eigene = w.sicht("", &alles).leitung.unwrap();
     assert!(eigene.mein && eigene.auswahl.len() == 1);
+}
+
+/// 0.6.29: Auf ihrem Profil zeigt die Spielleitung jeden Charakter, auch aus
+/// einem geheimen Artikel. Zu den Spielern gehen nur Name und Bild.
+#[test]
+fn die_spielleitung_zeigt_jeden_charakter_ohne_mehr_zu_verraten() {
+    let w = Welt::neu();
+    let o = w.ordner();
+    let fremd = w.lege(Bogen { besitzer: B.into(), ..figur("Bogenname", B, "welt/GEHEIM2") });
+    let leer = o.lies().unwrap();
+    let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
+    let leitung = vec![p("besonders1", "liebling"), p("besonderer1", "welt/GEHEIM1"), p("besonders2", "liebling"), p("besonderer2", fremd.id.als_str()), p("besonders3", "liebling"), p("besonderer3", "welt/ohnebild")];
+    o.speichere_akten(&leer, &Spielerwelt { leitung, ..leer.clone() }, S).unwrap();
+    let wiki = |a: &str| match a {
+        "welt/GEHEIM1" => Some(("Die Uralte".to_string(), vec![0xFF, 0xD8, 0xFF, 7])),
+        "welt/GEHEIM2" => Some(("Wikiname".to_string(), vec![0xFF, 0xD8, 0xFF, 8])),
+        "welt/ohnebild" => Some(("Karg".to_string(), vec![])),
+        _ => None,
+    };
+    let sieht = |a: &str| !a.contains("GEHEIM");
+    let (sicht, dateien) = o.sicht_mit_dateien(&Blick { konto: A, sieht: &sieht, todestag: &aus_artikel, figur: &wiki }, &konten(), &w.alle(), &garten()).unwrap();
+    let text = serde_json::to_string(&sicht).unwrap();
+    assert!(!text.contains("GEHEIM") && !text.contains("artikel:"), "LECK: {text}");
+    let da = &sicht.leitung.as_ref().unwrap().profil.besondere;
+    assert_eq!(da.iter().map(|b| (b.person.name.as_str(), b.artikel.as_str(), b.person.bogen.as_str())).collect::<Vec<_>>(), [("Die Uralte", "", ""), ("Wikiname", "", ""), ("Karg", "welt/ohnebild", "")]);
+    assert_eq!((dateien[&da[0].person.bild].clone(), dateien[&da[1].person.bild].clone(), da[2].person.bild.as_str()), (vec![0xFF, 0xD8, 0xFF, 7], vec![0xFF, 0xD8, 0xFF, 8], ""));
+    // Sie selbst sieht den Artikel dahinter und findet ihre Wahl wieder.
+    let eigene = sicht_der_leitung(&o.lies().unwrap(), &konten(), &w.alle(), &garten(), &Blick { konto: "", sieht: &alles, todestag: &aus_artikel, figur: &wiki });
+    let da = &eigene.leitung.as_ref().unwrap().profil.besondere;
+    assert_eq!((da[0].person.bogen.as_str(), da[0].artikel.as_str(), da[0].person.bild.as_str()), ("welt/GEHEIM1", "welt/GEHEIM1", ""));
+    assert_eq!(da[1].person.bogen, fremd.id.als_str());
 }
 
 /// P3, P5, P6 (0.6.27): Ein Ausschnitt gehört zu genau einem Bild. R1, R5: Ein
@@ -999,7 +1030,7 @@ fn ausschnitt_und_rahmen_reisen_mit_ihrem_bild() {
     let stand = o.speichere_akten(&leer, &neu, S).unwrap();
     let p = |id: &str, wert: &str| Profilangabe { id: id.into(), wert: wert.into(), ..Default::default() };
     let id = w.lege(Bogen { art: PROFIL.into(), besitzer: A.into(), profil: vec![p("bild", "f1"), p("rahmen", "r1")], ..Bogen::neu("") }).id;
-    let blick = |konto: &str| seine(&o.sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel }, &konten(), &w.alle(), &garten()).unwrap().0, A).profil.clone();
+    let blick = |konto: &str| seine(&o.sicht_mit_dateien(&Blick { konto, sieht: &alles, todestag: &aus_artikel, figur: &|_| None }, &konten(), &w.alle(), &garten()).unwrap().0, A).profil.clone();
     assert!(blick(B).ausschnitt.is_none(), "P5: ohne Angabe bleibt alles beim Alten");
     assert!(!blick(B).rahmen.is_empty() && blick(B).oeffnung == oeffnung, "R4");
     assert!(seine(&w.sicht(B, &alles), A).auswahl.is_empty());
@@ -1046,4 +1077,29 @@ fn eine_akte_zieht_zu_einem_konto_um() {
     let sicht = w.sicht(A, &alles);
     let grab = seine(&sicht, A).graeber.iter().find(|g| g.name == "Alva").unwrap();
     assert_eq!((grab.nr, grab.bild.as_str(), grab.todestag.as_str(), grab.gedenken.as_ref().unwrap().zitate.len()), (2, "bild-alva.jpg", "1240", 1));
+}
+
+/// 0.6.28: Ein früherer Spieler geht nur ohne Akten, und er kommt von einem
+/// PC, der ihn noch kennt, nicht zurück.
+#[test]
+fn ein_spieler_ohne_konto_geht_nur_leer_und_bleibt_fort() {
+    let t = tempfile::tempdir().unwrap();
+    let o = Weltordner::neu(&crate::datenordner::Datenordner::neu(t.path().join("Daten"))).unwrap();
+    let s = |geraet: &'static str| Schreiber { wer: "spielleitung", geraet };
+    let wer = |id: &str, name: &str| Spielerangabe { id: id.into(), name: name.into(), ..Default::default() };
+    let akte = Akte { id: "akte000001".into(), spieler: "wendel0001".into(), stand: LEBT.into(), name: "Mooshut".into(), ..Default::default() };
+    let erst = Spielerwelt { spieler: vec![wer("wendel0001", "Wendel"), wer("ottilie001", "Ottilie")], akten: vec![akte], ..Default::default() };
+    let da = o.speichere_akten(&Spielerwelt::default(), &erst, s("eins")).unwrap();
+    let ohne = |w: &Spielerwelt| { let mut w = w.clone(); w.spieler.retain(|x| x.id != "wendel0001"); w };
+    assert!(o.speichere_akten(&da, &ohne(&da), s("eins")).is_err());
+    let leer = o.speichere_akten(&da, &Spielerwelt { akten: vec![], ..da.clone() }, s("eins")).unwrap();
+    let fort = o.speichere_akten(&leer, &ohne(&leer), s("eins")).unwrap();
+    assert_eq!(fort.spieler.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Ottilie"]);
+    // Ein anderer PC kannte ihn noch und änderte etwas anderes.
+    let mut dort = leer.clone();
+    dort.spieler[1].name = "Ottilie B.".into();
+    vermerke(Some(&leer), &mut dort, s("zwei"), Timestamp::now().as_millisecond() + 5);
+    for (a, b) in [(&fort, &dort), (&dort, &fort)] {
+        assert_eq!(vereine(a, b).unwrap().spieler.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Ottilie B."]);
+    }
 }

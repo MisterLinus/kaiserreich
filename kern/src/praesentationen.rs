@@ -14,8 +14,10 @@
 //! Angesehen, bearbeitet und vorgeführt wird in der Oberfläche mit DeckCraft.
 //! Der Kern legt nur ab, ordnet und merkt sich die Verweise.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -89,6 +91,9 @@ pub struct Angaben {
     pub sicht: Sicht,
     pub hinzugefuegt: Timestamp,
     pub geaendert: Timestamp,
+    /// Kennungen von Artikeln, zu denen sie von Hand dazugelegt ist (0.6.28).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beigelegt: Vec<String>,
     #[serde(default, rename = "verweis", skip_serializing_if = "Vec::is_empty")]
     pub verweise: Vec<Folienverweis>,
     /// Unbekanntes aus neueren Versionen bleibt erhalten.
@@ -156,6 +161,19 @@ pub struct Ordneransicht {
     pub praesentationen: Vec<Praesentation>,
 }
 
+/// Eine Präsentation, die unter einem Artikel steht (0.6.28).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Artikelpraesentation {
+    pub id: String,
+    pub name: String,
+    pub art: Dateiart,
+    pub nur_spielleitung: bool,
+    /// Die erste Folie, die auf den Artikel verweist, von 0 an gezählt.
+    pub folie: Option<u32>,
+    /// Von Hand dazugelegt. Nur so lässt sie sich dort auch entfernen.
+    pub beigelegt: bool,
+}
+
 /// Eine Präsentation mit den Artikeln ihrer Verweise.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Praesentationsansicht {
@@ -163,6 +181,22 @@ pub struct Praesentationsansicht {
     pub praesentation: Praesentation,
     /// Die Artikel der Verweise. Gelöschte fehlen hier.
     pub artikel: std::collections::BTreeMap<String, Kurz>,
+}
+
+/// Die Links der Folien, gemerkt, solange die Datei dieselbe bleibt: Sie zu
+/// lesen dauert bei einer großen Datei länger als einen Artikel zu öffnen.
+fn folienlinks(p: &Praesentation) -> Arc<Vec<spielerkopie::Folienlinks>> {
+    type Stand = (Timestamp, u64, Option<std::time::SystemTime>);
+    static GEMERKT: Mutex<BTreeMap<PathBuf, (Stand, Arc<Vec<spielerkopie::Folienlinks>>)>> = Mutex::new(BTreeMap::new());
+    let stand = (p.geaendert, p.groesse, fs::metadata(&p.datei).and_then(|m| m.modified()).ok());
+    let gemerkt = || GEMERKT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, links)) = gemerkt().get(&p.datei).filter(|(s, _)| *s == stand) {
+        return links.clone();
+    }
+    let Ok(daten) = ablage::lies_bytes(&p.datei) else { return Default::default() };
+    let links = Arc::new(spielerkopie::folienlinks(&daten).unwrap_or_default());
+    gemerkt().insert(p.datei.clone(), (stand, links.clone()));
+    links
 }
 
 fn gueltige_id(id: &str) -> Ergebnis<()> {
@@ -357,6 +391,7 @@ impl Arbeitsbereich {
             sicht: Sicht::Spielleiter,
             hinzugefuegt: jetzt(),
             geaendert: jetzt(),
+            beigelegt: Vec::new(),
             verweise: Vec::new(),
             weitere: toml::Table::new(),
         };
@@ -420,6 +455,48 @@ impl Arbeitsbereich {
             self.schreibe_angaben(id, &angaben)?;
         }
         self.praesentation(id)
+    }
+
+    /// Legt eine Präsentation von Hand zu einem Artikel oder nimmt sie dort weg (0.6.28).
+    pub fn lege_praesentation_bei(&self, id: &str, artikel: &str, dabei: bool) -> Ergebnis<()> {
+        let artikel = Kennung::parse(artikel)?;
+        let mut angaben = self.lies_angaben(id)?;
+        let war = angaben.beigelegt.iter().any(|a| a == artikel.als_str());
+        if war == dabei {
+            return Ok(());
+        }
+        angaben.beigelegt.retain(|a| a != artikel.als_str());
+        if dabei {
+            angaben.beigelegt.push(artikel.to_string());
+        }
+        angaben.geaendert = jetzt();
+        self.schreibe_angaben(id, &angaben)
+    }
+
+    /// Die Präsentationen zu einem Artikel: auf einer Folie verweist eine
+    /// Marke oder ein Link darauf, oder sie ist von Hand dazugelegt. Ob der
+    /// Betrachter den Artikel sehen darf, prüft der Aufrufer.
+    pub fn praesentationen_zu(&self, artikel: &str, betrachter: &crate::sicht::Betrachter) -> Ergebnis<Vec<Artikelpraesentation>> {
+        let u = self.praesentationen()?;
+        let mut aus = vec![];
+        for p in u.ordner.into_iter().flat_map(|o| o.praesentationen).chain(u.ohne_ordner) {
+            let angaben = self.lies_angaben(&p.id)?;
+            if !betrachter.darf_sehen(&angaben.sicht) {
+                continue;
+            }
+            // Eine Datei, die sich nicht lesen lässt, hat eben keine Links.
+            let links = if p.art == Dateiart::Pptx { folienlinks(&p) } else { Default::default() };
+            let versteckt = |f: u32| links.get(f as usize).is_some_and(|l| l.ausgeblendet);
+            let marken = p.verweise.iter().filter(|v| v.artikel == artikel).map(|v| v.folie);
+            let verlinkt = links.iter().enumerate().filter(|(_, l)| l.artikel.contains(artikel)).map(|(i, _)| i as u32);
+            // Die Spielleitung landet nur dann auf einer ausgeblendeten Folie, wenn es keine andere gibt.
+            let folie = marken.chain(verlinkt).filter(|f| betrachter.ist_spielleiter() || !versteckt(*f)).min_by_key(|f| (versteckt(*f), *f));
+            let beigelegt = angaben.beigelegt.iter().any(|a| a == artikel);
+            if folie.is_some() || beigelegt {
+                aus.push(Artikelpraesentation { id: p.id, name: p.name, art: p.art, nur_spielleitung: p.nur_spielleitung, folie, beigelegt });
+            }
+        }
+        Ok(aus)
     }
 
     /// Verschiebt eine Präsentation in den Papierkorb des Bereichs. Ihr Platz
@@ -526,6 +603,36 @@ mod tests {
         assert_eq!(u.ordner[0].praesentationen.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Sitzung 2", "Erster Abend"]);
         assert_eq!(u.ordner[0].praesentationen[1].verweise.len(), 1, "die Verweise kommen mit zurück");
         assert!(matches!(b.aendere_praesentation("../x", "a", true, vec![]), Err(Fehler::PraesentationFehlt)));
+    }
+
+    #[test]
+    fn am_artikel_steht_was_auf_ihn_verweist() {
+        use crate::sicht::Betrachter;
+        let (_tmp, b) = bereich();
+        let anna = Betrachter::Spieler { konto: Kennung::parse("annaanna").unwrap(), gruppen: vec![] };
+        let marke = |folie, artikel: &str| Folienverweis { folie, artikel: artikel.into(), x: 1.0, y: 1.0 };
+        // Folie 1 (ab 0) ist ausgeblendet, Folie 2 hat einen Link auf „offenoffen“.
+        let abend = b.lege_praesentation_ab("Abend.pptx", &spielerkopie::tests::beispiel("geheimgeheim", "offenoffen"), None).unwrap();
+        let karte = b.lege_praesentation_ab("Karte.pdf", PDF, None).unwrap();
+        let kurz = |artikel: &str, wer: &Betrachter| b.praesentationen_zu(artikel, wer).unwrap().into_iter().map(|p| (p.name, p.folie, p.beigelegt)).collect::<Vec<_>>();
+        assert_eq!(kurz("offenoffen", &Betrachter::Spielleiter), [("Abend".to_string(), Some(2), false)]);
+        assert!(kurz("offenoffen", &anna).is_empty(), "nicht freigegeben, also auch kein Name");
+        b.aendere_praesentation(&abend, "Abend", false, vec![marke(1, "nurdort01"), marke(1, "offenoffen")]).unwrap();
+        assert_eq!(kurz("offenoffen", &anna), [("Abend".to_string(), Some(2), false)]);
+        assert_eq!(kurz("nurdort01", &Betrachter::Spielleiter), [("Abend".to_string(), Some(1), false)]);
+        assert!(kurz("nurdort01", &anna).is_empty(), "die Folie ist ausgeblendet");
+        assert!(kurz("niemand01", &Betrachter::Spielleiter).is_empty());
+        // Von Hand dazulegen und wieder wegnehmen; anderes Ändern lässt es stehen.
+        b.lege_praesentation_bei(&karte, "offenoffen", true).unwrap();
+        b.lege_praesentation_bei(&karte, "offenoffen", true).unwrap();
+        b.aendere_praesentation(&karte, "Große Karte", true, vec![]).unwrap();
+        assert_eq!(kurz("offenoffen", &Betrachter::Spielleiter)[1], ("Große Karte".to_string(), None, true));
+        assert_eq!(kurz("offenoffen", &anna).len(), 1);
+        b.lege_praesentation_bei(&karte, "offenoffen", false).unwrap();
+        assert_eq!(kurz("offenoffen", &Betrachter::Spielleiter).len(), 1);
+        assert!(b.lege_praesentation_bei(&karte, "../x", true).is_err());
+        b.wirf_praesentation_weg(&abend).unwrap();
+        assert!(kurz("offenoffen", &Betrachter::Spielleiter).is_empty());
     }
 
     #[test]

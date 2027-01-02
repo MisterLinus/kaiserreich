@@ -751,6 +751,8 @@ export interface Versionsnotizen {
   veroeffentlicht: string | null;
 }
 export const ladeVersionsnotizen = () => invoke<Versionsnotizen | null>("app_versionsnotizen");
+/** Die Patch-Notes aller Versionen, die laufende zuerst (0.6.29). */
+export const ladePatchnotes = () => invoke<{ version: string; notizen: string }[]>("app_patchnotes");
 
 export interface NeuFuerDich {
   erstellt: number;
@@ -990,7 +992,7 @@ export type Schrift = "standard" | "serife" | "breit";
 
 export interface Aussehen {
   design: Design;
-  /** „tiefenwald“ zusammen mit „dunkel“ (0.6.23), siehe `designwahl`. */
+  /** Eine Farbwelt wie „tiefenwald“, zusammen mit „dunkel“ oder „hell“ (0.6.23), siehe `FARBWELTEN`. */
   farbwelt?: string;
   /** Form #rrggbb. Fehlt sie, gilt der Standardton. */
   fensterfarbe?: string | null;
@@ -2363,6 +2365,19 @@ export interface Praesentationsuebersicht {
 }
 
 export const ladePraesentationen = (id: string) => invoke<Praesentationsuebersicht>("praesentationen", { id });
+/** Eine Präsentation unter einem Artikel (0.6.28). */
+export interface Artikelpraesentation {
+  id: string;
+  name: string;
+  art: Dateiart;
+  nur_spielleitung: boolean;
+  /** Die erste Folie, die auf den Artikel verweist, ab 0. */
+  folie: number | null;
+  /** Von Hand dazugelegt. */
+  beigelegt: boolean;
+}
+export const ladePraesentationenZu = (id: string, artikel: string) => invoke<Artikelpraesentation[]>("praesentationen_zu_artikel", { id, artikel });
+export const legePraesentationBei = (id: string, praesentation: string, artikel: string, dabei: boolean) => invoke<void>("praesentation_beilegen", { id, praesentation, artikel, dabei });
 export const ladePraesentation = (id: string, praesentation: string) => invoke<Praesentationsansicht>("praesentation", { id, praesentation });
 /** Speichert eine PDF-Präsentation als Datei (Schritt 11). Liefert den Pfad, null bei Abbruch. */
 export const speicherePraesentationAlsPdf = (id: string, praesentation: string) => invoke<string | null>("praesentation_als_pdf", { id, praesentation });
@@ -5610,6 +5625,34 @@ export const speichereBlatt = (bogen: string, blatt: string, setze: Blattnotiz[]
 export const ladeBuch = (kampagne: string, werkzeug: string) => invoke<Buchstand>("buch_stand", { kampagne, werkzeug });
 export const speichereBucheintrag = (bogen: string, eintrag: Bucheintrag) => invoke<void>("buch_eintrag_speichern", { bogen, eintrag });
 export const loescheBucheintrag = (bogen: string, id: string) => invoke<void>("buch_eintrag_loeschen", { bogen, id });
+/** Eine Sitzung, aus der ein Tagebucheintrag entstehen kann (0.6.28). */
+export interface Tagebuchabend { id: string; nummer: number; titel: string; welt_von: string; welt_bis: string; text: string; /** Ob die Spieler die Zusammenfassung schon lesen. */ frei: boolean }
+/** Eine Angabe, die beim Abgleich einer späteren wich. `feld` leer: die Überschrift. */
+export interface Tagebuchfassung { id: string; eintrag: string; feld: string; wert: string; am: number; leitung: boolean }
+/** Das Tagebuch eines Charakters (0.6.28). */
+export interface Tagebuchstand {
+  leitung: boolean;
+  /** Leer: Es gibt noch keins. */
+  bogen: string;
+  name: string;
+  figuren: { bogen: string; name: string }[];
+  /** Nach dem Tag in der Spielwelt geordnet. */
+  eintraege: Bucheintrag[];
+  baende: Bucheintrag[];
+  /** Je Eintrag erster und letzter Tag, gezählt im Kalender der Welt. */
+  tage: Record<string, [number, number]>;
+  andere: Tagebuchfassung[];
+  sitzungen: Tagebuchabend[];
+  /** Wie voll der Bogen ist, in Hundertsteln. */
+  voll: number;
+  entwurf: string | null;
+}
+export const ladeTagebuch = (kampagne: string, werkzeug: string, bogen: string) => invoke<Tagebuchstand>("tagebuch_stand", { kampagne, werkzeug, bogen });
+export const liesTagebuchdatum = (von: string, bis: string) => invoke<[number, number]>("tagebuch_datum", { von, bis });
+export const speichereTagebuch = (kampagne: string, werkzeug: string, bogen: string, eintrag: Bucheintrag, basis: Bucheintrag | null) => invoke<string>("tagebuch_speichern", { kampagne, werkzeug, bogen, eintrag, basis });
+export const loescheTagebuch = (kampagne: string, werkzeug: string, bogen: string, id: string) => invoke<void>("tagebuch_loeschen", { kampagne, werkzeug, bogen, id });
+export const entscheideTagebuch = (kampagne: string, werkzeug: string, bogen: string, id: string, nehmen: boolean) => invoke<void>("tagebuch_entscheiden", { kampagne, werkzeug, bogen, id, nehmen });
+export const merkeTagebuchentwurf = (kampagne: string, werkzeug: string, bogen: string, inhalt: string | null) => invoke<void>("tagebuch_entwurf", { kampagne, werkzeug, bogen, inhalt });
 /** Was einer bei einer Verteilung bekommt (0.6.23). */
 export interface Beuteanteil {
   id: string;
@@ -6146,12 +6189,16 @@ export interface Kiaustausch {
   wiki: boolean;
   kosten: number;
   urteil?: string;
+  /** Was die Figur dabei lesen durfte, wie `Kigespraechsfigur.liest` (0.6.28). */
+  liest?: string;
 }
 export interface Kigespraechsfigur {
   id: string;
   name: string;
   profil: string;
   modell: string;
+  /** Leer: alle Unterlagen der Kampagne. „gespielt“: nur, was schon gespielt ist, und die Tagebücher (0.6.28). */
+  liest: string;
   farbe: string | null;
   sprueche: Record<string, string[]>;
   bilder: Record<string, string>;
@@ -6170,7 +6217,7 @@ export interface Kigespraech {
   auswahl: Kifigurwahl[];
   /** So viele Figurdateien lassen sich nicht lesen. */
   unlesbar: number;
-  blatt: { text: string; gespraech: Kiaustausch[] };
+  blatt: { text: string; gespraech: Kiaustausch[]; gemerkt?: Kiaustausch[] };
   im_monat: number;
   je_frage: number;
   frei: number;
@@ -6179,7 +6226,7 @@ export interface Kigespraech {
 export const ladeKigespraech = (kampagne: string) => invoke<Kigespraech>("ki_gespraech", { kampagne });
 /** Öffnet die Dateiauswahl. Liefert null, wenn der Nutzer abbricht. */
 export const liesKigespraechsfigur = (kampagne: string) => invoke<Kigespraech | null>("ki_gespraech_einlesen", { kampagne });
-export const speichereKigespraechsfigur = (kampagne: string, figur: string, neu: Partial<Pick<Kigespraechsfigur, "name" | "profil" | "modell">>) => invoke<Kigespraech>("ki_gespraech_figur", { kampagne, figur, name: neu.name ?? null, profil: neu.profil ?? null, modell: neu.modell ?? null });
+export const speichereKigespraechsfigur = (kampagne: string, figur: string, neu: Partial<Pick<Kigespraechsfigur, "name" | "profil" | "modell" | "liest">>) => invoke<Kigespraech>("ki_gespraech_figur", { kampagne, figur, name: neu.name ?? null, profil: neu.profil ?? null, modell: neu.modell ?? null, liest: neu.liest ?? null });
 /** `null` heißt: keine Figur. Gelöscht wird dabei nichts. */
 export const waehleKifigur = (kampagne: string, figur: string | null) => invoke<Kigespraech>("ki_gespraech_waehlen", { kampagne, figur });
 /** `genannt` sind die Kampagnen, die das Fenster dazu gezeigt hat. */
@@ -6188,4 +6235,6 @@ export const speichereKigespraechsblatt = (kampagne: string, figur: string, text
 /** `welt` nur, wenn sie auch ins Wiki sehen soll. */
 export const frageKifigur = (kampagne: string, figur: string, text: string, welt: string | null) => invoke<Kigespraech>("ki_gespraech_fragen", { kampagne, figur, text, welt });
 export const beurteileKiantwort = (kampagne: string, figur: string, id: string, urteil: string) => invoke<Kigespraech>("ki_gespraech_urteil", { kampagne, figur, id, urteil });
+/** Merkt eine Antwort auf Dauer, oder vergisst sie wieder (0.6.28). */
+export const merkeKiantwort = (kampagne: string, figur: string, id: string, an: boolean) => invoke<Kigespraech>("ki_gespraech_merken", { kampagne, figur, id, an });
 export const vergissKigespraech = (kampagne: string, figur: string) => invoke<Kigespraech>("ki_gespraech_vergessen", { kampagne, figur });

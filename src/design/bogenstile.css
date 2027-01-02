@@ -169,9 +169,205 @@
   --schild: url("./bogen/stile/wald-schild.webp");
   --schild-form: url("./bogen/stile/wald-schild-form.webp");
 }
+/* Sternenregen (0.6.28), wie der Tiefenwald immer dunkel. */
+.bogenstil.stil-stern.stil-stern {
+  color-scheme: dark;
+  color: var(--text);
+  background-size: 100% auto;
+  --bogen-grund: oklch(0.16 0.045 264);
+  --bogen-feld: oklch(0.14 0.04 264 / 0.86);
+  --text: oklch(0.95 0.012 255);
+  --text-leise: oklch(0.81 0.03 257);
+  --akzent-text: oklch(0.89 0.08 88);
+  --akzent: oklch(0.82 0.085 86);
+  --rand: oklch(0.44 0.055 260);
+  --bogen-linie: oklch(0.72 0.05 84);
+  --bogen-siegel: oklch(0.52 0.11 262);
+  --gefahr: oklch(0.76 0.14 28);
+  --warnung: oklch(0.84 0.13 75);
+  --erfolg: oklch(0.82 0.14 150);
+  --info: oklch(0.82 0.08 225);
+  --reihe-1: oklch(0.77 0.12 240);
+  --reihe-2: oklch(0.77 0.14 60);
+  --reihe-3: oklch(0.8 0.13 160);
+  --reihe-4: oklch(0.77 0.13 330);
+  --fokus: var(--akzent-text);
+  --schatten-farbe: oklch(0.05 0.02 265 / 0.5);
+  --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
+  --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  --flaeche-0: oklch(0.15 0.042 264);
+  --flaeche-1: oklch(0.205 0.05 263);
+  --flaeche-2: oklch(0.265 0.056 262);
+  --flaeche-3: oklch(0.33 0.062 261);
+  --verlauf-akzent: var(--bogen-linie);
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: oklch(0.17 0.045 264);
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-stern.stil-stern {
+  --bogen-grundbild: url("./bogen/stile/stern-grund.webp");
+  --marke: url("./bogen/stile/stern-marke.webp");
+  --marke-form: url("./bogen/stile/stern-marke-form.webp");
+  --schild: url("./bogen/stile/stern-schild.webp");
+  --schild-form: url("./bogen/stile/stern-schild-form.webp");
+}
+/* Purpurne See, Bibliothek des Historikers und Kaens Flammen (0.6.29), ebenso immer dunkel. */
+.bogenstil.stil-purpursee.stil-purpursee {
+  color-scheme: dark;
+  color: var(--text);
+  background-size: 100% auto;
+  --bogen-grund: oklch(0.115 0.03 300);
+  --bogen-feld: oklch(0.115 0.03 300 / 0.88);
+  --text: oklch(0.95 0.014 305);
+  --text-leise: oklch(0.81 0.04 304);
+  --akzent-text: oklch(0.85 0.095 307);
+  --akzent: oklch(0.74 0.14 305);
+  --rand: oklch(0.44 0.07 303);
+  --bogen-linie: oklch(0.66 0.1 305);
+  --bogen-siegel: oklch(0.5 0.15 305);
+  --gefahr: oklch(0.76 0.14 28);
+  --warnung: oklch(0.84 0.13 75);
+  --erfolg: oklch(0.82 0.14 150);
+  --info: oklch(0.82 0.08 225);
+  --reihe-1: oklch(0.77 0.12 240);
+  --reihe-2: oklch(0.77 0.14 60);
+  --reihe-3: oklch(0.8 0.13 160);
+  --reihe-4: oklch(0.77 0.13 330);
+  --fokus: var(--akzent-text);
+  --schatten-farbe: oklch(0.05 0.015 304 / 0.5);
+  --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
+  --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  --flaeche-0: oklch(0.155 0.036 304);
+  --flaeche-1: oklch(0.2 0.046 304);
+  --flaeche-2: oklch(0.25 0.055 303);
+  --flaeche-3: oklch(0.315 0.065 303);
+  --verlauf-akzent: var(--bogen-linie);
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: oklch(0.16 0.045 302);
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-purpursee.stil-purpursee {
+  --bogen-grundbild: url("./bogen/stile/purpursee-grund.webp");
+  --marke: url("./bogen/stile/purpursee-marke.webp");
+  --marke-form: url("./bogen/stile/purpursee-marke-form.webp");
+  --schild: url("./bogen/stile/purpursee-schild.webp");
+  --schild-form: url("./bogen/stile/purpursee-schild-form.webp");
+}
+.bogenstil.stil-bibliothek.stil-bibliothek {
+  color-scheme: dark;
+  color: var(--text);
+  background-size: 100% auto;
+  --bogen-grund: oklch(0.12 0.012 48);
+  --bogen-feld: oklch(0.12 0.012 48 / 0.88);
+  --text: oklch(0.93 0.014 72);
+  --text-leise: oklch(0.78 0.022 66);
+  --akzent-text: oklch(0.86 0.045 62);
+  --akzent: oklch(0.77 0.05 58);
+  --rand: oklch(0.43 0.022 55);
+  --bogen-linie: oklch(0.6 0.03 58);
+  --bogen-siegel: oklch(0.45 0.05 45);
+  --gefahr: oklch(0.76 0.14 28);
+  --warnung: oklch(0.84 0.13 75);
+  --erfolg: oklch(0.82 0.14 150);
+  --info: oklch(0.82 0.08 225);
+  --reihe-1: oklch(0.77 0.12 240);
+  --reihe-2: oklch(0.77 0.14 60);
+  --reihe-3: oklch(0.8 0.13 160);
+  --reihe-4: oklch(0.77 0.13 330);
+  --fokus: var(--akzent-text);
+  --schatten-farbe: oklch(0.05 0.015 55 / 0.5);
+  --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
+  --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  --flaeche-0: oklch(0.17 0.009 55);
+  --flaeche-1: oklch(0.21 0.011 54);
+  --flaeche-2: oklch(0.255 0.014 54);
+  --flaeche-3: oklch(0.315 0.018 54);
+  --verlauf-akzent: var(--bogen-linie);
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: oklch(0.17 0.015 50);
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-bibliothek.stil-bibliothek {
+  --bogen-grundbild: url("./bogen/stile/bibliothek-grund.webp");
+  --marke: url("./bogen/stile/bibliothek-marke.webp");
+  --marke-form: url("./bogen/stile/bibliothek-marke-form.webp");
+  --schild: url("./bogen/stile/bibliothek-schild.webp");
+  --schild-form: url("./bogen/stile/bibliothek-schild-form.webp");
+}
+.bogenstil.stil-flammen.stil-flammen {
+  color-scheme: dark;
+  color: var(--text);
+  background-size: 100% auto;
+  --bogen-grund: oklch(0.13 0.045 27);
+  --bogen-feld: oklch(0.13 0.045 27 / 0.88);
+  --text: oklch(0.95 0.016 40);
+  --text-leise: oklch(0.83 0.05 28);
+  --akzent-text: oklch(0.86 0.085 26);
+  --akzent: oklch(0.73 0.165 26);
+  --rand: oklch(0.47 0.12 27);
+  --bogen-linie: oklch(0.64 0.17 27);
+  --bogen-siegel: oklch(0.52 0.19 27);
+  --gefahr: oklch(0.89 0.17 98);
+  --warnung: oklch(0.85 0.12 72);
+  --erfolg: oklch(0.82 0.14 150);
+  --info: oklch(0.82 0.08 225);
+  --reihe-1: oklch(0.77 0.12 240);
+  --reihe-2: oklch(0.77 0.14 60);
+  --reihe-3: oklch(0.8 0.13 160);
+  --reihe-4: oklch(0.77 0.13 330);
+  --fokus: var(--akzent-text);
+  --schatten-farbe: oklch(0.05 0.015 27 / 0.5);
+  --schatten-1: 0 1px 2px var(--schatten-farbe), 0 4px 14px var(--schatten-farbe);
+  --schatten-2: 0 2px 6px var(--schatten-farbe), 0 14px 40px var(--schatten-farbe);
+  --verlauf-flaeche: linear-gradient(180deg, var(--flaeche-1), color-mix(in oklab, var(--flaeche-1) 55%, var(--flaeche-0)));
+  --schleier: color-mix(in oklab, var(--flaeche-0) 65%, transparent);
+  --flaeche-0: oklch(0.18 0.062 27);
+  --flaeche-1: oklch(0.22 0.075 27);
+  --flaeche-2: oklch(0.27 0.088 27);
+  --flaeche-3: oklch(0.33 0.102 27);
+  --verlauf-akzent: var(--bogen-linie);
+  --akzent-stark: var(--akzent-text);
+  --auf-akzent: oklch(0.16 0.055 27);
+  --bogen-leiste: none;
+  --bogen-rahmen: none;
+  --bogen-ecke: none;
+  --bogen-messing: var(--bogen-linie);
+  --bogen-messing-hell: var(--bogen-linie);
+}
+:root:not([data-ohne~="texturen"]) .bogenstil.stil-flammen.stil-flammen {
+  --bogen-grundbild: url("./bogen/stile/flammen-grund.webp");
+  --marke: url("./bogen/stile/flammen-marke.webp");
+  --marke-form: url("./bogen/stile/flammen-marke-form.webp");
+  --schild: url("./bogen/stile/flammen-schild.webp");
+  --schild-form: url("./bogen/stile/flammen-schild-form.webp");
+}
 /* Im Kopf steht die Schrift unmittelbar auf dem Bild. */
 .bogenstil.stil-wald .kopf {
   text-shadow: 0 0 3px oklch(0.12 0.02 150), 0 0 8px oklch(0.12 0.02 150);
+}
+.bogenstil.stil-stern .kopf {
+  text-shadow: 0 0 3px oklch(0.12 0.035 264), 0 0 8px oklch(0.12 0.035 264);
+}
+.bogenstil:is(.stil-purpursee, .stil-bibliothek, .stil-flammen) .kopf {
+  text-shadow: 0 0 3px var(--bogen-grund), 0 0 8px var(--bogen-grund), 0 0 14px var(--bogen-grund);
 }
 /* Marke und Schild: das Bild in seiner Form, darunter die Farbe des Werts. */
 :root:not([data-ohne~="texturen"]) .bogenstil[class*="stil-"][class*="stil-"] :is(.plakette, .schild) strong {
@@ -221,4 +417,9 @@
   inset: 0;
   z-index: -1;
   background: var(--bild) center / 100% 100% no-repeat;
+}
+/* Nachthimmel, Holz und Fels machen jede Farbe dunkler, deshalb steht die Zahl dort immer hell. */
+:root:not([data-ohne~="texturen"]) .bogenstil:is(.stil-stern, .stil-purpursee, .stil-bibliothek, .stil-flammen):is(.bogenstil.bogenstil) :is(.plakette, .schild) strong {
+  color: var(--text);
+  text-shadow: 0 0 5px var(--bogen-grund), 0 0 2px var(--bogen-grund), 0 0 2px var(--bogen-grund);
 }

@@ -539,7 +539,8 @@ pub(crate) fn haenge_bucheintraege_an(b: &Bogen, buch: &str, eintraege: Vec<Buch
     let mut neu = b.clone();
     let (mut dazu, mut schon) = (0, 0);
     for (i, e) in eintraege.into_iter().enumerate() {
-        let zu_lang = e.name.chars().count() > 400 || e.felder.len() > 60 || e.versuche.len() > 2000 || e.felder.iter().any(|f| f.wert.chars().count() > 20_000);
+        let hoechstens = if e.register == crate::tagebuchbefehle::EINTRAG { crate::tagebuchbefehle::ZEICHEN } else { 20_000 };
+        let zu_lang = e.name.chars().count() > 400 || e.felder.len() > 60 || e.versuche.len() > 2000 || e.felder.iter().any(|f| f.wert.chars().count() > hoechstens);
         if zu_lang {
             return Err(kaputt("Ein Eintrag der Datei ist zu lang."));
         }
@@ -554,6 +555,10 @@ pub(crate) fn haenge_bucheintraege_an(b: &Bogen, buch: &str, eintraege: Vec<Buch
     }
     if neu.bucheintraege.len() > 5000 {
         return Err(kaputt("So viele Einträge fasst ein Buch nicht."));
+    }
+    // Ein zu großer Bogen hielte den Abgleich aller Charaktere auf.
+    if dazu > 0 && crate::tagebuchbefehle::groesse(&neu) > crate::tagebuchbefehle::BOGEN_BYTES {
+        return Err(kaputt("Mit diesen Einträgen wäre der Bogen zu groß zum Abgleichen. Übernommen ist nichts. Nimm weniger Einträge auf einmal."));
     }
     Ok((neu, dazu, schon))
 }

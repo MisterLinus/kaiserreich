@@ -194,6 +194,12 @@ fn bucheintraege_aus_einer_datei_haengen_sich_einmal_an() {
     assert_eq!((dazu, schon, noch.bucheintraege.len()), (0, 4, 4), "ein zweites Einlesen verdoppelt nichts");
     let lang = vec![Bucheintrag { name: "x".repeat(401), ..Default::default() }];
     assert!(super::haenge_bucheintraege_an(&b, "k/buch", lang, 1).is_err());
+    // 0.6.28: Was nicht mehr abzugleichen wäre, kommt gar nicht erst hinein.
+    let viel: Vec<Bucheintrag> = (0..30)
+        .map(|i| Bucheintrag { id: format!("viel{i}"), felder: vec![kaiserreich_kern::bogen::Buchfeld { id: "Text".into(), wert: "x".repeat(19_000), ..Default::default() }], ..Default::default() })
+        .collect();
+    assert!(super::haenge_bucheintraege_an(&b, "k/buch", viel[..5].to_vec(), 1).is_ok());
+    assert!(super::haenge_bucheintraege_an(&b, "k/buch", viel, 1).unwrap_err().to_string().contains("zu groß"));
 }
 
 /// 0.6.12: Die Spielleitung hängt Einträge eines Buchs an den Bogen eines

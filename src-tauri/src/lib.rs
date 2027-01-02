@@ -52,6 +52,7 @@ mod bogenbefehle;
 mod weltbefehle;
 mod kampagnenbefehle;
 mod sitzungsbefehle;
+mod tagebuchbefehle;
 mod bogenreisen;
 mod wecker;
 mod unterschriftsbefehle;
@@ -1073,7 +1074,7 @@ struct AussehenAntwort {
 
 fn antwort(app: &AppHandle, daten: &Datenordner, mut aussehen: Aussehen, warnung: Option<String>) -> AussehenAntwort {
     // Nimmt die Spielleitung ein Design zurück, gilt beim Spieler das, neben
-    // dem es steht: beim Tiefenwald „Dunkel“ (0.6.27).
+    // dem es steht: beim Tiefenwald „Dunkel“ (0.6.27). Rabenschwarz ist nie frei.
     if daten.spielerzugang().is_some()
         && let Some(welt) = aussehen.weitere.get("farbwelt").and_then(|w| w.as_str())
         && daten.aussehen_frei().design.is_some_and(|frei| !frei.iter().any(|f| f == welt))
@@ -2113,6 +2114,7 @@ pub fn run() {
             kigespraech::ki_gespraech_blatt,
             kigespraech::ki_gespraech_fragen,
             kigespraech::ki_gespraech_urteil,
+            kigespraech::ki_gespraech_merken,
             kigespraech::ki_gespraech_vergessen,
             kigespraech::ki_gespraech_waehlen,
             kigespraech::ki_gespraech_loeschen,
@@ -2222,6 +2224,7 @@ pub fn run() {
             livebefehle::bogenstern_setzen,
             druckbefehle::bogen_als_pdf,
             updatebefehle::app_versionsnotizen,
+            updatebefehle::app_patchnotes,
             dienstbefehle::dienst_einrichten,
             dienstbefehle::dienst_entfernen,
             dienstbefehle::dienst_ruecksichern,
@@ -2401,6 +2404,8 @@ pub fn run() {
             wikibefehle::bild_speichern,
             praesentationsbefehle::praesentationen,
             praesentationsbefehle::praesentation,
+            praesentationsbefehle::praesentationen_zu_artikel,
+            praesentationsbefehle::praesentation_beilegen,
             praesentationsbefehle::praesentation_als_pdf,
             praesentationsbefehle::praesentationsordnung_speichern,
             praesentationsbefehle::praesentation_ablegen,
@@ -2552,6 +2557,12 @@ pub fn run() {
             sitzungsbefehle::blatt_stand,
             sitzungsbefehle::blatt_speichern,
             sitzungsbefehle::buch_stand,
+            tagebuchbefehle::tagebuch_stand,
+            tagebuchbefehle::tagebuch_datum,
+            tagebuchbefehle::tagebuch_speichern,
+            tagebuchbefehle::tagebuch_loeschen,
+            tagebuchbefehle::tagebuch_entscheiden,
+            tagebuchbefehle::tagebuch_entwurf,
             sitzungsbefehle::buch_eintrag_speichern,
             sitzungsbefehle::buch_eintraege_einlesen,
             sitzungsbefehle::buch_eintraege_uebernehmen,

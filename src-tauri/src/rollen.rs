@@ -58,6 +58,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     // Der eigene Bogen als PDF (0.6.26): druckt nur, was ohnehin im Fenster steht.
     "bogen_als_pdf",
     "app_versionsnotizen",
+    "app_patchnotes",
     // Die persönliche Cloud (Schritt 12e): nur die eigene. Feed und Notizen
     // der Spieler (`cloud_konten`) sieht nur die Spielleitung.
     "cloud_stand",
@@ -77,6 +78,13 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "blog_stand",
     // 0.6.12: eigene Einträge in einem Buch der Kampagne.
     "buch_stand",
+    // 0.6.28: das eigene Tagebuch in einer Kampagne.
+    "tagebuch_stand",
+    "tagebuch_datum",
+    "tagebuch_speichern",
+    "tagebuch_loeschen",
+    "tagebuch_entscheiden",
+    "tagebuch_entwurf",
     // 0.6.17: eigene Zeichnungen auf einem Blatt, das die Spielleitung dafür freigab.
     "blatt_stand",
     "blatt_speichern",
@@ -249,6 +257,7 @@ pub(crate) const FUER_SPIELER: &[&str] = &[
     "praesentationen",
     "praesentation",
     "praesentation_als_pdf",
+    "praesentationen_zu_artikel",
     // Das Wiki beim Start im Hintergrund vorlesen. Gibt nur eine Zahl heraus.
     "wiki_vorwaermen",
     // Das Weltjahr gilt nur für diese Ansicht und ändert keine Datei.
@@ -299,6 +308,10 @@ pub(crate) const AENDERT_BOEGEN: &[&str] = &[
     "unterschrift_vorlage_zurueck",
     "buch_eintrag_speichern",
     "buch_eintrag_loeschen",
+    "tagebuch_speichern",
+    "tagebuch_loeschen",
+    "tagebuch_entscheiden",
+    "tagebuch_entwurf",
     "blog_beitrag_speichern",
     "blog_beitrag_loeschen",
     "blog_bild_waehlen",
@@ -351,10 +364,10 @@ mod tests {
     #[test]
     fn in_der_spieleransicht_ist_jedes_aendern_an_boegen_zu() {
         const LIEST: &[&str] = &[
-            "kampagnen_stand", "kampagne_datei", "kampagne_ablage_zeigen", "kampagne_ablage_oeffnen", "kampagne_ablage_sichern", "blog_stand", "buch_stand", "blatt_stand", "boegen_liste", "bogen_lesen", "welt_stand",
+            "kampagnen_stand", "kampagne_datei", "kampagne_ablage_zeigen", "kampagne_ablage_oeffnen", "kampagne_ablage_sichern", "blog_stand", "buch_stand", "tagebuch_stand", "tagebuch_datum", "blatt_stand", "boegen_liste", "bogen_lesen", "welt_stand",
             "welt_bild", "welt_fest", "bogen_bei_level", "bogen_bild", "bogen_pruefen", "bogen_aufstieg", "bogenreise_stand", "bogen_lebenslauf", "bogen_kacheln_lesen", "bogen_kacheln_sichern", "bogen_als_pdf", "bogen_pdf_pfad",
         ];
-        for b in FUER_SPIELER.iter().filter(|b| ["kampagne", "blog_", "buch_", "blatt_", "boegen_", "bogen", "welt_"].iter().any(|v| b.starts_with(v)) && !b.starts_with("bogenplaetze")) {
+        for b in FUER_SPIELER.iter().filter(|b| ["kampagne", "blog_", "buch_", "tagebuch_", "blatt_", "boegen_", "bogen", "welt_"].iter().any(|v| b.starts_with(v)) && !b.starts_with("bogenplaetze")) {
             assert!(LIEST.contains(b) != AENDERT_BOEGEN.contains(b), "„{b}“ liest oder ändert, genau eines davon");
         }
         assert!(AENDERT_BOEGEN.iter().all(|b| FUER_SPIELER.contains(b)));
@@ -486,7 +499,7 @@ mod tests {
             .filter(|b| b.starts_with("praesentation"))
         {
             let offen =
-                ["praesentationen", "praesentation", "praesentation_als_pdf"].contains(&b.as_str());
+                ["praesentationen", "praesentation", "praesentation_als_pdf", "praesentationen_zu_artikel"].contains(&b.as_str());
             assert_eq!(darf(&spieler(), b), offen, "{b}");
         }
     }
@@ -542,6 +555,10 @@ mod tests {
             "unterschrift_vorlage",
             "unterschrift_vorlage_zurueck",
             "buch_eintrag_loeschen",
+            "tagebuch_speichern",
+            "tagebuch_loeschen",
+            "tagebuch_entscheiden",
+            "tagebuch_entwurf",
             "kampagne_ablage_sichern",
             // Nur in der Testversion, nur für die Testwelt.
             "testwelt_neustart",

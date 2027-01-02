@@ -177,6 +177,7 @@
     margin: 0;
   }
   h2 {
+    color: inherit;
     font-family: var(--k-schrift);
     font-size: clamp(2rem, 4cqi, 5rem);
     font-weight: 500;

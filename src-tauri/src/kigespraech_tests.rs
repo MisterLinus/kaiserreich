@@ -128,3 +128,63 @@ fn geloescht_wird_erst_wenn_die_kampagnen_genannt_sind() {
         assert!(s.figur.is_none() && s.auswahl.is_empty() && s.blatt.text.is_empty());
     }
 }
+
+/// Z1 bis Z3, TB13: Wer nur Gespieltes liest, bekommt beendete Abende und das
+/// Tagebuch, keinen Abend doppelt und kein Wort aus der Planung.
+#[test]
+fn nur_gespieltes_geht_hinaus() {
+    use kaiserreich_kern::bogen::{Bogen, Bogenordner, Bucheintrag, Buchfeld, Seite};
+    use kaiserreich_kern::kampagne::{Ereignis, Platz, Quest, Sitzung, Werkzeug, Werkzeugzeile};
+    for a in beide() {
+        let (_, _, pfad) = richte_ein(&a);
+        let daten = a.zustand.datenordner().unwrap();
+        let schreiber = || Schreiber { wer: "spielleitung", geraet: "gleitung" };
+        let boegen = Bogenordner::neu(&daten).unwrap();
+        let b = boegen.speichere(None, &Bogen { besitzer: "konto00000001".into(), ..Bogen::neu("Alva") }, schreiber()).unwrap();
+        let sitzung = |id: &str, nummer: i64, stand: &str| Sitzung {
+            id: id.into(),
+            nummer,
+            stand: stand.into(),
+            titel: format!("Titel{id}"),
+            plan: format!("GEHEIM-Plan-{id}"),
+            protokoll: format!("GEHEIM-Protokoll-{id}"),
+            zusammenfassung: format!("Zusammenfassung-{id}"),
+            ..Default::default()
+        };
+        let ereignis = |id: &str, s: &str| Ereignis { id: id.into(), sitzung: s.into(), text: format!("Ereignis-{id}"), ..Default::default() };
+        let k = Kampagne {
+            kurz: "GEHEIM-Kurz".into(),
+            plaetze: vec![Platz { id: "p1".into(), bogen: b.id.to_string(), ..Default::default() }],
+            sitzungen: vec![sitzung("s1", 1, "beendet"), sitzung("s2", 2, "beendet"), sitzung("s3", 3, "laeuft"), sitzung("s4", 4, "geplant")],
+            ereignisse: vec![ereignis("e1", "s1"), ereignis("e2", "s2"), ereignis("e3", "s3"), ereignis("e4", "")],
+            quests: vec![Quest { id: "q1".into(), titel: "GEHEIM-Quest".into(), ..Default::default() }],
+            seiten: vec![Seite { id: "n1".into(), titel: "GEHEIM-Seite".into(), text: "GEHEIM-Notiz".into(), ..Default::default() }],
+            karten: vec![Karte { id: "k1".into(), name: "GEHEIM-Karte".into(), ..Default::default() }],
+            werkzeuge: vec![
+                Werkzeug { id: "buch".into(), art: "buch".into(), aussehen: "tagebuch".into(), text: "GEHEIM-Werkzeug".into(), ..Default::default() },
+                Werkzeug { id: "andere".into(), art: "tabelle".into(), zeilen: vec![Werkzeugzeile { id: "z".into(), name: "GEHEIM-Zeile".into(), ..Default::default() }], ..Default::default() },
+            ],
+            ..Kampagne::neu("Honigfest")
+        };
+        let hier = Kampagnenordner::neu(&daten).unwrap().speichere(None, &k, schreiber()).unwrap().id.to_string();
+        let f = |id: &str, wert: &str| Buchfeld { id: id.into(), wert: wert.into(), ..Default::default() };
+        let eintrag = Bucheintrag { id: "eintrag0001".into(), buch: format!("{hier}/buch"), register: "Tagebuch".into(), name: "Mein Abend".into(), felder: vec![f("Text", "Ich habe den Honig gekostet."), f("Sitzung", "s2")], ..Default::default() };
+        let fremd = Bucheintrag { id: "eintrag0002".into(), buch: format!("{hier}/schlicht"), name: "GEHEIM-Heft".into(), ..Default::default() };
+        boegen.speichere(Some(&b), &Bogen { bucheintraege: vec![eintrag, fremd], ..b.clone() }, schreiber()).unwrap();
+
+        let id = lies_ein(&a.zustand, &a.t, &hier, &pfad).unwrap().figur.unwrap().id.to_string();
+        let gespielt = aendere(&a.zustand, &a.t, &hier, |o, _| gespraech::aendere(o, &Kennung::parse(&id)?, None, None, None, Some(gespraech::GESPIELT))).unwrap();
+        assert_eq!(gespielt.figur.unwrap().liest, gespraech::GESPIELT);
+        let claude = Nachgestellt::mit_antworten(vec![antwort(r#"{"antwort":"Süß war er.","lage":"fertig","belegt":true}"#)]);
+        let (s, _) = frage(&a.zustand, &a.t, &claude, &hier, &id, &format!("Wie war der Honig {WORT}?"), Some(a.bereich.als_str())).unwrap();
+        assert!(!s.blatt.gespraech[0].wiki && s.blatt.gespraech[0].liest == gespraech::GESPIELT);
+        let auftrag = &claude.erhalten.lock().unwrap()[0];
+        let material = format!("{:?}", auftrag.material);
+        for da in ["Zusammenfassung-s1", "Ereignis-e1", "Ereignis-e2", "Ich habe den Honig gekostet.", "Tagebuch von Alva"] {
+            assert!(material.contains(da), "{da} fehlt");
+        }
+        for nicht in ["GEHEIM", "Zusammenfassung-s2", "s3", "s4", "Ereignis-e3", "Ereignis-e4", "1190"] {
+            assert!(!format!("{auftrag:?}").contains(nicht), "{nicht} ging hinaus");
+        }
+    }
+}

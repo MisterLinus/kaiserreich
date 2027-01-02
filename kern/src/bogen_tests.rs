@@ -365,3 +365,31 @@ fn zufaellige_aenderungen_auf_drei_geraeten_verlieren_nichts() {
         assert!(geraete[0] == geraete[1] && geraete[1] == geraete[2], "{saat}: am Ende haben alle dasselbe");
     }
 }
+
+/// 0.6.28: Löscht einer einen Eintrag, während ein anderer nur eine Angabe
+/// daran ändert, bleibt der Eintrag ganz, mit Tag und Text.
+#[test]
+fn ein_bucheintrag_bleibt_ganz_wenn_einer_loescht_und_einer_aendert() {
+    let f = |id: &str, wert: &str| Buchfeld { id: id.into(), wert: wert.into(), ..Default::default() };
+    let mut alt = Bogen::neu("Alva");
+    alt.bucheintraege = vec![Bucheintrag { id: "e1".into(), buch: "k/w".into(), name: "Am Zaun".into(), felder: vec![f("Datum", "3. Honigmond 12"), f("Text", "Lang")], ..Default::default() }];
+    vermerke(None, &mut alt, Schreiber { wer: "a", geraet: "a" }, 1);
+    let mut weg = Bogen { bucheintraege: vec![], ..alt.clone() };
+    vermerke(Some(&alt), &mut weg, Schreiber { wer: "a", geraet: "a" }, 2);
+    for (was, mach) in [("Titel", (|b: &mut Bogen| b.bucheintraege[0].name = "Am Bach".into()) as fn(&mut Bogen)), ("Text", |b| b.bucheintraege[0].felder[1].wert = "Länger".into())] {
+        let mut anders = alt.clone();
+        mach(&mut anders);
+        vermerke(Some(&alt), &mut anders, Schreiber { wer: "b", geraet: "b" }, 3);
+        let eins = vereine(&weg, &anders).unwrap();
+        assert_eq!(eins.bucheintraege, anders.bucheintraege, "{was}");
+        assert_eq!(eins, vereine(&anders, &weg).unwrap(), "{was}: die Reihenfolge ist gleich");
+        assert_eq!(vereine(&eins, &weg).unwrap().bucheintraege, anders.bucheintraege, "{was}: es bleibt dabei");
+        assert_eq!(vereine(&eins, &anders).unwrap(), eins, "{was}");
+        // Danach lässt er sich weiterhin löschen.
+        let mut wieder = Bogen { bucheintraege: vec![], ..eins.clone() };
+        vermerke(Some(&eins), &mut wieder, Schreiber { wer: "a", geraet: "a" }, 4);
+        assert!(vereine(&wieder, &anders).unwrap().bucheintraege.is_empty(), "{was}");
+    }
+    assert_eq!(buchstelle(&als_buchstelle("a/b", Some("T=x"))), Some(("a/b".into(), Some("T=x".into()))));
+    assert_eq!(buchstelle("bucheintraege/=e1/versuche/=v"), None);
+}

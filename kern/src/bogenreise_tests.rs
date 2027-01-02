@@ -114,7 +114,7 @@ impl Geraet {
     }
     fn gleiche_konto_ab(&self, d: &Dienst, konto: &str) -> Ergebnis<Ergebnisse> {
         let (fach, konto, schluessel) = (Seite(d, self.spielleitung), Kennung::parse(konto).unwrap(), schluessel());
-        Reise { daten: &self.daten, konto: &konto, schluessel: &schluessel, spielleitung: self.spielleitung, geraet: &self.name, wache: &self.wache, fach: &fach, sieht: &|a| self.sieht.borrow().contains(a), todestag: &|_| String::new() }.gleiche_ab(&d.liste())
+        Reise { daten: &self.daten, konto: &konto, schluessel: &schluessel, spielleitung: self.spielleitung, geraet: &self.name, wache: &self.wache, fach: &fach, sieht: &|a| self.sieht.borrow().contains(a), todestag: &|_| String::new(), figur: &|_| None }.gleiche_ab(&d.liste())
     }
     fn gleiche_ab(&self, d: &Dienst) -> Ergebnisse {
         let e = self.gleiche_konto_ab(d, KONTO).unwrap();
@@ -1140,16 +1140,16 @@ fn eigene_feste_fassungen_reisen_und_verschwinden() {
     welt.lege_fest_ab(&f).unwrap();
     // Ohne Konto in der Liste baut die Sicht niemanden auf; darum direkt.
     let konten = [(KONTO.to_string(), "Tinka".to_string())];
-    let sicht = || welt.sicht_mit_dateien(&spielerwelt::Blick { konto: KONTO, sieht: &|_| true, todestag: &|_| String::new() }, &konten, &sl.ordner().alle().into_iter().filter_map(|g| g.ergebnis.ok()).collect::<Vec<_>>(), &r).unwrap();
+    let sicht = || welt.sicht_mit_dateien(&spielerwelt::Blick { konto: KONTO, sieht: &|_| true, todestag: &|_| String::new(), figur: &|_| None }, &konten, &sl.ordner().alle().into_iter().filter_map(|g| g.ergebnis.ok()).collect::<Vec<_>>(), &r).unwrap();
     sl.gleiche_ab(&d);
     let (w, dateien) = sicht();
     let feste = w.spieler[0].feste.clone();
     assert_eq!((feste.len(), feste[0].bilder.len()), (1, 1));
     let (seite, konto, schluessel) = (Seite(&d, true), Kennung::parse(KONTO).unwrap(), schluessel());
-    let hin = Reise { daten: &sl.daten, konto: &konto, schluessel: &schluessel, spielleitung: true, geraet: "geraetsl1", wache: &sl.wache, fach: &seite, sieht: &|_| true, todestag: &|_| String::new() };
+    let hin = Reise { daten: &sl.daten, konto: &konto, schluessel: &schluessel, spielleitung: true, geraet: "geraetsl1", wache: &sl.wache, fach: &seite, sieht: &|_| true, todestag: &|_| String::new(), figur: &|_| None };
     hin.sende_feste(&sl.ordner(), &w, &dateien).unwrap();
     let (seite, ziel) = (Seite(&d, false), Weltordner::neu(&sp.daten).unwrap());
-    let her = Reise { daten: &sp.daten, konto: &konto, schluessel: &schluessel, spielleitung: false, geraet: "geraetsp1", wache: &sp.wache, fach: &seite, sieht: &|_| true, todestag: &|_| String::new() };
+    let her = Reise { daten: &sp.daten, konto: &konto, schluessel: &schluessel, spielleitung: false, geraet: "geraetsp1", wache: &sp.wache, fach: &seite, sieht: &|_| true, todestag: &|_| String::new(), figur: &|_| None };
     assert!(her.hole_feste(&ziel, &feste).unwrap());
     let da: spielerwelt::Festteil = serde_json::from_slice(&std::fs::read(ziel.reisedatei(&feste[0].datei).unwrap()).unwrap()).unwrap();
     assert_eq!(da.bogen.name, "Alva");

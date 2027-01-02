@@ -15,7 +15,7 @@ import {
   type Sicherungseinstellung,
   type Startseite,
 } from "../kern";
-import { bewegungVon } from "../../design/aussehen";
+import { bewegungVon, designwahl, farbwelt } from "../../design/aussehen";
 import { alsBewegung } from "./katalog";
 import type { holeZustand } from "../zustand.svelte";
 
@@ -69,7 +69,7 @@ export function jetzigerWert(z: Zustand, kennung: string): string | null {
   const design: Record<string, string> = { dunkel: "Dunkel (Foliant)", hell: "Hell", system: "Wie Windows" };
   switch (kennung) {
     case "darstellung.aussehen":
-      return a ? `${a.design === "dunkel" && a.farbwelt === "tiefenwald" ? "Tiefenwald" : (design[a.design] ?? a.design)}, ${a.schriftgrad} %` : null;
+      return a ? `${farbwelt(designwahl(a))?.anzeige ?? design[a.design] ?? a.design}, ${a.schriftgrad} %` : null;
     case "leistung.sparmodus":
       return a ? { normal: "Normal", ruhig: "Ruhig", aus: "Aus" }[bewegungVon(a)] : null;
     case "fenster.modus":

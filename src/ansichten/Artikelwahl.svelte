@@ -16,9 +16,11 @@
     /** Wird ein so beschrifteter Treffer gewählt, kommt er hierher. */
     onohne?: (artikel: Kurz) => void;
     platzhalter?: string;
+    /** Sucht anders als nach Artikeln dieses Bereichs (0.6.29). */
+    suche?: (text: string) => Promise<Kurz[]>;
     onwahl: (artikel: Kurz) => void;
   };
-  let { bereich, beschriftung, kategorie = null, ohne = [], ohneText = null, onohne, platzhalter = "Titel tippen …", onwahl }: Props = $props();
+  let { bereich, beschriftung, kategorie = null, ohne = [], ohneText = null, onohne, platzhalter = "Titel tippen …", suche: eigene, onwahl }: Props = $props();
 
   const id = `wahl-${Math.random().toString(36).slice(2, 8)}`;
   let text = $state("");
@@ -39,13 +41,11 @@
     const warten = setTimeout(() => {
       // Ausgeschlossene fallen erst danach heraus; damit trotzdem acht übrig
       // bleiben, holt die Suche entsprechend mehr.
-      sucheImWiki(bereich, { ...LEERE_SUCHE, text: suche, umfang: "nur_titel", kategorie: kat, anzahl: 8 + Math.min(weg.length, 200) }).then(
-        (e) => {
+      const gefunden = eigene ? eigene(suche) : sucheImWiki(bereich, { ...LEERE_SUCHE, text: suche, umfang: "nur_titel", kategorie: kat, anzahl: 8 + Math.min(weg.length, 200) }).then((e) => e.treffer.map((t) => t.artikel));
+      gefunden.then(
+        (alle) => {
           if (meine !== nummer) return;
-          treffer = e.treffer
-            .map((t) => t.artikel)
-            .filter((a) => !weg.includes(a.kennung))
-            .slice(0, 8);
+          treffer = alle.filter((a) => !weg.includes(a.kennung)).slice(0, eigene ? undefined : 8);
           gewaehlt = 0;
         },
         () => {},

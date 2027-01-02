@@ -29,7 +29,7 @@
     type Kurz,
     type Praesentationsansicht,
   } from "../lib/kern";
-  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite, stosseLesenAn } from "../lib/wiki.svelte";
+  import { artikelseite, praesentationenseite, praesentationsnamen, sprecherseite, stosseLesenAn, zurFolie } from "../lib/wiki.svelte";
   import { dieseAnmeldung } from "../lib/anmelderunde";
   import { holeZustand } from "../lib/zustand.svelte";
   import { lesbar } from "../lib/notiztext";
@@ -136,6 +136,7 @@
       speichereFolien(daten)
         .then(() => {
           z.melde(`„${p?.name}“ ist gespeichert.`);
+          stosseLesenAn(bereich);
           gesichert(true);
         })
         .catch((f) => {
@@ -190,6 +191,7 @@
     const beiStart = startet ? -1 : starts;
     try {
       mass ??= await dc.foliengroesse(d);
+      await geheZurFolie(d);
       const neu = await dc.lage(d, { breite: rahmen!.clientWidth, hoehe: rahmen!.clientHeight }, mass);
       const wechsel = neu.folie !== lage.folie || neu.vorfuehrung !== lage.vorfuehrung;
       if (wechsel || JSON.stringify(neu.folienfeld) !== JSON.stringify(lage.folienfeld)) lage = neu;
@@ -203,6 +205,16 @@
     }
   }
   const takt = setInterval(frageLage, 600);
+
+  /** Von einem Artikel aus geöffnet (0.6.28): zur Folie, die auf ihn verweist, sobald sie da ist. */
+  let versuche = 0;
+  async function geheZurFolie(d: dc.DeckcraftApi) {
+    const ziel = zurFolie[kennung];
+    if (ziel === undefined) return void (versuche = 0);
+    if ((await dc.folien(d)).length > ziel) await d.execute("slide.go", { index: ziel });
+    else if (versuche++ < 50) return;
+    delete zurFolie[kennung];
+  }
 
   // ---------- Vorführen ----------
 
@@ -440,6 +452,7 @@
         if (!immer && gleich(s, vorher)) throw UNVERAENDERT;
         p = await aenderePraesentation(bereich, kennung, s.name, s.nur, s.verweise, gleich(s.freigabe, vorher.freigabe) ? null : s.freigabe);
         if (gilt()) praesentationsnamen[kennung] = p.name;
+        stosseLesenAn(bereich);
         return { vorher, nachher: standVon($state.snapshot(p) as Praesentationsansicht) };
       });
     try {

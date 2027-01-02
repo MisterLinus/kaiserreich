@@ -19,13 +19,37 @@ export const naechsteGroesse = (jetzt: number, richtung: -1 | 1) => (richtung < 
 /** Wie groß die kompakte Ansicht ist (0.6.11). Ohne eigene Angabe 75 %. */
 export const kompaktgrad = (a: { [weitere: string]: unknown }) => (typeof a.kompakt_grad === "number" && GROESSEN.includes(a.kompakt_grad) ? a.kompakt_grad : 75);
 
-/** Tiefenwald (0.6.23) steht als eigene Angabe neben „dunkel“. So startet auch
-    eine ältere App damit und zeigt „Dunkel“; einen neuen Wert bei `design`
-    könnte sie nicht lesen. */
-export const TIEFENWALD = "tiefenwald";
-export type Designwahl = Aussehen["design"] | typeof TIEFENWALD;
-export const designwahl = (a: Pick<Aussehen, "design" | "farbwelt">): Designwahl => (a.design === "dunkel" && a.farbwelt === TIEFENWALD ? TIEFENWALD : a.design);
-export const mitDesign = (wahl: Designwahl): Pick<Aussehen, "design" | "farbwelt"> => (wahl === TIEFENWALD ? { design: "dunkel", farbwelt: TIEFENWALD } : { design: wahl, farbwelt: undefined });
+/** Die Farbwelten. Seit dem Tiefenwald (0.6.23) steht jede als eigene Angabe
+    neben „dunkel“ oder „hell“. So startet auch eine ältere App damit und zeigt
+    dieses; einen neuen Wert bei `design` könnte sie nicht lesen. Ihre Farben
+    stehen in `design.css`, die Freigaben in `aussehensfreigaben.rs`. */
+export const FARBWELTEN = [
+  { wert: "tiefenwald", neben: "dunkel", anzeige: "Tiefenwald", erklaerung: "Dunkles Grün unter alten Bäumen" },
+  { wert: "sternenregen", neben: "dunkel", anzeige: "Sternenregen", erklaerung: "Dunkelblau unter Sternschnuppen" },
+  { wert: "valcon", neben: "dunkel", anzeige: "Valcon", erklaerung: "Schwarzer Fels mit Glut in den Rissen" },
+  { wert: "mylrie", neben: "dunkel", anzeige: "Mylrie", erklaerung: "Tiefes Türkis mit Licht im Wasser" },
+  { wert: "obsidian", neben: "hell", anzeige: "Weißer Obsidian", erklaerung: "Helles, kühles Glas" },
+  { wert: "akte", neben: "dunkel", anzeige: "Kaiserliche Akte", erklaerung: "Rotbraunes Leder und Messing" },
+  { wert: "purpursee", neben: "dunkel", anzeige: "Purpurne See", erklaerung: "Sturmnacht mit violetten Blitzen" },
+  { wert: "bibliothek", neben: "dunkel", anzeige: "Bibliothek des Historikers", erklaerung: "Schwarzes Holz und eine einzelne Kerze" },
+  { wert: "flammen", neben: "dunkel", anzeige: "Kaens Flammen", erklaerung: "Tiefes Rot, hellrote Flammen" },
+  { wert: "raben", neben: "dunkel", anzeige: "Rabenschwarz", erklaerung: "Schwarze Federn und Silber" },
+] as const;
+/** Ab Werk nur für die Spielleitung, als Design wie als Bogenstil (0.6.29). Dieselbe Liste steht in `aussehensfreigaben.rs`. */
+export const ERST_FREIGEBEN: readonly string[] = ["purpursee", "bibliothek", "flammen"];
+/** Gibt es nur mit dem Admin-Konto, auch nicht zum Freigeben (0.6.29). */
+export const RABEN = "raben";
+export type Farbwelt = (typeof FARBWELTEN)[number]["wert"];
+export type Designwahl = Aussehen["design"] | Farbwelt;
+export const farbwelt = (wahl: unknown) => FARBWELTEN.find((f) => f.wert === wahl);
+export const designwahl = (a: Pick<Aussehen, "design" | "farbwelt">): Designwahl => {
+  const f = farbwelt(a.farbwelt);
+  return f && f.neben === a.design ? f.wert : a.design;
+};
+export const mitDesign = (wahl: Designwahl): Pick<Aussehen, "design" | "farbwelt"> => {
+  const f = farbwelt(wahl);
+  return f ? { design: f.neben, farbwelt: f.wert } : { design: wahl as Aussehen["design"], farbwelt: undefined };
+};
 
 let probe: Designwahl | null = null;
 /** Ein Design nur zur Probe (0.6.27): Es liegt über dem gespeicherten, was auch
@@ -83,10 +107,10 @@ export function wendeAussehenAn(
   meldeSchriftAn(wurzel, schriftUrl);
   setze(wurzel, "--schrift-eigen", schriftUrl ? `"${EIGENE_SCHRIFT}", ` : null);
 
-  // Der Tiefenwald bringt seine Farben mit. Die Fensterfarbe bleibt gemerkt.
-  const wald = designwahl(aussehen) === TIEFENWALD;
-  schalte("farbwelt", wald ? TIEFENWALD : null);
-  const fensterfarbe = wald ? null : aussehen.fensterfarbe;
+  // Eine Farbwelt bringt ihre Farben mit. Die Fensterfarbe bleibt gemerkt.
+  const welt = farbwelt(designwahl(aussehen))?.wert ?? null;
+  schalte("farbwelt", welt);
+  const fensterfarbe = welt ? null : aussehen.fensterfarbe;
   setze(wurzel, "--fensterfarbe", fensterfarbe ?? null);
   schalte("fensterfarbe", fensterfarbe ? "" : null);
   setze(wurzel, "--schriftgrad", String(Math.min(200, Math.max(50, aussehen.schriftgrad)) / 100));

@@ -1074,6 +1074,24 @@ fn urspruenglich(teil: &str) -> String {
     teil.replace("%23", "#").replace("%3D", "=").replace("%2F", "/").replace("%25", "%")
 }
 
+/// Zu welchem Eintrag eines Buchs eine Stelle gehört und welche Angabe sie
+/// meint; ohne Angabe ist es der Eintrag selbst mit seinem Titel (0.6.28).
+pub fn buchstelle(ort: &str) -> Option<(String, Option<String>)> {
+    let mut teile = ort.strip_prefix("bucheintraege/=")?.split('/');
+    let eintrag = urspruenglich(teile.next()?);
+    match (teile.next(), teile.next(), teile.next()) {
+        (None, ..) => Some((eintrag, None)),
+        (Some("felder"), Some(f), None) => Some((eintrag, Some(urspruenglich(f.strip_prefix('=')?)))),
+        _ => None,
+    }
+}
+
+/// Die Stelle dazu, Gegenstück zu [`buchstelle`].
+pub fn als_buchstelle(eintrag: &str, feld: Option<&str>) -> String {
+    let e = format!("bucheintraege/={}", sicher(eintrag));
+    feld.map_or(e.clone(), |f| format!("{e}/felder/={}", sicher(f)))
+}
+
 fn zeilen(wert: &Value) -> Option<Vec<(&str, &Map<String, Value>)>> {
     let liste = wert.as_array().filter(|l| !l.is_empty())?;
     liste.iter().map(|z| Some((z.get("id")?.as_str()?, z.as_object()?))).collect()
@@ -1407,6 +1425,24 @@ pub(crate) fn vereine<T: Vereinbar>(a: &T, b: &T) -> Ergebnis<T> {
         let v = Vermerk { nie, ..mit_vorgaengern(neuere.1.clone(), aeltere.1) };
         if v != keiner {
             buch.insert(ort.to_string(), Vermerk { weg: neuere.0.is_none(), ..v });
+        }
+    }
+    // Ein Eintrag in einem Buch, hier gelöscht und dort zugleich geändert,
+    // bleibt ganz: nicht nur die geänderte Angabe, auch Tag und Text (0.6.28).
+    let eintrag_von = |ort: &str| ort.strip_prefix("bucheintraege/=").map(|r| format!("bucheintraege/={}", r.split('/').next().unwrap_or_default()));
+    for eintrag in stellen.keys().filter_map(|o| eintrag_von(o)).collect::<BTreeSet<_>>() {
+        let (voll, buch_voll) = match (sa.contains_key(&eintrag), sb.contains_key(&eintrag)) {
+            (true, false) => (&sa, buch_a),
+            (false, true) => (&sb, buch_b),
+            _ => continue,
+        };
+        let innen = format!("{eintrag}/");
+        for (ort, w) in voll.range(innen.clone()..).take_while(|(o, _)| o.starts_with(&innen)).filter(|(o, _)| !o.ends_with("/#")) {
+            if !stellen.contains_key(ort) {
+                stellen.insert(ort.clone(), w.clone());
+                let geloescht = buch.get(ort).cloned().unwrap_or_default();
+                buch.insert(ort.clone(), Vermerk { weg: false, ..mit_vorgaengern(buch_voll.get(ort).cloned().unwrap_or_default(), &geloescht) });
+            }
         }
     }
     // Lebt eine innere Zeile weiter, braucht sie ihre äußere.

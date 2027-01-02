@@ -158,6 +158,36 @@ fn verwiesener_artikel(ziel: &str) -> Option<String> {
     Some(kennung.to_string())
 }
 
+/// Auf welche Artikel eine Folie verlinkt.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Folienlinks {
+    pub ausgeblendet: bool,
+    pub artikel: BTreeSet<String>,
+}
+
+/// Die Links aller Folien in ihrer Reihenfolge. Bilder und Videos der Datei
+/// packt sie dafür nicht aus.
+pub fn folienlinks(daten: &[u8]) -> Ergebnis<Vec<Folienlinks>> {
+    let mut archiv = ZipArchive::new(Cursor::new(daten)).map_err(|_| kaputt())?;
+    let mut text = |name: &str| -> Option<String> {
+        let mut b = Vec::new();
+        archiv.by_name(name).ok()?.read_to_end(&mut b).ok()?;
+        Some(String::from_utf8_lossy(&b).into_owned())
+    };
+    let praes = text(PRAESENTATION).ok_or_else(kaputt)?;
+    let rels = text(&beziehungen_von(PRAESENTATION)).ok_or_else(kaputt)?;
+    let ziele: BTreeMap<String, String> = elemente(&rels, "Relationship").into_iter().filter_map(|(s, e)| Some((attribut(&rels[s..e], "Id")?, loese("ppt", &attribut(&rels[s..e], "Target")?)))).collect();
+    let folien = elemente(&praes, "p:sldId").into_iter().map(|(s, e)| {
+        let teil = attribut(&praes[s..e], "r:id").and_then(|id| ziele.get(&id)).cloned().unwrap_or_default();
+        let links = text(&beziehungen_von(&teil)).unwrap_or_default();
+        Folienlinks {
+            ausgeblendet: text(&teil).is_some_and(|f| ausgeblendet(&f)),
+            artikel: elemente(&links, "Relationship").into_iter().filter_map(|(s, e)| verwiesener_artikel(&attribut(&links[s..e], "Target")?)).collect(),
+        }
+    });
+    Ok(folien.collect())
+}
+
 /// Macht aus einer PowerPoint-Datei die Kopie für einen Spieler.
 /// `sichtbar` sagt, ob er einen Artikel (Kennung) sehen darf.
 pub fn pptx_fuer_spieler(daten: &[u8], sichtbar: &dyn Fn(&str) -> bool) -> Ergebnis<Spielerkopie> {

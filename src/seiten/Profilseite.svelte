@@ -19,6 +19,7 @@
   import { fehlertext, ladeVerborgen, setzeProfil, type Bildmitte, type Profilkampagne } from "../lib/kern";
   import { alsAngabe, bildkennung } from "../lib/profilbild";
   import { nachSets } from "../lib/profilfreigaben";
+  import { sucheFiguren, type Figurtreffer } from "../lib/figurensuche";
   import { seitenblick } from "../lib/seitenblick.svelte";
   import { friedhofseite, SPIELER } from "../lib/seiten";
   import { alsBloecke, BESONDERS, besondersName, bloeckeVon, LAENGSTE_KATEGORIE, LEITUNG, spielerwelt as welt } from "../lib/spielerwelt.svelte";
@@ -109,7 +110,7 @@
   }
   const schalte = (id: string) => setze({ bloecke: alsBloecke(bloecke.map((x) => (x.id === id ? { ...x, aus: !x.aus } : x))) });
   /** Alle, die er auswählen kann: Lebende, und Gefallene unter ihrem Bogen oder ihrer Akte. */
-  const figuren = $derived(leitung ? (bogenliste.karten ?? []).filter((k) => k.besitzer === LEITUNG && k.art === "charakter" && !k.problem).map((k) => ({ wert: k.id, anzeige: k.name || "Ohne Namen" })) : [
+  const figuren = $derived(leitung ? [] : [
     ...(s?.lebende ?? []).map((l) => ({ wert: l.person.bogen, anzeige: l.person.name })),
     ...(s?.graeber ?? []).map((g) => ({ wert: g.bogen || g.id, anzeige: `${g.name} †` })),
   ]);
@@ -117,17 +118,19 @@
 
   // Drei feste Plätze, solange das Fenster offen ist (0.6.27). `p.besondere`
   // kennt nur die belegten: Wer Platz 1 leer ließ, verlor sonst Platz 2.
-  type Platz = { art: string; wer: string; titel: string };
+  type Platz = { art: string; wer: string; titel: string; /** Nur bei der Spielleitung: wie er heißt. */ name?: string };
   let gespeichert = $state.raw<Platz[]>([]);
   let entwurf = $state.raw<Platz[]>([]);
   function richteEin() {
-    gespeichert = [0, 1, 2].map((i) => ({ art: p?.besondere[i]?.art ?? "", wer: p?.besondere[i]?.person.bogen ?? "", titel: p?.besondere[i]?.titel ?? "" }));
+    gespeichert = [0, 1, 2].map((i) => ({ art: p?.besondere[i]?.art ?? "", wer: p?.besondere[i]?.person.bogen ?? "", titel: p?.besondere[i]?.titel ?? "", name: p?.besondere[i]?.person.name }));
     entwurf = gespeichert;
     fehler = null;
     richtet = true;
   }
+  /** Was die Spielleitung seit dem Öffnen gewählt hat, auch an einem noch halben Platz (0.6.29). */
+  let gesucht = $state.raw<Record<string, Figurtreffer>>({});
   const mit = (l: Platz[], i: number, x: Platz) => l.map((y, j) => (j === i ? x : y));
-  async function waehle(i: number, neu: Partial<Platz>) {
+  async function waehle(i: number, neu: Partial<Platz>, t?: Figurtreffer) {
     const x = { ...entwurf[i], ...neu };
     x.titel = x.titel.trim();
     entwurf = mit(entwurf, i, x);
@@ -139,25 +142,26 @@
       const angaben = () => Object.fromEntries(liste().flatMap((y, j) => [[`besonders${j + 1}`, y.art], [`besonderer${j + 1}`, y.wer], [`besondername${j + 1}`, y.art === "eigen" ? y.titel : ""]]));
       if (!(await setze(angaben, "titel" in neu && !("art" in neu), () => (gespeichert = liste())))) entwurf = mit(entwurf, i, gespeichert[i]);
     };
+    if (t) gesucht = { ...gesucht, [t.kennung]: t };
     if (!leitung || !x.wer || x.wer === gespeichert[i].wer) return void (await speichere());
-    const karte = bogenliste.karten?.find((k) => k.id === x.wer);
-    const name = `„${karte?.name || "Ohne Namen"}“`;
-    await frageVorher(karte?.artikel ?? "", (wem) => (wem ? `${name} ist für manche noch geheim: ${wem} ${wem.includes(",") ? "sehen" : "sieht"} den Artikel dazu nicht. Name und Bild der Figur sehen danach trotzdem alle Spieler.` : `Zu ${name} gibt es keinen Artikel, deshalb kann die App nicht prüfen, ob die Figur geheim ist. Name und Bild sehen danach alle Spieler.`), speichere, () => (entwurf = mit(entwurf, i, gespeichert[i])), true);
+    const wahl = gesucht[x.wer];
+    const name = `„${x.name || "Ohne Namen"}“`;
+    await frageVorher(wahl?.ziel ?? "", (wem) => (wem ? `${name} ist für manche noch geheim: ${wem} ${wem.includes(",") ? "sehen" : "sieht"} den Artikel dazu nicht. Name und Bild der Figur sehen danach trotzdem alle Spieler.` : `Zu ${name} gibt es keinen Artikel, deshalb kann die App nicht prüfen, ob die Figur geheim ist. Name und Bild sehen danach alle Spieler.`), speichere, () => (entwurf = mit(entwurf, i, gespeichert[i])), !!wahl?.ungewiss, "Trotzdem zeigen");
   }
 
   /** Vor dem Speichern nennt die App, was Spieler noch nicht kennen (0.6.27). */
-  let warnung = $state.raw<{ text: string; tu: () => unknown; lass?: () => void } | null>(null);
+  let warnung = $state.raw<{ text: string; tu: () => unknown; lass?: () => void; ja: string } | null>(null);
   function antworte(ja: boolean) {
     const w = warnung;
     warnung = null;
     if (ja) void w?.tu();
     else w?.lass?.();
   }
-  async function frageVorher(artikel: string, satz: (wem: string) => string, tu: () => unknown, lass?: () => void, auchOhne = false) {
+  async function frageVorher(artikel: string, satz: (wem: string) => string, tu: () => unknown, lass?: () => void, auchOhne = false, ja = "Trotzdem nehmen") {
     fehler = null;
     try {
       const wem = artikel ? ((await ladeVerborgen(artikel)) ?? []).join(", ") : "";
-      if (wem || (!artikel && auchOhne)) warnung = { text: satz(wem), tu, lass };
+      if (wem || (!artikel && auchOhne)) warnung = { text: satz(wem), tu, lass, ja };
       else await tu();
     } catch (e) {
       lass?.();
@@ -267,7 +271,7 @@
         {#if ganz === "notiz"}<p class="notiz">{p.notiz}</p>{:else}
           <ul class="kampagnen">
             {#each s.kampagnen ?? [] as k, i (i)}
-              <li><strong>{k.name || "Ohne Namen"}</strong>{#if zeitraum(k)} <span class="leise">{zeitraum(k)}</span>{/if}{#if k.charaktere.length}<br />als {k.charaktere.join(", ")}{/if}</li>
+              <li><strong>{k.name || "Ohne Namen"}</strong>{#if zeitraum(k)}{" "}<span class="leise">{zeitraum(k)}</span>{/if}{#if k.charaktere.length}<br />als {k.charaktere.join(", ")}{/if}</li>
             {/each}
           </ul>
         {/if}
@@ -330,11 +334,16 @@
         {/if}
         <Schreibfeld einzeilig beschriftung={leitung ? "Steht unter deinem Namen" : "Zitat von ihm"} text={p.zitat} onfertig={(t: string) => setze({ zitat: t.trim() }, true)} />
         <h2>Besondere Charaktere</h2>
-        <p class="leise">Such dir bis zu drei aus. Gezeigt wird nur das Bild mit dem Namen.</p>
+        <p class="leise">Such dir bis zu drei aus. Gezeigt wird nur das Bild mit dem Namen.{leitung ? " Zur Wahl stehen alle Figuren aus dem Wiki und alle Bögen, auch geheime." : ""}</p>
         {#each [0, 1, 2] as i (i)}
           <div class="paar">
-            <Auswahl beschriftung={`Platz ${i + 1}`} bind:wert={() => entwurf[i].art, (v) => void waehle(i, v ? { art: v } : { art: "", wer: "", titel: "" })} moeglichkeiten={[{ wert: "", anzeige: "Leer" }, ...BESONDERS.map(([wert, anzeige]) => ({ wert, anzeige }))]} />
-            {#if entwurf[i].art}<Auswahl beschriftung="Charakter" bind:wert={() => entwurf[i].wer, (v) => void waehle(i, { wer: v })} moeglichkeiten={[{ wert: "", anzeige: "Bitte wählen" }, ...figuren]} />{/if}
+            <Auswahl beschriftung={`Platz ${i + 1}`} bind:wert={() => entwurf[i].art, (v) => void waehle(i, v ? { art: v } : { art: "", wer: "", titel: "", name: "" })} moeglichkeiten={[{ wert: "", anzeige: "Leer" }, ...BESONDERS.map(([wert, anzeige]) => ({ wert, anzeige }))]} />
+            {#if entwurf[i].art && leitung}
+              <div class="figurwahl">
+                {#if entwurf[i].wer}<p class="zeile"><strong>{entwurf[i].name || "Ohne Namen"}</strong></p>{/if}
+                <Artikelwahl {bereich} beschriftung={`Charakter für Platz ${i + 1}`} platzhalter={entwurf[i].wer ? "Anderen Charakter suchen …" : "Charakter suchen …"} suche={(t) => sucheFiguren(t, bereich, bogenliste.karten ?? [], welt.stand?.spieler ?? [], LEITUNG)} onwahl={(a) => void waehle(i, { wer: a.kennung, name: a.titel }, a as Figurtreffer)} />
+              </div>
+            {:else if entwurf[i].art}<Auswahl beschriftung="Charakter" bind:wert={() => entwurf[i].wer, (v) => void waehle(i, { wer: v })} moeglichkeiten={[{ wert: "", anzeige: "Bitte wählen" }, ...figuren]} />{/if}
             {#if entwurf[i].art === "eigen"}
               <label class="kategorie">Name der Kategorie
                 <input type="text" maxlength={LAENGSTE_KATEGORIE} value={entwurf[i].titel} disabled={laeuft} placeholder="Zum Beispiel: Größter Verräter" onchange={(e) => waehle(i, { titel: e.currentTarget.value })} />
@@ -370,7 +379,7 @@
     {#if warnung}
       <Fenster titel="Das kennen noch nicht alle" onschliessen={() => antworte(false)}>
         <p>{warnung.text}</p>
-        {#snippet fuss()}<Knopf onclick={() => antworte(false)}>Nicht nehmen</Knopf><Knopf art="gefahr" onclick={() => antworte(true)}>Trotzdem nehmen</Knopf>{/snippet}
+        {#snippet fuss()}<Knopf onclick={() => antworte(false)}>Nicht nehmen</Knopf><Knopf art="gefahr" onclick={() => antworte(true)}>{warnung?.ja}</Knopf>{/snippet}
       </Fenster>
     {/if}
 {/if}
@@ -493,7 +502,7 @@
     gap: clamp(0.9rem, 2.4cqw, 2.5rem);
   }
   .figuren.ohnepins {
-    --q: min(27.5rem, 48vh);
+    --q: min(25rem, 40vh);
   }
   .karte {
     display: grid;
@@ -663,6 +672,9 @@
     }
   }
   .knoepfe,
+  .figurwahl {
+    flex: 1 1 14rem;
+  }
   .paar,
   .bilder,
   .zeile {

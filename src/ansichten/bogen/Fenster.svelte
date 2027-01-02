@@ -51,6 +51,9 @@
     width: min(100rem, 100%);
     height: 100%;
   }
+  .ganz .inhalt {
+    flex: 1;
+  }
   .fest {
     height: min(100%, 60rem);
   }

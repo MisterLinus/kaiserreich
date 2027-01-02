@@ -220,6 +220,8 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
     let gs = Geraeteschluessel::aus(&l.haupt);
     let b = bearer(&l.zugang);
     let mut aus = Abgleich::default();
+    // Warum zuletzt neu geplant wurde. Ein anderes Gerät nur, wenn der Server es sagt.
+    let mut anderes_geraet = false;
     'runde: for _ in 0..4 {
         #[derive(Deserialize)]
         struct Fernbund {
@@ -235,7 +237,10 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         };
         let plan = match l.daten.plane_geraeteabgleich(&gs, f.version, &fern_bund, &l.wache) {
             // Beim Planen wurde ein Arbeitsbereich umbenannt oder gelöscht.
-            Err(Fehler::TeilGeaendert(_)) => continue,
+            Err(Fehler::TeilGeaendert(_)) => {
+                anderes_geraet = false;
+                continue;
+            }
             r => r?,
         };
         aus.zu_gross = plan.zu_gross.clone();
@@ -263,6 +268,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         aus.angewandt.nimm_dazu(ergebnis);
         if neu_planen {
             // Hier steht jetzt eine Fassung, die der Plan nicht kennt.
+            anderes_geraet = false;
             continue;
         }
 
@@ -278,7 +284,10 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
             }
             let inhalt = match l.daten.geraeteteil(&gs, rel, e) {
                 // Gerade erst geändert: mit der neuen Fassung noch einmal planen.
-                Err(Fehler::TeilGeaendert(_)) => continue 'runde,
+                Err(Fehler::TeilGeaendert(_)) => {
+                    anderes_geraet = false;
+                    continue 'runde;
+                }
                 r => r?,
             };
             aus.bytes += inhalt.len() as u64;
@@ -294,6 +303,7 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         let (s, t) = l.netz(move |f, _| f.rufe_roh("PUT", "/admin/geraete/bund", b2, Some(koerper)))?;
         if s == 409 {
             // Ein anderes Gerät war schneller, oder ein Teil fehlt: neu planen.
+            anderes_geraet = serde_json::from_str::<Value>(&t).is_ok_and(|v| v["art"] == "konflikt");
             continue;
         }
         let neu: Value = antwort(s, &t)?;
@@ -302,7 +312,8 @@ pub(crate) fn gleiche_ab_mit(l: &Lage, jetzt: u64, schritt: &mut dyn FnMut(usize
         aus.kasten = sende_kasten(l)?;
         return Ok(aus);
     }
-    Err(Fehler::Dienst { grund: "Ein anderes Gerät gleicht gerade ab. Gleich noch einmal.".into() })
+    let grund = if anderes_geraet { "Ein anderes Gerät gleicht gerade ab. Gleich noch einmal." } else { "Währenddessen hat sich hier noch etwas geändert. Gleiche gleich noch einmal ab." };
+    Err(Fehler::Dienst { grund: grund.into() })
 }
 
 /// Erneuert den Kasten auf dem Server, falls nötig.

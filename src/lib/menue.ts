@@ -6,7 +6,7 @@
 export type Rolle = "spielleitung" | "spieler";
 
 export interface Menuepunkt {
-  id: "weiter" | "wiki" | "penpaper" | "leseecke" | "spiele" | "novel" | "charakter" | "chat" | "einstellungen" | "schliessen";
+  id: "weiter" | "wiki" | "penpaper" | "leseecke" | "spiele" | "novel" | "charakter" | "chat" | "einstellungen" | "patchnotes" | "schliessen";
   name: string;
   fuer: Rolle[];
   /** Falsch, solange es den Bereich dahinter noch nicht gibt. */
@@ -27,6 +27,7 @@ export const MENUEPUNKTE: Menuepunkt[] = [
   { id: "charakter", name: "Eigener Charakter", fuer: ["spieler"], vorhanden: false },
   { id: "chat", name: "Chat", fuer: ["spieler"], vorhanden: false },
   { id: "einstellungen", name: "Einstellungen", fuer: ALLE, vorhanden: true },
+  { id: "patchnotes", name: "Patch-Notes", fuer: ALLE, vorhanden: true },
   { id: "schliessen", name: "App schließen", fuer: ALLE, vorhanden: true },
 ];
 

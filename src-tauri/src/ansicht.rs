@@ -85,7 +85,7 @@ pub(crate) fn schatten(zustand: &Zustand) -> Result<Option<(Datenordner, Kennung
     let ziel = Datenordner::neu(&neu.wurzel);
     let sieht = |a: &str| crate::bogenreisen::sieht(zustand, &wer, a);
     let todestag = |a: &str| crate::bogenreisen::todestag(zustand, &wer, a);
-    bogenreise::baue_ansicht(&zustand.datenordner()?, konto, &sieht, &todestag, &ziel)?;
+    bogenreise::baue_ansicht(&zustand.datenordner()?, konto, &sieht, &todestag, &|a| crate::bogenreisen::figur(zustand, a), &ziel)?;
     *da = Some(neu);
     Ok(Some((ziel, konto.clone())))
 }

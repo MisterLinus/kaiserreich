@@ -24,7 +24,9 @@
   let laeuft = $state(false);
   ladeAkten().then((w) => (da = w), (e) => (fehler = fehlertext(e)));
   const konten = $derived((welt.stand?.spieler ?? []).filter((s) => !s.ohne_konto).map((s) => ({ id: s.konto, name: s.name })));
-  const leute = $derived([...konten.map((k) => ({ ...k, konto: true })), ...(da?.spieler ?? []).filter((s) => s.name && !konten.some((k) => k.id === s.id)).map((s) => ({ id: s.id, name: s.name!, konto: false }))]);
+  /** Kam auf einem anderen PC noch eine Akte dazu, als ihr Spieler hier schon gelöscht war, bleibt sie erreichbar. */
+  const verwaist = $derived(welt.stand ? [...new Set((da?.akten ?? []).map((a) => a.spieler))].filter((id) => !konten.some((k) => k.id === id) && !(da?.spieler ?? []).some((s) => s.id === id && s.name)) : []);
+  const leute = $derived([...konten.map((k) => ({ ...k, konto: true })), ...(da?.spieler ?? []).filter((s) => s.name && !konten.some((k) => k.id === s.id)).map((s) => ({ id: s.id, name: s.name!, konto: false })), ...verwaist.map((id) => ({ id, name: "Unbekannter Spieler", konto: false }))]);
   const bereich = $derived(z.bereiche?.find((b) => b.art === "welt" && b.id)?.id ?? "");
   let wer = $state("");
   const person = $derived(leute.find((l) => l.id === wer) ?? leute[0]);
@@ -62,6 +64,17 @@
     void welt.lade();
   }
   let fragt = $state<string | null>(null);
+
+  /** Nur ohne Konto und ohne Akten (0.6.28). */
+  const loeschbar = $derived(!!welt.stand && !!person && !person.konto && !!da?.spieler?.some((s) => s.id === person.id));
+  let fragtSpieler = $state(false);
+  async function loescheSpieler() {
+    const { id, name } = person!;
+    fragtSpieler = false;
+    if (!(await aendere((w) => ({ ...w, spieler: (w.spieler ?? []).filter((s) => s.id !== id) }), `„${name}“ gelöscht.`))) return;
+    [wer, offen] = ["", null];
+    void welt.lade();
+  }
 
   // ---------- Liste einlesen ----------
   let liste = $state<Zuordnung | null>(null);
@@ -116,7 +129,14 @@
       <div class="knoepfe"><Knopf art="haupt" disabled={laeuft || !!fehlt.length} onclick={nimmListe}>Übernehmen</Knopf><Knopf onclick={() => (liste = null)}>Verwerfen</Knopf></div>
     </section>
   {:else if da && person}
-    <Auswahl beschriftung="Spieler" bind:wert={() => person?.id ?? "", (v) => ((wer = v), (offen = null))} moeglichkeiten={leute.map((l) => ({ wert: l.id, anzeige: l.konto ? l.name : `${l.name} (ohne Konto, nur für dich)` }))} />
+    <Auswahl beschriftung="Spieler" bind:wert={() => person?.id ?? "", (v) => ((wer = v), (offen = null), (fragtSpieler = false))} moeglichkeiten={leute.map((l) => ({ wert: l.id, anzeige: l.konto ? l.name : `${l.name} (ohne Konto, nur für dich)` }))} />
+    {#if loeschbar}
+      <div class="knoepfe">
+        {#if akten.length}<Knopf art="still" disabled>Spieler löschen …</Knopf><span class="leise">Geht erst, wenn keine Akte mehr an {person.name} hängt. Noch {akten.length === 1 ? "ist es eine" : `sind es ${akten.length}`}: Ordne sie jemand anderem zu oder lösche sie.</span>
+        {:else if fragtSpieler}<span>„{person.name}“ löschen? Der Name verschwindet überall, auch auf deinen anderen PCs.</span><Knopf art="gefahr" disabled={laeuft} onclick={loescheSpieler}>Löschen</Knopf><Knopf onclick={() => (fragtSpieler = false)}>Behalten</Knopf>
+        {:else}<Knopf art="still" disabled={laeuft} onclick={() => (fragtSpieler = true)}>Spieler löschen …</Knopf>{/if}
+      </div>
+    {/if}
     <section aria-label="Akten">
       <header><h2>{akten.length === 1 ? "Eine Akte" : `${akten.length} Akten`}</h2><Knopf disabled={laeuft} onclick={lege}>Neue Akte</Knopf></header>
       {#each akten as a (a.id)}

@@ -1,6 +1,7 @@
 // Gemeinsamer Stand eines Fensters: was der Kern gemeldet hat und was alle
 // Seiten und Leisten davon brauchen. App.svelte legt ihn an; alle anderen
 // holen ihn sich mit holeZustand().
+import type { Tabzug } from "./tabzug";
 import { liegengeblieben } from "./schreibstand.svelte";
 import { getContext, setContext } from "svelte";
 import { bewegungVon, kompaktgrad, naechsteGroesse, wendeAussehenAn } from "../design/aussehen";
@@ -260,7 +261,7 @@ export class Zustand {
   suchumfang = $state<Suchumfang>("titel_und_text");
   kuerzel = $state<Tastenkuerzel>({});
   /** Wohin ein gezogener Tab gerade fallen würde. */
-  tabzug = $state<{ bereich: number; stelle: number } | null>(null);
+  tabzug = $state<Tabzug | null>(null);
   /** Wahr, solange die Einstellungen auf einen Tastendruck warten. */
   nimmtTasteAuf = $state(false);
 

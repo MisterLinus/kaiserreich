@@ -6,17 +6,24 @@
   import schild from "./bogen/schild.webp";
   import holz from "./wiki/bilder/leiste-holz.webp";
   import pergament from "./wiki/bilder/pergament.jpg";
-  import waldleiste from "./wiki/bilder/wald-leiste.webp";
-  import waldgrund from "./wiki/bilder/wald-grund.webp";
   import hellleiste from "./wiki/bilder/leiste-pergament.webp";
   let { art, name }: { art: "design" | "bogenstil"; name: string } = $props();
-  const stile = import.meta.glob<string>("./bogen/stile/*-{grund,grund-dunkel,marke,schild}.webp", { eager: true, import: "default" });
+  const stile = import.meta.glob<string>("./bogen/stile/*-{grund,grund-dunkel,grund-hell,marke,schild}.webp", { eager: true, import: "default" });
+  const app = import.meta.glob<string>("./wiki/bilder/*-{grund,leiste}.webp", { eager: true, import: "default" });
+  // Wo ein Design keine eigene Seitenleiste hat, leiht es sich dasselbe Bild wie in `design.css`.
+  const welt = (k: string, leiste = app[`./wiki/bilder/${k}-leiste.webp`]): [string, string][] => [[app[`./wiki/bilder/${k}-grund.webp`], leiste]];
   const von = (teil: string) => stile[`./bogen/stile/${name}-${teil}.webp`];
   const DESIGN: Record<string, [grund: string, leiste: string][]> = {
     hell: [[pergament, hellleiste]],
     dunkel: [[holz, holz]],
     system: [[pergament, hellleiste], [holz, holz]],
-    tiefenwald: [[waldgrund, waldleiste]],
+    tiefenwald: welt("wald"),
+    sternenregen: welt("stern"),
+    valcon: welt("valcon", stile["./bogen/stile/glut-grund-dunkel.webp"]),
+    mylrie: welt("mylrie", stile["./bogen/stile/muschel-grund-dunkel.webp"]),
+    obsidian: welt("obsidian", stile["./bogen/stile/kristall-grund-hell.webp"]),
+    akte: welt("akte", leder),
+    ...Object.fromEntries(["purpursee", "bibliothek", "flammen", "raben"].map((k) => [k, welt(k)])),
   };
   const grund = $derived(name === "akte" ? leder : (von("grund-dunkel") ?? von("grund")));
   const marken = $derived(name === "akte" ? [plakette, schild] : [von("marke"), von("schild")]);

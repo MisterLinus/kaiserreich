@@ -339,6 +339,30 @@
   border-image: url("./wiki/bilder/kopfleiste.jpg") 44 52 fill / 12px 16px stretch;
   color: var(--text);
 }
+/* ---------- 3b2. Tagebuch (0.6.28) ---------- */
+/* Die Handschrift ist Caveat, die Lettern auf dem Einband sind Cinzel (beide
+   SIL Open Font License, liegen bei). Das Papier bleibt in jedem Design hell. */
+@font-face {
+  font-family: "Tagebuch Hand";
+  font-display: swap;
+  src: url("./wiki/schrift/caveat-latin-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tagebuch Lettern";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./wiki/schrift/cinzel-latin-600.woff2") format("woff2");
+}
+:root {
+  --tagebuch-papier: #efe2c4;
+  --tagebuch-tinte: #2a2340;
+  --tagebuch-datum: #7a3b2e;
+  --tagebuch-linie: #8a6b3a55;
+  --tagebuch-fund: #e7b84a88;
+  --tagebuch-falz: #3a220a80;
+  --tagebuch-leder: #5b3a22;
+  --tagebuch-praegung: #ecd3a4;
+}
 /* ---------- 3c. Titelschrift, Holztafeln, gemalte Seitenleiste (Phase 4, Schritt C) ---------- */
 /* Die Titelschrift aus Linus' DALL-E-Bögen: nur für den App-Namen, das
    Hauptmenü und Artikelüberschriften. Was ihr fehlt, kommt aus Alegreya. */
@@ -387,7 +411,7 @@
   border-style: solid;
   border-width: 0.7rem;
   border-image: url("./wiki/bilder/holztafel-klein.webp") 52 fill / 0.7rem stretch;
-  filter: drop-shadow(0 2px 3px #0006);
+  filter: var(--holzton, brightness(1)) drop-shadow(0 2px 3px #0006);
   transition: filter var(--tempo);
 }
 .holztafel.gross::after {
@@ -395,22 +419,22 @@
   border-image: url("./wiki/bilder/holztafel.webp") 82 107 fill / 1.15rem 1.5rem stretch;
 }
 .holztafel:hover:not(:disabled)::after {
-  filter: brightness(1.1) drop-shadow(0 0 5px var(--holz-schein));
+  filter: var(--holzton, brightness(1)) brightness(1.1) drop-shadow(0 0 5px var(--holz-schein));
 }
 /* Der wichtigste Knopf und ein eingeschalteter leuchten golden. */
 .holztafel.leuchtet::after,
 .holztafel[aria-pressed="true"]::after {
-  filter: drop-shadow(0 0 4px var(--holz-schein)) drop-shadow(0 0 10px color-mix(in oklab, var(--holz-schein) 60%, transparent));
+  filter: var(--holzton, brightness(1)) drop-shadow(0 0 4px var(--holz-schein)) drop-shadow(0 0 10px color-mix(in oklab, var(--holz-schein) 60%, transparent));
 }
 .holztafel.leuchtet:hover:not(:disabled)::after,
 .holztafel[aria-pressed="true"]:hover:not(:disabled)::after {
-  filter: brightness(1.1) drop-shadow(0 0 5px var(--holz-schein)) drop-shadow(0 0 14px var(--holz-schein));
+  filter: var(--holzton, brightness(1)) brightness(1.1) drop-shadow(0 0 5px var(--holz-schein)) drop-shadow(0 0 14px var(--holz-schein));
 }
 .holztafel:active:not(:disabled)::after {
-  filter: brightness(0.78);
+  filter: var(--holzton, brightness(1)) brightness(0.78);
 }
 .holztafel:disabled::after {
-  filter: grayscale(0.85) brightness(0.8);
+  filter: var(--holzton, brightness(1)) grayscale(0.85) brightness(0.8);
 }
 
 /* Die gemalte Seitenleiste: Holz bei Dunkel, Pergament bei Hell. In den
@@ -528,6 +552,290 @@
       var(--flaeche-0);
     background-blend-mode: normal, luminosity, normal;
   }
+}
+
+/* ---------- 3c2. Weitere Designs (0.6.29) ---------- */
+/* Jedes nennt nur seine Farben und Bilder (Linus, DALL-E), die Regeln darunter
+   gelten für alle. Anordnung und Schrift bleiben. Sie stehen vor dem
+   Gestaltungsmenü, damit dort eigene Schriftfarbe und Kontrast gewinnen.
+   Dass alles lesbar ist, prüft `tests/farbwelten.test.ts`. */
+/* Valcon */
+:root[data-farbwelt="valcon"] {
+  --welt-flaeche-0: oklch(0.165 0.009 45);
+  --welt-flaeche-1: oklch(0.205 0.011 42);
+  --welt-flaeche-2: oklch(0.25 0.014 40);
+  --welt-flaeche-3: oklch(0.31 0.018 38);
+  --welt-rand: oklch(0.42 0.03 42);
+  --welt-text: oklch(0.94 0.015 70);
+  --welt-text-leise: oklch(0.79 0.03 60);
+  --welt-akzent: oklch(0.74 0.16 52);
+  --welt-akzent-stark: oklch(0.82 0.14 60);
+  --welt-akzent-text: oklch(0.83 0.13 62);
+  --welt-auf-akzent: oklch(0.17 0.03 45);
+  --fensterfarbe: oklch(0.3 0.02 45);
+  --schatten-farbe: oklch(0.05 0.015 45 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --weltleiste: linear-gradient(oklch(0.13 0.01 40 / 0.35), oklch(0.13 0.01 40 / 0.35)), url("./bogen/stile/glut-grund-dunkel.webp") center top / cover no-repeat;
+  --weltgrund: url("./wiki/bilder/valcon-grund.webp");
+  --weltschleier: 30%;
+  --welttafel: url("./wiki/bilder/valcon-tafel.webp") 72 80 fill / 22px 25px / 5px stretch;
+  --welt-bogenlinie: oklch(0.66 0.13 50);
+  --welt-siegel: oklch(0.55 0.17 42);
+}
+/* Mylrie */
+:root[data-farbwelt="mylrie"] {
+  --welt-flaeche-0: oklch(0.185 0.036 196);
+  --welt-flaeche-1: oklch(0.23 0.041 195);
+  --welt-flaeche-2: oklch(0.28 0.046 194);
+  --welt-flaeche-3: oklch(0.34 0.052 193);
+  --welt-rand: oklch(0.46 0.055 192);
+  --welt-text: oklch(0.95 0.018 185);
+  --welt-text-leise: oklch(0.82 0.04 188);
+  --welt-akzent: oklch(0.79 0.095 36);
+  --welt-akzent-stark: oklch(0.87 0.075 38);
+  --welt-akzent-text: oklch(0.87 0.072 38);
+  --welt-auf-akzent: oklch(0.19 0.04 200);
+  --fensterfarbe: oklch(0.38 0.06 195);
+  --schatten-farbe: oklch(0.05 0.015 196 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --weltleiste: linear-gradient(oklch(0.15 0.035 200 / 0.55), oklch(0.15 0.035 200 / 0.55)), url("./bogen/stile/muschel-grund-dunkel.webp") center top / cover no-repeat;
+  --weltgrund: url("./wiki/bilder/mylrie-grund.webp");
+  --weltschleier: 35%;
+  --welttafel: url("./wiki/bilder/mylrie-tafel.webp") 72 72 fill / 24px 24px / 5px stretch;
+  --welt-bogenlinie: oklch(0.72 0.085 36);
+  --welt-siegel: oklch(0.58 0.13 30);
+}
+/* Weißer Obsidian */
+:root[data-farbwelt="obsidian"] {
+  --welt-flaeche-0: oklch(0.95 0.01 236);
+  --welt-flaeche-1: oklch(0.98 0.006 236);
+  --welt-flaeche-2: oklch(0.915 0.015 240);
+  --welt-flaeche-3: oklch(0.87 0.022 245);
+  --welt-rand: oklch(0.73 0.03 250);
+  --welt-text: oklch(0.24 0.035 262);
+  --welt-text-leise: oklch(0.42 0.04 258);
+  --welt-akzent: oklch(0.47 0.1 258);
+  --welt-akzent-stark: oklch(0.39 0.1 260);
+  --welt-akzent-text: oklch(0.42 0.105 260);
+  --welt-auf-akzent: oklch(0.99 0.004 250);
+  --fensterfarbe: oklch(0.75 0.04 245);
+  --schatten-farbe: oklch(0.3 0.04 255 / 0.18);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --weltleiste: linear-gradient(oklch(0.97 0.008 240 / 0.45), oklch(0.97 0.008 240 / 0.45)), url("./bogen/stile/kristall-grund-hell.webp") center top / cover no-repeat;
+  --weltgrund: url("./wiki/bilder/obsidian-grund.webp");
+  --weltschleier: 25%;
+  --welttafel: url("./wiki/bilder/obsidian-tafel.webp") 72 78 fill / 22px 24px / 5px stretch;
+  --welt-bogenlinie: oklch(0.55 0.06 255);
+  --welt-siegel: oklch(0.5 0.11 258);
+  --gefahr: oklch(0.46 0.17 27);
+  --warnung: oklch(0.45 0.1 65);
+}
+/* Kaiserliche Akte */
+:root[data-farbwelt="akte"] {
+  --welt-flaeche-0: oklch(0.19 0.052 27);
+  --welt-flaeche-1: oklch(0.23 0.058 27);
+  --welt-flaeche-2: oklch(0.275 0.063 28);
+  --welt-flaeche-3: oklch(0.335 0.066 30);
+  --welt-rand: oklch(0.47 0.06 48);
+  --welt-text: oklch(0.94 0.022 82);
+  --welt-text-leise: oklch(0.81 0.04 74);
+  --welt-akzent: oklch(0.77 0.105 82);
+  --welt-akzent-stark: oklch(0.85 0.1 86);
+  --welt-akzent-text: oklch(0.86 0.095 86);
+  --welt-auf-akzent: oklch(0.2 0.04 45);
+  --fensterfarbe: oklch(0.35 0.08 28);
+  --schatten-farbe: oklch(0.05 0.015 27 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --weltleiste: linear-gradient(oklch(0.16 0.045 26 / 0.4), oklch(0.16 0.045 26 / 0.4)), url("./bogen/leder.webp") center top / cover no-repeat;
+  --weltgrund: url("./wiki/bilder/akte-grund.webp");
+  --weltschleier: 30%;
+  --welttafel: url("./wiki/bilder/akte-tafel.webp") 64 64 fill / 22px 22px / 5px stretch;
+  --welt-bogenlinie: oklch(0.66 0.09 80);
+  --welt-siegel: oklch(0.48 0.15 25);
+}
+/* Purpurne See */
+:root[data-farbwelt="purpursee"] {
+  --welt-flaeche-0: oklch(0.155 0.036 304);
+  --welt-flaeche-1: oklch(0.2 0.046 304);
+  --welt-flaeche-2: oklch(0.25 0.055 303);
+  --welt-flaeche-3: oklch(0.315 0.065 303);
+  --welt-rand: oklch(0.44 0.07 303);
+  --welt-text: oklch(0.95 0.014 305);
+  --welt-text-leise: oklch(0.81 0.04 304);
+  --welt-akzent: oklch(0.74 0.14 305);
+  --welt-akzent-stark: oklch(0.83 0.11 306);
+  --welt-akzent-text: oklch(0.85 0.095 307);
+  --welt-auf-akzent: oklch(0.16 0.045 302);
+  --fensterfarbe: oklch(0.34 0.08 303);
+  --schatten-farbe: oklch(0.05 0.015 304 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --leistenbild: url("./wiki/bilder/purpursee-leiste.webp");
+  --weltleiste: linear-gradient(oklch(0.12 0.035 300 / 0.55), oklch(0.12 0.035 300 / 0.55)), var(--leistenbild) center / 100% 100% no-repeat;
+  --weltgrund: url("./wiki/bilder/purpursee-grund.webp");
+  --weltschleier: 30%;
+  --welttafel: url("./wiki/bilder/purpursee-tafel.webp") 86 96 fill / 27px 30px / 5px stretch;
+  --welt-bogenlinie: oklch(0.66 0.1 305);
+  --welt-siegel: oklch(0.5 0.15 305);
+}
+/* Bibliothek des Historikers */
+:root[data-farbwelt="bibliothek"] {
+  --welt-flaeche-0: oklch(0.17 0.009 55);
+  --welt-flaeche-1: oklch(0.21 0.011 54);
+  --welt-flaeche-2: oklch(0.255 0.014 54);
+  --welt-flaeche-3: oklch(0.315 0.018 54);
+  --welt-rand: oklch(0.43 0.022 55);
+  --welt-text: oklch(0.93 0.014 72);
+  --welt-text-leise: oklch(0.78 0.022 66);
+  --welt-akzent: oklch(0.77 0.05 58);
+  --welt-akzent-stark: oklch(0.87 0.04 64);
+  --welt-akzent-text: oklch(0.86 0.045 62);
+  --welt-auf-akzent: oklch(0.17 0.015 50);
+  --fensterfarbe: oklch(0.3 0.02 55);
+  --schatten-farbe: oklch(0.05 0.015 55 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --leistenbild: url("./wiki/bilder/bibliothek-leiste.webp");
+  --weltleiste: linear-gradient(oklch(0.12 0.01 40 / 0.35), oklch(0.12 0.01 40 / 0.35)), var(--leistenbild) center / 100% 100% no-repeat;
+  --weltgrund: url("./wiki/bilder/bibliothek-grund.webp");
+  --weltschleier: 25%;
+  --welttafel: url("./wiki/bilder/bibliothek-tafel.webp") 76 82 fill / 24px 26px / 5px stretch;
+  --welt-bogenlinie: oklch(0.6 0.03 58);
+  --welt-siegel: oklch(0.45 0.05 45);
+}
+/* Kaens Flammen */
+:root[data-farbwelt="flammen"] {
+  --welt-flaeche-0: oklch(0.18 0.062 27);
+  --welt-flaeche-1: oklch(0.22 0.075 27);
+  --welt-flaeche-2: oklch(0.27 0.088 27);
+  --welt-flaeche-3: oklch(0.33 0.102 27);
+  --welt-rand: oklch(0.47 0.12 27);
+  --welt-text: oklch(0.95 0.016 40);
+  --welt-text-leise: oklch(0.83 0.05 28);
+  --welt-akzent: oklch(0.73 0.165 26);
+  --welt-akzent-stark: oklch(0.82 0.115 25);
+  --welt-akzent-text: oklch(0.86 0.085 26);
+  --welt-auf-akzent: oklch(0.16 0.055 27);
+  --fensterfarbe: oklch(0.38 0.13 27);
+  --schatten-farbe: oklch(0.05 0.015 27 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --leistenbild: url("./wiki/bilder/flammen-leiste.webp");
+  --weltleiste: linear-gradient(oklch(0.15 0.055 27 / 0.3) 45%, oklch(0.13 0.05 27 / 0.74) 78%), var(--leistenbild) center / 100% 100% no-repeat;
+  --weltgrund: url("./wiki/bilder/flammen-grund.webp");
+  --weltschleier: 40%;
+  --welttafel: url("./wiki/bilder/flammen-tafel.webp") 66 62 fill / 23px 22px / 5px stretch;
+  --welt-bogenlinie: oklch(0.64 0.17 27);
+  --welt-siegel: oklch(0.52 0.19 27);
+  /* Rot ist hier die Hausfarbe: Was warnt, ist gelb. */
+  --gefahr: oklch(0.89 0.17 98);
+  --warnung: oklch(0.85 0.12 72);
+}
+/* Rabenschwarz */
+:root[data-farbwelt="raben"] {
+  --welt-flaeche-0: oklch(0.15 0.008 255);
+  --welt-flaeche-1: oklch(0.19 0.01 255);
+  --welt-flaeche-2: oklch(0.235 0.013 255);
+  --welt-flaeche-3: oklch(0.295 0.018 255);
+  --welt-rand: oklch(0.42 0.022 255);
+  --welt-text: oklch(0.95 0.006 250);
+  --welt-text-leise: oklch(0.79 0.018 252);
+  --welt-akzent: oklch(0.8 0.028 250);
+  --welt-akzent-stark: oklch(0.91 0.016 250);
+  --welt-akzent-text: oklch(0.89 0.022 250);
+  --welt-auf-akzent: oklch(0.16 0.012 255);
+  --fensterfarbe: oklch(0.28 0.02 255);
+  --schatten-farbe: oklch(0.05 0.015 255 / 0.55);
+  --foliant-wahl: var(--flaeche-3);
+  --schlicht-grund: var(--flaeche-2);
+  --schlicht-text: var(--text);
+  --schlicht-rand: var(--akzent);
+  --leistenbild: url("./wiki/bilder/raben-leiste.webp");
+  --weltleiste: linear-gradient(oklch(0.1 0.008 255 / 0.45), oklch(0.1 0.008 255 / 0.45)), var(--leistenbild) center / 100% 100% no-repeat;
+  --weltgrund: url("./wiki/bilder/raben-grund.webp");
+  --weltschleier: 25%;
+  --welttafel: url("./wiki/bilder/raben-tafel.webp") 108 146 fill / 30px 41px / 5px stretch;
+  --welt-bogenlinie: oklch(0.66 0.02 252);
+  --welt-siegel: oklch(0.45 0.03 255);
+}
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"])),
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"])) .foliant-farben,
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"])) .fensterfarben {
+  --flaeche-0: var(--welt-flaeche-0);
+  --flaeche-1: var(--welt-flaeche-1);
+  --flaeche-2: var(--welt-flaeche-2);
+  --flaeche-3: var(--welt-flaeche-3);
+  --rand: var(--welt-rand);
+  --text: var(--welt-text);
+  --text-leise: var(--welt-text-leise);
+  --akzent: var(--welt-akzent);
+  --akzent-stark: var(--welt-akzent-stark);
+  --akzent-text: var(--welt-akzent-text);
+  --auf-akzent: var(--welt-auf-akzent);
+}
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"])) :is(.foliant-farben, .fensterfarben) {
+  --leistengrund: linear-gradient(180deg, var(--flaeche-1), var(--flaeche-0));
+  --schatten-farbe: inherit;
+  --foliant-wahl: var(--flaeche-3);
+}
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"])) .foliant-farben {
+  background:
+    linear-gradient(color-mix(in oklab, var(--flaeche-0) var(--weltschleier), transparent), color-mix(in oklab, var(--flaeche-0) var(--weltschleier), transparent)),
+    var(--weltgrund) 0 0 / 800px repeat;
+}
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"], [data-seitenleiste="gezeichnet"])) .leistengemalt {
+  --leistengrund: var(--weltleiste);
+  --suchgrund: var(--flaeche-0);
+  --text-leise: color-mix(in oklab, var(--welt-text) 35%, var(--welt-text-leise));
+  --akzent-text: var(--welt-akzent-text);
+  --akzent-stark: var(--welt-akzent-stark);
+  --akzent: var(--welt-akzent);
+  --rand: var(--welt-rand);
+}
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"])) .foliant-holz {
+  --text: var(--welt-text);
+  --text-leise: color-mix(in oklab, var(--welt-text) 35%, var(--welt-text-leise));
+  --akzent-text: var(--welt-akzent-text);
+  --rand: color-mix(in oklab, var(--welt-rand) 70%, var(--welt-text));
+  --flaeche-2: color-mix(in oklab, var(--welt-flaeche-2) 60%, transparent);
+  --flaeche-3: color-mix(in oklab, var(--welt-flaeche-3) 70%, transparent);
+  border-image: var(--welttafel);
+}
+
+/* Die Bibliothek und Rabenschwarz kennen kein Gold: Die Holzknöpfe werden
+   dunkel und farblos, statt des Ornaments steht eine schlichte Linie. */
+:root:is([data-farbwelt="bibliothek"], [data-farbwelt="raben"]) {
+  --holz-schein: var(--welt-akzent);
+  --auf-holz-schein: var(--welt-auf-akzent);
+}
+:root[data-farbwelt="bibliothek"] {
+  --holzton: saturate(0.3) brightness(0.72);
+}
+:root[data-farbwelt="raben"] {
+  --holzton: grayscale(1) brightness(0.62) contrast(1.15);
+}
+:root:is([data-farbwelt="bibliothek"], [data-farbwelt="raben"]) .foliant-ornament {
+  height: 1px;
+  background: var(--welt-rand);
+  box-shadow: none;
 }
 
 /* ---------- 3d. Gestaltungsmenü (0.4.5) ---------- */
@@ -1109,4 +1417,314 @@ p.mittig {
   --flaeche-1: oklch(0.21 0.031 151);
   --flaeche-2: oklch(0.265 0.037 150);
   --flaeche-3: oklch(0.32 0.043 148);
+}
+
+/* ---------- 3g. Sternenregen (0.6.28) ---------- */
+/* Wie der Tiefenwald: „dunkel“ mit eigenen Farben und drei Bildern von Linus.
+   Dunkelblau mit Silber und blassem Gold; die Anordnung bleibt. */
+:root[data-farbwelt="sternenregen"] {
+  --fensterfarbe: oklch(0.36 0.07 262);
+  --akzent: oklch(0.82 0.085 86);
+  --akzent-stark: oklch(0.89 0.08 88);
+  --akzent-text: oklch(0.88 0.08 88);
+  --auf-akzent: oklch(0.18 0.045 264);
+}
+:root[data-farbwelt="sternenregen"] .foliant-farben,
+:root[data-farbwelt="sternenregen"] .fensterfarben {
+  --flaeche-0: oklch(0.155 0.042 264);
+  --flaeche-1: oklch(0.2 0.05 263);
+  --flaeche-2: oklch(0.255 0.056 262);
+  --flaeche-3: oklch(0.32 0.062 261);
+  --rand: oklch(0.43 0.055 260);
+  --text: oklch(0.94 0.012 255);
+  --text-leise: oklch(0.79 0.03 258);
+  --akzent: oklch(0.82 0.085 86);
+  --akzent-stark: oklch(0.89 0.08 88);
+  --akzent-text: oklch(0.88 0.08 88);
+  --auf-akzent: oklch(0.18 0.045 264);
+  --schatten-farbe: oklch(0.05 0.02 265 / 0.55);
+  --foliant-wahl: oklch(0.31 0.075 262);
+  --leistengrund: linear-gradient(180deg, oklch(0.21 0.05 263), oklch(0.165 0.043 264));
+  --leistenbild: url("./wiki/bilder/stern-leiste.webp");
+}
+:root[data-farbwelt="sternenregen"]:not([data-ohne~="texturen"]) .foliant-farben {
+  background: url("./wiki/bilder/stern-grund.webp") 0 0 / 800px repeat;
+}
+:root[data-farbwelt="sternenregen"]:not([data-seitenleiste="gezeichnet"]) .leistengemalt {
+  --leistengrund: linear-gradient(oklch(0.13 0.04 264 / 0.25), oklch(0.13 0.04 264 / 0.25)), var(--leistenbild) center / 100% 100% no-repeat;
+  --suchgrund: oklch(0.14 0.038 264);
+  --text: oklch(0.95 0.012 255);
+  --text-leise: oklch(0.85 0.028 256);
+  --akzent-text: oklch(0.9 0.08 88);
+  --akzent-stark: oklch(0.92 0.08 88);
+  --akzent: oklch(0.84 0.085 86);
+  --rand: oklch(0.48 0.055 260);
+}
+:root[data-farbwelt="sternenregen"] .foliant-holz {
+  --text-leise: oklch(0.87 0.028 255);
+  --akzent-text: oklch(0.9 0.08 88);
+  --rand: oklch(0.56 0.05 258);
+  --flaeche-2: oklch(0.28 0.055 262 / 0.6);
+  --flaeche-3: oklch(0.35 0.062 261 / 0.7);
+  border-image: url("./wiki/bilder/stern-tafel.webp") 70 180 fill / 20px 52px / 5px stretch;
+}
+:where(:root[data-farbwelt="sternenregen"]) .bogenstil:where(:not([class*="stil-"], .schlicht, .eigenerstil)) {
+  --bogen-grund: oklch(0.17 0.045 264);
+  --bogen-feld: oklch(0.145 0.04 264 / 0.72);
+  --bogen-linie: oklch(0.7 0.05 84);
+  --bogen-siegel: oklch(0.52 0.11 262);
+  --bogen-grundbild: url("./wiki/bilder/stern-grund.webp");
+  --text: oklch(0.95 0.012 255);
+  --text-leise: oklch(0.8 0.03 257);
+  --akzent-text: oklch(0.88 0.08 88);
+  --rand: oklch(0.45 0.055 260);
+  --flaeche-0: oklch(0.15 0.042 264);
+  --flaeche-1: oklch(0.205 0.05 263);
+  --flaeche-2: oklch(0.26 0.056 262);
+  --flaeche-3: oklch(0.325 0.062 261);
+}
+
+/* ---------- 3h. Der Bogen ohne eigenen Stil in den Designs aus 0.6.29 ---------- */
+/* In der „Kaiserlichen Akte“ sieht er aus wie ab Werk. */
+:where(:root[data-farbwelt]:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"], [data-farbwelt="akte"])) .bogenstil:where(:not([class*="stil-"], .schlicht, .eigenerstil)) {
+  --bogen-grund: var(--welt-flaeche-0);
+  --bogen-feld: color-mix(in oklab, var(--welt-flaeche-0) 72%, transparent);
+  --bogen-linie: var(--welt-bogenlinie);
+  --bogen-siegel: var(--welt-siegel);
+  --text: var(--welt-text);
+  --text-leise: var(--welt-text-leise);
+  --akzent-text: var(--welt-akzent-text);
+  --rand: var(--welt-rand);
+  --flaeche-0: var(--welt-flaeche-0);
+  --flaeche-1: var(--welt-flaeche-1);
+  --flaeche-2: var(--welt-flaeche-2);
+  --flaeche-3: var(--welt-flaeche-3);
+}
+:root[data-farbwelt]:where(:not([data-farbwelt="tiefenwald"], [data-farbwelt="sternenregen"], [data-farbwelt="akte"])) .bogenstil:where(:not([class*="stil-"], .schlicht, .eigenerstil)) {
+  --bogen-grundbild: var(--weltgrund);
+}
+
+/* ---------- 3i. Rabenschwarz: Bedienelemente und Tabs (0.6.29) ---------- */
+/* Nur hier bekommen Kacheln, Schalter, Regler, Listen und Tabs eine eigene Form.
+   Maße und Klickflächen bleiben. Ohne Texturen fallen die Bilder weg, Formen
+   und Farben bleiben. */
+:root[data-farbwelt="raben"] {
+  /* Umrisse von allem, was sich bedienen lässt: mindestens 3:1. */
+  --raben-umriss: oklch(0.6 0.022 252);
+  --raben-hell: oklch(0.86 0.02 250);
+  --raben-tief: oklch(0.12 0.008 255);
+  --raben-schimmer: oklch(0.34 0.05 252);
+  --raben-kachel: none;
+  --raben-tab: none;
+  --raben-feder: none;
+}
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) {
+  --raben-kachel: url("./wiki/bilder/raben-kachel.webp");
+  --raben-tab: url("./wiki/bilder/raben-tab.webp");
+  --raben-feder: linear-gradient(90deg, oklch(0.12 0.008 255 / 0.9) 45%, oklch(0.12 0.008 255 / 0.55)), url("./wiki/bilder/raben-leiste.webp") right 20% / 22rem auto no-repeat;
+}
+/* Die Einstellungen und Wiki-Einstellungen */
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) :where([role="tabpanel"], .seite):has(> .rahmen > .rechts > [data-ansicht], > * > .rahmen > .rechts > [data-ansicht]) {
+  background: url("./wiki/bilder/raben-einstellungen.webp") center / cover no-repeat;
+}
+:root[data-farbwelt="raben"] .karte:is(.quadrat, .klein, .alsliste) {
+  border-color: var(--raben-umriss);
+}
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) .karte:is(.quadrat, .klein) {
+  background: none;
+  border-radius: 0;
+  border-image: var(--raben-kachel) 110 fill / 36px / 6px stretch;
+}
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) .karte.klein:not(.quadrat) {
+  border-image: var(--raben-kachel) 110 fill / 20px / 3px stretch;
+}
+/* Schalter: aus ist ein hohler Ring links, an ein gefüllter Stein rechts. */
+:root[data-farbwelt="raben"] .schalter .bahn {
+  border: 2px solid var(--raben-umriss);
+  border-radius: 0.35rem 0.75rem;
+  background: var(--raben-tief);
+}
+:root[data-farbwelt="raben"] .schalter .bahn::after {
+  box-sizing: border-box;
+  left: 0.1rem;
+  border: 2px solid var(--raben-umriss);
+  border-radius: 0.2rem 0.55rem;
+  background: none;
+}
+:root[data-farbwelt="raben"] .schalter input:checked + .bahn {
+  border-color: var(--raben-hell);
+  background: linear-gradient(90deg, var(--raben-schimmer), var(--raben-umriss));
+}
+:root[data-farbwelt="raben"] .schalter input:checked + .bahn::after {
+  left: calc(100% - 1.2rem);
+  border-color: var(--raben-hell);
+  background: var(--raben-hell);
+}
+:root[data-farbwelt="raben"] .schalter:has(input:disabled) {
+  cursor: default;
+}
+:root[data-farbwelt="raben"] .schalter input:disabled + .bahn,
+:root[data-farbwelt="raben"] .schalter input:disabled + .bahn::after {
+  border-style: dashed;
+  opacity: 0.6;
+}
+/* Schieberegler: links vom Griff Silber, rechts davon eine dunkle Rinne. */
+:root[data-farbwelt="raben"] input[type="range"] {
+  appearance: none;
+  overflow: hidden;
+  background: none;
+  cursor: pointer;
+}
+:root[data-farbwelt="raben"] input[type="range"]::-webkit-slider-runnable-track {
+  background: none;
+}
+:root[data-farbwelt="raben"] input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 3px solid transparent;
+  border-radius: 2px 8px;
+  /* Der helle Rand kommt aus dem Grund, denn `border-image` ersetzt den Rahmen. */
+  background:
+    linear-gradient(var(--raben-tief), var(--raben-tief)) padding-box,
+    linear-gradient(var(--raben-hell), var(--raben-hell)) border-box;
+  /* Zieht die Rinne zu beiden Seiten des Griffs, ohne dass etwas mitrechnen muss. */
+  border-image: linear-gradient(90deg, var(--raben-hell) 50%, var(--raben-umriss) 0) 0 1 / 6px 100vw / 0 100vw;
+}
+:root[data-farbwelt="raben"] input[type="range"]:disabled {
+  opacity: 0.5;
+}
+:root[data-farbwelt="raben"] input:is([type="checkbox"], [type="radio"]) {
+  accent-color: var(--raben-hell);
+}
+/* Auswahllisten, geschlossen und aufgeklappt (siehe `rabenliste.ts`) */
+:root[data-farbwelt="raben"] select {
+  border-color: var(--raben-umriss);
+  border-radius: 0.2rem 0.7rem;
+  background: var(--raben-feder), var(--raben-tief);
+  color: var(--welt-text);
+}
+:root[data-farbwelt="raben"]:is([data-ohne~="texturen"]) select {
+  background: var(--raben-tief);
+}
+:root[data-farbwelt="raben"] select:disabled {
+  border-style: dashed;
+  opacity: 0.6;
+}
+:root[data-farbwelt="raben"] select option {
+  background: var(--welt-flaeche-1);
+  color: var(--welt-text);
+}
+:root[data-farbwelt="raben"] select.rabenliste,
+:root[data-farbwelt="raben"] select.rabenliste::picker(select) {
+  appearance: base-select;
+}
+:root[data-farbwelt="raben"] select.rabenliste {
+  box-sizing: border-box;
+  align-items: center;
+}
+:root[data-farbwelt="raben"] select.rabenliste::picker(select) {
+  max-height: min(60vh, 30rem);
+  padding: 4px;
+  border: 1px solid var(--raben-umriss);
+  border-radius: 0.2rem 0.7rem;
+  background: var(--raben-feder), var(--raben-tief);
+  color: var(--welt-text);
+  box-shadow: var(--schatten-2);
+}
+:root[data-farbwelt="raben"]:is([data-ohne~="texturen"]) select.rabenliste::picker(select) {
+  background: var(--raben-tief);
+}
+:root[data-farbwelt="raben"] select.rabenliste option {
+  min-height: 2rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.15rem 0.5rem;
+  background: none;
+}
+:root[data-farbwelt="raben"] select.rabenliste option:is(:hover, :focus) {
+  background: var(--raben-schimmer);
+  outline: 2px solid var(--raben-hell);
+  outline-offset: -2px;
+}
+:root[data-farbwelt="raben"] select.rabenliste option:checked {
+  background: var(--raben-schimmer);
+  font-weight: 600;
+}
+:root[data-farbwelt="raben"] select.rabenliste option:disabled {
+  color: var(--welt-text-leise);
+  text-decoration: line-through;
+}
+/* Tableiste und Tabs */
+:root[data-farbwelt="raben"] .leiste:has(> .tabs) {
+  background: var(--welt-flaeche-0);
+}
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) .leiste:has(> .tabs) {
+  background:
+    linear-gradient(oklch(0.1 0.008 255 / 0.55), oklch(0.1 0.008 255 / 0.55)),
+    url("./wiki/bilder/raben-tableiste.webp") 0 0 / 360px 120px repeat;
+}
+:root[data-farbwelt="raben"] .tabs > .tab {
+  position: relative;
+  isolation: isolate;
+  border-right-color: transparent;
+  background: none;
+  box-shadow: none;
+  color: var(--welt-text-leise);
+}
+:root[data-farbwelt="raben"] .tabs > .tab::before,
+:root[data-farbwelt="raben"] .tabgeist::before {
+  content: "";
+  position: absolute;
+  inset: 2px 0 0;
+  z-index: -1;
+  border: 1px solid var(--raben-umriss);
+  border-bottom: 0;
+  border-radius: 1.1rem 0.4rem 0 0;
+  background: var(--welt-flaeche-0);
+  opacity: 0.75;
+}
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) :is(.tabs > .tab, .tabgeist)::before {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  border-image: var(--raben-tab) 130 44 12 150 fill / 30px 10px 3px 34px stretch;
+}
+:root[data-farbwelt="raben"] .tabs > .tab.aktiv {
+  color: var(--welt-text);
+  font-weight: 600;
+}
+/* Der aktive: blauer Schimmer über die ganze Fläche und eine helle Linie unten. */
+:root[data-farbwelt="raben"] .tabs > .tab.aktiv::before,
+:root[data-farbwelt="raben"] .tabgeist::before {
+  opacity: 1;
+  background: var(--raben-schimmer);
+}
+:root[data-farbwelt="raben"] .tabs > .tab.aktiv::after {
+  content: "";
+  position: absolute;
+  inset: 4px 1px 0;
+  z-index: -1;
+  border-bottom: 3px solid var(--raben-hell);
+  border-radius: 1.6rem 0.4rem 0 0;
+  background: linear-gradient(180deg, oklch(0.42 0.06 252 / 0.75), oklch(0.34 0.05 252 / 0.9));
+  pointer-events: none;
+}
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) .tabs > .tab.aktiv::before,
+:root[data-farbwelt="raben"]:not([data-ohne~="texturen"]) .tabgeist::before {
+  background: none;
+}
+/* Der Name beginnt rechts von der Feder, der Tab bleibt so breit wie sonst. */
+:root[data-farbwelt="raben"] .tabs > .tab > .name {
+  padding-left: 1.35rem;
+}
+:root[data-farbwelt="raben"] .tabs > .tab > button:focus-visible {
+  outline: 2px solid var(--raben-hell);
+}
+:root[data-farbwelt="raben"] .tabgeist {
+  isolation: isolate;
+  padding-left: 1.35rem;
+  border-color: transparent;
+  background: none;
+  font-weight: 600;
 }

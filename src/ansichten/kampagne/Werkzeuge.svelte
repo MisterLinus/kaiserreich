@@ -13,6 +13,7 @@
   import { kampagnen, type Kampagnenblatt } from "../../lib/kampagnen.svelte";
   import { fehlertext, liesBucheintraege, liesKampagnenwerkzeuge, uebernimmBucheintraege, waehleKampagnendatei, type Bucheintrag, type Kartenbild, type Sichtbar, type Werkzeug, type Werkzeugzeile } from "../../lib/kern";
   import { gruppenVon, SIEGELSTAENDE, WERKZEUGARTEN, BILDARTEN, kartenhoehe, aendereWerkzeug, aendereZeile, artname, uebernimmWerkzeuge, vergleicheWerkzeuge, zaehleBucheintraege, nimmStern, verbindeSterne, registerAlsText, registerAusText, felderAlsText, felderAusText, mitGruppensatz, spaltenAlsText, spaltenAusText, freiesFach, legeWerkzeug, legeZeile, neuesWerkzeug, nimmWerkzeug, nimmZeile, werkzeuge } from "../../lib/werkzeug";
+  import { istTagebuch, REGISTER, TAGEBUCH } from "../../lib/tagebuch";
   import Schreibfeld from "../bogen/Schreibfeld.svelte";
   import Beute from "./Beute.svelte";
   import Sternkarte from "./Sternkarte.svelte";
@@ -104,7 +105,9 @@
     if (!w) return;
     fehler = null;
     try {
-      const name = await waehleKampagnendatei(k.id, "karte");
+      // Einbände und Papier sind volle Bilder ohne Durchsicht: „block“ macht
+      // sie klein genug für den Weg zum Spieler.
+      const name = await waehleKampagnendatei(k.id, istTagebuch(w) ? "block" : "karte");
       if (!name) return;
       if (id) await mitBild(id, { [feld]: name }, "Bild gewählt");
       else await mit({ bilder: [...(w.bilder ?? []), { id: neueZeile(), art: bildart, bild: name, ...(bildart === "sternbild" && { x: 500, y: Math.round(kartenhoehe(w) / 2), breite: 400 }) }] }, "Bild hinzugefügt");
@@ -168,6 +171,9 @@
         {#if w.art === "siegel" || w.art === "faecher"}
           <Auswahl nebenbei beschriftung="Aussehen" bind:wert={() => w.aussehen ?? "", (v) => void mit({ aussehen: v }, "Aussehen geändert")} moeglichkeiten={[{ wert: "", anzeige: "Schlicht" }, w.art === "siegel" ? { wert: "urkunde", anzeige: "Urkunde auf Pergament" } : { wert: "rolle", anzeige: "Lederrolle" }]} />
         {/if}
+        {#if w.art === "buch"}
+          <Auswahl nebenbei beschriftung="Aussehen" bind:wert={() => w.aussehen ?? "", (v) => void mit(v === TAGEBUCH ? { aussehen: v, register: [...REGISTER, ...(w.register ?? []).filter((r) => !REGISTER.some((x) => x.id === r.id))] } : { aussehen: v }, "Aussehen geändert")} moeglichkeiten={[{ wert: "", anzeige: "Schlicht, mit Registern" }, { wert: TAGEBUCH, anzeige: "Tagebuch mit Seiten" }]} />
+        {/if}
         {#if w.aussehen === "urkunde"}
           <Textfeld beschriftung="Zeile über dem Titel" bind:wert={() => w.kopf ?? "", (v) => void mit({ kopf: v }, "Kopfzeile geändert")} maxlength={120} />
           {#each gruppenVon(w) as g (g)}
@@ -178,8 +184,30 @@
         {#if w.art === "tabelle"}<Textfeld beschriftung="Spalten, mit Komma getrennt" bind:wert={() => spaltenAlsText(w), (v) => void mit({ spalten: spaltenAusText(v, w.spalten) }, "Spalten geändert")} />{/if}
       </div>
       {#if w.art === "buch"}
+        {#if istTagebuch(w)}
+          <p class="leise">Ein Tagebuch zum Blättern. Der Spieler schreibt und ändert alles darin, du liest mit und kannst selbst Einträge dazuschreiben. Andere Spieler bekommen nichts davon. Unter „Ansehen“ schlägst du es auf.</p>
+          <h4>Einbände und Papier</h4>
+          <p class="leise">Aus diesen Einbänden wählt der Spieler. Der Titel steht im unteren Drittel, dort sollte das Bild ruhig sein. Ohne Bilder gibt es einen schlichten Einband.</p>
+          <ul class="zeilen">
+            {#each w.bilder ?? [] as b (b.id)}
+              <li class="band">
+                  <strong>{b.art === "papier" ? "Papier" : "Einband"}</strong>
+                  {#if b.art !== "papier"}<Textfeld beschriftung="Name" bind:wert={() => b.gruppe ?? "", (v) => void mitBild(b.id, { gruppe: v }, "Einband umbenannt")} maxlength={80} />{/if}
+                <div class="knoepfe">
+                  <Knopf art="still" onclick={() => waehleKartenbild(b.id, "bild")}>Anderes Bild</Knopf>
+                  <Knopf art="still" onclick={() => mit({ bilder: (w.bilder ?? []).filter((x) => x.id !== b.id) }, "Bild entfernt")}>Entfernen</Knopf>
+                </div>
+              </li>
+            {/each}
+          </ul>
+          <div class="knoepfe">
+            <Knopf onclick={() => ((bildart = "einband"), waehleKartenbild(null, "bild"))}>Einband hinzufügen …</Knopf>
+            {#if !(w.bilder ?? []).some((b) => b.art === "papier")}<Knopf art="still" onclick={() => ((bildart = "papier"), waehleKartenbild(null, "bild"))}>Papier wählen …</Knopf>{/if}
+          </div>
+        {:else}
         <Schreibfeld beschriftung="Register und ihre Felder, je Zeile ein Register" platzhalter="Fälle: Patient, Befund (lang), Ausgang [gut|offen|schlecht]" text={registerAlsText(w)} onfertig={(v) => mit({ register: registerAusText(v, w.register) }, "Register geändert")} />
         <p class="leise">Schreibweise: „Register: Feld, Feld (lang), Feld [a|b|c], Feld (versuche)“. Was nur du sehen sollst, bekommt „(nur für mich)“ hinter den Namen, auch in einer Auswahl. In die Register schreibt der Spieler selbst, du liest unter „Ansehen“ mit.</p>
+        {/if}
         <div class="knoepfe"><Knopf art="still" onclick={liesBuchdatei}>Einträge aus Datei übernehmen …</Knopf></div>
         {#if buchmeldung}<Hinweis art="erfolg" ruhig>{buchmeldung}</Hinweis>{/if}
         {#if buchdatei && buchzahl}
@@ -262,7 +290,7 @@
         <p class="leise">So sieht es aus, mit allem, auch dem Verborgenen. Was ein Spieler bekommt, zeigt „Ansehen als …“ hinter deinem Namen oben rechts.</p>
         {#if w.aussehen === "urkunde"}<p class="leise">Ein Klick auf ein Siegel setzt es: offen, angemeldet, vergeben. Das Zeichen eines Siegels steht in seiner Angabe „Zeichen“, etwa Feder, Hand, Mond, Knochen, Kraut, Herz, Stern.</p>{/if}
         <Werkzeugansicht kampagne={k.id} werkzeug={w} onsetze={(z, stand) => void mitZeile(z.id, { status: stand }, stand === "bestanden" ? "Siegel vergeben" : stand === "angemeldet" ? "Siegel angemeldet" : "Siegel zurückgenommen")} />
-      {:else}
+      {:else if !istTagebuch(w)}
         <ul class="zeilen">
           {#each w.zeilen ?? [] as z (z.id)}
             <li>
@@ -305,6 +333,18 @@
 </div>
 
 <style>
+  .band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--abstand-2) var(--abstand-4);
+  }
+  h4 {
+    margin: 0;
+  }
+  .band strong {
+    min-width: 5rem;
+  }
   .beute {
     display: grid;
     gap: var(--abstand-1);

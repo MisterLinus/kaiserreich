@@ -3,10 +3,11 @@
   // bekommen mehr Breite als die übrigen.
   import { setContext, untrack } from "svelte";
   import Hinweis from "../design/Hinweis.svelte";
-  import { VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, leseNotizseite, AKTEN, KAMPAGNEN, SPIELER, SPIELTERMINE, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
+  import { PATCHNOTES, VERGLEICH, ABARBEITUNG, EINSTELLUNGEN, FEEDBACK, GESICHERTES, GROSSE_LESEECKE, istPenPaper, istRegelseite, SPIELERREGELN, PAPIERKORB, REGELPROBE, CHARAKTERE, leseBogenseite, leseNotizseite, AKTEN, KAMPAGNEN, SPIELER, SPIELTERMINE, leseWeltseite, leseBlogseite, leseKampagnenseite, leseTischseite, REGELVERWALTUNG, REGELWERK, START, TESTANSICHT, UPDATE } from "../lib/seiten";
   import { leseWikiseite, ZEITFILTER_AN } from "../lib/wiki.svelte";
   import { holeZustand } from "../lib/zustand.svelte";
   import Artikelseite from "./Artikelseite.svelte";
+  import Patchnotesseite from "./Patchnotesseite.svelte";
   import Spieltermine from "./Spieltermine.svelte";
   import Aufbauseite from "./Aufbauseite.svelte";
   import GrosseLeseecke from "./GrosseLeseecke.svelte";
@@ -100,6 +101,8 @@
     <Papierkorb />
   {:else if seite === FEEDBACK}
     <Postfachseite />
+  {:else if seite === PATCHNOTES}
+    <Patchnotesseite />
   {:else if seite === UPDATE}
     <Updateseite />
   {:else if istPenPaper(seite) && z.darfPenPaper && (z.darfRegeln || !istRegelseite(seite))}

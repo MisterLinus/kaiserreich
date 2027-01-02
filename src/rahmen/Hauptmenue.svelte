@@ -132,6 +132,8 @@
         return spielwelt ? z.oeffneSeite(spieleseite(spielwelt)) : undefined;
       case "einstellungen":
         return z.oeffneSeite("einstellungen");
+      case "patchnotes":
+        return z.oeffneSeite("patchnotes");
       case "schliessen":
         return void z.schliesseFenster();
     }

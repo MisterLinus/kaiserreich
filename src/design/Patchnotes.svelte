@@ -2,7 +2,8 @@
   // Zeigt Patch-Notes gegliedert: Überschriften, Absätze und Listen.
   import { leseNotizen, type Teil } from "../lib/notizen";
 
-  let { text }: { text: string } = $props();
+  /** `ganz`: in voller Höhe statt im eigenen Rollfeld (0.6.29). */
+  let { text, ganz = false }: { text: string; ganz?: boolean } = $props();
   const bloecke = $derived(leseNotizen(text));
 </script>
 
@@ -10,7 +11,7 @@
   {#each teile as teil, nr (nr)}{#if teil.art === "fett"}<strong>{teil.text}</strong>{:else if teil.art === "kursiv"}<em>{teil.text}</em>{:else if teil.art === "code"}<code>{teil.text}</code>{:else}{teil.text}{/if}{/each}
 {/snippet}
 
-<div class="patchnotes" data-testid="patchnotes">
+<div class="patchnotes" class:ganz data-testid="patchnotes">
   {#each bloecke as block, nr (nr)}
     {#if block.art === "titel"}
       <p class="titel stufe{block.stufe}" role="heading" aria-level={block.stufe + 2}>{@render zeile(block.teile)}</p>
@@ -41,6 +42,9 @@
     border-radius: var(--ecke-1);
     background: var(--flaeche-1);
     overflow-wrap: anywhere;
+  }
+  .ganz {
+    max-height: none;
   }
   .titel {
     margin-top: var(--abstand-2);

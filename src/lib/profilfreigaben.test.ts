@@ -9,7 +9,7 @@ describe("Freigaben fürs Aussehen (0.6.27)", () => {
   });
   it("zeigt alles, und ohne Eintrag ist es für alle frei", () => {
     const l = aussehensfreigaben([], [bild("E:\\Daten\\hauptmenue\\Palast.png")]);
-    expect(l.map((f) => [f.art, aussehensname(f), f.alle])).toEqual([["menue", "Palast", true], ["design", "Tiefenwald", true], ["bogenstil", "Valcon", true], ["bogenstil", "Mylrie", true], ["bogenstil", "Weißer Obsidian", true], ["bogenstil", "Tiefenwald", true]]);
+    expect(l.map((f) => [f.art, aussehensname(f), f.alle])).toEqual([["menue", "Palast", true], ["design", "Tiefenwald", true], ["design", "Sternenregen", true], ["design", "Valcon", true], ["design", "Mylrie", true], ["design", "Weißer Obsidian", true], ["design", "Kaiserliche Akte", true], ["design", "Purpurne See", false], ["design", "Bibliothek des Historikers", false], ["design", "Kaens Flammen", false], ["bogenstil", "Valcon", true], ["bogenstil", "Mylrie", true], ["bogenstil", "Weißer Obsidian", true], ["bogenstil", "Tiefenwald", true], ["bogenstil", "Sternenregen", true], ["bogenstil", "Purpurne See", false], ["bogenstil", "Bibliothek des Historikers", false], ["bogenstil", "Kaens Flammen", false]]);
   });
   it("nimmt den vorhandenen Eintrag und weiß, wer etwas verlöre", () => {
     const da: Profilfreigabe[] = [{ id: aussehenskennung("design", "tiefenwald"), art: "design", name: "tiefenwald", fuer: [{ id: "a" }] }];

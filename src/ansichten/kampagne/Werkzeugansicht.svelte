@@ -13,7 +13,9 @@
   import Sternkarte from "./Sternkarte.svelte";
   import Klangregler from "./Klangregler.svelte";
   import Rolle from "./Rolle.svelte";
+  import Tagebuch from "./Tagebuch.svelte";
   import Urkunde from "./Urkunde.svelte";
+  import { istTagebuch } from "../../lib/tagebuch";
 
   let { kampagne, werkzeug: w, beginnt = "", onsetze }: { kampagne: string; werkzeug: Werkzeug; /** Bei einem Buch: gleich ein neuer Eintrag in diesem Register. */ beginnt?: string; onsetze?: (z: Werkzeugzeile, stand: string) => void } = $props();
   /** Angaben, die nur das Aussehen steuern, stehen nicht als Text da. */
@@ -46,8 +48,10 @@
   </div>
 {/snippet}
 
-{#if w.art === "sternkarte" || w.aussehen}<Klangregler teppich={w.art === "sternkarte"} />{/if}
-{#if w.art === "siegel" && w.aussehen === "urkunde"}
+{#if w.art === "sternkarte" || (w.aussehen && !istTagebuch(w))}<Klangregler teppich={w.art === "sternkarte"} />{/if}
+{#if istTagebuch(w)}
+  <Tagebuch {kampagne} werkzeug={w} beginnt={!!beginnt} />
+{:else if w.art === "siegel" && w.aussehen === "urkunde"}
   <Urkunde werkzeug={w} {onsetze} />
 {:else if w.art === "faecher" && w.aussehen === "rolle"}
   <Rolle {kampagne} werkzeug={w} />

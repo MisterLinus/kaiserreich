@@ -16,6 +16,7 @@ vi.mock("../lib/kern", async (echt) => ({
   setzeProfil: vi.fn(async () => {}),
   ladeVerborgen: vi.fn(async () => []),
   ladeBoegen: vi.fn(async () => []),
+  sucheImWiki: vi.fn(async () => ({ treffer: [], gesamt: 0 })),
   ladeBogenreise: vi.fn(async () => null),
   hoere: vi.fn(async () => () => {}),
 }));
@@ -95,10 +96,11 @@ describe("Profilseite", () => {
     expect(screen.queryByRole("button", { name: "Friedhof" })).toBeNull();
     expect(screen.queryByText("Siegel")).toBeNull();
     await waehle("Platz 1", "Lieblingscharakter");
-    await waehle("Charakter", "Graue Gestalt");
+    await fireEvent.input(screen.getByRole("combobox", { name: "Charakter für Platz 1" }), { target: { value: "grau" } });
+    await fireEvent.click(await screen.findByRole("option", { name: /Graue Gestalt/ }));
     expect(await screen.findByText(/Bena sieht den Artikel dazu nicht/)).toBeTruthy();
     expect(kern.setzeProfil).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole("button", { name: "Trotzdem nehmen" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Trotzdem zeigen" }));
     await waitFor(() => expect(kern.setzeProfil).toHaveBeenCalledTimes(1));
   });
 

@@ -38,7 +38,7 @@ fn lege_aus(o: &Kiordner, inhalt: &[u8]) -> (Kennung, Gespraechsfigur) {
 }
 
 fn austausch(frage: &str) -> Austausch {
-    Austausch { id: Kennung::neu(), wann: Timestamp::UNIX_EPOCH, frage: frage.into(), antwort: format!("Antwort auf {frage}"), lage: "fertig".into(), belegt: true, wiki: false, kosten: 5, urteil: String::new() }
+    Austausch { id: Kennung::neu(), wann: Timestamp::UNIX_EPOCH, frage: frage.into(), antwort: format!("Antwort auf {frage}"), lage: "fertig".into(), belegt: true, wiki: false, kosten: 5, urteil: String::new(), liest: String::new() }
 }
 
 fn antwort(text: &str) -> Antwort {
@@ -56,9 +56,10 @@ fn die_figur_kommt_aus_einer_datei_und_ersetzt_die_alte() {
     assert_eq!(zahl(), 2);
     assert_eq!(lege(&o).0, id, "derselbe Name ist dieselbe Figur");
     assert_eq!((zahl(), figuren(&o).unwrap().alle.len()), (2, 1), "die alten Bilder sind weg");
-    let f = aendere(&o, &id, Some(" Kiri "), Some("Neu."), Some("claude-haiku-5-5")).unwrap();
+    let f = aendere(&o, &id, Some(" Kiri "), Some("Neu."), Some("claude-haiku-5-5"), None).unwrap();
     assert_eq!((f.name.as_str(), f.profil.as_str(), f.bilder.len()), ("Kiri", "Neu.", 3));
-    assert!(aendere(&o, &id, None, None, Some("erfunden")).is_err() && aendere(&o, &id, Some(" "), None, None).is_err());
+    assert!(aendere(&o, &id, None, None, Some("erfunden"), None).is_err() && aendere(&o, &id, Some(" "), None, None, None).is_err());
+    assert!(aendere(&o, &id, None, None, None, Some("halb")).is_err());
 }
 
 #[test]
@@ -148,6 +149,60 @@ fn der_auftrag_traegt_unterlagen_nur_als_material() {
     assert_eq!(a.form.unwrap().schema["properties"]["lage"]["enum"], json!(["fertig", "nichts_gefunden", "sturm"]));
     assert!(plane(&f, &Blatt::default(), vec![], None, "  ").is_err());
     assert!(plane(&f, &Blatt::default(), vec![], None, &"x".repeat(FRAGE + 1)).is_err());
+}
+
+/// Z1, Z4, Z5: Wer nur Gespieltes liest, erzählt, kennt kein Wiki und nichts von früher, als er alles las.
+#[test]
+fn wer_nur_gespieltes_liest_weiss_sonst_nichts() {
+    let text = FIGUR.replace("\"format\":1", "\"format\":2").replace("\"name\"", "\"liest\":\"gespielt\",\"name\"");
+    let roh = |t: &str| packe(&[("figur.json", t.as_bytes()), ("kira.png", b"a"), ("nass.png", b"b")]);
+    assert!(lies_datei(&roh(&text.replace("\"format\":2", "\"format\":1"))).is_err(), "eine ältere App soll sie nicht für offen halten");
+    let (_t, o) = ordner();
+    let (id, f) = lege_aus(&o, &roh(&text));
+    let b = Blatt { gespraech: vec![austausch("Altgeheimnis"), Austausch { liest: GESPIELT.into(), ..austausch("Neulich") }], gemerkt: vec![austausch("Altgemerkt")], ..Default::default() };
+    let wiki = unterlagen(&[("w.md".to_string(), "WIKITEXT".to_string())].into());
+    let a = plane(&f, &b, erlebtes(&[Erlebtes { titel: "Die Flut".into(), text: "Der Steg brach.".into(), ..Default::default() }]), Some(wiki), "Wie war das?").unwrap();
+    let alles = format!("{a:?}");
+    assert!(alles.contains("Der Steg brach.") && alles.contains("Neulich") && alles.contains("Ich-Form"));
+    assert!(!["Altgeheimnis", "Altgemerkt", "WIKITEXT", "Wiki", "Unterlage der"].iter().any(|t| alles.contains(t)), "{alles}");
+    // Dieselbe Figur aus einer Datei, die nichts dazu sagt, liest nicht plötzlich alles.
+    let (wieder, f) = lege(&o);
+    assert_eq!((wieder, f.liest.as_str()), (id.clone(), GESPIELT));
+    assert!(lies::<Gespraechsfigur>(&figurdatei(&o, &id)).is_err(), "eine ältere App liest sie nicht und zeigt ihr darum auch nicht alles");
+    assert_eq!(aendere(&o, &id, None, None, None, Some("")).unwrap().liest, "");
+    assert!(lies::<Gespraechsfigur>(&figurdatei(&o, &id)).is_ok());
+}
+
+/// Z6: Gemerktes geht auch nach zweihundert Fragen mit, und höchstens dreißig.
+#[test]
+fn gemerktes_bleibt() {
+    let (_t, o) = ordner();
+    let (id, f) = lege(&o);
+    let k = Kennung::parse("hafenfest").unwrap();
+    let erste = merke(&o, &id, &k, austausch("Erste")).unwrap().gespraech[0].id.to_string();
+    behalte(&o, &id, &k, &erste, true).unwrap();
+    assert_eq!(behalte(&o, &id, &k, &erste, true).unwrap().gemerkt.len(), 1);
+    for i in 0..VERLAUF {
+        merke(&o, &id, &k, austausch(&i.to_string())).unwrap();
+    }
+    let b = vergiss(&o, &id, &k).unwrap();
+    assert!(plane(&f, &b, vec![], None, "Und?").unwrap().text.contains("Antwort auf Erste"));
+    assert!(behalte(&o, &id, &k, "fehlt", true).is_err());
+    for i in 1..GEMERKT {
+        let a = merke(&o, &id, &k, austausch(&i.to_string())).unwrap().gespraech.pop().unwrap();
+        behalte(&o, &id, &k, a.id.als_str(), true).unwrap();
+    }
+    let zu_viel = merke(&o, &id, &k, austausch("x")).unwrap().gespraech.pop().unwrap();
+    assert!(behalte(&o, &id, &k, zu_viel.id.als_str(), true).is_err());
+    assert_eq!(behalte(&o, &id, &k, &erste, false).unwrap().gemerkt.len(), GEMERKT - 1);
+}
+
+#[test]
+fn aelteres_geht_nur_mit_tag_und_ueberschrift_mit() {
+    let abend = |titel: &str, n: usize| Erlebtes { titel: titel.into(), tag: "3. Honigmond".into(), text: "ä".repeat(n), ..Default::default() };
+    let m = erlebtes(&[abend("Uralt", 5), abend("Alt", GANZ), abend("Neu", 10)]);
+    assert_eq!(m.iter().map(|m| (m.titel.as_str(), m.absaetze[0].text.starts_with('ä'))).collect::<Vec<_>>(), [("Uralt", false), ("Alt", false), ("Neu", true)]);
+    assert_eq!(m[0].angaben, ["3. Honigmond"]);
 }
 
 /// O2: Je Lage das passende Gesicht.

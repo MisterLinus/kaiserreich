@@ -76,6 +76,17 @@
     text-align: center;
     font-size: var(--text-gross);
   }
+  /* Schmal bleibt der Kopf eine Zeile, der Monat bricht um. */
+  @container (max-width: 32rem) {
+    .kopf {
+      flex-wrap: nowrap;
+    }
+    h2 {
+      flex: 1;
+      min-width: 0;
+      font-size: var(--text-normal);
+    }
+  }
   .monat {
     display: grid;
     gap: 4px;

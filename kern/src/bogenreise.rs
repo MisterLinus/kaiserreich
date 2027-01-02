@@ -35,7 +35,7 @@ use crate::krypto::{self, Schluessel};
 use crate::papierkorb;
 use crate::regelwerk::{Regelordner, Regelwerk};
 use crate::schutz::hex;
-use crate::spielerwelt::{self, Blick, Weltordner, Weltsicht};
+use crate::spielerwelt::{self, Blick, Weltordner, Weltsicht, Wikifigur};
 
 /// Unter diesem Namen liegen beim Dienst die Regeln eines Kontos.
 pub const REGELN: &str = "regeln";
@@ -467,7 +467,7 @@ struct Paket {
 
 /// Was dieses Konto von Regeln, Kampagnen und Mitspielern bekommt. `None`,
 /// solange es keine Regeln gibt. Schreibt nichts.
-fn paket(daten: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, todestag: &dyn Fn(&str) -> String) -> Ergebnis<Option<Paket>> {
+fn paket(daten: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, todestag: &dyn Fn(&str) -> String, figur: &dyn Fn(&str) -> Option<Wikifigur>) -> Ergebnis<Option<Paket>> {
     let r = Regelordner::neu(daten)?.lies()?;
     if r.eintraege.is_empty() {
         return Ok(None);
@@ -480,7 +480,7 @@ fn paket(daten: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, tod
     kampagne::lege_bei(&mut soll, &kampagnen);
     // Friedhöfe und Profile aller Spieler, wie er sie sehen darf (0.6.13).
     let boegen: Vec<Bogen> = Bogenordner::neu(daten)?.alle().into_iter().filter_map(|g| g.ergebnis.ok()).collect();
-    let (welt, weltdateien) = Weltordner::neu(daten)?.sicht_mit_dateien(&Blick { konto: konto.als_str(), sieht: sieht, todestag: todestag }, &spielerwelt::konten(daten)?, &boegen, &r)?;
+    let (welt, weltdateien) = Weltordner::neu(daten)?.sicht_mit_dateien(&Blick { konto: konto.als_str(), sieht: sieht, todestag, figur }, &spielerwelt::konten(daten)?, &boegen, &r)?;
     spielerwelt::lege_bei(&mut soll, &welt);
     Ok(Some(Paket { regeln: soll, kampagnen, welt, weltdateien }))
 }
@@ -499,7 +499,7 @@ fn kampagnendatei(ordner: &Kampagnenordner, boegen: &Bogenordner, k: &Sicht, nam
 /// Konto auf seinem Gerät hätte. Es ist derselbe Inhalt, der auch zu ihm
 /// reist, aus denselben Funktionen; Verborgenes kommt also gar nicht erst
 /// dorthin. Am echten Datenordner ändert das nichts.
-pub fn baue_ansicht(quelle: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, todestag: &dyn Fn(&str) -> String, ziel: &Datenordner) -> Ergebnis<()> {
+pub fn baue_ansicht(quelle: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) -> bool, todestag: &dyn Fn(&str) -> String, figur: &dyn Fn(&str) -> Option<Wikifigur>, ziel: &Datenordner) -> Ergebnis<()> {
     let (dort, hier) = (Bogenordner::neu(quelle)?, Bogenordner::neu(ziel)?);
     for b in dort.alle().into_iter().filter_map(|g| g.ergebnis.ok()).filter(|b| b.besitzer == konto.als_str()) {
         let b = fuer_spieler(&mit_sicht(&b, sieht).unwrap_or(b), None);
@@ -515,7 +515,7 @@ pub fn baue_ansicht(quelle: &Datenordner, konto: &Kennung, sieht: &dyn Fn(&str) 
             }
         }
     }
-    let Some(p) = paket(quelle, konto, sieht, todestag)? else { return Ok(()) };
+    let Some(p) = paket(quelle, konto, sieht, todestag, figur)? else { return Ok(()) };
     bogen::schreibe_verschluesselt(ziel, &Regelordner::neu(ziel)?.pfad(), &p.regeln.text())?;
     let (ordner, neu) = (Kampagnenordner::neu(quelle)?, Kampagnenordner::neu(ziel)?);
     for k in &p.kampagnen {
@@ -564,6 +564,8 @@ pub struct Reise<'a> {
     pub sieht: &'a dyn Fn(&str) -> bool,
     /// Das Todesdatum aus einem Artikel, wie dieses Konto ihn sieht (0.6.13).
     pub todestag: &'a dyn Fn(&str) -> String,
+    /// Siehe [`Blick::figur`].
+    pub figur: &'a dyn Fn(&str) -> Option<Wikifigur>,
 }
 
 /// Was ein Abgleich getan hat.
@@ -936,7 +938,7 @@ impl Reise<'_> {
     // ---------- Regeln ----------
 
     fn sende_regeln(&self, zeile: Option<&Zeile>, fuer_feste: &mut Option<(Weltsicht, BTreeMap<String, Vec<u8>>)>) -> Ergebnis<bool> {
-        let Some(Paket { regeln: mut soll, mut kampagnen, welt, weltdateien }) = paket(self.daten, self.konto, self.sieht, self.todestag)? else { return Ok(false) };
+        let Some(Paket { regeln: mut soll, mut kampagnen, welt, weltdateien }) = paket(self.daten, self.konto, self.sieht, self.todestag, self.figur)? else { return Ok(false) };
         let (welt, weltdateien) = &*fuer_feste.insert((welt, weltdateien));
         let basis = self.gemeinsam(REGELN)?;
         let mut pruef = pruefwert(&soll.text());

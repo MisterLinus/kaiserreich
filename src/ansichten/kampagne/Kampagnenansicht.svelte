@@ -221,7 +221,7 @@
   {:else if hier === "unterschriften"}{@render raum()}
   {:else if hier === "auftrag"}{#each auftraege as a (a.id)}<section class="block"><h3>{a.titel}</h3><Langtext fest text={a.text} beschriftung={a.titel} onfertig={fertig} /></section>{/each}
   {:else if start}
-    <Startansicht id={k.id} name={k.name} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} ondatei={dateiGesehen} {blattsatz} unterschriften={raum} karte={vorschau} unten={bloecke} bind:ort={() => ort, (o) => geh("", o)} />
+    <Startansicht id={k.id} name={k.name} frueher={!!k.frueher_seit} werkzeuge={k.werkzeuge ?? []} ongehe={gehe} {start} aussehen={k.aussehen} {maechte} {auftraege} dateien={(k.ablage ?? []).filter((d) => d.nur_hier)} ondatei={dateiGesehen} {blattsatz} unterschriften={raum} karte={vorschau} unten={bloecke} bind:ort={() => ort, (o) => geh("", o)} />
   {:else}{@render vorschau()}{@render bloecke()}{/if}
 </Kampagnenrahmen>
 
